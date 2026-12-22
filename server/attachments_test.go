@@ -638,7 +638,7 @@ func TestAttachmentFileAuthorization(t *testing.T) {
 		r.Header.Set("X-Organization-Internal-Token", strings.Repeat("t", 32))
 		r.Header.Set("X-Internal-Service", "file-service")
 		w := httptest.NewRecorder()
-		recoverHTTP(http.HandlerFunc(a.fileAuthorization)).ServeHTTP(w, r)
+		a.handler().ServeHTTP(w, r)
 		var response struct{ Allowed bool }
 		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &response) != nil || response.Allowed != tc.allowed {
 			t.Fatalf("unexpected permission for %s / %s", tc.principal, tc.permission)

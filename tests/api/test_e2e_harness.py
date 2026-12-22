@@ -405,18 +405,19 @@ class Harness(unittest.TestCase):
             f = Mock()
             f.pair.return_value = (uid(), uid())
             f.memory.side_effect = [page, page, '']
-            f.chat.side_effect = [tail, '', new, '', '无。']
+            f.chat.side_effect = ['', tail, '', new, '', '无。']
+            f.api.call.return_value = {'code': 'BAD' if broken == 3 else 'MEMORY_ENTRY_NOT_FOUND'}
 
             def read(url):
                 self.assertTrue(url.endswith('?entry_id=' + key))
                 rev = f.api.get.call_count
-                body = f.api.post.call_args.args[1]['content']
+                body = f.chat.call_args_list[0].args[1].split('\n', 1)[1]
                 if rev == 2:
                     body = body[:-8] + new
                 if rev == broken:
                     body = body[:50] + body[51:]
                 row = {'entry_id': key, 'revision': rev, 'body': body}
-                return {'entries': [row] if rev < 3 or broken == 3 else []}
+                return {'entries': [row]}
 
             f.api.get.side_effect = read
             with patch.object(runner.memory, 'uid', side_effect=[tail, new]):
@@ -425,6 +426,7 @@ class Harness(unittest.TestCase):
                         runner.memory.long_entry(f)
                 else:
                     runner.memory.long_entry(f)
+                    f.api.call.assert_called_once_with('GET', f'/bots/{f.pair.return_value[0]}/memory?entry_id={key}', expected=(404,))
                     f.evidence.assert_not_called()
 
     def test_t10_rejects_leaked_title_or_hidden_403(self):

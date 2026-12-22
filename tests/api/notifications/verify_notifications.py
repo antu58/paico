@@ -4,11 +4,13 @@ import json
 import os
 import queue
 import secrets
+import socket
 import threading
 import time
 import urllib.request
 
 from login import API, Client, login_registered as login
+from api.host_fixture import device_fixture
 
 
 class Stream:
@@ -55,6 +57,10 @@ class Stream:
         raise AssertionError("missing event " + kind)
 
     def close(self):
+        try:
+            self.response.fp.raw._sock.shutdown(socket.SHUT_RDWR)
+        except (AttributeError, OSError):
+            pass
         self.response.close()
 
 
@@ -123,7 +129,8 @@ def main():
     a.wait("project_group.updated", group)
     req("/project-groups/" + group, "DELETE", expected=204)
     a.wait("project_group.deleted", group)
-    bot = req("/bots", "POST", {"project_id":p,"name":"Notify Pai"}, 201)["id"]
+    with device_fixture(owner) as host:
+        bot = req("/bots", "POST", {"host_node_id":host,"project_id":p,"name":"Notify Pai"}, 201)["id"]
     a.wait("bot.created", bot)
     req("/bots/" + bot, "PATCH", {"avatar":"mascot:video"})
     a.wait("bot.updated", bot)

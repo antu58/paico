@@ -1,10 +1,11 @@
-/* Real headless Chrome, isolated Gateway + File Platform + CLI fixture. */
+/* Real headless Chrome, isolated Gateway + File Platform + Host v1 fixture. */
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { chromium } = require('playwright');
 
 const web = process.env.SKIFF_WEB_URL || 'http://127.0.0.1:52149/';
+assert.equal(new URL(web).hostname, "127.0.0.1");
 const output = process.env.SKIFF_QA_DIR;
 const auth = JSON.parse(fs.readFileSync(process.env.SKIFF_TEST_BROWSER_SESSION, 'utf8'));
 const fixtures = process.env.SKIFF_ATTACHMENT_FIXTURES;
@@ -15,15 +16,18 @@ fs.mkdirSync(output, {recursive:true});
 
 async function main() {
   const browser = await chromium.launch({channel:'chrome',headless:true});
-  const init = async (context,theme) => context.addInitScript(({auth,theme}) => {
+  const init = async (context,theme) => context.addInitScript(({auth,theme,origin}) => {
+    if (location.origin !== origin) return;
     sessionStorage.setItem('skiff.auth.session',JSON.stringify(auth));
     localStorage.setItem('skiff.theme',theme);
     localStorage.setItem('skiff.language','zh');
-  },{auth,theme});
+  },{auth,theme,origin:new URL(web).origin});
   const monitor=(page,errors)=>{page.on('pageerror',e=>errors.push(e.message)); page.on('console',m=>{if(m.type()==='error')errors.push(m.text());});};
   try {
     for (const theme of ['dark','light']) for (const [width,height] of [[1440,920],[810,1080],[390,844]]) {
       const context = await browser.newContext({viewport:{width,height},acceptDownloads:true});
+      // API login has no browser SSO session. Only stub the renewal probe.
+      await context.route(new URL("/oauth2/browser-session", web).href, route => route.fulfill({json:{protocol_version:1,active:true}}));
       await init(context,theme);
       const page = await context.newPage(); page.setDefaultTimeout(15000);
       const errors=[]; monitor(page,errors);
@@ -48,7 +52,7 @@ async function main() {
       await page.locator('.draft-attachment').filter({hasText:'note.txt'}).waitFor({state:'detached'});
       assert.equal(await input.inputValue(),'');
       await send.click();
-      await page.locator('.chat-inner').getByText('multimodal-image-ok',{exact:true}).waitFor();
+      await page.locator('.chat-inner').getByText(/"filename":"screenshot\.png"/).waitFor();
       await page.locator('.draft-attachments').waitFor({state:'detached'});
       await page.locator('.message-attachments img[alt="screenshot.png"]').waitFor();
       assert.ok(await page.locator('.message-attachments img[alt="screenshot.png"]').evaluate(img=>img.complete&&img.naturalWidth>1&&img.src.startsWith('blob:')));
@@ -67,9 +71,9 @@ async function main() {
       },Array.from(fs.readFileSync(files[2])));
       await page.waitForFunction(()=>{const b=document.querySelector('.send-button');return b&&!b.disabled&&document.querySelectorAll('.draft-attachment').length===2;});
       await input.fill('ATTACHMENT_FIRST'); await send.click();
-      await page.locator('.chat-inner').getByText('multimodal-first-ok',{exact:true}).waitFor();
+      await page.locator('.chat-inner').getByText(/"filename":"note\.txt"/).waitFor();
       await input.fill('ATTACHMENT_FOLLOWUP'); await send.click();
-      await page.locator('.chat-inner').getByText('multimodal-followup-ok',{exact:true}).waitFor();
+      await page.locator('.chat-inner').getByText('history-ok',{exact:true}).waitFor();
       await page.getByRole('button',{name:'预览图片 screenshot.png'}).click();
       const preview = page.locator('dialog[open].attachment-preview-modal');
       await preview.waitFor();
@@ -95,7 +99,7 @@ async function main() {
       assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
       assert.equal(await page.locator('html').getAttribute('data-theme'),theme);
       assert.deepEqual(errors,[]);
-      console.log(`PASS remote Chrome ${theme} ${width}×${height}: plus multiselect, draft cancellation, pure image, paste/drop, multimodal followup, Blob preview, download, delete confirmation, 0 console errors`);
+      console.log(`PASS remote Chrome ${theme} ${width}×${height}: plus multiselect, draft cancellation, pure image, paste/drop, resource metadata and followup, Blob preview, download, delete confirmation, 0 console errors`);
       await context.close();
     }
   } finally { await browser.close(); }

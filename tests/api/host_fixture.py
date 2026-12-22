@@ -1,0 +1,59 @@
+"""Loopback-only Host v1 for isolated local Gateway suites."""
+import secrets
+import subprocess
+import tempfile
+import time
+from contextlib import contextmanager
+from pathlib import Path
+
+from login import API
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def eventually(fn, timeout=30):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        value = fn()
+        if value:
+            return value
+        time.sleep(.2)
+    raise AssertionError("timed out")
+
+
+@contextmanager
+def device_fixture(owner):
+    with tempfile.TemporaryDirectory(prefix="paico-host-") as tmp:
+        runner = Path(tmp) / "host"
+        subprocess.run(["go", "build", "-o", runner, "./tests/fixtures/chat/chat-queue-device-fixture.go"],
+                       cwd=ROOT, check=True)
+        user = owner.request("/api/me")["user_id"]
+        with subprocess.Popen([runner, API, user], cwd=tmp, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as process:
+            try:
+                process.stdin.write(owner.token + "\n")
+                process.stdin.flush()
+                node = process.stdout.readline().strip()
+                assert node == "queue-test-device"
+                eventually(lambda: owner.request("/api/v1/nodes/" + node)["host_ready"])
+                if not owner.request("/api/v1/workspace")["onboarding"].get("first_bot_id"):
+                    owner.request("/api/v1/bots/first", "POST", {"name":"Ella","host_node_id":node}, 201)
+                yield node
+            finally:
+                process.stdin.close()
+                try:
+                    process.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+
+
+def send(owner, bot, session, message, attachments=(), expected=202):
+    return owner.request(f"/api/v1/bots/{bot}/chat", "POST", {
+        "client_message_id": secrets.token_hex(16), "session_id": session, "message": message,
+        "delivery": "queue", "attachment_ids": list(attachments)
+    }, expected)
+
+
+def reply(owner, ack):
+    path = "/api/v1/sessions/" + ack["session_id"] + "/messages"
+    return eventually(lambda: next((row for row in owner.request(path)["items"]
+                                    if row.get("reply_to_message_id") == ack["message_id"]), None))

@@ -629,6 +629,10 @@ func (a *app) handler() http.Handler {
 		}
 		jsonOut(w, 200, map[string]bool{"ok": true})
 	})
+	if len(os.Getenv("FILE_AUTH_TOKEN")) >= 32 {
+		// File Platform calls Core directly; never publish this in either gateway contract.
+		m.HandleFunc("/internal/v1/authorization/check", a.fileAuthorization)
+	}
 	for _, rt := range a.routes() {
 		handler := a.auth(rt.Op, rt.Handler)
 		if rt.Op == "readBotAvatar" || rt.Op == "receiveBotWebhook" {

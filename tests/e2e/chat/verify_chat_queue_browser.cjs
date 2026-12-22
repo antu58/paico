@@ -6,6 +6,7 @@ const path = require("node:path");
 const { chromium, _electron } = require("playwright");
 const config = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
 const url = process.env.SKIFF_WEB_URL;
+assert.equal(new URL(url).hostname, "127.0.0.1");
 const screens = process.env.SKIFF_QA_DIR;
 fs.mkdirSync(screens, { recursive: true });
 const chat = "/api/v1/bots/" + config.bot + "/chat";
@@ -28,11 +29,14 @@ const screenshot = async (page, name) => {
 };
 async function open(browser, theme, lang) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 820 }, locale: lang === "zh" ? "zh-CN" : "en-US", colorScheme: theme });
-  await context.addInitScript(({auth, theme, lang}) => {
+  // API login has no browser SSO session. Only stub the renewal probe.
+  await context.route(new URL("/oauth2/browser-session", url).href, route => route.fulfill({json:{protocol_version:1,active:true}}));
+  await context.addInitScript(({auth, theme, lang, origin}) => {
+    if (location.origin !== origin) return;
     sessionStorage.setItem("skiff.auth.session", JSON.stringify(auth));
     localStorage.setItem("skiff.theme", theme);
     localStorage.setItem("skiff.language", lang);
-  }, { auth: config.auth, theme, lang });
+  }, { auth: config.auth, theme, lang, origin:new URL(url).origin });
   const page = await context.newPage();
   page.on("pageerror", error => errors.push(error.message));
   const subscribed = page.waitForResponse(r => r.url().includes("/notifications/stream") && r.status() === 200, {timeout: 30_000});
@@ -143,7 +147,7 @@ async function checkWorker(page) {
     const accepted = await interrupt;
     assert.equal(accepted.status(),202);
     assert.equal((await accepted.json()).queued,false);
-    assert.equal((await alphaResponse).status(),409);
+    assert.equal((await alphaResponse).status(),202);
     for (const page of [a,b]) {
       await stopped(page,"Alpha partial reply").waitFor({timeout:30_000});
       await page.locator(stream).filter({hasText:"Bravo partial reply"}).waitFor({timeout:30_000});
@@ -169,7 +173,7 @@ async function checkWorker(page) {
     await screenshot(b, "gateway-"+second+"-stopped");
     const short = postStatus(b, chat, "POST", "SKIFF_QUEUE_SHORT");
     await enter(b, "SKIFF_QUEUE_SHORT");
-    assert.equal((await short).status(),200);
+    assert.equal((await short).status(),202);
     for (const page of [a,b]) {
       await page.getByText("Short reply completed.",{exact:true}).last().waitFor();
       await checkWorker(page);
@@ -185,7 +189,7 @@ async function checkWorker(page) {
     assert.equal(directResponse.request().postDataJSON().delivery,"interrupt");
     assert.equal(directResponse.status(),202);
     assert.equal((await directResponse.json()).queued,false);
-    assert.equal((await another).status(),409);
+    assert.equal((await another).status(),202);
     for (const page of [a,b]) {
       await user(page,"Direct interrupt").waitFor();
       await page.locator(stream).waitFor({state:"detached"});
@@ -193,6 +197,6 @@ async function checkWorker(page) {
       await checkWorker(page);
     }
     assert.deepEqual(errors,[]);
-    console.log("PASS: Real Chrome light/zh and "+second+" clients: writable composer, queued IDs, cancel, interrupt, old 409, stopped partials, continued device task, live SSE on both clients.");
+    console.log("PASS: Real Chrome light/zh and "+second+" clients: writable composer, queued IDs, cancel, interrupt, async 202, stopped partials, continued device task, live SSE on both clients.");
   } finally { if(desktop)await desktop.close(); await browser.close(); }
 })().catch(error=>{console.error(error);process.exitCode=1;});

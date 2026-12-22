@@ -93,17 +93,36 @@ func TestAvatarSeedAssetsAndPermissions(t *testing.T) {
 		r.Header.Set("X-Internal-Service", "file-service")
 		r.Header.Set("X-Organization-Internal-Token", strings.Repeat("a", 64))
 		w := httptest.NewRecorder()
-		recoverHTTP(http.HandlerFunc(a.fileAuthorization)).ServeHTTP(w, r)
+		a.handler().ServeHTTP(w, r)
 		var result map[string]any
 		_ = json.Unmarshal(w.Body.Bytes(), &result)
 		if w.Code != 200 || result["allowed"] != (permission != "file.file.manage") {
 			t.Fatalf("incorrect permission %s", permission)
 		}
 	}
-	r := httptest.NewRequest(http.MethodPost, "/internal/v1/authorization/check", strings.NewReader(body("file.file.upload")))
-	w := httptest.NewRecorder()
-	recoverHTTP(http.HandlerFunc(a.fileAuthorization)).ServeHTTP(w, r)
-	if w.Code != 401 {
-		t.Fatal("internal authorization accepted unauthenticated caller")
+	const path = "/internal/v1/authorization/check"
+	for _, rt := range append(a.routes(), a.adminRoutes()...) {
+		if rt.Path == path {
+			t.Fatal("file callback exposed through gateway")
+		}
+	}
+	valid := strings.Repeat("a", 64)
+	for _, tc := range []struct{ configured, token, service, method string }{
+		{"", valid, "file-service", "POST"},
+		{"short", "short", "file-service", "POST"},
+		{valid, "", "file-service", "POST"},
+		{valid, strings.Repeat("b", 64), "file-service", "POST"},
+		{valid, valid, "gateway", "POST"},
+		{valid, valid, "file-service", "GET"},
+	} {
+		t.Setenv("FILE_AUTH_TOKEN", tc.configured)
+		r := httptest.NewRequest(tc.method, path, strings.NewReader(body("file.file.upload")))
+		r.Header.Set("X-Internal-Service", tc.service)
+		r.Header.Set("X-Organization-Internal-Token", tc.token)
+		w := httptest.NewRecorder()
+		a.handler().ServeHTTP(w, r)
+		if w.Code != http.StatusNotFound {
+			t.Fatalf("unavailable file callback returned %d", w.Code)
+		}
 	}
 }

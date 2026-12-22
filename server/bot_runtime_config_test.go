@@ -35,7 +35,7 @@ func TestCoreWithoutCloud(t *testing.T) {
 			t.Fatal(rule.Path)
 		}
 	}
-	for _, path := range []string{"/internal/v1/cloud-model/chat", "/internal/tools/save_memory", "/internal/cloud-node/users", "/internal/v1/approvals", "/internal/cloud-node/storage/check", "/internal/cloud-node/workers/example/admit", "/internal/v1/token-usage", "/internal/v1/cloud-proxy/chat/completions", "/internal/v1/cloud-proxy/v1/messages", "/internal/v1/cloud-storage/check", "/internal/v1/cloud-storage/lease", "/internal/v1/cloud-storage/release", "/internal/v1/device-tools/updated", "/internal/v1/authorization/check"} {
+	for _, path := range []string{"/internal/v1/cloud-model/chat", "/internal/tools/save_memory", "/internal/cloud-node/users", "/internal/v1/approvals", "/internal/cloud-node/storage/check", "/internal/cloud-node/workers/example/admit", "/internal/v1/token-usage", "/internal/v1/cloud-proxy/chat/completions", "/internal/v1/cloud-proxy/v1/messages", "/internal/v1/cloud-storage/check", "/internal/v1/cloud-storage/lease", "/internal/v1/cloud-storage/release", "/internal/v1/device-tools/updated"} {
 		w := httptest.NewRecorder()
 		a.handler().ServeHTTP(w, httptest.NewRequest("POST", path, nil))
 		if w.Code != 404 {

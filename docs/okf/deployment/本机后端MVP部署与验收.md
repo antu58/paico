@@ -60,7 +60,7 @@ go test -race ./...
 curl -fsS http://127.0.0.1:28130/__gateway/readyz
 
 # 3. 运行全链路端到端验收脚本
-python3 tests/run.py api/quota/verify_quota_registration.py # 未开通邮箱拒绝登录、管理员开户、合并计量及配额拦截（隔离测试用户）
+python3 tests/run.py api/quota/verify_quota_registration.py # 未开通邮箱拒绝登录、管理员幂等开户（隔离测试用户）
 python3 tests/run.py e2e/workspace/verify.py               # 身份隔离、建项/建组、路由、协作、Skill 与系统头像
 python3 tests/run.py api/chat/verify_sessions.py      # 会话归属、未读与待办独立性、状态复位与并发保护
 python3 tests/run.py api/devices/verify_nodes.py         # 设备注册、点对点文件、PTY 终端与 noVNC 远程桌面
@@ -72,7 +72,7 @@ API 验收可执行 `python3 tests/run.py e2e/workspace/verify_all.py` 共享本
 
 用户个人资料与头像的后端用例使用独立 PostgreSQL 16、Redis 7.4 及文件控制/数据面 HTTP fixture，覆盖规范化、本人鉴权、内容指纹缓存、失败补偿与 SSE；部署渲染同时校验文件及 Identity 只读目录 workload。见[头像契约](../data-models/个人工作台与项目模型.md#用户资料与自定义头像)。[^deploy]
 
-会话附件验收在独立测试栈进行。`python3 tests/run.py api/chat/verify_attachments.py` 覆盖文件保留、鉴权、配额与对象回收。CLI 附件格式和会话历史由运行时单元测试覆盖。
+会话附件验收在独立测试栈进行。`python3 tests/run.py api/chat/verify_attachments.py` 覆盖文件保留、鉴权、Host v1 文件元数据与对象回收。
 
 前台消息排队、精确停止、附件取消与重启续跑采用独立测试环境；网关契约由本机 `render.py` 生成，校验聊天、停止、取消排队及队列立即打断四个操作的 Core 上游与 `skiff.access` 鉴权。接口见 [前台会话排队与打断](../services/前台会话排队与打断.md)。[^deploy]
 

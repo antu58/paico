@@ -274,6 +274,8 @@ Core 按登录用户托管个人资料，不改动 Identity 账号资料以及�
 
 客户端可按规范逻辑 ID 使用随应用打包的静态派派资源；通过服务端下载时仅使用派派自身的 avatar_file_id 和 avatar_filename，按**文件名**查持久字节缓存，未命中才 POST 兑换随后 GET 图片并缓存，换头像后文件名自动变化。旧客户端若只接受 WebP，需升级到支持 PNG 和新 ID 的版本。
 
+File Platform 通过服务内网向 Core 发起 `POST /internal/v1/authorization/check`，不经网关或运维契约。Core 仅在配置足长的 `FILE_AUTH_TOKEN` 后接受 `file-service` 身份，按签发方、工作负载与单项权限授权；头像种子仅限上传和留存。缺少配置或认证失败返回 404。
+
 权威静态资产位于 `packages/flat-avatars/`，服务端 256px PNG 种子位于 `server/assets/flat-bot-avatars/`（随 Go 服务嵌入，SHA-256 与权威包一致）。服务启动使用真实 network-base Identity client_credentials workload，通过私有 File Platform control/data API 初始化，按内容哈希与文件名查重、分片校验、完成批次并永久 retain。全部 27 张可选头像就绪后发布目录。服务启动只加载历史文件索引，不修改已有派派的头像 ID、文件引用或其他资料。旧 3D PNG 和 WebP 永久留存，不进入可选目录。File Platform 只在 skiff-local 内网，控制面不开放用户路由，私有权限端点仅接受 file-service 内部凭据；系统头像初始化 workload 仅有 upload/retain 权限，禁止 manage/delete；没有释放系统持久绑定的用户接口。短期读取由 File Platform 签发 read credential，Go 只代理受保护的小型头像文件，客户端不会获得底层存储路径或长期权限。
 
 协作者查找：caller 为路径中的 `bot_id`（派派 ID）；query 按名称、role 按名称/人设匹配，scope 默认自动晋升。所有独立派派按直接共同项目 project → 同组 project_group → 账户 global 自动晋升，显式 global 可跨项目查找。返回不变项目编号 project_codes；派派名称非全局唯一。共享项目 `read_only` 会话限定固定项目及允许的派派，禁止自动晋升，`devices.list` / `devices.list_agents` 返回 403。当前派派连接器的会话权限见[派派连接器](../docs/okf/integrations/连接器与飞书机器人.md)。

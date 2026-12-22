@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Attachment lifecycle against an isolated stack using chat-cli-fixture.cjs.
+"""Attachment lifecycle against an isolated stack using a loopback Host v1.
 The assertions inspect only objects belonging to newly registered test users.
 """
 import base64
@@ -12,6 +12,7 @@ from pathlib import Path
 
 from login import API, Client, login_registered
 from api.notifications.verify_notifications import Stream
+from api.host_fixture import device_fixture, send, reply
 
 
 PROJECT = os.environ.get("SKIFF_COMPOSE_PROJECT", "")
@@ -69,15 +70,20 @@ def assert_retained(value):
 
 
 def main():
-    assert PROJECT.startswith("skiff-item149"), "Use the isolated attachment test stack"
+    assert PROJECT.startswith("skiff-item149") or PROJECT == "paico-712", "Use the isolated attachment test stack"
     suffix = secrets.token_hex(5)
     owner = login_registered(f"attachments-{suffix}@skiff.test")
     other = login_registered(f"attachments-other-{suffix}@skiff.test")
     uid = owner.request("/api/me")["user_id"]
     other.request("/api/me")
+    with device_fixture(owner) as node:
+        check_attachments(owner, other, uid, node)
+
+
+def check_attachments(owner, other, uid, node):
     stream = Stream(owner, uid)
     stream.wait("ready")
-    bot = owner.request("/api/v1/bots", "POST", {"name": "附件验收", "description": "分析图片和文件"}, 201)["id"]
+    bot = owner.request("/api/v1/bots", "POST", {"host_node_id":node,"name": "附件验收", "description": "分析图片和文件"}, 201)["id"]
     bp = f"/api/v1/bots/{bot}"
     draft_path = lambda att: f'/api/v1/attachments/{att["id"]}'
     session_path = lambda sid: f"/api/v1/sessions/{sid}"
@@ -120,11 +126,16 @@ def main():
         s1 = owner.request(bp+"/sessions", "POST", {}, 201)["id"]
         s2 = owner.request(bp+"/sessions", "POST", {}, 201)["id"]
         image = upload(owner, "pixel.png", PNG, "image/png", bot_id=bot, session_id=s1)
-        blocked = owner.request(bp+"/chat", "POST", {"message":"", "session_id":s2, "attachment_ids":[image["id"]]}, (400,403,404,409))
+        blocked = send(owner, bot, s2, "", [image["id"]], (400,403,404,409))
         assert blocked.get("error") and not owner.request(session_path(s2)+"/messages")["items"]
         image_obj = object_id(image)
-        response = owner.request(bp+"/chat", "POST", {"message":"", "session_id":s1, "attachment_ids":[image["id"]]})
-        assert response["text"] == "multimodal-image-ok", response.get("text")
+        def check_resources(sid, text, files):
+            ack = send(owner, bot, sid, text, [f["id"] for f in files])
+            resources = json.loads(reply(owner, ack)["content"])
+            assert {(row["id"],row["filename"]) for row in resources} == {(f["id"],f["filename"]) for f in files}
+            return ack["message"]
+
+        check_resources(s1, "", [image])
         user = owner.request(session_path(s1)+"/messages")["items"][0]
         assert user["content"] == "" and attachments(user)[0]["id"] == image["id"]
         owner.request(draft_path(image), "DELETE", expected=(400,403,409))
@@ -133,16 +144,14 @@ def main():
         objects = [object_id(mixed_image), object_id(note)]
         body, headers = raw(owner, note["content_url"])
         assert body == NOTE and headers["Content-Disposition"].startswith("attachment")
-        reply = owner.request(bp+"/chat", "POST", {"message":"ATTACHMENT_FIRST", "session_id":s2, "attachment_ids":[mixed_image["id"],note["id"]]})
-        assert reply["text"] == "multimodal-first-ok", reply.get("text")
-        followup = owner.request(bp+"/chat", "POST", {"message":"ATTACHMENT_FOLLOWUP", "session_id":s2})
-        assert followup["text"] == "multimodal-followup-ok", followup.get("text")
+        first = check_resources(s2, "ATTACHMENT_FIRST", [mixed_image, note])
+        assert reply(owner, send(owner, bot, s2, "ATTACHMENT_FOLLOWUP"))["content"] == "history-ok"
         snapshot = owner.request("/api/v1/workspace")
         messages = next(s["messages"] for s in snapshot["sessions"] if s["id"] == s2)
         assert {a["id"] for a in attachments(messages[0])} == {mixed_image["id"],note["id"]}
-        assert {a["id"] for a in attachments(reply["messages"][0])} == {mixed_image["id"],note["id"]}
+        assert {a["id"] for a in attachments(first)} == {mixed_image["id"],note["id"]}
         for obj in objects: assert_retained(obj)
-        print("PASS pure image, mixed image/text file, actual model input, second-turn history, messages/workspace/chat metadata, cross-session binding rejection", flush=True)
+        print("PASS pure image, mixed image/text file, Host v1 resource metadata, second-turn history, messages/workspace/chat metadata, cross-session binding rejection", flush=True)
 
         owner.request(session_path(s1), "DELETE", expected=204)
         stream.wait("attachment.updated", image["id"])
@@ -153,8 +162,7 @@ def main():
         objects.append(object_id(unsent))
         file_only = upload(owner, "note.txt", NOTE, "text/plain", bot_id=bot, session_id=s3)
         objects.append(object_id(file_only))
-        result = owner.request(bp+"/chat", "POST", {"message":"", "session_id":s3, "attachment_ids":[file_only["id"]]})
-        assert result["text"] == "attachment-document-ok"
+        check_resources(s3, "", [file_only])
         owner.request(bp, "DELETE", expected=204)
         for obj in objects: assert not physical_object(obj)
         assert sql(f"SELECT count(*) FROM session_attachments WHERE user_id='{uid}'") == "0"

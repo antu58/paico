@@ -9,7 +9,7 @@
 
 - 连接环境前按 [OPS.md](OPS.md) 核对目标、授权和 `.ops.local/` 清单。脚本要求仓库外文件时仍用受控外部路径，不能直接传入仓内副本。运维记录留在 `ops/.runs/`，测试另用 `tests/.runs/`。
 - 只查所选用例的版本、服务、设备、样例和授权。共享 dev 只做获准的[单条只读检查](tests/api/README.md#平台接口选测)或[专用账号定向问答](tests/api/README.md#dev-定向问答)，允许正常通知；个人账号仅按需切换只读或反馈排查。破坏性、跨号写入、真实回调与设备故障必须独占隔离，不碰生产。
-- 写入、跨号或设备操作按[隔离实跑](tests/api/README.md#隔离实跑)确认 HTTPS 网关 `/__gateway/readyz` 就绪、仓库外授权文件和双引擎可用，再设 `PAICO_E2E_ISOLATED=1`。按编号核对[整理、计量与设备条件](tests/api/README.md#怎样读成绩单)。UI 用独立存储，确认驱动、构建与截图能力。
+- 写入、跨号或设备操作按[隔离实跑](tests/api/README.md#隔离实跑)确认 HTTPS 网关 `/__gateway/readyz` 就绪、仓库外授权文件和指定宿主就绪，再设 `PAICO_E2E_ISOLATED=1`。按编号核对[记忆、计量与设备条件](tests/api/README.md#怎样读成绩单)。UI 用独立存储，确认驱动、构建与截图能力。
 - 条件不足时，**主动一次列出缺口、受阻用例和推荐补法**，只询问必要信息或授权，敏感值由用户安全注入，不索取或展示。必测项保留 `BLOCKED`，独立项继续；补齐后复检并补跑原项。
 
 ## 常用命令
@@ -42,7 +42,13 @@ python3 -m unittest discover -s deploy
 
 [受信托管宿主](server/README.md#受信托管宿主可选)：隔离 PostgreSQL 16 跑 `go test -race -count=1 -v ./server -run '^Test(HostManaged.*|HostOnboardingSamples|DeviceToolsWebSocket|RemoteAgentProbeRPC|ManageNodeCLI|NullableUploadTarget)$'`。合成签发检查默认拒绝、身份与设备绑定、重放和同代续期、心跳与重连、只读门禁、设备工具登录/退出、上传目标、六个扩展位逐项隔离；双 WS 检查首建、后续建派、对话记忆、离线拒收、双向派工与任务终态。不使用真实账号或密钥。
 
-检查未知 CLI、版本变更、原生读写与命令请求被拒；宿主断线后 409、同键重放、队列失效、在线只读记忆不进工作台，以及 H1 派工到 E2 后撤销文件夹授权。`TestSessionAttachmentsPostgres` 验证本轮附件只传引用、重试复用及删除撤销；`TestFoundationAdmissionAndAgyRouting` 验证原卡授权和独立设备派工。`TestCoreWithoutCloud` 反查开户、表列、API 和内部代理；旧云专属用例由商业版承接。下方旧云客户端场景仅供迁移对照。
+检查未知 CLI、版本变更、原生读写与命令请求被拒；宿主断线后 409、同键重放、队列失效、在线只读记忆不进工作台，以及 H1 派工到 E2 后撤销文件夹授权。`TestSessionAttachmentsPostgres` 验证本轮附件只传引用、重试复用及删除撤销；`TestFoundationAdmissionAndAgyRouting` 验证原卡授权和独立设备派工。`TestCoreWithoutCloud` 反查开户、表列、API 和内部代理。
+
+### 本机网关与文件服务
+
+- 用 `go test -count=1 ./server -run '^Test(AvatarSeedAssetsAndPermissions|AttachmentFileAuthorization)$'` 检查文件回调的私有认证和逐项权限。独立[本机栈](deploy/local/README.md)确认 27 张头像就绪、健康检查成功，网关对该回调返回 404。
+- Android 外部联调仅用干净的本机测试栈（网关 28130、收件箱 28135），需 Go 编译[回环宿主](tests/fixtures/chat/chat-queue-device-fixture.go)。在 Android 工程设置 `SKIFF_LOCAL_DEPLOY_DIR` 指向该栈的 `deploy/local`，以 `SKIFF_GATEWAY_INTEGRATION=1 ./gradlew :app:testDebugUnitTest --tests com.paico.mobile.GatewayIntegrationTest --rerun` 验证。新账号从无派派开始，按 Host v1 绑定、首建并验证同意图重放；设备请求按会话回读决策卡。
+- 在根目录另起 `sh server/test-message-resources.sh preview`，用本次回环地址设置 `RESOURCE_SNAPSHOT`，运行 `:app:testDebugUnitTest --tests com.paico.mobile.MessageResourcePreviewTest --rerun`。取消会更新资源版本，每次写验收均重建样本。两组环境条件不齐时的跳过不算通过。
 
 ## 分组索引
 

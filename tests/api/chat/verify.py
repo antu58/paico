@@ -96,7 +96,10 @@ def smoke(api, case):
             question = (f'请用联网工具读取 IETF 公开原文 {source}，只返回文中第一个 JSON 示例的 detail 原文和该来源网址。'
                         '不能联网时只回复无法联网，不要凭记忆作答。')
         if case == 'memory':
-            api.post(path + '/memory', {'content': '合成验收代号为 ' + marker + '。'})
+            seed = created(path + '/sessions', {'title': f.tag})
+            f.sessions[seed] = bot
+            cleanup.append('/sessions/' + seed)
+            f.chat(seed, '请长期记住：合成验收代号为 ' + marker + '。')
             require(marker in f.memory(bot), '记忆未提交')
             question = '我的合成验收代号是什么？只回复代号。'
         if case == 'skill':
