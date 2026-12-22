@@ -55,7 +55,8 @@
 
 - `-only-testing:PaiCoTests/HostSetupTests` 检查首派命名防重复提交，实拍接入引导、等待状态、离线遮挡和作用域切换后的迟到读取。截图随测试结果保存。
 - `-only-testing:PaiCoTests/MemorySaveHintTests` 验证工作台、派派资料与通知不保留记忆正文和摘要，技能、会话与草稿不受影响。
-- `-only-testing:PaiCoTests/HostWorkspaceTests` 检查宿主三域刷新、断线与换号、代次冲突、只读记忆和扩展授权。
+- `-only-testing:PaiCoTests/HostWorkspaceTests` 读取共享 `host-v1` HTTP、SSE 和错误向量，以 URLProtocol 隔离回环检查会话恢复、断流重连、首建成功、并发和回执丢失、草稿隔离、过期配置、只读记忆和扩展授权。宿主 WebSocket 帧由节点端验证。
+- 在 Debug 构建中同时传入 `--ui-testing-fresh --host-v1` 可使用隔离存储和当前网关的真实宿主请求。请只配置本地隔离网关与测试账号。正式存储和发行入口均不开启此路径。
 
 云电脑和单派派模型回归使用独立包名、离线预览和空闲的既有模拟器，按上面的串行命令选测：
 

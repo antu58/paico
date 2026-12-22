@@ -332,6 +332,7 @@ struct BotChat: View {
                        text: draft.wrappedValue, hasAttachments: !drafts.isEmpty)
     }
     var canSend: Bool {
+        if let hosts = state.hosts, !hosts.canChat(bot.id) { return false }
         guard current != nil else { return false }
         return !preparing && !state.blocksFirstSend(selected) &&
         !drafts.contains { $0.pending || $0.attachment?.deleting == true } && composerAction == .send
@@ -342,6 +343,7 @@ struct BotChat: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            if let hosts = state.hosts { HostOrigin(hosts: hosts, id: bot.id).padding(.vertical, 4) }
             Group {
                 if let current {
                     if !state.outbox(for: current).isEmpty || current.messages.contains(where: { !$0.system }) || !runningWork.workers.isEmpty || replying || state.liveChatStreams.message(for: current.id) != nil {
@@ -3798,7 +3800,10 @@ struct MemberInformation: View {
                 profile.padding(.horizontal, 16).padding(.vertical, 18)
             }
             ProfileGroup {
-                if state.workspace.cloudSetup != nil {
+                if let hosts = state.hosts {
+                    HostInformation(hosts: hosts, id: bot.id).id(bot.id).padding(14)
+                    ProfileSeparator(inset: 50)
+                } else if state.workspace.cloudSetup != nil {
                     CloudChoice(target: .bot(bot.id), inline: true).id(bot.id)
                     ProfileSeparator(inset: 50)
                 }
@@ -3842,7 +3847,9 @@ struct MemberInformation: View {
                     // Connectors
                     MemberConnectorSection(presentation: connectorPresentation, botID: bot.id)
 
-                    if state.workspace.cloudSetup != nil {
+                    if let hosts = state.hosts {
+                        HostInformation(hosts: hosts, id: bot.id).id(bot.id)
+                    } else if state.workspace.cloudSetup != nil {
                         SkiffSectionHeader(p.text("对话模型", "Chat model"))
                         CloudChoice(target: .bot(bot.id)).id(bot.id)
                     }

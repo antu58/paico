@@ -174,7 +174,13 @@ struct PaiCoApp: App {
                 case .updateRequired:
                     UpdateGateView()
                 case .loading, .signedIn:
-                    Workbench()
+                    Group {
+                        if let hosts = state.hosts, state.signedIn, state.workspace.bots.isEmpty, !hosts.hasConfiguredHost, !state.preview {
+                            HostLanding(hosts: hosts)
+                        } else {
+                            Workbench()
+                        }
+                    }
                         #if DEBUG
                         .frame(maxWidth: state.storage.isIsolated && ProcessInfo.processInfo.arguments.contains("--preview-compact-workbench") ? 600 : nil)
                         #endif
@@ -814,6 +820,10 @@ struct Workbench: View {
         .foregroundStyle(SkiffTheme.ink)
         .task(id: area == .nodes && deviceScenePhase == .active && !state.preview) {
             guard area == .nodes, deviceScenePhase == .active, !state.preview else { return }
+            if state.hosts != nil {
+                state.requestSync(workspace: true, transfers: false, refreshNodes: true)
+                return
+            }
             await DeviceRefresh.run {
                 state.requestSync(workspace: true, transfers: false, refreshNodes: true)
             }
@@ -1034,11 +1044,13 @@ struct Workbench: View {
                             .lineLimit(1)
                             .accessibilityIdentifier("skiff-workspace-title")
                         Spacer(minLength: 4)
-                        SkiffIconButton(symbol: "plus", label: p.text("新建派派", "New Pai")) {
-                            tabletNewRecord = .member
+                        if state.hosts == nil || activeBot != nil {
+                            SkiffIconButton(symbol: "plus", label: p.text("新建派派", "New Pai")) {
+                                tabletNewRecord = .member
+                            }
+                            .disabled(state.busy)
+                            .accessibilityIdentifier("skiff-add-member")
                         }
-                        .disabled(state.busy)
-                        .accessibilityIdentifier("skiff-add-member")
                         sidebarToggle
                     }
                     .padding(.leading, 14)
@@ -1375,6 +1387,8 @@ struct TabletChatWorkspace: View {
                 Group {
                     if state.isHydratingWorkspace {
                         SkiffTheme.canvas
+                    } else if let hosts = state.hosts, state.workspace.bots.isEmpty {
+                        HostLanding(hosts: hosts)
                     } else if let active = tabs.active, let bot = activeBot {
                         // Keep task details inside the active conversation pane.
                         NavigationStack {
@@ -1577,7 +1591,8 @@ struct ProfileView: View {
                             NavigationLink(value: ProfileRoute.account) { ProfileIdentityRow() }
                         }
                     }
-                    TokenUsageCard()
+                    if state.hosts != nil { state.hostExtensions?.view(.accountExtensions) }
+                    else { TokenUsageCard() }
 
                     // Extensions section
                     VStack(alignment: .leading, spacing: 8) {
@@ -1929,7 +1944,10 @@ private struct UploadTargetSetting: View {
         let current = computers.first { $0.id == selected }
         VStack(alignment: .leading, spacing: 0) {
             Menu {
-                option(DeviceFileRef.cloud, cloud, selected: selected)
+                if state.hosts != nil {
+                    option("", p.text("未选择", "None"), selected: selected)
+                    state.hostExtensions?.view(.fileDestinations)
+                } else { option(DeviceFileRef.cloud, cloud, selected: selected) }
                 ForEach(computers) { node in option(node.id, title(node), selected: selected) }
             } label: {
                 HStack(spacing: 11) {
@@ -1940,7 +1958,9 @@ private struct UploadTargetSetting: View {
                     Text(p.text("文件默认保存位置", "Default Save Location"))
                         .font(.subheadline.weight(.medium)).foregroundStyle(SkiffTheme.ink)
                     Spacer(minLength: 0)
-                    Text(selected == DeviceFileRef.cloud ? cloud : current.map(title) ?? p.text("设备不可用", "Device unavailable"))
+                    Text(selected.isEmpty ? p.text("选择设备", "Choose a device") :
+                         selected == DeviceFileRef.cloud && state.hosts == nil ? cloud :
+                         current.map(title) ?? p.text("设备不可用", "Device unavailable"))
                         .font(.footnote).foregroundStyle(SkiffTheme.muted).lineLimit(2)
                     if saving { ProgressView().controlSize(.mini) }
                     else {
@@ -2055,7 +2075,8 @@ struct TabletSettingsView: View {
                     ProfileCard {
                         NavigationLink { AccountCenterView() } label: { ProfileIdentityRow() }
                     }
-                    TokenUsageCard()
+                    if state.hosts != nil { state.hostExtensions?.view(.accountExtensions) }
+                    else { TokenUsageCard() }
                     VStack(alignment: .leading, spacing: 8) {
                         SkiffSectionHeader(p.text("扩展", "Extensions")).padding(.horizontal, 10)
                         ProfileGroup { SecretsEntry() }

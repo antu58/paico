@@ -308,8 +308,10 @@ struct HostPage: Decodable {
             case "bot.memory.changed":
                 if baseline?.bots[event.resource_id] != nil { memoryGeneration[event.resource_id] = UUID() }
                 return false
+            case "bot.created":
+                if awaitingFirst { cursor = nil }
             case "node.registered", "node.updated", "node.deleted", "node.agent.updated",
-                 "bot.created", "bot.updated", "bot.deleted", "profile.updated":
+                 "bot.updated", "bot.deleted", "profile.updated":
                 break
             case "session.updated", "message.created", "task.updated", "worker.updated", "question.updated",
                  "notice.ready", "notice.closed", "notification.created", "notification.updated", "toast",
@@ -438,6 +440,13 @@ extension HostWorkspace {
         let bot, node, revision: String
         let epoch: Int64
         let generation: UUID
+    }
+
+    func canChat(_ id: String) -> Bool {
+        guard let current, let bot = current.bots[id], bot.online,
+              let node = current.nodes[bot.host_node_id], node.host_ready else { return false }
+        // HostSnapshot already strips grants without an owned v1 attachment.
+        return node.capabilities?.chat == true
     }
 
     func configuration(_ id: String) -> Configuration? {

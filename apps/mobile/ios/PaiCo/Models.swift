@@ -112,7 +112,8 @@ struct Bot: Codable, Identifiable, Equatable {
     var chat_thinking: String? = nil
     var chat: CloudSelection? = nil
     var protected: Bool { kind == "secretary" }
-    var isDefaultElla: Bool { protected && ["艾拉", "小秘书", "Ella", "Secretary"].contains(name) }
+    var host_node_id: String? = nil
+    var isDefaultElla: Bool { host_node_id == nil && protected && ["艾拉", "小秘书", "Ella", "Secretary"].contains(name) }
     func displayName(chinese: Bool) -> String {
         if isDefaultElla { return chinese ? "艾拉" : "Ella" }
         return name
@@ -336,7 +337,10 @@ struct Node: Codable, Identifiable, Equatable {
     var osVersion: String? = nil
     var node_update: NodeUpdate? = nil
     var update_status: String? = nil
-    var supportsClientUpdate: Bool { !isCloud && type == "desktop" && owned == true && node_update?.self_update == true }
+    var hostSelfUpdate: Bool? = nil
+    var supportsClientUpdate: Bool {
+        !isCloud && type == "desktop" && owned == true && (hostSelfUpdate ?? node_update?.self_update) == true
+    }
     var updating: Bool { ![nil, "current", "failed"].contains(update_status) }
     var canUpdateClient: Bool { supportsClientUpdate && online && !updating && !managedCLIs.contains(where: \.running) }
     var clientUpdateAvailable: Bool {

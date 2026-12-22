@@ -1107,10 +1107,12 @@ struct Repository {
         return try JSONDecoder().decode(DeviceFileRef.self, from: bytes).validatedCloud(sessionID: sessionID, size: Int64(data.count))
     }
     func updateUploadTarget(_ id: String) async throws -> String {
-        struct Receipt: Decodable { var default_upload_node_id: String }
-        let result: Receipt = try await write(Self.base + "/account/upload-target", "PATCH", ["node_id": id])
-        guard result.default_upload_node_id == id else { throw SkiffError.invalidResponse }
-        return result.default_upload_node_id
+        struct Receipt: Decodable { @RequiredField var default_upload_node_id: String? }
+        let target: String? = id.isEmpty ? nil : id
+        let result: Receipt = try await write(Self.base + "/account/upload-target", "PATCH",
+                                              ["node_id": target as Any? ?? NSNull()])
+        guard result.default_upload_node_id == target else { throw SkiffError.invalidResponse }
+        return id
     }
     private func uploadMultipart(_ path: String, data: Data, filename: String, mime: String, botID: String,
                                  sessionID: String, clientUploadID: String) async throws -> (Data, HTTPURLResponse) {

@@ -20,7 +20,6 @@ extension AppState {
             guard self.session == session, self.workspace.cursor == original else { throw CancellationError() }
             let projection = try page.projection(data)
             var value = projection.applying(to: previous)
-            for i in value.nodes.indices { value.nodes[i].projectedHost = true }
             if let target = page.uploadTarget { value.defaultUploadNodeID = target ?? "" }
             else if full { value.defaultUploadNodeID = "" }
             result = value
@@ -97,10 +96,7 @@ extension AppState {
         if let pending = hosts.pendingWelcome, first.first_session_id == pending,
            conversations.contains(where: { $0.id == pending && $0.botID == id }) {
             hosts.pendingWelcome = nil
-            hosts.awaitingFirst = false
-            hosts.firstDraft = FirstPaiDraft()
-            hosts.selectedHost = nil
-            navigationRequest = Destination(id: id, conversation: pending)
+            if !hosts.awaitingFirst { navigationRequest = Destination(id: id, conversation: pending) }
         }
         guard hosts.awaitingFirst else { return }
         hosts.awaitingFirst = false
@@ -162,7 +158,14 @@ extension HostPage {
         }
         root["nodes"] = nodes
         root["bots"] = bots
-        return try decoder.decode(Repository.Snapshot.self, from: JSONSerialization.data(withJSONObject: root))
+        var value = try decoder.decode(Repository.Snapshot.self, from: JSONSerialization.data(withJSONObject: root))
+        value.nodes = value.nodes?.map { node in
+            var projected = node
+            projected.projectedHost = true
+            projected.hostSelfUpdate = snapshot.nodes[node.id]?.self_update
+            return projected
+        }
+        return value
     }
 }
 

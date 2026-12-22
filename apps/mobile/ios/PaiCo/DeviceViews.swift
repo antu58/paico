@@ -155,7 +155,7 @@ struct NodeListRow: View {
                             }
                         }
                         HStack(spacing: 6) {
-                            if node.isCloud {
+                            if node.isCloud, state.hosts == nil {
                                 if let usage = state.workspace.account?.cloud_storage, usage.quota_bytes > 0 {
                                     Text(usage.usedLabel(p) + " / " + usage.bytes(usage.quota_bytes, p)).monospacedDigit()
                                 } else {
@@ -177,7 +177,7 @@ struct NodeListRow: View {
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("skiff-node-row-" + node.id)
-            if !node.isCloud { NodeRowMenu(node: node).padding(.trailing, compact ? 0 : 6) }
+            if !node.isCloud, state.hosts == nil || state.hosts?.current?.nodes[node.id]?.owned == true { NodeRowMenu(node: node).padding(.trailing, compact ? 0 : 6) }
         }
         .background(compact ? (selected ? SkiffTheme.selectionBg : Color.clear) : ProfileStyle.card,
                     in: RoundedRectangle(cornerRadius: compact ? 8 : 16, style: .continuous))
@@ -615,13 +615,15 @@ struct NodeDetail: View {
     }
 
     private func detail(_ node: Node) -> some View {
-        VStack(spacing: 0) {
+        let host = state.hosts?.current?.nodes[node.id]
+        let legacy = state.hosts == nil
+        return VStack(spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
                     // Device information section
                     VStack(alignment: .leading, spacing: 8) {
-                        SkiffSectionHeader(node.isCloud ? p.text("个人云空间", "Personal Cloud Space") : p.text("设备信息", "Device information"))
-                        if node.isCloud {
+                        SkiffSectionHeader(legacy && node.isCloud ? p.text("个人云空间", "Personal Cloud Space") : p.text("设备信息", "Device information"))
+                        if legacy, node.isCloud {
                             ProfileGroup { StorageBreakdown(usage: state.workspace.account?.cloud_storage).padding(15) }
                         } else {
                             SkiffGroupedCard {
@@ -674,7 +676,7 @@ struct NodeDetail: View {
                         }
                     }
 
-                    if node.type == "desktop", node.isOwnedPersistentDevice {
+                    if node.isOwnedPersistentDevice, legacy ? node.type == "desktop" : host?.capabilities?.working_folders == true {
                         VStack(alignment: .leading, spacing: 10) {
                             DeviceHelpHeading(title: p.text("工作文件夹授权", "Working folders"),
                                 label: p.text("工作文件夹使用说明", "About working folders"),
@@ -695,16 +697,27 @@ struct NodeDetail: View {
                         }
                     }
 
-                    if node.isCloud {
+                    if let host {
+                        state.hostExtensions?.view(.nodeDetail, nodeID: node.id)
+                        if host.device_type == "cloud", let agents = host.agents, !agents.isEmpty {
+                            VStack(alignment: .leading, spacing: 10) {
+                                SkiffSectionHeader(p.text("智能体", "Agents"))
+                                ForEach(agents, id: \.id) { agent in
+                                    Label(agent.name, systemImage: "sparkles")
+                                }
+                            }
+                        }
+                    } else if legacy, node.isCloud {
                         CloudPanel().id(state.workspace.account?.user_id)
                     }
 
-                    if node.showsDeviceTools, let account = state.workspace.account {
+                    if node.showsDeviceTools, legacy || (!node.isCloud && host?.owned == true && node.tools != nil), let account = state.workspace.account {
                         DeviceToolsSection(controller: state.deviceTools, node: node)
                             .id([account.user_id, account.subject, node.id])
                     }
 
-                    if !node.isCloud, node.supportsAgents {
+                    if !node.isCloud, node.supportsAgents,
+                       legacy || (host?.online == true && host?.capabilities?.configure_agents == true) {
                         VStack(alignment: .leading, spacing: 10) {
                             HStack(spacing: 0) {
                                 DeviceHelpHeading(title: p.text("智能体", "Agents"),
@@ -790,7 +803,7 @@ struct NodeDetail: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                if !node.isCloud && !node.isBrowser {
+                if !node.isCloud && !node.isBrowser, legacy || host?.owned == true {
                     NodeDetailMenu(controller: state.transfers, node: node, localID: state.localNodeID,
                                    importFile: { importing = true }, openTerminal: { terminal = true },
                                    openDesktop: { desktop = true }, openUpdate: { maintenance = DeviceMaintenance(state, node) },

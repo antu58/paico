@@ -52,6 +52,24 @@ final class HostSetupTests: XCTestCase {
             add(shot)
         }
 
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let state = AppState(preferences: p, gateway: try Gateway(Gateway.local), transport: MockProtocol.session(), storage: storage)
+        state.enableHostClient()
+        state.loading = false
+        let hosts = try XCTUnwrap(state.hosts)
+        let examples = try HostVectors.http()
+        func install(_ key: String) async throws {
+            let data = MockProtocol.json(try XCTUnwrap(examples[key]?["body"]))
+            hosts.reset(HostExample.account)
+            _ = hosts.receive(.ready, from: HostExample.account)
+            try await hosts.refresh { _ in data }
+            let page = try JSONDecoder().decode(HostPage.self, from: data)
+            let base = Workspace(account: Account(subject: "fixture", user_id: HostExample.account.userID))
+            state.workspace = try page.projection(data).applying(to: base)
+            XCTAssertEqual(state.workspace.bots.count, hosts.current?.bots.count)
+            XCTAssertEqual(state.workspace.nodes.count, hosts.current?.nodes.count)
+        }
+
         for language in [Language.zh, .en] {
             p.language = language
             let tablet = UIDevice.current.userInterfaceIdiom == .pad
@@ -76,6 +94,21 @@ final class HostSetupTests: XCTestCase {
             }
             show(FirstPaiForm(draft: draft, host: "Home Studio", create: { _ in XCTFail() }))
             try await capture("first")
+            try await install("first")
+            show(HostLanding(hosts: hosts).environmentObject(state))
+            try await capture("landing")
+            try await install("complete")
+            show(NavigationStack { WorkspaceList(area: .bots) }.environmentObject(state))
+            try await capture("chats")
+            let bot = try XCTUnwrap(state.workspace.bots.first)
+            show(NavigationStack { MemberInformation(bot: bot) }.environmentObject(state))
+            try await capture("details")
+            show(NavigationStack { WorkspaceList(area: .nodes) }.environmentObject(state))
+            try await capture("devices")
+            try await install("managed")
+            let node = try XCTUnwrap(state.workspace.nodes.first)
+            show(NavigationStack { NodeDetail(node: node) }.environmentObject(state))
+            try await capture("managed")
         }
 
         let probe = MemoryProbe()

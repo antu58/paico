@@ -331,6 +331,10 @@ private final class HostStream: URLProtocol {
         client?.urlProtocol(self, didLoad: Data("event: ready\ndata: {\"protocol_version\":1,\"requires_snapshot\":true}\n\n".utf8))
     }
     override func stopLoading() { Self.lock.withLock { if Self.live === self { Self.live = nil } } }
+    static func finish() {
+        guard let stream = lock.withLock({ live }) else { return XCTFail("Missing stream") }
+        stream.client?.urlProtocolDidFinishLoading(stream)
+    }
     static func send(_ frame: String) {
         guard let stream = lock.withLock({ live }) else { return XCTFail("Missing stream") }
         stream.client?.urlProtocol(stream, didLoad: Data(frame.utf8))
@@ -338,6 +342,20 @@ private final class HostStream: URLProtocol {
 }
 
 extension HostWorkspaceTests {
+    func testChatRequiresExplicitOwnedHostGrant() async throws {
+        let workspace = Sample.connected()
+        let examples = try HostVectors.http()
+        let full = try XCTUnwrap(examples["complete"]?["body"] as? [String:Any])
+        for key in ["host_protocol", "owned", "capabilities"] {
+            var page = full
+            var nodes = try XCTUnwrap(page["nodes"] as? [[String:Any]])
+            nodes[0][key] = nil
+            page["nodes"] = nodes
+            try await workspace.refresh { _ in MockProtocol.json(page) }
+            XCTAssertFalse(workspace.canChat(Sample.bot), key)
+        }
+    }
+
     func testRemoteHostSessionAndCreation() async throws {
         try await exerciseRemoteHost(firstStatus: 409)
     }
@@ -384,6 +402,9 @@ extension HostWorkspaceTests {
                         result["sessions"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode([chat]))
                     }
                     return (200, MockProtocol.json(result))
+                case "/api/v1/account/upload-target":
+                    XCTAssertEqual(request.httpMethod, "PATCH")
+                    return (200, MockProtocol.json(try XCTUnwrap(examples["clear_upload"]?["body"])))
                 case "/api/v1/bots/first":
                     XCTAssertEqual(request.httpMethod, "POST")
                     sent += 1
@@ -431,6 +452,7 @@ extension HostWorkspaceTests {
         XCTAssertEqual(lock.withLock { memoryReads }, 0)
         XCTAssertEqual(state.workspace.bots.first?.name, "小禾")
         guard firstStatus == 409 else { return }
+        XCTAssertTrue(hosts.canChat(Sample.bot))
         let scope = try XCTUnwrap(hosts.memoryScope(botID: Sample.bot))
         let content = try await hosts.readMemory(scope, using: state.readHostMemory)
         XCTAssertTrue(content.contains("周报"))
@@ -440,15 +462,32 @@ extension HostWorkspaceTests {
         try await state.saveHostChoice(choice, scope: configuration)
         try await waitFor { hosts.current != nil }
         XCTAssertEqual(lock.withLock { edits }, 1)
+        await state.changeUploadTarget("")
+        XCTAssertNil(state.uploadPreferenceError)
+        XCTAssertEqual(state.workspace.defaultUploadNodeID, "")
+        state.setDraftText("Unsent fixture", sessionID: sid)
         let beforeEvent = try XCTUnwrap(hosts.memoryScope(botID: Sample.bot))
         HostStream.send("id: 7\nevent: node.updated\ndata: {\"event_id\":\"7\",\"type\":\"node.updated\",\"user_id\":\"\(uid)\",\"resource_type\":\"node\",\"resource_id\":\"desk-1\",\"occurred_at\":\"2026-12-22T03:00:00Z\",\"payload\":{}}\n\n")
         try await waitFor { hosts.memoryScope(botID: Sample.bot) != beforeEvent }
         try await waitFor { hosts.current != nil }
+        let beforeDisconnect = try XCTUnwrap(hosts.memoryScope(botID: Sample.bot))
+        HostStream.finish()
+        try await waitFor { hosts.current == nil }
+        XCTAssertFalse(hosts.canChat(Sample.bot))
+        XCTAssertNil(hosts.memoryScope(botID: Sample.bot))
+        try await waitFor { hosts.current != nil }
+        XCTAssertNotEqual(hosts.memoryScope(botID: Sample.bot), beforeDisconnect)
+        XCTAssertEqual(state.draftText(for: sid), "Unsent fixture")
+        do {
+            try await state.saveHostChoice(choice, scope: configuration)
+            XCTFail("A stale catalog must not submit another PATCH")
+        } catch { XCTAssertEqual(lock.withLock { edits }, 1) }
         await state.setSceneActive(false)
         XCTAssertNil(hosts.current)
         XCTAssertEqual(state.conversations.first?.id, sid)
         state.resetWorkspace()
         XCTAssertNil(hosts.account)
         XCTAssertNil(hosts.memoryScope(botID: Sample.bot))
+        XCTAssertEqual(state.draftText(for: sid), "")
     }
 }

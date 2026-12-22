@@ -38,7 +38,11 @@ extension AppState {
     }
 
     func changeUploadTarget(_ id: String) async {
-        guard id == DeviceFileRef.cloud || workspace.nodes.contains(where: { $0.id == id && $0.isUploadComputer }) else { return }
+        let computer = workspace.nodes.contains { $0.id == id && $0.isUploadComputer }
+        if let hosts {
+            guard let snapshot = hosts.current, id.isEmpty ||
+                (computer && snapshot.nodes[id]?.supports_file_transfer == true && snapshot.nodes[id]?.owned == true) else { return }
+        } else if id != DeviceFileRef.cloud && !computer { return }
         uploadPreferenceError = nil
         let account = workspace.account?.user_id, generation = draftGeneration
         do {
@@ -114,8 +118,15 @@ extension AppState {
             }
             guard validUpload(picked) else { return }
             let image = imageMIME != nil
-            let cloud = picked.target == DeviceFileRef.cloud
+            let cloud = hosts == nil && picked.target == DeviceFileRef.cloud
             let computer = workspace.nodes.first { $0.id == picked.target && $0.isUploadComputer }
+            if !image, let hosts {
+                let device = hosts.current?.nodes[picked.target]
+                guard device?.owned == true, device?.supports_file_transfer == true, device?.online == true else {
+                    showUploadError(preferences.text("请重新选择在线设备。", "Choose an online device."), picked: picked)
+                    continue
+                }
+            }
             if !image && !cloud && computer?.online != true {
                 let device = computer?.displayName
                 showUploadError(device.map {

@@ -210,6 +210,7 @@ enum NewRecord: String, Identifiable {
 }
 
 struct WorkspaceList: View {
+    @State private var addingHost = false
     @EnvironmentObject private var p: Preferences
     @EnvironmentObject private var state: AppState
     @Environment(\.dismiss) private var dismiss
@@ -254,6 +255,23 @@ struct WorkspaceList: View {
                 }
             }
 
+            if area == .nodes, state.hosts != nil {
+                Button { addingHost = true } label: {
+                    Label(p.text("添加设备", "Add device"), systemImage: "plus")
+                        .frame(minHeight: 44)
+                }
+                .sheet(isPresented: $addingHost) {
+                    NavigationStack {
+                        HostSetup(addingDevice: true, downloadPage: state.gateway.downloadPage,
+                                  refresh: state.refreshHosts, extensions: state.hostExtensions)
+                            .toolbar {
+                                ToolbarItem(placement: .topBarTrailing) {
+                                    SkiffSheetButton(.close) { addingHost = false }
+                                }
+                            }
+                    }
+                }
+            }
             listContent
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -303,7 +321,7 @@ struct WorkspaceList: View {
         if isRoot && select == nil && !tabletRoot {
             ToolbarItem(placement: .topBarTrailing) { NotificationBell() }
         }
-        if area == .bots {
+        if area == .bots, state.hosts == nil || !w.bots.isEmpty {
             ToolbarItem(placement: .topBarTrailing) { add(.member, title: p.text("新建派派", "New Pai")) }
         }
         if area == .skills {
@@ -344,6 +362,8 @@ struct WorkspaceList: View {
                     Button(p.text("重试", "Retry")) { Task { await state.refresh() } }
                 }
             }
+        } else if area == .bots, w.bots.isEmpty, let hosts = state.hosts {
+            if embeddedSidebar { Color.clear } else { HostLanding(hosts: hosts) }
         } else if area == .bots && w.orderedMembers.isEmpty {
             SkiffEmptyState(title: p.text("暂无派派", "No Pais"), symbol: "person.crop.circle")
         } else if !search.isEmpty && !hasSearchResults {
@@ -411,10 +431,13 @@ struct WorkspaceList: View {
         let name = bot.displayName(chinese: p.chinese)
         let heading = HStack(spacing: SidebarGeometry.gap) {
             MemberAvatar(bot: bot, size: SidebarGeometry.avatarSize)
-            Text(name)
-                .font(.subheadline)
-                .foregroundStyle(SkiffTheme.paiHeading)
-                .lineLimit(1)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(name)
+                    .font(.subheadline)
+                    .foregroundStyle(SkiffTheme.paiHeading)
+                    .lineLimit(1)
+                if let hosts = state.hosts { HostOrigin(hosts: hosts, id: bot.id) }
+            }
             Spacer(minLength: 0)
         }
         .frame(minHeight: SidebarGeometry.controlWidth)
