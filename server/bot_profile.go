@@ -108,12 +108,6 @@ func (a *app) updateBotProfileTx(ctx context.Context, t *sql.Tx, p actor, bot st
 	if summary != nil {
 		require(len([]rune(*summary)) <= 120, 400, "summary too long")
 	}
-	replacePersona := false
-	if persona != nil {
-		var previous string
-		must(t.QueryRowContext(ctx, "SELECT persona FROM bots WHERE user_id=$1 AND id=$2", p.UserID, bot).Scan(&previous))
-		replacePersona = *persona != previous
-	}
 	if name != nil || summary != nil || persona != nil {
 		exec(ctx, t, "UPDATE bots SET name=coalesce($3,name),summary=coalesce($4,summary),persona=coalesce($5,persona) WHERE user_id=$1 AND id=$2", p.UserID, bot, name, summary, persona)
 	}
@@ -123,5 +117,4 @@ func (a *app) updateBotProfileTx(ctx context.Context, t *sql.Tx, p actor, bot st
 		asset := a.avatarAsset(canonical)
 		exec(ctx, t, "UPDATE bots SET avatar=$3,avatar_file_id=$4,avatar_filename=$5 WHERE user_id=$1 AND id=$2", p.UserID, bot, asset.ID, asset.FileID, asset.Filename)
 	}
-	a.syncSoulProfile(ctx, t, p.UserID, bot, replacePersona)
 }

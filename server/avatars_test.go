@@ -276,8 +276,9 @@ func TestAvatarSeedPreservesProfilesAndIsIdempotent(t *testing.T) {
 	nonAvatar := make([]string, len(bots))
 	for i, bot := range bots {
 		ids[i] = id()
-		exec(ctx, db, `INSERT INTO bots(user_id,id,name,summary,persona,avatar,avatar_file_id,avatar_filename,deleted_at)
-			VALUES($1,$2,$3,'profile','persona',$4,$5,$6,CASE WHEN $7 THEN now() ELSE NULL END)`, user, ids[i], fmt.Sprintf("Member %d", i), bot.raw, bot.file, bot.filename, bot.deleted)
+		seedTestHost(ctx, db, user)
+		exec(ctx, db, `INSERT INTO bots(host_node_id,user_id,id,name,summary,persona,avatar,avatar_file_id,avatar_filename,deleted_at)
+			VALUES('fixture-host',$1,$2,$3,'profile','persona',$4,$5,$6,CASE WHEN $7 THEN now() ELSE NULL END)`, user, ids[i], fmt.Sprintf("Member %d", i), bot.raw, bot.file, bot.filename, bot.deleted)
 		must(db.QueryRowContext(ctx, "SELECT (to_jsonb(b)-'avatar'-'avatar_file_id'-'avatar_filename')::text FROM bots b WHERE id=$1", ids[i]).Scan(&nonAvatar[i]))
 	}
 	// Fake the File Platform control and data plane. All but one PNG already
@@ -414,7 +415,7 @@ func TestRetiredAvatarsAreReadOnly(t *testing.T) {
 func TestBotAvatarWritesAndSequentialAllocation(t *testing.T) {
 	a := platformTestApp(t)
 	ctx := context.Background()
-	user := a.initUser(ctx, "platform-owner")
+	user := a.testOwner(t, "platform-owner")
 	catalog := a.avatars.catalog
 	assertAsset := func(row map[string]any, key string) {
 		t.Helper()
@@ -429,7 +430,7 @@ func TestBotAvatarWritesAndSequentialAllocation(t *testing.T) {
 	assertAsset(platformObject(t, callPlatform(t, a, "PATCH", ellaPath, "update_bots", `{"avatar":"mascot:cat"}`, false, 200)), "mascot:cat")
 	assertAsset(platformObject(t, callPlatform(t, a, "PATCH", ellaPath, "update_bots", `{"avatar":"mascot:ella"}`, false, 200)), ellaAvatarID)
 	for i := 1; i < 29; i++ {
-		row := platformObject(t, callPlatform(t, a, "POST", "/api/v1/bots", "create_bots", fmt.Sprintf(`{"name":"Member %d"}`, i), false, 201))
+		row := platformObject(t, callPlatform(t, a, "POST", "/api/v1/bots", "create_bots", fmt.Sprintf(`{"host_node_id":"fixture-host","name":"Member %d"}`, i), false, 201))
 		index := i - 1
 		if index >= len(ordinaryAvatarIDs) {
 			index = i % len(ordinaryAvatarIDs)
@@ -440,18 +441,20 @@ func TestBotAvatarWritesAndSequentialAllocation(t *testing.T) {
 	// its canonical ID on a pre-backfill account.
 	newUser := id()
 	exec(ctx, a.db, "INSERT INTO users(id,subject) VALUES($1,$2)", newUser, "avatar-alias-owner")
-	exec(ctx, a.db, "INSERT INTO bots(user_id,id,name,avatar,avatar_file_id,avatar_filename) VALUES($1,$2,'old','mascot:A1','','')", newUser, id())
-	exec(ctx, a.db, "INSERT INTO bots(user_id,id,name,avatar,avatar_file_id,avatar_filename,deleted_at) VALUES($1,$2,'deleted','mascot:D1','','',now())", newUser, id())
+	seedTestHost(ctx, a.db, newUser)
+	exec(ctx, a.db, "INSERT INTO bots(host_node_id,user_id,id,name,avatar,avatar_file_id,avatar_filename) VALUES('fixture-host',$1,$2,'old','mascot:A1','','')", newUser, id())
+	seedTestHost(ctx, a.db, newUser)
+	exec(ctx, a.db, "INSERT INTO bots(host_node_id,user_id,id,name,avatar,avatar_file_id,avatar_filename,deleted_at) VALUES('fixture-host',$1,$2,'deleted','mascot:D1','','',now())", newUser, id())
 	if got := a.projectAvatar(ctx, a.db, newUser, "", ""); got != "mascot:product" {
 		t.Fatalf("alias and deleted allocation: %s", got)
 	}
-	row := platformObject(t, callPlatform(t, a, "POST", "/api/v1/bots", "create_bots", `{"name":"Alias","avatar":"mascot:H1"}`, false, 201))
+	row := platformObject(t, callPlatform(t, a, "POST", "/api/v1/bots", "create_bots", `{"host_node_id":"fixture-host","name":"Alias","avatar":"mascot:H1"}`, false, 201))
 	assertAsset(row, "mascot:cat")
 	path := "/api/v1/bots/" + row["id"].(string)
 	assertAsset(platformObject(t, callPlatform(t, a, "PATCH", path, "update_bots", `{"avatar":"mascot:J1"}`, false, 200)), "mascot:jellyfish")
 	assertAsset(platformObject(t, callPlatform(t, a, "PATCH", path, "update_bots", `{"avatar":"mascot:ember"}`, false, 200)), "mascot:ember")
 	for _, raw := range []string{`"mascot:D1"`, `"mascot:scallop"`, `"mascot:unknown"`, `"mascot:ella"`, `""`, `null`, `123`} {
-		callPlatform(t, a, "POST", "/api/v1/bots", "create_bots", `{"name":"Invalid","avatar":`+raw+"}", false, 400)
+		callPlatform(t, a, "POST", "/api/v1/bots", "create_bots", `{"host_node_id":"fixture-host","name":"Invalid","avatar":`+raw+"}", false, 400)
 		callPlatform(t, a, "PATCH", path, "update_bots", `{"avatar":`+raw+"}", false, 400)
 	}
 	assertAsset(platformObject(t, callPlatform(t, a, "GET", path, "get_bots", "", false, 200)), "mascot:ember")

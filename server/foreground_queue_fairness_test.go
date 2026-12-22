@@ -12,16 +12,15 @@ func TestForegroundAccountFairness(t *testing.T) {
 	ctx, db, d := f.ctx, f.a.db, f.a.foregroundDispatcher()
 	enqueue := func(p actor, bot string) string {
 		s := f.a.createChatSession(ctx, db, p, bot, "queue")
-		m := id()
-		exec(ctx, db, `INSERT INTO session_messages(id,session_id,role,content,status,created_at)
-			VALUES($1,$2,'user','queued input','queued',clock_timestamp())`, m, s)
-		return m
+		api := foregroundTestAPI{t, f.a, p, bot, s}
+		return api.call(f.a.plainChat, "POST", bot, string(mustJSON(map[string]any{"client_message_id": id(), "session_id": s, "explicit_queue": true, "message": "queued input"})), "", 202)["message_id"].(string)
 	}
 	other := actor{UserID: id(), Subject: id(), Expires: f.p.Expires}
 	otherBot := id()
 	exec(ctx, db, "INSERT INTO users(id,subject) VALUES($1,$2)", other.UserID, other.Subject)
-	exec(ctx, db, `INSERT INTO bots(user_id,id,name,avatar_file_id,avatar_filename) VALUES($1,$2,'other','seed','seed.webp')`, other.UserID, otherBot)
-
+	seedTestHost(ctx, db, other.UserID)
+	exec(ctx, db, `INSERT INTO bots(host_node_id,user_id,id,name,avatar_file_id,avatar_filename) VALUES('fixture-host',$1,$2,'other','seed','seed.webp')`, other.UserID, otherBot)
+	f.a.connectTestHost(t, other)
 	// Same-account backlog predates every other input. Concurrent claims
 	// can consume at most one slot for it, and must retain account FIFO.
 	var backlog []string

@@ -116,7 +116,7 @@ var connectorURLCredentials = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://[^\s
 // Preserve message formatting while removing recognizable secrets and the
 // exact turn capability before releasing text to an external service.
 func (a *app) connectorText(body, token string) string {
-	body = strings.ReplaceAll(redactWebhookText(body, a.runtimeSecret), "\x00", "")
+	body = strings.ReplaceAll(redactWebhookText(body, a.sourceSecret), "\x00", "")
 	if token != "" {
 		body = strings.ReplaceAll(body, token, "[redacted]")
 	}

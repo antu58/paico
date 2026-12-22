@@ -1,8 +1,8 @@
-# `runtime/bot-runtime/` — 派派对话运行时镜像与扩展
+# 派派对话运行时
 
-派派按 Core 授权使用 Pi 1.10.0 单轮 RPC 或 Google 登录对应的 Agy。设备执行仍由独立节点负责。详见[模型账号与受控登录](../../docs/okf/services/云端模型与受控登录.md)。
+开源入口为 Node 24 的 `host.mjs`，由 [node-runner](../../node-runner/README.md) 在每轮独立目录中通过 stdio 调用，不开 HTTP 端口。CLI 只输出文本或结构化工具请求；本地主本写入由宿主校验证据，业务工具必须经 Core `tool.call` 授权。镜像构建仅将 `actions/` 的纯契约交给 Go 服务。
 
-运行时在 Compose 私有网络监听 8090。Core 默认使用 `BOT_RUNTIME_URL=http://skiff-bot-runtime:8090` 与 `BOT_RUNTIME_SECRET` 调用。会话按用户、派派与上下文隔离，文件保存在派派数据卷。Worker 由独立的 Go 节点运行。
+## 旧镜像与扩展参考（不在开源启动链）
 
 云空间由 Core按用户策略分配，设备点对点文件传输不计入云空间。前后台轮次均在独立目录推理和流式输出，沿用各自的工具权限与历史受众。发布时短暂取得用户写入租约，复核文件净增量后先安装历史、再发布答复缓存；失败时清理暂存。超额返回 `CLOUD_STORAGE_QUOTA_EXCEEDED`。普通模型会话请求以会话当前活动轮次 ID 作为 `turn_id`，以原用户消息 ID 作为可选 `message_id` 保存成功答复缓存（旧请求未提供 `message_id` 时仍使用 `turn_id`）。缓存计入云空间；响应丢失后重新请求同一消息返回原答复而非重复模型调用。租约与 Go 写入串行协调，不阻塞仅查询或派发工具。
 

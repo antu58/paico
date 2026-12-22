@@ -31,18 +31,17 @@ func TestWorkspaceBaselineFreshAndIdempotent(t *testing.T) {
 	must(migrate(db))
 
 	var count int
-	must(db.QueryRow("SELECT count(*) FROM platform_cloud_agents WHERE NOT enabled AND engine IN ('codex','claude','agy','zcode','gemini','copilot','cursor','kimi')").Scan(&count))
-	if count != len(cloudExternalEngines) {
-		t.Fatalf("cloud agent seed count %d", count)
+	if exists(ctx, db, "SELECT FROM pg_tables WHERE schemaname=current_schema() AND (tablename LIKE 'cloud_%' OR tablename IN ('platform_cloud_agents','memory_revisions','bot_memory_events','memory_upkeep_state'))") {
+		t.Fatal("cloud or memory tables in core")
 	}
 	var generation string
 	must(db.QueryRow("SELECT generation::text FROM workspace_sync_meta WHERE singleton").Scan(&generation))
-	exec(ctx, db, "UPDATE platform_cloud_agents SET enabled=true WHERE engine='agy'")
 
 	user, bot, session, message := id(), id(), id(), id()
 	exec(ctx, db, "INSERT INTO users(id,subject) VALUES($1,$1)", user)
-	exec(ctx, db, "INSERT INTO bots(user_id,id,name,avatar_file_id,avatar_filename) VALUES($1,$2,'fixture','fixture','fixture.png')", user, bot)
-	exec(ctx, db, "INSERT INTO bot_sessions(id,user_id,bot_id,chat_engine,external_session_id) VALUES($1,$2,$3,'agy','native-ref')", session, user, bot)
+	seedTestHost(ctx, db, user)
+	exec(ctx, db, "INSERT INTO bots(host_node_id,user_id,id,name,avatar_file_id,avatar_filename) VALUES('fixture-host',$1,$2,'fixture','fixture','fixture.png')", user, bot)
+	exec(ctx, db, "INSERT INTO bot_sessions(id,user_id,bot_id,chat_engine) VALUES($1,$2,$3,'agy')", session, user, bot)
 	exec(ctx, db, "INSERT INTO session_messages(id,session_id,role,content) VALUES($1,$2,'user','transcript')", message, session)
 	must(migrate(db))
 	must(migrate(db))
@@ -50,9 +49,8 @@ func TestWorkspaceBaselineFreshAndIdempotent(t *testing.T) {
 	if count != 1 || !exists(ctx, db, "SELECT 1 FROM schema_migrations WHERE version='001_initial.sql' AND checksum=$1", digest(string(body))) {
 		t.Fatal("baseline ledger/checksum mismatch")
 	}
-	if !exists(ctx, db, "SELECT 1 FROM platform_cloud_agents WHERE engine='agy' AND enabled") ||
-		!exists(ctx, db, "SELECT 1 FROM workspace_sync_meta WHERE singleton AND generation::text=$1", generation) ||
-		!exists(ctx, db, "SELECT 1 FROM bot_sessions s JOIN session_messages m ON m.session_id=s.id WHERE s.id=$1 AND s.chat_engine='agy' AND s.external_session_id='native-ref' AND m.content='transcript'", session) {
+	if !exists(ctx, db, "SELECT 1 FROM workspace_sync_meta WHERE singleton AND generation::text=$1", generation) ||
+		!exists(ctx, db, "SELECT 1 FROM bot_sessions s JOIN session_messages m ON m.session_id=s.id WHERE s.id=$1 AND s.chat_engine='agy' AND m.content='transcript'", session) {
 		t.Fatal("restart reset workspace generation, agent settings or session history")
 	}
 	exec(ctx, db, "UPDATE schema_migrations SET checksum='old-fixture' WHERE version='001_initial.sql'")
@@ -143,7 +141,8 @@ func TestWorkspaceDeltaCommittedLocalProjections(t *testing.T) {
 		p := actor{UserID: id(), Subject: id(), Expires: time.Now().Add(time.Hour)}
 		bot, first, second := id(), id(), id()
 		exec(ctx, db, "INSERT INTO users(id,subject) VALUES($1,$2)", p.UserID, p.Subject)
-		exec(ctx, db, "INSERT INTO bots(user_id,id,name,avatar_file_id,avatar_filename) VALUES($1,$2,'test','fixture','fixture.png')", p.UserID, bot)
+		seedTestHost(ctx, db, p.UserID)
+		exec(ctx, db, "INSERT INTO bots(host_node_id,user_id,id,name,avatar_file_id,avatar_filename) VALUES('fixture-host',$1,$2,'test','fixture','fixture.png')", p.UserID, bot)
 		dir := filepath.Join(a.root, p.UserID, "bots", bot)
 		must(os.MkdirAll(dir, 0700))
 		must(os.WriteFile(filepath.Join(dir, "MEMORY.md"), nil, 0600))
@@ -353,7 +352,7 @@ func TestWorkspaceDeltaPendingOwnerTaskEdits(t *testing.T) {
 	session := activity["session_id"].(string)
 	call("POST", "/sessions/"+session+"/read", "readChatSession", "", 200)
 	// Neither an unrelated pending card nor another owner's same-ID task belongs in the delta.
-	other := actor{Subject: "other", UserID: a.initUser(ctx, "other")}
+	other := actor{Subject: "other", UserID: a.testOwner(t, "other")}
 	tx(ctx, a.db, func(t *sql.Tx) {
 		for owner, taskID := range map[actor]string{p: id(), other: key} {
 			exec(ctx, t, `INSERT INTO items(user_id,id,title,status) VALUES($1,$2,'Other','needs-you')`, owner.UserID, taskID)

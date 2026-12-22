@@ -23,7 +23,7 @@ func (a *app) proposeAdmission(ctx context.Context, t *sql.Tx, user, bot, channe
 	mustUnlessNoRows(err)
 	p := actor{UserID: user}
 	must(t.QueryRowContext(ctx, "SELECT subject FROM users WHERE id=$1", user).Scan(&p.Subject))
-	a.checkQuota(ctx, t, user, int64(len(goal)))
+
 	lang := userLanguage(ctx, t, user)
 	title := map[string]string{"im": localized(lang, "外部消息执行请求", "External message execution request"), "shared": localized(lang, "共享访客执行请求", "Guest execution request")}[channel]
 	session := a.createChatSession(ctx, t, p, bot, title)
@@ -52,7 +52,7 @@ func (a *app) requestExternalAdmission(ctx context.Context, c callContext, i inp
 // The decision, its one child grant and the durable command commit together.
 // Only this owner-only endpoint can mint the latter. No external text is
 // replayed as an owner instruction, even on a retry after a crash.
-func decideAdmission(ctx context.Context, t *sql.Tx, p actor, session, task, activity, approval, status string) {
+func decideAdmission(ctx context.Context, t *sql.Tx, p actor, session, task, activity, approval, status string, preflight *foregroundJob) {
 	var goal, origin string
 	var version int
 	err := t.QueryRowContext(ctx, `SELECT a.scope_json->>'goal',a.origin,a.policy_version FROM admissions a JOIN decisions d ON (d.user_id,d.id,d.task_id,d.session_id,d.task_epoch)=(a.user_id,a.decision_id,a.task_id,a.session_id,a.task_epoch)
@@ -79,7 +79,10 @@ func decideAdmission(ctx context.Context, t *sql.Tx, p actor, session, task, act
 		queueIngress(ctx, t, command, session, goal, origin, command, task)
 		return
 	}
-	exec(ctx, t, `INSERT INTO session_messages(id,session_id,role,content,status,queue_input) VALUES($1,$2,'user',$3,'queued','{"source":{"kind":"admission"}}')`, command, session, goal)
+	require(preflight != nil && preflight.host != nil, 409, "host reservation required")
+	frame := preflight.host.frame
+	exec(ctx, t, `INSERT INTO session_messages(id,session_id,role,content,status,queue_input) VALUES($1,$2,'user',$3,'queued',
+ jsonb_build_object('source','{"kind":"admission"}'::jsonb,'host_connection_id',$4::text,'host_epoch',$5::bigint))`, command, session, goal, frame.ConnectionID, frame.HostEpoch)
 }
 
 type admissionCommand struct{ ID, Task, Goal, Origin string }

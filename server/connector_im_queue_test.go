@@ -2,10 +2,7 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"net/http"
-	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -25,9 +22,8 @@ type imFixture struct {
 func newIMFixture(t *testing.T) *imFixture {
 	t.Helper()
 	a := platformTestApp(t)
-	configureTestCLI(a)
 	ctx := context.Background()
-	p := actor{Subject: "platform-owner", UserID: a.initUser(ctx, "platform-owner"), Expires: time.Now().Add(time.Hour)}
+	p := actor{Subject: "platform-owner", UserID: a.testOwner(t, "platform-owner"), Expires: time.Now().Add(time.Hour)}
 	var bot string
 	must(a.db.QueryRow("SELECT id FROM bots WHERE user_id=$1 AND kind='secretary'", p.UserID).Scan(&bot))
 	return &imFixture{a: a, p: p, ctx: ctx, t: t, bot: bot}
@@ -175,22 +171,15 @@ func approveAndFinish(t *testing.T, a *app, ctx context.Context, source string) 
 	if j == nil || j.Session != session {
 		t.Fatal("missing bounded turn")
 	}
-	var count int
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var body map[string]any
-		must(json.NewDecoder(r.Body).Decode(&body))
-		if r.URL.Path != "/chat" || body["workspace_write_mode"] != "ingress" || body["source_task_id"] != task {
-			t.Error("unbound model invocation")
-		}
-		count++
-		jsonOut(w, 200, map[string]string{"text": "private result"})
-	}))
-	defer server.Close()
-	a.runtimeURL = server.URL
-	a.collaborationDispatcher().runJob(ctx, j)
+	data, _, finish := a.startTestCard(t, j)
+	c := j.hostJob.host.call
+	if c.WorkspaceWriteMode != "ingress" || c.SourceTaskID != task || data.MemoryMode != "read_only" || len(data.History) != 0 {
+		t.Fatal("unbound model invocation")
+	}
+	finish("private result")
 	a.settleIngress(ctx)
-	if count != 1 || !exists(ctx, a.db, "SELECT FROM admissions WHERE id=$1 AND finalized_at IS NOT NULL", approval) {
-		t.Fatal("unsettled approval", count)
+	if !exists(ctx, a.db, "SELECT FROM admissions WHERE id=$1 AND finalized_at IS NOT NULL", approval) {
+		t.Fatal("unsettled approval")
 	}
 }
 
@@ -265,31 +254,24 @@ func TestIMCannotUseCrossSessionWorkerTools(t *testing.T) {
 			f := newIMFixture(t)
 			e := f.external(kind, "p2p")
 			exec(f.ctx, f.a.db, "UPDATE connectors SET trust_mode='bot_judged' WHERE id=$1", e.ConnectorID)
-			seedPrivateMemory(f.a, f.p.UserID, f.bot)
 			f.submit(e, "summarize")
 			j := f.a.collaborationDispatcher().claim(f.ctx)
 			if j == nil {
 				t.Fatal("missing autonomous turn")
 			}
-			var token string
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				var in map[string]any
-				must(json.NewDecoder(r.Body).Decode(&in))
-				token, _ = in["token"].(string)
-				if in["ingress_mode"] != botJudged || !strings.Contains(in["memory"].(string), privateHome) {
-					t.Error("missing read projection")
-				}
-				cf := collaborationFixture{a: f.a, ctx: f.ctx, p: f.p, t: t}
-				for _, tool := range []string{"dispatch_worker", "send_to_bot", "forward_to_session", "save_memory", "create_schedule", "send_connector_message", "update_project_task"} {
-					cf.tool(token, tool, nil, 403)
-				}
-				cf.tool(token, "read_memory_index", nil, 200)
-				cf.tool(token, "ask_project_task", map[string]any{"question": "confirm?"}, 200)
-				jsonOut(w, 200, map[string]string{"text": ""})
-			}))
-			defer server.Close()
-			f.a.runtimeURL = server.URL
-			f.a.collaborationDispatcher().runJob(f.ctx, j)
+			data, token, _ := f.a.startTestCard(t, j)
+			if j.hostJob.host.call.TrustMode != botJudged || data.MemoryMode != "read_only" || len(data.History) != 0 {
+				t.Fatal("unsafe read projection")
+			}
+			cf := collaborationFixture{a: f.a, ctx: f.ctx, p: f.p, t: t}
+			for _, tool := range []string{"dispatch_worker", "send_to_bot", "forward_to_session", "save_memory", "create_schedule", "send_connector_message", "update_project_task"} {
+				cf.tool(token, tool, nil, 403)
+			}
+			cf.tool(token, "read_memory_index", nil, 403)
+			cf.tool(token, "ask_project_task", map[string]any{"question": "confirm?"}, 200)
+			if !f.a.collaborationDispatcher().saveOutcome(j, chatModelReply{}, nil) {
+				t.Fatal("uncommitted card")
+			}
 			f.a.settleIngress(f.ctx)
 			if token == "" || exists(f.ctx, f.a.db, "SELECT FROM session_messages WHERE session_id=$1 AND role='assistant' AND NOT EXISTS(SELECT FROM decisions d WHERE (d.session_id,d.id)=(session_messages.session_id,session_messages.id))", j.Session) ||
 				!exists(f.ctx, f.a.db, "SELECT FROM decisions WHERE session_id=$1 AND kind='task-question' AND status='pending'", j.Session) || f.a.imDispatcher().workReply(f.ctx) {

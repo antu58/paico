@@ -134,9 +134,18 @@ def verify_search_contract(contract):
     }, error)
 
 
-def verify_session_engine_switch_contract(contract):
+def verify_host_contract(contract):
+    for route in contract["business_routes"]:
+        for op in route["operations"]:
+            path = op["path_template"]
+            if path.startswith(("/api/v1/cloud/", "/api/v1/admin/cloud-", "/internal/")) or path in (
+                "/api/v1/chat-resources", "/api/v1/me/token-usage",
+            ) or (path == "/api/v1/bots/{id}/memory" and op["method"] != "GET"):
+                raise SystemExit("Unexpected legacy operation in Core contract")
     _verify_skiff_operations(contract, {
-        ("GET", "/api/v1/chat-resources", "listChatResources"),
+        ("POST", "/api/v1/bots/first", "createFirstPai"),
+        ("GET", "/api/v1/nodes/{nodeId}", "getNode"),
+        ("GET", "/api/v1/bots/{id}/memory", "getMemory"),
         ("PATCH", "/api/v1/bots/{id}", "update_bots"),
         ("PATCH", "/api/v1/sessions/{id}/state", "updateChatSession"),
         ("GET", "/api/v1/mcp-servers", "listMCPServers"),
@@ -144,9 +153,7 @@ def verify_session_engine_switch_contract(contract):
         ("PATCH", "/api/v1/mcp-servers/{id}", "updateMCPServer"),
         ("POST", "/api/v1/mcp-servers/{id}/refresh", "refreshMCPServer"),
         ("DELETE", "/api/v1/mcp-servers/{id}", "deleteMCPServer"),
-        ("GET", "/api/v1/cloud/agents", "listUserCloudAgents"),
-        ("PATCH", "/api/v1/cloud/preferences", "updateCloudPreferences")
-    }, "Chat resources and preference changes must require skiff.access in the Core runtime contract")
+    }, "Host and preference changes must require skiff.access in the Core contract")
 
 
 def verify_memory_upkeep_contract(contract):
@@ -165,8 +172,8 @@ def verify_workspace_control_contract(contract):
 
 
 
-def verify_cloud_chat_admin_gateway(gateway):
-    path = "/api/v1/admin/cloud-providers"
+def verify_admin_gateway(gateway):
+    path = "/api/v1/admin"
     routes = [r for r in gateway["system_routes"] if path.startswith(r["path_prefix"])]
     route = max(routes, key=lambda r: len(r["path_prefix"]), default={})
     if (route.get("path_prefix") != "/api/v1/admin"
@@ -174,7 +181,7 @@ def verify_cloud_chat_admin_gateway(gateway):
             or route.get("auth_mode") != "disabled"
             or route.get("forward_access_key") is not True
             or route.get("strip_prefix", False)):
-        raise SystemExit("Cloud providers must reach Core with the administrator Bearer credential")
+        raise SystemExit("Admin requests must reach Core with the administrator Bearer credential")
 
 
 def verify_browser_session_gateway(gateway, host):

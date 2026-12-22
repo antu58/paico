@@ -46,7 +46,9 @@ SKIFF_TOKEN="$(cat deploy/local/.local/access.token)" ./bin/node-runner -config 
 
 Server 是自有 Linux、macOS 或 Windows 上的常驻客户端，只需出站 HTTPS/WSS，不需要图形桌面、数据库或 Docker。保留稳定的 `node_id` 和私有持久 `state_dir`，在上述配置里增加 `"device_type":"server"`、`"host_node"`（同捆 Node 24 可执行文件绝对路径）和 `"host_module"`（同版 `runtime/bot-runtime/host.mjs` 绝对路径）。这两个路径只由本机管理员配置，文件须来自受信套件，不能放在可交给 Worker 改写的工作目录。编译可用 `CGO_ENABLED=0 go build -o bin/node-runner ./node-runner`。
 
-本人在该机独立登录。以同一配置执行 `node-runner -config <路径> -local-cli install -agent claude`，将 install 换为 login、probe 可在本机交互登录、核验。由本机服务管理器守护 `node-runner -config <路径>`，通过受保护的环境注入设备票、私有标准输入续票，不写进配置、日志或启动链接。在线后可用同样的 `-local-cli enable -agent claude` 和本人票显式启用。首次就绪可在设备列表核对归属并命名首派。当前只有托管 Claude Code 声明受限对话能力，其他执行适配器仍可做 Worker；未配运行时只按原节点能力工作。
+本人在该机独立登录。以同一配置执行 `node-runner -config <路径> -local-cli install -agent claude`，将 install 换为 login、probe 可在本机交互登录、核验。由本机服务管理器守护 `node-runner -config <路径>`，通过受保护的环境注入设备票、私有标准输入续票，不写进配置、日志或启动链接。在线后可用同样的 `-local-cli enable -agent claude` 和本人票显式启用。首次就绪可在设备列表核对归属并命名首派。未配运行时只按原节点能力工作。
+
+受限聊天仅启用就绪的托管 Claude Code（2.1.0 起）、Codex 0.179.0 和 Gemini CLI 0.74.1。Claude Code 清空工具和 MCP、关闭斜线命令；Codex 忽略用户配置与规则，禁用内建命令、图像、插件和子代理；Gemini CLI 使用独立配置目录、空工具集和拒绝全部调用的管理策略。Agy 1.6.2 的计划模式与终端沙箱不能证明任意文件读取已禁用，只用于 Worker。未经验证的 Codex、Gemini CLI 版本同样不声明 `supports_chat`。更新后按实际版本重新核对，不能改用 PATH 或别的引擎。
 
 工作文件夹不是聊天前提。限本机受保护的守护进程 stdin 每行一个 JSON，例如 `{"folders":{"id":"11111111111111111111111111111111","action":"add","paths":["/absolute/project"]}}`；list 查询，remove 撤销单根。读取对应的 `SKIFF_FOLDERS` 回执；绝不把该输入代理给远端。撤销会重验队列并停止关联执行，不能依靠协议上报的目录授权。
 

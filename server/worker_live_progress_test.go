@@ -45,13 +45,15 @@ func connectProgressFixture(t *testing.T, f *collaborationFixture, node string, 
 func TestInspectWorkerProgressRPC(t *testing.T) {
 	f := newCollaborationFixture(t)
 	deviceTurnInput(f.ctx, f.a.db, f.origin, f.turn, id())
-	f.a.nodes = map[string]*nodeConn{}
+	if f.a.nodes == nil {
+		f.a.nodes = map[string]*nodeConn{}
+	}
 	ws, n := connectProgressFixture(t, f, "desk", true)
 	legacy, _ := connectProgressFixture(t, f, "legacy", false)
 	worker := f.worker(f.origin, f.bots[0], "desk", "running")
 	terminal := f.worker(f.origin, f.bots[0], "desk", "succeeded")
 	exec(f.ctx, f.a.db, "UPDATE workers SET log_summary='final summary' WHERE id=$1", terminal)
-	offline := f.worker(f.origin, f.bots[0], "cloud", "queued")
+	offline := f.worker(f.origin, f.bots[0], "worker", "queued")
 	old := f.worker(f.origin, f.bots[0], "legacy", "running")
 	otherSession := f.a.createChatSession(f.ctx, f.a.db, f.p, f.bots[1], "Other")
 	other := f.worker(otherSession, f.bots[1], "desk", "running")
@@ -63,7 +65,8 @@ func TestInspectWorkerProgressRPC(t *testing.T) {
 	foreign := actor{UserID: id(), Subject: id(), Expires: f.p.Expires}
 	exec(f.ctx, f.a.db, "INSERT INTO users(id,subject) VALUES($1,$2)", foreign.UserID, foreign.Subject)
 	foreignBot := id()
-	exec(f.ctx, f.a.db, "INSERT INTO bots(user_id,id,name,avatar_file_id,avatar_filename) VALUES($1,$2,'Foreign','seed','seed.webp')", foreign.UserID, foreignBot)
+	seedTestHost(f.ctx, f.a.db, foreign.UserID)
+	exec(f.ctx, f.a.db, "INSERT INTO bots(host_node_id,user_id,id,name,avatar_file_id,avatar_filename) VALUES('fixture-host',$1,$2,'Foreign','seed','seed.webp')", foreign.UserID, foreignBot)
 	foreignSession := f.a.createChatSession(f.ctx, f.a.db, foreign, foreignBot, "Foreign")
 	exec(f.ctx, f.a.db, "UPDATE bot_sessions SET active_turn_id=$2,status='running' WHERE id=$1", foreignSession, f.turn)
 	f.direct(f.cap(foreign, foreignBot, foreignSession, f.turn), "inspect_worker_progress", args(worker), 403)

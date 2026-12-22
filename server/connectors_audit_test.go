@@ -31,7 +31,7 @@ func (f *collaborationFixture) approveConnectorSend(token string, args map[strin
 			r.Header.Set("X-Skiff-Item", item)
 		}
 		w := httptest.NewRecorder()
-		f.a.handler().ServeHTTP(w, r)
+		f.a.toolTestHandler().ServeHTTP(w, r)
 		return w
 	}
 	const path = "/internal/tools/use_action"
@@ -141,7 +141,7 @@ func TestLongConnectorApprovalShowsConversation(t *testing.T) {
 	r := httptest.NewRequest("POST", "/internal/v1/approvals", strings.NewReader(string(mustJSON(map[string]any{"operation": "tool", "target": "skiff", "action": "connectors.send", "args_digest": digest(id()), "item_digest": digest(id()), "connector_id": key, "session_id": target, "timeout_seconds": 1}))))
 	r.Header.Set("Authorization", "Bearer "+f.sender)
 	w := httptest.NewRecorder()
-	f.a.handler().ServeHTTP(w, r)
+	f.a.toolTestHandler().ServeHTTP(w, r)
 	if w.Code != 200 {
 		t.Fatal(w.Code)
 	}

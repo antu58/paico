@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -23,7 +22,7 @@ func TestCanonicalResourceRoutes(t *testing.T) {
 		operations[r.Method+" "+r.Path] = r.Op
 	}
 	for _, retired := range []string{
-		"GET /api/v1/chat/resources", "GET /api/v1/cloud-agents", "PATCH /api/v1/cloud-agents", "PATCH /api/v1/sessions/{id}", "POST /api/v1/tasks/{id}/done",
+		"GET /api/v1/chat/resources", "GET /api/v1/cloud-agents", "PATCH /api/v1/cloud-agents", "GET /api/v1/chat-resources", "GET /api/v1/cloud/agents", "PATCH /api/v1/cloud/preferences", "PATCH /api/v1/sessions/{id}", "POST /api/v1/tasks/{id}/done",
 		"GET /api/v1/projects/{id}/tasks", "POST /api/v1/projects/{id}/tasks", "POST /api/v1/tasks/{id}/complete", "POST /api/v1/tasks/{id}/cancel",
 		"POST /api/v1/items", "PATCH /api/v1/items/{id}", "DELETE /api/v1/items/{id}", "DELETE /api/v1/tasks/{id}", "POST /api/v1/bots/{id}/tool-chat",
 		"POST /api/v1/projects/bootstrap", "POST /api/v1/project-groups/bootstrap", "POST /api/v1/sessions/{id}/group-question",
@@ -38,7 +37,7 @@ func TestCanonicalResourceRoutes(t *testing.T) {
 	}
 	for _, current := range []string{
 		"GET /api/v1/secrets", "POST /api/v1/secrets", "PATCH /api/v1/secrets/{id}", "DELETE /api/v1/secrets/{id}", "POST /api/v1/secrets/{id}/reveal",
-		"GET /api/v1/chat-resources", "GET /api/v1/cloud/agents", "PATCH /api/v1/cloud/preferences", "PATCH /api/v1/sessions/{id}/state", "PATCH /api/v1/tasks/{id}",
+		"PATCH /api/v1/sessions/{id}/state", "PATCH /api/v1/tasks/{id}",
 		"POST /api/v1/bots/{id}/connectors/{connectorId}/test", "POST /api/v1/webhooks/inbound/{publicId}",
 		"HEAD /api/v1/users/{userId}/avatar/{sha256}", "GET /api/v1/workers/{id}/skills/{skill}/{version}",
 	} {
@@ -57,8 +56,6 @@ func TestDeletedAccountFencesBackgroundWork(t *testing.T) {
 	socket := connect("device")
 	session := a.createChatSession(ctx, a.db, p, bot, "test")
 	worker := reauditInsertWorker(a, p, bot, "device", "codex", "running", session)
-	secret := digest(id())
-	t.Setenv("CLOUD_NODE_SECRET", secret)
 	if exists(ctx, a.db, "SELECT FROM users WHERE id=$1 AND avatar_file_id IS NOT NULL", p.UserID) {
 		t.Fatal("fixture must not depend on an avatar")
 	}
@@ -80,51 +77,13 @@ func TestDeletedAccountFencesBackgroundWork(t *testing.T) {
 	if inbound() != 202 {
 		t.Fatal("active webhook admission failed")
 	}
-	inventory := func(tag string, want int) string {
-		r := httptest.NewRequest("GET", "/internal/cloud-node/users", nil)
-		r.Header.Set("Authorization", "Bearer "+secret)
-		r.Header.Set("If-None-Match", tag)
+	for _, path := range []string{"/internal/cloud-node/users", "/internal/v1/authorization/check", "/internal/tools/dispatch_worker"} {
 		w := httptest.NewRecorder()
-		a.handler().ServeHTTP(w, r)
-		if w.Code != want || w.Header().Get("ETag") == "" {
-			t.Fatalf("inventory status %d", w.Code)
+		a.handler().ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+		if w.Code != 404 {
+			t.Fatalf("legacy route %s: %d", path, w.Code)
 		}
-		if want == 304 {
-			if w.Body.Len() != 0 {
-				t.Fatal("304 included credentials")
-			}
-		} else {
-			var users map[string]string
-			must(json.Unmarshal(w.Body.Bytes(), &users))
-			if (users[p.UserID] != "") != (tag == "") {
-				t.Fatal("incorrect cloud node membership")
-			}
-		}
-		return w.Header().Get("ETag")
 	}
-	before := inventory("", 200)
-	// Register a runtime request, then verify deletion cancels actual work,
-	// not just future schedule claims.
-	started := make(chan struct{})
-	release := make(chan struct{})
-	runtime := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		close(started)
-		select {
-		case <-r.Context().Done():
-		case <-release:
-		}
-	}))
-	defer runtime.Close()
-	defer close(release)
-	a.runtimeURL = runtime.URL
-	done := make(chan error, 1)
-	go func() { _, err := a.runtimeRequest(ctx, "/chat", map[string]any{"user_id": p.UserID}); done <- err }()
-	select {
-	case <-started:
-	case <-time.After(5 * time.Second):
-		t.Fatal("runtime not started")
-	}
-	inventory(before, 304)
 	router := DomainEventRouter{app: a}
 	msg := nats.NewMsg(identityEventSubject)
 	event := id()
@@ -146,17 +105,7 @@ func TestDeletedAccountFencesBackgroundWork(t *testing.T) {
 	if !exists(ctx, a.db, "SELECT FROM workers WHERE user_id=$1 AND id=$2 AND status='canceled'", p.UserID, worker) {
 		t.Fatal("worker still active")
 	}
-	select {
-	case err := <-done:
-		if !errors.Is(err, context.Canceled) {
-			t.Fatalf("active call not canceled: %T", err)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("runtime call still active")
-	}
-	after := inventory(before, 200)
 	must(emit(a.issuer))
-	inventory(after, 304)
 	callPlatform(t, a, "GET", "/api/v1/workspace", "workspaceSnapshot", "", false, 403)
 	if a.owner(ctx, a.db, p) || inbound() != 403 {
 		t.Fatal("access survived deletion")
@@ -172,13 +121,6 @@ func TestDeletedAccountFencesBackgroundWork(t *testing.T) {
 	}
 	if exists(ctx, a.db, "SELECT FROM bound_ingress WHERE user_id=$1", p.UserID) {
 		t.Fatal("stale webhook claimed")
-	}
-	r := httptest.NewRequest("GET", "/", nil)
-	r.Header.Set("Authorization", "Bearer "+tenantNodeToken(secret, p.UserID))
-	w := httptest.NewRecorder()
-	recoverHTTP(a.nodeAuth(func(http.ResponseWriter, *http.Request) { t.Fatal("stale credentials accepted") }, nil)).ServeHTTP(w, r)
-	if w.Code != 403 {
-		t.Fatal(w.Code)
 	}
 }
 

@@ -25,7 +25,7 @@ const (
 	workspaceCheckpointInterval = 30 * time.Minute
 )
 
-var workspaceDomains = []string{"onboarding", "bots", "notifications", "schedules", "projects", "groups", "skills", "workers", "collaborations", "sessions", "nodes", "profile", "cloud_setup"}
+var workspaceDomains = []string{"onboarding", "bots", "notifications", "schedules", "projects", "groups", "skills", "workers", "collaborations", "sessions", "nodes", "profile"}
 
 // A cursor records transaction visibility, not the maximum outbox ID. A
 // transaction may allocate its outbox ID before another transaction commits;
@@ -166,9 +166,6 @@ func (s *workspaceSelection) apply(kind, resource, id, session string) bool {
 		s.add("profile")
 	case "node", "node_agent":
 		s.add("nodes")
-		if id == "cloud" {
-			s.add("cloud_setup")
-		}
 	case "session":
 		if id == "" {
 			return false
@@ -181,15 +178,9 @@ func (s *workspaceSelection) apply(kind, resource, id, session string) bool {
 		s.addSession(session)
 		s.messageIDs[session] = append(s.messageIDs[session], id)
 	case "attachment":
-		s.add("nodes") // Cloud storage includes retained attachments.
 		if session != "" {
 			s.addSession(session)
 		}
-	case "workspace":
-		if kind != "cloud_storage.updated" {
-			return false
-		}
-		s.add("nodes")
 	case "bot", "project", "project_group":
 		// Read-only connector bindings also derive validity from these
 		// member/project/group relationships.
@@ -220,7 +211,7 @@ func readWorkspaceChanges(ctx context.Context, t *sql.Tx, before, after workspac
 			SELECT d.session_id || '/' || d.id FROM decisions d JOIN items i ON (i.user_id,i.id,i.epoch)=(d.user_id,d.task_id,d.task_epoch)
 			WHERE d.user_id=e.user_id AND d.task_id=e.resource_id AND d.kind='item-decision' AND d.status='pending'
 		) END FROM event_outbox e
-		WHERE user_id=$1 AND type <> 'token_usage.updated' AND transaction_id >= pg_snapshot_xmin($2::pg_snapshot)
+		WHERE user_id=$1 AND transaction_id >= pg_snapshot_xmin($2::pg_snapshot)
 		AND transaction_id < pg_snapshot_xmax($3::pg_snapshot)
 		AND NOT pg_visible_in_snapshot(transaction_id,$2::pg_snapshot)
 		AND pg_visible_in_snapshot(transaction_id,$3::pg_snapshot) LIMIT $4`, after.User, before.Snapshot, after.Snapshot, workspaceDeltaLimit+1)
@@ -311,9 +302,6 @@ func pruneWorkspaceChanges(ctx context.Context, db *sql.DB) error {
 		return err
 	}
 	if due {
-		if _, err = t.ExecContext(ctx, "DELETE FROM token_usage WHERE occurred_at < now() - interval '90 days'"); err != nil {
-			return err
-		}
 		if _, err = t.ExecContext(ctx, `DELETE FROM event_outbox WHERE payload IS NULL AND transaction_id < pg_snapshot_xmax($1::pg_snapshot) AND pg_visible_in_snapshot(transaction_id,$1::pg_snapshot)`, checkpoint); err != nil {
 			return err
 		}

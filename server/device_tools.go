@@ -75,22 +75,16 @@ func (a *app) deviceToolsAPI(w http.ResponseWriter, r *http.Request) {
 	require(!errors.Is(err, sql.ErrNoRows), 404, "device not found")
 	must(err)
 	require(owner == p.Subject, 403, "device owner mismatch")
-	require(hardwareDevice(kind) && (node == "cloud") == (kind == "cloud"), 409, toolUnavailable)
+	require(kind == "desktop" || kind == "server", 409, toolUnavailable)
 	tool, sid := r.PathValue("tool"), r.PathValue("session_id")
 	list := func(tools []protocol.DeviceTool) { jsonOut(w, 200, map[string]any{"node_id": node, "tools": tools}) }
 	if r.Method == "GET" && sid == "" {
-		if node == "cloud" {
-			tools := a.cloudTools(ctx, p.UserID, online)
-			require(len(tools) > 0, 503, toolUnavailable)
-			list(tools)
+		var tools []protocol.DeviceTool
+		_ = json.Unmarshal(raw, &tools)
+		if len(tools) == 0 {
+			list([]protocol.DeviceTool{})
 		} else {
-			var tools []protocol.DeviceTool
-			_ = json.Unmarshal(raw, &tools)
-			if len(tools) == 0 {
-				list([]protocol.DeviceTool{})
-			} else {
-				list(protocol.PublicTools(tools, online))
-			}
+			list(protocol.PublicTools(tools, online))
 		}
 		return
 	}
@@ -111,38 +105,25 @@ func (a *app) deviceToolsAPI(w http.ResponseWriter, r *http.Request) {
 			action, frame = "start", protocol.ToolLoginStart
 		}
 	}
-	require(online || node == "cloud" && action != "start", 409, "DEVICE_TOOL_OFFLINE: 设备离线")
+	require(online, 409, "DEVICE_TOOL_OFFLINE: 设备离线")
 	var result protocol.DeviceToolLogin
-	if node == "cloud" {
-		if action == "logout" {
-			defer a.toolLocks.lock(p.UserID)()
-		}
-		code := a.cliCall(ctx, p.UserID, "POST", "/device-tools", map[string]string{"action": action, "tool": tool, "session_id": sid}, &result)
-		require(code != 404, 404, "DEVICE_TOOL_LOGIN_NOT_FOUND: 登录会话不存在")
-		require(code != 409, 409, "DEVICE_TOOL_BUSY: 请检查登录状态后再试")
-		require(code == 200, 503, toolUnavailable)
+	a.nodesMu.Lock()
+	n := a.nodes[nodeKey(p.UserID, node)]
+	a.nodesMu.Unlock()
+	require(n != nil && n.generation == generation && n.expiresAt.Load() > time.Now().UnixNano(), 409, "DEVICE_TOOL_OFFLINE: 设备离线")
+	require(n.toolSupported, 409, toolUnavailable)
+	m := n.deviceRPC(ctx, protocol.Message{Type: frame, Tool: tool, SessionID: sid}, 20*time.Second, "DEVICE_TOOL")
+	require(m.Error != "not_found", 404, "DEVICE_TOOL_LOGIN_NOT_FOUND: 登录会话不存在")
+	require(m.Error != "busy", 409, "DEVICE_TOOL_BUSY: 请稍后重试")
+	require(m.Error == "" && m.Tool == tool, 502, toolUnavailable)
+	if action == "logout" {
+		result.Tools = m.Tools
 	} else {
-		a.nodesMu.Lock()
-		n := a.nodes[nodeKey(p.UserID, node)]
-		a.nodesMu.Unlock()
-		require(n != nil && n.generation == generation && n.expiresAt.Load() > time.Now().UnixNano(), 409, "DEVICE_TOOL_OFFLINE: 设备离线")
-		require(n.toolSupported, 409, toolUnavailable)
-		m := n.deviceRPC(ctx, protocol.Message{Type: frame, Tool: tool, SessionID: sid}, 20*time.Second, "DEVICE_TOOL")
-		require(m.Error != "not_found", 404, "DEVICE_TOOL_LOGIN_NOT_FOUND: 登录会话不存在")
-		require(m.Error != "busy", 409, "DEVICE_TOOL_BUSY: 请稍后重试")
-		require(m.Error == "" && m.Tool == tool, 502, toolUnavailable)
-		if action == "logout" {
-			result.Tools = m.Tools
-		} else {
-			require(m.ToolLogin != nil, 502, toolUnavailable)
-			result = *m.ToolLogin
-		}
+		require(m.ToolLogin != nil, 502, toolUnavailable)
+		result = *m.ToolLogin
 	}
 	if action == "logout" {
 		require(len(result.Tools) > 0, 502, toolUnavailable)
-		if node == "cloud" {
-			storeDeviceTools(ctx, a.db, p.UserID, node, result.Tools)
-		}
 		list(protocol.PublicTools(result.Tools, online))
 		return
 	}
@@ -157,11 +138,6 @@ func (a *app) deviceToolsAPI(w http.ResponseWriter, r *http.Request) {
 		require(protocol.ValidToolChallenge(result.Tool, result.AuthURL, result.UserCode), 502, toolUnavailable)
 	}
 	if result.Status == "completed" {
-		// The runtime also notifies on completion without an open browser.
-		// Reconcile a missed callback from the current account, never an old session.
-		if node == "cloud" && len(result.Tools) > 0 && !jsonEqualTools(raw, result.Tools) {
-			a.cloudTools(ctx, p.UserID, online)
-		}
 		result.Tools = protocol.PublicTools(result.Tools, online)
 		require(slices.ContainsFunc(result.Tools, func(t protocol.DeviceTool) bool { return t.ID == tool && t.LoggedIn }), 502, toolUnavailable)
 	} else {

@@ -27,6 +27,19 @@ python3 tests/run.py e2e/lifeline/beta-lifeline-smoke.mjs --case C1 --dry-run
 
 直接断言与问答分开：独占临时 PostgreSQL 已就绪时 `go test -count=1 -v ./server -run '^TestMCPResourceAndActions$'`；dev 只读预检 `python3 tests/run.py api/chat/verify.py check`。核对实际命中、断言和跳过数，不只看退出码。
 
+## Host v1
+
+使用独占 PostgreSQL 16、Redis 7.4 和 Node 24。定向检查不能代替全量 race。双 WS 用隔离托管 CLI 替身，不能作为真实供应商登录证明。
+
+```sh
+go test -race -count=1 ./packages/host ./node-runner ./server -run '^Test(Host.*|CoreWithoutCloud|LegacySourceTags|WorkspaceBaselineFreshAndIdempotent|WorkspaceMemoryBoundary|ForegroundQueueFIFOAttachmentsAndRecovery|ForegroundStopInterruptFenceAndPreserveWork|ChatIntentReceipt)$'
+node --test runtime/bot-runtime/host.test.mjs
+npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
+python3 -m unittest discover -s deploy
+```
+
+检查未知 CLI、版本变更、原生读写与命令请求被拒；宿主断线后 409、同键重放、队列失效、在线只读记忆不进工作台，以及 H1 派工到 E2 后撤销文件夹授权。`TestSessionAttachmentsPostgres` 验证本轮附件只传引用、重试复用及删除撤销；`TestFoundationAdmissionAndAgyRouting` 验证原卡授权和独立设备派工。下方旧云服务与 Core 记忆写入用例仅供迁移对照，不代表当前接口。
+
 ## 分组索引
 
 ### API 与真实问答

@@ -106,7 +106,6 @@ func (a *app) createResource(ctx context.Context, c callContext, tool string, i 
 	}
 	result := func() map[string]any { return map[string]any{"message_id": rec.Card.ID, "rev": rec.Card.Rev} }
 	if tool == "publish_artifact" {
-		defer a.releaseWriter(a.storageLease(ctx, user))
 		rec.Card.Kind = "artifact"
 	} else {
 		// A replay must not re-inspect a source that has since moved.
@@ -136,7 +135,7 @@ func (a *app) createResource(ctx context.Context, c callContext, tool string, i 
 			types := map[string]string{".html": "text/html", ".htm": "text/html", ".svg": "image/svg+xml", ".txt": "text/plain", ".md": "text/markdown"}
 			require(protocol.ValidUploadName(name) && !strings.HasPrefix(name, ".") && !strings.Contains(name, ":") && types[ext] == i.str("mime_type") && !strings.ContainsRune(body, 0), 400, "invalid artifact")
 			require(len(body) <= 64<<10 && len(rec.Card.Versions) < 50, 413, "TOO_LARGE: artifact limit")
-			a.checkQuota(ctx, t, user, int64(len(body)))
+
 			rec.Card.Versions = append(rec.Card.Versions, artifactVersion{len(rec.Card.Versions) + 1, resourceFile{name, int64(len(body)), i.str("mime_type")}})
 		} else {
 			for n, item := range rec.Card.Items {
@@ -153,7 +152,7 @@ func (a *app) createResource(ctx context.Context, c callContext, tool string, i 
 		}
 		if rec.Card.Kind == "artifact" {
 			exec(ctx, t, `INSERT INTO artifact_versions(user_id,message_id,version,body) VALUES($1,$2,$3,$4)`, user, rec.Card.ID, len(rec.Card.Versions), i.raw("content"))
-			exec(ctx, t, storageEventSQL, user)
+
 		}
 		if c.pass().direct {
 			changed(ctx, t, `UPDATE session_messages SET queue_input=queue_input||'{"effect_attempted":true}' WHERE session_id=$1 AND turn_id=$2 AND role='user'`, c.Session, c.Turn)

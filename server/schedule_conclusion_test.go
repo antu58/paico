@@ -64,8 +64,8 @@ func Test653ScheduleConclusion(t *testing.T) {
 			if strings.HasSuffix(mode, "silent") {
 				body = ""
 			}
-			for range 2 {
-				if !d.saveOutcome(j, chatModelReply{Text: body}, nil) {
+			for attempt := range 2 {
+				if d.saveOutcome(j, chatModelReply{Text: body}, nil) != (attempt == 0) {
 					t.Fatal("persist result")
 				}
 			}

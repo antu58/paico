@@ -32,19 +32,15 @@ func (d *collaborationDispatcher) signal() {
 }
 
 type collaborationJob struct {
-	hostJob                                                           *foregroundJob
-	ID, User, Collaboration, Kind, Body, Session, Bot, Turn           string
-	Name, Persona, ExternalID, Prompt, TargetWorker, TargetTask       string
-	Targeted                                                          bool
-	Actor                                                             actor
-	Target                                                            cloudChatTarget
-	EngineErr                                                         error
+	hostJob                                                 *foregroundJob
+	ID, User, Collaboration, Kind, Body, Session, Bot, Turn string
+	Prompt, TargetWorker, TargetTask                        string
+	Targeted                                                bool
+	Actor                                                   actor
+
 	WorkerID, Schedule, From, Parent, Task, Attachments, ResultStatus string
 	Attempts                                                          int
-	started                                                           time.Time
 }
-
-const receiptMaxAttempts = 3
 
 // The leader owns startup recovery. Never replay a possible mutation. A
 // request with children stays running without a lease until the exact child
@@ -56,10 +52,8 @@ func (a *app) recoverCollaborationTurns(ctx context.Context) {
 		for _, j := range jobs {
 			if collaborationBlocked(ctx, t, j.User, j.ID, j.Session) {
 				exec(ctx, t, "UPDATE task_cards SET turn_id=NULL,lease_until=NULL WHERE user_id=$1 AND id=$2", j.User, j.ID)
-			} else if exists(ctx, t, "SELECT FROM task_cards c JOIN bots b ON (b.user_id,b.id)=(c.user_id,c.to_bot_id) WHERE c.user_id=$1 AND c.id=$2 AND (c.effect_attempted OR b.host_node_id IS NOT NULL)", j.User, j.ID) {
-				settleCard(ctx, t, j.User, j.ID, "failed", localized(userLanguage(ctx, t, j.User), "处理已中断，请核对执行结果", "Interrupted. Check the result before retrying."), true)
 			} else {
-				exec(ctx, t, "UPDATE task_cards SET status='pending',turn_id=NULL,lease_until=NULL WHERE user_id=$1 AND id=$2 AND status='running'", j.User, j.ID)
+				settleCard(ctx, t, j.User, j.ID, "failed", localized(userLanguage(ctx, t, j.User), "处理已中断，请核对执行结果", "Interrupted. Check the result before retrying."), true)
 			}
 		}
 	})
@@ -129,21 +123,17 @@ const oldestReadyTurn = " ORDER BY q.created_at,q.created_seq LIMIT 1"
 
 func (d *collaborationDispatcher) claim(ctx context.Context) *collaborationJob {
 	var user, session, bot, subject, card string
-	var scheduled, hosted bool
+	var scheduled bool
 	collaborationReady := runnableCollaborationTurns + d.app.scheduleSlots() + noEarlierForeground
-	err := d.app.db.QueryRowContext(ctx, "SELECT q.user_id,q.target_session_id,q.origin='schedule',s.bot_id,u.subject,q.id,b.host_node_id IS NOT NULL"+collaborationReady+oldestReadyTurn).Scan(&user, &session, &scheduled, &bot, &subject, &card, &hosted)
+	err := d.app.db.QueryRowContext(ctx, "SELECT q.user_id,q.target_session_id,q.origin='schedule',s.bot_id,u.subject,q.id"+collaborationReady+oldestReadyTurn).Scan(&user, &session, &scheduled, &bot, &subject, &card)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
 	must(err)
 	var job *collaborationJob
-	var candidate *foregroundJob
-	var preflight hostError
-	if hosted {
-		candidate = &foregroundJob{bot: bot, session: session, turn: id(), messageID: card, p: actor{UserID: user, Subject: subject, Expires: time.Now().Add(11 * time.Minute)}}
-		preflight = d.app.offerHost(ctx, candidate, "internal")
-	}
-	d.app.cloudAgentTx(ctx, func(t *sql.Tx) {
+	candidate := &foregroundJob{bot: bot, session: session, turn: id(), messageID: card, p: actor{UserID: user, Subject: subject, Expires: time.Now().Add(11 * time.Minute)}}
+	preflight := d.app.offerHost(ctx, candidate, "internal")
+	tx(ctx, d.app.db, func(t *sql.Tx) {
 		userLock(ctx, t, user)
 		// Serialize the global count and claim across dispatcher instances.
 		if scheduled {
@@ -151,41 +141,36 @@ func (d *collaborationDispatcher) claim(ctx context.Context) *collaborationJob {
 		}
 		// Recheck under the same account lock used by foreground admission.
 		// Only runnable entries compete for the oldest slot in this session.
-		j := &collaborationJob{User: user, Turn: id(), Actor: actor{UserID: user, Expires: time.Now().Add(11 * time.Minute)}}
+		j := &collaborationJob{User: user, Turn: candidate.turn, Actor: candidate.p}
 		err := t.QueryRowContext(ctx, `SELECT q.id,coalesce(q.reply_to_card_id,q.id),q.kind,
        CASE WHEN q.kind='receipt' AND q.from_kind='pai' THEN coalesce((SELECT nullif(original.result_summary,'') FROM task_cards original
-          WHERE original.user_id=q.user_id AND original.id=q.reply_to_card_id),q.description) ELSE q.description END,q.target_session_id,s.bot_id,u.subject,b.name,b.persona,
+          WHERE original.user_id=q.user_id AND original.id=q.reply_to_card_id),q.description) ELSE q.description END,q.target_session_id,s.bot_id,u.subject,
        q.target_task_id IS NOT NULL OR q.target_worker_id IS NOT NULL,coalesce(q.target_worker_id,''),coalesce(q.target_task_id,''),
        CASE WHEN q.from_kind='device' THEN q.reply_to_card_id ELSE '' END,q.attempts,coalesce(q.schedule_id,''),q.from_kind,coalesce(q.parent_id,''),coalesce(q.task_id,''),q.attachments::text,
        coalesce((SELECT status FROM task_cards original WHERE original.user_id=q.user_id AND original.id=q.reply_to_card_id),'')
        `+collaborationReady+" AND q.user_id=$1 AND q.target_session_id=$2 AND (q.origin='schedule')=$3"+oldestReadyTurn+" FOR UPDATE OF s,q", user, session, scheduled).
-			Scan(&j.ID, &j.Collaboration, &j.Kind, &j.Body, &j.Session, &j.Bot, &j.Actor.Subject, &j.Name, &j.Persona, &j.Targeted, &j.TargetWorker, &j.TargetTask, &j.WorkerID, &j.Attempts, &j.Schedule, &j.From, &j.Parent, &j.Task, &j.Attachments, &j.ResultStatus)
+			Scan(&j.ID, &j.Collaboration, &j.Kind, &j.Body, &j.Session, &j.Bot, &j.Actor.Subject, &j.Targeted, &j.TargetWorker, &j.TargetTask, &j.WorkerID, &j.Attempts, &j.Schedule, &j.From, &j.Parent, &j.Task, &j.Attachments, &j.ResultStatus)
 		if err == sql.ErrNoRows {
 			return
 		}
 		must(err)
-		j.started = time.Now()
-		if hosted {
-			if j.ID != card || j.Bot != bot {
-				return
-			}
-			if preflight.code == "" {
-				preflight = d.app.recheckHost(ctx, t, candidate)
-			}
-			if preflight.code != "" {
-				settleCard(ctx, t, user, j.ID, "failed", preflight.code, false)
-				return
-			}
-			j.Turn = candidate.turn
-			j.hostJob = candidate
-			candidate.host.card = j
-			d.app.activateHost(ctx, t, candidate)
-		} else {
-			j.Target, j.EngineErr = d.app.resolveCloudChatTarget(ctx, t, user, j.Session)
-			j.ExternalID = j.Target.ExternalSessionID
-			changed(ctx, t, `UPDATE bot_sessions SET status='running',active_turn_id=$3,chat_engine=coalesce(chat_engine,$4),updated_at=now()
-        WHERE user_id=$1 AND id=$2 AND active_turn_id IS NULL`, user, j.Session, j.Turn, j.Target.Engine)
+
+		if j.ID != card || j.Bot != bot {
+			return
 		}
+		if preflight.code == "" {
+			preflight = d.app.recheckHost(ctx, t, candidate)
+		}
+		// An offline card is terminal, never a pending retry on reconnect.
+		if preflight.code != "" {
+			changed(ctx, t, "UPDATE task_cards SET status='running',turn_id=$3 WHERE user_id=$1 AND id=$2 AND status='pending'", user, j.ID, candidate.turn)
+			ingressOutcome(ctx, t, j.Session, candidate.turn, "", "failed")
+			settleCard(ctx, t, user, j.ID, "failed", preflight.code, false)
+			return
+		}
+		j.hostJob = candidate
+		candidate.host.card = j
+		d.app.activateHost(ctx, t, candidate)
 		changed(ctx, t, `UPDATE task_cards SET status='running',turn_id=$3,lease_until=now()+interval '11 minutes',started_at=coalesce(started_at,clock_timestamp()) WHERE user_id=$1 AND id=$2 AND status='pending'`, user, j.ID, j.Turn)
 		j.Prompt = d.prompt(ctx, t, j)
 		job = j
@@ -316,39 +301,8 @@ func (a *app) memberActiveWork(ctx context.Context, q querier, user, bot string,
 }
 
 func (d *collaborationDispatcher) runJob(parent context.Context, j *collaborationJob) {
-	if j.hostJob != nil {
-		j.hostJob.message = j.Prompt
-		d.app.startHost(j.hostJob)
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.WithValue(parent, collaborationContextKey{}, j.Schedule == "" && j.From != "admission"), 10*time.Minute)
-	defer cancel()
-	var reply chatModelReply
-	var runErr error
-	func() {
-		defer func() {
-			if v := recover(); v != nil {
-				runErr = fmt.Errorf("collaboration turn: %T", v)
-			}
-		}()
-		if j.EngineErr != nil {
-			runErr = j.EngineErr
-			return
-		}
-		d.app.checkQuota(ctx, d.app.db, j.User, int64(len(j.Prompt)))
-		if !d.app.startChatStream(ctx, j.Actor, j.Bot, j.Session, j.Turn) {
-			runErr = errors.New("turn canceled")
-			return
-		}
-		reply, runErr = d.app.invokePlainChatModel(ctx, j.Actor, j.Bot, j.Session, j.Turn, j.ID, j.Name, j.Persona, j.Prompt, j.Target, j.ExternalID, nil, j.From != "admission")
-	}()
-	for !d.saveOutcome(j, reply, runErr) {
-		select {
-		case <-parent.Done():
-			return
-		case <-time.After(2 * time.Second):
-		}
-	}
+	j.hostJob.message = j.Prompt
+	d.app.startHost(j.hostJob)
 }
 
 func (d *collaborationDispatcher) saveOutcome(j *collaborationJob, reply chatModelReply, runErr error) (ok bool) {
@@ -359,26 +313,24 @@ func (d *collaborationDispatcher) saveOutcome(j *collaborationJob, reply chatMod
 	}()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	streamStatus, replyID := "canceled", id()
-	if j.hostJob != nil {
-		replyID = foregroundReplyID(j.Session, j.Turn)
-	}
+	streamStatus, replyID := "canceled", foregroundReplyID(j.Session, j.Turn)
 	tx(ctx, d.app.db, func(t *sql.Tx) {
 		userLock(ctx, t, j.User)
-		if j.hostJob != nil && runErr == nil {
+		if runErr == nil {
 			h := j.hostJob.host
 			if !d.app.hostOwns(ctx, t, h.n, h.frame) || !h.live(ctx, t) {
 				return
 			}
 		}
-		var effect, expired bool
+		var expired bool
 		var state string
-		err := t.QueryRowContext(ctx, `SELECT c.status,c.effect_attempted,coalesce(c.lease_until<=now(),false) FROM task_cards c JOIN bot_sessions s ON (s.user_id,s.id,s.active_turn_id)=(c.user_id,c.target_session_id,c.turn_id)
-    WHERE c.user_id=$1 AND c.id=$2 AND c.turn_id=$3 FOR UPDATE OF c,s`, j.User, j.ID, j.Turn).Scan(&state, &effect, &expired)
+		err := t.QueryRowContext(ctx, `SELECT c.status,coalesce(c.lease_until<=now(),false) FROM task_cards c JOIN bot_sessions s ON (s.user_id,s.id,s.active_turn_id)=(c.user_id,c.target_session_id,c.turn_id)
+    WHERE c.user_id=$1 AND c.id=$2 AND c.turn_id=$3 FOR UPDATE OF c,s`, j.User, j.ID, j.Turn).Scan(&state, &expired)
 		mustUnlessNoRows(err)
 		if err != nil {
 			return
 		}
+		ok = true
 		if state == "running" && !exists(ctx, t, `SELECT FROM task_cards c WHERE user_id=$1 AND id=$2
  AND NOT EXISTS(SELECT FROM items i WHERE i.user_id=c.user_id AND i.id=c.task_id AND i.epoch<>c.task_epoch)
  AND (grant_ref IS NULL OR EXISTS(SELECT FROM live_ingress g WHERE g.user_id=c.user_id AND g.grant_id=c.grant_ref))`, j.User, j.ID) {
@@ -390,7 +342,6 @@ func (d *collaborationDispatcher) saveOutcome(j *collaborationJob, reply chatMod
 		}
 		if expired {
 			runErr = context.DeadlineExceeded
-			effect = true
 			reply = chatModelReply{}
 		}
 		blocked := collaborationBlocked(ctx, t, j.User, j.ID, j.Session)
@@ -419,12 +370,6 @@ func (d *collaborationDispatcher) saveOutcome(j *collaborationJob, reply chatMod
 			reply.Text = ""
 			reply.Thinking = ""
 		}
-		if j.hostJob == nil && runErr != nil && !effect && !blocked && j.EngineErr == nil && category.cliCode() == "" && j.Attempts+1 < receiptMaxAttempts && (category.retryable() || j.Kind == "receipt" || j.Schedule != "") {
-			changed(ctx, t, `UPDATE task_cards SET status='pending',turn_id=NULL,lease_until=NULL,attempts=attempts+1,available_at=clock_timestamp()+$4*interval '1 second' WHERE user_id=$1 AND id=$2 AND turn_id=$3`, j.User, j.ID, j.Turn, 2<<j.Attempts)
-			finishPlainChatMessageTx(ctx, t, j.Actor, j.Session, j.Turn, replyID, chatModelReply{}, false)
-			streamStatus = "failed"
-			return
-		}
 		stored := finishPlainChatMessageTx(ctx, t, j.Actor, j.Session, j.Turn, replyID, reply, runErr == nil, chatFailureReason(runErr, ""))
 		if reply.Text == "" {
 			replyID = ""
@@ -448,12 +393,12 @@ func (d *collaborationDispatcher) saveOutcome(j *collaborationJob, reply chatMod
 			}
 			status = "failed"
 			summary = systemMessage(userLanguage(ctx, t, j.User), chatFailureReason(runErr, "处理失败"))
-			if j.EngineErr != nil {
-				summary = d.app.collaborationSummary(j.EngineErr.Error(), 240)
-			}
 		}
 		settleCard(ctx, t, j.User, j.ID, status, summary, category.cliCode() != "")
 	})
+	if !ok {
+		return false
+	}
 	d.app.chatStreams.finish(j.User, j.Session, j.Turn, streamStatus, replyID)
 	d.app.foregroundDispatcher().signal()
 	d.app.scheduler().signal()

@@ -24,9 +24,8 @@ https://github.com/user-attachments/assets/d7915512-2bca-4181-a2a2-c8fc6f46c036
 - **Shared projects, lasting memory.** Pais working on the same project share its context. Each Pai also remembers your preferences and working habits across projects through its own long-term memory.
 - **[Tasks and activities](./docs/okf/data-models/个人工作台与项目模型.md#项目任务与动态).** Start without a project and link, move, or unlink the task later. Its number (e.g. `T-001`) stays the same. Track handoffs, device runs, and decisions together. Answer each request in the original conversation.
 - **The right machine for each job.** Use a single workspace to run tasks locally on your Mac, compute-intensive jobs on a GPU workstation, and server-side tasks on Linux. Access conversation attachments across clients and send files directly to connected computers and mobile devices.
-- **Choose models separately.** Administrators manage OAuth accounts, API keys and platform defaults. View or change the current chat provider, model, and thinking level in each Pai’s information panel. Adjustable models require a level. In **Devices → Cloud Computer**, check storage, enable agents, choose a default, and manage tools such as GitHub. Select an agent’s name to change its model and thinking level. Turning off all agents blocks new cloud tasks. Your isolated cloud computer runs Pi, or Agy for Google sign-in. Local jobs use your own CLI sign-ins and [approved folders](./node-runner/README.md#本机工作文件夹授权).
+- **Host a Pai on your own device.** Chat runs through a restricted managed CLI. Workers can run on another authorized computer.
 - **Manage remote MCP services alongside Skills.** Use the main navigation on wide screens or **Me → Extensions** on phones, even without a cloud computer. Clients sync the system time zone automatically; existing schedules keep their saved time zones.
-- **Token Usage.** In Settings, review reported tokens by Pai, device and model for today or the last 7 or 30 days. Only administrators see cloud plan balances.
 - **One workspace across platforms.** Pick up conversations, projects, and approvals on the web (including PWA), desktop (Electron), iOS/iPadOS, or Android. Connect a Pai to Feishu, WeCom, or a webhook, and schedule one-off or recurring tasks.
 
 <a name="本机快速启动"></a>
@@ -48,7 +47,7 @@ curl -fsS http://127.0.0.1:28130/__gateway/readyz
 - [Operations](http://127.0.0.1:28130/operations/) — Sign in to the workspace as the [local administrator](./deploy/local/README.md), then choose **Account Center → Operations**. Guests, non-admins and disabled accounts receive HTTP 404, not a login redirect.
 - [Local test inbox](http://127.0.0.1:28135/) — Retrieve email sign-in codes.
 
-For chat and cloud execution, add a [provider](./docs/okf/services/云端模型与受控登录.md) in `/operations/` and set both system defaults. New users can start without a provider sign-in.
+Connect a [desktop or headless Server](./node-runner/README.md) with a chat-ready managed CLI. Create the first Pai via `POST /api/v1/bots/first` with `name` and `host_node_id`. Login alone creates no Pai or virtual computer.
 
 ### Preview the web app
 
@@ -78,8 +77,8 @@ apps/
   mobile/ios/     SwiftUI app for iPhone and iPad (PaiCo.xcodeproj)
   mobile/android/ Kotlin and Jetpack Compose app (com.paico.mobile)
 server/           Go API, scheduler, and SSE notification service
-node-runner/      Execution and file transfer for computers and cloud hosts
-runtime/          Pai chat runtime and managed CLI sign-in (paico-bot-runtime)
+node-runner/      Pai host, Worker execution and file transfer
+runtime/          Node 24 chat adapter and actions contract
 skills/           Built-in skills and recommended skill seeds
 packages/         Shared protocols, libraries, and visual assets
 platform/         Five bundled Go modules
@@ -99,27 +98,23 @@ flowchart LR
     client["Clients: Web / Desktop / iOS / Android"]
     subgraph cloud["Cloud (self-hostable)"]
         core["Control plane: access and dispatch"]
-        pai["Pai: chat and planning"]
-        sandbox["Isolated cloud computer (optional)"]
-        core <--> pai
-        core <--> sandbox
     end
-    local["Your computer: lightweight runner and project files"]
+    local["Your device: Pai host, memory and Workers"]
     client <-->|Messages and approvals| core
-    core <-->|Jobs and results| local
+    core <-->|Host v1: turns, tool calls and jobs| local
 ```
 
 | Question | Cloud | Your computer |
 | --- | --- | --- |
-| Who handles a request? | A Pai plans the work. The control plane checks permissions and dispatches it. | A lightweight `node-runner` connects out to pick up jobs. |
-| Where does code run? | Choose the cloud computer to work in an isolated workspace for your account. | Choose your computer to use its project files, tools, and CLI sign-ins. |
+| Who handles a request? | Core checks permissions and dispatches work. | The host runs the selected managed CLI. |
+| Where does code run? | Core checks the target and grant. | Workers execute on the authorized device. |
 | Is my repo uploaded? | PaiCo receives messages, referenced file paths, progress, and result summaries. | Connecting does not upload your repo. Your CLI may send code snippets to its model provider. |
-| Where do files go? | Chat images are stored in the cloud. Other files from Web and mobile go to the cloud computer by default. | You can send those files directly to an online computer instead. Desktop references local non-image files and folders by path and metadata only. |
+| Where do files go? | Chat images use the file service. | Choose a receiving device for other files. |
 
 Read [DESIGN.md](./DESIGN.md) and reuse the platform Design Tokens when developing or reviewing UI and UX.
 
 - [Product & architecture knowledge base (OKF)](./docs/okf/index.md) · [System architecture](./docs/okf/decisions/架构选型与一期边界.md) · [Design system](./DESIGN.md) · [PaiCo design skill](./skills/recommended-seeds/paico-design/SKILL.md)
-- [Local Docker](./deploy/local/README.md) · [HTTPS deployment](./deploy/dev/README.md) · [Cloud providers & model defaults](./docs/okf/services/云端模型与受控登录.md)
+- [Local Docker](./deploy/local/README.md) · [HTTPS deployment](./deploy/dev/README.md)
 - Client guides: [Web](./apps/web/README.md) · [Desktop](./apps/desktop/README.md) · [Mobile](./apps/mobile/README.md) · [iOS / iPadOS](./apps/mobile/ios/README.md) · [Android](./apps/mobile/android/README.md)
 
 ## License

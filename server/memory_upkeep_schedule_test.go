@@ -85,7 +85,6 @@ func TestMemoryUpkeepNightlyWindow(t *testing.T) {
 func setupNightlyScheduleFixture(t *testing.T, f *collaborationFixture) *atomic.Int32 {
 	t.Helper()
 	a := f.a
-	configureTestCLI(a)
 	a.cloudAgentsMu.Lock()
 	a.cloudAgents = cloudAgentSnapshot{reachable: true, probes: map[string]protocol.AgentProbeStatus{
 		"agy": {Found: true, Available: true, DefaultModel: "upkeep-model", DefaultThinking: "low"},

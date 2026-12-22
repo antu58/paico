@@ -14,7 +14,6 @@ func TestFoundationTwoCardsOneReply(t *testing.T) {
 	a := platformTestApp(t)
 	p, bot := reauditOwner(t, a)
 	ctx := context.Background()
-	configureTestCLI(a)
 	session, turn, u := a.createChatSession(ctx, a.db, p, bot, "双卡"), id(), id()
 	exec(ctx, a.db, "UPDATE bot_sessions SET active_turn_id=$2,status='running' WHERE id=$1", session, turn)
 	exec(ctx, a.db, `INSERT INTO session_messages(id,session_id,role,content,status,turn_id,queue_input) VALUES($1,$2,'user','U','sending',$3,'{"owner_workbench":true}')`, u, session, turn)
@@ -29,7 +28,7 @@ func TestFoundationTwoCardsOneReply(t *testing.T) {
 		r.Header.Set("Authorization", "Bearer "+token)
 		w := httptest.NewRecorder()
 		done := make(chan struct{})
-		go func() { defer close(done); a.handler().ServeHTTP(w, r) }()
+		go func() { defer close(done); a.toolTestHandler().ServeHTTP(w, r) }()
 		var activity, task, approval string
 		for n := 0; n < 200; n++ {
 			err := a.db.QueryRow(`SELECT d.id,d.task_id,d.target_id FROM decisions d JOIN session_messages m ON m.id=d.id WHERE d.turn_id=$1 AND d.status='pending' AND m.reply_to_message_id IS NULL AND (d.payload_json->'card')->>'decision_id'=d.id`, turn).Scan(&activity, &task, &approval)
@@ -69,14 +68,16 @@ func TestFoundationAdmissionAndAgyRouting(t *testing.T) {
 	a := platformTestApp(t)
 	p, bot := reauditOwner(t, a)
 	ctx := context.Background()
-	configureTestCLI(a)
-	a.nodes = map[string]*nodeConn{}
+	if a.nodes == nil {
+		a.nodes = map[string]*nodeConn{}
+	}
 	f := collaborationFixture{t: t, ctx: ctx, p: p, a: a}
 	connect, disconnect := reauditSocket(t, a, p, "agy")
 	offline := connect("offline")
 	disconnect(offline, "offline")
 	ws := connect("local-agy")
 	defer disconnect(ws, "local-agy")
+	a.rememberNode(ctx, p.UserID, bot, "local-agy", "agy")
 	route := a.resolveExecution(ctx, a.db, p, bot, "", "")
 	if route.Status != "ready" || route.NodeID != "local-agy" || route.Engine != "agy" {
 		t.Fatal(route)
@@ -93,14 +94,25 @@ func TestFoundationAdmissionAndAgyRouting(t *testing.T) {
 	f.fact(`SELECT FROM bot_sessions WHERE id=$1 AND needs_you`, session)
 	f.fact(`SELECT FROM event_outbox WHERE type='question.updated' AND payload->>'decision_id'=$1 AND payload->>'decision_status'='pending'`, activity)
 	f.fact(`SELECT WHERE NOT EXISTS(SELECT FROM workers WHERE task_id=$1)`, task)
-	for _, want := range []int{200, 409} {
-		callPlatform(t, a, "POST", "/api/v1/sessions/"+session+"/approvals/"+approval, "answerApproval", string(mustJSON(map[string]string{"task_id": task, "activity_id": activity, "decision": "allow"})), false, want)
+	allow := func(want int) string {
+		return callPlatform(t, a, "POST", "/api/v1/sessions/"+session+"/approvals/"+approval, "answerApproval", string(mustJSON(map[string]string{"task_id": task, "activity_id": activity, "decision": "allow"})), false, want).Body.String()
 	}
+	// A ready execution device cannot substitute for the original chat host.
+	host := a.hosts(ctx, a.db, p)["fixture-host"].conn
+	expires := host.expiresAt.Swap(0)
+	if !strings.Contains(allow(409), "PAI_HOST_OFFLINE") {
+		t.Fatal("missing host rejection")
+	}
+	f.fact(`SELECT FROM admissions WHERE id=$1 AND status='pending' AND NOT EXISTS(SELECT FROM admissions WHERE parent_admission_id=$1) AND NOT EXISTS(SELECT FROM session_messages WHERE session_id=$2 AND role='user')`, approval, session)
+	host.expiresAt.Store(expires)
+	allow(200)
+	allow(409)
 	f.fact(`SELECT FROM admissions WHERE parent_admission_id=$1 AND status='active' HAVING count(*)=1`, approval)
 	j := a.foregroundDispatcher().claimAccount(ctx, p.UserID)
-	if j == nil || j.session != session || !a.runLegacyDeviceAdmission(ctx, j) {
+	if j == nil || j.session != session || j.host == nil {
 		t.Fatal("approved grant not dispatched")
 	}
+	a.runBackgroundForeground(ctx, j)
 	f.fact(`SELECT FROM workers w JOIN decisions d ON w.id=d.result_ref WHERE w.task_id=$1 AND w.node_id='local-agy' AND w.engine='agy' AND w.root_origin='external_im' AND d.status='accepted'`, task)
 	f.fact(`SELECT FROM decisions WHERE task_id=$1 HAVING count(*)=1`, task)
 	// An external root does not inherit write authority from an execution grant.
@@ -132,8 +144,9 @@ func TestFoundationDirectForm(t *testing.T) {
 	a := platformTestApp(t)
 	p, bot := reauditOwner(t, a)
 	ctx := context.Background()
-	configureTestCLI(a)
-	a.nodes = map[string]*nodeConn{}
+	if a.nodes == nil {
+		a.nodes = map[string]*nodeConn{}
+	}
 	connect, disconnect := reauditSocket(t, a, p, "agy")
 	ws := connect("local-agy")
 	defer disconnect(ws, "local-agy")

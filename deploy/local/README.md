@@ -4,15 +4,11 @@
 
 准备 Python 3、Docker Compose v2 和 BuildKit（支持 `volume-subpath`）。默认从仓库 `platform/` 与公开依赖构建。可通过 `NETWORK_BASE_DIR` 指向兼容源码，或通过 `IDENTITY_IMAGE`、`GATEWAY_IMAGE`、`FILE_SERVICE_IMAGE`、`PUSH_SERVICE_IMAGE` 复用指定镜像。配置保存在本目录忽略的 `.env` 和 `.local/` 中；不要提交。仅在[预检](../../TESTING.md#预检与补齐)确认可丢弃栈、临时开户及写入授权并设 `PAICO_E2E_ISOLATED=1` 后，执行 `python3 tests/run.py e2e/workspace/verify.py` 验收（验收脚本另需 Git、Go 和 Node.js）。
 
-Core 通过 `BOT_RUNTIME_URL` 和 `BOT_RUNTIME_SECRET` 访问派派运行时，以 `CLOUD_NODE_SECRET` 校验共享节点。
+首次登录只建账号和内置资源。接入本人[桌面或 Server](../../node-runner/README.md)，确认受限对话就绪后以 `POST /api/v1/bots/first` 指定名称和 `host_node_id`。Core 不需要云模型账号、推理容器或 Docker Socket。
 
-`SKIFF_DEFAULT_CLOUD_STORAGE_QUOTA_BYTES` 只在 `skiff-server` 首次初始化 `platform_settings.default_cloud_storage_quota_bytes` 时生效，未设置为 5 GiB（5368709120 字节），范围 64 MiB 至 10 TiB。重启或修改环境变量不会覆盖已保存值。管理员在 `/operations/#skiff-cloud-storage-panel` 修改默认容量或单用户覆盖。单用户调容和恢复默认均须严格大于该用户当前已用空间；下调全局默认不删除文件，超额用户可先释放空间。
+新装时由渲染器生成独立的 `PAICO_SOURCE_SECRET`，只交给 Core 做来源脱敏。存量环境须受控沿用原来源标签密钥；缺失时停止切换，不能随机重置或回退到空密钥。`WORKSPACE_ROOT` 保留技能等业务文件，不是记忆盘。
 
-`skiff-bot-runtime` 与 `skiff-cloud-node` 共用外部 CLI 安装卷和Google 授权卷；用户工作区独立，详见[运行时](../../runtime/bot-runtime/README.md)。未安装 CLI 时仍可启动和接入设备。用 `docker compose -p skiff-local --env-file deploy/local/.env -f deploy/local/docker-compose.yml ps` 查看健康状态。
-
-Google 与设备 CLI 需要出站代理时，启动前导出 `SKIFF_OUTBOUND_PROXY`，使用运行时和用户容器均可访问的地址。未设置时分别沿用 `HTTP_PROXY`、`HTTPS_PROXY`；`ALL_PROXY` 独立透传。默认绕过内部服务和回环地址；如用 `SKIFF_OUTBOUND_NO_PROXY` 覆盖，请保留 `skiff-server` 和回环地址。代理配置对任务进程可见，请勿包含凭据。
-
-数据库新库由 `skiff-migrate` 应用单一校验基线；既有库先核对基线摘要。云端对话审批默认 `CLOUD_CLI_APPROVAL_MODE=prompt`、`CLOUD_CLI_APPROVAL_SECONDS=150`；切换 `full_auto` 后重建 Runtime 容器。引擎审批不替代业务确认，过期请求须重新发起。见[交互审批](../../runtime/bot-runtime/README.md#交互审批)。
+新库使用唯一的 `001_initial.sql`；已有库须先备份、停写并核对校验和。
 
 ## 业务事实与 JetStream
 
@@ -27,15 +23,11 @@ python3 tests/run.py e2e/events/verify.py --race
 
 ## 连发排队、停止与打断验收
 
-仅在隔离的本机 Compose 项目和测试账号上执行。云端对话需配置支持测试响应的隔离模型；[chat-cli-fixture.cjs](../../tests/fixtures/chat/chat-cli-fixture.cjs) 仅用于模拟设备 Codex，不能充当派派对话入口。运行时协议、授权子集、续跑、取消和文件隔离使用 `bash runtime/bot-runtime/test-linux.sh` 离线验证。
-
-- `SKIFF_COMPOSE_PROJECT=<测试项目> python3 tests/run.py e2e/chat/verify_chat_queue.py`：真实网关 REST、附件、部分回复、队列状态与双 SSE 订阅验证。
-- 按 Web README 启动连接该网关的远程模式前端后，设置 `SKIFF_WEB_URL` 为前端地址，重跑上述命令即可驱动两个隔离的真实 Chrome 上下文验证同一会话。可设置 `SKIFF_GATEWAY_ELECTRON=1`，将第二个 Chrome 上下文替换为已构建的本机 Electron（独立测试用户目录）。浏览器脚本使用可解析的 `playwright` 包（可通过 `NODE_PATH` 指向其安装目录）及本机 Chrome，截图归入本次运行目录。
-
+隔离 PostgreSQL 16、Redis 7.4 和 Node 24 下运行 `go test -race -count=1 ./server -run '^Test(HostLoop|HostWorkerRevoke|ForegroundQueueFIFOAttachmentsAndRecovery|ForegroundStopInterruptFenceAndPreserveWork)$'`。验证双节点执行、按会话排队、原代取消与断线后不重放。
 
 ## 自建离线推送与运维台
 
-前端由 `skiff-web` 统一提供，管理员在 `/operations/` 管理账号、云存储、服务提供商、推荐技能与消息推送。`/operations`、历史 `/skiff/operations` 及各自子路径均由边缘 Nginx 先验证 Identity SSO。访客、非管理员和禁用账号直接收到 HTTP 404，无跳转、无后台 HTML。管理员通过 `prompt=none` 静默授权；管理 API 仍独立校验权限。
+前端由 `skiff-web` 统一提供，管理员在 `/operations/` 管理账号、推荐技能与消息推送。`/operations`、历史 `/skiff/operations` 及各自子路径均由边缘 Nginx 先验证 Identity SSO。访客、非管理员和禁用账号直接收到 HTTP 404，无跳转、无后台 HTML。管理员通过 `prompt=none` 静默授权；管理 API 仍独立校验权限。
 
 Nginx 通过内部位置 `/_internal/ops-auth` 直连 `identity-provider:18082/internal/admin-session`。`IDENTITY_INTERNAL_ADDR=:18082` 只在 Compose 后端网络侦听，不发布到宿主机，不注册 Gateway 路由；公开发行方监听 `:18081` 不挂载该探测接口。
 

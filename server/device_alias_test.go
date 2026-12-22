@@ -34,7 +34,7 @@ func TestDeviceAliasLifecycle(t *testing.T) {
 			r.Header.Set(k, v)
 		}
 		w := httptest.NewRecorder()
-		a.handler().ServeHTTP(w, r)
+		a.toolTestHandler().ServeHTTP(w, r)
 		if w.Code != status {
 			t.Fatalf("%s %s: %d want %d: %s", method, path, w.Code, status, w.Body)
 		}
@@ -92,14 +92,11 @@ func TestDeviceAliasLifecycle(t *testing.T) {
 	assertNames(patch(node, map[string]any{}, 200), "Device", "工作电脑")
 
 	for _, device := range []struct{ id, kind, name, alias string }{
-		{"cloud", "cloud", "云电脑", "云端工作站"},
 		{"apple", "ios", "iPhone", "随身手机"},
 		{"android-phone", "android", "Pixel", "安卓手机"},
 		{"linux", "server", "Linux", "服务器"},
 	} {
-		if device.kind != "cloud" {
-			assertNames(register(device.id, device.name, device.kind), device.name, "")
-		}
+		assertNames(register(device.id, device.name, device.kind), device.name, "")
 		assertNames(patch(device.id, map[string]any{"alias": device.alias}, 200), device.name, device.alias)
 	}
 	call("PATCH", "/nodes/"+node, "updateNode", "other-user", map[string]any{"alias": "not mine"}, 404)
@@ -128,7 +125,7 @@ func TestDeviceAliasLifecycle(t *testing.T) {
 	r := httptest.NewRequest("POST", "/internal/tools/lookup_nodes", strings.NewReader("{}"))
 	r.Header.Set("Authorization", "Bearer "+f.cap(p, bot, session, turn))
 	w := httptest.NewRecorder()
-	a.handler().ServeHTTP(w, r)
+	a.toolTestHandler().ServeHTTP(w, r)
 	if w.Code != 200 {
 		t.Fatal(w.Body)
 	}
@@ -154,7 +151,7 @@ func TestDeviceAliasLifecycle(t *testing.T) {
 		t.Fatal(route)
 	}
 	assertNames(patch(node, map[string]any{"alias": "   "}, 200), "Device", "")
-	assertNames(patch("cloud", map[string]any{"alias": ""}, 200), "云电脑", "")
+	patch("cloud", map[string]any{"alias": ""}, 404)
 }
 
 func TestDeviceAliasProjectSSE(t *testing.T) {

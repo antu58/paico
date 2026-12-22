@@ -58,6 +58,6 @@ func (r DomainEventRouter) routeCommitted(ctx context.Context, e DomainEvent) (e
 			}
 		}
 	}()
-	r.app.cloudAgentTx(ctx, func(t *sql.Tx) { r.Route(ctx, t, e, time.Now()) })
+	tx(ctx, r.app.db, func(t *sql.Tx) { r.Route(ctx, t, e, time.Now()) })
 	return nil
 }

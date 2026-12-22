@@ -93,7 +93,7 @@ func TestProjectActiveTaskLifecycle(t *testing.T) {
 		r := httptest.NewRequest("POST", "/internal/tools/lookup_projects", strings.NewReader(string(mustJSON(map[string]string{"code": code}))))
 		r.Header.Set("Authorization", "Bearer "+token)
 		w := httptest.NewRecorder()
-		a.handler().ServeHTTP(w, r)
+		a.toolTestHandler().ServeHTTP(w, r)
 		if w.Code != 200 {
 			t.Fatal(w.Body.String())
 		}

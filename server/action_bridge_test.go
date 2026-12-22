@@ -112,7 +112,7 @@ func TestCodexApprovalBoundOnce(t *testing.T) {
 			r.Header.Set("X-Skiff-Item", item)
 		}
 		w := httptest.NewRecorder()
-		f.a.handler().ServeHTTP(w, r)
+		f.a.toolTestHandler().ServeHTTP(w, r)
 		return w
 	}
 	const route = "/internal/v1/approvals"

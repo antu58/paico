@@ -108,7 +108,9 @@ func TestNodeUpdateHTTP(t *testing.T) {
 
 func TestNodeUpdateConfirmationAndDrain(t *testing.T) {
 	f := newCollaborationFixture(t)
-	f.a.nodes = map[string]*nodeConn{}
+	if f.a.nodes == nil {
+		f.a.nodes = map[string]*nodeConn{}
+	}
 	srv := httptest.NewServer(recoverHTTP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.a.nodeSocket(w, r.WithContext(context.WithValue(r.Context(), contextKey{}, f.p)))
 	})))
@@ -186,7 +188,7 @@ func TestNodeUpdateConfirmationAndDrain(t *testing.T) {
 	}
 	readAgentProbeFrame(t, ws)
 	workspaceHTTP(t, f, f.a.updateNode, "PATCH", "", "desk", `{"auto_update":null}`, 400)
-	workspaceHTTP(t, f, f.a.updateNode, "PATCH", "", "cloud", `{"auto_update":true}`, 409)
+	workspaceHTTP(t, f, f.a.updateNode, "PATCH", "", "cloud", `{"auto_update":true}`, 404)
 	other := *f
 	other.p.Subject = id()
 	workspaceHTTP(t, &other, f.a.updateNode, "PATCH", "", "desk", `{"auto_update":true}`, 404)

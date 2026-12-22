@@ -291,7 +291,6 @@ func TestPersonalMemoryUpkeep(t *testing.T) {
 	}
 	settings("PATCH", `{"enabled":null}`, 400)
 	settings("PATCH", `{"enabled":false}`, 200)
-	configureTestCLI(a)
 	// Platform selection is independent from the Bot's old Claude settings
 	// and from the device-side enable switch.
 	a.cloudAgentsMu.Lock()
@@ -444,7 +443,6 @@ func TestMemoryPressureLeaseAndFailureBackoff(t *testing.T) {
 	exec(ctx, a.db, "DELETE FROM session_messages WHERE id=$1", mid)
 	exec(ctx, a.db, "UPDATE bot_sessions SET status='idle',active_turn_id=NULL WHERE id=$1", f.origin)
 	must(os.WriteFile(filepath.Join(dir, "MEMORY.md"), []byte("# Memory\n"+strings.Repeat("老约定\n", memoryHotFactLimit)), 0600))
-	configureTestCLI(a)
 	config := memoryUpkeepConfig()
 	start, release := make(chan struct{}, 1), make(chan struct{})
 	var count atomic.Int32

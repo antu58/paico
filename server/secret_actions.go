@@ -64,7 +64,7 @@ func (a *app) secretAction(ctx context.Context, w http.ResponseWriter, c callCon
 			return
 		}
 		payload := mustJSON(map[string]any{"activity_turn_id": c.Turn, "secret_export_card": map[string]any{"items": items, "note": note}})
-		a.checkQuota(ctx, t, user, int64(len(payload)))
+
 		message := id()
 		exec(ctx, t, `INSERT INTO session_messages(id,session_id,role,content,queue_input,created_at)
 		 VALUES($1,$2,'assistant','',$3,clock_timestamp())`, message, c.Session, string(payload))

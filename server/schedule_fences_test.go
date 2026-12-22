@@ -73,7 +73,9 @@ func TestWaitingScheduleDoesNotConsumeSlots(t *testing.T) {
 		bot := id()
 		exec(ctx, a.db, "INSERT INTO users(id,subject) VALUES($1,$2)", p.UserID, p.Subject)
 		exec(ctx, a.db, "INSERT INTO agent_nodes(user_id,id,owner_subject,name,device_type) VALUES($1,'cloud',$2,'Cloud','cloud')", p.UserID, p.Subject)
-		exec(ctx, a.db, "INSERT INTO bots(user_id,id,name,avatar_file_id,avatar_filename) VALUES($1,$2,'Pai','file','avatar.webp')", p.UserID, bot)
+		seedTestHost(ctx, a.db, p.UserID)
+		exec(ctx, a.db, "INSERT INTO bots(host_node_id,user_id,id,name,avatar_file_id,avatar_filename) VALUES('fixture-host',$1,$2,'Pai','file','avatar.webp')", p.UserID, bot)
+		a.connectTestHost(t, p)
 		for range 2 {
 			s, card := queuedOccurrence(t, f, p, bot, false)
 			j := d.claim(ctx)

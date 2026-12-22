@@ -42,7 +42,7 @@ generated:
 
 # 部署形态与路由
 
-开源与商业部署统一使用[云端模型与受控登录](../services/云端模型与受控登录.md)。Runtime 与云节点分别以读写、只读方式挂载 `user-cli-homes` 到 `/data/user-cli-homes`（UID 1000、0700），存放受控 Google 登录材料。对话与云电脑镜像均提供原生 Pi；对话 Runtime 的 `/run/paico-pi` 挂载 UID 1000、0700 的私有 tmpfs。数据库、受控登录卷和仅 Core 可用的主密钥须分别备份，禁止导出到工作区或日志。[^dev]
+开源 Core 仅使用 Host v1。对话和个人记忆在本人桌面或独立 Server，执行可以派到另一台授权设备。
 
 独立 Compose 项目 `skiff-dev` 面向 `linux/amd64`。示例入口为 [https://paico.example.com/](https://paico.example.com/)。`render.py` 和 `register_user.py` 优先读取 `SKIFF_PUBLIC_ORIGIN`，其次读取仓库根目录 `skiff.local.json` 的 `deploy_public_origin`。使用自己的 HTTPS 源站与匹配的 TLS 证书，已有部署不自动更换 issuer。[^dev]
 
@@ -51,14 +51,14 @@ generated:
 | 派派协作域名 HTTPS 路径 | 承载服务 |
 | --- | --- |
 | `/`、`/callback`、`/skiff/callback` | `skiff-web`（工作台和 OIDC 回调；`/skiff`、`/skiff/` 以 308 跳到 `/`） |
-| `/login/`、`/account/`、`/operations/` | `skiff-web`（邮箱验证码登录、内嵌账号中心、管理员专属运维台：用户管理、云存储、服务提供商、推荐技能、消息推送） |
+| `/login/`、`/account/`、`/operations/` | `skiff-web`（登录、账号中心、管理员运维台） |
 | `POST /login`、`/login/codes` | `gateway` → `identity-provider` |
 | `/oauth2`、`/.well-known`、`/admin`、`/identity-api/api`、`/identity-api/oauth2`（去掉 `/identity-api`）、`/api/me/personal-access-tokens` | `gateway` → `identity-provider` |
-| `/api/v1/admin` | `gateway`（系统路由透传管理员 Bearer 令牌）→ `skiff-server`（云空间、推荐技能、服务提供商及系统默认对话、执行模型，实时核验 Identity `is_admin=true` 及 `admin:read`/`admin:write`，普通用户严格 `403`） |
+| `/api/v1/admin` | `gateway` → `skiff-server`（管理员授权） |
 | `/push/v1/devices/*` | Gateway（派派协作资源 Bearer + `skiff.access`，剥离 `/push`）→ `push-service` |
 | `/push/v1/admin/*` | Gateway（Identity account Bearer）→ Core 管理员代理 → `push-service` |
 | `/api/v1/webhooks/inbound/` | `gateway`（免 OAuth 直通）→ `skiff-server`（由派派 Webhook 入站签名与限流独立鉴权） |
-| `/api/me`、`/api/v1`、`/ws`、`/notifications`、`/__gateway` | `gateway` → `skiff-server`、`skiff-notification`（配套 `file-service`、`skiff-bot-runtime`、`skiff-cloud-node`） |
+| `/api/me`、`/api/v1`、`/ws`、`/notifications`、`/__gateway` | `gateway` → `skiff-server`、`skiff-notification` |
 
 **管理后台先鉴权，后响应。** Nginx 对 `/operations`、`/skiff/operations` 及各自子路径先执行 `auth_request /_internal/ops-auth`。通过 Compose 私网访问 `identity-provider:18082`，禁止将 `IDENTITY_INTERNAL_ADDR=:18082` 映射到宿主或注册 Gateway 路由。发行方监听 `:18081` 不挂载探测接口。[^dev][^probe]
 
@@ -66,9 +66,7 @@ generated:
 
 `/account/` 跳转到工作台并打开账号中心。管理员先在工作台登录，再从账号中心进入管理后台；运维台使用独立的 OIDC 授权码 + PKCE 和 `prompt=none` 静默复用 SSO，授权失败显示中性 404，凭据仅在页面内存中使用；管理接口逐请求校验权限。默认仅提供派派协作站点，未知 Host 返回 404。运维可通过忽略的 `deploy/dev/nginx.extra.conf` 注入独立的 `server` 块；[离线测试](../../../tests/security/gateway/verify-nginx.py)验证主站、额外域名及两者的路由隔离。[^dev]
 
-Core 与派派运行时共享 `bot-workspaces`。云电脑编排器独占 `worker-workspaces` 的完整视图，按用户向 Core 上报绝对占用。云电脑 Pi 仅在用户沙箱的作业内存中使用当次授权。私密材料由部署机保管，密钥文件权限为 `0600`。[^dev]
-
-部署脚本预构建用户基础镜像。只有 `skiff-cloud-node` 需要 Docker Socket，Linux 按 Socket 的 GID 设置 `SKIFF_DOCKER_SOCKET_GID`。该权限等同宿主管理权，禁止将 Socket 或完整登录源卷转挂给账号容器。`user-tool-homes` 工具卷由 Runtime 读写、编排器只读；[第三方工具](../services/设备节点与Agent执行器.md#第三方工具登录)只读挂载本用户子目录。Worker 卷及可选 `SKIFF_CLOUD_USER_CONTAINER_HOST_ROOT` 换算与[本机部署](本机后端MVP部署与验收.md#云电脑卷映射)一致；dev 用 `SKIFF_CLOUD_USER_CONTAINER_HOST_AGENTS` 指定宿主外部 CLI 根，只将 `bin` 子目录只读挂给[用户容器](../services/设备节点与Agent执行器.md#云电脑独立容器)。[^dev]
+新装生成独立的 `PAICO_SOURCE_SECRET`，已有来源标签的环境须受控沿用原标签密钥。`WORKSPACE_ROOT` 只为技能等业务文件保留；不挂载用户 CLI 目录、云电脑卷或 Docker Socket。
 
 云空间默认值只在首次初始化时读取。具体范围、短写租约、单用户调容限制与超额处理见[云空间管理](../services/云端大脑与调度服务.md#云空间管理)。下调全局默认值不得删除用户文件。[^dev]
 
@@ -93,7 +91,7 @@ Core 与派派运行时共享 `bot-workspaces`。云电脑编排器独占 `worke
 
 `skiff-migrate` 在事务内应用唯一基线 `001_initial.sql`，按文件名与 `schema_migrations.checksum` 校验已登记版本。摘要不符即停止，禁止手改校验和、清空持久卷或影响同机其他业务。备份、停写、合同生成和恢复步骤见[部署手册](../../../deploy/dev/README.md#单基线数据库)。[^baseline][^dev]
 
-联动更新云节点与 Core，保持 `CLOUD_NODE_SECRET` 一致，仅在内部网络开放编排器 8091。确认 [账号容器](../services/设备节点与Agent执行器.md#上传目录)可读上传路径、工作台返回接收设备、`cloud_storage.updated` 刷新 Worker 用量。[^uploads]
+验证设备接入、首派创建、离线拒收和重连后禁止自动补发。
 
 Web 与 Core Docker 构建以仓库根目录为 context：Web 将 `apps/web/`、`packages/flat-avatars/` 与 `packages/soft-avatars/` 保持相对目录结构，产物包含 `/flat-avatars/` 和保留的 `/soft-avatars/`；Core 使用 `server/Dockerfile` 复制 `server/` 与 `packages/`，编译时嵌入27 张可选与 5 张历史静态 PNG 与规范 ID 映射。构建前运行 `node packages/flat-avatars/verify-assets.mjs` 校验服务端和移动端资产与权威源一致。服务启动时幂等初始化可选头像并读取历史文件，不回写存量派派。[^avatars]
 

@@ -132,12 +132,9 @@ func TestCodexResetCreditsRESTAndNodeRPC(t *testing.T) {
 		t.Fatal("node update missing")
 	}
 
-	a.cloudAgentsMu.Lock()
-	a.cloudAgents.enabled = map[string]bool{"codex": true}
-	a.cloudAgentsMu.Unlock()
-	connect("cloud", true)
-	var cloudAgent string
-	must(db.QueryRow("SELECT id FROM node_agents WHERE user_id=$1 AND node_id='cloud' AND engine='codex'", user).Scan(&cloudAgent))
+	cloudAgent := id()
+	exec(ctx, db, "INSERT INTO agent_nodes(user_id,id,owner_subject,name,device_type) VALUES($1,'cloud',$2,'Managed','cloud')", user, p.Subject)
+	exec(ctx, db, "INSERT INTO node_agents(user_id,node_id,id,engine,name) VALUES($1,'cloud',$2,'codex','Codex')", user, cloudAgent)
 	denied(p, "cloud", cloudAgent, "POST", `{"credit_id":null}`, 409)
 
 	// Closing an active socket must release a waiting REST request promptly.

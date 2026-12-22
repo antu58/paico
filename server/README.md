@@ -2,13 +2,13 @@
 
 ## 认证与部署
 
-Gateway 统一对接 network-base OIDC 邮箱验证码登录。Identity 设置 `IDENTITY_AUTO_REGISTRATION_ENABLED=false`，管理员通过运维台「用户管理」或 `python3 deploy/local/register_user.py <email> [--name "..."]` 预开通邮箱；已开通用户收码登录，未知邮箱的验证码请求仅通用受理且不投递。开户脚本使用本机 Mailpit 和引导管理员，不输出令牌或验证码。请求持 `Authorization: Bearer <access_token>`（scope `skiff.access`）；Gateway 向 Go 透传真正的用户身份。首次访问 `GET /api/me` 返回 `{"subject":"usr_…","user_id":"32位十六进制ID","cloud_storage":{"bot_used_bytes":…,"worker_used_bytes":…,"used_bytes":…,"free_bytes":…,"quota_bytes":…}}`，事务内初始化默认派派、云电脑、系统技能与设备加入订阅（推荐技能不自动复制到个人库）。建档按首次认证请求的 `Accept-Language` 选择名称、简介与自我认知：中文为「艾拉 / 云电脑 / 默认」，其他语言为「Ella / Cloud Computer / Default」，无有效语言头时采用部署默认语言。新账号同时收到一条艾拉的未读欢迎会话：按 `X-Skiff-Client`（desktop、ios、android、web，缺省或无效按 web）提示其他设备如何配合，并邀请主人选择是否引导。客户端来源仅用于文案。再次登录不重写资料，已关闭或删除的欢迎会话也不会重建。每位用户独立。HTTP 200/201/202 为 JSON，204 无正文；错误返回 `code`、本地化 `message` 和兼容 `error`，没有业务码时使用 `HTTP_<状态码>`。401 未登录、403 无权限、404 不存在、409 冲突、413 云空间不足、400 参数无效、503 模型或服务不可用。
+Gateway 统一对接 network-base OIDC 邮箱验证码登录。Identity 设置 `IDENTITY_AUTO_REGISTRATION_ENABLED=false`，管理员通过运维台「用户管理」或 `python3 deploy/local/register_user.py <email> [--name "..."]` 预开通邮箱；已开通用户收码登录，未知邮箱的验证码请求仅通用受理且不投递。开户脚本使用本机 Mailpit 和引导管理员，不输出令牌或验证码。请求持 `Authorization: Bearer <access_token>`（scope `skiff.access`）；Gateway 向 Go 透传真正的用户身份。首次访问只创建账号和内置资源，欢迎会话在首次创建派派的事务中生成。登录、重连或刷新不重新创建。
 
-除 `/api/me`、内部工具与 WebSocket 外，以下 REST 路径统一前缀 **`/api/v1`**。资源 ID 为服务端生成 32 位十六进制，设备 ID 为设备声明的 1–64 位字母数字、下划线或横线，云节点固定 `cloud`。列表默认 JSON 数组，明确标明 `{items:[…]}` 的例外。PATCH 只更新提供字段；可空关联用 JSON null。完整操作列表可执行 `go run ./server contract` 获取 Gateway 合同。
+除 `/api/me`与 WebSocket 外，以下 REST 路径统一前缀 **`/api/v1`**。资源 ID 为服务端生成 32 位十六进制，设备 ID 为设备声明的 1–64 位字母数字、下划线或横线。列表默认 JSON 数组，明确标明 `{items:[…]}` 的例外。PATCH 只更新提供字段；可空关联用 JSON null。完整操作列表可执行 `go run ./server contract` 获取 Gateway 合同。
 
 ## 宿主协议 v1
 
-隔离新库以唯一 `migrations/001_initial.sql` 初始化。设置 `SKIFF_HOST_V1=1` 后新账号只初始化内置资源，不预建云电脑、派派或上传目标。未启用时保留上面的旧开户流程；下文旧云模型和 Core 个人记忆写入只适用于未绑定宿主的派派。两条路径不为同一派派双写，不能靠重登、改主或断线切换。
+开源 Core 只使用 Host v1。隔离新库以唯一 `migrations/001_initial.sql` 初始化；`bots.host_node_id` 必填，必须引用同账号设备。新装时由渲染器生成独立的 `PAICO_SOURCE_SECRET`，只交给 Core 做来源脱敏。存量环境须受控沿用原来源标签密钥；缺失时停止切换，不能随机重置或回退到空密钥。`WORKSPACE_ROOT` 保留技能等业务文件，不是记忆盘。
 
 - 本人设备在 `/ws/node` 注册 `host_protocol:1`，接收 `host.sync` 后回 `host.state`。当前连接、票、主本、探测与显式启用状态共同决定可用性。`GET /workspace` 和 `/workspace/delta?since=…&domains=nodes,bots,onboarding` 同组返回 `host_schema_version:1`、节点、派派、引导四态。`GET /nodes?hosts_only=true` 和 `GET /nodes/{nodeId}` 复用含 owned、host_revision、capabilities 的节点投影。
 - `POST /bots/first` 只传 name、host_node_id。预留成功后一个事务写入首派、欢迎会话、消息和原意图收据。初建 201；同意图 200、replayed 为真；异意图 409 FIRST_PAI_EXISTS，按 first_bot_id 回读。后续 `POST /bots` 指定宿主。派派 chat 覆盖或 null 需带 `X-Pai-Host-Epoch` 和 `X-Pai-Host-Revision`，过期 409 HOST_CHANGED，不允许 PATCH 改主。
@@ -19,9 +19,9 @@ Gateway 统一对接 network-base OIDC 邮箱验证码登录。Identity 设置 `
 
 迁移后用独立 PostgreSQL 连接获取会话锁 `4075141`，与平台配置更新的事务锁 `4075140` 分离。切换版本先停止在用 Core，避免两个实例同时接单。等待上限由 `CORE_LOCK_WAIT` 控制，默认 30 秒。持锁后才恢复运行状态、启动消费者并接单。每秒检查锁，连接失效或失锁时停止接单并关闭服务。HTTP 开始监听后并发校验项目记忆投影，失败账号稍后重试。设备成功后异步合并派派偏好，写前核对最新完成记录。
 
-排查异步失败时，在 Core、Runtime、云电脑和通知服务的标准日志中按 `event`、`class` 和关联 ID 定位，再核对 `attempt`、`elapsed_ms`。区分存储繁忙、超额、服务不可用、模型超时、空答复及会话失效；不记录正文、凭据、租约值或物理路径。
+用 Core、设备与通知服务的关联 ID 核对失败轮次；日志、工作台与 SSE 不记录记忆正文或凭据。
 
-前台队列按账号轮转，每账号最多占用一个后台领取槽位，同一会话保持顺序。轮次每 20 秒续期，90 秒未续期后由回收器核对轮次和回复记录。模型生成完成后按固定消息 ID 查重并至多尝试四次写库，不自动重跑模型。可安全重试的卡片轮次间隔 2、4 秒重试；已有写入尝试或引擎不可用时保留原卡与失败摘要，不自动重派。
+前台排队按账号轮转并保持会话顺序。执行、取消与回调绑定连接代次和轮次 ID。断线或重启使旧预留和未执行队列失效，不能在重连时补发。
 
 ## 工作台快照
 
@@ -29,7 +29,7 @@ Gateway 统一对接 network-base OIDC 邮箱验证码登录。Identity 设置 `
 
 `GET /api/v1/workspace` 返回当前用户的完整工作台快照，含 `cursor`、`bots`、`projects`、`groups`、`skills`、`nodes`、`tasks`、`workers`、`sessions`、`notifications`、`schedules` 与 `schedule_limits`。各资源列表为数组。`Bot` 附带 `connectors` 和 `skill_ids:string[]`，记忆正文按需读取 `GET /api/v1/bots/{id}/memory`。任务由顶层 `tasks` 按 `project_id` 关联，项目的 `active_tasks` 只投影活跃设备执行；Skill 附带最新版本 `content`；Session 附带 `messages`（按时间排序）、`draft_attachments`；Connector 附带 `bindings`（含有效状态）、`configured` 与 `status`，不返回凭据。节点结构与 GET /nodes 一致。首次加载、账号切换或游标失效时使用全量接口；平时按下文增量同步。单资源 CRUD 与消息历史接口保持独立。
 
-Identity 发布的 `user.deleted` 由 [Core 账号生命周期消费者](../docs/okf/services/业务事实投递.md#账号注销) 按签发方和主体匹配。停用后拒绝新连接、外部入站和执行；共享宿主通过 `GET /internal/cloud-node/users` 的 `ETag` 感知清单变化，无变化时返回 304。
+Identity 发布的 `user.deleted` 由 [Core 账号生命周期消费者](../docs/okf/services/业务事实投递.md#账号注销) 按签发方和主体匹配。停用后拒绝新连接、外部入站和执行。
 
 <a id="跨成员--跨会话全局搜索"></a>
 
@@ -60,7 +60,7 @@ Identity 发布的 `user.deleted` 由 [Core 账号生命周期消费者](../docs
 
 ## MCP 领域工具与 Core 回调
 
-模型使用[按轮裁剪的五个入口](../runtime/bot-runtime/README.md#mcp-工具契约)。下文 `域.动作` 是已注册的公开动作键。`find_actions` 在本地按本轮授权发现内置动作，同时按需检索 Core 的远程 MCP 缓存；其余入口都经 `/internal/tools/use_action` 传 `{action,input}`。Core 用[共用合同](../runtime/bot-runtime/actions/catalog.json)拒绝未知键、字段、类型和无效组合，解析账号内名称，再进入原有业务处理器。下表使用兼容回调字段，模型侧用 `activity`、`device`、`pai` 等公开词汇。
+`actions` 目录定义工具词汇与参数契约。Core 按当前来源、轮次和权限下发 `allowed_tools`，仅接受当代 WS 的 `tool.call`，再次核验授权和操作 ID。原 HTTP Runtime 回调不对外注册。
 
 Core 用 [tool_policy.go](tool_policy.go) 的唯一策略表 `policyMatrix` 生成本轮 `allowed_tools: string[]`（后端操作名）。Runtime 按此白名单投影 MCP 工具及动作，缺失或格式错误时不开放工具。Core 回调再按同一策略校验，并复核资源归属与轮次租约。`has_connectors` 和 `has_received_collaborations` 是策略输入，不能单独授权。
 
@@ -92,62 +92,7 @@ Core 用 [tool_policy.go](tool_policy.go) 的唯一策略表 `policyMatrix` 生�
 
 ## 派派个人记忆
 
-个人记忆的权威来源是 `memory_revisions`。新增每条最多 4,000 个 Unicode 码点且不超过 16 KiB，超限旧文按 ID 和版本原地修订时不可继续扩大。Core 先选主人置顶条目，再按最新修订时间生成 24 KiB 的 `MEMORY.md`；超过 400 码点的条目展示首行摘要与 ID。热页外的条目仍可全文检索。设备偏好只认平台标记，同名前缀的普通事实可正常撤回。整页替换先核对磁盘哈希及数据库投影的内容和顺序。项目名称、说明、共享笔记和关系说明校验已知凭据、受管路径和账号来源标签，普通主人原话可直接保存。记忆、项目查询、协作和整理在投给模型前复核来源标签。
-
-| Core 记忆接口 | 契约 |
-| --- | --- |
-| `read_memory_index` | 默认返回有效条目摘要与当前工作台派派的聚焦项目；`query` 搜索全部有效条目，按 `next_offset` 每页最多 20 条；`id` 读取单条全文。 |
-| `save_memory` | `remember` 用 `note` 新增，`update` 用 `entry_id,expected_revision,note` 原地更正，`forget` 按 ID 或唯一完整文本撤回。返回 `status,id?,rev?,save_id`，重放不重复写入，版本冲突返回 409 和当前修订号。 |
-| `remember_fact`、`forget_fact` | 后台按 `fact` 补漏、去重或退役；提供 `replacement` 时更正或合并。 |
-| `update_session_title` | 仅在本次整理的来源会话范围内开放；`session_id,title`，标题 1–60 字。 |
-
-主人工作台、主人内部协作和有效定时轮次可读写；设备回执仅限成功结果追加。外部默认无私人记忆，替我判断和一般审批的 `read_only` 仅能读取，只有经校验的本人独占入口可按本人请求长期写入。后台整理校验租约、首页摘要和版本，不能改写主人锁定条目；每轮退役上限为 `max(1, floor(启动时热页条数/4))`。
-
-按需保存不依赖后台整理开关。Core 在用户锁和短写租约内核对配额、来源与版本，同步登记幂等结果，原子替换热页；事务失败恢复原文件。拒写凭据、受管路径及伪造平台标记。更正和撤回登记旧值指纹，只有更新的主人明确原话可重新记入；审计与备份保留。
-
-工作台全量、增量及派派列表、详情不返回记忆正文、`memory_change` 或 `last_memory_upkeep_at`。本人按需读取 `GET /api/v1/bots/{id}/memory`（`Cache-Control: private, no-store`），其中 `memory_change` 返回最近一次对话保存或自动整理的变更时间与来源（`{at,source:"chat"|"upkeep"}`），无记录为 null。设备偏好和项目位置分别标记 `change_refs.source=device|project`，不计入个人变更。每轮整理结束只记派派标识摘要、触发原因、耗时、实际提交的增改撤和改名数、结果与原因码。
-
-`bot_memory_events` 每派派保留最近 100 条。`memory_seen_seq` 初始为空，0 是有效版本。首次、换引擎或模型、上下文丢失和版本缺口发送最新热页。同版不发正文，有变更时合并到最新可见行；遗忘不强制更换会话代次。运行时确认的水位随成功回复同事务提交。详见[运行时](../runtime/bot-runtime/README.md#个人记忆)。
-
-主人通过 `GET /api/v1/me/memory-upkeep` 查询有效设置，通过 `PATCH` 提交 `{"enabled":false}` 或 `{"enabled":true}`。响应保留 `enabled`、`interval_minutes`（巡检周期，分钟）和 `active_bots_eligible`（开启整理时未删除、未进入删除流程的派派数），并返回 `schedule_mode:"nightly"`、`nightly_hour`、`timezone`。
-
-| 配置 | 默认值 | 含义 |
-| --- | --- | --- |
-| `MEMORY_UPKEEP_ENABLED` | true | 全局后台整理开关。 |
-| `PAICO_DEFAULT_LOCALE` | zh-CN | 部署默认 BCP-47 语言；中文用简体，其他语言用英文。Core 与通知服务保持一致。 |
-| `PAICO_DEFAULT_TIMEZONE` | Asia/Shanghai | 部署默认 IANA 时区。美区示例：`en-US` 和 `America/Los_Angeles`。两项独立设置，非法值阻止启动。 |
-| `MEMORY_UPKEEP_TIMEZONE` | Asia/Shanghai | 兼容旧配置，仅在未提供新时区变量时作为默认时区。 |
-| `MEMORY_UPKEEP_HOUR` | 3 | 当地时间复盘小时（0–23）。 |
-| `MEMORY_UPKEEP_CHECK_INTERVAL` | 15m | 后台巡检周期；未设置时读取 `MEMORY_UPKEEP_INTERVAL` 的显式值。 |
-| `MEMORY_UPKEEP_COOLDOWN` | 6h | 模型失败退避与容量压力提前整理的冷却期。 |
-| `MEMORY_UPKEEP_PRESSURE_RATIO` | 0.85 | 个人区条数或字节压力阈值。 |
-
-定期复盘以最近一次已到达的每日指定小时为窗口起点。派派最近复盘早于窗口（或从未复盘）且存在未消费的可信主人对话或最近 30 天的结项、取消摘要时，空闲巡检自动认领并补跑；个人区达到压力阈值且冷却期结束也可提前整理。同一压力指纹没有新资料时不重复整理。任一前台活动轮次或按需记忆保存占用该派派时延后检查。任务事件按代次取最多 16 条、4 KiB 摘要，成功时推进独立游标，不写日志文件。对话只采样可靠主人直发的已发送消息及对应回复，热页与摘录合计目标为 48 KiB，受管区较大时仍保留对话证据空间，按时间从最早未处理的消息开始，时间戳相同的消息同组处理，仅推进实际纳入的游标。后台回复不进入会话；复盘成功推进 `last_memory_upkeep_at` 与 `last_memory_upkeep_message_at`，调用失败后退避。定期复盘使用该派派的对话模型，未指定时使用平台推荐。后台整理可顺手优化关联会话的泛化标题；`PATCH /api/v1/sessions/{id}`（兼容 `/state`）手动改名在事务内设置 `title_customized=true`，后台工具仅能修改认领时列出的当前账户和派派的未删除会话，并在写入时再次确认未手动改名与租约有效。自动改名不改变标记，经现有 session.updated/SSE 增量同步。旧基线无法追溯是否手动改名，升级保护已有使用或编辑历史的标题，仅原始空壳和升级后未手动改名的会话参与优化。定期复盘不新增会话消息；按需保存的状态见下文 [SSE 事件契约](#派派个人记忆保存轻提示)。
-
-Core 使用 `BOT_RUNTIME_URL`（默认 `http://skiff-bot-runtime:8090`）与 `BOT_RUNTIME_SECRET` 调用独立的派派运行时。每轮按已锁定的模型账号和受众执行。
-
-## 云端模型与受控登录
-
-开源和商业部署共用[服务提供商目录](../docs/okf/services/云端模型与受控登录.md)。管理员通过 `/operations/#skiff-cloud-agents-panel` 管理 OAuth、API Key、连接测试、额度和系统默认值。未授权访问运维台返回 404。API 前缀 `/api/v1`，管理员写操作要求 `admin:write`。
-
-| 接口 | 契约 |
-| --- | --- |
-| `/admin/cloud-providers` | 管理账号、授权、目录与连接测试。凭据只写不返，授权会话只在管理端可查。 |
-| `PATCH /admin/cloud-providers/defaults` | 分别保存系统 `chat`、`exec`，每项含 `account_id,model`。有可选档位时必传目录内的 `thinking`（含允许的 `off`）；不可调时省略。目录核验失败不写入，成功 204。 |
-| `GET /cloud/agents`、`GET /chat-resources` | 保留 `chat`、`exec` 和继承标志。另返回安全来源、`default_exec`、`catalog_revision` 与[生效摘要](../docs/okf/services/云端模型与受控登录.md#生效摘要与缓存)。带 `bot_id` 只读本人派派的对话目标；带 `account_id` 读取模型、档位及省略档位时的对话和执行解析。 |
-| `GET /cloud/agents?view=execution` | 本人就绪来源 `{all_disabled,agents:[{id,kind,display_name,enabled,is_default,model,thinking,status}]}`；选模用原 `?account_id=…` 目录。 |
-| `PATCH /cloud/preferences` | `agent:{account_id,…}` 只提交一个[启停、默认或模型动作](../docs/okf/services/云端模型与受控登录.md#云电脑智能体)，成功 204。旧 `exec:{account_id,model,thinking?}` 选择已启用来源，`exec:null` 恢复继承但不改变开关。忽略旧 `chat`。 |
-| `PATCH /bots/{id}` | 仅覆盖该派派的 `chat:{account_id,model,thinking?}`；`chat:null` 跟随平台推荐。 |
-
-前台、定时、协作与回执均优先使用单派派选择，否则使用平台推荐。会话只记录实际模型与绑定。云电脑仅用个人启用的指定或默认来源；显式全关阻断新云任务，不影响在途任务或物理节点。管理员禁用、删除或换绑清除受影响的选择并取消对应云任务。无可用目标时明确报错。
-
-`users.cloud_preferences` 中的 `shared` 只读取个人执行偏好及绑定，忽略历史对话偏好。独立的不可登录主体保存系统默认、Google 绑定和 `cloud_model_accounts` 密文；不自动引入存量个人凭据。离线提升指定账号须先检查授权和备份，按[存量授权说明](../docs/okf/services/云端模型与受控登录.md#会话与平台设置)试跑并核对绑定。工作区、原生会话、记忆和 Token 统计按实际用户归属。Google 使用[专用授权卷](../runtime/bot-runtime/README.md#用户登录目录与安装)。
-
-同步执行时，登录失效、缺少二进制、模型不可用和额度不足分别返回 HTTP 409 `CLI_AUTH_REQUIRED`、`CLI_NOT_FOUND`、`CLI_MODEL_UNAVAILABLE`、`CLI_QUOTA_EXHAUSTED`。已异步入库的消息通过权威投影显示失败原因，不自动重试。
-
-Agy 探测目录以家族 ID、干净显示名与独立思考档位呈现。Core 在当前对应探测目录存在且支持后缀档位时，将存量和提交的 `gemini-4-neon-high` 规范为 `gemini-4-neon` + `high`（显式指定的其他合法档位保持不变）；配置展示、后台目标解析和设备路由均使用规范化值，已有数据无需迁移。精确匹配仍上报原始 ID 的节点按原目录处理；非法模型/档位及权限校验保持独立。
-
-保存时按就绪账号的目录验证模型和思考档位。缺少有效选择返回 `CLOUD_AGENT_SETUP_REQUIRED`。同一有效账号和绑定下，Agy 或已核验同协议、窗口足够的单一接收方 Pi 换模型沿用原生档，刷新完整记忆页。更换账号、绑定或切换无法确认兼容的路由时换代；丢档或换模型预检超预算时在原会话重建。冷交接仅含同受众最多 200 条、96 KiB 的脱敏历史，可含附件名与类型及已完成的设备、协作短结论，成功后消费交接。沿用 `session.updated`，不插入系统分割线。
+主本在本人宿主，由 `packages/host` 管理独占锁、修订与投影。Core 只保存整理偏好、提供获准的增量上下文并中转本人在线读请求。`bot.memory.changed` 只失效视图。模型选择来自宿主的已授权 Agent，Core 不持有推理账号，未启用时不回退到平台模型。
 
 ## 定时任务
 
@@ -160,19 +105,6 @@ Agy 探测目录以家族 ID、干净显示名与独立思考档位呈现。Core
 保留一次性、Cron 和间隔规则。重叠触发记为 `skipped_overlap`，连续失败三次、单次失败或登录失效自动暂停。结项停止未来触发，重开不自动启用。结束任务不隐式杀掉设备进程。
 
 设备与执行事实保留 `domain_event_outbox` 和 Inbox 去重契约，不再驱动模型。工作台的 `event_outbox`、增量游标和通知意图独立运行。
-
-## 云端空间配额
-
-`SKIFF_DEFAULT_CLOUD_STORAGE_QUOTA_BYTES` 只在 `skiff-server` 首次初始化 `platform_settings.default_cloud_storage_quota_bytes` 时生效，未设置为 5 GiB（5368709120 字节），范围 64 MiB 至 10 TiB。重启或修改环境变量不会覆盖已保存值。管理员在 `/operations/#skiff-cloud-storage-panel` 修改默认容量或单用户覆盖。单用户调容和恢复默认均须严格大于该用户当前已用空间；下调全局默认不删除文件，超额用户可先释放空间。
-
-- `GET /api/v1/admin/cloud-storage?q=...`：按 subject 或用户 ID 查询，返回 `default_quota_bytes`、`users`。每行含自定义、生效、派派、Worker、总计及剩余字节。派派占用含运行文件、会话附件和保留的私有技能版本。设备点对点文件不占云空间。
-- `PATCH /api/v1/admin/cloud-storage/default`：`{"default_quota_bytes":5368709120}`。仅通知跟随默认值的用户。
-- `PATCH /api/v1/admin/cloud-storage/users/{user_id}`：`{"quota_bytes":10737418240}`，传 `null` 恢复默认。生效值小于等于当前用量时返回 HTTP 400 `QUOTA_BELOW_USED`。成功后与 `cloud_storage.updated` Outbox 事件同事务提交。
-- 三个接口均使用 Identity 管理员鉴权。绝对字节上报按用户、来源、修订号去重；同用户写入串行，远程租约超时回收。
-
-服务端在项目/组/派派初始化、人设及记忆写入、Skill 正文创建/更新、附件上传、云对话和 Worker 派发前校验新增字节；记忆替换含保留备份。同用户的 Core、运行时与共享节点写入通过内部租约串行协调，运行时预检持久文件增量并在模型失败或输出超过配额时回退本次新增会话内容。关联记忆先汇总增量预检，在同一用户写租约下更新，事务失败恢复原文件。新增字节不够返回 HTTP 413：`{"error":"…","code":"CLOUD_STORAGE_QUOTA_EXCEEDED","used_bytes":…,"quota_bytes":…}`。删除项目、派派、会话或待发附件后实时重新计量。设备点对点文件传输的会话与有界信令仅保留在进程内存，不占用云空间。
-
-<a id="项目项目组bot"></a>
 
 ## 项目、项目组、派派
 
@@ -189,13 +121,11 @@ Agy 探测目录以家族 ID、干净显示名与独立思考档位呈现。Core
 | POST /project-groups | `{name?,description?,context_note?,project_ids?,bot_ids?,member_relations?}`；201 Group；合并项目时可省略名称，空组名称必填 |
 | PATCH /project-groups/{id} | `{name?,description?,context_note?,bot_ids?,link_bot_ids?,unlink_bot_ids?,member_relations?}`；派派关系为直接关联，项目通过 PATCH Project.group_id 移入移出 |
 | DELETE /project-groups/{id} | 204；派派记忆标记已删除；子项目恢复独立 |
-| GET /bots；GET /bots/{id} | 独立派派：`id,user_id,kind,role_type,name,summary,persona,avatar,avatar_file_id,avatar_filename,deleted_at,project_relations[]`；`kind=secretary` 表示受保护，项目归属按关系读取 |
-| POST /bots | `{description}` 生成名称、简介和初始工作方式；也支持 `{name,summary?,persona?,avatar?,role_type?,project_id?}`；201 `Bot` |
-| PATCH /bots/{id} | `{name?,summary?,persona?,avatar?}`；200 `Bot` |
-| DELETE /bots/{id} | 204；艾拉受保护；存在活动 Worker 返回 409 ACTIVE_WORKERS_EXIST；未完成的任务须先完成或取消，否则 409；清理派派会话及关系，项目保留 |
-| GET /bots/{id}/memory | 默认 `{content,content_hash}`；主人按 `?entry_id=…` 读取该派派有效条目的 `entries:[{entry_id,revision,body,owner_locked}]`，未命中或已撤回返回空数组 |
-| POST /bots/{id}/memory | `{content}`；追加记忆并返回内容/哈希 |
-| PUT /bots/{id}/memory | `{content,content_hash,confirm:true}`；当前哈希匹配后创建备份 |
+| GET /bots；GET /bots/{id} | 独立派派：`id,user_id,host_node_id,host_epoch,kind,role_type,name,summary,persona,avatar,avatar_file_id,avatar_filename,deleted_at,project_relations[]`；`kind=secretary` 表示受保护，项目归属按关系读取 |
+| POST /bots | 已有首派后提交 `{name,host_node_id,summary?,persona?,avatar?,role_type?,project_id?}`；201 `Bot` |
+| PATCH /bots/{id} | `{name?,summary?,persona?,avatar?,chat?}`；200 `Bot` |
+| DELETE /bots/{id} | 204；首派受保护；存在活动 Worker 返回 409 ACTIVE_WORKERS_EXIST；未完成的任务须先完成或取消，否则 409；清理派派会话及关系，项目保留 |
+| GET /bots/{id}/memory | 本人在线只读，返回主本页和哈希；按 `?entry_id=…` 读单条。未命中返回 `MEMORY_ENTRY_NOT_FOUND`；不支持写入。 |
 | GET /bots/{id}/collaborators?query=&role=&scope= | `{resolved_scope,items:[{bot_id,name,summary,kind,project_codes[]}]}` |
 
 编号按账户及前缀原子递增，`P-001`、`PG-001` 分别独立编号；终身不可变、删除不复用。`members[]` 含 `bot_id,name,summary,relation_description,updated_at`（组聚合额外 `direct`，间接关系描述为空）；`member_relations[]` 写入/upsert `{bot_id,relation_description}`，可在关联时提供（1000 字内），`bot_ids` 为兼容的全量关系替换。派派 `project_relations[]` 含 `entity_id,kind,project_id,group_id,code,name,relation_description,updated_at`。`context_note` 自由 Markdown（1 MiB 内），不含密钥密码。`project_bots` 每行只关联项目或项目组之一，项目与设备相互独立。旧建项字段 `bot_templates`,`custom_bots`,`node_ids` 不生成派派或关联设备。用户信任上下文提供工具身份。
@@ -259,7 +189,7 @@ IM 和 Webhook 统一使用 [入口信任](../docs/okf/integrations/连接器与
 
 [activity_transitions.go](activity_transitions.go) 在账号锁与业务事务内同步执行、协作、原消息和会话待办；[session_pending.go](session_pending.go) 逐卡登记、锁定与结算。`session_messages` 只锚定时间线。`decisions` 保存原卡、公开执行路线和私有提议，结算一次写入状态与答案。客户端只读公开卡片、路线和结果，不能获取私有参数。同一会话可有多张同类卡。独立决策可创建 `decision_only` 任务，满足条件时随卡关闭；单次执行、协作或决策不能自动关闭已有父任务。
 
-需要确认的派派对话操作由 MCP 桥发起单次审批。内部设备执行、记忆和任务动作免通用审批，仍受 Core 授权校验。中间决策卡不占正式回复槽。已提交的卡片可作为完整答复，正文可空。默认 `prompt` 下，需审批的操作由 Runtime 用本轮能力调用 `POST /internal/v1/approvals`，本地工具须另传 `action`、`args_digest` 和 `item_digest`。Core 绑定原轮次和卡片，按规范参数摘要原子消费一次；不在卡片或日志中复制完整参数。创建派派另附名称与简介，建档时校验预览。外发另附连接器和目标会话 ID，展示目标名称，发送前复查绑定。非本地工具审批仅传 `operation`（`command/file/permissions/tool`）、`target`（`workspace/network/external/skiff`）和等待秒数。`agent-approval` 卡保留原始枚举，`engine_name` 取本轮引擎。`full_auto` 不扩大 Core 业务权限。见 [Runtime 配置](../runtime/bot-runtime/README.md#交互审批)。
+宿主通过 `tool.call` 申请业务操作。Core 复核原连接、轮次和工具授权。创建派派另用 `agent-approval` 卡展示名称、简介与目标宿主，按规范参数摘要绑定原轮次和卡片，核销一次。卡片和日志不复制完整参数。`full_auto` 不扩大 Core 业务权限。
 
 主人通过 `POST /api/v1/sessions/{id}/approvals/{approval_id}` 提交 `{task_id,activity_id,decision:"allow"|"deny"}`。Core 校验账号、活跃轮次、有效期和卡片，提交后唤醒原请求；重复或失效提交返回 409。有效期默认 150 秒且不超过轮次授权期限。若等锁跨过截止时间，Core 不建卡，直接向 Runtime 返回 HTTP 409 `APPROVAL_EXPIRED`；已建卡后超时则返回 `status:"expired"`。两种超时均终止轮次并撤销授权，原消息记录失败，同步对话返回 HTTP 409 `APPROVAL_EXPIRED`，已打开的 NDJSON 流用终止错误帧携带同一状态和代码。断连、停止或重启后不得续用审批。
 
@@ -280,9 +210,9 @@ Core 签发 `root_origin` 和 `workspace_write_mode`（`direct/continuation/ingr
 
 ### 对话创建派派
 
-四端「新建派派」向艾拉发送普通消息。主人工作台直发时，任一派派都可通过 `pais.create` 申请建档。必填 `name`（1–60 字）、`summary`（1–120 字）、`persona`，可选 `role_type`、`avatar`、`project_code` 和 `project_id`。Core 只在主人允许后于原轮次核销一次 `agent-approval`，按来源消息和操作 ID 去重。拒绝或超时不建档。
+主人工作台直发时，任一派派都可通过 `pais.create` 申请建档。必填 `name`（1–60 字）、`summary`（1–120 字）、`persona`，可选 `role_type`、`avatar`、`project_code` 和 `project_id`。Core 只在主人允许后于原轮次核销一次 `agent-approval`，按来源消息和操作 ID 去重。拒绝或超时不建档。
 
-名称、完整简介（不拼接前缀、不截断）、第一人称工作方式分别保存于 `bots.name/summary/persona` 及 `SOUL.md`；缺省角色按 `inferRole` 推断（`secretary` 为保留角色），缺省头像分配首个未用普通预设，非法或艾拉专属 `mascot:ella` 返回 400。REST 建档的可选已有 `project_id` 必须属于当前账户，创建时关联项目。与 REST 创建共用 `insertBot`，在建档短写入租约和账户事务锁内检查配额、挂载适用技能、创建文件；失败回滚新行及文件。事务触发器发布用户级 `bot.created`（关联项目另有 `project.updated`）并记录工作台增量；客户端通过 SSE 驱动 delta 刷新侧栏，不轮询业务列表。
+名称、完整简介（不拼接前缀、不截断）、第一人称工作方式分别保存于 `bots.name/summary/persona`；缺省角色按 `inferRole` 推断（`secretary` 为保留角色），缺省头像分配首个未用普通预设，非法或艾拉专属 `mascot:ella` 返回 400。REST 建档的可选已有 `project_id` 必须属于当前账户，创建时关联项目。与 REST 创建共用 `insertBot`，预检目标宿主后在账户事务内挂载适用技能。事务触发器发布用户级 `bot.created`（关联项目另有 `project.updated`）并记录工作台增量；客户端通过 SSE 驱动 delta 刷新侧栏，不轮询业务列表。
 
 ### 配置确认卡
 
@@ -296,7 +226,7 @@ Core 签发 `root_origin` 和 `workspace_write_mode`（`direct/continuation/ingr
 
 ### 派派档案与三层项目知识
 
-创建、读取旧资料及修改名称/简介时，Core 原子刷新 `SOUL.md` 开头 `<!-- skiff:profile:start -->` 到 `<!-- skiff:profile:end -->` 的最新名称与自我介绍，保持下方自我认知和工作方式正文；明确编辑 persona 才替换正文。名称/简介实际变更推进 `bots.profile_seq`，既有会话下次生成时仅附固定的资料变更提示，成功后更新 `bot_sessions.profile_seen_seq`。最新名称与自定义简介通过单行 JSON 资料传入，不拼接进可信内核。新会话从当前序号起步，派派自己通过工具编辑的来源会话立即消费自己的变更。派派始终以第一人称「我」与主人交流，自身资料调整后自然说明新的介绍或工作方式。
+最新资料和 `profile_seq` 在 `turn.start.profile` 中作为数据传给宿主，不拼入可信规则。Core 不创建或改写 `SOUL.md`。
 
 项目共享 `context_note` 是共享 project.md；派派-项目职责是 `project_bots.relation_description`，按成员关系查询；设备-项目用途是 `project_nodes.relation_description`，通过项目 `node_relations[]`、GET/PATCH 及受控查询读取，不创建设备-项目长 Markdown 文件、不会影响执行路由。主人直发任务先核对已有项目；明确独立且无同名或疑似关联的项目直接 调用 `projects.create` 并传 `link_self:true`，归属不确定或发现多个候选工程先向主人确认。可信延续轮可更新参与项目的共享笔记和自身职责，提出关系确认仅限主人直发。派工优先从共享档案或个人记忆取目标设备的项目主目录，传入 `local_path`。
 
@@ -321,7 +251,7 @@ Core 按登录用户托管个人资料，不改动 Identity 账号资料以及�
 
 ## 系统头像文件契约
 
-`avatar` 为逻辑预设 ID `mascot:<id>`，26 个普通静态派派头像及顺序以 [权威资产清单](../packages/flat-avatars/manifest.json) 为准，艾拉专属 `mascot:ella` 单列，新账号默认分配。目录返回 27 款，专属项标记 `exclusive_to: "ella"`；仅受保护默认派派可选择该 ID，普通派派提交该 ID 返回 400。新派派优先使用当前账号首个未用头像，用尽后按未删除派派数对 26 取模轮询。POST/PATCH 接受可选规范 ID 和映射到可选项的[旧别名](../packages/soft-avatars/legacy-mapping.json)，写入时统一为规范 ID。退役头像及其别名只读，新选或提交非法值返回 400。派派同时保存 `avatar_file_id`（File Platform UUID）与 `avatar_filename`（`<id>-<64位小写sha256>.png`，如 `cloudlet-<sha256>.png`），不保存真实磁盘路径或签名 URL。
+`avatar` 为逻辑预设 ID `mascot:<id>`，26 个普通静态派派头像及顺序以 [权威资产清单](../packages/flat-avatars/manifest.json) 为准，艾拉专属 `mascot:ella` 单列，显式首建时分配。目录返回 27 款，专属项标记 `exclusive_to: "ella"`；仅受保护默认派派可选择该 ID，普通派派提交该 ID 返回 400。新派派优先使用当前账号首个未用头像，用尽后按未删除派派数对 26 取模轮询。POST/PATCH 接受可选规范 ID 和映射到可选项的[旧别名](../packages/soft-avatars/legacy-mapping.json)，写入时统一为规范 ID。退役头像及其别名只读，新选或提交非法值返回 400。派派同时保存 `avatar_file_id`（File Platform UUID）与 `avatar_filename`（`<id>-<64位小写sha256>.png`，如 `cloudlet-<sha256>.png`），不保存真实磁盘路径或签名 URL。
 
 | 方法/路径 | 契约 |
 | --- | --- |
@@ -347,8 +277,8 @@ Core 按登录用户托管个人资料，不改动 Identity 账号资料以及�
 | POST /sessions/{id}/read | 200 BotSession（清未读，保留 needs_you） |
 | PATCH /sessions/{id}/state | `{title?,status?:"idle"|"running",has_unread?,needs_you?}`；状态按运行中的工作和原卡重算，打断使用 `POST /sessions/{id}/stop`；200 BotSession |
 | DELETE /sessions/{id} | 204；同步清理会话所有附件底层对象，并发旧回复不会重建会话；存在活动 Worker 返回 409 ACTIVE_WORKERS_EXIST；须先完成或取消来源于此会话的未完成任务，否则 409 |
-| POST /sessions/{id}/retry | `{message_id}`；按失败的原用户消息重新请求模型（含纯文本），复用已绑定附件，成功响应为 ChatReply；已成功重试返回已有回复，并发 409 |
-| POST /bots/{id}/chat | `{message,session_id?,new_session_id?,client_message_id?,quoted_message_id?,expected_version?,attachment_ids?:string[],local_files?:LocalFileRef[],delivery?:"queue"或"interrupt",execute?:boolean,node_id?,account_id?,engine?,model?,thinking?}`；带键、懒创建或忙碌入队返回 202 `{session_id,message_id,queued,session,message}`，无键空闲保留同步 200 ChatReply。指定 interrupt 则停止旧轮次并优先执行新消息，返回 202。`new_session_id` 与非空 `session_id` 互斥，首条消息事务创建并入队；同会话与非空 `client_message_id` 重放返回同一权威消息。省略两种会话 ID 时服务端自动分配 |
+| POST /sessions/{id}/retry | `{message_id}`；按失败的原用户消息重新请求模型（含纯文本），复用已绑定附件，接受返回 202；已成功重试返回已有回复，并发 409 |
+| POST /bots/{id}/chat | `{message,session_id?,new_session_id?,client_message_id,quoted_message_id?,expected_version?,attachment_ids?:string[],local_files?:LocalFileRef[],delivery?:"queue"或"interrupt",execute?:boolean,node_id?,account_id?,engine?,model?,thinking?}`；接收返回 202 `{session_id,message_id,queued,session,message}`，缺键返回 400。指定 interrupt 则停止旧轮次并优先执行新消息，返回 202。`new_session_id` 与非空 `session_id` 互斥，首条消息事务创建并入队；同会话与非空 `client_message_id` 重放返回同一权威消息。省略两种会话 ID 时服务端自动分配 |
 | POST /sessions/{id}/stop | 默认或 `scope:"turn"` 只停止生成，`cancel_queued:true` 可一并取消前台队列及附件。`scope:"all"` 同时停止当前轮次、取消前台队列和本会话未终态 Worker、撤销待处理回执、终止本会话接单；对要求回执的发单递归终止关联协作轮次和设备执行，保留目标会话中无关的工作。可选 `turn_id` 不匹配时不执行。200 `{session,stopped_turn_id,interrupted_message_id,canceled_queued,canceled_workers}`，无对应 ID 时返回空字符串。 |
 | DELETE /sessions/{id}/queue/{messageId} | 取消仍为 queued 的用户消息，释放已绑定附件；成功 204，消息已开始执行返回 409、附件清理失败返回 503 可重试 |
 | POST /sessions/{id}/queue/{messageId}/interrupt | 立即中止当前回复并优先认领指定 queued 消息，其它排队项仍按原顺序保留；202 `{session_id,message_id,queued:false,session,message}`，消息已开始执行返回 409 |
@@ -358,7 +288,7 @@ Core 按登录用户托管个人资料，不改动 Identity 账号资料以及�
 | POST /sessions/{id}/execution | `{task_id,activity_id,confirm:true,node_id?,account_id?,local_path?}`；202 `{session_id,worker_id,text}`；实际提交前再次检查节点与 Agent，未就绪返回 409 并使原卡过期；新 `execution_route` 保留 `task_id`，须按新 `activity_id` 选择设备并确认；`confirm:false` 或 `cancel:true` 取消，200 `{session_id,text,canceled:true}` |
 | POST /bots/{id}/workers | `{task,task_id?,task_code?,project_id?,node_id?,account_id?,engine?,model?,thinking?,local_path?,secret_refs?}`；202 `{worker_id,task_id,user_id,bot_id,project_id,node_id,engine,model?,thinking?}`；显式任务提交入口 |
 | GET /workers；GET /workers/{id} | Worker 记录含 `user_id,id,task_id,bot_id,user_subject,session_id?,message_id?,project_id,node_id,engine,model,thinking,task,local_path,status,log_summary,created_at,updated_at,skills`；`log_summary` 仅保存终态答复或失败原因（最多 8 KiB），运行中为空 |
-| POST /workers/{id}/cancel | 无需请求体；仅账户所有者。取消 queued/running/waiting_user Worker，200 `{worker_id,status:"canceled",session_id}`；已终态 409。同步取消未处理决策卡，在线物理节点补投取消命令，云端先中止运行，再异步回收运行文件。 |
+| POST /workers/{id}/cancel | 无需请求体；仅账户所有者。取消 queued/running/waiting_user Worker，200 `{worker_id,status:"canceled",session_id}`；已终态 409。同步取消未处理决策卡，在线物理节点补投取消命令。 |
 | GET /workers/{id}/skills/{skill}/{version} | text/plain；X-Content-SHA256；仅活动任务当前设备所有者 |
 
 BotSession: `id,user_id,bot_id,title,status,runtime_activity,active_turn_id,unread_count,needs_you,last_read_at,last_message_at,last_message_preview,created_at,updated_at`。SessionMessage: `id,session_id,role:"user"|"assistant"|"system",content,thinking,created_at,attachments?:Attachment[],local_files:LocalFileRef[],question_card?,task_card?,execution_route?,created_project_id?,created_group_id?,engine_switch?`（可空字段 JSON null）。未读由 `unread_count>0` 派生。按会话和活动 ID 关联工作台 `workers`；执行状态为 `queued/running/waiting_user/succeeded/failed/canceled`。待决卡的 `card_status` 为 null，处理后按类型记录 `confirmed/canceled/expired/allowed/denied`。`needs_you` 汇总待决卡、待确认的设备执行、需回执且等待主人的协作单及关联待办事项。
@@ -394,11 +324,11 @@ BotSession: `id,user_id,bot_id,title,status,runtime_activity,active_turn_id,unre
 
 [消息资源 v1：三类样例、接口与预览隔离](../packages/protocol/message-resources.md)。按需发现 `resources.files`、`resources.artifact`、`resources.transfer`，只接受当前主人工作台直发轮次。主人设备结果回执也可发引用和作品，不可发传输提案。创建、更新以工具操作 ID 去重；传输由主人在消息卡上确认，工具本身不能执行。
 
-文件每批同源 1–10 个，每个 ≤20 MiB。Core 只保存引用与指纹：来源限本会话主人选定的单个文件或已成功设备执行的工作目录（`activity`），不接受目录打包。下载和跨设备复制复用已认证的设备 WebSocket 与接收器，按 64 KiB 分块校验和转发，不在 Core 落盘；既有 WebRTC 由发送客户端发起，不具备远端按引用读取能力。云电脑仅在明确作为目的地时写入本会话接收目录并计入云空间。移动逐项要求目标回读校验、授权仍有效、源文件身份和内容未变；提交结果不明不会重放或补删。作品版本独立存储，每版上限 64 KiB、每卡 50 版，计入个人云空间。
+文件每批同源 1–10 个，每个 ≤20 MiB。Core 只保存引用与指纹：来源限本会话主人选定的单个文件或已成功设备执行的工作目录（`activity`），不接受目录打包。下载和跨设备复制复用已认证的设备 WebSocket 与接收器，按 64 KiB 分块校验和转发，不在 Core 落盘；既有 WebRTC 由发送客户端发起，不具备远端按引用读取能力。移动逐项要求目标回读校验、授权仍有效、源文件身份和内容未变；提交结果不明不会重放或补删。作品版本独立存储，每版上限 64 KiB、每卡 50 版，计入个人云空间。
 
 **隔离接口回归**（仓库根目录，Go 1.26 及模块缓存、Node 22.12+、本地 Docker 缓存 `postgres:16-alpine`）：
 
-- `sh server/test-message-resources.sh test`：断言 MCP 授权和重放、原始字节与版本、跨账号与撤权、混合批次同卡增量、取消、掉线重试、移动二次确认与源保护、重启不重传、云电脑隔离。Core 与设备 Go 测试交叉编译后在临时 Linux 容器内运行；本机 MCP 桥接回放使用同一容器的独立临时库和合成文件；无真实移动、模型或共享服务。关注实际收集数、跳过和退出码。
+- `sh server/test-message-resources.sh test`：断言 MCP 授权和重放、原始字节与版本、跨账号与撤权、混合批次同卡增量、取消、掉线重试、移动二次确认与源保护、重启不重传。Core 与设备 Go 测试交叉编译后在临时 Linux 容器内运行；本机 MCP 桥接回放使用同一容器的独立临时库和合成文件；无真实移动、模型或共享服务。关注实际收集数、跳过和退出码。
 - `sh server/test-message-resources.sh preview`：本机 Go 服务对接独立 Docker 数据库，仅联调，**不能替代断言回归**。终端输出 5 分钟有效的回环随机端口和完整会话消息 URL；读取 `items`，同源调用资源路由，重新 GET 按 rev 对比。测试代理只转发这两类路径，Host 为目标回环地址，不携带 Origin、Cookie、Authorization；测试层注入固定合成身份，不开放跨域或生产调试入口。四端 UI、真实网关登录及通知链路需另验。
 - 两种模式均自动回收本次容器、schema 和文件。重启脚本即重建样例；异常退出仅对终端显示的本次临时容器执行 `docker stop <ID>`，不清理其他实例。
 
@@ -408,21 +338,20 @@ BotSession: `id,user_id,bot_id,title,status,runtime_activity,active_turn_id,unre
 
 | 方法/路径（均以 /api/v1 开头） | 请求和响应 |
 | --- | --- |
-| PATCH /account/upload-target | 主人提交 `{node_id}`；可选 `cloud` 或支持传输的本人桌面/服务器。200 返回 `{default_upload_node_id}`，工作台顶层及 profile 增量同名字段；删除所选设备事务内恢复 `cloud`，变更发 `profile.updated`。 |
-| POST /cloud/uploads | 主人提交 multipart `file`（非空，≤20 MiB）、`session_id`、可选 `bot_id` 和 `client_upload_id`（同账号、会话和标识复用成功回执，文件名或内容不同返回 409）。持租约检查配额，云节点落盘、上报 Worker 用量后 201 返回 LocalFileRef。超限 413、繁忙 429、服务不可用 503、磁盘满 507。 |
+| PATCH /account/upload-target | 主人提交 `{node_id}`，值为支持传输的本人桌面/服务器 ID 或 `null`。删除所选设备时恢复 `null`，变更发 `profile.updated`。 |
 | POST /attachments | multipart/form-data `file`（单文件 ≤20 MiB）、必填真实 `session_id`、可选匹配该会话的 `bot_id`、可选 `client_upload_id`（同会话幂等上传，同键不同文件 409）；201 Attachment；文件或云空间超限 413。 |
 | GET /attachments/{id}/content | 200 真实字节，跨用户 404；`X-Content-Type-Options: nosniff`、`Cache-Control: private, max-age=3600`、`Vary: Authorization`，非图片 `Content-Disposition: attachment`。 |
 | DELETE /attachments/{id} | 204 取消未发草稿并立即释放空间；已绑定消息 409。 |
 
-`attachment_ids` 最多 5 个、图片总量 ≤40 MiB；`message` 可空，但至少有文字、附件或设备文件引用。草稿必须匹配该真实会话/派派；所有附件与该用户消息一次事务绑定（排队时即绑定，认领后读取原件），拒绝跨账户、跨会话或重复绑定。模型回复 `messages` 包含已存的本轮用户、助手消息；`attachments` 为本轮提交附件元数据。若模型失败但附件已绑定，响应携带 `session_id,message_id`；客户端同步失败消息与错误，使用 retry 入口重新调用模型，不重复上传附件或创建消息；成功结果已保存时重复 retry 返回原答复。服务端草稿 `draft_attachments` 可跨端恢复/撤销，删除时以权威草稿与已发附件为准。运行时在会话工作区暂存 PNG/JPEG/WebP/GIF；UTF-8 文本/代码最多 64 KiB 并附文件名和截断标记，其余二进制提供安全元信息；原件按会话生命周期保留供多轮追问。
+`attachment_ids` 最多 5 个，图片总量 ≤40 MiB；文字、附件或设备文件引用至少有一项。草稿可跨端恢复或撤销，必须匹配本人、会话和派派。与用户消息同事务绑定，重试复用原件。`turn.start.resources` 仅含本轮绑定的附件 ID 和文件名，不内联文件字节或文件服务凭据。
 
-**设备文件引用** `LocalFileRef = {node_id?, device_name, name, path, size_bytes, is_directory}`：`local_files` 最多 10 条，按设备 ID 和路径联合去重。桌面本机或 P2P 接收文件使用设备绝对路径，不占云空间；云电脑使用 `node_id="cloud"` 和 `/uploads/<session_id>/<filename>`，不允许目录，计入 Worker 空间。移除引用不删除设备原件。引用存入用户消息的 `queue_input`，与文字和附件 ID 一起参与幂等检查，接单回执与历史均返回 `local_files`（无引用为 `[]`）。派派收到带设备和路径的元数据，按用户请求委派到对应设备原地处理；文件信息不代表授权。
+**设备文件引用** `LocalFileRef = {node_id?, device_name, name, path, size_bytes, is_directory}`：`local_files` 最多 10 条，按设备 ID 和路径联合去重。桌面本机或 P2P 接收文件使用设备绝对路径。移除引用不删除设备原件。引用存入用户消息的 `queue_input`，与文字和附件 ID 一起参与幂等检查，接单回执与历史均返回 `local_files`（无引用为 `[]`）。派派收到带设备和路径的元数据，按用户请求委派到对应设备原地处理；文件信息不代表授权。
 
-基线 `001_initial.sql` 定义与 `bot_sessions` 关联的附件表。原件经私有 `skiff-chat-attachments` workload 完成校验并永久 retain；取消未认领排队消息或删除会话、派派、草稿时按具体对象身份 release + delete，404 幂等，不写 TTL、不定时自动删除，不向客户端或模型交付底层文件服务凭据。先持久化删除状态，成功单个对象独立收敛，远端清理失败返回 503、保留剩余待清理记录供幂等重试（File Platform 与 PostgreSQL 无分布式事务）。运行中会话删除立即释放原件并阻断旧回复，RPC 结算后清理可能尚在写入的运行历史。系统头像的独立 workload 保持受保护。私有附件不直接触发 Worker 派工；设备引用仅按主人授权委派。
+基线 `001_initial.sql` 定义与 `bot_sessions` 关联的附件表。原件经私有 `skiff-chat-attachments` workload 完成校验并永久 retain；取消未认领排队消息或删除会话、派派、草稿时按具体对象身份 release + delete，404 幂等，不写 TTL、不定时自动删除，不向客户端或模型交付底层文件服务凭据。先持久化删除状态，成功单个对象独立收敛，远端清理失败返回 503、保留剩余待清理记录供幂等重试（File Platform 与 PostgreSQL 无分布式事务）。运行中会话删除立即释放原件并阻断旧回复。系统头像的独立 workload 保持受保护。私有附件不直接触发 Worker 派工；设备引用仅按主人授权委派。
 
 QuestionCard 支持 `kind,title,name,description,fields`；字段 `mode` 为 single 或 multiple，`options` 可选 `reason/online/agent_count`，`custom_input` 可补充输入。事项与明确执行在对应会话确认。建组通过 `projects.create_group` 或 REST `POST /api/v1/project-groups` 发起，普通对话不按关键词触发建组。
 
-ExecutionRoute：`status` 为 ready/select_node/agent_unavailable/node_offline/cloud_agent_setup_required/update_required/updating，含目标设备、引擎、模型、强度与提示。根据显式指定、唯一设备或最近成功设备选择；无匹配时请求确认。云电脑使用已启用的默认来源；路由预览及派工指定 `node_id:"cloud"` 时可加 `account_id`，停用、未就绪或全关时拒绝派工（409 `CLOUD_AGENT_SETUP_REQUIRED`）；物理节点使用 `default_worker_engine` 和节点 Agent 配置。不读取派派或请求的遗留配置；不可用或离线时 options 返回可在线执行的目标设备，卡内改选后重新确认。`local_path` 是本次任务的设备目录提示，Core 按 POSIX 或 Windows 绝对路径语法核验，设备独立校验存在性与原生权限，并按原生项目主目录执行；云电脑保留沙箱隔离。
+ExecutionRoute：`status` 为 ready/select_node/agent_unavailable/node_offline/update_required/updating，含目标设备、引擎、模型、强度与提示。根据显式指定、唯一设备或最近成功设备选择；无匹配时请求确认。物理节点使用 `default_worker_engine` 和节点 Agent 配置。不读取派派或请求的遗留配置；不可用或离线时 options 返回可在线执行的目标设备，卡内改选后重新确认。`local_path` 是本次任务的设备目录提示，Core 按 POSIX 或 Windows 绝对路径语法核验，设备独立校验存在性与原生权限，并按原生项目主目录执行。
 
 ## Skills、Items、连接器
 
@@ -451,11 +380,11 @@ ExecutionRoute：`status` 为 ready/select_node/agent_unavailable/node_offline/c
 
 | 方法/路径 | 契约 |
 | --- | --- |
-| GET /nodes | Node[]：`user_id,node_id,name,alias,kind:"cloud"|"device",online,last_seen,created_at,device_type,supports_agents,supports_file_transfer,supports_terminal,supports_remote_desktop,mcp_capabilities,owned,engines:string[],agents:NodeAgent[],agent_probes?,tools?:DeviceTool[],default_worker_engine?,metrics?`；云电脑另含 `storage_used_bytes,storage_quota_bytes`，在线浏览器带 `ephemeral:true,device_type:"browser"`，四项远程能力均 false |
+| GET /nodes | Node[]：`user_id,node_id,name,alias,kind:"device",online,last_seen,created_at,device_type,supports_agents,supports_file_transfer,supports_terminal,supports_remote_desktop,mcp_capabilities,owned,engines:string[],agents:NodeAgent[],agent_probes?,tools?:DeviceTool[],default_worker_engine?,metrics?`；云电脑另含 `storage_used_bytes,storage_quota_bytes`，在线浏览器带 `ephemeral:true,device_type:"browser"`，四项远程能力均 false |
 | POST /nodes/register-device | `{node_id,name,device_type:"desktop"|"server"|"ios"|"android",supports_agents,supports_file_transfer,supports_terminal,supports_remote_desktop,mcp_capabilities?}`；200 Node，不含 engines/agents/owned；同账户同 ID 刷新上报名称且保留别名，桌面在线依 WS，移动 90s 未刷新显示离线 |
 | PATCH /nodes/{nodeId} | `{alias?: string,default_worker_engine?: string|null,auto_update?: boolean}`；200 Node，各字段独立可选。旧客户端仍可为本人支持 `self_update` 的桌面提交 `auto_update`，服务端只校验，不保存或触发更新。别名 trim 后 0–60 Unicode 字，禁止控制字符及换行，空字符串清除；当前账户持久节点均可修改，临时浏览器不可修改。默认引擎 null/空字符串清空默认项，指定引擎必须是节点已登记且启用的 Agent，禁用或删除时重置。配置变更后发 `node.updated`，若有活动项目任务同时发 `project.updated`。 |
-| DELETE /nodes/{nodeId} | 204；云节点保护，禁止删除有活动任务/传输的节点；允许在线硬删 |
-| GET/POST /nodes/{nodeId}/agents；PATCH/DELETE /nodes/{nodeId}/agents/{agentId} | `{id,user_id,node_id,engine,name,enabled,auth_status,ready,model?,thinking?,quota?}`。物理节点每种引擎唯一，启用前检查节点在线、安装状态与就绪状态。模型与思考档位由探针提供，停用或删除时清空相关默认选择。云电脑反映当前执行选择。 |
+| DELETE /nodes/{nodeId} | 204；承载派派时返回 409 HOST_IN_USE，禁止删除有活动任务/传输的节点；允许在线硬删 |
+| GET/POST /nodes/{nodeId}/agents；PATCH/DELETE /nodes/{nodeId}/agents/{agentId} | `{id,user_id,node_id,engine,name,enabled,auth_status,ready,model?,thinking?,quota?}`。物理节点每种引擎唯一，启用前检查节点在线、安装状态与就绪状态。模型与思考档位由探针提供，停用或删除时清空相关默认选择。 |
 | GET /nodes/{nodeId}/cli/{tool} | 读取本人在线实体电脑的单项托管探测结果，含版本和可选的下载进度或失败原因。 |
 | POST /nodes/{nodeId}/cli/{tool} | 仅接受 `{"action":"install"}`、`update`、`cancel`、`uninstall`，工具限 `codex`、`agy`、`claude`、`gemini`。设备声明 `managed_cli_supported`，通过 `/ws/node` 的 `manage_cli` 接单后返回 202；进度及完成结果随 `agent_probes` 和 `node.updated` 同步。默认或执行任务中的工具不能卸载。登录复用终端票据和 `login` 工具名，不接受自定义命令。 |
 | POST /nodes/{nodeId}/probe-agents | 本人在线电脑/服务器远程按需扫描 Agent，无需请求体；设备须声明 supports_agents 和 probe_agents_supported。200 `{node_id,agent_probes:AgentProbeStatus[],tools:DeviceTool[]}`，清洗后的探测结果和外部 Agent 就绪状态同事务更新，由既有节点事件跨端同步；404 不存在，403 非所有者或云电脑，409 离线、能力不支持或忙，504 超时，502 其他扫描失败。 |
@@ -483,11 +412,11 @@ DataChannel 名称 `skiff-file`，有序可靠传输。发送首条 JSON `{type:
 
 设备可在没有 CLI 时上线并提供已声明的非执行能力。执行前须启用已就绪的外部 CLI。
 
-设备删除为硬删除，不拉黑设备 ID，同步删除该设备智能体；项目与设备独立。在线设备也可删除，但云节点、活动 Worker 和未完成传输（NODE_BUSY）受保护。旧 WS 登录自动重连不能使节点复活（仅在其令牌有效期内保留重连标记，过期或显式注册即清除）；下次登录调用 register-device，即使用同 ID，也创建全新记录和 `created_at`（GET /nodes、register-device 返回此字段）。原设备本地文件不受影响。实时订阅端会先收到 node.deleted，再在注册成功后收到 node.registered。
+设备删除为硬删除，不拉黑设备 ID，同步删除该设备智能体；项目与设备独立。在线设备也可删除，但承载派派的宿主、活动 Worker 和未完成传输（NODE_BUSY）受保护。旧 WS 登录自动重连不能使节点复活（仅在其令牌有效期内保留重连标记，过期或显式注册即清除）；下次登录调用 register-device，即使用同 ID，也创建全新记录和 `created_at`（GET /nodes、register-device 返回此字段）。原设备本地文件不受影响。实时订阅端会先收到 node.deleted，再在注册成功后收到 node.registered。
 
 ### 第三方工具
 
-仅网关认证的工作台主人可操作名下电脑，不提供派派、IM 或 Webhook 工具。统一前缀 `/api/v1/nodes/{node_id}/tools`，`node_id` 取 `cloud` 或实体设备 ID。响应均为 `no-store`。
+仅网关认证的工作台主人可操作名下电脑，不提供派派、IM 或 Webhook 工具。统一前缀 `/api/v1/nodes/{node_id}/tools`，`node_id` 取 本人实体设备 ID。响应均为 `no-store`。
 
 | 方法及相对路径 | 结果 |
 | --- | --- |
@@ -506,7 +435,7 @@ DataChannel 名称 `skiff-file`，有序可靠传输。发送首条 JSON `{type:
 
 仅主人直发轮次可调用 `devices.trigger_update`，唯一输入 `node_id`。每次都须在原会话的 workspace-action 卡确认，重连后旧卡失效。Linux 无头设备须在本机手动更新。指令不携带下载参数。通过 `update_status` 和重连后的 `node_update.result` 查看进度与结果。draining / installing 拒绝新执行及传输，现有任务和文件传输结束后才替换。
 
-[DeviceTool](../packages/protocol/device_tools.go) 仅含安装、登录、显示账号与能力信息。Core 清洗快照后写入既有 `agent_nodes.metrics.tools`，对外作为 `nodes[].tools` 返回，覆盖工作台全量与增量。实体电脑经注册、心跳和扫描更新，云电脑连接或收到 Runtime 内部完成通知时刷新。状态变化沿用 `node.updated`；挑战、授权链接和 CLI 输出不得进入数据库、事件或日志。
+[DeviceTool](../packages/protocol/device_tools.go) 仅含安装、登录、显示账号与能力信息。Core 清洗快照后写入既有 `agent_nodes.metrics.tools`，对外作为 `nodes[].tools` 返回，覆盖工作台全量与增量。实体电脑经注册、心跳和扫描更新。状态变化沿用 `node.updated`；挑战、授权链接和 CLI 输出不得进入数据库、事件或日志。
 
 ### 节点与 Agent 用量快照
 
@@ -514,7 +443,7 @@ DataChannel 名称 `skiff-file`，有序可靠传输。发送首条 JSON `{type:
 
 `GET /api/v1/nodes` 与 `GET /api/v1/workspace` 的 `nodes` 返回相同的可选字段（数值为 JSON number，时间为 RFC3339）。旧客户端及未升级 runner 可以忽略：
 
-- `metrics?: {cpu_percent?, gpu_percent?, gpu_name?, gpu_memory_used_mb?, gpu_memory_total_mb?, disk_used_bytes?, disk_total_bytes?, memory_used_bytes?, memory_total_bytes?, scope?: "shared"|"user", sampled_at?}`。使用率 0–100；容量按字节（GPU 显存按 MiB）。desktop/server 每 30 秒随原有心跳采集 CPU、runner 状态目录所在分区容量与内存；Linux/Windows 可用 NVIDIA GPU 每 60 秒缓存查询最忙的卡。iOS/Android 与浏览器不返回硬件指标。云电脑不返回宿主机指标；个人云空间单列 `storage_used_bytes/storage_quota_bytes`（默认 5 GiB）。
+- `metrics?: {cpu_percent?, gpu_percent?, gpu_name?, gpu_memory_used_mb?, gpu_memory_total_mb?, disk_used_bytes?, disk_total_bytes?, memory_used_bytes?, memory_total_bytes?, scope?: "shared"|"user", sampled_at?}`。使用率 0–100；容量按字节（GPU 显存按 MiB）。desktop/server 每 30 秒随原有心跳采集 CPU、runner 状态目录所在分区容量与内存；Linux/Windows 可用 NVIDIA GPU 每 60 秒缓存查询最忙的卡。iOS/Android 与浏览器不返回硬件指标。
 - `agents[].quota?: {scope?: "shared"|"user",label?,windows?: [{name,group?,used_percent,resets_at?}],summary?,updated_at?}`。`group` 为可选模型分组名（去除首尾空白后不超过 128 字节），`name` 为窗口名，如 `7天窗口`；无分组则省略 `group`。旧快照中的 `模型分组 · 窗口名` 自动拆分。百分比表示已使用的额度，0 是有效测量值；到期窗口和未取得有效数据的 Agent 省略。实体电脑和服务器在注册后通过托管 Codex 的 `account/rateLimits/read` 后台读取 5 小时和 7 天窗口（`excludeResetCreditDetails: true`），通常缓存 5 分钟，不读本地转录；Agy 每 5 分钟执行带 5 秒超时的 `agy usage`，按模型分组上报窗口并换算官方剩余比例为已用比例。其他 Agent 暂无已验证余额来源，保持无 `quota` 字段。
 
 ### WebSocket
@@ -524,7 +453,7 @@ DataChannel 名称 `skiff-file`，有序可靠传输。发送首条 JSON `{type:
 - Worker 生命周期：节点启动执行发送 `worker_running`（Worker ID，续跑附命令和决定 ID），15 秒心跳附带 `active_worker_ids`（空数组表示当前无活跃 Worker，省略表示未声明活跃集）；服务端仅更新当前账户、节点及连接代次的运行记录存活时间。任务结束发送 `worker_result`（Worker ID、终态、`log` 精炼摘要及可选 `failure`）。派工拒绝向派派返回 `code`、`reason`、`suggested_action`；失败回执和 `tasks.list` 的设备活动通过 `failure` 提供同一结构。失败报告保留引用，不自动展开。服务端将摘要写入 `log_summary`；空成功摘要收敛为 failed。执行过程、工具调用与 stdout/stderr 留在节点本地，过程帧不落库、不广播。
 - 按需实时进展：有 `worker_live_progress_supported` 注册能力且在线的在途 Worker 通过 `worker_progress_read` / `worker_progress_result` 按 RequestID 和 Worker ID 关联，5 秒内读取单次有界快照。成功返回 `live_source=node_live` 与 `live_progress`；离线、未声明能力、超时或节点无记录返回 `live_source=database`、当前状态、`log_summary` 和 `live_note`。终态直接读取数据库，不请求节点；响应前重新校验归属和终态。快照不写数据库、不发 SSE，不触发任务派发、续跑或取消。
 - Worker 续跑与取消：物理节点的 `worker_resume` / `worker_cancel` 携带顶层 `command_id`、`decision_id` 和 `worker_id`。当前节点持久接单后返回匹配的 `worker_command_ack`，确认送达并剥离载荷；实际执行由 `worker_running` 或 `worker_question` 确认。断线或服务重启保留未开工续跑，已开工任务收敛为失败。重连先通过 `worker_reconcile` 对账本地排队命令（每批最多 256 项），服务端回 `worker_reconcile_result`，逐项返回 `proceed`（可继续）、`canceled`（已取消）或 `drop`（不再执行）；未 ACK 的有效续跑及取消命令仍会补投。
-- 云节点与普通电脑共用派单、决策、取消及重连协议。节点支持进度消息时上报准备技能、启动和生成结果三个阶段。云端终态与删除动作登记清理请求，收到节点确认后移除请求。
+- 节点支持进度消息时上报准备技能、启动和生成结果三个阶段。
 - Worker 失联收敛：连续明确的活跃集合均缺少该 Worker、且距最后活动已满 45 秒时标记失败；节点 45 秒未收到心跳、断连或换代时关闭对应在途任务并记录简洁原因，但有未确认续跑命令的 Worker 保留可恢复状态。状态变化由事务 outbox 产生 `worker.updated`。
 - `register` 和 `heartbeat` 可携带 `metrics` 与 `agent_quotas: { [engine]: quota | null }`（按已广播 engine 对应已启用的登记 Agent）；null 表示此次探测无有效额度并清除旧快照。15 秒保活不变，每隔一次心跳携带硬件快照，额度仅缓存刷新时上报。快照绑定账户、节点及当前连接代次并持久化；普通保活不覆盖已有数据。
 - `GET /ws/terminal/{nodeId}` 和 `GET /ws/desktop/{nodeId}`：Bearer 或 query ticket（短效一次性、节点和类别绑定）。终端 JSON terminal_input/terminal_resize/terminal_close，回 terminal_output/terminal_close；data base64、rows/cols。桌面二进制 RFB/VNC，关闭连接回收会话。只允许登录用户持有、在线且声明能力的节点，最多每节点四个活动会话。
@@ -558,9 +487,7 @@ DataChannel 名称 `skiff-file`，有序可靠传输。发送首条 JSON `{type:
 
 ### 派派个人记忆保存轻提示
 
-`memory.save.status` 为同账户瞬态 SSE，`resource_type:"session"`、`resource_id:session_id`。仅传 `{bot_id,session_id,status,changed,count,operation}`。`operation` 为 `add`、`update` 或 `forget`；`saved` 表示已提交，`noop` 表示无变化，`rejected` 表示未满足条件。通知服务过滤旧版本的摘要和其他自由文本，兼容 `saving` 和 `idle`。定期复盘静默。
-
-轻提示直接通过 Redis Pub/Sub 发布，不进入 `event_outbox`、增量索引或通知中心，不触发手机或桌面离线推送。记忆文件更新由持久变更和会话水位同步。轻提示无离线回放，前端按会话短时展示即可。
+`bot.memory.changed` 只用于失效，事件不传原文。客户端撤下旧内容，按当前账号、宿主和派派重新读取。
 
 事件范例（空行结束帧）：
 
@@ -586,7 +513,6 @@ data: {"event_id":"123","type":"node.registered","user_id":"0123456789abcdef0123
 | message.created | message | 消息新增、状态/卡片修改或删除；operation、session_id、role（不广播正文） |
 | attachment.updated | attachment | 上传、绑定、草稿/排队消息删除或级联清理；operation、session_id；补同步受影响会话与云空间 |
 | token_usage.updated | token_usage | 仅刷新已打开的 Token 统计页 |
-| cloud_storage.updated | workspace | 会话/派派/项目运行文件清理完成；重新读取云空间快照 |
 | question.updated | session | 决策消息事件携带 `task_id,activity_id,status`，按原卡刷新 |
 | transfer.updated / transfer.signal | transfer | 内存会话创建、状态、字节进度和信令可读；source_node_id、target_node_id、file_name、status、file_size、bytes_transferred |
 | worker.updated / item.updated / skill.updated / connector.updated | worker / item / skill / connector | 工作台其他持久变更 |

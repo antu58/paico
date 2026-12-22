@@ -131,7 +131,6 @@ func TestMemoryVersionsColdSilentDeltaAndGap(t *testing.T) {
 
 func TestMemoryOpenSessionSeesWithdrawalWithoutRotation(t *testing.T) {
 	f, _, _ := personalFixture(t)
-	configureTestCLI(f.a)
 	bot := f.bots[0]
 	other := f.a.createChatSession(f.ctx, f.a.db, f.p, bot, "并行会话")
 	api := foregroundTestAPI{t, f.a, f.p, bot, other}

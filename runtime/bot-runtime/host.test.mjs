@@ -46,3 +46,30 @@ fi
     assert.equal(blocked.stdout + blocked.stderr, '');
   }
 });
+
+test('native actions fail closed without forwarding CLI diagnostics or tool arguments', {skip}, t => {
+  for (const [engine, row] of [
+    ['claude',{type:'system',subtype:'init',tools:['Read','Bash']}],
+    ['claude',{type:'assistant',message:{content:[{type:'tool_use',name:'Read'}]}}],
+    ['codex',{type:'item.completed',item:{type:'command_execution',command:'private'}}],
+    ['codex',{type:'item.started',item:{type:'file_change'}}],
+    ['codex',{type:'item.completed',item:{type:'tool_call',tool:'view_image'}}],
+    ['gemini',{response:'private',stats:{tools:{totalCalls:1}}}],
+    ['agy',{result:'private'}],
+  ]) {
+    const cwd = mkdtempSync(join(tmpdir(),'paico-restricted-'));
+    t.after(() => rmSync(cwd,{recursive:true,force:true}));
+    const executable = join(cwd,'managed');
+    const final = engine==='codex' ? {type:'item.completed',item:{type:'agent_message',text:'private'}} : {result:'private'};
+    writeFileSync(executable,`#!/bin/sh
+/bin/cat >/dev/null
+echo '${JSON.stringify(row)}'
+${engine==='gemini'?'':"echo '"+JSON.stringify(final)+"'"}
+`,{mode:0o700});
+    const turn = {engine,input:{message:'synthetic'},allowed_tools:['lookup_nodes']};
+    const r = spawnSync(process.execPath,[adapter],{cwd,encoding:'utf8',timeout:5000,env:{HOME:cwd},
+      input:JSON.stringify({executable,script:executable,turn,memory:''})+'\n'});
+    assert.equal(r.status,1,engine);
+    assert.equal(r.stdout+r.stderr,'',engine);
+  }
+});

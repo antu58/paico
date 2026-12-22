@@ -152,7 +152,7 @@ func TestModelActionUntrustedAndIdempotent(t *testing.T) {
 			r.Header.Set("X-Skiff-Tool-Operation", digest("model-action"))
 		}
 		w := httptest.NewRecorder()
-		f.a.handler().ServeHTTP(w, r)
+		f.a.toolTestHandler().ServeHTTP(w, r)
 		if w.Code != status {
 			t.Fatalf("got %d want %d: %s", w.Code, status, w.Body)
 		}
@@ -209,7 +209,7 @@ func TestModelScheduleTaskCancelFencesOnlyItsTurn(t *testing.T) {
 	if j == nil {
 		t.Fatal("claim lost")
 	}
-	execute := func(ctx context.Context, s scheduledTask, p actor, session, turn, msg, name, persona string, target cloudChatTarget, ext string) (chatModelReply, error) {
+	execute := func(ctx context.Context, s scheduledTask, p actor, session, turn, msg string) (chatModelReply, error) {
 		c := callContext{Actor: p, Bot: s.ExecutorBotID, Session: session, Turn: turn, SourceMessageID: msg, Permission: "plain_chat", Scheduled: true}
 		tx(ctx, f.a.db, func(t *sql.Tx) { admitWorkspaceOrigin(ctx, t, &c) })
 		if c.Bot != f.bots[1] || c.TaskID == "" || c.pass().mode != "continuation" {
@@ -223,7 +223,7 @@ func TestModelScheduleTaskCancelFencesOnlyItsTurn(t *testing.T) {
 		f.tool(token, "use_action", map[string]any{"action": "projects.update", "input": map[string]any{"code": f.code, "context_note": "verified", "append_context_note": true}}, 200)
 		f.fact("SELECT FROM projects WHERE id=$1 AND context_note='verified'", f.project)
 		f.tool(token, "use_action", map[string]any{"action": "projects.update", "input": map[string]any{"code": f.code, "name": "forbidden"}}, 400)
-		f.tool(token, "use_action", map[string]any{"action": "memory", "input": map[string]any{"op": "find"}}, 200)
+		f.tool(token, "use_action", map[string]any{"action": "memory", "input": map[string]any{"op": "find"}}, 403)
 		r := httptest.NewRequest("PATCH", "/api/v1/tasks/"+c.TaskID, strings.NewReader(`{"status":"canceled"}`))
 		r.SetPathValue("id", c.TaskID)
 		r = r.WithContext(context.WithValue(r.Context(), contextKey{}, p))
@@ -235,7 +235,7 @@ func TestModelScheduleTaskCancelFencesOnlyItsTurn(t *testing.T) {
 		return chatModelReply{Text: "late reply"}, nil
 	}
 	job, _ := f.claim()
-	reply, err := execute(f.ctx, s, f.p, job.Session, job.Turn, job.ID, "", "", job.Target, "")
+	reply, err := execute(f.ctx, s, f.p, job.Session, job.Turn, job.ID)
 	for range 2 {
 		f.a.collaborationDispatcher().saveOutcome(job, reply, err)
 	}

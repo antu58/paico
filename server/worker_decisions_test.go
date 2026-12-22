@@ -43,11 +43,11 @@ func TestWorkerDecisionConversationLifecycle(t *testing.T) {
 	must(migrate(db))
 	user, bot, subject := id(), id(), "worker-decisions-owner"
 	p := actor{UserID: user, Subject: subject, Expires: time.Now().Add(time.Hour)}
-	a := &app{db: db, root: t.TempDir(), runtimeSecret: strings.Repeat("r", 32), nodes: map[string]*nodeConn{}, calls: map[string]callContext{}}
-	configureTestCLI(a)
+	a := &app{db: db, root: t.TempDir(), sourceSecret: strings.Repeat("r", 32), runtimeSecret: strings.Repeat("r", 32), nodes: map[string]*nodeConn{}, calls: map[string]callContext{}}
 
 	exec(ctx, db, "INSERT INTO users(id,subject) VALUES($1,$2)", user, subject)
-	exec(ctx, db, "INSERT INTO bots(user_id,id,kind,name,avatar_file_id,avatar_filename) VALUES($1,$2,'secretary','Fixture','file','avatar.webp')", user, bot)
+	seedTestHost(ctx, db, user)
+	exec(ctx, db, "INSERT INTO bots(host_node_id,user_id,id,kind,name,avatar_file_id,avatar_filename) VALUES('fixture-host',$1,$2,'secretary','Fixture','file','avatar.webp')", user, bot)
 	builtin, personal := id(), id()
 	exec(ctx, db, "INSERT INTO skills(user_id,id,name,scope,builtin) VALUES($1,$2,'internal','both',true),($1,$3,'personal','both',false)", user, builtin, personal)
 	refs := []protocol.SkillReference{{Path: "references/fixture.md", Size: 3, Hash: digest("ref")}}

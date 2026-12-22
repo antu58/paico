@@ -45,7 +45,7 @@ func platformTestApp(t *testing.T) *app {
 	must(migrate(db))
 	avatars := newAvatarStore()
 	avatars.catalog = testAvatarCatalog(t)
-	a := &app{db: db, root: t.TempDir(), issuer: "https://identity.test", gatewayIP: "192.0.2.1", runtimeSecret: strings.Repeat("r", 32), avatars: avatars, nodes: map[string]*nodeConn{}, calls: map[string]callContext{}}
+	a := &app{db: db, root: t.TempDir(), issuer: "https://identity.test", gatewayIP: "192.0.2.1", sourceSecret: strings.Repeat("r", 32), runtimeSecret: strings.Repeat("r", 32), avatars: avatars, nodes: map[string]*nodeConn{}, calls: map[string]callContext{}}
 	return a
 }
 
@@ -71,7 +71,7 @@ func callPlatformAs(t *testing.T, a *app, subject, method, path, op, body string
 		r.Header.Set("X-User-Token-Expires-At", time.Now().Add(time.Hour).Format(time.RFC3339Nano))
 	}
 	w := httptest.NewRecorder()
-	a.handler().ServeHTTP(w, r)
+	a.toolTestHandler().ServeHTTP(w, r)
 	if w.Code != status {
 		t.Fatalf("%s %s expected %d got %d: %s", method, path, status, w.Code, w.Body.String())
 	}
@@ -120,7 +120,7 @@ func TestRefreshProjectBootstrapForExistingUsers(t *testing.T) {
 		must(os.WriteFile(filepath.Join(dir, "SKILL.md"), content, 0600))
 	}
 	t.Setenv("SKIFF_SKILLS_DIR", oldRoot)
-	users := []string{a.initUser(ctx, "existing-owner-a"), a.initUser(ctx, "existing-owner-b")}
+	users := []string{a.testOwner(t, "existing-owner-a"), a.testOwner(t, "existing-owner-b")}
 	for _, user := range users {
 		key := digest(user + ":project-bootstrap")[:32]
 		if user == users[0] {
@@ -222,7 +222,7 @@ func TestVideoShotcraftRecommendedPackage(t *testing.T) {
 				t.Errorf("copied reference does not match: %s", path)
 			}
 		}
-		user := a.initUser(ctx, "platform-owner")
+		user := a.testOwner(t, "platform-owner")
 		var bot string
 		must(a.db.QueryRow("SELECT id FROM bots WHERE user_id=$1 AND kind='secretary'", user).Scan(&bot))
 		call("POST", "/bots/"+bot+"/skills", "mountSkill", fmt.Sprintf(`{"skill_id":%q}`, skill), 204)
@@ -323,11 +323,10 @@ func TestPaicoDesignSeedUpgrade(t *testing.T) {
 
 func TestPlatformSkillsIsolationAndCopy(t *testing.T) {
 	a := platformTestApp(t)
-	configureTestCLI(a)
 	ctx := context.Background()
 	a.initRecommendedSkills(ctx)
 	a.initRecommendedSkills(ctx)
-	user := a.initUser(ctx, "platform-owner")
+	user := a.testOwner(t, "platform-owner")
 	p := actor{UserID: user, Subject: "platform-owner", Expires: time.Now().Add(time.Hour)}
 	bot, builtin := "", ""
 	must(a.db.QueryRow("SELECT id FROM bots WHERE user_id=$1 AND kind='secretary'", user).Scan(&bot))
@@ -402,15 +401,11 @@ func TestPlatformSkillsIsolationAndCopy(t *testing.T) {
 	if len(files) != 2 || files[0].(map[string]any)["content"] != "reference text" || files[1].(map[string]any)["content_base64"] != "AAEC" {
 		t.Fatal(adminDetails)
 	}
-	before := a.cloudStorage(ctx, a.db, user).UsedBytes
 	installPath := base + "/recommended-skills/" + recID + "/install"
 	installed := platformObject(t, call("POST", installPath, "installRecommendedSkill", `{"name":"My copy"}`, 201))
 	skill := installed["id"].(string)
 	if installed["reference_count"] != float64(2) || installed["source_type"] != "recommended" || installed["source_ref"] != "recommended:fixture" {
 		t.Fatal(installed)
-	}
-	if a.cloudStorage(ctx, a.db, user).UsedBytes-before != int64(len("# Test")+len("reference text")+3) {
-		t.Fatal("quota does not include skill and referenced bytes")
 	}
 	ownDir := filepath.Join(a.root, user, "skill-files", skill, "1")
 	b, err := os.ReadFile(filepath.Join(ownDir, "references", "readme.md"))
@@ -455,12 +450,8 @@ func TestPlatformSkillsIsolationAndCopy(t *testing.T) {
 	}
 	call("GET", base+"/skills/"+skill, "get_skills", "", 200)
 
-	// Quota denial must leave neither a row nor an attachment package.
 	remaining := platformArray(t, call("GET", base+"/recommended-skills", "listRecommendedSkills", "", 200))
 	otherRec := remaining[0]["id"].(string)
-	exec(ctx, a.db, "UPDATE users SET cloud_storage_quota_bytes=$2 WHERE id=$1", user, a.cloudStorage(ctx, a.db, user).UsedBytes)
-	call("POST", base+"/recommended-skills/"+otherRec+"/install", "installRecommendedSkill", "", 413)
-	exec(ctx, a.db, "UPDATE users SET cloud_storage_quota_bytes=$2 WHERE id=$1", user, defaultCloudQuotaBytes)
 	token := id() + id()
 	project := id()
 	exec(ctx, a.db, "INSERT INTO projects(user_id,id,name,code) VALUES($1,$2,'Test','P-001')", user, project)
@@ -480,7 +471,7 @@ func TestPlatformSkillsIsolationAndCopy(t *testing.T) {
 		r := httptest.NewRequest("POST", "/internal/tools/"+tool, strings.NewReader(body))
 		r.Header.Set("Authorization", "Bearer "+token)
 		w := httptest.NewRecorder()
-		a.handler().ServeHTTP(w, r)
+		a.toolTestHandler().ServeHTTP(w, r)
 		if w.Code != status {
 			t.Fatalf("tool %s %s -> %d %s", permission, tool, w.Code, w.Body.String())
 		}
@@ -516,7 +507,6 @@ func TestPlatformSkillsIsolationAndCopy(t *testing.T) {
 	}))
 	defer runtime.Close()
 	a.runtimeURL = runtime.URL
-	configureTestCLI(a)
 	session := a.createChatSession(ctx, a.db, p, bot, "测试内部技能")
 	call("POST", base+"/bots/"+bot+"/chat", "plainChat", fmt.Sprintf(`{"session_id":%q,"message":"hello"}`, session), 200)
 	if payload := <-runtimePayload; !strings.Contains(string(payload["skills"]), builtin) {
@@ -617,7 +607,7 @@ func TestRecommendedImportAndFileSafety(t *testing.T) {
 		r.Header.Set("X-User-Is-Admin", "true")
 		r.Header.Set("Content-Type", m.FormDataContentType())
 		w := httptest.NewRecorder()
-		a.handler().ServeHTTP(w, r)
+		a.toolTestHandler().ServeHTTP(w, r)
 		if w.Code != status {
 			t.Fatalf("import %s expected %d got %d: %s", filename, status, w.Code, w.Body.String())
 		}

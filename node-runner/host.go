@@ -29,17 +29,30 @@ func (c config) checkRuntime(ctx context.Context) bool {
 	configureProcess(cmd)
 	return cmd.Run() == nil
 }
-func (c config) chatReady(e protocol.TurnEngine) bool {
-	if e.Engine != "" && e.Engine != "claude" {
-		return false
+
+// Tool availability changes independently of Worker compatibility. Only enable
+// versions whose negative native-tool probes were reviewed. Agy plan/sandbox
+// still allows local reads.
+func restrictedChat(name, version string) bool {
+	switch name {
+	case "claude":
+		return stableVersion.MatchString(version) && !older(version, minimumCLI[name])
+	case "codex":
+		return version == "0.179.0"
+	case "gemini":
+		return version == "0.74.1"
 	}
+	return false
+}
+
+func (c config) chatReady(e protocol.TurnEngine) bool {
 	var m protocol.Message
 	c.discovery.applyLatest(&m)
 	if m.AgentProbes == nil {
 		return false
 	}
 	for _, p := range *m.AgentProbes {
-		if p.Engine != "claude" || !p.Managed || !p.SupportsChat || !p.Runnable || !p.Available || !p.Found {
+		if (e.Engine != "" && e.Engine != p.Engine) || !restrictedChat(p.Engine, p.Version) || !p.Managed || !p.SupportsChat || !p.Runnable || !p.Available || !p.Found || (p.Engine == "gemini" && e.Thinking != "") {
 			continue
 		}
 		if e.Model == "" && e.Thinking == "" {
@@ -53,8 +66,9 @@ func (c config) chatReady(e protocol.TurnEngine) bool {
 	}
 	return false
 }
+
 func (c config) runChat(ctx context.Context, d protocol.TurnStartPayload, page string, stream func(string), tool func(protocol.ToolCallPayload) (protocol.ToolResultPayload, error)) (string, []host.Change, error) {
-	if !c.chatReady(d.TurnEngine) {
+	if d.Engine == "" || !c.chatReady(d.TurnEngine) {
 		return "", nil, os.ErrPermission
 	}
 	e, release, ok := c.toolbox.acquire(d.Engine)
@@ -62,6 +76,10 @@ func (c config) runChat(ctx context.Context, d protocol.TurnStartPayload, page s
 		return "", nil, os.ErrNotExist
 	}
 	defer release()
+	// Updates can replace the active slot between probe and reservation.
+	if !restrictedChat(e.managed, managedVersion(ctx, e)) {
+		return "", nil, os.ErrPermission
+	}
 	dir, err := os.MkdirTemp(c.StateDir, ".pai-")
 	if err != nil {
 		return "", nil, err
@@ -86,7 +104,7 @@ func (c config) runChat(ctx context.Context, d protocol.TurnStartPayload, page s
 	}
 	defer func() { in.Close(); cancel(); cmd.Wait() }()
 	enc := json.NewEncoder(in)
-	if err = enc.Encode(map[string]any{"executable": e.Executable, "turn": d, "memory": page}); err != nil {
+	if err = enc.Encode(map[string]any{"executable": e.Executable, "script": e.script, "turn": d, "memory": page}); err != nil {
 		return "", nil, err
 	}
 	scan := bufio.NewScanner(out)

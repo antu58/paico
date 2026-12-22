@@ -27,7 +27,9 @@ func memoryDeviceDispatcher(t *testing.T, f *collaborationFixture, mid string) f
 func runtimeDeviceDispatcher(t *testing.T, f *collaborationFixture) func(string, string) string {
 	t.Helper()
 	a, ctx, user := f.a, f.ctx, f.p.UserID
-	a.nodes = map[string]*nodeConn{}
+	if a.nodes == nil {
+		a.nodes = map[string]*nodeConn{}
+	}
 	connect, disconnect := reauditSocket(t, a, f.p, "codex")
 	ws := connect("test-device")
 	t.Cleanup(func() { disconnect(ws, "test-device") })

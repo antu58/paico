@@ -75,7 +75,6 @@ func TestSessionChatEngineLifecycle(t *testing.T) {
 	a := platformTestApp(t)
 	t.Setenv("CONNECTOR_ENCRYPTION_KEY", strings.Repeat("a", 64))
 	ctx := context.Background()
-	configureTestCLI(a)
 	patch := switchProviderFixture(t, a)
 	a.initRecommendedSkills(ctx)
 	user := a.initUser(ctx, "platform-owner")
@@ -517,7 +516,8 @@ func TestSessionChatEngineBaselineAndMissingCloud(t *testing.T) {
 	ctx := context.Background()
 	user, bot, oldSession, emptySession := id(), id(), id(), id()
 	exec(ctx, a.db, "INSERT INTO users(id,subject) VALUES($1,'legacy-user')", user)
-	exec(ctx, a.db, "INSERT INTO bots(user_id,id,kind,name,avatar_file_id,avatar_filename) VALUES($1,$2,'secretary','Fixture','file','avatar.webp')", user, bot)
+	seedTestHost(ctx, a.db, user)
+	exec(ctx, a.db, "INSERT INTO bots(host_node_id,user_id,id,kind,name,avatar_file_id,avatar_filename) VALUES('fixture-host',$1,$2,'secretary','Fixture','file','avatar.webp')", user, bot)
 	exec(ctx, a.db, "INSERT INTO bot_sessions(id,user_id,bot_id,title) VALUES($1,$3,$4,'old'),($2,$3,$4,'empty')", oldSession, emptySession, user, bot)
 	exec(ctx, a.db, "INSERT INTO session_messages(id,session_id,role,content) VALUES($1,$2,'assistant','history')", id(), oldSession)
 	// A populated database restart retains the persisted engine lock.

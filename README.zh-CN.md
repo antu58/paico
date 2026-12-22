@@ -24,9 +24,8 @@ https://github.com/user-attachments/assets/2856eb54-689d-4698-9279-cdad7583d2a2
 - **共享项目，记住习惯。** 参与同一项目的派派共享项目背景；每个派派也有自己的长期记忆，能跨项目沿用你的偏好和做事习惯。
 - **[任务与动态](./docs/okf/data-models/个人工作台与项目模型.md#项目任务与动态)。** 不建项目也能跟进任务。关联、更换或解除项目，任务编号（如 `T-001`）不变。派派交办、设备执行和待确认事项都在任务下展示，回到原会话就能逐项决定。
 - **让合适的设备做合适的事。** 在同一工作台调度 Mac 处理本地工作、GPU 主机承担重计算、Linux 服务器处理服务端任务。会话附件可跨端共享，文件也可以直发到已连接的电脑和移动设备。
-- **对话和云执行分别选模型。** 管理员统一配置 OAuth 账号、API Key 和系统默认值。在派派「信息」里查看或更改当前对话来源、模型与思考强度。可调模型须选定档位。在「设备 → 云电脑」查看个人云空间、启停智能体、设置默认项或授权 GitHub 等工具。点智能体名称可单独调整模型与思考强度。全部停用后，云电脑不再接受新任务。云电脑在独立沙箱中运行 Pi，Google 登录使用 Agy。本机任务使用本机登录和[授权目录](./node-runner/README.md#本机工作文件夹授权)。
+- **用自己的设备托管派派。** 对话使用受限的托管智能体，设备执行可以交给另一台获授权的电脑。
 - **账号级远程 MCP 服务与技能并列。** 宽屏从主导航进入，手机从「我的 → 扩展」进入，没有云电脑也能管理。四端自动同步系统时区，已建定时任务保留原时区。
-- **Token 统计。** 从设置查看今日、近 7 日或 30 日实际汇报的用量，按派派、设备和模型分组。云套餐剩余额度仅管理员可见。
 - **全端同一个工作台。** 在 Web／PWA、Electron 桌面端（含 macOS）、iOS／iPadOS 或 Android 接着看会话、项目和待确认事项。为派派接入飞书、企微或 Webhook，也可以请它安排一次性或周期性任务。
 
 <a name="本机快速启动"></a>
@@ -48,7 +47,7 @@ curl -fsS http://127.0.0.1:28130/__gateway/readyz
 - [管理后台](http://127.0.0.1:28130/operations/)：先用[本机管理员](./deploy/local/README.md)登录工作台，从「账号中心 → 管理后台」开通账号。访客、普通用户和禁用账号直接收到 HTTP 404，不跳转登录页。
 - [本机测试收件箱](http://127.0.0.1:28135/)：查看邮箱登录验证码。
 
-管理员在 `/operations/` 添加[服务提供商](./docs/okf/services/云端模型与受控登录.md)，设置默认对话和云电脑执行模型。新用户无需登录模型账号。
+首次登录只建账号和内置资源。接入本人[桌面或 Server](./node-runner/README.md)，确认受限对话就绪后以 `POST /api/v1/bots/first` 指定名称和 `host_node_id`。Core 不需要云模型账号、推理容器或 Docker Socket。
 
 ### 预览 Web 工作台
 
@@ -76,8 +75,8 @@ apps/
   mobile/ios/     iPhone 与 iPad 的 SwiftUI 应用（PaiCo.xcodeproj）
   mobile/android/ Kotlin 与 Jetpack Compose 应用（com.paico.mobile）
 server/           Go API、调度与 SSE 通知服务
-node-runner/      电脑与云宿主的任务执行和文件传输
-runtime/          派派对话运行时与受控 CLI 登录（paico-bot-runtime）
+node-runner/      派派宿主、设备执行与文件传输
+runtime/          Node 24 对话适配器与动作契约
 skills/           内置技能与推荐技能种子
 packages/         共享协议、库与视觉资产
 platform/         五个内置 Go 模块
@@ -97,27 +96,23 @@ flowchart LR
     client["客户端：Web / 桌面 / iOS / Android"]
     subgraph cloud["云端（可自建）"]
         core["控制面：鉴权与调度"]
-        pai["派派大脑：对话与规划"]
-        sandbox["隔离云电脑（可选执行）"]
-        core <--> pai
-        core <--> sandbox
     end
-    local["你的电脑：轻量执行器与本地工程"]
+    local["你的设备：派派宿主、记忆与设备执行"]
     client <-->|消息与确认| core
-    core <-->|派工与回报| local
+    core <-->|Host v1：对话、工具调用和派工| local
 ```
 
 | 你关心的问题 | 云端 | 你的电脑 |
 | --- | --- | --- |
-| 谁接收指令？ | 派派理解需求，控制面检查权限、分派任务。 | 轻量执行器 `node-runner` 主动连接云端接单。 |
-| 代码在哪儿跑？ | 选云电脑时，在账号隔离的工作区运行。 | 选本机时，直接使用本地工程、工具和登录态。 |
+| 谁接收指令？ | Core 校验权限、分派任务。 | 派派在宿主上调用受限的托管智能体。 |
+| 代码在哪儿跑？ | Core 核验目标和授权。 | Worker 在获授权的目标设备执行。 |
 | 会上传仓库吗？ | 接收会话、文件引用中的路径、进度和结果摘要。 | 接入不会自动上传仓库。所选 CLI 可能向模型服务发送代码片段。 |
-| 发文件会怎样？ | 会话图片存云端；网页和手机发送的其他文件默认存云电脑。 | 也可指定在线电脑直收文件。桌面端引用本机非图片文件或目录时只发路径等信息。 |
+| 发文件会怎样？ | 会话图片使用文件服务。 | 其他文件可选择接收设备。 |
 
 开发或评审 UI／UE 前先读 [DESIGN.md](./DESIGN.md)，复用各端 Design Tokens。
 
 - [产品与架构知识包（OKF）](./docs/okf/index.md) · [系统架构](./docs/okf/decisions/架构选型与一期边界.md) · [设计规范](./DESIGN.md) · [派派协作设计技能](./skills/recommended-seeds/paico-design/SKILL.md)
-- [本机 Docker 部署](./deploy/local/README.md) · [HTTPS 部署](./deploy/dev/README.md) · [云端模型与受控登录](./docs/okf/services/云端模型与受控登录.md)
+- [本机 Docker 部署](./deploy/local/README.md) · [HTTPS 部署](./deploy/dev/README.md)
 - 客户端指南：[Web](./apps/web/README.md) · [桌面](./apps/desktop/README.md) · [移动端](./apps/mobile/README.md) · [iOS／iPadOS](./apps/mobile/ios/README.md) · [Android](./apps/mobile/android/README.md)
 
 ## 许可证

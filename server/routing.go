@@ -27,7 +27,6 @@ type executionCandidate struct {
 	Name   string `json:"name"`
 }
 type executionRoute struct {
-	piAccount    *accountRecord
 	Status       string               `json:"status"`
 	NodeID       string               `json:"node_id,omitempty"`
 	NodeName     string               `json:"node_name,omitempty"`
@@ -109,10 +108,10 @@ func selectExecutionNode(nodes []executionNode, explicit, remembered string) (ex
 	return executionNode{}, "select_node"
 }
 func (a *app) resolveExecution(ctx context.Context, q querier, p actor, bot, project, explicit string) executionRoute {
-	return a.routeExecution(ctx, q, p, bot, project, explicit, a.prepareExecution(ctx, p.UserID, explicit, ""))
+	return a.routeExecution(ctx, q, p, bot, project, explicit)
 }
 
-func (a *app) routeExecution(ctx context.Context, q querier, p actor, bot, project, explicit string, plan *executionPlan) executionRoute {
+func (a *app) routeExecution(ctx context.Context, q querier, p actor, bot, project, explicit string) executionRoute {
 	lang := userLanguage(ctx, q, p.UserID)
 	var last sql.NullString
 	must(q.QueryRowContext(ctx, "SELECT last_node_id FROM bots WHERE user_id=$1 AND id=$2 AND deleted_at IS NULL", p.UserID, bot).Scan(&last))
@@ -120,25 +119,10 @@ func (a *app) routeExecution(ctx context.Context, q querier, p actor, bot, proje
 		require(a.projectAccess(ctx, q, p, project), 403, "project access denied")
 	}
 	var nodes []executionNode
-	must(json.Unmarshal(many(ctx, q, `SELECT n.id,COALESCE(NULLIF(n.alias, ''), n.name) AS name,n.device_type,n.default_worker_engine,n.online,n.metrics#>>'{node_update,compatibility}'='update_required' AS update_required,n.metrics->>'update_status' IN ('draining','installing') AS draining,(n.id='cloud') AS recommended,COALESCE((SELECT json_agg(a.engine ORDER BY a.engine) FROM node_agents a WHERE a.user_id=n.user_id AND a.node_id=n.id AND a.enabled AND a.ready AND n.supports_agents),'[]') AS engines FROM agent_nodes n WHERE n.user_id=$1 AND n.supports_agents AND n.device_type IN ('cloud','desktop','server') ORDER BY (n.id='cloud') DESC,n.name,n.id`, p.UserID), &nodes))
+	must(json.Unmarshal(many(ctx, q, `SELECT n.id,COALESCE(NULLIF(n.alias, ''), n.name) AS name,n.device_type,n.default_worker_engine,n.online,n.metrics#>>'{node_update,compatibility}'='update_required' AS update_required,n.metrics->>'update_status' IN ('draining','installing') AS draining,COALESCE((SELECT json_agg(a.engine ORDER BY a.engine) FROM node_agents a WHERE a.user_id=n.user_id AND a.node_id=n.id AND a.enabled AND a.ready AND n.supports_agents),'[]') AS engines FROM agent_nodes n WHERE n.user_id=$1 AND n.supports_agents AND n.device_type IN ('cloud','desktop','server') ORDER BY n.name,n.id`, p.UserID), &nodes))
 	// The live connection is authoritative; an enabled registration alone
 	// cannot make an external engine runnable.
-	var cloud *platformChatDefaults
-	var piAccount *accountRecord
 	for idx := range nodes {
-		if nodes[idx].ID == "cloud" {
-			nodes[idx].Engines = []string{}
-			nodes[idx].DefaultWorkerEngine = nil
-			if pref, ok := a.plannedExecution(ctx, q, p.UserID, plan); ok {
-				cloud, piAccount = pref.Exec, pref.piAccount
-				nodes[idx].DefaultWorkerEngine = &cloud.Engine
-				ready := a.personalWorkerReady(ctx, q, p.UserID, cloud.Engine)
-				if ready && nodes[idx].Online {
-					nodes[idx].Engines = []string{cloud.Engine}
-				}
-			}
-			continue
-		}
 		if nodes[idx].UpdateRequired || nodes[idx].Draining {
 			nodes[idx].Engines = nil
 			continue
@@ -173,9 +157,6 @@ func (a *app) routeExecution(ctx context.Context, q querier, p actor, bot, proje
 		}
 	}
 	selected, status := selectExecutionNode(candidates, explicit, last.String)
-	if explicit == "cloud" && selected.ID != "cloud" {
-		return executionRoute{NodeID: "cloud", Status: "cloud_agent_setup_required", Message: setupRequired, Options: options}
-	}
 	if status != "ready" {
 		return executionRoute{Status: status, Message: localized(lang, "请选择本次设备；成功执行后将记住该选择。", "Select a device. Your choice will be saved after a successful run."), Options: options}
 	}
@@ -184,36 +165,6 @@ func (a *app) routeExecution(ctx context.Context, q querier, p actor, bot, proje
 	}
 	if selected.Online && selected.Draining {
 		return executionRoute{Status: "updating", NodeID: selected.ID, Message: localized(lang, "设备正在更新。", "Device updating."), Options: options}
-	}
-	if selected.ID == "cloud" {
-		route := executionRoute{NodeID: selected.ID, NodeName: selected.Name, Options: options}
-		if cloud == nil || plan == nil && selected.Online {
-			route.Status = "cloud_agent_setup_required"
-			route.Message = setupRequired
-			if plan != nil && plan.disabled {
-				route.Message = localized(lang, "请先启用云电脑智能体。", "Enable a cloud agent first.")
-			}
-			return route
-		}
-		if !selected.Online {
-			route.Status = "node_offline"
-			route.Message = localized(lang, "派派引擎不在线", "Pai Engine is offline.")
-			return route
-		}
-		ready := cloud != nil && slices.Contains(selected.Engines, cloud.Engine)
-		if ready {
-			route.Engine, route.Model, route.Thinking = cloud.Engine, cloud.Model, cloud.Thinking
-			route.piAccount = piAccount
-		}
-		if !ready {
-			route.Status = "agent_unavailable"
-			route.Message = localized(lang, "派派引擎暂不可用", "Pai Engine is unavailable.")
-			return route
-		}
-		route.Options = nil
-		route.Status = "ready"
-		route.Message = localized(lang, "已锁定设备 ", "Selected device: ") + selected.Name + " · " + route.Engine
-		return route
 	}
 	selectedEngine := readyExecutionEngine(selected)
 	route := executionRoute{Status: "ready", NodeID: selected.ID, NodeName: selected.Name, Engine: selectedEngine}
@@ -275,8 +226,8 @@ func (a *app) executionRouteHTTP(w http.ResponseWriter, r *http.Request) {
 	p := who(r)
 	q := r.URL.Query()
 	require(!q.Has("account_id") || len(q["account_id"]) == 1 && accountID(q.Get("account_id")), 400, invalidSelection)
-	plan := a.prepareExecution(r.Context(), p.UserID, q.Get("node_id"), q.Get("account_id"))
-	jsonOut(w, 200, a.routeExecution(r.Context(), a.db, p, safeID(r.PathValue("id")), q.Get("project_id"), q.Get("node_id"), plan))
+	require(q.Get("account_id") == "", 400, "invalid execution account")
+	jsonOut(w, 200, a.routeExecution(r.Context(), a.db, p, safeID(r.PathValue("id")), q.Get("project_id"), q.Get("node_id")))
 }
 
 type executionState struct {
@@ -303,7 +254,7 @@ func (a *app) executionTurn(ctx context.Context, p actor, bot, key, turn, messag
 			explicit = matched[0]
 		}
 	}
-	route := a.routeExecution(ctx, a.db, p, bot, "", explicit, a.prepareExecution(ctx, p.UserID, explicit, i.executionAccount()))
+	route := a.routeExecution(ctx, a.db, p, bot, "", explicit)
 	content := route.Message
 	if route.Status == "ready" {
 		args := input{"task": mustJSON(message), "node_id": mustJSON(route.NodeID)}
@@ -355,7 +306,7 @@ func (a *app) confirmExecution(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 	explicit := i.def("node_id", state.Route.NodeID)
-	route := a.routeExecution(ctx, a.db, p, bot, "", explicit, a.prepareExecution(ctx, p.UserID, explicit, i.executionAccount()))
+	route := a.routeExecution(ctx, a.db, p, bot, "", explicit)
 	var job protocol.Job
 	if route.Status == "ready" {
 		func() {

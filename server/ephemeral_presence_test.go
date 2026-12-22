@@ -24,8 +24,8 @@ func TestBrowserPresenceAndEphemeralTransfers(t *testing.T) {
 	if exists(ctx, db, "SELECT 1 FROM information_schema.tables WHERE table_schema=current_schema() AND table_name IN ('file_transfers','transfer_signals')") {
 		t.Fatal("persistent transfer tables remain")
 	}
-	if !exists(ctx, db, "SELECT 1 FROM agent_nodes WHERE user_id=$1 AND id='cloud' AND name='云电脑' AND os_version=''", user) {
-		t.Fatal("cloud node initialization or OS version default missing")
+	if exists(ctx, db, "SELECT FROM agent_nodes WHERE user_id=$1", user) {
+		t.Fatal("login created a device")
 	}
 	bus := &eventbus.Memory{}
 	a.liveBus = bus

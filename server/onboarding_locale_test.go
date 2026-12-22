@@ -43,8 +43,6 @@ func onboardingRequest(a *app, method, path, operation, subject string, body io.
 	return r
 }
 
-// A desktop model preflight can beat the first /api/me request. Exercise the
-// real resource -> Core hop, not just its header construction.
 func TestFirstAuthenticatedRequestSeedsProfileOnlyOnce(t *testing.T) {
 	a := platformTestApp(t)
 	login := func(subject, header string) string {
@@ -56,23 +54,34 @@ func TestFirstAuthenticatedRequestSeedsProfileOnlyOnce(t *testing.T) {
 		a.auth("me", func(_ http.ResponseWriter, r *http.Request) { user = who(r).UserID })(httptest.NewRecorder(), r)
 		return user
 	}
-	for _, tc := range []struct{ header, name, cloud, agent string }{
-		{"en-US,en;q=0.9", "Ella", "Cloud Computer", "Default"}, {"en-GB;q=0.8,zh-CN;q=0.5", "Ella", "Cloud Computer", "Default"},
-		{"zh-CN,en;q=0.9", "艾拉", "云电脑", "默认"}, {"", "艾拉", "云电脑", "默认"},
+	for _, tc := range []struct{ header, name string }{
+		{"en-US,en;q=0.9", "Ella"}, {"en-GB;q=0.8,zh-CN;q=0.5", "Ella"}, {"zh-CN,en;q=0.9", "艾拉"}, {"", "艾拉"},
 	} {
 		sub := id()
 		user := login(sub, tc.header)
-		var bot, name, summary, persona, cloud, agent string
+		if exists(t.Context(), a.db, "SELECT FROM bots WHERE user_id=$1 UNION ALL SELECT FROM agent_nodes WHERE user_id=$1", user) {
+			t.Fatal("unexpected auto-provisioning")
+		}
+		p := actor{Subject: sub, UserID: user, Expires: time.Now().Add(time.Hour)}
+		a.connectTestHost(t, p)
+		create := onboardingRequest(a, "POST", "/api/v1/bots/first", "createFirstPai", sub, strings.NewReader(`{"name":"`+tc.name+`","host_node_id":"fixture-host"}`))
+		create.Header.Set("Accept-Language", tc.header)
+		out := httptest.NewRecorder()
+		a.auth("createFirstPai", a.firstPai)(out, create)
+		if out.Code != 201 {
+			t.Fatal(out.Code)
+		}
+		var bot, name, summary, persona string
 		read := func() {
 			t.Helper()
-			err := a.db.QueryRow(`SELECT b.id,b.name,b.summary,b.persona,n.name FROM bots b JOIN agent_nodes n ON n.user_id=b.user_id AND n.id='cloud' WHERE b.user_id=$1 AND b.kind='secretary'`, user).Scan(&bot, &name, &summary, &persona, &cloud)
+			err := a.db.QueryRow("SELECT id,name,summary,persona FROM bots WHERE user_id=$1 AND kind='secretary' AND host_node_id='fixture-host'", user).Scan(&bot, &name, &summary, &persona)
 			if err != nil {
 				t.Fatal(err)
 			}
 		}
 		read()
-		if name != tc.name || cloud != tc.cloud {
-			t.Fatalf("%q: %q, %q, %q", tc.header, name, cloud, agent)
+		if name != tc.name {
+			t.Fatal(name)
 		}
 		intro, identity := "我是你的默认派派", "我是艾拉，派派协作（PaiCo）"
 		if tc.name == "Ella" {
@@ -83,17 +92,15 @@ func TestFirstAuthenticatedRequestSeedsProfileOnlyOnce(t *testing.T) {
 		}
 		originalPersona := persona
 		file := filepath.Join(a.root, user, "bots", bot, "SOUL.md")
-		soul, err := os.ReadFile(file)
-		if err != nil || !strings.Contains(string(soul), name) || !strings.Contains(string(soul), summary) || !strings.Contains(string(soul), persona) {
-			t.Fatalf("unexpected SOUL.md: %s, %v", soul, err)
+		if _, err := os.Stat(file); !os.IsNotExist(err) {
+			t.Fatal("Core created SOUL")
 		}
 		r := onboardingRequest(a, http.MethodPatch, "/api/v1/bots/"+bot, "updateBot", sub, strings.NewReader(`{"name":"My Pai","summary":"My summary"}`))
 		r.SetPathValue("id", bot)
 		w := httptest.NewRecorder()
 		a.auth("updateBot", func(w http.ResponseWriter, r *http.Request) { a.update(w, r, "bots") })(w, r)
-		soul, err = os.ReadFile(file)
-		if err != nil || w.Code != 200 || !strings.Contains(string(soul), "My summary") {
-			t.Fatalf("profile edit failed: HTTP %d, %v", w.Code, err)
+		if w.Code != 200 {
+			t.Fatal(w.Code)
 		}
 		other := "en"
 		if tc.name == "Ella" {
@@ -103,8 +110,7 @@ func TestFirstAuthenticatedRequestSeedsProfileOnlyOnce(t *testing.T) {
 			t.Fatal("account changed")
 		}
 		read()
-		after, err := os.ReadFile(file)
-		if err != nil || string(after) != string(soul) || name != "My Pai" || summary != "My summary" || persona != originalPersona || cloud != tc.cloud {
+		if _, err := os.Stat(file); !os.IsNotExist(err) || name != "My Pai" || summary != "My summary" || persona != originalPersona {
 			t.Fatal("existing account was reseeded")
 		}
 	}

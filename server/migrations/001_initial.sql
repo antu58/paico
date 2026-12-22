@@ -8,12 +8,9 @@ CREATE TABLE users (
     id text NOT NULL,
     subject text NOT NULL,
     created_at timestamptz DEFAULT now() NOT NULL,
-    cloud_storage_quota_bytes bigint,
     first_host_ready_at timestamptz,
     memory_upkeep_enabled boolean NOT NULL DEFAULT true,
-    cloud_preferences jsonb NOT NULL DEFAULT '{}',
-    cloud_storage_updated_at timestamptz DEFAULT now() NOT NULL,
-    default_upload_node_id text DEFAULT 'cloud'::text,
+    default_upload_node_id text,
     deleted_at timestamptz,
     CONSTRAINT users_pkey PRIMARY KEY (id),
     CONSTRAINT users_subject_key UNIQUE (subject),
@@ -31,16 +28,6 @@ CREATE TABLE users (
     CONSTRAINT users_avatar_mime_check CHECK (avatar_mime IN ('image/png','image/jpeg','image/webp')),
     CONSTRAINT users_avatar_identity_check CHECK (avatar_file_id ~ '^[a-zA-Z0-9_-]{1,128}$' AND avatar_batch_id ~ '^[a-zA-Z0-9_-]{1,128}$' AND avatar_upload_id ~ '^[a-zA-Z0-9_-]{1,128}$')
 );
-
-CREATE FUNCTION bump_cloud_inventory() RETURNS trigger LANGUAGE plpgsql AS $$
-BEGIN
-    INSERT INTO platform_settings(key,value) VALUES('cloud_inventory',gen_random_uuid()::text)
-    ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=now();
-    RETURN NULL;
-END;
-$$;
-CREATE TRIGGER users_inventory AFTER INSERT OR DELETE OR UPDATE OF id,deleted_at ON users
-    FOR EACH ROW EXECUTE FUNCTION bump_cloud_inventory();
 
 CREATE TABLE agent_nodes (
     host_configured_at timestamptz,
@@ -115,14 +102,6 @@ CREATE TABLE device_session_audit (
     CONSTRAINT device_session_audit_pkey PRIMARY KEY (id)
 );
 
-CREATE TABLE platform_cloud_agents (
-    engine text NOT NULL,
-    enabled boolean DEFAULT false NOT NULL,
-    updated_at timestamptz DEFAULT clock_timestamp() NOT NULL,
-    CONSTRAINT platform_cloud_agents_engine_check CHECK (engine IN ('codex','claude','agy','zcode','gemini','copilot','cursor','kimi')),
-    CONSTRAINT platform_cloud_agents_pkey PRIMARY KEY (engine)
-);
-
 -- Projects, independent members and relationships
 
 CREATE TABLE project_code_counters (
@@ -161,10 +140,10 @@ CREATE TABLE projects (
 );
 
 CREATE TABLE bots (
-    host_node_id text,
+    host_node_id text NOT NULL,
     host_epoch bigint NOT NULL DEFAULT 1 CHECK (host_epoch>0),
     FOREIGN KEY (user_id,host_node_id) REFERENCES agent_nodes(user_id,id) ON DELETE NO ACTION,
-    chat_engine text NOT NULL DEFAULT '' CHECK (chat_engine IN ('','codex','claude','agy','zcode','gemini','copilot','cursor','kimi') OR chat_engine ~ '^key_[0-9a-f]{32}$' OR chat_engine IN ('oauth_openai-codex','oauth_anthropic','oauth_github-copilot','oauth_kimi-coding','oauth_xai','oauth_openrouter','oauth_google')),
+    chat_engine text NOT NULL DEFAULT '' CHECK (chat_engine IN ('','codex','claude','agy','zcode','gemini','copilot','cursor','kimi')),
     chat_model text NOT NULL DEFAULT '',
     chat_thinking text NOT NULL DEFAULT '',
     user_id text NOT NULL,
@@ -181,8 +160,7 @@ CREATE TABLE bots (
     last_engine text,
     summary text DEFAULT ''::text NOT NULL,
     deleting_at timestamptz,
-    last_memory_upkeep_at timestamptz,
-    last_memory_upkeep_message_at timestamptz,
+
     profile_seq bigint NOT NULL DEFAULT 0 CHECK (profile_seq>=0),
     CONSTRAINT bots_kind_check CHECK (kind IN ('secretary','project')),
     CONSTRAINT bots_pkey PRIMARY KEY (user_id, id)
@@ -298,12 +276,10 @@ CREATE TABLE bot_sessions (
     created_at timestamptz DEFAULT now() NOT NULL,
     updated_at timestamptz DEFAULT now() NOT NULL,
     active_turn_id text,
-
     deleting_at timestamptz,
     chat_engine text,
     chat_model text NOT NULL DEFAULT '',
     chat_thinking text NOT NULL DEFAULT '',
-    external_session_id text DEFAULT ''::text NOT NULL,
     source_bot_id text,
     collaboration_id text,
     connector_id text,
@@ -314,22 +290,19 @@ CREATE TABLE bot_sessions (
     engine_handoff jsonb,
     active_turn_engine text,
     active_turn_generation integer,
-    memory_seen_seq bigint, -- NULL: never delivered; zero is a valid acknowledged version.
     profile_seen_seq bigint NOT NULL DEFAULT 0 CHECK (profile_seen_seq>=0),
     close_after_turn_id text,
     title_customized boolean NOT NULL DEFAULT false,
     active_turn_expires_at timestamptz,
-    external_session_audience text NOT NULL DEFAULT '',
     activated_at timestamptz DEFAULT now(),
     attachment_only boolean NOT NULL DEFAULT false,
     im_chat_type text,
     im_last_activity_at timestamptz,
-    chat_override jsonb,
-    chat_binding text,
+
     CONSTRAINT im_binding CHECK ((im_chat_type IS NULL)=(im_last_activity_at IS NULL)
         AND (im_chat_type IS NULL OR (im_chat_type IN ('group','p2p') AND connector_id IS NOT NULL
             AND connector_kind IS NOT NULL AND connector_kind IN ('feishu','wechat') AND external_chat_id IS NOT NULL))),
-    CONSTRAINT bot_sessions_chat_engine_check CHECK (chat_engine IN ('','managed','codex','claude','agy','zcode','gemini','copilot','cursor','kimi') OR chat_engine ~ '^key_[0-9a-f]{32}$' OR chat_engine IN ('oauth_openai-codex','oauth_anthropic','oauth_github-copilot','oauth_kimi-coding','oauth_xai','oauth_openrouter','oauth_google')),
+    CONSTRAINT bot_sessions_chat_engine_check CHECK (chat_engine IN ('','managed','codex','claude','agy','zcode','gemini','copilot','cursor','kimi')),
     CONSTRAINT bot_sessions_status_check CHECK ((status = ANY (ARRAY['idle'::text, 'running'::text]))),
     CONSTRAINT bot_sessions_unread_count_check CHECK ((unread_count >= 0)),
     CONSTRAINT bot_sessions_pkey PRIMARY KEY (id)
@@ -402,7 +375,7 @@ CREATE TABLE task_cards (
     parent_id text,
     reply_to_card_id text,
     depth integer NOT NULL DEFAULT 1 CHECK (depth BETWEEN 1 AND 3),
-    origin text NOT NULL DEFAULT 'owner_workbench' CHECK (origin IN ('owner_workbench','external_im','external_webhook','schedule','memory_upkeep','business_event')),
+    origin text NOT NULL DEFAULT 'owner_workbench' CHECK (origin IN ('owner_workbench','external_im','external_webhook','schedule','business_event')),
     grant_ref text,
     status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','running','done','failed','canceled')),
     title text NOT NULL DEFAULT '',
@@ -640,7 +613,6 @@ END $$;
 CREATE TRIGGER decision_notice_settled AFTER UPDATE OF status ON decisions FOR EACH ROW
     WHEN (OLD.status='pending' AND NEW.status<>'pending') EXECUTE FUNCTION settle_notice();
 
-
 CREATE TABLE admissions (
     user_id text NOT NULL,
     id text NOT NULL,
@@ -694,86 +666,6 @@ CREATE TABLE task_events (
     FOREIGN KEY (user_id,task_id) REFERENCES items(user_id,id) ON DELETE CASCADE
 );
 
-CREATE TABLE memory_revisions (
-    user_id text NOT NULL,
-    bot_id text NOT NULL,
-    entry_id text NOT NULL,
-    revision bigint NOT NULL CHECK (revision>0),
-    body text NOT NULL,
-    source_kind text NOT NULL,
-    evidence_ref text NOT NULL DEFAULT '',
-    owner_locked boolean NOT NULL DEFAULT false,
-    status text NOT NULL CHECK (status IN ('current','superseded','retracted')),
-    retract_reason text NOT NULL DEFAULT '',
-    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
-    PRIMARY KEY (user_id,bot_id,entry_id,revision),
-    FOREIGN KEY (user_id,bot_id) REFERENCES bots(user_id,id) ON DELETE CASCADE
-);
-CREATE UNIQUE INDEX memory_current ON memory_revisions(user_id,bot_id,entry_id) WHERE status='current';
-CREATE INDEX memory_hot ON memory_revisions(user_id,bot_id,owner_locked DESC,created_at DESC,entry_id) WHERE status='current';
-
-CREATE TABLE memory_upkeep_state (
-    user_id text NOT NULL,
-    bot_id text NOT NULL,
-    pressure_hash text NOT NULL DEFAULT '',
-    task_seq bigint NOT NULL DEFAULT 0,
-    turn_id text, -- NULL: idle; empty: cooling down
-    expires_at timestamptz,
-    CHECK ((turn_id IS NULL) = (expires_at IS NULL)),
-    PRIMARY KEY(user_id,bot_id),
-    FOREIGN KEY(user_id,bot_id) REFERENCES bots(user_id,id) ON DELETE CASCADE
-);
-
--- Hash both the complete note and its lines, ignoring list markers and dates.
-CREATE FUNCTION memory_keys(body text) RETURNS SETOF bytea
-LANGUAGE sql IMMUTABLE STRICT AS $$
-    WITH lines AS (
-        SELECT n, btrim(regexp_replace(regexp_replace(v,
-            '[[:space:]]*\((?:详见|see) memory/[-_a-z0-9]+\.md\)[[:space:]]*$', ''),
-            '[[:space:]　]+', ' ', 'g')) AS line
-        FROM (SELECT * FROM regexp_split_to_table(body, E'\n') WITH ORDINALITY
-              UNION ALL SELECT translate(body,E'\r\n','  '),0) AS l(v,n)
-    ), facts AS (
-        SELECT n, regexp_replace(line, '^(?:(?:- )?## [0-9]{4}-[0-9]{2}-[0-9]{2}(?: |$)|(?:[-*] )?#{1,6} |[-*] (?:[0-9]{4}-[0-9]{2}-[0-9]{2} )?)', '') AS value FROM lines
-    ), keys AS (
-        SELECT value FROM facts UNION SELECT string_agg(value,'' ORDER BY n) FROM facts WHERE n>0
-        -- A flat bullet can also display a business date without the old save date.
-        UNION SELECT substr(line,3) FROM lines WHERE n=0 AND line ~ '^- [0-9]{4}-[0-9]{2}-[0-9]{2} '
-    )
-    SELECT DISTINCT sha256(convert_to(lower(replace(value,' ','')),'UTF8')) FROM keys WHERE value <> ''
-$$;
-
-CREATE TABLE memory_tombstones (
-    user_id text NOT NULL,
-    bot_id text NOT NULL,
-    entry_id text NOT NULL,
-    revision bigint NOT NULL,
-    fingerprint bytea NOT NULL,
-    withdrawn_at timestamptz NOT NULL DEFAULT clock_timestamp(),
-    PRIMARY KEY(user_id,bot_id,fingerprint,entry_id,revision),
-    FOREIGN KEY(user_id,bot_id,entry_id,revision) REFERENCES memory_revisions(user_id,bot_id,entry_id,revision) ON DELETE CASCADE
-);
-CREATE INDEX memory_withdrawals ON memory_tombstones(user_id,bot_id,withdrawn_at DESC);
-
-CREATE TABLE token_usage (
-    user_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    source text NOT NULL CHECK (source IN ('chat','worker')),
-    run_id text NOT NULL,
-    occurred_at timestamptz NOT NULL DEFAULT clock_timestamp(),
-    subject_id text NOT NULL,
-    name_snapshot text NOT NULL,
-    engine text NOT NULL,
-    provider text NOT NULL,
-    model text NOT NULL,
-    input_tokens bigint NOT NULL CHECK (input_tokens >= 0),
-    output_tokens bigint NOT NULL CHECK (output_tokens >= 0),
-    seq bigint NOT NULL CHECK (seq > 0),
-    final boolean NOT NULL,
-    PRIMARY KEY (user_id,source,run_id),
-    CHECK (input_tokens + output_tokens > 0)
-);
-CREATE INDEX token_usage_user_time ON token_usage(user_id,occurred_at);
-
 CREATE TABLE workers (
     task_epoch bigint,
     user_id text NOT NULL,
@@ -796,9 +688,8 @@ CREATE TABLE workers (
     resume_history jsonb DEFAULT '[]'::jsonb NOT NULL,
     session_ref text DEFAULT ''::text NOT NULL,
     collaboration_id text,
-    root_origin text NOT NULL DEFAULT 'schedule'::text CHECK (root_origin IN ('owner_workbench','external_im','external_webhook','schedule','memory_upkeep','business_event')),
+    root_origin text NOT NULL DEFAULT 'schedule'::text CHECK (root_origin IN ('owner_workbench','external_im','external_webhook','schedule','business_event')),
     task_id text,
-    auth_kind text NOT NULL DEFAULT '',
     FOREIGN KEY (user_id,collaboration_id) REFERENCES task_cards(user_id,id) ON DELETE SET NULL (collaboration_id),
     task_title text DEFAULT ''::text NOT NULL,
     task_description text DEFAULT ''::text NOT NULL,
@@ -1052,17 +943,15 @@ CREATE TABLE scheduled_tasks (
 
 CREATE INDEX scheduled_tasks_requested ON scheduled_tasks(requested_at) WHERE requested_at IS NOT NULL;
 
--- Platform settings and cloud storage
+-- Platform settings
 
 CREATE TABLE platform_settings (
     key text NOT NULL,
     value text NOT NULL,
     updated_at timestamptz DEFAULT now() NOT NULL,
-    default_cloud_storage_quota_bytes bigint DEFAULT 5368709120 NOT NULL CHECK (default_cloud_storage_quota_bytes BETWEEN 67108864 AND 10995116277760),
+
     CONSTRAINT platform_settings_pkey PRIMARY KEY (key)
 );
-
-INSERT INTO platform_settings(key,value) VALUES ('cloud_storage','{}'), ('user_managed_models','true'), ('cloud_inventory',gen_random_uuid()::text);
 
 -- Committed events and workspace delta checkpoints
 
@@ -1370,9 +1259,7 @@ BEGIN
     IF TG_OP = 'UPDATE' THEN
         IF row_data = before_row THEN RETURN NEW; END IF;
         -- Private housekeeping watermarks have no client-visible state.
-        IF TG_TABLE_NAME='bots' AND row_data - 'last_memory_upkeep_at' - 'last_memory_upkeep_message_at' =
-            before_row - 'last_memory_upkeep_at' - 'last_memory_upkeep_message_at' THEN RETURN NEW; END IF;
-        IF TG_TABLE_NAME='bot_sessions' AND row_data - 'memory_seen_seq' - 'profile_seen_seq' - 'im_chat_type' - 'im_last_activity_at' = before_row - 'memory_seen_seq' - 'profile_seen_seq' - 'im_chat_type' - 'im_last_activity_at' THEN RETURN NEW; END IF;
+        IF TG_TABLE_NAME='bot_sessions' AND row_data - 'profile_seen_seq' - 'im_chat_type' - 'im_last_activity_at' = before_row - 'profile_seen_seq' - 'im_chat_type' - 'im_last_activity_at' THEN RETURN NEW; END IF;
     END IF;
     recipient := row_data->>'user_id';
     resource_key := row_data->>'id';
@@ -1529,7 +1416,6 @@ BEGIN
     RETURN NEW;
 END $$;
 
-
 CREATE FUNCTION skiff_session_pending(session_key text) RETURNS boolean LANGUAGE sql STABLE AS $$
  -- A sender may show the existing link to the receiving conversation, but a
  -- waiting collaboration by itself is not a second decision or push intent.
@@ -1554,21 +1440,6 @@ BEGIN
     IF NEW.relation_description IS DISTINCT FROM OLD.relation_description THEN NEW.updated_at:=clock_timestamp(); END IF;
     RETURN NEW;
 END $$;
-
-CREATE FUNCTION enqueue_worker_workspace_cleanup() RETURNS trigger LANGUAGE plpgsql AS $$
-BEGIN
-    IF TG_OP='DELETE' THEN
-        IF OLD.node_id='cloud' AND EXISTS (SELECT 1 FROM users WHERE id=OLD.user_id) THEN
-            INSERT INTO worker_workspace_cleanups VALUES(OLD.user_id,OLD.id,true)
-            ON CONFLICT(user_id,worker_id) DO UPDATE SET remove_workspace=true;
-        END IF;
-    ELSIF NEW.node_id='cloud' AND NEW.status IN ('succeeded','failed','canceled') THEN
-        INSERT INTO worker_workspace_cleanups VALUES(NEW.user_id,NEW.id,false) ON CONFLICT DO NOTHING;
-    END IF;
-    RETURN NULL;
-END $$;
-CREATE TRIGGER worker_workspace_cleanup AFTER INSERT OR DELETE OR UPDATE OF status ON workers
-FOR EACH ROW EXECUTE FUNCTION enqueue_worker_workspace_cleanup();
 
 -- Triggers.
 
@@ -1602,21 +1473,7 @@ CREATE TRIGGER workspace_event AFTER INSERT OR DELETE OR UPDATE ON skills FOR EA
 CREATE TRIGGER workspace_event AFTER INSERT OR DELETE OR UPDATE ON workers FOR EACH ROW EXECUTE FUNCTION enqueue_workspace_event();
 CREATE TRIGGER workspace_message_event AFTER INSERT OR DELETE OR UPDATE ON session_messages FOR EACH ROW EXECUTE FUNCTION enqueue_workspace_event();
 
--- Fixed platform and workspace synchronization seed rows.
-
-INSERT INTO platform_cloud_agents(engine, enabled)
-VALUES ('codex', false), ('claude', false), ('agy', false), ('zcode', false),
-       ('gemini', false), ('copilot', false), ('cursor', false), ('kimi', false);
-
 INSERT INTO workspace_sync_meta(singleton) VALUES (true);
-
-CREATE TABLE cloud_storage_reports (
-    user_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    source text NOT NULL CHECK (source IN ('bot','worker')),
-    revision bigint NOT NULL CHECK (revision > 0),
-    file_bytes bigint NOT NULL CHECK (file_bytes >= 0),
-    PRIMARY KEY (user_id, source)
-);
 
 CREATE UNIQUE INDEX connector_inbound_id ON connectors(id) WHERE public_id IS NOT NULL;
 CREATE UNIQUE INDEX connector_provider_account ON connectors(kind,app_id) WHERE enabled AND kind IN ('feishu','wechat') AND app_id<>'';
@@ -1725,18 +1582,6 @@ END $$;
 CREATE TRIGGER snapshot_chat_turn_engine BEFORE INSERT OR UPDATE OF active_turn_id ON bot_sessions
     FOR EACH ROW EXECUTE FUNCTION snapshot_chat_turn_engine();
 
-CREATE TABLE bot_memory_events (
-    id bigserial PRIMARY KEY,
-    user_id text NOT NULL,
-    bot_id text NOT NULL,
-    source_session_id text,
-    action text NOT NULL CHECK (action IN ('remember','forget','replace','upkeep')),
-    change_refs jsonb, -- NULL requires a fresh page; otherwise only line ranges, never content.
-    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
-    FOREIGN KEY (user_id,bot_id) REFERENCES bots(user_id,id) ON DELETE CASCADE
-);
-CREATE INDEX bot_memory_events_member ON bot_memory_events(user_id,bot_id,id);
-
 CREATE FUNCTION advance_bot_profile_seq() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     IF (NEW.name,NEW.summary) IS DISTINCT FROM (OLD.name,OLD.summary) THEN
@@ -1748,10 +1593,7 @@ CREATE TRIGGER advance_bot_profile_seq BEFORE UPDATE OF name,summary ON bots
     FOR EACH ROW EXECUTE FUNCTION advance_bot_profile_seq();
 CREATE FUNCTION initialize_profile_seen_seq() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-    SELECT profile_seq,CASE WHEN host_node_id IS NULL THEN coalesce(NEW.chat_engine,chat_engine) END,
-        CASE WHEN host_node_id IS NOT NULL THEN '' WHEN NEW.chat_engine IS NULL THEN chat_model ELSE NEW.chat_model END,
-        CASE WHEN host_node_id IS NOT NULL THEN '' WHEN NEW.chat_engine IS NULL THEN chat_thinking ELSE NEW.chat_thinking END
-    INTO NEW.profile_seen_seq,NEW.chat_engine,NEW.chat_model,NEW.chat_thinking
+    SELECT profile_seq INTO NEW.profile_seen_seq
     FROM bots WHERE user_id=NEW.user_id AND id=NEW.bot_id;
     RETURN NEW;
 END $$;
@@ -1874,7 +1716,6 @@ CREATE TRIGGER task_timestamps BEFORE INSERT OR UPDATE ON items
 
 CREATE TRIGGER workspace_event AFTER INSERT OR UPDATE OR DELETE ON task_cards FOR EACH ROW EXECUTE FUNCTION enqueue_workspace_event();
 
-
 -- A declared upload remains here until its profile reference commits.
 -- Retired objects also enter this queue, including on account cascade deletion.
 -- No user FK: cleanup must survive deletion of the account itself.
@@ -1979,25 +1820,6 @@ CREATE TABLE session_intent_receipts (
 
 CREATE INDEX bot_sessions_turn_expiry ON bot_sessions(active_turn_expires_at) WHERE active_turn_id IS NOT NULL;
 
-CREATE TABLE bot_memory_save_requests (
-    id text PRIMARY KEY,
-    user_id text NOT NULL,
-    bot_id text NOT NULL,
-    session_id text NOT NULL,
-    turn_id text NOT NULL,
-    source_message_id text NOT NULL,
-    action text NOT NULL CHECK (action IN ('remember','update','forget')),
-    dedupe_key text NOT NULL,
-    status text NOT NULL CHECK (status IN ('saved','noop','insufficient_evidence','failed','frozen')),
-    result_summary text NOT NULL DEFAULT '',
-    result_entry_id text NOT NULL DEFAULT '',
-    result_revision bigint NOT NULL DEFAULT 0,
-    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
-    updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
-    UNIQUE (user_id,bot_id,source_message_id,action,dedupe_key),
-    FOREIGN KEY (user_id,bot_id) REFERENCES bots(user_id,id) ON DELETE CASCADE
-);
-
 CREATE INDEX sessions_visible_recent ON bot_sessions(user_id,bot_id,last_message_at DESC,id)
     WHERE activated_at IS NOT NULL;
 
@@ -2045,26 +1867,6 @@ CREATE TRIGGER activate_session AFTER INSERT ON items FOR EACH ROW EXECUTE FUNCT
 CREATE TRIGGER activate_session AFTER INSERT ON workers FOR EACH ROW EXECUTE FUNCTION activate_session();
 CREATE TRIGGER activate_session AFTER INSERT ON connector_inbox FOR EACH ROW EXECUTE FUNCTION activate_session();
 CREATE TRIGGER activate_session AFTER INSERT ON scheduled_tasks FOR EACH ROW EXECUTE FUNCTION activate_session();
-
--- Only encrypted values are stored. Grants cannot cross accounts.
-CREATE TABLE cloud_model_accounts (
-    user_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    id text NOT NULL,
-    provider text NOT NULL,
-    name text NOT NULL DEFAULT '',
-    base_url text NOT NULL DEFAULT '',
-    model text NOT NULL DEFAULT '',
-    enabled boolean NOT NULL DEFAULT true,
-    binding text NOT NULL,
-    version bigint NOT NULL DEFAULT 1 CHECK (version > 0),
-    ciphertext bytea NOT NULL,
-    nonce bytea NOT NULL,
-    wrapped_dek bytea NOT NULL,
-    PRIMARY KEY (user_id,id),
-    CHECK (id ~ '^key_[0-9a-f]{32}$' OR
-        (id = 'oauth_' || provider AND provider IN
-          ('openai-codex','anthropic','github-copilot','kimi-coding','xai','openrouter')))
-);
 
 CREATE TABLE mcp_servers (
     user_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,

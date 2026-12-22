@@ -281,7 +281,6 @@ func TestP2PTransferEndToEnd(t *testing.T) {
 		}
 	}
 	metadata["target_node_id"] = "receiver"
-	before := a.cloudStorage(ctx, db, user).UsedBytes
 	send := func(useMDNS bool) protocol.Transfer {
 		t.Helper()
 		var transfer protocol.Transfer
@@ -470,9 +469,6 @@ func TestP2PTransferEndToEnd(t *testing.T) {
 		if err != nil || !bytes.Equal(got, payload) || digest(string(got)) != first.SHA256 {
 			t.Fatalf("contents differ: %s %v", path, err)
 		}
-	}
-	if after := a.cloudStorage(ctx, db, user).UsedBytes; after != before {
-		t.Fatalf("cloud usage delta = %d", after-before)
 	}
 	entries, err := os.ReadDir(root)
 	if err != nil || len(entries) != 0 {

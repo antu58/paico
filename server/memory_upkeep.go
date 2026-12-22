@@ -75,9 +75,6 @@ func (a *app) memoryUpkeepSettings(w http.ResponseWriter, r *http.Request) {
 			scheduleFields(i, "enabled")
 			require(i["enabled"] != nil, 400, "需要 enabled 布尔值")
 			exec(ctx, t, "UPDATE users SET memory_upkeep_enabled=$2 WHERE id=$1", user, scheduleBool(i, "enabled", false))
-			if !i.yes("enabled") {
-				exec(ctx, t, "UPDATE memory_upkeep_state SET turn_id=NULL,expires_at=NULL WHERE user_id=$1", user)
-			}
 		}
 		must(t.QueryRowContext(ctx, `SELECT memory_upkeep_enabled,(SELECT count(*) FROM bots WHERE user_id=$1 AND deleted_at IS NULL AND deleting_at IS NULL)
 			FROM users WHERE id=$1`, user).Scan(&enabled, &bots))

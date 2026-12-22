@@ -16,6 +16,8 @@ test("Windows release uses the package version or a safe filename override", () 
 const layout = [
   "PaiCo/PaiCo.exe",
   "PaiCo/resources/node-runner.exe",
+  "PaiCo/resources/node.exe",
+  "PaiCo/resources/runtime/bot-runtime/host.mjs",
   "PaiCo/resources/skiff-build-config.json",
   "PaiCo/resources/web/index.html",
   "PaiCo/resources/app/package.json",

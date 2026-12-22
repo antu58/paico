@@ -59,7 +59,7 @@ func TestCoreLeadershipExcludesRecoveryAndStopsOnLoss(t *testing.T) {
 	releaseCoreLock(next)
 }
 
-func TestPreferenceFailureAndStartupLeaseIsolation(t *testing.T) {
+func TestPreferenceAndPrivateStorageIsolation(t *testing.T) {
 	f, dir, _ := personalFixture(t)
 	a := f.a
 	a.measureFiles = func(context.Context, string) (int64, error) { return 0, os.ErrPermission }
@@ -69,31 +69,15 @@ func TestPreferenceFailureAndStartupLeaseIsolation(t *testing.T) {
 		defer a.preferences.mu.Unlock()
 		return a.preferences.running == 0
 	})
-	f.fact("SELECT 1 FROM bots WHERE id=$1 AND last_node_id IS NULL", f.bots[0])
-	a.measureFiles = nil
-	token := a.storageLease(f.ctx, f.p.UserID)
-	another, bot := id(), id()
-	exec(f.ctx, a.db, "INSERT INTO users(id,subject) VALUES($1,$1)", another)
-	exec(f.ctx, a.db, "INSERT INTO bots(user_id,id,name,avatar_file_id,avatar_filename) VALUES($1,$2,'Repair','seed','seed.webp')", another, bot)
-	file := filepath.Join(dir, "MEMORY.md")
-	before := memoryContents(t, file)
-	srv := httptest.NewServer(recoverHTTP(http.HandlerFunc(a.runtimeQuotaRelease)))
-	defer srv.Close()
-	_ = a.projectNotes(f.ctx, a.db, another, bot)
-	if _, err := os.Stat(filepath.Join(a.root, another, "bots", bot, "MEMORY.md")); !os.IsNotExist(err) {
-		t.Fatal("projection created a file")
+	f.fact("SELECT 1 FROM bots WHERE id=$1 AND last_node_id='desk' AND last_engine='claude'", f.bots[0])
+	_ = a.projectNotes(f.ctx, a.db, f.p.UserID, f.bots[0])
+	if _, err := os.Stat(filepath.Join(dir, "MEMORY.md")); !os.IsNotExist(err) {
+		t.Fatal("Core wrote personal memory")
 	}
-	req, err := http.NewRequest("POST", srv.URL, strings.NewReader(string(mustJSON(map[string]string{"lease": token, "user_id": f.p.UserID}))))
-	must(err)
-	req.Header.Set("Authorization", "Bearer "+a.runtimeSecret)
-	resp, err := srv.Client().Do(req)
-	must(err)
-	resp.Body.Close()
-	if resp.StatusCode != 204 {
-		t.Fatal(resp.StatusCode)
-	}
-	if memoryContents(t, file) != before {
-		t.Fatal("project query touched memory")
+	w := httptest.NewRecorder()
+	a.handler().ServeHTTP(w, httptest.NewRequest("POST", "/internal/quota/release", nil))
+	if w.Code != 404 {
+		t.Fatal(w.Code)
 	}
 }
 
@@ -152,12 +136,13 @@ func TestForegroundPersistenceRetryAndOnlineRecovery(t *testing.T) {
  CREATE TRIGGER fail_reply BEFORE INSERT ON session_messages FOR EACH ROW EXECUTE FUNCTION reject_first_reply()`)
 	rt := setupQueueRuntime(t, a)
 	api := foregroundTestAPI{t, a, f.p, f.bots[0], f.origin}
-	api.send("only once", "queue", nil, 200)
+	api.send("only once", "queue", nil, 202)
 	req := rt.next("only once")
 	if len(rt.requests) != 0 {
 		t.Fatal("repeated inference")
 	}
 	reply := foregroundReplyID(f.origin, req.Turn)
+	queueEventually(t, func() bool { return exists(ctx, a.db, "SELECT FROM session_messages WHERE id=$1", reply) })
 	f.fact("SELECT 1 FROM session_messages WHERE id=$1 AND content='reply only once'", reply)
 	f.fact("SELECT 1 FROM reject_first WHERE last_value=2")
 	if !a.finishForegroundReply(f.p, f.origin, req.Turn, reply, chatModelReply{Text: "ignored"}, true) {
@@ -189,7 +174,7 @@ func TestForegroundPersistenceRetryAndOnlineRecovery(t *testing.T) {
 	f.fact("SELECT 1 FROM bot_sessions WHERE id=$1 AND active_turn_id=$2", f.origin, orphan)
 	expire(orphan)
 	a.reapForegroundTurns(ctx)
-	f.fact("SELECT 1 FROM session_messages WHERE turn_id=$1 AND status='failed' AND error LIKE '%超时%'", orphan)
+	f.fact("SELECT 1 FROM session_messages WHERE turn_id=$1 AND role='assistant' AND status='failed' AND error LIKE '%超时%'", orphan)
 	f.fact("SELECT 1 FROM bot_sessions WHERE id=$1 AND active_turn_id IS NULL", f.origin)
 }
 

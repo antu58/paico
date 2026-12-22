@@ -62,7 +62,8 @@ func Test671DispatchRejection(t *testing.T) {
 func Test671OfflineClientCompatibility(t *testing.T) {
 	f := newAgentProbeFixture(t)
 	bot := id()
-	exec(t.Context(), f.a.db, "INSERT INTO bots(user_id,id,name,avatar_file_id,avatar_filename) VALUES($1,$2,'Bot','file','avatar.webp')", f.p.UserID, bot)
+	seedTestHost(t.Context(), f.a.db, f.p.UserID)
+	exec(t.Context(), f.a.db, "INSERT INTO bots(host_node_id,user_id,id,name,avatar_file_id,avatar_filename) VALUES('fixture-host',$1,$2,'Bot','file','avatar.webp')", f.p.UserID, bot)
 	exec(t.Context(), f.a.db, "INSERT INTO agent_nodes(user_id,id,owner_subject,name,device_type) VALUES($1,'offline',$2,'Offline','desktop')", f.p.UserID, f.p.Subject)
 	w := f.call(f.p.Subject, "POST", "/bots/"+bot+"/workers", "dispatchWorker", `{"task":"test","node_id":"offline"}`)
 	assertProbeHTTP(t, w, 409, "NODE_OFFLINE")
@@ -85,7 +86,7 @@ func Test671BackgroundFailureReceipt(t *testing.T) {
 			parent, _ := f.claim()
 			worker := id()
 			exec(f.ctx, f.a.db, `INSERT INTO workers(user_id,id,bot_id,node_id,engine,task,session_id,status,task_id,collaboration_id,root_origin)
-				SELECT user_id,$2,to_bot_id,'cloud','pi','fixture',target_session_id,'running',task_id,id,origin FROM task_cards WHERE id=$1`, parent.ID, worker)
+				SELECT user_id,$2,to_bot_id,'worker','claude','fixture',target_session_id,'running',task_id,id,origin FROM task_cards WHERE id=$1`, parent.ID, worker)
 			if !f.a.collaborationDispatcher().saveOutcome(parent, chatModelReply{}, nil) {
 				t.Fatal("did not park parent")
 			}
@@ -103,7 +104,9 @@ func Test671FailureReceipt(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f, _, _ := personalFixture(t)
 			ctx, a := f.ctx, f.a
-			a.nodes = map[string]*nodeConn{}
+			if a.nodes == nil {
+				a.nodes = map[string]*nodeConn{}
+			}
 			connect, closeSocket := reauditSocket(t, a, f.p, "codex")
 			ws := connect("fixture")
 			defer closeSocket(ws, "fixture")

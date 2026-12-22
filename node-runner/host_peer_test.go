@@ -16,7 +16,7 @@ import (
 // Started only by TestHostWorkerRevoke. Use the real connection, managed
 // package resolution, host process, Worker queue and local revocation hook.
 func TestHostPeer(t *testing.T) {
-	var peer struct{ URL, User, Root string }
+	var peer struct{ URL, User, Root, Engine string }
 	if json.Unmarshal([]byte(os.Getenv("PAICO_SYNTHETIC_HOST")), &peer) != nil {
 		t.Skip("requires isolated Core")
 	}
@@ -59,12 +59,62 @@ func TestHostPeer(t *testing.T) {
 				}
 			})
 		}
-		writeManagedFixture(t, box, "claude", `#!/bin/sh
+		if name == "H1" && peer.Engine == "agy" {
+			t.Setenv("GEMINI_API_KEY", "synthetic")
+			writeManagedFixture(t, box, "agy", `#!/bin/sh
+case "$1" in
+ --version) echo 1.6.2;;
+ models) echo gemini-3-pro;;
+ *) exit 42;;
+esac
+`)
+		} else if name == "H1" && peer.Engine == "codex" {
+			command, _ := json.Marshal(map[string]any{"type": "item.completed", "item": map[string]string{"type": "agent_message", "text": string(task)}})
+			writeManagedFixture(t, box, "codex", `#!/bin/sh
+case "$1" in
+ --version) echo 0.179.0;;
+ login) echo 'Logged in using ChatGPT';;
+ exec)
+  case "$*" in
+   *"--ignore-user-config --ignore-rules --strict-config --ephemeral"*"--sandbox read-only"*"approval_policy="*"--disable shell_tool"*"--disable view_image"*"--disable hooks"*"--disable plugins"*) ;;
+   *) exit 41;;
+  esac
+  /bin/cat >/dev/null
+  if test -f issued; then echo '{"type":"item.completed","item":{"type":"agent_message","text":"accepted by Core"}}'; else
+    : > issued
+    /bin/cat <<'JSON'
+`+string(command)+`
+JSON
+  fi;;
+ *) exit 42;;
+esac
+`)
+		} else if name == "H1" && peer.Engine == "gemini" {
+			t.Setenv("GEMINI_API_KEY", "synthetic")
+			command, _ := json.Marshal(map[string]string{"response": string(task)})
+			e := managedEngine("gemini", filepath.Join(box.root, "gemini", "v-1"))
+			writeAgentFixture(t, filepath.Dir(e.script), filepath.Base(e.script), "// synthetic", 0600)
+			writeManagedFixture(t, box, "gemini", `#!/bin/sh
+case "$1" in */bundle/gemini.js) ;; *) exit 42;; esac
+if test "$2" = --version; then echo 0.74.1; exit; fi
+test "$2" = --skip-trust && test "$3" = --admin-policy || exit 43
+/usr/bin/grep -q 'decision = "deny"' "$4" || exit 44
+/usr/bin/grep -q '"core":\["paico_no_native_tools"\]' "$HOME/.gemini/settings.json" || exit 45
+/bin/cat >/dev/null
+if test -f issued; then echo '{"response":"accepted by Core"}'; else
+  : > issued
+  /bin/cat <<'JSON'
+`+string(command)+`
+JSON
+fi
+`)
+		} else {
+			writeManagedFixture(t, box, "claude", `#!/bin/sh
 case "$1" in
  --version) echo 2.1.9;;
  auth) echo '{"loggedIn":true}';;
  --print) case "$*" in
-  *--no-session-persistence*)
+  *"--tools  --disable-slash-commands --permission-mode dontAsk --strict-mcp-config"*"--setting-sources  --no-session-persistence"*)
     /bin/cat >/dev/null
     if test -f issued; then echo '{"result":"accepted by Core"}'; else
       : > issued
@@ -76,6 +126,7 @@ JSON
  esac;;
 esac
 `)
+		}
 		wg.Go(func() { defer cancel(); _ = connectWithTokens(ctx, c, tokens, &nodeTelemetry{}) })
 	}
 	wg.Wait()

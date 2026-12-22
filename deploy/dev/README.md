@@ -22,13 +22,11 @@ export IDENTITY_BOOTSTRAP_ADMIN_IDENTIFIER="admin@example.com" # 替换为有权
 
 若 dev 无法直接访问镜像仓库，可在有权访问的机器用 buildx 导出 `linux/amd64` 的镜像，再通过 SSH 将 tar 流导入 dev；使用 `IDENTITY_IMAGE`、`GATEWAY_IMAGE`、`FILE_SERVICE_IMAGE`、`PUSH_SERVICE_IMAGE` 指定已核对版本的本地镜像标签。Go 模块镜像可用 `GOPROXY` 指定。部署脚本在 dev 原生串行构建服务，生成公开 Client 注册文件和 Gateway runtime contract，不删除卷或清理任何其他项目。依赖仓库访问方式可能因网络而异。
 
-## 云资源、对话和设备执行服务
+## 对话宿主与设备执行
 
-`SKIFF_DEFAULT_CLOUD_STORAGE_QUOTA_BYTES` 只在 `skiff-server` 首次初始化 `platform_settings.default_cloud_storage_quota_bytes` 时生效，未设置为 5 GiB（5368709120 字节），范围 64 MiB 至 10 TiB。重启或修改环境变量不会覆盖已保存值。管理员在 `/operations/#skiff-cloud-storage-panel` 修改默认容量或单用户覆盖。单用户调容和恢复默认均须严格大于该用户当前已用空间；下调全局默认不删除文件，超额用户可先释放空间。
+首次登录只建账号和内置资源。接入本人[桌面或 Server](../../node-runner/README.md)，确认受限对话就绪后以 `POST /api/v1/bots/first` 指定名称和 `host_node_id`。Core 不需要云模型账号、推理容器或 Docker Socket。
 
-Core 使用 `BOT_RUNTIME_URL` 和 `BOT_RUNTIME_SECRET` 访问派派运行时，使用 `CLOUD_NODE_SECRET` 校验共享节点。按[安装说明](../../runtime/bot-runtime/README.md)向运行时和云节点提供外部 CLI。管理员在 `/operations/` 添加 OAuth 或 API Key 服务提供商，设置全站默认对话和执行模型。
-
-Google 与设备 CLI 需要出站代理时，启动前导出 `SKIFF_OUTBOUND_PROXY`，使用运行时和用户容器均可访问的地址。未设置时分别沿用 `HTTP_PROXY`、`HTTPS_PROXY`；`ALL_PROXY` 独立透传。默认绕过内部服务和回环地址；如用 `SKIFF_OUTBOUND_NO_PROXY` 覆盖，请保留 `skiff-server` 和回环地址。代理配置对任务进程可见，请勿包含凭据。
+新装时由渲染器生成独立的 `PAICO_SOURCE_SECRET`，只交给 Core 做来源脱敏。存量环境须受控沿用原来源标签密钥；缺失时停止切换，不能随机重置或回退到空密钥。`WORKSPACE_ROOT` 保留技能等业务文件，不是记忆盘。
 
 ## 业务事实投递
 
@@ -49,8 +47,6 @@ Google 与设备 CLI 需要出站代理时，启动前导出 `SKIFF_OUTBOUND_PRO
 ## 单基线数据库
 
 新库由 `skiff-migrate` 应用唯一基线。变更前备份并验证恢复，停止写入；比对数据库记录与 `sha256sum server/migrations/001_initial.sql`，构建配套镜像，经 `skiff-migrate` 校验基线（摘要不符立即停止，禁止手改校验和），`render.py --contract` 重新生成网关合同，再运行 `up.sh`。脚本仅在同一 Compose 项目中移除孤立容器，保留各持久卷，禁止 `down -v`。检查 Gateway、Core、资源、派派运行时、云节点及独立通知服务健康，验证云电脑上线、两类空间计量、会话原地切换及主人 `GET /api/v1/me/memory-upkeep`（全局开关、周期、冷却和压力阈值见 [Core 记忆契约](../../server/README.md#派派个人记忆)）。
-
-云端对话审批默认 `CLOUD_CLI_APPROVAL_MODE=prompt`，`CLOUD_CLI_APPROVAL_SECONDS=150`。验证后可设为 `full_auto` 并重建 Runtime 容器；业务确认仍由主人决定。过期审批不能恢复，需重新发起。见[交互审批](../../runtime/bot-runtime/README.md#交互审批)。
 
 需要回滚时重新停写，恢复同一备份点的数据库、工作区、镜像、密钥及合同；基线与服务版本必须配套。
 

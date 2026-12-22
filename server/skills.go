@@ -150,7 +150,6 @@ func (a *app) createSkill(ctx context.Context, p actor, key string, i input) {
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
 		recheckWorkspaceTurn(ctx, t)
-		a.checkQuota(ctx, t, p.UserID, int64(len(body)))
 		exec(ctx, t, "INSERT INTO skills(user_id,id,name,description,scope,recommended_roles,tags) VALUES($1,$2,$3,$4,$5,$6,$7)", p.UserID, key, required(i.str("name")), i.raw("description"), i.def("scope", "both"), pq.Array(metadataList(i, "recommended_roles")), pq.Array(metadataList(i, "tags")))
 		exec(ctx, t, "INSERT INTO skill_versions(user_id,skill_id,version,content_hash,source_type,source_ref,content) VALUES($1,$2,1,$3,$4,$5,$6)", p.UserID, key, digest(body), source, ref, body)
 	})
@@ -195,11 +194,6 @@ func (a *app) updateSkillTx(ctx context.Context, t *sql.Tx, p actor, key string,
 		must(t.QueryRowContext(ctx, "SELECT version,references_manifest,source_type,source_ref FROM skill_versions WHERE user_id=$1 AND skill_id=$2 ORDER BY version DESC LIMIT 1", p.UserID, key).Scan(&retired, &raw, &oldSource, &oldRef))
 		var manifest []protocol.SkillReference
 		must(json.Unmarshal(raw, &manifest))
-		incoming := int64(len(body))
-		for _, file := range manifest {
-			incoming += file.Size
-		}
-		a.checkQuota(ctx, t, p.UserID, incoming)
 		if oldSource == "recommended" && !hasRef {
 			source, ref = oldSource, oldRef
 		}
@@ -241,8 +235,6 @@ func (a *app) removeSkill(w http.ResponseWriter, r *http.Request, key string) {
 		jsonOut(w, 409, map[string]any{"error": "skill is mounted; retry with confirm=true", "bots": json.RawMessage(refs)})
 		return
 	}
-	// The library entry is already hidden, even if the active cloud runtime
-	// currently owns the quota writer lease. Reclaim only an unpinned tombstone.
 	a.cleanupDeletedSkills(context.WithoutCancel(ctx), p.UserID)
 	w.WriteHeader(204)
 }
@@ -287,14 +279,8 @@ func (a *app) finishSkillRetirements(user string, retired []string) {
 	for _, key := range retired {
 		a.retireSkill(user, key, 0)
 	}
-	if len(retired) > 0 {
-		a.storageCleanupEvent(user)
-	}
 }
 func (a *app) cleanupDeletedSkills(ctx context.Context, user string) {
-	// The files belong to inaccessible tombstones, not to runtime writers.
-	// Do not acquire the quota lease here: terminal node callbacks may run
-	// while a planner is still holding that lease.
 	defer func() {
 		if v := recover(); v != nil {
 			log.Printf("deleted skill cleanup failed: %T", v)

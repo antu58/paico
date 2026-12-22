@@ -112,7 +112,7 @@ var searchCredentialURL = regexp.MustCompile(`(?i)(\b[a-z][a-z0-9+.-]*://)[^/\s"
 func (a *app) searchRedact(s string) string {
 	s = searchPrivateKey.ReplaceAllString(s, "[redacted]")
 	s = searchCredentials.ReplaceAllString(s, "${1}[redacted]")
-	s = collabSecretPattern.ReplaceAllString(redactWebhookText(s, a.runtimeSecret), "[redacted]")
+	s = collabSecretPattern.ReplaceAllString(redactWebhookText(s, a.sourceSecret), "[redacted]")
 	s = collabCredentialField.ReplaceAllString(s, "${1}[redacted]")
 	s = searchCredentialURL.ReplaceAllString(s, "${1}[redacted]@")
 	return searchToken.ReplaceAllString(s, "[redacted]")

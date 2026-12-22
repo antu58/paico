@@ -14,6 +14,11 @@ import (
 )
 
 func TestHostWorkerRevoke(t *testing.T) {
+	for _, engine := range []string{"claude", "codex", "gemini", "agy"} {
+		t.Run(engine, func(t *testing.T) { hostWorkerRevoke(t, engine) })
+	}
+}
+func hostWorkerRevoke(t *testing.T, engine string) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX executable fixture")
 	}
@@ -23,7 +28,7 @@ func TestHostWorkerRevoke(t *testing.T) {
 	}
 	ctx := t.Context()
 	a := platformTestApp(t)
-	a.hostLogin = true
+
 	p := actor{Subject: "owner", UserID: a.initUser(ctx, "owner"), Expires: time.Now().Add(time.Hour)}
 	api := foregroundTestAPI{t: t, a: a, p: p}
 	srv := httptest.NewServer(recoverHTTP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -37,7 +42,7 @@ func TestHostWorkerRevoke(t *testing.T) {
 	root, e := filepath.EvalSymlinks(t.TempDir())
 	must(e)
 	cmd := process.Command("go", "test", "../node-runner", "-run", "^TestHostPeer$", "-count=1", "-timeout=90s")
-	cmd.Env = []string{"HOME=" + os.Getenv("HOME"), "PATH=" + os.Getenv("PATH"), "GOPROXY=off", "PAICO_SYNTHETIC_HOST=" + string(mustJSON(map[string]string{"URL": srv.URL, "User": p.UserID, "Root": root}))}
+	cmd.Env = []string{"HOME=" + os.Getenv("HOME"), "PATH=" + os.Getenv("PATH"), "GOPROXY=off", "PAICO_SYNTHETIC_HOST=" + string(mustJSON(map[string]string{"URL": srv.URL, "User": p.UserID, "Root": root, "Engine": engine}))}
 	cmd.Stderr = os.Stderr
 	cmd.Stdout = os.Stdout
 	must(cmd.Start())
@@ -54,13 +59,32 @@ func TestHostWorkerRevoke(t *testing.T) {
 	deadline := time.Now().Add(time.Minute)
 	for {
 		hosts := a.hosts(ctx, a.db, p)
-		if len(hosts) == 2 && hosts["H1"].project().Ready && hosts["E2"].project().Ready {
-			break
+		if h := hosts["H1"]; h != nil && hosts["E2"] != nil && hosts["E2"].project().Ready {
+			if engine == "agy" && h.RuntimeReady {
+				for _, probe := range h.Probes {
+					if probe.Engine != "agy" || !probe.Managed || !probe.Runnable {
+						continue
+					}
+					if probe.SupportsChat || h.project().Ready {
+						t.Fatal("Agy was granted chat")
+					}
+					result := api.call(a.firstPai, "POST", "", `{"name":"小禾","host_node_id":"H1"}`, "", 409)
+					if result["code"] != "HOST_AGENT_UNAVAILABLE" || exists(ctx, a.db, "SELECT FROM bots WHERE user_id=$1", p.UserID) {
+						t.Fatal("unrestricted CLI accepted or rerouted")
+					}
+					return
+				}
+			} else if h.project().Ready {
+				break
+			}
 		}
 		if time.Now().After(deadline) {
 			t.Fatal("host peers unavailable")
 		}
 		time.Sleep(30 * time.Millisecond)
+	}
+	if view := a.hosts(ctx, a.db, p)["H1"].project(); view.DefaultChatEngine == nil || *view.DefaultChatEngine != engine {
+		t.Fatalf("unexpected chat route %v", view)
 	}
 	r := httptest.NewRequest("PATCH", "/", strings.NewReader(`{"default_worker_engine":"claude"}`)).WithContext(context.WithValue(ctx, contextKey{}, p))
 	r.SetPathValue("nodeId", "E2")

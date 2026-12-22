@@ -66,6 +66,8 @@ async function check(window){
   const config=configurations[0];
   assert.equal(config.node_id,"fixture-node");
   assert.equal(Object.hasOwn(config,"allowed_repos"),false);
+  assert.equal(config.host_node, process.env.PAICO_HOST_NODE);
+  assert.equal(config.host_module, join(__dirname, "../../../runtime/bot-runtime/host.mjs"));
   assert.deepEqual(config.engines,{});
   assert.deepEqual(read("runner-settings.json").agents,agents);
   const account="a".repeat(32);

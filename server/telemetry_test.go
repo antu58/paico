@@ -161,7 +161,7 @@ func TestNodeTelemetryHeartbeatAndWorkspace(t *testing.T) {
 	}
 	user, subject := id(), "telemetry-test-user"
 	exec(ctx, db, "INSERT INTO users(id,subject) VALUES($1,$2)", user, subject)
-	exec(ctx, db, `INSERT INTO agent_nodes(user_id,id,owner_subject,name,online,device_type) VALUES($1,'cloud',$2,'Cloud',true,'cloud'),($1,'device',$2,'Desktop',false,'desktop')`, user, subject)
+	exec(ctx, db, `INSERT INTO agent_nodes(user_id,id,owner_subject,name,online,device_type) VALUES($1,'device',$2,'Desktop',false,'desktop')`, user, subject)
 	exec(ctx, db, `INSERT INTO node_agents(user_id,node_id,id,engine,name) VALUES($1,'device',$2,'codex','Codex'),($1,'device',$3,'agy','Agy'),($1,'device',$4,'claude','Claude')`, user, id(), id(), id())
 	a := &app{db: db, root: t.TempDir(), nodes: map[string]*nodeConn{}}
 
@@ -240,12 +240,7 @@ func TestNodeTelemetryHeartbeatAndWorkspace(t *testing.T) {
 			_ = json.Unmarshal(row["node_id"], &nid)
 			switch nid {
 			case "cloud":
-				if string(row["os_version"]) != `""` {
-					t.Fatalf("legacy cloud OS version: %s", row["os_version"])
-				}
-				if len(row["metrics"]) != 0 || len(row["storage_quota_bytes"]) == 0 || string(row["storage_quota_bytes"]) == "null" {
-					t.Fatalf("cloud scope/quota mismatch: %s", row["metrics"])
-				}
+				t.Fatal("cloud node projected without registration")
 			case "mobile":
 				if string(row["os_version"]) != `"iOS 26.2"` {
 					t.Fatalf("new WS registration OS version: %s", row["os_version"])

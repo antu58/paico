@@ -83,12 +83,6 @@ func chatFailureReason(err error, fallback string) string {
 	return fallback
 }
 
-func lockCloudChatSession(ctx context.Context, q querier, p actor, key string) (active, workbench bool) {
-	must(q.QueryRowContext(ctx, `SELECT active_turn_id IS NOT NULL,`+workbenchSession+`
-        FROM bot_sessions s WHERE `+chatSessionOwner+` AND id=$3 FOR UPDATE`, p.UserID, p.Subject, key).Scan(&active, &workbench))
-	return
-}
-
 // The runtime uses bounded, opaque CLI session references, never paths.
 var externalChatSessionID = regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")
 

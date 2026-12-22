@@ -2,9 +2,6 @@ package main
 
 import (
 	"database/sql"
-	"encoding/json"
-	"net/http"
-	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
@@ -34,7 +31,7 @@ func TestWorkbenchPassRequiresCurrentOwnerInput(t *testing.T) {
 		exec(ctx, a.db, "UPDATE bot_sessions SET connector_kind=$2 WHERE id=$1", f.origin, kind)
 		admit(base, false)
 		api := foregroundTestAPI{t, a, f.p, base.Bot, f.origin}
-		api.call(a.plainChat, "POST", base.Bot, `{"session_id":"`+f.origin+`","message":"check","delivery":"queue","owner_workbench":true,"execute":true}`, "", 403)
+		api.call(a.plainChat, "POST", base.Bot, `{"client_message_id":"probe","session_id":"`+f.origin+`","message":"check","delivery":"queue","owner_workbench":true,"execute":true}`, "", 403)
 		mid := api.queued("check", nil)
 		f.fact("SELECT FROM session_messages WHERE id=$1 AND NOT queue_input ? 'owner_workbench'", mid)
 	}
@@ -69,75 +66,42 @@ func ownerFollowUp(t *testing.T, explicit bool) {
 	sid := job.Session
 	f.fact(`SELECT FROM bot_sessions WHERE id=$1 AND source_bot_id=$2`, sid, f.bots[0])
 	const first, follow = "你的记忆有更新相关内容了吗？", "有结果了吗？"
-	const original, added = "周报标题用青松", "简报先写结论"
-	runtime := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var in struct {
-			Token, Message, Memory string
-			Tools                  []string `json:"allowed_tools"`
-			Mode                   string   `json:"workspace_write_mode"`
-			Audience               string   `json:"memory_audience"`
-			Key                    string   `json:"audience_key"`
-			History                string   `json:"history_audience"`
-			Native                 string   `json:"external_session_id"`
-		}
-		must(json.NewDecoder(r.Body).Decode(&in))
-		if in.Audience != originOwner || in.Key != "" || in.History != "" || !slices.Contains(in.Tools, "save_memory") {
-			t.Error("internal turn lost owner history or memory")
-		}
-		if r.URL.Path == "/collaboration-chat" {
-			if in.Mode != "continuation" || slices.Contains(in.Tools, "save_secret") {
-				t.Error("wrong card authority")
-			}
-			f.tool(in.Token, "collaboration_turn_valid", nil, 204)
-			f.tool(in.Token, "save_memory", map[string]any{"note": original}, 200)
-			if explicit {
-				f.tool(in.Token, "use_action", map[string]any{"action": "cards.finish", "input": map[string]string{"card_id": job.ID, "summary": "done", "status": "done"}}, 200)
-				f.tool(in.Token, "save_memory", map[string]any{"note": "late"}, 403)
-			}
-			f.tool(in.Token, "collaboration_turn_valid", nil, 204)
-		} else {
-			for _, tool := range []string{"read_memory_index", "search_workspace", "create_project_task", "send_to_bot", "dispatch_worker", "save_secret", "export_secret_card"} {
-				if in.Mode != "direct" || !slices.Contains(in.Tools, tool) {
-					t.Errorf("direct turn missing %s", tool)
-				}
-			}
-			if in.Native != "native-b" || !strings.Contains(in.Memory, original) {
-				t.Error("native thread or hot page lost")
-			}
-			if in.Message == first {
-				f.tool(in.Token, "save_memory", map[string]any{"note": added}, 200)
-			}
-			if !strings.Contains(string(mustJSON(f.tool(in.Token, "read_memory_index", nil, 200)["entries"])), added) {
-				t.Error("owner edit unavailable")
-			}
-		}
-		answer := "核对完成"
-		if explicit && in.Mode == "continuation" {
-			answer = ""
-		}
-		jsonOut(w, 200, map[string]string{"text": answer, "external_session_id": "native-b"})
-	}))
-	defer runtime.Close()
-	a.runtimeURL = runtime.URL
-	a.collaborationDispatcher().runJob(ctx, job)
+	start, token, finish := a.startTestCard(t, job)
+	if job.hostJob.host.call.WorkspaceWriteMode != "continuation" || start.MemoryMode != "read_only" || slices.Contains(start.AllowedTools, "save_secret") {
+		t.Fatal("wrong collaboration authority")
+	}
+	f.tool(token, "collaboration_turn_valid", nil, 204)
+	f.tool(token, "save_memory", map[string]any{"note": "not owner evidence"}, 403)
+	if explicit {
+		f.tool(token, "use_action", map[string]any{"action": "cards.finish", "input": map[string]string{"card_id": job.ID, "summary": "done", "status": "done"}}, 200)
+	}
+	finish("核对完成")
 	// Old external receipts can lack an audience tag. Their card's immutable
 	// origin must still prevent replay into a cold owner thread.
-	turn, old := id(), id()
+	old := id()
 	exec(ctx, a.db, `INSERT INTO task_cards(user_id,id,root_id,to_bot_id,target_session_id,turn_id,origin,status,description,need_callback)
 	 VALUES($1,$2,$2,$3,$4,$5,'external_webhook','done','external',false)`, f.p.UserID, id(), bot, sid, old)
 	exec(ctx, a.db, `INSERT INTO session_messages(id,session_id,role,content,turn_id) VALUES($1,$2,'assistant','external',$3)`, id(), sid, old)
 	exec(ctx, a.db, `INSERT INTO session_messages(id,session_id,role,content) VALUES($1,$2,'assistant','external-legacy')`, id(), sid)
 	api := foregroundTestAPI{t, a, f.p, bot, sid}
+	rt := setupQueueRuntime(t, a)
 	for _, msg := range []string{first, follow} {
-		api.send(msg, "queue", nil, 200)
+		mid := api.send(msg, "queue", nil, 202)["message_id"].(string)
+		start := rt.next(msg).start
+		history := string(mustJSON(start.History))
+		if strings.Contains(history, "external") || msg == follow && !strings.Contains(history, first) {
+			t.Fatal("wrong owner history")
+		}
+		if start.MemoryMode != "read_write" || start.Origin != originOwner {
+			t.Fatal("owner follow-up lost authority")
+		}
+		for _, tool := range []string{"save_memory", "read_memory_index", "search_workspace", "create_project_task", "send_to_bot", "dispatch_worker", "save_secret", "export_secret_card"} {
+			if !slices.Contains(start.AllowedTools, tool) {
+				t.Errorf("direct turn missing %s", tool)
+			}
+		}
+		api.waitReply(mid, "reply "+msg)
 		f.fact(`SELECT FROM session_messages WHERE session_id=$1 AND content=$2 AND queue_input @> '{"owner_workbench":true}' AND history_audience=''`, sid, msg)
-	}
-	f.fact(`SELECT FROM bot_sessions WHERE id=$1 AND external_session_id='native-b' AND external_session_audience=''`, sid)
-	exec(ctx, a.db, `UPDATE bot_sessions SET status='running',active_turn_id=$2 WHERE id=$1`, sid, turn)
-	c := callContext{Actor: f.p, Bot: bot, Session: sid, Turn: turn}
-	history := a.handoffPrompt(ctx, c, "next", "", true)
-	if !strings.Contains(history, first) || !strings.Contains(history, follow) || strings.Contains(history, "external") {
-		t.Fatal("unsafe or incomplete handoff")
 	}
 }
 

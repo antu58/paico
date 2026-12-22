@@ -20,7 +20,7 @@ func TestSecretEnvelopeAndGrantLifecycle(t *testing.T) {
 	a := platformTestApp(t)
 	ctx := context.Background()
 	p, bot := reauditOwner(t, a)
-	other := a.initUser(ctx, "unrelated-owner")
+	other := a.testOwner(t, "unrelated-owner")
 	var otherBot string
 	must(a.db.QueryRow("SELECT id FROM bots WHERE user_id=$1", other).Scan(&otherBot))
 	t.Setenv("PAICO_SECRET_STORE", "local")
@@ -135,7 +135,7 @@ func TestSecretEnvelopeAndGrantLifecycle(t *testing.T) {
 		r.Header.Set("Authorization", "Bearer "+token)
 		r.Header.Set("X-Skiff-Tool-Operation", digest(id()))
 		w := httptest.NewRecorder()
-		a.handler().ServeHTTP(w, r)
+		a.toolTestHandler().ServeHTTP(w, r)
 		if strings.Contains(w.Body.String(), rotated) {
 			t.Fatal("unsafe callback output")
 		}

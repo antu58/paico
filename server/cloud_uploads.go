@@ -36,7 +36,7 @@ func (a *app) updateUploadTarget(w http.ResponseWriter, r *http.Request) {
 	require(len(i) == 1 && (string(i["node_id"]) == "null" || validNode.MatchString(node) && !strings.HasPrefix(node, "browser-")), 400, "invalid upload target")
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
-		if node != "" && (node != "cloud" || a.hostLogin) {
+		if node != "" {
 			require(exists(ctx, t, `SELECT 1 FROM agent_nodes WHERE user_id=$1 AND id=$2 AND owner_subject=$3
 				AND supports_file_transfer AND device_type IN ('desktop','server') FOR SHARE`, p.UserID, node, p.Subject), 404, "upload target not found")
 		}

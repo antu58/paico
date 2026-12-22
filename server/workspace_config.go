@@ -70,16 +70,6 @@ func (a *app) answerWorkspaceActionHTTP(w http.ResponseWriter, r *http.Request) 
 	p, session, proposalID, choice := who(r), safeID(r.PathValue("id")), safeID(i.str("proposal_id")), i.str("choice")
 	ctx := r.Context()
 	require(choice == "confirm" || choice == "cancel", 400, "invalid confirmation choice")
-	var actionType string
-	err := a.db.QueryRowContext(ctx, `SELECT payload_json#>>'{proposal,action}' FROM decisions
-	 WHERE user_id=$1 AND session_id=$2 AND id=$3 AND kind='workspace-action' AND status='pending' AND payload_json#>>'{proposal,proposal_id}'=$4`, p.UserID, session, safeID(i.str("activity_id")), proposalID).Scan(&actionType)
-	require(err != sql.ErrNoRows, 409, "no pending workspace action")
-	must(err)
-	// Human confirmation is outside the runtime lease. Serialize filesystem
-	// writes, and validate the proposal again inside the same account tx.
-	if choice == "confirm" && actionType == "update_skill" {
-		defer a.quotaWriteLock(ctx, p.UserID)()
-	}
 	var update *nodeConn
 	var retired int
 	var cleanup func()
@@ -87,7 +77,7 @@ func (a *app) answerWorkspaceActionHTTP(w http.ResponseWriter, r *http.Request) 
 	var stale bool
 	result := localized(userLanguage(ctx, a.db, p.UserID), "已取消工作台配置变更。", "Workspace changes canceled.")
 	cardStatus := "canceled"
-	a.cloudAgentTx(ctx, func(t *sql.Tx) {
+	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
 		a.chatSessionBot(ctx, t, p, session)
 		lockProposal(ctx, t, p.UserID, session, "workspace-action", i, &action)

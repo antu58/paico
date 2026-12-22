@@ -45,7 +45,7 @@ func TestSearchSnippetCodePointOffsets(t *testing.T) {
 }
 
 func TestSearchRedactsBeforeMatchingAndHighlighting(t *testing.T) {
-	a := &app{runtimeSecret: "runtime-fixture-literal"}
+	a := &app{sourceSecret: "runtime-fixture-literal"}
 	raw := "😀 Authorization: Basic opaque-basic-value password=opaque-password " +
 		"Bearer opaque-bearer sk-secret123456789 密钥：opaque-chinese https://user:opaque-pass@example.test " +
 		"runtime-fixture-literal -----BEGIN PRIVATE KEY-----\nopaque-unclosed-pem"
@@ -66,13 +66,14 @@ func TestWorkspaceSearch(t *testing.T) {
 	db := connectorTestDB(t)
 	must(migrate(db))
 	ctx := context.Background()
-	a := &app{db: db, gatewayIP: "192.0.2.1", issuer: "https://identity.test", runtimeSecret: "runtime-fixture-secret", calls: map[string]callContext{}}
+	a := &app{db: db, gatewayIP: "192.0.2.1", issuer: "https://identity.test", sourceSecret: "runtime-fixture-secret", calls: map[string]callContext{}}
 	owner, other := actor{UserID: id(), Subject: id(), Expires: time.Now().Add(time.Hour)}, actor{UserID: id(), Subject: id(), Expires: time.Now().Add(time.Hour)}
 	for _, p := range []actor{owner, other} {
 		exec(ctx, db, "INSERT INTO users(id,subject) VALUES($1,$2)", p.UserID, p.Subject)
 	}
 	bot := func(p actor, key, name string) string {
-		exec(ctx, db, "INSERT INTO bots(user_id,id,name,avatar_file_id,avatar_filename) VALUES($1,$2,$3,'seed','seed.webp')", p.UserID, key, name)
+		seedTestHost(ctx, db, p.UserID)
+		exec(ctx, db, "INSERT INTO bots(host_node_id,user_id,id,name,avatar_file_id,avatar_filename) VALUES('fixture-host',$1,$2,$3,'seed','seed.webp')", p.UserID, key, name)
 		return key
 	}
 	alice, bob, deleting, deleted := bot(owner, id(), "甲"), bot(owner, id(), "乙"), bot(owner, id(), "删除中"), bot(owner, id(), "已删除")
@@ -81,8 +82,8 @@ func TestWorkspaceSearch(t *testing.T) {
 	old := recent.Add(-72 * time.Hour)
 	session := func(p actor, b, title string, channel any, when time.Time, closed bool) string {
 		key := id()
-		exec(ctx, db, `INSERT INTO bot_sessions(id,user_id,bot_id,title,connector_kind,last_message_at,created_at,closed_at,last_message_preview,external_session_id)
-			VALUES($1,$2,$3,$4,$5,$6,$6,CASE WHEN $7::boolean THEN $6::timestamptz ELSE NULL END,'摘要 Bearer hidden-preview-token','internal-session-marker')`,
+		exec(ctx, db, `INSERT INTO bot_sessions(id,user_id,bot_id,title,connector_kind,last_message_at,created_at,closed_at,last_message_preview)
+			VALUES($1,$2,$3,$4,$5,$6,$6,CASE WHEN $7::boolean THEN $6::timestamptz ELSE NULL END,'摘要 Bearer hidden-preview-token')`,
 			key, p.UserID, b, title, channel, when, closed)
 		return key
 	}
@@ -146,7 +147,7 @@ func TestWorkspaceSearch(t *testing.T) {
 			req.Header.Set(k, v)
 		}
 		w := httptest.NewRecorder()
-		a.handler().ServeHTTP(w, req)
+		a.toolTestHandler().ServeHTTP(w, req)
 		if w.Code != status {
 			t.Fatalf("%s: want HTTP %d, got %d: %s", req.URL, status, w.Code, w.Body)
 		}
@@ -306,7 +307,7 @@ func TestWorkspaceSearch(t *testing.T) {
 		t.Fatal(r)
 	}
 	bad := httptest.NewRecorder()
-	a.handler().ServeHTTP(bad, httptest.NewRequest("GET", "/api/v1/search?q=飞书", nil))
+	a.toolTestHandler().ServeHTTP(bad, httptest.NewRequest("GET", "/api/v1/search?q=飞书", nil))
 	if bad.Code != 401 {
 		t.Fatal(bad.Code)
 	}
@@ -323,7 +324,7 @@ func TestWorkspaceSearch(t *testing.T) {
 		req := httptest.NewRequest("POST", "/internal/tools/search_workspace", bytes.NewReader(mustJSON(args)))
 		req.Header.Set("Authorization", "Bearer "+token)
 		w := httptest.NewRecorder()
-		a.handler().ServeHTTP(w, req)
+		a.toolTestHandler().ServeHTTP(w, req)
 		if w.Code != status {
 			t.Fatalf("search_workspace want %d got %d: %s", status, w.Code, w.Body)
 		}

@@ -57,9 +57,7 @@ func (a *app) consumeIdentityEvent(ctx context.Context, msg *nats.Msg) (err erro
 		exec(ctx, t, `UPDATE users SET deleted_at=$2,memory_upkeep_enabled=false WHERE id=$1 AND deleted_at IS NULL`, user, e.Occurred)
 		exec(ctx, t, `UPDATE scheduled_tasks SET enabled=false,status='paused',next_run_at=NULL,running_at=NULL,updated_at=now()
             WHERE user_id=$1 AND (enabled OR status='active' OR running_at IS NOT NULL)`, user)
-		exec(ctx, t, `DELETE FROM token_usage WHERE user_id=$1`, user)
 		exec(ctx, t, `DELETE FROM user_secrets WHERE user_id=$1`, user)
-		exec(ctx, t, `DELETE FROM cloud_model_accounts WHERE user_id=$1`, user)
 		exec(ctx, t, `UPDATE scheduled_tasks SET request_id=NULL,retry=NULL,requested_at=NULL WHERE user_id=$1 AND request_id IS NOT NULL`, user)
 		exec(ctx, t, `UPDATE connectors SET enabled=false,updated_at=now() WHERE user_id=$1 AND enabled`, user)
 		exec(ctx, t, `UPDATE bot_webhook_deliveries SET status='failed',completed_at=now(),error_message='account unavailable'

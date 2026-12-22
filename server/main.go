@@ -22,7 +22,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/antu58/paico/packages/protocol"
 	"github.com/antu58/paico/server/eventbus"
 	"github.com/antu58/paico/server/internal/connector"
 	"github.com/antu58/paico/server/internal/region"
@@ -33,7 +32,7 @@ import (
 var migrations embed.FS
 
 type app struct {
-	hostLogin                                          bool
+	sourceSecret                                       string
 	workspaceCLI                                       workspaceCLICache
 	modelCatalogs                                      modelCatalogCache
 	modelTransport                                     http.RoundTripper
@@ -255,10 +254,6 @@ func env(k, d string) string {
 	return d
 }
 
-func botRuntimeConfig() (url, secret string) {
-	return env("BOT_RUNTIME_URL", "http://skiff-bot-runtime:8090"), os.Getenv("BOT_RUNTIME_SECRET")
-}
-
 type querier interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 	QueryRowContext(context.Context, string, ...any) *sql.Row
@@ -387,6 +382,9 @@ func migrate(db *sql.DB) error {
 	if err != nil {
 		return err
 	}
+	if len(files) != 1 || files[0].Name() != "001_initial.sql" {
+		return errors.New("expected only 001_initial.sql")
+	}
 	for _, f := range files {
 		b, e := migrations.ReadFile("migrations/" + f.Name())
 		if e != nil {
@@ -417,19 +415,12 @@ func (a *app) initUser(ctx context.Context, sub string, firstRequest ...http.Hea
 	return user
 }
 func (a *app) account(ctx context.Context, sub string, firstRequest ...http.Header) (string, string) {
-	var preferred string
-	// New cloud computers inherit the same committed platform snapshot as
-	// existing users, even during a concurrent administrator change.
-	a.cloudAgentSyncMu.RLock()
-	defer a.cloudAgentSyncMu.RUnlock()
-	created := false
-	var user string
+	var preferred, user string
 	tx(ctx, a.db, func(t *sql.Tx) {
 		exec(ctx, t, "SELECT pg_advisory_xact_lock(hashtextextended($1,0))", sub)
 		var active bool
 		err := t.QueryRowContext(ctx, `SELECT u.id,u.deleted_at IS NULL,coalesce(u.preferred_locale,'') FROM users u WHERE u.subject=$1`, sub).Scan(&user, &active, &preferred)
 		if err == sql.ErrNoRows {
-			created = true
 			user = id()
 			exec(ctx, t, "INSERT INTO users(id,subject) VALUES($1,$2)", user, sub)
 		} else {
@@ -441,29 +432,8 @@ func (a *app) account(ctx context.Context, sub string, firstRequest ...http.Head
 		if len(firstRequest) == 1 {
 			headers = firstRequest[0]
 		}
-		chinese := onboardingChinese(headers.Values("Accept-Language"))
-		if a.hostLogin {
-			exec(ctx, t, "UPDATE users SET default_upload_node_id=NULL WHERE id=$1", user)
-			a.initBuiltin(context.WithValue(ctx, languageKey{}, region.Negotiate(headers.Values("Accept-Language"), "")), t, user)
-			return
-		}
-		profile := newAccountProfile(chinese)
-		exec(ctx, t, "INSERT INTO agent_nodes(user_id,id,owner_subject,name,online,device_type) VALUES($1,'cloud',$2,$3,false,'cloud') ON CONFLICT DO NOTHING", user, sub, profile.cloud)
-		rootID := id()
-		avatar := a.avatarAsset(ellaAvatarID)
-		exec(ctx, t, "INSERT INTO bots(user_id,id,name,persona,kind,role_type,avatar,avatar_file_id,avatar_filename,summary) VALUES($1,$2,$3,$4,'secretary','secretary',$5,$6,$7,$8)", user, rootID, profile.name, profile.persona, avatar.ID, avatar.FileID, avatar.Filename, profile.summary)
-		title, message := welcomeCopy(chinese, protocol.ClientHint(headers))
-		session := a.createChatSession(ctx, t, actor{UserID: user, Subject: sub}, rootID, title)
-		exec(ctx, t, "INSERT INTO session_messages(id,session_id,role,content) VALUES($1,$2,'assistant',$3)", welcomeMessageID(user), session, message)
-		exec(ctx, t, "UPDATE bot_sessions SET unread_count=1,last_message_preview=$2 WHERE id=$1", session, textPreview(message, 160))
-		lang := region.Negotiate(headers.Values("Accept-Language"), "")
-		a.initBuiltin(context.WithValue(ctx, languageKey{}, lang), t, user)
-		a.checkStorage(ctx, t, user, botFileBytes(profile.name, profile.persona, "", profile.summary), true)
-		a.ensureBotFiles(user, rootID, profile.name, profile.persona, "", profile.summary)
+		a.initBuiltin(context.WithValue(ctx, languageKey{}, region.Negotiate(headers.Values("Accept-Language"), "")), t, user)
 	})
-	if created && !a.hostLogin {
-		a.reportBotFiles(ctx, user)
-	}
 	return user, preferred
 }
 func (a *app) auth(op string, handler http.HandlerFunc) http.HandlerFunc {
@@ -518,7 +488,7 @@ type route struct {
 func (a *app) routes() []route {
 	var all []route
 	add := func(method, path, op string, h http.HandlerFunc) { all = append(all, route{method, path, op, h}) }
-	add("GET", "/api/v1/me/token-usage", "getTokenUsage", a.tokenUsage)
+
 	add("GET", "/api/v1/me/memory-upkeep", "getMemoryUpkeep", a.memoryUpkeepSettings)
 	add("PATCH", "/api/v1/me/memory-upkeep", "updateMemoryUpkeep", a.memoryUpkeepSettings)
 	add("GET", "/api/v1/secrets", "listSecrets", a.secretsHTTP)
@@ -527,7 +497,7 @@ func (a *app) routes() []route {
 	add("DELETE", "/api/v1/secrets/{id}", "deleteSecret", a.secretsHTTP)
 	add("POST", "/api/v1/secrets/{id}/reveal", "revealSecret", a.revealSecret)
 	add("GET", "/api/v1/search", "searchWorkspace", a.searchWorkspace)
-	add("GET", "/api/v1/chat-resources", "listChatResources", a.userCloudAPI)
+
 	add("GET", "/api/v1/collaborations", "listCollaborations", a.listCollaborations)
 	add("POST", "/api/v1/collaborations/{id}/cancel", "cancelCollaboration", a.cancelCollaborationHTTP)
 	add("GET", "/api/v1/bots/{id}/sessions", "listChatSessions", a.chatSessions)
@@ -550,7 +520,7 @@ func (a *app) routes() []route {
 	add("GET", "/api/me", "me", a.me)
 	base := "/api/v1"
 	add("PATCH", base+"/account/upload-target", "updateUploadTarget", a.updateUploadTarget)
-	add("POST", base+"/cloud/uploads", "uploadCloudFile", a.uploadCloudFile)
+
 	add("GET", base+"/me/profile", "getUserProfile", a.getUserProfile)
 	add("PATCH", base+"/me/profile", "updateUserProfile", a.updateUserProfile)
 	add("PUT", base+"/me/avatar", "putUserAvatar", a.putUserAvatar)
@@ -562,8 +532,7 @@ func (a *app) routes() []route {
 	add("PATCH", base+"/mcp-servers/{id}", "updateMCPServer", a.mcpServersHTTP)
 	add("POST", base+"/mcp-servers/{id}/refresh", "refreshMCPServer", a.mcpServersHTTP)
 	add("DELETE", base+"/mcp-servers/{id}", "deleteMCPServer", a.mcpServersHTTP)
-	add("GET", base+"/cloud/agents", "listUserCloudAgents", a.userCloudAPI)
-	add("PATCH", base+"/cloud/preferences", "updateCloudPreferences", a.userCloudAPI)
+
 	add("GET", base+"/workspace", "workspaceSnapshot", a.workspaceSnapshot)
 	add("GET", base+"/workspace/delta", "workspaceDelta", a.workspaceDelta)
 	add("GET", base+"/workspace/streams", "workspaceStreams", a.workspaceStreams)
@@ -631,8 +600,7 @@ func (a *app) routes() []route {
 	add("PATCH", base+"/nodes/{nodeId}", "updateNode", a.updateNode)
 	add("POST", base+"/nodes/{nodeId}/update", "triggerNodeUpdate", a.triggerNodeUpdate)
 	add("GET", base+"/bots/{id}/memory", "getMemory", a.memory)
-	add("POST", base+"/bots/{id}/memory", "appendMemory", a.memory)
-	add("PUT", base+"/bots/{id}/memory", "replaceMemory", a.memory)
+
 	add("GET", base+"/bots/{id}/skills", "listBotSkills", a.botSkills)
 	add("GET", base+"/skills/{id}/versions", "listSkillVersions", a.skillVersions)
 	add("GET", base+"/skills/{id}/versions/{version}", "getSkillVersion", a.skillVersions)
@@ -685,25 +653,8 @@ func (a *app) handler() http.Handler {
 		if rt.Op == "terminalSocket" || rt.Op == "desktopSocket" {
 			handler = a.sessionAuth(rt.Op, strings.TrimSuffix(rt.Op, "Socket"), rt.Handler)
 		}
-		if rt.Op == "nodeSocket" || rt.Op == "downloadSkill" {
-			handler = a.nodeAuth(rt.Handler, handler)
-		}
 		m.HandleFunc(rt.Method+" "+rt.Path, handler)
 	}
-	m.HandleFunc("GET /internal/cloud-node/users", a.sharedUsers)
-	m.HandleFunc("POST /internal/cloud-node/storage/{action}", a.nodeAuth(a.workerStorage, nil))
-	m.HandleFunc("POST /internal/cloud-node/workers/{id}/admit", a.nodeAuth(a.admitCloudAgent, nil))
-	m.HandleFunc("POST /internal/v1/token-usage", a.chatTokenUsage)
-	m.HandleFunc("POST /internal/v1/approvals", a.requestApproval)
-	m.HandleFunc("POST /internal/tools/{tool}", a.internalTool)
-	m.HandleFunc("POST /internal/v1/cloud-model/{op}", a.modelBridge)
-	m.HandleFunc("POST /internal/v1/cloud-proxy/chat/completions", a.forwardModel)
-	m.HandleFunc("POST /internal/v1/cloud-proxy/v1/messages", a.forwardModel)
-	m.HandleFunc("POST /internal/v1/device-tools/updated", a.runtimeToolsUpdated)
-	m.HandleFunc("POST /internal/v1/cloud-storage/check", a.runtimeQuota)
-	m.HandleFunc("POST /internal/v1/cloud-storage/lease", a.runtimeQuotaLease)
-	m.HandleFunc("POST /internal/v1/cloud-storage/release", a.runtimeQuotaRelease)
-	m.HandleFunc("POST /internal/v1/authorization/check", a.fileAuthorization)
 	for _, rt := range a.adminRoutes() {
 		m.HandleFunc(rt.Method+" "+rt.Path, a.adminAuth(rt.Method != "GET", rt.Handler))
 	}
@@ -810,18 +761,12 @@ func main() {
 	if err := region.Validate(); err != nil {
 		log.Fatal(err)
 	}
-	runtimeURL, runtimeSecret := botRuntimeConfig()
-	a := &app{hostLogin: os.Getenv("SKIFF_HOST_V1") == "1", root: env("BOT_WORKSPACES_DIR", env("WORKSPACE_ROOT", "/data/bot-workspaces")), issuer: os.Getenv("IDENTITY_ISSUER"), gatewayIP: os.Getenv("GATEWAY_IP"), runtimeURL: runtimeURL, runtimeSecret: runtimeSecret, nodes: map[string]*nodeConn{}, calls: map[string]callContext{}, avatars: newAvatarStore()}
+	a := &app{root: env("WORKSPACE_ROOT", "/data/workspaces"), issuer: os.Getenv("IDENTITY_ISSUER"), gatewayIP: os.Getenv("GATEWAY_IP"), sourceSecret: os.Getenv("PAICO_SOURCE_SECRET"), nodes: map[string]*nodeConn{}, calls: map[string]callContext{}, avatars: newAvatarStore()}
 	if len(os.Args) > 1 && os.Args[1] == "contract" {
 		a.contract()
 		return
 	}
-	if len(os.Args) > 1 && os.Args[1] == "promote-cloud-providers" {
-		if !promoteProviders(os.Args[2:]) {
-			log.Fatal("provider promotion failed; check selection, credentials, destination and database state")
-		}
-		return
-	}
+
 	if len(os.Args) > 1 && os.Args[1] == "migrate" {
 		db, err := sql.Open("postgres", os.Getenv("DATABASE_URL"))
 		if err != nil {
@@ -833,8 +778,8 @@ func main() {
 		}
 		return
 	}
-	if a.issuer == "" || net.ParseIP(a.gatewayIP) == nil || len(a.runtimeSecret) < 32 {
-		log.Fatal("missing trusted gateway or runtime configuration")
+	if a.issuer == "" || net.ParseIP(a.gatewayIP) == nil || len(strings.TrimSpace(a.sourceSecret)) < 32 {
+		log.Fatal("missing trusted gateway or source key configuration")
 	}
 	db, err := sql.Open("postgres", os.Getenv("DATABASE_URL"))
 	if err != nil {
@@ -847,96 +792,90 @@ func main() {
 	if err = migrate(db); err != nil {
 		log.Fatal(err)
 	}
-	upkeepCtx, stopUpkeep := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stopUpkeep()
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
 	wait, err := time.ParseDuration(env("CORE_LOCK_WAIT", "30s"))
 	if err != nil || wait <= 0 {
 		log.Fatal("invalid CORE_LOCK_WAIT")
 	}
-	lockCtx, cancel := context.WithTimeout(upkeepCtx, wait)
+	lockCtx, cancel := context.WithTimeout(ctx, wait)
 	leader, err := acquireCoreLock(lockCtx, db)
 	cancel()
 	if err != nil {
 		log.Fatalf("cannot acquire Core leadership: %v", err)
 	}
 	defer releaseCoreLock(leader)
-	go monitorCoreLock(upkeepCtx, leader, stopUpkeep)
-	a.initCloudStorage(upkeepCtx)
-	a.cloudAgents.enabled = cloudAgentPolicy(upkeepCtx, a.db)
-	a.initRecommendedSkills(upkeepCtx)
-	a.refreshCloudAgents(upkeepCtx, false, true)
-	a.loadCloudPolicy(upkeepCtx)
-	a.refreshBuiltinSkills(upkeepCtx)
+	go monitorCoreLock(ctx, leader, stop)
+	a.initRecommendedSkills(ctx)
+	a.refreshBuiltinSkills(ctx)
 
-	a.recoverAsyncDeletions(upkeepCtx)
+	a.recoverAsyncDeletions(ctx)
 	// In-flight HTTP turns cannot resume after a server restart. Confirmed
 	// Workers are reconciled in the same recovery transaction.
-	a.recoverChatTurns(upkeepCtx)
-	tx(upkeepCtx, db, func(t *sql.Tx) { expireApprovals(upkeepCtx, t, "", "") })
-	if err = recoverWorkerStateContext(upkeepCtx, db); err != nil {
+	a.recoverChatTurns(ctx)
+	tx(ctx, db, func(t *sql.Tx) { expireApprovals(ctx, t, "", "") })
+	if err = recoverWorkerStateContext(ctx, db); err != nil {
 		log.Fatal(err)
 	}
-	if _, err = db.ExecContext(upkeepCtx, "UPDATE device_session_audit SET closed_at=now() WHERE closed_at IS NULL"); err != nil {
+	if _, err = db.ExecContext(ctx, "UPDATE device_session_audit SET closed_at=now() WHERE closed_at IS NULL"); err != nil {
 		log.Fatal(err)
 	}
-	a.recoverDeletedSkills(upkeepCtx)
-	a.recoverWebhooks(upkeepCtx)
+	a.recoverDeletedSkills(ctx)
+	a.recoverWebhooks(ctx)
 	if addr := os.Getenv("REDIS_ADDR"); addr != "" {
 		a.liveBus = eventbus.Redis{Addr: addr, Password: os.Getenv("REDIS_PASSWORD")}
-		go eventbus.RunOutbox(upkeepCtx, db, a.liveBus)
-		go a.runBrowserPresence(upkeepCtx)
+		go eventbus.RunOutbox(ctx, db, a.liveBus)
+		go a.runBrowserPresence(ctx)
 	} else {
 		log.Print("REDIS_ADDR not configured; committed workspace events remain in outbox")
 	}
-	a.recoverIMTurns(upkeepCtx)
-	a.recoverCollaborationTurns(upkeepCtx)
-	go a.webhookDispatcher().run(upkeepCtx)
-	go a.scheduler().run(upkeepCtx)
+	a.recoverIMTurns(ctx)
+	a.recoverCollaborationTurns(ctx)
+	go a.webhookDispatcher().run(ctx)
+	go a.scheduler().run(ctx)
 
-	upkeepDone := make(chan struct{})
-	go func() { defer close(upkeepDone); a.runMemoryUpkeep(upkeepCtx) }()
-	go a.imManager().Run(upkeepCtx)
-	go a.imDispatcher().run(upkeepCtx)
-	go a.runConnectorWebhooks(upkeepCtx)
+	go a.imManager().Run(ctx)
+	go a.imDispatcher().run(ctx)
+	go a.runConnectorWebhooks(ctx)
 	go a.runAvatarSeed()
-	go a.runUserAvatarCleanup(upkeepCtx)
-	go a.runDeletedUserAvatarReconciliation(upkeepCtx)
-	go a.collaborationDispatcher().run(upkeepCtx)
-	go a.foregroundDispatcher().run(upkeepCtx)
+	go a.runUserAvatarCleanup(ctx)
+	go a.runDeletedUserAvatarReconciliation(ctx)
+	go a.collaborationDispatcher().run(ctx)
+	go a.foregroundDispatcher().run(ctx)
 	if os.Getenv("EVENT_NATS_URL") != "" {
-		stopEvents, err := a.startEventPlatform(upkeepCtx)
+		stopEvents, err := a.startEventPlatform(ctx)
 		if err != nil {
 			log.Fatal(err)
 		}
 		defer stopEvents()
 	} else {
-		go a.runDomainEvents(upkeepCtx)
+		go a.runDomainEvents(ctx)
 	}
 	go a.expireMobileNodes()
-	go a.runWorkspaceChangePruning(upkeepCtx)
+	go a.runWorkspaceChangePruning(ctx)
 	go a.expireTransfers()
-	go a.runCloudAgents(upkeepCtx)
-	if err := checkCoreLock(upkeepCtx, leader); err != nil {
+
+	if err := checkCoreLock(ctx, leader); err != nil {
 		log.Fatal(err)
 	}
 	handler := a.handler()
 	server := &http.Server{Addr: env("LISTEN_ADDR", ":8080"), Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if upkeepCtx.Err() != nil {
+		if ctx.Err() != nil {
 			http.Error(w, "Core stopping", http.StatusServiceUnavailable)
 			return
 		}
 		handler.ServeHTTP(w, r)
-	}), BaseContext: func(net.Listener) context.Context { return upkeepCtx }, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32 << 10}
+	}), BaseContext: func(net.Listener) context.Context { return ctx }, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32 << 10}
 	listener, err := net.Listen("tcp", server.Addr)
 	if err != nil {
 		log.Fatal(err)
 	}
 	log.Printf("skiff listening %s", server.Addr)
-	go a.runForegroundRecovery(upkeepCtx)
+	go a.runForegroundRecovery(ctx)
 	shutdownDone := make(chan struct{})
 	go func() {
 		defer close(shutdownDone)
-		<-upkeepCtx.Done()
+		<-ctx.Done()
 		shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		_ = server.Shutdown(shutdown)
@@ -944,7 +883,6 @@ func main() {
 	if err = server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatal(err)
 	}
-	stopUpkeep()
-	<-upkeepDone
+	stop()
 	<-shutdownDone
 }

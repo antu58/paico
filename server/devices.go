@@ -173,10 +173,6 @@ func (a *app) updateNode(w http.ResponseWriter, r *http.Request) {
 	p, ctx, node := who(r), r.Context(), r.PathValue("nodeId")
 	require(validNode.MatchString(node) && !strings.HasPrefix(node, "browser-"), 400, "invalid device")
 	i := readInput(w, r)
-	if node == "cloud" {
-		a.cloudAgentSyncMu.RLock()
-		defer a.cloudAgentSyncMu.RUnlock()
-	}
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
 		a.updateNodeTx(ctx, t, p, node, i)
@@ -185,14 +181,10 @@ func (a *app) updateNode(w http.ResponseWriter, r *http.Request) {
 		a.agents(w, r)
 		return
 	}
-	jsonOut(w, 200, cleanTelemetryRow(one(ctx, a.db, "SELECT "+nodeColumns+" FROM agent_nodes WHERE user_id=$1 AND id=$2", p.UserID, node), func(row map[string]json.RawMessage) {
-		cleanNodeRow(row)
-		cleanCloudNodeRow(row, a.cloudAgentSnapshot())
-		a.projectSelection(ctx, a.db, p.UserID, row)
-	}))
+	jsonOut(w, 200, cleanTelemetryRow(one(ctx, a.db, "SELECT "+nodeColumns+" FROM agent_nodes WHERE user_id=$1 AND id=$2", p.UserID, node), cleanNodeRow))
 }
 
-// Caller holds account lock and cloud projection gate when required.
+// Caller holds account lock.
 func (a *app) updateNodeTx(ctx context.Context, t *sql.Tx, p actor, node string, i input) {
 	require(exists(ctx, t, "SELECT 1 FROM agent_nodes WHERE user_id=$1 AND id=$2 AND owner_subject=$3", p.UserID, node, p.Subject), 404, "device not found")
 	if raw, ok := i["auto_update"]; ok { // Legacy preference: validate but never enable.
@@ -207,7 +199,7 @@ func (a *app) updateNodeTx(ctx context.Context, t *sql.Tx, p actor, node string,
 	if _, ok := i["default_worker_engine"]; !ok {
 		return
 	}
-	require(node != "cloud", 409, "请在云电脑模型设置中修改")
+	require(node != "cloud", 409, "managed device")
 	engine := configString(i, "default_worker_engine")
 	if engine == "" {
 		exec(ctx, t, "UPDATE agent_nodes SET default_worker_engine=NULL WHERE user_id=$1 AND id=$2 AND default_worker_engine IS NOT NULL", p.UserID, node)
@@ -222,19 +214,9 @@ func (a *app) agentReady(ctx context.Context, q querier, user, node, engine stri
 	if !enabled {
 		return false
 	}
-	if node == "cloud" {
-		s := a.cloudAgentSnapshot()
-		if !s.enabled[engine] {
-			return false
-		}
-	}
 	a.nodesMu.Lock()
 	n := a.nodes[nodeKey(user, node)]
-	reported := n != nil && n.engines[engine]
 	a.nodesMu.Unlock()
-	if node == "cloud" {
-		return reported
-	}
 	if n == nil || !allowedEngine[engine] || n.expiresAt.Load() <= time.Now().UnixNano() {
 		return false
 	}
@@ -255,16 +237,12 @@ func (a *app) requireDevice(ctx context.Context, p actor, node, capability strin
 
 func (a *app) nodeAgents(w http.ResponseWriter, r *http.Request) {
 	p, ctx, node := who(r), r.Context(), r.PathValue("nodeId")
-	if node == "cloud" {
-		require(r.Method == "GET", 409, "请在云电脑模型设置中修改")
-		row := map[string]json.RawMessage{"node_id": jsonString("cloud"), "online": mustJSON(exists(ctx, a.db, "SELECT 1 FROM agent_nodes WHERE user_id=$1 AND id='cloud' AND online", p.UserID))}
-		a.projectSelection(ctx, a.db, p.UserID, row)
-		jsonOut(w, 200, row["agents"])
-		return
-	}
 	require(validNode.MatchString(node) && exists(ctx, a.db, "SELECT 1 FROM agent_nodes WHERE user_id=$1 AND id=$2", p.UserID, node), 404, "device not found")
 	var deviceType string
 	must(a.db.QueryRowContext(ctx, "SELECT device_type FROM agent_nodes WHERE user_id=$1 AND id=$2", p.UserID, node).Scan(&deviceType))
+	if deviceType == "cloud" && r.Method != "GET" {
+		panic(hostError{"HOST_MANAGED", node, false})
+	}
 	clean := func(row map[string]json.RawMessage) {
 		var engine string
 		_ = json.Unmarshal(row["engine"], &engine)
@@ -437,7 +415,7 @@ func (a *app) deleteNode(w http.ResponseWriter, r *http.Request) {
 	p, ctx, node := who(r), r.Context(), r.PathValue("nodeId")
 	require(validNode.MatchString(node) && node != "cloud" && !strings.HasPrefix(node, "browser-"), 409, "CLOUD_NODE_PROTECTED: 云电脑不可删除")
 	require(!exists(ctx, a.db, "SELECT 1 FROM workers WHERE user_id=$1 AND node_id=$2 AND status IN ('queued','running','waiting_user')", p.UserID, node), 409, "NODE_BUSY: 设备有活动任务")
-	defer a.quotaWriteLock(ctx, p.UserID)()
+
 	// Serialize deletion with WS registration, and close the old connection
 	// only after the hard delete commits.
 	a.registerMu.Lock()
@@ -450,14 +428,7 @@ func (a *app) deleteNode(w http.ResponseWriter, r *http.Request) {
 		}
 		require(!a.nodeHasTransfers(p.UserID, node), 409, "NODE_BUSY: 设备有未完成传输")
 		exec(ctx, t, "DELETE FROM workers WHERE user_id=$1 AND node_id=$2", p.UserID, node)
-		fallback := ""
-		if !a.hostLogin && exists(ctx, t, "SELECT FROM agent_nodes WHERE user_id=$1 AND id='cloud' AND host_protocol=0", p.UserID) {
-			fallback = "cloud"
-		}
-		setUploadTarget(ctx, t, p.UserID, fallback, node)
-		// Rebuild the preference projection before removing the registration.
-		// This also removes legacy appended entries for the deleted node.
-		a.removeNodePreferences(ctx, t, p.UserID, node)
+		setUploadTarget(ctx, t, p.UserID, "", node)
 		exec(ctx, t, "UPDATE bots SET last_node_id=NULL,last_engine=NULL WHERE user_id=$1 AND last_node_id=$2", p.UserID, node)
 		exec(ctx, t, `INSERT INTO deleted_node_sessions(user_id,node_id,expires_at)
 			SELECT user_id,id,connection_expires_at FROM agent_nodes WHERE user_id=$1 AND id=$2 AND connection_expires_at>now()

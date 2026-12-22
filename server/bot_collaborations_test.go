@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 )
@@ -39,17 +38,17 @@ func newCollaborationFixture(t *testing.T) *collaborationFixture {
 	t.Helper()
 	db := connectorTestDB(t)
 	must(migrate(db))
-	f := &collaborationFixture{t: t, ctx: context.Background(), a: &app{db: db, root: t.TempDir(), calls: map[string]callContext{}, runtimeSecret: strings.Repeat("z", 32)}, p: actor{UserID: id(), Subject: id(), Expires: time.Now().Add(time.Hour)}, turn: id(), project: id()}
+	f := &collaborationFixture{t: t, ctx: context.Background(), a: &app{db: db, root: t.TempDir(), calls: map[string]callContext{}, sourceSecret: strings.Repeat("z", 32), runtimeSecret: strings.Repeat("z", 32)}, p: actor{UserID: id(), Subject: id(), Expires: time.Now().Add(time.Hour)}, turn: id(), project: id()}
 
-	configureTestCLI(f.a)
 	exec(f.ctx, db, `INSERT INTO users(id,subject) VALUES($1,$2)`, f.p.UserID, f.p.Subject)
-	exec(f.ctx, db, `INSERT INTO agent_nodes(user_id,id,owner_subject,name,device_type) VALUES($1,'cloud',$2,'Cloud','cloud'),($1,'desk',$2,'Desk','desktop')`, f.p.UserID, f.p.Subject)
+	exec(f.ctx, db, `INSERT INTO agent_nodes(user_id,id,owner_subject,name,device_type) VALUES($1,'desk',$2,'Desk','desktop'),($1,'worker',$2,'Worker','server')`, f.p.UserID, f.p.Subject)
+	seedTestHost(f.ctx, db, f.p.UserID)
 	for _, name := range []string{"A", "B", "C", "D", "E"} {
 		b := id()
 		f.bots = append(f.bots, b)
-		exec(f.ctx, db, `INSERT INTO bots(user_id,id,name,avatar_file_id,avatar_filename) VALUES($1,$2,$3,'seed','seed.webp')`, f.p.UserID, b, name)
-		f.a.ensureBotFiles(f.p.UserID, b, name, "", "")
+		exec(f.ctx, db, `INSERT INTO bots(host_node_id,user_id,id,name,avatar_file_id,avatar_filename) VALUES('fixture-host',$1,$2,$3,'seed','seed.webp')`, f.p.UserID, b, name)
 	}
+	f.a.connectTestHost(t, f.p)
 	f.origin = f.a.createChatSession(f.ctx, db, f.p, f.bots[0], "Origin")
 	exec(f.ctx, db, `UPDATE bot_sessions SET status='running',active_turn_id=$2 WHERE id=$1`, f.origin, f.turn)
 	must(db.QueryRow(`INSERT INTO projects(user_id,id,name) VALUES($1,$2,'Project') RETURNING code`, f.p.UserID, f.project).Scan(&f.code))
@@ -109,7 +108,7 @@ func (f *collaborationFixture) tool(token, name string, i map[string]any, status
 	}
 	r.Header.Set("Authorization", "Bearer "+token)
 	w := httptest.NewRecorder()
-	f.a.handler().ServeHTTP(w, r)
+	f.a.toolTestHandler().ServeHTTP(w, r)
 	if w.Code != status {
 		f.t.Fatalf("%s: expected %d got %d: %s", name, status, w.Code, w.Body)
 	}
@@ -230,13 +229,11 @@ func TestBotCollaborationDispatchDependencyAndReceipts(t *testing.T) {
 	// Simulate a crash after the lease but before receiving a final reply.
 	exec(f.ctx, f.a.db, `UPDATE bot_sessions SET active_turn_id=NULL WHERE id=$1`, f.origin)
 	f.a.recoverCollaborationTurns(f.ctx)
-	retry, _ := f.claim()
-	if retry.ID != r.ID || retry.Turn == r.Turn {
-		t.Fatal("lost receipt or reused old fence")
+	f.fact("SELECT FROM task_cards WHERE id=$1 AND status='failed'", r.ID)
+	if d.saveOutcome(r, chatModelReply{Text: "old process"}, nil) {
+		t.Fatal("stale process committed after restart")
 	}
-	if !d.saveOutcome(r, chatModelReply{Text: "old process"}, nil) || !d.saveOutcome(retry, chatModelReply{Text: "继续下一步"}, nil) {
-		t.Fatal("receipt restart failed")
-	}
+	f.fact("SELECT WHERE NOT EXISTS(SELECT FROM session_messages WHERE content='old process')")
 	second, _ := f.claim()
 	if second.Session != f.origin || second.Collaboration != next["id"] || second.Kind != "receipt" {
 		t.Fatal("second receipt out of order")
@@ -255,7 +252,6 @@ func TestBotCollaborationDispatchDependencyAndReceipts(t *testing.T) {
 	if j.Body != "补充核对另一处" {
 		t.Fatal("follow-up payload lost")
 	}
-	j.Attempts = receiptMaxAttempts - 1
 	d.saveOutcome(j, chatModelReply{}, context.DeadlineExceeded)
 	f.fact(`SELECT 1 FROM task_cards WHERE id=$1 AND status='failed' AND completed_at IS NOT NULL`, follow["id"])
 	f.fact("SELECT FROM task_cards WHERE id=$1 AND status='done'", key)
@@ -277,7 +273,8 @@ func TestBotCollaborationDepthCycleAndOwnerScope(t *testing.T) {
 	foreign := actor{UserID: id(), Subject: id(), Expires: f.p.Expires}
 	exec(f.ctx, f.a.db, "INSERT INTO users(id,subject) VALUES($1,$2)", foreign.UserID, foreign.Subject)
 	other := id()
-	exec(f.ctx, f.a.db, `INSERT INTO bots(user_id,id,name,avatar_file_id,avatar_filename) VALUES($1,$2,'foreign','file','seed.png')`, foreign.UserID, other)
+	seedTestHost(f.ctx, f.a.db, foreign.UserID)
+	exec(f.ctx, f.a.db, `INSERT INTO bots(host_node_id,user_id,id,name,avatar_file_id,avatar_filename) VALUES('fixture-host',$1,$2,'foreign','file','seed.png')`, foreign.UserID, other)
 	f.send(f.sender, other, nil, 403)
 	foreignSession := f.a.createChatSession(f.ctx, f.a.db, foreign, other, "foreign")
 	exec(f.ctx, f.a.db, `UPDATE bot_sessions SET active_turn_id=$2,status='running' WHERE id=$1`, foreignSession, f.turn)
@@ -305,7 +302,7 @@ func TestBotCollaborationOptionBAndCascadeCancel(t *testing.T) {
 	y := f.send(b, f.bots[2], nil, 202)["collaboration"].(map[string]any)
 	k, _ := f.claim()
 	local := f.worker(j.Session, j.Bot, "desk", "running")
-	cloud := f.worker(k.Session, k.Bot, "cloud", "queued")
+	cloud := f.worker(k.Session, k.Bot, "worker", "queued")
 	f.direct(b, "list_workers", map[string]any{"worker_id": cloud}, 403)
 	list := f.direct(b, "list_workers", map[string]any{"worker_id": local, "session_id": j.Session, "active_only": true}, 200)
 	row := list["items"].([]any)[0].(map[string]any)
@@ -329,23 +326,10 @@ func TestBotCollaborationOptionBAndCascadeCancel(t *testing.T) {
 		syncWorker(f.ctx, t, f.p.UserID, local)
 	})
 	f.fact(`SELECT 1 FROM bot_sessions o JOIN task_cards c ON c.origin_session_id=o.id WHERE o.id=$1 AND NOT o.needs_you AND c.status='running'`, f.origin)
-	var mu sync.Mutex
-	aborts := map[string]bool{}
-	runtime := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var in map[string]string
-		must(json.NewDecoder(r.Body).Decode(&in))
-		mu.Lock()
-		if r.URL.Path == "/chat/abort" {
-			aborts[in["session_key"]+":"+in["turn_id"]] = true
-		}
-		if r.URL.Path != "/chat/abort" {
-			t.Errorf("unexpected conversation runtime route %s", r.URL.Path)
-		}
-		mu.Unlock()
-		jsonOut(w, 200, map[string]bool{"ok": true})
-	}))
-	defer runtime.Close()
-	f.a.runtimeURL = runtime.URL
+	rt := setupQueueRuntime(t, f.a)
+	rt.hold(k.Prompt)
+	f.a.collaborationDispatcher().runJob(f.ctx, k)
+	started := rt.next(strings.Split(k.Prompt, "\n")[0])
 	f.direct(f.sender, "cancel_collaboration", map[string]any{"collaboration_id": key}, 200)
 	f.direct(f.sender, "cancel_collaboration", map[string]any{"collaboration_id": key}, 200)
 	for _, w := range []string{local, cloud} {
@@ -355,16 +339,10 @@ func TestBotCollaborationOptionBAndCascadeCancel(t *testing.T) {
 		f.fact(`SELECT 1 FROM task_cards WHERE id=$1 AND status='canceled'`, c)
 	}
 	f.fact(`SELECT 1 FROM worker_commands WHERE worker_id=$1 AND command_type='worker_cancel'`, local)
-	mu.Lock()
-	for _, j := range []*collaborationJob{k} {
-		if !aborts[digest("plain-chat|"+f.p.Subject+"|"+j.Session)+":"+j.Turn] {
-			t.Error("missing fenced chat abort", j.Session)
-		}
-	}
+	rt.aborted(started)
 	if !exists(f.ctx, f.a.db, "SELECT 1 FROM worker_commands WHERE worker_id=$1 AND command_type='worker_cancel'", cloud) {
 		t.Error("missing cloud worker abort")
 	}
-	mu.Unlock()
 	if f.a.collaborationDispatcher().claim(f.ctx) != nil {
 		t.Fatal("canceled target woke again")
 	}
@@ -375,7 +353,7 @@ func TestBotCollaborationForegroundAndReceiptWhileWaiting(t *testing.T) {
 	x := f.send(f.sender, f.bots[1], nil, 202)["collaboration"].(map[string]any)
 	j, _ := f.claim()
 	local := f.worker(f.origin, f.bots[0], "desk", "running")
-	waiting := f.worker(f.origin, f.bots[0], "cloud", "queued")
+	waiting := f.worker(f.origin, f.bots[0], "worker", "queued")
 	qid, proposal, card := id(), id(), id()
 	exec(f.ctx, f.a.db, `UPDATE workers SET status='waiting_user',pending_question_id=$2 WHERE id=$1`, waiting, qid)
 	exec(f.ctx, f.a.db, "UPDATE bot_sessions SET active_turn_id=NULL,status='running',needs_you=true WHERE id=$1", f.origin)
@@ -383,58 +361,19 @@ func TestBotCollaborationForegroundAndReceiptWhileWaiting(t *testing.T) {
 		fixtureDecision(f.ctx, t, f.p.UserID, f.origin, card, map[string]any{"kind": "project-relation", "relation": map[string]string{"proposal_id": proposal}}, nil)
 		fixtureDecision(f.ctx, t, f.p.UserID, f.origin, id(), map[string]any{"kind": "worker-decision", "worker_decision": map[string]string{"question_id": qid, "worker_id": waiting}}, nil)
 	})
-	entered, release := make(chan struct{}), make(chan struct{})
-	var once sync.Once
-	unblock := func() { once.Do(func() { close(release) }) }
-	runtime := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var in map[string]any
-		must(json.NewDecoder(r.Body).Decode(&in))
-		if r.URL.Path == "/chat" {
-			select {
-			case <-entered:
-			default:
-				close(entered)
-			}
-			<-release
-			jsonOut(w, 200, map[string]string{"text": "仍可正常对话"})
-			return
-		}
-		if r.URL.Path != "/collaboration-chat" || in["session_key"] != digest("plain-chat|"+f.p.Subject+"|"+f.origin) {
-			t.Error("misdirected wake", r.URL.Path, in["session_key"])
-		}
-		jsonOut(w, 200, map[string]string{"text": "已收到回执"})
-	}))
-	defer runtime.Close()
-	defer unblock()
-	f.a.runtimeURL = runtime.URL
-	post := func() *httptest.ResponseRecorder {
-		r := httptest.NewRequest("POST", "/", bytes.NewReader(mustJSON(map[string]string{"session_id": f.origin, "message": "能汇总一下进展吗？"}))).WithContext(context.WithValue(f.ctx, contextKey{}, f.p))
-		r.SetPathValue("id", f.bots[0])
-		w := httptest.NewRecorder()
-		recoverHTTP(http.HandlerFunc(f.a.plainChat)).ServeHTTP(w, r)
-		return w
-	}
-	done := make(chan *httptest.ResponseRecorder, 1)
-	go func() { done <- post() }()
-	select {
-	case <-entered:
-	case w := <-done:
-		t.Fatalf("foreground blocked by pending work: %d %s", w.Code, w.Body)
-	case <-time.After(4 * time.Second):
-		t.Fatal("foreground did not start")
-	}
-	if w := post(); w.Code != 202 {
-		t.Fatalf("second concurrent foreground got %d", w.Code)
-	}
+	api := foregroundTestAPI{t, f.a, f.p, f.bots[0], f.origin}
+	rt := setupQueueRuntime(t, f.a)
+	rt.hold("first")
+	first := api.send("first", "queue", nil, 202)
+	rt.next("first")
+	second := api.queued("second", nil)
 	d := f.a.collaborationDispatcher()
 	d.saveOutcome(j, chatModelReply{Text: "Bot2 最终回执"}, nil)
 	if d.claim(f.ctx) != nil {
 		t.Fatal("receipt raced the foreground model")
 	}
-	unblock()
-	if w := <-done; w.Code != 200 {
-		t.Fatal(w.Code, w.Body)
-	}
+	rt.release("first")
+	api.waitReply(first["message_id"].(string), "reply first")
 	if d.claim(f.ctx) != nil {
 		t.Fatal("receipt overtook foreground queue")
 	}
@@ -443,11 +382,14 @@ func TestBotCollaborationForegroundAndReceiptWhileWaiting(t *testing.T) {
 		t.Fatal("queued foreground not claimed")
 	}
 	f.a.runBackgroundForeground(f.ctx, queued)
+	rt.next("second")
+	api.waitReply(second, "reply second")
 	receipt, _ := f.claim()
 	if receipt.Kind != "receipt" || receipt.Collaboration != x["id"] {
 		t.Fatal("pending cards blocked receipt")
 	}
-	d.runJob(f.ctx, receipt)
+	_, _, finish := f.a.startTestCard(t, receipt)
+	finish("已收到回执")
 	f.fact("SELECT 1 FROM bot_sessions WHERE id=$1 AND active_turn_id IS NULL AND status='running' AND needs_you", f.origin)
 	f.fact(`SELECT 1 WHERE (SELECT count(*) FROM decisions WHERE session_id=$1 AND payload_json->'card'->'relation'->>'proposal_id'=$2 AND status='pending')=1`, f.origin, proposal)
 	f.fact(`SELECT 1 FROM decisions WHERE session_id=$1 AND payload_json->'card'->'worker_decision'->>'question_id'=$2 AND status='pending'`, f.origin, qid)
@@ -484,79 +426,42 @@ func TestBotCollaborationRESTContract(t *testing.T) {
 	}
 }
 
-// Both recipients run through the real dispatcher and scoped HTTP callbacks.
+// Both recipients run through the real dispatcher and Host grants.
 // Hold B's model response while C completes, then release the busy origin.
 func TestBotCollaborationBackgroundPoolAndScopedWake(t *testing.T) {
 	f := newCollaborationFixture(t)
 	b := f.send(f.sender, f.bots[1], nil, 202)["collaboration"].(map[string]any)
 	c := f.send(f.sender, f.bots[2], nil, 202)["collaboration"].(map[string]any)
-	beganB, freeB := make(chan struct{}), make(chan struct{})
-	var once sync.Once
-	releaseB := func() { once.Do(func() { close(freeB) }) }
-	rt := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var body map[string]any
-		must(json.NewDecoder(r.Body).Decode(&body))
-		if r.URL.Path != "/collaboration-chat" {
-			t.Errorf("invalid background endpoint %s", r.URL.Path)
-		}
-		token := body["token"].(string)
-		cb := func(tool string, args map[string]any, want int) {
-			req := httptest.NewRequest("POST", "/internal/tools/"+tool, bytes.NewReader(mustJSON(args)))
-			req.Header.Set("Authorization", "Bearer "+token)
-			res := httptest.NewRecorder()
-			f.a.handler().ServeHTTP(res, req)
-			if res.Code != want {
-				t.Errorf("callback %s status %d: %s", tool, res.Code, res.Body)
-			}
-		}
-		cb("collaboration_turn_valid", map[string]any{}, 204)
-		switch body["bot_id"] {
-		case f.bots[1]:
-			close(beganB)
-			<-freeB
-			cb("reply_collaboration", map[string]any{"collaboration_id": b["id"], "status": "completed", "summary": "B 的精炼结论"}, 200)
-			jsonOut(w, 200, map[string]string{"text": "B 轮次结束"})
-		case f.bots[2]:
-			select {
-			case <-beganB:
-			case <-time.After(5 * time.Second):
-				t.Error("background turns failed to overlap")
-			}
-			cb("update_collaboration_progress", map[string]any{"collaboration_id": c["id"], "progress_note": "正在整理"}, 403)
-			cb("list_collaborations", map[string]any{"direction": "received"}, 200)
-			jsonOut(w, 200, map[string]string{"text": "C 的最终回复"})
-		case f.bots[0]:
-			if body["session_key"] != digest("plain-chat|"+f.p.Subject+"|"+f.origin) {
-				t.Error("incorrect origin receipt session")
-			}
-			cb("list_collaborations", map[string]any{"direction": "sent"}, 200)
-			jsonOut(w, 200, map[string]string{"text": "已读回执，继续处理"})
-		default:
-			t.Errorf("unexpected receiving bot %v", body["bot_id"])
-		}
-	}))
-	defer rt.Close()
-	f.a.runtimeURL = rt.URL
-	stop := runCollaborationQueueForTest(f.ctx, f.a)
-	defer stop()
-	defer releaseB()
-	wait := func(query string, args ...any) {
-		t.Helper()
-		deadline := time.Now().Add(5 * time.Second)
-		for !exists(f.ctx, f.a.db, query, args...) {
-			if time.Now().After(deadline) {
-				t.Fatal("timed out", query)
-			}
-			time.Sleep(10 * time.Millisecond)
-		}
+	first, _ := f.claim()
+	_, bt, finishB := f.a.startTestCard(t, first)
+	second, _ := f.claim()
+	_, ct, finishC := f.a.startTestCard(t, second)
+	if first.Bot != f.bots[1] || second.Bot != f.bots[2] {
+		t.Fatal("background turns misrouted")
 	}
-	wait(`SELECT 1 FROM task_cards WHERE id=$1 AND status='done' AND result_summary='C 的最终回复'`, c["id"])
+	f.tool(ct, "collaboration_turn_valid", nil, 204)
+	f.tool(ct, "update_collaboration_progress", map[string]any{"collaboration_id": c["id"], "progress_note": "正在整理"}, 403)
+	f.tool(ct, "list_collaborations", map[string]any{"direction": "received"}, 200)
+	finishC("C 的最终回复")
+	f.fact(`SELECT 1 FROM task_cards WHERE id=$1 AND status='done' AND result_summary='C 的最终回复'`, c["id"])
 	f.fact(`SELECT 1 FROM task_cards WHERE id=$1 AND status='running'`, b["id"])
-	releaseB()
-	wait(`SELECT 1 FROM task_cards WHERE id=$1 AND result_summary='B 的精炼结论' AND status='done'`, b["id"])
+	f.tool(bt, "collaboration_turn_valid", nil, 204)
+	f.tool(bt, "reply_collaboration", map[string]any{"collaboration_id": b["id"], "status": "completed", "summary": "B 的精炼结论"}, 200)
+	finishB("B 轮次结束")
+	drainDomainEvents(f.ctx, f.a)
+	f.fact(`SELECT 1 FROM task_cards WHERE id=$1 AND result_summary='B 的精炼结论' AND status='done'`, b["id"])
 	f.fact(`SELECT 1 WHERE (SELECT count(*) FROM task_cards WHERE to_kind='pai' AND status IN ('pending','running') AND target_session_id=$1 AND kind='receipt' AND turn_id IS NULL)=2`, f.origin)
 	f.a.finishPlainChat(f.p, f.origin, f.turn, "原轮次完成", "", true)
-	wait(`SELECT 1 WHERE (SELECT count(*) FROM session_messages WHERE session_id=$1 AND role='assistant' AND content='已读回执，继续处理')=2`, f.origin)
+	for range 2 {
+		receipt, _ := f.claim()
+		if receipt.Session != f.origin || receipt.Kind != "receipt" {
+			t.Fatal("incorrect receipt session")
+		}
+		_, token, finish := f.a.startTestCard(t, receipt)
+		f.tool(token, "list_collaborations", map[string]any{"direction": "sent"}, 200)
+		finish("已读回执，继续处理")
+	}
+	f.fact(`SELECT 1 WHERE (SELECT count(*) FROM session_messages WHERE session_id=$1 AND role='assistant' AND content='已读回执，继续处理')=2`, f.origin)
 	f.fact(`SELECT 1 FROM bot_sessions WHERE id=$1 AND active_turn_id IS NULL AND unread_count>0`, f.origin)
 }
 
@@ -582,7 +487,7 @@ func TestBotCollaborationFollowUpFencesEarlierReplies(t *testing.T) {
 }
 
 func TestBotCollaborationSummaryRedaction(t *testing.T) {
-	a := &app{runtimeSecret: "fixture-runtime-private"}
+	a := &app{sourceSecret: "fixture-runtime-private"}
 	s := a.collaborationSummary(`完成 {"access_token":"fixture-access","api_key":"fixture-key"} client_secret=fixture-client https://example.test/?refresh_token=fixture-refresh Bearer fixture-bearer
 -----BEGIN PRIVATE KEY-----
 fixture-pem
@@ -623,26 +528,22 @@ func TestBotCollaborationWaitingFollowUpDoesNotBlockReceipts(t *testing.T) {
 	if first.Session != parent.Session || first.Kind != "receipt" {
 		t.Fatalf("oldest ready worker receipt was blocked by follow-up: %+v", first)
 	}
-	// A transient failure keeps this wake for retry, without holding the
-	// conversation or making unrelated, already committed receipts wait.
+	// A failed host turn must neither replay nor block unrelated receipts.
 	d.saveOutcome(first, chatModelReply{}, context.DeadlineExceeded)
 	second, receiver := f.claim()
 	if second.Session != parent.Session || second.Kind != "receipt" || second.Collaboration != childKey {
-		t.Fatalf("child receipt was blocked by a delayed retry: %+v", second)
+		t.Fatalf("child receipt was blocked by a failed receipt: %+v", second)
 	}
 	if d.claim(f.ctx) != nil {
 		t.Fatal("two receipt turns owned the same session")
 	}
 	f.tool(receiver, "reply_collaboration", map[string]any{"collaboration_id": key, "status": "completed", "summary": "提前结束"}, 403)
 	d.saveOutcome(second, chatModelReply{Text: "已收到子协作结论"}, nil)
-	exec(f.ctx, f.a.db, "UPDATE task_cards SET available_at=now() WHERE id=$1", first.ID)
-	retry, _ := f.claim()
-	if retry.ID != first.ID || retry.Turn == first.Turn {
-		t.Fatal("worker receipt retry lost its identity or fence")
+	f.fact("SELECT FROM task_cards WHERE id=$1 AND status='failed'", first.ID)
+	if d.saveOutcome(first, chatModelReply{Text: "stale"}, nil) {
+		t.Fatal("receipt replayed")
 	}
-	d.saveOutcome(retry, chatModelReply{Text: "已收到任务回执"}, nil)
-
-	f.fact("SELECT FROM task_cards WHERE id=$1 AND status='done' AND result_summary='已收到任务回执'", key)
+	f.fact("SELECT FROM task_cards WHERE id=$1 AND status='failed'", key)
 	// Unrelated original owner decisions do not block a different card.
 	f.fact("SELECT FROM decisions WHERE id=$1 AND status='pending'", pending)
 	f.fact("SELECT FROM task_cards WHERE id=$1 AND status='done' AND result_summary='补充'", followUp.ID)

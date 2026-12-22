@@ -18,8 +18,8 @@ func TestUploadTargetProjectionAndDeletion(t *testing.T) {
 	f := newCollaborationFixture(t)
 	api := foregroundTestAPI{t, f.a, f.p, f.bots[0], f.origin}
 	initial := api.call(f.a.workspaceSnapshot, "GET", "", "", "", 200)
-	if initial["default_upload_node_id"] != "cloud" {
-		t.Fatal("missing cloud default")
+	if initial["default_upload_node_id"] != nil {
+		t.Fatal("unexpected upload default")
 	}
 	patch := func(node string, want int) {
 		res := api.call(f.a.updateUploadTarget, "PATCH", "", string(mustJSON(map[string]string{"node_id": node})), "", want)
@@ -38,7 +38,7 @@ func TestUploadTargetProjectionAndDeletion(t *testing.T) {
 	patch("phone", 404)
 	patch("foreign", 404)
 	patch("linux", 200)
-	patch("cloud", 200)
+	patch("cloud", 404)
 	patch("desk", 200) // offline but registered
 	ctx := context.WithValue(f.ctx, contextKey{}, f.p)
 	r := httptest.NewRequest("GET", "/?since="+url.QueryEscape(initial["cursor"].(string)), nil).WithContext(ctx)
@@ -58,11 +58,11 @@ func TestUploadTargetProjectionAndDeletion(t *testing.T) {
 		}
 		want := "desk"
 		if node == "desk" {
-			want = "cloud"
+			want = ""
 		}
-		f.fact(`SELECT 1 FROM users WHERE id=$1 AND default_upload_node_id=$2`, f.p.UserID, want)
+		f.fact(`SELECT 1 FROM users WHERE id=$1 AND coalesce(default_upload_node_id,'')=$2`, f.p.UserID, want)
 	}
-	f.fact(`SELECT 1 FROM event_outbox WHERE transaction_id IS NOT NULL AND user_id=$1 AND type='profile.updated' HAVING count(*)=4`, f.p.UserID)
+	f.fact(`SELECT 1 FROM event_outbox WHERE transaction_id IS NOT NULL AND user_id=$1 AND type='profile.updated' HAVING count(*)=3`, f.p.UserID)
 }
 
 func TestCloudUploadsOwnerLeaseQuotaAndReceipt(t *testing.T) {

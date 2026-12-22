@@ -27,17 +27,11 @@ func paiPreviewDigest(i input) string {
 func (a *app) createPaiTool(ctx context.Context, call callContext, envelope, i input, token string, r *http.Request) json.RawMessage {
 	p, key := call.Actor, id()
 	var created json.RawMessage
-	var target *nodeConn
 	node := i.raw("host_node_id")
-	if call.host == nil {
-		require(i["host_node_id"] == nil, 400, "unexpected host")
-		defer a.quotaWriteLock(ctx, p.UserID)()
-	} else {
-		var code string
-		target, code = a.preparePai(ctx, p, node, key)
-		if code != "" {
-			panic(hostError{code, node, false})
-		}
+	require(call.host != nil, 403, "host turn required")
+	target, code := a.preparePai(ctx, p, node, key)
+	if code != "" {
+		panic(hostError{code, node, false})
 	}
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
@@ -50,20 +44,16 @@ func (a *app) createPaiTool(ctx context.Context, call callContext, envelope, i i
 		} else {
 			a.checkPaiText(ctx, t, p.UserID, token, i.str("name"), i.str("summary"), i.raw("persona"), i.str("role_type"))
 			project := taskProjectID(ctx, t, p.UserID, i)
-			if target != nil {
-				requireWorkspaceTurn(ctx, t, call)
-				current, code := a.prepareTarget(ctx, t, p, node)
-				require(code == "" && current == target, 409, "host changed")
-				a.insertBot(ctx, t, p, key, project, i, node)
-			} else {
-				a.insertBot(ctx, t, p, key, project, i)
-			}
+
+			requireWorkspaceTurn(ctx, t, call)
+			current, code := a.prepareTarget(ctx, t, p, node)
+			require(code == "" && current == target, 409, "host changed")
+			a.insertBot(ctx, t, p, key, project, i, node)
+
 			receipt.save(ctx, t, key)
 		}
 		created = one(ctx, t, "SELECT id,name,summary FROM bots WHERE user_id=$1 AND id=$2 AND deleted_at IS NULL", p.UserID, key)
 	})
-	if target != nil {
-		a.syncHost(ctx, target)
-	}
+	a.syncHost(ctx, target)
 	return created
 }

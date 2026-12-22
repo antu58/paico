@@ -50,7 +50,20 @@ func (f *collaborationFixture) paiReview(args map[string]any, choice, operation 
 	t := f.t
 	t.Helper()
 	item := digest(id())
+	const node = "fixture-host"
+	c := f.a.calls[f.sender]
+	j := &foregroundJob{p: f.p, bot: c.Bot, session: c.Session, turn: c.Turn, messageID: id()}
+	x, e := f.a.turnRoute(f.ctx, f.a.db, j)
+	if x == nil {
+		t.Fatal(e)
+	}
+	exec(f.ctx, f.a.db, "UPDATE bot_sessions SET active_host_connection_id=$2 WHERE id=$1", c.Session, x.frame.ConnectionID)
+	c.host = x
+	x.call = c
+	f.a.calls[f.sender] = c
+	args["host_node_id"] = node
 	req := map[string]any{"operation": "tool", "target": "skiff", "action": "pais.create", "args_digest": digest(string(mustJSON(paiAction(args)))), "item_digest": item, "name": args["name"], "summary": args["summary"], "timeout_seconds": 5}
+	req["host_node_id"] = node
 	if choice == "expired" || choice == "late" {
 		req["timeout_seconds"] = 1
 		if choice == "late" {
@@ -69,7 +82,7 @@ func (f *collaborationFixture) paiReview(args map[string]any, choice, operation 
 			r.Header.Set("X-Skiff-Tool-Operation", operation)
 		}
 		w := httptest.NewRecorder()
-		f.a.handler().ServeHTTP(w, r)
+		f.a.toolTestHandler().ServeHTTP(w, r)
 		return w
 	}
 	done := make(chan *httptest.ResponseRecorder, 1)
@@ -78,8 +91,8 @@ func (f *collaborationFixture) paiReview(args map[string]any, choice, operation 
 	var approval, task, activity string
 	must(f.a.db.QueryRow(`SELECT d.target_id,d.task_id,d.id FROM decisions d JOIN session_messages m USING(session_id,id)
 		WHERE session_id=$1 AND queue_input->>'approval_item'=$2 AND d.kind='agent-approval' AND d.status='pending'
-		AND d.payload_json#>>'{card,title}'='创建派派 · '||$3 AND d.payload_json#>>'{card,description}'=$4
-		AND d.payload_json#>>'{card,action_label_en}'='Create Pai · '||$3||' — '||$4
+		AND d.payload_json#>>'{card,title}'='创建派派 · '||$3 AND d.payload_json#>>'{card,description}'=$4||' → fixture-host'
+		AND d.payload_json#>>'{card,action_label_en}'='Create Pai · '||$3||' — '||$4||' → fixture-host'
 		AND NOT d.payload_json::text LIKE '%persona%'`, f.origin, item, req["name"], req["summary"]).Scan(&approval, &task, &activity))
 	if choice != "expired" {
 		f.answerReview(approval, task, activity, choice)
@@ -90,6 +103,7 @@ func (f *collaborationFixture) paiReview(args map[string]any, choice, operation 
 	}
 	return func(input map[string]any, code int) map[string]any {
 		t.Helper()
+		input["host_node_id"] = node
 		w := post("/internal/tools/use_action", paiAction(input), approval)
 		if w.Code != code {
 			t.Fatal(w.Code, w.Body)
@@ -140,23 +154,14 @@ func TestCreatePaiApprovalBindsTurnAndProfile(t *testing.T) {
 func TestCreatePaiUsesOrdinaryOwnerChat(t *testing.T) {
 	for _, message := range []string{"请帮我新建一位派派，根据以下说明为 TA 建立清晰的自我认知和自我介绍：\n\n设计伙伴", "Please create a new Pai for me and write a clear self-identity and introduction based on this description:\n\nDesigner"} {
 		f := newEllaFixture(t)
-		var mid string
-		must(f.a.db.QueryRow("UPDATE session_messages SET content=$2 WHERE turn_id=$1 AND role='user' RETURNING id", f.turn, message).Scan(&mid))
-		rt := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			var data struct {
-				Permission, Message string
-				Tools               []string `json:"allowed_tools"`
-			}
-			must(json.NewDecoder(r.Body).Decode(&data))
-			if data.Permission != "plain_chat" || !slices.Contains(data.Tools, "create_pai") || !strings.Contains(data.Message, message) {
-				t.Error("not an ordinary owner turn")
-			}
-			jsonOut(w, 200, map[string]any{"text": string(mustJSON(createPaiArgs()))})
-		}))
-		defer rt.Close()
-		f.a.runtimeURL = rt.URL
-		_, err := f.a.invokePlainChatModel(f.ctx, f.p, f.bots[0], f.origin, f.turn, mid, "艾拉", "", message, cloudChatTarget{Engine: "codex"}, "", nil, false)
-		must(err)
+		rt := setupQueueRuntime(t, f.a)
+		api := foregroundTestAPI{t, f.a, f.p, f.bots[0], f.a.createChatSession(f.ctx, f.a.db, f.p, f.bots[0], "")}
+		mid := api.send(message, "queue", nil, 202)["message_id"].(string)
+		req := rt.next(strings.Split(message, "\n")[0])
+		if req.Message != message || req.start.Origin != originOwner || !slices.Contains(req.start.AllowedTools, "create_pai") {
+			t.Fatal("not an ordinary owner turn")
+		}
+		api.waitReply(mid, "reply "+message)
 		f.fact("SELECT FROM bots WHERE user_id=$1 HAVING count(*)=$2", f.p.UserID, len(f.bots))
 	}
 }
@@ -227,16 +232,10 @@ func TestEllaCreatePaiInOwnerTurn(t *testing.T) {
 	f.fact("SELECT 1 FROM project_bots WHERE user_id=$1 AND bot_id=$2 AND project_id=$3", f.p.UserID, key, f.project)
 	f.fact("SELECT 1 FROM bot_skills WHERE user_id=$1 AND bot_id=$2 AND skill_id=$3", f.p.UserID, key, digest(f.p.UserID + ":design")[:32])
 	dir := filepath.Join(a.root, f.p.UserID, "bots", key)
-	soul, err := os.ReadFile(filepath.Join(dir, "SOUL.md"))
-	must(err)
-	if string(soul) != profileSoul(args["name"].(string), args["summary"].(string), "\n"+args["persona"].(string)+"\n") || !strings.Contains(string(soul), "Bio: ") {
-		t.Fatal("SOUL.md not preserved", string(soul))
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatal("Core created a Pai directory")
 	}
-	memory, err := os.ReadFile(filepath.Join(dir, "MEMORY.md"))
-	must(err)
-	if !strings.HasPrefix(string(memory), "# Memory\n\n") || strings.Contains(string(memory), "["+f.code+"]") || strings.Count(strings.Join(a.projectNotes(ctx, a.db, f.p.UserID, key), "\n"), "["+f.code+"]") != 1 {
-		t.Fatal("incorrect MEMORY.md", string(memory))
-	}
+	f.fact("SELECT FROM bots WHERE id=$1 AND host_node_id='fixture-host'", key)
 	f.fact("SELECT 1 FROM event_outbox WHERE user_id=$1 AND resource_type='bot' AND resource_id=$2 AND type='bot.created'", f.p.UserID, key)
 	for {
 		n, err := eventbus.DispatchBatch(ctx, a.db, bus)
@@ -354,13 +353,7 @@ func TestCreatePaiAuthorizationAndValidation(t *testing.T) {
 	if count != len(f.bots) {
 		t.Fatal("unauthorized creation changed bots", count)
 	}
-	// Quota failure must leave no Pai row or directory.
-	base := a.cloudStorage(f.ctx, a.db, f.p.UserID)
-	exec(f.ctx, a.db, "UPDATE users SET cloud_storage_quota_bytes=$2 WHERE id=$1", f.p.UserID, base.UsedBytes)
-	f.createPai(createPaiArgs(), 413)
-	exec(f.ctx, a.db, "UPDATE users SET cloud_storage_quota_bytes=NULL WHERE id=$1", f.p.UserID)
-	// Force a failure after file creation, when linking an authorized project.
-	// The rollback hook must remove the newly created SOUL and MEMORY files.
+	// A rejected link must roll back the Pai and leave no private files in Core.
 	exec(f.ctx, a.db, `CREATE FUNCTION reject_pai_link() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'fixture link failure'; END $$`)
 	exec(f.ctx, a.db, `CREATE TRIGGER reject_pai_link BEFORE INSERT ON project_bots FOR EACH ROW EXECUTE FUNCTION reject_pai_link()`)
 	args = createPaiArgs()
@@ -368,10 +361,12 @@ func TestCreatePaiAuthorizationAndValidation(t *testing.T) {
 	f.createPai(args, 500)
 	exec(f.ctx, a.db, "DROP TRIGGER reject_pai_link ON project_bots")
 	dirs, err := os.ReadDir(filepath.Join(a.root, f.p.UserID, "bots"))
-	must(err)
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
 	must(a.db.QueryRow("SELECT count(*) FROM bots WHERE user_id=$1", f.p.UserID).Scan(&count))
 	f.fact(`SELECT 1 WHERE NOT EXISTS(SELECT 1 FROM event_outbox o WHERE o.type='bot.created' AND o.user_id=$1 AND NOT EXISTS(SELECT 1 FROM bots b WHERE b.user_id=o.user_id AND b.id=o.resource_id))`, f.p.UserID)
-	if len(dirs) != len(f.bots) || count != len(f.bots) {
+	if len(dirs) != 0 || count != len(f.bots) {
 		t.Fatal("rollback left Pai files or database rows", len(dirs), count)
 	}
 }
@@ -395,11 +390,7 @@ func TestOrdinaryPaiCreatesAfterApproval(t *testing.T) {
 	args["avatar"], args["role_type"] = "mascot:cat", "product"
 	got := f.createPai(args, 201)
 	f.fact("SELECT FROM bots WHERE id=$1 AND avatar='mascot:cat' AND role_type='product'", got["id"])
-	memory, err := os.ReadFile(filepath.Join(a.root, f.p.UserID, "bots", got["id"].(string), "MEMORY.md"))
-	must(err)
-	if string(memory) != "# Memory\n\n\n" {
-		t.Fatal("unexpected independent memory", string(memory))
-	}
+	f.fact("SELECT FROM bots WHERE id=$1 AND host_node_id='fixture-host'", got["id"])
 }
 
 func TestCreatePaiRejectsSensitiveProfile(t *testing.T) {
@@ -415,7 +406,7 @@ func TestCreatePaiRejectsSensitiveProfile(t *testing.T) {
 			r := httptest.NewRequest("POST", "/internal/v1/approvals", bytes.NewReader(mustJSON(req)))
 			r.Header.Set("Authorization", "Bearer "+f.sender)
 			w := httptest.NewRecorder()
-			f.a.handler().ServeHTTP(w, r)
+			f.a.toolTestHandler().ServeHTTP(w, r)
 			if w.Code != 400 || strings.Contains(w.Body.String(), literal) {
 				t.Fatal("sensitive approval preview")
 			}
@@ -427,7 +418,7 @@ func TestCreatePaiRejectsSensitiveProfile(t *testing.T) {
 	f.fact("SELECT FROM bots WHERE user_id=$1 HAVING count(*)=$2", f.p.UserID, len(f.bots))
 	souls, err := filepath.Glob(filepath.Join(f.a.root, f.p.UserID, "bots", "*", "SOUL.md"))
 	must(err)
-	if len(souls) != len(f.bots) {
+	if len(souls) != 0 {
 		t.Fatal("rejected profile left a SOUL.md")
 	}
 	args := createPaiArgs()

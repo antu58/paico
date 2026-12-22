@@ -5,7 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
+	"github.com/antu58/paico/packages/protocol"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -43,7 +43,7 @@ func (f foregroundTestAPI) call(h http.HandlerFunc, method, path, body, message 
 	return value
 }
 func (f foregroundTestAPI) send(message, delivery string, attachments []string, want int) map[string]any {
-	return f.call(f.a.plainChat, "POST", f.bot, string(mustJSON(map[string]any{"session_id": f.session, "message": message, "delivery": delivery, "attachment_ids": attachments})), "", want)
+	return f.call(f.a.plainChat, "POST", f.bot, string(mustJSON(map[string]any{"client_message_id": id(), "session_id": f.session, "message": message, "delivery": delivery, "attachment_ids": attachments})), "", want)
 }
 func (f foregroundTestAPI) upload(name, body string) string {
 	f.t.Helper()
@@ -85,67 +85,55 @@ func runForegroundTestQueue(a *app) func() {
 	return func() { cancel(); <-done }
 }
 
-type chatQueueRuntimeRequest struct{ Turn, Message, Session string }
+type chatQueueRuntimeRequest struct {
+	Turn, Message, Session string
+	start                  protocol.TurnStartPayload
+}
 type queueRuntimeFixture struct {
 	t        *testing.T
 	requests chan chatQueueRuntimeRequest
 	aborts   chan chatQueueRuntimeRequest
 	mu       sync.Mutex
 	gates    map[string]chan struct{}
+	failOnce map[string]bool
 }
 
-func (rt *queueRuntimeFixture) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	var in struct {
-		Turn         string `json:"turn_id"`
-		Message      string `json:"message"`
-		Session      string `json:"session_key"`
-		HistoryBytes int    `json:"handoff_context_bytes"`
-	}
-	must(json.NewDecoder(r.Body).Decode(&in))
-	// This fixture returns no native reference. Route the current input,
-	// not the quoted context restored on each subsequent cold start.
-	if n := in.HistoryBytes; n > 0 {
-		if n > len(in.Message) || !strings.HasPrefix(in.Message, handoffStart) || !strings.HasSuffix(in.Message[:n], handoffEnd) {
-			rt.t.Error("invalid history boundary")
-			w.WriteHeader(400)
-			return
-		}
-		in.Message = in.Message[n:]
-	}
-	req := chatQueueRuntimeRequest{in.Turn, in.Message, in.Session}
-	if r.URL.Path == "/chat/abort" {
+var queuePeers sync.Map
+
+func (rt *queueRuntimeFixture) handle(m protocol.Message, send func(protocol.Message) error) {
+	req := chatQueueRuntimeRequest{Turn: m.TurnID, Session: m.SessionID}
+	if m.Type == protocol.TurnCancel {
 		rt.aborts <- req
-		jsonOut(w, 200, map[string]bool{"ok": true, "aborted": true})
 		return
 	}
-	if r.URL.Path != "/chat" {
-		rt.t.Errorf("unexpected runtime route %s", r.URL.Path)
-		w.WriteHeader(400)
-		return
+	var start protocol.TurnStartPayload
+	var data struct{ Message string }
+	must(json.Unmarshal(m.Payload, &start))
+	must(json.Unmarshal(start.Input, &data))
+	req.start = start
+	req.Message = data.Message
+	if len(start.Resources) > 0 {
+		req.Message += "\n" + string(mustJSON(start.Resources))
 	}
-	if in.Turn == "" {
-		rt.t.Error("runtime turn missing")
-	}
-	w.Header().Set("Content-Type", "application/x-ndjson")
-	fmt.Fprintln(w, string(mustJSON(map[string]string{"type": "delta", "delta": "partial " + strings.Split(in.Message, "\n")[0]})))
-	w.(http.Flusher).Flush()
+	partial := "partial " + data.Message
+	_ = send(hostEnvelope(protocol.TurnStream, m, protocol.TurnStreamPayload{Seq: 1, Text: &partial}))
 	rt.requests <- req
 	rt.mu.Lock()
-	gate := rt.gates[in.Message]
+	gate := rt.gates[data.Message]
+	fail := rt.failOnce[data.Message]
+	delete(rt.failOnce, data.Message)
 	rt.mu.Unlock()
-	if gate != nil {
-		select {
-		case <-gate:
-		case <-r.Context().Done():
-			return
+	go func() {
+		if gate != nil {
+			<-gate
 		}
-	}
-	if in.Message == "fail queued" {
-		fmt.Fprintln(w, `{"type":"error","status":503,"body":{"error":"fixture failure"}}`)
-		return
-	}
-	fmt.Fprintln(w, string(mustJSON(map[string]string{"type": "delta", "delta": " LATE"})))
-	fmt.Fprintln(w, string(mustJSON(map[string]any{"type": "result", "body": map[string]string{"text": "reply " + strings.Split(in.Message, "\n")[0]}})))
+		reply := "reply " + data.Message
+		status := "succeeded"
+		if fail {
+			status = "failed"
+		}
+		_ = send(hostEnvelope(protocol.TurnFinish, m, protocol.TurnFinishPayload{Seq: 2, Status: status, Text: &reply}))
+	}()
 }
 func (rt *queueRuntimeFixture) hold(message string) {
 	rt.mu.Lock()
@@ -193,16 +181,15 @@ func (rt *queueRuntimeFixture) aborted(want chatQueueRuntimeRequest) {
 	}
 }
 func setupQueueRuntime(t *testing.T, a *app) *queueRuntimeFixture {
-	rt := &queueRuntimeFixture{t: t, requests: make(chan chatQueueRuntimeRequest, 32), aborts: make(chan chatQueueRuntimeRequest, 32), gates: map[string]chan struct{}{}}
-	srv := httptest.NewServer(rt)
-	a.runtimeURL = srv.URL
-	t.Cleanup(func() { rt.releaseAll(); srv.Close() })
+	rt := &queueRuntimeFixture{t: t, requests: make(chan chatQueueRuntimeRequest, 32), aborts: make(chan chatQueueRuntimeRequest, 32), gates: map[string]chan struct{}{}, failOnce: map[string]bool{"fail queued": true}}
+	queuePeers.Store(a, rt.handle)
+	t.Cleanup(func() { queuePeers.Delete(a); rt.releaseAll() })
 	return rt
 }
 func (f foregroundTestAPI) asyncSend(message string) <-chan int {
 	done := make(chan int, 1)
 	go func() {
-		r := httptest.NewRequest("POST", "/", bytes.NewReader(mustJSON(map[string]string{"session_id": f.session, "message": message}))).WithContext(context.WithValue(context.Background(), contextKey{}, f.p))
+		r := httptest.NewRequest("POST", "/", bytes.NewReader(mustJSON(map[string]string{"client_message_id": id(), "session_id": f.session, "message": message}))).WithContext(context.WithValue(context.Background(), contextKey{}, f.p))
 		r.SetPathValue("id", f.bot)
 		w := httptest.NewRecorder()
 		recoverHTTP(http.HandlerFunc(f.a.plainChat)).ServeHTTP(w, r)
@@ -291,15 +278,17 @@ func TestForegroundQueueFIFOAttachmentsAndRecovery(t *testing.T) {
 	// dispatcher discovering committed work after restart. Old failed
 	// in-flight sends are not replayed.
 	rt.release("first")
-	assertAsyncCode(t, done, 200)
-	f.fact(`SELECT 1 FROM session_messages WHERE turn_id=$1 AND role='assistant' AND content='reply first'`, first.Turn)
+	assertAsyncCode(t, done, 202)
+	queueEventually(t, func() bool {
+		return exists(f.ctx, f.a.db, `SELECT FROM session_messages WHERE turn_id=$1 AND role='assistant' AND content='reply first'`, first.Turn)
+	})
 	stop := runForegroundTestQueue(f.a)
 	defer stop()
 	rt.next("q1")
 	api.call(f.a.cancelQueuedMessage, "DELETE", f.origin, "", one, 409)
 	rt.release("q1")
-	if got := rt.next("q2"); !strings.Contains(got.Message, "exact queued attachment") {
-		t.Fatal("bound attachment bytes not re-read", got)
+	if got := rt.next("q2"); !strings.Contains(got.Message, "attached.txt") || !strings.Contains(got.Message, attachment) || strings.Contains(got.Message, "exact queued attachment") {
+		t.Fatal("expected bound attachment reference only", got)
 	}
 	rt.next("q3")
 	api.waitReply(one, "reply q1")
@@ -314,7 +303,7 @@ func TestForegroundQueueFIFOAttachmentsAndRecovery(t *testing.T) {
 	failed := api.queued("fail queued", nil)
 	after := api.queued("after failure", nil)
 	rt.release("before failure")
-	assertAsyncCode(t, before, 200)
+	assertAsyncCode(t, before, 202)
 	rt.next("fail queued")
 	rt.next("after failure")
 	api.waitReply(after, "reply after failure")
@@ -349,7 +338,7 @@ func TestForegroundStopInterruptFenceAndPreserveWork(t *testing.T) {
 		t.Fatal("late duplicate stop interrupted successor", retryStop)
 	}
 	rt.release("old")
-	assertAsyncCode(t, done, 409)
+	assertAsyncCode(t, done, 202)
 	f.fact(`SELECT 1 FROM session_messages u JOIN session_messages r ON r.reply_to_message_id=u.id WHERE u.turn_id=$1 AND u.status='sent' AND r.interrupted AND r.content='partial old'`, old.Turn)
 	f.fact(`SELECT 1 WHERE NOT EXISTS(SELECT 1 FROM session_messages WHERE turn_id=$1 AND role='assistant' AND content<>'partial old')`, old.Turn)
 	f.fact(`SELECT 1 FROM workers WHERE id=$1 AND status='running'`, worker)
@@ -404,7 +393,7 @@ func TestForegroundStopInterruptFenceAndPreserveWork(t *testing.T) {
 	}
 	rt.aborted(clearTurn)
 	rt.release("clear")
-	assertAsyncCode(t, clearDone, 409)
+	assertAsyncCode(t, clearDone, 202)
 	f.fact(`SELECT 1 WHERE NOT EXISTS(SELECT 1 FROM session_messages WHERE id=$1)`, clearID)
 }
 
@@ -415,20 +404,21 @@ func TestForegroundQueueRecoverAbandonedTurnAndEmptyStop(t *testing.T) {
 	old := id()
 	exec(f.ctx, f.a.db, `INSERT INTO session_messages(id,session_id,role,content,status,turn_id) VALUES($1,$2,'user','abandoned','sending',$3)`, old, f.origin, f.turn)
 	next := api.queued("survives restart", nil)
-	// Startup owns no in-memory turn state. Recover the persisted lease
-	// and leave the queued user message available to a new process.
+	// Restart loses the reservation: keep the failed input for explicit retry.
 	f.a.recoverChatTurns(f.ctx)
-	rt.aborted(chatQueueRuntimeRequest{Turn: f.turn, Session: digest("plain-chat|" + f.p.Subject + "|" + f.origin)})
 	f.fact(`SELECT 1 FROM session_messages WHERE role='assistant' AND queue_input->>'failed_source'=$1 AND status='failed'`, old)
 	stop := runForegroundTestQueue(f.a)
 	defer stop()
-	rt.next("survives restart")
-	api.waitReply(next, "reply survives restart")
+	f.fact("SELECT FROM session_messages WHERE id=$1 AND status='failed' AND error='PAI_HOST_OFFLINE'", next)
+	select {
+	case <-rt.requests:
+		t.Fatal("resent after restart")
+	default:
+	}
 	turn, msg := id(), id()
 	exec(f.ctx, f.a.db, `UPDATE bot_sessions SET status='running',active_turn_id=$2 WHERE id=$1`, f.origin, turn)
 	exec(f.ctx, f.a.db, `INSERT INTO session_messages(id,session_id,role,content,status,turn_id) VALUES($1,$2,'user','just sent','sending',$3)`, msg, f.origin, turn)
 	result := api.call(f.a.stopChatSession, "POST", f.origin, "", "", 200)
-	rt.aborted(chatQueueRuntimeRequest{Turn: turn, Session: digest("plain-chat|" + f.p.Subject + "|" + f.origin)})
 	if result["interrupted_message_id"] != "" || result["stopped_turn_id"] != turn {
 		t.Fatal(result)
 	}
@@ -442,16 +432,18 @@ func TestForegroundStopFencesCardAndDescendants(t *testing.T) {
 	job, _ := f.claim()
 	api := foregroundTestAPI{t, f.a, f.p, job.Bot, job.Session}
 	rt := setupQueueRuntime(t, f.a)
-	s := f.a.chatStreams.start(nil, f.p.UserID, job.Bot, job.Session, job.Turn)
-	s.append("partial collaboration", false)
+	rt.hold(job.Prompt)
+	f.a.collaborationDispatcher().runJob(f.ctx, job)
+	rt.next(strings.Split(job.Prompt, "\n")[0])
+	api.waitPartial(job.Turn, "partial "+job.Prompt)
 	work := f.worker(job.Session, job.Bot, "desk", "running")
 	api.call(f.a.stopChatSession, "POST", job.Session, "{}", "", 200)
-	rt.aborted(chatQueueRuntimeRequest{Turn: job.Turn, Session: digest("plain-chat|" + f.p.Subject + "|" + job.Session)})
+	rt.aborted(chatQueueRuntimeRequest{Turn: job.Turn, Session: job.Session})
 	f.fact("SELECT FROM task_cards WHERE id=$1 AND status='canceled'", collab)
 	f.fact("SELECT FROM workers WHERE id=$1 AND status='canceled'", work)
-	f.fact("SELECT FROM session_messages WHERE turn_id=$1 AND interrupted AND content='partial collaboration'", job.Turn)
-	if !f.a.collaborationDispatcher().saveOutcome(job, chatModelReply{Text: "late"}, nil) {
-		t.Fatal("late result")
+	f.fact("SELECT FROM session_messages WHERE turn_id=$1 AND interrupted AND content LIKE 'partial %'", job.Turn)
+	if f.a.collaborationDispatcher().saveOutcome(job, chatModelReply{Text: "late"}, nil) {
+		t.Fatal("late result accepted")
 	}
 	f.fact("SELECT WHERE NOT EXISTS(SELECT FROM task_cards WHERE reply_to_card_id IN ($1,$2))", collab, work)
 	if f.a.collaborationDispatcher().claim(f.ctx) != nil {
@@ -496,7 +488,7 @@ func testForegroundQueueEventsReachBothNotificationClients(t *testing.T, lazy bo
 	if lazy {
 		api.session = id()
 		key := id()
-		body := lazyChatBody(api.session, key, "multi-client")
+		body := string(mustJSON(map[string]any{"new_session_id": api.session, "client_message_id": key, "message": "multi-client", "explicit_queue": true}))
 		queued = requireReceipt(t, api.call(f.a.plainChat, "POST", api.bot, body, "", 202), api.session, "multi-client")
 		if replayed := requireReceipt(t, api.call(f.a.plainChat, "POST", api.bot, body, "", 202), api.session, "multi-client"); replayed != queued {
 			t.Fatal("lazy replay changed message ID")

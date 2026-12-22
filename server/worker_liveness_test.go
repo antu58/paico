@@ -45,7 +45,8 @@ func TestWorkerLifecycleHeartbeat(t *testing.T) {
 	const node = "device"
 	exec(ctx, db, "INSERT INTO users(id,subject) VALUES($1,$2)", user, subject)
 	exec(ctx, db, "INSERT INTO agent_nodes(user_id,id,owner_subject,name,device_type) VALUES($1,'cloud',$2,'Cloud','cloud'),($1,'other',$2,'Other','server')", user, subject)
-	exec(ctx, db, "INSERT INTO bots(user_id,id,kind,name,avatar_file_id,avatar_filename) VALUES($1,$2,'secretary','Secretary','file','avatar.webp')", user, bot)
+	seedTestHost(ctx, db, user)
+	exec(ctx, db, "INSERT INTO bots(host_node_id,user_id,id,kind,name,avatar_file_id,avatar_filename) VALUES('fixture-host',$1,$2,'secretary','Secretary','file','avatar.webp')", user, bot)
 	p := actor{UserID: user, Subject: subject, Expires: time.Now().Add(time.Hour)}
 	a := &app{db: db, root: t.TempDir(), nodes: map[string]*nodeConn{}}
 

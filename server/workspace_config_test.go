@@ -57,21 +57,16 @@ func TestWorkspaceProfileProjectionAndNotice(t *testing.T) {
 	f := newCollaborationFixture(t)
 	a, bot := f.a, f.bots[0]
 	path := filepath.Join(a.root, f.p.UserID, "bots", bot, "SOUL.md")
-	custom := "# 旧人设\n这是独立正文。\n"
-	must(os.WriteFile(path, []byte(custom), 0600))
-	workspaceHTTP(t, f, func(w http.ResponseWriter, r *http.Request) { a.get(w, r, "bots") }, "GET", bot, "", "", 200)
-	lazy, err := os.ReadFile(path)
-	must(err)
-	if !strings.HasPrefix(string(lazy), profileStart) || !strings.HasSuffix(string(lazy), custom) {
-		t.Fatal(string(lazy))
+	noFiles := func() {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatal("Core wrote a private profile")
+		}
 	}
+	workspaceHTTP(t, f, func(w http.ResponseWriter, r *http.Request) { a.get(w, r, "bots") }, "GET", bot, "", "", 200)
+	noFiles()
 	// The REST owner PATCH advances one sequence for name + summary.
 	workspaceHTTP(t, f, func(w http.ResponseWriter, r *http.Request) { a.update(w, r, "bots") }, "PATCH", bot, "", `{"name":"新名称","summary":"最新简介","persona":""}`, 200)
-	body, err := os.ReadFile(path)
-	must(err)
-	if !strings.HasPrefix(string(body), profileStart) || !strings.Contains(string(body), "新名称") || !strings.Contains(string(body), "最新简介") || !strings.HasSuffix(string(body), custom) {
-		t.Fatal(string(body))
-	}
+	noFiles()
 	f.fact("SELECT 1 FROM bots WHERE id=$1 AND profile_seq=1", bot)
 	f.fact("SELECT 1 FROM bot_sessions WHERE id=$1 AND profile_seen_seq=0", f.origin)
 	fresh := a.createChatSession(f.ctx, a.db, f.p, bot, "new")
@@ -79,52 +74,26 @@ func TestWorkspaceProfileProjectionAndNotice(t *testing.T) {
 	// A no-op PATCH does not create an additional notice or rewrite Markdown.
 	workspaceHTTP(t, f, func(w http.ResponseWriter, r *http.Request) { a.update(w, r, "bots") }, "PATCH", bot, "", `{"name":"新名称","summary":"最新简介"}`, 200)
 	f.fact("SELECT 1 FROM bots WHERE id=$1 AND profile_seq=1", bot)
-	payloads := make(chan map[string]any, 2)
-	runtime := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var payload map[string]any
-		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
-			t.Error(err)
+	rt := setupQueueRuntime(t, a)
+	api := foregroundTestAPI{t, a, f.p, bot, fresh}
+	for range 2 {
+		accepted := api.send("hello", "queue", nil, 202)
+		req := rt.next("hello")
+		var profile map[string]any
+		must(json.Unmarshal(req.start.Profile, &profile))
+		if profile["name"] != "新名称" || profile["summary"] != "最新简介" || profile["profile_seq"] != float64(1) {
+			t.Fatal("wrong host profile", profile)
 		}
-		payloads <- payload
-		jsonOut(w, 200, map[string]string{"text": "已同步"})
-	}))
-	defer runtime.Close()
-	a.runtimeURL = runtime.URL
-	for n := 0; n < 2; n++ {
-		if n > 0 {
-			f.nextWorkspaceTurn()
-		}
-		msg := id()
-		exec(f.ctx, a.db, `INSERT INTO session_messages(id,session_id,role,content,turn_id,status,queue_input) VALUES($1,$2,'user','hello',$3,'sending','{"owner_workbench":true}')`, msg, f.origin, f.turn)
-		reply, err := a.invokePlainChatModel(f.ctx, f.p, bot, f.origin, f.turn, msg, "stale", "stale", "hello", cloudChatTarget{Engine: "agy", Model: "fixture"}, "", nil, false)
-		if err != nil {
-			t.Fatal(err)
-		}
-		payload := <-payloads
-		if payload["root_origin"] != originOwner || payload["workspace_write_mode"] != "direct" || payload["soul"] != string(body) {
-			t.Fatal(payload)
-		}
-		prompt := payload["message"].(string)
-		if strings.Contains(prompt, "Profile updated") != (n == 0) || strings.Contains(prompt, "新名称") || strings.Contains(prompt, "最新简介") ||
-			payload["name"] != "新名称" || !strings.Contains(payload["profile_notes"].(string), "最新简介") {
-			t.Fatal(prompt)
-		}
-		if !a.finishPlainChat(f.p, f.origin, f.turn, reply.Text, "", true) {
-			t.Fatal("finish failed")
-		}
+		api.waitReply(accepted["message_id"].(string), "reply hello")
 	}
-	f.fact("SELECT 1 FROM bot_sessions WHERE id=$1 AND profile_seen_seq=1", f.origin)
 	f.nextWorkspaceTurn()
 	f.tool(f.sender, "update_self_profile", map[string]any{"bot_id": f.bots[1], "summary": "wrong"}, 403)
 	patch := func(body string, status int) {
 		workspaceHTTP(t, f, func(w http.ResponseWriter, r *http.Request) { a.update(w, r, "bots") }, "PATCH", bot, "", body, status)
 	}
 	patch(`{"summary":"我的新简介"}`, 200)
-	body, err = os.ReadFile(path)
-	must(err)
-	if !strings.Contains(string(body), "我的新简介") || !strings.HasSuffix(string(body), custom) || strings.Count(string(body), profileStart) != 1 {
-		t.Fatal(string(body))
-	}
+	noFiles()
+	f.fact("SELECT FROM bots WHERE id=$1 AND summary='我的新简介' AND profile_seq=2", bot)
 	a.avatars = newAvatarStore()
 	a.avatars.catalog = testAvatarCatalog(t)
 	asset := a.avatars.catalog["mascot:cat"]
@@ -342,9 +311,9 @@ func TestWorkspaceDeviceSessionAndProjectControls(t *testing.T) {
 	f := newCollaborationFixture(t)
 	workspaceCapability(f, f.sender, originOwner, "direct", false)
 	db, p := f.a.db, f.p
-	claude, codex, cloudAgent := id(), id(), id()
+	claude, codex := id(), id()
 	exec(f.ctx, db, `INSERT INTO node_agents(user_id,node_id,id,engine,name,enabled,ready) VALUES
-		($1,'desk',$2,'claude','Claude',true,true),($1,'desk',$3,'codex','Codex',true,true),($1,'cloud',$4,'codex','Codex',true,true)`, p.UserID, claude, codex, cloudAgent)
+		($1,'desk',$2,'claude','Claude',true,true),($1,'desk',$3,'codex','Codex',true,true)`, p.UserID, claude, codex)
 	exec(f.ctx, db, "UPDATE agent_nodes SET default_worker_engine='codex' WHERE user_id=$1 AND id='desk'", p.UserID)
 	f.tool(f.sender, "set_device_defaults", map[string]any{"node_id": "desk", "default_worker_engine": "claude"}, 403)
 	_, proposal := f.pendingConfig("", workspaceAction{Action: "disable_device_agent", Node: "desk", Engine: "codex", Target: codex, Fingerprint: codex})

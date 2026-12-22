@@ -15,7 +15,7 @@ func TestCollaborationRequestFailureAfterDispatch(t *testing.T) {
 	d, db, ctx := f.a.collaborationDispatcher(), f.a.db, f.ctx
 	f.send(f.sender, f.bots[1], nil, 202)
 	j, token := f.claim()
-	worker := f.worker(j.Session, j.Bot, "cloud", "running")
+	worker := f.worker(j.Session, j.Bot, "worker", "running")
 	exec(ctx, db, "UPDATE workers SET collaboration_id=$2 WHERE id=$1", worker, j.Collaboration)
 	f.tool(token, "reply_collaboration", map[string]any{"collaboration_id": j.Collaboration, "status": "failed", "summary": "尚无回执"}, 409)
 	if !d.saveOutcome(j, chatModelReply{}, context.DeadlineExceeded) {
@@ -68,7 +68,7 @@ func TestCollaborationClosingRecovery(t *testing.T) {
 	j, token := f.claim()
 	f.tool(token, "reply_collaboration", map[string]any{"collaboration_id": j.Collaboration, "status": "completed", "summary": "已交付"}, 200)
 	other, _ := f.claim()
-	worker := f.worker(other.Session, other.Bot, "cloud", "running")
+	worker := f.worker(other.Session, other.Bot, "worker", "running")
 	exec(f.ctx, f.a.db, "UPDATE workers SET collaboration_id=$2 WHERE id=$1", worker, other.Collaboration)
 	f.a.recoverChatTurns(f.ctx)
 	f.a.recoverCollaborationTurns(f.ctx)
@@ -94,20 +94,18 @@ func TestCollaborationOneWayRetryAndFence(t *testing.T) {
 	f.send(f.sender, f.bots[1], map[string]any{"expect_reply": false}, 202)
 	first, _ := f.claim()
 	if !d.saveOutcome(first, chatModelReply{}, storageBusy) {
-		t.Fatal("save retry")
+		t.Fatal("missing terminal failure")
 	}
-	f.fact("SELECT 1 FROM task_cards WHERE id=$1 AND status='pending' AND turn_id IS NULL", first.ID)
-	if d.claim(f.ctx) != nil || f.a.foregroundDispatcher().claim(f.ctx) != nil {
-		t.Fatal("backoff bypassed or collaboration stolen by foreground")
+	f.fact("SELECT FROM task_cards WHERE id=$1 AND status='failed' AND NOT need_callback", first.ID)
+	if d.claim(f.ctx) != nil || f.a.foregroundDispatcher().claim(f.ctx) != nil || d.saveOutcome(first, chatModelReply{Text: "stale"}, nil) {
+		t.Fatal("failed host turn replayed")
 	}
-	exec(f.ctx, f.a.db, "UPDATE task_cards SET available_at=now() WHERE to_kind='pai'")
-	retry, _ := f.claim()
-	if retry.ID != first.ID || retry.Turn == first.Turn || retry.Attempts != 1 {
-		t.Fatal(retry)
+	f.send(f.sender, f.bots[1], map[string]any{"expect_reply": false}, 202)
+	fresh, _ := f.claim()
+	if fresh.ID == first.ID || fresh.Turn == first.Turn || !d.saveOutcome(fresh, chatModelReply{Text: "已接收"}, nil) {
+		t.Fatal("new turn did not use a fresh fence")
 	}
-	d.saveOutcome(first, chatModelReply{Text: "stale"}, nil)
-	d.saveOutcome(retry, chatModelReply{Text: "已接收"}, nil)
-	f.fact("SELECT 1 FROM task_cards WHERE id=$1 AND NOT need_callback AND status='done' AND result_summary='已接收'", first.Collaboration)
+	f.fact("SELECT FROM task_cards WHERE id=$1 AND NOT need_callback AND status='done' AND result_summary='已接收'", fresh.ID)
 	f.fact("SELECT 1 WHERE NOT EXISTS(SELECT 1 FROM task_cards WHERE to_kind='pai' AND status IN ('pending','running') ) AND (SELECT count(*) FROM session_messages WHERE session_id=$1 AND role='user')=0", first.Session)
 	f.send(f.sender, f.bots[2], map[string]any{"expect_reply": false}, 202)
 	j, token := f.claim()
@@ -142,24 +140,23 @@ func TestWorkerReceiptFallbackStatusAndLogPrivacy(t *testing.T) {
 	for _, state := range []string{"succeeded", "failed", "canceled"} {
 		f := newCollaborationFixture(t)
 		d := f.a.collaborationDispatcher()
-		worker := f.worker(f.origin, f.bots[0], "cloud", "running")
+		worker := f.worker(f.origin, f.bots[0], "worker", "running")
 		exec(f.ctx, f.a.db, "UPDATE workers SET status=$2,log_summary='回读结果 token=private-token' WHERE id=$1", worker, state)
 		exec(f.ctx, f.a.db, "UPDATE bot_sessions SET status='idle',active_turn_id=NULL WHERE id=$1", f.origin)
 		if state == "canceled" {
 			f.fact("SELECT WHERE NOT EXISTS(SELECT FROM task_cards WHERE reply_to_card_id=$1)", worker)
 			continue
 		}
-		var last *collaborationJob
-		for n := 0; n < receiptMaxAttempts; n++ {
-			last, _ = f.claim()
-			last.Body = "succeeded stale"
-			if !d.saveOutcome(last, chatModelReply{}, errors.New("private-token /tmp/skiff-secret")) {
-				t.Fatal("save failed")
-			}
-			exec(f.ctx, f.a.db, "UPDATE task_cards SET available_at=now() WHERE to_kind='pai'")
+		last, _ := f.claim()
+		last.Body = "succeeded stale"
+		if !d.saveOutcome(last, chatModelReply{}, errors.New("private-token /tmp/skiff-secret")) {
+			t.Fatal("save failed")
+		}
+		if d.claim(f.ctx) != nil {
+			t.Fatal("failed receipt automatically retried")
 		}
 		f.fact("SELECT FROM task_cards WHERE reply_to_card_id=$1 AND description LIKE '%回读结果%' AND description NOT LIKE '%private-token%' AND status='failed'", worker)
-		if !strings.Contains(output.String(), "worker_id="+worker) || !strings.Contains(output.String(), "attempt=3") || strings.Contains(output.String(), "private-token") || strings.Contains(output.String(), "回读结果") || strings.Contains(output.String(), "/tmp/") {
+		if !strings.Contains(output.String(), "worker_id="+worker) || !strings.Contains(output.String(), "attempt=1") || strings.Contains(output.String(), "private-token") || strings.Contains(output.String(), "回读结果") || strings.Contains(output.String(), "/tmp/") {
 			t.Fatal("missing or unsafe diagnostics")
 		}
 	}

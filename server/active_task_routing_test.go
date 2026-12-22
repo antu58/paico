@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"encoding/json"
-	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -65,14 +64,13 @@ func TestConnectorCannotForwardToOwnerProjectTask(t *testing.T) {
 	for _, channel := range []string{"feishu", "wechat", "webhook"} {
 		t.Run(channel, func(t *testing.T) {
 			f := newIMFixture(t)
-			configureTestCLI(f.a)
 			target := f.a.createChatSession(f.ctx, f.a.db, f.p, f.bot, "项目会话")
 			project, busyTurn := id(), id()
 			exec(f.ctx, f.a.db, `INSERT INTO projects(user_id,id,name) VALUES($1,$2,'客户门户')`, f.p.UserID, project)
 			cf := collaborationFixture{t: t, ctx: f.ctx, a: f.a, p: f.p}
 			task := id()
 			exec(f.ctx, f.a.db, `INSERT INTO items(user_id,id,project_id,bot_id,session_id,title,description,status) VALUES($1,$2,$3,$4,$5,'核对页面','检查登录页面','doing')`, f.p.UserID, task, project, f.bot, target)
-			worker := cf.worker(target, f.bot, "cloud", "succeeded")
+			worker := cf.worker(target, f.bot, "fixture-host", "succeeded")
 			exec(f.ctx, f.a.db, `UPDATE workers SET project_id=$1,task_title='核对页面',task_description='检查登录页面',task_id=$3 WHERE id=$2`, project, worker, task)
 			drainDomainEvents(f.ctx, f.a)
 			exec(f.ctx, f.a.db, "UPDATE task_cards SET status='done' WHERE reply_to_card_id=$1", worker) // receipt already handled in this fixture
@@ -100,13 +98,8 @@ func TestConnectorCannotForwardToOwnerProjectTask(t *testing.T) {
 				event := f.external(channel, "p2p")
 				submit = func(text string) string { _, session := f.submit(event, text); return session }
 			}
-			runtime := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				t.Error("external request reached model before approval")
-			}))
-			defer runtime.Close()
-			f.a.runtimeURL = runtime.URL
 			source := submit("修改验收范围")
-			if f.a.foregroundDispatcher().claim(f.ctx) != nil {
+			if f.a.foregroundDispatcher().claim(f.ctx) != nil || f.a.collaborationDispatcher().claim(f.ctx) != nil {
 				t.Fatal("unapproved request queued a model turn")
 			}
 			cf.fact(`SELECT 1 WHERE NOT EXISTS(SELECT FROM session_messages WHERE session_id=$1 AND queue_input->'source'->>'kind'='forward')`, target)
@@ -117,21 +110,22 @@ func TestConnectorCannotForwardToOwnerProjectTask(t *testing.T) {
 			}
 			cf.fact("SELECT FROM admissions WHERE scope_json->>'thread'=$1 AND status='pending' HAVING count(distinct session_id)=2", source)
 			exec(f.ctx, f.a.db, "UPDATE bot_sessions SET active_turn_id=NULL WHERE id=$1", target)
-			if f.a.foregroundDispatcher().claim(f.ctx) != nil {
+			if f.a.foregroundDispatcher().claim(f.ctx) != nil || f.a.collaborationDispatcher().claim(f.ctx) != nil {
 				t.Fatal("unrelated input queued another forward")
 			}
 			// Each approval must produce its own real answer, not turn the
 			// original channel or the owner's busy project into a new grant.
-			approved := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				var in map[string]any
-				must(json.NewDecoder(r.Body).Decode(&in))
-				prompt := in["message"].(string)
+			execute := func(job *collaborationJob) {
+				data, token, finish := f.a.startTestCard(t, job)
+				prompt := string(data.Input)
 				for _, field := range []string{target, task, "P-001", "检查登录页面", "核对页面", worker} {
 					if strings.Contains(prompt, field) {
 						t.Error("private project leaked into admitted turn")
 					}
 				}
-				token := in["token"].(string)
+				if len(data.History) != 0 || data.MemoryMode != "read_only" {
+					t.Fatal("admitted turn gained owner context")
+				}
 				cf.tool(token, "create_project_task", map[string]any{"project_code": "P-001", "title": "Unauthorized"}, 403)
 				cf.tool(token, "update_project_task", map[string]any{"task_id": task, "status": "done"}, 403)
 				cf.tool(token, "forward_to_session", map[string]any{"target_task_id": task, "message": "transfer"}, 403)
@@ -139,10 +133,8 @@ func TestConnectorCannotForwardToOwnerProjectTask(t *testing.T) {
 				if strings.Contains(prompt, "修改验收范围") {
 					reply = "请主人在工作台决定"
 				}
-				jsonOut(w, 200, map[string]string{"text": reply})
-			}))
-			defer approved.Close()
-			f.a.runtimeURL = approved.URL
+				finish(reply)
+			}
 			for _, pair := range [][2]string{{"修改验收范围", "请主人在工作台决定"}, {"普通问候", "在当前会话答复"}} {
 				var approval, session, bound, decision string
 				must(f.a.db.QueryRow(`SELECT id,session_id,task_id,decision_id FROM admissions WHERE scope_json->>'thread'=$1 AND strpos(scope_json->>'goal',$2)>0 AND status='pending'`, source, pair[0]).Scan(&approval, &session, &bound, &decision))
@@ -151,7 +143,7 @@ func TestConnectorCannotForwardToOwnerProjectTask(t *testing.T) {
 				if job == nil || job.Session != session || session == target || session == source {
 					t.Fatal("wrong admitted session")
 				}
-				f.a.collaborationDispatcher().runJob(f.ctx, job)
+				execute(job)
 				f.a.settleIngress(f.ctx)
 				cf.fact("SELECT FROM session_messages WHERE session_id=$1 AND role='assistant' AND content=$2 AND NOT EXISTS(SELECT FROM decisions d WHERE (d.session_id,d.id)=(session_messages.session_id,session_messages.id)) HAVING count(*)=1", session, pair[1])
 			}

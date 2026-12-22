@@ -90,25 +90,25 @@ func TestSchedulesPostgres(t *testing.T) {
 	for k, v := range map[string]string{"SKIFF_MAX_ACTIVE_SCHEDULES": "20", "SKIFF_MIN_SCHEDULE_INTERVAL_HOURS": "12", "SKIFF_SCHEDULE_GLOBAL_CONCURRENCY": "4", "SKIFF_SCHEDULE_USER_CONCURRENCY": "2", "SKIFF_SCHEDULE_JITTER_SECONDS": "0"} {
 		t.Setenv(k, v)
 	}
-	a := &app{db: db, root: t.TempDir(), issuer: "https://identity.test", gatewayIP: "127.0.0.1", calls: map[string]callContext{}}
+	a := &app{db: db, sourceSecret: digest(id()), root: t.TempDir(), issuer: "https://identity.test", gatewayIP: "127.0.0.1", calls: map[string]callContext{}}
 
-	configureTestCLI(a)
 	seedUser := func(subject string) actor {
 		p := actor{UserID: id(), Subject: subject, Expires: time.Now().Add(time.Hour)}
 		exec(ctx, db, "INSERT INTO users(id,subject) VALUES($1,$2)", p.UserID, p.Subject)
-		exec(ctx, db, `INSERT INTO agent_nodes(user_id,id,owner_subject,name,device_type) VALUES($1,'cloud',$2,'Cloud','cloud')`, p.UserID, p.Subject)
 		return p
 	}
 	p, other := seedUser("schedule-owner"), seedUser("schedule-other")
 	seedBot := func(p actor, name string) string {
 		key := id()
-		exec(ctx, db, `INSERT INTO bots(user_id,id,name,kind,avatar_file_id,avatar_filename) VALUES($1,$2,$3,'project','file','avatar.webp')`, p.UserID, key, name)
-		a.ensureBotFiles(p.UserID, key, name, "", "")
+		seedTestHost(ctx, db, p.UserID)
+		exec(ctx, db, `INSERT INTO bots(host_node_id,user_id,id,name,kind,avatar_file_id,avatar_filename) VALUES('fixture-host',$1,$2,$3,'project','file','avatar.webp')`, p.UserID, key, name)
 		return key
 	}
 	// The real protected secretary cannot be deleted; use a normal creator
 	// for the deletion lifecycle while keeping the same cross-member roles.
 	creator, executor, otherBot := seedBot(p, "小秘书"), seedBot(p, "项目经理"), seedBot(other, "其他成员")
+	a.connectTestHost(t, p)
+	a.connectTestHost(t, other)
 	project := id()
 	exec(ctx, db, `INSERT INTO projects(user_id,id,name) VALUES($1,$2,'Project')`, p.UserID, project)
 	exec(ctx, db, `INSERT INTO project_bots(user_id,project_id,bot_id) VALUES($1,$2,$3)`, p.UserID, project, creator)
@@ -116,7 +116,7 @@ func TestSchedulesPostgres(t *testing.T) {
 	a.calls[token] = callContext{Actor: p, Bot: creator, Permission: "plain_chat", Until: p.Expires}
 	a.calls[external] = callContext{Actor: p, Bot: creator, Permission: "read_only", Project: project, Until: p.Expires}
 	a.calls[otherToken] = callContext{Actor: other, Bot: otherBot, Permission: "plain_chat", Until: other.Expires}
-	h := a.handler()
+	h := a.toolTestHandler()
 	headers := func(r *http.Request, p actor, op string) {
 		for k, v := range map[string]string{"X-Gateway-Service": "skiff", "X-Gateway-Operation-ID": op, "X-Gateway-Authenticated": "true", "X-Gateway-Context-Version": "1", "X-Gateway-Principal-Type": "user", "X-User-Subject": p.Subject, "X-Gateway-Issuer": a.issuer, "X-User-Token-Expires-At": p.Expires.Format(time.RFC3339Nano)} {
 			r.Header.Set(k, v)
@@ -191,7 +191,7 @@ func TestSchedulesPostgres(t *testing.T) {
 	started := make(chan scheduledTask, 16)
 	release := make(chan struct{})
 	var failTurns atomic.Bool
-	execute := func(ctx context.Context, s scheduledTask, actor actor, session, turn, msg, name, persona string, target cloudChatTarget, externalID string) (chatModelReply, error) {
+	execute := func(ctx context.Context, s scheduledTask, actor actor, session, turn, msg string) (chatModelReply, error) {
 		if s.Content == "hold" {
 			started <- s
 			select {
@@ -273,10 +273,7 @@ func TestSchedulesPostgres(t *testing.T) {
 			go func() {
 				defer wg.Done()
 				s := scheduleFor(ctx, db, j.User, j.Schedule)
-				reply, err := execute(schedulerCtx, s, j.Actor, j.Session, j.Turn, j.ID, j.Name, j.Persona, j.Target, j.ExternalID)
-				if err != nil {
-					j.Attempts = receiptMaxAttempts - 1
-				}
+				reply, err := execute(schedulerCtx, s, j.Actor, j.Session, j.Turn, j.ID)
 				if !a.collaborationDispatcher().saveOutcome(j, reply, err) {
 					t.Error("card settlement failed")
 				}

@@ -123,9 +123,9 @@ func TestNodeAgentWorkerDefaults(t *testing.T) {
 	}
 	exec(ctx, db, "INSERT INTO projects(user_id,id,name) VALUES($1,$2,'Routing test')", user, project)
 	exec(ctx, db, "INSERT INTO project_nodes VALUES($1,$2,$3)", user, project, node)
-	exec(ctx, db, "INSERT INTO bots(user_id,id,name,avatar_file_id,avatar_filename) VALUES($1,$2,'Bot','file','avatar.webp')", user, bot)
+	seedTestHost(ctx, db, user)
+	exec(ctx, db, "INSERT INTO bots(host_node_id,user_id,id,name,avatar_file_id,avatar_filename) VALUES('fixture-host',$1,$2,'Bot','file','avatar.webp')", user, bot)
 	exec(ctx, db, "INSERT INTO project_bots(user_id,project_id,bot_id) VALUES($1,$2,$3)", user, project, bot)
-	a.ensureBotFiles(user, bot, "Bot", "persona", "test")
 	if !exists(ctx, db, `SELECT FROM (`+botSelect+`) b WHERE id=$2 AND NOT (to_jsonb(b) ?| ARRAY['project_id','group_id','role_kind','model','thinking','worker_model','worker_thinking','default_node_id','default_engine','is_protected'])`, user, bot) {
 		t.Fatal("new bot must inherit the node's engine")
 	}
@@ -358,9 +358,8 @@ func TestNodeAgentWorkerDefaults(t *testing.T) {
 	queueEventually(t, func() bool {
 		return exists(ctx, db, "SELECT 1 FROM bots WHERE user_id=$1 AND id=$2 AND last_node_id=$3 AND last_engine='codex'", user, bot, node)
 	})
-	memory, _ := os.ReadFile(filepath.Join(a.root, user, "bots", bot, "MEMORY.md"))
-	if !strings.Contains(string(memory), node+"；Agent：codex") {
-		t.Fatalf("missing memory: %s", memory)
+	if _, err := os.Stat(filepath.Join(a.root, user, "bots", bot, "MEMORY.md")); !os.IsNotExist(err) {
+		t.Fatal("Worker wrote memory in Core")
 	}
 	setDefault("null")
 	assertRoute(route(""), "agent_unavailable", "", "", "")

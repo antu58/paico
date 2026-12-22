@@ -25,10 +25,24 @@ func TestWelcomeFirstLoginMatrix(t *testing.T) {
 					r.Header.Set("X-Skiff-Client", tc.client)
 				}
 				var user, session, title, body string
+				var p actor
 				login := func() {
-					a.auth("me", func(_ http.ResponseWriter, r *http.Request) { user = who(r).UserID })(httptest.NewRecorder(), r)
+					a.auth("me", func(_ http.ResponseWriter, r *http.Request) { p = who(r); user = p.UserID })(httptest.NewRecorder(), r)
 				}
 				login()
+				if exists(ctx, a.db, "SELECT FROM bots WHERE user_id=$1", user) {
+					t.Fatal("login created a Pai")
+				}
+				a.connectTestHost(t, p)
+				create := onboardingRequest(a, "POST", "/api/v1/bots/first", "createFirstPai", p.Subject, strings.NewReader(`{"name":"Pai","host_node_id":"fixture-host"}`))
+				create.Header.Set("Accept-Language", language)
+				create.Header.Set("X-Skiff-Client", tc.client)
+				out := httptest.NewRecorder()
+				a.auth("createFirstPai", a.firstPai)(out, create)
+				if out.Code != 201 {
+					t.Fatal(out.Code)
+				}
+
 				must(a.db.QueryRowContext(ctx, `SELECT s.id,s.title,m.content FROM bot_sessions s JOIN bots b ON b.id=s.bot_id JOIN session_messages m ON m.session_id=s.id
 				 WHERE s.user_id=$1 AND b.kind='secretary' AND m.role='assistant' AND s.unread_count=1 AND NOT s.title_customized`, user).Scan(&session, &title, &body))
 				wantTitle, hint := "欢迎使用派派协作", tc.zh
@@ -64,7 +78,7 @@ func TestDesktopJoinNeverQueuesAModelTurn(t *testing.T) {
 	ctx := t.Context()
 	for _, state := range []string{"pristine", "user message", "queued", "another assistant", "expired", "closed", "deleting", "deleted"} {
 		t.Run(state, func(t *testing.T) {
-			user := a.initUser(ctx, id())
+			user := a.testOwner(t, id())
 			var session string
 			must(a.db.QueryRow("SELECT id FROM bot_sessions WHERE user_id=$1", user).Scan(&session))
 			switch state {

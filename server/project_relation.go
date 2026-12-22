@@ -82,10 +82,6 @@ func (a *app) answerProjectRelation(w http.ResponseWriter, r *http.Request) {
 	if cancelConfirmation(i) {
 		choice = "skip"
 	}
-	// Declining a proposed link may explicitly save its location as a personal note.
-	if choice == "skip" {
-		defer a.quotaWriteLock(ctx, p.UserID)()
-	}
 	var stale bool
 	var resultID, resultCode, resultText string
 	group := false
@@ -119,9 +115,6 @@ func (a *app) answerProjectRelation(w http.ResponseWriter, r *http.Request) {
 		}
 		switch choice {
 		case "skip":
-			if proposal.RememberSkippedLocation {
-				a.rememberSkippedProjectLocation(ctx, t, p.UserID, bot, session, proposal.ContextNote)
-			}
 			resultText = localized(lang, "已取消此次项目调整。", "Project change canceled.")
 		case "create_and_link":
 			resultID = id()

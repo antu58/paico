@@ -32,7 +32,7 @@ func seedPrivateTasks(t *testing.T, a *app, p actor, bot string) func(map[string
 		req := httptest.NewRequest("POST", "/internal/tools/use_action", strings.NewReader(`{"action":"skills.list_recommended","input":{"query":"public-projection"}}`))
 		req.Header.Set("Authorization", "Bearer "+payload["token"].(string))
 		rec := httptest.NewRecorder()
-		a.handler().ServeHTTP(rec, req)
+		a.toolTestHandler().ServeHTTP(rec, req)
 		if rec.Code != 403 {
 			t.Error("retired skill action available", rec.Code)
 		}
@@ -54,7 +54,7 @@ func seedPrivateTasks(t *testing.T, a *app, p actor, bot string) func(map[string
 			r := httptest.NewRequest("POST", "/internal/tools/use_action", strings.NewReader(body))
 			r.Header.Set("Authorization", "Bearer "+payload["token"].(string))
 			w := httptest.NewRecorder()
-			a.handler().ServeHTTP(w, r)
+			a.toolTestHandler().ServeHTTP(w, r)
 			if w.Code != 403 || strings.Contains(w.Body.String(), privateTaskMark) {
 				t.Errorf("external %s: %d", body, w.Code)
 			}
@@ -205,15 +205,10 @@ func TestOnceScheduleFailureBoundaries(t *testing.T) {
 			default:
 				a.collaborationDispatcher().saveOutcome(j, chatModelReply{}, modelTimeout)
 			}
-			if mode == "cancel" || mode == "effect" {
-				f.fact("SELECT FROM task_cards WHERE id=$1 AND status IN ('failed','canceled')", j.ID)
-				f.fact("SELECT FROM scheduled_tasks WHERE id=$1 AND NOT enabled AND running_at IS NULL", s.ID)
-			} else {
-				exec(ctx, a.db, "UPDATE task_cards SET available_at=now() WHERE id=$1", j.ID)
-				retry, _ := f.claim()
-				if retry.ID != j.ID || retry.Turn == j.Turn {
-					t.Fatal("retry changed occurrence or reused capability")
-				}
+			f.fact("SELECT FROM task_cards WHERE id=$1 AND status IN ('failed','canceled')", j.ID)
+			f.fact("SELECT FROM scheduled_tasks WHERE id=$1 AND NOT enabled AND running_at IS NULL", s.ID)
+			if a.collaborationDispatcher().claim(ctx) != nil {
+				t.Fatal("replayed a terminal occurrence")
 			}
 			f.fact("SELECT FROM items WHERE user_id=$1 HAVING count(*)=1", p.UserID)
 		})

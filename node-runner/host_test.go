@@ -163,3 +163,18 @@ esac
 		})
 	}
 }
+
+func TestHostRestrictedChat(t *testing.T) {
+	for _, tc := range []struct {
+		name, version string
+		want          bool
+	}{
+		{"codex", "0.179.0", true}, {"gemini", "0.74.1", true}, {"claude", "2.1.9", true},
+		{"codex", "0.179.1", false}, {"codex", "0.179.0-rc", false}, {"gemini", "0.75.0", false},
+		{"claude", "", false}, {"claude", "2.0.0", false}, {"agy", "1.6.2", false}, {"custom", "0.179.0", false},
+	} {
+		if restrictedChat(tc.name, tc.version) != tc.want {
+			t.Errorf("%s %s: unexpected chat eligibility", tc.name, tc.version)
+		}
+	}
+}

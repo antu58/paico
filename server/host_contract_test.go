@@ -86,9 +86,9 @@ func TestExactClientMessage(t *testing.T) {
 }
 
 func TestWorkspaceMemoryBoundary(t *testing.T) {
-	f, _, _ := personalFixture(t)
+	f := newCollaborationFixture(t)
 	a, bot := f.a, f.bots[0]
-	marker := "仅用于记忆页的标记" + id()
+	marker := "仅用于记忆页的标记" + bot
 	check := func(raw []byte) {
 		t.Helper()
 		for _, field := range []string{marker, `"memory":`, `"memory_change":`, `"last_memory_upkeep_at":`, `"memory_entries":`, `"memory_url":`, `"memory_hash":`} {
@@ -115,12 +115,13 @@ func TestWorkspaceMemoryBoundary(t *testing.T) {
 	res, err := srv.Client().Do(req)
 	must(err)
 	defer res.Body.Close()
-	f.tool(f.sender, "save_memory", map[string]any{"note": marker}, 200)
+	f.tool(f.sender, "save_memory", map[string]any{"note": marker}, 403)
+	must(bus.Publish(ctx, eventbus.Event{ID: nextLiveEventID(), Type: "bot.memory.changed", UserID: f.p.UserID, ResourceType: "bot", ResourceID: bot, OccurredAt: time.Now().UTC(), Payload: json.RawMessage("{}")}))
 	scan := bufio.NewScanner(res.Body)
 	seen := false
 	for scan.Scan() {
 		check(scan.Bytes())
-		if scan.Text() == "event: memory.save.status" && scan.Scan() {
+		if scan.Text() == "event: bot.memory.changed" && scan.Scan() {
 			check(scan.Bytes())
 			if bytes.Contains(scan.Bytes(), []byte(`"summary":`)) {
 				t.Error("free text in save status")
@@ -149,7 +150,7 @@ func TestWorkspaceMemoryBoundary(t *testing.T) {
 }
 
 func TestLegacySourceTags(t *testing.T) {
-	a := app{runtimeSecret: strings.Repeat("Z", 32)}
+	a := app{sourceSecret: strings.Repeat("Z", 32)}
 	user := strings.Repeat("a", 32)
 	const value = "legacy synthetic source"
 	// Frozen v1 tag generated before separating the Core key derivation.
@@ -162,14 +163,14 @@ func TestLegacySourceTags(t *testing.T) {
 
 func TestNullableUploadTarget(t *testing.T) {
 	f := newCollaborationFixture(t)
-	exec(f.ctx, f.a.db, "UPDATE users SET default_upload_node_id=NULL WHERE id=$1", f.p.UserID)
+	exec(f.ctx, f.a.db, "UPDATE agent_nodes SET supports_file_transfer=true WHERE user_id=$1 AND id='desk'", f.p.UserID)
 	api := foregroundTestAPI{t, f.a, f.p, f.bots[0], f.origin}
 	if v, ok := api.call(f.a.workspaceSnapshot, "GET", "", "", "", 200)["default_upload_node_id"]; !ok || v != nil {
 		t.Error("unset preference must be null")
 	}
 	for range 2 {
-		api.call(f.a.updateUploadTarget, "PATCH", "", `{"node_id":"cloud"}`, "", 200)
+		api.call(f.a.updateUploadTarget, "PATCH", "", `{"node_id":"desk"}`, "", 200)
 	}
-	f.fact(`SELECT FROM users WHERE id=$1 AND default_upload_node_id='cloud'`, f.p.UserID)
+	f.fact(`SELECT FROM users WHERE id=$1 AND default_upload_node_id='desk'`, f.p.UserID)
 	f.fact(`SELECT 1 FROM event_outbox WHERE user_id=$1 AND type='profile.updated' HAVING count(*)=1`, f.p.UserID)
 }

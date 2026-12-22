@@ -111,16 +111,10 @@ func (a *app) nodeSocket(w http.ResponseWriter, r *http.Request) {
 	if ws.ReadJSON(&m) != nil {
 		return
 	}
-	if m.Type != "register" || !validNode.MatchString(m.NodeID) || (m.NodeID == "cloud") != sharedNodeRequest(r) || strings.HasPrefix(m.NodeID, "browser-") || m.UserID != p.UserID || len(m.Engines) > len(allowedEngine) || len(m.Name) > 128 {
+	if m.Type != "register" || !validNode.MatchString(m.NodeID) || m.NodeID == "cloud" || (m.Capabilities != nil && m.Capabilities.DeviceType == "cloud") || strings.HasPrefix(m.NodeID, "browser-") || m.UserID != p.UserID || len(m.Engines) > len(allowedEngine) || len(m.Name) > 128 {
 		return
 	}
 	caps := deviceCapabilities(m.Capabilities, m.Engines)
-	if sharedNodeRequest(r) {
-		caps.DeviceType = "cloud"
-		caps.SupportsTerminal = false
-		caps.SupportsFileTransfer = false
-		caps.SupportsRemoteDesktop = false
-	}
 	detected, valid := detectedEngines(m.DetectedEngines)
 	if !valid {
 		return
@@ -133,7 +127,7 @@ func (a *app) nodeSocket(w http.ResponseWriter, r *http.Request) {
 		seen[e] = true
 	}
 	reported := seen
-	personal := m.NodeID != "cloud" && caps.SupportsAgents && hardwareDevice(caps.DeviceType)
+	personal := caps.SupportsAgents && hardwareDevice(caps.DeviceType)
 	if personal && m.AgentProbes == nil {
 		// Legacy runners could advertise only configured execution engines.
 		detected = legacyPersonalDetection(detected, reported)
@@ -151,12 +145,10 @@ func (a *app) nodeSocket(w http.ResponseWriter, r *http.Request) {
 	n := &nodeConn{
 		ws: ws, generation: id(), engines: seen, secretPublicKey: m.SecretPublicKey,
 		liveProgressSupported: m.WorkerLiveProgressSupported,
-		messageResources:      m.MessageResources && (sharedNodeRequest(r) || personal && caps.SupportsFileTransfer),
-		userCLISupported:      sharedNodeRequest(r) && m.UserCLISupported,
+		messageResources:      m.MessageResources && personal && caps.SupportsFileTransfer,
 		managedCLISupported:   personal && m.ManagedCLISupported,
-		piWorkerSupported:     sharedNodeRequest(r) && m.PiWorkerSupported && caps.SupportsAgents,
 		probeAgentsSupported:  personal && m.ProbeAgentsSupported,
-		toolSupported:         m.NodeID != "cloud" && hardwareDevice(caps.DeviceType) && len(m.Tools) > 0,
+		toolSupported:         hardwareDevice(caps.DeviceType) && len(m.Tools) > 0,
 		reportedEngines:       reported, registrationDone: make(chan struct{}),
 	}
 	if m.HostProtocol != 0 {
@@ -171,8 +163,6 @@ func (a *app) nodeSocket(w http.ResponseWriter, r *http.Request) {
 	var old *nodeConn
 	blocked := false
 	func() {
-		a.cloudAgentSyncMu.RLock()
-		defer a.cloudAgentSyncMu.RUnlock()
 		a.registerMu.Lock()
 		defer a.registerMu.Unlock()
 		var failures []string
@@ -194,7 +184,7 @@ func (a *app) nodeSocket(w http.ResponseWriter, r *http.Request) {
 			exec(ctx, t, `INSERT INTO agent_nodes(user_id,id,owner_subject,name,online,connection_id,device_type,supports_agents,supports_file_transfer,supports_terminal,supports_remote_desktop,mcp_capabilities,connection_expires_at,metrics,allowed_repos,os_version)
 			 VALUES($1,$2,$3,$4,true,$5,$6,$7,$8,$9,$10,$11,$12,CASE WHEN $15::jsonb IS NULL THEN $13::jsonb ELSE COALESCE($13::jsonb,'{}') || jsonb_build_object('node_update',$15::jsonb) END,'{}',$14) ON CONFLICT(user_id,id) DO UPDATE SET name=excluded.name,online=true,last_seen=now(),connection_id=excluded.connection_id,connection_expires_at=excluded.connection_expires_at,
 			 device_type=excluded.device_type,supports_agents=excluded.supports_agents,supports_file_transfer=excluded.supports_file_transfer,supports_terminal=excluded.supports_terminal,
-			 supports_remote_desktop=excluded.supports_remote_desktop,mcp_capabilities=excluded.mcp_capabilities,metrics=CASE WHEN excluded.id='cloud' THEN agent_nodes.metrics
+			 supports_remote_desktop=excluded.supports_remote_desktop,mcp_capabilities=excluded.mcp_capabilities,metrics=CASE
 			 WHEN excluded.device_type IN ('desktop','server') THEN COALESCE(excluded.metrics,'{}') ||
 			 jsonb_build_object('node_update', $15::jsonb || CASE WHEN agent_nodes.metrics->>'update_status'='installing' THEN
 			    jsonb_build_object('result',CASE WHEN (agent_nodes.metrics->'node_update')-'result'=$15::jsonb THEN 'rolled_back' ELSE 'updated' END)
@@ -215,9 +205,6 @@ func (a *app) nodeSocket(w http.ResponseWriter, r *http.Request) {
 				readyEngines = append(readyEngines, engine)
 			}
 			exec(ctx, t, "UPDATE node_agents SET ready=COALESCE(enabled AND engine=ANY($3),false) WHERE user_id=$1 AND node_id=$2", p.UserID, nid, pq.Array(readyEngines))
-			if nid == "cloud" {
-				projectCloudAgents(ctx, t, a.cloudAgentSnapshot(), p.UserID)
-			}
 			storeAgentQuotas(ctx, t, p.UserID, nid, seen, m.AgentQuotas, true)
 			if m.AgentProbes != nil || caps.DeviceType == "ios" || caps.DeviceType == "android" {
 				notifyDeviceJoined(ctx, t, p.UserID, nid)
@@ -328,11 +315,6 @@ func (a *app) nodeSocket(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	// Refresh the account-owned tool snapshot on connect, never on the
-	// hot workspace projection path or from a shared host's local account.
-	if n.userCLISupported {
-		a.cloudTools(ctx, p.UserID, true)
-	}
 	uploads := make(reportUploads)
 	defer uploads.close()
 	heartbeatDeadline := time.Now().Add(nodeHeartbeatTimeout)
@@ -372,12 +354,6 @@ func (a *app) nodeSocket(w http.ResponseWriter, r *http.Request) {
 			n.forwardToolResult(m)
 		case protocol.ProbeAgentsResult:
 			a.forwardAgentProbeResult(p, nid, n, m)
-		case "worker_workspace_cleaned":
-			if nid == "cloud" && validID.MatchString(m.WorkerID) {
-				exec(ctx, a.db, "DELETE FROM worker_workspace_cleanups c USING agent_nodes n WHERE c.user_id=$1 AND c.worker_id=$2 AND c.remove_workspace=$3 AND (n.user_id,n.id,n.connection_id)=(c.user_id,'cloud',$4)", p.UserID, m.WorkerID, m.RemoveWorkspace, n.generation)
-			}
-		case "worker_usage":
-			a.workerTokenUsage(ctx, p.UserID, nid, n.generation, m.WorkerID, m.Usage)
 		case "worker_progress":
 			lang := userLanguage(ctx, a.db, p.UserID)
 			summary := map[string]string{"skills": localized(lang, "正在准备任务技能", "Preparing task skills"), "launch": localized(lang, "正在启动执行器", "Starting execution"), "output": localized(lang, "正在生成任务结果", "Generating results")}[m.Status]
@@ -393,9 +369,6 @@ func (a *app) nodeSocket(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			heartbeatDeadline = time.Now().Add(nodeHeartbeatTimeout)
-			if nid == "cloud" && !a.pushWorkspaceCleanups(ctx, p.UserID, n) {
-				return
-			}
 			if n.send(protocol.Message{Type: "heartbeat"}) != nil {
 				return
 			}
@@ -451,7 +424,7 @@ func (a *app) nodeSocket(w http.ResponseWriter, r *http.Request) {
 						} else {
 							failure = protocol.LegacyFailure(summary, english)
 						}
-						revoked = m.Type == protocol.WorkerResult && nid != "cloud" && failure.Code == "folder_grant_required"
+						revoked = m.Type == protocol.WorkerResult && failure.Code == "folder_grant_required"
 						summary = failureSummary(failure)
 					case m.Status == "succeeded" && protocol.SafeFailureConclusion(summary):
 						summary = deviceFailure(lang, summary)
@@ -569,7 +542,7 @@ func (a *app) nodeHeartbeat(ctx context.Context, user, node string, n *nodeConn,
 	a.nodesMu.Lock()
 	engines := n.engines
 	a.nodesMu.Unlock()
-	personal := node != "cloud" && caps.SupportsAgents && hardwareDevice(caps.DeviceType)
+	personal := caps.SupportsAgents && hardwareDevice(caps.DeviceType)
 	configured := engines
 	if personal && m.AgentProbes == nil && n.reportedEngines != nil {
 		configured = n.reportedEngines
@@ -597,8 +570,6 @@ func (a *app) nodeHeartbeat(ctx context.Context, user, node string, n *nodeConn,
 	}
 	updated := false
 	var failures []string
-	a.cloudAgentSyncMu.RLock()
-	defer a.cloudAgentSyncMu.RUnlock()
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, user)
 		metrics := hardwareDevice(caps.DeviceType) && m.Metrics != nil
@@ -631,9 +602,6 @@ func (a *app) nodeHeartbeat(ctx context.Context, user, node string, n *nodeConn,
 			n.engines = next
 			a.nodesMu.Unlock()
 			engines = next
-		}
-		if node == "cloud" {
-			projectCloudAgents(ctx, t, a.cloudAgentSnapshot(), user)
 		}
 		if hardwareDevice(caps.DeviceType) && len(m.AgentQuotas) > 0 {
 			storeAgentQuotas(ctx, t, user, node, engines, m.AgentQuotas, false)
@@ -700,21 +668,16 @@ func (a *app) nodeProjection(ctx context.Context, p actor, bot string) json.RawM
 	return a.projectNodesWithHosts(ctx, a.db, p, bot, a.hosts(ctx, a.db, p))
 }
 func (a *app) projectNodesWithHosts(ctx context.Context, q querier, p actor, bot string, hosts hostRoster) json.RawMessage {
-	storage := storageSnapshot(ctx, q, p.UserID)
-	snapshot := a.cloudAgentSnapshot()
 	rows := cleanTelemetryRows(many(ctx, q, `SELECT n.user_id,n.id AS node_id,n.name,n.alias,(n.online AND (n.device_type NOT IN ('ios','android') OR n.last_seen > now()-interval '90 seconds')) AS online,n.last_seen,n.created_at,n.device_type,CASE WHEN n.device_type='cloud' THEN 'cloud' ELSE 'device' END AS kind,n.supports_agents,n.supports_file_transfer,n.supports_terminal,n.supports_remote_desktop,n.mcp_capabilities,n.default_worker_engine,n.agent_probes,n.os_version,n.owner_subject=$2 AS owned,
- CASE WHEN n.id='cloud' THEN jsonb_build_object('tools',n.metrics->'tools') ELSE n.metrics END AS metrics,
- CASE WHEN n.id='cloud' THEN $4::bigint END AS storage_used_bytes, CASE WHEN n.id='cloud' THEN $5::bigint END AS storage_quota_bytes, CASE WHEN n.id='cloud' THEN $6::bigint END AS bot_used_bytes, CASE WHEN n.id='cloud' THEN $7::bigint END AS worker_used_bytes, CASE WHEN n.id='cloud' THEN $8::bigint END AS free_bytes,
- CASE WHEN n.id='cloud' THEN '[]'::json ELSE COALESCE((SELECT json_agg(na.engine ORDER BY na.engine) FROM node_agents na WHERE na.user_id=n.user_id AND na.node_id=n.id AND na.enabled AND na.ready),'[]') END AS engines,
- CASE WHEN n.id='cloud' THEN '[]'::json ELSE COALESCE((SELECT json_agg(na ORDER BY na.name,na.engine,na.id) FROM node_agents na WHERE na.user_id=n.user_id AND na.node_id=n.id),'[]') END AS agents
- FROM agent_nodes n WHERE n.user_id=$1 AND ($3='' OR EXISTS(SELECT 1 FROM bots b WHERE b.user_id=n.user_id AND b.id=$3 AND b.deleted_at IS NULL)) ORDER BY (n.id='cloud') DESC,n.id`, p.UserID, p.Subject, bot, storage.UsedBytes, storage.QuotaBytes, storage.BotUsedBytes, storage.WorkerUsedBytes, storage.FreeBytes), func(row map[string]json.RawMessage) {
+ n.metrics,
+ COALESCE((SELECT json_agg(na.engine ORDER BY na.engine) FROM node_agents na WHERE na.user_id=n.user_id AND na.node_id=n.id AND na.enabled AND na.ready),'[]') AS engines,
+ COALESCE((SELECT json_agg(na ORDER BY na.name,na.engine,na.id) FROM node_agents na WHERE na.user_id=n.user_id AND na.node_id=n.id),'[]') AS agents
+ FROM agent_nodes n WHERE n.user_id=$1 AND ($3='' OR EXISTS(SELECT 1 FROM bots b WHERE b.user_id=n.user_id AND b.id=$3 AND b.deleted_at IS NULL)) ORDER BY n.id`, p.UserID, p.Subject, bot), func(row map[string]json.RawMessage) {
 		cleanNodeRow(row)
-		cleanCloudNodeRow(row, snapshot)
 		if bot != "" || string(row["owned"]) != "true" {
 			delete(row, "tools")
 			delete(row, "working_folders")
 		}
-		a.projectSelection(ctx, q, p.UserID, row)
 		hosts.node(row)
 	})
 	if bot != "" {
@@ -777,11 +740,7 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 	var node *nodeConn
 	receipt := toolIntent(ctx)
 	replayed := false
-	plan := a.prepareExecution(ctx, p.UserID, i.str("node_id"), i.executionAccount())
-	// Hold the projection gate only through the dispatch commit. Cloud
-	// worker admission checks once more immediately before sending.
-	a.cloudAgentTx(ctx, func(t *sql.Tx) {
-		providerReadLock(ctx, t)
+	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
 		if issued {
 			requireWorkspaceTurn(ctx, t, call)
@@ -790,7 +749,7 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 		}
 		keys = authorizedCredentials(ctx, t, job, refs)
 		if saved := receipt.lookup(ctx, t); saved != "" {
-			must(t.QueryRowContext(ctx, `SELECT id,coalesce(project_id,''),coalesce(task_id,''),node_id,engine,local_path,model,thinking,auth_kind FROM workers WHERE user_id=$1 AND id=$2 AND bot_id=$3 AND session_id IS NOT DISTINCT FROM nullif($4,'')`, p.UserID, saved, bot, receipt.session).Scan(&job.ID, &job.ProjectID, &job.TaskID, &job.NodeID, &job.Engine, &job.Path, &job.Model, &job.Thinking, &job.AuthKind))
+			must(t.QueryRowContext(ctx, `SELECT id,coalesce(project_id,''),coalesce(task_id,''),node_id,engine,local_path,model,thinking FROM workers WHERE user_id=$1 AND id=$2 AND bot_id=$3 AND session_id IS NOT DISTINCT FROM nullif($4,'')`, p.UserID, saved, bot, receipt.session).Scan(&job.ID, &job.ProjectID, &job.TaskID, &job.NodeID, &job.Engine, &job.Path, &job.Model, &job.Thinking))
 			call.checkIngressTarget(job.TaskID, job.ProjectID)
 			require((projectScope == "" || job.ProjectID == projectScope) && (job.ProjectID == "" || a.projectAccess(ctx, t, p, job.ProjectID)), 403, "project access denied")
 			must(json.Unmarshal(many(ctx, t, `SELECT ws.skill_id,ws.version,sv.content_hash,s.name,s.description,sv.references_manifest AS "references" FROM worker_skills ws JOIN skill_versions sv ON (sv.user_id,sv.skill_id,sv.version)=(ws.user_id,ws.skill_id,ws.version) JOIN skills s ON (s.user_id,s.id)=(ws.user_id,ws.skill_id) WHERE ws.user_id=$1 AND ws.worker_id=$2 ORDER BY ws.skill_id,ws.version`, p.UserID, saved), &job.Skills))
@@ -808,27 +767,20 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 			consumeAdmission(ctx, t, p.UserID, bot, job.TaskID, job.Task, job.ID, origins[0])
 		}
 		require(projectScope == "" || job.ProjectID == projectScope, 403, "project scope mismatch")
-		route := a.routeExecution(ctx, t, p, bot, job.ProjectID, i.str("node_id"), plan)
+		route := a.routeExecution(ctx, t, p, bot, job.ProjectID, i.str("node_id"))
 		if route.Status != "ready" {
 			panic(executionRouteError{route, dispatchFailure(ctx, t, p.UserID, route)})
 		}
 		job.NodeID = route.NodeID
 		job.Engine = route.Engine
 		job.Model, job.Thinking = route.Model, route.Thinking
-		if job.NodeID == "cloud" {
-			job.AuthKind = route.piAccount.workerAuth()
-			a.requirePiGrant(ctx, t, route.piAccount)
-			a.checkQuota(ctx, t, p.UserID, int64(len(job.Task)))
-		}
-		require(job.AuthKind != "" || allowedEngine[job.Engine] && exists(ctx, t, "SELECT 1 FROM node_agents na JOIN agent_nodes n ON (na.user_id,na.node_id)=(n.user_id,n.id) WHERE na.user_id=$1 AND na.node_id=$2 AND na.engine=$3 AND na.enabled AND na.ready AND n.online AND n.supports_agents", p.UserID, job.NodeID, job.Engine), 409, "agent is unavailable")
-		if job.NodeID != "cloud" {
-			path := i.str("local_path")
-			// A directory hint never overrides device or OS boundaries.
-			if path != "" {
-				clean, ok := deviceDirectoryPath(path)
-				require(ok, 400, "absolute execution directory required")
-				job.Path = clean
-			}
+		require(allowedEngine[job.Engine] && exists(ctx, t, "SELECT 1 FROM node_agents na JOIN agent_nodes n ON (na.user_id,na.node_id)=(n.user_id,n.id) WHERE na.user_id=$1 AND na.node_id=$2 AND na.engine=$3 AND na.enabled AND na.ready AND n.online AND n.supports_agents", p.UserID, job.NodeID, job.Engine), 409, "agent is unavailable")
+		path := i.str("local_path")
+		// A directory hint never overrides device or OS boundaries.
+		if path != "" {
+			clean, ok := deviceDirectoryPath(path)
+			require(ok, 400, "absolute execution directory required")
+			job.Path = clean
 		}
 		{
 			a.nodesMu.Lock()
@@ -888,7 +840,7 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 			refs = []string{}
 		}
 		exec(ctx, t, "SELECT set_config('paico.grant',$1,true),set_config('paico.callback',$2,true),set_config('paico.refs',$3,true),set_config('paico.attachments',$4,true)", grant, fmt.Sprint(callback), string(mustJSON(refs)), attachments)
-		exec(ctx, t, "INSERT INTO workers(user_id,id,bot_id,project_id,node_id,engine,task,local_path,model,thinking,session_id,message_id,task_title,task_description,task_id,auth_kind,collaboration_id,root_origin) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,nullif($15,''),$16,nullif($17,''),$18)", p.UserID, job.ID, bot, project, job.NodeID, job.Engine, job.Task, job.Path, job.Model, job.Thinking, sessionID, messageID, title, description, job.TaskID, job.AuthKind, parent, source)
+		exec(ctx, t, "INSERT INTO workers(user_id,id,bot_id,project_id,node_id,engine,task,local_path,model,thinking,session_id,message_id,task_title,task_description,task_id,collaboration_id,root_origin) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,nullif($15,''),nullif($16,''),$17)", p.UserID, job.ID, bot, project, job.NodeID, job.Engine, job.Task, job.Path, job.Model, job.Thinking, sessionID, messageID, title, description, job.TaskID, parent, source)
 		touchTask(ctx, t, p.UserID, job.TaskID, sourceSession)
 		syncWorker(ctx, t, p.UserID, job.ID)
 		rows, err := t.QueryContext(ctx, `SELECT s.id,s.name,s.description,v.version,v.content_hash,v.references_manifest FROM skills s JOIN bot_skills bs ON (s.user_id,s.id)=(bs.user_id,bs.skill_id) JOIN LATERAL(SELECT version,content_hash,references_manifest FROM skill_versions WHERE user_id=s.user_id AND skill_id=s.id ORDER BY version DESC LIMIT 1)v ON true WHERE s.user_id=$1 AND bs.bot_id=$2 AND s.deleted_at IS NULL AND NOT s.builtin AND s.scope IN ('worker','both') ORDER BY s.id,v.version`, p.UserID, bot)
@@ -998,7 +950,7 @@ func deviceDirectoryPath(value string) (string, bool) {
 }
 
 const workerSelect = `SELECT x.user_id,x.id,x.bot_id,x.project_id,x.node_id,x.engine,x.task,x.local_path,x.status,x.log_summary,
- x.created_at,x.updated_at,x.model,x.thinking,x.session_id,x.message_id,x.collaboration_id,x.task_id,x.auth_kind,x.started_at,
+ x.created_at,x.updated_at,x.model,x.thinking,x.session_id,x.message_id,x.collaboration_id,x.task_id,x.started_at,
  COALESCE((SELECT json_agg(ws.skill_id||'@'||ws.version::text ORDER BY ws.skill_id,ws.version) FROM worker_skills ws JOIN skills s ON (s.user_id,s.id)=(ws.user_id,ws.skill_id) WHERE ws.user_id=x.user_id AND ws.worker_id=x.id AND NOT s.builtin),'[]') AS skills FROM workers x WHERE x.user_id=$1`
 
 func (a *app) workers(w http.ResponseWriter, r *http.Request) {
@@ -1013,9 +965,6 @@ func (a *app) workers(w http.ResponseWriter, r *http.Request) {
 }
 func (a *app) downloadSkill(w http.ResponseWriter, r *http.Request) {
 	p, ctx := who(r), r.Context()
-	if sharedNodeRequest(r) {
-		require(exists(ctx, a.db, "SELECT 1 FROM workers WHERE user_id=$1 AND id=$2 AND node_id='cloud'", p.UserID, safeID(r.PathValue("id"))), 404, "task not found")
-	}
 	v, err := strconv.Atoi(r.PathValue("version"))
 	require(err == nil && v > 0, 400, "invalid version")
 	var body, hash string

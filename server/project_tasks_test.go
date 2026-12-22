@@ -26,7 +26,8 @@ func TestDurableProjectTaskLifecycle(t *testing.T) {
 	f := collaborationFixture{t: t, a: a, p: p, ctx: ctx}
 	projectA, projectB, otherBot := id(), id(), id()
 	exec(ctx, a.db, `INSERT INTO projects(user_id,id,name) VALUES($1,$2,'First'),($1,$3,'Second')`, p.UserID, projectA, projectB)
-	exec(ctx, a.db, `INSERT INTO bots(user_id,id,name,avatar_file_id,avatar_filename) VALUES($1,$2,'Peer','seed','seed.webp')`, p.UserID, otherBot)
+	seedTestHost(ctx, a.db, p.UserID)
+	exec(ctx, a.db, `INSERT INTO bots(host_node_id,user_id,id,name,avatar_file_id,avatar_filename) VALUES('fixture-host',$1,$2,'Peer','seed','seed.webp')`, p.UserID, otherBot)
 	a.ensureBotFiles(p.UserID, otherBot, "Peer", "", "")
 	exec(ctx, a.db, `INSERT INTO project_bots(user_id,project_id,bot_id) VALUES($1,$2,$4),($1,$3,$4)`, p.UserID, projectA, projectB, otherBot)
 	session, turn := a.createChatSession(ctx, a.db, p, bot, "Parallel projects"), id()
@@ -309,7 +310,6 @@ func TestDurableProjectTaskLifecycle(t *testing.T) {
 func TestDurableProjectTaskLifecycleReceiptPermissions(t *testing.T) {
 	f := newCollaborationFixture(t)
 	a, ctx := f.a, f.ctx
-	configureTestCLI(a)
 	for _, bot := range f.bots[:2] {
 		exec(ctx, a.db, "INSERT INTO project_bots(user_id,project_id,bot_id) VALUES($1,$2,$3)", f.p.UserID, f.project, bot)
 	}
@@ -321,7 +321,7 @@ func TestDurableProjectTaskLifecycleReceiptPermissions(t *testing.T) {
 		r := httptest.NewRequest("POST", "/internal/tools/"+name, strings.NewReader(string(mustJSON(args))))
 		r.Header.Set("Authorization", "Bearer "+token)
 		w := httptest.NewRecorder()
-		a.handler().ServeHTTP(w, r)
+		a.toolTestHandler().ServeHTTP(w, r)
 		if w.Code != status {
 			t.Errorf("%s: expected %d got %d: %s", name, status, w.Code, w.Body)
 		}

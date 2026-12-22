@@ -49,7 +49,7 @@ sources:
     title: "云节点上传、隔离与落盘测试"
 generated:
   by: "pi/gpt-6.3-astra"
-  at: "2026-12-22T12:34:47Z"
+  at: "2026-12-22T14:07:00Z"
 ---
 
 # 节点体系与生命周期
@@ -58,16 +58,17 @@ generated:
 
 本人桌面与无头 Server 共用 `host_protocol=1` 和同一条节点连接。登记、曾经配置、全部停用与当前就绪相互独立；浏览器、手机和旧 Worker 节点不算宿主。Core 按同代连接、有效登录、运行时与对话 Agent 判定就绪，派派另验主本状态。工作台与节点详情共用能力投影，节点或派派变化同步失效 nodes、bots、onboarding。[^host]
 
-`turn.offer` 只预留三秒，不带正文；提交后才发 `turn.start`。Go 控制独立进程组，Node 24 以私有 stdio 调用受限托管 Claude Code，不开放本机文件和命令工具。跨节点执行仍由 Core 校验，再派到实际目标 Worker。断线使原代工具授权和未执行队列失效，旧收据可查但不自动重发。[^host]
+`turn.offer` 只预留三秒，不带正文；提交后才发 `turn.start`。Go 管理进程组，Node 24 通过私有 stdio 调用托管 Claude Code、Codex 0.179.0 或 Gemini CLI 0.74.1。聊天中关闭命令、文件和原生 MCP 工具。Agy 1.6.2 只能确认终端沙箱，不能证明禁止原生读文件，仅作 Worker。跨节点执行必须经 Core 核验 `tool.call`，再交目标设备复核目录授权。断线使原代授权和未执行队列失效，收据可查但不自动重发。[^host]
 
 派派协作将可执行或协同的终端统一呈现为**「设备 / Devices」**（内部节点模型），设备登录即自动加入账户列表，并经 [工作台事件广播与通知服务](工作台事件广播与通知服务.md) 同步给同账号其他在线端：[^devices][^notify]
 
-- **共享云宿主**。每个用户获得 ID 为 cloud 的标准节点。云宿主通过与电脑相同的 WebSocket 注册和心跳协议上线，按用户编排独立轻容器。宿主声明 Pi 和 Agy 执行能力，Core 按[云端模型与受控登录](云端模型与受控登录.md)校验归属。云任务使用共享授权和个人独立沙箱。Google 从只读卷复制授权文件，Pi 只接收当次执行材料，续跑前再次校验。云宿主挂载 `WORKER_WORKSPACES_DIR` 并报告每位用户的实测占用。四端从[设备列表](多端客户端形态.md#文件与设备)进入云电脑；[云电脑智能体](云端模型与受控登录.md#云电脑智能体)使用个人执行偏好，不调用实体机托管 CLI、探测和节点智能体写接口。[^devices][^runner]
 - **设备节点（`desktop` / `server` / `ios` / `android`）**：桌面端与独立服务器通过出站 WebSocket（`node-runner`）维持在线态；iOS / Android 登录或回前台自动注册为移动设备节点；原生客户端通过同一节点 WS 信令契约实现 P2P 收发。桌面/服务器与移动设备断线保留登记。
 - **在线浏览器（`device_type=browser, ephemeral=true`）**：纯 Web 的 SSE 会话附浏览器 ID 与展示名，由通知服务与内存 presence 维护；15 秒服务端保活，断连 3 秒宽限，45 秒超时自动删除。远程能力均为 false，不能删除、关联项目或作为传输目标，PostgreSQL 不保存记录，也不支持修改设备名称。
-- **移除设备**：非云端设备若无活动 Worker 或未完成传输，均可随时硬删除（同步清理节点 Agent）；若该设备后续重新登录，则按全新节点记录重新注册并生成新的 `created_at`，其他在线端实时可见。
+- **移除设备**：个人设备若未承载派派，且无活动 Worker 或未完成传输，均可随时硬删除（同步清理节点 Agent）；若该设备后续重新登录，则按全新节点记录重新注册并生成新的 `created_at`，其他在线端实时可见。
 
 ## 云电脑独立容器
+
+> 本节和上传目录为旧版云组件资料，不属于开源 Core 或 Compose。
 
 共享宿主首次通过 `GET /internal/cloud-node/users` 获取可用账号和对应凭证，之后用 `If-None-Match` 校验。Core 按账号清单版本返回空体 304，无需枚举用户或重新签发。账号增删和停用在同一事务更新版本；宿主收到完整清单后停止已移除账号的连接与上传服务。失联后清除校验标识，恢复时全量核对。[^uploads]
 
@@ -85,15 +86,15 @@ Core 向编排器发送 `POST /internal/cloud-uploads`，使用 `CLOUD_NODE_SECR
 
 ## 第三方工具登录
 
-主人在四端的云电脑、桌面电脑或服务器详情查看 `nodes[].tools`。GitHub 按已登录（显示账号）、未登录、未安装区分。实体电脑以 `gh auth status` 为准，Git 全局用户名只补充已验证的登录；扫描不读取凭据文件。工具不作为派派、Webhook 或 IM 操作开放。[^device-tools]
+主人在四端的桌面电脑或服务器详情查看 `nodes[].tools`。GitHub 按已登录（显示账号）、未登录、未安装区分。实体电脑以 `gh auth status` 为准，Git 全局用户名只补充已验证的登录；扫描不读取凭据文件。工具不作为派派、Webhook 或 IM 操作开放。[^device-tools]
 
-统一入口 `/api/v1/nodes/{node_id}/tools`，云电脑用 `cloud`。登录从 `POST /github/login/start` 开始，短时查询 `GET /login/{session_id}`。客户端只在弹窗中接收官方授权链接和设备码，浏览器授权返回前台后补查原会话，确认成功自动关闭弹窗并刷新工具状态；主动取消时 `POST /login/{session_id}/cancel`，会话 5 分钟超时。GitHub 不接收回调输入。确认退出调用 `DELETE /github`。工作台以 `node.updated` 补同步，数据库仅保存公开工具快照，不保留挑战。[^device-tools][^notify]
+统一入口 `/api/v1/nodes/{node_id}/tools`。登录从 `POST /github/login/start` 开始，短时查询 `GET /login/{session_id}`。客户端只在弹窗中接收官方授权链接和设备码，浏览器授权返回前台后补查原会话，确认成功自动关闭弹窗并刷新工具状态；主动取消时 `POST /login/{session_id}/cancel`，会话 5 分钟超时。GitHub 不接收回调输入。确认退出调用 `DELETE /github`。工作台以 `node.updated` 补同步，数据库仅保存公开工具快照，不保留挑战。[^device-tools][^notify]
 
-实体电脑由节点经当前连接运行固定命令；云电脑由 Runtime 按账号隔离登录，原子发布 `github/`，退出清空本账号配置。Git 使用 gh 凭据助手；云电脑提交身份为用户名和 noreply 邮箱。账号容器只读挂载本用户工具子目录，工具配置不随执行记录持久化。[^device-tools][^container]
+实体电脑由节点经当前连接运行固定命令。[^device-tools]
 
 ## 设备配置与客户端更新
 
-主人可在设备详情修改设备别名、个人设备的默认执行引擎、模型和思考档位。云电脑按[云端执行选择](云端模型与受控登录.md)派工。派派可以查看和使用设备，不能通过模型工具改配置或停用引擎。[^devices]
+主人可在设备详情修改设备别名、个人设备的默认执行引擎、模型和思考档位。派派可以查看和使用设备，不能通过模型工具改配置或停用引擎。[^devices]
 
 主人在任一端的设备详情点「··· → 客户端更新 → 检查并更新」，直接调用 `POST /api/v1/nodes/{nodeId}/update`，请求体为空或 `{}`，不接收 URL、版本或强制参数。Core 核对本人归属、在线连接代次和桌面自更新能力，受理返回 202 `{node_id,status:"checking"}`，不代表安装成功。非法请求 400、非主人 403、找不到本人设备 404、离线、不支持或正在更新 409。客户端按设备事件回读进展和重连后的更新或回滚结果。[^maintenance]
 
@@ -101,13 +102,13 @@ Core 向编排器发送 `POST /internal/cloud-uploads`，使用 `CLOUD_NODE_SECR
 
 ## 设备别名
 
-所有持久节点（云电脑、电脑、服务器和移动设备）保存账户自己的 `agent_nodes.alias`，字符串默认空；`name` 始终保留设备上报的原名。注册、重连和心跳仅更新上报信息，不覆盖别名。REST 节点投影同时返回 `name` 和 `alias`，有效名为 `alias.trim() || name`。[^devices]
+所有持久节点（电脑、服务器和移动设备）保存账户自己的 `agent_nodes.alias`，字符串默认空；`name` 始终保留设备上报的原名。注册、重连和心跳仅更新上报信息，不覆盖别名。REST 节点投影同时返回 `name` 和 `alias`，有效名为 `alias.trim() || name`。[^devices]
 
 `PATCH /api/v1/nodes/{nodeId}` 支持可选字符串 `alias`，去除首尾空白后长度为 0–60 个 Unicode 字符，禁止控制字符及换行；空字符串清除别名。允许与 `default_worker_engine` 独立或在同一事务写入。浏览器临时节点及其他账户节点不可修改。保存后提交 `node.updated`，若该设备有活动项目任务同时提交相关 `project.updated`。执行路由、决策与确认卡、文件传输显示名及项目活动任务均采用有效名；`devices.list` 使用有效名 `name`、设备原名 `original_name` 和 `alias` 辅助派派识别及称呼。[^devices][^notify]
 
 # 节点 Agent 与执行环境
 
-- **执行器**：桌面与云宿主运行同一套 `node-runner`，由 Core 统一派工。云端任务卷与派派对话卷物理分离。无 CLI 也可保持设备在线。[^devices][^runner]
+- **执行器**：桌面和独立服务器共用 `node-runner`。无 CLI 也可保持设备在线，但不能接收对话。[^devices][^runner]
 - **桌面安装状态**：目标电脑的工具仓按系统与架构提供托管清单。注册时只核对安装，后台再核实版本、登录、模型与额度，通过心跳上报。进入本机详情、打开「配置本机」或回到前台时，桌面端向当前账号和节点的运行进程读取安装与进度，不启动发现命令，也不提供手动扫描入口。对外的 `agent_probes` 不含本机路径。[^desktop-catalog][^agent-probe]
 - **启用与切换**：首次上报已验证就绪的个人设备引擎自动登记；重新扫描不会覆盖显式禁用。Electron 管理本机开关，手机根据电脑或服务器上报的探测结果远程管理，不在手机上执行。未安装或未就绪返回 409（`AGENT_NOT_INSTALLED` 或 `AGENT_UNAVAILABLE`）。模型、思考档位变更触发 `node.agent.updated`，从后续派工生效。[^devices]
 - **默认执行选择与容错**：选择目标节点后，`default_worker_engine` 决定执行器，留空时仅有一个就绪引擎才可直接执行。非空须指向登记且启用的 Agent；删除或禁用时自动重置。成功执行记忆设备和引擎；目标不可用时提示用户检查节点配置或选择其他节点，不静默切换。

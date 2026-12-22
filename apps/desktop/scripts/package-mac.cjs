@@ -11,7 +11,7 @@ const { findSigningIdentity } = require("./mac-signing.cjs");
 const { writeAppInfoPlistLocalizations } = require("./mac-info-plist.cjs");
 
 if (process.platform !== "darwin") throw Error("package:mac 必须在 macOS 上运行");
-const { desktop, root, web, buildDesktop } = require("./package-build.cjs");
+const { desktop, root, web, buildDesktop, bundleHost } = require("./package-build.cjs");
 const pkg = require("../package.json");
 const executable = "Skiff";
 const englishDisplayName = "PaiCo";
@@ -96,6 +96,7 @@ try {
   run("npm", ["ci", "--omit=dev"], { cwd: appRoot });
   run("go", ["build", "-o", join(resources, "node-runner"), "./node-runner"], { cwd: root });
 
+  sign(bundleHost(resources));
   sign(join(resources, "node-runner"));
   sign(app);
   run("/usr/bin/codesign", ["--verify", "--deep", "--strict", app]);

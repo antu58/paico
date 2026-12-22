@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"log"
 	"net/http"
 	"strings"
 	"time"
@@ -99,19 +98,12 @@ func (a *app) admitInterrupt(ctx context.Context, j *foregroundJob, stopped *sto
 }
 
 func (a *app) abortChatTurn(p actor, session, turn string, generation int) {
-	if turn == "" || a.cancelHost(p, turn) {
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	if _, err := a.runtimeRequest(ctx, "/chat/abort", map[string]any{"user_id": p.UserID, "session_key": chatRuntimeKey(p, session, generation), "turn_id": turn}); err != nil && a.runtimeURL != "" {
-		log.Printf("runtime abort unavailable for fenced turn: %T", err)
+	if turn != "" {
+		a.cancelHost(p, turn)
 	}
 }
 
-// Restart fences abandoned leases before starting any dispatchers. The
-// runtime is a separate process and may still be generating: abort the old
-// exact turn IDs before replaying durable queued foreground messages.
+// A restart invalidates all reservations and in-flight turns.
 func (a *app) recoverChatTurns(ctx context.Context) {
 	type abandoned struct {
 		p             actor
@@ -288,31 +280,12 @@ func (a *app) interruptWithQueuedMessage(w http.ResponseWriter, r *http.Request)
 	p, ctx, session, message := who(r), r.Context(), safeID(r.PathValue("id")), safeID(r.PathValue("messageId"))
 	j := &foregroundJob{p: p, session: session, messageID: message, turn: id(), readBound: true}
 	j.bot = a.requireWritableChat(ctx, a.db, p, session)
-	if a.hosted(ctx, a.db, p.UserID, j.bot) {
-		var opts []byte
-		must(a.db.QueryRowContext(ctx, "SELECT content,attachment_count,queue_input FROM session_messages WHERE session_id=$1 AND id=$2 AND status='queued' AND role='user'", session, message).Scan(&j.message, &j.expectedAttachments, &opts))
-		must(json.Unmarshal(opts, &j.options))
-		require(a.claimHost(ctx, j, true), 409, "message is no longer queued")
-		go a.startHost(j)
-		jsonOut(w, 202, a.chatAccepted(ctx, a.db, j))
-		return
-	}
-	var stopped stoppedChatTurn
-	var accepted map[string]any
-	a.admitInterrupt(ctx, j, &stopped, func(t *sql.Tx) {
-		userLock(ctx, t, p.UserID)
-		j.bot = a.requireWritableChat(ctx, t, p, session)
-		var status string
-		var options []byte
-		must(t.QueryRowContext(ctx, `SELECT CASE WHEN `+foregroundOwned+` THEN status ELSE 'collaboration' END,content,attachment_count,queue_input FROM session_messages m WHERE session_id=$1 AND id=$2 AND role='user' FOR UPDATE`, session, message).Scan(&status, &j.message, &j.expectedAttachments, &options))
-		require(status == "queued", 409, "message is no longer queued")
-		must(json.Unmarshal(options, &j.options))
-		require(j.options["canceling"] == nil, 409, "message is being canceled")
-		stopped = a.stopChatTurnTx(ctx, t, p, session)
-		j.loadTarget(ctx, t, a)
-		must(j.engineErr)
-		j.claim(ctx, t)
-		accepted = a.chatAccepted(ctx, t, j)
-	})
-	jsonOut(w, 202, accepted)
+	var opts []byte
+	err := a.db.QueryRowContext(ctx, "SELECT content,attachment_count,queue_input FROM session_messages WHERE session_id=$1 AND id=$2 AND status='queued' AND role='user'", session, message).Scan(&j.message, &j.expectedAttachments, &opts)
+	require(err != sql.ErrNoRows, 409, "message is no longer queued")
+	must(err)
+	must(json.Unmarshal(opts, &j.options))
+	require(a.claimHost(ctx, j, true), 409, "message is no longer queued")
+	go a.startHost(j)
+	jsonOut(w, 202, a.chatAccepted(ctx, a.db, j))
 }

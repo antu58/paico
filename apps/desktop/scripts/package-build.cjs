@@ -1,5 +1,5 @@
 const { execFileSync } = require("node:child_process");
-const { existsSync } = require("node:fs");
+const { existsSync, mkdirSync, copyFileSync } = require("node:fs");
 const { join, resolve } = require("node:path");
 
 const desktop = resolve(__dirname, "..");
@@ -34,4 +34,28 @@ function buildDesktop() {
   return config;
 }
 
-module.exports = { desktop, root, web, npm, buildDesktop };
+// host.mjs has only Node builtins. Run the staged entrypoint, not the source.
+function bundleHost(resources, windows = false) {
+  const dir = join(resources, "runtime/bot-runtime");
+  mkdirSync(dir, { recursive: true });
+  const entry = join(dir, "host.mjs");
+  copyFileSync(join(root, "runtime/bot-runtime/host.mjs"), entry);
+  const node = join(resources, windows ? "node.exe" : "node");
+  if (windows) {
+    // Windows x64 packages can also be assembled on macOS.
+    execFileSync(process.platform === "win32" ? "python" : "python3", ["-I", "-c", `
+import hashlib, pathlib, sys, urllib.request
+with urllib.request.urlopen("https://nodejs.org/dist/v24.24.0/win-x64/node.exe", timeout=120) as response:
+    data = response.read()
+if hashlib.sha256(data).hexdigest() != "48d1892809ac34d21aed7b21b3fbf6d6a4273b34a6637215e02f2d8fcefcb38e":
+    raise ValueError("Windows Node 24 checksum mismatch")
+pathlib.Path(sys.argv[1]).write_bytes(data)
+`, node]);
+  } else {
+    copyFileSync(process.execPath, node);
+  }
+  execFileSync(windows && process.platform !== "win32" ? process.execPath : node, [entry, "--check"]);
+  return node;
+}
+
+module.exports = { desktop, root, web, npm, buildDesktop, bundleHost };

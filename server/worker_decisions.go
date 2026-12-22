@@ -155,13 +155,12 @@ func (a *app) answerWorkerDecision(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *app) applyWorkerDecision(ctx context.Context, t *sql.Tx, p actor, session, activity, task, worker, qid, option, note string) bool {
-	providerReadLock(ctx, t)
 	var job workerJob
 	var status, questionID string
 	var question, history []byte
 	job.ID, job.UserID, job.TaskID = worker, p.UserID, task
-	err := t.QueryRowContext(ctx, `SELECT w.bot_id,COALESCE(project_id,''),node_id,engine,local_path,task,model,thinking,w.status,COALESCE(pending_question_id,''),(d.payload_json#>'{card,worker_decision}')-'worker_id',resume_history,session_ref,auth_kind
-			FROM workers w JOIN decisions d ON `+pendingWorkerDecision+` WHERE w.user_id=$1 AND w.id=$2 AND w.session_id=$3 AND w.task_id=$4 AND d.id=$5 FOR UPDATE OF w,d`, p.UserID, worker, session, job.TaskID, activity).Scan(&job.BotID, &job.ProjectID, &job.NodeID, &job.Engine, &job.Path, &job.Task, &job.Model, &job.Thinking, &status, &questionID, &question, &history, &job.SessionRef, &job.AuthKind)
+	err := t.QueryRowContext(ctx, `SELECT w.bot_id,COALESCE(project_id,''),node_id,engine,local_path,task,model,thinking,w.status,COALESCE(pending_question_id,''),(d.payload_json#>'{card,worker_decision}')-'worker_id',resume_history,session_ref
+			FROM workers w JOIN decisions d ON `+pendingWorkerDecision+` WHERE w.user_id=$1 AND w.id=$2 AND w.session_id=$3 AND w.task_id=$4 AND d.id=$5 FOR UPDATE OF w,d`, p.UserID, worker, session, job.TaskID, activity).Scan(&job.BotID, &job.ProjectID, &job.NodeID, &job.Engine, &job.Path, &job.Task, &job.Model, &job.Thinking, &status, &questionID, &question, &history, &job.SessionRef)
 	require(err != sql.ErrNoRows, 409, "task does not belong to this conversation")
 	must(err)
 	require(status == "waiting_user" && questionID == qid, 409, "question is no longer pending")
@@ -209,10 +208,6 @@ func (a *app) applyWorkerDecision(ctx context.Context, t *sql.Tx, p actor, sessi
 		cancelWorkerTx(ctx, t, job, session, qid)
 		onTransactionCommit(t, func() { a.workerCanceled(context.WithoutCancel(ctx), p.UserID, job.NodeID) })
 		return true
-	}
-	if job.NodeID == "cloud" {
-		pref := a.checkWorkerSelection(ctx, t, p.UserID, job.ID, job.AuthKind, platformChatDefaults{job.Engine, job.Model, job.Thinking})
-		a.requirePiGrant(ctx, t, pref.piAccount)
 	}
 	require(len(job.ResumeHistory) < 32, 409, "too many task decisions")
 	job.ResumeHistory = append(job.ResumeHistory, decision)

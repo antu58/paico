@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -65,12 +66,14 @@ func TestQuotedMessageScopeAndReplay(t *testing.T) {
 	other.replyTo(assistant, id(), "wrong Pai", 404)
 	other = api
 	other.p.Subject = id()
-	other.replyTo(assistant, id(), "wrong subject", 404)
+	other.replyTo(assistant, id(), "wrong subject", 403)
 	other.p.UserID = id()
 	other.bot = id()
 	exec(f.ctx, f.a.db, `INSERT INTO users(id,subject) VALUES($1,$2)`, other.p.UserID, other.p.Subject)
-	exec(f.ctx, f.a.db, `INSERT INTO bots(user_id,id,name,avatar_file_id,avatar_filename) VALUES($1,$2,'Other','seed','seed.webp')`, other.p.UserID, other.bot)
+	seedTestHost(f.ctx, f.a.db, other.p.UserID)
+	exec(f.ctx, f.a.db, `INSERT INTO bots(host_node_id,user_id,id,name,avatar_file_id,avatar_filename) VALUES('fixture-host',$1,$2,'Other','seed','seed.webp')`, other.p.UserID, other.bot)
 	other.session = f.a.createChatSession(f.ctx, f.a.db, other.p, other.bot, "Other")
+	f.a.connectTestHost(t, other.p)
 	other.replyTo(assistant, id(), "wrong account", 409)
 	rt := setupQueueRuntime(t, f.a)
 	exec(f.ctx, f.a.db, "UPDATE bot_sessions SET active_turn_id=NULL,status='idle' WHERE id=$1", api.session)
@@ -79,10 +82,13 @@ func TestQuotedMessageScopeAndReplay(t *testing.T) {
 		t.Fatal("wrong foreground job")
 	}
 	f.a.runBackgroundForeground(f.ctx, j)
-	if req := rt.next(`{"quoted_role":"assistant","reference_only":"original"}`); !strings.HasSuffix(req.Message, "\nwhy?") {
-		t.Fatal("missing reply text")
+	req := rt.next("why?")
+	var in struct{ Quote map[string]string }
+	must(json.Unmarshal(req.start.Input, &in))
+	if in.Quote["quoted_role"] != "assistant" || in.Quote["reference_only"] != "original" {
+		t.Fatal("missing or forged quote")
 	}
-	f.fact(`SELECT FROM session_messages WHERE reply_to_message_id=$1 AND role='assistant'`, mid)
+	api.waitReply(mid, "reply why?")
 	exec(f.ctx, f.a.db, `UPDATE session_messages SET queue_input='{"sensitive":[]}' WHERE id=$1`, user)
 	if got := api.history()[self]["quote"].(map[string]any); len(got) != 1 || got["message_id"] != user {
 		t.Fatal("unavailable source exposed")

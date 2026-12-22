@@ -45,11 +45,12 @@ func connectorTestDB(t *testing.T) *sql.DB {
 func TestMemberConnectorResources(t *testing.T) {
 	a := platformTestApp(t)
 	ctx := context.Background()
-	user := a.initUser(ctx, "platform-owner")
+	user := a.testOwner(t, "platform-owner")
 	var bot string
 	must(a.db.QueryRow("SELECT id FROM bots WHERE user_id=$1 AND kind='secretary'", user).Scan(&bot))
 	other := id()
-	exec(ctx, a.db, "INSERT INTO bots(user_id,id,name,avatar_file_id,avatar_filename) VALUES($1,$2,'Member','file','avatar.webp')", user, other)
+	seedTestHost(ctx, a.db, user)
+	exec(ctx, a.db, "INSERT INTO bots(host_node_id,user_id,id,name,avatar_file_id,avatar_filename) VALUES('fixture-host',$1,$2,'Member','file','avatar.webp')", user, other)
 	a.ensureBotFiles(user, other, "Member", "", "")
 	t.Setenv("CONNECTOR_ENCRYPTION_KEY", strings.Repeat("e", 40))
 	root := "/api/v1/bots/" + bot + "/connectors"

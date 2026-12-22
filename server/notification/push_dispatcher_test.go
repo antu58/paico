@@ -318,7 +318,8 @@ func TestNoticeGroupingAndTwoMinuteFallback(t *testing.T) {
 		}
 	}
 	exec("INSERT INTO users(id,subject) VALUES('user','owner')")
-	exec("INSERT INTO bots(user_id,id,name,avatar_file_id,avatar_filename) VALUES('user','bot','小派','asset','file')")
+	exec("INSERT INTO agent_nodes(user_id,id,owner_subject,name,device_type) SELECT id,'host',subject,'Host','server' FROM users")
+	exec("INSERT INTO bots(user_id,id,name,avatar_file_id,avatar_filename,host_node_id) VALUES('user','bot','小派','asset','file','host')")
 	exec("INSERT INTO bot_sessions(id,user_id,bot_id,title) VALUES('one','user','bot','A'),('two','user','bot','B')")
 	exec("INSERT INTO items(user_id,id,title) VALUES('user','task','private')")
 	exec(`INSERT INTO session_messages(id,session_id,role,content,turn_id,interrupted) VALUES
@@ -403,7 +404,8 @@ func TestPushBlockedPrefixLease(t *testing.T) {
 	db := noticeTestDB(t)
 	ctx := context.Background()
 	if _, err := db.Exec(`INSERT INTO users(id,subject) VALUES('bad','bad'),('good','good'),('gone','gone');
- INSERT INTO bots(user_id,id,name,avatar_file_id,avatar_filename) SELECT id,id,'Pai','asset','file' FROM users;
+ INSERT INTO agent_nodes(user_id,id,owner_subject,name,device_type) SELECT id,'host',subject,'Host','server' FROM users;
+ INSERT INTO bots(user_id,id,name,avatar_file_id,avatar_filename,host_node_id) SELECT id,id,'Pai','asset','file','host' FROM users;
  INSERT INTO bot_sessions(id,user_id,bot_id,title) SELECT id,id,id,'chat' FROM users;
  INSERT INTO session_messages(id,session_id,role,content,turn_id)
  SELECT n::text,CASE WHEN n=0 THEN 'gone' WHEN n=129 THEN 'good' ELSE 'bad' END,'assistant','reply',n::text FROM generate_series(0,129) n;
@@ -448,7 +450,8 @@ func TestPushDispatchPostgresMapping(t *testing.T) {
 	}
 	exec("INSERT INTO users(id,subject) VALUES($1,'identity-subject')", user)
 	exec("UPDATE users SET preferred_locale='zh-CN',profile_updated_at=now() WHERE id=$1", user)
-	exec("INSERT INTO bots(user_id,id,name,avatar_file_id,avatar_filename) VALUES($1,$2,'private name','asset','file')", user, bot)
+	exec("INSERT INTO agent_nodes(user_id,id,owner_subject,name,device_type) SELECT id,'host',subject,'Host','server' FROM users")
+	exec("INSERT INTO bots(user_id,id,name,avatar_file_id,avatar_filename,host_node_id) VALUES($1,$2,'private name','asset','file','host')", user, bot)
 	exec("INSERT INTO bot_sessions(id,user_id,bot_id,title) VALUES($1,$2,$3,'private title')", session, user, bot)
 	exec("INSERT INTO session_messages(id,session_id,role,content,turn_id) VALUES($1,$2,'assistant','Bearer private token',$3)", message, session, strings.Repeat("e", 32))
 	got := make(chan pushsdk.SendRequest, 2)

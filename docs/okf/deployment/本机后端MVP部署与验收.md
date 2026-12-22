@@ -32,27 +32,19 @@ generated:
 
 准备 Docker Compose v2、BuildKit 和 Python 3。`platform/` 内置 Identity、gateway、file-platform、event-platform/tools、push-platform。部署只需本仓及公开依赖；`NETWORK_BASE_DIR` 可选。维护者用 `python3 scripts/sync-platform-base.py --source /path/to/network-base` 从已提交快照单向更新，`--check` 离线扫描。[^snapshot]
 
-执行 `./deploy/local/up.sh` 生成配置并启动 `skiff-local`。`skiff-migrate` 成功校验数据库基线后才启动 Core。管理员在 `/operations/` 配置[服务提供商和系统双默认](../services/云端模型与受控登录.md)。[^deploy]
+执行 `./deploy/local/up.sh` 生成配置并启动 `skiff-local`。`skiff-migrate` 校验唯一数据库基线后才启动 Core。
 
 - **工作台**：`edge-nginx` 统一接入，`skiff-web` 提供[工作台](http://127.0.0.1:28130/)、登录、账号中心与[管理后台](http://127.0.0.1:28130/operations/)。验证码见[本机收件箱](http://127.0.0.1:28135/)。本机 `render.py` 配置的 OAuth2 闲置期限为 `skiff-client` 12 小时、`skiff-local-cli` 30 天。[^deploy]
 - **后台准入**：管理员先登录工作台，从「账号中心 → 管理后台」进入。`/operations`、`/skiff/operations` 及子路径先验证 SSO。访客、普通及禁用账号直接收到 HTTP 404，不跳转。[^deploy]
 - **私网探测**：Nginx 只通过内部位置 `/_internal/ops-auth` 访问 `identity-provider:18082/internal/admin-session`。`IDENTITY_INTERNAL_ADDR=:18082` 不映射到宿主机，不经 Gateway 暴露。常规身份监听 `:18081` 不挂载探测接口。[^deploy]
-- **核心业务与实时通知**：`skiff-server`（业务 API 与节点 WS）、`skiff-notification`（独立 SSE 实时与异步离线推送分发，路由 `/notifications/stream`）、`skiff-bot-runtime`（派派对话运行时，使用外部 CLI）、`skiff-cloud-node`（云电脑编排器）。
+- **核心业务与实时通知**：`skiff-server` 提供业务 API 与节点 WS；`skiff-notification` 独立处理 SSE 与离线推送。
 - **存储与基础服务**：`postgres`（PostgreSQL 16）、`redis`（事件广播总线）、`file-service`（`network-base` File Platform，永久保留 26 款普通与艾拉专属共 27 张受保护静态派派 PNG 头像、历史头像文件、私有用户头像及会话附件原件，用户头像和附件按显式生命周期清理）、`push-service`（独立 PostgreSQL push 库、自建离线推送）。
 
-派派工作区与云节点任务工作区分别挂载 `bot-workspaces` 与 `worker-workspaces`，由 Core 统一计量。云节点回环 `/healthz` 在 Core 鉴权与用户列表刷新成功后返回 200，刷新失败或超时转为未就绪。[^deploy]
-
-Core 通过内部网络调用 `http://skiff-cloud-node:8091/internal/cloud-uploads`，仅共享服务凭据，不挂载 Worker 卷。8091 不发布到宿主机。使用默认 Docker 账号容器模式；无账号工作区的本地执行模式不接收云上传。[^uploads]
-
-## 云电脑卷映射
-
-`up.sh` 单独构建 `skiff-user-cloud`，账号容器由 `skiff-cloud-node` 按需创建。默认 `SKIFF_CLOUD_USER_CONTAINER_MODE=docker`；Docker 引擎须支持 `volume-subpath`。编排器使用完整的 `<project>_worker-workspaces` 卷；[账号容器](../services/设备节点与Agent执行器.md#云电脑独立容器)只挂载该卷下 `.sandboxes/<user>/` 的 `workspace`、`runtime`、`tmp`、`skills`，分别映射为 `/workspace`、`/run/skiff`、`/tmp`、`/run/skills`。技能只读。Runtime 读写独立 `<project>_user-tool-homes` 卷，编排器在 `/data/user-tool-homes` 只读访问。账号容器只读挂载该卷的 `<user>` 子目录至 `/data/user-tool-home`（未登录时为空占位），以及 `<project>_cloud-agents` 卷的 `bin` 至 `/data/cloud-agents/bin`。[^deploy]
-
-使用 bind 时，`SKIFF_CLOUD_USER_CONTAINER_HOST_ROOT` 是宿主机上与编排器 `/data/worker-workspaces` 对应的绝对目录，须允许 UID/GID 1000 读写；挂载给用户的源路径由此目录加相同用户子路径得到。切换前停写并迁移原卷，不能把编排器内部路径当作宿主路径。资源限制与本地回退见[执行器配置](../../../node-runner/README.md#每用户轻容器)。[^deploy]
+新装生成独立的 `PAICO_SOURCE_SECRET`，已有来源标签的环境须受控沿用原标签密钥。`WORKSPACE_ROOT` 只为技能等业务文件保留；不挂载用户 CLI 目录、云电脑卷或 Docker Socket。
 
 # 账号开通与云端空间
 
-管理员执行 `python3 deploy/local/register_user.py user@skiff.test --name "User"`，脚本使用客户端 ID `identity-account-frontend` 登录引导管理员 `admin@skiff.test` 并调用 `POST /admin/users`，重复开户为幂等成功。用户登录使用 `login.py <email> --output <token-file>`；验收脚本先预注册测试账号。默认每用户 5 GiB 云空间，`SKIFF_DEFAULT_CLOUD_STORAGE_QUOTA_BYTES` 仅在首次初始化生效，后续在运维台按全局或用户调整。[^deploy]
+开源 Core 仅使用 Host v1。对话和个人记忆在本人桌面或独立 Server，执行可以派到另一台授权设备。登录后需接入就绪设备，以名称和宿主标识创建首派。文件落点初始为空。参见[本机部署说明](../../../deploy/local/README.md)。
 
 # 标准验收命令
 

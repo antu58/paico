@@ -154,7 +154,6 @@ func TestRuntimeChatStreamRequiresTerminalFrame(t *testing.T) {
 
 func TestChatStreamHTTPAuthoritativeCommitAndAccountIsolation(t *testing.T) {
 	a := platformTestApp(t)
-	configureTestCLI(a)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	var bus eventbus.Bus = &eventbus.Memory{}
@@ -166,7 +165,7 @@ func TestChatStreamHTTPAuthoritativeCommitAndAccountIsolation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	user, other := a.initUser(ctx, "stream-owner"), a.initUser(ctx, "stream-other")
+	user, other := a.testOwner(t, "stream-owner"), a.initUser(ctx, "stream-other")
 	var bot string
 	must(a.db.QueryRow("SELECT id FROM bots WHERE user_id=$1 AND kind='secretary'", user).Scan(&bot))
 	session := id()

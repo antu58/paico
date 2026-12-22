@@ -20,7 +20,6 @@ func TestSessionEngineSwitchHandoff(t *testing.T) {
 	ctx := context.Background()
 	a := platformTestApp(t)
 	t.Setenv("CONNECTOR_ENCRYPTION_KEY", strings.Repeat("a", 64))
-	configureTestCLI(a)
 	user := a.initUser(ctx, "platform-owner")
 	p := actor{UserID: user, Subject: "platform-owner", Expires: time.Now().Add(time.Hour)}
 	var bot string
@@ -290,7 +289,8 @@ func TestSessionEngineSwitchHandoff(t *testing.T) {
 	}
 
 	foreignBot := id()
-	exec(ctx, a.db, "INSERT INTO bots(user_id,id,name,avatar_file_id,avatar_filename) VALUES($1,$2,'other','file','avatar.webp')", user, foreignBot)
+	seedTestHost(ctx, a.db, user)
+	exec(ctx, a.db, "INSERT INTO bots(host_node_id,user_id,id,name,avatar_file_id,avatar_filename) VALUES('fixture-host',$1,$2,'other','file','avatar.webp')", user, foreignBot)
 	a.ensureBotFiles(user, foreignBot, "other", "", "")
 
 	// Every generation belongs to the same logical session and is removed.
@@ -396,7 +396,6 @@ func TestSessionEngineSwitchHandoff(t *testing.T) {
 func TestSessionPiResume(t *testing.T) {
 	a := platformTestApp(t)
 	ctx := t.Context()
-	configureTestCLI(a)
 	patch := switchProviderFixture(t, a)
 	patch(codexAccount, "alpha", "high")
 	user := a.initUser(ctx, "platform-owner")
@@ -542,7 +541,8 @@ func TestSessionHandoffHistoryBudget(t *testing.T) {
 		}
 	}
 	peer, key := id(), id()
-	exec(ctx, a.db, `INSERT INTO bots(user_id,id,name,avatar_file_id,avatar_filename) VALUES($1,$2,'peer','file','avatar.webp')`, user, peer)
+	seedTestHost(ctx, a.db, user)
+	exec(ctx, a.db, `INSERT INTO bots(host_node_id,user_id,id,name,avatar_file_id,avatar_filename) VALUES('fixture-host',$1,$2,'peer','file','avatar.webp')`, user, peer)
 	peerSession := a.createChatSession(ctx, a.db, p, peer, "peer")
 	exec(ctx, a.db, `INSERT INTO task_cards(user_id,id,from_bot_id,origin_session_id,origin_message_id,to_bot_id,target_session_id,root_id,status,description)
 		VALUES($1,$2,$3,$4,$5,$6,$7,$2,'running','private request')`, user, key, bot, session, card(), peer, peerSession)

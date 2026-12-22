@@ -124,7 +124,7 @@ func (a *app) dispatchDomainEvent(ctx context.Context, now time.Time, cooldown t
 		return false
 	}
 	must(err)
-	a.cloudAgentTx(ctx, func(t *sql.Tx) {
+	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, e.UserID)
 		err := t.QueryRowContext(ctx, `SELECT event_type,'skiff.events.'||event_type,created_at,payload FROM domain_event_outbox WHERE message_id=$1 AND published_at IS NULL FOR UPDATE`, e.MessageID).
 			Scan(&e.Type, &e.Subject, &e.OccurredAt, &e.Data)

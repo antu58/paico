@@ -216,11 +216,9 @@ func (a *app) answerApproval(w http.ResponseWriter, r *http.Request) {
 		var preflight *foregroundJob
 		if status == "allowed" {
 			bot := a.chatSessionBot(ctx, a.db, p, session)
-			if a.hosted(ctx, a.db, p.UserID, bot) {
-				preflight = &foregroundJob{p: p, bot: bot, session: session, messageID: approval, turn: id()}
-				if e := a.offerHost(ctx, preflight, "internal"); e.code != "" {
-					panic(e)
-				}
+			preflight = &foregroundJob{p: p, bot: bot, session: session, messageID: approval, turn: id()}
+			if e := a.offerHost(ctx, preflight, "internal"); e.code != "" {
+				panic(e)
 			}
 		}
 		tx(ctx, a.db, func(t *sql.Tx) {
@@ -231,7 +229,7 @@ func (a *app) answerApproval(w http.ResponseWriter, r *http.Request) {
 					panic(e)
 				}
 			}
-			decideAdmission(ctx, t, p, session, task, activity, approval, status)
+			decideAdmission(ctx, t, p, session, task, activity, approval, status, preflight)
 		})
 		a.foregroundDispatcher().signal()
 		jsonOut(w, 200, map[string]string{"status": status, "task_id": task, "activity_id": activity, "approval_id": approval})

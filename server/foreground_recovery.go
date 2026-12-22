@@ -121,6 +121,9 @@ func (a *app) recoverForegroundTurn(parent context.Context, j expiredForeground)
 		}
 		must(err)
 		expireApprovals(ctx, t, j.session, j.turn)
+		if card := turnCollaboration(ctx, t, j.p.UserID, j.session, j.turn); card != "" {
+			settleCard(ctx, t, j.p.UserID, card, "failed", "HOST_TIMEOUT", false)
+		}
 		err = t.QueryRowContext(ctx, `SELECT id FROM session_messages WHERE session_id=$1 AND turn_id=$2 AND role='assistant' AND status='sent' AND NOT EXISTS(SELECT FROM decisions d WHERE (d.session_id,d.id)=(session_messages.session_id,session_messages.id)) AND NOT interrupted AND reply_to_message_id IS NOT NULL LIMIT 1`, j.session, j.turn).Scan(&replyID)
 		if err == sql.ErrNoRows {
 			handoff = exists(ctx, t, deviceHandoff, j.session, j.turn)

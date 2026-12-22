@@ -29,7 +29,7 @@ var collabSecretPattern = regexp.MustCompile(`(?i)whsec_[a-f0-9]{32}|\b(?:sk-[a-
 var collabCredentialField = regexp.MustCompile(`(?i)(["']?\b(?:access[_-]?token|refresh[_-]?token|client[_-]?secret|api[_-]?key|token|password|passwd|secret|authorization|cookie)\b["']?\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;&}]+)`)
 
 func (a *app) receiptSafeText(s string) string {
-	s = collabSecretPattern.ReplaceAllString(redactWebhookText(s, a.runtimeSecret), "[redacted]")
+	s = collabSecretPattern.ReplaceAllString(redactWebhookText(s, a.sourceSecret), "[redacted]")
 	return collabCredentialField.ReplaceAllString(s, "${1}[redacted]")
 }
 
@@ -276,8 +276,7 @@ func (a *app) sendCollaboration(ctx context.Context, call callContext, i input) 
 			target = selected
 			if !directed {
 				target = id()
-				d := a.initialChat(ctx, t, user, to)
-				exec(ctx, t, `INSERT INTO bot_sessions(id,user_id,bot_id,title,source_bot_id,collaboration_id,chat_engine,chat_model,chat_thinking,chat_binding) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, target, user, to, title, call.Bot, key, d.Engine, d.Model, d.Thinking, d.Binding)
+				exec(ctx, t, `INSERT INTO bot_sessions(id,user_id,bot_id,title,source_bot_id,collaboration_id) VALUES($1,$2,$3,$4,$5,$6)`, target, user, to, title, call.Bot, key)
 			}
 			if task == "" && targetTaskID != "" {
 				task = targetTaskID

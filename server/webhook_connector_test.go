@@ -14,10 +14,9 @@ import (
 
 func TestUnifiedWebhookDirectionsPostgres(t *testing.T) {
 	a := platformTestApp(t)
-	configureTestCLI(a)
 	ctx := context.Background()
 	t.Setenv("CONNECTOR_ENCRYPTION_KEY", strings.Repeat("e", 64))
-	user := a.initUser(ctx, "platform-owner")
+	user := a.testOwner(t, "platform-owner")
 	var bot string
 	must(a.db.QueryRow("SELECT id FROM bots WHERE user_id=$1 AND kind='secretary'", user).Scan(&bot))
 	base := "/api/v1/bots/" + bot + "/connectors"
@@ -123,7 +122,7 @@ func TestUnifiedWebhookDirectionsPostgres(t *testing.T) {
 		t.Fatal("missing queued callback")
 	}
 	for _, status := range []string{"succeeded", "failed"} {
-		exec(ctx, a.db, `INSERT INTO workers(user_id,id,bot_id,node_id,engine,task,status) VALUES($1,$2,$3,'cloud','claude','test',$4)`, user, id(), bot, status)
+		exec(ctx, a.db, `INSERT INTO workers(user_id,id,bot_id,node_id,engine,task,status) VALUES($1,$2,$3,'fixture-host','claude','test',$4)`, user, id(), bot, status)
 		if !a.workConnectorWebhook(ctx) {
 			t.Fatal("missing member event")
 		}
@@ -147,8 +146,9 @@ func TestUnifiedWebhookDirectionsPostgres(t *testing.T) {
 	}
 	// Another member's completed worker cannot trigger this member's subscription.
 	other := id()
-	exec(ctx, a.db, `INSERT INTO bots(user_id,id,name,avatar_file_id,avatar_filename) VALUES($1,$2,'Other','a','a')`, user, other)
-	exec(ctx, a.db, `INSERT INTO workers(user_id,id,bot_id,node_id,engine,task,status) VALUES($1,$2,$3,'cloud','claude','test','succeeded')`, user, id(), other)
+	seedTestHost(ctx, a.db, user)
+	exec(ctx, a.db, `INSERT INTO bots(host_node_id,user_id,id,name,avatar_file_id,avatar_filename) VALUES('fixture-host',$1,$2,'Other','a','a')`, user, other)
+	exec(ctx, a.db, `INSERT INTO workers(user_id,id,bot_id,node_id,engine,task,status) VALUES($1,$2,$3,'fixture-host','claude','test','succeeded')`, user, id(), other)
 	if a.workConnectorWebhook(ctx) {
 		t.Fatal("cross-member event")
 	}

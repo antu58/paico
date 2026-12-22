@@ -29,7 +29,7 @@ func assertExternalMemory(t *testing.T, a *app, payload map[string]any) {
 		req := httptest.NewRequest("POST", "/internal/tools/"+c.name, strings.NewReader(c.args))
 		req.Header.Set("Authorization", "Bearer "+payload["token"].(string))
 		w := httptest.NewRecorder()
-		a.handler().ServeHTTP(w, req)
+		a.toolTestHandler().ServeHTTP(w, req)
 		if w.Code != 403 || strings.Contains(w.Body.String(), privateHome) || strings.Contains(w.Body.String(), privateQuote) {
 			t.Errorf("%s exposed memory or returned %d", c.name, w.Code)
 		}
@@ -40,7 +40,6 @@ func TestExternalIMMemoryBoundary(t *testing.T) {
 		for _, kind := range []string{"group", "p2p"} {
 			t.Run(channel+"/"+kind, func(t *testing.T) {
 				f := newIMFixture(t)
-				configureTestCLI(f.a)
 				seedPrivateMemory(f.a, f.p.UserID, f.bot)
 				seedPrivateTasks(t, f.a, f.p, f.bot)
 				_, session := f.submit(f.external(channel, kind), "公开问题")
@@ -65,7 +64,6 @@ func TestOwnerMemoryViewAndCommittedNotice(t *testing.T) {
 	f, _, mid := personalFixture(t)
 	a, p, bot := f.a, f.p, f.bots[0]
 	seedPrivateMemory(a, p.UserID, bot)
-	configureTestCLI(a)
 	token := personalUpkeepToken(f, f.origin)
 	for _, cap := range []string{f.sender, token} {
 		got := f.tool(cap, "read_memory_index", map[string]any{"query": privateHome}, 200)

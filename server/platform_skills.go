@@ -255,7 +255,6 @@ func (a *app) installRecommendedSkill(w http.ResponseWriter, r *http.Request) {
 	if r.Body != http.NoBody && r.ContentLength != 0 {
 		i = readInput(w, r)
 	}
-	defer a.quotaWriteLock(r.Context(), who(r).UserID)()
 	result, status := a.copyRecommended(r.Context(), who(r), safeID(r.PathValue("id")), "", i, "")
 	jsonOut(w, status, result)
 }
@@ -293,11 +292,6 @@ func (a *app) copyRecommended(ctx context.Context, p actor, key, slug string, i 
 		scope := i.def("scope", spec.Scope)
 		require(scope == "bot" || scope == "worker" || scope == "both", 400, "invalid scope")
 		files := readSkillFiles(skillDirectory(a.root, "_platform", "recommended-skills", spec.ID, "files"), spec.References)
-		incoming := int64(len(spec.Content))
-		for _, b := range files {
-			incoming += int64(len(b))
-		}
-		a.checkQuota(ctx, t, p.UserID, incoming)
 		exec(ctx, t, "INSERT INTO skills(user_id,id,name,description,scope,tags,recommended_roles,recommended_skill_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8)", p.UserID, newID, required(name), spec.Description, scope, pq.Array(spec.Tags), pq.Array(spec.Roles), spec.ID)
 		exec(ctx, t, "INSERT INTO skill_versions(user_id,skill_id,version,content_hash,source_type,source_ref,content,references_manifest) VALUES($1,$2,1,$3,'recommended',$4,$5,$6)", p.UserID, newID, digest(spec.Content), "recommended:"+spec.Slug, spec.Content, string(mustJSON(skillFileManifest(files))))
 		parent := skillDirectory(a.root, p.UserID, "skill-files", newID)

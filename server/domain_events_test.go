@@ -41,7 +41,7 @@ func TestWorkerDomainFactAndReceipt(t *testing.T) {
 			if !e.valid() || e.UserID != f.p.UserID {
 				t.Fatalf("invalid fact: %+v", e)
 			}
-			f.fact(`SELECT 1 WHERE (SELECT count(*) FROM domain_event_outbox)=3`)
+			f.fact(`SELECT 1 WHERE (SELECT count(*) FROM domain_event_outbox WHERE payload->>'worker_id'=$1)=3`, worker)
 			exec(ctx, a.db, "UPDATE bot_sessions SET status='idle',active_turn_id=NULL WHERE id=$1", f.origin)
 			if tc.legacy {
 				f.fact("SELECT 1 WHERE NOT EXISTS(SELECT FROM task_cards WHERE reply_to_card_id=$1)", worker)
@@ -51,27 +51,20 @@ func TestWorkerDomainFactAndReceipt(t *testing.T) {
 			drainDomainEvents(ctx, a)
 
 			d := a.collaborationDispatcher()
-			for i := 0; ; i++ {
-				j := d.claim(ctx)
-				if j == nil || j.Kind != "receipt" || j.WorkerID != worker || j.Attempts != i {
-					t.Fatalf("attempt %d: %+v", i, j)
-				}
-				var failure error
-				if tc.fails {
-					failure = errors.New("test model unavailable")
-				}
-				if !d.saveOutcome(j, chatModelReply{Text: "派派的答复"}, failure) {
-					t.Fatal("outcome not committed")
-				}
-				if !tc.fails || i+1 == receiptMaxAttempts {
-					// Replayed outcome and transport delivery after queue acknowledgement.
-					d.saveOutcome(j, chatModelReply{Text: "late"}, failure)
-					tx(ctx, a.db, func(t *sql.Tx) { DomainEventRouter{a, time.Minute}.Route(ctx, t, e, time.Now()) })
-					break
-				}
-				f.fact(`SELECT 1 WHERE NOT EXISTS(SELECT 1 FROM session_messages WHERE session_id=$1 AND role='assistant' AND content<>'')`, f.origin)
-				exec(ctx, a.db, "UPDATE task_cards SET available_at=now() WHERE id=$1", j.ID)
+			j := d.claim(ctx)
+			if j == nil || j.Kind != "receipt" || j.WorkerID != worker || j.Attempts != 0 {
+				t.Fatalf("missing receipt: %+v", j)
 			}
+			var failure error
+			if tc.fails {
+				failure = errors.New("test model unavailable")
+			}
+			if !d.saveOutcome(j, chatModelReply{Text: "派派的答复"}, failure) {
+				t.Fatal("outcome not committed")
+			}
+			// Replayed outcome and transport delivery after queue acknowledgement.
+			d.saveOutcome(j, chatModelReply{Text: "late"}, failure)
+			tx(ctx, a.db, func(t *sql.Tx) { DomainEventRouter{a, time.Minute}.Route(ctx, t, e, time.Now()) })
 			if d.claim(ctx) != nil {
 				t.Fatal("redelivery woke the Pai again")
 			}

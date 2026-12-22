@@ -109,7 +109,7 @@ func (a *app) claimHost(ctx context.Context, j *foregroundJob, interrupt bool) b
 		}
 		if interrupt {
 			stopped = a.stopChatTurnTx(ctx, t, j.p, j.session)
-		} else if exists(ctx, t, "SELECT FROM bot_sessions WHERE user_id=$1 AND id=$2 AND active_turn_id IS NOT NULL", j.p.UserID, j.session) {
+		} else if !exists(ctx, t, "SELECT"+a.foregroundReady()+foregroundAccountFree+" AND s.user_id=$1 AND m.id=$2", j.p.UserID, j.messageID) {
 			return
 		}
 		a.activateHost(ctx, t, j)
@@ -125,6 +125,7 @@ func (a *app) claimHost(ctx context.Context, j *foregroundJob, interrupt bool) b
 func (a *app) activateHost(ctx context.Context, t *sql.Tx, j *foregroundJob) {
 	x := j.host
 	e := x.offer.TurnEngine
+	x.call = callContext{host: x, Actor: j.p, Session: j.session, Bot: j.bot, Turn: j.turn, SourceMessageID: j.messageID, Permission: "plain_chat", ChatEngine: e.Engine}
 	changed(ctx, t, `UPDATE bot_sessions SET status='running',active_turn_id=$3,active_host_connection_id=$4,active_turn_expires_at=clock_timestamp()+interval '10 minutes',chat_engine=$5,chat_model=$6,chat_thinking=$7,engine_generation=$8,needs_you=skiff_session_pending(id),updated_at=now() WHERE user_id=$1 AND id=$2 AND active_turn_id IS NULL`, j.p.UserID, j.session, j.turn, x.frame.ConnectionID, e.Engine, e.Model, e.Thinking, e.EngineGeneration)
 }
 func (a *app) startHost(j *foregroundJob) {
@@ -148,7 +149,7 @@ func (a *app) startHost(j *foregroundJob) {
 		return
 	}
 	data := protocol.TurnStartPayload{TurnEngine: x.offer.TurnEngine, MemoryMode: "read_only", Resources: []json.RawMessage{}, History: []json.RawMessage{}, ExpiresAt: time.Now().Add(10 * time.Minute)}
-	x.call = callContext{host: x, Actor: p, Session: j.session, Bot: j.bot, Turn: j.turn, SourceMessageID: j.messageID, Until: data.ExpiresAt, Permission: "plain_chat", ChatEngine: data.Engine}
+	x.call.Until = data.ExpiresAt
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
 		require(a.hostOwns(ctx, t, x.n, x.frame) && x.live(ctx, t), 409, "expired turn")
@@ -169,13 +170,29 @@ func (a *app) startHost(j *foregroundJob) {
 		x.call.issueTools(hints)
 		data.AllowedTools = hints["allowed_tools"].([]string)
 		x.grant = data.AllowedTools
+		payload := map[string]any{"message": j.message}
 		data.Profile = one(ctx, t, `SELECT id,name,persona,summary,profile_seq FROM bots WHERE user_id=$1 AND id=$2`, p.UserID, j.bot)
 		if pass.direct {
 			mask := a.sourceMask(ctx, t, p.UserID)
-			raw := many(ctx, t, `SELECT role,content FROM (SELECT role,left(content,2048) content,created_at,id FROM session_messages m WHERE session_id=$1 AND status='sent' AND role IN ('user','assistant') AND NOT webhook_origin AND NOT (queue_input ?| array['source','sensitive']) AND created_at<(SELECT created_at FROM session_messages WHERE id=$2) ORDER BY created_at DESC,id DESC LIMIT 12) h ORDER BY created_at,id`, j.session, j.messageID)
+			raw := many(ctx, t, `SELECT role,content FROM (
+ SELECT m.role,left(m.content,2048) content,m.created_at,m.id FROM session_messages m
+ JOIN session_messages origin ON origin.session_id=m.session_id AND origin.id=coalesce(m.reply_to_message_id,m.id)
+ WHERE m.session_id=$1 AND m.status='sent' AND NOT m.interrupted AND m.history_audience='' AND NOT m.webhook_origin
+ AND NOT (m.queue_input ?| array['source','sensitive','secret_export_card','resource_card','failed_source'])
+ AND m.created_at<(SELECT created_at FROM session_messages WHERE id=$2)
+ AND NOT EXISTS(SELECT FROM decisions d WHERE d.session_id=m.session_id AND d.id=m.id)
+ AND ((`+ownerInput+` AND origin.status='sent' AND origin.history_audience='' AND NOT (origin.queue_input ? 'sensitive'))
+ OR m.role='assistant' AND (m.id=$3 OR EXISTS(SELECT FROM task_cards c WHERE c.user_id=$4 AND c.target_session_id=m.session_id
+ AND c.turn_id=m.turn_id AND c.origin IN ('owner_workbench','schedule') AND c.grant_ref IS NULL AND c.status='done')))
+ ORDER BY m.created_at DESC,m.id DESC LIMIT 12) h ORDER BY created_at,id`, j.session, j.messageID, welcomeMessageID(p.UserID), p.UserID)
 			must(json.Unmarshal(mask.json(raw), &data.History))
+			var role, content string
+			err := t.QueryRowContext(ctx, `SELECT role,content FROM (`+replyTargets+`) src WHERE session_id=$2 AND id=(SELECT queue_input->>'quoted_message_id' FROM session_messages WHERE id=$3 AND session_id=$2) AND reply_kind='message' AND history_audience=''`, p.UserID, j.session, j.messageID).Scan(&role, &content)
+			mustUnlessNoRows(err)
+			if err == nil {
+				payload["quote"] = map[string]string{"quoted_role": role, "reference_only": textPreview(a.searchRedact(mask.text(content)), 4000)}
+			}
 		}
-		payload := map[string]any{"message": j.message}
 		if files := j.options["local_files"]; files != nil {
 			payload["local_files"] = files
 		}
@@ -275,31 +292,17 @@ func (a *app) hostTurnFrame(ctx context.Context, n *nodeConn, m protocol.Message
 			}
 			return
 		}
-		accepted := false
-		tx(ctx, a.db, func(t *sql.Tx) {
-			userLock(ctx, t, p.UserID)
-			if !a.hostOwns(ctx, t, n, m) || !x.live(ctx, t) {
-				return
-			}
-			accepted = true
-			key := foregroundReplyID(m.SessionID, m.TurnID)
-			if finishPlainChatMessageTx(ctx, t, p, m.SessionID, m.TurnID, key, reply, ok) {
-				result.MessageID = key
-			}
-		})
-		if !accepted {
-			return
-		}
+		key := foregroundReplyID(m.SessionID, m.TurnID)
+		stored := a.persistReply(x, p, m.SessionID, m.TurnID, key, reply, ok)
 		l.mu.Lock()
 		delete(l.turns, m.TurnID)
 		l.mu.Unlock()
-		status := v.Status
-		if ok {
-			status = "completed"
+		if ok && !stored {
+			return
 		}
-		a.chatStreams.finish(p.UserID, m.SessionID, m.TurnID, status, result.MessageID)
-		a.foregroundDispatcher().signal()
-		a.collaborationDispatcher().signal()
+		if stored {
+			result.MessageID = key
+		}
 		n.sendHost(hostEnvelope(protocol.TurnCommitted, m, result))
 	}
 }

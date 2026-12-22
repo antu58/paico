@@ -13,7 +13,6 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -268,8 +267,8 @@ func TestSessionAttachmentsPostgres(t *testing.T) {
 	}
 	user, other, bot, otherBot, session, second := id(), id(), id(), id(), id(), id()
 	exec(ctx, db, `INSERT INTO users(id,subject) VALUES($1,'attachment-owner'),($2,'attachment-other')`, user, other)
-	exec(ctx, db, `INSERT INTO agent_nodes(user_id,id,owner_subject,name,device_type) VALUES($1,'cloud','attachment-owner','Cloud','cloud'),($2,'cloud','attachment-other','Cloud','cloud')`, user, other)
-	exec(ctx, db, `INSERT INTO bots(user_id,id,name,avatar_file_id,avatar_filename) VALUES($1,$2,'Bot','file','bot.webp'),($3,$4,'Other','file','bot.webp')`, user, bot, other, otherBot)
+	seedTestHost(ctx, db, user, other)
+	exec(ctx, db, `INSERT INTO bots(host_node_id,user_id,id,name,avatar_file_id,avatar_filename) VALUES('fixture-host',$1,$2,'Bot','file','bot.webp'),('fixture-host',$3,$4,'Other','file','bot.webp')`, user, bot, other, otherBot)
 	exec(ctx, db, `INSERT INTO bot_sessions(id,user_id,bot_id) VALUES($1,$3,$4),($2,$3,$4)`, session, second, user, bot)
 	fixture := &attachmentFileFixture{t: t, objects: map[string]*storedFixtureAttachment{}}
 	fileServer := httptest.NewServer(fixture)
@@ -278,67 +277,12 @@ func TestSessionAttachmentsPostgres(t *testing.T) {
 		t.Setenv(key, fileServer.URL)
 	}
 	t.Setenv("FILE_SEED_CLIENT_SECRET", "fixture-only")
-	var received []struct {
-		Message    string
-		Images     []chatImage
-		SessionKey string `json:"session_key"`
-	}
-	var receivedMu sync.Mutex
-	var retryAttempts, textRetryAttempts int
-	runtimeRoot := t.TempDir()
-	runtimeStarted, releaseRuntime := make(chan struct{}), make(chan struct{})
-	var releaseOnce sync.Once
-	runtime := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var body struct {
-			Message    string
-			Images     []chatImage
-			SessionKey string `json:"session_key"`
-		}
-		if json.NewDecoder(r.Body).Decode(&body) != nil {
-			t.Error("invalid runtime payload")
-			w.WriteHeader(400)
-			return
-		}
-		receivedMu.Lock()
-		received = append(received, body)
-		if strings.Contains(body.Message, "retry-text-only") {
-			textRetryAttempts++
-			if textRetryAttempts == 1 {
-				receivedMu.Unlock()
-				jsonOut(w, 503, map[string]string{"error": "fixture failure"})
-				return
-			}
-		}
-		if strings.Contains(body.Message, "retry-original-attachment") {
-			retryAttempts++
-			if retryAttempts == 1 {
-				receivedMu.Unlock()
-				jsonOut(w, 503, map[string]string{"error": "fixture failure"})
-				return
-			}
-		}
-		receivedMu.Unlock()
-		if strings.Contains(body.Message, "cancelled-turn") {
-			close(runtimeStarted)
-			<-releaseRuntime
-			// Simulate Claude writing its final history after the browser canceled
-			// its HTTP request and another client deleted the session.
-			dir := filepath.Join(runtimeRoot, user, "bots", bot, "rpc", body.SessionKey, "sessions")
-			if err := os.MkdirAll(dir, 0700); err != nil {
-				t.Error(err)
-			} else if err := os.WriteFile(filepath.Join(dir, "late.jsonl"), []byte("late attachment history"), 0600); err != nil {
-				t.Error(err)
-			}
-		}
-		jsonOut(w, 200, map[string]string{"text": "fixture analyzed attached content"})
-	}))
-	defer runtime.Close()
-	defer releaseOnce.Do(func() { close(releaseRuntime) })
-	a := &app{db: db, root: runtimeRoot, issuer: "https://identity.test", gatewayIP: "127.0.0.1", runtimeURL: runtime.URL, runtimeSecret: "fixture-runtime-only", calls: map[string]callContext{}}
-
-	configureTestCLI(a)
-	a.ensureBotFiles(user, bot, "Bot", "", "")
-	a.ensureBotFiles(other, otherBot, "Other", "", "")
+	a := &app{db: db, root: t.TempDir(), issuer: "https://identity.test", gatewayIP: "127.0.0.1", sourceSecret: digest(id()), calls: map[string]callContext{}}
+	p := actor{UserID: user, Subject: "attachment-owner", Expires: time.Now().Add(time.Hour)}
+	a.connectTestHost(t, p)
+	a.connectTestHost(t, actor{UserID: other, Subject: "attachment-other", Expires: p.Expires})
+	rt := setupQueueRuntime(t, a)
+	rt.failOnce = map[string]bool{"retry": true, "retry-text-only": true}
 	h := a.handler()
 	call := func(method, route, op, owner string, body io.Reader, mimeType string, status int) *httptest.ResponseRecorder {
 		t.Helper()
@@ -390,14 +334,15 @@ func TestSessionAttachmentsPostgres(t *testing.T) {
 	}
 	chat := func(session, bot, who, message string, ids []string, want int) *httptest.ResponseRecorder {
 		t.Helper()
-		b, _ := json.Marshal(map[string]any{"message": message, "session_id": session, "attachment_ids": ids})
+		b, _ := json.Marshal(map[string]any{"client_message_id": id(), "message": message, "session_id": session, "attachment_ids": ids})
 		return call("POST", "/api/v1/bots/"+bot+"/chat", "plainChat", who, bytes.NewReader(b), "application/json", want)
 	}
-	usage := func() cloudStorage { return a.cloudStorage(ctx, db, user) }
-	base := usage()
-	if base.QuotaBytes != defaultCloudQuotaBytes {
-		t.Fatal("default quota not 5 GiB")
+	usage := func() int64 {
+		var n int64
+		must(db.QueryRow("SELECT coalesce(sum(size_bytes),0) FROM session_attachments WHERE user_id=$1", user).Scan(&n))
+		return n
 	}
+	base := usage()
 	png, err := base64.StdEncoding.DecodeString("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aY1cAAAAASUVORK5CYII=")
 	if err != nil {
 		t.Fatal(err)
@@ -419,8 +364,8 @@ func TestSessionAttachmentsPostgres(t *testing.T) {
 		}
 	}
 	fixture.check(t, 1)
-	if draft.Kind != "image" || draft.MimeType != "image/png" || usage().UsedBytes != base.UsedBytes+int64(len(png)) {
-		t.Fatal("image type or quota mismatch")
+	if draft.Kind != "image" || draft.MimeType != "image/png" || usage() != base+int64(len(png)) {
+		t.Fatal("image type or size mismatch")
 	}
 	if !exists(ctx, db, `SELECT 1 FROM event_outbox WHERE user_id=$1 AND resource_id=$2 AND type='attachment.updated' AND payload->>'operation'='insert'`, user, draft.ID) {
 		t.Fatal("upload notification missing")
@@ -434,14 +379,8 @@ func TestSessionAttachmentsPostgres(t *testing.T) {
 	del(draft, owner, 204)
 	fixture.check(t, 0)
 	if usage() != base {
-		t.Fatal("cancel did not release exact quota")
+		t.Fatal("cancel did not release attachment bytes")
 	}
-	exec(ctx, db, "UPDATE users SET cloud_storage_quota_bytes=$2 WHERE id=$1", user, base.UsedBytes+int64(len(png))-1)
-	_, refused := upload("overflow.png", png, session, 413)
-	if !strings.Contains(refused.Body.String(), quotaExceededCode) || fixture.declarations != 1 {
-		t.Fatal("quota refusal created a file or omitted code")
-	}
-	exec(ctx, db, "UPDATE users SET cloud_storage_quota_bytes=$2 WHERE id=$1", user, base.QuotaBytes)
 	upload("too-large.bin", make([]byte, maxAttachmentBytes+1), session, 413)
 	fixture.check(t, 0)
 	image, _ := upload("pixel.png", png, session, 201)
@@ -466,16 +405,37 @@ func TestSessionAttachmentsPostgres(t *testing.T) {
 		}
 		exec(ctx, db, `DELETE FROM session_attachments WHERE id=$1`, key)
 	}
-	response := chat(session, bot, owner, "", []string{image.ID}, 200)
+	checkStart := func(session, message string, ids ...string) {
+		t.Helper()
+		req := rt.next(message)
+		if req.Session != session || len(req.start.Resources) != len(ids) {
+			t.Fatal("wrong attachment scope")
+		}
+		for _, key := range ids {
+			if !strings.Contains(req.Message, key) {
+				t.Fatal("resource missing")
+			}
+		}
+		for _, marker := range []string{"file_object_id", "isolated marker", "retry-original-attachment", "日志内容", base64.StdEncoding.EncodeToString(png)} {
+			if strings.Contains(req.Message, marker) {
+				t.Fatal("attachment bytes or storage identity leaked")
+			}
+		}
+		queueEventually(t, func() bool {
+			return exists(ctx, db, "SELECT FROM bot_sessions WHERE id=$1 AND active_turn_id IS NULL", session)
+		})
+	}
+	response := chat(session, bot, owner, "", []string{image.ID}, 202)
 	var turn struct {
-		Messages []struct {
+		Message struct {
 			Content     string
 			Attachments []attachmentMetadata
 		}
 	}
-	if json.Unmarshal(response.Body.Bytes(), &turn) != nil || len(turn.Messages) != 2 || turn.Messages[0].Content != "" || len(turn.Messages[0].Attachments) != 1 || turn.Messages[0].Attachments[0].ID != image.ID {
+	if json.Unmarshal(response.Body.Bytes(), &turn) != nil || turn.Message.Content != "" || len(turn.Message.Attachments) != 1 || turn.Message.Attachments[0].ID != image.ID {
 		t.Fatal("pure image message was not serialized")
 	}
+	checkStart(session, "", image.ID)
 	del(image, owner, 409)
 	chat(session, bot, owner, "reuse", []string{image.ID}, 409)
 	text := []byte(strings.Repeat("日志内容\n", 8000))
@@ -485,15 +445,13 @@ func TestSessionAttachmentsPostgres(t *testing.T) {
 		t.Fatal("unsafe or incomplete file download")
 	}
 	image2, _ := upload("second.png", png, second, 201)
-	chat(second, bot, owner, "analyze this", []string{image2.ID, file.ID}, 200)
-	chat(second, bot, owner, "follow up", nil, 200)
+	chat(second, bot, owner, "analyze this", []string{image2.ID, file.ID}, 202)
+	checkStart(second, "analyze this", image2.ID, file.ID)
+	chat(second, bot, owner, "follow up", nil, 202)
+	checkStart(second, "follow up")
 	fileOnly, _ := upload("file-only.txt", []byte("isolated marker"), second, 201)
-	chat(second, bot, owner, "", []string{fileOnly.ID}, 200)
-	receivedMu.Lock()
-	if len(received) != 4 || len(received[0].Images) != 1 || received[0].Images[0].Data != base64.StdEncoding.EncodeToString(png) || len(received[1].Images) != 1 || !strings.Contains(received[1].Message, "UTF-8 content truncated") || !strings.Contains(received[1].Message, "日志内容") || received[1].SessionKey != received[2].SessionKey || !strings.Contains(received[3].Message, "isolated marker") {
-		t.Error("wrong model input payload")
-	}
-	receivedMu.Unlock()
+	chat(second, bot, owner, "", []string{fileOnly.ID}, 202)
+	checkStart(second, "", fileOnly.ID)
 	messages := call("GET", "/api/v1/sessions/"+second+"/messages", "listChatSessionMessages", owner, nil, "", 200)
 	workspace := call("GET", "/api/v1/workspace", "workspaceSnapshot", owner, nil, "", 200)
 	for _, v := range []*httptest.ResponseRecorder{messages, workspace} {
@@ -530,31 +488,13 @@ func TestSessionAttachmentsPostgres(t *testing.T) {
 	cancelID := id()
 	exec(ctx, db, `INSERT INTO bot_sessions(id,user_id,bot_id) VALUES($1,$2,$3)`, cancelID, user, bot)
 	cancelImage, _ := upload("cancel.png", png, cancelID, 201)
-	p := actor{UserID: user, Subject: owner, Expires: time.Now().Add(time.Hour)}
-	cancelCtx, cancel := context.WithCancel(context.WithValue(ctx, contextKey{}, p))
-	defer cancel()
-	body, _ := json.Marshal(map[string]any{"session_id": cancelID, "message": "cancelled-turn", "attachment_ids": []string{cancelImage.ID}})
-	r := httptest.NewRequest("POST", "/", bytes.NewReader(body)).WithContext(cancelCtx)
-	r.SetPathValue("id", bot)
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		recoverHTTP(http.HandlerFunc(a.plainChat)).ServeHTTP(httptest.NewRecorder(), r)
-	}()
-	select {
-	case <-runtimeStarted:
-	case <-time.After(5 * time.Second):
-		t.Fatal("runtime did not start")
-	}
-	cancel()
+	rt.hold("cancelled-turn")
+	chat(cancelID, bot, owner, "cancelled-turn", []string{cancelImage.ID}, 202)
+	blocked := rt.next("cancelled-turn")
 	call("DELETE", "/api/v1/sessions/"+cancelID, "deleteChatSession", owner, nil, "", 204)
+	rt.aborted(blocked)
 	fixture.check(t, 3)
-	releaseOnce.Do(func() { close(releaseRuntime) })
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		t.Fatal("runtime cleanup did not finish")
-	}
+	rt.release("cancelled-turn")
 	if _, err := os.Stat(a.chatRuntimePath(p, bot, cancelID)); !os.IsNotExist(err) {
 		t.Fatal("deleted conversation's in-flight runtime history survived")
 	}
@@ -563,8 +503,9 @@ func TestSessionAttachmentsPostgres(t *testing.T) {
 	retrySession := id()
 	exec(ctx, db, `INSERT INTO bot_sessions(id,user_id,bot_id) VALUES($1,$2,$3)`, retrySession, user, bot)
 	retryFile, _ := upload("retry.txt", []byte("retry-original-attachment"), retrySession, 201)
-	storedBytes := usage().UsedBytes
-	failed := chat(retrySession, bot, owner, "retry", []string{retryFile.ID}, 503)
+	storedBytes := usage()
+	failed := chat(retrySession, bot, owner, "retry", []string{retryFile.ID}, 202)
+	checkStart(retrySession, "retry", retryFile.ID)
 	var failedInfo struct {
 		MessageID string `json:"message_id"`
 	}
@@ -572,28 +513,24 @@ func TestSessionAttachmentsPostgres(t *testing.T) {
 		t.Fatal("failed attachment turn not durable")
 	}
 	retryBody, _ := json.Marshal(map[string]string{"message_id": failedInfo.MessageID})
-	for range 2 {
-		call("POST", "/api/v1/sessions/"+retrySession+"/retry", "retryChatSession", owner, bytes.NewReader(retryBody), "application/json", 200)
+	retry := func(body []byte, status int) {
+		call("POST", "/api/v1/sessions/"+retrySession+"/retry", "retryChatSession", owner, bytes.NewReader(body), "application/json", status)
 	}
-	receivedMu.Lock()
-	attempts := retryAttempts
-	receivedMu.Unlock()
-	if attempts != 2 || usage().UsedBytes != storedBytes || !exists(ctx, db, `SELECT 1 FROM session_messages WHERE id=$1 AND status='sent'`, failedInfo.MessageID) || !exists(ctx, db, `SELECT 1 WHERE (SELECT count(*) FROM session_messages WHERE session_id=$1)=2`, retrySession) {
+	retry(retryBody, 202)
+	checkStart(retrySession, "retry", retryFile.ID)
+	retry(retryBody, 200)
+	if usage() != storedBytes || !exists(ctx, db, `SELECT 1 FROM session_messages WHERE id=$1 AND status='sent'`, failedInfo.MessageID) || !exists(ctx, db, `SELECT 1 WHERE (SELECT count(*) FROM session_messages WHERE session_id=$1)=2`, retrySession) {
 		t.Fatal("retry changed message or attachment identity, or invoked model twice")
 	}
 	// Text-only model requests likewise retry the original persisted message.
-	textFailed := chat(retrySession, bot, owner, "retry-text-only", nil, 503)
+	textFailed := chat(retrySession, bot, owner, "retry-text-only", nil, 202)
+	checkStart(retrySession, "retry-text-only")
 	if json.Unmarshal(textFailed.Body.Bytes(), &failedInfo) != nil || failedInfo.MessageID == "" || !exists(ctx, db, `SELECT 1 FROM session_messages WHERE role='assistant' AND queue_input->>'failed_source'=$1 AND status='failed'`, failedInfo.MessageID) {
 		t.Fatal("failed text message not marked")
 	}
 	textBody, _ := json.Marshal(map[string]string{"message_id": failedInfo.MessageID})
-	call("POST", "/api/v1/sessions/"+retrySession+"/retry", "retryChatSession", owner, bytes.NewReader(textBody), "application/json", 200)
-	receivedMu.Lock()
-	textAttempts := textRetryAttempts
-	receivedMu.Unlock()
-	if textAttempts != 2 {
-		t.Fatal("text retry did not invoke original prompt")
-	}
+	retry(textBody, 202)
+	checkStart(retrySession, "retry-text-only")
 	// A tool can commit a pending relationship before its model reply fails.
 	// Retrying the original turn preserves that exact actionable card.
 	proposalTurn, proposalMessage := id(), id()
@@ -612,7 +549,8 @@ func TestSessionAttachmentsPostgres(t *testing.T) {
 		t.Fatal("failed model reply lost pending relationship card")
 	}
 	retryProposal, _ := json.Marshal(map[string]string{"message_id": proposalMessage})
-	call("POST", "/api/v1/sessions/"+retrySession+"/retry", "retryChatSession", owner, bytes.NewReader(retryProposal), "application/json", 200)
+	retry(retryProposal, 202)
+	checkStart(retrySession, "relation fixture")
 	if !exists(ctx, db, `SELECT 1 FROM bot_sessions WHERE id=$1 AND needs_you AND EXISTS(SELECT FROM decisions WHERE session_id=$1 AND status='pending' AND payload_json->'proposal'->>'proposal_id'=$2)
 	AND (SELECT count(*) FROM decisions WHERE session_id=$1 AND payload_json->'card'->'relation'->>'proposal_id'=$2)=1`, retrySession, proposal.ProposalID) {
 		t.Fatal("retry cleared or duplicated the pending relationship card")
@@ -638,14 +576,14 @@ func TestSessionAttachmentsPostgres(t *testing.T) {
 	fixture.mu.Lock()
 	fixture.failDeleteID = lastMeta.Object.ID
 	fixture.mu.Unlock()
-	beforePartial := usage().UsedBytes
+	beforePartial := usage()
 	// A slow batch must not require a second database connection while
 	// already holding the account lock.
 	db.SetMaxOpenConns(1)
 	call("DELETE", "/api/v1/sessions/"+partial, "deleteChatSession", owner, nil, "", 503)
 	fixture.check(t, 4)
-	if exists(ctx, db, `SELECT 1 FROM session_attachments WHERE id=$1`, first.ID) || !exists(ctx, db, `SELECT 1 FROM session_attachments WHERE id=$1 AND deleting`, last.ID) || beforePartial-usage().UsedBytes != first.Size {
-		t.Fatal("partial deletion restored a dangling remote object reference or miscounted quota")
+	if exists(ctx, db, `SELECT 1 FROM session_attachments WHERE id=$1`, first.ID) || !exists(ctx, db, `SELECT 1 FROM session_attachments WHERE id=$1 AND deleting`, last.ID) || beforePartial-usage() != first.Size {
+		t.Fatal("partial deletion restored a dangling remote object reference or miscounted bytes")
 	}
 	get(first, owner, 404)
 	get(last, owner, 404)
@@ -660,7 +598,7 @@ func TestSessionAttachmentsPostgres(t *testing.T) {
 	call("DELETE", "/api/v1/bots/"+bot, "delete_bots", owner, nil, "", 204)
 	fixture.check(t, 0)
 	get(unsent, owner, 404)
-	if usage().UsedBytes != 0 || exists(ctx, db, "SELECT 1 FROM session_attachments WHERE user_id=$1", user) || !exists(ctx, db, "SELECT 1 FROM event_outbox WHERE user_id=$1 AND type='cloud_storage.updated'", user) {
+	if usage() != 0 || exists(ctx, db, "SELECT 1 FROM session_attachments WHERE user_id=$1", user) {
 		t.Fatal("member deletion did not release every attachment and runtime file")
 	}
 }

@@ -88,8 +88,8 @@ func (u reportUploads) accept(ctx context.Context, a *app, user, node, generatio
 		buffer = &reportUpload{check: writer, clean: make(chan bool, 1), sum: sha256.New(), total: m.ReportBytes}
 		u[m.WorkerID] = buffer
 		pattern := collabSecretPattern.String() + `|-----BEGIN [^-]*PRIVATE KEY-----|(?:bearer\s+|(?:token|secret|password|authorization|cookie|api[_-]?key|密码|密钥|令牌)["']?\s*[:=：]\s*)["']?[^\s"'\[]`
-		if a.runtimeSecret != "" {
-			pattern += "|" + regexp.QuoteMeta(a.runtimeSecret)
+		if a.sourceSecret != "" {
+			pattern += "|" + regexp.QuoteMeta(a.sourceSecret)
 		}
 		matcher := regexp.MustCompile(pattern)
 		go func(done chan<- bool) {
@@ -115,19 +115,9 @@ func (a *app) stageReportChunk(parent context.Context, user, node, generation st
 			stored = false
 		}
 	}() // disk/DB backpressure: discard, never publish a prefix
-	if m.ReportOffset == 0 {
-		token, err := a.tryStorageLease(ctx, user)
-		if err != nil {
-			return false
-		}
-		defer a.releaseWriter(token)
-	}
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, user)
 		if m.ReportOffset == 0 {
-			if !allowsStorage(storageSnapshot(ctx, t, user), m.ReportBytes) {
-				return
-			}
 			report := id()
 			exec(ctx, t, `INSERT INTO task_reports(user_id,report_id,worker_id,task_id,bot_id,session_id,task_epoch,filename,connection_id,reserved_bytes)
 				SELECT w.user_id,$5,w.id,w.task_id,w.bot_id,w.session_id,w.task_epoch,$6,$3,$7 FROM workers w
@@ -165,7 +155,6 @@ func commitReport(ctx context.Context, t *sql.Tx, user, node, generation string,
 	if count == 0 {
 		return false
 	}
-	exec(ctx, t, storageEventSQL, user)
 	return true
 }
 

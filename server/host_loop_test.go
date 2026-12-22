@@ -79,7 +79,7 @@ func TestHostLoop(t *testing.T)             { hostLoop(t, false) }
 func hostLoop(t *testing.T, drop bool) {
 	ctx := t.Context()
 	a := platformTestApp(t)
-	a.hostLogin = true
+
 	a.gatewayIP = "127.0.0.1"
 	a.liveBus = &eventbus.Memory{}
 	p := actor{Subject: "host-test", UserID: a.initUser(ctx, "host-test"), Expires: time.Now().Add(time.Hour)}
@@ -345,7 +345,7 @@ func hostLoop(t *testing.T, drop bool) {
 		r := f.call(p.Subject, "GET", "/bots/"+bot+"/memory", "getMemory", "")
 		return r.Code == 200 && r.Header().Get("Cache-Control") == "private, no-store" && strings.Contains(r.Body.String(), "中文周报")
 	})
-	if exists(ctx, a.db, `SELECT FROM memory_revisions WHERE bot_id=$1`, bot) {
+	if exists(ctx, a.db, "SELECT FROM pg_tables WHERE schemaname=current_schema() AND tablename IN ('memory_revisions','bot_memory_events','bot_memory_save_requests')") {
 		t.Fatal("memory copied")
 	}
 	seen := map[string]bool{}
@@ -487,7 +487,7 @@ func hostLoop(t *testing.T, drop bool) {
 		t.Fatal("local entry not readable")
 	}
 	assertProbeHTTP(t, f.call(p.Subject, "GET", "/bots/"+bot+"/memory?entry_id="+id(), "getMemory", ""), 404, "MEMORY_ENTRY_NOT_FOUND")
-	if strings.Contains(string(mustJSON(snapshot())), marker) || exists(ctx, a.db, `SELECT FROM session_messages WHERE content LIKE '%'||$1||'%' UNION ALL SELECT FROM event_outbox WHERE payload::text LIKE '%'||$1||'%' UNION ALL SELECT FROM memory_revisions WHERE bot_id=$2`, marker, bot) {
+	if strings.Contains(string(mustJSON(snapshot())), marker) || exists(ctx, a.db, `SELECT FROM session_messages WHERE content LIKE '%'||$1||'%' UNION ALL SELECT FROM event_outbox WHERE payload::text LIKE '%'||$1||'%'`, marker) {
 		t.Fatal("local memory copied to Core")
 	}
 	if _, err := os.Stat(filepath.Join(a.root, p.UserID, "bots", bot)); !os.IsNotExist(err) {

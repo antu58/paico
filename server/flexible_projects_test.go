@@ -63,8 +63,8 @@ func TestFlexibleProjectsAndLookup(t *testing.T) {
 	avatars.catalog = testAvatarCatalog(t)
 	a := &app{db: db, root: t.TempDir(), nodes: map[string]*nodeConn{}, calls: map[string]callContext{}, avatars: avatars}
 
-	p := actor{UserID: a.initUser(ctx, "owner"), Subject: "owner", Expires: time.Now().Add(time.Hour)}
-	other := a.initUser(ctx, "other")
+	p := actor{UserID: a.testOwner(t, "owner"), Subject: "owner", Expires: time.Now().Add(time.Hour)}
+	other := a.testOwner(t, "other")
 	request := func(fn http.HandlerFunc, method, body, pathID, nodeID string, status int) map[string]any {
 		t.Helper()
 		r := httptest.NewRequest(method, "/", strings.NewReader(body)).WithContext(context.WithValue(ctx, contextKey{}, p))
@@ -90,25 +90,18 @@ func TestFlexibleProjectsAndLookup(t *testing.T) {
 	if pr["code"] != "P-001" || len(pr["bot_ids"].([]any)) != 0 || pr["node_ids"] != nil {
 		t.Fatal(pr)
 	}
-	member := request(memberHandler, "POST", `{"description":"帮我开发客户归档系统"}`, "", "", 201)
+	member := request(memberHandler, "POST", `{"host_node_id":"fixture-host","description":"帮我开发客户归档系统"}`, "", "", 201)
 	bot := member["id"].(string)
 	if member["project_id"] != nil || member["group_id"] != nil || member["is_protected"] != nil || member["summary"] == "" {
 		t.Fatal(member)
 	}
 	path := a.root + "/" + p.UserID + "/bots/" + bot + "/MEMORY.md"
 	mem := func() string {
-		b, err := os.ReadFile(path)
-		must(err)
-		if strings.Contains(string(b), projectMemoryStart) {
-			t.Fatal("project mutation rewrote personal file")
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatal("project mutation wrote Core memory")
 		}
-		return string(b) + "\n" + strings.Join(a.projectNotes(ctx, db, p.UserID, bot), "\n")
+		return strings.Join(a.projectNotes(ctx, db, p.UserID, bot), "\n")
 	}
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0600)
-	must(err)
-	_, err = f.WriteString("我的独立记忆\n")
-	must(err)
-	must(f.Close())
 	request(projectUpdate, "PATCH", `{"member_relations":[{"bot_id":"`+bot+`","relation_description":"后端架构"}],"description":"客户归档背景","context_note":"# 公共约定\n文档目录 /docs"}`, project, "", 200)
 	assertMemory := func(values ...string) {
 		t.Helper()
@@ -121,7 +114,7 @@ func TestFlexibleProjectsAndLookup(t *testing.T) {
 			t.Fatal(mem())
 		}
 	}
-	assertMemory("我的独立记忆", "客户归档背景", "P-001", "后端架构")
+	assertMemory("客户归档背景", "P-001", "后端架构")
 	token := id() + id()
 	a.calls[token] = testOwnerToolTurn(ctx, a, p, bot)
 	cb := func(tool, body string, status int) string {
@@ -140,10 +133,8 @@ func TestFlexibleProjectsAndLookup(t *testing.T) {
 	if !exists(ctx, db, "SELECT 1 FROM bots WHERE user_id=$1 AND id=$2 AND name='开发派派' AND summary='开发及部署'", p.UserID, bot) {
 		t.Fatal("profile not updated")
 	}
-	soul, err := os.ReadFile(a.root + "/" + p.UserID + "/bots/" + bot + "/SOUL.md")
-	must(err)
-	if !strings.Contains(string(soul), "负责研发") {
-		t.Fatal(string(soul))
+	if !exists(ctx, db, "SELECT FROM bots WHERE id=$1 AND persona='负责研发'", bot) {
+		t.Fatal("profile persona not updated")
 	}
 	cb("update_self_profile", `{"bot_id":"`+id()+`","name":"other"}`, 403)
 	cb("update_project", `{"code":"P-001","name":"客户平台","description":"新目标"}`, 200)
@@ -199,6 +190,7 @@ func TestFlexibleProjectsAndLookup(t *testing.T) {
 		t.Fatal(pr)
 	}
 	exec(ctx, db, `INSERT INTO agent_nodes(user_id,id,owner_subject,name,device_type,supports_agents,allowed_repos,os_version) VALUES($1,'desktop',$2,'My computer','desktop',true,ARRAY['/fixture/Desktop'],'macOS 26.2'),($1,'phone',$2,'Phone','ios',true,'{}','iOS 26.2'),($3,'other-device','other','Other account','desktop',true,ARRAY['/private/other'],'Windows 10.0.22631')`, p.UserID, p.Subject, other)
+	exec(ctx, db, "UPDATE node_agents SET enabled=false,ready=false WHERE user_id=$1 AND node_id='fixture-host'", p.UserID)
 	route := a.resolveExecution(ctx, db, p, bot, "", "")
 	if route.Status != "agent_unavailable" || len(route.Options) != 0 || route.CanAssociate {
 		t.Fatal(route)
@@ -339,23 +331,9 @@ func TestFlexibleProjectsAndLookup(t *testing.T) {
 			t.Fatal("proposal wrote memory before confirmation")
 		}
 		answer(prop, "skip", 200)
-		if !strings.Contains(mem(), "暂不关联的项目位置") || !strings.Contains(mem(), skipped) || exists(ctx, db, "SELECT 1 FROM projects WHERE user_id=$1 AND name='产品方案'", p.UserID) {
-			t.Fatal("skipped location must be remembered without creating a project", mem())
-		}
 		answer(propose(body), "skip", 200)
-		prefix := "- " + time.Now().In(memoryZone).Format("2006-01-02") + " 暂不关联的项目位置："
-		lines := strings.Split(mem(), "\n")
-		if strings.HasPrefix(lines[0], "#") {
-			lines = lines[1:]
-		}
-		if len(lines) == 0 || !strings.HasPrefix(lines[0], prefix) {
-			t.Fatal("managed fact not prepended", mem())
-		}
-		if !exists(ctx, db, "SELECT 1 FROM bot_memory_events WHERE bot_id=$1 AND source_session_id=$2 AND action='remember' GROUP BY bot_id HAVING count(*)=1", bot, session) {
-			t.Fatal("skip must publish one memory event")
-		}
-		if strings.Count(mem(), skipped) != 1 {
-			t.Fatal("skip memory is not idempotent", mem())
+		if mem() != before || strings.Contains(mem(), skipped) || exists(ctx, db, "SELECT FROM projects WHERE user_id=$1 AND name='产品方案'", p.UserID) {
+			t.Fatal("skipped location persisted as project or Core memory")
 		}
 	}
 	prop = propose(`{"action":"link_existing","code":"P-003","name":"卡片新项目","relation_description":"接口设计","context_note":"# Shared\n契约"}`)
@@ -363,8 +341,8 @@ func TestFlexibleProjectsAndLookup(t *testing.T) {
 	if res["code"] != "P-004" || !strings.Contains(mem(), "接口设计") {
 		t.Fatal(res, mem())
 	}
-	if !exists(ctx, db, "SELECT 1 FROM projects WHERE user_id=$1 AND code='P-004' AND context_note=$2", p.UserID, "# Shared\n契约") || !strings.Contains(mem(), "暂不关联的项目位置") {
-		t.Fatal("new project context or private memory missing after project sync")
+	if !exists(ctx, db, "SELECT 1 FROM projects WHERE user_id=$1 AND code='P-004' AND context_note=$2", p.UserID, "# Shared\n契约") || strings.Contains(mem(), "暂不关联的项目位置") {
+		t.Fatal("project sync crossed the memory boundary")
 	}
 	// A group link never appends the proposal's project context.
 	group = request(a.projectGroups, "POST", `{"name":"测试组","context_note":"组原始信息"}`, "", "", 201)

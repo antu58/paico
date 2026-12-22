@@ -41,7 +41,7 @@ func (a *app) intake(ctx context.Context, t *sql.Tx, user, bot, channel, key, so
 	}
 	goal = required(goal)
 	require(len(goal) <= 32<<10, 400, "request too long")
-	a.checkQuota(ctx, t, user, int64(len(goal)))
+
 	p := actor{UserID: user}
 	must(t.QueryRowContext(ctx, "SELECT subject FROM users WHERE id=$1", user).Scan(&p.Subject))
 	lang := userLanguage(ctx, t, user)

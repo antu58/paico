@@ -177,23 +177,21 @@ func TestBotWebhooksPostgres(t *testing.T) {
 	must(migrate(db))
 	must(migrate(db))
 	t.Setenv("CONNECTOR_ENCRYPTION_KEY", strings.Repeat("a", 64))
-	a := &app{db: db, root: t.TempDir(), issuer: "https://skiff.example.test", gatewayIP: "127.0.0.1", calls: map[string]callContext{}, nodes: map[string]*nodeConn{}}
-	configureTestCLI(a)
+	a := &app{db: db, sourceSecret: digest(id()), root: t.TempDir(), issuer: "https://skiff.example.test", gatewayIP: "127.0.0.1", calls: map[string]callContext{}, nodes: map[string]*nodeConn{}}
 
 	p := actor{UserID: id(), Subject: "fixture-owner", Expires: time.Now().Add(time.Hour)}
 	other := actor{UserID: id(), Subject: "fixture-other", Expires: p.Expires}
 	for _, owner := range []actor{p, other} {
 		exec(ctx, db, "INSERT INTO users(id,subject) VALUES($1,$2)", owner.UserID, owner.Subject)
-		exec(ctx, db, "INSERT INTO agent_nodes(user_id,id,owner_subject,name,device_type,online,supports_agents,default_worker_engine) VALUES($1,'cloud',$2,'Cloud','cloud',true,true,'claude')", owner.UserID, owner.Subject)
-		exec(ctx, db, "INSERT INTO node_agents(user_id,node_id,id,engine,name,ready) VALUES($1,'cloud','default-claude','claude','Claude',true)", owner.UserID)
 	}
 	seedBot := func() string {
 		bot := id()
-		exec(ctx, db, "INSERT INTO bots(user_id,id,kind,name,avatar_file_id,avatar_filename) VALUES($1,$2,'project','Fixture','file','avatar.webp')", p.UserID, bot)
-		a.ensureBotFiles(p.UserID, bot, "Fixture", "", "")
+		seedTestHost(ctx, db, p.UserID)
+		exec(ctx, db, "INSERT INTO bots(host_node_id,user_id,id,kind,name,avatar_file_id,avatar_filename) VALUES('fixture-host',$1,$2,'project','Fixture','file','avatar.webp')", p.UserID, bot)
 		return bot
 	}
 	bot := seedBot()
+	a.connectTestHost(t, p)
 	h := a.handler()
 	request := func(method, path, op string, owner actor, body []byte, headers http.Header, remote string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(method, path, bytes.NewReader(body))

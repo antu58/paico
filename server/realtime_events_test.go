@@ -64,7 +64,6 @@ func TestCommittedWorkspaceEvents(t *testing.T) {
 	}
 	user, subject, project, bot, group, manager, session, msg := id(), "test-subject", id(), id(), id(), id(), id(), id()
 	exec(ctx, db, "INSERT INTO users(id,subject) VALUES($1,$2)", user, subject)
-	exec(ctx, db, "INSERT INTO agent_nodes(user_id,id,owner_subject,name,online,device_type) VALUES($1,'cloud',$2,'Cloud',true,'cloud')", user, subject)
 	app := &app{db: db, root: t.TempDir(), nodes: map[string]*nodeConn{}}
 
 	person := actor{Subject: subject, UserID: user, Expires: time.Now().Add(time.Hour)}
@@ -247,10 +246,12 @@ func TestCommittedWorkspaceEvents(t *testing.T) {
 	exec(ctx, db, "UPDATE projects SET name='Updated' WHERE user_id=$1 AND id=$2", user, project)
 	tx(ctx, db, func(tx *sql.Tx) {
 		exec(ctx, tx, "INSERT INTO project_groups(user_id,id,name) VALUES($1,$2,'Group')", user, group)
-		exec(ctx, tx, "INSERT INTO bots(user_id,id,name,avatar_file_id,avatar_filename) VALUES($1,$2,'Manager','file','avatar.webp')", user, manager)
+		seedTestHost(ctx, tx, user)
+		exec(ctx, tx, "INSERT INTO bots(host_node_id,user_id,id,name,avatar_file_id,avatar_filename) VALUES('fixture-host',$1,$2,'Manager','file','avatar.webp')", user, manager)
 	})
 	exec(ctx, db, "UPDATE project_groups SET name='Updated group' WHERE user_id=$1 AND id=$2", user, group)
-	exec(ctx, db, "INSERT INTO bots(user_id,id,name,avatar_file_id,avatar_filename) VALUES($1,$2,'Bot','file','avatar.webp')", user, bot)
+	seedTestHost(ctx, db, user)
+	exec(ctx, db, "INSERT INTO bots(host_node_id,user_id,id,name,avatar_file_id,avatar_filename) VALUES('fixture-host',$1,$2,'Bot','file','avatar.webp')", user, bot)
 	exec(ctx, db, "INSERT INTO project_bots(user_id,project_id,bot_id) VALUES($1,$2,$3)", user, project, bot)
 	exec(ctx, db, "UPDATE bots SET avatar='mascot:scallop' WHERE user_id=$1 AND id=$2", user, bot)
 	exec(ctx, db, "INSERT INTO bot_sessions(id,user_id,bot_id) VALUES($1,$2,$3)", session, user, bot)

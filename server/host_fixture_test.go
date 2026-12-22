@@ -1,0 +1,163 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/antu58/paico/packages/protocol"
+	"github.com/gorilla/websocket"
+)
+
+// Bind synthetic control-plane records to a real FK, without impersonating a connected host.
+func seedTestHost(ctx context.Context, q querier, users ...string) {
+	for _, user := range users {
+		exec(ctx, q, `INSERT INTO agent_nodes(user_id,id,owner_subject,name,device_type,host_protocol)
+ SELECT id,'fixture-host',subject,'Test host','server',1 FROM users WHERE id=$1 ON CONFLICT DO NOTHING`, user)
+	}
+}
+
+// Exercise callback capability checks without publishing an HTTP callback in Core.
+func (a *app) toolTestHandler() http.Handler {
+	m := http.NewServeMux()
+	m.HandleFunc("POST /internal/tools/{tool}", a.internalTool)
+	m.HandleFunc("POST /internal/v1/approvals", a.requestApproval)
+	m.Handle("/", a.handler())
+	return recoverHTTP(m)
+}
+
+func (a *app) testOwner(t *testing.T, sub string) string {
+	t.Helper()
+	ctx := t.Context()
+	p := actor{Subject: sub, UserID: a.initUser(ctx, sub), Expires: time.Now().Add(time.Hour)}
+	if !exists(ctx, a.db, "SELECT FROM bots WHERE user_id=$1", p.UserID) {
+		a.connectTestHost(t, p)
+		api := foregroundTestAPI{t: t, a: a, p: p}
+		api.call(a.firstPai, "POST", "", `{"name":"Test Pai","host_node_id":"fixture-host"}`, "", 201)
+		queueEventually(t, func() bool { h := a.hosts(ctx, a.db, p)["fixture-host"]; return h != nil && len(h.state.Bots) == 1 })
+	}
+	return p.UserID
+}
+
+// A protocol peer that acknowledges reservations. Tests explicitly drive the
+// outcome of each claimed job; the peer never makes model or provider calls.
+func (a *app) connectTestHost(t *testing.T, p actor) {
+	t.Helper()
+	if a.nodes == nil {
+		a.nodes = map[string]*nodeConn{}
+	}
+	done := make(chan struct{})
+	srv := httptest.NewServer(recoverHTTP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer close(done)
+		a.nodeSocket(w, r.WithContext(context.WithValue(r.Context(), contextKey{}, p)))
+	})))
+	t.Cleanup(srv.Close)
+	ws, _, err := websocket.DefaultDialer.Dial(strings.Replace(srv.URL, "http", "ws", 1)+"/ws/node", nil)
+	must(err)
+	t.Cleanup(func() { ws.Close(); <-done })
+	probes := []protocol.AgentProbeStatus{{Engine: "claude", Managed: true, Found: true, Runnable: true, Available: true, SupportsChat: true, Status: "ready", Version: "2.1.1"}}
+	must(ws.WriteJSON(protocol.Message{Type: "register", UserID: p.UserID, NodeID: "fixture-host", Name: "Test host", HostProtocol: 1, NodeVersion: currentTestNode, AgentProbes: &probes, Capabilities: &protocol.DeviceCapabilities{DeviceType: "server", SupportsAgents: true, MCPCapabilities: json.RawMessage(`[]`)}}))
+	if readAgentProbeFrame(t, ws).Type != "registered" {
+		t.Fatal("host registration failed")
+	}
+	must(ws.SetReadDeadline(time.Time{}))
+	var sendMu sync.Mutex
+	send := func(m protocol.Message) error { sendMu.Lock(); defer sendMu.Unlock(); return ws.WriteJSON(m) }
+	go func() {
+		tick := time.NewTicker(15 * time.Second)
+		defer tick.Stop()
+		for {
+			select {
+			case <-tick.C:
+				if send(protocol.Message{Type: "heartbeat", NodeVersion: currentTestNode}) != nil {
+					return
+				}
+			case <-done:
+				return
+			}
+		}
+	}()
+	go func() {
+		for {
+			var m protocol.Message
+			if ws.ReadJSON(&m) != nil {
+				return
+			}
+			var reply protocol.Message
+			switch m.Type {
+			case protocol.HostSync:
+				var sync protocol.HostSyncPayload
+				if json.Unmarshal(m.Payload, &sync) != nil {
+					return
+				}
+				s := protocol.HostStatePayload{RuntimeReady: true, Bots: []protocol.HostBotState{}}
+				for _, b := range sync.Bots {
+					s.Bots = append(s.Bots, protocol.HostBotState{ID: b.ID, HostEpoch: b.HostEpoch, State: "ready"})
+				}
+				reply = hostEnvelope(protocol.HostState, m, s)
+			case protocol.PaiPrepare:
+				reply = hostEnvelope(protocol.PaiPrepared, m, protocol.PaiPreparedPayload{OK: true})
+			case protocol.TurnStart, protocol.TurnCancel:
+				if v, ok := queuePeers.Load(a); ok {
+					v.(func(protocol.Message, func(protocol.Message) error))(m, send)
+				}
+				continue
+			case protocol.MemoryRead:
+				page := "仅用于记忆页的标记" + m.BotID
+				reply = hostEnvelope(protocol.MemoryResult, m, protocol.MemoryResultPayload{Content: &page, ContentHash: digest(page)})
+			case protocol.TurnOffer:
+				reply = hostEnvelope(protocol.TurnReady, m, protocol.TurnReadyPayload{OK: true})
+			default:
+				continue
+			}
+			if send(reply) != nil {
+				return
+			}
+		}
+	}()
+	queueEventually(t, func() bool { h := a.hosts(t.Context(), a.db, p)["fixture-host"]; return h != nil && h.project().Ready })
+}
+
+// Capture the actual Host v1 grant. Expose it only to test-only callback
+// assertions while its original card and connection are still live.
+func (a *app) startTestCard(t *testing.T, j *collaborationJob) (protocol.TurnStartPayload, string, func(string)) {
+	t.Helper()
+	type start struct {
+		frame protocol.Message
+		send  func(protocol.Message) error
+	}
+	started := make(chan start, 1)
+	queuePeers.Store(a, func(m protocol.Message, send func(protocol.Message) error) {
+		if m.Type == protocol.TurnStart {
+			started <- start{m, send}
+		}
+	})
+	defer queuePeers.Delete(a)
+	a.collaborationDispatcher().runJob(t.Context(), j)
+	var s start
+	select {
+	case s = <-started:
+	case <-time.After(4 * time.Second):
+		t.Fatal("card did not reach host")
+	}
+	var data protocol.TurnStartPayload
+	must(json.Unmarshal(s.frame.Payload, &data))
+	if !matchesHost(s.frame, j.hostJob.host.frame) || data.MessageID != j.ID {
+		t.Fatal("wrong card delivered")
+	}
+	token := digest(id())
+	a.callsMu.Lock()
+	a.calls[token] = j.hostJob.host.call
+	a.callsMu.Unlock()
+	return data, token, func(reply string) {
+		must(s.send(hostEnvelope(protocol.TurnFinish, s.frame, protocol.TurnFinishPayload{Status: "succeeded", Seq: 1, Text: &reply})))
+		queueEventually(t, func() bool {
+			return !exists(t.Context(), a.db, "SELECT FROM bot_sessions WHERE id=$1 AND active_turn_id=$2", j.Session, j.Turn)
+		})
+	}
+}

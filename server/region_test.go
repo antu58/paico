@@ -83,6 +83,8 @@ func TestRegionalWorkspace(t *testing.T) {
 				t.Fatal("incorrect regional defaults")
 			}
 			p := actor{UserID: profile.UserID, Subject: sub, Expires: time.Now().Add(time.Hour)}
+			a.connectTestHost(t, p)
+			call("POST", "/api/v1/bots/first", "createFirstPai", "", `{"name":"`+name+`","host_node_id":"fixture-host"}`, 201)
 			var bot string
 			must(a.db.QueryRow("SELECT id FROM bots WHERE user_id=$1 AND name=$2", p.UserID, name).Scan(&bot))
 			tx(ctx, a.db, func(tx *sql.Tx) {

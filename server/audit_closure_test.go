@@ -50,8 +50,7 @@ func TestAuditCoreSessionClosure(t *testing.T) {
 	defer runtime.Close()
 	avatars := newAvatarStore()
 	avatars.catalog = testAvatarCatalog(t)
-	a := &app{db: db, root: t.TempDir(), avatars: avatars, nodes: map[string]*nodeConn{}, calls: map[string]callContext{}, runtimeURL: runtime.URL, runtimeSecret: strings.Repeat("r", 32)}
-	configureTestCLI(a)
+	a := &app{db: db, root: t.TempDir(), avatars: avatars, nodes: map[string]*nodeConn{}, calls: map[string]callContext{}, runtimeURL: runtime.URL, sourceSecret: strings.Repeat("r", 32), runtimeSecret: strings.Repeat("r", 32)}
 
 	p := actor{Subject: "owner", UserID: a.initUser(ctx, "owner"), Expires: time.Now().Add(time.Hour)}
 	connect, closeNode := reauditSocket(t, a, p, "claude")

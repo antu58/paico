@@ -119,13 +119,12 @@ func TestAsyncNotificationsPostgres(t *testing.T) {
 	user, other := id(), id()
 	owner, outsider := "notification-owner", "notification-other"
 	exec(ctx, db, "INSERT INTO users(id,subject) VALUES($1,$2),($3,$4)", user, owner, other, outsider)
-	exec(ctx, db, `INSERT INTO agent_nodes(user_id,id,owner_subject,name,device_type) VALUES($1,'cloud',$2,'Cloud','cloud'),($3,'cloud',$4,'Cloud','cloud')`, user, owner, other, outsider)
 	a := &app{db: db, root: t.TempDir(), issuer: "https://identity.test", gatewayIP: "127.0.0.1", calls: map[string]callContext{}}
 
 	seedBot := func(name, kind string) string {
 		key := id()
-		exec(ctx, db, "INSERT INTO bots(user_id,id,name,kind,avatar_file_id,avatar_filename) VALUES($1,$2,$3,$4,'file','avatar.webp')", user, key, name, kind)
-		a.ensureBotFiles(user, key, name, "", "")
+		seedTestHost(ctx, db, user)
+		exec(ctx, db, "INSERT INTO bots(host_node_id,user_id,id,name,kind,avatar_file_id,avatar_filename) VALUES('fixture-host',$1,$2,$3,$4,'file','avatar.webp')", user, key, name, kind)
 		return key
 	}
 	secretary := seedBot("艾拉", "secretary")
@@ -147,7 +146,7 @@ func TestAsyncNotificationsPostgres(t *testing.T) {
 	session := seedSession(keep, "待删除会话")
 	seedWorker := func(bot, session string) string {
 		key := id()
-		exec(ctx, db, `INSERT INTO workers(user_id,id,bot_id,node_id,engine,task,session_id,status) VALUES($1,$2,$3,'cloud','claude','fixture',$4,'running')`, user, key, bot, session)
+		exec(ctx, db, `INSERT INTO workers(user_id,id,bot_id,node_id,engine,task,session_id,status) VALUES($1,$2,$3,'fixture-host','claude','fixture',$4,'running')`, user, key, bot, session)
 		return key
 	}
 	activeWorker := seedWorker(active, activeSession)
@@ -206,7 +205,12 @@ func TestAsyncNotificationsPostgres(t *testing.T) {
 	fileMeta := upload(files, filesSession)
 	upload(keep, session)
 	fixture.check(t, 4)
-	before := a.cloudStorage(ctx, db, user).UsedBytes
+	usage := func() int64 {
+		var n int64
+		must(db.QueryRow("SELECT coalesce(sum(size_bytes),0) FROM session_attachments WHERE user_id=$1", user).Scan(&n))
+		return n
+	}
+	before := usage()
 
 	// Clear fixture creation events before establishing a real HTTP SSE stream.
 	exec(ctx, db, "DELETE FROM event_outbox")
@@ -346,10 +350,10 @@ func TestAsyncNotificationsPostgres(t *testing.T) {
 		t.Fatal(string(raw))
 	}
 
-	// The operation returns 202 while the worker waits on a quota lease. A
+	// The operation returns 202 while the worker waits on the attachment lock. A
 	// second HTTP request must not start another deletion.
 	func() {
-		unlock := a.quotaWriteLock(ctx, user)
+		_, unlock := a.attachmentDeletionConn(ctx, user)
 		defer unlock()
 		var result map[string]string
 		must(json.Unmarshal(deleteBot(good, owner, "respond-async", 202), &result))
@@ -369,8 +373,8 @@ func TestAsyncNotificationsPostgres(t *testing.T) {
 		exists(ctx, db, "SELECT 1 FROM session_attachments WHERE user_id=$1 AND bot_id=$2", user, good) ||
 		exists(ctx, db, "SELECT 1 FROM bot_sessions WHERE id=$1", goodSession) ||
 		!exists(ctx, db, "SELECT 1 FROM projects WHERE user_id=$1 AND id=$2", user, project) ||
-		a.cloudStorage(ctx, db, user).UsedBytes >= before {
-		t.Fatal("member, attachments, project or quota did not converge")
+		usage() >= before {
+		t.Fatal("member, attachments, project or attachment size did not converge")
 	}
 	if _, err := os.Stat(filepath.Join(a.root, user, "bots", good)); !os.IsNotExist(err) {
 		t.Fatal("member directory was not cleaned")
@@ -429,18 +433,18 @@ func TestAsyncNotificationsPostgres(t *testing.T) {
 	}
 	retry(n.ID, owner, 409)
 
-	// Remote deletion failure must retain the original and quota, and
+	// Remote deletion failure must retain the original and attachment size, and
 	// restore the member instead of allowing DB cascade to orphan the file.
 	fixture.mu.Lock()
 	fixture.failDeleteID = fileMeta.Object.ID
 	fixture.mu.Unlock()
-	before = a.cloudStorage(ctx, db, user).UsedBytes
+	before = usage()
 	deleteBot(files, owner, "", 202)
 	failedFile := waitNotice("notification.created", "", files, "ATTACHMENT_CLEANUP_FAILED", 1, "pending")
 	assertRestored(files)
 	if !exists(ctx, db, "SELECT 1 FROM session_attachments WHERE user_id=$1 AND id=$2", user, fileMeta.ID) ||
-		a.cloudStorage(ctx, db, user).UsedBytes != before {
-		t.Fatal("failed remote cleanup released attachment metadata or quota")
+		usage() != before {
+		t.Fatal("failed remote cleanup released attachment metadata or attachment size")
 	}
 	fixture.check(t, 2)
 	retry(failedFile.ID, owner, 202)
@@ -488,31 +492,17 @@ func TestAsyncNotificationsPostgres(t *testing.T) {
 	}
 	fixture.check(t, 0)
 
-	// A disk cleanup error must not hard-delete the member. Exercise a local
-	// permissions failure on non-root runners; root bypasses the mode bits.
-	if os.Geteuid() != 0 {
-		diskBot := seedBot("磁盘成员", "project")
-		diskSession := seedSession(diskBot, "磁盘会话")
-		diskWorker := seedWorker(diskBot, diskSession)
-		exec(ctx, db, "UPDATE workers SET status='succeeded' WHERE user_id=$1 AND id=$2", user, diskWorker)
-		exec(ctx, db, "UPDATE task_cards SET status='done' WHERE reply_to_card_id=$1 AND status='pending'", diskWorker)
-		dir := filepath.Join(a.root, user, "bots", diskBot, "fixture")
-		must(os.MkdirAll(dir, 0700))
-		must(os.WriteFile(filepath.Join(dir, "result.txt"), []byte("fixture"), 0600))
-		must(os.Chmod(dir, 0500))
-		defer os.Chmod(dir, 0700)
-		deleteBot(diskBot, owner, "", 202)
-		disk := waitNotice("notification.created", "", diskBot, "STORAGE_CLEANUP_FAILED", 1, "pending")
-		assertRestored(diskBot)
-		if !exists(ctx, db, "SELECT 1 FROM workers WHERE user_id=$1 AND id=$2", user, diskWorker) {
-			t.Fatal("disk cleanup failure lost worker row")
-		}
-		must(os.Chmod(dir, 0700))
-		retry(disk.ID, owner, 202)
-		waitNotice("notification.updated", disk.ID, diskBot, "STORAGE_CLEANUP_FAILED", 1, "resolved")
-		waitToast("bot.delete", diskBot, "磁盘成员", disk.ID)
+	// Core never opens or recursively deletes a host's private directory.
+	diskBot := seedBot("磁盘成员", "project")
+	dir := filepath.Join(a.root, user, "bots", diskBot)
+	must(os.MkdirAll(dir, 0700))
+	marker := filepath.Join(dir, "MEMORY.md")
+	must(os.WriteFile(marker, []byte("private"), 0600))
+	deleteBot(diskBot, owner, "", 202)
+	waitToast("bot.delete", diskBot, "磁盘成员", "")
+	if b, err := os.ReadFile(marker); err != nil || string(b) != "private" {
+		t.Fatal("Core touched the private directory")
 	}
-
 	// A restart after accepting but before completing an operation converts
 	// its marker to a retryable failure once and does not replay deletion.
 	restartBot := seedBot("中断成员", "project")

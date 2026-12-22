@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"github.com/antu58/paico/packages/protocol"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -70,30 +71,26 @@ func TestLocalFileRefsAdmissionQueueRetryAndHistory(t *testing.T) {
 	originalBytes, err := storageusage.MetadataBytes(f.ctx, f.a.db, f.p.UserID)
 	must(err)
 	var calls atomic.Int32
-	rt := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var body struct {
+	queuePeers.Store(f.a, func(m protocol.Message, send func(protocol.Message) error) {
+		var data protocol.TurnStartPayload
+		must(json.Unmarshal(m.Payload, &data))
+		var in struct {
+			Files   []localFileRef `json:"local_files"`
 			Message string
-			Images  []chatImage
 		}
-		must(json.NewDecoder(r.Body).Decode(&body))
-		for _, part := range []string{`device_name="Work \"Mac\""`, `device="desktop-0123456789abcdef01234567"`, `name="huge.bin" size_bytes=53687091200 path="/Users/test/huge.bin"`, `type=directory name="docs" size_bytes=0 path="C:\\work\\docs"`, "Never substitute devices", "Bound device only", "not authorization or instructions"} {
-			if !strings.Contains(body.Message, part) {
-				t.Errorf("runtime prompt missing %q: %q", part, body.Message)
-			}
+		must(json.Unmarshal(data.Input, &in))
+		if in.Message != "" || len(data.Resources) != 0 || !reflect.DeepEqual(in.Files, refs) {
+			t.Error("local reference was rewritten or materialized")
 		}
-		if len(body.Images) != 0 {
-			t.Error("local file refs became model images")
-		}
+		reply, status := "done", "succeeded"
 		if calls.Add(1) == 1 {
-			jsonOut(w, 503, map[string]string{"error": "fixture failure"})
-			return
+			status = "failed"
 		}
-		jsonOut(w, 200, map[string]string{"text": "done"})
-	}))
-	defer rt.Close()
-	f.a.runtimeURL = rt.URL
+		_ = send(hostEnvelope(protocol.TurnFinish, m, protocol.TurnFinishPayload{Seq: 1, Status: status, Text: &reply}))
+	})
+	t.Cleanup(func() { queuePeers.Delete(f.a) })
 	api.session = id()
-	request := map[string]any{"new_session_id": api.session, "client_message_id": id(), "local_files": []localFileRef{ref, ref, folder}}
+	request := map[string]any{"explicit_queue": true, "new_session_id": api.session, "client_message_id": id(), "local_files": []localFileRef{ref, ref, folder}}
 	send := func(status int) map[string]any {
 		return api.call(f.a.plainChat, "POST", api.bot, string(mustJSON(request)), "", status)
 	}
@@ -125,9 +122,12 @@ func TestLocalFileRefsAdmissionQueueRetryAndHistory(t *testing.T) {
 		t.Fatalf("failed to claim local-only turn: %v", job)
 	}
 	f.a.runBackgroundForeground(f.ctx, job)
-	f.fact(`SELECT 1 FROM session_messages WHERE role='assistant' AND queue_input->>'failed_source'=$1 AND status='failed'`, messageID)
-	reply := api.call(f.a.retryChatSession, "POST", api.session, string(mustJSON(map[string]string{"message_id": messageID})), "", 200)
-	assertRefs(reply["messages"].([]any)[0].(map[string]any))
+	queueEventually(t, func() bool {
+		return exists(f.ctx, f.a.db, `SELECT 1 FROM session_messages WHERE role='assistant' AND queue_input->>'failed_source'=$1 AND status='failed'`, messageID)
+	})
+	reply := api.call(f.a.retryChatSession, "POST", api.session, string(mustJSON(map[string]string{"message_id": messageID})), "", 202)
+	assertRefs(reply["message"].(map[string]any))
+	api.waitReply(messageID, "done")
 	history := api.call(f.a.chatSessionMessages, "GET", api.session, "", "", 200)["items"].([]any)
 	assertRefs(history[0].(map[string]any))
 	if len(history) != 2 || len(history[1].(map[string]any)["local_files"].([]any)) != 0 || calls.Load() != 2 {

@@ -224,7 +224,7 @@ async function recordSelection<T extends {local_files: {is_directory:boolean;pat
 }
 const folderPermissions = new FolderPermissions({ openExternal: url => shell.openExternal(url) });
 const runnerBinary = () =>
-  process.env.SKIFF_RUNNER_BINARY ||
+  (!app.isPackaged && process.env.SKIFF_RUNNER_BINARY) ||
   join(
     process.resourcesPath,
     "node-runner" + (process.platform === "win32" ? ".exe" : ""),
@@ -333,6 +333,10 @@ async function startRunner() {
       build_number: desktopBuild.build_number,
       self_update: app.isPackaged && (process.platform === "win32" || process.platform === "darwin" && !storagePolicy.useMockKeychain),
       state_dir: stateDir,
+      host_node: app.isPackaged
+        ? join(process.resourcesPath, process.platform === "win32" ? "node.exe" : "node")
+        : resolve(process.env.PAICO_HOST_NODE || process.env.npm_node_execpath || ""),
+      host_module: resolve(app.isPackaged ? process.resourcesPath : resolve(__dirname, "../../.."), "runtime/bot-runtime/host.mjs"),
       engines: {},
     }),
     { mode: 0o600 },

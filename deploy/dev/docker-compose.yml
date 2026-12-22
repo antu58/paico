@@ -4,7 +4,7 @@ x-outbound-proxy: &outbound-proxy
   HTTP_PROXY: ${SKIFF_OUTBOUND_PROXY:-${HTTP_PROXY:-}}
   HTTPS_PROXY: ${SKIFF_OUTBOUND_PROXY:-${HTTPS_PROXY:-}}
   ALL_PROXY: ${ALL_PROXY:-}
-  NO_PROXY: &outbound-no-proxy ${SKIFF_OUTBOUND_NO_PROXY:-skiff-server,skiff-bot-runtime,skiff-cloud-node,identity-provider,gateway,file-service,push-service,postgres,redis,event-broker,127.0.0.1,localhost,::1}
+  NO_PROXY: &outbound-no-proxy ${SKIFF_OUTBOUND_NO_PROXY:-skiff-server,identity-provider,gateway,file-service,push-service,postgres,redis,event-broker,127.0.0.1,localhost,::1}
   http_proxy: ${SKIFF_OUTBOUND_PROXY:-${HTTP_PROXY:-}}
   https_proxy: ${SKIFF_OUTBOUND_PROXY:-${HTTPS_PROXY:-}}
   all_proxy: ${ALL_PROXY:-}
@@ -200,21 +200,12 @@ services:
       GATEWAY_IP: 172.31.57.10
       REDIS_ADDR: redis:6379
       REDIS_PASSWORD: ${REDIS_PASSWORD}
-      SKIFF_DEFAULT_CLOUD_STORAGE_QUOTA_BYTES: ${SKIFF_DEFAULT_CLOUD_STORAGE_QUOTA_BYTES:-5368709120}
-      BOT_WORKSPACES_DIR: /data/bot-workspaces
-      CLOUD_NODE_SECRET: ${CLOUD_NODE_SECRET:?run render.py}
-      MEMORY_UPKEEP_ENABLED: ${MEMORY_UPKEEP_ENABLED:-true}
-      MEMORY_UPKEEP_CHECK_INTERVAL: ${MEMORY_UPKEEP_CHECK_INTERVAL:-${MEMORY_UPKEEP_INTERVAL:-15m}}
+      WORKSPACE_ROOT: /data/bot-workspaces
       PAICO_DEFAULT_LOCALE: ${PAICO_DEFAULT_LOCALE:-zh-CN}
       PAICO_DEFAULT_TIMEZONE: ${PAICO_DEFAULT_TIMEZONE:-}
-      MEMORY_UPKEEP_TIMEZONE: ${MEMORY_UPKEEP_TIMEZONE:-Asia/Shanghai}
-      MEMORY_UPKEEP_HOUR: ${MEMORY_UPKEEP_HOUR:-3}
-      MEMORY_UPKEEP_COOLDOWN: ${MEMORY_UPKEEP_COOLDOWN:-6h}
-      MEMORY_UPKEEP_PRESSURE_RATIO: ${MEMORY_UPKEEP_PRESSURE_RATIO:-0.85}
-      BOT_RUNTIME_URL: http://skiff-bot-runtime:8090
-      NO_PROXY: skiff-server,skiff-bot-runtime,skiff-cloud-node,identity-provider,127.0.0.1,localhost,::1
-      no_proxy: skiff-server,skiff-bot-runtime,skiff-cloud-node,identity-provider,127.0.0.1,localhost,::1
-      BOT_RUNTIME_SECRET: ${BOT_RUNTIME_SECRET:?run render.py}
+      NO_PROXY: skiff-server,identity-provider,127.0.0.1,localhost,::1
+      no_proxy: skiff-server,identity-provider,127.0.0.1,localhost,::1
+      PAICO_SOURCE_SECRET: ${PAICO_SOURCE_SECRET:?run render.py}
       PAICO_SECRET_STORE: ${PAICO_SECRET_STORE:-local}
       PAICO_SECRET_MASTER_KEY: ${PAICO_SECRET_MASTER_KEY:-}
       CONNECTOR_ENCRYPTION_KEY: ${CONNECTOR_ENCRYPTION_KEY:?run up.sh}
@@ -229,7 +220,6 @@ services:
       - bot-workspaces:/data/bot-workspaces
     networks:
       backend: {ipv4_address: "172.31.57.12"}
-      runtime: {}
     depends_on:
       event-init: {condition: service_completed_successfully}
       skiff-migrate: {condition: service_completed_successfully}
@@ -355,95 +345,6 @@ services:
     tmpfs: [/tmp]
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
-  skiff-bot-runtime:
-    init: true
-    restart: unless-stopped
-    build:
-      context: ../../runtime/bot-runtime
-    environment:
-      <<: *outbound-proxy
-      BOT_RUNTIME_SECRET: ${BOT_RUNTIME_SECRET:?run render.py}
-      SKIFF_CALLBACK_URL: http://skiff-server:8080
-      CLOUD_CLI_APPROVAL_MODE: ${CLOUD_CLI_APPROVAL_MODE:-prompt}
-      CLOUD_CLI_APPROVAL_SECONDS: ${CLOUD_CLI_APPROVAL_SECONDS:-150}
-      BOT_WORKSPACES_DIR: /data/bot-workspaces
-      CLOUD_AGENTS_DIR: /data/cloud-agents
-      SKIFF_USER_TOOL_HOMES_DIR: /data/user-tool-homes
-      SKIFF_USER_CLI_HOMES_DIR: /data/user-cli-homes
-      BOT_RUNTIME_TURN_SECONDS: ${BOT_RUNTIME_TURN_SECONDS:-480}
-    volumes:
-      - bot-workspaces:/data/bot-workspaces
-      - ${SKIFF_SECRETS_DIR:?}/../cloud-agents:/data/cloud-agents
-      - user-cli-homes:/data/user-cli-homes
-      - user-tool-homes:/data/user-tool-homes
-    networks: [runtime]
-    healthcheck:
-      test: [CMD, env, -u, http_proxy, -u, HTTP_PROXY, -u, https_proxy, -u, HTTPS_PROXY, -u, all_proxy, -u, ALL_PROXY, wget, -qO-, "http://127.0.0.1:8090/healthz"]
-      interval: 2s
-      timeout: 3s
-      retries: 30
-    read_only: true
-    tmpfs: [/tmp, "/run/paico-pi:uid=1000,gid=1000,mode=0700,size=512m,noexec,nosuid,nodev"]
-    cap_drop: [ALL]
-    security_opt: [no-new-privileges:true]
-    mem_limit: 1024m
-    cpus: 2
-    pids_limit: 256
-
-  # Build target only; the supervisor creates and stops per-account siblings.
-  skiff-user-cloud:
-    profiles: [build]
-    image: ${SKIFF_CLOUD_USER_CONTAINER_IMAGE:-${COMPOSE_PROJECT_NAME}-user-cloud:local}
-    build:
-      context: ../../runtime/bot-runtime
-      dockerfile: ../../node-runner/user-sandbox.Dockerfile
-
-  skiff-cloud-node:
-    init: true
-    restart: unless-stopped
-    stop_grace_period: 90s
-    group_add: ["${SKIFF_DOCKER_SOCKET_GID:-0}"]
-    build:
-      context: ../..
-      dockerfile: node-runner/Dockerfile
-    environment:
-      <<: *outbound-proxy
-      CORE_SERVICE_URL: http://skiff-server:8080
-      CLOUD_NODE_SECRET: ${CLOUD_NODE_SECRET:?run render.py}
-      WORKER_WORKSPACES_DIR: /data/worker-workspaces
-      SKIFF_USER_TOOL_HOMES_DIR: /data/user-tool-homes
-      SKIFF_USER_CLI_HOMES_DIR: /data/user-cli-homes
-      SKIFF_CLOUD_USER_CONTAINER_MODE: ${SKIFF_CLOUD_USER_CONTAINER_MODE:-docker}
-      SKIFF_CLOUD_USER_CONTAINER_IMAGE: ${SKIFF_CLOUD_USER_CONTAINER_IMAGE:-${COMPOSE_PROJECT_NAME}-user-cloud:local}
-      SKIFF_CLOUD_USER_CONTAINER_CPUS: ${SKIFF_CLOUD_USER_CONTAINER_CPUS:-2}
-      SKIFF_CLOUD_USER_CONTAINER_MEMORY: ${SKIFF_CLOUD_USER_CONTAINER_MEMORY:-2g}
-      SKIFF_CLOUD_USER_CONTAINER_PIDS: ${SKIFF_CLOUD_USER_CONTAINER_PIDS:-256}
-      SKIFF_CLOUD_USER_CONTAINER_IDLE_SECONDS: ${SKIFF_CLOUD_USER_CONTAINER_IDLE_SECONDS:-900}
-      SKIFF_CLOUD_USER_CONTAINER_HOST_ROOT: ${SKIFF_CLOUD_USER_CONTAINER_HOST_ROOT:-}
-      SKIFF_CLOUD_USER_CONTAINER_TOOLS_VOLUME: ${COMPOSE_PROJECT_NAME}_user-tool-homes
-      SKIFF_CLOUD_USER_CONTAINER_WORKER_VOLUME: ${COMPOSE_PROJECT_NAME}_worker-workspaces
-      SKIFF_CLOUD_USER_CONTAINER_HOST_AGENTS: ${SKIFF_SECRETS_DIR:?}/../cloud-agents
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock
-      - ${SKIFF_CLOUD_USER_CONTAINER_HOST_ROOT:-worker-workspaces}:/data/worker-workspaces
-      - ${SKIFF_SECRETS_DIR:?}/../cloud-agents:/data/cloud-agents:ro
-      - user-cli-homes:/data/user-cli-homes:ro
-      - user-tool-homes:/data/user-tool-homes:ro
-    networks: [runtime]
-    depends_on:
-      skiff-server: {condition: service_healthy}
-    healthcheck:
-      test: [CMD, node, -e, "require('node:http').get('http://127.0.0.1:8091/healthz', r=>{r.resume();process.exitCode=r.statusCode===200?0:1}).on('error',()=>{process.exitCode=1})"]
-      interval: 5s
-      timeout: 3s
-      retries: 6
-    read_only: true
-    tmpfs: [/tmp]
-    cap_drop: [ALL]
-    security_opt: [no-new-privileges:true]
-    mem_limit: 1024m
-    pids_limit: 256
-
   file-service:
     restart: unless-stopped
     mem_limit: 256m
@@ -478,15 +379,11 @@ networks:
   backend:
     ipam:
       config: [{subnet: 172.31.57.0/24, ip_range: 172.31.57.128/25}]
-  runtime:
 
 volumes:
-  user-cli-homes:
-  user-tool-homes:
   event-data:
   event-config:
   postgres-data:
   redis-data:
   bot-workspaces:
-  worker-workspaces:
   file-data:

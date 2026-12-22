@@ -45,7 +45,7 @@ func (a *app) answerQuote(ctx context.Context, t *sql.Tx, j *foregroundJob, deli
 		return false
 	}
 	require(delivery == "queue" && files == 0 && strings.TrimSpace(j.message) != "", 400, "text answer required")
-	a.checkQuota(ctx, t, j.p.UserID, int64(len(j.message)))
+
 	switch kind {
 	case "task-question":
 		a.answerTaskQuestion(ctx, t, j.p, j.session, mid, task, "", j.message)

@@ -92,7 +92,7 @@ func (a *app) routeToActiveTaskSession(ctx context.Context, call callContext, i 
 		target, project, workerID = resolveActiveTaskTarget(ctx, t, user, call.Bot, call.Session, i, false)
 		require(project == "" || a.projectAccess(ctx, t, call.Actor, project), 403, "project access denied")
 		messageID = id()
-		a.checkQuota(ctx, t, user, int64(len(body)))
+
 		status = "queued"
 		binding := input{}
 		if x := call.host; x != nil {

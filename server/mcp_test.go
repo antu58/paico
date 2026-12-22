@@ -239,7 +239,7 @@ func TestMCPResourceAndActions(t *testing.T) {
 		r := httptest.NewRequest("POST", "/internal/tools/list_mcp_actions", bytes.NewReader(mustJSON(map[string]any{"query": q, "offset": 0})))
 		r.Header.Set("Authorization", "Bearer "+token)
 		w := httptest.NewRecorder()
-		a.handler().ServeHTTP(w, r)
+		a.toolTestHandler().ServeHTTP(w, r)
 		if w.Code != status {
 			t.Fatalf("find status %d", w.Code)
 		}

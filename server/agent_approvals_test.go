@@ -36,7 +36,7 @@ func TestApprovalExpiredBeforeCard(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		f.a.handler().ServeHTTP(out, r)
+		f.a.toolTestHandler().ServeHTTP(out, r)
 	}()
 	// Observe the actual PostgreSQL waiter before crossing its deadline.
 	deadline := time.Now().Add(3 * time.Second)
@@ -94,7 +94,7 @@ func TestProjectlessTaskAndLiveApprovals(t *testing.T) {
 				bad := httptest.NewRequest("POST", "/internal/v1/approvals", strings.NewReader(string(mustJSON(map[string]string{"operation": "tool", "target": "skiff", "action": action}))))
 				bad.Header.Set("Authorization", "Bearer "+token)
 				out := httptest.NewRecorder()
-				a.handler().ServeHTTP(out, bad)
+				a.toolTestHandler().ServeHTTP(out, bad)
 				if out.Code != 400 {
 					t.Fatal(out.Code, out.Body)
 				}
@@ -105,7 +105,7 @@ func TestProjectlessTaskAndLiveApprovals(t *testing.T) {
 		r.Header.Set("Authorization", "Bearer "+token)
 		w := httptest.NewRecorder()
 		done := make(chan struct{})
-		go func() { defer close(done); a.handler().ServeHTTP(w, r) }()
+		go func() { defer close(done); a.toolTestHandler().ServeHTTP(w, r) }()
 		var activity, approval, task, code string
 		for n := 0; n < 100; n++ {
 			err := a.db.QueryRow(`SELECT m.id,(m.payload_json->'card')->>'approval_id',i.id,i.code FROM decisions m JOIN items i ON i.id=(m.payload_json->'card')->>'task_id' WHERE m.turn_id=$1 AND m.status='pending' AND i.project_id IS NULL`, turn).Scan(&activity, &approval, &task, &code)
@@ -208,7 +208,7 @@ func TestApprovalRechecksTurn(t *testing.T) {
 			req := httptest.NewRequest("POST", "/internal/v1/approvals", strings.NewReader(`{"operation":"command","target":"workspace","timeout_seconds":10}`))
 			req.Header.Set("Authorization", "Bearer "+f.sender)
 			w, done := httptest.NewRecorder(), make(chan struct{})
-			go func() { defer close(done); f.a.handler().ServeHTTP(w, req) }()
+			go func() { defer close(done); f.a.toolTestHandler().ServeHTTP(w, req) }()
 			var activity, approval, task string
 			for n := 0; n < 200; n++ {
 				err := f.a.db.QueryRow(`SELECT id,target_id,task_id FROM decisions WHERE turn_id=$1 AND status='pending'`, c.Turn).Scan(&activity, &approval, &task)

@@ -66,22 +66,23 @@ def contracts():
     source = (ROOT / 'server/main.go').read_text(encoding='utf-8')
     routes = set(re.findall(r'add\("(\w+)", (?:base\+"|"/api/v1)(/[^"]+)"', source))
     for method, paths in {
-        'GET': ['/me/token-usage', '/chat-resources', '/mcp-servers', '/bots/{id}/skills', '/cloud/agents', '/workspace', '/bots/{id}/connectors', '/bots/{id}/memory', '/sessions/{id}/messages', '/tasks',
+        'GET': ['/nodes/{nodeId}', '/mcp-servers', '/bots/{id}/skills', '/workspace/delta', '/workspace', '/bots/{id}/connectors', '/bots/{id}/memory', '/sessions/{id}/messages', '/tasks',
                 '/workers', '/workers/{id}', '/nodes', '/collaborations', '/schedules',
                 '/me/memory-upkeep', '/secrets', '/bots/{id}/sessions'],
         'POST': ['/nodes/{nodeId}/update', '/mcp-servers', '/bots/{id}/skills', '/bots/{id}/sessions', '/bots/{id}/chat', '/sessions/{id}/stop',
-                 '/bots/{id}/memory', '/bots/{id}/connectors', '/webhooks/inbound/{publicId}',
+                 '/bots/first', '/bots/{id}/connectors', '/webhooks/inbound/{publicId}',
                  '/sessions/{id}/approvals/{approval}',
                  '/bots/{id}/workers', '/workers/{id}/cancel', '/collaborations/{id}/cancel',
                  '/schedules/{id}/run', '/notifications/visibility', '/secrets', '/secrets/{id}/reveal'],
-        'PATCH': ['/cloud/preferences', '/mcp-servers/{id}', '/secrets/{id}', '/tasks/{id}'],
+        'PATCH': ['/account/upload-target', '/mcp-servers/{id}', '/secrets/{id}', '/tasks/{id}'],
         'DELETE': ['/mcp-servers/{id}', '/bots/{id}/skills/{skill}', '/sessions/{id}', '/bots/{id}/connectors/{connectorId}', '/schedules/{id}', '/secrets/{id}'],
     }.items():
         require(all((method, p) in routes for p in paths), '服务端路由契约已变化')
     admin = (ROOT / 'server/admin_auth.go').read_text(encoding='utf-8')
-    require('{"GET", base + "/cloud-providers"' in admin and
-            not any(path.startswith('/cloud/agents') and method != 'GET' for method, path in routes),
-            '服务提供商读写边界已变化')
+    require('/cloud-' not in admin and not any(
+        path.startswith(('/cloud/', '/chat-resources', '/me/token-usage')) or
+        path == '/bots/{id}/memory' and method != 'GET' for method, path in routes),
+        '开源宿主契约不允许云管理或记忆写入')
     require(all(fragment in source for fragment in (
         '"projects"', '"bots"', '"skills"', 'add("PATCH", path+"/{id}", "update_"', 'add("POST", path, "create_"', 'add("GET", path+"/{id}", "get_"',
         'add("DELETE", path+"/{id}", "delete_"', '"/notifications/stream"'))

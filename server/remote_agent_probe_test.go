@@ -25,7 +25,6 @@ func newAgentProbeFixture(t *testing.T) *agentProbeFixture {
 	t.Helper()
 	a := platformTestApp(t)
 	a.gatewayIP = "127.0.0.1"
-	configureTestCLI(a)
 	p := actor{UserID: id(), Subject: "agent-probe-owner", Expires: time.Now().Add(time.Hour)}
 	exec(context.Background(), a.db, "INSERT INTO users(id,subject) VALUES($1,$2)", p.UserID, p.Subject)
 	return &agentProbeFixture{t: t, a: a, p: p, h: a.handler(), version: currentTestNode}
@@ -149,7 +148,8 @@ func TestRemoteEnableDiscoveredAgentAndDispatch(t *testing.T) {
 	w := f.call(f.p.Subject, "PATCH", "/nodes/desktop", "updateNode", `{"default_worker_engine":"codex"}`)
 	assertProbeHTTP(t, w, 200, "")
 	bot := id()
-	exec(ctx, f.a.db, "INSERT INTO bots(user_id,id,name,avatar_file_id,avatar_filename) VALUES($1,$2,'Bot','file','avatar.webp')", f.p.UserID, bot)
+	seedTestHost(ctx, f.a.db, f.p.UserID)
+	exec(ctx, f.a.db, "INSERT INTO bots(host_node_id,user_id,id,name,avatar_file_id,avatar_filename) VALUES('fixture-host',$1,$2,'Bot','file','avatar.webp')", f.p.UserID, bot)
 	f.a.ensureBotFiles(f.p.UserID, bot, "Bot", "", "")
 	w = f.call(f.p.Subject, "POST", "/bots/"+bot+"/workers", "dispatchWorker", `{"task":"test immediate dispatch","node_id":"desktop"}`)
 	assertProbeHTTP(t, w, 202, "")

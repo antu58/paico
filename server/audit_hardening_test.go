@@ -22,7 +22,7 @@ func TestAuditBaselineConstraints(t *testing.T) {
 	a := platformTestApp(t)
 	ctx := context.Background()
 	db := a.db
-	user := a.initUser(ctx, "platform-owner")
+	user := a.testOwner(t, "platform-owner")
 	rec, deleted, active, manual := id(), id(), id(), id()
 	exec(ctx, db, "INSERT INTO recommended_skills(id,slug,name,content,content_hash) VALUES($1,'fixture','Same name','rec',$2)", rec, digest("rec"))
 	exec(ctx, db, "INSERT INTO skills(user_id,id,name,recommended_skill_id,deleted_at) VALUES($1,$2,'Same name',$5,now()),($1,$3,'Same name',$5,NULL),($1,$4,'Same name',NULL,NULL)", user, deleted, active, manual, rec)
@@ -47,7 +47,7 @@ func TestAuditBaselineConstraints(t *testing.T) {
 func TestAuditRecommendedInstallConcurrencyAndPublicCatalogue(t *testing.T) {
 	a := platformTestApp(t)
 	ctx := context.Background()
-	user := a.initUser(ctx, "platform-owner")
+	user := a.testOwner(t, "platform-owner")
 	var bot string
 	must(a.db.QueryRow("SELECT id FROM bots WHERE user_id=$1", user).Scan(&bot))
 	rec := platformObject(t, callPlatform(t, a, "POST", "/api/v1/admin/recommended-skills", "", `{"slug":"same","name":"Same name","content":"recommended body","files":[{"path":"references/fixture.md","content":"attachment"}]}`, true, 201))["id"].(string)
@@ -59,7 +59,7 @@ func TestAuditRecommendedInstallConcurrencyAndPublicCatalogue(t *testing.T) {
 	if got := detail(); got["installed"] != false {
 		t.Fatal("same-name manual skill deemed installed", got)
 	}
-	before := a.cloudStorage(ctx, a.db, user).UsedBytes
+
 	var wg sync.WaitGroup
 	type result struct {
 		status int
@@ -96,8 +96,8 @@ func TestAuditRecommendedInstallConcurrencyAndPublicCatalogue(t *testing.T) {
 		}
 		skill = result.id
 	}
-	if created != 1 || a.cloudStorage(ctx, a.db, user).UsedBytes-before != int64(len("recommended bodyattachment")) {
-		t.Fatal("concurrent install duplicated quota or rows", created)
+	if created != 1 || !exists(ctx, a.db, "SELECT FROM skill_versions WHERE skill_id=$1 AND content='recommended body' AND jsonb_array_length(references_manifest)=1 HAVING count(*)=1", skill) {
+		t.Fatal("concurrent install duplicated or corrupted skill", created)
 	}
 	callPlatform(t, a, "PATCH", "/api/v1/skills/"+skill, "update_skills", `{"name":"Independently renamed"}`, false, 200)
 	callPlatform(t, a, "PATCH", "/api/v1/admin/recommended-skills/"+rec, "", `{"name":"Catalogue renamed"}`, true, 200)
@@ -122,7 +122,7 @@ func TestAuditRecommendedInstallConcurrencyAndPublicCatalogue(t *testing.T) {
 		r := httptest.NewRequest("POST", "/internal/tools/"+name, strings.NewReader("{}"))
 		r.Header.Set("Authorization", "Bearer "+token)
 		w := httptest.NewRecorder()
-		a.handler().ServeHTTP(w, r)
+		a.toolTestHandler().ServeHTTP(w, r)
 		if w.Code != status {
 			t.Fatalf("%s: %d %s", name, w.Code, w.Body.String())
 		}
@@ -144,9 +144,8 @@ func TestAuditRecommendedInstallConcurrencyAndPublicCatalogue(t *testing.T) {
 
 func TestAuditDeletedSkillRetainedUntilLastWorkerTerminal(t *testing.T) {
 	a := platformTestApp(t)
-	configureTestCLI(a)
 	ctx := context.Background()
-	user := a.initUser(ctx, "platform-owner")
+	user := a.testOwner(t, "platform-owner")
 	p := actor{UserID: user, Subject: "platform-owner", Expires: time.Now().Add(time.Hour)}
 	var bot string
 	must(a.db.QueryRow("SELECT id FROM bots WHERE user_id=$1", user).Scan(&bot))
@@ -155,43 +154,42 @@ func TestAuditDeletedSkillRetainedUntilLastWorkerTerminal(t *testing.T) {
 		return callPlatform(t, a, method, path, op, body, false, status)
 	}
 	rec := platformObject(t, callPlatform(t, a, "POST", "/api/v1/admin/recommended-skills", "", `{"slug":"retained","content":"skill snapshot","files":[{"path":"references/doc.md","content":"attachment"}]}`, true, 201))["id"].(string)
-	before := a.cloudStorage(ctx, a.db, user).UsedBytes
+
 	skill := platformObject(t, call("POST", "/api/v1/recommended-skills/"+rec+"/install", "installRecommendedSkill", "", 201))["id"].(string)
 	dir := filepath.Join(a.root, user, "skill-files", skill)
 	call("POST", "/api/v1/bots/"+bot+"/skills", "mountSkill", fmt.Sprintf(`{"skill_id":%q}`, skill), 204)
-	bytes := int64(len("skill snapshotattachment"))
-	if a.cloudStorage(ctx, a.db, user).UsedBytes-before != bytes {
-		t.Fatal("initial skill quota mismatch")
+	pinned := func() bool {
+		return exists(ctx, a.db, "SELECT FROM skill_versions WHERE skill_id=$1 AND content='skill snapshot' AND jsonb_array_length(references_manifest)=1", skill)
+	}
+	if !pinned() {
+		t.Fatal("missing snapshot")
 	}
 	// Two different workers pin the same immutable version. One is on a
-	// disconnected device; the other is a cloud worker waiting for confirmation.
+	// disconnected device; the other is a remote worker waiting for confirmation.
 	exec(ctx, a.db, "INSERT INTO agent_nodes(user_id,id,owner_subject,name,device_type,connection_id,online) VALUES($1,'device',$2,'Device','server','generation',true)", user, p.Subject)
-	connectCloud, closeCloud := reauditSocket(t, a, p, "claude")
-	cloudSocket := connectCloud("cloud")
-	defer closeCloud(cloudSocket, "cloud")
+	connectRemote, closeRemote := reauditSocket(t, a, p, "claude")
+	remoteSocket := connectRemote("remote")
+	defer closeRemote(remoteSocket, "remote")
 	var generation string
-	must(a.db.QueryRow("SELECT connection_id FROM agent_nodes WHERE user_id=$1 AND id='cloud'", user).Scan(&generation))
-	local, cloud := id(), id()
+	must(a.db.QueryRow("SELECT connection_id FROM agent_nodes WHERE user_id=$1 AND id='remote'", user).Scan(&generation))
+	local, remote := id(), id()
 	firstSession, secondSession := id(), id()
-	for _, c := range []struct{ worker, session, node, engine string }{{local, firstSession, "device", "codex"}, {cloud, secondSession, "cloud", "agy"}} {
+	for _, c := range []struct{ worker, session, node, engine string }{{local, firstSession, "device", "codex"}, {remote, secondSession, "remote", "claude"}} {
 		exec(ctx, a.db, "INSERT INTO bot_sessions(id,user_id,bot_id,status) VALUES($1,$2,$3,'running')", c.session, user, bot)
 		exec(ctx, a.db, "INSERT INTO workers(user_id,id,bot_id,node_id,engine,task,session_id,status) VALUES($1,$2,$3,$4,$5,'test',$6,'running')", user, c.worker, bot, c.node, c.engine, c.session)
 		exec(ctx, a.db, "INSERT INTO worker_skills VALUES($1,$2,$3,1)", user, c.worker, skill)
 	}
-	exec(ctx, a.db, `UPDATE workers SET auth_kind='cli_login',model='fixture/withdrawn',thinking='high' WHERE id=$1`, cloud)
+	exec(ctx, a.db, `UPDATE workers SET model='fixture/withdrawn',thinking='high' WHERE id=$1`, remote)
 	question := protocol.WorkerQuestionPayload{Kind: "decision", Title: "继续？", Summary: "需要确认", Options: []protocol.WorkerOption{{ID: "retry", Label: "继续", Style: "primary"}}}
-	if !a.workerQuestion(ctx, user, "device", "generation", local, &question, "local-session") || !a.workerQuestion(ctx, user, "cloud", generation, cloud, &question, "cloud-session") {
+	if !a.workerQuestion(ctx, user, "device", "generation", local, &question, "local-session") || !a.workerQuestion(ctx, user, "remote", generation, remote, &question, "remote-session") {
 		t.Fatal("fixture question failed")
 	}
 	exec(ctx, a.db, "UPDATE agent_nodes SET online=false WHERE user_id=$1 AND id='device'", user)
-	// A foreground runtime may own the quota lease while this task is
-	// suspended. Soft deletion must not wait for that unrelated writer.
-	release := a.quotaWriteLock(ctx, user)
+
 	call("DELETE", "/api/v1/skills/"+skill+"?confirm=true", "delete_skills", "", 204)
-	release()
 	call("GET", "/api/v1/skills/"+skill, "get_skills", "", 404)
-	if !exists(ctx, a.db, "SELECT 1 FROM skills WHERE id=$1 AND deleted_at IS NOT NULL AND retired_at IS NULL", skill) || a.cloudStorage(ctx, a.db, user).UsedBytes-before != bytes {
-		t.Fatal("deletion did not keep active pin quota")
+	if !exists(ctx, a.db, "SELECT 1 FROM skills WHERE id=$1 AND deleted_at IS NOT NULL AND retired_at IS NULL", skill) || !pinned() {
+		t.Fatal("deletion did not keep pinned version")
 	}
 	download := func(worker, file string, status int) string {
 		t.Helper()
@@ -201,7 +199,7 @@ func TestAuditDeletedSkillRetainedUntilLastWorkerTerminal(t *testing.T) {
 		}
 		return call("GET", path, "downloadSkill", "", status).Body.String()
 	}
-	for _, worker := range []string{local, cloud} {
+	for _, worker := range []string{local, remote} {
 		if download(worker, "", 200) != "skill snapshot" || download(worker, "references/doc.md", 200) != "attachment" {
 			t.Fatal("waiting worker lost pinned snapshot", worker)
 		}
@@ -217,15 +215,15 @@ func TestAuditDeletedSkillRetainedUntilLastWorkerTerminal(t *testing.T) {
 		call("POST", "/api/v1/sessions/"+session+"/worker-decision", "answerWorkerDecision", decisionInput(a.db, session, fmt.Sprintf(`{"worker_id":%q,"question_id":%q,"option_id":%q}`, worker, qid(worker), option)), 200)
 	}
 	decide(firstSession, local, "cancel")
-	if !exists(ctx, a.db, "SELECT 1 FROM worker_commands WHERE worker_id=$1 AND command_type='worker_cancel' AND delivered_at IS NULL", local) || a.cloudStorage(ctx, a.db, user).UsedBytes-before != bytes {
+	if !exists(ctx, a.db, "SELECT 1 FROM worker_commands WHERE worker_id=$1 AND command_type='worker_cancel' AND delivered_at IS NULL", local) || !pinned() {
 		t.Fatal("first termination did not preserve the other pin")
 	}
 	download(local, "", 404)
-	if download(cloud, "references/doc.md", 200) != "attachment" {
-		t.Fatal("cloud pin lost")
+	if download(remote, "references/doc.md", 200) != "attachment" {
+		t.Fatal("remote pin lost")
 	}
 
-	// Reconnect while the cloud pin still exists: the cancellation is
+	// Reconnect while the remote pin still exists: the cancellation is
 	// replayed but a premature retire_skill must not appear.
 	socketServer := httptest.NewServer(recoverHTTP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		a.nodeSocket(w, r.WithContext(context.WithValue(r.Context(), contextKey{}, p)))
@@ -257,26 +255,26 @@ func TestAuditDeletedSkillRetainedUntilLastWorkerTerminal(t *testing.T) {
 	}
 	must(ws.WriteJSON(protocol.Message{Type: "heartbeat"}))
 	read("heartbeat")
-	decide(secondSession, cloud, "retry")
-	resume := reauditReadCommand(t, cloudSocket, protocol.WorkerResume)
-	if resume.Job.SessionRef != "cloud-session" || len(resume.Job.Skills) != 1 || len(resume.Job.Skills[0].References) != 1 {
+	decide(secondSession, remote, "retry")
+	resume := reauditReadCommand(t, remoteSocket, protocol.WorkerResume)
+	if resume.Job.SessionRef != "remote-session" || len(resume.Job.Skills) != 1 || len(resume.Job.Skills[0].References) != 1 {
 		t.Fatal(resume)
 	}
-	must(cloudSocket.WriteJSON(protocol.Message{Type: protocol.WorkerResult, WorkerID: cloud, Status: "failed", Log: "test"}))
+	must(remoteSocket.WriteJSON(protocol.Message{Type: protocol.WorkerResult, WorkerID: remote, Status: "failed", Log: "test"}))
 	deadline := time.Now().Add(5 * time.Second)
-	for !exists(ctx, a.db, "SELECT 1 FROM skills WHERE id=$1 AND retired_at IS NOT NULL", skill) || a.cloudStorage(ctx, a.db, user).UsedBytes != before || !exists(ctx, a.db, "SELECT 1 FROM event_outbox WHERE user_id=$1 AND type='cloud_storage.updated'", user) {
+	for !exists(ctx, a.db, "SELECT 1 FROM skills WHERE id=$1 AND retired_at IS NOT NULL", skill) {
 		if time.Now().After(deadline) {
 			t.Fatal("last terminal worker did not release storage")
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if !exists(ctx, a.db, "SELECT 1 FROM workers WHERE id=$1 AND status='failed'", cloud) || exists(ctx, a.db, "SELECT 1 FROM skill_versions WHERE skill_id=$1", skill) || !exists(ctx, a.db, "SELECT 1 FROM event_outbox WHERE user_id=$1 AND type='cloud_storage.updated'", user) {
+	if !exists(ctx, a.db, "SELECT 1 FROM workers WHERE id=$1 AND status='failed'", remote) || exists(ctx, a.db, "SELECT 1 FROM skill_versions WHERE skill_id=$1", skill) {
 		t.Fatal("terminal reclamation did not converge")
 	}
 	if _, err := os.Stat(dir); !os.IsNotExist(err) {
 		t.Fatal("attachment directory was not removed", err)
 	}
-	download(cloud, "references/doc.md", 404)
+	download(remote, "references/doc.md", 404)
 	if m := read("retire_skill"); m.SkillID != skill || m.Version != 0 {
 		t.Fatal("wrong retirement", m)
 	}

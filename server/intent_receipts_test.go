@@ -18,23 +18,19 @@ func TestForegroundAdmissionFact(t *testing.T) {
 	send := func(s, key string, explicit, direct bool) string {
 		body := string(mustJSON(map[string]any{"session_id": s, "message": "test", "client_message_id": key, "explicit_queue": explicit, "awaiting_claim": true}))
 		m := api.call(f.a.plainChat, "POST", api.bot, body, "", 202)["message"].(map[string]any)
-		if m["awaiting_claim"] != direct {
+		if m["awaiting_claim"] != false || (m["status"] == "sent") != direct {
 			t.Fatalf("unexpected fact: %v", m)
 		}
 		return m["id"].(string)
 	}
 	key := id()
 	first := send(f.origin, key, false, true)
-	send(other, id(), false, false)
+	send(other, id(), false, true)
 	send(f.origin, id(), false, false)
 	if send(f.origin, key, false, true) != first {
 		t.Fatal("replay")
 	}
-	job := f.a.foregroundDispatcher().claimAccount(f.ctx, f.p.UserID)
-	if job == nil || job.messageID != first {
-		t.Fatal("not claimed")
-	}
-	send(f.origin, key, false, false)
+	f.fact("SELECT FROM session_messages WHERE id=$1 AND status='sent' AND turn_id IS NOT NULL", first)
 	send(other, id(), false, false)
 }
 
@@ -63,12 +59,12 @@ func TestChatIntentReceipt(t *testing.T) {
 	t.Setenv("FILE_SEED_CLIENT_SECRET", "fixture-only")
 	attachment := api.upload("example.txt", "fixture")
 	call := func(key, text string, files []string, status int) map[string]any {
-		return api.call(f.a.plainChat, "POST", api.bot, string(mustJSON(map[string]any{"session_id": api.session, "client_message_id": key, "message": text, "attachment_ids": files})), "", status)
+		return api.call(f.a.plainChat, "POST", api.bot, string(mustJSON(map[string]any{"explicit_queue": true, "session_id": api.session, "client_message_id": key, "message": text, "attachment_ids": files})), "", status)
 	}
 	files := []string{attachment}
 	key := id()
 	const text = "Same words"
-	// Concurrent retries share one quota check, attachment binding and queue item.
+	// Concurrent retries share one attachment binding and queue item.
 	ids := make(chan string, 8)
 	var wg sync.WaitGroup
 	for range cap(ids) {
@@ -95,14 +91,10 @@ func TestChatIntentReceipt(t *testing.T) {
 		t.Fatal("no admission")
 	}
 	f.fact("SELECT 1 WHERE (SELECT count(*) FROM session_messages WHERE session_id=$1)=1 AND (SELECT count(*) FROM session_attachments WHERE message_id=$2)=1", api.session, first)
-	quota := f.a.cloudStorage(f.ctx, f.a.db, f.p.UserID).UsedBytes
-	exec(f.ctx, f.a.db, "UPDATE users SET cloud_storage_quota_bytes=$2 WHERE id=$1", f.p.UserID, quota)
 	if got := call(key, text, files, 202)["message_id"]; got != first {
 		t.Fatal(got)
 	}
 	call(key, "different", files, 409)
-	call(id(), text, nil, 413)
-	exec(f.ctx, f.a.db, "UPDATE users SET cloud_storage_quota_bytes=$2 WHERE id=$1", f.p.UserID, quota+1<<20)
 	rt := setupQueueRuntime(t, f.a)
 	j := f.a.foregroundDispatcher().claim(f.ctx)
 	if j == nil || j.messageID != first {
@@ -113,7 +105,9 @@ func TestChatIntentReceipt(t *testing.T) {
 	if call(key, text, files, 202)["message_id"] != first || f.a.foregroundDispatcher().claim(f.ctx) != nil {
 		t.Fatal("completed replay enqueued")
 	}
-	f.fact("SELECT 1 FROM session_messages WHERE reply_to_message_id=$1", first)
+	queueEventually(t, func() bool {
+		return exists(f.ctx, f.a.db, "SELECT 1 FROM session_messages WHERE reply_to_message_id=$1", first)
+	})
 	secondKey := id()
 	second := call(secondKey, text, nil, 202)["message_id"].(string)
 	if second == first {
@@ -126,17 +120,18 @@ func TestChatIntentReceipt(t *testing.T) {
 	failed := call(failedKey, "fail queued", nil, 202)["message_id"].(string)
 	j = f.a.foregroundDispatcher().claim(f.ctx)
 	f.a.runBackgroundForeground(f.ctx, j)
-	f.fact("SELECT 1 FROM session_messages WHERE role='assistant' AND queue_input->>'failed_source'=$1 AND status='failed'", failed)
+	queueEventually(t, func() bool {
+		return exists(f.ctx, f.a.db, "SELECT 1 FROM session_messages WHERE role='assistant' AND queue_input->>'failed_source'=$1 AND status='failed'", failed)
+	})
 	if call(failedKey, "fail queued", nil, 202)["message_id"] != failed || f.a.foregroundDispatcher().claim(f.ctx) != nil {
 		t.Fatal("ordinary replay retried a failed execution")
 	}
-	retryRuntime := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { jsonOut(w, 200, map[string]string{"text": "retried"}) }))
-	defer retryRuntime.Close()
-	f.a.runtimeURL = retryRuntime.URL
 	f.fact("SELECT 1 FROM session_messages WHERE id=$1 AND status='sent' AND error=''", failed)
 	var anchor string
 	must(f.a.db.QueryRow("SELECT id FROM session_messages WHERE queue_input->>'failed_source'=$1 AND status='failed'", failed).Scan(&anchor))
-	for _, retryID := range []string{anchor, anchor, failed} {
+	api.call(f.a.retryChatSession, "POST", api.session, string(mustJSON(map[string]string{"message_id": anchor})), "", 202)
+	api.waitReply(failed, "reply fail queued")
+	for _, retryID := range []string{anchor, failed} {
 		api.call(f.a.retryChatSession, "POST", api.session, string(mustJSON(map[string]string{"message_id": retryID})), "", 200)
 	}
 	f.fact("SELECT 1 WHERE (SELECT count(*) FROM session_messages WHERE session_id=$1 AND role='user' AND content='fail queued')=1 AND (SELECT count(*) FROM session_messages WHERE reply_to_message_id=$2)=1", api.session, failed)
@@ -161,7 +156,7 @@ func TestToolIntentReclaimAndIndependentCalls(t *testing.T) {
 		r.Header.Set("Authorization", "Bearer "+token)
 		r.Header.Set("X-Skiff-Tool-Operation", op)
 		w := httptest.NewRecorder()
-		f.a.handler().ServeHTTP(w, r)
+		f.a.toolTestHandler().ServeHTTP(w, r)
 		if w.Code != want {
 			t.Fatalf("%s: %d %s", tool, w.Code, w.Body.String())
 		}
@@ -187,11 +182,6 @@ func TestToolIntentReclaimAndIndependentCalls(t *testing.T) {
 	f.fact("SELECT 1 WHERE (SELECT count(*) FROM task_cards WHERE origin_session_id=$1)=1 AND (SELECT count(*) FROM task_cards WHERE to_kind='pai' AND status IN ('pending','running') AND target_session_id=$2 AND kind='request')=1", f.origin, target)
 	// Release the initiating turn so its single receipt can run. Both members
 	// must get their own projection, not two copies in either conversation.
-	runtime := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		jsonOut(w, 200, map[string]string{"text": "fixture reply"})
-	}))
-	defer runtime.Close()
-	f.a.runtimeURL = runtime.URL
 	exec(f.ctx, f.a.db, "UPDATE bot_sessions SET active_turn_id=NULL,status='idle' WHERE id=$1", f.origin)
 	d := f.a.collaborationDispatcher()
 	for n := 0; ; n++ {
@@ -202,7 +192,8 @@ func TestToolIntentReclaimAndIndependentCalls(t *testing.T) {
 		if n >= 2 {
 			t.Fatal("unexpected extra collaboration turn")
 		}
-		d.runJob(f.ctx, j)
+		_, _, finish := f.a.startTestCard(t, j)
+		finish("fixture reply")
 	}
 	f.fact("SELECT 1 WHERE (SELECT count(*) FROM session_messages WHERE session_id=$1 AND role='assistant' AND content<>'')=1 AND (SELECT count(*) FROM session_messages WHERE session_id=$1 AND role='assistant' AND content='')=2", f.origin)
 	f.fact("SELECT 1 WHERE (SELECT count(*) FROM session_messages WHERE session_id=$1 AND role='user')=0 AND (SELECT count(*) FROM session_messages WHERE session_id=$1 AND role='assistant')=1", target)
@@ -223,7 +214,6 @@ func TestToolIntentReclaimAndIndependentCalls(t *testing.T) {
 	}
 	deviceTurnInput(f.ctx, f.a.db, f.origin, turn, source)
 	// Dispatch twice with one trusted operation, then once with another. Only two frames reach the mock device.
-	f.a.nodes = map[string]*nodeConn{}
 	connect, disconnect := reauditSocket(t, f.a, f.p, "codex")
 	ws := connect("test-device")
 	defer disconnect(ws, "test-device")

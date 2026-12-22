@@ -40,7 +40,6 @@ func TestEventPlatformProcesses(t *testing.T) {
 	defer db.Close()
 	a := &app{db: db, root: t.TempDir(), issuer: "https://identity.test", avatars: newAvatarStore(), nodes: map[string]*nodeConn{}, calls: map[string]callContext{}}
 	a.avatars.catalog = testAvatarCatalog(t)
-	configureTestCLI(a)
 	p, ella := reauditOwner(t, a)
 	rt := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		jsonOut(w, 200, map[string]string{"text": "测试答复"})

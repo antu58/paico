@@ -37,7 +37,7 @@ func TestSkillTagsSeedAndStartupRepair(t *testing.T) {
 		}
 		ids[slug] = key
 	}
-	user := a.initUser(ctx, "platform-owner")
+	user := a.testOwner(t, "platform-owner")
 	copies := map[string]string{}
 	for _, slug := range []string{"paico-design", "okf-generate", "okf-audit", "ui-auto-test"} {
 		got := platformObject(t, callPlatform(t, a, "POST", "/api/v1/recommended-skills/"+ids[slug]+"/install", "installRecommendedSkill", "", false, 201))
@@ -136,7 +136,6 @@ func TestSkillTagsMetadataList(t *testing.T) {
 
 func TestSkillTagsPersonalSearchAndSave(t *testing.T) {
 	a := platformTestApp(t)
-	ctx := context.Background()
 	call := func(method, path, op, body string, status int) *httptest.ResponseRecorder {
 		return callPlatform(t, a, method, "/api/v1"+path, op, body, false, status)
 	}
@@ -150,7 +149,7 @@ func TestSkillTagsPersonalSearchAndSave(t *testing.T) {
 		t.Fatal(updated)
 	}
 	call("POST", "/skills", "create_skills", `{"name":"unrelated","content":"# Other"}`, 201)
-	user := a.initUser(ctx, "platform-owner")
+	user := a.testOwner(t, "platform-owner")
 	var bot string
 	must(a.db.QueryRow("SELECT id FROM bots WHERE user_id=$1 AND kind='secretary'", user).Scan(&bot))
 	call("POST", "/bots/"+bot+"/skills", "mountSkill", string(mustJSON(map[string]string{"skill_id": key})), 204)
@@ -203,7 +202,7 @@ func TestSkillsReadReference(t *testing.T) {
 		read(skill, path, 400)
 	}
 	read(skill, "references/missing.md", 404)
-	user := a.initUser(ctx, "platform-owner")
+	user := a.testOwner(t, "platform-owner")
 	var builtin string
 	must(a.db.QueryRow("SELECT id FROM skills WHERE user_id=$1 AND builtin LIMIT 1", user).Scan(&builtin))
 	read(builtin, "references/note.md", 404)

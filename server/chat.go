@@ -257,14 +257,7 @@ func (a *app) handleTool(w http.ResponseWriter, r *http.Request, call callContex
 	if !modelAction {
 		ctx = a.authorizeTool(ctx, call, tool)
 	}
-	if call.Permission == "memory_upkeep" {
-		if tool == "update_session_title" {
-			a.updateUpkeepSessionTitle(ctx, call, i)
-			jsonOut(w, 200, map[string]string{"status": "updated"})
-			return
-		}
-		require(isMemoryTool(tool), 403, "后台整理仅可使用个人记忆工具")
-	}
+	require(!isMemoryTool(tool), 403, "local memory only")
 
 	// A lost response must not replay an attempted side effect.
 	if (call.Collaboration || call.Scheduled || call.IngressID != "") && !readOnlyCollaborationTool(tool) {
@@ -273,11 +266,6 @@ func (a *app) handleTool(w http.ResponseWriter, r *http.Request, call callContex
 	if tool == "request_external_admission" {
 		a.requestExternalAdmission(ctx, call, i)
 		jsonOut(w, 202, map[string]string{"status": "pending"})
-		return
-	}
-	if isMemoryTool(tool) {
-		require(!a.hosted(ctx, a.db, p.UserID, bot), 403, "local memory only")
-		a.memoryTool(w, r, call, tool, token, i)
 		return
 	}
 

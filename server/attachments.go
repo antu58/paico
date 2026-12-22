@@ -126,8 +126,7 @@ func (a *app) uploadAttachment(w http.ResponseWriter, r *http.Request) {
 	require(len(clientUploadID) <= 128 && strings.IndexFunc(clientUploadID, unicode.IsControl) < 0, 400, "invalid client upload ID")
 	uploadDigest := digest(string(content))
 	duplicate := false
-	token := a.storageLease(ctx, p.UserID)
-	defer a.releaseWriter(token)
+	defer a.fileLocks.lock(p.UserID + "/attachments")()
 	committed := false
 	defer func() {
 		if !committed && !duplicate && meta.Object.valid() {
@@ -165,9 +164,7 @@ func (a *app) uploadAttachment(w http.ResponseWriter, r *http.Request) {
 		}
 	})
 	if !duplicate {
-		// Keep only the per-account storage lease across the remote transfer.
 		// Recheck ownership and the session after upload, before linking the object.
-		a.checkQuota(ctx, a.db, p.UserID, meta.Size)
 		require(a.storeAttachment(ctx, &meta, content) == nil, 503, "attachment storage unavailable")
 		tx(ctx, a.db, func(t *sql.Tx) {
 			userLock(ctx, t, p.UserID)

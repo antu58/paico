@@ -27,7 +27,9 @@ func TestAsyncDeviceReport(t *testing.T) {
 			call := a.calls[f.sender]
 			call.SourceMessageID = mid
 			a.calls[f.sender] = call
-			a.nodes = map[string]*nodeConn{}
+			if a.nodes == nil {
+				a.nodes = map[string]*nodeConn{}
+			}
 			connect, disconnect := reauditSocket(t, a, f.p, "codex")
 			ws := connect("device")
 			defer disconnect(ws, "device")
@@ -42,7 +44,6 @@ func TestAsyncDeviceReport(t *testing.T) {
 			send := func(m protocol.Message) { m.WorkerID = job.ID; must(ws.WriteJSON(m)) }
 			send(protocol.Message{Type: protocol.WorkerRunning})
 			reauditWait(t, a, "SELECT FROM workers WHERE id=$1 AND status='running'", job.ID)
-			before := storageSnapshot(ctx, a.db, user)
 			summary := strings.Repeat("a", 1399) + "\nshort conclusion"
 			report := ""
 			if long {
@@ -81,8 +82,10 @@ func TestAsyncDeviceReport(t *testing.T) {
 				drainDomainEvents(ctx, a)
 			}
 			f.fact("SELECT FROM session_messages WHERE id=$1 AND status='sent' AND error='' AND EXISTS(SELECT FROM session_messages WHERE reply_to_message_id=$1 AND status='sent' AND content<>'' AND queue_input ? 'device_handoff')", mid)
-			if used := storageSnapshot(ctx, a.db, user).WorkerUsedBytes - before.WorkerUsedBytes; used != int64(len(report)) {
-				t.Fatalf("quota delta=%d", used)
+			if len(report) > 0 {
+				f.fact("SELECT FROM task_reports WHERE worker_id=$1 AND received_bytes=$2", job.ID, len(report))
+			} else {
+				f.fact("SELECT WHERE NOT EXISTS(SELECT FROM task_reports WHERE worker_id=$1)", job.ID)
 			}
 			wake, token := f.claim()
 			if wake.WorkerID != job.ID || (status == "succeeded" && wake.Body != summary) || strings.Contains(wake.Prompt, "end of document") {
@@ -189,9 +192,6 @@ func TestAsyncDeviceReport(t *testing.T) {
 			exec(ctx, a.db, "DELETE FROM items WHERE user_id=$1 AND id=$2", user, job.TaskID)
 			f.fact("SELECT FROM task_report_releases WHERE report_id=$1 AND released_bytes=$2", meta.ID, len(report))
 			f.fact("SELECT WHERE NOT EXISTS(SELECT FROM task_report_chunks WHERE report_id=$1)", meta.ID)
-			if storageSnapshot(ctx, a.db, user).WorkerUsedBytes != before.WorkerUsedBytes {
-				t.Fatal("attachment not reclaimed")
-			}
 		})
 	}
 }
@@ -249,7 +249,6 @@ func TestReportFencingAndReservation(t *testing.T) {
 	worker := f.workerOnTask(f.origin, f.bots[0], "desk", "running", task)
 	generation := id()
 	exec(ctx, a.db, "UPDATE agent_nodes SET connection_id=$2 WHERE user_id=$1 AND id='desk'", user, generation)
-	before := storageSnapshot(ctx, a.db, user)
 	u := make(reportUploads)
 	defer u.close()
 	body := "pass" + "word=" + strings.Repeat("x", 80)
@@ -258,17 +257,9 @@ func TestReportFencingAndReservation(t *testing.T) {
 	if len(u) != 0 {
 		t.Fatal("stale generation admitted")
 	}
-	exec(ctx, a.db, "UPDATE users SET cloud_storage_quota_bytes=$2 WHERE id=$1", user, before.UsedBytes+int64(len(body))-1)
-	u.accept(ctx, a, user, "desk", generation, first)
-	if len(u) != 0 {
-		t.Fatal("over quota upload admitted")
-	}
-	exec(ctx, a.db, "UPDATE users SET cloud_storage_quota_bytes=NULL WHERE id=$1", user)
 	u.accept(ctx, a, user, "desk", generation, first)
 	u.accept(ctx, a, user, "desk", generation, first)
-	if delta := storageSnapshot(ctx, a.db, user).UsedBytes - before.UsedBytes; delta != int64(len(body)) {
-		t.Fatal("incorrect reservation", delta)
-	}
+	f.fact("SELECT FROM task_reports WHERE worker_id=$1 AND reserved_bytes=$2 AND received_bytes=4", worker, len(body))
 	last := first
 	last.ReportOffset = 4
 	last.ReportChunk = body[4:]
@@ -279,9 +270,7 @@ func TestReportFencingAndReservation(t *testing.T) {
 	}
 	f.fact("SELECT FROM task_reports WHERE worker_id=$1 AND received_bytes=reserved_bytes AND connection_id IS NOT NULL", worker)
 	exec(ctx, a.db, "UPDATE workers SET status='canceled' WHERE id=$1", worker)
-	if storageSnapshot(ctx, a.db, user).UsedBytes != before.UsedBytes {
-		t.Fatal("canceled reservation retained")
-	}
+	f.fact("SELECT WHERE NOT EXISTS(SELECT FROM task_reports WHERE worker_id=$1)", worker)
 	other := f.workerOnTask(f.origin, f.bots[0], "desk", "running", task)
 	exec(ctx, a.db, "UPDATE items SET status='done' WHERE user_id=$1 AND id=$2", user, task)
 	exec(ctx, a.db, "UPDATE items SET status='doing',epoch=epoch+1 WHERE user_id=$1 AND id=$2", user, task)

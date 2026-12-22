@@ -86,25 +86,17 @@ func (a *app) projectNodePreference(parent context.Context, p nodePreference) {
 	}()
 	ctx, cancel := context.WithTimeout(parent, 20*time.Second)
 	defer cancel()
-	ctx, release, err := a.beginMemoryWrite(ctx, p.user)
-	if err != nil {
-		log.Printf("node preference lease unavailable user=%s bot=%s", p.user, p.bot)
-		return
-	}
-	defer release()
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, p.user)
 		if !activeUser(ctx, t, p.user) {
 			return
 		}
-		// An older job may have left the queue first but acquired its lease last.
 		if p.worker != "" && !exists(ctx, t, `SELECT 1 FROM (SELECT id FROM workers WHERE user_id=$1 AND bot_id=$2 AND status='succeeded' ORDER BY updated_at DESC,id DESC LIMIT 1) latest WHERE id=$3`, p.user, p.bot, p.worker) {
 			return
 		}
 		if !exists(ctx, t, "SELECT 1 FROM agent_nodes WHERE user_id=$1 AND id=$2", p.user, p.node) || !exists(ctx, t, "SELECT 1 FROM bots WHERE user_id=$1 AND id=$2 AND deleted_at IS NULL AND deleting_at IS NULL", p.user, p.bot) {
 			return
 		}
-		a.writeNodePreference(ctx, t, p.user, p.bot, p.node, p.engine)
 		exec(ctx, t, "UPDATE bots SET last_node_id=$3,last_engine=$4 WHERE user_id=$1 AND id=$2 AND (last_node_id IS DISTINCT FROM $3 OR last_engine IS DISTINCT FROM $4)", p.user, p.bot, p.node, p.engine)
 	})
 }

@@ -67,9 +67,8 @@ func textPreview(s string, limit int) string {
 func (a *app) createChatSession(ctx context.Context, q querier, p actor, bot, title string) string {
 	require(a.botAccess(ctx, q, p, bot), 403, "Pai access denied")
 	key := id()
-	d := a.initialChat(ctx, q, p.UserID, bot)
-	exec(ctx, q, `INSERT INTO bot_sessions(id,user_id,bot_id,title,chat_engine,chat_model,chat_thinking,chat_binding,activated_at)
-	SELECT $4,$1,$3,$5,$6,$7,$8,$9,CASE WHEN $5 IN ('新会话','New chat') THEN NULL ELSE now() END FROM users WHERE id=$1 AND subject=$2`, p.UserID, p.Subject, bot, key, localizedSessionTitle(ctx, q, p.UserID, title), d.Engine, d.Model, d.Thinking, d.Binding)
+	exec(ctx, q, `INSERT INTO bot_sessions(id,user_id,bot_id,title,activated_at)
+	SELECT $4,$1,$3,$5,CASE WHEN $5 IN ('新会话','New chat') THEN NULL ELSE now() END FROM users WHERE id=$1 AND subject=$2`, p.UserID, p.Subject, bot, key, localizedSessionTitle(ctx, q, p.UserID, title))
 	return key
 }
 
@@ -214,13 +213,18 @@ func (a *app) deleteChatSession(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(204)
 }
 
+func lockChatSession(ctx context.Context, q querier, p actor, key string) (active, workbench bool) {
+	must(q.QueryRowContext(ctx, `SELECT active_turn_id IS NOT NULL,`+workbenchSession+`
+        FROM bot_sessions s WHERE `+chatSessionOwner+` AND id=$3 FOR UPDATE`, p.UserID, p.Subject, key).Scan(&active, &workbench))
+	return
+}
+
 func (a *app) deleteSession(ctx context.Context, p actor, key string, op *asyncOperation) {
 	if op == nil {
 		require(!exists(ctx, a.db, "SELECT 1 FROM bot_sessions WHERE user_id=$1 AND id=$2 AND deleting_at IS NOT NULL", p.UserID, key), 409, deletionInProgress)
 	}
-	var bot, status, engine string
+	var bot string
 	var endedTurn sql.NullString
-	var generation, turnGeneration int
 	func() {
 		conn, release := a.attachmentDeletionConn(ctx, p.UserID)
 		defer release()
@@ -237,25 +241,18 @@ func (a *app) deleteSession(ctx context.Context, p actor, key string, op *asyncO
 		tx(ctx, conn, func(t *sql.Tx) {
 			userLock(ctx, t, p.UserID)
 			notificationLock(ctx, t, p.UserID)
-			// A plain CLI turn may finish during attachment cleanup. Read its
-			// final status under a row lock before deciding transcript cleanup.
-			must(t.QueryRowContext(ctx, `SELECT status,COALESCE(active_turn_engine,chat_engine,''),active_turn_id,engine_generation,coalesce(active_turn_generation,0) FROM bot_sessions WHERE `+chatSessionOwner+` AND id=$3 FOR UPDATE`, p.UserID, p.Subject, key).Scan(&status, &engine, &endedTurn, &generation, &turnGeneration))
+			must(t.QueryRowContext(ctx, "SELECT active_turn_id FROM bot_sessions WHERE "+chatSessionOwner+" AND id=$3 FOR UPDATE", p.UserID, p.Subject, key).Scan(&endedTurn))
 			validate(t)
 			exec(ctx, t, `UPDATE connector_inbox SET state='done',body='',reply_text='',sender_id='',reply_id='' WHERE user_id=$1 AND session_id=$2`, p.UserID, key)
 			changed(ctx, t, `DELETE FROM bot_sessions WHERE `+chatSessionOwner+` AND id=$3`, p.UserID, p.Subject, key)
-			// Fence every generation; the model handler also removes any
-			// files an in-flight runtime writes after this deletion.
 			if op != nil {
 				op.complete(ctx, t, p.UserID)
-			}
-			exec(ctx, t, storageEventSQL, p.UserID)
-			for gen := 0; gen <= generation; gen++ {
-				removeOperationPath(a.chatRuntimePath(p, bot, key, gen))
 			}
 		})
 	}()
 	if endedTurn.Valid {
 		a.chatStreams.finish(p.UserID, key, endedTurn.String, "canceled", "")
+		a.cancelHost(p, endedTurn.String)
 	}
 
 	a.callsMu.Lock()
@@ -265,9 +262,6 @@ func (a *app) deleteSession(ctx context.Context, p actor, key string, op *asyncO
 		}
 	}
 	a.callsMu.Unlock()
-	if status == "running" && engine != "" {
-		a.abortChatTurn(p, key, endedTurn.String, turnGeneration)
-	}
 }
 
 func (a *app) chatRuntimePath(p actor, bot, key string, generations ...int) string {
@@ -295,6 +289,9 @@ func (a *app) finishPlainChat(p actor, key, turn, content, thinking string, succ
 // Retry only the transaction. A failed COMMIT response can still mean the
 // deterministic reply and its side effects are already durable.
 func (a *app) finishForegroundReply(p actor, key, turn, replyID string, reply chatModelReply, succeeded bool, failureReason ...string) bool {
+	return a.persistReply(nil, p, key, turn, replyID, reply, succeeded, failureReason...)
+}
+func (a *app) persistReply(host *hostTurn, p actor, key, turn, replyID string, reply chatModelReply, succeeded bool, failureReason ...string) bool {
 	stored, handoff := false, false
 	for attempt := 0; ; attempt++ {
 		err := func() (failure any) {
@@ -305,6 +302,9 @@ func (a *app) finishForegroundReply(p actor, key, turn, replyID string, reply ch
 				userLock(ctx, t, p.UserID)
 				if succeeded && exists(ctx, t, `SELECT 1 FROM session_messages m JOIN bot_sessions s ON s.id=m.session_id WHERE s.user_id=$1 AND s.id=$2 AND m.turn_id=$3 AND m.id=$4 AND m.role='assistant' AND m.status='sent' AND NOT EXISTS(SELECT FROM decisions d WHERE (d.session_id,d.id)=(m.session_id,m.id)) AND NOT m.interrupted`, p.UserID, key, turn, replyID) {
 					stored = true
+					return
+				}
+				if host != nil && (!a.hostOwns(ctx, t, host.n, host.frame) || !host.live(ctx, t)) {
 					return
 				}
 				if !succeeded {
@@ -352,11 +352,6 @@ func recordReplyFailure(ctx context.Context, t *sql.Tx, session, turn, reason st
 	err := t.QueryRowContext(ctx, deviceHandoff, session, turn).Scan(&audience)
 	mustUnlessNoRows(err)
 	if err == nil {
-		// The closing turn never committed its native history. Invalidate
-		// only that generation, retain any pending switch and do not advance
-		// memory_seen_seq: the next successful turn must acknowledge the view.
-		exec(ctx, t, `UPDATE bot_sessions SET external_session_id='',external_session_audience='',memory_seen_seq=NULL
-     WHERE id=$1 AND active_turn_id=$2 AND active_turn_generation=engine_generation`, session, turn)
 		var user string
 		must(t.QueryRowContext(ctx, "SELECT user_id FROM bot_sessions WHERE id=$1", session).Scan(&user))
 		lang := userLanguage(ctx, t, user)
@@ -413,9 +408,9 @@ func committedCard(ctx context.Context, q querier, session, turn string) bool {
 }
 
 func finishPlainChatMessageTx(ctx context.Context, t *sql.Tx, p actor, key, turn, replyID string, reply chatModelReply, succeeded bool, failureReason ...string) bool {
-	content, thinking, externalID := reply.Text, reply.Thinking, reply.ExternalSessionID
-	var sameGeneration bool
-	err := t.QueryRowContext(ctx, `SELECT coalesce(active_turn_engine=chat_engine AND active_turn_generation=engine_generation,false) FROM bot_sessions WHERE `+chatSessionOwner+` AND id=$3 AND active_turn_id=$4 AND (NOT $5 OR active_turn_expires_at IS NULL OR active_turn_expires_at>clock_timestamp()) FOR UPDATE`, p.UserID, p.Subject, key, turn, succeeded).Scan(&sameGeneration)
+	content, thinking := reply.Text, reply.Thinking
+	var active bool
+	err := t.QueryRowContext(ctx, `SELECT true FROM bot_sessions WHERE `+chatSessionOwner+` AND id=$3 AND active_turn_id=$4 AND (NOT $5 OR active_turn_expires_at IS NULL OR active_turn_expires_at>clock_timestamp()) FOR UPDATE`, p.UserID, p.Subject, key, turn, succeeded).Scan(&active)
 	if err == sql.ErrNoRows {
 		return false
 	}
@@ -431,18 +426,7 @@ func finishPlainChatMessageTx(ctx context.Context, t *sql.Tx, p actor, key, turn
 		return false
 	}
 
-	if !externalChatSessionID.MatchString(externalID) {
-		externalID = ""
-	} else if sameGeneration {
-		reply.memoryDelivery.confirm(ctx, t, key, turn, reply)
-	}
-	res, err := t.ExecContext(ctx, `UPDATE bot_sessions SET external_session_id=CASE WHEN active_turn_engine=chat_engine AND active_turn_generation=engine_generation AND $6<>'' THEN $6 ELSE external_session_id END,
-        external_session_audience=CASE WHEN active_turn_engine=chat_engine AND active_turn_generation=engine_generation AND $6<>'' THEN $7 ELSE external_session_audience END,
-		engine_handoff=CASE WHEN active_turn_engine=chat_engine AND active_turn_generation=engine_generation THEN NULL
-			WHEN engine_handoff IS NOT NULL AND engine_handoff->>'from_engine'=active_turn_engine
-			AND (engine_handoff->>'previous_engine_generation')::integer=active_turn_generation AND $6<>''
-			THEN jsonb_set(engine_handoff,'{previous_external_session_id}',to_jsonb($6::text))
-			ELSE engine_handoff END,status=CASE WHEN EXISTS(SELECT 1 FROM workers w WHERE w.user_id=bot_sessions.user_id AND w.session_id=bot_sessions.id AND w.status IN ('queued','running')) THEN 'running' ELSE 'idle' END,active_turn_id=NULL,active_turn_expires_at=NULL,needs_you=skiff_session_pending(id),unread_count=unread_count+($5<>'')::int,last_message_at=CASE WHEN $5<>'' THEN now() ELSE last_message_at END,last_message_preview=coalesce(nullif($5,''),last_message_preview),updated_at=now() WHERE `+chatSessionOwner+` AND id=$3 AND active_turn_id=$4`, p.UserID, p.Subject, key, turn, textPreview(content, 160), externalID, reply.historyAudience)
+	res, err := t.ExecContext(ctx, `UPDATE bot_sessions SET engine_handoff=NULL,status=CASE WHEN EXISTS(SELECT 1 FROM workers w WHERE w.user_id=bot_sessions.user_id AND w.session_id=bot_sessions.id AND w.status IN ('queued','running')) THEN 'running' ELSE 'idle' END,active_turn_id=NULL,active_turn_expires_at=NULL,needs_you=skiff_session_pending(id),unread_count=unread_count+($5<>'')::int,last_message_at=CASE WHEN $5<>'' THEN now() ELSE last_message_at END,last_message_preview=coalesce(nullif($5,''),last_message_preview),updated_at=now() WHERE `+chatSessionOwner+` AND id=$3 AND active_turn_id=$4`, p.UserID, p.Subject, key, turn, textPreview(content, 160))
 	must(err)
 	n, err := res.RowsAffected()
 	must(err)

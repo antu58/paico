@@ -71,7 +71,6 @@ func TestCollaborationExpectReplyTerminal(t *testing.T) {
 				f.tool(receiving, "reply_collaboration", map[string]any{"collaboration_id": key, "status": scenario.status, "summary": summary}, 200)
 			} else if scenario.status == "failed" {
 				outcome = context.DeadlineExceeded
-				j.Attempts = receiptMaxAttempts - 1
 				summary = "已发出，接收处理失败"
 			}
 			if !d.saveOutcome(j, chatModelReply{Text: summary}, outcome) {
@@ -130,7 +129,7 @@ func TestCollaborationExpectReplyFollowUpAndIntent(t *testing.T) {
 		r.Header.Set("Authorization", "Bearer "+f.sender)
 		r.Header.Set("X-Skiff-Tool-Operation", digest(op))
 		w := httptest.NewRecorder()
-		f.a.handler().ServeHTTP(w, r)
+		f.a.toolTestHandler().ServeHTTP(w, r)
 		if w.Code != status {
 			t.Fatalf("follow-up %s: %d %s", op, w.Code, w.Body.String())
 		}

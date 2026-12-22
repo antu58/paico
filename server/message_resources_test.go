@@ -84,7 +84,7 @@ func syntheticResources(t *testing.T) *resourceFixture {
 	deadline := time.Now().Add(time.Minute)
 	for {
 		a.nodesMu.Lock()
-		ready := len(a.nodes) == 2
+		ready := a.nodes[nodeKey(p.UserID, "source")] != nil && a.nodes[nodeKey(p.UserID, "target")] != nil
 		a.nodesMu.Unlock()
 		if ready {
 			break
@@ -176,19 +176,14 @@ func TestMessageResourceIntegration(t *testing.T) {
 	}
 	f.action("artifact", map[string]any{"title": "size", "name": "large.txt", "content": strings.Repeat("界", 22000), "mime_type": "text/plain"}, 413)
 	f.action("artifact", map[string]any{"title": "format", "name": "large.sh", "content": "not run", "mime_type": "text/plain"}, 400)
-	before := storageSnapshot(f.ctx, a.db, f.p.UserID)
 	key := f.artifact()
 	artifact := f.get(key)
-	after := storageSnapshot(f.ctx, a.db, f.p.UserID)
-	if after.BotUsedBytes-before.BotUsedBytes != artifact.Versions[0].Size+artifact.Versions[1].Size {
-		t.Fatal("artifact versions not charged")
-	}
 	if len(artifact.Versions) != 2 || artifact.Rev != 2 {
 		t.Fatal(artifact)
 	}
 	for i, body := range []string{"<h1>v1</h1>", "<h1>v2</h1><script>throw 1</script>"} {
 		w := callPlatform(t, a, "GET", resourceAPI+key+fmt.Sprintf("/versions/%d", i+1), "readArtifactVersion", "", false, 200)
-		if w.Body.String() != body || !strings.HasPrefix(w.Header().Get("Content-Disposition"), "attachment") || !strings.Contains(w.Header().Get("Content-Security-Policy"), "sandbox") {
+		if artifact.Versions[i].Size != int64(len(body)) || w.Body.String() != body || !strings.HasPrefix(w.Header().Get("Content-Disposition"), "attachment") || !strings.Contains(w.Header().Get("Content-Security-Policy"), "sandbox") {
 			t.Fatal("unsafe artifact")
 		}
 	}
@@ -213,7 +208,6 @@ func TestMessageResourceIntegration(t *testing.T) {
 	cursor := workspaceCursorAt(f.ctx, a.db, f.p.UserID).encode()
 	card := f.files("move", "report.txt", "chart.csv")
 	origin := a.calls[f.sender]
-	configureTestCLI(a)
 	api := foregroundTestAPI{t, a, f.p, origin.Bot, f.origin}
 	for _, resource := range []string{card.ID, files.ID, key} {
 		api.replyTo(resource, id(), "confirm", 409)

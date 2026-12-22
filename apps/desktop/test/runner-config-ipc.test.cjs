@@ -11,7 +11,7 @@ test("runner preserves settings, starts without discovery and shares authenticat
   try {
     await new Promise((resolve,reject)=>{gateway.once("error",reject);gateway.listen(0,"127.0.0.1",resolve);});
     const origin = "http://127.0.0.1:" + gateway.address().port;
-    const env = {...process.env, SKIFF_WEB_URL:origin, SKIFF_GATEWAY_URL:origin, SKIFF_OIDC_CLIENT_ID:"skiff-local-cli", SKIFF_RUNNER_BINARY:join(profile,"fixture-runner"), SKIFF_AGENT_CONFIG:JSON.stringify({gemini:{executable:"fixture-gemini",args:["--fixture"]}})};
+    const env = {...process.env, PAICO_HOST_NODE:process.execPath, SKIFF_WEB_URL:origin, SKIFF_GATEWAY_URL:origin, SKIFF_OIDC_CLIENT_ID:"skiff-local-cli", SKIFF_RUNNER_BINARY:join(profile,"fixture-runner"), SKIFF_AGENT_CONFIG:JSON.stringify({gemini:{executable:"fixture-gemini",args:["--fixture"]}})};
     Object.assign(env,{SKIFF_TOKEN:"sensitive",SKIFF_LLM_TOKEN:"sensitive",SKIFF_DEFAULT_PI_FIXTURE:"sensitive",OPENAI_API_KEY:"external-fixture-key"});
     delete env.ELECTRON_RUN_AS_NODE;
     await promisify(execFile)(require("electron"),[join(__dirname,"runner-config-ipc.fixture.cjs"),"--user-data-dir="+profile,"--use-mock-keychain","--disable-gpu"],{env,timeout:30000,killSignal:"SIGKILL"});

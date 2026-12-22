@@ -29,7 +29,7 @@ func reauditWait(t *testing.T, a *app, query string, args ...any) {
 
 func reauditOwner(t *testing.T, a *app) (actor, string) {
 	t.Helper()
-	user := a.initUser(context.Background(), "platform-owner")
+	user := a.testOwner(t, "platform-owner")
 	var bot string
 	must(a.db.QueryRow("SELECT id FROM bots WHERE user_id=$1", user).Scan(&bot))
 	return actor{UserID: user, Subject: "platform-owner", Expires: time.Now().Add(time.Hour)}, bot
@@ -354,7 +354,8 @@ func TestReauditBaselineDurability(t *testing.T) {
 	db := a.db
 	user, bot := id(), id()
 	exec(ctx, db, "INSERT INTO users(id,subject) VALUES($1,'fixture')", user)
-	exec(ctx, db, "INSERT INTO bots(user_id,id,kind,name,avatar_file_id,avatar_filename) VALUES($1,$2,'secretary','fixture','file','avatar.webp')", user, bot)
+	seedTestHost(ctx, db, user)
+	exec(ctx, db, "INSERT INTO bots(host_node_id,user_id,id,kind,name,avatar_file_id,avatar_filename) VALUES('fixture-host',$1,$2,'secretary','fixture','file','avatar.webp')", user, bot)
 	exec(ctx, db, "INSERT INTO agent_nodes(user_id,id,owner_subject,name) VALUES($1,'device','fixture','device'),($1,'cloud','fixture','cloud')", user)
 	if _, err := db.Exec("INSERT INTO worker_commands(id,user_id,node_id,worker_id,command_type,payload) VALUES($1,$2,'device',$3,'worker_resume','{}')", id(), user, id()); err == nil {
 		t.Fatal("orphan command accepted")

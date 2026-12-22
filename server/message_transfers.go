@@ -204,12 +204,6 @@ func (a *app) transferItem(p actor, rec *resourceRecord, idx int) (failure strin
 		}
 	})
 	require(item.Done == item.Size, 409, "INTERRUPTED: short write")
-	if card.Target == "cloud" || item.Node == "cloud" && card.Operation == "move" {
-		defer a.releaseWriter(a.storageLease(ctx, p.UserID))
-		if card.Target == "cloud" {
-			a.checkQuota(ctx, a.db, p.UserID, item.Size)
-		}
-	}
 	rec.Committing = item.ID
 	a.saveTransfer(p, rec)
 	source := a.checkResource(ctx, p, rec, idx)

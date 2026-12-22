@@ -6,8 +6,6 @@ import (
 	"crypto/ecdh"
 	"crypto/rand"
 	"database/sql"
-	"encoding/json"
-	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -48,7 +46,7 @@ func admittedIM(t *testing.T, mode, goal string) (*collaborationFixture, callCon
 		must(a.db.QueryRow("SELECT task_id,decision_id,id,session_id FROM admissions WHERE actor=$1", e.ConnectorID).Scan(&task, &decision, &grant, &session))
 		tx(ctx, a.db, func(q *sql.Tx) {
 			userLock(ctx, q, im.p.UserID)
-			decideAdmission(ctx, q, im.p, session, task, decision, grant, "allowed")
+			decideAdmission(ctx, q, im.p, session, task, decision, grant, "allowed", nil)
 		})
 	}
 	j := a.collaborationDispatcher().claim(ctx)
@@ -72,7 +70,10 @@ func TestRestrictedCollaborationProjection(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			f, c := admittedIM(t, mode, "external")
 			target := id()
-			exec(f.ctx, f.a.db, `INSERT INTO bots(user_id,id,name,avatar_file_id,avatar_filename) VALUES($1,$2,'Target','seed','seed.webp')`, f.p.UserID, target)
+			seedTestHost(f.ctx, f.a.db, f.p.UserID)
+			exec(f.ctx, f.a.db, `INSERT INTO bots(host_node_id,user_id,id,name,avatar_file_id,avatar_filename) VALUES('fixture-host',$1,$2,'Target','seed','seed.webp')`, f.p.UserID, target)
+			f.a.syncHosts(f.p)
+			queueEventually(t, func() bool { return f.a.hostBot(f.ctx, f.a.db, f.p, target)["online"] == true })
 			owner := testOwnerToolTurn(f.ctx, f.a, f.p, c.Bot)
 			token := f.cap(f.p, c.Bot, owner.Session, owner.Turn)
 			other := f.send(token, target, map[string]any{"body": "unrelated-private", "title": "private-title"}, 202)["collaboration"].(map[string]any)
@@ -121,7 +122,8 @@ func TestIngressProjectReattachment(t *testing.T) {
 			user, task := f.p.UserID, c.SourceTaskID
 			project, target := id(), id()
 			exec(f.ctx, f.a.db, "INSERT INTO projects(user_id,id,name) VALUES($1,$2,'secret project')", user, project)
-			exec(f.ctx, f.a.db, "INSERT INTO bots(user_id,id,name,avatar_file_id,avatar_filename) VALUES($1,$2,'Target','seed','seed.webp')", user, target)
+			seedTestHost(f.ctx, f.a.db, user)
+			exec(f.ctx, f.a.db, "INSERT INTO bots(host_node_id,user_id,id,name,avatar_file_id,avatar_filename) VALUES('fixture-host',$1,$2,'Target','seed','seed.webp')", user, target)
 			runtimeDeviceDispatcher(t, f)
 			op := digest(id())
 			ask := map[string]any{"question": "确认吗？"}
@@ -234,12 +236,7 @@ func TestPrivateIMSecretGuard(t *testing.T) {
 				protect()
 			}
 			for _, prefix := range []string{"记录 ", "备忘\n"} {
-				note := map[string]any{"note": prefix + value}
-				if scenario == "before" {
-					f.tool(f.sender, "save_memory", note, 400)
-				} else if f.tool(f.sender, "save_memory", note, 200)["status"] != "pending" {
-					t.Fatal("copy was not staged")
-				}
+				f.tool(f.sender, "save_memory", map[string]any{"note": prefix + value}, 403)
 			}
 			switch scenario {
 			case "rejected", "mismatch":
@@ -252,13 +249,10 @@ func TestPrivateIMSecretGuard(t *testing.T) {
 			if scenario != "mismatch" && !f.a.sourceTags(f.ctx, f.a.db, c.Actor.UserID).contains(f.a.sourceKey(c.Actor.UserID), value) {
 				t.Fatal("missing source protection")
 			}
-			f.fact("SELECT WHERE NOT EXISTS(SELECT FROM memory_revisions WHERE strpos(body,$1)>0) AND NOT EXISTS(SELECT FROM user_secrets)", value)
-			must(filepath.Walk(filepath.Join(f.a.root, f.p.UserID, "bots", c.Bot), func(path string, info os.FileInfo, err error) error {
-				if err == nil && info.Mode().IsRegular() && strings.Contains(memoryContents(t, path), value) {
-					t.Error("private evidence persisted")
-				}
-				return err
-			}))
+			f.fact("SELECT WHERE NOT EXISTS(SELECT FROM user_secrets)")
+			if _, err := os.Stat(filepath.Join(f.a.root, f.p.UserID, "bots", c.Bot)); !os.IsNotExist(err) {
+				t.Fatal("Core persisted private files")
+			}
 		})
 	}
 }
@@ -291,7 +285,7 @@ func TestIngressMemoryAndSecretGrants(t *testing.T) {
 				req.Header.Set("Authorization", "Bearer "+token)
 				req.Header.Set("X-Skiff-Tool-Operation", digest(id()))
 				w := httptest.NewRecorder()
-				a.handler().ServeHTTP(w, req)
+				a.toolTestHandler().ServeHTTP(w, req)
 				if w.Code != status || strings.Contains(w.Body.String(), value) {
 					t.Errorf("%s status %d, want %d or unsafe response", name, w.Code, status)
 				}
@@ -327,58 +321,43 @@ func TestIngressMemoryAndSecretGrants(t *testing.T) {
 				t.Fatal("missing admitted job")
 			}
 			canWrite, canExecute := mode == fullTrust, mode != botJudged
-			model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				var in struct {
-					Token    string
-					Memory   string
-					Mode     string                   `json:"memory_mode"`
-					Grant    string                   `json:"ingress_mode"`
-					Tools    []string                 `json:"allowed_tools"`
-					Audience string                   `json:"audience_key"`
-					History  string                   `json:"history_audience"`
-					Sync     struct{ Current string } `json:"memory_sync"`
-				}
-				must(json.NewDecoder(r.Body).Decode(&in))
-				if in.Grant != mode || len(in.Audience) != 64 || in.History != in.Audience || in.Memory == "" || in.Sync.Current == "" ||
-					in.Mode != map[bool]string{true: "direct", false: "read_only"}[canWrite] ||
-					slices.Contains(in.Tools, "save_memory") != canWrite || slices.Contains(in.Tools, "list_secrets") != canExecute || slices.Contains(in.Tools, "dispatch_worker") != canExecute {
-					t.Error("incorrect ingress projection")
-				}
-				if slices.Contains(in.Tools, "save_secret") != canWrite || slices.Contains(in.Tools, "export_secret_card") != canWrite {
-					t.Error("incorrect secret action grants")
-				}
-				callback(in.Token, "use_action", save, map[bool]int{true: 201, false: 403}[canWrite])
-				if canWrite {
-					callback(in.Token, "use_action", save, 409)
-				}
-				callback(in.Token, "use_action", export, map[bool]int{true: 200, false: 403}[canWrite])
-				if bytes.Contains(callback(in.Token, "read_memory_index", map[string]any{}, 200), []byte(`"projects"`)) {
-					t.Error("project focus leaked to ingress")
-				}
-				callback(in.Token, "use_action", map[string]any{"action": "projects.list", "input": map[string]any{}}, 403)
-				callback(in.Token, "save_memory", map[string]any{"note": "测试偏好为简明摘要"}, map[bool]int{true: 200, false: 403}[canWrite])
-				callback(in.Token, "use_action", map[string]any{"action": "secrets.list", "input": map[string]any{}}, map[bool]int{true: 200, false: 403}[canExecute])
-				if canExecute {
-					callback(in.Token, "use_action", map[string]any{"action": "cards.send", "input": map[string]any{"to": "device:device", "description": "check", "secret_refs": []string{"ungranted"}}}, 403)
-				} else {
-					callback(in.Token, "ask_project_task", map[string]string{"question": "继续吗？"}, 200)
-				}
-				if canExecute {
-					callback(in.Token, "use_action", map[string]any{"action": "cards.send", "input": map[string]string{"to": "pai:" + f.bot, "description": "check", "project_id": id()}}, 403)
-					callback(in.Token, "use_action", dispatch, 202)
-				} else {
-					deniedExecution(in.Token)
-				}
-				jsonOut(w, 200, map[string]string{"text": "", "memory_ack": in.Sync.Current, "external_session_id": "private-native"})
-			}))
-			defer model.Close()
-			a.runtimeURL = model.URL
-			a.collaborationDispatcher().runJob(ctx, job)
-			if !exists(ctx, a.db, "SELECT FROM bot_sessions WHERE id=$1 AND memory_seen_seq IS NOT NULL AND external_session_audience<>''", session) {
-				t.Error("committed card did not acknowledge projected version")
+			start, token, finish := a.startTestCard(t, job)
+			in := struct {
+				Token string
+				Tools []string
+			}{token, start.AllowedTools}
+			if job.hostJob.host.call.TrustMode != mode || len(start.History) != 0 || start.MemoryMode != map[bool]string{true: "read_write", false: "read_only"}[canWrite] ||
+				slices.Contains(in.Tools, "save_memory") != canWrite || slices.Contains(in.Tools, "list_secrets") != canExecute || slices.Contains(in.Tools, "dispatch_worker") != canExecute {
+				t.Error("incorrect ingress projection")
 			}
-			if exists(ctx, a.db, "SELECT FROM bot_memory_save_requests WHERE session_id=$1 AND status='saved'", session) != canWrite {
-				t.Error("incorrect memory publication")
+			if slices.Contains(in.Tools, "save_secret") != canWrite || slices.Contains(in.Tools, "export_secret_card") != canWrite {
+				t.Error("incorrect secret action grants")
+			}
+			callback(in.Token, "use_action", save, map[bool]int{true: 201, false: 403}[canWrite])
+			if canWrite {
+				callback(in.Token, "use_action", save, 409)
+			}
+			callback(in.Token, "use_action", export, map[bool]int{true: 200, false: 403}[canWrite])
+			if bytes.Contains(callback(in.Token, "read_memory_index", map[string]any{}, 403), []byte(`"projects"`)) {
+				t.Error("project focus leaked to ingress")
+			}
+			callback(in.Token, "use_action", map[string]any{"action": "projects.list", "input": map[string]any{}}, 403)
+			callback(in.Token, "save_memory", map[string]any{"note": "测试偏好为简明摘要"}, 403)
+			callback(in.Token, "use_action", map[string]any{"action": "secrets.list", "input": map[string]any{}}, map[bool]int{true: 200, false: 403}[canExecute])
+			if canExecute {
+				callback(in.Token, "use_action", map[string]any{"action": "cards.send", "input": map[string]any{"to": "device:device", "description": "check", "secret_refs": []string{"ungranted"}}}, 403)
+			} else {
+				callback(in.Token, "ask_project_task", map[string]string{"question": "继续吗？"}, 200)
+			}
+			if canExecute {
+				callback(in.Token, "use_action", map[string]any{"action": "cards.send", "input": map[string]string{"to": "pai:" + f.bot, "description": "check", "project_id": id()}}, 403)
+				callback(in.Token, "use_action", dispatch, 202)
+			} else {
+				deniedExecution(in.Token)
+			}
+			finish("private result")
+			if exists(ctx, a.db, "SELECT FROM session_messages WHERE session_id=$1 AND strpos(content,$2)>0", session, value) {
+				t.Fatal("secret in history")
 			}
 			if exists(ctx, a.db, "SELECT FROM workers WHERE user_id=$1", f.p.UserID) != canExecute {
 				t.Fatal("incorrect dispatch authorization")

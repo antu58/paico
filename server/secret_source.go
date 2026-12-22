@@ -21,8 +21,8 @@ type secretTag struct {
 }
 
 func (a *app) sourceKey(user string) []byte {
-	// Keep the v1 root unchanged until Core takes custody of this same key.
-	return deriveSourceKey([]byte(a.runtimeSecret), user)
+	// Provision the previous v1 root as PAICO_SOURCE_SECRET on existing installations.
+	return deriveSourceKey([]byte(a.sourceSecret), user)
 }
 
 func deriveSourceKey(root []byte, user string) []byte {
@@ -151,7 +151,13 @@ func (a *app) protectSecretSource(ctx context.Context, c callContext, value, tok
 		if token != "" {
 			value = sourceTags{hint.Prefix: {hint}}.match([]byte(token), original)
 			if value == "" {
-				a.finishSourceGuard(ctx, c, "", false)
+				if g := c.sourceGuard; g != nil {
+					g.mu.Lock()
+					g.pending = nil
+					g.original = ""
+					g.closed = true
+					g.mu.Unlock()
+				}
 				return
 			}
 		}
@@ -169,15 +175,6 @@ func (a *app) protectSecretSource(ctx context.Context, c callContext, value, tok
 			tags = append(tags, sourceTag(key, value))
 			if flat := strings.Join(strings.Fields(value), " "); flat != value {
 				tags = append(tags, sourceTag(key, flat))
-			}
-		}
-		if len(tags) > 0 {
-			// A late first-page ACK can still confirm an old version. A replace
-			// event forces a full, filtered page even when the cursor was NULL.
-			var bots []struct{ ID string }
-			must(json.Unmarshal(many(ctx, t, "SELECT DISTINCT bot_id AS id FROM bot_sessions WHERE user_id=$1", c.Actor.UserID), &bots))
-			for _, b := range bots {
-				a.recordMemoryEvent(ctx, t, c.Actor.UserID, b.ID, "", "replace", nil)
 			}
 		}
 		exec(ctx, t, `UPDATE bot_sessions SET title=CASE WHEN NOT title_customized AND title=$3 THEN $5 ELSE title END,

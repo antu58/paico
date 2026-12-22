@@ -98,7 +98,7 @@ func TestSmallTurnRetirementFenceUnderConcurrentCallbacks(t *testing.T) {
 			r := httptest.NewRequest("POST", "/internal/tools/forget_fact", strings.NewReader(string(mustJSON(map[string]string{"fact": fact}))))
 			r.Header.Set("Authorization", "Bearer "+token)
 			w := httptest.NewRecorder()
-			f.a.handler().ServeHTTP(w, r)
+			f.a.toolTestHandler().ServeHTTP(w, r)
 			codes <- w.Code
 		}()
 	}

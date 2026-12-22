@@ -30,6 +30,8 @@ func TestLazyChatAtomicAdmissionAndReplay(t *testing.T) {
 	f := newCollaborationFixture(t)
 	api := foregroundTestAPI{t, f.a, f.p, f.bots[0], id()}
 	key, message := id(), "第一条聊天"
+	rt := setupQueueRuntime(t, f.a)
+	rt.hold(message)
 	body := lazyChatBody(api.session, key, message)
 	// Multiple concurrent HTTP admissions simulate a lost response being
 	// retried before the original request has returned.
@@ -61,26 +63,24 @@ func TestLazyChatAtomicAdmissionAndReplay(t *testing.T) {
 		}
 		first = mid
 	}
-	f.fact(`SELECT 1 FROM bot_sessions WHERE id=$1 AND title=$2 AND chat_engine='oauth_google' AND chat_model='fixture/two' AND chat_thinking='off'`, api.session, message)
+	f.fact(`SELECT 1 FROM bot_sessions WHERE id=$1 AND title=$2 AND chat_engine='claude' AND active_host_connection_id IS NOT NULL`, api.session, message)
 	f.fact(`SELECT 1 WHERE (SELECT count(*) FROM session_messages WHERE session_id=$1)=1
-		AND (SELECT count(*) FROM session_messages WHERE session_id=$1 AND status='queued')=1`, api.session)
+		AND (SELECT count(*) FROM session_messages WHERE session_id=$1 AND status='sent')=1`, api.session)
 	f.fact(`SELECT 1 FROM event_outbox WHERE transaction_id IS NOT NULL AND resource_type='message' AND resource_id=$1 AND delta_session_id=$2`, first, api.session)
 	f.fact(`SELECT 1 FROM event_outbox WHERE transaction_id IS NOT NULL AND resource_type='session' AND resource_id=$1`, api.session)
 	if conflict := api.call(f.a.plainChat, "POST", api.bot, lazyChatBody(api.session, key, "changed request"), "", 409); conflict["code"] != "INTENT_CONFLICT" {
 		t.Fatal(conflict)
 	}
 	// A distinct key may not send a second first turn even while the
-	// original is queued. The next turn must use session_id.
+	// original is running. The next turn must use session_id.
 	conflict := api.call(f.a.plainChat, "POST", api.bot, lazyChatBody(api.session, id(), "other"), "", 409)
 	if conflict["code"] != "SESSION_ID_CONFLICT" {
 		t.Fatal(conflict)
 	}
-	rt := setupQueueRuntime(t, f.a)
-	rt.hold(message)
 	stop := runForegroundTestQueue(f.a)
 	defer func() { rt.releaseAll(); stop() }()
 	started := rt.next(message)
-	if started.Session != chatRuntimeKey(f.p, api.session, 0) {
+	if started.Session != api.session {
 		t.Fatal("wrong runtime session", started)
 	}
 	if mid := requireReceipt(t, api.call(f.a.plainChat, "POST", api.bot, body, "", 202), api.session, message); mid != first {
@@ -104,7 +104,7 @@ func TestLazyChatAtomicAdmissionAndReplay(t *testing.T) {
 	rt.aborted(third)
 	replacement := rt.next("replacement")
 	rt.release("third")
-	assertAsyncCode(t, done, 409)
+	assertAsyncCode(t, done, 202)
 	api.waitPartial(replacement.Turn, "partial replacement")
 	api.call(f.a.stopChatSession, "POST", api.session, "{}", "", 200)
 	rt.aborted(replacement)
@@ -142,17 +142,17 @@ func TestRequestedSessionIDsValidateAndRejectConflicts(t *testing.T) {
 	// chat path; lazy admission cannot adopt an existing shell.
 	api.call(f.a.plainChat, "POST", api.bot, lazyChatBody(api.session, id(), "hello"), "", 409)
 	api.call(f.a.chatSessionMessages, "GET", api.session, "", "", 200)
-	// Optional client_message_id may be omitted, but then no replay can
-	// prove that it is the original admission.
+	// A host offer requires a replay key.
 	unkeyed := id()
 	unkeyedBody := string(mustJSON(map[string]string{"new_session_id": unkeyed, "message": "unkeyed", "delivery": "interrupt"}))
-	requireReceipt(t, api.call(f.a.plainChat, "POST", api.bot, unkeyedBody, "", 202), unkeyed, "unkeyed")
-	api.call(f.a.plainChat, "POST", api.bot, unkeyedBody, "", 409)
+	api.call(f.a.plainChat, "POST", api.bot, unkeyedBody, "", 400)
+	f.fact("SELECT WHERE NOT EXISTS (SELECT FROM bot_sessions WHERE id=$1)", unkeyed)
 	otherBot := f.a.createChatSession(f.ctx, f.a.db, f.p, f.bots[1], "")
 	foreign := actor{Subject: id(), UserID: id(), Expires: time.Now().Add(time.Hour)}
 	foreignBot := id()
 	exec(f.ctx, f.a.db, "INSERT INTO users(id,subject) VALUES($1,$2)", foreign.UserID, foreign.Subject)
-	exec(f.ctx, f.a.db, "INSERT INTO bots(user_id,id,name,avatar_file_id,avatar_filename) VALUES($1,$2,'Other owner','seed','seed.webp')", foreign.UserID, foreignBot)
+	seedTestHost(f.ctx, f.a.db, foreign.UserID)
+	exec(f.ctx, f.a.db, "INSERT INTO bots(host_node_id,user_id,id,name,avatar_file_id,avatar_filename) VALUES('fixture-host',$1,$2,'Other owner','seed','seed.webp')", foreign.UserID, foreignBot)
 	foreignSession := f.a.createChatSession(f.ctx, f.a.db, foreign, foreignBot, "")
 	for _, session := range []string{otherBot, foreignSession, f.origin} {
 		if create(session, 409)["code"] != "SESSION_ID_CONFLICT" ||
@@ -200,15 +200,13 @@ func TestRequestedSessionIDsValidateAndRejectConflicts(t *testing.T) {
 	if firstAttempt.code+secondAttempt.code != 201+200 || (firstAttempt.code != 201 && secondAttempt.code != 201) {
 		t.Fatal("same owner session creation should reuse one row", firstAttempt, secondAttempt)
 	}
-	// Invalid/over-quota first admission must not leave even a hidden row
+	// Invalid or offline first admission must not leave even a hidden row
 	// or a durable event for the proposed session ID.
 	empty, over := id(), id()
 	api.call(f.a.plainChat, "POST", api.bot, lazyChatBody(empty, id(), " "), "", 400)
-	storage := f.a.cloudStorage(f.ctx, f.a.db, f.p.UserID)
-	exec(f.ctx, f.a.db, "UPDATE users SET cloud_storage_quota_bytes=$2 WHERE id=$1", f.p.UserID, storage.UsedBytes)
-	quota := api.call(f.a.plainChat, "POST", api.bot, lazyChatBody(over, id(), "quota failure"), "", 413)
-	if quota["code"] != quotaExceededCode {
-		t.Fatal(quota)
+	exec(f.ctx, f.a.db, "UPDATE agent_nodes SET online=false WHERE user_id=$1 AND id='fixture-host'", f.p.UserID)
+	if failure := api.call(f.a.plainChat, "POST", api.bot, lazyChatBody(over, id(), "offline"), "", 409); failure["code"] != "PAI_HOST_OFFLINE" {
+		t.Fatal(failure)
 	}
 	f.fact(`SELECT 1 WHERE NOT EXISTS(SELECT 1 FROM bot_sessions WHERE id IN ($1,$2))
 		AND NOT EXISTS(SELECT 1 FROM event_outbox WHERE transaction_id IS NOT NULL AND resource_id IN ($1,$2))`, empty, over)
@@ -315,7 +313,7 @@ func TestUnusedSessionHistoryVisibilityAndAttachmentDelta(t *testing.T) {
 	checkDelta(delta(base), api.session, true)
 	checkEverywhere(api.session, "普通消息", true)
 	rt.release("普通消息")
-	assertAsyncCode(t, done, 200)
+	assertAsyncCode(t, done, 202)
 	legacy := api.call(f.a.chatSessions, "POST", api.bot, "{}", "", 201)["id"].(string)
 	checkEverywhere(legacy, "新会话", false)
 }

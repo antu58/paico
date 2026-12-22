@@ -1,6 +1,22 @@
 import unittest
 
-from contract_checks import verify_chat_queue_contract
+from contract_checks import verify_chat_queue_contract, verify_host_contract
+
+
+class HostContractTest(unittest.TestCase):
+    def test_no_legacy_routes_or_memory_writer(self):
+        for method, path in (
+            ("POST", "/internal/tools/dispatch_worker"),
+            ("GET", "/api/v1/cloud/agents"),
+            ("GET", "/api/v1/admin/cloud-providers"),
+            ("GET", "/api/v1/me/token-usage"),
+            ("GET", "/api/v1/chat-resources"),
+            ("PUT", "/api/v1/bots/{id}/memory"),
+        ):
+            with self.subTest(path=path), self.assertRaisesRegex(SystemExit, "legacy operation"):
+                verify_host_contract({"business_routes": [{"operations": [
+                    {"method": method, "path_template": path}
+                ]}]})
 
 
 class ChatQueueContractTest(unittest.TestCase):
