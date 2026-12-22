@@ -61,7 +61,7 @@ class NodeScreenUiTest {
     @Test fun cloudComputerNavigation() {
         val model = ViewModelProvider(compose.activity)[AppModel::class.java]
         compose.waitUntil(10_000) { !model.loading && !model.busy }
-        val preview = PreviewEndpoint(false, cloudMode = CloudPreviewMode.Managed)
+        val preview = PreviewEndpoint(false, cloudMode = CloudPreviewMode.Pool)
         val empty = java.util.concurrent.atomic.AtomicBoolean(false)
         val noCloud = java.util.concurrent.atomic.AtomicBoolean(false)
         val fixture = object : Endpoint by preview {
@@ -99,7 +99,7 @@ class NodeScreenUiTest {
             tag("node-quick-cloud").assertDoesNotExist()
             shot(theme, "devices")
             tag("node-row-cloud").performClick()
-            compose.waitUntil(8_000) { compose.onAllNodesWithTag("cloud-exec").fetchSemanticsNodes().isNotEmpty() }
+            compose.waitUntil(8_000) { compose.onAllNodesWithTag("cloud-edit-oauth_google").fetchSemanticsNodes().isNotEmpty() }
             tag("storage-breakdown").assertIsDisplayed()
             tag("cloud-chat").assertDoesNotExist()
             tag("manage-agents").assertDoesNotExist()
@@ -117,7 +117,15 @@ class NodeScreenUiTest {
             shot(theme, "tools-help")
             compose.onNodeWithText(if (en) "Close" else "关闭").performClick()
             compose.onNode(isDialog()).assertDoesNotExist()
-            tag("cloud-exec").performScrollTo().performClick()
+            tag("cloud-switch-oauth_google").performScrollTo().performClick()
+            compose.onNodeWithText(if (en) "Switch and disable" else "切换并停用").assertIsNotEnabled()
+            compose.onNode(hasAnyAncestor(isDialog()) and hasText("OpenAI")).performClick()
+            shot(theme, "replacement")
+            compose.onNodeWithText(if (en) "Cancel" else "取消").performClick()
+            tag("cloud-switch-oauth_google").assertIsOn()
+            shot(theme, "cancelled")
+            tag("cloud-edit-oauth_google").performScrollTo().performClick()
+            tag("cloud-source").assertDoesNotExist()
             tag("cloud-model-oauth_google-gemini-pro").performClick()
             tag("thinking-high").performClick()
             shot(theme, "models")
@@ -153,7 +161,7 @@ class NodeScreenUiTest {
         compose.runOnIdle { model.refresh() }
         compose.waitUntil(10_000) { !model.busy && model.workspace.nodes.isEmpty() }
         tag("node-row-cloud").assertDoesNotExist()
-        tag("cloud-exec").assertDoesNotExist()
+        tag("cloud-edit-oauth_google").assertDoesNotExist()
         if (!wide) tag("nav-Me").performClick()
         tag(if (wide) "rail-Mcp" else "me-entry-Mcp").performClick()
         tag("mcp-add").assertIsDisplayed()

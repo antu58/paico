@@ -7,6 +7,46 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class CloudModelsTest {
+    @Test fun executionSourceActions698() = runBlocking {
+        val preview = PreviewEndpoint(true, cloudMode = CloudPreviewMode.Pool)
+        val writes = mutableListOf<JsonObject>()
+        val repo = Repository(object : Endpoint by preview {
+            override suspend fun request(path: String, method: String, body: JsonObject?): com.google.gson.JsonElement {
+                if (method == "GET") assertEquals("/api/v1/cloud/agents?view=execution", path)
+                else {
+                    assertEquals("PATCH", method)
+                    assertEquals("/api/v1/cloud/preferences", path)
+                    assertEquals(setOf("agent"), body!!.keySet())
+                    writes.add(body.obj("agent")!!)
+                }
+                return preview.request(path, method, body)
+            }
+        }, "fixture@example.invalid")
+        val malformed = CloudModel.from(json("id" to "demo", "thinking" to listOf("future-level"),
+            "exec_thinking" to json("state" to "auto", "value" to "off")), false)
+        assertFalse(malformed.known)
+        val first = repo.executionAgents()
+        val active = first.agents.drop(1).map { it.id }
+        repo.updateExecutionAgent(first.change(active, active.first()))
+        assertEquals(json("account_id" to "oauth_google", "enabled" to false, "next_default_id" to active.first()), writes.single())
+        repo.updateExecutionAgent(CloudSelection("oauth_google", "gemini-fast").wire())
+        assertFalse(writes.last().has("thinking"))
+        assertFalse(repo.executionAgents().agents.first().enabled)
+        repo.updateExecutionAgent(repo.executionAgents().change(active.take(1), active.first()))
+        repo.updateExecutionAgent(repo.executionAgents().change(emptyList(), null))
+        assertTrue(writes.last()["confirm_disable_all"].asBoolean)
+        val off = repo.executionAgents()
+        assertNull(off.primary)
+        val withdrawn = json("agents" to listOf(json("id" to "a", "kind" to "api_key", "display_name" to "Studio",
+            "model" to "demo", "thinking" to json("state" to "unsupported"), "status" to "ready",
+            "is_default" to false, "enabled" to false)), "all_disabled" to false)
+        assertFalse(ExecutionDirectory.from(withdrawn).agents.single().enabled)
+        repo.updateExecutionAgent(off.change(listOf("oauth_google"), "oauth_google"))
+        assertEquals(setOf("account_id", "enabled"), writes.last().keySet())
+        assertEquals("oauth_google", repo.executionAgents().primary)
+        assertTrue(runCatching { ExecutionDirectory.from(json("accounts" to emptyList<String>())) }.isFailure)
+    }
+
     private fun newRepo(mode: CloudPreviewMode) = Repository(PreviewEndpoint(true, cloudMode = mode), "preview@example.invalid")
 
     @Test fun workspaceProjectionKeepsAbsentCloudSetupAndClearsExplicitNull() = runBlocking {

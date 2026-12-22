@@ -131,7 +131,7 @@ it("692 only lists on the local Mac and never infers child folder access",async(
  await draw({...mac,node_id:"remote",working_folders:["/Demo/Remote"]});
  expect([...host.querySelectorAll(".working-folders button")].map(b=>b.getAttribute("aria-label"))).toEqual(["工作文件夹使用说明"]);
  await draw(seed.nodes.find(n=>n.type==="cloud")!);
- expect([...host.querySelectorAll(".agent-help")].map(b=>b.getAttribute("aria-label"))).toEqual(["第三方工具使用说明"]);
+ expect([...host.querySelectorAll(".agent-help")].map(b=>b.getAttribute("aria-label"))).toEqual(["了解云电脑智能体","第三方工具使用说明"]);
  expect(list).not.toHaveBeenCalled();
  await draw(mac);
  expect([...host.querySelectorAll(".agent-help")].map(b=>b.getAttribute("aria-label"))).toEqual(["工作文件夹使用说明","智能体使用说明","第三方工具使用说明"]);

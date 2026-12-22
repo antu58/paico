@@ -7,6 +7,7 @@ extension Preferences {
         case .authRequired, .notFound, .modelUnavailable, .quotaExhausted: message(SkiffError.http(400, (error as? CloudFailure)?.rawValue ?? ""))
         case .storeUnavailable: text("密钥存储暂不可用，请稍后重试。", "Key storage is unavailable. Try again later.")
         case .directoryEmpty: text("此连接未返回可用模型。", "This connection returned no models.")
+        case .conflict, .nextRequired, .confirmationRequired: text("设置已更改，请核对后重试。", "Settings changed. Review and try again.")
         case .accountChanged: text("账号已变化，请重新打开后再试。", "The account changed. Reopen it and try again.")
         case .directoryFailed: text("未能获取模型，请重试。", "Could not load models. Try again.")
         case .directoryDenied: text("暂时无法访问模型目录，请联系管理员。", "Model list unavailable. Contact your administrator.")
@@ -78,7 +79,7 @@ private extension Preferences {
     }
 }
 
-private func sourceMark(_ kind: String?) -> Image {
+func sourceMark(_ kind: String?) -> Image {
     switch kind {
     case "oauth_google": Image(ServiceIcon.google.rawValue)
     case "oauth_openai": Image(ServiceIcon.chatGPT.rawValue)
@@ -90,10 +91,73 @@ private func sourceMark(_ kind: String?) -> Image {
 
 struct CloudPanel: View {
     @EnvironmentObject private var p: Preferences
+    @EnvironmentObject private var state: AppState
+    @Environment(\.scenePhase) private var phase
+    @State private var directory: ExecutionDirectory?
+    @State private var editing: ExecutionAgent?
+    @State private var retry = 0
+    @State private var reading = true
+    @State private var writing = false
+    @State private var failure: String?
+
+    private func row(_ agent: ExecutionAgent) -> CloudAgentRow {
+        let detail = switch agent.status {
+        case "invalid": p.text("需重新选择", "Choose again")
+        case "unverified": p.text("暂时无法核实", "Could not verify")
+        default: p.strength(agent.thinking)
+        }
+        return .init(id: agent.id, name: agent.display_name, kind: agent.kind,
+                     model: agent.model.isEmpty ? p.unavailableModel : agent.model, effort: detail, enabled: agent.enabled)
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            SkiffSectionHeader(p.text("执行设置", "Execution"))
-            CloudChoice(target: .exec)
+        CloudAgentList(rows: directory?.agents.map(row), defaultID: directory?.agents.first(where: \.is_default)?.id,
+            failed: failure != nil, busy: reading || writing, retry: { retry += 1 },
+            edit: { id in editing = directory?.agents.first { $0.id == id } }, apply: submit)
+        .task(id: [retry, state.cloudRefresh, phase == .active ? 1 : 0, state.networkAvailable == false ? 1 : 0]) {
+            guard phase == .active else { return }
+            let identity = state.session
+            reading = true
+            do {
+                guard state.networkAvailable != false || state.preview else { throw URLError(.notConnectedToInternet) }
+                let result = try await state.cloudClient.executionAgents()
+                guard !Task.isCancelled, identity == state.session else { return }
+                directory = result
+                failure = nil
+            } catch {
+                guard !Task.isCancelled, identity == state.session else { return }
+                failure = state.cloudFailure(error)
+            }
+            reading = false
+        }
+        .sheet(item: $editing) { original in
+            let current = directory?.agents.first { $0.id == original.id }
+            let account = current.map { CloudAccount(id: $0.id, status: "ready", kind: $0.kind, display_name: $0.display_name) }
+            CloudPicker(target: .exec, title: current?.display_name ?? original.display_name,
+                catalog: CloudCatalog(accounts: account.map { [$0] } ?? [], catalog_revision: "execution"),
+                reading: reading, failure: failure ?? (current == nil ? p.text("来源已不可用", "Source unavailable") : nil),
+                retry: $retry, agent: .init(sourceID: original.id, effective: current?.effective) { value in
+                    try await state.cloudClient.updateAgent(.configure(value))
+                })
+        }
+    }
+
+    private func submit(_ action: ExecutionChange) {
+        guard !reading, !writing, failure == nil else { return }
+        let identity = state.session
+        writing = true
+        Task {
+            guard identity == state.session else { return }
+            do { try await state.cloudClient.updateAgent(action) }
+            catch {
+                guard identity == state.session else { return }
+                let message = state.cloudFailure(error)
+                state.showLocalToast(zh: message, en: message, resourceType: "node", resourceID: "cloud", error: true)
+            }
+            guard identity == state.session else { return }
+            writing = false
+            reading = true
+            state.invalidateCloud(.exec)
         }
     }
 }
@@ -203,6 +267,7 @@ struct CloudPicker: View {
     @State private var busy = false
     @State private var conflict = false
     @State private var force = false
+    @State private var reconciled = false
 
     @FocusState private var searching: Bool
     private struct Request: Equatable {
@@ -279,7 +344,7 @@ struct CloudPicker: View {
             }
             .disabled(busy).interactiveDismissDisabled(busy)
             .onChange(of: effective) { old, new in
-                if old != nil, draft != nil, !busy, new != old { conflict = true }
+                if (agent != nil || old != nil), draft != nil, !busy, new != old { conflict = true }
             }
             .task(id: Request(key: reading || failure != nil ? nil : key, revision: state.cloudRefresh, retry: retry)) {
                 await load()
@@ -407,6 +472,7 @@ struct CloudPicker: View {
             Spacer()
             Button(p.text("重试", "Retry")) {
                 state.cloudDirectory.summaries.invalidate(target)
+                reconciled = false
                 force = true
                 retry += 1
             }.foregroundStyle(SkiffTheme.railActiveFg).frame(minWidth: 44, minHeight: 44)
@@ -425,9 +491,15 @@ struct CloudPicker: View {
             let result = try await directory.models(key, client: state.cloudClient, force: force)
             guard !Task.isCancelled, identity == state.session else { return }
             rows = result
+            reconciled = false
         } catch {
             guard !Task.isCancelled, identity == state.session else { return }
             self.error = state.cloudFailure(error)
+            if agent != nil, !reconciled, let failure = error as? CloudFailure,
+               [.agentMissing, .conflict, .accountChanged, .invalidSelection].contains(failure) {
+                reconciled = true
+                state.invalidateCloud(.exec)
+            }
         }
         force = false
         loading = false
@@ -436,7 +508,7 @@ struct CloudPicker: View {
     private func save() {
         guard valid, let selection = choice, let owner = state.workspace.account?.user_id, let key else { return }
         let cache = state.cloudDirectory
-        guard cache.summaries.cached(target, fresh: true) != nil, cache.directories.cached(key, fresh: true) != nil else {
+        guard agent != nil || cache.summaries.cached(target, fresh: true) != nil, cache.directories.cached(key, fresh: true) != nil else {
             state.invalidateCloud(target)
             conflict = true
             return
@@ -460,6 +532,11 @@ struct CloudPicker: View {
             } catch {
                 guard identity == state.session, state.workspace.account?.user_id == owner else { return }
                 self.error = state.cloudFailure(error)
+                if agent != nil {
+                    state.invalidateCloud(.exec)
+                    conflict = true
+                    force = true
+                }
             }
         }
     }

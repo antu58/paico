@@ -37,7 +37,39 @@ export function createPreviewCloud(scenario:PreviewCloudScenario|undefined,chang
       source_display_name:a?.display_name??"",source_kind:a?.kind??"",thinking:d?.thinking?{state:"explicit",value:d.thinking}:
         (chat?model?.chat_thinking:model?.exec_thinking)??{state:"unknown"}};
   }
+  const choices=new Map<string,CloudSelection>();
+  const enabled=new Set(accounts.map(a=>a.id));
+  let primary:string|undefined=accounts[0]?.id;
   const api:CloudExecutionApi={
+    async executionAgents(signal){
+      signal?.throwIfAborted();
+      return {all_disabled:!!accounts.length&&!enabled.size,agents:accounts.map(({id,kind,display_name})=>{
+        const value=choices.get(id)??(systemExec?.account_id===id?systemExec:{account_id:id,model:models(id)[0].id});
+        const {model,thinking}=effective(value,false,false);
+        return {id,kind:kind!,display_name:display_name!,enabled:enabled.has(id),is_default:primary===id,model,thinking,status:"ready" as const};
+      })};
+    },
+    async updateExecutionAgent(change){
+      const id=change.account_id;
+      if(!accounts.some(a=>a.id===id))throw fail();
+      if("model" in change){
+        if(!models(id).some(m=>m.id===change.model&&(m.thinking?.length?m.thinking.includes(change.thinking??""):!change.thinking)))throw fail();
+        choices.set(id,change);
+      }else if("is_default" in change){
+        if(!enabled.has(id))throw fail();
+        primary=id;
+      }else if(change.enabled){
+        if(!enabled.size)primary=id;
+        enabled.add(id);
+      }else{
+        if(primary===id){
+          if(enabled.size===1?!change.confirm_disable_all:!change.next_default_id||!enabled.has(change.next_default_id)||change.next_default_id===id)throw fail();
+          primary=change.next_default_id;
+        }
+        enabled.delete(id);
+      }
+      changed();
+    },
     async listCloudAgents(signal,botId){
       signal?.throwIfAborted();
       const chat=botId?botChat?.(botId):null;
@@ -47,7 +79,13 @@ export function createPreviewCloud(scenario:PreviewCloudScenario|undefined,chang
     async cloudModels(id,signal){signal?.throwIfAborted();return {id,models:models(id)};},
     async updateCloudPreferences(value){
       const d=value.exec;
-      if(d&&!models(d.account_id).some(m=>m.id===d.model&&(m.thinking?.length?m.thinking.includes(d.thinking??""):!d.thinking)))throw fail();
+      // Legacy exec callers may omit the level. They cannot reactivate a disabled source.
+      if(d){
+        if(!enabled.has(d.account_id)||!models(d.account_id).some(m=>m.id===d.model&&
+          (d.thinking===undefined||m.thinking?.includes(d.thinking))))throw fail();
+        primary=d.account_id;
+        choices.set(primary,d);
+      }
       exec=d;
       changed();
     },

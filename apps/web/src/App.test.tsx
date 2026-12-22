@@ -155,6 +155,7 @@ it.each(["web", "electron"])("syncs visible devices on entry, events, reconnect 
   const fixture = createPreviewApi(storage);
   bridge.apiOverride = fixture;
   const workspace = await fixture.load();
+  const agents=vi.spyOn(fixture,"executionAgents");
   let emit!: (event?: WorkspaceEvent) => void;
   fixture.subscribe = async (_user, _signal, change) => { emit = change; };
   let finish!: (value: Workspace) => void;
@@ -170,12 +171,14 @@ it.each(["web", "electron"])("syncs visible devices on entry, events, reconnect 
   expect(sync).toHaveBeenCalledOnce();
   expect(sync).toHaveBeenCalledWith(expect.objectContaining({domains:["nodes"]}));
   expect(host.querySelector(".context-sidebar .sidebar-head button:not(.mobile-close),.context-sidebar input:not([type=file])")).toBeNull();
+  expect(agents).toHaveBeenCalledTimes(1);
   emit({type:"node.updated", event_id:"event", resource_type:"node", resource_id:"cloud",
     user_id:workspace.account!.user_id, payload:{}, occurred_at:new Date().toISOString()});
   emit({type:"cloud_storage.updated",event_id:"usage",resource_type:"workspace",resource_id:"cloud",
     user_id:workspace.account!.user_id,payload:{},occurred_at:new Date().toISOString()});
   await advance(25_000);
   expect(sync).toHaveBeenCalledOnce();
+  expect(agents).toHaveBeenCalledTimes(2);
   await act(async () => finish(workspace));
   await advance(150);
   expect(sync).toHaveBeenCalledTimes(2);
@@ -183,6 +186,7 @@ it.each(["web", "electron"])("syncs visible devices on entry, events, reconnect 
   await act(async () => emit());
   await advance(150);
   expect(sync).toHaveBeenCalledTimes(3);
+  expect(agents).toHaveBeenCalledTimes(3);
   if (platform === "electron") {
     await act(async () => { hideListeners.forEach(listener => listener()); });
   } else {
@@ -195,6 +199,7 @@ it.each(["web", "electron"])("syncs visible devices on entry, events, reconnect 
   await act(async () => { document.dispatchEvent(new Event("visibilitychange")); window.dispatchEvent(new Event("focus")); });
   await advance(100);
   expect(sync).toHaveBeenCalledTimes(4);
+  expect(agents).toHaveBeenCalledTimes(4);
   await advance(25_150);
   expect(sync).toHaveBeenCalledTimes(5);
   await click(titleButton("项目"));
@@ -292,10 +297,10 @@ describe("686 cloud computer", () => {
     expect(result,text).toBeTruthy();
     return result!;
   }
-  it("opens only execution settings on the cloud computer",async()=>{
+  it("opens fixed-source agents on the cloud computer",async()=>{
     const fixture=createPreviewApi(storage,0,"pool");
     bridge.apiOverride=fixture;
-    const write=vi.spyOn(fixture,"updateCloudPreferences");
+    const write=vi.spyOn(fixture,"updateExecutionAgent");
     await render();await click(titleButton("Devices"));
     const detail=host.querySelector(".cloud-computer")!;
     expect(detail.querySelector(".node-more,.node-add-agent,.working-folders,.agent-compact-row,.managed-cli")).toBeNull();
@@ -304,9 +309,9 @@ describe("686 cloud computer", () => {
     expect(capacity.querySelector("button,a,[role=button],svg")).toBeNull();
     expect(capacity.textContent).toMatch(/used.*Pais.*Tasks.*Free.*Total/);
     expect(capacity.querySelectorAll(".storage-legend span")).toHaveLength(4);
-    await click(detail.querySelector<HTMLButtonElement>(".cloud-choice")!);
+    await click(detail.querySelector<HTMLButtonElement>(".cloud-agent-edit")!);
     await click(button("gemini-pro"));await click(button("High"));await click(button("Save"));
-    expect(write).toHaveBeenCalledWith({exec:{account_id:"oauth_google",model:"gemini-pro",thinking:"high"}});
+    expect(write).toHaveBeenCalledWith({account_id:"oauth_google",model:"gemini-pro",thinking:"high"});
   });
   it("lists an offline cloud computer alone without inferring capacity or device actions",async()=>{
     const fixture=createPreviewApi(storage,0,"empty");
@@ -317,7 +322,7 @@ describe("686 cloud computer", () => {
     await render();await click(titleButton("Devices"));
     expect(host.querySelectorAll(".device-row")).toHaveLength(1);
     expect(host.querySelector(".device-status")?.textContent).toBe("Storage usage unavailable");
-    expect(host.querySelector(".cloud-computer")?.textContent).toContain("No models available");
+    expect(host.querySelector(".cloud-computer")?.textContent).toContain("No agents available");
     expect(host.querySelector(".device-row .status-dot,.storage-used,.node-quick,.managed-cli,.agent-compact-row,.device-tool")).toBeNull();
   });
   it("keeps the MCP rail available without a cloud node",async()=>{

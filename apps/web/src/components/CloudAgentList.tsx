@@ -1,8 +1,9 @@
 import {useState, type ReactNode} from "react";
-import {Check, ChevronRight, CircleHelp} from "lucide-react";
+import {Check, ChevronRight} from "lucide-react";
 import {cloudText} from "../api/cloudAgents";
 import type {Lang} from "../preferences";
 import {Modal, Section, Toggle} from "./ui";
+import {DeviceSectionHelp} from "./AgentHelp";
 import "./cloud-agent-list.css";
 
 export type CloudAgentRow = {id:string; name:string; mark:ReactNode; model:string; effort?:string; enabled:boolean};
@@ -19,7 +20,6 @@ type Props = {
 
 export function CloudAgentList({lang,rows,defaultId,failed,busy,retry,edit,apply}:Props){
   const t=cloudText(lang);
-  const [help,showHelp]=useState(false);
   const [confirmation,confirm]=useState<{base:string; replacement?:string}>();
   const enabled=rows?.filter(row=>row.enabled)??[];
   const ids=enabled.map(row=>row.id);
@@ -37,16 +37,13 @@ export function CloudAgentList({lang,rows,defaultId,failed,busy,retry,edit,apply
     else apply(ids.filter(id=>id!==row.id),defaultId);
   }
   return <Section title={t("智能体","Agents")} action={
-    <button className="icon-button agent-help" aria-label={t("了解云电脑智能体","About cloud agents")} onClick={()=>showHelp(true)}>
-      <CircleHelp size={16}/>
-    </button>
-  }>
-    {help&&<Modal title={t("云电脑智能体","Cloud computer agents")} closeLabel={close} close={()=>showHelp(false)}>
+    <DeviceSectionHelp lang={lang} label={t("了解云电脑智能体","About cloud agents")} title={t("云电脑智能体","Cloud computer agents")}>
       <p>{t("这里列出系统提供的全部智能体。你可以启用或停用它们，也可以点名称调整各自的执行模型。",
         "All agents provided by the system are listed here. Turn them on or off, or select a name to change its execution model.")}</p>
       <p>{t("没有指定智能体时，新任务使用默认项。此处设置只影响云电脑执行，不改变派派的对话模型。",
         "New tasks use the default agent unless you specify another. These settings only affect cloud computer tasks. Pai’s chat model stays the same.")}</p>
-    </Modal>}
+    </DeviceSectionHelp>
+  }>
     {failed?<button className="secondary" disabled={busy} onClick={retry}>{t("加载失败，重试","Could not load agents. Retry")}</button>:
       <div role="status" className="muted">{!rows?t("加载中…","Loading…"):busy?t("更新中…","Updating…"):
         !rows.length?t("暂无可用智能体","No agents available"):!ids.length?t("启用一个智能体后，派派就能在云电脑上执行任务。","Enable an agent to run tasks on the cloud computer."):""}</div>}

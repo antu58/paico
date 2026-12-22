@@ -132,7 +132,7 @@ struct CloudModel: Decodable, Identifiable {
 
     func fixed(_ target: CloudTarget) -> Bool {
         let rule = resolution(target)
-        return rule?.state == "unsupported" || ((thinking ?? []).isEmpty && rule == CloudThinking(state: "auto", value: "off"))
+        return (thinking ?? []).isEmpty && (rule?.state == "unsupported" || rule == CloudThinking(state: "auto", value: "off"))
     }
 
     func verified(_ target: CloudTarget) -> Bool {
@@ -173,13 +173,64 @@ enum CloudFailure: String, Error {
     case unavailable = "CLOUD_AGENT_UNAVAILABLE"
     case storeUnavailable = "CLOUD_STORE_UNAVAILABLE"
     case directoryEmpty = "CLOUD_DIRECTORY_EMPTY"
+    case conflict = "CLOUD_AGENT_CONFLICT"
+    case nextRequired = "CLOUD_NEXT_DEFAULT_REQUIRED"
+    case confirmationRequired = "CLOUD_DISABLE_ALL_CONFIRMATION_REQUIRED"
     case accountChanged = "CLOUD_ACCOUNT_CHANGED"
     case directoryFailed = "CLOUD_DIRECTORY_FAILED"
     case directoryDenied = "CLOUD_DIRECTORY_DENIED"
     case directoryUnsupported = "CLOUD_DIRECTORY_UNSUPPORTED"
 }
 
+struct ExecutionAgent: Decodable, Identifiable, Equatable {
+    let id: String
+    let kind: String
+    let display_name: String
+    var enabled: Bool
+    var is_default: Bool
+    var model: String
+    var thinking: CloudThinking
+    let status: String
+
+    var effective: CloudEffective {
+        .init(status: status, inherited: false, account_id: id, source_kind: kind,
+              source_display_name: display_name, model: model, thinking: thinking)
+    }
+}
+
+struct ExecutionDirectory: Decodable {
+    let all_disabled: Bool
+    let agents: [ExecutionAgent]
+
+    func checked() throws -> Self {
+        let active = agents.filter(\.enabled)
+        guard Set(agents.map(\.id)).count == agents.count,
+              agents.allSatisfy({ !$0.id.isEmpty && !$0.kind.isEmpty && !$0.display_name.isEmpty &&
+                  ["ready", "invalid", "unverified"].contains($0.status) && (!$0.is_default || $0.enabled) }),
+              active.filter(\.is_default).count == (active.isEmpty ? 0 : 1),
+              !all_disabled || active.isEmpty else { throw CloudFailure.unavailable }
+        return self
+    }
+}
+
+enum ExecutionChange {
+    case enable(String), makeDefault(String), disable(String), replace(String, String), disableLast(String), configure(CloudSelection)
+
+    var fields: [String: Any] {
+        switch self {
+        case .enable(let id): ["account_id": id, "enabled": true]
+        case .makeDefault(let id): ["account_id": id, "is_default": true]
+        case .disable(let id): ["account_id": id, "enabled": false]
+        case .replace(let id, let next): ["account_id": id, "enabled": false, "next_default_id": next]
+        case .disableLast(let id): ["account_id": id, "enabled": false, "confirm_disable_all": true]
+        case .configure(let value): value.fields
+        }
+    }
+}
+
 @MainActor protocol CloudClient {
+    func executionAgents() async throws -> ExecutionDirectory
+    func updateAgent(_ action: ExecutionChange) async throws
     func cloudAgents(_ target: CloudTarget) async throws -> CloudCatalog
     func cloudModels(_ id: String, refresh: Bool) async throws -> [CloudModel]
     func saveCloud(_ target: CloudTarget, _ value: CloudSelection?) async throws
@@ -187,6 +238,14 @@ enum CloudFailure: String, Error {
 }
 
 extension Repository: CloudClient {
+    func executionAgents() async throws -> ExecutionDirectory {
+        let result: ExecutionDirectory = try await get(Self.cloudPath + "?view=execution")
+        return try result.checked()
+    }
+    func updateAgent(_ action: ExecutionChange) async throws {
+        try await change(Self.base + "/cloud/preferences", "PATCH", ["agent": action.fields])
+    }
+
     private static var cloudPath: String { base + "/cloud/agents" }
     func cloudAgents(_ target: CloudTarget) async throws -> CloudCatalog {
         if case .bot(let id) = target {
@@ -213,6 +272,34 @@ extension Repository: CloudClient {
     private(set) var modelReads = 0
     private(set) var catalogReads = 0
     private var bots: [String: CloudSelection] = [:]
+    private var disabled = Set<String>()
+    private var primary: String?
+    private var choices: [String: CloudSelection] = [:]
+
+    func executionAgents() async throws -> ExecutionDirectory {
+        let first = primary ?? catalog.exec?.account_id ?? catalog.accounts.first?.id
+        return .init(all_disabled: !disabled.isEmpty && disabled.count == catalog.accounts.count,
+            agents: catalog.accounts.map { a in
+                let value = choices[a.id] ?? (catalog.exec?.account_id == a.id ? catalog.exec : nil)
+                let openAI = a.kind == "oauth_openai"
+                let model = value?.model ?? (openAI ? "gpt-5.2" : a.kind == "api_key" ? "demo-small" : "gemini-fast")
+                let effort = value?.thinking.map { CloudThinking(state: "explicit", value: $0) }
+                    ?? (openAI ? CloudThinking(state: "auto", value: "off") : CloudThinking(state: "unsupported"))
+                return ExecutionAgent(id: a.id, kind: a.kind!, display_name: a.display_name!, enabled: !disabled.contains(a.id),
+                    is_default: first == a.id && !disabled.contains(a.id), model: model, thinking: effort, status: "ready")
+            })
+    }
+    func updateAgent(_ action: ExecutionChange) async throws {
+        switch action {
+        case .enable(let id):
+            if disabled.count == catalog.accounts.count { primary = id }
+            disabled.remove(id)
+        case .disable(let id), .disableLast(let id): disabled.insert(id)
+        case .replace(let id, let next): disabled.insert(id); primary = next
+        case .makeDefault(let id): primary = id
+        case .configure(let value): choices[value.account_id] = value
+        }
+    }
     private let systemExec: CloudSelection?
 
     init(configured: Bool = true) {

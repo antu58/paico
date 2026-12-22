@@ -26,3 +26,11 @@
   .cloud-agent-edit { gap:8px; }
   .cloud-agent-default { padding-inline:1px; }
 }
+
+@media(max-width:380px) {
+  .cloud-agent { display:grid; grid-template-columns:minmax(0,1fr) auto; row-gap:0; }
+  .cloud-agent .toggle { grid-area:1 / 2; }
+  .cloud-agent-default { justify-self:start; margin-left:30px; }
+  .cloud-agent-edit > span > span { flex-wrap:wrap; }
+  .cloud-agent-edit bdi { overflow-wrap:anywhere; white-space:normal; }
+}

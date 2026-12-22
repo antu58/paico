@@ -21,7 +21,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 internal data class CloudAgentRow(
-    val id: String, val name: String, val mark: String?, val model: String, val effort: String?, val enabled: Boolean
+    val id: String, val name: String, val kind: String, val model: String, val effort: String?, val enabled: Boolean
 )
 
 @Composable
@@ -38,7 +38,7 @@ internal fun CloudAgentList(
     var help by remember { mutableStateOf(false) }
     var confirm by remember(rows, defaultId, failed) { mutableStateOf(false) }
     var replacement by remember(confirm) { mutableStateOf(others.singleOrNull()) }
-    Column {
+    Column(Modifier.testTag("cloud-agents")) {
         Row(Modifier.padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(t("智能体", "Agents"), color = linear.secondary, fontSize = 12.sp)
             IconButton(onClick = { help = true }, modifier = Modifier.semantics {
@@ -64,12 +64,10 @@ internal fun CloudAgentList(
                 if (index > 0) ProfileDivider(icon = true)
                 Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 9.dp),
                     verticalAlignment = Alignment.CenterVertically) {
-                    Row(Modifier.weight(1f).heightIn(min = 60.dp).clickable(enabled = unlocked, role = Role.Button) { edit(row.id) }
+                    Row(Modifier.weight(1f).testTag("cloud-edit-" + row.id).heightIn(min = 60.dp).clickable(enabled = unlocked, role = Role.Button) { edit(row.id) }
                         .padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                        if (row.mark == null) Box(Modifier.size(22.dp).background(ProfileStyle.subtle, CircleShape),
-                            contentAlignment = Alignment.Center) { Text(row.name.take(1), fontSize = 12.sp, color = linear.ink) }
-                        else EngineBrand(row.mark, Modifier.size(22.dp))
+                        SourceIcon(row.kind)
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(row.name, Modifier.weight(1f, fill = false), fontSize = 15.sp, fontWeight = FontWeight.SemiBold,

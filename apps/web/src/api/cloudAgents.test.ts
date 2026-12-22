@@ -26,6 +26,9 @@ it("665 limits the workspace client to provider reads and preference updates",as
   const exec={account_id:"oauth_google",model:"gemini-pro",thinking:"high"};
   await api.updateCloudPreferences({exec});
   await api.updateCloudPreferences({exec:null});
+  await api.executionAgents();
+  await api.updateExecutionAgent(exec);
+  await api.updateExecutionAgent({account_id:"a",enabled:false,next_default_id:"b"});
   expect(requests).toEqual([
     ["GET","/api/v1/cloud/agents",undefined],
     ["GET","/api/v1/cloud/agents?bot_id=demo",undefined],
@@ -33,6 +36,9 @@ it("665 limits the workspace client to provider reads and preference updates",as
     ["GET","/api/v1/cloud/agents?account_id=key_demo&refresh=1",undefined],
     ["PATCH","/api/v1/cloud/preferences",{exec}],
     ["PATCH","/api/v1/cloud/preferences",{exec:null}],
+    ["GET","/api/v1/cloud/agents?view=execution",undefined],
+    ["PATCH","/api/v1/cloud/preferences",{agent:exec}],
+    ["PATCH","/api/v1/cloud/preferences",{agent:{account_id:"a",enabled:false,next_default_id:"b"}}],
   ]);
 });
 
@@ -187,4 +193,18 @@ it("691 revalidates summaries on cloud events and only reuses the same catalog r
   await cache.models(api,{...source,purpose:"exec"});
   await cache.models(api,{...source,revision:"b"});
   expect(read).toHaveBeenCalledTimes(3);
+});
+
+it("698 refuses a legacy 200 acknowledgement and surfaces only safe error codes",async()=>{
+  authenticate();
+  const fetch=vi.fn().mockResolvedValueOnce(Response.json({})).mockResolvedValueOnce(
+    Response.json({code:"CLOUD_NEXT_DEFAULT_REQUIRED",message:"private"},{status:409}));
+  vi.stubGlobal("fetch",fetch);
+  const {createRemoteApi}=await import("./remote");
+  const api=createRemoteApi("");
+  await expect(api.updateExecutionAgent({account_id:"a",enabled:false})).rejects.toMatchObject({status:200});
+  await expect(api.updateExecutionAgent({account_id:"a",enabled:false})).rejects.toMatchObject({
+    status:409,code:"CLOUD_NEXT_DEFAULT_REQUIRED",message:"Cloud agent request failed"
+  });
+  expect(fetch).toHaveBeenCalledTimes(2);
 });

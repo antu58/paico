@@ -65,8 +65,7 @@ internal data class EffectiveModel(val status: String, val source: CloudAccount,
 
 internal data class CloudModel(val id: String, val levels: List<String>, val thinking: CloudThinking) {
     // Compatible APIs run with fixed off, but do not accept a thinking parameter.
-    val fixed get() = thinking.state == "unsupported" ||
-        (levels.isEmpty() && thinking == CloudThinking("auto", "off"))
+    val fixed get() = levels.isEmpty() && (thinking.state == "unsupported" || thinking == CloudThinking("auto", "off"))
     val known get() = fixed || levels.isNotEmpty() && thinking.state in listOf("provider_default", "auto", "explicit")
 
     fun choose(account: String, current: EffectiveModel?): CloudSelection {
@@ -79,9 +78,56 @@ internal data class CloudModel(val id: String, val levels: List<String>, val thi
         (if (fixed) value.thinking.isEmpty() else value.thinking in levels)
 
     companion object {
-        fun from(row: JsonObject, chat: Boolean) = CloudModel(row.str("id"),
-            row.strings("thinking").distinct().filter { thinkingLabel(it, true) != "—" },
-            CloudThinking.from(row.obj(if (chat) "chat_thinking" else "exec_thinking")))
+        fun from(row: JsonObject, chat: Boolean): CloudModel {
+            val raw = row.strings("thinking")
+            val levels = raw.distinct().filter { thinkingLabel(it, true) != "—" }
+            val resolution = if (raw.isNotEmpty() && levels.isEmpty()) null
+                else row.obj(if (chat) "chat_thinking" else "exec_thinking")
+            return CloudModel(row.str("id"), levels, CloudThinking.from(resolution))
+        }
+    }
+}
+
+internal data class ExecutionAgent(val effective: EffectiveModel, val enabled: Boolean, val primary: Boolean) {
+    val id get() = effective.source.id
+}
+
+internal class ExecutionDirectory(val agents: List<ExecutionAgent>) {
+    val primary = agents.singleOrNull { it.primary }?.id
+
+    fun change(enabled: List<String>, next: String?): JsonObject {
+        val changed = agents.singleOrNull { it.enabled != (it.id in enabled) }
+            ?: return json("account_id" to requireNotNull(next), "is_default" to true)
+        return json("account_id" to changed.id, "enabled" to !changed.enabled).apply {
+            if (changed.primary) {
+                if (enabled.isEmpty()) addProperty("confirm_disable_all", true)
+                else addProperty("next_default_id", requireNotNull(next))
+            }
+        }
+    }
+
+    companion object {
+        fun from(data: JsonObject): ExecutionDirectory {
+            fun JsonObject.flag(name: String): Boolean {
+                val field = getAsJsonPrimitive(name)
+                require(field.isBoolean)
+                return field.asBoolean
+            }
+            val off = data.flag("all_disabled")
+            val rows = data.getAsJsonArray("agents").map {
+                val row = it.asJsonObject
+                val source = CloudAccount(row.str("id"), row.str("kind"), row.str("display_name"))
+                require(source.id.isNotBlank() && source.kind.isNotBlank() && source.displayName.isNotBlank())
+                require(row.str("status") in listOf("ready", "invalid", "unverified") && row.obj("thinking") != null)
+                val effective = EffectiveModel(row.str("status"), source, row.str("model"), CloudThinking.from(row.obj("thinking")), false)
+                ExecutionAgent(effective, row.flag("enabled"), row.flag("is_default"))
+            }
+            require(rows.distinctBy { it.id }.size == rows.size && rows.none { it.primary && !it.enabled })
+            val active = rows.any { it.enabled }
+            require(!off || !active)
+            require(rows.count { it.primary } == if (active) 1 else 0)
+            return ExecutionDirectory(rows)
+        }
     }
 }
 
@@ -116,6 +162,8 @@ internal enum class CloudCode(val wire: String) {
     ModelUnavailable("CLI_MODEL_UNAVAILABLE"), QuotaExhausted("CLI_QUOTA_EXHAUSTED"),
     SetupRequired("CLOUD_AGENT_SETUP_REQUIRED"), InvalidSelection("INVALID_CLOUD_SELECTION"),
     AgentMissing("CLOUD_ACCOUNT_NOT_FOUND"),
+    Conflict("CLOUD_AGENT_CONFLICT"), NextRequired("CLOUD_NEXT_DEFAULT_REQUIRED"),
+    ConfirmRequired("CLOUD_DISABLE_ALL_CONFIRMATION_REQUIRED"),
     AccountChanged("CLOUD_ACCOUNT_CHANGED"), DirectoryEmpty("CLOUD_DIRECTORY_EMPTY"),
     StoreUnavailable("CLOUD_STORE_UNAVAILABLE"), DirectoryFailed("CLOUD_DIRECTORY_FAILED"),
     DirectoryUnsupported("CLOUD_DIRECTORY_UNSUPPORTED"), DirectoryDenied("CLOUD_DIRECTORY_DENIED"),
@@ -164,8 +212,22 @@ internal class PreviewCloud(mode: CloudPreviewMode) {
             "inherited" to (selected == null), "account_id" to choice.account_id, "source_kind" to a?.kind,
             "source_display_name" to a?.displayName, "model" to choice.model, "thinking" to effort)
     }
+    private val disabled = mutableSetOf<String>()
+    private val choices = mutableMapOf<String, CloudSelection>()
+    private var primary: String? = null
     fun request(path: String, method: String, body: JsonObject?, botChat: CloudSelection? = null): JsonObject {
         val base = "/api/v1/cloud/agents"
+        val selected = primary ?: exec?.account_id ?: accounts.firstOrNull()?.id
+        if (path == "$base?view=execution" && method == "GET") return json(
+            "all_disabled" to (disabled.isNotEmpty() && disabled.size == accounts.size),
+            "agents" to accounts.map { a ->
+                val choice = choices[a.id] ?: exec?.takeIf { it.account_id == a.id }
+                    ?: CloudSelection(a.id, if (a.kind == "oauth_google") "gemini-pro" else "gpt-pro")
+                val state = effective(choice, false)
+                json("id" to a.id, "kind" to a.kind, "display_name" to a.displayName, "status" to state.str("status"),
+                    "enabled" to (a.id !in disabled), "is_default" to (selected == a.id && a.id !in disabled),
+                    "model" to choice.model, "thinking" to state.obj("thinking"))
+            })
         if ((path == base || path.startsWith("$base?bot_id=")) && method == "GET") return json(
             "accounts" to accounts.map { json("id" to it.id, "kind" to it.kind, "display_name" to it.displayName, "status" to "ready") },
             "catalog_revision" to "preview", "chat" to catalog().chat?.wire(), "exec" to catalog().exec?.wire(),
@@ -181,6 +243,24 @@ internal class PreviewCloud(mode: CloudPreviewMode) {
                     "exec_thinking" to CloudThinking("unsupported", ""))))
         }
         if (path == "/api/v1/cloud/preferences" && method == "PATCH") {
+            body?.obj("agent")?.let { action ->
+                require(body.keySet() == setOf("agent"))
+                val id = action.str("account_id")
+                when {
+                    action.has("model") -> choices[id] = CloudSelection.from(action)
+                    action.has("is_default") -> primary = id
+                    action.str("enabled") == "true" -> {
+                        if (disabled.size == accounts.size) primary = id
+                        disabled.remove(id)
+                    }
+                    else -> {
+                        disabled.add(id)
+                        if (action.has("next_default_id")) primary = action.str("next_default_id")
+                    }
+                }
+                exec = choices[primary ?: selected]
+                return JsonObject()
+            }
             require(body?.keySet() == setOf("exec"))
             if (body?.has("exec") == true) exec = body.obj("exec")?.let(CloudSelection::from)
             return JsonObject()

@@ -25,7 +25,7 @@ beforeEach(()=>{
 });
 afterEach(async()=>{await act(async()=>root.unmount());vi.unstubAllGlobals();});
 const render=(owner="one",revision=0)=>act(async()=>root.render(<CloudModelSettings key={owner} revision={revision} client={client} lang="en" onProjection={projection}/>));
-const open=()=>act(async()=>host.querySelector<HTMLButtonElement>(".cloud-choice")!.click());
+const open=(index=0)=>act(async()=>host.querySelectorAll<HTMLButtonElement>(".cloud-agent-edit,.cloud-choice")[index].click());
 function button(text:string){
   const element=[...document.querySelectorAll<HTMLButtonElement>("dialog button")].find(b=>b.textContent===text);
   expect(element,text).toBeDefined();
@@ -33,11 +33,6 @@ function button(text:string){
 }
 const click=(text:string)=>act(async()=>button(text).click());
 const selected=(text:string)=>expect(button(text).getAttribute("aria-pressed")).toBe("true");
-
-const switchTo=async(name:string)=>{
-  await act(async()=>document.querySelector<HTMLButtonElement>(".user-source")!.click());
-  await click(name);
-};
 
 it("698 restricts the picker to one source and preserves a draft when its source disappears",async()=>{
   const cache=new CloudDirectory();
@@ -62,26 +57,26 @@ it("698 restricts the picker to one source and preserves a draft when its source
   expect(oldWrite).not.toHaveBeenCalled();
 });
 
-it("separates equal model IDs by safe name and omits unsupported thinking",async()=>{
-  const save=vi.spyOn(client,"updateCloudPreferences");
-  const list=vi.spyOn(client,"listCloudAgents");
+it("separates equal model IDs by source and omits unsupported thinking",async()=>{
+  const save=vi.spyOn(client,"updateExecutionAgent");
+  const list=vi.spyOn(client,"executionAgents");
   await render();
-  expect(host.textContent).toContain("Google · gemini-fast");
+  expect(host.textContent).toContain("gemini-fast");
   expect(host.textContent).toContain("Not adjustable");
-  await open();
+  await open(3);
   expect(document.body.textContent).not.toMatch(/Follow platform|Restore default|Automatic|API Key|oauth_google/);
-  await switchTo("Studio");await click("preview-fast");await click("Cancel");
+  expect(document.querySelector(".user-source")).toBeNull();
+  await click("preview-fast");await click("Cancel");
   expect(save).not.toHaveBeenCalled();
-  await open();await switchTo("East");await click("preview-fast");await click("Save");
-  expect(save).toHaveBeenCalledWith({exec:{account_id:"key_east",model:"preview-fast"}});
+  await open(4);await click("preview-fast");await click("Save");
+  expect(save).toHaveBeenCalledWith({account_id:"key_east",model:"preview-fast"});
   expect(list.mock.invocationCallOrder.at(-1)).toBeGreaterThan(save.mock.invocationCallOrder[0]);
-  expect(host.textContent).toContain("East · preview-fast");
-  expect(host.querySelector(".service-mark")).toBeNull();
+  expect(host.querySelectorAll(".cloud-agent")[4].textContent).toContain("preview-fast");
   expect(projection).toHaveBeenCalledTimes(1);
 });
 
 it("requires a single supported level, preserves drafts and uses only execution defaults",async()=>{
-  const save=vi.spyOn(client,"updateCloudPreferences");
+  const save=vi.spyOn(client,"updateExecutionAgent");
   const read=vi.spyOn(client,"cloudModels");
   await render();await open();
   await click("gemini-pro");selected("Low");
@@ -90,22 +85,20 @@ it("requires a single supported level, preserves drafts and uses only execution 
   expect(button("Save").disabled).toBe(true);
   expect(document.querySelector(".user-model-levels [aria-pressed=true]")).toBeNull();
   await click("gemini-pro");selected("High");await click("Save");
-  expect(save).toHaveBeenCalledWith({exec:google});
-  await open();selected("High");expect(read).toHaveBeenCalledTimes(1);
+  expect(save).toHaveBeenCalledWith(google);
+  await open();selected("High");expect(read).toHaveBeenCalledTimes(2);
   await click("gemini-plain");await click("Low");await click("Save");
-  expect(save).toHaveBeenLastCalledWith({exec:{...google,model:"gemini-plain",thinking:"low"}});
+  expect(save).toHaveBeenLastCalledWith({...google,model:"gemini-plain",thinking:"low"});
 });
 
-it.each(["empty","unconfigured"] as const)("does not invent an effective model (%s)",async scenario=>{
-  client=createPreviewCloud(scenario,()=>{}).api;
-  await render();await open();
-  expect(host.textContent).toContain("No models available");
-  expect(button("Save").disabled).toBe(true);
-  if(scenario==="empty"){
-    await click("Retry");expect(button("Save").disabled).toBe(true);
-  }else{
-    await switchTo("Google");await click("gemini-pro");expect(button("Save").disabled).toBe(false);
-  }
+it("rejects an old overview and distinguishes empty directories from loading failures",async()=>{
+  client=createPreviewCloud("empty",()=>{}).api;
+  vi.spyOn(client,"executionAgents").mockResolvedValueOnce(await client.listCloudAgents() as never);
+  await render();
+  expect(host.textContent).toContain("Could not load agents");
+  expect(host.textContent).not.toContain("No agents available");
+  await act(async()=>host.querySelector<HTMLButtonElement>(".secondary")!.click());
+  expect(host.textContent).toContain("No agents available");
 });
 
 it("uses only the active Pai and chat directory, never infers a missing level",async()=>{
@@ -131,7 +124,7 @@ it("uses only the active Pai and chat directory, never infers a missing level",a
 });
 
 it("never reselects a fallback when a level expires",async()=>{
-  await client.updateCloudPreferences({exec:google});
+  await client.updateExecutionAgent(google);
   vi.spyOn(client,"cloudModels").mockImplementation(async id=>({id,models:[{id:"gemini-pro",thinking:["low"],exec_thinking:{state:"auto",value:"low"}}]}));
   await render();await open();
   expect(button("Save").disabled).toBe(true);
@@ -156,7 +149,7 @@ it("ignores a late failed read on owner change and retries only against the curr
 
 it("locks a pending write and revalidates a rejected choice without showing diagnostics",async()=>{
   let reject!:()=>void;
-  vi.spyOn(client,"updateCloudPreferences").mockImplementationOnce(()=>new Promise((_,fail)=>{reject=()=>fail({code:"INVALID_CLOUD_SELECTION",message:"private"});}));
+  vi.spyOn(client,"updateExecutionAgent").mockImplementationOnce(()=>new Promise((_,fail)=>{reject=()=>fail({code:"INVALID_CLOUD_SELECTION",message:"private"});}));
   const read=vi.spyOn(client,"cloudModels");
   await render();await open();await click("gemini-pro");await click("Save");
   expect([...document.querySelectorAll<HTMLButtonElement>("dialog button")].every(b=>b.disabled)).toBe(true);
@@ -165,32 +158,30 @@ it("locks a pending write and revalidates a rejected choice without showing diag
   expect(read).toHaveBeenCalledWith("oauth_google",expect.anything(),true);
   expect(document.body.textContent).not.toContain("private");
   expect(button("Save").disabled).toBe(true);
-  await switchTo("OpenAI");await click("openai-codex-fast");await click("Save");
+  await click("Retry");selected("gemini-pro");await click("Save");
   expect(document.querySelector("dialog")).toBeNull();
 });
 
 it("marks stale preferences on read-back failure and recovers with the server selection",async()=>{
   await render();await open();
   await click("gemini-pro");
-  const list=vi.spyOn(client,"listCloudAgents");
+  const list=vi.spyOn(client,"executionAgents");
   list.mockRejectedValueOnce(new Error("private upstream details"));
   await click("Save");
-  expect(host.textContent).toContain("Could not verify");
+  expect(host.textContent).toContain("Could not load agents");
   expect(host.textContent).not.toMatch(/private|gemini-pro|Follow platform/);
-  const updated=await client.listCloudAgents();
-  list.mockResolvedValueOnce({...updated,effective_exec:{...updated.effective_exec!,model:"openai-codex-fast"}});
-  await open();
-  expect(host.textContent).toContain("openai-codex-fast");
+  await act(async()=>host.querySelector<HTMLButtonElement>(".secondary")!.click());
+  expect(host.textContent).toContain("gemini-pro");
 });
 
 it("does not refresh another owner's projection when an old write completes",async()=>{
   let finish!:()=>void;
-  vi.spyOn(client,"updateCloudPreferences").mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve;}));
+  vi.spyOn(client,"updateExecutionAgent").mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve;}));
   await render();await open();await click("gemini-pro");await click("Save");
   client=createPreviewCloud("empty",()=>{}).api;
   await render("another");
   await act(async()=>finish());
-  expect(host.textContent).toContain("No models available");
+  expect(host.textContent).toContain("No agents available");
   expect(projection).not.toHaveBeenCalled();
 });
 
@@ -200,7 +191,7 @@ it("keeps a draft through a changed effective selection and demands confirmation
     <CloudModelSettings revision={revision} client={client} lang="en" onProjection={projection}/>
   </DirectoryContext.Provider>));
   await view(0);await open();await click("gemini-pro");await click("High");
-  await client.updateCloudPreferences({exec:{...google,thinking:"low"}});
+  await client.updateExecutionAgent({...google,thinking:"low"});
   cache.expire();await view(1);
   selected("High");expect(button("Save").disabled).toBe(true);
   await click("Keep choice");expect(button("Save").disabled).toBe(false);
@@ -211,10 +202,10 @@ it("keeps a draft through a changed effective selection and demands confirmation
 });
 
 it("691 omits fixed automatic off but never silently accepts a historical provider default",async()=>{
-  const catalog=await client.listCloudAgents();
-  const save=vi.spyOn(client,"updateCloudPreferences").mockResolvedValue();
-  vi.spyOn(client,"listCloudAgents").mockResolvedValue({...catalog,effective_exec:{
-    ...catalog.effective_exec!,model:"gemini-pro",thinking:{state:"provider_default"}}});
+  const catalog=await client.executionAgents();
+  const save=vi.spyOn(client,"updateExecutionAgent").mockResolvedValue();
+  catalog.agents[0]={...catalog.agents[0],model:"gemini-pro",thinking:{state:"provider_default"}};
+  vi.spyOn(client,"executionAgents").mockResolvedValue(catalog);
   vi.spyOn(client,"cloudModels").mockImplementation(async id=>({id,models:[
     {id:"gemini-pro",thinking:["low","high"],exec_thinking:{state:"auto",value:"low"}},
     {id:"fixed",exec_thinking:{state:"auto",value:"off"}}
@@ -224,5 +215,78 @@ it("691 omits fixed automatic off but never silently accepts a historical provid
   await click("fixed");await click("gemini-pro");
   expect(button("Save").disabled).toBe(true);
   await click("fixed");await click("Save");
-  expect(save).toHaveBeenCalledWith({exec:{account_id:"oauth_google",model:"fixed"}});
+  expect(save).toHaveBeenCalledWith({account_id:"oauth_google",model:"fixed"});
+});
+
+it("698 ignores out-of-order reads and keeps model health independent of switches",async()=>{
+  const original=await client.executionAgents();
+  let release!:()=>void;
+  vi.spyOn(client,"executionAgents").mockImplementationOnce(()=>new Promise(resolve=>{release=()=>resolve(original);}))
+    .mockResolvedValueOnce({...original,agents:original.agents.map((a,i)=>({...a,
+      status:i===0?"unverified":"invalid",enabled:i===0,display_name:"Team"}))});
+  await render();
+  await render("one",1);
+  await act(async()=>release());
+  expect(host.querySelectorAll(".cloud-agent")).toHaveLength(original.agents.length);
+  expect(host.querySelectorAll("[aria-checked=true]")).toHaveLength(1);
+  expect(host.textContent).toContain("Could not verify");
+  expect(host.textContent).toContain("Model unavailable");
+  expect(host.textContent).not.toContain("Google");
+});
+
+it("698 serializes changes, rereads a 409 and never retries a rejected action",async()=>{
+  const reads=vi.spyOn(client,"executionAgents");
+  let reject!:()=>void;
+  const write=vi.spyOn(client,"updateExecutionAgent").mockImplementationOnce(()=>new Promise((_,fail)=>{
+    reject=()=>fail({status:409,code:"CLOUD_AGENT_CONFLICT",message:"sensitive"});
+  }));
+  await render();
+  const makeDefault=host.querySelector<HTMLButtonElement>(".cloud-agent-default")!;
+  await act(async()=>{makeDefault.click();makeDefault.click();});
+  expect(makeDefault.disabled).toBe(true);
+  expect(write.mock.calls).toEqual([[{account_id:"oauth_openai-codex",is_default:true}]]);
+  await act(async()=>reject());
+  expect(reads).toHaveBeenCalledTimes(2);
+  expect(host.textContent).toContain("Agents changed");
+  expect(host.textContent).not.toContain("sensitive");
+  expect(write).toHaveBeenCalledTimes(1);
+  await act(async()=>makeDefault.click());
+  expect(host.querySelectorAll(".cloud-agent")[1].querySelector("small")).toBeTruthy();
+});
+
+it("698 preserves a draft while offline and blocks an unknown execution capability",async()=>{
+  const save=vi.spyOn(client,"updateExecutionAgent");
+  await render();await open();await click("gemini-pro");await click("High");
+  await act(async()=>root.render(<CloudModelSettings key="one" revision={0} offline client={client} lang="en" onProjection={projection}/>));
+  expect(button("Save").disabled).toBe(true);
+  vi.spyOn(client,"cloudModels").mockResolvedValueOnce({id:"oauth_google",models:[{id:"gemini-pro",
+    thinking:["high"],chat_thinking:{state:"auto",value:"high"},exec_thinking:{state:"unknown"}}]});
+  await render("one",1);
+  expect(button("Save").disabled).toBe(true);
+  await click("Retry");selected("High");
+  await click("Cancel");
+  expect(save).not.toHaveBeenCalled();
+});
+
+it("698 rechecks a withdrawn source without a refresh loop or fallback",async()=>{
+  const first=await client.executionAgents();
+  const list=vi.spyOn(client,"executionAgents").mockResolvedValueOnce(first).mockResolvedValue({agents:[],all_disabled:false});
+  const models=vi.spyOn(client,"cloudModels").mockRejectedValue({status:404,code:"CLOUD_ACCOUNT_NOT_FOUND"});
+  await render();await open();
+  expect(button("Save").disabled).toBe(true);
+  expect(host.textContent).toContain("No agents available");
+  expect(models).toHaveBeenCalledTimes(1);
+  expect(list).toHaveBeenCalledTimes(2);
+});
+
+it("698 keeps a disabled row usable when the last active source disappears",async()=>{
+  const {agents}=await client.executionAgents();
+  vi.spyOn(client,"executionAgents").mockResolvedValue({all_disabled:false,agents:[{...agents[0],enabled:false,is_default:false}]});
+  const write=vi.spyOn(client,"updateExecutionAgent");
+  await render();
+  const toggle=host.querySelector<HTMLButtonElement>("[role=switch]")!;
+  expect(toggle.getAttribute("aria-checked")).toBe("false");
+  await act(async()=>toggle.click());
+  expect(write.mock.calls).toEqual([[{account_id:"oauth_google",enabled:true}]]);
+  expect(host.querySelector(".cloud-agent small")).toBeNull();
 });

@@ -41,11 +41,58 @@ internal fun CloudRow(label: String, value: String, tag: String = "", open: (() 
 
 @Composable
 internal fun CloudPanel(model: AppModel) {
-    ProfileCard(model.t("执行设置", "Execution settings")) { CloudChoice(model, null) }
+    val repo = model.cloudRepository ?: return
+    val summary = repo.cloudDirectory.execution
+    val scope = rememberCoroutineScope()
+    var writing by remember(summary) { mutableStateOf(false) }
+    var editing by remember(summary) { mutableStateOf<CloudAccount?>(null) }
+    LaunchedEffect(summary, summary.generation, model.foreground) {
+        if (!model.foreground) return@LaunchedEffect
+        try { summary.read { repo.executionAgents() } }
+        catch (_: SessionExpired) { model.cloudSessionExpired(repo) }
+    }
+    val data = summary.value
+    val agents = data?.agents
+    val rows = agents?.map { item ->
+        val value = item.effective
+        val detail = when (value.status) {
+            "invalid" -> model.t("需重新选择", "Choose again")
+            "unverified" -> model.t("暂时无法核实", "Could not verify")
+            else -> model.effort(value.thinking)
+        }
+        CloudAgentRow(item.id, value.source.displayName, value.source.kind,
+            value.model.ifBlank { model.t("暂无可用模型", "No models available") }, detail, item.enabled)
+    }
+    CloudAgentList(model.display.english(), rows, data?.primary, summary.failed,
+        writing || !model.foreground || !summary.verified && !summary.failed, { summary.invalidate() },
+        { id -> editing = agents?.find { it.id == id }?.effective?.source }) { enabled, next ->
+        if (data != null && summary.verified && !writing && model.cloudRepository === repo) {
+            writing = true
+            scope.launch {
+                try { repo.updateExecutionAgent(data.change(enabled, next)) }
+                catch (e: CancellationException) { throw e }
+                catch (_: SessionExpired) { model.cloudSessionExpired(repo) }
+                catch (_: Exception) {
+                    if (model.cloudRepository === repo)
+                        model.showOperationToast("未能确认更改，请核对后重试。", "Could not confirm the change. Review and retry.", error = true)
+                } finally {
+                    writing = false
+                    summary.invalidate()
+                }
+            }
+        }
+    }
+    editing?.let { source ->
+        val current = agents?.find { it.id == source.id }?.effective
+        key(summary, source.id) {
+            CloudPicker(model, repo, summary, null, current?.source?.displayName ?: source.displayName,
+                current, listOfNotNull(current?.source), "execution") { editing = null }
+        }
+    }
 }
 
 @Composable
-private fun SourceIcon(kind: String) {
+internal fun SourceIcon(kind: String) {
     when (kind) {
         "oauth_google" -> EngineBrand("google")
         "oauth_openai" -> EngineBrand("openai-codex")
@@ -63,12 +110,11 @@ private fun AppModel.effort(value: CloudThinking) = when (value.state) {
 }
 
 @Composable
-internal fun CloudChoice(model: AppModel, bot: String?) {
+internal fun CloudChoice(model: AppModel, bot: String) {
     val repo = model.cloudRepository ?: return
     val directory = repo.cloudDirectory
     val summary = directory.summary(bot)
-    val chat = bot != null
-    val title = if (chat) model.t("对话模型", "Chat model") else model.t("执行模型", "Execution model")
+    val title = model.t("对话模型", "Chat model")
     var open by remember(summary) { mutableStateOf(false) }
     LaunchedEffect(summary, summary.generation, model.foreground) {
         if (!model.foreground) return@LaunchedEffect
@@ -89,13 +135,13 @@ internal fun CloudChoice(model: AppModel, bot: String?) {
         else -> if (summary.failed) model.t("无法读取，点按重试", "Could not load. Tap to retry.")
             else model.t("加载中…", "Loading…")
     }
-    Row(Modifier.fillMaxWidth().testTag(if (chat) "cloud-override" else "cloud-exec")
+    Row(Modifier.fillMaxWidth().testTag("cloud-override")
         .clickable { summary.revalidate(); open = true }
         .padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         SourceIcon(current?.source?.kind.orEmpty())
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            if (chat && !LocalWide.current) Text(title, color = linear.ink, fontSize = 16.sp)
+            if (!LocalWide.current) Text(title, color = linear.ink, fontSize = 16.sp)
             Text(detail, color = linear.ink, style = MaterialTheme.typography.bodyMedium)
             if (current?.status == "ready") {
                 Text(model.t("思考强度　", "Thinking effort  ") + model.effort(current.thinking),
@@ -106,36 +152,47 @@ internal fun CloudChoice(model: AppModel, bot: String?) {
         }
         LinearChevronRight(color = linear.weak, size = 14.dp)
     }
-    if (open) key(summary) { CloudPicker(model, repo, summary, bot, title) { open = false } }
+    if (open) key(summary) {
+        CloudPicker(model, repo, summary, bot, title, current, summary.value?.accounts.orEmpty(), summary.value?.revision.orEmpty()) { open = false }
+    }
 }
 
-internal class CloudAgentEdit(val sourceId: String, val effective: EffectiveModel?, val save: suspend (CloudSelection) -> Unit)
-
 @Composable
-internal fun CloudPicker(model: AppModel, repo: Repository, summary: CloudRead<CloudCatalog>, bot: String?,
-                         title: String, agent: CloudAgentEdit? = null, close: () -> Unit) {
+private fun CloudPicker(model: AppModel, repo: Repository, summary: CloudRead<*>, bot: String?,
+                        title: String, current: EffectiveModel?, accounts: List<CloudAccount>, revision: String, close: () -> Unit) {
     val scope = rememberCoroutineScope()
     var draft by remember { mutableStateOf<CloudSelection?>(null) }
     var baseline by remember { mutableStateOf<EffectiveModel?>(null) }
     var busy by remember { mutableStateOf(false) }
     var force by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
-    val catalog = summary.value
-    val current = if (agent == null) catalog?.effective else agent.effective?.takeIf { it.source.id == agent.sourceId }
     val choice = draft ?: current?.selection
-    val account = catalog?.accounts?.find { it.id == (agent?.sourceId ?: choice?.account_id) }
+    val account = accounts.find { it.id == choice?.account_id }
     val chat = bot != null
     val directory = repo.cloudDirectory
-    val rows = if (catalog != null && account != null) directory.models(chat, account.id, catalog.revision) else null
+    val rows = if (account != null) directory.models(chat, account.id, revision) else null
+    var reconciled by remember(rows) { mutableStateOf(false) }
     LaunchedEffect(rows, rows?.generation, summary.verified, model.foreground) {
         if (rows != null && account != null && summary.verified && model.foreground) {
-            try { rows.read { repo.cloudModels(account.id, chat, force.also { force = false }) } }
-            catch (_: SessionExpired) { model.cloudSessionExpired(repo) }
+            try {
+                rows.read {
+                    try {
+                        repo.cloudModels(account.id, chat, force.also { force = false }).also { reconciled = false }
+                    } catch (e: CloudFailure) {
+                        if (!chat && !reconciled && e.code in listOf(CloudCode.AgentMissing, CloudCode.Conflict,
+                                CloudCode.AccountChanged, CloudCode.InvalidSelection)) {
+                            reconciled = true
+                            summary.invalidate()
+                        }
+                        throw e
+                    }
+                }
+            } catch (_: SessionExpired) { model.cloudSessionExpired(repo) }
         }
     }
     val models = rows?.value.orEmpty()
     val selected = models.firstOrNull { it.id == choice?.model }
-    val conflict = draft != null && current != null && baseline != current
+    val conflict = draft != null && baseline != current
     val locked = busy || !summary.verified || !model.foreground
     val valid = !locked && !conflict && rows?.verified == true && draft != null && choice != null && choice.account_id == account?.id &&
         selected?.accepts(choice) == true && (choice != current?.selection || current.inherited || current.thinking.state == "auto")
@@ -145,6 +202,7 @@ internal fun CloudPicker(model: AppModel, repo: Repository, summary: CloudRead<C
         error = ""
     }
     fun refresh() {
+        reconciled = false
         force = true
         rows?.invalidate()
         summary.invalidate()
@@ -161,7 +219,7 @@ internal fun CloudPicker(model: AppModel, repo: Repository, summary: CloudRead<C
         error = ""
         scope.launch {
             try {
-                if (agent == null) repo.saveCloud(choice, bot) else agent.save(choice)
+                if (chat) repo.saveCloud(choice, bot) else repo.updateExecutionAgent(choice.wire())
                 currentCoroutineContext().ensureActive()
                 if (model.cloudRepository !== repo || directory !== repo.cloudDirectory) return@launch
                 summary.invalidate()
@@ -170,16 +228,19 @@ internal fun CloudPicker(model: AppModel, repo: Repository, summary: CloudRead<C
             } catch (e: CancellationException) { throw e }
             catch (e: SessionExpired) { model.cloudSessionExpired(repo) }
             catch (e: Exception) {
-                if (CloudCode.from(e) in listOf(CloudCode.InvalidSelection, CloudCode.AgentMissing, CloudCode.AccountChanged)) {
+                if (CloudCode.from(e) in listOf(CloudCode.InvalidSelection, CloudCode.AgentMissing, CloudCode.AccountChanged, CloudCode.Conflict)) {
                     error = model.t("可用模型已变化，请重新选择。", "Available models changed. Choose again.")
                     refresh()
-                } else error = model.t("保存失败，请重试。", "Could not save. Try again.")
+                } else {
+                    error = model.t("保存失败，请重试。", "Could not save. Try again.")
+                    if (!chat) summary.invalidate()
+                }
             } finally { busy = false }
         }
     }
     CloudForm(model, title, close, valid, busy, ::save) {
-        if (agent == null && !catalog?.accounts.isNullOrEmpty()) {
-            SourceMenu(model, catalog.accounts, account, locked) {
+        if (chat && accounts.isNotEmpty()) {
+            SourceMenu(model, accounts, account, locked) {
                 if (it != account) {
                     force = false
                     edit(if (it.id == current?.source?.id) current.selection else CloudSelection(it.id, ""))
@@ -209,12 +270,12 @@ internal fun CloudPicker(model: AppModel, repo: Repository, summary: CloudRead<C
                 }
             }
         }
-        val unavailable = summary.failed || summary.verified && (catalog == null || agent != null && account == null) || rows?.failed == true
+        val unavailable = summary.failed || summary.verified && (summary.value == null || !chat && account == null) || rows?.failed == true
         val retryable = unavailable || selected?.known == false || (rows?.verified == true && models.isEmpty())
         when {
             unavailable -> Text(model.t("无法读取模型", "Could not load models"), color = linear.danger)
             locked && !busy || rows != null && !rows.verified -> CircularProgressIndicator(Modifier.size(20.dp), color = linear.secondary)
-            catalog?.accounts.isNullOrEmpty() || rows != null && models.isEmpty() ->
+            accounts.isEmpty() || rows != null && models.isEmpty() ->
                 Text(model.t("暂无可用模型", "No models available"), color = linear.secondary)
             account == null && current?.status == "invalid" || selected == null && !choice?.model.isNullOrBlank() ->
                 Text(model.t("原选择已不可用，请重新选择。", "Previous selection unavailable. Choose again."), color = linear.danger)

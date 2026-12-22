@@ -30,6 +30,7 @@ async function run(platform,restart=false,audit,hasTouch=false) {
         return route.fulfill({path:join(dist,path)});
       const send=json=>route.fulfill({json});
       if(path==="/api/me")return send({user_id:user,subject:user,cloud_storage:mac.cloud_storage});
+      if(path==="/api/v1/cloud/agents"&&u.searchParams.get("view")==="execution")return send({agents:[],all_disabled:false});
       if(path==="/api/v1/cloud/agents")return send({accounts:[],chat:null,exec:null,exec_inherited:true});
       if(path==="/api/v1/workspace")return send(workspace);
       if(path==="/api/v1/bot-avatars")return send([]);

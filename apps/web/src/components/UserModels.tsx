@@ -1,12 +1,14 @@
 import {useContext, useEffect, useLayoutEffect, useRef, useState} from "react";
 import {Box, Check, ChevronDown, ChevronRight, KeyRound, Search} from "lucide-react";
 import {CloudDirectory, DirectoryContext, directoryKey, fresh, type Snapshot} from "../api/cloudDirectory";
-import {cloudError, cloudText, type CloudSelection, type CloudExecutionApi, type EffectiveModel,
+import {checkExecution, cloudError, cloudErrorStatus, cloudText, type AgentChange, type ExecutionAgent,
+  type CloudSelection, type CloudExecutionApi, type EffectiveModel,
   type CloudModel, type CloudThinking, type CloudAccount} from "../api/cloudAgents";
 import {isThinkingLevel, thinkingLabel} from "../api/agentModels";
 import type {Lang} from "../preferences";
 import {ServiceMark} from "./ServiceMark";
-import {Modal, Section} from "./ui";
+import {CloudAgentList} from "./CloudAgentList";
+import {Modal} from "./ui";
 import {Popover} from "./overlays";
 import "./cloud-models.css";
 
@@ -24,15 +26,86 @@ function levelOf(thinking?:CloudThinking){
 }
 
 export function ChatOverride(props:Chat){return <Choice key={props.botId} {...props}/>;}
-export function CloudModelSettings(props:Execution){
-  return <Section title={cloudText(props.lang)("执行设置","Execution settings")}><div className="cloud-execution"><Choice {...props}/></div></Section>;
+export function CloudModelSettings({client,lang,revision,offline,onProjection}:Execution){
+  const t=cloudText(lang);
+  const [cache]=useState(()=>new CloudDirectory());
+  const [agents,setAgents]=useState<ExecutionAgent[]>();
+  const [editing,edit]=useState<string>();
+  const [attempt,retry]=useState(0);
+  const [read,finish]=useState<{revision:number;attempt:number;failed:boolean}>();
+  const [saving,setSaving]=useState(false);
+  const [error,report]=useState("");
+  const live=useRef(false);
+  const writing=useRef(false);
+  useEffect(()=>{
+    live.current=true;
+    return ()=>{live.current=false;cache.reset();};
+  },[cache]);
+  const reload=()=>retry(n=>n+1);
+  const reading=!read||read.revision!==revision||read.attempt!==attempt;
+  const failed=!!offline||!!read?.failed;
+  useEffect(()=>{
+    if(offline){finish(undefined);return;}
+    const controller=new AbortController();
+    const {signal}=controller;
+    client.executionAgents(signal).then(checkExecution).then(rows=>{
+      if(signal.aborted)return;
+      setAgents(rows);
+      finish({revision,attempt,failed:false});
+    },()=>{
+      if(!signal.aborted)finish({revision,attempt,failed:true});
+    });
+    return ()=>controller.abort();
+  },[client,revision,attempt,offline]);
+  async function write(change:AgentChange){
+    if(writing.current||failed||reading)return false;
+    writing.current=true;setSaving(true);report("");
+    try{
+      await client.updateExecutionAgent(change);
+      if(live.current){reload();onProjection();}
+      return true;
+    }finally{
+      writing.current=false;
+      if(live.current)setSaving(false);
+    }
+  }
+  const primary=agents?.find(a=>a.is_default)?.id;
+  function apply(enabled:string[],next?:string){
+    const changed=agents?.find(a=>a.enabled!==enabled.includes(a.id));
+    if(!changed&&!next)return;
+    const action:AgentChange=changed?{account_id:changed.id,enabled:!changed.enabled,
+      ...(changed.is_default&&(next?{next_default_id:next}:{confirm_disable_all:true}))}:{account_id:next!,is_default:true};
+    void write(action).catch(e=>{
+      if(!live.current)return;
+      report(cloudErrorStatus(e)===409?t("智能体已更改，请重新确认。","Agents changed. Review and try again."):cloudError(e,lang));
+      reload();
+    });
+  }
+  const rows=agents?.map(a=>{
+    const level=levelOf(a.thinking);
+    const effort=a.status==="invalid"?t("模型已失效","Model unavailable"):a.status==="unverified"?t("暂时无法核实","Could not verify"):
+      level&&isThinkingLevel(level)?thinkingLabel(level,lang):a.thinking.state==="unsupported"?t("不可调节","Not adjustable"):
+      a.thinking.state==="provider_default"?t("请选择","Choose a level"):t("暂时未知","Unknown");
+    return {id:a.id,name:a.display_name,enabled:a.enabled,model:a.model||t("暂无模型","No model"),effort,mark:<Mark kind={a.kind}/>};
+  });
+  const agent=agents?.find(a=>a.id===editing);
+  return <>
+    <CloudAgentList lang={lang} rows={rows} defaultId={primary} failed={failed} busy={saving||reading&&!offline}
+      retry={reload} edit={edit} apply={apply}/>
+    {error&&<div role="alert" className="cloud-error">{error}</div>}
+    {editing&&<AgentModelPicker fixedSource={editing} client={client} lang={lang} cache={cache}
+      title={agent?.display_name??t("执行模型","Execution model")}
+      target={agent&&{...agent,account_id:agent.id,source_kind:agent.kind,source_display_name:agent.display_name,inherited:false}}
+      accounts={agent?[{id:agent.id,provider:agent.kind,kind:agent.kind,display_name:agent.display_name,status:"ready"}]:[]}
+      version={revision+"-"+attempt} reading={reading&&!offline} failed={failed} offline={offline}
+      reload={reload} close={()=>edit(undefined)} save={write} saved={()=>edit(undefined)}/>}
+  </>;
 }
 
-function Choice(props:Chat|Execution){
-  const {client,lang,revision,offline}=props;
-  const bot="botId" in props?props.botId:"";
+function Choice(props:Chat){
+  const {client,lang,revision,offline,botId:bot}=props;
   const t=cloudText(lang);
-  const title=bot?t("对话模型","Chat model"):t("执行模型","Execution model");
+  const title=t("对话模型","Chat model");
   const shared=useContext(DirectoryContext);
   const [local]=useState(()=>new CloudDirectory());
   const cache=shared??local;
@@ -41,7 +114,7 @@ function Choice(props:Chat|Execution){
   const [read,setRead]=useState<{failed:boolean;revision:number;attempt:number}>();
   const summary=cache.summary(bot);
   const catalog=summary?.catalog;
-  const target=bot?catalog?.effective_bot_chat:catalog?.effective_exec;
+  const target=catalog?.effective_bot_chat;
   const pending=read?.revision!==revision||read.attempt!==attempt;
   const failed=offline||(!pending&&read.failed);
   useEffect(()=>{
@@ -91,12 +164,10 @@ function Choice(props:Chat|Execution){
       target={target} accounts={catalog?.accounts??[]} version={catalog?.catalog_revision}
       reading={pending&&!offline} failed={!!failed} offline={offline} reload={reload}
       close={()=>show(false)} save={async selection=>{
-        if("save" in props){
-          if(!await props.save(selection))return false;
-        }else await client.updateCloudPreferences({exec:selection});
+        if(!await props.save(selection))return false;
         reload();
         return true;
-      }} saved={()=>{show(false);if("onProjection" in props)props.onProjection();}}/>}
+      }} saved={()=>show(false)}/>}
   </>;
 }
 
@@ -120,6 +191,7 @@ function Picker({client,lang,title,cache,bot,target,accounts,version,reading,fai
   const [error,report]=useState("");
   const [attempt,retry]=useState(0);
   const force=useRef(false);
+  const reconciled=useRef(false);
   const [draft,set]=useState<{choice:CloudSelection;base:string}>();
   const drafts=useRef(new Map<string,CloudSelection>());
   const live=useRef(true);
@@ -139,8 +211,17 @@ function Picker({client,lang,title,cache,bot,target,accounts,version,reading,fai
     const request=cache.models(client,{...account,revision:version,purpose},force.current);
     force.current=false;
     request.then(snapshot=>{
-      if(active)receive({key,attempt,snapshot});
-    },()=>{if(active)receive({key,attempt,error:true});});
+      if(!active)return;
+      reconciled.current=false;
+      receive({key,attempt,snapshot});
+    },error=>{
+      if(!active)return;
+      receive({key,attempt,error:true});
+      if(fixedSource&&!reconciled.current&&[404,409].includes(cloudErrorStatus(error)??0)){
+        reconciled.current=true;
+        reload();
+      }
+    });
     return ()=>{active=false;};
   },[cache,client,account,key,version,purpose,reading,failed,attempt]);
   const current=result?.key===key&&result?.attempt===attempt?result:undefined;
@@ -163,7 +244,7 @@ function Picker({client,lang,title,cache,bot,target,accounts,version,reading,fai
   },[key,model?.id,search]);
   const levels=model?.thinking?.filter(isThinkingLevel)??[];
   const capability=bot?model?.chat_thinking:model?.exec_thinking;
-  const fixed=!model?.thinking?.length&&(capability?.state==="unsupported"||levelOf(capability)==="off");
+  const fixed=!model?.thinking?.length&&(capability?.state==="unsupported"||capability?.state==="auto"&&capability.value==="off");
   const unknown=model&&!fixed&&(!levels.length||!capability||!["auto","explicit","provider_default"].includes(capability.state));
   const thinking=levels.find(level=>level===choice.thinking);
   const loading=!!key&&!current;
@@ -191,11 +272,11 @@ function Picker({client,lang,title,cache,bot,target,accounts,version,reading,fai
       : levelOf(bot?row.chat_thinking:row.exec_thinking);
     edit(stored??{account_id:choice.account_id,model:row.id,thinking:row.thinking?.find(l=>l===level&&isThinkingLevel(l))});
   }
-  function refresh(){force.current=true;retry(n=>n+1);reload();}
+  function refresh(){reconciled.current=false;force.current=true;retry(n=>n+1);reload();}
   async function submit(){
     if(!valid||!model)return;
     const latest=cache.summary(bot);
-    if(!fresh(latest)||!fresh(snapshot)){
+    if((!fixedSource&&!fresh(latest))||!fresh(snapshot)){
       report(t("正在重新核实，请确认后保存。","Checking again. Review before saving."));
       reload();
       return;

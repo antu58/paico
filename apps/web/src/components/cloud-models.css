@@ -99,7 +99,6 @@
   .cloud-login-actions { flex-wrap:wrap; }
 }
 
-.cloud-execution .cloud-choice.effective-model { min-height:66px; }
 .cloud-choice.effective-model { gap:11px; text-align:left; min-height:52px; }
 .effective-model .effective-detail { display:grid; gap:3px; min-width:0; flex:1; overflow-wrap:anywhere; }
 .effective-detail bdi { font-size:14px; font-weight:500; }

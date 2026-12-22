@@ -166,7 +166,7 @@ extension AppState {
             let freshCloud = firstHandshake && (recent || initialAccount != nil)
             firstHandshake = false
             initialCloudSnapshotAt = nil
-            if !freshCloud { invalidateCloud() }
+            if !freshCloud { invalidateCloud() } else { invalidateCloud(.exec) }
             usageRefresh += 1
             notificationReady = true
             requestSync(workspace: true, transfers: true, refreshNodes: true, refreshProjects: true, refreshProfile: true, recoverStreams: true, refreshIdentity: true, refreshCloud: !freshCloud,

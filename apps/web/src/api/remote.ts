@@ -166,6 +166,8 @@ export function createRemoteApi(base: string): SkiffApi {
         throw new RemoteRequestError(copy("云端模型未配置或暂不可用，请联系管理员检查模型配置。", "The cloud model is unavailable. Ask an administrator to check the configuration."),r.status,response.message_id);
       throw new RemoteRequestError(quotaErrorMessage(response.code) || attachmentErrorMessage(response.code) || response.message || response.error || copy("服务请求失败 (", "Request failed (") + r.status + ")",r.status,response.message_id,response.code,response.status);
     }
+    if(path==="/api/v1/cloud/preferences"&&body&&typeof body==="object"&&"agent" in body&&r.status!==204)
+      throw new RemoteRequestError("Invalid agent response",r.status);
     if(nodeAction&&path.endsWith("/update")&&r.status!==202)throw new RemoteRequestError("Invalid update response",r.status);
     return r.status === 204 ? (undefined as T) : ((await r.json()) as T);
   }
@@ -863,6 +865,8 @@ export function createRemoteApi(base: string): SkiffApi {
     getDeviceToolLogin: (node,id,signal) => request(toolPath(node)+"/login/"+encodeURIComponent(id),"GET",undefined,signal),
     cancelDeviceToolLogin: (node,id) => request(toolPath(node)+"/login/"+encodeURIComponent(id)+"/cancel","POST"),
     logoutDeviceTool: (node,tool) => request(toolPath(node)+"/"+encodeURIComponent(tool),"DELETE"),
+    executionAgents: signal => request("/api/v1/cloud/agents?view=execution","GET",undefined,signal),
+    updateExecutionAgent: agent => request("/api/v1/cloud/preferences","PATCH",{agent},AbortSignal.timeout(35_000)),
     listCloudAgents: (signal,botId) => request("/api/v1/cloud/agents"+(botId?"?bot_id="+encodeURIComponent(botId):""),"GET",undefined,signal),
     cloudModels: (id,signal,refresh) => request("/api/v1/cloud/agents?account_id="+encodeURIComponent(id)+(refresh?"&refresh=1":""),"GET",undefined,signal),
     updateCloudPreferences: ({exec}) => request("/api/v1/cloud/preferences","PATCH",{exec}),

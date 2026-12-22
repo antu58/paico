@@ -161,13 +161,13 @@ class UnusedSessionUiTest {
         }
         compose.runOnIdle { model.page = Page.Nodes }
         tag("node-row-cloud").performScrollTo().performClick()
-        ready(model) { compose.onAllNodesWithTag("cloud-exec").fetchSemanticsNodes().isNotEmpty() }
+        ready(model) { compose.onAllNodesWithTag("cloud-edit-oauth_google").fetchSemanticsNodes().isNotEmpty() }
         for (dark in listOf(true, false)) {
             compose.runOnIdle {
                 model.changeAppearance(if (dark) Appearance.dark else Appearance.light)
                 model.changeLanguage(if (dark) Language.en else Language.zh)
             }
-            tag("cloud-exec").performScrollTo().performClick()
+            tag("cloud-edit-oauth_google").performScrollTo().performClick()
             ready(model) { compose.onAllNodesWithTag("cloud-model-oauth_google-gemini-pro").fetchSemanticsNodes().isNotEmpty() }
             assertEquals("/api/v1/cloud/agents?account_id=oauth_google", refreshes.last())
             shot("outbox-cloud-$dark")

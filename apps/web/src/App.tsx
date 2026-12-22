@@ -1970,7 +1970,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     ) : page === "nodes" ? (
       currentNode ? (
         <NodeView
-          key={currentNode.node_id}
+          key={currentNode.type==="cloud"?JSON.stringify([owner,resourceEpoch,currentNode.node_id]):currentNode.node_id}
           mobile={mobile}
           notificationEntry={mobileNotification}
           node={currentNode}

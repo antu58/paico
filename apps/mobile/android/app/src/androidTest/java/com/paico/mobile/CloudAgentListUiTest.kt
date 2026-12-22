@@ -16,10 +16,10 @@ class CloudAgentListUiTest {
 
     @Test fun sourceRowsAndDefault() {
         val rows = listOf(
-            CloudAgentRow("a", "OpenAI", "openai-codex", "Model A", "High", true),
-            CloudAgentRow("b", "OpenAI", "openai-codex", "Model B", "Medium", true),
-            CloudAgentRow("c", "Google", "google", "Model C", "Low", false),
-            CloudAgentRow("d", "千问 · An exceptionally long custom source name", null, "LongModelNameWithoutSpacesForTruncation", "High", true)
+            CloudAgentRow("a", "OpenAI", "oauth_openai", "Model A", "High", true),
+            CloudAgentRow("b", "OpenAI", "oauth_openai", "Model B", "Medium", true),
+            CloudAgentRow("c", "Google", "oauth_google", "Model C", "Low", false),
+            CloudAgentRow("d", "千问 · An exceptionally long custom source name", "api_key", "LongModelNameWithoutSpacesForTruncation", "High", true)
         )
         val data = mutableStateOf(rows)
         val english = mutableStateOf(true)

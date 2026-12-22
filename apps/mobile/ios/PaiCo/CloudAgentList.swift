@@ -3,7 +3,7 @@ import SwiftUI
 struct CloudAgentRow: Identifiable, Equatable {
     let id: String
     let name: String
-    let mark: ServiceIcon?
+    let kind: String
     let model: String
     var effort: String?
     let enabled: Bool
@@ -17,7 +17,7 @@ struct CloudAgentList: View {
     let busy: Bool
     let retry: () -> Void
     let edit: (String) -> Void
-    let apply: ([String], String?) -> Void
+    let apply: (ExecutionChange) -> Void
 
     @State private var help = false
     @State private var choose = false
@@ -76,9 +76,9 @@ struct CloudAgentList: View {
     private func toggle(_ row: CloudAgentRow) {
         guard !busy, !failed else { return }
         if !row.enabled {
-            apply(enabled.map(\.id) + [row.id], enabled.isEmpty ? row.id : defaultID)
+            apply(.enable(row.id))
         } else if row.id != defaultID {
-            apply(enabled.map(\.id).filter { $0 != row.id }, defaultID)
+            apply(.disable(row.id))
         } else if others.count > 1 {
             choose = true
         } else {
@@ -92,8 +92,7 @@ struct CloudAgentList: View {
         return HStack(spacing: 8) {
             Button { edit(row.id) } label: {
                 HStack(spacing: 10) {
-                    if let mark = row.mark { mark.image }
-                    else { Image(systemName: "cube").frame(width: 20).accessibilityHidden(true) }
+                    sourceMark(row.kind).resizable().scaledToFit().frame(width: 21, height: 21).accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 5) {
                         HStack(spacing: 6) {
                             Text(row.name).font(.subheadline.weight(.semibold))
@@ -111,15 +110,15 @@ struct CloudAgentList: View {
                     }.lineLimit(2).multilineTextAlignment(.leading)
                 }
                 .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading).contentShape(Rectangle())
-            }.buttonStyle(.plain).foregroundStyle(SkiffTheme.ink)
+            }.buttonStyle(.plain).foregroundStyle(SkiffTheme.ink).accessibilityIdentifier("cloud-edit-" + row.id)
             if row.enabled && !primary {
-                Button { apply(enabled.map(\.id), row.id) } label: {
+                Button { apply(.makeDefault(row.id)) } label: {
                     Text(p.text("设为默认", "Set as default")).font(.footnote).frame(minWidth: 44, minHeight: 44)
                 }
-                .foregroundStyle(SkiffTheme.accentText).accessibilityValue(row.name)
+                .foregroundStyle(SkiffTheme.accentText).accessibilityValue(row.name).accessibilityIdentifier("cloud-default-" + row.id)
             }
             let control = Toggle(row.name, isOn: Binding(get: { row.enabled }, set: { _ in toggle(row) }))
-                .labelsHidden().tint(SkiffTheme.accent).frame(minHeight: 44)
+                .labelsHidden().tint(SkiffTheme.accent).frame(minHeight: 44).accessibilityIdentifier("cloud-switch-" + row.id)
             if primary {
                 control.confirmationDialog(p.text("请选择新的默认智能体", "Choose a new default agent"),
                                            isPresented: $choose, titleVisibility: .visible) {
@@ -133,7 +132,7 @@ struct CloudAgentList: View {
                     Button(p.text("取消", "Cancel"), role: .cancel) {}
                     Button(others.isEmpty ? p.text("停用", "Disable") : p.text("切换并停用", "Switch and disable"), role: .destructive) {
                         guard !failed, !busy, others.isEmpty || others.contains(where: { $0.id == replacement?.id }) else { return }
-                        apply(others.map(\.id), replacement?.id)
+                        apply(replacement.map { .replace(row.id, $0.id) } ?? .disableLast(row.id))
                     }
                 } message: {
                     if let next = replacement {

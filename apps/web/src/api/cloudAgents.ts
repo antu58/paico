@@ -70,7 +70,30 @@ export interface CloudAgentsApi {
   updateCloudPreferences(value:{chat:CloudSelection|null}|{exec:CloudSelection|null}):Promise<void>;
 }
 
+export type ExecutionAgent = {
+  id:string;kind:string;display_name:string;model:string;thinking:CloudThinking;
+  enabled:boolean;is_default:boolean;status:"ready"|"invalid"|"unverified";
+};
+export type ExecutionDirectory={all_disabled:boolean;agents:ExecutionAgent[]};
+export type AgentChange=CloudSelection | {account_id:string;is_default:true} |
+  {account_id:string;enabled:boolean;next_default_id?:string;confirm_disable_all?:true};
+
+export function checkExecution(data:ExecutionDirectory){
+  const {agents,all_disabled}=data;
+  if(typeof all_disabled!=="boolean"||!Array.isArray(agents)||agents.some(a=>
+    !a.id.trim()||!a.display_name.trim()||!a.kind.trim()||typeof a.model!=="string"||!a.thinking?.state||
+    !["ready","invalid","unverified"].includes(a.status)||typeof a.enabled!=="boolean"||
+    typeof a.is_default!=="boolean"||a.is_default&&!a.enabled)||
+    new Set(agents.map(a=>a.id)).size!==agents.length||
+    all_disabled&&agents.some(a=>a.enabled)||
+    agents.filter(a=>a.is_default).length!==(agents.some(a=>a.enabled)?1:0))
+    throw Error("Invalid execution directory");
+  return agents;
+}
+
 export interface CloudExecutionApi extends CloudAgentsApi {
+  executionAgents(signal?:AbortSignal):Promise<ExecutionDirectory>;
+  updateExecutionAgent(change:AgentChange):Promise<void>;
   updateCloudPreferences(value:{exec:CloudSelection|null}):Promise<void>;
 }
 

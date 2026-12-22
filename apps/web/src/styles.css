@@ -5152,7 +5152,7 @@ button.timeline-row:is(:hover,:focus-visible) strong { color:var(--accent-text);
   .cloud-computer .node-detail-main > .section { border:0; padding:0; margin-bottom:18px; }
   .cloud-computer .node-detail-main > .section .section-heading { margin:0 3px 8px; }
   .cloud-computer .section-heading h3 { font-size:13px; color:var(--muted); }
-  .cloud-computer :is(.device-tool,.cloud-execution) { background:var(--profile-card); border-radius:16px; padding:0 15px; }
+  .cloud-computer .device-tool { background:var(--profile-card); border-radius:16px; padding:0 15px; }
   .cloud-computer .cloud-storage { background:var(--profile-card); border-radius:16px; padding:15px; }
   .cloud-computer .storage-used { font-size:15px; }
   .cloud-computer .device-tool { min-height:72px; }

@@ -261,6 +261,8 @@ class HttpTransport(private val gateway: Gateway) : Transport {
                                 val retryAfter = it.header("Retry-After")?.trim()?.toIntOrNull()?.coerceAtLeast(0) ?: 0
                                 throw ApiFailure(it.code, if (value.isJsonObject) value.asJsonObject else JsonObject(), retryAfter, path)
                             }
+                            if (path == "/api/v1/cloud/preferences" && method == "PATCH" && it.code != 204)
+                                throw ApiFailure(it.code)
                             HttpReply(value)
                         }
                     }

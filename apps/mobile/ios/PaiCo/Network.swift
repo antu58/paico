@@ -745,6 +745,12 @@ actor AuthService {
         guard path.hasPrefix("/api/") else { throw SkiffError.invalidResponse }
         let replay = method == "GET" || (!path.hasPrefix("/api/v1/cloud/") && fields?["chat"] == nil)
         return try await authorized(replay: replay) { token in
+            if path == "/api/v1/cloud/preferences", let fields, fields["agent"] != nil {
+                let body = try JSONSerialization.data(withJSONObject: fields)
+                let (data, response) = try await http.response(path, method: method, body: body, token: token)
+                guard response.statusCode == 204 else { throw SkiffError.invalidResponse }
+                return data
+            }
             if let fields { return try await http.json(path, method: method, fields: fields, token: token) }
             return try await http.request(path, method: method, token: token)
         }

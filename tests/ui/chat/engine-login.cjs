@@ -109,11 +109,11 @@ exports.checkEngine=async function(page,app,zh,snap,base,repeat) {
   await page.locator(mobile?".mobile-nav":".rail").getByRole("button",{name:zh?"设备":"Devices",exact:true}).click();
   await page.locator(".device-node-card").filter({hasText:zh?"云电脑":"Cloud Computer"}).click();
   const panel=page.locator(".cloud-computer");
-  const cards=panel.locator(".effective-model");
+  const cards=panel.locator(".cloud-agent-edit");
   await cards.filter({hasText:"gemini-fast"}).waitFor();
-  assert.equal(await cards.count(),1);
+  assert.equal(await cards.count(),6);
   assert.equal(await panel.locator(".cloud-account-row,.cloud-key,input[type=password],.quota-percent,.quota-track").count(),0);
-  assert.match(await cards.innerText(),/Google/);
+  assert.match(await cards.first().innerText(),/Google/);
   await snap("defaults");
   await panel.locator(".device-tool").last().scrollIntoViewIfNeeded();
   await snap("tools");

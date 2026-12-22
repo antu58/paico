@@ -15,9 +15,9 @@ async function audit({page,app,open,shot},electron) {
     await page.locator(".device-tool button").waitFor();
     const detail=page.locator(".node-detail-main"), pop=page.locator(".agent-help-popup");
     if(electron && !cloud) await detail.locator(".folder-permissions-setting h3 button").click();
-    if(cloud) await detail.locator(".cloud-choice:enabled").first().waitFor();
+    if(cloud) await detail.getByText("暂无可用智能体").waitFor();
     const triggers=detail.locator(".agent-help");
-    assert.equal(await triggers.count(),cloud?1:3);
+    assert.equal(await triggers.count(),cloud?2:3);
     const layout=await triggers.evaluateAll(nodes=>nodes.map(b=>{
       const h=b.previousElementSibling.getBoundingClientRect(),r=b.getBoundingClientRect(),i=b.querySelector("svg").getBoundingClientRect();
       return [i.width,r.width,r.height,Math.round(i.left-h.right),Math.round(i.y+i.height/2-h.y-h.height/2)];
@@ -33,13 +33,13 @@ async function audit({page,app,open,shot},electron) {
     await shot(name);
     const before=await history();
     requests.length=0;
-    for(const kind of cloud?["tools"]:["folders","tools"]){
+    for(const kind of cloud?["agents","tools"]:["folders","tools"]){
       const folder=kind==="folders";
-      const trigger=detail.getByRole("button",{name:folder?/工作文件夹使用说明|About working folders/:/第三方工具使用说明|About third-party tools/});
+      const trigger=detail.getByRole("button",{name:kind==="agents"?/了解云电脑智能体|About cloud agents/:folder?/工作文件夹使用说明|About working folders/:/第三方工具使用说明|About third-party tools/});
       await trigger.press(folder?"Enter":"Space");
       await pop.waitFor();
       assert.equal(await trigger.getAttribute("aria-expanded"),"true");
-      assert.match(await pop.innerText(),folder?/受系统保护|system permissions/:/授权的范围|permissions you grant/);
+      assert.match(await pop.innerText(),kind==="agents"?/默认项|default agent/:folder?/受系统保护|system permissions/:/授权的范围|permissions you grant/);
       assert.ok(await pop.evaluate(el=>{
         const r=el.getBoundingClientRect();
         return r.x>=0 && r.y>=0 && r.right<=innerWidth && r.bottom<=innerHeight && el.scrollWidth<=el.clientWidth+1;

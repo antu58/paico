@@ -16,16 +16,16 @@ final class CloudAgentListTests: XCTestCase {
         for language in [Language.zh, .en] {
             preferences.language = language
             let rows = [
-                CloudAgentRow(id: "a", name: "OpenAI", mark: .chatGPT, model: "Model A", effort: preferences.text("高", "High"), enabled: true),
-                CloudAgentRow(id: "b", name: "OpenAI", mark: .chatGPT, model: "Model B", effort: preferences.text("中", "Medium"), enabled: true),
-                CloudAgentRow(id: "c", name: "Google", mark: .google, model: "LongModelNameWithoutSpacesForTruncation", effort: preferences.text("高", "High"), enabled: false),
+                CloudAgentRow(id: "a", name: "OpenAI", kind: "oauth_openai", model: "Model A", effort: preferences.text("高", "High"), enabled: true),
+                CloudAgentRow(id: "b", name: "OpenAI", kind: "oauth_openai", model: "Model B", effort: preferences.text("中", "Medium"), enabled: true),
+                CloudAgentRow(id: "c", name: "Google", kind: "oauth_google", model: "LongModelNameWithoutSpacesForTruncation", effort: preferences.text("高", "High"), enabled: false),
                 CloudAgentRow(id: "d", name: preferences.text("千问 · 自定义名称较长的团队来源", "An exceptionally long custom source name"),
-                              mark: nil, model: "Model C", effort: preferences.text("低", "Low"), enabled: true)
+                              kind: "api_key", model: "Model C", effort: preferences.text("低", "Low"), enabled: true)
             ]
             for style in [UIUserInterfaceStyle.light, .dark] {
                 window.overrideUserInterfaceStyle = style
                 let content = CloudAgentList(rows: rows, defaultID: "a", failed: false, busy: false,
-                                             retry: { XCTFail() }, edit: { _ in XCTFail() }, apply: { _, _ in XCTFail() })
+                                             retry: { XCTFail() }, edit: { _ in XCTFail() }, apply: { _ in XCTFail() })
                     .padding(15).frame(maxWidth: 740).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                     .background(ProfileStyle.canvas).environmentObject(preferences)
                 window.rootViewController = UIHostingController(rootView: content)
@@ -516,6 +516,51 @@ final class CloudPreferencesTests: XCTestCase {
         let auth = AuthService(gateway: gateway, store: store, transport: MockProtocol.session())
         _ = try await auth.restore()
         return Repository(auth: auth)
+    }
+
+    func test698ExecutionContract() throws {
+        let decoder = JSONDecoder()
+        XCTAssertThrowsError(try decoder.decode(ExecutionDirectory.self, from: Data(#"{"accounts":[]}"#.utf8)))
+        let bytes = Data(#"{"all_disabled":true,"agents":[{"id":"a","kind":"api_key","display_name":"Team","enabled":false,"is_default":false,"model":"old","thinking":{"state":"unknown"},"status":"invalid"}]}"#.utf8)
+        let data = try decoder.decode(ExecutionDirectory.self, from: bytes).checked()
+        XCTAssertFalse(data.agents[0].enabled)
+        // Withdrawing the last active source may leave only individually disabled rows.
+        XCTAssertNoThrow(try ExecutionDirectory(all_disabled: false, agents: data.agents).checked())
+        var active = data.agents[0]
+        active.enabled = true
+        active.is_default = true
+        XCTAssertThrowsError(try ExecutionDirectory(all_disabled: true, agents: [active]).checked())
+        XCTAssertEqual(ExecutionChange.replace("a", "b").fields["next_default_id"] as? String, "b")
+        XCTAssertEqual(ExecutionChange.disableLast("a").fields["confirm_disable_all"] as? Bool, true)
+        XCTAssertNil(ExecutionChange.configure(.init(account_id: "a", model: "fixed")).fields["thinking"])
+    }
+
+    @MainActor func test698ExecutionTransport() async throws {
+        defer { MockProtocol.respond = nil }
+        let repo = try await cloudRepository()
+        var writes = 0
+        MockProtocol.respond = { request in
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Cache-Control"), "no-store")
+            if request.httpMethod == "GET" {
+                XCTAssertEqual(request.url?.path, "/api/v1/cloud/agents")
+                XCTAssertEqual(request.url?.query, "view=execution")
+                return (200, MockProtocol.json(["all_disabled": false, "agents": []]))
+            }
+            XCTAssertEqual(request.httpMethod, "PATCH")
+            XCTAssertEqual(request.url?.path, "/api/v1/cloud/preferences")
+            XCTAssertNil(request.url?.query)
+            let fields = (try? JSONSerialization.jsonObject(with: body(request))) as? [String: [String: String]]
+            XCTAssertEqual(fields, ["agent": ["account_id": "a", "model": "m", "thinking": "off"]])
+            writes += 1
+            return writes == 1 ? (204, Data()) : (200, Data("{}".utf8))
+        }
+        let list = try await repo.executionAgents()
+        XCTAssertTrue(list.agents.isEmpty)
+        let change = ExecutionChange.configure(.init(account_id: "a", model: "m", thinking: "off"))
+        try await repo.updateAgent(change)
+        do { try await repo.updateAgent(change); XCTFail("Unexpected acknowledgement") }
+        catch SkiffError.invalidResponse {}
+        XCTAssertEqual(writes, 2)
     }
 
     func test691SafeNameAndRequiredThinking() throws {

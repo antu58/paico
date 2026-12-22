@@ -970,6 +970,10 @@ class Repository(
     }
 
     internal var cloudDirectory = CloudDirectory()
+    internal suspend fun executionAgents() = ExecutionDirectory.from(cloudObject("/cloud/agents?view=execution"))
+    internal suspend fun updateExecutionAgent(action: JsonObject) {
+        cloudObject("/cloud/preferences", "PATCH", json("agent" to action))
+    }
     internal suspend fun cloudAgents(bot: String? = null) =
         CloudCatalog.from(cloudObject("/cloud/agents" + (bot?.let { "?bot_id=" + enc(it) } ?: "")), bot)
     internal suspend fun cloudModels(id: String, chat: Boolean, refresh: Boolean = false): List<CloudModel> {

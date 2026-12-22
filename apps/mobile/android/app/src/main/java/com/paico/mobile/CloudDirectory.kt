@@ -5,6 +5,7 @@ import kotlinx.coroutines.*
 
 // Main-thread only. One Repository per gateway, signed-in owner and login generation.
 internal class CloudDirectory {
+    val execution = CloudRead<ExecutionDirectory>(retain = true)
     private val summaries = mutableMapOf<String?, CloudRead<CloudCatalog>>()
     private val models = mutableMapOf<Pair<Boolean, String>, Pair<String, CloudRead<List<CloudModel>>>>()
 
@@ -22,13 +23,14 @@ internal class CloudDirectory {
     fun invalidate(bot: String? = null) {
         if (bot != null) summaries[bot]?.invalidate()
         else {
+            execution.invalidate()
             summaries.values.forEach { it.invalidate() }
             models.values.forEach { it.second.invalidate() }
         }
     }
 }
 
-internal class CloudRead<T : Any>(private val now: () -> Long = { android.os.SystemClock.elapsedRealtime() }) {
+internal class CloudRead<T : Any>(private val retain: Boolean = false, private val now: () -> Long = { android.os.SystemClock.elapsedRealtime() }) {
     private var fetched = 0L
     private var last by mutableStateOf<T?>(null)
     private var pending: Deferred<T>? = null
@@ -38,7 +40,7 @@ internal class CloudRead<T : Any>(private val now: () -> Long = { android.os.Sys
         private set
     var verified by mutableStateOf(false)
         private set
-    val value get() = last?.takeIf { now() - fetched < 300_000 }
+    val value get() = last?.takeIf { retain || now() - fetched < 300_000 }
     val fresh get() = verified && now() - fetched < 60_000
 
     fun revalidate() {
