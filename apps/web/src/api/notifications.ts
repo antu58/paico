@@ -133,7 +133,8 @@ export async function subscribeWorkspace(
   signal: AbortSignal,
   onChange: (event?: WorkspaceEvent) => void,
   onDisconnect?: () => void,
-  onReady?: () => void,
+  onReady?: (hostReady: boolean) => void,
+  onResync?: () => void,
 ) {
   let delay = 250;
   const seen = new Set<string>();
@@ -183,11 +184,17 @@ export async function subscribeWorkspace(
             if (type === "ready") {
               delay = 250;
               view.ready();
-              onReady?.();
+              let hostReady = false;
+              try {
+                const ready = JSON.parse(data);
+                hostReady = ready.protocol_version === 1 && ready.requires_snapshot === true;
+              } catch { /* Legacy connections cannot authorize host reads. */ }
+              onReady?.(hostReady);
               onChange(); // reconcile the durable cursor and active streams after subscribing
               return;
             }
             if (type === "resync-required") {
+              onResync?.();
               onChange();
               stop();
               return;

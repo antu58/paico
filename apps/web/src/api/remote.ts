@@ -1,4 +1,7 @@
 import {systemZone} from "./systemZone";
+import { authGeneration } from "./auth";
+import { HostSync } from "./hostSync";
+import { InvalidHostSnapshot, type HostSnapshot } from "./hostSnapshot";
 import { currentLanguage } from "../preferences";
 import { chatID } from "./chatDrafts";
 import { replySource } from "./chatReply";
@@ -71,6 +74,7 @@ export class RemoteRequestError extends Error {
 type Row = { id: string; [key: string]: any }; // API wire rows are normalized at this boundary.
 const isCloudNode = (n: Row) => n.node_id==="cloud" || n.device_type==="cloud" || n.kind==="cloud";
 type WorkspaceSnapshot = {
+  host_schema_version?: unknown;
   default_upload_node_id?: string;
   cloud_setup?: CloudSetup | null;
   profile?: UserProfile;
@@ -127,6 +131,7 @@ export function createRemoteApi(base: string): SkiffApi {
   let runnerAttempt:RunnerAttempt|undefined;
   let runnerQueue:Promise<unknown>=Promise.resolve();
   let cacheIdentity="", cursor="";
+  let hosts = new HostSync(), accountGeneration = authGeneration();
   let unfilteredCache=blank();
   let offlineSinceLastLoad=false;
   async function request<T = Row>(
@@ -294,6 +299,7 @@ export function createRemoteApi(base: string): SkiffApi {
     return cache;
   }
   async function offlineWorkspace():Promise<Workspace> {
+    hosts.connection(false);
     offlineSinceLastLoad=true;
     // If registration was interrupted by the outage, permit a fresh attempt
     // on the next successful snapshot. The native queue still serializes it
@@ -345,7 +351,13 @@ export function createRemoteApi(base: string): SkiffApi {
   async function loadOnlineSnapshot(signal?:AbortSignal, options?: WorkspaceSyncOptions): Promise<Workspace> {
     signal?.throwIfAborted();
     const identity=authIdentity();
-    if(cacheIdentity!==identity){resetLocalRunner();void clearUserAvatarCache();cache=blank();unfilteredCache=blank();cursor="";cacheIdentity=identity;}
+    const generation = authGeneration();
+    if(cacheIdentity!==identity || generation!==accountGeneration){
+      hosts.connection(false);
+      hosts=new HostSync();
+      accountGeneration=generation;
+      resetLocalRunner();void clearUserAvatarCache();cache=blank();unfilteredCache=blank();cursor="";cacheIdentity=identity;
+    }
     const user = await validAuth();
     if (!user) {
       if(desktop&&isDesktopAuthRestoring())return offlineWorkspace();
@@ -356,23 +368,30 @@ export function createRemoteApi(base: string): SkiffApi {
       return cache;
     }
     let snapshot:WorkspaceSnapshot|undefined, partial=false;
+    let hostState:HostSnapshot|undefined;
+    let batch=hosts.begin(options?.domains);
     // Node refreshes can read local runner state alongside the network. On
     // unrelated deltas no native IPC is needed.
     let localStatus=(!options||!cursor||options.domains?.includes("nodes")||offlineSinceLastLoad)?readRunnerStatus():undefined;
     // The cursor is private to this in-memory account cache. A gap or an old
     // server can request a fresh snapshot without discarding the visible cache.
-    if (options && cursor && cache.account && userId && subject) {
+    if (options && cursor && cache.account && userId && subject && !(hosts.snapshot && hosts.requiresFull)) {
       const params=new URLSearchParams({since:cursor,message_limit:"48"});
-      if(options.domains?.length)params.set("domains",[...new Set(options.domains)].join(","));
+      const domains=hosts.snapshot ? batch.domains : options.domains;
+      if(domains?.length)params.set("domains",[...new Set(domains)].join(","));
       if(options.sessionIds?.length)params.set("session_ids",[...new Set(options.sessionIds)].join(","));
       try {
         const delta=await request<WorkspaceSnapshot>("/api/v1/workspace/delta?"+params,"GET",undefined,signal);
-        if(!delta.resync_required && typeof delta.cursor==="string" && delta.cursor){snapshot=delta;partial=true;}
+        if(!delta.resync_required && typeof delta.cursor==="string" && delta.cursor){
+          if (hosts.snapshot || delta.host_schema_version !== undefined) hostState=batch.decode(delta,true);
+          snapshot=delta;partial=true;
+        }
       }catch(e){
         // Older deployments don't expose the delta route. Other transient
         // failures must retry the same cursor instead of fetching repeatedly.
-        if(!(e instanceof RemoteRequestError&&[404,405].includes(e.status)))throw e;
+        if(!(e instanceof InvalidHostSnapshot || e instanceof RemoteRequestError&&[404,405].includes(e.status)))throw e;
       }
+      if (!partial && hosts.snapshot) {hosts.invalidate(true);batch=hosts.begin();}
     }
     if(authIdentity()!==identity)throw new DOMException("登录身份已切换","AbortError");
     if(!partial||snapshot?.nodes)localStatus??=readRunnerStatus();
@@ -383,12 +402,23 @@ export function createRemoteApi(base: string): SkiffApi {
       try {me=await request("/api/me","GET",undefined,signal);}
       catch(e){if(!getAuth())return blank();throw e;}
       if(authIdentity()!==identity)throw new DOMException("登录身份已切换","AbortError");
-      if(partial && userId!==me.user_id)throw new DOMException("Account changed","AbortError");
+      if((partial || hosts.snapshot) && userId!==me.user_id){
+        hosts.connection(false);
+        throw new DOMException("Account changed","AbortError");
+      }
       usage=me.cloud_storage;
       userId=me.user_id;subject=me.subject;
     }
     if(!snapshot){
       snapshot=await request<WorkspaceSnapshot>("/api/v1/workspace?message_limit=48","GET",undefined,signal);
+      if (hosts.snapshot || snapshot.host_schema_version !== undefined) {
+        try { hostState=batch.decode(snapshot,false); }
+        catch (error) {
+          hosts.invalidate(true);
+          if (hosts.snapshot || snapshot.host_schema_version === 1) throw error;
+          // Unsupported schema on first load: history only, no host baseline.
+        }
+      }
     }
     const previous=partial?unfilteredCache:blank();
     const {bots,projects,groups,skills,nodes,workers}=snapshot;
@@ -469,7 +499,7 @@ export function createRemoteApi(base: string): SkiffApi {
     const ordinary=reconcileResources(unfilteredCache.account?.user_id===userId?unfilteredCache.sessions:[],
       (snapshot.sessions||[]).map(row=>mergeMessageChanges(known.get(row.id),mapSession(row),row.changed_message_ids)));
     const sessions=snapshot.sessions||snapshot.session_ids?recentSessions(mergeSessionDelta(previous.sessions,snapshot.sessions?ordinary:undefined,snapshot.session_ids)):previous.sessions;
-    if(authIdentity()!==identity)throw new DOMException("登录身份已切换","AbortError");
+    if(authIdentity()!==identity || authGeneration()!==generation)throw new DOMException("登录身份已切换","AbortError");
     signal?.throwIfAborted();
     const next:Workspace = {
       account,
@@ -513,6 +543,7 @@ export function createRemoteApi(base: string): SkiffApi {
         thinking: w.thinking??null,
       })) : previous.workers,
     };
+    if (hostState) batch.publish(hostState);
     unfilteredCache=next;
     cache=publicWorkspace(next);
     cursor=typeof snapshot.cursor==="string"?snapshot.cursor:"";
@@ -755,6 +786,7 @@ export function createRemoteApi(base: string): SkiffApi {
   }
   return {
     mode: "remote",
+    get hosts() { return hosts; },
     async tokenUsage(days,signal) {
       const identity=authIdentity();
       const tz=systemZone();
@@ -905,7 +937,18 @@ export function createRemoteApi(base: string): SkiffApi {
       requirePhysical(node);
       return request<ResetCreditResult>(path("/nodes/"+encodeURIComponent(node)+"/agents/"+encodeURIComponent(agent)+"/reset-credits/consume"),"POST",{credit_id:creditId,idempotency_key:idempotencyKey});
     },
-    subscribe: (userId, signal, onChange, onDisconnect, onReady) => subscribeWorkspace(base, userId, signal, onChange, onDisconnect, onReady),
+    subscribe: (user, signal, onChange, onDisconnect, onReady) => {
+      const session = hosts;
+      const disconnected = () => session.connection(false);
+      signal.addEventListener("abort",disconnected,{once:true});
+      return subscribeWorkspace(base,user,signal,event => {
+        if (event) session.event(event);
+        onChange(event);
+      }, () => { disconnected(); onDisconnect?.(); }, ready => {
+        session.connection(ready);
+        onReady?.();
+      }, () => session.invalidate(true)).finally(() => signal.removeEventListener("abort",disconnected));
+    },
     mutate,
     async cancelCollaboration(id) {
       await write("/collaborations/" + encodeURIComponent(id) + "/cancel", "POST");

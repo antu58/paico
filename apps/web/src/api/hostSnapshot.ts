@@ -1,0 +1,175 @@
+const slots = ["host_acquisition","node_detail","account_extensions","file_destinations","operations_panels"] as const;
+const capabilities = ["chat","memory_read","worker","manage_cli","probe_agents","configure_agents","configure_chat","working_folders","move"] as const;
+const states = ["ready","host_offline","host_initializing","storage_unavailable","agent_unavailable","model_unavailable","moving"] as const;
+const stages = ["host_required","first_pai_required","complete"] as const;
+export const hostDomains = ["onboarding","nodes","bots"];
+export type ExtensionKey = typeof slots[number];
+type Row = Record<string, unknown>;
+export class InvalidHostSnapshot extends Error {}
+function check(ok: unknown): asserts ok {
+  if (!ok) throw new InvalidHostSnapshot("Invalid host snapshot");
+}
+function row(value: unknown): Row {
+  check(value && typeof value === "object" && !Array.isArray(value));
+  return value as Row;
+}
+function list<T>(value: unknown, decode: (item: unknown) => T): T[] {
+  check(Array.isArray(value));
+  return value.map(decode);
+}
+function oneOf<T extends string>(value: unknown, allowed: readonly T[]): T {
+  check(allowed.includes(value as T));
+  return value as T;
+}
+function string(value: unknown) {
+  check(typeof value === "string");
+  return value;
+}
+function required(value: unknown) {
+  const text = string(value);
+  check(text.trim());
+  return text;
+}
+function flag(value: unknown) {
+  check(typeof value === "boolean");
+  return value;
+}
+function unique(ids: string[]) {
+  check(new Set(ids).size === ids.length);
+  return ids;
+}
+function bits<T extends string>(raw: unknown, fields: readonly T[]) {
+  const values = raw == null ? {} : row(raw);
+  return Object.fromEntries(fields.map(k => [k, Object.hasOwn(values,k) && values[k] === true])) as Record<T,boolean>;
+}
+function id(value: unknown) {
+  const key = string(value);
+  check(/^[a-f0-9]{32}$/.test(key));
+  return key;
+}
+function nodeId(value: unknown) {
+  const key = string(value);
+  check(/^[a-zA-Z0-9_-]{1,64}$/.test(key) && !key.startsWith("browser-"));
+  return key;
+}
+function chat(value: unknown) {
+  if (value === null) return null;
+  const r = row(value);
+  return {engine:required(r.engine), model:string(r.model ?? ""), thinking:string(r.thinking ?? "")};
+}
+function bot(value: unknown) {
+  const b = row(value);
+  const epoch = b.host_epoch;
+  check(typeof epoch === "number" && Number.isSafeInteger(epoch) && epoch > 0);
+  const effective = chat(b.effective_chat);
+  const availability = oneOf(b.availability,states);
+  const online = flag(b.online), host_online = flag(b.host_online);
+  check(online === (availability === "ready") && (!online || host_online));
+  return {id:id(b.id), host_node_id:nodeId(b.host_node_id), host_epoch:epoch, host_online, online, availability,
+    chat:chat(b.chat), effective_chat:effective && {...effective,source:oneOf(row(b.effective_chat).source,["host_default","bot"] as const)}};
+}
+function model(value: unknown) {
+  const m = row(value);
+  return {id:required(m.id), name:string(m.name ?? ""), is_default:m.is_default === true,
+    supported_thinking_levels:list(m.supported_thinking_levels ?? [],required), default_thinking:string(m.default_thinking ?? "")};
+}
+function agent(value: unknown) {
+  const a = row(value);
+  return {id:id(a.id),engine:required(a.engine),name:string(a.name ?? ""),enabled:a.enabled === true,ready:a.ready === true,
+    auth_status:string(a.auth_status ?? ""),model:string(a.model ?? ""),thinking:string(a.thinking ?? "")};
+}
+function probe(value: unknown) {
+  const p = row(value);
+  const models = list(p.models ?? [], model);
+  unique(models.map(m => m.id));
+  return {engine:required(p.engine), managed:p.managed === true, found:p.found === true, available:p.available === true,
+    runnable:p.runnable === true, supports_chat:p.supports_chat === true, status:string(p.status ?? ""),
+    default_model:string(p.default_model ?? ""),models};
+}
+function node(value: unknown) {
+  const n = row(value);
+  const attached = n.host_attached === true;
+  const type = string(n.device_type);
+  const key = required(n.node_id);
+  const online = flag(n.online);
+  const configured = n.host_configured === true, ready = n.host_ready === true, disabled = n.all_agents_disabled === true;
+  if (attached) {
+    nodeId(key);
+    check(n.host_protocol === 1 && ["desktop","server","cloud"].includes(type));
+    flag(n.host_configured); flag(n.host_ready); flag(n.all_agents_disabled);
+  }
+  check(attached || (!configured && !disabled && n.host_protocol !== 1));
+  check(!ready || (configured && online && !disabled));
+  const cloud = type === "cloud";
+  const caps = bits(attached && n.owned === true ? n.capabilities : undefined, capabilities);
+  if (cloud) caps.configure_chat = caps.manage_cli = caps.probe_agents = caps.configure_agents = caps.working_folders = false;
+  const agents = attached ? list(n.agents ?? [],agent) : [];
+  const probes = attached && !cloud ? list(n.agent_probes ?? [],probe) : [];
+  unique(agents.map(a => a.id)); unique(agents.map(a => a.engine)); unique(probes.map(p => p.engine));
+  return {node_id:key, device_type:type, name:string(n.alias ?? "").trim() || string(n.name ?? ""),
+    host_revision:attached ? required(n.host_revision) : null, host_attached:attached, host_configured:configured,
+    host_ready:ready, all_agents_disabled:disabled, online, capabilities:caps,
+    default_chat_engine:attached && n.default_chat_engine != null && (!cloud || n.default_chat_engine === "managed")
+      ? required(n.default_chat_engine) : null,
+    agents:cloud ? agents.filter(a=>a.engine==="managed").map(a=>({...a,model:"",thinking:""})) : agents,
+    agent_probes:probes};
+}
+function onboarding(value: unknown) {
+  const o = row(value);
+  return {stage:oneOf(o.stage,stages), ever_configured:flag(o.ever_configured),
+    setup_host_node_id:o.setup_host_node_id === null ? null : nodeId(o.setup_host_node_id),
+    configured_host_node_ids:unique(list(o.configured_host_node_ids,nodeId)),
+    ready_host_node_ids:unique(list(o.ready_host_node_ids,nodeId)),
+    first_bot_id:o.first_bot_id === null ? null : id(o.first_bot_id),
+    first_session_id:o.first_session_id === null ? null : id(o.first_session_id),
+    can_create_first:flag(o.can_create_first), extensions:bits(o.extensions,slots)};
+}
+
+export type HostSnapshot = {
+  cursor: string;
+  onboarding: ReturnType<typeof onboarding>;
+  nodes: ReturnType<typeof node>[];
+  bots: ReturnType<typeof bot>[];
+  default_upload_node_id: string | null;
+};
+
+// Only the serial workspace reader may publish a result. A rejected batch
+// advances neither the durable cursor nor any of the three host domains.
+export function decodeHosts(raw: unknown, previous?: HostSnapshot, delta = false, forced = false): HostSnapshot {
+  const r = row(raw);
+  check(r.host_schema_version === 1 && (r.resync_required === undefined || r.resync_required === false));
+  const cursor = required(r.cursor);
+  const target = r.default_upload_node_id;
+  const default_upload_node_id = target === undefined && delta ? previous?.default_upload_node_id ?? null :
+    target == null ? null : nodeId(target);
+  if (delta) {
+    check(previous);
+    if (!forced && !hostDomains.some(k=>Object.hasOwn(r,k))) return {...previous,cursor,default_upload_node_id};
+  }
+  const nodes = list(r.nodes,node), bots = list(r.bots,bot), o = onboarding(r.onboarding);
+  unique(nodes.map(n=>n.node_id)); unique(bots.map(b=>b.id));
+  const byNode = new Map(nodes.map(n=>[n.node_id,n]));
+  const old = new Map(previous?.bots.map(b=>[b.id,b]));
+  for (const b of bots) {
+    const host = byNode.get(b.host_node_id), before = old.get(b.id);
+    check(host?.host_attached && b.host_online === host.online);
+    if (host.device_type === "cloud") {
+      check(b.chat === null);
+      if (b.effective_chat) {
+        check(b.effective_chat.engine === "managed" && b.effective_chat.source === "host_default");
+        b.effective_chat.model = b.effective_chat.thinking = "";
+      }
+    }
+    if (before) check(b.host_epoch > before.host_epoch ||
+      (b.host_epoch === before.host_epoch && b.host_node_id === before.host_node_id));
+  }
+  const configured = new Set(o.configured_host_node_ids), ready = new Set(o.ready_host_node_ids);
+  check([...configured].every(k=>byNode.has(k)) && [...ready].every(k=>configured.has(k)));
+  for (const n of nodes) check(n.host_configured === configured.has(n.node_id) && n.host_ready === ready.has(n.node_id));
+  check(o.setup_host_node_id === (o.configured_host_node_ids[0] ?? null));
+  check(!configured.size || o.ever_configured);
+  check(o.first_bot_id ? bots.some(b=>b.id === o.first_bot_id) : !o.first_session_id);
+  check(o.stage === (o.first_bot_id ? "complete" : configured.size ? "first_pai_required" : "host_required"));
+  check(!o.can_create_first || (!o.first_bot_id && ready.size));
+  return {cursor,onboarding:o,nodes,bots,default_upload_node_id};
+}
