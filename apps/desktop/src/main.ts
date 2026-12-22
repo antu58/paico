@@ -690,7 +690,7 @@ function installIpc() {
     true,
   );
   let locked=false, suspended=false;
-  const viewChanged=()=>{if(window&&!window.isDestroyed())window.webContents.send("skiff:view-change");};
+  const viewChanged=()=>{if(window&&!window.isDestroyed())window.webContents.send("skiff:view-change",!locked && !suspended);};
   powerMonitor.on("lock-screen",()=>{locked=true;viewChanged();});
   powerMonitor.on("unlock-screen",()=>{locked=false;viewChanged();});
   powerMonitor.on("suspend",()=>{suspended=true;viewChanged();});

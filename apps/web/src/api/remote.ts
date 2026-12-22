@@ -450,13 +450,13 @@ export function createRemoteApi(base: string): SkiffApi {
       node_update: n.node_update,
       update_status: n.update_status,
       os_version: typeof n.os_version === "string" && n.os_version.trim() ? n.os_version.trim() : undefined,
-      supports_agents: Boolean(n.supports_agents),
-      supports_file_transfer: Boolean(n.supports_file_transfer),
-      supports_terminal: Boolean(n.supports_terminal),
-      supports_remote_desktop: Boolean(n.supports_remote_desktop),
+      supports_agents: n.supports_agents===true,
+      supports_file_transfer: n.supports_file_transfer===true,
+      supports_terminal: n.supports_terminal===true,
+      supports_remote_desktop: n.supports_remote_desktop===true,
       mcp_capabilities: n.mcp_capabilities || [],
       owned: hostMode && n.owned === undefined ? undefined : n.owned===true,
-      cloud_storage: isCloudNode(n) ? usage : undefined,
+      cloud_storage: !hostMode && isCloudNode(n) ? usage : undefined,
       storage_used_bytes: typeof n.storage_used_bytes === "number" ? n.storage_used_bytes : undefined,
       storage_quota_bytes: typeof n.storage_quota_bytes === "number" ? n.storage_quota_bytes : undefined,
       metrics: n.metrics ?? undefined,
@@ -505,15 +505,17 @@ export function createRemoteApi(base: string): SkiffApi {
     const known=new Map(previous.sessions.map(s=>[s.session_id,s]));
     const ordinary=reconcileResources(unfilteredCache.account?.user_id===userId?unfilteredCache.sessions:[],
       (snapshot.sessions||[]).map(row=>mergeMessageChanges(known.get(row.id),mapSession(row),row.changed_message_ids)));
-    const sessions=snapshot.sessions||snapshot.session_ids?recentSessions(mergeSessionDelta(previous.sessions,snapshot.sessions?ordinary:undefined,snapshot.session_ids)):previous.sessions;
+    const sessions=snapshot.sessions||snapshot.session_ids?recentSessions(mergeSessionDelta(previous.sessions,snapshot.sessions?ordinary:undefined,snapshot.session_ids))
+      : hostMode && unfilteredCache.account?.user_id===userId
+        ? unfilteredCache.sessions.filter(s=>mappedBots.some(b=>b.bot_id===s.bot_id)) : previous.sessions;
     if(authIdentity()!==identity || authGeneration()!==generation)throw new DOMException("登录身份已切换","AbortError");
     signal?.throwIfAborted();
     const next:Workspace = {
       account,
-      cloud_setup: snapshot.cloud_setup === undefined ? previous.cloud_setup : snapshot.cloud_setup,
+      cloud_setup: hostMode ? null : snapshot.cloud_setup === undefined ? previous.cloud_setup : snapshot.cloud_setup,
       profile,
       default_upload_node_id:hostState ? hostState.default_upload_node_id :
-        snapshot.default_upload_node_id??previous.default_upload_node_id??"cloud",
+        hostMode ? null : snapshot.default_upload_node_id??previous.default_upload_node_id??"cloud",
       avatar_pool,
       bots: mappedBots,
       collaborations: snapshot.collaborations ?? previous.collaborations,
@@ -602,7 +604,7 @@ export function createRemoteApi(base: string): SkiffApi {
     return {task_id, activity_id};
   }
   function requirePhysical(id:string) {
-    if(id==="cloud" || cache.nodes.some(n=>n.node_id===id && n.type==="cloud"))
+    if(!hostMode && id==="cloud" || cache.nodes.some(n=>n.node_id===id && n.type==="cloud"))
       throw Error(copy("云电脑不支持此操作","Unavailable on the cloud computer"));
   }
   function requireHostCapability(id:string,capability:"configure_agents"|"manage_cli"|"probe_agents") {
@@ -797,7 +799,10 @@ export function createRemoteApi(base: string): SkiffApi {
   }
   async function syncLocalAgents(nodeId: string) {
     if (!desktop || !cache.nodes.find(n=>n.node_id===nodeId)?.local) return;
+    const generation=authGeneration();
     const agents=await get("/nodes/"+encodeURIComponent(nodeId)+"/agents");
+    if(generation!==authGeneration() || cacheIdentity!==authIdentity() || !cache.nodes.some(n=>n.node_id===nodeId && n.local))
+      throw new DOMException("Device changed","AbortError");
     await desktop.configureRunner({server:gateway,user_id:userId,token:getAuth()!.token,agents:agents.filter(a=>Object.hasOwn(deviceEngineNames,a.engine)).map(a=>({kind:a.engine,enabled:a.enabled}))});
   }
   return {

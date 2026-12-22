@@ -13,7 +13,9 @@ const site=fs.realpathSync(join(out,"site"));
 assert(site.startsWith(out+sep));
 const bot=v.bot.body.id,session=v.create_first.body.session_id;
 const streams=new Set();
-let state,posts,patches,reads,mode,seq=200,online=true;
+let state,posts,patches,reads,mode,seq=200,online=true,historyReads=0;
+let account=v.identity.body;
+const actions=[],beforeHeaders=[];
 function switchTo(key){
   state=structuredClone(v[key].body);
   if(state.onboarding.first_bot_id)state.sessions=[{id:session,bot_id:bot,title:"Weekly notes",status:"idle",
@@ -42,11 +44,23 @@ const server=http.createServer(async(req,res)=>{
     return;
   }
   let body="";for await(const chunk of req)body+=chunk;
-  if(path==="/api/me")return send(v.identity.body);
+  if(path==="/api/me")return send(account);
   if(path==="/api/v1/workspace"||path==="/api/v1/workspace/delta")return send(state);
   if(path==="/api/v1/workspace/streams")return send({streams:[]});
   if(path===v.create_first.path){
+    if(mode==="cut"){
+      beforeHeaders.push(JSON.parse(body));
+      if(beforeHeaders.length===1){
+        switchTo("complete");
+        res.destroy();
+        return;
+      }
+      // A browser may replay a request on a reused connection before receiving
+      // any headers. The account singleton returns its original receipt.
+      return send(v.replay_first.body,200);
+    }
     posts.push(JSON.parse(body));
+    if(mode==="reject")return send({code:"INVALID_INPUT"},400);
     if(mode==="lost"){
       // Truncate the reply after headers so a pooled-connection retry cannot
       // hide an ambiguous response from the application.
@@ -55,16 +69,26 @@ const server=http.createServer(async(req,res)=>{
       return;
     }
     switchTo("complete");
-    if(mode==="conflict")return send({code:"FIRST_PAI_EXISTS",first_bot_id:bot},409);
+    if(mode==="history")state.onboarding.first_session_id=null;
+    if(mode==="history" || mode==="conflict")return send({code:"FIRST_PAI_EXISTS",first_bot_id:bot},409);
     return send(v.create_first.body,201);
   }
-  if(path===v.memory.path){reads++;return send({...v.memory.body,content:"Private fixture 713"});}
+  if(path===v.memory.path){reads++;return send({...v.memory.body,content:"Private fixture 713 / "+reads});}
   if(req.method==="PATCH" && path===v.bot.path){
     patches.push([JSON.parse(body),req.headers["x-pai-host-epoch"],req.headers["x-pai-host-revision"]]);
     state.bots[0]=structuredClone(v.choose_chat.body);
     return send(v.choose_chat.body);
   }
-  if(path===v.sessions.path)return send(v.sessions.body);
+  if(path===v.sessions.path){historyReads++;return send(v.sessions.body);}
+  if(req.method==="POST" && path===v.install.path){
+    actions.push(JSON.parse(body));return send(v.install.body,v.install.status);
+  }
+  if(req.method==="POST" && path===v.enable.path){
+    actions.push(JSON.parse(body));
+    switchTo("first");
+    state.nodes=[{...v.node.body,host_bot_ids:[]}];
+    return send(v.enable.body,v.enable.status);
+  }
   if(path===v.agents.path)return send(state.nodes[0].agents||[]);
   if(path==="/api/v1/bot-avatars")return send([]);
   if(path.endsWith("/connectors"))return send([]);
@@ -88,6 +112,8 @@ async function audit(origin,electron) {
   await page.route("**/*",route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
   page.setDefaultTimeout(7000);
   const shot=async name=>{
+    await page.evaluate(()=>Promise.all(document.getAnimations().filter(a=>a.effect?.getComputedTiming().endTime<1000)
+      .map(a=>a.finished.catch(()=>{}))));
     assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth &&
       [...document.querySelectorAll("dialog[open]")].every(d=>{const r=d.getBoundingClientRect();return r.left>=0&&r.right<=innerWidth&&r.bottom<=innerHeight;})));
     await page.screenshot({path:join(out,name+".png"),animations:"disabled",scale:"css"});
@@ -100,10 +126,13 @@ async function audit(origin,electron) {
     const dark=location.hash.includes("dark");
     localStorage.setItem("skiff.language",dark?"en":"zh");
     localStorage.setItem("skiff.theme",dark?"dark":"light");
+    const powerListeners=new Set();
+    window.power=awake=>[...powerListeners].forEach(listener=>listener(awake));
     if(electron)window.skiffDesktop={isDesktop:true,hostname:"Studio",serverSettings:async()=>({baseUrl:location.origin,clientId:"test"}),
+      onViewChange:listener=>{powerListeners.add(listener);return ()=>powerListeners.delete(listener);},
       authSession:async()=>auth,runnerStatus:async()=>({running:true,configured:true,node_id:"desk-1"}),
       configureRunner:async()=>({running:true}),startRunner:async()=>({running:true}),stopRunner:async()=>({running:false}),
-      readAvatarCache:async()=>null,writeAvatarCache:async()=>false,toolboxStatus:async()=>[
+      readAvatarCache:async()=>null,writeAvatarCache:async()=>false,toolboxStatus:async()=>window.catalog || [
         {engine:"codex",managed:true,found:false,runnable:false,status:"not_installed"},
         {engine:"claude",managed:true,found:true,runnable:false,status:"needs_login"}]};
   },{electron});
@@ -122,13 +151,40 @@ async function audit(origin,electron) {
       assert.equal(await button("跳过，先远程使用").count(),0);
       await shot("electron-required");
       await page.reload();await visible(".managed-cli");
-      switchTo("managed");state.nodes.push(desk);
+      await button("安装").click();
+      await page.evaluate(()=>{window.catalog=[{engine:"codex",managed:true,found:true,runnable:false,status:"needs_login"}];});
+      desk.agent_probes=[{...v.node.body.agent_probes[0],runnable:false,status:"needs_login"}];
+      emit("node.updated");
+      await button("登录").waitFor();
+      assert(await button("登录").isEnabled());
+      await shot("electron-login");
+      // Simulate the authenticated runner probe. No external login or credentials.
+      desk.agent_probes=v.node.body.agent_probes;
+      await page.evaluate(probes=>{window.catalog=probes;},desk.agent_probes);
+      emit("node.agent.updated");
+      await page.getByRole("switch",{name:"Codex"}).click();
+      await visible(".host-step input");
+      assert.deepEqual(actions,[v.install.request,v.enable.request]);
+      await shot("electron-first");
+      mode="success";await name();await visible(".host-chat-heading .pai-origin");
+      assert.deepEqual(posts,[v.create_first.request]);
+      switchTo("managed");state.nodes.push({...desk,agent_probes:[]});
       await go(true);
       await button("Skip and use Pai remotely").waitFor();
       await shot("electron-optional");
       await button("Skip and use Pai remotely").click();
       await visible(".host-step input");
       await shot("electron-remote");
+      switchTo("complete");emit("bot.created");
+      await visible(".host-chat-heading .pai-origin");
+      if(!await page.locator(".host-profile").count())await page.locator('button[aria-label*="Pai Details"]').first().click();
+      await button("Long-term memory").click();await visible(".pai-memory");
+      await page.evaluate(()=>window.power(false));
+      await page.locator(".pai-memory").waitFor({state:"detached"});
+      for(const stream of streams)stream.end();
+      await page.evaluate(()=>window.power(true));
+      await visible(".pai-memory");await shot("electron-resume");
+      assert(reads>=2);
       return;
     }
     await page.setViewportSize({width:390,height:844});
@@ -143,6 +199,10 @@ async function audit(origin,electron) {
     await page.getByText("Enable an agent on the device").waitFor();await shot("phone-disabled");
     switchTo("first");emit("node.updated");
     await visible(".host-step input");await shot("phone-first");
+    await page.locator(".host-step input").fill("temporary name");
+    const updated=page.waitForResponse(r=>r.url().includes("/api/v1/workspace/delta"));
+    emit("node.updated");await updated;await visible(".host-step input");
+    assert.equal(await page.locator(".host-step input").inputValue(),"temporary name");
     mode="lost";await name();
     await button("Refresh status").waitFor();await button("Refresh status").click();
     await shot("phone-confirm");
@@ -171,6 +231,9 @@ async function audit(origin,electron) {
     await page.locator("dialog.modal").waitFor({state:"detached"});
     assert.deepEqual(patches,[[v.choose_chat.request,"1","r1"]]);
     await button("长期记忆").click();await visible(".pai-memory");await shot("web-memory");
+    const count=reads;
+    emit("bot.memory.changed");
+    await page.getByText("Private fixture 713 / "+(count+1),{exact:true}).waitFor();
     online=false;for(const stream of streams)stream.end();
     await page.locator(".pai-memory").waitFor({state:"detached"});await shot("web-disconnect");
     online=true;for(const stream of streams)stream.end();
@@ -193,6 +256,46 @@ async function audit(origin,electron) {
     await visible(".host-device-access");await shot("web-managed");
     await page.locator(".device-node-card").filter({hasText:"Home Server"}).click();await shot("web-server");
     await page.locator(".host-device-access").click();await visible("dialog .host-options");await shot("web-connect");
+    switchTo("first");await go(false);
+    mode="reject";await name();
+    await visible(".host-step [role=alert]");
+    assert.equal(await page.locator(".host-step input").inputValue(),"小禾");
+    await shot("web-rejected");
+    mode="history";await name();
+    await visible('.bot-panel .tabs button.active:nth-child(2)');
+    await visible(".bot-panel .panel-scroll");
+    assert.equal(historyReads,1);
+    assert.equal(posts.length,4);
+    await shot("web-history");
+    switchTo("first");await go(false);
+    mode="success";await name();
+    await visible(".host-chat-heading .pai-origin");
+    assert.equal(posts.length,5);
+    assert.equal(attempts,5);
+    switchTo("first");await go(false);
+    mode="cut";await name();
+    await visible(".host-chat-heading .pai-origin");
+    assert.equal(attempts,6);
+    assert(beforeHeaders.length>0);
+    for(const request of beforeHeaders)assert.deepEqual(request,v.create_first.request);
+    console.log("cut before headers: one application request, HTTP deliveries",beforeHeaders.length);
+    await composer.fill("draft before switch");
+    if(!await page.locator(".host-profile").count())await page.locator('button[aria-label*="派派详情"]').first().click();
+    await button("长期记忆").click();await visible(".pai-memory");
+    switchTo("zero");
+    account={subject:"second",user_id:"2".repeat(32)};
+    await page.evaluate(()=>{
+      const key="skiff.auth.session",oldValue=sessionStorage.getItem(key);
+      const newValue=JSON.stringify({...JSON.parse(oldValue),loginId:"second",token:"synthetic-2",email:"second@example.test"});
+      localStorage.setItem(key,newValue);
+      window.dispatchEvent(new StorageEvent("storage",{key,oldValue,newValue}));
+    });
+    await page.locator(".pai-memory").waitFor({state:"detached"});
+    await visible(".host-options");
+    assert.equal(await composer.count(),0);
+    assert(await page.evaluate(()=>![JSON.stringify(sessionStorage),JSON.stringify(localStorage)].some(v=>v.includes("Private fixture 713"))));
+    await shot("web-switch");
+    account=v.identity.body;
   } catch(error) {
     console.error(error);
     console.error((await page.locator("body").innerText()).slice(0,400));

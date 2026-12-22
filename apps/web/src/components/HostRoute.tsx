@@ -38,8 +38,9 @@ export function HostRoute({state,theme,lang,mutate,refresh,open,children}:Props)
   const here=local && hosts?.nodes.find(n=>n.node_id===local.node_id && n.owned && n.host_attached);
   const [skipped,skip]=useState(false);
   const [chosen,select]=useState("");
+  const [draft,setDraft]=useState<{scope:string;name:string}>();
   const [checking,check]=useState(false);
-  const [posting,post]=useState(false);
+  const [posting,post]=useState<string>();
   const pending=useRef<AbortController | null>(null);
   const started=useRef(false);
   const zh=lang==="zh";
@@ -50,8 +51,11 @@ export function HostRoute({state,theme,lang,mutate,refresh,open,children}:Props)
     await refresh();
   }};
   useEffect(()=>{
-    post(false);
+    post(undefined);
     check(false);
+    skip(false);
+    select("");
+    setDraft(undefined);
     return ()=>{ pending.current?.abort(); pending.current=null; };
   },[localID]);
   useEffect(()=>{
@@ -61,11 +65,18 @@ export function HostRoute({state,theme,lang,mutate,refresh,open,children}:Props)
     if(!started.current || !id || !state.bots.some(b=>b.bot_id===id))return;
     started.current=false;
     const session=setup.first_session_id;
-    open(id,session);
-    if(session && state.sessions.some(s=>s.session_id===session))return;
+    if (!session) open(id,null);
+    else if (state.sessions.some(s=>s.session_id===session && s.bot_id===id)) {
+      open(id,session);
+      return;
+    }
     const controller=new AbortController();
     const list=session ? Promise.resolve([session]) : api.hostCommands?.sessions(id,controller.signal);
-    void list?.then(ids=>controller.signal.aborted || !ids.length ? undefined : refresh(ids))
+    void list?.then(async ids=>{
+      if(controller.signal.aborted || !ids.length)return;
+      await refresh(ids);
+      if(!controller.signal.aborted && session)open(id,session);
+    })
       .catch(()=>{ /* Existing history remains accessible in the workspace. */ });
     return ()=>controller.abort();
   },[setup?.stage,setup?.first_bot_id,state.bots.length]);
@@ -78,14 +89,18 @@ export function HostRoute({state,theme,lang,mutate,refresh,open,children}:Props)
     setup?.stage==="first_pai_required" && firstLocal && !here.host_ready);
   const ready=hosts?.nodes.filter(n=>n.host_ready && (!firstLocal || n.node_id===here.node_id)) ?? [];
   const target=ready.length===1 ? ready[0] : ready.find(n=>n.node_id===chosen);
+  const scope=JSON.stringify([account,localID,target?.node_id]);
+  useEffect(()=>{
+    if(setup && draft && (scope!==draft.scope || setup.stage==="complete"))setDraft(undefined);
+  },[setup,scope]);
   const wait=(status:"offline"|"disabled"|"failed"|"attached")=><HostWaiting {...common} status={status}/>;
   let page:ReactNode;
-  if (initial?.stage!=="complete" && (checking || posting)) {
+  if (initial?.stage!=="complete" && (checking || posting && (!setup?.can_create_first || posting!==target?.node_id))) {
     page=<section className="host-step">
       <h1 role="status">{zh?"正在确认创建结果…":"Confirming creation…"}</h1>
       {!posting && <button className="secondary" onClick={()=>void refresh().catch(()=>{})}>{zh?"刷新状态":"Refresh status"}</button>}
     </section>;
-  } else if (toolbox) {
+  } else if (toolbox && (!hasHistory || optional)) {
     page=<DesktopHostSetup {...common} user={account} node={local}
       skip={optional ? ()=>skip(true) : undefined}
       toggle={async(engine,enabled)=>!!sync?.confirmed && mutate({type:"node.agent.enable",node_id:local.node_id,engine,enabled})}/>;
@@ -102,16 +117,17 @@ export function HostRoute({state,theme,lang,mutate,refresh,open,children}:Props)
     page=<section className="host-step"><h1>{zh?"派派在哪里运行？":"Where will Pai run?"}</h1>
       <Target lang={lang} nodes={ready} selected="" select={select}/></section>;
   } else {
-    page=<FirstPai lang={lang} theme={theme} scope={JSON.stringify([account,localID,target.node_id])}
-      device={deviceName(target,lang)} change={ready.length>1?()=>select(""):undefined} create={async name=>{
+    page=<FirstPai lang={lang} theme={theme} scope={scope}
+      locked={!!posting} initialName={draft?.scope===scope ? draft.name : ""} remember={name=>setDraft({scope,name})}
+      device={deviceName(target,lang)} change={!posting && ready.length>1?()=>select(""):undefined} create={async name=>{
         if(pending.current || !api.hostCommands)return;
         const request=new AbortController();
         pending.current=request;
-        post(true);
+        post(target.node_id);
         const result=await api.hostCommands.first(name,target.node_id,request.signal).catch(()=>"confirm");
         if(request.signal.aborted)return;
         pending.current=null;
-        post(false);
+        post(undefined);
         if(result==="rejected")throw Error();
         check(true);
         await refresh().catch(()=>{ /* Recheck the same intent only. */ });

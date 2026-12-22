@@ -83,7 +83,7 @@ contextBridge.exposeInMainWorld("skiffDesktop", {
   },
   authorize:(url:string)=>ipcRenderer.invoke("skiff:authorize",url),
   viewIdle:()=>ipcRenderer.invoke("skiff:view-idle"),
-  onViewChange:(listener:()=>void)=>{const receive=()=>listener();ipcRenderer.on("skiff:view-change",receive);return()=>ipcRenderer.removeListener("skiff:view-change",receive);},
+  onViewChange:(listener:(awake:boolean)=>void)=>{const receive=(_:unknown,awake:boolean)=>listener(awake===true);ipcRenderer.on("skiff:view-change",receive);return()=>ipcRenderer.removeListener("skiff:view-change",receive);},
   notifyPush: (payload: {title:string;body:string;deepLink:string;noticeId?:string;activityId?:string}) => ipcRenderer.invoke("skiff:push-notify",payload),
   clearPushNotices: (activityId?:string) => ipcRenderer.invoke("skiff:push-clear",activityId),
   onPushNavigate: (listener:(deepLink:string)=>void) => {

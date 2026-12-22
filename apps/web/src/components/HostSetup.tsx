@@ -131,19 +131,22 @@ export function DesktopHostSetup({theme, lang, node, user, toggle, skip, refresh
   </Step>;
 }
 
-export function FirstPai({theme, lang, device, scope, create, change}: Setup & {
+type NameDraft = {initialName?:string; remember?:(value:string)=>void; locked?:boolean};
+
+export function FirstPai({theme, lang, device, scope, create, change, ...draft}: Setup & NameDraft & {
   device: string; scope: string; change?:()=>void; create: (name: string) => Promise<void>;
 }) {
   return <Step theme={theme} title={lang === "zh" ? "给你的第一个派派取名" : "Name your first Pai"}
     detail={device + (lang === "zh" ? " · 全能助理" : " · General assistant")}>
     {change && <button className="text-button" onClick={change}>{lang==="zh"?"更换设备":"Change device"}</button>}
-    <NameForm key={scope} lang={lang} create={create}/>
+    <NameForm key={scope} lang={lang} create={create} {...draft}/>
   </Step>;
 }
 
-function NameForm({lang, create}: {lang: Lang; create: (name: string) => Promise<void>}) {
-  const [name, setName] = useState("");
-  const [busy, setBusy] = useState(false);
+function NameForm({lang, create, initialName, remember, locked}: NameDraft & {lang: Lang; create: (name: string) => Promise<void>}) {
+  const [name, setName] = useState(initialName ?? "");
+  const [pending, setBusy] = useState(false);
+  const busy = pending || locked;
   const [failed, setFailed] = useState(false);
   const zh = lang === "zh";
   return <form onSubmit={async event => {
@@ -157,7 +160,7 @@ function NameForm({lang, create}: {lang: Lang; create: (name: string) => Promise
   }}>
     <label>{zh ? "派派名称" : "Pai name"}
       <input autoComplete="off" disabled={busy} value={name} placeholder={zh ? "输入名字" : "Enter a name"}
-        onChange={event => { setName(event.target.value); setFailed(false); }}/>
+        onChange={event => { setName(event.target.value); remember?.(event.target.value); setFailed(false); }}/>
     </label>
     {failed && <p role="alert">{zh ? "创建失败，请重试。" : "Couldn’t create Pai. Try again."}</p>}
     <button className="primary" disabled={busy || !validName(name)}>

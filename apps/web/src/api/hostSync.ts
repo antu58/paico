@@ -21,6 +21,7 @@ export class HostSync {
   private current?: HostSnapshot;
   private sequence = 0;
   private connected = false;
+  private suspended = false;
   private dirty = true;
   private full = false;
   private reads = new Map<string,{controller: AbortController; generation: number}>();
@@ -52,7 +53,7 @@ export class HostSync {
   }
 
   connection(ready: boolean) {
-    this.connected = ready;
+    this.connected = ready && !this.suspended;
     this.invalidate();
   }
 
@@ -60,7 +61,11 @@ export class HostSync {
     const stop = () => this.connection(false);
     const hidden = () => { if (document.hidden) stop(); };
     const offWindow = desktop?.onWindowHidden?.(stop);
-    const offPower = desktop?.onViewChange?.(stop);
+    const offPower = desktop?.onViewChange?.(awake => {
+      this.suspended = !awake;
+      stop();
+      if(awake)window.dispatchEvent(new Event("paico:host-resume"));
+    });
     const events = ["pagehide","offline","skiff:auth-cleared","skiff:auth-restored"];
     for (const key of events) window.addEventListener(key,stop);
     document.addEventListener("visibilitychange",hidden);

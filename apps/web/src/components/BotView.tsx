@@ -189,11 +189,13 @@ export function SessionWorkerCard({worker,lang="zh",openTask}:{worker:WorkerSumm
     {detail || (lang==="zh"?"暂无执行说明":"No execution details")}
   </ActivityDisclosure>;
 }
-export function BotPanel({lang="zh",phone=false,bot,state,mutate,close,showClose=false,sessions,selectedSession,selectSession,requestDeleteMember,openProject=()=>{},openGroup=()=>{},draftSessionIds=[],draftPreviews,localRows,connectorApi,cloudRevision=0,connectorSyncVersion=0,openConnectorSession}: {
+export function BotPanel({historyOpened,lang="zh",phone=false,bot,state,mutate,close,showClose=false,sessions,selectedSession,selectSession,requestDeleteMember,openProject=()=>{},openGroup=()=>{},draftSessionIds=[],draftPreviews,localRows,connectorApi,cloudRevision=0,connectorSyncVersion=0,openConnectorSession}: {
+  historyOpened?:()=>void;
   phone?:boolean;bot:Bot;state:Workspace;mutate:Mutate;close:()=>void;showClose?:boolean;lang?:"zh"|"en";sessions:Session[];selectedSession?:string;selectSession:(id:string)=>void;requestDeleteMember:(bot:Bot)=>void;openProject?:(id:string)=>void;openGroup?:(id:string)=>void;draftSessionIds?:string[];draftPreviews?:DraftPreviews;localRows?:Session[];
   connectorApi?: MemberConnectorApi; connectorSyncVersion?: number; cloudRevision?: number; openConnectorSession?: (id: string) => Promise<boolean>;
 }) {
   const zh=lang==="zh",[tab,setTab]=useState<"info"|"sessions">("info"),[avatarOpen,setAvatarOpen]=useState(false),[skillsOpen,setSkillsOpen]=useState(false);
+  useEffect(()=>{if(historyOpened){setTab("sessions");historyOpened();}},[historyOpened]);
   const [menuOpen,setMenuOpen]=useState(false), menuAnchor=useRef<HTMLButtonElement>(null);
   const [editing,setEditing]=useState<"name"|"summary">(),[value,setValue]=useState(""),[editError,setEditError]=useState(""),[saving,setSaving]=useState(false);
   const {show} = useToast();
@@ -408,6 +410,7 @@ export function BotView({
   openProject,
   openGroup,
   panel,
+  historyOpened,
   panelLayout,
   requestDeleteMember,
   notificationEntry,
@@ -470,6 +473,7 @@ export function BotView({
   openProject: (id: string) => void;
   openGroup: (id: string) => void;
   panel: boolean;
+  historyOpened?:()=>void;
   panelLayout: "inline" | "drawer" | "web-drawer";
   requestDeleteMember: (bot: Bot) => void;
   notificationEntry?: React.ReactNode;
@@ -686,7 +690,8 @@ export function BotView({
   const answering=reply?.kind==="question";
   const replying=outbox.some(t=>t.reply);
   const hosts=useHostDevices();
-  const available=!hostMode || hosts?.bots.some(b=>b.id===bot.bot_id && b.online);
+  const hosted=hosts?.bots.find(b=>b.id===bot.bot_id);
+  const available=!hostMode || hosted?.online && hosts?.nodes.some(n=>n.node_id===hosted.host_node_id && n.capabilities.chat);
   const canSend=!!available&&!composerDisabled&&!replying&&!(composerDraft?.temporary&&outbox.length)&&!selecting&&!attachmentDrafts.some(d=>!d.attachment||d.removing||d.attachment.deleting)&&hasDraft;
   const cursor=useRef<{session?:string;id:string}>(undefined);
   function selectReply(m:Message, focus=true) {
@@ -795,6 +800,7 @@ export function BotView({
   );
   const botPanel = (
     <BotPanel
+      historyOpened={historyOpened}
       lang={lang}
       key={bot.bot_id}
       bot={bot}

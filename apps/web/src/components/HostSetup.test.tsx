@@ -86,6 +86,16 @@ it("accepts only a name, prevents duplicate submission, and drops the old draft 
   expect(document.body.textContent).not.toMatch(/艾拉|Ella/);
 });
 
+it("keeps a restored name locked until the outstanding creation settles", async () => {
+  const create=vi.fn();
+  act(()=>root.render(<FirstPai {...options} scope="a" device="NAS" locked initialName="小禾" create={create}/>));
+  const input=document.querySelector("input")!;
+  expect(input.value).toBe("小禾");
+  expect(input.disabled).toBe(true);
+  await click("正在创建…");
+  expect(create).not.toHaveBeenCalled();
+});
+
 it("uses the managed local catalog, resumes on sign-in and only offers an explicitly supplied skip", async () => {
   const node: Node = {node_id:"test", name:"Mac", agents:[], type:"device", online:true, local:true, owned:true,
     device_type:"desktop", supports_agents:true, supports_terminal:true};

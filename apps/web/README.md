@@ -16,6 +16,21 @@
 
 3. **启动**：`npm run dev`，打开 <http://127.0.0.1:5173/>。改动环境变量后重启开发服务器。
 
+## 宿主协议隔离验收
+
+Web 与 Electron 共用构建开关 `VITE_PAI_HOST_V1=1`。默认关闭，地址栏参数不能打开。仅在隔离构建中使用。到 `apps/web` 执行以下定向测试，覆盖正式向量、旧协议拒绝授权、记忆失效、首建回读、模型选择和设备权限。
+
+```sh
+npx vitest run src/api/host*.test.ts src/components/Host*.test.tsx src/api/{workspacePrivacy,notifications,deviceFiles}.test.ts
+```
+
+完整界面回环需要已安装的 Chrome、桌面端 Electron 和可由 Node 加载的 Playwright。先将 `SKIFF_QA_DIR` 设为当前任务新建的 `tests/.runs/` 子目录绝对路径。以下命令在该目录生成站点和截图，使用独立浏览器目录、本机临时端口、合成登录和模拟桌面 IPC，不需要个人凭据。
+
+```sh
+VITE_PAI_HOST_V1=1 VITE_MODE=remote VITE_API_BASE="" npx vite build --outDir "$SKIFF_QA_DIR/site"
+node src/components/HostWorkspace.audit.cjs
+```
+
 ## 常用功能
 
 Web 和 Electron 共用[会话时间线与停止契约](../../docs/okf/services/前台会话排队与打断.md)。发送时本地气泡即时显示文本和附件，按 `client_message_id` 与回执或事件补读合并。网络失败可原键重试或删除本地气泡，明确拒绝则恢复草稿。输入框的停止生成只中断当前回复；运行条的「全部停止」使用 `scope:"all"`，空闲时整条隐藏。`memory.save.status` 只在对应会话短暂显示结果，连续成功合计条数，不写通知中心。

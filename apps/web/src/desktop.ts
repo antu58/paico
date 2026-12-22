@@ -68,7 +68,7 @@ export interface DesktopBridge {
   openCloudAuthorization?(url:string):Promise<boolean>;
   onWindowHidden?(listener:()=>void):()=>void;
   viewIdle?():Promise<number>;
-  onViewChange?(listener:()=>void):()=>void;
+  onViewChange?(listener:(awake:boolean)=>void):()=>void;
   notifyPush?(payload:{title:string;body:string;deepLink:string;noticeId?:string;activityId?:string}):Promise<void>;
   clearPushNotices?(activityId?:string):Promise<void>;
   onPushNavigate?(listener:(deepLink:string)=>void):()=>void;

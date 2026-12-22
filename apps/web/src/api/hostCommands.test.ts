@@ -26,6 +26,14 @@ it("uses the same two fields for a first creation and only confirms ambiguous re
   for(const input of [" ","x\ny","a".repeat(61)])expect(validName(input)).toBe(false);
 });
 
+it("unlocks only explicit validation and host rejections, never a timeout",async()=>{
+  const command=hostCommands("",()=>decodeHosts(vectors.first.body));
+  for(const code of ["HOST_NOT_FOUND","HOST_UNSUPPORTED","PAI_HOST_OFFLINE","HOST_AGENT_UNAVAILABLE","INVALID_INPUT","HOST_TIMEOUT"]) {
+    reply(errors.find(e=>e.body.code===code)!);
+    expect(await command.first("小禾","desk-1",signal)).toBe(code==="HOST_TIMEOUT"?"confirm":"rejected");
+  }
+});
+
 it("checks current permission, epoch, revision and supported models before writing",async()=>{
   const state=decodeHosts(vectors.complete.body);
   const command=hostCommands("",()=>state);

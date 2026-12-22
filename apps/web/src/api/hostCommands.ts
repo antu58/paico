@@ -45,6 +45,7 @@ export function hostCommands(base:string,current:Current) {
       const {status,data}=await send("first","POST",{name:name.trim(),host_node_id:node},signal);
       // A lost ACK or another device winning must never unlock a different intent.
       if(status===400 && data?.code==="INVALID_INPUT" || status===403 ||
+        status===404 && data?.code==="HOST_NOT_FOUND" || status===409 && data?.code==="HOST_UNSUPPORTED" ||
         (status===409 && data?.accepted===false && data.code!=="FIRST_PAI_EXISTS"))return "rejected";
       return "confirm";
     },

@@ -7,7 +7,7 @@ import type { createNodeCapabilitiesApi } from "./nodeCapabilities";
 import { nodeDisplayName } from "./nodeNames";
 
 export function isUploadComputer(node: Node) {
-  return node.type === "device" && !node.ephemeral && node.owned !== false && node.supports_file_transfer === true &&
+  return node.type === "device" && !node.ephemeral && (hostMode ? node.owned === true : node.owned !== false) && node.supports_file_transfer === true &&
     (node.device_type === "desktop" || node.device_type === "server");
 }
 

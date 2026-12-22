@@ -297,6 +297,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   );
   const [selected, setSelected] = useState<Partial<Record<Page, string>>>({});
   const [drawer, setDrawer] = useState(false);
+  const [historyTarget, setHistoryTarget] = useState<string>();
   const [panel, setPanel] = useState(() => Boolean(desktop) && window.innerWidth >= 1200);
   const [creation, setCreation] = useState<Creation | null>(null);
   const [groupId, setGroupId] = useState("");
@@ -376,7 +377,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   }
   const applyCloudProjection: CloudProjectionChange = () => requestDeviceSync.current?.();
   async function handleCloudConflict(error: unknown) {
-    if (!isCloudConflict(error,"CLOUD_AGENT_SETUP_REQUIRED")) return false;
+    if (hostMode || !isCloudConflict(error,"CLOUD_AGENT_SETUP_REQUIRED")) return false;
     const hint = lang === "zh" ? "云端模型不可用，请选择其他模型或联系管理员。" : "Choose another cloud model or contact your administrator.";
     await refreshCloudSetup();
     noticeError(hint);
@@ -661,7 +662,8 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       });
     };
     const foreground=()=>{
-      if(document.hidden||!isCurrent()||Date.now()-lastForeground<300)return;
+      if(document.hidden){lastForeground=-Infinity;return;}
+      if(!isCurrent()||Date.now()-lastForeground<300)return;
       lastForeground=Date.now();
       invalidateModels();
       retryDelay=100;
@@ -706,7 +708,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
           return;
         }
         if(event.resource_type==="node"||event.resource_type==="node_agent"||event.type.startsWith("node.")||event.type==="cloud_storage.updated")domains.add("nodes");
-        if(event.type==="node.updated"&&event.resource_id==="cloud"){domains.add("cloud_setup");invalidateModels();}
+        if(!hostMode&&event.type==="node.updated"&&event.resource_id==="cloud"){domains.add("cloud_setup");invalidateModels();}
         if(event.type==="bot.updated")invalidateModels(event.resource_id);
         if(event.type==="cloud_storage.updated")storageDirty=true;
         if(event.type==="profile.updated"||event.resource_type==="profile")domains.add("profile");
@@ -733,8 +735,12 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
         schedule();
       }
     };
+    const resume=()=>{lastForeground=-Infinity;foreground();};
     restartStream();
-    if(hostMode)window.addEventListener("paico:local-host-ready",resync);
+    if(hostMode){
+      window.addEventListener("paico:local-host-ready",resync);
+      window.addEventListener("paico:host-resume",resume);
+    }
     document.addEventListener("visibilitychange", foreground);
     window.addEventListener("online", foreground);
     window.addEventListener("offline", offline);
@@ -742,6 +748,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     window.addEventListener("focus", foreground);
     return () => {
       window.removeEventListener("paico:local-host-ready",resync);
+      window.removeEventListener("paico:host-resume",resume);
       clearTimeout(modelTimer);
       requestDeviceSync.current = undefined;
       controller.abort();disconnectStream();snapshotController?.abort();restoring?.abort();
@@ -1025,6 +1032,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     state?.bots[0];
   useEffect(() => {
     if (!desktop) setPanel(false);
+    if(!bot)setHistoryTarget(undefined);
   }, [bot?.bot_id]);
   const waitingCollaborations = new Set<string>();
   const backgroundSessions = new Set<string>();
@@ -1941,7 +1949,8 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
           openNode={(id) => select("nodes", id)}
           openProject={(id) => select("projects", id)}
           openGroup={selectGroup}
-          panel={panel}
+          panel={panel || historyTarget===bot.bot_id}
+          historyOpened={historyTarget===bot.bot_id ? ()=>{setPanel(true);setHistoryTarget(undefined);} : undefined}
           panelLayout={!desktop ? "web-drawer" : narrowPanel ? "drawer" : "inline"}
           notificationEntry={mobileNotification}
           requestDeleteMember={member => { if (!member.deleting_at) setPendingDeleteMember({id: member.bot_id, name: member.name}); }}
@@ -2264,7 +2273,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     <HostRoute key={JSON.stringify([owner,resourceEpoch])} state={state} theme={resolvedTheme} lang={lang}
       mutate={mutate} refresh={refreshHosts} open={(id,session)=>{
         if(session)selectSession(session,id);
-        else {setBotId(id);setSessionId(null);switchPage("bots");setPanel(true);}
+        else {setBotId(id);setSessionId(null);switchPage("bots");setHistoryTarget(id);}
       }}>{shell}</HostRoute>
   </RefreshHostContext.Provider>;
 }
