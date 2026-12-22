@@ -103,7 +103,7 @@ internal fun HostInfo(model: AppModel, client: HostClient, botId: String, memory
     val effective = pai.effectiveChat
     val active = choices.find { it.engine == effective?.engine }
     val value = if (active == null || effective == null) model.t("重新选择", "Choose again")
-        else listOf(active.name.ifBlank { active.engine }, effective.model).filter { it.isNotBlank() }.joinToString(" · ")
+        else effective.summary(host, model.display.english())
     LinearTextButton({ editing = true }, Modifier.heightIn(min = 48.dp).testTag("host-chat")) {
         Text(model.t("对话模型 · $value", "Chat model · $value"), maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
@@ -115,9 +115,7 @@ internal fun HostInfo(model: AppModel, client: HostClient, botId: String, memory
         val levels = models.singleOrNull { it.id == chosen?.model }?.supported_thinking_levels.orEmpty()
         val follow = model.t("跟随设备", "Device default")
         val inherit = model.t("跟随智能体", "Agent default")
-        val valid = chosen == null || (choices.any { it.engine == chosen.engine } &&
-            (chosen.model.isEmpty() || models.any { it.id == chosen.model }) &&
-            (chosen.thinking.isEmpty() || chosen.thinking in levels))
+        val valid = chosen == null || chosen.validIn(host)
         LinearDialog(onDismissRequest = { editing = false }, title = { Text(model.t("对话模型", "Chat model")) },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -129,8 +127,9 @@ internal fun HostInfo(model: AppModel, client: HostClient, botId: String, memory
                             listOf("" to inherit) + models.map { it.id to it.name.ifBlank { it.id } },
                             { draft = chosen.copy(model = it, thinking = "") })
                         if (levels.isNotEmpty()) Choice(model.t("思考", "Thinking"), chosen.thinking,
-                            listOf("" to inherit) + thinkingOptions(model.display.english()).filter { it.first in levels },
-                            { draft = chosen.copy(thinking = it) })
+                            listOf("" to model.t("选择强度", "Choose effort")) +
+                                thinkingOptions(model.display.english()).filter { it.first in levels },
+                            { draft = chosen.copy(thinking = it) }, optionEnabled = { it.isNotEmpty() })
                     }
                 }
             }, confirmButton = {

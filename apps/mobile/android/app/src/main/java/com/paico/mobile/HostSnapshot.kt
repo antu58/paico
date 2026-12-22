@@ -48,7 +48,22 @@ internal data class HostNode(
     }
 }
 
-internal data class HostChat(val engine: String, val model: String, val thinking: String, val source: String?)
+internal data class HostChat(val engine: String, val model: String, val thinking: String, val source: String?) {
+    fun validIn(host: HostNode): Boolean {
+        if (host.chatChoices.none { it.engine == engine }) return false
+        if (model.isEmpty()) return thinking.isEmpty()
+        val entry = host.probes.single { it.engine == engine }.models.singleOrNull { it.id == model } ?: return false
+        val levels = entry.supported_thinking_levels
+        return if (levels.isEmpty()) thinking.isEmpty() else thinking in levels && thinkingLabel(thinking, true) != "—"
+    }
+
+    fun summary(host: HostNode, english: Boolean): String {
+        val name = host.agents.find { it.engine == engine }?.name.orEmpty().ifBlank { engine }
+        val title = host.probes.find { it.engine == engine }?.models?.find { it.id == model }?.name.orEmpty().ifBlank { model }
+        val effort = thinkingLabel(thinking, english).takeUnless { it == "—" }
+        return listOfNotNull(name, title.takeIf { it.isNotBlank() }, effort).joinToString(" · ")
+    }
+}
 internal data class HostPai(
     val id: String, val name: String, val kind: String, val hostId: String, val epoch: Long, val hostOnline: Boolean,
     val online: Boolean, val availability: PaiAvailability, val chat: HostChat?, val effectiveChat: HostChat?
@@ -60,7 +75,8 @@ internal data class HostSnapshot(
 ) {
     fun canChat(botId: String): Boolean {
         val pai = bots[botId] ?: return false
-        return pai.online && nodes[pai.hostId]?.capabilities?.chat == true
+        // Only the current grant controls submission. Core returns the host's acceptance status.
+        return nodes[pai.hostId]?.capabilities?.chat == true
     }
 }
 

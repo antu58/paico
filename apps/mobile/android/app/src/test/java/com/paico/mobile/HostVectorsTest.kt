@@ -20,12 +20,44 @@ class HostVectorsTest {
         assertEquals(HostResult.Applied, sync.finish(sync.begin()!!, hostBody("complete")))
         assertTrue(sync.current!!.canChat(id))
         assertFalse(sync.current!!.canChat("e".repeat(32)))
+        val offline = hostBody("complete").apply {
+            rows("nodes").single().apply { addProperty("online", false); addProperty("host_ready", false) }
+            rows("bots").single().apply {
+                addProperty("online", false)
+                addProperty("host_online", false)
+                addProperty("availability", "host_offline")
+            }
+            obj("onboarding")!!.add("ready_host_node_ids", com.google.gson.JsonArray())
+        }
+        assertEquals(HostResult.Applied, sync.finish(sync.begin(force = true)!!, offline))
+        assertTrue(sync.current!!.canChat(id))
+        assertNull(sync.memoryLease(id, null))
+        assertTrue(sync.current!!.nodes.values.single().chatChoices.isEmpty())
+        offline.rows("nodes").single().obj("capabilities")!!.addProperty("chat", false)
+        assertFalse(offline.hostSnapshot(null, true, false).canChat(id))
         sync.connectionReady(false)
         assertNull(sync.current)
         for (field in listOf("owned", "host_protocol", "capabilities")) {
             val partial = hostBody("complete").apply { rows("nodes").single().remove(field) }
             assertFalse(partial.hostSnapshot(null, true, false).canChat(id))
         }
+    }
+
+    @Test fun hostEffortUsesCatalogAndLocalizedLabel() {
+        val host = hostBody("complete").hostSnapshot(null, true, false).nodes.values.single()
+        val chat = hostBody("choose_chat").hostPai().effectiveChat!!
+        assertEquals("Codex · A · 低", chat.summary(host, false))
+        assertEquals("Codex · A · Low", chat.summary(host, true))
+        assertTrue(chat.validIn(host))
+        assertFalse(chat.copy(thinking = "").validIn(host))
+        assertFalse(chat.copy(thinking = "medium").validIn(host))
+        assertTrue(chat.copy(model = "", thinking = "").validIn(host))
+        val probe = host.probes.single()
+        val custom = probe.models.single().copy(name = "low", supported_thinking_levels = emptyList())
+        val fixed = host.copy(probes = listOf(probe.copy(models = listOf(custom))))
+        assertTrue(chat.copy(thinking = "").validIn(fixed))
+        assertFalse(chat.validIn(fixed))
+        assertEquals("Codex · low", chat.copy(thinking = "").summary(fixed, false))
     }
 
     @Test fun snapshots() {

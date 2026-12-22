@@ -141,6 +141,7 @@ class HostClientTest {
         val current = client.sync.current!!
         val choice = HostChat("codex","model-a","low",null)
         assertTrue(runCatching { client.saveChat(current,bot,choice.copy(model="missing")) }.isFailure)
+        assertTrue(runCatching { client.saveChat(current,bot,choice.copy(thinking="")) }.isFailure)
         client.saveChat(current,bot,choice)
         repo.load(state)
         assertTrue(runCatching { client.saveChat(current,bot,choice) }.isFailure)

@@ -135,11 +135,7 @@ internal class HostClient(val sync: HostSync, val endpoint: Endpoint, val extens
         val host = snapshot.nodes.getValue(pai.hostId)
         require(pai.availability != PaiAvailability.moving && host.chatChoices.isNotEmpty())
         val chat = choice?.let {
-            require(host.chatChoices.any { agent -> agent.engine == it.engine })
-            val models = host.probes.single { probe -> probe.engine == it.engine }.models
-            val model = models.singleOrNull { model -> model.id == it.model }
-            require(it.model.isEmpty() || model != null)
-            require(it.thinking.isEmpty() || model?.supported_thinking_levels?.contains(it.thinking) == true)
+            require(it.validIn(host))
             json("engine" to it.engine, "model" to it.model, "thinking" to it.thinking)
         }
         try {
