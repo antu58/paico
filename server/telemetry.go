@@ -168,7 +168,8 @@ func cleanNodeRow(row map[string]json.RawMessage) {
 	if typ == "desktop" || typ == "server" {
 		var meta input
 		_ = json.Unmarshal(row["metrics"], &meta)
-		for _, key := range []string{"node_update", "auto_update", "update_status"} {
+		row["auto_update"] = json.RawMessage("false") // Legacy clients still read this field.
+		for _, key := range []string{"node_update", "update_status"} {
 			if v := meta[key]; v != nil {
 				row[key] = v
 			}

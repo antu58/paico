@@ -9,6 +9,8 @@
 - 桌面端由 Electron 内置自动拉起，无头 Linux 服务器可直接单文件裸跑。
 - 桌面与云电脑均可零引擎上线。个人设备首次报告就绪的引擎自动纳入候选，显式禁用优先。Agy 1.5.31 的统一登录主文件与零字节会话标志必须成对且均为单链接常规文件；残缺状态不能由旧凭据或模型缓存兜底。
 
+支持 `self_update` 的桌面节点只转发当前连接代次的 `trigger_update`。主人可[远程手动更新](../docs/okf/services/设备节点与Agent执行器.md#设备配置与客户端更新)，派派发起须经原卡确认。下载、校验和重启由桌面端完成。
+
 ## Worker 生命周期与结果
 
 - Worker 执行过程、工具调用与 stdout/stderr 留在节点本地。节点通过 `worker_running` 告知开始运行，每 15 秒随 `heartbeat` 上报 `active_worker_ids`（含等待用户确认中的任务；空数组表示空闲），遇权限或决策卡点上报固定结构化 `worker_question` 挂起并等待 `worker_resume`/`worker_cancel`，结束时以 `worker_result` 上报 `succeeded` / `failed` / `canceled` 和精炼终态摘要。

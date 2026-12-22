@@ -8,7 +8,7 @@ import { AuthRequestError } from "../api/auth";
 import { RemoteRequestError } from "../api/remote";
 import { Field, Modal } from "./ui";
 import { LanguageOptions } from "./LanguageOptions";
-import { LoginUpdate } from "./AppUpdate";
+import { AvailableUpdate } from "./AppUpdate";
 import { AppIcon } from "./AppIcon";
 import type { LanguagePreference, ResolvedTheme } from "../preferences";
 import { defaultPhoneRegion, phoneIdentifier, type PhoneInput } from "../api/phoneNumber";
@@ -253,7 +253,7 @@ export function LoginScreen({
               {usePhone ? t("邮箱登录", "Sign in with email") : t("手机号登录", "Sign in with phone")}
             </button>
           </form>}
-          <LoginUpdate zh={lang === "zh"}/>
+          <AvailableUpdate zh={lang === "zh"}/>
         </div>
       </main>
     </div>

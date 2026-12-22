@@ -1742,7 +1742,7 @@ func connectWithTokens(ctx context.Context, c config, tokens *tokenSource, sampl
 		}
 		if m.Type == "trigger_update" || m.Type == "update_idle" {
 			if !registration.SelfUpdate {
-				_ = conn.send(protocol.Message{Type: "update_status", Status: "failed", Error: "automatic update unsupported"})
+				_ = conn.send(protocol.Message{Type: "update_status", Status: "failed", Error: "remote update unsupported"})
 			} else if m.ConnectionID == conn.generation && conn.generation != "" {
 				if m.Type == "trigger_update" {
 					fmt.Println("SKIFF_UPDATE trigger", conn.generation)

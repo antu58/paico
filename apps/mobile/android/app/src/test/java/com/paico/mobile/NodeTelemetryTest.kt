@@ -286,10 +286,8 @@ class NodeTelemetryTest {
             assertFalse(node.hasClientUpdate)
             assertTrue(runCatching { repo.updateClient(node) }.isFailure)
         }
-        repo.setAutoUpdate(device, true)
         repo.updateClient(device)
         val updated = repo.load().nodes.first { it.node_id == device.node_id }
-        assertTrue(updated.auto_update)
         assertEquals("current", updated.update_status)
         assertTrue(WorkspaceEvent("", "node.updated", device.node_id, json()).refreshesNodes())
     }

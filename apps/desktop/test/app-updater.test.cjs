@@ -186,6 +186,32 @@ test("a translocated macOS app only reveals the verified download", { skip: proc
   assert.deepEqual(readFileSync(zip), fixture);
 });
 
+test("checks only notify; only an explicit current-connection trigger starts a remote download", async t => {
+  const {NodeUpdate} = require("../dist/node-update");
+  const gen = "a".repeat(32), other = "b".repeat(32);
+  let downloads = 0;
+  const {updater, config, notices} = setup(t, async url => {
+    if (url !== artifact.download_url) return Response.json(release("stable", true));
+    downloads++;
+    return new Response("bad checksum");
+  });
+  config.target.packaged = true;
+  const done = Promise.withResolvers();
+  const bridge = new NodeUpdate(line => done.resolve(JSON.parse(line)), () => true);
+  bridge.updater = updater;
+  bridge.receive("SKIFF_UPDATE registered " + gen);
+  bridge.receive("SKIFF_UPDATE trigger " + other);
+  await updater.check();
+  await updater.check();
+  assert.equal(updater.state.required, true);
+  assert.equal(notices.length, 1);
+  assert.equal(downloads, 0);
+  bridge.receive("SKIFF_UPDATE trigger " + gen);
+  assert.deepEqual(await done.promise, {connection_id:gen, update_status:"failed"});
+  assert.equal(downloads, 1);
+  assert.equal(updater.state.error, "checksum");
+});
+
 test("drain accepts only this generation's idle receipt and aborts on reconnect",async()=>{
   const {NodeUpdate}=require("../dist/node-update");
   const sent=[],bridge=new NodeUpdate(line=>sent.push(JSON.parse(line)),()=>true);

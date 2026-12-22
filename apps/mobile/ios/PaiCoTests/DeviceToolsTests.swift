@@ -9,11 +9,10 @@ final class DeviceToolsTests: XCTestCase {
               expires_at: deadline, auth_url: url, user_code: code, tools: tools)
     }
 
-    @MainActor func testNodeUpdatePreference() async throws {
+    func testNodeUpdateCapability() throws {
         let node = try JSONDecoder().decode(Node.self, from: Data(#"{"node_id":"desk","name":"Mac","online":true,"engines":[],"node_update":{"compatibility":"update_required","self_update":true}}"#.utf8))
         XCTAssertEqual(node.node_update?.compatibility, "update_required")
         XCTAssertTrue(node.node_update?.self_update == true)
-        XCTAssertNotEqual(node.auto_update, true)
     }
 
     func testDeviceActivityOnWorkerOnlyDeltas() throws {

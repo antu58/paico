@@ -697,8 +697,7 @@ final class CloudPreferencesTests: XCTestCase {
         XCTAssertFalse(cloud.canTerminal || cloud.canTransfer || cloud.canDesktop || cloud.isUploadComputer)
         XCTAssertFalse(cloud.supportsClientUpdate || cloud.canManageExternalAgents)
         XCTAssertTrue(cloud.managedCLIs.isEmpty)
-        let update = await app.setAutoUpdate(cloud, enabled: true)
-        XCTAssertFalse(update)
+        await app.checkClientUpdate(cloud)
         XCTAssertEqual(app.workspace.nodes, [cloud])
         cloud.online = false
         app.workspace.nodes = [desktop, cloud]
@@ -2184,7 +2183,7 @@ final class PaiCoTests: XCTestCase {
         store.session = .init(token: "fixture", email: "fixture@example.test", expiresAt: .distantFuture, origin: gateway.origin)
         let app = AppState(preferences: Preferences(defaults: storage.defaults), gateway: gateway, store: store, transport: MockProtocol.session(), storage: storage)
         _ = try await app.auth.restore()
-        let node = try JSONDecoder().decode(Node.self, from: Data(#"{"node_id":"test-node","name":"Studio","online":true,"engines":[],"owned":true,"device_type":"desktop","auto_update":false,"node_update":{"self_update":true,"client_version":"2.1.7","recommended_version":"9.9.9","compatibility":"update_available"}}"#.utf8))
+        let node = try JSONDecoder().decode(Node.self, from: Data(#"{"node_id":"test-node","name":"Studio","online":true,"engines":[],"owned":true,"device_type":"desktop","auto_update":true,"node_update":{"self_update":true,"client_version":"2.1.7","recommended_version":"9.9.9","compatibility":"update_available"}}"#.utf8))
         XCTAssertEqual(node.node_update?.client_version, "2.1.7")
         XCTAssertTrue(node.clientUpdateAvailable)
         app.workspace.nodes = [node]
@@ -2199,7 +2198,6 @@ final class PaiCoTests: XCTestCase {
         }
         await app.checkClientUpdate(node)
         XCTAssertEqual(app.workspace.nodes[0].updateStage, "checking")
-        XCTAssertEqual(app.workspace.nodes[0].auto_update, false)
         XCTAssertFalse(app.workspace.nodes[0].clientUpdateAvailable)
         await app.checkClientUpdate(node)
         XCTAssertEqual(calls, 1)

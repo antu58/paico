@@ -91,7 +91,7 @@ function DeviceDetail({
   const writable = Boolean(desktop?.isDesktop && runnerState?.node_id===node.node_id && deviceType(node)==="desktop" && !node.ephemeral && node.owned!==false);
   const manageable = node.type!=="cloud"&&!node.ephemeral&&node.owned!==false&&node.supports_agents!==false;
   const localScan = managed.length===0&&writable&&api.mode==="remote"&&Boolean(desktop?.probeLocalAgents);
-  const update=useClientUpdate(node,!!state.offline,lang,mutate,onUpdateAccepted);
+  const update=useClientUpdate(node,!!state.offline,lang,onUpdateAccepted);
   const desktopAgents = !!desktop?.isDesktop && manageable && deviceType(node)==="desktop";
   const installs = useDesktopInstalls(node,desktopAgents,!!state.offline,lang);
   const install = desktopAgents ? (row:AgentCapability)=>{

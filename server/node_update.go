@@ -76,21 +76,21 @@ func (a *app) updateBusy(ctx context.Context, t *sql.Tx, user, node string) bool
 	return false
 }
 
-func (a *app) updateTarget(ctx context.Context, t *sql.Tx, p actor, node string) (*nodeConn, string, bool) {
+func (a *app) updateTarget(ctx context.Context, t *sql.Tx, p actor, node string) (*nodeConn, string) {
 	var name, gen, status string
-	var supported, auto bool
+	var supported bool
 	err := t.QueryRowContext(ctx, `SELECT coalesce(nullif(alias,''),name),connection_id,coalesce(metrics->>'update_status',''),
- coalesce(metrics#>>'{node_update,self_update}'='true',false), coalesce(metrics->>'auto_update'='true',false)
- FROM agent_nodes WHERE user_id=$1 AND id=$2 AND owner_subject=$3 AND online AND device_type IN ('desktop','server')`, p.UserID, node, p.Subject).Scan(&name, &gen, &status, &supported, &auto)
+ coalesce(metrics#>>'{node_update,self_update}'='true',false)
+ FROM agent_nodes WHERE user_id=$1 AND id=$2 AND owner_subject=$3 AND online AND device_type IN ('desktop','server')`, p.UserID, node, p.Subject).Scan(&name, &gen, &status, &supported)
 	require(err != sql.ErrNoRows, 409, "device offline or unavailable")
 	must(err)
-	require(supported, 409, "UNSUPPORTED: 此设备不支持自动更新，请手动更新")
+	require(supported, 409, "UNSUPPORTED: 此设备不支持远程更新，请在设备上手动更新")
 	require(status == "" || status == "failed" || status == "current", 409, "device already updating")
 	a.nodesMu.Lock()
 	n := a.nodes[nodeKey(p.UserID, node)]
 	a.nodesMu.Unlock()
 	require(n != nil && n.generation == gen && n.expiresAt.Load() > time.Now().UnixNano(), 409, "device disconnected")
-	return n, name, auto
+	return n, name
 }
 
 func (a *app) triggerNodeUpdate(w http.ResponseWriter, r *http.Request) {
@@ -112,7 +112,7 @@ func (a *app) triggerNodeUpdate(w http.ResponseWriter, r *http.Request) {
 		userLock(ctx, t, p.UserID)
 		require(a.owner(ctx, t, p), 403, "owner required")
 		require(exists(ctx, t, "SELECT 1 FROM agent_nodes WHERE user_id=$1 AND id=$2 AND owner_subject=$3", p.UserID, node, p.Subject), 404, "device not found")
-		n, _, _ = a.updateTarget(ctx, t, p, node)
+		n, _ = a.updateTarget(ctx, t, p, node)
 		setUpdateStatus(ctx, t, p.UserID, node, n, "checking")
 	})
 	sendUpdate(n)
@@ -121,7 +121,6 @@ func (a *app) triggerNodeUpdate(w http.ResponseWriter, r *http.Request) {
 
 func (a *app) triggerUpdate(ctx context.Context, call callContext, node string) map[string]string {
 	p := call.Actor
-	var send *nodeConn
 	result := map[string]string{"node_id": node}
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
@@ -131,20 +130,13 @@ func (a *app) triggerUpdate(ctx context.Context, call callContext, node string) 
 			result["status"] = "replayed"
 			return
 		}
-		n, name, auto := a.updateTarget(ctx, t, p, node)
-		busy := a.updateBusy(ctx, t, p.UserID, node)
+		n, name := a.updateTarget(ctx, t, p, node)
 		activity := id()
 		receipt.save(ctx, t, activity)
-		if auto && !busy {
-			send = n
-			setUpdateStatus(ctx, t, p.UserID, node, n, "checking")
-			result["status"] = "checking"
-			return
-		}
 		lang := userLanguage(ctx, t, p.UserID)
 		title := localized(lang, "更新并重启设备", "Update and restart device")
 		detail := localized(lang, "当前空闲。", "Currently idle.")
-		if busy {
+		if a.updateBusy(ctx, t, p.UserID, node) {
 			detail = localized(lang, "有任务或文件传输正在进行。", "Work or file transfers are in progress.")
 		}
 		detail = "「" + name + "」 · " + detail + localized(lang, "确认后将在空闲时更新并重启派派协作。", " PaiCo will update and restart when idle.")
@@ -155,9 +147,6 @@ func (a *app) triggerUpdate(ctx context.Context, call callContext, node string) 
 		result["status"] = "needs-you"
 		result["activity_id"] = activity
 	})
-	if send != nil {
-		sendUpdate(send)
-	}
 	return result
 }
 

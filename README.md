@@ -67,6 +67,8 @@ Open [127.0.0.1:5173](http://127.0.0.1:5173/).
 
 For your own deployment, copy [`skiff.config.example.json`](./skiff.config.example.json) to `skiff.local.json` and set your HTTPS origin and public application identifiers. The default installation ID for macOS, iOS/iPadOS, and Android is `com.paico.app`. See [client configuration and distribution](./docs/okf/services/多端客户端形态.md#应用标识与分发).
 
+[Client updates](./docs/okf/services/多端客户端形态.md#登录前更新) require a click. Choose **Update and restart** on your computer, or use **Devices → … → Client update → Check and update** from another device. Requests from a Pai always require your confirmation.
+
 ## Repository Structure
 
 ```text

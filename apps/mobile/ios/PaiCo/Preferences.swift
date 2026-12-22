@@ -218,7 +218,7 @@ final class Preferences: ObservableObject {
             case "device disconnected": return text("设备已断开，请重新连接。", "Device disconnected. Reconnect and try again.")
             case "device offline or unavailable": return text("设备已离线或不可用。", "Device offline or unavailable.")
             case "device already updating": return text("设备正在更新，请稍后查看。", "An update is in progress. Check back shortly.")
-            case _ where reason == "automatic update unsupported" || reason.hasPrefix("UNSUPPORTED:"):
+            case _ where reason.hasPrefix("UNSUPPORTED:"):
                 return text("这台设备不支持远程更新，请手动更新。", "Remote updates are unavailable. Update the app on the device.")
             case "device not found": return text("该设备已不存在。", "This device no longer exists.")
             case "invalid connector name": return text("请填写不超过 120 字的连接器名称。", "Enter a connector name of at most 120 characters.")

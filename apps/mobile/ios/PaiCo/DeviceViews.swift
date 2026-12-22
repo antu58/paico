@@ -948,31 +948,12 @@ private struct ClientUpdateView: View {
                                 Text(version).font(.subheadline).foregroundStyle(SkiffTheme.muted)
                             }
                         }.padding(16)
-                        if node.supportsClientUpdate {
-                            SkiffHairlineDivider()
-                            Toggle(p.text("自动更新", "Automatic updates"), isOn: Binding(
-                                get: { node.auto_update == true },
-                                set: { value in Task {
-                                    guard let current = target.device(in: state) else { return }
-                                    _ = await state.setAutoUpdate(current, enabled: value)
-                                } }
-                            ))
-                            .tint(SkiffTheme.accent)
-                            .padding(16)
-                            .disabled(state.busy || !node.canUpdateClient)
-                            .accessibilityIdentifier("node-auto-update")
-                        }
                     }
                     if let status = status(node) {
                         HStack {
                             if node.online && node.updating { ProgressView().controlSize(.small) }
                             Text(status)
                         }.font(.subheadline)
-                    }
-                    if node.canUpdateClient {
-                        Text(p.text("有新版本时，电脑空闲后会更新。只重启派派协作，不重启电脑。",
-                                    "If an update is available, it will install when the computer is idle. Only PaiCo will restart."))
-                            .font(.footnote).foregroundStyle(SkiffTheme.muted)
                     }
                 }.padding(16)
             }

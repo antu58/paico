@@ -163,16 +163,13 @@ describe("remote update",()=>{
    await click("客户端更新");
    return {draw,mutate,update,node};
  }
- it("separates preference, acknowledgement, real stages and reconnect results",async()=>{
+ it("only updates on click and shows acknowledgement, real stages and reconnect results",async()=>{
    const {draw,mutate,update,node}=await fixture();
-   const toggle=panel().querySelector<HTMLButtonElement>('[role="switch"]')!;
-   expect(toggle.getAttribute("aria-checked")).toBe("false");
-   await act(async()=>toggle.click());
-   expect(mutate).toHaveBeenCalledWith({type:"node.auto-update",node_id:node.node_id,enabled:true});
+   expect(panel().querySelector('[role="switch"]')).toBeNull();
    expect(update).not.toHaveBeenCalled();
    await act(async()=>{action().click();action().click();});
    expect(update).toHaveBeenCalledExactlyOnceWith(node.node_id);
-   expect(mutate).toHaveBeenCalledTimes(1);
+   expect(mutate).not.toHaveBeenCalled();
    expect(action().textContent).toContain("检查更新");
    expect(action().disabled).toBe(true);
    for(const [status,label] of Object.entries({checking:"检查",downloading:"下载",verifying:"校验",draining:"等待",installing:"安装",current:"最新",failed:"失败"})){

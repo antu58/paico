@@ -229,12 +229,11 @@ class NodeScreenUiTest {
         }
     }
 
-    @Test fun remoteUpdatePreference() {
+    @Test fun manualClientUpdate() {
         val model = ViewModelProvider(compose.activity)[AppModel::class.java]
         compose.waitUntil(10_000) { !model.loading && !model.busy }
         val preview = PreviewEndpoint(false)
         var updates = 0
-        var autoChanges = 0
         val reconnect = kotlinx.coroutines.CompletableDeferred<Unit>()
         val endpoint = object : Endpoint {
             override suspend fun request(path: String, method: String, body: com.google.gson.JsonObject?): com.google.gson.JsonElement {
@@ -243,10 +242,7 @@ class NodeScreenUiTest {
                     assertEquals(json(), body)
                     updates++
                 }
-                if (method == "PATCH") {
-                    assertEquals(setOf("auto_update"), body?.keySet())
-                    autoChanges++
-                }
+                assertFalse(method == "PATCH" && path == "/api/v1/nodes/demo-mac")
                 val result = preview.request(path, method, body)
                 if (updates == 1 && path.startsWith("/api/v1/workspace?")) {
                     reconnect.await()
@@ -270,9 +266,9 @@ class NodeScreenUiTest {
             compose.onNodeWithTag("node-action-Update").assertIsDisplayed()
             captureUxScreenshot("node-update-menu-${theme.name}")
             compose.onNodeWithTag("node-action-Update").performClick()
-            val enabled = mac().auto_update
-            compose.onNodeWithTag("node-auto-update").performClick()
-            compose.waitUntil(10_000) { !model.busy && mac().auto_update != enabled }
+            compose.onNodeWithTag("node-auto-update").assertDoesNotExist()
+            compose.onNodeWithTag("check-update").assertIsEnabled()
+            assertEquals(0, updates)
             compose.onNodeWithText("2.4.8").assertIsDisplayed()
             compose.onNodeWithText(if (en) "Updated" else "已更新").assertDoesNotExist()
             captureUxScreenshot("node-update-${theme.name}")
@@ -287,8 +283,6 @@ class NodeScreenUiTest {
                 compose.onAllNodesWithText("Update incomplete.", substring = true).onLast().assertIsDisplayed()
                 captureUxScreenshot("node-rollback")
                 assertEquals(1, updates)
-                assertEquals(2, autoChanges)
-                assertFalse(mac().auto_update)
             }
             compose.onNodeWithTag("update-close").performClick()
             compose.onNodeWithText("/Users/demo/Projects").performScrollTo().assertIsDisplayed()
@@ -317,7 +311,7 @@ class NodeScreenUiTest {
         compose.onNodeWithTag("node-action-Update").performClick()
         compose.onNodeWithTag("check-update").performClick()
         compose.onNodeWithText("设备已断开，请重新连接后再试").assertIsDisplayed()
-        compose.onNodeWithTag("node-auto-update").assertIsOff()
+        compose.onNodeWithTag("node-auto-update").assertDoesNotExist()
         assertEquals(1, updates)
         captureUxScreenshot("node-update-conflict")
     }

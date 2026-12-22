@@ -49,7 +49,6 @@ export type Node = {
   device_type?: DeviceType;
   os_version?: string;
   node_update?: {client_version?:string; compatibility:"compatible"|"update_available"|"update_required"; self_update?:boolean; result?:string};
-  auto_update?: boolean;
   update_status?: string;
   supports_agents?: boolean;
   supports_file_transfer?: boolean;
@@ -459,7 +458,6 @@ export type Action =
   | { type: "skill.save"; skill: Skill }
   | { type: "skill.delete"; skill_id: string }
   | { type: "node.save"; node: Node }
-  | { type: "node.auto-update"; node_id: string; enabled: boolean }
   | { type: "node.rename"; node_id: string; alias: string }
   | {type:"node.delete";node_id:string}
   | { type: "node.agent.enable"; node_id: string; engine: AgentKind; enabled: boolean }

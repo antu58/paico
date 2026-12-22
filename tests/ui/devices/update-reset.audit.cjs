@@ -22,7 +22,13 @@ assert.equal(url.href, url.origin + "/");
 function preferences({theme,lang,desktop}) {
   localStorage.setItem("skiff.theme",theme);
   localStorage.setItem("skiff.language",lang);
+  const update = {status:"available",beta:false,release:{id:"r12",label:"3.4.7 (12)",notes:"",forced:false}};
+  const listeners = new Set();
+  window.installs = [];
   if (desktop) window.skiffDesktop = {
+    updateState:async()=>update, onUpdate:f=>{listeners.add(f);return ()=>listeners.delete(f);},
+    installUpdate:async id=>{window.installs.push(id);},
+    setBetaUpdates:async beta=>{update.beta=beta;listeners.forEach(f=>f({...update}));},
     isDesktop:true, hostname:"Studio 24", appVersion:"3.4.5",
     windowChrome:{platform:"darwin",immersive:true,titleBarHeight:42,controlsSide:"left",insetLeft:75,insetRight:0},
     runnerStatus:async()=>({running:true,configured:true,node_id:"node-mac"}),
@@ -116,6 +122,39 @@ async function check(page, platform, theme) {
   const menu = page.locator(".agent-menu");
   const dialog = page.locator("dialog[open]").last();
   const button = (scope,name)=>scope.getByRole("button",{name,exact:true});
+  if (!mobile) {
+    await page.locator(".account-button").click();
+    await button(page.locator(".account-options"),t("设置","Settings")).click();
+    const settings = page.locator(".settings-dialog");
+    await settings.waitFor();
+    assert.doesNotMatch(await settings.innerText(),/自动更新|automatic updates/i);
+    if (desktop) {
+      const beta = settings.getByRole("switch",{name:t("接收测试版更新","Receive beta updates")});
+      await beta.click();
+      assert.equal(await beta.getAttribute("aria-checked"),"true");
+    }
+    await shot("settings",settings);
+    await button(settings,t("关于","About")).click();
+    assert.doesNotMatch(await settings.innerText(),/自动更新|automatic updates/i);
+    const install = t("更新并重启","Update and restart");
+    if (desktop) {
+      assert.deepEqual(await page.evaluate(()=>window.installs),[]);
+      await shot("about",settings);
+      await button(settings,install).click();
+      assert.deepEqual(await page.evaluate(()=>window.installs),["r12"]);
+    } else assert.equal(await button(settings,install).count(),0);
+    await page.keyboard.press("Escape");
+    await settings.waitFor({state:"hidden"});
+    if (desktop) {
+      await button(page,t("通知中心","Notifications")).click();
+      const center = page.locator(".notification-center");
+      await center.getByText(/3\.4\.7/).waitFor();
+      await shot("notification",center);
+      await button(center,install).click();
+      assert.deepEqual(await page.evaluate(()=>window.installs),["r12","r12"]);
+      await page.keyboard.press("Escape");
+    }
+  }
   await button(page.locator(mobile?".mobile-nav":".rail"),t("设备","Devices")).click();
   await page.locator(".device-node-card").filter({hasText:"Studio 24"}).click();
   const detail = page.locator(".node-detail-main");
@@ -138,15 +177,12 @@ async function check(page, platform, theme) {
   await dialog.getByText("3.4.5",{exact:false}).waitFor();
   assert.doesNotMatch(await dialog.innerText(),/3\.4\.7/);
   await shot("client",dialog);
-  const toggle = dialog.getByRole("switch");
-  await toggle.click();
-  await dialog.locator('[role=switch][aria-checked=true]').waitFor();
+  assert.equal(await dialog.getByRole("switch").count(),0);
   assert.deepEqual(await page.evaluate(()=>window.calls.updates),[]);
   assert.equal(await page.locator(".toast").count(),0);
   await button(dialog,t("检查并更新","Check and update")).click();
   await dialog.getByText(/正在检查|检查中|checking/i).first().waitFor();
   assert.deepEqual(await page.evaluate(()=>window.calls.updates),[["node-mac"]]);
-  assert.equal(await toggle.getAttribute("aria-checked"),"true");
   assert.ok(await dialog.locator(".primary").isDisabled());
   await page.evaluate(()=>window.deviceEvent("installing"));
   await dialog.getByText(/安装|installing/i).first().waitFor();
@@ -232,7 +268,7 @@ async function run(platform,theme) {
   let app;
   try {
     app = desktop ? await _electron.launch({executablePath:require("../../../apps/desktop/node_modules/electron"),
-      args:[__filename,"--user-data-dir="+profile.userData]}) : await chromium.launch({channel:"chrome",
+      args:[__filename,"--user-data-dir="+profile.userData,"--use-mock-keychain","--disable-background-networking"]}) : await chromium.launch({channel:"chrome",
       args:platform==="narrow"?["--blink-settings=minimumFontSize=17,minimumLogicalFontSize=17"]:[]});
     if (desktop) await assertDesktopUserData(app,profile.userData);
     const page = desktop ? await app.firstWindow() : await app.newPage({

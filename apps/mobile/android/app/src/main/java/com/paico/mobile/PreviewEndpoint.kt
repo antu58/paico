@@ -2057,7 +2057,7 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
                     if (it != null && n.defaultWorkerCandidates.none { agent -> agent.engine == it }) throw ApiFailure(400)
                 }
             } else n.default_worker_engine
-            agents[index] = n.copy(default_worker_engine = target, alias = alias, auto_update = input.str("auto_update").toBooleanStrictOrNull() ?: n.auto_update)
+            agents[index] = n.copy(default_worker_engine = target, alias = alias)
             return gson.toJsonTree(agents[index])
         }
         if (type == "bots" && sub == "skills") {

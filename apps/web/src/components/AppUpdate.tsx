@@ -37,7 +37,7 @@ export function UpdateGate({zh, children}: {zh: boolean; children: ReactNode}) {
   return <UpdateContext.Provider value={state}>{children}</UpdateContext.Provider>;
 }
 
-export function LoginUpdate({zh}: {zh: boolean}) {
+export function AvailableUpdate({zh}: {zh: boolean}) {
   const state = useContext(UpdateContext);
   return state?.release ? <UpdateCard state={state} zh={zh}/> : null;
 }

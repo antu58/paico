@@ -56,7 +56,7 @@ adb pull "/sdcard/Download/paico-tests/${OUT##*/}" "$OUT/android"
 
 ### 设备更新与重置卡（672）
 
-沿用上面的独立包与只读模拟器。用合成设备运行 `NodeScreenUiTest#remoteUpdatePreference` 和 `#clientUpdateConflict`，核对检查请求、自动更新偏好、断线和回滚。用 `ManageAgentsUiTest#managedCLI` 和 `CodexResetCardsUiTest` 验证菜单、查看和取消零兑换、确认单次、切号关闭、超时仅重查。手机窄屏放大字体，平板指定 `-e viewport tablet`，完成后恢复设置。JVM 选 `NodeTelemetryTest.manualClientUpdateEligibility` 和 `CodexResetCardsTest`。
+沿用上面的独立包与只读模拟器。用合成设备运行 `NodeScreenUiTest#manualClientUpdate` 和 `#clientUpdateConflict`，核对仅点击后提交、断线和回滚。`TransferSettingsUiTest#updateNotificationsAndBetaPreference` 与 `#preloginUpdateGate` 使用 HTTPS 回环网关，检查测试版渠道、更新提醒与强制门禁。用 `ManageAgentsUiTest#managedCLI` 和 `CodexResetCardsUiTest` 验证菜单、查看和取消零兑换、确认单次、切号关闭、超时仅重查。手机窄屏放大字体，平板指定 `-e viewport tablet`，完成后恢复设置。JVM 选 `NodeTelemetryTest.manualClientUpdateEligibility` 和 `CodexResetCardsTest`。
 
 ### 云电脑、派派模型与 MCP（#685、#691）
 

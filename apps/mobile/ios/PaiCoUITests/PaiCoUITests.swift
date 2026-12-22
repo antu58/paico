@@ -3242,7 +3242,7 @@ final class PaiCoUITests: XCTestCase {
         }
     }
 
-    @MainActor func testRemoteUpdatePreference() {
+    @MainActor func testManualClientUpdate() {
         continueAfterFailure = false
         let app = XCUIApplication()
         let phone = UIDevice.current.userInterfaceIdiom == .phone
@@ -3257,7 +3257,7 @@ final class PaiCoUITests: XCTestCase {
             XCTAssertTrue(app.descendants(matching: .any)["skiff-auth-state-signed-in-isolated"].waitForExistence(timeout: 15))
             app.buttons[phone ? "skiff-phone-tab-nodes" : "skiff-rail-nodes"].firstMatch.tap()
             app.buttons["skiff-node-row-preview-mac"].tap()
-            let toggle = app.switches["node-auto-update"].firstMatch
+            let toggle = app.switches.matching(NSPredicate(format: "identifier == %@ OR label IN %@", "node-auto-update", ["自动更新", "Automatic updates"])).firstMatch
             XCTAssertTrue(app.staticTexts["/Users/demo/Projects"].waitForExistence(timeout: 6))
             XCTAssertFalse(toggle.exists)
             app.buttons["skiff-node-more"].tap()
@@ -3265,21 +3265,22 @@ final class PaiCoUITests: XCTestCase {
             XCTAssertTrue(item.waitForExistence(timeout: 5))
             screenshot("Client menu " + theme)
             item.tap()
-            XCTAssertTrue(toggle.waitForExistence(timeout: 8))
-            XCTAssertTrue(app.staticTexts[zh ? "有可用更新" : "Update available"].exists)
-            XCTAssertEqual(toggle.value as? String, "0")
-            if zh { toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.5)).tap() }
+            XCTAssertTrue(app.staticTexts[zh ? "有可用更新" : "Update available"].waitForExistence(timeout: 8))
+            XCTAssertFalse(toggle.exists)
             screenshot("Client update " + theme)
             let update = app.buttons[zh ? "检查并更新" : "Check and update"]
             update.tap()
             XCTAssertTrue(app.staticTexts[zh ? "正在检查更新…" : "Checking for updates…"].firstMatch.waitForExistence(timeout: 4))
             XCTAssertFalse(update.isEnabled)
-            XCTAssertEqual(toggle.value as? String, zh ? "1" : "0")
             screenshot("Client checking " + theme)
             app.buttons[zh ? "关闭" : "Close"].tap()
             XCTAssertTrue(app.staticTexts["node-update-notice"].waitForExistence(timeout: 5))
             XCTAssertFalse(toggle.exists)
             screenshot("Client detail " + theme)
+            if phone { app.navigationBars.buttons.firstMatch.tap() }
+            showPaiSettings(app)
+            XCTAssertFalse(toggle.exists)
+            screenshot("Client settings " + theme)
             app.terminate()
         }
     }

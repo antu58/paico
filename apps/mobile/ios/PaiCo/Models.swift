@@ -354,7 +354,6 @@ struct Node: Codable, Identifiable, Equatable {
     var device_type: String? = nil
     var osVersion: String? = nil
     var node_update: NodeUpdate? = nil
-    var auto_update: Bool? = nil
     var update_status: String? = nil
     var supportsClientUpdate: Bool { !isCloud && type == "desktop" && owned == true && node_update?.self_update == true }
     var updating: Bool { ![nil, "current", "failed"].contains(update_status) }
@@ -391,7 +390,7 @@ struct Node: Codable, Identifiable, Equatable {
         case supports_terminal, supports_remote_desktop, owned, last_seen, created_at, agents
         case storage_used_bytes, storage_quota_bytes, kind, metrics, default_worker_engine, ephemeral, agent_probes, tools
         case osVersion = "os_version"
-        case node_update, auto_update, update_status, working_folders
+        case node_update, update_status, working_folders
     }
     var trimmedAlias: String { (alias ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
     var displayName: String { trimmedAlias.isEmpty ? name : trimmedAlias }

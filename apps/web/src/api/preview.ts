@@ -460,8 +460,6 @@ export function reduceWorkspace(s: Workspace, a: Action, lang: "zh" | "en" = "zh
       const existing=s.nodes.find(n=>n.node_id===a.node.node_id);
       return {...s,nodes:upsert(s.nodes,{...a.node,alias:existing?.alias??a.node.alias??""},"node_id")};
     }
-    case "node.auto-update":
-      return {...s,nodes:s.nodes.map(n=>n.node_id===a.node_id && n.type!=="cloud" && n.owned && n.node_update?.self_update ? {...n,auto_update:a.enabled} : n)};
     case "node.rename": {
       const node=s.nodes.find(n=>n.node_id===a.node_id);
       if (!node || node.owned===false || node.ephemeral || node.device_type==="browser")

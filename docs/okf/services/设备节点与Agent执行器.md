@@ -1,12 +1,12 @@
 ---
 type: Service
 title: "设备节点与Agent执行器"
-description: "托管工具箱、工作文件夹授权、设备更新与额度、云电脑隔离、执行回执与远程能力。"
+description: "托管工具箱、工作文件夹授权、设备手动更新与额度、云电脑隔离、执行回执与远程能力。"
 tags: [节点执行器, Go, Agents, Worker, 远程协作]
 status: draft
 sources:
   - id: maintenance
-    resource: "本仓库 node-runner/toolbox.go、node-runner/working_folders.go、node-runner/project_root.go、node-runner/main.go、node-runner/codex_reset_credits.go、server/node_update.go、packages/protocol/worker_failure.go"
+    resource: "本仓库 node-runner/toolbox.go、node-runner/working_folders.go、node-runner/project_root.go、node-runner/main.go、node-runner/codex_reset_credits.go、server/node_update.go、server/workspace_config.go、server/devices.go、server/telemetry.go、apps/desktop/src/node-update.ts、packages/protocol/worker_failure.go"
     title: "本机托管、工作目录授权、额度、更新与失败协议"
   - id: foundation
     resource: "本仓库 node-runner/agy_profile.go"
@@ -43,7 +43,7 @@ sources:
     title: "云节点上传、隔离与落盘测试"
 generated:
   by: "pi/gpt-6.3-astra"
-  at: "2026-12-22T03:33:50Z"
+  at: "2026-12-22T08:03:02Z"
 ---
 
 # 节点体系与生命周期
@@ -83,7 +83,9 @@ Core 向编排器发送 `POST /internal/cloud-uploads`，使用 `CLOUD_NODE_SECR
 
 主人可在设备详情修改设备别名、个人设备的默认执行引擎、模型和思考档位。云电脑按[云端执行选择](云端模型与受控登录.md)派工。派派可以查看和使用设备，不能通过模型工具改配置或停用引擎。[^devices]
 
-四端由主人直接调用 `POST /api/v1/nodes/{nodeId}/update`，请求体为空或 `{}`，不接收 URL、版本或强制参数。Core 核对本人归属、在线连接代次和桌面自更新能力，受理返回 202 `{node_id,status:"checking"}`，不代表安装成功。非法请求 400、非主人 403、找不到本人设备 404、离线、不支持或正在更新 409。客户端按设备事件回读进展和重连后的更新或回滚结果。手动检查不修改自动更新偏好；派派触发的 `trigger_update` 另按自动更新开关和忙闲状态决定是否需原卡确认。[^maintenance]
+主人在任一端的设备详情点「··· → 客户端更新 → 检查并更新」，直接调用 `POST /api/v1/nodes/{nodeId}/update`，请求体为空或 `{}`，不接收 URL、版本或强制参数。Core 核对本人归属、在线连接代次和桌面自更新能力，受理返回 202 `{node_id,status:"checking"}`，不代表安装成功。非法请求 400、非主人 403、找不到本人设备 404、离线、不支持或正在更新 409。客户端按设备事件回读进展和重连后的更新或回滚结果。[^maintenance]
+
+派派调用 `devices.trigger_update` 时，主人须在原会话逐次确认，即使电脑空闲也不例外。确认后复核连接代次，和手动入口一样只向当前连接下发 `trigger_update`。旧客户端的 `PATCH` 仍接受布尔值 `auto_update`，不保存；电脑节点始终返回 `false`，历史值不授权更新。[^maintenance]
 
 ## 设备别名
 
