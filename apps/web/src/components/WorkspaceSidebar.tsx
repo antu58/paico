@@ -1,3 +1,4 @@
+import {HostOrigin} from "./HostProfile";
 import { storageSummary } from "../api/cloudStorage";
 import { sessionDisplayTitle, sidebarSessionStatus, type SidebarSessionStatus } from "../api/sessions";
 import { nodeDisplayName } from "../api/nodeNames";
@@ -173,7 +174,9 @@ export function WorkspaceSidebar({
     const title = b.summary ? `${name} — ${b.summary}` : name;
     const identity = <>
       <span className="av-wrap"><Avatar bot={b} size={19}/></span>
-      <span className="list-row-text"><strong>{name}</strong></span>
+      <span className="list-row-text"><strong>{name}</strong>
+        {hostMode && <HostOrigin id={b.bot_id} lang={lang}/>}
+      </span>
       {b.deleting_at && <span className="member-deleting-label">{zh ? "删除中…" : "Deleting…"}</span>}
     </>;
     return (

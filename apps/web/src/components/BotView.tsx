@@ -1,3 +1,6 @@
+import {hostMode} from "../api/hostMode";
+import {HostOrigin,HostProfile} from "./HostProfile";
+import {useHostDevices} from "./HostDevices";
 import { LocalSetup, useFirstChat } from "./LocalSetup";
 import { useCopyText } from "./useCopyText";
 import type { LiveChatStore } from "../api/chatStreams";
@@ -246,7 +249,7 @@ export function BotPanel({lang="zh",phone=false,bot,state,mutate,close,showClose
     return description && <small>{description}</small>;
   };
   const modelTitle = zh ? "对话模型" : "Chat model";
-  const choice = <ChatOverride key={JSON.stringify([state.account?.user_id,bot.bot_id])} phone={phone} botId={bot.bot_id} client={api} lang={lang} offline={state.offline} revision={cloudRevision} save={chat=>mutate({type:"bot.profile",bot_id:bot.bot_id,patch:{chat}})}/>;
+  const choice = hostMode ? <HostProfile key={bot.bot_id} id={bot.bot_id} lang={lang}/> : <ChatOverride key={JSON.stringify([state.account?.user_id,bot.bot_id])} phone={phone} botId={bot.bot_id} client={api} lang={lang} offline={state.offline} revision={cloudRevision} save={chat=>mutate({type:"bot.profile",bot_id:bot.bot_id,patch:{chat}})}/>;
   const mounted = state.skills.filter(s=>s.builtin!==true&&bot.skill_ids.includes(s.skill_id));
   const skills = <Section title={zh?"技能":"Skills"} action={<IconButton className="member-skill-add" label={zh?"添加技能":"Add skills"} onClick={()=>setSkillsOpen(true)}><Plus size={16}/>{phone && (zh?"添加":"Add")}</IconButton>}>
         {!phone && !mounted.length&&<p className="section-empty">{zh?"暂无技能":"No skills"}</p>}
@@ -302,7 +305,7 @@ export function BotPanel({lang="zh",phone=false,bot,state,mutate,close,showClose
           {!links.length&&<p className="section-empty">{zh?"暂无关联项目":"No linked projects"}</p>}
         </div>
       </> : <>
-        <Section title={modelTitle}>{choice}</Section>
+        {hostMode ? choice : <Section title={modelTitle}>{choice}</Section>}
         {skills}
         <Section title={zh?"参与的项目":"Projects"}>
           <div className="member-project-chips">{links.map(({key,item,open})=><button key={key} className="secondary" onClick={open}>
@@ -678,11 +681,13 @@ export function BotView({
   const selecting=Boolean(uploadingSelections[session?.session_id||""]);
   const hasDraft=hasDraftContent(composerDraft?.read() ?? "",attachmentDrafts,localFiles);
   const reply=composerDraft?.reply;
-  const firstChat = useFirstChat(state, session, desktop && !running && !outbox.length && !reply && !messageJump, hasDraft);
+  const firstChat = useFirstChat(state, session, !hostMode && desktop && !running && !outbox.length && !reply && !messageJump, hasDraft);
   const original=reply && replySource(session,reply);
   const answering=reply?.kind==="question";
   const replying=outbox.some(t=>t.reply);
-  const canSend=!composerDisabled&&!replying&&!(composerDraft?.temporary&&outbox.length)&&!selecting&&!attachmentDrafts.some(d=>!d.attachment||d.removing||d.attachment.deleting)&&hasDraft;
+  const hosts=useHostDevices();
+  const available=!hostMode || hosts?.bots.some(b=>b.id===bot.bot_id && b.online);
+  const canSend=!!available&&!composerDisabled&&!replying&&!(composerDraft?.temporary&&outbox.length)&&!selecting&&!attachmentDrafts.some(d=>!d.attachment||d.removing||d.attachment.deleting)&&hasDraft;
   const cursor=useRef<{session?:string;id:string}>(undefined);
   function selectReply(m:Message, focus=true) {
     const target=replyTarget(m);
@@ -861,6 +866,7 @@ export function BotView({
             </IconButton>
           </div>
         </header>}
+        {hostMode && <div className="host-chat-heading"><HostOrigin id={bot.bot_id} lang={lang}/></div>}
         <div className="chat-scroll" ref={scroll} onScroll={({currentTarget:view})=>{
           if(!earlier || !session?.next_before_cursor || prepend.current || view.scrollTop>48 || view.scrollHeight-view.clientHeight-view.scrollTop<96)return;
           const anchor={id:session.session_id,before:session.next_before_cursor,height:view.scrollHeight,top:view.scrollTop};

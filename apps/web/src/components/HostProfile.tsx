@@ -1,0 +1,117 @@
+import {useContext,useEffect,useRef,useState} from "react";
+import {api} from "../api";
+import {choices,type HostNode,type ChatChoice} from "../api/hostCommands";
+import type {HostSnapshot} from "../api/hostSnapshot";
+import type {Lang} from "../preferences";
+import {PaiOrigin,PaiMemoryDialog} from "./PaiHost";
+import {RefreshHostContext,deviceName} from "./HostRoute";
+import {useHostDevices} from "./HostDevices";
+import {Modal} from "./overlays";
+
+type Props={id:string;lang:Lang};
+type Pai=HostSnapshot["bots"][number];
+
+export function HostOrigin({id,lang}:Props) {
+  const state=useHostDevices();
+  const bot=state?.bots.find(b=>b.id===id);
+  const host=state?.nodes.find(n=>n.node_id===bot?.host_node_id);
+  const zh=lang==="zh";
+  if(!bot || !host)return <small className="muted">{zh?"正在确认设备…":"Checking device…"}</small>;
+  const unavailable={
+    ready:"",host_offline:"",agent_unavailable:zh?"智能体不可用":"Agent unavailable",
+    model_unavailable:zh?"模型不可用":"Model unavailable",moving:zh?"迁移中":"Moving",
+    storage_unavailable:zh?"存储不可用":"Storage unavailable",host_initializing:zh?"准备中":"Preparing",
+  }[bot.availability];
+  return <span className="host-origin">
+    <PaiOrigin lang={lang} device={deviceName(host,lang)} online={bot.host_online}/>
+    {unavailable && <small>{unavailable}</small>}
+  </span>;
+}
+
+export function HostProfile({id,lang}:Props) {
+  const state=useHostDevices();
+  const [reading,read]=useState(false);
+  const bot=state?.bots.find(b=>b.id===id);
+  const node=state?.nodes.find(n=>n.node_id===bot?.host_node_id);
+  const zh=lang==="zh";
+  const lease=reading ? api.hosts?.memory(id) : undefined;
+  const canRead=node?.capabilities.memory_read;
+  return <div className="host-profile">
+    <HostOrigin id={id} lang={lang}/>
+    {canRead && <button className="text-button" onClick={()=>read(true)}>{zh?"长期记忆":"Long-term memory"}</button>}
+    {reading && api.readHostMemory && <PaiMemoryDialog lang={lang} device={node ? deviceName(node,lang) : zh?"设备":"Device"}
+      online={node?.online} lease={lease} read={api.readHostMemory} close={()=>read(false)}/>}
+    {bot && node?.online && node.host_revision && node.capabilities.configure_chat &&
+      bot.availability!=="moving" && <HostChoice key={JSON.stringify([id,node.node_id,bot.host_epoch,node.host_revision,bot.chat])}
+      bot={bot} node={node} lang={lang}/>}
+  </div>;
+}
+
+function HostChoice({bot,node,lang}:{bot:Pai;node:HostNode;lang:Lang}) {
+  const zh=lang==="zh";
+  const [open,show]=useState(false);
+  const [busy,save]=useState(false);
+  const [error,fail]=useState(false);
+  const [draft,select]=useState<ChatChoice | null>(bot.chat);
+  const request=useRef<AbortController | null>(null);
+  useEffect(()=>()=>request.current?.abort(),[]);
+  const refresh=useContext(RefreshHostContext);
+  const engines=choices(node);
+  const engine=engines.find(e=>e.engine===draft?.engine);
+  const model=engine?.models.find(m=>m.id===draft?.model);
+  const label=(key:string)=>node.agents.find(a=>a.engine===key)?.name || key;
+  const effective=bot.effective_chat;
+  const title=zh?"对话智能体":"Chat agent";
+  const follow=zh?"跟随设备默认":"Use device default";
+  const valid=!draft || engine && (!draft.model || model) && (!draft.thinking || model?.supported_thinking_levels.includes(draft.thinking));
+  if(!engines.length)return null;
+  return <>
+    <button className="host-choice" onClick={()=>{select(bot.chat);fail(false);show(true);}}>
+      <span>{title}</span>
+      <span>{effective ? [label(effective.engine),effective.model].filter(Boolean).join(" · ") : zh?"重新选择":"Choose again"}</span>
+    </button>
+    {open && <Modal title={title} close={()=>show(false)} closeLabel={zh?"关闭":"Close"} dismissible={!busy}
+      onSubmit={async event=>{
+        event.preventDefault();
+        if(busy || !valid || !refresh || !api.hostCommands)return;
+        const controller=new AbortController();
+        request.current=controller;
+        save(true);
+        let success=false;
+        try {
+          await api.hostCommands.choose(bot.id,bot.host_epoch,node.host_revision!,draft,controller.signal);
+          success=true;
+        } catch { /* Always reread instead of displaying a speculative choice. */ }
+        if(controller.signal.aborted)return;
+        try { await refresh(); } catch { success=false; }
+        if(controller.signal.aborted)return;
+        if(success)show(false);
+        else {select(bot.chat);fail(true);}
+        save(false);
+      }} footer={<button type="submit" className="primary" disabled={!valid || busy}>{zh?"保存":"Save"}</button>}>
+      <fieldset disabled={busy} className="host-creation">
+        <label>{zh?"智能体":"Agent"}
+          <select value={draft?.engine??""} onChange={e=>select(e.target.value ? {engine:e.target.value,model:"",thinking:""} : null)}>
+            <option value="">{follow}</option>
+            {draft && !engine && <option disabled value={draft.engine}>{zh?"不可用":"Unavailable"}</option>}
+            {engines.map(e=><option key={e.engine} value={e.engine}>{label(e.engine)}</option>)}
+          </select>
+        </label>
+        {draft && engine && <label>{zh?"模型":"Model"}
+          <select value={draft.model} onChange={e=>select({...draft,model:e.target.value,thinking:""})}>
+            <option value="">{zh?"跟随智能体":"Use agent default"}</option>
+            {draft.model && !model && <option disabled value={draft.model}>{zh?"不可用":"Unavailable"}</option>}
+            {engine.models.map(m=><option key={m.id} value={m.id}>{m.name || m.id}</option>)}
+          </select>
+        </label>}
+        {draft && model && (model.supported_thinking_levels.length>0 || draft.thinking) && <label>{zh?"思考强度":"Reasoning"}
+          <select value={draft.thinking} onChange={e=>select({...draft,thinking:e.target.value})}>
+            <option value="">{zh?"跟随智能体":"Use agent default"}</option>
+            {model.supported_thinking_levels.map(level=><option key={level}>{level}</option>)}
+          </select>
+        </label>}
+        {error && <p role="alert">{zh?"未能确认更改，请重新选择。":"Could not confirm the change. Choose again."}</p>}
+      </fieldset>
+    </Modal>}
+  </>;
+}
