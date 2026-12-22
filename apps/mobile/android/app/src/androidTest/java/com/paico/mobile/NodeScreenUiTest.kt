@@ -32,6 +32,17 @@ class NodeScreenUiTest {
                 model.changeAppearance(if (zh) Appearance.light else Appearance.dark)
             }
             val theme = if (zh) "zh-light" else "en-dark"
+            compose.onAllNodesWithText(if (zh) "工作文件夹授权" else "Working folders").assertCountEquals(1)
+            for ((label, text, name) in listOf(
+                Triple(if (zh) "工作文件夹使用说明" else "About working folders", if (zh) "受系统保护" else "system permissions", "folders"),
+                Triple(if (zh) "第三方工具使用说明" else "About third-party tools", if (zh) "授权的范围" else "permissions you grant", "tools")
+            )) {
+                compose.onNodeWithContentDescription(label).performScrollTo().performClick()
+                compose.onNode(hasAnyAncestor(isDialog()) and hasText(text, substring = true)).assertIsDisplayed()
+                captureUxScreenshot("700-$name-$theme")
+                compose.onNodeWithText(if (zh) "关闭" else "Close").performClick()
+                compose.onNode(isDialog()).assertDoesNotExist()
+            }
             val title = compose.onNodeWithText(if (zh) "智能体有什么用？" else "What do agents do?")
             title.assertDoesNotExist()
             compose.onNodeWithContentDescription(if (zh) "智能体使用说明" else "About agents").performScrollTo().performClick()
@@ -100,6 +111,12 @@ class NodeScreenUiTest {
             compose.onNode(hasAnyAncestor(hasTestTag("storage-breakdown")) and hasClickAction()).assertDoesNotExist()
             compose.onNode(hasAnyAncestor(hasTestTag("storage-breakdown")) and
                 hasText(if (en) "used" else "已用", substring = true)).assertIsDisplayed()
+            compose.onNodeWithContentDescription(if (en) "About third-party tools" else "第三方工具使用说明")
+                .performScrollTo().performClick()
+            compose.onNode(hasAnyAncestor(isDialog()) and hasText(if (en) "permissions you grant" else "授权的范围", substring = true)).assertIsDisplayed()
+            shot(theme, "tools-help")
+            compose.onNodeWithText(if (en) "Close" else "关闭").performClick()
+            compose.onNode(isDialog()).assertDoesNotExist()
             tag("cloud-exec").performScrollTo().performClick()
             tag("cloud-model-oauth_google-gemini-pro").performClick()
             tag("thinking-high").performClick()
@@ -215,12 +232,11 @@ class NodeScreenUiTest {
         }
     }
 
-    @Test fun remoteUpdatePreference() {
+    @Test fun manualClientUpdate() {
         val model = ViewModelProvider(compose.activity)[AppModel::class.java]
         compose.waitUntil(10_000) { !model.loading && !model.busy }
         val preview = PreviewEndpoint(false)
         var updates = 0
-        var autoChanges = 0
         val reconnect = kotlinx.coroutines.CompletableDeferred<Unit>()
         val endpoint = object : Endpoint {
             override suspend fun request(path: String, method: String, body: com.google.gson.JsonObject?): com.google.gson.JsonElement {
@@ -229,10 +245,7 @@ class NodeScreenUiTest {
                     assertEquals(json(), body)
                     updates++
                 }
-                if (method == "PATCH") {
-                    assertEquals(setOf("auto_update"), body?.keySet())
-                    autoChanges++
-                }
+                assertFalse(method == "PATCH" && path == "/api/v1/nodes/demo-mac")
                 val result = preview.request(path, method, body)
                 if (updates == 1 && path.startsWith("/api/v1/workspace?")) {
                     reconnect.await()
@@ -256,9 +269,9 @@ class NodeScreenUiTest {
             compose.onNodeWithTag("node-action-Update").assertIsDisplayed()
             captureUxScreenshot("node-update-menu-${theme.name}")
             compose.onNodeWithTag("node-action-Update").performClick()
-            val enabled = mac().auto_update
-            compose.onNodeWithTag("node-auto-update").performClick()
-            compose.waitUntil(10_000) { !model.busy && mac().auto_update != enabled }
+            compose.onNodeWithTag("node-auto-update").assertDoesNotExist()
+            compose.onNodeWithTag("check-update").assertIsEnabled()
+            assertEquals(0, updates)
             compose.onNodeWithText("2.4.8").assertIsDisplayed()
             compose.onNodeWithText(if (en) "Updated" else "已更新").assertDoesNotExist()
             captureUxScreenshot("node-update-${theme.name}")
@@ -273,8 +286,6 @@ class NodeScreenUiTest {
                 compose.onAllNodesWithText("Update incomplete.", substring = true).onLast().assertIsDisplayed()
                 captureUxScreenshot("node-rollback")
                 assertEquals(1, updates)
-                assertEquals(2, autoChanges)
-                assertFalse(mac().auto_update)
             }
             compose.onNodeWithTag("update-close").performClick()
             compose.onNodeWithText("/Users/demo/Projects").performScrollTo().assertIsDisplayed()
@@ -303,7 +314,7 @@ class NodeScreenUiTest {
         compose.onNodeWithTag("node-action-Update").performClick()
         compose.onNodeWithTag("check-update").performClick()
         compose.onNodeWithText("设备已断开，请重新连接后再试").assertIsDisplayed()
-        compose.onNodeWithTag("node-auto-update").assertIsOff()
+        compose.onNodeWithTag("node-auto-update").assertDoesNotExist()
         assertEquals(1, updates)
         captureUxScreenshot("node-update-conflict")
     }

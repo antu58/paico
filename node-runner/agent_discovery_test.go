@@ -163,7 +163,7 @@ func TestConnectOnDemandAgentProbeConcurrentDispatch(t *testing.T) {
 	t.Setenv("PATH", filepath.Join(home, "bin"))
 	t.Setenv("ZCODE_API_KEY", "fixture-private")
 	c, j, _ := localFixture(t, "zcode", "exit 1")
-	c.DeviceType = "desktop"
+	c.DeviceType = "server" // Only standalone servers discover external adapters.
 	c.Engines = map[string]engine{}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -254,5 +254,73 @@ fi
 			requests[m.RequestID] = true
 			remaining--
 		}
+	}
+}
+
+func writeManagedFixture(t *testing.T, b *toolbox, name, script string) {
+	t.Helper()
+	b.checked[name] = time.Now()
+	writeAgentFixture(t, b.root, name+"/current", "v-1\n", 0600)
+	exe := managedEngine(name, filepath.Join(b.root, name, "v-1")).Executable
+	writeAgentFixture(t, filepath.Dir(exe), filepath.Base(exe), script, 0700)
+}
+
+func TestDesktopToolboxCatalog(t *testing.T) {
+	home := isolatedAgentHome(t)
+	t.Setenv("PATH", filepath.Join(home, "bin"))
+	t.Setenv("SKIFF_AGENT_CONFIG", `{"zcode":{"executable":"zcode"}}`)
+	script := "#!/bin/sh\necho called >> \"$HOME/invoked\"\n"
+	for _, name := range externalEngines {
+		writeAgentFixture(t, home, "bin/"+name, script, 0700)
+	}
+	c := config{DeviceType: "desktop", toolbox: newToolbox(t.TempDir()), discovery: &agentDiscovery{}, Engines: map[string]engine{"zcode": {Executable: "zcode"}}}
+	empty := c
+	empty.toolbox = nil
+	if _, rows := reportAgentProbes(t.Context(), empty, false); len(*rows) != 0 || len(c.discovery.paths) != 0 {
+		t.Fatal("missing toolbox used PATH")
+	}
+	for _, local := range []bool{true, false} {
+		found, rows := reportAgentProbes(t.Context(), c, local)
+		var want []string
+		for _, name := range externalEngines {
+			if supportedPlatform() && protocol.ManagedCLI(name) {
+				want = append(want, name)
+			}
+			if _, ok := resolveExecutionEngine(c, name); ok {
+				t.Fatalf("PATH supplied %s", name)
+			}
+		}
+		var got []string
+		for _, row := range *rows {
+			if !row.Managed || row.Found || row.Status != "not_installed" {
+				t.Fatalf("bad status: %+v", row)
+			}
+			got = append(got, row.Engine)
+		}
+		if len(*found) != 0 || !slices.Equal(got, want) || len(c.discovery.paths) != 0 {
+			t.Fatalf("unexpected discovery: %v %v", *found, got)
+		}
+		t.Logf("local=%t catalog=%v found=%v PATH entries cached=%d", local, got, *found, len(c.discovery.paths))
+	}
+	if !supportedPlatform() {
+		return
+	}
+	b := c.toolbox
+	writeManagedFixture(t, b, "codex", script)
+	if _, code := b.begin(t.Context(), "claude", "install"); code != "" {
+		t.Fatal(code)
+	}
+	defer b.begin(t.Context(), "claude", "cancel")
+	for _, row := range c.toolboxStatus() {
+		if row.Found != (row.Engine == "codex") || (row.Progress != nil) != (row.Engine == "claude") {
+			t.Fatalf("status %+v", row)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(home, "invoked")); !os.IsNotExist(err) {
+		t.Fatal("metadata read ran an executable")
+	}
+	c.DeviceType = "server"
+	if _, ok := resolveExecutionEngine(c, "zcode"); !ok {
+		t.Fatal("server lost configured adapter")
 	}
 }

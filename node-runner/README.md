@@ -9,6 +9,8 @@
 - 桌面端由 Electron 内置自动拉起，无头 Linux 服务器可直接单文件裸跑。
 - 桌面与云电脑均可零引擎上线。个人设备首次报告就绪的引擎自动纳入候选，显式禁用优先。Agy 1.5.31 的统一登录主文件与零字节会话标志必须成对且均为单链接常规文件；残缺状态不能由旧凭据或模型缓存兜底。
 
+支持 `self_update` 的桌面节点只转发当前连接代次的 `trigger_update`。主人可[远程手动更新](../docs/okf/services/设备节点与Agent执行器.md#设备配置与客户端更新)，派派发起须经原卡确认。下载、校验和重启由桌面端完成。
+
 ## Worker 生命周期与结果
 
 - Worker 执行过程、工具调用与 stdout/stderr 留在节点本地。节点通过 `worker_running` 告知开始运行，每 15 秒随 `heartbeat` 上报 `active_worker_ids`（含等待用户确认中的任务；空数组表示空闲），遇权限或决策卡点上报固定结构化 `worker_question` 挂起并等待 `worker_resume`/`worker_cancel`，结束时以 `worker_result` 上报 `succeeded` / `failed` / `canceled` 和精炼终态摘要。
@@ -42,9 +44,9 @@ SKIFF_TOKEN="$(cat deploy/local/.local/access.token)" ./bin/node-runner -config 
 
 ## 本机托管工具箱
 
-在设备详情安装 Codex、Claude Code、Gemini CLI 和 Agy，登录后可启用或禁用。实体电脑只执行托管版本，忽略这四款工具的 PATH、`engines` 和 `SKIFF_AGENT_CONFIG` 路径。ZCode、GitHub Copilot CLI、Cursor CLI、Kimi Code CLI 保留本机配置和自动发现。体检区分未安装、需登录、就绪和有更新；有更新的就绪版本仍可执行。云电脑使用独立的 Pi 或 Agy 执行环境。
+在设备详情安装 Codex、Claude Code、Gemini CLI 和 Agy，登录后可启用或禁用。实体电脑只执行托管版本，忽略这四款工具的 PATH、`engines` 和 `SKIFF_AGENT_CONFIG` 路径。桌面端的支持清单只取工具仓适配当前系统和架构的托管工具。注册、心跳和操作结束时自动核实状态，进入设备、配置本机和回前台时通过已连接的本机进程读取安装与进度。独立服务器对其他适配器保留配置和自动发现。体检区分未安装、需登录、就绪和有更新；有更新的就绪版本仍可执行。云电脑使用独立的 Pi 或 Agy 执行环境。
 
-工具箱位于桌面应用用户数据或独立节点 `state_dir` 下的 `cli-toolbox/`。Codex 校验官方发布的 SHA-256，Agy 校验官方清单的 SHA-512；Claude Code 平台包和 Gemini CLI 校验 npm integrity，使用校验过 SHA-256 的私有 Node 24 离线安装，禁用包脚本。版本自检通过才切换 `current`，保留回退版本和运行中的版本。卸载不清除官方登录目录。登录使用设备终端；Gemini 根据所选认证方式检查本地 OAuth 凭据或环境密钥，不发起计费请求。
+工具箱位于桌面应用用户数据或独立节点 `state_dir` 下的 `cli-toolbox/`。Codex 校验官方发布的 SHA-256，Agy 校验官方清单的 SHA-512；Claude Code 平台包和 Gemini CLI 校验 npm integrity，使用校验过 SHA-256 的私有 Node 24 离线安装，禁用包脚本。版本自检通过才切换 `current`，保留回退版本和运行中的版本。安装、更新和卸载按工具跨进程互斥。重试只清理可确认归属的暂存包、仅含对应下载文件的旧版暂存目录及格式有效的临时指针，保留不明内容和无标记的旧版本。无法识别当前或回退版本时，跳过旧版本清理。卸载不清除官方登录目录。登录使用设备终端；Gemini 根据所选认证方式检查本地 OAuth 凭据或环境密钥，不发起计费请求。
 
 注册和心跳上报本机探测清单 `detected_engines` 及真实系统版本 `os_version`。实体机任务的显式路径（含续跑、决策卡）必须位于本机已授权工作文件夹内，否则返回 `GRANT_REQUIRED`。没有目标路径的任务只在独立的 `state_dir/empty-work/<worker_id>/` 中启动。执行器产生的修改、未跟踪文件、Git 忽略文件和已有历史在原目录保留；框架不创建隔离副本、不代替用户提交或推送，任务结束和取消只清理运行器自己的会话与技能引用。历史 `state_dir/worktrees/` 中已有的副本和成果保留，用户可自行取回，不自动删除。设备只发起出站 WebSocket；非本机地址必须使用 HTTPS/WSS。
 
@@ -98,7 +100,7 @@ Skill 缓存目录为 `state_dir/skill-cache/<skill_id>/<version>/SKILL.md`，�
 | `SKIFF_VNC_ADDR` | `vnc_addr` | `127.0.0.1:5900`，仅允许回环 IP |
 
 - 文件经 WebRTC DataChannel 直达本机（Pion WebRTC v4，显式启用 mDNS 查询兼容 Safari `.local` 候选）；服务端在内存转发 SDP/Trickle ICE、活跃进度与终态。流式写接收目录临时文件，验证 SHA-256 后以同文件系统原子发布并同名加序号；自动保存，无需确认。优先使用服务端下发的 `ice_servers`（含短期 TURN 凭据），由 ICE 优先直连、必要时经 TURN 转发加密数据包。25 秒建连超时，不通过 HTTP 中转文件。
-- `node-runner -probe-agents` 并发扫描托管工具箱（`SKIFF_DESKTOP_DATA` 指定应用数据目录）及其余工具的本机安装目录，返回 `codex`、`claude`、`gemini`、`agy`、`zcode`、`copilot`、`cursor`、`kimi` 的安装、就绪状态与版本、模型及思考强度能力。`-probe-agents -probe-local-only` 只读取本地安装、凭据和模型配置，不运行任何 Agent 子进程，版本留空。
+- `node-runner -probe-agents` 为独立诊断入口，检查桌面工具仓的托管版本（可用 `SKIFF_DESKTOP_DATA` 指定应用数据目录）。追加 `-probe-local-only` 只核对安装，不执行智能体。桌面应用不启动这个命令。
 - 节点先以本地探测和快速硬件指标注册；收到 `registered` 后在后台补全 CLI 版本、模型、GPU 指标及 Agy 分组配额，完成即发送一次心跳，后续每 15 秒的保活心跳不等待探测完成。Agy 识别新版 `~/.gemini/antigravity-cli/antigravity-oauth-token`、Gemini 凭据及 API Key，优先读取新版设置；托管 Agy 还须成功获取模型列表才能就绪。后台复用 5 分钟内存模型列表缓存，凭据变化或显式完整扫描立即刷新；`agy usage` 的剩余百分比换算为已用百分比，分别呈现模型组的 5 小时与 7 天窗口，零值重置时间省略。注册及心跳不上传凭据、安装路径或命令参数。
 - 非云 runner 注册声明 `probe_agents_supported`；收到 `probe_agents_request` 后后台执行有界完整扫描（最多 4 个并发请求、每次 12 秒超时），回复同 `request_id` 的 `probe_agents_result` 及最新探测清单。托管工具派工时锁定当前版本，其余工具在路径缓存未命中时重新查找；迟到的后台探测不会覆盖较新的探测结果。探测不会阻塞任务调度，不接收远程命令、路径或参数。
 - 实体电脑和服务器注册后，后台通过托管 `codex app-server` 调用 `account/rateLimits/read`（`excludeResetCreditDetails: true`，8 秒超时），只采 5 小时和 7 天窗口。缓存 5 分钟，任务结束或窗口重置可提前刷新。失败退避 1 分钟，快照最长保留 10 分钟，换号或权威空结果清除。

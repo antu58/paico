@@ -6,7 +6,7 @@ const { join } = require("node:path");
 const { promisify } = require("node:util");
 const { resolveDesktopTestUserData } = require("./auth-session-harness.cjs");
 
-test("real Electron bridges account token renewal and private local agent capabilities only to the trusted renderer", async () => {
+test("real Electron bridges account token renewal and private toolbox status only to the trusted renderer", async () => {
   const { userData: profile, cleanup } = resolveDesktopTestUserData();
   const exchanges = [], profileRequests = [];
   const gateway = createServer(async (request, response) => {
@@ -50,7 +50,7 @@ test("real Electron bridges account token renewal and private local agent capabi
     await promisify(execFile)(require("electron"), [
       join(__dirname, "account-agent-ipc.fixture.cjs"),
       "--user-data-dir=" + profile,
-      "--disable-gpu",
+      "--use-mock-keychain","--disable-gpu",
     ], { env, timeout: 30000, killSignal: "SIGKILL" });
     assert.deepEqual(exchanges, [0, 1].map(index => ({
       grant_type: "refresh_token",

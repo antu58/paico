@@ -185,8 +185,7 @@ func (a *app) nodeSocket(w http.ResponseWriter, r *http.Request) {
 			 device_type=excluded.device_type,supports_agents=excluded.supports_agents,supports_file_transfer=excluded.supports_file_transfer,supports_terminal=excluded.supports_terminal,
 			 supports_remote_desktop=excluded.supports_remote_desktop,mcp_capabilities=excluded.mcp_capabilities,metrics=CASE WHEN excluded.id='cloud' THEN agent_nodes.metrics
 			 WHEN excluded.device_type IN ('desktop','server') THEN COALESCE(excluded.metrics,'{}') ||
-			 jsonb_build_object('auto_update', COALESCE(agent_nodes.metrics->'auto_update','false'),
-			    'node_update', $15::jsonb || CASE WHEN agent_nodes.metrics->>'update_status'='installing' THEN
+			 jsonb_build_object('node_update', $15::jsonb || CASE WHEN agent_nodes.metrics->>'update_status'='installing' THEN
 			    jsonb_build_object('result',CASE WHEN (agent_nodes.metrics->'node_update')-'result'=$15::jsonb THEN 'rolled_back' ELSE 'updated' END)
 			    ELSE '{}'::jsonb END)
 			 ELSE excluded.metrics END,allowed_repos='{}',
@@ -580,7 +579,7 @@ func (a *app) nodeHeartbeat(ctx context.Context, user, node string, n *nodeConn,
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, user)
 		metrics := hardwareDevice(caps.DeviceType) && m.Metrics != nil
-		res, err := t.ExecContext(ctx, `UPDATE agent_nodes SET last_seen=now(),metrics=CASE WHEN $4 THEN CASE WHEN metrics ?| array['tools','node_update'] THEN COALESCE($5::jsonb,'{}') || jsonb_strip_nulls(jsonb_build_object('tools',metrics->'tools','node_update',metrics->'node_update','auto_update',metrics->'auto_update','update_status',metrics->'update_status')) ELSE $5::jsonb END ELSE metrics END,allowed_repos='{}',os_version=COALESCE(NULLIF($6,''),os_version) WHERE user_id=$1 AND id=$2 AND connection_id=$3`, user, node, n.generation, metrics, telemetryJSON(cleanMetrics(m.Metrics, caps.DeviceType)), cleanOSVersion(m.OSVersion))
+		res, err := t.ExecContext(ctx, `UPDATE agent_nodes SET last_seen=now(),metrics=CASE WHEN $4 THEN CASE WHEN metrics ?| array['tools','node_update'] THEN COALESCE($5::jsonb,'{}') || jsonb_strip_nulls(jsonb_build_object('tools',metrics->'tools','node_update',metrics->'node_update','update_status',metrics->'update_status')) ELSE $5::jsonb END ELSE metrics END,allowed_repos='{}',os_version=COALESCE(NULLIF($6,''),os_version) WHERE user_id=$1 AND id=$2 AND connection_id=$3`, user, node, n.generation, metrics, telemetryJSON(cleanMetrics(m.Metrics, caps.DeviceType)), cleanOSVersion(m.OSVersion))
 		must(err)
 		count, err := res.RowsAffected()
 		must(err)

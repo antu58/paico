@@ -1,12 +1,12 @@
 ---
 type: Service
 title: "设备节点与Agent执行器"
-description: "托管工具箱、工作文件夹授权、设备更新与额度、云电脑隔离、执行回执与远程能力。"
+description: "托管工具箱、工作文件夹授权、设备手动更新与额度、云电脑隔离、执行回执与远程能力。"
 tags: [节点执行器, Go, Agents, Worker, 远程协作]
 status: draft
 sources:
   - id: maintenance
-    resource: "本仓库 node-runner/toolbox.go、node-runner/working_folders.go、node-runner/project_root.go、node-runner/main.go、node-runner/codex_reset_credits.go、server/node_update.go、packages/protocol/worker_failure.go"
+    resource: "本仓库 node-runner/toolbox.go、node-runner/working_folders.go、node-runner/project_root.go、node-runner/main.go、node-runner/codex_reset_credits.go、server/node_update.go、server/workspace_config.go、server/devices.go、server/telemetry.go、apps/desktop/src/node-update.ts、packages/protocol/worker_failure.go"
     title: "本机托管、工作目录授权、额度、更新与失败协议"
   - id: foundation
     resource: "本仓库 node-runner/agy_profile.go"
@@ -32,6 +32,9 @@ sources:
   - id: device-tools
     resource: "本仓库 packages/protocol/device_tools.go、server/device_tools.go、node-runner/device_tools.go、runtime/bot-runtime/device-tools.mjs、apps/web/src/components/DeviceToolsSection.tsx、apps/mobile/ios/PaiCo/DeviceTools.swift、apps/mobile/android/app/src/main/java/com/paico/mobile/DeviceTools.kt"
     title: "第三方工具注册表、主人接口与受控授权"
+  - id: desktop-catalog
+    resource: "本仓库 node-runner/agent_discovery.go、node-runner/toolbox_source.go、node-runner/toolbox_operations.go、apps/desktop/src/main.ts、apps/web/src/components/useDesktopInstalls.ts"
+    title: "桌面工具仓清单与安装状态核实"
   - id: agent-probe
     resource: "本仓库 node-runner/account_cli.go、node-runner/worker_mcp.go、node-runner/user_cli.go、server/remote_agent_probe.go、server/agent_probe.go、server/devices.go、server/workers.go、packages/protocol/protocol.go"
     title: "设备远程扫描与引擎就绪契约"
@@ -43,7 +46,7 @@ sources:
     title: "云节点上传、隔离与落盘测试"
 generated:
   by: "pi/gpt-6.3-astra"
-  at: "2026-12-22T03:33:50Z"
+  at: "2026-12-22T08:13:41Z"
 ---
 
 # 节点体系与生命周期
@@ -83,7 +86,9 @@ Core 向编排器发送 `POST /internal/cloud-uploads`，使用 `CLOUD_NODE_SECR
 
 主人可在设备详情修改设备别名、个人设备的默认执行引擎、模型和思考档位。云电脑按[云端执行选择](云端模型与受控登录.md)派工。派派可以查看和使用设备，不能通过模型工具改配置或停用引擎。[^devices]
 
-四端由主人直接调用 `POST /api/v1/nodes/{nodeId}/update`，请求体为空或 `{}`，不接收 URL、版本或强制参数。Core 核对本人归属、在线连接代次和桌面自更新能力，受理返回 202 `{node_id,status:"checking"}`，不代表安装成功。非法请求 400、非主人 403、找不到本人设备 404、离线、不支持或正在更新 409。客户端按设备事件回读进展和重连后的更新或回滚结果。手动检查不修改自动更新偏好；派派触发的 `trigger_update` 另按自动更新开关和忙闲状态决定是否需原卡确认。[^maintenance]
+主人在任一端的设备详情点「··· → 客户端更新 → 检查并更新」，直接调用 `POST /api/v1/nodes/{nodeId}/update`，请求体为空或 `{}`，不接收 URL、版本或强制参数。Core 核对本人归属、在线连接代次和桌面自更新能力，受理返回 202 `{node_id,status:"checking"}`，不代表安装成功。非法请求 400、非主人 403、找不到本人设备 404、离线、不支持或正在更新 409。客户端按设备事件回读进展和重连后的更新或回滚结果。[^maintenance]
+
+派派调用 `devices.trigger_update` 时，主人须在原会话逐次确认，即使电脑空闲也不例外。确认后复核连接代次，和手动入口一样只向当前连接下发 `trigger_update`。旧客户端的 `PATCH` 仍接受布尔值 `auto_update`，不保存；电脑节点始终返回 `false`，历史值不授权更新。[^maintenance]
 
 ## 设备别名
 
@@ -94,10 +99,10 @@ Core 向编排器发送 `POST /internal/cloud-uploads`，使用 `CLOUD_NODE_SECR
 # 节点 Agent 与执行环境
 
 - **执行器**：桌面与云宿主运行同一套 `node-runner`，由 Core 统一派工。云端任务卷与派派对话卷物理分离。无 CLI 也可保持设备在线。[^devices][^runner]
-- **本机探测**：`-probe-local-only` 离线检查安装与登录状态，先注册设备。后台并发查询模型与额度，再由心跳上报。桌面完整扫描沿用系统代理，设 15 秒和 1 MiB 上限；单个探针超时不能清空其他结果。对外的 `agent_probes` 剥离本机路径。[^agent-probe]
+- **桌面安装状态**：目标电脑的工具仓按系统与架构提供托管清单。注册时只核对安装，后台再核实版本、登录、模型与额度，通过心跳上报。进入本机详情、打开「配置本机」或回到前台时，桌面端向当前账号和节点的运行进程读取安装与进度，不启动发现命令，也不提供手动扫描入口。对外的 `agent_probes` 不含本机路径。[^desktop-catalog][^agent-probe]
 - **启用与切换**：首次上报已验证就绪的个人设备引擎自动登记；重新扫描不会覆盖显式禁用。Electron 管理本机开关，手机根据电脑或服务器上报的探测结果远程管理，不在手机上执行。未安装或未就绪返回 409（`AGENT_NOT_INSTALLED` 或 `AGENT_UNAVAILABLE`）。模型、思考档位变更触发 `node.agent.updated`，从后续派工生效。[^devices]
 - **默认执行选择与容错**：选择目标节点后，`default_worker_engine` 决定执行器，留空时仅有一个就绪引擎才可直接执行。非空须指向登记且启用的 Agent；删除或禁用时自动重置。成功执行记忆设备和引擎；目标不可用时提示用户检查节点配置或选择其他节点，不静默切换。
-- **托管工具箱**：实体电脑为 Codex、Agy、Claude Code、Gemini CLI 分别安装、校验和更新版本，仅使用 `cli-toolbox/` 中的托管版本；运行中的任务固定版本。登录在设备本地完成，不从云端接收模型登录票据。真实探测区分 `not_installed`、`needs_login`、`ready`、`update_available`，有更新仍可运行，启用状态另计。ZCode、Copilot、Cursor、Kimi 使用本机配置和发现。禁止远端指定命令、路径或参数。[^maintenance]
+- **托管工具箱**：实体电脑为 Codex、Agy、Claude Code、Gemini CLI 分别安装、校验和更新版本，仅使用 `cli-toolbox/` 中的托管版本；运行中的任务固定版本。登录在设备本地完成，不从云端接收模型登录票据。真实探测区分 `not_installed`、`needs_login`、`ready`、`update_available`，有更新仍可运行，启用状态另计。桌面端忽略系统路径中的工具，卸载只作用于托管目录。禁止远端指定命令、路径或参数。[^maintenance]
 - **Worker 与云端对话的模型和思考强度**：物理节点执行的模型与思考强度由对应节点 `agents[].model` 和 `thinking` 决定（外部引擎由 `agent_probes` 上报能力对照表）；留空继承对应模型默认档位。派派对话与云电脑执行分别继承各自的默认模型。节点执行最终值记录到 Worker 并透传至本地执行器；对话配置契约参见[云端大脑与调度服务](云端大脑与调度服务.md)。
 - **账号 CLI 隔离**：Cursor 优先 `cursor-agent`；完整扫描核验 `agent --help`，快速扫描不执行通用别名。Copilot、Cursor、Kimi 使用任务私有 HOME、凭据白名单和本任务会话标识。进度与结果只提取原生结构化消息并脱敏；本地 stdio MCP 只读设备规则，不获得派派的 HTTP 授权。[^agent-probe]
 - **Agy 1.5.31**：本机快扫与个人执行均识别统一登录对。文件必须为单链接常规文件，主文件有效、会话标志恰好零字节；残缺或损坏时不能用旧凭据或模型缓存兜底。个人凭据隔离复制，启动前比对源摘要，结束清理。进度增量不作为最终答复，交互认证等待触发中止。[^foundation]
@@ -115,7 +120,7 @@ Core 向编排器发送 `POST /internal/cloud-uploads`，使用 `CLOUD_NODE_SECR
 
 ## 远程按需扫描与启用
 
-电脑和服务器以当前连接的完整探测结果判断就绪，启用列表单独维护。支持 `codex`、`claude`、`gemini`、`agy`、`zcode`、`copilot`、`cursor`、`kimi`。引擎必须满足 `found=true` 且（`available=true` 或 `runnable=true`），主人方可远程启用并派工。云电脑独立校验服务提供商授权、执行选择与就绪状态。[^agent-probe]
+电脑和服务器以当前连接的完整探测结果判断就绪，启用列表单独维护。桌面电脑只上报工具仓支持的托管项；独立服务器还可配置或发现 `zcode`、`copilot`、`cursor`、`kimi`。引擎必须满足 `found=true` 且（`available=true` 或 `runnable=true`），主人方可远程启用并派工。云电脑独立校验服务提供商授权、执行选择与就绪状态。[^agent-probe]
 
 `POST /api/v1/nodes/{nodeId}/probe-agents` 无需请求体，仅本人在线非云电脑/服务器且声明 `supports_agents` 和注册能力 `probe_agents_supported` 时可调用。Core 在当前 WS 发送 `probe_agents_request`，用 32 位小写十六进制 `request_id` 匹配 `probe_agents_result`，等待上限 15 秒。成功为 200 `{node_id,agent_probes}`，其中探测清单可为空数组；错误为：[^agent-probe]
 
@@ -215,6 +220,7 @@ Worker 执行过程、工具调用和 stdout/stderr 留在节点本地。云端�
 [^notify]: [工作台事件广播与通知服务](工作台事件广播与通知服务.md)。
 [^live-progress]: `packages/protocol/protocol.go`、`node-runner/worker_live_progress.go`、`node-runner/worker_summary.go` 与 `server/worker_live_progress.go`。
 [^device-tools]: `packages/protocol/device_tools.go`、`server/device_tools.go`、`node-runner/device_tools.go`、`runtime/bot-runtime/device-tools.mjs`、`apps/web/src/components/DeviceToolsSection.tsx`、iOS `DeviceTools.swift`、Android `DeviceTools.kt`。
+[^desktop-catalog]: 设备进程确定支持项，Electron 主进程校验本机身份，设备详情与新手配置共用状态读取逻辑。
 [^agent-probe]: `server/remote_agent_probe.go`、`server/agent_probe.go`、`server/devices.go`、`server/workers.go`、`packages/protocol/protocol.go`。
 [^uploads]: `node-runner/cloud_uploads.go`、`node-runner/shared_host.go`、`node-runner/cloud_uploads_test.go`。
 [^maintenance]: 托管版本和探测状态、工作文件夹授权与撤销、执行参数、客户端更新的接收条件及安全原因分类。

@@ -190,11 +190,10 @@ func (a *app) updateNode(w http.ResponseWriter, r *http.Request) {
 // Caller holds account lock and cloud projection gate when required.
 func (a *app) updateNodeTx(ctx context.Context, t *sql.Tx, p actor, node string, i input) {
 	require(exists(ctx, t, "SELECT 1 FROM agent_nodes WHERE user_id=$1 AND id=$2 AND owner_subject=$3", p.UserID, node, p.Subject), 404, "device not found")
-	if raw, ok := i["auto_update"]; ok {
+	if raw, ok := i["auto_update"]; ok { // Legacy preference: validate but never enable.
 		require(string(raw) == "true" || string(raw) == "false", 400, "invalid update preference")
 		require(a.owner(ctx, t, p), 403, "owner required")
-		require(exists(ctx, t, `SELECT FROM agent_nodes WHERE user_id=$1 AND id=$2 AND device_type='desktop' AND metrics#>>'{node_update,self_update}'='true'`, p.UserID, node), 409, "automatic update unsupported")
-		exec(ctx, t, `UPDATE agent_nodes SET metrics=jsonb_set(metrics,'{auto_update}',$3::jsonb) WHERE user_id=$1 AND id=$2`, p.UserID, node, string(raw))
+		require(exists(ctx, t, `SELECT FROM agent_nodes WHERE user_id=$1 AND id=$2 AND device_type='desktop' AND metrics#>>'{node_update,self_update}'='true'`, p.UserID, node), 409, "remote update unsupported")
 	}
 	if raw, ok := i["alias"]; ok {
 		alias := validatedNodeAlias(raw)

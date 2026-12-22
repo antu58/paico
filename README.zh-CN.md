@@ -65,6 +65,8 @@ VITE_MODE=preview npm --prefix apps/web run dev
 
 连接自己的部署时，将 [`skiff.config.example.json`](./skiff.config.example.json) 复制为 `skiff.local.json`，设置 HTTPS 源站和公开安装标识。macOS、iOS／iPadOS 和 Android 的默认安装标识为 `com.paico.app`。详见[客户端配置与分发](./docs/okf/services/多端客户端形态.md#应用标识与分发)。
 
+[客户端更新](./docs/okf/services/多端客户端形态.md#登录前更新)由你手动发起。可在电脑上点「更新并重启」，也可从手机等其他设备进入「设备 → 目标电脑 → ··· → 客户端更新 → 检查并更新」。派派发起的更新每次都需你确认。
+
 ## 仓库结构
 
 ```text

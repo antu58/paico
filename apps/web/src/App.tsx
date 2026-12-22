@@ -887,7 +887,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       else if (action.type === "schedule.toggle") noticeSuccess(action.enabled ? (lang === "zh" ? "已启用" : "Enabled") : (lang === "zh" ? "已暂停" : "Paused"));
       else if (action.type === "skill.delete") noticeSuccess(lang==="zh"?"已删除技能":"Skill deleted");
       else if (action.type === "skill.save") noticeSuccess(lang==="zh"?"已保存技能":"Skill saved");
-      else if (action.type !== "account.upload-target" && action.type !== "session.read" && action.type !== "session.close" && action.type !== "bot.save" && action.type !== "bot.profile" && action.type !== "bot.delete" && action.type !== "worker.decision" && action.type !== "approval.answer" && action.type !== "node.save" && action.type !== "node.rename" && action.type !== "node.auto-update" && action.type !== "account.logout") noticeSuccess(lang === "zh" ? "已更新" : "Updated");
+      else if (action.type !== "account.upload-target" && action.type !== "session.read" && action.type !== "session.close" && action.type !== "bot.save" && action.type !== "bot.profile" && action.type !== "bot.delete" && action.type !== "worker.decision" && action.type !== "approval.answer" && action.type !== "node.save" && action.type !== "node.rename" && action.type !== "account.logout") noticeSuccess(lang === "zh" ? "已更新" : "Updated");
       return true;
     } catch (e) {
       if(epoch!==authEpoch.current)return false;

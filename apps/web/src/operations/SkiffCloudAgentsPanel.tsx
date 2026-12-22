@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import { accountName, customKey, keyBrands, loginSlot, type CloudAccount, type CloudCatalog, type CloudAgentsApi, type CloudLoginSession, type CloudModel, type DirectoryInput, type KeyInput, type LoginMethod } from "../api/cloudAgents";
-import { DefaultModels, useCatalog } from "../components/CloudModels";
+import { DefaultModels, ProviderMark, providerName, useCatalog } from "../components/CloudModels";
 import { ServiceMark } from "../components/ServiceMark";
 import { CloudLogin, cloudError, cloudText } from "../components/CloudLogin";
 import { AgentQuotaLine } from "../components/NodeTelemetry";
 import { Field, Modal } from "../components/ui";
 import { currentLanguage, type Lang } from "../preferences";
 import { ADMIN_PROVIDERS, type AccountClient, type PanelProps, t } from "./api";
-import { Button, ConfirmDialog, PageHeader, PaginatedList, Refresh, ResponsiveTable, Status, Switch } from "./ui";
+import { Button, ConfirmDialog, PaginatedList, Refresh, ResponsiveTable, Status, Switch } from "./ui";
 import "../components/cloud-models.css";
 
 function providers(client: AccountClient) {
@@ -58,20 +58,26 @@ export function SkiffCloudAgentsPanel({client,notify,onError}:PanelProps) {
   }
   const toggle=(a:CloudAccount,enabled:boolean)=>act(()=>api.updateCloudAccount(a.id,{enabled,revision:a.revision}),enabled?t("已启用","Enabled"):t("已停用","Disabled"));
   return <>
+    <h1>{t("服务提供商","Service providers")}</h1>
     <div className="ops-provider-defaults">
-      <DefaultModels client={api} lang={lang} source={source} system onProjection={()=>notify(t("已保存","Saved"))}/>
+      <DefaultModels client={api} lang={lang} source={source} onProjection={()=>notify(t("已保存","Saved"))}/>
     </div>
-    <PaginatedList items={active} label={t("服务提供商","Service providers")} loading={busy} emptyText={t("暂无服务提供商","No service providers")}
-      header={<PageHeader title={t("服务提供商","Service providers")} loading={busy} actions={<>
-        <Refresh disabled={busy} onClick={refresh}/>
-        <Button disabled={busy||!available.length} onClick={()=>open({kind:"add"})} icon={<Plus/>}>{t("登录账号","Sign in")}</Button>
-        <Button disabled={busy} appearance="primary" onClick={()=>open({kind:"key"})} icon={<Plus/>}>{t("添加 API Key","Add API key")}</Button>
-      </>}/>
-      }>
+    <PaginatedList items={active} label={t("接入账号","Connected accounts")} loading={busy} emptyText={t("暂无服务提供商","No service providers")}
+      header={<header className="ops-heading" aria-busy={busy}>
+        <h2>{t("接入账号","Connected accounts")}</h2>
+        <div className="ops-actions">
+          <Refresh disabled={busy} onClick={refresh}/>
+          <Button disabled={busy||!available.length} onClick={()=>open({kind:"add"})} icon={<Plus/>}>{t("登录账号","Sign in")}</Button>
+          <Button disabled={busy} appearance="primary" onClick={()=>open({kind:"key"})} icon={<Plus/>}>{t("添加 API Key","Add API key")}</Button>
+        </div>
+      </header>}>
       {rows=><ResponsiveTable headers={headers}>{rows.map(a=>{
-        const name=accountName(a),oauth=loginSlot(a),ready=a.status==="ready";
+        const name=providerName(a),oauth=loginSlot(a),ready=a.status==="ready";
         return <tr key={a.id}>
-          <td data-label={headers[0]}><div className="ops-strong"><ServiceMark provider={a.provider}/>{name}</div><small>{oauth?"OAuth":a.model||"API Key"}</small></td>
+          <td data-label={headers[0]}><div className="ops-provider">
+            <ProviderMark account={a}/>
+            <div><bdi title={name}>{name}</bdi><small>{oauth?"OAuth":"API Key"}</small></div>
+          </div></td>
           <td data-label={headers[1]}><Status active={ready}>{ready?t("已连接","Connected"):a.status==="disabled"?t("已停用","Disabled"):a.status==="reauth"?t("需重新登录","Sign in again"):t("暂不可用","Unavailable")}</Status></td>
           <td data-label={headers[2]}>{a.quota?<AgentQuotaLine agent={{enabled:true,quota:a.quota}} lang={lang}/>:"—"}</td>
           <td data-label={headers[3]}><Switch aria-label={headers[3]+" "+name} disabled={busy} checked={a.status!=="disabled"} onChange={enabled=>enabled?void toggle(a,true):open({kind:"disable",account:a})}/></td>
@@ -88,11 +94,11 @@ export function SkiffCloudAgentsPanel({client,notify,onError}:PanelProps) {
     </Modal>}
     {dialog?.kind==="login"&&<CloudLogin client={api} lang={lang} account={dialog.account} close={close} onComplete={refresh}/>}
     {dialog?.kind==="key"&&<KeyEditor account={dialog.account} client={api} lang={lang} close={close} done={refresh}/>}
-    {dialog?.kind==="test"&&<Modal className="cloud-modal" title={accountName(dialog.account)} close={close} dismissible={!busy} closeLabel={t("关闭","Close")}
+    {dialog?.kind==="test"&&<Modal className="cloud-modal" title={providerName(dialog.account)} close={close} dismissible={!busy} closeLabel={t("关闭","Close")}
       footer={<Button disabled={busy} appearance="primary" onClick={()=>act(()=>api.test(dialog.account.id),t("连接正常","Connection successful"))}>{busy?t("测试中…","Testing…"):t("测试连接","Test connection")}</Button>}>
       {dialog.account.provider==="google"&&loginSlot(dialog.account)?t("验证登录并刷新模型目录。","Verify sign-in and refresh available models."):t("发送一条测试请求，可能产生少量费用。","Send one test request. A small charge may apply.")}
     </Modal>}
-    {(dialog?.kind==="remove"||dialog?.kind==="disable")&&<ConfirmDialog open title={accountName(dialog.account)} busy={busy} onCancel={close}
+    {(dialog?.kind==="remove"||dialog?.kind==="disable")&&<ConfirmDialog open title={providerName(dialog.account)} busy={busy} onCancel={close}
       detail={t("所有用户将无法再使用此账号，相关的云电脑任务会停止。","This account will be unavailable to all users and its cloud tasks will stop.")}
       confirmLabel={dialog.kind==="remove"?t("删除","Delete"):t("停用","Disable")}
       onConfirm={()=>dialog.kind==="remove"?act(()=>api.remove(dialog.account),t("已删除","Deleted")):toggle(dialog.account,false)}/>}

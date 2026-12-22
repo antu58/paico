@@ -98,7 +98,7 @@ async function operations(ctx, link) {
   assert.equal(params.get("prompt"), "none");
   await page.locator("#users-panel tbody tr").first().waitFor();
   assert.equal(new URL(page.url()).pathname, "/operations/");
-  assert.equal(await page.locator(".ops-back").getAttribute("href"), "/");
+  assert.equal(await page.locator("aside a:not(nav a)").count(), 0);
   for (const path of ["/operations", "/skiff/operations/"]) {
     const res = await ctx.request.get(origin + path, {maxRedirects:0});
     assert.equal(res.status(), 308);
@@ -125,12 +125,11 @@ async function operations(ctx, link) {
     await shot(page, id);
     console.log("PASS", id, "loaded and refreshed");
   }
-  await page.getByRole("button",{name:"切换主题"}).click();
+  await page.getByRole("button",{name:/切换到[深浅]色模式/}).click();
   await page.setViewportSize({width:390,height:844});
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   await shot(page, "push-mobile");
-  await page.locator(".ops-back").click();
-  await page.locator('[data-auth-state="signed-in"]').waitFor();
+  assert.equal(await page.locator("aside button").count(), 1);
 }
 (async () => {
   const browser = await chromium.launch({channel:"chrome"});

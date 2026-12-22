@@ -56,7 +56,8 @@ func TestManagedCLI(t *testing.T) {
 	home := isolatedAgentHome(t)
 	t.Setenv("PATH", filepath.Join(home, "bin"))
 	ctx := context.Background()
-	writeAgentFixture(t, home, "bin/codex", "#!/bin/sh\necho shadowed\n", 0700)
+	const external = "#!/bin/sh\necho shadowed\n"
+	writeAgentFixture(t, home, "bin/codex", external, 0700)
 	b := newToolbox(t.TempDir())
 	c := config{toolbox: b, Engines: map[string]engine{"codex": {Executable: filepath.Join(home, "bin/codex")}}}
 	if _, ok := resolveExecutionEngine(c, "codex"); ok {
@@ -122,8 +123,13 @@ esac
 	var received int64
 	report := func(n, total int64) { received = n }
 	for _, name := range []string{"codex", "agy"} {
+		stale := filepath.Join(name, "staging-123")
+		writeAgentFixture(t, b.root, filepath.Join(stale, packageMarker), name, 0600)
 		if err := b.install(ctx, name, report); err != nil || received == 0 {
 			t.Fatal(name, err)
+		}
+		if _, err := os.Stat(filepath.Join(b.root, stale)); !os.IsNotExist(err) {
+			t.Fatal("stale package survived reinstall", err)
 		}
 		before, _ := b.slots(name)
 		corrupt.Store(true)
@@ -230,6 +236,9 @@ esac
 	if p := b.probe(ctx, "codex", false, nil); p.Status != "not_installed" {
 		t.Fatal(p)
 	}
+	if raw, _ := os.ReadFile(filepath.Join(home, "bin/codex")); string(raw) != external {
+		t.Fatal("uninstall modified the system executable")
+	}
 	if raw, _ := os.ReadFile(filepath.Join(home, ".codex/auth.json")); string(raw) != `{"fixture":true}` {
 		t.Fatal("uninstall modified credentials")
 	}
@@ -289,7 +298,7 @@ esac
 	})
 	conn, received := workerSocket(t)
 	conn.discovery = &agentDiscovery{box: b}
-	c := config{toolbox: b, discovery: conn.discovery}
+	c := config{DeviceType: "desktop", toolbox: b, discovery: conn.discovery}
 	reportAgentProbes(t.Context(), c, true)
 	ops := newDeviceOperations(t.Context(), c, "", conn)
 	send := func(action string) protocol.AgentProbeStatus {
@@ -454,6 +463,101 @@ func TestManagedCLIArchiveBoundary(t *testing.T) {
 	for _, s := range []string{"pi", "unknown", "../codex", "https://example.org", "codex --help"} {
 		if protocol.ManagedCLI(s) {
 			t.Fatal(s)
+		}
+	}
+}
+
+func TestManagedCLIInterruptedRetry(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX symlink fixture")
+	}
+	home := isolatedAgentHome(t)
+	data := t.TempDir()
+	b := newToolbox(data)
+	dir := filepath.Join(b.root, "codex")
+	writeAgentFixture(t, dir, "staging-111/"+packageMarker, "codex", 0600)
+	writeAgentFixture(t, dir, "staging-111/bin/codex", "partial", 0700)
+	writeAgentFixture(t, dir, "staging-222/download.gz", "partial", 0700)
+	writeAgentFixture(t, dir, "current.next", "v-123\n", 0600)
+	if p := b.probe(t.Context(), "codex", true, nil); p.Found || p.Status != "not_installed" {
+		t.Fatal(p)
+	}
+	writeAgentFixture(t, dir, "current", "v-1\nv-2", 0600)
+	for _, version := range []string{"v-1", "v-2"} {
+		writeAgentFixture(t, dir, version+"/"+packageMarker, "codex", 0600)
+	}
+	protected := []string{
+		"codex/v-1/bin/codex", "codex/v-2/bin/codex", "codex/v-456/manual",
+		"codex/staging-333/notes", "codex/staging-333/download.gz",
+		"codex/staging-444/" + packageMarker, "codex/staging-manual/download.gz",
+		"claude/staging-222/download.tgz",
+	}
+	for _, file := range protected {
+		writeAgentFixture(t, b.root, file, "other", 0600)
+	}
+	writeAgentFixture(t, home, ".codex/auth.json", "credential", 0600)
+	if err := os.Symlink(home, filepath.Join(dir, "staging-555")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(home, filepath.Join(dir, "staging-111", "link")); err != nil {
+		t.Fatal(err)
+	}
+	lock, err := b.lockPackage("codex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	restart := newToolbox(data)
+	restart.client.Transport = mirror(func(*http.Request) (*http.Response, error) { return nil, errors.New("offline") })
+	retry := func() error { return restart.install(t.Context(), "codex", func(int64, int64) {}) }
+	if err := retry(); err == nil || err.Error() != "busy" {
+		t.Fatal(err)
+	}
+	if err := restart.uninstall("codex"); err == nil || err.Error() != "busy" {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "staging-111/bin/codex")); err != nil {
+		t.Fatal(err)
+	}
+	lock.Close()
+	if err := retry(); !errors.Is(err, errSource) {
+		t.Fatal(err)
+	}
+	for _, file := range []string{"staging-111", "staging-222", "current.next"} {
+		if _, err := os.Lstat(filepath.Join(dir, file)); !os.IsNotExist(err) {
+			t.Fatal(file, err)
+		}
+	}
+	restart.prune("codex")
+	if current, previous := restart.slots("codex"); current != "v-1" || previous != "v-2" {
+		t.Fatal("failed reinstall changed version slots")
+	}
+	for _, file := range protected {
+		if string(readProbeFile(filepath.Join(b.root, file))) != "other" {
+			t.Fatal(file)
+		}
+	}
+	if _, err := os.Readlink(filepath.Join(dir, "staging-555")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(home, ".codex/auth.json"), filepath.Join(dir, "current.next")); err != nil {
+		t.Fatal(err)
+	}
+	if err := retry(); !errors.Is(err, errPackage) {
+		t.Fatal(err)
+	}
+	if _, err := os.Readlink(filepath.Join(dir, "current.next")); err != nil {
+		t.Fatal(err)
+	}
+	if string(readProbeFile(filepath.Join(home, ".codex/auth.json"))) != "credential" {
+		t.Fatal("credential modified")
+	}
+	// A release can trigger pruning even when the version pointer is unreadable.
+	writeAgentFixture(t, dir, "current", "broken", 0600)
+	restart.prune("codex")
+	for _, version := range []string{"v-1", "v-2"} {
+		if !ownedPackage(filepath.Join(dir, version), "codex") {
+			t.Fatal("pruned a version without a valid pointer", version)
 		}
 	}
 }

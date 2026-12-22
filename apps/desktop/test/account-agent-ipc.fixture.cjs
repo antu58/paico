@@ -1,8 +1,7 @@
-// Real main + sandboxed preload, a local HTTP token endpoint, and synthetic
-// node-runner probe output. Never use the regular profile or real credentials.
+// Real main + sandboxed preload, a local HTTP token endpoint and synthetic
+// account data. Never use the regular profile or real credentials.
 const { app, net, powerMonitor } = require("electron");
 const assert = require("node:assert/strict");
-const childProcess = require("node:child_process");
 const { writeFileSync } = require("node:fs");
 const { join } = require("node:path");
 const { assertIsolatedDesktopUserData, assertDesktopUserData } = require("./auth-session-harness.cjs");
@@ -17,24 +16,6 @@ assertIsolatedDesktopUserData(profile);
 writeFileSync(join(profile, "runner-settings.json"), JSON.stringify({
   node_id: "fixture-node", agents: [{ kind: "codex", enabled: true }], allowed_repos: [],
 }));
-
-const codexPath = join(profile, "codex");
-const probes = [{
-  engine: "codex", label: "Codex", found: true, runnable: true,
-  available: true, status: "ready", version: "fixture 1.0", path: codexPath, command: "codex",
-  models: [{ id: "fixture-model", thinking: ["low", "high"] }],
-  default_model: "fixture-model", default_thinking: "high",
-}, {
-  engine: "claude", label: "Claude Code", found: true, runnable: false,
-  available: false, status: "unavailable", version: "fixture 2.0", path: join(profile, "claude"),
-  command: join(profile, "claude"), models: [], default_model: "", default_thinking: "off",
-}];
-const originalExecFile = childProcess.execFile;
-childProcess.execFile = (file, args, options, callback) => {
-  if (file !== process.env.SKIFF_RUNNER_BINARY) return originalExecFile(file, args, options, callback);
-  assert.deepEqual(args, ["-probe-agents"]);
-  callback(null, JSON.stringify(probes), "");
-};
 
 async function check(window) {
   await assertDesktopUserData({ evaluate: fn => fn({ app }) }, profile);
@@ -91,19 +72,13 @@ async function check(window) {
   powerMonitor.emit("resume");powerMonitor.emit("unlock-screen");
   assert.equal(wakeRetries,0,"already authenticated must not renew on wake");
 
-  const rows = await invoke("probeLocalAgents");
-  const [{ path: _codexPath, ...codex }, { path: _claudePath, command: _command, ...claude }] = probes;
-  assert.deepEqual(rows, [
-    { ...codex, alreadyAdded: true },
-    { ...claude, alreadyAdded: false },
-  ]);
-  assert.ok(rows.every(row => !Object.hasOwn(row, "path")));
-  assert.ok(!JSON.stringify(rows).includes(profile));
+  assert.equal(await execute("typeof window.skiffDesktop.probeLocalAgents"),"undefined");
+  await assert.rejects(invoke("toolboxStatus","other","fixture-node"), /Local device unavailable/);
 
   const trustedURL = window.webContents.getURL();
   await window.loadURL("data:text/html,<title>Untrusted account fixture</title>");
   await assert.rejects(invoke("accountAuthToken"), /Untrusted renderer/);
-  await assert.rejects(invoke("probeLocalAgents"), /Untrusted renderer/);
+  await assert.rejects(invoke("toolboxStatus","other","fixture-node"), /Untrusted renderer/);
   await assert.rejects(invoke("authState"), /Untrusted renderer/);
   await assert.rejects(invoke("retryAuthRestore"), /Untrusted renderer/);
   await window.loadURL(trustedURL);

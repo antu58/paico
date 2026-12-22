@@ -121,7 +121,7 @@ func parseConfig(path string) (config, error) {
 		if e.Executable == "" {
 			e.Executable = name
 		}
-		if protocol.ManagedCLI(name) {
+		if c.DeviceType == "desktop" || protocol.ManagedCLI(name) {
 			delete(c.Engines, name)
 			continue
 		}
@@ -1500,10 +1500,16 @@ func (t *tokenSource) read(r io.Reader) {
 			RequestID    string         `json:"request_id"`
 			CacheID      string         `json:"cache_id"`
 			CacheAction  string         `json:"cache_action"`
+			ToolboxID    string         `json:"toolbox_id"`
 			Folders      *folderRequest `json:"folders"`
 		}
 		if json.Unmarshal(scanner.Bytes(), &update) == nil {
 			t.set(update.Token)
+			if validID.MatchString(update.ToolboxID) && t.local.toolbox != nil && t.registered.Load() {
+				rows := t.local.toolboxStatus()
+				data, _ := json.Marshal(rows)
+				fmt.Println("SKIFF_TOOLBOX", update.ToolboxID, string(data))
+			}
 			if update.Folders != nil {
 				t.handleFolders(*update.Folders)
 			}
@@ -1742,7 +1748,7 @@ func connectWithTokens(ctx context.Context, c config, tokens *tokenSource, sampl
 		}
 		if m.Type == "trigger_update" || m.Type == "update_idle" {
 			if !registration.SelfUpdate {
-				_ = conn.send(protocol.Message{Type: "update_status", Status: "failed", Error: "automatic update unsupported"})
+				_ = conn.send(protocol.Message{Type: "update_status", Status: "failed", Error: "remote update unsupported"})
 			} else if m.ConnectionID == conn.generation && conn.generation != "" {
 				if m.Type == "trigger_update" {
 					fmt.Println("SKIFF_UPDATE trigger", conn.generation)
@@ -1832,7 +1838,7 @@ func main() {
 			}
 			data = filepath.Join(root, "PaiCo")
 		}
-		_, probes := reportAgentProbes(context.Background(), config{toolbox: newToolbox(data)}, *probeLocalOnly)
+		_, probes := reportAgentProbes(context.Background(), config{DeviceType: "desktop", toolbox: newToolbox(data)}, *probeLocalOnly)
 		_ = json.NewEncoder(os.Stdout).Encode(probes)
 		return
 	}

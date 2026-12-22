@@ -72,7 +72,7 @@ func TestNodeUpdateHTTP(t *testing.T) {
 	if got := platformObject(t, conflict); len(got) != 1 || got["error"] != "device already updating" {
 		t.Fatal(got)
 	}
-	check := func(w *httptest.ResponseRecorder, auto string) {
+	check := func(w *httptest.ResponseRecorder) {
 		t.Helper()
 		assertProbeHTTP(t, w, 202, "")
 		if got := platformObject(t, w); len(got) != 2 || got["status"] != "checking" || got["node_id"] != "desk" {
@@ -80,21 +80,30 @@ func TestNodeUpdateHTTP(t *testing.T) {
 		}
 		m := readAgentProbeFrame(t, ws)
 		if m.Type != "trigger_update" || !exists(ctx, db, `SELECT FROM agent_nodes WHERE user_id=$1 AND id='desk' AND connection_id=$2
-			AND metrics->>'update_status'='checking' AND coalesce(metrics->>'auto_update','')=$3`, f.p.UserID, m.ConnectionID, auto) {
+			AND metrics->>'update_status'='checking' AND NOT metrics ? 'auto_update'`, f.p.UserID, m.ConnectionID) {
 			t.Fatal("wrong update command, state or preference", m)
 		}
 		if exists(ctx, db, `SELECT FROM decisions`) || exists(ctx, db, `SELECT FROM session_messages`) {
 			t.Fatal("direct update created a chat decision or message")
 		}
 	}
-	check(accepted, "")
+	check(accepted)
 	must(ws.WriteJSON(protocol.Message{Type: "update_status", Status: "current"}))
 	must(ws.WriteJSON(protocol.Message{Type: "heartbeat"}))
 	if m := readAgentProbeFrame(t, ws); m.Type != "heartbeat" {
 		t.Fatal("duplicate command", m)
 	}
-	assertProbeHTTP(t, f.call(owner, "PATCH", "/nodes/desk", "updateNode", `{"auto_update":true}`), 200, "")
-	check(post(owner, "desk", ""), "true")
+	for _, body := range []string{`{"auto_update":false}`, `{"auto_update":true,"alias":"Studio"}`} {
+		w := f.call(owner, "PATCH", "/nodes/desk", "updateNode", body)
+		assertProbeHTTP(t, w, 200, "")
+		if platformObject(t, w)["auto_update"] != false {
+			t.Fatal("legacy client received an enabled or missing preference")
+		}
+	}
+	if !exists(ctx, db, `SELECT FROM agent_nodes WHERE user_id=$1 AND id='desk' AND alias='Studio' AND metrics->>'update_status'='current'`, f.p.UserID) {
+		t.Fatal("legacy PATCH affected the update or dropped another field")
+	}
+	check(post(owner, "desk", ""))
 }
 
 func TestNodeUpdateConfirmationAndDrain(t *testing.T) {
@@ -115,10 +124,12 @@ func TestNodeUpdateConfirmationAndDrain(t *testing.T) {
 	}
 	ws := connect("1.0.0")
 	defer ws.Close()
+	// A stored opt-in from an old server must not authorize even an idle restart.
+	exec(f.ctx, f.a.db, `UPDATE agent_nodes SET metrics=metrics || '{"auto_update":true}' WHERE user_id=$1 AND id='desk'`, f.p.UserID)
 	if got := f.a.resolveExecution(f.ctx, f.a.db, f.p, f.bots[0], "", "desk"); got.Status != "update_required" {
 		t.Fatal(got)
 	}
-	if !strings.Contains(string(f.a.lookupNodes(f.ctx, f.a.db, f.p, false)), "update_required") {
+	if nodes := string(f.a.lookupNodes(f.ctx, f.a.db, f.p, false)); !strings.Contains(nodes, "update_required") || !strings.Contains(nodes, `"auto_update":false`) {
 		t.Fatal("missing tool status")
 	}
 	use := func(status int, extra map[string]any) map[string]any {
@@ -135,6 +146,10 @@ func TestNodeUpdateConfirmationAndDrain(t *testing.T) {
 	result := use(202, nil)
 	if result["status"] != "needs-you" {
 		t.Fatal(result)
+	}
+	must(ws.WriteJSON(protocol.Message{Type: "heartbeat"}))
+	if m := readAgentProbeFrame(t, ws); m.Type != "heartbeat" {
+		t.Fatal("stored preference bypassed confirmation", m)
 	}
 	var body string
 	must(f.a.db.QueryRow(`SELECT jsonb_build_object('task_id',task_id,'activity_id',id,'choice','confirm','proposal_id',payload_json#>>'{proposal,proposal_id}')::text FROM decisions WHERE id=$1`, result["activity_id"]).Scan(&body))
@@ -182,8 +197,7 @@ func TestNodeUpdateConfirmationAndDrain(t *testing.T) {
 	next := connect("1.0.2")
 	defer next.Close()
 	f.nextWorkspaceTurn()
-	f.fact(`SELECT FROM agent_nodes WHERE user_id=$1 AND id='desk' AND metrics->>'auto_update'='true' AND metrics#>>'{node_update,result}'='updated'`, f.p.UserID)
-	// Even an explicit opt-in cannot bypass confirmation during a transfer.
+	f.fact(`SELECT FROM agent_nodes WHERE user_id=$1 AND id='desk' AND NOT metrics ? 'auto_update' AND metrics#>>'{node_update,result}'='updated'`, f.p.UserID)
 	f.a.transferMu.Lock()
 	f.a.transferEntries["busy"] = transferEntry{UserID: f.p.UserID, TargetNodeID: "desk", Transfer: protocol.Transfer{Status: "connecting"}}
 	f.a.transferMu.Unlock()
@@ -193,10 +207,8 @@ func TestNodeUpdateConfirmationAndDrain(t *testing.T) {
 	f.a.transferMu.Lock()
 	delete(f.a.transferEntries, "busy")
 	f.a.transferMu.Unlock()
-	if result := use(202, nil); result["status"] != "checking" {
-		t.Fatal(result)
-	}
-	if m := readAgentProbeFrame(t, next); m.Type != "trigger_update" {
-		t.Fatal(m)
+	must(next.WriteJSON(protocol.Message{Type: "heartbeat"}))
+	if m := readAgentProbeFrame(t, next); m.Type != "heartbeat" {
+		t.Fatal("unconfirmed update", m)
 	}
 }

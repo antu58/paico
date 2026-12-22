@@ -96,10 +96,10 @@ func TestCodexQuotaBackoffAndExpiry(t *testing.T) {
 
 func TestCodexQuotaLateRead(t *testing.T) {
 	home := isolatedAgentHome(t)
-	exe := filepath.Join(home, "bin/codex")
-	writeAgentFixture(t, home, "bin/codex", fakeCodexUsage, 0700)
+	b := newToolbox(home)
+	writeManagedFixture(t, b, "codex", fakeCodexUsage)
 	writeAgentFixture(t, home, "slow", "", 0600)
-	c := config{DeviceType: "desktop", StateDir: home, Engines: map[string]engine{"codex": {Executable: exe}}}
+	c := config{DeviceType: "desktop", StateDir: home, toolbox: b}
 	s := nodeTelemetry{}
 	done := make(chan struct{})
 	go func() { s.refreshCodex(t.Context(), c, true); close(done) }()

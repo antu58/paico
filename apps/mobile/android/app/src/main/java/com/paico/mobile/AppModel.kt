@@ -2158,7 +2158,6 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         }
         requestWorkspaceSync(refreshNodes = true)
     }
-    fun autoUpdate(node: Node, enabled: Boolean) = mutate(refreshNodes = true) { setAutoUpdate(node, enabled) }
     fun renameNode(node: Node, alias: String) = launchAction {
         val repo = repository ?: return@launchAction
         val current = workspace.nodes.firstOrNull { it.node_id == node.node_id && it.created_at == node.created_at && it.canRename }

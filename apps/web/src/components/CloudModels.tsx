@@ -1,5 +1,5 @@
 import { useContext, useEffect, useRef, useState } from "react";
-import { ChevronRight } from "lucide-react";
+import { ChevronDown, ChevronRight, KeyRound, UserRound } from "lucide-react";
 import {CloudDirectory, DirectoryContext, directoryKey, fresh, type Snapshot} from "../api/cloudDirectory";
 import {cloudErrorCode,cloudErrorStatus,accountName,loginSlot,modelSelection,
   type CloudAccount,type CloudAgentsApi,type CloudCatalog,type CloudModel,type CloudSelection} from "../api/cloudAgents";
@@ -7,7 +7,7 @@ import { supportedLevels, thinkingLabel } from "../api/agentModels";
 import type { Lang } from "../preferences";
 import { serviceMark, ServiceMark } from "./ServiceMark";
 import { cloudError, cloudText } from "../api/cloudAgents";
-import { Field, Modal, Section } from "./ui";
+import { Field, Modal } from "./ui";
 import "./cloud-models.css";
 
 export type CloudProjectionChange = ()=>void;
@@ -49,22 +49,28 @@ function usable(a:CloudAccount){
   return a.status==="ready"&&(loginSlot(a)||a.id.startsWith("key_"));
 }
 
-function displayName(account:CloudAccount){
-  return account.name?.trim()||accountName(account);
+export function providerName(account:CloudAccount){
+  return loginSlot(account)?accountName(account):account.name?.trim()||"API Key";
+}
+
+export function ProviderMark({account}:{account:CloudAccount}){
+  if(!loginSlot(account))return <KeyRound aria-hidden/>;
+  return serviceMark(account.provider)?<ServiceMark provider={account.provider}/>:<UserRound aria-hidden/>;
 }
 
 function ModelField({label,placeholder,value,options,disabled,loading,select}:{
   label:string; placeholder:string;value?:string;options:[string,string,string?][];
   disabled:boolean; loading?:boolean; select:(value:string)=>void;
 }){
+  const name=options.find(([id])=>id===value)?.[1];
   return <Field label={label}>
-    <ServiceMark provider={options.find(([id])=>id===value)?.[2]}/>
-    <select aria-label={label} value={value??""} disabled={disabled||!options.length}
+    <select aria-label={label} title={name} value={value??""} disabled={disabled||!options.length}
       ref={el=>{if(el&&value===undefined)el.selectedIndex=-1;}} onChange={e=>select(e.target.value)}>
+      <button type="button" aria-hidden>{name}</button>
       {options.map(([id,name,provider])=><option key={id} value={id} data-mark={serviceMark(provider)}>{name}</option>)}
     </select>
     {value===undefined&&<small className="cloud-placeholder">{placeholder}</small>}
-    {loading&&<span className="cloud-spinner"/>}
+    {loading?<span className="cloud-spinner"/>:<ChevronDown size={16} aria-hidden/>}
   </Field>;
 }
 
@@ -154,14 +160,15 @@ function ModelPicker({client,lang,title,value,role,save,close,source}:Picker & {
   const wait=t("加载中…","Loading…");
   const notSelected=t("未选择","Not selected");
   const empty=!!account&&!loading&&!err&&!rows.length;
-  return <Modal className="cloud-modal" title={title} close={close} dismissible={!saving} closeLabel={t("关闭","Close")} footer={<>
-    <button className="secondary" disabled={saving} onClick={close}>{t("取消","Cancel")}</button>
+  return <Modal className="cloud-modal ops-default-dialog" title={title} close={close} dismissible={!saving} closeLabel={t("关闭","Close")} footer={<>
+    {choice&&value&&<button className="secondary ghost ops-clear" disabled={saving} onClick={()=>edit(null)}>{t("清除模型","Clear model")}</button>}
+    <button className="secondary ghost" disabled={saving} onClick={close}>{t("取消","Cancel")}</button>
     <button className="primary" disabled={!valid} onClick={submit}>{saving?<span className="cloud-spinner" aria-label={t("保存中","Saving")}/>:t("保存","Save")}</button>
   </>}>
     <div className="cloud-fields cloud-picker">
       <ModelField label={t("账号","Account")} value={account?.id} loading={reading&&!offline}
         placeholder={reading?wait:options.length?notSelected:t("无可用账号","No accounts available")}
-        options={options.map(a=>[a.id,displayName(a),loginSlot(a)?a.provider:undefined])} disabled={saving||offline||reading||!!failure||(options.length===1&&!!account)} select={id=>{
+        options={options.map(a=>[a.id,providerName(a),loginSlot(a)?a.provider:undefined])} disabled={saving||offline||reading||!!failure||(options.length===1&&!!account)} select={id=>{
           const next=options.find(a=>a.id===id);
           if(!next||next===account)return;
           if(key&&choice)drafts.current.set(key,choice);
@@ -172,15 +179,18 @@ function ModelPicker({client,lang,title,value,role,save,close,source}:Picker & {
           const next=rows.find(m=>m.id===id);
           if(next&&account&&next!==model)edit(modelSelection(account.id,next));
         }}/>
-      <ModelField label={t("思考强度","Thinking effort")} disabled={saving||!levels.length}
-        placeholder={loading?wait:unknown?t("暂时未知","Temporarily unknown"):model?t("不可调节","Not adjustable"):"—"}
-        value={level} options={levels.map(v=>[v,thinkingLabel(v,lang)])}
-        select={level=>{if(account&&model)edit(modelSelection(account.id,model,level));}}/>
+      <fieldset className="ops-effort" disabled={saving||!levels.length}>
+        <legend>{t("思考强度","Thinking effort")}</legend>
+        <div>{levels.length?levels.map(v=><label key={v}>
+          <input type="radio" name="thinking" required value={v} checked={level===v}
+            onChange={()=>{if(account&&model)edit(modelSelection(account.id,model,v));}}/>
+          {thinkingLabel(v,lang)}
+        </label>):<span>{loading?wait:unknown?t("暂时未知","Temporarily unknown"):model?t("不可调节","Not adjustable"):"—"}</span>}</div>
+      </fieldset>
       {problem&&<div role="alert" className="cloud-error">{problem}
         {!offline&&(needAccount||unknown||empty)&&<button className="secondary" disabled={saving} onClick={needAccount?source.retry:()=>retry(x=>x+1)}>{empty?t("刷新","Refresh"):t("重试","Retry")}</button>}
       </div>}
       {saveError&&<div role="alert" className="cloud-error">{saveError}</div>}
-      {choice&&value&&<button className="secondary" disabled={saving} onClick={()=>edit(null)}>{t("清除模型","Clear model")}</button>}
     </div>
   </Modal>;
 }
@@ -189,31 +199,31 @@ const intensity=(model?:CloudModel)=>supportedLevels({id:model?.id??"",supported
 
 export { ChatOverride, CloudModelSettings } from "./UserModels";
 
-export function DefaultModels({client,lang,source,onProjection,system=false}:Pick<Panel,"client"|"lang"|"onProjection">&{source:ReturnType<typeof useCatalog>;system?:boolean}){
+export function DefaultModels({client,lang,source,onProjection}:Pick<Panel,"client"|"lang"|"onProjection">&{source:ReturnType<typeof useCatalog>}){
   const t=cloudText(lang);
   const {catalog,failure,retry,offline}=source;
   const [dialog,open]=useState<"chat"|"exec">();
-  const title=(role:"chat"|"exec")=>role==="chat"?t("默认对话模型","Default chat model"):t("默认执行模型","Default execution model");
+  const title=(role:"chat"|"exec")=>role==="chat"?t("系统默认对话","System default chat"):t("系统默认执行","System default execution");
   if(!catalog&&!failure&&!offline)return <span className="cloud-spinner"/>;
   return <div className="cloud-accounts">
     {!!failure&&<button className="secondary" disabled={offline} onClick={retry}>{t("重试","Retry")}</button>}
     {(["chat","exec"] as const).map(role=>{
       const value=catalog?.[role];
       const account=catalog?.accounts.find(a=>a.id===value?.account_id&&usable(a));
-      const name=account?displayName(account):value?t("需重新选择","Choose again"):t("未设置","Not set");
-      const heading=system
-        ?role==="chat"?t("系统默认对话","System default chat"):t("系统默认执行","System default execution")
-        :role==="chat"?t("默认对话","Default chat"):t("默认执行","Default execution");
-      return <Section key={role} title={heading+(value&&catalog?.[`${role}_inherited`]?t(" · 跟随默认"," · Following default"):"")}>
-        <button className="cloud-default cloud-choice" disabled={offline||!!failure} aria-label={title(role)}
-          aria-describedby={`default-${role}`} onClick={()=>open(role)}>
-          <span id={`default-${role}`}>
-            <span>{t("账号","Account")}<bdi title={name}>{name}</bdi></span>
-            <span>{t("模型","Model")}<bdi title={value?.model}>{value?.model||t("未设置","Not set")}</bdi></span>
+      const name=account?providerName(account):t("需重新选择","Choose again");
+      return <button key={role} className="cloud-default" disabled={offline||!!failure} aria-label={title(role)}
+        aria-describedby={`default-${role}`} onClick={()=>open(role)}>
+        <span>{title(role)}<ChevronRight aria-hidden/></span>
+        <span id={`default-${role}`}>
+          {account&&<ProviderMark account={account}/>}
+          <span>
+            <strong title={value?.model}>{value?.model||t("未设置","Not set")}</strong>
+            {value&&<small><bdi title={name}>{name}</bdi>
+              {account&&value.thinking&&<span>{t("思考强度：","Thinking effort: ")}{thinkingLabel(value.thinking,lang)}</span>}
+            </small>}
           </span>
-          <ChevronRight size={16}/>
-        </button>
-      </Section>;
+        </span>
+      </button>;
     })}
     {dialog&&<ModelPicker client={client} lang={lang} title={title(dialog)} source={source} value={catalog?.[dialog]} role={dialog}
       close={()=>open(undefined)} save={async value=>{

@@ -26,6 +26,10 @@ python3 tests/run.py ui/chat/session-switch-browser.audit.cjs mobile light tempo
 
 仅需整个模块时，省略后三项。例如 `SKIFF_QA_TARGET=electron python3 tests/run.py ui/mcp/mcp-browser.audit.cjs`；同时省略目标平台才是该脚本原完整矩阵。旧[空态布局](workspace/empty-center-browser.audit.cjs)按 `SKIFF_QA_CASE=web-light-zh-390` 筛视口，仍覆盖多个空态，不是单动作。无精确入口时先拆目标或定点手测，不传猜测参数。`python3 -B -m unittest discover -s tests/ui -p test_selection.py` 检查空选、错选和零命中。
 
+## 运维台服务提供商
+
+运行 `npm --prefix apps/web run build`，配置上述 `NODE_PATH` 后执行 `SKIFF_QA_DIR="$RUN_DIR/chrome" node tests/ui/operations/providers-browser.audit.cjs`。脚本拦截全部请求，用合成账号检查中英文、深浅主题、长名称、键鼠焦点、授权入口、取消与保存和删除确认。思考强度的预选、不可调与未知重试单独运行 `npm --prefix apps/web test -- src/operations/SkiffCloudAgentsPanel.test.tsx`。
+
 ## 连续复制与顶部提示
 
 先用 `VITE_MODE=preview npm --prefix apps/web run dev -- --host 127.0.0.1 --port 4664 --strictPort` 启动预览。按上文准备 Playwright，桌面先跑 `npm --prefix apps/desktop run build`。每次选 `chrome|electron` 和 `light|dark` 各一项。
@@ -98,7 +102,13 @@ npm --prefix apps/web run build && npm --prefix apps/desktop run build
 OUT=$(python3 tests/run.py --start) || exit 1
 SKIFF_QA_DIR="$OUT/browser" node tests/ui/devices/local-setup.audit.cjs
 SKIFF_QA_DIR="$OUT/folders" node tests/ui/devices/folder-permissions-browser.audit.cjs
+SKIFF_QA_DIR="$OUT/installs" node tests/ui/devices/desktop-installs.audit.cjs
+SKIFF_QA_DIR="$OUT/help" node tests/ui/devices/section-help.audit.cjs
 ```
+
+桌面智能体安装（697）可单跑第三个脚本，检查目标工具仓清单、零发现请求、前台自动核实、已安装项、添加、进度、失败重进、重试、空态、重启活跃任务及普通 Web 对照。组件选测 `npm --prefix apps/web test -- src/components/NodeView.test.tsx -t "697|667|managed CLI"`，临时目录假工具、假安装源和并发清理用 `go test -race -count=1 ./node-runner -run "^Test(DesktopToolbox|ManagedCLI|ConnectTwoStageRegisterAndHeartbeat)"`。启动和本机身份隔离用 `node --test apps/desktop/test/{runner-config-ipc,account-agent-ipc}.test.cjs`。
+
+设备标题帮助（700）可单跑第四个脚本。检查工作文件夹、智能体、第三方工具各有一个问号，云电脑仅保留第三方工具帮助。核对热区、键盘操作、焦点返回、浮层边界和权限及连接请求没有增加。原生端单选 Apple `test667AgentHelp`、Android `NodeScreenUiTest#agentHelp667`。
 
 工作文件夹与 macOS 系统权限（692）可单跑第二个脚本。确认进入、折叠和刷新没有目录访问请求，点击单项后只检查对应位置，系统允许访问不改变工作文件夹。Chrome 模拟 Mac 与 Windows 桌面桥，Electron 使用正式 preload 和合成 IPC 返回值。
 

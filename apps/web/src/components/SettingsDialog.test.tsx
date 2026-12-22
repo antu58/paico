@@ -60,6 +60,7 @@ it("synchronizes the beta channel switch with the native preference", async () =
   bridge.desktop!.onUpdate = listener => { publish = listener; return () => {}; };
   bridge.desktop!.setBetaUpdates = setBeta;
   await render("zh", false, "general");
+  expect(document.body.textContent).not.toContain("自动更新");
   const toggle = button("接收测试版更新", document);
   expect(toggle.getAttribute("aria-checked")).toBe("false");
   await click(toggle);

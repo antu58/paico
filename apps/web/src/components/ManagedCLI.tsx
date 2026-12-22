@@ -1,15 +1,21 @@
 import { useRef, useState, type ReactNode } from "react";
 import { Ellipsis } from "lucide-react";
 import { api } from "../api";
+import { desktop } from "../desktop";
 import type { AgentCapability, CLIAction, Node } from "../api/models";
 import { TerminalSession } from "./NodeActions";
 import { Modal, Toggle } from "./ui";
 import { DialogActions, Popover } from "./overlays";
 import { useToast } from "./Toast";
 
-export function ManagedCLI({row, name, node, lang, disabled, toggle, menu, children}: {
+function revealInstall(element: HTMLDivElement | null) {
+  element?.scrollIntoView?.({block:"center"});
+}
+
+export function ManagedCLI({row, name, node, lang, disabled, toggle, menu, children, install, installPhase}: {
   row: AgentCapability; name: string; node: Node; lang: "zh"|"en"; disabled: boolean;
-  toggle: (value: boolean) => Promise<boolean>; menu?: (close:()=>void)=>ReactNode; children?: ReactNode;
+  install?: (row:AgentCapability)=>void; installPhase?: "requesting"|"installing";
+  toggle?: (value: boolean) => Promise<boolean>; menu?: (close:()=>void)=>ReactNode; children?: ReactNode;
 }) {
   const t = (zh:string,en:string) => lang === "zh" ? zh : en;
   const { show } = useToast();
@@ -21,36 +27,41 @@ export function ManagedCLI({row, name, node, lang, disabled, toggle, menu, child
   const update = status === "update_required" || status === "update_available";
   const blocked = busy || disabled || !node.online;
   const canUpdate=!blocked&&!!latest_version&&latest_version!==version&&node.node_update?.compatibility!=="update_required"&&(!node.update_status||["current","failed"].includes(node.update_status));
-  const error = progress?.error || row.reason;
+  const error = install ? row.reason : progress?.error || row.reason;
   const reinstall=!ready&&!update&&status!=="needs_login"&&error!=="checking"&&error!=="unsupported";
   const reason = error === "checking" ? t("检查中…","Checking…") : error === "unsupported" ? t("不支持此系统","Unsupported platform") :
     error === "network" ? t("下载失败，请检查网络","Download failed. Check your connection.") :
     error === "integrity" ? t("安装包校验失败","Package verification failed") :
     error === "busy" ? t("正在使用","In use") : error === "auth_check" ? t("登录检查失败","Sign-in check failed") :
     error === "storage" ? t("请检查磁盘空间和权限","Check disk space and permissions") : error ? t("工具自检失败","Self-test failed") : "";
-  const label = active ? [progress.action === "uninstall" ? t("卸载中","Uninstalling") : progress.action === "update" ? t("更新中","Updating") : t("安装中","Installing"),
+  const unknown = desktop?.isDesktop && node.device_type==="desktop" && (error==="checking" || !row.found && status!=="not_installed");
+  const starting = installPhase==="requesting";
+  const download = installPhase==="installing" && active && progress.total && progress.bytes!=null && progress.bytes<progress.total;
+  const label = starting ? t("正在请求安装…","Requesting installation…") :
+    installPhase==="installing" && !download ? t("安装中…","Installing…") :
+    active ? [progress.action === "uninstall" ? t("卸载中","Uninstalling") : progress.action === "update" ? t("更新中","Updating") : t("安装中","Installing"),
     progress.total ? `${Math.floor(100*(progress.bytes||0)/progress.total)}%` : progress.bytes ? `${(progress.bytes/1048576).toFixed(1)} MB` : ""].join(" ") :
-    reason || (status==="update_required" ? t("需更新","Update required") : ready ? "" : status === "needs_login" ? t("需登录","Sign-in required") : t("未安装","Not installed"));
+    unknown ? "" : reason || (status==="update_required" ? t("需更新","Update required") : ready ? "" : status === "needs_login" ? t("需登录","Sign-in required") : t("未安装","Not installed"));
   async function act(action: CLIAction | boolean) {
     if(blocked)return;
     setBusy(true);
     try {
-      if(typeof action === "boolean") await toggle(action);
+      if(typeof action === "boolean") await toggle?.(action);
       else await api.manageNodeCLI(node.node_id,engine,action);
     } catch(e) {
       const message = String(e);
       show(message.includes("CLI_DEFAULT") ? t("请先更改默认智能体","Change the default agent first") : message.includes("ACTIVE_WORKERS_EXIST") ? t("任务结束后可卸载","Wait for active tasks to finish") : t("操作失败，请重试","Action failed. Try again."),{tone:"error"});
     } finally { setBusy(false); }
   }
-  return <div className="agent-compact-row managed-cli">
+  return <div className="agent-compact-row managed-cli" ref={starting ? revealInstall : undefined}>
     <div className="agent-card-header">
       <div className="agent-card-info"><strong>{name}</strong>
         {label&&<div className="muted small" role="status">{label}</div>}
       </div>
-      {active ? progress.action !== "uninstall" && <button className="secondary ghost" disabled={blocked} onClick={()=>act("cancel")}>{t("取消","Cancel")}</button> : <>
+      {starting ? null : active ? progress.action !== "uninstall" && <button className="secondary ghost" disabled={blocked} onClick={()=>act("cancel")}>{t("取消","Cancel")}</button> : <>
         {ready ? <Toggle label={name} disabled={blocked} checked={!!node.agents.find(a=>a.kind===engine)?.enabled} onChange={act}/> :
           status === "needs_login" ? <button className="secondary" disabled={blocked || !node.supports_terminal} title={!node.supports_terminal?t("请在电脑端开启终端","Enable terminal on this computer"):undefined} onClick={()=>setLogin(true)}>{t("登录","Sign in")}</button> :
-          !row.found && !update && error !== "checking" && error !== "unsupported" && <button className="secondary" disabled={blocked} onClick={()=>act("install")}>{t("安装","Install")}</button>}
+          !unknown && !row.found && !update && error !== "checking" && error !== "unsupported" && <button className="secondary" disabled={blocked} onClick={()=>install ? install(row) : act("install")}>{t("安装","Install")}</button>}
         {row.found && <button ref={anchor} className="icon-button agent-more" aria-label={`${name} · ${t("更多","More")}`} aria-expanded={open} onClick={()=>setOpen(!open)}><Ellipsis size={18}/>{update&&canUpdate&&<span className="update-dot" title={t("有更新","Update available")}/>}</button>}
       </>}
     </div>

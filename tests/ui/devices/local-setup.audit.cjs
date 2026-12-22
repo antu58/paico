@@ -8,13 +8,13 @@ const out=resolve(process.env.SKIFF_QA_DIR), dist=resolve(__dirname,"../../../ap
 mkdirSync(out,{recursive:true});
 const profile=mkdtempSync(join(out,"profile-"));
 const errors=[];
-async function run(platform,restart=false,audit) {
+async function run(platform,restart=false,audit,hasTouch=false) {
   const electron=platform==="electron";
   const app=electron ? await _electron.launch({executablePath:process.env.ELECTRON_PATH,
     args:[join(__dirname,"local-setup-electron.cjs"),"--user-data-dir="+profile,"--use-mock-keychain","--disable-background-networking"]})
     : await chromium.launch({channel:"chrome"});
   try {
-    const page=electron ? await app.firstWindow() : await app.newPage({serviceWorkers:"block"});
+    const page=electron ? await app.firstWindow() : await app.newPage({serviceWorkers:"block",hasTouch});
     page.setDefaultTimeout(7000);
     page.on("pageerror", e=>errors.push(e.message));
     const origin=restart ? "http://127.0.0.1:46772" : "http://127.0.0.1:46771";
@@ -29,7 +29,8 @@ async function run(platform,restart=false,audit) {
       if(/^\/(assets|flat-avatars|soft-avatars)\//.test(path)||path==="/theme-init.js"||/^\/icon-\w+.svg$/.test(path))
         return route.fulfill({path:join(dist,path)});
       const send=json=>route.fulfill({json});
-      if(path==="/api/me")return send({user_id:user,subject:user});
+      if(path==="/api/me")return send({user_id:user,subject:user,cloud_storage:mac.cloud_storage});
+      if(path==="/api/v1/cloud/agents")return send({accounts:[],chat:null,exec:null,exec_inherited:true});
       if(path==="/api/v1/workspace")return send(workspace);
       if(path==="/api/v1/bot-avatars")return send([]);
       if(path==="/api/v1/nodes/register-device")return send({});
@@ -76,6 +77,12 @@ async function run(platform,restart=false,audit) {
         supports_agents:true,supports_terminal:true,agent_probes:["codex","agy","claude","gemini"].map((engine,i)=>({
           engine,managed:true,status:["not_installed","needs_login","ready","update_available"][i],
           found:i>0,runnable:i>1,available:i>1,...(i===3?{version:"1.0",latest_version:"1.1"}:{})}))};
+      if(mode==="help" || mode==="cloud-help"){
+        mac.agent_probes=mac.agent_probes.slice(0,2);
+        mac.tools=[{id:"github",name:"GitHub",installed:true,logged_in:false,status:"logged_out",supports_remote_login:true}];
+        if(mode==="cloud-help") Object.assign(mac,{node_id:"cloud",device_type:"cloud",name:"Cloud Computer",agent_probes:[],supports_agents:false,
+          cloud_storage:{quota_bytes:5*1024**3,free_bytes:4*1024**3,used_bytes:1024**3,bot_used_bytes:0,worker_used_bytes:1024**3}});
+      }
       if(mode==="ready"){
         mac.agents=[{id:"local",engine:"claude",enabled:true,ready:true,runnable:true}];
         mac.working_folders=["/Demo/Design"];
@@ -85,7 +92,7 @@ async function run(platform,restart=false,audit) {
         bots:[{id:"ella",kind:"secretary",role_type:"secretary",name:lang==="zh"?"艾拉":"Ella",avatar:"mascot:ella"}],
         nodes:mode==="unbound"?[]:[mac]};
     }
-    async function open(user,mode="welcome",lang="zh",width=1280,theme=lang==="zh"?"light":"dark") {
+    async function open(user,mode="welcome",lang="zh",width=1280,theme=lang==="zh"?"light":"dark",configure) {
       await page.setViewportSize({width,height:width<800?710:840});
       await page.goto(origin+"/seed");
       await page.evaluate(({lang,theme})=>{
@@ -97,6 +104,8 @@ async function run(platform,restart=false,audit) {
       },{lang,theme});
       if(electron)await control({user,pick:"cancel"});
       setWorkspace(user,mode,lang);
+      configure?.(mac);
+      if(electron)await control({toolbox:mac.agent_probes.filter(p=>p.managed)});
       await page.goto(origin+"/");
       await field.waitFor();
       if(electron) await page.evaluate(async()=>{
@@ -107,7 +116,7 @@ async function run(platform,restart=false,audit) {
       assert.doesNotMatch(await page.locator("body").innerText(),/API Key|登录云端|Add account/);
     }
     async function help(local,name) {
-      const trigger=page.locator(".agent-help");
+      const trigger=page.getByRole("button",{name:/智能体使用说明|About agents/});
       await trigger.press("Enter");
       const pop=page.locator(".agent-help-popup");
       await pop.waitFor();
@@ -128,7 +137,7 @@ async function run(platform,restart=false,audit) {
       await page.locator(".rail:visible,.mobile-nav:visible").getByRole("button",{name:/^(设备|Devices)$/}).click();
       await page.locator(".device-node-card:visible").first().click();
       await page.locator(".managed-cli").first().waitFor();
-      if (!electron) assert.equal(await page.locator(".folder-permissions-setting,.working-folders button").count(),0);
+      if (!electron) assert.equal(await page.locator(".folder-permissions-setting,.working-folders button:not(.agent-help)").count(),0);
       await shot(name);
       await help(electron,name+"-help");
       assert.ok(await page.locator(".node-add-agent").isVisible());
@@ -154,9 +163,14 @@ async function run(platform,restart=false,audit) {
     await page.evaluate(()=>window.dispatchEvent(new Event("focus")));
     await hint.locator(".primary").click();
     await panel.waitFor();
+    await panel.locator(".managed-cli").first().waitFor();
     assert.deepEqual(await app.evaluate(()=>globalThis.qa.permissions),[]);
-    await panel.getByRole("button",{name:"授权范围"}).click();
-    await page.getByRole("dialog",{name:"授权范围"}).waitFor();
+    const reads=await app.evaluate(()=>globalThis.qa.toolboxCalls);
+    assert.equal(reads.length,1);
+    assert.doesNotMatch(await panel.innerText(),/扫描|未找到|Rescan|Not scanned|Not found/);
+    console.log(JSON.stringify({setupReads:reads}));
+    await panel.getByRole("button",{name:"工作文件夹使用说明"}).click();
+    await panel.getByRole("region",{name:"派派能在哪里启动任务？"}).waitFor();
     await page.keyboard.press("Escape");
     await panel.waitFor();
     await shot("panel");
@@ -168,6 +182,7 @@ async function run(platform,restart=false,audit) {
     await page.keyboard.press("Escape");
     async function probe(change) {
       Object.assign(mac.agent_probes[0],change);
+      await control({toolbox:mac.agent_probes});
       const sync=page.waitForResponse(r=>new URL(r.url()).pathname==="/api/v1/workspace");
       await page.waitForTimeout(320); // Existing foreground event debounce is 300 ms.
       await page.evaluate(()=>window.dispatchEvent(new Event("focus")));

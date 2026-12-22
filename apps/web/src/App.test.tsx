@@ -647,7 +647,8 @@ describe("desktop cold boot",()=>{
     await act(async()=>reject(Error("Error invoking remote method 'skiff:runner-start': Error: 无法扫描本机 Agent")));
     expect(host.querySelector('[data-auth-state="signed-in"]')).not.toBeNull();
     expect(document.body.textContent).not.toContain("Error invoking remote method");
-    expect(document.body.textContent).toContain("无法扫描本机智能体");
+    expect(document.body.textContent).toContain("本机设备启动失败");
+    expect(document.body.textContent).not.toContain("扫描本机");
     await click(titleButton("设备"));
     expect(host.querySelector(".context-sidebar")?.textContent).toContain("重试启动本机设备");
     expect(host.querySelector(".sidebar-head")?.textContent).not.toContain("重试启动本机设备");
@@ -2949,7 +2950,7 @@ it("shows remote working folders read-only without duplicate detail headers or l
   expect(host.querySelector(".work-directory-list")).toBeNull();
   expect(host.textContent).not.toContain("在设置中管理");
   expect([...host.querySelectorAll(".section-heading h3")].map(h=>h.textContent)).toEqual(["设备信息","工作文件夹","智能体","第三方工具"]);
-  expect(host.querySelector(".working-folders button")).toBeNull();
+  expect([...host.querySelectorAll(".working-folders button")].map(b=>b.getAttribute("aria-label"))).toEqual(["工作文件夹使用说明"]);
   expect(host.querySelector(".node-title-row .node-more")).not.toBeNull();
   expect(host.querySelector(".node-title-row .toggle")).toBeNull();
   expect(host.querySelector(".node-add-agent")?.getAttribute("title")).toBe("管理智能体");

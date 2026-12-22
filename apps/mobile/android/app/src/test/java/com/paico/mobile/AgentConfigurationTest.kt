@@ -219,7 +219,6 @@ class AgentConfigurationTest {
         assertTrue(runCatching { repo.manageCLI(cloud, "agy", "install") }.isFailure)
         assertTrue(runCatching { repo.probeAgents(cloud) }.isFailure)
         assertTrue(runCatching { repo.updateClient(cloud) }.isFailure)
-        assertTrue(runCatching { repo.setAutoUpdate(cloud.copy(node_update = NodeUpdate("current", true)), true) }.isFailure)
         assertTrue(endpoint.calls.isEmpty())
     }
 

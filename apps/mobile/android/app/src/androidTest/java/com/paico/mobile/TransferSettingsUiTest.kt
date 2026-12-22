@@ -74,6 +74,7 @@ class TransferSettingsUiTest {
             } else compose.onNodeWithTag("nav-Me").performClick()
             val toggle = compose.onNodeWithContentDescription(model.t("接收测试版更新", "Receive beta updates"))
             toggle.performScrollTo().performClick()
+            compose.onNodeWithText(model.t("自动更新", "Automatic updates")).assertDoesNotExist()
             compose.runOnIdle { assertEquals(lang == Language.en, model.betaUpdates) }
             captureUxScreenshot("update-settings-$lang")
             if (wide) androidx.test.espresso.Espresso.pressBack()

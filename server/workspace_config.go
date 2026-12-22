@@ -113,7 +113,7 @@ func (a *app) answerWorkspaceActionHTTP(w http.ResponseWriter, r *http.Request) 
 					retired, cleanup = a.updateSkillTx(ctx, t, p, action.Target, action.Args, action.Args.raw("content"), "manual", "", hasBody, false)
 				}
 			case "trigger_update":
-				n, _, _ := a.updateTarget(ctx, t, p, action.Target)
+				n, _ := a.updateTarget(ctx, t, p, action.Target)
 				if action.Fingerprint != n.generation {
 					stale = true
 					break

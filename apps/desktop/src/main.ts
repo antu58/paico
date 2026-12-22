@@ -25,7 +25,7 @@ import {
 } from "electron";
 import { checkChatPath, maxChatFileSelection, revealChatPath, selectChatPaths } from "./chat-files";
 import {AuthSessionStore,type DesktopAuthState,type PublicSession,type Session} from "./auth-session";
-import { spawn, execFile, type ChildProcess } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
@@ -154,7 +154,6 @@ let rendererThemePreference: "system" | TitleBarTheme | undefined;
 let rendererTitleBarTheme: TitleBarTheme | undefined;
 const agentKinds = ["codex", "claude", "agy", "zcode", "gemini", "copilot", "cursor", "kimi"] as const;
 type AgentKind = typeof agentKinds[number];
-type AgentProbe = {engine:AgentKind;label:string;found:boolean;runnable:boolean;reason?:string;command?:string;path?:string;version?:string;alreadyAdded?:boolean;available?:boolean;status?:string;models?:unknown;default_model?:string;default_thinking?:string};
 type Choice = { kind: AgentKind; enabled: boolean };
 type LocalSettings = {
   node_id: string;
@@ -169,10 +168,35 @@ const nodeUpdate = new NodeUpdate(line => runner?.stdin?.write(line), () => !!ru
 const skillCache = new SkillCacheControl();
 const folderReplies = new Map<string, (paths?: string[]) => void>();
 
-function folderRunner(user: unknown) {
+function localRunner(user: unknown) {
   if (!runner?.stdin?.writable || !runnerConfig || runnerConfig.user_id !== user ||
       authStore.publicSession()?.token !== runnerConfig.token) throw Error("Local device unavailable");
   return runner;
+}
+
+// Read from the authenticated running process. Never spawn a discovery CLI.
+let toolboxRead: {child: ChildProcess; id: string; result: Promise<unknown>; finish: (rows?: unknown[])=>void} | undefined;
+function toolboxStatus(user: unknown, node: unknown) {
+  const child = localRunner(user);
+  if (node !== settings.node_id) throw Error("Local device unavailable");
+  if (toolboxRead?.child === child) return toolboxRead.result;
+  const id = randomUUID().replaceAll("-", "");
+  let finish!: (rows?:unknown[])=>void;
+  const result = new Promise<unknown>((resolve,reject)=>{
+    const fail = () => finish();
+    const timer = setTimeout(fail,5000);
+    finish = rows => {
+      clearTimeout(timer);
+      child.off("exit",fail);
+      if (toolboxRead?.id===id) toolboxRead=undefined;
+      if (rows && runner===child && runnerConfig && runnerConfig.user_id===user && authStore.publicSession()?.token===runnerConfig.token) resolve(rows);
+      else reject(Error("Local toolbox unavailable"));
+    }
+    child.once("exit",fail);
+  });
+  toolboxRead={child,id,finish,result};
+  child.stdin!.write(JSON.stringify({toolbox_id:id})+"\n",err=>{if(err) finish();});
+  return result;
 }
 
 function folderRequest(child: ChildProcess, action: "list"|"add"|"remove"|"select"|"check", paths: string[] = []) {
@@ -195,7 +219,7 @@ function folderRequest(child: ChildProcess, action: "list"|"add"|"remove"|"selec
 
 async function recordSelection<T extends {local_files: {is_directory:boolean;path:string}[]}>(result:T) {
   const files = result.local_files.filter(f => !f.is_directory).map(f => f.path);
-  if (runner && files.length) await folderRequest(folderRunner(runnerConfig?.user_id), "select", files);
+  if (runner && files.length) await folderRequest(localRunner(runnerConfig?.user_id), "select", files);
   return result;
 }
 const folderPermissions = new FolderPermissions({ openExternal: url => shell.openExternal(url) });
@@ -207,36 +231,6 @@ const runnerBinary = () =>
   );
 const desktopSettingsPath = () => join(app.getPath("userData"), "desktop-settings.json");
 const currentReceiveDir = () => receiveDirectory(desktopSettingsPath(), app.getPath("downloads"));
-type AgentProbeOptions={localOnly?:boolean};
-function validateAgentProbeOptions(value:unknown):AgentProbeOptions|undefined {
-  if(value===undefined)return undefined;
-  if(!value||typeof value!=="object"||Object.getPrototypeOf(value)!==Object.prototype||Object.keys(value).some(key=>key!=="localOnly"))throw Error("无效的 Agent 扫描选项");
-  const {localOnly}=value as AgentProbeOptions;
-  if(localOnly!==undefined&&typeof localOnly!=="boolean")throw Error("无效的 Agent 扫描选项");
-  return {localOnly};
-}
-async function probeLocalAgents(options?:AgentProbeOptions): Promise<AgentProbe[]> {
-  const localOnly=options?.localOnly===true;
-  // Fast scans must not wait for a PAC lookup or any provider network query.
-  const proxy=localOnly?undefined:await providerProxy();
-  return new Promise((resolve,reject)=>{
-    execFile(runnerBinary(), localOnly?["-probe-agents","-probe-local-only"]:["-probe-agents"], {
-      env:{...runnerEnvironment(process.env),...(localOnly?proxyEnvironment():runnerProxy(proxy)),SKIFF_DESKTOP_DATA:app.getPath("userData")},
-      timeout:localOnly?5_000:15_000,maxBuffer:1024<<10,windowsHide:true,
-    },(error,stdout,stderr)=>{
-      if(error){
-        // An older runner may not understand the fast flag. Do not silently
-        // switch to a network scan: startup can fall back to configured agents,
-        // and the renderer can request a separate full scan.
-        if(localOnly&&/(?:flag provided but not defined|unknown flag).*probe-local-only/i.test(stderr))reject(Error("当前本机设备不支持快速扫描，请使用完整扫描。"));
-        else reject(Error(error.killed||error.code==="ETIMEDOUT"?"扫描本机 Agent 超时，请稍后重试。":"无法扫描本机 Agent，请检查 node-runner。"));
-        return;
-      }
-      try {const rows=JSON.parse(stdout) as AgentProbe[];resolve(rows.map(row=>({...row,alreadyAdded:settings.agents.some(a=>a.kind===row.engine)})));}
-      catch {reject(Error("无效的 Agent 探测结果"));}
-    });
-  });
-}
 async function changeReceiveDir(dir:string) {
   patchDesktopSettings(desktopSettingsPath(),{receiveDir:dir});
   await reloadRunningRunner();
@@ -321,26 +315,6 @@ async function startRunner() {
     runnerMessage = "请先登录并设置 SKIFF_RUNNER_BINARY。";
     return status();
   }
-  const engines: Record<string, { executable: string; args?: string[] }> =
-    JSON.parse(process.env.SKIFF_AGENT_CONFIG || "{}");
-  const selected: typeof engines = {};
-  let probes: AgentProbe[] | undefined;
-  try {
-    probes = await probeLocalAgents({localOnly:true});
-  } catch {
-    // A cold-start CLI scan must not prevent the node from connecting. The
-    // runner will resolve the configured engines and report their availability.
-  }
-  for (const a of settings.agents.filter((a) => a.enabled && agentKinds.includes(a.kind))) {
-    if (["codex","claude","gemini","agy"].includes(a.kind)) continue;
-    if (!probes) {
-      selected[a.kind] = engines[a.kind] || { executable: a.kind };
-      continue;
-    }
-    const probe = probes.find(p => p.engine === a.kind);
-    if (!probe || !(probe.available || (probe.found && probe.runnable))) continue;
-    selected[a.kind] = engines[a.kind] || { executable: probe.path || a.kind };
-  }
   const configPath = join(app.getPath("userData"), "runner-config.json"),
     stateDir = join(
       app.getPath("userData"),
@@ -359,15 +333,13 @@ async function startRunner() {
       build_number: desktopBuild.build_number,
       self_update: app.isPackaged && (process.platform === "win32" || process.platform === "darwin" && !storagePolicy.useMockKeychain),
       state_dir: stateDir,
-      engines: selected,
+      engines: {},
     }),
     { mode: 0o600 },
   );
   const activeConfig = runnerConfig;
   const gatewayProxy = await proxyFor(activeConfig.server).catch(()=>undefined);
-  // The server may authorize a previously disabled (or newly installed)
-  // external Agent after startup. Keep its local provider environment ready
-  // even before the first CLI is enabled.
+  // Managed tools may be installed or enabled after startup.
   const proxy = gatewayProxy || await providerProxy();
   const directHosts =
     !gatewayProxy && proxy ? [new URL(activeConfig.server).hostname] : [];
@@ -389,13 +361,22 @@ async function startRunner() {
   nodeUpdate.disconnect();
   child.once("exit", () => { if (runner === child) nodeUpdate.disconnect(); });
   child.stdin?.on("error",()=>{});
-  runnerMessage = probes
-    ? "node-runner 已启动；连接状态以云端注册表为准。"
-    : "启动时扫描本机 Agent 超时或失败，已先启动本机设备并将在后台继续探测。";
+  runnerMessage = "node-runner 已启动；连接状态以云端注册表为准。";
   child.stderr?.resume();
   if(child.stdout)createInterface({input:child.stdout}).on("line",line=>{
     if (line.startsWith("SKIFF_UPDATE ")) {
       if (runner === child && nodeUpdate.receive(line)) updateHealthy(true);
+      return;
+    }
+    if (line.startsWith("SKIFF_TOOLBOX ")) {
+      const prefix = "SKIFF_TOOLBOX "+toolboxRead?.id+" ";
+      if (child===runner && toolboxRead && line.startsWith(prefix)) {
+        try {
+          const rows=JSON.parse(line.slice(prefix.length));
+          if (Array.isArray(rows)) toolboxRead.finish(rows.map(({engine,managed,found,status,reason,progress})=>({engine,managed,found,status,reason,runnable:false,
+            progress:progress && {action:progress.action,bytes:progress.bytes,total:progress.total,error:progress.error}})));
+        } catch { toolboxRead?.finish(); }
+      }
       return;
     }
     if (line.startsWith("SKIFF_FOLDERS ")) {
@@ -514,7 +495,7 @@ function installIpc() {
     const local = chatFileDevice().node_id;
     if (!local || local !== nodeId) throw Error("Not on this device");
     const selected = checkChatPath(path);
-    await folderRequest(folderRunner(runnerConfig?.user_id), "check", [selected]);
+    await folderRequest(localRunner(runnerConfig?.user_id), "check", [selected]);
     if (revealChatPath(selected, nodeId, local) !== selected) throw Error("Local file changed");
     shell.showItemInFolder(selected);
   }, false, true);
@@ -533,15 +514,15 @@ function installIpc() {
     try{await sso.fetch(gateway()+"/api/logout",{method:"POST",credentials:"include",headers:{Origin:gateway(),"Content-Type":"application/json",...(value?{Authorization:"Bearer "+value.token}:{})},body:"{}"});}catch{/* Clearing the local credential is unconditional. */}
     await sso.clearStorageData({origin:gateway()});
   },true);
-  handle("skiff:working-folders-list", (user: unknown) => folderRequest(folderRunner(user),"list"), false, true);
+  handle("skiff:working-folders-list", (user: unknown) => folderRequest(localRunner(user),"list"), false, true);
   handle("skiff:working-folders-add", async (user: unknown) => {
-    const child = folderRunner(user);
+    const child = localRunner(user);
     const pick = await dialog.showOpenDialog(window!, {properties:["openDirectory","multiSelections"]});
-    if (child !== folderRunner(user)) throw Error("Login changed");
+    if (child !== localRunner(user)) throw Error("Login changed");
     return pick.canceled ? folderRequest(child,"list") : folderRequest(child,"add",pick.filePaths);
   }, false, true);
   handle("skiff:working-folders-remove", async (user: unknown, path: unknown) => {
-    const child = folderRunner(user);
+    const child = localRunner(user);
     if (typeof path !== "string" || !(await folderRequest(child,"list")).includes(path)) throw Error("Unknown folder");
     const zh = /^zh(?:[-_]|$)/i.test(systemLocale());
     const choice = await dialog.showMessageBox(window!, {
@@ -549,7 +530,7 @@ function installIpc() {
       detail: path + "\n" + (zh ? "此文件夹中的任务将停止，文件不会被删除。" : "Tasks in this folder will stop. Files will not be deleted."),
       buttons: zh ? ["取消","移除"] : ["Cancel","Remove"], cancelId:0, defaultId:0,
     });
-    if (child !== folderRunner(user)) throw Error("Login changed");
+    if (child !== localRunner(user)) throw Error("Login changed");
     return choice.response === 1 ? folderRequest(child,"remove",[path]) : folderRequest(child,"list");
   }, false, true);
   handle("skiff:folder-permissions-list", () => folderPermissions.list());
@@ -656,6 +637,7 @@ function installIpc() {
     clearUserAvatarCache(userAvatarCacheRoot, userId, keepSha256),
   );
   handle("skiff:runner-status", status);
+  handle("skiff:toolbox-status", toolboxStatus, false, true);
   handle("skiff:skill-cache-stats", () => skillCache.run(runnerBinary(), app.getPath("userData"), runner, false), true);
   handle("skiff:skill-cache-clear", () => skillCache.run(runnerBinary(), app.getPath("userData"), runner, true), true);
   handle("skiff:runner-start", startRunner, true);
@@ -790,12 +772,6 @@ function installIpc() {
   },true);
   handle("skiff:reset-receive-dir",()=>changeReceiveDir(app.getPath("downloads")),true);
   handle("skiff:reveal-received-file",(path:unknown)=>shell.showItemInFolder(revealableFile(currentReceiveDir(),path)));
-  // The runner needs the executable path locally; the renderer does not.
-  handle("skiff:probe-local-agents",async(options?:unknown)=>(await probeLocalAgents(validateAgentProbeOptions(options))).map(({path:_,...row})=>{
-    // A configured command can itself be an executable path.
-    if(row.command&&/[\\/]/.test(row.command))delete row.command;
-    return row;
-  }));
 }
 const pageServer = createPageServer({ webRoot, packaged: app.isPackaged, gateway, proxyFor });
 

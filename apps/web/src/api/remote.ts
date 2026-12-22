@@ -55,7 +55,7 @@ import {
   defaultScheduleLimits,
 } from "./models";
 import { desktop, type RunnerState } from "../desktop";
-import { cleanClientError, type RunnerNotice } from "./clientErrors";
+import type { RunnerNotice } from "./clientErrors";
 import { recentSessions } from "./sessions";
 import { mergeChatReceipt, mergeSessionDelta, mergeMessageChanges } from "./workspaceSync";
 import { parseResourceCard, reconcileResources } from "./messageResources";
@@ -236,13 +236,12 @@ export function createRemoteApi(base: string): SkiffApi {
         if(!started.running)throw Error("Local device unavailable");
         attempt.status="ready";
         if(retry)notifyRunner({zh:"本机设备已启用",en:"Local device started",failed:false});
-      } catch(e) {
+      } catch {
         if(!current())return;
         attempt.status="failed";
-        const scanFailed=cleanClientError(e,"en")==="Could not scan local agents. Please try again.";
         notifyRunner({
-          zh:scanFailed?"无法扫描本机智能体，可在设备中重试。":"本机设备启动失败，可在设备中重试。",
-          en:scanFailed?"Could not scan local agents. Retry in Devices.":"Could not start the local device. Retry in Devices.",
+          zh:"本机设备启动失败，可在设备中重试。",
+          en:"Could not start the local device. Retry in Devices.",
           failed:true,
         });
       }
@@ -410,7 +409,6 @@ export function createRemoteApi(base: string): SkiffApi {
       local: n.node_id===localNodeId,
       device_type: n.device_type as DeviceType,
       node_update: n.node_update,
-      auto_update: n.auto_update === true,
       update_status: n.update_status,
       os_version: typeof n.os_version === "string" && n.os_version.trim() ? n.os_version.trim() : undefined,
       supports_agents: Boolean(n.supports_agents),
@@ -426,7 +424,7 @@ export function createRemoteApi(base: string): SkiffApi {
       working_folders: n.working_folders,
       default_worker_engine: n.default_worker_engine || null,
       tools:Array.isArray(n.tools) ? n.tools : isCloudNode(n) ? [] : undefined,
-      agent_probes:publicAgentProbes(n.agent_probes),
+      agent_probes:desktop?.isDesktop && n.device_type==="desktop" && !Array.isArray(n.agent_probes) ? undefined : publicAgentProbes(n.agent_probes),
       agents: (n.agents || []).map((a: Row) => ({
         agent_id:agentId(n.node_id,a.engine),record_id:a.id,kind:a.engine,name:a.name,enabled:a.enabled,auth_status:a.auth_status,ready:a.ready,runnable:a.runnable??n.agent_probes?.find((p:Row)=>p.engine===a.engine)?.runnable,reason:a.reason||n.agent_probes?.find((p:Row)=>p.engine===a.engine)?.reason,quota:a.quota??undefined,model:a.model??null,thinking:a.thinking??null,
       })),
@@ -726,9 +724,6 @@ export function createRemoteApi(base: string): SkiffApi {
         await write("/nodes/"+encodeURIComponent(a.node_id)+"/agents/"+encodeURIComponent(agent.record_id),"PATCH",{model:agent.model||"",thinking:agent.thinking||""});
         break;
       }
-      case "node.auto-update":
-        await write("/nodes/"+encodeURIComponent(a.node_id),"PATCH",{auto_update:a.enabled});
-        break;
       case "node.rename":
         await write("/nodes/"+encodeURIComponent(a.node_id),"PATCH",{alias:a.alias});
         break;

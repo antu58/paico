@@ -429,7 +429,10 @@ type desktopCacheMaintenance struct {
 }
 
 func lockDesktopCache(state *os.Root) (*os.File, error) {
-	const name = ".skill-cache.lock"
+	return lockStateFile(state, ".skill-cache.lock")
+}
+
+func lockStateFile(state *os.Root, name string) (*os.File, error) {
 	// The inode is stable and never removed, so an OS-released lock also
 	// handles killed runners without unsafe stale-PID/lockfile heuristics.
 	info, err := state.Lstat(name)

@@ -1,5 +1,4 @@
-.cloud-accounts, .cloud-fields { display:grid; gap:16px; min-width:0; }
-.cloud-accounts .section { margin-block:0; }
+.cloud-fields { display:grid; gap:16px; min-width:0; }
 .cloud-fields .field { margin:0; }
 .cloud-fields :is(input,select) { width:100%; min-width:0; }
 .cloud-account-row, .cloud-choice { display:flex; gap:8px; align-items:center; min-width:0; }
@@ -24,14 +23,6 @@
 .modal-title h2:has(.service-mark) { display:flex; align-items:center; gap:7px; }
 .cloud-services .cloud-choice span { flex:1; }
 .cloud-services .cloud-choice:not(:has(.service-mark)) span { margin-left:32px; }
-.cloud-picker .field > .service-mark { position:absolute; bottom:22px; transform:translateY(50%); left:12px; pointer-events:none; }
-.cloud-picker .service-mark + select { padding-left:40px; }
-.cloud-choice.cloud-default { border-radius:16px; padding:0 15px; background:var(--profile-card,var(--floating-bg)); color:var(--muted); }
-.cloud-choice.cloud-default:not(:disabled):hover { background:var(--hover); }
-.cloud-default > span { min-width:0; flex:1; }
-.cloud-default > span > span { display:grid; grid-template-columns:max-content minmax(0,1fr); gap:12px; min-height:44px; align-items:center; padding-block:8px; }
-.cloud-default > span > span + span { border-top:1px solid var(--profile-separator,var(--line)); }
-.cloud-default bdi { color:var(--text); font-weight:500; font-size:15px; text-align:right; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .cloud-choice:disabled { opacity:1; cursor:default; }
 .cloud-choice:not(:disabled):hover, .cloud-key-edit:hover { color:var(--muted); }
 .cloud-key-edit { overflow-wrap:anywhere; }

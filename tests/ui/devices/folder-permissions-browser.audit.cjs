@@ -71,10 +71,11 @@ async function audit({page,app,open,control,shot},platform,lang,width,theme) {
   assert.match(await sys.innerText(),/检查 · 失败|Failed/);
   await work.locator(".icon-button").press("Enter");
   const dialog=page.getByRole("dialog");
-  await dialog.getByText(/写入保护|write protection/).waitFor();
+  const help=page.locator(".agent-help-popup");
+  await help.getByText(/受系统保护|system permissions/).waitFor();
   if(electron)await photo("help");
   await page.keyboard.press("Escape");
-  await dialog.waitFor({state:"hidden"});
+  await help.waitFor({state:"hidden"});
   await toggle.click();
   assert.equal(await sys.locator("li").count(),0);
   await toggle.click();

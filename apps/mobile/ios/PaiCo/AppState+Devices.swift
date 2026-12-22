@@ -76,13 +76,6 @@ extension AppState {
             workspace.nodes[index].update_status = "checking"
         }
     }
-    func setAutoUpdate(_ node: Node, enabled: Bool) async -> Bool {
-        await perform {
-            guard let index = workspace.nodes.firstIndex(where: { $0.id == node.id && $0.created_at == node.created_at && $0.canUpdateClient }) else { throw SkiffError.invalidInput }
-            try await endpoint.autoUpdate(self, nodeID: node.id, index: index, value: enabled)
-            try await reload(refreshNodes: true)
-        }
-    }
     func renameNode(nodeID: String, alias: String) async -> Bool {
         await perform {
             guard let index = workspace.nodes.firstIndex(where: { $0.id == nodeID }) else {

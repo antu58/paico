@@ -551,6 +551,40 @@ private struct NodeQuotaRow: View {
     }
 }
 
+struct DeviceHelpHeading: View {
+    @EnvironmentObject private var p: Preferences
+    @State private var open = false
+    let title: String
+    let label: String
+    let question: String
+    let message: String
+    var identifier: String?
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Text(title)
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(SkiffTheme.muted)
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityIdentifier(identifier ?? title)
+            Button { open = true } label: {
+                Image(systemName: "questionmark.circle")
+                    .font(.body)
+                    .foregroundStyle(SkiffTheme.muted)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(label)
+            .alert(question, isPresented: $open) {
+                Button(p.text("关闭", "Close"), role: .cancel) {}
+            } message: {
+                Text(message)
+            }
+        }
+    }
+}
+
 struct NodeDetail: View {
     @EnvironmentObject private var p: Preferences
     @EnvironmentObject private var state: AppState
@@ -561,7 +595,6 @@ struct NodeDetail: View {
     @State private var editingAgent: NodeAgent?
     @State private var maintenance: DeviceMaintenance?
     @State private var managingAgents = false
-    @State private var agentHelp = false
     @State private var deletingAgent: NodeAgent?
     @State private var confirmDeletion = false
     @State private var renaming = false
@@ -643,7 +676,10 @@ struct NodeDetail: View {
 
                     if node.type == "desktop", node.isOwnedPersistentDevice {
                         VStack(alignment: .leading, spacing: 10) {
-                            SkiffSectionHeader(p.text("工作文件夹授权", "Working folders"))
+                            DeviceHelpHeading(title: p.text("工作文件夹授权", "Working folders"),
+                                label: p.text("工作文件夹使用说明", "About working folders"),
+                                question: p.text("派派能在哪里启动任务？", "Where can Pai start tasks?"),
+                                message: p.text("派派只能在已添加的工作文件夹内启动任务。访问受系统保护的位置时，可能还需另行授权。", "Pai can start tasks only in folders you add. Access to protected locations may require additional system permissions."))
                             SkiffGroupedCard {
                                 VStack(alignment: .leading, spacing: 8) {
                                     ForEach(node.working_folders ?? [], id: \.self) { path in
@@ -671,25 +707,11 @@ struct NodeDetail: View {
                     if !node.isCloud, node.supportsAgents {
                         VStack(alignment: .leading, spacing: 10) {
                             HStack(spacing: 0) {
-                                Text(p.text("智能体", "Agents"))
-                                    .font(.footnote.weight(.semibold))
-                                    .foregroundStyle(SkiffTheme.muted)
-                                    .accessibilityAddTraits(.isHeader)
-                                Button { agentHelp = true } label: {
-                                    Image(systemName: "questionmark.circle")
-                                        .font(.body)
-                                        .foregroundStyle(SkiffTheme.muted)
-                                        .frame(width: 44, height: 44)
-                                        .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel(p.text("智能体使用说明", "About agents"))
-                                .alert(p.text("智能体有什么用？", "What do agents do?"), isPresented: $agentHelp) {
-                                    Button(p.text("关闭", "Close"), role: .cancel) {}
-                                } message: {
-                                    Text(p.text("启用智能体后，派派就能使用这台电脑工作，比如运行项目、整理文件。要处理电脑上的文件，请先在这台电脑上添加对应的工作文件夹。",
+                                DeviceHelpHeading(title: p.text("智能体", "Agents"),
+                                    label: p.text("智能体使用说明", "About agents"),
+                                    question: p.text("智能体有什么用？", "What do agents do?"),
+                                    message: p.text("启用智能体后，派派就能使用这台电脑工作，比如运行项目、整理文件。要处理电脑上的文件，请先在这台电脑上添加对应的工作文件夹。",
                                                 "Enable an agent so Pai can run projects or organize files on this computer. To work with its files, add the relevant work folder on that computer first."))
-                                }
                                 Spacer(minLength: 8)
                                 if node.canManageExternalAgents {
                                     Button { managingAgents = true } label: {
@@ -882,31 +904,12 @@ private struct ClientUpdateView: View {
                                 Text(version).font(.subheadline).foregroundStyle(SkiffTheme.muted)
                             }
                         }.padding(16)
-                        if node.supportsClientUpdate {
-                            SkiffHairlineDivider()
-                            Toggle(p.text("自动更新", "Automatic updates"), isOn: Binding(
-                                get: { node.auto_update == true },
-                                set: { value in Task {
-                                    guard let current = target.device(in: state) else { return }
-                                    _ = await state.setAutoUpdate(current, enabled: value)
-                                } }
-                            ))
-                            .tint(SkiffTheme.accent)
-                            .padding(16)
-                            .disabled(state.busy || !node.canUpdateClient)
-                            .accessibilityIdentifier("node-auto-update")
-                        }
                     }
                     if let status = status(node) {
                         HStack {
                             if node.online && node.updating { ProgressView().controlSize(.small) }
                             Text(status)
                         }.font(.subheadline)
-                    }
-                    if node.canUpdateClient {
-                        Text(p.text("有新版本时，电脑空闲后会更新。只重启派派协作，不重启电脑。",
-                                    "If an update is available, it will install when the computer is idle. Only PaiCo will restart."))
-                            .font(.footnote).foregroundStyle(SkiffTheme.muted)
                     }
                 }.padding(16)
             }

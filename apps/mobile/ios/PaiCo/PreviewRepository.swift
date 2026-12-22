@@ -677,9 +677,6 @@ final class PreviewRepository: WorkspaceRepository {
     }
 
     func checkClientUpdate(_ state: AppState, nodeID: String) async throws {}
-    func autoUpdate(_ state: AppState, nodeID: String, index: Int, value: Bool) async throws {
-        state.workspace.nodes[index].auto_update = value
-    }
     func renameNode(_ state: AppState, nodeID: String, index: Int, value: String) async throws {
         state.workspace.nodes[index].alias = value
     }

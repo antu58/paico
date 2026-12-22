@@ -11,14 +11,6 @@ const first=join(profile,"first");
 mkdirSync(first,{recursive:true});
 const agents=["codex","claude","agy","zcode","gemini","copilot","cursor","kimi"].map(kind=>({kind,enabled:true}));
 writeFileSync(join(profile,"runner-settings.json"),JSON.stringify({node_id:"fixture-node",agents,allowed_repos:[first],extra:"keep"}));
-const probes=[
-  {engine:"codex",found:true,runnable:true,available:true},
-  {engine:"gemini",found:true,runnable:true},
-  {engine:"agy",available:true,found:true,runnable:false},
-  {engine:"zcode",found:true,runnable:true},
-  ...["copilot","cursor","kimi"].map(engine=>({engine,found:true,runnable:true})),
-  {engine:"claude",found:true,runnable:false,available:false},
-];
 writeFileSync(process.env.SKIFF_RUNNER_BINARY,"");
 const read=(file)=>JSON.parse(readFileSync(join(profile,file),"utf8"));
 const configurations=[], stops=[], environments=[];
@@ -36,23 +28,12 @@ serverSettings.resolveProxy=async(settings,url,...args)=>{
   return resolveProxy(settings,url,...args);
 };
 let child;
-let probeFailure;
-let probeStderr="";
-const probeCalls=[];
+let scans=0;
 const spawn=childProcess.spawn, execFile=childProcess.execFile;
-childProcess.execFile=(file,args,options,callback)=>{
-  if(file!==process.env.SKIFF_RUNNER_BINARY)return execFile(file,args,options,callback);
-  const localOnly=args.includes("-probe-local-only");
-  probeCalls.push({localOnly,proxyCount:proxyTargets.length});
-  assert.deepEqual(args,localOnly?["-probe-agents","-probe-local-only"]:["-probe-agents"]);
-  assert.equal(options.env.SKIFF_DESKTOP_DATA,profile);
-  assert.equal(options.timeout,localOnly?5_000:15_000);
-  assert.ok(options.maxBuffer>=1024<<10);
-  if(!localOnly)assert.deepEqual(proxyTargets.slice(-2),["https://generativelanguage.googleapis.com/","https://api.openai.com/"]);
-  for(const key of ["HTTP_PROXY","HTTPS_PROXY","ALL_PROXY","http_proxy","https_proxy","all_proxy"])assert.equal(options.env[key],localOnly?"":proxy);
-  for(const key of ["SKIFF_TOKEN","SKIFF_LLM_TOKEN","SKIFF_DEFAULT_PI_FIXTURE"])assert.equal(Object.hasOwn(options.env,key),false);
-  assert.equal(options.env.OPENAI_API_KEY,"external-fixture-key");
-  callback(probeFailure??null,probeFailure?"":JSON.stringify(probes),probeStderr);
+childProcess.execFile=(file,...args)=>{
+  if(file!==process.env.SKIFF_RUNNER_BINARY)return execFile(file,...args);
+  scans++;
+  throw Error("Unexpected discovery process");
 };
 childProcess.spawn=(file,args,options)=>{
   if(file!==process.env.SKIFF_RUNNER_BINARY)return spawn(file,args,options);
@@ -68,7 +49,7 @@ childProcess.spawn=(file,args,options)=>{
 async function check(window){
   await assertDesktopUserData({evaluate:fn=>fn({app})},profile);
   const invoke=(method,...args)=>window.webContents.executeJavaScript(`window.skiffDesktop.${method}(${args.map(JSON.stringify).join(",")})`);
-  for(const method of ["allowedRepos","addAllowedRepo","removeAllowedRepo","selectDirectory"])
+  for(const method of ["probeLocalAgents","allowedRepos","addAllowedRepo","removeAllowedRepo","selectDirectory"])
     assert.equal(await window.webContents.executeJavaScript(`typeof window.skiffDesktop.${method}`),"undefined");
   const legacy=await invoke("runnerStatus");
   assert.equal(legacy.node_id,"fixture-node");
@@ -78,33 +59,32 @@ async function check(window){
   assert.equal(read("runner-settings.json").extra,"keep");
   assert.equal(typeof await window.webContents.executeJavaScript("window.skiffDesktop.appVersion"),"string");
   const connection=await invoke("serverSettings");
-  const beforeFast=proxyTargets.length;
-  const fastRows=await invoke("probeLocalAgents",{localOnly:true});
-  assert.deepEqual(probeCalls.at(-1),{localOnly:true,proxyCount:beforeFast});
-  assert.equal(proxyTargets.length,beforeFast,"local-only scan must not look up a system proxy");
-  const fullRows=await invoke("probeLocalAgents",{localOnly:false});
-  assert.deepEqual(fullRows,fastRows);
-  assert.equal(probeCalls.at(-1).localOnly,false);
-  assert.equal(proxyTargets.length,beforeFast+2);
-  const beforeInvalid=probeCalls.length;
-  for(const invalid of [null,true,"true",[],{localOnly:"true"},{localOnly:null},{localOnly:true,extra:true}])
-    await assert.rejects(invoke("probeLocalAgents",invalid),/无效的 Agent 扫描选项/);
-  assert.equal(probeCalls.length,beforeInvalid);
   await invoke("storeAuthSession",{gateway:connection.baseUrl,clientId:connection.clientId,token:"fixture",email:"fixture@example.invalid",loginId:"fixture-login",expiresAt:Date.now()+3600000});
   await invoke("configureRunner",{server:connection.baseUrl,user_id:"a".repeat(32),token:"fixture",agents});
-  const beforeStart=proxyTargets.length;
   await invoke("startRunner");
-  assert.deepEqual(probeCalls.slice(beforeInvalid),[{localOnly:true,proxyCount:beforeStart}],"runner startup only performs the local scan");
   assert.equal(configurations.length,1);
   const config=configurations[0];
   assert.equal(config.node_id,"fixture-node");
   assert.equal(Object.hasOwn(config,"allowed_repos"),false);
-  assert.deepEqual(config.engines,{
-    zcode:{executable:"zcode"},
-    copilot:{executable:"copilot"}, cursor:{executable:"cursor"}, kimi:{executable:"kimi"},
-  });
+  assert.deepEqual(config.engines,{});
   assert.deepEqual(read("runner-settings.json").agents,agents);
   const account="a".repeat(32);
+  const requests=[];
+  child.stdin.on("data",line=>{
+    const {toolbox_id:id}=JSON.parse(String(line));
+    if(!id)return;
+    requests.push(id);
+    const payload=[{engine:"codex",managed:true,found:false,status:"not_installed",path:profile,command:"private"}];
+    setTimeout(()=>child.stdout.write("SKIFF_TOOLBOX "+id+" "+JSON.stringify(payload)+"\n"),50);
+  });
+  await assert.rejects(invoke("toolboxStatus","other","fixture-node"),/Local device unavailable/);
+  await assert.rejects(invoke("toolboxStatus",account,"other"),/Local device unavailable/);
+  const readStatus=()=>invoke("toolboxStatus",account,"fixture-node");
+  const [one,two]=await Promise.all([readStatus(),readStatus()]);
+  assert.deepEqual(one,two);
+  assert.equal(requests.length,1);
+  assert.equal(one[0].status,"not_installed");
+  assert.ok(!Object.hasOwn(one[0],"path")&&!Object.hasOwn(one[0],"command"));
   const folders=[];
   const selected=new Set();
   let revealed;
@@ -152,38 +132,6 @@ async function check(window){
   assert.deepEqual(read("runner-settings.json").allowed_repos,[first]);
   assert.equal(read("runner-settings.json").node_id,"fixture-node");
 
-  const fallbackAgents=agents.map(agent=>({...agent,enabled:agent.kind!=="zcode"}));
-  for(const mode of ["timeout","failure","old runner"]){
-    const timedOut=mode==="timeout",oldRunner=mode==="old runner";
-    const hidden="fixture private command: "+process.env.SKIFF_RUNNER_BINARY;
-    probeFailure=Object.assign(Error(hidden),{killed:timedOut,code:timedOut?null:oldRunner?2:"ENOENT"});
-    probeStderr=oldRunner?"flag provided but not defined: -probe-local-only":"";
-    let callsBefore=probeCalls.length;
-    await assert.rejects(invoke("probeLocalAgents",{localOnly:oldRunner}),error=>{
-      assert.match(error.message,oldRunner?/不支持快速扫描，请使用完整扫描/:timedOut?/扫描本机 Agent 超时，请稍后重试/:/无法扫描本机 Agent/);
-      assert.doesNotMatch(error.message,/fixture private command|fixture-runner/);
-      return true;
-    });
-    assert.equal(probeCalls.length,callsBefore+1,"unsupported local flag must not fall back to a blocking full scan");
-    await invoke("configureRunner",{server:connection.baseUrl,user_id:"a".repeat(32),token:"fixture",agents:fallbackAgents});
-    callsBefore=probeCalls.length;
-    const fallback=await invoke("startRunner");
-    assert.equal(probeCalls.length,callsBefore+1);assert.equal(probeCalls.at(-1).localOnly,true);
-    assert.equal(fallback.running,true);
-    assert.match(fallback.message,/已先启动本机设备/);
-    assert.equal(fallback.message,(await invoke("runnerStatus")).message);
-    assert.deepEqual(configurations.at(-1).engines,{
-      copilot:{executable:"copilot"}, cursor:{executable:"cursor"}, kimi:{executable:"kimi"},
-    });
-    await invoke("stopRunner");
-  }
-  assert.equal(configurations.length,4);
-  assert.equal(stops.length,4);
-
-  // An empty selection must retain the provider proxy and
-  // locally configured external credentials for later server authorization.
-  probeFailure=undefined;
-  probeStderr="";
   const emptySelection=agents.map(agent=>({...agent,enabled:false}));
   const configure=(choices,token="fixture")=>invoke("configureRunner",{server:connection.baseUrl,user_id:"a".repeat(32),token,agents:choices});
   await configure(emptySelection);
@@ -212,17 +160,24 @@ async function check(window){
   assert.equal((await configure(emptySelection,"new-fixture-token")).running,true);
   assert.deepEqual((await invoke("runnerStatus")).agents,emptySelection);
   assert.equal(child,active);
-  assert.equal(configurations.length,5);
-  assert.equal(stops.length,4);
+  assert.equal(configurations.length,2);
+  assert.equal(stops.length,1);
   assert.equal(read("runner-settings.json").extra,"keep");
-  // Changing the account still uses the existing stop-before-start path.
+  // Switching accounts must reject a status read already sent to the old child.
+  await configure(emptySelection);
+  const sent=new Promise(resolve=>active.stdin.once("data",resolve));
+  const pending=assert.rejects(readStatus(),/Local toolbox unavailable/);
+  await sent;
   await invoke("configureRunner",{server:connection.baseUrl,user_id:"b".repeat(32),token:"another-account",agents:emptySelection});
-  assert.equal(configurations.length,6);
-  assert.equal(stops.length,5);
+  await pending;
+  await assert.rejects(readStatus(),/Local device unavailable/);
+  assert.equal(configurations.length,3);
+  assert.equal(stops.length,2);
   assert.equal(configurations.at(-1).user_id,"b".repeat(32));
   assert.notEqual(child,active);
   await invoke("stopRunner");
-  assert.equal(stops.length,6);
+  assert.equal(stops.length,3);
+  assert.equal(scans,0);
 }
 app.once("browser-window-created",(_event,window)=>window.webContents.once("did-finish-load",()=>check(window).then(()=>app.quit(),error=>{console.error(error);app.exit(1);})));
 require("../dist/main");

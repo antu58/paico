@@ -39,25 +39,15 @@ internal fun BoxScope.UpdateDot() {
 @Composable
 internal fun ClientUpdateSheet(model: AppModel, node: Node, close: () -> Unit) {
     CloudSheet(model, model.t("客户端更新", "Client update"), close, closeTag = "update-close") {
-        Column(Modifier.fillMaxWidth().background(linear.panel, LinearTokens.lg).padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Column(Modifier.weight(1f)) {
-                    Text(model.nodeDisplayName(node), style = MaterialTheme.typography.titleMedium, color = linear.ink)
-                    Text(if (node.device_type == "desktop") model.t("派派协作桌面端", "PaiCo desktop") else model.t("无头客户端", "Headless client"),
-                        style = MaterialTheme.typography.bodySmall, color = linear.secondary)
-                }
-                Text(node.node_update?.client_version?.takeIf { it.isNotBlank() } ?: model.t("版本未知", "Version unknown"),
-                    style = MaterialTheme.typography.bodyMedium, color = linear.ink)
+        Row(Modifier.fillMaxWidth().background(linear.panel, LinearTokens.lg).padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.weight(1f)) {
+                Text(model.nodeDisplayName(node), style = MaterialTheme.typography.titleMedium, color = linear.ink)
+                Text(if (node.device_type == "desktop") model.t("派派协作桌面端", "PaiCo desktop") else model.t("无头客户端", "Headless client"),
+                    style = MaterialTheme.typography.bodySmall, color = linear.secondary)
             }
-            if (node.supportsUpdate) {
-                HorizontalDivider(color = linear.floatingDivider)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(model.t("自动更新", "Automatic updates"), Modifier.weight(1f), color = linear.ink)
-                    LinearSwitch(checked = node.auto_update, onCheckedChange = { model.autoUpdate(node, it) },
-                        enabled = !model.busy && !node.updating, modifier = Modifier.testTag("node-auto-update"))
-                }
-            }
+            Text(node.node_update?.client_version?.takeIf { it.isNotBlank() } ?: model.t("版本未知", "Version unknown"),
+                style = MaterialTheme.typography.bodyMedium, color = linear.ink)
         }
         val status = node.updateMessage(model)
         val note = when {
@@ -65,11 +55,10 @@ internal fun ClientUpdateSheet(model: AppModel, node: Node, close: () -> Unit) {
             !node.online -> model.t("电脑上线后即可检查更新。", "Reconnect this computer to check for updates.")
             node.updating -> model.t("可以先关闭此面板，更新会继续。", "You can close this panel while the update continues.")
             !node.canUpdateClient -> model.t("请等待智能体维护完成。", "Wait for agent maintenance to finish.")
-            else -> model.t("如有新版本，将在电脑空闲时更新。只重启应用，不重启电脑。",
-                "Updates install when idle. Only the app restarts, not the computer.")
+            else -> null
         }
         if (status != null && !node.updating) Text(status, color = linear.ink)
-        Text(note, style = MaterialTheme.typography.bodySmall, color = linear.secondary)
+        if (note != null) Text(note, style = MaterialTheme.typography.bodySmall, color = linear.secondary)
         if (node.supportsUpdate) LinearPrimaryButton({ model.updateClient(node) }, Modifier.fillMaxWidth().testTag("check-update"),
             enabled = !model.busy && node.canUpdateClient) {
             Text(if (node.updating && status != null) status else model.t("检查并更新", "Check and update"))

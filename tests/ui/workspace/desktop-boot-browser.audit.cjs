@@ -36,7 +36,7 @@ async function run(){
             runnerStatus:async()=>runner,
             configureRunner:async()=>runner,
             startRunner:async()=>({...runner,running:true}),
-            probeLocalAgents:async({localOnly}={})=>localOnly?[{engine:"codex",found:true,runnable:true,available:true,version:"1.0",models:[{id:"fixture/model"}]}]:[],
+            toolboxStatus:async()=>{window.unexpectedRead=true;throw Error("Offline");},
             readAvatarCache:async()=>null,writeAvatarCache:async()=>true,
           };
           window.sawLogin=false;
@@ -80,12 +80,14 @@ async function run(){
         if(width===1440){
           await screen.locator(".rail").getByRole("button",{name:lang==="zh"?"设备":"Devices",exact:true}).click();
           await screen.locator(".device-node-card").getByText("MacBook Pro",{exact:true}).waitFor();
-          await screen.getByRole("button",{name:lang==="zh"?"管理智能体":"Manage agents"}).click();
-          await page.getByRole("dialog").getByText("1.0",{exact:true}).waitFor();
-          const scanFile=join(out,`offline-scan-${theme}-${lang}-${width}.png`);
-          await page.screenshot({path:scanFile,animations:"disabled"});
-          console.log(scanFile);
-          await page.getByRole("dialog").getByRole("button",{name:lang==="zh"?"完成":"Done",exact:true}).click();
+          await screen.locator(".device-node-card").first().click();
+          await screen.getByRole("button",{name:lang==="zh"?"添加智能体":"Add agent"}).click();
+          const dialog=page.getByRole("dialog");
+          await dialog.getByText(/设备离线|Reconnect the device/).waitFor();
+          assert.doesNotMatch(await dialog.innerText(),/扫描|Rescan|Not scanned/);
+          assert.equal(await page.evaluate(()=>!!window.unexpectedRead),false);
+          await page.screenshot({path:join(out,`offline-agents-${theme}-${lang}-${width}.png`),animations:"disabled"});
+          await page.keyboard.press("Escape");
         }
         networkReady=true;
         await page.evaluate(()=>{window.fixtureOnline=true;window.dispatchEvent(new Event("online"));});

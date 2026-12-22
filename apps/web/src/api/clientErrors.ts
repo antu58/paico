@@ -23,9 +23,6 @@ export function cleanClientError(error: unknown, lang: Lang): string {
   if (!message || /Error invoking remote method/i.test(message)) {
     return lang === "zh" ? "操作暂时失败，请重试。" : "Something went wrong. Please try again.";
   }
-  if (message === "无法扫描本机 Agent" || message === "无法扫描本机智能体") {
-    return lang === "zh" ? "无法扫描本机智能体，请重试。" : "Could not scan local agents. Please try again.";
-  }
   if (message.startsWith("invalid device alias")) {
     return lang === "zh" ? "设备名称最多 60 个字符，不能包含换行或控制字符。" : "Device names can have at most 60 characters and no line breaks or control characters.";
   }

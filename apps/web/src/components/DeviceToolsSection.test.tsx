@@ -59,7 +59,7 @@ it("resumes the GitHub challenge once and closes without canceling the completed
   });
   const cancel=vi.spyOn(client,"cancelDeviceToolLogin");
   await act(async()=>root.render(<DeviceToolsSection node={node} client={client} lang="en"/>));
-  await act(async()=>host.querySelector("button")!.click());
+  await act(async()=>host.querySelector<HTMLButtonElement>(".device-tool button")!.click());
   await act(async()=>{
     document.dispatchEvent(new Event("visibilitychange"));
     window.dispatchEvent(new Event("focus"));
@@ -79,7 +79,7 @@ it("cancels a delayed start on unmount, and refuses other origins and URL parame
   vi.spyOn(client,"startDeviceToolLogin").mockReturnValue(new Promise(done=>{resolve=done;}));
   const cancel=vi.spyOn(client,"cancelDeviceToolLogin");
   await act(async()=>root.render(<DeviceToolsSection node={node} client={client} lang="zh"/>));
-  act(()=>host.querySelector("button")!.click());
+  act(()=>host.querySelector<HTMLButtonElement>(".device-tool button")!.click());
   act(()=>root.render(null));
   await act(async()=>resolve(session));
   expect(cancel).toHaveBeenCalledWith(node.node_id,session.session_id);
@@ -93,7 +93,8 @@ it("does not offer a sign-in for a missing CLI",async()=>{
   const node=(await client.load()).nodes.find(n=>n.node_id==="node-linux")!;
   await act(async()=>root.render(<DeviceToolsSection node={{...node,online:true}} client={client} lang="zh"/>));
   expect(host.textContent).toContain("未安装");
-  expect(host.querySelector("button")).toBeNull();
+  expect(host.querySelector(".device-tool button")).toBeNull();
+  expect(host.querySelector('[aria-label="第三方工具使用说明"]')).not.toBeNull();
 });
 
 it("copies again inside a nested device dialog and recovers from clipboard denial", async()=>{
