@@ -102,11 +102,16 @@ function Choice(props:Chat|Execution){
 
 type PickerProps=Omit<Props,"revision">&{
   bot:string;title:string;cache:CloudDirectory;target?:EffectiveModel;accounts:CloudAccount[];version?:string;
+  fixedSource?:string;
   reading:boolean;failed:boolean;reload:()=>void;close:()=>void;
   save:(selection:CloudSelection)=>Promise<boolean>;saved:()=>void;
 };
 
-function Picker({client,lang,title,cache,bot,target,accounts,version,reading,failed,offline,reload,close,save,saved}:PickerProps){
+export function AgentModelPicker(props:Omit<PickerProps,"bot"|"fixedSource">&{fixedSource:string}){
+  return <Picker key={props.fixedSource} {...props} bot="" target={props.target?.account_id===props.fixedSource?props.target:undefined}/>;
+}
+
+function Picker({client,lang,title,cache,bot,target,accounts,version,reading,failed,offline,reload,close,save,saved,fixedSource}:PickerProps){
   const t=cloudText(lang);
   const anchor=useRef<HTMLButtonElement>(null);
   const [menu,expand]=useState(false);
@@ -121,8 +126,8 @@ function Picker({client,lang,title,cache,bot,target,accounts,version,reading,fai
   useEffect(()=>{live.current=true;return ()=>{live.current=false;};},[]);
   const base=JSON.stringify([target?.status,target?.inherited,target?.account_id,target?.model,target?.thinking.state,target?.thinking.value]);
   const conflict=draft&&draft.base!==base;
-  const options=accounts.filter(a=>a.status==="ready"&&a.kind&&a.display_name);
-  const choice=draft?.choice??{account_id:target?.account_id??"",model:target?.model??"",thinking:target?.status==="ready"?levelOf(target.thinking):undefined};
+  const options=accounts.filter(a=>a.status==="ready"&&a.kind&&a.display_name&&(fixedSource===undefined||a.id===fixedSource));
+  const choice=draft?.choice??{account_id:fixedSource??target?.account_id??"",model:target?.model??"",thinking:target?.status==="ready"?levelOf(target.thinking):undefined};
   const account=options.find(a=>a.id===choice.account_id);
   const purpose=bot?"chat":"exec";
   const key=account&&directoryKey({...account,revision:version,purpose});
@@ -213,6 +218,7 @@ function Picker({client,lang,title,cache,bot,target,accounts,version,reading,fai
       <button disabled={!valid} className="primary" onClick={submit}>{saving?t("保存中…","Saving…"):t("保存","Save")}</button>
     </>}>
     <div className="cloud-picker">
+      {fixedSource===undefined&&<>
       <h3>{source}</h3>
       <button ref={anchor} className="user-source" aria-haspopup="menu" aria-expanded={menu}
         disabled={locked||!options.length} onClick={()=>expand(!menu)}>
@@ -233,6 +239,7 @@ function Picker({client,lang,title,cache,bot,target,accounts,version,reading,fai
             filter("");force.current=false;retry(0);edit({account_id:a.id,model:""});
           }}><Mark kind={a.kind}/><bdi>{a.display_name}</bdi>{account===a&&<Check size={17}/>}</button>)}</div>
       </Popover>}
+      </>}
       <h3>{t("模型","Model")}</h3>
       {rows.length>4&&<label className="user-search"><Search size={16}/><input type="search" value={search} disabled={saving}
         aria-label={t("搜索模型","Search models")} placeholder={t("搜索模型","Search models")} onChange={e=>filter(e.target.value)}/></label>}

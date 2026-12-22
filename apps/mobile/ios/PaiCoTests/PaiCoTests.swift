@@ -6,6 +6,43 @@ import CryptoKit
 import ImageIO
 @testable import PaiCo
 
+final class CloudAgentListTests: XCTestCase {
+    @MainActor func testSourceRows() async throws {
+        let preferences = Preferences(defaults: SkiffStorage(mode: .isolatedFresh).defaults)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previous = scene.windows.first { $0.isKeyWindow }
+        let window = UIWindow(windowScene: scene)
+        defer { window.isHidden = true; previous?.makeKeyAndVisible() }
+        for language in [Language.zh, .en] {
+            preferences.language = language
+            let rows = [
+                CloudAgentRow(id: "a", name: "OpenAI", mark: .chatGPT, model: "Model A", effort: preferences.text("高", "High"), enabled: true),
+                CloudAgentRow(id: "b", name: "OpenAI", mark: .chatGPT, model: "Model B", effort: preferences.text("中", "Medium"), enabled: true),
+                CloudAgentRow(id: "c", name: "Google", mark: .google, model: "LongModelNameWithoutSpacesForTruncation", effort: preferences.text("高", "High"), enabled: false),
+                CloudAgentRow(id: "d", name: preferences.text("千问 · 自定义名称较长的团队来源", "An exceptionally long custom source name"),
+                              mark: nil, model: "Model C", effort: preferences.text("低", "Low"), enabled: true)
+            ]
+            for style in [UIUserInterfaceStyle.light, .dark] {
+                window.overrideUserInterfaceStyle = style
+                let content = CloudAgentList(rows: rows, defaultID: "a", failed: false, busy: false,
+                                             retry: { XCTFail() }, edit: { _ in XCTFail() }, apply: { _, _ in XCTFail() })
+                    .padding(15).frame(maxWidth: 740).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                    .background(ProfileStyle.canvas).environmentObject(preferences)
+                window.rootViewController = UIHostingController(rootView: content)
+                window.makeKeyAndVisible()
+                try await Task.sleep(for: .milliseconds(250))
+                let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                    XCTAssertTrue(window.drawHierarchy(in: window.bounds, afterScreenUpdates: true))
+                }
+                let shot = XCTAttachment(image: image)
+                shot.name = "agents-\(language.rawValue)-\(style == .dark ? "dark" : "light")"
+                shot.lifetime = .keepAlways
+                add(shot)
+            }
+        }
+    }
+}
+
 final class AppUpdateTests: XCTestCase {
     private func update(_ link: String, forced: Bool = false) throws -> AppUpdate {
         try JSONDecoder().decode(AppUpdate.self, from: Data("""

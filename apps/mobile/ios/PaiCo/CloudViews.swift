@@ -176,7 +176,13 @@ struct CloudChoice: View {
     }
 }
 
-private struct CloudPicker: View {
+struct CloudAgentEdit {
+    let sourceID: String
+    let effective: CloudEffective?
+    let save: (CloudSelection) async throws -> Void
+}
+
+struct CloudPicker: View {
     @EnvironmentObject private var state: AppState
     @EnvironmentObject private var p: Preferences
     @Environment(\.dismiss) private var dismiss
@@ -186,6 +192,7 @@ private struct CloudPicker: View {
     let reading: Bool
     let failure: String?
     @Binding var retry: Int
+    var agent: CloudAgentEdit?
 
     @State private var draft: CloudSelection?
     @State private var query = ""
@@ -203,9 +210,14 @@ private struct CloudPicker: View {
         let revision: Int
         let retry: Int
     }
-    private var accounts: [CloudAccount] { catalog?.accounts.filter(\.usable) ?? [] }
-    private var effective: CloudEffective? { catalog?.effective(target) }
-    private var source: String { draft?.account_id ?? effective?.account_id ?? "" }
+    private var accounts: [CloudAccount] {
+        catalog?.accounts.filter { $0.usable && (agent == nil || $0.id == agent?.sourceID) } ?? []
+    }
+    private var effective: CloudEffective? {
+        guard let agent else { return catalog?.effective(target) }
+        return agent.effective?.account_id == agent.sourceID ? agent.effective : nil
+    }
+    private var source: String { agent?.sourceID ?? draft?.account_id ?? effective?.account_id ?? "" }
     private var account: CloudAccount? { accounts.first { $0.id == source } }
     private var key: CloudDirectory.Key? {
         guard let account, let revision = catalog?.catalog_revision else { return nil }
@@ -232,8 +244,10 @@ private struct CloudPicker: View {
                 VStack(alignment: .leading, spacing: 12) {
                     if let failure { retryButton(failure) }
                     if !accounts.isEmpty {
-                        SkiffSectionHeader(p.text("来源", "Source"))
-                        sourceMenu
+                        if agent == nil {
+                            SkiffSectionHeader(p.text("来源", "Source"))
+                            sourceMenu
+                        }
                         if account != nil {
                             SkiffSectionHeader(p.text("模型", "Model"))
                             modelList
@@ -433,7 +447,12 @@ private struct CloudPicker: View {
             defer { busy = false }
             guard identity == state.session, state.workspace.account?.user_id == owner else { return }
             do {
-                try await state.cloudClient.saveCloud(target, selection)
+                if let agent {
+                    guard target == .exec, selection.account_id == agent.sourceID else { return }
+                    try await agent.save(selection)
+                } else {
+                    try await state.cloudClient.saveCloud(target, selection)
+                }
                 guard identity == state.session, state.workspace.account?.user_id == owner else { return }
                 state.invalidateCloud(target)
                 state.cloudChanged()

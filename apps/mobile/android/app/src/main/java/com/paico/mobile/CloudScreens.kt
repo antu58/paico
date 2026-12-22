@@ -109,9 +109,11 @@ internal fun CloudChoice(model: AppModel, bot: String?) {
     if (open) key(summary) { CloudPicker(model, repo, summary, bot, title) { open = false } }
 }
 
+internal class CloudAgentEdit(val sourceId: String, val effective: EffectiveModel?, val save: suspend (CloudSelection) -> Unit)
+
 @Composable
-private fun CloudPicker(model: AppModel, repo: Repository, summary: CloudRead<CloudCatalog>, bot: String?,
-                        title: String, close: () -> Unit) {
+internal fun CloudPicker(model: AppModel, repo: Repository, summary: CloudRead<CloudCatalog>, bot: String?,
+                         title: String, agent: CloudAgentEdit? = null, close: () -> Unit) {
     val scope = rememberCoroutineScope()
     var draft by remember { mutableStateOf<CloudSelection?>(null) }
     var baseline by remember { mutableStateOf<EffectiveModel?>(null) }
@@ -119,9 +121,9 @@ private fun CloudPicker(model: AppModel, repo: Repository, summary: CloudRead<Cl
     var force by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     val catalog = summary.value
-    val current = catalog?.effective
+    val current = if (agent == null) catalog?.effective else agent.effective?.takeIf { it.source.id == agent.sourceId }
     val choice = draft ?: current?.selection
-    val account = catalog?.accounts?.find { it.id == choice?.account_id }
+    val account = catalog?.accounts?.find { it.id == (agent?.sourceId ?: choice?.account_id) }
     val chat = bot != null
     val directory = repo.cloudDirectory
     val rows = if (catalog != null && account != null) directory.models(chat, account.id, catalog.revision) else null
@@ -135,7 +137,7 @@ private fun CloudPicker(model: AppModel, repo: Repository, summary: CloudRead<Cl
     val selected = models.firstOrNull { it.id == choice?.model }
     val conflict = draft != null && current != null && baseline != current
     val locked = busy || !summary.verified || !model.foreground
-    val valid = !locked && !conflict && rows?.verified == true && draft != null && choice != null &&
+    val valid = !locked && !conflict && rows?.verified == true && draft != null && choice != null && choice.account_id == account?.id &&
         selected?.accepts(choice) == true && (choice != current?.selection || current.inherited || current.thinking.state == "auto")
     fun edit(next: CloudSelection) {
         if (draft == null) baseline = current
@@ -159,7 +161,7 @@ private fun CloudPicker(model: AppModel, repo: Repository, summary: CloudRead<Cl
         error = ""
         scope.launch {
             try {
-                repo.saveCloud(choice, bot)
+                if (agent == null) repo.saveCloud(choice, bot) else agent.save(choice)
                 currentCoroutineContext().ensureActive()
                 if (model.cloudRepository !== repo || directory !== repo.cloudDirectory) return@launch
                 summary.invalidate()
@@ -176,7 +178,7 @@ private fun CloudPicker(model: AppModel, repo: Repository, summary: CloudRead<Cl
         }
     }
     CloudForm(model, title, close, valid, busy, ::save) {
-        if (!catalog?.accounts.isNullOrEmpty()) {
+        if (agent == null && !catalog?.accounts.isNullOrEmpty()) {
             SourceMenu(model, catalog.accounts, account, locked) {
                 if (it != account) {
                     force = false
@@ -207,7 +209,7 @@ private fun CloudPicker(model: AppModel, repo: Repository, summary: CloudRead<Cl
                 }
             }
         }
-        val unavailable = summary.failed || summary.verified && catalog == null || rows?.failed == true
+        val unavailable = summary.failed || summary.verified && (catalog == null || agent != null && account == null) || rows?.failed == true
         val retryable = unavailable || selected?.known == false || (rows?.verified == true && models.isEmpty())
         when {
             unavailable -> Text(model.t("无法读取模型", "Could not load models"), color = linear.danger)

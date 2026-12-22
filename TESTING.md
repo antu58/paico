@@ -33,6 +33,7 @@ python3 tests/run.py e2e/lifeline/beta-lifeline-smoke.mjs --case C1 --dry-run
 
 | 变更与风险 | 最小选测与断言 |
 | --- | --- |
+| 云电脑智能体独立视图（#698） | Web `npm --prefix apps/web test -- src/components/{CloudAgentList,CloudModels}.test.tsx`，Apple `CloudAgentListTests`，Android `CloudAgentListUiTest`。同名来源按 ID 分开，停用项仍可编辑，多候选先选再确认，取消无写入，最后一项有提示，重新启用自动设默认。Apple 仅拍摄列表。固定来源选择器用 Web `-t 698` 核对来源隐藏、强度必填和失效草稿。 |
 | 云电脑个人云空间（#698） | Web `npm --prefix apps/web test -- src/App.test.tsx -t '686 cloud computer\|syncs visible devices'`，[Chrome / Electron](tests/ui/README.md#云电脑与-chatgpt-登录) 加 `CLOUD_STORAGE_ONLY=1`。Apple `testCloudComputerNavigation`、Android `NodeScreenUiTest#cloudComputerNavigation`。检查容量为静态文字、分段条和图例齐全，点击不打开弹层，事件仍触发回读。 |
 | 编号接口 | [记忆 M-1](tests/api/memory/cases.py) · [任务 T-1](tests/api/tasks/cases.py) · [入站 I-1](tests/api/ingress/cases.py) · [密钥 S-1](tests/api/secrets/cases.py) · [模型 / 对话 / 联网 Q-1～4](tests/api/chat/cases.py) · [技能 SK-1](tests/api/skills/cases.py) · [MCP-1](tests/api/mcp/cases.py) |
 | 手工 API / 真实问答 | [公共步骤](tests/api/README.md#手工验收)、[Skill](tests/api/README.md#skill-加载)、[记忆](tests/api/README.md#记忆)、[MCP](tests/api/README.md#mcp) |

@@ -5,6 +5,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createPreviewCloud } from "../api/previewCloud";
 import { ChatOverride, CloudModelSettings } from "./CloudModels";
+import { AgentModelPicker } from "./UserModels";
 import type { CloudSelection } from "../api/cloudAgents";
 
 const host=document.createElement("div");
@@ -37,6 +38,29 @@ const switchTo=async(name:string)=>{
   await act(async()=>document.querySelector<HTMLButtonElement>(".user-source")!.click());
   await click(name);
 };
+
+it("698 restricts the picker to one source and preserves a draft when its source disappears",async()=>{
+  const cache=new CloudDirectory();
+  const {catalog}=await cache.effective(client);
+  const read=vi.spyOn(client,"cloudModels");
+  const oldWrite=vi.spyOn(client,"updateCloudPreferences");
+  const save=vi.fn(async()=>true);
+  const picker=(accounts=catalog.accounts)=>act(async()=>root.render(<AgentModelPicker
+    fixedSource="oauth_google" lang="en" title="Google" cache={cache} client={client}
+    accounts={accounts} target={catalog.effective_exec} version={catalog.catalog_revision}
+    reading={false} failed={false} reload={vi.fn()} close={vi.fn()} save={save} saved={vi.fn()}/>));
+  await picker();
+  expect(document.querySelector(".user-source")).toBeNull();
+  await click("gemini-plain");
+  expect(button("Save").disabled).toBe(true);
+  await click("High");
+  await picker(catalog.accounts.filter(a=>a.id!=="oauth_google"));
+  expect(button("Save").disabled).toBe(true);
+  await picker();selected("High");await click("Save");
+  expect(save.mock.calls).toEqual([[{account_id:"oauth_google",model:"gemini-plain",thinking:"high"}]]);
+  expect(read.mock.calls.map(([id])=>id)).toEqual(["oauth_google"]);
+  expect(oldWrite).not.toHaveBeenCalled();
+});
 
 it("separates equal model IDs by safe name and omits unsupported thinking",async()=>{
   const save=vi.spyOn(client,"updateCloudPreferences");

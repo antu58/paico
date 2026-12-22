@@ -63,7 +63,9 @@
         "F55300000000000000000001" = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SecretsView.swift; sourceTree = "<group>"; };
         "F55300000000000000000002" = { isa = PBXBuildFile; fileRef = "F55300000000000000000001"; };
         "BB0000000000000000000033" = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudViews.swift; sourceTree = "<group>"; };
+        "CA6980000000000000000033" = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudAgentList.swift; sourceTree = "<group>"; };
         "BB0000000000000000000034" = { isa = PBXBuildFile; fileRef = "BB0000000000000000000033"; };
+        "CA6980000000000000000034" = { isa = PBXBuildFile; fileRef = "CA6980000000000000000033"; };
         "BB0000000000000000000023" = { "isa" = "PBXFileReference"; "lastKnownFileType" = "sourcecode.swift"; "path" = "PhoneNumberField.swift"; "sourceTree" = "<group>"; };
         "BB0000000000000000000024" = { "isa" = "PBXBuildFile"; "fileRef" = "BB0000000000000000000023"; };
         "BB0000000000000000000013" = { "isa" = "PBXFileReference"; "lastKnownFileType" = "sourcecode.swift"; "path" = "AccountCenter.swift"; "sourceTree" = "<group>"; };
@@ -257,6 +259,7 @@
                 E50200000000000000000001,
                 E50100000000000000000001,
                 "BB0000000000000000000033",
+                "CA6980000000000000000033",
                 "F55300000000000000000001",
                 "BB0000000000000000000005",
                 "68EB79DADF8DD4D690E53E05",
@@ -518,6 +521,7 @@
                 E50200000000000000000002,
                 E50100000000000000000002,
                 "BB0000000000000000000034",
+                "CA6980000000000000000034",
                 "F55300000000000000000002",
                 "BB0000000000000000000008",
                 "BB0000000000000000000010",
