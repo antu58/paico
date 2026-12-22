@@ -189,6 +189,9 @@ func (b *toolbox) prune(name string) {
 		return
 	}
 	current, previous := b.slots(name)
+	if current == "" || previous != "" && !versionDirectory.MatchString(previous) {
+		return
+	}
 	dir := filepath.Join(b.root, name)
 	entries, _ := os.ReadDir(dir)
 	for _, entry := range entries {

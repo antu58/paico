@@ -475,7 +475,19 @@ func TestManagedCLIInterruptedRetry(t *testing.T) {
 	writeAgentFixture(t, dir, "staging-111/bin/codex", "partial", 0700)
 	writeAgentFixture(t, dir, "staging-222/download.gz", "partial", 0700)
 	writeAgentFixture(t, dir, "current.next", "v-123\n", 0600)
-	protected := []string{"codex/staging-333/notes", "codex/staging-444/" + packageMarker, "codex/staging-manual/download.gz", "codex/v-456/manual", "claude/staging-222/download.tgz"}
+	if p := b.probe(t.Context(), "codex", true, nil); p.Found || p.Status != "not_installed" {
+		t.Fatal(p)
+	}
+	writeAgentFixture(t, dir, "current", "v-1\nv-2", 0600)
+	for _, version := range []string{"v-1", "v-2"} {
+		writeAgentFixture(t, dir, version+"/"+packageMarker, "codex", 0600)
+	}
+	protected := []string{
+		"codex/v-1/bin/codex", "codex/v-2/bin/codex", "codex/v-456/manual",
+		"codex/staging-333/notes", "codex/staging-333/download.gz",
+		"codex/staging-444/" + packageMarker, "codex/staging-manual/download.gz",
+		"claude/staging-222/download.tgz",
+	}
 	for _, file := range protected {
 		writeAgentFixture(t, b.root, file, "other", 0600)
 	}
@@ -485,9 +497,6 @@ func TestManagedCLIInterruptedRetry(t *testing.T) {
 	}
 	if err := os.Symlink(home, filepath.Join(dir, "staging-111", "link")); err != nil {
 		t.Fatal(err)
-	}
-	if p := b.probe(t.Context(), "codex", true, nil); p.Found || p.Status != "not_installed" {
-		t.Fatal(p)
 	}
 	lock, err := b.lockPackage("codex")
 	if err != nil {
@@ -516,6 +525,9 @@ func TestManagedCLIInterruptedRetry(t *testing.T) {
 		}
 	}
 	restart.prune("codex")
+	if current, previous := restart.slots("codex"); current != "v-1" || previous != "v-2" {
+		t.Fatal("failed reinstall changed version slots")
+	}
 	for _, file := range protected {
 		if string(readProbeFile(filepath.Join(b.root, file))) != "other" {
 			t.Fatal(file)
@@ -535,5 +547,13 @@ func TestManagedCLIInterruptedRetry(t *testing.T) {
 	}
 	if string(readProbeFile(filepath.Join(home, ".codex/auth.json"))) != "credential" {
 		t.Fatal("credential modified")
+	}
+	// A release can trigger pruning even when the version pointer is unreadable.
+	writeAgentFixture(t, dir, "current", "broken", 0600)
+	restart.prune("codex")
+	for _, version := range []string{"v-1", "v-2"} {
+		if !ownedPackage(filepath.Join(dir, version), "codex") {
+			t.Fatal("pruned a version without a valid pointer", version)
+		}
 	}
 }
