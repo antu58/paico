@@ -2,7 +2,7 @@ package com.paico.mobile
 
 import com.google.gson.JsonNull
 import com.google.gson.JsonObject
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.*
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -53,23 +53,101 @@ class CloudModelsTest {
             "/api/v1/bots/bot" to json("chat" to null), "/api/v1/cloud/preferences" to json("exec" to null)), requests)
     }
 
-    @Test fun directoryDistinguishesSameNamesAndDropsFailedOrStaleResponses() = runBlocking {
+    @Test fun directoryReadsOnlyChosenSourceAndUsesSafeLabels() = runBlocking {
         val reads = mutableListOf<String>()
         val repo = Repository(object : Endpoint by PreviewEndpoint(true) {
             override suspend fun request(path: String, method: String, body: JsonObject?): JsonObject {
                 reads += path
-                val id = path.substringAfter("account_id=").substringBefore("&")
-                return json("id" to if (id == "other") "wrong" else id, "models" to listOf(json("id" to "shared")))
+                if (path.contains("bot_id")) return json("catalog_revision" to "v2",
+                    "accounts" to listOf("a", "b").map { json("id" to it, "status" to "ready", "name" to "ignored",
+                        "provider" to "google", "kind" to "api_key", "display_name" to "Studio · $it") },
+                    "effective_bot_chat" to json("status" to "ready", "source_kind" to "api_key",
+                        "source_display_name" to "Studio · b", "account_id" to "b", "model" to "shared",
+                        "thinking" to json("state" to "explicit", "value" to "off")))
+                return json("id" to "b", "models" to listOf(json("id" to "shared")))
             }
         }, "fixture")
-        val accounts = listOf("key_a", "key_b", "other").map { CloudAccount(it, "google", "ready", "Studio") }
-        val listing = repo.directory(accounts, refresh = true)
-        assertTrue(listing.incomplete)
-        assertEquals(listOf("shared · Studio 1", "shared · Studio 2"), listing.options.map { it.label(listing.options) })
-        assertEquals("key_b", listing.options.single { it.matches(CloudSelection("key_b", "shared")) }.account.id)
-        assertEquals(accounts.map { "/api/v1/cloud/agents?account_id=${it.id}&refresh=1" }, reads)
-        repo.directory(accounts, refresh = false)
-        assertEquals(6, reads.size)
+        val data = repo.cloudAgents("pai")
+        assertEquals(listOf("Studio · a", "Studio · b"), data.accounts.map { it.displayName })
+        assertEquals(data.accounts.last(), data.effective?.source)
+        assertEquals("off", data.effective?.selection?.thinking)
+        assertEquals("shared", repo.cloudModels("b", chat = true, refresh = true).single().id)
+        assertTrue(runCatching { repo.cloudModels("a", chat = true) }.exceptionOrNull() is CloudFailure)
+        assertEquals(listOf("/api/v1/cloud/agents?bot_id=pai", "/api/v1/cloud/agents?account_id=b&refresh=1",
+            "/api/v1/cloud/agents?account_id=a"), reads)
+    }
+
+    @Test fun effortIsRequiredAndSpecificToSourceModelAndPurpose() {
+        val row = json("id" to "shared", "thinking" to listOf("medium", "off", "low", "high"),
+            "chat_thinking" to CloudThinking("auto", "high"), "exec_thinking" to CloudThinking("auto", "low"))
+        val chat = CloudModel.from(row, true)
+        val exec = CloudModel.from(row, false)
+        val old = EffectiveModel("ready", CloudAccount("a", "api_key", "Studio"), "shared", CloudThinking("explicit", "off"), false)
+        assertEquals("off", chat.choose("a", old).wire().str("thinking"))
+        assertEquals("high", chat.choose("b", old).thinking)
+        assertEquals("high", chat.choose("a", old.copy(model = "different")).thinking)
+        assertEquals("low", exec.choose("b", null).thinking)
+        for (state in listOf("provider_default", "unknown")) {
+            val noDefault = chat.copy(thinking = CloudThinking(state, ""))
+            assertFalse(noDefault.accepts(noDefault.choose("a", null)))
+            assertEquals(state == "provider_default", noDefault.accepts(old.selection))
+        }
+        assertEquals("", chat.choose("a", old.copy(status = "invalid")).thinking)
+        assertEquals("", chat.choose("a", old.copy(thinking = CloudThinking("explicit", "max"))).thinking)
+        assertEquals("", chat.choose("a", old.copy(thinking = CloudThinking("provider_default", ""))).thinking)
+        for (state in listOf(CloudThinking("unsupported", ""), CloudThinking("auto", "off"))) {
+            val fixed = CloudModel("shared", emptyList(), state)
+            val choice = fixed.choose("a", old)
+            assertTrue(fixed.accepts(choice))
+            assertFalse(choice.wire().has("thinking"))
+            assertFalse(fixed.accepts(old.selection))
+        }
+    }
+
+    @Test fun cacheCoalescesReadsIgnoresLateResultsAndExpiresFailures() = runBlocking {
+        var time = 0L
+        val slot = CloudRead<String> { time }
+        val gate = CompletableDeferred<String>()
+        val first = launch(start = CoroutineStart.UNDISPATCHED) { slot.read { gate.await() } }
+        val joined = launch(start = CoroutineStart.UNDISPATCHED) { slot.read { fail(); "wrong" } }
+        gate.complete("old")
+        joinAll(first, joined)
+        time = 59_999
+        slot.read { fail(); "wrong" }
+        assertEquals("old", slot.value)
+        time++
+        slot.read { throw java.io.IOException() }
+        assertTrue(slot.failed && !slot.verified)
+        assertEquals("old", slot.value)
+        time = 300_000
+        assertNull(slot.value)
+        val delayed = CompletableDeferred<Unit>()
+        val stale = launch { slot.read { withContext(NonCancellable) { delayed.await() }; "retired" } }
+        yield(); yield()
+        slot.invalidate()
+        slot.read { "new" }
+        delayed.complete(Unit)
+        stale.join()
+        assertEquals("new", slot.value)
+    }
+
+    @Test fun isolatedTargetsRevalidateAfterEventsAndRevisionChange() {
+        val directory = CloudDirectory()
+        val chat = directory.summary("pai")
+        val exec = directory.summary(null)
+        val catalog = directory.models(true, "a", "1")
+        assertNotSame(chat, CloudDirectory().summary("pai"))
+        assertNotSame(chat, directory.summary("another"))
+        assertNotSame(catalog, directory.models(false, "a", "1"))
+        assertNotSame(catalog, directory.models(true, "b", "1"))
+        directory.invalidate("pai")
+        assertEquals(1, chat.generation)
+        assertEquals(0, exec.generation)
+        assertSame(catalog, directory.models(true, "a", "1"))
+        directory.invalidate()
+        assertEquals(1, exec.generation)
+        assertEquals(1, catalog.generation)
+        assertNotSame(catalog, directory.models(true, "a", "2"))
     }
 
     @Test fun systemZoneChangesOnlyTimeZoneAndChecksOwner() = runBlocking {

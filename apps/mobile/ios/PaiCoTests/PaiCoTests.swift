@@ -466,7 +466,7 @@ final class ChatDeviceFilesTests: XCTestCase {
 
 final class CloudPreferencesTests: XCTestCase {
     func test665OnlyAvailableProvidersAreSelectable() throws {
-        let data = Data(#"{"accounts":[{"id":"oauth_google","provider":"google","status":"ready"},{"id":"key_demo","name":"Studio","provider":"openai","status":"disabled"}]}"#.utf8)
+        let data = Data(#"{"accounts":[{"id":"oauth_google","kind":"oauth_google","display_name":"Google","status":"ready"},{"id":"key_demo","name":"Studio","provider":"openai","status":"disabled"}]}"#.utf8)
         let catalog = try JSONDecoder().decode(CloudCatalog.self, from: data)
         XCTAssertEqual(catalog.accounts.filter(\.usable).map(\.id), ["oauth_google"])
     }
@@ -481,34 +481,127 @@ final class CloudPreferencesTests: XCTestCase {
         return Repository(auth: auth)
     }
 
-    func test663DefaultAccountUsesSavedNameOnly() {
-        var account = CloudAccount(id: "key_demo", provider: "openai-completions", status: "ready",
-                                   name: "  Studio  ")
-        XCTAssertEqual(account.displayName, "Studio")
-        account.name = ""
-        XCTAssertEqual(account.displayName, "OpenAI · Completions")
-        account.provider = "unknown"
-        XCTAssertEqual(account.displayName, "API Key")
-        account.status = "disabled"
-        XCTAssertFalse(account.usable)
+    func test691SafeNameAndRequiredThinking() throws {
+        let data = Data(#"{"accounts":[{"id":"key_demo","name":"unsafe","provider":"google","status":"ready","kind":"api_key","display_name":"Lab · A"}],"effective_bot_chat":{"status":"ready","inherited":true,"account_id":"key_demo","source_kind":"api_key","source_display_name":"Lab · A","model":"same","thinking":{"state":"explicit","value":"off"}}}"#.utf8)
+        let catalog = try JSONDecoder().decode(CloudCatalog.self, from: data)
+        XCTAssertEqual(catalog.accounts.first?.display_name, "Lab · A")
+        XCTAssertEqual(catalog.accounts.first?.kind, "api_key")
+        let chat = CloudTarget.bot("a")
+        var model = CloudModel(id: "same", thinking: ["high", "off", "low"],
+                               chat_thinking: .init(state: "auto", value: "low"), exec_thinking: .init(state: "provider_default"))
+        var current = try XCTUnwrap(catalog.effective(chat))
+        let explicit = model.initial(chat, source: "key_demo", effective: current)
+        XCTAssertEqual(explicit.fields["thinking"], "off")
+        XCTAssertTrue(model.accepts(chat, explicit))
+        XCTAssertEqual(model.initial(chat, source: "other", effective: current).thinking, "low")
+        XCTAssertNil(model.initial(.exec, source: "other", effective: nil).thinking)
+        let blank = CloudSelection(account_id: "key_demo", model: "same")
+        XCTAssertFalse(model.accepts(.exec, blank))
+        XCTAssertFalse(model.accepts(chat, blank))
+        current = .init(status: "ready", inherited: true, account_id: "key_demo", source_kind: "api_key",
+                        source_display_name: "Lab", model: "same", thinking: .init(state: "provider_default"))
+        XCTAssertNil(model.initial(chat, source: "key_demo", effective: current).thinking)
+        let invalid = CloudEffective(status: "invalid", inherited: false, account_id: "key_demo", source_kind: "api_key",
+                                     source_display_name: "Lab", model: "same", thinking: .init(state: "unknown"))
+        XCTAssertFalse(model.accepts(chat, model.initial(chat, source: "key_demo", effective: invalid)))
+        XCTAssertTrue(model.accepts(chat, .init(account_id: "key_demo", model: "same", thinking: "high")))
+        model.thinking = ["high"]
+        XCTAssertNil(model.initial(chat, source: "key_demo", effective: catalog.effective(chat)).thinking)
+        XCTAssertFalse(model.accepts(chat, explicit))
+        model.thinking = nil
+        model.chat_thinking = .init(state: "unknown")
+        XCTAssertFalse(model.accepts(chat, blank))
+        model.chat_thinking = .init(state: "unsupported")
+        XCTAssertTrue(model.accepts(chat, blank))
+        XCTAssertFalse(model.accepts(chat, explicit))
+        model.exec_thinking = .init(state: "auto", value: "off")
+        XCTAssertTrue(model.accepts(.exec, blank))
+        XCTAssertNil(model.initial(.exec, source: "key_demo", effective: nil).fields["thinking"])
     }
 
     @MainActor func testDirectorySharesRequestsAndDropsOldRevisions() async throws {
         let client = PreviewCloudClient()
         let cache = CloudDirectory()
-        var account = try XCTUnwrap(client.catalog.accounts.first(where: { $0.ready }))
-        let key = CloudDirectory.Key(account)
+        var clock = ContinuousClock.now
+        cache.directories.now = { clock }
+        let key = CloudDirectory.Key(id: "oauth_google", revision: "one", execution: false)
         let first = Task { try await cache.models(key, client: client) }
         _ = try await cache.models(key, client: client)
         _ = try await first.value
-        XCTAssertEqual(client.modelReads, 1)
-        account.revision = "other"
-        XCTAssertNotEqual(CloudDirectory.Key(account), key)
-        _ = try await cache.models(key, client: client, force: true)
-        XCTAssertEqual(client.modelReads, 2)
-        cache.reset()
+        clock += .seconds(59)
         _ = try await cache.models(key, client: client)
-        XCTAssertEqual(client.modelReads, 3)
+        XCTAssertEqual(client.modelReads, 1)
+        clock += .seconds(1)
+        XCTAssertNil(cache.directories.cached(key, fresh: true))
+        XCTAssertNotNil(cache.directories.cached(key))
+        clock += .seconds(240)
+        XCTAssertNil(cache.directories.cached(key))
+        _ = try await cache.models(key, client: client)
+        _ = try await cache.models(.init(id: key.id, revision: "two", execution: false), client: client)
+        _ = try await cache.models(.init(id: key.id, revision: "one", execution: true), client: client)
+        _ = try await cache.models(key, client: client, force: true)
+        XCTAssertEqual(client.modelReads, 5)
+        for target in [CloudTarget.bot("a"), .exec, .bot("b"), .bot("a")] {
+            _ = try await cache.catalog(target, client: client)
+        }
+        XCTAssertEqual(client.catalogReads, 3)
+        cache.summaries.invalidate(.bot("a"))
+        XCTAssertNil(cache.summaries.cached(.bot("a"), fresh: true))
+        XCTAssertNotNil(cache.summaries.cached(.bot("b"), fresh: true))
+        cache.reset()
+        XCTAssertNil(cache.summaries.cached(.bot("b")))
+        XCTAssertNil(cache.directories.cached(key))
+    }
+
+    @MainActor func test691EventsAndUnverifiedResponses() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let app = AppState(preferences: Preferences(defaults: storage.defaults), store: MemoryStore(), storage: storage)
+        await app.startPreview()
+        let target = CloudTarget.bot("a"), client = PreviewCloudClient()
+        let cache = app.cloudDirectory
+        _ = try await cache.catalog(target, client: client)
+        _ = try await cache.catalog(.exec, client: client)
+        let key = CloudDirectory.Key(id: "oauth_google", revision: "a", execution: true)
+        _ = try await cache.models(key, client: client)
+        func event(_ type: String, _ id: String) throws -> WorkspaceEvent {
+            try JSONDecoder().decode(WorkspaceEvent.self, from: MockProtocol.json([
+                "event_id": id, "type": type + ".updated", "resource_type": type, "resource_id": id,
+                "user_id": "owner", "occurred_at": Conversation.now(), "payload": [:]
+            ]))
+        }
+        await app.receiveWorkspaceEvent(try event("bot", "a"))
+        XCTAssertNil(cache.summaries.cached(target, fresh: true))
+        XCTAssertNotNil(cache.summaries.cached(.exec, fresh: true))
+        await app.receiveWorkspaceEvent(try event("node", "cloud"))
+        XCTAssertNil(cache.summaries.cached(.exec, fresh: true))
+        XCTAssertNil(cache.directories.cached(key, fresh: true))
+        defer { MockProtocol.respond = nil }
+        let repo = try await cloudRepository()
+        MockProtocol.respond = { _ in (200, Data(#"{"accounts":[],"catalog_revision":"v","effective_exec":{"status":"unverified","inherited":true,"account_id":"","source_kind":"","source_display_name":"","model":"","thinking":{"state":"unknown"}}}"#.utf8)) }
+        do { _ = try await cache.catalog(.exec, client: repo); XCTFail() } catch CloudFailure.unavailable {}
+        XCTAssertEqual(cache.summaries.cached(.exec)?.effective_exec?.model, "gemini-fast")
+        let cleared = PreviewCloudClient(configured: false)
+        let after = try await cache.catalog(.exec, client: cleared)
+        XCTAssertEqual(after.effective_exec?.status, "unconfigured")
+        app.workspace.account?.user_id = "next"
+        XCTAssertNil(cache.summaries.cached(.exec))
+        XCTAssertNil(cache.directories.cached(key))
+    }
+
+    @MainActor func test691InvalidationFencesLateResponses() async throws {
+        let cache = CloudDirectory.Cache<String, String>()
+        var resume: CheckedContinuation<String, Never>?
+        let old = Task { try await cache.read("a") { await withCheckedContinuation { resume = $0 } } }
+        while resume == nil { await Task.yield() }
+        cache.invalidate("a")
+        _ = try await cache.read("a") { "new" }
+        resume?.resume(returning: "old")
+        do { _ = try await old.value; XCTFail("Stale read returned") } catch is CancellationError {}
+        XCTAssertEqual(cache.cached("a"), "new")
+        do { _ = try await cache.read("a", force: true) { throw CloudFailure.unavailable }; XCTFail() }
+        catch CloudFailure.unavailable {}
+        XCTAssertEqual(cache.cached("a"), "new")
+        XCTAssertNil(cache.cached("a", fresh: true))
     }
 
     @MainActor func testPhysicalNativeModelClearsOldStrength() async throws {
@@ -671,7 +764,9 @@ final class CloudPreferencesTests: XCTestCase {
             XCTAssertFalse(request.httpShouldHandleCookies)
             let fields = (try? JSONSerialization.jsonObject(with: body(request))) as? [String: Any]
             switch count {
-            case 0: return (200, MockProtocol.json(["accounts": []]))
+            case 0:
+                XCTAssertEqual(request.url?.query, "bot_id=one")
+                return (200, MockProtocol.json(["accounts": []]))
             case 1:
                 XCTAssertEqual(request.url?.query, "account_id=oauth_google")
                 return (200, MockProtocol.json(["id":"oauth_google","models":[["id":"one"]]]))
@@ -689,7 +784,7 @@ final class CloudPreferencesTests: XCTestCase {
             if routes[count] == bot { return (200, MockProtocol.json(["id":"one"])) }
             return (204, Data())
         }
-        _ = try await repo.cloudAgents()
+        _ = try await repo.cloudAgents(.bot("one"))
         _ = try await repo.cloudModels("oauth_google")
         try await repo.saveCloud(.exec, .init(account_id: "oauth_google", model: "one"))
         try await repo.saveCloud(.bot("one"), nil)
@@ -8093,7 +8188,7 @@ final class PlatformChatDefaultsTests: XCTestCase {
         let sent = await app.send(bot: bot, conversation: id, message: "Hello", dispatch: false, agent: nil)
         XCTAssertTrue(sent)
         XCTAssertEqual(app.chatConversation(first)?.chatEngine, "codex")
-        let catalog = try await app.cloudClient.cloudAgents()
+        let catalog = try await app.cloudClient.cloudAgents(.exec)
         XCTAssertEqual(catalog.exec, choice)
         XCTAssertEqual(catalog.exec_inherited, false)
         XCTAssertEqual(catalog.chat_inherited, true)

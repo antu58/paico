@@ -57,7 +57,7 @@
 - `-only-testing:PaiCoUITests/MCPServersUITests/testManagement` 验证无云节点时仍可管理账号级 MCP。
 - `-only-testing:PaiCoTests/NodeQuotaTests` 检查云电脑禁止实体机操作。`-only-testing:PaiCoTests/CloudPreferencesTests/test686SystemZoneSync` 检查时区同步去重和请求正文。
 - `-only-testing:PaiCoUITests/PaiCoUITests/test663SavedChoices` 检查跨账号同名模型、取消、底部工具和无账号管理入口。
-- `-only-testing:PaiCoUITests/PaiCoUITests/test665PaiChoice` 检查派派的模型和思考强度、保存与跟随默认；`-only-testing:PaiCoTests/CloudPreferencesTests` 检查恢复继承和目录。
+- `-only-testing:PaiCoUITests/PaiCoUITests/test665PaiChoice` 检查派派生效摘要、来源菜单、搜索、必选强度、保存与取消。`-only-testing:PaiCoTests/CloudPreferencesTests` 检查用途隔离、档位省略边界、目录缓存、事件失效、失败与乱序回包。
 - `-only-testing:PaiCoTests/PaiCoTests/test664RepeatCopy` 和 `-only-testing:PaiCoUITests/PaiCoUITests/test664MessageCopy` 验证消息复制。
 
 iPad 对话工作台定向回归复用空闲的既有模拟器，指定独立包名（如 `SKIFF_BUNDLE_ID=com.paico.app.uitest`），按需替换上面的 `-only-testing:PaiCoTests`。

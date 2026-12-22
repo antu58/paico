@@ -959,7 +959,7 @@ class Repository(
         try { endpoint.request("/api/v1$path", method, body).asJsonObject }
         catch (e: SessionExpired) { throw e }
         catch (e: ApiFailure) {
-            if (e.status == 401 && method == "GET") throw SessionExpired()
+            if (e.status == 401) throw SessionExpired()
             throw CloudFailure(CloudCode.from(e) ?: CloudCode.Unavailable)
         }
 
@@ -969,11 +969,13 @@ class Repository(
         else -> throw DeviceToolsException(DeviceToolFailure.Unavailable)
     }
 
-    internal suspend fun cloudAgents() = CloudCatalog.from(cloudObject("/cloud/agents"))
-    internal suspend fun cloudModels(id: String, refresh: Boolean = false): List<CloudModel> {
+    internal var cloudDirectory = CloudDirectory()
+    internal suspend fun cloudAgents(bot: String? = null) =
+        CloudCatalog.from(cloudObject("/cloud/agents" + (bot?.let { "?bot_id=" + enc(it) } ?: "")), bot)
+    internal suspend fun cloudModels(id: String, chat: Boolean, refresh: Boolean = false): List<CloudModel> {
         val result = cloudObject("/cloud/agents?account_id=" + enc(id) + if (refresh) "&refresh=1" else "")
         if (result.str("id") != id) throw CloudFailure(CloudCode.InvalidSelection)
-        return result.rows("models").map { CloudModel(it.str("id"), it.strings("thinking").filter(String::isNotBlank).distinct()) }
+        return result.rows("models").map { CloudModel.from(it, chat) }
             .filter { it.id.isNotBlank() }.distinctBy { it.id }
     }
     internal suspend fun saveCloud(value: CloudSelection?, bot: String? = null) {

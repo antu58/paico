@@ -108,28 +108,47 @@
   .cloud-login-actions { flex-wrap:wrap; }
 }
 
-.cloud-execution .cloud-choice small { font-size:13px; white-space:normal; overflow-wrap:anywhere; text-align:right; }
-.cloud-execution .cloud-choice:disabled { color:var(--muted); }
-.cloud-execution .cloud-choice + .cloud-choice { border-color:var(--profile-separator,var(--line)); }
+.cloud-execution .cloud-choice.effective-model { min-height:66px; }
+.cloud-choice.effective-model { gap:11px; text-align:left; min-height:52px; }
+.effective-model .effective-detail { display:grid; gap:3px; min-width:0; flex:1; overflow-wrap:anywhere; }
+.effective-detail bdi { font-size:14px; font-weight:500; }
+.effective-model .effective-detail small { font-size:13px; text-align:left; margin:0; white-space:normal; }
+.effective-model > svg:first-child { color:var(--text); }
+.phone-pai .cloud-choice.effective-model { gap:12px; padding:14px 0; }
+.phone-pai .effective-model > :first-child { align-self:flex-start; margin-top:2px; }
+.phone-pai .effective-model .effective-detail { flex:1; }
+.phone-pai .effective-detail strong { font-size:16px; font-weight:500; }
+.phone-pai .effective-model .effective-detail small { font-size:14px; text-align:left; }
+.modal.user-model { --floating-blur:none; }
 .user-model .modal-title, .user-model .modal-footer { border:0; }
-.user-model .cloud-picker { display:grid; gap:12px; min-width:0; }
-.user-model-list, .user-model-levels { border-radius:12px; background:var(--surface); overflow:hidden; }
-.user-model-list { overflow:auto; max-height:min(44dvh,396px); }
-.user-model .cloud-picker h3 { font-size:13px; color:var(--muted); font-weight:550; margin:4px 0 -4px; }
-.user-model .cloud-picker button[aria-pressed] { display:flex; align-items:center; gap:8px; padding:10px 14px; min-height:44px; font-size:14px; text-align:left; color:var(--text); overflow-wrap:anywhere; }
-.user-model-list button { width:100%; }
-.user-model-list button + button { border-top:1px solid var(--profile-separator,var(--line)); }
-.user-model-list button small { color:var(--muted); font-size:12px; }
-.user-model-list button svg { margin-left:auto; flex:none; }
-.user-model .cloud-picker button[aria-pressed="false"]:enabled:hover { background:var(--hover); }
-.user-model .cloud-picker button[aria-pressed="true"] { background:var(--selection-bg); font-weight:550; }
+.user-model .cloud-picker { display:grid; gap:12px; grid-template-columns:minmax(0,1fr); }
+.user-model-list, .user-model-levels, .user-source, .user-search { border-radius:10px; background:var(--surface); }
+.user-model-list { position:relative; overflow:auto; max-height:min(32dvh,184px); overscroll-behavior:contain; }
+.user-model-list:empty { display:none; }
+.user-model .cloud-picker h3 { font-size:13px; color:var(--muted); font-weight:500; margin:4px 0 -4px; }
+.user-model .cloud-picker button[aria-pressed], .user-source, .user-sources button, .user-search {
+  display:flex; align-items:center; gap:10px; padding:10px 14px; min-height:46px;
+  font-size:14px; text-align:left; color:var(--text); overflow-wrap:anywhere;
+}
+.user-search { padding-block:0; color:var(--muted); }
+.user-model .user-search input[type=search] { min-width:0; width:100%; padding:0; background:transparent; border:0; color:var(--text); }
+.user-search:focus-within { box-shadow:inset 0 0 0 1px var(--line-strong); }
+.user-source svg, .user-sources svg { flex:none; }
+.user-source > svg:last-child, .user-sources svg:last-child, .user-model-list button svg { margin-left:auto; flex:none; }
+.user-source > svg:last-child { color:var(--muted); }
+.source-dismiss { position:fixed; inset:0; z-index:calc(var(--layer-popover) - 1); }
+.user-sources.popover { width:min(320px,calc(100vw - 56px)); max-height:min(44dvh,300px); }
+.user-sources button, .user-model-list button { width:100%; }
+.user-sources button { border-radius:8px; }
+.user-model-list button + button { border-top:1px solid var(--line); }
+.user-model .cloud-picker button[aria-pressed="false"]:enabled:hover, .user-sources button:hover, .user-source:enabled:hover { background:var(--hover); }
+.user-model .cloud-picker button[aria-pressed="true"] { background:var(--selection-bg); font-weight:500; }
 .user-model .cloud-picker button:focus-visible { outline-offset:-2px; }
 .user-model-levels { display:flex; padding:4px; gap:2px; flex-wrap:wrap; }
-.user-model-levels span { padding:10px; font-size:14px; color:var(--muted); }
+.user-model-levels span, .user-model-list span { display:block; padding:10px; font-size:14px; color:var(--muted); }
 .user-model-levels button { flex:1 0 auto; justify-content:center; border-radius:8px; }
-@media (max-width:767px) {
-  .cloud-execution .cloud-choice { min-height:52px; font-size:15px; }
-  .cloud-execution .cloud-choice span { flex:0 1 auto; }
-  .cloud-execution .cloud-choice small { font-size:14px; }
-  .user-model-list, .user-model-levels { border-radius:16px; }
+.user-model .cloud-status .cloud-spinner { position:static; }
+@media (max-height:640px) {
+  .user-model .cloud-picker { gap:8px; }
+  .user-model-list { max-height:110px; }
 }

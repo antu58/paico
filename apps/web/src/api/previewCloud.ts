@@ -1,4 +1,4 @@
-import type { CloudAccount, CloudExecutionApi, CloudSelection } from "./cloudAgents";
+import type { CloudAccount, CloudExecutionApi, CloudModel, CloudSelection, EffectiveModel } from "./cloudAgents";
 import { RemoteRequestError } from "./remote";
 
 export type PreviewCloudScenario = "pool" | "empty" | "unconfigured";
@@ -7,31 +7,47 @@ export function previewCloudScenario(): PreviewCloudScenario | undefined {
   if (scenario === "pool" || scenario === "empty" || scenario === "unconfigured") return scenario;
 }
 
-export function createPreviewCloud(scenario:PreviewCloudScenario|undefined,changed:()=>void) {
+export function createPreviewCloud(scenario:PreviewCloudScenario|undefined,changed:()=>void,botChat?:(id:string)=>CloudSelection|null|undefined) {
   const accounts:CloudAccount[]=scenario==="empty"?[]:[
-    {id:"oauth_google",provider:"google",status:"ready"},
-    {id:"oauth_openai-codex",provider:"openai-codex",status:"ready"},
-    {id:"oauth_anthropic",provider:"anthropic",status:"ready"},
-    {id:"key_studio",name:"Studio",provider:"openai-completions",status:"ready"},
-    {id:"key_east",name:"East",provider:"openai-completions",status:"ready"},
+    {id:"oauth_google",provider:"google",status:"ready",kind:"oauth_google",display_name:"Google"},
+    {id:"oauth_openai-codex",provider:"openai-codex",status:"ready",kind:"oauth_openai",display_name:"OpenAI"},
+    {id:"oauth_anthropic",provider:"anthropic",status:"ready",kind:"oauth_anthropic",display_name:"Claude"},
+    {id:"key_studio",provider:"openai-completions",status:"ready",kind:"api_key",display_name:"Studio"},
+    {id:"key_east",provider:"openai-completions",status:"ready",kind:"api_key",display_name:"East"},
+    {id:"key_lab",provider:"google",status:"ready",kind:"api_key",display_name:"International Design and Research Studio"},
   ];
   const systemChat:CloudSelection|null = scenario==="unconfigured"||!accounts.length?null:{account_id:"oauth_google",model:"gemini-pro",thinking:"medium"};
   const systemExec:CloudSelection|null = scenario==="unconfigured"||!accounts.length?null:{account_id:"oauth_google",model:"gemini-fast"};
   let exec:CloudSelection|null=null;
   const fail=()=>new RemoteRequestError("Invalid selection",409,undefined,"INVALID_CLOUD_SELECTION");
+  function models(id:string):CloudModel[]{
+    const a=accounts.find(a=>a.id===id);
+    if(!a)throw fail();
+    const fixed=(id:string):CloudModel=>({id,chat_thinking:{state:"unsupported"},exec_thinking:{state:"unsupported"}});
+    if(a.kind==="api_key")return [fixed("preview-chat"),fixed("preview-fast")];
+    const prefix=a.provider==="google"?"gemini":a.provider;
+    const rows:CloudModel[]=[{id:prefix+"-pro",thinking:["low","medium","high"],chat_thinking:{state:"auto",value:"medium"},exec_thinking:{state:"auto",value:"low"}},fixed(prefix+"-fast")];
+    if(prefix==="gemini")rows.push({id:"gemini-plain",thinking:["low","high"],chat_thinking:{state:"provider_default"},exec_thinking:{state:"provider_default"}},fixed("gemini-lite"),fixed("gemini-mini"));
+    return rows;
+  }
+  function effective(d:CloudSelection|null,inherited:boolean,chat:boolean):EffectiveModel {
+    const a=accounts.find(a=>a.id===d?.account_id);
+    const model=a&&models(a.id).find(m=>m.id===d?.model);
+    return {status:!d?"unconfigured":model?"ready":"invalid",inherited,account_id:a?.id??"",model:d?.model??"",
+      source_display_name:a?.display_name??"",source_kind:a?.kind??"",thinking:d?.thinking?{state:"explicit",value:d.thinking}:
+        (chat?model?.chat_thinking:model?.exec_thinking)??{state:"unknown"}};
+  }
   const api:CloudExecutionApi={
-    async listCloudAgents(signal){signal?.throwIfAborted();return {accounts,chat:systemChat,exec:exec??systemExec,chat_inherited:true,exec_inherited:!exec};},
-    async cloudModels(id,signal){
+    async listCloudAgents(signal,botId){
       signal?.throwIfAborted();
-      const a=accounts.find(a=>a.id===id);
-      if(!a)throw fail();
-      const prefix=a.provider==="google"?"gemini":a.provider;
-      return {id,models:id.startsWith("key_")?[{id:"preview-chat"},{id:"preview-fast"}]:
-        [{id:prefix+"-pro",thinking:["low","medium","high"]},{id:prefix+"-fast"}]};
+      const chat=botId?botChat?.(botId):null;
+      return {accounts,chat:systemChat,exec:exec??systemExec,chat_inherited:true,exec_inherited:!exec,catalog_revision:"preview",
+        effective_exec:effective(exec??systemExec,!exec,false),...(botId&&{effective_bot_chat:effective(chat??systemChat,!chat,true)})};
     },
+    async cloudModels(id,signal){signal?.throwIfAborted();return {id,models:models(id)};},
     async updateCloudPreferences(value){
       const d=value.exec;
-      if(d&&!(await api.cloudModels(d.account_id)).models.some(m=>m.id===d.model&&(!d.thinking||m.thinking?.includes(d.thinking))))throw fail();
+      if(d&&!models(d.account_id).some(m=>m.id===d.model&&(m.thinking?.length?m.thinking.includes(d.thinking??""):!d.thinking)))throw fail();
       exec=d;
       changed();
     },

@@ -1,8 +1,8 @@
 import { useContext, useEffect, useRef, useState } from "react";
-import { Check, ChevronRight } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 import {CloudDirectory, DirectoryContext, directoryKey, fresh, type Snapshot} from "../api/cloudDirectory";
 import {cloudErrorCode,cloudErrorStatus,accountName,loginSlot,modelSelection,
-  type CloudAccount,type CloudAgentsApi,type CloudCatalog,type CloudExecutionApi,type CloudModel,type CloudSelection} from "../api/cloudAgents";
+  type CloudAccount,type CloudAgentsApi,type CloudCatalog,type CloudModel,type CloudSelection} from "../api/cloudAgents";
 import { supportedLevels, thinkingLabel } from "../api/agentModels";
 import type { Lang } from "../preferences";
 import { serviceMark, ServiceMark } from "./ServiceMark";
@@ -185,185 +185,10 @@ function ModelPicker({client,lang,title,value,role,save,close,source}:Picker & {
   </Modal>;
 }
 
-type ModelList = Partial<Record<string,CloudModel[]|null>>;
-type Source = ReturnType<typeof useCatalog>;
-
-// Only read the active selection on the detail page. The open picker resolves
-// each available model with its own account, including equal IDs across providers.
-function useUserModels(client:CloudExecutionApi,{catalog,offline,reading,failure}:Source,all:boolean){
-  const [attempt,refresh]=useState(0);
-  const [result,set]=useState<{catalog:CloudCatalog;rows:ModelList}>();
-  const active=catalog?.exec_inherited?undefined:catalog?.exec?.account_id;
-  const accounts=catalog?.accounts.filter(a=>a.status==="ready"&&(all||a.id===active))??[];
-  useEffect(()=>{
-    if(offline||!catalog||reading||failure)return;
-    const abort=new AbortController();
-    set({catalog,rows:{}});
-    for(const account of accounts){
-      const receive=(rows:CloudModel[]|null)=>{
-        if(!abort.signal.aborted)set(previous=>({catalog,rows:{...previous?.rows,[account.id]:rows}}));
-      };
-      client.cloudModels(account.id,abort.signal,all&&attempt>0).then(data=>{
-        receive(data.id===account.id&&Array.isArray(data.models)?data.models:null);
-      },()=>receive(null));
-    }
-    return ()=>abort.abort();
-  },[client,catalog,offline,reading,failure,all,active,attempt]);
-  const rows=!reading&&!failure&&catalog&&result?.catalog===catalog?result.rows:{};
-  return {accounts,rows,refresh:()=>refresh(n=>n+1)};
-}
-
 const intensity=(model?:CloudModel)=>supportedLevels({id:model?.id??"",supported_thinking_levels:model?.thinking});
-function modelSource(account:CloudAccount,accounts:CloudAccount[]){
-  const name=displayName(account)||account.provider;
-  const same=accounts.filter(a=>a.status==="ready"&&(displayName(a)||a.provider)===name);
-  return same.length>1?name+" "+(same.indexOf(account)+1):name;
-}
-const follow=(lang:Lang)=>lang==="zh"?"跟随平台推荐":"Follow platform recommendation";
-type UserPickerProps = {
-  lang:Lang; title:string; source:Source; models:ReturnType<typeof useUserModels>;
-  value:CloudSelection|null|undefined; close:()=>void;save:(next:CloudSelection|null)=>Promise<boolean>;
-};
-function UserModelPicker({lang,title,source,models,value,close,save}:UserPickerProps){
-  const t=cloudText(lang);
-  const {reading,offline,failure}=source;
-  const {accounts,rows,refresh}=models;
-  const [draft,set]=useState<CloudSelection|null>();
-  const [saving,pending]=useState(false);
-  const [error,report]=useState("");
-  const drafts=useRef(new Map<string,CloudSelection>());
-  const choice=draft===undefined?value:draft;
-  const selected=choice?rows[choice.account_id]?.find(m=>m.id===choice.model):undefined;
-  const levels=intensity(selected);
-  const loading=reading||accounts.some(a=>rows[a.id]===undefined);
-  const partial=accounts.some(a=>rows[a.id]===null);
-  const locked=!!(offline||failure||reading||saving);
-  const unavailable=choice===undefined||!!choice&&!selected;
-  const invalid=!!choice?.thinking&&!levels.includes(choice.thinking);
-  const valid=!locked&&(choice===null?value!==null:!!selected&&!invalid);
-  const all=accounts.flatMap(a=>(rows[a.id]??[]).map(m=>({account:a,model:m})));
-  const counts=new Map<string,number>();
-  for(const {model} of all)counts.set(model.id,(counts.get(model.id)??0)+1);
-  const problem=offline?t("已离线，连接后重试","Offline. Reconnect to retry.")
-    :failure?t("模型加载失败","Failed to load models")
-    :reading?""
-    :partial?all.length?t("部分模型未能加载","Some models could not be loaded"):t("模型加载失败","Failed to load models")
-    :loading?""
-    :!all.length?t("暂无可用模型","No models available")
-    :unavailable?t("原模型已不可用，请重新选择","Model unavailable. Choose another.")
-    :invalid?t("原思考强度已不可用，请重新选择","Thinking level unavailable. Choose again."):"";
-  function edit(next:CloudSelection|null){
-    if(choice)drafts.current.set(JSON.stringify([choice.account_id,choice.model]),choice);
-    set(next);report("");
-  }
-  async function submit(){
-    if(!valid)return;
-    pending(true);report("");
-    try {
-      if(await save(selected&&choice?modelSelection(choice.account_id,selected,choice.thinking):null))close();
-    } catch(e) {
-      const invalid=cloudErrorCode(e)==="INVALID_CLOUD_SELECTION";
-      report(invalid?t("可用模型已变化，请重新选择。","Available models changed. Choose again."):cloudError(e,lang));
-      if(invalid)refresh();
-      else if(["CLOUD_ACCOUNT_CHANGED","CLOUD_ACCOUNT_NOT_FOUND","CLI_AUTH_REQUIRED"].includes(cloudErrorCode(e)??""))source.retry();
-    } finally { pending(false); }
-  }
-  return <Modal className="cloud-modal user-model" title={title} close={close} dismissible={!saving} closeLabel={t("关闭","Close")} footer={<>
-    <button className="secondary ghost" disabled={saving} onClick={close}>{t("取消","Cancel")}</button>
-    <button className="primary" disabled={!valid} onClick={submit}>{saving?t("保存中…","Saving…"):t("保存","Save")}</button>
-  </>}>
-    <div className="cloud-picker">
-      <div className="user-model-list">
-        <button disabled={locked} aria-pressed={choice===null} onClick={()=>edit(null)}>
-          {follow(lang)}{choice===null&&<Check size={17}/>}
-        </button>
-        {all.map(({account,model})=>{
-          const key=JSON.stringify([account.id,model.id]);
-          const checked=choice?.account_id===account.id&&choice.model===model.id;
-          return <button key={key} disabled={locked} aria-pressed={checked}
-            onClick={()=>{
-              if(!checked)edit(drafts.current.get(key)??modelSelection(account.id,model));
-              else if(invalid)edit(modelSelection(account.id,model));
-            }}>
-            <bdi>{model.id}</bdi>
-            {(counts.get(model.id)??0)>1&&<small>{modelSource(account,accounts)}</small>}
-            {checked&&<Check size={17}/>}
-          </button>;
-        })}
-      </div>
-      {loading&&!offline&&<div className="cloud-status" role="status"><span className="cloud-spinner"/>{t("加载中…","Loading…")}</div>}
-      {problem&&<div className="cloud-error" role="alert">{problem}
-        {!offline&&(!!failure||partial||!all.length||unavailable)&&<button className="secondary" disabled={saving} onClick={failure||!accounts.length?source.retry:refresh}>{t("重试","Retry")}</button>}
-        {invalid&&selected&&choice&&!levels.length&&<button className="secondary" disabled={locked} onClick={()=>edit(modelSelection(choice.account_id,selected))}>{t("恢复默认","Use default")}</button>}
-      </div>}
-      <h3>{t("思考强度","Thinking effort")}</h3>
-      <div className="user-model-levels">
-        {choice&&selected&&levels.length?["",...levels].map(level=>
-          <button key={level} disabled={locked} aria-pressed={(choice.thinking??"")===level}
-            onClick={()=>edit(modelSelection(choice.account_id,selected,level))}>{level?thinkingLabel(level,lang):t("默认","Default")}</button>
-        ):<span>{choice===null?follow(lang):selected?t("不支持","Not supported"):"—"}</span>}
-      </div>
-      {error&&!problem&&<div role="alert" className="cloud-error">{error}</div>}
-    </div>
-  </Modal>;
-}
 
-type UserChat = Pick<UserPickerProps,"lang"|"title"|"save">&{client:CloudExecutionApi;value?:CloudSelection|null;disabled?:boolean;revision:number};
-export function ChatOverride(props:UserChat){
-  const {lang,title,value,disabled}=props;
-  const [open,show]=useState(false);
-  return <>
-    <button className="cloud-choice" disabled={disabled} onClick={()=>show(true)}><span>{title}</span><small>{value?value.model+(value.thinking?" · "+thinkingLabel(value.thinking,lang):""):follow(lang)}</small><ChevronRight size={15}/></button>
-    {open&&<OverrideDialog {...props} close={()=>show(false)}/>}
-  </>;
-}
-function OverrideDialog({client,revision,disabled,value,lang,save,close}:UserChat&{close:()=>void}){
-  const source=useCatalog(client,revision,disabled);
-  const models=useUserModels(client,source,true);
-  return <UserModelPicker {...{source,models,lang,save,close}} title={cloudText(lang)("对话模型","Chat model")} value={value??null}/>;
-}
+export { ChatOverride, CloudModelSettings } from "./UserModels";
 
-export function CloudModelSettings({client,lang,offline,onProjection,revision}:Omit<Panel,"client">&{client:CloudExecutionApi}){
-  const source=useCatalog(client,revision,offline);
-  const {catalog,reading,failure,retry}=source;
-  const [open,show]=useState(false);
-  const models=useUserModels(client,source,open);
-  const t=cloudText(lang);
-  const title=t("执行模型","Execution model");
-  const value=catalog?.exec_inherited?null:catalog?.exec??undefined;
-  const account=models.accounts.find(a=>a.id===value?.account_id);
-  const selected=value?models.rows[value.account_id]?.find(m=>m.id===value.model):undefined;
-  const levels=intensity(selected);
-  const loading=t("加载中…","Loading…");
-  const unavailable=t("需重新选择","Choose again");
-  const rows=value&&models.rows[value.account_id];
-  const name=offline||failure?"—":reading?loading:
-    value===null?catalog?.exec?follow(lang):t("暂无平台推荐","No platform recommendation"):
-    !value||!account||rows&&!selected?unavailable:value.model+" · "+modelSource(account,catalog?.accounts??[]);
-  const strength=offline||failure?"—":reading?loading:!catalog?.exec?"—":
-    value===null?t("默认","Default"):account&&rows===undefined?loading:
-    !selected?"—":!levels.length?t("不支持","Not supported"):!value?.thinking?t("默认","Default"):
-    levels.includes(value.thinking)?thinkingLabel(value.thinking,lang):unavailable;
-  const locked=!!(offline||failure||reading);
-  const live=useRef(false);
-  useEffect(()=>{live.current=true;return ()=>{live.current=false;};},[]);
-  function edit(){retry();show(true);}
-  return <Section title={t("执行设置","Execution settings")}>
-    <div className="cloud-execution">
-      <button className="cloud-choice" disabled={locked} aria-label={title} onClick={edit}><span>{title}</span><small title={name}>{name}</small><ChevronRight size={15}/></button>
-      <button className="cloud-choice" disabled={locked||!levels.length} onClick={edit}><span>{t("思考强度","Thinking effort")}</span><small>{strength}</small>{!!levels.length&&<ChevronRight size={15}/>}</button>
-      {!open&&!offline&&(!!failure||!!value&&rows===null)&&<div className="cloud-error" role="alert">{t("模型加载失败","Failed to load models")} <button className="secondary" onClick={retry}>{t("重试","Retry")}</button></div>}
-    </div>
-    {open&&<UserModelPicker {...{lang,title,source,models,value}} close={()=>show(false)} save={async exec=>{
-      await client.updateCloudPreferences({exec});
-      if(!live.current)return false;
-      source.cache.resetListing();
-      retry();
-      onProjection();
-      return true;
-    }}/>}
-  </Section>;
-}
 export function DefaultModels({client,lang,source,onProjection,system=false}:Pick<Panel,"client"|"lang"|"onProjection">&{source:ReturnType<typeof useCatalog>;system?:boolean}){
   const t=cloudText(lang);
   const {catalog,failure,retry,offline}=source;

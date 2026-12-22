@@ -1330,7 +1330,9 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
         if (path.startsWith("/api/v1/cloud/agents?account_id=")) modelResponse?.invoke(path.substringAfter('=').substringBefore('&'))?.let { return it }
         if (path == "/api/v1/cloud/preferences" && method == "PATCH") beforeCloudSave?.invoke()
         if (path.startsWith("/api/v1/cloud/")) return synchronized(this) {
-            previewDirectory.request(path, method, body)
+            val bot = path.substringAfter("?bot_id=", "")
+            val choice = if (bot.isEmpty()) null else list("bots").first { it.str("id") == bot }.obj("chat")?.let(CloudSelection::from)
+            previewDirectory.request(path, method, body, choice)
         }
         if (path.substringBefore('?') == "/api/v1/search" && method == "GET") return synchronized(this) { previewSearch(path) }
         if (path == "/api/v1/account/upload-target" && method == "PATCH") {

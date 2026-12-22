@@ -868,7 +868,7 @@ export function createRemoteApi(base: string): SkiffApi {
     getDeviceToolLogin: (node,id,signal) => request(toolPath(node)+"/login/"+encodeURIComponent(id),"GET",undefined,signal),
     cancelDeviceToolLogin: (node,id) => request(toolPath(node)+"/login/"+encodeURIComponent(id)+"/cancel","POST"),
     logoutDeviceTool: (node,tool) => request(toolPath(node)+"/"+encodeURIComponent(tool),"DELETE"),
-    listCloudAgents: signal => request("/api/v1/cloud/agents","GET",undefined,signal),
+    listCloudAgents: (signal,botId) => request("/api/v1/cloud/agents"+(botId?"?bot_id="+encodeURIComponent(botId):""),"GET",undefined,signal),
     cloudModels: (id,signal,refresh) => request("/api/v1/cloud/agents?account_id="+encodeURIComponent(id)+(refresh?"&refresh=1":""),"GET",undefined,signal),
     updateCloudPreferences: ({exec}) => request("/api/v1/cloud/preferences","PATCH",{exec}),
     chatResources: signal => request("/api/v1/chat-resources","GET",undefined,signal),

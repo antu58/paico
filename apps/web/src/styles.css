@@ -5361,8 +5361,8 @@ button.timeline-row:is(:hover,:focus-visible) strong { color:var(--accent-text);
 .phone-pai .memory-change { display: flex; align-items: center; gap: 6px; margin: 0; min-height: 45px; font-size: 13px; border-top: 1px solid var(--profile-separator); }
 .phone-pai .memory-change span { margin-left: auto; text-align: right; }
 .phone-pai .pai-config { margin-top: 16px; }
-.pai-setting, .pai-model { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 12px; }
-.pai-setting > svg, .pai-model > svg { margin-top: 17px; }
+.pai-setting { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 12px; }
+.pai-setting > svg { margin-top: 17px; }
 .bot-panel.phone-pai .pai-setting .section { padding: 0; border: 0; }
 .phone-pai .pai-setting:not(:first-child) .section, .phone-pai :is(.compact-row, .member-connector) { border-top: 1px solid var(--profile-separator); border-bottom: 0; }
 .phone-pai .pai-config :is(.section-heading, .cloud-choice) { min-height: 55px; margin: 0; }

@@ -20,6 +20,7 @@ it("665 limits the workspace client to provider reads and preference updates",as
   const api=createRemoteApi("");
   for(const method of ["startCloudLogin","createCloudAccount","discoverCloudModels","deleteCloudAgent"])expect(api).not.toHaveProperty(method);
   await api.listCloudAgents();
+  await api.listCloudAgents(undefined,"demo");
   await api.cloudModels("oauth_google");
   await api.cloudModels("key_demo",undefined,true);
   const exec={account_id:"oauth_google",model:"gemini-pro",thinking:"high"};
@@ -27,6 +28,7 @@ it("665 limits the workspace client to provider reads and preference updates",as
   await api.updateCloudPreferences({exec:null});
   expect(requests).toEqual([
     ["GET","/api/v1/cloud/agents",undefined],
+    ["GET","/api/v1/cloud/agents?bot_id=demo",undefined],
     ["GET","/api/v1/cloud/agents?account_id=oauth_google",undefined],
     ["GET","/api/v1/cloud/agents?account_id=key_demo&refresh=1",undefined],
     ["PATCH","/api/v1/cloud/preferences",{exec}],
@@ -105,4 +107,84 @@ it("shares model reads, bounds stale data, and rejects late results from a repla
     await expect(late).rejects.toThrow();
     expect(directory.snapshot(key)).toBeUndefined();
   } finally {clock.mockRestore();}
+});
+
+it("691 scopes summaries by Pai and execution, merges reads, and keeps stale values read-only for at most five minutes",async()=>{
+  const {CloudDirectory}=await import("./cloudDirectory");
+  const cache=new CloudDirectory();
+  const {api}=createPreviewCloud("pool",()=>{});
+  const read=vi.spyOn(api,"listCloudAgents");
+  const now=vi.spyOn(performance,"now").mockReturnValue(1);
+  try{
+    await Promise.all([cache.effective(api,"one"),cache.effective(api,"one"),cache.effective(api,"two"),cache.effective(api)]);
+    expect(read).toHaveBeenCalledTimes(3);
+    now.mockReturnValue(60_000);
+    await cache.effective(api,"one");
+    expect(read).toHaveBeenCalledTimes(3);
+    now.mockReturnValue(60_001);
+    const stale=cache.summary("one");
+    const unavailable=await createPreviewCloud("empty",()=>{}).api.listCloudAgents(undefined,"one");
+    read.mockResolvedValueOnce({...unavailable,effective_bot_chat:{...unavailable.effective_bot_chat!,status:"unverified"}});
+    await expect(cache.effective(api,"one")).rejects.toThrow();
+    expect(cache.summary("one")).toBe(stale);
+    expect(stale?.dirty).toBe(true);
+    now.mockReturnValue(300_001);
+    expect(cache.summary("one")).toBeUndefined();
+  }finally{now.mockRestore();}
+});
+
+it("691 rejects responses crossing invalidation or sign-out and honors an authoritative removal",async()=>{
+  const {CloudDirectory}=await import("./cloudDirectory");
+  const cache=new CloudDirectory();
+  const {api}=createPreviewCloud("pool",()=>{});
+  const old=await api.listCloudAgents(undefined,"one");
+  const cleared=await createPreviewCloud("empty",()=>{}).api.listCloudAgents(undefined,"one");
+  let finish!:()=>void;
+  const read=vi.spyOn(api,"listCloudAgents");
+  await cache.effective(api,"two");
+  read.mockImplementationOnce(()=>new Promise(resolve=>{finish=()=>resolve(old);}));
+  const late=cache.effective(api,"one");
+  cache.expire("one");
+  read.mockResolvedValueOnce(cleared);
+  await cache.effective(api,"one");
+  finish();
+  await expect(late).rejects.toThrow();
+  expect(cache.summary("one")?.catalog.effective_bot_chat?.status).toBe("unconfigured");
+  expect(cache.summary("two")?.catalog.effective_bot_chat?.status).toBe("ready");
+  read.mockRejectedValueOnce({status:401});
+  await expect(cache.effective(api)).rejects.toMatchObject({status:401});
+  expect(cache.summary("two")).toBeUndefined();
+});
+
+it("691 preserves a failed directory refresh for display but retries before reuse",async()=>{
+  const {CloudDirectory,directoryKey,fresh}=await import("./cloudDirectory");
+  const cache=new CloudDirectory();
+  const {api}=createPreviewCloud("pool",()=>{});
+  const account=(await api.listCloudAgents()).accounts.find(a=>a.status==="ready")!;
+  const previous=await cache.models(api,account);
+  const read=vi.spyOn(api,"cloudModels").mockRejectedValueOnce({status:503});
+  await expect(cache.models(api,account,true)).rejects.toMatchObject({status:503});
+  expect(cache.snapshot(directoryKey(account))).toBe(previous);
+  expect(fresh(previous)).toBe(false);
+  expect(fresh(await cache.models(api,account))).toBe(true);
+  expect(read).toHaveBeenCalledTimes(2);
+});
+
+it("691 revalidates summaries on cloud events and only reuses the same catalog revision and purpose",async()=>{
+  const {CloudDirectory}=await import("./cloudDirectory");
+  const cache=new CloudDirectory();
+  const {api}=createPreviewCloud("pool",()=>{});
+  const list=vi.spyOn(api,"listCloudAgents");
+  const catalog=(await cache.effective(api)).catalog;
+  const account=catalog.accounts.find(a=>a.status==="ready")!;
+  const read=vi.spyOn(api,"cloudModels");
+  const source={...account,revision:catalog.catalog_revision,purpose:"chat" as const};
+  await cache.models(api,source);
+  cache.expire();
+  const current=await cache.effective(api);
+  expect(list).toHaveBeenCalledTimes(2);
+  await cache.models(api,{...source,revision:current.catalog.catalog_revision});
+  await cache.models(api,{...source,purpose:"exec"});
+  await cache.models(api,{...source,revision:"b"});
+  expect(read).toHaveBeenCalledTimes(3);
 });

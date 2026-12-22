@@ -353,7 +353,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       setState(prev=>prev?.profile?.user_id===cloudUser ? {...prev,profile:{...prev.profile,preferred_timezone:profile.preferred_timezone}} : prev);
     });
   },[cloudUser,state?.offline]);
-  const directory=useMemo(()=>new CloudDirectory(),[cloudUser,authEpoch.current]);
+  const directory=useMemo(()=>new CloudDirectory(),[api,cloudUser,authEpoch.current]);
   useEffect(()=>()=>directory.reset(),[directory]);
   const cloudRefreshVersion=useRef(0);
   async function refreshCloudSetup() {
@@ -365,6 +365,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       if (!current() || account !== next.account?.user_id || next.offline) return;
       revision.current++;
       setState(prev=>prev?reconcileWorkspace(prev,{...prev,cloud_setup:next.cloud_setup}):prev);
+      directory.expire();
       setCloudCatalogRevision(value=>value+1);
       return next.cloud_setup;
     } catch { /* A later notification or foreground refresh can recover. */ }
@@ -578,9 +579,6 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
             return reconcileWorkspace(prev,next);
           });
           if(requestedDomains.includes("projects"))setProjectHistoryRevision(value=>value+1);
-          if(requestedDomains.includes("cloud_setup")) {
-            setCloudCatalogRevision(value=>value+1);
-          }
           updateLiveChats(settleLiveChats(liveChatsRef.current,streamsBefore,next));
         } else pending = true;
       } catch {
@@ -612,7 +610,16 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
         if(restoreAgain&&isCurrent()){restoreAgain=false;restoreStreams();}
       });
     };
+    let modelTimer:ReturnType<typeof setTimeout>|undefined;
+    const invalidateModels=(bot?:string)=>{
+      directory.expire(bot);
+      if(!document.hidden&&!modelTimer)modelTimer=setTimeout(()=>{
+        modelTimer=undefined;
+        if(isCurrent()&&!document.hidden)setCloudCatalogRevision(value=>value+1);
+      },100);
+    };
     const resync = () => {
+      invalidateModels();
       setUsageRevision(n=>n+1);
       memorySaveStore.clear();
       domains.add("nodes");
@@ -652,6 +659,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     const foreground=()=>{
       if(document.hidden||!isCurrent()||Date.now()-lastForeground<300)return;
       lastForeground=Date.now();
+      invalidateModels();
       retryDelay=100;
       clearTimeout(timer);timer=undefined;
       pending=true;domains.add("nodes");domains.add("profile");
@@ -694,7 +702,8 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
           return;
         }
         if(event.resource_type==="node"||event.resource_type==="node_agent"||event.type.startsWith("node.")||event.type==="cloud_storage.updated")domains.add("nodes");
-        if(event.type==="node.updated"&&event.resource_id==="cloud")domains.add("cloud_setup");
+        if(event.type==="node.updated"&&event.resource_id==="cloud"){domains.add("cloud_setup");invalidateModels();}
+        if(event.type==="bot.updated")invalidateModels(event.resource_id);
         if(event.type==="cloud_storage.updated")storageDirty=true;
         if(event.type==="profile.updated"||event.resource_type==="profile")domains.add("profile");
         if(event.resource_type==="bot"||event.type.startsWith("bot."))domains.add("bots");
@@ -727,6 +736,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     window.addEventListener("pageshow", foreground);
     window.addEventListener("focus", foreground);
     return () => {
+      clearTimeout(modelTimer);
       requestDeviceSync.current = undefined;
       controller.abort();disconnectStream();snapshotController?.abort();restoring?.abort();
       clearTimeout(timer);
@@ -736,7 +746,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       window.removeEventListener("pageshow", foreground);
       window.removeEventListener("focus", foreground);
     };
-  }, [state?.account?.user_id,state?.offline]);
+  }, [state?.account?.user_id,state?.offline,directory]);
   useEffect(() => {
     if (page !== "nodes" || !state?.account || state.offline || !requestDeviceSync.current) return;
     // Timestamp-only heartbeats and the mobile online cutoff emit no event.

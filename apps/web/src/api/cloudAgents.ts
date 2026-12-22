@@ -25,6 +25,8 @@ export type LoginMethod = "browser" | "device_code" | "copy_code";
 export type CloudAccount = {
   quota?: import("./models").AgentQuota;
   id: string;
+  kind?:string;
+  display_name?:string;
   revision?: string;
   added?: boolean;
   provider: string;
@@ -35,8 +37,18 @@ export type CloudAccount = {
   base_url?: string;
 };
 export type CloudSelection = {account_id:string;model:string;thinking?:string};
-export type CloudModel = {id:string;thinking?:string[]};
-export type CloudCatalog = {accounts:CloudAccount[];chat:CloudSelection|null;exec?:CloudSelection|null;chat_inherited?:boolean;exec_inherited?:boolean};
+export type CloudThinking = {state:"auto"|"explicit"|"provider_default"|"unsupported"|"unknown";value?:string};
+export type EffectiveModel = {
+  status:"ready"|"invalid"|"unconfigured"|"unverified";
+  inherited:boolean;
+  account_id:string;
+  source_kind:string;
+  source_display_name:string;
+  model:string;
+  thinking:CloudThinking;
+};
+export type CloudModel = {id:string;thinking?:string[];chat_thinking?:CloudThinking;exec_thinking?:CloudThinking};
+export type CloudCatalog = {catalog_revision?:string;effective_bot_chat?:EffectiveModel;effective_exec?:EffectiveModel;accounts:CloudAccount[];chat:CloudSelection|null;exec?:CloudSelection|null;chat_inherited?:boolean;exec_inherited?:boolean};
 export type KeyInput = {name:string;provider:string;model:string;base_url?:string;api_key:string};
 export type DirectoryInput = {provider:"openai-completions";base_url:string;api_key?:string;account_id?:string;revision?:string};
 export type CloudLoginSession = {
@@ -53,7 +65,7 @@ export function modelSelection(id:string, model:CloudModel, thinking?:string):Cl
   return {account_id:id,model:model.id,...(thinking && model.thinking?.includes(thinking) ? {thinking} : {})};
 }
 export interface CloudAgentsApi {
-  listCloudAgents(signal?:AbortSignal):Promise<CloudCatalog>;
+  listCloudAgents(signal?:AbortSignal,botId?:string):Promise<CloudCatalog>;
   cloudModels(id:string,signal?:AbortSignal,refresh?:boolean):Promise<{id:string;models:CloudModel[]}>;
   updateCloudPreferences(value:{chat:CloudSelection|null}|{exec:CloudSelection|null}):Promise<void>;
 }

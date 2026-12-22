@@ -252,8 +252,6 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         }))
     }
     internal val cloudRepository get() = repository
-    internal var cloudRefresh by mutableLongStateOf(0)
-        private set
 
     internal fun cloudOverrideSaved(bot: String, value: CloudSelection?) {
         workspace = workspace.copy(bots = workspace.bots.map { if (it.id == bot) it.copy(chat = value) else it })
@@ -1268,7 +1266,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         if (!signedIn) return
         val repo = repository ?: return
         val generation = realtimeGeneration
-        cloudRefresh++
+        repo.cloudDirectory.invalidate()
         fun current() = repository === repo && realtimeGeneration == generation
         viewModelScope.launch {
             if (notifications != null) delay(450)
@@ -1313,7 +1311,9 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                 },
                 onEvent = { event ->
                     if (current()) {
-                        if (event == null || (event.type == "node.updated" && event.resourceId == "cloud")) cloudRefresh++
+                        if (event == null || event.type == "node.updated" && event.resourceId == "cloud")
+                            repo.cloudDirectory.invalidate()
+                        else if (event.type == "bot.updated") repo.cloudDirectory.invalidate(event.resourceId)
                         if (event == null || event.type == "token_usage.updated") usageRefresh++
                         if (event == null) clearMemorySaveHints()
                         if (event?.type != MEMORY_SAVE_EVENT_TYPE) event?.let(::receiveNotification)
@@ -1540,7 +1540,8 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                 } else node
             })
         } else next
-        if (!sameAccount || workspace.cloudSetup != projection.cloudSetup) cloudRefresh++
+        if (!sameAccount) repo.cloudDirectory = CloudDirectory()
+        else if (workspace.cloudSetup != projection.cloudSetup) repo.cloudDirectory.invalidate()
         if (workspace != projection) workspace = projection
         deviceTools.reconcile()
         if (profileChanged) {

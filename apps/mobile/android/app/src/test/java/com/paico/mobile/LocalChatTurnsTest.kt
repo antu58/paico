@@ -127,7 +127,7 @@ class LocalChatTurnsTest {
         }, "fixture")
         repo.retryMessage("session", "real")
         assertTrue(repo.cloudAgents().accounts.isEmpty())
-        assertTrue(repo.cloudModels("oauth_google").isEmpty())
+        assertTrue(repo.cloudModels("oauth_google", chat = true).isEmpty())
         assertEquals(listOf("/api/v1/sessions/session/retry", "/api/v1/cloud/agents", "/api/v1/cloud/agents?account_id=oauth_google"), paths)
         for (code in listOf("CLI_AUTH_REQUIRED", "CLI_NOT_FOUND", "CLI_MODEL_UNAVAILABLE", "CLI_QUOTA_EXHAUSTED")) {
             assertEquals(code, CloudCode.from(ApiFailure(409, json("code" to code)))?.wire)

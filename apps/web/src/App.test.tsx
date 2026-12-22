@@ -316,7 +316,7 @@ describe("686 cloud computer", () => {
     await render();await click(titleButton("Devices"));
     expect(host.querySelectorAll(".device-row")).toHaveLength(1);
     expect(host.querySelector(".device-status")?.textContent).toBe("Storage usage unavailable");
-    expect(host.querySelector(".cloud-computer")?.textContent).toContain("No platform recommendation");
+    expect(host.querySelector(".cloud-computer")?.textContent).toContain("No models available");
     expect(host.querySelector(".device-row .status-dot,.storage-open,.node-quick,.managed-cli,.agent-compact-row,.device-tool")).toBeNull();
   });
   it("keeps the MCP rail available without a cloud node",async()=>{
@@ -328,7 +328,7 @@ describe("686 cloud computer", () => {
     await click(titleButton("MCP servers"));
     expect(document.querySelector(".mcp-dialog")).toBeTruthy();
   });
-  it.each([390, 1440])("665 saves a Pai override including thinking and restores inheritance at %ipx",async width=>{
+  it.each([390, 1440])("665 saves a Pai override including required thinking without offering inheritance at %ipx",async width=>{
     const fixture=createPreviewApi(storage,0,"pool");
     bridge.apiOverride=fixture;
     const updates=vi.spyOn(fixture,"mutate");
@@ -339,9 +339,12 @@ describe("686 cloud computer", () => {
     await click(choice());
     await click(button("gemini-pro"));await click(button("High"));await click(button("Save"));
     expect(choice().textContent).toContain("gemini-pro");
-    await click(choice());await click(button("Follow platform recommendation"));await click(button("Save"));
+    expect(choice().textContent).toContain("High");
+    await click(choice());
+    expect(document.querySelector(".user-model")?.textContent).not.toMatch(/Follow platform|Restore default|Automatic/);
+    await click(button("Cancel"));
     expect(updates.mock.calls.flatMap(([action])=>action.type==="bot.profile"?[action.patch]:[]))
-      .toEqual([{chat:{account_id:"oauth_google",model:"gemini-pro",thinking:"high"}},{chat:null}]);
+      .toEqual([{chat:{account_id:"oauth_google",model:"gemini-pro",thinking:"high"}}]);
   });
 });
 

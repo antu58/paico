@@ -1197,7 +1197,7 @@ private fun MemberDetails(
                     ProfileCard { MemberProfileFields(model, member, deleteMember) }
                     ProfileCard {
                         if (model.cloudRepository != null) {
-                            CloudChoice(model, member.chat, member.id)
+                            CloudChoice(model, member.id)
                             ProfileDivider(icon = true)
                         }
                         MemberAddRow(model.t("技能", "Skills"), { PageGlyph(Page.Skills, 20.dp, linear.ink) }) {
@@ -1212,7 +1212,7 @@ private fun MemberDetails(
                     MemberProfileFields(model, member, deleteMember)
                     HorizontalDivider(color = linear.border)
                     Heading(model.t("对话模型", "Chat model"))
-                    CloudChoice(model, member.chat, member.id)
+                    CloudChoice(model, member.id)
                     HorizontalDivider(color = linear.border)
                     MemberConnectors(model, member)
                     HorizontalDivider(color = linear.border)

@@ -30,8 +30,8 @@ async function check(page, surface, theme, lang) {
     const {api} = await import(entry?.name ?? "/src/api/index.ts");
     if (api.mode !== "preview") throw Error("Expected Preview");
     const list=api.listCloudAgents;
-    api.listCloudAgents=async signal=>{
-      const data=await list(signal);
+    api.listCloudAgents=async (...args)=>{
+      const data=await list(...args);
       return {...data,accounts:data.accounts.filter(a=>a.id==="oauth_google")};
     };
     const models=api.cloudModels;
@@ -43,7 +43,8 @@ async function check(page, surface, theme, lang) {
         throw Error("Offline");
       }
       if(read===2)return {id,models:[]};
-      return models(id,signal);
+      const result=await models(id,signal);
+      return {...result,models:result.models.reverse()};
     };
     const save=api.updateCloudPreferences;
     window.writes=[];
@@ -53,7 +54,9 @@ async function check(page, surface, theme, lang) {
   await page.locator(mobile?".mobile-nav":".rail").getByRole("button",{name:t("设备","Devices"),exact:true}).click();
   await page.locator(".device-node-card").filter({hasText:t("云电脑","Cloud Computer")}).click();
   const panel=page.locator(".cloud-computer");
-  await panel.getByText(t("跟随平台推荐","Follow platform recommendation"),{exact:true}).waitFor();
+  const summary=panel.locator(".cloud-choice");
+  await summary.filter({hasText:"gemini-fast"}).waitFor();
+  assert.match(await summary.innerText(),/Google/);
   assert.equal(await panel.locator(".cloud-account-row,.cloud-default,.cloud-key,.cloud-login-card").count(),0);
   await shot("defaults");
   const modal=page.locator("dialog.user-model");
@@ -65,7 +68,6 @@ async function check(page, surface, theme, lang) {
   };
   await open();
   await modal.locator(".cloud-spinner").waitFor();
-  assert.equal(await modal.locator("select,input").count(),0);
   assert(await action("保存","Save").isDisabled());
   assert.equal(await page.evaluate(()=>window.modelReads),1);
   await shot("loading");
@@ -74,33 +76,49 @@ async function check(page, surface, theme, lang) {
   await retry.waitFor();
   await shot("failed");
   await retry.click();
-  await modal.getByText(t("暂无可用模型","No models available")).waitFor();
+  await modal.locator(".cloud-error").filter({hasText:t("暂无可用模型","No models available")}).waitFor();
   await shot("empty");
   await retry.click();
   await action("gemini-fast","gemini-fast").waitFor();
-  assert.deepEqual(await modal.locator("bdi").allTextContents(),["gemini-pro","gemini-fast"]);
+  assert(await modal.locator(".user-model-list [aria-pressed=true]").evaluate(el=>{
+    const item=el.getBoundingClientRect(),list=el.parentElement.getBoundingClientRect();
+    return item.top>=list.top-1 && item.bottom<=list.bottom+1;
+  }),"The selected model must be visible in a long directory");
+  const search=modal.getByRole("searchbox");
+  await search.fill("plain");
+  const visible=modal.locator(".user-model-list button");
+  assert.deepEqual(await visible.allTextContents(),["gemini-plain"]);
+  await visible.click();
+  const checked=modal.locator(".user-model-levels [aria-pressed=true]");
+  assert.equal(await checked.count(),0);
+  assert(await action("保存","Save").isDisabled());
   await shot("menu");
+  const low=action("低","Low");
+  await low.click();
+  await low.click();
+  assert.equal(await checked.innerText(),t("低","Low"));
+  await save();
+  assert.deepEqual(await page.evaluate(()=>window.writes),[{exec:{account_id:"oauth_google",model:"gemini-plain",thinking:"low"}}]);
+  await summary.filter({hasText:"gemini-plain"}).waitFor();
+  await open();
+  await checked.filter({hasText:t("低","Low")}).waitFor();
   await action("gemini-fast","gemini-fast").click();
-  await modal.getByText(t("不支持","Not supported"),{exact:true}).waitFor();
+  await modal.getByText(t("不可调节","Not adjustable"),{exact:true}).waitFor();
   assert.equal(await modal.locator(".user-model-levels button").count(),0);
   await shot("unsupported");
   await save();
-  assert.deepEqual(await page.evaluate(()=>window.writes),[{exec:{account_id:"oauth_google",model:"gemini-fast"}}]);
-  await panel.getByText(/gemini-fast/).waitFor();
+  assert.deepEqual(await page.evaluate(()=>window.writes[1]),{exec:{account_id:"oauth_google",model:"gemini-fast"}});
+  await summary.filter({hasText:"gemini-fast"}).waitFor();
   const reads=await page.evaluate(()=>window.modelReads);
   await open();
   await modal.locator('.user-model-list [aria-pressed=true]').filter({hasText:"gemini-fast"}).waitFor();
-  assert.ok(await page.evaluate(()=>window.modelReads)>reads);
+  assert.equal(await page.evaluate(()=>window.modelReads),reads);
   await action("gemini-pro","gemini-pro").click();
   await action("低","Low").click();
   await shot("exec");
   await save();
-  assert.deepEqual(await page.evaluate(()=>window.writes[1]),{exec:{account_id:"oauth_google",model:"gemini-pro",thinking:"low"}});
-  await panel.getByText(/gemini-pro/).waitFor();
-  await open();
-  await action("跟随平台推荐","Follow platform recommendation").click();
-  await save();
-  assert.deepEqual(await page.evaluate(()=>window.writes[2]),{exec:null});
+  assert.deepEqual(await page.evaluate(()=>window.writes[2]),{exec:{account_id:"oauth_google",model:"gemini-pro",thinking:"low"}});
+  await summary.filter({hasText:"gemini-pro"}).waitFor();
   console.log(name+": passed");
 }
 

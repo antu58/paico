@@ -3811,7 +3811,7 @@ struct MemberInformation: View {
             }
             ProfileGroup {
                 if state.workspace.cloudSetup != nil {
-                    CloudChoice(target: .bot(bot.id), value: bot.chat, title: p.text("对话模型", "Chat model"), inline: true)
+                    CloudChoice(target: .bot(bot.id), inline: true).id(bot.id)
                     ProfileSeparator(inset: 50)
                 }
                 MemberSettingRow(symbol: "sparkles", title: p.text("技能", "Skills")) {
@@ -3859,7 +3859,7 @@ struct MemberInformation: View {
 
                     if state.workspace.cloudSetup != nil {
                         SkiffSectionHeader(p.text("对话模型", "Chat model"))
-                        CloudChoice(target: .bot(bot.id), value: bot.chat, title: p.text("此派派", "This Pai"))
+                        CloudChoice(target: .bot(bot.id)).id(bot.id)
                     }
                     // Skills
                     VStack(alignment: .leading, spacing: 8) {

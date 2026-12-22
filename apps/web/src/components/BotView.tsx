@@ -21,7 +21,7 @@ import { AgentApproval } from "./AgentApproval";
 import { WorkerDecisionQuestion } from "./WorkerDecisionQuestion";
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
-  ArrowUp, Box, ChevronRight, History, Sparkles,
+  ArrowUp, ChevronRight, History, Sparkles,
   MoreHorizontal,
   Square,
   PanelLeftOpen,
@@ -260,8 +260,7 @@ export function BotPanel({lang="zh",phone=false,bot,state,mutate,close,showClose
     return description && <small>{description}</small>;
   };
   const modelTitle = zh ? "对话模型" : "Chat model";
-  const choice = <ChatOverride key={JSON.stringify([state.account?.user_id,bot.bot_id])} title={phone ? modelTitle : zh?"此派派":"This Pai"}
-    value={bot.chat} client={api} lang={lang} disabled={state.offline} revision={cloudRevision} save={chat=>mutate({type:"bot.profile",bot_id:bot.bot_id,patch:{chat}})}/>;
+  const choice = <ChatOverride key={JSON.stringify([state.account?.user_id,bot.bot_id])} phone={phone} botId={bot.bot_id} client={api} lang={lang} offline={state.offline} revision={cloudRevision} save={chat=>mutate({type:"bot.profile",bot_id:bot.bot_id,patch:{chat}})}/>;
   const mounted = state.skills.filter(s=>s.builtin!==true&&bot.skill_ids.includes(s.skill_id));
   const skills = <Section title={zh?"技能":"Skills"} action={<IconButton className="member-skill-add" label={zh?"添加技能":"Add skills"} onClick={()=>setSkillsOpen(true)}><Plus size={16}/>{phone && (zh?"添加":"Add")}</IconButton>}>
         {!phone && !mounted.length&&<p className="section-empty">{zh?"暂无技能":"No skills"}</p>}
@@ -303,7 +302,7 @@ export function BotPanel({lang="zh",phone=false,bot,state,mutate,close,showClose
       {avatarOpen&&<Modal title={zh?"选择派派头像":"Choose avatar"} close={()=>setAvatarOpen(false)}><AvatarPicker ella={bot.kind==="secretary"} lang={lang} value={bot.avatar} pool={state.avatar_pool} onChange={async avatar=>{const asset=state.avatar_pool.find(a=>a.id===avatar);if(await saveBot(current=>({...current,avatar,avatar_file_id:asset?.file_id,avatar_filename:asset?.filename}),"avatar"))setAvatarOpen(false);}}/></Modal>}
       {phone ? <>
         <div className="pai-config">
-          <div className="pai-model"><Box size={20}/>{choice}</div>
+          {choice}
           <div className="pai-setting"><Sparkles size={20}/>{skills}</div>
           {connectors}
         </div>

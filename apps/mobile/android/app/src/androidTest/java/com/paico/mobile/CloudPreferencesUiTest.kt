@@ -50,7 +50,7 @@ class CloudPreferencesUiTest {
         compose.runOnIdle { state.openChat("bot-2", "s-5") }
         compose.openChatMemberDetails("详情")
         compose.onNodeWithText("信息").performClick()
-        tag("cloud-override").assertTextContains("跟随平台推荐")
+        tag("cloud-override").assertTextContains("Google · gemini-pro").assertTextContains("思考强度　中")
         compose.onNodeWithText("此派派").assertDoesNotExist()
         compose.onNodeWithText("暂无技能").assertDoesNotExist()
         compose.onNodeWithText("参与的项目  1").assertIsDisplayed()
@@ -81,40 +81,64 @@ class CloudPreferencesUiTest {
         tag("cloud-override").performScrollTo().assertIsDisplayed()
         captureUxScreenshot("pai-information-en-dark")
         tag("cloud-override").performClick()
-        click("cloud-model-oauth_google-gemini-pro")
+        tag("cloud-inherit").assertDoesNotExist()
+        tag("thinking-medium").assertIsSelected()
+        tag("cloud-save").assertIsNotEnabled()
         click("thinking-high")
-        captureUxScreenshot("686-pai-model")
+        click("thinking-high")
+        tag("thinking-high").assertIsSelected()
+        captureUxScreenshot("691-pai-model")
+        click("cloud-source")
+        tag("cloud-source-key_studio").assertIsDisplayed()
+        captureUxScreenshot("691-pai-source")
+        androidx.test.platform.app.InstrumentationRegistry.getInstrumentation()
+            .sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag("cloud-source-key_studio").fetchSemanticsNodes().isEmpty() }
+        tag("thinking-high").assertIsSelected()
         click("cloud-save")
         compose.waitUntil(8_000) { state.workspace.bots.first { it.id == "bot-1" }.chat?.thinking == "high" }
-        tag("cloud-override").performScrollTo().assertTextContains("gemini-pro").performClick()
-        click("cloud-inherit")
-        click("cloud-save")
-        compose.waitUntil(8_000) { state.workspace.bots.first { it.id == "bot-1" }.chat == null }
-        tag("cloud-override").assertTextContains("Follow platform recommendation")
+        tag("cloud-override").performScrollTo().assertTextContains("Google · gemini-pro").assertTextContains("Thinking effort  High")
     }
 
     @Test fun separateSavedAccountAndModel() {
         val fixture = enter(CloudPreviewMode.Pool, Language.zh, Appearance.light)
         val repo = Repository(fixture, "sample@example.invalid")
-        fixture.modelResponse = { id -> json("id" to id, "models" to listOf(json("id" to "shared"))) }
+        fixture.modelResponse = { id -> json("id" to id, "models" to listOf("shared", "tiny", "mini", "large", "other").map {
+            json("id" to it, "thinking" to listOf("high", "low", "off"),
+                "chat_thinking" to CloudThinking("auto", "high"), "exec_thinking" to CloudThinking("provider_default", ""))
+        }) }
         openCloud()
         tag("cloud-chat").assertDoesNotExist()
-        tag("cloud-exec").assertTextContains("跟随平台推荐")
+        tag("cloud-exec").assertTextContains("Google · gemini-pro").assertTextContains("思考强度　低")
+        captureUxScreenshot("691-exec")
         click("cloud-exec")
+        click("cloud-source")
+        click("cloud-source-key_studio")
+        tag("cloud-source").assertTextContains("Studio · North · Creative Research & Design")
         click("cloud-model-key_studio-shared")
+        tag("cloud-save").assertIsNotEnabled()
+        click("thinking-off")
+        captureUxScreenshot("691-key-draft")
         click("cloud-close")
-        tag("cloud-exec").assertTextContains("跟随平台推荐")
+        tag("cloud-exec").assertTextContains("Google · gemini-pro")
         click("cloud-exec")
+        click("cloud-source")
+        click("cloud-source-oauth_openai-codex")
+        tag("cloud-search").performTextInput("sha")
+        tag("cloud-model-oauth_openai-codex-mini").assertDoesNotExist()
         click("cloud-model-oauth_openai-codex-shared")
+        tag("cloud-save").assertIsNotEnabled()
+        tag("thinking-high").assertIsNotSelected()
+        click("thinking-off")
+        compose.onNodeWithTag("cloud-search").performImeAction()
+        click("cloud-source")
+        tag("cloud-source-key_studio").assertIsDisplayed()
+        captureUxScreenshot("691-exec-source")
+        click("cloud-source-oauth_openai-codex")
         click("cloud-save")
         waitForTag("cloud-exec")
-        tag("cloud-exec").assertTextContains("shared")
-        kotlinx.coroutines.runBlocking { check(repo.cloudAgents().exec?.account_id == "oauth_openai-codex") }
-        click("cloud-exec")
-        click("cloud-inherit")
-        click("cloud-save")
-        waitForTag("cloud-exec")
-        tag("cloud-exec").assertTextContains("跟随平台推荐")
+        tag("cloud-exec").assertTextContains("OpenAI · shared").assertTextContains("思考强度　关闭")
+        kotlinx.coroutines.runBlocking { check(repo.cloudAgents().exec == CloudSelection("oauth_openai-codex", "shared", "off")) }
     }
 
     @Test fun failedExecutionSaveRequiresExplicitRetryAndLeavesChatAlone() {
@@ -126,15 +150,14 @@ class CloudPreferencesUiTest {
         click("cloud-model-oauth_google-gemini-pro")
         click("thinking-high")
         click("cloud-model-oauth_google-gemini-fast")
-        compose.onNodeWithText("Not supported").assertIsDisplayed()
+        compose.onNodeWithText("Not adjustable").assertIsDisplayed()
         click("cloud-save")
         tag("cloud-save").assertIsEnabled()
         compose.runOnIdle { check(attempts == 1) }
         click("cloud-save")
         waitForTag("cloud-exec")
-        tag("cloud-exec").assertTextContains("gemini-fast")
-        tag("exec-thinking").assertHasNoClickAction()
-        compose.onNodeWithText("Not supported").assertIsDisplayed()
+        tag("cloud-exec").assertTextContains("Google · gemini-fast")
+        tag("cloud-exec").assertTextContains("Thinking effort  Not adjustable")
         compose.runOnIdle { check(attempts == 2) }
         kotlinx.coroutines.runBlocking {
             val data = Repository(fixture, "preview").cloudAgents()
@@ -145,8 +168,8 @@ class CloudPreferencesUiTest {
     @Test fun noRecommendationOrModels() {
         enter(CloudPreviewMode.Empty, Language.zh, Appearance.light)
         openCloud()
-        tag("cloud-exec").assertTextContains("暂无推荐").performClick()
-        compose.onNodeWithText("暂无可用模型").assertIsDisplayed()
+        tag("cloud-exec").assertTextContains("暂无可用模型").performClick()
+        tag("cloud-save").assertIsNotEnabled()
         click("cloud-close")
     }
 
@@ -182,11 +205,66 @@ class CloudPreferencesUiTest {
         val save = kotlinx.coroutines.CompletableDeferred<Unit>()
         fixture.beforeCloudSave = { save.await() }
         click("cloud-save")
-        listOf("cloud-inherit", "cloud-model-oauth_google-gemini-pro", "cloud-save").forEach { tag(it).assertIsNotEnabled() }
+        listOf("cloud-source", "cloud-model-oauth_google-gemini-pro", "cloud-save").forEach { tag(it).assertIsNotEnabled() }
         save.complete(Unit)
         waitForTag("cloud-exec")
-        tag("cloud-exec").assertTextContains("gemini-fast").performClick()
+        tag("cloud-exec").assertTextContains("Google · gemini-fast").performClick()
         waitForTag("cloud-model-oauth_google-gemini-fast")
-        compose.runOnIdle { check(reads == 5) }
+        compose.runOnIdle { check(reads == 3) }
+    }
+
+    @Test fun cachedSummaryRequiresVerificationAndProtectsDraft() {
+        var reads = 0
+        var saves = 0
+        var state = "ready"
+        enter(CloudPreviewMode.Managed, Language.zh, Appearance.light) { fixture ->
+            object : Endpoint by fixture {
+                override suspend fun request(path: String, method: String, body: com.google.gson.JsonObject?): com.google.gson.JsonElement {
+                    if (path == "/api/v1/cloud/preferences") saves++
+                    val result = fixture.request(path, method, body)
+                    if (path == "/api/v1/cloud/agents") {
+                        reads++
+                        result.asJsonObject.getAsJsonObject("effective_exec").addProperty("status", state)
+                    }
+                    return result
+                }
+            }
+        }
+        openCloud()
+        click("cloud-exec")
+        click("cloud-close")
+        click("cloud-exec")
+        click("thinking-high")
+        fun event(status: String) = compose.runOnIdle {
+            state = status
+            model.cloudRepository!!.cloudDirectory.invalidate()
+        }
+        compose.runOnIdle { check(reads == 1 && saves == 0) }
+        event("unverified")
+        tag("cloud-save").assertIsNotEnabled()
+        compose.onNodeWithText("重试").assertExists()
+        event("unconfigured")
+        tag("thinking-high").assertIsSelected()
+        tag("cloud-save").assertIsNotEnabled()
+        compose.onNodeWithText("保留编辑").performClick()
+        tag("cloud-save").assertIsEnabled()
+        click("cloud-close")
+        tag("cloud-exec").assertTextContains("暂无可用模型")
+        compose.runOnIdle { check(saves == 0) }
+    }
+
+    @Test fun unknownCapabilitiesCannotBeSubmitted() {
+        val fixture = enter(CloudPreviewMode.Managed, Language.zh, Appearance.light)
+        fixture.modelResponse = { id -> json("id" to id, "models" to listOf(json(
+            "id" to "gemini-pro", "thinking" to listOf("high"), "exec_thinking" to CloudThinking("unknown", "")
+        ))) }
+        openCloud()
+        click("cloud-exec")
+        tag("cloud-thinking").assertTextContains("暂时未知")
+        tag("cloud-save").assertIsNotEnabled()
+        fixture.modelResponse = { null }
+        compose.onNodeWithText("重试").performClick()
+        tag("thinking-low").assertIsSelected()
+        click("cloud-close")
     }
 }

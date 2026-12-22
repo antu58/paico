@@ -572,7 +572,7 @@ export function createPreviewApi(
     const event: WorkspaceEvent = {event_id:uid("event"),type:"node.updated",user_id:user,
       resource_type:"node",resource_id:"cloud",payload:{},occurred_at:now()};
     listeners.forEach(listener => listener(event));
-  });
+  },id=>load().bots.find(bot=>bot.bot_id===id)?.chat);
   const key = "skiff.preview.v2" + (scenario ? `.${scenario}` : "");
   const blobs = previewBlobStore(storage, typeof localStorage !== "undefined" && storage === localStorage);
   // Empty server shells exist solely to scope an upload. They never enter

@@ -43,30 +43,59 @@ data class CloudSetup(val loggedInCount: Int) {
     }
 }
 
-internal val loginProviders = mapOf("openai-codex" to "ChatGPT", "anthropic" to "Claude", "github-copilot" to "GitHub Copilot",
-    "kimi-coding" to "Kimi Code", "xai" to "xAI", "openrouter" to "OpenRouter", "google" to "Google")
-internal val keyProviders = mapOf("deepseek" to "DeepSeek", "qwen" to "Qwen", "zai" to "Z.AI", "minimax" to "MiniMax",
-    "google" to "Google Gemini", "openai" to "OpenAI", "anthropic" to "Anthropic", "openrouter" to "OpenRouter",
-    "openai-completions" to "OpenAI · Completions", "anthropic-messages" to "Anthropic · Messages")
+internal data class CloudAccount(val id: String, val kind: String, val displayName: String)
 
-internal data class CloudAccount(val id: String, val provider: String, val status: String,
-                                val name: String = "", val revision: String = "") {
-    val ready get() = status == "ready"
-    val key get() = id.startsWith("key_")
-    val title get() = if (key) listOfNotNull(name, keyProviders[provider]).joinToString(" · ") else loginProviders[provider] ?: name
-
+internal data class CloudThinking(val state: String, val value: String) {
     companion object {
-        fun from(row: JsonObject) = CloudAccount(row.str("id"), row.str("provider"), row.str("status"), row.str("name"), row.str("revision"))
+        fun from(row: JsonObject?) = CloudThinking(row?.str("state").orEmpty(), row?.str("value").orEmpty())
     }
 }
-internal data class CloudModel(val id: String, val thinking: List<String>)
-internal data class CloudCatalog(val accounts: List<CloudAccount>, val chat: CloudSelection?, val exec: CloudSelection?,
-                                 val chatInherited: Boolean = false, val execInherited: Boolean = false) {
+
+internal data class EffectiveModel(val status: String, val source: CloudAccount, val model: String,
+                                  val thinking: CloudThinking, val inherited: Boolean) {
+    val selection get() = CloudSelection(source.id, model,
+        thinking.value.takeIf { status == "ready" && thinking.state in listOf("auto", "explicit") }.orEmpty())
+
     companion object {
-        fun from(row: JsonObject) = CloudCatalog(row.rows("accounts").map(CloudAccount::from)
-            .filter { it.ready && it.id.isNotBlank() }.distinctBy { it.id },
+        fun from(row: JsonObject) = EffectiveModel(row.str("status"),
+            CloudAccount(row.str("account_id"), row.str("source_kind"), row.str("source_display_name")),
+            row.str("model"), CloudThinking.from(row.obj("thinking")), row.str("inherited") == "true")
+    }
+}
+
+internal data class CloudModel(val id: String, val levels: List<String>, val thinking: CloudThinking) {
+    // Compatible APIs run with fixed off, but do not accept a thinking parameter.
+    val fixed get() = thinking.state == "unsupported" ||
+        (levels.isEmpty() && thinking == CloudThinking("auto", "off"))
+    val known get() = fixed || levels.isNotEmpty() && thinking.state in listOf("provider_default", "auto", "explicit")
+
+    fun choose(account: String, current: EffectiveModel?): CloudSelection {
+        val same = current?.takeIf { it.source.id == account && it.model == id }
+        val level = same?.selection?.thinking ?: thinking.value.takeIf { thinking.state in listOf("auto", "explicit") }
+        return CloudSelection(account, id, level?.takeIf { !fixed && it in levels }.orEmpty())
+    }
+
+    fun accepts(value: CloudSelection) = id == value.model && known &&
+        (if (fixed) value.thinking.isEmpty() else value.thinking in levels)
+
+    companion object {
+        fun from(row: JsonObject, chat: Boolean) = CloudModel(row.str("id"),
+            row.strings("thinking").distinct().filter { thinkingLabel(it, true) != "—" },
+            CloudThinking.from(row.obj(if (chat) "chat_thinking" else "exec_thinking")))
+    }
+}
+
+internal data class CloudCatalog(val accounts: List<CloudAccount>, val chat: CloudSelection?, val exec: CloudSelection?,
+                                 val chatInherited: Boolean, val execInherited: Boolean,
+                                 val revision: String, val effective: EffectiveModel?) {
+    companion object {
+        fun from(row: JsonObject, bot: String? = null) = CloudCatalog(
+            row.rows("accounts").filter { it.str("status") == "ready" && it.str("id").isNotBlank() &&
+                it.str("display_name").isNotBlank() && it.str("kind").isNotBlank() }
+                .map { CloudAccount(it.str("id"), it.str("kind"), it.str("display_name")) }.distinctBy { it.id },
             row.obj("chat")?.let(CloudSelection::from), row.obj("exec")?.let(CloudSelection::from),
-            row.str("chat_inherited") == "true", row.str("exec_inherited") == "true")
+            row.str("chat_inherited") == "true", row.str("exec_inherited") == "true", row.str("catalog_revision"),
+            row.obj(if (bot == null) "effective_exec" else "effective_bot_chat")?.let(EffectiveModel::from))
     }
 }
 
@@ -115,22 +144,41 @@ internal class PreviewCloud(mode: CloudPreviewMode) {
     private val systemChat = if (mode == CloudPreviewMode.Empty) null else CloudSelection("oauth_google", "gemini-pro")
     private var exec: CloudSelection? = null
     private val accounts = buildList {
-        if (systemChat != null) add(CloudAccount("oauth_google", "google", "ready"))
+        if (systemChat != null) add(CloudAccount("oauth_google", "oauth_google", "Google"))
         if (mode == CloudPreviewMode.Pool) {
-            add(CloudAccount("oauth_openai-codex", "openai-codex", "ready"))
-            add(CloudAccount("key_studio", "openai-completions", "ready", "Studio"))
+            add(CloudAccount("oauth_openai-codex", "oauth_openai", "OpenAI"))
+            add(CloudAccount("key_studio", "api_key", "Studio · North · Creative Research & Design"))
         }
     }
-    fun catalog() = CloudCatalog(accounts, systemChat, exec ?: systemChat, true, exec == null)
+    fun catalog() = CloudCatalog(accounts, systemChat, exec ?: systemChat, true, exec == null, "preview", null)
     fun setup() = CloudSetup(accounts.size)
-    fun request(path: String, method: String, body: JsonObject?): JsonObject {
+    private fun effective(selected: CloudSelection?, chat: Boolean): JsonObject {
+        val choice = selected ?: systemChat ?: return json("status" to "unconfigured")
+        val a = accounts.firstOrNull { it.id == choice.account_id }
+        val effort = when {
+            choice.thinking.isNotEmpty() -> CloudThinking("explicit", choice.thinking)
+            choice.model.endsWith("-fast") -> CloudThinking("unsupported", "")
+            else -> CloudThinking("auto", if (chat) "medium" else "low")
+        }
+        return json("status" to if (a == null || choice.model == "removed") "invalid" else "ready",
+            "inherited" to (selected == null), "account_id" to choice.account_id, "source_kind" to a?.kind,
+            "source_display_name" to a?.displayName, "model" to choice.model, "thinking" to effort)
+    }
+    fun request(path: String, method: String, body: JsonObject?, botChat: CloudSelection? = null): JsonObject {
         val base = "/api/v1/cloud/agents"
-        if (path == base && method == "GET") return json("accounts" to accounts, "chat" to catalog().chat?.wire(), "exec" to catalog().exec?.wire(),
-            "chat_inherited" to true, "exec_inherited" to (exec == null))
+        if ((path == base || path.startsWith("$base?bot_id=")) && method == "GET") return json(
+            "accounts" to accounts.map { json("id" to it.id, "kind" to it.kind, "display_name" to it.displayName, "status" to "ready") },
+            "catalog_revision" to "preview", "chat" to catalog().chat?.wire(), "exec" to catalog().exec?.wire(),
+            "chat_inherited" to true, "exec_inherited" to (exec == null), "effective_exec" to effective(exec, false)
+        ).apply { if (path != base) add("effective_bot_chat", effective(botChat, true)) }
         if (path.startsWith("$base?account_id=") && method == "GET") {
             val a = accounts.firstOrNull { it.id == path.substringAfter('=').substringBefore('&') } ?: throw ApiFailure(404)
-            val prefix = if (a.provider == "google") "gemini" else a.provider
-            return json("id" to a.id, "models" to listOf(json("id" to "$prefix-pro", "thinking" to listOf("low", "medium", "high")), json("id" to "$prefix-fast")))
+            val prefix = if (a.kind == "oauth_google") "gemini" else "gpt"
+            return json("id" to a.id, "models" to listOf(
+                json("id" to "$prefix-pro", "thinking" to listOf("low", "medium", "high"),
+                    "chat_thinking" to CloudThinking("auto", "medium"), "exec_thinking" to CloudThinking("auto", "low")),
+                json("id" to "$prefix-fast", "chat_thinking" to CloudThinking("unsupported", ""),
+                    "exec_thinking" to CloudThinking("unsupported", ""))))
         }
         if (path == "/api/v1/cloud/preferences" && method == "PATCH") {
             require(body?.keySet() == setOf("exec"))

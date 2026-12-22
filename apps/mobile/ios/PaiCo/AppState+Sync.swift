@@ -116,6 +116,7 @@ extension AppState {
             Task { [weak self] in
                 try? await Task.sleep(for: .milliseconds(450))
                 guard let self, self.streamGeneration == generation, !self.notificationReady else { return }
+                self.invalidateCloud()
                 self.requestSync(workspace: true, transfers: true, immediate: true, refreshNodes: true,
                                  refreshProjects: true, refreshProfile: true, recoverStreams: true, refreshIdentity: true, refreshCloud: true)
             }
@@ -165,7 +166,7 @@ extension AppState {
             let freshCloud = firstHandshake && (recent || initialAccount != nil)
             firstHandshake = false
             initialCloudSnapshotAt = nil
-            if !freshCloud { cloudRefresh += 1 }
+            if !freshCloud { invalidateCloud() }
             usageRefresh += 1
             notificationReady = true
             requestSync(workspace: true, transfers: true, refreshNodes: true, refreshProjects: true, refreshProfile: true, recoverStreams: true, refreshIdentity: true, refreshCloud: !freshCloud,
@@ -251,6 +252,12 @@ extension AppState {
         default: break
         }
     }
+    func invalidateCloud(_ target: CloudTarget? = nil) {
+        cloudDirectory.summaries.invalidate(target)
+        if target == nil { cloudDirectory.directories.invalidate() }
+        cloudRefresh += 1
+    }
+
     func receiveWorkspaceEvent(_ event: WorkspaceEvent) async {
         if event.type == "token_usage.updated" { usageRefresh += 1; return }
         if event.type == "question.updated", event.resource_type == "session" {
@@ -323,7 +330,8 @@ extension AppState {
         else {
             let nodes = event.resource_type == "node" || event.resource_type == "node_agent" || event.type.hasPrefix("node.") || event.type == "cloud_storage.updated"
             let cloud = event.type == "node.updated" && event.resource_id == "cloud"
-            if cloud { cloudRefresh += 1 }
+            if cloud { invalidateCloud() }
+            if event.type == "bot.updated" { invalidateCloud(.bot(event.resource_id)) }
             let projects = event.refreshesProjects
             let profile = event.refreshesProfile
             let changedSession = event.resource_type == "session" ? event.resource_id : event.payload.session_id

@@ -89,18 +89,18 @@ exports.checkEngine=async function(page,app,zh,snap,base,repeat) {
   await page.locator(mobile?".mobile-nav":".rail").getByRole("button",{name:zh?"设备":"Devices",exact:true}).click();
   await page.locator(".device-node-card").filter({hasText:zh?"云电脑":"Cloud Computer"}).click();
   const panel=page.locator(".cloud-computer");
-  const cards=panel.locator(".cloud-execution .cloud-choice");
-  await cards.last().waitFor();
-  assert.equal(await cards.count(),2);
+  const cards=panel.locator(".effective-model");
+  await cards.filter({hasText:"gemini-fast"}).waitFor();
+  assert.equal(await cards.count(),1);
   assert.equal(await panel.locator(".cloud-account-row,.cloud-key,input[type=password],.quota-percent,.quota-track").count(),0);
-  await panel.getByText(zh?"跟随平台推荐":"Follow platform recommendation",{exact:true}).waitFor();
+  assert.match(await cards.innerText(),/Google/);
   await snap("defaults");
   await panel.locator(".device-tool").last().scrollIntoViewIfNeeded();
   await snap("tools");
   const modal=page.locator("dialog.user-model");
   const choose=async()=>{
-    assert.equal(await modal.locator("select,input").count(),0);
-    await modal.getByText("gemini-pro",{exact:true}).click();
+    await modal.getByRole("searchbox").fill("gemini-pro");
+    await modal.getByRole("button",{name:"gemini-pro",exact:true}).click();
     await modal.getByRole("button",{name:zh?"高":"High",exact:true}).click();
   };
   const save=async()=>{
@@ -108,7 +108,7 @@ exports.checkEngine=async function(page,app,zh,snap,base,repeat) {
     await modal.waitFor({state:"hidden"});
   };
   await cards.first().click();await choose();await snap("exec");await save();
-  await cards.first().getByText(/gemini-pro/).waitFor();
+  await cards.filter({hasText:"gemini-pro"}).waitFor();
   if(!app&&mobile)await page.setViewportSize({width:1140,height:850});
   await start();
   await snap("workspace");
@@ -116,13 +116,17 @@ exports.checkEngine=async function(page,app,zh,snap,base,repeat) {
   const info=page.locator(".bot-panel");
   await info.getByRole("button",{name:zh?"信息":"Info",exact:true}).click();
   const bot=info.locator(".cloud-choice");
-  await bot.click();await choose();await snap("pai-model");await save();
-  assert.match(await bot.innerText(),/gemini-pro/);
-  await snap("pai");
+  await bot.filter({hasText:"gemini-pro"}).waitFor();
+  assert.match(await bot.innerText(),zh?/中/:/Medium/);
   await bot.click();
-  await modal.getByRole("button",{name:zh?"跟随平台推荐":"Follow platform recommendation"}).click();
-  await save();
-  assert.match(await bot.innerText(),/跟随平台推荐|Follow platform recommendation/);
+  await modal.locator(".user-source").click();
+  await page.getByRole("menuitemradio",{name:"OpenAI"}).waitFor();
+  await snap("pai-sources");
+  await page.keyboard.press("Escape");
+  await page.locator(".user-sources").waitFor({state:"hidden"});
+  await choose();await snap("pai-model");await save();
+  await bot.filter({hasText:zh?"高":"High"}).waitFor();
+  await snap("pai");
   await page.keyboard.press("Control+,");
   await page.locator(".settings-dialog").getByText(zh?"Token 统计":"Token Usage",{exact:true}).click();
   await snap("usage");

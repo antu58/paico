@@ -32,7 +32,7 @@ async function audit(page, scene, width, theme, lang) {
     state.cloud_setup = {auth_mode:"platform", user_managed_models:false, setup_required:false};
     if (theme === "dark") {
       bot.skill_ids = [skill.id];
-      bot.chat = {account_id:"sample", model:"gemini-pro"};
+      bot.chat = {account_id:"oauth_google", model:"gemini-pro",thinking:"high"};
       bot.connectors = [{id:"example", bot_id:bot.id, kind:"webhook", name:t("发布提醒","Release alerts"),
         status:"configured", enabled:true, configured:true, config:{}}];
     }
@@ -58,6 +58,21 @@ async function audit(page, scene, width, theme, lang) {
       case "/api/v1/workspace": return send(state);
       case "/api/v1/workspace/streams": return send({streams:[]});
       case "/api/v1/chat-resources": return send({accounts:[],chat:null});
+      case "/api/v1/cloud/agents": {
+        const query=new URL(request.url()).searchParams;
+        const account=query.get("account_id");
+        if (account) return send({id:account,models:[{id:"gemini-pro",thinking:["low","medium","high"],
+          chat_thinking:{state:"auto",value:"medium"},exec_thinking:{state:"auto",value:"low"}}]});
+        assert.equal(query.get("bot_id"),bot.id);
+        const sources=[
+          ["oauth_google","google","Google"],["oauth_openai","openai-codex","OpenAI"],
+          ["api_key","google",t("设计研究团队 · 长名称的自定义来源","Studio for International Design and Research")]
+        ];
+        return send({catalog_revision:"test",accounts:sources.map(([kind,provider,display_name])=>({
+          id:kind==="api_key"?"key_studio":"oauth_"+provider,kind,provider,display_name,status:"ready"
+        })),effective_bot_chat:{status:"ready",inherited:!bot.chat,account_id:"oauth_google",model:"gemini-pro",
+          source_kind:"oauth_google",source_display_name:"Google",thinking:{state:"explicit",value:bot.chat?.thinking??"medium"}}});
+      }
       case "/api/v1/bots/member/connectors":
         if (failConnectors) {
           failConnectors = false;
@@ -141,7 +156,9 @@ async function audit(page, scene, width, theme, lang) {
         assert.equal(await panel.locator(".pai-project-title small").textContent(), "4");
         assert.equal(await panel.locator(".pai-config .section-empty").count(), 0);
         assert.equal(await panel.locator(".member-connector").count(), theme === "dark" ? 1 : 0);
-        assert.equal(await model.locator("small").textContent(), theme === "dark" ? "gemini-pro" : t("跟随平台推荐","Follow platform recommendation"));
+        await model.filter({hasText:"gemini-pro"}).waitFor();
+        assert.match(await model.innerText(),/Google/);
+        assert((await model.innerText()).includes(theme === "dark" ? t("高","High") : t("中","Medium")));
         assert(await panel.locator(".panel-scroll").evaluate(el=>el.scrollWidth <= el.clientWidth));
         if (theme === "dark") {
           const alert = panel.getByRole("alert");
@@ -156,6 +173,17 @@ async function audit(page, scene, width, theme, lang) {
         await shot("info");
         await model.click();
         await modal.waitFor();
+        await modal.locator(".user-model-list button").waitFor();
+        const box=await modal.boundingBox();
+        await modal.locator(".user-source").click();
+        const sources=page.locator(".user-sources");
+        await sources.getByRole("menuitemradio",{name:"Google",checked:true}).waitFor();
+        assert.deepEqual(await modal.boundingBox(),box);
+        assert(await sources.evaluate(el=>el.scrollWidth<=el.clientWidth && el.getBoundingClientRect().right<=innerWidth));
+        await shot("sources");
+        await page.keyboard.press("Escape");
+        await sources.waitFor({state:"hidden"});
+        assert(await modal.isVisible());
         await page.keyboard.press("Escape");
         await add.click();
         await modal.locator(".skill-picker-list").waitFor();

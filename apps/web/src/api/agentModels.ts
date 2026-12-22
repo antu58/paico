@@ -2,7 +2,8 @@ import type { Agent, AgentCapability, AgentModel, AgentModelList } from "./model
 export const isReadyAgent=(agent:Agent)=>agent.enabled&&agent.ready!==false&&agent.runnable!==false&&agent.auth_status!=="unauthenticated";
 const labels:Record<string,[string,string]>={off:["关闭","Off"],minimal:["极低","Minimal"],low:["低","Low"],medium:["中","Medium"],high:["高","High"],xhigh:["极高","Extra High"],max:["最大","Max"]};
 export const thinkingLabel=(level:string,lang:"zh"|"en")=>labels[level]?.[lang==="zh"?0:1]||labels.off[lang==="zh"?0:1];
-export const supportedLevels=(model?:AgentModel)=>model?.supported_thinking_levels?.filter(level=>Boolean(labels[level]))||[];
+export const isThinkingLevel=(level:string)=>Object.hasOwn(labels,level);
+export const supportedLevels=(model?:AgentModel)=>model?.supported_thinking_levels?.filter(isThinkingLevel)||[];
 export const probeCatalog=(probe?:AgentCapability):AgentModelList=>({data:probe?.models||[],default_model:probe?.default_model,default_thinking:probe?.default_thinking});
 export function effectiveConfig(agent:Pick<Agent,"model"|"thinking">,catalog:AgentModelList) {
   const model=agent.model||catalog.default_model||catalog.data.find(m=>m.is_default)?.id||catalog.data[0]?.id||"";
