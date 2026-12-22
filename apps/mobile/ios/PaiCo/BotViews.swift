@@ -2867,6 +2867,7 @@ private struct SendFailureIndicator: ViewModifier {
                             await state.retrySend(send.id)
                         }
                     }
+                    .disabled(state.hosts?.canChat(send.bot.id) == false)
                 } message: {
                     if state.networkAvailable == false {
                         Text(p.text("网络未连接，请联网后重发。", "You’re offline. Reconnect before resending."))

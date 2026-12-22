@@ -109,7 +109,8 @@ extension AppState {
                    attachmentIDs: [String]? = nil, interrupt: Bool = false, explicitQueue: Bool = false) -> LocalSend? {
         let slots = drafts(for: id)
         let files = slots.compactMap(\.deviceFile), attachments = slots.compactMap(\.attachment)
-        guard let account = workspace.account?.user_id, let row = chatConversation(id), row.botID == bot.id,
+        guard hosts?.canChat(bot.id) != false, let account = workspace.account?.user_id,
+              let row = chatConversation(id), row.botID == bot.id,
               row.closed_at == nil, row.deleting_at == nil, !blocksFirstSend(id),
               !slots.contains(where: { $0.pending || $0.attachment?.deleting == true }),
               hasDraftText(message) || !slots.isEmpty, files.count <= DeviceFileRef.maximum,
@@ -169,7 +170,7 @@ extension AppState {
     func retrySend(_ key: String) async -> Bool {
         guard let index = localSends.firstIndex(where: { $0.id == key && $0.failed }) else { return false }
         let send = localSends[index]
-        guard current(send), let row = chatConversation(send.sessionID), row.closed_at == nil,
+        guard hosts?.canChat(send.bot.id) != false, current(send), let row = chatConversation(send.sessionID), row.closed_at == nil,
               row.deleting_at == nil, !send.matches(row) else { return false }
         guard networkAvailable != false else {
             showLocalToast(zh: "网络未连接，请联网后重发。", en: "You’re offline. Reconnect before resending.",

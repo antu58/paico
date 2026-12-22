@@ -417,6 +417,7 @@ extension HostWorkspaceTests {
         let examples = try HostVectors.http()
         let lock = NSLock()
         var stage = "first", sent = 0, memoryReads = 0, edits = 0
+        var offline = false, allowed = true, attempts = 0, lookups = [String]()
         let sid = String(repeating: "c", count: 32)
         let uid = String(repeating: "a", count: 32)
         defer {
@@ -434,6 +435,24 @@ extension HostWorkspaceTests {
                 case "/api/v1/workspace", "/api/v1/workspace/delta":
                     var result = try XCTUnwrap(examples[stage]?["body"] as? [String:Any])
                     if stage == "complete" {
+                        if offline {
+                            var nodes = try XCTUnwrap(result["nodes"] as? [[String:Any]])
+                            var grants = try XCTUnwrap(nodes[0]["capabilities"] as? [String:Any])
+                            grants["chat"] = allowed
+                            nodes[0]["capabilities"] = grants
+                            nodes[0]["online"] = false
+                            nodes[0]["host_ready"] = false
+                            result["nodes"] = nodes
+                            var setup = try XCTUnwrap(result["onboarding"] as? [String:Any])
+                            setup["ready_host_node_ids"] = [String]()
+                            result["onboarding"] = setup
+                            var bots = try XCTUnwrap(result["bots"] as? [[String:Any]])
+                            bots[0]["online"] = false
+                            bots[0]["host_online"] = false
+                            bots[0]["availability"] = "host_offline"
+                            bots[0]["effective_chat"] = NSNull()
+                            result["bots"] = bots
+                        }
                         let chat = Conversation(id: sid, botID: Sample.bot)
                         result["sessions"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode([chat]))
                     }
@@ -451,6 +470,20 @@ extension HostWorkspaceTests {
                         return (201, MockProtocol.json(try XCTUnwrap(examples["create_first"]?["body"])))
                     }
                     return (409, MockProtocol.json(["code":"FIRST_PAI_EXISTS","first_bot_id":Sample.bot]))
+                case "/api/v1/bots/" + Sample.bot + "/chat":
+                    XCTAssertEqual(request.httpMethod, "POST")
+                    attempts += 1
+                    if offline { return (409, MockProtocol.json(["code":"PAI_HOST_OFFLINE","accepted":false])) }
+                    return (502, Data())
+                case "/api/v1/sessions/" + sid + "/messages":
+                    XCTAssertEqual(request.httpMethod, "GET")
+                    let url = try XCTUnwrap(request.url)
+                    let params = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
+                    XCTAssertEqual(params?.map(\.name), ["client_message_id"])
+                    let key = try XCTUnwrap(params?.first?.value)
+                    lookups.append(key)
+                    let message = ["id":"u", "client_message_id":key, "role":"user", "content":"Weekly notes"]
+                    return (200, MockProtocol.json(["items":[message], "has_more":false]))
                 case "/api/v1/bots/" + Sample.bot + "/memory":
                     memoryReads += 1
                     return (200, MockProtocol.json(try XCTUnwrap(examples["memory"]?["body"])))
@@ -487,6 +520,34 @@ extension HostWorkspaceTests {
         XCTAssertEqual(lock.withLock { sent }, 1)
         XCTAssertEqual(lock.withLock { memoryReads }, 0)
         XCTAssertEqual(state.workspace.bots.first?.name, "小禾")
+        if firstStatus == 201 {
+            let bot = try XCTUnwrap(state.workspace.bots.first)
+            lock.withLock { offline = true }
+            try await state.refreshHosts()
+            try await waitFor { hosts.current?.bots[bot.id]?.host_online == false }
+            let send = try XCTUnwrap(state.beginSend(bot: bot, conversation: sid, message: "Weekly notes", dispatch: false, agent: nil))
+            let accepted = await state.deliver(send)
+            XCTAssertFalse(accepted)
+            XCTAssertEqual(state.localSends.first?.failure, .hostOffline)
+            state.setDraftText("Keep me", sessionID: sid)
+            lock.withLock { allowed = false }
+            try await state.refreshHosts()
+            try await waitFor { hosts.current != nil && !hosts.canChat(bot.id) }
+            XCTAssertNil(state.beginSend(bot: bot, conversation: sid, message: "Keep me", dispatch: false, agent: nil))
+            let denied = await state.retrySend(send.id)
+            XCTAssertFalse(denied)
+            lock.withLock { offline = false }
+            try await state.refreshHosts()
+            try await waitFor { hosts.canChat(bot.id) }
+            XCTAssertEqual(lock.withLock { attempts }, 1)
+            let delivered = await state.retrySend(send.id)
+            XCTAssertTrue(delivered)
+            XCTAssertEqual(lock.withLock { attempts }, 2)
+            XCTAssertEqual(lock.withLock { lookups }, [send.id])
+            XCTAssertEqual(state.draftText(for: sid), "Keep me")
+            XCTAssertTrue(state.localSends.isEmpty)
+            return
+        }
         guard firstStatus == 409 else { return }
         XCTAssertTrue(hosts.canChat(Sample.bot))
         let scope = try XCTUnwrap(hosts.memoryScope(botID: Sample.bot))
