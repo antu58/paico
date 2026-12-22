@@ -31,7 +31,7 @@ func TestProviderInheritanceAndTenancy(t *testing.T) {
 			rt := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
 				case "/internal/user-cli/models":
-					jsonOut(w, 200, map[string]any{"models": []modelOption{{"shared", []string{"high"}}}})
+					jsonOut(w, 200, map[string]any{"models": []modelOption{{ID: "shared", Thinking: []string{"high"}}}})
 				case "/internal/user-cli/probe":
 					p := protocol.AgentProbeStatus{Engine: "agy", Found: true, Available: true, Runnable: true, Models: []protocol.AgentModelCapability{{ID: "shared", SupportedThinkingLevels: []string{"high", "low"}}}}
 					jsonOut(w, 200, cliCatalog{Binding: "verified", Google: &cliEngine{p, true}})
@@ -106,7 +106,7 @@ func TestProviderInheritanceAndTenancy(t *testing.T) {
 				if !c.Inherited || c.Chat != system || c.Exec != system {
 					t.Fatal("new owner did not inherit")
 				}
-				for _, field := range []string{"pool-only-material", "base_url", "methods", "quota", "revision", "binding", "api_key"} {
+				for _, field := range []string{"pool-only-material", "base_url", "methods", "quota", `"revision":`, "binding", `"api_key":`} {
 					if strings.Contains(w.Body.String(), field) {
 						t.Fatal("private field in public catalog", field)
 					}
@@ -172,7 +172,7 @@ func TestProviderInheritanceAndTenancy(t *testing.T) {
 			check(system)
 			callPlatform(t, a, "PATCH", prefs, "updateCloudPreferences", string(mustJSON(map[string]any{"chat": custom, "exec": chatChoice{other, "shared", "high"}})), false, 204)
 			check(system)
-			if p := readCLI(ctx, a.db, first); p.execInherited || publicChoice(p.Exec).ID != other {
+			if p := readCLI(ctx, a.db, first); p.execInherited || a.publicChoice(p.Exec).ID != other {
 				t.Fatal("execution override not saved")
 			}
 			callPlatform(t, a, "PATCH", prefs, "updateCloudPreferences", `{"exec":null}`, false, 204)

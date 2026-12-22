@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, writeFile, readFile, rm, realpath, symlink, link, trunc
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { argumentsFor } from "./external-cli.mjs";
-import { agySession, agyUnified, agyAuthWatcher, agentEnv, agentConfiguration, resolveAgent, probe, redactor, probeCloudAgents, parseAgyQuota, agentLocation, cachedAgyFamilies } from "./cloud-agents.mjs";
+import { agyOmittedThinking, agySession, agyUnified, agyAuthWatcher, agentEnv, agentConfiguration, resolveAgent, probe, redactor, probeCloudAgents, parseAgyQuota, agentLocation, cachedAgyFamilies } from "./cloud-agents.mjs";
 
 test("Agy unified credentials require a trusted regular pair and an exactly empty marker",async t=>{
   const home=await realpath(await mkdtemp(join(tmpdir(),"paico-pair-")));
@@ -130,6 +130,10 @@ esac
     const location=await agentLocation(),{files}=await agentConfiguration("agy",location);
     const families=cachedAgyFamilies(join(npm,"agy"),location,files,process.env);
     assert.ok(families);
+    const omitted=agyOmittedThinking({agent:agy,rawAgyFamilies:families,entry:{default_thinking:"low"}});
+    assert.deepEqual(omitted["gemini-pro"],{chat:"high",exec:"low"});
+    assert.deepEqual(omitted["gpt-fixture"],{chat:"",exec:""});
+    assert.deepEqual(omitted["gemini-pro-orchestrator-high"],{chat:"",exec:""});
     const flags=(model,thinking,cached=families)=>argumentsFor({engine:"agy",model,thinking},"","fixture","/workspace",cached).slice(4,-1);
     for(const [model,thinking,raw,effort] of [
       ["gemini-pro","high","gemini-pro-high","high"],
@@ -140,6 +144,7 @@ esac
       ["gemini-pro-high","low","gemini-pro-LOW","low"],
       ["gemini-pro-high","medium","gemini-pro-high","high"],
       ["claude-fixture","max","claude-fixture-max","max"],
+      ["gpt-fixture","","gpt-fixture",""],
       ["gpt-fixture","medium","gpt-fixture","medium"],
       ["gemini-pro-orchestrator-high","high","gemini-pro-orchestrator-high",""],
     ])assert.deepEqual(flags(model,thinking),["--model",raw,...(effort?["--effort",effort]:[])]);

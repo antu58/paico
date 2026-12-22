@@ -124,7 +124,7 @@ func (a *app) refreshWorkspaceCLI(user string, e *workspaceCLIEntry) {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
 			// Publish after installing the summary so the resulting delta is hot.
-			if _, err := a.db.ExecContext(ctx, notifyCLISQL, user); err != nil {
+			if err := notifyCLI(ctx, a.db, user); err != nil {
 				// Let a future read retry publication instead of suppressing it
 				// as unchanged. Never discard a newer generation.
 				c.mu.Lock()

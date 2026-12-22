@@ -161,7 +161,7 @@ func (a *app) cleanCloudProbe(p protocol.AgentProbeStatus) protocol.AgentProbeSt
 		p.DefaultModel, p.DefaultThinking = "", ""
 	}
 	p.Models = slices.DeleteFunc(p.Models, func(m protocol.AgentModelCapability) bool {
-		return !a.cloudPublicText(m.ID, true)
+		return !a.publicModelID(m.ID)
 	})
 	for i := range p.Models {
 		if !a.cloudPublicText(p.Models[i].Name, false) {

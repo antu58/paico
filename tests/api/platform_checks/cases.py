@@ -48,16 +48,24 @@ def public_pool(f):
     f.api.call('GET', ADMIN, expected=(403,))
     for path in (CATALOG, '/chat-resources'):
         view = f.api.call('GET', path, no_store=True)
-        require(set(view) == {'accounts', 'chat', 'exec', 'chat_inherited', 'exec_inherited'}
+        roles = ('effective_chat', 'effective_exec', 'effective_default_exec')
+        require(set(view) == {'accounts', 'chat', 'exec', 'chat_inherited', 'exec_inherited',
+                              'catalog_revision', 'default_exec', *roles}
+                and view['catalog_revision'] and all(set(view[r]) == {'status', 'inherited', 'account_id',
+                    'source_kind', 'source_display_name', 'model', 'thinking'}
+                    and set(view[r]['thinking']) <= {'state', 'value'} for r in roles)
                 and view['chat_inherited'] is True and type(view['exec_inherited']) is bool
-                and all(set(a) <= {'id', 'provider', 'name', 'status'} and a['status'] == 'ready'
+                and all(set(a) <= {'id', 'provider', 'name', 'status', 'kind', 'display_name'}
+                        and a['kind'] and a['display_name'] and a['status'] == 'ready'
                         and ACCOUNT.fullmatch(a['id']) and a['provider'] for a in view['accounts']),
                 '普通目录泄漏内部字段或状态不符')
         choices(view)
     choice = view['chat']
     models = f.api.call('GET', CATALOG + '?account_id=' + choice['account_id'], no_store=True)
     require(set(models) == {'id', 'models'} and models['id'] == choice['account_id']
-            and all(set(m) <= {'id', 'thinking'} for m in models['models'])
+            and all(set(m) <= {'id', 'thinking', 'chat_thinking', 'exec_thinking'}
+                    and all(set(m[k]) <= {'state', 'value'} for k in ('chat_thinking', 'exec_thinking'))
+                    for m in models['models'])
             and any(m['id'] == choice['model'] for m in models['models']), '默认对话模型目录异常')
 
 

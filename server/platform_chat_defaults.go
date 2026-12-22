@@ -24,19 +24,23 @@ func (a *app) initialChat(ctx context.Context, q querier, user, bot string) clou
 	return target
 }
 
-// All callers (including retries and maintenance) resolve the same account.
-func (a *app) resolveBackgroundChatTarget(ctx context.Context, q querier, user, bot, session string) (cloudChatTarget, error) {
-	unavailable := sessionEngineUnavailable{"cli_login"}
-	prefs := readCLI(ctx, q, user)
+func botChatSelection(ctx context.Context, q querier, user, bot string) (platformChatDefaults, error) {
 	var d platformChatDefaults
 	err := q.QueryRowContext(ctx, `SELECT chat_engine,chat_model,chat_thinking FROM bots
 		WHERE user_id=$1 AND id=$2 AND deleted_at IS NULL AND deleting_at IS NULL`, user, bot).Scan(&d.Engine, &d.Model, &d.Thinking)
+	return d, err
+}
+
+// All callers (including retries and maintenance) resolve the same account.
+func (a *app) resolveBackgroundChatTarget(ctx context.Context, q querier, user, bot, session string) (cloudChatTarget, error) {
+	prefs := readCLI(ctx, q, user)
+	d, err := botChatSelection(ctx, q, user, bot)
 	if err != nil {
 		return cloudChatTarget{}, err
 	}
 	if !accountID(d.Engine) {
 		if !prefs.configured() {
-			return cloudChatTarget{}, unavailable
+			return cloudChatTarget{}, sessionEngineUnavailable{"cli_login"}
 		}
 		d = *prefs.Chat
 	}

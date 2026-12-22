@@ -48,6 +48,7 @@ var keyID = regexp.MustCompile(`^key_[0-9a-f]{32}$`)
 func accountID(s string) bool { return keyID.MatchString(s) || loginFor(s).provider != "" }
 
 type modelAccount struct {
+	binding  string
 	ID       string               `json:"id"`
 	Revision string               `json:"revision,omitempty"`
 	Provider string               `json:"provider"`
@@ -62,6 +63,14 @@ type modelAccount struct {
 type modelOption struct {
 	ID       string   `json:"id"`
 	Thinking []string `json:"thinking,omitempty"`
+	*modelThinking
+}
+
+func (m modelAccount) catalogSource() string {
+	if keyID.MatchString(m.ID) && m.Provider != "openai-completions" {
+		return m.Provider
+	}
+	return m.binding
 }
 
 type accountRecord struct {
@@ -120,13 +129,6 @@ func (r accountRecord) endpoint() string {
 	}
 	return r.URL
 }
-func modelOptions(p protocol.AgentProbeStatus) []modelOption {
-	out := []modelOption{}
-	for _, m := range p.Models {
-		out = append(out, modelOption{m.ID, m.SupportedThinkingLevels})
-	}
-	return out
-}
 func (a *app) accountModels(ctx context.Context, user, key string, refresh bool) []modelOption {
 	if key == googleID {
 		p := readCLI(ctx, a.db, user)
@@ -139,7 +141,9 @@ func (a *app) accountModels(ctx context.Context, user, key string, refresh bool)
 		require(ok && len(c.incomplete) == 0 && c.Google != nil && c.Google.Engine == "agy" && c.Google.Found, 503, cliUnavailable)
 		require(c.Binding == p.GoogleBinding && c.googleReady(readCLI(ctx, a.db, user)), 409, invalidSelection)
 		require(len(c.Google.Models) > 0, 503, cliUnavailable)
-		return modelOptions(c.Google.AgentProbeStatus)
+		models := c.googleModels()
+		a.observeModels(p.GoogleBinding, models, refresh)
+		return models
 	}
 	r, found := loadAccount(ctx, a.db, user, key, false)
 	require(found, 404, notFoundAccount)
@@ -161,6 +165,7 @@ func (a *app) accounts(ctx context.Context, user string) []modelAccount {
 	catalog, ok := a.cliProbe(ctx, user, nil)
 	google := &accounts[len(accounts)-1]
 	p := readCLI(ctx, a.db, user)
+	google.binding = p.GoogleBinding
 	google.Revision = cloudRevision(user, googleID, p.GoogleBinding, 0)
 	if p.GoogleBinding == "" || p.GoogleBinding == "disconnected" {
 		google.Status = "disconnected"
@@ -186,6 +191,7 @@ func (a *app) accounts(ctx context.Context, user string) []modelAccount {
 		var binding string
 		var version int64
 		must(rows.Scan(&item.ID, &item.Provider, &item.Name, &item.URL, &item.Model, &enabled, &binding, &version))
+		item.binding = binding
 		item.Revision = cloudRevision(user, item.ID, binding, version)
 		item.Status = "ready"
 		if !enabled {
@@ -201,6 +207,7 @@ func (a *app) accounts(ctx context.Context, user string) []modelAccount {
 					accounts[i].Added = true
 					accounts[i].Status = item.Status
 					accounts[i].Revision = item.Revision
+					accounts[i].binding = binding
 					break
 				}
 			}
@@ -287,7 +294,7 @@ func (a *app) writeAccount(w http.ResponseWriter, r *http.Request, user, key str
 	if i["revision"] != nil {
 		require(revision == record.revision(), 409, accountChanged)
 	}
-	require(record.discovered() || protocol.ValidAgentModelID(record.Model) && a.cloudPublicText(record.Model, true), 400, invalid)
+	require(record.discovered() || a.publicModelID(record.Model), 400, invalid)
 	require(len(record.Name) <= 120 && a.cloudPublicText(record.Name, false) && a.cloudPublicText(record.URL, true), 400, invalid)
 	if record.Provider == "openai-completions" && !record.discovered() {
 		// Existing pinned connections can be kept, never used to bypass discovery.
@@ -312,14 +319,15 @@ func (a *app) writeAccount(w http.ResponseWriter, r *http.Request, user, key str
 	} else {
 		require(!changedTarget, 400, "CLOUD_KEY_REQUIRED")
 	}
+	var discovered []modelOption
 	if record.discovered() && (create || changedTarget || i["model"] != nil || i["api_key"] != nil) {
 		require(record.Enabled && i["model"] != nil, 400, invalid)
 		account := key
 		if create {
 			account = ""
 		}
-		models := a.connectionModels(ctx, user, account, revision, record.URL, value)
-		require(len(models) > 0, 422, "CLOUD_DIRECTORY_EMPTY: 暂无可用模型")
+		discovered = a.connectionModels(ctx, user, account, revision, record.URL, value)
+		require(len(discovered) > 0, 422, "CLOUD_DIRECTORY_EMPTY: 暂无可用模型")
 	} else if create || changedTarget || i["model"] != nil {
 		require(record.Enabled, 409, invalidSelection)
 		chatChoice{Model: record.Model}.validateModels(func(refresh bool) []modelOption { return a.models(ctx, record, refresh) })
@@ -345,9 +353,12 @@ func (a *app) writeAccount(w http.ResponseWriter, r *http.Request, user, key str
 			a.revokeProvider(ctx, t, prev.ID, prev.workerAuth())
 		}
 		record.save(ctx, t, b)
-		notifyCLI(ctx, t, user)
+		must(notifyCLI(ctx, t, user))
 	})
 	a.workspaceCLI.invalidate(user)
+	if discovered != nil && i["api_key"] != nil {
+		a.observeModels(record.Binding, discovered, false)
+	}
 	if create {
 		jsonOut(w, 201, map[string]string{"id": key})
 	} else {
@@ -410,7 +421,7 @@ func (a *app) toggleLogin(w http.ResponseWriter, r *http.Request, key string) {
 			a.revokeProvider(ctx, t, key, auth)
 		}
 		a.accountQuotas.Delete(input.Revision)
-		notifyCLI(ctx, t, providerPool)
+		must(notifyCLI(ctx, t, providerPool))
 	})
 	a.workspaceCLI.invalidate(providerPool)
 	w.WriteHeader(204)
@@ -444,7 +455,7 @@ func (a *app) deleteAccount(w http.ResponseWriter, r *http.Request, user, key st
 			a.revokeProvider(ctx, t, key, rec.workerAuth())
 			changed(ctx, t, "DELETE FROM cloud_model_accounts WHERE user_id=$1 AND id=$2", user, key)
 		}
-		notifyCLI(ctx, t, user)
+		must(notifyCLI(ctx, t, user))
 	})
 	a.workspaceCLI.invalidate(user)
 	if key == googleID {
@@ -455,7 +466,7 @@ func (a *app) deleteAccount(w http.ResponseWriter, r *http.Request, user, key st
 		tx(ctx, a.db, func(t *sql.Tx) {
 			providerLock(ctx, t)
 			exec(ctx, t, `UPDATE users SET cloud_preferences=(cloud_preferences-'google_pending'-'google_disabled')||'{"google_binding":"disconnected"}'::jsonb WHERE id=$1 AND cloud_preferences->>'google_pending'='removing'`, user)
-			notifyCLI(ctx, t, user)
+			must(notifyCLI(ctx, t, user))
 		})
 		a.workspaceCLI.invalidate(user)
 	}

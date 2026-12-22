@@ -56,7 +56,7 @@ func TestModelCatalogFlights(t *testing.T) {
 	age(9 * time.Minute)
 	for range 2 {
 		models, f := a.modelCatalog(r, false)
-		if f != nil || string(mustJSON(models)) != `[{"id":"public","thinking":["high"]}]` {
+		if f != nil || string(mustJSON(models)) != `[{"id":"public","thinking":["high"],"chat_thinking":{"state":"unknown"},"exec_thinking":{"state":"unknown"}}]` {
 			t.Fatal("SWR blocked or cached private fields")
 		}
 	}
@@ -158,9 +158,19 @@ func TestGoogleCatalogAPI(t *testing.T) {
 	for _, bad := range []string{"refresh=1", account + "&", account + "&extra=x", account + "&refresh=0", account + "&refresh=true", account + "&refresh=1&refresh=1", account + "&" + account, "refresh=1&" + account + "&" + account} {
 		get(bad, 400)
 	}
+	owner := a.initUser(t.Context(), "platform-owner")
+	events := func() int {
+		var n int
+		must(a.db.QueryRow("SELECT count(*) FROM event_outbox WHERE user_id=$1 AND resource_id='cloud' AND type='node.updated'", owner).Scan(&n))
+		return n
+	}
 	get(account, 200)
+	before := events()
 	get(account+"&refresh=1", 200)
 	get("refresh=1&"+account, 200)
+	if events() != before+1 {
+		t.Fatal("changed Google directory should notify once")
+	}
 	patch := func(thinking string, code int) {
 		callPlatform(t, a, "PATCH", "/api/v1/cloud/preferences", "updateCloudPreferences", `{"exec":{"account_id":"oauth_google","model":"first","thinking":"`+thinking+`"}}`, false, code)
 	}

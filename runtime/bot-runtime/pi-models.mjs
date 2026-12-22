@@ -43,12 +43,13 @@ const levels=async model=>{
   const {getSupportedThinkingLevels}=await import("@earendil-works/pi-ai");
   return getSupportedThinkingLevels(model).sort((a,b)=>Number(b==="medium")-Number(a==="medium"));
 };
+const defaultThinking=options=>options[0]||"off";
 async function publicModels(available){
   const models=[];
   for(const m of available){
     if(!validModel(m.id))continue;
     const thinking=await levels(m);
-    models.push({id:m.id,...(thinking.length&&{thinking})});
+    models.push({id:m.id,auto_thinking:defaultThinking(thinking),...(thinking.length&&{thinking})});
   }
   ensure(models.length);
   return {models};
@@ -262,7 +263,7 @@ export async function piAccount(body,home,lease,timeout,signal,known){
     const m=rt.getModel(provider,model);
     ensure(m&&m.id===model&&m.provider===provider);
     const options=await levels(m);
-    const thinking=body.thinking||options[0]||"off";
+    const thinking=body.thinking||defaultThinking(options);
     ensure(!body.thinking||options.includes(body.thinking));
     if(oauth)ensure((await rt.getAvailable(provider,{signal})).some(entry=>entry.id===model));
     return {provider,apiKey:oauth?undefined:value,thinking,vision:m.input.includes("image")};

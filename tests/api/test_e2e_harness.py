@@ -190,9 +190,15 @@ class Harness(unittest.TestCase):
     def test_platform_pool_rejects_private_fields_even_without_values(self):
         f = Mock()
         choice = self.server.new
-        account = dict(id=choice['account_id'], status='ready', provider='google')
-        view = dict(accounts=[account], chat=choice, exec=choice, chat_inherited=True, exec_inherited=True)
-        models = dict(id=account['id'], models=[{'id': choice['model']}])
+        account = dict(id=choice['account_id'], status='ready', provider='google',
+                       kind='oauth_google', display_name='Google')
+        thinking = dict(state='provider_default')
+        summary = dict(status='ready', inherited=True, account_id=account['id'], source_kind=account['kind'],
+                       source_display_name='Google', model=choice['model'], thinking=thinking)
+        view = dict(accounts=[account], chat=choice, exec=choice, chat_inherited=True, exec_inherited=True,
+                    default_exec=choice, catalog_revision='fixture', effective_chat=summary,
+                    effective_exec=summary, effective_default_exec=summary)
+        models = dict(id=account['id'], models=[dict(id=choice['model'], chat_thinking=thinking, exec_thinking=thinking)])
         for field in ('', 'quota', 'used_percent', 'api_key'):
             f.api.call.side_effect = [None, view, view, models]
             if not field:

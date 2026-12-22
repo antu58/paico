@@ -314,6 +314,8 @@ function agyFamilies(models) {
   }
   return families;
 }
+const agyDefault=(supported,preferred,level="")=>
+  [level,preferred,"medium","high",...supported].find(v=>supported.includes(v))||"";
 function agyCapabilities(d,model,preferred) {
   const [defaultFamily,defaultLevel]=agyVariant(model);
   const families=agyFamilies(d.models);
@@ -325,8 +327,7 @@ function agyCapabilities(d,model,preferred) {
   const models=ids.sort().map(id=>{
     const {name,raw,plain}=families.get(id),is_default=id===defaultFamily;
     const supported=agyOrchestrator(id)?[]:thinkingLevels.agy.filter(level=>plain||raw.has(level));
-    const candidates=[is_default?defaultLevel:"",preferred,"medium","high",...supported];
-    return {id,name,is_default,supported_thinking_levels:supported,default_thinking:candidates.find(level=>supported.includes(level))||""};
+    return {id,name,is_default,supported_thinking_levels:supported,default_thinking:agyDefault(supported,preferred,is_default?defaultLevel:"")};
   });
   return {default_model:defaultFamily,default_thinking:models.find(m=>m.is_default)?.default_thinking??preferred,models};
 }
@@ -340,6 +341,14 @@ export function agyModelArguments(model,thinking,families) {
     return target?[target,effort]:[model,suffix];
   }
   return [item?.raw.get(effort)||model,effort];
+}
+// Chat uses the live family; the cloud worker reads the published directory's
+// family IDs (no variant suffix) and its global default_thinking.
+export function agyOmittedThinking({agent,rawAgyFamilies,entry}){
+  return Object.fromEntries(agent.models.map(({id,supported_thinking_levels:levels})=>{
+    const [,chat]=agyModelArguments(id,"",rawAgyFamilies);
+    return [id,{chat,exec:chat?agyDefault(levels,entry.default_thinking):""}];
+  }));
 }
 export function cachedAgyFamilies(executable,location,files,env) {
   return agyCache?.key===agyCacheKey(executable,location,files,env)?agyCache.families:undefined;

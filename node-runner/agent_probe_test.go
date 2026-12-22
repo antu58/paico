@@ -136,7 +136,7 @@ func TestAgyAdapterArgumentsAndExecution(t *testing.T) {
 		{"", "", "", nil},
 	} {
 		args := arguments(protocol.Job{Engine: "agy", Model: tc.model, Thinking: tc.thinking, Task: "fixture", SessionRef: tc.session}, engine{}, nil)
-		want := append([]string{"--output-format", "stream-json"}, tc.flags...)
+		want := append([]string{"--output-format", "stream-json", "--sandbox"}, tc.flags...)
 		if !slices.Equal(args[:len(args)-1], want) || !strings.HasPrefix(args[len(args)-1], "--print=") || !strings.HasSuffix(args[len(args)-1], "fixture") {
 			t.Fatalf("agy args: %q", args)
 		}
@@ -146,6 +146,19 @@ func TestAgyAdapterArgumentsAndExecution(t *testing.T) {
 		output, err := cmd.Output()
 		if err != nil || !strings.HasPrefix(string(output), strings.Join(want, "\n")+"\n--print=") {
 			t.Fatalf("agy command: %s %v", output, err)
+		}
+	}
+}
+
+func TestAgyPublishedThinking(t *testing.T) {
+	d := parseAgyModels([]byte(`{"models":["family-low","family-high","plain","gemini-pro-orchestrator-high"],"default_model":"family","default_thinking":"low"}`))
+	for _, tc := range []struct{ model, raw, effort string }{
+		{"family", "family-low", "low"},
+		{"plain", "plain", ""},
+		{"gemini-pro-orchestrator-high", "gemini-pro-orchestrator-high", ""},
+	} {
+		if raw, effort := agyModelArguments(tc.model, "", d); raw != tc.raw || effort != tc.effort {
+			t.Errorf("%s: %s %s", tc.model, raw, effort)
 		}
 	}
 }
@@ -255,7 +268,7 @@ fi
 		{"gemini-pro-orchestrator-high", "high", "gemini-pro-orchestrator-high", ""},
 	} {
 		args := arguments(protocol.Job{Engine: "agy", Model: tc.model, Thinking: tc.thinking}, e, nil, d)
-		want := []string{"--output-format", "stream-json", "--model", tc.raw}
+		want := []string{"--output-format", "stream-json", "--sandbox", "--model", tc.raw}
 		if tc.effort != "" {
 			want = append(want, "--effort", tc.effort)
 		}

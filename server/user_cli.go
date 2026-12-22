@@ -40,8 +40,9 @@ type cliEngine struct {
 	LoggedIn bool `json:"logged_in"`
 }
 type cliCatalog struct {
-	Google     *cliEngine `json:"google"`
-	Binding    string     `json:"binding,omitempty"`
+	Google     *cliEngine                              `json:"google"`
+	Binding    string                                  `json:"binding,omitempty"`
+	Omitted    map[string]struct{ Chat, Exec *string } `json:"omitted_thinking,omitempty"`
 	incomplete []string
 }
 type cliSession struct {
@@ -58,8 +59,8 @@ type chatChoice struct {
 	Thinking string `json:"thinking,omitempty"`
 }
 
-func publicChoice(d *platformChatDefaults) *chatChoice {
-	if d == nil {
+func (a *app) publicChoice(d *platformChatDefaults) *chatChoice {
+	if d == nil || !a.publicModelID(d.Model) {
 		return nil
 	}
 	key := d.Engine
@@ -149,19 +150,17 @@ func readCLI(ctx context.Context, q querier, user string) cliPreferences {
 			p.Chat.Engine = googleID
 		}
 	}
-	if !p.googleAvailable() && p.Exec != nil && p.Exec.Engine == "agy" {
-		p.Exec = nil
-	}
 	return p
 }
 
 const notifyCLISQL = `INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload) SELECT 'node.updated',id,'node','cloud','{}' FROM users WHERE deleted_at IS NULL AND ($1='' OR id=$1)`
 
-func notifyCLI(ctx context.Context, q querier, user string) {
+func notifyCLI(ctx context.Context, q querier, user string) error {
 	if user == providerPool {
 		user = ""
 	}
-	exec(ctx, q, notifyCLISQL, user)
+	_, err := q.ExecContext(ctx, notifyCLISQL, user)
+	return err
 }
 
 func (p cliPreferences) googleAvailable() bool {
@@ -174,7 +173,9 @@ func (p cliPreferences) configured() bool {
 	return p.Chat != nil && accountID(p.Chat.Engine) && p.Chat.Model != "" && !(p.Chat.Engine == googleID && !p.googleAvailable())
 }
 func (a *app) cloudPreference(ctx context.Context, q querier, user string) (cliPreferences, bool) {
-	p := readCLI(ctx, q, user)
+	return a.boundExecution(ctx, q, readCLI(ctx, q, user))
+}
+func (a *app) boundExecution(ctx context.Context, q querier, p cliPreferences) (cliPreferences, bool) {
 	if p.Exec == nil || p.Exec.Model == "" {
 		return p, false
 	}
@@ -186,7 +187,9 @@ func (a *app) cloudPreference(ctx context.Context, q querier, user string) (cliP
 		return p, false
 	}
 	p.piAccount = &r
-	p.Exec.Engine = "pi"
+	d := *p.Exec
+	d.Engine = "pi"
+	p.Exec = &d
 	return p, true
 }
 
@@ -306,7 +309,7 @@ func (a *app) setPreferences(w http.ResponseWriter, r *http.Request, user string
 		exec(ctx, t, `UPDATE users SET cloud_preferences=CASE WHEN id=$3 THEN jsonb_strip_nulls(cloud_preferences||$2::jsonb)
 			ELSE jsonb_set(cloud_preferences,'{shared}',jsonb_strip_nulls(coalesce(cloud_preferences->'shared','{}')||$2::jsonb)) END
 			WHERE id=$1`, user, string(mustJSON(patch)), providerPool)
-		notifyCLI(ctx, t, user)
+		must(notifyCLI(ctx, t, user))
 	})
 	a.workspaceCLI.invalidate(user)
 	w.WriteHeader(204)
@@ -328,8 +331,18 @@ func (a *app) userCloudAPI(w http.ResponseWriter, r *http.Request) {
 func (a *app) cloudCatalog(w http.ResponseWriter, r *http.Request, user string) {
 	ctx := r.Context()
 	require(r.ContentLength == 0, 400, invalidSelection)
-	if r.URL.RawQuery != "" {
-		key := r.URL.Query().Get("account_id")
+	query := r.URL.Query()
+	var bot *platformChatDefaults
+	if query.Has("bot_id") {
+		id := query.Get("bot_id")
+		require(user != providerPool && r.URL.RawQuery == "bot_id="+id, 400, invalidSelection)
+		require(validID.MatchString(id), 404, "派派不存在")
+		d, err := botChatSelection(ctx, a.db, user, id)
+		mustUnlessNoRows(err)
+		require(err == nil, 404, "派派不存在")
+		bot = &d
+	} else if r.URL.RawQuery != "" {
+		key := query.Get("account_id")
 		account := "account_id=" + key
 		refresh := r.URL.RawQuery == account+"&refresh=1" || r.URL.RawQuery == "refresh=1&"+account
 		require(accountID(key) && (refresh || r.URL.RawQuery == account), 400, invalidSelection)
@@ -337,36 +350,22 @@ func (a *app) cloudCatalog(w http.ResponseWriter, r *http.Request, user string) 
 		return
 	}
 	accounts := a.accounts(ctx, providerPool)
-	type publicAccount struct {
-		ID       string `json:"id"`
-		Provider string `json:"provider"`
-		Name     string `json:"name,omitempty"`
-		Status   string `json:"status"`
-	}
-	list := make([]publicAccount, 0, len(accounts))
 	p := readCLI(ctx, a.db, user)
-	var chat, execution *chatChoice
-	for _, acc := range accounts {
-		if acc.Status != "ready" {
-			continue
+	ready := func(d *platformChatDefaults) *chatChoice {
+		if c := a.publicChoice(d); c != nil && slices.ContainsFunc(accounts, func(m modelAccount) bool { return m.ID == c.ID && m.Status == "ready" }) {
+			return c
 		}
-		list = append(list, publicAccount{acc.ID, acc.Provider, acc.Name, acc.Status})
-		if d := publicChoice(p.Chat); d != nil && d.ID == acc.ID {
-			chat = d
-		}
-		if d := publicChoice(p.Exec); d != nil && d.ID == acc.ID {
-			execution = d
-		}
+		return nil
 	}
+	out := map[string]any{"accounts": accounts, "chat": ready(p.Chat), "exec": ready(p.Exec)}
 	if user == providerPool {
 		for i := range accounts {
 			a.projectAccountQuota(user, p.GoogleBinding, &accounts[i])
 		}
-		jsonOut(w, 200, map[string]any{"accounts": accounts, "chat": chat, "exec": execution})
-		return
+	} else {
+		a.projectPicker(ctx, user, p, bot, accounts, out)
 	}
-	jsonOut(w, 200, map[string]any{"accounts": list, "chat": chat, "exec": execution,
-		"chat_inherited": true, "exec_inherited": p.execInherited})
+	jsonOut(w, 200, out)
 }
 
 func (a *app) adminCloudProviders(w http.ResponseWriter, r *http.Request) {

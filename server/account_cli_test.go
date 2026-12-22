@@ -216,6 +216,10 @@ func TestCloudLeaseRotation(t *testing.T) {
 	login := a.issueModelLease(&modelLease{User: user, Account: key, Login: true})
 	exchange(login, "login", 200)
 	exchange(login, "login", 403)
+	revision := func() any {
+		return platformObject(t, callPlatform(t, a, "GET", directoryRoot, "listUserCloudAgents", "", false, 200))["catalog_revision"]
+	}
+	initial := revision()
 	rec, ok := loadAccount(ctx, a.db, user, key, false)
 	if !ok {
 		t.Fatal("not committed")
@@ -257,7 +261,7 @@ func TestCloudLeaseRotation(t *testing.T) {
 	}
 	exchange(packet.Writeback, "refresh", 403)
 	rotated, _ := loadAccount(ctx, a.db, user, key, false)
-	if rotated.Binding != rec.Binding || rotated.Version != rec.Version+1 {
+	if rotated.Binding != rec.Binding || rotated.Version != rec.Version+1 || revision() != initial {
 		t.Fatal("wrong refresh generation")
 	}
 	retry := save(lease(user))
@@ -307,7 +311,7 @@ func TestCloudLeaseRotation(t *testing.T) {
 		t.Fatal("acknowledged superseded login")
 	}
 	rec, _ = loadAccount(ctx, a.db, user, key, false)
-	if rec.Binding == rotated.Binding {
+	if rec.Binding == rotated.Binding || revision() == initial {
 		t.Fatal("re-login was overwritten")
 	}
 	exchange(save(lease(user)), "reauth", 200)

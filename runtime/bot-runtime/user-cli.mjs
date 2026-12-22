@@ -4,7 +4,7 @@ import { chmod, lstat, mkdir, readdir, readFile, readlink, realpath, rename, rm,
 import http from "node:http";
 import { delimiter, isAbsolute, join, resolve } from "node:path";
 import { promisify, stripVTControlCharacters } from "node:util";
-import { agyQuota, agentConfiguration, agentEnv, googleBinding, hasAgyCredentials, probe, proxyEnv, readAgentFile, resolveAgent } from "./cloud-agents.mjs";
+import { agyOmittedThinking, agyQuota, agentConfiguration, agentEnv, googleBinding, hasAgyCredentials, probe, proxyEnv, readAgentFile, resolveAgent } from "./cloud-agents.mjs";
 import { publishGoogle, piLogin, piCallback, piModels, prepareWorker, serial } from "./pi-models.mjs";
 
 const domains={agy:["accounts.google.com","antigravity.google"]};
@@ -158,7 +158,8 @@ export async function probeUser(user,env=process.env,refresh=false,target={}){
       if(disconnected())return {google:{engine:"agy",found:true,logged_in:false,models:[]},binding:e.binding};
       if(models&&!refresh&&!e?.issue&&Date.now()-e?.entry?.at>=softTTL)void probeUser(user,env,true,target);
       const incomplete=models&&!e||!!e?.issue&&!["login_required","no_token_file"].includes(e.issue);
-      return {google:e?.agent,binding:e?.binding||"",incomplete};
+      return {google:e?.agent,binding:e?.binding||"",incomplete,
+        omitted_thinking:models&&!incomplete&&e?.entry?agyOmittedThinking(e):undefined};
     }catch{return {incomplete:true}}
   };
   if(!models)return run();

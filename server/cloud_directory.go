@@ -8,8 +8,6 @@ import (
 	"net/http"
 	"strings"
 	"time"
-
-	"github.com/antu58/paico/packages/protocol"
 )
 
 const (
@@ -50,6 +48,7 @@ func (a *app) discoverCloudModels(w http.ResponseWriter, r *http.Request, user s
 // Never keep a row lock across the outbound request or cache a draft secret.
 func (a *app) connectionModels(ctx context.Context, user, key, revision, base, value string) []modelOption {
 	require(a.cloudPublicText(base, true) && !cloudKeyMarker.MatchString(base) && !privateMemoryContent.MatchString(base), 400, "INVALID_CLOUD_ACCOUNT")
+	stored := value == ""
 	if key != "" {
 		require(keyID.MatchString(key), 404, notFoundAccount)
 		tx(ctx, a.db, func(t *sql.Tx) {
@@ -72,6 +71,9 @@ func (a *app) connectionModels(ctx context.Context, user, key, revision, base, v
 	if key != "" {
 		current, found := loadAccount(ctx, a.db, user, key, false)
 		require(found && current.Enabled && current.revision() == revision, 409, accountChanged)
+		if stored && current.discovered() {
+			a.observeModels(current.Binding, models, false)
+		}
 	}
 	return models
 }
@@ -111,7 +113,7 @@ func (a *app) fetchDirectory(ctx context.Context, base, value string) []modelOpt
 	var ids strings.Builder
 	models := []modelOption{}
 	for _, m := range result.Data {
-		if !seen[m.ID] && protocol.ValidAgentModelID(m.ID) && a.cloudPublicText(m.ID, true) && !cloudKeyMarker.MatchString(m.ID) && !strings.Contains(strings.ToLower(m.ID), secret) {
+		if !seen[m.ID] && a.publicModelID(m.ID) && !strings.Contains(strings.ToLower(m.ID), secret) {
 			ids.WriteString(m.ID)
 			seen[m.ID] = true
 			models = append(models, modelOption{ID: m.ID})

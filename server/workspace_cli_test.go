@@ -145,7 +145,7 @@ func TestWorkspaceCLINonblocking(t *testing.T) {
 	if notifications() != before+1 {
 		t.Fatal("ignored chat patch published a node change")
 	}
-	body := string(mustJSON(map[string]any{"exec": publicChoice(d)}))
+	body := string(mustJSON(map[string]any{"exec": a.publicChoice(d)}))
 	callPlatform(t, a, "PATCH", "/api/v1/cloud/preferences", "updateCloudPreferences", body, false, 503)
 	if _, ok := a.cloudPreference(ctx, a.db, user); !ok || calls.Load() != 4 {
 		t.Fatal("dispatch probed or settings skipped validation")

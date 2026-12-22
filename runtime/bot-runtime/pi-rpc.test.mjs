@@ -22,7 +22,10 @@ test("locked model catalogs need no provider or ambient login",async()=>{
   for(const provider of ["openai-codex","anthropic","github-copilot","kimi-coding","xai","openrouter","deepseek","minimax","google","openai"]){
     const {models}=await piModels(user,provider);
     assert.ok(models.length,provider);
-    for(const model of models)assert.ok(model.id&&(!model.thinking||model.thinking.length));
+    for(const model of models){
+      assert.ok(model.id&&(!model.thinking||model.thinking.length));
+      assert.equal(model.auto_thinking,model.thinking?.includes("medium")?"medium":model.thinking?.[0]||"off");
+    }
   }
   await assert.rejects(piModels(user,"arbitrary"));
 });
@@ -246,7 +249,7 @@ test("ModelRuntime OpenRouter: manual loopback, one-shot sealed commit and isola
   assert.ok(result.models.length&&!JSON.stringify(result).includes(token));
   const worker={user_id:user,account_id:"oauth_openrouter",model:result.models[0].id,lease:"c".repeat(64)};
   const prepare=body=>manager.handle("POST","/worker",body,AbortSignal.timeout(2000));
-  assert.deepEqual(await prepare(worker),{thinking:result.models[0].thinking?.[0]||"off"});
+  assert.deepEqual(await prepare(worker),{thinking:result.models[0].auto_thinking});
   await assert.rejects(prepare({...worker,thinking:"invalid"}));
   const replacement=await start();
   const canceled=await call("POST","/login/"+replacement.session_id+"/cancel");

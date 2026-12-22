@@ -122,11 +122,33 @@ func TestCloudDirectoryAccountAndLease(t *testing.T) {
 		t.Helper()
 		return callPlatform(t, a, "GET", directoryRoot+"?account_id="+key, "listUserCloudAgents", "", false, status)
 	}
-	if len(platformObject(t, read(200))["models"].([]any)) != 2 {
+	options := platformObject(t, read(200))["models"].([]any)
+	if len(options) != 2 {
 		t.Fatal("missing models")
 	}
+	for _, role := range []string{"chat_thinking", "exec_thinking"} {
+		v := options[0].(map[string]any)[role].(map[string]any)
+		if v["state"] != "auto" || v["value"] != "off" {
+			t.Fatal("custom protocol must resolve off", v)
+		}
+	}
 	edit := `{"provider":"openai-completions","account_id":"` + key + `","revision":"` + rec.revision() + `","base_url":"https://plan.invalid/team/v1"}`
+	events := func() int {
+		var n int
+		must(a.db.QueryRow("SELECT count(*) FROM event_outbox WHERE user_id=$1 AND resource_id='cloud' AND type='node.updated'", other).Scan(&n))
+		return n
+	}
+	count := events()
+	response = `{"data":[{"id":"second"},{"id":"first"}]}`
 	callPlatform(t, a, "POST", providerRoot+"/discover", "discoverCloudModels", edit, true, 200)
+	if events() != count {
+		t.Fatal("directory order changed revision")
+	}
+	response = `{"data":[{"id":"first"},{"id":"second"},{"id":"third"}]}`
+	callPlatform(t, a, "POST", providerRoot+"/discover", "discoverCloudModels", edit, true, 200)
+	if events() != count+1 {
+		t.Fatal("stored discovery did not notify")
+	}
 	before := calls
 	callPlatform(t, a, "POST", providerRoot+"/discover", "discoverCloudModels", strings.TrimSuffix(edit, "}")+`,"api_key":null}`, true, 400)
 	for _, url := range []string{"other.invalid", "plan.invalid/other"} {

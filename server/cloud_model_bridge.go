@@ -147,7 +147,7 @@ func (a *app) modelBridge(w http.ResponseWriter, r *http.Request) {
 					exec(ctx, t, `UPDATE users SET cloud_preferences=jsonb_set(cloud_preferences-'google_pending'-'google_disabled','{google_binding}',to_jsonb($2::text)) WHERE id=$1`, l.User, binding)
 				}
 			}
-			notifyCLI(ctx, t, l.User)
+			must(notifyCLI(ctx, t, l.User))
 			return
 		}
 		rec, found := loadAccount(ctx, t, l.User, l.Account, true)
@@ -196,7 +196,7 @@ func (a *app) modelBridge(w http.ResponseWriter, r *http.Request) {
 		if op == "reauth" {
 			// Invalid credentials cannot serve another turn.
 			changed(ctx, t, "UPDATE cloud_model_accounts SET enabled=false WHERE user_id=$1 AND id=$2 AND version=$3", l.User, l.Account, rec.Version)
-			notifyCLI(ctx, t, l.User)
+			must(notifyCLI(ctx, t, l.User))
 			return
 		}
 		if l.Login {
@@ -216,7 +216,7 @@ func (a *app) modelBridge(w http.ResponseWriter, r *http.Request) {
 				a.quotaSlot(l.User, cloudRevision(l.User, l.Account, l.Binding, rec.Version))
 			}
 		}
-		notifyCLI(ctx, t, l.User)
+		must(notifyCLI(ctx, t, l.User))
 	})
 	if warm.ID != "" {
 		a.modelCatalog(warm, false)

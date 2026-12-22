@@ -150,10 +150,9 @@ func (a *app) piWorkerMaterial(ctx context.Context, user, worker, kind string, d
 		choice := chatChoice{rec.ID, d.Model, thinking}
 		choice.validateModels(func(bool) []modelOption { return options })
 		if thinking == "" {
-			thinking = "off"
 			for _, m := range options {
-				if m.ID == d.Model && len(m.Thinking) > 0 {
-					thinking = m.Thinking[0]
+				if m.ID == d.Model {
+					thinking = m.workerThinking()
 				}
 			}
 		}

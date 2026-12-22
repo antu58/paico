@@ -41,7 +41,7 @@ func TestPiWorkerPersonalDispatch(t *testing.T) {
 	rt := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/internal/user-cli/models":
-			jsonOut(w, 200, map[string]any{"models": []modelOption{{"same", []string{"medium", "high"}}}})
+			jsonOut(w, 200, map[string]any{"models": []modelOption{{ID: "same", Thinking: []string{"medium", "high"}}}})
 		case "/internal/user-cli/worker":
 			var in map[string]string
 			must(json.NewDecoder(r.Body).Decode(&in))

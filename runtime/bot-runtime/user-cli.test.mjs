@@ -180,6 +180,7 @@ test("Google reserves before rename, failed reservation keeps A, stale logout ca
  const first=await call("POST","/probe",{engine:"agy",binding:a});
  assert.equal(first.google.logged_in,true);
  assert.equal(first.google.models.length,2);
+ assert.deepEqual(first.omitted_thinking,{"gemini-4-neon":{chat:"high",exec:"high"},"gemini-3-flash":{chat:"low",exec:"low"}});
  assert.equal(await readFile(join(home,"model-scans"),"utf8"),"m");
  failure="stage";await login();assert.equal(await marker(),a);
  assert.deepEqual(ops.splice(0),[["stage",a],["status",a]]);
