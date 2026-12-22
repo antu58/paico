@@ -97,6 +97,9 @@ python3 tests/run.py ui/chat/message-resource.audit.cjs electron dark artifact/v
 npm --prefix apps/web run build && npm --prefix apps/desktop run build
 OUT=$(python3 tests/run.py --start) || exit 1
 SKIFF_QA_DIR="$OUT/browser" node tests/ui/devices/local-setup.audit.cjs
+SKIFF_QA_DIR="$OUT/folders" node tests/ui/devices/folder-permissions-browser.audit.cjs
 ```
+
+工作文件夹与 macOS 系统权限（692）可单跑第二个脚本。确认进入、折叠和刷新没有目录访问请求，点击单项后只检查对应位置，系统允许访问不改变工作文件夹。Chrome 模拟 Mac 与 Windows 桌面桥，Electron 使用正式 preload 和合成 IPC 返回值。
 
 浏览器使用临时存储，拦截请求，读取本地正式构建并返回合成业务数据。Electron 测试外壳使用独立目录、真实 preload 与偏好存储函数，重启时更换端口。验收首屏、关闭跳过、直接发送、草稿、恢复前台、弹层切号、重启、旧会话、离线、从设备继续、问号键盘操作和浮层边界。工作文件夹使用正式组件，模拟多选、取消、失败重试、失效和移除返回值。不运行正式主进程、访问个人凭据或调用系统目录选择器。模拟结果不能证明真实授权、工具安装、登录或派工成功。

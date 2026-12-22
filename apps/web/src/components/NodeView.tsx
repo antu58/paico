@@ -1,6 +1,6 @@
 import { AgentHelp } from "./AgentHelp";
 import { WorkingFoldersPanel } from "./WorkingFoldersPanel";
-import { FolderPermissionsSetting, useFolderPermissionsSetting } from "./FolderPermissionsSetting";
+import { FolderPermissionsSetting } from "./FolderPermissionsSetting";
 import { ManagedCLI } from "./ManagedCLI";
 import { useToast } from "./Toast";
 import { aliasValidationError, nodeDisplayName } from "../api/nodeNames";
@@ -88,8 +88,6 @@ function DeviceDetail({
   const managed = node.type==="cloud"||node.owned===false ? [] : node.agent_probes?.filter(p=>p.managed) || [];
   const visibleAgents=node.agents.filter(agent=>agent.enabled&&!managed.some(p=>p.engine===agent.kind));
   const writable = Boolean(desktop?.isDesktop && runnerState?.node_id===node.node_id && deviceType(node)==="desktop" && !node.ephemeral && node.owned!==false);
-  const [showSystem, setShowSystem] = useState(false);
-  const system = useFolderPermissionsSetting(false, writable && showSystem, lang);
   const manageable = node.type!=="cloud"&&!node.ephemeral&&node.owned!==false&&node.supports_agents!==false;
   const localScan = managed.length===0&&writable&&api.mode==="remote"&&Boolean(desktop?.probeLocalAgents);
   const update=useClientUpdate(node,!!state.offline,lang,mutate,onUpdateAccepted);
@@ -158,10 +156,7 @@ function DeviceDetail({
               {deviceType(node)==="desktop" && !node.ephemeral && node.owned!==false &&
                 <WorkingFoldersPanel key={node.node_id+":"+runnerState?.running} lang={lang} userId={state.account?.user_id ?? ""}
                   local={writable} folders={node.working_folders}/>}
-              {writable && system.enabled && <details className="system-folders" onToggle={e=>setShowSystem(e.currentTarget.open)}>
-                <summary>{t("macOS 系统文件夹访问检查", "macOS folder access checks")}</summary>
-                {showSystem && <FolderPermissionsSetting lang={lang} state={system}/>}
-              </details>}
+              {writable && <FolderPermissionsSetting lang={lang}/>}
               {isCloud && <CloudModelSettings key={state.account?.user_id} client={api} lang={lang} revision={cloudRevision} offline={state.offline}
                   onProjection={onCloudProjection}/>}
               {!isCloud && node.supports_agents !== false && <Section title={t("智能体", "Agents")} action={<>

@@ -109,7 +109,7 @@ it("working folders: native-only edits, embedded summary and account isolation",
  expect(list).not.toHaveBeenCalled();expect(host.querySelector("button")).toBeNull();expect(host.textContent).toContain("请在这台电脑上选择文件夹");
  await draw(true,"a");
  expect(host.textContent).not.toContain("/demo/remote");expect(notify).toHaveBeenLastCalledWith({count:1,loading:false});
- await act(async()=>host.querySelector("button")!.click());
+ await act(async()=>host.querySelector<HTMLButtonElement>(".working-folders .secondary")!.click());
  expect(add).toHaveBeenCalledWith("a");expect(notify).toHaveBeenLastCalledWith({count:2,loading:false});
  await act(async()=>host.querySelector<HTMLButtonElement>(".working-folder button")!.click());
  expect(remove).toHaveBeenCalledWith("a","/demo/one");expect(notify).toHaveBeenLastCalledWith({count:1,loading:false});
@@ -117,6 +117,27 @@ it("working folders: native-only edits, embedded summary and account isolation",
  await draw(true,"b");
  expect(host.textContent).not.toContain("/demo/two");expect(host.textContent).not.toContain("sensitive");expect(host.querySelector('[role="alert"]')).not.toBeNull();
  expect(list).toHaveBeenLastCalledWith("b");
+});
+
+it("692 only lists on the local Mac and never infers child folder access",async()=>{
+ const {NodeView}=await import("./NodeView");const {previewSeed}=await import("../api/seed");const seed=previewSeed();
+ const mac=seed.nodes.find(n=>n.device_type==="desktop")!;
+ const list=vi.fn(async()=>({supported:true,entries:[{id:"documents",kind:"documents",name:"Documents",status:"denied"}]}));
+ const check=vi.fn();
+ bridge.desktop={isDesktop:true,windowChrome:{platform:"darwin"},runnerStatus:async()=>({node_id:mac.node_id,running:true}),
+   workingFoldersList:async()=>["/Demo/Documents/Design"],workingFoldersAdd:vi.fn(),workingFoldersRemove:vi.fn(),
+   folderPermissionsList:list,folderPermissionCheck:check} as unknown as DesktopBridge;
+ const draw=(node:typeof mac)=>act(async()=>root.render(<NodeView node={node} state={seed} lang="zh" mutate={async()=>true} openList={()=>{}}/>));
+ await draw({...mac,node_id:"remote",working_folders:["/Demo/Remote"]});
+ expect(host.querySelector(".working-folders button")).toBeNull();
+ await draw(seed.nodes.find(n=>n.type==="cloud")!);
+ expect(list).not.toHaveBeenCalled();
+ await draw(mac);
+ expect(list).toHaveBeenCalledOnce();
+ expect(host.querySelector(".working-folders + .folder-permissions-setting")?.textContent).toContain("访问被拒绝");
+ expect(host.querySelector(".working-folder")?.textContent).toContain("/Demo/Documents/Design");
+ expect(host.querySelector(".working-folder")?.textContent).not.toMatch(/拒绝|可访问/);
+ expect(check).not.toHaveBeenCalled();
 });
 
 describe("remote update",()=>{
@@ -195,7 +216,7 @@ it("renders only real device capabilities and independent agent cards in the req
  await act(async()=>root.render(<NodeView node={online} state={seed} lang="zh" mutate={async()=>true} openList={()=>{}}/>));
  expect(host.textContent).toContain("设备信息");expect(host.textContent).toContain("CPU 18%");expect(host.textContent).toContain("内存");expect(host.textContent).toContain("GPU 42%");expect(host.textContent).toContain("硬盘");
  expect(host.textContent).toContain("macOS 15.4");
- expect([...host.querySelectorAll(".section-heading h3")].map(h=>h.textContent)).toEqual(["设备信息","工作文件夹授权","智能体","第三方工具"]);
+ expect([...host.querySelectorAll(".section-heading h3")].map(h=>h.textContent)).toEqual(["设备信息","工作文件夹","智能体","第三方工具"]);
  expect(host.querySelector(".node-title-row .node-more")).not.toBeNull();
  expect(host.querySelector(".device-delete")).toBeNull();
  expect(host.querySelector(".node-title-row .toggle")).toBeNull();
@@ -628,7 +649,7 @@ it("667 requires current local capabilities and an accessible work folder before
  node.agents[0].enabled=true;
  await draw({});expect(done()).toBe(false);
  expect(list).toHaveBeenCalledWith(state.account!.user_id);
- const addFolder=()=>act(async()=>dialog().querySelector<HTMLButtonElement>(".working-folders button")!.click());
+ const addFolder=()=>act(async()=>dialog().querySelector<HTMLButtonElement>(".working-folders .secondary")!.click());
  await addFolder();expect(done()).toBe(true);
  await act(async()=>dialog().querySelector<HTMLButtonElement>(".working-folder button")!.click());
  expect(done()).toBe(false);

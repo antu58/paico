@@ -32,10 +32,7 @@ function mock(platform = "darwin") {
     entries = entries.map(e => e.id === id ? { ...e, status: "granted" } : e);
     return response(entries);
   });
-  const folderPermissionsAuthorizeAll = vi.fn(async () => {
-    entries = entries.map((entry, i) => ({ ...entry, status: (["granted", "denied", "missing", "error"] as const)[i] }));
-    return response(entries);
-  });
+  const folderPermissionsAuthorizeAll = vi.fn();
   const openSystemPrivacySettings = vi.fn(async () => {});
   bridge.desktop = {
     isDesktop: true, windowChrome: { platform }, folderPermissionsList, folderPermissionCheck,
@@ -81,92 +78,79 @@ it("loads the macOS directory list only on the device tab, without probing or op
   expect(calls.folderPermissionsList).not.toHaveBeenCalled();
   await click(button("本机设备", document));
   expect(calls.folderPermissionsList).toHaveBeenCalledOnce();
-  expect(panel().textContent).toContain("本机目录权限");
-  const directory=document.querySelector(".receive-directory")!;
-  expect(directory.compareDocumentPosition(panel()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  expect(panel().querySelector("details")!.open).toBe(false);
-  await click(panel().querySelector("summary")!);
-  expect(panel().querySelector("details")!.open).toBe(true);
-  expect(rows().map(row => row.querySelector(".folder-permissions-name")?.textContent)).toEqual(["桌面", "文稿", "下载", "Backup"]);
-  expect(rows().every(row => row.textContent?.includes("未检测"))).toBe(true);
+  const toggle = button("macOS 系统权限");
+  expect(toggle.getAttribute("aria-expanded")).toBe("true");
+  expect(rows().map(row => row.querySelector(".folder-permissions-name")?.textContent)).toEqual(["桌面", "文稿", "下载", "Backup外置磁盘"]);
+  expect(rows().every(row => row.textContent?.includes("未检查"))).toBe(true);
+  await click(toggle);
+  expect(rows()).toHaveLength(0);
+  await click(toggle);
+  await click(button("刷新列表"));
+  expect(calls.folderPermissionsList).toHaveBeenCalledTimes(2);
   expect(calls.folderPermissionCheck).not.toHaveBeenCalled();
   expect(calls.folderPermissionsAuthorizeAll).not.toHaveBeenCalled();
   expect(calls.openSystemPrivacySettings).not.toHaveBeenCalled();
 });
 
-it("updates individual and bulk results, exposes denied and full disk shortcuts, and rechecks", async () => {
+it("692 distinguishes last results and checks one location only after an explicit request", async () => {
   const calls = mock();
+  const entries = initial.map((entry, i) => ({...entry, status:(["granted","denied","missing","error"] as const)[i]}));
+  calls.folderPermissionsList.mockResolvedValue(response(entries));
   await render();
-  await click(button("检查 / 授权: 桌面"));
-  expect(calls.folderPermissionCheck).toHaveBeenCalledWith("desktop");
-  expect(rows()[0].textContent).toContain("已授权");
-  await click(button("一键预授权"));
-  expect(calls.folderPermissionsAuthorizeAll).toHaveBeenCalledOnce();
-  expect(rows().map(row => row.querySelector(".folder-permissions-status")?.textContent)).toEqual(["已授权", "未授权", "不存在", "检查失败"]);
-  expect(rows()[1].querySelector(".folder-permissions-status.denied")).not.toBeNull();
-  await click(button("打开文件与文件夹：文稿"));
-  expect(calls.openSystemPrivacySettings).toHaveBeenLastCalledWith("files_and_folders");
-  await click(button("打开完全磁盘访问权限"));
-  expect(calls.openSystemPrivacySettings).toHaveBeenLastCalledWith("full_disk_access");
-  await click(button("重新检测: 文稿"));
-  expect(calls.folderPermissionCheck).toHaveBeenLastCalledWith("documents");
-  expect(rows()[1].textContent).toContain("已授权");
-  expect(rows()[1].textContent).not.toContain("文件与文件夹");
-});
-
-it("keeps states during language and tab switches and translates all messages", async () => {
-  const calls = mock();
-  await render();
-  await click(button("一键预授权"));
+  expect(panel().textContent).not.toMatch(/一键预授权|完全磁盘访问|重新检查/);
+  expect(rows().map(row => row.textContent)).toEqual(["桌面上次检查 · 可访问","文稿上次检查 · 访问被拒绝如何开启","下载上次检查 · 位置不存在","Backup外置磁盘上次检查 · 失败"]);
   await render("en");
-  expect(panel().textContent).toContain("Local folder permissions");
-  expect(panel().textContent).toContain("Authorize all");
-  expect(rows().map(row => row.querySelector(".folder-permissions-status")?.textContent)).toEqual(["Granted", "Not granted", "Missing", "Check failed"]);
-  expect(button("Open Files and Folders: Documents")).toBeTruthy();
-  expect(button("Open Full Disk Access")).toBeTruthy();
+  expect(panel().textContent).toContain("Last check · Access denied");
+  expect(panel().textContent).not.toMatch(/Authorize all|Full Disk Access/);
+  await click(button("How to allow · Documents · Last check · Access denied"));
+  const detail = document.querySelector("dialog:last-of-type")!;
+  expect(detail.textContent).toContain("macOS may ask");
+  calls.openSystemPrivacySettings.mockRejectedValueOnce(Error("private path"));
+  await click(button("Open System Settings", detail));
+  expect(document.body.textContent).toContain("Could not open System Settings");
+  expect(calls.openSystemPrivacySettings).toHaveBeenCalledWith("files_and_folders");
+  expect(calls.folderPermissionCheck).not.toHaveBeenCalled();
+  await click(button("Check again", detail));
+  expect(calls.folderPermissionCheck.mock.calls).toEqual([["documents"]]);
+  expect(rows()[1].textContent).toContain("Accessible");
+  expect(calls.folderPermissionsAuthorizeAll).not.toHaveBeenCalled();
   await click(button("General", document));
   expect(panel()).toBeNull();
   await click(button("Local Device", document));
-  expect(rows()[1].textContent).toContain("Not granted");
   expect(calls.folderPermissionsList).toHaveBeenCalledTimes(2);
-  expect(calls.folderPermissionsAuthorizeAll).toHaveBeenCalledOnce();
 });
 
-it("shows loading and retryable localized failures; prevents overlapping user actions", async () => {
+it("692 keeps an unrecognized result unknown without treating it as a denial", async () => {
   const calls = mock();
-  let finish!: (value: FolderPermissionsResult) => void;
-  calls.folderPermissionsList.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
-  await render("en");
-  expect(panel().textContent).toContain("Loading folders…");
-  expect(button("Authorize all").disabled).toBe(true);
-  await act(async () => finish(response()));
-  calls.folderPermissionCheck.mockRejectedValueOnce(Error("private path"));
-  await click(button("Check / Allow: Desktop"));
-  expect(document.querySelector('.toast [role="alert"]')?.textContent).toContain("Could not check this folder");
-  expect(panel().textContent).not.toContain("private path");
-
-  calls.folderPermissionsAuthorizeAll.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
-  await click(button("Authorize all"));
-  expect(button("Authorizing…").disabled).toBe(true);
-  expect(button("Check / Allow: Desktop").disabled).toBe(true);
-  await click(button("Check / Allow: Desktop"));
-  expect(calls.folderPermissionCheck).toHaveBeenCalledTimes(1);
-  await act(async () => finish(response(initial.map(entry => ({...entry, status: "granted"})))));
-  expect(rows().every(row => row.textContent?.includes("Granted"))).toBe(true);
+  calls.folderPermissionsList.mockResolvedValueOnce(response([{...initial[0],status:"unknown"} as unknown as FolderPermission]));
+  await render();
+  expect(panel().textContent).toContain("无法确认");
+  expect(panel().textContent).not.toMatch(/可访问|拒绝|如何开启/);
+  expect(calls.folderPermissionCheck).not.toHaveBeenCalled();
 });
 
-it("retries a failed list and handles System Settings errors without leaking details", async () => {
+it("692 retries a failed list without probing and prevents overlapping requests", async () => {
   const calls = mock();
   calls.folderPermissionsList.mockRejectedValueOnce(Error("private path"));
-  await render();
-  expect(panel().querySelector('[role="alert"]')?.textContent).toContain("无法读取目录清单");
+  await render("en");
+  expect(panel().querySelector('[role="alert"]')?.textContent).toContain("Could not load locations");
   expect(panel().textContent).not.toContain("private path");
-  await click(button("重试"));
-  expect(calls.folderPermissionsList).toHaveBeenCalledTimes(2);
-  expect(rows()).toHaveLength(4);
-  calls.openSystemPrivacySettings.mockRejectedValueOnce(Error("private path"));
-  await click(button("打开完全磁盘访问权限"));
-  expect(document.querySelector('.toast [role="alert"]')?.textContent).toContain("无法打开系统设置");
+  let finish!: (value: FolderPermissionsResult) => void;
+  calls.folderPermissionsList.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  await click(button("Refresh list"));
+  expect(button("Refreshing…").disabled).toBe(true);
+  await act(async () => finish(response()));
+  expect(calls.folderPermissionCheck).not.toHaveBeenCalled();
+  calls.folderPermissionCheck.mockRejectedValueOnce(Error("private path"));
+  await click(button("Request access · Desktop"));
+  expect(document.body.textContent).toContain("Could not check this location");
+  expect(document.body.textContent).not.toContain("private path");
+  calls.folderPermissionCheck.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  await click(button("Request access · Desktop"));
+  expect(button("Refresh list").disabled).toBe(true);
+  expect(button("Request access · Documents").disabled).toBe(true);
+  await act(async () => finish(response()));
+  expect(calls.folderPermissionCheck.mock.calls).toEqual([["desktop"],["desktop"]]);
 });
 
 it.each(["win32", "linux"])("hides the panel on %s desktop", async platform => {
@@ -188,12 +172,7 @@ it("hides the panel when the native response is unsupported", async () => {
   await render("en");
   expect(panel()).toBeNull();
 });
-it("standalone Preview can exercise the panel without a real system bridge", async () => {
+it("never simulates permissions in a Web preview", async () => {
   await render("zh", true);
-  expect(rows().every(row => row.textContent?.includes("未检测"))).toBe(true);
-  await click(button("一键预授权"));
-  expect(rows()[0].textContent).toContain("已授权");
-  expect(rows()[3].textContent).toContain("未授权");
-  await render("en", true);
-  expect(rows()[3].textContent).toContain("Not granted");
+  expect(panel()).toBeNull();
 });

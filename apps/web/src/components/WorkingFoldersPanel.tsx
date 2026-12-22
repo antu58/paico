@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { Folder, Plus } from "lucide-react";
+import { CircleHelp, Folder, Plus } from "lucide-react";
+import { Modal } from "./overlays";
 import { desktop } from "../desktop";
 
 export type WorkingFoldersPanelProps = {
@@ -21,6 +22,8 @@ function FolderList({lang, userId, local, folders, embedded, onStateChange}: Wor
   const [paths, setPaths] = useState<string[]>([]);
   const [loading, setLoading] = useState(editable);
   const [error, setError] = useState(false);
+  const [help, setHelp] = useState(false);
+  const scope = t("授权范围", "Working folder access");
   const rows = editable ? paths : folders ?? [];
   const notify = useRef(onStateChange);
   notify.current = onStateChange;
@@ -39,13 +42,18 @@ function FolderList({lang, userId, local, folders, embedded, onStateChange}: Wor
 
   return <section className={embedded ? "working-folders" : "working-folders section"} aria-busy={loading}>
     <div className="section-heading">
-      <h3>{t("工作文件夹授权", "Working folders")}</h3>
+      <h3><Folder size={18} aria-hidden/>{t("工作文件夹", "Working folders")}</h3>
+      {editable && <button className="icon-button" type="button" aria-label={scope} title={scope} onClick={() => setHelp(true)}>
+        <CircleHelp size={16} aria-hidden/>
+      </button>}
       {editable && <button type="button" className="secondary" disabled={loading} onClick={() => void run("add")}>
         <Plus size={14}/>{t("添加文件夹", "Add folders")}
       </button>}
     </div>
+    <div className="muted">{editable ? t("派派只会在你添加的文件夹内启动任务。", "Pai starts tasks only in folders you add.")
+      : t("请在这台电脑上选择文件夹", "Select folders on this computer.")}</div>
     {rows.map(path => <div className="working-folder" key={path}>
-      <Folder size={15} aria-hidden/><span>{path}</span>
+      <Folder size={17} aria-hidden/><div><strong>{path.split(/[\\/]/).pop()}</strong><div className="muted">{path}</div></div>
       {editable && <button type="button" className="secondary ghost" disabled={loading}
         aria-label={t(`移除 ${path}`, `Remove ${path}`)} onClick={() => void run("remove", path)}>{t("移除", "Remove")}</button>}
     </div>)}
@@ -54,9 +62,9 @@ function FolderList({lang, userId, local, folders, embedded, onStateChange}: Wor
       {t("请确认本机已启用，并选择安全、不重叠的文件夹。", "Enable this computer and select safe, non-overlapping folders.")}
       <button type="button" className="text-button" onClick={() => void run("list")}>{t("重试", "Retry")}</button>
     </div>}
-    {editable ? <details><summary>{t("授权范围", "What access is granted?")}</summary>
-      {t("仅在已选文件夹内启动任务，并在工具支持时启用自带的工作区写入保护；敏感系统目录仍受系统权限保护。",
-        "Tasks start in selected folders with built-in workspace write protection where supported. System permissions still protect sensitive folders.")}
-    </details> : <div className="muted">{t("请在这台电脑上选择文件夹", "Select folders on this computer.")}</div>}
+    {help && <Modal title={scope} close={() => setHelp(false)} closeLabel={t("关闭", "Close")}>
+      <p>{t("派派只在已添加的工作文件夹内启动任务。工具支持时，会启用工作区写入保护。系统权限仍然有效。",
+        "Pai starts tasks only in the folders you add and uses workspace write protection when the tool supports it. System permissions still apply.")}</p>
+    </Modal>}
   </section>;
 }

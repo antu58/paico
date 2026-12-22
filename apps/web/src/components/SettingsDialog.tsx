@@ -13,7 +13,7 @@ import { PreventSleepSetting } from "./PreventSleepSetting";
 import { ReceiveDirectorySetting } from "./ReceiveDirectorySetting";
 import { UserAvatar } from "./UserAvatar";
 import { SkillCacheSetting, useSkillCacheSetting } from "./SkillCacheSetting";
-import { FolderPermissionsSetting, useFolderPermissionsSetting } from "./FolderPermissionsSetting";
+import { FolderPermissionsSetting } from "./FolderPermissionsSetting";
 
 export type SettingsTab = "general" | "usage" | "device" | "about";
 type Props = {
@@ -101,7 +101,6 @@ export function SettingsDialog(props: Props) {
   const showDevice = Boolean(desktop?.isDesktop || preview);
   const [tab, setTab] = useState<SettingsTab>(initialTab === "device" && !showDevice ? "general" : initialTab);
   const skillCache = useSkillCacheSetting(preview, tab === "device", lang);
-  const folderPermissions = useFolderPermissionsSetting(preview, tab === "device", lang);
   const tabs = [
     {id: "general", title: t("通用", "General"), icon: Settings2},
     ...(props.usage ? [{id:"usage", title:t("Token 统计","Token Usage"), icon:ChartColumn}] : []),
@@ -132,7 +131,7 @@ export function SettingsDialog(props: Props) {
             <ReceiveDirectorySetting lang={lang} preview={preview}/>
           </section>
           <SkillCacheSetting lang={lang} state={skillCache}/>
-          <FolderPermissionsSetting lang={lang} state={folderPermissions}/>
+          <FolderPermissionsSetting lang={lang} settings/>
         </>}
         {tab === "about" && <ProfileAbout lang={lang}/>}
       </section>

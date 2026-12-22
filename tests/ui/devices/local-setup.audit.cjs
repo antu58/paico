@@ -8,7 +8,7 @@ const out=resolve(process.env.SKIFF_QA_DIR), dist=resolve(__dirname,"../../../ap
 mkdirSync(out,{recursive:true});
 const profile=mkdtempSync(join(out,"profile-"));
 const errors=[];
-async function run(platform,restart=false) {
+async function run(platform,restart=false,audit) {
   const electron=platform==="electron";
   const app=electron ? await _electron.launch({executablePath:process.env.ELECTRON_PATH,
     args:[join(__dirname,"local-setup-electron.cjs"),"--user-data-dir="+profile,"--use-mock-keychain","--disable-background-networking"]})
@@ -72,7 +72,7 @@ async function run(platform,restart=false) {
         chat.unread_count=1;
         if(mode==="read")chat.last_read_at=now;
       }
-      mac={node_id:"node-mac",name:"MacBook Pro",owned:true,agents:[],device_type:"desktop",online:mode!=="offline",
+      mac={node_id:"node-mac",name:mode==="windows"?"Windows PC":"MacBook Pro",owned:true,agents:[],device_type:"desktop",online:mode!=="offline",
         supports_agents:true,supports_terminal:true,agent_probes:["codex","agy","claude","gemini"].map((engine,i)=>({
           engine,managed:true,status:["not_installed","needs_login","ready","update_available"][i],
           found:i>0,runnable:i>1,available:i>1,...(i===3?{version:"1.0",latest_version:"1.1"}:{})}))};
@@ -85,8 +85,7 @@ async function run(platform,restart=false) {
         bots:[{id:"ella",kind:"secretary",role_type:"secretary",name:lang==="zh"?"艾拉":"Ella",avatar:"mascot:ella"}],
         nodes:mode==="unbound"?[]:[mac]};
     }
-    async function open(user,mode="welcome",lang="zh",width=1280) {
-      const theme=lang==="zh"?"light":"dark";
+    async function open(user,mode="welcome",lang="zh",width=1280,theme=lang==="zh"?"light":"dark") {
       await page.setViewportSize({width,height:width<800?710:840});
       await page.goto(origin+"/seed");
       await page.evaluate(({lang,theme})=>{
@@ -134,6 +133,7 @@ async function run(platform,restart=false) {
       assert.ok(await page.locator(".node-add-agent").isVisible());
     }
     console.log(platform,restart?"restart":"initial", app.version ? app.version() : await app.evaluate(()=>process.versions.electron));
+    if(audit) return await audit({page,app,open,control,shot});
     await open("new");
     if(!electron || restart) {
       await page.locator(".assistant-message").first().waitFor();
@@ -152,6 +152,11 @@ async function run(platform,restart=false) {
     await field.fill("草稿");
     await page.evaluate(()=>window.dispatchEvent(new Event("focus")));
     await hint.locator(".primary").click();
+    await panel.waitFor();
+    assert.deepEqual(await app.evaluate(()=>globalThis.qa.permissions),[]);
+    await panel.getByRole("button",{name:"授权范围"}).click();
+    await page.getByRole("dialog",{name:"授权范围"}).waitFor();
+    await page.keyboard.press("Escape");
     await panel.waitFor();
     await shot("panel");
     await help(true,"panel-help");
@@ -279,5 +284,6 @@ async function run(platform,restart=false) {
     assert.deepEqual(calls,["install","enable","chat"]);
   } finally {await app.close();}
 }
-(async()=>{await run("chrome");await run("electron");await run("electron",true);assert.deepEqual(errors,[]);console.log("667 Chrome and Electron production renderer passed");})()
+module.exports=run;
+if(require.main===module)(async()=>{await run("chrome");await run("electron");await run("electron",true);assert.deepEqual(errors,[]);console.log("667 Chrome and Electron production renderer passed");})()
 .catch(e=>{console.error(e,errors);process.exitCode=1;});
