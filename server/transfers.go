@@ -49,12 +49,6 @@ func (a *app) transferFor(p actor, key string) transferEntry {
 	require(ok && t.UserID == p.UserID && t.Subject == p.Subject, 404, "transfer not found")
 	return t
 }
-func (a *app) transferRecord(ctx context.Context, p actor, key string) json.RawMessage {
-	t := a.transferFor(p, key)
-	raw, err := json.Marshal(t.translated(userLanguage(ctx, a.db, p.UserID)).withICE())
-	must(err)
-	return raw
-}
 func (a *app) transfers(w http.ResponseWriter, r *http.Request) {
 	a.requireOwner(r)
 	p, ctx := who(r), r.Context()

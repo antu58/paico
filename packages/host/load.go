@@ -40,10 +40,12 @@ func WorkLoad(ctx context.Context) (float64, float64) {
 	// An independent delta avoids consuming the heartbeat sampler's baseline.
 	values, err := cpu.PercentWithContext(ctx, 100*time.Millisecond, runtime.GOOS == "darwin")
 	var usage float64
-	if err == nil {
+	if err == nil && len(values) > 0 {
+		// Divide once: summing 100/15 per core can exceed 100% on a busy Mac.
 		for _, v := range values {
-			usage += v / float64(len(values))
+			usage += v
 		}
+		usage /= float64(len(values))
 	}
 	if cores > 0 {
 		if after, limit := quotaCPU(root); limit == cores && after >= before {

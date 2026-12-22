@@ -1,6 +1,6 @@
 # `node-runner/` — Go 设备节点执行器（Sidecar / 独立守护进程）
 
-可执行设备的后台任务（内部 Worker） 使用本机配置好的 Agent 引擎（`codex`、`claude`、`gemini`、`agy`、`zcode`、`copilot`、`cursor`、`kimi`）承接派派派发的任务。支持 macOS、Linux 和 Windows 基础适配。
+电脑作为节点（Node）接入，可托管派派（Host）。接到异步派工后，节点使用本机配置的 Agent 引擎（`codex`、`claude`、`gemini`、`agy`、`zcode`、`copilot`、`cursor`、`kimi`）启动执行实例（Worker）。支持 macOS、Linux 和 Windows 基础适配。
 
 - 自动维护 `state_dir/router-bot/`（执行规则只在任务输入提供一次，清空旧的自动加载副本，持久保留两层设备记忆，切换引擎共用）；
 - 实体机任务遵循[工作文件夹授权](#本机工作文件夹授权)、入口校验和工具沙箱限制，同时保留操作系统权限、根目录、节点 `state_dir` 和凭据保护；

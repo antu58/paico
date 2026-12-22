@@ -3,11 +3,12 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"github.com/antu58/paico/packages/protocol"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/antu58/paico/packages/protocol"
 )
 
 func fixtureCLIName(name string) string {
@@ -47,7 +48,7 @@ case "$1" in
  --version) echo "1.0.0";;
 esac`, 0700)
 	writeAgentFixture(t, home, ".copilot/hosts.json", `{"github.com":{"oauth_token":"fixture-private"}}`, 0600)
-	p := probeAgent(t.Context(), nil, "copilot", true, false)
+	p := probeAgentWithCache(t.Context(), nil, "copilot", true, false, nil)
 	if !p.Available || len(p.Models) != 2 || p.Version != "1.0.0" {
 		t.Fatal(p)
 	}
@@ -55,7 +56,7 @@ esac`, 0700)
 	writeAgentFixture(t, home, ".kimi/config.toml", `[providers.kimi.oauth]
 storage="file"
 key="oauth/kimi-code"`, 0600)
-	if p := probeAgent(t.Context(), nil, "kimi", true, true); p.Available {
+	if p := probeAgentWithCache(t.Context(), nil, "kimi", true, true, nil); p.Available {
 		t.Fatal("reference without credentials")
 	}
 }
@@ -74,10 +75,10 @@ case "$1" in
  --list-models) echo 'composer - Composer';echo 'fixture-private - sensitive';;
  --version) echo "1.2.3";;
 esac`, 0700)
-	if p := probeAgent(t.Context(), nil, "cursor", true, true); p.Found {
+	if p := probeAgentWithCache(t.Context(), nil, "cursor", true, true, nil); p.Found {
 		t.Fatal("fast scan cannot verify agent")
 	}
-	if p := probeAgent(t.Context(), nil, "cursor", true, false); !p.Available || p.DefaultModel != "composer" || len(p.Models) != 1 {
+	if p := probeAgentWithCache(t.Context(), nil, "cursor", true, false, nil); !p.Available || p.DefaultModel != "composer" || len(p.Models) != 1 {
 		t.Fatal(p)
 	}
 	writeAgentFixture(t, home, "bin/cursor-agent", "#!/bin/sh\nexit 0", 0700)

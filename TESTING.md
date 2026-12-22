@@ -29,6 +29,8 @@ python3 tests/run.py e2e/lifeline/beta-lifeline-smoke.mjs --case C1 --dry-run
 
 ## Host v1
 
+按 `node_id` 核对电脑及宿主连接，按 `worker_id` 核对每次异步执行的排队、启动和终态。宿主路由和撤权用例模拟空闲负载，启动后撤权并检查私有副本没有回写。实际采样、压力排队与熔断另跑 `go test -race -count=1 ./packages/host ./node-runner -run '^Test(WorkLoadSample|WorkerLoadAdmission|WorkerLaunchCircuit|MaxWorkLoadPercent|QuotaCPU)$'`。
+
 使用独占 PostgreSQL 16、Redis 7.4 和 Node 24。定向检查不能代替全量 race。双 WS 用隔离托管 CLI 替身，不能作为真实供应商登录证明。
 
 ```sh
@@ -40,7 +42,7 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 python3 -m unittest discover -s deploy
 ```
 
-[受信托管宿主](server/README.md#受信托管宿主可选)：隔离 PostgreSQL 16 跑 `go test -race -count=1 -v ./server -run '^Test(HostProtocolAdmission|HostManaged.*|HostOnboardingSamples|DeviceToolsWebSocket|RemoteAgentProbeRPC|ManageNodeCLI|NullableUploadTarget)$'`。#721 检查旧宿主注册以 WS 1008 拒绝且不写节点、Host v1 和手机文件通道正常续期。合成签发检查默认拒绝、身份与设备绑定、重放和同代续期、心跳与重连、只读门禁、设备工具登录/退出、上传目标、六个扩展位逐项隔离；双 WS 检查首建、后续建派、对话记忆、离线拒收、双向派工与任务终态。不使用真实账号或密钥。
+[受信托管宿主](server/README.md#受信托管宿主可选)：隔离 PostgreSQL 16 跑 `go test -race -count=1 -v ./server -run '^Test(HostProtocolAdmission|HostManaged.*|HostOnboardingSamples|DeviceToolsWebSocket|RemoteAgentProbeRPC|ManageNodeCLI|NullableUploadTarget)$'`。检查旧宿主注册以 WS 1008 拒绝且不写节点、Host v1 和手机文件通道正常续期。合成签发检查默认拒绝、身份与设备绑定、重放和同代续期、心跳与重连、只读门禁、设备工具登录/退出、上传目标、六个扩展位逐项隔离；双 WS 检查首建、后续建派、对话记忆、离线拒收、双向派工与任务终态。不使用真实账号或密钥。
 
 检查未知 CLI、版本变更、原生读写与命令请求被拒；宿主断线后 409、同键重放、队列失效、在线只读记忆不进工作台，以及 H1 派工到 E2 后撤销文件夹授权。`TestSessionAttachmentsPostgres` 验证本轮附件只传引用、重试复用及删除撤销；`TestFoundationAdmissionAndAgyRouting` 验证原卡授权和独立设备派工。`TestCoreWithoutCloud` 反查开户、表列、API 和内部代理。
 

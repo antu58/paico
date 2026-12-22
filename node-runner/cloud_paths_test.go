@@ -27,14 +27,14 @@ func TestCloudRouterPathContext(t *testing.T) {
 		}
 	}
 	c := config{NodeID: "cloud", Name: "云电脑", StateDir: filepath.Join(root, "state"), shared: &sharedTenant{root: filepath.Join(root, "tenant")}}
-	dir, _, err := routerContext(c)
+	dir, _, err := routerContextFor(c, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "MEMORY.md"), []byte("旧记忆：/data/cloud-agents/home、/tmp/skiff-worker-turns/user/task、"+desktop+"、/Volumes/data"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	_, rules, err := routerContext(c)
+	_, rules, err := routerContextFor(c, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +64,7 @@ func TestCloudRouterPathContext(t *testing.T) {
 	}
 
 	c.shared, c.NodeID, c.Name = nil, "personal", "个人电脑"
-	dir, rules, err = routerContext(c)
+	dir, rules, err = routerContextFor(c, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -323,7 +323,7 @@ func TestCloudSkillPromptUsesBindings(t *testing.T) {
 		if strings.Contains(args, mountedSkill) || strings.Contains(args, "/opt/skiff") || !strings.Contains(args, "$SKIFF_TASK_SKILL_1") || strings.Contains(args, "--skill ") {
 			t.Fatalf("unsafe %s prompt: %s", name, args)
 		}
-		if args := strings.Join(arguments(j, engine{}, files), " "); !strings.Contains(args, mountedSkill) {
+		if args := strings.Join(executionArguments(j, engine{}, files, nil), " "); !strings.Contains(args, mountedSkill) {
 			t.Fatalf("personal skill path missing: %s", args)
 		}
 	}

@@ -113,7 +113,7 @@ printf '%s\n' '{"type":"worker_result","summary":"done"}'`)
 			q, frames := testQueue(t, c)
 			start := time.Now()
 			for _, job := range jobs {
-				q.submit(job, "")
+				q.submitDispatch(job, "", nil)
 			}
 			for range count {
 				requireFrame(t, frames, protocol.WorkerRunning, "")
@@ -207,7 +207,7 @@ func TestWorkerIsolationDiscard(t *testing.T) {
 			writeFixture(t, filepath.Join(j.Path, "file"), "base")
 			writeFixture(t, filepath.Join(j.Path, "delete"), "base")
 			q, frames := testQueue(t, c)
-			q.submit(j, "")
+			q.submitDispatch(j, "", nil)
 			requireFrame(t, frames, protocol.WorkerRunning, j.ID)
 			if kind != "failed" {
 				waitWorkerFile(t, c, j.ID, "pid")
@@ -270,7 +270,7 @@ echo '{"type":"worker_result","summary":"done"}'`)
 				jobs[i] = j
 				jobs[i].ID = fmt.Sprintf("%032x", i)
 				jobs[i].TaskID = "task-" + jobs[i].ID
-				q.submit(jobs[i], "")
+				q.submitDispatch(jobs[i], "", nil)
 			}
 			if tc.queue {
 				select {
@@ -293,10 +293,10 @@ echo '{"type":"worker_result","summary":"done"}'`)
 			for _, job := range jobs {
 				waitWorkerFile(t, c, job.ID, "ready")
 			}
-			q.submit(jobs[0], "")
+			q.submitDispatch(jobs[0], "", nil)
 			dup := jobs[0]
 			dup.ID = strings.Repeat("f", 32)
-			q.submit(dup, "")
+			q.submitDispatch(dup, "", nil)
 			if m := requireFrame(t, frames, protocol.WorkerResult, dup.ID); m.Status != "failed" {
 				t.Fatal("duplicate ran")
 			}
@@ -360,7 +360,7 @@ func TestWorkerLaunchCircuit(t *testing.T) {
 		if i == 3 {
 			writeFixture(t, file, "#!/bin/sh\ntouch relaunched; echo '{\"type\":\"worker_result\",\"summary\":\"done\"}'")
 		}
-		q.submit(j, "")
+		q.submitDispatch(j, "", nil)
 		if i < 3 {
 			requireFrame(t, frames, protocol.WorkerRunning, j.ID)
 		}

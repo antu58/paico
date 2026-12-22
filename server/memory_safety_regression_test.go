@@ -3,23 +3,13 @@ package main
 import (
 	"database/sql"
 	"encoding/json"
-	"github.com/antu58/paico/packages/protocol"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-	"unicode/utf8"
-)
 
-func TestUnicodeExcerptOriginalOffsets(t *testing.T) {
-	for _, prefix := range []string{"İ", "Ⱥ", "K"} {
-		want := "中文e\u0301🙂Needle"
-		got := memoryExcerpt(strings.Repeat(prefix, 4000)+want+strings.Repeat("末", 600), "needle")
-		if !utf8.ValidString(got) || !strings.Contains(got, want) || len(got) > 1536 {
-			t.Fatal(prefix)
-		}
-	}
-}
+	"github.com/antu58/paico/packages/protocol"
+)
 
 func TestLocallyRejectedSecretSource(t *testing.T) {
 	f, _, mid := personalFixture(t)
@@ -69,7 +59,6 @@ func TestOwnerTurnSecondSecretAfterRedaction(t *testing.T) {
 			case "local-rejection":
 				f.tool(f.sender, "protect_secret_source", map[string]any{"tag": sourceTag([]byte(f.sender), second)}, 200)
 			}
-			f.a.finishSourceGuard(f.ctx, c, f.sender, true)
 			f.tool(f.sender, "save_memory", map[string]any{"note": second}, 403)
 			mask := f.a.sourceMask(f.ctx, f.a.db, f.p.UserID)
 			if mask.text(second) != "[redacted]" || mask.text(first) != "[redacted]" || mask.text(safe) != safe {
@@ -158,16 +147,12 @@ func TestSecretSourceCrossTurnProtection(t *testing.T) {
 	api := foregroundTestAPI{t, a, p, c.Bot, f.origin}
 	api.call(a.memory, "POST", c.Bot, string(mustJSON(map[string]string{"content": value})), "", 405)
 	f.tool(f.sender, "save_memory", note, 403)
-	a.finishSourceGuard(ctx, c, f.sender, true)
 	f.fact("SELECT FROM session_messages WHERE id=$1 AND queue_input ? 'sensitive' AND content<>$2", mid, original)
 	f.fact("SELECT FROM bot_sessions WHERE id=$1 AND title<>$2 AND last_message_preview<>$3", f.origin, textPreview(original, 24), textPreview(original, 160))
 	f.tool(f.sender, "use_action", map[string]any{"action": "secrets.export_card", "input": map[string]any{"handles": []string{"fixture"}, "note": value}}, 400)
 	tx(ctx, a.db, func(q *sql.Tx) {
 		finishPlainChatMessageTx(ctx, q, p, f.origin, f.turn, id(), chatModelReply{Text: "reply-excluded"}, true)
 	})
-	if text, _ := a.upkeepExcerpt(ctx, a.db, p.UserID, c.Bot, nil, 8192); text != "" {
-		t.Fatal("sensitive turn selected for review")
-	}
 	f.nextWorkspaceTurn()
 	exec(ctx, a.db, `INSERT INTO session_messages(id,session_id,role,content,turn_id,queue_input)
  VALUES($1,$2,'user','new turn',$3,'{"owner_workbench":true}')`, id(), f.origin, f.turn)

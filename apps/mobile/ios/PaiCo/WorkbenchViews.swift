@@ -775,109 +775,6 @@ struct ProjectTaskStatusIcon: View {
     }
 }
 
-struct ProjectActivityListView: View {
-    @EnvironmentObject private var state: AppState
-    @EnvironmentObject private var p: Preferences
-    let activities: [ProjectActivity]
-    var clickable: Bool = false
-
-    private func iconName(_ type: String) -> String {
-        switch type {
-        case "device_run": "desktopcomputer"
-        case "collaboration": "person.2"
-        default: "questionmark.circle"
-        }
-    }
-
-    private func title(for activity: ProjectActivity) -> String {
-        switch activity.activity_type {
-        case "device_run":
-            if let nodeID = activity.node_id,
-               let node = state.deviceWorkspace.nodes.first(where: { $0.id == nodeID }) {
-                return node.localizedDisplayName(chinese: p.chinese)
-            }
-            if activity.node_id == "cloud" { return p.text("云电脑", "Cloud Computer") }
-            if let alias = activity.node_alias, !alias.isEmpty { return alias }
-            if let name = activity.node_name, !name.isEmpty { return name }
-            return p.text("设备执行", "Device run")
-        case "collaboration":
-            if let botID = activity.target_bot_id,
-               let bot = state.workspace.bots.first(where: { $0.id == botID }) {
-                return bot.displayName(chinese: p.chinese)
-            }
-            if let name = activity.target_bot_name, !name.isEmpty { return name }
-            return p.text("派派协作", "Pai collaboration")
-        default:
-            if activity.decision_kind == "agent-approval" { return activity.summary.isEmpty ? p.text("权限申请", "Permission request") : activity.summary }
-            return p.text("需要你确认", "Your confirmation")
-        }
-    }
-
-    private func statusColor(_ status: String) -> Color {
-        switch status {
-        case "running", "queued": SkiffTheme.statusRunning
-        case "waiting_user", "needs-you": SkiffTheme.statusAttention
-        case "blocked": SkiffTheme.amber
-        case "failed": SkiffTheme.danger
-        case "done", "succeeded", "completed": SkiffTheme.statusComplete
-        default: SkiffTheme.muted
-        }
-    }
-
-    var body: some View {
-        if !activities.isEmpty {
-            VStack(alignment: .leading, spacing: 5) {
-                Text(p.text("动态", "Activity"))
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(SkiffTheme.weak)
-                VStack(alignment: .leading, spacing: 4) {
-                    ForEach(activities, id: \.uniqueKey) { activity in
-                        let row = HStack(alignment: .center, spacing: 6) {
-                            Image(systemName: iconName(activity.activity_type))
-                                .font(.system(size: 11, weight: .medium))
-                                .foregroundStyle(SkiffTheme.muted)
-                                .frame(width: 14)
-                                .accessibilityHidden(true)
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(title(for: activity))
-                                    .font(.system(size: 12, weight: .medium))
-                                    .foregroundStyle(SkiffTheme.inkMuted)
-                                    .lineLimit(1)
-                                if activity.activity_type != "needs_you", !activity.summary.isEmpty {
-                                    Text(activity.summary)
-                                        .font(.system(size: 11.5))
-                                        .foregroundStyle(SkiffTheme.muted)
-                                        .lineLimit(1)
-                                }
-                            }
-                            Spacer(minLength: 6)
-                            Text(p.activityStatus(activity.status))
-                                .font(.system(size: 11, weight: .medium))
-                                .foregroundStyle(statusColor(activity.status))
-                                .lineLimit(1)
-                        }
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 5)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(SkiffTheme.sidebar.opacity(0.75), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-
-                        if clickable, let botID = activity.bot_id, !botID.isEmpty,
-                           let sessionID = activity.session_id, !sessionID.isEmpty {
-                            Button {
-                                Task { await state.openProjectActivity(activity) }
-                            } label: { row.frame(minHeight: 44).contentShape(Rectangle()) }
-                            .buttonStyle(.plain)
-                            .accessibilityIdentifier("skiff-project-activity-" + activity.id)
-                        } else {
-                            row.accessibilityIdentifier("skiff-project-activity-" + activity.id)
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
 struct ProjectTaskEditSheet: View {
     @EnvironmentObject private var state: AppState
     @EnvironmentObject private var p: Preferences
@@ -1914,28 +1811,6 @@ struct SessionLabel: View {
         .frame(minHeight: compact ? 28 : 38, alignment: .center)
         .contentShape(Rectangle())
         .accessibilityValue(conversation.unread ? p.text("未读", "Unread") : "")
-    }
-}
-
-struct SessionActions: View {
-    @EnvironmentObject private var p: Preferences
-    @EnvironmentObject private var state: AppState
-    var conversation: Conversation
-    var body: some View {
-        Menu {
-            if conversation.unread {
-                Button(p.text("标为已读", "Mark as read"), systemImage: "envelope.open") { Task { await state.markConversationRead(conversation.id) } }
-            }
-            Button(p.text("删除会话", "Delete conversation"), systemImage: "trash", role: .destructive) { Task { await state.requestConversationDeletion(conversation) } }
-        } label: {
-            Image(systemName: "ellipsis")
-                .font(.system(size: 14))
-                .foregroundStyle(SkiffTheme.muted)
-                .frame(width: 34, height: 34)
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(p.text("管理会话", "Manage conversation"))
-        .disabled(state.busy)
     }
 }
 

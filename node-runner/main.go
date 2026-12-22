@@ -545,10 +545,6 @@ func safeEnv() []string {
 	return env
 }
 
-func arguments(j protocol.Job, e engine, skills []string, discovery ...modelDiscovery) []string {
-	return executionArguments(j, e, skills, nil, discovery...)
-}
-
 func cloudSkillBinding(index int) string { return "SKIFF_TASK_SKILL_" + strconv.Itoa(index+1) }
 
 func codexArguments(j protocol.Job, prompt string, policy ...string) []string {
@@ -687,10 +683,6 @@ type connection struct {
 	*host.Connection
 }
 
-func (c *connection) send(m protocol.Message) error { return c.Send(m) }
-
-func (c *connection) startWorker(id string) error { return c.StartWorker(id, "", "") }
-
 func (c *connection) finishWorker(id, status, summary string) {
 	c.finishWorkerReport(id, status, summary, nil, nil)
 }
@@ -769,11 +761,6 @@ func workerFailureClass(ctx context.Context, reason string) string {
 	}
 }
 
-func runJob(ctx context.Context, c config, cache *cache, conn *connection, j protocol.Job) (question *protocol.WorkerQuestionPayload) {
-	conn.liveProgress.enqueue(j.ID, j.Engine, 1)
-	defer conn.liveProgress.remove(j.ID)
-	return runJobStarted(ctx, c, cache, conn, j, false, nil)
-}
 func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection, j protocol.Job, alreadyStarted bool, sealed *protocol.SecretBox) (question *protocol.WorkerQuestionPayload) {
 	if j.UserID != c.UserID || j.NodeID != c.NodeID || !validID.MatchString(j.ID) {
 		return
@@ -935,14 +922,14 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		return
 	}
 	if !alreadyStarted {
-		if err := conn.startWorker(j.ID); err != nil {
+		if err := conn.StartWorker(j.ID, "", ""); err != nil {
 			return
 		}
 	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Minute)
 	defer cancel()
 	if conn.progress {
-		_ = conn.send(protocol.Message{Type: "worker_progress", WorkerID: j.ID, Status: "skills"})
+		_ = conn.Send(protocol.Message{Type: "worker_progress", WorkerID: j.ID, Status: "skills"})
 	}
 	files, err := cache.holdWorkerSkills(ctx, j)
 	if err != nil {
@@ -1250,7 +1237,7 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 	cmd.WaitDelay = 5 * time.Second
 	result.live = &progressObserver{injected: injection.matcher, store: &conn.liveProgress, id: j.ID, redact: result.redactCredentials, paths: paths}
 	if conn.progress {
-		result.firstOutput = func() { _ = conn.send(protocol.Message{Type: "worker_progress", WorkerID: j.ID, Status: "output"}) }
+		result.firstOutput = func() { _ = conn.Send(protocol.Message{Type: "worker_progress", WorkerID: j.ID, Status: "output"}) }
 	}
 	diagnostic := &workerDiagnostic{}
 	stdoutDiagnostic := &workerDiagnostic{}
@@ -1263,7 +1250,7 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		cmd.Stderr = &result.outcome
 	}
 	if conn.progress {
-		_ = conn.send(protocol.Message{Type: "worker_progress", WorkerID: j.ID, Status: "launch"})
+		_ = conn.Send(protocol.Message{Type: "worker_progress", WorkerID: j.ID, Status: "launch"})
 	}
 	conn.liveProgress.phase(j.ID, "launch", "正在启动执行器")
 	var authOut, authErr agyAuthWatch
@@ -1308,7 +1295,7 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 	}
 	if conn.workerUsage {
 		if u := result.usage.snapshot(saved, len(j.ResumeHistory)); u != nil {
-			_ = conn.send(protocol.Message{Type: "worker_usage", WorkerID: j.ID, Usage: u})
+			_ = conn.Send(protocol.Message{Type: "worker_usage", WorkerID: j.ID, Usage: u})
 		}
 	}
 	if cleanupErr != nil {
@@ -1540,7 +1527,7 @@ func (t *tokenSource) read(r io.Reader) {
 				t.handleFolders(*update.Folders)
 			}
 			if c := t.updater.Load(); c != nil && update.UpdateStatus != "" && c.generation == update.ConnectionID {
-				_ = c.send(protocol.Message{Type: "update_status", Status: update.UpdateStatus, RequestID: update.RequestID})
+				_ = c.Send(protocol.Message{Type: "update_status", Status: update.UpdateStatus, RequestID: update.RequestID})
 			}
 			if update.CacheID != "" {
 				respondCacheMaintenance(t.maintenance, update.CacheID, update.CacheAction)
@@ -1548,10 +1535,7 @@ func (t *tokenSource) read(r io.Reader) {
 		}
 	}
 }
-func connect(ctx context.Context, c config, token string, samples *nodeTelemetry) error {
-	return connectWithTokens(ctx, c, newTokenSource(token), samples)
-}
-func connectWithTokens(ctx context.Context, c config, tokens *tokenSource, samples *nodeTelemetry) error {
+func connectWithTokens(ctx context.Context, c config, tokens *tokenSource, samples *nodeTelemetry, load host.LoadSample) error {
 	if c.shared == nil {
 		if _, err := ensureRouterBotDir(c.StateDir); err != nil {
 			return err
@@ -1631,7 +1615,7 @@ func connectWithTokens(ctx context.Context, c config, tokens *tokenSource, sampl
 		m.mu.Lock()
 	}
 	cache.restoreWorkerPins()
-	queue := &workerQueue{sample: host.WorkLoad, threshold: host.MaxWorkLoadPercent(c.MaxWorkLoadPercent, c.shared != nil), telemetry: samples, ctx: child, config: c, cache: cache, conn: conn, wg: &wg, running: map[string]context.CancelCauseFunc{}, canceled: map[string]bool{}}
+	queue := &workerQueue{sample: load, threshold: host.MaxWorkLoadPercent(c.MaxWorkLoadPercent, c.shared != nil), telemetry: samples, ctx: child, config: c, cache: cache, conn: conn, wg: &wg, running: map[string]context.CancelCauseFunc{}, canceled: map[string]bool{}}
 	if m := tokens.maintenance; m != nil {
 		m.queue = queue
 		m.mu.Unlock()
@@ -1677,7 +1661,7 @@ func connectWithTokens(ctx context.Context, c config, tokens *tokenSource, sampl
 			}
 			if m.Type == "trigger_update" || m.Type == "update_idle" {
 				if !registration.SelfUpdate {
-					_ = conn.send(protocol.Message{Type: "update_status", Status: "failed", Error: "remote update unsupported"})
+					_ = conn.Send(protocol.Message{Type: "update_status", Status: "failed", Error: "remote update unsupported"})
 				} else if m.ConnectionID == conn.generation && conn.generation != "" {
 					if m.Type == "trigger_update" {
 						fmt.Println("SKIFF_UPDATE trigger", conn.generation)
@@ -1777,7 +1761,7 @@ func main() {
 		}
 	}()
 	for ctx.Err() == nil {
-		if err = connectWithTokens(ctx, c, tokens, samples); err != nil && ctx.Err() == nil {
+		if err = connectWithTokens(ctx, c, tokens, samples, host.WorkLoad); err != nil && ctx.Err() == nil {
 			log.Printf("connection lost: %v", err)
 		}
 		select {

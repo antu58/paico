@@ -56,16 +56,7 @@ func TestExecutionRoutePreference(t *testing.T) {
 		t.Fatal("removed preference must ask again")
 	}
 }
-func TestNodeRecommendationsAndSkillRole(t *testing.T) {
-	yes := true
-	no := false
-	one := 1
-	zero := 0
-	nodes := []questionOption{{ID: "cloud", Label: "云节点", Online: &yes, AgentCount: &one}, {ID: "mac", Label: "MacBook", Online: &yes, AgentCount: &one}, {ID: "old", Label: "Old", Online: &no, AgentCount: &zero}}
-	options := recommendNodeOptions(nodes, "MacBook 专门用于开发", "开发文档检索工具")
-	if options[0].ID != "mac" || !options[0].Recommended || !strings.Contains(options[0].Reason, "开发") {
-		t.Fatalf("bad recommendation %+v", options)
-	}
+func TestSkillRole(t *testing.T) {
 	for _, v := range []struct{ text, role string }{{"研发工程师", "developer"}, {"视觉设计", "design"}, {"项目管理 Bot", "project_manager"}, {"项目组管理者", "group_manager"}} {
 		if inferRole(v.text) != v.role {
 			t.Fatalf("bad role for %s", v.text)
@@ -79,7 +70,7 @@ func TestAvatarSeedAssetsAndPermissions(t *testing.T) {
 			t.Fatalf("invalid avatar %s", id)
 		}
 	}
-	if roleAvatar("secretary") != ellaAvatarID || roleAvatar("developer") != "mascot:cat" || validAvatar("../unsafe") {
+	if !validAvatar(ellaAvatarID) || !validAvatar("mascot:cat") || validAvatar("../unsafe") {
 		t.Fatal("invalid avatar role mapping")
 	}
 	t.Setenv("FILE_AUTH_TOKEN", strings.Repeat("a", 64))

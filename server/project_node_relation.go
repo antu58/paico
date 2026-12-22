@@ -24,7 +24,8 @@ func (a *app) deviceRelationDescription(raw json.RawMessage) string {
 	require(!strings.ContainsFunc(s, func(r rune) bool { return unicode.IsControl(r) || r == '\u2028' || r == '\u2029' }), 400, "设备用途备注仅支持一句话，不能包含控制字符")
 	s = strings.TrimSpace(s)
 	require(len([]rune(s)) <= 200, 400, "设备用途备注最多 200 字")
-	require(!devicePurposeCredential.MatchString(s) && !devicePurposeCredentialShape.MatchString(s) && a.safeMemoryText(s, "") == s && a.searchRedact(s) == s, 400, "设备用途备注不能包含凭据")
+	a.checkMemoryText(s)
+	require(!devicePurposeCredential.MatchString(s) && !devicePurposeCredentialShape.MatchString(s) && a.searchRedact(s) == s, 400, "设备用途备注不能包含凭据")
 	return s
 }
 

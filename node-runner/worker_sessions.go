@@ -86,10 +86,6 @@ func consumePreLaunchSession(c config, id string) error {
 	}
 	return nil
 }
-func readSessionRef(c config, id, engine string) (string, error) {
-	s, err := readWorkerSession(c, id, engine)
-	return s.Ref, err
-}
 func saveWorkerSession(c config, id, engine, ref string, usage *usageCounts, binding string) error {
 	if !validID.MatchString(id) || !sessionIDPattern.MatchString(ref) {
 		return errors.New("invalid worker session")
@@ -109,27 +105,6 @@ func cleanupWorkerSessions(c config, id string) {
 			_ = os.RemoveAll(dir)
 		}
 	}
-}
-
-func prepareWorkerSessionDir(c config, id string) (string, []os.DirEntry, error) {
-	dir, err := privateStatePath(c.StateDir, workerSessionDir(c, id), true)
-	if err != nil {
-		return "", nil, err
-	}
-	if err = os.Mkdir(dir, 0700); err != nil && !os.IsExist(err) {
-		return "", nil, err
-	}
-	info, err := os.Lstat(dir)
-	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-		return "", nil, errors.New("invalid worker session directory")
-	}
-	previous, err := os.ReadDir(dir)
-	for _, entry := range previous {
-		if !entry.Type().IsRegular() {
-			return "", nil, errors.New("invalid worker session entry")
-		}
-	}
-	return dir, previous, err
 }
 
 const unrecoverableSession = "无法确认原任务会话，请先核实执行结果"

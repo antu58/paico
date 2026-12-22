@@ -6,8 +6,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/antu58/paico/packages/flat-avatars"
-	"github.com/antu58/paico/packages/soft-avatars"
+	flatavatars "github.com/antu58/paico/packages/flat-avatars"
+	softavatars "github.com/antu58/paico/packages/soft-avatars"
 )
 
 const avatarPrefix = "mascot:"
@@ -37,16 +37,6 @@ var (
 		return ids
 	}()
 )
-
-func roleAvatar(role string) string {
-	ids := map[string]string{
-		"secretary": ellaAvatarID, "group_manager": "mascot:lion",
-		"project_manager": "mascot:product", "developer": "mascot:cat",
-		"design": "mascot:jellyfish", "product": "mascot:starling",
-		"qa": "mascot:snowpuff", "ops": "mascot:cactus", "growth": "mascot:ember",
-	}
-	return ResolveBotAvatarID(ids[role])
-}
 
 // NormalizeBotAvatarID accepts canonical IDs and the twenty legacy aliases.
 // Unknown inputs are rejected at the write boundary.

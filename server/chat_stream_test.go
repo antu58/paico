@@ -138,19 +138,6 @@ func TestChatStreamSlowPublisherDoesNotBlockProducer(t *testing.T) {
 	}
 }
 
-func TestRuntimeChatStreamRequiresTerminalFrame(t *testing.T) {
-	registry := &chatStreamRegistry{}
-	s := registry.start(nil, "alice", "bot", "session", "turn")
-	defer registry.finish("alice", "session", "turn", "failed", "")
-	if _, _, err := readRuntimeChatStream(strings.NewReader("{\"type\":\"delta\",\"delta\":\"partial\"}\n"), s); err == nil {
-		t.Fatal("partial reply unexpectedly accepted as final result")
-	}
-	status, body, err := readRuntimeChatStream(strings.NewReader("{\"type\":\"error\",\"status\":413,\"body\":{\"code\":\"CLOUD_STORAGE_QUOTA_EXCEEDED\"}}\n"), s)
-	if err != nil || status != 413 || !strings.Contains(string(body), "CLOUD_STORAGE_QUOTA_EXCEEDED") {
-		t.Fatalf("lost runtime error contract: %d %s %v", status, body, err)
-	}
-}
-
 func TestChatStreamHTTPAuthoritativeCommitAndAccountIsolation(t *testing.T) {
 	a := platformTestApp(t)
 	ctx, cancel := context.WithCancel(context.Background())

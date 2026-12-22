@@ -154,7 +154,7 @@ func (s *nodeTelemetry) publishCodexResult(conn *connection, m protocol.Message)
 		s.codexAuth = auth
 		s.setCodex(result.Quota, time.Now())
 	}
-	return conn.send(m)
+	return conn.Send(m)
 }
 
 // Refresh installed agents (including those discovered on PATH). A nil value

@@ -39,11 +39,6 @@ func notifyDeviceJoined(ctx context.Context, t *sql.Tx, user, node string) {
 	}
 }
 
-func backgroundSystemSource(raw json.RawMessage) bool {
-	var source struct{ Kind string }
-	return json.Unmarshal(raw, &source) == nil && (source.Kind == "business_event" || source.Kind == "schedule")
-}
-
 func (e DomainEvent) valid() bool {
 	if e.MessageID == "" || e.UserID == "" || e.OccurredAt.IsZero() || e.Source != domainEventSource || e.Subject != "skiff.events."+e.Type {
 		return false

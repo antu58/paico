@@ -94,7 +94,7 @@ func TestWorkingFoldersIsolation(t *testing.T) {
 	if err := c.loadFolders(); err != nil || !slices.Equal(c.folders.list(), want[:1]) {
 		t.Fatal(err)
 	}
-	_, prompt, err := routerContext(c)
+	_, prompt, err := routerContextFor(c, false)
 	if err != nil || strings.Contains(prompt, "Desktop:") || strings.Contains(prompt, "Volume:") || strings.Contains(prompt, "HOME:") {
 		t.Fatal("host directory disclosure", err)
 	}
@@ -256,7 +256,7 @@ func TestWorkingFoldersRevoke(t *testing.T) {
 			q.threshold, q.sample = 90, highLoad
 			q.mu.Unlock()
 		}
-		q.submit(job, "")
+		q.submitDispatch(job, "", nil)
 	}
 	for range 2 {
 		requireFrame(t, frames, protocol.WorkerRunning, "")

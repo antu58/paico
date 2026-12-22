@@ -184,7 +184,7 @@ func (d *deviceOperations) handleGithub(request protocol.Message) {
 		reply.ToolLogin = &view
 	}
 	d.mu.Unlock()
-	_ = d.conn.send(reply)
+	_ = d.conn.Send(reply)
 }
 
 func (d *deviceOperations) loginGithub(ctx context.Context, s *githubSession) {
@@ -308,6 +308,6 @@ func (d *deviceOperations) logoutGithub(reply protocol.Message) {
 	d.mu.Unlock()
 	if d.ctx.Err() == nil {
 		_ = d.conn.heartbeat(protocol.Message{Tools: reply.Tools})
-		_ = d.conn.send(reply)
+		_ = d.conn.Send(reply)
 	}
 }

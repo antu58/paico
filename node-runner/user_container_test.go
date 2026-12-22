@@ -29,7 +29,7 @@ func TestUserContainerCommandProxyEnv(t *testing.T) {
 		t.Fatal("local CLI proxy allowlist mismatch")
 	}
 	j := protocol.Job{Engine: "agy", ID: c.workerID, UserID: c.UserID, NodeID: c.NodeID}
-	args := arguments(j, engine{}, nil)
+	args := executionArguments(j, engine{}, nil, nil)
 	cmd, err := f.command(t, j, "/usr/bin/agy", args, append(env, "ZCODE_PERSONAL_PROVIDER_CONFIG_FILE=/host/selection.json")...)
 	if err != nil {
 		t.Fatal(err)
@@ -286,7 +286,7 @@ func TestCodexOuterSandboxOnlyInVerifiedUserContainer(t *testing.T) {
 	for _, ref := range []string{"", "fixture-session"} {
 		j.SessionRef = ref
 		args := executionArguments(j, engine{}, nil, newCloudPathBoundary(c, sharedWorkspace{}))
-		for _, safe := range [][]string{args, arguments(j, engine{}, nil)} {
+		for _, safe := range [][]string{args, executionArguments(j, engine{}, nil, nil)} {
 			flags := strings.Join(safe, " ")
 			if !strings.Contains(flags, "workspace-write") || strings.Contains(flags, "danger-full-access") || strings.Contains(flags, "approval_policy") {
 				t.Fatal("unsafe host policy")
@@ -320,7 +320,7 @@ func TestAgyOuterSandboxOnlyInVerifiedUserContainer(t *testing.T) {
 	for _, ref := range []string{"", "fixture-session"} {
 		j.SessionRef = ref
 		// Neither a device nor a shared host without Docker gains permission.
-		host := arguments(j, engine{}, nil)
+		host := executionArguments(j, engine{}, nil, nil)
 		local := c
 		local.shared = &sharedTenant{root: c.shared.root}
 		args := executionArguments(j, engine{}, nil, newCloudPathBoundary(local, sharedWorkspace{}))
@@ -365,7 +365,7 @@ func TestOuterSandboxRejectsUnverifiedExec(t *testing.T) {
 			box, c := f.box, f.c
 			j := protocol.Job{UserID: c.UserID, NodeID: c.NodeID, ID: c.workerID, Engine: engineName}
 			exe := containerBin + "/" + engineName
-			args := arguments(j, engine{}, nil)
+			args := executionArguments(j, engine{}, nil, nil)
 			original := slices.Clone(args)
 			reject := func(reason string) {
 				t.Helper()

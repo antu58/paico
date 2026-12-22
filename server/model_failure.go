@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"log"
 	"strings"
@@ -21,10 +20,8 @@ const (
 	approvalExpired       modelFailure = "approval_expired"
 	approvalExpiredCode                = "APPROVAL_EXPIRED"
 	storageBusy           modelFailure = "storage_busy"
-	storageUnavailable    modelFailure = "storage_unavailable"
 	sessionUnavailable    modelFailure = "session_unavailable"
 	modelEmpty            modelFailure = "empty_reply"
-	runtimeUnavailable    modelFailure = "runtime_unavailable"
 	cliActionDenied       modelFailure = "cli_action_denied"
 	cliIncomplete         modelFailure = "cli_incomplete"
 	cliAuthRequired       modelFailure = "cli_auth_required"
@@ -34,32 +31,10 @@ const (
 	cliInputTooLarge      modelFailure = "cli_input_too_large"
 	modelImageUnsupported modelFailure = "model_image_unsupported"
 	modelRejected         modelFailure = "model_rejected"
-	modelQuota            modelFailure = "quota_exceeded"
 )
 
-func runtimeFailure(status int, body []byte) modelFailure {
-	var e struct{ Code modelFailure }
-	_ = json.Unmarshal(body, &e)
-	switch e.Code {
-	case approvalExpiredCode, approvalExpired:
-		return approvalExpired
-	case cliActionDenied, cliIncomplete, cliAuthRequired, cliNotFound, cliModelUnavailable, cliQuotaExhausted, cliInputTooLarge, modelImageUnsupported, storageBusy, storageUnavailable, modelTimeout, modelEmpty:
-		return e.Code
-	case "chat_canceled", "chat_engine_unavailable", "chat_session_unrecoverable", sessionUnavailable:
-		return sessionUnavailable
-	}
-	switch {
-	case status == 408 || status == 504:
-		return modelTimeout
-	case status == 429 || status >= 500:
-		return runtimeUnavailable
-	default:
-		return modelRejected
-	}
-}
 func failureClass(err error) modelFailure {
 	var category modelFailure
-	var quota quotaExceeded
 	switch {
 	case err == nil:
 		return modelEmpty
@@ -69,10 +44,6 @@ func failureClass(err error) modelFailure {
 		return modelTimeout
 	case errors.Is(err, context.Canceled):
 		return sessionUnavailable
-	case errors.Is(err, errStorageBusy):
-		return storageBusy
-	case errors.As(err, &quota):
-		return modelQuota
 	default:
 		return modelRejected
 	}
@@ -85,13 +56,6 @@ func (f modelFailure) cliCode() string {
 	return ""
 }
 
-func (f modelFailure) retryable() bool {
-	switch f {
-	case modelTimeout, storageBusy, storageUnavailable, modelEmpty, runtimeUnavailable:
-		return true
-	}
-	return false
-}
 func (f modelFailure) reason() string {
 	switch f {
 	case cliActionDenied:
@@ -118,16 +82,10 @@ func (f modelFailure) reason() string {
 		return "模型响应超时"
 	case storageBusy:
 		return "云存储暂时繁忙"
-	case storageUnavailable:
-		return "云存储服务暂不可用"
 	case sessionUnavailable:
 		return "会话不可用"
 	case modelEmpty:
 		return "模型未返回答复"
-	case runtimeUnavailable:
-		return "模型服务暂不可用"
-	case modelQuota:
-		return "云存储配额不足"
 	default:
 		return "模型执行失败"
 	}

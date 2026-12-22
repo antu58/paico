@@ -171,7 +171,7 @@ func (d *deviceOperations) handle(m protocol.Message) bool {
 					defer func() { <-d.progressReaders }()
 					snapshot := d.conn.liveProgress.snapshot(m.WorkerID)
 					if d.ctx.Err() == nil {
-						_ = d.conn.send(protocol.Message{Type: protocol.WorkerProgressResult, RequestID: m.RequestID, WorkerID: m.WorkerID, LiveProgress: &snapshot})
+						_ = d.conn.Send(protocol.Message{Type: protocol.WorkerProgressResult, RequestID: m.RequestID, WorkerID: m.WorkerID, LiveProgress: &snapshot})
 					}
 				})
 			default: // Bounded concurrent reads; the server can fall back.
@@ -226,7 +226,7 @@ func (d *deviceOperations) handleProbeAgents(requestID string) {
 	response := protocol.Message{Type: protocol.ProbeAgentsResult, RequestID: requestID}
 	if d.config.shared != nil {
 		response.Error = protocol.AgentProbeUnavailable
-		_ = d.conn.send(response)
+		_ = d.conn.Send(response)
 		return
 	}
 	select {
@@ -253,12 +253,12 @@ func (d *deviceOperations) handleProbeAgents(requestID string) {
 			if response.Error == "" {
 				_ = d.conn.SendLatest(response, d.config.discovery.applyLatest)
 			} else {
-				_ = d.conn.send(response)
+				_ = d.conn.Send(response)
 			}
 		})
 	default:
 		response.Error = protocol.AgentProbeBusy
-		_ = d.conn.send(response)
+		_ = d.conn.Send(response)
 	}
 }
 
@@ -268,7 +268,7 @@ func (d *deviceOperations) handleCodexResetCredits(m protocol.Message) {
 	if d.codexBusy {
 		d.mu.Unlock()
 		response.Error = "CODEX_RESET_BUSY"
-		_ = d.conn.send(response)
+		_ = d.conn.Send(response)
 		return
 	}
 	d.codexBusy = true
@@ -280,7 +280,7 @@ func (d *deviceOperations) handleCodexResetCredits(m protocol.Message) {
 			request = m.ResetCreditRequest
 			if request == nil || request.IdempotencyKey == "" || len(request.IdempotencyKey) > 128 || request.CreditID != nil && len(*request.CreditID) > 512 {
 				response.Error = "CODEX_RESET_UNAVAILABLE"
-				_ = d.conn.send(response)
+				_ = d.conn.Send(response)
 				return
 			}
 		}
@@ -296,7 +296,7 @@ func (d *deviceOperations) handleCodexResetCredits(m protocol.Message) {
 		if d.telemetry != nil {
 			_ = d.telemetry.publishCodexResult(d.conn, response)
 		} else {
-			_ = d.conn.send(response)
+			_ = d.conn.Send(response)
 		}
 	})
 }
@@ -305,7 +305,7 @@ func (d *deviceOperations) startTransfer(t protocol.Transfer, offer protocol.Sig
 	d.mu.Lock()
 	if len(d.transfers) >= 2 {
 		d.mu.Unlock()
-		_ = d.conn.send(protocol.Message{Type: "transfer_status", Transfer: &protocol.Transfer{ID: t.ID, Status: "failed"}, Error: protocol.TransferBusy})
+		_ = d.conn.Send(protocol.Message{Type: "transfer_status", Transfer: &protocol.Transfer{ID: t.ID, Status: "failed"}, Error: protocol.TransferBusy})
 		return
 	}
 	queue := make(chan protocol.Signal, 128)
@@ -318,7 +318,7 @@ func (d *deviceOperations) startTransfer(t protocol.Transfer, offer protocol.Sig
 			fmt.Fprintf(os.Stdout, "SKIFF_TRANSFER_EVENT %s\n", raw)
 		}
 		send := func(m protocol.Message) error {
-			err := d.conn.send(m)
+			err := d.conn.Send(m)
 			if err == nil && m.Type == "transfer_status" && m.Transfer.Status == "completed" {
 				notify("completed", m.Transfer.SavedPath, "")
 			}
@@ -329,7 +329,7 @@ func (d *deviceOperations) startTransfer(t protocol.Transfer, offer protocol.Sig
 			reason := transferFailureReason(err)
 			notify("failed", "", reason)
 			if d.ctx.Err() == nil {
-				_ = d.conn.send(protocol.Message{Type: "transfer_status", Transfer: &protocol.Transfer{ID: t.ID, Status: "failed"}, Error: reason})
+				_ = d.conn.Send(protocol.Message{Type: "transfer_status", Transfer: &protocol.Transfer{ID: t.ID, Status: "failed"}, Error: reason})
 			}
 		}
 	})
@@ -338,7 +338,7 @@ func (d *deviceOperations) startTransfer(t protocol.Transfer, offer protocol.Sig
 func (d *deviceOperations) startSession(kind string, m protocol.Message) {
 	c := d.config
 	closeMessage := func(message string) {
-		_ = d.conn.send(protocol.Message{Type: kind + "_close", SessionID: m.SessionID, Error: message})
+		_ = d.conn.Send(protocol.Message{Type: kind + "_close", SessionID: m.SessionID, Error: message})
 	}
 	if (kind == "terminal" && c.DisableTerminal) || (kind == "desktop" && !c.EnableRemoteDesktop) {
 		closeMessage("Device capability disabled locally")
@@ -363,7 +363,7 @@ func (d *deviceOperations) startSession(kind string, m protocol.Message) {
 			d.mu.Unlock()
 		}()
 		output := func(data []byte) error {
-			return d.conn.send(protocol.Message{Type: kind + "_output", SessionID: m.SessionID, Data: data})
+			return d.conn.Send(protocol.Message{Type: kind + "_output", SessionID: m.SessionID, Data: data})
 		}
 		var err error
 		if kind == "terminal" {

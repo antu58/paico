@@ -2172,7 +2172,6 @@ struct Workspace: Equatable {
         bots.filter { botDetails[$0.id]?.skills.contains(skill) == true }.map { .init(id: $0.id, name: $0.name) }
     }
     var projectNodes: [Node] { nodes.filter { !$0.isBrowser } }
-    func isProjectNodeAllowed(_ id: String) -> Bool { !id.hasPrefix("browser-") && !nodes.contains { $0.id == id && $0.isBrowser } }
     var listedDevices: [Node] { nodes.filter { $0.isCloud ? $0.owned != false && !$0.isBrowser : $0.isOwnedPersistentDevice } }
     var visibleNodes: [Node] { nodes.filter(\.visible) }
     func hasStructuredTasks(for project: Project) -> Bool {

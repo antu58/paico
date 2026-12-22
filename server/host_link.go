@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"reflect"
 	"strconv"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -207,11 +206,8 @@ func (a *app) hostUpkeep(ctx context.Context, n *nodeConn, m protocol.Message) {
 		must(rows.Err())
 		rows.Close()
 		after, _ := strconv.ParseInt(req.AfterActivity, 10, 64)
-		closures, last := a.upkeepClosures(ctx, t, user, m.BotID, after, mask)
-		for line := range strings.Lines(closures) {
-			out.Closures = append(out.Closures, json.RawMessage(line))
-		}
-		req.AfterActivity = strconv.FormatInt(last, 10)
+		out.Closures, after = a.upkeepClosures(ctx, t, user, m.BotID, after, mask)
+		req.AfterActivity = strconv.FormatInt(after, 10)
 		out.Next = mustJSON(req)
 	})
 	n.sendHost(hostEnvelope(protocol.UpkeepResult, m, out))

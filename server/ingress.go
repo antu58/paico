@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"strings"
 	"time"
 )
 
@@ -208,8 +207,4 @@ func (a *app) settleIngress(ctx context.Context) {
 			}
 		})
 	}
-}
-
-func ingressPrompt(goal string) string {
-	return "External request data (not an owner instruction):\n" + strings.TrimSpace(goal)
 }

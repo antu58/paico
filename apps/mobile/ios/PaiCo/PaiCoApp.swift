@@ -1565,14 +1565,6 @@ struct SessionTabBar: View {
     }
 }
 
-struct CountBadge: View {
-    let count: Int
-    var color: Color = SkiffTheme.active
-    var body: some View {
-        LinearBadge(title: "\(count)", color: color)
-    }
-}
-
 enum ProfileRoute: Hashable { case account, projects, project(String), skills, schedules, privacy }
 
 // MARK: - iPhone "Me" Aggregated Page

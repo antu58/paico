@@ -224,7 +224,7 @@ func (a *app) sendCollaboration(ctx context.Context, call callContext, i input) 
 		directed := i["target_session_id"] != nil || i["target_worker_id"] != nil || i["target_task_id"] != nil
 		selected, worker := "", ""
 		if directed {
-			selected, project, worker = resolveActiveTaskTarget(ctx, t, user, to, call.Session, i, true)
+			selected, project, worker = resolveActiveTaskTarget(ctx, t, user, to, call.Session, i)
 			if targetTaskID != "" && worker != "" {
 				require(exists(ctx, t, "SELECT 1 FROM workers WHERE user_id=$1 AND id=$2 AND task_id=$3", user, worker, targetTaskID), 409, "follow-up worker must match original target task")
 			}

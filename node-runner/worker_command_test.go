@@ -208,11 +208,11 @@ func TestDurableWorkerReconcileDropsQueuedCommand(t *testing.T) {
 			requireFrame(t, frames, protocol.WorkerCommandAck, j.ID)
 			stop()
 			wg.Wait()
-			dir, _, err := prepareWorkerSessionDir(c, j.ID)
-			if err != nil {
+			dir := workerSessionDir(c, j.ID)
+			if err := os.MkdirAll(dir, 0700); err != nil {
 				t.Fatal(err)
 			}
-			if err = os.WriteFile(filepath.Join(dir, "fixture.jsonl"), []byte("history"), 0600); err != nil {
+			if err := os.WriteFile(filepath.Join(dir, "fixture.jsonl"), []byte("history"), 0600); err != nil {
 				t.Fatal(err)
 			}
 			ctx2, stop2 := context.WithCancel(context.Background())

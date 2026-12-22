@@ -1222,13 +1222,6 @@ final class DeviceTransferController: ObservableObject {
             }
         }
     }
-    func requestNotificationPermission() async {
-        guard !preview, api != nil, !storage.isIsolated else { return }
-        let center = UNUserNotificationCenter.current()
-        if await center.notificationSettings().authorizationStatus == .notDetermined {
-            _ = try? await center.requestAuthorization(options: [.alert, .sound])
-        }
-    }
     private func notify(_ name: String, success: Bool, peerName: String?, outgoing: Bool) {
         toastTask?.cancel()
         toast = TransferToast(name: name, success: success, peerName: peerName, outgoing: outgoing)

@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -83,34 +82,6 @@ func (a *app) get(w http.ResponseWriter, r *http.Request, t string) {
 		}
 	}
 	jsonOut(w, 200, row)
-}
-func botFiles(name, persona, background string, summaries ...string) map[string]string {
-	summary := ""
-	if len(summaries) > 0 {
-		summary = summaries[0]
-	}
-	return map[string]string{"SOUL.md": profileSoul(name, summary, "\n"+persona+"\n"), "MEMORY.md": "# Memory\n\n" + background + "\n"}
-}
-func botFileBytes(name, persona, background string, summaries ...string) int64 {
-	var total int64
-	for _, content := range botFiles(name, persona, background, summaries...) {
-		total += int64(len(content))
-	}
-	return total
-}
-func (a *app) ensureBotFiles(user, bot, name, persona, background string, summaries ...string) {
-	path := filepath.Join(a.root, user, "bots", bot)
-	must(os.MkdirAll(path, 0700))
-	for file, content := range botFiles(name, persona, background, summaries...) {
-		f, err := os.OpenFile(filepath.Join(path, file), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-		if os.IsExist(err) {
-			continue
-		}
-		must(err)
-		_, err = f.WriteString(content)
-		must(err)
-		must(f.Close())
-	}
 }
 func (a *app) insertBot(ctx context.Context, t *sql.Tx, p actor, key string, i input, node string) {
 	name, persona := i.str("name"), i.raw("persona")
@@ -233,42 +204,6 @@ func (a *app) deleteMember(ctx context.Context, p actor, key string, op *asyncOp
 	a.imManager().Wake()
 	a.chatStreams.cancelBot(p.UserID, key)
 	a.syncHosts(p)
-}
-
-// A recursive removal can partially succeed before an I/O failure. Preserve
-// the member's core files for a rolled-back DB deletion, so its workspace can
-// still load and the remaining cleanup can be retried.
-func (a *app) removeMemberDirectory(t *sql.Tx, user, dir string) {
-	files := map[string][]byte{}
-	for _, name := range []string{"SOUL.md", "MEMORY.md"} {
-		body, err := os.ReadFile(filepath.Join(dir, name))
-		if os.IsNotExist(err) {
-			continue
-		}
-		require(err == nil, 500, "STORAGE_CLEANUP_FAILED: 本地文件清理失败，请重试")
-		files[name] = body
-	}
-	onTransactionRollback(t, func() {
-		defer a.fileLocks.lock(user)()
-		for name, body := range files {
-			path := filepath.Join(dir, name)
-			if _, err := os.Stat(path); os.IsNotExist(err) {
-				if err = os.MkdirAll(filepath.Dir(path), 0700); err == nil {
-					err = replaceMemoryFile(path, body)
-				}
-				if err != nil {
-					log.Print("could not restore member file after deletion rollback")
-				}
-			}
-		}
-	})
-	removeOperationPath(dir)
-}
-
-func removeOperationPath(path string) {
-	if err := os.RemoveAll(path); err != nil {
-		fail(500, "STORAGE_CLEANUP_FAILED: 本地文件清理失败，请重试")
-	}
 }
 
 func (a *app) remove(w http.ResponseWriter, r *http.Request, t string) {

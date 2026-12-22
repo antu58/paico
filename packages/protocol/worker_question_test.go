@@ -13,9 +13,6 @@ func TestWorkerQuestionTransportAndValidation(t *testing.T) {
 	if !ok || len(clean.Summary) > 4096 || !utf8.ValidString(clean.Summary) {
 		t.Fatal("invalid bounded question")
 	}
-	if !WorkerOptionAllowed(clean, "cancel") || !WorkerOptionAllowed(clean, "yes") || WorkerOptionAllowed(clean, "invalid") {
-		t.Fatal("independent cancellation contract")
-	}
 	clean.SessionRef = "session"
 	decision := WorkerDecisionPayload{QuestionID: "fixture", OptionID: "yes", OptionLabel: "继续", CustomInput: "备注", QuestionTitle: clean.Title, QuestionSummary: clean.Summary}
 	wire := Message{Type: WorkerResume, SessionRef: "session", Job: &Job{ID: "fixture", SessionRef: "session", ResumeHistory: []WorkerDecisionPayload{decision}}, Decision: &decision, Question: &clean}
@@ -31,7 +28,7 @@ func TestWorkerQuestionTransportAndValidation(t *testing.T) {
 		t.Fatalf("option details lost: %+v", got)
 	}
 	free := WorkerQuestionPayload{Kind: "decision", Title: "Format", Summary: "Which format?", AllowCustomInput: true}
-	if got, ok := CleanWorkerQuestion(free); !ok || got.Options == nil || WorkerOptionAllowed(got, "approve") {
+	if got, ok := CleanWorkerQuestion(free); !ok || got.Options == nil || len(got.Options) != 0 {
 		t.Fatal("free text must not imply any option")
 	}
 	for _, bad := range []WorkerQuestionPayload{

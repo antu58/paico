@@ -53,7 +53,7 @@ func TestRouterMemoryTemplateRefresh(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	_, context, err := routerContext(config{StateDir: state, Name: "我的电脑"})
+	_, context, err := routerContextFor(config{StateDir: state, Name: "我的电脑"}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +85,7 @@ func TestRouterMemoryTemplateRefresh(t *testing.T) {
 	}
 	for _, kind := range []string{"codex", "claude", "agy", "zcode"} {
 		j := protocol.Job{Engine: kind, Task: context + "\n测试任务"}
-		args := arguments(j, engine{}, nil)
+		args := executionArguments(j, engine{}, nil, nil)
 		if strings.Contains(args[len(args)-1], "background task executor") {
 			t.Fatal("duplicate identity")
 		}
@@ -443,7 +443,7 @@ func TestOversizedRouterMemoryDoesNotBlockTask(t *testing.T) {
 	if err = os.WriteFile(file, []byte(body), 0600); err != nil {
 		t.Fatal(err)
 	}
-	_, rules, err := routerContext(config{StateDir: state, Name: "fixture"})
+	_, rules, err := routerContextFor(config{StateDir: state, Name: "fixture"}, false)
 	if err != nil || !strings.Contains(rules, "最新工程 /Users/alice/project") || !strings.Contains(rules, "exceeds 64 KiB") {
 		t.Fatal(err)
 	}

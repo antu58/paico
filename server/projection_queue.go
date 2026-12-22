@@ -20,8 +20,7 @@ type preferenceQueue struct {
 	running int
 }
 
-// Collapse successive successes even while Resource is unavailable. No reader
-// of a device socket waits for a lease or for a worker slot.
+// Coalesce successful runs without blocking the node connection.
 func (a *app) queuePreference(p nodePreference) {
 	q := &a.preferences
 	key := p.user + "/" + p.bot
@@ -72,10 +71,6 @@ func (a *app) drainPreferences() {
 		delete(q.busy, job.user)
 		q.mu.Unlock()
 	}
-}
-
-func (a *app) rememberNode(ctx context.Context, user, bot, node, engine string) {
-	a.projectNodePreference(ctx, nodePreference{user: user, bot: bot, node: node, engine: engine})
 }
 
 func (a *app) projectNodePreference(parent context.Context, p nodePreference) {

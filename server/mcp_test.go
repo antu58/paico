@@ -28,7 +28,7 @@ func expectMCPError(t *testing.T, status int, fn func()) {
 func TestMCPPublicOnly(t *testing.T) {
 	ctx := t.Context()
 	for _, u := range []string{"stdio:command", "http://8.8.8.8", "https://localhost", "https://127.0.0.1", "https://10.0.0.1", "https://[::ffff:127.0.0.1]", "https://169.254.169.254/latest", "https://[fd00::1]", "https://user@8.8.8.8", "https://8.8.8.8:9000", "https://8.8.8.8/?key=private"} {
-		expectMCPError(t, 400, func() { publicBase(ctx, u) })
+		expectMCPError(t, 400, func() { checkedPublicBase(ctx, u, mcpBadURL) })
 	}
 	// A previously stored public host cannot resolve to loopback at dial time.
 	expectMCPError(t, 502, func() { (&app{}).discoverTools(ctx, "https://127.0.0.1", nil) })

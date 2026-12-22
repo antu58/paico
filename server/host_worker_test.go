@@ -103,8 +103,8 @@ func hostWorkerRevoke(t *testing.T, engine string) {
 		}
 		time.Sleep(30 * time.Millisecond)
 	}
-	if _, e := os.Stat(filepath.Join(root, "started")); e != nil {
-		t.Fatal("Worker never started")
+	if _, e := os.Stat(filepath.Join(root, "started")); !os.IsNotExist(e) {
+		t.Fatal("revoked Worker published its private copy")
 	}
 	queueEventually(t, func() bool {
 		return exists(ctx, a.db, `SELECT FROM session_messages WHERE session_id=$1 AND role='assistant' AND content='accepted by Core'`, session)

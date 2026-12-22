@@ -3,11 +3,7 @@ package main
 import (
 	"strings"
 	"unicode"
-
-	"github.com/antu58/paico/packages/protocol"
 )
-
-var cloudExternalEngines = protocol.ExternalEngines()
 
 // Only fixed readiness errors are safe to surface verbatim in persisted
 // queue failures. Never publish arbitrary runtime diagnostics.
@@ -19,22 +15,17 @@ func chatFailureReason(err error, fallback string) string {
 }
 
 type chatModelReply struct {
-	memoryDelivery    *memoryDelivery
-	MemoryAck         string `json:"memory_ack,omitempty"`
-	NeedFull          bool   `json:"memory_need_full,omitempty"`
-	NeedHandoff       bool   `json:"history_need_handoff,omitempty"`
-	historyAudience   string
-	Text              string `json:"text"`
-	Thinking          string `json:"thinking"`
-	ExternalSessionID string `json:"external_session_id"`
+	historyAudience string
+	Text            string `json:"text"`
+	Thinking        string `json:"thinking"`
 }
 
-func (a *app) cloudPublicText(value string, modelID bool) bool {
+func (a *app) publicHandoffText(value string) bool {
 	lower := strings.ToLower(value)
-	if a.runtimeSecret != "" && strings.Contains(value, a.runtimeSecret) {
+	if a.sourceSecret != "" && strings.Contains(value, a.sourceSecret) {
 		return false
 	}
-	if strings.ContainsAny(value, "\\\x00\r\n\t") || (!modelID && strings.Contains(strings.ReplaceAll(value, " / ", " "), "/")) ||
+	if strings.ContainsAny(value, "\\\x00\r\n\t") || strings.Contains(strings.ReplaceAll(value, " / ", " "), "/") ||
 		strings.ContainsFunc(value, unicode.IsControl) {
 		return false
 	}

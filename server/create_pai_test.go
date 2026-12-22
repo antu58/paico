@@ -373,7 +373,7 @@ func TestOrdinaryPaiCreatesAfterApproval(t *testing.T) {
 func TestCreatePaiRejectsSensitiveProfile(t *testing.T) {
 	f := newEllaFixture(t)
 	f.a.protectSecretSource(f.ctx, f.a.calls[f.sender], "source-marker", "", secretTag{})
-	for _, literal := range []string{f.sender, f.a.runtimeSecret, "api_key=private-example", "sk-testcredential123456", "source-marker", "whsec_" + strings.Repeat("ab12", 8)} {
+	for _, literal := range []string{f.sender, f.a.sourceSecret, "api_key=private-example", "sk-testcredential123456", "source-marker", "whsec_" + strings.Repeat("ab12", 8)} {
 		args := createPaiArgs()
 		args["persona"] = literal
 		f.createPai(args, 400)
@@ -405,13 +405,13 @@ func TestCreatePaiRejectsSensitiveProfile(t *testing.T) {
 
 func TestMemberSummaryPreservesExplicitContent(t *testing.T) {
 	summary := strings.Repeat("字", 119) + "。"
-	if got := memberSummary(summary, "design", "我负责设计。"); got != summary {
+	if got := memberSummaryIn("", summary, "design", "我负责设计。"); got != summary {
 		t.Fatal(got)
 	}
-	if got := memberSummary("", "design", "我负责设计。"+strings.Repeat("字", 140)); got != "我负责设计。" {
+	if got := memberSummaryIn("", "", "design", "我负责设计。"+strings.Repeat("字", 140)); got != "我负责设计。" {
 		t.Fatal(got)
 	}
-	if got := memberSummary("", "design", strings.Repeat("字", 140)); strings.HasPrefix(got, "字") || !strings.HasSuffix(got, "。") {
+	if got := memberSummaryIn("", "", "design", strings.Repeat("字", 140)); strings.HasPrefix(got, "字") || !strings.HasSuffix(got, "。") {
 		t.Fatal(got)
 	}
 }

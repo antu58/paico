@@ -7,15 +7,12 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-
-	"github.com/antu58/paico/packages/storageusage"
 )
 
 // CLI output stays on the host's temporary filesystem until Core admits
 // its measured size. The same working path is reused when a native CLI resumes.
 type sharedWorkspace struct {
 	work, saved, mode string
-	previousBytes     int64
 	unmount           func() error
 	base              tree
 }
@@ -64,10 +61,6 @@ func prepareSharedWorkspace(ctx context.Context, c config, id string) (sharedWor
 		return w, e
 	}
 	var err error
-	w.previousBytes, err = storageusage.FileBytes(ctx, w.saved)
-	if err != nil {
-		return w, err
-	}
 	if c.shared.box == nil {
 		if w.work, err = privateStatePath(os.TempDir(), w.work, true); err != nil {
 			return w, err
@@ -127,14 +120,6 @@ func (w *sharedWorkspace) suspend(ctx context.Context, c config) error {
 		return err
 	}
 	return writePrivateFile(c.StateDir, filepath.Join(c.StateDir, "baseline.json"), b)
-}
-
-func (w sharedWorkspace) check(ctx context.Context, c config, token string, growth int64) error {
-	n, err := storageusage.FileBytes(ctx, w.work)
-	if err != nil {
-		return err
-	}
-	return c.shared.check(ctx, c, token, max(0, n-w.previousBytes+growth))
 }
 
 func (w sharedWorkspace) publish(ctx context.Context, c config, token string) error {

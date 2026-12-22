@@ -36,11 +36,6 @@ export function softAvatarImage(id?: string | null, highResolution = false): str
   const avatar = softAvatar(id);
   return import.meta.env.BASE_URL + "soft-avatars/" + (highResolution ? avatar.png512 : avatar.png);
 }
-export const roleAvatars: Record<string,string> = {
-  secretary: ellaAvatarId, group_manager:"mascot:lion", manager:"mascot:product", project_manager:"mascot:product",
-  development:"mascot:cat", developer:"mascot:cat", design:"mascot:jellyfish", product:"mascot:starling",
-  testing:"mascot:snowpuff", qa:"mascot:snowpuff", operations:"mascot:cactus", ops:"mascot:cactus", growth:"mascot:ember",
-};
 export function unusedAvatar(used: string[]): string {
   const taken = new Set(used.map(id => canonicalAvatarId(id)));
   return mascotAvatars.find(id => !taken.has(id)) || defaultAvatarId;

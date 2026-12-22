@@ -19,7 +19,6 @@ const label = (page, zh, en) => page.getByRole("button", { name: new RegExp("^("
 const user = (page, content) => page.locator(messages).filter({ hasText: content });
 const queued = (page, content) => page.locator(".queued-turn").filter({ hasText: content });
 const stopped = (page, content) => page.locator(".assistant-message").filter({ hasText: content }).locator(".stopped-turn");
-const wait = (condition, message) => assert(condition, message);
 const errors = [];
 const screenshot = async (page, name) => {
   // The isolated Electron uses no real local runner. Let its one-time setup
@@ -52,7 +51,7 @@ async function selectChat(page) {
   await bot.locator("..").locator(".session-row:not(.new-session)").first().click();
   await page.locator(`.bot-workspace[data-session-id="${config.session}"] .composer textarea`).waitFor();
   await page.locator('.running-bookmark[data-kind="device"]').waitFor();
-  wait(!(await label(page, "停止回复", "Stop response").count()), "A background device task alone must not show stop.");
+  assert(!(await label(page, "停止回复", "Stop response").count()), "A background device task alone must not show stop.");
 }
 async function openDesktop() {
   const desktop = path.resolve(__dirname,"../../../apps/desktop");
@@ -115,7 +114,7 @@ async function checkWorker(page) {
     await enter(a, "SKIFF_QUEUE_LONG_ALPHA");
     for (const page of [a,b]) {
       await page.locator(stream).filter({hasText: "Alpha partial reply"}).waitFor({timeout: 30_000});
-      wait(await page.locator(composer).isEditable(), "Composer locked during reply");
+      assert(await page.locator(composer).isEditable(), "Composer locked during reply");
       await label(page, "停止回复", "Stop response").waitFor();
     }
     await a.locator(composer).fill("A draft while generating");
@@ -182,7 +181,7 @@ async function checkWorker(page) {
     for (const page of [a,b]) {
       await page.getByText("Short reply completed.",{exact:true}).last().waitFor();
       await checkWorker(page);
-      wait(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth), "Page overflow");
+      assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth), "Page overflow");
     }
     const another = postStatus(a, chat, "POST", "SKIFF_QUEUE_LONG_ALPHA again");
     await enter(a,"SKIFF_QUEUE_LONG_ALPHA again");

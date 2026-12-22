@@ -49,21 +49,3 @@ func CleanWorkerQuestion(q WorkerQuestionPayload) (WorkerQuestionPayload, bool) 
 	}
 	return q, true
 }
-
-// WorkerOptionAllowed checks a decision independently of the UI options.
-// Cancel is always available, including when the original card omitted it.
-func WorkerOptionAllowed(q WorkerQuestionPayload, id string) bool {
-	q, ok := CleanWorkerQuestion(q)
-	if !ok {
-		return false
-	}
-	if id == "cancel" {
-		return true
-	}
-	for _, option := range q.Options {
-		if option.ID == id {
-			return true
-		}
-	}
-	return false
-}

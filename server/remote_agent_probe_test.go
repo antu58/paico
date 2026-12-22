@@ -121,7 +121,7 @@ func (f *agentProbeFixture) enable(node, engine string, status int) map[string]a
 func TestDeviceOnlineWithoutCLI(t *testing.T) {
 	f := newAgentProbeFixture(t)
 	probes := []protocol.AgentProbeStatus{}
-	for _, name := range cloudExternalEngines {
+	for _, name := range protocol.ExternalEngines() {
 		probes = append(probes, protocol.AgentProbeStatus{Engine: name, Status: "not_installed"})
 	}
 	f.connect("bare-device", true, []string{}, &[]string{}, &probes)
@@ -157,7 +157,6 @@ func TestRemoteEnableDiscoveredAgentAndDispatch(t *testing.T) {
 	bot := id()
 	seedTestHost(ctx, f.a.db, f.p.UserID)
 	exec(ctx, f.a.db, "INSERT INTO bots(host_node_id,user_id,id,name,avatar_file_id,avatar_filename) VALUES('fixture-host',$1,$2,'Bot','file','avatar.webp')", f.p.UserID, bot)
-	f.a.ensureBotFiles(f.p.UserID, bot, "Bot", "", "")
 	w = f.call(f.p.Subject, "POST", "/bots/"+bot+"/workers", "dispatchWorker", `{"task":"test immediate dispatch","node_id":"desktop"}`)
 	assertProbeHTTP(t, w, 202, "")
 	m := readAgentProbeFrame(t, ws)

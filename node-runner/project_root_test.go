@@ -209,7 +209,7 @@ func TestAgyNativeProjectSingleMultiAndDecodedFolders(t *testing.T) {
 			t.Fatalf("wrong Agy project for %s: %+v", tc.path, got)
 		}
 		job := protocol.Job{Engine: "agy", Task: "fixture"}
-		args := got.agyArguments(arguments(job, engine{}, nil), "")
+		args := got.agyArguments(executionArguments(job, engine{}, nil, nil), "")
 		if !slices.Equal(args[:len(args)-1], []string{"--output-format", "stream-json", "--sandbox", "--project", tc.id}) ||
 			!strings.HasPrefix(args[len(args)-1], "--print=") {
 			t.Fatalf("wrong Agy project flags: %q", args)
@@ -232,12 +232,12 @@ func TestNativeProjectFallbackAndCloudIsolation(t *testing.T) {
 			t.Fatalf("Agy new-project fallback: %+v", p)
 		}
 		job := protocol.Job{Engine: "agy", Task: "fixture"}
-		args := p.agyArguments(arguments(job, engine{}, nil), "")
+		args := p.agyArguments(executionArguments(job, engine{}, nil, nil), "")
 		if !slices.Equal(args[:len(args)-1], []string{"--output-format", "stream-json", "--sandbox", "--new-project"}) {
 			t.Fatalf("wrong Agy new project flags: %q", args)
 		}
 		job.SessionRef = "saved"
-		resume := arguments(job, engine{}, nil)
+		resume := executionArguments(job, engine{}, nil, nil)
 		if got := p.agyArguments(resume, job.SessionRef); !slices.Equal(got, resume) {
 			t.Fatalf("project flag leaked into resume: %q", got)
 		}

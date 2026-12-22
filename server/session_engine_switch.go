@@ -8,14 +8,6 @@ import (
 	"unicode/utf8"
 )
 
-func chatRuntimeKey(p actor, session string, generation int) string {
-	key := "plain-chat|" + p.Subject + "|" + session
-	if generation > 0 {
-		key += "|gen:" + strconv.Itoa(generation)
-	}
-	return digest(key)
-}
-
 const (
 	handoffMaxMessages = 200
 	handoffMaxBytes    = 96 << 10
@@ -90,7 +82,7 @@ func (a *app) handoffPrompt(ctx context.Context, q querier, call callContext, pr
 		if kind != "" {
 			content, _, _ = strings.Cut(a.searchRedact(mask.text(summary)), "\n")
 			content = strings.TrimSpace(content)
-			if !handoffConclusion.MatchString(content) || !a.cloudPublicText(content, false) || seen[content] {
+			if !handoffConclusion.MatchString(content) || !a.publicHandoffText(content) || seen[content] {
 				continue
 			}
 			seen[content] = true

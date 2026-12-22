@@ -15,6 +15,14 @@ type toolRule struct {
 	names                   []string
 }
 
+func isMemoryTool(tool string) bool {
+	switch tool {
+	case "save_memory", "remember_fact", "forget_fact", "read_memory_index":
+		return true
+	}
+	return false
+}
+
 // Names are Core operations, not the grouped MCP display names.
 func policyMatrix(c callContext, f toolFacts) []toolRule {
 	p := c.pass()

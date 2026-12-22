@@ -1,17 +1,5 @@
 package com.paico.mobile
 
-/** Only explicitly edited fields are patched, including an intentionally empty summary. */
-internal data class MemberProfileDraft(val name: String? = null, val summary: String? = null) {
-    fun applyTo(member: Bot) = member.copy(name = name?.trim() ?: member.name, summary = summary?.trim() ?: member.summary)
-    fun valid(member: Bot): Boolean = applyTo(member).let {
-        it.name.isNotBlank() && it.name.length <= 60 && it.summary.length <= 120
-    }
-    fun afterSaving(saved: MemberProfileDraft) = MemberProfileDraft(
-        name.takeUnless { it == saved.name }, summary.takeUnless { it == saved.summary }
-    )
-    val empty get() = name == null && summary == null
-}
-
 internal data class MemberSkillChanges(val add: Set<String>, val remove: Set<String>) {
     val empty get() = add.isEmpty() && remove.isEmpty()
 }

@@ -176,7 +176,7 @@ func hostLoop(t *testing.T, drop bool) {
 		go func() {
 			defer close(done)
 			defer k.Close()
-			_ = c.Run(child, host.Loop{Handle: func(m protocol.Message) bool {
+			_ = c.Run(child, host.Loop{Load: idleHostLoad, Handle: func(m protocol.Message) bool {
 				if m.Type == protocol.TurnOffer && timeout.Load() || m.Type == protocol.MemoryRead && noRead.Load() {
 					return true
 				}

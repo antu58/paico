@@ -45,7 +45,7 @@ func platformTestApp(t *testing.T) *app {
 	must(migrate(db))
 	avatars := newAvatarStore()
 	avatars.catalog = testAvatarCatalog(t)
-	a := &app{db: db, root: t.TempDir(), issuer: "https://identity.test", gatewayIP: "192.0.2.1", sourceSecret: strings.Repeat("r", 32), runtimeSecret: strings.Repeat("r", 32), avatars: avatars, nodes: map[string]*nodeConn{}, calls: map[string]callContext{}}
+	a := &app{db: db, root: t.TempDir(), issuer: "https://identity.test", gatewayIP: "192.0.2.1", sourceSecret: strings.Repeat("r", 32), avatars: avatars, nodes: map[string]*nodeConn{}, calls: map[string]callContext{}}
 	return a
 }
 

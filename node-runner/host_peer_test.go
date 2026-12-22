@@ -49,9 +49,11 @@ func TestHostPeer(t *testing.T) {
 			grantFixture(t, &c, peer.Root)
 			tokens.local = c
 			tokens.maintenance = &desktopCacheMaintenance{stateDir: state}
+			// The Worker writes into a private copy. Signal revocation outside the grant.
+			marker := managedEngine("claude", filepath.Join(box.root, "claude", "v-1")).Executable + ".started"
 			wg.Go(func() {
 				for ctx.Err() == nil {
-					if _, e := os.Stat(filepath.Join(peer.Root, "started")); e == nil {
+					if _, e := os.Stat(marker); e == nil {
 						tokens.handleFolders(folderRequest{ID: strings.Repeat("e", 32), Action: "remove", Paths: []string{peer.Root}})
 						return
 					}
@@ -122,12 +124,12 @@ case "$1" in
 `+string(reply)+`
 JSON
     fi;;
-  *) echo started >started; /bin/sleep 45;;
+  *) echo started >started; : >"$0.started"; /bin/sleep 45;;
  esac;;
 esac
 `)
 		}
-		wg.Go(func() { defer cancel(); _ = connectWithTokens(ctx, c, tokens, &nodeTelemetry{}) })
+		wg.Go(func() { defer cancel(); _ = connectWithTokens(ctx, c, tokens, &nodeTelemetry{}, idleLoad) })
 	}
 	wg.Wait()
 }

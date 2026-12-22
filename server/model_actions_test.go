@@ -10,35 +10,6 @@ import (
 	"time"
 )
 
-func TestModelProfileKeepsAuthoredNotes(t *testing.T) {
-	for _, zh := range []bool{true, false} {
-		seed := newAccountProfile(zh)
-		soul := botFiles(seed.name, seed.persona, "", seed.summary)["SOUL.md"]
-		if profileNotes(seed.name, seed.summary, soul) != "" {
-			t.Fatal("duplicated default persona")
-		}
-		legacy := " I keep communication concise, clear, and focused on your goals."
-		if zh {
-			legacy = "沟通时我简洁自然，以主人的目标为先。"
-		}
-		old := botFiles(seed.name, seed.persona+legacy, "", seed.summary)["SOUL.md"]
-		if profileNotes(seed.name, seed.summary, old) != "" {
-			t.Fatal("legacy default persona injected")
-		}
-		for _, client := range []string{"web", "desktop", "ios", "android"} {
-			_, welcome := welcomeCopy(zh, client)
-			if welcomeContext(welcome, "ok") == welcome || welcomeContext(welcome, "quote the welcome") != welcome || welcomeContext(welcome, "刚才那段原文") != welcome {
-				t.Fatal("prior welcome projection")
-			}
-		}
-		const authored = "\n# My notes\n" + "只核对已确认的要求。\n\n"
-		custom := profileSoul("Ada", "自定义简介", authored)
-		if got := profileNotes("Ada", "自定义简介", custom); !strings.HasSuffix(got, authored) || !strings.Contains(got, "自定义简介") || strings.Contains(got, profileStart) {
-			t.Fatal(got)
-		}
-	}
-}
-
 func TestCardInputEmptyArraysAndTypes(t *testing.T) {
 	actionInput := actionCatalog["cards.send"].actionInput
 	card := func(raw string) input { return input{"action": mustJSON("cards.send"), "input": json.RawMessage(raw)} }

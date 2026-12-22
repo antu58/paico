@@ -29,8 +29,6 @@ type nodeConn struct {
 	host                  *hostLink
 	messageResources      bool
 	secretPublicKey       []byte
-	userCLISupported      bool
-	piWorkerSupported     bool
 	ws                    *websocket.Conn
 	mu                    sync.Mutex
 	generation            string
@@ -218,7 +216,7 @@ func (a *app) nodeSocket(w http.ResponseWriter, r *http.Request) {
 			    ELSE '{}'::jsonb END)
 			 ELSE excluded.metrics END,allowed_repos='{}',
 			 os_version=COALESCE(NULLIF(excluded.os_version,''),agent_nodes.os_version) WHERE agent_nodes.owner_subject=excluded.owner_subject`,
-				p.UserID, nid, p.Subject, m.Name, n.generation, caps.DeviceType, caps.SupportsAgents, caps.SupportsFileTransfer, caps.SupportsTerminal, caps.SupportsRemoteDesktop, string(caps.MCPCapabilities), p.Expires, telemetryJSON(cleanMetrics(m.Metrics, caps.DeviceType)), cleanOSVersion(m.OSVersion), update)
+				p.UserID, nid, p.Subject, m.Name, n.generation, caps.DeviceType, caps.SupportsAgents, caps.SupportsFileTransfer, caps.SupportsTerminal, caps.SupportsRemoteDesktop, string(caps.MCPCapabilities), p.Expires, telemetryJSON(cleanMetrics(m.Metrics, caps.DeviceType)), protocol.CleanOSVersion(m.OSVersion), update)
 			require(exists(ctx, t, "SELECT 1 FROM agent_nodes WHERE user_id=$1 AND id=$2 AND owner_subject=$3", p.UserID, nid, p.Subject), 403, "device owner mismatch")
 			exec(ctx, t, "UPDATE agent_nodes SET agent_probes=$3::jsonb,host_protocol=$4 WHERE user_id=$1 AND id=$2", p.UserID, nid, probeJSON(probes), m.HostProtocol)
 			if n.toolSupported {
@@ -606,7 +604,7 @@ func (a *app) nodeHeartbeat(ctx context.Context, user, node string, n *nodeConn,
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, user)
 		metrics := hardwareDevice(caps.DeviceType) && m.Metrics != nil
-		res, err := t.ExecContext(ctx, `UPDATE agent_nodes SET last_seen=now(),metrics=CASE WHEN $4 THEN CASE WHEN metrics ?| array['tools','node_update'] THEN COALESCE($5::jsonb,'{}') || jsonb_strip_nulls(jsonb_build_object('tools',metrics->'tools','node_update',metrics->'node_update','update_status',metrics->'update_status')) ELSE $5::jsonb END ELSE metrics END,allowed_repos='{}',os_version=COALESCE(NULLIF($6,''),os_version) WHERE user_id=$1 AND id=$2 AND connection_id=$3`, user, node, n.generation, metrics, telemetryJSON(cleanMetrics(m.Metrics, caps.DeviceType)), cleanOSVersion(m.OSVersion))
+		res, err := t.ExecContext(ctx, `UPDATE agent_nodes SET last_seen=now(),metrics=CASE WHEN $4 THEN CASE WHEN metrics ?| array['tools','node_update'] THEN COALESCE($5::jsonb,'{}') || jsonb_strip_nulls(jsonb_build_object('tools',metrics->'tools','node_update',metrics->'node_update','update_status',metrics->'update_status')) ELSE $5::jsonb END ELSE metrics END,allowed_repos='{}',os_version=COALESCE(NULLIF($6,''),os_version) WHERE user_id=$1 AND id=$2 AND connection_id=$3`, user, node, n.generation, metrics, telemetryJSON(cleanMetrics(m.Metrics, caps.DeviceType)), protocol.CleanOSVersion(m.OSVersion))
 		must(err)
 		count, err := res.RowsAffected()
 		must(err)
@@ -743,7 +741,6 @@ func (a *app) agents(w http.ResponseWriter, r *http.Request) {
 type dispatchOrigin struct {
 	Session, Turn, Activity string
 	historyAudience         string
-	handoff                 chan<- struct{}
 	replayed                *bool
 }
 
@@ -901,12 +898,6 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 		if o.replayed != nil {
 			*o.replayed = replayed
 		}
-		if o.handoff != nil {
-			select {
-			case o.handoff <- struct{}{}:
-			default:
-			}
-		}
 	}
 	if replayed {
 		return job
@@ -965,10 +956,6 @@ func (a *app) dispatchHTTP(w http.ResponseWriter, r *http.Request) {
 
 // The path belongs to the device, not to Core's operating system.
 // Check syntax here; existence and authorization are still checked by the node.
-func validDeviceDirectory(value string) bool {
-	_, ok := deviceDirectoryPath(value)
-	return ok
-}
 func deviceDirectoryPath(value string) (string, bool) {
 	if value == "" || strings.ContainsRune(value, 0) {
 		return "", false

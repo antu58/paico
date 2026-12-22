@@ -119,7 +119,6 @@ func TestInspectWorkerProgressRPC(t *testing.T) {
 		}
 		return nil
 	}
-	lease := f.a.storageLease(f.ctx, f.p.UserID)
 	n.sessionMu.Lock()
 	n.progressSending = 16
 	n.sessionMu.Unlock()
@@ -140,7 +139,6 @@ func TestInspectWorkerProgressRPC(t *testing.T) {
 	reply(wrong, "running")
 	reply(m, "running")
 	got := read(c)
-	f.a.releaseWriter(lease)
 	if got["live_source"] != "node_live" || got["status"] != "running" || got["live_progress"].(map[string]any)["current_activity"] != "运行测试" {
 		t.Fatal(got)
 	}

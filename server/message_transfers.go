@@ -145,9 +145,6 @@ func (a *app) runTransfer(p actor, rec resourceRecord) {
 }
 
 func transferError(v any) string {
-	if _, ok := v.(quotaExceeded); ok {
-		return quotaExceededCode
-	}
 	if e, ok := v.(apiError); ok {
 		code, _, _ := strings.Cut(e.message, ":")
 		switch code {

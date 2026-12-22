@@ -18,27 +18,6 @@ type questionOption struct {
 	ID           string `json:"id"`
 	Label        string `json:"label"`
 	OriginalName string `json:"original_name,omitempty"`
-	Recommended  bool   `json:"recommended,omitempty"`
-	Reason       string `json:"reason,omitempty"`
-	Online       *bool  `json:"online,omitempty"`
-	AgentCount   *int   `json:"agent_count,omitempty"`
-}
-type questionField struct {
-	ID          string           `json:"id"`
-	Label       string           `json:"label"`
-	Mode        string           `json:"mode"`
-	Options     []questionOption `json:"options,omitempty"`
-	Default     []string         `json:"default,omitempty"`
-	CustomInput bool             `json:"custom_input,omitempty"`
-}
-type questionCard struct {
-	Kind        string          `json:"kind"`
-	TaskID      string          `json:"task_id,omitempty"`
-	ActivityID  string          `json:"activity_id,omitempty"`
-	Title       string          `json:"title"`
-	Name        string          `json:"name"`
-	Description string          `json:"description"`
-	Fields      []questionField `json:"fields"`
 }
 
 func parseBootstrap(i input) bootstrapData {

@@ -109,7 +109,7 @@ flowchart LR
 | Question | Cloud | Your computer |
 | --- | --- | --- |
 | Who handles a request? | Core checks permissions and dispatches work. | The host runs the selected managed CLI. |
-| Where does code run? | Core checks the target and grant. | Workers execute on the authorized device. |
+| Where does code run? | Core checks the target and grant. | The target computer (node) starts a Worker for each dispatch. It can be a different computer from the Pai’s host. |
 | Is my repo uploaded? | PaiCo receives messages, referenced file paths, progress, and result summaries. | Connecting does not upload your repo. Your CLI may send code snippets to its model provider. |
 | Where do files go? | Chat images use the file service. | Choose a receiving device for other files. |
 

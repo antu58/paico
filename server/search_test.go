@@ -118,7 +118,7 @@ func TestWorkspaceSearch(t *testing.T) {
 	wildSlash := msg(manual, "assistant", `literal C:\path`, recent)
 	msg(manual, "user", "literal 100X done underXscore C:path", recent)
 	credential := "sk-fixtureabcd123456 secret=private-value Bearer bearer-fixture-token authorization: Basic basic-fixture-token https://fixture-user:fixture-pass@example.test " +
-		"-----BEGIN PRIVATE KEY-----\nfixture-private-key-data\n-----END PRIVATE KEY----- " + a.runtimeSecret
+		"-----BEGIN PRIVATE KEY-----\nfixture-private-key-data\n-----END PRIVATE KEY----- " + a.sourceSecret
 	secretMessage := msg(manual, "user", "安全关键词 "+credential+" "+strings.Repeat("边", 220), recent)
 	msg(manual, "assistant", strings.Repeat("长", 300)+"😀边界词"+strings.Repeat("长", 300), recent)
 	// A raw credential term must not produce a hit or change the count.

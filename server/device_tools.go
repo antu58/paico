@@ -25,11 +25,6 @@ func storeDeviceTools(ctx context.Context, q querier, user, node string, tools [
 		WHERE user_id=$1 AND id=$2 AND device_type IN ('desktop','server','cloud') AND metrics->'tools' IS DISTINCT FROM $3::jsonb`, user, node, string(mustJSON(protocol.PublicTools(tools, true))))
 }
 
-func jsonEqualTools(raw []byte, tools []protocol.DeviceTool) bool {
-	var snapshot []protocol.DeviceTool
-	return json.Unmarshal(raw, &snapshot) == nil && slices.Equal(snapshot, protocol.PublicTools(tools, true))
-}
-
 func (n *nodeConn) forwardToolResult(m protocol.Message) {
 	n.sessionMu.Lock()
 	defer n.sessionMu.Unlock()

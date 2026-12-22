@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"github.com/antu58/paico/packages/protocol"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -13,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/antu58/paico/packages/protocol"
 )
 
 // The confirmation/session lifecycle is tested against a fresh migration in
@@ -42,7 +43,7 @@ func TestAuditCoreSessionClosure(t *testing.T) {
 	}
 	avatars := newAvatarStore()
 	avatars.catalog = testAvatarCatalog(t)
-	a := &app{db: db, root: t.TempDir(), avatars: avatars, nodes: map[string]*nodeConn{}, calls: map[string]callContext{}, sourceSecret: strings.Repeat("r", 32), runtimeSecret: strings.Repeat("r", 32)}
+	a := &app{db: db, root: t.TempDir(), avatars: avatars, nodes: map[string]*nodeConn{}, calls: map[string]callContext{}, sourceSecret: strings.Repeat("r", 32)}
 
 	p := actor{Subject: "owner", UserID: a.testOwner(t, "owner"), Expires: time.Now().Add(time.Hour)}
 	invoke := func(fn http.HandlerFunc, method, key, body string, status int) map[string]any {
@@ -226,8 +227,8 @@ func TestAuditCoreSessionClosure(t *testing.T) {
 	}
 	// B16: one device preference per member, remove it when deleting
 	// that node. Other notes must be left alone.
-	a.rememberNode(ctx, p.UserID, member, "offline", "codex")
-	a.rememberNode(ctx, p.UserID, member, "not-ready", "claude")
+	a.projectNodePreference(ctx, nodePreference{user: p.UserID, bot: member, node: "offline", engine: "codex"})
+	a.projectNodePreference(ctx, nodePreference{user: p.UserID, bot: member, node: "not-ready", engine: "claude"})
 	if !exists(ctx, db, "SELECT FROM bots WHERE id=$1 AND last_node_id='not-ready' AND last_engine='claude'", member) {
 		t.Fatal("lost device preference")
 	}

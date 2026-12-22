@@ -12,8 +12,6 @@ import (
 	"time"
 )
 
-type collaborationContextKey struct{}
-
 type collaborationDispatcher struct {
 	app  *app
 	wake chan struct{}

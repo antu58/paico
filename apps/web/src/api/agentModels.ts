@@ -1,5 +1,4 @@
 import type { Agent, AgentCapability, AgentModel, AgentModelList } from "./models";
-export const isReadyAgent=(agent:Agent)=>agent.enabled&&agent.ready!==false&&agent.runnable!==false&&agent.auth_status!=="unauthenticated";
 const labels:Record<string,[string,string]>={off:["关闭","Off"],minimal:["极低","Minimal"],low:["低","Low"],medium:["中","Medium"],high:["高","High"],xhigh:["极高","Extra High"],max:["最大","Max"]};
 export const thinkingLabel=(level:string,lang:"zh"|"en")=>labels[level]?.[lang==="zh"?0:1]||labels.off[lang==="zh"?0:1];
 export const isThinkingLevel=(level:string)=>Object.hasOwn(labels,level);

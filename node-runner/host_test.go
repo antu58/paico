@@ -99,7 +99,10 @@ esac
 			defer srv.Close()
 			c := config{Server: srv.URL, UserID: strings.Repeat("a", 32), NodeID: "local", DeviceType: kind, StateDir: t.TempDir(), HostNode: node, HostModule: module, toolbox: b}
 			done := make(chan error, 1)
-			go func() { done <- connect(ctx, c, "fixture", &nodeTelemetry{}); close(done) }()
+			go func() {
+				done <- connectWithTokens(ctx, c, newTokenSource("fixture"), &nodeTelemetry{}, idleLoad)
+				close(done)
+			}()
 			defer func() { cancel(); <-done }()
 			var ws *websocket.Conn
 			select {

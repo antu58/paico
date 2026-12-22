@@ -495,8 +495,8 @@ func TestSessionAttachmentsPostgres(t *testing.T) {
 	rt.aborted(blocked)
 	fixture.check(t, 3)
 	rt.release("cancelled-turn")
-	if _, err := os.Stat(a.chatRuntimePath(p, bot, cancelID)); !os.IsNotExist(err) {
-		t.Fatal("deleted conversation's in-flight runtime history survived")
+	if exists(ctx, a.db, "SELECT FROM session_messages WHERE session_id=$1", cancelID) {
+		t.Fatal("deleted conversation history survived")
 	}
 	// Model failure binds the original message, but retry never creates
 	// another attachment or user message, even if the response was lost.
@@ -577,9 +577,6 @@ func TestSessionAttachmentsPostgres(t *testing.T) {
 func TestAttachmentMediaSafety(t *testing.T) {
 	if mime, kind := attachmentType([]byte("<svg xmlns='http://www.w3.org/2000/svg'><script/></svg>")); kind != "file" || strings.HasPrefix(mime, "image/") {
 		t.Fatal("SVG must not become an inline image")
-	}
-	if textAttachment("bad.txt", "text/plain", []byte{0, 0xff}) || !textAttachment("example.go", "application/octet-stream", []byte("package main\n")) {
-		t.Fatal("text attachment detection failed")
 	}
 }
 

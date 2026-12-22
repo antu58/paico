@@ -247,7 +247,6 @@ func TestPrivateIMSecretGuard(t *testing.T) {
 			case "failed":
 				f.tool(f.sender, "use_action", map[string]any{"action": "secrets.save", "input": map[string]string{"value": value}}, 400)
 			}
-			f.a.finishSourceGuard(f.ctx, c, f.sender, true)
 			f.fact(`SELECT FROM task_cards j JOIN admissions a ON a.id=j.grant_ref WHERE j.id=$1 AND j.description=$2 AND a.scope_json->>'goal'=$2`, c.IngressID, goal)
 			if scenario != "mismatch" && !f.a.sourceTags(f.ctx, f.a.db, c.Actor.UserID).contains(f.a.sourceKey(c.Actor.UserID), value) {
 				t.Fatal("missing source protection")

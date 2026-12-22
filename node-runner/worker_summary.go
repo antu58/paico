@@ -26,7 +26,6 @@ type workerSummary struct {
 	firstOutput        func()
 	engine             string
 	usage              workerUsage
-	task               string
 	line               []byte
 	dropping           bool
 	summary            string

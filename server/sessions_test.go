@@ -3,7 +3,6 @@ package main
 import (
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 )
 
@@ -16,24 +15,13 @@ func TestSessionTextUsesRuneBoundaries(t *testing.T) {
 	}
 }
 
-func TestPlainChatDoesNotAuthorizeCallbacks(t *testing.T) {
-	a := &app{calls: map[string]callContext{}}
-	p := actor{Subject: "user", UserID: "user-id"}
-	first := plainChatPayload(p, "bot", "one", "name", "persona", "", "", "hello")
-	second := plainChatPayload(p, "bot", "two", "name", "persona", "", "", "hello")
-	if first["session_key"] == second["session_key"] || first["session_key"] == digest(p.Subject+"|full|") {
-		t.Fatal("ordinary conversation namespace must be independent")
-	}
-	if first["permission"] != "plain_chat" || len(a.calls) != 0 {
-		t.Fatal("ordinary conversation must not grant capabilities")
-	}
-	// Ordinary chat payloads cannot call any privileged runtime tool.
-	r := httptest.NewRequest(http.MethodPost, "/internal/tools/lookup_bots", strings.NewReader("{}"))
-	r.Header.Set("Authorization", "Bearer "+first["token"].(string))
+func TestNoRuntimeCallbackRoute(t *testing.T) {
+	a := &app{}
+	r := httptest.NewRequest(http.MethodPost, "/internal/tools/lookup_bots", nil)
 	w := httptest.NewRecorder()
-	recoverHTTP(http.HandlerFunc(a.internalTool)).ServeHTTP(w, r)
-	if w.Code != http.StatusUnauthorized {
-		t.Fatalf("expected callback rejection, got %d", w.Code)
+	a.handler().ServeHTTP(w, r)
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("unexpected callback route: %d", w.Code)
 	}
 }
 

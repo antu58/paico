@@ -16,17 +16,6 @@ type approvalWaiter struct {
 	answer chan string
 }
 
-// Only the runtime holds the server callback capability. Neither the CLI nor
-// MCP receives it. Keep the callback open: losing it revokes the live request.
-func (a *app) requestApproval(w http.ResponseWriter, r *http.Request) {
-	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-	require(ok && len(token) == 64, 401, "invalid callback capability")
-	a.callsMu.Lock()
-	call, ok := a.calls[token]
-	a.callsMu.Unlock()
-	require(ok && call.Until.After(time.Now()), 401, "invalid callback capability")
-	a.approveTool(w, r.Context(), call, token, readInputLimit(w, r, 2048))
-}
 func (a *app) approveTool(w http.ResponseWriter, ctx context.Context, call callContext, token string, i input) {
 	require(call.pass().execute, 403, "owner turn required")
 	scheduleFields(i, "operation", "target", "timeout_seconds", "action", "args_digest", "item_digest", "connector_id", "session_id", "name", "summary", "host_node_id")

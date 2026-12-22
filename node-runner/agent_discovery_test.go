@@ -174,7 +174,7 @@ func TestConnectOnDemandAgentProbeConcurrentDispatch(t *testing.T) {
 	defer server.Close()
 	c.Server = server.URL
 	done := make(chan error, 1)
-	go func() { done <- connect(ctx, c, "fixture", &nodeTelemetry{}) }()
+	go func() { done <- connectWithTokens(ctx, c, newTokenSource("fixture"), &nodeTelemetry{}, idleLoad) }()
 	defer func() { cancel(); <-done }()
 	var ws *websocket.Conn
 	select {
@@ -208,7 +208,7 @@ func TestConnectOnDemandAgentProbeConcurrentDispatch(t *testing.T) {
 	// dispatch, and concurrent requests must each get their correlation ID.
 	writeAgentFixture(t, home, "bin/zcode", `#!/bin/sh
 if [ "$1" = "--version" ]; then
-  /bin/sleep 0.6
+  until [ -f "$0.release" ]; do /bin/sleep 0.02; done
   printf 'zcode 1.2.3\n'
 else
   printf '%s\n' '{"type":"worker_result","summary":"executed during probe"}'
@@ -229,6 +229,7 @@ fi
 				t.Fatalf("dispatch: %+v", m)
 			}
 			completed = true
+			writeAgentFixture(t, home, "bin/zcode.release", "", 0600)
 		case protocol.ProbeAgentsResult:
 			if !completed {
 				t.Fatal("slow probe blocked dispatch")

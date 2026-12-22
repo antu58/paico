@@ -12,8 +12,6 @@ import (
 	"github.com/antu58/paico/server/internal/connector"
 )
 
-type imTurnContextKey struct{}
-
 type imDispatcher struct {
 	app       *app
 	wakeReply chan struct{}

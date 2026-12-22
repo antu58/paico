@@ -16,6 +16,21 @@ import (
 	"github.com/antu58/paico/packages/protocol"
 )
 
+func probeAgents(ctx context.Context, configured map[string]engine, versions, localOnly bool) []protocol.AgentProbeStatus {
+	resolved := make(map[string]engine, len(externalEngines))
+	for _, name := range externalEngines {
+		if e, ok := discoverEngine(configured, name, localOnly); ok {
+			resolved[name] = e
+		}
+	}
+	return probeResolvedAgents(ctx, externalEngines, resolved, versions, localOnly, nil, nil)
+}
+
+func probeAgentWithCache(ctx context.Context, configured map[string]engine, name string, versions, localOnly bool, cache *agyModelsCache) protocol.AgentProbeStatus {
+	e, _ := discoverEngine(configured, name, localOnly)
+	return probeResolvedAgent(ctx, e, name, versions, localOnly, cache)
+}
+
 func isolatedAgentHome(t *testing.T) string {
 	t.Helper()
 	home := t.TempDir()
@@ -135,7 +150,7 @@ func TestAgyAdapterArgumentsAndExecution(t *testing.T) {
 		{"gemini-pro-orchestrator-neon", "medium", "", []string{"--model", "gemini-pro-orchestrator-neon"}},
 		{"", "", "", nil},
 	} {
-		args := arguments(protocol.Job{Engine: "agy", Model: tc.model, Thinking: tc.thinking, Task: "fixture", SessionRef: tc.session}, engine{}, nil)
+		args := executionArguments(protocol.Job{Engine: "agy", Model: tc.model, Thinking: tc.thinking, Task: "fixture", SessionRef: tc.session}, engine{}, nil, nil)
 		want := append([]string{"--output-format", "stream-json", "--sandbox"}, tc.flags...)
 		if !slices.Equal(args[:len(args)-1], want) || !strings.HasPrefix(args[len(args)-1], "--print=") || !strings.HasSuffix(args[len(args)-1], "fixture") {
 			t.Fatalf("agy args: %q", args)
@@ -177,7 +192,7 @@ func TestAgyProbeCredentials(t *testing.T) {
 		{"  raw-fixture-token\n", true}, {`"json-token"`, true},
 	} {
 		writeAgentFixture(t, home, token, tc.token, 0600)
-		p := probeAgent(context.Background(), nil, "agy", false, false)
+		p := probeAgentWithCache(context.Background(), nil, "agy", false, false, nil)
 		if !p.Found || p.Available != tc.ready || p.Runnable != tc.ready || (p.Status == "available") != tc.ready {
 			t.Fatalf("unexpected credential readiness (%v): %+v", tc.ready, p)
 		}
@@ -185,7 +200,7 @@ func TestAgyProbeCredentials(t *testing.T) {
 	writeAgentFixture(t, home, token, " ", 0600)
 	for _, path := range []string{".gemini/oauth_creds.json", ".gemini/credentials.json"} {
 		writeAgentFixture(t, home, path, `{"refresh_token":"fixture"}`, 0600)
-		if p := probeAgent(context.Background(), nil, "agy", false, false); !p.Available {
+		if p := probeAgentWithCache(context.Background(), nil, "agy", false, false, nil); !p.Available {
 			t.Fatalf("legacy credential not recognized: %+v", p)
 		}
 		if err := os.Remove(filepath.Join(home, path)); err != nil {
@@ -194,7 +209,7 @@ func TestAgyProbeCredentials(t *testing.T) {
 	}
 	for _, key := range []string{"GEMINI_API_KEY", "GOOGLE_API_KEY"} {
 		t.Setenv(key, "fixture")
-		if p := probeAgent(context.Background(), nil, "agy", false, false); !p.Available {
+		if p := probeAgentWithCache(context.Background(), nil, "agy", false, false, nil); !p.Available {
 			t.Fatalf("API key not recognized: %+v", p)
 		}
 		t.Setenv(key, "")
@@ -214,7 +229,7 @@ models)
 --version) printf 'agy 1.5.25\n';;
 esac
 `, 0700)
-	p := probeAgent(context.Background(), nil, "agy", true, false)
+	p := probeAgentWithCache(context.Background(), nil, "agy", true, false, nil)
 	if !p.Found || !p.Available || !p.Runnable || p.Status != "available" || p.Version != "1.5.25" || p.DefaultModel != "gemini-4-neon" || p.DefaultThinking != "high" || len(p.Models) != 4 {
 		t.Fatalf("slow TSV discovery failed: %+v", p)
 	}
@@ -267,7 +282,7 @@ fi
 		{"gpt-fixture", "high", "gpt-fixture", "high"},
 		{"gemini-pro-orchestrator-high", "high", "gemini-pro-orchestrator-high", ""},
 	} {
-		args := arguments(protocol.Job{Engine: "agy", Model: tc.model, Thinking: tc.thinking}, e, nil, d)
+		args := executionArguments(protocol.Job{Engine: "agy", Model: tc.model, Thinking: tc.thinking}, e, nil, nil, d)
 		want := []string{"--output-format", "stream-json", "--sandbox", "--model", tc.raw}
 		if tc.effort != "" {
 			want = append(want, "--effort", tc.effort)
@@ -326,7 +341,7 @@ func TestAgyDiscoveryTimeout(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
 	start := time.Now()
-	p := probeAgent(ctx, nil, "agy", true, false)
+	p := probeAgentWithCache(ctx, nil, "agy", true, false, nil)
 	if time.Since(start) > time.Second || p.Status != "unavailable" {
 		t.Fatalf("timeout not bounded: %+v", p)
 	}

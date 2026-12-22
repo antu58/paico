@@ -41,18 +41,6 @@ func (f *collaborationFixture) nextWorkspaceTurn() {
 	workspaceCapability(f, f.sender, originOwner, "direct", false)
 }
 
-func TestManagedProfileBrandPreservesCustomPersona(t *testing.T) {
-	custom := "\n我曾是轻舟成员。用户提供的旧人设不应被改写。\n"
-	old := profileStart + "当前权威名称：\"旧名称\"\n" + profileEnd + custom
-	got := profileSoul("艾拉", "默认派派", old)
-	if !strings.HasPrefix(got, profileStart) || strings.Count(got, profileStart) != 1 || !strings.Contains(got, "PaiCo Pai.") || !strings.Contains(got, `Name: "艾拉"`) || !strings.Contains(got, `Bio: "默认派派"`) || !strings.HasSuffix(got, profileEnd+custom) {
-		t.Fatal(got)
-	}
-	if again := profileSoul("艾拉", "默认派派", got); again != got {
-		t.Fatal("managed profile should be idempotent")
-	}
-}
-
 func TestWorkspaceProfileProjectionAndNotice(t *testing.T) {
 	f := newCollaborationFixture(t)
 	a, bot := f.a, f.bots[0]

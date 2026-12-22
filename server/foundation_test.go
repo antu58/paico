@@ -77,7 +77,7 @@ func TestFoundationAdmissionAndAgyRouting(t *testing.T) {
 	disconnect(offline, "offline")
 	ws := connect("local-agy")
 	defer disconnect(ws, "local-agy")
-	a.rememberNode(ctx, p.UserID, bot, "local-agy", "agy")
+	a.projectNodePreference(ctx, nodePreference{user: p.UserID, bot: bot, node: "local-agy", engine: "agy"})
 	route := a.resolveExecution(ctx, a.db, p, bot, "", "")
 	if route.Status != "ready" || route.NodeID != "local-agy" || route.Engine != "agy" {
 		t.Fatal(route)

@@ -103,7 +103,7 @@ func TestSharedRouterMemory(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.StateDir = filepath.Join(root, "jobs", "second", "state")
-	_, ctx, err := routerContext(c)
+	_, ctx, err := routerContextFor(c, false)
 	if err != nil || !strings.Contains(ctx, "deployment") {
 		t.Fatalf("new job lost memory: %v", err)
 	}

@@ -60,7 +60,6 @@ func TestCoreLeadershipExcludesRecoveryAndStopsOnLoss(t *testing.T) {
 func TestPreferenceAndPrivateStorageIsolation(t *testing.T) {
 	f, dir, _ := personalFixture(t)
 	a := f.a
-	a.measureFiles = func(context.Context, string) (int64, error) { return 0, os.ErrPermission }
 	a.queuePreference(nodePreference{user: f.p.UserID, bot: f.bots[0], node: "desk", engine: "claude"})
 	queueEventually(t, func() bool {
 		a.preferences.mu.Lock()
@@ -81,17 +80,12 @@ func TestPreferenceAndPrivateStorageIsolation(t *testing.T) {
 func TestMemoryIndependentOfCoreStorage(t *testing.T) {
 	f, _, _ := personalFixture(t)
 	a := f.a
-	var scans atomic.Int32
-	a.measureFiles = func(context.Context, string) (int64, error) { scans.Add(1); return 0, os.ErrPermission }
 	api := foregroundTestAPI{t, a, f.p, f.bots[0], f.origin}
 	if got := api.call(a.workspaceSnapshot, "GET", "", "", "", 200); got["nodes"] == nil {
 		t.Fatal("workspace unavailable")
 	}
 	api.call(a.memory, "POST", f.bots[0], `{"content":"quota unavailable"}`, "", 405)
 	api.call(a.memory, "GET", f.bots[0], "", "", 200)
-	if scans.Load() != 0 {
-		t.Fatal("host memory depended on cloud quota")
-	}
 	release := a.fileLocks.lock(f.p.UserID)
 	defer release()
 	ready := make(chan struct{})
@@ -144,16 +138,10 @@ func TestForegroundPersistenceRetryAndOnlineRecovery(t *testing.T) {
 	orphan := id()
 	expire(orphan)
 	exec(ctx, a.db, "INSERT INTO session_messages(id,session_id,role,content,turn_id,status) VALUES($1,$2,'user','recover',$3,'sending')", id(), f.origin, orphan)
-	if ok, err := a.extendForegroundTurn(ctx, f.p.UserID, f.origin, orphan); err != nil || ok {
-		t.Fatal("expired turn renewed", err)
-	}
 	if a.finishPlainChat(f.p, f.origin, orphan, "late", "", true) {
 		t.Fatal("expired turn published a reply")
 	}
 	exec(ctx, a.db, "UPDATE bot_sessions SET active_turn_expires_at=now()+interval '1 minute' WHERE id=$1", f.origin)
-	if ok, err := a.extendForegroundTurn(ctx, f.p.UserID, f.origin, orphan); err != nil || !ok {
-		t.Fatal(err)
-	}
 	a.recoverForegroundTurn(ctx, expiredForeground{f.p, f.origin, orphan})
 	f.fact("SELECT 1 FROM bot_sessions WHERE id=$1 AND active_turn_id=$2", f.origin, orphan)
 	expire(orphan)

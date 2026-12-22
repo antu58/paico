@@ -51,7 +51,6 @@ func TestMemberConnectorResources(t *testing.T) {
 	other := id()
 	seedTestHost(ctx, a.db, user)
 	exec(ctx, a.db, "INSERT INTO bots(host_node_id,user_id,id,name,avatar_file_id,avatar_filename) VALUES('fixture-host',$1,$2,'Member','file','avatar.webp')", user, other)
-	a.ensureBotFiles(user, other, "Member", "", "")
 	t.Setenv("CONNECTOR_ENCRYPTION_KEY", strings.Repeat("e", 40))
 	root := "/api/v1/bots/" + bot + "/connectors"
 	otherRoot := "/api/v1/bots/" + other + "/connectors"

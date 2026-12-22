@@ -1,10 +1,7 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Monitor } from "lucide-react";
-import { sha256 } from "@noble/hashes/sha256";
-import { bytesToHex } from "@noble/hashes/utils";
-import type { Session, Workspace } from "../api/models";
+import type { Workspace } from "../api/models";
 import { deviceEngineNames } from "../api/agentModels";
-import { desktop } from "../desktop";
 import type { Mutate } from "./BotView";
 import { AgentHelp } from "./AgentHelp";
 import { useToolbox } from "./useDesktopInstalls";
@@ -12,38 +9,6 @@ import { ManagedCLI } from "./ManagedCLI";
 import { DialogActions, Modal } from "./overlays";
 import { Section } from "./ui";
 import { WorkingFoldersPanel } from "./WorkingFoldersPanel";
-
-function firstEllaChat(state:Workspace, session:Session) {
-  if (!state.account || state.offline || state.bots.length !== 1 || state.bots[0].kind !== "secretary" ||
-      state.bots[0].bot_id !== session.bot_id || state.projects.length || state.tasks?.length ||
-      state.sessions.length !== 1 || state.sessions[0].session_id !== session.session_id || session.status !== "idle" ||
-      session.history_pending || session.next_before_cursor || session.connector_kind || session.needs_you ||
-      session.collaboration_id || session.source_bot_id || session.active_turn_id ||
-      session.draft_attachments?.length || session.deleting_at || session.closed_at) return false;
-  if (!session.messages.length) return !session.last_message_preview && ["", "新会话", "New chat"].includes(session.title);
-  // server/onboarding_locale.go seeds one real welcome. Never match by title or text.
-  const [message] = session.messages;
-  return session.messages.length === 1 && message.role === "assistant" &&
-    message.message_id === bytesToHex(sha256(state.account.user_id + ":initial-welcome")).slice(0,32);
-}
-
-export function useFirstChat(state:Workspace, session:Session | undefined, eligible:boolean, hasDraft:boolean) {
-  const user = state.account?.user_id;
-  const key = eligible && user && session && firstEllaChat(state,session) ? user + ":" + session.session_id : undefined;
-  const [active,setActive] = useState<string>();
-  useEffect(() => {
-    if (!key || !user) { setActive(undefined); return; }
-    // Check only on entry. The normal read receipt and subsequent typing must
-    // not dismantle an open panel or consume another first visit.
-    if (hasDraft || session?.last_read_at) return;
-    let live = true;
-    void desktop?.claimSetupHint?.(user).then(first => {
-      if (live && first) setActive(key);
-    }).catch(() => {});
-    return () => { live = false; };
-  }, [key,user]);
-  return key && active === key ? key : undefined;
-}
 
 export function LocalSetup({state, lang, mutate, close}: {
   state:Workspace; lang:"zh"|"en"; mutate:Mutate; close:()=>void;

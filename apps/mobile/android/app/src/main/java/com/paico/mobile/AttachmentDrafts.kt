@@ -31,8 +31,6 @@ internal fun isChatImage(bytes: ByteArray): Boolean {
         (prefix(0x52, 0x49, 0x46, 0x46) && bytes.size >= 12 &&
             String(bytes, 8, 4, Charsets.US_ASCII) == "WEBP")
 }
-internal fun isChatImageMime(mime: String) = mime.substringBefore(';').lowercase() in
-    setOf("image/png", "image/jpeg", "image/gif", "image/webp")
 
 /** Local opened-file cache only. Draft references are restored from the server. */
 internal class AttachmentDraftStore(private val storage: AppStorage) {

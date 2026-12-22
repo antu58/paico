@@ -46,16 +46,18 @@ sources:
     title: "Agy 家族模型探测、Worker 参数还原及设备配置规范化"
 generated:
   by: "pi/gpt-6.3-astra"
-  at: "2026-12-22T20:19:00Z"
+  at: "2026-12-22T20:54:00Z"
 ---
 
 # 节点体系与生命周期
 
-`node-runner` 通过 `packages/host` 注册、续票和发送心跳。Worker 的启动、等待、取消和终态与活跃列表共用连接写锁。进程管理、工作目录授权与命令持久化仍由执行器负责。[^host][^runner]
+电脑注册为节点（Node），可以作为派派的宿主（Host）。接到异步派工时，目标节点启动一个智能体执行实例（Worker）。同一节点可同时运行多个 Worker，派派的宿主和执行节点可以不同。
+
+`node-runner` 通过 `packages/host` 注册、续票和发送心跳。Worker 状态与活跃列表共用连接写锁，节点管理进程、工作目录授权与命令持久化。[^host][^runner]
 
 桌面、无头 Server 和受信云宿主在 `/ws/node` 注册时必须声明 `host_protocol=1`。缺失或小于 1 时，Core 在写入 `agent_nodes` 前以 WS 1008 `HOST_PROTOCOL_UPGRADE_REQUIRED` 关闭连接；iOS 和 Android 文件传输不声明宿主协议。[^managed-host]
 
-登记、曾经配置、全部停用与当前就绪相互独立；浏览器、手机和旧 Worker 节点不算宿主。Core 按同代连接、有效登录、运行时与对话 Agent 判定就绪，派派另验主本状态。工作台与节点详情共用能力投影，节点或派派变化同步失效 nodes、bots、onboarding。[^host]
+登记、曾经配置、全部停用与当前就绪相互独立；浏览器、手机和未声明 Host v1 的节点不能托管派派。Core 按同代连接、有效登录、运行时与对话 Agent 判定就绪，派派另验主本状态。工作台与节点详情共用能力投影，节点或派派变化同步失效 nodes、bots、onboarding。[^host]
 
 `turn.offer` 只预留三秒，不带正文；提交后才发 `turn.start`。Go 管理进程组，Node 24 通过私有 stdio 调用托管 Claude Code、Codex 0.179.0 或 Gemini CLI 0.74.1。聊天中关闭命令、文件和原生 MCP 工具。Agy 1.6.2 只能确认终端沙箱，不能证明禁止原生读文件，仅作 Worker。跨节点执行必须经 Core 核验 `tool.call`，再交目标设备复核目录授权。断线使原代授权和未执行队列失效，收据可查但不自动重发。[^host]
 
@@ -153,7 +155,7 @@ Core 默认拒绝托管注册。受信签发服务与 Core 单独配置 `PAICO_T
 
 # Worker 生命周期、挂起决策与结果
 
-Worker 是任务下的一条 `device_run` 动态，`activity_id` 为 Worker ID；结束执行不自动关闭父任务。`worker-decision` 是另一条动态，确认时向 `POST /api/v1/sessions/{id}/worker-decision` 提交原卡的 `task_id`、`activity_id`（消息 ID）、`worker_id`、`question_id`、`option_id` 和可选 `custom_input`。Core 校验设备归属与当前待决问题。该续跑协议独立于[云端实时审批](云端大脑与调度服务.md#云端实时审批)。[^devices]
+每次设备执行在任务下记为一条 `device_run` 动态，`activity_id` 为 Worker ID；结束执行不自动关闭父任务。`worker-decision` 是另一条动态，确认时向 `POST /api/v1/sessions/{id}/worker-decision` 提交原卡的 `task_id`、`activity_id`（消息 ID）、`worker_id`、`question_id`、`option_id` 和可选 `custom_input`。Core 校验设备归属与当前待决问题。该续跑协议独立于[云端实时审批](云端大脑与调度服务.md#云端实时审批)。[^devices]
 
 Worker 执行过程、工具调用和 stdout/stderr 留在节点本地。云端通过以下生命周期消息和 15 秒节点心跳感知 Worker 状态：[^devices][^runner]
 

@@ -34,7 +34,7 @@ func TestUserCLIWorkerProfiles(t *testing.T) {
 	if len(readProbeFile(filepath.Join(home, ".gemini/settings.json"))) == 0 {
 		t.Fatal("missing gemini config")
 	}
-	args := arguments(j, engine{}, nil)
+	args := executionArguments(j, engine{}, nil, nil)
 	if !slices.Contains(args, "stream-json") || !slices.Contains(args, j.Model) || !strings.HasPrefix(args[len(args)-1], "--prompt=") {
 		t.Fatal("bad noninteractive Gemini arguments")
 	}

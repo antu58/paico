@@ -48,9 +48,6 @@ func (q *workerQueue) receipt(id, key string) string {
 	return filepath.Join(q.config.StateDir, "worker-decisions", id, hash([]byte(key)))
 }
 
-func (q *workerQueue) submit(j protocol.Job, decisionKey string) {
-	q.submitDispatch(j, decisionKey, nil)
-}
 func (q *workerQueue) submitDispatch(j protocol.Job, decisionKey string, sealed *protocol.SecretBox) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
@@ -202,11 +199,6 @@ func (q *workerQueue) cleanup(id string) {
 	q.cache.releaseWorkerSkills(id)
 }
 
-func (q *workerQueue) cancel(id string, job *protocol.Job) {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	q.cancelLocked(id, job)
-}
 func (q *workerQueue) cancelLocked(id string, job *protocol.Job) {
 	q.canceled[id] = true
 	q.conn.liveProgress.remove(id)
@@ -250,7 +242,7 @@ func (q *workerQueue) accept(m protocol.Message) error {
 		if m.CommandID == "" && m.DecisionID == "" {
 			return nil
 		}
-		return q.conn.send(protocol.Message{Type: protocol.WorkerCommandAck, WorkerID: m.WorkerID, CommandID: m.CommandID, DecisionID: m.DecisionID})
+		return q.conn.Send(protocol.Message{Type: protocol.WorkerCommandAck, WorkerID: m.WorkerID, CommandID: m.CommandID, DecisionID: m.DecisionID})
 	}
 	for _, r := range state.Records {
 		if m.CommandID != "" && r.CommandID == m.CommandID {
@@ -430,7 +422,7 @@ func (q *workerQueue) restoreCommands() error {
 				if r.Outcome.Type == protocol.WorkerQuestion {
 					q.conn.Track(id)
 				}
-				if err := q.conn.send(*r.Outcome); err != nil {
+				if err := q.conn.Send(*r.Outcome); err != nil {
 					return err
 				}
 				if err := q.updateCommand(id, r.CommandID, "handled"); err != nil {
@@ -442,7 +434,7 @@ func (q *workerQueue) restoreCommands() error {
 				// A process crash may have left side effects. Never blindly repeat
 				// the decision; report an interrupted run instead.
 				summary := "节点执行中断，无法确认任务已完成，请检查已保留的成果"
-				if err := q.conn.send(protocol.Message{Type: protocol.WorkerResult, WorkerID: id, Status: "failed", Log: summary, Failure: protocol.ExecutionFailure("execution_interrupted", 0, false)}); err != nil {
+				if err := q.conn.Send(protocol.Message{Type: protocol.WorkerResult, WorkerID: id, Status: "failed", Log: summary, Failure: protocol.ExecutionFailure("execution_interrupted", 0, false)}); err != nil {
 					return err
 				}
 				if err := q.updateCommand(id, r.CommandID, "handled"); err != nil {
@@ -463,7 +455,7 @@ func (q *workerQueue) restoreCommands() error {
 		items = append(items, protocol.WorkerReconcileItem{WorkerID: r.WorkerID, CommandID: r.CommandID, DecisionID: r.DecisionID, Status: "accepted"})
 	}
 	if len(items) > 0 {
-		return q.conn.send(protocol.Message{Type: protocol.WorkerReconcile, Reconcile: items})
+		return q.conn.Send(protocol.Message{Type: protocol.WorkerReconcile, Reconcile: items})
 	}
 	return nil
 }

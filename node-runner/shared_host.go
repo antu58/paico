@@ -213,5 +213,5 @@ func (q *workerQueue) cleanSharedWorkspace(ctx context.Context, m protocol.Messa
 	if err = q.config.shared.report(ctx, q.config, token); err != nil {
 		return err
 	}
-	return q.conn.send(protocol.Message{Type: "worker_workspace_cleaned", WorkerID: m.WorkerID, RemoveWorkspace: m.RemoveWorkspace})
+	return q.conn.Send(protocol.Message{Type: "worker_workspace_cleaned", WorkerID: m.WorkerID, RemoveWorkspace: m.RemoveWorkspace})
 }

@@ -170,7 +170,7 @@ func (a *app) saveMCP(ctx context.Context, p actor, key string, i input, refresh
 		scheduleString(i, "name", &s.name)
 		s.enabled = scheduleBool(i, "enabled", s.enabled)
 	}
-	require(s.name != "" && utf8.RuneCountInString(s.name) <= 80 && !strings.ContainsFunc(s.name, unicode.IsControl) && !cloudKeyMarker.MatchString(s.name), 400, mcpInvalid)
+	require(s.name != "" && utf8.RuneCountInString(s.name) <= 80 && !strings.ContainsFunc(s.name, unicode.IsControl) && !credentialMarker.MatchString(s.name), 400, mcpInvalid)
 	var old mcpHeaders
 	if refresh || i["url"] != nil || i["name"] != nil || i["headers"] != nil {
 		old = s.headers()
@@ -189,7 +189,7 @@ func (a *app) saveMCP(ctx context.Context, p actor, key string, i input, refresh
 	if create || i["url"] != nil {
 		endpoint = checkedPublicBase(probe, i.str("url"), mcpBadURL)
 	}
-	require(!cloudKeyMarker.MatchString(endpoint) && !headers.contains(endpoint) && !old.contains(endpoint), 400, mcpBadURL)
+	require(!credentialMarker.MatchString(endpoint) && !headers.contains(endpoint) && !old.contains(endpoint), 400, mcpBadURL)
 	changedURL := endpoint != s.URL
 	if changedURL && len(old) > 0 {
 		require(i["headers"] != nil, 400, mcpChangeAuth)

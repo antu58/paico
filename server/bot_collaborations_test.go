@@ -38,7 +38,7 @@ func newCollaborationFixture(t *testing.T) *collaborationFixture {
 	t.Helper()
 	db := connectorTestDB(t)
 	must(migrate(db))
-	f := &collaborationFixture{t: t, ctx: context.Background(), a: &app{db: db, root: t.TempDir(), calls: map[string]callContext{}, sourceSecret: strings.Repeat("z", 32), runtimeSecret: strings.Repeat("z", 32)}, p: actor{UserID: id(), Subject: id(), Expires: time.Now().Add(time.Hour)}, turn: id(), project: id()}
+	f := &collaborationFixture{t: t, ctx: context.Background(), a: &app{db: db, root: t.TempDir(), calls: map[string]callContext{}, sourceSecret: strings.Repeat("z", 32)}, p: actor{UserID: id(), Subject: id(), Expires: time.Now().Add(time.Hour)}, turn: id(), project: id()}
 
 	exec(f.ctx, db, `INSERT INTO users(id,subject) VALUES($1,$2)`, f.p.UserID, f.p.Subject)
 	exec(f.ctx, db, `INSERT INTO agent_nodes(user_id,id,owner_subject,name,device_type) VALUES($1,'desk',$2,'Desk','desktop'),($1,'worker',$2,'Worker','server')`, f.p.UserID, f.p.Subject)
@@ -79,8 +79,6 @@ func (f *collaborationFixture) direct(token, name string, args any, status int, 
 			ctx = withToolIntent(ctx, call, name, op[0], i)
 		}
 		switch name {
-		case "forward_to_session":
-			jsonOut(w, 202, f.a.routeToActiveTaskSession(ctx, call, i, token))
 		case "cancel_worker":
 			jsonOut(w, 200, f.a.cancelMemberWorker(ctx, call.Actor, i.str("worker_id"), &call))
 		default:

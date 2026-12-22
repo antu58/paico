@@ -383,7 +383,6 @@ data class Workspace(val account: Account? = null, val bots: List<Bot> = emptyLi
     val activeTaskRows get() = (tasks.orEmpty() + projects.flatMap { it.tasks.orEmpty() }).distinctBy { it.id }.filter { it.active }
     val personalTasks get() = activeTaskRows.filter { it.project_id == null }
     val standaloneProjects get() = projects.filter { it.group_id.isNullOrBlank() }
-    fun skillReferences(id: String) = bots.filter { id in it.skills }.map { it.name }
     fun canDeleteNode(node: Node) = !node.isCloud && !node.isTemporary && node.owned == true
 }
 

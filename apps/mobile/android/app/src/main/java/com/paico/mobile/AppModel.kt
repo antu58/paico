@@ -767,11 +767,6 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         private set
     internal var cancelingWorkers by mutableStateOf(emptySet<String>())
         private set
-    private var memberProfileDrafts by mutableStateOf<Map<String, MemberProfileDraft>>(emptyMap())
-    private var memberProfileErrors by mutableStateOf<Map<String, Throwable>>(emptyMap())
-    private val memberProfileJobs = mutableMapOf<String, Job>()
-    internal fun memberProfileDraft(id: String) = memberProfileDrafts[id] ?: MemberProfileDraft()
-    internal fun memberProfileError(id: String) = memberProfileErrors[id]
     var signedIn by mutableStateOf(false)
         private set
     var preview by mutableStateOf(false)
@@ -1294,8 +1289,6 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         realTextDrafts = emptyMap(); replyDrafts.clear(); textRevisions.clear(); lastEditedHistory.clear()
         cancelingWorkers = emptySet()
         sessionShelf = SessionShelf()
-        memberProfileJobs.values.forEach { it.cancel() }; memberProfileJobs.clear()
-        memberProfileDrafts = emptyMap(); memberProfileErrors = emptyMap()
         pendingConversationView = false; viewedConversation = ""; avatarSource = null; chatNavigation = 0; composerFocusRequest = null; projectNavigation = null; taskJump = null; taskDetail = null; globalSearchOpen = false; searchMessageTarget = null
         repository = null; signedIn = false; preview = false; retryRestore = false
         challengeIdentifier = ""; resendAt = 0L; page = Page.Bots; referenceWarning = null
@@ -1556,9 +1549,6 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     }
     private suspend fun applyWorkspace(next: Workspace, repo: Repository, baseTools: Map<String, List<DeviceTool>>) {
         val removedBots = workspace.bots.map { it.id }.toSet() - next.bots.map { it.id }.toSet()
-        removedBots.forEach { id -> memberProfileJobs.remove(id)?.cancel() }
-        memberProfileDrafts = memberProfileDrafts - removedBots
-        memberProfileErrors = memberProfileErrors - removedBots
         val sameAccount = workspace.account?.subject == next.account?.subject && workspace.account?.user_id == next.account?.user_id
         val known = if (sameAccount) book.sessions.associateBy { it.id } else emptyMap()
         val incoming = next.sessionChanges?.takeIf { sameAccount }?.let { changed ->
@@ -1847,8 +1837,6 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             ?: beginDraft(id)?.selection ?: return
         selectSession(id, target.conversation)
     }
-
-    fun selectConversation(id: String) = selectSession(selection.bot, id)
 
     fun selectSession(botId: String, sessionId: String) {
         val target = Selection(botId, sessionId)
@@ -2350,49 +2338,6 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             saveBot(bot, baseline)
             if (avatarChanged) showOperationToast("派派头像已更新", "Pai avatar updated")
             else showOperationToast("派派资料已更新", "Pai details updated")
-        }
-    }
-    internal fun editMemberProfile(id: String, name: String? = null, summary: String? = null) {
-        if (workspace.bots.none { it.id == id }) return
-        val draft = memberProfileDraft(id)
-        memberProfileDrafts = memberProfileDrafts + (id to draft.copy(name = name ?: draft.name, summary = summary ?: draft.summary))
-        memberProfileErrors = memberProfileErrors - id
-        scheduleMemberProfileSave(id)
-    }
-    internal fun flushMemberProfile(id: String) {
-        if (id in memberProfileDrafts && id !in memberProfileErrors) scheduleMemberProfileSave(id, immediate = true)
-    }
-    internal fun retryMemberProfile(id: String) {
-        memberProfileErrors = memberProfileErrors - id
-        scheduleMemberProfileSave(id, immediate = true)
-    }
-    private fun scheduleMemberProfileSave(id: String, immediate: Boolean = false) {
-        memberProfileJobs.remove(id)?.cancel()
-        memberProfileJobs[id] = viewModelScope.launch {
-            if (!immediate) delay(550)
-            snapshotFlow { busy }.first { !it }
-            val member = workspace.bots.find { it.id == id } ?: return@launch
-            val draft = memberProfileDraft(id)
-            if (draft.empty || !draft.valid(member)) return@launch
-            val updated = draft.applyTo(member)
-            fun clearSaved() {
-                val remaining = memberProfileDraft(id).afterSaving(draft)
-                memberProfileDrafts = if (remaining.empty) memberProfileDrafts - id else memberProfileDrafts + (id to remaining)
-            }
-            if (updated == member) { clearSaved(); return@launch }
-            launchAction(onFailure = {
-                if (workspace.bots.any { bot -> bot.id == id }) memberProfileErrors = memberProfileErrors + (id to it)
-            }, quiet = true) {
-                val repo = repository ?: return@launchAction
-                repo.saveBot(updated, member)
-                // Apply only the submitted fields; a later edit remains pending.
-                workspace = workspace.copy(bots = workspace.bots.map {
-                    if (it.id == id) draft.applyTo(it) else it
-                })
-                clearSaved()
-                memberProfileErrors = memberProfileErrors - id
-                syncAfterWrite(repo)
-            }
         }
     }
     internal fun changeBotSkills(id: String, baseline: Set<String>, chosen: Set<String>) = mutate(onFailure = {

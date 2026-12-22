@@ -129,11 +129,6 @@ async function leaseQuota(userID,fn,signal=null){
   try{return await fn()}finally{await storageCall("release",{lease,user_id:userID})}
 }
 const sameFile=(a,b)=>a&&b&&a.dev===b.dev&&a.ino===b.ino&&b.isFile()&&b.nlink===1;
-async function fileGrowth(file,content) {
-  const info=await lstat(file).catch(err=>{if(err.code==="ENOENT")return null;throw err});
-  if(info&&(!info.isFile()||info.nlink!==1))throw new Error("Invalid runtime file");
-  return Math.max(0,Buffer.byteLength(content)-(info?.size||0));
-}
 async function runtimeRead(file,max=64*1024*1024){
   const info=await lstat(file);
   if(await realpath(file)!==file)throw new Error("Invalid runtime file path");

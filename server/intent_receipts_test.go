@@ -201,16 +201,6 @@ func TestToolIntentReclaimAndIndependentCalls(t *testing.T) {
 	if send(digest("new rpc id")) == first {
 		t.Fatal("independent collaboration lost")
 	}
-	fwdTarget := f.a.createChatSession(f.ctx, f.a.db, f.p, bot, "Second sender conversation")
-	fwdWorker := f.worker(fwdTarget, bot, "desk", "running")
-	exec(f.ctx, f.a.db, "UPDATE workers SET project_id=$1 WHERE id=$2", f.project, fwdWorker)
-	forward := func(key string) any {
-		return f.direct(token, "forward_to_session", map[string]string{"target_worker_id": fwdWorker, "message": "fixture"}, 202, digest(key))["message_id"]
-	}
-	forwarded := forward("forward")
-	if forward("forward") != forwarded || forward("another forward") == forwarded {
-		t.Fatal("wrong forwarding receipts")
-	}
 	deviceTurnInput(f.ctx, f.a.db, f.origin, turn, source)
 	// Dispatch twice with one trusted operation, then once with another. Only two frames reach the mock device.
 	connect, disconnect := reauditSocket(t, f.a, f.p, "codex")

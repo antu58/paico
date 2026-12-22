@@ -1,69 +1,11 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
-	"fmt"
-	"io"
 	"log"
 	"net/http"
-	"strings"
-	"time"
 )
-
-// The internal runtime may emit one NDJSON object per CLI text update.
-// A final frame is mandatory; partial content must never become a persisted
-// reply if the runtime connection ends unexpectedly.
-func readRuntimeChatStream(r io.Reader, stream *liveChatStream) (int, []byte, error) {
-	scanner := bufio.NewScanner(r)
-	scanner.Buffer(make([]byte, 16<<10), chatStreamMax+4096)
-	for scanner.Scan() {
-		var frame struct {
-			Type   string          `json:"type"`
-			Delta  string          `json:"delta"`
-			Text   string          `json:"text"`
-			Status int             `json:"status"`
-			Body   json.RawMessage `json:"body"`
-		}
-		if err := json.Unmarshal(scanner.Bytes(), &frame); err != nil {
-			return 0, nil, fmt.Errorf("invalid runtime stream record")
-		}
-		switch frame.Type {
-		case "delta":
-			stream.append(frame.Delta, false)
-		case "snapshot":
-			stream.append(frame.Text, true)
-		case "result":
-			if json.Valid(frame.Body) && len(frame.Body) <= chatStreamMax {
-				// Preflight returns plain JSON. Never replay after a stream.
-				var reply chatModelReply
-				if json.Unmarshal(frame.Body, &reply) != nil || reply.NeedFull || reply.NeedHandoff {
-					return 0, nil, fmt.Errorf("unexpected runtime stream result")
-				}
-				return http.StatusOK, frame.Body, nil
-			}
-			return 0, nil, fmt.Errorf("invalid runtime result record")
-		case "error":
-			if frame.Status >= 400 && frame.Status <= 599 && json.Valid(frame.Body) {
-				return frame.Status, frame.Body, nil
-			}
-			return 0, nil, fmt.Errorf("invalid runtime error record")
-		default:
-			return 0, nil, fmt.Errorf("unexpected runtime stream record")
-		}
-	}
-	if err := scanner.Err(); err != nil {
-		return 0, nil, err
-	}
-	return 0, nil, fmt.Errorf("runtime stream ended without a result")
-}
-func truncate(s string, n int) string {
-	if len(s) > n {
-		return strings.ToValidUTF8(s[:n], "�")
-	}
-	return s
-}
 
 // Snapshot discovery facts for the grant. Live resource checks still run on callbacks.
 func runtimeToolHints(ctx context.Context, t querier, payload map[string]any, user, bot, session, turn string) {
@@ -74,15 +16,6 @@ func runtimeToolHints(ctx context.Context, t querier, payload map[string]any, us
 	payload["has_connectors"], payload["has_received_collaborations"] = connectors, received
 }
 
-func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
-	token, hasBearer := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-	require(hasBearer && len(token) == 64, 401, "invalid callback capability")
-	a.callsMu.Lock()
-	call, ok := a.calls[token]
-	a.callsMu.Unlock()
-	require(ok && call.Until.After(time.Now()), 401, "invalid callback capability")
-	a.handleTool(w, r, call, token, readInput(w, r), r.PathValue("tool"))
-}
 func (a *app) handleTool(w http.ResponseWriter, r *http.Request, call callContext, token string, i input, tool string) {
 	require(call.RootOrigin != originWebhook || call.IngressID != "", 403, "webhook admission required")
 	p, ctx, bot := call.Actor, r.Context(), call.Bot
@@ -334,7 +267,7 @@ func (a *app) handleTool(w http.ResponseWriter, r *http.Request, call callContex
 			defer modelDispatchError(w)
 		}
 		var replayed bool
-		job := a.dispatch(ctx, p, bot, i, call.Permission, call.Project, dispatchOrigin{Session: call.Session, Turn: call.Turn, historyAudience: call.historyAudience, handoff: call.handoff, replayed: &replayed})
+		job := a.dispatch(ctx, p, bot, i, call.Permission, call.Project, dispatchOrigin{Session: call.Session, Turn: call.Turn, historyAudience: call.historyAudience, replayed: &replayed})
 		if modelAction || call.IngressID != "" {
 			var state, summary string
 			var wake bool

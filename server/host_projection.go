@@ -226,9 +226,6 @@ func (r hostRoster) decorate(b map[string]any) {
 	}
 	b["availability"], b["host_online"], b["online"] = s, h != nil && h.Online, s == "ready"
 }
-func (a *app) hosted(ctx context.Context, q querier, user, bot string) bool {
-	return exists(ctx, q, `SELECT FROM bots WHERE user_id=$1 AND id=$2 AND host_node_id IS NOT NULL`, user, bot)
-}
 func (a *app) hostBot(ctx context.Context, q querier, p actor, bot string) map[string]any {
 	var b map[string]any
 	must(json.Unmarshal(one(ctx, q, botSelect+" AND x.id=$2 AND x.deleted_at IS NULL", p.UserID, bot), &b))

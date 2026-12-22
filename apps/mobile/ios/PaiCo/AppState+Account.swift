@@ -16,12 +16,6 @@ extension AppState {
             if session != nil { try await reload() }
         }
     }
-    func checkExpiry() async {
-        guard !preview, let session else { return }
-        do { _ = try await auth.validSession() }
-        catch SkiffError.expired { await expireSession(session) }
-        catch { /* Temporary outages retain credentials and the visible workspace. */ }
-    }
     func sendCode(_ identifier: String) async {
         await perform {
             challengeIdentifier = ""

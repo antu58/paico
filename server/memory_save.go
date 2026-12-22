@@ -2,33 +2,20 @@ package main
 
 import (
 	"context"
-	"database/sql"
-	"encoding/json"
-	"time"
-
-	"github.com/antu58/paico/server/eventbus"
 )
 
-type memorySaveKey struct{ user, bot string }
-type memorySavePoint struct {
-	Entry                                         string
-	Revision                                      int64
-	SaveID, SourceMessageID, Status, Summary      string
-	SessionID, TurnID, Action, Note, OwnerExcerpt string
-	WorkerReceipt, directOwner                    bool
-	dispatchTurn, WorkerStatus                    string
-	resultID                                      string
-	resultRev                                     int64
+type memoryEvidence struct {
+	SourceMessageID, OwnerExcerpt, dispatchTurn string
 }
 
 // Capability is fixed at admission. At publication check the same live input,
 // never infer permission from a user's wording or an unrelated device result.
-func ownerMemoryEvidence(ctx context.Context, q querier, c callContext) (p memorySavePoint, ok bool) {
+func ownerMemoryEvidence(ctx context.Context, q querier, c callContext) (p memoryEvidence, ok bool) {
 	pass := c.pass()
 	switch pass.mode {
 	case "ingress":
 		if !pass.original || !ingressLive(ctx, q, c) {
-			return memorySavePoint{}, false
+			return memoryEvidence{}, false
 		}
 		err := q.QueryRowContext(ctx, `SELECT id,content FROM session_messages
 		  WHERE id=$1 AND session_id=$2 AND turn_id=$3 AND role='user' AND status IN ('sending','sent')
@@ -39,12 +26,11 @@ func ownerMemoryEvidence(ctx context.Context, q querier, c callContext) (p memor
 		requireWorkspaceTurn(ctx, q, c)
 		p.SourceMessageID = c.SourceMessageID
 		if c.AllowOwnerWorkerMemorySave {
-			p.WorkerReceipt = true
-			err := q.QueryRowContext(ctx, `SELECT j.id,w.status,coalesce(m.queue_input->>'activity_turn_id','')
+			err := q.QueryRowContext(ctx, `SELECT j.id,coalesce(m.queue_input->>'activity_turn_id','')
         FROM task_cards j JOIN workers w ON (w.user_id,w.session_id,w.id)=(j.user_id,j.target_session_id,j.reply_to_card_id)
         LEFT JOIN session_messages m ON m.id=w.message_id AND m.session_id=w.session_id
         WHERE j.user_id=$1 AND j.target_session_id=$2 AND j.turn_id=$3 AND j.kind='receipt' AND j.from_kind='device' AND j.status='running' AND w.bot_id=$4`,
-				c.Actor.UserID, c.Session, c.Turn, c.Bot).Scan(&p.SourceMessageID, &p.WorkerStatus, &p.dispatchTurn)
+				c.Actor.UserID, c.Session, c.Turn, c.Bot).Scan(&p.SourceMessageID, &p.dispatchTurn)
 			mustUnlessNoRows(err)
 			if err != nil {
 				return p, false
@@ -53,36 +39,7 @@ func ownerMemoryEvidence(ctx context.Context, q querier, c callContext) (p memor
 		return p, p.SourceMessageID != ""
 	case "direct":
 		p.SourceMessageID, p.OwnerExcerpt = c.directInput(ctx, q)
-		p.directOwner = p.SourceMessageID != ""
-		return p, p.directOwner
+		return p, p.SourceMessageID != ""
 	}
 	return
-}
-
-// The dedupe key and terminal result share the publication transaction.
-// Neither notes nor the source transcript are copied into this ledger.
-func persistMemorySave(ctx context.Context, t *sql.Tx, user, bot string, p *memorySavePoint) bool {
-	request := id()
-	key := digest(string(mustJSON([]any{p.Note, p.Entry, p.Revision})))
-	must(t.QueryRowContext(ctx, `INSERT INTO bot_memory_save_requests
- (id,user_id,bot_id,session_id,turn_id,source_message_id,action,dedupe_key,status)
- VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'noop')
- ON CONFLICT(user_id,bot_id,source_message_id,action,dedupe_key) DO UPDATE SET dedupe_key=excluded.dedupe_key
- RETURNING id,status,result_summary,result_entry_id,result_revision`,
-		request, user, bot, p.SessionID, p.TurnID, p.SourceMessageID, p.Action, key).Scan(&p.SaveID, &p.Status, &p.Summary, &p.resultID, &p.resultRev))
-	return p.SaveID == request
-}
-
-func (a *app) publishMemorySaveStatus(ctx context.Context, key memorySaveKey, session, action, status string, count int) {
-	if a.liveBus == nil {
-		return
-	}
-	if action != "update" && action != "forget" {
-		action = "add"
-	}
-	raw, _ := json.Marshal(eventbus.MemorySaveStatus{BotID: key.bot, SessionID: session, Status: status, Changed: status == "saved", Count: count, Operation: action})
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
-	_ = a.liveBus.Publish(ctx, eventbus.Event{ID: nextLiveEventID(), Type: "memory.save.status", UserID: key.user,
-		ResourceType: "session", ResourceID: session, OccurredAt: time.Now().UTC(), Payload: raw})
 }

@@ -30,10 +30,10 @@ sources:
     title: "设备任务按需只读进展查询"
 generated:
   by: "pi/gpt-6.3-astra"
-  at: "2026-12-22T19:43:55Z"
+  at: "2026-12-22T20:54:00Z"
 ---
 
-派派（Pai）是主人可对话的 AI 协作角色，可以向其他派派提问或委托任务，也可以把具体工作交给设备（内部任务记录为 Worker）。设备使用其执行引擎完成任务，复杂任务可使用该引擎原生支持的并行子任务能力，由接单 Worker 汇总结果。技能从[只读版本缓存](技能资产与缓存模型.md)装载。[^api][^skills]
+派派（Pai）可以向其他派派提问、委托任务，也可以向获授权的电脑派工。目标节点（Node）为每次派工启动一个智能体执行实例（Worker）。若引擎支持并行子任务，由该 Worker 汇总结果。技能从[只读版本缓存](技能资产与缓存模型.md)装载。[^api][^skills]
 
 # 任务卡与路由
 
@@ -79,7 +79,7 @@ Core 在校验当前授权后，按账户、派派、来源会话、可信原始
 
 [^db]: `server/migrations/001_initial.sql` 中的协作表、`task_reports`、`task_report_chunks`、`task_report_releases`、外键与 `skiff_session_pending`。
 [^transitions]: `server/activity_transitions.go` 和 `server/session_pending.go` 维护状态；`server/workers.go`、`server/project_tasks.go` 与 `server/active_task_routing.go` 校验任务归属。
-[^api]: `server/bot_collaborations.go`、`server/bot_collaboration_cancel.go`、`server/sessions.go`、`server/device_handoff.go`、`server/task_reports.go`、`server/workspace_delta.go`。
+[^api]: `server/bot_collaborations.go`、`server/bot_collaboration_cancel.go`、`server/sessions.go`、`server/task_reports.go`、`server/workspace_delta.go`。
 [^queue]: `server/bot_collaboration_queue.go`、`server/collaboration_receipts.go`、`server/collaboration_ownership.go` 与 `runtime/bot-runtime/skiff-mcp.mjs`。
 [^skills]: `node-runner/worker_skills.go`、`node-runner/shared_host.go`。
 

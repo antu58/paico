@@ -14,12 +14,13 @@ func recheckWorkspaceTurn(ctx context.Context, t *sql.Tx) {
 }
 
 const (
-	originOwner         = "owner_workbench"
-	originIM            = "external_im"
-	originWebhook       = "external_webhook"
-	originSchedule      = "schedule"
-	originMemory        = "memory_upkeep"
-	originBusinessEvent = "business_event"
+	externalMemoryAudience = "external"
+	originOwner            = "owner_workbench"
+	originIM               = "external_im"
+	originWebhook          = "external_webhook"
+	originSchedule         = "schedule"
+	originMemory           = "memory_upkeep"
+	originBusinessEvent    = "business_event"
 )
 
 func validRootOrigin(origin string) bool {
@@ -230,5 +231,4 @@ func admitWorkspaceOrigin(ctx context.Context, t *sql.Tx, call *callContext) {
       WHERE d.user_id=$1 AND d.session_id=$2 AND d.result_ref=$3 AND d.kind='task-question' AND d.status='accepted' AND i.bot_id=$4 AND i.status IN `+taskActive, call.Actor.UserID, call.Session, call.SourceMessageID, call.Bot).Scan(&call.SourceTaskID)
 	mustUnlessNoRows(errAnswer)
 	call.TaskID = call.SourceTaskID
-	return
 }

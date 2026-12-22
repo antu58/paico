@@ -12,7 +12,9 @@
 
 实体电脑的 `tool_login_start/tool_login_status/tool_login_cancel/tool_logout` 使用连接内 `request_id` 与 `tool_result` 配对。状态查询及取消另带 `session_id`。一次性挑战仅位于 `tool_login`，不属于 `tools`；终态清除挑战，登录或退出后主动更新心跳。
 
-## Worker 节点消息
+## 设备执行消息
+
+节点通过同一条连接报告多个执行实例（Worker）的状态。`node_id` 标识电脑，`worker_id` 标识一次执行。
 
 | 类型 | 载荷 |
 | --- | --- |

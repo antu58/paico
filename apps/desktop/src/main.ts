@@ -259,22 +259,17 @@ const runnerBinary = () =>
     process.resourcesPath,
     "node-runner" + (process.platform === "win32" ? ".exe" : ""),
   );
-const desktopSettingsPath = () => join(app.getPath("userData"), "desktop-settings.json");
 const currentReceiveDir = () => profile ? receiveDirectory(profile.path, app.getPath("downloads")) : app.getPath("downloads");
 async function changeReceiveDir(dir:string) {
   patchDesktopSettings((await accountProfile()).path,{receiveDir:dir});
-  await reloadRunningRunner();
-  return currentReceiveDir();
-}
-async function reloadRunningRunner() {
-  const active=runnerConfig;
-  if (runner && active) {
+  if (runner && runnerConfig) {
     // Keep the live configuration (including token refreshes) while stopping.
     const previous = runner;
     await terminateChild(previous);
     if (runner === previous) runner = null;
     await startRunner();
   }
+  return currentReceiveDir();
 }
 // The operating system version does not change during this app session.
 const osVersion = localOSVersion();
@@ -690,7 +685,7 @@ function installIpc() {
     });
     const updater = nodeUpdate.updater = new AppUpdater({
       drain: () => nodeUpdate.drain(),
-      gateway: () => gateway().replace(/\/+$/, ""), settings: desktopSettingsPath(),
+      gateway: () => gateway().replace(/\/+$/, ""), settings: join(app.getPath("userData"), "desktop-settings.json"),
       platform: process.platform === "darwin" ? "macos" : "windows",
       arch: process.arch, current: desktopBuild,
       target: { packaged: app.isPackaged, exe: process.execPath, userData: app.getPath("userData"), bundleId: loadBuildConfig(app.isPackaged).apple_bundle_id },

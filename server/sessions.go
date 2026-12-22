@@ -7,7 +7,6 @@ import (
 	"log"
 	"net/http"
 	"net/url"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -261,24 +260,6 @@ func (a *app) deleteSession(ctx context.Context, p actor, key string, op *asyncO
 		}
 	}
 	a.callsMu.Unlock()
-}
-
-func (a *app) chatRuntimePath(p actor, bot, key string, generations ...int) string {
-	generation := 0
-	if len(generations) > 0 {
-		generation = generations[0]
-	}
-	return filepath.Join(a.root, p.UserID, "bots", bot, "rpc", chatRuntimeKey(p, key, generation))
-}
-
-// Each conversation has its own namespace. Tool grants are added only after admission.
-func plainChatPayload(p actor, bot, key, name, persona, model, thinking, message string) map[string]any {
-	return map[string]any{
-		"user_id": p.UserID, "bot_id": bot, "session_key": digest("plain-chat|" + p.Subject + "|" + key),
-		"name": name, "persona": persona, "model": model, "thinking": thinking,
-		"message": message, "permission": "plain_chat", "skills": []any{},
-		"token": id() + id(),
-	}
 }
 
 func (a *app) finishPlainChat(p actor, key, turn, content, thinking string, succeeded bool, failureReason ...string) bool {

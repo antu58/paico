@@ -36,8 +36,6 @@ func deviceCapabilities(c *protocol.DeviceCapabilities, engines []string) protoc
 
 const nodeColumns = `user_id,id AS node_id,name,alias,online,last_seen,created_at,device_type,CASE WHEN device_type='cloud' THEN 'cloud' ELSE 'device' END AS kind,supports_agents,supports_file_transfer,supports_terminal,supports_remote_desktop,mcp_capabilities,metrics,default_worker_engine,agent_probes,os_version`
 
-func cleanOSVersion(v string) string { return protocol.CleanOSVersion(v) }
-
 func (a *app) registerDevice(w http.ResponseWriter, r *http.Request) {
 	p, i, ctx := who(r), readInput(w, r), r.Context()
 	nid := i.str("node_id")
@@ -49,7 +47,7 @@ func (a *app) registerDevice(w http.ResponseWriter, r *http.Request) {
 		SupportsRemoteDesktop: i.yes("supports_remote_desktop"), MCPCapabilities: i["mcp_capabilities"],
 	}, nil)
 	mobile := c.DeviceType == "ios" || c.DeviceType == "android"
-	osVersion := cleanOSVersion(configString(i, "os_version"))
+	osVersion := protocol.CleanOSVersion(configString(i, "os_version"))
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
 		require(!exists(ctx, t, "SELECT FROM agent_nodes WHERE user_id=$1 AND id=$2 AND host_protocol=1", p.UserID, nid), 409, "HOST_CHANGED: registered host")

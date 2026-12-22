@@ -84,20 +84,6 @@ func discoverEngine(configured map[string]engine, name string, localOnly bool) (
 	return e, true
 }
 
-func probeAgents(ctx context.Context, configured map[string]engine, versions, localOnly bool) []protocol.AgentProbeStatus {
-	return probeAgentsWithCache(ctx, configured, versions, localOnly, nil)
-}
-
-func probeAgentsWithCache(ctx context.Context, configured map[string]engine, versions, localOnly bool, cache *agyModelsCache) []protocol.AgentProbeStatus {
-	resolved := make(map[string]engine, len(externalEngines))
-	for _, name := range externalEngines {
-		if e, ok := discoverEngine(configured, name, localOnly); ok {
-			resolved[name] = e
-		}
-	}
-	return probeResolvedAgents(ctx, externalEngines, resolved, versions, localOnly, cache, nil)
-}
-
 func probeResolvedAgents(ctx context.Context, names []string, resolved map[string]engine, versions, localOnly bool, cache *agyModelsCache, box *toolbox) []protocol.AgentProbeStatus {
 	list := make([]protocol.AgentProbeStatus, len(names))
 	var wg sync.WaitGroup
@@ -613,15 +599,6 @@ func (b *boundedProbeOutput) Write(p []byte) (int, error) {
 }
 
 var probeVersion = regexp.MustCompile(`\b[0-9]+\.[0-9]+(?:\.[0-9]+)?(?:[-+][A-Za-z0-9.-]+)?\b`)
-
-func probeAgent(ctx context.Context, configured map[string]engine, name string, versions, localOnly bool) protocol.AgentProbeStatus {
-	return probeAgentWithCache(ctx, configured, name, versions, localOnly, nil)
-}
-
-func probeAgentWithCache(ctx context.Context, configured map[string]engine, name string, versions, localOnly bool, cache *agyModelsCache) protocol.AgentProbeStatus {
-	e, _ := discoverEngine(configured, name, localOnly)
-	return probeResolvedAgent(ctx, e, name, versions, localOnly, cache)
-}
 
 func probeResolvedAgent(ctx context.Context, e engine, name string, versions, localOnly bool, cache *agyModelsCache) protocol.AgentProbeStatus {
 	p := protocol.AgentProbeStatus{Engine: name, Status: "not_installed"}

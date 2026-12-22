@@ -41,7 +41,7 @@ func TestWorkerDecisionConversationLifecycle(t *testing.T) {
 	must(migrate(db))
 	user, bot, subject := id(), id(), "worker-decisions-owner"
 	p := actor{UserID: user, Subject: subject, Expires: time.Now().Add(time.Hour)}
-	a := &app{db: db, root: t.TempDir(), sourceSecret: strings.Repeat("r", 32), runtimeSecret: strings.Repeat("r", 32), nodes: map[string]*nodeConn{}, calls: map[string]callContext{}}
+	a := &app{db: db, root: t.TempDir(), sourceSecret: strings.Repeat("r", 32), nodes: map[string]*nodeConn{}, calls: map[string]callContext{}}
 
 	exec(ctx, db, "INSERT INTO users(id,subject) VALUES($1,$2)", user, subject)
 	seedTestHost(ctx, db, user)

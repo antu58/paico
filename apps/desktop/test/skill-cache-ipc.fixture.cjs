@@ -15,7 +15,7 @@ async function check(window){
   assert.deepEqual(await call("clearSkillCache"),{bytes:4,versions:1,protectedVersions:1,skippedVersions:0,skippedNodes:0,releasedBytes:4,clearedVersions:1});
   assert.equal((await call("skillCacheStats")).bytes,4);
   // Exercise the live stdin/stdout protocol with the real managed process.
-  // The loopback fixture deliberately never registers a worker connection.
+  // The loopback fixture deliberately never registers a node connection.
   const dir=join(require("../dist/runner-profile").runnerProfile(profile,settings.baseUrl,"a".repeat(32)).state,"skill-cache","b".repeat(32),"3");
   fs.mkdirSync(dir,{recursive:true});fs.writeFileSync(join(dir,"SKILL.md"),"body",{mode:0o400});fs.chmodSync(join(dir,"SKILL.md"),0o400);fs.chmodSync(dir,0o500);
   await call("configureRunner",{server:settings.baseUrl,user_id:"a".repeat(32),token:"fixture",agents:[]});

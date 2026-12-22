@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"net/http"
 	"sort"
@@ -107,20 +106,6 @@ func (r *chatStreamRegistry) cancelBot(user, bot string) {
 	for _, key := range keys {
 		r.finish(key.user, key.session, key.turn, "canceled", "")
 	}
-}
-
-// Register the stream while holding the account fence. A stop cannot miss a
-// stream registered after it cleared the exact turn.
-func (a *app) startChatStream(ctx context.Context, p actor, bot, session, turn string) bool {
-	started := false
-	tx(ctx, a.db, func(t *sql.Tx) {
-		userLock(ctx, t, p.UserID)
-		if exists(ctx, t, `SELECT 1 FROM bot_sessions s JOIN bots b ON (s.user_id,s.bot_id)=(b.user_id,b.id) WHERE s.user_id=$1 AND s.id=$2 AND s.active_turn_id=$3 AND s.bot_id=$4 AND s.status='running' AND s.deleting_at IS NULL AND b.deleted_at IS NULL AND b.deleting_at IS NULL`, p.UserID, session, turn, bot) {
-			a.chatStreams.start(a.liveBus, p.UserID, bot, session, turn)
-			started = true
-		}
-	})
-	return started
 }
 
 // Freeze the complete prefix (not only batches published to Redis) at the

@@ -32,11 +32,11 @@ func (d *deviceOperations) handleResource(m protocol.Message) {
 				reply.Error = d.resourceTarget(m, &reply)
 			}
 			if d.ctx.Err() == nil {
-				_ = d.conn.send(reply)
+				_ = d.conn.Send(reply)
 			}
 		})
 	default:
-		_ = d.conn.send(protocol.Message{Type: protocol.ResourceResult, RequestID: m.RequestID, Error: "BUSY"})
+		_ = d.conn.Send(protocol.Message{Type: protocol.ResourceResult, RequestID: m.RequestID, Error: "BUSY"})
 	}
 }
 
