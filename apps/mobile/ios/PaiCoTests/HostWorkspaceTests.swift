@@ -246,3 +246,77 @@ enum HostExample {
         XCTAssertFalse(String(reflecting: workspace.current).contains(marker))
     }
 }
+
+enum HostVectors {
+    struct HTTP: Decodable {
+        let path, method: String
+        let status: Int
+        let headers: [String:String]?
+    }
+    static func data(_ name: String) throws -> Data {
+        try Data(contentsOf: XCTUnwrap(Bundle(for: HostWorkspaceTests.self)
+            .url(forResource: name, withExtension: "json", subdirectory: "host-v1")))
+    }
+    static func http() throws -> [String:[String:Any]] {
+        try XCTUnwrap(JSONSerialization.jsonObject(with: data("http")) as? [String:[String:Any]])
+    }
+}
+
+extension HostWorkspaceTests {
+    func testFrozenHostVectors() async throws {
+        let examples = try HostVectors.http()
+        let decoder = JSONDecoder()
+        XCTAssertEqual(try decoder.decode([String:HostVectors.HTTP].self, from: HostVectors.data("http")).count, 53)
+        let workspace = Sample.connected()
+        for key in ["zero","attached","first","offline","disabled","managed","unknown_extension","zero_agents","complete","removed","unchanged"] {
+            let data = MockProtocol.json(try XCTUnwrap(examples[key]?["body"]))
+            try await workspace.refresh { _ in data }
+            let page = try XCTUnwrap(workspace.current, key)
+            XCTAssertFalse(page.onboarding.extensions?.permits(.acquire) == true)
+            if key == "first" || key == "managed" { XCTAssertTrue(page.onboarding.can_create_first) }
+            if key == "complete" {
+                let scope = try XCTUnwrap(workspace.memoryScope(botID: Sample.bot))
+                let memory = try await workspace.readMemory(scope) { path in
+                    XCTAssertEqual(examples["memory"]?["path"] as? String, path)
+                    return MockProtocol.json(try XCTUnwrap(examples["memory"]?["body"]))
+                }
+                XCTAssertTrue(memory.contains("周报"))
+            } else {
+                XCTAssertNil(workspace.memoryScope(botID: Sample.bot))
+                XCTAssertFalse(page.nodes.values.contains(where: \.canConfigureChat))
+            }
+        }
+        XCTAssertEqual(workspace.cursor, "next2")
+        var full = try XCTUnwrap(examples["complete"]?["body"] as? [String: Any])
+        var node = try XCTUnwrap((full["nodes"] as? [[String: Any]])?.first)
+        node.removeValue(forKey: "host_protocol")
+        full["nodes"] = [node]
+        XCTAssertThrowsError(try decoder.decode(HostPage.self, from: MockProtocol.json(full)))
+        node["host_protocol"] = 1
+        node.removeValue(forKey: "owned")
+        full["nodes"] = [node]
+        let unowned = try XCTUnwrap(decoder.decode(HostPage.self, from: MockProtocol.json(full)).snapshot?.nodes.values.first)
+        XCTAssertNil(unowned.capabilities)
+        XCTAssertFalse(unowned.canConfigureChat)
+        XCTAssertThrowsError(try decoder.decode(HostPage.self, from: MockProtocol.json(XCTUnwrap(examples["resync"]?["body"]))))
+        struct Events: Decodable {
+            struct Frame: Decodable {
+                let event: String
+                let data: WorkspaceEvent?
+                enum CodingKeys: CodingKey { case event, data }
+                init(from decoder: Decoder) throws {
+                    let c = try decoder.container(keyedBy: CodingKeys.self)
+                    event = try c.decode(String.self, forKey: .event)
+                    data = event == "ready" ? nil : try c.decode(WorkspaceEvent.self, forKey: .data)
+                }
+            }
+            let events: [Frame]
+        }
+        let events = try decoder.decode(Events.self, from: HostVectors.data("sse")).events
+        XCTAssertEqual(events.count, 15)
+        for frame in events where frame.event != "ready" { XCTAssertEqual(frame.event, frame.data?.type) }
+        struct Failure: Decodable { struct Body: Decodable { let code: String }; let body: Body }
+        let errors = try decoder.decode([Failure].self, from: HostVectors.data("errors"))
+        XCTAssertEqual(Set(errors.map(\.body.code)).count, 24)
+    }
+}
