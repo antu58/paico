@@ -396,7 +396,7 @@ export type ScheduledTask = {
 export type ScheduleLimits = { max_active: number; min_interval_hours: number };
 export const defaultScheduleLimits: ScheduleLimits = { max_active: 20, min_interval_hours: 12 };
 export type Workspace = {
-  default_upload_node_id?: string;
+  default_upload_node_id?: string | null;
   cloud_setup?: CloudSetup | null;
   account: Account | null;
   profile?: UserProfile;

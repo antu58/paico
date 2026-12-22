@@ -74,6 +74,8 @@ it("only advances a matching baseline and rejects malformed or stale whole batch
   for(const change of [{cursor:""},{host_schema_version:undefined},{host_schema_version:2},{resync_required:true},
     {nodes:undefined},{bots:undefined},{onboarding:undefined},{nodes:[...raw.nodes,...raw.nodes]},
     {bots:[...raw.bots,...raw.bots]},{bots:[{...raw.bots[0],host_epoch:1}]},
+    {nodes:[{...raw.nodes[0],host_bot_ids:[]}]},{nodes:[{...raw.nodes[0],host_bot_ids:[pai,"a".repeat(32)]}]},
+    {onboarding:{...raw.onboarding,stage:"first_pai_required",first_bot_id:null}},
     {nodes:[{...raw.nodes[0],host_protocol:0}]},{bots:[{...raw.bots[0],host_node_id:"gone"}]},
     {bots:[{...raw.bots[0],availability:"unknown"}]},{bots:[{...raw.bots[0],host_epoch:1.1}]}])
     expect(()=>decodeHosts({...raw,...change},state,true)).toThrow(InvalidHostSnapshot);
@@ -128,7 +130,7 @@ it("resyncs partial, missing version and expired deltas without publishing their
     throw Error(url);
   });
   const api=createRemoteApi("");
-  await api.load();
+  expect((await api.load()).default_upload_node_id).toBeNull();
   for(let i=0;i<3;i++)await api.sync!({domains:["nodes"]});
   expect(full).toBe(4);
   expect(params.map(p=>p.get("since"))).toEqual(Array(3).fill("opaque:Z+/="));

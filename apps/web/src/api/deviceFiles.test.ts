@@ -63,3 +63,12 @@ it("models worker storage and deletion fallback without creating attachment draf
   expect(updated.nodes.find(n=>n.type==="cloud")!.cloud_storage!.worker_used_bytes).toBe(cloud.cloud_storage!.worker_used_bytes+4);
   expect(updated.sessions[0].draft_attachments??[]).toHaveLength(0);expect(send).not.toHaveBeenCalled();
 });
+
+it("does not upload or prepare a transfer for an unset v1 destination",async()=>{
+  const state=previewSeed();
+  state.default_upload_node_id=null;
+  const prepare=vi.fn(),send=vi.fn(),uploadCloudFile=vi.fn();
+  await expect(uploadDeviceFile(file,{state,lang:"en",bot_id:"bot",session_id:"chat",
+    transfers:{send},api:{uploadCloudFile},prepare})).rejects.toThrow("Choose an upload device");
+  for(const fn of [prepare,send,uploadCloudFile])expect(fn).not.toHaveBeenCalled();
+});

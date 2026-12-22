@@ -106,7 +106,12 @@ function node(value: unknown) {
   const agents = attached ? list(n.agents ?? [],agent) : [];
   const probes = attached && !cloud ? list(n.agent_probes ?? [],probe) : [];
   unique(agents.map(a => a.id)); unique(agents.map(a => a.engine)); unique(probes.map(p => p.engine));
-  return {node_id:key, device_type:type, name:string(n.alias ?? "").trim() || string(n.name ?? ""),
+  return {node_id:key, device_type:type, owned:n.owned === true,
+    host_bot_ids:n.host_bot_ids === undefined ? undefined : unique(list(n.host_bot_ids,id)),
+    supports_file_transfer:n.supports_file_transfer === true, supports_terminal:n.supports_terminal === true,
+    supports_remote_desktop:n.supports_remote_desktop === true, supports_agents:n.supports_agents === true,
+    default_worker_engine:n.default_worker_engine == null || cloud ? null : string(n.default_worker_engine),
+    name:string(n.alias ?? "").trim() || string(n.name ?? ""),
     host_revision:attached ? required(n.host_revision) : null, host_attached:attached, host_configured:configured,
     host_ready:ready, all_agents_disabled:disabled, online, capabilities:caps,
     default_chat_engine:attached && n.default_chat_engine != null && (!cloud || n.default_chat_engine === "managed")
@@ -152,7 +157,10 @@ export function decodeHosts(raw: unknown, previous?: HostSnapshot, delta = false
   const old = new Map(previous?.bots.map(b=>[b.id,b]));
   for (const b of bots) {
     const host = byNode.get(b.host_node_id), before = old.get(b.id);
-    check(host?.host_attached && b.host_online === host.online);
+    check(host?.host_attached && host.host_configured && b.host_online === host.online);
+    check(!b.online || host.host_ready);
+    check(host.online || b.availability === "host_offline" || b.availability === "moving");
+    check(!host.host_bot_ids || host.host_bot_ids.includes(b.id));
     if (host.device_type === "cloud") {
       check(b.chat === null);
       if (b.effective_chat) {
@@ -165,10 +173,14 @@ export function decodeHosts(raw: unknown, previous?: HostSnapshot, delta = false
   }
   const configured = new Set(o.configured_host_node_ids), ready = new Set(o.ready_host_node_ids);
   check([...configured].every(k=>byNode.has(k)) && [...ready].every(k=>configured.has(k)));
-  for (const n of nodes) check(n.host_configured === configured.has(n.node_id) && n.host_ready === ready.has(n.node_id));
+  const byBot = new Map(bots.map(b=>[b.id,b.host_node_id]));
+  for (const n of nodes) {
+    check(n.host_configured === configured.has(n.node_id) && n.host_ready === ready.has(n.node_id));
+    check(!n.host_bot_ids || n.host_bot_ids.every(k => byBot.get(k) === n.node_id));
+  }
   check(o.setup_host_node_id === (o.configured_host_node_ids[0] ?? null));
   check(!configured.size || o.ever_configured);
-  check(o.first_bot_id ? bots.some(b=>b.id === o.first_bot_id) : !o.first_session_id);
+  check(o.first_bot_id ? bots.some(b=>b.id === o.first_bot_id) : !o.first_session_id && !bots.length);
   check(o.stage === (o.first_bot_id ? "complete" : configured.size ? "first_pai_required" : "host_required"));
   check(!o.can_create_first || (!o.first_bot_id && ready.size));
   return {cursor,onboarding:o,nodes,bots,default_upload_node_id};

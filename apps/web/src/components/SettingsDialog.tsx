@@ -34,7 +34,7 @@ type Props = {
   usage?: React.ReactNode;
   extensionEntries?: React.ReactNode;
   nodes?:Node[];
-  uploadTarget?:string;
+  uploadTarget?:string | null;
   setUploadTarget?:(target:string)=>Promise<boolean>;
   offline?: boolean;
 };
@@ -74,10 +74,11 @@ export function ProfilePreferences({lang, language, setLanguage, regionBusy, the
     {setUploadTarget&&<>
       <label className="profile-item upload-target">
         <FolderDown/><strong>{targetLabel}</strong>
-        <select aria-label={targetLabel} value={uploadTarget} disabled={offline||savingTarget} onChange={e=>void changeTarget(e.target.value)}>
+        <select aria-label={targetLabel} value={uploadTarget ?? ""} disabled={offline||savingTarget} onChange={e=>void changeTarget(e.target.value)}>
+          {uploadTarget===null&&<option value="" disabled>{t("选择设备","Choose")}</option>}
           <option value="cloud">{t("个人云空间","Personal Cloud Space")}</option>
           {computers.map(n=><option key={n.node_id} value={n.node_id}>{nodeDisplayName(n,lang)} · {n.online?t("在线","Online"):t("离线","Offline")}</option>)}
-          {uploadTarget!=="cloud"&&!computers.some(n=>n.node_id===uploadTarget)&&<option value={uploadTarget} disabled>{t("设备不可用","Device unavailable")}</option>}
+          {uploadTarget!==null&&uploadTarget!=="cloud"&&!computers.some(n=>n.node_id===uploadTarget)&&<option value={uploadTarget} disabled>{t("设备不可用","Device unavailable")}</option>}
         </select>
       </label>
     </>}

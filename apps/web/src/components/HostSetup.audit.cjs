@@ -73,6 +73,9 @@ async function audit(electron, origin) {
       await page.goto(origin+"/?scene=memory"+suffix+(wide?"":"&offline"));
       await page.locator(wide ? ".pai-memory" : "dialog [role=status]").waitFor();
       await shot(size+"-memory");
+      await page.goto(origin+"/?scene=destination"+suffix);
+      assert.equal(await page.locator(".upload-target select").inputValue(), "");
+      await shot(size+"-destination");
     }
   } finally { await app.close(); }
 }

@@ -76,7 +76,7 @@ type Row = { id: string; [key: string]: any }; // API wire rows are normalized a
 const isCloudNode = (n: Row) => n.node_id==="cloud" || n.device_type==="cloud" || n.kind==="cloud";
 type WorkspaceSnapshot = {
   host_schema_version?: unknown;
-  default_upload_node_id?: string;
+  default_upload_node_id?: string | null;
   cloud_setup?: CloudSetup | null;
   profile?: UserProfile;
   tasks?: TaskProjection["tasks"];
@@ -507,7 +507,8 @@ export function createRemoteApi(base: string): SkiffApi {
       account,
       cloud_setup: snapshot.cloud_setup === undefined ? previous.cloud_setup : snapshot.cloud_setup,
       profile,
-      default_upload_node_id:snapshot.default_upload_node_id??previous.default_upload_node_id??"cloud",
+      default_upload_node_id:hostState ? hostState.default_upload_node_id :
+        snapshot.default_upload_node_id??previous.default_upload_node_id??"cloud",
       avatar_pool,
       bots: mappedBots,
       collaborations: snapshot.collaborations ?? previous.collaborations,
