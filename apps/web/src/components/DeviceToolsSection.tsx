@@ -44,7 +44,7 @@ export function DeviceToolsSection({client,node,lang,offline}:Props) {
     return () => { window.removeEventListener("pagehide",close); unlisten?.(); invalidate(); };
   },[available,client,id]);
 
-  // A new cloud registration can be visible before the first tool snapshot.
+  // A new device can be visible before the first tool snapshot.
   // Fetch once for that gap only; later changes come through node.updated.
   useEffect(()=>{
     if (!available || node.tools?.length !== 0) return;
@@ -138,17 +138,17 @@ export function DeviceToolsSection({client,node,lang,offline}:Props) {
         <p>{t(`此设备将退出 @${dialog.account_label}。`,`This device will sign out of @${dialog.account_label}.`)}</p>
         <DialogActions><button type="button" className="secondary ghost" disabled={busy} onClick={close}>{t("取消","Cancel")}</button>
           <button type="button" className="primary danger" disabled={busy} onClick={()=>void logout(dialog)}>{t("断开","Disconnect")}</button></DialogActions>
-      </> : !error && <div className="cloud-login-card">
+      </> : !error && <div className="device-tool-login">
         {code && <>
-          <p className="cloud-help">{t("复制设备码，在 GitHub 授权页输入后返回。","Copy the code, enter it on GitHub, then return here.")}</p>
-          <div className="cloud-device-code"><code>{code}</code>
+          <p>{t("复制设备码，在 GitHub 授权页输入后返回。","Copy the code, enter it on GitHub, then return here.")}</p>
+          <div className="device-tool-code"><code>{code}</code>
             <button type="button" className="secondary ghost" onClick={()=>void copy(code)}><Copy size={14}/> {t("复制设备码","Copy code")}</button>
           </div>
-          <a className="primary cloud-auth-link" target="_blank" rel="noopener noreferrer" href={githubAuthorizationPage} onClick={e=>{if(client.mode==="preview")e.preventDefault();}}>{t("打开授权页","Open authorization page")}<ArrowUpRight size={15}/></a>
+          <a className="primary device-auth-link" target="_blank" rel="noopener noreferrer" href={githubAuthorizationPage} onClick={e=>{if(client.mode==="preview")e.preventDefault();}}>{t("打开授权页","Open authorization page")}<ArrowUpRight size={15}/></a>
         </>}
-        <p role="status" className="cloud-status"><span className="cloud-spinner"/>{code?t("等待授权…","Waiting for authorization…"):t("正在获取设备码…","Getting a code…")}</p>
+        <p role="status" className="device-auth-status"><span className="device-auth-spinner"/>{code?t("等待授权…","Waiting for authorization…"):t("正在获取设备码…","Getting a code…")}</p>
       </div>}
-      {error && <p role="alert" className="cloud-error">{error}</p>}
+      {error && <p role="alert" className="device-auth-error">{error}</p>}
       {error && !dialog.logged_in && <DialogActions><button type="button" className="secondary" onClick={()=>open(dialog)}>{t("重试","Try again")}</button></DialogActions>}
     </Modal>}
   </Section>;

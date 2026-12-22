@@ -193,7 +193,6 @@ extension AppState {
     }
     func resetWorkspace() {
         hosts?.reset(nil)
-        cloudDirectory.reset()
         deviceTools.detach()
 
         pendingPush = nil; pushNavigationRevision += 1
@@ -211,7 +210,6 @@ extension AppState {
         workspace = Workspace()
 
         zoneSync = nil
-        cloudRefresh += 1
 
         liveChatStreams = LiveChatStreams()
         for task in avatarPulseTasks.values { task.cancel() }

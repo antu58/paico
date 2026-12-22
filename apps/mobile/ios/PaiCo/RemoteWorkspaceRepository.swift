@@ -85,10 +85,6 @@ final class RemoteWorkspaceRepository: WorkspaceRepository {
         return response.session
     }
 
-    func cloud(_ state: AppState) -> any CloudClient {
-        return state.repository
-    }
-
     // MARK: - Files and avatars
 
     func discardFiles(_ state: AppState, sessionID: String) {}
@@ -99,10 +95,6 @@ final class RemoteWorkspaceRepository: WorkspaceRepository {
 
     func uploadTarget(_ state: AppState, id: String) async throws -> String {
         return try await state.repository.updateUploadTarget(id)
-    }
-
-    func uploadCloudFile(_ state: AppState, bytes: Data, name: String, size: Int64, sessionID: String, botID: String, uploadID: String) async throws -> DeviceFileRef {
-        return try await state.repository.uploadCloudFile(data: bytes, filename: name, botID: botID, sessionID: sessionID, clientUploadID: uploadID)
     }
 
     func sendFile(_ state: AppState, url: URL, computer: Node, name: String, size: Int64, uploadID: String) async throws -> DeviceFileRef {

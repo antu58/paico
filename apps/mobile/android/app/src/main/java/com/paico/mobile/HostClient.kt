@@ -64,8 +64,7 @@ internal class HostClient(val sync: HostSync, val endpoint: Endpoint, val extens
                         if (old != null) return old
                         val empty = Workspace(account = identity)
                         val history = runCatching { mergeWorkspace(empty, reply, full = true) }.getOrDefault(empty)
-                        return history.copy(cursor = null, defaultUploadNodeId = "", nodes = emptyList(), cloudSetup = null,
-                            bots = history.bots.map { it.copy(chat = null) })
+                        return history.copy(cursor = null, defaultUploadNodeId = "", nodes = emptyList())
                     }
                     HostResult.Applied -> Unit
                 }
@@ -78,8 +77,7 @@ internal class HostClient(val sync: HostSync, val endpoint: Endpoint, val extens
                     first = FirstState.Idle
                 }
                 failed = false
-                return merged.copy(defaultUploadNodeId = snapshot.defaultUploadNodeId.orEmpty(), cloudSetup = null,
-                    bots = merged.bots.map { it.copy(chat = null) },
+                return merged.copy(defaultUploadNodeId = snapshot.defaultUploadNodeId.orEmpty(),
                     nodes = merged.nodes.map { node ->
                         val host = snapshot.nodes.getValue(node.node_id)
                         val managed = host.deviceType == "cloud"

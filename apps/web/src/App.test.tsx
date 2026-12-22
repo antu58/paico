@@ -162,7 +162,6 @@ it.each(["web", "electron"])("syncs visible devices on entry, events, reconnect 
   const fixture = createPreviewApi(storage);
   bridge.apiOverride = fixture;
   const workspace = await fixture.load();
-  const agents=vi.spyOn(fixture,"executionAgents");
   let emit!: (event?: WorkspaceEvent) => void;
   fixture.subscribe = async (_user, _signal, change) => { emit = change; };
   let finish!: (value: Workspace) => void;
@@ -178,14 +177,12 @@ it.each(["web", "electron"])("syncs visible devices on entry, events, reconnect 
   expect(sync).toHaveBeenCalledOnce();
   expect(sync).toHaveBeenCalledWith(expect.objectContaining({domains:["nodes"]}));
   expect(host.querySelector(".context-sidebar .sidebar-head button:not(.mobile-close),.context-sidebar input:not([type=file])")).toBeNull();
-  expect(agents).not.toHaveBeenCalled();
   emit({type:"node.updated", event_id:"event", resource_type:"node", resource_id:"cloud",
     user_id:workspace.account!.user_id, payload:{}, occurred_at:new Date().toISOString()});
   emit({type:"cloud_storage.updated",event_id:"usage",resource_type:"workspace",resource_id:"cloud",
     user_id:workspace.account!.user_id,payload:{},occurred_at:new Date().toISOString()});
   await advance(25_000);
   expect(sync).toHaveBeenCalledOnce();
-  expect(agents).not.toHaveBeenCalled();
   await act(async () => finish(workspace));
   await advance(150);
   expect(sync).toHaveBeenCalledTimes(2);
@@ -193,7 +190,6 @@ it.each(["web", "electron"])("syncs visible devices on entry, events, reconnect 
   await act(async () => emit());
   await advance(150);
   expect(sync).toHaveBeenCalledTimes(3);
-  expect(agents).not.toHaveBeenCalled();
   if (platform === "electron") {
     await act(async () => { hideListeners.forEach(listener => listener()); });
   } else {
@@ -206,7 +202,6 @@ it.each(["web", "electron"])("syncs visible devices on entry, events, reconnect 
   await act(async () => { document.dispatchEvent(new Event("visibilitychange")); window.dispatchEvent(new Event("focus")); });
   await advance(100);
   expect(sync).toHaveBeenCalledTimes(4);
-  expect(agents).not.toHaveBeenCalled();
   await advance(25_150);
   expect(sync).toHaveBeenCalledTimes(4);
   await click(titleButton("项目"));
@@ -299,22 +294,19 @@ it("keeps an empty device list quiet and recovers on the next automatic sync", a
 
 describe("managed host", () => {
   beforeEach(()=>{ localStorage.clear();localStorage.setItem("skiff.language","en"); });
-  it("shows read-only agents without calling the old directory",async()=>{
-    const fixture=createPreviewApi(storage,0,"pool");
+  it("shows managed device details without physical controls",async()=>{
+    const fixture=createPreviewApi(storage,0);
     bridge.apiOverride=fixture;
-    const read=vi.spyOn(fixture,"executionAgents"),write=vi.spyOn(fixture,"updateExecutionAgent");
     await render();await click(titleButton("Devices"));
     const detail=host.querySelector(".node-detail-main")!;
     expect(detail.querySelector(".node-more,.node-add-agent,.working-folders,.cloud-agent-edit,.cloud-storage,.managed-cli")).toBeNull();
     expect(detail.textContent).not.toMatch(/Chat model|MCP servers|Account|API key/i);
-    expect(read).not.toHaveBeenCalled();
-    expect(write).not.toHaveBeenCalled();
   });
   it("lists an offline cloud computer alone without inferring capacity or device actions",async()=>{
-    const fixture=createPreviewApi(storage,0,"empty");
+    const fixture=createPreviewApi(storage,0);
     const workspace=await fixture.load();
     const cloud=workspace.nodes.find(node=>node.type==="cloud")!;
-    workspace.nodes=[{...cloud,online:false,cloud_storage:undefined,tools:[]}];
+    workspace.nodes=[{...cloud,online:false,tools:[]}];
     storage.setItem("skiff.preview.v2",JSON.stringify(workspace));
     fixture.load=async()=>workspace;
     bridge.apiOverride=fixture;
@@ -333,8 +325,8 @@ describe("managed host", () => {
     await click(titleButton("MCP servers"));
     expect(document.querySelector(".mcp-dialog")).toBeTruthy();
   });
-  it.each([390, 1440])("665 saves a Pai override including required thinking without offering inheritance at %ipx",async width=>{
-    const fixture=createPreviewApi(storage,0,"pool");
+  it.each([390, 1440])("saves a host model choice including required thinking without offering inheritance at %ipx",async width=>{
+    const fixture=createPreviewApi(storage,0);
     bridge.apiOverride=fixture;
     const updates=vi.spyOn(fixture,"mutate");
     await render(width);
@@ -1816,7 +1808,6 @@ describe("composer toolbar", () => {
   });
 
   it("exposes only attachment and send for both secretary and project members", async () => {
-    const loadModels = vi.spyOn(api, "chatResources");
     await render();
     const verify = () => {
       const bar = host.querySelector(".composer-bar")!;
@@ -1833,7 +1824,6 @@ describe("composer toolbar", () => {
     const css = readFileSync(stylesPath, "utf8");
     expect(css.match(/\.composer-bar\s*\{([^}]+)\}/)?.[1]).toContain("minmax(0, 1fr)");
     expect(css).not.toContain(".key-hint");
-    expect(loadModels).not.toHaveBeenCalled();
   });
   it("hides historical switch markers and member chat configuration without changing the cached history", async () => {
     const fixture = JSON.parse(localStorage.getItem("skiff.preview.v2")!);
@@ -2835,7 +2825,6 @@ it("does not expose or refresh retired usage on a shortcut or SSE",async()=>{
   let emit:(event?:WorkspaceEvent)=>void=()=>{};
   vi.spyOn(api as Required<SkiffApi>,"subscribe").mockImplementation(async (_user,_signal,listener)=>{emit=listener;});
   const load=vi.spyOn(api,"load");
-  const usage=vi.spyOn(api,"tokenUsage");
   localStorage.setItem("skiff.language","en");
   await render();
   await act(async()=>window.dispatchEvent(new KeyboardEvent("keydown",{key:",",ctrlKey:true,bubbles:true,cancelable:true})));
@@ -2843,7 +2832,7 @@ it("does not expose or refresh retired usage on a shortcut or SSE",async()=>{
   expect(dialog.textContent).not.toMatch(/Token Usage|Personal Cloud Space/);
   const loads=load.mock.calls.length;
   await act(async()=>{emit({event_id:"1",type:"token_usage.updated",user_id:"fixture",resource_type:"token_usage",resource_id:"fixture",occurred_at:"",payload:{}});});
-  expect(usage).not.toHaveBeenCalled();
+  expect(api).not.toHaveProperty("tokenUsage");
   expect(load).toHaveBeenCalledTimes(loads);
 });
 
@@ -5013,14 +5002,14 @@ describe("desktop local file references", () => {
   });
   it("reserves a new image draft once, submitting images and device receipts separately",async()=>{
     mockImageUrls();
-    const prepare=vi.spyOn(api,"prepareSession"),send=vi.spyOn(api,"send"),cloud=vi.spyOn(api,"uploadCloudFile");
+    const prepare=vi.spyOn(api,"prepareSession"),send=vi.spyOn(api,"send");
     await render();await click(titleButton("新建会话"));
     const id=selected();
     const form=host.querySelector<HTMLElement>(".composer")!;
     const file=new File(["test"],"report.pdf");
     await transfer(form,"drop",[file,file,new File([png],"photo.png",{type:"image/png"})]);
     expect(prepare).toHaveBeenCalledOnce();
-    expect(cloud).not.toHaveBeenCalled();expect(nodeApi.send).toHaveBeenCalledTimes(2);
+    expect(nodeApi.send).toHaveBeenCalledTimes(2);
     expect(host.querySelectorAll(".draft-local-file")).toHaveLength(2);
     await click(titleButton("发送消息"));
     expect(send.mock.calls[0][0]).toMatchObject({session_id:id,attachment_ids:[expect.any(String)],local_files:[
@@ -5028,11 +5017,11 @@ describe("desktop local file references", () => {
   });
   it("shows a local error and never switches to cloud when the selected computer is offline",async()=>{
     await api.mutate({type:"account.upload-target",node_id:"node-linux"});
-    const cloud=vi.spyOn(api,"uploadCloudFile"),image=vi.spyOn(api,"uploadAttachment");
+    const image=vi.spyOn(api,"uploadAttachment");
     await render();
     await transfer(host.querySelector(".composer")!,"drop",[new File(["notes"],"notes.txt")]);
     expect(document.querySelector(".toast [role=alert]")?.textContent).toContain("已离线");
-    expect(cloud).not.toHaveBeenCalled();expect(image).not.toHaveBeenCalled();
+    expect(nodeApi.send).not.toHaveBeenCalled();expect(image).not.toHaveBeenCalled();
   });
 });
 

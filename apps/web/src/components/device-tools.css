@@ -7,10 +7,35 @@
 .device-tool-account { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .device-tool-account i { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--success); margin-right: 6px; vertical-align: 1px; }
 .device-tool-modal { width: min(396px, calc(100vw - 32px)); overflow-wrap: anywhere; }
-.device-tool-modal .cloud-device-code code { flex: 1; justify-content: center; }
-.device-tool-modal .cloud-auth-link { justify-self: stretch; justify-content: center; }
+.device-tool-modal .modal-title h2 { display: flex; align-items: center; gap: 7px; }
+.device-tool-login { display: grid; gap: 10px; }
+.device-tool-code { display: flex; gap: 8px; }
+.device-tool-code code {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  justify-content: center;
+  padding: 6px 9px;
+  background: var(--surface);
+  border-radius: 7px;
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 15px;
+  letter-spacing: .06em;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+.device-tool-code button { flex: none; }
+.device-auth-link { justify-content: center; text-decoration: none; }
+.device-auth-error { color: var(--danger); margin: 10px 0 0; font-size: 13px; }
+.device-auth-status { display: flex; align-items: center; gap: 7px; color: var(--muted); margin: 0; font-size: 13px; }
+.device-auth-spinner { width: 13px; height: 13px; border: 1.5px solid var(--line-strong); border-top-color: var(--muted); border-radius: 50%; }
+@media (prefers-reduced-motion: no-preference) {
+  .device-auth-spinner { animation: device-auth-spin 1s linear infinite; }
+}
+@keyframes device-auth-spin { to { transform: rotate(360deg); } }
 @media (max-width: 600px) {
-  .device-tool > button, .device-tool-modal :is(.secondary,.cloud-auth-link) { min-height: 42px; }
+  .device-tool > button, .device-tool-modal :is(.secondary,.device-auth-link) { min-height: 42px; }
   .device-tool-name { flex-direction: column; align-items: stretch; }
-  .device-tool-modal .cloud-device-code { flex-wrap: wrap; }
+  .device-tool-modal .device-tool-code { flex-wrap: wrap; }
 }

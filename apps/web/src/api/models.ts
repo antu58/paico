@@ -1,6 +1,5 @@
 import type { DeviceTool, DeviceToolsApi } from "./deviceTools";
 export type { DeviceTool, ToolLogin } from "./deviceTools";
-import type { CloudExecutionApi, CloudSelection, CloudCatalog, CloudSetup } from "./cloudAgents";
 import type { SearchOptions, SearchResult } from "./search";
 import { nodeDisplayName } from "./nodeNames";
 import type { ConnectorKind, MemberConnector, MemberConnectorApi } from "./types";
@@ -27,8 +26,7 @@ export type ResetCreditOutcome = "reset"|"nothingToReset"|"noCredit"|"alreadyRed
 export type ResetCreditResult = Partial<ResetCredits> & {outcome:ResetCreditOutcome};
 export type AgentModel = { id: string; name?: string; owned_by?: string; is_default?: boolean; supported_thinking_levels?: string[]; default_thinking?: string };
 export type AgentModelList = { data: AgentModel[]; default_model?: string; default_thinking?: string };
-export type CloudUsage = {bot_used_bytes:number; worker_used_bytes:number; free_bytes:number; quota_bytes:number; used_bytes:number};
-export type ChatDefaults = {chat?:CloudSelection|null; chat_engine?:string | null; chat_model?:string | null; chat_thinking?:string | null};
+export type ChatDefaults = {chat_engine?:string | null; chat_model?:string | null; chat_thinking?:string | null};
 export type CLIAction = "install" | "update" | "cancel" | "uninstall";
 export type AgentCapability = {engine: AgentKind; supports_chat?: boolean; managed?:boolean; reason?:string; latest_version?:string; progress?:{action:CLIAction;bytes?:number;total?:number;error?:string}; interactive_approval?:boolean; found: boolean; runnable: boolean; available?: boolean; status?: "available"|"unavailable"|"not_installed"|"needs_login"|"ready"|"update_available"|"update_required"; version?: string; default_model?: string; default_thinking?: string; models?: AgentModel[]};
 export type Agent = { agent_id: string; record_id?: string; kind: AgentKind; enabled: boolean; name?: string; command?: string;auth_status?:"authenticated"|"unauthenticated"|"not_required";ready?:boolean;quota?:AgentQuota; model?: string | null; thinking?: string | null; runnable?:boolean; reason?:string };
@@ -56,9 +54,6 @@ export type Node = {
   supports_remote_desktop?: boolean;
   mcp_capabilities?: unknown[];
   owned?: boolean;
-  cloud_storage?: CloudUsage;
-  storage_used_bytes?: number;
-  storage_quota_bytes?: number;
   metrics?: NodeMetrics;
   working_folders?: string[];
 };
@@ -397,7 +392,6 @@ export type ScheduleLimits = { max_active: number; min_interval_hours: number };
 export const defaultScheduleLimits: ScheduleLimits = { max_active: 20, min_interval_hours: 12 };
 export type Workspace = {
   default_upload_node_id?: string | null;
-  cloud_setup?: CloudSetup | null;
   account: Account | null;
   profile?: UserProfile;
   /** An in-memory local shell while credentials or the network recover. */
@@ -423,14 +417,14 @@ export type Workspace = {
 };
 export type AvatarAsset={id:string;file_id:string;filename:string;protected:boolean;exclusive_to?:string};
 export type SessionPatch = Partial<
-  Pick<Session, "status" | "needs_you" | "title" | "chat">
+  Pick<Session, "status" | "needs_you" | "title">
 > & {has_unread?:boolean};
 export type Action =
   | { type: "account.upload-target"; node_id: string }
   | {type:"bot.create";description:string}
   | {type:"project.create";data:ProjectInput}
   | {type:"group.create";data:GroupInput}
-  | { type: "bot.profile"; bot_id:string; patch: {name:string} | {summary:string} | {chat:CloudSelection|null} }
+  | { type: "bot.profile"; bot_id:string; patch: {name:string} | {summary:string} }
   | { type: "bot.save"; bot: Bot }
   | { type: "bot.delete"; bot_id: string }
   | { type: "session.create"; session: Session }
@@ -486,15 +480,12 @@ export type SendMessage = ({
   delivery?: "queue" | "interrupt" | "enqueue";
   onAccepted?: (message: Message, session: Session) => void;
 };
-export type WorkspaceSyncOptions = { admission?: { session: Session; key: string; quote?: string }; cloudStorage?: boolean; signal?: AbortSignal; domains?: string[]; sessionIds?: string[]; history?: { id: string; before?: string; through?: string } };
+export type WorkspaceSyncOptions = { admission?: { session: Session; key: string; quote?: string }; signal?: AbortSignal; domains?: string[]; sessionIds?: string[]; history?: { id: string; before?: string; through?: string } };
 export type ActiveChatStream = { session_id: string; bot_id: string; turn_id: string; seq: number; text: string };
-export type TokenUsageGroup = {id: string; name: string; total_tokens: number; models: {model: string; series: string; total_tokens: number}[]};
-export type TokenUsage = {total_tokens?: number; bots: TokenUsageGroup[]; nodes: TokenUsageGroup[]};
-export interface SkiffApi extends MemberConnectorApi, CloudExecutionApi, DeviceToolsApi {
+export interface SkiffApi extends MemberConnectorApi, DeviceToolsApi {
   readHostMemory?: import("./hostMemory").ReadHostMemory;
   hostCommands?: ReturnType<typeof import("./hostCommands").hostCommands>;
   readonly hosts?: import("./hostSync").HostSync;
-  tokenUsage(days: number, signal: AbortSignal): Promise<TokenUsage>;
   mcp: import("./mcp").McpClient;
   secrets: import("./secrets").SecretClient;
   mode: "preview" | "remote";
@@ -521,7 +512,6 @@ export interface SkiffApi extends MemberConnectorApi, CloudExecutionApi, DeviceT
   installRecommendedSkill(id: string): Promise<Skill>;
   /** Current reference text, or null for a binary file. */
   skillReferenceContent?(skillId: string, path: string, signal?: AbortSignal): Promise<string | null>;
-  chatResources(signal?: AbortSignal): Promise<CloudCatalog>;
   triggerNodeUpdate(nodeId:string):Promise<{node_id:string;status:'checking'}>;
   manageNodeCLI(nodeId:string, engine:AgentKind, action:CLIAction):Promise<void>;
   probeNodeAgents(nodeId: string): Promise<AgentCapability[]>;
@@ -536,7 +526,6 @@ export interface SkiffApi extends MemberConnectorApi, CloudExecutionApi, DeviceT
   dismissNotification?(id: string): Promise<UserNotification>;
   /** Reserve an upload scope without adding an unused shell to history. */
   prepareSession(botId: string, sessionId: string): Promise<Session>;
-  uploadCloudFile(file: File, context: AttachmentContext & {session_id:string}): Promise<LocalFileRef>;
   uploadAttachment(file: File, context?: AttachmentContext): Promise<Attachment>;
   deleteAttachment(id: string): Promise<void>;
   attachmentContent(id: string, signal?: AbortSignal): Promise<Blob>;

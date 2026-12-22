@@ -826,7 +826,7 @@ private fun Chat(
                                         }
                                         else if (text != null) SharedMarkdown(text)
                                         message.resource?.let { card ->
-                                            key(model.cloudRepository, model.workspace.account?.user_id, conversation.id, card.id) {
+                                            key(model.activeRepository, model.workspace.account?.user_id, conversation.id, card.id) {
                                                 MessageResourceCard(model, conversation.id, card, text)
                                             }
                                         }
@@ -1139,8 +1139,7 @@ private fun MessageStatusFooter(model: AppModel, conversation: Conversation, mes
     if (message.replyFailed) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             val reason = message.error.ifBlank { message.text }.ifBlank { model.t("回复失败，请重试", "The reply failed. Try again.") }
-            val hint = deviceFailureHint(reason)?.let { model.t(it.first, it.second) }
-                ?: if (cliHint(reason.trimEnd('。'), false) != null) model.t("请检查设备上的智能体。", "Check the agent on the device.") else reason
+            val hint = deviceFailureHint(reason)?.let { model.t(it.first, it.second) } ?: reason
             Text(hint, color = linear.danger, style = MaterialTheme.typography.labelMedium)
             if (message.allowsRetry) {
                 LinearSecondaryButton(
@@ -1230,9 +1229,6 @@ private fun MemberDetails(
                     ProfileCard {
                         if (client != null) {
                             HostInfo(model, client, member.id) { memory = true }
-                        } else if (model.cloudRepository != null) {
-                            CloudChoice(model, member.id)
-                            ProfileDivider(icon = true)
                         }
                         MemberAddRow(model.t("技能", "Skills"), { PageGlyph(Page.Skills, 20.dp, linear.ink) }) {
                             MemberAddButton(model, model.t("添加技能", "Add skills"), "add-member-skills", !model.busy) { addSkill = true }
@@ -1246,11 +1242,6 @@ private fun MemberDetails(
                     MemberProfileFields(model, member, deleteMember)
                     HorizontalDivider(color = linear.border)
                     if (client != null) HostInfo(model, client, member.id) { memory = true }
-                    else {
-                        Heading(model.t("对话模型", "Chat model"))
-                        CloudChoice(model, member.id)
-                        HorizontalDivider(color = linear.border)
-                    }
                     MemberConnectors(model, member)
                     HorizontalDivider(color = linear.border)
                     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1748,7 +1739,7 @@ private fun ConversationExecutionCard(model: AppModel, sessionId: String, messag
             if (candidates.size == 1 && candidates.single().first == nodeId) Text(candidates.single().second)
             else if (candidates.isEmpty()) Text(model.t("暂无可用设备", "No available devices"), color = linear.danger)
             else Choice(model.t("设备", "Device"), nodeId, candidates, { nodeId = it; path = "" }, enabled = !model.busy)
-            val allowPath = if (model.preview) nodeId.isNotBlank() && nodeId !in setOf("cloud", "node-cloud")
+            val allowPath = if (model.preview) model.workspace.nodes.any { it.node_id == nodeId && it.isPhysical }
                 else snapshot?.nodes?.get(nodeId)?.capabilities?.workingFolders == true
             if (allowPath) {
                 Field(path, { path = it }, model.t("执行目录（选填）", "Execution directory (optional)"), enabled = !model.busy)

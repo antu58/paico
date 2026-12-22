@@ -199,11 +199,20 @@ extension AppState {
 
     private func lookup(_ send: LocalSend) async throws -> ChatMessage? {
         let path = sessionPath(send.sessionID, suffix: "/messages?")
-        let page: ItemsPage<RecoveryMessage> = try await repository.get(path + "client_message_id=" + HTTPClient.segment(send.id))
-        guard current(send), page.items.count == 1, let hit = page.items.first,
-              (hit.sessionID ?? send.sessionID) == send.sessionID, !hit.message.id.isEmpty,
-              send.matches(hit.message) else { return nil }
-        return hit.message
+        var query = "client_message_id=" + HTTPClient.segment(send.id)
+        var seen = Set<String>()
+        // Older servers may ignore the key and return a history page.
+        for _ in 0..<3 {
+            let page: ItemsPage<RecoveryMessage> = try await repository.get(path + query)
+            guard current(send) else { return nil }
+            let matches = page.items.filter {
+                ($0.sessionID ?? send.sessionID) == send.sessionID && !$0.message.id.isEmpty && send.matches($0.message)
+            }
+            if !matches.isEmpty { return matches.count == 1 ? matches[0].message : nil }
+            guard let cursor = page.next_before_cursor, !cursor.isEmpty, seen.insert(cursor).inserted else { break }
+            query = "message_limit=30&before_cursor=" + HTTPClient.segment(cursor)
+        }
+        return nil
     }
 
     // Merge only the matching user row. A concurrent SSE may already be newer.
@@ -211,8 +220,11 @@ extension AppState {
         let id = send.sessionID
         let result = await ChatRecovery.$deadline.withValue(Date().addingTimeInterval(5)) { () -> (Conversation, ChatMessage)? in
             if uncertain {
-                guard let user = try? await lookup(send), let row = chatConversation(id) else { return nil }
-                return (row, user)
+                do {
+                    if let user = try await lookup(send), let row = chatConversation(id) { return (row, user) }
+                } catch { return nil }
+                // A reply also depends on the current question and project version.
+                guard send.reply != nil else { return nil }
             }
             guard current(send), let fresh = try? await loadWorkspace(from: syncBase, refreshProjects: send.reply != nil, sessionIDs: [id]),
                   let row = fresh.sessions.first(where: { $0.id == id && $0.botID == send.bot.id }),
@@ -320,7 +332,7 @@ extension AppState {
                 switch error {
                 case SkiffError.http(let status, _): rejected = (400..<500).contains(status) && ![408, 429, 499].contains(status)
                 case SkiffError.expired, SkiffError.sessionEngineUnavailable, SkiffError.invalidInput,
-                     SkiffError.executionRoute, SkiffError.workspaceActionExpired, SkiffError.skillReferenced, is CloudFailure:
+                     SkiffError.executionRoute, SkiffError.workspaceActionExpired, SkiffError.skillReferenced:
                     rejected = true
                 default: rejected = false
                 }
@@ -375,7 +387,6 @@ extension AppState {
         next.next_before_cursor = local.next_before_cursor
         next.history_pending = local.history_pending
         // Admission can arrive from a prior engine after a settings receipt.
-        next.chat = local.chat
         next.chatEngine = local.chatEngine ?? summary.chatEngine
         next.chat_model = local.chat_model ?? summary.chat_model
         next.chat_thinking = local.chat_thinking ?? summary.chat_thinking

@@ -120,14 +120,11 @@ describe("chat reply",()=>{
   });
 });
 
-it("patches the upload preference, preserves it across unrelated deltas and sends a single multipart cloud file",async()=>{
+it("patches the upload preference, preserves it across unrelated deltas without falling back to a managed node",async()=>{
   const memory=new Map([["skiff.auth.session",JSON.stringify({token:"fixture",email:"fixture@test",expiresAt:Date.now()+900_000})]]);
   vi.stubGlobal("sessionStorage",{getItem:(k:string)=>memory.get(k)||null,setItem:(k:string,v:string)=>memory.set(k,v),removeItem:(k:string)=>memory.delete(k)});
-  const file=new File(["hello"],"hello.txt");
-  const ref={node_id:"cloud",device_name:"个人云空间",name:file.name,path:"/uploads/session/hello.txt",size_bytes:5,is_directory:false};
   let patched=false;
   const projection={...host.complete.body,nodes:[{...host.complete.body.nodes[0],owned:true,supports_file_transfer:true}]};
-  let uploadIntent:FormDataEntryValue|null=null;
   vi.stubGlobal("fetch",async(path:string,init:RequestInit)=>{
     if(path==="/api/me")return Response.json({user_id:"u",subject:"s"});
     if(path==="/api/v1/bot-avatars")return Response.json([]);
@@ -138,14 +135,7 @@ it("patches the upload preference, preserves it across unrelated deltas and send
       return Response.json({default_upload_node_id:"desk-1"});
     }
     if(path.startsWith("/api/v1/workspace/delta?"))return Response.json({...projection,cursor:"next",default_upload_node_id:patched?"desk-1":undefined});
-    expect(path).toBe("/api/v1/cloud/uploads");expect(init.method).toBe("POST");
-    const form=init.body as FormData;
-    expect((form.get("file") as File).name).toBe(file.name);
-    expect(form.get("session_id")).toBe("session");expect(form.get("bot_id")).toBe("bot");
-    expect(form.get("client_upload_id")).toBeTruthy();
-    if(!uploadIntent){uploadIntent=form.get("client_upload_id");throw new TypeError("lost reply");}
-    expect(form.get("client_upload_id")).toBe(uploadIntent);
-    return Response.json(ref,{status:201});
+    throw Error("Unexpected request "+path);
   });
   const {createRemoteApi}=await import("./remote"),api=createRemoteApi("");
   expect((await api.load()).default_upload_node_id).toBe("node-mac");
@@ -155,7 +145,6 @@ it("patches the upload preference, preserves it across unrelated deltas and send
   expect((await api.sync!({domains:["nodes"]})).default_upload_node_id).toBe("node-mac");
   expect((await api.mutate({type:"account.upload-target",node_id:"desk-1"})).default_upload_node_id).toBe("desk-1");
   expect(patched).toBe(true);
-  expect(await api.uploadCloudFile(file,{session_id:"session",bot_id:"bot"})).toEqual(ref);
 });
 
 it("reads and redeems Codex reset cards through the authenticated node-agent endpoints",async()=>{
@@ -207,11 +196,10 @@ it("rescans a remote server with the user bearer, caches only public probe field
   expect((await api.sync!({domains:["nodes"]})).nodes[0].agent_probes).toEqual(result);
 });
 
-it("preserves optional chat snapshots in workspace and session mutation snapshots", async () => {
+it("keeps engine metadata and discards account overrides in workspace and session mutation snapshots", async () => {
   const mem = new Map([["skiff.auth.session", JSON.stringify({token:"fixture",email:"fixture@test",expiresAt:Date.now()+900_000})]]);
   vi.stubGlobal("sessionStorage",{getItem:(k:string)=>mem.get(k)||null,setItem:(k:string,v:string)=>mem.set(k,v),removeItem:(k:string)=>mem.delete(k)});
   const chat={account_id:"oauth_google",model:"gemini-pro"};
-  const catalog={accounts:[{id:chat.account_id,provider:"google",status:"ready"}],chat};
   const row = {id:"locked",chat,bot_id:"bot",connector_kind:"wechat",connector_id:"a",external_chat_id:"external",closed_at:null,title:"Chat",chat_engine:"agy" as unknown,chat_model:"agy/old",chat_thinking:"low",messages:[{id:"marker",role:"system",content:"old switch",engine_switch:{from_engine:"codex",to_engine:"agy",to_model:"agy/old"}}]};
   const snapshot = {bots:[{id:"bot",chat,name:"Member",kind:"project"}],projects:[],groups:[],skills:[],nodes:[],items:[],workers:[],connectors:[],sessions:[
     row, {...row,id:"legacy",chat:null,chat_engine:undefined}, {...row,id:"blank",chat_engine:""}, {...row,id:"invalid",chat_engine:42},
@@ -220,10 +208,6 @@ it("preserves optional chat snapshots in workspace and session mutation snapshot
     if(path==="/api/me")return Response.json({user_id:"u",subject:"s"});
     if(path==="/api/v1/workspace?message_limit=30")return Response.json(snapshot);
     if(path==="/api/v1/bot-avatars")return Response.json([]);
-    if(path==="/api/v1/chat-resources") {
-      expect(init.method).toBe("GET");
-      return Response.json(catalog);
-    }
     if(path==="/api/v1/bots/bot/sessions") {
       expect(JSON.parse(String(init.body))).toEqual({session_id:"a".repeat(32)});
       const fresh = {...row,id:"a".repeat(32),chat_engine:null};
@@ -238,13 +222,11 @@ it("preserves optional chat snapshots in workspace and session mutation snapshot
   });
   const {createRemoteApi} = await import("./remote"), api = createRemoteApi("");
   const load = await api.load();
-  expect(load.bots[0].chat).toEqual(chat);
-  expect(load.sessions.find(s=>s.session_id==="locked")?.chat).toEqual(chat);
-  expect(load.sessions.find(s=>s.session_id==="legacy")?.chat).toBeNull();
+  expect(load.bots[0]).not.toHaveProperty("chat");
+  expect(load.sessions.find(s=>s.session_id==="locked")).not.toHaveProperty("chat");
   expect(Object.fromEntries(load.sessions.map(s=>[s.session_id,s.chat_engine])))
     .toEqual({locked:"agy",legacy:null,blank:null,invalid:null});
   expect(load.sessions.find(s=>s.session_id==="locked")?.messages[0].engine_switch).toEqual({from_engine:"codex",to_engine:"agy",to_model:"agy/old"});
-  expect(await api.chatResources()).toEqual(catalog);
   const created = await api.prepareSession("bot","a".repeat(32));
   expect(created.session_id).toBe("a".repeat(32));
   expect(created.chat_engine).toBeNull();
@@ -488,19 +470,15 @@ describe("CLI model and Worker settings wire contract",()=>{
         writes.push([path,init.method,JSON.parse(String(init.body))]);
         return Response.json({user_id:"user",preferred_timezone:"Asia/Shanghai"});
       }
-      if(path.startsWith("/api/v1/me/token-usage?")) {
-        expect(new URL(path,"https://example.test").searchParams.get("tz")).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone);
-        return Response.json({});
-      }
       writes.push(path);
       throw Error("Unexpected request "+path);
     });
     const {createRemoteApi}=await import("./remote"),api=createRemoteApi("");
     const workspace=await api.load(),loaded=workspace.nodes[0];
     expect(workspace.schedules.map(s=>s.timezone)).toEqual(["Europe/Paris",Intl.DateTimeFormat().resolvedOptions().timeZone]);
-    expect(loaded.cloud_storage).toBeUndefined();
+    expect(loaded).not.toHaveProperty("cloud_storage");
     used=30;
-    expect((await api.sync!({domains:["nodes"]})).nodes[0].cloud_storage).toBeUndefined();
+    expect((await api.sync!({domains:["nodes"]})).nodes[0]).not.toHaveProperty("cloud_storage");
     await expect(api.mutate({type:"node.agent.save",node_id:"cloud",agent:loaded.agents[0]})).rejects.toThrow();
     await expect(api.mutate({type:"node.default-worker",node_id:"cloud",engine:"agy"})).rejects.toThrow();
     await expect(api.mutate({type:"node.agent.enable",node_id:"cloud",engine:"agy",enabled:true})).rejects.toThrow();
@@ -511,7 +489,6 @@ describe("CLI model and Worker settings wire contract",()=>{
     await expect(api.resetCredits("cloud","id")).rejects.toThrow();
     await expect(api.consumeResetCredit("cloud","id","credit","key")).rejects.toThrow();
     await api.updateRegion!({preferred_timezone:"Asia/Shanghai"});
-    await api.tokenUsage(1,new AbortController().signal);
     memory.set("skiff.auth.session",JSON.stringify({token:"second-login",email:"other@example.test",expiresAt:Date.now()+60000}));
     await expect(api.updateRegion!({preferred_timezone:"Asia/Tokyo"})).rejects.toMatchObject({name:"AbortError"});
     expect(writes).toEqual([["/api/v1/me/profile","PATCH",{preferred_timezone:"Asia/Shanghai"}]]);
@@ -1278,4 +1255,42 @@ it("posts one empty object for a manual node update and preserves 409 reasons",a
   await expect(api.triggerNodeUpdate("test id")).rejects.toThrow("Invalid update response");
   await expect(api.consumeResetCredit("test id","agent",null,"one")).rejects.toMatchObject({status:401});
   expect(calls).toHaveBeenCalledTimes(5);
+});
+
+function authenticate() {
+  const memory = new Map([["skiff.auth.session",JSON.stringify({token:"fixture",email:"fixture@example.test",expiresAt:Date.now()+900_000})]]);
+  vi.stubGlobal("sessionStorage",{getItem:(key:string)=>memory.get(key)??null,setItem:(key:string,value:string)=>memory.set(key,value),removeItem:(key:string)=>memory.delete(key)});
+}
+
+it("blocks account-based chat overrides and creation without a host before any write",async()=>{
+  authenticate();
+  const fetcher=vi.fn();
+  vi.stubGlobal("fetch",fetcher);
+  const {createRemoteApi}=await import("./remote");
+  const api=createRemoteApi("");
+  for(const chat of [{account_id:"fixture",model:"other"},null]) {
+    const patch={name:"Name",title:"Title",chat};
+    await expect(api.mutate({type:"bot.profile",bot_id:"demo",patch})).rejects.toThrow();
+    await expect(api.mutate({type:"session.state",session_id:"demo",patch})).rejects.toThrow();
+  }
+  await expect(api.mutate({type:"bot.create",description:"test"})).rejects.toThrow();
+  expect(fetcher).not.toHaveBeenCalled();
+});
+
+it("ignores legacy cloud projections on full and incremental reads",async()=>{
+  authenticate();
+  const setup={setup_required:true};
+  const deltas=[{}, {cloud_setup:setup}, {cloud_setup:null}];
+  vi.stubGlobal("fetch",vi.fn(async(path:string)=>{
+    if(path==="/api/me")return Response.json({user_id:"fixture",subject:"fixture"});
+    if(path==="/api/v1/bot-avatars")return Response.json([]);
+    if(path==="/api/v1/workspace?message_limit=30")return Response.json({cursor:"first",cloud_setup:setup});
+    expect(path).not.toMatch(/cloud|token-usage|chat-resources/);
+    return Response.json({cursor:"next",...deltas.shift()});
+  }));
+  const {createRemoteApi}=await import("./remote");
+  const api=createRemoteApi("");
+  expect(await api.load()).not.toHaveProperty("cloud_setup");
+  for(let i=0;i<3;i++)expect(await api.sync!({domains:["nodes"]})).not.toHaveProperty("cloud_setup");
+  expect(api.hosts?.confirmed).toBeUndefined();
 });

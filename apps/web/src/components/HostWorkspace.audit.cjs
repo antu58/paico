@@ -126,7 +126,7 @@ async function audit(origin,electron) {
   page.on("request",request=>{
     const path=new URL(request.url()).pathname;
     if(path===v.create_first.path)attempts++;
-    if(/\/(cloud|chat-resources|token-usage|providers|cloud-storage)(\/|$)/.test(path))errors.push(path);
+    if(/\/(cloud|chat-resources|token-usage|providers|cloud-storage|cloud-providers)(\/|$)/.test(path))errors.push(path);
   });
   page.on("pageerror",e=>{console.error(e.message);errors.push(e.message);});
   await page.route("**/*",route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());

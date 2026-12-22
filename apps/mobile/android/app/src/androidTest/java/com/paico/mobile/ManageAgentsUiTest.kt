@@ -75,7 +75,7 @@ class ManageAgentsUiTest {
         ready { model.preview }
         compose.runOnIdle { model.page = Page.Nodes }
 
-        tag("node-row-cloud").assertIsDisplayed()
+        tag("node-row-cloud").assertDoesNotExist()
         select("demo-ios")
         tag("manage-agents").assertDoesNotExist()
         back()
@@ -99,7 +99,6 @@ class ManageAgentsUiTest {
             ready { mac().externalAgent(engine)?.enabled == true }
             tag("agent-switch-$engine").assertIsOn()
         }
-        tag("cloud-browser").assertDoesNotExist()
         shot("enabled")
         codex.performScrollTo().assertIsOn()
         codex.performClick()

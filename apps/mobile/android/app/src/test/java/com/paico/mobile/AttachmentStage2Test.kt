@@ -14,8 +14,9 @@ class AttachmentStage2Test {
     private val png = java.util.Base64.getDecoder().decode("iVBORw0KGgoAAAANSUhEUgAAACAAAAAYCAIAAAAUMWhjAAAASElEQVR4nGNQUrejKWIYRhaYOKZgotLuO+ShUQuoZoFfVAN5aJBZcO/xL+LRqAU0sWDop6KVW58Sg0ayBUM/kqljAY3Q0LcAADOfU6HrDV2+AAAAAElFTkSuQmCC")
 
     @Test fun attachmentOnlySendCancelAndCascadeRestoreQuota() = runBlocking {
-        val r = Repository(PreviewEndpoint(false), "test")
-        suspend fun used() = r.load().nodes.single { it.isCloud }.storage_used_bytes!!
+        val endpoint = PreviewEndpoint(false)
+        val r = Repository(endpoint, "test")
+        fun used() = endpoint.storageUsed
         val baseline = used()
         val bot = r.createMember("Research member")
         val session = r.createConversation(bot.id)
@@ -69,6 +70,12 @@ class AttachmentStage2Test {
         assertEquals(413, quota.status)
         assertEquals("CLOUD_STORAGE_QUOTA_EXCEEDED", quota.body.str("code"))
         assertEquals(5L * 1024 * 1024 * 1024, quota.body.str("quota_bytes").toLong())
+        val fresh = newDraftSessionId()
+        val rejectedFirst = runCatching { full.chatDelivery("bot-1", "hello", "", newSessionId = fresh,
+            clientMessageId = newDraftSessionId()) }.exceptionOrNull() as ApiFailure
+        assertEquals(413, rejectedFirst.status)
+        assertEquals("CLOUD_STORAGE_QUOTA_EXCEEDED", rejectedFirst.body.str("code"))
+        assertTrue(full.load().sessions.none { it.id == fresh })
     }
 
     @Test fun realHttpMultipartAndProtectedImageReadRotateBearerWithoutQueryOrRedirect() = runBlocking {

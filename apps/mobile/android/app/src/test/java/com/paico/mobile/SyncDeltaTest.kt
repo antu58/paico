@@ -26,7 +26,7 @@ class SyncDeltaTest {
 
     @Test fun devicesResumeAndCoalesceWithRealtimeEvents() = runBlocking {
         assertTrue((null as WorkspaceEvent?).refreshesNodes())
-        for (type in listOf("node.updated", "node.deleted", "cloud_storage.updated")) {
+        for (type in listOf("node.updated", "node.deleted")) {
             assertTrue(WorkspaceEvent("1", type, "n", json(), "").refreshesNodes())
         }
         val changes = SnapshotInvalidations()

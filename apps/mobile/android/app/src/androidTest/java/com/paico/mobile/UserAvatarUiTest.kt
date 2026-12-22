@@ -77,9 +77,9 @@ class UserAvatarUiTest {
             compose.waitUntil(10_000) { !model.loading && !model.busy }
             compose.runOnIdle {
                 model.changeLanguage(Language.zh)
-                model.enterPreview(PreviewEndpoint(false, cloudMode = CloudPreviewMode.Managed))
+                model.enterPreview(PreviewEndpoint(false))
             }
-            compose.waitUntil(10_000) { model.preview && model.workspace.cloudSetup != null && !model.busy }
+            compose.waitUntil(10_000) { model.preview && model.workspace.account != null && !model.busy }
             compose.runOnIdle {
                 model.page = Page.Me
                 model.uploadUserAvatarBytes(prepared.bytes, prepared.mimeType, prepared.filename)

@@ -92,16 +92,10 @@ class WebStyleRedesignScreenshotUiTest {
             shot(theme, "07-project-detail")
             compose.onNodeWithContentDescription("返回").performClick()
 
-            // 5. Devices: cloud storage 3-color bar + Mac Studio 3-col quota + Codex reset cards dialog
+            // 5. Devices: Mac Studio 3-col quota + Codex reset cards dialog
             compose.runOnIdle { model.page = Page.Nodes }
             compose.waitForIdle()
             if (!wide) shot(theme, "08-devices-list")
-            compose.onNodeWithTag("node-row-cloud").performClick()
-            compose.onNodeWithTag("storage-breakdown").assertIsDisplayed()
-            shot(theme, "09-device-cloud")
-            if (!wide) compose.onNodeWithContentDescription("返回").performClick()
-
-            compose.runOnIdle { model.page = Page.Nodes }
             compose.onAllNodesWithText("Mac Studio").onFirst().performClick()
             compose.waitForIdle()
             shot(theme, "10-device-worknode")

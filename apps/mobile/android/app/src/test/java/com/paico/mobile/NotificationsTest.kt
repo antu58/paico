@@ -200,7 +200,7 @@ class NotificationsTest {
         val endpoint = PreviewEndpoint(false)
         val repo = Repository(endpoint, "preview")
         val before = repo.load()
-        assertFalse(before.canDeleteNode(before.nodes.single { it.node_id == "cloud" }))
+        assertFalse(before.canDeleteNode(Node("managed", "Server", true, emptyList(), "cloud", owned = true)))
         assertTrue(before.canDeleteNode(before.nodes.single { it.node_id == "demo-mac" }))
         assertTrue(before.canDeleteNode(before.nodes.single { it.node_id == "demo-ios" }))
         val blocked = runCatching { repo.deleteNode("cloud") }.exceptionOrNull() as ApiFailure

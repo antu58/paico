@@ -1288,10 +1288,9 @@ internal fun UploadTargetSetting(model: AppModel) {
     val client = model.hosts
     val destinations = client?.extensions?.resolve(HostSlot.Destinations, client.sync)
     if (client != null && nodes.isEmpty() && destinations == null && id.isBlank()) return
-    val cloud = model.t("个人云空间", "Personal Cloud Space")
     fun label(node: Node) = "${node.displayName} · " + if (node.online) model.t("在线", "Online") else model.t("离线", "Offline")
     val selected = if (id.isBlank()) model.t("选择设备", "Choose")
-        else if (id == CLOUD_UPLOAD_TARGET && model.preview) cloud else nodes.find { it.node_id == id }?.let(::label)
+        else nodes.find { it.node_id == id }?.let(::label)
         ?: model.t("设备不可用", "Device unavailable")
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Box {
@@ -1309,7 +1308,6 @@ internal fun UploadTargetSetting(model: AppModel) {
             LinearDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
                 destinations?.invoke()
                 val defaults = when {
-                    model.preview -> listOf(CLOUD_UPLOAD_TARGET to cloud)
                     id.isNotEmpty() -> listOf("" to model.t("清除默认位置", "Clear default"))
                     else -> emptyList()
                 }

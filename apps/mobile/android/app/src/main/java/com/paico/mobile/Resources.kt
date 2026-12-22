@@ -450,12 +450,7 @@ internal fun NodeListCard(
                                 .padding(horizontal = 5.dp, vertical = 1.dp))
                     }
                 }
-                if (node.isCloud && model.hosts == null) {
-                    val usage = model.workspace.account?.cloud_storage?.takeIf { it.quota_bytes > 0 }
-                    Text(if (usage == null) model.t("云空间用量暂不可用", "Storage usage unavailable")
-                        else usage.usedLabel(model) + " / " + cloudStorageBytes(usage.quota_bytes),
-                        color = linear.secondary, style = MaterialTheme.typography.bodySmall)
-                } else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Box(Modifier.size(7.dp).drawBehind {
                         if (running) drawCircle(dot.copy(alpha = .12f), size.width * .86f)
                     }.background(dot, CircleShape).testTag("node-status-" + node.node_id))
@@ -490,12 +485,11 @@ internal fun DeviceHelpHeading(
     action: @Composable () -> Unit = {}
 ) {
     var open by remember(node.node_id) { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth().padding(start = if (node.isCloud) 12.dp else 0.dp),
-        verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
             Text(title, Modifier.weight(1f, fill = false),
-                style = if (node.isCloud) MaterialTheme.typography.bodySmall else MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                color = if (node.isCloud) linear.secondary else linear.ink)
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = linear.ink)
             IconButton(onClick = { open = true }) {
                 Box(Modifier.size(18.dp).border(1.4.dp, linear.secondary, CircleShape)
                     .clearAndSetSemantics { contentDescription = label }, contentAlignment = Alignment.Center) {
@@ -538,10 +532,8 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
     var stunDialog by remember { mutableStateOf(false) }
     val ops = model.nodeOperations
     val attached = client?.sync?.baseline?.nodes.orEmpty()
-    val cloud = model.workspace.nodes.firstOrNull { client == null && it.isCloud && !it.isTemporary && it.owned != false }
     fun visible(n: Node) = n.isPhysical || attached[n.node_id]?.attached == true
-    val node = model.workspace.nodes.find { it.node_id == selected && (visible(it) || it == cloud) }
-        ?: cloud?.takeIf { wide }
+    val node = model.workspace.nodes.find { it.node_id == selected && visible(it) }
     val owner = model.workspace.account?.let { it.subject to it.user_id }
     var updateOpen by remember(node?.node_id, node?.created_at, owner) { mutableStateOf(false) }
     var resetCardsAgent by remember(node?.node_id, node?.created_at, owner) { mutableStateOf<NodeAgent?>(null) }
@@ -604,7 +596,7 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
         val nodes = remember(model.workspace.nodes, english, attached) {
             val order = java.text.Collator.getInstance(if (english) java.util.Locale.ENGLISH else java.util.Locale.CHINESE)
             fun label(node: Node) = model.nodeDisplayName(node)
-            listOfNotNull(cloud) + model.workspace.nodes.filter(::visible).sortedWith(compareBy(order) { node: Node -> label(node) }.thenBy { it.node_id })
+            model.workspace.nodes.filter(::visible).sortedWith(compareBy(order) { node: Node -> label(node) }.thenBy { it.node_id })
         }
         if (nodes.isEmpty() && client == null) {
             if (!wide) PhysicalDevicesEmptyState(model)
@@ -650,7 +642,7 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
                         nodeDetailSections(n).forEach { section ->
                             when (section) {
                                 NodeDetailSection.DeviceInfo -> {
-                                    if (n.isCloud && client == null) CloudStorageCard(model) else Panel {
+                                    Panel {
                                         Heading(model.t("设备信息", "Device Info"))
                                         if (n.alias.isNotBlank() && n.displayName != n.name) {
                                             Text(
@@ -695,7 +687,7 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
                                     }
                                     if (!n.isCloud && ops != null) TransferPanel(model, transfers, transferIssues, ops.localNode, ops::cancel, ops::dismissIssue)
                                 }
-                                NodeDetailSection.ThirdPartyTools -> if (client == null || !n.isCloud && host?.owned == true) DeviceToolsSection(model, n)
+                                NodeDetailSection.ThirdPartyTools -> if (client == null || host?.owned == true) DeviceToolsSection(model, n)
                                 NodeDetailSection.Agents -> if (client != null && (n.isCloud || !canConfigure)) {
                                     val section = client.extensions.managedAgentSection(n.node_id, client.sync)
                                     val agents = attached[n.node_id]?.agents.orEmpty()
@@ -706,8 +698,6 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
                                             Text(agent.name.ifBlank { if (n.isCloud) model.t("托管智能体", "Managed agent") else agent.engine })
                                         }
                                     }
-                                } else if (n.isCloud) {
-                                    CloudPanel(model)
                                 } else Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                     DeviceHelpHeading(model, n, model.t("智能体", "Agents"),
                                         model.t("智能体使用说明", "About agents"),

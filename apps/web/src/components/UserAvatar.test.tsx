@@ -13,7 +13,6 @@ import { previewSeed } from "../api/seed";
 import { previewMcp } from "../api/previewMcp";
 import { previewSecrets } from "../api/secrets";
 import { previewDeviceTools } from "../api/deviceTools";
-import { createPreviewCloud } from "../api/previewCloud";
 
 const harness = vi.hoisted(() => ({
   apiOverride: undefined as SkiffApi | undefined,
@@ -247,9 +246,7 @@ describe("App end-to-end user avatar synchronization", () => {
     );
 
     harness.apiOverride = {
-      ...createPreviewCloud(undefined,()=>{}).api,
       ...previewDeviceTools(()=>[],()=>{}),
-      tokenUsage: async () => ({bots:[],nodes:[]}),
       mcp: previewMcp(),
       secrets: previewSecrets(),
       mode: "remote",
@@ -272,7 +269,6 @@ describe("App end-to-end user avatar synchronization", () => {
       listRecommendedSkills: vi.fn(async () => []),
       getRecommendedSkill: vi.fn(async () => { throw Error("unused"); }),
       installRecommendedSkill: vi.fn(async () => { throw Error("unused"); }),
-      chatResources: vi.fn(async () => ({ accounts: [], chat: null })),
       triggerNodeUpdate: vi.fn(),
       manageNodeCLI: vi.fn(),
       probeNodeAgents: vi.fn(async () => []),
@@ -293,7 +289,6 @@ describe("App end-to-end user avatar synchronization", () => {
       cancelWorker: vi.fn(async () => {}),
       cancelCollaboration: vi.fn(async () => {}),
       prepareSession: vi.fn(async () => { throw Error("unused"); }),
-      uploadCloudFile: vi.fn(async () => { throw Error("unused"); }),
       uploadAttachment: vi.fn(async () => { throw Error("unused"); }),
       deleteAttachment: vi.fn(async () => {}),
       attachmentContent: vi.fn(async () => new Blob()),

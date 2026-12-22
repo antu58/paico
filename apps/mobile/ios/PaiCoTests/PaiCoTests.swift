@@ -6,43 +6,6 @@ import CryptoKit
 import ImageIO
 @testable import PaiCo
 
-final class CloudAgentListTests: XCTestCase {
-    @MainActor func testSourceRows() async throws {
-        let preferences = Preferences(defaults: SkiffStorage(mode: .isolatedFresh).defaults)
-        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
-        let previous = scene.windows.first { $0.isKeyWindow }
-        let window = UIWindow(windowScene: scene)
-        defer { window.isHidden = true; previous?.makeKeyAndVisible() }
-        for language in [Language.zh, .en] {
-            preferences.language = language
-            let rows = [
-                CloudAgentRow(id: "a", name: "OpenAI", kind: "oauth_openai", model: "Model A", effort: preferences.text("高", "High"), enabled: true),
-                CloudAgentRow(id: "b", name: "OpenAI", kind: "oauth_openai", model: "Model B", effort: preferences.text("中", "Medium"), enabled: true),
-                CloudAgentRow(id: "c", name: "Google", kind: "oauth_google", model: "LongModelNameWithoutSpacesForTruncation", effort: preferences.text("高", "High"), enabled: false),
-                CloudAgentRow(id: "d", name: preferences.text("千问 · 自定义名称较长的团队来源", "An exceptionally long custom source name"),
-                              kind: "api_key", model: "Model C", effort: preferences.text("低", "Low"), enabled: true)
-            ]
-            for style in [UIUserInterfaceStyle.light, .dark] {
-                window.overrideUserInterfaceStyle = style
-                let content = CloudAgentList(rows: rows, defaultID: "a", failed: false, busy: false,
-                                             retry: { XCTFail() }, edit: { _ in XCTFail() }, apply: { _ in XCTFail() })
-                    .padding(15).frame(maxWidth: 740).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                    .background(ProfileStyle.canvas).environmentObject(preferences)
-                window.rootViewController = UIHostingController(rootView: content)
-                window.makeKeyAndVisible()
-                try await Task.sleep(for: .milliseconds(250))
-                let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
-                    XCTAssertTrue(window.drawHierarchy(in: window.bounds, afterScreenUpdates: true))
-                }
-                let shot = XCTAttachment(image: image)
-                shot.name = "agents-\(language.rawValue)-\(style == .dark ? "dark" : "light")"
-                shot.lifetime = .keepAlways
-                add(shot)
-            }
-        }
-    }
-}
-
 final class AppUpdateTests: XCTestCase {
     private func update(_ link: String, forced: Bool = false) throws -> AppUpdate {
         try JSONDecoder().decode(AppUpdate.self, from: Data("""
@@ -336,19 +299,18 @@ final class ChatDeviceFilesTests: XCTestCase {
         XCTAssertEqual(try apply(#"{"cursor":"c-2"}"#, to: unavailable).defaultUploadNodeID, "missing")
         XCTAssertEqual(try apply(#"{"default_upload_node_id":"cloud"}"#, to: unavailable).defaultUploadNodeID, "cloud")
         let nodes = Workspace.preview(chinese: false).nodes
+        XCTAssertFalse(nodes.contains(where: \.isCloud))
         XCTAssertEqual(Set(nodes.filter(\.isUploadComputer).map(\.id)), ["preview-mac", "preview-server"])
     }
 
-    @MainActor func testStrictReceiptsWindowsAndLocalizedErrors() throws {
+    @MainActor func testStrictReceiptsWindowsAndHistoricalDeviceNames() throws {
         let sid = "0123456789abcdef0123456789abcdef"
-        let file = DeviceFileRef(node_id: "cloud", device_name: "个人云空间", name: "Notes (1).txt",
+        var file = DeviceFileRef(node_id: "cloud", device_name: "Studio", name: "Notes (1).txt",
                                  path: "/uploads/\(sid)/Notes (1).txt", size_bytes: 12, is_directory: false)
-        XCTAssertEqual(file.displayDevice(chinese: true), "个人云空间")
-        XCTAssertEqual(file.displayDevice(chinese: false), "Personal Cloud Space")
-        XCTAssertEqual(try file.validatedCloud(sessionID: sid, size: 12), file)
-        XCTAssertThrowsError(try file.validatedCloud(sessionID: sid, size: 13))
-        var invalid = file; invalid.name = "../x"
-        XCTAssertThrowsError(try invalid.validatedCloud(sessionID: sid, size: 12))
+        XCTAssertEqual(file.displayDevice(chinese: true), "Studio")
+        file.device_name = ""
+        XCTAssertEqual(file.displayDevice(chinese: true), "云电脑")
+        XCTAssertEqual(file.displayDevice(chinese: false), "Cloud Computer")
         var peer = FileTransfer(id: "peer", target_node_id: "desk", file_size: 12, status: "completed", saved_path: #"C:\Downloads\Notes (1).txt"#)
         let received = try DeviceFileRef.received(peer, nodeID: "desk", deviceName: "Studio", size: 12)
         XCTAssertEqual(received.path, peer.saved_path)
@@ -357,11 +319,6 @@ final class ChatDeviceFilesTests: XCTestCase {
         XCTAssertThrowsError(try DeviceFileRef.received(peer, nodeID: "different", deviceName: "Studio", size: 12))
         peer.saved_path = "Downloads/relative.txt"
         XCTAssertThrowsError(try DeviceFileRef.received(peer, nodeID: "desk", deviceName: "Studio", size: 12))
-        XCTAssertTrue(AppState.cloudUploadMessage(SkiffError.http(413, "CLOUD_STORAGE_QUOTA_EXCEEDED"), chinese: true).contains("云空间不足"))
-        XCTAssertTrue(AppState.cloudUploadMessage(SkiffError.http(413, "ATTACHMENT_TOO_LARGE"), chinese: false).contains("20 MB"))
-        XCTAssertTrue(AppState.cloudUploadMessage(SkiffError.http(429, ""), chinese: false).contains("busy"))
-        XCTAssertTrue(AppState.cloudUploadMessage(SkiffError.http(503, ""), chinese: false).contains("unavailable"))
-        XCTAssertTrue(AppState.cloudUploadMessage(SkiffError.http(507, ""), chinese: false).contains("full"))
     }
 
     @MainActor func testChatTransferTerminalSnapshotResumesOnceAndRemovesOnlyStagedFile() async throws {
@@ -423,6 +380,7 @@ final class ChatDeviceFilesTests: XCTestCase {
                               origin: gateway.origin, refreshToken: "refresh", clientID: gateway.clientID)
         let sid = "0123456789abcdef0123456789abcdef", bytes = Data("fixture".utf8)
         var status = 201
+        defer { MockProtocol.respond = nil }
         MockProtocol.respond = { request in
             XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer fixture")
             switch request.url?.path {
@@ -430,15 +388,15 @@ final class ChatDeviceFilesTests: XCTestCase {
                 XCTAssertEqual(request.httpMethod, "PATCH")
                 XCTAssertEqual(try JSONSerialization.jsonObject(with: body(request)) as? [String: String], ["node_id": "desk"])
                 return (200, MockProtocol.json(["default_upload_node_id": "desk"]))
-            case "/api/v1/cloud/uploads":
+            case "/api/v1/attachments":
                 XCTAssertEqual(request.httpMethod, "POST")
                 let multipart = String(decoding: body(request), as: UTF8.self)
                 for part in [#"name="file""#, #"filename="Brief.txt""#, #"name="session_id""#, sid, #"name="bot_id""#, "fixture"] {
                     XCTAssertTrue(multipart.contains(part))
                 }
                 if status != 201 { return (status, MockProtocol.json(["code": "CLOUD_STORAGE_QUOTA_EXCEEDED"])) }
-                return (201, MockProtocol.json(DeviceFileRef(node_id: "cloud", device_name: "个人云空间", name: "Brief.txt",
-                    path: "/uploads/\(sid)/Brief.txt", size_bytes: Int64(bytes.count), is_directory: false).fields))
+                return (201, try JSONEncoder().encode(Attachment(id: "one", filename: "Brief.txt", mime_type: "text/plain",
+                    size_bytes: Int64(bytes.count), kind: "file", content_url: "/api/v1/attachments/one/content")))
             default: XCTFail("Unexpected request"); return (500, Data())
             }
         }
@@ -447,11 +405,11 @@ final class ChatDeviceFilesTests: XCTestCase {
         let repo = Repository(auth: auth)
         let pref = try await repo.updateUploadTarget("desk")
         XCTAssertEqual(pref, "desk")
-        let ref = try await repo.uploadCloudFile(data: bytes, filename: "Brief.txt", botID: "bot", sessionID: sid, clientUploadID: "one")
-        XCTAssertEqual(ref.path, "/uploads/\(sid)/Brief.txt")
+        let ref = try await repo.uploadAttachment(data: bytes, filename: "Brief.txt", mime: "text/plain", botID: "bot", sessionID: sid, clientUploadID: "one")
+        XCTAssertEqual(ref.filename, "Brief.txt")
         status = 413
         do {
-            _ = try await repo.uploadCloudFile(data: bytes, filename: "Brief.txt", botID: "bot", sessionID: sid, clientUploadID: "two")
+            _ = try await repo.uploadAttachment(data: bytes, filename: "Brief.txt", mime: "text/plain", botID: "bot", sessionID: sid, clientUploadID: "two")
             XCTFail("Expected a typed quota error")
         } catch { XCTAssertEqual(error as? SkiffError, .http(413, "CLOUD_STORAGE_QUOTA_EXCEEDED")) }
     }
@@ -466,7 +424,12 @@ final class ChatDeviceFilesTests: XCTestCase {
         let file = storage.temporaryDirectory.appendingPathComponent("Brief.txt")
         try Data("fixture".utf8).write(to: file)
         defer { try? FileManager.default.removeItem(at: file) }
-        let initial = app.workspace.account?.cloud_storage?.worker_used_bytes ?? 0
+        app.workspace.defaultUploadNodeID = "missing"
+        let missing = try XCTUnwrap(app.captureUpload(botID: bot.id, sessionID: sid))
+        await app.uploadPickedFiles([file], picked: missing)
+        XCTAssertEqual(app.workspace.defaultUploadNodeID, "missing")
+        XCTAssertTrue(app.drafts(for: sid).isEmpty)
+        XCTAssertNotNil(app.fileUploadError(sid))
 
         await app.changeUploadTarget("preview-server")
         let offline = try XCTUnwrap(app.captureUpload(botID: bot.id, sessionID: sid))
@@ -475,7 +438,6 @@ final class ChatDeviceFilesTests: XCTestCase {
         XCTAssertNotNil(app.fileUploadError(sid))
         XCTAssertTrue(app.drafts(for: sid).isEmpty)
         XCTAssertNil(app.newChatDraft(for: sid)?.shell)
-        XCTAssertEqual(app.workspace.account?.cloud_storage?.worker_used_bytes, initial)
 
         XCTAssertEqual(app.workspace.defaultUploadNodeID, "preview-server")
         await app.changeUploadTarget("")
@@ -489,7 +451,7 @@ final class ChatDeviceFilesTests: XCTestCase {
         XCTAssertEqual(app.drafts(for: sid).compactMap(\.deviceFile).map(\.name), ["Brief.txt", "Brief (1).txt", "Brief (2).txt"])
         XCTAssertNil(app.newChatDraft(for: sid)?.shell)
         XCTAssertEqual(app.drafts(for: sid).last?.deviceFile?.path, "/Downloads/Brief (2).txt")
-        XCTAssertEqual(app.workspace.account?.cloud_storage?.worker_used_bytes, initial)
+        XCTAssertTrue(app.drafts(for: sid).allSatisfy { $0.deviceFile?.node_id == "preview-mac" })
 
         let desktop = try XCTUnwrap(app.workspace.nodes.first { $0.id == "preview-mac" })
         let deleted = await app.deleteNode(desktop)
@@ -504,196 +466,12 @@ final class ChatDeviceFilesTests: XCTestCase {
     }
 }
 
-final class CloudPreferencesTests: XCTestCase {
-    func test665OnlyAvailableProvidersAreSelectable() throws {
-        let data = Data(#"{"accounts":[{"id":"oauth_google","kind":"oauth_google","display_name":"Google","status":"ready"},{"id":"key_demo","name":"Studio","provider":"openai","status":"disabled"}]}"#.utf8)
-        let catalog = try JSONDecoder().decode(CloudCatalog.self, from: data)
-        XCTAssertEqual(catalog.accounts.filter(\.usable).map(\.id), ["oauth_google"])
-    }
-
-    @MainActor private func cloudRepository() async throws -> Repository {
-        let gateway = try Gateway("https://fixture.example.invalid")
-        let store = MemoryStore()
-        try store.write(.init(token: "synthetic-owner", email: "fixture@example.test",
-            expiresAt: .now.addingTimeInterval(3600), origin: gateway.origin, clientID: gateway.clientID))
-        let auth = AuthService(gateway: gateway, store: store, transport: MockProtocol.session())
-        _ = try await auth.restore()
-        return Repository(auth: auth)
-    }
-
-    func test698ExecutionContract() throws {
-        let decoder = JSONDecoder()
-        XCTAssertThrowsError(try decoder.decode(ExecutionDirectory.self, from: Data(#"{"accounts":[]}"#.utf8)))
-        let bytes = Data(#"{"all_disabled":true,"agents":[{"id":"a","kind":"api_key","display_name":"Team","enabled":false,"is_default":false,"model":"old","thinking":{"state":"unknown"},"status":"invalid"}]}"#.utf8)
-        let data = try decoder.decode(ExecutionDirectory.self, from: bytes).checked()
-        XCTAssertFalse(data.agents[0].enabled)
-        // Withdrawing the last active source may leave only individually disabled rows.
-        XCTAssertNoThrow(try ExecutionDirectory(all_disabled: false, agents: data.agents).checked())
-        var active = data.agents[0]
-        active.enabled = true
-        active.is_default = true
-        XCTAssertThrowsError(try ExecutionDirectory(all_disabled: true, agents: [active]).checked())
-        XCTAssertEqual(ExecutionChange.replace("a", "b").fields["next_default_id"] as? String, "b")
-        XCTAssertEqual(ExecutionChange.disableLast("a").fields["confirm_disable_all"] as? Bool, true)
-        XCTAssertNil(ExecutionChange.configure(.init(account_id: "a", model: "fixed")).fields["thinking"])
-    }
-
-    @MainActor func test698ExecutionTransport() async throws {
-        defer { MockProtocol.respond = nil }
-        let repo = try await cloudRepository()
-        var writes = 0
-        MockProtocol.respond = { request in
-            XCTAssertEqual(request.value(forHTTPHeaderField: "Cache-Control"), "no-store")
-            if request.httpMethod == "GET" {
-                XCTAssertEqual(request.url?.path, "/api/v1/cloud/agents")
-                XCTAssertEqual(request.url?.query, "view=execution")
-                return (200, MockProtocol.json(["all_disabled": false, "agents": []]))
-            }
-            XCTAssertEqual(request.httpMethod, "PATCH")
-            XCTAssertEqual(request.url?.path, "/api/v1/cloud/preferences")
-            XCTAssertNil(request.url?.query)
-            let fields = (try? JSONSerialization.jsonObject(with: body(request))) as? [String: [String: String]]
-            XCTAssertEqual(fields, ["agent": ["account_id": "a", "model": "m", "thinking": "off"]])
-            writes += 1
-            return writes == 1 ? (204, Data()) : (200, Data("{}".utf8))
-        }
-        let list = try await repo.executionAgents()
-        XCTAssertTrue(list.agents.isEmpty)
-        let change = ExecutionChange.configure(.init(account_id: "a", model: "m", thinking: "off"))
-        try await repo.updateAgent(change)
-        do { try await repo.updateAgent(change); XCTFail("Unexpected acknowledgement") }
-        catch SkiffError.invalidResponse {}
-        XCTAssertEqual(writes, 2)
-    }
-
-    func test691SafeNameAndRequiredThinking() throws {
-        let data = Data(#"{"accounts":[{"id":"key_demo","name":"unsafe","provider":"google","status":"ready","kind":"api_key","display_name":"Lab · A"}],"effective_bot_chat":{"status":"ready","inherited":true,"account_id":"key_demo","source_kind":"api_key","source_display_name":"Lab · A","model":"same","thinking":{"state":"explicit","value":"off"}}}"#.utf8)
-        let catalog = try JSONDecoder().decode(CloudCatalog.self, from: data)
-        XCTAssertEqual(catalog.accounts.first?.display_name, "Lab · A")
-        XCTAssertEqual(catalog.accounts.first?.kind, "api_key")
-        let chat = CloudTarget.bot("a")
-        var model = CloudModel(id: "same", thinking: ["high", "off", "low"],
-                               chat_thinking: .init(state: "auto", value: "low"), exec_thinking: .init(state: "provider_default"))
-        var current = try XCTUnwrap(catalog.effective(chat))
-        let explicit = model.initial(chat, source: "key_demo", effective: current)
-        XCTAssertEqual(explicit.fields["thinking"], "off")
-        XCTAssertTrue(model.accepts(chat, explicit))
-        XCTAssertEqual(model.initial(chat, source: "other", effective: current).thinking, "low")
-        XCTAssertNil(model.initial(.exec, source: "other", effective: nil).thinking)
-        let blank = CloudSelection(account_id: "key_demo", model: "same")
-        XCTAssertFalse(model.accepts(.exec, blank))
-        XCTAssertFalse(model.accepts(chat, blank))
-        current = .init(status: "ready", inherited: true, account_id: "key_demo", source_kind: "api_key",
-                        source_display_name: "Lab", model: "same", thinking: .init(state: "provider_default"))
-        XCTAssertNil(model.initial(chat, source: "key_demo", effective: current).thinking)
-        let invalid = CloudEffective(status: "invalid", inherited: false, account_id: "key_demo", source_kind: "api_key",
-                                     source_display_name: "Lab", model: "same", thinking: .init(state: "unknown"))
-        XCTAssertFalse(model.accepts(chat, model.initial(chat, source: "key_demo", effective: invalid)))
-        XCTAssertTrue(model.accepts(chat, .init(account_id: "key_demo", model: "same", thinking: "high")))
-        model.thinking = ["high"]
-        XCTAssertNil(model.initial(chat, source: "key_demo", effective: catalog.effective(chat)).thinking)
-        XCTAssertFalse(model.accepts(chat, explicit))
-        model.thinking = nil
-        model.chat_thinking = .init(state: "unknown")
-        XCTAssertFalse(model.accepts(chat, blank))
-        model.chat_thinking = .init(state: "unsupported")
-        XCTAssertTrue(model.accepts(chat, blank))
-        XCTAssertFalse(model.accepts(chat, explicit))
-        model.exec_thinking = .init(state: "auto", value: "off")
-        XCTAssertTrue(model.accepts(.exec, blank))
-        XCTAssertNil(model.initial(.exec, source: "key_demo", effective: nil).fields["thinking"])
-    }
-
-    @MainActor func testDirectorySharesRequestsAndDropsOldRevisions() async throws {
-        let client = PreviewCloudClient()
-        let cache = CloudDirectory()
-        var clock = ContinuousClock.now
-        cache.directories.now = { clock }
-        let key = CloudDirectory.Key(id: "oauth_google", revision: "one", execution: false)
-        let first = Task { try await cache.models(key, client: client) }
-        _ = try await cache.models(key, client: client)
-        _ = try await first.value
-        clock += .seconds(59)
-        _ = try await cache.models(key, client: client)
-        XCTAssertEqual(client.modelReads, 1)
-        clock += .seconds(1)
-        XCTAssertNil(cache.directories.cached(key, fresh: true))
-        XCTAssertNotNil(cache.directories.cached(key))
-        clock += .seconds(240)
-        XCTAssertNil(cache.directories.cached(key))
-        _ = try await cache.models(key, client: client)
-        _ = try await cache.models(.init(id: key.id, revision: "two", execution: false), client: client)
-        _ = try await cache.models(.init(id: key.id, revision: "one", execution: true), client: client)
-        _ = try await cache.models(key, client: client, force: true)
-        XCTAssertEqual(client.modelReads, 5)
-        for target in [CloudTarget.bot("a"), .exec, .bot("b"), .bot("a")] {
-            _ = try await cache.catalog(target, client: client)
-        }
-        XCTAssertEqual(client.catalogReads, 3)
-        cache.summaries.invalidate(.bot("a"))
-        XCTAssertNil(cache.summaries.cached(.bot("a"), fresh: true))
-        XCTAssertNotNil(cache.summaries.cached(.bot("b"), fresh: true))
-        cache.reset()
-        XCTAssertNil(cache.summaries.cached(.bot("b")))
-        XCTAssertNil(cache.directories.cached(key))
-    }
-
-    @MainActor func test691EventsAndUnverifiedResponses() async throws {
-        let storage = SkiffStorage(mode: .isolatedFresh)
-        let app = AppState(preferences: Preferences(defaults: storage.defaults), store: MemoryStore(), storage: storage)
-        await app.startPreview()
-        let target = CloudTarget.bot("a"), client = PreviewCloudClient()
-        let cache = app.cloudDirectory
-        _ = try await cache.catalog(target, client: client)
-        _ = try await cache.catalog(.exec, client: client)
-        let key = CloudDirectory.Key(id: "oauth_google", revision: "a", execution: true)
-        _ = try await cache.models(key, client: client)
-        func event(_ type: String, _ id: String) throws -> WorkspaceEvent {
-            try JSONDecoder().decode(WorkspaceEvent.self, from: MockProtocol.json([
-                "event_id": id, "type": type + ".updated", "resource_type": type, "resource_id": id,
-                "user_id": "owner", "occurred_at": Conversation.now(), "payload": [:]
-            ]))
-        }
-        await app.receiveWorkspaceEvent(try event("bot", "a"))
-        XCTAssertNil(cache.summaries.cached(target, fresh: true))
-        XCTAssertNotNil(cache.summaries.cached(.exec, fresh: true))
-        await app.receiveWorkspaceEvent(try event("node", "cloud"))
-        XCTAssertNil(cache.summaries.cached(.exec, fresh: true))
-        XCTAssertNil(cache.directories.cached(key, fresh: true))
-        defer { MockProtocol.respond = nil }
-        let repo = try await cloudRepository()
-        MockProtocol.respond = { _ in (200, Data(#"{"accounts":[],"catalog_revision":"v","effective_exec":{"status":"unverified","inherited":true,"account_id":"","source_kind":"","source_display_name":"","model":"","thinking":{"state":"unknown"}}}"#.utf8)) }
-        do { _ = try await cache.catalog(.exec, client: repo); XCTFail() } catch CloudFailure.unavailable {}
-        XCTAssertEqual(cache.summaries.cached(.exec)?.effective_exec?.model, "gemini-fast")
-        let cleared = PreviewCloudClient(configured: false)
-        let after = try await cache.catalog(.exec, client: cleared)
-        XCTAssertEqual(after.effective_exec?.status, "unconfigured")
-        app.workspace.account?.user_id = "next"
-        XCTAssertNil(cache.summaries.cached(.exec))
-        XCTAssertNil(cache.directories.cached(key))
-    }
-
-    @MainActor func test691InvalidationFencesLateResponses() async throws {
-        let cache = CloudDirectory.Cache<String, String>()
-        var resume: CheckedContinuation<String, Never>?
-        let old = Task { try await cache.read("a") { await withCheckedContinuation { resume = $0 } } }
-        while resume == nil { await Task.yield() }
-        cache.invalidate("a")
-        _ = try await cache.read("a") { "new" }
-        resume?.resume(returning: "old")
-        do { _ = try await old.value; XCTFail("Stale read returned") } catch is CancellationError {}
-        XCTAssertEqual(cache.cached("a"), "new")
-        do { _ = try await cache.read("a", force: true) { throw CloudFailure.unavailable }; XCTFail() }
-        catch CloudFailure.unavailable {}
-        XCTAssertEqual(cache.cached("a"), "new")
-        XCTAssertNil(cache.cached("a", fresh: true))
-    }
-
+final class DevicePreferencesTests: XCTestCase {
     @MainActor func testPhysicalNativeModelClearsOldStrength() async throws {
         let storage = SkiffStorage(mode: .isolatedFresh)
         let app = AppState(preferences: Preferences(defaults: storage.defaults), store: MemoryStore(), storage: storage)
         await app.startPreview()
-        for engine in [CloudEngine.copilot, .cursor, .kimi] {
+        for engine in [DeviceEngine.copilot, .cursor, .kimi] {
             let enabled = await app.setAgentEnabled(nodeID: "preview-mac", engine: engine.rawValue, enabled: true)
             XCTAssertTrue(enabled)
             let node = try XCTUnwrap(app.workspace.nodes.first { $0.id == "preview-mac" })
@@ -738,36 +516,12 @@ final class CloudPreferencesTests: XCTestCase {
         XCTAssertThrowsError(try decoder.decode(NodeAgent.self, from: Data(#"{"ready":"true"}"#.utf8)))
     }
 
-    func testWorkspaceCloudProjectionPreservesMissingAndClearsExplicitNull() throws {
-        let data = Data(#"{"cloud_setup":{"auth_mode":"user_cli","user_managed_models":true,"setup_required":true,"logged_in_count":0}}"#.utf8)
-        let decoder = JSONDecoder()
-        let initial = try decoder.decode(Repository.Snapshot.self, from: data).applying(to: Workspace())
-        XCTAssertEqual(initial.cloudSetup?.setup_required, true)
-        let unchanged = try decoder.decode(Repository.Snapshot.self, from: Data(#"{"cursor":"new"}"#.utf8)).applying(to: initial)
-        XCTAssertEqual(unchanged.cloudSetup, initial.cloudSetup)
-        let cleared = try decoder.decode(Repository.Snapshot.self, from: Data(#"{"cloud_setup":null}"#.utf8)).applying(to: unchanged)
-        XCTAssertNil(cleared.cloudSetup)
-    }
-
-    @MainActor func testIndependentExecutionAndPlatformChat() async throws {
-        let client = PreviewCloudClient()
-        let system = client.catalog.chat
-        let exec = CloudSelection(account_id: "oauth_google", model: "gemini-pro", thinking: "high")
-        try await client.saveCloud(.exec, exec)
-        XCTAssertEqual(client.catalog.exec, exec)
-        XCTAssertEqual(client.catalog.exec_inherited, false)
-        try await client.saveCloud(.exec, nil)
-        XCTAssertTrue(client.catalog.exec_inherited == true)
-        XCTAssertEqual(client.catalog.chat, system)
-        XCTAssertTrue(client.catalog.chat_inherited == true)
-    }
-
     @MainActor func test686CloudVisibilityAndPhysicalCommandBoundary() async throws {
         let storage = SkiffStorage(mode: .isolatedFresh)
         let p = Preferences(defaults: storage.defaults)
         let app = AppState(preferences: p, store: MemoryStore(), storage: storage)
         await app.startPreview()
-        var cloud = try XCTUnwrap(app.workspace.nodes.first(where: \.isCloud))
+        var cloud = Node(node_id: "managed", name: "Studio", online: true, engines: [], owned: true, kind: "cloud")
         let desktop = try XCTUnwrap(app.workspace.nodes.first { $0.id == "preview-mac" })
         app.workspace.nodes = [desktop]
         XCTAssertEqual(app.workspace.nodesByName(p), [desktop])
@@ -831,52 +585,6 @@ final class CloudPreferencesTests: XCTestCase {
         app.workspace.account?.user_id = "other"
         await app.syncSystemTimeZone("UTC")
         XCTAssertEqual(writes, 1)
-    }
-
-    @MainActor func testOwnerAPIPathsBodiesAndRedactedErrors() async throws {
-        defer { MockProtocol.respond = nil; MockProtocol.responseHeaders = [:] }
-        let repo = try await cloudRepository()
-        let root = "/api/v1/cloud/agents"
-        let preferences = "/api/v1/cloud/preferences", bot = "/api/v1/bots/one"
-        let routes = [root, root, preferences, bot, preferences, bot, preferences]
-        var count = 0
-        MockProtocol.respond = { request in
-            defer { count += 1 }
-            XCTAssertEqual(request.url?.path, routes[count])
-            XCTAssertEqual(request.httpMethod, count < 2 ? "GET" : "PATCH")
-            XCTAssertEqual(request.value(forHTTPHeaderField: "Cache-Control"), "no-store")
-            XCTAssertFalse(request.httpShouldHandleCookies)
-            let fields = (try? JSONSerialization.jsonObject(with: body(request))) as? [String: Any]
-            switch count {
-            case 0:
-                XCTAssertEqual(request.url?.query, "bot_id=one")
-                return (200, MockProtocol.json(["accounts": []]))
-            case 1:
-                XCTAssertEqual(request.url?.query, "account_id=oauth_google")
-                return (200, MockProtocol.json(["id":"oauth_google","models":[["id":"one"]]]))
-            case 2:
-                XCTAssertEqual(fields?.count, 1)
-                XCTAssertEqual(fields?["exec"] as? [String:String], ["account_id":"oauth_google","model":"one"])
-            case 3: XCTAssertTrue(fields?["chat"] is NSNull)
-            case 4: XCTAssertTrue(fields?["exec"] is NSNull)
-            case 5, 6:
-                XCTAssertEqual(fields?.count, 1)
-                XCTAssertEqual(fields?[count == 5 ? "chat" : "exec"] as? [String:String],
-                               ["account_id":"oauth_google","model":"one","thinking":"high"])
-            default: break
-            }
-            if routes[count] == bot { return (200, MockProtocol.json(["id":"one"])) }
-            return (204, Data())
-        }
-        _ = try await repo.cloudAgents(.bot("one"))
-        _ = try await repo.cloudModels("oauth_google")
-        try await repo.saveCloud(.exec, .init(account_id: "oauth_google", model: "one"))
-        try await repo.saveCloud(.bot("one"), nil)
-        try await repo.saveCloud(.exec, nil)
-        let choice = CloudSelection(account_id: "oauth_google", model: "one", thinking: "high")
-        try await repo.saveCloud(.bot("one"), choice)
-        try await repo.saveCloud(.exec, choice)
-        XCTAssertEqual(count, routes.count)
     }
 }
 
@@ -1027,7 +735,7 @@ xcrun xcresulttool export attachments --path "$RUN/result.xcresult" --output-pat
 */
 @MainActor
 final class ChatReplyTests: XCTestCase {
-    private let bot = Bot(id: "b", name: "Pai")
+    private let bot = Bot(id: HostExample.bot, name: "Pai")
 
     override func tearDown() {
         MockProtocol.respond = nil
@@ -1041,9 +749,18 @@ final class ChatReplyTests: XCTestCase {
         try store.write(.init(token: "synthetic", email: "", expiresAt: .distantFuture, origin: gateway.origin))
         let state = AppState(preferences: Preferences(defaults: storage.defaults), gateway: gateway, store: store,
                              transport: MockProtocol.session(), storage: storage)
+        await state.setSceneActive(false)
         state.session = try await state.auth.restore()
-        state.workspace.account = .init(subject: "test", user_id: "test")
-        state.workspace.cursor = "a"
+        let login = try XCTUnwrap(state.session)
+        let account = Account(subject: "test", user_id: "test")
+        state.workspace.account = account
+        let hosts = try XCTUnwrap(state.hosts)
+        let owner = HostWorkspace.AccountScope(origin: login.origin, userID: account.user_id, authEpoch: UUID())
+        hosts.reset(owner)
+        XCTAssertTrue(hosts.receive(.ready, from: owner))
+        try await hosts.refresh { _ in MockProtocol.json(HostExample.chat("phone")) }
+        XCTAssertTrue(hosts.canChat(bot.id))
+        state.workspace.cursor = hosts.cursor
         state.workspace.bots = [bot]
         var row = Conversation(id: "s", botID: bot.id, needsYou: true)
         var m = ChatMessage(id: "q", user: false, content: "When?")
@@ -1063,6 +780,18 @@ final class ChatReplyTests: XCTestCase {
         state.beginSend(bot: bot, conversation: "s", message: "Noon", dispatch: false, agent: nil, interrupt: true)
     }
 
+    func testReplyWithoutChatGrantKeepsDraft() async throws {
+        let state = try await fixture()
+        let hosts = try XCTUnwrap(state.hosts)
+        try await hosts.refresh { _ in MockProtocol.json(HostExample.page()) }
+        XCTAssertNotNil(hosts.current?.bots[bot.id])
+        XCTAssertFalse(hosts.canChat(bot.id))
+        XCTAssertNil(begin(state))
+        XCTAssertTrue(state.localSends.isEmpty)
+        XCTAssertEqual(state.replyDrafts["s"]?.id, "q")
+        XCTAssertEqual(state.draftText(for: "s"), "Noon")
+    }
+
     func test710ChatDoesNotReplayOn401() async throws {
         let state = try await fixture()
         var paths = [String]()
@@ -1071,14 +800,14 @@ final class ChatReplyTests: XCTestCase {
             return (401, Data())
         }
         do {
-            try await state.repository.change("/api/v1/bots/b/chat", "POST", ["client_message_id":"one"])
+            try await state.repository.change("/api/v1/bots/\(HostExample.bot)/chat", "POST", ["client_message_id":"one"])
             XCTFail("expected authorization failure")
         } catch SkiffError.expired {}
-        XCTAssertEqual(paths, ["/api/v1/bots/b/chat"])
+        XCTAssertEqual(paths, ["/api/v1/bots/\(HostExample.bot)/chat"])
     }
 
     func test710KeyLookupAndLegacyPaging() async throws {
-        for mode in ["exact", "legacy", "missing", "loop"] {
+        for mode in ["exact", "legacy", "missing", "loop", "duplicate", "limit"] {
             let state = try await fixture()
             let send = try XCTUnwrap(begin(state))
             let row: [String: Any] = ["id":"u", "client_message_id":send.id, "role":"user", "content":"Noon", "quote":["message_id":"q"]]
@@ -1086,23 +815,29 @@ final class ChatReplyTests: XCTestCase {
             MockProtocol.respond = { request in
                 let url = try XCTUnwrap(request.url)
                 if url.path.hasSuffix("/chat") { posts += 1; return (502, Data()) }
-                if url.path.hasSuffix("/delta") { return (200, MockProtocol.json(["cursor":"b","sessions":[]])) }
                 XCTAssertEqual(request.httpMethod, "GET")
+                if url.path.hasSuffix("/delta") {
+                    XCTAssertNotEqual(mode, "missing")
+                    return (200, MockProtocol.json(["host_schema_version": 1, "cursor":"b","sessions":[]]))
+                }
                 XCTAssertEqual(url.path, "/api/v1/sessions/s/messages")
                 pages += 1
-                XCTAssertEqual(query(url.query ?? ""), pages == 1 ? ["client_message_id":send.id] : ["message_limit":"30", "before_cursor":"a+b"])
+                let cursor = mode == "limit" ? "page-\(pages - 1)" : "a+b"
+                XCTAssertEqual(query(url.query ?? ""), pages == 1 ? ["client_message_id":send.id] : ["message_limit":"30", "before_cursor":cursor])
                 if mode == "missing" { return (404, Data()) }
+                if mode == "duplicate" { return (200, MockProtocol.json(["items":[row, row], "has_more":false])) }
                 if mode == "exact" || (mode == "legacy" && pages == 2) {
                     return (200, MockProtocol.json(["items":[row], "has_more":false]))
                 }
                 let invalid = [["client_message_id":"other"],["session_id":"other"],["role":"assistant"]].map { row.merging($0) { _,new in new } }
-                return (200, MockProtocol.json(["items":invalid, "has_more":true, "next_before_cursor":"a+b"]))
+                let next = mode == "limit" ? "page-\(pages)" : "a+b"
+                return (200, MockProtocol.json(["items":invalid, "has_more":true, "next_before_cursor":next]))
             }
             let ok = await state.deliver(send)
             let hit = mode == "exact" || mode == "legacy"
             XCTAssertEqual(ok, hit)
             XCTAssertEqual(posts, 1)
-            XCTAssertEqual(pages, mode == "legacy" || mode == "loop" ? 2 : 1)
+            XCTAssertEqual(pages, mode == "limit" ? 3 : mode == "legacy" || mode == "loop" ? 2 : 1)
             XCTAssertEqual(state.localSends.isEmpty, hit)
             XCTAssertEqual(state.conversations[0].messages.filter { $0.id == "u" }.count, hit ? 1 : 0)
             if !hit { XCTAssertEqual(state.localSends.first?.failure, .unconfirmed) }
@@ -1120,10 +855,12 @@ final class ChatReplyTests: XCTestCase {
             }
             if request.url?.path == "/api/v1/workspace/delta" {
                 reads += 1
+                XCTAssertEqual(request.httpMethod, "GET")
+                XCTAssertEqual(query(request.url?.query ?? "")["session_ids"], "s")
                 XCTAssertTrue(request.url?.query?.contains("domains=projects") == true)
-                return (200, MockProtocol.json(["cursor": "b", "sessions": []]))
+                return (200, MockProtocol.json(["host_schema_version": 1, "cursor": "b", "sessions": []]))
             }
-            XCTAssertEqual(request.url?.path, "/api/v1/bots/b/chat")
+            XCTAssertEqual(request.url?.path, "/api/v1/bots/\(HostExample.bot)/chat")
             let f = try XCTUnwrap(JSONSerialization.jsonObject(with: body(request)) as? [String: Any])
             let key = try XCTUnwrap(f["client_message_id"] as? String)
             keys.append(key)
@@ -1187,7 +924,7 @@ final class ChatReplyTests: XCTestCase {
             XCTAssertNil(state.beginSend(bot: bot, conversation: "s", message: "Noon", dispatch: true, agent: nil))
             var posts = 0
             MockProtocol.respond = { request in
-                if request.url?.path == "/api/v1/workspace/delta" { return (200, MockProtocol.json(["cursor":"c","sessions":[]])) }
+                if request.url?.path == "/api/v1/workspace/delta" { return (200, MockProtocol.json(["host_schema_version": 1, "cursor":"c","sessions":[]])) }
                 posts += 1
                 let f = try XCTUnwrap(JSONSerialization.jsonObject(with: body(request)) as? [String: Any])
                 XCTAssertNil(f["execute"])
@@ -3889,9 +3626,9 @@ final class PaiCoTests: XCTestCase {
         let bot = try XCTUnwrap(app.workspace.secretary)
         let created = await app.newConversation(bot.id)
         let id = try XCTUnwrap(created)
-        let sent = await app.send(bot: bot, conversation: id, message: "Review the release notes", dispatch: true, agent: .init(node: "cloud", engine: "codex"))
+        let sent = await app.send(bot: bot, conversation: id, message: "Review the release notes", dispatch: true, agent: .init(node: "preview-mac", engine: "codex"))
         XCTAssertTrue(sent)
-        let started = await app.confirmExecution(sessionID: id, nodeID: "cloud")
+        let started = await app.confirmExecution(sessionID: id, nodeID: "preview-mac")
         XCTAssertTrue(started)
         try await Task.sleep(for: .milliseconds(200))
         XCTAssertEqual(app.workspace.workers.first { $0.session_id == id }?.status, "running")
@@ -4775,9 +4512,9 @@ final class PaiCoTests: XCTestCase {
 
         let created = await app.newConversation(member.id)
         let session = try XCTUnwrap(created)
-        let sent = await app.send(bot: member, conversation: session, message: "Demo task", dispatch: true, agent: .init(node: "cloud", engine: "codex"))
+        let sent = await app.send(bot: member, conversation: session, message: "Demo task", dispatch: true, agent: .init(node: "preview-mac", engine: "codex"))
         XCTAssertTrue(sent)
-        let confirmed = await app.confirmExecution(sessionID: session, nodeID: "cloud")
+        let confirmed = await app.confirmExecution(sessionID: session, nodeID: "preview-mac")
         XCTAssertTrue(confirmed)
         XCTAssertTrue(app.conversations.first { $0.id == session }?.activeWorkers == true)
         app.memberDeletionRequest = member
@@ -5022,10 +4759,7 @@ final class PaiCoTests: XCTestCase {
             XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer fixture-token")
             switch request.url?.path {
             case "/api/logout": return (200, Data())
-            case "/api/me": return (200, MockProtocol.json(["subject": "fixture", "user_id": "owner", "cloud_storage": [
-                "quota_bytes": 100, "bot_used_bytes": sentEvent ? 41 : 0, "worker_used_bytes": 1,
-                "used_bytes": sentEvent ? 42 : 1, "free_bytes": sentEvent ? 58 : 99
-            ]]))
+            case "/api/me": return (200, MockProtocol.json(["subject": "fixture", "user_id": "owner", "name": sentEvent ? "Updated" : "Initial"]))
             case "/api/v1/nodes/register-device": return (200, Data())
             case "/api/v1/workspace", "/api/v1/workspace/delta":
                 snapshotCount += 1
@@ -5050,18 +4784,18 @@ final class PaiCoTests: XCTestCase {
         let app = AppState(preferences: preferences, gateway: try Gateway(Gateway.local, clientID: Gateway.localClientID), store: store, transport: MockProtocol.session(),
                            notificationTransport: MockProtocol.session())
         var observedPeer = false
-        var observedUsage = false
+        var observedAccount = false
         var observedSchedule = false
         let observer = app.feed.$value.sink { snapshot in
             observedPeer = observedPeer || snapshot.nodes.contains { $0.id == "peer" }
-            observedUsage = observedUsage || snapshot.account?.cloud_storage?.used_bytes == 42
+            observedAccount = observedAccount || snapshot.account?.name == "Updated"
             observedSchedule = observedSchedule || snapshot.schedules.contains(where: \.running)
         }
         defer { observer.cancel() }
         await app.restore()
         for _ in 0..<100 where app.signedIn { try await Task.sleep(for: .milliseconds(50)) }
         XCTAssertTrue(observedPeer, "Ready and event should trigger a new REST snapshot without polling")
-        XCTAssertTrue(observedUsage, "Ready / event must fetch the latest /me quota")
+        XCTAssertTrue(observedAccount, "Ready / event must fetch the latest /me profile")
         XCTAssertTrue(observedSchedule, "schedule.updated updates the running state from the workspace snapshot")
         XCTAssertFalse(app.signedIn)
         XCTAssertNil(store.session)
@@ -5203,10 +4937,10 @@ final class PaiCoTests: XCTestCase {
                 }
                 let newID = await app.newConversation(member.id)
                 let workerConversation = try XCTUnwrap(newID)
-                let workerSent = await app.send(bot: member, conversation: workerConversation, message: preferences.text("整理发布说明", "Review release notes"), dispatch: true, agent: .init(node: "cloud", engine: "codex"))
+                let workerSent = await app.send(bot: member, conversation: workerConversation, message: preferences.text("整理发布说明", "Review release notes"), dispatch: true, agent: .init(node: "preview-mac", engine: "codex"))
                 XCTAssertTrue(workerSent)
                 try await snapshot("Audit actual execution card " + suffix, style: style) { BotChat(bot: member, requestedSession: workerConversation) }
-                let workerConfirmed = await app.confirmExecution(sessionID: workerConversation, nodeID: "cloud")
+                let workerConfirmed = await app.confirmExecution(sessionID: workerConversation, nodeID: "preview-mac")
                 XCTAssertTrue(workerConfirmed)
                 try await snapshot("Audit actual chat Worker " + suffix, style: style) { BotChat(bot: member, requestedSession: workerConversation) }
             }
@@ -5221,9 +4955,7 @@ final class PaiCoTests: XCTestCase {
         let attachmentSent = await app.send(bot: bot, conversation: attachmentSession, message: "", dispatch: false, agent: nil); XCTAssertTrue(attachmentSent)
         try await snapshot("Stage2 attachment message", style: .light) { BotChat(bot: bot, requestedSession: attachmentSession) }
         try await snapshot("Linear - Node") { NodeDetail(node: desktop) }
-        try await snapshot("Linear - Devices storage") { WorkspaceList(area: .nodes) }
-        let cloud = try XCTUnwrap(app.workspace.nodes.first { $0.id == "cloud" })
-        try await snapshot("Linear - Protected cloud node") { NodeDetail(node: cloud) }
+        try await snapshot("Linear - Devices") { WorkspaceList(area: .nodes) }
         // Verify the real list and agent-row views in both languages and themes.
         // The iPad's middle column has a 225–340 pt width, not the full screen.
         var sharedAgent = try XCTUnwrap(desktop.registeredAgents.first { $0.quota != nil })
@@ -5368,7 +5100,7 @@ final class PaiCoTests: XCTestCase {
         let linux = try XCTUnwrap(app.workspace.nodes.first { $0.id == "preview-server" })
         XCTAssertTrue(mac.canManageExternalAgents)
         XCTAssertTrue(linux.canManageExternalAgents, "Offline devices retain the management entry")
-        XCTAssertFalse(try XCTUnwrap(app.workspace.nodes.first { $0.id == "cloud" }).canManageExternalAgents)
+        XCTAssertFalse(app.workspace.nodes.contains(where: \.isCloud))
         XCTAssertFalse(try XCTUnwrap(app.workspace.nodes.first { $0.id == "preview-ios" }).canManageExternalAgents)
         var fixture = mac
         fixture.owned = nil
@@ -6303,31 +6035,6 @@ final class PaiCoTests: XCTestCase {
             XCTAssertNil(app.error)
         }
     }
-    @MainActor func testCloudStorageQuotaOptionalWireFields() throws {
-        let key = "skiff.storage.tests." + UUID().uuidString
-        let defaults = UserDefaults(suiteName: key)!
-        defer { defaults.removePersistentDomain(forName: key) }
-        let preferences = Preferences(defaults: defaults)
-        preferences.language = .en
-        let old: [String: Any] = ["node_id": "cloud", "name": "Cloud", "online": true, "engines": ["codex"]]
-        let legacy = try JSONDecoder().decode(Node.self, from: MockProtocol.json(old))
-        XCTAssertNil(legacy.storage_used_bytes)
-        XCTAssertNil(legacy.storage_quota_bytes)
-        XCTAssertNil(legacy.storageUsageLabel(preferences))
-        var quota = old
-        quota["storage_used_bytes"] = Int64(0)
-        quota["storage_quota_bytes"] = Int64(5_000_000_000)
-        var node = try JSONDecoder().decode(Node.self, from: MockProtocol.json(quota))
-        XCTAssertEqual(node.storage_used_bytes, 0)
-        XCTAssertEqual(node.storage_quota_bytes, 5_000_000_000)
-        let label = try XCTUnwrap(node.storageUsageLabel(preferences))
-        XCTAssertTrue(label.contains("used"))
-        XCTAssertTrue(label.contains("limit"))
-        node.storage_quota_bytes = nil
-        XCTAssertTrue(try XCTUnwrap(node.storageUsageLabel(preferences)).contains("used"))
-        node.node_id = "desktop"
-        XCTAssertNil(node.storageUsageLabel(preferences))
-    }
     func testOptionalTelemetryDecodesOnBothNodeEndpoints() async throws {
         let agent: [String: Any] = ["id": "codex", "engine": "codex", "name": "Codex", "command": "", "enabled": true,
                                     "auth_status": "authenticated", "ready": true,
@@ -6427,31 +6134,17 @@ final class PaiCoTests: XCTestCase {
         XCTAssertNil(node.hardwareLoad(chinese: false))
     }
 
-    @MainActor func testSharedHostLoadAndPersonalCloudStorageRemainIndependent() throws {
+    @MainActor func testManagedNodesHideHardwareAndSharedServersKeepTelemetry() throws {
         let gib = Int64(1_073_741_824)
         var node = Node(node_id: "cloud-fixture", name: "Cloud", online: true, engines: [],
-                        storage_used_bytes: gib, storage_quota_bytes: 5 * gib, kind: "cloud",
+                        kind: "cloud",
                         metrics: .init(cpu_percent: 11, disk_used_bytes: 90 * Double(gib), disk_total_bytes: 100 * Double(gib)))
         XCTAssertNil(node.hardwareLoad(chinese: true))
         XCTAssertNil(node.hardwareLoad(chinese: false))
-        XCTAssertEqual(node.personalStorageFraction, 0.2)
-        let key = "skiff.telemetry.storage." + UUID().uuidString
-        let defaults = UserDefaults(suiteName: key)!
-        defer { defaults.removePersistentDomain(forName: key) }
-        let preferences = Preferences(defaults: defaults)
-        preferences.language = .en
-        XCTAssertNotNil(node.storageUsageLabel(preferences))
-        node.metrics = nil
-        XCTAssertEqual(node.personalStorageFraction, 0.2, "No host metrics does not hide personal storage")
         node.kind = "device"
         node.device_type = "server"
         node.metrics = .init(cpu_percent: 20, scope: "shared")
         XCTAssertEqual(node.hardwareLoad(chinese: false)?.sharedLabel, "Shared")
-        XCTAssertNil(node.personalStorageFraction)
-        XCTAssertNil(node.storageUsageLabel(preferences))
-        node.kind = "cloud"
-        node.storage_used_bytes = 6 * gib
-        XCTAssertEqual(node.personalStorageFraction, 1, "Over-quota storage never overflows its track")
     }
 
     func testQuotaWindowFilteringAndBilingualFormatting() throws {
@@ -6781,7 +6474,7 @@ final class PaiCoTests: XCTestCase {
         let previous = scene.windows.first { $0.isKeyWindow }
         let window = UIWindow(windowScene: scene)
         defer { window.isHidden = true; previous?.makeKeyAndVisible() }
-        let node = try XCTUnwrap(app.workspace.nodes.first { $0.isCloud })
+        let node = try XCTUnwrap(app.workspace.nodes.first { $0.id == "preview-mac" })
         let bot = try XCTUnwrap(app.workspace.secretary)
         func capture<V: View>(_ view: V, _ name: String, dark: Bool) async throws {
             window.overrideUserInterfaceStyle = dark ? .dark : .light
@@ -6799,7 +6492,7 @@ final class PaiCoTests: XCTestCase {
             p.appearance = dark ? .dark : .light
             p.language = dark ? .en : .zh
             try await capture(WorkspaceList(area:.nodes), "nodes", dark:dark)
-            try await capture(NodeDetail(node:node), "storage", dark:dark)
+            try await capture(NodeDetail(node:node), "device", dark:dark)
             try await capture(BotPanel(bot:bot, selectedSession:nil, choose:{ _ in }, initialInformation:true), "member", dark:dark)
         }
     }
@@ -7265,7 +6958,7 @@ final class PaiCoTests: XCTestCase {
         XCTAssertThrowsError(try Node.normalizedAlias("new\u{2028}line"))
         let app = AppState(preferences: Preferences(defaults: defaults), store: MemoryStore())
         await app.startPreview()
-        for id in ["preview-mac", "cloud", "preview-ios", "preview-android", "preview-server"] {
+        for id in ["preview-mac", "preview-ios", "preview-android", "preview-server"] {
             let name = try XCTUnwrap(app.workspace.nodes.first { $0.id == id }).name
             let changed = await app.renameNode(nodeID: id, alias: "  Office device  ")
             XCTAssertTrue(changed)
@@ -7822,9 +7515,9 @@ final class PaiCoTests: XCTestCase {
         let bot = try XCTUnwrap(app.workspace.secretary)
         let new = await app.newConversation(bot.id)
         let id = try XCTUnwrap(new)
-        let sent = await app.send(bot: bot, conversation: id, message: "Preview task", dispatch: true, agent: .init(node: "cloud", engine: "codex"))
+        let sent = await app.send(bot: bot, conversation: id, message: "Preview task", dispatch: true, agent: .init(node: "preview-mac", engine: "codex"))
         XCTAssertTrue(sent)
-        let confirmed = await app.confirmExecution(sessionID: id, nodeID: "cloud")
+        let confirmed = await app.confirmExecution(sessionID: id, nodeID: "preview-mac")
         XCTAssertTrue(confirmed)
         let workerID = try XCTUnwrap(app.workspace.workers.first { $0.session_id == id }?.id)
         let canceled = await app.cancelWorker(workerID: workerID)
@@ -8276,16 +7969,16 @@ final class PaiCoTests: XCTestCase {
         let secretary = try XCTUnwrap(app.workspace.secretary)
         let createdSession = await app.newConversation(secretary.id)
         let session = try XCTUnwrap(createdSession)
-        let routed = await app.send(bot: secretary, conversation: session, message: "Demo task", dispatch: true, agent: .init(node: "cloud", engine: "codex"))
+        let routed = await app.send(bot: secretary, conversation: session, message: "Demo task", dispatch: true, agent: .init(node: "preview-mac", engine: "codex"))
         XCTAssertTrue(routed)
         let pending = try XCTUnwrap(app.conversations.first { $0.id == session }?.pendingCard)
         let canceled = await app.confirmExecution(sessionID: session, confirm: false, messageID: pending.id)
         XCTAssertTrue(canceled)
         XCTAssertEqual(app.conversations.first { $0.id == session }?.messages.first { $0.id == pending.id }?.card_status, "canceled")
-        let routedAgain = await app.send(bot: secretary, conversation: session, message: "Demo task", dispatch: true, agent: .init(node: "cloud", engine: "codex"))
+        let routedAgain = await app.send(bot: secretary, conversation: session, message: "Demo task", dispatch: true, agent: .init(node: "preview-mac", engine: "codex"))
         XCTAssertTrue(routedAgain)
         let before = try XCTUnwrap(app.conversations.first { $0.id == session }).messages.count
-        let confirmed = await app.confirmExecution(sessionID: session, nodeID: "cloud")
+        let confirmed = await app.confirmExecution(sessionID: session, nodeID: "preview-mac")
         XCTAssertTrue(confirmed)
         XCTAssertTrue(app.conversations.first { $0.id == session }?.activeWorkers == true)
         try await Task.sleep(for: .seconds(3))
@@ -8301,21 +7994,6 @@ final class PaiCoTests: XCTestCase {
 }
 
 final class PlatformChatDefaultsTests: XCTestCase {
-    private let catalog = AgentModelCatalog(models: [
-        .init(id: "qwen-flash", name: "Qwen 3.8 Flash", is_default: true, supported_thinking_levels: ["off"], default_thinking: "off"),
-        .init(id: "qwen-reasoning", name: "Qwen Reasoning", supported_thinking_levels: ["low", "xhigh"], default_thinking: "low")
-    ], default_model: "qwen-flash", default_thinking: "off")
-    private var cloud: Node {
-        .init(node_id: "cloud", name: "Cloud", online: true, engines: ["codex", "agy"],
-              agents: [.init(id: "codex", engine: "codex", name: "Codex", ready: true),
-                       .init(id: "agy", engine: "agy", name: "agy", ready: true, model: "gemini", thinking: "high")],
-              kind: "cloud", default_worker_engine: "agy",
-              agent_probes: [.init(engine: "agy", found: true, runnable: true, reason: nil, models: [
-                .init(id: "gemini", name: "Gemini 4 Neon", supported_thinking_levels: ["off", "high", "xhigh"], default_thinking: "high"),
-                .init(id: "fast", name: "  ", supported_thinking_levels: []),
-                .init(id: "reasoning", name: "Reasoning", supported_thinking_levels: ["minimal", "low", "medium", "high", "xhigh", "max"])
-              ], default_model: "gemini", default_thinking: "high")])
-    }
     func testChatEngineJSONRoundTrip() throws {
         let decoder = JSONDecoder()
         let chat = try decoder.decode(Conversation.self, from: MockProtocol.json(["id": "chat", "bot_id": "bot", "chat_engine": "agy"]))
@@ -8342,9 +8020,6 @@ final class PlatformChatDefaultsTests: XCTestCase {
         let decoded = try JSONDecoder().decode(Conversation.self, from: JSONEncoder().encode(chat))
         XCTAssertEqual(decoded.messages, [prior, historical, system])
         XCTAssertEqual(decoded.messagesWithLiveReply(nil), [prior, system])
-        let usage = CloudUsage(quota_bytes:100, bot_used_bytes:1, worker_used_bytes:9, used_bytes:10, free_bytes:90)
-        XCTAssertEqual(usage.widths(100).reduce(0,+), 100, accuracy:0.001)
-        XCTAssertGreaterThanOrEqual(usage.widths(100)[0], 3)
     }
 
     @MainActor func testPreviewPlatformDefaultAndWorkerAreIndependent() async throws {
@@ -8352,18 +8027,15 @@ final class PlatformChatDefaultsTests: XCTestCase {
         let app = AppState(preferences: Preferences(defaults: storage.defaults), store: MemoryStore(), storage: storage)
         await app.startPreview()
         let bot = try XCTUnwrap(app.workspace.secretary)
-        let choice = CloudSelection(account_id: "oauth_google", model: "gemini-pro")
-        try await app.cloudClient.saveCloud(.exec, choice)
+        let selected = await app.setDefaultWorker(nodeID: "preview-mac", engine: "agy")
+        XCTAssertTrue(selected)
         let first = await app.newConversation(bot.id)
         XCTAssertNil(app.chatConversation(first)?.chatEngine, "A draft does not assign the platform's engine")
         let id = try XCTUnwrap(first)
         let sent = await app.send(bot: bot, conversation: id, message: "Hello", dispatch: false, agent: nil)
         XCTAssertTrue(sent)
         XCTAssertEqual(app.chatConversation(first)?.chatEngine, "codex")
-        let catalog = try await app.cloudClient.cloudAgents(.exec)
-        XCTAssertEqual(catalog.exec, choice)
-        XCTAssertEqual(catalog.exec_inherited, false)
-        XCTAssertEqual(catalog.chat_inherited, true)
+        XCTAssertEqual(app.workspace.nodes.first { $0.id == "preview-mac" }?.default_worker_engine, "agy")
     }
 
     @MainActor func testClosedSessionErrorPreservesWireCodeWithDescription() async throws {
@@ -8382,6 +8054,28 @@ final class PlatformChatDefaultsTests: XCTestCase {
                 XCTAssertEqual(prefs.message(error), "当前会话已关闭，请新建或选择其他会话。")
                 prefs.language = .en
                 XCTAssertEqual(prefs.message(error), "This chat is closed. Start a new chat or select another.")
+            }
+        }
+    }
+
+    @MainActor func testChatConflictPrefersCodeAndIgnoresUntrustedDescriptions() async throws {
+        let client = HTTPClient(gateway: try Gateway(Gateway.local), transport: MockProtocol.session())
+        defer { MockProtocol.respond = nil }
+        for (payload, expected) in [
+            (["code": "SESSION_CLOSED", "error": "SESSION_ENGINE_UNAVAILABLE"], "SESSION_CLOSED"),
+            (["code": "PAI_HOST_OFFLINE", "error": "SESSION_CLOSED"], "PAI_HOST_OFFLINE"),
+            (["code": "VERSION_CONFLICT", "error": "PAI_HOST_OFFLINE"], "VERSION_CONFLICT"),
+            (["code": "", "error": "SESSION_CLOSED"], "SESSION_CLOSED"),
+            (["error": "PAI_HOST_OFFLINE", "error_description": "SESSION_CLOSED"], "PAI_HOST_OFFLINE"),
+            (["error": "private detail", "error_description": "SESSION_CLOSED"], ""),
+            (["error": "SESSION_CLOSED: private detail"], "")
+        ] {
+            MockProtocol.respond = { _ in (409, MockProtocol.json(payload)) }
+            do {
+                _ = try await client.request("/api/v1/bots/bot/chat", method: "POST")
+                XCTFail("Expected conflict")
+            } catch {
+                XCTAssertEqual(error as? SkiffError, .http(409, expected))
             }
         }
     }
@@ -8442,10 +8136,20 @@ final class PlatformChatDefaultsTests: XCTestCase {
 }
 
 final class NodeQuotaTests: XCTestCase {
+    private func managedNode() throws -> Node {
+        let desktop = try XCTUnwrap(Workspace.preview(chinese: false).nodes.first { $0.id == "preview-mac" })
+        var agy = try XCTUnwrap(desktop.externalAgent("agy"))
+        agy.quota?.scope = "shared"
+        return Node(node_id: "cloud", name: "Studio", online: true, engines: ["codex", "agy"], device_type: "cloud",
+                    owned: true, agents: [try XCTUnwrap(desktop.externalAgent("codex")), agy], default_worker_engine: "codex",
+                    agent_probes: desktop.agent_probes?.filter { ["codex", "agy"].contains($0.engine) })
+    }
+
     @MainActor func testCloudPreviewPreferencesAndSharedGroups() async throws {
         let storage = SkiffStorage(mode: .isolatedFresh)
         let app = AppState(preferences: Preferences(defaults: storage.defaults), storage: storage)
         await app.startPreview()
+        app.workspace.nodes.append(try managedNode())
         let node = try XCTUnwrap(app.workspace.nodes.first { $0.id == "cloud" })
         XCTAssertEqual(node.visibleAgents.map(\.engine), ["codex", "agy"])
         let agy = try XCTUnwrap(node.visibleAgents.first { $0.engine == "agy" })
@@ -8465,7 +8169,7 @@ final class NodeQuotaTests: XCTestCase {
         let store = MemoryStore()
         store.session = .init(token: "fixture", email: "fixture@example.test", expiresAt: .distantFuture, origin: Gateway.local)
         let localID = DeviceIdentity.id(installation: p.installationID, origin: Gateway.local, subject: "fixture")
-        var cloud = try XCTUnwrap(Workspace.preview(chinese: false).nodes.first { $0.isCloud })
+        var cloud = try managedNode()
         for engine in ["gemini", "claude", "zcode", "copilot", "cursor", "kimi"] {
             cloud.engines.append(engine)
             cloud.agents?.append(.init(id: "cloud-" + engine, engine: engine, name: AgentProbe.label(engine), ready: true))
@@ -8478,11 +8182,14 @@ final class NodeQuotaTests: XCTestCase {
             case "/api/me": return (200, MockProtocol.json(["subject": "fixture", "user_id": "owner"]))
             case "/api/logout", "/api/v1/nodes/register-device": return (200, Data())
             case "/api/v1/transfers": return (200, MockProtocol.json([]))
+            case "/api/v1/nodes/managed-1":
+                XCTAssertEqual(request.httpMethod, "DELETE")
+                return (409, MockProtocol.json(["code": "CLOUD_NODE_PROTECTED"]))
             case "/api/v1/workspace":
                 let local = Node(node_id: localID, name: "Local", online: true, engines: [])
                 var payload: [String: Any] = ["nodes": try JSONSerialization.jsonObject(with: JSONEncoder().encode([cloud, local]))]
                 for key in ["bots", "projects", "groups", "tasks", "skills", "workers", "sessions", "connectors"] { payload[key] = [] }
-                return (200, MockProtocol.json(payload))
+                return (200, HostExample.workspace(payload))
             default: XCTFail("Unexpected request: \(request.httpMethod ?? "") \(request.url?.path ?? "")"); return (500, Data())
             }
         }
@@ -8497,12 +8204,15 @@ final class NodeQuotaTests: XCTestCase {
             XCTAssertNotNil(node.probe(agent.engine)?.catalog.effectiveDefault)
         }
         try await exerciseCloudPreferences(app)
+        do { try await DeviceAPI(repository: app.repository).delete(nodeID: "managed-1"); XCTFail("Protected node deleted") }
+        catch { XCTAssertEqual(error as? SkiffError, .nodeDeletionProtected(.cloud)) }
         await app.signOut()
     }
 
     @MainActor private func exerciseCloudPreferences(_ app: AppState) async throws {
         func cloud() throws -> Node { try XCTUnwrap(app.workspace.nodes.first { $0.id == "cloud" }) }
         let original = try cloud()
+        XCTAssertEqual(app.nodeDeletionProtection(original.id), .cloud)
         XCTAssertEqual(original.default_worker_engine, "codex")
         let agent = try XCTUnwrap(original.registeredAgents.first { $0.engine == "agy" })
         let selected = await app.setDefaultWorker(nodeID: "cloud", engine: "agy")
@@ -8850,9 +8560,6 @@ final class LiveGatewayTests: XCTestCase {
         let first = try XCTUnwrap(app.workspace.nodes.first { $0.id == peerID })
         let created = try XCTUnwrap(first.created_at)
         XCTAssertNil(app.nodeDeletionProtection(peerID))
-        XCTAssertEqual(app.nodeDeletionProtection("cloud"), .cloud)
-        do { try await api.delete(nodeID: "cloud"); XCTFail("Cloud node deleted") }
-        catch { XCTAssertEqual(error as? SkiffError, .nodeDeletionProtected(.cloud)) }
         let deleted = await app.deleteNode(first)
         XCTAssertTrue(deleted, String(describing: app.error))
         try await waitFor {
@@ -8896,18 +8603,16 @@ final class LiveGatewayTests: XCTestCase {
         try await waitFor { app.workspace.bots.contains { $0.id == updated.id && $0.name == updated.name } }
         let conversation: Conversation = try await other.write(Repository.base + "/bots/" + secretary.id + "/sessions", "POST", ["title": "Realtime"])
         try await waitFor { app.conversations.contains { $0.id == conversation.id } }
-        let before = app.workspace.nodes.first { $0.isCloud }?.storage_used_bytes ?? 0
         let uploadID = UUID().uuidString
         let item = try await other.uploadAttachment(data: Data("notification attachment".utf8), filename: "event.txt", mime: "text/plain", botID: secretary.id, sessionID: conversation.id, clientUploadID: uploadID)
         let duplicate = try await other.uploadAttachment(data: Data("notification attachment".utf8), filename: "event.txt", mime: "text/plain", botID: secretary.id, sessionID: conversation.id, clientUploadID: uploadID)
         XCTAssertEqual(duplicate.id, item.id)
         try await waitFor {
             events.contains { $0.type == "attachment.updated" && $0.resource_id == item.id } &&
-                app.workspace.nodes.first { $0.isCloud }?.storage_used_bytes == before + item.size_bytes &&
                 app.drafts(for: conversation.id).contains { $0.attachment?.id == item.id }
         }
         try await other.deleteAttachment(item.id)
-        try await waitFor { events.filter { $0.type == "attachment.updated" && $0.resource_id == item.id }.count >= 2 && app.workspace.nodes.first { $0.isCloud }?.storage_used_bytes == before && app.drafts(for: conversation.id).isEmpty }
+        try await waitFor { events.filter { $0.type == "attachment.updated" && $0.resource_id == item.id }.count >= 2 && app.drafts(for: conversation.id).isEmpty }
         let decision: ProjectTask = try await other.write(Repository.base + "/tasks", "POST", ["title": "SSE decision"])
         try await other.change(Repository.base + "/tasks/" + decision.id, "PATCH", ["status": "needs-you"])
         try await waitFor {
@@ -8915,9 +8620,8 @@ final class LiveGatewayTests: XCTestCase {
                 app.conversations.contains { c in c.needs_you && c.messages.contains { $0.decisionTaskID == decision.id } }
         }
 
-        let beforeCleanup = events.filter { $0.type == "cloud_storage.updated" }.count
         try await other.change(Repository.base + "/sessions/" + conversation.id, "DELETE")
-        try await waitFor { !app.conversations.contains { $0.id == conversation.id } && events.filter { $0.type == "cloud_storage.updated" }.count > beforeCleanup }
+        try await waitFor { !app.conversations.contains { $0.id == conversation.id } }
 
         // Second native device on the same account. The file travels through
         // real WebRTC, while only offer/answer/ICE/status travel via the gateway.
@@ -9008,11 +8712,7 @@ final class LiveGatewayTests: XCTestCase {
         let initial = try await repo.load()
         let account = try XCTUnwrap(initial.account)
         XCTAssertFalse(account.user_id.isEmpty)
-        let cloud = try XCTUnwrap(initial.nodes.first { $0.isCloud })
-        XCTAssertTrue(cloud.visibleAgents.allSatisfy { AgentProbe.supportedEngines.contains($0.engine) })
         let base = Repository.base
-        let resources: CloudCatalog = try await repo.get(base + "/chat-resources")
-        XCTAssertTrue(resources.accounts.allSatisfy { !$0.id.isEmpty })
         let secretary = try XCTUnwrap(initial.secretary)
         XCTAssertTrue(secretary.protected)
         let avatars: [AvatarAsset] = try await repo.get(base + "/bot-avatars")
@@ -9199,18 +8899,13 @@ final class LiveGatewayTests: XCTestCase {
         await app.cancelAttachment(stateFixture, sessionID: sessionID)
         let bytes = UIGraphicsImageRenderer(size: CGSize(width: 12, height: 12)).image { context in UIColor.red.setFill(); context.fill(CGRect(x: 0, y: 0, width: 12, height: 12)) }.pngData()!
         let input = AppState.UploadInput(bytes: bytes, filename: "sample.png", mime: "image/png")
-        let usedBefore = try await repo.load().nodes.first { $0.isCloud }?.storage_used_bytes
         await app.uploadAttachments([input], botID: member.id, sessionID: sessionID)
         let slot = try XCTUnwrap(app.drafts(for: sessionID).first)
         let uploaded = try XCTUnwrap(slot.attachment)
         XCTAssertTrue(uploaded.isImage)
         let fetched = try await app.attachmentData(uploaded); XCTAssertEqual(fetched, bytes)
-        let usedAfter = try await repo.load().nodes.first { $0.isCloud }?.storage_used_bytes
-        XCTAssertEqual((usedAfter ?? 0) - (usedBefore ?? 0), Int64(bytes.count))
         await app.cancelAttachment(slot, sessionID: sessionID)
         XCTAssertTrue(app.drafts(for: sessionID).isEmpty)
-        let usedCancelled = try await repo.load().nodes.first { $0.isCloud }?.storage_used_bytes
-        XCTAssertEqual(usedCancelled, usedBefore)
         await app.uploadAttachments([input], botID: member.id, sessionID: sessionID)
         let draft = try XCTUnwrap(app.drafts(for: sessionID).first?.attachment)
         let sent = await app.send(bot: member, conversation: sessionID, message: "", dispatch: false, agent: nil)
@@ -9228,8 +8923,6 @@ final class LiveGatewayTests: XCTestCase {
         XCTAssertTrue(app.requiresDeleteConfirmation(conversation))
         await app.deleteConversation(conversation)
         XCTAssertTrue(app.drafts(for: sessionID).isEmpty)
-        let usedDeleted = try await repo.load().nodes.first { $0.isCloud }?.storage_used_bytes
-        XCTAssertEqual(usedDeleted, usedBefore)
         do { _ = try await repo.attachmentBytes(draft); XCTFail("Deleted attachment still readable") } catch SkiffError.http(404, _) {}
         let nextSession = await app.newConversation(member.id)
         let deleted = await app.deleteProject(project); XCTAssertTrue(deleted)

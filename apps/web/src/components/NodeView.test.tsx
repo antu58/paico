@@ -420,7 +420,7 @@ it("shows a single grouped quota tooltip on hover or tap and retains the ungroup
 it("665 never exposes cached cloud subscription percentages or device actions",async()=>{
  const {previewSeed}=await import("../api/seed");
  const state=previewSeed(),cloud=state.nodes.find(n=>n.type==="cloud")!;
- expect(cloud.agents.some(a=>a.quota?.windows?.length)).toBe(true);
+ cloud.agents=[{agent_id:"cached",kind:"codex",enabled:true,quota:{scope:"shared",windows:[{name:"7d",used_percent:10}]}}];
  await act(async()=>root.render(<NodeView node={cloud} state={state} lang="en" mutate={vi.fn()} openList={()=>{}}/>));
  expect(host.querySelector(".quota-percent,.quota-track,.agent-more,.node-add-agent")).toBeNull();
  expect(host.textContent).not.toContain("Shared quota");

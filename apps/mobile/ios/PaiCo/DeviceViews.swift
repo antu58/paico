@@ -15,18 +15,6 @@ extension Workspace {
 }
 
 extension Node {
-    @MainActor func storageUsageLabel(_ p: Preferences) -> String? {
-        guard isCloud else { return nil }
-        var parts: [String] = []
-        func format(_ bytes: Int64) -> String { bytes.formatted(.byteCount(style: .binary).locale(p.locale)) }
-        if let used = storage_used_bytes, used >= 0 {
-            parts.append(p.text("已用 \(format(used))", "\(format(used)) used"))
-        }
-        if let quota = storage_quota_bytes, quota >= 0 {
-            parts.append(p.text("上限 \(format(quota))", "\(format(quota)) limit"))
-        }
-        return parts.isEmpty ? nil : parts.joined(separator: " / ")
-    }
     @MainActor func capabilityLabels(_ p: Preferences) -> String {
         var values: [String] = []
         if supports_file_transfer == true { values.append(p.text("文件", "Files")) }
@@ -34,76 +22,6 @@ extension Node {
         if supports_remote_desktop == true { values.append(p.text("桌面", "Desktop")) }
         if supports_agents == true || !engines.isEmpty { values.append(p.text("智能体", "Agents")) }
         return values.joined(separator: " · ")
-    }
-}
-
-private extension CloudUsage {
-    @MainActor func bytes(_ amount: Int64, _ p: Preferences) -> String {
-        amount.formatted(.byteCount(style: .binary).locale(p.locale))
-    }
-    @MainActor func usedLabel(_ p: Preferences) -> String {
-        let used = bytes(used_bytes, p)
-        return p.text("已用 \(used)", "\(used) used")
-    }
-}
-
-struct StorageBreakdown: View {
-    @EnvironmentObject private var p: Preferences
-    let usage: CloudUsage?
-    private let colors = [
-        SkiffTheme.adaptive(dark: 0x7B86F2, light: 0x5E6AD2),
-        SkiffTheme.adaptive(dark: 0x4EB38B, light: 0x3B8F6E),
-        SkiffTheme.adaptive(dark: 0x262A34, light: 0xE5E7EE)
-    ]
-
-    var body: some View {
-        if let usage, usage.quota_bytes > 0 {
-            breakdown(usage)
-        } else {
-            Text(p.text("云空间用量暂不可用", "Storage usage unavailable"))
-                .font(.footnote).foregroundStyle(SkiffTheme.muted)
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
-    }
-
-    private func breakdown(_ usage: CloudUsage) -> some View {
-        let labels = [p.text("派派", "Pais"), p.text("任务", "Tasks"), p.text("闲置", "Free")]
-        let format = ByteCountFormatStyle(style: .binary).locale(p.locale)
-        return VStack(alignment: .leading, spacing: 8) {
-            Text(usage.usedLabel(p)).font(.subheadline.weight(.medium)).monospacedDigit()
-                .accessibilityIdentifier("cloud-storage-used")
-            GeometryReader { geometry in
-                HStack(spacing: 0) {
-                    ForEach(Array(usage.widths(geometry.size.width).enumerated()), id: \.offset) { i, width in
-                        colors[i].frame(width: width)
-                    }
-                }
-                .clipShape(Capsule())
-            }
-            .frame(height: 6)
-            .accessibilityHidden(true)
-
-            WrappingRow(spacing: 9) { legend(usage, labels, format) }
-                .font(.system(size: 11.5))
-                .monospacedDigit()
-                .foregroundStyle(SkiffTheme.muted)
-
-            if usage.used_bytes >= usage.quota_bytes {
-                Text(p.text("空间已满", "Storage full")).foregroundStyle(SkiffTheme.danger).font(.system(size: 12))
-            } else if Double(usage.used_bytes) >= Double(usage.quota_bytes) * 0.85 {
-                Text(p.text("空间即将用尽", "Nearly full")).foregroundStyle(SkiffTheme.amber).font(.system(size: 12))
-            }
-        }
-    }
-    @ViewBuilder private func legend(_ usage: CloudUsage, _ labels: [String], _ format: ByteCountFormatStyle) -> some View {
-        ForEach(labels.indices, id: \.self) { i in
-            HStack(spacing: 5) {
-                Circle().fill(i == 2 ? SkiffTheme.adaptive(dark: 0x4C5260, light: 0xC7CCD6) : colors[i]).frame(width: 6, height: 6)
-                Text(labels[i] + " " + usage.amounts[i].formatted(format))
-                    .accessibilityIdentifier("skiff-storage-category-\(i)")
-            }.fixedSize()
-        }
-        Text(p.text("共 ", "Total ") + usage.quota_bytes.formatted(format)).fixedSize()
     }
 }
 

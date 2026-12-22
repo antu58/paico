@@ -37,16 +37,6 @@ extension AppState {
         }))
     }
 
-    var cloudClient: any CloudClient { endpoint.cloud(self) }
-
-    func refreshCloudWorkspace() {
-        requestSync(workspace: true, transfers: false, immediate: true)
-    }
-
-    func cloudSessionExpired() {
-        resetWorkspace()
-        error = SkiffError.expired
-    }
     func sessionURL(node: Node, kind: String) async throws -> URL {
         guard !preview, let session,
               let current = workspace.nodes.first(where: { $0.id == node.id }),

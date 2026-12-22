@@ -59,17 +59,13 @@ class NodeTelemetryTest {
                 disk_used_bytes = gib / 2, disk_total_bytes = 2 * gib)), false))
     }
 
-    @Test fun sharedHostAndPersonalCloudSpaceAreIndependent() {
-        val cloud = desktop.copy(kind = "cloud", device_type = "cloud", storage_used_bytes = gib, storage_quota_bytes = 5 * gib,
+    @Test fun managedDevicesHideHostMetrics() {
+        val cloud = desktop.copy(kind = "cloud", device_type = "cloud",
             metrics = NodeMetrics(cpu_percent = 18.0, disk_used_bytes = 86 * gib, disk_total_bytes = 117 * gib))
         assertNull(hardwareLine(cloud, false))
         assertNull(hardwareLine(cloud, true))
         assertEquals("Shared", hardwareLine(desktop.copy(metrics = NodeMetrics(cpu_percent = 18.0, scope = "shared")), true)?.scope)
-        assertEquals(0.2f, cloudStorageFraction(cloud)!!, 0.0001f)
-        assertEquals("5.0 GiB", cloudStorageBytes(cloud.storage_quota_bytes!!))
-        assertEquals(0.2f, cloudStorageFraction(cloud.copy(metrics = null))!!, 0.0001f)
-        assertNull(cloudStorageFraction(cloud.copy(storage_quota_bytes = null)))
-        assertNull(hardwareLine(cloud.copy(storage_quota_bytes = null), false))
+        assertEquals("5.0 GiB", fileSizeLabel(5 * gib))
     }
 
     @Test fun quotaFiltersInvalidAndExpiredWindowsClampsAndLocalizesResets() {
@@ -183,7 +179,7 @@ class NodeTelemetryTest {
     @Test fun detailOrderDoesNotDependOnViewportOrTelemetryAvailability() {
         val node = desktop.copy(owned = true, supports_agents = true, supports_terminal = true)
         val expected = listOf(NodeDetailSection.DeviceInfo, NodeDetailSection.ThirdPartyTools, NodeDetailSection.Agents)
-        assertEquals(listOf(NodeDetailSection.DeviceInfo, NodeDetailSection.Agents, NodeDetailSection.ThirdPartyTools),
+        assertEquals(listOf(NodeDetailSection.DeviceInfo, NodeDetailSection.Agents),
             nodeDetailSections(node.copy(device_type = "cloud")))
         assertEquals(expected, nodeDetailSections(node))
         assertEquals(expected, nodeDetailSections(node.copy(online = false, metrics = null)))
@@ -229,19 +225,8 @@ class NodeTelemetryTest {
             assertEquals(externalAgents.map { it.first }.toSet(), probes.map { it.engine }.toSet())
             assertTrue(probes.filter { it.engine in listOf("copilot", "cursor", "kimi") }
                 .all { it.state == AgentAvailability.Available && it.models.single().supported_thinking_levels.isEmpty() })
-            val cloud = nodes.single { it.isCloud }
-            assertEquals(5 * gib, cloud.storage_quota_bytes)
-            assertNotNull(cloudStorageFraction(cloud))
-            assertNull(hardwareLine(cloud, english))
-            assertTrue(remainingQuotaWindows(cloud.agents.single { it.engine == "codex" }, english).isNotEmpty())
-            val cloudAgy = cloud.agents.single { it.engine == "agy" }
-            assertTrue(cloudAgy.enabled && cloudAgy.ready)
-            assertEquals("shared", cloudAgy.quota!!.scope)
-            assertEquals(if (english) "Shared quota" else "共享额度", cloudAgy.quota.sharedQuotaLabel(english))
-            val cloudGroups = remainingQuotaWindows(cloudAgy, english).byGroup()
-            assertEquals(listOf("Gemini Models", "Claude and GPT models"), cloudGroups.keys.toList())
-            assertTrue(cloudGroups.values.all { it.map(RemainingQuotaWindow::label) == listOf("7d", "5h") })
-            assertFalse(cloud.canManageExternalAgents())
+            assertTrue(nodes.none { it.isCloud })
+            assertEquals(if (english) "Shared quota" else "共享额度", AgentQuota(scope = "shared").sharedQuotaLabel(english))
             val mac = nodes.single { it.node_id == "demo-mac" }
             assertEquals("macOS 15.4", mac.osVersion)
             assertEquals("Ubuntu 24.04 LTS", nodes.single { it.node_id == "demo-linux" }.osVersion)

@@ -7,10 +7,10 @@ import org.junit.Test
 class PlatformChatDefaultsTest {
     @Test fun platformDefaultAndDeviceExecutionAreIndependent() = runBlocking {
         val repo = Repository(PreviewEndpoint(true),"preview")
-        val selection = CloudSelection("oauth_google", "gemini-pro")
-        repo.saveCloud(selection)
+        val mac = repo.load().nodes.single { it.node_id == "demo-mac" }
+        repo.setDefaultWorker(mac, null)
         assertEquals("codex",repo.createConversation("bot-1").chatEngine)
-        assertEquals(selection, repo.cloudAgents().exec)
+        assertNull(repo.load().nodes.single { it.node_id == mac.node_id }.default_worker_engine)
     }
 
     @Test fun historicalSwitchIsDecodedButNotRendered() = runBlocking {
@@ -48,13 +48,5 @@ class PlatformChatDefaultsTest {
         assertEquals("hello",draft.restore(cleared,1L)["s"])
         assertEquals("new",draft.restore(cleared + ("s" to "new"),2L)["s"])
         assertFalse(draft.restore(cleared,3L).containsKey("s"))
-    }
-
-    @Test fun tinyStorageSegmentsAndOverQuota() {
-        val usage = CloudUsage(100,1,9,10,90)
-        val widths = usage.widths(100f,3f)
-        assertEquals(100f,widths.sum(),0.001f)
-        assertTrue(widths.first() >= 3)
-        assertEquals(0f,usage.copy(free_bytes=0,worker_used_bytes=200).widths(100f,3f).last(),0f)
     }
 }

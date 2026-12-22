@@ -89,7 +89,7 @@ internal val ApiFailure.chatCode: String
     }
 
 internal fun uncertainAdmission(error: Exception): Boolean = when (error) {
-    is SessionExpired, is CloudFailure, is IllegalArgumentException -> false
+    is SessionExpired, is IllegalArgumentException -> false
     is ApiFailure -> error.status !in 400..499 || error.status in setOf(408, 429, 499)
     else -> true
 }

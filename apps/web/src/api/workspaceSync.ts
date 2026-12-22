@@ -4,7 +4,7 @@ import { reconcileResources } from "./messageResources";
 const botFields = new Set<keyof Bot>([
   "bot_id","project_relations","kind","role_type","deleting_at","last_node_id","last_engine",
   "name","summary","avatar","avatar_file_id","avatar_filename","color","soul","skill_ids","connectors",
-  "chat","chat_engine","chat_model","chat_thinking",
+  "chat_engine","chat_model","chat_thinking",
 ]);
 
 // Keep identity for clean rows. Never copy an old Bot wholesale into a new snapshot.
@@ -37,9 +37,6 @@ export function reconcileWorkspace(previous:Workspace|null,next:Workspace):Works
  if(previous.account && previous.account.user_id===next.account?.user_id && previous.sessions!==next.sessions)
    next={...next,sessions:reconcileResources(previous.sessions,next.sessions)};
  if(sameSnapshot(previous,next))return previous;
- // Background updates to other domains should not reload an open CLI catalog.
- if(next.cloud_setup && next.cloud_setup!==previous.cloud_setup && sameSnapshot(previous.cloud_setup,next.cloud_setup))
-   return {...next,cloud_setup:previous.cloud_setup};
  return next;
 }
 

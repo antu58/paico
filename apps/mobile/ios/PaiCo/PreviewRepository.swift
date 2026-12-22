@@ -5,9 +5,6 @@ import Foundation
 final class PreviewRepository: WorkspaceRepository {
     let isRemote = false
     #if DEBUG
-    var previewCloud: PreviewCloudClient?
-    #endif
-    #if DEBUG
     var previewDeviceTools: PreviewDeviceToolsClient?
     #endif
     var previewTaskSequence = 10
@@ -17,7 +14,6 @@ final class PreviewRepository: WorkspaceRepository {
     var previewQueueScenario = false
     var previewIdentity = PreviewAccountAPI()
     var previewAttachmentBytes: [String: Data] = [:]
-    var previewCloudFiles: [String: Int64] = [:]
     var previewComputerPaths: [String: Set<String>] = [:]
     var previewUserAvatarBytes: [String: Data] = [:]
     #if DEBUG
@@ -73,13 +69,6 @@ final class PreviewRepository: WorkspaceRepository {
         return Conversation(id: sessionID, botID: botID)
     }
 
-    func cloud(_ state: AppState) -> any CloudClient {
-        #if DEBUG
-        if let previewCloud { return previewCloud }
-        #endif
-        return state.repository
-    }
-
     // MARK: - Files and avatars
 
     func discardFiles(_ state: AppState, sessionID: String) {
@@ -87,7 +76,6 @@ final class PreviewRepository: WorkspaceRepository {
         for message in state.conversations.first(where: { $0.id == sessionID })?.messages ?? [] {
             for attachment in message.attachments ?? [] { previewAttachmentBytes.removeValue(forKey: attachment.id) }
         }
-        updatePreviewStorage(state)
     }
 
     func updateRegion(_ state: AppState, change: RegionChange) async throws -> UserProfile {
@@ -103,19 +91,6 @@ final class PreviewRepository: WorkspaceRepository {
         return id
     }
 
-    func uploadCloudFile(_ state: AppState, bytes: Data, name: String, size: Int64, sessionID: String, botID: String, uploadID: String) async throws -> DeviceFileRef {
-        let node = state.workspace.nodes.first(where: \.isCloud)
-        if let used = node?.storage_used_bytes, let quota = node?.storage_quota_bytes, used + size > quota {
-            throw SkiffError.http(413, "CLOUD_STORAGE_QUOTA_EXCEEDED")
-        }
-        let dir = "/uploads/\(sessionID)/"
-        let final = DeviceFileRef.uniqueName(name) { previewCloudFiles[dir + $0] != nil }
-        let file = DeviceFileRef(node_id: DeviceFileRef.cloud, device_name: "个人云空间", name: final, path: dir + final, size_bytes: size, is_directory: false)
-        previewCloudFiles[file.path] = size
-        updatePreviewStorage(state)
-        return file
-    }
-
     func sendFile(_ state: AppState, url: URL, computer: Node, name: String, size: Int64, uploadID: String) async throws -> DeviceFileRef {
         let dir = "/Downloads/"
         let final = DeviceFileRef.uniqueName(name) { previewComputerPaths[computer.id]?.contains(dir + $0) == true }
@@ -128,13 +103,11 @@ final class PreviewRepository: WorkspaceRepository {
     func uploadAttachment(_ state: AppState, file: AppState.UploadInput, botID: String, sessionID: String, uploadID: String) async throws -> Attachment {
         let uploaded = Attachment(id: UUID().uuidString, filename: file.filename, mime_type: file.mime, size_bytes: Int64(file.bytes.count), kind: file.isImage ? "image" : "file", content_url: "")
         previewAttachmentBytes[uploaded.id] = file.bytes
-        updatePreviewStorage(state)
         return uploaded
     }
 
     func deleteAttachment(_ state: AppState, id: String) async throws {
         previewAttachmentBytes.removeValue(forKey: id)
-        updatePreviewStorage(state)
     }
 
     func finishDeletion(_ state: AppState, sessionID: String, attachment: Attachment) async throws {
@@ -743,7 +716,7 @@ final class PreviewRepository: WorkspaceRepository {
             cards[index!].status = "redeemed"
             var windows = quota?.windows ?? [QuotaWindow(name: "5小时窗口"), QuotaWindow(name: "7天窗口")]
             for i in windows.indices { windows[i].used_percent = 0 }
-            quota = AgentQuota(scope: nodeID == "cloud" ? "shared" : "user", windows: windows, updated_at: ISO8601DateFormatter().string(from: Date()))
+            quota = AgentQuota(scope: "user", windows: windows, updated_at: ISO8601DateFormatter().string(from: Date()))
             state.applyResetQuota(quota, nodeID: nodeID, agentID: agentID)
             previewResetCards[key] = cards
         }
@@ -805,7 +778,7 @@ final class PreviewRepository: WorkspaceRepository {
 
     func prepareDraft(_ state: AppState, conversation: String, bot: Bot) -> Bool {
         var row = Conversation(id: conversation, botID: bot.id)
-        row.chatEngine = state.workspace.cloudSetup == nil ? "codex" : nil
+        row.chatEngine = "codex"
         state.promoteNewChat(row, admittedMessage: false)
         return true
     }
@@ -831,7 +804,7 @@ final class PreviewRepository: WorkspaceRepository {
                 state.conversations[index].needs_you = state.conversations[index].messages.contains(where: \.awaitingReply)
             }
         }
-        state.conversations[index].chatEngine = state.workspace.cloudSetup == nil ? "codex" : nil
+        state.conversations[index].chatEngine = "codex"
         state.conversations[index].chat_model = nil
         state.conversations[index].chat_thinking = nil
         state.conversations[index].last_message_at = Conversation.now()
@@ -864,7 +837,6 @@ final class PreviewRepository: WorkspaceRepository {
             state.conversations[i].messages.removeAll { $0.id == messageID }
             previewDispatches.removeValue(forKey: messageID)
             refreshRuntime(state, sessionID)
-            updatePreviewStorage(state)
         }
     }
 
@@ -895,7 +867,6 @@ final class PreviewRepository: WorkspaceRepository {
             for file in message.attachments ?? [] { previewAttachmentBytes.removeValue(forKey: file.id) }
         }
         row.messages.removeAll { $0.user && $0.status == "queued" }
-        updatePreviewStorage(state)
         state.conversations[i] = row
         for order in state.workspace.collaborations where order.affectsSession(sessionID) && order.active {
             try await cancelCollaboration(state, collaboration: order)
@@ -923,20 +894,6 @@ final class PreviewRepository: WorkspaceRepository {
         state.conversations[c].receive(state.preferences.text("重试成功", "Retry succeeded"), isVisible: state.activeConversation == sessionID)
     }
 
-    private func updatePreviewStorage(_ state: AppState) {
-        if let i = state.workspace.nodes.firstIndex(where: \.isCloud) {
-            let added = previewAttachmentBytes.values.reduce(Int64(0)) { $0 + Int64($1.count) }
-            let worker = previewCloudFiles.values.reduce(0, +)
-            state.workspace.nodes[i].storage_used_bytes = 512_000_000 + added + worker
-            if var usage = state.workspace.account?.cloud_storage {
-                usage.bot_used_bytes = 120_000_000 + added
-                usage.worker_used_bytes = 392_000_000 + worker
-                usage.used_bytes = usage.bot_used_bytes + usage.worker_used_bytes
-                usage.free_bytes = max(0, usage.quota_bytes - usage.used_bytes)
-                state.workspace.account?.cloud_storage = usage
-            }
-        }
-    }
     @discardableResult
     private func applyPreviewTaskMutation(_ state: AppState, taskID: String, newStatus: String?, title: String?, summary: String?,
                                           description: String? = nil, starting: Bool = false) throws -> Bool {
@@ -1011,29 +968,19 @@ final class PreviewRepository: WorkspaceRepository {
     }
     private func previewRoute(_ state: AppState, bot: Bot, nodeID: String?) -> ExecutionRoute {
         let nodes = state.workspace.nodes.filter(\.supportsAgents)
-        #if DEBUG
-        let cloudSelection = previewCloud?.catalog.exec
-        #else
-        let cloudSelection: CloudSelection? = nil
-        #endif
-        func target(_ node: Node) -> String? {
-            if node.isCloud && state.workspace.cloudSetup != nil { return cloudSelection.map { $0.account_id == "oauth_google" ? "agy" : "pi" } }
-            return node.readyWorkerEngine
-        }
         func available(_ node: Node) -> [NodeAgent] {
             node.visibleAgents.filter { $0.ready && node.engines.contains($0.engine) }
         }
-        let options = nodes.filter { node in node.online && available(node).contains { $0.engine == target(node) } }
+        let options = nodes.filter { node in node.online && available(node).contains { $0.engine == node.readyWorkerEngine } }
             .map { ExecutionRoute.Option(id: $0.id, name: $0.displayName, online: $0.online, engines: available($0).map(\.engine)) }
         let selected = nodeID.flatMap { id in nodes.first { $0.id == id } }
             ?? (nodeID == nil ? (nodes.count == 1 ? nodes.first : nodes.first { $0.id == bot.last_node_id }) : nil)
         guard let node = selected else {
             return .init(status: "select_node", message: state.preferences.text("请选择本次设备。", "Select a device for this task."), options: options)
         }
-        let engine = target(node)
+        let engine = node.readyWorkerEngine
         let candidates = available(node)
         let chosen = candidates.first { $0.engine == engine }
-        let selection = node.isCloud ? cloudSelection : nil
         let status = !node.online ? "node_offline" : chosen == nil ? "agent_unavailable" : "ready"
         let message: String
         switch status {
@@ -1042,8 +989,8 @@ final class PreviewRepository: WorkspaceRepository {
         default: message = state.preferences.text("已锁定设备，请确认提交。", "Device selected. Confirm to submit.")
         }
         return .init(status: status, node_id: node.id, node_name: node.displayName, engine: engine, message: message, options: options,
-                     model: selection?.model ?? chosen?.model,
-                     thinking: selection?.thinking ?? chosen?.thinking,
+                     model: chosen?.model,
+                     thinking: chosen?.thinking,
                      candidates: status == "agent_unavailable" ? candidates.map { .init(engine: $0.engine, name: $0.name) } : nil)
     }
     private func appendPreviewRoute(_ state: AppState, _ route: ExecutionRoute, to index: Int, taskID: String = UUID().uuidString) {

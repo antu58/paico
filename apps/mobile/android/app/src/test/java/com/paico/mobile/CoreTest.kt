@@ -59,22 +59,6 @@ class CoreTest {
             assertNull(store.read())
         }
     }
-    @Test fun cloudStorageFieldsSupportLargeValuesAndOlderServers() {
-        val cloud = json("node_id" to "cloud", "name" to "Cloud", "online" to true,
-            "engines" to listOf("codex"), "storage_used_bytes" to 0L, "storage_quota_bytes" to 100_000_000_000L)
-        val node = Node.from(cloud)
-        assertEquals(0L, node.storage_used_bytes)
-        assertEquals(100_000_000_000L, node.storage_quota_bytes)
-        cloud.addProperty("storage_used_bytes", 5_000_000_000L)
-        assertEquals(5_000_000_000L, Node.from(cloud).storage_used_bytes)
-        cloud.remove("storage_used_bytes"); cloud.remove("storage_quota_bytes")
-        assertNull(Node.from(cloud).storage_used_bytes)
-        assertNull(Node.from(cloud).storage_quota_bytes)
-        cloud.addProperty("storage_used_bytes", -1)
-        cloud.add("storage_quota_bytes", com.google.gson.JsonNull.INSTANCE)
-        assertNull(Node.from(cloud).storage_used_bytes)
-        assertNull(Node.from(cloud).storage_quota_bytes)
-    }
     @Test fun callbackRejectsStateAndRedirectMismatch() {
         val gw = Gateway(Gateway.DEFAULT)
         val pending = LoginChallenge.create("TEST@example.com")

@@ -11,4 +11,3 @@ export const nodeApi = createNodeCapabilitiesApi(api.mode, base || "");
 
 export type { RecommendedSkill, SkillReference, SkiffApi } from "./models";
 export type * from "./types";
-export type * from "./cloudAgents";

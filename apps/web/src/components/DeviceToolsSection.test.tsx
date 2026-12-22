@@ -34,6 +34,7 @@ it.each(["node-cloud","node-mac"])("isolates and cancels a pending authorization
     await click("dialog .danger");
   }
   await click(".device-tool button");
+  expect(document.querySelector("dialog [data-mark=github]")).not.toBeNull();
   expect(document.querySelector("dialog a")?.getAttribute("href")).toBe(githubAuthorizationPage);
   expect(document.querySelector("dialog code")?.textContent).toBe("DEMO-1234");
   expect(JSON.stringify(localStorage)).not.toMatch(/login\/device|DEMO-1234/);
@@ -107,7 +108,7 @@ it("copies again inside a nested device dialog and recovers from clipboard denia
   </Modal></ToastProvider>));
   const click=(selector:string)=>act(async()=>document.querySelector<HTMLButtonElement>(selector)!.click());
   await click(".device-tool button");
-  const button=".cloud-device-code button";
+  const button=".device-tool-code button";
   await click(button);
   expect(topDialog()?.querySelector(".toast [role=alert]")).toBeTruthy();
   await click(button);

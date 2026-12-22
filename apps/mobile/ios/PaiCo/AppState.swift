@@ -22,7 +22,6 @@ final class AppState: ObservableObject {
     let auth: AuthService
     let transport: URLSession?
     let notificationTransport: URLSession?
-    let cloudDirectory = CloudDirectory()
     let feed = WorkspaceFeed()
     private let remoteHosts = HostWorkspace()
     var hosts: HostWorkspace? { preview ? nil : remoteHosts }
@@ -42,9 +41,6 @@ final class AppState: ObservableObject {
         get { feed.value }
         set {
             let old = feed.value
-            if old.account?.user_id != newValue.account?.user_id {
-                cloudDirectory.reset()
-            }
             // Advance cursor bookkeeping silently. Only device consumers
             // observe telemetry, while adding/removing a device affects navigation.
             var visible = newValue
@@ -60,7 +56,6 @@ final class AppState: ObservableObject {
     }
     var zoneSync: (owner: String, latest: String)?
     @Published var savingRegion = false
-    @Published var cloudRefresh = 0
     @Published var usageRefresh = 0
 
     @Published var recommendedSkills: [RecommendedSkill] = []
