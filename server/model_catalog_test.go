@@ -162,7 +162,7 @@ func TestGoogleCatalogAPI(t *testing.T) {
 	get(account+"&refresh=1", 200)
 	get("refresh=1&"+account, 200)
 	patch := func(thinking string, code int) {
-		callPlatform(t, a, "PATCH", "/api/v1/cloud/preferences", "updateCloudPreferences", `{"chat":{"account_id":"oauth_google","model":"first","thinking":"`+thinking+`"}}`, false, code)
+		callPlatform(t, a, "PATCH", "/api/v1/cloud/preferences", "updateCloudPreferences", `{"exec":{"account_id":"oauth_google","model":"first","thinking":"`+thinking+`"}}`, false, code)
 	}
 	patch("", 204)
 	patch("high", 204)
@@ -232,7 +232,7 @@ func TestPiCatalogAPI(t *testing.T) {
 	get("", 200)
 	get("", 200)
 	for _, model := range []string{"first", "new"} {
-		callPlatform(t, a, "PATCH", "/api/v1/cloud/preferences", "updateCloudPreferences", `{"chat":{"account_id":"oauth_anthropic","model":"`+model+`"}}`, false, 204)
+		callPlatform(t, a, "PATCH", "/api/v1/cloud/preferences", "updateCloudPreferences", `{"exec":{"account_id":"oauth_anthropic","model":"`+model+`"}}`, false, 204)
 	}
 	if probes.Load() != 2 {
 		t.Fatal("hit or fallback missed", probes.Load())

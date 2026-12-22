@@ -57,12 +57,15 @@ class Handler(BaseHTTPRequestHandler):
         elif path == f'/secrets/{state.key}/reveal':
             status, data = 200, {'value': state.canary}
         elif path == '/cloud/agents':
-            status, data = 200, {'chat': state.changes[-1]['chat'] if state.changes else state.old,
+            execution = state.changes[-1]['exec'] if state.changes else None
+            status, data = 200, {'chat': state.old, 'chat_inherited': True, 'exec': execution or state.old,
+                                 'exec_inherited': execution is None,
                                  'accounts': [{'id': 'oauth_google', 'status': 'ready'}]}
         elif path == '/cloud/agents?account_id=oauth_google':
             status, data = 200, {'id': 'oauth_google', 'models': [{'id': state.new['model']}]}
-        elif path == '/bots/' + state.bot and self.command == 'PATCH':
-            state.bot_choice = json.loads(body)['chat']
+        elif path == '/bots/' + state.bot and self.command in ('GET', 'PATCH'):
+            if self.command == 'PATCH':
+                state.bot_choice = json.loads(body)['chat']
             status, data = 200, {'id': state.bot, 'chat': state.bot_choice}
         elif path == '/cloud/preferences':
             state.changes.append(json.loads(body))
@@ -193,6 +196,9 @@ class Harness(unittest.TestCase):
             else:
                 with patch.dict(account, {field: None}), self.assertRaises(Check):
                     runner.platform.public_pool(f)
+        f.api.call.side_effect = [None, dict(view, chat_inherited=False)]
+        with self.assertRaises(Check):
+            runner.platform.public_pool(f)
         f.api.call.side_effect = None
         f.api.call.return_value = view
         account['quota'] = {'windows': [{'name': '5小时窗口', 'used_percent': 0}]}
@@ -229,6 +235,15 @@ class Harness(unittest.TestCase):
             runner.platform.update(f)
         f.api.post.assert_called_once_with('/nodes/' + node + '/update', {}, 202)
 
+    def test_platform_exec_and_pai_are_independent(self):
+        s = self.server
+        s.old['account_id'] = s.new['account_id']
+        with patch.dict(os.environ, PAICO_E2E_ALLOW_DEFAULT='1'):
+            status, _, note = runner.run_case(self.api, runner.platform.inheritance)
+        self.assertEqual((status, note), ('PASS', ''))
+        self.assertEqual(s.changes, [{'chat': s.new, 'exec': s.new}, {'exec': None}])
+        self.assertIsNone(s.bot_choice)
+
     def test_platform_defaults_restored_on_failed_bot_write(self):
         api = Mock(target=None)
         choice = self.server.new
@@ -236,12 +251,12 @@ class Harness(unittest.TestCase):
                     chat_inherited=True, exec_inherited=True)
         override = dict(account_id=choice['account_id'], model='other')
         api.get.side_effect = [view, dict(models=[dict(id='other')]),
-                               dict(view, chat=override, chat_inherited=False), view]
+                               dict(view, exec=override, exec_inherited=False), view]
         api.call.side_effect = [None, Check('write failed'), None]
         with patch.object(Fixture, 'bot', return_value=uid()), patch.dict(os.environ, PAICO_E2E_ALLOW_DEFAULT='1'):
             status, _, note = runner.run_case(api, runner.platform.inheritance)
         self.assertEqual((status, note), ('FAIL', 'write failed'))
-        api.call.assert_called_with('PATCH', '/cloud/preferences', {'chat': None}, (204,))
+        api.call.assert_called_with('PATCH', '/cloud/preferences', {'exec': None}, (204,))
 
     def test_invalid_arguments_and_missing_contracts(self):
         for args in [('--suite', 'memory', '--case', 'T-1'), ('--list', '--dry-run'),

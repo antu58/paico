@@ -49,7 +49,7 @@ def public_pool(f):
     for path in (CATALOG, '/chat-resources'):
         view = f.api.call('GET', path, no_store=True)
         require(set(view) == {'accounts', 'chat', 'exec', 'chat_inherited', 'exec_inherited'}
-                and all(type(view[k]) is bool for k in ('chat_inherited', 'exec_inherited'))
+                and view['chat_inherited'] is True and type(view['exec_inherited']) is bool
                 and all(set(a) <= {'id', 'provider', 'name', 'status'} and a['status'] == 'ready'
                         and ACCOUNT.fullmatch(a['id']) and a['provider'] for a in view['accounts']),
                 '普通目录泄漏内部字段或状态不符')
@@ -147,13 +147,14 @@ def reject_personal(f):
 
 
 def inheritance(f):
-    """系统继承、个人覆盖、派派覆盖和逐层恢复，执行偏好不变"""
+    """平台对话始终继承，云电脑执行和单派派对话独立覆盖与恢复"""
     api = f.api
     original = api.get(CATALOG)
     choices(original)
-    if (not original['chat_inherited'] or os.getenv('PAICO_E2E_ENGINE') or os.getenv('PAICO_E2E_MODEL')
+    require(original['chat_inherited'] is True, '对话未继承平台默认')
+    if (original['exec_inherited'] is not True or os.getenv('PAICO_E2E_ENGINE') or os.getenv('PAICO_E2E_MODEL')
             or os.getenv('PAICO_E2E_ALLOW_DEFAULT') != '1'):
-        raise Blocked('需要继承系统对话默认的独占账号，清除引擎覆盖并明确授权临时偏好写入')
+        raise Blocked('需要继承平台执行默认的独占账号，清除引擎覆盖并明确授权临时偏好写入')
     system = original['chat']
     account = system['account_id']
     require(ACCOUNT.fullmatch(account), '账号标识异常')
@@ -161,23 +162,29 @@ def inheritance(f):
     alternative = next((m for m in models if m['id'] != system['model']), None)
     if not alternative:
         raise Blocked('默认账号需要第二个可用模型')
-    personal = {'account_id': account, 'model': alternative['id']}
+    override = {'account_id': account, 'model': alternative['id']}
     if alternative.get('thinking'):
-        personal['thinking'] = alternative['thinking'][0]
+        override['thinking'] = alternative['thinking'][0]
+    execution = override if override != original['exec'] else system
     path = '/bots/' + f.bot()
 
-    def preference(choice):
-        api.call('PATCH', '/cloud/preferences', {'chat': choice}, (204,))
+    def check(choice):
         current = api.get(CATALOG)
-        require(current['chat'] == (choice or system) and current['chat_inherited'] is (choice is None)
-                and all(current[k] == original[k] for k in ('exec', 'exec_inherited')), '个人默认或恢复不符')
+        require(current['chat'] == system and current['chat_inherited'] is True
+                and current['exec'] == (choice or original['exec']) and current['exec_inherited'] is (choice is None),
+                '平台对话或云电脑执行偏好不符')
 
-    f.defer(preference, None)
-    preference(personal)
-    for choice in (system, None):
+    def restore():
+        api.call('PATCH', '/cloud/preferences', {'exec': None}, (204,))
+        check(None)
+
+    f.defer(restore)
+    api.call('PATCH', '/cloud/preferences', {'chat': override, 'exec': execution}, (204,))
+    check(execution)
+    for choice in (override, None):
         api.call('PATCH', path, {'chat': choice})
-        require(api.get(path).get('chat') == choice and api.get(CATALOG)['chat'] == personal,
-                '派派覆盖或恢复影响个人默认')
+        require(api.get(path).get('chat') == choice, '派派覆盖或恢复不符')
+        check(execution)
 
 
 def reject_update(f):

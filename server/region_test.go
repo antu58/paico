@@ -123,6 +123,15 @@ func TestRegionalWorkspace(t *testing.T) {
 			}
 			upkeep(zone)
 			schedule(zone, false)
+			for range 2 {
+				call("PATCH", path, "updateUserProfile", "", `{"preferred_timezone":"Asia/Tokyo"}`, 200)
+			}
+			if !exists(ctx, a.db, `SELECT FROM event_outbox WHERE user_id=$1 AND type='profile.updated' HAVING count(*)=1`, p.UserID) {
+				t.Fatal("repeated time zone sync must not publish duplicate events")
+			}
+			upkeep("Asia/Tokyo")
+			schedule("Asia/Tokyo", false)
+			call("PATCH", path, "updateUserProfile", "", `{"preferred_timezone":null}`, 200)
 			bad := func(lang string, wantChinese bool) {
 				raw := call("PATCH", path, "updateUserProfile", lang, `{"preferred_timezone":"Local"}`, 400)
 				var e struct{ Code, Message string }

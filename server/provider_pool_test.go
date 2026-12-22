@@ -95,6 +95,8 @@ func TestProviderInheritanceAndTenancy(t *testing.T) {
 					t.Fatal("not registered")
 				}
 				sockets[user] = ws
+				// Pre-upgrade preferences cannot change the catalog, chat or pool login.
+				exec(ctx, a.db, `UPDATE users SET cloud_preferences='{"shared":{"chat_selection":{"account_id":"oauth_google","model":"old"},"google_disabled":true}}' WHERE id=$1`, user)
 				w := callPlatformAs(t, a, subject, "GET", directoryRoot, "listUserCloudAgents", "", false, 200)
 				var c struct {
 					Chat, Exec chatChoice
@@ -156,7 +158,6 @@ func TestProviderInheritanceAndTenancy(t *testing.T) {
 			custom := chatChoice{googleID, "shared", "low"}
 			callPlatform(t, a, "PATCH", prefs, "updateCloudPreferences", patch(custom), false, 204)
 			callPlatform(t, a, "PATCH", path, "update_bots", patch(chatChoice{key, "missing", ""}), false, 400)
-			callPlatform(t, a, "PATCH", path, "update_bots", patch(chatChoice{key, "shared", "high"}), false, 200)
 			check := func(want chatChoice) {
 				t.Helper()
 				got, err := a.resolveBackgroundChatTarget(ctx, a.db, first, f.bot, f.session)
@@ -164,10 +165,13 @@ func TestProviderInheritanceAndTenancy(t *testing.T) {
 					t.Fatal("wrong effective Pai model", err)
 				}
 			}
-			check(chatChoice{key, "shared", "high"})
-			callPlatform(t, a, "PATCH", path, "update_bots", patch(nil), false, 200)
+			check(system)
+			callPlatform(t, a, "PATCH", path, "update_bots", patch(custom), false, 200)
 			check(custom)
-			callPlatform(t, a, "PATCH", prefs, "updateCloudPreferences", string(mustJSON(map[string]any{"exec": chatChoice{other, "shared", "high"}})), false, 204)
+			callPlatform(t, a, "PATCH", path, "update_bots", patch(nil), false, 200)
+			check(system)
+			callPlatform(t, a, "PATCH", prefs, "updateCloudPreferences", string(mustJSON(map[string]any{"chat": custom, "exec": chatChoice{other, "shared", "high"}})), false, 204)
+			check(system)
 			if p := readCLI(ctx, a.db, first); p.execInherited || publicChoice(p.Exec).ID != other {
 				t.Fatal("execution override not saved")
 			}
@@ -175,11 +179,9 @@ func TestProviderInheritanceAndTenancy(t *testing.T) {
 			if p, ok := a.cloudPreference(ctx, a.db, first); !ok || !p.execInherited || p.Exec.Engine != engine {
 				t.Fatal("execution did not inherit")
 			}
-			check(custom)
 			callPlatform(t, a, "PATCH", prefs, "updateCloudPreferences", patch(nil), false, 204)
 			check(system)
 			callPlatform(t, a, "PATCH", path, "update_bots", patch(system), false, 200)
-			callPlatform(t, a, "PATCH", prefs, "updateCloudPreferences", patch(chatChoice{other, "shared", "high"}), false, 204)
 			for _, acc := range a.accounts(ctx, providerPool) {
 				if acc.ID == account {
 					callPlatform(t, a, "PATCH", providerRoot+"/"+account, "", string(mustJSON(map[string]any{"enabled": false, "revision": acc.Revision})), true, 204)
@@ -191,8 +193,8 @@ func TestProviderInheritanceAndTenancy(t *testing.T) {
 			if _, ok := a.cloudPreference(ctx, a.db, first); ok {
 				t.Fatal("revoked execution still usable")
 			}
-			if _, err := a.resolveBackgroundChatTarget(ctx, a.db, first, f.bot, f.session); err != nil {
-				t.Error("did not fall back to available user preference")
+			if _, err := a.resolveBackgroundChatTarget(ctx, a.db, first, f.bot, f.session); err == nil {
+				t.Error("revoked default fell back to legacy personal chat")
 			}
 			callPlatform(t, a, "PATCH", path, "update_bots", patch(system), false, 409)
 		})

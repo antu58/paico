@@ -2,6 +2,10 @@
 
 存放 `server/`、`node-runner/`、`runtime/bot-runtime/` 与 `apps/web/` 共享的消息信封、节点注册、派工指令、Skill 缓存校验、流式事件与错误码契约定义。
 
+## 云电脑
+
+`/api/v1/nodes` 与工作台中的 `node_id:"cloud"` 为云电脑。`agents`、`engines`、`default_worker_engine` 只投影生效的执行选择，不支持实体机托管 CLI、扫描或 Agent 开关。云电脑用 `PATCH /api/v1/cloud/preferences` 设置 `exec`；单派派用 `PATCH /api/v1/bots/{id}` 设置 `chat`。两者分别传 null 跟随各自的平台推荐，详见[模型契约](../../server/README.md#云端模型与受控登录)。[远程 MCP](../../server/README.md#账号级远程-mcp) 属于账号，不是节点注册能力。
+
 ## 设备第三方工具
 
 [DeviceTool](device_tools.go) 是注册、心跳、扫描和工作台共用的公开快照：`status` 仅取 `not_installed/logged_out/logged_in`，未登录时账号字段为空，离线时不允许远程登录。首批注册 GitHub。

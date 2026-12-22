@@ -15,7 +15,7 @@ func validChatEngine(engine string) bool {
 	return slices.Contains(cloudExternalEngines, engine)
 }
 
-// Session snapshots record the resolved target, never a fourth preference.
+// Session snapshots record the resolved target, never a separate preference.
 func (a *app) initialChat(ctx context.Context, q querier, user, bot string) cloudChatTarget {
 	target, err := a.resolveBackgroundChatTarget(ctx, q, user, bot, "")
 	if err != nil {

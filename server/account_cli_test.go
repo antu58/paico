@@ -96,7 +96,7 @@ func TestCloudModelAccounts(t *testing.T) {
 	call("POST", root+"/"+one+"/test", "testCloudAccount", "", 204)
 	call("POST", root+"/"+one+"/test", "testCloudAccount", "", 429)
 	choice := func(k string) string { return `{"chat":{"account_id":"` + k + `","model":"example"}}` }
-	call("PATCH", "/cloud/preferences", "updateCloudPreferences", choice(one), 204)
+	call("PATCH", root+"/defaults", "", choice(one), 204)
 	if p, ok := a.cloudPreference(ctx, a.db, user); ok || p.Exec != nil || !p.configured() {
 		t.Fatal("key became an execution target")
 	}
@@ -140,7 +140,7 @@ func TestCloudModelAccounts(t *testing.T) {
 	call("PATCH", "/bots/"+bot, "update_bots", `{"chat":null}`, 200)
 	before := resolve(one)
 	call("PATCH", root+"/"+one, "updateCloudAccount", `{"api_key":"fixture-rotation"}`, 204)
-	call("PATCH", "/cloud/preferences", "updateCloudPreferences", choice(one), 204)
+	call("PATCH", root+"/defaults", "", choice(one), 204)
 	if resolve(one).Generation <= before.Generation {
 		t.Fatal("key rotation reused history")
 	}
@@ -175,7 +175,7 @@ func TestPrivateGoogleNotPublished(t *testing.T) {
 		t.Fatal("private grant was published")
 	}
 	configureTestProvider(a, "system", "high")
-	if p := readCLI(ctx, a.db, user); !p.chatInherited || !p.execInherited || p.Chat.Model != "system" || p.Exec != nil {
+	if p := readCLI(ctx, a.db, user); !p.execInherited || p.Chat.Model != "system" || p.Exec != nil {
 		t.Fatal("old selection rebound to shared credentials")
 	}
 }

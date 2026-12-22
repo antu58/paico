@@ -46,7 +46,7 @@ func TestGoogleWorkerPublicationFence(t *testing.T) {
 	var bot, session string
 	must(a.db.QueryRow("SELECT bot_id,id FROM bot_sessions WHERE user_id=$1", user).Scan(&bot, &session))
 	d := &platformChatDefaults{Engine: "agy", Model: "same-model"}
-	p := cliPreferences{ExecBinding: digest(first), Chat: d, Exec: d}
+	p := cliPreferences{ExecBinding: digest(first), Exec: d}
 	exec(ctx, a.db, "UPDATE users SET cloud_preferences=jsonb_build_object('shared',$2::jsonb) WHERE id=$1", user, string(mustJSON(p)))
 	exec(ctx, a.db, `UPDATE users SET cloud_preferences=jsonb_build_object('google_binding',$2::text) WHERE id=$1`, providerPool, first)
 	login := func() string {
@@ -178,9 +178,9 @@ func TestWorkspaceCLIAccountAvailability(t *testing.T) {
 		account, model string
 		required       bool
 	}{{key, "current", false}, {key, "removed", true}, {"oauth_anthropic", "model", true}, {googleID, "model", true}} {
-		p := cliPreferences{Chat: &platformChatDefaults{Engine: tc.account, Model: tc.model}}
-		exec(ctx, a.db, "UPDATE users SET cloud_preferences=jsonb_build_object('shared',$2::jsonb) WHERE id=$1", user, string(mustJSON(p)))
-		a.workspaceCLI.invalidate(user)
+		p := chatChoice{ID: tc.account, Model: tc.model}
+		exec(ctx, a.db, "UPDATE users SET cloud_preferences=jsonb_set(cloud_preferences,'{chat_selection}',$2::jsonb) WHERE id=$1", providerPool, string(mustJSON(p)))
+		a.workspaceCLI.invalidate(providerPool)
 		if setup := read(); tc.account == googleID && setup.Required {
 			t.Error("unknown login treated as lost")
 		}

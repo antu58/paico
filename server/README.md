@@ -113,7 +113,7 @@ Core 用 [tool_policy.go](tool_policy.go) 的唯一策略表 `policyMatrix` 生�
 | `MEMORY_UPKEEP_COOLDOWN` | 6h | 模型失败退避与容量压力提前整理的冷却期。 |
 | `MEMORY_UPKEEP_PRESSURE_RATIO` | 0.85 | 个人区条数或字节压力阈值。 |
 
-定期复盘以最近一次已到达的每日指定小时为窗口起点。派派最近复盘早于窗口（或从未复盘）且存在未消费的可信主人对话或最近 30 天的结项、取消摘要时，空闲巡检自动认领并补跑；个人区达到压力阈值且冷却期结束也可提前整理。同一压力指纹没有新资料时不重复整理。任一前台活动轮次或按需记忆保存占用该派派时延后检查。任务事件按代次取最多 16 条、4 KiB 摘要，成功时推进独立游标，不写日志文件。对话只采样可靠主人直发的已发送消息及对应回复，热页与摘录合计目标为 48 KiB，受管区较大时仍保留对话证据空间，按时间从最早未处理的消息开始，时间戳相同的消息同组处理，仅推进实际纳入的游标。后台回复不进入会话；复盘成功推进 `last_memory_upkeep_at` 与 `last_memory_upkeep_message_at`，调用失败后退避。定期复盘按实际纳入摘录的最新主人消息所属会话选择模型，无有效来源配置时依次使用派派和平台默认。后台整理可顺手优化关联会话的泛化标题；`PATCH /api/v1/sessions/{id}`（兼容 `/state`）手动改名在事务内设置 `title_customized=true`，后台工具仅能修改认领时列出的当前账户和派派的未删除会话，并在写入时再次确认未手动改名与租约有效。自动改名不改变标记，经现有 session.updated/SSE 增量同步。旧基线无法追溯是否手动改名，升级保护已有使用或编辑历史的标题，仅原始空壳和升级后未手动改名的会话参与优化。定期复盘不新增会话消息；按需保存的状态见下文 [SSE 事件契约](#派派个人记忆保存轻提示)。
+定期复盘以最近一次已到达的每日指定小时为窗口起点。派派最近复盘早于窗口（或从未复盘）且存在未消费的可信主人对话或最近 30 天的结项、取消摘要时，空闲巡检自动认领并补跑；个人区达到压力阈值且冷却期结束也可提前整理。同一压力指纹没有新资料时不重复整理。任一前台活动轮次或按需记忆保存占用该派派时延后检查。任务事件按代次取最多 16 条、4 KiB 摘要，成功时推进独立游标，不写日志文件。对话只采样可靠主人直发的已发送消息及对应回复，热页与摘录合计目标为 48 KiB，受管区较大时仍保留对话证据空间，按时间从最早未处理的消息开始，时间戳相同的消息同组处理，仅推进实际纳入的游标。后台回复不进入会话；复盘成功推进 `last_memory_upkeep_at` 与 `last_memory_upkeep_message_at`，调用失败后退避。定期复盘使用该派派的对话模型，未指定时使用平台推荐。后台整理可顺手优化关联会话的泛化标题；`PATCH /api/v1/sessions/{id}`（兼容 `/state`）手动改名在事务内设置 `title_customized=true`，后台工具仅能修改认领时列出的当前账户和派派的未删除会话，并在写入时再次确认未手动改名与租约有效。自动改名不改变标记，经现有 session.updated/SSE 增量同步。旧基线无法追溯是否手动改名，升级保护已有使用或编辑历史的标题，仅原始空壳和升级后未手动改名的会话参与优化。定期复盘不新增会话消息；按需保存的状态见下文 [SSE 事件契约](#派派个人记忆保存轻提示)。
 
 Core 使用 `BOT_RUNTIME_URL`（默认 `http://skiff-bot-runtime:8090`）与 `BOT_RUNTIME_SECRET` 调用独立的派派运行时。每轮按已锁定的模型账号和受众执行。
 
@@ -125,13 +125,13 @@ Core 使用 `BOT_RUNTIME_URL`（默认 `http://skiff-bot-runtime:8090`）与 `BO
 | --- | --- |
 | `/admin/cloud-providers` | 管理账号、授权、目录与连接测试。凭据只写不返，授权会话只在管理端可查。 |
 | `PATCH /admin/cloud-providers/defaults` | 分别保存系统 `chat`、`exec`，每项为 `{account_id,model,thinking?}`，成功 204。 |
-| `GET /cloud/agents`、`GET /chat-resources` | 返回可用账号摘要、有效的 `chat`、`exec` 和对应的 `chat_inherited`、`exec_inherited`。带 `account_id` 读取模型及思考档位。 |
-| `PATCH /cloud/preferences` | 同结构独立覆盖个人默认，显式 null 恢复继承，省略保持原值。 |
-| `PATCH /bots/{id}` | 仅覆盖该派派的 `chat`；`chat:null` 跟随默认。 |
+| `GET /cloud/agents`、`GET /chat-resources` | 返回就绪账号摘要、平台推荐对话模型 `chat`（`chat_inherited:true`）、有效云电脑执行模型 `exec` 和 `exec_inherited`。无就绪选择时对应模型为 null。带 `account_id` 读取模型及思考档位。 |
+| `PATCH /cloud/preferences` | 仅写 `exec:{account_id,model,thinking?}`，`exec:null` 恢复平台推荐，省略保留。兼容旧客户端：忽略 `chat`，仅传 `chat` 也返回 204，不写入。 |
+| `PATCH /bots/{id}` | 仅覆盖该派派的 `chat:{account_id,model,thinking?}`；`chat:null` 跟随平台推荐。 |
 
-前台、定时、协作与回执按派派、个人、系统依次选择对话目标。会话记录实际模型与绑定，不保存第四层偏好。云电脑按个人、系统依次选择执行目标；物理节点继续使用设备配置。禁用、删除或换绑清除受影响的选择并取消对应云任务。无可用目标时明确报错。
+前台、定时、协作与回执均优先使用单派派选择，否则使用平台推荐。会话只记录实际模型与绑定。云电脑按个人、系统依次选择执行目标；物理节点继续使用设备配置。禁用、删除或换绑清除受影响的选择并取消对应云任务。无可用目标时明确报错。
 
-`users.cloud_preferences` 中的 `shared` 保存个人选择。独立的不可登录主体保存系统默认、Google 绑定和 `cloud_model_accounts` 密文；不自动引入存量个人凭据。离线提升指定账号须先检查授权和备份，按[存量授权说明](../docs/okf/services/云端模型与受控登录.md#会话与平台设置)试跑并核对绑定。工作区、原生会话、记忆和 Token 统计按实际用户归属。Google 使用[专用授权卷](../runtime/bot-runtime/README.md#用户登录目录与安装)。
+`users.cloud_preferences` 中的 `shared` 只读取个人执行选择和绑定，忽略历史对话偏好。独立的不可登录主体保存系统默认、Google 绑定和 `cloud_model_accounts` 密文；不自动引入存量个人凭据。离线提升指定账号须先检查授权和备份，按[存量授权说明](../docs/okf/services/云端模型与受控登录.md#会话与平台设置)试跑并核对绑定。工作区、原生会话、记忆和 Token 统计按实际用户归属。Google 使用[专用授权卷](../runtime/bot-runtime/README.md#用户登录目录与安装)。
 
 同步执行时，登录失效、缺少二进制、模型不可用和额度不足分别返回 HTTP 409 `CLI_AUTH_REQUIRED`、`CLI_NOT_FOUND`、`CLI_MODEL_UNAVAILABLE`、`CLI_QUOTA_EXHAUSTED`。已异步入库的消息通过权威投影显示失败原因，不自动重试。
 
@@ -143,7 +143,7 @@ Agy 探测目录以家族 ID、干净显示名与独立思考档位呈现。Core
 
 用户改语言只切换内置技能的打包版本，保留挂载关系、个人副本和既有会话内容。推送服务与通知服务配套部署；无个人语言时，通知服务通过 `template_vars` 传入固定双语标题和正文，推送服务按设备挑选后才调用供应商，不下发备选文案。
 
-新建任务按显式 `timezone`、个人偏好、部署默认依次选用时区，已保存任务不随偏好变化。夜间整理按个人时区或部署时区计算。
+新建任务按显式 `timezone`、最近同步的设备系统时区、部署默认依次选用时区。已保存任务保留原时区。夜间整理按最近同步的时区或部署默认计算。
 
 `scheduled_tasks` 是 `items` 的一对一扩展。创建时分配永久任务号，同派派可绑定当前会话，否则为执行派派新建专用会话。触发只推进时间并新增一张免回调请求卡，按规则、修订和 UTC 发生时间去重；手动触发使用独立请求 ID。统一领取器在绑定会话执行，按卡重试，结果写回运行摘要。定时根卡或直接派生的设备回执在本轮结项时，只向原会话写入一次完整结论。未结项的运行摘要、内部协作和空结论保持静默；原卡提问和主人可见消息沿用通知意图。
 
@@ -296,9 +296,9 @@ Core 按登录用户托管个人资料，不改动 Identity 账号资料以及�
 
 | 接口 | 契约 |
 | --- | --- |
-| `GET /api/v1/me/token-usage?days=7&tz=Asia%2FShanghai` | 仅主人。按 IANA 时区取含今天的 1、7 或 30 个自然日。返回 `total_tokens`、`input_tokens`、`output_tokens` 和 `bots`、`nodes` 两组，每项含 `id,name,total_tokens,models[{series,model,total_tokens}]`。未收到计数时仅返回两个空数组。按段首份快照归日，保留 90 天，与上游剩余配额无关。[计量与保留](../docs/okf/data-models/个人工作台与项目模型.md#token-统计) |
+| `GET /api/v1/me/token-usage?days=7&tz=Asia%2FShanghai` | 仅主人。按 IANA 时区取含今天的 1、7 或 30 个自然日。省略 `tz` 时使用最近同步的设备系统时区或部署默认；显式无效值返回 400。返回 `total_tokens`、`input_tokens`、`output_tokens` 和 `bots`、`nodes` 两组，每项含 `id,name,total_tokens,models[{series,model,total_tokens}]`。未收到计数时仅返回两个空数组。按段首份快照归日，保留 90 天，与上游剩余配额无关。[计量与保留](../docs/okf/data-models/个人工作台与项目模型.md#token-统计) |
 | `GET /api/v1/me/profile` | 返回 `user_id`、`avatar_url`、`avatar_sha256`、`avatar_updated_at`、`preferred_locale`、`preferred_timezone`、`default_locale`、`default_timezone`，无头像或偏好时对应字段为 null。 |
-| `PATCH /api/v1/me/profile` | 本人更新 `preferred_locale`（BCP-47）、`preferred_timezone`（IANA），省略保留、null 清除。通过 `profile.updated` 同步。请求语言按有效 `Accept-Language`、个人偏好、部署默认依次选择；离线决策推送优先采用个人偏好；未指定时按推送设备登记语言选择，设备缺失语言则使用部署默认。 |
+| `PATCH /api/v1/me/profile` | 本人更新 `preferred_locale`（BCP-47）、`preferred_timezone`（IANA），省略保留、null 清除。客户端启动或回前台时仅在系统时区与资料不同时上报 `preferred_timezone`；重复上报同一时区不触发 `profile.updated`。请求语言按有效 `Accept-Language`、个人偏好、部署默认依次选择；离线决策推送优先采用个人偏好；未指定时按推送设备登记语言选择，设备缺失语言则使用部署默认。 |
 | `PUT /api/v1/me/avatar` | 单个 multipart `file` 或二进制 PNG/JPEG/WebP，原图 ≤2 MiB，宽高分别 ≤4096、≤16777216 像素；中心正方形裁切、最大 256×256，不放大，重新编码 PNG（≤512 KiB），剥离所有元数据。非法图像 400，超大请求 413；同规范化内容幂等返回当前 profile（200）。 |
 | `DELETE /api/v1/me/avatar` | 清空头像并返还 profile（200）；重复清空幂等；客户端恢复文字头像。 |
 | `GET/HEAD /api/v1/users/{userId}/avatar/{sha256}` | 只接受本人当前 64 位小写 SHA-256 指纹；其他用户、旧指纹、无头像返回 404。鉴权及当前指纹校验后读取 Core 代理；`Cache-Control: private, max-age=31536000, immutable`、`Vary: Authorization`、带引号 ETag、`If-None-Match` 匹配 304、`nosniff`、`Content-Security-Policy: sandbox`。HEAD 无正文。 |

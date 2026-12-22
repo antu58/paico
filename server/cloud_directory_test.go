@@ -142,7 +142,7 @@ func TestCloudDirectoryAccountAndLease(t *testing.T) {
 	}
 	choose := func(role, model string, status int) {
 		t.Helper()
-		callPlatform(t, a, "PATCH", "/api/v1/cloud/preferences", "updateCloudPreferences", `{"`+role+`":{"account_id":"`+key+`","model":"`+model+`"}}`, false, status)
+		callPlatform(t, a, "PATCH", providerRoot+"/defaults", "", `{"`+role+`":{"account_id":"`+key+`","model":"`+model+`"}}`, true, status)
 	}
 	choose("chat", "first", 204)
 	choose("chat", "second", 204)

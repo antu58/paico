@@ -288,6 +288,8 @@ func TestSessionChatEngineLifecycle(t *testing.T) {
 	stopQueue := runCollaborationQueueForTest(ctx, a)
 	defer stopQueue()
 
+	// A stale personal choice must not pin new sessions, retries or scheduled turns.
+	exec(ctx, a.db, `UPDATE users SET cloud_preferences='{"shared":{"chat_selection":{"account_id":"oauth_openai-codex","model":"old"}}}' WHERE id=$1`, user)
 	legacy := createSession()
 	chat(legacy, "before switch", 200)
 	readCall("/chat", map[string]any{"engine": "pi", "account_id": "oauth_anthropic", "external_session_id": nil})

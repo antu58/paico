@@ -20,9 +20,8 @@ func TestWorkspaceCLINonblocking(t *testing.T) {
 	a.loadCloudPolicy(ctx)
 	user := a.initUser(ctx, "platform-owner")
 	d := &platformChatDefaults{Engine: "agy", Model: "balanced"}
-	exec(ctx, a.db, `UPDATE users SET cloud_preferences='{"google_binding":"verified"}' WHERE id=$1`, providerPool)
-	prefs := cliPreferences{Chat: d, Exec: d, ExecBinding: digest("verified")}
-	exec(ctx, a.db, `UPDATE users SET cloud_preferences=jsonb_build_object('shared',$2::jsonb) WHERE id=$1`, user, string(mustJSON(prefs)))
+	prefs := cliPreferences{GoogleBinding: "verified", Chat: d, Exec: d, ExecBinding: digest("verified")}
+	exec(ctx, a.db, `UPDATE users SET cloud_preferences=$2::jsonb WHERE id=$1`, providerPool, string(mustJSON(prefs)))
 	var calls atomic.Int32
 	var unavailable, partial atomic.Bool
 	started, release := make(chan struct{}), make(chan struct{})
@@ -141,7 +140,12 @@ func TestWorkspaceCLINonblocking(t *testing.T) {
 	// Settings require runtime validation. Dispatch only needs saved preferences.
 	unavailable.Store(true)
 	callPlatform(t, a, "GET", "/api/v1/cloud/agents", "listUserCloudAgents", "", false, 200)
-	body := string(mustJSON(map[string]any{"chat": publicChoice(d)}))
+	// A legacy chat-only write must neither probe nor publish a node change.
+	callPlatform(t, a, "PATCH", "/api/v1/cloud/preferences", "updateCloudPreferences", `{"chat":{"account_id":"oauth_google","model":"old"}}`, false, 204)
+	if notifications() != before+1 {
+		t.Fatal("ignored chat patch published a node change")
+	}
+	body := string(mustJSON(map[string]any{"exec": publicChoice(d)}))
 	callPlatform(t, a, "PATCH", "/api/v1/cloud/preferences", "updateCloudPreferences", body, false, 503)
 	if _, ok := a.cloudPreference(ctx, a.db, user); !ok || calls.Load() != 4 {
 		t.Fatal("dispatch probed or settings skipped validation")

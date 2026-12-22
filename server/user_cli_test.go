@@ -39,6 +39,9 @@ func TestUserCLIOnboardingAndDispatch(t *testing.T) {
 	exec(ctx, a.db, `UPDATE users SET cloud_preferences='{"google_binding":"verified"}' WHERE id=$1`, providerPool)
 	const choice = `{"account_id":"oauth_google","model":"flagship","thinking":"high"}`
 	callPlatform(t, a, "PATCH", "/api/v1/cloud/preferences", "updateCloudPreferences", `{"chat":`+choice+`,"exec":`+choice+`}`, false, 204)
+	if exists(ctx, a.db, `SELECT FROM users WHERE id=$1 AND cloud_preferences#>'{shared,chat_selection}' IS NOT NULL`, user) {
+		t.Fatal("legacy mixed patch persisted personal chat")
+	}
 	work := func(status int) {
 		callPlatform(t, a, "POST", "/api/v1/bots/"+bot+"/workers", "dispatchWorker", `{"task":"fixture","node_id":"cloud"}`, false, status)
 	}
@@ -63,6 +66,9 @@ func TestUserCLIOnboardingAndDispatch(t *testing.T) {
 			if n["node_id"] != "cloud" {
 				continue
 			}
+			if n["kind"] != "cloud" || n["device_type"] != "cloud" {
+				t.Fatalf("%s: missing cloud identity", path)
+			}
 			agents, _ := n["agents"].([]any)
 			if len(agents) != 1 {
 				t.Fatalf("%s: expected one cloud agent, got %d", path, len(agents))
@@ -81,6 +87,10 @@ func TestUserCLIOnboardingAndDispatch(t *testing.T) {
 	}
 	must(json.Unmarshal(callPlatform(t, a, "GET", "/api/v1/workspace", "workspaceSnapshot", "", false, 200).Body.Bytes(), &snapshot))
 	assertCloudAgent("/workspace", snapshot.Nodes)
+	for _, action := range []string{"install", "update", "uninstall"} {
+		callPlatform(t, a, "POST", "/api/v1/nodes/cloud/cli/codex", "manageNodeCLI", `{"action":"`+action+`"}`, false, 403)
+	}
+	callPlatform(t, a, "PATCH", "/api/v1/nodes/cloud/agents/agy", "updateNodeAgent", `{"enabled":true}`, false, 409)
 	work(202)
 	job := readSharedDispatch(t, ws).Job
 	if job.AuthKind != "cli_login" || job.Engine != "agy" || job.UserID != user || job.Model != "flagship" || job.Thinking != "high" {

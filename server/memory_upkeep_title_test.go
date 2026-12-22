@@ -12,7 +12,7 @@ func TestMemoryUpkeepSourceModelAndTitleFence(t *testing.T) {
 	second := a.createChatSession(ctx, a.db, f.p, bot, "你好")
 	unrelated := a.createChatSession(ctx, a.db, f.p, bot, "Other")
 	a.loadCloudPolicy(ctx)
-	exec(ctx, a.db, `UPDATE users SET cloud_preferences='{"google_binding":"verified"}' WHERE id=$1`, providerPool)
+	exec(ctx, a.db, `UPDATE users SET cloud_preferences='{"google_binding":"verified","chat_selection":{"account_id":"oauth_google","model":"fixture/two"}}' WHERE id=$1`, providerPool)
 	exec(ctx, a.db, "UPDATE bots SET chat_engine='oauth_google',chat_model='fixture/one' WHERE user_id=$1 AND id=$2", user, bot)
 	exec(ctx, a.db, "UPDATE bot_sessions SET title='你好',chat_model='fixture/one' WHERE id=$1", f.origin)
 	exec(ctx, a.db, `UPDATE bot_sessions SET chat_override='{"account_id":"oauth_google","model":"fixture/two"}' WHERE id=$1`, second)
@@ -52,9 +52,8 @@ func TestMemoryUpkeepSourceModelAndTitleFence(t *testing.T) {
 		t.Fatal("missing source did not fall back to bot", target, err)
 	}
 	exec(ctx, a.db, "UPDATE bots SET chat_engine='',chat_model='' WHERE user_id=$1 AND id=$2", user, bot)
-	exec(ctx, a.db, `UPDATE users SET cloud_preferences='{"shared":{"chat_selection":{"account_id":"oauth_google","model":"fixture/two"}}}' WHERE id=$1`, user)
 	target, err = a.resolveBackgroundChatTarget(ctx, a.db, user, bot, id())
 	if err != nil || target.Model != "fixture/two" {
-		t.Fatal("missing member target did not fall back to account", target, err)
+		t.Fatal("missing Pai target did not fall back to platform", target, err)
 	}
 }

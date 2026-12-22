@@ -88,8 +88,15 @@ func (a *app) tokenUsage(w http.ResponseWriter, r *http.Request) {
 	a.requireOwner(r)
 	q := r.URL.Query()
 	days := map[string]int{"1": 1, "7": 7, "30": 30}[q.Get("days")]
-	zone, ok := region.Zone(q.Get("tz"))
-	require(ok && days > 0, 400, "invalid usage period")
+	require(days > 0, 400, "invalid usage period")
+	var zone *time.Location
+	if q.Has("tz") {
+		var ok bool
+		zone, ok = region.Zone(q.Get("tz"))
+		require(ok, 400, "invalid usage period")
+	} else {
+		zone = userZone(r.Context(), a.db, who(r).UserID)
+	}
 	now := time.Now().In(zone)
 	start := time.Date(now.Year(), now.Month(), now.Day()+1-days, 0, 0, 0, 0, zone)
 	rows, err := a.db.QueryContext(r.Context(), `WITH groups AS (

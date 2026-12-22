@@ -365,9 +365,8 @@ func (a *app) revokeProvider(ctx context.Context, t *sql.Tx, key, auth string) {
 	exec(ctx, t, `UPDATE users SET cloud_preferences=CASE WHEN id=$2 THEN cloud_preferences-'exec_selection'-'exec_binding'
 		ELSE cloud_preferences#-'{shared,exec_selection}'#-'{shared,exec_binding}' END
 		WHERE (CASE WHEN id=$2 THEN cloud_preferences ELSE cloud_preferences->'shared' END)#>>'{exec_selection,engine}'=$1`, engine, providerPool)
-	exec(ctx, t, `UPDATE users SET cloud_preferences=CASE WHEN id=$2 THEN cloud_preferences-'chat_selection'
-		ELSE cloud_preferences#-'{shared,chat_selection}' END
-		WHERE (CASE WHEN id=$2 THEN cloud_preferences ELSE cloud_preferences->'shared' END)#>>'{chat_selection,account_id}'=$1`, key, providerPool)
+	exec(ctx, t, `UPDATE users SET cloud_preferences=cloud_preferences-'chat_selection'
+		WHERE id=$2 AND cloud_preferences#>>'{chat_selection,account_id}'=$1`, key, providerPool)
 	exec(ctx, t, `UPDATE bots SET chat_engine='',chat_model='',chat_thinking='' WHERE chat_engine=$1`, key)
 	var jobs []struct{ ID, Owner, Session, Path, Question string }
 	must(json.Unmarshal(many(ctx, t, `SELECT id,user_id AS owner,session_id AS session,local_path AS path,pending_question_id AS question

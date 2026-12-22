@@ -47,6 +47,7 @@ func TestTokenUsage(t *testing.T) {
 	const week = "days=7&tz=America%2FNew_York"
 	read(f.p, "days=2&tz=UTC", 400)
 	read(f.p, "days=1&tz=Local", 400)
+	read(f.p, "days=1&tz=", 400)
 	read(actor{UserID: user, Subject: id()}, today, 403)
 	post := func(run, model string, seq, input int, auth bool, status int) {
 		data := map[string]any{"user_id": user, "bot_id": f.bots[0], "run_id": run, "engine": "pi", "provider": "openai", "usage": map[string]any{"model": model, "seq": seq, "input_tokens": input, "output_tokens": 2, "final": seq > 1}}
@@ -105,6 +106,8 @@ func TestTokenUsage(t *testing.T) {
 	check(today, 77)
 	exec(ctx, a.db, `UPDATE token_usage SET occurred_at=(date_trunc('day',now() AT TIME ZONE 'America/New_York') AT TIME ZONE 'America/New_York')-interval '1 second' WHERE run_id=$1`, run)
 	check(today, 45)
+	exec(ctx, a.db, `UPDATE users SET preferred_timezone='America/New_York' WHERE id=$1`, user)
+	check("days=1", 45)
 	check(week, 77)
 	expired := id()
 	post(expired, "gpt-5", 1, 12, true, 204)

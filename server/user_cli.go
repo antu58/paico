@@ -19,14 +19,14 @@ const cliUnavailable = "CLOUD_AGENT_UNAVAILABLE: 暂时无法连接云端模型"
 const invalidSelection = "INVALID_CLOUD_SELECTION: 请选择可用的账号、模型和思考强度"
 
 type cliPreferences struct {
-	Chat                         *platformChatDefaults `json:"chat_selection"`
-	Exec                         *platformChatDefaults `json:"exec_selection"`
-	ExecBinding                  string                `json:"exec_binding,omitempty"`
-	chatInherited, execInherited bool
-	piAccount                    *accountRecord
-	GoogleBinding                string `json:"google_binding,omitempty"`
-	GooglePending                string `json:"google_pending,omitempty"`
-	GoogleDisabled               bool   `json:"google_disabled,omitempty"`
+	Chat           *platformChatDefaults `json:"chat_selection"`
+	Exec           *platformChatDefaults `json:"exec_selection"`
+	ExecBinding    string                `json:"exec_binding,omitempty"`
+	execInherited  bool
+	piAccount      *accountRecord
+	GoogleBinding  string `json:"google_binding,omitempty"`
+	GooglePending  string `json:"google_pending,omitempty"`
+	GoogleDisabled bool   `json:"google_disabled,omitempty"`
 }
 type cloudSetup struct {
 	cliPreferences `json:"-"`
@@ -129,11 +129,13 @@ func (a *app) cliProbe(ctx context.Context, user string, targets map[string]stri
 func readCLI(ctx context.Context, q querier, user string) cliPreferences {
 	var b []byte
 	var p cliPreferences
-	// Absence means inheritance. Only the pool may contribute login state.
+	// Only the execution pair may override the pool. Ignore legacy personal chat and login state.
 	must(q.QueryRowContext(ctx, `SELECT coalesce(pool.cloud_preferences,'{}') ||
-		jsonb_strip_nulls(coalesce(u.cloud_preferences->'shared','{}')),
-		u.cloud_preferences#>>'{shared,chat_selection}' IS NULL, u.cloud_preferences#>>'{shared,exec_selection}' IS NULL
-		FROM users u LEFT JOIN users pool ON pool.id=$2 WHERE u.id=$1`, user, providerPool).Scan(&b, &p.chatInherited, &p.execInherited))
+		CASE WHEN u.cloud_preferences#>>'{shared,exec_selection}' IS NULL THEN '{}'::jsonb
+		ELSE jsonb_build_object('exec_selection',u.cloud_preferences#>'{shared,exec_selection}',
+			'exec_binding',u.cloud_preferences#>'{shared,exec_binding}') END,
+		u.cloud_preferences#>>'{shared,exec_selection}' IS NULL
+		FROM users u LEFT JOIN users pool ON pool.id=$2 WHERE u.id=$1`, user, providerPool).Scan(&b, &p.execInherited))
 	must(json.Unmarshal(b, &p))
 	if p.Chat != nil {
 		var v struct {
@@ -269,7 +271,10 @@ func (a *app) setPreferences(w http.ResponseWriter, r *http.Request, user string
 	for k, raw := range i {
 		switch k {
 		case "chat":
-			patch["chat_selection"] = a.chatChoice(ctx, raw, &chatBinding)
+			// Older clients send both roles together. Never validate or persist their chat choice.
+			if user == providerPool {
+				patch["chat_selection"] = a.chatChoice(ctx, raw, &chatBinding)
+			}
 		case "exec":
 			var e *platformChatDefaults
 			patch["exec_binding"] = nil
@@ -284,6 +289,10 @@ func (a *app) setPreferences(w http.ResponseWriter, r *http.Request, user string
 		default:
 			fail(400, invalidSelection)
 		}
+	}
+	if len(patch) == 0 {
+		w.WriteHeader(204)
+		return
 	}
 	tx(ctx, a.db, func(t *sql.Tx) {
 		providerReadLock(ctx, t)
@@ -357,7 +366,7 @@ func (a *app) cloudCatalog(w http.ResponseWriter, r *http.Request, user string) 
 		return
 	}
 	jsonOut(w, 200, map[string]any{"accounts": list, "chat": chat, "exec": execution,
-		"chat_inherited": p.chatInherited, "exec_inherited": p.execInherited})
+		"chat_inherited": true, "exec_inherited": p.execInherited})
 }
 
 func (a *app) adminCloudProviders(w http.ResponseWriter, r *http.Request) {

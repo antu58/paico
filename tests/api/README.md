@@ -27,7 +27,7 @@ python3 tests/run.py api --case P-8 --dry-run
 | 编号 | 前置与断言 |
 | --- | --- |
 | P-1 | 不带身份，运维台、有尾斜线和资源路径均为 404，不接受跳转。 |
-| P-2 | 按下节配置普通主测身份、`PAICO_DEV_ACCOUNT` 和 `PAICO_E2E_AUTH_FILE`，无需指定模型。验证两个普通目录、默认模型及无额度字段，管理 API 必须返回 403。 |
+| P-2 | 按下节配置普通主测身份、`PAICO_DEV_ACCOUNT` 和 `PAICO_E2E_AUTH_FILE`，无需指定模型。验证两个普通目录、`chat_inherited:true`、默认模型及无额度字段，管理 API 必须返回 403。 |
 | P-3 | 仅用 `PAICO_E2E_ADMIN_FILE` 提供同源 `origin,access_token`（短期管理台只读授权）。核对服务提供商、系统双默认、有效额度；缺少 ChatGPT 或 Google 样本记 BLOCKED。 |
 | P-4 | 身份同 P-2。UTC 今日、7 日、30 日按派派和设备核对模型合计与非法参数；空态不补零，缺少计量样本记 BLOCKED。避开跨日。 |
 
@@ -37,7 +37,7 @@ python3 tests/run.py api --case P-8 --dry-run
 | --- | --- |
 | P-5 | 另用 `PAICO_E2E_SECOND_FILE` 提供同源 `origin,personal_access_token`。两个静止账号均有独立派派用量，核对用户参数不改变归属、计量不串号。 |
 | P-6 | 个人云账号新增、编辑、启动登录请求必须被拒绝。 |
-| P-7 | 仅限继承系统默认的可丢弃账号，默认提供商须有两个模型。清除引擎与模型覆盖，获准临时写入后设置 `PAICO_E2E_ALLOW_DEFAULT=1`。比对个人选择、派派覆盖和逐层恢复，回读执行选择不变；中断后核对恢复。实际路由另验 `TestProviderInheritanceAndTenancy`。 |
+| P-7 | 仅限继承平台执行默认的可丢弃账号，默认对话提供商须有两个模型。清除引擎与模型覆盖，获准临时写入后设置 `PAICO_E2E_ALLOW_DEFAULT=1`。验证旧客户端混合写入只改 `exec`，单派派 `chat` 覆盖与恢复不影响执行。清理时恢复 `exec:null` 并回读；中断后核对恢复。实际路由另验 `TestProviderInheritanceAndTenancy`。 |
 | P-8 | 随机不存在节点、浏览器及额外字段拒绝，不接触真实更新器。 |
 | P-9 | `PAICO_E2E_UPDATE_FIXTURE` 仅指向本账号在线、支持自更新、只回报状态的合成桌面，ID 为 `e2e-update-` 加 32 位小写十六进制。只验 POST 受理和 checking，不证明安装。 |
 | P-10 | 云电脑在线，执行默认选非 Google 登录的 OAuth 或任一 Key。触发一次可能计费的 Pi 计算，核对模型、执行器和真实终态；凭据隔离另跑[沙箱回归](../../node-runner/README.md#个人云电脑执行回归)。 |
