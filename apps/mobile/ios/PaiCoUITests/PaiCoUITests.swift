@@ -2049,6 +2049,11 @@ final class PaiCoUITests: XCTestCase {
                 (en ? ["--preview-en", "--preview-dark"] : ["--preview-zh", "--preview-light"])
             app.launch()
             defer { app.terminate() }
+            if UIDevice.current.userInterfaceIdiom == .pad {
+                let sidebar = app.buttons["skiff-toggle-sidebar"]
+                XCTAssertTrue(sidebar.waitForExistence(timeout: 15))
+                sidebar.tap()
+            }
             let member = app.buttons["skiff-member-row-preview-member"]
             XCTAssertTrue(member.waitForExistence(timeout: 15))
             member.tap()
