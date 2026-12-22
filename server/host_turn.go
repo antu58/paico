@@ -1,0 +1,401 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"net/http"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/antu58/paico/packages/protocol"
+)
+
+type hostTurn struct {
+	delivery  sync.Mutex
+	card      *collaborationJob
+	n         *nodeConn
+	frame     protocol.Message
+	offer     protocol.TurnOfferPayload
+	grant     []string
+	call      callContext
+	seq       int64
+	busy, gap bool
+}
+
+func (a *app) turnRoute(ctx context.Context, q querier, j *foregroundJob) (*hostTurn, hostError) {
+	p := j.p
+	var node string
+	var epoch int64
+	var c hostChat
+	must(q.QueryRowContext(ctx, `SELECT host_node_id,host_epoch,chat_engine,chat_model,chat_thinking FROM bots WHERE user_id=$1 AND id=$2 AND deleted_at IS NULL AND deleting_at IS NULL`, p.UserID, j.bot).Scan(&node, &epoch, &c.Engine, &c.Model, &c.Thinking))
+	h := a.hosts(ctx, q, p)[node]
+	s := h.storage(j.bot, epoch)
+	if s == "ready" {
+		c, s = h.choose(c)
+	}
+	if s != "ready" {
+		return nil, hostError{hostCode(s), node, true}
+	}
+	e := protocol.TurnEngine{Engine: c.Engine, Model: c.Model, Thinking: c.Thinking, MessageID: j.messageID}
+	mustUnlessNoRows(q.QueryRowContext(ctx, `SELECT engine_generation+CASE WHEN chat_engine IS NOT NULL AND (chat_engine,chat_model,chat_thinking) IS DISTINCT FROM ($4,$5,$6) THEN 1 ELSE 0 END FROM bot_sessions WHERE user_id=$1 AND bot_id=$2 AND id=$3`, p.UserID, j.bot, j.session, c.Engine, c.Model, c.Thinking).Scan(&e.EngineGeneration))
+	return &hostTurn{n: h.conn, frame: protocol.Message{ConnectionID: h.ConnectionID, BotID: j.bot, HostEpoch: epoch, SessionID: j.session, TurnID: j.turn}, offer: protocol.TurnOfferPayload{TurnEngine: e}}, hostError{node: node, send: true}
+}
+func (a *app) offerHost(ctx context.Context, j *foregroundJob, mode string) hostError {
+	x, e := a.turnRoute(ctx, a.db, j)
+	if x == nil {
+		return e
+	}
+	x.frame.RequestID = id()
+	x.offer.Deadline = time.Now().Add(protocol.TurnOfferTimeout)
+	x.offer.Mode = mode
+	var ready protocol.TurnReadyPayload
+	e.code = x.n.askHost(ctx, hostEnvelope(protocol.TurnOffer, x.frame, x.offer), protocol.TurnReady, protocol.TurnOfferTimeout, &ready)
+	if e.code == "" && !ready.OK {
+		switch ready.Code {
+		case "HOST_TIMEOUT", "HOST_STORAGE_UNAVAILABLE", "HOST_MODEL_UNAVAILABLE", "HOST_AGENT_UNAVAILABLE", "HOST_INITIALIZING":
+			e.code = ready.Code
+		default:
+			e.code = "PAI_HOST_OFFLINE"
+		}
+	}
+	if e.code == "" {
+		j.host = x
+	}
+	return e
+}
+func (a *app) recheckHost(ctx context.Context, t *sql.Tx, j *foregroundJob) hostError {
+	x, e := a.turnRoute(ctx, t, j)
+	if x == nil {
+		return e
+	}
+	old := j.host
+	if old == nil || old.n != x.n || old.frame.HostEpoch != x.frame.HostEpoch || old.offer.TurnEngine != x.offer.TurnEngine {
+		e.code = "HOST_CHANGED"
+	} else if time.Now().After(old.offer.Deadline) {
+		e.code = "HOST_TIMEOUT"
+	}
+	return e
+}
+func (a *app) claimHost(ctx context.Context, j *foregroundJob, interrupt bool) bool {
+	mode := "queue"
+	if interrupt {
+		mode = "interrupt"
+	}
+	err := a.offerHost(ctx, j, mode)
+	var stopped stoppedChatTurn
+	claimed := false
+	tx(ctx, a.db, func(t *sql.Tx) {
+		userLock(ctx, t, j.p.UserID)
+		if !exists(ctx, t, `SELECT FROM session_messages m WHERE session_id=$1 AND id=$2 AND `+foregroundRunnable, j.session, j.messageID) {
+			return
+		}
+		if err.code == "" {
+			err = a.recheckHost(ctx, t, j)
+		}
+		if err.code == "" && (j.host.frame.ConnectionID != j.options.str("host_connection_id") || string(j.options["host_epoch"]) != string(mustJSON(j.host.frame.HostEpoch))) {
+			err.code = "HOST_CHANGED"
+		}
+		if err.code != "" {
+			if interrupt {
+				panic(err)
+			}
+			exec(ctx, t, `UPDATE session_messages SET status='failed',error=$2 WHERE id=$1 AND status='queued'`, j.messageID, err.code)
+			return
+		}
+		if interrupt {
+			stopped = a.stopChatTurnTx(ctx, t, j.p, j.session)
+		} else if exists(ctx, t, "SELECT FROM bot_sessions WHERE user_id=$1 AND id=$2 AND active_turn_id IS NOT NULL", j.p.UserID, j.session) {
+			return
+		}
+		a.activateHost(ctx, t, j)
+		changed(ctx, t, "UPDATE session_messages SET status='sent',turn_id=$2 WHERE id=$1 AND status='queued'", j.messageID, j.turn)
+		claimed = true
+	})
+	if stopped.turn != "" {
+		a.finishStoppedChat(j.p, j.session, stopped)
+		a.cancelHost(j.p, stopped.turn)
+	}
+	return claimed
+}
+func (a *app) activateHost(ctx context.Context, t *sql.Tx, j *foregroundJob) {
+	x := j.host
+	e := x.offer.TurnEngine
+	changed(ctx, t, `UPDATE bot_sessions SET status='running',active_turn_id=$3,active_host_connection_id=$4,active_turn_expires_at=clock_timestamp()+interval '10 minutes',chat_engine=$5,chat_model=$6,chat_thinking=$7,engine_generation=$8,needs_you=skiff_session_pending(id),updated_at=now() WHERE user_id=$1 AND id=$2 AND active_turn_id IS NULL`, j.p.UserID, j.session, j.turn, x.frame.ConnectionID, e.Engine, e.Model, e.Thinking, e.EngineGeneration)
+}
+func (a *app) startHost(j *foregroundJob) {
+	x, p := j.host, j.p
+	ctx := context.Background()
+	l := x.n.host
+	started := false
+	defer func() {
+		if recover() != nil || !started {
+			l.mu.Lock()
+			delete(l.turns, j.turn)
+			l.mu.Unlock()
+			if x.card != nil {
+				a.collaborationDispatcher().saveOutcome(x.card, chatModelReply{}, context.Canceled)
+			} else {
+				a.finishPlainChat(p, j.session, j.turn, "", "", false)
+			}
+		}
+	}()
+	if !time.Now().Before(x.offer.Deadline) {
+		return
+	}
+	data := protocol.TurnStartPayload{TurnEngine: x.offer.TurnEngine, MemoryMode: "read_only", Resources: []json.RawMessage{}, History: []json.RawMessage{}, ExpiresAt: time.Now().Add(10 * time.Minute)}
+	x.call = callContext{host: x, Actor: p, Session: j.session, Bot: j.bot, Turn: j.turn, SourceMessageID: j.messageID, Until: data.ExpiresAt, Permission: "plain_chat", ChatEngine: data.Engine}
+	tx(ctx, a.db, func(t *sql.Tx) {
+		userLock(ctx, t, p.UserID)
+		require(a.hostOwns(ctx, t, x.n, x.frame) && x.live(ctx, t), 409, "expired turn")
+		if x.card != nil {
+			x.call.Scheduled = x.card.From != "admission"
+			x.call.Collaboration = x.card.Schedule == "" && x.call.Scheduled
+		}
+		admitWorkspaceOrigin(ctx, t, &x.call)
+		pass := x.call.pass()
+		data.Origin = x.call.origin()
+		if pass.original {
+			data.MemoryMode = "read_write"
+		} else if pass.audience == externalMemoryAudience {
+			data.MemoryMode = "none"
+		}
+		hints := map[string]any{"owner_memory_write": pass.original}
+		runtimeToolHints(ctx, t, hints, p.UserID, j.bot, j.session, j.turn)
+		x.call.issueTools(hints)
+		data.AllowedTools = hints["allowed_tools"].([]string)
+		x.grant = data.AllowedTools
+		data.Profile = one(ctx, t, `SELECT id,name,persona,summary,profile_seq FROM bots WHERE user_id=$1 AND id=$2`, p.UserID, j.bot)
+		if pass.direct {
+			mask := a.sourceMask(ctx, t, p.UserID)
+			raw := many(ctx, t, `SELECT role,content FROM (SELECT role,left(content,2048) content,created_at,id FROM session_messages m WHERE session_id=$1 AND status='sent' AND role IN ('user','assistant') AND NOT webhook_origin AND NOT (queue_input ?| array['source','sensitive']) AND created_at<(SELECT created_at FROM session_messages WHERE id=$2) ORDER BY created_at DESC,id DESC LIMIT 12) h ORDER BY created_at,id`, j.session, j.messageID)
+			must(json.Unmarshal(mask.json(raw), &data.History))
+		}
+		payload := map[string]any{"message": j.message}
+		if files := j.options["local_files"]; files != nil {
+			payload["local_files"] = files
+		}
+		if j.expectedAttachments > 0 {
+			must(json.Unmarshal(many(ctx, t, `SELECT id,filename FROM session_attachments WHERE user_id=$1 AND session_id=$2 AND message_id=$3`, p.UserID, j.session, j.messageID), &data.Resources))
+		}
+		data.Input = mustJSON(payload)
+		a.chatStreams.start(a.liveBus, p.UserID, j.bot, j.session, j.turn)
+		l.mu.Lock()
+		l.turns[j.turn] = x
+		l.mu.Unlock()
+	})
+	x.delivery.Lock()
+	defer x.delivery.Unlock()
+	l.mu.Lock()
+	live := l.turns[j.turn] == x
+	l.mu.Unlock()
+	if live {
+		started = x.n.sendHost(hostEnvelope(protocol.TurnStart, x.frame, data))
+	}
+}
+func (x *hostTurn) live(ctx context.Context, q querier) bool {
+	return exists(ctx, q, "SELECT"+activeSession+" AND s.active_host_connection_id=$6", append(x.call.liveArgs(), x.frame.ConnectionID)...)
+}
+func (a *app) hostTurnFrame(ctx context.Context, n *nodeConn, m protocol.Message) {
+	l := n.host
+	l.mu.Lock()
+	x := l.turns[m.TurnID]
+	l.mu.Unlock()
+	if x == nil || !matchesHost(m, x.frame) || !a.hostOwns(ctx, a.db, n, m) || !x.live(ctx, a.db) {
+		return
+	}
+	p := x.call.Actor
+	switch m.Type {
+	case protocol.TurnStream:
+		var v protocol.TurnStreamPayload
+		if json.Unmarshal(m.Payload, &v) != nil || v.Seq <= x.seq || (v.Delta == nil) == (v.Text == nil) {
+			return
+		}
+		if v.Text == nil && (x.gap || v.Seq != x.seq+1) {
+			x.gap = true
+			return
+		}
+		x.gap = false
+		x.seq = v.Seq
+		if s := a.chatStreams.get(p.UserID, m.SessionID, m.TurnID); s != nil {
+			if v.Text != nil {
+				s.append(*v.Text, true)
+			} else {
+				s.append(*v.Delta, false)
+			}
+		}
+	case protocol.HostToolCall:
+		var v protocol.ToolCallPayload
+		if json.Unmarshal(m.Payload, &v) != nil {
+			return
+		}
+		l.mu.Lock()
+		if !x.busy {
+			x.busy = true
+			go a.runHostTool(x, v)
+		}
+		l.mu.Unlock()
+	case protocol.TurnFinish:
+		var v protocol.TurnFinishPayload
+		if json.Unmarshal(m.Payload, &v) != nil || v.Seq <= x.seq {
+			return
+		}
+		ok := v.Status == "succeeded"
+		if ok && (v.Text == nil || strings.TrimSpace(*v.Text) == "") || !ok && v.Status != "failed" && v.Status != "canceled" {
+			return
+		}
+		l.mu.Lock()
+		busy := x.busy
+		l.mu.Unlock()
+		if busy {
+			return
+		}
+		reply := chatModelReply{}
+		if ok {
+			reply.Text = *v.Text
+		}
+		result := protocol.TurnCommittedPayload{Status: v.Status}
+		if x.card != nil {
+			var err error
+			if !ok {
+				err = context.Canceled
+			}
+			if a.collaborationDispatcher().saveOutcome(x.card, reply, err) {
+				l.mu.Lock()
+				delete(l.turns, m.TurnID)
+				l.mu.Unlock()
+				if ok {
+					result.MessageID = foregroundReplyID(m.SessionID, m.TurnID)
+				}
+				n.sendHost(hostEnvelope(protocol.TurnCommitted, m, result))
+			}
+			return
+		}
+		accepted := false
+		tx(ctx, a.db, func(t *sql.Tx) {
+			userLock(ctx, t, p.UserID)
+			if !a.hostOwns(ctx, t, n, m) || !x.live(ctx, t) {
+				return
+			}
+			accepted = true
+			key := foregroundReplyID(m.SessionID, m.TurnID)
+			if finishPlainChatMessageTx(ctx, t, p, m.SessionID, m.TurnID, key, reply, ok) {
+				result.MessageID = key
+			}
+		})
+		if !accepted {
+			return
+		}
+		l.mu.Lock()
+		delete(l.turns, m.TurnID)
+		l.mu.Unlock()
+		status := v.Status
+		if ok {
+			status = "completed"
+		}
+		a.chatStreams.finish(p.UserID, m.SessionID, m.TurnID, status, result.MessageID)
+		a.foregroundDispatcher().signal()
+		a.collaborationDispatcher().signal()
+		n.sendHost(hostEnvelope(protocol.TurnCommitted, m, result))
+	}
+}
+
+// Both transports use handleTool with a server-created grant, never a bearer from H.
+type toolResponse struct {
+	bytes.Buffer
+	status  int
+	headers http.Header
+}
+
+func (w *toolResponse) Header() http.Header { return w.headers }
+func (w *toolResponse) WriteHeader(s int)   { w.status = s }
+func (a *app) runHostTool(x *hostTurn, v protocol.ToolCallPayload) {
+	l := x.n.host
+	out := protocol.ToolResultPayload{Code: "TOOL_DENIED"}
+	defer func() {
+		_ = recover()
+		l.mu.Lock()
+		x.busy = false
+		l.mu.Unlock()
+		x.n.sendHost(hostEnvelope(protocol.HostToolResult, x.frame, out))
+	}()
+	ctx, cancel := context.WithDeadline(context.Background(), x.call.Until)
+	defer cancel()
+	var args input
+	if _, err := hex.DecodeString(v.OperationID); err != nil || len(v.OperationID) != 64 || json.Unmarshal(v.Args, &args) != nil || args == nil || isMemoryTool(v.Tool) || !slices.Contains(x.grant, v.Tool) || !x.live(ctx, a.db) {
+		return
+	}
+	r, _ := http.NewRequestWithContext(ctx, "POST", "/", nil)
+	r.Header.Set("X-Skiff-Tool-Operation", v.OperationID)
+	w := &toolResponse{headers: http.Header{}}
+	token := digest(x.frame.RequestID)
+	if v.Tool == "create_pai" {
+		if args["host_node_id"] == nil {
+			args["host_node_id"] = jsonString(l.node)
+		}
+		envelope := input{"action": jsonString("pais.create"), "input": mustJSON(args)}
+		a.authorizeAction(ctx, x.call, envelope)
+		var normalized any
+		must(json.Unmarshal(envelope["input"], &normalized))
+		hash := digest(string(mustJSON(map[string]any{"action": "pais.create", "input": normalized})))
+		review := &toolResponse{headers: http.Header{}}
+		a.approveTool(review, ctx, x.call, token, input{"operation": jsonString("tool"), "target": jsonString("skiff"), "action": envelope["action"], "args_digest": jsonString(hash), "item_digest": jsonString(v.OperationID), "name": args["name"], "summary": args["summary"], "host_node_id": args["host_node_id"]})
+		var answer input
+		if json.Unmarshal(review.Bytes(), &answer) != nil || answer.str("status") != "allowed" {
+			return
+		}
+		r.Header.Set("X-Skiff-Approval", answer.str("approval_id"))
+		r.Header.Set("X-Skiff-Item", v.OperationID)
+		args, v.Tool = envelope, "use_action"
+	}
+	a.handleTool(w, r, x.call, token, args, v.Tool)
+	if w.status >= 200 && w.status < 300 && json.Valid(w.Bytes()) {
+		out = protocol.ToolResultPayload{OK: true, Result: w.Bytes()}
+	}
+}
+func (a *app) loseHost(ctx context.Context, t *sql.Tx, p actor, n *nodeConn) {
+	exec(ctx, t, `UPDATE session_messages m SET status='failed',error='PAI_HOST_OFFLINE' FROM bot_sessions s WHERE s.id=m.session_id AND s.user_id=$1 AND m.queue_input->>'host_connection_id'=$2 AND m.status='queued' AND NOT (m.queue_input ? 'canceling')`, p.UserID, n.generation)
+	var live []struct {
+		ID   string
+		Turn string
+	}
+	must(json.Unmarshal(many(ctx, t, `SELECT id,active_turn_id AS turn FROM bot_sessions WHERE user_id=$1 AND active_host_connection_id=$2`, p.UserID, n.generation), &live))
+	for _, j := range live {
+		expireApprovals(ctx, t, j.ID, j.Turn)
+		if card := turnCollaboration(ctx, t, p.UserID, j.ID, j.Turn); card != "" {
+			settleCard(ctx, t, p.UserID, card, "failed", "PAI_HOST_OFFLINE", false)
+		}
+		finishPlainChatMessageTx(ctx, t, p, j.ID, j.Turn, "", chatModelReply{}, false)
+		onTransactionCommit(t, func() {
+			a.chatStreams.finish(p.UserID, j.ID, j.Turn, "failed", "")
+			a.revokeTurnCalls(p.UserID, j.ID, j.Turn)
+		})
+	}
+}
+func (a *app) cancelHost(p actor, turn string) bool {
+	a.nodesMu.Lock()
+	var x *hostTurn
+	for _, n := range a.nodes {
+		if l := n.host; l != nil && l.actor.UserID == p.UserID {
+			l.mu.Lock()
+			x = l.turns[turn]
+			delete(l.turns, turn)
+			l.mu.Unlock()
+			if x != nil {
+				break
+			}
+		}
+	}
+	a.nodesMu.Unlock()
+	if x == nil {
+		return false
+	}
+	x.delivery.Lock()
+	defer x.delivery.Unlock()
+	x.n.sendHost(hostEnvelope(protocol.TurnCancel, x.frame, protocol.TurnCancelPayload{Reason: "stopped"}))
+	return true
+}

@@ -1,0 +1,82 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// Started only by TestHostWorkerRevoke. Use the real connection, managed
+// package resolution, host process, Worker queue and local revocation hook.
+func TestHostPeer(t *testing.T) {
+	var peer struct{ URL, User, Root string }
+	if json.Unmarshal([]byte(os.Getenv("PAICO_SYNTHETIC_HOST")), &peer) != nil {
+		t.Skip("requires isolated Core")
+	}
+	origin, e := url.Parse(peer.URL)
+	if e != nil || origin.Scheme != "http" || origin.Hostname() != "127.0.0.1" || !validID.MatchString(peer.User) {
+		t.Fatal("not a local host fixture")
+	}
+	node, e := exec.LookPath("node")
+	if e != nil {
+		t.Fatal(e)
+	}
+	module, e := filepath.Abs("../runtime/bot-runtime/host.mjs")
+	if e != nil {
+		t.Fatal(e)
+	}
+	home := isolatedAgentHome(t)
+	t.Setenv("PATH", filepath.Join(home, "bin"))
+	ctx, cancel := context.WithTimeout(t.Context(), 70*time.Second)
+	defer cancel()
+	var wg sync.WaitGroup
+	for _, name := range []string{"H1", "E2"} {
+		state := t.TempDir()
+		box := newToolbox(state)
+		c := config{Server: peer.URL, UserID: peer.User, NodeID: name, DeviceType: "server", Name: name, StateDir: state, HostNode: node, HostModule: module, toolbox: box}
+		c.ClientVersion = "1.0.2"
+		tokens := newTokenSource("synthetic")
+		task, _ := json.Marshal(map[string]any{"tool": "dispatch_worker", "args": map[string]string{"node_id": "E2", "task": "read this folder", "local_path": peer.Root}})
+		reply, _ := json.Marshal(map[string]string{"result": string(task)})
+		if name == "E2" {
+			grantFixture(t, &c, peer.Root)
+			tokens.local = c
+			tokens.maintenance = &desktopCacheMaintenance{stateDir: state}
+			wg.Go(func() {
+				for ctx.Err() == nil {
+					if _, e := os.Stat(filepath.Join(peer.Root, "started")); e == nil {
+						tokens.handleFolders(folderRequest{ID: strings.Repeat("e", 32), Action: "remove", Paths: []string{peer.Root}})
+						return
+					}
+					time.Sleep(20 * time.Millisecond)
+				}
+			})
+		}
+		writeManagedFixture(t, box, "claude", `#!/bin/sh
+case "$1" in
+ --version) echo 2.1.9;;
+ auth) echo '{"loggedIn":true}';;
+ --print) case "$*" in
+  *--no-session-persistence*)
+    /bin/cat >/dev/null
+    if test -f issued; then echo '{"result":"accepted by Core"}'; else
+      : > issued
+      /bin/cat <<'JSON'
+`+string(reply)+`
+JSON
+    fi;;
+  *) echo started >started; /bin/sleep 45;;
+ esac;;
+esac
+`)
+		wg.Go(func() { defer cancel(); _ = connectWithTokens(ctx, c, tokens, &nodeTelemetry{}) })
+	}
+	wg.Wait()
+}

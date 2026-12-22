@@ -147,6 +147,17 @@ func continuationSource(ctx context.Context, q querier, c callContext) (origin, 
 // An issued capability can expire, never expand. Repeat this check inside
 // mutation transactions after acquiring the account lock.
 func (c callContext) workspaceLive(ctx context.Context, q querier) bool {
+	if x := c.host; x != nil {
+		select {
+		case <-x.n.host.done:
+			return false
+		default:
+		}
+		if !x.live(ctx, q) || !exists(ctx, q, `SELECT FROM bots b JOIN agent_nodes n ON (n.user_id,n.id)=(b.user_id,b.host_node_id)
+        WHERE b.user_id=$1 AND b.id=$2 AND b.host_epoch=$3 AND n.connection_id=$4 AND n.online AND n.connection_expires_at>clock_timestamp()`, c.Actor.UserID, c.Bot, x.frame.HostEpoch, x.frame.ConnectionID) {
+			return false
+		}
+	}
 	switch c.pass().mode {
 	case "ingress":
 		return ingressLive(ctx, q, c)

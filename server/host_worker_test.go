@@ -1,0 +1,88 @@
+package main
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	process "os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestHostWorkerRevoke(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX executable fixture")
+	}
+	v, e := process.Command("node", "--version").Output()
+	if e != nil || !strings.HasPrefix(string(v), "v24.") {
+		t.Skip("requires Node 24")
+	}
+	ctx := t.Context()
+	a := platformTestApp(t)
+	a.hostLogin = true
+	p := actor{Subject: "owner", UserID: a.initUser(ctx, "owner"), Expires: time.Now().Add(time.Hour)}
+	api := foregroundTestAPI{t: t, a: a, p: p}
+	srv := httptest.NewServer(recoverHTTP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/ws/node" || r.Header.Get("Authorization") != "Bearer synthetic" {
+			http.NotFound(w, r)
+			return
+		}
+		a.nodeSocket(w, r.WithContext(context.WithValue(r.Context(), contextKey{}, p)))
+	})))
+	defer srv.Close()
+	root, e := filepath.EvalSymlinks(t.TempDir())
+	must(e)
+	cmd := process.Command("go", "test", "../node-runner", "-run", "^TestHostPeer$", "-count=1", "-timeout=90s")
+	cmd.Env = []string{"HOME=" + os.Getenv("HOME"), "PATH=" + os.Getenv("PATH"), "GOPROXY=off", "PAICO_SYNTHETIC_HOST=" + string(mustJSON(map[string]string{"URL": srv.URL, "User": p.UserID, "Root": root}))}
+	cmd.Stderr = os.Stderr
+	cmd.Stdout = os.Stdout
+	must(cmd.Start())
+	defer func() {
+		a.nodesMu.Lock()
+		for _, n := range a.nodes {
+			n.ws.Close()
+		}
+		a.nodesMu.Unlock()
+		if e := cmd.Wait(); e != nil {
+			t.Error(e)
+		}
+	}()
+	deadline := time.Now().Add(time.Minute)
+	for {
+		hosts := a.hosts(ctx, a.db, p)
+		if len(hosts) == 2 && hosts["H1"].project().Ready && hosts["E2"].project().Ready {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("host peers unavailable")
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+	r := httptest.NewRequest("PATCH", "/", strings.NewReader(`{"default_worker_engine":"claude"}`)).WithContext(context.WithValue(ctx, contextKey{}, p))
+	r.SetPathValue("nodeId", "E2")
+	a.updateNode(httptest.NewRecorder(), r)
+	b := api.call(a.firstPai, "POST", "", `{"name":"小禾","host_node_id":"H1"}`, "", 201)
+	bot := b["bot"].(map[string]any)["id"].(string)
+	session := b["session_id"].(string)
+	queueEventually(t, func() bool { return a.hostBot(ctx, a.db, p, bot)["online"] == true })
+	api.call(a.plainChat, "POST", bot, string(mustJSON(map[string]string{"message": "dispatch", "session_id": session, "client_message_id": "dispatch"})), "", 202)
+	for deadline := time.Now().Add(10 * time.Second); ; {
+		if exists(ctx, a.db, `SELECT FROM workers WHERE node_id='E2' AND bot_id=$1 AND local_path=$2 AND status='failed' AND log_summary LIKE '%folder_grant_required%'`, bot, root) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("revoke failed: %s", many(ctx, a.db, `SELECT node_id,status,left(log_summary,100) FROM workers`))
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+	if _, e := os.Stat(filepath.Join(root, "started")); e != nil {
+		t.Fatal("Worker never started")
+	}
+	queueEventually(t, func() bool {
+		return exists(ctx, a.db, `SELECT FROM session_messages WHERE session_id=$1 AND role='assistant' AND content='accepted by Core'`, session)
+	})
+}

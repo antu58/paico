@@ -39,6 +39,7 @@ func cleanAgentProbe(input protocol.AgentProbeStatus) protocol.AgentProbeStatus 
 	p := protocol.AgentProbeStatus{Engine: input.Engine, Found: input.Found, Status: "not_installed", InteractiveApproval: input.Engine == "codex" && input.InteractiveApproval}
 	if input.Managed && protocol.ManagedCLI(input.Engine) {
 		p.Managed = true
+		p.SupportsChat = input.SupportsChat
 		if q := input.Progress; q != nil && protocol.CLIAction(q.Action) && q.Action != "cancel" && q.Bytes >= 0 && q.Total >= 0 && q.Bytes <= 1<<30 && q.Total <= 1<<30 {
 			clean := *q
 			switch clean.Error {

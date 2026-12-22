@@ -82,6 +82,9 @@ func (a *app) memoryUpkeepSettings(w http.ResponseWriter, r *http.Request) {
 		must(t.QueryRowContext(ctx, `SELECT memory_upkeep_enabled,(SELECT count(*) FROM bots WHERE user_id=$1 AND deleted_at IS NULL AND deleting_at IS NULL)
 			FROM users WHERE id=$1`, user).Scan(&enabled, &bots))
 	})
+	if r.Method == "PATCH" {
+		a.syncHosts(who(r))
+	}
 	if !enabled || !c.enabled {
 		bots = 0
 	}
@@ -254,7 +257,7 @@ func (a *app) claimMemoryUpkeep(ctx context.Context, c upkeepConfig, user, bot s
 		var preferredZone string
 		err := t.QueryRowContext(ctx, `SELECT coalesce(u.preferred_timezone,''),u.subject,b.name,b.persona,b.last_memory_upkeep_message_at,b.last_memory_upkeep_at,
         coalesce(st.pressure_hash,''),coalesce(st.task_seq,0)
-            FROM bots b JOIN users u ON u.id=b.user_id AND u.deleted_at IS NULL LEFT JOIN memory_upkeep_state st ON (st.user_id,st.bot_id)=(b.user_id,b.id) WHERE b.user_id=$1 AND b.id=$2 AND b.deleted_at IS NULL AND b.deleting_at IS NULL
+            FROM bots b JOIN users u ON u.id=b.user_id AND u.deleted_at IS NULL LEFT JOIN memory_upkeep_state st ON (st.user_id,st.bot_id)=(b.user_id,b.id) WHERE b.user_id=$1 AND b.id=$2 AND b.host_node_id IS NULL AND b.deleted_at IS NULL AND b.deleting_at IS NULL
 			AND u.memory_upkeep_enabled`, user, bot).Scan(&preferredZone, &p.Subject, &name, &persona, &after, &last, &pressureHash, &attempt.taskSeq)
 		if err == sql.ErrNoRows || !c.enabled {
 			return

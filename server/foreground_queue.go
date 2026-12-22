@@ -21,6 +21,7 @@ const sessionInactiveStatus = `CASE WHEN EXISTS(SELECT 1 FROM workers w WHERE w.
 	THEN 'running' ELSE 'idle' END`
 
 type foregroundJob struct {
+	host                                                                      *hostTurn
 	p                                                                         actor
 	bot, session, turn, messageID, name, persona, message, prompt, externalID string
 	target                                                                    cloudChatTarget
@@ -123,8 +124,41 @@ func (a *app) plainChat(w http.ResponseWriter, r *http.Request) {
 	}
 	var stopped stoppedChatTurn
 	var accepted map[string]any
-	var queued bool
-	a.reportBotFiles(ctx, p.UserID)
+	var queued, launch bool
+	hosted := a.hosted(ctx, a.db, p.UserID, bot)
+	var preflight hostError
+	if hosted {
+		a.requireOwner(r)
+		if clientMessageID == "" {
+			panic(hostError{"INVALID_CLIENT_MESSAGE_ID", "", true})
+		}
+		if newSessionID != "" {
+			j.session = newSessionID
+		}
+		receipt.session = j.session
+		tx(ctx, a.db, func(t *sql.Tx) {
+			userLock(ctx, t, p.UserID)
+			if newSessionID == "" {
+				require(a.requireWritableChat(ctx, t, p, j.session) == bot, 404, "session not found")
+			}
+			if mid := receipt.lookup(ctx, t); mid != "" {
+				require(exists(ctx, t, "SELECT FROM session_messages WHERE session_id=$1 AND id=$2 AND NOT (queue_input ? 'canceling')", j.session, mid), 409, "INTENT_CANCELED: message was removed")
+				j.messageID = mid
+				accepted = a.chatAccepted(ctx, t, j)
+			}
+		})
+		if accepted != nil {
+			jsonOut(w, 202, accepted)
+			return
+		}
+		mode := delivery
+		if delivery == "queue" && !explicitQueue && !exists(ctx, a.db, "SELECT FROM bot_sessions WHERE user_id=$1 AND id=$2 AND active_turn_id IS NOT NULL", p.UserID, j.session) {
+			mode = "direct"
+		}
+		preflight = a.offerHost(ctx, j, mode)
+	} else {
+		a.reportBotFiles(ctx, p.UserID)
+	}
 	admit := func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
 		if newSessionID != "" {
@@ -162,6 +196,16 @@ func (a *app) plainChat(w http.ResponseWriter, r *http.Request) {
 			accepted = a.chatAccepted(ctx, t, j)
 			return
 		}
+		if hosted {
+			if preflight.code != "" {
+				panic(preflight)
+			}
+			if e := a.recheckHost(ctx, t, j); e.code != "" {
+				panic(e)
+			}
+			j.options["host_connection_id"] = jsonString(j.host.frame.ConnectionID)
+			j.options["host_epoch"] = mustJSON(j.host.frame.HostEpoch)
+		}
 		if clientMessageID != "" {
 			j.options["client_message_id"] = jsonString(clientMessageID)
 		}
@@ -170,15 +214,19 @@ func (a *app) plainChat(w http.ResponseWriter, r *http.Request) {
 			accepted = a.chatAccepted(ctx, t, j)
 			return
 		}
-		_, targetErr := a.resolveBackgroundChatTarget(ctx, t, p.UserID, bot, j.session)
-		require(targetErr == nil, 409, setupRequired)
+		if !hosted {
+			_, targetErr := a.resolveBackgroundChatTarget(ctx, t, p.UserID, bot, j.session)
+			require(targetErr == nil, 409, setupRequired)
+		}
 		active, workbench := lockCloudChatSession(ctx, t, p, j.session)
 		if workbench {
 			j.options["owner_workbench"] = mustJSON(true)
 		} else {
 			require(!i.yes("execute"), 403, "owner workbench conversation required")
 		}
-		if newSessionID != "" || clientMessageID != "" && delivery == "queue" {
+		if hosted {
+			queued = delivery == "queue" && (active || explicitQueue || exists(ctx, t, "SELECT FROM session_messages m WHERE session_id=$1 AND "+foregroundRunnable, j.session))
+		} else if newSessionID != "" || clientMessageID != "" && delivery == "queue" {
 			// Preserve atomic initial defaults on lazy creation. Existing
 			// conversations resolve and switch only when claimed.
 			if newSessionID != "" {
@@ -201,7 +249,7 @@ func (a *app) plainChat(w http.ResponseWriter, r *http.Request) {
 		// were charged on upload and are merely bound here.
 		a.checkQuota(ctx, t, p.UserID, int64(len(message)))
 		selected := a.bindChatAttachments(ctx, t, p, bot, j.session, j.messageID, attachmentIDs)
-		if queued || delivery == "interrupt" {
+		if hosted || queued || delivery == "interrupt" {
 			for _, meta := range selected {
 				j.attachments = append(j.attachments, meta.attachmentMetadata)
 			}
@@ -222,10 +270,15 @@ func (a *app) plainChat(w http.ResponseWriter, r *http.Request) {
 			if active {
 				stopped = a.stopChatTurnTx(ctx, t, p, j.session)
 			}
-			j.loadTarget(ctx, t, a)
-			must(j.engineErr)
-			changed(ctx, t, `UPDATE bot_sessions SET status='running',chat_engine=COALESCE(chat_engine,$3),active_turn_id=$4,active_turn_expires_at=clock_timestamp()+interval '90 seconds',
+			if hosted {
+				a.activateHost(ctx, t, j)
+				launch = true
+			} else {
+				j.loadTarget(ctx, t, a)
+				must(j.engineErr)
+				changed(ctx, t, `UPDATE bot_sessions SET status='running',chat_engine=COALESCE(chat_engine,$3),active_turn_id=$4,active_turn_expires_at=clock_timestamp()+interval '90 seconds',
 				needs_you=skiff_session_pending(id),updated_at=now() WHERE user_id=$1 AND id=$2 AND active_turn_id IS NULL`, p.UserID, j.session, j.target.Engine, j.turn)
+			}
 		}
 		exec(ctx, t, `UPDATE bot_sessions SET title=CASE WHEN NOT title_customized AND title IN ('新会话','New chat') AND NOT EXISTS(SELECT 1 FROM session_messages WHERE session_id=$2 AND role IN ('user','assistant')) THEN $3 ELSE title END,
 			last_message_at=now(),last_message_preview=$4,updated_at=now() WHERE user_id=$1 AND id=$2`, p.UserID, j.session, textPreview(preview, 24), textPreview(preview, 160))
@@ -236,11 +289,20 @@ func (a *app) plainChat(w http.ResponseWriter, r *http.Request) {
 		exec(ctx, t, `INSERT INTO session_messages(id,session_id,role,content,status,turn_id,attachment_count,queue_input,created_at)
 			VALUES($1,$2,'user',$3,$4,$5,$6,$7,clock_timestamp())`, j.messageID, j.session, message, status, turn, len(j.attachments), string(mustJSON(j.options)))
 		receipt.save(ctx, t, j.messageID)
-		if queued || delivery == "interrupt" {
+		if hosted || queued || delivery == "interrupt" {
 			accepted = a.chatAccepted(ctx, t, j)
 		}
 	}
-	if delivery == "interrupt" && newSessionID == "" {
+	if hosted {
+		tx(ctx, a.db, admit)
+		if launch {
+			a.finishStoppedChat(p, j.session, stopped)
+			if stopped.turn != "" {
+				a.cancelHost(p, stopped.turn)
+			}
+			go a.startHost(j)
+		}
+	} else if delivery == "interrupt" && newSessionID == "" {
 		// Keep the per-account admission gate through runtime abort. The
 		// replacement already owns its new turn before this gate opens.
 		a.admitInterrupt(ctx, j, &stopped, admit)
@@ -310,6 +372,10 @@ func (a *app) runBackgroundForeground(parent context.Context, j *foregroundJob) 
 	// Admission was authenticated when it was persisted. This is now a
 	// service-owned job scoped to that account, like IM/collaboration jobs.
 	j.p.Expires = time.Now().Add(11 * time.Minute)
+	if j.host != nil {
+		a.startHost(j)
+		return
+	}
 	a.runForegroundJob(ctx, nil, j)
 }
 
@@ -386,10 +452,17 @@ func (d *foregroundDispatcher) claimAccount(ctx context.Context, user string) (j
 		}
 		must(err)
 		must(json.Unmarshal(options, &j.options))
+		if j.options["host_connection_id"] != nil {
+			job = j
+			return
+		}
 		j.loadTarget(ctx, t, d.app)
 		j.claim(ctx, t)
 		job = j
 	})
+	if job != nil && job.options["host_connection_id"] != nil && !d.app.claimHost(ctx, job, false) {
+		return nil
+	}
 	return
 }
 

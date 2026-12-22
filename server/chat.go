@@ -169,6 +169,9 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 	call, ok := a.calls[token]
 	a.callsMu.Unlock()
 	require(ok && call.Until.After(time.Now()), 401, "invalid callback capability")
+	a.handleTool(w, r, call, token, readInput(w, r), r.PathValue("tool"))
+}
+func (a *app) handleTool(w http.ResponseWriter, r *http.Request, call callContext, token string, i input, tool string) {
 	require(call.RootOrigin != originWebhook || call.IngressID != "", 403, "webhook admission required")
 	p, ctx, bot := call.Actor, r.Context(), call.Bot
 	taskResult := func(status int, v any) {
@@ -181,8 +184,7 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 	if call.Project != "" {
 		require(a.sharedProjectAccess(ctx, a.db, p, call.Project, bot), 403, "project access revoked")
 	}
-	i := readInput(w, r)
-	tool := r.PathValue("tool")
+
 	if tool == "schedule_turn_valid" || tool == "collaboration_turn_valid" {
 		require(call.Scheduled && call.Collaboration == (tool == "collaboration_turn_valid"), 403, "invalid background turn")
 		commit := pass.internal && call.RootOrigin == originSchedule && i.yes("commit")
@@ -274,6 +276,7 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if isMemoryTool(tool) {
+		require(!a.hosted(ctx, a.db, p.UserID, bot), 403, "local memory only")
 		a.memoryTool(w, r, call, tool, token, i)
 		return
 	}

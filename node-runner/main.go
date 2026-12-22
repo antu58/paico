@@ -44,6 +44,8 @@ type engine struct {
 }
 type config struct {
 	protocol.NodeVersion
+	HostNode            string `json:"host_node,omitempty"`
+	HostModule          string `json:"host_module,omitempty"`
 	shared              *sharedTenant
 	folders             *workingFolders
 	turnDir             string
@@ -1438,6 +1440,9 @@ func connectWithTokens(ctx context.Context, c config, tokens *tokenSource, sampl
 	c.discovery = &agentDiscovery{box: c.toolbox}
 	c.agyModels = &samples.agyModels
 	registration := samples.nodeSnapshot(ctx, c, true)
+	if c.checkRuntime(ctx) {
+		registration.HostProtocol = protocol.HostProtocol
+	}
 	c.projectFolders(&registration)
 	osVersion := cachedOSVersion()
 	registration.OSVersion = osVersion
@@ -1513,6 +1518,14 @@ func connectWithTokens(ctx context.Context, c config, tokens *tokenSource, sampl
 		return err
 	}
 	generation := m.ConnectionID
+	var kernel *host.Kernel
+	if m.HostProtocol == protocol.HostProtocol {
+		kernel, err = host.NewKernel(child, c.StateDir, c.Server, c.UserID, c.NodeID, generation, host.Runtime{Ready: c.chatReady, Run: c.runChat}, client.Send)
+		if err != nil {
+			return err
+		}
+		defer kernel.Close()
+	}
 	if registration.SelfUpdate && validID.MatchString(generation) {
 		conn.generation = generation
 		tokens.updater.Store(conn)
@@ -1536,6 +1549,9 @@ func connectWithTokens(ctx context.Context, c config, tokens *tokenSource, sampl
 		Reconcile: queue.reconcile, Accept: queue.accept,
 		Dispatch: func(j protocol.Job, sealed *protocol.SecretBox) { queue.submitDispatch(j, "", sealed) },
 		Handle: func(m protocol.Message) bool {
+			if kernel != nil && kernel.Handle(m) {
+				return true
+			}
 			if m.Type == "trigger_update" || m.Type == "update_idle" {
 				if !registration.SelfUpdate {
 					_ = conn.send(protocol.Message{Type: "update_status", Status: "failed", Error: "remote update unsupported"})
@@ -1568,6 +1584,8 @@ func main() {
 	file := flag.String("config", "", "path to local JSON config")
 	cacheRoot := flag.String("skill-cache-root", "", "inspect local desktop node-state caches without connecting to a server")
 	clearCache := flag.Bool("skill-cache-clear", false, "with -skill-cache-root, remove safe unused skill versions")
+	action := flag.String("local-cli", "", "local Server action: install, update, login, probe or enable")
+	cli := flag.String("agent", "", "managed Agent for -local-cli")
 	flag.Parse()
 	if *cacheRoot != "" {
 		result, err := maintainDesktopCaches(*cacheRoot, nil, *clearCache)
@@ -1604,11 +1622,16 @@ func main() {
 		log.Fatal(err)
 	}
 	token := os.Getenv("SKIFF_TOKEN")
+	_ = os.Unsetenv("SKIFF_TOKEN")
+	if *action != "" {
+		if err := c.localCLI(context.Background(), *action, *cli, token); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if token == "" {
 		log.Fatal("SKIFF_TOKEN required")
 	}
-	// Do not inherit the device credential in Git or external Agent processes.
-	_ = os.Unsetenv("SKIFF_TOKEN")
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	samples := &nodeTelemetry{}
@@ -1616,7 +1639,7 @@ func main() {
 	// reuse the same local system metadata without executing commands.
 	cachedOSVersion()
 	tokens := newTokenSource(token)
-	if c.DeviceType == "desktop" && filepath.Base(filepath.Dir(c.StateDir)) == "node-state" && filepath.Base(c.StateDir) == c.UserID {
+	if c.DeviceType == "server" || c.DeviceType == "desktop" && filepath.Base(filepath.Dir(c.StateDir)) == "node-state" && filepath.Base(c.StateDir) == c.UserID {
 		state, err := os.OpenRoot(c.StateDir)
 		if err != nil {
 			log.Fatal("could not open local desktop state")

@@ -9,10 +9,11 @@ CREATE TABLE users (
     subject text NOT NULL,
     created_at timestamptz DEFAULT now() NOT NULL,
     cloud_storage_quota_bytes bigint,
+    first_host_ready_at timestamptz,
     memory_upkeep_enabled boolean NOT NULL DEFAULT true,
     cloud_preferences jsonb NOT NULL DEFAULT '{}',
     cloud_storage_updated_at timestamptz DEFAULT now() NOT NULL,
-    default_upload_node_id text DEFAULT 'cloud'::text NOT NULL,
+    default_upload_node_id text DEFAULT 'cloud'::text,
     deleted_at timestamptz,
     CONSTRAINT users_pkey PRIMARY KEY (id),
     CONSTRAINT users_subject_key UNIQUE (subject),
@@ -42,6 +43,8 @@ CREATE TRIGGER users_inventory AFTER INSERT OR DELETE OR UPDATE OF id,deleted_at
     FOR EACH ROW EXECUTE FUNCTION bump_cloud_inventory();
 
 CREATE TABLE agent_nodes (
+    host_configured_at timestamptz,
+    host_protocol smallint NOT NULL DEFAULT 0 CHECK (host_protocol>=0),
     user_id text NOT NULL,
     id text NOT NULL,
     owner_subject text NOT NULL,
@@ -64,7 +67,7 @@ CREATE TABLE agent_nodes (
     os_version text DEFAULT ''::text NOT NULL,
     alias text DEFAULT ''::text NOT NULL,
     joined_notified_at timestamptz,
-    CONSTRAINT agent_nodes_default_worker_engine_check CHECK (default_worker_engine IN ('codex','claude','custom','agy','zcode','gemini','copilot','cursor','kimi')),
+    CONSTRAINT agent_nodes_default_worker_engine_check CHECK (default_worker_engine IN ('managed','codex','claude','custom','agy','zcode','gemini','copilot','cursor','kimi')),
     CONSTRAINT agent_nodes_device_type_check CHECK ((device_type = ANY (ARRAY['cloud'::text, 'desktop'::text, 'server'::text, 'ios'::text, 'android'::text]))),
     CONSTRAINT agent_nodes_mcp_capabilities_check CHECK ((jsonb_typeof(mcp_capabilities) = 'array'::text)),
     CONSTRAINT agent_nodes_metrics_check CHECK (((metrics IS NULL) OR (jsonb_typeof(metrics) = 'object'::text))),
@@ -85,7 +88,7 @@ CREATE TABLE node_agents (
     model text DEFAULT ''::text NOT NULL,
     thinking text DEFAULT ''::text NOT NULL,
     CONSTRAINT node_agents_auth_status_check CHECK ((auth_status = ANY (ARRAY['not_required'::text, 'unauthenticated'::text, 'authenticated'::text]))),
-    CONSTRAINT node_agents_engine_check CHECK (engine IN ('codex','claude','custom','agy','zcode','gemini','copilot','cursor','kimi')),
+    CONSTRAINT node_agents_engine_check CHECK (engine IN ('managed','codex','claude','custom','agy','zcode','gemini','copilot','cursor','kimi')),
     CONSTRAINT node_agents_model_check CHECK ((length(model) <= 512)),
     CONSTRAINT node_agents_quota_check CHECK (((quota IS NULL) OR (jsonb_typeof(quota) = 'object'::text))),
     CONSTRAINT node_agents_thinking_check CHECK ((thinking = ANY (ARRAY[''::text, 'off'::text, 'minimal'::text, 'low'::text, 'medium'::text, 'high'::text, 'xhigh'::text, 'max'::text]))),
@@ -158,6 +161,9 @@ CREATE TABLE projects (
 );
 
 CREATE TABLE bots (
+    host_node_id text,
+    host_epoch bigint NOT NULL DEFAULT 1 CHECK (host_epoch>0),
+    FOREIGN KEY (user_id,host_node_id) REFERENCES agent_nodes(user_id,id) ON DELETE NO ACTION,
     chat_engine text NOT NULL DEFAULT '' CHECK (chat_engine IN ('','codex','claude','agy','zcode','gemini','copilot','cursor','kimi') OR chat_engine ~ '^key_[0-9a-f]{32}$' OR chat_engine IN ('oauth_openai-codex','oauth_anthropic','oauth_github-copilot','oauth_kimi-coding','oauth_xai','oauth_openrouter','oauth_google')),
     chat_model text NOT NULL DEFAULT '',
     chat_thinking text NOT NULL DEFAULT '',
@@ -275,7 +281,10 @@ CREATE TABLE bot_skills (
 
 -- Conversations, messages and attachments
 
+CREATE INDEX bots_host ON bots(user_id,host_node_id);
+
 CREATE TABLE bot_sessions (
+    active_host_connection_id text,
     id text NOT NULL,
     user_id text NOT NULL,
     bot_id text NOT NULL,
@@ -320,7 +329,7 @@ CREATE TABLE bot_sessions (
     CONSTRAINT im_binding CHECK ((im_chat_type IS NULL)=(im_last_activity_at IS NULL)
         AND (im_chat_type IS NULL OR (im_chat_type IN ('group','p2p') AND connector_id IS NOT NULL
             AND connector_kind IS NOT NULL AND connector_kind IN ('feishu','wechat') AND external_chat_id IS NOT NULL))),
-    CONSTRAINT bot_sessions_chat_engine_check CHECK (chat_engine IN ('','codex','claude','agy','zcode','gemini','copilot','cursor','kimi') OR chat_engine ~ '^key_[0-9a-f]{32}$' OR chat_engine IN ('oauth_openai-codex','oauth_anthropic','oauth_github-copilot','oauth_kimi-coding','oauth_xai','oauth_openrouter','oauth_google')),
+    CONSTRAINT bot_sessions_chat_engine_check CHECK (chat_engine IN ('','managed','codex','claude','agy','zcode','gemini','copilot','cursor','kimi') OR chat_engine ~ '^key_[0-9a-f]{32}$' OR chat_engine IN ('oauth_openai-codex','oauth_anthropic','oauth_github-copilot','oauth_kimi-coding','oauth_xai','oauth_openrouter','oauth_google')),
     CONSTRAINT bot_sessions_status_check CHECK ((status = ANY (ARRAY['idle'::text, 'running'::text]))),
     CONSTRAINT bot_sessions_unread_count_check CHECK ((unread_count >= 0)),
     CONSTRAINT bot_sessions_pkey PRIMARY KEY (id)
@@ -1700,6 +1709,7 @@ CREATE FUNCTION snapshot_chat_turn_engine() RETURNS trigger LANGUAGE plpgsql AS 
 BEGIN
     IF TG_OP = 'INSERT' OR NEW.active_turn_id IS DISTINCT FROM OLD.active_turn_id THEN
         IF NEW.active_turn_id IS NULL THEN
+            NEW.active_host_connection_id := NULL;
             NEW.active_turn_engine := NULL;
             NEW.active_turn_generation := NULL;
         ELSE
@@ -1738,9 +1748,9 @@ CREATE TRIGGER advance_bot_profile_seq BEFORE UPDATE OF name,summary ON bots
     FOR EACH ROW EXECUTE FUNCTION advance_bot_profile_seq();
 CREATE FUNCTION initialize_profile_seen_seq() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-    SELECT profile_seq,coalesce(NEW.chat_engine,chat_engine),
-        CASE WHEN NEW.chat_engine IS NULL THEN chat_model ELSE NEW.chat_model END,
-        CASE WHEN NEW.chat_engine IS NULL THEN chat_thinking ELSE NEW.chat_thinking END
+    SELECT profile_seq,CASE WHEN host_node_id IS NULL THEN coalesce(NEW.chat_engine,chat_engine) END,
+        CASE WHEN host_node_id IS NOT NULL THEN '' WHEN NEW.chat_engine IS NULL THEN chat_model ELSE NEW.chat_model END,
+        CASE WHEN host_node_id IS NOT NULL THEN '' WHEN NEW.chat_engine IS NULL THEN chat_thinking ELSE NEW.chat_thinking END
     INTO NEW.profile_seen_seq,NEW.chat_engine,NEW.chat_model,NEW.chat_thinking
     FROM bots WHERE user_id=NEW.user_id AND id=NEW.bot_id;
     RETURN NEW;

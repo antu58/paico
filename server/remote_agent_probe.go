@@ -57,7 +57,11 @@ func (a *app) manageNodeCLI(w http.ResponseWriter, r *http.Request) {
 	require(len(i) == 1 && protocol.CLIAction(action), 400, "invalid CLI action")
 	if action == "uninstall" {
 		require(!exists(ctx, a.db, "SELECT 1 FROM workers WHERE user_id=$1 AND node_id=$2 AND engine=$3 AND status IN "+collaborationActive, p.UserID, node, tool), 409, "ACTIVE_WORKERS_EXIST: 该智能体仍有任务正在执行")
-		require(!exists(ctx, a.db, "SELECT 1 FROM agent_nodes WHERE user_id=$1 AND id=$2 AND default_worker_engine=$3", p.UserID, node, tool), 409, "CLI_DEFAULT: 请先更改默认智能体")
+		if n.host == nil {
+			require(!exists(ctx, a.db, "SELECT FROM agent_nodes WHERE user_id=$1 AND id=$2 AND default_worker_engine=$3", p.UserID, node, tool), 409, "CLI_DEFAULT: 请先更改默认智能体")
+		} else {
+			tx(ctx, a.db, func(t *sql.Tx) { userLock(ctx, t, p.UserID); guardAgent(ctx, t, p.UserID, node, "", tool) })
+		}
 	}
 	m := n.deviceRPC(ctx, protocol.Message{Type: protocol.ManageCLI, Tool: tool, Status: action}, 5*time.Second, "CLI")
 	require(m.Error != "busy", 409, "CLI_BUSY: 正在处理该工具")
@@ -223,6 +227,9 @@ func (a *app) storeAgentProbeResult(ctx context.Context, p actor, node string, n
 		storeDeviceTools(ctx, t, p.UserID, node, tools)
 		registerReadyAgents(ctx, t, p.UserID, node, next)
 		refreshExternalAgentReadiness(ctx, t, p.UserID, node, next)
+		if n.host != nil {
+			a.markHostReady(ctx, t, p, node)
+		}
 		notifyDeviceJoined(ctx, t, p.UserID, node)
 		updated = true
 	})

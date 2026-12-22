@@ -27,6 +27,15 @@ func (a *app) retryChatSession(w http.ResponseWriter, r *http.Request) {
 	var externalID string
 	var source, localFiles []byte
 	metadata := make([]attachmentMetadata, 0)
+	bot = a.chatSessionBot(ctx, a.db, p, key)
+	var j *foregroundJob
+	if a.hosted(ctx, a.db, p.UserID, bot) {
+		j = &foregroundJob{p: p, session: key, bot: bot, turn: turn}
+		must(a.db.QueryRowContext(ctx, `SELECT id FROM session_messages WHERE session_id=$1 AND role='user' AND (id=$2 OR id=(SELECT queue_input->>'failed_source' FROM session_messages WHERE session_id=$1 AND id=$2))`, key, messageID).Scan(&j.messageID))
+		if e := a.offerHost(ctx, j, "direct"); e.code != "" {
+			panic(e)
+		}
+	}
 	a.cloudAgentTx(ctx, func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
 		bot = a.chatSessionBot(ctx, t, p, key)
@@ -58,7 +67,7 @@ func (a *app) retryChatSession(w http.ResponseWriter, r *http.Request) {
 			}
 			must(rows.Err())
 		}()
-		require(oldTurn.Valid, 409, "该消息不是可重试的对话请求")
+		require(oldTurn.Valid || j != nil && messageStatus == "failed", 409, "该消息不是可重试的对话请求")
 		require(len(selected) == expectedAttachments, 409, "原附件正在删除，请完成会话删除")
 		failure := exists(ctx, t, `SELECT 1 FROM session_messages WHERE session_id=$1 AND queue_input->>'failed_source'=$2 AND role='assistant' AND status='failed' AND (id=$3 OR $2=$3) AND queue_input->>'retryable'='true'`, key, messageID, requested)
 		if messageStatus == "sent" && !failure {
@@ -75,6 +84,19 @@ func (a *app) retryChatSession(w http.ResponseWriter, r *http.Request) {
 		require(!exists(ctx, t, deviceHandoff, key, oldTurn.String), 409, localized(userLanguage(ctx, t, p.UserID), "设备任务已提交，请查看任务卡。", "Device work already submitted. Check the task card."))
 		require(!exists(ctx, t, `SELECT FROM session_messages WHERE session_id=$1 AND status='queued' AND NOT(queue_input ? 'canceling') UNION ALL SELECT FROM task_cards WHERE target_session_id=$1 AND status='pending'`, key), 409, localized(userLanguage(ctx, t, p.UserID), "请在当前队列处理完后重试。", "Retry when the conversation queue is empty."))
 		require((failure || messageStatus == "failed") && !active, 409, "当前回复仍在处理中")
+		if j != nil {
+			require(messageID == j.messageID, 409, "retry source changed")
+			if e := a.recheckHost(ctx, t, j); e.code != "" {
+				panic(e)
+			}
+			j.message = message
+			j.expectedAttachments = expectedAttachments
+			j.options = input{"local_files": localFiles}
+			a.activateHost(ctx, t, j)
+			exec(ctx, t, `DELETE FROM session_messages WHERE session_id=$1 AND queue_input->>'failed_source'=$2 AND role='assistant' AND status='failed'`, key, messageID)
+			changed(ctx, t, `UPDATE session_messages SET status='sent',turn_id=$2,error='',queue_input=queue_input||jsonb_build_object('host_connection_id',$4::text) WHERE id=$1 AND session_id=$3 AND status IN ('sent','failed')`, messageID, turn, key, j.host.frame.ConnectionID)
+			return
+		}
 		target, err = a.resolveCloudChatTarget(ctx, t, p.UserID, key)
 		must(err)
 		externalID = target.ExternalSessionID
@@ -87,6 +109,11 @@ func (a *app) retryChatSession(w http.ResponseWriter, r *http.Request) {
 		exec(ctx, t, `DELETE FROM session_messages WHERE session_id=$1 AND queue_input->>'failed_source'=$2 AND role='assistant' AND status='failed'`, key, messageID)
 		changed(ctx, t, `UPDATE session_messages SET status='sent',turn_id=$2,error='',queue_input=queue_input||jsonb_build_object('retried_anchor',md5('reply-failure:'||id||':'||turn_id)) WHERE id=$1 AND session_id=$3 AND status IN ('sent','failed')`, messageID, turn, key)
 	})
+	if j != nil && replyID == "" {
+		go a.startHost(j)
+		jsonOut(w, 202, a.chatAccepted(ctx, a.db, j))
+		return
+	}
 	if replyID != "" {
 		a.writeChatModelReply(w, ctx, p, key, messageID, replyID, reply, thinking, metadata)
 		return

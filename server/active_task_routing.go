@@ -94,11 +94,16 @@ func (a *app) routeToActiveTaskSession(ctx context.Context, call callContext, i 
 		messageID = id()
 		a.checkQuota(ctx, t, user, int64(len(body)))
 		status = "queued"
+		binding := input{}
+		if x := call.host; x != nil {
+			binding["host_connection_id"] = jsonString(x.frame.ConnectionID)
+			binding["host_epoch"] = mustJSON(x.frame.HostEpoch)
+		}
 		exec(ctx, t, `INSERT INTO session_messages(id,session_id,role,content,status,queue_input,created_at)
-			SELECT $1,$2,'user',$3,'queued',jsonb_build_object('source',jsonb_build_object(
+			SELECT $1,$2,'user',$3,'queued',$12::jsonb||jsonb_build_object('source',jsonb_build_object(
 			'kind','forward','channel',$4::text,'session_id',$5::text,'bot_id',b.id,'bot_name',b.name,
 			'project_id',$6::text,'worker_id',$7::text,'root_origin',$10::text,'target_task_id',$11::text)),clock_timestamp()
-			FROM bots b WHERE b.user_id=$8 AND b.id=$9`, messageID, target, body, "session", call.Session, project, workerID, user, call.Bot, call.origin(), i.str("target_task_id"))
+			FROM bots b WHERE b.user_id=$8 AND b.id=$9`, messageID, target, body, "session", call.Session, project, workerID, user, call.Bot, call.origin(), i.str("target_task_id"), string(mustJSON(binding)))
 		changed(ctx, t, `UPDATE bot_sessions SET last_message_at=clock_timestamp(),last_message_preview=$3,updated_at=now()
 			WHERE user_id=$1 AND id=$2`, user, target, textPreview(body, 160))
 		receipt.save(ctx, t, messageID)

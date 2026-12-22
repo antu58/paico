@@ -61,7 +61,7 @@ func (a *app) workspaceSnapshot(w http.ResponseWriter, r *http.Request) {
 		a.readWorkspaceDomains(ctx, t, p, selection, snapshot)
 	})
 	committed := time.Now()
-	snapshot["nodes"] = a.nodeProjection(ctx, p, "")
+	snapshot["host_schema_version"] = 1
 	projected := time.Now()
 	out := &sizedJSONWriter{ResponseWriter: w}
 	jsonOut(out, 200, snapshot)
@@ -84,7 +84,10 @@ func (a *app) readWorkspaceDomains(ctx context.Context, t *sql.Tx, p actor, sele
 		must(t.QueryRowContext(ctx, "SELECT default_upload_node_id FROM users WHERE id=$1", p.UserID).Scan(&target))
 		snapshot["default_upload_node_id"] = target
 	}
-	if selection.domains["bots"] {
+	if selection.domains["bots"] || selection.domains["nodes"] || selection.domains["onboarding"] {
+		hosts := a.hosts(ctx, t, p)
+		snapshot["nodes"] = a.projectNodesWithHosts(ctx, t, p, "", hosts)
+		snapshot["onboarding"] = hosts.onboarding(ctx, t, p)
 		connectors := a.connectorsFor(ctx, t, p.UserID, "")
 		var bots []map[string]any
 		raw := many(ctx, t, `SELECT `+botColumns+`,COALESCE((SELECT json_agg(bs.skill_id ORDER BY bs.skill_id) FROM bot_skills bs JOIN skills s ON (s.user_id,s.id)=(bs.user_id,bs.skill_id) WHERE bs.user_id=x.user_id AND bs.bot_id=x.id AND (NOT s.builtin OR s.builtin_mountable) AND s.deleted_at IS NULL),'[]') AS skill_ids,`+botProjectRelations+` AS project_relations FROM bots x WHERE x.user_id=$1 AND x.deleted_at IS NULL ORDER BY x.name,x.id`, p.UserID)
@@ -94,6 +97,7 @@ func (a *app) readWorkspaceDomains(ctx context.Context, t *sql.Tx, p actor, sele
 			byMember[c.BotID] = append(byMember[c.BotID], c)
 		}
 		for _, bot := range bots {
+			hosts.decorate(bot)
 			member := bot["id"].(string)
 			rows := byMember[member]
 			if rows == nil {

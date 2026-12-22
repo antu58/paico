@@ -1,0 +1,295 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"net/http"
+	"slices"
+	"strconv"
+	"time"
+
+	"github.com/antu58/paico/packages/protocol"
+)
+
+type hostError struct {
+	code, node string
+	send       bool
+}
+
+func (e hostError) write(w http.ResponseWriter) {
+	status := 409
+	switch e.code {
+	case "HOST_TIMEOUT":
+		status = 504
+	case "HOST_NOT_FOUND", "MEMORY_ENTRY_NOT_FOUND":
+		status = 404
+	case "INVALID_INPUT", "INVALID_CLIENT_MESSAGE_ID":
+		status = 400
+	}
+	body := map[string]any{"code": e.code, "error": e.code, "host_node_id": e.node}
+	if e.send {
+		body["accepted"] = false
+	}
+	jsonOut(w, status, body)
+}
+
+type hostSnapshot struct {
+	hostFacts
+	conn  *nodeConn
+	state protocol.HostStatePayload
+	ids   []string
+}
+type hostRoster map[string]*hostSnapshot
+
+// One account read under userLock. Never derive a lease from SQL online alone.
+func (a *app) hosts(ctx context.Context, q querier, p actor) hostRoster {
+	rows, err := q.QueryContext(ctx, `SELECT n.id,n.device_type,n.host_protocol,n.host_configured_at,coalesce(n.connection_id,''),n.owner_subject=$2,
+ coalesce(n.online AND n.connection_expires_at>clock_timestamp(),false),coalesce(n.default_worker_engine,''),n.agent_probes,n.supports_agents,
+ coalesce((SELECT json_agg(json_build_object('engine',engine,'model',model,'thinking',thinking,'enabled',enabled,'ready',ready,'authorized',auth_status<>'unauthenticated') ORDER BY engine) FROM node_agents WHERE user_id=n.user_id AND node_id=n.id),'[]'),
+ coalesce((SELECT json_agg(id ORDER BY id) FROM bots WHERE user_id=n.user_id AND host_node_id=n.id AND deleted_at IS NULL),'[]')
+ FROM agent_nodes n WHERE n.user_id=$1 AND n.host_protocol=1`, p.UserID, p.Subject)
+	must(err)
+	defer rows.Close()
+	out := hostRoster{}
+	for rows.Next() {
+		h := &hostSnapshot{}
+		var at sql.NullTime
+		var probes, agents, bots []byte
+		var supports bool
+		must(rows.Scan(&h.NodeID, &h.DeviceType, &h.Protocol, &at, &h.ConnectionID, &h.Owned, &h.Online, &h.DefaultWorkerEngine, &probes, &supports, &agents, &bots))
+		h.ConfiguredAt = at.Time
+		must(json.Unmarshal(agents, &h.Agents))
+		must(json.Unmarshal(bots, &h.ids))
+		if len(probes) > 0 {
+			must(json.Unmarshal(probes, &h.Probes))
+		}
+		a.nodesMu.Lock()
+		n := a.nodes[nodeKey(p.UserID, h.NodeID)]
+		a.nodesMu.Unlock()
+		h.Online = h.Online && h.Owned && n != nil && n.host != nil && n.generation == h.ConnectionID && time.Now().UnixNano() < n.expiresAt.Load()
+		if h.Online {
+			select {
+			case <-n.host.done:
+				h.Online = false
+			default:
+			}
+		}
+		if h.Online {
+			h.conn = n
+			if s := n.host.state.Load(); s != nil {
+				h.state = *s
+				h.RuntimeReady = s.RuntimeReady
+			}
+		}
+		h.Capabilities = hostCapabilities{Chat: supports, MemoryRead: h.Owned, Worker: supports, ManageCLI: supports, ProbeAgents: supports, ConfigureAgents: supports, ConfigureChat: supports, WorkingFolders: supports}
+		out[h.NodeID] = h
+	}
+	must(rows.Err())
+	return out
+}
+func (a *app) markHostReady(ctx context.Context, t *sql.Tx, p actor, node string) {
+	h := a.hosts(ctx, t, p)[node]
+	if h == nil {
+		return
+	}
+	// Uninstall is asynchronous. Keep the default through RPC rejection or
+	// failure, and clear it only when a new probe confirms removal.
+	for _, probe := range h.Probes {
+		if probe.Engine == h.DefaultWorkerEngine && probe.Managed && !probe.Found && probe.Status == "not_installed" && probe.Progress == nil {
+			exec(ctx, t, "UPDATE agent_nodes SET default_worker_engine=NULL WHERE user_id=$1 AND id=$2 AND default_worker_engine=$3", p.UserID, node, probe.Engine)
+			break
+		}
+	}
+	if !h.ConfiguredAt.IsZero() || !h.project().Ready {
+		return
+	}
+	exec(ctx, t, `UPDATE agent_nodes SET host_configured_at=clock_timestamp() WHERE user_id=$1 AND id=$2 AND host_configured_at IS NULL`, p.UserID, node)
+	exec(ctx, t, `UPDATE users SET first_host_ready_at=clock_timestamp() WHERE id=$1 AND first_host_ready_at IS NULL`, p.UserID)
+}
+func (r hostRoster) onboarding(ctx context.Context, q querier, p actor) onboarding {
+	var ever bool
+	var first, session string
+	must(q.QueryRowContext(ctx, `SELECT first_host_ready_at IS NOT NULL,coalesce(b.id,''),coalesce((SELECT m.session_id FROM session_messages m JOIN bot_sessions s ON s.id=m.session_id WHERE m.id=$2 AND s.user_id=u.id AND s.bot_id=b.id AND s.deleting_at IS NULL),'') FROM users u LEFT JOIN bots b ON b.user_id=u.id AND b.kind='secretary' AND b.deleted_at IS NULL WHERE u.id=$1`, p.UserID, welcomeMessageID(p.UserID)).Scan(&ever, &first, &session))
+	var all []hostFacts
+	for _, h := range r {
+		all = append(all, h.hostFacts)
+	}
+	return projectOnboarding(true, ever, first, session, all)
+}
+func (r hostRoster) node(row map[string]json.RawMessage) {
+	var node string
+	must(json.Unmarshal(row["node_id"], &node))
+	h := r[node]
+	if h == nil {
+		h = &hostSnapshot{ids: []string{}}
+	} else {
+		row["online"] = mustJSON(h.Online)
+	}
+	var fields map[string]json.RawMessage
+	must(json.Unmarshal(mustJSON(h.project()), &fields))
+	for k, v := range fields {
+		row[k] = v
+	}
+	row["host_protocol"] = mustJSON(h.Protocol)
+	row["host_bot_ids"] = mustJSON(h.ids)
+	c := h.Capabilities
+	row["capabilities"] = mustJSON(map[string]bool{"chat": c.Chat, "worker": c.Worker, "memory_read": c.MemoryRead, "manage_cli": c.ManageCLI, "configure_chat": c.ConfigureChat, "probe_agents": c.ProbeAgents, "configure_agents": c.ConfigureAgents, "working_folders": c.WorkingFolders, "move": false})
+}
+func (h *hostSnapshot) storage(bot string, epoch int64) string {
+	if h == nil || !h.Online {
+		return "host_offline"
+	}
+	for _, b := range h.state.Bots {
+		if b.ID == bot && b.HostEpoch == epoch {
+			if b.State == "ready" || b.State == "storage_unavailable" {
+				return b.State
+			}
+		}
+	}
+	return "host_initializing"
+}
+
+type hostChat struct {
+	Engine   string `json:"engine"`
+	Model    string `json:"model"`
+	Thinking string `json:"thinking"`
+	Source   string `json:"source,omitempty"`
+}
+
+func (h *hostSnapshot) choose(c hostChat) (hostChat, string) {
+	if !h.RuntimeReady {
+		return c, "host_initializing"
+	}
+	if c.Engine == "" {
+		d := h.project().DefaultChatEngine
+		if d == nil {
+			return c, "agent_unavailable"
+		}
+		c.Engine = *d
+		c.Source = "host_default"
+	} else {
+		c.Source = "bot"
+	}
+	for _, v := range h.Agents {
+		if v.Engine != c.Engine || !v.Enabled || !h.usable(v) {
+			continue
+		}
+		for _, p := range h.Probes {
+			if p.Engine != v.Engine {
+				continue
+			}
+			c.Model = firstConfigured(c.Model, v.Model, p.DefaultModel)
+			c.Thinking = firstConfigured(c.Thinking, v.Thinking)
+			if c.Model == "" && c.Thinking == "" {
+				return c, "ready"
+			}
+			for _, m := range p.Models {
+				if m.ID == c.Model && (c.Thinking == "" || slices.Contains(m.SupportedThinkingLevels, c.Thinking)) {
+					return c, "ready"
+				}
+			}
+			return c, "model_unavailable"
+		}
+	}
+	return c, "agent_unavailable"
+}
+func (r hostRoster) decorate(b map[string]any) {
+	node, _ := b["host_node_id"].(string)
+	if node == "" {
+		return
+	}
+	h := r[node]
+	epoch := int64(b["host_epoch"].(float64))
+	s := h.storage(b["id"].(string), epoch)
+	c := hostChat{Engine: b["chat_engine"].(string), Model: b["chat_model"].(string), Thinking: b["chat_thinking"].(string)}
+	if c.Engine != "" {
+		b["chat"] = c
+	}
+	b["effective_chat"] = nil
+	if s == "ready" {
+		var effective hostChat
+		effective, s = h.choose(c)
+		if s == "ready" {
+			b["effective_chat"] = effective
+		}
+	}
+	b["availability"], b["host_online"], b["online"] = s, h != nil && h.Online, s == "ready"
+}
+func (a *app) hosted(ctx context.Context, q querier, user, bot string) bool {
+	return exists(ctx, q, `SELECT FROM bots WHERE user_id=$1 AND id=$2 AND host_node_id IS NOT NULL`, user, bot)
+}
+func (a *app) hostBot(ctx context.Context, q querier, p actor, bot string) map[string]any {
+	var b map[string]any
+	must(json.Unmarshal(one(ctx, q, botSelect+" AND x.id=$2 AND x.deleted_at IS NULL", p.UserID, bot), &b))
+	a.hosts(ctx, q, p).decorate(b)
+	return b
+}
+func (a *app) patchHost(w http.ResponseWriter, r *http.Request, p actor, bot string, i input) {
+	ctx := r.Context()
+	a.requireOwner(r)
+	var b map[string]any
+	tx(ctx, a.db, func(t *sql.Tx) {
+		userLock(ctx, t, p.UserID)
+		require(a.botAccess(ctx, t, p, bot), 404, "Pai not found")
+		if raw := i["chat"]; raw != nil {
+			var node string
+			var epoch int64
+			must(t.QueryRowContext(ctx, "SELECT host_node_id,host_epoch FROM bots WHERE user_id=$1 AND id=$2 FOR UPDATE", p.UserID, bot).Scan(&node, &epoch))
+			h := a.hosts(ctx, t, p)[node]
+			if h == nil || !h.Online {
+				panic(hostError{"PAI_HOST_OFFLINE", node, false})
+			}
+			if !h.Capabilities.ConfigureChat && h.DeviceType != "cloud" {
+				fail(403, "host configuration denied")
+			}
+			if h.DeviceType == "cloud" {
+				panic(hostError{"HOST_MANAGED", node, false})
+			}
+			e, v := r.Header.Get("X-Pai-Host-Epoch"), r.Header.Get("X-Pai-Host-Revision")
+			if e == "" || v == "" {
+				panic(hostError{"INVALID_INPUT", node, false})
+			}
+			if e != strconv.FormatInt(epoch, 10) || v != h.project().Revision {
+				panic(hostError{"HOST_CHANGED", node, false})
+			}
+			var choice hostChat
+			if string(raw) != "null" {
+				var fields input
+				mustInput := json.Unmarshal(raw, &fields) == nil && json.Unmarshal(raw, &choice) == nil && choice.Engine != ""
+				for k, v := range fields {
+					mustInput = mustInput && (k == "engine" || k == "model" || k == "thinking") && string(v) != "null"
+				}
+				if !mustInput {
+					panic(hostError{"INVALID_INPUT", node, false})
+				}
+				if _, s := h.choose(choice); s != "ready" {
+					panic(hostError{hostCode(s), node, false})
+				}
+			}
+			changed(ctx, t, `UPDATE bots SET chat_engine=$3,chat_model=$4,chat_thinking=$5 WHERE user_id=$1 AND id=$2 AND deleting_at IS NULL`, p.UserID, bot, choice.Engine, choice.Model, choice.Thinking)
+			delete(i, "chat")
+		}
+		if len(i) > 0 {
+			a.updateBotProfileTx(ctx, t, p, bot, i)
+		}
+		b = a.hostBot(ctx, t, p, bot)
+	})
+	a.syncHosts(p)
+	jsonOut(w, 200, b)
+}
+func hostCode(s string) string {
+	switch s {
+	case "ready":
+		return ""
+	case "host_initializing":
+		return "HOST_INITIALIZING"
+	case "storage_unavailable":
+		return "HOST_STORAGE_UNAVAILABLE"
+	case "agent_unavailable":
+		return "HOST_AGENT_UNAVAILABLE"
+	case "model_unavailable":
+		return "HOST_MODEL_UNAVAILABLE"
+	}
+	return "PAI_HOST_OFFLINE"
+}

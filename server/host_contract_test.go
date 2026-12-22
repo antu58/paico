@@ -162,8 +162,6 @@ func TestLegacySourceTags(t *testing.T) {
 
 func TestNullableUploadTarget(t *testing.T) {
 	f := newCollaborationFixture(t)
-	// Exercise the future nullable shape only in this test's disposable schema.
-	exec(f.ctx, f.a.db, "ALTER TABLE users ALTER COLUMN default_upload_node_id DROP NOT NULL")
 	exec(f.ctx, f.a.db, "UPDATE users SET default_upload_node_id=NULL WHERE id=$1", f.p.UserID)
 	api := foregroundTestAPI{t, f.a, f.p, f.bots[0], f.origin}
 	if v, ok := api.call(f.a.workspaceSnapshot, "GET", "", "", "", 200)["default_upload_node_id"]; !ok || v != nil {

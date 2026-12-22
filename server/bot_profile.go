@@ -57,6 +57,9 @@ func (a *app) syncSoulProfile(ctx context.Context, t *sql.Tx, user, bot string, 
 	var name, summary, persona string
 	var seq int64
 	must(t.QueryRowContext(ctx, "SELECT name,summary,persona,profile_seq FROM bots WHERE user_id=$1 AND id=$2 AND deleted_at IS NULL", user, bot).Scan(&name, &summary, &persona, &seq))
+	if a.hosted(ctx, t, user, bot) {
+		return name, summary, persona, seq
+	}
 	dir := filepath.Join(a.root, user, "bots", bot)
 	must(os.MkdirAll(dir, 0700))
 	path := filepath.Join(dir, "SOUL.md")

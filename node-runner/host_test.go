@@ -1,0 +1,165 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/antu58/paico/packages/protocol"
+	"github.com/gorilla/websocket"
+)
+
+func TestServerEnableAgent(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/nodes/E2/agents" || r.Method != "POST" || r.Header.Get("Authorization") != "Bearer fixture" {
+			t.Error("wrong enable request")
+		}
+		var body struct {
+			Engine  string
+			Enabled bool
+		}
+		if json.NewDecoder(r.Body).Decode(&body) != nil || body.Engine != "claude" || !body.Enabled {
+			t.Error("bad enable body")
+		}
+		w.WriteHeader(201)
+	}))
+	defer srv.Close()
+	c := config{DeviceType: "server", Server: srv.URL, NodeID: "E2"}
+	if err := c.localCLI(t.Context(), "enable", "claude", "fixture"); err != nil {
+		t.Fatal(err)
+	}
+	if c.localCLI(t.Context(), "enable", "custom", "fixture") == nil || c.localCLI(t.Context(), "enable", "claude", "") == nil {
+		t.Fatal("invalid enable")
+	}
+}
+func TestHostRunner(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX executable fixture")
+	}
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("requires Node 24")
+	}
+	version, err := exec.Command(node, "--version").Output()
+	if err != nil || !strings.HasPrefix(string(version), "v24.") {
+		t.Skip("requires Node 24")
+	}
+	module, err := filepath.Abs("../runtime/bot-runtime/host.mjs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, kind := range []string{"server", "desktop"} {
+		t.Run(kind, func(t *testing.T) {
+			home := isolatedAgentHome(t)
+			t.Setenv("PATH", filepath.Join(home, "bin"))
+			b := newToolbox(home)
+			writeManagedFixture(t, b, "claude", `#!/bin/sh
+case "$1" in
+ --version) echo 2.1.9;;
+ auth) echo '{"loggedIn":true}';;
+ --print)
+ test -z "$SKIFF_TOKEN" || exit 41
+ case "$*" in *"--tools  --disable-slash-commands --permission-mode dontAsk --strict-mcp-config"*"--no-session-persistence"*) ;; *) exit 42;; esac
+ /bin/cat >/dev/null
+ echo '{"result":"headless reply"}';;
+ *) exit 43;;
+esac
+`)
+			ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
+			defer cancel()
+			sockets := make(chan *websocket.Conn, 1)
+			up := websocket.Upgrader{}
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				ws, e := up.Upgrade(w, r, nil)
+				if e != nil {
+					return
+				}
+				defer ws.Close()
+				sockets <- ws
+				<-ctx.Done()
+			}))
+			defer srv.Close()
+			c := config{Server: srv.URL, UserID: strings.Repeat("a", 32), NodeID: "local", DeviceType: kind, StateDir: t.TempDir(), HostNode: node, HostModule: module, toolbox: b}
+			done := make(chan error, 1)
+			go func() { done <- connect(ctx, c, "fixture", &nodeTelemetry{}) }()
+			defer func() { cancel(); <-done }()
+			var ws *websocket.Conn
+			select {
+			case ws = <-sockets:
+			case <-ctx.Done():
+				t.Fatal("no registration")
+			}
+			defer ws.Close()
+			ws.SetReadDeadline(time.Now().Add(10 * time.Second))
+			read := func(kind string) protocol.Message {
+				t.Helper()
+				for {
+					var m protocol.Message
+					if err := ws.ReadJSON(&m); err != nil {
+						t.Fatal(kind, err)
+					}
+					if m.Type == "heartbeat" && kind != "heartbeat" {
+						continue
+					}
+					if m.Type != kind {
+						t.Fatal("wanted", kind, "got", m.Type)
+					}
+					return m
+				}
+			}
+			if m := read("register"); m.HostProtocol != 1 || m.Capabilities.DeviceType != kind {
+				t.Fatal("host negotiation")
+			}
+			gen, bot := strings.Repeat("b", 32), strings.Repeat("c", 32)
+			if err := ws.WriteJSON(protocol.Message{Type: "registered", ConnectionID: gen, UserID: c.UserID, NodeID: c.NodeID, HostProtocol: 1}); err != nil {
+				t.Fatal(err)
+			}
+			m := read("heartbeat")
+			found := false
+			for _, p := range *m.AgentProbes {
+				if p.Engine == "claude" && p.SupportsChat && p.Runnable {
+					found = true
+				}
+			}
+			if !found {
+				t.Fatal("managed probe not advertised")
+			}
+			frame := protocol.Message{ConnectionID: gen, RequestID: strings.Repeat("d", 32), BotID: bot, HostEpoch: 1}
+			send := func(kind string, body any) {
+				t.Helper()
+				frame.Type = kind
+				frame.Payload, _ = json.Marshal(body)
+				if err := ws.WriteJSON(frame); err != nil {
+					t.Fatal(err)
+				}
+			}
+			send(protocol.PaiPrepare, struct{}{})
+			if !strings.Contains(string(read(protocol.PaiPrepared).Payload), `"ok":true`) {
+				t.Fatal("prepare")
+			}
+			frame.BotID = ""
+			frame.HostEpoch = 0
+			send(protocol.HostSync, protocol.HostSyncPayload{Bots: []protocol.HostAssignment{{ID: bot, HostEpoch: 1}}})
+			read(protocol.HostState)
+			frame.BotID = bot
+			frame.HostEpoch = 1
+			frame.SessionID = strings.Repeat("e", 32)
+			frame.TurnID = strings.Repeat("f", 32)
+			e := protocol.TurnEngine{MessageID: strings.Repeat("1", 32), Engine: "claude"}
+			send(protocol.TurnOffer, protocol.TurnOfferPayload{TurnEngine: e, Mode: "direct", Deadline: time.Now().Add(3 * time.Second)})
+			read(protocol.TurnReady)
+			send(protocol.TurnStart, protocol.TurnStartPayload{TurnEngine: e, AllowedTools: []string{}, Input: json.RawMessage(`{"message":"hello"}`), MemoryMode: "read_only", ExpiresAt: time.Now().Add(6 * time.Second)})
+			read(protocol.TurnStream)
+			if !strings.Contains(string(read(protocol.TurnFinish).Payload), "headless reply") {
+				t.Fatal("stdio reply")
+			}
+		})
+	}
+}

@@ -6,7 +6,7 @@ tags: [节点执行器, Go, Agents, Worker, 远程协作]
 status: draft
 sources:
   - id: host
-    resource: "本仓库 packages/host、packages/protocol/host.go、packages/protocol/testdata/host-v1、server/host_state.go"
+    resource: "本仓库 packages/host、packages/protocol/host.go、packages/protocol/testdata/host-v1、server/host_state.go、server/host_link.go、server/host_turn.go、server/host_projection.go、server/host_api.go、node-runner/host.go、runtime/bot-runtime/host.mjs"
     title: "节点连接、宿主协议样本与独立判定"
   - id: maintenance
     resource: "本仓库 node-runner/toolbox.go、node-runner/working_folders.go、node-runner/project_root.go、node-runner/main.go、node-runner/codex_reset_credits.go、server/node_update.go、server/workspace_config.go、server/devices.go、server/telemetry.go、apps/desktop/src/node-update.ts、packages/protocol/worker_failure.go"
@@ -56,7 +56,9 @@ generated:
 
 `node-runner` 通过 `packages/host` 注册、续票和发送心跳。Worker 的启动、等待、取消和终态与活跃列表共用连接写锁。进程管理、工作目录授权与命令持久化仍由执行器负责。[^host][^runner]
 
-`host_protocol=1` 的帧、HTTP 和 SSE 样本定义宿主契约，不代表已开放新接口。宿主判定区分登记、曾经配置、全部显式停用与当前就绪；浏览器、手机和未声明协议的节点不计入。该判定不接管现有登录、对话或设备路由。[^host]
+本人桌面与无头 Server 共用 `host_protocol=1` 和同一条节点连接。登记、曾经配置、全部停用与当前就绪相互独立；浏览器、手机和旧 Worker 节点不算宿主。Core 按同代连接、有效登录、运行时与对话 Agent 判定就绪，派派另验主本状态。工作台与节点详情共用能力投影，节点或派派变化同步失效 nodes、bots、onboarding。[^host]
+
+`turn.offer` 只预留三秒，不带正文；提交后才发 `turn.start`。Go 控制独立进程组，Node 24 以私有 stdio 调用受限托管 Claude Code，不开放本机文件和命令工具。跨节点执行仍由 Core 校验，再派到实际目标 Worker。断线使原代工具授权和未执行队列失效，旧收据可查但不自动重发。[^host]
 
 派派协作将可执行或协同的终端统一呈现为**「设备 / Devices」**（内部节点模型），设备登录即自动加入账户列表，并经 [工作台事件广播与通知服务](工作台事件广播与通知服务.md) 同步给同账号其他在线端：[^devices][^notify]
 
@@ -223,7 +225,7 @@ Worker 执行过程、工具调用和 stdout/stderr 留在节点本地。云端�
 [^agy-models]: `node-runner/agent_probe.go`、`node-runner/main.go`、`packages/protocol/agy.go`、`server/agy_preferences.go`、`server/devices.go`、`server/routing.go`。
 [^devices]: `server/codex_reset_credits.go`、`server/devices.go`、`server/cloud_agents.go`、`server/routing.go`、`server/workers.go`、`server/worker_decisions.go`、`server/activity_transitions.go`、`server/workspace_config.go`、`server/worker_commands.go`、`server/shared_node.go`、`server/transfers.go`、`server/device_sessions.go`、`server/quota.go`、`server/telemetry.go`、`server/node_lookup.go`、`server/migrations/001_initial.sql`、`server/browser_presence.go`、`server/notification/service.go`、`server/README.md`。
 [^container]: `node-runner/user_container.go`、`node-runner/container_turn.go`、`node-runner/shared_workspace.go`、`node-runner/user-sandbox.Dockerfile`、`node-runner/user_container_test.go`。
-[^host]: `packages/host/connection.go`、`packages/host/worker.go`、`packages/protocol/host.go`、`packages/protocol/testdata/host-v1/`、`server/host_state.go`。
+[^host]: `packages/host/connection.go`、`packages/host/worker.go`、`packages/protocol/host.go`、`packages/protocol/testdata/host-v1/`、`server/host_state.go`、`server/host_link.go`、`server/host_turn.go`、`node-runner/host.go`、`runtime/bot-runtime/host.mjs`。
 [^runner]: `node-runner/telemetry.go`、`node-runner/codex_reset_credits.go`、`node-runner/worker_report.go`、`server/task_reports.go`、`node-runner/worker_commit.go`、`node-runner/cloud_paths.go`、`node-runner/worker_summary.go`、`node-runner/project_root.go`、`node-runner/codex_reset_credits.go`、`node-runner/telemetry.go`、`node-runner/shared_host.go`、`node-runner/main.go`、`node-runner/router_bot.go`、`node-runner/worker_sessions.go`、`node-runner/worker_queue.go`、`node-runner/worker_state.go`、`node-runner/worker_skills.go`、`node-runner/proc_unix.go`、`node-runner/proc_windows.go`、`packages/protocol/protocol.go`、`packages/protocol/worker_question.go`、`packages/protocol/telemetry/`。
 [^notify]: [工作台事件广播与通知服务](工作台事件广播与通知服务.md)。
 [^live-progress]: `packages/protocol/protocol.go`、`node-runner/worker_live_progress.go`、`node-runner/worker_summary.go` 与 `server/worker_live_progress.go`。

@@ -85,5 +85,6 @@ func (a *app) updateUserProfile(w http.ResponseWriter, r *http.Request) {
 			a.syncBuiltinTemplates(ctx, t, p.UserID, lang, true)
 		}
 	})
+	a.syncHosts(who(r))
 	jsonOut(w, 200, profile)
 }

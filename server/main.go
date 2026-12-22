@@ -33,6 +33,7 @@ import (
 var migrations embed.FS
 
 type app struct {
+	hostLogin                                          bool
 	workspaceCLI                                       workspaceCLICache
 	modelCatalogs                                      modelCatalogCache
 	modelTransport                                     http.RoundTripper
@@ -90,6 +91,7 @@ type actor struct {
 	Expires         time.Time
 }
 type callContext struct {
+	host                           *hostTurn
 	IngressID, TrustMode           string
 	handoff                        chan<- struct{}
 	historyAudience                string // Trusted projection chosen before this turn's first call.
@@ -169,7 +171,9 @@ func jsonOut(w http.ResponseWriter, status int, v any) {
 		localizeFailure(w, status, v)
 	}
 	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "no-store")
+	if w.Header().Get("Cache-Control") == "" {
+		w.Header().Set("Cache-Control", "no-store")
+	}
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
 }
@@ -179,6 +183,8 @@ func recoverHTTP(next http.Handler) http.Handler {
 		defer func() {
 			if v := recover(); v != nil {
 				switch e := v.(type) {
+				case hostError:
+					e.write(w)
 				case quotaExceeded:
 					quotaErrorResponse(w, e)
 				case sessionEngineUnavailable:
@@ -192,7 +198,11 @@ func recoverHTTP(next http.Handler) http.Handler {
 				case versionConflict:
 					jsonOut(w, 409, map[string]any{"code": "VERSION_CONFLICT", "error": "stale " + e.field, e.field: e.current, "current_" + e.field: e.current})
 				case apiError:
-					jsonOut(w, e.status, map[string]string{"error": e.message})
+					body := map[string]string{"error": e.message}
+					if code, _, ok := strings.Cut(e.message, ":"); ok && strings.ToUpper(code) == code && !strings.Contains(code, " ") {
+						body["code"] = code
+					}
+					jsonOut(w, e.status, body)
 				case *pq.Error:
 					if strings.HasPrefix(string(e.Code), "23") {
 						jsonOut(w, 409, map[string]string{"error": "conflicting or missing relationship"})
@@ -432,6 +442,11 @@ func (a *app) account(ctx context.Context, sub string, firstRequest ...http.Head
 			headers = firstRequest[0]
 		}
 		chinese := onboardingChinese(headers.Values("Accept-Language"))
+		if a.hostLogin {
+			exec(ctx, t, "UPDATE users SET default_upload_node_id=NULL WHERE id=$1", user)
+			a.initBuiltin(context.WithValue(ctx, languageKey{}, region.Negotiate(headers.Values("Accept-Language"), "")), t, user)
+			return
+		}
 		profile := newAccountProfile(chinese)
 		exec(ctx, t, "INSERT INTO agent_nodes(user_id,id,owner_subject,name,online,device_type) VALUES($1,'cloud',$2,$3,false,'cloud') ON CONFLICT DO NOTHING", user, sub, profile.cloud)
 		rootID := id()
@@ -446,7 +461,7 @@ func (a *app) account(ctx context.Context, sub string, firstRequest ...http.Head
 		a.checkStorage(ctx, t, user, botFileBytes(profile.name, profile.persona, "", profile.summary), true)
 		a.ensureBotFiles(user, rootID, profile.name, profile.persona, "", profile.summary)
 	})
-	if created {
+	if created && !a.hostLogin {
 		a.reportBotFiles(ctx, user)
 	}
 	return user, preferred
@@ -629,6 +644,8 @@ func (a *app) routes() []route {
 	add("GET", base+"/workers/{id}", "getWorker", a.workers)
 	add("POST", base+"/workers/{id}/cancel", "cancelWorker", a.cancelWorker)
 	add("GET", base+"/workers/{id}/skills/{skill}/{version}", "downloadSkill", a.downloadSkill)
+	add("POST", base+"/bots/first", "createFirstPai", a.firstPai)
+	add("GET", base+"/nodes/{nodeId}", "getNode", a.agents)
 	add("GET", base+"/nodes", "listAgents", a.agents)
 	add("GET", base+"/bots/{id}/connectors", "listBotConnectors", a.listBotConnectors)
 	add("POST", base+"/bots/{id}/connectors", "createBotConnector", func(w http.ResponseWriter, r *http.Request) { a.saveConnector(w, r, true) })
@@ -794,7 +811,7 @@ func main() {
 		log.Fatal(err)
 	}
 	runtimeURL, runtimeSecret := botRuntimeConfig()
-	a := &app{root: env("BOT_WORKSPACES_DIR", env("WORKSPACE_ROOT", "/data/bot-workspaces")), issuer: os.Getenv("IDENTITY_ISSUER"), gatewayIP: os.Getenv("GATEWAY_IP"), runtimeURL: runtimeURL, runtimeSecret: runtimeSecret, nodes: map[string]*nodeConn{}, calls: map[string]callContext{}, avatars: newAvatarStore()}
+	a := &app{hostLogin: os.Getenv("SKIFF_HOST_V1") == "1", root: env("BOT_WORKSPACES_DIR", env("WORKSPACE_ROOT", "/data/bot-workspaces")), issuer: os.Getenv("IDENTITY_ISSUER"), gatewayIP: os.Getenv("GATEWAY_IP"), runtimeURL: runtimeURL, runtimeSecret: runtimeSecret, nodes: map[string]*nodeConn{}, calls: map[string]callContext{}, avatars: newAvatarStore()}
 	if len(os.Args) > 1 && os.Args[1] == "contract" {
 		a.contract()
 		return

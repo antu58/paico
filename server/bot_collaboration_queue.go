@@ -32,6 +32,7 @@ func (d *collaborationDispatcher) signal() {
 }
 
 type collaborationJob struct {
+	hostJob                                                           *foregroundJob
 	ID, User, Collaboration, Kind, Body, Session, Bot, Turn           string
 	Name, Persona, ExternalID, Prompt, TargetWorker, TargetTask       string
 	Targeted                                                          bool
@@ -55,7 +56,7 @@ func (a *app) recoverCollaborationTurns(ctx context.Context) {
 		for _, j := range jobs {
 			if collaborationBlocked(ctx, t, j.User, j.ID, j.Session) {
 				exec(ctx, t, "UPDATE task_cards SET turn_id=NULL,lease_until=NULL WHERE user_id=$1 AND id=$2", j.User, j.ID)
-			} else if exists(ctx, t, "SELECT FROM task_cards WHERE user_id=$1 AND id=$2 AND effect_attempted", j.User, j.ID) {
+			} else if exists(ctx, t, "SELECT FROM task_cards c JOIN bots b ON (b.user_id,b.id)=(c.user_id,c.to_bot_id) WHERE c.user_id=$1 AND c.id=$2 AND (c.effect_attempted OR b.host_node_id IS NOT NULL)", j.User, j.ID) {
 				settleCard(ctx, t, j.User, j.ID, "failed", localized(userLanguage(ctx, t, j.User), "处理已中断，请核对执行结果", "Interrupted. Check the result before retrying."), true)
 			} else {
 				exec(ctx, t, "UPDATE task_cards SET status='pending',turn_id=NULL,lease_until=NULL WHERE user_id=$1 AND id=$2 AND status='running'", j.User, j.ID)
@@ -127,15 +128,21 @@ const noEarlierForeground = ` AND NOT EXISTS(SELECT FROM session_messages m WHER
 const oldestReadyTurn = " ORDER BY q.created_at,q.created_seq LIMIT 1"
 
 func (d *collaborationDispatcher) claim(ctx context.Context) *collaborationJob {
-	var user, session string
-	var scheduled bool
+	var user, session, bot, subject, card string
+	var scheduled, hosted bool
 	collaborationReady := runnableCollaborationTurns + d.app.scheduleSlots() + noEarlierForeground
-	err := d.app.db.QueryRowContext(ctx, "SELECT q.user_id,q.target_session_id,q.origin='schedule'"+collaborationReady+oldestReadyTurn).Scan(&user, &session, &scheduled)
+	err := d.app.db.QueryRowContext(ctx, "SELECT q.user_id,q.target_session_id,q.origin='schedule',s.bot_id,u.subject,q.id,b.host_node_id IS NOT NULL"+collaborationReady+oldestReadyTurn).Scan(&user, &session, &scheduled, &bot, &subject, &card, &hosted)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
 	must(err)
 	var job *collaborationJob
+	var candidate *foregroundJob
+	var preflight hostError
+	if hosted {
+		candidate = &foregroundJob{bot: bot, session: session, turn: id(), messageID: card, p: actor{UserID: user, Subject: subject, Expires: time.Now().Add(11 * time.Minute)}}
+		preflight = d.app.offerHost(ctx, candidate, "internal")
+	}
 	d.app.cloudAgentTx(ctx, func(t *sql.Tx) {
 		userLock(ctx, t, user)
 		// Serialize the global count and claim across dispatcher instances.
@@ -158,10 +165,27 @@ func (d *collaborationDispatcher) claim(ctx context.Context) *collaborationJob {
 		}
 		must(err)
 		j.started = time.Now()
-		j.Target, j.EngineErr = d.app.resolveCloudChatTarget(ctx, t, user, j.Session)
-		j.ExternalID = j.Target.ExternalSessionID
-		changed(ctx, t, `UPDATE bot_sessions SET status='running',active_turn_id=$3,chat_engine=coalesce(chat_engine,$4),updated_at=now()
+		if hosted {
+			if j.ID != card || j.Bot != bot {
+				return
+			}
+			if preflight.code == "" {
+				preflight = d.app.recheckHost(ctx, t, candidate)
+			}
+			if preflight.code != "" {
+				settleCard(ctx, t, user, j.ID, "failed", preflight.code, false)
+				return
+			}
+			j.Turn = candidate.turn
+			j.hostJob = candidate
+			candidate.host.card = j
+			d.app.activateHost(ctx, t, candidate)
+		} else {
+			j.Target, j.EngineErr = d.app.resolveCloudChatTarget(ctx, t, user, j.Session)
+			j.ExternalID = j.Target.ExternalSessionID
+			changed(ctx, t, `UPDATE bot_sessions SET status='running',active_turn_id=$3,chat_engine=coalesce(chat_engine,$4),updated_at=now()
         WHERE user_id=$1 AND id=$2 AND active_turn_id IS NULL`, user, j.Session, j.Turn, j.Target.Engine)
+		}
 		changed(ctx, t, `UPDATE task_cards SET status='running',turn_id=$3,lease_until=now()+interval '11 minutes',started_at=coalesce(started_at,clock_timestamp()) WHERE user_id=$1 AND id=$2 AND status='pending'`, user, j.ID, j.Turn)
 		j.Prompt = d.prompt(ctx, t, j)
 		job = j
@@ -292,6 +316,11 @@ func (a *app) memberActiveWork(ctx context.Context, q querier, user, bot string,
 }
 
 func (d *collaborationDispatcher) runJob(parent context.Context, j *collaborationJob) {
+	if j.hostJob != nil {
+		j.hostJob.message = j.Prompt
+		d.app.startHost(j.hostJob)
+		return
+	}
 	ctx, cancel := context.WithTimeout(context.WithValue(parent, collaborationContextKey{}, j.Schedule == "" && j.From != "admission"), 10*time.Minute)
 	defer cancel()
 	var reply chatModelReply
@@ -331,8 +360,17 @@ func (d *collaborationDispatcher) saveOutcome(j *collaborationJob, reply chatMod
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	streamStatus, replyID := "canceled", id()
+	if j.hostJob != nil {
+		replyID = foregroundReplyID(j.Session, j.Turn)
+	}
 	tx(ctx, d.app.db, func(t *sql.Tx) {
 		userLock(ctx, t, j.User)
+		if j.hostJob != nil && runErr == nil {
+			h := j.hostJob.host
+			if !d.app.hostOwns(ctx, t, h.n, h.frame) || !h.live(ctx, t) {
+				return
+			}
+		}
 		var effect, expired bool
 		var state string
 		err := t.QueryRowContext(ctx, `SELECT c.status,c.effect_attempted,coalesce(c.lease_until<=now(),false) FROM task_cards c JOIN bot_sessions s ON (s.user_id,s.id,s.active_turn_id)=(c.user_id,c.target_session_id,c.turn_id)
@@ -381,7 +419,7 @@ func (d *collaborationDispatcher) saveOutcome(j *collaborationJob, reply chatMod
 			reply.Text = ""
 			reply.Thinking = ""
 		}
-		if runErr != nil && !effect && !blocked && j.EngineErr == nil && category.cliCode() == "" && j.Attempts+1 < receiptMaxAttempts && (category.retryable() || j.Kind == "receipt" || j.Schedule != "") {
+		if j.hostJob == nil && runErr != nil && !effect && !blocked && j.EngineErr == nil && category.cliCode() == "" && j.Attempts+1 < receiptMaxAttempts && (category.retryable() || j.Kind == "receipt" || j.Schedule != "") {
 			changed(ctx, t, `UPDATE task_cards SET status='pending',turn_id=NULL,lease_until=NULL,attempts=attempts+1,available_at=clock_timestamp()+$4*interval '1 second' WHERE user_id=$1 AND id=$2 AND turn_id=$3`, j.User, j.ID, j.Turn, 2<<j.Attempts)
 			finishPlainChatMessageTx(ctx, t, j.Actor, j.Session, j.Turn, replyID, chatModelReply{}, false)
 			streamStatus = "failed"

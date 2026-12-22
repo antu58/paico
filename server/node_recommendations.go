@@ -45,7 +45,10 @@ func (a *app) recommendedNodes(ctx context.Context, q querier, p actor, descript
 	var nodes []questionOption
 	must(json.Unmarshal(many(ctx, q, `SELECT n.id,COALESCE(NULLIF(n.alias, ''), n.name) AS label,n.name AS original_name,(n.online AND (n.device_type NOT IN ('ios','android') OR n.last_seen>now()-interval '90 seconds')) AS online,(SELECT count(*) FROM node_agents na WHERE na.user_id=n.user_id AND na.node_id=n.id AND na.enabled AND na.ready)::int AS agent_count FROM agent_nodes n WHERE n.user_id=$1 AND n.supports_agents AND n.device_type IN ('cloud','desktop','server') ORDER BY (n.id='cloud') DESC,n.name`, p.UserID), &nodes))
 	var secretary string
-	must(q.QueryRowContext(ctx, "SELECT id FROM bots WHERE user_id=$1 AND kind='secretary'", p.UserID).Scan(&secretary))
+	mustUnlessNoRows(q.QueryRowContext(ctx, "SELECT id FROM bots WHERE user_id=$1 AND kind='secretary' AND host_node_id IS NULL", p.UserID).Scan(&secretary))
+	if secretary == "" {
+		return recommendNodeOptions(nodes, "", description)
+	}
 	defer a.fileLocks.lock(p.UserID)()
 	memory, err := os.ReadFile(filepath.Join(a.root, p.UserID, "bots", secretary, "MEMORY.md"))
 
