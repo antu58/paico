@@ -23,6 +23,21 @@ class HostClientTest {
         return HostClient(HostSync(HostAccount(origin.canonical, owner, 1)).apply { foreground(true) }, auth, HostExtensions())
     }
 
+    @Test fun uploadPreferenceAndClearAreExplicit() = runBlocking {
+        for ((target, key) in listOf("srv-2" to "upload", "" to "clear_upload")) {
+            val expected = hostCase(key)
+            val client = client(transport = Transport { path, method, body, _ ->
+                if (path == "/api/me") HttpReply(identity) else {
+                    assertEquals(expected.str("path"), path)
+                    assertEquals(expected.str("method"), method)
+                    assertEquals(expected.obj("request"), JsonParser.parseString(body))
+                    HttpReply(hostBody(key))
+                }
+            })
+            assertEquals(target, Repository(client.endpoint, "test").updateUploadTarget(target))
+        }
+    }
+
     @Test fun firstCreationReadsWinnerAfterReplayConflictOrUnknownAndNeverReposts() = runBlocking {
         for (result in listOf("create_first", "replay_first", "conflict", "lost")) {
             var calls = 0

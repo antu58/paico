@@ -1,0 +1,143 @@
+package com.paico.mobile
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+
+@Composable
+internal fun HostClient.slot(slot: HostSlot) {
+    extensions.resolve(slot, sync)?.invoke()
+}
+
+@Composable
+internal fun HostRoot(model: AppModel, client: HostClient) = key(client.sync.account) {
+    val known = client.sync.baseline
+    val en = model.display.english()
+    when {
+        known?.onboarding?.stage == HostStage.host_required ->
+            HostAccessGuide(en, client.sync, client.refreshing, client.failed, model::refreshHosts,
+                extensions = client.extensions, logout = model::logout)
+        known == null && model.workspace.bots.isEmpty() ->
+            HostWaitPage(en, if (client.refreshing) HostWait.Loading else HostWait.Failed, client.refreshing, model::refreshHosts)
+        else -> AppShell(model)
+    }
+}
+
+private fun HostNode.label(model: AppModel) =
+    if (deviceType == "cloud" && displayName == id) model.t("云电脑", "Cloud Computer") else displayName
+
+@Composable
+internal fun HostFirst(model: AppModel, client: HostClient) {
+    val en = model.display.english()
+    val snapshot = client.sync.current
+    val setup = snapshot?.onboarding
+    val targets = setup?.readyHostNodeIds.orEmpty()
+    var selected by remember(client, targets) { mutableStateOf(targets.singleOrNull()) }
+    val host = selected?.let { snapshot?.nodes?.get(it) }
+    when {
+        client.first == FirstState.Checking -> HostPage(model.t("正在确认创建结果", "Checking creation status"), en, null) {
+            LinearSecondaryButton(model::refreshHosts, enabled = !client.refreshing) { Text(model.t("刷新状态", "Refresh status")) }
+        }
+        client.first == FirstState.Sending -> HostPage(model.t("正在创建…", "Creating…"), en, null) { LinearProgressBar() }
+        snapshot == null || setup == null || !setup.canCreateFirst -> {
+            val configured = snapshot?.nodes?.values.orEmpty().filter { it.configured && it.online }
+            val wait = when {
+                snapshot == null -> if (client.refreshing) HostWait.Loading else HostWait.Failed
+                configured.isEmpty() -> HostWait.Offline
+                configured.all { it.allAgentsDisabled } -> HostWait.Disabled
+                else -> HostWait.Configuring
+            }
+            HostWaitPage(en, wait, client.refreshing, model::refreshHosts)
+        }
+        host == null -> HostPage(model.t("选择派派所在的设备", "Choose a device for your Pai"), en, null) {
+            targets.forEach { id ->
+                LinearSecondaryButton({ selected = id }, Modifier.fillMaxWidth()) { Text(snapshot.nodes.getValue(id).label(model)) }
+            }
+        }
+        else -> FirstPaiForm(en, client.sync.account.userId, host.id, host.label(model), client,
+            change = if (targets.size > 1) ({ selected = null }) else null) { model.createFirst(host.id, it) }
+    }
+}
+
+@Composable
+internal fun HostLabel(model: AppModel, id: String, modifier: Modifier = Modifier) {
+    val sync = model.hosts?.sync ?: return
+    val known = sync.baseline ?: return
+    val pai = known.bots[id] ?: return
+    val device = known.nodes.getValue(pai.hostId).label(model)
+    val live = sync.current?.bots?.get(id)
+    val status = when {
+        live == null -> model.t("确认中…", "Checking…")
+        !live.hostOnline -> model.t("离线", "Offline")
+        !live.online -> model.t("在线，暂不可用", "Online, unavailable")
+        else -> model.t("在线", "Online")
+    }
+    Text(model.t("来自 $device · $status", "From $device · $status"), modifier, color = linear.secondary,
+        style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+}
+
+@Composable
+internal fun HostInfo(model: AppModel, client: HostClient, botId: String, memory: () -> Unit) {
+    val snapshot = client.sync.current ?: return
+    val pai = snapshot.bots[botId] ?: return
+    val host = snapshot.nodes.getValue(pai.hostId)
+    if (host.capabilities.memoryRead) {
+        LinearTextButton(memory, Modifier.heightIn(min = 48.dp).testTag("host-memory")) {
+            Text(model.t("长期记忆", "Long-term memory"))
+        }
+        ProfileDivider()
+    }
+    if (pai.availability == PaiAvailability.moving) return
+    val choices = host.chatChoices
+    if (choices.isEmpty()) return
+    var editing by remember(client, pai.id, pai.epoch, host.revision) { mutableStateOf(false) }
+    val effective = pai.effectiveChat
+    val active = choices.find { it.engine == effective?.engine }
+    val value = if (active == null || effective == null) model.t("重新选择", "Choose again")
+        else listOf(active.name.ifBlank { active.engine }, effective.model).filter { it.isNotBlank() }.joinToString(" · ")
+    LinearTextButton({ editing = true }, Modifier.heightIn(min = 48.dp).testTag("host-chat")) {
+        Text(model.t("对话模型 · $value", "Chat model · $value"), maxLines = 2, overflow = TextOverflow.Ellipsis)
+    }
+    ProfileDivider()
+    if (editing) {
+        var draft by remember { mutableStateOf(pai.chat) }
+        val chosen = draft
+        val models = host.probes.singleOrNull { it.engine == chosen?.engine }?.models.orEmpty()
+        val levels = models.singleOrNull { it.id == chosen?.model }?.supported_thinking_levels.orEmpty()
+        val follow = model.t("跟随设备", "Device default")
+        val inherit = model.t("跟随智能体", "Agent default")
+        val valid = chosen == null || (choices.any { it.engine == chosen.engine } &&
+            (chosen.model.isEmpty() || models.any { it.id == chosen.model }) &&
+            (chosen.thinking.isEmpty() || chosen.thinking in levels))
+        LinearDialog(onDismissRequest = { editing = false }, title = { Text(model.t("对话模型", "Chat model")) },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Choice(model.t("智能体", "Agent"), chosen?.engine.orEmpty(),
+                        listOf("" to follow) + choices.map { it.engine to it.name.ifBlank { it.engine } },
+                        { engine -> draft = if (engine.isBlank()) null else HostChat(engine, "", "", null) })
+                    if (chosen != null && choices.any { it.engine == chosen.engine }) {
+                        Choice(model.t("模型", "Model"), chosen.model,
+                            listOf("" to inherit) + models.map { it.id to it.name.ifBlank { it.id } },
+                            { draft = chosen.copy(model = it, thinking = "") })
+                        if (levels.isNotEmpty()) Choice(model.t("思考", "Thinking"), chosen.thinking,
+                            listOf("" to inherit) + thinkingOptions(model.display.english()).filter { it.first in levels },
+                            { draft = chosen.copy(thinking = it) })
+                    }
+                }
+            }, confirmButton = {
+                LinearPrimaryButton({
+                    editing = false
+                    model.saveHostChat(snapshot, botId, chosen)
+                }, enabled = valid && chosen != pai.chat) { Text(model.t("保存", "Save")) }
+            }, dismissButton = {
+                LinearTextButton({ editing = false }) { Text(model.t("取消", "Cancel")) }
+            })
+    }
+}

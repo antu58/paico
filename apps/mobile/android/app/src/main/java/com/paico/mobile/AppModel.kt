@@ -1166,7 +1166,13 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         hosts?.sync?.close()
         hosts = null
         if (hostV1) repo.hostClient = { identity ->
-            hosts?.also { require(it.sync.account.userId == identity.user_id) } ?: run {
+            if (repository !== repo) throw StaleHostRead()
+            hosts?.also {
+                if (it.sync.account.userId != identity.user_id) {
+                    it.sync.close()
+                    throw SessionExpired()
+                }
+            } ?: run {
                 val sync = HostSync(HostAccount(gateway.canonical, identity.user_id, ++hostLogin))
                 sync.foreground(foreground)
                 HostClient(sync, endpoint, hostExtensions).also { hosts = it }
@@ -2664,7 +2670,10 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         onReady()
     }
     internal fun changeUploadTarget(id: String) {
-        if (id != CLOUD_UPLOAD_TARGET && workspace.nodes.none { it.node_id == id && it.isUploadComputer }) return
+        val client = hosts
+        if (client != null && client.sync.current == null) return
+        val special = if (client == null) id == CLOUD_UPLOAD_TARGET else id.isEmpty()
+        if (!special && workspace.nodes.none { it.node_id == id && it.isUploadComputer }) return
         val repo = repository ?: return
         val account = workspace.account?.user_id
         uploadPreferenceError = null
@@ -2726,7 +2735,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                     fail(t("请选择 PNG、JPEG、WebP 或 GIF 图片。", "Choose a PNG, JPEG, WebP, or GIF image."))
                     continue
                 }
-                val cloud = picked.nodeId == CLOUD_UPLOAD_TARGET
+                val cloud = hosts == null && picked.nodeId == CLOUD_UPLOAD_TARGET
                 val computer = workspace.nodes.find { it.node_id == picked.nodeId && it.isUploadComputer }
                 if (!image && !cloud && computer?.online != true) {
                     fail(if (computer == null) t("接收设备不可用，无法上传文件。", "The receiving computer is unavailable.")

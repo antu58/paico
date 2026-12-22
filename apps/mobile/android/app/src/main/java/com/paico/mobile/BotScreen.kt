@@ -82,6 +82,11 @@ import kotlinx.coroutines.launch
 
 @Composable
 internal fun BotScreen(model: AppModel, wide: Boolean, dual: WorkspaceFold? = null) {
+    val hosts = model.hosts
+    if (hosts != null && model.workspace.bots.isEmpty()) {
+        HostFirst(model, hosts)
+        return
+    }
     val restoredRealText = rememberSaveable(model.workspace.account?.subject,
         saver = listSaver<List<String>, String>(save = { model.exportRealComposerText() }, restore = { it })) {
         emptyList<String>()
@@ -382,9 +387,12 @@ private fun MemberList(
                                 Avatar(model, member.name, member.avatarId, member.avatar_file_id, member.avatar_filename,
                                     size = 24.dp, modifier = Modifier.testTag("pai-avatar-${member.id}"))
                                 Spacer(Modifier.width(7.dp))
-                                Text(model.memberName(member),
-                                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp, fontWeight = FontWeight.Normal),
-                                    color = linear.paiHeading, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Column(Modifier.weight(1f)) {
+                                    Text(model.memberName(member),
+                                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp, fontWeight = FontWeight.Normal),
+                                        color = linear.paiHeading, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    HostLabel(model, member.id)
+                                }
                             }
                             val penTint = if (deleting) linear.weak.copy(alpha = 0.45f) else linear.secondary
                             Box(
@@ -709,6 +717,7 @@ private fun Chat(
                 NotificationBell(model)
             }
         )
+        HostLabel(model, member.id, Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
         if (conversation == null) {
             CenteredEmptyContent(Modifier.weight(1f).testTag("chat-empty-guide"), contentTag = "chat-empty-guide-content") {
                 val name = model.memberName(member)
@@ -1138,6 +1147,12 @@ private fun MemberDetails(
         onInfoVisibility(info)
         onDispose { onInfoVisibility(false) }
     }
+    val client = model.hosts
+    var memory by remember(member.id, client, model.selection) { mutableStateOf(false) }
+    if (memory && client != null) {
+        PaiHostMemory(model.display.english(), client.sync, member.id, client.endpoint, back = { memory = false })
+        return
+    }
     var addSkill by remember(member.id) { mutableStateOf(false) }
     val (conversationScroll, infoScroll) = key(member.id) { rememberScrollState() to rememberScrollState() }
     Column(
@@ -1196,7 +1211,9 @@ private fun MemberDetails(
                 } else if (phone) {
                     ProfileCard { MemberProfileFields(model, member, deleteMember) }
                     ProfileCard {
-                        if (model.cloudRepository != null) {
+                        if (client != null) {
+                            HostInfo(model, client, member.id) { memory = true }
+                        } else if (model.cloudRepository != null) {
                             CloudChoice(model, member.id)
                             ProfileDivider(icon = true)
                         }
@@ -1211,9 +1228,12 @@ private fun MemberDetails(
                 } else {
                     MemberProfileFields(model, member, deleteMember)
                     HorizontalDivider(color = linear.border)
-                    Heading(model.t("对话模型", "Chat model"))
-                    CloudChoice(model, member.id)
-                    HorizontalDivider(color = linear.border)
+                    if (client != null) HostInfo(model, client, member.id) { memory = true }
+                    else {
+                        Heading(model.t("对话模型", "Chat model"))
+                        CloudChoice(model, member.id)
+                        HorizontalDivider(color = linear.border)
+                    }
                     MemberConnectors(model, member)
                     HorizontalDivider(color = linear.border)
                     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -1284,9 +1284,12 @@ class Repository(
             json("proposal_id" to requireNotNull(message.question_card?.relation?.proposal_id), "choice" to choice)))
     suspend fun uploadAttachment(botId: String, sessionId: String, filename: String, mimeType: String, bytes: ByteArray, clientUploadId: String = UUID.randomUUID().toString()) =
         endpoint.uploadAttachment(botId, sessionId, filename, mimeType, bytes, clientUploadId).decode<Attachment>()
-    internal suspend fun updateUploadTarget(nodeId: String): String =
-        objectAt("/account/upload-target", "PATCH", json("node_id" to nodeId)).str("default_upload_node_id")
-            .also { require(it == nodeId) }
+    internal suspend fun updateUploadTarget(nodeId: String): String {
+        val reply = objectAt("/account/upload-target", "PATCH", json("node_id" to nodeId.ifEmpty { null }))
+        val value = requireNotNull(reply.get("default_upload_node_id"))
+        require(if (nodeId.isEmpty()) value.isJsonNull else value.isJsonPrimitive && value.asString == nodeId)
+        return nodeId
+    }
     internal suspend fun uploadCloudFile(bot: String, session: String, file: IncomingAttachment, bytes: ByteArray, preview: Boolean) =
         cloudFileReceipt(endpoint.uploadCloudFile(bot, session, file.filename, bytes, file.localId), session, bytes.size.toLong(), preview)
     suspend fun deleteAttachment(id: String) = delete("attachments", id)

@@ -78,3 +78,11 @@ adb pull "/sdcard/Download/paico-tests/${OUT##*/}" "$OUT/android"
 - `adaptiveChatWindow` 验证长标题、热区、横滚、切换、关闭与历史保留，或手机返回列表。按当前窗口传 `viewport`，例如 1280×800dp 用 `tablet`、800×1200 用 `portrait`、720×800 用 `fold`、520×800 用 `split`、360×800 用 `phone`。
 - `tabletResizeKeepsConversationAndDraft` 用横屏 1280×800dp，连续改变宿主宽度，核对焦点、草稿、详情和侧栏，注入水平和竖直分隔位置。铰链硬件上报需另测。自然方向为横屏且自动旋转开启时，`rotateOpenChat` 验证真实旋转并返回。
 - `hiddenTabLifecycleAndProtectedHistoryDeletion` 验证长按后台标签、取消和确认、从历史恢复及删除保护。纯逻辑用 `./gradlew :app:testUiTestUnitTest --tests com.paico.mobile.SessionTabsTest`。
+
+### Android 宿主 v1 隔离验证
+
+普通 Debug 和发行版沿用原入口。仅隔离 `uiTest` 构建允许 `-PpaiHostV1=true` 通过现有登录连接本地测试网关。不要连接真实账号。测试 APK 单独加载 `packages/protocol/testdata/host-v1`，正式应用不打包向量。
+
+在本目录运行 `./gradlew :app:testUiTestUnitTest --tests 'com.paico.mobile.Host*Test' --tests com.paico.mobile.NotificationsTest --tests com.paico.mobile.SyncDeltaTest`。其中 `HostClientTest` 覆盖回环 SSE、断线失效、首建丢响应和并发回读、版本校验以及保存位置清空。
+
+沿用上面的唯一隔离设备、临时存储和截图步骤。选 `HostFlowUiTest#firstPaiThenMemoryAndDevices`，测试代码显式开启新入口，按共享 HTTP 样本注入工作台和连接状态。核对首建直达会话、模型菜单、断流清空记忆、英文深色设备接入及 `<viewport>-host-flow-*.png` 七张图。另选 `HostAccessUiTest` 验证切号、挂起、乱序回写和错误恢复。上述合成场景不代表真实宿主联验。

@@ -80,6 +80,7 @@ internal class HostClient(val sync: HostSync, val endpoint: Endpoint, val extens
                         val host = snapshot.nodes.getValue(node.node_id)
                         val managed = host.deviceType == "cloud"
                         node.copy(name = host.name.ifBlank { host.id }, owned = host.owned, supports_agents = host.supportsAgents,
+                            kind = if (managed) "cloud" else "device",
                             supports_file_transfer = host.supportsFileTransfer && !managed,
                             supports_terminal = host.supportsTerminal && !managed,
                             supports_remote_desktop = host.supportsRemoteDesktop && !managed,
@@ -132,7 +133,7 @@ internal class HostClient(val sync: HostSync, val endpoint: Endpoint, val extens
         require(sync.current === snapshot)
         val pai = snapshot.bots.getValue(botId)
         val host = snapshot.nodes.getValue(pai.hostId)
-        require(host.chatChoices.isNotEmpty())
+        require(pai.availability != PaiAvailability.moving && host.chatChoices.isNotEmpty())
         val chat = choice?.let {
             require(host.chatChoices.any { agent -> agent.engine == it.engine })
             val models = host.probes.single { probe -> probe.engine == it.engine }.models

@@ -100,13 +100,17 @@ internal fun NodeMoreMenu(
     model: AppModel, node: Node, ops: NodeOperations?, modifier: Modifier = Modifier,
     quick: Boolean = false, onAction: (NodeDetailAction) -> Unit
 ) {
+    val client = model.hosts
+    val host = client?.sync?.current?.nodes?.get(node.node_id)
+    if (client != null && (host?.owned != true || node.isCloud)) return
     val actions = nodeDetailActions(node, ops != null, ops?.localNode, ops?.tree != null).filter {
+        if (client != null && it == NodeDetailAction.Update && (host?.selfUpdate != true || !host.online || node.device_type != "desktop")) return@filter false
         !quick || it == NodeDetailAction.SendFile || it == NodeDetailAction.Terminal ||
             it == NodeDetailAction.Rename || it == NodeDetailAction.Delete
     }
     if (actions.isEmpty()) return
     var expanded by remember(node.node_id) { mutableStateOf(false) }
-    val hasUpdate = !quick && node.hasClientUpdate
+    val hasUpdate = !quick && node.hasClientUpdate && NodeDetailAction.Update in actions
     Box(modifier) {
         LinearIconAction(
             glyph = "⋯",

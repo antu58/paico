@@ -65,6 +65,7 @@ android {
     }
     // Instrumentation must never target the installed production package/UID.
     testBuildType = "uiTest"
+    sourceSets.getByName("androidTest").assets.directories.add("../../../../packages/protocol/testdata/host-v1")
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_11
         targetCompatibility = JavaVersion.VERSION_11

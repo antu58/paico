@@ -59,7 +59,7 @@ private fun HostOption(label: String, subtitle: String, open: () -> Unit) {
 @Composable
 internal fun HostAccessGuide(
     english: Boolean, sync: HostSync, refreshing: Boolean, refreshFailed: Boolean, refresh: () -> Unit,
-    back: (() -> Unit)? = null, extensions: HostExtensions = HostExtensions()
+    back: (() -> Unit)? = null, extensions: HostExtensions = HostExtensions(), logout: (() -> Unit)? = null
 ) = key(sync) {
     fun t(zh: String, en: String) = if (english) en else zh
     var server by remember { mutableStateOf<Boolean?>(null) }
@@ -72,8 +72,15 @@ internal fun HostAccessGuide(
     key(server) {
         HostPage(title, english, goBack) {
             if (server == null) {
-                if (back == null) Text(t("接入一台设备，就能在这里与派派对话。", "Connect a device to chat with your Pai here."),
-                    color = linear.secondary, textAlign = TextAlign.Center)
+                if (back == null) {
+                    val attached = sync.baseline?.nodes?.values.orEmpty().filter { it.attached }
+                    val hint = when {
+                        attached.isEmpty() -> t("接入一台设备，就能在这里与派派对话。", "Connect a device to chat with your Pai here.")
+                        attached.none { it.online } -> t("设备已接入，等待上线。", "Device connected. Waiting for it to come online.")
+                        else -> t("设备已接入，请在设备上登录并启用智能体。", "Device connected. Sign in to an agent there and enable it.")
+                    }
+                    Text(hint, color = linear.secondary, textAlign = TextAlign.Center)
+                }
                 ProfileCard {
                     HostOption(t("自己的电脑", "Your computer"), t("Mac 或 Windows 桌面端", "Mac or Windows desktop app")) { server = false }
                     ProfileDivider()
@@ -82,9 +89,10 @@ internal fun HostAccessGuide(
                 }
             } else {
                 val steps = if (server == true) listOf(
-                    t("在服务器或 NAS 上安装并启动派派协作 Server 无头版。", "Install and start the headless PaiCo Server on your server or NAS."),
-                    t("在终端登录同一个派派协作账号。", "Sign in to the same PaiCo account in the terminal."),
-                    t("在主机上配置并登录一个智能体。", "Set up and sign in to an agent on the server.")
+                    t("在 Linux、Mac 或 Windows 主机上安装匹配的 Server 套件，登录同一账号。", "Install the matching Server kit on Linux, Mac or Windows and sign in with the same account."),
+                    t("在本机配置中选择 Server，保留固定的设备 ID 和专用数据目录。", "Select Server in the local configuration. Keep the same device ID and dedicated data folder."),
+                    t("用系统服务运行 node-runner -config <本机配置路径>，允许 HTTPS 和 WSS 出站连接。", "Run node-runner -config <local config path> as a service. Allow outbound HTTPS and WSS."),
+                    t("在主机上安装、登录并启用智能体，再回到设备页确认主机已上线。", "Install, sign in to and enable an agent there, then check that the server is online in Devices.")
                 ) else listOf(
                     t("在电脑上前往派派协作官网下载 Mac 或 Windows 桌面端。", "Download the Mac or Windows desktop app from the PaiCo website."),
                     t("登录同一个派派协作账号。", "Sign in to the same PaiCo account."),
@@ -103,6 +111,7 @@ internal fun HostAccessGuide(
             if (refreshFailed && !refreshing) Text(t("刷新失败，请重试。", "Couldn’t refresh. Try again."),
                 Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = linear.danger)
             HostRefresh(english, refreshing, refresh)
+            if (logout != null && server == null) LinearTextButton(logout) { Text(t("退出登录", "Sign out")) }
         }
     }
 }
@@ -146,25 +155,28 @@ internal fun HostWaitPage(
 /** Success stays locked until navigation. Resolve ambiguous outcomes before reporting a failure. */
 @Composable
 internal fun FirstPaiForm(
-    english: Boolean, accountScope: String, hostId: String, hostName: String, create: suspend (String) -> Unit
+    english: Boolean, accountScope: String, hostId: String, hostName: String,
+    client: HostClient? = null, change: (() -> Unit)? = null, create: suspend (String) -> Unit
 ) = key(accountScope, hostId) {
     fun t(zh: String, en: String) = if (english) en else zh
     var name by remember { mutableStateOf("") }
-    var submitting by remember { mutableStateOf(false) }
+    var pending by remember { mutableStateOf(false) }
+    val submitting = if (client == null) pending else client.first == FirstState.Sending || client.first == FirstState.Checking
     var failed by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     HostPage(t("给你的第一个派派取名", "Name your first Pai"), english, null) {
         Text(t("$hostName 已就绪 · 全能助理", "$hostName is ready · General assistant"), color = linear.secondary,
             textAlign = TextAlign.Center)
+        if (change != null) LinearTextButton(change, enabled = !submitting) { Text(t("更换设备", "Change device")) }
         LinearInput(name, { name = it; failed = false }, enabled = !submitting, singleLine = true,
             label = { Text(t("派派名称", "Pai name")) }, placeholder = { Text(t("输入名字", "Enter a name")) },
             containerColor = ProfileStyle.card)
-        if (failed) Text(t("未能创建派派，请重试。", "Couldn’t create your Pai. Try again."),
+        if (failed || client?.first == FirstState.Rejected) Text(t("未能创建派派，请重试。", "Couldn’t create your Pai. Try again."),
             Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = linear.danger)
         LinearPrimaryButton({
             val value = name.trim()
-            if (!submitting && value.isNotEmpty()) {
-                submitting = true
+            if (!submitting && validPaiName(value)) {
+                pending = true
                 failed = false
                 scope.launch {
                     try {
@@ -173,11 +185,11 @@ internal fun FirstPaiForm(
                         throw e
                     } catch (_: Exception) {
                         failed = true
-                        submitting = false
+                        pending = false
                     }
                 }
             }
-        }, Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = !submitting && name.isNotBlank()) {
+        }, Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = !submitting && validPaiName(name)) {
             Text(if (submitting) t("正在创建…", "Creating…") else t("创建派派", "Create Pai"))
         }
     }

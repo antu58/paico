@@ -450,7 +450,7 @@ internal fun NodeListCard(
                                 .padding(horizontal = 5.dp, vertical = 1.dp))
                     }
                 }
-                if (node.isCloud) {
+                if (node.isCloud && model.hosts == null) {
                     val usage = model.workspace.account?.cloud_storage?.takeIf { it.quota_bytes > 0 }
                     Text(if (usage == null) model.t("云空间用量暂不可用", "Storage usage unavailable")
                         else usage.usedLabel(model) + " / " + cloudStorageBytes(usage.quota_bytes),
@@ -515,7 +515,14 @@ internal fun DeviceHelpHeading(
 
 @Composable
 fun NodeScreen(model: AppModel, wide: Boolean) {
-    if (model.foreground && !model.preview) {
+    val client = model.hosts
+    var add by remember(client) { mutableStateOf(false) }
+    if (client != null && add) {
+        HostAccessGuide(model.display.english(), client.sync, client.refreshing, client.failed, model::refreshHosts,
+            back = { add = false }, extensions = client.extensions)
+        return
+    }
+    if (client == null && model.foreground && !model.preview) {
         LaunchedEffect(model) { model.observeDevices() }
     }
     var selected by rememberSaveable { mutableStateOf("") }
@@ -530,8 +537,10 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
     var renameNode by remember { mutableStateOf<Node?>(null) }
     var stunDialog by remember { mutableStateOf(false) }
     val ops = model.nodeOperations
-    val cloud = model.workspace.nodes.firstOrNull { it.isCloud && !it.isTemporary && it.owned != false }
-    val node = model.workspace.nodes.find { it.node_id == selected && (it.isPhysical || it == cloud) }
+    val attached = client?.sync?.baseline?.nodes.orEmpty()
+    val cloud = model.workspace.nodes.firstOrNull { client == null && it.isCloud && !it.isTemporary && it.owned != false }
+    fun visible(n: Node) = n.isPhysical || attached[n.node_id]?.attached == true
+    val node = model.workspace.nodes.find { it.node_id == selected && (visible(it) || it == cloud) }
         ?: cloud?.takeIf { wide }
     val owner = model.workspace.account?.let { it.subject to it.user_id }
     var updateOpen by remember(node?.node_id, node?.created_at, owner) { mutableStateOf(false) }
@@ -567,7 +576,11 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
             NodeDetailAction.Delete -> removeNode = target
         }
     }
-    LaunchedEffect(node?.node_id, node?.created_at) {
+    val host = client?.sync?.current?.nodes?.get(node?.node_id)
+    val canConfigure = client == null || host?.online == true && host.capabilities.configureAgents
+    val canManageCli = client == null || canConfigure && host?.capabilities?.manageCli == true
+    LaunchedEffect(node?.node_id, node?.created_at, host?.owned, host?.online, host?.capabilities) {
+        if (client != null && host?.selfUpdate != true) updateOpen = false
         if (node?.node_id != selected) selected = ""
         login = null; operation = null; manageAgents = false; agentEditor = null; removeAgent = null; removeNode = null; renameNode = null; stunDialog = false
     }
@@ -587,18 +600,21 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
     }
     Split(model, wide, node != null, { selected = "" }, {
         val english = model.display.english()
-        val nodes = remember(model.workspace.nodes, english) {
+        val nodes = remember(model.workspace.nodes, english, attached) {
             val order = java.text.Collator.getInstance(if (english) java.util.Locale.ENGLISH else java.util.Locale.CHINESE)
             fun label(node: Node) = model.nodeDisplayName(node)
-            listOfNotNull(cloud) + model.workspace.nodes.filter { it.isPhysical }.sortedWith(compareBy(order) { node: Node -> label(node) }.thenBy { it.node_id })
+            listOfNotNull(cloud) + model.workspace.nodes.filter(::visible).sortedWith(compareBy(order) { node: Node -> label(node) }.thenBy { it.node_id })
         }
-        if (nodes.isEmpty()) {
+        if (nodes.isEmpty() && client == null) {
             if (!wide) PhysicalDevicesEmptyState(model)
         }
         else Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = if (wide) 8.dp else 14.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(if (wide) 2.dp else 10.dp)
         ) {
+            if (client != null) LinearTextButton({ add = true }, Modifier.heightIn(min = 48.dp).testTag("host-add")) {
+                Text(model.t("添加设备", "Add device"))
+            }
             nodes.forEach { n -> key(n.node_id, n.created_at) {
                 NodeListCard(model, n, node?.node_id == n.node_id, wide, { selectAction(n, it) }) { selected = n.node_id }
             } }
@@ -628,10 +644,11 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
                         }
                         val transfers = ops?.activeTransfersFor(n).orEmpty()
                         val transferIssues = ops?.transferIssuesFor(n).orEmpty()
+                        if (host?.attached == true) client.slot(HostSlot.NodeDetail)
                         nodeDetailSections(n).forEach { section ->
                             when (section) {
                                 NodeDetailSection.DeviceInfo -> {
-                                    if (n.isCloud) CloudStorageCard(model) else Panel {
+                                    if (n.isCloud && client == null) CloudStorageCard(model) else Panel {
                                         Heading(model.t("设备信息", "Device Info"))
                                         if (n.alias.isNotBlank() && n.displayName != n.name) {
                                             Text(
@@ -665,7 +682,7 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
                                             }
                                         }
                                     }
-                                    if (n.isPhysical && n.device_type == "desktop") Panel {
+                                    if (if (client == null) n.isPhysical && n.device_type == "desktop" else host?.capabilities?.workingFolders == true) Panel {
                                         DeviceHelpHeading(model, n, model.t("工作文件夹授权", "Working folders"),
                                             model.t("工作文件夹使用说明", "About working folders"),
                                             model.t("派派能在哪里启动任务？", "Where can Pai start tasks?"),
@@ -676,8 +693,16 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
                                     }
                                     if (!n.isCloud && ops != null) TransferPanel(model, transfers, transferIssues, ops.localNode, ops::cancel, ops::dismissIssue)
                                 }
-                                NodeDetailSection.ThirdPartyTools -> DeviceToolsSection(model, n)
-                                NodeDetailSection.Agents -> if (n.isCloud) {
+                                NodeDetailSection.ThirdPartyTools -> if (client == null || !n.isCloud && host?.owned == true) DeviceToolsSection(model, n)
+                                NodeDetailSection.Agents -> if (client != null && (n.isCloud || !canConfigure)) {
+                                    val agents = attached[n.node_id]?.agents.orEmpty()
+                                    if (agents.isNotEmpty()) Panel {
+                                        Heading(model.t("智能体", "Agents"))
+                                        agents.forEach { agent ->
+                                            Text(agent.name.ifBlank { if (n.isCloud) model.t("托管智能体", "Managed agent") else agent.engine })
+                                        }
+                                    }
+                                } else if (n.isCloud) {
                                     CloudPanel(model)
                                 } else Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                     DeviceHelpHeading(model, n, model.t("智能体", "Agents"),
@@ -688,7 +713,9 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
                                     ) {
                                         if (n.canManageExternalAgents()) ManageAgentsAction(model.display.english()) { manageAgents = true }
                                     }
-                                    val managed = n.agent_probes.filter { it.managed && n.canManageExternalAgents() }
+                                    val managed = n.agent_probes.filter {
+                                        it.managed && n.canManageExternalAgents() && canManageCli
+                                    }
                                     val detailAgents = n.detailAgents.filter { agent -> managed.none { it.engine == agent.engine } }
                                     managed.forEach { probe ->
                                         Surface(shape = LinearTokens.lg, color = linear.navigation) {
@@ -762,7 +789,7 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
                     }
                 }
             }
-            if (manageAgents && n.canManageExternalAgents()) {
+            if (canConfigure && manageAgents && n.canManageExternalAgents()) {
                 var submitted by remember { mutableStateOf<Long?>(null) }
                 var scanning by remember { mutableStateOf(false) }
                 var failure by remember { mutableStateOf<Throwable?>(null) }
@@ -797,7 +824,7 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
                             externalAgents.forEachIndexed { idx, (engine, label) ->
                                 if (idx > 0) HorizontalDivider(color = linear.floatingDivider)
                                 val managed = n.agent_probes.firstOrNull { it.engine == engine && it.managed }
-                                if (managed != null) {
+                                if (managed != null && canManageCli) {
                                     ManagedCLIRow(model, n, managed, { openLogin(n, engine) }) {
                                         manageAgents = false
                                         resetCardsAgent = it
@@ -832,7 +859,7 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
                         }
                     },
                     dismissButton = {
-                        LinearTextButton(onClick = { submit(scan = true) { model.probeAgents(n) } },
+                        if (client == null || host?.capabilities?.probeAgents == true) LinearTextButton(onClick = { submit(scan = true) { model.probeAgents(n) } },
                             enabled = n.online && !model.busy && submitted == null) {
                             Text(if (scanning) model.t("扫描中…", "Scanning…") else model.t("重新扫描", "Rescan"))
                         }
@@ -843,22 +870,22 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
                 )
             }
             if (n.isCloud) return@let
-            agentEditor?.let { a -> NodeAgentEditor(model, n, a) { agentEditor = null } }
-            if (updateOpen) ClientUpdateSheet(model, n) { updateOpen = false }
-            resetCardsAgent?.let { a ->
+            if (canConfigure) agentEditor?.let { a -> NodeAgentEditor(model, n, a) { agentEditor = null } }
+            if (updateOpen && (client == null || host?.selfUpdate == true)) ClientUpdateSheet(model, n) { updateOpen = false }
+            if (canManageCli) resetCardsAgent?.let { a ->
                 val currentAgent = n.agents.firstOrNull { it.id == a.id && it.auth_status == a.auth_status }
                 if (currentAgent == null || !n.canViewCards(currentAgent)) {
                     LaunchedEffect(a) { resetCardsAgent = null }
                 } else CodexResetCardsSheet(model, n, currentAgent) { resetCardsAgent = null }
             }
-            removeAgent?.let { a ->
+            if (canConfigure) removeAgent?.let { a ->
                 Confirm(model, model.t("删除智能体？", "Delete agent?"), a.name, { removeAgent = null }, { model.removeAgent(n, a) })
             }
         }
     }, detailTitle = node?.let(model::nodeDisplayName).orEmpty(), page = Page.Nodes, actions = {
         if (!wide && node != null && !node.isCloud) NodeMoreMenu(model, node, ops, Modifier.padding(end = 24.dp)) { selectAction(node, it) }
     }, groupedDetail = node?.isCloud == true, emptyDetail = {
-        if (model.workspace.nodes.none { it.isPhysical }) PhysicalDevicesEmptyState(model)
+        if (client == null && model.workspace.nodes.none { it.isPhysical }) PhysicalDevicesEmptyState(model)
         else EmptyState(model.t("选择一项", "Select an item"), Modifier.testTag("resource-detail-empty"))
     })
 

@@ -96,7 +96,7 @@ internal fun AuthStateContent(model: AppModel) {
                 CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp, color = LinearTokens.accent)
             }
         }
-        else if (model.signedIn) AppShell(model)
+        else if (model.signedIn) model.hosts?.let { HostRoot(model, it) } ?: AppShell(model)
         else LoginScreen(model)
     }
 }
@@ -1237,8 +1237,9 @@ internal fun TabletSettingsDialog(model: AppModel, close: () -> Unit) {
                     if (privacy) PrivacyPolicyContent(model)
                     else {
                         ProfileHero(model) { accountOpen = true }
-                        TokenUsageEntry(model) { usageOpen = true }
+                        if (model.hosts == null) TokenUsageEntry(model) { usageOpen = true }
                         ProfileCard(model.t("扩展", "Extensions")) {
+                            model.hosts?.slot(HostSlot.Account)
                             SecretsEntry(model) { secretsOpen = true }
                         }
                         ProfilePreferences(model, model.t("通用", "General"))
@@ -1283,14 +1284,18 @@ internal fun UploadTargetSetting(model: AppModel) {
     var expanded by remember { mutableStateOf(false) }
     val id = model.workspace.defaultUploadNodeId
     val nodes = model.workspace.nodes.filter { it.isUploadComputer }.distinctBy { it.node_id }
+    val client = model.hosts
+    val destinations = client?.extensions?.resolve(HostSlot.Destinations, client.sync)
+    if (client != null && nodes.isEmpty() && destinations == null && id.isBlank()) return
     val cloud = model.t("个人云空间", "Personal Cloud Space")
     fun label(node: Node) = "${node.displayName} · " + if (node.online) model.t("在线", "Online") else model.t("离线", "Offline")
-    val selected = if (id == CLOUD_UPLOAD_TARGET) cloud else nodes.find { it.node_id == id }?.let(::label)
+    val selected = if (id.isBlank()) model.t("选择设备", "Choose")
+        else if (id == CLOUD_UPLOAD_TARGET && model.hosts == null) cloud else nodes.find { it.node_id == id }?.let(::label)
         ?: model.t("设备不可用", "Device unavailable")
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Box {
             ProfileOption(model.t("文件默认保存位置", "Default Save Location"), selected,
-                Modifier.clickable(enabled = !model.busy) { expanded = true }.testTag("upload-target-picker")) {
+                Modifier.clickable(enabled = !model.busy && (client == null || client.sync.current != null)) { expanded = true }.testTag("upload-target-picker")) {
                 val tint = linear.secondary
                 Canvas(Modifier.size(18.dp)) {
                     val u = size.width / 18
@@ -1301,7 +1306,13 @@ internal fun UploadTargetSetting(model: AppModel) {
                 }
             }
             LinearDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-                (listOf(CLOUD_UPLOAD_TARGET to cloud) + nodes.map { it.node_id to label(it) }).forEach { (target, name) ->
+                destinations?.invoke()
+                val defaults = when {
+                    client == null -> listOf(CLOUD_UPLOAD_TARGET to cloud)
+                    id.isNotEmpty() -> listOf("" to model.t("清除默认位置", "Clear default"))
+                    else -> emptyList()
+                }
+                (defaults + nodes.map { it.node_id to label(it) }).forEach { (target, name) ->
                     LinearDropdownItem(text = name, selected = target == id,
                         modifier = Modifier.testTag("upload-target-$target"),
                         onClick = { expanded = false; model.changeUploadTarget(target) })
@@ -1344,8 +1355,9 @@ fun MeScreen(model: AppModel, wide: Boolean = false) {
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 ProfileHero(model) { accountOpen = true }
-                TokenUsageEntry(model) { usageOpen = true }
+                if (model.hosts == null) TokenUsageEntry(model) { usageOpen = true }
                 ProfileCard(model.t("扩展", "Extensions")) {
+                    model.hosts?.slot(HostSlot.Account)
                     if (!wide) {
                         MeEntry(model, pageTitle(model, Page.Projects), Page.Projects)
                         ProfileDivider(icon = true)
