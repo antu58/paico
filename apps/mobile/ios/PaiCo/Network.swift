@@ -4,7 +4,7 @@ import Security
 import UIKit
 
 enum ChatRecovery {
-    @TaskLocal static var reading = false
+    @TaskLocal static var deadline: Date?
 }
 
 enum SkiffError: Error, Equatable {
@@ -316,7 +316,11 @@ struct HTTPClient {
         if let token { req.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
         for (key, value) in headers { req.setValue(value, forHTTPHeaderField: key) }
         if path.hasSuffix("/chat") { req.timeoutInterval = 15 }
-        if ChatRecovery.reading { req.timeoutInterval = 5 }
+        if let deadline = ChatRecovery.deadline {
+            let remaining = deadline.timeIntervalSinceNow
+            guard remaining > 0 else { throw URLError(.timedOut) }
+            req.timeoutInterval = min(remaining, 5)
+        }
         if path == "/api/logout" { req.timeoutInterval = 5 }
         let (data, response): (Data, URLResponse)
         do {
@@ -754,7 +758,7 @@ actor AuthService {
     }
     func request(_ path: String, method: String = "GET", fields: [String: Any]? = nil) async throws -> Data {
         guard path.hasPrefix("/api/") else { throw SkiffError.invalidResponse }
-        let replay = method == "GET" || (!path.hasPrefix("/api/v1/cloud/") && fields?["chat"] == nil)
+        let replay = method == "GET" || (!path.hasSuffix("/chat") && !path.hasPrefix("/api/v1/cloud/") && fields?["chat"] == nil)
         return try await authorized(replay: replay) { token in
             if path == "/api/v1/cloud/preferences", let fields, fields["agent"] != nil {
                 let body = try JSONSerialization.data(withJSONObject: fields)

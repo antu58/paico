@@ -1589,9 +1589,11 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       if (await handleCloudConflict(e)) return restore();
       // A lost response is not evidence of a failed admission. Look for
       // the exact intent, even if this was the first send in a new session.
+      const rejected=e instanceof RemoteRequestError&&e.status>=400&&e.status<500&&![408,429,499].includes(e.status);
       try {
-        const signal=AbortSignal.timeout(5000);
-        const refreshed=await (api.sync?.({sessionIds:[id],domains:reply?["projects"]:undefined,signal})??api.load(signal));
+        const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(5000)]);
+        const admission=rejected?undefined:{session,key:clientMessageId,quote:reply?.id};
+        const refreshed=await (api.sync?.({sessionIds:[id],domains:reply?["projects"]:undefined,signal,admission})??api.load(signal));
         if(turn.accepted||controller.signal.aborted||epoch!==authEpoch.current||workspaceRef.current?.account?.user_id!==state?.account?.user_id)return true;
         localTurns.observe(refreshed.sessions);
         setState(prev => reconcileWorkspace(prev,refreshed.offline&&turn.accepted&&prev?{...prev,offline:true}:refreshed));
@@ -1602,7 +1604,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
         if(draft&&turn.accepted)promoteDraft(id);
         attachmentDrafts.consume(attachments);return true;
       }
-      if(!(e instanceof RemoteRequestError&&e.status>=400&&e.status<500&&![408,429,499].includes(e.status))){
+      if(!rejected){
         localTurns.fail(turn);
         return true; // The outbox now owns the text and all references.
       }

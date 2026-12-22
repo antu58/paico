@@ -22,6 +22,7 @@ class ChatReplyUiTest {
     private var rows = listOf<Message>()
     private var fail = 0
     private var reads = 0
+    private val lookups = mutableListOf<String>()
     private val time = "2026-01-01T08:01:00Z"
     private fun tag(value: String) = compose.onNodeWithTag(value, useUnmergedTree = true)
     private fun click(value: String) = tag(value).performClick()
@@ -79,6 +80,10 @@ class ChatReplyUiTest {
                     rows = rows.map { if (it == target && it.pendingAnswer) it.copy(card_status = "confirmed") else it } + sent
                     if (fail == 504) throw IOException()
                     return json("session_id" to "s-1", "message_id" to sent.id, "message" to sent.wire())
+                }
+                if (path.startsWith("/api/v1/sessions/s-1/messages?client_message_id=")) {
+                    assertEquals("GET", method)
+                    lookups += path.substringAfter("client_message_id=")
                 }
                 if (path.substringBefore('?') == "/api/v1/sessions/s-1/messages")
                     return json("items" to rows.map { it.wire() }, "draft_attachments" to drafts)
@@ -286,6 +291,7 @@ class ChatReplyUiTest {
         click("local-failed")
         click("local-retry")
         accepted(3)
+        assertEquals(listOf(posts.first().str("client_message_id")), lookups)
         assertTrue(posts.all { it == posts.first() })
         assertFalse(posts.first().has("expected_version"))
         assertEquals(1, rows.count { it.id == "sent3" })
@@ -315,6 +321,7 @@ class ChatReplyUiTest {
         draft("两小时")
         click("composer-send")
         accepted()
+        assertEquals(listOf(posts.single().str("client_message_id")), lookups)
         assertEquals(1, model.book.sessions.first { it.id == "s-1" }.messages.count { it.id == "sent1" })
     }
 

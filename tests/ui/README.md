@@ -8,6 +8,8 @@
 
 Apple 选 `PaiCoUITests/test710ResendConfirmation`、`PaiCoTests/testOptimisticOutboxNativeScreens` 和 `ChatReplyTests/testRetryAndAdmission`。Android 选 `UnusedSessionUiTest#optimisticSendFailureRetryAndTargetedRefresh`、`ChatReplyUiTest#retrySameIntent` 和 `LocalChatTurnsTest`。手机和平板分别核对红色感叹号与气泡中心对齐、确认框、取消、断线重连不自发、同键单次重发。宿主离线用合成 409 验证，实际服务准入需另验。
 
+精确对账选 Web 的 `710 reads only the matching admission` 和 `710 never replays`，Apple 的 `ChatReplyTests/test710KeyLookupAndLegacyPaging` 和 `test710ChatDoesNotReplayOn401`，Android 的 `LocalChatTurnsTest.exactAdmissionAndLegacyPaging`、`AuthRenewalTest.rejectedChatDoesNotRefreshAndReplay`、`ChatReplyUiTest#lostReceipt`。检查原会话原键、忽略过滤的旧服务、游标重复、空结果、404 和 401。只读查询和分页参数互斥，不得触发聊天 POST。
+
 ## 手机对话运行状态
 
 用隔离预览和下文的 Playwright 环境执行 `node tests/ui/chat/chat-queue-browser.audit.cjs running`。设 `SKIFF_QA_SURFACE=chrome` 或 `electron` 可单选。检查两组活动、草稿引用、选区、滚动位置、逐项停止和宽窄切换。窄窗口 Electron 仍用浮层。触控跳转另选 `tests/ui/tasks/task-return-browser.audit.cjs`。

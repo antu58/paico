@@ -13,6 +13,20 @@ class AuthRenewalTest {
         TokenSession(token, "a@b", expires, gateway.transport, gateway.clientId, "r0",
             System.currentTimeMillis() + 30L * 24 * 60 * 60 * 1000)
 
+    @Test fun rejectedChatDoesNotRefreshAndReplay() = runBlocking {
+        val store = MemorySessionStore().apply { value = saved() }
+        val paths = mutableListOf<String>()
+        val auth = AuthClient(gateway, store, Transport { path, _, _, _ ->
+            paths += path
+            throw ApiFailure(401)
+        })
+        auth.restore()
+        val path = "/api/v1/bots/one/chat"
+        val failure = runCatching { auth.request(path, "POST", json("client_message_id" to "one")) }.exceptionOrNull()
+        assertEquals(401, (failure as ApiFailure).status)
+        assertEquals(listOf(path), paths)
+    }
+
     @Test fun rejectedPreferenceWritesAreNotReplayed() = runBlocking {
         val store = MemorySessionStore().apply { value = saved() }
         val paths = mutableListOf<String>()

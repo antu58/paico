@@ -186,6 +186,12 @@ async function auditOutbox(browser,origin,options){
     const content=zh?'帮我整理一下今天的会议记录。':"Summarize today's meeting notes.";
     const attempts=[];
     let disconnect;
+    const lookups=[];
+    await page.route('**/sessions/chat-live/messages?client_message_id=*',async route=>{
+      const request=route.request();
+      lookups.push([request.method(),Object.fromEntries(new URL(request.url()).searchParams)]);
+      await route.fulfill({json:{items:[{id:'different',role:'user',client_message_id:'other',content}],has_more:false}});
+    });
     await page.route('**/bots/member/chat',async route=>{
       const data=route.request().postDataJSON();
       attempts.push(data);
@@ -216,6 +222,7 @@ async function auditOutbox(browser,origin,options){
     await page.locator('[data-local-send=failed]').waitFor();
     assert.equal(await page.locator('.send-failure').count(),1);
     await capture('failed');
+    assert.deepEqual(lookups,[['GET',{client_message_id:attempts[0].client_message_id}]]);
     await page.locator('.send-failure').click();
     const dialog=page.getByRole('dialog',{name:zh?'发送失败':'Send failed'});
     assert.ok((await dialog.innerText()).includes(zh?'未能确认':'couldn’t be confirmed'));

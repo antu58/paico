@@ -1340,6 +1340,25 @@ class Repository(
         val row = objectAt("/bots/${enc(bot)}/sessions", "POST", json("session_id" to sessionId))
         return Conversation.from(row.obj("session") ?: row).also { require(it.id == sessionId && it.botId == bot) }
     }
+    // An older server can ignore client_message_id and return a normal page.
+    internal suspend fun findAdmission(turn: LocalSend): JsonObject? {
+        val path = "/sessions/${enc(turn.id)}/messages?"
+        var query = "client_message_id=${enc(turn.key)}"
+        val seen = mutableSetOf<String>()
+        repeat(3) {
+            val page = objectAt(path + query)
+            page.rows("items").firstOrNull {
+                it.str("session_id", turn.id) == turn.id && it.str("id").isNotBlank() &&
+                    it.str("role") == "user" && it.str("client_message_id") == turn.key &&
+                    it.obj("quote")?.str("message_id") == turn.reply?.id
+            }?.let { return it }
+            val cursor = page.str("next_before_cursor")
+            if (cursor.isBlank() || !seen.add(cursor)) return null
+            query = "message_limit=30&before_cursor=${enc(cursor)}"
+        }
+        return null
+    }
+
     data class History(val messages: List<Message>, val drafts: List<Attachment>, val before: String)
     suspend fun conversationHistory(id: String, before: String = "", through: String? = null): History {
         var cursor = before

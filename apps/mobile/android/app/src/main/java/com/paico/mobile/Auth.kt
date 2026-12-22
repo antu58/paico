@@ -640,7 +640,7 @@ class AuthClient(val gateway: Gateway, private val store: SessionStore, transpor
 
     private suspend fun apiRequest(path: String, method: String, body: JsonObject?, owner: Long?): JsonElement {
         require(path.startsWith("/api/") && !path.contains(".."))
-        val sensitive = owner != null || path.startsWith("/api/v1/cloud/agents") || path == "/api/v1/cloud/preferences" ||
+        val sensitive = owner != null || path.endsWith("/chat") || path.startsWith("/api/v1/cloud/agents") || path == "/api/v1/cloud/preferences" ||
             path == "/api/v1/chat-resources" || (method == "PATCH" && body?.has("chat") == true)
         return authorized(replay = !sensitive || method == "GET" && !path.nodeMaintenance(), owner = owner) { token ->
             val headers = mutableMapOf("Authorization" to "Bearer $token", "Content-Type" to "application/json")

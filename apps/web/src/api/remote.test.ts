@@ -27,6 +27,33 @@ describe("chat reply",()=>{
     const request={session_id:"s",content:"Details",agent_id:"",client_message_id:"stable",reply:replyTarget(source),delivery:"interrupt" as const};
     return {api,request,posts,reads,message};
   }
+  it.each(["exact","legacy","loop","missing","empty"])("710 reads only the matching admission (%s)",async mode=>{
+    const {api}=await load("message");
+    const session=(await api.sync!()).sessions[0];
+    const item={id:"saved",session_id:"s",role:"user",client_message_id:"a+b",quote:{message_id:"original"},content:"Details"};
+    const paths:string[]=[];
+    vi.stubGlobal("fetch",async(url:string,init:RequestInit)=>{
+      expect(init.method).toBe("GET");
+      if(url.includes("/workspace/delta"))return Response.json({cursor:"next",sessions:[{id:"s",bot_id:"bot",messages:[]}]});
+      paths.push(url);
+      if(mode==="missing")return new Response(null,{status:404});
+      if(mode==="empty")return Response.json({items:[],has_more:false});
+      if(mode==="exact"||mode==="legacy"&&paths.length===2)return Response.json({items:[item],has_more:false});
+      return Response.json({items:[{...item,client_message_id:"other"},{...item,session_id:"other"},
+        {...item,role:"assistant"},{...item,quote:null}],has_more:true,next_before_cursor:"c+d"});
+    });
+    const result=await api.sync!({admission:{session,key:"a+b",quote:"original"},sessionIds:["s"]});
+    const base="/api/v1/sessions/s/messages?";
+    expect(paths).toEqual([base+"client_message_id=a%2Bb",...(["legacy","loop"].includes(mode)?[base+"message_limit=30&before_cursor=c%2Bd"]:[])]);
+    expect(result.sessions[0].messages.filter(m=>m.message_id==="saved")).toHaveLength(["exact","legacy"].includes(mode)?1:0);
+  });
+  it("710 never replays plain chat on 401",async()=>{
+    const {api,request}=await load("message");
+    const calls:string[]=[];
+    vi.stubGlobal("fetch",async(url:string)=>{calls.push(url);return new Response(null,{status:401});});
+    await expect(api.send({...request,reply:undefined},()=>{})).rejects.toMatchObject({status:401});
+    expect(calls).toEqual(["/api/v1/bots/bot/chat"]);
+  });
   it("710 preserves Core codes, filters gateway errors and rejects mismatched receipts",async()=>{
     const {api,request}=await load("message");
     const onAccepted=vi.fn();

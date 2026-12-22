@@ -186,14 +186,44 @@ extension AppState {
             chatConversation(send.sessionID)?.botID == send.bot.id && localSends.contains { $0.id == send.id }
     }
 
-    // Only a matching user row can settle an ambiguous POST. Do not replace the
-    // workspace with this read: another admission or SSE may already be newer.
-    private func recover(_ send: LocalSend, messageID: String? = nil) async {
+    // Older servers ignore the filter and return the latest page instead.
+    private struct RecoveryMessage: Decodable {
+        let sessionID: String?
+        let message: ChatMessage
+        enum CodingKeys: String, CodingKey { case session_id }
+        init(from decoder: Decoder) throws {
+            sessionID = try decoder.container(keyedBy: CodingKeys.self).decodeIfPresent(String.self, forKey: .session_id)
+            message = try ChatMessage(from: decoder)
+        }
+    }
+
+    private func lookup(_ send: LocalSend) async throws -> ChatMessage? {
+        let path = sessionPath(send.sessionID, suffix: "/messages?")
+        var query = "client_message_id=" + HTTPClient.segment(send.id)
+        var seen = Set<String>()
+        for _ in 0..<3 {
+            let page: ItemsPage<RecoveryMessage> = try await repository.get(path + query)
+            guard current(send) else { break }
+            if let hit = page.items.first(where: {
+                ($0.sessionID ?? send.sessionID) == send.sessionID && !$0.message.id.isEmpty && send.matches($0.message)
+            }) { return hit.message }
+            guard let cursor = page.next_before_cursor, !cursor.isEmpty, seen.insert(cursor).inserted else { break }
+            query = "message_limit=30&before_cursor=" + HTTPClient.segment(cursor)
+        }
+        return nil
+    }
+
+    // Merge only the matching user row. A concurrent SSE may already be newer.
+    private func recover(_ send: LocalSend, messageID: String? = nil, uncertain: Bool = false) async {
         let id = send.sessionID
-        guard let fresh = try? await ChatRecovery.$reading.withValue(true, operation: {
-            try await repository.loadChanges(from: syncBase, refreshProjects: send.reply != nil, sessionIDs: [id])
-        }), current(send), let row = fresh.sessions.first(where: { $0.id == id && $0.botID == send.bot.id }),
-              let user = row.messages.first(where: { send.matches($0) || (send.reply == nil && $0.user && $0.id == messageID) }) else { return }
+        let result = await ChatRecovery.$deadline.withValue(Date().addingTimeInterval(5)) { () -> (Conversation, ChatMessage)? in
+            if uncertain, let user = try? await lookup(send), let row = chatConversation(id) { return (row, user) }
+            guard current(send), let fresh = try? await repository.loadChanges(from: syncBase, refreshProjects: send.reply != nil, sessionIDs: [id]),
+                  let row = fresh.sessions.first(where: { $0.id == id && $0.botID == send.bot.id }),
+                  let user = row.messages.first(where: { send.matches($0) || (send.reply == nil && $0.user && $0.id == messageID) }) else { return nil }
+            return (row, user)
+        }
+        guard let (row, user) = result, current(send) else { return }
         if newChatDraft(for: id) != nil { promoteNewChat(row, admittedMessage: true) }
         mergeAdmission(ChatResponse(session_id: id, session: row, message: user), sessionID: id, observedTurn: nil)
         admitted(send)
@@ -299,7 +329,7 @@ extension AppState {
                 default: rejected = false
                 }
                 if !rejected {
-                    await recover(send)
+                    await recover(send, uncertain: true)
                     fail(.unconfirmed)
                     return
                 }

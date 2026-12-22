@@ -143,7 +143,7 @@ export function createRemoteApi(base: string): SkiffApi {
     const r = await authorizedFetch(base.replace(/\/$/, "") + path, {
       method,
       signal: path.startsWith("/api/v1/cloud/agents") ? AbortSignal.any([...(signal?[signal]:[]),AbortSignal.timeout(35_000)]) : signal,
-      ...(nodeAction ? {cache:"no-store",redirect:"error"} as const : {}),
+      ...(nodeAction || path.endsWith("/chat") || path.includes("/messages?client_message_id=") ? {cache:"no-store",redirect:"error"} as const : {}),
       ...(personalCloud ? {cache:"no-store",redirect:"error",keepalive:path.endsWith("/cancel")} as const : {}),
       ...((path.startsWith("/api/v1/workspace")||path.startsWith("/api/v1/search?")||path==="/api/v1/me/profile"||path==="/api/me")?{cache:"no-store" as const}:{}),
       headers: {
@@ -151,7 +151,7 @@ export function createRemoteApi(base: string): SkiffApi {
         ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
       },
       body: body === undefined ? undefined : JSON.stringify(body),
-    }, method==="GET" || (!nodeAction && !protectedRequest && !(body && typeof body==="object" && "quoted_message_id" in body)));
+    }, method==="GET" || (!nodeAction && !protectedRequest && !path.endsWith("/chat")));
     if (r.status === 401) {
       throw new RemoteRequestError(copy("登录已过期，请重新登录", "Your session expired. Sign in again."),401);
     }
@@ -337,11 +337,40 @@ export function createRemoteApi(base: string): SkiffApi {
       nodes,
     };
   }
+  async function findAdmission({session,key,quote}:NonNullable<WorkspaceSyncOptions["admission"]>, signal?:AbortSignal) {
+    const identity=authIdentity(), id=session.session_id;
+    let params=new URLSearchParams({client_message_id:key});
+    const seen=new Set<string>();
+    // Legacy servers may ignore the filter. Only follow cursors, never trust item order.
+    for(let i=0;i<3;i++){
+      const page=await request<Row>(path("/sessions/"+encodeURIComponent(id)+"/messages?"+params),"GET",undefined,signal);
+      if(identity!==authIdentity()||identity!==cacheIdentity)return;
+      const hit=page.items.find((m:Row)=>(m.session_id??id)===id&&m.id&&m.role==="user"&&m.client_message_id===key&&m.quote?.message_id===quote);
+      if(hit){
+        const current=unfilteredCache.sessions.find(s=>s.session_id===id)??session;
+        if(current.bot_id!==session.bot_id)return;
+        unfilteredCache=mergeChatReceipt(unfilteredCache,current,mapMessage(hit));
+        cache=publicWorkspace(unfilteredCache);
+        return cache;
+      }
+      const cursor=page.next_before_cursor;
+      if(!cursor||seen.has(cursor))break;
+      seen.add(cursor);
+      params=new URLSearchParams({message_limit:"30",before_cursor:cursor});
+    }
+  }
+
   async function loadSnapshot(signal?:AbortSignal, options?: WorkspaceSyncOptions): Promise<Workspace> {
     signal?.throwIfAborted();
     if(desktop&&(isDesktopAuthRestoring()||(getAuth()&&globalThis.navigator?.onLine===false)))return offlineWorkspace();
     const identity=authIdentity();
     try{
+      if(options?.admission){
+        const confirmed=await findAdmission(options.admission,signal).catch(()=>undefined);
+        if(confirmed)return confirmed;
+        signal?.throwIfAborted();
+        if(identity!==authIdentity())throw new DOMException("Account changed","AbortError");
+      }
       const timeout=desktop?AbortSignal.timeout(8000):undefined;
       return await loadOnlineSnapshot(signal&&timeout?AbortSignal.any([signal,timeout]):signal||timeout, options);
     }catch(error){

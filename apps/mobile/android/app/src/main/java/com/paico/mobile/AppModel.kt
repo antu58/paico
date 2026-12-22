@@ -2878,7 +2878,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             message.quote?.message_id == turn.reply?.id &&
             (message.clientMessageId == null || message.clientMessageId == turn.key) &&
             reply.str("message_id").let { it.isEmpty() || it == message.id })
-        val base = current ?: checkNotNull(projection?.takeIf { sessionDraft(turn.target) != null })
+        val base = current ?: checkNotNull(sessionDraft(turn.target)?.let { projection ?: it.render() })
         val liveTurn = liveChatStreams.entries[id]?.takeUnless { it.ended }?.stream?.turnId
         val summary = projection?.takeUnless { current != null && current.updatedAt > it.updatedAt } ?: base
         val known = base.messages.any { it.id == message.id || it.role == "user" && it.clientMessageId == turn.key }
@@ -3009,7 +3009,15 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             if (uncertain || saved.isNotBlank() || failure?.status == 409 && !hostOffline) {
                 try {
                     kotlinx.coroutines.withTimeout(5_000) {
-                        syncWorkspace(repo, requestedSessions = setOf(id), forceProjects = turn.reply != null, background = true)
+                        val hit = if (uncertain && saved.isBlank()) try {
+                            repo.findAdmission(turn)
+                        } catch (_: Exception) { currentCoroutineContext().ensureActive(); null } else null
+                        if (repository !== repo || !outbox.owns(turn)) return@withTimeout
+                        if (hit != null) {
+                            mergeChatReceipt(repo, turn, json("session_id" to id, "message" to hit))
+                            if (turn.reply != null && repository === repo) acceptReply(turn)
+                            requestWorkspaceSync(sessionIds = setOf(id), refreshProjects = turn.reply != null)
+                        } else syncWorkspace(repo, requestedSessions = setOf(id), forceProjects = turn.reply != null, background = true)
                     }
                 } catch (_: Exception) { currentCoroutineContext().ensureActive() }
                 if (repository !== repo || !outbox.owns(turn)) return@launchChat

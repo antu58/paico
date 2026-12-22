@@ -1060,11 +1060,61 @@ final class ChatReplyTests: XCTestCase {
         state.beginSend(bot: bot, conversation: "s", message: "Noon", dispatch: false, agent: nil, interrupt: true)
     }
 
+    func test710ChatDoesNotReplayOn401() async throws {
+        let state = try await fixture()
+        var paths = [String]()
+        MockProtocol.respond = { request in
+            paths.append(request.url?.path ?? "")
+            return (401, Data())
+        }
+        do {
+            try await state.repository.change("/api/v1/bots/b/chat", "POST", ["client_message_id":"one"])
+            XCTFail("expected authorization failure")
+        } catch SkiffError.expired {}
+        XCTAssertEqual(paths, ["/api/v1/bots/b/chat"])
+    }
+
+    func test710KeyLookupAndLegacyPaging() async throws {
+        for mode in ["exact", "legacy", "missing", "loop"] {
+            let state = try await fixture()
+            let send = try XCTUnwrap(begin(state))
+            let row: [String: Any] = ["id":"u", "client_message_id":send.id, "role":"user", "content":"Noon", "quote":["message_id":"q"]]
+            var posts = 0, pages = 0
+            MockProtocol.respond = { request in
+                let url = try XCTUnwrap(request.url)
+                if url.path.hasSuffix("/chat") { posts += 1; return (502, Data()) }
+                if url.path.hasSuffix("/delta") { return (200, MockProtocol.json(["cursor":"b","sessions":[]])) }
+                XCTAssertEqual(request.httpMethod, "GET")
+                XCTAssertEqual(url.path, "/api/v1/sessions/s/messages")
+                pages += 1
+                XCTAssertEqual(query(url.query ?? ""), pages == 1 ? ["client_message_id":send.id] : ["message_limit":"30", "before_cursor":"a+b"])
+                if mode == "missing" { return (404, Data()) }
+                if mode == "exact" || (mode == "legacy" && pages == 2) {
+                    return (200, MockProtocol.json(["items":[row], "has_more":false]))
+                }
+                let invalid = [["client_message_id":"other"],["session_id":"other"],["role":"assistant"]].map { row.merging($0) { _,new in new } }
+                return (200, MockProtocol.json(["items":invalid, "has_more":true, "next_before_cursor":"a+b"]))
+            }
+            let ok = await state.deliver(send)
+            let hit = mode == "exact" || mode == "legacy"
+            XCTAssertEqual(ok, hit)
+            XCTAssertEqual(posts, 1)
+            XCTAssertEqual(pages, mode == "legacy" || mode == "loop" ? 2 : 1)
+            XCTAssertEqual(state.localSends.isEmpty, hit)
+            XCTAssertEqual(state.conversations[0].messages.filter { $0.id == "u" }.count, hit ? 1 : 0)
+            if !hit { XCTAssertEqual(state.localSends.first?.failure, .unconfirmed) }
+        }
+    }
+
     func testRetryAndAdmission() async throws {
         let state = try await fixture()
         var keys = [String]()
         var reads = 0
         MockProtocol.respond = { request in
+            if request.url?.path == "/api/v1/sessions/s/messages" {
+                XCTAssertEqual(query(request.url?.query ?? "")["client_message_id"], keys.first)
+                return (200, MockProtocol.json(["items":[], "has_more":false]))
+            }
             if request.url?.path == "/api/v1/workspace/delta" {
                 reads += 1
                 XCTAssertTrue(request.url?.query?.contains("domains=projects") == true)

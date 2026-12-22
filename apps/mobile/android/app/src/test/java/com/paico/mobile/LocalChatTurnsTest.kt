@@ -30,6 +30,34 @@ class LocalChatTurnsTest {
     private fun turn(first: NewSessionDraft? = null) =
         LocalSend("account", draft.selection, " same ", emptyList(), false, null, false, first, 1L)
 
+    @Test fun exactAdmissionAndLegacyPaging() = runBlocking {
+        val send = turn().copy(key = "a+b")
+        val row = send.bubble.copy(id = "real", status = "sent").wire()
+        for (mode in listOf("exact", "legacy", "loop", "empty", "missing")) {
+            val paths = mutableListOf<String>()
+            val repo = Repository(object : Endpoint by PreviewEndpoint(true) {
+                override suspend fun request(path: String, method: String, body: JsonObject?): JsonElement {
+                    assertEquals("GET", method)
+                    paths.add(path)
+                    if (mode == "missing") throw ApiFailure(404, json())
+                    if (mode == "empty") return json("items" to emptyList<Any>())
+                    if (mode == "exact" || mode == "legacy" && paths.size == 2) return json("items" to listOf(row))
+                    val wrong = listOf("client_message_id" to "other", "session_id" to "other", "role" to "assistant").map { (k, v) ->
+                        row.deepCopy().apply { addProperty(k, v) }
+                    }
+                    return json("items" to wrong, "has_more" to true, "next_before_cursor" to "c+d")
+                }
+            }, "fixture")
+            val result = runCatching { repo.findAdmission(send) }
+            if (mode == "missing") assertEquals(404, (result.exceptionOrNull() as ApiFailure).status)
+            else assertEquals(if (mode == "exact" || mode == "legacy") row else null, result.getOrThrow())
+            val path = "/api/v1/sessions/${send.id}/messages?"
+            val expected = mutableListOf(path + "client_message_id=a%2Bb")
+            if (mode == "loop" || mode == "legacy") expected.add(path + "message_limit=30&before_cursor=c%2Bd")
+            assertEquals(expected, paths)
+        }
+    }
+
     @Test fun sameTextDifferentIntentsAndEitherReceiptOrderAreIndependent() {
         val a = turn()
         val b = turn()
