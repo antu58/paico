@@ -1,3 +1,5 @@
+import type { MemoryLease } from "../api/hostSync";
+import type { ReadHostMemory } from "../api/hostMemory";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import type { Lang } from "../preferences";
 import { Modal } from "./overlays";
@@ -14,36 +16,28 @@ export function PaiOrigin({lang, device, online}: Origin) {
   </span>;
 }
 
-const visible = () => !document.hidden && navigator.onLine;
-function subscribe(update: () => void) {
-  document.addEventListener("visibilitychange", update);
-  window.addEventListener("offline", update);
-  window.addEventListener("online", update);
-  return () => {
-    document.removeEventListener("visibilitychange", update);
-    window.removeEventListener("offline", update);
-    window.removeEventListener("online", update);
-  };
-}
-
-type ReadMemory = (signal: AbortSignal) => Promise<string>;
-
-// Mount only while requested. The scope changes with sign-in, Pai, host,
-// ownership revision and memory invalidation, even across a move back.
-export function PaiMemoryDialog({lang, device, online, scope, read, close}: Origin & {
-  scope: string; read: ReadMemory; close: () => void;
+// A lease is issued after the current SSE connection and workspace agree.
+// Never revive one after a page resumes, even if the same device is online.
+export function PaiMemoryDialog({lang, device, online, lease, entry, read, close}: Origin & {
+  lease?: MemoryLease; entry?: string; read: ReadHostMemory; close: () => void;
 }) {
-  const active = useSyncExternalStore(subscribe, visible);
+  const active = useSyncExternalStore(update => {
+    lease?.signal.addEventListener("abort", update);
+    return () => lease?.signal.removeEventListener("abort", update);
+  }, () => Boolean(lease && !lease.signal.aborted && !document.hidden && navigator.onLine));
   const zh = lang === "zh";
   return <Modal title={zh ? "长期记忆" : "Long-term memory"} closeLabel={zh ? "关闭" : "Close"} close={close}>
-    <PaiOrigin lang={lang} device={device} online={online}/>
-    {online && active && scope ? <MemoryReader key={scope} lang={lang} read={read}/> :
-      <p role="status">{online === false ? (zh ? "所在电脑离线，暂无法查看本机记忆。" : "The host is offline. Its memory is unavailable.")
+    <PaiOrigin lang={lang} device={device} online={online && !active ? undefined : online}/>
+    {online && active && lease ? <MemoryReader key={lease.generation + "/" + entry}
+      lang={lang} lease={lease} entry={entry} read={read}/> :
+      <p role="status">{online === false ? (zh ? "宿主机离线，暂不可查看。" : "The host is offline. Its memory is unavailable.")
         : (zh ? "暂时无法查看本机记忆。" : "Memory is currently unavailable.")}</p>}
   </Modal>;
 }
 
-function MemoryReader({lang, read}: {lang: Lang; read: ReadMemory}) {
+function MemoryReader({lang, lease, entry, read}: {
+  lang: Lang; lease: MemoryLease; entry?: string; read: ReadHostMemory;
+}) {
   const [text, setText] = useState<string | null>();
   const [attempt, setAttempt] = useState(0);
   const zh = lang === "zh";
@@ -52,10 +46,10 @@ function MemoryReader({lang, read}: {lang: Lang; read: ReadMemory}) {
     const {signal} = controller;
     async function load() {
       try {
-        const body = await read(signal);
-        if (!signal.aborted) setText(body);
+        const body = await read(lease, signal, entry);
+        if (!signal.aborted && !lease.signal.aborted) setText(body);
       } catch {
-        if (!signal.aborted) setText(null);
+        if (!signal.aborted && !lease.signal.aborted) setText(null);
       }
     }
     void load();
@@ -66,7 +60,7 @@ function MemoryReader({lang, read}: {lang: Lang; read: ReadMemory}) {
     <p role="alert">{zh ? "无法读取本机记忆。" : "Couldn’t read memory on this device."}</p>
     <button className="secondary" onClick={() => { setText(undefined); setAttempt(n => n + 1); }}>{zh ? "重试" : "Retry"}</button>
   </>;
-  if (!text.trim()) return <p role="status">{zh ? "还没有长期记忆" : "No long-term memory yet"}</p>;
+  if (text === "") return <p role="status">{zh ? "还没有长期记忆" : "No long-term memory yet"}</p>;
   return <div className="pai-memory">
     <small className="muted">{zh ? "只读" : "Read only"}</small>
     <p>{text}</p>

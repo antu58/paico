@@ -135,3 +135,20 @@ it("resyncs partial, missing version and expired deltas without publishing their
   expect(params[0].get("domains")?.split(",").sort()).toEqual(["bots","nodes","onboarding"]);
   expect(api.hosts?.snapshot?.nodes[0].name).toBe("Office");
 });
+
+it("requires a new connection and snapshot after a hidden window, freeze, sign-out or network loss",()=>{
+  vi.stubGlobal("window",new EventTarget());
+  vi.stubGlobal("document",Object.assign(new EventTarget(),{hidden:true}));
+  for (const name of ["visibilitychange","freeze","pagehide","skiff:auth-cleared","skiff:auth-restored","offline","abort"]) {
+    const sync=start(), stream=new AbortController();
+    sync.watchLifecycle(stream.signal);
+    const old=sync.memory(pai)!;
+    if(name==="abort") stream.abort();
+    else (["visibilitychange","freeze"].includes(name) ? document : window).dispatchEvent(new Event(name));
+    expect(old.signal.aborted).toBe(true);
+    const batch=sync.begin();
+    batch.publish(batch.decode(fixture(),true));
+    expect(sync.memory(pai)).toBeUndefined();
+    stream.abort();
+  }
+});

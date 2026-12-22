@@ -1,3 +1,4 @@
+import { desktop } from "../desktop";
 import { decodeHosts, hostDomains, type HostSnapshot } from "./hostSnapshot";
 import type { WorkspaceEvent } from "./notifications";
 
@@ -8,6 +9,11 @@ const ordinary = new Set(["session.updated","message.created","task.updated","wo
 const hostEvents = new Set(["node.registered","node.updated","node.deleted","node.agent.updated",
   "bot.created","bot.updated","bot.deleted","profile.updated"]);
 
+export type MemoryLease = {
+  bot: string; node: string; epoch: number; revision: string; generation: number; signal: AbortSignal;
+};
+let nextRead = 0;
+
 // One instance per authenticated service session. Replace it on account change.
 // A generation fence is necessary even when the new opaque cursor is identical.
 export class HostSync {
@@ -16,7 +22,7 @@ export class HostSync {
   private connected = false;
   private dirty = true;
   private full = false;
-  private reads = new Map<string,AbortController>();
+  private reads = new Map<string,{controller: AbortController; generation: number}>();
 
   get snapshot() { return this.current; }
   get requiresFull() { return this.full; }
@@ -26,7 +32,7 @@ export class HostSync {
     for (const [key,read] of this.reads) {
       if (bot && key !== bot) continue;
       this.reads.delete(key);
-      read.abort();
+      read.controller.abort();
     }
   }
 
@@ -40,6 +46,27 @@ export class HostSync {
   connection(ready: boolean) {
     this.connected = ready;
     this.invalidate();
+  }
+
+  watchLifecycle(signal: AbortSignal) {
+    const stop = () => this.connection(false);
+    const hidden = () => { if (document.hidden) stop(); };
+    const offWindow = desktop?.onWindowHidden?.(stop);
+    const offPower = desktop?.onViewChange?.(stop);
+    const events = ["pagehide","offline","skiff:auth-cleared","skiff:auth-restored"];
+    for (const key of events) window.addEventListener(key,stop);
+    document.addEventListener("visibilitychange",hidden);
+    document.addEventListener("freeze",stop);
+    const close = () => {
+      stop();
+      for (const key of events) window.removeEventListener(key,stop);
+      document.removeEventListener("visibilitychange",hidden);
+      document.removeEventListener("freeze",stop);
+      offWindow?.();
+      offPower?.();
+    };
+    if (signal.aborted) close();
+    else signal.addEventListener("abort",close,{once:true});
   }
 
   event({type,resource_id}: Pick<WorkspaceEvent,"type" | "resource_id">) {
@@ -69,13 +96,13 @@ export class HostSync {
     };
   }
 
-  memory(bot: string) {
+  memory(bot: string): MemoryLease | undefined {
     const state = this.confirmed;
     const target = state && readable(state,bot);
     if (!target) return;
     let read = this.reads.get(bot);
-    if (!read) this.reads.set(bot,read = new AbortController());
-    return {...target,bot,signal:read.signal};
+    if (!read) this.reads.set(bot,read = {controller:new AbortController(),generation:++nextRead});
+    return {...target,bot,generation:read.generation,signal:read.controller.signal};
   }
 }
 

@@ -1,5 +1,6 @@
 import {systemZone} from "./systemZone";
 import { authGeneration } from "./auth";
+import { readHostMemory } from "./hostMemory";
 import { HostSync } from "./hostSync";
 import { InvalidHostSnapshot, type HostSnapshot } from "./hostSnapshot";
 import { currentLanguage } from "../preferences";
@@ -361,6 +362,7 @@ export function createRemoteApi(base: string): SkiffApi {
     const user = await validAuth();
     if (!user) {
       if(desktop&&isDesktopAuthRestoring())return offlineWorkspace();
+      hosts.connection(false);
       void clearUserAvatarCache();
       userId = "";
       subject = "";
@@ -787,6 +789,11 @@ export function createRemoteApi(base: string): SkiffApi {
   return {
     mode: "remote",
     get hosts() { return hosts; },
+    readHostMemory(lease, signal, entry) {
+      if (hosts.memory(lease.bot)?.signal !== lease.signal || accountGeneration !== authGeneration())
+        throw new DOMException("Expired memory lease","AbortError");
+      return readHostMemory(base,lease,signal,entry);
+    },
     async tokenUsage(days,signal) {
       const identity=authIdentity();
       const tz=systemZone();
@@ -940,12 +947,12 @@ export function createRemoteApi(base: string): SkiffApi {
     subscribe: (user, signal, onChange, onDisconnect, onReady) => {
       const session = hosts;
       const disconnected = () => session.connection(false);
-      signal.addEventListener("abort",disconnected,{once:true});
+      session.watchLifecycle(signal);
       return subscribeWorkspace(base,user,signal,event => {
         if (event) session.event(event);
         onChange(event);
       }, () => { disconnected(); onDisconnect?.(); }, ready => {
-        session.connection(ready);
+        session.connection(ready && !signal.aborted && accountGeneration === authGeneration());
         onReady?.();
       }, () => session.invalidate(true)).finally(() => signal.removeEventListener("abort",disconnected));
     },

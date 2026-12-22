@@ -40,6 +40,13 @@ async function audit(electron, origin) {
         assert.equal(await page.getByText(/跳过|Skip/).count(), Number(skip));
         await shot(skip ? "optional" : "required");
       }
+      await page.goto(origin+"/?scene=memory&en&dark");
+      await page.locator(".pai-memory").waitFor();
+      await shot("desktop-memory");
+      await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
+      await page.getByText("Memory is currently unavailable.").waitFor();
+      assert.equal(await page.locator(".pai-memory").count(), 0);
+      await shot("desktop-memory-hidden");
       return;
     }
     for (const wide of [true,false]) {
