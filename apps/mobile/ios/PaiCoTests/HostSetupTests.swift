@@ -59,7 +59,9 @@ final class HostSetupTests: XCTestCase {
         let hosts = try XCTUnwrap(state.hosts)
         let examples = try HostVectors.http()
         func install(_ key: String) async throws {
-            let data = MockProtocol.json(try XCTUnwrap(examples[key]?["body"]))
+            var body = try XCTUnwrap(examples[key]?["body"] as? [String:Any])
+            if key == "complete" { body["bots"] = [try XCTUnwrap(examples["choose_chat"]?["body"])] }
+            let data = MockProtocol.json(body)
             hosts.reset(HostExample.account)
             _ = hosts.receive(.ready, from: HostExample.account)
             try await hosts.refresh { _ in data }

@@ -346,6 +346,18 @@ extension HostWorkspaceTests {
         let workspace = Sample.connected()
         let examples = try HostVectors.http()
         let full = try XCTUnwrap(examples["complete"]?["body"] as? [String:Any])
+        var offline = Sample.page(node: "desk-1", online: false)
+        var devices = try XCTUnwrap(offline["nodes"] as? [[String:Any]])
+        devices[0]["capabilities"] = ["chat":true, "memory_read":true, "configure_chat":true]
+        offline["nodes"] = devices
+        try await workspace.refresh { _ in MockProtocol.json(offline) }
+        XCTAssertTrue(workspace.canChat(Sample.bot))
+        XCTAssertNil(workspace.configuration(Sample.bot))
+        XCTAssertNil(workspace.memoryScope(botID: Sample.bot))
+        devices[0]["capabilities"] = ["chat":false]
+        offline["nodes"] = devices
+        try await workspace.refresh { _ in MockProtocol.json(offline) }
+        XCTAssertFalse(workspace.canChat(Sample.bot))
         for key in ["host_protocol", "owned", "capabilities"] {
             var page = full
             var nodes = try XCTUnwrap(page["nodes"] as? [[String:Any]])
@@ -354,6 +366,19 @@ extension HostWorkspaceTests {
             try await workspace.refresh { _ in MockProtocol.json(page) }
             XCTAssertFalse(workspace.canChat(Sample.bot), key)
         }
+    }
+
+    func testHostChoiceRequiresExplicitSupportedEffort() throws {
+        let examples = try HostVectors.http()
+        let node = try JSONDecoder().decode(HostDevice.self, from: MockProtocol.json(try XCTUnwrap(examples["node"]?["body"])))
+        let bot = try JSONDecoder().decode(HostPai.self, from: MockProtocol.json(try XCTUnwrap(examples["choose_chat"]?["body"])))
+        let chat = try XCTUnwrap(bot.effective_chat)
+        XCTAssertTrue(HostChoice(engine: "codex").valid(in: node))
+        XCTAssertFalse(HostChoice(engine: "codex", model: "model-a").valid(in: node))
+        XCTAssertFalse(HostChoice(engine: "codex", model: "model-a", thinking: "medium").valid(in: node))
+        XCTAssertTrue(HostChoice(engine: "codex", model: "model-a", thinking: "low").valid(in: node))
+        XCTAssertEqual(node.chatSummary(chat, chinese: true), "Codex · A · 低")
+        XCTAssertEqual(node.chatSummary(chat, chinese: false), "Codex · A · Low")
     }
 
     func testRemoteHostSessionAndCreation() async throws {

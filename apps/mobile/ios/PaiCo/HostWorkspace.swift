@@ -443,10 +443,9 @@ extension HostWorkspace {
     }
 
     func canChat(_ id: String) -> Bool {
-        guard let current, let bot = current.bots[id], bot.online,
-              let node = current.nodes[bot.host_node_id], node.host_ready else { return false }
-        // HostSnapshot already strips grants without an owned v1 attachment.
-        return node.capabilities?.chat == true
+        // The current grant controls submission. Core decides whether the host can accept it.
+        guard let current, let bot = current.bots[id] else { return false }
+        return current.nodes[bot.host_node_id]?.capabilities?.chat == true
     }
 
     func configuration(_ id: String) -> Configuration? {

@@ -178,11 +178,30 @@ struct HostChoice: Equatable {
         guard let probe = node.chatProbes.first(where: { $0.engine == engine }) else { return false }
         if model.isEmpty { return thinking.isEmpty }
         guard let chosen = probe.models?.first(where: { $0.id == model }) else { return false }
-        return thinking.isEmpty || chosen.supported_thinking_levels?.contains(thinking) == true
+        return (chosen.supported_thinking_levels ?? []).isEmpty ? thinking.isEmpty : chosen.levels.contains(thinking)
+    }
+}
+
+extension AgentModelCatalog.Model {
+    var hostTitle: String {
+        let label = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return label.isEmpty ? id : label
     }
 }
 
 extension HostDevice {
+    func chatAgentName(_ engine: String) -> String {
+        let name = agents?.first { $0.engine == engine }?.name.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return name.isEmpty ? AgentProbe.label(engine) : name
+    }
+
+    func chatSummary(_ chat: HostPai.Chat, chinese: Bool) -> String {
+        let model = agent_probes?.first { $0.engine == chat.engine }?.models?.first { $0.id == chat.model }
+        return [chatAgentName(chat.engine), model?.hostTitle ?? chat.model ?? "",
+                NodeAgent.thinkingLabel(chat.thinking ?? "", chinese: chinese)]
+            .filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
     var chatProbes: [AgentProbe] {
         guard canConfigureChat, host_ready, !all_agents_disabled, capabilities?.chat == true else { return [] }
         return (agent_probes ?? []).filter { probe in

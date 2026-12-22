@@ -212,13 +212,12 @@ private struct HostChatPicker: View {
     }
     private var probe: AgentProbe? { node.chatProbes.first { $0.engine == choice?.engine } }
     private var models: [AgentModelCatalog.Model] { probe?.models ?? [] }
-    private var levels: [String] { models.first { $0.id == choice?.model }?.supported_thinking_levels ?? [] }
+    private var levels: [String] { models.first { $0.id == choice?.model }?.levels ?? [] }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             if let effective = pai.effective_chat {
-                Text([AgentProbe.label(effective.engine), effective.model ?? "", effective.thinking ?? ""]
-                    .filter { !$0.isEmpty }.joined(separator: " · "))
+                Text(node.chatSummary(effective, chinese: p.chinese))
                     .font(.caption).foregroundStyle(SkiffTheme.muted)
             } else {
                 Text(p.text("当前选择不可用", "Selection unavailable")).font(.caption)
@@ -228,7 +227,7 @@ private struct HostChatPicker: View {
             })) {
                 Text(p.text("跟随设备", "Device default")).tag("")
                 if let choice, probe == nil { Text(p.text("不可用", "Unavailable")).tag(choice.engine).disabled(true) }
-                ForEach(node.chatProbes, id: \.engine) { Text(AgentProbe.label($0.engine)).tag($0.engine) }
+                ForEach(node.chatProbes, id: \.engine) { Text(node.chatAgentName($0.engine)).tag($0.engine) }
             }
             if choice != nil, !models.isEmpty {
                 Picker(p.text("模型", "Model"), selection: Binding(get: { choice?.model ?? "" }, set: {
@@ -239,12 +238,15 @@ private struct HostChatPicker: View {
                     if let value = choice?.model, !value.isEmpty, !models.contains(where: { $0.id == value }) {
                         Text(p.text("不可用", "Unavailable")).tag(value).disabled(true)
                     }
-                    ForEach(models) { Text($0.name ?? $0.id).tag($0.id) }
+                    ForEach(models) { Text($0.hostTitle).tag($0.id) }
                 }
             }
             if !levels.isEmpty {
                 Picker(p.text("思考强度", "Thinking"), selection: Binding(get: { choice?.thinking ?? "" }, set: { choice?.thinking = $0 })) {
-                    Text(p.text("跟随模型", "Model default")).tag("")
+                    Text(p.text("选择强度", "Choose effort")).tag("").disabled(true)
+                    if let value = choice?.thinking, !value.isEmpty, !levels.contains(value) {
+                        Text(p.text("不可用", "Unavailable")).tag(value).disabled(true)
+                    }
                     ForEach(levels, id: \.self) { Text(NodeAgent.thinkingLabel($0, chinese: p.chinese)).tag($0) }
                 }
             }
