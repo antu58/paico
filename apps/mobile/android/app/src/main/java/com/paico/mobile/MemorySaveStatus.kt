@@ -17,14 +17,13 @@ internal data class MemorySaveHint(
     val botId: String = "",
     val phase: MemorySavePhase,
     val count: Int = 0,
-    val summary: String = "",
     val operation: String? = null
 ) {
     fun label(english: Boolean): String = when (phase) {
         MemorySavePhase.Saving -> if (english) "Saving memory…" else "正在保存记忆…"
-        MemorySavePhase.Noop -> if (english) "No memory changes" else summary.ifBlank { "长期记忆未变化" }
+        MemorySavePhase.Noop -> if (english) "No memory changes" else "长期记忆未变化"
         MemorySavePhase.Rejected -> if (english) "Memory not saved. Check the save conditions."
-            else "长期记忆未写入" + if (summary.isNotEmpty()) "：$summary" else ""
+            else "长期记忆未写入"
         MemorySavePhase.Saved -> when (operation) {
             "forget" -> if (count > 1) (if (english) "$count memories removed" else "已移除 $count 条长期记忆")
                 else if (english) "Memory removed" else "已移除长期记忆"
@@ -37,16 +36,7 @@ internal data class MemorySaveHint(
         }
     }
 
-    fun accessibilityLabel(english: Boolean): String {
-        val base = label(english)
-        val detail = summary.trim()
-        return if (phase == MemorySavePhase.Saved && operation == null && detail.isNotEmpty() && detail !in base &&
-            (!english || detail.none { it in '一'..'鿿' })) {
-            if (english) "$base: $detail" else "$base：$detail"
-        } else {
-            base
-        }
-    }
+    fun accessibilityLabel(english: Boolean) = label(english)
 }
 
 internal sealed interface MemorySaveUpdate {
@@ -79,7 +69,6 @@ internal fun parseMemorySaveEvent(event: WorkspaceEvent): MemorySaveUpdate? {
     val count = payload.get("count")
         ?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }
         ?.asString?.toIntOrNull()?.coerceAtLeast(0) ?: 0
-    val summary = payload.str("summary").trim()
 
     return when (status) {
         "saving" -> MemorySaveUpdate.Show(
@@ -96,20 +85,14 @@ internal fun parseMemorySaveEvent(event: WorkspaceEvent): MemorySaveUpdate? {
                     botId = botId,
                     phase = MemorySavePhase.Saved,
                     count = count,
-                    summary = summary,
-                    operation = payload.str("operation").takeIf { it in listOf("add", "update", "forget") } ?: when (summary) {
-                        "已移除长期记忆", "Long-term memory removed." -> "forget"
-                        "已更新长期记忆", "Long-term memory updated." -> "update"
-                        "已保存长期记忆", "Long-term memory saved." -> "add"
-                        else -> null
-                    }
+                    operation = payload.str("operation").takeIf { it in listOf("add", "update", "forget") }
                 )
             )
         } else {
             MemorySaveUpdate.Clear(sessionId)
         }
         "noop", "rejected" -> MemorySaveUpdate.Show(MemorySaveHint(sessionId, botId,
-            if (status == "noop") MemorySavePhase.Noop else MemorySavePhase.Rejected, summary = summary))
+            if (status == "noop") MemorySavePhase.Noop else MemorySavePhase.Rejected))
         "idle" -> MemorySaveUpdate.Clear(sessionId)
         else -> null
     }
@@ -121,7 +104,6 @@ internal fun memorySaveStatusEvent(
     changed: Boolean = status == "saved",
     botId: String = "",
     count: Int = 0,
-    summary: String = "",
     id: String = "0"
 ): WorkspaceEvent {
     val payload = json(
@@ -131,7 +113,6 @@ internal fun memorySaveStatusEvent(
         "changed" to changed
     ).apply {
         if (count > 0) addProperty("count", count)
-        if (summary.isNotBlank()) addProperty("summary", summary)
     }
     return WorkspaceEvent(
         id = id,
@@ -188,7 +169,7 @@ internal class MemorySaveStatusTracker(
             generations[sessionId] = generation
             val last = hints[sessionId]
             hints[sessionId] = if (last?.phase == MemorySavePhase.Saved && normalized.phase == last.phase &&
-                last.operation == normalized.operation && (last.operation != null || last.summary == normalized.summary) &&
+                last.operation == normalized.operation &&
                 last.count > 0 && normalized.count in 1..(Int.MAX_VALUE - last.count)) {
                 normalized.copy(count = last.count + normalized.count)
             } else normalized

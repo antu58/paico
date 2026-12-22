@@ -170,16 +170,16 @@ class MemorySaveHintUiTest {
             }
             compose.onNodeWithTag("stop-follow-up").assertIsDisplayed()
             compose.runOnIdle {
-                repeat(14) { preview.emitMemorySaveStatus("preview-timeline", "saved", count = 1, summary = "已保存长期记忆") }
+                repeat(14) { preview.emitMemorySaveStatus("preview-timeline", "saved", count = 1) }
             }
             compose.onNodeWithText(model.t("已保存 14 条长期记忆", "14 long-term memories saved")).assertIsDisplayed()
             captureUxScreenshot("timeline-active-$theme")
             compose.waitUntil(5_000) { model.memorySaveHintFor("preview-timeline") == null }
             if (theme == "light") {
                 compose.runOnIdle {
-                    preview.emitMemorySaveStatus("preview-timeline", "rejected", summary = "还没有收到设备的成功回执")
+                    preview.emitMemorySaveStatus("preview-timeline", "rejected")
                 }
-                compose.onNodeWithText("长期记忆未写入：还没有收到设备的成功回执").assertIsDisplayed()
+                compose.onNodeWithText("长期记忆未写入").assertIsDisplayed()
                 captureUxScreenshot("timeline-rejected-light")
                 compose.runOnIdle { preview.emitMemorySaveStatus("preview-timeline", "idle") }
             }
@@ -254,14 +254,13 @@ class MemorySaveHintUiTest {
             assertTrue(model.notificationCenter.toasts.isEmpty())
             shot(theme, "saving")
 
-            // 2. Saved state in s-1 (retains summary for accessibility, auto-clears after 3s)
+            // 2. Saved state in s-1 (count only for accessibility, auto-clears after 3s)
             compose.runOnIdle {
                 preview.emitMemorySaveStatus(
                     sessionId = "s-1",
                     status = "saved",
                     changed = true,
-                    count = 2,
-                    summary = "新增：长期规则；更正：旧偏好"
+                    count = 2
                 )
             }
             compose.waitUntil(5_000) {
@@ -270,7 +269,7 @@ class MemorySaveHintUiTest {
             }
             compose.onNodeWithTag("memory-save-hint").assertIsDisplayed()
             compose.onNodeWithText("已保存 2 条长期记忆").assertIsDisplayed()
-            compose.onNodeWithContentDescription("已保存 2 条长期记忆：新增：长期规则；更正：旧偏好").assertIsDisplayed()
+            compose.onNodeWithContentDescription("已保存 2 条长期记忆").assertIsDisplayed()
             compose.onNodeWithTag("notification-pending-dot").assertDoesNotExist()
             shot(theme, "saved")
 
@@ -314,12 +313,12 @@ class MemorySaveHintUiTest {
 
         // Saved copy in English + idle cleanup
         compose.runOnIdle {
-            preview.emitMemorySaveStatus("s-1", status = "saved", changed = true, count = 1, summary = "Long-term preference")
+            preview.emitMemorySaveStatus("s-1", status = "saved", changed = true, count = 1)
         }
         compose.waitUntil(5_000) {
             compose.onAllNodesWithText("1 long-term memory saved").fetchSemanticsNodes().isNotEmpty()
         }
-        compose.onNodeWithContentDescription("1 long-term memory saved: Long-term preference").assertIsDisplayed()
+        compose.onNodeWithContentDescription("1 long-term memory saved").assertIsDisplayed()
         compose.runOnIdle { preview.emitMemorySaveStatus("s-1", status = "idle", changed = false) }
         compose.waitUntil(5_000) {
             compose.onAllNodesWithTag("memory-save-hint").fetchSemanticsNodes().isEmpty()

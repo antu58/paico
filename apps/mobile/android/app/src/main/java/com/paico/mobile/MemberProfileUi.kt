@@ -113,15 +113,6 @@ internal fun MemberProfileFields(model: AppModel, member: Bot, deleteMember: () 
             }
         }
     }
-    member.memory_change?.label(model.display.english())?.let {
-        if (phone) {
-            ProfileDivider()
-            Row(Modifier.padding(horizontal = 16.dp).heightIn(min = 45.dp), verticalAlignment = Alignment.CenterVertically) {
-                PageGlyph(Page.Schedules, 16.dp, linear.secondary)
-                Text(it, Modifier.padding(start = 6.dp), fontSize = 13.sp, color = linear.secondary)
-            }
-        } else Text(it, style = MaterialTheme.typography.bodySmall, color = linear.secondary)
-    }
     if (avatarPicker) MemberAvatarPicker(model, member) { avatarPicker = false }
     editing?.let { field ->
         val name = field == "name"
