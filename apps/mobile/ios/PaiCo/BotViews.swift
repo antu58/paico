@@ -1264,7 +1264,6 @@ struct BotChat: View {
         let saving = hint.isSaving
         let saved = hint.isSaved
         let visibleText = hint.label(chinese: p.chinese)
-        let accessibilityText = hint.label(chinese: p.chinese, accessible: true)
         return HStack(spacing: 6) {
             if saving {
                 ProgressView()
@@ -1289,7 +1288,7 @@ struct BotChat: View {
         .background(saved ? SkiffTheme.successBg : SkiffTheme.card, in: shape)
         .allowsHitTesting(false)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(accessibilityText)
+        .accessibilityLabel(visibleText)
         .accessibilityIdentifier(saving ? "skiff-memory-save-hint-saving" : saved ? "skiff-memory-save-hint-saved" : "skiff-memory-save-hint-info")
     }
 
@@ -3824,17 +3823,6 @@ struct MemberInformation: View {
         VStack(alignment: .leading, spacing: 16) {
             ProfileGroup {
                 profile.padding(.horizontal, 16).padding(.vertical, 18)
-                if let detail = bot.memory_change?.detail(chinese: p.chinese) {
-                    ProfileSeparator(inset: 0).padding(.horizontal, 16)
-                    HStack(spacing: 6) {
-                        Image(systemName: "clock.arrow.circlepath")
-                        Text(p.text("记忆更新", "Memory"))
-                        Spacer(minLength: 0)
-                        Text(detail).monospacedDigit().multilineTextAlignment(.trailing)
-                    }
-                    .font(.footnote).foregroundStyle(SkiffTheme.muted)
-                    .padding(.horizontal, 16).padding(.vertical, 6).frame(minHeight: 45)
-                }
             }
             ProfileGroup {
                 if state.workspace.cloudSetup != nil {
@@ -3877,9 +3865,6 @@ struct MemberInformation: View {
             } else {
                 VStack(alignment: .leading, spacing: 18) {
                     SkiffCard { profile }
-                    if let label = bot.memory_change?.label(chinese: p.chinese) {
-                        Text(label).font(.caption).foregroundStyle(SkiffTheme.muted)
-                    }
 
                     // Connectors
                     MemberConnectorSection(presentation: connectorPresentation, botID: bot.id)

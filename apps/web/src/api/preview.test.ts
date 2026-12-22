@@ -335,24 +335,24 @@ describe("workspace mutations", () => {
     const deleted=reduceWorkspace(grouped,{type:"project.delete",project_id:p.project_id});expect(deleted.bots).toEqual(start.bots);
     expect(reduceWorkspace(deleted,{type:"project.create",data:{name:"第二个",description:""}}).projects.at(-1)?.code).toBe("P-005");
   });
-  it("creates an independent member and aligns shared project memory",async()=>{
+  it("creates an independent member and aligns project relations without storing memory",async()=>{
     const storage=new Map<string,string>();const api=createPreviewApi({getItem:k=>storage.get(k)||null,setItem:(k,v)=>{storage.set(k,v)}},0);
     const member=await api.mutate({type:"bot.create",description:"帮我开发网页"});const id=member.created_id!;
     const next=await api.mutate({type:"project.create",data:{name:"初始名称",description:"",bot_ids:[id]}});const p=next.projects.at(-1)!;
     const updated=await api.mutate({type:"project.save",project:{...p,name:"新名称"}});
-    expect(updated.bots.find(b=>b.bot_id===id)?.memory).toContain("新名称");
-    const deleted=await api.mutate({type:"project.delete",project_id:p.project_id});expect(deleted.bots.find(b=>b.bot_id===id)?.memory).toContain("已删除");
+    expect(updated.bots.find(b=>b.bot_id===id)?.project_relations?.[0].name).toBe("新名称");
+    const deleted=await api.mutate({type:"project.delete",project_id:p.project_id});expect(deleted.bots.find(b=>b.bot_id===id)?.project_relations).toEqual([]);
   });
   it("stores relationship descriptions and Markdown context, and confirms relation cards atomically",async()=>{
     const storage=new Map<string,string>(),api=createPreviewApi({getItem:k=>storage.get(k)||null,setItem:(k,v)=>{storage.set(k,v)}},0);
     const member=await api.mutate({type:"bot.create",description:"帮我开发网页"});const bot=member.created_id!;
     const created=await api.mutate({type:"project.create",data:{name:"共享项目",description:"短简介",context_note:"# 公共信息\n目录 /docs",member_relations:[{bot_id:bot,relation_description:"部署"}]}});const p=created.projects.at(-1)!;
-    expect(p.context_note).toContain("目录 /docs");expect(created.bots.find(b=>b.bot_id===bot)?.memory).toContain("部署");
+    expect(p.context_note).toContain("目录 /docs");expect(created.bots.find(b=>b.bot_id===bot)?.project_relations?.[0].relation_description).toBe("部署");
     const time=new Date().toISOString(),session_id="a".repeat(32);await api.mutate({type:"session.create",session:{session_id,bot_id:bot,title:"新会话",updated_at:time,last_message_at:time,last_message_preview:"",status:"idle",unread_count:0,needs_you:false,messages:[]}});
     const send=async(content:string)=>{const state=await api.send({session_id,content,agent_id:""},()=>{});const message=state.sessions.find(s=>s.session_id===session_id)!.messages.at(-1)!;return {...message.question_card!.relation!,ref:decisionRef(message)!};};
     let proposal=await send("帮我负责 PaiCo Web 的接口开发");expect(proposal.action).toBe("link_existing");expect((await api.load()).projects.find(p=>p.code==="P-003")?.bot_ids).not.toContain(bot);
     const linked=await api.mutate({...proposal.ref,type:"project.relation.answer",session_id,proposal_id:proposal.proposal_id,choice:"link_existing"});expect(linked.projects.find(p=>p.code==="P-003")?.members?.find(m=>m.bot_id===bot)?.relation_description).toContain("接口开发");
-    proposal=await send("退出 PaiCo Web");const unlinked=await api.mutate({...proposal.ref,type:"project.relation.answer",session_id,proposal_id:proposal.proposal_id,choice:"unlink"});expect(unlinked.bots.find(b=>b.bot_id===bot)?.memory).toContain("[P-003] 已不再参与");
+    proposal=await send("退出 PaiCo Web");const unlinked=await api.mutate({...proposal.ref,type:"project.relation.answer",session_id,proposal_id:proposal.proposal_id,choice:"unlink"});expect(unlinked.bots.find(b=>b.bot_id===bot)?.project_relations?.some(r=>r.code==="P-003")).toBe(false);
     proposal=await send("负责 PaiCo Server 的测试");const duplicate=await api.mutate({...proposal.ref,type:"project.relation.answer",session_id,proposal_id:proposal.proposal_id,choice:"create_and_link"});expect(duplicate.projects.at(-1)?.code).toBe("P-005");expect(duplicate.sessions.find(s=>s.session_id===session_id)?.needs_you).toBe(false);
   });
   it("does not turn a discussion about creating a project group into a pending decision",async()=>{
@@ -377,7 +377,7 @@ describe("workspace mutations", () => {
     const retained = reduceWorkspace(start, answer);
     expect(retained.sessions.find(s => s.session_id === session.session_id)?.needs_you).toBe(true);
   });
-  it("confirmed Skill deletion detaches every Bot without deleting memory", () => {
+  it("confirmed Skill deletion detaches every Bot without changing the persona", () => {
     const s = previewSeed(),
       next = reduceWorkspace(s, {
         type: "skill.delete",
@@ -389,7 +389,7 @@ describe("workspace mutations", () => {
     expect(next.bots.every((x) => !x.skill_ids.includes("skill-docs"))).toBe(
       true,
     );
-    expect(next.bots.map((x) => x.memory)).toEqual(s.bots.map((x) => x.memory));
+    expect(next.bots.map((x) => x.soul)).toEqual(s.bots.map((x) => x.soul));
     expect(next.workers).toEqual(s.workers);
   });
   it("allows member removal without touching projects; only secretary protected", () => {

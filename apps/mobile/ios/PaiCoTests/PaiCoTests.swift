@@ -4943,23 +4943,25 @@ final class PaiCoTests: XCTestCase {
                 return (200, Data((ready + ": keepalive\n\n" + frame("100") + frame("99") + frame("101", "other")).utf8))
             case 2:
                 XCTAssertEqual(request.value(forHTTPHeaderField: "Last-Event-ID"), "99")
-                return (200, Data((ready + frame("100") + frame("98")).utf8))
+                return (200, Data((ready + frame("100") + frame("98") + "event: resync-required\ndata: {}\n\n").utf8))
             default:
-                XCTAssertEqual(request.value(forHTTPHeaderField: "Last-Event-ID"), "98")
+                XCTAssertNil(request.value(forHTTPHeaderField: "Last-Event-ID"))
                 return (401, Data())
             }
         }
-        var ids: [String] = [], readyCount = 0, expired = false
+        var ids: [String] = [], readyCount = 0, resyncCount = 0, expired = false
         let stream = NotificationStream(gateway: gateway, transport: MockProtocol.session())
         await stream.run(token: "fixture-token", userID: "owner", expiresAt: .distantFuture) { signal in
             switch signal {
             case .ready: readyCount += 1
+            case .resyncRequired: resyncCount += 1
             case .changed(let event): ids.append(event.event_id)
             case .expired: expired = true
             case .disconnected: break
             }
         }
         XCTAssertEqual(readyCount, 2)
+        XCTAssertEqual(resyncCount, 1)
         XCTAssertEqual(ids, ["100", "99", "98"])
         XCTAssertTrue(expired)
     }
@@ -11282,19 +11284,19 @@ final class MemorySaveHintTests: XCTestCase {
         XCTAssertEqual(app.memorySaveHint(for: "session-a")?.label(chinese: true), "已保存 14 条长期记忆")
         XCTAssertNil(app.lastNotificationEventID)
         await app.receiveWorkspaceEvent(try makeEvent(payload: ["session_id": "session-a", "status": "saved",
-                                                               "changed": true, "count": 1, "summary": "已更新长期记忆"]))
-        XCTAssertEqual(app.memorySaveHint(for: "session-a"), .saved(summary: "已更新长期记忆", count: 1, operation: "update"))
+                                                               "changed": true, "count": 1, "operation": "update", "summary": "已更新长期记忆"]))
+        XCTAssertEqual(app.memorySaveHint(for: "session-a"), .saved(count: 1, operation: "update"))
         for (op, zh, en) in [("add", "已保存 1 条长期记忆", "1 long-term memory saved"),
                              ("update", "已更新长期记忆", "Memory updated"), ("forget", "已移除长期记忆", "Memory removed")] {
             await app.receiveWorkspaceEvent(try makeEvent(payload: ["session_id": "session-a", "status": "saved",
                 "changed": true, "count": 1, "operation": op, "summary": "Memory saved."]))
             XCTAssertEqual(app.memorySaveHint(for: "session-a")?.label(chinese: true), zh)
-            XCTAssertEqual(app.memorySaveHint(for: "session-a")?.label(chinese: false, accessible: true), en)
+            XCTAssertEqual(app.memorySaveHint(for: "session-a")?.label(chinese: false), en)
         }
         await app.receiveWorkspaceEvent(try makeEvent(payload: ["session_id": "session-a", "status": "saved",
-            "changed": true, "count": 1, "summary": "Long-term memory removed."]))
+            "changed": true, "count": 1, "operation": "forget", "summary": "Long-term memory removed."]))
         XCTAssertEqual(app.memorySaveHint(for: "session-a")?.label(chinese: false), "2 memories removed")
-        for (status, label) in [("noop", "内容相同"), ("rejected", "长期记忆未写入：内容相同")] {
+        for (status, label) in [("noop", "长期记忆未变化"), ("rejected", "长期记忆未写入")] {
             await app.receiveWorkspaceEvent(try makeEvent(payload: [
                 "session_id": "session-a", "status": status, "changed": false, "summary": "内容相同"
             ]))
@@ -11304,12 +11306,35 @@ final class MemorySaveHintTests: XCTestCase {
         XCTAssertTrue(app.memorySaveHints.isEmpty)
     }
 
-    func testMemoryChange() throws {
-        let at = "2026-12-20T02:00:00.123456+00:00"
-        XCTAssertTrue(MemoryChange(at: at, source: "chat").label(chinese: true)?.hasSuffix("对话保存") == true)
-        XCTAssertTrue(MemoryChange(at: at, source: "upkeep").label(chinese: false)?.hasSuffix("Auto-organized") == true)
-        XCTAssertNil(MemoryChange(at: at, source: "device").label(chinese: false))
-        XCTAssertNil(MemoryChange(at: "", source: "chat").label(chinese: true))
+    @MainActor func testMixedWorkspaceDropsLegacyMemory() throws {
+        let marker = UUID().uuidString
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let app = AppState(preferences: Preferences(defaults: storage.defaults), store: MemoryStore(), storage: storage)
+        app.conversations = [Conversation(id: "s", botID: "b", title: "History")]
+        app.setDraftText("draft", sessionID: "s")
+        let bot: [String: Any] = ["id": "b", "name": "Name", "persona": "", "skill_ids": ["skill"],
+                                  "memory": marker, "memory_change": ["at": marker, "source": "chat"],
+                                  "last_memory_upkeep_at": marker]
+        let detail = try JSONDecoder().decode(Bot.self, from: MockProtocol.json(bot))
+        XCTAssertFalse(String(decoding: try JSONEncoder().encode(detail), as: UTF8.self).contains(marker))
+        var full: [String: Any] = ["cursor": "a", "bots": [bot]]
+        full["skills"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode([Skill(id: "skill")]))
+        for key in ["groups", "tasks", "projects", "nodes", "workers", "sessions"] { full[key] = [] }
+        for data in [full, ["cursor": "b", "bots": [bot]], ["cursor": "c"]] {
+            let page = try JSONDecoder().decode(Repository.Snapshot.self, from: MockProtocol.json(data))
+            app.workspace = page.applying(to: app.workspace)
+            XCTAssertEqual(app.workspace.botDetails["b"]?.skills, ["skill"])
+            XCTAssertFalse(String(reflecting: app.syncBase).contains(marker))
+        }
+        let event = try makeEvent(payload: ["session_id": "session-a", "status": "saved", "changed": true,
+                                            "summary": marker, "text": marker, "delta": marker, "operation": marker])
+        XCTAssertFalse(String(reflecting: event).contains(marker))
+        app.applyMemorySaveStatusEvent(event)
+        XCTAssertFalse(String(reflecting: app.memorySaveHints).contains(marker))
+        XCTAssertFalse(storage.defaults.dictionaryRepresentation().description.contains(marker))
+        XCTAssertEqual(app.draftText(for: "s"), "draft")
+        XCTAssertEqual(app.conversations.first?.title, "History")
+        app.clearMemorySaveHints()
     }
 
     func testMemorySaveStatusPayloadDecoding() throws {
@@ -11327,7 +11352,7 @@ final class MemorySaveHintTests: XCTestCase {
         XCTAssertEqual(saved.payload.status, "saved")
         XCTAssertEqual(saved.payload.changed, true)
         XCTAssertEqual(saved.payload.count, 2)
-        XCTAssertEqual(saved.payload.summary, "新增：长期规则；更正：旧偏好")
+        XCTAssertFalse(String(reflecting: saved).contains("新增：长期规则"))
         XCTAssertNil(saved.payload.notification)
         XCTAssertNil(saved.payload.toast)
 
@@ -11340,7 +11365,6 @@ final class MemorySaveHintTests: XCTestCase {
         XCTAssertEqual(saving.payload.changed, false)
         XCTAssertNil(saving.payload.session_id)
         XCTAssertNil(saving.payload.count)
-        XCTAssertNil(saving.payload.summary)
     }
 
     @MainActor func testMemorySaveSavingToSavedAutoClearsAndRemainsTransient() async throws {
@@ -11372,7 +11396,7 @@ final class MemorySaveHintTests: XCTestCase {
             "bot_id": "bot-1", "session_id": "session-a", "status": "saved",
             "changed": true, "count": 2, "summary": "新增：长期规则；更正：旧偏好"
         ]))
-        XCTAssertEqual(app.memorySaveHint(for: "session-a"), .saved(summary: "新增：长期规则；更正：旧偏好", count: 2))
+        XCTAssertEqual(app.memorySaveHint(for: "session-a"), .saved(count: 2))
         XCTAssertTrue(app.pendingNotifications.isEmpty)
         XCTAssertTrue(app.operationToasts.isEmpty)
 
@@ -11439,7 +11463,7 @@ final class MemorySaveHintTests: XCTestCase {
             "bot_id": "bot-1", "session_id": "session-replace", "status": "saved", "changed": true, "count": 1, "summary": "保留新状态"
         ]))
         try await Task.sleep(for: .milliseconds(140))
-        XCTAssertEqual(app.memorySaveHint(for: "session-replace"), .saved(summary: "保留新状态", count: 1))
+        XCTAssertEqual(app.memorySaveHint(for: "session-replace"), .saved(count: 1))
         app.clearMemorySaveHints()
     }
 
@@ -11457,14 +11481,14 @@ final class MemorySaveHintTests: XCTestCase {
         ]))
 
         XCTAssertEqual(app.memorySaveHint(for: "session-a"), .saving)
-        XCTAssertEqual(app.memorySaveHint(for: "session-b"), .saved(summary: "仅会话 B", count: 1))
+        XCTAssertEqual(app.memorySaveHint(for: "session-b"), .saved(count: 1))
         XCTAssertNil(app.memorySaveHint(for: "session-c"))
 
         await app.receiveWorkspaceEvent(try makeEvent(id: "32", resourceID: "session-a", payload: [
             "bot_id": "bot-1", "session_id": "session-a", "status": "idle", "changed": false
         ]))
         XCTAssertNil(app.memorySaveHint(for: "session-a"))
-        XCTAssertEqual(app.memorySaveHint(for: "session-b"), .saved(summary: "仅会话 B", count: 1))
+        XCTAssertEqual(app.memorySaveHint(for: "session-b"), .saved(count: 1))
         app.clearMemorySaveHints()
     }
 
@@ -11572,11 +11596,7 @@ final class MemorySaveHintTests: XCTestCase {
 
         await app.startPreview(includeMemoryHint: true)
         XCTAssertEqual(app.memorySaveHint(for: "preview-memory-saving"), .saving)
-        if case .saved(let summary, _, _) = app.memorySaveHint(for: "preview-memory-saved") {
-            XCTAssertFalse((summary ?? "").isEmpty)
-        } else {
-            XCTFail("Expected saved memory hint in preview fixture")
-        }
+        XCTAssertEqual(app.memorySaveHint(for: "preview-memory-saved"), .saved(count: 1))
         XCTAssertNil(app.memorySaveHint(for: "preview-memory-idle"))
         XCTAssertTrue(app.pendingNotifications.isEmpty)
         await app.signOut()

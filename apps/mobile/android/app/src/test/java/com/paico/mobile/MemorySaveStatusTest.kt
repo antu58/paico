@@ -13,43 +13,38 @@ import java.net.InetSocketAddress
 import java.util.concurrent.atomic.AtomicInteger
 
 class MemorySaveStatusTest {
-    @Test fun operationAndProvenance() = runBlocking {
+    @Test fun operationOnly() = runBlocking {
         val tracker = MemorySaveStatusTracker(this) {}
         for ((op, zh, en) in listOf(Triple("add", "已保存 1 条长期记忆", "1 long-term memory saved"),
             Triple("update", "已更新长期记忆", "Memory updated"), Triple("forget", "已移除长期记忆", "Memory removed"))) {
-            val event = memorySaveStatusEvent("s", "saved", count = 1, summary = "Memory saved.")
+            val event = memorySaveStatusEvent("s", "saved", count = 1)
             event.payload.addProperty("operation", op)
             tracker.accept(event)
             assertEquals(zh, tracker.current["s"]?.label(false))
             assertEquals(en, tracker.current["s"]?.accessibilityLabel(true))
         }
-        tracker.accept(memorySaveStatusEvent("s", "saved", count = 1, summary = "Long-term memory removed."))
+        tracker.accept(memorySaveStatusEvent("s", "saved", count = 1).also { it.payload.addProperty("operation", "forget") })
         assertEquals("2 memories removed", tracker.current["s"]?.label(true))
         tracker.clearAll()
-        fun change(source: String) = Bot.from(json("memory_change" to json("at" to "2026-12-20T02:00:00.123456+00:00", "source" to source))).memory_change!!
-        assertTrue(change("chat").label(false)!!.endsWith("对话保存"))
-        assertTrue(change("upkeep").label(true)!!.endsWith("Auto-organized"))
-        assertNull(change("device").label(true))
-        assertNull(Bot.from(json()).memory_change)
     }
 
-    @Test fun burstMergesMatchingSuccessesOnlyAndKeepsReasonsTransient() = runBlocking {
+    @Test fun burstMergesMatchingSuccessesWithoutSummaries() = runBlocking {
         val tracker = MemorySaveStatusTracker(this) {}
-        repeat(14) { tracker.accept(memorySaveStatusEvent("s", "saved", count = 1, summary = "已保存长期记忆")) }
+        repeat(14) { tracker.accept(memorySaveStatusEvent("s", "saved", count = 1)) }
         assertEquals("已保存 14 条长期记忆", tracker.current["s"]?.label(false))
-        tracker.accept(memorySaveStatusEvent("s", "saved", count = 1, summary = "已更新长期记忆"))
+        tracker.accept(memorySaveStatusEvent("s", "saved", count = 1).also { it.payload.addProperty("operation", "update") })
         assertEquals(1, tracker.current["s"]?.count)
         assertEquals("Memory updated", tracker.current["s"]?.label(true))
-        tracker.accept(memorySaveStatusEvent("s", "noop", summary = "内容相同"))
-        assertEquals("内容相同", tracker.current["s"]?.label(false))
-        tracker.accept(memorySaveStatusEvent("s", "rejected", summary = "等待结果"))
-        assertEquals("长期记忆未写入：等待结果", tracker.current["s"]?.label(false))
+        tracker.accept(memorySaveStatusEvent("s", "noop"))
+        assertEquals("长期记忆未变化", tracker.current["s"]?.label(false))
+        tracker.accept(memorySaveStatusEvent("s", "rejected"))
+        assertEquals("长期记忆未写入", tracker.current["s"]?.label(false))
         tracker.clearSession("s")
         assertTrue(tracker.current.isEmpty())
     }
 
 
-    @Test fun savingThenSavedAutoClearsAndRetainsAccessibilitySummary() = runBlocking {
+    @Test fun savingThenSavedAutoClearsAndAnnouncesCountOnly() = runBlocking {
         assertEquals(90_000L, MemorySaveStatusTracker.SAVING_FALLBACK_MILLIS)
         assertEquals(3_000L, MemorySaveStatusTracker.SAVED_AUTO_CLEAR_MILLIS)
 
@@ -78,7 +73,6 @@ class MemorySaveStatusTest {
                     changed = true,
                     botId = "bot-1",
                     count = 2,
-                    summary = "新增：长期规则；更正：旧偏好",
                     id = "2"
                 )
             )
@@ -89,7 +83,7 @@ class MemorySaveStatusTest {
         assertEquals(2, saved.count)
         assertEquals("已保存 2 条长期记忆", saved.label(false))
         assertEquals("2 long-term memories saved", saved.label(true))
-        assertEquals("已保存 2 条长期记忆：新增：长期规则；更正：旧偏好", saved.accessibilityLabel(false))
+        assertEquals("已保存 2 条长期记忆", saved.accessibilityLabel(false))
         assertEquals("2 long-term memories saved", saved.accessibilityLabel(true))
 
         delay(220L)
@@ -165,7 +159,7 @@ class MemorySaveStatusTest {
         )
 
         tracker.accept(memorySaveStatusEvent("s-1", "saving", changed = false, botId = "bot-1", id = "1"))
-        tracker.accept(memorySaveStatusEvent("s-2", "saved", changed = true, botId = "bot-2", count = 1, summary = "偏好", id = "2"))
+        tracker.accept(memorySaveStatusEvent("s-2", "saved", changed = true, botId = "bot-2", count = 1, id = "2"))
 
         assertEquals(MemorySavePhase.Saving, state["s-1"]?.phase)
         assertEquals(MemorySavePhase.Saved, state["s-2"]?.phase)
@@ -234,14 +228,14 @@ class MemorySaveStatusTest {
                         )
                     ).toString()
                     exchange.responseBody.write(
-                        ("event: ready\ndata: {\"protocol_version\":1}\n\n" +
+                        ("event: ready\ndata: {\"protocol_version\":1,\"requires_snapshot\":true}\n\n" +
                             "id: 101\nevent: memory.save.status\ndata: $data\n\n").toByteArray()
                     )
                     exchange.responseBody.flush()
                     // Hold stream briefly until client receives the saving frame, then EOF to simulate disconnect.
                     runBlocking { withTimeout(3_000) { firstBatchDelivered.await() } }
                 } else {
-                    exchange.responseBody.write("event: ready\ndata: {\"protocol_version\":1}\n\n".toByteArray())
+                    exchange.responseBody.write("event: ready\ndata: {\"protocol_version\":1,\"requires_snapshot\":true}\n\n".toByteArray())
                     exchange.responseBody.flush()
                     runBlocking { withTimeout(3_000) { reconnected.await() } }
                 }

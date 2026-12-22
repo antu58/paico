@@ -143,7 +143,8 @@ struct AcceptedOperation: Decodable {
 }
 
 struct WorkspaceEvent: Decodable, Equatable {
-    struct Payload: Decodable, Equatable {
+    struct Payload: Equatable {
+        var node_id: String?
         var task_id: String?
         var activity_id: String?
         var operation: String?
@@ -161,28 +162,33 @@ struct WorkspaceEvent: Decodable, Equatable {
         var message_id: String?
         var changed: Bool?
         var count: Int?
-        var summary: String?
         var runtime_activity: RuntimeActivity?
 
-        enum CodingKeys: String, CodingKey { case task_id, activity_id, operation, source_node_id, target_node_id, status, kind, session_id, bot_id, turn_id, seq, delta, text, message_id, changed, count, summary, runtime_activity }
-        init(from decoder: Decoder) throws {
+        enum CodingKeys: String, CodingKey { case task_id, activity_id, operation, source_node_id, target_node_id, status, kind, session_id, bot_id, turn_id, seq, delta, text, message_id, changed, count, node_id, runtime_activity }
+        init(from decoder: Decoder, event: String) throws {
+            guard event != "bot.memory.changed" else { return }
             let c = try decoder.container(keyedBy: CodingKeys.self)
-            task_id = try? c.decodeIfPresent(String.self, forKey: .task_id)
-            activity_id = try? c.decodeIfPresent(String.self, forKey: .activity_id)
-            operation = try c.decodeIfPresent(String.self, forKey: .operation)
-            source_node_id = try c.decodeIfPresent(String.self, forKey: .source_node_id)
-            target_node_id = try c.decodeIfPresent(String.self, forKey: .target_node_id)
             session_id = try? c.decodeIfPresent(String.self, forKey: .session_id)
             bot_id = try? c.decodeIfPresent(String.self, forKey: .bot_id)
+            operation = try c.decodeIfPresent(String.self, forKey: .operation)
+            status = try? c.decodeIfPresent(String.self, forKey: .status)
+            changed = try? c.decodeIfPresent(Bool.self, forKey: .changed)
+            count = try? c.decodeIfPresent(Int.self, forKey: .count)
+            if event == "memory.save.status" {
+                if !["add", "update", "forget"].contains(operation) { operation = nil }
+                if !["saving", "saved", "idle", "noop", "rejected"].contains(status) { status = nil }
+                return
+            }
+            node_id = try? c.decodeIfPresent(String.self, forKey: .node_id)
+            task_id = try? c.decodeIfPresent(String.self, forKey: .task_id)
+            activity_id = try? c.decodeIfPresent(String.self, forKey: .activity_id)
+            source_node_id = try c.decodeIfPresent(String.self, forKey: .source_node_id)
+            target_node_id = try c.decodeIfPresent(String.self, forKey: .target_node_id)
             turn_id = try? c.decodeIfPresent(String.self, forKey: .turn_id)
             seq = try? c.decodeIfPresent(Int.self, forKey: .seq)
             delta = try? c.decodeIfPresent(String.self, forKey: .delta)
             text = try? c.decodeIfPresent(String.self, forKey: .text)
-            status = try? c.decodeIfPresent(String.self, forKey: .status)
             message_id = try? c.decodeIfPresent(String.self, forKey: .message_id)
-            changed = try? c.decodeIfPresent(Bool.self, forKey: .changed)
-            count = try? c.decodeIfPresent(Int.self, forKey: .count)
-            summary = try? c.decodeIfPresent(String.self, forKey: .summary)
             runtime_activity = try? c.decodeIfPresent(RuntimeActivity.self, forKey: .runtime_activity)
             if c.contains(.kind) {
                 if c.contains(.status) { notification = try? UserNotification(from: decoder) }
@@ -197,6 +203,19 @@ struct WorkspaceEvent: Decodable, Equatable {
     var resource_id: String
     var occurred_at: String
     var payload: Payload
+
+    enum CodingKeys: CodingKey { case event_id, type, user_id, resource_type, resource_id, occurred_at, payload }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        event_id = try c.decode(String.self, forKey: .event_id)
+        type = try c.decode(String.self, forKey: .type)
+        user_id = try c.decode(String.self, forKey: .user_id)
+        resource_type = try c.decode(String.self, forKey: .resource_type)
+        resource_id = try c.decode(String.self, forKey: .resource_id)
+        occurred_at = try c.decode(String.self, forKey: .occurred_at)
+        payload = try Payload(from: c.superDecoder(forKey: .payload), event: type)
+    }
+
     var refreshesProjects: Bool {
         resource_type == "project" || resource_type == "task" || ["worker.updated", "project.updated", "task.updated", "question.updated"].contains(type)
     }
@@ -209,9 +228,8 @@ struct WorkspaceEvent: Decodable, Equatable {
 /// `memory.save.status` events. Never persisted or mirrored to notifications.
 enum MemorySaveHint: Equatable {
     case saving
-    case saved(summary: String?, count: Int? = nil, operation: String? = nil)
-    case noop(String?)
-    case rejected(String?)
+    case saved(count: Int?, operation: String? = nil)
+    case noop, rejected
 
     var isSaving: Bool { self == .saving }
     var isSaved: Bool {
@@ -219,13 +237,12 @@ enum MemorySaveHint: Equatable {
         return false
     }
 
-    func label(chinese: Bool, accessible: Bool = false) -> String {
+    func label(chinese: Bool) -> String {
         switch self {
         case .saving: return chinese ? "正在保存记忆…" : "Saving memory…"
-        case .noop(let summary): return chinese ? summary ?? "长期记忆未变化" : "No memory changes"
-        case .rejected(let summary):
-            return chinese ? "长期记忆未写入" + (summary.map { "：" + $0 } ?? "") : "Memory not saved. Check the save conditions."
-        case .saved(let summary, let count, let operation):
+        case .noop: return chinese ? "长期记忆未变化" : "No memory changes"
+        case .rejected: return chinese ? "长期记忆未写入" : "Memory not saved."
+        case .saved(let count, let operation):
             let n = count ?? 1
             let label: String
             switch operation {
@@ -234,10 +251,6 @@ enum MemorySaveHint: Equatable {
             case "update": label = n == 1 ? (chinese ? "已更新长期记忆" : "Memory updated")
                 : (chinese ? "已更新 \(n) 条长期记忆" : "\(n) memories updated")
             default: label = chinese ? "已保存 \(n) 条长期记忆" : "\(n) long-term \(n == 1 ? "memory" : "memories") saved"
-            }
-            if accessible, operation == nil, let summary, !label.contains(summary),
-               chinese || summary.range(of: "[一-鿿]", options: .regularExpression) == nil {
-                return label + (chinese ? "：" : ": ") + summary
             }
             return label
         }
@@ -402,7 +415,7 @@ struct LiveChatStreams: Equatable {
 }
 
 enum NotificationSignal {
-    case ready, changed(WorkspaceEvent), disconnected, expired
+    case ready, changed(WorkspaceEvent), resyncRequired, disconnected, expired
 }
 
 struct NotificationStream {
@@ -474,14 +487,17 @@ struct NotificationStream {
                             await onViewReady?(view)
                             await signal(.ready) // Pub/Sub has no replay, even with Last-Event-ID.
                         } else if frame.event == "resync-required" {
-                            await signal(.ready)
+                            lastEventID = nil
+                            order.removeAll()
+                            seen.removeAll()
+                            await signal(.resyncRequired)
                             break
                         } else if ready, let event = try? JSONDecoder().decode(WorkspaceEvent.self, from: Data(frame.data.utf8)),
                                   event.type == frame.event, event.user_id == userID,
                                   let id = frame.id, id == event.event_id,
                                   !id.isEmpty, id.utf8.allSatisfy({ (48...57).contains($0) }),
                                   seen.insert(id).inserted {
-                            if event.type != "memory.save.status" { lastEventID = id }
+                            if event.type != "memory.save.status" && event.type != "bot.memory.changed" { lastEventID = id }
                             order.append(id)
                             if order.count > 2048 { seen.remove(order.removeFirst()) }
                             await signal(.changed(event))

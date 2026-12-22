@@ -77,8 +77,6 @@ export type Bot = ChatDefaults & {
   avatar_filename?:string;
   color: string;
   soul: string;
-  memory: string;
-  memory_change?: {at: string; source: "chat" | "upkeep"} | null;
   skill_ids: string[];
   connectors?: MemberConnector[];
 };
@@ -398,7 +396,7 @@ export type ScheduledTask = {
 export type ScheduleLimits = { max_active: number; min_interval_hours: number };
 export const defaultScheduleLimits: ScheduleLimits = { max_active: 20, min_interval_hours: 12 };
 export type Workspace = {
-  default_upload_node_id?: string;
+  default_upload_node_id?: string | null;
   cloud_setup?: CloudSetup | null;
   account: Account | null;
   profile?: UserProfile;
@@ -493,6 +491,8 @@ export type ActiveChatStream = { session_id: string; bot_id: string; turn_id: st
 export type TokenUsageGroup = {id: string; name: string; total_tokens: number; models: {model: string; series: string; total_tokens: number}[]};
 export type TokenUsage = {total_tokens?: number; bots: TokenUsageGroup[]; nodes: TokenUsageGroup[]};
 export interface SkiffApi extends MemberConnectorApi, CloudExecutionApi, DeviceToolsApi {
+  readHostMemory?: import("./hostMemory").ReadHostMemory;
+  readonly hosts?: import("./hostSync").HostSync;
   tokenUsage(days: number, signal: AbortSignal): Promise<TokenUsage>;
   mcp: import("./mcp").McpClient;
   secrets: import("./secrets").SecretClient;

@@ -1,0 +1,133 @@
+import SwiftUI
+import XCTest
+@testable import PaiCo
+
+final class HostSetupTests: XCTestCase {
+    func testFirstPaiSubmission() {
+        let draft = FirstPaiDraft()
+        XCTAssertEqual(draft.name, "")
+        draft.name = " \t\n"
+        draft.submit { _ in XCTFail() }
+        XCTAssertFalse(draft.pending)
+        draft.name = "  小林  "
+        var names: [String] = []
+        draft.submit { names.append($0) }
+        draft.submit { names.append($0) }
+        XCTAssertEqual(names, ["小林"])
+        XCTAssertTrue(draft.pending)
+        draft.creationRejected()
+        XCTAssertTrue(draft.rejected)
+        draft.submit { names.append($0) }
+        XCTAssertEqual(names, ["小林", "小林"])
+        XCTAssertFalse(draft.rejected)
+        XCTAssertEqual(FirstPaiDraft().name, "")
+    }
+
+    @MainActor func testHostViews() async throws {
+        XCTAssertTrue(SkiffStorage.current.isIsolated)
+        let p = Preferences(defaults: SkiffStorage(mode: .isolatedFresh).defaults)
+        if !UIApplication.shared.connectedScenes.contains(where: { $0.activationState == .foregroundActive }) {
+            let active = expectation(forNotification: UIScene.didActivateNotification, object: nil)
+            await fulfillment(of: [active], timeout: 15)
+        }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previous = scene.windows.first { $0.isKeyWindow }
+        let window = UIWindow(windowScene: scene)
+        defer { window.isHidden = true; previous?.makeKeyAndVisible() }
+
+        func show<Content: View>(_ view: Content) {
+            window.rootViewController = UIHostingController(rootView: view.environmentObject(p)
+                .environment(\.locale, p.locale).tint(SkiffTheme.accent))
+            window.makeKeyAndVisible()
+        }
+
+        func capture(_ title: String) async throws {
+            try await Task.sleep(for: .milliseconds(300))
+            let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                XCTAssertTrue(window.drawHierarchy(in: window.bounds, afterScreenUpdates: true))
+            }
+            let shot = XCTAttachment(image: image)
+            shot.name = "713-\(p.language.rawValue)-\(title)"
+            shot.lifetime = .keepAlways
+            add(shot)
+        }
+
+        for language in [Language.zh, .en] {
+            p.language = language
+            let tablet = UIDevice.current.userInterfaceIdiom == .pad
+            window.overrideUserInterfaceStyle = p.chinese == tablet ? .dark : .light
+            let link = try Gateway("https://gateway.example.org").downloadPage
+            show(NavigationStack { HostSetup(downloadPage: link, refresh: { XCTFail() }) })
+            try await capture("choices")
+            show(NavigationStack { HostSetup(addingDevice: true, downloadPage: link, refresh: { XCTFail() }) })
+            try await capture("add")
+            show(NavigationStack { HostGuide(kind: .computer, downloadPage: link, refresh: { XCTFail() }) })
+            try await capture("computer")
+            show(NavigationStack { HostGuide(kind: .server, downloadPage: nil, refresh: { XCTFail() }) })
+            try await capture("server")
+            show(HostWaitingView(reason: p.chinese ? .loading : .failed, refresh: { XCTFail() }))
+            try await capture("checking")
+            show(HostWaitingView(reason: p.chinese ? .offline("Home Studio") : .needsAgent("Home Studio"), refresh: { XCTFail() }))
+            try await capture("waiting")
+            let draft = FirstPaiDraft()
+            if !p.chinese {
+                draft.name = "Robin"
+                draft.creationRejected()
+            }
+            show(FirstPaiForm(draft: draft, host: "Home Studio", create: { _ in XCTFail() }))
+            try await capture("first")
+        }
+
+        let probe = MemoryProbe()
+        let workspace = HostExample.connected()
+        func update(_ revision: String, online: Bool = true) async throws {
+            try await workspace.refresh { _ in
+                MockProtocol.json(HostExample.page(revision: revision, online: online))
+            }
+        }
+        try await update("0", online: false)
+        show(PaiMemorySheet(workspace: workspace, botID: HostExample.bot, fetch: probe.read)
+            .environment(\.scenePhase, .active))
+        try await capture("offline")
+        XCTAssertEqual(probe.loads, 0)
+        try await update("0")
+        try await capture("loading")
+        let pending = try XCTUnwrap(probe.pending)
+        try await update("1")
+        try await capture("current")
+        pending.resume(returning: "Stale content")
+        try await capture("late-return")
+        XCTAssertTrue(probe.cancelled)
+        workspace.disconnect()
+        try await capture("disconnected")
+        p.language = .zh
+        window.overrideUserInterfaceStyle = UIDevice.current.userInterfaceIdiom == .pad ? .dark : .light
+        XCTAssertTrue(workspace.receive(.ready, from: HostExample.account))
+        try await update("2")
+        try await capture("empty")
+        try await update("3")
+        try await capture("failed")
+        XCTAssertEqual(probe.loads, 4)
+    }
+}
+
+@MainActor private final class MemoryProbe {
+    var pending: CheckedContinuation<String, Never>?
+    var loads = 0
+    var cancelled = false
+
+    func read(_ path: String) async throws -> Data {
+        let index = loads
+        loads += 1
+        let text: String
+        switch index {
+        case 0:
+            text = await withCheckedContinuation { pending = $0 }
+            cancelled = Task.isCancelled
+        case 1: text = "Keep weekly updates brief."
+        case 2: text = "  "
+        default: throw URLError(.timedOut)
+        }
+        return MockProtocol.json(["host_node_id": "desk", "host_epoch": 1, "host_revision": String(index), "content": text])
+    }
+}

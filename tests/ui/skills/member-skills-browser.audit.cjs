@@ -29,6 +29,7 @@ async function audit(page, scene, width, theme, lang) {
     bot.name = t("艾拉", "Ella");
     bot.summary = t("你的默认派派与个人工作台总入口", "Your personal workspace assistant");
     bot.memory_change = {at: stamp, source: "chat"};
+    bot.memory = "W1-private-713";
     state.cloud_setup = {auth_mode:"platform", user_managed_models:false, setup_required:false};
     if (theme === "dark") {
       bot.skill_ids = [skill.id];
@@ -152,6 +153,8 @@ async function audit(page, scene, width, theme, lang) {
         const model = panel.locator(".cloud-choice");
         const projects = panel.locator(".pai-projects button");
         await projects.first().waitFor();
+        assert.equal(await panel.locator(".memory-change").count(), 0);
+        assert(!(await panel.innerText()).includes("W1-private-713"));
         assert.equal(await projects.count(), 4);
         assert.equal(await panel.locator(".pai-project-title small").textContent(), "4");
         assert.equal(await panel.locator(".pai-config .section-empty").count(), 0);

@@ -635,7 +635,11 @@ class AuthClient(val gateway: Gateway, private val store: SessionStore, transpor
         val preference = method == "PATCH" && (path == "/api/v1/cloud/preferences" ||
             path == "/api/v1/me/profile" && body?.has("preferred_timezone") == true ||
             path.startsWith("/api/v1/bots/") && body?.has("chat") == true)
-        return apiRequest(path, method, body, if (path.nodeMaintenance() || preference) ownerGeneration else null)
+        val memoryRead = method == "GET" && path.startsWith("/api/v1/bots/") && path.substringBefore('?').endsWith("/memory")
+        val owner = if (path.nodeMaintenance() || preference || memoryRead) ownerGeneration else null
+        val result = apiRequest(path, method, body, owner)
+        if (memoryRead && owner != ownerGeneration) throw SessionExpired()
+        return result
     }
 
     private suspend fun apiRequest(path: String, method: String, body: JsonObject?, owner: Long?): JsonElement {

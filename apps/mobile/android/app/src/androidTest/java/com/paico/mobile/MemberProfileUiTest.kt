@@ -287,13 +287,13 @@ class MemberProfileUiTest {
         }
     }
 
-    @Test fun memoryChangeInMemberProfile() {
+    @Test fun memberProfileOmitsMemoryChange() {
         val model = init()
         openInfo(model, "bot-1", "s-1")
-        compose.onNodeWithText("Auto-organized", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("Auto-organized", substring = true).assertDoesNotExist()
         shot("memory-en-dark")
         compose.runOnIdle { model.changeLanguage(Language.zh); model.changeAppearance(Appearance.light) }
-        compose.onNodeWithText("自动整理", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("自动整理", substring = true).assertDoesNotExist()
         shot("memory-zh-light")
     }
 

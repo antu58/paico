@@ -16,25 +16,13 @@ data class CloudUsage(val quota_bytes:Long, val bot_used_bytes:Long, val worker_
     }
 }
 data class Account(val subject: String, val user_id: String, val email: String = "", val cloud_storage: CloudUsage? = null)
-data class MemoryChange(val at: String, val source: String) {
-    fun label(english: Boolean): String? {
-        val time = messageTime(at, today = java.time.LocalDate.now(), english = english, compact = true) ?: return null
-        val origin = when (source) {
-            "chat" -> if (english) "Saved in chat" else "对话保存"
-            "upkeep" -> if (english) "Auto-organized" else "自动整理"
-            else -> return null
-        }
-        return if (english) "Memory: $time · $origin" else "记忆更新：$time · $origin"
-    }
-}
 data class Bot(val id: String, val name: String, val persona: String = "",
-               val memory: String = "", val skills: Set<String> = emptySet(), val kind: String = "project",
+               val skills: Set<String> = emptySet(), val kind: String = "project",
                val role_type: String = "general",
                val avatar: String = "", val avatar_file_id: String = "", val avatar_filename: String = "",
                val last_engine: String? = null, val last_node_id: String? = null,
                val summary: String = "", val project_relations: List<ProjectRelation> = emptyList(),
-               val connectors: List<Connector> = emptyList(), val chat_engine:String = "", val chat_model:String = "", val chat_thinking:String = "", val deletingAt:String = "", val chat: CloudSelection? = null,
-               val memory_change: MemoryChange? = null) {
+               val connectors: List<Connector> = emptyList(), val chat_engine:String = "", val chat_model:String = "", val chat_thinking:String = "", val deletingAt:String = "", val chat: CloudSelection? = null) {
     val avatarId get() = if (protected && avatar.isBlank()) SoftAvatarCatalog.ELLA_ID else avatar
     val protected get() = kind == "secretary"
     fun displayName(english: Boolean): String =
@@ -45,8 +33,7 @@ data class Bot(val id: String, val name: String, val persona: String = "",
         fun from(row: JsonObject) = Bot(
             id = row.str("id"), name = row.str("name"), persona = row.str("persona"),
             kind = row.str("kind", "project"), role_type = row.str("role_type", "general"),
-            memory_change = row.obj("memory_change")?.let { MemoryChange(it.str("at"), it.str("source")) },
-            memory = row.str("memory"), skills = row.strings("skill_ids").toSet(),
+            skills = row.strings("skill_ids").toSet(),
             avatar = row.str("avatar"), avatar_file_id = row.str("avatar_file_id"), avatar_filename = row.str("avatar_filename"),
             last_engine = row.str("last_engine").ifBlank { null }, last_node_id = row.str("last_node_id").ifBlank { null },
             summary = row.str("summary"), project_relations = row.rows("project_relations").map(ProjectRelation::from),

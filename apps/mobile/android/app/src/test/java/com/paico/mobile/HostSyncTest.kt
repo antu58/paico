@@ -1,0 +1,234 @@
+package com.paico.mobile
+
+import com.google.gson.JsonObject
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.*
+import org.junit.Test
+
+class HostSyncTest {
+    private val account = HostAccount("test", "owner", 1)
+    private val sync = HostSync(account).apply { foreground(true); connectionReady(true) }
+    private val bot = "b".repeat(32)
+    private val entry = "e".repeat(32)
+    private val marker = "private-" + java.util.UUID.randomUUID()
+    private fun snapshot(
+        cursor: String = "z?=+", type: String = "desktop", host: String = "desk", epoch: Long = 1,
+        configured: Boolean = true, online: Boolean = true, disabled: Boolean = false,
+        complete: Boolean = configured, attached: Boolean = true, permission: Boolean = true,
+        revision: String = "R", availability: String = when {
+            !online -> "host_offline"
+            disabled -> "agent_unavailable"
+            else -> "ready"
+        }
+    ): JsonObject {
+        val ready = configured && online && !disabled
+        val engine = if (type == "cloud") "managed" else "codex"
+        val agent = json("id" to "d".repeat(32), "engine" to engine, "enabled" to !disabled, "ready" to ready,
+            "name" to "Agent", "auth_status" to "authenticated", "model" to "m", "thinking" to "")
+        val probe = json("engine" to engine, "managed" to true, "available" to true, "found" to true,
+            "runnable" to true, "status" to "update_available", "supports_chat" to true,
+            "models" to listOf(json("id" to "m", "supported_thinking_levels" to listOf("low"))))
+        val node = json("node_id" to host, "device_type" to type, "host_protocol" to 1, "owned" to true,
+            "name" to "Computer", "alias" to "Home", "online" to online, "host_attached" to true,
+            "host_revision" to revision, "all_agents_disabled" to disabled, "host_configured" to configured,
+            "host_ready" to ready, "host_bot_ids" to if (complete) listOf(bot) else emptyList(),
+            "capabilities" to json("memory_read" to permission, "chat" to true, "configure_chat" to true),
+            "agents" to listOf(agent), "agent_probes" to listOf(probe),
+            "default_chat_engine" to engine.takeIf { ready })
+        val pai = json("id" to bot, "name" to "Orbit", "kind" to "secretary", "host_node_id" to host, "host_epoch" to epoch,
+            "host_online" to online, "online" to (availability == "ready"), "availability" to availability, "chat" to null,
+            "memory" to marker, "memory_change" to json("at" to marker),
+            "effective_chat" to json("engine" to engine, "model" to "", "source" to "host_default").takeIf { availability == "ready" })
+        return json("cursor" to cursor, "host_schema_version" to 1, "default_upload_node_id" to null, "onboarding" to json(
+            "stage" to if (complete) "complete" else if (configured) "first_pai_required" else "host_required",
+            "ever_configured" to configured, "setup_host_node_id" to host.takeIf { configured },
+            "configured_host_node_ids" to listOfNotNull(host.takeIf { configured }),
+            "ready_host_node_ids" to listOfNotNull(host.takeIf { ready }),
+            "first_bot_id" to bot.takeIf { complete }, "first_session_id" to null, "can_create_first" to (!complete && ready),
+            "extensions" to json("host_acquisition" to true, "unknown" to true, "node_detail" to "true")),
+            "nodes" to listOfNotNull(node.takeIf { attached }), "bots" to listOfNotNull(pai.takeIf { complete }))
+    }
+
+    private fun apply(row: JsonObject) = assertEquals(HostResult.Applied, sync.finish(sync.begin()!!, row))
+    private fun event(type: String) = sync.event(WorkspaceEvent("1", type, bot, json("online" to true)))
+    private fun lease() = sync.memoryLease(bot, null)
+
+    @Test fun independentHostFactsAndNoGuessing() {
+        apply(snapshot(configured = false, attached = false))
+        assertEquals(HostStage.host_required, sync.current!!.onboarding.stage)
+        val legacy = snapshot(configured = false, attached = false)
+        legacy.getAsJsonArray("nodes").add(json("node_id" to "cloud", "online" to true, "device_type" to "cloud",
+            "capabilities" to json("memory_read" to true)))
+        apply(legacy)
+        assertFalse(sync.current!!.nodes.getValue("cloud").capabilities.memoryRead)
+        apply(snapshot(configured = false))
+        assertTrue(sync.current!!.nodes.getValue("desk").attached)
+        assertFalse(sync.current!!.onboarding.everConfigured)
+        apply(snapshot(type = "server", complete = false, online = false))
+        assertEquals(HostStage.first_pai_required, sync.current!!.onboarding.stage)
+        assertFalse(sync.current!!.onboarding.canCreateFirst)
+        apply(snapshot(complete = false))
+        assertTrue(sync.current!!.onboarding.canCreateFirst)
+        apply(snapshot(online = false, disabled = true))
+        assertEquals(HostStage.complete, sync.current!!.onboarding.stage)
+        assertTrue(sync.current!!.nodes.getValue("desk").allAgentsDisabled)
+        assertNull(lease())
+        apply(snapshot(disabled = true))
+        assertFalse(sync.current!!.bots.getValue(bot).online)
+        assertNotNull(lease())
+        assertTrue(sync.current!!.nodes.getValue("desk").chatChoices.isEmpty())
+        assertNull(sync.current!!.defaultUploadNodeId)
+        assertFalse(sync.current.toString().contains(marker))
+    }
+
+    @Test fun authorityAndStaticRegistrationAreBothRequired() {
+        apply(snapshot())
+        val node = sync.current!!.nodes.getValue("desk")
+        assertEquals("Home", node.displayName)
+        assertEquals("codex", node.chatChoices.single().engine)
+        assertEquals(listOf("low"), node.probes.single().models.single().supported_thinking_levels)
+        assertTrue(node.copy(probes = emptyList()).chatChoices.isEmpty())
+        assertEquals(setOf(HostSlot.Acquire), sync.current!!.onboarding.extensions)
+        val registry = HostExtensions(mapOf(HostSlot.Acquire to {}, HostSlot.NodeDetail to {}))
+        assertNull(HostExtensions().resolve(HostSlot.Acquire, sync))
+        assertNull(registry.resolve(HostSlot.NodeDetail, sync))
+        assertNotNull(registry.resolve(HostSlot.Acquire, sync))
+        event("profile.updated")
+        assertNull(registry.resolve(HostSlot.Acquire, sync))
+        apply(snapshot(type = "cloud", host = "any-id", epoch = 2))
+        val managed = sync.current!!.nodes.getValue("any-id")
+        assertFalse(managed.capabilities.configureChat)
+        assertTrue(managed.agents.single().model.isEmpty())
+        assertTrue(managed.chatChoices.isEmpty() && managed.probes.isEmpty())
+    }
+
+    @Test fun strictDomainsEpochAndCursor() {
+        val initial = sync.begin()!!
+        assertNull(initial.cursor)
+        assertEquals(HostResult.Applied, sync.finish(initial, snapshot()))
+        val delta = sync.begin()!!
+        assertTrue(delta.path.contains("since=z%3F%3D%2B"))
+        assertEquals(HostResult.Applied, sync.finish(delta, json("host_schema_version" to 1, "cursor" to "a")))
+        assertEquals("a", sync.current!!.cursor)
+        assertNotNull(lease())
+        apply(snapshot(epoch = 2, host = "new"))
+        for (bad in listOf(
+            snapshot(), snapshot(epoch = 2), snapshot(epoch = 3).apply { remove("bots") },
+            snapshot(epoch = 3).apply { addProperty("resync_required", true) },
+            snapshot(epoch = 3).apply { addProperty("host_schema_version", 2) },
+            snapshot(epoch = 3).apply { remove("cursor") },
+            snapshot(epoch = 3).apply { rows("bots").single().addProperty("host_node_id", "missing") },
+            snapshot(epoch = 3).apply { getAsJsonArray("nodes").add(rows("nodes").single()) },
+            snapshot(epoch = 3).apply { rows("nodes").single().addProperty("host_ready", "true") },
+            snapshot(epoch = 3).apply { obj("onboarding")!!.remove("first_session_id") }
+        )) {
+            assertEquals(HostResult.Resync, sync.finish(sync.begin()!!, bad))
+            assertNull(lease())
+            val full = sync.begin()!!
+            assertNull(full.cursor)
+            assertEquals(HostResult.Applied, sync.finish(full, snapshot(epoch = 2, host = "new")))
+        }
+    }
+
+    @Test fun unknownEventAndInvalidReadyCannotExtendALease() {
+        assertTrue(json("protocol_version" to 1, "requires_snapshot" to true).hostStreamReady())
+        assertFalse(json("protocol_version" to 1).hostStreamReady())
+        assertFalse(json("protocol_version" to "1", "requires_snapshot" to true).hostStreamReady())
+        assertFalse(json("protocol_version" to 2, "requires_snapshot" to true).hostStreamReady())
+        apply(snapshot())
+        val prior = lease()!!
+        event("chat.stream.delta")
+        assertEquals(prior, lease())
+        val pending = sync.begin()!!
+        event("future.unknown")
+        assertNull(lease())
+        assertEquals(HostResult.Stale, sync.finish(pending, snapshot()))
+        val next = sync.begin()!!
+        assertNull(next.cursor)
+        assertEquals(HostResult.Applied, sync.finish(next, snapshot()))
+        assertNotEquals(prior, lease())
+    }
+
+    @Test fun staleWorkAndMemoryAreRevokedBeforeReread() {
+        apply(snapshot())
+        var prior = lease()!!
+        event("bot.memory.changed")
+        assertNotEquals(prior, lease())
+        for (type in listOf("node.registered", "node.updated", "node.agent.updated", "node.deleted",
+            "bot.created", "bot.updated", "bot.deleted", "profile.updated")) {
+            val old = sync.begin()!!
+            assertNull(sync.begin())
+            event(type)
+            assertNull(lease())
+            assertEquals(HostResult.Stale, sync.finish(old, snapshot()))
+            val forced = sync.begin()!!
+            assertTrue(forced.path.contains("domains=onboarding,nodes,bots"))
+            assertEquals(HostResult.Resync, sync.finish(forced, json("cursor" to "other", "host_schema_version" to 1)))
+            apply(snapshot())
+            assertNotEquals(prior, lease())
+            prior = lease()!!
+        }
+        sync.foreground(false)
+        assertNull(lease())
+        sync.foreground(true)
+        assertNull(lease())
+        apply(snapshot())
+        sync.connectionReady(false)
+        assertNull(lease())
+        sync.connectionReady(true)
+        assertNull(lease())
+        apply(snapshot())
+        assertNotEquals(prior, lease())
+        val late = sync.begin()!!
+        sync.close()
+        assertEquals(HostResult.Stale, sync.finish(late, snapshot()))
+        assertNull(sync.current)
+        assertNull(sync.begin())
+    }
+
+    @Test fun memoryReadsCheckEveryOwnerFieldAndEntry() {
+        for (status in listOf("host_initializing", "storage_unavailable", "moving")) {
+            apply(snapshot(availability = status))
+            assertNull(lease())
+        }
+        apply(snapshot(permission = false))
+        assertNull(lease())
+        apply(snapshot(disabled = true))
+        val lease = lease()!!
+        val reply = json("host_node_id" to "desk", "host_epoch" to 1, "host_revision" to "R", "content" to marker)
+        assertEquals(marker, lease.content(reply))
+        for (key in listOf("host_node_id", "host_revision", "host_epoch", "content"))
+            assertTrue(runCatching { lease.content(reply.deepCopy().apply { remove(key) }) }.isFailure)
+        assertNull(sync.memoryLease(bot, "../"))
+        val byId = sync.memoryLease(bot, entry)!!
+        assertTrue(byId.path.endsWith("?entry_id=$entry"))
+        reply.add("entries", gson.toJsonTree(listOf(json("entry_id" to entry, "revision" to 2, "body" to marker))))
+        assertEquals(marker, byId.content(reply))
+        assertTrue(runCatching { byId.copy(entryId = bot).content(reply) }.isFailure)
+    }
+
+    @Test fun readCannotReturnAfterLogoutOrUseCache() = runBlocking {
+        val gateway = Gateway("http://127.0.0.1:19011")
+        val store = MemorySessionStore().apply {
+            value = TokenSession("test", "fixture@example.invalid", System.currentTimeMillis() + 600_000,
+                gateway.transport, gateway.clientId)
+        }
+        lateinit var auth: AuthClient
+        var requests = 0
+        auth = AuthClient(gateway, store, Transport { path, method, body, headers ->
+            requests++
+            assertEquals("GET", method)
+            assertNull(body)
+            assertEquals("no-store", headers["Cache-Control"])
+            assertEquals("/api/v1/bots/$bot/memory?entry_id=$entry", path)
+            auth.clearSession()
+            HttpReply(json("content" to marker))
+        })
+        assertNotNull(auth.restore())
+        apply(snapshot())
+        val request = sync.memoryLease(bot, entry)!!
+        val result = runCatching { auth.request(request.path) }
+        assertEquals(1, requests)
+        assertTrue(result.exceptionOrNull() is SessionExpired)
+    }
+}

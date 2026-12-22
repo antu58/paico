@@ -1,0 +1,124 @@
+import { desktop } from "../desktop";
+import { decodeHosts, hostDomains, type HostSnapshot } from "./hostSnapshot";
+import type { WorkspaceEvent } from "./notifications";
+
+const ordinary = new Set(["session.updated","message.created","task.updated","worker.updated","question.updated",
+  "notice.ready","notice.closed","notification.created","notification.updated","toast","memory.save.status",
+  "chat.stream.start","chat.stream.delta","chat.stream.snapshot","chat.stream.end",
+  "transfer.completed","transfer.failed","transfer.updated","schedule.updated","attachment.updated",
+  "connector.updated","project.updated","token_usage.updated","cloud_storage.updated"]);
+const hostEvents = new Set(["node.registered","node.updated","node.deleted","node.agent.updated",
+  "bot.created","bot.updated","bot.deleted","profile.updated"]);
+
+export type MemoryLease = {
+  bot: string; node: string; epoch: number; revision: string; generation: number; signal: AbortSignal;
+};
+let nextRead = 0;
+
+// One instance per authenticated service session. Replace it on account change.
+// A generation fence is necessary even when the new opaque cursor is identical.
+export class HostSync {
+  private current?: HostSnapshot;
+  private sequence = 0;
+  private connected = false;
+  private dirty = true;
+  private full = false;
+  private reads = new Map<string,{controller: AbortController; generation: number}>();
+
+  private listeners = new Set<() => void>();
+  observe = (listener: () => void) => {
+    this.listeners.add(listener);
+    return () => { this.listeners.delete(listener); };
+  };
+
+  get snapshot() { return this.current; }
+  get requiresFull() { return this.full; }
+  get confirmed() { return this.connected && !this.dirty ? this.current : undefined; }
+
+  private retire(bot?: string) {
+    for (const [key,read] of this.reads) {
+      if (bot && key !== bot) continue;
+      this.reads.delete(key);
+      read.controller.abort();
+    }
+  }
+
+  invalidate(full = false) {
+    this.sequence++;
+    this.dirty = true;
+    this.full ||= full;
+    this.retire();
+    this.listeners.forEach(notify => notify());
+  }
+
+  connection(ready: boolean) {
+    this.connected = ready;
+    this.invalidate();
+  }
+
+  watchLifecycle(signal: AbortSignal) {
+    const stop = () => this.connection(false);
+    const hidden = () => { if (document.hidden) stop(); };
+    const offWindow = desktop?.onWindowHidden?.(stop);
+    const offPower = desktop?.onViewChange?.(stop);
+    const events = ["pagehide","offline","skiff:auth-cleared","skiff:auth-restored"];
+    for (const key of events) window.addEventListener(key,stop);
+    document.addEventListener("visibilitychange",hidden);
+    document.addEventListener("freeze",stop);
+    const close = () => {
+      stop();
+      for (const key of events) window.removeEventListener(key,stop);
+      document.removeEventListener("visibilitychange",hidden);
+      document.removeEventListener("freeze",stop);
+      offWindow?.();
+      offPower?.();
+    };
+    if (signal.aborted) close();
+    else signal.addEventListener("abort",close,{once:true});
+  }
+
+  event({type,resource_id}: Pick<WorkspaceEvent,"type" | "resource_id">) {
+    if (type === "bot.memory.changed") this.retire(resource_id);
+    else if (hostEvents.has(type)) this.invalidate();
+    else if (!ordinary.has(type)) this.invalidate(true);
+  }
+
+  begin(domains: string[] = []) {
+    const before = this.current;
+    const sequence = ++this.sequence;
+    const force = this.dirty || domains.some(d => hostDomains.includes(d));
+    const current = () => sequence === this.sequence && before?.cursor === this.current?.cursor;
+    return {
+      domains: force ? [...new Set([...domains,...hostDomains])] : domains,
+      decode: (raw: unknown, delta: boolean) => decodeHosts(raw,before,delta,force),
+      publish: (result: HostSnapshot) => {
+        if (!current()) throw new DOMException("Stale host response","AbortError");
+        this.sequence++;
+        this.current = result;
+        this.dirty = this.full = false;
+        for (const id of this.reads.keys()) {
+          const a = before && readable(before,id), b = readable(result,id);
+          if (!a || !b || a.epoch !== b.epoch || a.node !== b.node || a.revision !== b.revision) this.retire(id);
+        }
+        this.listeners.forEach(notify => notify());
+      },
+    };
+  }
+
+  memory(bot: string): MemoryLease | undefined {
+    const state = this.confirmed;
+    const target = state && readable(state,bot);
+    if (!target) return;
+    let read = this.reads.get(bot);
+    if (!read) this.reads.set(bot,read = {controller:new AbortController(),generation:++nextRead});
+    return {...target,bot,generation:read.generation,signal:read.controller.signal};
+  }
+}
+
+function readable(state: HostSnapshot, id: string) {
+  const bot = state.bots.find(b => b.id === id);
+  if (!bot?.host_online || !["ready","agent_unavailable","model_unavailable"].includes(bot.availability)) return;
+  const node = state.nodes.find(n => n.node_id === bot.host_node_id);
+  if (node?.online && node.capabilities.memory_read && node.host_revision)
+    return {node:node.node_id,epoch:bot.host_epoch,revision:node.host_revision};
+}

@@ -1,0 +1,184 @@
+package com.paico.mobile
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+
+@Composable
+internal fun HostPage(title: String, english: Boolean, back: (() -> Unit)?, content: @Composable () -> Unit) {
+    Column(Modifier.fillMaxSize().background(ProfileStyle.canvas).safeDrawingPadding()) {
+        if (back != null) {
+            BackHandler(onBack = back)
+            LinearTopBar(
+                title = { Text(title) }, containerColor = ProfileStyle.canvas,
+                navigationIcon = { LinearIconAction("‹", if (english) "Back" else "返回", back) }
+            )
+        }
+        Column(
+            Modifier.weight(1f).align(Alignment.CenterHorizontally).widthIn(max = 520.dp).fillMaxWidth()
+                .verticalScroll(rememberScrollState()).padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp, if (back == null) Alignment.CenterVertically else Alignment.Top),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            if (back == null) {
+                BrandIcon(Modifier.size(56.dp))
+                Text(title, Modifier.semantics { heading() }, color = linear.ink,
+                    style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
+            }
+            content()
+        }
+    }
+}
+
+@Composable
+private fun HostOption(label: String, subtitle: String, open: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = open).padding(16.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(label, color = linear.ink, fontWeight = FontWeight.Medium)
+            Text(subtitle, color = linear.secondary, style = MaterialTheme.typography.bodySmall)
+        }
+        LinearChevronRight()
+    }
+}
+
+@Composable
+internal fun HostAccessGuide(
+    english: Boolean, sync: HostSync, refreshing: Boolean, refreshFailed: Boolean, refresh: () -> Unit,
+    back: (() -> Unit)? = null, extensions: HostExtensions = HostExtensions()
+) = key(sync) {
+    fun t(zh: String, en: String) = if (english) en else zh
+    var server by remember { mutableStateOf<Boolean?>(null) }
+    val title = when (server) {
+        true -> t("接入自建 Server", "Connect a server")
+        false -> t("接入自己的电脑", "Connect your computer")
+        null -> if (back == null) t("派派在哪里运行？", "Where will your Pai run?") else t("添加设备", "Add device")
+    }
+    val goBack: (() -> Unit)? = if (server == null) back else ({ server = null })
+    key(server) {
+        HostPage(title, english, goBack) {
+            if (server == null) {
+                if (back == null) Text(t("接入一台设备，就能在这里与派派对话。", "Connect a device to chat with your Pai here."),
+                    color = linear.secondary, textAlign = TextAlign.Center)
+                ProfileCard {
+                    HostOption(t("自己的电脑", "Your computer"), t("Mac 或 Windows 桌面端", "Mac or Windows desktop app")) { server = false }
+                    ProfileDivider()
+                    HostOption(t("自建 Server", "Your own server"), t("服务器、NAS 或家用主机", "Server, NAS or home computer")) { server = true }
+                    extensions.resolve(HostSlot.Acquire, sync)?.invoke()
+                }
+            } else {
+                val steps = if (server == true) listOf(
+                    t("在服务器或 NAS 上安装并启动派派协作 Server 无头版。", "Install and start the headless PaiCo Server on your server or NAS."),
+                    t("在终端登录同一个派派协作账号。", "Sign in to the same PaiCo account in the terminal."),
+                    t("在主机上配置并登录一个智能体。", "Set up and sign in to an agent on the server.")
+                ) else listOf(
+                    t("在电脑上前往派派协作官网下载 Mac 或 Windows 桌面端。", "Download the Mac or Windows desktop app from the PaiCo website."),
+                    t("登录同一个派派协作账号。", "Sign in to the same PaiCo account."),
+                    t("从内置工具箱安装一个智能体，并登录你的智能体账号。", "Install an agent from the built-in toolbox and sign in to your agent account.")
+                )
+                ProfileCard {
+                    steps.forEachIndexed { index, step ->
+                        if (index > 0) ProfileDivider()
+                        Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Text((index + 1).toString(), color = linear.secondary)
+                            Text(step, color = linear.ink)
+                        }
+                    }
+                }
+            }
+            if (refreshFailed && !refreshing) Text(t("刷新失败，请重试。", "Couldn’t refresh. Try again."),
+                Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = linear.danger)
+            HostRefresh(english, refreshing, refresh)
+        }
+    }
+}
+
+@Composable
+private fun HostRefresh(english: Boolean, refreshing: Boolean, refresh: () -> Unit) {
+    LinearSecondaryButton(refresh, enabled = !refreshing) {
+        Text(if (refreshing) {
+            if (english) "Refreshing…" else "正在刷新…"
+        } else if (english) "Refresh status" else "刷新状态")
+    }
+}
+
+internal enum class HostWait { Loading, Failed, Offline, Configuring, Disabled }
+
+@Composable
+internal fun HostWaitPage(
+    english: Boolean, state: HostWait, refreshing: Boolean, refresh: () -> Unit
+) {
+    fun t(zh: String, en: String) = if (english) en else zh
+    val title = when (state) {
+        HostWait.Loading -> t("正在确认设备状态…", "Checking device status…")
+        HostWait.Failed -> t("无法获取设备状态", "Couldn’t check device status")
+        HostWait.Offline -> t("等待设备上线", "Waiting for your device to come online")
+        HostWait.Configuring -> t("设备已接入，等待智能体就绪", "Device connected. Waiting for an agent.")
+        HostWait.Disabled -> t("所有智能体都已停用", "All agents are disabled")
+    }
+    HostPage(title, english, null) {
+        if (state == HostWait.Loading) {
+            LinearProgressBar()
+        } else {
+            if (state == HostWait.Disabled || state == HostWait.Configuring) {
+                Text(t("请在已接入的电脑或服务器上登录并启用一个智能体。", "Sign in to an agent on the host and enable it."),
+                    color = linear.secondary, textAlign = TextAlign.Center)
+            }
+            HostRefresh(english, refreshing, refresh)
+        }
+    }
+}
+
+/** Success stays locked until navigation. Resolve ambiguous outcomes before reporting a failure. */
+@Composable
+internal fun FirstPaiForm(
+    english: Boolean, accountScope: String, hostId: String, hostName: String, create: suspend (String) -> Unit
+) = key(accountScope, hostId) {
+    fun t(zh: String, en: String) = if (english) en else zh
+    var name by remember { mutableStateOf("") }
+    var submitting by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    HostPage(t("给你的第一个派派取名", "Name your first Pai"), english, null) {
+        Text(t("$hostName 已就绪 · 全能助理", "$hostName is ready · General assistant"), color = linear.secondary,
+            textAlign = TextAlign.Center)
+        LinearInput(name, { name = it; failed = false }, enabled = !submitting, singleLine = true,
+            label = { Text(t("派派名称", "Pai name")) }, placeholder = { Text(t("输入名字", "Enter a name")) },
+            containerColor = ProfileStyle.card)
+        if (failed) Text(t("未能创建派派，请重试。", "Couldn’t create your Pai. Try again."),
+            Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = linear.danger)
+        LinearPrimaryButton({
+            val value = name.trim()
+            if (!submitting && value.isNotEmpty()) {
+                submitting = true
+                failed = false
+                scope.launch {
+                    try {
+                        create(value)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        failed = true
+                        submitting = false
+                    }
+                }
+            }
+        }, Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = !submitting && name.isNotBlank()) {
+            Text(if (submitting) t("正在创建…", "Creating…") else t("创建派派", "Create Pai"))
+        }
+    }
+}

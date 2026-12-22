@@ -1,5 +1,23 @@
-import type {Workspace,Session,Message} from "./models";
+import type {Workspace,Session,Message,Bot} from "./models";
 import { reconcileResources } from "./messageResources";
+
+const botFields = new Set<keyof Bot>([
+  "bot_id","project_relations","kind","role_type","deleting_at","last_node_id","last_engine",
+  "name","summary","avatar","avatar_file_id","avatar_filename","color","soul","skill_ids","connectors",
+  "chat","chat_engine","chat_model","chat_thinking",
+]);
+
+// Keep identity for clean rows. Never copy an old Bot wholesale into a new snapshot.
+export function cleanBot(bot: Bot): Bot {
+  const keys = Object.keys(bot) as (keyof Bot)[];
+  if (keys.every(key => botFields.has(key))) return bot;
+  return Object.fromEntries(keys.filter(key => botFields.has(key)).map(key => [key,bot[key]])) as Bot;
+}
+
+export function cleanWorkspace<T extends Workspace>(state: T): T {
+  const bots = state.bots.map(cleanBot);
+  return bots.every((bot,i) => bot === state.bots[i]) ? state : {...state,bots};
+}
 
 // Snapshot equality ignores object insertion order but preserves array order.
 // A heartbeat or reconnect that carries no new facts must not replace state.
@@ -14,6 +32,7 @@ export function sameSnapshot(a:unknown,b:unknown):boolean{
 // Only transient bubbles belong to the local request; queue transitions and
 // final/interrupted assistant rows must not wait for its HTTP response.
 export function reconcileWorkspace(previous:Workspace|null,next:Workspace):Workspace {
+ next=cleanWorkspace(next);
  if(!previous)return next;
  if(previous.account && previous.account.user_id===next.account?.user_id && previous.sessions!==next.sessions)
    next={...next,sessions:reconcileResources(previous.sessions,next.sessions)};

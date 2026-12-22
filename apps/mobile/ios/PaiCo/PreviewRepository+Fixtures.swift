@@ -171,7 +171,6 @@ extension PreviewRepository {
             state.workspace.bots[i].connectors = [alerts]
             #if DEBUG
             if cloudArgs.contains("--preview-pai-info") {
-                state.workspace.bots[i].memory_change = .init(at: Date.now.addingTimeInterval(-86400).ISO8601Format(), source: "chat")
                 state.workspace.bots[i].summary = "你的默认派派与个人工作台总入口"
                 state.workspace.bots[i].chat = .init(account_id: "oauth_google", model: "gemini-pro")
                 if cloudArgs.contains("--preview-empty-skills") { state.workspace.bots[i].connectors = [] }
@@ -838,8 +837,7 @@ extension PreviewRepository {
         state.conversations.upsert(savedChat)
         state.conversations.upsert(idleChat)
         state.setMemorySaveHint(.saving, for: savingChat.id, autoClearAfter: nil)
-        state.setMemorySaveHint(.saved(summary: p.text("新增：周报偏好；更正：汇报风格",
-                                                 "Added: weekly report preference; Updated: summary style")),
+        state.setMemorySaveHint(.saved(count: 1),
                           for: savedChat.id, autoClearAfter: nil)
     }
 

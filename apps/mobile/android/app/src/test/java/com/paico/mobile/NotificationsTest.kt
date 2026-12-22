@@ -99,7 +99,7 @@ class NotificationsTest {
                 if (bearer == "Bearer old") { exchange.sendResponseHeaders(401, -1); return@createContext }
                 exchange.responseHeaders.set("Content-Type", "text/event-stream")
                 exchange.sendResponseHeaders(200, 0)
-                exchange.responseBody.write("event: ready\ndata: {\"protocol_version\":1}\n\n".toByteArray())
+                exchange.responseBody.write("event: ready\ndata: {\"protocol_version\":1,\"requires_snapshot\":true}\n\n".toByteArray())
                 exchange.responseBody.flush()
             }
         }
@@ -141,7 +141,7 @@ class NotificationsTest {
                 cursors += exchange.requestHeaders.getFirst("Last-Event-ID").orEmpty()
                 exchange.responseHeaders.set("Content-Type", "text/event-stream")
                 exchange.sendResponseHeaders(200, 0)
-                exchange.responseBody.write(("event: ready\ndata: {\"protocol_version\":1}\n\n" +
+                exchange.responseBody.write(("event: ready\ndata: {\"protocol_version\":1,\"requires_snapshot\":true}\n\n" +
                     "id: 9\nevent: node.registered\ndata: ${event("9")}\n\n").toByteArray())
                 exchange.responseBody.flush()
                 release.await(10, TimeUnit.SECONDS) // Simulate a socket stuck in a read.

@@ -20,7 +20,9 @@ import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlin.random.Random
 
-internal data class SseFrame(val event: String, val id: String?, val data: String)
+internal data class SseFrame(val event: String, val id: String?, val data: String) {
+    override fun toString() = "SseFrame(event=$event, id=$id)"
+}
 
 /** One parser per HTTP response. Comments are heartbeats, not business events. */
 internal class SseFrames {
@@ -57,7 +59,8 @@ internal val WorkspaceEvent.runtimeActivity: RuntimeActivity?
 
 /** Live text and memory save hints have their own ephemeral reducers; only durable events require REST sync. */
 internal fun WorkspaceEvent?.invalidatesWorkspace() =
-    this == null || (!type.startsWith("transfer.") && !type.startsWith("chat.stream.") && type != MEMORY_SAVE_EVENT_TYPE && type != "token_usage.updated")
+    this == null || (!type.startsWith("transfer.") && !type.startsWith("chat.stream.") &&
+        type != MEMORY_SAVE_EVENT_TYPE && type != "bot.memory.changed" && type != "token_usage.updated")
 internal fun WorkspaceEvent?.refreshesNodes() = this == null || resourceType in setOf("node", "node_agent") ||
     type.startsWith("node.") || type == "cloud_storage.updated"
 internal fun WorkspaceEvent?.refreshesProjects() = this == null || resourceType in setOf("project", "task") ||
@@ -184,8 +187,19 @@ internal class EventCursor(private val userId: String) {
         if (id.isEmpty() || id.any { it !in '0'..'9' } || frame.id != id ||
             body.str("type") != frame.event || body.str("user_id") != userId || !seen.add(id)) return null
         if (seen.size > 2048) seen.remove(seen.first())
-        if (frame.event != MEMORY_SAVE_EVENT_TYPE) lastEventId = id
-        return WorkspaceEvent(id, frame.event, body.str("resource_id"), body.obj("payload") ?: JsonObject(), body.str("resource_type"))
+        if (frame.event != MEMORY_SAVE_EVENT_TYPE && frame.event != "bot.memory.changed") lastEventId = id
+        val payload = body.obj("payload") ?: JsonObject()
+        when {
+            frame.event == MEMORY_SAVE_EVENT_TYPE -> payload.entrySet().removeAll { (key, value) ->
+                !value.isJsonPrimitive || key !in setOf("session_id", "bot_id", "operation", "count", "status", "changed")
+            }
+            frame.event.startsWith("bot.") -> payload.entrySet().clear()
+            else -> payload.keySet().removeAll {
+                it == "memory" || it == "last_memory_upkeep_at" ||
+                    (it.startsWith("memory_") && it != "memory_used_bytes" && it != "memory_total_bytes")
+            }
+        }
+        return WorkspaceEvent(id, frame.event, body.str("resource_id"), payload, body.str("resource_type"))
     }
 }
 
@@ -244,7 +258,7 @@ internal class WorkspaceNotifications(
         awaitClose { call.cancel() }
     }
 
-    /** Null event means re-read both snapshots (ready/resync-required). */
+    /** Null event means re-read both snapshots (ready, including after resync). */
     suspend fun subscribe(onConnection: (Boolean) -> Unit, onEvent: (WorkspaceEvent?) -> Unit,
                           onUnauthorized: suspend () -> Unit) {
         var backoff = 250L
@@ -260,14 +274,14 @@ internal class WorkspaceNotifications(
                     when (frame.event) {
                         "ready" -> {
                             val ready = runCatching { JsonParser.parseString(frame.data).asJsonObject }.getOrNull()
-                            if (ready?.str("protocol_version") != "1")
+                            if (ready?.hostStreamReady() != true)
                                 throw IOException("Unsupported notification protocol")
                             backoff = 250
                             retried = false
                             onConnection(true)
                             onEvent(null)
                         }
-                        "resync-required" -> { onEvent(null); throw IOException("Notification resync required") }
+                        "resync-required" -> throw IOException("Notification resync required")
                         else -> cursor.accept(frame)?.let(onEvent)
                     }
                 }

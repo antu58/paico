@@ -12,19 +12,15 @@ export function MemorySaveHint({
   const saving = status.status === "saving";
   const zh = lang === "zh";
   const count = status.count ?? 1;
-  const summary = (status.status === "saved" && status.operation) ||
-    (!zh && status.summary && /[\u4e00-\u9fff]/.test(status.summary)) ? undefined : status.summary;
   const saved = zh ? `已保存 ${count} 条长期记忆` : `${count} long-term ${count === 1 ? "memory" : "memories"} saved`;
   const label = saving ? (zh ? "正在保存记忆…" : "Saving memory…")
-    : status.status === "noop" ? (zh ? summary || "长期记忆未变化" : "No memory changes")
-    : status.status === "rejected" ? (zh ? "长期记忆未写入" + (summary ? "：" + summary : "") : "Memory not saved. Check the save conditions.")
+    : status.status === "noop" ? (zh ? "长期记忆未变化" : "No memory changes")
+    : status.status === "rejected" ? (zh ? "长期记忆未写入" : "Memory not saved. Check the save conditions.")
     : status.operation === "forget" ? count === 1 ? (zh ? "已移除长期记忆" : "Memory removed")
       : (zh ? `已移除 ${count} 条长期记忆` : `${count} memories removed`)
     : status.operation === "update" ? count === 1 ? (zh ? "已更新长期记忆" : "Memory updated")
       : (zh ? `已更新 ${count} 条长期记忆` : `${count} memories updated`) : saved;
-  const ariaLabel = summary && status.status==="saved" && !label.includes(summary)
-    ? (lang === "zh" ? `${label}：${summary}` : `${label}: ${summary}`)
-    : label;
+
 
   return (
     <span
@@ -32,8 +28,7 @@ export function MemorySaveHint({
       role="status"
       aria-live="polite"
       aria-atomic="true"
-      aria-label={ariaLabel}
-      title={summary}
+      aria-label={label}
       data-memory-save-status={status.status}
     >
       {saving

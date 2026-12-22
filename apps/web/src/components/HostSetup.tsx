@@ -1,0 +1,163 @@
+import { HostExtension, type HostExtensions } from "./HostExtensions";
+import { useState, type ReactNode } from "react";
+import { ChevronRight, Laptop, RefreshCw, Server } from "lucide-react";
+import { deviceEngineNames } from "../api/agentModels";
+import type { AgentKind, Node } from "../api/models";
+import type { Lang, ResolvedTheme } from "../preferences";
+import { AppIcon } from "./AppIcon";
+import { ManagedCLI } from "./ManagedCLI";
+import { Modal } from "./overlays";
+import { useToolbox } from "./useDesktopInstalls";
+import "./host-setup.css";
+
+type Setup = { lang: Lang; theme: ResolvedTheme };
+
+function Step({theme, title, detail, children}: {
+  theme: ResolvedTheme; title: string; detail?: string; children: ReactNode;
+}) {
+  return <section className="host-step">
+    <AppIcon theme={theme}/>
+    <h1>{title}</h1>
+    {detail && <p>{detail}</p>}
+    {children}
+  </section>;
+}
+
+type Refresh = { lang: Lang; refresh: () => Promise<void> };
+
+function RefreshStatus({lang, refresh}: Refresh) {
+  const [state, setState] = useState<"busy" | "failed" | "done">();
+  const zh = lang === "zh";
+  async function check() {
+    setState("busy");
+    try { await refresh(); setState("done"); }
+    catch { setState("failed"); }
+  }
+  return <div className="host-refresh">
+    {state === "failed" && <p role="alert">{zh ? "刷新失败，请检查网络后重试。" : "Couldn’t refresh. Check your connection and try again."}</p>}
+    <button className="secondary ghost" aria-live="polite" disabled={state === "busy"} onClick={check}>
+      <RefreshCw size={16} aria-hidden/>
+      {state === "busy" ? (zh ? "正在刷新…" : "Refreshing…") : state === "done" ? (zh ? "再次刷新" : "Refresh again") : (zh ? "刷新状态" : "Refresh status")}
+    </button>
+  </div>;
+}
+
+// The same options can be mounted in Devices without the first-run heading.
+type Options = Refresh & {extensions?: HostExtensions; download?: () => void};
+export function HostOptions({lang, refresh, extensions, download}: Options) {
+  const [guide, setGuide] = useState<"desktop" | "server">();
+  const zh = lang === "zh";
+  const server = guide === "server";
+  return <>
+    <div className="host-options">
+      <button onClick={() => setGuide("desktop")}>
+        <Laptop aria-hidden/>
+        <span>{zh ? "自己的电脑" : "Your computer"}<small>{zh ? "Mac 或 Windows 桌面端" : "Desktop app for Mac or Windows"}</small></span>
+        <ChevronRight size={16} aria-hidden/>
+      </button>
+      <button onClick={() => setGuide("server")}>
+        <Server aria-hidden/>
+        <span>{zh ? "自建 Server" : "Self-hosted Server"}<small>{zh ? "服务器、NAS 或家用主机" : "Server, NAS or home computer"}</small></span>
+        <ChevronRight size={16} aria-hidden/>
+      </button>
+      {extensions && <HostExtension extensions={extensions} slot="host.acquire" lang={lang}/>}
+    </div>
+    {guide && <Modal className="host-guide" close={() => setGuide(undefined)} closeLabel={zh ? "关闭" : "Close"}
+      title={server ? (zh ? "接入自建 Server" : "Connect a self-hosted Server") : (zh ? "接入自己的电脑" : "Connect your computer")}
+      footer={<RefreshStatus lang={lang} refresh={refresh}/>}>
+      <ol>
+        {server ? <>
+          <li>{zh ? "在服务器或 NAS 上安装并启动派派协作 Server 无头版。" : "Install and start the headless PaiCo Server on your server or NAS."}</li>
+          <li>{zh ? "在终端登录同一个派派协作账号。" : "Sign in to the same PaiCo account from the terminal."}</li>
+        </> : <>
+          <li>{zh ? "在派派协作官网下载并打开 Mac 或 Windows 桌面端。" : "Download and open the Mac or Windows app from the PaiCo website."}
+            {download && <button className="text-button" onClick={download}>{zh ? "打开官网下载页" : "Open download page"}</button>}
+          </li>
+          <li>{zh ? "登录同一个派派协作账号，在内置工具箱安装智能体。" : "Sign in to the same PaiCo account and install an agent from the built-in toolbox."}</li>
+        </>}
+        <li>{zh ? "在那台设备上登录智能体账号，就绪后回到这里刷新状态。" : "Sign in to the agent on that device. When it’s ready, refresh the status here."}</li>
+      </ol>
+    </Modal>}
+  </>;
+}
+
+export function HostGuide({theme, lang, refresh, extensions, download}: Setup & Options) {
+  return <Step theme={theme} title={lang === "zh" ? "派派在哪里运行？" : "Where will Pai run?"}
+    detail={lang === "zh" ? "接入一台设备，就能在这里与派派对话。" : "Connect a device to chat with Pai here."}>
+    <HostOptions lang={lang} refresh={refresh} download={download} extensions={extensions}/>
+    <RefreshStatus lang={lang} refresh={refresh}/>
+  </Step>;
+}
+
+export function HostWaiting({theme, lang, status, refresh}: Setup & Refresh & {
+  status: "loading" | "failed" | "offline" | "disabled" | "attached";
+}) {
+  const zh = lang === "zh";
+  const title = {
+    loading: zh ? "正在检查设备…" : "Checking devices…",
+    failed: zh ? "暂时无法获取设备状态" : "Device status unavailable",
+    offline: zh ? "等待设备上线" : "Waiting for the device to come online",
+    attached: zh ? "设备已接入，等待智能体就绪" : "Device connected. Waiting for an agent.",
+    disabled: zh ? "请在设备上启用智能体" : "Enable an agent on the device",
+  }[status];
+  return <Step theme={theme} title={title}>
+    {status !== "loading" && <RefreshStatus lang={lang} refresh={refresh}/>}
+  </Step>;
+}
+
+// Only the account snapshot decides whether to supply skip or advance to naming.
+export function DesktopHostSetup({theme, lang, node, user, toggle, skip, refresh}: Setup & Refresh & {
+  node: Node; user: string; toggle: (engine: AgentKind, enabled: boolean) => Promise<boolean>; skip?: () => void;
+}) {
+  const zh = lang === "zh";
+  const local = user && node.owned && node.local && !node.ephemeral && node.supports_agents && node.online;
+  const toolbox = useToolbox(local ? node : undefined, user, !!local);
+  return <Step theme={theme}
+    title={skip ? (zh ? "让这台电脑也能运行派派" : "Run Pai on this computer too") : (zh ? "在这台电脑上运行派派" : "Run Pai on this computer")}
+    detail={zh ? "从内置工具箱选择一个智能体，用自己的账号登录。" : "Choose an agent from the built-in toolbox and sign in with your account."}>
+    {toolbox.waiting ? <p role="status">{zh ? "正在检查智能体…" : "Checking agents…"}</p> :
+      toolbox.failed || !toolbox.rows?.length ? <>
+        <p role="status">{zh ? "暂时没有可用的智能体" : "No agents available right now"}</p>
+        <RefreshStatus lang={lang} refresh={async () => { await refresh(); await toolbox.refresh.current(); }}/>
+      </> : <div className="host-options">
+        {toolbox.rows.map(row => <ManagedCLI key={JSON.stringify([user,node.node_id,node.created_at,row.engine])}
+          row={row} node={node} lang={lang} name={row.engine === "custom" ? row.engine : deviceEngineNames[row.engine]}
+          disabled={!local} toggle={enabled => toggle(row.engine, enabled)}/>)}
+      </div>}
+    {skip && <button className="secondary ghost" onClick={skip}>{zh ? "跳过，先远程使用" : "Skip and use Pai remotely"}</button>}
+  </Step>;
+}
+
+export function FirstPai({theme, lang, device, scope, create}: Setup & {
+  device: string; scope: string; create: (name: string) => Promise<void>;
+}) {
+  return <Step theme={theme} title={lang === "zh" ? "给你的第一个派派取名" : "Name your first Pai"}
+    detail={device + (lang === "zh" ? " · 全能助理" : " · General assistant")}>
+    <NameForm key={scope} lang={lang} create={create}/>
+  </Step>;
+}
+
+function NameForm({lang, create}: {lang: Lang; create: (name: string) => Promise<void>}) {
+  const [name, setName] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const zh = lang === "zh";
+  return <form onSubmit={async event => {
+    event.preventDefault();
+    if (busy || !name.trim()) return;
+    setBusy(true);
+    setFailed(false);
+    // Success (including a concurrent first creation) leaves this step.
+    try { await create(name.trim()); }
+    catch { setFailed(true); setBusy(false); }
+  }}>
+    <label>{zh ? "派派名称" : "Pai name"}
+      <input autoComplete="off" disabled={busy} value={name} placeholder={zh ? "输入名字" : "Enter a name"}
+        onChange={event => { setName(event.target.value); setFailed(false); }}/>
+    </label>
+    {failed && <p role="alert">{zh ? "创建失败，请重试。" : "Couldn’t create Pai. Try again."}</p>}
+    <button className="primary" disabled={busy || !name.trim()}>
+      {busy ? (zh ? "正在创建…" : "Creating…") : (zh ? "创建派派" : "Create Pai")}
+    </button>
+  </form>;
+}

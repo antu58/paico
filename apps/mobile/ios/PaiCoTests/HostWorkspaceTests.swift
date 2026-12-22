@@ -1,0 +1,248 @@
+import XCTest
+@testable import PaiCo
+import SwiftUI
+
+enum HostExample {
+    static let bot = String(repeating: "b", count: 32)
+    static let account = HostWorkspace.AccountScope(origin: Gateway.local, userID: "owner", authEpoch: UUID())
+    static let first: [String: Any] = [
+        "host_schema_version": 1, "cursor": "zero", "nodes": [], "bots": [],
+        "onboarding": ["stage": "host_required", "ever_configured": false, "configured_host_node_ids": [],
+                       "ready_host_node_ids": [], "setup_host_node_id": NSNull(), "first_bot_id": NSNull(),
+                       "first_session_id": NSNull(), "can_create_first": false] as [String: Any]
+    ]
+
+    static func page(node: String = "desk", kind: String = "desktop", epoch: Int = 1, revision: String = "r",
+                     online: Bool = true, disabled: Bool = false, canRead: Bool = true,
+                     created: Bool = true, granted: Bool = false) -> [String: Any] {
+        let ready = online && !disabled
+        let engine = kind == "cloud" ? "managed" : "codex"
+        let onboarding: [String: Any] = [
+            "stage": created ? "complete" : "first_pai_required", "ever_configured": true,
+            "configured_host_node_ids": [node], "ready_host_node_ids": ready ? [node] : [],
+            "setup_host_node_id": node, "first_bot_id": created ? bot as Any : NSNull(), "first_session_id": NSNull(),
+            "can_create_first": ready && !created, "extensions": ["host_acquisition": granted, "unknown": true]
+        ]
+        let host: [String: Any] = [
+            "node_id": node, "name": "Home Studio", "device_type": kind, "online": online, "host_protocol": 1,
+            "host_attached": true, "host_configured": true, "all_agents_disabled": disabled, "host_ready": ready,
+            "host_revision": revision, "owned": true, "capabilities": ["memory_read": canRead, "configure_chat": true],
+            "agents": [["id": String(repeating: "c", count: 32), "engine": engine, "name": engine, "enabled": !disabled,
+                        "ready": ready, "auth_status": "authenticated"] as [String: Any]]
+        ]
+        let effective: [String: Any] = ["engine": engine, "source": "host_default"]
+        let pai: [String: Any] = [
+            "id": bot, "name": "Robin", "host_node_id": node, "host_online": online, "host_epoch": epoch,
+            "online": ready, "availability": online ? (disabled ? "agent_unavailable" : "ready") : "host_offline",
+            "chat": NSNull(), "effective_chat": ready ? effective as Any : NSNull()
+        ]
+        return ["host_schema_version": 1, "cursor": "opaque/+?", "onboarding": onboarding,
+                "nodes": [host], "bots": created ? [pai] : []]
+    }
+
+    static func event(_ type: String, id: String = bot, marker: String = "") throws -> NotificationSignal {
+        let data = MockProtocol.json(["event_id": "7", "type": type, "user_id": "owner", "resource_id": id,
+                                      "resource_type": "bot", "occurred_at": "2026-12-22T03:00:00Z",
+                                      "payload": ["text": marker, "summary": marker, "memory": marker]])
+        return .changed(try JSONDecoder().decode(WorkspaceEvent.self, from: data))
+    }
+
+    @MainActor static func connected() -> HostWorkspace {
+        let workspace = HostWorkspace()
+        workspace.reset(account)
+        XCTAssertTrue(workspace.receive(.ready, from: account))
+        return workspace
+    }
+}
+
+@MainActor final class HostWorkspaceTests: XCTestCase {
+    typealias Sample = HostExample
+
+    func testMemoryTransportAndEntryScope() async throws {
+        let workspace = Sample.connected()
+        try await workspace.refresh { _ in MockProtocol.json(Sample.page()) }
+        let entry = String(repeating: "d", count: 32)
+        let scope = try XCTUnwrap(workspace.memoryScope(botID: Sample.bot, entryID: entry))
+        let gateway = try Gateway(Gateway.local)
+        XCTAssertNil(HTTPClient(gateway: gateway).transport.configuration.urlCache)
+        let http = HTTPClient(gateway: gateway, transport: MockProtocol.session())
+        let marker = UUID().uuidString
+        defer { MockProtocol.respond = nil }
+        MockProtocol.respond = { request in
+            XCTAssertEqual(request.httpMethod, "GET")
+            XCTAssertEqual(request.url?.query, "entry_id=" + entry)
+            XCTAssertEqual(request.cachePolicy, .reloadIgnoringLocalCacheData)
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Cache-Control"), "no-store")
+            return (200, MockProtocol.json(["host_node_id": "desk", "host_epoch": 1, "host_revision": "r",
+                                            "entries": [["entry_id": entry, "body": marker]]]))
+        }
+        let value = try await workspace.readMemory(scope) { try await http.request($0) }
+        XCTAssertEqual(value, marker)
+        MockProtocol.respond = { _ in (403, MockProtocol.json(["error": marker, "code": marker])) }
+        do {
+            _ = try await workspace.readMemory(scope) { try await http.request($0) }
+            XCTFail("Denied read succeeded")
+        } catch {
+            XCTAssertFalse(String(reflecting: error).contains(marker))
+        }
+    }
+
+    func testSnapshotsAndStaticExtensions() async throws {
+        let workspace = Sample.connected()
+        var calls = 0
+        let extensions = HostExtensions(workspace: workspace, registered: [.acquire: { _, _ in
+            calls += 1
+            return AnyView(Text("Test"))
+        }])
+        try await workspace.refresh { path in
+            XCTAssertEqual(path, "/api/v1/workspace?message_limit=30")
+            return MockProtocol.json(Sample.first)
+        }
+        XCTAssertEqual(workspace.current?.onboarding.stage, .host_required)
+        XCTAssertNil(extensions.view(.acquire))
+        try await workspace.refresh { _ in MockProtocol.json(Sample.page(kind: "server", online: false, disabled: true, created: false)) }
+        XCTAssertEqual(workspace.current?.onboarding.stage, .first_pai_required)
+        XCTAssertEqual(workspace.current?.onboarding.can_create_first, false)
+        XCTAssertEqual(workspace.current?.nodes["desk"]?.all_agents_disabled, true)
+        try await workspace.refresh { _ in MockProtocol.json(Sample.page(created: false, granted: true)) }
+        XCTAssertEqual(workspace.current?.onboarding.can_create_first, true)
+        XCTAssertNil(HostExtensions(workspace: workspace).view(.acquire))
+        XCTAssertNotNil(extensions.view(.acquire))
+        XCTAssertEqual(calls, 1)
+        try await workspace.refresh { _ in MockProtocol.json(Sample.page(kind: "cloud")) }
+        XCTAssertEqual(workspace.current?.onboarding.stage, .complete)
+        XCTAssertEqual(workspace.current?.nodes["desk"]?.canConfigureChat, false)
+        XCTAssertEqual(workspace.current?.nodes["desk"]?.agents?.first?.engine, "managed")
+        XCTAssertNil(extensions.view(.acquire))
+        try await workspace.refresh { path in
+            XCTAssertTrue(path.contains("since=opaque%2F%2B%3F"))
+            return MockProtocol.json(["host_schema_version": 1, "cursor": "a"])
+        }
+        XCTAssertEqual(workspace.cursor, "a")
+        XCTAssertEqual(workspace.current?.bots.count, 1)
+    }
+
+    func testUnknownEventAndResyncRequireFullSnapshot() async throws {
+        let workspace = Sample.connected()
+        func fullSnapshot(_ path: String) -> Data {
+            XCTAssertEqual(path, "/api/v1/workspace?message_limit=30")
+            return MockProtocol.json(Sample.page())
+        }
+        try await workspace.refresh(using: fullSnapshot)
+        let original = try XCTUnwrap(workspace.memoryScope(botID: Sample.bot))
+        XCTAssertFalse(workspace.receive(try Sample.event("chat.stream.delta"), from: Sample.account))
+        XCTAssertEqual(workspace.memoryScope(botID: Sample.bot), original)
+        try await workspace.refresh { _ in
+            XCTAssertTrue(workspace.receive(try Sample.event("future.unknown"), from: Sample.account))
+            return MockProtocol.json(Sample.page())
+        }
+        XCTAssertNil(workspace.cursor)
+        XCTAssertNil(workspace.memoryScope(botID: Sample.bot))
+        try await workspace.refresh(using: fullSnapshot)
+        let renewed = try XCTUnwrap(workspace.memoryScope(botID: Sample.bot))
+        XCTAssertNotEqual(renewed, original)
+        XCTAssertFalse(workspace.receive(.resyncRequired, from: Sample.account))
+        XCTAssertNil(workspace.cursor)
+        XCTAssertNil(workspace.memoryScope(botID: Sample.bot))
+        try await workspace.refresh { _ in XCTFail("No connection"); return Data() }
+        XCTAssertTrue(workspace.receive(.ready, from: Sample.account))
+        XCTAssertNil(workspace.current)
+        try await workspace.refresh(using: fullSnapshot)
+        XCTAssertNotEqual(try XCTUnwrap(workspace.memoryScope(botID: Sample.bot)), renewed)
+    }
+
+    func testDiscardPartialAndLatePages() async throws {
+        let workspace = Sample.connected()
+        let initial = Sample.page(epoch: 2)
+        try await workspace.refresh { _ in MockProtocol.json(initial) }
+        var duplicate = initial
+        let nodes = try XCTUnwrap(initial["nodes"] as? [[String: Any]])
+        duplicate["nodes"] = nodes + nodes
+        var dangling = initial
+        dangling["bots"] = Sample.page(node: "other")["bots"]
+        for bad in [duplicate, dangling, Sample.page(), Sample.page(node: "other", epoch: 2),
+                    ["host_schema_version": 1, "cursor": "next", "nodes": []],
+                    ["host_schema_version": 1, "cursor": "next", "resync_required": true],
+                    ["host_schema_version": 2, "cursor": "next"], ["cursor": "next"]] {
+            var requests = 0
+            try await workspace.refresh { path in
+                requests += 1
+                if requests == 1 { return MockProtocol.json(bad) }
+                XCTAssertNil(workspace.current)
+                XCTAssertEqual(path, "/api/v1/workspace?message_limit=30")
+                return MockProtocol.json(initial)
+            }
+            XCTAssertEqual(requests, 2)
+            XCTAssertEqual(workspace.current?.bots[Sample.bot]?.host_epoch, 2)
+        }
+        try await workspace.refresh { _ in
+            XCTAssertTrue(workspace.receive(try Sample.event("node.deleted"), from: Sample.account))
+            return MockProtocol.json(Sample.page(epoch: 3))
+        }
+        XCTAssertNil(workspace.current)
+        try await workspace.refresh { path in
+            XCTAssertTrue(path.contains("domains=onboarding,nodes,bots"))
+            return MockProtocol.json(Sample.first)
+        }
+        XCTAssertTrue(workspace.current?.bots.isEmpty == true)
+        try await workspace.refresh { _ in
+            workspace.reset(.init(origin: Gateway.local, userID: "owner", authEpoch: UUID()))
+            return MockProtocol.json(initial)
+        }
+        XCTAssertNil(workspace.current)
+        XCTAssertNil(workspace.cursor)
+        XCTAssertFalse(workspace.receive(.ready, from: Sample.account))
+    }
+
+    func testMemoryAccessAndRevocation() async throws {
+        let workspace = Sample.connected()
+        let bot = Sample.bot
+        try await workspace.refresh { _ in MockProtocol.json(Sample.page(disabled: true)) }
+        let scope = try XCTUnwrap(workspace.memoryScope(botID: bot))
+        XCTAssertNil(workspace.memoryScope(botID: bot, entryID: "../escape"))
+        let marker = UUID().uuidString
+        let page = MockProtocol.json(["host_node_id": "desk", "host_epoch": 1, "host_revision": "r", "content": marker])
+        let content = try await workspace.readMemory(scope) { path in
+            XCTAssertEqual(path, "/api/v1/bots/" + bot + "/memory")
+            return page
+        }
+        XCTAssertEqual(content, marker)
+        let changed = try Sample.event("bot.memory.changed", marker: marker)
+        XCTAssertFalse(String(reflecting: changed).contains(marker))
+        do {
+            _ = try await workspace.readMemory(scope) { _ in
+                XCTAssertFalse(workspace.receive(changed, from: Sample.account))
+                return page
+            }
+            XCTFail("Late memory was accepted")
+        } catch {}
+        XCTAssertNotEqual(workspace.memoryScope(botID: bot), scope)
+        for event in ["node.updated", "node.agent.updated", "bot.updated", "profile.updated"] {
+            XCTAssertTrue(workspace.receive(try Sample.event(event), from: Sample.account))
+            XCTAssertNil(workspace.memoryScope(botID: bot))
+            try await workspace.refresh { path in
+                XCTAssertTrue(path.contains("domains=onboarding,nodes,bots"))
+                return MockProtocol.json(Sample.page())
+            }
+        }
+        let current = try XCTUnwrap(workspace.memoryScope(botID: bot))
+        do {
+            _ = try await workspace.readMemory(current) { _ in
+                XCTAssertFalse(workspace.receive(.disconnected, from: Sample.account))
+                return page
+            }
+            XCTFail("A disconnected read survived")
+        } catch {}
+        XCTAssertTrue(workspace.receive(.ready, from: Sample.account))
+        XCTAssertNil(workspace.memoryScope(botID: bot))
+        try await workspace.refresh { _ in MockProtocol.json(Sample.page(canRead: false)) }
+        XCTAssertNil(workspace.memoryScope(botID: bot))
+        try await workspace.refresh { _ in MockProtocol.json(Sample.page(node: "next", epoch: 2)) }
+        let moved = try XCTUnwrap(workspace.memoryScope(botID: bot))
+        do {
+            _ = try await workspace.readMemory(moved) { _ in page }
+            XCTFail("Old host content survived a move")
+        } catch {}
+        XCTAssertFalse(String(reflecting: workspace.current).contains(marker))
+    }
+}

@@ -171,6 +171,11 @@ extension AppState {
             notificationReady = true
             requestSync(workspace: true, transfers: true, refreshNodes: true, refreshProjects: true, refreshProfile: true, recoverStreams: true, refreshIdentity: true, refreshCloud: !freshCloud,
                         sessionIDs: Set([activeConversation].compactMap { $0 }))
+        case .resyncRequired:
+            revision += 1
+            workspace.cursor = nil
+            lastNotificationEventID = nil
+            fallthrough
         case .disconnected:
             viewGeneration = ""
             viewLeaseTask?.cancel()
@@ -221,31 +226,19 @@ extension AppState {
         guard event.resource_type == "session", !sessionID.isEmpty, resource.isEmpty || resource == sessionID,
               transportAccount == nil || transportAccount?.user_id == event.user_id else { return }
         if let bot = payload.bot_id, !bot.isEmpty, let row = chatConversation(sessionID), row.botID != bot { return }
-        let raw = payload.summary?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let summary = raw.isEmpty ? nil : raw
         switch payload.status {
         case "saving":
             setMemorySaveHint(.saving, for: sessionID, autoClearAfter: memorySaveSavingTimeout)
         case "saved" where payload.changed == true:
             var count = payload.count.flatMap { $0 > 0 ? $0 : nil }
-            let operation: String?
-            switch payload.operation {
-            case "add", "update", "forget": operation = payload.operation
-            default:
-                switch summary {
-                case "已移除长期记忆", "Long-term memory removed.": operation = "forget"
-                case "已更新长期记忆", "Long-term memory updated.": operation = "update"
-                case "已保存长期记忆", "Long-term memory saved.": operation = "add"
-                default: operation = nil
-                }
-            }
-            if case .saved(let detail, let previous?, operation) = memorySaveHints[sessionID],
-               operation != nil || detail == summary, let added = count, previous <= Int.max - added {
+            let operation = payload.operation
+            if case .saved(let previous?, operation) = memorySaveHints[sessionID],
+               let added = count, previous <= Int.max - added {
                 count = previous + added
             }
-            setMemorySaveHint(.saved(summary: summary, count: count, operation: operation), for: sessionID, autoClearAfter: memorySaveSavedDuration)
+            setMemorySaveHint(.saved(count: count, operation: operation), for: sessionID, autoClearAfter: memorySaveSavedDuration)
         case "noop", "rejected":
-            let hint: MemorySaveHint = payload.status == "noop" ? .noop(summary) : .rejected(summary)
+            let hint: MemorySaveHint = payload.status == "noop" ? .noop : .rejected
             setMemorySaveHint(hint, for: sessionID, autoClearAfter: memorySaveSavedDuration)
         case "idle", "saved":
             clearMemorySaveHint(for: sessionID)
@@ -265,6 +258,7 @@ extension AppState {
                 settleDecision(sessionID: event.resource_id, task: task, activity: activity, status: status)
             }
         }
+        if event.type == "bot.memory.changed" { return }
         if event.type == "memory.save.status" {
             applyMemorySaveStatusEvent(event)
             return

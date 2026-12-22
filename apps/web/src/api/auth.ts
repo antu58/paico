@@ -18,6 +18,7 @@ let desktopSignOut = false;
 let restoreFlight: Promise<DesktopAuthState> | undefined;
 let refreshFlight: Promise<AuthSession|null> | undefined;
 let generation = 0;
+export const authGeneration = () => generation;
 const browserSessionInterval = 5 * 60_000;
 const browserSessionTimeout = 10_000;
 type BrowserSessionRenewal = {
