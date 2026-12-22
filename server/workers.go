@@ -302,7 +302,7 @@ func (a *app) nodeSocket(w http.ResponseWriter, r *http.Request) {
 			}
 		}()
 	}()
-	if n.send(protocol.Message{Type: "registered", HostProtocol: m.HostProtocol, WorkerProgress: true, SupportsWorkerUsage: true, UserID: p.UserID, NodeID: nid, ConnectionID: n.generation}) != nil {
+	if n.send(protocol.Message{Type: "registered", HostProtocol: m.HostProtocol, WorkerProgress: true, UserID: p.UserID, NodeID: nid, ConnectionID: n.generation}) != nil {
 		return
 	}
 	n.commandMu.Lock()
@@ -386,9 +386,8 @@ func (a *app) nodeSocket(w http.ResponseWriter, r *http.Request) {
 			if summary != "" && validID.MatchString(m.WorkerID) {
 				exec(ctx, a.db, "UPDATE workers w SET log_summary=$4,updated_at=now() FROM agent_nodes n WHERE (w.user_id,w.node_id,w.id,w.status)=($1,$2,$3,'running') AND (n.user_id,n.id,n.connection_id)=(w.user_id,w.node_id,$5) AND w.log_summary IS DISTINCT FROM $4", p.UserID, nid, m.WorkerID, summary, n.generation)
 			}
-		case "log", "worker_log":
-			// Obsolete progress frames are deliberately ignored, including
-			// their payload, timestamp and all workspace invalidations.
+		case "log", "worker_log", "worker_usage":
+			// Older runners may send telemetry before the terminal result.
 			continue
 		case "heartbeat":
 			if !a.nodeHeartbeat(ctx, p.UserID, nid, n, caps, m) {

@@ -137,6 +137,7 @@ func TestWorkerLifecycleHeartbeat(t *testing.T) {
 	if get(worker) != before || events(worker) != eventCount {
 		t.Fatal("running Worker log mutated persistence")
 	}
+	write(protocol.Message{Type: "worker_usage", WorkerID: worker, Usage: &protocol.WorkerUsage{Input: 30, Output: 6, Seq: 1, Final: true}})
 	write(protocol.Message{Type: protocol.WorkerResult, WorkerID: worker, Status: "succeeded", Log: "Final result"})
 	heartbeat(&active)
 	expect(worker, "succeeded", "Final result")

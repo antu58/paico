@@ -27,8 +27,8 @@ func connectProgressFixture(t *testing.T, f *collaborationFixture, node string, 
 	t.Cleanup(func() { _ = ws.Close(); <-done })
 	must(ws.WriteJSON(protocol.Message{Type: "register", HostProtocol: 1, UserID: f.p.UserID, NodeID: node, Name: node, Engines: []string{"codex"},
 		WorkerLiveProgressSupported: supported, Capabilities: &protocol.DeviceCapabilities{DeviceType: "server", SupportsAgents: true, MCPCapabilities: json.RawMessage("[]")}}))
-	if reply := readHostRegistration(t, ws); !reply.SupportsWorkerUsage {
-		t.Fatal(reply)
+	if readHostRegistration(t, ws).SupportsWorkerUsage {
+		t.Fatal("Core advertised retired Worker metering")
 	}
 	must(ws.SetReadDeadline(time.Now().Add(30 * time.Second)))
 	f.a.nodesMu.Lock()

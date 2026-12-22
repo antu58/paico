@@ -46,6 +46,8 @@ python3 -m unittest discover -s deploy
 
 检查未知 CLI、版本变更、原生读写与命令请求被拒；宿主断线后 409、同键重放、队列失效、在线只读记忆不进工作台，以及 H1 派工到 E2 后撤销文件夹授权。`TestSessionAttachmentsPostgres` 验证本轮附件只传引用、重试复用及删除撤销；`TestFoundationAdmissionAndAgyRouting` 验证原卡授权和独立设备派工。`TestCoreWithoutCloud` 反查开户、表列、API 和内部代理。
 
+**#721 并发回执**：在 APFS 临时目录、Node 24 和独占 PostgreSQL 16 下运行 `go test -race -count=1 -v ./server -run '^Test(HostConcurrentDesktopWorkers|WorkerLifecycleHeartbeat|InspectWorkerProgressRPC)$'`。同一桌面连接分别验证旧协商的 `worker_usage → worker_result` 和默认不发用量，2 / 4 个托管 Codex 替身并发写回，冲突只保留本任务副本，连接代次不变。
+
 ### 本机网关与文件服务
 
 - 水母头像改动先跑 `node packages/flat-avatars/verify-assets.mjs`，再用隔离 PostgreSQL 跑 `go test -count=1 ./server -run '^Test(Jelly.*|NormalizeBotAvatarID|Avatar.*|BotAvatarWritesAndSequentialAllocation|RetiredAvatarsAreReadOnly)$'`。核对首建重试、拒绝异常图片、跨账号保护、工作台增量、旧编号和历史文件。端侧按 [Web 与桌面](apps/web/README.md)、[iOS](apps/mobile/ios/README.md) 及 Android 的 `MemberProfileUiTest`、`HostFlowUiTest` 复测实拍、重拍、失败重试、取消、保存和重开。
