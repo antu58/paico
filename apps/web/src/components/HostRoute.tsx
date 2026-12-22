@@ -28,10 +28,10 @@ function Target({nodes,selected,select,lang}:{nodes:HostNode[];selected:string;s
 
 type Props={
   state:Workspace; theme:ResolvedTheme;lang:Lang;mutate:Mutate;refresh:RefreshHost;
-  open:(bot:string,session:string|null)=>void; children:ReactNode;
+  open:(bot:string,session:string|null)=>void; children:ReactNode; offlineNotice:ReactNode;
 };
 
-export function HostRoute({state,theme,lang,mutate,refresh,open,children}:Props) {
+export function HostRoute({state,theme,lang,mutate,refresh,open,children,offlineNotice}:Props) {
   const hosts=useHostDevices(), sync=api.hosts;
   const setup=hosts?.onboarding;
   const local=desktop && state.nodes.find(n=>n.local && n.owned && n.device_type==="desktop");
@@ -106,7 +106,8 @@ export function HostRoute({state,theme,lang,mutate,refresh,open,children}:Props)
       toggle={async(engine,enabled)=>!!sync?.confirmed && mutate({type:"node.agent.enable",node_id:local.node_id,engine,enabled})}/>;
   } else if (hasHistory || initial?.stage==="complete") {
     return children;
-  } else if (!setup) page=wait("failed");
+  } else if (state.offline) page=offlineNotice;
+  else if (!setup) page=wait("failed");
   else if(setup.stage==="host_required") {
     page=desktop ? wait(local?.online ? "attached":"failed") :
       <HostGuide {...common} extensions={sync && hostExtensions(sync)}/>;
@@ -128,12 +129,15 @@ export function HostRoute({state,theme,lang,mutate,refresh,open,children}:Props)
         if(request.signal.aborted)return;
         pending.current=null;
         post(undefined);
-        if(result==="rejected")throw Error();
+        if(result==="rejected" || result==="agent_unavailable"){
+          await refresh().catch(()=>{});
+          throw Error(result);
+        }
         check(true);
         await refresh().catch(()=>{ /* Recheck the same intent only. */ });
       }}/>;
   }
-  return <main className="host-entry">{page}
+  return <main className="host-entry" data-auth-state="signed-in" data-connection-state={state.offline?"offline":"online"}>{page}
     <button className="text-button host-sign-out" onClick={()=>void mutate({type:"account.logout"})}>{zh?"退出登录":"Sign out"}</button>
   </main>;
 }
@@ -156,7 +160,7 @@ export function CreateHostedPai({lang,close,created,refresh}:{
       controller.current=request;
       setBusy(true);
       try {
-        const id=await api.hostCommands.create(name,target,request.signal);
+        const id=await api.hostCommands.create(name.trim(),target,request.signal);
         if(request.signal.aborted)return;
         await refresh();
         if(!request.signal.aborted)created(id);

@@ -1,7 +1,6 @@
-import {canSubmitChat,hostMode} from "../api/hostMode";
+import {canSubmitChat} from "../api/hostMode";
 import {HostOrigin,HostProfile} from "./HostProfile";
 import {useHostDevices} from "./HostDevices";
-import { LocalSetup, useFirstChat } from "./LocalSetup";
 import { useCopyText } from "./useCopyText";
 import type { LiveChatStore } from "../api/chatStreams";
 import { useComposerMentions } from "./ComposerMentions";
@@ -11,8 +10,6 @@ import { composerKey, composerPlatform } from "./composerKeys";
 import { useToast } from "./Toast";
 import { WorkspaceActionQuestion } from "./WorkspaceActionQuestion";
 import { UserAvatar } from "./UserAvatar";
-import { api } from "../api";
-import { ChatOverride } from "./CloudModels";
 import { memberDisplayName } from "../api/memberNames";
 import {
   TaskQuestion,
@@ -172,16 +169,18 @@ export function ExecutionQuestion({route,disabled,openNode,submit,cancel,lang="z
   const [custom,setCustom]=useState("");const [path,setPath]=useState("");const [busy,setBusy]=useState(false);
   const options=route.options||[];
   const node=route.status==="ready"?route.node_id:selected.find(id=>options.some(n=>n.id===id&&n.online))||route.node_id;
+  const folderHost=useHostDevices()?.nodes.find(n=>n.node_id===node && n.online && n.capabilities.working_folders);
+  useEffect(()=>setPath(""),[folderHost?.node_id,folderHost?.host_revision]);
   useEffect(()=>{setSelected(route.status==="ready"&&route.node_id?[route.node_id]:[]);setPath("");},[route.status,route.node_id]);
   const t=(zh:string,en:string)=>lang==="en"?en:zh;
   const run=async(action:()=>Promise<boolean>)=>{setBusy(true);try{await action();}finally{setBusy(false);}};
   return <div className="question-card">
     {route.status!=="ready"&&options.length>0&&<QuestionOptions field={{id:"execution_node",label:t("选择设备","Choose a device"),mode:"single",options:options.map(n=>({id:n.id,label:nodeNameForId(nodes,n.id,n.name,lang),online:n.online,recommended:n.recommended})),custom_input:false}} selected={selected} setSelected={value=>{setSelected(value);setPath("");}} custom={custom} setCustom={setCustom} disabled={disabled||busy} lang={lang}/>}
-    {node&&node!=="cloud"&&node!=="node-cloud"&&<Field label={t("工作文件夹（可选）","Working folder (optional)")}><input value={path} onChange={e=>setPath(e.target.value)} disabled={disabled||busy}/></Field>}
+    {folderHost&&<Field label={t("工作文件夹（可选）","Working folder (optional)")}><input value={path} onChange={e=>setPath(e.target.value)} disabled={disabled||busy}/></Field>}
     <div className="actions">
       {(node||route.node_id)&&<button className="secondary" onClick={()=>openNode(node||route.node_id!)}>{t("查看设备","View device")}</button>}
       {!disabled&&<button className="secondary ghost" disabled={busy} onClick={()=>void run(cancel)}>{t("取消","Cancel")}</button>}
-      <button className="primary" disabled={disabled||busy||!node} onClick={()=>void run(()=>submit(node,path||undefined))}>{disabled?t("已处理","Handled"):route.status!=="ready"&&!selected[0]&&route.node_id?t("重新检查并提交","Recheck and submit"):t("确认提交任务","Confirm task")}</button>
+      <button className="primary" disabled={disabled||busy||!node} onClick={()=>void run(()=>submit(node,folderHost && path || undefined))}>{disabled?t("已处理","Handled"):route.status!=="ready"&&!selected[0]&&route.node_id?t("重新检查并提交","Recheck and submit"):t("确认提交任务","Confirm task")}</button>
     </div>
   </div>;
 }
@@ -215,10 +214,10 @@ export function SessionWorkerCard({worker,lang="zh",openTask}:{worker:WorkerSumm
     {detail || (lang==="zh"?"暂无执行说明":"No execution details")}
   </ActivityDisclosure>;
 }
-export function BotPanel({historyOpened,lang="zh",phone=false,bot,state,mutate,close,showClose=false,sessions,selectedSession,selectSession,requestDeleteMember,openProject=()=>{},openGroup=()=>{},draftSessionIds=[],draftPreviews,localRows,connectorApi,cloudRevision=0,connectorSyncVersion=0,openConnectorSession}: {
+export function BotPanel({historyOpened,lang="zh",phone=false,bot,state,mutate,close,showClose=false,sessions,selectedSession,selectSession,requestDeleteMember,openProject=()=>{},openGroup=()=>{},draftSessionIds=[],draftPreviews,localRows,connectorApi,connectorSyncVersion=0,openConnectorSession}: {
   historyOpened?:()=>void;
   phone?:boolean;bot:Bot;state:Workspace;mutate:Mutate;close:()=>void;showClose?:boolean;lang?:"zh"|"en";sessions:Session[];selectedSession?:string;selectSession:(id:string)=>void;requestDeleteMember:(bot:Bot)=>void;openProject?:(id:string)=>void;openGroup?:(id:string)=>void;draftSessionIds?:string[];draftPreviews?:DraftPreviews;localRows?:Session[];
-  connectorApi?: MemberConnectorApi; connectorSyncVersion?: number; cloudRevision?: number; openConnectorSession?: (id: string) => Promise<boolean>;
+  connectorApi?: MemberConnectorApi; connectorSyncVersion?: number; openConnectorSession?: (id: string) => Promise<boolean>;
 }) {
   const zh=lang==="zh",[tab,setTab]=useState<"info"|"sessions">("info"),[avatarOpen,setAvatarOpen]=useState(false),[skillsOpen,setSkillsOpen]=useState(false);
   useEffect(()=>{if(historyOpened){setTab("sessions");historyOpened();}},[historyOpened]);
@@ -276,8 +275,7 @@ export function BotPanel({historyOpened,lang="zh",phone=false,bot,state,mutate,c
     const description = item.members?.find(m=>m.bot_id===bot.bot_id)?.relation_description;
     return description && <small>{description}</small>;
   };
-  const modelTitle = zh ? "对话模型" : "Chat model";
-  const choice = hostMode ? <HostProfile key={bot.bot_id} id={bot.bot_id} lang={lang}/> : <ChatOverride key={JSON.stringify([state.account?.user_id,bot.bot_id])} phone={phone} botId={bot.bot_id} client={api} lang={lang} offline={state.offline} revision={cloudRevision} save={chat=>mutate({type:"bot.profile",bot_id:bot.bot_id,patch:{chat}})}/>;
+  const choice = <HostProfile key={"profile-"+bot.bot_id} id={bot.bot_id} lang={lang}/>;
   const mounted = state.skills.filter(s=>s.builtin!==true&&bot.skill_ids.includes(s.skill_id));
   const skills = <Section title={zh?"技能":"Skills"} action={<IconButton className="member-skill-add" label={zh?"添加技能":"Add skills"} onClick={()=>setSkillsOpen(true)}><Plus size={16}/>{phone && (zh?"添加":"Add")}</IconButton>}>
         {!phone && !mounted.length&&<p className="section-empty">{zh?"暂无技能":"No skills"}</p>}
@@ -333,7 +331,7 @@ export function BotPanel({historyOpened,lang="zh",phone=false,bot,state,mutate,c
           {!links.length&&<p className="section-empty">{zh?"暂无关联项目":"No linked projects"}</p>}
         </div>
       </> : <>
-        {hostMode ? choice : <Section title={modelTitle}>{choice}</Section>}
+        {choice}
         {skills}
         <Section title={zh?"参与的项目":"Projects"}>
           <div className="member-project-chips">{links.map(({key,item,open})=><button key={key} className="secondary" onClick={open}>
@@ -418,7 +416,6 @@ export function BotView({
   updateResource,
   connectorApi,
   connectorSyncVersion,
-  cloudRevision,
   openConnectorSession,
   attachmentDrafts,
   draftSessionIds,
@@ -481,7 +478,7 @@ export function BotView({
   resources?: ResourceClient;
   updateResource?: (card: ResourceCard) => void;
   connectorApi?: MemberConnectorApi;
-  connectorSyncVersion?: number; cloudRevision?: number;
+  connectorSyncVersion?: number;
   openConnectorSession?: (id: string) => Promise<boolean>;
   attachmentDrafts: AttachmentDraft[];
   draftSessionIds: string[];
@@ -712,7 +709,6 @@ export function BotView({
   const selecting=Boolean(uploadingSelections[session?.session_id||""]);
   const hasDraft=hasDraftContent(composerDraft?.read() ?? "",attachmentDrafts,localFiles);
   const reply=composerDraft?.reply;
-  const firstChat = useFirstChat(state, session, !hostMode && desktop && !running && !outbox.length && !reply && !messageJump, hasDraft);
   const original=reply && replySource(session,reply);
   const answering=reply?.kind==="question";
   const replying=outbox.some(t=>t.reply&&!t.failed);
@@ -845,7 +841,6 @@ export function BotView({
       openGroup={openGroup}
       connectorApi={connectorApi}
       connectorSyncVersion={connectorSyncVersion}
-      cloudRevision={cloudRevision}
       openConnectorSession={openConnectorSession}
     />
   );
@@ -897,7 +892,7 @@ export function BotView({
             </IconButton>
           </div>
         </header>}
-        {hostMode && <div className="host-chat-heading"><HostOrigin id={bot.bot_id} lang={lang}/></div>}
+        <div className="host-chat-heading"><HostOrigin id={bot.bot_id} lang={lang} retry/></div>
         <div className="chat-scroll" ref={scroll} onScroll={({currentTarget:view})=>{
           if(!earlier || !session?.next_before_cursor || prepend.current || view.scrollTop>48 || view.scrollHeight-view.clientHeight-view.scrollTop<96)return;
           const anchor={id:session.session_id,before:session.next_before_cursor,height:view.scrollHeight,top:view.scrollTop};
@@ -907,7 +902,7 @@ export function BotView({
           }));
         }}>
           <div className="chat-inner">
-            {session && hasTranscript && !firstChat ? (
+            {session && hasTranscript ? (
               <div className="date-rule">
                 <span>
                   {new Date(session.last_message_at).toLocaleDateString(
@@ -921,12 +916,9 @@ export function BotView({
               </div>
             ) : (
               !running && (
-                <Empty title={firstChat ? (zh ? "你好，我是艾拉" : "Hi, I’m Ella") : lang==="zh"?`和 ${memberDisplayName(bot,lang)} 开始对话`:`Start a chat with ${memberDisplayName(bot,lang)}`}>
+                <Empty title={lang==="zh"?`和 ${memberDisplayName(bot,lang)} 开始对话`:`Start a chat with ${memberDisplayName(bot,lang)}`}>
                   <Avatar bot={bot} variant="circle" size={62} />
-                  <p>{firstChat ? (zh ? "今天想一起做点什么？" : "What would you like to work on today?") :
-                    (zh ? "告诉派派你想完成什么，开始协作。" : "Tell your Pai what you want to accomplish.")}</p>
-                  {firstChat && <LocalSetup key={firstChat} state={state} lang={lang} mutate={mutate}
-                    close={() => requestAnimationFrame(() => composerInput.current?.focus({preventScroll:true}))}/>}
+                  <p>{(zh ? "告诉派派你想完成什么，开始协作。" : "Tell your Pai what you want to accomplish.")}</p>
                   {!session && (
                     <button className="primary" onClick={newSession}>
                       {lang==="zh"?"新建会话":"New chat"}
@@ -935,7 +927,7 @@ export function BotView({
                 </Empty>
               )
             )}
-            {session&&!firstChat&&timeline.map((m) => {
+            {session&&timeline.map((m) => {
               if (m === liveRow) return <Fragment key={m.message_id}>{liveBubble}</Fragment>;
               const approval = m.question_card?.kind === "agent-approval";
               const collaboration = m.question_card?.kind === "bot-collaboration" && m.question_card.collaboration;

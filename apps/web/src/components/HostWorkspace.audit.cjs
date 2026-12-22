@@ -1,4 +1,4 @@
-// From apps/web: VITE_PAI_HOST_V1=1 VITE_MODE=remote npx vite build --outDir "$SKIFF_QA_DIR/site"
+// From apps/web: npx vite build --outDir "$SKIFF_QA_DIR/site"
 // Then with Playwright on NODE_PATH: node src/components/HostWorkspace.audit.cjs
 const {chromium,_electron}=require("playwright");
 const assert=require("node:assert/strict");
@@ -76,7 +76,7 @@ const server=http.createServer(async(req,res)=>{
       return send(v.replay_first.body,200);
     }
     posts.push(JSON.parse(body));
-    if(mode==="reject")return send({code:"INVALID_INPUT"},400);
+    if(mode==="reject")return send({code:"HOST_AGENT_UNAVAILABLE"},409);
     if(mode==="lost"){
       // Truncate the reply after headers so a pooled-connection retry cannot
       // hide an ambiguous response from the application.
@@ -123,7 +123,11 @@ async function audit(origin,electron) {
   const page=electron?await app.firstWindow():app.pages()[0];
   const errors=[];
   let attempts=0;
-  page.on("request",request=>{if(request.url().endsWith(v.create_first.path))attempts++;});
+  page.on("request",request=>{
+    const path=new URL(request.url()).pathname;
+    if(path===v.create_first.path)attempts++;
+    if(/\/(cloud|chat-resources|token-usage|providers|cloud-storage)(\/|$)/.test(path))errors.push(path);
+  });
   page.on("pageerror",e=>{console.error(e.message);errors.push(e.message);});
   await page.route("**/*",route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
   page.setDefaultTimeout(7000);
@@ -242,8 +246,9 @@ async function audit(origin,electron) {
       await page.evaluate(()=>{window.catalog=[{engine:"codex",managed:true,found:true,runnable:false,status:"needs_login"}];});
       desk.agent_probes=[{...v.node.body.agent_probes[0],runnable:false,status:"needs_login"}];
       emit("node.updated");
-      await button("登录").waitFor();
-      assert(await button("登录").isEnabled());
+      const login=page.locator(".managed-cli").filter({hasText:"Codex"}).getByRole("button",{name:"登录",exact:true});
+      await login.waitFor();
+      assert(await login.isEnabled());
       await shot("electron-login");
       // Simulate the authenticated runner probe. No external login or credentials.
       desk.agent_probes=v.node.body.agent_probes;
@@ -303,6 +308,16 @@ async function audit(origin,electron) {
     switchTo("complete");emit("bot.created");
     await visible(".host-chat-heading .pai-origin");await shot("phone-winner");
     await page.setViewportSize({width:1250,height:840});
+    switchTo("complete");state.host_schema_version=99;await go(false);
+    const historyDraft=page.locator(".chat-area textarea").last();
+    await historyDraft.fill("keep this draft");
+    const retryDevice=page.locator(".host-chat-heading button");
+    await retryDevice.waitFor();
+    assert(await retryDevice.evaluate(b=>b.offsetWidth>=44 && b.offsetHeight>=44));
+    await shot("web-unknown");
+    switchTo("complete");await retryDevice.click();
+    await visible(".host-chat-heading .pai-origin");
+    assert.equal(await historyDraft.inputValue(),"keep this draft");
     switchTo("first");await go(false);
     mode="conflict";await name();
     await visible(".host-chat-heading .pai-origin");
@@ -331,19 +346,23 @@ async function audit(origin,electron) {
     assert.equal(await composer.inputValue(),"draft 713");
     await shot("web-revoked");
     await page.keyboard.press("Escape");
-    switchTo("managed");state.nodes.push({...v.node.body,node_id:"srv-2",name:"Home Server",device_type:"server",host_bot_ids:[bot]});
+    switchTo("managed");state.nodes[0].owned=true;state.nodes.push({...v.node.body,node_id:"srv-2",name:"Home Server",device_type:"server",host_bot_ids:[bot]});
     state.onboarding.configured_host_node_ids.push("srv-2");state.onboarding.ready_host_node_ids.push("srv-2");
     state.onboarding.stage="complete";state.onboarding.can_create_first=false;
     state.onboarding.first_bot_id=bot;state.bots=[{...v.bot.body,host_node_id:"srv-2",host_epoch:2}];
     emit("node.updated");
     await page.locator(".host-chat-heading").getByText(/Home Server/).waitFor();
     await page.locator('.rail button[aria-label="设备"]').click();
-    await visible(".host-device-access");await shot("web-managed");
+    await visible(".host-device-access");
+    await page.locator(".device-node-card").filter({hasText:"云电脑"}).click();
+    await page.locator(".node-detail-main").getByText(state.nodes[0].agents[0].name).waitFor();
+    assert.equal(await page.locator(".node-detail-main .agent-compact-row").count(),1);
+    await shot("web-managed");
     await page.locator(".device-node-card").filter({hasText:"Home Server"}).click();await shot("web-server");
     await page.locator(".host-device-access").click();await visible("dialog .host-options");await shot("web-connect");
     switchTo("first");await go(false);
     mode="reject";await name();
-    await visible(".host-step [role=alert]");
+    await page.getByRole("alert").filter({hasText:"启用支持对话的智能体"}).waitFor();
     assert.equal(await page.locator(".host-step input").inputValue(),"小禾");
     await shot("web-rejected");
     mode="history";await name();

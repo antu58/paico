@@ -125,7 +125,7 @@ class MessageResourcesTest {
     @Test fun deviceErrors() {
         assertEquals("送达未确认，请先核对接收目录", resourceError("DELIVERY_UNKNOWN").first)
         assertEquals("设备忙，请稍后重试", resourceError("BUSY").first)
-        assertEquals("Not enough cloud storage", resourceError("CLOUD_STORAGE_QUOTA_EXCEEDED").second)
+        assertEquals("存储空间不足" to "Not enough storage", resourceError("CLOUD_STORAGE_QUOTA_EXCEEDED"))
     }
 
     @Test fun transferActions() {

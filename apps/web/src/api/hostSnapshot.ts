@@ -1,4 +1,4 @@
-const slots = ["host_acquisition","node_detail","account_extensions","file_destinations","operations_panels"] as const;
+const slots = ["host_acquisition","node_detail","node.list.banner","account_extensions","file_destinations","operations_panels"] as const;
 const capabilities = ["chat","memory_read","worker","manage_cli","probe_agents","configure_agents","configure_chat","working_folders","move"] as const;
 const states = ["ready","host_offline","host_initializing","storage_unavailable","agent_unavailable","model_unavailable","moving"] as const;
 const stages = ["host_required","first_pai_required","complete"] as const;

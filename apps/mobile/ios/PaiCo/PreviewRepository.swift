@@ -674,7 +674,7 @@ final class PreviewRepository: WorkspaceRepository {
     func deleteNode(_ state: AppState, node: Node) async throws {
         state.workspace.nodes.removeAll { $0.id == node.id }
         state.workspace.workers.removeAll { $0.node_id == node.id }
-        if state.workspace.defaultUploadNodeID == node.id { state.workspace.defaultUploadNodeID = DeviceFileRef.cloud }
+        if state.workspace.defaultUploadNodeID == node.id { state.workspace.defaultUploadNodeID = "" }
     }
 
     func checkClientUpdate(_ state: AppState, nodeID: String) async throws {}
@@ -811,10 +811,12 @@ final class PreviewRepository: WorkspaceRepository {
     }
 
     func send(_ state: AppState, bot: Bot, previous: Conversation, lazySession: Bool, userMessage: ChatMessage, reply: ReplyTarget?, agent: AgentChoice?, dispatch: Bool, interrupt: Bool, explicitQueue: Bool = false) async throws -> ChatResponse? {
+        #if DEBUG
         if failNextPreviewSend {
             failNextPreviewSend = false
             throw SkiffError.http(409, "PAI_HOST_OFFLINE")
         }
+        #endif
         let conversation = previous.id
         guard let index = state.conversations.firstIndex(where: { $0.id == conversation }) else { throw SkiffError.invalidInput }
         let message = userMessage.content

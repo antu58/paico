@@ -233,7 +233,6 @@ struct PaiCoApp: App {
             }
             .onReceive(NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange)) { _ in
                 guard phase == .active else { return }
-                state.usageRefresh += 1
                 Task { await state.syncSystemTimeZone() }
             }
             .onOpenURL { url in
@@ -820,13 +819,7 @@ struct Workbench: View {
         .foregroundStyle(SkiffTheme.ink)
         .task(id: area == .nodes && deviceScenePhase == .active && !state.preview) {
             guard area == .nodes, deviceScenePhase == .active, !state.preview else { return }
-            if state.hosts != nil {
-                state.requestSync(workspace: true, transfers: false, refreshNodes: true)
-                return
-            }
-            await DeviceRefresh.run {
-                state.requestSync(workspace: true, transfers: false, refreshNodes: true)
-            }
+            state.requestSync(workspace: true, transfers: false, refreshNodes: true)
         }
         .onChange(of: state.workspace.listedDevices.map(\.id)) { _, ids in
             nodePath.removeAll { !ids.contains($0.id) }
@@ -1591,8 +1584,7 @@ struct ProfileView: View {
                             NavigationLink(value: ProfileRoute.account) { ProfileIdentityRow() }
                         }
                     }
-                    if state.hosts != nil { state.hostExtensions?.view(.accountExtensions) }
-                    else { TokenUsageCard() }
+                    state.hostExtensions.view(.accountExtensions)
 
                     // Extensions section
                     VStack(alignment: .leading, spacing: 8) {
@@ -1934,7 +1926,6 @@ private struct UploadTargetSetting: View {
     @State private var saving = false
 
     private var computers: [Node] { state.deviceWorkspace.nodes.filter(\.isUploadComputer) }
-    private var cloud: String { p.text("个人云空间", "Personal Cloud Space") }
     private func title(_ node: Node) -> String {
         node.displayName + " · " + (node.online ? p.text("在线", "Online") : p.text("离线", "Offline"))
     }
@@ -1944,10 +1935,8 @@ private struct UploadTargetSetting: View {
         let current = computers.first { $0.id == selected }
         VStack(alignment: .leading, spacing: 0) {
             Menu {
-                if state.hosts != nil {
-                    option("", p.text("未选择", "None"), selected: selected)
-                    state.hostExtensions?.view(.fileDestinations)
-                } else { option(DeviceFileRef.cloud, cloud, selected: selected) }
+                option("", p.text("未选择", "None"), selected: selected)
+                state.hostExtensions.view(.fileDestinations)
                 ForEach(computers) { node in option(node.id, title(node), selected: selected) }
             } label: {
                 HStack(spacing: 11) {
@@ -1959,7 +1948,6 @@ private struct UploadTargetSetting: View {
                         .font(.subheadline.weight(.medium)).foregroundStyle(SkiffTheme.ink)
                     Spacer(minLength: 0)
                     Text(selected.isEmpty ? p.text("选择设备", "Choose a device") :
-                         selected == DeviceFileRef.cloud && state.hosts == nil ? cloud :
                          current.map(title) ?? p.text("设备不可用", "Device unavailable"))
                         .font(.footnote).foregroundStyle(SkiffTheme.muted).lineLimit(2)
                     if saving { ProgressView().controlSize(.mini) }
@@ -2012,7 +2000,7 @@ struct PhysicalDevicesEmptyState: View {
     }
 }
 
-private enum SettingsRoute: Hashable { case usage, secrets, mcp }
+private enum SettingsRoute: Hashable { case secrets, mcp }
 
 private struct SettingsDestination: View {
     @EnvironmentObject private var p: Preferences
@@ -2022,23 +2010,24 @@ private struct SettingsDestination: View {
     var body: some View {
         switch route {
         case .secrets: SecretsView()
-        case .usage:
-            TokenUsageView { days in
-                if state.preview { return TokenUsage(total_tokens: nil, bots: [], nodes: []) }
-                let query = HTTPClient.form(AppState.usageQuery(days: days))
-                return try await state.repository.get(Repository.base + "/me/token-usage?" + query)
-            }.id(state.workspace.account?.user_id)
         case .mcp: MCPServersView().id(state.workspace.account?.user_id)
         }
     }
 }
 
 private struct TokenUsageCard: View {
+    @EnvironmentObject private var state: AppState
     @EnvironmentObject private var p: Preferences
 
     var body: some View {
         ProfileGroup {
-            NavigationLink(value: SettingsRoute.usage) {
+            NavigationLink {
+                TokenUsageView { days in
+                    if state.preview { return TokenUsage(total_tokens: nil, bots: [], nodes: []) }
+                    let query = HTTPClient.form(AppState.usageQuery(days: days))
+                    return try await state.repository.get(Repository.base + "/me/token-usage?" + query)
+                }.id(state.workspace.account?.user_id)
+            } label: {
                 SkiffSurfaceRow(title: p.text("Token 统计", "Token Usage"), chevron: true, leading: {
                     Image(systemName: "chart.bar").foregroundStyle(SkiffTheme.muted).frame(width: 22)
                 })
@@ -2075,8 +2064,7 @@ struct TabletSettingsView: View {
                     ProfileCard {
                         NavigationLink { AccountCenterView() } label: { ProfileIdentityRow() }
                     }
-                    if state.hosts != nil { state.hostExtensions?.view(.accountExtensions) }
-                    else { TokenUsageCard() }
+                    state.hostExtensions.view(.accountExtensions)
                     VStack(alignment: .leading, spacing: 8) {
                         SkiffSectionHeader(p.text("扩展", "Extensions")).padding(.horizontal, 10)
                         ProfileGroup { SecretsEntry() }

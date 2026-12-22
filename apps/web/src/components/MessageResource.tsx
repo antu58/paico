@@ -12,7 +12,7 @@ const errors = new Map([
   ["NODE_OFFLINE", ["设备离线", "Device offline"]],
   ["FILE_CHANGED", ["文件已改动", "File changed"]],
   ["BUSY", ["设备忙，请稍后重试", "Device busy. Try again later."]],
-  ["CLOUD_STORAGE_QUOTA_EXCEEDED", ["个人云空间不足", "Not enough personal cloud storage"]],
+  ["CLOUD_STORAGE_QUOTA_EXCEEDED", ["存储空间不足", "Not enough storage"]],
   ["NOT_FOUND", ["文件已失效", "File unavailable"]],
   ["ACCESS_REVOKED", ["访问权限已撤销", "Access revoked"]],
   ["TOO_LARGE", ["文件过大", "File too large"]],

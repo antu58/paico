@@ -77,7 +77,7 @@ internal fun HostAccessGuide(
                     val hint = when {
                         attached.isEmpty() -> t("接入一台设备，就能在这里与派派对话。", "Connect a device to chat with your Pai here.")
                         attached.none { it.online } -> t("设备已接入，等待上线。", "Device connected. Waiting for it to come online.")
-                        else -> t("设备已接入，请在设备上登录并启用智能体。", "Device connected. Sign in to an agent there and enable it.")
+                        else -> t("设备已接入，请在设备上登录并启用支持对话的智能体。", "Device connected. Sign in to a chat-capable agent there and enable it.")
                     }
                     Text(hint, color = linear.secondary, textAlign = TextAlign.Center)
                 }
@@ -92,11 +92,11 @@ internal fun HostAccessGuide(
                     t("在 Linux、Mac 或 Windows 主机上安装匹配的 Server 套件，登录同一账号。", "Install the matching Server kit on Linux, Mac or Windows and sign in with the same account."),
                     t("在本机配置中选择 Server，保留固定的设备 ID 和专用数据目录。", "Select Server in the local configuration. Keep the same device ID and dedicated data folder."),
                     t("用系统服务运行 node-runner -config <本机配置路径>，允许 HTTPS 和 WSS 出站连接。", "Run node-runner -config <local config path> as a service. Allow outbound HTTPS and WSS."),
-                    t("在主机上安装、登录并启用智能体，再回到设备页确认主机已上线。", "Install, sign in to and enable an agent there, then check that the server is online in Devices.")
+                    t("在主机上安装、登录并启用支持对话的智能体，再回到设备页确认主机已上线。", "Install, sign in to and enable a chat-capable agent there, then check that the server is online in Devices.")
                 ) else listOf(
                     t("在电脑上前往派派协作官网下载 Mac 或 Windows 桌面端。", "Download the Mac or Windows desktop app from the PaiCo website."),
                     t("登录同一个派派协作账号。", "Sign in to the same PaiCo account."),
-                    t("从内置工具箱安装一个智能体，并登录你的智能体账号。", "Install an agent from the built-in toolbox and sign in to your agent account.")
+                    t("从内置工具箱安装支持对话的智能体，并登录你的智能体账号。", "Install a chat-capable agent from the built-in toolbox and sign in to your agent account.")
                 )
                 ProfileCard {
                     steps.forEachIndexed { index, step ->
@@ -129,7 +129,7 @@ internal enum class HostWait { Loading, Failed, Offline, Configuring, Disabled }
 
 @Composable
 internal fun HostWaitPage(
-    english: Boolean, state: HostWait, refreshing: Boolean, refresh: () -> Unit
+    english: Boolean, state: HostWait, refreshing: Boolean, logout: (() -> Unit)? = null, refresh: () -> Unit
 ) {
     fun t(zh: String, en: String) = if (english) en else zh
     val title = when (state) {
@@ -144,10 +144,11 @@ internal fun HostWaitPage(
             LinearProgressBar()
         } else {
             if (state == HostWait.Disabled || state == HostWait.Configuring) {
-                Text(t("请在已接入的电脑或服务器上登录并启用一个智能体。", "Sign in to an agent on the host and enable it."),
+                Text(t("请在已接入的电脑或服务器上登录并启用支持对话的智能体。", "Sign in to a chat-capable agent on the host and enable it."),
                     color = linear.secondary, textAlign = TextAlign.Center)
             }
             HostRefresh(english, refreshing, refresh)
+            if (logout != null) LinearTextButton(logout) { Text(t("退出登录", "Sign out")) }
         }
     }
 }
@@ -172,6 +173,8 @@ internal fun FirstPaiForm(
         LinearInput(name, { name = it; rememberName(it); failed = false }, enabled = !submitting, singleLine = true,
             label = { Text(t("派派名称", "Pai name")) }, placeholder = { Text(t("输入名字", "Enter a name")) },
             containerColor = ProfileStyle.card)
+        if (client?.first == FirstState.AgentUnavailable)
+            Text(t("请在这台设备上登录并启用支持对话的智能体。", "Sign in to a chat-capable agent on this device and enable it."), color = linear.danger)
         if (failed || client?.first == FirstState.Rejected) Text(t("未能创建派派，请重试。", "Couldn’t create your Pai. Try again."),
             Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = linear.danger)
         LinearPrimaryButton({

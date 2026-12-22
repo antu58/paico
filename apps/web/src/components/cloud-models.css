@@ -11,13 +11,11 @@
 .cloud-choice small, .cloud-key-edit small { color:var(--muted); font-size:12px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .cloud-choice small { margin-left:auto; }
 .cloud-choice svg { color:var(--muted); flex:none; }
-[data-mark="chatgpt"] { --service-icon:url("./service-marks/chatgpt.svg"); }
-[data-mark="github"] { --service-icon:url("./service-marks/github.svg"); }
-.service-mark, .cloud-picker option[data-mark]::before {
+.cloud-picker option[data-mark]::before {
   content:""; display:inline-block; width:20px; height:20px; flex:none;
   mask:var(--service-icon) center/contain no-repeat; background:var(--text);
 }
-.service-mark[data-mark="google"], .cloud-picker option[data-mark="google"]::before {
+.cloud-picker option[data-mark="google"]::before {
   width:18px; height:18px; mask:none; background:url("./service-marks/google.svg") center/contain no-repeat;
 }
 .modal-title h2:has(.service-mark) { display:flex; align-items:center; gap:7px; }

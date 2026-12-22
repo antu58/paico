@@ -1,8 +1,7 @@
-import {hostMode} from "../api/hostMode";
 import {HostExtension,type HostExtensions} from "./HostExtensions";
 import { useToast } from "./Toast";
 import { useState } from "react";
-import { ChartColumn, ChevronRight, Info, Laptop, Settings2, Globe, SunMoon, FolderDown, ShieldCheck } from "lucide-react";
+import { ChevronRight, Info, Laptop, Settings2, Globe, SunMoon, FolderDown, ShieldCheck } from "lucide-react";
 import { desktop } from "../desktop";
 import type { Lang, LanguagePreference, Theme } from "../preferences";
 import { isUploadComputer } from "../api/deviceFiles";
@@ -17,7 +16,7 @@ import { UserAvatar } from "./UserAvatar";
 import { SkillCacheSetting, useSkillCacheSetting } from "./SkillCacheSetting";
 import { FolderPermissionsSetting } from "./FolderPermissionsSetting";
 
-export type SettingsTab = "general" | "usage" | "device" | "about";
+export type SettingsTab = "general" | "device" | "about";
 type Props = {
   lang: Lang;
   preview: boolean;
@@ -33,7 +32,6 @@ type Props = {
   accountEmail?: string;
   openAccount?: () => void;
   avatarUrl?: string | null;
-  usage?: React.ReactNode;
   extensionEntries?: React.ReactNode;
   nodes?:Node[];
   hostSlots?:HostExtensions;
@@ -54,7 +52,7 @@ export function ProfileHero({lang, account, accountName, accountEmail, avatarUrl
   </div>;
 }
 
-export function ProfilePreferences({lang, language, setLanguage, regionBusy, theme, setTheme, nodes=[], hostSlots, uploadTarget=hostMode?null:"cloud", setUploadTarget, offline}: Props) {
+export function ProfilePreferences({lang, language, setLanguage, regionBusy, theme, setTheme, nodes=[], hostSlots, uploadTarget=null, setUploadTarget, offline}: Props) {
   const t = (zh: string, en: string) => lang === "zh" ? zh : en;
   const [savingTarget,setSavingTarget]=useState(false);
   const {show} = useToast();
@@ -79,10 +77,9 @@ export function ProfilePreferences({lang, language, setLanguage, regionBusy, the
         <FolderDown/><strong>{targetLabel}</strong>
         <select aria-label={targetLabel} value={uploadTarget ?? ""} disabled={offline||savingTarget} onChange={e=>void changeTarget(e.target.value)}>
           {uploadTarget===null&&<option value="" disabled>{t("选择设备","Choose")}</option>}
-          {!hostMode && <option value="cloud">{t("个人云空间","Personal Cloud Space")}</option>}
           {hostSlots && <HostExtension extensions={hostSlots} slot="file.destinations" lang={lang}/>}
           {computers.map(n=><option key={n.node_id} value={n.node_id}>{nodeDisplayName(n,lang)} · {n.online?t("在线","Online"):t("离线","Offline")}</option>)}
-          {uploadTarget!==null&&(hostMode||uploadTarget!=="cloud")&&!computers.some(n=>n.node_id===uploadTarget)&&<option value={uploadTarget} disabled>{t("设备不可用","Device unavailable")}</option>}
+          {uploadTarget!==null&&!computers.some(n=>n.node_id===uploadTarget)&&<option value={uploadTarget} disabled>{t("设备不可用","Device unavailable")}</option>}
         </select>
       </label>
     </>}
@@ -109,7 +106,6 @@ export function SettingsDialog(props: Props) {
   const skillCache = useSkillCacheSetting(preview, tab === "device", lang);
   const tabs = [
     {id: "general", title: t("通用", "General"), icon: Settings2},
-    ...(props.usage ? [{id:"usage", title:t("Token 统计","Token Usage"), icon:ChartColumn}] : []),
     ...(showDevice ? [{id: "device", title: t("本机设备", "Local Device"), icon: Laptop}] : []),
     {id: "about", title: t("关于", "About"), icon: Info},
   ];
@@ -119,7 +115,6 @@ export function SettingsDialog(props: Props) {
         {tabs.map(({id,title,icon:Icon}) => <button key={id} className={tab===id ? "selected" : ""} aria-current={tab===id ? "page" : undefined} onClick={()=>setTab(id as SettingsTab)}><Icon size={17}/>{title}</button>)}
       </nav>
       <section className={"account-center-content settings-content" + (tab === "device" ? "" : " profile-canvas")}>
-        {tab === "usage" && props.usage}
         {tab === "device" && <h3>{tabs.find(item=>item.id===tab)?.title}</h3>}
         {tab === "general" && <>
           {account && <ProfileHero {...props}/>}

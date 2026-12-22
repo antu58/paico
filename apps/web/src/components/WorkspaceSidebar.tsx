@@ -1,7 +1,5 @@
 import {HostOrigin} from "./HostProfile";
-import { storageSummary } from "../api/cloudStorage";
 import { sessionDisplayTitle, sidebarSessionStatus, type SidebarSessionStatus } from "../api/sessions";
-import { nodeDisplayName } from "../api/nodeNames";
 import { SkillsEmptyIllustration } from "./SkillsEmptyIllustration";
 import { SessionChannel } from "./SessionChannel";
 import { memberDisplayName } from "../api/memberNames";
@@ -12,6 +10,8 @@ import {
   Plus,
   X,
 } from "lucide-react";
+import {HostExtension} from "./HostExtensions";
+import {hostExtensions} from "../api/hostMode";
 import { api } from "../api";
 import type {
   Bot,
@@ -30,7 +30,6 @@ import { SessionSource } from "./CollaborationCard";
 import { ManagedNodeActions } from "./NodeView";
 import type { Mutate } from "./BotView";
 import { DeviceIcon } from "./NodeActions";
-import { hostMode } from "../api/hostMode";
 import { HostDeviceAccess, deviceAvailability, hostDeviceName, useHostDevices } from "./HostDevices";
 
 export type Page =
@@ -91,7 +90,7 @@ function ListRow({
   );
 }
 export function nodeListName(node: Node, lang: "zh" | "en") {
-  return hostMode ? hostDeviceName(node,lang) : nodeDisplayName(node,lang);
+  return hostDeviceName(node,lang);
 }
 function SidebarStatus({status, lang, observe}: {
   observe?: React.Ref<HTMLSpanElement>;
@@ -175,7 +174,7 @@ export function WorkspaceSidebar({
     const identity = <>
       <span className="av-wrap"><Avatar bot={b} size={19}/></span>
       <span className="list-row-text"><strong>{name}</strong>
-        {hostMode && <HostOrigin id={b.bot_id} lang={lang}/>}
+        <HostOrigin id={b.bot_id} lang={lang}/>
       </span>
       {b.deleting_at && <span className="member-deleting-label">{zh ? "删除中…" : "Deleting…"}</span>}
     </>;
@@ -374,15 +373,14 @@ export function WorkspaceSidebar({
         )}
         {page === "nodes" && (
           <>
+            {api.hosts && <HostExtension extensions={hostExtensions(api.hosts)} slot="node.list.banner" lang={lang}/>}
             {nodes.map(n=>{
               const active = state.workers.some(w=>w.node_id===n.node_id && ["queued","running","waiting_user"].includes(w.status));
               const device = devices?.nodes.find(d => d.node_id === n.node_id);
-              const online = hostMode ? device?.online : n.online;
+              const online = device?.online;
               const status = online === undefined ? "checking" : !online ? "offline" : active ? "running" : "standby";
-              const legacyCloud = !hostMode && n.type === "cloud";
-              const labels = {running: ["正在执行","Running"], standby: ["待命","Standby"], offline: ["离线","Offline"]};
               return <ManagedNodeActions key={n.node_id} node={n} lang={lang} mutate={mutate} quick protectedNode={active || (n.local && n.online)}>
-                {menu=><div className={"device-row"+(currentNode?.node_id===n.node_id?" selected":"")} data-status={legacyCloud ? undefined : status}>
+                {menu=><div className={"device-row"+(currentNode?.node_id===n.node_id?" selected":"")} data-status={status}>
                   <button type="button" className={"list-row device-node-card "+(currentNode?.node_id===n.node_id?"selected":"")} onClick={()=>select("nodes",n.node_id)}>
                     <span className="device-icon"><DeviceIcon node={n} size={17}/></span>
                     <span className="device-copy">
@@ -390,17 +388,17 @@ export function WorkspaceSidebar({
                         <strong title={nodeListName(n,lang)}>{nodeListName(n,lang)}</strong>
                         {n.type!=="cloud"&&n.local&&<span className="device-local">{lang==="zh"?"本机":"This device"}</span>}
                       </span>
-                      <span className="device-status">{legacyCloud ? storageSummary(n.cloud_storage,lang) : <>
+                      <span className="device-status">
                         {status !== "checking" && <span className="status-dot"/>}
-                        {status === "checking" || (hostMode && status !== "running") ? deviceAvailability(device,lang) : labels[status][lang==="zh"?0:1]}
-                      </>}</span>
+                        {status === "running" ? (lang==="zh"?"正在执行":"Running") : deviceAvailability(device,lang)}
+                      </span>
                     </span>
                   </button>
                   {menu}
                 </div>}
               </ManagedNodeActions>;
             })}
-            {hostMode && refreshHosts && nodes.length > 0 && <HostDeviceAccess lang={lang} refresh={refreshHosts}/>}
+            {refreshHosts && (mergedHeader || nodes.length > 0) && <HostDeviceAccess lang={lang} refresh={refreshHosts}/>}
           </>
         )}
       </div>

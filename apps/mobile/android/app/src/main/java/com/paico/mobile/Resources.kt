@@ -615,6 +615,7 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
             if (client != null) LinearTextButton({ add = true }, Modifier.heightIn(min = 48.dp).testTag("host-add")) {
                 Text(model.t("添加设备", "Add device"))
             }
+            client?.slot(HostSlot.NodeListBanner)
             nodes.forEach { n -> key(n.node_id, n.created_at) {
                 NodeListCard(model, n, node?.node_id == n.node_id, wide, { selectAction(n, it) }) { selected = n.node_id }
             } }
@@ -644,7 +645,7 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
                         }
                         val transfers = ops?.activeTransfersFor(n).orEmpty()
                         val transferIssues = ops?.transferIssuesFor(n).orEmpty()
-                        if (host?.attached == true) client.slot(HostSlot.NodeDetail)
+                        if (!n.isCloud && host?.attached == true) client.slot(HostSlot.NodeDetail)
                         nodeDetailSections(n).forEach { section ->
                             when (section) {
                                 NodeDetailSection.DeviceInfo -> {
@@ -695,8 +696,10 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
                                 }
                                 NodeDetailSection.ThirdPartyTools -> if (client == null || !n.isCloud && host?.owned == true) DeviceToolsSection(model, n)
                                 NodeDetailSection.Agents -> if (client != null && (n.isCloud || !canConfigure)) {
+                                    val section = client.extensions.managedAgentSection(n.node_id, client.sync)
                                     val agents = attached[n.node_id]?.agents.orEmpty()
-                                    if (agents.isNotEmpty()) Panel {
+                                    if (section != null) key(client.sync.account, n.node_id) { section() }
+                                    else if (agents.isNotEmpty()) Panel {
                                         Heading(model.t("智能体", "Agents"))
                                         agents.forEach { agent ->
                                             Text(agent.name.ifBlank { if (n.isCloud) model.t("托管智能体", "Managed agent") else agent.engine })

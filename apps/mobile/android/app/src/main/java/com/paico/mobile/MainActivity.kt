@@ -96,7 +96,8 @@ internal fun AuthStateContent(model: AppModel) {
                 CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp, color = LinearTokens.accent)
             }
         }
-        else if (model.signedIn) model.hosts?.let { HostRoot(model, it) } ?: AppShell(model)
+        else if (model.signedIn && model.preview) AppShell(model)
+        else if (model.signedIn) HostRoot(model, requireNotNull(model.hosts))
         else LoginScreen(model)
     }
 }
@@ -1237,7 +1238,7 @@ internal fun TabletSettingsDialog(model: AppModel, close: () -> Unit) {
                     if (privacy) PrivacyPolicyContent(model)
                     else {
                         ProfileHero(model) { accountOpen = true }
-                        if (model.hosts == null) TokenUsageEntry(model) { usageOpen = true }
+                        if (model.preview) TokenUsageEntry(model) { usageOpen = true }
                         ProfileCard(model.t("扩展", "Extensions")) {
                             model.hosts?.slot(HostSlot.Account)
                             SecretsEntry(model) { secretsOpen = true }
@@ -1290,7 +1291,7 @@ internal fun UploadTargetSetting(model: AppModel) {
     val cloud = model.t("个人云空间", "Personal Cloud Space")
     fun label(node: Node) = "${node.displayName} · " + if (node.online) model.t("在线", "Online") else model.t("离线", "Offline")
     val selected = if (id.isBlank()) model.t("选择设备", "Choose")
-        else if (id == CLOUD_UPLOAD_TARGET && model.hosts == null) cloud else nodes.find { it.node_id == id }?.let(::label)
+        else if (id == CLOUD_UPLOAD_TARGET && model.preview) cloud else nodes.find { it.node_id == id }?.let(::label)
         ?: model.t("设备不可用", "Device unavailable")
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Box {
@@ -1308,7 +1309,7 @@ internal fun UploadTargetSetting(model: AppModel) {
             LinearDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
                 destinations?.invoke()
                 val defaults = when {
-                    client == null -> listOf(CLOUD_UPLOAD_TARGET to cloud)
+                    model.preview -> listOf(CLOUD_UPLOAD_TARGET to cloud)
                     id.isNotEmpty() -> listOf("" to model.t("清除默认位置", "Clear default"))
                     else -> emptyList()
                 }
@@ -1355,7 +1356,7 @@ fun MeScreen(model: AppModel, wide: Boolean = false) {
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 ProfileHero(model) { accountOpen = true }
-                if (model.hosts == null) TokenUsageEntry(model) { usageOpen = true }
+                if (model.preview) TokenUsageEntry(model) { usageOpen = true }
                 ProfileCard(model.t("扩展", "Extensions")) {
                     model.hosts?.slot(HostSlot.Account)
                     if (!wide) {
@@ -1421,8 +1422,8 @@ private fun PrivacyPolicyContent(model: AppModel, modifier: Modifier = Modifier)
                 "Requests may be sent to your selected model, device or configured third-party connector to complete tasks. Third-party services have their own privacy policies."
             ),
             model.t("数据管理", "Managing data") to model.t(
-                "你可以在工作区查看、修改和删除会话、附件、派派及其他数据，也可以解除连接器绑定。退出登录会移除本机登录凭据；删除云端内容须在工作区执行。",
-                "You can view, edit and delete conversations, attachments, Pais and other workspace data, and remove Pai connectors. Signing out removes local sign-in credentials; cloud content is deleted in the workspace."
+                "你可以在工作区查看、修改和删除会话、附件、派派及其他数据，也可以解除连接器绑定。退出登录会移除本机登录凭据。",
+                "You can view, edit and delete conversations, attachments, Pais and other workspace data, and remove Pai connectors. Signing out removes local sign-in credentials."
             ),
             model.t("安全与隐私请求", "Security and privacy requests") to model.t(
                 "请仅连接可信的设备和服务，避免在会话或附件中提交不必要的敏感信息。有关数据访问、更正、删除或隐私问题，请联系你的工作区服务运营方。",

@@ -18,8 +18,8 @@ export function storageTone(used: number, quota: number) {
 export function quotaErrorMessage(code: unknown, lang = currentLanguage()): string | undefined {
   if (code !== quotaExceededCode) return;
   return lang === "en"
-    ? "Personal Cloud Space is full. Free up unused projects or sessions and try again."
-    : "个人云空间不足。请清理无用项目或会话后重试。";
+    ? "Storage is full. Free up space and try again."
+    : "存储空间不足，请清理后重试。";
 }
 
 export function validUsage(usage:Node["cloud_storage"]): usage is NonNullable<Node["cloud_storage"]> {

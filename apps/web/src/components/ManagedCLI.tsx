@@ -58,6 +58,7 @@ export function ManagedCLI({row, name, node, lang, disabled, toggle, menu, child
     <div className="agent-card-header">
       {leading}
       <div className="agent-card-info"><strong>{name}</strong>
+        {row.managed && row.supports_chat===false && ready && <div className="muted small">{t("仅执行任务","Tasks only")}</div>}
         {label&&<div className="muted small" role="status">{label}</div>}
       </div>
       {starting ? null : active ? progress.action !== "uninstall" && <button className="secondary ghost" disabled={blocked} onClick={()=>act("cancel")}>{t("取消","Cancel")}</button> : <>

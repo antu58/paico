@@ -40,12 +40,17 @@ internal data class HostNode(
     val supportsRemoteDesktop: Boolean, val selfUpdate: Boolean
 ) {
     val displayName get() = alias.trim().ifBlank { name.trim().ifBlank { id } }
-    val chatChoices get() = if (!owned || !attached || !online || !ready || allAgentsDisabled ||
-        !capabilities.configureChat || !capabilities.chat || deviceType == "cloud") emptyList() else agents.filter { agent ->
+    val canWork get() = owned && online && deviceType in setOf("desktop", "server", "cloud") &&
+        (if (attached) capabilities.worker else supportsAgents && deviceType != "cloud")
+    val chatChoices get() = if (capabilities.configureChat) chatAgents else emptyList()
+    private val chatAgents get() = if (!owned || !attached || !online || !ready || allAgentsDisabled ||
+        !capabilities.chat || deviceType == "cloud") emptyList() else agents.filter { agent ->
         agent.enabled && agent.ready && agent.authStatus in setOf("authenticated", "not_required") &&
             probes.any { it.engine == agent.engine && it.managed && it.found && it.available && it.runnable &&
                 it.supportsChat && it.status in setOf("ready", "update_available") }
     }
+    // Summary projections omit the catalog. Detailed physical hosts must also prove chat readiness.
+    val firstReady get() = ready && (protocol == null || deviceType == "cloud" || chatAgents.isNotEmpty())
 }
 
 internal data class HostChat(val engine: String, val model: String, val thinking: String, val source: String?) {
@@ -73,6 +78,8 @@ internal data class HostSnapshot(
     val cursor: String, val onboarding: HostOnboarding, val nodes: Map<String, HostNode>,
     val bots: Map<String, HostPai>, val defaultUploadNodeId: String?
 ) {
+    val firstTargets get() = onboarding.readyHostNodeIds.filter { nodes[it]?.firstReady == true }
+
     fun canChat(botId: String): Boolean {
         val pai = bots[botId] ?: return false
         // Only the current grant controls submission. Core returns the host's acceptance status.

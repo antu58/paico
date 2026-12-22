@@ -271,6 +271,7 @@ struct WorkspaceList: View {
                             }
                     }
                 }
+                state.hostExtensions.view(.nodeListBanner)
             }
             listContent
                 .frame(maxWidth: .infinity, maxHeight: .infinity)

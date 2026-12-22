@@ -42,49 +42,34 @@ it("665 limits the workspace client to provider reads and preference updates",as
   ]);
 });
 
-it("writes only the chosen Pai chat override or null, never a personal default",async()=>{
+it("blocks account-based chat overrides and creation without a host before any write",async()=>{
   authenticate();
-  const writes:unknown[]=[];
-  vi.stubGlobal("fetch",async(path:string,init:RequestInit)=>{
-    if(init.method==="PATCH"){
-      expect(init.cache).toBe("no-store");
-      writes.push([path,JSON.parse(String(init.body))]);
-      return Response.json({id:"demo"});
-    }
-    if(path==="/api/me")return Response.json({user_id:"fixture",subject:"fixture"});
-    if(path==="/api/v1/bot-avatars")return Response.json([]);
-    expect(path).toBe("/api/v1/workspace?message_limit=48");
-    return Response.json({});
-  });
+  const fetcher=vi.fn();
+  vi.stubGlobal("fetch",fetcher);
   const {createRemoteApi}=await import("./remote");
   const api=createRemoteApi("");
-  const chat={account_id:"oauth_google",model:"gemini-pro",thinking:"low"};
-  await api.mutate({type:"bot.profile",bot_id:"demo",patch:{chat}});
-  await api.mutate({type:"bot.profile",bot_id:"demo",patch:{chat:null}});
-  expect(writes).toEqual([["/api/v1/bots/demo",{chat}],["/api/v1/bots/demo",{chat:null}]]);
+  for(const chat of [{account_id:"oauth_google",model:"gemini-pro",thinking:"low"},null])
+    await expect(api.mutate({type:"bot.profile",bot_id:"demo",patch:{chat}})).rejects.toThrow();
+  await expect(api.mutate({type:"bot.create",description:"test"})).rejects.toThrow();
+  expect(fetcher).not.toHaveBeenCalled();
 });
 
-it("distinguishes omitted cloud_setup on a delta from an explicit clear and handles older snapshots",async()=>{
+it("ignores legacy cloud projections on full and incremental reads",async()=>{
   authenticate();
-  const full = createPreviewCloud("unconfigured",()=>{}).setup();
-  const platform = createPreviewCloud("pool",()=>{}).setup();
-  const fullResponses = [{cursor:"first",cloud_setup:full},{cursor:"legacy"}];
-  const deltas = [{cursor:"second"},{cursor:"third",cloud_setup:platform},{cursor:"fourth",cloud_setup:null}];
+  const setup=createPreviewCloud("pool",()=>{}).setup();
+  const deltas=[{}, {cloud_setup:setup}, {cloud_setup:null}];
   vi.stubGlobal("fetch",vi.fn(async(path:string)=>{
     if(path==="/api/me")return Response.json({user_id:"fixture",subject:"fixture"});
     if(path==="/api/v1/bot-avatars")return Response.json([]);
-    if(path==="/api/v1/workspace?message_limit=48")return Response.json(fullResponses.shift());
-    expect(path).toContain("domains=cloud_setup");
-    return Response.json(deltas.shift());
+    if(path==="/api/v1/workspace?message_limit=30")return Response.json({cursor:"first",cloud_setup:setup});
+    expect(path).not.toMatch(/cloud|token-usage|chat-resources/);
+    return Response.json({cursor:"next",...deltas.shift()});
   }));
-  const {createRemoteApi} = await import("./remote");
-  const api = createRemoteApi("");
-  const sync = () => api.sync!({domains:["cloud_setup"]});
-  expect((await api.load()).cloud_setup).toEqual(full);
-  expect((await sync()).cloud_setup).toEqual(full);
-  expect((await sync()).cloud_setup).toEqual(platform);
-  expect((await sync()).cloud_setup).toBeNull();
-  expect((await api.load()).cloud_setup).toBeUndefined();
+  const {createRemoteApi}=await import("./remote");
+  const api=createRemoteApi("");
+  expect((await api.load()).cloud_setup).toBeNull();
+  for(let i=0;i<3;i++)expect((await api.sync!({domains:["nodes"]})).cloud_setup).toBeNull();
+  expect(api.hosts?.confirmed).toBeUndefined();
 });
 
 it("shares model reads, bounds stale data, and rejects late results from a replaced login",async()=>{

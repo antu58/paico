@@ -12,12 +12,21 @@ import {Modal} from "./overlays";
 type Props={id:string;lang:Lang};
 type Pai=HostSnapshot["bots"][number];
 
-export function HostOrigin({id,lang}:Props) {
+export function HostOrigin({id,lang,retry}:Props & {retry?:boolean}) {
+  const refresh=useContext(RefreshHostContext);
+  const [busy,setBusy]=useState(false);
   const state=useHostDevices();
   const bot=state?.bots.find(b=>b.id===id);
   const host=state?.nodes.find(n=>n.node_id===bot?.host_node_id);
   const zh=lang==="zh";
-  if(!bot || !host)return <small className="muted">{zh?"正在确认设备…":"Checking device…"}</small>;
+  if(!bot || !host)return <span className="host-origin">
+    <small className="muted">{zh?"正在确认设备…":"Checking device…"}</small>
+    {retry && refresh && <button className="text-button" disabled={busy} onClick={async()=>{
+      setBusy(true);
+      try { await refresh(); } catch { /* Keep history and the retry action. */ }
+      finally { setBusy(false); }
+    }}>{zh?"重试":"Retry"}</button>}
+  </span>;
   const unavailable={
     ready:"",host_offline:"",agent_unavailable:zh?"智能体不可用":"Agent unavailable",
     model_unavailable:zh?"模型不可用":"Model unavailable",moving:zh?"迁移中":"Moving",

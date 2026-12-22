@@ -24,16 +24,9 @@ final class AppState: ObservableObject {
     let notificationTransport: URLSession?
     let cloudDirectory = CloudDirectory()
     let feed = WorkspaceFeed()
-    private(set) var hosts: HostWorkspace?
-    var hostExtensions: HostExtensions?
-    #if DEBUG
-    func enableHostClient() {
-        guard storage.isIsolated, hosts == nil, session == nil else { return }
-        let workspace = HostWorkspace()
-        hosts = workspace
-        hostExtensions = HostExtensions(workspace: workspace)
-    }
-    #endif
+    private let remoteHosts = HostWorkspace()
+    var hosts: HostWorkspace? { preview ? nil : remoteHosts }
+    lazy var hostExtensions = HostExtensions(workspace: remoteHosts)
     var deviceWorkspace: Workspace {
         _ = feed.deviceRevision
         return feed.value
@@ -89,9 +82,7 @@ final class AppState: ObservableObject {
     @Published var initialAccount: Account?
     var transportAccount: Account? { workspace.account ?? initialAccount }
     var isHydratingWorkspace: Bool { !preview && workspace.account == nil && (loading || session != nil) }
-    var firstHandshake = true
     var initialTransferRefresh: Task<Void, Never>?
-    var initialCloudSnapshotAt: ContinuousClock.Instant?
     var authRefreshTask: Task<Void, Never>?
     var deviceRemoved = false
     var explicitLogin = false
@@ -117,7 +108,6 @@ final class AppState: ObservableObject {
     var pendingWorkspace = false
     var pendingTransfers = false
     var pendingNodes = false
-    var pendingCloud = false
     var pendingProjects = false
     var pendingProfile = false
     var pendingStreams = false
@@ -269,9 +259,6 @@ final class AppState: ObservableObject {
         transfers = DeviceTransferController(defaults: preferences.defaults, storage: storage)
         avatarCache = BotAvatarCache(directory: storage.cachesDirectory.appendingPathComponent("SkiffBotAvatars", isDirectory: true))
         userAvatarCache = UserAvatarCache(directory: storage.cachesDirectory.appendingPathComponent("UserAvatars", isDirectory: true))
-        #if DEBUG
-        if ProcessInfo.processInfo.arguments.contains("--host-v1") { enableHostClient() }
-        #endif
         if transport == nil && !storage.isIsolated {
             networkMonitor.pathUpdateHandler = { [weak self] path in
                 let available = path.status == .satisfied
@@ -340,10 +327,6 @@ final class AppState: ObservableObject {
         } catch SkiffError.expired {
             resetWorkspace()
             error = SkiffError.expired
-            return false
-        } catch CloudFailure.setupRequired {
-            refreshCloudWorkspace()
-            reportActionError(CloudFailure.setupRequired)
             return false
         } catch {
             if automatic && (!sceneActive || MobileConnectionFailure.isTransient(error) || Task.isCancelled) {

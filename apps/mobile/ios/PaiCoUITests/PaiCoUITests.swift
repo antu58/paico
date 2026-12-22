@@ -23,7 +23,8 @@ import UIKit
         XCTAssertTrue(settings.waitForExistence(timeout: 5))
         settings.tap()
     }
-    XCTAssertTrue(app.buttons["skiff-token-usage"].firstMatch.waitForExistence(timeout: 8))
+    XCTAssertTrue(app.buttons["skiff-account-center"].firstMatch.waitForExistence(timeout: 8))
+    XCTAssertFalse(app.buttons["skiff-token-usage"].exists)
     XCTAssertFalse(app.buttons["skiff-pai-engine"].exists)
 }
 
@@ -154,7 +155,7 @@ final class PaiCoUITests: XCTestCase {
         for theme in ["light", "dark"] {
             let prefix = (phone ? "iphone-" : "ipad-") + theme + "-"
             app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-zh", "--preview-" + theme,
-                                   "--preview-cloud-managed", "--preview-space-10gb", "--preview-profile"]
+                                   "--preview-profile"]
             app.launch()
             showPaiSettings(app)
             let center = app.buttons["skiff-account-center"].firstMatch
@@ -701,15 +702,15 @@ final class PaiCoUITests: XCTestCase {
         }
     }
 
-    @MainActor func testTokenUsageFromSettings() {
+    @MainActor func testSettingsOpensAccountWithoutUsageRoute() {
         let app = XCUIApplication()
         app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-zh"]
         app.launch()
         defer { app.terminate() }
         showPaiSettings(app)
-        app.buttons["skiff-token-usage"].firstMatch.tap()
-        XCTAssertTrue(app.navigationBars["Token 统计"].waitForExistence(timeout: 5))
-        screenshot("token-usage-settings")
+        app.buttons["skiff-account-center"].firstMatch.tap()
+        XCTAssertFalse(app.buttons["skiff-token-usage"].exists)
+        screenshot("account-settings")
     }
 
     @MainActor func test664MessageCopy() {
@@ -1996,7 +1997,6 @@ final class PaiCoUITests: XCTestCase {
         for mode in ["empty", "added", "large", "unlinked"] {
             app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-zh", mode == "unlinked" ? "--preview-empty-panels" : "--preview-pai-info",
                                    mode == "added" ? "--preview-dark" : "--preview-light"]
-            if mode != "unlinked" { app.launchArguments += ["--preview-cloud-managed"] }
             if mode == "empty" { app.launchArguments += ["--preview-empty-skills"] }
             if mode == "large" { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryXXXL"] }
             app.launch()
@@ -2021,7 +2021,7 @@ final class PaiCoUITests: XCTestCase {
                 app.navigationBars.buttons.firstMatch.tap()
                 XCTAssertTrue(app.buttons["skiff-chat-member-details"].waitForExistence(timeout: 5))
             } else if mode == "large" {
-                XCTAssertTrue(app.buttons["cloud-override"].label.contains("Google"))
+                XCTAssertFalse(app.buttons["cloud-override"].exists)
                 tap("会话")
                 XCTAssertFalse(app.buttons["cloud-override"].exists)
                 tap("信息")

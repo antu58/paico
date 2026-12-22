@@ -191,7 +191,7 @@ internal fun resourceTextBlocks(source: String) = buildList {
 internal fun resourceError(e: Exception) = resourceError((e as? ApiFailure)?.body?.str("code").orEmpty())
 internal fun resourceError(code: String) = when (code) {
     "BUSY" -> "设备忙，请稍后重试" to "Device busy. Try again later."
-    "CLOUD_STORAGE_QUOTA_EXCEEDED" -> "个人云空间不足" to "Not enough cloud storage"
+    "CLOUD_STORAGE_QUOTA_EXCEEDED" -> "存储空间不足" to "Not enough storage"
     "NODE_OFFLINE" -> "来源设备离线" to "Source offline"
     "FILE_CHANGED" -> "文件已改动" to "File changed"
     "NOT_FOUND" -> "文件已失效" to "File unavailable"

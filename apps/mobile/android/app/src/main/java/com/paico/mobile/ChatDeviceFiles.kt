@@ -21,7 +21,7 @@ internal val Node.isUploadComputer get() = owned == true && !isCloud && !isTempo
     node_id != CLOUD_UPLOAD_TARGET && !node_id.startsWith("browser-") && supports_file_transfer == true && device_type in setOf("desktop", "server")
 
 internal fun projectedUploadTarget(snapshot: JsonObject, previous: String, full: Boolean) =
-    snapshot.str("default_upload_node_id").ifBlank { if (full) CLOUD_UPLOAD_TARGET else previous }
+    if (full || snapshot.has("default_upload_node_id")) snapshot.str("default_upload_node_id") else previous
 
 internal fun validUploadName(name: String) = name.isNotEmpty() && name == name.trim() &&
     name != "." && name != ".." && name.toByteArray().size <= 255 &&

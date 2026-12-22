@@ -148,4 +148,61 @@ class HostClientTest {
         client.saveChat(client.sync.current!!,bot,null)
         assertEquals(2,writes)
     }
+
+    @Test fun unrecognizedWorkspacePreservesHistoryAndRequiresFullRead() = runBlocking {
+        var reads = 0
+        val client = client(transport = Transport { path, method, _, _ ->
+            assertEquals("GET", method)
+            HttpReply(if (path == "/api/me") identity else {
+                assertEquals("/api/v1/workspace?message_limit=30", path)
+                when (reads++) {
+                    0 -> json("bots" to listOf(json("id" to bot, "name" to "Orbit")),
+                        "sessions" to listOf(json("id" to "old", "bot_id" to bot)),
+                        "default_upload_node_id" to "cloud", "cloud_setup" to json("logged_in_count" to 1))
+                    1 -> json("host_schema_version" to 1, "nodes" to emptyList<String>())
+                    2 -> hostBody("complete").apply { addProperty("host_schema_version", 2) }
+                    else -> hostBody("complete")
+                }
+            })
+        })
+        val repo = Repository(client.endpoint,"test").apply { hostClient = { client } }
+        client.sync.connectionReady(true)
+        var state: Workspace? = null
+        repeat(3) {
+            state = repo.load(state)
+            assertEquals(owner, state!!.account!!.user_id)
+            assertEquals("old", state!!.sessions.single().id)
+            assertEquals("Orbit", state!!.bots.single().name)
+            assertEquals("", state!!.defaultUploadNodeId)
+            assertNull(state!!.cloudSetup)
+            assertNull(state!!.cursor)
+            assertTrue(client.failed)
+            assertNull(client.sync.current)
+            client.createFirst("desk-1", "Orbit")
+        }
+        repo.load(state)
+        assertEquals(4, reads)
+        assertFalse(client.failed)
+        assertTrue(client.sync.current!!.canChat(bot))
+    }
+
+    @Test fun firstRejectionInvalidatesReadinessWithoutAcceptedFlag() = runBlocking {
+        for (code in listOf("HOST_AGENT_UNAVAILABLE", "PAI_HOST_OFFLINE")) {
+            var writes = 0
+            val client = client(transport = Transport { path, method, _, _ ->
+                if (method == "POST") {
+                    writes++
+                    throw ApiFailure(409, json("code" to code))
+                }
+                HttpReply(if (path == "/api/me") identity else hostBody("first"))
+            })
+            client.sync.connectionReady(true)
+            Repository(client.endpoint,"test").apply { hostClient = { client } }.load()
+            client.createFirst("desk-1", "Orbit")
+            assertNull(client.sync.current)
+            client.createFirst("desk-1", "Orbit")
+            assertEquals(1, writes)
+            assertEquals(if (code == "HOST_AGENT_UNAVAILABLE") FirstState.AgentUnavailable else FirstState.Rejected, client.first)
+        }
+    }
 }

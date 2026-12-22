@@ -155,17 +155,9 @@ struct NodeListRow: View {
                             }
                         }
                         HStack(spacing: 6) {
-                            if node.isCloud, state.hosts == nil {
-                                if let usage = state.workspace.account?.cloud_storage, usage.quota_bytes > 0 {
-                                    Text(usage.usedLabel(p) + " / " + usage.bytes(usage.quota_bytes, p)).monospacedDigit()
-                                } else {
-                                    Text(p.text("云空间用量暂不可用", "Storage usage unavailable"))
-                                }
-                            } else {
-                                Circle().fill(dot).frame(width: 7, height: 7)
-                                    .shadow(color: dot.opacity(running ? 0.4 : 0), radius: 3)
-                                Text(status)
-                            }
+                            Circle().fill(dot).frame(width: 7, height: 7)
+                                .shadow(color: dot.opacity(running ? 0.4 : 0), radius: 3)
+                            Text(status)
                         }.font(.system(size: 12)).foregroundStyle(SkiffTheme.muted)
                     }
                     Spacer(minLength: 0)
@@ -616,67 +608,63 @@ struct NodeDetail: View {
 
     private func detail(_ node: Node) -> some View {
         let host = state.hosts?.current?.nodes[node.id]
-        let legacy = state.hosts == nil
+        let preview = state.preview
         return VStack(spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
                     // Device information section
                     VStack(alignment: .leading, spacing: 8) {
-                        SkiffSectionHeader(legacy && node.isCloud ? p.text("个人云空间", "Personal Cloud Space") : p.text("设备信息", "Device information"))
-                        if legacy, node.isCloud {
-                            ProfileGroup { StorageBreakdown(usage: state.workspace.account?.cloud_storage).padding(15) }
-                        } else {
-                            SkiffGroupedCard {
-                                VStack(alignment: .leading, spacing: 10) {
-                                    HStack(spacing: 8) {
-                                        Circle()
-                                            .fill(node.online ? SkiffTheme.success : SkiffTheme.weak)
-                                            .frame(width: 7, height: 7)
-                                        Text(node.online ? p.text("设备在线", "Device online") : p.text("设备离线", "Device offline"))
-                                            .font(.system(size: 14, weight: .medium))
-                                            .foregroundStyle(node.online ? SkiffTheme.ink : SkiffTheme.muted)
-                                        Spacer(minLength: 8)
-                                        if let version = node.osVersion?.trimmingCharacters(in: .whitespacesAndNewlines), !version.isEmpty {
-                                            Text(version)
+                        SkiffSectionHeader(p.text("设备信息", "Device information"))
+                        SkiffGroupedCard {
+                            VStack(alignment: .leading, spacing: 10) {
+                                HStack(spacing: 8) {
+                                    Circle()
+                                        .fill(node.online ? SkiffTheme.success : SkiffTheme.weak)
+                                        .frame(width: 7, height: 7)
+                                    Text(node.online ? p.text("设备在线", "Device online") : p.text("设备离线", "Device offline"))
+                                        .font(.system(size: 14, weight: .medium))
+                                        .foregroundStyle(node.online ? SkiffTheme.ink : SkiffTheme.muted)
+                                    Spacer(minLength: 8)
+                                    if let version = node.osVersion?.trimmingCharacters(in: .whitespacesAndNewlines), !version.isEmpty {
+                                        Text(version)
+                                            .font(.system(size: 13))
+                                            .foregroundStyle(SkiffTheme.muted)
+                                            .lineLimit(1)
+                                            .truncationMode(.tail)
+                                            .accessibilityIdentifier("skiff-node-os-version")
+                                    }
+                                }
+                                if let status = node.updateNotice(p) {
+                                    Text(status)
+                                        .font(.footnote)
+                                        .foregroundStyle(node.updating ? SkiffTheme.muted : SkiffTheme.amber)
+                                        .accessibilityIdentifier("node-update-notice")
+                                }
+                                if let load = node.hardwareLoad(chinese: p.chinese) {
+                                    LazyVGrid(columns: [GridItem(.flexible(), alignment: .leading), GridItem(.flexible(), alignment: .leading)], spacing: 9) {
+                                        ForEach(Array(load.parts.enumerated()), id: \.offset) { _, part in
+                                            Text(part.text)
                                                 .font(.system(size: 13))
-                                                .foregroundStyle(SkiffTheme.muted)
+                                                .monospacedDigit()
+                                                .foregroundStyle(part.high ? SkiffTheme.amber : SkiffTheme.ink)
                                                 .lineLimit(1)
-                                                .truncationMode(.tail)
-                                                .accessibilityIdentifier("skiff-node-os-version")
-                                        }
-                                    }
-                                    if let status = node.updateNotice(p) {
-                                        Text(status)
-                                            .font(.footnote)
-                                            .foregroundStyle(node.updating ? SkiffTheme.muted : SkiffTheme.amber)
-                                            .accessibilityIdentifier("node-update-notice")
-                                    }
-                                    if let load = node.hardwareLoad(chinese: p.chinese) {
-                                        LazyVGrid(columns: [GridItem(.flexible(), alignment: .leading), GridItem(.flexible(), alignment: .leading)], spacing: 9) {
-                                            ForEach(Array(load.parts.enumerated()), id: \.offset) { _, part in
-                                                Text(part.text)
-                                                    .font(.system(size: 13))
-                                                    .monospacedDigit()
-                                                    .foregroundStyle(part.high ? SkiffTheme.amber : SkiffTheme.ink)
-                                                    .lineLimit(1)
-                                                    .minimumScaleFactor(0.75)
-                                                    .accessibilityLabel(part.text + (part.detail.map { " (\($0))" } ?? ""))
-                                            }
+                                                .minimumScaleFactor(0.75)
+                                                .accessibilityLabel(part.text + (part.detail.map { " (\($0))" } ?? ""))
                                         }
                                     }
                                 }
-                                .padding(14)
-                                if node.hasDistinctAlias {
-                                    SkiffHairlineDivider()
-                                    SkiffLabeledValueRow(label: p.text("原名称", "Original name"), value: node.name)
-                                        .accessibilityIdentifier("skiff-node-original-name")
-                                }
-                                NodeTransferStatus(controller: state.transfers, nodeID: node.id, localID: state.localNodeID)
                             }
+                            .padding(14)
+                            if node.hasDistinctAlias {
+                                SkiffHairlineDivider()
+                                SkiffLabeledValueRow(label: p.text("原名称", "Original name"), value: node.name)
+                                    .accessibilityIdentifier("skiff-node-original-name")
+                            }
+                            NodeTransferStatus(controller: state.transfers, nodeID: node.id, localID: state.localNodeID)
                         }
                     }
 
-                    if node.isOwnedPersistentDevice, legacy ? node.type == "desktop" : host?.capabilities?.working_folders == true {
+                    if node.isOwnedPersistentDevice, preview ? node.type == "desktop" : host?.capabilities?.working_folders == true {
                         VStack(alignment: .leading, spacing: 10) {
                             DeviceHelpHeading(title: p.text("工作文件夹授权", "Working folders"),
                                 label: p.text("工作文件夹使用说明", "About working folders"),
@@ -697,9 +685,10 @@ struct NodeDetail: View {
                         }
                     }
 
-                    if let host {
-                        state.hostExtensions?.view(.nodeDetail, nodeID: node.id)
-                        if host.device_type == "cloud", let agents = host.agents, !agents.isEmpty {
+                    if let host, host.device_type == "cloud" {
+                        if let detail = state.hostExtensions.view(.nodeDetail, nodeID: node.id) {
+                            detail
+                        } else if let agents = host.agents, !agents.isEmpty {
                             VStack(alignment: .leading, spacing: 10) {
                                 SkiffSectionHeader(p.text("智能体", "Agents"))
                                 ForEach(agents, id: \.id) { agent in
@@ -707,17 +696,15 @@ struct NodeDetail: View {
                                 }
                             }
                         }
-                    } else if legacy, node.isCloud {
-                        CloudPanel().id(state.workspace.account?.user_id)
                     }
 
-                    if node.showsDeviceTools, legacy || (!node.isCloud && host?.owned == true && node.tools != nil), let account = state.workspace.account {
+                    if node.showsDeviceTools, preview || (!node.isCloud && host?.owned == true && node.tools != nil), let account = state.workspace.account {
                         DeviceToolsSection(controller: state.deviceTools, node: node)
                             .id([account.user_id, account.subject, node.id])
                     }
 
                     if !node.isCloud, node.supportsAgents,
-                       legacy || (host?.online == true && host?.capabilities?.configure_agents == true) {
+                       preview || (host?.online == true && host?.capabilities?.configure_agents == true) {
                         VStack(alignment: .leading, spacing: 10) {
                             HStack(spacing: 0) {
                                 DeviceHelpHeading(title: p.text("智能体", "Agents"),
@@ -803,7 +790,7 @@ struct NodeDetail: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                if !node.isCloud && !node.isBrowser, legacy || host?.owned == true {
+                if !node.isCloud && !node.isBrowser, preview || host?.owned == true {
                     NodeDetailMenu(controller: state.transfers, node: node, localID: state.localNodeID,
                                    importFile: { importing = true }, openTerminal: { terminal = true },
                                    openDesktop: { desktop = true }, openUpdate: { maintenance = DeviceMaintenance(state, node) },

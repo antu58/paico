@@ -40,6 +40,62 @@ enum HostExample {
                 "nodes": [host], "bots": created ? [pai] : []]
     }
 
+    static func phone(_ id: String) -> [String: Any] {
+        ["node_id": id, "device_type": "ios", "name": "Phone", "online": true, "engines": [],
+         "host_attached": false, "host_configured": false, "host_ready": false, "all_agents_disabled": false]
+    }
+
+    static func chat(_ localID: String) -> [String: Any] {
+        var data = page()
+        var nodes = data["nodes"] as! [[String: Any]]
+        nodes[0]["capabilities"] = ["chat": true, "memory_read": true]
+        data["nodes"] = nodes + [phone(localID)]
+        data["cursor"] = "same"
+        return data
+    }
+
+    static let other = String(repeating: "a", count: 32)
+
+    // Exercise the same v1 projection for REST tests of sessions, cards and device actions.
+    static func workspace(_ fields: [String: Any]) -> Data {
+        let bots = fields["bots"] as! [[String: Any]]
+        let devices = fields["nodes"] as! [[String: Any]]
+        let host = page(node: "fixture-host")
+        var result = fields
+        var setup = ((bots.isEmpty ? first : host)["onboarding"] as! [String: Any])
+        let template = (host["bots"] as! [[String: Any]])[0]
+        var nodes = devices.map { row in
+            phone(row["node_id"] as! String).merging(row) { _, value in value }
+        }
+        if let firstBot = bots.first {
+            setup["first_bot_id"] = firstBot["id"]
+            var desktop = (host["nodes"] as! [[String: Any]])[0]
+            desktop["capabilities"] = ["chat": true]
+            nodes.append(desktop)
+        }
+        if let device = nodes.firstIndex(where: { $0["device_type"] as? String == "desktop" && $0["supports_agents"] as? Bool == true }) {
+            nodes[device].merge(["host_protocol": 1, "host_attached": true, "host_revision": "r", "owned": true,
+                                 "capabilities": ["configure_agents": true, "worker": true, "probe_agents": true, "manage_cli": true,
+                                                  "working_folders": true]]) { _, value in value }
+        }
+        result["host_schema_version"] = 1
+        result["onboarding"] = setup
+        result["cursor"] = fields["cursor"] ?? "fixture"
+        result["bots"] = bots.map { template.merging($0) { _, value in value } }
+        result["nodes"] = nodes
+        return MockProtocol.json(result)
+    }
+
+    // These REST fixtures leave scene recovery suspended so the test controls SSE delivery.
+    @MainActor static func connect(_ app: AppState) async throws {
+        let workspace = try XCTUnwrap(app.hosts)
+        let owner = try XCTUnwrap(workspace.account)
+        XCTAssertTrue(workspace.receive(.ready, from: owner))
+        workspace.requireFull()
+        try await app.reload(refreshNodes: true)
+        XCTAssertTrue(workspace.canChat(bot))
+    }
+
     static func event(_ type: String, id: String = bot, marker: String = "") throws -> NotificationSignal {
         let data = MockProtocol.json(["event_id": "7", "type": type, "user_id": "owner", "resource_id": id,
                                       "resource_type": "bot", "occurred_at": "2026-12-22T03:00:00Z",
@@ -323,7 +379,7 @@ extension HostWorkspaceTests {
 
 // URLProtocol provides a real URLSession byte stream held open until the test
 // disconnects. No server, production auth, APNs or WebSocket is involved.
-private final class HostStream: URLProtocol {
+final class HostStream: URLProtocol {
     static let lock = NSLock()
     static weak var live: HostStream?
     static func session() -> URLSession {
@@ -392,6 +448,112 @@ extension HostWorkspaceTests {
         XCTAssertEqual(node.chatSummary(chat, chinese: false), "Codex · A · Low")
     }
 
+    func testListAndDetailResolveOnlyForTheCurrentGrantAndNode() async throws {
+        let workspace = Sample.connected()
+        var bannerCalls = 0, detailCalls = 0
+        let provider = HostExtensions(workspace: workspace, registered: [
+            .nodeListBanner: { account, node in
+                XCTAssertEqual(account, Sample.account)
+                XCTAssertNil(node)
+                bannerCalls += 1
+                return AnyView(Text("List fixture"))
+            },
+            .nodeDetail: { _, node in
+                detailCalls += 1
+                return node?.node_id == "desk" ? AnyView(Text("Detail fixture")) : nil
+            }])
+        func apply(_ value: [String: Any], _ grants: [String: Any]) async throws {
+            var value = value
+            var setup = try XCTUnwrap(value["onboarding"] as? [String:Any])
+            setup["extensions"] = grants
+            value["onboarding"] = setup
+            try await workspace.refresh { _ in MockProtocol.json(value) }
+        }
+        let grants = ["node.list.banner": true, "node_detail": true]
+        try await apply(Sample.first, ["host_acquisition": true, "node_list_banner": true])
+        XCTAssertNil(provider.view(.nodeListBanner))
+        try await apply(Sample.first, ["node.list.banner": "true", "host_acquisition": true,
+                                       "node_detail": true, "account_extensions": true, "file_destinations": true])
+        let confirmed = try XCTUnwrap(workspace.current?.onboarding.extensions)
+        XCTAssertFalse(confirmed.permits(.nodeListBanner))
+        XCTAssertTrue([HostSlot.acquire, .nodeDetail, .accountExtensions, .fileDestinations].allSatisfy(confirmed.permits))
+        XCTAssertNil(provider.view(.nodeListBanner))
+        try await apply(Sample.first, grants)
+        XCTAssertNil(HostExtensions(workspace: workspace).view(.nodeListBanner))
+        XCTAssertNil(HostExtensions(workspace: workspace, registered: [.nodeListBanner: { _,_ in nil }]).view(.nodeListBanner))
+        XCTAssertNotNil(provider.view(.nodeListBanner))
+        XCTAssertEqual(bannerCalls, 1)
+        try await apply(Sample.page(created: false), grants)
+        XCTAssertNil(provider.view(.nodeDetail, nodeID: "desk"))
+        try await apply(Sample.page(kind: "cloud", created: false), grants)
+        XCTAssertNil(HostExtensions(workspace: workspace).view(.nodeDetail, nodeID: "desk"))
+        XCTAssertNotNil(provider.view(.nodeDetail, nodeID: "desk"))
+        XCTAssertEqual(detailCalls, 1)
+        try await apply(Sample.page(node: "other", kind: "cloud", created: false), grants)
+        XCTAssertNil(provider.view(.nodeDetail, nodeID: "desk"))
+        XCTAssertNil(provider.view(.nodeDetail, nodeID: "other"))
+        XCTAssertEqual(detailCalls, 2)
+        try await apply(Sample.page(kind: "cloud", created: false), [:])
+        XCTAssertNil(provider.view(.nodeDetail, nodeID: "desk"))
+        XCTAssertNil(provider.view(.nodeListBanner))
+        try await apply(Sample.page(kind: "cloud", created: false), grants)
+        workspace.disconnect()
+        XCTAssertNil(provider.view(.nodeDetail, nodeID: "desk"))
+        XCTAssertNil(provider.view(.nodeListBanner))
+        _ = workspace.receive(.ready, from: Sample.account)
+        try await apply(Sample.page(kind: "cloud", created: false), grants)
+        workspace.reset(.init(origin: Gateway.local, userID: "other", authEpoch: UUID()))
+        XCTAssertNil(provider.view(.nodeDetail, nodeID: "desk"))
+        XCTAssertNil(provider.view(.nodeListBanner))
+        XCTAssertEqual(detailCalls, 2)
+        XCTAssertEqual(bannerCalls, 1)
+    }
+
+    func testBrowserPresenceDoesNotRequireHostFields() throws {
+        var row = Sample.first
+        row["nodes"] = [["device_type": "browser", "name": "Browser", "online": true,
+                         "node_id": "browser-" + Sample.bot, "engines": [], "ephemeral": true] as [String:Any]]
+        let data = MockProtocol.json(row)
+        let page = try JSONDecoder().decode(HostPage.self, from: data)
+        XCTAssertTrue(try XCTUnwrap(page.snapshot).nodes.isEmpty)
+        let workspace = try page.projection(data).applying(to: Workspace())
+        XCTAssertEqual(workspace.nodes.count, 1)
+        XCTAssertTrue(workspace.listedDevices.isEmpty)
+    }
+
+    @MainActor func testHostErrorMessages() throws {
+        let preferences = Preferences(defaults: SkiffStorage(mode: .isolatedFresh).defaults)
+        preferences.language = .zh
+        XCTAssertEqual(preferences.cliHint("CLI_NOT_FOUND"), "智能体无法启动，请在设备上检查安装情况。")
+        XCTAssertEqual(preferences.message(SkiffError.http(413, "CLOUD_STORAGE_QUOTA_EXCEEDED")),
+                       "存储空间不足，请腾出空间后重试。")
+    }
+
+    func testExecutionOnlyProbeCannotConfigureChat() throws {
+        let examples = try HostVectors.http()
+        var device = try XCTUnwrap(examples["node"]?["body"] as? [String:Any])
+        var probes = try XCTUnwrap(device["agent_probes"] as? [[String:Any]])
+        var agents = try XCTUnwrap(device["agents"] as? [[String:Any]])
+        for engine in ["agy", "codex", "claude", "gemini"] {
+            probes[0]["engine"] = engine
+            agents[0]["engine"] = engine
+            device["agents"] = agents
+            for supported in [true, false] {
+                probes[0]["supports_chat"] = supported
+                device["agent_probes"] = probes
+                let node = try JSONDecoder().decode(HostDevice.self, from: MockProtocol.json(device))
+                XCTAssertEqual(node.chatProbes.map(\.engine), supported ? [engine] : [])
+                XCTAssertEqual(node.agents?.first?.engine, engine)
+            }
+        }
+    }
+
+    func testFirstPaiHostRejectionWithoutAccepted() async throws {
+        for code in ["HOST_AGENT_UNAVAILABLE", "PAI_HOST_OFFLINE"] {
+            try await exerciseRemoteHost(firstStatus: 409, rejection: code)
+        }
+    }
+
     func testRemoteHostSessionAndCreation() async throws {
         try await exerciseRemoteHost(firstStatus: 409)
     }
@@ -404,15 +566,13 @@ extension HostWorkspaceTests {
         try await exerciseRemoteHost(firstStatus: 201)
     }
 
-    private func exerciseRemoteHost(firstStatus: Int) async throws {
+    private func exerciseRemoteHost(firstStatus: Int, rejection: String? = nil) async throws {
         let storage = SkiffStorage(mode: .isolatedFresh)
         let prefs = Preferences(defaults: storage.defaults)
         let store = storage.makeSessionStore()
         try store.write(.init(token: "fixture", email: "owner@example.test", expiresAt: .distantFuture, origin: Gateway.local))
         let state = AppState(preferences: prefs, gateway: try Gateway(Gateway.local), store: store,
                              transport: MockProtocol.session(), notificationTransport: HostStream.session(), storage: storage)
-        XCTAssertNil(state.hosts)
-        state.enableHostClient()
         let hosts = try XCTUnwrap(state.hosts)
         let examples = try HostVectors.http()
         let lock = NSLock()
@@ -427,7 +587,10 @@ extension HostWorkspaceTests {
         MockProtocol.respond = { request in
             try lock.withLock {
                 XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer fixture")
-                switch request.url?.path {
+                let path = try XCTUnwrap(request.url?.path)
+                XCTAssertFalse(path.contains("/cloud/") || path.contains("token-usage") || path.contains("chat-resources"))
+                XCTAssertFalse(request.url?.query?.contains("cloud_setup") == true)
+                switch path {
                 case "/api/me": return (200, MockProtocol.json(["subject":"fixture","user_id":uid]))
                 case "/api/v1/nodes/register-device": return (200, Data())
                 case "/api/v1/transfers": return (200, MockProtocol.json([]))
@@ -464,6 +627,7 @@ extension HostWorkspaceTests {
                     XCTAssertEqual(request.httpMethod, "POST")
                     sent += 1
                     XCTAssertEqual(request.value(forHTTPHeaderField: "Cache-Control"), "no-store")
+                    if let rejection { return (409, MockProtocol.json(["code": rejection])) }
                     if firstStatus == 503 { return (503, Data()) }
                     stage = "complete"
                     if firstStatus == 201 {
@@ -508,6 +672,15 @@ extension HostWorkspaceTests {
         draft.name = "小禾"
         draft.submit { _ in }
         await state.createFirstPai(name: draft.trimmed, target: "desk-1", draft: draft)
+        if let rejection {
+            XCTAssertTrue(draft.rejected)
+            XCTAssertFalse(draft.pending)
+            XCTAssertEqual(draft.agentUnavailable, rejection == "HOST_AGENT_UNAVAILABLE")
+            XCTAssertEqual(draft.name, "小禾")
+            XCTAssertNil(state.navigationRequest)
+            XCTAssertEqual(lock.withLock { sent }, 1)
+            return
+        }
         if firstStatus == 503 {
             XCTAssertTrue(draft.pending)
             draft.submit { _ in XCTFail("Duplicated uncertain creation") }

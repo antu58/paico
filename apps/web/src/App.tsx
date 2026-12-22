@@ -1,4 +1,4 @@
-import {canSubmitChat,hostMode,hostExtensions} from "./api/hostMode";
+import {canSubmitChat,hostExtensions} from "./api/hostMode";
 import {HostRoute,CreateHostedPai,RefreshHostContext} from "./components/HostRoute";
 import {HostDeviceAccess} from "./components/HostDevices";
 import {HostExtension} from "./components/HostExtensions";
@@ -6,7 +6,6 @@ import { watchSystemZone } from "./api/systemZone";
 import { createRef, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import {
   MessageSquare,
-  ChartColumn,
   Box,
   ChevronRight,
   KeyRound,
@@ -21,9 +20,6 @@ import {
   Search,
 } from "lucide-react";
 import { api, nodeApi } from "./api";
-import { isCloudConflict } from "./api/cloudAgents";
-import { CloudDirectory, DirectoryContext } from "./api/cloudDirectory";
-import type { CloudProjectionChange } from "./components/CloudModels";
 import { displayChat, presentOnce, viewing } from "./api/visibility";
 import { SkiffPushPresence, stablePushDeviceId, createPushNotifications, pageActive, resolvePushTarget, eventPush, shouldSuppress } from "./api/push";
 import type { WorkspaceEvent } from "./api/notifications";
@@ -36,7 +32,6 @@ import {mergeChatReceipt,reconcileWorkspace} from "./api/workspaceSync";
 import {applyResourceCard} from "./api/messageResources";
 import {replySource} from "./api/chatReply";
 import {useChatDrafts,type ChatDraft} from "./api/chatDrafts";
-import {paiCreationMessage} from "./api/paiCreation";
 import {applyActiveStreams,applyStreamEvent,settleLiveChats,streamEvent,visibleChat,conversationReply,LiveChatStore,type LiveChats} from "./api/chatStreams";
 import {createMemorySaveStatusStore,previewMemorySaveMode,previewMemorySaveSample,type MemorySaveStatusStore,type MemorySaveStatuses} from "./api/memorySaveStatus";
 import {
@@ -54,7 +49,6 @@ import {
 } from "./api/models";
 import { desktop } from "./desktop";
 import { AddSkillDialog, RecommendedSkills } from "./components/AddSkillDialog";
-import { TokenUsagePanel } from "./components/TokenUsagePanel";
 import { McpDialog } from "./components/McpDialog";
 import { SecretsDialog } from "./components/SecretsDialog";
 import { AccountCenter } from "./components/AccountCenter";
@@ -103,10 +97,8 @@ import { useLanguagePreference, useThemePreference, type Lang } from "./preferen
 import { useSystemFavicon } from "./app-icon";
 
 import {
-  CreateDialog,
   LoginScreen,
   type Creation,
-  type SimpleCreation,
 } from "./components/WorkspaceDialogs";
 
 import { Drawer as TaskDrawer } from "./components/overlays";
@@ -172,13 +164,10 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   const notificationLocks = useRef(new Set<string>());
   const [page, setPage] = useState<Page>("bots");
   const taskPosition = useMemo(() => createRef<TaskListPosition>(), [state?.account?.user_id]);
-  const [cloudCatalogRevision,setCloudCatalogRevision] = useState(0);
-  const [usageOpen,setUsageOpen] = useState(false);
-  const [usageRevision,setUsageRevision] = useState(0);
   const [mcpOpen,setMcpOpen] = useState(false);
   const [secretsOpen,setSecretsOpen] = useState(false);
-  const cloudUser = state?.account?.user_id;
-  useEffect(()=>{setUsageOpen(false);setMcpOpen(false);setSecretsOpen(false);},[cloudUser]);
+  const userId = state?.account?.user_id;
+  useEffect(()=>{setMcpOpen(false);setSecretsOpen(false);},[userId]);
   const [botId, setBotId] = useState("");
   // null means no default selection has been made; empty string is the session guide.
   const [sessionId, setSessionId] = useState<string | null>(null);
@@ -349,41 +338,16 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   const revision = useRef(0);
   const authEpoch=useRef(0);
   useEffect(()=>{
-    if (!cloudUser || state?.offline || api.mode!=="remote" || !api.updateRegion) return;
+    if (!userId || state?.offline || api.mode!=="remote" || !api.updateRegion) return;
     const epoch=authEpoch.current, identity=authIdentity();
-    const current=()=>epoch===authEpoch.current && identity===authIdentity() && workspaceRef.current?.account?.user_id===cloudUser;
+    const current=()=>epoch===authEpoch.current && identity===authIdentity() && workspaceRef.current?.account?.user_id===userId;
     return watchSystemZone(() => current() ? workspaceRef.current?.profile : undefined, async zone=>{
       const profile=await api.updateRegion!({preferred_timezone:zone});
-      if (!current() || profile.user_id!==cloudUser) return;
+      if (!current() || profile.user_id!==userId) return;
       revision.current++;
-      setState(prev=>prev?.profile?.user_id===cloudUser ? {...prev,profile:{...prev.profile,preferred_timezone:profile.preferred_timezone}} : prev);
+      setState(prev=>prev?.profile?.user_id===userId ? {...prev,profile:{...prev.profile,preferred_timezone:profile.preferred_timezone}} : prev);
     });
-  },[cloudUser,state?.offline]);
-  const directory=useMemo(()=>new CloudDirectory(),[api,cloudUser,authEpoch.current]);
-  useEffect(()=>()=>directory.reset(),[directory]);
-  const cloudRefreshVersion=useRef(0);
-  async function refreshCloudSetup() {
-    const account = workspaceRef.current?.account?.user_id, epoch = authEpoch.current;
-    const version = ++cloudRefreshVersion.current;
-    const current = () => version === cloudRefreshVersion.current && epoch === authEpoch.current && account === workspaceRef.current?.account?.user_id;
-    try {
-      const next = await (api.sync?.({domains:["cloud_setup"]}) ?? api.load());
-      if (!current() || account !== next.account?.user_id || next.offline) return;
-      revision.current++;
-      setState(prev=>prev?reconcileWorkspace(prev,{...prev,cloud_setup:next.cloud_setup}):prev);
-      directory.expire();
-      setCloudCatalogRevision(value=>value+1);
-      return next.cloud_setup;
-    } catch { /* A later notification or foreground refresh can recover. */ }
-  }
-  const applyCloudProjection: CloudProjectionChange = () => requestDeviceSync.current?.();
-  async function handleCloudConflict(error: unknown) {
-    if (hostMode || !isCloudConflict(error,"CLOUD_AGENT_SETUP_REQUIRED")) return false;
-    const hint = lang === "zh" ? "云端模型不可用，请选择其他模型或联系管理员。" : "Choose another cloud model or contact your administrator.";
-    await refreshCloudSetup();
-    noticeError(hint);
-    return true;
-  }
+  },[userId,state?.offline]);
   function refreshAttachmentStorage(scope?:DraftScope) {
     const epoch=revision.current,accountEpoch=authEpoch.current;
     void (api.sync?.(scope?{sessionIds:[scope.session_id]}:undefined)??api.load()).then(next=>{
@@ -533,7 +497,6 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       refreshing = false,
       retryDelay = 100;
     const domains=new Set<string>(),sessionIds=new Set<string>();
-    let storageDirty=false;
     const deliverReminder=async(event:WorkspaceEvent)=>{
       const push=pushRef.current, next=workspaceRef.current;
       if(!push||!next)return;
@@ -567,13 +530,11 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       const snapshot=new AbortController();snapshotController=snapshot;
       const requestedSessions=[...sessionIds],requestedDomains=[...domains],streamsBefore=liveChatsRef.current;
       if(requestedSessions.length>512)requestedDomains.push("sessions");
-      const cloudStorage=storageDirty;
-      storageDirty=false;
       domains.clear();sessionIds.clear();
       let applied=false;
       try {
         const epoch = revision.current;
-        const next = await (api.sync?.({signal:snapshot.signal,cloudStorage,domains:requestedDomains,sessionIds:requestedSessions.length<=512?requestedSessions:[]})??api.load(snapshot.signal));
+        const next = await (api.sync?.({signal:snapshot.signal,domains:requestedDomains,sessionIds:requestedSessions.length<=512?requestedSessions:[]})??api.load(snapshot.signal));
         retryDelay = 100;
         if (
           isCurrent() && !snapshot.signal.aborted &&
@@ -592,7 +553,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
         pending = true;
         if(!snapshot.signal.aborted)retryDelay = Math.min(Math.max(1000, retryDelay * 2), 15_000);
       } finally {
-        if(!applied){storageDirty ||= cloudStorage;requestedDomains.forEach(d=>domains.add(d));requestedSessions.forEach(id=>sessionIds.add(id));}
+        if(!applied){requestedDomains.forEach(d=>domains.add(d));requestedSessions.forEach(id=>sessionIds.add(id));}
         refreshing = false;
         if(immediatePending&&isCurrent()){immediatePending=false;retryDelay=100;void refresh();}
         else if (pending && isCurrent()) schedule();
@@ -616,22 +577,10 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
         if(restoreAgain&&isCurrent()){restoreAgain=false;restoreStreams();}
       });
     };
-    let modelTimer:ReturnType<typeof setTimeout>|undefined;
-    const invalidateModels=(bot?:string)=>{
-      directory.expire(bot);
-      if(!document.hidden&&!modelTimer)modelTimer=setTimeout(()=>{
-        modelTimer=undefined;
-        if(isCurrent()&&!document.hidden)setCloudCatalogRevision(value=>value+1);
-      },100);
-    };
     const resync = () => {
-      invalidateModels();
-      setUsageRevision(n=>n+1);
       memorySaveStore.clear();
       domains.add("nodes");
       domains.add("profile");
-      if(!hostMode)domains.add("cloud_setup");
-      storageDirty=true;
       restoreStreams();schedule();
       setConnectorSyncVersion(value => value + 1);
       setProjectHistoryRevision(value=>value+1);
@@ -666,12 +615,9 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       if(document.hidden){lastForeground=-Infinity;return;}
       if(!isCurrent()||Date.now()-lastForeground<300)return;
       lastForeground=Date.now();
-      invalidateModels();
       retryDelay=100;
       clearTimeout(timer);timer=undefined;
       pending=true;domains.add("nodes");domains.add("profile");
-      if(!hostMode)domains.add("cloud_setup");
-      storageDirty=true;
       // Ready shares this pending refresh; a stalled handshake must not
       // prevent foreground recovery.
       if(refreshing){immediatePending=true;snapshotController?.abort();}
@@ -684,7 +630,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     const onChange=(event?:import("./api/notifications").WorkspaceEvent)=>{
       if (!event) resync();
       else if(api.mode==="remote"&&event.user_id!==state.account!.user_id)return;
-      else if (event.type==="token_usage.updated") setUsageRevision(n=>n+1);
+      else if (event.type==="token_usage.updated" || event.type==="cloud_storage.updated") return;
       else if (event.type.startsWith("transfer.")) nodeApi.onEvent(event);
       else if(event.type.startsWith("chat.stream.")){
         const parsed=streamEvent(event);
@@ -708,10 +654,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
           }
           return;
         }
-        if(event.resource_type==="node"||event.resource_type==="node_agent"||event.type.startsWith("node.")||event.type==="cloud_storage.updated")domains.add("nodes");
-        if(!hostMode&&event.type==="node.updated"&&event.resource_id==="cloud"){domains.add("cloud_setup");invalidateModels();}
-        if(event.type==="bot.updated")invalidateModels(event.resource_id);
-        if(event.type==="cloud_storage.updated")storageDirty=true;
+        if(event.resource_type==="node"||event.resource_type==="node_agent"||event.type.startsWith("node."))domains.add("nodes");
         if(event.type==="profile.updated"||event.resource_type==="profile")domains.add("profile");
         if(event.resource_type==="bot"||event.type.startsWith("bot."))domains.add("bots");
         if (event.type === "worker.updated" || event.type === "project.updated" || event.type === "task.updated") domains.add("projects");
@@ -738,10 +681,8 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     };
     const resume=()=>{lastForeground=-Infinity;foreground();};
     restartStream();
-    if(hostMode){
-      window.addEventListener("paico:local-host-ready",resync);
-      window.addEventListener("paico:host-resume",resume);
-    }
+    window.addEventListener("paico:local-host-ready",resync);
+    window.addEventListener("paico:host-resume",resume);
     document.addEventListener("visibilitychange", foreground);
     window.addEventListener("online", foreground);
     window.addEventListener("offline", offline);
@@ -750,7 +691,6 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     return () => {
       window.removeEventListener("paico:local-host-ready",resync);
       window.removeEventListener("paico:host-resume",resume);
-      clearTimeout(modelTimer);
       requestDeviceSync.current = undefined;
       controller.abort();disconnectStream();snapshotController?.abort();restoring?.abort();
       clearTimeout(timer);
@@ -760,36 +700,10 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       window.removeEventListener("pageshow", foreground);
       window.removeEventListener("focus", foreground);
     };
-  }, [state?.account?.user_id,state?.offline,directory]);
+  }, [state?.account?.user_id,state?.offline,authEpoch.current]);
   useEffect(() => {
     if (page !== "nodes" || !state?.account || state.offline || !requestDeviceSync.current) return;
-    // Timestamp-only heartbeats and the mobile online cutoff emit no event.
-    // Foreground and SSE ready already request nodes, so just rearm on resume.
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const stop = () => clearTimeout(timer);
-    const arm = () => {
-      stop();
-      if (document.hidden) return;
-      timer = setTimeout(() => {
-        requestDeviceSync.current?.();
-        arm();
-      }, 25_000);
-    };
     requestDeviceSync.current();
-    arm();
-    document.addEventListener("visibilitychange", arm);
-    window.addEventListener("focus", arm);
-    window.addEventListener("pagehide", stop);
-    window.addEventListener("pageshow", arm);
-    const off = desktop?.onWindowHidden?.(stop);
-    return () => {
-      stop();
-      off?.();
-      document.removeEventListener("visibilitychange", arm);
-      window.removeEventListener("focus", arm);
-      window.removeEventListener("pagehide", stop);
-      window.removeEventListener("pageshow", arm);
-    };
   }, [page, state?.account?.user_id, state?.offline]);
   async function load(afterLogin = false, recover = false) {
     const epoch=authEpoch.current;
@@ -901,7 +815,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       else if (action.type === "schedule.toggle") noticeSuccess(action.enabled ? (lang === "zh" ? "已启用" : "Enabled") : (lang === "zh" ? "已暂停" : "Paused"));
       else if (action.type === "skill.delete") noticeSuccess(lang==="zh"?"已删除技能":"Skill deleted");
       else if (action.type === "skill.save") noticeSuccess(lang==="zh"?"已保存技能":"Skill saved");
-      else if (hostMode && action.type === "node.agent.enable") {
+      else if (action.type === "node.agent.enable") {
         const label=next.nodes.find(n=>n.node_id===action.node_id)?.agents.find(a=>a.kind===action.engine)?.name || action.engine;
         noticeSuccess(lang==="zh" ? (action.enabled?"已启用 ":"已停用 ")+label : label+(action.enabled?" enabled":" disabled"));
       }
@@ -909,7 +823,6 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       return true;
     } catch (e) {
       if(epoch!==authEpoch.current)return false;
-      if (await handleCloudConflict(e)) return false;
       if ((action.type.startsWith("task.") && e instanceof RemoteRequestError && e.status===409) || action.type==="approval.answer" || action.type === "workspace.action.answer" || action.type === "execution.confirm" || action.type === "worker.decision" || action.type === "project.relation.answer" || action.type === "session.retry") {
         // A rejected route can persist a fresh choice card with actual ready alternatives.
         try { const refreshed=await (api.sync?.(action.type==="workspace.action.answer"?{sessionIds:[action.session_id]}:undefined)??api.load());if(epoch===authEpoch.current)setState(prev=>reconcileWorkspace(prev,refreshed)); } catch { /* retain original failure */ }
@@ -1473,14 +1386,13 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       noticeError(lang==="zh"?"每条消息最多添加 10 个文件或文件夹。":"Add up to 10 files or folders per message.");
       return;
     }
-    // Sequential admission avoids contending for this account’s storage lease.
     // A failed transfer must not discard previously completed references.
     const finishUpload = slot.beginUpload();
     if (draft) drafts.update(draft, {uploadingFiles:true});
     try {
       for (const file of documents) {
         if (epoch!==authEpoch.current || draft && !drafts.isCurrent(draft)) return;
-        const ref=await uploadDeviceFile(file,{state,lang,bot_id:scope.bot_id,session_id:id,api,transfers:nodeApi,prepare});
+        const ref=await uploadDeviceFile(file,{state,lang,transfers:nodeApi});
         if(epoch!==authEpoch.current||slot.add([ref])===undefined)return;
       }
     } catch (cause) {
@@ -1605,7 +1517,6 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
         localTurns.fail(turn,"hostOffline");
         return true;
       }
-      if (await handleCloudConflict(e)) return restore();
       // A lost response is not evidence of a failed admission. Look for
       // the exact intent, even if this was the first send in a new session.
       const rejected=e instanceof RemoteRequestError&&e.status>=400&&e.status<500&&![408,429,499].includes(e.status);
@@ -1630,7 +1541,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       restore();
       const {code}=e;
       const hint=quotaErrorMessage(code,lang)??attachmentErrorMessage(code,lang);
-      noticeError(hint??(code === "APPROVAL_EXPIRED" || code === "SESSION_ENGINE_UNAVAILABLE" || code === "SESSION_CLOSED"
+      noticeError(hint??(code === "APPROVAL_EXPIRED" || code === "SESSION_ENGINE_UNAVAILABLE" || code === "HOST_AGENT_UNAVAILABLE" || code === "SESSION_CLOSED"
         ? cleanClientError(e,lang)
         : e.status===409 ? (lang==="zh"?"消息未发送，请核对会话和内容。":"Message not sent. Check the conversation and content.")
         : (lang === "zh" ? "消息未发送，请检查内容和附件后重试。" : "Check the message and attachments, then try again.")));
@@ -1667,7 +1578,6 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       return true;
     } catch(error) {
       if(epoch!==authEpoch.current)return false;
-      if(await handleCloudConflict(error))return false;
       if(error instanceof RemoteRequestError&&error.status===409) {
         try {
           const next=await (api.sync?.({sessionIds:[action.session_id]})??api.load());
@@ -1696,53 +1606,18 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       return skill;
     } finally {mutationLock.current = false;}
   }
-  async function create(
-    type: SimpleCreation,
-    name: string,
-    link: string,
-    body: string,
-    onError: (message:string)=>void = noticeError,
-  ) {
-    if (!state) return false;
-    let action: Action;
-    let id: string;
-    if (type === "bot") {
-      const description=body.trim();
-      if(!description)return false;
-      const ella=state.bots.find(b=>!b.deleting_at&&b.kind==="secretary");
-      if(!ella){
-        onError(lang==="zh"?"当前工作台找不到艾拉，暂时无法新建派派。":"Ella is missing from this workspace. A new Pai cannot be created right now.");
-        return false;
-      }
-      if(state.offline){
-        onError(lang==="zh"?"网络暂不可用，请连接后重试。":"Network unavailable. Reconnect and try again.");
-        return false;
-      }
-      const draft=activateDraft(ella.bot_id,true);
-      if(!draft)return false;
-      closeProject();
-      setCreation(null);
-      const content=paiCreationMessage(description,lang);
-      // Pass the new draft explicitly; the selected bot/session from this
-      // render still belong to the conversation the user was viewing.
-      drafts.update(draft,{text:content});
-      void sendTo({bot:ella,session:draft.session,draft},content,"",false);
-      return true;
-    }
-    if (type === "skill") {
-      id = uid("skill");
-      const skill: Skill = {
-        skill_id: id,
-        name,
-        description: "",
-        version: "1.0.0",
-        source_type: link ? "link" : "manual",
-        source_ref: link,
-        content: body || "# " + name,
-      };
-      action = { type: "skill.save", skill };
-    } else return false;
-    if (await mutate(action)) {
+  async function createSkill(name:string,link:string,body:string) {
+    const id = uid("skill");
+    const skill: Skill = {
+      skill_id: id,
+      name,
+      description: "",
+      version: "1.0.0",
+      source_type: link ? "link" : "manual",
+      source_ref: link,
+      content: body || "# " + name,
+    };
+    if (await mutate({type:"skill.save",skill})) {
       select(
         "skills",
         lastCreatedId.current || id,
@@ -1783,10 +1658,8 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       {lang === "zh" ? "退出登录" : "Sign out"}
     </button>
   );
-  const usageTitle=lang==="zh"?"Token 统计":"Token Usage";
-  const usagePanel=!hostMode && <TokenUsagePanel key={cloudUser} lang={lang} revision={usageRevision}/>;
   const extensionEntries = <>
-    {hostMode && api.hosts && <HostExtension extensions={hostExtensions(api.hosts)} slot="account.extensions" lang={lang}/>}
+    {api.hosts && <HostExtension extensions={hostExtensions(api.hosts)} slot="account.extensions" lang={lang}/>}
     <button type="button" className="profile-link profile-item" onClick={()=>{setAccountPinned(false);setSecretsOpen(true);}}>
       <KeyRound size={20} aria-hidden="true"/>{lang==="zh"?"密钥":"Secrets"}
       <ChevronRight size={17} aria-hidden="true"/>
@@ -1871,7 +1744,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     account: state.account, accountName: accountProfile?.name ?? state.account.name,
     accountEmail: accountProfile ? accountProfile.email || accountProfile.phone || "" : state.account.email,
     avatarUrl: userAvatarUrl, offline: state.offline, nodes: state.nodes,
-    hostSlots:hostMode && api.hosts ? hostExtensions(api.hosts) : undefined,
+    hostSlots:api.hosts ? hostExtensions(api.hosts) : undefined,
     uploadTarget: state.default_upload_node_id,
     setUploadTarget: (node_id: string) => mutate({type:"account.upload-target",node_id},()=>{}),
     close: () => setSettingsTab(undefined),
@@ -1921,7 +1794,6 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
           attachmentApi={api}
           connectorApi={api}
           connectorSyncVersion={connectorSyncVersion}
-          cloudRevision={cloudCatalogRevision}
           openConnectorSession={openConnectorSession}
           attachmentDrafts={attachmentDrafts.forScope(state.account&&session?{user_id:state.account.user_id,bot_id:bot.bot_id,session_id:session.session_id}:undefined).filter(d=>!session||!localTurns.reservedAttachments(session.session_id).has(d.attachment?.id||""))}
           draftSessionIds={[
@@ -2016,14 +1888,10 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
           lang={lang}
           transferRevision={transferRevision}
           mutate={mutate}
-          cloudRevision={cloudCatalogRevision}
-          onCloudProjection={applyCloudProjection}
           openList={() => setDrawer(true)}
         />
       ) : (
-        hostMode ? <HostDeviceAccess lang={lang} refresh={refreshHosts}/> : <Empty title={lang === "zh" ? "还没有绑定的实体设备" : "No physical devices linked"} icon={<Monitor size={32} strokeWidth={1.4} aria-hidden="true" />}>
-          <p className="device-empty-guide">{lang === "zh" ? "安装派派协作桌面端并登录，即可让派派直接使用你的电脑" : "Install PaiCo on your computer and sign in so Pai can use it directly."}</p>
-        </Empty>
+        <HostDeviceAccess lang={lang} refresh={refreshHosts}/>
       )
     ) : page === "schedules" ? (
       <SchedulesPage state={state} lang={lang} mutate={mutate}
@@ -2037,9 +1905,6 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       <div className="profile-page profile-canvas">
         <div className="profile-page-heading"><h1>{lang === "zh" ? "我的" : "Me"}</h1>{mobileNotification}</div>
         <ProfileHero {...profileProps}/>
-        {!hostMode && <button className="profile-item profile-card usage-entry" onClick={()=>setUsageOpen(true)}>
-          <ChartColumn size={20}/>{usageTitle}<ChevronRight size={17}/>
-        </button>}
         <h2 className="profile-label">{lang==="zh"?"扩展":"Extensions"}</h2>
         <div className="profile-card">
           {nav
@@ -2098,7 +1963,8 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       retryingRunner={retryingRunner}
     />
   );
-  const shell=(<DirectoryContext.Provider value={directory}>
+  const offlineNotice=state.offline&&<div className="offline-connection" role="status"><WifiOff size={14}/><span>{lang==="zh"?"网络暂不可用，正在等待连接…":"Network unavailable, waiting to reconnect…"}</span><button type="button" disabled={retryingAuth} onClick={()=>void retryAuth()}>{lang==="zh"?(retryingAuth?"正在重试…":"立即重试"):(retryingAuth?"Retrying…":"Retry now")}</button></div>;
+  const shell=(
     <div
       data-auth-state="signed-in"
       data-connection-state={state.offline?"offline":"online"}
@@ -2177,8 +2043,8 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
             )
           : (page!=="bots"||sidebarOpen)&&listSidebar)}
       <main className={"main-area"+(compactDevices?" device-list-page":"")+(state.offline?" offline-main":"")}>
-        {state.offline&&<div className="offline-connection" role="status"><WifiOff size={14}/><span>{lang==="zh"?"网络暂不可用，正在等待连接…":"Network unavailable, waiting to reconnect…"}</span><button type="button" disabled={retryingAuth} onClick={()=>void retryAuth()}>{lang==="zh"?(retryingAuth?"正在重试…":"立即重试"):(retryingAuth?"Retrying…":"Retry now")}</button></div>}
-        {mobileEmptyHeader && <header className="topbar mobile-empty-header">{page !== "nodes" && <IconButton label={lang==="zh"?"展开列表":"Open list"} onClick={()=>setDrawer(true)}><PanelLeftOpen size={19}/></IconButton>}<strong>{sidebarTitle}</strong>{mobileNotification}</header>}{compactDevices && currentNode ? listSidebar : detail}
+        {offlineNotice}
+        {mobileEmptyHeader && <header className="topbar mobile-empty-header">{page !== "nodes" && <IconButton label={lang==="zh"?"展开列表":"Open list"} onClick={()=>setDrawer(true)}><PanelLeftOpen size={19}/></IconButton>}<strong>{sidebarTitle}</strong>{mobileNotification}</header>}{compactDevices ? listSidebar : detail}
       </main>
       {pendingDeleteMember && <DeleteMemberDialog name={pendingDeleteMember.name} lang={lang} asyncAccepted={Boolean(api.deleteBotAsync)} close={() => setPendingDeleteMember(undefined)} remove={async onError => {
         const ok = await submitMemberDeletion(pendingDeleteMember.id, onError);
@@ -2252,31 +2118,22 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
         />
       )}
       {creation === "skill" && <AddSkillDialog lang={lang} skills={personalSkills} close={()=>setCreation(null)}
-        create={(name,link,body)=>create("skill",name,link,body)} install={installSkill}/>}
-      {creation === "bot" && (hostMode ? <CreateHostedPai lang={lang} close={()=>setCreation(null)}
-        refresh={refreshHosts} created={id=>{setCreation(null);setBotId(id);setSessionId(null);switchPage("bots");}}/> :
-        <CreateDialog
-          type={creation}
-          lang={lang}
-          close={() => setCreation(null)}
-          create={create}
-        />
-      )}
+        create={createSkill} install={installSkill}/>}
+      {creation === "bot" && <CreateHostedPai lang={lang} close={()=>setCreation(null)}
+        refresh={refreshHosts} created={id=>{setCreation(null);setBotId(id);setSessionId(null);switchPage("bots");}}/>}
       {accountDialog}
       {page==="bots"&&taskDetail&&<TaskDrawer wide side="right" label={taskDetail.title} close={()=>setChatTask(undefined)}>
         <TaskCard task={taskDetail} state={state} lang={lang} mutate={mutate} close={()=>setChatTask(undefined)} openTask={openTaskChat} openProject={id=>select("projects",id)}/>
       </TaskDrawer>}
-      {usageOpen && <Modal className="profile-canvas usage-dialog" title={usageTitle} close={()=>setUsageOpen(false)} closeLabel={lang==="zh"?"关闭":"Close"}>{usagePanel}</Modal>}
-      {mcpOpen && <McpDialog key={cloudUser} client={api.mcp} lang={lang} close={()=>setMcpOpen(false)}/>}
+      {mcpOpen && <McpDialog key={userId} client={api.mcp} lang={lang} close={()=>setMcpOpen(false)}/>}
       {secretsOpen && <SecretsDialog client={api.secrets} bots={state.bots} lang={lang} close={()=>setSecretsOpen(false)}/>}
-      {settingsTab && !mcpOpen && !secretsOpen && !accountCenterOpen && <SettingsDialog {...profileProps} usage={usagePanel} extensionEntries={extensionEntries} key={settingsTab} initialTab={settingsTab}/>}
+      {settingsTab && !mcpOpen && !secretsOpen && !accountCenterOpen && <SettingsDialog {...profileProps} extensionEntries={extensionEntries} key={settingsTab} initialTab={settingsTab}/>}
       {searchOpen && <GlobalSearch key={state.account.user_id} lang={lang} bots={state.bots} search={api.search} close={()=>setSearchOpen(false)} navigate={navigateSearchHit}/>}
     </div>
-  </DirectoryContext.Provider>);
-  if(!hostMode)return shell;
+  );
   return <RefreshHostContext.Provider value={refreshHosts}>
     <HostRoute key={JSON.stringify([owner,resourceEpoch])} state={state} theme={resolvedTheme} lang={lang}
-      mutate={mutate} refresh={refreshHosts} open={(id,session)=>{
+      offlineNotice={offlineNotice} mutate={mutate} refresh={refreshHosts} open={(id,session)=>{
         if(session)selectSession(session,id);
         else {setBotId(id);setSessionId(null);switchPage("bots");setHistoryTarget(id);}
       }}>{shell}</HostRoute>

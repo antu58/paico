@@ -1,3 +1,4 @@
+import "./service-marks.css";
 // Local paths from the approved Pai Engine artwork. See apps/SERVICE-MARKS.md.
 export function serviceMark(provider?:string) {
   switch (provider) {

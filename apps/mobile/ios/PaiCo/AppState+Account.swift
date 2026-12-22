@@ -205,7 +205,7 @@ extension AppState {
         clearAttachmentReferences()
         stopNotifications()
         lastNotificationEventID = nil
-        firstHandshake = true; initialAccount = nil
+        initialAccount = nil
         approvalRequests.removeAll()
         session = nil; identityProfile = nil; endpoint = RemoteWorkspaceRepository(); challengeIdentifier = ""; loginRetryAfter = nil
         workspace = Workspace()

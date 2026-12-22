@@ -48,6 +48,20 @@ data class DisplaySettings(val language: Language = Language.system, val appeara
 enum class Page { Bots, Tasks, Projects, Skills, Mcp, Nodes, Search, Me, Privacy, Schedules }
 data class ActionCompletion(val id: Long, val failure: Throwable?)
 
+internal fun deviceFailureHint(reason: String): Pair<String, String>? = when (reason.trimEnd('。').uppercase()) {
+    "CHAT_ENGINE_UNAVAILABLE", "SESSION_ENGINE_UNAVAILABLE", "HOST_AGENT_UNAVAILABLE", "CLOUD_AGENT_SETUP_REQUIRED",
+    "当前平台默认对话智能体暂不可用，请稍后重试或联系管理员" ->
+        "对话智能体暂不可用，请在派派所在的设备上登录并启用支持对话的智能体。" to
+            "Chat is unavailable. Sign in to a chat-capable agent on this Pai’s device and enable it."
+    "CLI_AUTH_REQUIRED" -> "请在设备上重新登录智能体。" to "Sign in to the agent again on the device."
+    "CLI_NOT_FOUND" -> "请在设备上检查智能体是否已安装。" to "Check that the agent is installed on the device."
+    "HOST_MODEL_UNAVAILABLE", "CLI_MODEL_UNAVAILABLE" ->
+        "当前模型不可用，请在派派信息中重新选择对话模型。" to "This model is unavailable. Choose a chat model in Pai details."
+    "CLI_QUOTA_EXHAUSTED" -> "当前模型额度不足，请检查智能体账号额度。" to "Check the model quota for your agent account."
+    "CLOUD_STORAGE_QUOTA_EXCEEDED" -> "存储空间不足，请释放空间后重试。" to "Storage is full. Free up space and try again."
+    else -> null
+}
+
 internal fun nodeAliasErrorText(e: Throwable, english: Boolean): String? {
     if (e !is ApiFailure) return null
     fun t(zh: String, en: String) = if (english) en else zh
@@ -176,7 +190,6 @@ internal fun loginErrorText(e: Throwable, english: Boolean, phone: Boolean = fal
 
 class AppModel internal constructor(application: Application, val gateway: Gateway,
                                     transport: Transport = HttpTransport(gateway),
-                                    private val hostV1: Boolean = BuildConfig.HOST_V1,
                                     private val hostExtensions: HostExtensions = HostExtensions()) : AndroidViewModel(application) {
     // The production ViewModel always uses the official gateway. Tests can inject a fixture in code.
     constructor(application: Application) : this(application, Gateway())
@@ -952,7 +965,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     }
     fun t(zh: String, en: String) = if (display.english()) en else zh
     fun nodeDisplayName(node: Node): String =
-        if (node.isCloud && (hosts == null || node.displayName == node.node_id))
+        if (node.isCloud && (preview || node.displayName == node.node_id))
             t("云电脑", "Cloud Computer") else node.displayName
     fun nodeDisplayName(id: String?, fallback: String? = null): String? =
         if (id == "cloud") t("云电脑", "Cloud Computer") else workspace.nodes.firstOrNull { it.node_id == id }?.let(::nodeDisplayName) ?: fallback
@@ -1011,12 +1024,12 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         settings.edit().putString("appearance", value.name).apply()
     }
 
-    fun errorText(e: Throwable): String = CloudCode.from(e)?.let { cliHint(it.wire, display.english()) } ?: loginErrorText(e, display.english()) ?: nodeAliasErrorText(e, display.english()) ?: connectorErrorText(e) ?: when (e) {
-        is EllaUnavailable -> t("暂时找不到艾拉，请刷新后重试。", "Ella is unavailable. Refresh and try again.")
+    fun errorText(e: Throwable): String = loginErrorText(e, display.english()) ?: nodeAliasErrorText(e, display.english()) ?: connectorErrorText(e) ?: when (e) {
+        is EllaUnavailable -> t("暂时找不到首位派派，请刷新后重试。", "Your first Pai is unavailable. Refresh and try again.")
         is IntegrityFailure -> t("文件 SHA-256 校验失败，请重试。", "File SHA-256 verification failed. Retry.")
-        is ApiFailure -> when (e.body.str("code").ifBlank { e.body.str("error") }) {
-            "SECRETARY_PROTECTED", "MANAGER_PROTECTED" -> t("艾拉不可删除。", "Ella cannot be deleted.")
-            "CLOUD_STORAGE_QUOTA_EXCEEDED" -> t("个人云空间不足。请清理无用项目或会话后重试。", "Personal Cloud Space is full. Remove unneeded projects or conversations and retry.")
+        is CloudFailure -> cliHint(e.code.wire, display.english()) ?: t("请稍后重试。", "Try again later.")
+        is ApiFailure -> when (val code = e.body.str("code").ifBlank { e.body.str("error") }) {
+            "SECRETARY_PROTECTED", "MANAGER_PROTECTED" -> t("首位派派不可删除。", "Your first Pai cannot be deleted.")
             "ATTACHMENT_TOO_LARGE" -> t("单个附件不能超过 20 MiB。", "An attachment cannot exceed 20 MiB.")
             "CHAT_IMAGE_SIZE_EXCEEDED" -> t("每条消息的图片合计不能超过 40 MiB。", "Images cannot exceed 40 MiB per message.")
             "CHAT_ATTACHMENT_LIMIT" -> t("每条消息最多添加 5 个附件。", "Add up to 5 attachments per message.")
@@ -1029,18 +1042,16 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             "CODEX_RESET_BUSY" -> t("正在处理其他重置卡请求，请稍后重试。", "Another reset card request is in progress. Try again shortly.")
             "CODEX_RESET_TIMEOUT" -> t("Codex 响应超时，请重试。", "Codex did not respond in time. Try again.")
             "CODEX_RESET_UNAVAILABLE" -> t("暂时无法获取 Codex 重置卡，请检查登录状态后重试。", "Could not access Codex reset cards. Check sign-in and try again.")
-            "CHAT_ENGINE_UNAVAILABLE", "SESSION_ENGINE_UNAVAILABLE" -> t("当前平台默认对话智能体暂不可用，请稍后重试或联系管理员。", "The platform’s default chat agent is temporarily unavailable. Try again later or contact your administrator.")
             "SESSION_ID_CONFLICT" -> t("原会话已被占用，请在新会话中重新发送。", "This conversation ID is in use. Send again in the new conversation.")
             "INTENT_CONFLICT", "INTENT_CANCELED" -> t("消息已更改或取消，请检查会话后再发送。", "The message changed or was canceled. Check the conversation before sending again.")
             "SESSION_CLOSED" -> t("当前会话已关闭，请新建或选择其他会话。", "This chat is closed. Start a new chat or select another.")
-            "CLOUD_AGENT_SETUP_REQUIRED" -> t("云端模型不可用，请选择其他模型或联系管理员。", "Choose another cloud model or contact your administrator.")
             "CLOUD_NODE_PROTECTED" -> t("云电脑受保护，不可删除。", "Cloud Computer is protected.")
             "NODE_BUSY" -> t("设备仍有活动任务或未完成的文件传输，请完成后再删除。", "The device has active tasks or unfinished transfers. Wait for them before deleting.")
             "SCHEDULE_ALREADY_RUNNING" -> t("定时任务正在执行或等待执行。", "This scheduled task is running or waiting to run.")
             "SCHEDULE_LIMIT_REACHED" -> t("已达到活跃定时任务上限，请先暂停其他任务。", "Active schedule limit reached. Pause another task first.")
             "SCHEDULE_TIME_IN_PAST" -> t("单次任务的执行时间已过。", "The scheduled time has passed.")
             "AGENT_UNAVAILABLE", "NODE_OFFLINE", "SELECT_NODE" -> t("请检查设备的状态。", "Check the device status.")
-            else -> when (e.status) {
+            else -> deviceFailureHint(code)?.let { t(it.first, it.second) } ?: when (e.status) {
             400 -> t("请求内容无效，请检查填写项。", "Invalid request. Check the form.")
             401 -> if (e is SessionExpired) t("登录已过期，请重新登录。", "Your session expired. Sign in again.")
                 else t("认证暂不可用，请稍后重试。", "Authentication is temporarily unavailable. Try again.")
@@ -1049,7 +1060,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             409 -> t("数据冲突或仍有引用，请刷新并检查。", "Conflict or active references. Refresh and review.")
             429 -> t("请求过于频繁，请稍后重试。", "Too many requests. Try again later.")
             503 -> if (e.path.contains("/queue/")) t("附件暂时无法清理，请重试取消。", "Couldn't remove attachments. Try canceling again.")
-                else t("服务、执行设备或云端模型不可用，请检查配置。", "Service, agent or cloud model unavailable. Check configuration.")
+                else t("服务或设备暂不可用，请检查设备状态。", "Service or device unavailable. Check your device.")
             else -> t("服务请求失败", "Service request failed") + " (HTTP ${e.status})"
             }
         }
@@ -1090,7 +1101,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             }
             catch (e: Exception) {
                 failure = e
-                if (CloudCode.from(e) == CloudCode.SetupRequired) refreshCloudWorkspace()
+                if (preview && CloudCode.from(e) == CloudCode.SetupRequired) refreshCloudWorkspace()
                 if (e is SessionExpired && (signedIn || repository != null || retryRestore)) {
                     resetWorkspace()
                 }
@@ -1153,7 +1164,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     }
     fun enterPreview() = enterPreview(PreviewEndpoint(display.english()))
     internal fun enterPreview(endpoint: Endpoint) = launchAction {
-        // Preview is deliberately isolated; no real credentials or writes.
+        check(BuildConfig.UI_TEST_STORAGE) // Legacy fixtures are isolated from authenticated sessions.
         stopRealtime()
         auth.clearSession()
         resetWorkspace()
@@ -1166,7 +1177,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         zoneJob?.cancel()
         hosts?.sync?.close()
         hosts = null
-        if (hostV1) repo.hostClient = { identity ->
+        if (!demo) repo.hostClient = { identity ->
             if (repository !== repo) throw StaleHostRead()
             hosts?.also {
                 if (it.sync.account.userId != identity.user_id) {
@@ -1321,13 +1332,13 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         if (!signedIn) return
         val repo = repository ?: return
         val generation = realtimeGeneration
-        repo.cloudDirectory.invalidate()
+        if (preview) repo.cloudDirectory.invalidate()
         fun current() = repository === repo && realtimeGeneration == generation
         viewModelScope.launch {
             if (notifications != null) delay(450)
             if (current() && !notificationConnected) {
                 requestWorkspaceSync(refreshNodes = true, refreshProjects = true, refreshProfile = true,
-                    recoverStreams = !preview, refreshIdentity = true, refreshCloud = true)
+                    recoverStreams = !preview, refreshIdentity = true, refreshCloud = preview)
                 nodeOperations?.requestSync()
             }
         }
@@ -1372,10 +1383,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                             sync.event(event)
                             if (confirmed && sync.current == null) requestWorkspaceSync(refreshNodes = true)
                         }
-                        if (event == null || event.type == "node.updated" && event.resourceId == "cloud")
-                            repo.cloudDirectory.invalidate()
-                        else if (event.type == "bot.updated") repo.cloudDirectory.invalidate(event.resourceId)
-                        if (event == null || event.type == "token_usage.updated") usageRefresh++
+                        if (event?.type == "cloud_storage.updated" || event?.type == "token_usage.updated") return@subscribe
                         if (event == null) clearMemorySaveHints()
                         if (event?.type != MEMORY_SAVE_EVENT_TYPE) event?.let(::receiveNotification)
                         event?.let(::receiveRuntimeActivity)
@@ -1384,8 +1392,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                             event?.type == MEMORY_SAVE_EVENT_TYPE -> receiveMemorySaveStatus(event)
                             event.invalidatesWorkspace() -> requestWorkspaceSync(
                                 refreshNodes = event.refreshesNodes(), refreshProjects = event.refreshesProjects(), refreshProfile = event.refreshesProfile(), recoverStreams = event == null,
-                                refreshIdentity = event == null || event.type == "cloud_storage.updated" || event.type == "attachment.updated",
-                                refreshCloud = event == null || (event.type == "node.updated" && event.resourceId == "cloud"),
+                                refreshIdentity = event == null || event.type == "attachment.updated",
                                 sessionIds = setOfNotNull(event?.takeIf { it.type == "session.updated" || (it.type == "question.updated" && it.resourceType == "session") }?.resourceId
                                     ?: event?.payload?.str("session_id")?.takeIf(String::isNotBlank)))
                         }
@@ -2190,6 +2197,13 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     fun cancelExecution(id: String, message: Message) = mutate { cancelExecution(id, message) }
     fun confirmExecution(id: String, message: Message, confirmation: ExecutionConfirmation) = launchAction {
         val repo = repository ?: return@launchAction
+        if (!preview) {
+            val target = hosts?.sync?.current?.nodes?.get(confirmation.node)
+            if (target?.canWork != true || confirmation.localPath != null && !target.capabilities.workingFolders) {
+                showOperationToast("设备状态已变化，请重新选择。", "Device status changed. Choose again.", error = true)
+                return@launchAction
+            }
+        }
         try { repo.confirmExecution(id, message, confirmation) }
         catch (e: CancellationException) { throw e }
         catch (e: Exception) {
@@ -2673,7 +2687,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     internal fun changeUploadTarget(id: String) {
         val client = hosts
         if (client != null && client.sync.current == null) return
-        val special = if (client == null) id == CLOUD_UPLOAD_TARGET else id.isEmpty()
+        val special = if (preview) id == CLOUD_UPLOAD_TARGET else id.isEmpty()
         if (!special && workspace.nodes.none { it.node_id == id && it.isUploadComputer }) return
         val repo = repository ?: return
         val account = workspace.account?.user_id
@@ -2736,7 +2750,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                     fail(t("请选择 PNG、JPEG、WebP 或 GIF 图片。", "Choose a PNG, JPEG, WebP, or GIF image."))
                     continue
                 }
-                val cloud = hosts == null && picked.nodeId == CLOUD_UPLOAD_TARGET
+                val cloud = preview && picked.nodeId == CLOUD_UPLOAD_TARGET
                 val computer = workspace.nodes.find { it.node_id == picked.nodeId && it.isUploadComputer }
                 if (!image && !cloud && computer?.online != true) {
                     fail(if (computer == null) t("接收设备不可用，无法上传文件。", "The receiving computer is unavailable.")
@@ -3040,7 +3054,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         outbox = outbox.discard(key)
     }
 
-    internal fun canSubmitChat(bot: String) = !hostV1 || hosts?.sync?.current?.canChat(bot) == true
+    internal fun canSubmitChat(bot: String) = preview || hosts?.sync?.current?.canChat(bot) == true
 
     internal fun retrySend(key: String) {
         val (next, turn) = outbox.retry(key) ?: return
@@ -3126,9 +3140,11 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                 return@launchChat
             }
             if (turn.reply == null) rejectSend(turn) else outbox = outbox.finish(turn)
-            if (code == CloudCode.SetupRequired.wire) refreshCloudWorkspace()
+            if (preview && code == CloudCode.SetupRequired.wire) refreshCloudWorkspace()
             else if (failure?.status == 409) {
-                showOperationToast("消息未发送，请核对会话和内容。", "Message not sent. Check the conversation and content.", error = true)
+                val hint = deviceFailureHint(code.orEmpty())
+                    ?: ("消息未发送，请核对会话和内容。" to "Message not sent. Check the conversation and content.")
+                showOperationToast(hint.first, hint.second, error = true)
                 return@launchChat
             }
             throw e

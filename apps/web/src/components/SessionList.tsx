@@ -147,7 +147,7 @@ export function AllSessions({
             {zh
               ? `删除「${sessionDisplayTitle(pending, lang)}」后，对话记录无法恢复。`
               : `After you delete “${sessionDisplayTitle(pending, lang)}”, its messages can’t be recovered.`}
-            {hasAttachments(pending) && (zh ? "会话附件也将删除，并释放云空间。" : " Attachments will also be deleted, freeing cloud storage.")}
+            {hasAttachments(pending) && (zh ? "会话附件也将一并删除。" : " Attachments will also be deleted.")}
           </p>
           {labels.length > 0 && <p className="muted">{labels.join(zh ? "、" : ", ")}</p>}
           <DialogActions>

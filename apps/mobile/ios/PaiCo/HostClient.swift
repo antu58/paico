@@ -4,14 +4,9 @@ extension AppState {
     // One request supplies both the host snapshot and the existing workspace.
     // The host cursor cannot advance if the conversation projection is invalid.
     func loadWorkspace(from previous: Workspace, refreshNodes: Bool = false, refreshProjects: Bool = false,
-                       refreshProfile: Bool = false, refreshCloud: Bool = false,
+                       refreshProfile: Bool = false,
                        sessionIDs: Set<String> = []) async throws -> Workspace {
-        guard let hosts else {
-            return try await repository.loadChanges(from: previous, refreshNodes: refreshNodes,
-                refreshProjects: refreshProjects, refreshProfile: refreshProfile, refreshCloud: refreshCloud,
-                sessionIDs: sessionIDs)
-        }
-        guard let account = previous.account, let owner = hosts.account, account.user_id == owner.userID,
+        guard let hosts, let account = previous.account, let owner = hosts.account, account.user_id == owner.userID,
               let session, owner.origin == session.origin else { throw SkiffError.expired }
         let original = workspace.cursor
         if previous.cursor != hosts.cursor { hosts.requireFull() }
@@ -44,14 +39,14 @@ extension AppState {
     }
 
     func refreshHosts() async throws {
-        guard let hosts, let account = hosts.account else { throw SkiffError.invalidResponse }
-        if !notificationReady {
+        guard let hosts, let session else { throw SkiffError.invalidResponse }
+        if !notificationReady || hosts.account == nil {
             await recoverConnectedWorkspace()
         } else {
             hosts.requireFull()
             try await reload(refreshNodes: true)
         }
-        guard account == hosts.account, hosts.current != nil else { throw SkiffError.invalidResponse }
+        guard session == self.session, hosts.current != nil else { throw SkiffError.invalidResponse }
     }
 
     func createFirstPai(name: String, target: String, draft: FirstPaiDraft) async {
@@ -78,10 +73,10 @@ extension AppState {
             guard self.session == session, hosts.account == owner, hosts.firstDraft === draft else { return }
             hosts.pendingWelcome = receipt.session_id
         } catch SkiffError.http(let status, let code) where status == 400 ||
-            (status == 409 && ["PAI_HOST_OFFLINE","HOST_AGENT_UNAVAILABLE","HOST_UNSUPPORTED"].contains(code)) ||
+            (status == 409 && ["PAI_HOST_OFFLINE","HOST_AGENT_UNAVAILABLE","HOST_UNSUPPORTED","HOST_STORAGE_UNAVAILABLE","HOST_CHANGED"].contains(code)) ||
             (status == 404 && code == "HOST_NOT_FOUND") {
             guard self.session == session, hosts.account == owner, hosts.firstDraft === draft else { return }
-            draft.creationRejected()
+            draft.creationRejected(agentUnavailable: code == "HOST_AGENT_UNAVAILABLE")
         } catch {
             // A concurrent winner, lost receipt and transport failure all resolve
             // from the current account's first Pai. Never replay a write here.
@@ -138,6 +133,7 @@ extension HostPage {
             if bots[i]["persona"] == nil { bots[i]["persona"] = "" }
         }
         for i in nodes.indices {
+            if nodes[i]["device_type"] as? String == "browser" { continue }
             guard let id = nodes[i]["node_id"] as? String, let node = snapshot.nodes[id] else {
                 throw SkiffError.invalidResponse
             }
@@ -206,7 +202,7 @@ extension HostDevice {
         guard canConfigureChat, host_ready, !all_agents_disabled, capabilities?.chat == true else { return [] }
         return (agent_probes ?? []).filter { probe in
             probe.managed == true && probe.found && probe.runnable && probe.supports_chat == true &&
-            probe.ready && !probe.running && probe.available != false && agents?.contains {
+            probe.ready && !probe.running && probe.available == true && agents?.contains {
                 $0.engine == probe.engine && $0.enabled && $0.ready &&
                 ["authenticated", "not_required"].contains($0.auth_status)
             } == true

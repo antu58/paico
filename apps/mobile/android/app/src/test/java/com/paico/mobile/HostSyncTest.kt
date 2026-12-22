@@ -231,4 +231,74 @@ class HostSyncTest {
         assertEquals(1, requests)
         assertTrue(result.exceptionOrNull() is SessionExpired)
     }
+
+    @Test fun executionAndFirstPaiUseIndependentCapabilities() {
+        for ((engine, supportsChat) in listOf("agy" to false, "codex" to true, "claude" to true, "gemini" to true, "codex" to false)) {
+            val data = snapshot(complete = false)
+            val node = data.rows("nodes").single()
+            node.obj("capabilities")!!.addProperty("worker", true)
+            node.rows("agents").single().addProperty("engine", engine)
+            node.rows("agent_probes").single().apply {
+                addProperty("engine", engine)
+                addProperty("supports_chat", supportsChat)
+            }
+            node.addProperty("default_chat_engine", engine)
+            data.getAsJsonArray("nodes").add(json("node_id" to "browser-1", "device_type" to "browser",
+                "owned" to true, "ephemeral" to true, "online" to true))
+            apply(data)
+            val live = sync.current!!
+            assertEquals(supportsChat, "desk" in live.firstTargets)
+            val desk = live.nodes.getValue("desk")
+            assertTrue(desk.canWork)
+            assertFalse(desk.copy(online = false).canWork)
+            assertFalse(live.nodes.getValue("browser-1").canWork)
+            assertEquals(if (supportsChat) listOf(engine) else emptyList(), desk.chatChoices.map { it.engine })
+        }
+    }
+
+    @Test fun nodeListBannerRequiresExactLiveGrantForThisAccount() {
+        val slot = HostSlot.NodeListBanner
+        assertEquals("node.list.banner", slot.key)
+        val registry = HostExtensions(mapOf(slot to {}))
+        for (grant in listOf(null, false, "true", true)) {
+            val projection = snapshot(configured = false, attached = false)
+            projection.obj("onboarding")!!.add("extensions", json(
+                "host_acquisition" to true, "node_list_banner" to true, "node.list.banner" to grant))
+            apply(projection)
+            assertNull(HostExtensions().resolve(slot, sync))
+            assertEquals(grant == true, registry.resolve(slot, sync) != null)
+        }
+        sync.connectionReady(false)
+        assertNull(registry.resolve(slot, sync))
+        sync.connectionReady(true)
+        val granted = snapshot()
+        granted.obj("onboarding")!!.add("extensions", json("node.list.banner" to true))
+        apply(granted)
+        assertNotNull(registry.resolve(slot, sync))
+        assertEquals(setOf(slot), sync.current!!.onboarding.extensions)
+        apply(snapshot())
+        assertNull(registry.resolve(slot, sync))
+        apply(granted)
+        sync.close()
+        assertNull(registry.resolve(slot, sync))
+        assertNull(registry.resolve(slot, HostSync(account.copy(userId = "another", authEpoch = 2))))
+    }
+
+    @Test fun managedAgentProviderOnlyResolvesTheCurrentGrantedNode() {
+        val registry = HostExtensions(managedAgents = { if (it.id == "host-3") ({}) else null })
+        val data = snapshot(type = "cloud", host = "host-3")
+        apply(data)
+        assertNull(registry.managedAgentSection("host-3", sync))
+        data.obj("onboarding")!!.obj("extensions")!!.addProperty("node_detail", true)
+        apply(data)
+        assertNull(HostExtensions().managedAgentSection("host-3", sync))
+        assertNull(registry.managedAgentSection("another", sync))
+        assertNotNull(registry.managedAgentSection("host-3", sync))
+        event("node.updated")
+        assertNull(registry.managedAgentSection("host-3", sync))
+        apply(snapshot(type = "desktop", host = "host-3").apply {
+            obj("onboarding")!!.obj("extensions")!!.addProperty("node_detail", true)
+        })
+        assertNull(registry.managedAgentSection("host-3", sync))
+    }
 }

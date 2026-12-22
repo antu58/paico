@@ -204,7 +204,7 @@ internal fun DraftAttachmentStrip(model: AppModel, sessionId: String, drafts: Li
 
 @Composable
 internal fun DeviceFileChip(model: AppModel, file: DeviceFileRef, modifier: Modifier = Modifier, embedded: Boolean = false) {
-    val label = file.label(model.display.english())
+    val label = if (model.preview) file.label(model.display.english()) else model.nodeDisplayName(file.node_id, file.device_name)
     val outline = if (embedded) modifier else modifier.clip(LinearTokens.md).background(linear.canvas)
         .then(Modifier.padding(7.dp))
     Row(outline.testTag("device-file-chip").semantics(mergeDescendants = true) {},

@@ -249,7 +249,7 @@ extension AppState {
         return confirmationStatusLine(labels) + preferences.text(
             "删除「\(title)」后，对话记录无法恢复。",
             "“\(title)” will be permanently deleted. Its messages can’t be recovered.") +
-            (attachments ? preferences.text("会话附件也将删除，并释放云空间。", " Attachments will also be deleted, freeing cloud storage.") : "")
+            (attachments ? preferences.text("会话附件也将删除，请先保存需要的文件。", " Attachments will also be deleted. Save any files you need first.") : "")
     }
     func closeConfirmationMessage(_ c: Conversation) -> String {
         let current = conversations.first { $0.id == c.id } ?? c

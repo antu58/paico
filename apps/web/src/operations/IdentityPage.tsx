@@ -1,7 +1,6 @@
 import {HostExtension,type HostExtensions} from "../components/HostExtensions";
-import {hostMode} from "../api/hostMode";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Bell, HardDrive, Cpu, Puzzle, Users, Sun, Moon } from "lucide-react";
+import { Bell, Puzzle, Users, Sun, Moon } from "lucide-react";
 import { RemoteAuth } from "../api/auth";
 import { basePath } from "../routes";
 import { AppIcon } from "../components/AppIcon";
@@ -13,18 +12,14 @@ import { AccountError, authorizeOperations, t, type AccountClient, type Verifica
 import { Button, Field } from "./ui";
 import { UsersPanel } from "./UsersPanel";
 import { PushPanel } from "./PushPanel";
-import { SkiffCloudStoragePanel } from "./SkiffCloudStoragePanel";
-import { SkiffCloudAgentsPanel } from "./SkiffCloudAgentsPanel";
 import { SkiffRecommendedSkillsPanel } from "./SkiffRecommendedSkillsPanel";
 import "./operations.css";
 
 const panels = [
   {id: "users-panel", label: t("用户管理", "Users"), icon: Users, Panel: UsersPanel},
-  {id: "skiff-cloud-storage-panel", label: t("云存储", "Cloud storage"), icon: HardDrive, Panel: SkiffCloudStoragePanel},
-  {id: "skiff-cloud-agents-panel", label: t("服务提供商", "Service providers"), icon: Cpu, Panel: SkiffCloudAgentsPanel},
   {id: "skiff-skills-panel", label: t("推荐技能", "Recommended skills"), icon: Puzzle, Panel: SkiffRecommendedSkillsPanel},
   {id: "push-panel", label: t("消息推送", "Push notifications"), icon: Bell, Panel: PushPanel},
-].filter(panel=>!hostMode || !panel.id.startsWith("skiff-cloud-"));
+];
 const currentPanel = () => panels.find(panel => location.hash === `#${panel.id}`) || panels[0];
 const message = (error: unknown) => error instanceof AccountError ? error.message : typeof error === "string" ? error : t("连接失败，请重试", "Connection failed. Please retry.");
 type Verification = {receipt: VerificationReceipt; resolve: () => void; reject: (error: Error) => void};
@@ -148,7 +143,7 @@ function IdentityContent({login, extensions, languagePreference}: {login: boolea
   return <div className="ops-shell">
     <aside><div className="ops-brand"><AppIcon theme={theme} />{t("派派协作", "PaiCo")}<span>{t("运维台", "Operations")}</span></div>
       <nav>{panels.map(({id, label, icon: Icon}) => <a key={id} href={`#${id}`} aria-current={panel.id === id ? "page" : undefined}><Icon />{label}</a>)}
-        {hostMode && extensions && <HostExtension extensions={extensions} slot="operations.panels" lang={lang} administrator/>}
+        {extensions && <HostExtension extensions={extensions} slot="operations.panels" lang={lang} administrator/>}
       </nav>
       <button className="icon-button ops-theme" title={themeLabel} aria-label={themeLabel} onClick={() => setTheme(theme === "dark" ? "light" : "dark")}>
         {theme === "dark" ? <Sun /> : <Moon />}

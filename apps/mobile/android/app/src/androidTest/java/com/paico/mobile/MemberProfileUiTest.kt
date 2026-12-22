@@ -390,9 +390,9 @@ class MemberProfileUiTest {
         val failure = ApiFailure(409, json("code" to "SESSION_ENGINE_UNAVAILABLE", "error" to "当前平台默认对话智能体暂不可用，请稍后重试或联系管理员"))
         compose.runOnIdle {
             model.changeLanguage(Language.zh)
-            assertEquals("当前平台默认对话智能体暂不可用，请稍后重试或联系管理员。", model.errorText(failure))
+            assertEquals("对话智能体暂不可用，请在派派所在的设备上登录并启用支持对话的智能体。", model.errorText(failure))
             model.changeLanguage(Language.en)
-            assertEquals("The platform’s default chat agent is temporarily unavailable. Try again later or contact your administrator.", model.errorText(failure))
+            assertEquals("Chat is unavailable. Sign in to a chat-capable agent on this Pai’s device and enable it.", model.errorText(failure))
         }
     }
 

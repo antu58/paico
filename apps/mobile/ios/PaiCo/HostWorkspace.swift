@@ -11,6 +11,7 @@ import SwiftUI
 enum HostSlot: String {
     case acquire = "host.acquire"
     case nodeDetail = "node.detail"
+    case nodeListBanner = "node.list.banner"
     case accountExtensions = "account.extensions"
     case fileDestinations = "file.destinations"
 }
@@ -18,12 +19,26 @@ enum HostSlot: String {
 struct HostOnboarding: Decodable {
     enum Stage: String, Decodable { case host_required, first_pai_required, complete }
     struct Grants: Decodable {
-        let host_acquisition, node_detail, account_extensions, file_destinations: Bool?
+        let host_acquisition, node_detail, account_extensions, file_destinations, nodeListBanner: Bool?
+        enum CodingKeys: String, CodingKey {
+            case host_acquisition, node_detail, account_extensions, file_destinations
+            case nodeListBanner = "node.list.banner"
+        }
+
+        init(from decoder: Decoder) throws {
+            let keys = try decoder.container(keyedBy: CodingKeys.self)
+            host_acquisition = try keys.decodeIfPresent(Bool.self, forKey: .host_acquisition)
+            node_detail = try keys.decodeIfPresent(Bool.self, forKey: .node_detail)
+            account_extensions = try keys.decodeIfPresent(Bool.self, forKey: .account_extensions)
+            file_destinations = try keys.decodeIfPresent(Bool.self, forKey: .file_destinations)
+            nodeListBanner = try? keys.decode(Bool.self, forKey: .nodeListBanner)
+        }
 
         func permits(_ slot: HostSlot) -> Bool {
             switch slot {
             case .acquire: host_acquisition == true
             case .nodeDetail: node_detail == true
+            case .nodeListBanner: nodeListBanner == true
             case .accountExtensions: account_extensions == true
             case .fileDestinations: file_destinations == true
             }
@@ -197,6 +212,22 @@ struct HostSnapshot {
 
 struct HostPage: Decodable {
     enum CodingKeys: CodingKey { case host_schema_version, cursor, resync_required, onboarding, nodes, bots, default_upload_node_id }
+    // Core appends ephemeral browser presence after projecting persistent nodes.
+    private struct Row: Decodable {
+        enum Keys: CodingKey { case device_type, node_id, ephemeral }
+        let device: HostDevice?
+        init(from decoder: Decoder) throws {
+            let row = try decoder.container(keyedBy: Keys.self)
+            if try row.decode(String.self, forKey: .device_type) == "browser" {
+                guard try row.decode(Bool.self, forKey: .ephemeral),
+                      try row.decode(String.self, forKey: .node_id).hasPrefix("browser-") else { throw SkiffError.invalidResponse }
+                device = nil
+            } else {
+                device = try HostDevice(from: decoder)
+            }
+        }
+    }
+
     let cursor: String
     let snapshot: HostSnapshot?
     let uploadTarget: String??
@@ -211,10 +242,10 @@ struct HostPage: Decodable {
         uploadTarget = try c.domain(.default_upload_node_id)
         if let target = uploadTarget ?? nil, !HostSnapshot.validNodeID(target) { throw SkiffError.invalidResponse }
         let onboarding: HostOnboarding? = try c.domain(.onboarding)
-        let nodes: [HostDevice]? = try c.domain(.nodes)
+        let nodes: [Row]? = try c.domain(.nodes)
         let bots: [HostPai]? = try c.domain(.bots)
         if let onboarding, let nodes, let bots {
-            snapshot = try HostSnapshot(onboarding: onboarding, nodes: nodes, bots: bots)
+            snapshot = try HostSnapshot(onboarding: onboarding, nodes: nodes.compactMap(\.device), bots: bots)
         } else {
             guard onboarding == nil, nodes == nil, bots == nil else { throw SkiffError.invalidResponse }
             snapshot = nil
@@ -362,7 +393,7 @@ struct HostPage: Decodable {
                 throw error
             }
             guard owner == account, ticket == generation, cursor == since else {
-                if allowDisconnected, connection != nil { pending = true }
+                if allowDisconnected, !Task.isCancelled { pending = true }
                 continue
             }
             do {
@@ -400,7 +431,7 @@ struct HostPage: Decodable {
                 guard since != nil else { throw SkiffError.invalidResponse }
                 pending = true
             }
-        } while pending && syncing == syncID && owner == account && connection != nil
+        } while pending && syncing == syncID && owner == account && (connection != nil || allowDisconnected) && !Task.isCancelled
     }
 
     func memoryScope(botID: String, entryID: String? = nil) -> MemoryScope? {
@@ -416,7 +447,7 @@ struct HostPage: Decodable {
 }
 
 @MainActor struct HostExtensions {
-    typealias Content = (HostWorkspace.AccountScope, HostDevice?) -> AnyView
+    typealias Content = (HostWorkspace.AccountScope, HostDevice?) -> AnyView?
     let workspace: HostWorkspace
     let registered: [HostSlot: Content]
 
@@ -429,8 +460,10 @@ struct HostPage: Decodable {
         guard let build = registered[slot], let account = workspace.account, let current = workspace.current,
               current.onboarding.extensions?.permits(slot) == true else { return nil }
         let node = nodeID.flatMap { current.nodes[$0] }
-        guard slot != .nodeDetail || node?.host_attached == true else { return nil }
-        return build(account, node)
+        if slot == .nodeDetail {
+            guard let node, node.host_attached, node.device_type == "cloud", node.owned == true else { return nil }
+        }
+        return build(account, node).map { AnyView($0.id(account).id(nodeID)) }
     }
 }
 

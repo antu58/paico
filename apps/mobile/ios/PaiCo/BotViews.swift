@@ -2355,9 +2355,11 @@ struct ExecutionRouteView: View {
                 .font(.callout.weight(.semibold))
                 .foregroundStyle(SkiffTheme.ink)
             let options = route.options ?? state.deviceWorkspace.nodes.filter {
-                $0.supportsAgents && $0.online && $0.readyWorkerEngine != nil
+                state.canExecute(on: $0) && $0.readyWorkerEngine != nil
             }.map { ExecutionRoute.Option(id: $0.id, name: $0.displayName, online: $0.online, engines: $0.engines) }
-            let online = options.filter(\.online)
+            let online = options.filter { option in
+                option.online && state.deviceWorkspace.nodes.contains { $0.id == option.id && state.canExecute(on: $0) }
+            }
             if route.status == "node_offline" { Text(p.text("设备离线", "The device is offline")).font(.system(size: 13)).foregroundStyle(SkiffTheme.muted) }
             if route.status == "agent_unavailable" { Text(p.text("设备默认智能体不可用", "The device’s default agent is unavailable")).font(.system(size: 13)).foregroundStyle(SkiffTheme.muted) }
             Menu {
@@ -2386,14 +2388,15 @@ struct ExecutionRouteView: View {
             if online.isEmpty {
                 Text(p.text("暂无可执行的在线设备", "No available work devices")).font(.system(size: 12)).foregroundStyle(SkiffTheme.muted)
             }
-            if !selected.isEmpty, state.deviceWorkspace.nodes.first(where: { $0.id == selected })?.isCloud == false {
+            if !selected.isEmpty, state.canUseHost(selected, \.working_folders),
+               state.deviceWorkspace.nodes.first(where: { $0.id == selected })?.isCloud == false {
                 SkiffTextField(placeholder: p.text("工作目录（可选）", "Working directory (optional)"), text: $directory, fill: SkiffTheme.canvas)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
             }
             MessageActions {
                 Button(p.text("确认执行", "Confirm execution")) {
-                    Task { _ = await state.confirmExecution(sessionID: sessionID, nodeID: selected, authorizedDirectory: directory, messageID: messageID) }
+                    Task { _ = await state.confirmExecution(sessionID: sessionID, nodeID: selected, authorizedDirectory: state.canUseHost(selected, \.working_folders) ? directory : nil, messageID: messageID) }
                 }
                 .buttonStyle(MessageActionStyle(.primary))
                 .disabled(disabled || state.busy || !online.contains { $0.id == selected })
@@ -3542,8 +3545,8 @@ final class MemberDeletionConfirmation: ObservableObject {
     var prompt: String { chinese ? "请在下方输入「\(phrase)」以确认删除" : "Type \"\(phrase)\" below to confirm" }
     var impact: String {
         chinese
-            ? "删除后将永久清空该派派的全部记忆与配置、全部历史会话、会话内上传的图片与文件（同时释放云空间），以及项目关联与派派连接器。已创建的项目本身不会被删除，此操作不可撤销。"
-            : "Permanently removes all memory and settings, conversation history, uploaded chat images and files (freeing cloud storage), plus project and connector links for this Pai. Existing projects are not deleted. This action cannot be undone."
+            ? "删除后将永久清空该派派的全部记忆与配置、全部历史会话、会话内上传的图片与文件，以及项目关联与派派连接器。已创建的项目本身不会被删除，此操作不可撤销。"
+            : "Permanently removes all memory and settings, conversation history, uploaded chat images and files, plus project and connector links for this Pai. Existing projects are not deleted. This action cannot be undone."
     }
     var canDelete: Bool { accepts(input) }
     func accepts(_ candidate: String) -> Bool {
@@ -3831,9 +3834,6 @@ struct MemberInformation: View {
                 if let hosts = state.hosts {
                     HostInformation(hosts: hosts, id: bot.id).id(bot.id).padding(14)
                     ProfileSeparator(inset: 50)
-                } else if state.workspace.cloudSetup != nil {
-                    CloudChoice(target: .bot(bot.id), inline: true).id(bot.id)
-                    ProfileSeparator(inset: 50)
                 }
                 MemberSettingRow(symbol: "sparkles", title: p.text("技能", "Skills")) {
                     Button { addSkill = true } label: { MemberAddLabel() }
@@ -3877,9 +3877,6 @@ struct MemberInformation: View {
 
                     if let hosts = state.hosts {
                         HostInformation(hosts: hosts, id: bot.id).id(bot.id)
-                    } else if state.workspace.cloudSetup != nil {
-                        SkiffSectionHeader(p.text("对话模型", "Chat model"))
-                        CloudChoice(target: .bot(bot.id)).id(bot.id)
                     }
                     // Skills
                     VStack(alignment: .leading, spacing: 8) {

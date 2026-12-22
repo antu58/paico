@@ -65,10 +65,8 @@ final class RemoteWorkspaceRepository: WorkspaceRepository {
         try await state.applySnapshot(fresh, endedBeforeRequest: ended, checkedTurns: checkedTurns, refreshedProjects: refreshProjects, baseTools: baseTools)
         if initialLoad {
             state.initialAccount = nil
-            let hasCloud = fresh.cloudSetup != nil && fresh.cursor?.isEmpty == false
-            state.initialCloudSnapshotAt = hasCloud && state.firstHandshake ? .now : nil
             if state.pendingWorkspace || state.pendingTransfers {
-                state.requestSync(workspace: false, transfers: false, refreshCloud: !hasCloud)
+                state.requestSync(workspace: false, transfers: false)
             }
         } else {
             await state.transfers.refresh()

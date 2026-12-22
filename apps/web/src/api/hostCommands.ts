@@ -53,8 +53,9 @@ export function hostCommands(base:string,current:Current) {
       if (!validName(name) || !setup?.can_create_first || !setup.ready_host_node_ids.includes(node)) return "rejected";
       const {status,data}=await send("first","POST",{name:name.trim(),host_node_id:node},signal);
       // A lost ACK or another device winning must never unlock a different intent.
+      if(status===409 && data?.code==="HOST_AGENT_UNAVAILABLE")return "agent_unavailable";
       if(status===400 && data?.code==="INVALID_INPUT" || status===403 ||
-        status===404 && data?.code==="HOST_NOT_FOUND" || status===409 && data?.code==="HOST_UNSUPPORTED" ||
+        status===404 && data?.code==="HOST_NOT_FOUND" || status===409 && ["HOST_UNSUPPORTED","PAI_HOST_OFFLINE","HOST_STORAGE_UNAVAILABLE"].includes(data?.code) ||
         (status===409 && data?.accepted===false && data.code!=="FIRST_PAI_EXISTS"))return "rejected";
       return "confirm";
     },

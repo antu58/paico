@@ -238,16 +238,11 @@ internal fun BotScreen(model: AppModel, wide: Boolean, dual: WorkspaceFold? = nu
         if (detailMember != null && (!wide || !inlineDetails)) Column(
             Modifier.align(Alignment.CenterEnd).width(chatWidth).fillMaxHeight().background(linear.canvas)
         ) {
-            PageTopBar(model, if (wide) model.memberName(detailMember) else model.t("派派详情", "Pai Details"),
-                back = { detailsMemberId = "" }, containerColor = if (wide) linear.canvas else ProfileStyle.canvas)
-            Box(Modifier.weight(1f)) {
-                MemberDetails(
-                    model, detailMember, { deleteMember = detailMember },
-                    ::requestDelete, { detailsMemberId = "" },
-                    select = { detailsMemberId = ""; open(detailMember.id, it) },
-                    showHeader = false
-                )
-            }
+            MemberDetails(
+                model, detailMember, { deleteMember = detailMember },
+                ::requestDelete, { detailsMemberId = "" },
+                select = { detailsMemberId = ""; open(detailMember.id, it) }
+            )
         }
     }
     if (createMember) {
@@ -298,7 +293,7 @@ internal fun BotScreen(model: AppModel, wide: Boolean, dual: WorkspaceFold? = nu
         val title = sessionTitle(model, session)
         val warning = (sessionWarnings(model, session) + listOfNotNull(
             model.t("删除「$title」后，对话记录无法恢复。", "“$title” will be permanently deleted. Its messages can’t be recovered."),
-            if (hasAttachments) model.t("会话附件也将删除，并释放云空间。", "Conversation attachments will also be deleted, freeing cloud storage.") else null
+            if (hasAttachments) model.t("会话附件也将删除。", "Conversation attachments will also be deleted.") else null
         )).joinToString("\n")
         LinearDialog(
             onDismissRequest = { pendingDelete = null },
@@ -1144,7 +1139,9 @@ private fun MessageStatusFooter(model: AppModel, conversation: Conversation, mes
     if (message.replyFailed) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             val reason = message.error.ifBlank { message.text }.ifBlank { model.t("回复失败，请重试", "The reply failed. Try again.") }
-            Text(cliHint(reason, model.display.english()) ?: reason, color = linear.danger, style = MaterialTheme.typography.labelMedium)
+            val hint = deviceFailureHint(reason)?.let { model.t(it.first, it.second) }
+                ?: if (cliHint(reason.trimEnd('。'), false) != null) model.t("请检查设备上的智能体。", "Check the agent on the device.") else reason
+            Text(hint, color = linear.danger, style = MaterialTheme.typography.labelMedium)
             if (message.allowsRetry) {
                 LinearSecondaryButton(
                     onClick = { model.retryMessage(conversation.id, message.id) },
@@ -1186,15 +1183,8 @@ private fun MemberDetails(
         Modifier.fillMaxSize().background(if (phone) ProfileStyle.canvas else linear.floating).testTag("member-details"),
         verticalArrangement = Arrangement.spacedBy(0.dp)
     ) {
-        if (showHeader) {
-            Box(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
-                Heading(model.memberName(member)) {
-                    LinearTextButton(onClick = close, contentPadding = PaddingValues(horizontal = 6.dp)) {
-                        Text(model.t("收起", "Close"))
-                    }
-                }
-            }
-        }
+        if (showHeader) PageTopBar(model, if (phone) model.t("派派详情", "Pai Details") else model.memberName(member),
+            back = close, containerColor = if (phone) ProfileStyle.canvas else linear.canvas)
         val tabs = listOf(model.t("会话", "Conversations"), model.t("信息", "Info"))
         if (phone) {
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp).testTag("member-details-top-bar")) {
@@ -1742,10 +1732,12 @@ private fun ProjectRelationCard(
 private fun ConversationExecutionCard(model: AppModel, sessionId: String, message: Message, route: ExecutionRoute, active: Boolean, status: String?) {
     var nodeId by remember(route) { mutableStateOf(route.node_id.orEmpty()) }
     var path by remember(route) { mutableStateOf("") }
-    val nodes = route.options.orEmpty().filter { it.online }.map { option ->
+    val snapshot = model.hosts?.sync?.current
+    fun available(id: String) = model.preview || snapshot?.nodes?.get(id)?.canWork == true
+    val nodes = route.options.orEmpty().filter { it.online && available(it.id) }.map { option ->
         option.id to (model.nodeDisplayName(option.id, option.name).orEmpty() + if (option.recommended) model.t("（推荐）", " (recommended)") else "")
     }
-    val candidates = if (route.status == "ready" && route.node_id != null && nodes.none { it.first == route.node_id })
+    val candidates = if (route.status == "ready" && route.node_id != null && available(route.node_id) && nodes.none { it.first == route.node_id })
         listOf(route.node_id to (model.nodeDisplayName(route.node_id, route.node_name) ?: route.node_id)) + nodes else nodes
     Panel {
         Text(model.t("确认执行设备", "Confirm device"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
@@ -1756,7 +1748,9 @@ private fun ConversationExecutionCard(model: AppModel, sessionId: String, messag
             if (candidates.size == 1 && candidates.single().first == nodeId) Text(candidates.single().second)
             else if (candidates.isEmpty()) Text(model.t("暂无可用设备", "No available devices"), color = linear.danger)
             else Choice(model.t("设备", "Device"), nodeId, candidates, { nodeId = it; path = "" }, enabled = !model.busy)
-            if (nodeId.isNotBlank() && nodeId !in setOf("cloud", "node-cloud")) {
+            val allowPath = if (model.preview) nodeId.isNotBlank() && nodeId !in setOf("cloud", "node-cloud")
+                else snapshot?.nodes?.get(nodeId)?.capabilities?.workingFolders == true
+            if (allowPath) {
                 Field(path, { path = it }, model.t("执行目录（选填）", "Execution directory (optional)"), enabled = !model.busy)
             }
             if (route.status in setOf("agent_unavailable", "node_offline")) {
@@ -1764,7 +1758,7 @@ private fun ConversationExecutionCard(model: AppModel, sessionId: String, messag
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 LinearPrimaryButton(onClick = {
-                    model.confirmExecution(sessionId, message, ExecutionConfirmation(nodeId, localPath = path.trim().ifBlank { null }))
+                    model.confirmExecution(sessionId, message, ExecutionConfirmation(nodeId, localPath = path.trim().takeIf { allowPath && it.isNotBlank() }))
                 }, enabled = !model.busy && candidates.any { it.first == nodeId }) { Text(model.t("确认执行", "Confirm execution")) }
                 LinearTextButton(onClick = { model.cancelExecution(sessionId, message) }, enabled = !model.busy) { Text(model.t("取消", "Cancel")) }
             }

@@ -25,8 +25,13 @@ internal fun HostRoot(model: AppModel, client: HostClient) = key(client.sync.acc
             HostAccessGuide(en, client.sync, client.refreshing, client.failed, model::refreshHosts,
                 extensions = client.extensions, logout = model::logout)
         known == null && model.workspace.bots.isEmpty() ->
-            HostWaitPage(en, if (client.refreshing) HostWait.Loading else HostWait.Failed, client.refreshing, model::refreshHosts)
-        else -> AppShell(model)
+            HostWaitPage(en, if (client.refreshing) HostWait.Loading else HostWait.Failed, client.refreshing, model::logout, model::refreshHosts)
+        else -> Column {
+            if (client.failed) LinearTextButton(model::refreshHosts, Modifier.statusBarsPadding().fillMaxWidth(), enabled = !client.refreshing) {
+                Text(model.t("无法确认设备状态，点按重试", "Couldn’t check devices. Tap to retry."))
+            }
+            AppShell(model)
+        }
     }
 }
 
@@ -38,16 +43,16 @@ internal fun HostFirst(model: AppModel, client: HostClient) {
     val en = model.display.english()
     val snapshot = client.sync.current
     val setup = snapshot?.onboarding
-    val targets = client.sync.baseline?.onboarding?.readyHostNodeIds.orEmpty()
+    val targets = client.sync.baseline?.firstTargets.orEmpty()
     var selected by remember(client, targets) { mutableStateOf(targets.singleOrNull()) }
-    var name by remember(client, selected) { mutableStateOf("") }
+    var name by remember(client) { mutableStateOf("") }
     val host = selected?.let { snapshot?.nodes?.get(it) }
     when {
         client.first == FirstState.Checking -> HostPage(model.t("正在确认创建结果", "Checking creation status"), en, null) {
             LinearSecondaryButton(model::refreshHosts, enabled = !client.refreshing) { Text(model.t("刷新状态", "Refresh status")) }
         }
         client.first == FirstState.Sending && host == null -> HostPage(model.t("正在创建…", "Creating…"), en, null) { LinearProgressBar() }
-        snapshot == null || setup == null || !setup.canCreateFirst -> {
+        snapshot == null || setup == null || !setup.canCreateFirst || targets.isEmpty() -> {
             val configured = snapshot?.nodes?.values.orEmpty().filter { it.configured && it.online }
             val wait = when {
                 snapshot == null -> if (client.refreshing) HostWait.Loading else HostWait.Failed
@@ -55,7 +60,7 @@ internal fun HostFirst(model: AppModel, client: HostClient) {
                 configured.all { it.allAgentsDisabled } -> HostWait.Disabled
                 else -> HostWait.Configuring
             }
-            HostWaitPage(en, wait, client.refreshing, model::refreshHosts)
+            HostWaitPage(en, wait, client.refreshing, refresh = model::refreshHosts)
         }
         host == null -> HostPage(model.t("选择派派所在的设备", "Choose a device for your Pai"), en, null) {
             targets.forEach { id ->
@@ -90,7 +95,7 @@ internal fun HostInfo(model: AppModel, client: HostClient, botId: String, memory
     val snapshot = client.sync.current ?: return
     val pai = snapshot.bots[botId] ?: return
     val host = snapshot.nodes.getValue(pai.hostId)
-    if (host.capabilities.memoryRead) {
+    if (client.sync.memoryLease(botId, null) != null) {
         LinearTextButton(memory, Modifier.heightIn(min = 48.dp).testTag("host-memory")) {
             Text(model.t("长期记忆", "Long-term memory"))
         }

@@ -1,7 +1,7 @@
 import { Plus } from "lucide-react";
 import { useState, useSyncExternalStore } from "react";
 import { api } from "../api";
-import { hostExtensions, hostMode } from "../api/hostMode";
+import { hostExtensions } from "../api/hostMode";
 import type { HostSnapshot } from "../api/hostSnapshot";
 import type { Node } from "../api/models";
 import type { Lang } from "../preferences";
@@ -17,7 +17,7 @@ export type Device = HostSnapshot["nodes"][number];
 const idle = () => () => {};
 
 export function useHostDevices(enabled = true) {
-  const sync = hostMode && enabled ? api.hosts : undefined;
+  const sync = enabled ? api.hosts : undefined;
   return useSyncExternalStore(sync?.observe ?? idle, () => sync?.confirmed, () => undefined);
 }
 
@@ -47,7 +47,9 @@ export function canManageDevice(node: Node, device?: Device): device is Device {
 }
 
 export function DeviceExtension({device,lang}: {device: Device; lang: Lang}) {
-  return api.hosts && <HostExtension slot="node.detail" extensions={hostExtensions(api.hosts)} nodeId={device.node_id} lang={lang}/>;
+  const summary=device.device_type==="cloud" ? <AgentSummary device={device} lang={lang}/> : null;
+  return api.hosts ? <HostExtension key={device.node_id} slot="node.detail" extensions={hostExtensions(api.hosts)}
+    nodeId={device.node_id} lang={lang}>{summary}</HostExtension> : summary;
 }
 
 export function AgentSummary({device,lang}: {device: Device; lang: Lang}) {
@@ -75,7 +77,7 @@ export function DeviceSummary({node,device,lang,mobile,notificationEntry,openLis
       <Section title={lang === "zh" ? "设备信息" : "Device Info"}>
         <span role="status">{title === type ? "" : type+" · "}{deviceAvailability(device,lang)}</span>
       </Section>
-      {device && <><AgentSummary device={device} lang={lang}/><DeviceExtension device={device} lang={lang}/></>}
+      {device && <>{device.device_type!=="cloud" && <AgentSummary device={device} lang={lang}/>}<DeviceExtension device={device} lang={lang}/></>}
     </div></div></div>
   </div>;
 }

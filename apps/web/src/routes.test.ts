@@ -2,8 +2,8 @@ import { afterEach, expect, it, vi } from "vitest";
 
 afterEach(() => {vi.unstubAllEnvs(); vi.resetModules();});
 
-it("uses the same-origin backend by default in production", async () => {
-  vi.stubEnv("PROD", true);
+it.each([false,true])("uses the same-origin backend by default (production %s)", async prod => {
+  vi.stubEnv("PROD", prod);
   vi.stubEnv("VITE_API_BASE", "");
   vi.stubEnv("VITE_MODE", "");
   const {isPreviewMode} = await import("./api/mode");

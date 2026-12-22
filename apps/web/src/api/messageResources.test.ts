@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { afterEach, expect, it, vi } from "vitest";
 import { applyResourceCard, parseResourceCard, reconcileResources, type ResourceCard } from "./messageResources";
 import type { Workspace } from "./models";
@@ -51,7 +52,7 @@ it("hydrates history and applies action responses only to the current account's 
   vi.stubGlobal("fetch",async (path:string) => {
     if (path === "/api/me") return Response.json({user_id:user,subject:user});
     if (path === "/api/v1/bot-avatars") return Response.json([]);
-    expect(path).toBe("/api/v1/workspace?message_limit=48");
+    expect(path).toBe("/api/v1/workspace?message_limit=30");
     return Response.json({sessions:[{id:"s",messages:[row(files),row(transfer),row(artifact),
       {...row(files),id:"d",resource_card:{...files,id:"d",schema:2}},
       {...row(files),id:"e",resource_card:{...files,id:"e"},role:"user"},
@@ -94,7 +95,7 @@ it("merges authenticated SSE session deltas and reconnect snapshots by revision 
       const frames = stream++ ? frame("ready") : frame("message.created")+frame("session.updated");
       return new Response(frames,{headers:{"content-type":"text/event-stream"}});
     }
-    if (path === "/api/v1/workspace?message_limit=48") return Response.json({cursor:"initial",sessions:[{id:"s",messages:[row(transfer)]}]});
+    if (path === "/api/v1/workspace?message_limit=30") return Response.json({cursor:"initial",sessions:[{id:"s",messages:[row(transfer)]}]});
     expect(path).toContain("/api/v1/workspace/delta?since=");
     if (++delta === 3) return Response.json({resync_required:true});
     expect(path).toContain("session_ids=s");

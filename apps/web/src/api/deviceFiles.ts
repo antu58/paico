@@ -1,4 +1,3 @@
-import {hostMode} from "./hostMode";
 import type { Lang } from "../preferences";
 import { imageMimeTypes, maxAttachmentBytes } from "./attachments";
 import { quotaExceededCode } from "./cloudStorage";
@@ -7,7 +6,7 @@ import type { createNodeCapabilitiesApi } from "./nodeCapabilities";
 import { nodeDisplayName } from "./nodeNames";
 
 export function isUploadComputer(node: Node) {
-  return node.type === "device" && !node.ephemeral && (hostMode ? node.owned === true : node.owned !== false) && node.supports_file_transfer === true &&
+  return node.type === "device" && !node.ephemeral && node.owned === true && node.supports_file_transfer === true &&
     (node.device_type === "desktop" || node.device_type === "server");
 }
 
@@ -39,38 +38,41 @@ type Upload = {
 // acknowledged, a new upload of the same File is a distinct user intent.
 const pendingUploads = new WeakMap<File, Map<string,string>>();
 
+// Retained for the separate cloud receipt tests. No workspace path calls this.
+export async function uploadCloudReceipt(file:File,{state,lang,bot_id,session_id,prepare,api}:Upload) {
+  const zh=lang==="zh";
+  if(file.size>maxAttachmentBytes)throw Error(zh?"单个文件不能超过 20 MB。":"Files must be 20 MB or smaller.");
+  try {
+    await prepare?.();
+    const scope=JSON.stringify([state.account?.user_id,bot_id,session_id]);
+    const attempts=pendingUploads.get(file)??new Map<string,string>();
+    const client_upload_id=attempts.get(scope)??crypto.randomUUID();
+    attempts.set(scope,client_upload_id);
+    pendingUploads.set(file,attempts);
+    const ref=await api.uploadCloudFile(file,{session_id,bot_id,client_upload_id});
+    if(ref.node_id!=="cloud" || !ref.name || ref.path!==`/uploads/${session_id}/${ref.name}` || ref.size_bytes!==file.size || ref.is_directory!==false)
+      throw Error("Invalid cloud upload receipt");
+    attempts.delete(scope);
+    return ref;
+  } catch(error) {
+    const {code,status}=(error??{}) as {code?:string;status?:number};
+    if(code===quotaExceededCode || status===507)
+      throw Error(zh?"个人云空间不足，无法上传文件。":"Personal Cloud Space is full. Could not upload the file.");
+    if(status===429)throw Error(zh?"个人云空间正忙，请稍后重试。":"Personal Cloud Space is busy. Try again shortly.");
+    throw Error(zh?"上传到个人云空间失败，请稍后重试。":"Upload to Personal Cloud Space failed. Try again shortly.");
+  }
+}
+
 // Capture the selected device at selection time. Neither a failed send nor an
 // incomplete workspace projection authorizes trying a different destination.
-export async function uploadDeviceFile(file: File, upload: Upload): Promise<LocalFileRef> {
-  const {state,lang,bot_id,session_id,prepare,api,transfers}=upload;
+export async function uploadDeviceFile(file: File, upload: Pick<Upload,"state"|"lang"|"transfers">): Promise<LocalFileRef> {
+  const {state,lang,transfers}=upload;
   const zh=lang==="zh";
-  if(state.default_upload_node_id===null || hostMode && !state.default_upload_node_id)throw Error(zh?"请先选择上传设备。":"Choose an upload device first.");
-  const target=state.default_upload_node_id??"cloud";
+  if(!state.default_upload_node_id)throw Error(zh?"请先选择上传设备。":"Choose an upload device first.");
+  const target=state.default_upload_node_id;
   if(!file.size)throw Error(zh?"无法上传空文件。":"Cannot upload an empty file.");
   if(!file.name || file.name.trim()!==file.name || file.name==="." || file.name===".." || /[\\/\p{Cc}]/u.test(file.name) || new TextEncoder().encode(file.name).length>255)
     throw Error(zh?"请缩短文件名或移除特殊字符。":"Shorten the file name or remove special characters.");
-  if(!hostMode && target==="cloud") {
-    if(file.size>maxAttachmentBytes)throw Error(zh?"单个文件不能超过 20 MB。":"Files must be 20 MB or smaller.");
-    try {
-      await prepare?.();
-      const scope=JSON.stringify([state.account?.user_id,bot_id,session_id]);
-      const attempts=pendingUploads.get(file)??new Map<string,string>();
-      const client_upload_id=attempts.get(scope)??crypto.randomUUID();
-      attempts.set(scope,client_upload_id);
-      pendingUploads.set(file,attempts);
-      const ref=await api.uploadCloudFile(file,{session_id,bot_id,client_upload_id});
-      if(ref.node_id!=="cloud" || !ref.name || ref.path!==`/uploads/${session_id}/${ref.name}` || ref.size_bytes!==file.size || ref.is_directory!==false)
-        throw Error("Invalid cloud upload receipt");
-      attempts.delete(scope);
-      return ref;
-    } catch(error) {
-      const {code,status}=(error??{}) as {code?:string;status?:number};
-      if(code===quotaExceededCode || status===507)
-        throw Error(zh?"个人云空间不足，无法上传文件。":"Personal Cloud Space is full. Could not upload the file.");
-      if(status===429)throw Error(zh?"个人云空间正忙，请稍后重试。":"Personal Cloud Space is busy. Try again shortly.");
-      throw Error(zh?"上传到个人云空间失败，请稍后重试。":"Upload to Personal Cloud Space failed. Try again shortly.");
-    }
-  }
   const node=state.nodes.find(n=>n.node_id===target&&isUploadComputer(n));
   if(!node)throw Error(zh?"接收设备不可用，无法上传文件。":"The receiving computer is unavailable.");
   const device_name=nodeDisplayName(node,lang);

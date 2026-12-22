@@ -85,8 +85,8 @@ struct HostGuide: View {
                     step(2, p.text("登录同一个派派协作账号，在内置工具箱安装智能体。",
                                    "Sign in to the same PaiCo account and install an agent from the built-in toolbox."))
                 }
-                step(3, p.text("在主机上配置并登录智能体，等智能体就绪后回来刷新状态。",
-                               "Sign in to your agent on that computer. When it’s ready, come back here and refresh."))
+                step(3, p.text("在主机上启用并登录支持对话的智能体，就绪后回来刷新状态。",
+                               "Enable a chat agent and sign in on that computer. When it’s ready, come back here and refresh."))
                 RefreshHostStatus(refresh: refresh).frame(maxWidth: .infinity)
             }
             .frame(maxWidth: 460).padding(20)
@@ -132,8 +132,8 @@ struct HostWaitingView: View {
                                 symbol: "wifi.slash") { RefreshHostStatus(refresh: refresh) }
             case .needsAgent(let host):
                 SkiffEmptyState(title: p.text("等待智能体就绪", "Waiting for an agent"),
-                                subtitle: p.text("请在 \(host) 上启用并登录一个智能体。",
-                                                 "Enable an agent on \(host) and sign in to it."),
+                                subtitle: p.text("请在 \(host) 上启用并登录支持对话的智能体。",
+                                                 "Enable a chat agent on \(host) and sign in to it."),
                                 symbol: "desktopcomputer") { RefreshHostStatus(refresh: refresh) }
             }
         }
@@ -149,7 +149,14 @@ private struct RefreshHostStatus: View {
 
     var body: some View {
         VStack(spacing: 8) {
-            Button { busy = true } label: {
+            Button {
+                busy = true
+                Task {
+                    defer { busy = false }
+                    do { try await refresh(); refreshed = true }
+                    catch { refreshed = false }
+                }
+            } label: {
                 if busy {
                     ProgressView().accessibilityLabel(p.text("刷新中", "Refreshing"))
                 } else {
@@ -161,16 +168,6 @@ private struct RefreshHostStatus: View {
                 Text(refreshed ? p.text("状态已刷新", "Status refreshed")
                      : p.text("刷新失败，请检查网络后重试。", "Couldn’t refresh. Check your connection and try again."))
                     .font(.footnote).foregroundStyle(refreshed ? SkiffTheme.muted : SkiffTheme.danger)
-            }
-        }
-        .task(id: busy) {
-            guard busy else { return }
-            defer { busy = false }
-            do {
-                try await refresh()
-                if !Task.isCancelled { refreshed = true }
-            } catch {
-                if !Task.isCancelled { refreshed = false }
             }
         }
     }
@@ -202,7 +199,10 @@ private struct RefreshHostStatus: View {
         create(trimmed)
     }
 
-    func creationRejected() {
+    private(set) var agentUnavailable = false
+
+    func creationRejected(agentUnavailable: Bool = false) {
+        self.agentUnavailable = agentUnavailable
         started = false
         pending = false
         rejected = true
@@ -230,7 +230,9 @@ struct FirstPaiForm: View {
                     .accessibilityLabel(p.text("派派名称", "Pai name"))
                     .submitLabel(.done).onSubmit { draft.submit(create) }
                 if draft.rejected {
-                    Text(p.text("未能创建派派，请重试。", "Couldn’t create your Pai. Try again."))
+                    Text(draft.agentUnavailable
+                         ? p.text("请在设备上启用并登录支持对话的智能体。", "Enable a chat agent and sign in on the device.")
+                         : p.text("未能创建派派，请重试。", "Couldn’t create your Pai. Try again."))
                         .font(.footnote).foregroundStyle(SkiffTheme.danger)
                 }
                 if draft.pending, let confirm {

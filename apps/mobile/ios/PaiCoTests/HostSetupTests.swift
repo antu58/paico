@@ -54,13 +54,23 @@ final class HostSetupTests: XCTestCase {
 
         let storage = SkiffStorage(mode: .isolatedFresh)
         let state = AppState(preferences: p, gateway: try Gateway(Gateway.local), transport: MockProtocol.session(), storage: storage)
-        state.enableHostClient()
         state.loading = false
         let hosts = try XCTUnwrap(state.hosts)
         let examples = try HostVectors.http()
-        func install(_ key: String) async throws {
+        func install(_ key: String, grants: Bool = false) async throws {
             var body = try XCTUnwrap(examples[key]?["body"] as? [String:Any])
             if key == "complete" { body["bots"] = [try XCTUnwrap(examples["choose_chat"]?["body"])] }
+            if grants {
+                var setup = try XCTUnwrap(body["onboarding"] as? [String:Any])
+                setup["extensions"] = ["node.list.banner": true, "node_detail": true]
+                body["onboarding"] = setup
+                if key == "managed" {
+                    var nodes = try XCTUnwrap(body["nodes"] as? [[String:Any]])
+                    nodes[0]["owned"] = true
+                    nodes[0]["name"] = "Studio"
+                    body["nodes"] = nodes
+                }
+            }
             let data = MockProtocol.json(body)
             hosts.reset(HostExample.account)
             _ = hosts.receive(.ready, from: HostExample.account)
@@ -105,12 +115,39 @@ final class HostSetupTests: XCTestCase {
             let bot = try XCTUnwrap(state.workspace.bots.first)
             show(NavigationStack { MemberInformation(bot: bot) }.environmentObject(state))
             try await capture("details")
+            let scope = try XCTUnwrap(hosts.configuration(bot.id))
+            show(HostChatPicker(hosts: hosts, scope: scope).environmentObject(state))
+            try await capture("model-form")
             show(NavigationStack { WorkspaceList(area: .nodes) }.environmentObject(state))
             try await capture("devices")
             try await install("managed")
             let node = try XCTUnwrap(state.workspace.nodes.first)
             show(NavigationStack { NodeDetail(node: node) }.environmentObject(state))
             try await capture("managed")
+            state.hostExtensions = HostExtensions(workspace: hosts, registered: [
+                .nodeListBanner: { _,_ in AnyView(Text("List fixture")) },
+                .nodeDetail: { _,_ in AnyView(Text("Detail fixture")) }
+            ])
+            try await install("zero", grants: true)
+            let list = WorkspaceList(area: .nodes, embeddedSidebar: tablet)
+            show(NavigationStack { list }.environmentObject(state))
+            try await capture("empty-banner")
+            try await install("managed", grants: true)
+            let selected = try XCTUnwrap(state.workspace.listedDevices.first)
+            XCTAssertEqual(state.workspace.listedDevices.map(\.id), ["host-3"])
+            if tablet {
+                show(HStack(spacing: 0) {
+                    list.frame(width: 264)
+                    NavigationStack { NodeDetail(node: selected) }
+                }.environmentObject(state))
+            } else {
+                try await capture("banner")
+                show(NavigationStack { NodeDetail(node: selected) }.environmentObject(state))
+            }
+            try await capture("detail-extension")
+            try await install("managed")
+            try await capture("revoked")
+            state.hostExtensions = HostExtensions(workspace: hosts)
         }
 
         let probe = MemoryProbe()

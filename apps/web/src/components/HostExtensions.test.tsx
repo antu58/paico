@@ -9,7 +9,7 @@ it("renders only statically registered, authorized slots and withdraws them befo
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT",true);
   const sync=new HostSync(), target=document.createElement("div"), root=createRoot(target);
   const Slot = () => <button/>;
-  const registered = {"host.acquire":Slot,"node.detail":Slot,"account.extensions":Slot,
+  const registered = {"node.list.banner":Slot,"host.acquire":Slot,"node.detail":Slot,"account.extensions":Slot,
     "file.destinations":Slot,"operations.panels":Slot};
   const refresh=(extensions:unknown)=>{
     const batch=sync.begin();
@@ -23,6 +23,7 @@ it("renders only statically registered, authorized slots and withdraws them befo
   const draw=(extensions:HostExtensions)=>{
     const props={extensions,lang:"zh"} as const;
     act(()=>root.render(<>
+      <HostExtension {...props} slot="node.list.banner"/>
       <HostExtension {...props} slot="host.acquire"/>
       <HostExtension {...props} slot="node.detail" nodeId="desk"/>
       <HostExtension {...props} slot="node.detail" nodeId="missing"/>
@@ -42,13 +43,56 @@ it("renders only statically registered, authorized slots and withdraws them befo
     expect(target.childElementCount).toBe(1);
     refresh({host_acquisition:true,node_detail:true,account_extensions:true,file_destinations:true,operations_panels:true});
     expect(target.childElementCount).toBe(5);
+    refresh({"node.list.banner":"true",node_list_banner:true});
+    expect(target.innerHTML).toBe("");
+    refresh({"node.list.banner":true});
+    expect(target.childElementCount).toBe(1);
+    draw({sync,registered:{"node.list.banner":()=>null}});
+    expect(target.innerHTML).toBe("");
     draw({sync});
     expect(target.innerHTML).toBe("");
     draw({sync,registered});
+    expect(target.childElementCount).toBe(1);
+    draw({sync:new HostSync(),registered});
+    expect(target.innerHTML).toBe("");
+    draw({sync,registered});
+    expect(target.childElementCount).toBe(1);
     act(()=>sync.event({type:"profile.updated",resource_id:"test"}));
     expect(target.innerHTML).toBe("");
   } finally {
     act(()=>root.unmount());
     vi.unstubAllGlobals();
   }
+});
+
+it("resolves a managed section once and keeps the complete summary when the provider is absent or declines",async()=>{
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT",true);
+  const sample=(await import("../../../../packages/protocol/testdata/host-v1/http.json")).default.managed.body;
+  const sync=new HostSync(),target=document.createElement("div"),root=createRoot(target);
+  const node={...sample.nodes[0],owned:true};
+  const publish=(allowed:boolean)=>{
+    const batch=sync.begin();
+    act(()=>batch.publish(batch.decode({...sample,nodes:[node],onboarding:{...sample.onboarding,extensions:{node_detail:allowed}}},false)));
+  };
+  const draw=(registered?:HostExtensions["registered"])=>act(()=>root.render(
+    <HostExtension lang="en" slot="node.detail" nodeId={node.node_id} extensions={{sync,registered}}>
+      <section><h2>Agents</h2>Summary</section>
+    </HostExtension>));
+  try {
+    sync.connection(true);
+    publish(true);
+    draw();
+    expect(target.textContent).toBe("AgentsSummary");
+    const resolve=vi.fn<()=>React.ReactElement|null>().mockReturnValueOnce(null).mockReturnValue(<section>Custom</section>);
+    draw({"node.detail":resolve});
+    expect(target.textContent).toBe("AgentsSummary");
+    expect(resolve).toHaveBeenCalledTimes(1);
+    draw({"node.detail":resolve});
+    expect(target.textContent).toBe("Custom");
+    expect(target.querySelectorAll("section")).toHaveLength(1);
+    expect(resolve).toHaveBeenCalledTimes(2);
+    publish(false);
+    expect(target.textContent).toBe("AgentsSummary");
+    expect(resolve).toHaveBeenCalledTimes(2);
+  } finally { act(()=>root.unmount());vi.unstubAllGlobals(); }
 });

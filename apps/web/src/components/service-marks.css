@@ -1,0 +1,9 @@
+[data-mark="chatgpt"] { --service-icon:url("./service-marks/chatgpt.svg"); }
+[data-mark="github"] { --service-icon:url("./service-marks/github.svg"); }
+.service-mark {
+  content:""; display:inline-block; width:20px; height:20px; flex:none;
+  mask:var(--service-icon) center/contain no-repeat; background:var(--text);
+}
+.service-mark[data-mark="google"] {
+  width:18px; height:18px; mask:none; background:url("./service-marks/google.svg") center/contain no-repeat;
+}

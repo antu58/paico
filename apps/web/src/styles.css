@@ -5304,6 +5304,7 @@ button.timeline-row:is(:hover,:focus-visible) strong { color:var(--accent-text);
   .profile-dialog .account-center-content { padding: 0 15px 20px; }
   .profile-dialog > .modal-title { padding: 6px 15px; }
   .profile-canvas .profile-item select { max-width: 45%; }
+  .profile-canvas .upload-target select { flex-shrink: 0; }
 }
 
 .setup-hint {

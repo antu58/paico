@@ -1,7 +1,10 @@
 // @vitest-environment jsdom
+vi.mock("../api/mode",()=>({isPreviewMode:()=>true}));
 import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import {fixtureHosts} from "../hostFixture";
+import {api as workspaceApi} from "../api";
 import { BotView } from "./BotView";
 import { useChatDrafts } from "../api/chatDrafts";
 import { useAttachmentDrafts } from "../api/attachmentDrafts";
@@ -42,6 +45,7 @@ function drop(file:File) {
 it("opens a multi-file picker, pastes and drops files, cancels drafts, sends only an image, previews in the portal and frees storage on session deletion",async()=>{
   const data=new Map<string,string>(),api=createPreviewApi({getItem:k=>data.get(k)||null,setItem:(k,v)=>{data.set(k,v);}},0);
   const sendSpy=vi.fn(),notify=vi.fn(),seed=previewSeed();
+  Object.assign(workspaceApi,{hosts:fixtureHosts(seed)});
   function Harness() {
     const [state,setState]=useState<Workspace>(seed);
     const session=state.sessions.find(s=>s.session_id===scope.session_id);
@@ -84,7 +88,7 @@ it("opens a multi-file picker, pastes and drops files, cancels drafts, sends onl
   await act(async()=>[...host.querySelectorAll<HTMLButtonElement>(".bot-panel .tabs button")].find(b=>b.textContent==="历史会话")!.click());
   await act(async()=>button("删除会话 架构与技术选型").click());
   const confirm=document.querySelector("dialog")!;
-  expect(confirm.textContent).toContain("会话附件也将删除，并释放云空间");
+  expect(confirm.textContent).toContain("会话附件也将一并删除");
   await act(async()=>Array.from(confirm.querySelectorAll("button")).find(b=>b.textContent==="确认删除")!.click());
   expect(storageAmount(await api.load())).toBe(storageAmount(seed));
   expect(host.querySelector(".user-message img")).toBeNull();
@@ -102,7 +106,7 @@ it("does not leave a draft after quota rejection and shows the concise error",as
     return <><button onClick={()=>void drafts.add([doc],scope)}>upload</button><span>{notice}</span><span>{drafts.drafts.length}</span></>;
   }
   act(()=>root.render(<Harness/>));await act(async()=>host.querySelector("button")!.click());
-  expect(host.textContent).toContain("个人云空间不足");expect(host.textContent).toMatch(/0$/);
+  expect(host.textContent).toContain("存储空间不足");expect(host.textContent).toMatch(/0$/);
 });
 
 it("cancels an in-flight upload by deleting the object once the server returns its ID",async()=>{

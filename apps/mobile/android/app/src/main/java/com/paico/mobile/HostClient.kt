@@ -8,7 +8,7 @@ import java.io.IOException
 
 internal class StaleHostRead : IOException()
 
-internal enum class FirstState { Idle, Sending, Checking, Rejected }
+internal enum class FirstState { Idle, Sending, Checking, Rejected, AgentUnavailable }
 
 /** One per login. Uses the repository's serialized read, never a second workspace stream. */
 internal class HostClient(val sync: HostSync, val endpoint: Endpoint, val extensions: HostExtensions) {
@@ -56,12 +56,12 @@ internal class HostClient(val sync: HostSync, val endpoint: Endpoint, val extens
                     HostResult.Stale -> throw StaleHostRead()
                     HostResult.Failed -> {
                         // Legacy history is readable, but never a source of onboarding or capabilities.
-                        if (old == null && reply.str("host_schema_version") != "1") {
-                            failed = true
-                            return mergeWorkspace(Workspace(account = identity), reply, full = true)
-                                .copy(cursor = null, defaultUploadNodeId = "")
-                        }
-                        throw IOException("Unavailable workspace")
+                        failed = true
+                        if (old != null) return old
+                        val empty = Workspace(account = identity)
+                        val history = runCatching { mergeWorkspace(empty, reply, full = true) }.getOrDefault(empty)
+                        return history.copy(cursor = null, defaultUploadNodeId = "", nodes = emptyList(), cloudSetup = null,
+                            bots = history.bots.map { it.copy(chat = null) })
                     }
                     HostResult.Applied -> Unit
                 }
@@ -105,10 +105,10 @@ internal class HostClient(val sync: HostSync, val endpoint: Endpoint, val extens
     fun consumeWelcome() { welcome = false }
 
     suspend fun createFirst(hostId: String, input: String) {
-        val state = sync.current?.onboarding ?: return
+        val state = sync.current ?: return
         val name = input.trim()
-        if (first == FirstState.Sending || first == FirstState.Checking || !state.canCreateFirst ||
-            hostId !in state.readyHostNodeIds || !validPaiName(name)) return
+        if (first == FirstState.Sending || first == FirstState.Checking || !state.onboarding.canCreateFirst ||
+            hostId !in state.firstTargets || !validPaiName(name)) return
         first = FirstState.Sending
         try {
             val result = endpoint.request("/api/v1/bots/first", "POST", json("name" to name, "host_node_id" to hostId)).asJsonObject
@@ -118,7 +118,8 @@ internal class HostClient(val sync: HostSync, val endpoint: Endpoint, val extens
         } catch (e: Exception) {
             if (e is ApiFailure && (e.status == 400 || e.body.str("code") in setOf("HOST_NOT_FOUND",
                     "HOST_UNSUPPORTED", "PAI_HOST_OFFLINE", "HOST_AGENT_UNAVAILABLE"))) {
-                first = FirstState.Rejected
+                first = if (e.body.str("code") == "HOST_AGENT_UNAVAILABLE") FirstState.AgentUnavailable else FirstState.Rejected
+                sync.resync()
                 return
             }
         } finally {

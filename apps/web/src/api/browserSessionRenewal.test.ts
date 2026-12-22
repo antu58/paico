@@ -179,18 +179,17 @@ describe("Identity browser-session renewal", () => {
   });
 
   it.each([
-    ["remote", true],
-    ["preview", false],
-    [undefined, false],
-  ] as const)("never renews in %s mode (desktop=%s)", async (mode, electron) => {
-    // Explicit undefined uses the default app selection (Preview without an API base).
-    const f = await fixture(mode ?? "", electron);
+    ["remote", true, 0],
+    ["preview", false, 0],
+    ["", false, 1],
+  ] as const)("renews only for real browser sessions in %s mode (desktop=%s)", async (mode, electron, count) => {
+    const f = await fixture(mode, electron);
     const stop = f.startAuthRefresh();
     try {
       await f.refreshAccessToken();
       f.visibility("visible");
       await f.renewBrowserSession();
-      expect(f.renewalCalls()).toHaveLength(0);
+      expect(f.renewalCalls()).toHaveLength(count);
     } finally { stop(); }
   });
 });

@@ -418,7 +418,7 @@ export const previewSeed = (lang: "zh" | "en" = "zh"): PreviewWorkspace => ({
       ],
     },
     {
-      node_id: "node-linux",
+      node_id: "node-linux", owned:true,
       tools:[previewGithub("not_installed")],
       name: "Linux Server",
       alias: "",
@@ -436,7 +436,7 @@ export const previewSeed = (lang: "zh" | "en" = "zh"): PreviewWorkspace => ({
     },
     { node_id: "browser-preview", name: "Safari · iPad", alias: "", type: "device", device_type: "browser", os_version: "iPadOS · Safari 18.4", ephemeral:true, online:true, supports_agents:false, supports_file_transfer:false, supports_terminal:false, supports_remote_desktop:false, agents:[] },
     {
-      node_id: "node-ios",
+      node_id: "node-ios", owned:true,
       name: "iPhone",
       alias: lang === "zh" ? "iPhone · 随身" : "iPhone · Personal",
       type: "device",
@@ -450,7 +450,7 @@ export const previewSeed = (lang: "zh" | "en" = "zh"): PreviewWorkspace => ({
       agents: [],
     },
     {
-      node_id: "node-android",
+      node_id: "node-android", owned:true,
       name: "Android",
       alias: "",
       type: "device",

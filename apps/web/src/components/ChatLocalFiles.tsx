@@ -10,7 +10,7 @@ function sizeLabel(file: LocalFileRef, lang: Lang) {
 }
 
 function deviceName(file:LocalFileRef,lang:Lang){
-  return file.node_id==="cloud"?(lang==="zh"?"个人云空间":"Personal Cloud Space"):file.device_name;
+  return file.device_name || (lang==="zh"?"设备":"Device");
 }
 
 function shortPath(path: string) {

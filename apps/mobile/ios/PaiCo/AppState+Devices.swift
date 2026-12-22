@@ -3,6 +3,16 @@ import NetworkBasePush
 import CryptoKit
 
 extension AppState {
+    func canUseHost(_ id: String, _ capability: KeyPath<HostDevice.Capabilities, Bool?>) -> Bool {
+        if preview { return true }
+        guard let node = hosts?.current?.nodes[id], node.online else { return false }
+        return node.capabilities?[keyPath: capability] == true
+    }
+
+    func canExecute(on node: Node) -> Bool {
+        node.online && (preview ? node.supportsAgents : canUseHost(node.id, \.worker))
+    }
+
     func deviceToolsOnline(_ node: Node) -> Bool { node.showsDeviceTools && node.online && (preview || networkAvailable != false) }
 
     func attachDeviceTools(_ presentation: UUID, node id: String) {
@@ -30,7 +40,7 @@ extension AppState {
     var cloudClient: any CloudClient { endpoint.cloud(self) }
 
     func refreshCloudWorkspace() {
-        requestSync(workspace: true, transfers: false, immediate: true, refreshCloud: true)
+        requestSync(workspace: true, transfers: false, immediate: true)
     }
 
     func cloudSessionExpired() {
@@ -44,8 +54,8 @@ extension AppState {
         return try await DeviceAPI(repository: repository).ticketURL(node: node.id, kind: kind, origin: session.origin)
     }
     func nodeDeletionProtection(_ nodeID: String) -> NodeDeletionProtection? {
-        if nodeID == "cloud" { return .cloud }
         guard let node = workspace.nodes.first(where: { $0.id == nodeID }) else { return .missing }
+        if node.isCloud { return .cloud }
         if node.isBrowser { return .browser }
         if workspace.workers.contains(where: { $0.node_id == nodeID && $0.active }) ||
             transfers.records.contains(where: { ($0.source_node_id == nodeID || $0.target_node_id == nodeID) && !["completed", "failed"].contains($0.status) }) {
@@ -81,7 +91,7 @@ extension AppState {
             guard let index = workspace.nodes.firstIndex(where: { $0.id == nodeID }) else {
                 throw SkiffError.http(404, "device not found")
             }
-            guard !workspace.nodes[index].isBrowser else { throw SkiffError.invalidInput }
+            guard !workspace.nodes[index].isBrowser, !workspace.nodes[index].isCloud else { throw SkiffError.invalidInput }
             let value = try Node.normalizedAlias(alias)
             try await endpoint.renameNode(self, nodeID: nodeID, index: index, value: value)
             try await reload(refreshNodes: true)
@@ -89,7 +99,8 @@ extension AppState {
     }
     func setDefaultWorker(nodeID: String, engine: String?) async -> Bool {
         await perform {
-            guard let index = workspace.nodes.firstIndex(where: { $0.id == nodeID }), workspace.nodes[index].canManageExternalAgents else { throw SkiffError.invalidInput }
+            guard canUseHost(nodeID, \.configure_agents),
+                  let index = workspace.nodes.firstIndex(where: { $0.id == nodeID }), workspace.nodes[index].canManageExternalAgents else { throw SkiffError.invalidInput }
             let value = engine.flatMap { $0.isEmpty ? nil : $0 }
             guard value == nil || workspace.nodes[index].defaultWorkerCandidates.contains(where: { $0.engine == value }) else { throw SkiffError.invalidInput }
             try await endpoint.defaultWorker(self, nodeID: nodeID, index: index, value: value)
@@ -98,20 +109,22 @@ extension AppState {
     }
     func manageCLI(nodeID: String, engine: String, action: String) async -> Bool {
         await perform {
-            guard let node = workspace.nodes.first(where: { $0.id == nodeID }), node.online,
+            guard canUseHost(nodeID, \.manage_cli),
+                  let node = workspace.nodes.first(where: { $0.id == nodeID }), node.online,
                   node.managedCLIs.contains(where: { $0.engine == engine }) else { throw SkiffError.invalidInput }
             try await endpoint.manageCLI(self, nodeID: nodeID, engine: engine, action: action)
         }
     }
     func probeAgents(nodeID: String) async -> Bool {
         await perform {
-            guard let node = workspace.nodes.first(where: { $0.id == nodeID }),
+            guard canUseHost(nodeID, \.probe_agents),
+                  let node = workspace.nodes.first(where: { $0.id == nodeID }),
                   node.canManageExternalAgents, node.online else { throw SkiffError.invalidInput }
             let account = workspace.account?.user_id
             let probes = try await endpoint.probe(self, node: node)
             guard workspace.account?.user_id == account else { throw CancellationError() }
             @MainActor func applyProbes() {
-                guard workspace.account?.user_id == account,
+                guard workspace.account?.user_id == account, canUseHost(nodeID, \.probe_agents),
                       let index = workspace.nodes.firstIndex(where: { $0.id == nodeID && $0.created_at == node.created_at }) else { return }
                 workspace.nodes[index].agent_probes = probes
             }
@@ -123,7 +136,8 @@ extension AppState {
     }
     func setAgentEnabled(nodeID: String, engine: String, enabled: Bool) async -> Bool {
         await perform {
-            guard let index = workspace.nodes.firstIndex(where: { $0.id == nodeID }),
+            guard canUseHost(nodeID, \.configure_agents),
+                  let index = workspace.nodes.firstIndex(where: { $0.id == nodeID }),
                   workspace.nodes[index].canSetExternalAgent(engine, enabled: enabled) else { throw SkiffError.invalidInput }
             let existing = workspace.nodes[index].externalAgent(engine)
             try await endpoint.setAgent(self, nodeID: nodeID, index: index, existing: existing, engine: engine, enabled: enabled)
@@ -158,7 +172,8 @@ extension AppState {
     }
     func saveAgent(nodeID: String, agent: NodeAgent) async -> Bool {
         await perform {
-            guard let index = workspace.nodes.firstIndex(where: { $0.id == nodeID }), NodeAgent.thinkingLevels.contains(agent.thinking ?? "") else { throw SkiffError.invalidInput }
+            guard canUseHost(nodeID, \.configure_agents),
+                  let index = workspace.nodes.firstIndex(where: { $0.id == nodeID }), NodeAgent.thinkingLevels.contains(agent.thinking ?? "") else { throw SkiffError.invalidInput }
             guard workspace.nodes[index].canManageExternalAgents else { throw SkiffError.invalidInput }
             guard var updated = workspace.nodes[index].registeredAgents.first(where: { $0.id == agent.id }) else {
                 throw SkiffError.invalidInput // Mobile edits existing registrations only.
@@ -183,8 +198,9 @@ extension AppState {
     }
     func deleteAgent(nodeID: String, agent: NodeAgent) async -> Bool {
         await perform {
-            guard let index = workspace.nodes.firstIndex(where: { $0.id == nodeID }),
-                  !workspace.nodes[index].isCloud,
+            guard canUseHost(nodeID, \.configure_agents),
+                  let index = workspace.nodes.firstIndex(where: { $0.id == nodeID }),
+                  workspace.nodes[index].canManageExternalAgents,
                   workspace.nodes[index].registeredAgents.contains(where: { $0.id == agent.id }) else { throw SkiffError.invalidInput }
             try await endpoint.deleteAgent(self, nodeID: nodeID, index: index, agent: agent)
             try await reload()

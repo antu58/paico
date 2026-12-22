@@ -63,7 +63,7 @@ it("reads only known extension grants and strips provider data, probes and write
   expect(state.nodes[0].capabilities.configure_chat).toBe(false);
   expect(state.nodes[0].agents[0].name).toBe("Preset");
   expect(state.onboarding.extensions).toEqual({host_acquisition:false,node_detail:true,
-    operations_panels:false,file_destinations:false,account_extensions:false});
+    operations_panels:false,file_destinations:false,account_extensions:false,"node.list.banner":false});
 });
 
 it("only advances a matching baseline and rejects malformed or stale whole batches",()=>{

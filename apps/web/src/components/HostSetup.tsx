@@ -79,7 +79,7 @@ export function HostOptions({lang, refresh, extensions, download}: Options) {
           </li>
           <li>{zh ? "登录同一个派派协作账号，在内置工具箱安装智能体。" : "Sign in to the same PaiCo account and install an agent from the built-in toolbox."}</li>
         </>}
-        <li>{zh ? "在那台设备上安装、登录并启用智能体，就绪后回到这里刷新状态。" : "Install, sign in and enable an agent on that device. When it’s ready, refresh the status here."}</li>
+        <li>{zh ? "在那台设备上安装、登录并启用支持对话的智能体，就绪后回到这里刷新状态。" : "Install, sign in and enable a chat-capable agent on that device. When it’s ready, refresh the status here."}</li>
       </ol>
     </Modal>}
   </>;
@@ -118,7 +118,7 @@ export function DesktopHostSetup({theme, lang, node, user, toggle, skip, refresh
   const toolbox = useToolbox(local ? node : undefined, user, !!local);
   return <Step theme={theme}
     title={skip ? (zh ? "让这台电脑也能运行派派" : "Run Pai on this computer too") : (zh ? "在这台电脑上运行派派" : "Run Pai on this computer")}
-    detail={zh ? "从内置工具箱选择一个智能体，用自己的账号登录。" : "Choose an agent from the built-in toolbox and sign in with your account."}>
+    detail={zh ? "从内置工具箱选择支持对话的智能体，登录并启用。" : "Choose a chat-capable agent from the toolbox, sign in and enable it."}>
     {toolbox.waiting ? <p role="status">{zh ? "正在检查智能体…" : "Checking agents…"}</p> :
       toolbox.failed || !toolbox.rows?.length ? <>
         <p role="status">{zh ? "暂时没有可用的智能体" : "No agents available right now"}</p>
@@ -151,22 +151,27 @@ function NameForm({lang, create, initialName, remember, locked}: NameDraft & {la
   const [name, setName] = useState(initialName ?? "");
   const [pending, setBusy] = useState(false);
   const busy = pending || locked;
-  const [failed, setFailed] = useState(false);
+  const [failure, setFailure] = useState("");
   const zh = lang === "zh";
   return <form onSubmit={async event => {
     event.preventDefault();
     if (busy || !validName(name)) return;
     setBusy(true);
-    setFailed(false);
+    setFailure("");
     // Success (including a concurrent first creation) leaves this step.
     try { await create(name.trim()); }
-    catch { setFailed(true); setBusy(false); }
+    catch (error) {
+      setFailure(error instanceof Error && error.message==="agent_unavailable"
+        ? (zh ? "请在设备上登录并启用支持对话的智能体。" : "Sign in and enable a chat-capable agent on the device.")
+        : (zh ? "创建失败，请重试。" : "Couldn’t create Pai. Try again."));
+      setBusy(false);
+    }
   }}>
     <label>{zh ? "派派名称" : "Pai name"}
       <input autoComplete="off" disabled={busy} value={name} placeholder={zh ? "输入名字" : "Enter a name"}
-        onChange={event => { setName(event.target.value); remember?.(event.target.value); setFailed(false); }}/>
+        onChange={event => { setName(event.target.value); remember?.(event.target.value); setFailure(""); }}/>
     </label>
-    {failed && <p role="alert">{zh ? "创建失败，请重试。" : "Couldn’t create Pai. Try again."}</p>}
+    {failure && <p role="alert">{failure}</p>}
     <button className="primary" disabled={busy || !validName(name)}>
       {busy ? (zh ? "正在创建…" : "Creating…") : (zh ? "创建派派" : "Create Pai")}
     </button>

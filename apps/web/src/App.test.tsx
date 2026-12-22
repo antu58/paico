@@ -4,7 +4,9 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
 import { AllSessions } from "./components/SessionList";
-import { api } from "./api";
+import * as hostRegistry from "./api/hostMode";
+import {fixtureHosts} from "./hostFixture";
+import { api, nodeApi } from "./api";
 import { createPreviewApi, previewStage2 } from "./api/preview";
 import { previewProjectTasks, previewSeed } from "./api/seed";
 import { memberDisplayName } from "./api/memberNames";
@@ -36,7 +38,7 @@ vi.mock("./api", async () => {
   const preview = createPreviewApi(storage);
   return {
     get api() { return bridge.apiOverride ?? preview; },
-    nodeApi: { subscribe: () => () => {}, clear: () => {}, resyncActive: async () => {}, activeFor: () => [], rememberReceived: () => {} },
+    nodeApi: { send:vi.fn(), subscribe: () => () => {}, clear: () => {}, resyncActive: async () => {}, activeFor: () => [], rememberReceived: () => {} },
   };
 });
 
@@ -51,6 +53,7 @@ function seed() {
   const session = (id: string, bot: string, age: number, patch: Partial<Session> = {}) => ({
     ...emptySession(id, bot, id), last_message_at: new Date(Date.now() - age).toISOString(), ...patch,
   });
+  state.default_upload_node_id="node-mac";
   state.sessions = [
     session("Secretary chat", "bot-secretary", hour),
     session("Dev recent", "bot-orange", hour),
@@ -73,6 +76,9 @@ async function render(width = 1440) {
     matches: query.includes("max-width: 767px") ? width <= 767 : query.includes("max-width: 1199px") ? width <= 1199 : false,
     media: query, addEventListener: vi.fn(), removeEventListener: vi.fn(),
   })));
+  if (api.mode==="preview") {
+    Object.assign(api,{hosts:fixtureHosts(JSON.parse(storage.getItem("skiff.preview.v2")??"null")??previewSeed())});
+  }
   await act(async () => root.render(<App />));
 }
 function member(name: string) {
@@ -172,22 +178,22 @@ it.each(["web", "electron"])("syncs visible devices on entry, events, reconnect 
   expect(sync).toHaveBeenCalledOnce();
   expect(sync).toHaveBeenCalledWith(expect.objectContaining({domains:["nodes"]}));
   expect(host.querySelector(".context-sidebar .sidebar-head button:not(.mobile-close),.context-sidebar input:not([type=file])")).toBeNull();
-  expect(agents).toHaveBeenCalledTimes(1);
+  expect(agents).not.toHaveBeenCalled();
   emit({type:"node.updated", event_id:"event", resource_type:"node", resource_id:"cloud",
     user_id:workspace.account!.user_id, payload:{}, occurred_at:new Date().toISOString()});
   emit({type:"cloud_storage.updated",event_id:"usage",resource_type:"workspace",resource_id:"cloud",
     user_id:workspace.account!.user_id,payload:{},occurred_at:new Date().toISOString()});
   await advance(25_000);
   expect(sync).toHaveBeenCalledOnce();
-  expect(agents).toHaveBeenCalledTimes(2);
+  expect(agents).not.toHaveBeenCalled();
   await act(async () => finish(workspace));
   await advance(150);
   expect(sync).toHaveBeenCalledTimes(2);
-  expect(sync).toHaveBeenLastCalledWith(expect.objectContaining({cloudStorage:true}));
+  expect(sync).toHaveBeenLastCalledWith(expect.objectContaining({domains:["nodes"]}));
   await act(async () => emit());
   await advance(150);
   expect(sync).toHaveBeenCalledTimes(3);
-  expect(agents).toHaveBeenCalledTimes(3);
+  expect(agents).not.toHaveBeenCalled();
   if (platform === "electron") {
     await act(async () => { hideListeners.forEach(listener => listener()); });
   } else {
@@ -200,12 +206,12 @@ it.each(["web", "electron"])("syncs visible devices on entry, events, reconnect 
   await act(async () => { document.dispatchEvent(new Event("visibilitychange")); window.dispatchEvent(new Event("focus")); });
   await advance(100);
   expect(sync).toHaveBeenCalledTimes(4);
-  expect(agents).toHaveBeenCalledTimes(4);
+  expect(agents).not.toHaveBeenCalled();
   await advance(25_150);
-  expect(sync).toHaveBeenCalledTimes(5);
+  expect(sync).toHaveBeenCalledTimes(4);
   await click(titleButton("项目"));
   await advance(50_000);
-  expect(sync).toHaveBeenCalledTimes(5);
+  expect(sync).toHaveBeenCalledTimes(4);
 });
 
 it("keeps a reconnect rollback when a late update receipt arrives",async()=>{
@@ -255,7 +261,7 @@ it("updates device status on worker events and keeps quick actions separate from
       user_id:workspace.account!.user_id, payload:{}, occurred_at:new Date().toISOString()});
     await advance();
   };
-  expect(mac.textContent).toContain("待命");
+  expect(mac.textContent).toContain("在线");
   const second = {...run,worker_id:"second"};
   await change([run,second,{...run,worker_id:"third",node_id:"node-linux"}]);
   expect(mac.textContent).toContain("正在执行");
@@ -264,7 +270,7 @@ it("updates device status on worker events and keeps quick actions separate from
   await change([{...run,status:"completed"},second]);
   expect(mac.textContent).toContain("正在执行");
   await change([{...second,status:"failed"}]);
-  expect(mac.textContent).toContain("待命");
+  expect(mac.textContent).toContain("在线");
   const selected = host.querySelector(".device-row.selected");
   for (const target of [mac,linux]) {
     const button = target.querySelector<HTMLButtonElement>(".node-quick")!;
@@ -285,46 +291,38 @@ it("keeps an empty device list quiet and recovers on the next automatic sync", a
   await render();
   await click(titleButton("设备"));
   await act(async () => { await vi.advanceTimersByTimeAsync(200); });
-  expect(host.textContent).toContain("还没有绑定的实体设备");
+  expect(host.textContent).toContain("接入设备");
   expect(host.querySelector(".main-area .empty button,[role=alert]")).toBeNull();
   await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
   expect(host.querySelector(".device-node-card")).not.toBeNull();
 });
 
-describe("686 cloud computer", () => {
+describe("managed host", () => {
   beforeEach(()=>{ localStorage.clear();localStorage.setItem("skiff.language","en"); });
-  function button(text:string) {
-    const result=[...document.querySelectorAll<HTMLButtonElement>("dialog button")].find(el=>el.textContent?.trim()===text);
-    expect(result,text).toBeTruthy();
-    return result!;
-  }
-  it("opens fixed-source agents on the cloud computer",async()=>{
+  it("shows read-only agents without calling the old directory",async()=>{
     const fixture=createPreviewApi(storage,0,"pool");
     bridge.apiOverride=fixture;
-    const write=vi.spyOn(fixture,"updateExecutionAgent");
+    const read=vi.spyOn(fixture,"executionAgents"),write=vi.spyOn(fixture,"updateExecutionAgent");
     await render();await click(titleButton("Devices"));
-    const detail=host.querySelector(".cloud-computer")!;
-    expect(detail.querySelector(".node-more,.node-add-agent,.working-folders,.agent-compact-row,.managed-cli")).toBeNull();
+    const detail=host.querySelector(".node-detail-main")!;
+    expect(detail.querySelector(".node-more,.node-add-agent,.working-folders,.cloud-agent-edit,.cloud-storage,.managed-cli")).toBeNull();
     expect(detail.textContent).not.toMatch(/Chat model|MCP servers|Account|API key/i);
-    const capacity=detail.querySelector(".cloud-storage")!;
-    expect(capacity.querySelector("button,a,[role=button],svg")).toBeNull();
-    expect(capacity.textContent).toMatch(/used.*Pais.*Tasks.*Free.*Total/);
-    expect(capacity.querySelectorAll(".storage-legend span")).toHaveLength(4);
-    await click(detail.querySelector<HTMLButtonElement>(".cloud-agent-edit")!);
-    await click(button("gemini-pro"));await click(button("High"));await click(button("Save"));
-    expect(write).toHaveBeenCalledWith({account_id:"oauth_google",model:"gemini-pro",thinking:"high"});
+    expect(read).not.toHaveBeenCalled();
+    expect(write).not.toHaveBeenCalled();
   });
   it("lists an offline cloud computer alone without inferring capacity or device actions",async()=>{
     const fixture=createPreviewApi(storage,0,"empty");
     const workspace=await fixture.load();
     const cloud=workspace.nodes.find(node=>node.type==="cloud")!;
-    fixture.load=async()=>({...workspace,nodes:[{...cloud,online:false,cloud_storage:undefined,tools:[]}]});
+    workspace.nodes=[{...cloud,online:false,cloud_storage:undefined,tools:[]}];
+    storage.setItem("skiff.preview.v2",JSON.stringify(workspace));
+    fixture.load=async()=>workspace;
     bridge.apiOverride=fixture;
     await render();await click(titleButton("Devices"));
     expect(host.querySelectorAll(".device-row")).toHaveLength(1);
-    expect(host.querySelector(".device-status")?.textContent).toBe("Storage usage unavailable");
-    expect(host.querySelector(".cloud-computer")?.textContent).toContain("No agents available");
-    expect(host.querySelector(".device-row .status-dot,.storage-used,.node-quick,.managed-cli,.agent-compact-row,.device-tool")).toBeNull();
+    expect(host.querySelector(".device-status")?.textContent).toBe("Offline");
+    expect(host.querySelector(".cloud-computer,.cloud-storage")).toBeNull();
+    expect(host.querySelector(".storage-used,.node-quick,.managed-cli,.device-tool")).toBeNull();
   });
   it("keeps the MCP rail available without a cloud node",async()=>{
     const fixture=createPreviewApi(storage);
@@ -342,16 +340,22 @@ describe("686 cloud computer", () => {
     await render(width);
     const panel=await openDetails("en");
     expect(panel.classList.contains("phone-pai")).toBe(width === 390);
-    const choice=()=>panel.querySelector<HTMLButtonElement>(".cloud-choice")!;
-    await click(choice());
-    await click(button("gemini-pro"));await click(button("High"));await click(button("Save"));
-    expect(choice().textContent).toContain("gemini-pro");
-    expect(choice().textContent).toContain("High");
-    await click(choice());
-    expect(document.querySelector(".user-model")?.textContent).not.toMatch(/Follow platform|Restore default|Automatic/);
-    await click(button("Cancel"));
-    expect(updates.mock.calls.flatMap(([action])=>action.type==="bot.profile"?[action.patch]:[]))
-      .toEqual([{chat:{account_id:"oauth_google",model:"gemini-pro",thinking:"high"}}]);
+    expect(panel.querySelector(".cloud-choice")).toBeNull();
+    await click(panel.querySelector<HTMLButtonElement>(".host-choice")!);
+    const pick=async(index:number,value:string)=>act(async()=>{
+      const field=document.querySelectorAll<HTMLSelectElement>("dialog select")[index];
+      field.value=value;field.dispatchEvent(new Event("change",{bubbles:true}));
+    });
+    await pick(0,"codex");await pick(1,"model-a");
+    const save=document.querySelector<HTMLButtonElement>("dialog .primary")!;
+    expect(save.disabled).toBe(true);
+    await pick(2,"high");
+    expect(save.disabled).toBe(false);
+    const choose=vi.fn();
+    Object.assign(fixture,{hostCommands:{choose}});
+    await click(save);
+    expect(choose).toHaveBeenCalledWith(expect.any(String),1,"r1",{engine:"codex",model:"model-a",thinking:"high"},expect.any(AbortSignal));
+    expect(updates.mock.calls.some(([action])=>action.type==="bot.profile")).toBe(false);
   });
 });
 
@@ -387,7 +391,7 @@ describe("remote browser silent SSO", () => {
       if (path === "/api/logout") return Response.json({});
       expect((init.headers as Record<string,string>).Authorization).toMatch(/^Bearer (sso-access|initial-access)$/);
       if (path === "/api/me") return Response.json({user_id:"user",subject:"fixture"});
-      if (path === "/api/v1/workspace?message_limit=48") return Response.json({bots:[],projects:[],groups:[],skills:[],nodes:[],items:[],workers:[],connectors:[],sessions:[]});
+      if (path === "/api/v1/workspace?message_limit=30") return Response.json({bots:[],projects:[],groups:[],skills:[],nodes:[],items:[],workers:[],connectors:[],sessions:[]});
       if (path === "/api/v1/bot-avatars") return Response.json([]);
       throw Error("Unexpected request " + path);
     });
@@ -435,7 +439,7 @@ describe("remote browser silent SSO", () => {
     expect(host.querySelector('[data-auth-state="signed-in"]')).not.toBeNull();
     expect(host.querySelector(".login-screen")).toBeNull();
     expect(fetcher).toHaveBeenCalledWith("/oauth2/token",expect.anything());
-    expect(fetcher).toHaveBeenCalledWith("/api/v1/workspace?message_limit=48",expect.anything());
+    expect(fetcher).toHaveBeenCalledWith("/api/v1/workspace?message_limit=30",expect.anything());
     expect(page.assign).toHaveBeenCalledOnce();
   });
 
@@ -478,8 +482,7 @@ describe("remote browser silent SSO", () => {
     await render();
     expect(host.querySelector('[data-auth-state="signed-in"]')).not.toBeNull();
     expect(page.assign).not.toHaveBeenCalled();
-    await click(titleButton("用户菜单"));
-    await click([...document.querySelectorAll<HTMLButtonElement>(".account-options button")].find(b=>b.textContent?.includes("退出登录"))!);
+    await click(host.querySelector<HTMLButtonElement>(".host-sign-out")!);
     expectLogin();
     expect(fetcher).toHaveBeenCalledWith("/api/logout",expect.objectContaining({method:"POST",credentials:"include"}));
     expect(localStorage.getItem(tokenKey)).toBeNull();
@@ -556,7 +559,7 @@ describe("desktop cold boot",()=>{
     bridge.apiOverride.subscribe=subscribe;
     const fetcher=vi.fn(async(path:string)=>{
       if(path==="/api/me")return Response.json({user_id:"user",subject:"subject"});
-      if(path==="/api/v1/workspace?message_limit=48")return Response.json({bots:[],projects:[],groups:[],skills:[],nodes:[{node_id:"local-device",name:"Local",device_type:"desktop",owned:true,online:false}],items:[],workers:[],connectors:[],sessions:[]});
+      if(path==="/api/v1/workspace?message_limit=30")return Response.json({bots:[],projects:[],groups:[],skills:[],nodes:[{node_id:"local-device",name:"Local",device_type:"desktop",owned:true,online:false}],items:[],workers:[],connectors:[],sessions:[]});
       if(path==="/api/v1/nodes/register-device")return Response.json({});
       if(path==="/api/v1/nodes/local-device/agents"||path==="/api/v1/bot-avatars")return Response.json([]);
       throw Error("Unexpected request "+path);
@@ -565,15 +568,15 @@ describe("desktop cold boot",()=>{
     await initializeDesktopAuth();
     return {retryAuthRestore,clearAuthSession,startRunner,restored,runner,fetcher,subscribe,publish:(value:DesktopAuthState)=>publish(value)};
   }
-  it.each(["online","focus","visibilitychange","button"])("opens the local workspace and reconnects after %s",async(trigger)=>{
+  it.each(["online","focus","visibilitychange","button"])("protects setup during a cold offline start and reconnects after %s",async(trigger)=>{
     const {retryAuthRestore,fetcher,startRunner,subscribe}=await fixture();
     vi.spyOn(document,"hidden","get").mockReturnValue(false);
     await render();
     expect(host.querySelector('[data-auth-state="signed-in"][data-connection-state="offline"]')).not.toBeNull();
     expect(host.querySelector(".login-screen")).toBeNull();
     expect(host.textContent).toContain("网络暂不可用，正在等待连接");
-    await click(titleButton("设备"));
-    expect(host.querySelector(".device-node-card")?.textContent).toContain("Local");
+    expect(host.querySelector(".host-entry")).not.toBeNull();
+    expect(host.querySelector(".rail,.device-node-card,.host-step input")).toBeNull();
     expect(fetcher).not.toHaveBeenCalled();
     expect(subscribe).not.toHaveBeenCalled();
     expect(startRunner).not.toHaveBeenCalled();
@@ -585,7 +588,7 @@ describe("desktop cold boot",()=>{
     expect(host.querySelector('[data-auth-state="signed-in"][data-connection-state="online"]')).not.toBeNull();
     expect(host.querySelector(".offline-connection")).toBeNull();
     expect(host.querySelector(".login-screen")).toBeNull();
-    expect(fetcher).toHaveBeenCalledWith("/api/v1/workspace?message_limit=48",expect.anything());
+    expect(fetcher).toHaveBeenCalledWith("/api/v1/workspace?message_limit=30",expect.anything());
     expect(subscribe).toHaveBeenCalledOnce();
     expect(startRunner).toHaveBeenCalledOnce();
   });
@@ -595,8 +598,7 @@ describe("desktop cold boot",()=>{
     retryAuthRestore.mockImplementation(()=>new Promise(resolve=>{finish=resolve;}));
     await render();
     await click([...host.querySelectorAll("button")].find(b=>b.textContent==="立即重试")!);
-    await click(titleButton("用户菜单"));
-    await click([...document.querySelectorAll<HTMLButtonElement>(".account-options button")].find(b=>b.textContent?.includes("退出登录"))!);
+    await click(host.querySelector<HTMLButtonElement>(".host-sign-out")!);
     expect(clearAuthSession).toHaveBeenCalledOnce();
     expect(host.querySelector('[data-auth-state="signed-out"]')).not.toBeNull();
     await act(async()=>finish(restored));
@@ -614,7 +616,7 @@ describe("desktop cold boot",()=>{
   it("falls back to the local shell after an authenticated workspace request fails and recovers on online",async()=>{
     const {fetcher,retryAuthRestore,subscribe,startRunner}=await fixture("authenticated");
     const normal=fetcher.getMockImplementation()!;
-    fetcher.mockImplementation(async path=>{if(path==="/api/v1/workspace?message_limit=48")throw new TypeError("Failed to fetch");return normal(path);});
+    fetcher.mockImplementation(async path=>{if(path==="/api/v1/workspace?message_limit=30")throw new TypeError("Failed to fetch");return normal(path);});
     await render();
     expect(host.querySelector('[data-auth-state="signed-in"][data-connection-state="offline"]')).not.toBeNull();
     expect(host.querySelector(".login-screen")).toBeNull();
@@ -655,9 +657,8 @@ describe("desktop cold boot",()=>{
     expect(document.body.textContent).not.toContain("Error invoking remote method");
     expect(document.body.textContent).toContain("本机设备启动失败");
     expect(document.body.textContent).not.toContain("扫描本机");
-    await click(titleButton("设备"));
-    expect(host.querySelector(".context-sidebar")?.textContent).toContain("重试启动本机设备");
-    expect(host.querySelector(".sidebar-head")?.textContent).not.toContain("重试启动本机设备");
+    expect(host.querySelector(".host-entry")?.textContent).toContain("刷新状态");
+    expect(host.querySelector(".host-entry")?.textContent).not.toContain("跳过");
   });
 });
 
@@ -1850,7 +1851,7 @@ describe("composer toolbar", () => {
     expect(host.textContent).not.toContain("Historical switch");
     expect(host.querySelector('[data-message-id="old-switch"]')).toBeNull();
     await openDetails();
-    expect(document.querySelector(".bot-panel")!.textContent).not.toMatch(/智能体/);
+    expect(document.querySelector(".bot-panel .host-choice")!.textContent).toMatch(/codex/i);
     expect((await api.load()).sessions.find(s=>s.session_id===chat.session_id)?.messages).toEqual(chat.messages);
   });
   it("surfaces a safe platform-unavailable error and keeps the draft", async () => {
@@ -1863,7 +1864,7 @@ describe("composer toolbar", () => {
     await click(host.querySelector<HTMLButtonElement>(".send-button")!);
     expect(send).toHaveBeenCalledTimes(1);
     expect(input.value).toBe("Please keep this draft");
-    expect(document.body.textContent).toContain("当前平台默认对话智能体暂不可用，请稍后重试或联系管理员");
+    expect(document.body.textContent).toContain("设备上的对话智能体暂不可用，请检查登录状态。");
     expect(document.body.textContent).not.toContain("在派派信息中选择");
   });
   it("sends text as plain chat even when the message asks to execute a task", async () => {
@@ -2830,29 +2831,19 @@ it("opens the embedded account center in preview without navigating or signing o
   expect(external).not.toHaveBeenCalled();
 });
 
-it("loads Token Usage independently, switches periods and only invalidates usage on SSE",async()=>{
+it("does not expose or refresh retired usage on a shortcut or SSE",async()=>{
   let emit:(event?:WorkspaceEvent)=>void=()=>{};
   vi.spyOn(api as Required<SkiffApi>,"subscribe").mockImplementation(async (_user,_signal,listener)=>{emit=listener;});
   const load=vi.spyOn(api,"load");
-  const group={id:"one",name:"Ella",total_tokens:1200,models:[{model:"gpt-5",series:"GPT",total_tokens:1200}]};
-  const usage=vi.spyOn(api,"tokenUsage").mockResolvedValue({bots:[group],nodes:[{...group,name:"Mac"}],total_tokens:2400})
-    .mockResolvedValueOnce({bots:[],nodes:[]}).mockRejectedValueOnce(new Error());
+  const usage=vi.spyOn(api,"tokenUsage");
   localStorage.setItem("skiff.language","en");
   await render();
   await act(async()=>window.dispatchEvent(new KeyboardEvent("keydown",{key:",",ctrlKey:true,bubbles:true,cancelable:true})));
   const dialog=document.querySelector(".settings-dialog")!;
-  const button=(label:string)=>[...dialog.querySelectorAll<HTMLButtonElement>("button")].find(b=>b.textContent===label)!;
-  await click(button("Token Usage"));
-  expect(dialog.textContent).toContain("No token usage reported");
-  await click(button("7 days"));
-  await click(button("Retry"));
-  expect(dialog.textContent).toContain("2,400");
-  expect(dialog.textContent).toContain("gpt-5");
-  expect(dialog.textContent).toContain("Mac");
-  await click(button("30 days"));
+  expect(dialog.textContent).not.toMatch(/Token Usage|Personal Cloud Space/);
   const loads=load.mock.calls.length;
   await act(async()=>{emit({event_id:"1",type:"token_usage.updated",user_id:"fixture",resource_type:"token_usage",resource_id:"fixture",occurred_at:"",payload:{}});});
-  expect(usage.mock.calls.map(([n])=>n)).toEqual([1,7,7,30,30]);
+  expect(usage).not.toHaveBeenCalled();
   expect(load).toHaveBeenCalledTimes(loads);
 });
 
@@ -2865,7 +2856,7 @@ it("opens the central settings dialog by shortcut, switches language and tabs wi
   expect(document.querySelectorAll(".settings-dialog")).toHaveLength(1);
   expect(dialog.open).toBe(true);expect(dialog.classList.contains("account-center-modal")).toBe(true);
   const button=(label:string)=>[...dialog.querySelectorAll<HTMLButtonElement>("button")].find(b=>b.textContent===label)!;
-  expect(dialog.querySelectorAll(".account-center-nav button")).toHaveLength(4);
+  expect(dialog.querySelectorAll(".account-center-nav button")).toHaveLength(3);
   const language=dialog.querySelector<HTMLSelectElement>('[aria-label="语言"]')!;
   await act(async()=>{language.value="en";language.dispatchEvent(new Event("change",{bubbles:true}));});
   expect(localStorage.getItem("skiff.language")).toBe("en");expect(dialog.textContent).toContain("Settings");
@@ -2918,16 +2909,16 @@ it("uses the system for favicon and the effective app theme for branding, with n
   expect(localStorage.getItem("skiff.appIconVariant")).toBe("dark");
 });
 
-it("pins the cloud computer without a status dot and excludes temporary browsers", async () => {
+it("shows the managed host with a status dot and excludes temporary browsers", async () => {
   localStorage.setItem("skiff.language","en");
   await render();
   await click(titleButton("Devices"));
   const rows = [...host.querySelectorAll(".context-sidebar .device-node-card")];
   const names = rows.map(row => row.querySelector("strong")!.textContent!);
   expect(names.indexOf("Android")).toBeGreaterThanOrEqual(0);
-  expect(names[0]).toBe("Cloud Computer");
-  expect(rows[0].textContent).toContain(" / ");
-  expect(rows[0].querySelector(".status-dot")).toBeNull();
+  expect(names[0]).toBe(previewSeed().nodes.find(n=>n.type==="cloud")!.name);
+  expect(rows[0].textContent).not.toContain(" / ");
+  expect(rows[0].querySelector(".status-dot")).not.toBeNull();
   expect(names).not.toContain("Safari · iPad");
   expect(rows[0].classList.contains("selected")).toBe(true);
 });
@@ -2939,13 +2930,11 @@ it("shows remote working folders read-only without duplicate detail headers or l
   const labels = devices.map(row => row.querySelector("strong")!.textContent!);
   expect(labels[0]).toBe("云电脑");
   expect(labels.slice(1)).toEqual(labels.slice(1).sort((a,b)=>a.localeCompare(b,"zh",{numeric:true})));
-  const usage = host.querySelector(".cloud-computer .cloud-storage")!;
-  expect(usage.querySelectorAll(".cloud-storage-track > span")).toHaveLength(3);
-  expect(usage.textContent).toMatch(/派派 .*任务 .*闲置 .*共 /);
+  expect(host.querySelector(".cloud-computer,.cloud-storage")).toBeNull();
   for(const row of devices.slice(1)){
     expect(row.querySelector(".linear-pill,.node-metrics-line")).toBeNull();
     expect(row.querySelector(".node-card-heading strong")).not.toBeNull();
-    expect(row.querySelector(".device-status")!.textContent).toMatch(/^(正在执行|待命|离线)$/);
+    expect(row.querySelector(".device-status")!.textContent).toMatch(/^(正在执行|在线|离线)$/);
     expect(row.querySelector(".status-dot")).not.toBeNull();
   }
   const css=readFileSync(stylesPath,"utf8");
@@ -2962,9 +2951,11 @@ it("shows remote working folders read-only without duplicate detail headers or l
   expect(host.querySelector(".node-add-agent")?.getAttribute("title")).toBe("管理智能体");
   await click(host.querySelector<HTMLButtonElement>(".node-more")!);
   expect([...document.querySelectorAll(".node-menu > button")].map(b=>b.textContent)).toEqual(["客户端更新","发送文件","开启终端","远程桌面","修改设备名称","删除设备"]);
-  await click(document.querySelector<HTMLButtonElement>(".node-menu .device-delete")!);
-  expect(document.querySelector("dialog")?.textContent).toContain("设备本地文件不受影响");
-  await click([...document.querySelectorAll<HTMLButtonElement>("dialog button")].find(b=>b.textContent==="取消")!);
+  const remove=document.querySelector<HTMLButtonElement>(".node-menu .device-delete")!;
+  expect(remove.disabled).toBe(true);
+  await click(remove);
+  expect(document.querySelector("dialog")).toBeNull();
+  await click(host.querySelector<HTMLButtonElement>(".node-more")!);
   expect(host.querySelector(".node-more")).not.toBeNull();
   await click(titleButton("技能"));
   await click([...host.querySelectorAll<HTMLButtonElement>(".list-row")].find(b=>b.textContent?.includes("代码审查"))!);
@@ -2983,10 +2974,12 @@ it("syncs the local runner switch with IPC, prevents repeated toggles and shows 
   const toggle=()=>host.querySelector<HTMLButtonElement>('.node-title-row [role="switch"]')!;
   expect(toggle().getAttribute("aria-checked")).toBe("true");
   await click(toggle());expect(toggle().disabled).toBe(true);await click(toggle());expect(stopRunner).toHaveBeenCalledOnce();
+  api.hosts!.snapshot!.nodes.find(n=>n.node_id==="node-mac")!.online=false;
   await act(async()=>{finishStop();await vi.advanceTimersByTimeAsync(140);});
   expect(toggle().disabled).toBe(false);expect(toggle().getAttribute("aria-checked")).toBe("false");
   expect(document.querySelector(".toast")?.textContent).toContain("本机设备已停止");
   expect(host.querySelector(".node-menu")).toBeNull();
+  api.hosts!.snapshot!.nodes.find(n=>n.node_id==="node-mac")!.online=true;
   await click(toggle());await act(async()=>{await vi.advanceTimersByTimeAsync(140);});
   expect(startRunner).toHaveBeenCalledOnce();expect(toggle().getAttribute("aria-checked")).toBe("true");
   expect(document.querySelector(".toast")?.textContent).toContain("本机设备已启用");
@@ -3000,7 +2993,7 @@ it("syncs the local runner switch with IPC, prevents repeated toggles and shows 
   expect(document.querySelector(".toast")?.textContent).toContain("本机设备尚未配置，无法启用");
   await click([...host.querySelectorAll<HTMLButtonElement>(".device-node-card")].find(b=>b.textContent?.includes("Linux Server"))!);
   expect(host.querySelector(".node-title-row .toggle")).toBeNull();
-  expect(host.querySelector(".node-add-agent")).not.toBeNull();
+  expect(host.querySelector(".node-add-agent")).toBeNull();
 });
 
 it("routes desktop receive success and failure into the unified toast queue",async()=>{
@@ -4618,148 +4611,59 @@ describe("unused chat drafts",()=>{
  });
  it.each([
    ["zh",1440,false],["en",390,false],["en",1440,true],
- ] as const)("delegates creation to a fresh Ella chat (%s, %i, desktop=%s)",async(lang,width,desktop)=>{
-   const zh=lang==="zh",label=zh?"新建派派":"New Pai",ella=zh?"艾拉":"Ella";
+ ] as const)("creates a hosted Pai without sending or losing the existing draft (%s, %i, desktop=%s)",async(lang,width,desktop)=>{
+   const zh=lang==="zh",label=zh?"新建派派":"New Pai";
    localStorage.setItem("skiff.language",lang);
    if(desktop)bridge.desktop={isDesktop:true,hostname:"Local",runnerStatus:async()=>({running:false,configured:false})} as DesktopBridge;
-   const mutate=vi.spyOn(api,"mutate"),prepare=vi.spyOn(api,"prepareSession"),send=vi.spyOn(api,"send");
-   const count=storedSessions().length,description=zh?"帮我做设计，风格简洁":"Help me with design, in a friendly style";
+   const create=vi.fn().mockResolvedValue("designer"),send=vi.spyOn(api,"send");
+   const state=await api.load();
+   const load=vi.fn(async()=>state);
+   bridge.apiOverride={...api,load,hostCommands:{create} as unknown as SkiffApi["hostCommands"]};
    await render(width);
    if(width<768)await openDrawer();
-   await click(compose(ella));
-   const oldDraft=selected();
+   await click(compose(zh?"艾拉":"Ella"));
+   const draft=selected();
    await typeText(input(),"Keep this unrelated draft");
    if(width<768)await openDrawer();
-   await click(compose("开发派派"));
-   expect(heading()).toBe("开发派派");
-   if(width<768)await openDrawer();
    await click(document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!);
-   const dialog=document.querySelector("dialog.new-member-modal[open]")!;
-   const body=dialog.querySelector("textarea")!,create=dialog.querySelector<HTMLButtonElement>("button.primary")!;
-   expect(dialog.querySelector("h2")?.textContent).toBe(label);
-   expect(body.placeholder).toContain(zh?"艾拉":"Ella");
-   expect(create.textContent).toBe(zh?"创建":"Create");
-   expect(create.disabled).toBe(true);
-   await typeText(body,"  \n ");expect(create.disabled).toBe(true);
-   await typeText(body,"  "+description+"  ");expect(create.disabled).toBe(false);
-   await click(create);
-   expect(document.querySelector("dialog.new-member-modal")).toBeNull();
-   expect(heading()).toBe(ella);expect(selected()).not.toBe(oldDraft);
-   expect(selected()).toMatch(/^[a-f0-9]{32}$/);
-   const content=(zh?"请帮我新建一位派派，根据以下说明为 TA 建立清晰的自我认知和自我介绍：\n\n":"Please create a new Pai for me and write a clear self-identity and introduction based on this description:\n\n")+description;
-   expect(send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-     bot_id:"bot-secretary",new_session_id:selected(),client_message_id:expect.stringMatching(/^[a-f0-9]{32}$/),content,dispatch:false,
-   }),expect.any(Function));
-   expect(send.mock.calls[0][0].session_id).toBeUndefined();
-   expect(prepare).not.toHaveBeenCalled();
-   expect(mutate.mock.calls.some(([a])=>a.type==="bot.create"||a.type==="session.create")).toBe(false);
-   expect(storedSessions()).toHaveLength(count+1);
-   expect(host.querySelector(".user-message")?.textContent).toContain(description);
-   expect(host.querySelector(".assistant-message .stream-thinking")).toBeTruthy();
-   expect(host.querySelector(".session-runtime")).toBeNull();
-   if(width<768)expect(document.querySelector("dialog.drawer-left[open]")).toBeNull();
-   await act(async()=>vi.advanceTimersByTimeAsync(10_000));
-   expect(host.querySelector(".assistant-message")?.textContent).toContain(zh?"设计助手":"Design Assistant");
+   const dialog=document.querySelector("dialog:has(.host-creation)")!;
+   expect(dialog.textContent).not.toMatch(/艾拉|Ella/);
+   const submit=dialog.querySelector<HTMLButtonElement>("button.primary")!;
+   expect(submit.disabled).toBe(true);
+   await typeText(dialog.querySelector("input")!,"  Designer  ");
+   state.bots.push({...state.bots[0],bot_id:"designer",name:"Designer"});
+   await click(submit);
+   expect(create).toHaveBeenCalledExactlyOnceWith("Designer","node-mac",expect.any(AbortSignal));
+   expect(send).not.toHaveBeenCalled();
+   expect(heading()).toBe("Designer");
    if(width<768)await openDrawer();
-   expect(member(zh?"设计助手":"Design Assistant")).toBeTruthy();
-   await click(compose(ella));
-   expect(selected()).toBe(oldDraft);expect(input().value).toBe("Keep this unrelated draft");
+   await click(compose(zh?"艾拉":"Ella"));
+   expect(selected()).toBe(draft);expect(input().value).toBe("Keep this unrelated draft");
  });
- it("keeps Ella's ordinary compose slot while a delegated first send is in flight",async()=>{
-   let fail!:(error:Error)=>void;
-   vi.spyOn(api,"send").mockImplementationOnce(()=>new Promise((_resolve,reject)=>{fail=reject;}));
-   await render();await click(newChat());const original=selected();await typeText(input(),"my draft");
-   await click(titleButton("新建派派"));
-   const dialog=document.querySelector("dialog.new-member-modal[open]")!;
-   await typeText(dialog.querySelector("textarea")!,"设计助手");await click(dialog.querySelector<HTMLButtonElement>("button.primary")!);
-   expect(selected()).not.toBe(original);
-   await click(newChat());expect(selected()).toBe(original);expect(input().value).toBe("my draft");
-   await act(async()=>fail(new Error("offline")));
-   expect(input().value).toBe("my draft");
- });
- it("shows an explicit error without creating anything when Ella is missing",async()=>{
-   const state=await api.load();state.bots=state.bots.filter(b=>b.kind!=="secretary");
-   const send=vi.fn<SkiffApi["send"]>(),mutate=vi.fn<SkiffApi["mutate"]>();
-   bridge.apiOverride={...api,load:async()=>state,send,mutate};
+ it("does not submit to another device on an ambiguous creation result",async()=>{
+   const create=vi.fn().mockRejectedValue(Error("timeout"));
+   bridge.apiOverride={...api,hostCommands:{create} as unknown as SkiffApi["hostCommands"]};
    await render();await click(titleButton("新建派派"));
-   const dialog=document.querySelector("dialog.new-member-modal[open]")!;
-   await typeText(dialog.querySelector("textarea")!,"设计新产品");
+   const dialog=document.querySelector("dialog[open]")!;
+   await typeText(dialog.querySelector("input")!,"设计派派");
    await click(dialog.querySelector<HTMLButtonElement>("button.primary")!);
-   expect(dialog.querySelector('[role="alert"]')?.textContent).toContain("当前工作台找不到艾拉");
-   expect(dialog.querySelector("textarea")?.value).toBe("设计新产品");
-   expect(send).not.toHaveBeenCalled();expect(mutate).not.toHaveBeenCalled();
+   expect(dialog.querySelector("input")!.matches(":disabled")).toBe(true);
+   expect(dialog.querySelector("[role=alert]")!.textContent).toContain("确认");
+   expect(create).toHaveBeenCalledOnce();
  });
- it("finds Ella by the secretary kind and refreshes the bots projection on a creation event",async()=>{
-   let state=await api.load(),emit!:(event?:WorkspaceEvent)=>void;
-   const ella=state.bots.find(b=>b.kind==="secretary")!;
-   const send=vi.fn<SkiffApi["send"]>(()=>new Promise(()=>{})),sync=vi.fn(async()=>state);
-   bridge.apiOverride={...api,load:async()=>state,sync,send,subscribe:async(_user,_signal,listener)=>{emit=listener;}};
-   await render();
-   await click(titleButton("新建派派"));
-   const dialog=document.querySelector("dialog.new-member-modal[open]")!;
-   await typeText(dialog.querySelector("textarea")!,"设计新产品");
-   await click(dialog.querySelector<HTMLButtonElement>("button.primary")!);
-   const id=selected();
-   expect(send.mock.calls[0][0]).toMatchObject({bot_id:ella.bot_id,new_session_id:id});
-   state={...state,bots:[...state.bots,{...state.bots[1],bot_id:"created-via-ella",name:"新设计派派"}]};
+ it("refreshes a newly created Pai without switching the active chat",async()=>{
+   let state=await api.load();const sync=vi.fn(async()=>state);
+   let emit!:(event:WorkspaceEvent)=>void;
+   bridge.apiOverride={...api,load:async()=>state,sync,subscribe:async(_user,_signal,listener)=>{emit=listener;}};
+   await render();const id=selected();
+   state={...state,bots:[...state.bots,{...state.bots[0],bot_id:"created",name:"新设计派派"}]};
    await act(async()=>{
-     emit({event_id:"bot-created",type:"bot.created",user_id:state.account!.user_id,resource_type:"bot",resource_id:"created-via-ella",occurred_at:new Date().toISOString(),payload:{}});
+     emit({event_id:"bot-created",type:"bot.created",user_id:state.account!.user_id,resource_type:"bot",resource_id:"created",occurred_at:new Date().toISOString(),payload:{}});
      await vi.advanceTimersByTimeAsync(150);
    });
    expect(sync).toHaveBeenCalledWith(expect.objectContaining({domains:["bots"]}));
    expect(member("新设计派派")).toBeTruthy();
    expect(selected()).toBe(id);
- });
- it("posts the delegated first message to Ella's chat endpoint, never directly to the bots endpoint",async()=>{
-   localStorage.setItem("skiff.auth.session",JSON.stringify({token:"fixture",email:"fixture@example.test",expiresAt:Date.now()+900_000}));
-   const fixture=previewSeed(),stamp=new Date().toISOString(),resources=await api.chatResources();
-   const bots=fixture.bots.map(b=>({...b,id:b.bot_id,persona:b.soul}));
-   let sessions:object[]=[],cursor=1;
-   const writes:{path:string;body:Record<string,unknown>}[]=[];
-   const fetcher=vi.fn(async(path:string,init:RequestInit)=>{
-     if(path==="/api/me")return Response.json({user_id:"u",subject:"s"});
-     if(path==="/api/v1/bot-avatars")return Response.json([]);
-     if(path==="/api/v1/workspace?message_limit=48")return Response.json({cursor:"1",bots,sessions});
-     if(path.startsWith("/api/v1/workspace/delta?")){
-       const domains=new URLSearchParams(path.split("?")[1]).get("domains")?.split(",");
-       return Response.json({cursor:String(++cursor),sessions,...(domains?.includes("bots")?{bots}:{})});
-     }
-     if(path==="/api/v1/chat-resources")return Response.json(resources);
-     if(path.startsWith("/api/v1/bots")&&init.method==="POST"){
-       const body=JSON.parse(String(init.body));writes.push({path,body});
-       if(path==="/api/v1/bots/bot-secretary/chat"){
-         const message={id:"delegation-message",role:"user",content:body.message,status:"queued",created_at:stamp};
-         const session={...emptySession(body.new_session_id,"bot-secretary"),id:body.new_session_id,messages:[message]};
-         sessions=[session];
-         return Response.json({queued:true,message,session},{status:202});
-       }
-     }
-     return Response.json({});
-   });
-   vi.stubGlobal("fetch",fetcher);
-   bridge.apiOverride=createRemoteApi("");
-   let emit!:(event?:WorkspaceEvent)=>void;
-   bridge.apiOverride.subscribe=async(_user,_signal,listener)=>{emit=listener;};
-   await render();
-   await click(titleButton("新建派派"));
-   const dialog=document.querySelector("dialog.new-member-modal[open]")!;
-   await typeText(dialog.querySelector("textarea")!,"  负责设计  ");
-   await click(dialog.querySelector<HTMLButtonElement>("button.primary")!);
-   expect(writes).toEqual([{path:"/api/v1/bots/bot-secretary/chat",body:{
-     message:"请帮我新建一位派派，根据以下说明为 TA 建立清晰的自我认知和自我介绍：\n\n负责设计",
-     new_session_id:selected(),client_message_id:expect.stringMatching(/^[a-f0-9]{32}$/),
-   }}]);
-   expect(heading()).toBe("艾拉");
-   expect(host.querySelector(".queued-turn")?.textContent).toContain("负责设计");
-   const id=selected();
-   bots.push({...bots[0],id:"new-designer",name:"设计派派"});
-   await act(async()=>{
-     emit({event_id:"bot-created",type:"bot.created",user_id:"u",resource_type:"bot",resource_id:"new-designer",occurred_at:stamp,payload:{}});
-     await vi.advanceTimersByTimeAsync(150);
-   });
-   expect(member("设计派派")).toBeTruthy();
-   expect(selected()).toBe(id);
-   expect(fetcher.mock.calls.some(([path])=>path.startsWith("/api/v1/workspace/delta?")&&new URLSearchParams(path.split("?")[1]).get("domains")==="bots")).toBe(true);
  });
  it("locks a first send, promotes early SSE, sends a follow-up conventionally and does not let a late response steal selection",async()=>{
    let state=await api.load(),emit!:(event?:WorkspaceEvent)=>void;
@@ -4962,6 +4866,13 @@ describe("desktop local file references", () => {
   const archive = {node_id:"node-mac",device_name:"MacBook Pro",name:"build.tar",path:"/Users/test/work/build.tar",size_bytes:80*1024**2,is_directory:false};
   const folder = {device_name:"MacBook Pro",name:"assets",path:"/Users/test/work/assets",size_bytes:0,is_directory:true};
   const png = new Uint8Array([137,80,78,71,13,10,26,10]);
+  beforeEach(()=>{
+    let index=0;
+    vi.mocked(nodeApi.send).mockReset().mockImplementation(async(file,target)=>({
+      status:"completed",target_node_id:target,file_size:file.size,
+      saved_path:"/devices/"+(index++?file.name.replace("."," (1)."):file.name),
+    } as import("./api/nodeCapabilities").Transfer));
+  });
   function markLocalNode() {
     const state=JSON.parse(localStorage.getItem("skiff.preview.v2")!) as Workspace;
     state.nodes.find(node=>node.node_id==="node-mac")!.local=true;
@@ -5041,7 +4952,7 @@ describe("desktop local file references", () => {
     await click(titleButton("发送消息"));
     expect(send.mock.calls[0][0]).toMatchObject({local_files:[archive,{...folder,node_id:"node-mac"}],attachment_ids:[expect.any(String),expect.any(String),expect.any(String)]});
   });
-  it("shows historical references as read-only in Web and routes ordinary Web drops to personal cloud storage", async () => {
+  it("shows historical references as read-only in Web and routes ordinary Web drops to the selected device", async () => {
     const state=JSON.parse(localStorage.getItem("skiff.preview.v2")!) as Workspace;
     state.sessions[0].messages=[{message_id:"local-history",role:"user",content:"",created_at:new Date().toISOString(),local_files:[archive]}];
     localStorage.setItem("skiff.preview.v2",JSON.stringify(state));
@@ -5055,14 +4966,14 @@ describe("desktop local file references", () => {
     const text=new File(["notes"],"notes.txt",{type:"text/plain"});
     await transfer(host.querySelector(".composer")!,"drop",[text]);
     expect(upload).not.toHaveBeenCalled();
-    expect(host.querySelector(".draft-local-file")?.textContent).toContain("个人云空间");
-    expect(host.querySelector(".draft-local-file")?.getAttribute("title")).toContain("/uploads/");
+    expect(host.querySelector(".draft-local-file")?.textContent).toContain("MacBook Pro");
+    expect(host.querySelector(".draft-local-file")?.getAttribute("title")).toContain("/devices/");
   });
   it("protects an otherwise empty history row during and after a document upload", async () => {
-    const upload = api.uploadCloudFile.bind(api);
+    const upload = vi.mocked(nodeApi.send).getMockImplementation()!;
     let release!: () => void;
     const gate = new Promise<void>(resolve => { release = resolve; });
-    vi.spyOn(api, "uploadCloudFile").mockImplementationOnce(async (...args) => {
+    vi.mocked(nodeApi.send).mockImplementationOnce(async (...args) => {
       await gate;
       return upload(...args);
     });
@@ -5082,10 +4993,10 @@ describe("desktop local file references", () => {
   });
 
   it("keeps a document-only draft while its device upload finishes in the background", async () => {
-    const upload = api.uploadCloudFile.bind(api);
+    const upload = vi.mocked(nodeApi.send).getMockImplementation()!;
     let release!: () => void;
     const gate = new Promise<void>(resolve => { release = resolve; });
-    vi.spyOn(api, "uploadCloudFile").mockImplementationOnce(async (...args) => {
+    vi.mocked(nodeApi.send).mockImplementationOnce(async (...args) => {
       await gate;
       return upload(...args);
     });
@@ -5100,7 +5011,7 @@ describe("desktop local file references", () => {
     expect(selected()).toBe(id);
     expect(host.querySelector(".draft-local-file")?.textContent).toContain("report.pdf");
   });
-  it("reserves a new cloud draft once, submitting images and device receipts separately",async()=>{
+  it("reserves a new image draft once, submitting images and device receipts separately",async()=>{
     mockImageUrls();
     const prepare=vi.spyOn(api,"prepareSession"),send=vi.spyOn(api,"send"),cloud=vi.spyOn(api,"uploadCloudFile");
     await render();await click(titleButton("新建会话"));
@@ -5109,11 +5020,11 @@ describe("desktop local file references", () => {
     const file=new File(["test"],"report.pdf");
     await transfer(form,"drop",[file,file,new File([png],"photo.png",{type:"image/png"})]);
     expect(prepare).toHaveBeenCalledOnce();
-    expect(cloud).toHaveBeenCalledTimes(2);
+    expect(cloud).not.toHaveBeenCalled();expect(nodeApi.send).toHaveBeenCalledTimes(2);
     expect(host.querySelectorAll(".draft-local-file")).toHaveLength(2);
     await click(titleButton("发送消息"));
     expect(send.mock.calls[0][0]).toMatchObject({session_id:id,attachment_ids:[expect.any(String)],local_files:[
-      {node_id:"cloud",path:"/uploads/"+id+"/report.pdf"},{node_id:"cloud",path:"/uploads/"+id+"/report (1).pdf"}]});
+      {node_id:"node-mac",path:"/devices/report.pdf"},{node_id:"node-mac",path:"/devices/report (1).pdf"}]});
   });
   it("shows a local error and never switches to cloud when the selected computer is offline",async()=>{
     await api.mutate({type:"account.upload-target",node_id:"node-linux"});
@@ -5142,4 +5053,32 @@ it("About exposes the installed desktop version", async () => {
   expect(settings).not.toBeNull();
   await click([...settings.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent === "关于")!);
   expect(settings.textContent).toContain("1.2.3 (12)");
+});
+
+it.each([[390,true],[390,false],[1440,true],[1440,false]] as const)("mounts one authorized list banner before devices at %i, empty=%s",async(width,empty)=>{
+  const state=await api.load();
+  if(empty)state.nodes=[];
+  storage.setItem("skiff.preview.v2",JSON.stringify(state));
+  vi.spyOn(hostRegistry,"hostExtensions").mockImplementation(sync=>({sync,registered:{
+    "node.list.banner":()=> <div data-testid="device-banner">Test</div>,
+  }}));
+  await render(width);
+  await click(width===390 ? [...host.querySelectorAll<HTMLButtonElement>(".mobile-nav button")].find(b=>b.textContent==="设备")! : titleButton("设备"));
+  const sync=api.hosts!,snapshot=sync.snapshot!;
+  const banner=()=>host.querySelectorAll(".sidebar-scroll [data-testid=device-banner]");
+  const devices=()=>[...host.querySelectorAll(".device-row")].map(row=>[row.textContent,row.className]);
+  expect(banner()).toHaveLength(0);
+  const before=devices();
+  expect(before.length===0).toBe(empty);
+  const granted={...snapshot,onboarding:{...snapshot.onboarding,extensions:{...snapshot.onboarding.extensions,"node.list.banner":true}}};
+  act(()=>sync.begin().publish(granted));
+  expect(banner()).toHaveLength(1);
+  expect(banner()[0].previousElementSibling).toBeNull();
+  expect(host.querySelector(".node-detail-main [data-testid=device-banner]")).toBeNull();
+  expect(devices()).toEqual(before);
+  act(()=>sync.begin().publish(snapshot));
+  expect(banner()).toHaveLength(0);
+  act(()=>sync.begin().publish(granted));
+  act(()=>sync.connection(false));
+  expect(banner()).toHaveLength(0);
 });

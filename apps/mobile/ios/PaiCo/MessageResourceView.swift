@@ -390,7 +390,7 @@ private func resourceError(_ code: String) -> (zh: String, en: String) {
     case "TOO_LARGE": ("文件过大", "File too large")
     case "UNSUPPORTED": ("不支持此操作或格式", "Unsupported action or format")
     case "BUSY": ("设备正忙，请稍后重试", "Device busy. Try again later.")
-    case "CLOUD_STORAGE_QUOTA_EXCEEDED": ("个人云空间不足", "Not enough personal cloud storage")
+    case "CLOUD_STORAGE_QUOTA_EXCEEDED": ("存储空间不足", "Not enough storage")
     case "CONFLICT": ("传输状态已变化，请核对", "Transfer changed. Review the update.")
     case "INTERRUPTED": ("传输中断", "Transfer interrupted")
     case "CANCELED": ("已取消", "Canceled")

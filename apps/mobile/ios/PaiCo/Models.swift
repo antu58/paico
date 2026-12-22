@@ -2176,7 +2176,7 @@ struct ScheduledTask: Codable, Equatable, Identifiable {
 }
 
 struct Workspace: Equatable {
-    var defaultUploadNodeID = DeviceFileRef.cloud
+    var defaultUploadNodeID = ""
     var account: Account?
     var profile: UserProfile?
     var cloudSetup: CloudSetup?

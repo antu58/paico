@@ -172,6 +172,7 @@ struct HostInformation: View {
     let hosts: HostWorkspace
     let id: String
     @State private var memory = false
+    @State private var editor: HostWorkspace.Configuration?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -183,45 +184,88 @@ struct HostInformation: View {
                             .frame(minHeight: 44)
                     }.buttonStyle(.plain)
                 }
-                if let scope = hosts.configuration(id) {
-                    HostChatPicker(scope: scope, node: node, pai: pai).id(scope)
-                } else if let effective = pai.effective_chat, node.device_type == "cloud" {
-                    Text(node.agents?.first(where: { $0.engine == effective.engine })?.name ?? effective.engine)
+                let scope = hosts.configuration(id)
+                let summary = pai.effective_chat.map { node.chatSummary($0, chinese: p.chinese) }
+                if scope != nil || summary != nil {
+                    Button { editor = scope } label: {
+                        HStack(spacing: 8) {
+                            Text(p.text("对话模型", "Chat model")).layoutPriority(1)
+                            Spacer(minLength: 0)
+                            Text(summary ?? p.text("当前选择不可用", "Selection unavailable"))
+                                .foregroundStyle(SkiffTheme.muted).lineLimit(1)
+                            if scope != nil {
+                                Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(SkiffTheme.weak)
+                            }
+                        }
                         .font(.subheadline)
+                        .frame(minHeight: 44).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain).disabled(scope == nil)
+                    .accessibilityIdentifier("host-chat-model")
                 }
+            } else {
+                Button(p.text("刷新状态", "Refresh status")) { Task { try? await state.refreshHosts() } }
+                    .frame(minHeight: 44).disabled(hosts.checking)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .sheet(isPresented: $memory) {
-            NavigationStack { PaiMemorySheet(workspace: hosts, botID: id, fetch: state.readHostMemory) }
+            PaiMemorySheet(workspace: hosts, botID: id, fetch: state.readHostMemory)
+        }
+        .sheet(item: $editor) { scope in
+            HostChatPicker(hosts: hosts, scope: scope)
+        }
+        .onChange(of: hosts.account) { _, _ in
+            memory = false
+            editor = nil
         }
     }
 }
 
-private struct HostChatPicker: View {
+extension HostWorkspace.Configuration: Identifiable {
+    var id: Self { self }
+}
+
+struct HostChatPicker: View {
     @EnvironmentObject private var p: Preferences
     @EnvironmentObject private var state: AppState
+    @Environment(\.dismiss) private var dismiss
+    let hosts: HostWorkspace
     let scope: HostWorkspace.Configuration
-    let node: HostDevice
-    let pai: HostPai
     @State private var choice: HostChoice?
     @State private var saving = false
-
-    private var saved: HostChoice? {
-        pai.chat.map { HostChoice(engine: $0.engine, model: $0.model ?? "", thinking: $0.thinking ?? "") }
-    }
-    private var probe: AgentProbe? { node.chatProbes.first { $0.engine == choice?.engine } }
-    private var models: [AgentModelCatalog.Model] { probe?.models ?? [] }
-    private var levels: [String] { models.first { $0.id == choice?.model }?.levels ?? [] }
+    @State private var initialized = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            if let effective = pai.effective_chat {
-                Text(node.chatSummary(effective, chinese: p.chinese))
-                    .font(.caption).foregroundStyle(SkiffTheme.muted)
+        Group {
+            if let current = hosts.configuration(scope.bot), current.owner == scope.owner,
+               current.node == scope.node, current.epoch == scope.epoch, current.revision == scope.revision,
+               let node = hosts.current?.nodes[current.node], let pai = hosts.current?.bots[current.bot] {
+                form(node, pai, current)
+            } else if hosts.checking {
+                ProgressView()
             } else {
-                Text(p.text("当前选择不可用", "Selection unavailable")).font(.caption)
+                SkiffEmptyState(title: p.text("设备状态已变化，请重新选择", "Device status changed. Reopen the model picker."),
+                                symbol: "exclamationmark.circle")
             }
+        }
+        .navigationTitle(p.text("对话模型", "Chat model"))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                SkiffSheetButton(.cancel) { dismiss() }.disabled(saving)
+            }
+        }
+        .interactiveDismissDisabled(saving)
+        .skiffSheetNavigation()
+    }
+
+    private func form(_ node: HostDevice, _ pai: HostPai, _ current: HostWorkspace.Configuration) -> some View {
+        let saved = pai.chat.map { HostChoice(engine: $0.engine, model: $0.model ?? "", thinking: $0.thinking ?? "") }
+        let probe = node.chatProbes.first { $0.engine == choice?.engine }
+        let models = probe?.models ?? []
+        let levels = models.first { $0.id == choice?.model }?.levels ?? []
+        return Form {
             Picker(p.text("智能体", "Agent"), selection: Binding(get: { choice?.engine ?? "" }, set: { value in
                 choice = value.isEmpty ? nil : HostChoice(engine: value)
             })) {
@@ -250,26 +294,31 @@ private struct HostChatPicker: View {
                     ForEach(levels, id: \.self) { Text(NodeAgent.thinkingLabel($0, chinese: p.chinese)).tag($0) }
                 }
             }
-            if choice != saved {
-                Button(p.text("保存", "Save")) {
+        }
+        .pickerStyle(.menu)
+        .disabled(saving)
+        .onAppear {
+            if !initialized { choice = saved; initialized = true }
+        }
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+                SkiffSheetButton(.confirm(p.text("保存", "Save")), busy: saving) {
                     let selection = choice
                     saving = true
                     Task {
                         defer { saving = false }
-                        do { try await state.saveHostChoice(selection, scope: scope) }
-                        catch {
-                            guard state.hosts?.account == scope.owner else { return }
-                            choice = saved
-                            state.showLocalToast(zh: "无法更新模型，请重新选择。", en: "Couldn’t update the model. Select it again.",
+                        do {
+                            try await state.saveHostChoice(selection, scope: current)
+                            dismiss()
+                        } catch {
+                            guard hosts.account == scope.owner else { return }
+                            state.showLocalToast(zh: "未能保存对话模型，请检查设备状态后重试。", en: "Couldn’t save the chat model. Check the device and try again.",
                                                  resourceType: "bot", resourceID: scope.bot, error: true)
                         }
                     }
                 }
-                .disabled(choice?.valid(in: node) == false)
+                .disabled(!initialized || choice == saved || choice?.valid(in: node) == false)
             }
         }
-        .pickerStyle(.menu)
-        .disabled(saving)
-        .onChange(of: saved, initial: true) { _, value in choice = value }
     }
 }

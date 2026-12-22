@@ -404,7 +404,7 @@ data class Workspace(val account: Account? = null, val bots: List<Bot> = emptyLi
                      val collaborations: List<BotCollaboration> = emptyList(),
                      val tasks: List<ProjectTask>? = null,
                      val profile: UserProfile? = null, val cloudSetup: CloudSetup? = null,
-                     val defaultUploadNodeId: String = CLOUD_UPLOAD_TARGET) {
+                     val defaultUploadNodeId: String = "") {
     val userSkills get() = skills.filterNot { it.builtin }
     val scheduleSnapshot get() = ScheduleSnapshot(schedules, scheduleLimits)
     val workNodes get() = nodes.filterNot { it.isTemporary }

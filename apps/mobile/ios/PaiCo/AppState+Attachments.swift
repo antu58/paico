@@ -42,7 +42,7 @@ extension AppState {
         if let hosts {
             guard let snapshot = hosts.current, id.isEmpty ||
                 (computer && snapshot.nodes[id]?.supports_file_transfer == true && snapshot.nodes[id]?.owned == true) else { return }
-        } else if id != DeviceFileRef.cloud && !computer { return }
+        } else if !id.isEmpty && !computer { return }
         uploadPreferenceError = nil
         let account = workspace.account?.user_id, generation = draftGeneration
         do {
@@ -85,7 +85,6 @@ extension AppState {
         return try result.get()
     }
 
-    // One file selection globally, including across tabs, keeps cloud writes sequential.
     func uploadPickedFiles(_ urls: [URL], picked: UploadSelection) async {
         guard !urls.isEmpty, validUpload(picked), attachmentBatch == nil,
               !blocksFirstSend(picked.sessionID) else { return }
@@ -118,7 +117,6 @@ extension AppState {
             }
             guard validUpload(picked) else { return }
             let image = imageMIME != nil
-            let cloud = hosts == nil && picked.target == DeviceFileRef.cloud
             let computer = workspace.nodes.first { $0.id == picked.target && $0.isUploadComputer }
             if !image, let hosts {
                 let device = hosts.current?.nodes[picked.target]
@@ -127,14 +125,14 @@ extension AppState {
                     continue
                 }
             }
-            if !image && !cloud && computer?.online != true {
+            if !image && computer?.online != true {
                 let device = computer?.displayName
                 showUploadError(device.map {
                     preferences.text("\($0) 已离线，无法上传文件。", "\($0) is offline. Could not upload the file.")
                 } ?? preferences.text("接收设备不可用，无法上传文件。", "The receiving computer is unavailable."), picked: picked)
                 continue
             }
-            if (image || cloud) && size > 20 * 1024 * 1024 {
+            if image && size > 20 * 1024 * 1024 {
                 showUploadError(preferences.text("单个文件不能超过 20 MB。", "Files must be 20 MB or smaller."), picked: picked)
                 continue
             }
@@ -158,17 +156,8 @@ extension AppState {
             defer { attachmentDrafts[sessionID]?.removeAll { $0.id == slot.id && $0.pending } }
             func stillPending() -> Bool { validUpload(picked) && drafts(for: sessionID).contains { $0.id == slot.id } }
             do {
-                let file: DeviceFileRef
-                if cloud {
-                    let bytes = try await Self.readPickedFile(url, size: size)
-                    guard UploadInput.rasterMIME(bytes) == nil else { throw SkiffError.invalidInput }
-                    guard stillPending() else { continue }
-                    try await ensureAttachmentShell(botID: picked.botID, sessionID: sessionID)
-                    guard stillPending() else { continue }
-                    file = try await source.uploadCloudFile(self, bytes: bytes, name: name, size: size, sessionID: sessionID, botID: picked.botID, uploadID: slot.id)
-                } else if let computer {
-                    file = try await source.sendFile(self, url: url, computer: computer, name: name, size: size, uploadID: slot.id)
-                } else { throw SkiffError.invalidInput }
+                guard let computer else { throw SkiffError.invalidInput }
+                let file = try await source.sendFile(self, url: url, computer: computer, name: name, size: size, uploadID: slot.id)
                 guard stillPending(), let index = attachmentDrafts[sessionID]?.firstIndex(where: { $0.id == slot.id }),
                       !drafts(for: sessionID).contains(where: { $0.deviceFile?.id == file.id }) else { continue }
                 attachmentDrafts[sessionID]?[index].filename = file.name
@@ -180,8 +169,7 @@ extension AppState {
                 return
             } catch {
                 let device = computer?.displayName ?? ""
-                showUploadError(cloud ? Self.cloudUploadMessage(error, chinese: preferences.chinese) :
-                    preferences.text("上传到 \(device) 失败，请检查网络和磁盘空间。",
+                showUploadError(preferences.text("上传到 \(device) 失败，请检查网络和磁盘空间。",
                                      "Upload to \(device) failed. Check the connection and disk space."), picked: picked)
             }
         }

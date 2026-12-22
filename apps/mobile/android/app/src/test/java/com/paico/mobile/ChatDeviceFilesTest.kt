@@ -10,7 +10,8 @@ class ChatDeviceFilesTest {
         supports_file_transfer = true, owned = true, alias = " Studio ")
 
     @Test fun preferenceProjectionAndComputerEligibility() {
-        assertEquals("cloud", projectedUploadTarget(json(), "desk", full = true))
+        assertEquals("", projectedUploadTarget(json(), "desk", full = true))
+        assertEquals("", projectedUploadTarget(json("default_upload_node_id" to null), "desk", full = false))
         assertEquals("desk", projectedUploadTarget(json("profile" to json("default_upload_node_id" to "cloud")), "desk", full = false))
         assertEquals("missing", projectedUploadTarget(json("default_upload_node_id" to "missing"), "desk", full = false))
         assertEquals("cloud", projectedUploadTarget(json("default_upload_node_id" to "cloud"), "desk", full = false))

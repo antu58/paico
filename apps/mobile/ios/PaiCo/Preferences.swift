@@ -192,11 +192,11 @@ final class Preferences: ObservableObject {
     func cliHint(_ reason: String) -> String? {
         switch reason.uppercased() {
         case "CLI_AUTH_REQUIRED", "云端模型不可用，请选择其他模型或联系管理员", "云端智能体登录已失效或未就绪，请重新登录后再试":
-            text("云端模型不可用，请选择其他模型或联系管理员。", "Choose another cloud model or contact your administrator.")
+            text("请在派派所在设备上检查智能体的登录状态。", "Check the agent’s sign-in status on the device hosting this Pai.")
         case "CLI_NOT_FOUND", "云端智能体未安装或无法启动，请切换智能体或联系管理员":
-            text("云端智能体未安装或无法启动，请切换智能体或联系管理员。", "This cloud agent cannot start. Switch agents or contact your administrator.")
+            text("智能体无法启动，请在设备上检查安装情况。", "The agent couldn’t start. Check its installation on the device.")
         case "CLI_MODEL_UNAVAILABLE", "当前模型不可用，请在云端模型设置中切换模型":
-            text("当前模型不可用，请在云端模型设置中切换模型。", "This model is unavailable. Choose another cloud model.")
+            text("当前模型不可用，请在派派信息中切换模型。", "This model is unavailable. Choose another model in Pai info.")
         case "CLI_QUOTA_EXHAUSTED", "当前模型额度不足，请切换模型或联系管理员", "当前模型额度不足，请检查账号额度或切换模型":
             text("当前模型额度不足，请切换模型或联系管理员。", "Model quota exhausted. Switch models or contact your administrator.")
         default: nil
@@ -207,7 +207,7 @@ final class Preferences: ObservableObject {
         if case SkiffError.http(_, let reason) = error {
             if let hint = cliHint(reason) { return hint }
             if reason.hasPrefix("SECRETARY_PROTECTED") {
-                return text("艾拉不可删除。", "Ella cannot be deleted.")
+                return text("无法删除这位派派。", "This Pai cannot be deleted.")
             }
             if reason.hasPrefix("invalid device alias") {
                 return text("设备名称最多 60 个字符，不能含换行或控制字符。", "Device names can have at most 60 characters and no line breaks or control characters.")
@@ -251,16 +251,16 @@ final class Preferences: ObservableObject {
         case SkiffError.expired: text("登录已过期，请重新登录。", "Your session expired. Sign in again.")
         case SkiffError.storage: text("无法访问 Keychain。", "Keychain is unavailable.")
         case SkiffError.invalidNodeAlias: text("设备名称最多 60 个字符，不能含换行或控制字符。", "Device names can have at most 60 characters and no line breaks or control characters.")
-        case SkiffError.ellaUnavailable: text("暂时找不到艾拉，请刷新后重试。", "Ella is unavailable. Refresh and try again.")
+        case SkiffError.ellaUnavailable: text("暂时找不到派派，请刷新后重试。", "Pai is unavailable. Refresh and try again.")
         case SkiffError.invalidInput: text("请检查必填字段和选择项。", "Check required fields and selections.")
         case SkiffError.nodeDeletionProtected(let protection): protection.message(self)
         case SkiffError.http(403, _): text("当前账号或派派没有访问权限。", "This account or Pai does not have access.")
-        case SkiffError.http(413, "CLOUD_STORAGE_QUOTA_EXCEEDED"): text("个人云空间不足。请清理无用项目或会话后重试。", "Personal Cloud Space is full. Delete unused projects or conversations and try again.")
+        case SkiffError.http(413, "CLOUD_STORAGE_QUOTA_EXCEEDED"): text("存储空间不足，请腾出空间后重试。", "Storage is full. Free up space and try again.")
         case SkiffError.http(413, "ATTACHMENT_TOO_LARGE"): text("单个附件必须小于或等于 20 MiB，且不能为空。", "Each attachment must be 1 byte to 20 MiB.")
         case SkiffError.http(413, "CHAT_IMAGE_SIZE_EXCEEDED"): text("每条消息的图片最多 40 MiB。", "Images may total up to 40 MiB per message.")
         case SkiffError.http(413, "ATTACHMENT_COUNT_EXCEEDED"): text("每条消息最多 5 个附件。", "Up to five attachments per message.")
         case SkiffError.sessionEngineUnavailable, SkiffError.http(409, "SESSION_ENGINE_UNAVAILABLE"):
-            text("当前平台默认对话智能体暂不可用，请稍后重试或联系管理员。", "The platform’s default chat agent is temporarily unavailable. Try again later or contact your administrator.")
+            text("当前设备的对话智能体暂不可用，请稍后重试。", "The chat agent on this device is unavailable. Try again later.")
         case SkiffError.http(409, "SESSION_CLOSED"):
             text("当前会话已关闭，请新建或选择其他会话。", "This chat is closed. Start a new chat or select another.")
         case SkiffError.http(409, "SCHEDULE_LIMIT_REACHED"): text("定时任务已达上限，请先停用或删除其他任务。", "Schedule limit reached. Pause or delete another task first.")

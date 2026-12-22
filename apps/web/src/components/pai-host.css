@@ -24,6 +24,7 @@
 
 .host-origin, .host-chat-heading { min-width: 0; display: flex; align-items: center; gap: 8px; }
 .host-origin small { color: var(--muted); font-size: 12px; flex-shrink: 0; }
+.host-chat-heading .text-button { min-width: 44px; min-height: 44px; font-size: 14px; }
 .host-chat-heading { padding: 6px var(--chat-gutter); justify-content: center; }
 .chat-sidebar .sidebar-pai-main .list-row-text:has(.host-origin) {
   flex-direction: column; align-items: stretch; gap: 2px; min-width: 0;

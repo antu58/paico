@@ -173,7 +173,12 @@ extension AppState {
         await perform {
             guard let conversation = conversations.first(where: { $0.id == sessionID }),
                   let pendingMessage = conversation.pendingDecision(messageID, kind: "execution-route") else { throw SkiffError.invalidInput }
-            if confirm, let nodeID, !workspace.nodes.contains(where: { $0.id == nodeID && $0.supportsAgents }) { throw SkiffError.invalidInput }
+            if confirm {
+                guard let nodeID, let node = workspace.nodes.first(where: { $0.id == nodeID }), canExecute(on: node),
+                      pendingMessage.execution_route?.options?.contains(where: { $0.id == nodeID && $0.online }) ?? (node.readyWorkerEngine != nil),
+                      authorizedDirectory?.isEmpty != false || (!node.isCloud && canUseHost(nodeID, \.working_folders))
+                else { throw SkiffError.invalidInput }
+            }
             var fields: [String: Any] = ["confirm": confirm]
             if let nodeID { fields["node_id"] = nodeID }
             if let authorizedDirectory, !authorizedDirectory.isEmpty { fields["local_path"] = authorizedDirectory }

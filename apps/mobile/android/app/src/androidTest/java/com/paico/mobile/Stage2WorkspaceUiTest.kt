@@ -158,7 +158,7 @@ class Stage2WorkspaceUiTest {
             compose.onNodeWithContentDescription("Close image").assertIsDisplayed().performClick()
             compose.openChatMemberDetails()
             compose.onNodeWithTag("session-delete-$session").performScrollTo().performClick()
-            compose.onNodeWithText("Conversation attachments will also be deleted, freeing cloud storage.", substring = true).assertIsDisplayed()
+            compose.onNodeWithText("Conversation attachments will also be deleted.", substring = true).assertIsDisplayed()
             compose.onNodeWithText("Delete").performClick()
             ready(model) { model.book.sessions.none { it.id == session } && model.workspace.nodes.single { it.isCloud }.storage_used_bytes == baseline + note.length() }
             assertTrue(model.drafts(session).isEmpty())

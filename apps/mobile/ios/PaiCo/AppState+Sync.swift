@@ -117,9 +117,8 @@ extension AppState {
             Task { [weak self] in
                 try? await Task.sleep(for: .milliseconds(450))
                 guard let self, self.streamGeneration == generation, !self.notificationReady else { return }
-                self.invalidateCloud()
                 self.requestSync(workspace: true, transfers: true, immediate: true, refreshNodes: true,
-                                 refreshProjects: true, refreshProfile: true, recoverStreams: true, refreshIdentity: true, refreshCloud: true)
+                                 refreshProjects: true, refreshProfile: true, recoverStreams: true, refreshIdentity: true)
             }
             try? await registerDevice(account)
         } else {
@@ -167,16 +166,8 @@ extension AppState {
         switch signal {
         case .ready:
             clearMemorySaveHints()
-            // Still close the snapshot-to-stream gap by cursor. Only skip
-            // forcing an unchanged cloud domain on the very first handshake.
-            let recent = initialCloudSnapshotAt.map { $0.duration(to: .now) < .seconds(2) } ?? false
-            let freshCloud = firstHandshake && (recent || initialAccount != nil)
-            firstHandshake = false
-            initialCloudSnapshotAt = nil
-            if !freshCloud { invalidateCloud() } else { invalidateCloud(.exec) }
-            usageRefresh += 1
             notificationReady = true
-            requestSync(workspace: true, transfers: true, refreshNodes: true, refreshProjects: true, refreshProfile: true, recoverStreams: true, refreshIdentity: true, refreshCloud: !freshCloud,
+            requestSync(workspace: true, transfers: true, refreshNodes: true, refreshProjects: true, refreshProfile: true, recoverStreams: true, refreshIdentity: true,
                         sessionIDs: Set([activeConversation].compactMap { $0 }))
         case .resyncRequired:
             revision += 1
@@ -186,8 +177,6 @@ extension AppState {
         case .disconnected:
             viewGeneration = ""
             viewLeaseTask?.cancel()
-            firstHandshake = false
-            initialCloudSnapshotAt = nil
             clearMemorySaveHints()
             notificationReady = false
         case .expired:
@@ -259,7 +248,7 @@ extension AppState {
     }
 
     func receiveWorkspaceEvent(_ event: WorkspaceEvent) async {
-        if event.type == "token_usage.updated" { usageRefresh += 1; return }
+        if event.type == "token_usage.updated" || event.type == "cloud_storage.updated" { return }
         if event.type == "question.updated", event.resource_type == "session" {
             if let task = event.payload.task_id, let activity = event.payload.activity_id, let status = event.payload.status {
                 settleDecision(sessionID: event.resource_id, task: task, activity: activity, status: status)
@@ -329,17 +318,14 @@ extension AppState {
         // so explicitly include the node domain when they arrive.
         if event.type == "transfer.signal" { await transfers.signalAvailable(event.resource_id) }
         else {
-            let nodes = event.resource_type == "node" || event.resource_type == "node_agent" || event.type.hasPrefix("node.") || event.type == "cloud_storage.updated"
-            let cloud = event.type == "node.updated" && event.resource_id == "cloud"
-            if cloud { invalidateCloud() }
-            if event.type == "bot.updated" { invalidateCloud(.bot(event.resource_id)) }
+            let nodes = event.resource_type == "node" || event.resource_type == "node_agent" || event.type.hasPrefix("node.")
             let projects = event.refreshesProjects
             let profile = event.refreshesProfile
             let changedSession = event.resource_type == "session" ? event.resource_id : event.payload.session_id
             requestSync(workspace: event.type != "transfer.updated", transfers: event.type == "transfer.updated", refreshNodes: nodes,
                         refreshProjects: projects, refreshProfile: profile,
-                        refreshIdentity: event.type == "cloud_storage.updated" || event.type == "attachment.updated",
-                        refreshCloud: cloud, sessionIDs: Set(changedSession.map { [$0] } ?? []))
+                        refreshIdentity: event.type == "attachment.updated",
+                        sessionIDs: Set(changedSession.map { [$0] } ?? []))
         }
     }
     var viewInstallation: String {
@@ -367,22 +353,19 @@ extension AppState {
         viewGeneration = ""
         viewLeaseTask?.cancel()
         viewLeaseTask = nil
-        if notificationTask != nil { firstHandshake = false }
-        initialCloudSnapshotAt = nil
         streamGeneration += 1
         notificationTask?.cancel(); notificationTask = nil
         syncTask?.cancel(); syncTask = nil
         notificationReady = false
         clearMemorySaveHints()
-        pendingWorkspace = false; pendingTransfers = false; pendingNodes = false; pendingCloud = false; pendingProjects = false; pendingProfile = false; pendingStreams = false; pendingIdentity = false; pendingSessions.removeAll()
+        pendingWorkspace = false; pendingTransfers = false; pendingNodes = false; pendingProjects = false; pendingProfile = false; pendingStreams = false; pendingIdentity = false; pendingSessions.removeAll()
     }
     func requestSync(workspace: Bool, transfers: Bool, immediate: Bool = false,
-                             refreshNodes: Bool = false, refreshProjects: Bool = false, refreshProfile: Bool = false, recoverStreams: Bool = false, refreshIdentity: Bool = false, refreshCloud: Bool = false, sessionIDs: Set<String> = []) {
+                             refreshNodes: Bool = false, refreshProjects: Bool = false, refreshProfile: Bool = false, recoverStreams: Bool = false, refreshIdentity: Bool = false, sessionIDs: Set<String> = []) {
         guard !preview, let session, transportAccount != nil else { return }
         pendingWorkspace = pendingWorkspace || workspace
         pendingTransfers = pendingTransfers || transfers
         pendingNodes = pendingNodes || refreshNodes
-        pendingCloud = pendingCloud || refreshCloud
         pendingProjects = pendingProjects || refreshProjects
         pendingProfile = pendingProfile || refreshProfile
         pendingStreams = pendingStreams || recoverStreams
@@ -405,14 +388,13 @@ extension AppState {
                 let refreshWorkspace = self.pendingWorkspace
                 let refreshTransfers = self.pendingTransfers
                 let refreshNodes = self.pendingNodes
-                let refreshCloud = self.pendingCloud
                 let refreshProjects = self.pendingProjects
                 let refreshProfile = self.pendingProfile
                 let recoverStreams = self.pendingStreams
                 let refreshIdentity = self.pendingIdentity
                 var sessionIDs = self.pendingSessions
                 self.pendingWorkspace = false; self.pendingTransfers = false
-                self.pendingNodes = false; self.pendingCloud = false; self.pendingProjects = false; self.pendingProfile = false; self.pendingStreams = false; self.pendingIdentity = false; self.pendingSessions.removeAll()
+                self.pendingNodes = false; self.pendingProjects = false; self.pendingProfile = false; self.pendingStreams = false; self.pendingIdentity = false; self.pendingSessions.removeAll()
                 let revision = self.revision
                 do {
                     if recoverStreams && self.workspace.cursor != nil {
@@ -430,7 +412,7 @@ extension AppState {
                         let checkedTurns = self.liveChatStreams.activeTurns
                         sessionIDs.formUnion(ended.keys)
                         let baseTools = AppState.deviceToolSnapshots(self.workspace.nodes)
-                        var fresh = try await self.loadWorkspace(from: self.syncBase, refreshNodes: refreshNodes, refreshProjects: refreshProjects, refreshProfile: refreshProfile, refreshCloud: refreshCloud, sessionIDs: sessionIDs)
+                        var fresh = try await self.loadWorkspace(from: self.syncBase, refreshNodes: refreshNodes, refreshProjects: refreshProjects, refreshProfile: refreshProfile, sessionIDs: sessionIDs)
                         if refreshIdentity {
                             let account: Account = try await self.repository.get("/api/me")
                             guard account.user_id == fresh.account?.user_id else { throw SkiffError.expired }
@@ -442,7 +424,6 @@ extension AppState {
                         } else {
                             self.pendingWorkspace = true
                             self.pendingNodes = self.pendingNodes || refreshNodes
-                            self.pendingCloud = self.pendingCloud || refreshCloud
                             self.pendingProjects = self.pendingProjects || refreshProjects
                             self.pendingProfile = self.pendingProfile || refreshProfile
                             self.pendingIdentity = self.pendingIdentity || refreshIdentity
@@ -472,7 +453,6 @@ extension AppState {
                     self.pendingWorkspace = self.pendingWorkspace || refreshWorkspace
                     self.pendingTransfers = self.pendingTransfers || refreshTransfers
                     self.pendingNodes = self.pendingNodes || refreshNodes
-                    self.pendingCloud = self.pendingCloud || refreshCloud
                     self.pendingProjects = self.pendingProjects || refreshProjects
                     self.pendingProfile = self.pendingProfile || refreshProfile
                     self.pendingStreams = self.pendingStreams || recoverStreams

@@ -154,6 +154,23 @@ class LocalChatTurnsTest {
         assertTrue(send.submission.restore(emptyMap(), 2).isEmpty())
     }
 
+    @Test fun unavailableAgentAndStorageHintsNeverPointToRetiredSettings() {
+        val guidance = "对话智能体暂不可用，请在派派所在的设备上登录并启用支持对话的智能体。" to
+            "Chat is unavailable. Sign in to a chat-capable agent on this Pai’s device and enable it."
+        for (reason in listOf("HOST_AGENT_UNAVAILABLE", "CHAT_ENGINE_UNAVAILABLE", "SESSION_ENGINE_UNAVAILABLE",
+            "CLOUD_AGENT_SETUP_REQUIRED", "当前平台默认对话智能体暂不可用，请稍后重试或联系管理员。")) {
+            assertEquals(guidance, deviceFailureHint(reason))
+        }
+        assertNull(deviceFailureHint("INTENT_CONFLICT"))
+        assertEquals("存储空间不足，请释放空间后重试。" to "Storage is full. Free up space and try again.",
+            deviceFailureHint("CLOUD_STORAGE_QUOTA_EXCEEDED"))
+        for (code in listOf("CLI_AUTH_REQUIRED", "CLI_NOT_FOUND", "CLI_MODEL_UNAVAILABLE", "CLI_QUOTA_EXHAUSTED",
+            "HOST_MODEL_UNAVAILABLE")) {
+            val (zh, en) = requireNotNull(deviceFailureHint(code))
+            assertFalse("云" in zh || "平台" in zh || "cloud" in en.lowercase() || "platform" in en.lowercase())
+        }
+    }
+
     @Test fun executionRetryAndTargetedCatalogUseDedicatedRoutes() = runBlocking {
         val paths = mutableListOf<String>()
         val repo = Repository(object : Endpoint by PreviewEndpoint(true) {

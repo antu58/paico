@@ -1,6 +1,7 @@
 import { WorkingFoldersPanel } from "./WorkingFoldersPanel";
 import { ToastProvider } from "./Toast";
 // @vitest-environment jsdom
+vi.mock("../api/mode",()=>({isPreviewMode:()=>true}));
 import {act} from "react";
 import {createRoot,type Root} from "react-dom/client";
 import {afterEach,beforeEach,describe,expect,it,vi} from "vitest";
@@ -11,6 +12,12 @@ import {previewAgentProbes, thinkingLabel} from "../api/agentModels";
 import type {Agent,AgentCapability} from "../api/models";
 import type {DesktopBridge} from "../desktop";
 import {api} from "../api";
+import {fixtureHosts} from "../hostFixture";
+import {NodeView as HostNodeView} from "./NodeView";
+function NodeView(props:React.ComponentProps<typeof HostNodeView>) {
+  Object.assign(api,{hosts:fixtureHosts({nodes:[props.node],bots:[]})});
+  return <HostNodeView {...props}/>;
+}
 
 const bridge=vi.hoisted(()=>({desktop:undefined as DesktopBridge|undefined}));
 vi.mock("../desktop",()=>({get desktop(){return bridge.desktop;}}));
@@ -65,20 +72,22 @@ describe("Agent model and thinking configuration",()=>{
 });
 
 it("managed CLI advances from install to sign-in to toggle, reports progress and confirms uninstall",async()=>{
- const {NodeView}=await import("./NodeView"), {previewSeed}=await import("../api/seed");
+ const {previewSeed}=await import("../api/seed");
  const state=previewSeed(),node=state.nodes.find(n=>n.node_id==="node-mac")!;
  vi.stubGlobal("ResizeObserver",class{observe(){} disconnect(){}});
  const manage=vi.spyOn(api,"manageNodeCLI").mockResolvedValue(undefined);
  const mutate=vi.fn(async()=>true);
+ bridge.desktop={isDesktop:true,runnerStatus:async()=>({node_id:"node-mac",running:true})} as DesktopBridge;
  const draw=(probe:Partial<AgentCapability>)=>act(async()=>root.render(<ToastProvider lang="en">
-  <NodeView node={{...node,agent_probes:[{engine:"codex",managed:true,found:true,runnable:false,...probe}]}} state={state} lang="en" mutate={mutate} openList={()=>{}}/>
+  <NodeView node={{...node,local:true,agent_probes:[{engine:"codex",managed:true,found:true,runnable:false,...probe}]}} state={state} lang="en" mutate={mutate} openList={()=>{}}/>
  </ToastProvider>));
  const row=()=>host.querySelector(".managed-cli")!;
  const more=()=>act(async()=>row().querySelector<HTMLButtonElement>(".agent-more")!.click());
  const click=async(label:string)=>act(async()=>[...document.querySelectorAll<HTMLButtonElement>("button")].find(b=>b.textContent===label)!.click());
  try {
    await draw({found:false,status:"not_installed"});
-   expect(row().querySelector('[role="switch"]')).toBeNull();
+   await act(async()=>host.querySelector<HTMLButtonElement>(".node-add-agent")!.click());
+   expect(document.querySelector("dialog [role=switch]")).toBeNull();
    await click("Install");expect(manage).toHaveBeenCalledWith("node-mac","codex","install");
    await draw({found:false,progress:{action:"install",bytes:32,total:100}});
    expect(row().textContent).toContain("32%");await click("Cancel");expect(manage).toHaveBeenLastCalledWith("node-mac","codex","cancel");
@@ -120,7 +129,7 @@ it("working folders: native-only edits, embedded summary and account isolation",
 });
 
 it("692 only lists on the local Mac and never infers child folder access",async()=>{
- const {NodeView}=await import("./NodeView");const {previewSeed}=await import("../api/seed");const seed=previewSeed();
+ const {previewSeed}=await import("../api/seed");const seed=previewSeed();
  const mac=seed.nodes.find(n=>n.device_type==="desktop")!;
  const list=vi.fn(async()=>({supported:true,entries:[{id:"documents",kind:"documents",name:"Documents",status:"denied"}]}));
  const check=vi.fn();
@@ -131,9 +140,9 @@ it("692 only lists on the local Mac and never infers child folder access",async(
  await draw({...mac,node_id:"remote",working_folders:["/Demo/Remote"]});
  expect([...host.querySelectorAll(".working-folders button")].map(b=>b.getAttribute("aria-label"))).toEqual(["工作文件夹使用说明"]);
  await draw(seed.nodes.find(n=>n.type==="cloud")!);
- expect([...host.querySelectorAll(".agent-help")].map(b=>b.getAttribute("aria-label"))).toEqual(["了解云电脑智能体","第三方工具使用说明"]);
+ expect([...host.querySelectorAll(".agent-help")].map(b=>b.getAttribute("aria-label"))).toEqual([]);
  expect(list).not.toHaveBeenCalled();
- await draw(mac);
+ await draw({...mac,local:true});
  expect([...host.querySelectorAll(".agent-help")].map(b=>b.getAttribute("aria-label"))).toEqual(["工作文件夹使用说明","智能体使用说明","第三方工具使用说明"]);
  expect(list).toHaveBeenCalledOnce();
  expect(host.querySelector(".working-folders + .folder-permissions-setting")?.textContent).toContain("访问被拒绝");
@@ -149,7 +158,7 @@ describe("remote update",()=>{
  const panel=()=>document.querySelector<HTMLDialogElement>("dialog")!;
  const action=()=>panel().querySelector<HTMLButtonElement>(".primary")!;
  async function fixture(){
-   const {NodeView}=await import("./NodeView"), {previewSeed}=await import("../api/seed");
+   const {previewSeed}=await import("../api/seed");
    const seed=previewSeed(),node=seed.nodes.find(n=>n.node_id==="node-mac")!;
    const mutate=vi.fn(async()=>true);
    const update=vi.spyOn(api,"triggerNodeUpdate").mockResolvedValue({node_id:node.node_id,status:"checking"});
@@ -210,7 +219,7 @@ describe("remote update",()=>{
 });
 
 it("renders only real device capabilities and independent agent cards in the required order",async()=>{
- const {NodeView}=await import("./NodeView");const {previewSeed}=await import("../api/seed");const seed=previewSeed();
+ const {previewSeed}=await import("../api/seed");const seed=previewSeed();
  const online=seed.nodes.find(n=>n.device_type==="desktop")!;
  await act(async()=>root.render(<NodeView node={online} state={seed} lang="zh" mutate={async()=>true} openList={()=>{}}/>));
  expect(host.textContent).toContain("设备信息");expect(host.textContent).toContain("CPU 18%");expect(host.textContent).toContain("内存");expect(host.textContent).toContain("GPU 42%");expect(host.textContent).toContain("硬盘");
@@ -235,12 +244,12 @@ it("renders only real device capabilities and independent agent cards in the req
  expect(cards[1].querySelectorAll(".quota-reset")).toHaveLength(3);
  expect(host.textContent).not.toContain("默认 Worker Agent");expect(host.textContent).not.toContain("文件传输记录");expect(host.textContent).not.toContain("即将支持");expect(host.querySelectorAll(".agent-more")).toHaveLength(online.agents.length);
  await act(async()=>root.render(<NodeView node={seed.nodes.find(n=>n.device_type==="browser")!} state={seed} lang="zh" mutate={async()=>true} openList={()=>{}}/>));
- expect(host.textContent).not.toContain("第三方工具");expect(host.textContent).toContain("设备在线");expect(host.textContent).not.toContain("设备能力");expect(host.textContent).not.toContain("删除设备");
+ expect(host.textContent).not.toContain("第三方工具");expect(host.textContent).toContain("在线");expect(host.textContent).not.toContain("设备能力");expect(host.textContent).not.toContain("删除设备");
  expect(host.querySelector(".node-title-row .node-more,.node-add-agent,.node-title-row .toggle")).toBeNull();
 });
 
 it("keeps Codex's click menu stable after selecting it as default, including touch-sized layouts",async()=>{
- const {NodeView}=await import("./NodeView"),{previewSeed}=await import("../api/seed"),{reduceWorkspace}=await import("../api/preview");
+ const {previewSeed}=await import("../api/seed"),{reduceWorkspace}=await import("../api/preview");
  let state=previewSeed();
  const nodeId=state.nodes.find(n=>n.device_type==="desktop")!.node_id;
  state.nodes.find(n=>n.node_id===nodeId)!.default_worker_engine="agy";
@@ -356,7 +365,7 @@ describe("Codex reset cards",()=>{
  });
  it("discards pending confirmations on device, registration or account change",async()=>{
    vi.stubGlobal("ResizeObserver",class{observe(){} disconnect(){}});
-   const {NodeView}=await import("./NodeView"),{previewSeed}=await import("../api/seed");
+   const {previewSeed}=await import("../api/seed");
    const seed=previewSeed(),node=seed.nodes.find(n=>n.node_id==="node-mac")!;
    const render=(id:string,user:string,record:string,created_at="first")=>act(async()=>root.render(<NodeView node={{...node,node_id:id,created_at,agents:[{...node.agents[0],record_id:record}]}} state={{...seed,account:{...seed.account!,user_id:user}}} lang="zh" mutate={vi.fn()} openList={()=>{}}/>));
    vi.spyOn(api,"resetCredits").mockResolvedValue({available_count:1,credits:[card]});
@@ -374,7 +383,7 @@ describe("Codex reset cards",()=>{
 });
 
 it("shows a single grouped quota tooltip on hover or tap and retains the ungrouped list in both languages",async()=>{
- const {NodeView}=await import("./NodeView"),{previewSeed}=await import("../api/seed");
+ const {previewSeed}=await import("../api/seed");
  const seed=previewSeed(),node=seed.nodes.find(n=>n.device_type==="desktop")!;
  // Mix legacy and structured windows to exercise the same grouping in the card and tooltip.
  const agy=node.agents.find(a=>a.kind==="agy")!;
@@ -409,16 +418,17 @@ it("shows a single grouped quota tooltip on hover or tap and retains the ungroup
 });
 
 it("665 never exposes cached cloud subscription percentages or device actions",async()=>{
- const {NodeView}=await import("./NodeView"),{previewSeed}=await import("../api/seed");
+ const {previewSeed}=await import("../api/seed");
  const state=previewSeed(),cloud=state.nodes.find(n=>n.type==="cloud")!;
  expect(cloud.agents.some(a=>a.quota?.windows?.length)).toBe(true);
  await act(async()=>root.render(<NodeView node={cloud} state={state} lang="en" mutate={vi.fn()} openList={()=>{}}/>));
- expect(host.querySelector(".quota-percent,.quota-track,.agent-compact-row,.node-add-agent")).toBeNull();
+ expect(host.querySelector(".quota-percent,.quota-track,.agent-more,.node-add-agent")).toBeNull();
  expect(host.textContent).not.toContain("Shared quota");
+ expect(host.querySelector(".agent-compact-row [role=switch]")).toBeNull();
 });
 
 it("reconfigures an actual remote-mode local runner after a stop cleared its native configuration",async()=>{
- const {NodeView}=await import("./NodeView"),{previewSeed}=await import("../api/seed");
+ const {previewSeed}=await import("../api/seed");
  const seed=previewSeed(),node={...seed.nodes.find(n=>n.device_type==="desktop")!,local:true,online:false};
  let running=false,configured=false;
  const status=()=>({running,configured,node_id:node.node_id});
@@ -440,7 +450,7 @@ it("reconfigures an actual remote-mode local runner after a stop cleared its nat
 });
 
 it("does not expose historical allowed directories on desktop or server nodes",async()=>{
- const {NodeView}=await import("./NodeView");const {previewSeed}=await import("../api/seed");const seed=previewSeed();
+ const {previewSeed}=await import("../api/seed");const seed=previewSeed();
  const local=seed.nodes.find(n=>n.device_type==="desktop")!,remote={...seed.nodes.find(n=>n.device_type==="server")!,allowed_repos:["/srv/repos"]};
  const render=(node:typeof local)=>act(async()=>root.render(<NodeView node={node} state={seed} lang="en" mutate={async()=>true} openList={()=>{}}/>));
  for(const node of [local,remote]){
@@ -451,7 +461,7 @@ it("does not expose historical allowed directories on desktop or server nodes",a
 });
 
 it("hides a disabled external agent in details but retains its management switch",async()=>{
- const {NodeView}=await import("./NodeView"),{previewSeed}=await import("../api/seed");
+ const {previewSeed}=await import("../api/seed");
  const {reduceWorkspace}=await import("../api/preview");
  let state=previewSeed();
  const device=state.nodes.find(n=>n.device_type==="desktop")!;
@@ -503,7 +513,7 @@ it("manages supported external agents as switches with no paths and opposite foo
   expect([...dialog.querySelectorAll(".modal-footer button")].map(b=>b.textContent)).toEqual(["重新扫描","完成"]);
 });
 it.each(["desktop","server"] as const)("manages an online %s device from a browser without native IPC",async deviceType=>{
-  const {NodeView}=await import("./NodeView"),{previewSeed}=await import("../api/seed");
+  const {previewSeed}=await import("../api/seed");
   const state=previewSeed();
   const node={...state.nodes.find(n=>n.device_type===deviceType)!,online:true,owned:true,agents:[],agent_probes:previewAgentProbes.map(p=>({...p,version:p.available?"last-reported":p.version}))};
   const scan=vi.spyOn(api,"probeNodeAgents").mockResolvedValue(previewAgentProbes.map(p=>({...p,version:p.available?"fresh-scan":p.version})));
@@ -525,27 +535,19 @@ it.each(["desktop","server"] as const)("manages an online %s device from a brows
     expect(toggle.getAttribute("aria-checked")).toBe("true");
   }finally{api.mode=mode;scan.mockRestore();}
 });
-it("keeps the offline device's saved scan visible and only allows turning off registered agents",async()=>{
-  const {NodeView}=await import("./NodeView"),{previewSeed}=await import("../api/seed");
+it("keeps the offline device read-only and blocks scans and writes",async()=>{
+  const {previewSeed}=await import("../api/seed");
   const state=previewSeed(),node=state.nodes.find(n=>n.device_type==="server")!;
-  const scan=vi.spyOn(api,"probeNodeAgents"),mutate=vi.fn(async()=>true);
-  try{
+  const scan=vi.spyOn(api,"probeNodeAgents"),mutate=vi.fn();
+  try {
     await act(async()=>root.render(<NodeView node={node} state={state} lang="zh" mutate={mutate} openList={()=>{}}/>));
-    await act(async()=>host.querySelector<HTMLButtonElement>('.node-add-agent')!.click());
-    const dialog=document.querySelector("dialog")!;
-    expect(dialog.textContent).toContain("设备离线，上线后可重新扫描或启用。");
-    expect(dialog.textContent).toContain("1.0.0");
-    const rescan=[...dialog.querySelectorAll<HTMLButtonElement>("button")].find(b=>b.textContent==="重新扫描")!;
-    const agy=dialog.querySelector<HTMLButtonElement>('[role="switch"][aria-label="Agy"]')!;
-    const codex=dialog.querySelector<HTMLButtonElement>('[role="switch"][aria-label="Codex"]')!;
-    expect(rescan.disabled).toBe(true);expect(agy.disabled).toBe(true);expect(codex.disabled).toBe(false);
-    await act(async()=>{rescan.click();agy.click();});expect(scan).not.toHaveBeenCalled();expect(mutate).not.toHaveBeenCalled();
-    await act(async()=>codex.click());expect(mutate).toHaveBeenCalledWith({type:"node.agent.enable",node_id:node.node_id,engine:"codex",enabled:false});
-    expect(codex.disabled).toBe(true);
-  }finally{scan.mockRestore();}
+    expect(host.textContent).toContain("离线");
+    expect(host.querySelector(".node-add-agent,.managed-cli,[role=switch]")).toBeNull();
+    expect(scan).not.toHaveBeenCalled();expect(mutate).not.toHaveBeenCalled();
+  } finally {scan.mockRestore();}
 });
 it("does not manage cloud, ephemeral, unowned or unsupported devices",async()=>{
-  const {NodeView}=await import("./NodeView"),{previewSeed}=await import("../api/seed");
+  const {previewSeed}=await import("../api/seed");
   const state=previewSeed(),node=state.nodes.find(n=>n.device_type==="desktop")!;
   for(const target of [state.nodes.find(n=>n.type==="cloud")!,{...node,owned:false},{...node,ephemeral:true},{...node,supports_agents:false}]){
     await act(async()=>root.render(<NodeView key={target.node_id} node={target} state={state} lang="en" mutate={async()=>true} openList={()=>{}}/>));
@@ -621,7 +623,7 @@ describe("697 desktop agent installs",()=>{
   const main=()=>host.querySelector(".node-detail-main")!;
   const add=()=>act(async()=>main().querySelector<HTMLButtonElement>(".node-add-agent")!.click());
   async function fixture(toolboxStatus?:DesktopBridge["toolboxStatus"]){
-    const {NodeView}=await import("./NodeView"),{previewSeed}=await import("../api/seed");
+    const {previewSeed}=await import("../api/seed");
     const state=previewSeed(),node=state.nodes.find(n=>n.device_type==="desktop")!;
     bridge.desktop={isDesktop:true,toolboxStatus,runnerStatus:async()=>({node_id:"node-mac",running:true})} as DesktopBridge;
     return (row:AgentCapability|AgentCapability[],user="a",id="node-mac",online=true)=>act(async()=>root.render(
@@ -648,11 +650,10 @@ describe("697 desktop agent installs",()=>{
     await draw([{...missing,engine:"agy"},{...missing,reason:"unsupported"}],"a","remote");
     await add();
     expect(dialog().textContent).toContain("Agy");
-    expect(dialog().textContent).not.toMatch(/Claude|Rescan/);
-    await draw([],"a","remote");
-    expect(dialog().textContent).toContain("No agents to add");
+    expect(dialog().textContent).toContain("Rescan");
+    expect(dialog().textContent).toContain("Unsupported");
     await draw([missing],"a","remote",false);
-    expect(dialog().textContent).toContain("Reconnect");
+    expect(document.querySelector("dialog,.node-add-agent")).toBeNull();
     expect(read).toHaveBeenCalledTimes(2);
     expect(scan).not.toHaveBeenCalled();
   });
@@ -670,7 +671,7 @@ describe("697 desktop agent installs",()=>{
     expect(document.querySelector("dialog .managed-cli")).toBeNull();
     await draw({...missing,status:"unavailable",reason:"checking"},"a","other");
     await add();
-    expect(document.querySelector("dialog .managed-cli")).toBeNull();
+    expect(document.querySelector("dialog .managed-cli button")).toBeNull();
   });
   it("preserves live progress through temporary status failures and clears it only on confirmation",async()=>{
     const read=vi.fn().mockResolvedValueOnce([active]).mockRejectedValueOnce(Error("busy")).mockResolvedValue([missing]);
@@ -708,7 +709,7 @@ describe("697 desktop agent installs",()=>{
     await draw(active,"b");
     expect(main().textContent).toContain("12%");
     await draw(missing,"b","other");
-    expect(main().querySelector(".managed-cli")).toBeNull();
+    expect(main().textContent).not.toContain("12%");
   });
   it("rechecks a coalesced retry once and waits for installation after all bytes arrive",async()=>{
     vi.useFakeTimers();
@@ -750,8 +751,8 @@ describe("697 desktop agent installs",()=>{
     await draw(missing,"b");
     expect(main().querySelector(".managed-cli")).toBeNull();
     await draw({...missing,found:true,status:"needs_login"},"b","other",false);
-    expect(main().textContent).toContain("Sign in");
+    expect(main().querySelector(".managed-cli,.node-add-agent")).toBeNull();
     await draw({...missing,found:true,status:"ready",available:true,runnable:true},"b","other",false);
-    expect(main().querySelector('.managed-cli [role="switch"]')?.getAttribute("aria-checked")).toBe("false");
+    expect(main().querySelector('.managed-cli [role="switch"]')).toBeNull();
   });
 });

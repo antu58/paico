@@ -187,7 +187,6 @@ extension AppState {
             chatConversation(send.sessionID)?.botID == send.bot.id && localSends.contains { $0.id == send.id }
     }
 
-    // Older servers ignore the filter and return the latest page instead.
     private struct RecoveryMessage: Decodable {
         let sessionID: String?
         let message: ChatMessage
@@ -200,26 +199,22 @@ extension AppState {
 
     private func lookup(_ send: LocalSend) async throws -> ChatMessage? {
         let path = sessionPath(send.sessionID, suffix: "/messages?")
-        var query = "client_message_id=" + HTTPClient.segment(send.id)
-        var seen = Set<String>()
-        for _ in 0..<3 {
-            let page: ItemsPage<RecoveryMessage> = try await repository.get(path + query)
-            guard current(send) else { break }
-            if let hit = page.items.first(where: {
-                ($0.sessionID ?? send.sessionID) == send.sessionID && !$0.message.id.isEmpty && send.matches($0.message)
-            }) { return hit.message }
-            guard let cursor = page.next_before_cursor, !cursor.isEmpty, seen.insert(cursor).inserted else { break }
-            query = "message_limit=30&before_cursor=" + HTTPClient.segment(cursor)
-        }
-        return nil
+        let page: ItemsPage<RecoveryMessage> = try await repository.get(path + "client_message_id=" + HTTPClient.segment(send.id))
+        guard current(send), page.items.count == 1, let hit = page.items.first,
+              (hit.sessionID ?? send.sessionID) == send.sessionID, !hit.message.id.isEmpty,
+              send.matches(hit.message) else { return nil }
+        return hit.message
     }
 
     // Merge only the matching user row. A concurrent SSE may already be newer.
     private func recover(_ send: LocalSend, messageID: String? = nil, uncertain: Bool = false) async {
         let id = send.sessionID
         let result = await ChatRecovery.$deadline.withValue(Date().addingTimeInterval(5)) { () -> (Conversation, ChatMessage)? in
-            if uncertain, let user = try? await lookup(send), let row = chatConversation(id) { return (row, user) }
-            guard current(send), let fresh = try? await repository.loadChanges(from: syncBase, refreshProjects: send.reply != nil, sessionIDs: [id]),
+            if uncertain {
+                guard let user = try? await lookup(send), let row = chatConversation(id) else { return nil }
+                return (row, user)
+            }
+            guard current(send), let fresh = try? await loadWorkspace(from: syncBase, refreshProjects: send.reply != nil, sessionIDs: [id]),
                   let row = fresh.sessions.first(where: { $0.id == id && $0.botID == send.bot.id }),
                   let user = row.messages.first(where: { send.matches($0) || (send.reply == nil && $0.user && $0.id == messageID) }) else { return nil }
             return (row, user)
@@ -338,6 +333,12 @@ extension AppState {
                 if let draft = newChatDraft(for: id) { newChatDrafts[draft.storageKey]?.submitting = false }
                 if send.reply == nil {
                     restoreDraftIfEmpty(sessionID: id, text: send.message.content, attachments: send.slots)
+                }
+                if case SkiffError.http(409, "HOST_AGENT_UNAVAILABLE") = error {
+                    showLocalToast(zh: "请在派派所在设备上启用并登录支持对话的智能体。", en: "Enable a chat agent and sign in on this Pai’s device.",
+                                   resourceType: "session", resourceID: id, error: true)
+                    accepted = false
+                    return
                 }
                 if case SkiffError.http(409, _) = error {
                     showLocalToast(zh: "消息未发送，请核对会话和内容。", en: "Message not sent. Check the conversation and content.",

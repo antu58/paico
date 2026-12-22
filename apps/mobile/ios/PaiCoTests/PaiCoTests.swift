@@ -331,7 +331,7 @@ final class ChatDeviceFilesTests: XCTestCase {
         func apply(_ json: String, to previous: Workspace = Workspace()) throws -> Workspace {
             try decoder.decode(Repository.Snapshot.self, from: Data(json.utf8)).applying(to: previous)
         }
-        XCTAssertEqual(try apply("{}").defaultUploadNodeID, "cloud")
+        XCTAssertEqual(try apply("{}").defaultUploadNodeID, "")
         let unavailable = try apply(#"{"default_upload_node_id":"missing"}"#)
         XCTAssertEqual(try apply(#"{"cursor":"c-2"}"#, to: unavailable).defaultUploadNodeID, "missing")
         XCTAssertEqual(try apply(#"{"default_upload_node_id":"cloud"}"#, to: unavailable).defaultUploadNodeID, "cloud")
@@ -477,21 +477,24 @@ final class ChatDeviceFilesTests: XCTestCase {
         XCTAssertNil(app.newChatDraft(for: sid)?.shell)
         XCTAssertEqual(app.workspace.account?.cloud_storage?.worker_used_bytes, initial)
 
-        let cloud = try XCTUnwrap(app.captureUpload(botID: bot.id, sessionID: sid))
-        await app.uploadPickedFiles([file, file], picked: cloud)
-        XCTAssertEqual(app.drafts(for: sid).compactMap(\.deviceFile).map(\.name), ["Brief.txt", "Brief (1).txt"])
-        XCTAssertNotNil(app.newChatDraft(for: sid)?.shell)
-        XCTAssertEqual(app.workspace.account?.cloud_storage?.worker_used_bytes, initial + 14)
+        XCTAssertEqual(app.workspace.defaultUploadNodeID, "preview-server")
+        await app.changeUploadTarget("")
+        let empty = try XCTUnwrap(app.captureUpload(botID: bot.id, sessionID: sid))
         await app.changeUploadTarget("preview-mac")
+        await app.uploadPickedFiles([file], picked: empty)
+        XCTAssertTrue(app.drafts(for: sid).isEmpty)
+        XCTAssertNotNil(app.fileUploadError(sid))
         let online = try XCTUnwrap(app.captureUpload(botID: bot.id, sessionID: sid))
-        await app.uploadPickedFiles([file], picked: online)
-        XCTAssertEqual(app.drafts(for: sid).last?.deviceFile?.path, "/Downloads/Brief.txt")
-        XCTAssertEqual(app.workspace.account?.cloud_storage?.worker_used_bytes, initial + 14)
+        await app.uploadPickedFiles([file, file, file], picked: online)
+        XCTAssertEqual(app.drafts(for: sid).compactMap(\.deviceFile).map(\.name), ["Brief.txt", "Brief (1).txt", "Brief (2).txt"])
+        XCTAssertNil(app.newChatDraft(for: sid)?.shell)
+        XCTAssertEqual(app.drafts(for: sid).last?.deviceFile?.path, "/Downloads/Brief (2).txt")
+        XCTAssertEqual(app.workspace.account?.cloud_storage?.worker_used_bytes, initial)
 
         let desktop = try XCTUnwrap(app.workspace.nodes.first { $0.id == "preview-mac" })
         let deleted = await app.deleteNode(desktop)
         XCTAssertTrue(deleted)
-        XCTAssertEqual(app.workspace.defaultUploadNodeID, "cloud")
+        XCTAssertEqual(app.workspace.defaultUploadNodeID, "")
         let sent = await app.send(bot: bot, conversation: sid, message: "", dispatch: false, agent: nil)
         XCTAssertTrue(sent)
         XCTAssertTrue(app.drafts(for: sid).isEmpty)
@@ -1347,10 +1350,8 @@ final class MobileExperienceTests: XCTestCase {
                 let older = try JSONSerialization.jsonObject(with: JSONEncoder().encode([notice]))
                 return (200, MockProtocol.json(["notifications": older, "pending_count": 1]))
             case "/api/v1/workspace":
-                return (200, MockProtocol.json(["cursor": "initial", "nodes": [["node_id": localID, "name": "Phone", "online": true, "engines": []]],
-                    "bots": [], "tasks": [], "projects": [], "groups": [], "skills": [], "workers": [], "sessions": [],
-                    "cloud_setup": ["auth_mode": "user_cli", "user_managed_models": true, "setup_required": false,
-                                    "onboarding_completed": true, "logged_in_count": 0]]))
+                return (200, MockProtocol.json(HostExample.first.merging(["cursor": "initial",
+                    "nodes": [HostExample.phone(localID)], "sessions": []]) { _, new in new }))
             default: XCTFail("Unexpected startup request"); return (500, Data())
             }
         }
@@ -1408,16 +1409,17 @@ final class MobileExperienceTests: XCTestCase {
         let session = try XCTUnwrap(app.session)
         await app.handleNotificationSignal(.ready, session: session)
         XCTAssertTrue(app.pendingWorkspace, "Ready must still catch up by cursor")
-        XCTAssertFalse(app.pendingCloud)
+        XCTAssertTrue(app.pendingNodes)
+        app.pendingNodes = false
         let event = try JSONDecoder().decode(WorkspaceEvent.self, from: MockProtocol.json([
-            "type": "node.updated", "event_id": "1", "resource_type": "node", "resource_id": "cloud",
+            "type": "node.updated", "event_id": "1", "resource_type": "node", "resource_id": localID,
             "user_id": "owner", "occurred_at": "", "payload": [:]]))
         await app.receiveWorkspaceEvent(event)
-        XCTAssertTrue(app.pendingCloud)
-        app.pendingCloud = false
+        XCTAssertTrue(app.pendingNodes)
+        app.pendingNodes = false
         await app.handleNotificationSignal(.disconnected, session: session)
         await app.handleNotificationSignal(.ready, session: session)
-        XCTAssertTrue(app.pendingCloud)
+        XCTAssertTrue(app.pendingNodes)
         app.resetWorkspace()
     }
 
@@ -1464,20 +1466,19 @@ final class MobileExperienceTests: XCTestCase {
         let localID = DeviceIdentity.id(installation: p.installationID, origin: Gateway.local, subject: subject)
         let lock = NSLock()
         var failHistory = false
-        let members = ["first", "second"].map { ["id": $0, "name": $0, "persona": "", "model": "", "thinking": "", "default_engine": ""] }
-        let sessions = [["id": "a", "bot_id": "first"], ["id": "b", "bot_id": "first"], ["id": "c", "bot_id": "second"]]
+        let members = [HostExample.bot, HostExample.other].map { ["id": $0, "name": $0, "persona": "", "model": "", "thinking": "", "default_engine": ""] }
+        let sessions = [["id": "a", "bot_id": HostExample.bot], ["id": "b", "bot_id": HostExample.bot], ["id": "c", "bot_id": HostExample.other]]
         MockProtocol.respond = { request in
             switch request.url?.path {
             case "/api/me": return (200, MockProtocol.json(["subject": subject, "user_id": subject]))
             case "/api/v1/nodes/register-device": return (201, Data())
-            case "/api/v1/workspace":
-                return (200, MockProtocol.json(["cursor": "same", "bots": members, "tasks": [], "projects": [], "groups": [],
+            case "/api/v1/workspace", "/api/v1/workspace/delta":
+                return (200, HostExample.workspace(["cursor": "same", "bots": members, "tasks": [], "projects": [], "groups": [],
                     "skills": [], "workers": [], "connectors": [], "sessions": sessions,
                     "nodes": [["node_id": localID, "name": "Device", "online": true, "engines": []]]]))
             case "/api/v1/workspace/streams": return (200, MockProtocol.json(["streams": []]))
-            case "/api/v1/workspace/delta": return (200, MockProtocol.json(["cursor": "same"]))
-            case "/api/v1/bots/first/sessions": return (200, MockProtocol.json(["items": Array(sessions.prefix(2))]))
-            case "/api/v1/bots/second/sessions": return (200, MockProtocol.json(["items": [sessions[2]]]))
+            case "/api/v1/bots/\(HostExample.bot)/sessions": return (200, MockProtocol.json(["items": Array(sessions.prefix(2))]))
+            case "/api/v1/bots/\(HostExample.other)/sessions": return (200, MockProtocol.json(["items": [sessions[2]]]))
             case "/api/v1/sessions/c/messages" where lock.withLock({ failHistory }):
                 throw URLError(.networkConnectionLost)
             case "/api/v1/sessions/a/messages", "/api/v1/sessions/b/messages", "/api/v1/sessions/c/messages":
@@ -1493,7 +1494,7 @@ final class MobileExperienceTests: XCTestCase {
         let delegate = SkiffNotificationDelegate()
         defer { center.delegate = previous }
         let click = expectation(description: "Notification completion on main before auth restore")
-        let linkA = "skiff://bot/first/session/a"
+        let linkA = "skiff://bot/\(HostExample.bot)/session/a"
         DispatchQueue.global().async {
             delegate.completeNotificationClick(userInfo: ["data": ["deep_link": linkA]],
                                                actionIdentifier: UNNotificationDefaultActionIdentifier) {
@@ -1505,7 +1506,7 @@ final class MobileExperienceTests: XCTestCase {
         await delegate.attach(app)
         XCTAssertNil(app.navigationRequest)
         await app.restore()
-        let a = Destination(id: "first", conversation: "a")
+        let a = Destination(id: HostExample.bot, conversation: "a")
         func waitFor(_ destination: Destination) async throws {
             for _ in 0..<50 where app.navigationRequest != destination {
                 try await Task.sleep(for: .milliseconds(30))
@@ -1514,9 +1515,9 @@ final class MobileExperienceTests: XCTestCase {
         }
         try await waitFor(a)
         await app.activateConversation("a")
-        let b = Destination(id: "first", conversation: "b")
+        let b = Destination(id: HostExample.bot, conversation: "b")
         _ = await app.perform {
-            await app.navigatePush("skiff://bot/first/session/b")
+            await app.navigatePush("skiff://bot/\(HostExample.bot)/session/b")
             XCTAssertEqual(app.navigationRequest, a, "A busy workspace leaves the visible destination untouched")
         }
         try await waitFor(b)
@@ -1525,10 +1526,10 @@ final class MobileExperienceTests: XCTestCase {
 
         await app.setSceneActive(false)
         lock.withLock { failHistory = true }
-        await app.navigatePush("skiff://bot/second/session/c")
+        await app.navigatePush("skiff://bot/\(HostExample.other)/session/c")
         XCTAssertEqual(app.navigationRequest, b)
         await app.setSceneActive(true)
-        try await waitFor(Destination(id: "second", conversation: "c"))
+        try await waitFor(Destination(id: HostExample.other, conversation: "c"))
         XCTAssertEqual(SkiffPushLink.payloadURL(["deepLink": linkA]), linkA)
         XCTAssertEqual(SkiffPushLink.payloadURL(["deep_link": linkA]), linkA)
         XCTAssertNil(app.error)
@@ -1600,12 +1601,11 @@ final class MobileExperienceTests: XCTestCase {
             switch request.url?.path {
             case "/api/me": return (200, MockProtocol.json(["subject": subject, "user_id": subject]))
             case "/api/v1/nodes/register-device": return (201, Data())
-            case "/api/v1/workspace":
-                let member = ["id": "b", "name": "Pai", "persona": "", "model": "", "thinking": "", "default_engine": ""]
-                return (200, MockProtocol.json(["cursor": "same", "bots": [member], "tasks": [], "projects": [], "groups": [],
-                    "skills": [], "workers": [], "connectors": [], "sessions": [["id": "s", "bot_id": "b", "unread_count": 1]],
+            case "/api/v1/workspace", "/api/v1/workspace/delta":
+                let member = ["id": HostExample.bot, "name": "Pai", "persona": "", "model": "", "thinking": "", "default_engine": ""]
+                return (200, HostExample.workspace(["cursor": "same", "bots": [member], "tasks": [], "projects": [], "groups": [],
+                    "skills": [], "workers": [], "connectors": [], "sessions": [["id": "s", "bot_id": HostExample.bot, "unread_count": 1]],
                     "nodes": [["node_id": localID, "name": "Device", "online": true, "engines": []]]]))
-            case "/api/v1/workspace/delta": return (200, MockProtocol.json(["cursor": "same"]))
             case "/api/v1/workspace/streams": return (200, MockProtocol.json(["streams": []]))
             case "/api/v1/sessions/s/read":
                 let attempt = lock.withLock { readAttempts += 1; return readAttempts }
@@ -1877,7 +1877,6 @@ final class PaiCoTests: XCTestCase {
         let lock = NSLock()
         var requests: [[String: Any]] = []
         var rows: [String: [String: Any]] = [:]
-        let member = ["id": "b", "name": "Ella", "persona": "", "model": "", "thinking": "", "default_engine": ""]
         var retryID = ""
         MockProtocol.respond = { request in
             let path = request.url?.path ?? ""
@@ -1893,23 +1892,26 @@ final class PaiCoTests: XCTestCase {
                 return (200, MockProtocol.json(["session_id": request.url!.deletingLastPathComponent().lastPathComponent]))
             }
             switch path {
+            case "/api/v1/bots/\(HostExample.bot)/connectors": return (200, MockProtocol.json([]))
             case "/api/me": return (200, MockProtocol.json(["subject": account, "user_id": account]))
             case "/api/v1/nodes/register-device": return (201, Data())
             case "/api/v1/transfers": return (200, MockProtocol.json([]))
             case "/api/v1/workspace":
-                return (200, MockProtocol.json(["cursor": "same", "bots": [member], "tasks": [], "projects": [], "groups": [],
-                    "skills": [], "workers": [], "sessions": [], "nodes": [["node_id": localID, "name": "Device", "online": true, "engines": []]]]))
+                return (200, MockProtocol.json(HostExample.chat(localID)))
             case "/api/v1/workspace/delta":
                 let ids = query(request.url?.query ?? "")["session_ids"]?.components(separatedBy: ",") ?? []
-                return (200, MockProtocol.json(["cursor": "same", "session_ids": ids, "sessions": lock.withLock { ids.compactMap { rows[$0] } }]))
-            case "/api/v1/bots/b/chat":
+                var delta = HostExample.chat(localID)
+                delta["session_ids"] = ids
+                delta["sessions"] = lock.withLock { ids.compactMap { rows[$0] } }
+                return (200, MockProtocol.json(delta))
+            case "/api/v1/bots/\(HostExample.bot)/chat":
                 let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: body(request)) as? [String: Any])
                 let id = try XCTUnwrap((fields["new_session_id"] ?? fields["session_id"]) as? String)
                 let text = try XCTUnwrap(fields["message"] as? String)
                 let key = try XCTUnwrap(fields["client_message_id"] as? String)
                 let attempt = lock.withLock { requests.append(fields); return requests.filter { $0["client_message_id"] as? String == key }.count }
                 if text == "conflict" { return (409, MockProtocol.json(["code": "SESSION_ID_CONFLICT"])) }
-                if text == "setup" { return (409, MockProtocol.json(["code": "CLOUD_AGENT_SETUP_REQUIRED"])) }
+                if text == "setup" { return (409, MockProtocol.json(["code": "HOST_AGENT_UNAVAILABLE"])) }
                 if text == "route" { return (409, MockProtocol.json(["execution_route": ["status": "offline", "message": "offline"]])) }
                 if ["INTENT_CONFLICT", "INTENT_CANCELED"].contains(text) { return (409, MockProtocol.json(["code": text])) }
                 if text == "persisted" {
@@ -1918,17 +1920,17 @@ final class PaiCoTests: XCTestCase {
                                                 "status": "sent", "turn_id": "attempt", "created_at": Conversation.now()]
                     let failure: [String: Any] = ["id": "failure-persisted", "role": "assistant", "content": "Unavailable",
                                                   "reply_to_message_id": text, "status": "failed", "turn_id": "attempt", "created_at": Conversation.now()]
-                    lock.withLock { rows[id] = ["id": id, "bot_id": "b", "status": "idle", "messages": [input, failure],
+                    lock.withLock { rows[id] = ["id": id, "bot_id": HostExample.bot, "status": "idle", "messages": [input, failure],
                                                 "title": text, "updated_at": Conversation.now()] }
                     return (503, MockProtocol.json(["session_id": id, "message_id": text, "code": "CLI_NOT_FOUND"]))
                 }
                 if let status = Int(text) { return (status, MockProtocol.json(["error": "unconfirmed"])) }
                 if text == "cancel" { throw URLError(.cancelled) }
                 if text == "timeout" { throw URLError(.timedOut) }
-                if attempt == 1 && text != "lost" { throw URLError(.notConnectedToInternet) }
+                if attempt == 1 && text != "lost" { return (409, MockProtocol.json(["code": "PAI_HOST_OFFLINE", "accepted": false])) }
                 let msg: [String: Any] = ["id": "m-" + key, "role": "user", "content": text, "client_message_id": key,
                                            "status": "sent", "created_at": Conversation.now()]
-                let row: [String: Any] = ["id": id, "bot_id": "b", "status": "idle", "messages": [msg],
+                let row: [String: Any] = ["id": id, "bot_id": HostExample.bot, "status": "idle", "messages": [msg],
                                           "title": text, "updated_at": Conversation.now()]
                 lock.withLock { rows[id] = row }
                 if text == "lost" { throw URLError(.networkConnectionLost) }
@@ -1940,6 +1942,7 @@ final class PaiCoTests: XCTestCase {
                            store: store, transport: MockProtocol.session(), storage: storage)
         await app.setSceneActive(false)
         await app.restore()
+        try await HostExample.connect(app)
         let bot = try XCTUnwrap(app.workspace.bots.first)
         func show<V: View>(_ content: V, app: AppState) {
             let root = NavigationStack { content }.environmentObject(prefs).environmentObject(app).environment(\.locale, prefs.locale)
@@ -1971,7 +1974,7 @@ final class PaiCoTests: XCTestCase {
             show(BotChat(bot: bot, requestedSession: id), app: app)
             try await capture(sceneName + "-Sending")
             await app.deliver(turn)
-            XCTAssertEqual(app.localSends.first?.failed, true)
+            XCTAssertEqual(app.localSends.first?.failure, .hostOffline)
             XCTAssertTrue(app.blocksFirstSend(id))
             try await capture(sceneName + "-Failed")
             let count = requests.count
@@ -1979,6 +1982,7 @@ final class PaiCoTests: XCTestCase {
             let offline = await app.retrySend(turn.id)
             XCTAssertFalse(offline)
             await app.networkAvailabilityChanged(true)
+            try await HostExample.connect(app)
             XCTAssertEqual(requests.count, count)
             XCTAssertTrue(app.localSends.first?.failed == true)
             async let retry = app.retrySend(turn.id)
@@ -1990,13 +1994,8 @@ final class PaiCoTests: XCTestCase {
             XCTAssertEqual(app.chatConversation(id)?.messages.filter { $0.user }.count, 1)
             XCTAssertEqual((requests.last! as NSDictionary), (requests[requests.count - 2] as NSDictionary))
             try await capture(sceneName + "-Confirmed")
-            let cloud = AppState(preferences: prefs, store: MemoryStore(), storage: storage)
-            await cloud.startPreview()
-            (cloud.endpoint as? PreviewRepository)?.previewCloud = PreviewCloudClient(configured: true)
-            cloud.cloudChanged()
-            show(ScrollView { CloudPanel().padding(16) }
-                .navigationTitle(prefs.text("云端模型", "Cloud models")).navigationBarTitleDisplayMode(.inline), app: cloud)
-            try await capture(sceneName + "-Cloud")
+            show(MemberInformation(bot: bot), app: app)
+            try await capture(sceneName + "-Host")
         }
         let id = try XCTUnwrap(app.conversations.first?.id)
         let slots = ["b", "a"].map { key in
@@ -2085,17 +2084,16 @@ final class PaiCoTests: XCTestCase {
         let release = DispatchSemaphore(value: 0)
         var requests: [[String: Any]] = []
         var rows: [String: [String: Any]] = [:]
-        let member = ["id": "b", "name": "Bot", "persona": "", "model": "", "thinking": "", "default_engine": ""]
         MockProtocol.respond = { request in
             switch request.url?.path {
             case "/api/me": return (200, MockProtocol.json(["subject": account, "user_id": account]))
             case "/api/v1/nodes/register-device": return (201, Data())
             case "/api/v1/transfers": return (200, MockProtocol.json([]))
             case "/api/v1/workspace":
-                return (200, MockProtocol.json(["cursor": "same", "bots": [member], "tasks": [], "projects": [], "groups": [], "skills": [], "workers": [], "sessions": [], "nodes": [["node_id": localID, "name": "Device", "online": true, "engines": []]]]))
+                return (200, MockProtocol.json(HostExample.chat(localID)))
             case "/api/v1/workspace/delta":
                 let ids = request.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "session_ids" })?.value }?.components(separatedBy: ",") ?? []
-                return (200, MockProtocol.json(["cursor": "same", "session_ids": ids, "sessions": lock.withLock { ids.compactMap { rows[$0] } }]))
+                return (200, MockProtocol.json(["host_schema_version": 1, "cursor": "same", "session_ids": ids, "sessions": lock.withLock { ids.compactMap { rows[$0] } }]))
             case let path? where path.hasSuffix("/messages"):
                 let sent = try XCTUnwrap(lock.withLock { requests.last })
                 let id = try XCTUnwrap(sent["session_id"] as? String)
@@ -2106,7 +2104,7 @@ final class PaiCoTests: XCTestCase {
                 XCTAssertEqual(query, [URLQueryItem(name: "client_message_id", value: key)])
                 lookup.fulfill()
                 return (200, MockProtocol.json(["items": [], "has_more": false]))
-            case "/api/v1/bots/b/chat":
+            case "/api/v1/bots/\(HostExample.bot)/chat":
                 let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: body(request)) as? [String: Any])
                 let count = lock.withLock { requests.append(fields); return requests.count }
                 let initial = fields["new_session_id"] as? String
@@ -2121,7 +2119,7 @@ final class PaiCoTests: XCTestCase {
                 if count == 5 { return (502, Data()) }
                 let msg: [String: Any] = ["id": "m\(count)", "role": "user", "content": fields["message"]!,
                                           "client_message_id": fields["client_message_id"]!, "status": count == 2 ? "sent" : "queued"]
-                var row: [String: Any] = ["id": id, "bot_id": "b", "status": "running", "active_turn_id": "turn", "updated_at": Conversation.now()]
+                var row: [String: Any] = ["id": id, "bot_id": HostExample.bot, "status": "running", "active_turn_id": "turn", "updated_at": Conversation.now()]
                 lock.withLock {
                     row["messages"] = ((rows[id]?["messages"] as? [[String: Any]]) ?? []) + [msg]
                     rows[id] = row
@@ -2135,6 +2133,7 @@ final class PaiCoTests: XCTestCase {
         let app = AppState(preferences: prefs, gateway: try Gateway(Gateway.local, clientID: Gateway.localClientID), store: store, transport: MockProtocol.session(), storage: storage)
         await app.setSceneActive(false)
         await app.restore()
+        try await HostExample.connect(app)
         let bot = try XCTUnwrap(app.workspace.bots.first)
         let id = try XCTUnwrap(app.newChat(bot.id))
         app.setDraftText("First", sessionID: id)
@@ -2223,13 +2222,13 @@ final class PaiCoTests: XCTestCase {
             case "/api/v1/nodes/register-device": return (201, Data())
             case "/api/v1/transfers": return (200, MockProtocol.json([]))
             case "/api/v1/workspace":
-                return (200, MockProtocol.json(["cursor": "same", "bots": [["id":"b","name":"Bot","persona":"","model":"","thinking":"","default_engine":""]], "tasks": [], "projects": [], "groups": [], "skills": [], "workers": [], "sessions": [], "nodes": [["node_id":localID,"name":"Device","online":true,"engines":[]]]]))
-            case "/api/v1/bots/b/sessions":
+                return (200, MockProtocol.json(HostExample.chat(localID)))
+            case "/api/v1/bots/\(HostExample.bot)/sessions":
                 let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: body(request)) as? [String: Any])
                 let id = try XCTUnwrap(fields["session_id"] as? String)
                 lock.withLock { createCount += 1; sessionID = id }
                 reached.fulfill(); _ = release.wait(timeout: .now() + 10)
-                return (201, MockProtocol.json(["id": id, "bot_id": "b"]))
+                return (201, MockProtocol.json(["id": id, "bot_id": HostExample.bot]))
             case "/api/v1/attachments":
                 let count = lock.withLock { uploadCount += 1; return uploadCount }
                 XCTAssertTrue(String(decoding: body(request), as: UTF8.self).contains(lock.withLock { sessionID }))
@@ -2240,7 +2239,7 @@ final class PaiCoTests: XCTestCase {
                 let id = request.url?.lastPathComponent
                 lock.withLock { remoteAttachments.removeAll { $0["id"] as? String == id } }
                 return (204, Data())
-            case "/api/v1/bots/b/chat":
+            case "/api/v1/bots/\(HostExample.bot)/chat":
                 let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: body(request)) as? [String: Any])
                 XCTAssertEqual(fields["session_id"] as? String, lock.withLock { sessionID })
                 XCTAssertNil(fields["new_session_id"])
@@ -2248,12 +2247,12 @@ final class PaiCoTests: XCTestCase {
                 XCTAssertEqual(fields["attachment_ids"] as? [String], ["a3"])
                 let message: [String: Any] = ["id": "m1", "role": "user", "content": "", "status": "queued", "attachments": lock.withLock { remoteAttachments }]
                 let id = lock.withLock { remoteAttachments.removeAll(); remoteMessages = [message]; return sessionID }
-                return (202, MockProtocol.json(["session_id": id, "message_id": "m1", "queued": true, "session": ["id": id, "bot_id": "b"], "message": message]))
+                return (202, MockProtocol.json(["session_id": id, "message_id": "m1", "queued": true, "session": ["id": id, "bot_id": HostExample.bot], "message": message]))
             case "/api/v1/workspace/delta":
                 return lock.withLock {
                     let rows: [[String: Any]] = remoteAttachments.isEmpty && remoteMessages.isEmpty ? [] :
-                        [["id": sessionID, "bot_id": "b", "draft_attachments": remoteAttachments, "messages": remoteMessages]]
-                    return (200, MockProtocol.json(["cursor":"same","session_ids":[sessionID],"sessions":rows]))
+                        [["id": sessionID, "bot_id": HostExample.bot, "draft_attachments": remoteAttachments, "messages": remoteMessages]]
+                    return (200, MockProtocol.json(["host_schema_version":1,"cursor":"same","session_ids":[sessionID],"sessions":rows]))
                 }
             default: XCTFail("Unexpected request \(request.url?.path ?? "")"); return (500, Data())
             }
@@ -2262,6 +2261,7 @@ final class PaiCoTests: XCTestCase {
         let app = AppState(preferences: prefs, gateway: try Gateway(Gateway.local, clientID: Gateway.localClientID), store: store, transport: MockProtocol.session(), storage: storage)
         await app.setSceneActive(false)
         await app.restore()
+        try await HostExample.connect(app)
         let bot = try XCTUnwrap(app.workspace.bots.first)
         let id = try XCTUnwrap(app.newChat(bot.id))
         await app.activateConversation(id)
@@ -2581,7 +2581,7 @@ final class PaiCoTests: XCTestCase {
         let store = MemoryStore()
         store.session = .init(token: "fixture", email: "fixture@example.test", expiresAt: .distantFuture, origin: Gateway.local)
         let localID = DeviceIdentity.id(installation: prefs.installationID, origin: Gateway.local, subject: key)
-        let owner = Bot(id: "member", name: "Owner")
+        let owner = Bot(id: HostExample.bot, name: "Owner")
         let row = Connector(id: "hook", bot_id: owner.id, kind: .webhook, name: "Release", enabled: true,
                             configured: true, status: "configured", config: .init(inbound_enabled: true, outbound_enabled: false))
         let wire = try XCTUnwrap(try JSONSerialization.jsonObject(with: JSONEncoder().encode(row)) as? [String: Any])
@@ -2591,17 +2591,17 @@ final class PaiCoTests: XCTestCase {
         MockProtocol.respond = { req in
             let path = req.url!.path
             if path.contains("/connectors") || path.hasSuffix("/close") { lock.withLock { paths.append((req.httpMethod ?? "") + " " + path) } }
-            let base = "/api/v1/bots/member/connectors"
+            let base = "/api/v1/bots/\(HostExample.bot)/connectors"
             switch path {
             case "/api/me": return (200, MockProtocol.json(["subject": key, "user_id": key]))
             case "/api/v1/nodes/register-device": return (201, Data())
             case "/api/v1/transfers": return (200, MockProtocol.json([]))
-            case "/api/v1/workspace":
+            case "/api/v1/workspace", "/api/v1/workspace/delta":
                 let bot = try JSONSerialization.jsonObject(with: JSONEncoder().encode(owner))
                 var payload: [String: Any] = ["bots": [bot], "nodes": [["node_id": localID, "name":"Phone", "online":true, "engines":[]]],
-                                               "sessions": [["bot_id":"member","id":"s","connector_kind":"webhook","title":"History"]]]
+                                               "sessions": [["bot_id":HostExample.bot,"id":"s","connector_kind":"webhook","title":"History"]]]
                 for key in ["projects","groups","tasks","skills","workers","connectors"] { payload[key] = [] }
-                return (200, MockProtocol.json(payload))
+                return (200, HostExample.workspace(payload))
             case base where req.httpMethod == "GET": return (200, MockProtocol.json([wire]))
             case base:
                 if lock.withLock({ lostCreate }) { return (503, Data()) }
@@ -2615,7 +2615,7 @@ final class PaiCoTests: XCTestCase {
             case base + "/hook/rotate-secret":
                 XCTAssertEqual(try JSONSerialization.jsonObject(with: body(req)) as? [String:String], ["inbound_secret":"provider-secret"])
                 return (200, MockProtocol.json(wire.merging(["inbound_secret":"provider-secret"]) { _, new in new }))
-            case "/api/v1/sessions/s/close": return (200, MockProtocol.json(["id":"s","bot_id":"member","connector_kind":"webhook","closed_at":"2026-12-01T12:00:00Z"]))
+            case "/api/v1/sessions/s/close": return (200, MockProtocol.json(["id":"s","bot_id":HostExample.bot,"connector_kind":"webhook","closed_at":"2026-12-01T12:00:00Z"]))
             default: XCTFail("Unexpected path: " + path); return (500, Data())
             }
         }
@@ -2664,15 +2664,15 @@ final class PaiCoTests: XCTestCase {
             case "/api/v1/nodes/register-device": return (201, Data())
             case "/api/v1/transfers": return (200, MockProtocol.json([]))
             case "/notifications/stream": return (503, Data())
-            case "/api/v1/workspace":
+            case "/api/v1/workspace", "/api/v1/workspace/delta":
                 let current = lock.withLock { snapshots += 1; return status }
-                var bot = Bot(id:"member", name:"Owner")
+                var bot = Bot(id:HostExample.bot, name:"Owner")
                 bot.connectors = [Connector(id:"im", bot_id:bot.id, kind:.wechat, name:"Release", enabled:true, configured:true,
                                             status:current, config:.init(bot_id:"account", has_secret:true))]
                 var snapshot: [String:Any] = ["bots":try JSONSerialization.jsonObject(with: JSONEncoder().encode([bot])),
                                                "nodes":[["node_id":localID,"name":"Phone","online":true,"engines":[]]]]
                 for key in ["tasks","projects","groups","skills","workers","sessions","connectors"] { snapshot[key] = [] }
-                return (200, MockProtocol.json(snapshot))
+                return (200, HostExample.workspace(snapshot))
             default: XCTFail("Unexpected request: " + (request.url?.path ?? "")); return (500, Data())
             }
         }
@@ -2680,15 +2680,15 @@ final class PaiCoTests: XCTestCase {
         let app = AppState(preferences:prefs, gateway:try Gateway(Gateway.local, clientID:Gateway.localClientID), store:store,
                            transport:MockProtocol.session(), notificationTransport:MockProtocol.session(), storage:storage)
         await app.restore()
-        XCTAssertEqual(app.memberConnectors("member").first?.status, "connecting")
+        XCTAssertEqual(app.memberConnectors(HostExample.bot).first?.status, "connecting")
         lock.withLock { status = "connected" }
         let event = try JSONDecoder().decode(WorkspaceEvent.self, from: MockProtocol.json([
             "event_id":"im-update","type":"connector.updated","user_id":"account","resource_type":"connector","resource_id":"im",
             "occurred_at":Conversation.now(),"payload":["operation":"update"]
         ]))
         await app.receiveWorkspaceEvent(event)
-        for _ in 0..<60 where app.memberConnectors("member").first?.status != "connected" { try await Task.sleep(for: .milliseconds(50)) }
-        XCTAssertEqual(app.memberConnectors("member").first?.status, "connected")
+        for _ in 0..<60 where app.memberConnectors(HostExample.bot).first?.status != "connected" { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertEqual(app.memberConnectors(HostExample.bot).first?.status, "connected")
         XCTAssertEqual(lock.withLock { snapshots }, 2)
         await app.setSceneActive(false)
     }
@@ -3134,7 +3134,8 @@ final class PaiCoTests: XCTestCase {
         let vault = MemoryStore()
         vault.session = .init(token: "fixture", email: "fixture@example.test", expiresAt: .distantFuture, origin: gateway.origin)
         let localID = DeviceIdentity.id(installation: p.installationID, origin: gateway.origin, subject: "fixture")
-        let task = try XCTUnwrap(ScheduledTask.preview(chinese: false).first)
+        var task = try XCTUnwrap(ScheduledTask.preview(chinese: false).first)
+        task.executor_bot_id = HostExample.bot
         let sessionID = try XCTUnwrap(task.session_id)
         let chat = Conversation(id: sessionID, botID: task.executor_bot_id)
         var requested: [String] = []
@@ -3148,7 +3149,7 @@ final class PaiCoTests: XCTestCase {
             case ("GET", "/api/me"): return (200, MockProtocol.json(["subject": "fixture", "user_id": "account"]))
             case ("POST", "/api/v1/nodes/register-device"): return (200, Data())
             case ("GET", "/api/v1/transfers"): return (200, MockProtocol.json([]))
-            case ("GET", "/api/v1/workspace"):
+            case ("GET", "/api/v1/workspace"), ("GET", "/api/v1/workspace/delta"):
                 var snapshot: [String: Any] = [
                     "nodes": [["node_id": localID, "name": "Local", "online": true, "engines": []]],
                     "bots": try raw([Bot(id: task.executor_bot_id, name: task.executor_bot_name)]),
@@ -3156,7 +3157,7 @@ final class PaiCoTests: XCTestCase {
                     "schedule_limits": ["max_active": 7, "min_interval_hours": 12]
                 ]
                 for key in ["tasks", "projects", "groups", "skills", "workers", "connectors"] { snapshot[key] = [] }
-                return (200, MockProtocol.json(snapshot))
+                return (200, HostExample.workspace(snapshot))
             case ("PATCH", "/api/v1/schedules/" + task.id):
                 let data = try JSONSerialization.jsonObject(with: body(request)) as? [String: Bool]
                 XCTAssertEqual(data, ["enabled": false])
@@ -3212,12 +3213,12 @@ final class PaiCoTests: XCTestCase {
             case "/api/v1/nodes/register-device": return (200, Data())
             case "/api/v1/transfers": return (200, MockProtocol.json([]))
             case "/notifications/stream": return (503, Data()) // No ready/reconnect snapshot can mask the domain event.
-            case "/api/v1/workspace":
+            case "/api/v1/workspace", "/api/v1/workspace/delta":
                 var payload: [String: Any] = ["nodes": [["node_id": nodeID, "name": "Local", "online": true, "engines": []]]]
                 for key in ["bots", "tasks", "projects", "groups", "skills", "workers", "sessions", "connectors"] { payload[key] = [] }
                 let current = lock.withLock { snapshotCount += 1; return schedules }
                 payload["schedules"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(current))
-                return (200, MockProtocol.json(payload))
+                return (200, HostExample.workspace(payload))
             default: XCTFail("Unexpected request: \(request.url?.path ?? "")"); return (500, Data())
             }
         }
@@ -3426,10 +3427,10 @@ final class PaiCoTests: XCTestCase {
             switch path {
             case "/api/me": return (200, MockProtocol.json(["subject": "fixture", "user_id": "fixture"]))
             case "/api/v1/nodes/register-device": return (201, Data())
-            case "/api/v1/workspace":
+            case "/api/v1/workspace", "/api/v1/workspace/delta":
                 var payload: [String: Any] = ["nodes": [["node_id": localID, "name": "Isolated device", "online": true, "engines": []]]]
                 for name in ["bots", "projects", "groups", "tasks", "skills", "workers", "sessions", "connectors"] { payload[name] = [] }
-                return (200, MockProtocol.json(payload))
+                return (200, HostExample.workspace(payload))
             case "/api/v1/transfers": return (200, MockProtocol.json([]))
             default: XCTFail("Unexpected path: \(path)"); return (500, Data())
             }
@@ -3745,12 +3746,12 @@ final class PaiCoTests: XCTestCase {
             case "/api/v1/nodes/register-device": return (201, Data())
             case "/api/v1/transfers": return (200, MockProtocol.json([]))
             case "/api/v1/workspace":
-                let member = ["id": "b","name": "Bot","persona": "","model": "","thinking": "","default_engine": ""]
-                let sessions = ["s", "second"].map { ["id": $0,"bot_id": "b"] }
-                return (200, MockProtocol.json(["cursor": "same","bots": [member],"tasks": [],"projects": [],"groups": [],"skills": [],
+                let member = ["id": HostExample.bot,"name": "Bot","persona": "","model": "","thinking": "","default_engine": ""]
+                let sessions = ["s", "second"].map { ["id": $0,"bot_id": HostExample.bot] }
+                return (200, HostExample.workspace(["cursor": "same","bots": [member],"tasks": [],"projects": [],"groups": [],"skills": [],
                                                "workers": [],"connectors": [],"sessions": sessions,
                                                "nodes": [["node_id":localID,"name":"Device","online":true,"engines":[]]]]))
-            case "/api/v1/bots/b/chat":
+            case "/api/v1/bots/\(HostExample.bot)/chat":
                 let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: body(request)) as? [String: Any])
                 let id = try XCTUnwrap(fields["session_id"] as? String)
                 let message = try XCTUnwrap(fields["message"] as? String)
@@ -3759,11 +3760,11 @@ final class PaiCoTests: XCTestCase {
                 if message == "First" { started.fulfill(); _ = release.wait(timeout: .now() + 5) }
                 if message == "Queued followup" {
                     return (202, MockProtocol.json(["session_id": id, "message_id": "queued", "queued": true,
-                        "session": ["id": id, "bot_id": "b", "active_turn_id": "remote", "status": "running"],
+                        "session": ["id": id, "bot_id": HostExample.bot, "active_turn_id": "remote", "status": "running"],
                         "message": ["id": "queued", "role": "user", "content": message, "status": "queued"]]))
                 }
                 return (200, MockProtocol.json(["session_id": id, "text": "Reply"]))
-            case "/api/v1/workspace/delta": return (200, MockProtocol.json(["cursor": "same"]))
+            case "/api/v1/workspace/delta": return (200, MockProtocol.json(["host_schema_version": 1, "cursor": "same"]))
             default: XCTFail("Unexpected request"); return (500, Data())
             }
         }
@@ -3771,6 +3772,7 @@ final class PaiCoTests: XCTestCase {
                            store: store, transport: MockProtocol.session(), storage: storage)
         await app.setSceneActive(false)
         await app.restore()
+        try await HostExample.connect(app)
         let bot = try XCTUnwrap(app.workspace.bots.first)
         app.setDraftText("First", sessionID: "s")
         let first = Task { await app.send(bot: bot, conversation: "s", message: "First", dispatch: false, agent: nil) }
@@ -3797,7 +3799,7 @@ final class PaiCoTests: XCTestCase {
         func event(_ kind: String, seq: Int) throws -> WorkspaceEvent {
             try JSONDecoder().decode(WorkspaceEvent.self, from: MockProtocol.json([
                 "event_id": String(seq), "type": "chat.stream." + kind, "user_id": subject, "resource_type": "session",
-                "resource_id": "s", "occurred_at": Conversation.now(), "payload": ["session_id": "s","bot_id": "b","turn_id": "remote","seq": seq]
+                "resource_id": "s", "occurred_at": Conversation.now(), "payload": ["session_id": "s","bot_id": HostExample.bot,"turn_id": "remote","seq": seq]
             ]))
         }
         await app.receiveWorkspaceEvent(try event("start", seq: 0))
@@ -3813,11 +3815,11 @@ final class PaiCoTests: XCTestCase {
         store.session = .init(token: "fixture", email: "fixture@example.test", expiresAt: .distantFuture, origin: Gateway.local)
         let subject = UUID().uuidString
         let localID = DeviceIdentity.id(installation: p.installationID, origin: Gateway.local, subject: subject)
-        let collaboration = ["id": "job", "kind": "ask", "from_bot_id": "a", "to_bot_id": "b",
+        let collaboration = ["id": "job", "kind": "ask", "from_bot_id": HostExample.other, "to_bot_id": HostExample.bot,
                              "origin_session_id": "origin", "target_session_id": "target", "title": "Review", "status": "running"]
         let card: [String: Any] = ["kind": "bot-collaboration", "collaboration": collaboration]
         let message: [String: Any] = ["id": "original-card", "role": "assistant", "content": "", "question_card": card]
-        let members = ["a", "b"].map { ["id": $0, "name": $0, "persona": "", "model": "", "thinking": "", "default_engine": ""] }
+        let members = [HostExample.other, HostExample.bot].map { ["id": $0, "name": $0, "persona": "", "model": "", "thinking": "", "default_engine": ""] }
         var fullReads = 0
         var calls: [String] = []
         MockProtocol.respond = { request in
@@ -3827,11 +3829,11 @@ final class PaiCoTests: XCTestCase {
             case "/api/v1/transfers": return (200, MockProtocol.json([]))
             case "/api/v1/workspace":
                 fullReads += 1
-                let sessions: [[String: Any]] = [["id": "origin","bot_id": "a","messages": [message]],
-                                                  ["id": "target","bot_id": "b","source_bot_id": "a","collaboration_id": "job"],
-                                                  ["id": "worker-wait","bot_id": "a","status": "running","needs_you": true,
+                let sessions: [[String: Any]] = [["id": "origin","bot_id": HostExample.other,"messages": [message]],
+                                                  ["id": "target","bot_id": HostExample.bot,"source_bot_id": HostExample.other,"collaboration_id": "job"],
+                                                  ["id": "worker-wait","bot_id": HostExample.other,"status": "running","needs_you": true,
                                                    "workers": [["id": "waiting-worker","status": "waiting_user"]]]]
-                return (200, MockProtocol.json(["cursor": "before","bots": members,"sessions": sessions,"collaborations": [collaboration],
+                return (200, HostExample.workspace(["cursor": "before","bots": members,"sessions": sessions,"collaborations": [collaboration],
                                                 "tasks": [],"projects": [],"groups": [],"skills": [],"workers": [],"connectors": [],
                                                 "nodes": [["node_id": localID, "name": "Device", "online": true, "engines": []]]]))
             case "/api/v1/collaborations/job/cancel":
@@ -3840,9 +3842,9 @@ final class PaiCoTests: XCTestCase {
                 calls.append("cancel")
                 return (200, MockProtocol.json(["status": "canceled"]))
             case "/api/v1/workspace/delta":
-                XCTAssertEqual(request.url?.query, "since=before&message_limit=48")
+                XCTAssertEqual(request.url?.query, "since=before&message_limit=30")
                 calls.append("delta")
-                return (200, MockProtocol.json(["cursor": "after","collaborations": [collaboration.merging(["status": "canceled"]) { _, new in new }]]))
+                return (200, MockProtocol.json(["host_schema_version": 1, "cursor": "after","collaborations": [collaboration.merging(["status": "canceled"]) { _, new in new }]]))
             default: XCTFail("Unexpected request"); return (500, Data())
             }
         }
@@ -4052,7 +4054,7 @@ final class PaiCoTests: XCTestCase {
         let gateway = try Gateway(Gateway.local, clientID: Gateway.localClientID)
         vault.session = .init(token: "fixture", email: "fixture@example.test", expiresAt: .distantFuture, origin: gateway.origin)
         let localID = DeviceIdentity.id(installation: p.installationID, origin: gateway.origin, subject: "fixture")
-        let notice = UserNotification.preview(resourceID: "member", name: "Member")
+        let notice = UserNotification.preview(resourceID: HostExample.bot, name: "Member")
         func raw<T: Encodable>(_ value: T) throws -> Any {
             try JSONSerialization.jsonObject(with: JSONEncoder().encode(value))
         }
@@ -4067,10 +4069,10 @@ final class PaiCoTests: XCTestCase {
             case ("POST", "/api/v1/nodes/register-device"): return (200, Data())
             case ("GET", "/api/v1/nodes"): return (200, MockProtocol.json(nodes))
             case ("GET", "/api/v1/transfers"): return (200, MockProtocol.json([]))
-            case ("GET", "/api/v1/workspace"):
-                var payload: [String: Any] = ["bots": try raw([Bot(id: "member", name: "Member")]), "nodes": nodes, "notifications": try raw([notice])]
+            case ("GET", "/api/v1/workspace"), ("GET", "/api/v1/workspace/delta"):
+                var payload: [String: Any] = ["bots": try raw([Bot(id: HostExample.bot, name: "Member")]), "nodes": nodes, "notifications": try raw([notice])]
                 for name in ["tasks", "projects", "groups", "skills", "workers", "sessions", "connectors"] { payload[name] = [] }
-                return (200, MockProtocol.json(payload))
+                return (200, HostExample.workspace(payload))
             case ("GET", "/api/v1/notifications"):
                 XCTAssertEqual(request.url?.query, "status=pending")
                 requested.append("list")
@@ -4081,10 +4083,10 @@ final class PaiCoTests: XCTestCase {
             case ("POST", "/api/v1/notifications/preview-failure/dismiss"):
                 requested.append("dismiss")
                 return (200, try JSONEncoder().encode(dismissed))
-            case ("DELETE", "/api/v1/bots/member"):
+            case ("DELETE", "/api/v1/bots/\(HostExample.bot)"):
                 XCTAssertEqual(request.url?.query, "async=1")
                 requested.append("delete")
-                return (202, MockProtocol.json(["status": "accepted", "bot_id": "member", "bot_name": "Member"]))
+                return (202, MockProtocol.json(["status": "accepted", "bot_id": HostExample.bot, "bot_name": "Member"]))
             default: XCTFail("Unexpected request: \(method) \(path)"); return (500, Data())
             }
         }
@@ -4097,7 +4099,7 @@ final class PaiCoTests: XCTestCase {
         await app.refreshNotifications()
         await app.retryNotification(notice)
         XCTAssertEqual(app.pendingNotificationActions, [notice.id])
-        XCTAssertTrue(app.deletingBotIDs.contains("member"))
+        XCTAssertTrue(app.deletingBotIDs.contains(HostExample.bot))
         func event<T: Encodable>(_ type: String, _ payload: T) throws -> WorkspaceEvent {
             try JSONDecoder().decode(WorkspaceEvent.self, from: MockProtocol.json([
                 "event_id": UUID().uuidString, "type": type, "user_id": "account",
@@ -4115,12 +4117,12 @@ final class PaiCoTests: XCTestCase {
         let bot = try XCTUnwrap(app.workspace.bots.first)
         let accepted = await app.deleteBot(bot)
         XCTAssertTrue(accepted)
-        XCTAssertTrue(app.deletingBotIDs.contains("member"))
+        XCTAssertTrue(app.deletingBotIDs.contains(HostExample.bot))
         XCTAssertTrue(app.workspace.bots.contains(bot), "Acceptance is not completion")
         app.applyNotificationEvent(try event("notification.created", notice))
         XCTAssertTrue(app.hasPendingNotifications)
         XCTAssertTrue(app.deletingBotIDs.isEmpty)
-        let toast = OperationToast(kind: "bot.delete", title: "已删除", title_en: "Deleted", message: "完成", message_en: "Done", resource_type: "bot", resource_id: "member", resource_name: "Member", resolved_notification_id: notice.id)
+        let toast = OperationToast(kind: "bot.delete", title: "已删除", title_en: "Deleted", message: "完成", message_en: "Done", resource_type: "bot", resource_id: HostExample.bot, resource_name: "Member", resolved_notification_id: notice.id)
         app.applyNotificationEvent(try event("toast", toast))
         XCTAssertFalse(app.hasPendingNotifications)
         XCTAssertTrue(app.workspace.bots.isEmpty)
@@ -4242,12 +4244,12 @@ final class PaiCoTests: XCTestCase {
         let localID = DeviceIdentity.id(installation: p.installationID, origin: gateway.origin, subject: "fixture")
         let oldDate = ISO8601DateFormatter().string(from: Date.now.addingTimeInterval(-48 * 3600))
         var sessions = [
-            Conversation(id: "ordinary", botID: "member"),
-            Conversation(id: "reply", botID: "member"),
-            Conversation(id: "unread", botID: "member"),
-            Conversation(id: "status", botID: "member", status: "running", lastMessageAt: oldDate),
-            Conversation(id: "attention", botID: "member"),
-            Conversation(id: "flag", botID: "member")
+            Conversation(id: "ordinary", botID: HostExample.bot),
+            Conversation(id: "reply", botID: HostExample.bot),
+            Conversation(id: "unread", botID: HostExample.bot),
+            Conversation(id: "status", botID: HostExample.bot, status: "running", lastMessageAt: oldDate),
+            Conversation(id: "attention", botID: HostExample.bot),
+            Conversation(id: "flag", botID: HostExample.bot)
         ]
         let readBegan = expectation(description: "The visible chat already started acknowledging read")
         MockProtocol.respond = { request in
@@ -4264,41 +4266,41 @@ final class PaiCoTests: XCTestCase {
                 Thread.sleep(forTimeInterval: 0.2)
                 sessions[2].markRead()
                 return (204, Data())
-            case "/api/v1/workspace":
-                let member: [String: Any] = ["id": "member", "name": "Member", "persona": "", "model": "", "thinking": "", "default_node_id": NSNull(), "default_engine": ""]
+            case "/api/v1/workspace", "/api/v1/workspace/delta":
+                let member: [String: Any] = ["id": HostExample.bot, "name": "Member", "persona": "", "model": "", "thinking": "", "default_node_id": NSNull(), "default_engine": ""]
                 let raw = try JSONSerialization.jsonObject(with: JSONEncoder().encode(sessions))
                 var payload: [String: Any] = ["bots": [member], "nodes": nodes, "sessions": raw]
                 for name in ["projects", "groups", "tasks", "skills", "workers", "connectors"] { payload[name] = [] }
-                return (200, MockProtocol.json(payload))
+                return (200, HostExample.workspace(payload))
             default: XCTFail("Closing a tab must not issue a server mutation: \(request.url?.path ?? "")"); return (500, Data())
             }
         }
         let app = AppState(preferences: p, gateway: gateway, store: store, transport: MockProtocol.session(), storage: storage)
         await app.setSceneActive(false)
         await app.restore()
-        XCTAssertEqual(app.sidebarConversations(for: "member").count, 4)
+        XCTAssertEqual(app.sidebarConversations(for: HostExample.bot).count, 4)
         var tabs = SessionTabs()
-        let ordinary = SessionTab(botID: "member", sessionID: "ordinary")
+        let ordinary = SessionTab(botID: HostExample.bot, sessionID: "ordinary")
         for session in sessions { tabs.open(SessionTab(botID: session.botID, sessionID: session.id)) }
         tabs.open(ordinary)
         XCTAssertTrue(tabs.close(ordinary, in: app))
         XCTAssertEqual(tabs.active?.sessionID, "reply")
         for tab in tabs.entries { XCTAssertTrue(tabs.close(tab, in: app, confirmed: true)) }
-        XCTAssertTrue(app.sidebarConversations(for: "member").isEmpty)
-        XCTAssertEqual(app.conversations(for: "member").count, sessions.count)
+        XCTAssertTrue(app.sidebarConversations(for: HostExample.bot).isEmpty)
+        XCTAssertEqual(app.conversations(for: HostExample.bot).count, sessions.count)
         await app.refresh()
-        XCTAssertTrue(app.sidebarConversations(for: "member").isEmpty, "An identical snapshot must not restore a closed session")
+        XCTAssertTrue(app.sidebarConversations(for: HostExample.bot).isEmpty, "An identical snapshot must not restore a closed session")
 
         let restored = AppState(preferences: Preferences(defaults: storage.defaults), gateway: gateway,
                                 store: store, transport: MockProtocol.session(), notificationTransport: MockProtocol.session(), storage: storage)
         await restored.setSceneActive(false)
         await restored.restore()
-        XCTAssertEqual(restored.sidebarConversations(for: "member").count, 4)
+        XCTAssertEqual(restored.sidebarConversations(for: HostExample.bot).count, 4)
         XCTAssertFalse(storage.defaults.dictionaryRepresentation().keys.contains { $0.hasPrefix("chat.collapsed.") })
         for session in sessions { XCTAssertTrue(restored.collapseConversation(session.id, confirmed: true)) }
-        XCTAssertEqual(restored.conversations(for: "member").count, sessions.count)
+        XCTAssertEqual(restored.conversations(for: HostExample.bot).count, sessions.count)
         restored.revealConversation("ordinary")
-        XCTAssertEqual(restored.sidebarConversations(for: "member").map(\.id), ["ordinary"])
+        XCTAssertEqual(restored.sidebarConversations(for: HostExample.bot).map(\.id), ["ordinary"])
         XCTAssertTrue(restored.collapseConversation("ordinary"))
 
         // New activity releases local suppression. The finished row competes for a history slot.
@@ -4308,25 +4310,25 @@ final class PaiCoTests: XCTestCase {
         sessions[4].needs_you = true
         sessions[5].unread_count = 1
         await restored.refresh()
-        XCTAssertEqual(Set(restored.sidebarConversations(for: "member").map(\.id)), ["reply", "unread", "attention", "flag"])
-        XCTAssertEqual(restored.conversations(for: "member").count, sessions.count)
+        XCTAssertEqual(Set(restored.sidebarConversations(for: HostExample.bot).map(\.id)), ["reply", "unread", "attention", "flag"])
+        XCTAssertEqual(restored.conversations(for: HostExample.bot).count, sessions.count)
         XCTAssertTrue(restored.collapseConversation("reply"))
-        XCTAssertTrue(restored.sidebarConversations(for: "member").contains { $0.id == "status" })
+        XCTAssertTrue(restored.sidebarConversations(for: HostExample.bot).contains { $0.id == "status" })
         await restored.setSceneActive(true)
         let activation = Task { await restored.activateConversation("unread") }
         await fulfillment(of: [readBegan], timeout: 2)
         XCTAssertTrue(restored.collapseConversation("unread", confirmed: true))
         await activation.value
         await restored.setSceneActive(false)
-        XCTAssertFalse(restored.sidebarConversations(for: "member").contains { $0.id == "unread" }, "A delayed read acknowledgement is not new activity")
+        XCTAssertFalse(restored.sidebarConversations(for: HostExample.bot).contains { $0.id == "unread" }, "A delayed read acknowledgement is not new activity")
         await restored.refresh()
-        XCTAssertFalse(restored.sidebarConversations(for: "member").contains { $0.id == "unread" })
+        XCTAssertFalse(restored.sidebarConversations(for: HostExample.bot).contains { $0.id == "unread" })
         let reopened = AppState(preferences: Preferences(defaults: storage.defaults), gateway: gateway,
                                 store: store, transport: MockProtocol.session(), storage: storage)
         await reopened.setSceneActive(false)
         await reopened.restore()
-        XCTAssertEqual(reopened.sidebarConversations(for: "member").count, 4)
-        XCTAssertFalse(reopened.sidebarConversations(for: "member").contains { $0.id == "status" })
+        XCTAssertEqual(reopened.sidebarConversations(for: HostExample.bot).count, 4)
+        XCTAssertFalse(reopened.sidebarConversations(for: HostExample.bot).contains { $0.id == "status" })
     }
 
     @MainActor func testHistoryDeletionConfirmationExplainsEachStatusAndDraft() async throws {
@@ -4564,11 +4566,11 @@ final class PaiCoTests: XCTestCase {
             case ("POST", "/api/v1/nodes/register-device"): return (200, Data())
             case ("GET", "/api/v1/nodes"): return (200, MockProtocol.json(nodes))
             case ("GET", "/api/v1/transfers"): return (200, MockProtocol.json([]))
-            case ("GET", "/api/v1/workspace"):
-                let bot = Bot(id: "secretary", name: "Secretary", kind: "secretary", skill_ids: [hidden.id])
+            case ("GET", "/api/v1/workspace"), ("GET", "/api/v1/workspace/delta"):
+                let bot = Bot(id: HostExample.bot, name: "Secretary", kind: "secretary", skill_ids: [hidden.id])
                 var payload: [String: Any] = ["bots": try raw([bot]), "nodes": nodes, "skills": try raw([hidden, manual] + [personal].compactMap { $0 })]
                 for key in ["projects", "groups", "tasks", "workers", "sessions", "connectors"] { payload[key] = [] }
-                return (200, MockProtocol.json(payload))
+                return (200, HostExample.workspace(payload))
             case ("GET", "/api/v1/recommended-skills"):
                 calls.append("list")
                 return (200, try JSONEncoder().encode([catalog(detail: false)]))
@@ -4606,7 +4608,7 @@ final class PaiCoTests: XCTestCase {
         await app.restore()
         XCTAssertTrue(app.signedIn)
         XCTAssertEqual(app.workspace.skills.map(\.id), [manual.id])
-        XCTAssertTrue(app.workspace.botDetails["secretary"]?.skills.isEmpty == true)
+        XCTAssertTrue(app.workspace.botDetails[HostExample.bot]?.skills.isEmpty == true)
         XCTAssertEqual(app.workspace.bots[0].skill_ids, [])
         XCTAssertNil(app.workspace.skillContent[hidden.id])
 
@@ -5025,7 +5027,7 @@ final class PaiCoTests: XCTestCase {
                 "used_bytes": sentEvent ? 42 : 1, "free_bytes": sentEvent ? 58 : 99
             ]]))
             case "/api/v1/nodes/register-device": return (200, Data())
-            case "/api/v1/workspace":
+            case "/api/v1/workspace", "/api/v1/workspace/delta":
                 snapshotCount += 1
                 var nodes = [["node_id": localID, "name": "Local", "online": true, "engines": []] as [String: Any]]
                 if sentEvent { nodes.append(["node_id": "peer", "name": "New peer", "online": true, "engines": []]) }
@@ -5033,8 +5035,9 @@ final class PaiCoTests: XCTestCase {
                 payload["schedules"] = sentEvent ? scheduleJSON : []
                 payload["schedule_limits"] = ["max_active": 20, "min_interval_hours": 12]
                 for name in ["bots", "projects", "groups", "tasks", "skills", "workers", "sessions", "connectors"] { payload[name] = [] }
-                return (200, MockProtocol.json(payload))
+                return (200, HostExample.workspace(payload))
             case "/api/v1/transfers": return (200, MockProtocol.json([]))
+            case "/api/v1/workspace/streams": return (200, MockProtocol.json(["streams": []]))
             case "/notifications/stream":
                 if !sentEvent {
                     sentEvent = true
@@ -5449,7 +5452,7 @@ final class PaiCoTests: XCTestCase {
         let store = MemoryStore()
         store.session = .init(token: "fixture", email: "fixture@example.test", expiresAt: .distantFuture, origin: Gateway.local)
         let localID = DeviceIdentity.id(installation: p.installationID, origin: Gateway.local, subject: "fixture")
-        var agents: [[String: Any]] = [["id": "manual", "engine": "codex", "name": "Codex", "command": "", "enabled": true, "auth_status": "authenticated", "ready": true]]
+        var agents: [[String: Any]] = [["id": HostExample.other, "engine": "codex", "name": "Codex", "command": "", "enabled": true, "auth_status": "authenticated", "ready": true]]
         var engine: Any = NSNull()
         var patchCount = 0
         var scans = 0
@@ -5459,7 +5462,7 @@ final class PaiCoTests: XCTestCase {
             case "/api/logout": return (200, Data())
             case "/api/me": return (200, MockProtocol.json(["subject": "fixture", "user_id": "owner"]))
             case "/api/v1/nodes/register-device": return (200, Data())
-            case "/api/v1/workspace":
+            case "/api/v1/workspace", "/api/v1/workspace/delta":
                 let node: [String: Any] = ["node_id": "mac", "name": "Mac", "online": true, "engines": ["codex"], "device_type": "desktop", "supports_agents": true, "default_worker_engine": engine, "agents": agents, "agent_probes": [
                     ["engine": "codex", "found": true, "runnable": true, "available": true, "status": "available",
                      "models": [["id": "external/model", "is_default": true, "supported_thinking_levels": ["off"]]]],
@@ -5468,7 +5471,7 @@ final class PaiCoTests: XCTestCase {
                 let local: [String: Any] = ["node_id": localID, "name": "Local", "online": true, "engines": []]
                 var payload: [String: Any] = ["nodes": [node, local]]
                 for name in ["bots", "projects", "groups", "tasks", "skills", "workers", "sessions", "connectors"] { payload[name] = [] }
-                return (200, MockProtocol.json(payload))
+                return (200, HostExample.workspace(payload))
             case "/api/v1/transfers": return (200, MockProtocol.json([]))
             case "/api/v1/nodes/mac":
                 XCTAssertEqual(request.httpMethod, "PATCH")
@@ -5491,7 +5494,7 @@ final class PaiCoTests: XCTestCase {
                     ["engine": "codex", "found": true, "runnable": true, "status": "available"],
                     ["engine": "zcode", "found": true, "runnable": true, "status": "available"]
                 ]]))
-            case "/api/v1/nodes/mac/agents/manual":
+            case "/api/v1/nodes/mac/agents/\(HostExample.other)":
                 XCTAssertEqual(request.httpMethod, "PATCH")
                 let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: body(request)) as? [String: Any])
                 if let enabled = fields["enabled"] as? Bool {
@@ -5512,6 +5515,9 @@ final class PaiCoTests: XCTestCase {
         let app = AppState(preferences: p, gateway: try Gateway(Gateway.local, clientID: Gateway.localClientID), store: store, transport: MockProtocol.session())
         await app.setSceneActive(false)
         await app.restore()
+        let hosts = try XCTUnwrap(app.hosts)
+        XCTAssertTrue(hosts.receive(.ready, from: try XCTUnwrap(hosts.account)))
+        try await app.reload(refreshNodes: true)
         let mac = try XCTUnwrap(app.workspace.nodes.first { $0.id == "mac" })
         XCTAssertNil(mac.default_worker_engine)
         XCTAssertEqual(mac.defaultWorkerCandidates.map(\.engine), ["codex"])
@@ -5573,12 +5579,12 @@ final class PaiCoTests: XCTestCase {
             case "/api/logout": return (200, Data())
             case "/api/me": return (200, MockProtocol.json(["subject": "fixture", "user_id": "owner"]))
             case "/api/v1/nodes/register-device": return (200, Data())
-            case "/api/v1/workspace":
-                let bot: [String: Any] = ["id": "bot", "name": "Bot", "persona": "", "model": "", "thinking": "", "default_node_id": "mac", "default_engine": "", "last_node_id": "mac", "last_engine": "gemini", "worker_model": "", "worker_thinking": "low"]
-                let session: [String: Any] = ["id": "session", "bot_id": "bot", "title": "Task", "status": "idle", "unread_count": 0, "has_unread": false, "needs_you": !handled, "messages": messages]
+            case "/api/v1/workspace", "/api/v1/workspace/delta":
+                let bot: [String: Any] = ["id": HostExample.bot, "name": "Bot", "persona": "", "model": "", "thinking": "", "default_node_id": "mac", "default_engine": "", "last_node_id": "mac", "last_engine": "gemini", "worker_model": "", "worker_thinking": "low"]
+                let session: [String: Any] = ["id": "session", "bot_id": HostExample.bot, "title": "Task", "status": "idle", "unread_count": 0, "has_unread": false, "needs_you": !handled, "messages": messages]
                 var payload: [String: Any] = ["bots": [bot], "sessions": [session], "nodes": [["node_id": localID, "name": "Local", "online": true, "engines": [], "device_type": "ios", "supports_agents": false], ["node_id": "mac", "name": "Mac", "online": true, "engines": ["codex"], "supports_agents": true, "device_type": "desktop"]]]
                 for name in ["projects", "groups", "tasks", "skills", "workers", "connectors"] { payload[name] = [] }
-                return (200, MockProtocol.json(payload))
+                return (200, HostExample.workspace(payload))
             case "/api/v1/transfers": return (200, MockProtocol.json([]))
             case "/api/v1/sessions/session/execution":
                 XCTAssertEqual(request.httpMethod, "POST")
@@ -5608,12 +5614,13 @@ final class PaiCoTests: XCTestCase {
         let app = AppState(preferences: p, gateway: try Gateway(Gateway.local, clientID: Gateway.localClientID), store: store, transport: MockProtocol.session())
         await app.setSceneActive(false)
         await app.restore()
+        try await HostExample.connect(app)
         let bot = try XCTUnwrap(app.workspace.bots.first)
         XCTAssertEqual(bot.last_node_id, "mac")
         XCTAssertEqual(bot.last_engine, "gemini")
         XCTAssertNil(bot.fields["worker_model"])
         XCTAssertNil(bot.fields["worker_thinking"])
-        let worker = try decoder.decode(Worker.self, from: MockProtocol.json(["id": "w", "bot_id": "bot", "task": "task", "status": "queued", "node_id": "mac", "engine": "codex", "log_summary": "", "model": "external/model", "thinking": "low"]))
+        let worker = try decoder.decode(Worker.self, from: MockProtocol.json(["id": "w", "bot_id": HostExample.bot, "task": "task", "status": "queued", "node_id": "mac", "engine": "codex", "log_summary": "", "model": "external/model", "thinking": "low"]))
         XCTAssertEqual(worker.model, "external/model")
         XCTAssertEqual(worker.thinking, "low")
         let missing = await app.confirmExecution(sessionID: "session", nodeID: localID)
@@ -6596,7 +6603,7 @@ final class PaiCoTests: XCTestCase {
         let lock = NSLock()
         var sent: [String: Any] = [:]
         var row: [String: Any] = [:]
-        let ella = Bot(id: "ella", name: "Ella", kind: "secretary")
+        let ella = Bot(id: HostExample.bot, name: "Ella", kind: "secretary")
         MockProtocol.respond = { request in
             switch request.url?.path {
             case "/api/me": return (200, MockProtocol.json(["subject": account, "user_id": account]))
@@ -6604,12 +6611,12 @@ final class PaiCoTests: XCTestCase {
             case "/api/v1/transfers": return (200, MockProtocol.json([]))
             case "/api/v1/workspace":
                 let bots = try JSONSerialization.jsonObject(with: JSONEncoder().encode([ella]))
-                return (200, MockProtocol.json(["cursor": "c1", "bots": bots, "tasks": [], "projects": [], "groups": [], "skills": [], "workers": [], "sessions": [], "nodes": [["node_id": localID, "name": "Device", "online": true, "engines": []]]]))
+                return (200, HostExample.workspace(["cursor": "c1", "bots": bots, "tasks": [], "projects": [], "groups": [], "skills": [], "workers": [], "sessions": [], "nodes": [["node_id": localID, "name": "Device", "online": true, "engines": []]]]))
             case "/api/v1/workspace/delta":
                 return lock.withLock {
-                    (200, MockProtocol.json(["cursor": "c2", "session_ids": [row["id"]].compactMap { $0 }, "sessions": row.isEmpty ? [] : [row]]))
+                    (200, MockProtocol.json(["host_schema_version": 1, "cursor": "c2", "session_ids": [row["id"]].compactMap { $0 }, "sessions": row.isEmpty ? [] : [row]]))
                 }
-            case "/api/v1/bots/ella/chat":
+            case "/api/v1/bots/\(HostExample.bot)/chat":
                 XCTAssertEqual(request.httpMethod, "POST")
                 let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: body(request)) as? [String: Any])
                 let id = try XCTUnwrap(fields["new_session_id"] as? String)
@@ -6628,6 +6635,7 @@ final class PaiCoTests: XCTestCase {
                            store: vault, transport: MockProtocol.session(), storage: storage)
         await app.setSceneActive(false)
         await app.restore()
+        try await HostExample.connect(app)
         let old = try XCTUnwrap(app.newChat(ella.id))
         app.setDraftText("Existing draft", sessionID: old)
         let result = await app.createMember(description: "  Review designs  ")
@@ -7292,12 +7300,12 @@ final class PaiCoTests: XCTestCase {
             switch (request.httpMethod, request.url?.path) {
             case ("GET", "/api/me"): return (200, MockProtocol.json(["subject": "fixture", "user_id": "owner"]))
             case ("POST", "/api/v1/nodes/register-device"): return (200, Data())
-            case ("GET", "/api/v1/workspace"):
+            case ("GET", "/api/v1/workspace"), ("GET", "/api/v1/workspace/delta"):
                 let node: [String: Any] = ["node_id": "desk", "name": "Mac", "alias": alias, "online": true, "engines": ["codex"], "device_type": "desktop", "default_worker_engine": "codex"]
                 let local: [String: Any] = ["node_id": localID, "name": "Local", "online": true, "engines": []]
                 var payload: [String: Any] = ["nodes": [node, local]]
                 for name in ["bots", "projects", "groups", "tasks", "skills", "workers", "sessions", "connectors"] { payload[name] = [] }
-                return (200, MockProtocol.json(payload))
+                return (200, HostExample.workspace(payload))
             case ("GET", "/api/v1/transfers"): return (200, MockProtocol.json([]))
             case ("PATCH", "/api/v1/nodes/desk"):
                 let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: body(request)) as? [String: String])
@@ -7518,14 +7526,14 @@ final class PaiCoTests: XCTestCase {
             case "/api/me": return (200, MockProtocol.json(["subject": key, "user_id": key]))
             case "/api/v1/nodes/register-device": return (201, Data())
             case "/api/v1/transfers": return (200, MockProtocol.json([]))
-            case "/api/v1/workspace":
-                let member: [String: Any] = ["id": "member", "name": "Member", "persona": "", "model": "", "thinking": "", "default_node_id": NSNull(), "default_engine": ""]
+            case "/api/v1/workspace", "/api/v1/workspace/delta":
+                let member: [String: Any] = ["id": HostExample.bot, "name": "Member", "persona": "", "model": "", "thinking": "", "default_node_id": NSNull(), "default_engine": ""]
                 var card = QuestionCard(kind: "project-relation", title: "Confirm", name: "Project", description: "Review", fields: [], relation: proposal())
                 card.task_id = "task"; card.activity_id = "message"
                 let raw = try JSONSerialization.jsonObject(with: JSONEncoder().encode(card))
-                var payload: [String: Any] = ["bots": [member], "nodes": [["node_id": localID, "name": "Device", "online": true, "engines": []]], "sessions": [["id": "session", "bot_id": "member", "needs_you": pending, "messages": [["id": "message", "role": "assistant", "content": "Confirm", "question_card": raw, "card_status": pending ? NSNull() : (stale ? "expired" : "confirmed") as Any]]]]]
+                var payload: [String: Any] = ["bots": [member], "nodes": [["node_id": localID, "name": "Device", "online": true, "engines": []]], "sessions": [["id": "session", "bot_id": HostExample.bot, "needs_you": pending, "messages": [["id": "message", "role": "assistant", "content": "Confirm", "question_card": raw, "card_status": pending ? NSNull() : (stale ? "expired" : "confirmed") as Any]]]]]
                 for name in ["projects", "groups", "tasks", "skills", "workers", "connectors"] { payload[name] = [] }
-                return (200, MockProtocol.json(payload))
+                return (200, HostExample.workspace(payload))
             case "/api/v1/sessions/session/project-relation":
                 let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: body(request)) as? [String: String])
                 XCTAssertEqual(fields, ["task_id": "task", "activity_id": "message", "proposal_id": proposal().proposal_id, "choice": activeChoice])
@@ -7568,13 +7576,13 @@ final class PaiCoTests: XCTestCase {
             case "/api/me": return (200, MockProtocol.json(["subject": key, "user_id": key]))
             case "/api/v1/nodes/register-device": return (201, Data())
             case "/api/v1/transfers": return (200, MockProtocol.json([]))
-            case "/api/v1/workspace":
-                let member: [String: Any] = ["id": "member", "name": "Member", "persona": "", "model": "", "thinking": "", "default_node_id": NSNull(), "default_engine": ""]
+            case "/api/v1/workspace", "/api/v1/workspace/delta":
+                let member: [String: Any] = ["id": HostExample.bot, "name": "Member", "persona": "", "model": "", "thinking": "", "default_node_id": NSNull(), "default_engine": ""]
                 let raw = try JSONSerialization.jsonObject(with: JSONEncoder().encode(decision))
                 let message: [String: Any] = ["id": "message", "role": "assistant", "content": "", "question_card": ["kind": "worker-decision", "worker_decision": raw, "task_id": "task", "activity_id": "message"], "card_status": cardStatus as Any? ?? NSNull()]
-                var payload: [String: Any] = ["bots": [member], "nodes": [["node_id": localID, "name": "Device", "online": true, "engines": []]], "sessions": [["id": "session", "bot_id": "member", "needs_you": cardStatus == nil, "messages": [message]]]]
+                var payload: [String: Any] = ["bots": [member], "nodes": [["node_id": localID, "name": "Device", "online": true, "engines": []]], "sessions": [["id": "session", "bot_id": HostExample.bot, "needs_you": cardStatus == nil, "messages": [message]]]]
                 for name in ["projects", "groups", "tasks", "skills", "workers", "connectors"] { payload[name] = [] }
-                return (200, MockProtocol.json(payload))
+                return (200, HostExample.workspace(payload))
             case "/api/v1/sessions/session/worker-decision":
                 XCTAssertEqual(request.httpMethod, "POST")
                 let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: body(request)) as? [String: String])
@@ -7630,11 +7638,11 @@ final class PaiCoTests: XCTestCase {
             case "/api/me": return (200, MockProtocol.json(["subject": key, "user_id": key]))
             case "/api/v1/nodes/register-device": return (201, Data())
             case "/api/v1/transfers": return (200, MockProtocol.json([]))
-            case "/api/v1/workspace":
+            case "/api/v1/workspace", "/api/v1/workspace/delta":
                 if failSnapshot { return (503, Data()) }
-                let member: [String: Any] = ["id": "member", "name": "Member", "persona": "", "model": "", "thinking": "", "default_node_id": NSNull(), "default_engine": ""]
+                let member: [String: Any] = ["id": HostExample.bot, "name": "Member", "persona": "", "model": "", "thinking": "", "default_node_id": NSNull(), "default_engine": ""]
                 let workers: [[String: Any]] = ids.map { id in
-                    ["id": id, "status": statuses[id]!, "bot_id": "member", "task": "Task", "node_id": "mac", "engine": "codex", "log_summary": "", "session_id": "session"]
+                    ["id": id, "status": statuses[id]!, "bot_id": HostExample.bot, "task": "Task", "node_id": "mac", "engine": "codex", "log_summary": "", "session_id": "session"]
                 }
                 var messages: [[String: Any]] = ids.map { id in
                     ["id": "message-" + id, "role": "assistant", "content": "Task"]
@@ -7646,13 +7654,13 @@ final class PaiCoTests: XCTestCase {
                     "title": "Review", "summary": "Continue?", "options": [["id": "continue", "label": "Continue"]]
                 ]]
                 if statuses["waiting"] == "canceled" { messages[2]["card_status"] = "canceled" }
-                let session: [String: Any] = ["id": "session", "bot_id": "member",
+                let session: [String: Any] = ["id": "session", "bot_id": HostExample.bot,
                     "status": statuses.values.contains(where: { ["queued", "running"].contains($0) }) ? "running" : "idle",
                     "needs_you": statuses["waiting"] == "waiting_user", "messages": messages]
                 var payload: [String: Any] = ["bots": [member], "nodes": [["node_id": localID, "name": "Device", "online": true, "engines": []]],
                                               "sessions": [session], "workers": workers]
                 for name in ["projects", "groups", "tasks", "skills", "connectors"] { payload[name] = [] }
-                return (200, MockProtocol.json(payload))
+                return (200, HostExample.workspace(payload))
             case "/api/v1/workers/queued/cancel", "/api/v1/workers/running/cancel", "/api/v1/workers/waiting/cancel":
                 let id = try XCTUnwrap(request.url?.pathComponents.dropLast().last)
                 XCTAssertEqual(request.httpMethod, "POST")
@@ -7972,13 +7980,13 @@ final class PaiCoTests: XCTestCase {
             case "/api/v1/nodes/register-device": return (201, Data())
             case "/api/v1/nodes": return (200, MockProtocol.json([["node_id": localID, "name": "Device", "online": true, "engines": [], "device_type": "ios"]]))
             case "/api/v1/transfers": return (200, MockProtocol.json([]))
-            case "/api/v1/workspace":
-                let member: [String: Any] = ["id": "member", "name": "Member", "persona": "", "model": "", "thinking": "", "default_node_id": NSNull(), "default_engine": ""]
+            case "/api/v1/workspace", "/api/v1/workspace/delta":
+                let member: [String: Any] = ["id": HostExample.bot, "name": "Member", "persona": "", "model": "", "thinking": "", "default_node_id": NSNull(), "default_engine": ""]
                 let attachments = try JSONSerialization.jsonObject(with: JSONEncoder().encode([file]))
                 let messages: [[String: Any]] = bound ? [["id": "message", "role": "user", "content": "", "attachments": attachments, "status": retried ? "sent" : "failed", "error": retried ? "" : "model unavailable"]] : []
-                var payload: [String: Any] = ["bots": [member], "sessions": [["id": "session", "bot_id": "member", "title": "New", "messages": messages, "draft_attachments": uploaded > 0 && !bound ? attachments : []]], "nodes": [["node_id": localID, "name": "Device", "online": true, "engines": [], "device_type": "ios"]]]
+                var payload: [String: Any] = ["bots": [member], "sessions": [["id": "session", "bot_id": HostExample.bot, "title": "New", "messages": messages, "draft_attachments": uploaded > 0 && !bound ? attachments : []]], "nodes": [["node_id": localID, "name": "Device", "online": true, "engines": [], "device_type": "ios"]]]
                 for name in ["projects", "groups", "tasks", "skills", "workers", "connectors"] { payload[name] = [] }
-                return (200, MockProtocol.json(payload))
+                return (200, HostExample.workspace(payload))
             case "/api/v1/attachments":
                 uploaded += 1
                 if uploaded == 2 { inflight.fulfill(); Thread.sleep(forTimeInterval: 0.3) }
@@ -7987,7 +7995,7 @@ final class PaiCoTests: XCTestCase {
                 return (201, try JSONEncoder().encode(value))
             case "/api/v1/attachments/file-2":
                 deleted.append("file-2"); return (204, Data())
-            case "/api/v1/bots/member/chat":
+            case "/api/v1/bots/\(HostExample.bot)/chat":
                 let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: body(request)) as? [String: Any])
                 XCTAssertEqual(fields["message"] as? String, "")
                 XCTAssertEqual(fields["session_id"] as? String, "session")
@@ -8006,7 +8014,7 @@ final class PaiCoTests: XCTestCase {
         var first: AppState? = AppState(preferences: p, gateway: try Gateway(Gateway.local, clientID: Gateway.localClientID), store: store, transport: MockProtocol.session())
         await first?.setSceneActive(false); await first?.restore()
         let input = AppState.UploadInput(bytes: Data("test".utf8), filename: "draft.txt", mime: "text/plain")
-        await first?.uploadAttachments([input], botID: "member", sessionID: "session")
+        await first?.uploadAttachments([input], botID: HostExample.bot, sessionID: "session")
         first?.setDraftText("unfinished", sessionID: "session")
         await first?.setSceneActive(false) // Flush the coalesced edit before recreating the app.
         XCTAssertTrue(defaults.persistentDomain(forName: key)?.contains(where: { entry in
@@ -8016,9 +8024,10 @@ final class PaiCoTests: XCTestCase {
         first = nil
         let app = AppState(preferences: p, gateway: try Gateway(Gateway.local, clientID: Gateway.localClientID), store: store, transport: MockProtocol.session())
         await app.setSceneActive(false); await app.restore()
+        try await HostExample.connect(app)
         XCTAssertEqual(app.drafts(for: "session").first?.attachment, file)
         XCTAssertEqual(app.draftText(for: "session"), "unfinished")
-        let uploadTask = Task { await app.uploadAttachments([input], botID: "member", sessionID: "session") }
+        let uploadTask = Task { await app.uploadAttachments([input], botID: HostExample.bot, sessionID: "session") }
         await fulfillment(of: [inflight], timeout: 5)
         let pending = try XCTUnwrap(app.drafts(for: "session").first { $0.attachment == nil })
         await app.cancelAttachment(pending, sessionID: "session")
@@ -8224,11 +8233,12 @@ final class PaiCoTests: XCTestCase {
             case "/api/me": return (200, MockProtocol.json(["subject": "fixture", "user_id": "owner"]))
             case "/api/v1/nodes/register-device": return (200, Data())
             case "/api/v1/transfers": return (200, MockProtocol.json([]))
-            case "/api/v1/workspace":
+            case "/api/v1/workspace", "/api/v1/workspace/delta":
                 snapshots += 1
                 var payload: [String: Any] = ["nodes": [["node_id": localID, "name": "Local", "online": online, "engines": []]]]
                 for name in ["bots", "projects", "groups", "tasks", "skills", "workers", "sessions", "connectors"] { payload[name] = [] }
-                return (200, MockProtocol.json(payload))
+                return (200, HostExample.workspace(payload))
+            case "/api/v1/workspace/streams": return (200, MockProtocol.json(["streams": []]))
             case "/notifications/stream": streams += 1; return (503, Data())
             default: return (500, Data())
             }
@@ -8383,10 +8393,9 @@ final class PlatformChatDefaultsTests: XCTestCase {
         let store = MemoryStore()
         store.session = .init(token: "fixture", email: "fixture@example.test", expiresAt: .distantFuture, origin: gateway.origin)
         let localID = DeviceIdentity.id(installation: prefs.installationID, origin: gateway.origin, subject: "fixture")
-        let bot = Bot(id: "bot", name: "Bot")
+        let bot = Bot(id: HostExample.bot, name: "Bot")
         var chat = Conversation(id: "chat", botID: bot.id); chat.chatEngine = "agy"
         chat.messages = [.init(user: false, content: "Previous message")]
-        var cloud = cloud; cloud.agents?[1].enabled = false
         let lock = NSLock()
         var requests = 0
 
@@ -8400,12 +8409,12 @@ final class PlatformChatDefaultsTests: XCTestCase {
             case "/api/v1/chat-resources":
                 lock.withLock { requests += 1 }
                 return (200, MockProtocol.json(["accounts": []]))
-            case "/api/v1/workspace":
-                var snapshot: [String: Any] = ["nodes": try raw([cloud, Node(node_id: localID, name: "Local", online: true, engines: [])]), "bots": try raw([bot]), "sessions": try raw([chat])]
+            case "/api/v1/workspace", "/api/v1/workspace/delta":
+                var snapshot: [String: Any] = ["nodes": try raw([Node(node_id: localID, name: "Local", online: true, engines: [])]), "bots": try raw([bot]), "sessions": try raw([chat])]
                 for key in ["tasks", "projects", "groups", "skills", "workers", "connectors"] { snapshot[key] = [] }
-                return (200, MockProtocol.json(snapshot))
+                return (200, HostExample.workspace(snapshot))
             case "/api/v1/sessions/chat/messages": return (200, MockProtocol.json(["items": try raw(chat.messages)]))
-            case "/api/v1/bots/bot/chat": return (409, MockProtocol.json(["code": "SESSION_ENGINE_UNAVAILABLE", "error": detail]))
+            case "/api/v1/bots/\(HostExample.bot)/chat": return (409, MockProtocol.json(["code": "SESSION_ENGINE_UNAVAILABLE", "error": detail]))
             default: XCTFail("Unexpected request: \(request.url?.path ?? "")"); return (500, Data())
             }
         }
@@ -8413,6 +8422,7 @@ final class PlatformChatDefaultsTests: XCTestCase {
         let app = AppState(preferences: prefs, gateway: gateway, store: store, transport: MockProtocol.session(), storage: storage)
         await app.setSceneActive(false)
         await app.restore()
+        try await HostExample.connect(app)
         await app.activateConversation(chat.id)
         app.setDraftText("Keep this draft", sessionID: chat.id)
         let sent = await app.send(bot: bot, conversation: chat.id, message: "Keep this draft", dispatch: false, agent: nil)
@@ -8423,9 +8433,9 @@ final class PlatformChatDefaultsTests: XCTestCase {
         XCTAssertEqual(app.conversations.first?.messages, chat.messages)
         XCTAssertEqual(app.draftText(for: chat.id), "Keep this draft")
         XCTAssertEqual(app.error as? SkiffError, .sessionEngineUnavailable(detail))
-        XCTAssertEqual(prefs.message(try XCTUnwrap(app.error)), "当前平台默认对话智能体暂不可用，请稍后重试或联系管理员。")
+        XCTAssertEqual(prefs.message(try XCTUnwrap(app.error)), "当前设备的对话智能体暂不可用，请稍后重试。")
         prefs.language = .en
-        XCTAssertEqual(prefs.message(try XCTUnwrap(app.error)), "The platform’s default chat agent is temporarily unavailable. Try again later or contact your administrator.")
+        XCTAssertEqual(prefs.message(try XCTUnwrap(app.error)), "The chat agent on this device is unavailable. Try again later.")
         XCTAssertEqual(lock.withLock { requests }, 0)
         await app.signOut()
     }
@@ -9386,7 +9396,7 @@ final class WorkspaceDeltaStreamTests: XCTestCase {
         store.session = .init(token: "fixture", email: "fixture@example.test", expiresAt: .distantFuture, origin: Gateway.local)
         let subject = "fixture-subject"
         let localID = DeviceIdentity.id(installation: preferences.installationID, origin: Gateway.local, subject: subject)
-        let bot = Bot(id: "b", name: "Member")
+        let bot = Bot(id: HostExample.bot, name: "Member")
         var server = Conversation(id: "s", botID: bot.id, title: "Queue", status: "running")
         server.active_turn_id = "old-turn"; server.chatEngine = "codex"
         var initial = ChatMessage(id: "first", user: true, content: "First")
@@ -9417,12 +9427,12 @@ final class WorkspaceDeltaStreamTests: XCTestCase {
                 case "/api/v1/nodes/register-device": return (201, Data())
                 case "/api/v1/transfers": return (200, MockProtocol.json([]))
                 case "/api/v1/workspace":
-                    return (200, MockProtocol.json(["cursor": "fixture", "bots": try raw([bot]), "tasks": [], "projects": [], "groups": [],
+                    return (200, HostExample.workspace(["cursor": "fixture", "bots": try raw([bot]), "tasks": [], "projects": [], "groups": [],
                         "skills": [], "workers": [], "connectors": [], "sessions": try raw([server]),
                         "nodes": [["node_id": localID, "name": "Device", "online": true, "engines": []]]]))
                 case "/api/v1/workspace/delta":
-                    return (200, MockProtocol.json(["cursor": "fixture", "session_ids": ["s"], "sessions": try raw([server])]))
-                case "/api/v1/bots/b/chat":
+                    return (200, MockProtocol.json(["host_schema_version": 1, "cursor": "fixture", "session_ids": ["s"], "sessions": try raw([server])]))
+                case "/api/v1/bots/\(HostExample.bot)/chat":
                     let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: body(request)) as? [String: Any])
                     XCTAssertEqual(fields["delivery"] as? String, "queue")
                     let text = try XCTUnwrap(fields["message"] as? String)
@@ -9486,6 +9496,7 @@ final class WorkspaceDeltaStreamTests: XCTestCase {
                            store: store, transport: MockProtocol.session(), storage: storage)
         await app.setSceneActive(false)
         await app.restore()
+        try await HostExample.connect(app)
         func session() throws -> Conversation { try XCTUnwrap(app.conversations.first { $0.id == "s" }) }
         XCTAssertTrue(try session().foregroundBusy)
         await app.stopAll(sessionID: "s")
@@ -9863,8 +9874,8 @@ final class WorkspaceDeltaStreamTests: XCTestCase {
             case "/api/me": return (200, MockProtocol.json(["subject": "fixture", "user_id": "account"]))
             case "/api/v1/transfers": return (200, MockProtocol.json([]))
             case "/notifications/stream": return (503, Data())
-            case "/api/v1/workspace":
-                return (200, MockProtocol.json(["bots": try raw([bot]), "sessions": try raw([conversation]),
+            case "/api/v1/workspace", "/api/v1/workspace/delta":
+                return (200, HostExample.workspace(["bots": try raw([bot]), "sessions": try raw([conversation]),
                     "nodes": [["node_id": localID, "name": "Phone", "online": true, "engines": []]],
                     "tasks": [], "projects": [], "groups": [], "skills": [], "workers": []]))
             case "/api/v1/bots/" + botID + "/sessions":
@@ -10040,43 +10051,49 @@ final class WorkspaceDeltaStreamTests: XCTestCase {
             case "/api/me": return (200, MockProtocol.json(["subject": "fixture", "user_id": "account"]))
             case "/api/v1/nodes/register-device": return (200, Data())
             case "/api/v1/transfers": return (200, MockProtocol.json([]))
-            case "/notifications/stream": return (503, Data())
-            case "/api/v1/workspace?message_limit=48":
-                let bot = Bot(id: "b", name: "Bot")
+            case "/api/v1/workspace/streams": return (200, MockProtocol.json(["streams": []]))
+            case "/api/v1/workspace?message_limit=30":
+                let bot = Bot(id: HostExample.bot, name: "Bot")
                 let bots = try JSONSerialization.jsonObject(with: JSONEncoder().encode([bot]))
-                return (200, MockProtocol.json(["cursor": "c1", "bots": bots, "projects": [], "groups": [], "skills": [], "tasks": [],
-                    "workers": [], "connectors": [], "nodes": [localNode], "sessions": [["id": "s", "bot_id": "b"], ["id": "other", "bot_id": "b"]]]))
-            case "/api/v1/workspace/delta?since=c1&message_limit=48&domains=nodes":
-                return (200, MockProtocol.json(["cursor": "c2", "nodes": [localNode]]))
-            case "/api/v1/workspace/delta?since=c2&message_limit=48&session_ids=s":
-                return (200, MockProtocol.json(["cursor": "c3", "session_ids": ["s"], "sessions": [["id": "s", "bot_id": "b", "status": "running", "chat_engine": "agy", "active_turn_id": "turn"]]]))
-            case "/api/v1/workspace/delta?since=c3&message_limit=48&session_ids=s":
-                return (200, MockProtocol.json(["cursor": "c4", "session_ids": ["s"], "sessions": [["id": "s", "bot_id": "b", "chat_engine": "agy",
+                return (200, HostExample.workspace(["cursor": "c1", "bots": bots, "projects": [], "groups": [], "skills": [], "tasks": [],
+                    "workers": [], "connectors": [], "nodes": [localNode], "sessions": [["id": "s", "bot_id": HostExample.bot], ["id": "other", "bot_id": HostExample.bot]]]))
+            case "/api/v1/workspace/delta?since=c1&domains=profile,projects,onboarding,nodes,bots&message_limit=30":
+                return (200, HostExample.workspace(["cursor": "c2", "nodes": [localNode], "bots": [["id": HostExample.bot, "name": "Bot"]]]))
+            case "/api/v1/workspace/delta?since=c2&message_limit=30&session_ids=s":
+                return (200, MockProtocol.json(["host_schema_version": 1, "cursor": "c3", "session_ids": ["s"], "sessions": [["id": "s", "bot_id": HostExample.bot, "status": "running", "chat_engine": "agy", "active_turn_id": "turn"]]]))
+            case "/api/v1/workspace/delta?since=c3&message_limit=30&session_ids=s":
+                return (200, MockProtocol.json(["host_schema_version": 1, "cursor": "c4", "session_ids": ["s"], "sessions": [["id": "s", "bot_id": HostExample.bot, "chat_engine": "agy",
                     "messages": [["id": "reply", "role": "assistant", "content": "hello world", "turn_id": "turn"]]]]]))
-            case "/api/v1/workspace/delta?since=c4&message_limit=48&domains=projects", "/api/v1/workspace/delta?since=c5&message_limit=48&domains=projects":
+            case "/api/v1/workspace/delta?since=c4&message_limit=30&domains=projects", "/api/v1/workspace/delta?since=c5&message_limit=30&domains=projects":
                 let active = path.contains("since=c4")
-                let task = ProjectActiveTask(worker_id: "w", bot_id: "b", bot_name: "Ella", node_name: "Mac", session_id: "s",
+                let task = ProjectActiveTask(worker_id: "w", bot_id: HostExample.bot, bot_name: "Ella", node_name: "Mac", session_id: "s",
                                              title: "Review", description: "Prepare the brief", status: "running")
                 let projects = [Project(id: "p", active_tasks: active ? [task] : [])]
                 let rows = try JSONSerialization.jsonObject(with: JSONEncoder().encode(projects))
-                return (200, MockProtocol.json(["cursor": active ? "c5" : "c6", "projects": rows]))
-            case "/api/v1/workspace/delta?since=c6&message_limit=48&session_ids=archived":
-                return (200, MockProtocol.json(["cursor": "c7", "session_ids": ["archived"],
-                    "sessions": [["id": "archived", "bot_id": "b", "title": "Earlier research"]]]))
-            case "/api/v1/workspace/delta?since=c7&message_limit=48":
-                let bots = try JSONSerialization.jsonObject(with: JSONEncoder().encode([Bot(id: "b", name: "Bot"), Bot(id: "new-pai", name: "Design assistant")]))
-                return (200, MockProtocol.json(["cursor": "c8", "bots": bots]))
+                return (200, MockProtocol.json(["host_schema_version": 1, "cursor": active ? "c5" : "c6", "projects": rows]))
+            case "/api/v1/workspace/delta?since=c6&message_limit=30&session_ids=archived":
+                return (200, MockProtocol.json(["host_schema_version": 1, "cursor": "c7", "session_ids": ["archived"],
+                    "sessions": [["id": "archived", "bot_id": HostExample.bot, "title": "Earlier research"]]]))
+            case "/api/v1/workspace/delta?since=c7&message_limit=30":
+                let bots = try JSONSerialization.jsonObject(with: JSONEncoder().encode([Bot(id: HostExample.bot, name: "Bot"), Bot(id: HostExample.other, name: "Design assistant")]))
+                return (200, HostExample.workspace(["cursor": "c8", "bots": bots, "nodes": [localNode]]))
             default: XCTFail("Unexpected request: \(path)"); return (500, Data())
             }
         }
         let app = AppState(preferences: preferences, gateway: gateway, store: vault, transport: MockProtocol.session(),
-            notificationTransport: MockProtocol.session(), storage: storage)
+            notificationTransport: HostStream.session(), storage: storage)
+        // Hold the ready handshake until the initial cursor is installed.
+        await app.setSceneActive(false)
         await app.restore()
+        XCTAssertEqual(app.workspace.cursor, "c1")
+        await app.setSceneActive(true)
         let node = try JSONDecoder().decode(WorkspaceEvent.self, from: MockProtocol.json([
             "event_id": "1", "type": "node.updated", "resource_type": "node", "resource_id": nodeID,
             "user_id": "account", "occurred_at": Conversation.now(), "payload": [:]
         ]))
-        // Page entry and heartbeat requests in the same burst as SSE share one delta.
+        for _ in 0..<60 where !app.notificationReady { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertTrue(app.notificationReady)
+        // Page entry and the ready handshake share one three-domain delta.
         for _ in 0..<5 { app.requestSync(workspace: true, transfers: false, refreshNodes: true) }
         await app.receiveWorkspaceEvent(node)
         for _ in 0..<60 where app.workspace.cursor != "c2" { try await Task.sleep(for: .milliseconds(50)) }
@@ -10091,14 +10108,15 @@ final class WorkspaceDeltaStreamTests: XCTestCase {
         await app.receiveWorkspaceEvent(try streamEvent("delta", 2, delta: "world"))
         try await Task.sleep(for: .milliseconds(350))
         XCTAssertEqual(app.liveChatStreams.message(for: "s")?.content, "hello world")
-        XCTAssertEqual(lock.withLock { requests.filter { $0.hasPrefix("/api/v1/workspace") }.count }, 3)
+        XCTAssertEqual(lock.withLock { requests.filter { $0 == "/api/v1/workspace/streams" }.count }, 1)
+        XCTAssertEqual(lock.withLock { requests.filter { $0.hasPrefix("/api/v1/workspace") }.count }, 4)
         await app.receiveWorkspaceEvent(try streamEvent("end", 3))
         for _ in 0..<60 where app.workspace.cursor != "c4" { try await Task.sleep(for: .milliseconds(50)) }
         XCTAssertNil(app.liveChatStreams.message(for: "s"))
         XCTAssertEqual(app.conversations.first(where: { $0.id == "s" })?.messages.map(\.content), ["hello world"])
         XCTAssertEqual(app.conversations.first(where: { $0.id == "s" })?.chatEngine, "agy")
         XCTAssertEqual(Set(app.conversations.map(\.id)), ["s", "other"])
-        XCTAssertEqual(lock.withLock { requests.filter { $0 == "/api/v1/workspace?message_limit=48" }.count }, 1)
+        XCTAssertEqual(lock.withLock { requests.filter { $0 == "/api/v1/workspace?message_limit=30" }.count }, 1)
         for (kind, resource, cursor) in [("project", "p", "c5"), ("worker", "w", "c6")] {
             let event = try JSONDecoder().decode(WorkspaceEvent.self, from: MockProtocol.json([
                 "event_id": kind == "project" ? "8" : "9", "type": kind + ".updated", "resource_type": kind, "resource_id": resource,
@@ -10109,16 +10127,16 @@ final class WorkspaceDeltaStreamTests: XCTestCase {
             XCTAssertEqual(app.workspace.cursor, cursor)
             XCTAssertEqual(app.workspace.projects.first?.active_tasks?.map(\.id), kind == "project" ? ["w"] : [])
         }
-        try await app.prepareSourceConversation("b", sessionID: "archived")
-        XCTAssertTrue(app.conversations.contains { $0.id == "archived" && $0.botID == "b" })
-        XCTAssertEqual(lock.withLock { requests.filter { $0 == "/api/v1/workspace?message_limit=48" }.count }, 1)
+        try await app.prepareSourceConversation(HostExample.bot, sessionID: "archived")
+        XCTAssertTrue(app.conversations.contains { $0.id == "archived" && $0.botID == HostExample.bot })
+        XCTAssertEqual(lock.withLock { requests.filter { $0 == "/api/v1/workspace?message_limit=30" }.count }, 1)
         let botEvent = try JSONDecoder().decode(WorkspaceEvent.self, from: MockProtocol.json([
-            "event_id": "10", "type": "bot.created", "resource_type": "bot", "resource_id": "new-pai",
+            "event_id": "10", "type": "bot.created", "resource_type": "bot", "resource_id": HostExample.other,
             "user_id": "account", "occurred_at": Conversation.now(), "payload": [:]
         ]))
         await app.receiveWorkspaceEvent(botEvent)
         for _ in 0..<60 where app.workspace.cursor != "c8" { try await Task.sleep(for: .milliseconds(50)) }
-        XCTAssertEqual(app.workspace.bots.map(\.id), ["b", "new-pai"])
+        XCTAssertEqual(app.workspace.bots.map(\.id), [HostExample.bot, HostExample.other])
         await app.setSceneActive(false)
     }
 
@@ -10286,12 +10304,13 @@ final class GlobalSearchTests: XCTestCase {
             switch path {
             case "/api/me": return (200, MockProtocol.json(["subject":"fixture","user_id":"account"]))
             case "/api/v1/transfers": return (200, MockProtocol.json([]))
+            case "/api/v1/workspace/streams": return (200, MockProtocol.json(["streams": []]))
             case "/notifications/stream": return (503, Data())
-            case "/api/v1/workspace":
+            case "/api/v1/workspace", "/api/v1/workspace/delta":
                 var snapshot: [String:Any] = ["bots":try JSONSerialization.jsonObject(with: JSONEncoder().encode([bot])),
                     "nodes":[["node_id":localID,"name":"Phone","online":true,"engines":[]]]]
                 for key in ["tasks","projects","groups","skills","workers","sessions"] { snapshot[key] = [] }
-                return (200, MockProtocol.json(snapshot))
+                return (200, HostExample.workspace(snapshot))
             case "/api/v1/search":
                 XCTAssertEqual(query(URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.percentEncodedQuery ?? "")["q"], "Feishu release")
                 XCTAssertEqual(query(request.url?.query ?? "")["connector_kind"], "feishu")
@@ -10397,7 +10416,7 @@ final class GlobalSearchTests: XCTestCase {
         let gateway = try Gateway(Gateway.local, clientID: Gateway.localClientID)
         store.session = .init(token: "fixture", email: "fixture@example.test", expiresAt: .distantFuture, origin: gateway.origin)
         let localID = DeviceIdentity.id(installation: prefs.installationID, origin: gateway.origin, subject: "fixture")
-        let botID = "bot-stage2", sessionID = "sess-stage2", msgID = "msg-wa"
+        let botID = HostExample.bot, sessionID = "sess-stage2", msgID = "msg-wa"
         let action = WorkspaceAction(proposal_id: "prop-remote", action: "disable_device_agent", target_id: "agent-1", affected_members: ["项目助手"])
         var cardMsg = ChatMessage(id: msgID, user: false, content: "")
         cardMsg.question_card = QuestionCard(kind: "workspace-action", title: "确认工作台配置", name: "", description: "「Mac」「Codex」",
@@ -10419,7 +10438,7 @@ final class GlobalSearchTests: XCTestCase {
             case "/api/v1/transfers": return (200, MockProtocol.json([]))
             case "/notifications/stream": return (503, Data())
             case "/api/v1/workspace", "/api/v1/workspace/delta":
-                return (200, MockProtocol.json([
+                return (200, HostExample.workspace([
                     "cursor": "10",
                     "bots": encodedBots,
                     "sessions": encodedSessions,
@@ -10624,16 +10643,17 @@ final class GlobalSearchTests: XCTestCase {
             switch path {
             case "/api/me": return (200, MockProtocol.json(["subject": "fixture", "user_id": "account"]))
             case "/api/v1/transfers": return (200, MockProtocol.json([]))
+            case "/api/v1/workspace/streams": return (200, MockProtocol.json(["streams": []]))
             case "/notifications/stream": return (503, Data())
             case "/api/v1/workspace":
-                return (200, MockProtocol.json([
+                return (200, HostExample.workspace([
                     "cursor": "1",
                     "bots": [], "sessions": [], "tasks": [], "projects": [], "groups": [], "skills": [], "workers": [],
                     "nodes": [["node_id": localID, "name": "Phone", "online": true, "engines": []]]
                 ]))
             case "/api/v1/workspace/delta":
                 lock.withLock { deltaQueries.append(request.url?.query ?? "") }
-                return (200, MockProtocol.json(["cursor": "2", "projects": []]))
+                return (200, MockProtocol.json(["host_schema_version": 1, "cursor": "2", "projects": []]))
             default:
                 XCTFail("Unexpected path: " + path); return (500, Data())
             }
@@ -10802,14 +10822,14 @@ final class ApprovalContractTests: XCTestCase {
             case "/api/me": return (200, MockProtocol.json(["subject": "fixture", "user_id": "account"]))
             case "/api/v1/nodes/register-device": return (201, Data())
             case "/api/v1/transfers": return (200, MockProtocol.json([]))
-            case "/api/v1/workspace":
-                let bot: [String: Any] = ["id": "b", "name": "Pai", "persona": ""]
-                let chat: [String: Any] = ["id": "s", "bot_id": "b", "active_turn_id": "live", "messages": cards, "needs_you": true]
-                let other: [String: Any] = ["id": "other", "bot_id": "b", "needs_you": true, "messages": [
+            case "/api/v1/workspace", "/api/v1/workspace/delta":
+                let bot: [String: Any] = ["id": HostExample.bot, "name": "Pai", "persona": ""]
+                let chat: [String: Any] = ["id": "s", "bot_id": HostExample.bot, "active_turn_id": "live", "messages": cards, "needs_you": true]
+                let other: [String: Any] = ["id": "other", "bot_id": HostExample.bot, "needs_you": true, "messages": [
                     ["id": "item-card", "role": "assistant", "content": "", "question_card":
                         ["kind": "item-decision", "task_id": "item", "activity_id": "item-card", "version": 3]]
                 ]]
-                return (200, MockProtocol.json(["bots": [bot], "sessions": [chat, other],
+                return (200, HostExample.workspace(["bots": [bot], "sessions": [chat, other],
                     "nodes": [["node_id": localID, "name": "Phone", "online": true, "engines": []]],
                     "tasks": [], "projects": [], "groups": [], "skills": [], "workers": []]))
             case "/api/v1/tasks/item":
@@ -11110,7 +11130,7 @@ final class ProjectTaskReopenTests: XCTestCase {
         func jsonObject<T: Encodable>(_ value: T) throws -> Any {
             try JSONSerialization.jsonObject(with: JSONEncoder().encode(value))
         }
-        let snapshot = try MockProtocol.json([
+        let snapshot = try HostExample.workspace([
             "cursor": "1", "bots": [], "sessions": [], "groups": [], "skills": [], "workers": [],
             "projects": jsonObject([Project(id: "p1", name: "Project", tasks: [active])]),
             "tasks": jsonObject([active]),
@@ -11124,7 +11144,7 @@ final class ProjectTaskReopenTests: XCTestCase {
             switch request.url?.path ?? "" {
             case "/api/me": return (200, MockProtocol.json(["subject": "fixture", "user_id": "account"]))
             case "/api/v1/nodes/register-device": return (201, Data())
-            case "/api/v1/workspace": return (200, snapshot)
+            case "/api/v1/workspace", "/api/v1/workspace/delta": return (200, snapshot)
             case "/api/v1/transfers": return (200, MockProtocol.json([]))
             case "/notifications/stream": return (503, Data())
             case "/api/v1/tasks":
@@ -11520,13 +11540,13 @@ final class MemorySaveHintTests: XCTestCase {
             case "/api/v1/nodes/register-device": return (201, Data())
             case "/api/v1/transfers": return (200, MockProtocol.json([]))
             case "/api/v1/workspace":
-                return (200, MockProtocol.json([
+                return (200, HostExample.workspace([
                     "cursor": "1",
                     "bots": [], "sessions": [], "tasks": [], "projects": [], "groups": [], "skills": [], "workers": [],
                     "nodes": [["node_id": localID, "name": "Phone", "online": true, "engines": []]]
                 ]))
             case "/api/v1/workspace/delta":
-                return (200, MockProtocol.json(["cursor": "1"]))
+                return (200, MockProtocol.json(["host_schema_version": 1, "cursor": "1"]))
             case "/notifications/stream":
                 let n = lock.withLock { streamCalls += 1; return streamCalls }
                 if n == 1 { return (200, Data((ready + saveFrame).utf8)) }

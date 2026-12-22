@@ -15,10 +15,9 @@ const bridge = vi.hoisted(()=>({desktop:undefined as DesktopBridge | undefined})
 vi.mock("../desktop",()=>({get desktop(){return bridge.desktop;}}));
 vi.mock("../api/mode", () => ({isPreviewMode:()=>false}));
 vi.mock("../api/hostMode", () => ({
-  hostMode: true,
   hostExtensions: (sync: HostSync) => ({sync,registered:{
     "host.acquire": () => <button>Test option</button>,
-    "node.detail": () => <span>Test details</span>,
+    "node.detail": ({nodeId,deviceType}:{nodeId:string;deviceType:string}) => deviceType==="cloud" && nodeId==="host-3" ? <span>Test details</span> : null,
   }}),
 }));
 
@@ -63,8 +62,20 @@ it("mounts only a read-only managed node, with no old storage, catalog, CLI or w
   await renderDevice({node_id:node.node_id,device_type:"cloud",type:"cloud",name:"",alias:"Studio",tools:[]});
   const text = () => document.body.textContent;
   expect(text()).toContain("Studio");
+  expect(text()).not.toContain(node.agents[0].name);
+  expect(text()?.match(/Test details/g)).toHaveLength(1);
+  publish(sample);
   expect(text()).toContain(node.agents[0].name);
-  expect(text()).toContain("Test details");
+  expect(text()).not.toContain("Test details");
+  publish({...sample,onboarding:{...sample.onboarding,extensions:{node_detail:true}}});
+  expect(text()).toContain(node.agents[0].name);
+  expect(text()).not.toContain("Test details");
+  const other={...node,owned:true,node_id:"other"};
+  publish({...sample,nodes:[other],onboarding:{...sample.onboarding,setup_host_node_id:"other",
+    configured_host_node_ids:["other"],ready_host_node_ids:["other"],extensions:{node_detail:true}}});
+  await renderDevice({node_id:"other",device_type:"cloud",type:"cloud"});
+  expect(text()).toContain(node.agents[0].name);
+  expect(text()).not.toContain("Test details");
   expect(text()).not.toMatch(/Codex|Personal Cloud Space|Default|Sign in/);
   expect(document.querySelector("button,select")).toBeNull();
   expect(catalog).not.toHaveBeenCalled();
@@ -76,7 +87,7 @@ it("mounts only a read-only managed node, with no old storage, catalog, CLI or w
 });
 
 it("allows only confirmed physical capabilities and immediately closes the menu on revocation",async()=>{
-  publish(http.complete.body);
+  publish({...http.complete.body,onboarding:{...http.complete.body.onboarding,extensions:{node_detail:true}}});
   await renderDevice({supports_terminal:true,node_update:{self_update:true,compatibility:"compatible"}});
   await openMenu();
   expect(button("Open terminal")).toBeUndefined();

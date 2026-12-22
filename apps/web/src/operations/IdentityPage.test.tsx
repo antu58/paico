@@ -38,3 +38,24 @@ it.each(["login_required", "access_denied", "ordinary", "disabled", "403"])("sho
     await act(async () => root.unmount());
   }
 });
+
+it.each(["#skiff-cloud-agents-panel","#skiff-cloud-storage-panel"])("keeps retired bookmarks %s on the user list without service requests",async panel=>{
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT",true);
+  vi.stubGlobal("matchMedia",()=>({matches:false,addEventListener:vi.fn(),removeEventListener:vi.fn()}));
+  const fetcher=vi.fn().mockResolvedValueOnce(Response.json({access_token:"fixture"}))
+    .mockResolvedValueOnce(Response.json({id:"admin",is_admin:true,disabled:false}))
+    .mockResolvedValueOnce(Response.json({users:[],offset:0,total:0}));
+  vi.stubGlobal("fetch",fetcher);
+  history.replaceState(null,"","/operations/?code=fixture&state=state");
+  sessionStorage.setItem("paico.operations.pending",JSON.stringify({panel,state:"state",verifier:"fixture",created:Date.now()}));
+  const container=document.createElement("div");
+  const root=createRoot(container);
+  try {
+    await act(async()=>root.render(<IdentityPage login={false}/>));
+    expect(container.querySelector("nav [aria-current]")?.getAttribute("href")).toBe("#users-panel");
+    expect([...container.querySelectorAll("nav a")].map(a=>a.getAttribute("href")))
+      .toEqual(["#users-panel","#skiff-skills-panel","#push-panel"]);
+    expect(fetcher.mock.calls.map(([url])=>new URL(url,location.origin).pathname))
+      .toEqual(["/oauth2/token","/identity-api/api/me","/admin/users"]);
+  } finally { await act(async()=>root.unmount()); }
+});
