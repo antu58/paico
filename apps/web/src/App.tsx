@@ -1,4 +1,4 @@
-import {hostMode,hostExtensions} from "./api/hostMode";
+import {canSubmitChat,hostMode,hostExtensions} from "./api/hostMode";
 import {HostRoute,CreateHostedPai,RefreshHostContext} from "./components/HostRoute";
 import {HostDeviceAccess} from "./components/HostDevices";
 import {HostExtension} from "./components/HostExtensions";
@@ -1515,6 +1515,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     retry?:LocalTurn,
   ) {
     const id = session.session_id;
+    if(!canSubmitChat(api.hosts?.confirmed,bot.bot_id))return false;
     if(draft?.submitting||draft?.preparing||draft&&!retry&&localTurns.has(id))return false;
     const composer=drafts.composer(id);
     const reply=retry ? retry.reply : draft ? undefined : composer.reply;

@@ -1,4 +1,4 @@
-import {hostMode} from "../api/hostMode";
+import {canSubmitChat,hostMode} from "../api/hostMode";
 import {HostOrigin,HostProfile} from "./HostProfile";
 import {useHostDevices} from "./HostDevices";
 import { LocalSetup, useFirstChat } from "./LocalSetup";
@@ -101,7 +101,7 @@ const messageClocks = {
   en: new Intl.DateTimeFormat("en-US", {hour: "2-digit", minute: "2-digit"}),
 };
 
-function SendFailure({reason,offline,zh,retry}:{reason:LocalTurn["failed"];offline?:boolean;zh:boolean;retry:()=>void}) {
+function SendFailure({reason,offline,zh,retry,authorized}:{authorized:boolean;reason:LocalTurn["failed"];offline?:boolean;zh:boolean;retry:()=>void}) {
   const [confirming,setConfirming]=useState(false);
   return <>
     <button type="button" className="send-failure" aria-label={zh?"发送失败":"Send failed"}
@@ -121,7 +121,7 @@ function SendFailure({reason,offline,zh,retry}:{reason:LocalTurn["failed"];offli
         : (zh?"未能确认消息是否送达，要重发吗？":"Delivery couldn’t be confirmed. Resend this message?")}</p>
       <div className="actions justify-end">
         <button type="button" className="secondary ghost" onClick={()=>setConfirming(false)}>{zh?"取消":"Cancel"}</button>
-        <button type="button" className="primary" onClick={()=>{setConfirming(false);retry();}}>{zh?"重新发送":"Resend"}</button>
+        <button type="button" className="primary" disabled={!authorized} onClick={()=>{setConfirming(false);retry();}}>{zh?"重新发送":"Resend"}</button>
       </div>
     </DialogSurface>}
   </>;
@@ -716,11 +716,8 @@ export function BotView({
   const original=reply && replySource(session,reply);
   const answering=reply?.kind==="question";
   const replying=outbox.some(t=>t.reply&&!t.failed);
-  const hosts=useHostDevices();
-  const hosted=hosts?.bots.find(b=>b.id===bot.bot_id);
-  // Core decides acceptance, including an offline rejection for an authorized attempt.
-  const available=!hostMode || hosted && hosts?.nodes.some(n=>n.node_id===hosted.host_node_id && n.capabilities.chat);
-  const canSend=!!available&&!composerDisabled&&!replying&&!(composerDraft?.temporary&&outbox.length)&&!selecting&&!attachmentDrafts.some(d=>!d.attachment||d.removing||d.attachment.deleting)&&hasDraft;
+  const available=canSubmitChat(useHostDevices(),bot.bot_id);
+  const canSend=available&&!composerDisabled&&!replying&&!(composerDraft?.temporary&&outbox.length)&&!selecting&&!attachmentDrafts.some(d=>!d.attachment||d.removing||d.attachment.deleting)&&hasDraft;
   const cursor=useRef<{session?:string;id:string}>(undefined);
   function selectReply(m:Message, focus=true) {
     const target=replyTarget(m);
@@ -966,7 +963,7 @@ export function BotView({
                       <MessageAttachments attachments={m.attachments} api={attachmentApi} onError={attachmentError}/>
                       <MessageLocalFiles files={m.local_files} lang={lang} localNodeId={localNode?.node_id} onError={attachmentError}/>
                       {markdown}
-                      {local?.failed && <SendFailure reason={local.failed} offline={state.offline} zh={zh} retry={()=>retryLocal(local)}/>}
+                      {local?.failed && <SendFailure authorized={available} reason={local.failed} offline={state.offline} zh={zh} retry={()=>retryLocal(local)}/>}
                     </div>
                     {timestamp}
                   </div>

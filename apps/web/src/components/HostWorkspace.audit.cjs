@@ -12,6 +12,8 @@ assert(out.startsWith(fs.realpathSync("../../tests/.runs")+sep));
 const site=fs.realpathSync(join(out,"site"));
 assert(site.startsWith(out+sep));
 const bot=v.bot.body.id,session=v.create_first.body.session_id;
+const offline=require("../../../../packages/protocol/testdata/host-v1/errors.json").find(e=>e.body.code==="PAI_HOST_OFFLINE");
+const chats=[],lookups=[];
 const streams=new Set();
 let state,posts,patches,reads,mode,seq=200,online=true,historyReads=0;
 let account=v.identity.body;
@@ -47,6 +49,20 @@ const server=http.createServer(async(req,res)=>{
   if(path==="/api/me")return send(account);
   if(path==="/api/v1/workspace"||path==="/api/v1/workspace/delta")return send(state);
   if(path==="/api/v1/workspace/streams")return send({streams:[]});
+  if(path==="/api/v1/bots/"+bot+"/chat"&&req.method==="POST"){
+    const intent=JSON.parse(body);
+    chats.push(intent);
+    if(!state.nodes[0].online)return send(offline.body,offline.status);
+    state.sessions[0].messages=[{id:"f".repeat(32),role:"user",status:"sent",content:intent.message,
+      client_message_id:intent.client_message_id,created_at:new Date().toISOString()}];
+    // Accepted, but lose the response after headers. Only the exact-key GET can settle it.
+    res.writeHead(200,{"Content-Type":"application/json","Content-Length":"1000"});
+    res.write("{");setImmediate(()=>res.destroy());return;
+  }
+  if(path==="/api/v1/sessions/"+session+"/messages"&&req.method==="GET"&&req.url.includes("client_message_id=")){
+    lookups.push(new URL(req.url,"http://127.0.0.1").searchParams.get("client_message_id"));
+    return send({items:state.sessions[0].messages,has_more:false});
+  }
   if(path===v.create_first.path){
     if(mode==="cut"){
       beforeHeaders.push(JSON.parse(body));
@@ -140,6 +156,48 @@ async function audit(origin,electron) {
   const visible=selector=>page.locator(selector).first().waitFor();
   const button=name=>page.getByRole("button",{name,exact:true}).first();
   const name=async()=>{await page.locator(".host-step input").fill("小禾");await page.locator(".host-step input").press("Enter");};
+  const verifyResend=async prefix=>{
+    chats.length=lookups.length=0;
+    const input=page.locator(".chat-area textarea").last(),send=page.locator(".send-button").last();
+    const failure=page.locator(".send-failure"),confirm=page.locator(".resend-dialog .primary");
+    Object.assign(state.nodes[0],{online:false,host_ready:false});
+    state.onboarding.ready_host_node_ids=[];
+    Object.assign(state.bots[0],{online:false,host_online:false,availability:"host_offline",effective_chat:null});
+    emit("node.updated");
+    await visible(".host-chat-heading [data-online=false]");
+    const text=electron?"Summarize this week’s notes":"整理本周的笔记";
+    await input.fill(text);
+    assert(await send.isEnabled());
+    await send.click();
+    await failure.waitFor();
+    await input.fill("draft 713");
+    await shot(prefix+"-offline");
+    await failure.click();
+    assert.match(await page.locator(".resend-dialog p").innerText(),/设备已离线|device is offline/);
+    await shot(prefix+"-confirm");
+    state.nodes[0].capabilities.chat=false;emit("node.updated");
+    await visible(".resend-dialog .primary:disabled");
+    assert(await send.isDisabled());
+    await page.locator(".resend-dialog .secondary").click();
+    assert.equal(await input.inputValue(),"draft 713");
+    switchTo("complete");
+    for(const stream of streams)stream.end();
+    await visible(".host-chat-heading [data-online=true]");
+    assert.equal(chats.length,1);
+    assert.equal(chats[0].message,text);
+    assert(chats[0].client_message_id);
+    assert.deepEqual(lookups,[]);
+    await failure.click();
+    const receipt=page.waitForResponse(r=>r.url().includes("/messages?client_message_id="));
+    await confirm.click();
+    await receipt;
+    await page.locator("[data-local-send]").waitFor({state:"detached"});
+    assert.deepEqual(chats,[chats[0],chats[0]]);
+    assert.deepEqual(lookups,[chats[0].client_message_id]);
+    assert.equal(await page.getByText(text,{exact:true}).count(),1);
+    assert.equal(await input.inputValue(),"draft 713");
+    await shot(prefix+"-reconciled");
+  };
   posts=[];patches=[];reads=0;
   try {
     if(electron){
@@ -183,6 +241,7 @@ async function audit(origin,electron) {
       await shot("electron-remote");
       switchTo("complete");emit("bot.created");
       await visible(".host-chat-heading .pai-origin");
+      await verifyResend("electron");
       if(!await page.locator(".host-profile").count())await page.locator('button[aria-label*="Pai Details"]').first().click();
       await button("Long-term memory").click();await visible(".pai-memory");
       await page.evaluate(()=>window.power(false));
@@ -224,6 +283,7 @@ async function audit(origin,electron) {
     const composer=page.locator(".chat-area textarea").last();
     await composer.fill("draft 713");
     await shot("web-chat");
+    await verifyResend("web");
     if(!await page.locator(".host-profile").count())await page.locator('button[aria-label*="派派详情"]').first().click();
     await visible(".host-profile");
     assert.equal(reads,0);
