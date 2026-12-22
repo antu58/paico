@@ -551,6 +551,21 @@ type PreviewApi = SkiffApi & {receivePreviewIM(message: PreviewIncomingMessage):
 
 import { previewMcp } from "./previewMcp";
 import { previewSecrets } from "./secrets";
+// No cursor or arbitrary raw response belongs to the synthetic disk format.
+const previewFields = new Set<keyof PreviewWorkspace | "preview_format">([
+  "account","profile","offline","bots","sessions","workers","collaborations","projects","tasks",
+  "has_active_workers","groups","avatar_pool","skills","nodes","schedules","schedule_limits",
+  "notifications","created_id","project_code_next","task_code_next","group_code_next","default_upload_node_id",
+  "cloud_setup","cloud_upload_paths","first_chat_receipts","closed_project_tasks","attachment_drafts",
+  "recommended_skill_installs","reset_credits","reset_attempts","preview_format",
+]);
+function restorePreviewWorkspace(state: PreviewWorkspace) {
+  const keys = Object.keys(state) as (keyof PreviewWorkspace)[];
+  const known = keys.filter(k => previewFields.has(k));
+  return cleanWorkspace(known.length === keys.length ? state :
+    Object.fromEntries(known.map(k => [k,state[k]])) as PreviewWorkspace);
+}
+
 export function createPreviewApi(
   storage: Pick<Storage, "getItem" | "setItem"> = localStorage,
   delay = 125,
@@ -597,7 +612,7 @@ export function createPreviewApi(
       if (stored) {
         const raw = JSON.parse(stored) as PreviewWorkspace;
         const migrated = migratePreviewConnectors(raw);
-        const restored = cleanWorkspace(migrated);
+        const restored = restorePreviewWorkspace(migrated);
         // Only the synthetic preview has a persisted workspace. Upgrade before exposing it.
         if (restored !== migrated) {
           storage.setItem(key, JSON.stringify({...restored, preview_format: 3}));
@@ -673,7 +688,7 @@ export function createPreviewApi(
     return withDrafts(seed);
   }
   function save(s: PreviewWorkspace) {
-    s = cleanWorkspace(s);
+    s = restorePreviewWorkspace(s);
     const projects = s.projects.map(project => ({...project, active_tasks:project.active_tasks?.flatMap(task => {
       const worker = s.workers.find(w => w.worker_id === task.worker_id);
       const status = worker?.status ?? task.status;

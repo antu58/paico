@@ -18,7 +18,7 @@ it("rebuilds mixed Bot details before restore, optimistic reconciliation and pre
   const restored = reconcileWorkspace(null,seed);
   expect(reconcileWorkspace(restored,seed)).toBe(restored);
   expect(restored.sessions).toBe(seed.sessions);
-  const data = new Map([["skiff.preview.v2",JSON.stringify(seed)],["draft","keep"]]);
+  const data = new Map([["skiff.preview.v2",JSON.stringify({...seed,cursor:marker,raw:marker,memory:marker})],["draft","keep"]]);
   const preview = createPreviewApi({getItem:key=>data.get(key)??null,setItem:(k,v)=>data.set(k,v)},0);
   for (const state of [await preview.load(),await preview.load()]) {
     expect(JSON.stringify(state)).not.toContain(marker);
