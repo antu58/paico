@@ -19,7 +19,11 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 @Composable
-internal fun HostPage(title: String, english: Boolean, back: (() -> Unit)?, content: @Composable () -> Unit) {
+internal fun HostPage(
+    title: String, english: Boolean, back: (() -> Unit)?,
+    icon: @Composable () -> Unit = { BrandIcon(Modifier.size(56.dp)) },
+    content: @Composable () -> Unit
+) {
     Column(Modifier.fillMaxSize().background(ProfileStyle.canvas).safeDrawingPadding()) {
         if (back != null) {
             BackHandler(onBack = back)
@@ -35,7 +39,7 @@ internal fun HostPage(title: String, english: Boolean, back: (() -> Unit)?, cont
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             if (back == null) {
-                BrandIcon(Modifier.size(56.dp))
+                icon()
                 Text(title, Modifier.semantics { heading() }, color = linear.ink,
                     style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
             }
@@ -158,6 +162,7 @@ internal fun HostWaitPage(
 internal fun FirstPaiForm(
     english: Boolean, accountScope: String, hostId: String, hostName: String,
     client: HostClient? = null, change: (() -> Unit)? = null,
+    avatar: @Composable (Boolean) -> Unit = { BrandIcon(Modifier.size(56.dp)) },
     initialName: String = "", rememberName: (String) -> Unit = {}, create: suspend (String) -> Unit
 ) = key(accountScope, hostId) {
     fun t(zh: String, en: String) = if (english) en else zh
@@ -166,7 +171,7 @@ internal fun FirstPaiForm(
     val submitting = if (client == null) pending else client.first == FirstState.Sending || client.first == FirstState.Checking
     var failed by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    HostPage(t("给你的第一个派派取名", "Name your first Pai"), english, null) {
+    HostPage(t("给你的第一个派派取名", "Name your first Pai"), english, null, icon = { avatar(!submitting) }) {
         Text(t("$hostName 已就绪 · 全能助理", "$hostName is ready · General assistant"), color = linear.secondary,
             textAlign = TextAlign.Center)
         if (change != null) LinearTextButton(change, enabled = !submitting) { Text(t("更换设备", "Change device")) }

@@ -38,6 +38,27 @@ class HostClientTest {
         }
     }
 
+    @Test fun firstAvatarIsSentOnlyWhenSelectedAndIsScopedToLogin() = runBlocking {
+        var sent: com.google.gson.JsonObject? = null
+        val client = client(transport = Transport { path, _, body, _ ->
+            HttpReply(when {
+                path == "/api/me" -> identity
+                path.startsWith("/api/v1/workspace") -> hostBody("first")
+                path == "/api/v1/bots/first" -> {
+                    sent = JsonParser.parseString(body).asJsonObject
+                    hostBody("create_first")
+                }
+                else -> error(path)
+            })
+        })
+        client.sync.connectionReady(true)
+        Repository(client.endpoint, "test").apply { hostClient = { client } }.load()
+        client.firstAvatar = "mascot:panda"
+        client.createFirst("desk-1", "小禾")
+        assertEquals(json("name" to "小禾", "host_node_id" to "desk-1", "avatar" to "mascot:panda"), sent)
+        assertEquals("", client().firstAvatar)
+    }
+
     @Test fun firstCreationReadsWinnerAfterReplayConflictOrUnknownAndNeverReposts() = runBlocking {
         for (result in listOf("create_first", "replay_first", "conflict", "lost")) {
             var calls = 0

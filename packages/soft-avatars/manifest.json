@@ -1,593 +1,247 @@
 {
   "schemaVersion": 1,
-  "name": "Skiff Soft Agents Avatars",
-  "renderer": "skiff-soft-agents-24-v1",
-  "shader": "avatar.frag.glsl",
-  "states": [
-    {
-      "id": 0,
-      "key": "idle",
-      "label": "待机"
-    },
-    {
-      "id": 1,
-      "key": "listening",
-      "label": "倾听"
-    },
-    {
-      "id": 2,
-      "key": "thinking",
-      "label": "思考（统一戴细圆框正圆眼镜）"
-    },
-    {
-      "id": 3,
-      "key": "working",
-      "label": "执行（三液滴平滑融合）"
-    },
-    {
-      "id": 4,
-      "key": "idea",
-      "label": "灵感（轻弹柔光增强）"
-    },
-    {
-      "id": 5,
-      "key": "complete",
-      "label": "完成（愉悦弯眼微笑）"
-    }
-  ],
+  "name": "PaiCo Jellyfish · Legacy IDs",
   "count": 24,
   "avatars": [
     {
       "index": 1,
       "code": "C10",
       "id": "cloudlet",
-      "name": "晴空云朵",
-      "description": "轻盈舒展 · 澄澈治愈",
-      "category": "creative",
-      "shape": 0,
-      "color": "#E6EFFA",
-      "shadow": "#9CB8DA",
-      "accent": "#FFFFFF",
-      "blush": "#EFA6B6",
-      "width": 1.2,
-      "height": 1.38,
-      "irregular": 0.24,
+      "name": "晴空蓝",
+      "description": "Sky",
+      "color": "#388DE4",
       "png": "avatars/01-cloudlet.png",
-      "png512": "avatars-512/01-cloudlet.png",
-      "uvSpan": 1.3494,
-      "uvCenter": [
-        -0.0039,
-        -0.0039
-      ]
+      "png512": "avatars-512/01-cloudlet.png"
     },
     {
       "index": 2,
       "code": "C11",
       "id": "scallop",
-      "name": "珊瑚贝灵",
-      "description": "温润海洋 · 珍珠微光",
-      "category": "creative",
-      "shape": 1,
-      "color": "#F4C2B8",
-      "shadow": "#C78278",
-      "accent": "#FFF1E8",
-      "blush": "#EC7B76",
-      "width": 1.26,
-      "height": 1.17,
-      "irregular": 0.2,
+      "name": "珊瑚红雏菊",
+      "description": "Coral Daisy",
+      "color": "#FA795E",
       "png": "avatars/02-scallop.png",
-      "png512": "avatars-512/02-scallop.png",
-      "uvSpan": 1.2429,
-      "uvCenter": [
-        0.0,
-        -0.0117
-      ]
+      "png512": "avatars-512/02-scallop.png"
     },
     {
       "index": 3,
       "code": "C12",
       "id": "shroom",
-      "name": "蘑菇孢灵",
-      "description": "林间童话 · 稳重萌墩",
-      "category": "creative",
-      "shape": 2,
-      "color": "#F5ECE0",
-      "shadow": "#C6B29C",
-      "accent": "#FFFDF8",
-      "blush": "#EE9388",
-      "width": 1.16,
-      "height": 1.26,
-      "irregular": 0.2,
+      "name": "青梨绿圆镜",
+      "description": "Pear Glasses",
+      "color": "#83AC41",
       "png": "avatars/03-shroom.png",
-      "png512": "avatars-512/03-shroom.png",
-      "uvSpan": 1.2429,
-      "uvCenter": [
-        -0.0039,
-        -0.043
-      ]
+      "png512": "avatars-512/03-shroom.png"
     },
     {
       "index": 4,
       "code": "C13",
       "id": "crescent",
-      "name": "弯月眠灵",
-      "description": "静谧梦幻 · 深夜陪伴",
-      "category": "creative",
-      "shape": 3,
-      "color": "#F5DF98",
-      "shadow": "#C5A152",
-      "accent": "#FFF8DB",
-      "blush": "#EC9E7E",
-      "width": 1.22,
-      "height": 1.24,
-      "irregular": 0.22,
+      "name": "鸢尾紫月牙",
+      "description": "Iris Moon",
+      "color": "#9659C9",
       "png": "avatars/04-crescent.png",
-      "png512": "avatars-512/04-crescent.png",
-      "uvSpan": 1.234,
-      "uvCenter": [
-        -0.0078,
-        -0.0469
-      ]
+      "png512": "avatars-512/04-crescent.png"
     },
     {
       "index": 5,
       "code": "C14",
       "id": "bellflower",
-      "name": "铃兰花灵",
-      "description": "晨露清雅 · 柔美灵动",
-      "category": "creative",
-      "shape": 4,
-      "color": "#D6F2EC",
-      "shadow": "#88BFA8",
-      "accent": "#F6FFFD",
-      "blush": "#EEA4B2",
-      "width": 1.18,
-      "height": 1.21,
-      "irregular": 0.22,
+      "name": "海松绿雏菊",
+      "description": "Pine Daisy",
+      "color": "#138883",
       "png": "avatars/05-bellflower.png",
-      "png512": "avatars-512/05-bellflower.png",
-      "uvSpan": 1.2429,
-      "uvCenter": [
-        0.0,
-        -0.0117
-      ]
+      "png512": "avatars-512/05-bellflower.png"
     },
     {
       "index": 6,
       "code": "C15",
       "id": "snowpuff",
-      "name": "冰晶雪灵",
-      "description": "晶莹纯净 · 冷静通透",
-      "category": "creative",
-      "shape": 5,
-      "color": "#BCE5FA",
-      "shadow": "#74AED4",
-      "accent": "#F2FCFF",
-      "blush": "#A6B8EC",
-      "width": 1.24,
-      "height": 1.12,
-      "irregular": 0.18,
+      "name": "樱花粉",
+      "description": "Blossom",
+      "color": "#EA86AE",
       "png": "avatars/06-snowpuff.png",
-      "png512": "avatars-512/06-snowpuff.png",
-      "uvSpan": 1.2429,
-      "uvCenter": [
-        -0.0039,
-        -0.043
-      ]
+      "png512": "avatars-512/06-snowpuff.png"
     },
     {
       "index": 7,
       "code": "C17",
       "id": "flutter",
-      "name": "蝶翼梦灵",
-      "description": "翩跹柔美 · 创意蜕变",
-      "category": "creative",
-      "shape": 6,
-      "color": "#C9AEF5",
-      "shadow": "#8C6DC7",
-      "accent": "#F3EAFF",
-      "blush": "#EC94B4",
-      "width": 1.2,
-      "height": 1.38,
-      "irregular": 0.22,
+      "name": "覆盆莓蝴蝶结",
+      "description": "Berry Bow",
+      "color": "#BD3B68",
       "png": "avatars/07-flutter.png",
-      "png512": "avatars-512/07-flutter.png",
-      "uvSpan": 1.2518,
-      "uvCenter": [
-        0.0,
-        -0.0664
-      ]
+      "png512": "avatars-512/07-flutter.png"
     },
     {
       "index": 8,
       "code": "C18",
       "id": "cactus",
-      "name": "仙人掌团",
-      "description": "顽强乐观 · 呆萌举手",
-      "category": "creative",
-      "shape": 7,
-      "color": "#8ECFA0",
-      "shadow": "#53996A",
-      "accent": "#DDF7DF",
-      "blush": "#EE9C98",
-      "width": 1.04,
-      "height": 1.18,
-      "irregular": 0.2,
+      "name": "青梨绿",
+      "description": "Pear",
+      "color": "#83AC41",
       "png": "avatars/08-cactus.png",
-      "png512": "avatars-512/08-cactus.png",
-      "uvSpan": 1.2429,
-      "uvCenter": [
-        -0.0039,
-        -0.0117
-      ]
+      "png512": "avatars-512/08-cactus.png"
     },
     {
       "index": 9,
       "code": "C01",
       "id": "visual-orange",
-      "name": "云瓣精灵",
-      "description": "初代灵感 · 温柔灵动",
-      "category": "creative",
-      "shape": 8,
-      "color": "#F39D82",
-      "shadow": "#C96A54",
-      "accent": "#FFE4D1",
-      "blush": "#EA6859",
-      "width": 1.13,
-      "height": 1.08,
-      "irregular": 0.56,
+      "name": "蜜柑橙",
+      "description": "Tangerine",
+      "color": "#F3892E",
       "png": "avatars/09-visual-orange.png",
-      "png512": "avatars-512/09-visual-orange.png",
-      "uvSpan": 1.2429,
-      "uvCenter": [
-        0.0117,
-        -0.0273
-      ]
+      "png512": "avatars-512/09-visual-orange.png"
     },
     {
       "index": 10,
       "code": "C02",
       "id": "narwhal",
-      "name": "小独角鲸",
-      "description": "破冰先驱 · 好奇无界",
-      "category": "creative",
-      "shape": 9,
-      "color": "#9EB6F2",
-      "shadow": "#667EC4",
-      "accent": "#E4ECFF",
-      "blush": "#B89EE8",
-      "width": 1.03,
-      "height": 1.14,
-      "irregular": 0.24,
+      "name": "晴空蓝帆船",
+      "description": "Sky Sailboat",
+      "color": "#388DE4",
       "png": "avatars/10-narwhal.png",
-      "png512": "avatars-512/10-narwhal.png",
-      "uvSpan": 1.2429,
-      "uvCenter": [
-        -0.0039,
-        -0.0352
-      ]
+      "png512": "avatars-512/10-narwhal.png"
     },
     {
       "index": 11,
       "code": "C03",
       "id": "dino",
-      "name": "圆脊小龙",
-      "description": "天马行空 · 活力满格",
-      "category": "creative",
-      "shape": 10,
-      "color": "#9FD68E",
-      "shadow": "#67A158",
-      "accent": "#E4FAD8",
-      "blush": "#E5A57A",
-      "width": 1.06,
-      "height": 1.21,
-      "irregular": 0.26,
+      "name": "青梨绿耳机",
+      "description": "Pear Headphones",
+      "color": "#83AC41",
       "png": "avatars/11-dino.png",
-      "png512": "avatars-512/11-dino.png",
-      "uvSpan": 1.2518,
-      "uvCenter": [
-        0.0508,
-        -0.0703
-      ]
+      "png512": "avatars-512/11-dino.png"
     },
     {
       "index": 12,
       "code": "C04",
       "id": "axolotl",
-      "name": "美西螈",
-      "description": "治愈松弛 · 永葆好奇",
-      "category": "creative",
-      "shape": 11,
-      "color": "#F5BCC8",
-      "shadow": "#C77D92",
-      "accent": "#FFEAF0",
-      "blush": "#EE7B96",
-      "width": 1.05,
-      "height": 1.21,
-      "irregular": 0.24,
+      "name": "樱花粉贝雷帽",
+      "description": "Blossom Beret",
+      "color": "#EA86AE",
       "png": "avatars/12-axolotl.png",
-      "png512": "avatars-512/12-axolotl.png",
-      "uvSpan": 1.2873,
-      "uvCenter": [
-        0.0,
-        -0.0547
-      ]
+      "png512": "avatars-512/12-axolotl.png"
     },
     {
       "index": 13,
       "code": "C05",
       "id": "starling",
-      "name": "小星灵",
-      "description": "灵感闪现 · 点亮全局",
-      "category": "creative",
-      "shape": 12,
-      "color": "#F6DC86",
-      "shadow": "#CA9F45",
-      "accent": "#FFF8D8",
-      "blush": "#F09B72",
-      "width": 1.17,
-      "height": 1.22,
-      "irregular": 0.22,
+      "name": "芒果黄樱桃",
+      "description": "Mango Cherries",
+      "color": "#F5B537",
       "png": "avatars/13-starling.png",
-      "png512": "avatars-512/13-starling.png",
-      "uvSpan": 1.2429,
-      "uvCenter": [
-        -0.0039,
-        -0.0117
-      ]
+      "png512": "avatars-512/13-starling.png"
     },
     {
       "index": 14,
       "code": "C06",
       "id": "sproutling",
-      "name": "森灵芽",
-      "description": "生机生长 · 自然感知",
-      "category": "creative",
-      "shape": 13,
-      "color": "#8EDAB2",
-      "shadow": "#53A27A",
-      "accent": "#DEFAEA",
-      "blush": "#E5A57A",
-      "width": 1.16,
-      "height": 1.12,
-      "irregular": 0.26,
+      "name": "薄荷冰雏菊",
+      "description": "Mint Daisy",
+      "color": "#4BBCA3",
       "png": "avatars/14-sproutling.png",
-      "png512": "avatars-512/14-sproutling.png",
-      "uvSpan": 1.2518,
-      "uvCenter": [
-        0.0,
-        -0.043
-      ]
+      "png512": "avatars-512/14-sproutling.png"
     },
     {
       "index": 15,
       "code": "C07",
       "id": "ember",
-      "name": "暖焰灵",
-      "description": "热情驱动 · 破局执行",
-      "category": "creative",
-      "shape": 14,
-      "color": "#F59876",
-      "shadow": "#C75F42",
-      "accent": "#FFE8C2",
-      "blush": "#EA6852",
-      "width": 1.18,
-      "height": 1.1,
-      "irregular": 0.34,
+      "name": "珊瑚红蝴蝶结",
+      "description": "Coral Bow",
+      "color": "#FA795E",
       "png": "avatars/15-ember.png",
-      "png512": "avatars-512/15-ember.png",
-      "uvSpan": 1.2429,
-      "uvCenter": [
-        -0.0039,
-        -0.0117
-      ]
+      "png512": "avatars-512/15-ember.png"
     },
     {
       "index": 16,
       "code": "C08",
       "id": "wisp",
-      "name": "极光幽灵",
-      "description": "深夜守候 · 机灵轻盈",
-      "category": "creative",
-      "shape": 15,
-      "color": "#CFC6F5",
-      "shadow": "#8D7FD0",
-      "accent": "#F2EEFF",
-      "blush": "#E49AC8",
-      "width": 1.08,
-      "height": 1.2,
-      "irregular": 0.3,
+      "name": "薄荷冰樱桃",
+      "description": "Mint Cherries",
+      "color": "#4BBCA3",
       "png": "avatars/16-wisp.png",
-      "png512": "avatars-512/16-wisp.png",
-      "uvSpan": 1.2518,
-      "uvCenter": [
-        -0.0039,
-        -0.0547
-      ]
+      "png512": "avatars-512/16-wisp.png"
     },
     {
       "index": 17,
       "code": "C09",
       "id": "seraph",
-      "name": "双翼云团",
-      "description": "全局守护 · 轻盈陪伴",
-      "category": "creative",
-      "shape": 16,
-      "color": "#E2E9F2",
-      "shadow": "#9BB0C9",
-      "accent": "#FFFFFF",
-      "blush": "#EBA4B4",
-      "width": 1.09,
-      "height": 1.25,
-      "irregular": 0.22,
+      "name": "暮夜靛月牙",
+      "description": "Midnight Moon",
+      "color": "#393878",
       "png": "avatars/17-seraph.png",
-      "png512": "avatars-512/17-seraph.png",
-      "uvSpan": 1.2695,
-      "uvCenter": [
-        0.0,
-        -0.0781
-      ]
+      "png512": "avatars-512/17-seraph.png"
     },
     {
       "index": 18,
       "code": "A01",
       "id": "cat",
-      "name": "猫",
-      "description": "程序员 / 开发者",
-      "category": "animal",
-      "shape": 17,
-      "color": "#89B7F5",
-      "shadow": "#5680C7",
-      "accent": "#D6ECFF",
-      "blush": "#7D9DF0",
-      "width": 1.21,
-      "height": 1.08,
-      "irregular": 0.24,
+      "name": "蜜柑橙耳机",
+      "description": "Tangerine Headphones",
+      "color": "#F3892E",
       "png": "avatars/18-cat.png",
-      "png512": "avatars-512/18-cat.png",
-      "uvSpan": 1.2429,
-      "uvCenter": [
-        -0.0039,
-        -0.0117
-      ]
+      "png512": "avatars-512/18-cat.png"
     },
     {
       "index": 19,
       "code": "A07",
       "id": "jellyfish",
-      "name": "海月水母",
-      "description": "设计师 / 视觉",
-      "category": "animal",
-      "shape": 18,
-      "color": "#F3A3AA",
-      "shadow": "#C86B78",
-      "accent": "#FFE2E7",
-      "blush": "#EB6E82",
-      "width": 1.09,
-      "height": 1.23,
-      "irregular": 0.4,
+      "name": "覆盆莓月牙",
+      "description": "Berry Moon",
+      "color": "#BD3B68",
       "png": "avatars/19-jellyfish.png",
-      "png512": "avatars-512/19-jellyfish.png",
-      "uvSpan": 1.2429,
-      "uvCenter": [
-        -0.0039,
-        -0.0625
-      ]
+      "png512": "avatars-512/19-jellyfish.png"
     },
     {
       "index": 20,
       "code": "A08",
       "id": "rabbit",
-      "name": "长耳兔",
-      "description": "文案 / 编辑",
-      "category": "animal",
-      "shape": 19,
-      "color": "#EBD4DC",
-      "shadow": "#BC98A7",
-      "accent": "#FFF6F9",
-      "blush": "#EC96A8",
-      "width": 1.26,
-      "height": 1.12,
-      "irregular": 0.22,
+      "name": "樱花粉蝴蝶结",
+      "description": "Blossom Bow",
+      "color": "#EA86AE",
       "png": "avatars/20-rabbit.png",
-      "png512": "avatars-512/20-rabbit.png",
-      "uvSpan": 1.2607,
-      "uvCenter": [
-        -0.0039,
-        0.0117
-      ]
+      "png512": "avatars-512/20-rabbit.png"
     },
     {
       "index": 21,
       "code": "A09",
       "id": "octopus",
-      "name": "章鱼",
-      "description": "视频剪辑 / 影视",
-      "category": "animal",
-      "shape": 20,
-      "color": "#B89EEB",
-      "shadow": "#8164BF",
-      "accent": "#EDE1FF",
-      "blush": "#DF8EC4",
-      "width": 1.1,
-      "height": 1.2,
-      "irregular": 0.28,
+      "name": "暮夜靛圆镜",
+      "description": "Midnight Glasses",
+      "color": "#393878",
       "png": "avatars/21-octopus.png",
-      "png512": "avatars-512/21-octopus.png",
-      "uvSpan": 1.2429,
-      "uvCenter": [
-        0.0,
-        -0.043
-      ]
+      "png512": "avatars-512/21-octopus.png"
     },
     {
       "index": 22,
       "code": "A11",
       "id": "lion",
-      "name": "狮子",
-      "description": "管理者 / 统筹",
-      "category": "animal",
-      "shape": 21,
-      "color": "#ECC275",
-      "shadow": "#BE8E3F",
-      "accent": "#FFF2CE",
-      "blush": "#E5985A",
-      "width": 1.13,
-      "height": 1.18,
-      "irregular": 0.2,
+      "name": "海松绿帆船",
+      "description": "Pine Sailboat",
+      "color": "#138883",
       "png": "avatars/22-lion.png",
-      "png512": "avatars-512/22-lion.png",
-      "uvSpan": 1.234,
-      "uvCenter": [
-        -0.0039,
-        -0.0703
-      ]
+      "png512": "avatars-512/22-lion.png"
     },
     {
       "index": 23,
       "code": "A13",
       "id": "hamster",
-      "name": "仓鼠",
-      "description": "财务 / 金融会计",
-      "category": "animal",
-      "shape": 22,
-      "color": "#E4C6A0",
-      "shadow": "#B59066",
-      "accent": "#FDF1DF",
-      "blush": "#E89B82",
-      "width": 1.12,
-      "height": 1.22,
-      "irregular": 0.2,
+      "name": "芒果黄贝雷帽",
+      "description": "Mango Beret",
+      "color": "#F5B537",
       "png": "avatars/23-hamster.png",
-      "png512": "avatars-512/23-hamster.png",
-      "uvSpan": 1.1985,
-      "uvCenter": [
-        0.0,
-        -0.0391
-      ]
+      "png512": "avatars-512/23-hamster.png"
     },
     {
       "index": 24,
       "code": "A19",
       "id": "panda",
-      "name": "大熊猫",
-      "description": "餐饮主厨 / 店长",
-      "category": "animal",
-      "shape": 23,
-      "color": "#DCE2E0",
-      "shadow": "#A2AEAB",
-      "accent": "#FFFFFF",
-      "blush": "#E9A0A4",
-      "width": 1.1,
-      "height": 1.24,
-      "irregular": 0.18,
+      "name": "晴空蓝耳机",
+      "description": "Sky Headphones",
+      "color": "#388DE4",
       "png": "avatars/24-panda.png",
-      "png512": "avatars-512/24-panda.png",
-      "uvSpan": 1.234,
-      "uvCenter": [
-        0.0,
-        -0.1094
-      ]
+      "png512": "avatars-512/24-panda.png"
     }
   ]
 }

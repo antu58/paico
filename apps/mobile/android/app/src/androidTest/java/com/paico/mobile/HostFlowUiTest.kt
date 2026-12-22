@@ -242,6 +242,33 @@ class HostFlowUiTest {
         }
     }
 
+    @Test fun firstAvatarIsDraftUntilCreation() {
+        val model = restoredModel(AcquisitionEndpoint("first"))
+        render(model) { AuthStateContent(model) }
+        connect()
+        compose.waitUntil(10_000) { model.hosts?.sync?.current?.onboarding?.canCreateFirst == true }
+        val client = model.hosts!!
+        val avatar = compose.onNodeWithTag("first-avatar")
+        avatar.performScrollTo().performClick()
+        compose.onNodeWithTag("jelly-editor").assertIsDisplayed()
+        compose.waitUntil(15_000) { compose.editorScript("!!document.querySelector('#editing:not([hidden])')") == "true" }
+        assertEquals("true", compose.editorScript("state.color==='#6068DE' && state.yaw===-33 && state.tilt===-16"))
+        assertEquals("true", compose.editorScript("matchMedia('(max-height:736px)').matches === (innerHeight<=736)"))
+        shot("jelly-ella")
+        compose.editorScript("document.querySelector('[data-style=\"3\"]').click();$('capture').click()")
+        assertEquals("", client.firstAvatar)
+        compose.editorScript("$('save').click()")
+        compose.waitUntil(5_000) { client.firstAvatar.startsWith("jelly:1:6068DE:3:-3300:-1600:") }
+        val draft = client.firstAvatar
+        shot("jelly-draft")
+        avatar.performScrollTo().performClick()
+        compose.openJellyPresets()
+        compose.onNodeWithTag("avatar-option-mascot:ella").assertIsNotSelected().performClick()
+        Espresso.pressBack()
+        assertEquals(draft, client.firstAvatar)
+        compose.onNodeWithText("创建派派").assertIsNotEnabled()
+    }
+
     @Test fun acquireAfterSseKeepsNameDraft() {
         val api = AcquisitionEndpoint("zero")
         lateinit var callback: (String) -> Unit

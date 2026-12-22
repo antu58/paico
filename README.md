@@ -47,7 +47,7 @@ curl -fsS http://127.0.0.1:28130/__gateway/readyz
 - [Operations](http://127.0.0.1:28130/operations/) — Sign in to the workspace as the [local administrator](./deploy/local/README.md), then choose **Account Center → Operations**. Guests, non-admins and disabled accounts receive HTTP 404, not a login redirect.
 - [Local test inbox](http://127.0.0.1:28135/) — Retrieve email sign-in codes.
 
-Connect a [desktop or headless Server](./node-runner/README.md) with a chat-ready managed CLI. Create the first Pai via `POST /api/v1/bots/first` with `name` and `host_node_id`. Login alone creates no Pai or virtual computer.
+Connect a [desktop or headless Server](./node-runner/README.md) with a chat-ready managed CLI. Create the first Pai via `POST /api/v1/bots/first` with `name`, `host_node_id` and an optional [Pai avatar](./packages/jelly-avatar/README.md). Login alone creates no Pai or virtual computer.
 
 Core is the cloud state machine for authentication, permissions, messages and jobs. Each Pai has one local SQLite memory on its host. The desktop and headless Server use the same host protocol. [Six optional extension slots and trusted managed hosts](./server/README.md#受信托管宿主可选) are independent of device authorization.
 

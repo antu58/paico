@@ -11,7 +11,7 @@ Gateway 统一对接 network-base OIDC 邮箱验证码登录。Identity 设置 `
 开源 Core 只使用 Host v1。电脑以节点（Node）身份接入，可作为派派的宿主（Host）。`workers` 的每条记录对应一次异步派工的执行实例，不代表设备。隔离新库以唯一 `migrations/001_initial.sql` 初始化；`bots.host_node_id` 必填，必须引用同账号设备。新装时由渲染器生成独立的 `PAICO_SOURCE_SECRET`，只交给 Core 做来源脱敏。存量环境须受控沿用原来源标签密钥；缺失时停止切换，不能随机重置或回退到空密钥。`WORKSPACE_ROOT` 保留技能等业务文件，不是记忆盘。
 
 - 本人设备在 `/ws/node` 注册 `host_protocol:1`，接收 `host.sync` 后回 `host.state`。当前连接、票、主本、探测与显式启用状态共同决定可用性。`GET /workspace` 和 `/workspace/delta?since=…&domains=nodes,bots,onboarding` 同组返回 `host_schema_version:1`、节点、派派、引导四态。`GET /nodes?hosts_only=true` 和 `GET /nodes/{nodeId}` 复用含 owned、host_revision、capabilities 的节点投影。
-- `POST /bots/first` 只传 name、host_node_id。预留成功后一个事务写入首派、欢迎会话、消息和原意图收据。初建 201；同意图 200、replayed 为真；异意图 409 FIRST_PAI_EXISTS，按 first_bot_id 回读。后续 `POST /bots` 指定宿主。派派 chat 覆盖或 null 需带 `X-Pai-Host-Epoch` 和 `X-Pai-Host-Revision`，过期 409 HOST_CHANGED，不允许 PATCH 改主。
+- `POST /bots/first` 必填 name、host_node_id，可选 avatar。预留成功后一个事务写入首派、欢迎会话、消息和原意图收据。初建 201；同意图 200、replayed 为真；异意图 409 FIRST_PAI_EXISTS，按 first_bot_id 回读。后续 `POST /bots` 指定宿主。派派 chat 覆盖或 null 需带 `X-Pai-Host-Epoch` 和 `X-Pai-Host-Revision`，过期 409 HOST_CHANGED，不允许 PATCH 改主。
 - `POST /bots/{id}/chat` 先验原收据，后做 3 秒接手预检；离线 409 PAI_HOST_OFFLINE，超时 504 HOST_TIMEOUT，均为 accepted:false。事务提交才接收，回 202 后才执行。丢 ACK 以原 client_message_id 和相同正文重查；掉线后已提交的排队项转失败，不跨代开工。仅用户显式调用 `POST /sessions/{id}/retry` 重试可重试项。工具按 Core 发放的本轮 grant 复核；创建派派的原卡含目标节点。
 - `GET /bots/{id}/memory` 可带 entry_id，仅在线本人请求、5 秒超时，回包复核归属与权限，private, no-store。写入返回 405；停用最后一个 Agent 不删除历史，在线仍可读记忆。SSE `bot.memory.changed` 仅带空对象，撤下旧页后按需重读；node 与 bot 事件合并刷新三域。个人记忆与夜间游标只在[宿主](../node-runner/README.md#独立运行)。
 - 对话记忆先暂存，Core 在持久回复后复核来源。只有当前轮 `turn.committed` 成功、带消息 ID 和 `memory_write:true` 时，宿主才提交有原文依据的修改。设备回执只带原请求对应的历史，不能把设备输出当作主人记忆写入。
@@ -265,7 +265,9 @@ Core 按登录用户托管个人资料，不改动 Identity 账号资料以及�
 
 ## 系统头像文件契约
 
-`avatar` 为逻辑预设 ID `mascot:<id>`，26 个普通静态派派头像及顺序以 [权威资产清单](../packages/flat-avatars/manifest.json) 为准，艾拉专属 `mascot:ella` 单列，显式首建时分配。目录返回 27 款，专属项标记 `exclusive_to: "ella"`；仅受保护默认派派可选择该 ID，普通派派提交该 ID 返回 400。新派派优先使用当前账号首个未用头像，用尽后按未删除派派数对 26 取模轮询。POST/PATCH 接受可选规范 ID 和映射到可选项的[旧别名](../packages/soft-avatars/legacy-mapping.json)，写入时统一为规范 ID。退役头像及其别名只读，新选或提交非法值返回 400。派派同时保存 `avatar_file_id`（File Platform UUID）与 `avatar_filename`（`<id>-<64位小写sha256>.png`，如 `cloudlet-<sha256>.png`），不保存真实磁盘路径或签名 URL。
+派派的 `avatar` 接受静态预设或 [水母拍照结果](../packages/jelly-avatar/README.md)。后者将参数和单帧透明 PNG 原子写在同一资料字段内，随 `bot.updated` 事件触发工作台增量同步。服务端校验版本、颜色、饰品、角度、48 KiB 总长及 128×128 RGBA PNG 内容。艾拉蓝紫色仅限首派。照片不进入公共头像目录，`avatar_file_id` 和 `avatar_filename` 保留对应的通用或艾拉预设作为旧版回退。首次创建携带头像时一并计入重试指纹，未携带时兼容原有两字段请求。
+
+预设的 `avatar` 为逻辑 ID `mascot:<id>`，26 个普通静态派派头像及顺序以 [权威资产清单](../packages/flat-avatars/manifest.json) 为准，艾拉专属 `mascot:ella` 单列，显式首建时分配。目录返回 27 款，专属项标记 `exclusive_to: "ella"`；仅受保护默认派派可选择该 ID，普通派派提交该 ID 返回 400。新派派优先使用当前账号首个未用头像，用尽后按未删除且未使用照片的派派数对 26 取模轮询。POST/PATCH 接受可选规范 ID 和映射到可选项的[旧别名](../packages/soft-avatars/legacy-mapping.json)，写入时统一为规范 ID。退役头像及其别名只读，新选或提交非法值返回 400。派派同时保存 `avatar_file_id`（File Platform UUID）与 `avatar_filename`（`<id>-<64位小写sha256>.png`，如 `cloudlet-<sha256>.png`），不保存真实磁盘路径或签名 URL。
 
 | 方法/路径 | 契约 |
 | --- | --- |

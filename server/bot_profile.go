@@ -32,7 +32,7 @@ func (a *app) updateBotProfileTx(ctx context.Context, t *sql.Tx, p actor, bot st
 	if _, ok := i["avatar"]; ok {
 		ella := exists(ctx, t, "SELECT 1 FROM bots WHERE user_id=$1 AND id=$2 AND kind='secretary'", p.UserID, bot)
 		canonical := validateAvatarChoice(i.str("avatar"), ella)
-		asset := a.avatarAsset(canonical)
+		asset := a.paiAvatarAsset(canonical, ella)
 		exec(ctx, t, "UPDATE bots SET avatar=$3,avatar_file_id=$4,avatar_filename=$5 WHERE user_id=$1 AND id=$2", p.UserID, bot, asset.ID, asset.FileID, asset.Filename)
 	}
 }

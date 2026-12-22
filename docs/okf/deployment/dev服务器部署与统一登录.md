@@ -91,7 +91,7 @@ generated:
 
 验证设备接入、首派创建、离线拒收和重连后禁止自动补发。
 
-Web 与 Core Docker 构建以仓库根目录为 context：Web 将 `apps/web/`、`packages/flat-avatars/` 与 `packages/soft-avatars/` 保持相对目录结构，产物包含 `/flat-avatars/` 和保留的 `/soft-avatars/`；Core 使用 `server/Dockerfile` 复制 `server/` 与 `packages/`，编译时嵌入27 张可选与 5 张历史静态 PNG 与规范 ID 映射。构建前运行 `node packages/flat-avatars/verify-assets.mjs` 校验服务端和移动端资产与权威源一致。服务启动时幂等初始化可选头像并读取历史文件，不回写存量派派。[^avatars]
+Web 与 Core Docker 构建以仓库根目录为 context：Web 将 `apps/web/`、`packages/flat-avatars/`、`packages/jelly-avatar/editor.html` 与 `packages/soft-avatars/` 保持相对目录结构，产物包含 `/flat-avatars/` 和保留的 `/soft-avatars/`；Core 使用 `server/Dockerfile` 复制 `server/` 与 `packages/`，编译时嵌入27 张可选与 5 张历史静态 PNG 与规范 ID 映射。构建前运行 `node packages/flat-avatars/verify-assets.mjs` 校验服务端和移动端资产与权威源一致。服务启动时幂等初始化可选头像并读取历史文件，不回写存量派派。[^avatars]
 
 仅更新派派协作公开客户端策略时，`python3 deploy/dev/render.py --public-clients` 输出公开注册 JSON；使用临时只读挂载运行 `identity-bootstrap up`（`--no-deps`，禁用 confidential-client 与初始管理员 bootstrap），无需重启 Identity 或改写密钥文件。既有登录按原授权期限，新登录才应用新策略。[^dev]
 

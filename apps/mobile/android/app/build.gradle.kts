@@ -24,6 +24,14 @@ require(URI(gatewayOrigin).run {
         rawQuery == null && rawFragment == null && path.isNullOrEmpty()
 }) { "Invalid gateway origin" }
 
+// Package only the shared offline document, never the source scene or tooling.
+val jellyAssets = layout.buildDirectory.dir("generated/jellyAssets")
+val syncJellyEditor by tasks.registering(Sync::class) {
+    from(rootProject.file("../../../packages/jelly-avatar/editor.html"))
+    into(jellyAssets)
+}
+tasks.named("preBuild") { dependsOn(syncJellyEditor) }
+
 android {
     namespace = "com.paico.mobile"
     compileSdk {
@@ -63,6 +71,7 @@ android {
     }
     // Instrumentation must never target the installed production package/UID.
     testBuildType = "uiTest"
+    sourceSets.getByName("main").assets.directories.add(jellyAssets.get().asFile.path)
     sourceSets.getByName("androidTest").assets.directories.add("../../../../packages/protocol/testdata/host-v1")
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_11

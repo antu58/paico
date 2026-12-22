@@ -58,6 +58,12 @@
 - `-only-testing:PaiCoTests/HostWorkspaceTests` 读取共享 `host-v1` HTTP、SSE 和错误向量，以 URLProtocol 隔离回环检查会话恢复、断流重连、首建成功、并发和回执丢失、草稿隔离、过期配置、只读记忆和扩展授权。宿主 WebSocket 帧由节点端验证。
 - 在 Debug 构建中同时传入 `--ui-testing-fresh --host-v1` 可使用隔离存储和当前网关的真实宿主请求。请只配置本地隔离网关与测试账号。正式存储和发行入口均不开启此路径。
 
+派派头像沿用上述串行命令和隔离包名。Xcode 直接打包仓库的 `packages/jelly-avatar/editor.html`，无需额外复制或联网。列表只显示本地预设或保存的静态照片。
+
+- `-only-testing:PaiCoTests/PaiCoTests/testJellyWebKitCaptureAndProfileReadback` 实拍并通过模拟接口检查保存、工作台回读和其他端改回预设。`testJellyWebKitRendererFailureFallsBackWithoutSaving` 检查渲染失败，`testJellyAvatarPhotoSaveAndCompatibility` 检查首建字段、专属色、损坏照片和过期编辑。
+- `-only-testing:PaiCoTests/SoftAvatarTests/testBundleCatalogAndLegacyNormalization` 检查历史映射。`testJellyPortraitsAtListAndProfileSizes` 生成两套底色的 22、24、48 像素截图。
+- `-only-testing:PaiCoUITests/PaiCoUITests/testJellyAvatarCaptureRetryAndCancel` 在 iPhone 浅色和 iPad 深色检查拖动、复位、拍照、重拍、失败重试、重开和取消。`testEllaExclusiveAvatarPickerBothThemes` 检查预设切换。
+
 云电脑和单派派模型回归使用独立包名、离线预览和空闲的既有模拟器，按上面的串行命令选测：
 
 - `-only-testing:PaiCoUITests/PaiCoUITests/testCloudComputerNavigation` 检查云电脑置顶、静态容量、选择接替项与取消停用、单项模型与思考强度、精简设置和独立 MCP 入口。

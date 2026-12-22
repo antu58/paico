@@ -4,6 +4,7 @@ import SwiftUI
 import Combine
 import CryptoKit
 import ImageIO
+import WebKit
 @testable import PaiCo
 
 final class AppUpdateTests: XCTestCase {
@@ -1394,6 +1395,155 @@ final class PaiCoTests: XCTestCase {
             }
             _ = try await client.request("/api/me")
         }
+    }
+
+    @MainActor func testJellyAvatarPhotoSaveAndCompatibility() async throws {
+        XCTAssertNotNil(Bundle.main.url(forResource: "editor", withExtension: "html"))
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        func token(size: Int = 128, color: String = "388DE4") -> String {
+            let image = UIGraphicsImageRenderer(size: CGSize(width: size, height: size), format: format)
+                .pngData { context in context.fill(CGRect(x: 12, y: 12, width: 80, height: 80)) }
+            return "jelly:1:\(color):8:3300:1600:" + image.base64EncodedString()
+        }
+        let photo = token()
+        let ella = token(color: "6068DE")
+        XCTAssertEqual(JellyPhoto.image(ella, ella: true)?.size.width, 128)
+        XCTAssertNil(JellyPhoto.image(ella, ella: false))
+        for bad in [token(size: 256), token(color: "00aa11"), String(photo.dropLast(12)),
+                    photo.replacingOccurrences(of: ":8:", with: ":9:"),
+                    photo.replacingOccurrences(of: "3300:", with: "18001:"),
+                    photo.replacingOccurrences(of: "1600:", with: "-9001:"),
+                    photo + String(repeating: "A", count: 49152), "mascot:ella"] {
+            XCTAssertNil(JellyPhoto.image(bad, ella: true))
+        }
+        let draft = FirstPaiDraft()
+        draft.name = " Ella "
+        XCTAssertEqual(draft.fields(target: "host") as? [String: String], ["name": "Ella", "host_node_id": "host"])
+        draft.avatar = ella
+        XCTAssertEqual(draft.fields(target: "host")["avatar"] as? String, ella)
+
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let app = AppState(preferences: Preferences(defaults: storage.defaults), store: MemoryStore(), storage: storage)
+        await app.startPreview()
+        let baseline = try XCTUnwrap(app.workspace.bots.first { !$0.protected })
+        var changed = baseline
+        changed.avatar = ella
+        let rejected = await app.saveBotProfile(changed, baseline: baseline)
+        XCTAssertFalse(rejected)
+        changed.avatar = photo
+        XCTAssertEqual(changed.profileChanges(from: baseline) as? [String: String], ["avatar": photo])
+        let saved = await app.saveBotProfile(changed, baseline: baseline)
+        XCTAssertTrue(saved)
+        let read = try XCTUnwrap(app.workspace.bots.first { $0.id == baseline.id })
+        let synced = try JSONDecoder().decode(Bot.self, from: JSONEncoder().encode(read))
+        XCTAssertEqual(synced.avatar, photo)
+        XCTAssertNotNil(JellyPhoto.image(synced.avatar, ella: synced.protected))
+        changed.avatar = "mascot:design"
+        let stale = await app.saveBotProfile(changed, baseline: baseline)
+        XCTAssertFalse(stale)
+        XCTAssertEqual(app.workspace.bots.first { $0.id == baseline.id }?.avatar, photo)
+    }
+
+    @MainActor func testJellyWebKitCaptureAndProfileReadback() async throws {
+        // Exercise the actual bundled renderer and bridge, then use the resulting
+        // token for a complete PATCH / workspace readback on a synthetic account.
+        let shot = expectation(description: "WebKit frozen portrait")
+        var token: String?
+        let editor = JellyAvatarEditor(avatar: "mascot:narwhal", chinese: false, ella: false, save: {
+            token = $0
+            shot.fulfill()
+            return true
+        }, cancel: { XCTFail("Unexpected cancel") }, fallback: { XCTFail("Renderer failed") })
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .nonPersistent()
+        let bridge = editor.makeCoordinator()
+        config.userContentController.add(bridge, name: "ella")
+        config.userContentController.addUserScript(WKUserScript(source: """
+            const originalOpen = window.ellaOpen;
+            window.ellaOpen = async (...args) => {
+                await originalOpen(...args);
+                document.getElementById('capture').click();
+                document.getElementById('save').click();
+            };
+            """, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
+        let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 760), configuration: config)
+        view.navigationDelegate = bridge
+        defer { JellyAvatarEditor.dismantleUIView(view, coordinator: bridge) }
+        let url = try XCTUnwrap(Bundle.main.url(forResource: "editor", withExtension: "html"))
+        view.loadHTMLString(try String(contentsOf: url, encoding: .utf8), baseURL: nil)
+        await fulfillment(of: [shot], timeout: 15)
+        let photo = try XCTUnwrap(token)
+        XCTAssertTrue(photo.hasPrefix("jelly:1:388DE4:8:-3300:-1600:"))
+        let png = try XCTUnwrap(Data(base64Encoded: String(photo.split(separator: ":").last ?? "")))
+        // WebKit canvas exports may include EXIF. Only RGBA pixel chunks can be synced.
+        XCTAssertEqual(Array(png[24...25]), [8, 6])
+        var offset = 8
+        while offset + 12 <= png.count {
+            let count = png[offset..<(offset + 4)].reduce(0) { $0 * 256 + Int($1) }
+            let type = String(decoding: png[(offset + 4)..<(offset + 8)], as: UTF8.self)
+            XCTAssertTrue(["IHDR", "IDAT", "IEND"].contains(type), type)
+            offset += 12 + count
+        }
+        XCTAssertEqual(offset, png.count)
+        let fixture = XCTAttachment(string: photo)
+        fixture.name = "Jelly WebKit token"
+        fixture.lifetime = .keepAlways
+        add(fixture)
+
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let prefs = Preferences(defaults: storage.defaults)
+        let store = MemoryStore()
+        let key = "avatar-fixture"
+        store.session = .init(token: "fixture", email: "fixture@example.test", expiresAt: .distantFuture, origin: Gateway.local)
+        let localID = DeviceIdentity.id(installation: prefs.installationID, origin: Gateway.local, subject: key)
+        let lock = NSLock()
+        var selected = "mascot:narwhal"
+        MockProtocol.respond = { request in
+            switch request.url?.path {
+            case "/api/me": return (200, MockProtocol.json(["subject": key, "user_id": key]))
+            case "/api/v1/nodes/register-device": return (201, Data())
+            case "/api/v1/transfers": return (200, MockProtocol.json([]))
+            case "/api/v1/workspace", "/api/v1/workspace/delta":
+                let bot = ["id": HostExample.bot, "name": "Pai", "avatar": lock.withLock { selected }]
+                return (200, HostExample.workspace(["bots": [bot], "nodes": [HostExample.phone(localID)]]))
+            case "/api/v1/bots/" + HostExample.bot:
+                XCTAssertEqual(request.httpMethod, "PATCH")
+                let fields = try XCTUnwrap(try JSONSerialization.jsonObject(with: body(request)) as? [String: String])
+                XCTAssertEqual(fields, ["avatar": photo])
+                lock.withLock { selected = fields["avatar"] ?? "" }
+                return (204, Data())
+            default: XCTFail("Unexpected request"); return (500, Data())
+            }
+        }
+        let app = AppState(preferences: prefs, gateway: try Gateway(Gateway.local), store: store,
+                           transport: MockProtocol.session(), storage: storage)
+        defer { app.resetWorkspace(); MockProtocol.respond = nil }
+        await app.setSceneActive(false)
+        await app.restore()
+        let bot = try XCTUnwrap(app.workspace.bots.first)
+        var changed = bot
+        changed.avatar = photo
+        let saved = await app.saveBotProfile(changed, baseline: bot)
+        XCTAssertTrue(saved)
+        XCTAssertEqual(app.workspace.bots.first?.avatar, photo)
+        lock.withLock { selected = "mascot:design" }
+        try await app.reload()
+        XCTAssertEqual(app.workspace.bots.first?.avatar, "mascot:design")
+    }
+
+    @MainActor func testJellyWebKitRendererFailureFallsBackWithoutSaving() async {
+        let failed = expectation(description: "Missing renderer returns to static presets")
+        let editor = JellyAvatarEditor(avatar: "", chinese: true, ella: true, save: { _ in
+            XCTFail("Must not write on renderer error")
+            return false
+        }, cancel: { XCTFail("Unexpected cancel") }, fallback: { failed.fulfill() })
+        let view = WKWebView()
+        let bridge = editor.makeCoordinator()
+        view.navigationDelegate = bridge
+        defer { JellyAvatarEditor.dismantleUIView(view, coordinator: bridge) }
+        view.loadHTMLString("<html></html>", baseURL: nil)
+        await fulfillment(of: [failed], timeout: 8)
     }
 
     @MainActor func testMemberAvatarSaveUsesOperationToastForFailureAndSuccess() async throws {
@@ -11257,7 +11407,7 @@ final class SoftAvatarTests: XCTestCase {
     func testBundleCatalogAndLegacyNormalization() throws {
         let catalog = SoftAvatarCatalog.shared
         XCTAssertEqual(catalog.avatars.count, 24)
-        XCTAssertEqual(catalog.avatars.map(\.shape), Array(0..<24))
+        XCTAssertEqual(Set(catalog.avatars.map(\.id)).count, 24)
         XCTAssertEqual(catalog.legacyMapping.count, 20)
         XCTAssertEqual(Set(catalog.legacyMapping.values).count, 20)
         XCTAssertEqual(catalog.normalize("mascot:A1"), "mascot:cloudlet")
@@ -11284,7 +11434,8 @@ final class SoftAvatarTests: XCTestCase {
             XCTAssertEqual(flatLarge.width, 512)
             XCTAssertEqual(flatLarge.height, 512)
             let bytes = try XCTUnwrap(catalog.flatData(avatar.canonicalID))
-            XCTAssertNotEqual(bytes, catalog.data(avatar.canonicalID))
+            XCTAssertEqual(bytes, catalog.data(avatar.canonicalID))
+            XCTAssertEqual(catalog.flatData(avatar.canonicalID, highResolution: true), catalog.data(avatar.canonicalID, highResolution: true))
         }
         for entry in catalog.assets {
             let bytes = try XCTUnwrap(catalog.flatData(entry.id))
@@ -11343,131 +11494,36 @@ final class SoftAvatarTests: XCTestCase {
         XCTAssertEqual(persisted, bytes)
     }
 
-    private func rgba(_ image: CGImage, pixels: Int, rect: CGRect? = nil) throws -> [UInt8] {
-        var bytes = [UInt8](repeating: 0, count: pixels * pixels * 4)
-        let rendered = bytes.withUnsafeMutableBytes { raw -> Bool in
-            guard let ctx = CGContext(data: raw.baseAddress, width: pixels, height: pixels, bitsPerComponent: 8,
-                bytesPerRow: pixels * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
-            ctx.draw(image, in: rect ?? CGRect(x: 0, y: 0, width: pixels, height: pixels))
-            return true
-        }
-        XCTAssertTrue(rendered)
-        return bytes
-    }
-
-    func testMetalAllShapesAndStatesAndFallback() async throws {
+    @MainActor func testJellyPortraitsAtListAndProfileSizes() throws {
         let catalog = SoftAvatarCatalog.shared
-        let renderer = SoftAvatarMetalRenderer.shared
-        let available = await renderer.available
-        let hasDevice = await renderer.hasDevice
-        if hasDevice { XCTAssertTrue(available, "The shared Metal pipeline must compile on a Metal-capable simulator") }
-        if available {
-            // The stills have per-shape optical framing; Metal deliberately uses
-            // a common, wider viewport for all animation states. Reproject the
-            // stills into that viewport before comparing pixels, so a Y flip
-            // or a framing mismatch still fails the visual-drift assertion.
-            struct Framing: Decodable {
-                let id: String
-                let uvSpan: CGFloat
-                let uvCenter: [CGFloat]
-            }
-            struct Manifest: Decodable { let avatars: [Framing] }
-            let manifestURL = try XCTUnwrap(Bundle.main.url(forResource: "manifest", withExtension: "json", subdirectory: "SoftAvatars"))
-            let manifest = try JSONDecoder().decode(Manifest.self, from: Data(contentsOf: manifestURL))
-            let framing = Dictionary(uniqueKeysWithValues: manifest.avatars.map { ($0.id, $0) })
-            var allFrames: [[UIImage]] = []
-            for avatar in catalog.avatars {
-                let still = try XCTUnwrap(catalog.image(avatar.canonicalID)?.cgImage)
-                let crop = try XCTUnwrap(framing[avatar.id])
-                XCTAssertEqual(crop.uvCenter.count, 2)
-                let span: CGFloat = 1.66
-                let length = 128 * crop.uvSpan / span
-                let inset = (128 - length) / 2
-                let rect = CGRect(x: inset + crop.uvCenter[0] * 128 / span,
-                                  y: inset + (crop.uvCenter[1] + 0.025) * 128 / span,
-                                  width: length, height: length)
-                let reference = try rgba(still, pixels: 128, rect: rect)
-                var frames: [UIImage] = []
-                for state in SoftAvatarState.allCases {
-                    let rendered = await renderer.render(avatar, state: state, time: 1.5, pixels: 128)
-                    let uiImage = try XCTUnwrap(rendered, "\(avatar.id) / \(state)")
-                    frames.append(uiImage)
-                    let image = try XCTUnwrap(uiImage.cgImage, "\(avatar.id) / \(state)")
-                    XCTAssertEqual(image.width, 128)
-                    let data = try rgba(image, pixels: 128)
-                    let alpha = stride(from: 3, to: data.count, by: 4).map { data[$0] }
-                    XCTAssertGreaterThan(alpha.filter { $0 > 200 }.count, 1000, "\(avatar.id) / \(state)")
-                    XCTAssertTrue(alpha.prefix(128).allSatisfy { $0 == 0 }, "\(avatar.id) / \(state) top")
-                    XCTAssertTrue(alpha.suffix(128).allSatisfy { $0 == 0 }, "\(avatar.id) / \(state) bottom")
-                    XCTAssertTrue(stride(from: 0, to: alpha.count, by: 128).allSatisfy { alpha[$0] == 0 && alpha[$0 + 127] == 0 }, "\(avatar.id) / \(state) sides")
-                    if state == .idle {
-                        // Compare premultiplied colors and silhouette against the
-                        // authority PNG, allowing its different idle clock phase.
-                        let error = zip(reference, data).reduce(0.0) { $0 + Double(abs(Int($1.0) - Int($1.1))) }
-                            / Double(data.count * 255)
-                        XCTAssertLessThan(error, 0.085, "\(avatar.id) PNG/Metal visual drift: \(error)")
-                    }
-                }
-                allFrames.append(frames)
-            }
-            // Real Metal outputs: each column is one shape and each row is
-            // idle, listening, thinking, working, idea, complete in order.
-            let format = UIGraphicsImageRendererFormat()
-            format.scale = 1
-            format.opaque = true
-            for dark in [false, true] {
-                for offset in stride(from: 0, to: allFrames.count, by: 8) {
-                    let sheet = UIGraphicsImageRenderer(size: CGSize(width: 1024, height: 768), format: format).image { context in
-                        (dark ? UIColor(red: 0.04, green: 0.04, blue: 0.05, alpha: 1) : UIColor.white).setFill()
-                        context.fill(CGRect(x: 0, y: 0, width: 1024, height: 768))
-                        for column in 0..<min(8, allFrames.count - offset) {
-                            for row in SoftAvatarState.allCases.indices {
-                                allFrames[offset + column][row].draw(in: CGRect(x: column * 128, y: row * 128, width: 128, height: 128))
-                            }
+        let images = try catalog.assets.map { try XCTUnwrap(catalog.flatImage($0.id)) }
+        XCTAssertEqual(Set(images.compactMap { $0.pngData() }).count, images.count)
+        XCTAssertEqual(catalog.assets.filter { !catalog.hasOrnament($0.id) }.count, 12)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        for dark in [false, true] {
+            let sheet = UIGraphicsImageRenderer(size: CGSize(width: 648, height: 432), format: format).image { context in
+                (dark ? UIColor(white: 0.1, alpha: 1) : .white).setFill()
+                context.fill(CGRect(x: 0, y: 0, width: 648, height: 432))
+                for (index, image) in images.enumerated() {
+                    let x = (index % 9) * 72, y = (index / 9) * 144
+                    for (offset, size) in [(0, 22), (38, 24), (78, 48)] {
+                        let rect = CGRect(x: x + (72 - size) / 2, y: y + offset, width: size, height: size)
+                        if size == 48 {
+                            UIColor(white: dark ? 0.19 : 0.94, alpha: 1).setFill()
+                            context.cgContext.fillEllipse(in: rect)
                         }
+                        let scale = size == 48 ? 0.86 : catalog.transparentScale(catalog.assets[index].id)
+                        let inset = rect.width * (1 - scale) / 2
+                        image.draw(in: rect.insetBy(dx: inset, dy: inset))
                     }
-                    let attachment = XCTAttachment(image: sheet)
-                    attachment.name = "Metal states \(dark ? "dark" : "light") shapes \(offset)-\(offset + 7)"
-                    attachment.lifetime = .keepAlways
-                    add(attachment)
                 }
             }
-        } else {
-            print("Metal unavailable on test device: checking explicit static fallback")
-        }
-        let avatar = try XCTUnwrap(catalog.avatars.first)
-        let disabled = SoftAvatarMetalRenderer(device: nil)
-        let fallback = await disabled.imageOrFallback(avatar, state: .thinking, time: 0, pixels: 128)
-        XCTAssertEqual(fallback?.cgImage?.width, 512)
-    }
-
-
-    func testSharedMetalBatchAtlasMatchesIndividualFrames() async throws {
-        let renderer = SoftAvatarMetalRenderer.shared
-        guard await renderer.available else { throw XCTSkip("Metal unavailable") }
-        let avatars = SoftAvatarCatalog.shared.avatars
-        let start = ContinuousClock.now
-        let frames = await withTaskGroup(of: (Int, UIImage?).self) { group in
-            for (index, avatar) in avatars.enumerated() {
-                group.addTask {
-                    let state = SoftAvatarState.allCases[index % 6]
-                    return (index, await renderer.frame(avatar, state: state, time: 1.5, pixels: 128))
-                }
-            }
-            var result: [Int: UIImage] = [:]
-            for await (index, image) in group { result[index] = image }
-            return result
-        }
-        print("24 picker frames completed in \(start.duration(to: .now))")
-        XCTAssertEqual(frames.count, 24)
-        for (index, avatar) in avatars.enumerated() {
-            let state = SoftAvatarState.allCases[index % 6]
-            let individual = await renderer.render(avatar, state: state, time: 1.5, pixels: 128)
-            let expected = try rgba(XCTUnwrap(individual?.cgImage), pixels: 128)
-            let actual = try rgba(XCTUnwrap(frames[index]?.cgImage), pixels: 128)
-            let drift = zip(expected, actual).reduce(0.0) { $0 + Double(abs(Int($1.0) - Int($1.1))) } / Double(actual.count * 255)
-            XCTAssertLessThan(drift, 0.001, avatar.id + " atlas coordinate drift")
+            let attachment = XCTAttachment(image: sheet)
+            attachment.name = dark ? "Jelly 22 24 48 dark" : "Jelly 22 24 48 light"
+            attachment.lifetime = .keepAlways
+            add(attachment)
         }
     }
 

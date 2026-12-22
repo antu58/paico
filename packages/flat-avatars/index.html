@@ -16,28 +16,23 @@
 <body>
 <script type="module">
   const catalog = await (await fetch("manifest.json")).json();
-  const pais = [catalog.exclusiveAvatar, ...catalog.avatars.filter(a => a.group === "pai")];
-  const spirits = catalog.avatars.filter(a => a.group === "spirit");
-  const groups = [pais];
-  for (let i = 0; i < spirits.length; i += 5) {
-    const row = spirits.slice(i, i + 5);
-    row.splice(2, 0, pais[groups.length]);
-    groups.push([pais[0], ...row, pais[groups.length + 3]]);
-  }
+  const all = [catalog.exclusiveAvatar, ...catalog.avatars, ...catalog.retiredAvatars];
+  const groups = [];
+  for (let i = 0; i < all.length; i += 8) groups.push(all.slice(i, i+8));
   for (const theme of ["light","dark"]) {
     const section = document.createElement("section");
     section.className = theme;
     section.style.setProperty("--scale", catalog.paiScale);
     for (const [i, avatars] of groups.entries()) {
       const heading = document.createElement("div");
-      heading.innerHTML = "<b>" + (i ? "混排 " + i : "派派组") + "</b>" +
-        avatars.map(a => "<b>" + (a.group === "pai" ? "P" : "S") + String(a.index).padStart(2,"0") + " " + a.name + "</b>").join("");
+      heading.innerHTML = "<b>水母 " + (i + 1) + "</b>" +
+        avatars.map(a => "<b>" + a.name + "</b>").join("");
       section.append(heading);
-      for (const size of [50,22,24,28]) {
+      for (const size of [50,22,24,28,48]) {
         const row = document.createElement("div");
         row.style.setProperty("--size", size + "px");
-        if (size === 28) row.className = "circle";
-        row.innerHTML = (size === 28 ? "圆底 " : "") + size + " px" +
+        if (size === 28 || size === 48) row.className = "circle";
+        row.innerHTML = (row.className ? "圆底 " : "") + size + " px" +
           avatars.map(a => '<span><img alt="' + a.name + '" src="' + (size === 50 ? a.png512 : a.png256) + '"></span>').join("");
         section.append(row);
       }

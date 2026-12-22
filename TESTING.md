@@ -48,6 +48,7 @@ python3 -m unittest discover -s deploy
 
 ### 本机网关与文件服务
 
+- 水母头像改动先跑 `node packages/flat-avatars/verify-assets.mjs`，再用隔离 PostgreSQL 跑 `go test -count=1 ./server -run '^Test(Jelly.*|NormalizeBotAvatarID|Avatar.*|BotAvatarWritesAndSequentialAllocation|RetiredAvatarsAreReadOnly)$'`。核对首建重试、拒绝异常图片、跨账号保护、工作台增量、旧编号和历史文件。端侧按 [Web 与桌面](apps/web/README.md)、[iOS](apps/mobile/ios/README.md) 及 Android 的 `MemberProfileUiTest`、`HostFlowUiTest` 复测实拍、重拍、失败重试、取消、保存和重开。
 - 用 `go test -count=1 ./server -run '^Test(AvatarSeedAssetsAndPermissions|AttachmentFileAuthorization)$'` 检查文件回调的私有认证和逐项权限。独立[本机栈](deploy/local/README.md)确认 27 张头像就绪、健康检查成功，网关对该回调返回 404。
 - Android 外部联调仅用干净的本机测试栈（网关 28130、收件箱 28135），需 Go 编译[回环宿主](tests/fixtures/chat/chat-queue-device-fixture.go)。在 Android 工程设置 `SKIFF_LOCAL_DEPLOY_DIR` 指向该栈的 `deploy/local`，以 `SKIFF_GATEWAY_INTEGRATION=1 ./gradlew :app:testDebugUnitTest --tests com.paico.mobile.GatewayIntegrationTest --rerun` 验证。新账号从无派派开始，按 Host v1 绑定、首建并验证同意图重放；设备请求按会话回读决策卡。
 - 在根目录另起 `sh server/test-message-resources.sh preview`，用本次回环地址设置 `RESOURCE_SNAPSHOT`，运行 `:app:testDebugUnitTest --tests com.paico.mobile.MessageResourcePreviewTest --rerun`。取消会更新资源版本，每次写验收均重建样本。两组环境条件不齐时的跳过不算通过。

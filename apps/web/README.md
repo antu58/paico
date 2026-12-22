@@ -37,6 +37,7 @@ Web 和 Electron 共用[会话时间线与停止契约](../../docs/okf/services/
 
 - 在「设备」查看本人电脑和服务器，按设备管理智能体与第三方工具。
 - 在派派「信息」查看宿主和可用的对话引擎。
+- 在「信息」或创建派派时点击头像，选预设或调色、换饰品、拖动旋转。点「拍照」定格后可重拍，点「保存」才应用。新建时头像跟随表单提交。再次打开时保留颜色和饰品，视角回到默认机位。
 - 在宽屏主导航或手机「我的 → 扩展」中，账号级 MCP 服务与技能并列。
 - 自动同步系统时区，已建定时任务保留原时区。
 - 搜索会话和项目，继续历史对话，查看待确认请求。
@@ -58,5 +59,7 @@ Web 和 Electron 共用[会话时间线与停止契约](../../docs/okf/services/
 npm run typecheck && npm test
 VITE_MODE=remote VITE_API_BASE=/ VITE_GATEWAY_URL='' npm run build
 ```
+
+头像编辑器由 Vite 从 `packages/jelly-avatar/editor.html` 原样打包，Web 和桌面共用，列表只显示静态图。改动头像后可在 `apps/web` 运行 `npm test -- src/api/avatars.test.ts src/App.test.tsx src/api/hostCommands.test.ts`。用真实浏览器检查拍照、断网、重拍与取消时，按 [头像验收脚本](../../tests/ui/members/soft-avatars-browser.audit.cjs) 中的构建和运行说明操作。
 
 生产构建默认连接同源网关，输出在 `dist/`。部署、回调和接口见[部署与统一登录](../../docs/okf/deployment/dev服务器部署与统一登录.md)和[服务接口](../../server/README.md)。

@@ -1,0 +1,45 @@
+package com.paico.mobile
+
+import java.awt.image.BufferedImage
+import java.io.ByteArrayOutputStream
+import java.util.Base64
+import javax.imageio.ImageIO
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.*
+import org.junit.Test
+
+class JellyPhotoTest {
+    private fun png(size: Int = 128) = ByteArrayOutputStream().apply {
+        ImageIO.write(BufferedImage(size, size, BufferedImage.TYPE_INT_ARGB), "png", this)
+    }.toByteArray()
+    private val prefix = "jelly:1:9659C9:8:-3300:-1600:"
+    private val photo = prefix + Base64.getEncoder().encodeToString(png())
+
+    @Test fun onlyBoundedVersionOnePngPhotosAreDisplayed() {
+        assertArrayEquals(png(), jellyPhoto(photo))
+        assertNotNull(jellyPhoto(photo.replace("-3300:-1600", "18000:-9000")))
+        assertNull(jellyPhoto(photo.replace("9659C9", "6068DE"), ella = false))
+        for (bad in listOf("mascot:cat", photo.replace(":1:", ":2:"), photo.replace(":8:", ":9:"),
+            photo.replace("-3300", "-18001"), photo.replace("-1600", "9001"), photo.replace("9659C9", "aa3300"),
+            photo + "x".repeat(49152), prefix + "!!!!", prefix + Base64.getEncoder().encodeToString(png(129)))) {
+            assertNull(jellyPhoto(bad))
+        }
+    }
+
+    @Test fun anotherWorkspaceReaderGetsThePhotoAndCanRestoreAPreset() = runBlocking {
+        val fixture = PreviewEndpoint(true)
+        val writer = Repository(fixture, "test")
+        val reader = Repository(fixture, "test")
+        val before = writer.load().bots.single { it.id == "bot-1" }
+        writer.saveBot(before.copy(avatar = photo), before)
+        val after = reader.load().bots.single { it.id == before.id }
+        assertEquals(photo, after.avatarId)
+        assertEquals(before.name, after.name)
+        assertEquals(photo, mergeWorkspace(Workspace(), json("bots" to listOf(after))).bots.single().avatarId)
+        assertEquals(400, assertThrows(ApiFailure::class.java) {
+            runBlocking { writer.saveBot(after.copy(avatar = photo.replace("9659C9", "6068DE")), after) }
+        }.status)
+        writer.saveBot(after.copy(avatar = "mascot:H1"), after)
+        assertEquals("mascot:cat", reader.load().bots.single { it.id == before.id }.avatarId)
+    }
+}

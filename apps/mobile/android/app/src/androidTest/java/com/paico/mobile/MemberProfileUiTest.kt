@@ -1,9 +1,14 @@
 package com.paico.mobile
 
-import android.graphics.Bitmap
+import android.view.inspector.WindowInspector
+import android.webkit.WebView
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.test.junit4.ComposeContentTestRule
+import java.util.concurrent.CompletableFuture
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.core.view.allViews
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.ViewModelProvider
@@ -12,8 +17,36 @@ import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
-import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+
+internal fun ComposeContentTestRule.editorScript(expression: String): String {
+    val result = CompletableFuture<String>()
+    runOnUiThread {
+        val web = WindowInspector.getGlobalWindowViews().asSequence().flatMap { it.allViews }
+            .filterIsInstance<WebView>().single()
+        check(web.settings.blockNetworkLoads && !web.settings.allowFileAccess && !web.settings.allowContentAccess)
+        web.evaluateJavascript(expression) { result.complete(it) }
+    }
+    return result.get(10, TimeUnit.SECONDS)
+}
+
+private fun ComposeContentTestRule.tapEditorButton(id: String) {
+    val point = editorScript("""
+        (() => {
+          const r = document.getElementById('$id').getBoundingClientRect()
+          return [(r.x + r.width / 2) / innerWidth, (r.y + r.height / 2) / innerHeight]
+        })()
+    """.trimIndent())
+    val (x, y) = gson.fromJson(point, FloatArray::class.java)
+    onNodeWithTag("jelly-editor").performTouchInput { click(Offset(width * x, height * y)) }
+}
+
+internal fun ComposeContentTestRule.openJellyPresets() {
+    onNodeWithTag("jelly-editor").assertIsDisplayed()
+    waitUntil(15_000) { editorScript("!!document.querySelector('#editing:not([hidden]) #presets:not([hidden])')") == "true" }
+    tapEditorButton("presets")
+    waitUntil(5_000) { onAllNodesWithTag("jelly-editor").fetchSemanticsNodes().isEmpty() }
+}
 
 @RunWith(AndroidJUnit4::class)
 class MemberProfileUiTest {
@@ -46,74 +79,100 @@ class MemberProfileUiTest {
         captureUxScreenshot(name)
     }
 
-    @Test fun nativeShaderFramesHaveTransparentEdgesOrFallback() {
-        val catalog = SoftAvatarCatalog.get(compose.activity)
-        val shapes = catalog.entries
-        val latch = CountDownLatch(shapes.size)
-        val frames = arrayOfNulls<Bitmap>(shapes.size)
-        val finished = BooleanArray(shapes.size)
-        val targets = shapes.mapIndexed { i, avatar ->
-            val target = SoftAvatarGlRenderer.register(compose.activity, avatar, 64,
-                SoftAvatarState.entries[i % SoftAvatarState.entries.size],
-                onFrame = { bitmap ->
-                    if (!finished[i]) {
-                        frames[i] = bitmap.copy(Bitmap.Config.ARGB_8888, false)
-                        finished[i] = true
-                        latch.countDown()
-                    }
-                }, onFailure = {
-                    if (!finished[i]) { finished[i] = true; latch.countDown() }
-                })
-            if (target == null) { finished[i] = true; latch.countDown() }
-            target
-        }
-        try {
-            assertTrue("Each target must render or return a fallback", latch.await(90, TimeUnit.SECONDS))
-        } finally { targets.filterNotNull().forEach { it.close() } }
-        frames.forEachIndexed { i, frame ->
-            val bitmap = frame ?: requireNotNull(catalog.bitmap(compose.activity.assets, shapes[i].id, true))
-            assertEquals(0, bitmap.getPixel(0, 0) ushr 24)
-            assertEquals(0, bitmap.getPixel(bitmap.width - 1, bitmap.height - 1) ushr 24)
-            val opaqueSamples = (1..7).sumOf { y ->
-                (1..7).count { x -> (bitmap.getPixel(bitmap.width * x / 8, bitmap.height * y / 8) ushr 24) > 200 }
-            }
-            assertTrue("Visible shape for ${shapes[i].id}", opaqueSamples > 5)
-        }
-        frames[0]?.let { rendered ->
-            val reference = Bitmap.createScaledBitmap(
-                requireNotNull(catalog.bitmap(compose.activity.assets, "mascot:cloudlet", true)), 64, 64, true
-            )
-            fun overlap(flip: Boolean): Int = (0 until 64).sumOf { y ->
-                (0 until 64).count { x ->
-                    rendered.getPixel(x, y) ushr 24 > 127 &&
-                        reference.getPixel(x, if (flip) 63 - y else y) ushr 24 > 127
+    @Test fun jellyPhotoRequiresConfirmationAndCanRetryOrRestore() {
+        val model = init()
+        val preview = PreviewEndpoint(true)
+        var writes = 0
+        val endpoint = object : Endpoint by preview {
+            override suspend fun request(path: String, method: String, body: com.google.gson.JsonObject?): com.google.gson.JsonElement {
+                if (path == "/api/v1/bots/bot-1" && method == "PATCH") {
+                    assertEquals(setOf("avatar"), body!!.keySet())
+                    if (++writes == 1) error("fixture save failure")
                 }
+                return preview.request(path, method, body)
             }
-            assertTrue("Cloudlet orientation agrees with the bundled PNG", overlap(false) > overlap(true))
         }
-        android.util.Log.i("SoftAvatarQA", "Native shader frames: ${frames.count { it != null }}/${shapes.size}")
+        compose.runOnIdle { model.enterPreview(endpoint) }
+        ready(model) { model.preview && model.workspace.bots.any { it.id == "bot-1" } }
+        openInfo(model, "bot-1", "s-1")
+        fun current() = model.workspace.bots.single { it.id == "bot-1" }.avatarId
+        val editor = compose.onNodeWithTag("jelly-editor")
+        fun open() {
+            compose.onNodeWithTag("member-avatar").performScrollTo().performClick()
+            editor.assertIsDisplayed()
+            compose.waitUntil(15_000) { compose.editorScript("!!document.querySelector('#editing:not([hidden])')") == "true" }
+            assertEquals("true", compose.editorScript("state.yaw===-33 && state.tilt===-16"))
+        }
+        val old = current()
+        open()
+        shot("jelly-initial-dark")
+        compose.editorScript("document.querySelector('[data-style=\"7\"]').click();$('hex').value='#357A9E';$('hex').dispatchEvent(new Event('input'))")
+        editor.performTouchInput { swipe(Offset(width * .45f, height * .20f), Offset(width * .56f, height * .24f), 350) }
+        assertEquals("true", compose.editorScript("state.yaw!==-33 && state.tilt!==-16"))
+        val pose = compose.editorScript("JSON.stringify(state)")
+        compose.editorScript("$('capture').click()")
+        assertEquals("true", compose.editorScript("!!snap && !$('save').hidden"))
+        assertEquals(0, writes)
+        compose.editorScript("$('again').click()")
+        assertEquals(pose, compose.editorScript("JSON.stringify(state)"))
+        compose.editorScript("$('home').click()")
+        assertEquals("true", compose.editorScript("state.yaw===-33 && state.tilt===-16 && state.acc===7 && state.color==='#357A9E'"))
+        compose.editorScript("$('capture').click();$('cancel').click()")
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag("jelly-editor").fetchSemanticsNodes().isEmpty() }
+        assertEquals(old, current())
+        assertEquals(0, writes)
+        compose.runOnIdle { model.changeAppearance(Appearance.light) }
+        open()
+        compose.editorScript("document.querySelector('[data-style=\"8\"]').click();document.querySelector('[data-color=\"#9659C9\"]').click()")
+        compose.editorScript("canvas.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowLeft'}))")
+        shot("jelly-edited-light")
+        compose.tapEditorButton("capture")
+        compose.waitUntil(5_000) { compose.editorScript("!!snap") == "true" }
+        assertEquals("true", compose.editorScript("snap===canvas.toDataURL('image/png')"))
+        shot("jelly-frozen-light")
+        compose.tapEditorButton("save")
+        ready(model) { writes == 1 }
+        compose.waitUntil(5_000) { compose.editorScript("!!snap && !$('save').disabled") == "true" }
+        assertEquals(old, current())
+        compose.onNodeWithText("Could not save the avatar. Try again.").assertIsDisplayed()
+        compose.tapEditorButton("save")
+        ready(model) { current().startsWith("jelly:1:9659C9:8:-2800:-1600:") }
+        assertEquals(2, writes)
+        val photo = current()
+        val png = requireNotNull(jellyPhoto(photo))
+        assertEquals(128, android.graphics.BitmapFactory.decodeByteArray(png, 0, png.size).width)
+        compose.runOnIdle { model.refresh() }
+        ready(model)
+        assertEquals(photo, current())
+        compose.onNodeWithText("Pai avatar updated").assertIsDisplayed()
+        shot("jelly-applied-light")
+        compose.onNodeWithContentDescription("Dismiss toast").performClick()
+        compose.closeChatMemberDetails("Close")
+        shot("jelly-applied-chat")
+        compose.openChatMemberDetails("Details")
+        compose.onNodeWithText("Info").performClick()
+        open()
+        assertEquals("true", compose.editorScript("state.acc===8 && state.color==='#9659C9'"))
+        compose.editorScript("send('error')")
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag("jelly-editor").fetchSemanticsNodes().isEmpty() }
+        compose.onNodeWithTag("avatar-option-mascot:ella").assertDoesNotExist()
+        compose.onNodeWithTag("avatar-option-mascot:cloudlet").assertIsNotSelected().performScrollTo().performClick()
+        compose.onNodeWithText("Save").performClick()
+        ready(model) { current() == "mascot:cloudlet" }
     }
 
-    @Test fun avatarFeedbackTracksActualPreviewCompletionAndCancellation() {
+    @Test fun replacingTheSessionClosesTheEditorWithoutApplyingItsDraft() {
         val model = init()
-        val id = "s-3"
-        compose.runOnIdle { model.openChat("bot-1", id) }
-        ready(model) { model.selection.conversation == id }
-        compose.runOnIdle { model.send("Organize the delivery plan", execute = false) }
-        compose.waitUntil(10_000) { model.avatarFeedback[id]?.firstTextAt != null }
-        val firstTurn = requireNotNull(model.avatarFeedback[id]).turnId
-        compose.waitUntil(12_000) { model.avatarFeedback[id]?.terminal == "completed" }
-        assertEquals(firstTurn, model.avatarFeedback[id]?.turnId)
-        compose.runOnIdle { model.send("One more review", execute = false) }
-        compose.waitUntil(10_000) {
-            val feedback = model.avatarFeedback[id]
-            feedback != null && feedback.turnId != firstTurn && feedback.firstTextAt != null &&
-                model.book.sessions.single { it.id == id }.activeTurnId == feedback.turnId
-        }
-        val canceledTurn = requireNotNull(model.avatarFeedback[id]).turnId
-        compose.runOnIdle { model.stopChat(id, canceledTurn) }
-        compose.waitUntil(10_000) { model.avatarFeedback[id]?.terminal == "canceled" }
-        assertEquals(canceledTurn, model.avatarFeedback[id]?.turnId)
+        openInfo(model, "bot-1", "s-1")
+        compose.onNodeWithTag("member-avatar").performScrollTo().performClick()
+        compose.onNodeWithTag("jelly-editor").assertIsDisplayed()
+        compose.waitUntil(15_000) { compose.editorScript("!!document.querySelector('#editing:not([hidden])')") == "true" }
+        compose.editorScript("$('capture').click()")
+        val previous = model.activeRepository
+        compose.runOnIdle { model.enterPreview(PreviewEndpoint(true)) }
+        ready(model) { model.activeRepository != null && model.activeRepository !== previous }
+        compose.onNodeWithTag("jelly-editor").assertDoesNotExist()
+        assertEquals("mascot:lion", model.workspace.bots.single { it.id == "bot-1" }.avatarId)
     }
 
     @Test fun avatarLayersAcrossThemes() {
@@ -176,6 +235,7 @@ class MemberProfileUiTest {
         openInfo(model, "secretary", "")
         val avatar = compose.onNodeWithTag("member-avatar")
         avatar.performScrollTo().performClick()
+        compose.openJellyPresets()
         val exclusive = compose.onNodeWithTag("avatar-option-" + ellaId)
         exclusive.assertIsDisplayed().assertIsSelected()
         shot("ella-picker-light")
@@ -187,6 +247,7 @@ class MemberProfileUiTest {
         compose.onNodeWithText("Save").performClick()
         ready(model) { model.workspace.bots.single { it.protected }.avatarId == "mascot:cloudlet" }
         avatar.performScrollTo().performClick()
+        compose.openJellyPresets()
         exclusive.assertIsDisplayed().assertIsNotSelected().performClick()
         compose.onNodeWithText("Save").performClick()
         ready(model) { model.workspace.bots.single { it.protected }.avatarId == ellaId }
@@ -244,6 +305,7 @@ class MemberProfileUiTest {
             val profile = compose.onNodeWithTag("member-profile-name")
             val originalBounds = profile.fetchSemanticsNode().boundsInRoot
             avatar.performScrollTo().performClick()
+            compose.openJellyPresets()
             shot("flat-picker-$name")
             compose.onNodeWithTag("avatar-option-mascot:panda").performScrollTo().performClick()
             save.performClick()
@@ -330,6 +392,7 @@ class MemberProfileUiTest {
         ready(model) { model.workspace.bots.single { it.id == "bot-1" }.summary == "Coordinates Android delivery" }
         hideKeyboard()
         avatar.performScrollTo().performClick()
+        compose.openJellyPresets()
         compose.onNodeWithText("Change avatar").assertIsDisplayed()
         compose.onNodeWithTag("avatar-option-mascot:lion").assertIsSelected()
         compose.onNodeWithTag("avatar-option-mascot:cloudlet").performScrollTo().assertIsDisplayed()

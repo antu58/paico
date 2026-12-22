@@ -80,6 +80,7 @@ internal fun HostFirst(model: AppModel, client: HostClient) {
             }
         }
         else -> FirstPaiForm(en, client.sync.account.userId, host.id, host.label(model), client,
+            avatar = { enabled -> FirstAvatar(model, client, enabled) },
             initialName = client.firstName, rememberName = { client.firstName = it },
             change = if (targets.size > 1) ({ client.sync.cancelAcquisition(); client.firstHost = null }) else null) { model.createFirst(host.id, it) }
     }

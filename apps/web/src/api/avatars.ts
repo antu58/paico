@@ -1,23 +1,27 @@
 import flatManifest from "../../../../packages/flat-avatars/manifest.json";
-import manifest from "../../../../packages/soft-avatars/manifest.json";
 import mapping from "../../../../packages/soft-avatars/legacy-mapping.json";
 import { sha256 } from "@noble/hashes/sha256";
 import { bytesToHex } from "@noble/hashes/utils";
 import { authorizedFetch } from "./auth";
 
-export type SoftAvatar = typeof manifest.avatars[number];
 export const defaultAvatarId = mapping.defaultId;
 export const ellaAvatarId = "mascot:" + flatManifest.exclusiveAvatar.id;
 export const mascotAvatars = flatManifest.avatars.map(avatar => "mascot:" + avatar.id);
 export const paiScale = flatManifest.paiScale;
-const catalogue = new Map(manifest.avatars.map(avatar => ["mascot:" + avatar.id, avatar]));
 const legacy = new Map(Object.entries(mapping.legacyToCanonical));
+
+// The fixed PNG prefix includes the 128×128 IHDR dimensions. Never accept
+// arbitrary URLs or pass the stored data through to a CSS property.
+export function jellyImage(value: unknown, ella = false): string | undefined {
+  if (typeof value !== "string" || value.length > 49152 || !value.startsWith("jelly:")) return;
+  const match = /^jelly:1:([A-F0-9]{6}):[0-8]:(-?\d{1,5}):(-?\d{1,4}):(iVBORw0KGgoAAAANSUhEUgAAAIAAAACA[A-Za-z0-9+/]{48,}={0,2})$/.exec(value);
+  if (!match || (!ella && match[1] === "6068DE") || Math.abs(+match[2]) > 18000 ||
+      Math.abs(+match[3]) > 9000 || match[4].length % 4 !== 0) return;
+  return "data:image/png;base64," + match[4];
+}
 
 export function canonicalAvatarId(id?: string | null, ella = false): string {
   return id && (flatCatalogue.has(id) ? id : legacy.get(id)) || (ella ? ellaAvatarId : defaultAvatarId);
-}
-export function softAvatar(id?: string | null): SoftAvatar {
-  return catalogue.get(canonicalAvatarId(id)) ?? catalogue.get(defaultAvatarId)!;
 }
 const flatCatalogue = new Map([...flatManifest.avatars, ...flatManifest.retiredAvatars, flatManifest.exclusiveAvatar].map(avatar => ["mascot:" + avatar.id, avatar]));
 export function flatAvatar(id?: string | null) {
@@ -32,13 +36,10 @@ export function isFlatAvatarFile(id: string | null | undefined, filename: string
   const metadata = (flatManifest.files as Record<string, {sha256: string}>)[avatar.png256];
   return filename === avatar.id + "-" + metadata.sha256 + ".png";
 }
-export function softAvatarImage(id?: string | null, highResolution = false): string {
-  const avatar = softAvatar(id);
-  return import.meta.env.BASE_URL + "soft-avatars/" + (highResolution ? avatar.png512 : avatar.png);
-}
 export function unusedAvatar(used: string[]): string {
-  const taken = new Set(used.map(id => canonicalAvatarId(id)));
-  return mascotAvatars.find(id => !taken.has(id)) || defaultAvatarId;
+  const presets = used.filter(id => !id?.startsWith("jelly:"));
+  const taken = new Set(presets.map(id => canonicalAvatarId(id)));
+  return mascotAvatars.find(id => !taken.has(id)) || mascotAvatars[presets.length % mascotAvatars.length];
 }
 
 const pngName = /^[a-z0-9]+(?:-[a-z0-9]+)*-([a-f0-9]{64})\.png$/;

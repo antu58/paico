@@ -124,7 +124,9 @@ export function createPageServer({ webRoot, packaged, gateway, proxyFor }: PageS
               mime[file.split(".").at(-1) || ""] || "application/octet-stream",
             "Cache-Control": "no-cache",
             "Content-Security-Policy":
-              "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'",
+              pathname === "/jelly-avatar/editor.html"
+                ? "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'; sandbox allow-scripts"
+                : "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'",
           })
           .end(body);
       } catch {

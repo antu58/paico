@@ -28,12 +28,87 @@ async function checkAvatarFrames(page, selector, theme, circle = false) {
   }), {theme, circle}), selector + " must use " + (circle ? "a borderless circle" : "transparent artwork") + " in " + theme);
 }
 
+// Test the actual isolated renderer, including cancellation after a capture and
+// re-opening from the saved image. No model code should run in a list row.
+async function takePhoto(page, name, touch = false) {
+  const dialog = page.locator(".pai-avatar-modal");
+  const camera = dialog.frameLocator("iframe"), model = camera.locator("#model");
+  const profile = page.locator(".member-avatar-field img");
+  const original = await profile.getAttribute("src");
+  const open = async () => {
+    await page.locator(".member-avatar-button").click();
+    await model.waitFor();
+    assert.equal(await model.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    assert.equal(await model.evaluate(() => document.documentElement.dataset.theme),name.split("-")[1]);
+  };
+  const shot = suffix => page.screenshot({animations:"disabled",path:join(out,name+"-"+suffix+".png")});
+  const close = () => dialog.locator(".modal-title .icon-button").click();
+  const digest = () => model.evaluate(async canvas => {
+    const bytes = await (await new Promise(done=>canvas.toBlob(done))).arrayBuffer();
+    return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes))).join(",");
+  });
+  await page.locator(".toast").first().waitFor({state:"hidden"});
+  await open();
+  await shot("camera");
+  assert.equal(await camera.locator("#hex").evaluate(input=>input.scrollWidth<=input.clientWidth),true);
+  await camera.locator("#capture").click();
+  await close();
+  assert.equal(await profile.getAttribute("src"), original);
+  await open();
+  await camera.locator('[data-color="#388DE4"]').click();
+  await camera.locator('[data-style="8"]').click();
+  const standard = await digest();
+  const {x,y,width} = await model.boundingBox();
+  if (touch) {
+    const client = await page.context().newCDPSession(page);
+    for (const [type,offset] of [["touchStart",0],["touchMove",36],["touchEnd",0]]) {
+      await client.send("Input.dispatchTouchEvent",{type,touchPoints:type==="touchEnd"?[]:[{x:x+width/2-offset,y:y+width/2+offset/2}]});
+    }
+    await client.detach();
+  } else {
+    await page.mouse.move(x+width/2,y+width/2);
+    await page.mouse.down();
+    await page.mouse.move(x+width*.37,y+width*.56,{steps:3});
+    await page.mouse.up();
+  }
+  await camera.locator("#capture").click();
+  const frozen = await camera.locator("#still").getAttribute("src");
+  assert.equal(await profile.getAttribute("src"), original);
+  await camera.locator("#again").click();
+  assert.notEqual(await digest(), standard);
+  await camera.locator("#capture").click();
+  assert.equal(await camera.locator("#still").getAttribute("src"), frozen);
+  await camera.locator("#again").click();
+  await camera.locator("#home").click();
+  assert.equal(await digest(), standard);
+  await model.press("ArrowRight");
+  await camera.locator("#capture").click();
+  await shot("frozen");
+  await camera.locator("#save").click();
+  await dialog.waitFor({state:"detached"});
+  const saved = await profile.getAttribute("src");
+  assert.match(saved,/^data:image\/png;base64,/);
+  const png = Buffer.from(saved.split(",")[1], "base64");
+  for (let offset=8; offset<png.length; offset+=12+png.readUInt32BE(offset)) {
+    assert.ok(["IHDR","IDAT","IEND"].includes(png.toString("ascii",offset+4,offset+8)));
+  }
+  await profile.evaluate(img=>img.decode());
+  assert.equal(await profile.evaluate(img=>img.naturalWidth),128);
+  assert.equal(await page.locator(".sidebar-member-row canvas, .assistant-message canvas").count(),0);
+  await shot("saved");
+  await open();
+  assert.equal(await digest(),standard);
+  await close();
+  assert.equal(await profile.getAttribute("src"),saved);
+}
+
 async function run() {
   const browser = await chromium.launch({channel:"chrome",executablePath:process.env.CHROME_PATH,headless:true,args:["--enable-unsafe-swiftshader"]});
   const results=[], errors=[];
   async function context(theme, width, state, noGpu=false, reducedMotion="no-preference") {
-    const c=await browser.newContext({viewport:{width,height:width<768?844:900},colorScheme:theme,locale:"zh-CN",reducedMotion});
+    const c=await browser.newContext({viewport:{width,height:width<768?844:900},colorScheme:theme,locale:"zh-CN",hasTouch:width<768,reducedMotion});
     await c.addInitScript(({theme,state,noGpu})=>{
+      if(window.top!==window)return;
       localStorage.setItem("skiff.theme",theme);localStorage.setItem("skiff.language","zh");
       if(state&&!sessionStorage.getItem("avatar-qa-seeded")){
         localStorage.setItem("skiff.preview.v2",JSON.stringify(state));sessionStorage.setItem("avatar-qa-seeded","1");
@@ -97,6 +172,7 @@ async function run() {
         await checkAvatarFrames(page,".member-avatar-field .avatar",theme,true);
         await shot(page,theme+"-member-info");
         await page.getByRole("button",{name:"更换头像",exact:true}).click();
+        await page.getByRole("button",{name:"预设",exact:true}).click();
         const picker=page.locator("dialog[open] .avatar-picker");
         assert.equal(await picker.locator("button").count(),27);
         assert.equal(await picker.locator('[data-avatar-id="mascot:ella"]').count(),1);
@@ -108,15 +184,27 @@ async function run() {
         await picker.waitFor({state:"detached"});
         assert.equal(await page.locator(".member-avatar-field .avatar").getAttribute("data-avatar-id"),"mascot:design");
         await page.getByRole("button",{name:"更换头像",exact:true}).click();
+        await page.getByRole("button",{name:"预设",exact:true}).click();
         await picker.locator("button").filter({has:page.locator('[data-avatar-id="mascot:ella"]')}).click();
         await picker.waitFor({state:"detached"});
         assert.equal(await page.locator(".member-avatar-field .avatar").getAttribute("data-avatar-id"),"mascot:ella");
+        await page.evaluate(async()=>{await navigator.serviceWorker.ready;});
+        await c.setOffline(true);
+        await takePhoto(page,"chrome-"+theme);
+        await c.setOffline(false);
         await page.locator("dialog.web-member-drawer[open]").getByRole("button",{name:"折叠派派详情",exact:true}).click();
+        const saved = await page.locator(".assistant-message > .avatar img").getAttribute("src");
+        assert.match(saved,/^data:image\/png;base64,/);
+        assert.equal(await secretary.locator("img").getAttribute("src"),saved);
+        await page.reload();
+        await page.locator(".assistant-message > .avatar img").waitFor();
+        assert.equal(await secretary.locator("img").getAttribute("src"),saved);
         await page.locator(".sidebar-pai-main").nth(1).click();
         await page.getByRole("button",{name:"展开派派详情",exact:true}).click();
         await page.getByRole("button",{name:"信息",exact:true}).click();
         await page.getByRole("button",{name:"更换头像",exact:true}).click();
-        assert.deepEqual(await picker.locator("section").evaluateAll(groups => groups.map(g=>g.querySelectorAll("button").length)),[7,19]);
+        await page.getByRole("button",{name:"预设",exact:true}).click();
+        assert.deepEqual(await picker.locator("section").evaluateAll(groups => groups.map(g=>g.querySelectorAll("button").length)),[11,15]);
         assert.equal(await picker.locator('[data-avatar-id="mascot:scallop"]').count(),0);
         assert.equal(await picker.locator('[data-avatar-id="mascot:ella"]').count(),0);
         await checkAvatarFrames(page,".avatar-picker .avatar",theme,true);
@@ -124,7 +212,7 @@ async function run() {
         await page.locator("dialog[open]").last().getByRole("button",{name:"关闭",exact:true}).click();
         await page.locator("dialog.web-member-drawer[open]").getByRole("button",{name:"折叠派派详情",exact:true}).click();
         await page.locator(".rail-button").filter({has:page.locator("svg.lucide-folder")}).click();
-        await checkAvatarFrames(page,".project-avatars .avatar",theme);
+        await checkAvatarFrames(page,'.project-avatars .avatar[data-avatar-mode="flat"]',theme);
         await shot(page,theme+"-project-stacks");
         await page.evaluate(async()=>{await navigator.serviceWorker.ready;});
         const cached=await page.evaluate(async()=>{
@@ -155,6 +243,9 @@ async function run() {
         assert.equal(await mobile.page.locator(".compact-chat-heading :is(.avatar,.status-dot)").count(),0);
         await checkAvatarFrames(mobile.page,".assistant-message > .avatar",theme,true);
         await shot(mobile.page,theme+"-mobile-header");
+        await mobile.page.getByRole("button",{name:/展开\s*派派详情/}).click();
+        await mobile.page.getByRole("button",{name:"信息",exact:true}).click();
+        await takePhoto(mobile.page,"touch-"+theme,true);
         assert.equal(await glCalls(mobile.page),0);
       } finally {await mobile.c.close();}
     }
@@ -200,10 +291,16 @@ async function electronFlow(){
       if(!await info.isVisible())await p.getByRole("button",{name:"展开派派详情",exact:true}).click();
       await info.click();
       await p.getByRole("button",{name:"更换头像",exact:true}).click();
+      await p.getByRole("button",{name:"预设",exact:true}).click();
       await p.waitForFunction(()=>[...document.querySelectorAll(".avatar-picker img")].length===27&&[...document.querySelectorAll(".avatar-picker img")].every(img=>img.complete&&img.naturalWidth>0&&img.src.includes("/flat-avatars/")));
       await checkAvatarFrames(p,".avatar-picker .avatar",theme,true);
       await p.screenshot({animations:"disabled",path:join(out,"electron-"+theme+"-picker.png")});
       await p.locator("dialog[open] .avatar-picker").locator("..").locator("..").getByRole("button",{name:"关闭",exact:true}).click();
+      await takePhoto(p,"electron-"+theme);
+      await p.locator(".member-avatar-button").click();
+      await p.getByRole("button",{name:"预设",exact:true}).click();
+      await p.locator('.avatar-picker [data-avatar-id="mascot:ella"]').click();
+      await p.locator(".pai-avatar-modal").waitFor({state:"detached"});
     }
     assert.deepEqual(errors,[]);
     console.log("Electron isolated loopback root: 26 ordinary static Pai avatars and Ella exclusive avatar, all picker images decoded, no page errors");

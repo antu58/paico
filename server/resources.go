@@ -106,7 +106,7 @@ func (a *app) insertBot(ctx context.Context, t *sql.Tx, p actor, key string, i i
 		require(requestedAvatar != "", 400, "invalid avatar")
 	}
 	avatar := a.projectAvatar(ctx, t, p.UserID, "", requestedAvatar)
-	asset := a.avatarAsset(avatar)
+	asset := a.paiAvatarAsset(avatar, false)
 	exec(ctx, t, `INSERT INTO bots(user_id,id,name,persona,role_type,avatar,avatar_file_id,avatar_filename,summary,host_node_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, p.UserID, key, name, persona, roleType, asset.ID, asset.FileID, asset.Filename, summary, node)
 	a.mountRecommended(ctx, t, p.UserID, key, roleType, name+" "+persona)
 }

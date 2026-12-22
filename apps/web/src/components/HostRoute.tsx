@@ -1,3 +1,4 @@
+import {NewPaiAvatar} from "./PaiAvatarDialog";
 import {createContext, useEffect, useRef, useState, type ReactNode} from "react";
 import {api} from "../api";
 import {HostAcquisition,useHostAcquisition} from "./useHostAcquisition";
@@ -40,7 +41,7 @@ export function HostRoute({state,theme,lang,mutate,refresh,open,children,offline
   const here=local && hosts?.nodes.find(n=>n.node_id===local.node_id && n.owned && n.host_attached);
   const [skipped,skip]=useState(false);
   const [chosen,select]=useState("");
-  const [draft,setDraft]=useState<{scope:string;name:string}>();
+  const [draft,setDraft]=useState<{scope:string;name:string;avatar?:string}>();
   const [checking,check]=useState(false);
   const [posting,post]=useState<string>();
   const pending=useRef<AbortController | null>(null);
@@ -132,13 +133,14 @@ export function HostRoute({state,theme,lang,mutate,refresh,open,children,offline
       <Target lang={lang} nodes={ready} selected="" select={select}/></section>;
   } else {
     page=<FirstPai lang={lang} theme={theme} scope={scope}
-      locked={!!posting} initialName={draft?.scope===scope ? draft.name : ""} remember={name=>{select(target.node_id);setDraft({scope,name});}}
-      device={deviceName(target,lang)} change={!posting && ready.length>1?()=>select(""):undefined} create={async name=>{
+      locked={!!posting} initialName={draft?.scope===scope ? draft.name : ""} initialAvatar={draft?.scope===scope ? draft.avatar : undefined}
+      remember={(name,avatar)=>{select(target.node_id);setDraft({scope,name,avatar});}}
+      device={deviceName(target,lang)} change={!posting && ready.length>1?()=>select(""):undefined} create={async (name,avatar)=>{
         if(pending.current || !api.hostCommands)return;
         const request=new AbortController();
         pending.current=request;
         post(target.node_id);
-        const result=await api.hostCommands.first(name,target.node_id,request.signal).catch(()=>"confirm");
+        const result=await api.hostCommands.first(name,target.node_id,request.signal,avatar).catch(()=>"confirm");
         if(request.signal.aborted)return;
         pending.current=null;
         post(undefined);
@@ -155,10 +157,12 @@ export function HostRoute({state,theme,lang,mutate,refresh,open,children,offline
   </main>);
 }
 
-export function CreateHostedPai({lang,close,created,refresh}:{
+export function CreateHostedPai({lang,close,created,refresh,defaultAvatar}:{
+  defaultAvatar:string;
   lang:Lang;close:()=>void;created:(id:string)=>void;refresh:RefreshHost;
 }) {
   const hosts=useHostDevices(),nodes=hosts?.nodes.filter(readyForCreation)??[];
+  const [avatar,setAvatar]=useState<string>();
   const [name,rename]=useState(""),[selected,select]=useState("");
   const [busy,setBusy]=useState(false),[failed,fail]=useState(false);
   const controller=useRef<AbortController | null>(null);
@@ -173,7 +177,7 @@ export function CreateHostedPai({lang,close,created,refresh}:{
       controller.current=request;
       setBusy(true);
       try {
-        const id=await api.hostCommands.create(name.trim(),target,request.signal);
+        const id=await api.hostCommands.create(name.trim(),target,request.signal,avatar);
         if(request.signal.aborted)return;
         await refresh();
         if(!request.signal.aborted)created(id);
@@ -181,6 +185,7 @@ export function CreateHostedPai({lang,close,created,refresh}:{
       finally { setBusy(false); }
     }} footer={<button type="submit" className="primary" disabled={busy || !validName(name) || !target || failed}>{zh?"创建":"Create"}</button>}>
     {nodes.length ? <fieldset className="host-creation" disabled={busy || failed}>
+      <NewPaiAvatar value={avatar??defaultAvatar} lang={lang} ella={false} change={setAvatar}/>
       <Target nodes={nodes} selected={target??""} select={select} lang={lang}/>
       <input value={name} onChange={e=>rename(e.target.value)} aria-label={zh?"派派名称":"Pai name"} placeholder={zh?"输入名字":"Enter a name"}/>
     </fieldset> : <p>{zh?"暂无可用设备":"No devices available"}</p>}

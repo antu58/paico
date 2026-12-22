@@ -43,17 +43,23 @@ func (a *app) preparePai(ctx context.Context, p actor, node, bot string) (*nodeC
 	return n, code
 }
 func (a *app) firstPai(w http.ResponseWriter, r *http.Request) {
-	a.createHosted(w, r, readInputLimit(w, r, 2048), true)
+	a.createHosted(w, r, readInputLimit(w, r, 2048+maxJellyAvatar), true)
 }
 func (a *app) createHosted(w http.ResponseWriter, r *http.Request, i input, first bool) {
 	a.requireOwner(r)
 	ctx, p := r.Context(), who(r)
 	name, node := i.str("name"), i.raw("host_node_id")
-	if first && (len(i) != 2 || name == "" || len([]rune(name)) > 60 || strings.IndexFunc(i.raw("name"), unicode.IsControl) >= 0 || r.URL.RawQuery != "") {
+	identity := []string{name, node}
+	firstAvatar := ellaAvatarID
+	if _, ok := i["avatar"]; first && ok {
+		firstAvatar = selectableAvatar(i.str("avatar"), true)
+		identity = append(identity, firstAvatar)
+	}
+	if first && (len(i) != len(identity) || firstAvatar == "" || name == "" || len([]rune(name)) > 60 || strings.IndexFunc(i.raw("name"), unicode.IsControl) >= 0 || r.URL.RawQuery != "") {
 		panic(hostError{"INVALID_INPUT", node, false})
 	}
 	bot := id()
-	receipt := intentReceipt{user: p.UserID, bot: bot, scope: "first-pai", key: "first", fingerprint: digest(string(mustJSON([]string{name, node})))}
+	receipt := intentReceipt{user: p.UserID, bot: bot, scope: "first-pai", key: "first", fingerprint: digest(string(mustJSON(identity)))}
 	var status int
 	var result map[string]any
 	check := func(t *sql.Tx) {
@@ -110,7 +116,7 @@ func (a *app) createHosted(w http.ResponseWriter, r *http.Request, i input, firs
 		}
 		zh := userLanguage(ctx, t, p.UserID) == region.Chinese
 		profile := newAccountProfile(zh)
-		avatar := a.avatarAsset(ellaAvatarID)
+		avatar := a.paiAvatarAsset(firstAvatar, true)
 		personalize := func(s string) string { return strings.Replace(s, profile.name, name, 1) }
 		exec(ctx, t, `INSERT INTO bots(user_id,id,host_node_id,name,persona,kind,role_type,avatar,avatar_file_id,avatar_filename,summary) VALUES($1,$2,$3,$4,$5,'secretary','secretary',$6,$7,$8,$9)`, p.UserID, bot, node, name, personalize(profile.persona), avatar.ID, avatar.FileID, avatar.Filename, profile.summary)
 		a.mountRecommended(ctx, t, p.UserID, bot, "secretary", profile.summary)

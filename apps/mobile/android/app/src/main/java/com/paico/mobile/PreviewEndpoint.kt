@@ -1993,10 +1993,13 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
         val normalizedAvatar = if (type == "bots" && input.has("avatar")) {
             val catalog = SoftAvatarCatalog.preview()
             val raw = input.str("avatar")
-            if (raw == SoftAvatarCatalog.ELLA_ID) {
-                if (saved.str("kind") != "secretary") throw ApiFailure(400)
-            } else if ((catalog.legacy[raw] ?: raw) !in catalog.ids) throw ApiFailure(400)
-            catalog.normalize(raw)
+            val ella = saved.str("kind") == "secretary"
+            when {
+                jellyPhoto(raw, ella) != null -> raw
+                raw == SoftAvatarCatalog.ELLA_ID && ella -> raw
+                (catalog.legacy[raw] ?: raw) in catalog.ids -> catalog.normalize(raw)
+                else -> throw ApiFailure(400)
+            }
         } else null
         input.entrySet().forEach { (key, value) ->
             if (key != "app_secret" && !(type == "skills" && key == "recommended_skill_id") &&

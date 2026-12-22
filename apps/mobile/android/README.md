@@ -40,6 +40,12 @@
 
 测试隔离、推送和接口见[客户端契约](../../../docs/okf/services/多端客户端形态.md)与[服务接口](../../../server/README.md)。
 
+### 派派头像
+
+构建时 Gradle 自动把 [共享编辑器](../../../packages/jelly-avatar/editor.html) 打入 APK。编辑器使用系统 WebView 离线渲染，无法加载时仍能选择内置头像。列表和消息只显示本地静态图或已保存的照片。
+
+用 `./gradlew :app:testDebugUnitTest --tests com.paico.mobile.JellyPhotoTest --tests com.paico.mobile.SoftAvatarCatalogTest --tests com.paico.mobile.HostClientTest` 检查照片边界、旧 ID 与首建请求。按下面的截图步骤，选 `MemberProfileUiTest#jellyPhotoRequiresConfirmationAndCanRetryOrRestore` 验证实拍、重试、取消、重开和渲染失败回退；选 `HostFlowUiTest#firstAvatarIsDraftUntilCreation` 验证首次创建前仅保存草稿。两项均使用隔离测试数据。
+
 ### 定向截图
 
 消息回复使用 [ChatReplyUiTest](app/src/androidTest/java/com/paico/mobile/ChatReplyUiTest.kt) 的隔离消息数据。按 [MessageResourceUiTest](app/src/androidTest/java/com/paico/mobile/MessageResourceUiTest.kt) 文件头准备独立包和只读模拟器，替换类名、方法和截图名。选择 `ChatReplyUiTest#cycleAndLocate` 核对多问轮换、草稿和双向定位，读取测试包 `files/{draft,sent,jump}.png`。选 `retrySameIntent` 验证失败后原键重试，`conflictPreservesDraft` 验证冲突不会改投其他问题，`ordinaryCannotApprove` 验证聊天不能批准授权。请求字段单测可用 `./gradlew :app:testUiTestUnitTest --tests com.paico.mobile.ChatReplyTest.retryOriginalVersion`。消息数据由测试提供，真实服务读写需另验。

@@ -17,16 +17,16 @@
         F10000000000000000000004 = { isa = PBXBuildFile; fileRef = F10000000000000000000003; };
         F20000000000000000000001 = { isa = PBXFileReference; explicitFileType = folder; name = AppIcon.appiconset; path = PaiCo/Assets.xcassets/AppIcon.appiconset; sourceTree = SOURCE_ROOT; };
         F20000000000000000000004 = { isa = PBXBuildFile; fileRef = F20000000000000000000001; };
+        E11A00000000000000000001 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JellyAvatarEditor.swift; sourceTree = "<group>"; };
+        E11A00000000000000000002 = { isa = PBXBuildFile; fileRef = E11A00000000000000000001; };
+        E11A00000000000000000003 = { isa = PBXFileReference; lastKnownFileType = text.html; path = "../../../packages/jelly-avatar/editor.html"; sourceTree = SOURCE_ROOT; };
+        E11A00000000000000000004 = { isa = PBXBuildFile; fileRef = E11A00000000000000000003; };
         "AA0000000000000000001051" = { isa = PBXFileReference; lastKnownFileType = folder; path = "Resources/FlatAvatars"; sourceTree = "<group>"; };
         "AA0000000000000000001052" = { isa = PBXBuildFile; fileRef = "AA0000000000000000001051"; };
         "AA0000000000000000001061" = { isa = PBXFileReference; lastKnownFileType = text; path = "Resources/Lucide-LICENSE.txt"; sourceTree = "<group>"; };
         "AA0000000000000000001062" = { isa = PBXBuildFile; fileRef = "AA0000000000000000001061"; };
         "AA0000000000000000001041" = { isa = PBXFileReference; lastKnownFileType = folder; path = "Resources/SoftAvatars"; sourceTree = "<group>"; };
         "AA0000000000000000001042" = { isa = PBXBuildFile; fileRef = "AA0000000000000000001041"; };
-        "AA0000000000000000001031" = { isa = PBXFileReference; lastKnownFileType = sourcecode.metal; path = "SoftAvatar.metal"; sourceTree = "<group>"; };
-        "AA0000000000000000001032" = { isa = PBXBuildFile; fileRef = "AA0000000000000000001031"; };
-        "AA0000000000000000001021" = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SoftAvatarMetalRenderer.swift"; sourceTree = "<group>"; };
-        "AA0000000000000000001022" = { isa = PBXBuildFile; fileRef = "AA0000000000000000001021"; };
         "AA0000000000000000001011" = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SoftAvatarCatalog.swift"; sourceTree = "<group>"; };
         "AA0000000000000000001012" = { isa = PBXBuildFile; fileRef = "AA0000000000000000001011"; };
         DD0000000000000000000001 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaiCoUITests.swift; sourceTree = "<group>"; };
@@ -244,10 +244,10 @@
 			"isa" = "PBXGroup";
 			"children" = (
 				"AA0000000000000000001011",
-                "AA0000000000000000001021",
-                "AA0000000000000000001031",
                 "AA0000000000000000001041",
                 "AA0000000000000000001051",
+                E11A00000000000000000001,
+                E11A00000000000000000003,
                 "AA0000000000000000001061",
                 "BB0000000000000000000001",
                 "BB0000000000000000000003",
@@ -522,8 +522,7 @@
 			"buildActionMask" = 2147483647;
 			"files" = (
 				"AA0000000000000000001012",
-                "AA0000000000000000001022",
-                "AA0000000000000000001032",
+                E11A00000000000000000002,
                 "BB0000000000000000000002",
                 "BB0000000000000000000004",
                 DD3900000000000000000002,
@@ -587,6 +586,7 @@
 			"files" = (
 			"AA0000000000000000001042",
                 "AA0000000000000000001052",
+                E11A00000000000000000004,
                 "AA0000000000000000001062",
                 F10000000000000000000004,
                 "BB0000000000000000000006",

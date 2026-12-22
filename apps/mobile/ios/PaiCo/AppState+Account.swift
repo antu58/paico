@@ -231,6 +231,7 @@ extension AppState {
         navigationRequest = nil
         showsGlobalSearch = false; searchMessageJump = nil
         avatarPool = []
+        JellyPhoto.clearCache()
 
         userAvatarBusy = false
         userAvatarError = nil

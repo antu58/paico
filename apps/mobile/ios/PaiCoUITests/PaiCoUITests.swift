@@ -1989,6 +1989,7 @@ final class PaiCoUITests: XCTestCase {
         XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label == %@ OR label == %@", "Save", "保存")).firstMatch.exists)
         screenshot("Compact member profile")
         avatar.tap()
+        openAvatarPresets(app)
         let avatarTitle = app.staticTexts.matching(NSPredicate(format: "label == %@ OR label == %@", "Choose avatar", "选择头像")).firstMatch
         XCTAssertTrue(avatarTitle.waitForExistence(timeout: 8))
         let first = app.buttons["skiff-avatar-option-mascot:cloudlet"]
@@ -2026,6 +2027,7 @@ final class PaiCoUITests: XCTestCase {
         let deleteButton = app.alerts.buttons.matching(NSPredicate(format: "label == %@ OR label == %@", "Delete", "删除")).firstMatch
         XCTAssertFalse(deleteButton.isEnabled)
         screenshot("Member deletion confirmation before typing")
+        input.tap()
         input.typeText("wrong")
         XCTAssertFalse(deleteButton.isEnabled)
         input.clearAndEnterText("I confirm deleting " + memberName)
@@ -2203,6 +2205,7 @@ final class PaiCoUITests: XCTestCase {
                 XCTAssertFalse(app.staticTexts[zh ? "对话模型" : "Chat model"].exists)
                 screenshot("Member info " + suffix)
                 app.buttons["skiff-member-avatar"].tap()
+                openAvatarPresets(app)
                 let avatar = app.buttons["skiff-avatar-option-mascot:design"]
                 XCTAssertTrue(avatar.waitForExistence(timeout: 8))
                 XCTAssertTrue(app.buttons["skiff-avatar-option-mascot:cloudlet"].exists)
@@ -2477,6 +2480,7 @@ final class PaiCoUITests: XCTestCase {
                 screenshot("ios-" + theme + "-" + name)
             }
             avatar.tap()
+            openAvatarPresets(app)
             let option = app.buttons["skiff-avatar-option-mascot:design"]
             XCTAssertTrue(option.waitForExistence(timeout: 5))
             let close = app.buttons["skiff-avatar-close"]
@@ -2515,6 +2519,7 @@ final class PaiCoUITests: XCTestCase {
             dismiss.tap()
             XCTAssertTrue(toast.waitForNonExistence(timeout: 2))
             avatar.tap()
+            openAvatarPresets(app)
             option.tap()
             XCTAssertFalse(option.exists)
             XCTAssertEqual(toast.label, "派派头像已更新")
@@ -2553,6 +2558,7 @@ final class PaiCoUITests: XCTestCase {
                 XCTAssertTrue(avatar.waitForExistence(timeout: 8))
                 screenshot("Soft Avatar profile " + suffix)
                 avatar.tap()
+                openAvatarPresets(app)
                 let next = app.buttons["skiff-avatar-option-mascot:design"]
                 XCTAssertTrue(next.waitForExistence(timeout: 8))
                 XCTAssertTrue(app.buttons["skiff-avatar-option-mascot:cloudlet"].exists)
@@ -2568,6 +2574,7 @@ final class PaiCoUITests: XCTestCase {
                 screenshot("Avatar success toast " + suffix)
                 app.buttons[zh ? "关闭提示" : "Dismiss toast"].firstMatch.tap()
                 avatar.tap()
+                openAvatarPresets(app)
                 XCTAssertTrue(next.waitForExistence(timeout: 8))
                 XCTAssertTrue(next.isSelected, "Avatar choice must round-trip to the member profile")
                 screenshot("Soft Avatar selected " + suffix)
@@ -2575,6 +2582,79 @@ final class PaiCoUITests: XCTestCase {
                 app.terminate()
             }
         }
+    }
+
+    @MainActor private func openAvatarPresets(_ app: XCUIApplication) {
+        let button = app.webViews.firstMatch.buttons.matching(NSPredicate(format: "label IN %@", ["Presets", "预设头像"])).firstMatch
+        XCTAssertTrue(button.waitForExistence(timeout: 12))
+        button.tap()
+    }
+
+    @MainActor func testJellyAvatarCaptureRetryAndCancel() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
+        let theme = phone ? "light" : "dark"
+        let zh = phone
+        let original = XCUIDevice.shared.orientation
+        if !phone { XCUIDevice.shared.orientation = .landscapeLeft }
+        defer { app.terminate(); if !phone { XCUIDevice.shared.orientation = original } }
+        app.launchArguments = ["--preview", "--preview-avatar-layers", "--ui-testing-fresh", "--preview-notifications",
+                               "--preview-avatar-save-failure", "--preview-session-switch", zh ? "--preview-zh" : "--preview-en", "--preview-" + theme,
+                               "-AppleLanguages", zh ? "(zh-Hans)" : "(en)", "-AppleLocale", zh ? "zh_CN" : "en_US"]
+        app.launch()
+        XCTAssertTrue(app.buttons["skiff-sidebar-session-preview-recent"].waitForExistence(timeout: 15))
+        app.buttons["skiff-sidebar-session-preview-recent"].tap()
+        let details = app.buttons["skiff-chat-member-details"]
+        XCTAssertTrue(details.waitForExistence(timeout: 8))
+        details.tap()
+        app.buttons[zh ? "信息" : "Information"].tap()
+        let avatar = app.buttons["skiff-member-avatar"]
+        XCTAssertTrue(avatar.waitForExistence(timeout: 8))
+        let before = avatar.screenshot().pngRepresentation
+        avatar.tap()
+        let web = app.webViews.firstMatch
+        let capture = web.buttons[zh ? "拍照" : "Capture"]
+        let save = web.buttons[zh ? "保存" : "Save"]
+        XCTAssertTrue(capture.waitForExistence(timeout: 15))
+        XCTAssertTrue(web.frame.contains(capture.frame))
+        screenshot("Jelly default " + theme)
+        web.descendants(matching: .any)[zh ? "薄荷冰" : "Mint"].firstMatch.tap()
+        web.descendants(matching: .any)[zh ? "蜜糖帆船" : "Sailboat"].firstMatch.tap()
+        let center = web.buttons[zh ? "恢复视角" : "Reset view"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .withOffset(CGVector(dx: 0, dy: -110))
+        center.press(forDuration: 0.15, thenDragTo: center.withOffset(CGVector(dx: 52, dy: 22)))
+        screenshot("Jelly rotated " + theme)
+        web.buttons[zh ? "恢复视角" : "Reset view"].tap()
+        capture.tap()
+        XCTAssertTrue(save.waitForExistence(timeout: 5))
+        XCTAssertFalse(capture.exists)
+        screenshot("Jelly frozen " + theme)
+        web.buttons[zh ? "重拍" : "Retake"].tap()
+        XCTAssertTrue(capture.waitForExistence(timeout: 5))
+        capture.tap()
+        save.tap()
+        let toast = app.staticTexts["skiff-operation-toast"].firstMatch
+        XCTAssertTrue(toast.waitForExistence(timeout: 6))
+        XCTAssertEqual(toast.label, zh ? "头像保存失败，请重试。" : "Could not save the avatar. Try again.")
+        XCTAssertTrue(save.isEnabled)
+        screenshot("Jelly retry " + theme)
+        save.tap()
+        XCTAssertTrue(save.waitForNonExistence(timeout: 8))
+        XCTAssertEqual(toast.label, zh ? "派派头像已更新" : "Pai avatar updated")
+        app.buttons[zh ? "关闭提示" : "Dismiss toast"].firstMatch.tap()
+        XCTAssertTrue(toast.waitForNonExistence(timeout: 3))
+        let after = avatar.screenshot().pngRepresentation
+        XCTAssertNotEqual(before, after)
+        screenshot("Jelly saved " + theme)
+        avatar.tap()
+        XCTAssertTrue(capture.waitForExistence(timeout: 15))
+        screenshot("Jelly reopened " + theme)
+        web.descendants(matching: .any)[zh ? "鸢尾紫" : "Iris"].firstMatch.tap()
+        capture.tap()
+        web.buttons[zh ? "取消" : "Cancel"].tap()
+        XCTAssertTrue(save.waitForNonExistence(timeout: 8))
+        XCTAssertEqual(avatar.screenshot().pngRepresentation, after)
     }
 
     @MainActor func testEllaExclusiveAvatarPickerBothThemes() throws {
@@ -2600,6 +2680,7 @@ final class PaiCoUITests: XCTestCase {
             let avatar = app.buttons["skiff-member-avatar"]
             XCTAssertTrue(avatar.waitForExistence(timeout: 8))
             avatar.tap()
+            openAvatarPresets(app)
             let exclusive = app.buttons["skiff-avatar-option-mascot:ella"]
             XCTAssertTrue(exclusive.waitForExistence(timeout: 8))
             XCTAssertTrue(exclusive.isSelected)
@@ -2608,6 +2689,7 @@ final class PaiCoUITests: XCTestCase {
             choice.tap()
             XCTAssertTrue(choice.waitForNonExistence(timeout: 8))
             avatar.tap()
+            openAvatarPresets(app)
             XCTAssertTrue(exclusive.waitForExistence(timeout: 8))
             XCTAssertFalse(exclusive.isSelected)
             exclusive.tap()

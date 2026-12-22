@@ -8,6 +8,7 @@ import tailwindcss from "@tailwindcss/vite";
 // second copy inside public/. The same paths work below /skiff/ and at the
 // Electron loopback origin.
 const avatarRoot = fileURLToPath(new URL("../../packages/soft-avatars/", import.meta.url));
+const jellyAvatarRoot = fileURLToPath(new URL("../../packages/jelly-avatar/", import.meta.url));
 const flatAvatarRoot = fileURLToPath(new URL("../../packages/flat-avatars/", import.meta.url));
 function avatarAssets(prefixName: string, root: string, metadata: string[], directories: string[]): Plugin {
   const names = [...metadata, ...directories.flatMap(dir =>
@@ -22,7 +23,7 @@ function avatarAssets(prefixName: string, root: string, metadata: string[], dire
         if (!path?.startsWith(prefix)) return next();
         const name = path.slice(prefix.length);
         if (!files.has(name)) { res.statusCode = 404; res.end(); return; }
-        res.setHeader("Content-Type", name.endsWith(".png") ? "image/png" : name.endsWith(".svg") ? "image/svg+xml" : name.endsWith(".json") ? "application/json" : "text/plain");
+        res.setHeader("Content-Type", name.endsWith(".png") ? "image/png" : name.endsWith(".svg") ? "image/svg+xml" : name.endsWith(".json") ? "application/json" : name.endsWith(".html") ? "text/html; charset=utf-8" : "text/plain");
         res.end(readFileSync(resolve(root, name)));
       });
     },
@@ -60,7 +61,8 @@ export default defineConfig(({ mode }) => {
     },
     optimizeDeps: { esbuildOptions: { target: "es2022" } },
     plugins: [react(), tailwindcss(), avatarAssets("flat-avatars", flatAvatarRoot, ["manifest.json"], ["png-256", "png-512"]),
-      avatarAssets("soft-avatars", avatarRoot, ["manifest.json", "legacy-mapping.json", "avatar.frag.glsl"], ["avatars", "avatars-512"])],
+      avatarAssets("jelly-avatar", jellyAvatarRoot, ["editor.html"], []),
+      avatarAssets("soft-avatars", avatarRoot, ["manifest.json", "legacy-mapping.json"], ["avatars", "avatars-512"])],
     server: { host: "127.0.0.1", proxy, fs: {allow: [searchForWorkspaceRoot(process.cwd()), avatarRoot, flatAvatarRoot]} },
     preview: { host: "127.0.0.1", proxy },
   };

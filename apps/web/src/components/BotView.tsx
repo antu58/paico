@@ -1,3 +1,4 @@
+import {PaiAvatarDialog} from "./PaiAvatarDialog";
 import {canSubmitChat} from "../api/hostMode";
 import {HostOrigin,HostProfile} from "./HostProfile";
 import {useHostDevices} from "./HostDevices";
@@ -53,7 +54,6 @@ import {
 } from "../api/models";
 import {
   Avatar,
-  AvatarPicker,
   Empty,
   Field,
   IconButton,
@@ -302,7 +302,8 @@ export function BotPanel({historyOpened,lang="zh",phone=false,bot,state,mutate,c
         {editing==="name"?<input autoFocus aria-label={zh?"名称":"Name"} aria-invalid={Boolean(editError)} value={value} maxLength={60} disabled={saving} onChange={e=>{setValue(e.target.value);setEditError("");}}/>:<><textarea autoFocus aria-label={zh?"简介":"Summary"} aria-invalid={Boolean(editError)} rows={4} maxLength={120} value={value} disabled={saving} onChange={e=>{setValue(e.target.value);setEditError("");}}/><small className="member-summary-count">{value.length}/120</small></>}
         {editError&&<p className="member-save-error" role="alert">{editError}</p>}
       </Modal>}
-      {avatarOpen&&<Modal title={zh?"选择派派头像":"Choose avatar"} close={()=>setAvatarOpen(false)}><AvatarPicker ella={bot.kind==="secretary"} lang={lang} value={bot.avatar} pool={state.avatar_pool} onChange={async avatar=>{if(avatar===bot.avatar||await saveBot({avatar}))setAvatarOpen(false);}}/></Modal>}
+      {avatarOpen && !bot.deleting_at && !state.offline && <PaiAvatarDialog lang={lang} ella={bot.kind==="secretary"}
+        value={bot.avatar} pool={state.avatar_pool} close={()=>setAvatarOpen(false)} save={avatar=>saveBot({avatar})}/>}
       {phone ? <div className="pai-config">
         {choice}
         <div className="pai-setting"><Sparkles size={20}/>{skills}</div>

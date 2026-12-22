@@ -24,7 +24,7 @@ import {
 } from "./userAvatar";
 import { previewAttachmentIds, previewBlobStore, releasePreviewAttachments, type PreviewWorkspace } from "./previewAttachments";
 import { attachmentErrorMessage, imageMimeTypes, maxAttachmentBytes, maxMessageAttachments, maxMessageImageBytes } from "./attachments";
-import {canonicalAvatarId, ellaAvatarId, mascotAvatars, unusedAvatar} from "./avatars";
+import {canonicalAvatarId, jellyImage, ellaAvatarId, mascotAvatars, unusedAvatar} from "./avatars";
 import {previewAgentProbes, supportedAgents} from "./agentModels";
 import { previewSeed, previewRecommendedSkills, previewReferenceContent, nextPreviewRun } from "./seed";
 import { canHideEmptyChat, decisionRef, emptySession, isActiveWorker, matchesDecision, matchesWorkspaceAction, sessionWorkers } from "./sessions";
@@ -214,9 +214,11 @@ export function reduceWorkspace(s: Workspace, a: Action, lang: "zh" | "en" = "zh
         patch.add.forEach(id=>ids.add(id));
         bot.skill_ids=[...ids];
       } else if ("avatar" in patch) {
-        const avatar = canonicalAvatarId(patch.avatar, previous.kind==="secretary");
+        const photo = jellyImage(patch.avatar, previous.kind==="secretary");
+        if (!photo && patch.avatar.startsWith("jelly:")) throw Error(lang==="zh"?"头像无效":"Invalid avatar");
+        const avatar = photo ? patch.avatar : canonicalAvatarId(patch.avatar, previous.kind==="secretary");
         if (avatar === ellaAvatarId && previous.kind !== "secretary") throw Error(lang==="zh"?"这是艾拉专属头像":"This avatar is exclusive to Ella");
-        if (previous.avatar !== patch.avatar && avatar !== ellaAvatarId && !mascotAvatars.includes(avatar)) throw Error(lang==="zh"?"请选择其他头像":"Choose another avatar");
+        if (!photo && previous.avatar !== patch.avatar && avatar !== ellaAvatarId && !mascotAvatars.includes(avatar)) throw Error(lang==="zh"?"请选择其他头像":"Choose another avatar");
         const asset=s.avatar_pool.find(item=>item.id===avatar);
         bot={...bot,avatar,avatar_file_id:asset?.file_id,avatar_filename:asset?.filename};
       } else if ("name" in patch) bot.name=patch.name;
@@ -611,7 +613,7 @@ export function createPreviewApi(
           schedules,
           schedule_limits: state.schedule_limits ?? seed.schedule_limits,
           avatar_pool:seed.avatar_pool,
-          bots:state.bots.map(b=>({...b,avatar:canonicalAvatarId(b.avatar,b.kind==="secretary"),name:({"项目管理 Bot":"项目经理","项目组管理者 Bot":"项目总监","开发 Bot":"开发","产品 Bot":"产品","设计 Bot":"设计","测试 Bot":"测试","运维 Bot":"运维","增长 Bot":"增长","自定义 Bot":"自定义派派"} as Record<string,string>)[b.name]||b.name,summary:b.summary??memberSummary(b.role_type),kind:b.kind==="secretary"?"secretary":"project"})),
+          bots:state.bots.map(b=>({...b,avatar:jellyImage(b.avatar,b.kind==="secretary")?b.avatar:canonicalAvatarId(b.avatar,b.kind==="secretary"),name:({"项目管理 Bot":"项目经理","项目组管理者 Bot":"项目总监","开发 Bot":"开发","产品 Bot":"产品","设计 Bot":"设计","测试 Bot":"测试","运维 Bot":"运维","增长 Bot":"增长","自定义 Bot":"自定义派派"} as Record<string,string>)[b.name]||b.name,summary:b.summary??memberSummary(b.role_type),kind:b.kind==="secretary"?"secretary":"project"})),
           projects:state.projects.map((p,i)=>({...p,archived_task_count:state.closed_project_tasks?.filter(t=>t.project_id===p.project_id).length,code:p.code||"P-"+String(i+1).padStart(3,"0"),created_at:p.created_at||seed.projects.find(x=>x.project_id===p.project_id)?.created_at})),
           groups:state.groups.map((g,i)=>({...g,code:g.code||"PG-"+String(i+1).padStart(3,"0")})),
           project_code_next:state.project_code_next||state.projects.length+1,group_code_next:state.group_code_next||state.groups.length+1,

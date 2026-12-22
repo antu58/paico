@@ -1,3 +1,4 @@
+import {unusedAvatar} from "./api/avatars";
 import {canSubmitChat,hostExtensions} from "./api/hostMode";
 import {HostRoute,CreateHostedPai,RefreshHostContext} from "./components/HostRoute";
 import {HostDeviceAccess} from "./components/HostDevices";
@@ -2123,7 +2124,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       )}
       {creation === "skill" && <AddSkillDialog lang={lang} skills={personalSkills} close={()=>setCreation(null)}
         create={createSkill} install={installSkill}/>}
-      {creation === "bot" && <CreateHostedPai lang={lang} close={()=>setCreation(null)}
+      {creation === "bot" && <CreateHostedPai lang={lang} defaultAvatar={unusedAvatar(state.bots.map(bot=>bot.avatar))} close={()=>setCreation(null)}
         refresh={refreshHosts} created={id=>{setCreation(null);setBotId(id);setSessionId(null);switchPage("bots");}}/>}
       {accountDialog}
       {page==="bots"&&taskDetail&&<TaskDrawer wide side="right" label={taskDetail.title} close={()=>setChatTask(undefined)}>

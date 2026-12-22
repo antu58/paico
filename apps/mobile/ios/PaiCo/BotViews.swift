@@ -3794,7 +3794,7 @@ struct MemberInformation: View {
                 .presentationDetents([.medium, .large])
         }
         .sheet(isPresented: $avatarSheet) {
-            MemberAvatarPicker(bot: bot)
+            MemberAvatarPicker(bot: bot, owner: state.hosts?.account)
         }
         .sheet(isPresented: $addSkill) {
             MemberSkillPicker(bot: bot, skills: state.workspace.skills, mounted: mounts)
@@ -3802,14 +3802,63 @@ struct MemberInformation: View {
     }
 }
 
-private struct MemberAvatarPicker: View {
+struct MemberAvatarPicker: View {
     @EnvironmentObject private var p: Preferences
     @EnvironmentObject private var state: AppState
     @Environment(\.dismiss) private var dismiss
     @State private var savingID: String?
-    let bot: Bot
+    @State private var presets = false
+    @State private var loading = true
+    @State private var bot: Bot
+    @State private var owner: HostWorkspace.AccountScope?
+    let select: ((String) -> Void)?
+
+    init(bot: Bot, owner: HostWorkspace.AccountScope?, select: ((String) -> Void)? = nil) {
+        _bot = State(initialValue: bot)
+        _owner = State(initialValue: owner)
+        self.select = select
+    }
 
     var body: some View {
+        Group {
+            if presets {
+                presetsBody
+            } else {
+                let photo = JellyPhoto.image(bot.avatar, ella: bot.protected)
+                JellyAvatarEditor(avatar: photo == nil ? bot.softAvatarID : bot.avatar ?? "", chinese: p.chinese,
+                                  ella: bot.protected, save: { await save($0) }, cancel: { dismiss() },
+                                  fallback: { presets = true }, ready: { loading = false })
+                    .background(SkiffTheme.canvas)
+                    .overlay { if loading { ProgressView().allowsHitTesting(false) } }
+            }
+        }
+        .presentationDetents(presets ? [.fraction(0.83)] : [.large])
+        .interactiveDismissDisabled(savingID != nil)
+        .onChange(of: state.hosts?.account) { _, _ in dismiss() }
+    }
+
+    private func save(_ avatar: String, asset: AvatarAsset? = nil) async -> Bool {
+        guard savingID == nil, !state.busy, state.signedIn, owner == state.hosts?.account else { return false }
+        savingID = asset?.id ?? "photo"
+        defer { savingID = nil }
+        if let toast = state.currentOperationToast, toast.kind == "local.failed",
+           toast.resource_type == "bot", toast.resource_id == bot.id {
+            state.dismissOperationToast()
+        }
+        if let select {
+            select(avatar)
+        } else {
+            var changed = bot
+            changed.avatar = avatar
+            changed.avatar_file_id = asset?.file_id
+            changed.avatar_filename = asset?.filename
+            guard await state.saveBotProfile(changed, baseline: bot) else { return false }
+        }
+        dismiss()
+        return true
+    }
+
+    private var presetsBody: some View {
         GeometryReader { geometry in
             let gap: CGFloat = 12
             let width = max(0, geometry.size.width - 36)
@@ -3819,10 +3868,10 @@ private struct MemberAvatarPicker: View {
             let assets = SoftAvatarCatalog.shared.choices(ella: bot.protected, pool: state.avatarPool)
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    ForEach([true, false], id: \.self) { pai in
-                        let group = assets.filter { SoftAvatarCatalog.shared.isPai($0.id) == pai }
+                    ForEach([false, true], id: \.self) { decorated in
+                        let group = assets.filter { SoftAvatarCatalog.shared.hasOrnament($0.id) == decorated }
                         VStack(alignment: .leading, spacing: gap) {
-                            Text(pai ? p.text("派派组", "Pais") : p.text("精灵组", "Spirits"))
+                            Text(decorated ? p.text("饰品", "Accessories") : p.text("纯色", "Colors"))
                                 .font(.subheadline).foregroundStyle(SkiffTheme.paiHeading)
                                 .accessibilityAddTraits(.isHeader)
                             LazyVGrid(columns: columns, spacing: gap) {
@@ -3848,27 +3897,16 @@ private struct MemberAvatarPicker: View {
             }
         }
         .skiffSheetNavigation()
-        // Keep the picker below the window's fixed toast even on a failed save.
-        .presentationDetents([.fraction(0.83)])
-        .interactiveDismissDisabled(savingID != nil)
         .task { await state.loadAvatars() }
     }
 
     private func option(_ asset: AvatarAsset, index: Int, size: CGFloat) -> some View {
-        let isCurrent = bot.softAvatarID == asset.id
+        let isCurrent = bot.avatar?.hasPrefix("jelly:") != true && bot.softAvatarID == asset.id
         let saving = savingID == asset.id
         return Button {
             guard savingID == nil, !state.busy else { return }
             guard !isCurrent else { dismiss(); return }
-            savingID = asset.id
-            Task {
-                defer { savingID = nil }
-                var changed = bot
-                changed.avatar = asset.id
-                changed.avatar_file_id = asset.file_id
-                changed.avatar_filename = asset.filename
-                if await state.saveBotProfile(changed, baseline: bot) { dismiss() }
-            }
+            Task { _ = await save(asset.id, asset: asset) }
         } label: {
             BotAvatar(avatarID: asset.id, size: size, variant: .circle)
                 .overlay(alignment: .bottomTrailing) {
@@ -3896,7 +3934,7 @@ private struct MemberAvatarPicker: View {
             }
         }
         .accessibilityLabel(p.text("头像", "Avatar") + " \(index + 1), " +
-            (p.chinese ? SoftAvatarCatalog.shared.name(asset.id) : asset.id.dropFirst(7).replacingOccurrences(of: "-", with: " ").capitalized))
+            SoftAvatarCatalog.shared.name(asset.id, chinese: p.chinese))
         .accessibilityValue(saving ? p.text("保存中", "Saving") : "")
         .accessibilityAddTraits(isCurrent ? .isSelected : [])
         .accessibilityIdentifier("skiff-avatar-option-" + asset.id)

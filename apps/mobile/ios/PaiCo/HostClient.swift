@@ -61,7 +61,7 @@ extension AppState {
         defer { if hosts.account == owner { hosts.submitting = false } }
         do {
             let data = try await auth.hostWrite(Repository.base + "/bots/first", method: "POST",
-                                                fields: ["name":name, "host_node_id":target])
+                                                fields: draft.fields(target: target))
             struct Receipt: Decodable {
                 let bot: HostPai
                 @RequiredField var session_id: String?

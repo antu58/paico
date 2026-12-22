@@ -6,6 +6,7 @@ COPY apps/web/ ./
 COPY packages/protocol/testdata/host-v1/ /app/packages/protocol/testdata/host-v1/
 COPY packages/soft-avatars/ /app/packages/soft-avatars/
 COPY packages/flat-avatars/ /app/packages/flat-avatars/
+COPY packages/jelly-avatar/editor.html /app/packages/jelly-avatar/editor.html
 ARG VITE_BASE_PATH=/
 ENV VITE_MODE=remote VITE_BASE_PATH=${VITE_BASE_PATH} VITE_API_BASE=/ VITE_OIDC_CLIENT_ID=skiff-client
 RUN npm run build

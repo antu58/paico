@@ -175,6 +175,14 @@ struct RefreshHostStatus: View {
 
 /// The owner keeps this draft while reconciling a pending creation and discards it on account or device change.
 @Observable final class FirstPaiDraft {
+    var avatar: String?
+
+    func fields(target: String) -> [String: Any] {
+        var fields: [String: Any] = ["name": trimmed, "host_node_id": target]
+        if let avatar { fields["avatar"] = avatar }
+        return fields
+    }
+
     var name = "" { didSet { rejected = false } }
     private(set) var pending = false
     private var started = false
@@ -212,6 +220,8 @@ struct RefreshHostStatus: View {
 struct FirstPaiForm: View {
     @EnvironmentObject private var p: Preferences
     @FocusState private var focused: Bool
+    @EnvironmentObject private var state: AppState
+    @State private var editingAvatar = false
     @Bindable var draft: FirstPaiDraft
     let host: String
     let create: (String) -> Void
@@ -220,7 +230,22 @@ struct FirstPaiForm: View {
     var body: some View {
         CenteredPanel {
             VStack(spacing: 18) {
-                SkiffMark()
+                Button { focused = false; editingAvatar = true } label: {
+                    BotAvatar(avatarID: draft.avatar, size: 72, variant: .circle, ella: true)
+                        .overlay(alignment: .bottomTrailing) {
+                            Image(systemName: "camera.fill").font(.caption)
+                                .foregroundStyle(.white).frame(width: 24, height: 24)
+                                .background(SkiffTheme.accent, in: Circle())
+                        }
+                }
+                .buttonStyle(.plain)
+                .disabled(draft.pending)
+                .accessibilityLabel(p.text("更换头像", "Change avatar"))
+                .accessibilityIdentifier("skiff-first-pai-avatar")
+                .sheet(isPresented: $editingAvatar) {
+                    MemberAvatarPicker(bot: Bot(kind: "secretary", avatar: draft.avatar),
+                                       owner: state.hosts?.account) { draft.avatar = $0 }
+                }
                 Text(p.text("给你的第一个派派取名", "Name your first Pai"))
                     .font(.title2.bold()).accessibilityAddTraits(.isHeader)
                 Text(p.text("来自 \(host) · 全能助理", "From \(host) · General assistant"))

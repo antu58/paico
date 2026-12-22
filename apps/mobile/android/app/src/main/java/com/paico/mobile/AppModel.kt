@@ -817,9 +817,10 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         notificationCenter = notificationCenter.event(event)
         retryingNotifications = retryingNotifications - event.resourceId - event.payload.str("resolved_notification_id")
     }
-    internal fun showOperationToast(zh: String, en: String, error: Boolean = false, isCopy: Boolean = false) {
+    internal fun showOperationToast(zh: String, en: String, error: Boolean = false, isCopy: Boolean = false,
+                                    id: String = "local:${UUID.randomUUID()}") {
         notificationCenter = notificationCenter.showToast(ToastNotice(
-            "local:${UUID.randomUUID()}", zh, en, "", "", if (error) 4800L else 3300L, error, isCopy = isCopy
+            id, zh, en, "", "", if (error) 4800L else 3300L, error, isCopy = isCopy
         ))
     }
     private fun toastFailure(zh: String, en: String): (Exception) -> Unit = {
@@ -913,8 +914,6 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             }
             field = value
         }
-    internal var avatarFeedback by mutableStateOf<Map<String, AvatarTurnFeedback>>(emptyMap())
-        private set
     internal var memorySaveHints by mutableStateOf<Map<String, MemorySaveHint>>(emptyMap())
         private set
     private val memorySaveTracker = MemorySaveStatusTracker(viewModelScope) { memorySaveHints = it }
@@ -940,14 +939,6 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     internal fun completionFor(id: Long?) = id?.let { completedActions[it] }
     private var deferredInvalidation = false
     private val chatJobs = mutableStateMapOf<String, Job>()
-    private data class AvatarSend(val target: Selection, val started: Long)
-    private val avatarSends = mutableStateMapOf<String, AvatarSend>()
-    internal fun avatarSendPending(botId: String, sessionId: String?): Boolean {
-        val ended = sessionId?.let { avatarFeedback[it]?.endedAt } ?: Long.MIN_VALUE
-        return avatarSends.values.any {
-            it.target.bot == botId && it.target.conversation == sessionId.orEmpty() && it.started > ended
-        }
-    }
     private val liveChatInFlight get() = chatJobs.isNotEmpty()
     internal fun isGenerating(session: Conversation) = !session.activeTurnId.isNullOrBlank()
     internal var chatControlsInFlight by mutableStateOf(emptySet<String>())
@@ -1261,13 +1252,11 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         projectHistoryRevision = 0L; workspaceActionsInFlight = emptySet(); taskActionsInFlight = emptySet()
         chatJobs.values.toList().forEach { it.cancel() }
         chatJobs.clear()
-        avatarSends.clear()
         outbox = LocalChatTurns()
         chatControlsInFlight = emptySet()
         previewChatEndpoint?.disableLiveChat()
         previewChatEndpoint = null
         liveChatStreams = LiveChatStreams()
-        avatarFeedback = emptyMap()
         clearMemorySaveHints()
         deferredInvalidation = false
         nodeOperations?.close(); nodeOperations = null
@@ -1429,17 +1418,6 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         val updated = liveChatStreams.accept(event)
         if (updated == liveChatStreams) return
         liveChatStreams = updated
-        val entry = updated.entries[id]
-        if (entry != null && (previous?.stream?.turnId != turn || previous.stream.text.isEmpty() || entry.ended)) {
-            val now = android.os.SystemClock.elapsedRealtime()
-            var feedback = avatarFeedback[id]?.takeIf { it.turnId == turn } ?: AvatarTurnFeedback(turn)
-            if (event.type in setOf("chat.stream.delta", "chat.stream.snapshot") && entry.stream.text.isNotEmpty() &&
-                previous?.stream?.turnId == turn && previous.stream.text.isEmpty()) {
-                feedback = feedback.text(now)
-            }
-            if (event.type == "chat.stream.end") feedback = feedback.end(event.payload.str("status"), now)
-            avatarFeedback = avatarFeedback + (id to feedback)
-        }
         if (event.type == "chat.stream.end") {
             requestWorkspaceSync(refreshIdentity = true, sessionIds = setOf(id))
         } else if (!hadStream || event.type == "chat.stream.start" || updated.entries[id]?.needsRecovery == true) {
@@ -1568,28 +1546,6 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                 it.realMessages.isEmpty() && it.preview.isBlank() && it.connectorKind.isBlank() && it.draft_attachments.isNotEmpty()
         }.associate { Selection(it.botId, it.id) to realTextDrafts[it.id].orEmpty() }
         newSessionDrafts.entries.values.filter { it.key.botId in removedBots }.forEach(::discardDraft)
-        // A persisted reply can win the race with the SSE end frame. Only a turn
-        // we actually observed running may trigger a smile (never old history).
-        val now = android.os.SystemClock.elapsedRealtime()
-        val feedback = avatarFeedback.toMutableMap()
-        val previousTurns = book.sessions.associate { it.id to it.activeTurnId }
-        projectedSessions.forEach { session ->
-            val previous = previousTurns[session.id]
-            val prior = feedback[session.id]
-            val pulse = if (previous != null && prior?.terminal != null && prior.turnId != previous)
-                AvatarTurnFeedback(previous)
-            else prior ?: previous?.let(::AvatarTurnFeedback)
-            if (pulse != null && pulse.terminal == null) {
-                val reply = session.messages.firstOrNull { it.completes(pulse.turnId) }
-                if (reply != null) {
-                    val status = if (reply.interrupted || reply.status in setOf("failed", "canceled", "cancelled") ||
-                        reply.error.isNotBlank()) "canceled" else "completed"
-                    feedback[session.id] = pulse.end(status, now)
-                }
-            }
-        }
-        removedSessions.forEach { feedback.remove(it) }
-        avatarFeedback = feedback
         removedSessions.forEach(::clearSessionAttachments)
         removedSessions.forEach(memorySaveTracker::clearSession)
         projectedSessions.filter { it.deletingAt.isNotBlank() }.forEach { memorySaveTracker.clearSession(it.id) }
@@ -2331,13 +2287,20 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     }
     fun saveBot(bot: Bot, baseline: Bot) {
         val avatarChanged = bot.avatarId != baseline.avatarId
+        val avatarError = "local:avatar-save:${bot.id}"
+        if (avatarChanged) consumeToast(avatarError)
         mutate(onFailure = {
-            if (avatarChanged) showOperationToast("头像保存失败，请重试。", "Could not save the avatar. Try again.", error = true)
+            if (avatarChanged) showOperationToast("头像保存失败，请重试。", "Could not save the avatar. Try again.", error = true, id = avatarError)
             else showOperationToast("派派资料保存失败，请重试。", "Could not save Pai details. Try again.", error = true)
         }) {
             saveBot(bot, baseline)
-            if (avatarChanged) showOperationToast("派派头像已更新", "Pai avatar updated")
-            else showOperationToast("派派资料已更新", "Pai details updated")
+            if (repository !== this) return@mutate
+            if (avatarChanged) {
+                workspace = workspace.copy(bots = workspace.bots.map {
+                    if (it.id == bot.id && it.avatar == baseline.avatar) it.copy(avatar = bot.avatar) else it
+                })
+                showOperationToast("派派头像已更新", "Pai avatar updated")
+            } else showOperationToast("派派资料已更新", "Pai details updated")
         }
     }
     internal fun changeBotSkills(id: String, baseline: Set<String>, chosen: Set<String>) = mutate(onFailure = {
@@ -2862,9 +2825,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         val jobKey = UUID.randomUUID().toString()
         val job = viewModelScope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
             try {
-                val sessionId = target.conversation
-                avatarSends[jobKey]?.let { avatarSends[jobKey] = it.copy(target = Selection(target.bot, sessionId)) }
-                action(repo, sessionId)
+                action(repo, target.conversation)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -2873,14 +2834,10 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                     if (!suppressMobileError(e, foreground && sceneGeneration == startedInScene)) error = e
                 }
             } finally {
-                if (repository === repo) {
-                    chatJobs.remove(jobKey)
-                    avatarSends.remove(jobKey)
-                }
+                if (repository === repo) chatJobs.remove(jobKey)
             }
         }
         chatJobs[jobKey] = job
-        avatarSends[jobKey] = AvatarSend(target, android.os.SystemClock.elapsedRealtime())
         job.start()
     }
 

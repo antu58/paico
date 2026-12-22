@@ -101,3 +101,18 @@ it("rejects a worker-only probe even if a detailed host still advertises readine
   expect(await command.first("小禾",node.node_id,signal)).toBe("confirm");
   expect(fetcher).toHaveBeenCalledOnce();
 });
+
+it("includes a chosen avatar in first and later creation only when provided",async()=>{
+  const first=hostCommands("",()=>decodeHosts(vectors.first.body));
+  const later=hostCommands("",()=>decodeHosts(vectors.complete.body));
+  const avatar="mascot:design";
+  reply(vectors.create_first);
+  await first.first("小禾","desk-1",signal,avatar);
+  expect(JSON.parse(fetcher.mock.lastCall![1].body)).toEqual({...vectors.create_first.request,avatar});
+  for(const selected of [undefined, avatar]){
+    reply(vectors.create_pai);
+    await later.create("小雨","desk-1",signal,selected);
+    const expected=vectors.create_pai.request;
+    expect(JSON.parse(fetcher.mock.lastCall![1].body)).toEqual(selected ? {...expected,avatar} : expected);
+  }
+});

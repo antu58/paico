@@ -9,7 +9,7 @@ const { readAvatarCache, writeAvatarCache, readUserAvatarCache, writeUserAvatarC
 test("system avatar cache persists by content-addressed filename", () => {
   const { userData: root, cleanup } = resolveDesktopTestUserData();
   try {
-    const image = readFileSync(join(__dirname, "../../../packages/soft-avatars/avatars-512/07-flutter.png"));
+    const image = Buffer.concat([readFileSync(join(__dirname, "../../../packages/soft-avatars/avatars-512/07-flutter.png")), Buffer.alloc(65536)]);
     const name = "flutter-" + createHash("sha256").update(image).digest("hex") + ".png";
     assert.ok(image.length > 65536);
     assert.equal(readAvatarCache(root, name), null);

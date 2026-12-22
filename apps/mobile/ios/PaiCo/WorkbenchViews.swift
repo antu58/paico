@@ -1633,7 +1633,7 @@ struct MemberAvatar: View {
     var size: CGFloat = 42
     var variant: AvatarVariant = .transparent
     var body: some View {
-        BotAvatar(avatarID: bot.protected ? bot.softAvatarID : bot.avatar, size: size, variant: variant)
+        BotAvatar(avatarID: bot.avatar, size: size, variant: variant, ella: bot.protected)
     }
 }
 
@@ -1685,11 +1685,14 @@ struct BotAvatar: View {
     var avatarID: String?
     var size: CGFloat = 42
     var variant: AvatarVariant = .transparent
+    var ella = false
     @Environment(\.displayScale) private var displayScale
 
     var body: some View {
+        let photo = JellyPhoto.image(avatarID, ella: ella)
+        let id = SoftAvatarCatalog.shared.normalize(avatarID, ella: ella)
         Group {
-            if let image = SoftAvatarCatalog.shared.flatImage(avatarID, highResolution: size * displayScale > 256) ?? SoftAvatarCatalog.shared.flatImage(SoftAvatarCatalog.defaultID) {
+            if let image = photo ?? SoftAvatarCatalog.shared.flatImage(id, highResolution: size * displayScale > 256) ?? SoftAvatarCatalog.shared.flatImage(SoftAvatarCatalog.defaultID) {
                 Image(uiImage: image).resizable().scaledToFit()
             } else {
                 // Only a missing/corrupt app bundle can reach this placeholder.
@@ -1698,7 +1701,7 @@ struct BotAvatar: View {
             }
         }
         .frame(width: size, height: size)
-        .scaleEffect(variant == .circle ? 0.86 : SoftAvatarCatalog.shared.transparentScale(avatarID))
+        .scaleEffect(variant == .circle ? 0.86 : photo == nil ? SoftAvatarCatalog.shared.transparentScale(id) : 1)
         .background(variant == .circle ? SkiffTheme.paiAvatar : .clear, in: Circle())
         .accessibilityHidden(true)
     }
