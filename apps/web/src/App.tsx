@@ -1,3 +1,4 @@
+import { watchSystemZone } from "./api/systemZone";
 import { createRef, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import {
   MessageSquare,
@@ -6,7 +7,6 @@ import {
   ChevronRight,
   KeyRound,
   Server,
-  Cpu,
   Folder,
   LogOut,
   Monitor,
@@ -49,7 +49,6 @@ import {
 } from "./api/models";
 import { desktop } from "./desktop";
 import { AddSkillDialog, RecommendedSkills } from "./components/AddSkillDialog";
-import { CloudStorage } from "./components/CloudStorage";
 import { TokenUsagePanel } from "./components/TokenUsagePanel";
 import { McpDialog } from "./components/McpDialog";
 import { SecretsDialog } from "./components/SecretsDialog";
@@ -122,6 +121,7 @@ const nav = [
   { id: "tasks", zh: "任务", en: "Tasks", icon: NavTasks },
   { id: "projects", zh: "项目", en: "Projects", icon: Folder },
   { id: "skills", zh: "技能", en: "Skills", icon: Box },
+  { id: "mcp", zh: "MCP 服务", en: "MCP servers", icon: Server },
   { id: "nodes", zh: "设备", en: "Devices", icon: Monitor },
   { id: "schedules", zh: "定时任务", en: "Schedules", icon: NavSchedules },
 ] as const;
@@ -172,9 +172,8 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   const [usageRevision,setUsageRevision] = useState(0);
   const [mcpOpen,setMcpOpen] = useState(false);
   const [secretsOpen,setSecretsOpen] = useState(false);
-  const [engineOpen,setEngineOpen] = useState(false);
   const cloudUser = state?.account?.user_id;
-  useEffect(()=>{setUsageOpen(false);setMcpOpen(false);setSecretsOpen(false);setEngineOpen(false);},[cloudUser]);
+  useEffect(()=>{setUsageOpen(false);setMcpOpen(false);setSecretsOpen(false);},[cloudUser]);
   const [botId, setBotId] = useState("");
   // null means no default selection has been made; empty string is the session guide.
   const [sessionId, setSessionId] = useState<string | null>(null);
@@ -273,15 +272,15 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       setLanguage(preferredLocale == null ? "system" : /^zh(?:-|$)/i.test(preferredLocale) ? "zh" : "en");
     }
   }, [state?.account?.user_id, preferredLocale, setLanguage]);
-  async function saveRegion(patch: import("./api/models").RegionPatch) {
+  async function saveLanguage(preferred_locale: string|null) {
     if (regionBusy || !state?.account || !api.updateRegion) return;
     const epoch = authEpoch.current;
     setRegionBusy(true);
     try {
-      const profile = await api.updateRegion(patch);
+      const profile = await api.updateRegion({preferred_locale});
       if (epoch !== authEpoch.current) return;
       revision.current++;
-      setState(prev => prev?.account?.user_id === profile.user_id ? {...prev,profile} : prev);
+      setState(prev => prev?.account?.user_id === profile.user_id ? {...prev,profile:prev.profile?{...prev.profile,preferred_locale:profile.preferred_locale}:profile} : prev);
     } catch {
       if (epoch === authEpoch.current) noticeError(lang==="zh"?"偏好未保存，请重试。":"Could not save preferences. Try again.");
     } finally {
@@ -343,6 +342,17 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   const lastCreatedId = useRef<string | undefined>(undefined);
   const revision = useRef(0);
   const authEpoch=useRef(0);
+  useEffect(()=>{
+    if (!cloudUser || state?.offline || api.mode!=="remote" || !api.updateRegion) return;
+    const epoch=authEpoch.current, identity=authIdentity();
+    const current=()=>epoch===authEpoch.current && identity===authIdentity() && workspaceRef.current?.account?.user_id===cloudUser;
+    return watchSystemZone(() => current() ? workspaceRef.current?.profile : undefined, async zone=>{
+      const profile=await api.updateRegion!({preferred_timezone:zone});
+      if (!current() || profile.user_id!==cloudUser) return;
+      revision.current++;
+      setState(prev=>prev?.profile?.user_id===cloudUser ? {...prev,profile:{...prev.profile,preferred_timezone:profile.preferred_timezone}} : prev);
+    });
+  },[cloudUser,state?.offline]);
   const directory=useMemo(()=>new CloudDirectory(),[cloudUser,authEpoch.current]);
   useEffect(()=>()=>directory.reset(),[directory]);
   const cloudRefreshVersion=useRef(0);
@@ -359,7 +369,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       return next.cloud_setup;
     } catch { /* A later notification or foreground refresh can recover. */ }
   }
-  const applyCloudProjection: CloudProjectionChange = () => { void refreshCloudSetup(); };
+  const applyCloudProjection: CloudProjectionChange = () => requestDeviceSync.current?.();
   async function handleCloudConflict(error: unknown) {
     if (!isCloudConflict(error,"CLOUD_AGENT_SETUP_REQUIRED")) return false;
     const hint = lang === "zh" ? "云端模型不可用，请选择其他模型或联系管理员。" : "Choose another cloud model or contact your administrator.";
@@ -516,6 +526,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       refreshing = false,
       retryDelay = 100;
     const domains=new Set<string>(),sessionIds=new Set<string>();
+    let storageDirty=false;
     const deliverReminder=async(event:WorkspaceEvent)=>{
       const push=pushRef.current, next=workspaceRef.current;
       if(!push||!next)return;
@@ -549,11 +560,13 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       const snapshot=new AbortController();snapshotController=snapshot;
       const requestedSessions=[...sessionIds],requestedDomains=[...domains],streamsBefore=liveChatsRef.current;
       if(requestedSessions.length>512)requestedDomains.push("sessions");
+      const cloudStorage=storageDirty;
+      storageDirty=false;
       domains.clear();sessionIds.clear();
       let applied=false;
       try {
         const epoch = revision.current;
-        const next = await (api.sync?.({signal:snapshot.signal,domains:requestedDomains,sessionIds:requestedSessions.length<=512?requestedSessions:[]})??api.load(snapshot.signal));
+        const next = await (api.sync?.({signal:snapshot.signal,cloudStorage,domains:requestedDomains,sessionIds:requestedSessions.length<=512?requestedSessions:[]})??api.load(snapshot.signal));
         retryDelay = 100;
         if (
           isCurrent() && !snapshot.signal.aborted &&
@@ -575,7 +588,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
         pending = true;
         if(!snapshot.signal.aborted)retryDelay = Math.min(Math.max(1000, retryDelay * 2), 15_000);
       } finally {
-        if(!applied){requestedDomains.forEach(d=>domains.add(d));requestedSessions.forEach(id=>sessionIds.add(id));}
+        if(!applied){storageDirty ||= cloudStorage;requestedDomains.forEach(d=>domains.add(d));requestedSessions.forEach(id=>sessionIds.add(id));}
         refreshing = false;
         if(immediatePending&&isCurrent()){immediatePending=false;retryDelay=100;void refresh();}
         else if (pending && isCurrent()) schedule();
@@ -604,7 +617,8 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       memorySaveStore.clear();
       domains.add("nodes");
       domains.add("profile");
-      if(workspaceRef.current?.cloud_setup !== undefined)domains.add("cloud_setup");
+      domains.add("cloud_setup");
+      storageDirty=true;
       restoreStreams();schedule();
       setConnectorSyncVersion(value => value + 1);
       setProjectHistoryRevision(value=>value+1);
@@ -641,7 +655,8 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       retryDelay=100;
       clearTimeout(timer);timer=undefined;
       pending=true;domains.add("nodes");domains.add("profile");
-      if(workspaceRef.current?.cloud_setup !== undefined)domains.add("cloud_setup");
+      domains.add("cloud_setup");
+      storageDirty=true;
       // Ready shares this pending refresh; a stalled handshake must not
       // prevent foreground recovery.
       if(refreshing){immediatePending=true;snapshotController?.abort();}
@@ -679,7 +694,8 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
           return;
         }
         if(event.resource_type==="node"||event.resource_type==="node_agent"||event.type.startsWith("node.")||event.type==="cloud_storage.updated")domains.add("nodes");
-        if(event.type==="node.updated"&&event.resource_id==="cloud"&&workspaceRef.current?.cloud_setup!==undefined)domains.add("cloud_setup");
+        if(event.type==="node.updated"&&event.resource_id==="cloud")domains.add("cloud_setup");
+        if(event.type==="cloud_storage.updated")storageDirty=true;
         if(event.type==="profile.updated"||event.resource_type==="profile")domains.add("profile");
         if(event.resource_type==="bot"||event.type.startsWith("bot."))domains.add("bots");
         if (event.type === "worker.updated" || event.type === "project.updated" || event.type === "task.updated") domains.add("projects");
@@ -1183,8 +1199,8 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   const currentSkill = personalSkills.find(s=>s.skill_id===selected.skills);
   const nodesByName = useMemo(() => {
     const collator = new Intl.Collator(lang,{numeric:true});
-    return (state?.nodes || []).filter(node => node.type !== "cloud" && node.device_type !== "browser" && !node.ephemeral && node.owned !== false && !node.node_id.startsWith("browser-")).sort((a,b) =>
-      collator.compare(nodeListName(a,lang),nodeListName(b,lang)) || a.node_id.localeCompare(b.node_id));
+    return (state?.nodes || []).filter(node => node.device_type !== "browser" && !node.ephemeral && node.owned !== false && !node.node_id.startsWith("browser-")).sort((a,b) =>
+      Number(b.type==="cloud")-Number(a.type==="cloud") || collator.compare(nodeListName(a,lang),nodeListName(b,lang)) || a.node_id.localeCompare(b.node_id));
   }, [state?.nodes,lang]);
   const currentNode = nodesByName.find(n => n.node_id === selected.nodes) || nodesByName[0];
   const closeProject = () => {setTaskFocus(undefined);setGroupId("");setSelected(s=>({...s,projects:undefined}));};
@@ -1198,7 +1214,6 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     setAccountPinned(false);
   };
   const select = (p: Page, id: string) => {
-    if (p === "nodes" && state?.nodes.some(n => n.type === "cloud" && n.node_id === id)) { setEngineOpen(true); return; }
     setMessageJump(undefined);
     if (p === "projects") {setGroupId("");setTaskFocus(undefined);}
     setSelected((s) => ({ ...s, [p]: id }));
@@ -1739,32 +1754,11 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       {lang === "zh" ? "退出登录" : "Sign out"}
     </button>
   );
-  const cloudNode = state?.nodes.find(node => node.type === "cloud");
-  const setup = state?.cloud_setup;
-  const summary = setup?.logged_in_count
-    ? (lang==="zh" ? `${setup.logged_in_count} 个可用账号` : `${setup.logged_in_count} available`) : "";
-  const engineTitle = lang==="zh" ? "派派引擎" : "Pai Engine";
-  function openEngine() {
-    setAccountPinned(false);
-    setEngineOpen(true);
-  }
-  const engineEntry = <button type="button" className="pai-engine-entry" onClick={openEngine}>
-    <span className="pai-engine-header">
-      <Cpu size={20} aria-hidden="true"/>
-      <span><strong>{engineTitle}</strong><small>{summary || (lang==="zh" ? "点击配置引擎" : "Set up Pai Engine")}</small></span>
-      <ChevronRight size={16} aria-hidden="true"/>
-    </span>
-    <CloudStorage node={cloudNode} lang={lang}/>
-  </button>;
   const usageTitle=lang==="zh"?"Token 统计":"Token Usage";
   const usagePanel=<TokenUsagePanel key={cloudUser} lang={lang} revision={usageRevision}/>;
   const extensionEntries = <>
     <button type="button" className="profile-link profile-item" onClick={()=>{setAccountPinned(false);setSecretsOpen(true);}}>
       <KeyRound size={20} aria-hidden="true"/>{lang==="zh"?"密钥":"Secrets"}
-      <ChevronRight size={17} aria-hidden="true"/>
-    </button>
-    <button type="button" className="profile-link profile-item" onClick={()=>{setAccountPinned(false);setMcpOpen(true);}}>
-      <Server size={20} aria-hidden="true"/>{lang==="zh"?"MCP 服务":"MCP servers"}
       <ChevronRight size={17} aria-hidden="true"/>
     </button>
   </>;
@@ -1785,10 +1779,6 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
         <button onClick={()=>{setAccountPinned(false);setAccountCenterOpen(true);}}>
           <UserRound size={16} strokeWidth={1.5}/>
           {lang==="zh"?"账号中心":"Account Center"}<ChevronRight size={14}/>
-        </button>
-        <button type="button" className="pai-engine-entry" onClick={openEngine}>
-          <Cpu size={16} strokeWidth={1.5} aria-hidden="true"/>
-          {engineTitle}<ChevronRight size={14} aria-hidden="true"/>
         </button>
         {extensionEntries}
         <button onClick={()=>openSettings()}>
@@ -1838,10 +1828,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     </>);
   const profileProps = {
     lang, preview: api.mode === "preview", language, theme, setTheme, regionBusy,
-    setLanguage: (value: typeof language) => void saveRegion({preferred_locale:value==="system"?null:value==="zh"?"zh-CN":"en-US"}),
-    timezone: state.profile?.preferred_timezone || "",
-    defaultTimezone: state.profile?.default_timezone,
-    setTimezone: (value:string) => void saveRegion({preferred_timezone:value || null}),
+    setLanguage: (value: typeof language) => void saveLanguage(value==="system"?null:value==="zh"?"zh-CN":"en-US"),
     account: state.account, accountName: accountProfile?.name ?? state.account.name,
     accountEmail: accountProfile ? accountProfile.email || accountProfile.phone || "" : state.account.email,
     avatarUrl: userAvatarUrl, offline: state.offline, nodes: state.nodes,
@@ -1927,8 +1914,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
           openNode={(id) => select("nodes", id)}
           openProject={(id) => select("projects", id)}
           openGroup={selectGroup}
-          // Resizing must not put a newly modal desktop drawer above Pai Engine.
-          panel={panel && !(desktop && narrowPanel && engineOpen)}
+          panel={panel}
           panelLayout={!desktop ? "web-drawer" : narrowPanel ? "drawer" : "inline"}
           notificationEntry={mobileNotification}
           requestDeleteMember={member => { if (!member.deleting_at) setPendingDeleteMember({id: member.bot_id, name: member.name}); }}
@@ -2010,19 +1996,19 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       <div className="profile-page profile-canvas">
         <div className="profile-page-heading"><h1>{lang === "zh" ? "我的" : "Me"}</h1>{mobileNotification}</div>
         <ProfileHero {...profileProps}/>
-        {engineEntry}
         <button className="profile-item profile-card usage-entry" onClick={()=>setUsageOpen(true)}>
           <ChartColumn size={20}/>{usageTitle}<ChevronRight size={17}/>
         </button>
         <h2 className="profile-label">{lang==="zh"?"扩展":"Extensions"}</h2>
         <div className="profile-card">
           {nav
-            .filter((n) => ["projects", "skills"].includes(n.id))
+            .filter(n => mobile && (n.id==="projects" || n.id==="skills" || n.id==="mcp"))
             .map((n) => (
               <button
                 className="profile-link profile-item"
                 key={n.id}
                 onClick={() => {
+                  if(n.id==="mcp"){setMcpOpen(true);return;}
                   switchPage(n.id);
                   if (mobile && n.id === "skills") setDrawer(true);
                 }}
@@ -2097,14 +2083,14 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       <nav className="rail" aria-label="主导航">
         {!desktop && !mobile && <button type="button" className="rail-brand" aria-label={lang === "zh" ? "派派协作" : "PaiCo"} onClick={() => switchPage("bots")}><AppIcon theme={resolvedTheme} /></button>}
         <button type="button" className="rail-button search-rail-button" aria-label={lang==="zh"?"全局搜索":"Global search"} title={lang==="zh"?"全局搜索（⌘ / Ctrl + K）":"Global search (⌘ / Ctrl + K)"} onClick={openSearch}><Search size={18} strokeWidth={1.8}/></button>
-        {nav.filter(n=>n.id!=="schedules").map((n) => (
+        {nav.filter(n=>n.id!=="schedules" && (!mobile || n.id!=="mcp")).map((n) => (
           <button
             key={n.id}
             title={n[lang]}
             aria-label={n[lang]}
             aria-current={(page === n.id || page==="schedules" && n.id==="tasks") ? "page" : undefined}
             className={"rail-button " + ((page === n.id || page==="schedules" && n.id==="tasks") ? "active" : "")}
-            onClick={() => switchPage(n.id)}
+            onClick={() => n.id==="mcp" ? setMcpOpen(true) : switchPage(n.id)}
           >
             <n.icon size={18} strokeWidth={1.8} />
           </button>
@@ -2238,18 +2224,10 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       {page==="bots"&&taskDetail&&<TaskDrawer wide side="right" label={taskDetail.title} close={()=>setChatTask(undefined)}>
         <TaskCard task={taskDetail} state={state} lang={lang} mutate={mutate} close={()=>setChatTask(undefined)} openTask={openTaskChat} openProject={id=>select("projects",id)}/>
       </TaskDrawer>}
-      {engineOpen && <Modal className="pai-engine-dialog" title={engineTitle} close={()=>setEngineOpen(false)} closeLabel={lang==="zh"?"关闭":"Close"}>
-        {cloudNode ? <NodeView key={cloudNode.node_id} node={cloudNode} state={state} lang={lang} titledDialog
-          mutate={mutate} openList={()=>setEngineOpen(false)} cloudRevision={cloudCatalogRevision}
-          onCloudProjection={applyCloudProjection}/>
-          : <Empty title={lang==="zh"?"派派引擎暂时不可用":"Pai Engine unavailable"}>
-              <button className="secondary" onClick={()=>void load()}>{lang==="zh"?"重试":"Retry"}</button>
-            </Empty>}
-      </Modal>}
       {usageOpen && <Modal className="profile-canvas usage-dialog" title={usageTitle} close={()=>setUsageOpen(false)} closeLabel={lang==="zh"?"关闭":"Close"}>{usagePanel}</Modal>}
       {mcpOpen && <McpDialog key={cloudUser} client={api.mcp} lang={lang} close={()=>setMcpOpen(false)}/>}
       {secretsOpen && <SecretsDialog client={api.secrets} bots={state.bots} lang={lang} close={()=>setSecretsOpen(false)}/>}
-      {settingsTab && !engineOpen && !mcpOpen && !secretsOpen && !accountCenterOpen && <SettingsDialog {...profileProps} usage={usagePanel} engineEntry={engineEntry} extensionEntries={extensionEntries} key={settingsTab} initialTab={settingsTab}/>}
+      {settingsTab && !mcpOpen && !secretsOpen && !accountCenterOpen && <SettingsDialog {...profileProps} usage={usagePanel} extensionEntries={extensionEntries} key={settingsTab} initialTab={settingsTab}/>}
       {searchOpen && <GlobalSearch key={state.account.user_id} lang={lang} bots={state.bots} search={api.search} close={()=>setSearchOpen(false)} navigate={navigateSearchHit}/>}
     </div>
   </DirectoryContext.Provider>);

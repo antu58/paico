@@ -2,43 +2,12 @@ package com.paico.mobile
 
 import com.google.gson.JsonNull
 import com.google.gson.JsonObject
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.cancelAndJoin
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.async
-import kotlinx.coroutines.yield
 import org.junit.Assert.*
 import org.junit.Test
-import okhttp3.mockwebserver.MockResponse
-import okhttp3.mockwebserver.MockWebServer
 
 class CloudModelsTest {
     private fun newRepo(mode: CloudPreviewMode) = Repository(PreviewEndpoint(true, cloudMode = mode), "preview@example.invalid")
-
-    @Test fun directoryCoalescesPerRevisionAndExpires() = runBlocking {
-        var clock = 0L
-        var reads = 0
-        val fixture = PreviewEndpoint(true, cloudMode = CloudPreviewMode.Managed)
-        fixture.modelResponse = { reads++; kotlinx.coroutines.yield(); null }
-        val repo = Repository(fixture, "preview@example.invalid")
-        val cache = CloudDirectory(this) { clock }
-        val key = repo.cloudAgents().accounts.first { it.ready }.directoryKey
-        val first = async { cache.models(repo, key) }
-        val second = async { cache.models(repo, key) }
-        assertEquals(first.await(), second.await())
-        cache.models(repo, key)
-        assertEquals(1, reads)
-        assertNull(cache.snapshot(key.copy(revision = "new")))
-        clock = 60_000
-        assertFalse(cache.fresh(requireNotNull(cache.snapshot(key))))
-        cache.models(repo, key)
-        assertEquals(2, reads)
-        clock += 300_000
-        assertNull(cache.snapshot(key))
-        cache.reset()
-    }
 
     @Test fun workspaceProjectionKeepsAbsentCloudSetupAndClearsExplicitNull() = runBlocking {
         val initial = newRepo(CloudPreviewMode.Empty).load()
@@ -54,18 +23,19 @@ class CloudModelsTest {
         val repo = newRepo(CloudPreviewMode.Pool)
         val chat = repo.cloudAgents().chat
         val exec = CloudSelection("key_studio", "shared", "high")
-        repo.saveCloud(exec, exec = true)
+        repo.saveCloud(exec)
         assertEquals(exec, repo.cloudAgents().exec)
         assertEquals(chat, repo.cloudAgents().chat)
-        repo.saveCloud(exec)
-        assertFalse(repo.cloudAgents().chatInherited)
+        assertFalse(repo.cloudAgents().execInherited)
         repo.saveCloud(null)
+        assertTrue(repo.cloudAgents().execInherited)
+        assertEquals(chat, repo.cloudAgents().exec)
         assertTrue(repo.cloudAgents().chatInherited)
         assertEquals(chat, repo.cloudAgents().chat)
         assertTrue(CloudCatalog.from(json("accounts" to listOf(json("id" to "private", "status" to "disabled")))).accounts.isEmpty())
     }
 
-    @Test fun patchBodiesOmitExecutionAndClearOverridesWithNull() = runBlocking {
+    @Test fun onlyExecutionOrPerPaiOverridesCanBeWritten() = runBlocking {
         val requests = mutableListOf<Pair<String, JsonObject?>>()
         val repo = Repository(object : Endpoint by PreviewEndpoint(true) {
             override suspend fun request(path: String, method: String, body: JsonObject?): JsonObject {
@@ -75,10 +45,54 @@ class CloudModelsTest {
             }
         }, "fixture")
         repo.saveCloud(CloudSelection("oauth_google", "one"))
+        repo.saveCloud(CloudSelection("key_studio", "shared", "high"), bot = "bot")
         repo.saveCloud(null, bot = "bot")
         repo.saveCloud(null)
-        assertEquals(listOf("/api/v1/cloud/preferences" to json("chat" to json("account_id" to "oauth_google", "model" to "one")),
-            "/api/v1/bots/bot" to json("chat" to null), "/api/v1/cloud/preferences" to json("chat" to null)), requests)
+        assertEquals(listOf("/api/v1/cloud/preferences" to json("exec" to json("account_id" to "oauth_google", "model" to "one")),
+            "/api/v1/bots/bot" to json("chat" to json("account_id" to "key_studio", "model" to "shared", "thinking" to "high")),
+            "/api/v1/bots/bot" to json("chat" to null), "/api/v1/cloud/preferences" to json("exec" to null)), requests)
+    }
+
+    @Test fun directoryDistinguishesSameNamesAndDropsFailedOrStaleResponses() = runBlocking {
+        val reads = mutableListOf<String>()
+        val repo = Repository(object : Endpoint by PreviewEndpoint(true) {
+            override suspend fun request(path: String, method: String, body: JsonObject?): JsonObject {
+                reads += path
+                val id = path.substringAfter("account_id=").substringBefore("&")
+                return json("id" to if (id == "other") "wrong" else id, "models" to listOf(json("id" to "shared")))
+            }
+        }, "fixture")
+        val accounts = listOf("key_a", "key_b", "other").map { CloudAccount(it, "google", "ready", "Studio") }
+        val listing = repo.directory(accounts, refresh = true)
+        assertTrue(listing.incomplete)
+        assertEquals(listOf("shared · Studio 1", "shared · Studio 2"), listing.options.map { it.label(listing.options) })
+        assertEquals("key_b", listing.options.single { it.matches(CloudSelection("key_b", "shared")) }.account.id)
+        assertEquals(accounts.map { "/api/v1/cloud/agents?account_id=${it.id}&refresh=1" }, reads)
+        repo.directory(accounts, refresh = false)
+        assertEquals(6, reads.size)
+    }
+
+    @Test fun systemZoneChangesOnlyTimeZoneAndChecksOwner() = runBlocking {
+        val writes = mutableListOf<JsonObject?>()
+        var zone = "Europe/London"
+        val repo = Repository(object : Endpoint by PreviewEndpoint(true) {
+            override suspend fun request(path: String, method: String, body: JsonObject?): JsonObject {
+                assertEquals("/api/v1/me/profile", path)
+                if (method == "PATCH") {
+                    writes += body
+                    zone = requireNotNull(body).str("preferred_timezone")
+                }
+                return json("user_id" to "owner", "preferred_locale" to "en-US", "preferred_timezone" to zone)
+            }
+        }, "fixture")
+        listOf("", "+08:00", "Invalid/City").forEach { assertNull(repo.syncZone("owner", it) { true }) }
+        var owner = true
+        assertNull(repo.syncZone("owner", "Asia/Shanghai") { owner.also { owner = false } })
+        assertNull(repo.syncZone("other", "Asia/Shanghai") { true })
+        assertNull(repo.syncZone("owner", "Asia/Shanghai") { false })
+        assertTrue(writes.isEmpty())
+        repeat(2) { assertEquals("Asia/Shanghai", repo.syncZone("owner", "Asia/Shanghai") { true }?.preferred_timezone) }
+        assertEquals(listOf(json("preferred_timezone" to "Asia/Shanghai")), writes)
     }
 
     @Test fun cloudErrorsUseOnlyDedicatedCodeNotBackendText() {

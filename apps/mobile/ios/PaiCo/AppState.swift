@@ -41,13 +41,14 @@ final class AppState: ObservableObject {
             visible.cursor = old.cursor
             visible.sessionChanges = old.sessionChanges
             visible.nodes = old.nodes
-            if old != visible || old.physicalNodes.map(\.id) != newValue.physicalNodes.map(\.id) {
+            if old != visible || old.listedDevices.map(\.id) != newValue.listedDevices.map(\.id) {
                 objectWillChange.send()
             }
             feed.value = newValue
             if old.nodes != newValue.nodes { feed.deviceRevision += 1 }
         }
     }
+    var zoneSync: (owner: String, latest: String)?
     @Published var savingRegion = false
     @Published var cloudRefresh = 0
     @Published var usageRefresh = 0

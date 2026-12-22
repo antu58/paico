@@ -38,7 +38,10 @@ async function run() {
         await header.waitFor();
         assert.equal(await header.evaluate(el=>getComputedStyle(el).borderBottomWidth),"0px");
         assert.equal(await sidebar.locator(".device-node-card .linear-pill,.device-node-card .node-metrics-line").count(),0);
-        const rows=await sidebar.locator(".device-node-card").evaluateAll(elements=>elements.map(el=>{
+        const cloud=sidebar.locator(".device-node-card").first();
+        assert.match(await cloud.innerText(),/云电脑|Cloud Computer/);
+        assert.equal(await cloud.locator(".status-dot").count(),0);
+        const rows=await sidebar.locator(".device-row[data-status] .device-node-card").evaluateAll(elements=>elements.map(el=>{
           const box=el.getBoundingClientRect(),name=el.querySelector("strong"),dot=el.querySelector(".status-dot"),icon=el.querySelector("svg");
           const title=name.getBoundingClientRect(),end=dot.getBoundingClientRect(),start=icon.getBoundingClientRect(),css=getComputedStyle(name);
           return {text:name.textContent,whiteSpace:css.whiteSpace,overflow:css.overflow,textOverflow:css.textOverflow,scroll:name.scrollWidth,client:name.clientWidth,dotGap:box.right-end.right,center:Math.abs((title.top+title.bottom)/2-(end.top+end.bottom)/2),iconCenter:Math.abs((start.top+start.bottom)/2-(end.top+end.bottom)/2),dotWidth:end.width};

@@ -40,8 +40,8 @@ const icons = {
   android: TabletSmartphone,
   browser: Globe,
 };
-const names = {cloud:["派派引擎","Pai Engine"],desktop:["桌面","Desktop"],server:["服务器","Server"],ios:["iOS","iOS"],android:["Android","Android"],browser:["浏览器","Browser"]};
-export const deviceType = (node: Node) => node.device_type || (node.type === "cloud" ? "cloud" : "desktop");
+const names = {cloud:["云电脑","Cloud Computer"],desktop:["桌面","Desktop"],server:["服务器","Server"],ios:["iOS","iOS"],android:["Android","Android"],browser:["浏览器","Browser"]};
+export const deviceType = (node: Node) => node.type === "cloud" ? "cloud" : node.device_type || "desktop";
 export const deviceName = (node: Node,lang:"zh"|"en"="zh") => names[deviceType(node)][lang==="zh"?0:1];
 export function DeviceIcon({ node, size = 21 }: { node: Node; size?: number }) {
   const Icon = icons[deviceType(node)] || Laptop;

@@ -18,13 +18,14 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
     internal var modelResponse: (suspend (String) -> JsonObject?)? = null
     internal var beforeCloudSave: (suspend () -> Unit)? = null
     private val cloud = cloudMode?.let { PreviewCloud(it) }
+    private val previewDirectory = cloud ?: PreviewCloud(CloudPreviewMode.Pool)
     private fun t(zh: String, en: String) = if (english) en else zh
     private fun gib(value: Long) = value * 1024 * 1024 * 1024
     private fun resetIn(hours: Long, minutes: Long = 0) =
         Instant.now().plusSeconds(hours * 3600 + minutes * 60).toString()
     private val mcpServers = mutableMapOf<String, McpServer>()
     private val agents = mutableListOf(
-        Node("cloud", t("派派引擎", "Pai Engine"), true, listOf("codex", "agy"), owned = true, default_worker_engine = "codex", storage_used_bytes = storageBaseline, storage_quota_bytes = gib(5),
+        Node("cloud", t("云电脑", "Cloud Computer"), true, listOf("codex", "agy"), owned = true, default_worker_engine = "codex", storage_used_bytes = storageBaseline, storage_quota_bytes = gib(5),
             tools = listOf(DeviceTool.preview(DeviceTool.State.LoggedIn)),
             metrics = NodeMetrics(cpu_percent = 18.0, disk_used_bytes = gib(86), disk_total_bytes = gib(117), scope = "shared"),
             agents = listOf(NodeAgent("cloud-codex", "codex", "Codex", ready = true,
@@ -1329,7 +1330,7 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
         if (path.startsWith("/api/v1/cloud/agents?account_id=")) modelResponse?.invoke(path.substringAfter('=').substringBefore('&'))?.let { return it }
         if (path == "/api/v1/cloud/preferences" && method == "PATCH") beforeCloudSave?.invoke()
         if (path.startsWith("/api/v1/cloud/")) return synchronized(this) {
-            cloud?.request(path, method, body) ?: throw ApiFailure(404)
+            previewDirectory.request(path, method, body)
         }
         if (path.substringBefore('?') == "/api/v1/search" && method == "GET") return synchronized(this) { previewSearch(path) }
         if (path == "/api/v1/account/upload-target" && method == "PATCH") {
@@ -1342,7 +1343,7 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
             }
             return json("default_upload_node_id" to uploadTarget)
         }
-        if (path == "/api/v1/chat-resources") return (cloud ?: PreviewCloud(CloudPreviewMode.Pool)).request("/api/v1/cloud/agents", "GET", null)
+        if (path == "/api/v1/chat-resources") return previewDirectory.request("/api/v1/cloud/agents", "GET", null)
         if (path == "/api/me") return json("subject" to "preview", "user_id" to "preview",
             "cloud_storage" to agents.first { it.isCloud }.let {
                 val used = it.storage_used_bytes ?: 0
@@ -2041,6 +2042,7 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
             val index = agents.indexOfFirst { it.node_id == id }
             if (index < 0) throw ApiFailure(404)
             val n = agents[index]
+            if (n.isCloud && input.keySet().any { it != "alias" }) throw ApiFailure(409)
             if (!n.canRename) throw ApiFailure(400)
             val alias = if (input.has("alias")) {
                 val value = input.get("alias").takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString
@@ -2077,18 +2079,9 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
             val n = agents[index]
             val old = n.agents.find { if (method == "POST") it.engine == input.str("engine") else it.id == child }
             if (method != "POST" && old == null) throw ApiFailure(404)
-            if (n.isCloud && (method != "PATCH" || input.keySet().any { it !in setOf("model", "thinking") }))
+            if (n.isCloud)
                 throw ApiFailure(409, json("code" to "CLOUD_AGENT_PROTECTED"))
             val updated = when {
-                n.isCloud && old != null -> {
-                    val catalog = agentCatalog(n, old)
-                    val model = input.str("model", old.model.orEmpty())
-                    val thinking = input.str("thinking", old.thinking.orEmpty())
-                    if (model.isNotBlank() && model !in catalog?.ids.orEmpty()) throw ApiFailure(400)
-                    if (thinking.isNotBlank() && thinking !in supportedThinking(catalog, effectiveModel(catalog, model), true).map { it.first })
-                        throw ApiFailure(400)
-                    old.copy(model = model, thinking = thinking)
-                }
                 method == "DELETE" -> null
                 else -> {
                     val engine = input.str("engine", old?.engine.orEmpty())

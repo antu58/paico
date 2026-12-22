@@ -1,6 +1,6 @@
 import { useToast } from "./Toast";
 import { useState } from "react";
-import { ChartColumn, ChevronRight, Info, Laptop, Settings2, Globe, Clock, SunMoon, FolderDown, ShieldCheck } from "lucide-react";
+import { ChartColumn, ChevronRight, Info, Laptop, Settings2, Globe, SunMoon, FolderDown, ShieldCheck } from "lucide-react";
 import { desktop } from "../desktop";
 import type { Lang, LanguagePreference, Theme } from "../preferences";
 import { isUploadComputer } from "../api/deviceFiles";
@@ -23,9 +23,6 @@ type Props = {
   close: () => void;
   language: LanguagePreference;
   setLanguage: (value: LanguagePreference) => void;
-  timezone?: string;
-  defaultTimezone?: string;
-  setTimezone?: (zone: string) => void;
   regionBusy?: boolean;
   theme: Theme;
   setTheme: (value: Theme) => void;
@@ -35,7 +32,6 @@ type Props = {
   openAccount?: () => void;
   avatarUrl?: string | null;
   usage?: React.ReactNode;
-  engineEntry?: React.ReactNode;
   extensionEntries?: React.ReactNode;
   nodes?:Node[];
   uploadTarget?:string;
@@ -55,10 +51,8 @@ export function ProfileHero({lang, account, accountName, accountEmail, avatarUrl
   </div>;
 }
 
-export function ProfilePreferences({lang, language, setLanguage, timezone="", defaultTimezone, setTimezone, regionBusy, theme, setTheme, nodes=[], uploadTarget="cloud", setUploadTarget, offline}: Props) {
+export function ProfilePreferences({lang, language, setLanguage, regionBusy, theme, setTheme, nodes=[], uploadTarget="cloud", setUploadTarget, offline}: Props) {
   const t = (zh: string, en: string) => lang === "zh" ? zh : en;
-  const zones = new Set(["UTC", "America/Los_Angeles", "Asia/Shanghai", ...(Intl.supportedValuesOf?.("timeZone") ?? [])]);
-  if (timezone) zones.add(timezone);
   const [savingTarget,setSavingTarget]=useState(false);
   const {show} = useToast();
   const computers=nodes.filter(isUploadComputer);
@@ -76,12 +70,6 @@ export function ProfilePreferences({lang, language, setLanguage, timezone="", de
   }
   return <div className="profile-card">
     <label className="profile-item"><Globe/><strong>{t("语言", "Language")}</strong><select aria-label={t("语言", "Language")} value={language} disabled={offline||regionBusy} onChange={e=>setLanguage(e.target.value as LanguagePreference)}>{(["system", "zh", "en"] as const).map(value=><option value={value} key={value}>{languageLabel(value,lang)}</option>)}</select></label>
-    {setTimezone && <label className="profile-item region-zone"><Clock/><strong>{t("时区","Time zone")}</strong>
-      <select aria-label={t("时区","Time zone")} value={timezone} disabled={offline||regionBusy} onChange={e=>setTimezone(e.target.value)}>
-        <option value="">{t("默认","Default")}{defaultTimezone && " · "+defaultTimezone}</option>
-        {Array.from(zones,zone=><option value={zone} key={zone}>{zone.replaceAll("_"," ")}</option>)}
-      </select>
-    </label>}
     <label className="profile-item"><SunMoon/><strong>{t("外观", "Appearance")}</strong><select aria-label={t("外观", "Appearance")} value={theme} onChange={e=>setTheme(e.target.value as Theme)}><option value="system">{t("跟随系统", "System")}</option><option value="light">{t("浅色", "Light")}</option><option value="dark">{t("深色", "Dark")}</option></select></label>
     {setUploadTarget&&<>
       <label className="profile-item upload-target">
@@ -108,7 +96,7 @@ export function ProfileAbout({lang}: Pick<Props, "lang">) {
 }
 
 export function SettingsDialog(props: Props) {
-  const {lang, preview, engineEntry, initialTab = "general", close, account} = props;
+  const {lang, preview, initialTab = "general", close, account} = props;
   const t = (zh: string, en: string) => lang === "zh" ? zh : en;
   const showDevice = Boolean(desktop?.isDesktop || preview);
   const [tab, setTab] = useState<SettingsTab>(initialTab === "device" && !showDevice ? "general" : initialTab);
@@ -130,7 +118,6 @@ export function SettingsDialog(props: Props) {
         {tab === "device" && <h3>{tabs.find(item=>item.id===tab)?.title}</h3>}
         {tab === "general" && <>
           {account && <ProfileHero {...props}/>}
-          {engineEntry}
           {props.extensionEntries && <>
             <h3 className="profile-label">{t("扩展", "Extensions")}</h3>
             <div className="profile-card">{props.extensionEntries}</div>

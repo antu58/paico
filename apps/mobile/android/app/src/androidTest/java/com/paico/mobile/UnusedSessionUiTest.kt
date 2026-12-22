@@ -159,18 +159,19 @@ class UnusedSessionUiTest {
             assertEquals(1, model.book.sessions.single { it.id == target.conversation }.messages.count { it.role == "user" })
             shot("outbox-$theme-confirmed")
         }
-        compose.runOnIdle { model.page = Page.Me }
-        tag("pai-engine").performScrollTo().performClick()
-        ready(model) { compose.onAllNodesWithTag("cloud-refresh-codex").fetchSemanticsNodes().isNotEmpty() }
+        compose.runOnIdle { model.page = Page.Nodes }
+        tag("node-row-cloud").performScrollTo().performClick()
+        ready(model) { compose.onAllNodesWithTag("cloud-exec").fetchSemanticsNodes().isNotEmpty() }
         for (dark in listOf(true, false)) {
             compose.runOnIdle {
                 model.changeAppearance(if (dark) Appearance.dark else Appearance.light)
                 model.changeLanguage(if (dark) Language.en else Language.zh)
             }
-            val target = if (dark) "codex" else "claude"
-            tag("cloud-refresh-$target").performScrollTo().assertIsDisplayed().performClick()
-            ready(model) { refreshes.lastOrNull() == "/api/v1/cloud/agents?engine=$target" }
-            shot("outbox-cloud-$target")
+            tag("cloud-exec").performScrollTo().performClick()
+            ready(model) { compose.onAllNodesWithTag("cloud-model-oauth_google-gemini-pro").fetchSemanticsNodes().isNotEmpty() }
+            assertEquals("/api/v1/cloud/agents?account_id=oauth_google", refreshes.last())
+            shot("outbox-cloud-$dark")
+            tag("cloud-close").performClick()
         }
         assertEquals(2, refreshes.size)
     }

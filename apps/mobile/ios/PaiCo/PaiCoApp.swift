@@ -222,12 +222,21 @@ struct PaiCoApp: App {
             .onChange(of: state.transportAccount?.user_id) { _, _ in
                 Task { await notifications.attach(state) }
             }
+            .task(id: state.workspace.account?.user_id) {
+                await state.syncSystemTimeZone()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange)) { _ in
+                guard phase == .active else { return }
+                state.usageRefresh += 1
+                Task { await state.syncSystemTimeZone() }
+            }
             .onOpenURL { url in
                 notifications.receiveLink(url.absoluteString)
             }
             .task(id: phase) {
                 if phase == .active {
                     await state.setSceneActive(true)
+                    await state.syncSystemTimeZone()
                     await notifications.attach(state)
                 } else {
                     await state.setSceneActive(false, stopTransfers: phase == .background)
@@ -607,6 +616,7 @@ enum NavigationIcon: String, CaseIterable {
     case tasks = "NavTasks"
     case projects = "NavProjects"
     case skills = "NavSkills"
+    case mcp = "NavMCP"
     case devices = "NavDevices"
     case search = "NavSearch"
     case schedules = "NavSchedules"
@@ -624,9 +634,9 @@ enum NavigationIcon: String, CaseIterable {
 }
 
 enum Area: String, CaseIterable, Identifiable {
-    case bots, tasks, projects, skills, nodes, search, schedules, me
+    case bots, tasks, projects, skills, mcp, nodes, search, schedules, me
     static let phoneTabs: [Self] = [.bots, .tasks, .nodes, .search, .me]
-    static let tabletAreas: [Self] = [.bots, .tasks, .projects, .skills, .nodes]
+    static let tabletAreas: [Self] = [.bots, .tasks, .projects, .skills, .mcp, .nodes]
     var id: String { rawValue }
     var icon: NavigationIcon {
         switch self {
@@ -634,6 +644,7 @@ enum Area: String, CaseIterable, Identifiable {
         case .tasks: .tasks
         case .projects: .projects
         case .skills: .skills
+        case .mcp: .mcp
         case .nodes: .devices
         case .search: .search
         case .schedules: .schedules
@@ -647,6 +658,7 @@ enum Area: String, CaseIterable, Identifiable {
         case .tasks: "checkmark.circle"
         case .projects: "folder"
         case .skills: "sparkles.rectangle.stack"
+        case .mcp: "server.rack"
         case .nodes: "desktopcomputer"
         case .search: "magnifyingglass"
         case .schedules: "clock"
@@ -659,6 +671,7 @@ enum Area: String, CaseIterable, Identifiable {
         case .tasks: p.text("任务", "Tasks")
         case .projects: p.text("项目", "Projects")
         case .skills: p.text("技能", "Skills")
+        case .mcp: p.text("MCP 服务", "MCP servers")
         case .nodes: p.text("设备", "Devices")
         case .search: p.text("搜索", "Search")
         case .schedules: p.text("定时任务", "Schedules")
@@ -805,7 +818,7 @@ struct Workbench: View {
                 state.requestSync(workspace: true, transfers: false, refreshNodes: true)
             }
         }
-        .onChange(of: state.workspace.physicalNodes.map(\.id)) { _, ids in
+        .onChange(of: state.workspace.listedDevices.map(\.id)) { _, ids in
             nodePath.removeAll { !ids.contains($0.id) }
         }
         .onChange(of: defaultTabs, initial: true) { _, visible in
@@ -937,6 +950,8 @@ struct Workbench: View {
                     tabletNodesArea
                 case .skills:
                     tabletSkillsArea
+                case .mcp:
+                    NavigationStack { MCPServersView() }.id(state.workspace.account?.user_id)
                 case .schedules:
                     NavigationStack {
                         SchedulesView(showsBackButton: false)
@@ -1055,7 +1070,7 @@ struct Workbench: View {
 
     private var tabletNodesArea: some View {
         let selected = nodePath.last.flatMap { destination in
-            state.deviceWorkspace.physicalNodes.first { $0.id == destination.id }
+            state.deviceWorkspace.listedDevices.first { $0.id == destination.id }
         } ?? state.deviceWorkspace.nodesByName(p).first
         return HStack(spacing: 0) {
             VStack(spacing: 0) {
@@ -1562,7 +1577,7 @@ struct ProfileView: View {
                             NavigationLink(value: ProfileRoute.account) { ProfileIdentityRow() }
                         }
                     }
-                    PaiEngineCard(showsSummary: true)
+                    TokenUsageCard()
 
                     // Extensions section
                     VStack(alignment: .leading, spacing: 8) {
@@ -1586,7 +1601,15 @@ struct ProfileView: View {
                             .buttonStyle(.plain)
                             .accessibilityIdentifier("skiff-profile-skills")
                             ProfileSeparator(inset: 47)
-                            ExtensionEntries()
+                            NavigationLink(value: SettingsRoute.mcp) {
+                                SkiffSurfaceRow(title: Area.mcp.label(p), chevron: true, leading: {
+                                    Area.mcp.icon.image(size: 17).foregroundStyle(SkiffTheme.muted).frame(width: 22)
+                                })
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("skiff-mcp")
+                            ProfileSeparator(inset: 47)
+                            SecretsEntry()
                         }
                     }
 
@@ -1812,49 +1835,6 @@ private struct AppVersionRow: View {
     }
 }
 
-private struct RegionTimeZoneRow: View {
-    @EnvironmentObject private var p: Preferences
-    @EnvironmentObject private var state: AppState
-    private static let zones = Dictionary(grouping: TimeZone.knownTimeZoneIdentifiers) {
-        String($0.prefix { $0 != "/" })
-    }
-
-    var body: some View {
-        let zone = state.workspace.profile?.preferred_timezone
-        let fallback = p.text("默认", "Default")
-        Menu {
-            Button(fallback) { Task { await state.changeRegion(.timezone(nil)) } }
-            ForEach(["UTC", "America/Los_Angeles", "Asia/Shanghai"], id: \.self) { zoneButton($0) }
-            Divider()
-            ForEach(Self.zones.keys.sorted(), id: \.self) { region in
-                Menu(region) {
-                    ForEach(Self.zones[region] ?? [], id: \.self) { zoneButton($0) }
-                }
-            }
-        } label: {
-            SkiffSurfaceRow(title: p.text("时区", "Time zone"), leading: {
-                Image(systemName: "clock").font(.system(size: 15, weight: .medium))
-                    .foregroundStyle(SkiffTheme.muted).frame(width: 22)
-            }, trailing: {
-                HStack(spacing: 4) {
-                    Text((zone ?? state.workspace.profile?.default_timezone ?? fallback).replacingOccurrences(of: "_", with: " "))
-                        .lineLimit(1).font(.system(size: 13)).foregroundStyle(SkiffTheme.muted)
-                    Image(systemName: "chevron.up.chevron.down").font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(SkiffTheme.weak)
-                }
-            })
-        }
-        .buttonStyle(.plain)
-        .disabled(state.savingRegion)
-    }
-
-    private func zoneButton(_ zone: String) -> some View {
-        Button(zone.replacingOccurrences(of: "_", with: " ")) {
-            Task { await state.changeRegion(.timezone(zone)) }
-        }
-    }
-}
-
 struct PreferenceRows: View {
     @EnvironmentObject private var state: AppState
     @EnvironmentObject private var p: Preferences
@@ -1901,8 +1881,6 @@ struct PreferenceRows: View {
             .buttonStyle(.plain)
 
             .disabled(state.savingRegion)
-            ProfileSeparator(inset: 47)
-            RegionTimeZoneRow()
             ProfileSeparator(inset: 47)
             Menu { AppearancePicker() } label: {
                 SkiffSurfaceRow(title: p.text("外观", "Appearance"), leading: {
@@ -2014,7 +1992,7 @@ struct PhysicalDevicesEmptyState: View {
     }
 }
 
-private enum SettingsRoute: Hashable { case engine, usage, secrets, mcp }
+private enum SettingsRoute: Hashable { case usage, secrets, mcp }
 
 private struct SettingsDestination: View {
     @EnvironmentObject private var p: Preferences
@@ -2027,54 +2005,18 @@ private struct SettingsDestination: View {
         case .usage:
             TokenUsageView { days in
                 if state.preview { return TokenUsage(total_tokens: nil, bots: [], nodes: []) }
-                let query = HTTPClient.form(["days": String(days), "tz": TimeZone.current.identifier])
+                let query = HTTPClient.form(AppState.usageQuery(days: days))
                 return try await state.repository.get(Repository.base + "/me/token-usage?" + query)
             }.id(state.workspace.account?.user_id)
         case .mcp: MCPServersView().id(state.workspace.account?.user_id)
-        case .engine:
-            if let node = state.deviceWorkspace.nodes.first(where: \.isCloud) {
-                NodeDetail(node: node)
-            } else {
-                ContentUnavailableView {
-                    Label(p.text("派派引擎暂时不可用", "Pai Engine unavailable"), systemImage: "cpu")
-                } actions: {
-                    Button(p.text("重试", "Retry")) { state.requestSync(workspace: true, transfers: false, refreshNodes: true) }
-                }
-            }
         }
     }
 }
 
-private struct PaiEngineCard: View {
+private struct TokenUsageCard: View {
     @EnvironmentObject private var p: Preferences
-    @EnvironmentObject private var state: AppState
-    let showsSummary: Bool
-    private var node: Node? { state.deviceWorkspace.nodes.first(where: \.isCloud) }
-    private var summary: String {
-        let setup = state.workspace.cloudSetup
-        if let count = setup?.logged_in_count, count > 0 { return p.text("\(count) 个可用账号", "\(count) available") }
-        if setup == nil, let node, !node.engines.isEmpty {
-            return node.engines.map { CloudEngine(rawValue: $0).title }.joined(separator: " / ")
-        }
-        return p.text("点击配置引擎", "Set up Pai Engine")
-    }
 
     var body: some View {
-        ProfileGroup {
-            NavigationLink(value: SettingsRoute.engine) {
-                VStack(spacing: 0) {
-                    SkiffSurfaceRow(title: p.text("派派引擎", "Pai Engine"), subtitle: showsSummary ? summary : nil, chevron: true, leading: {
-                        Image(systemName: "cpu").foregroundStyle(SkiffTheme.muted).frame(width: 22)
-                    })
-                    ProfileSeparator().padding(.trailing, 15)
-                    StorageBreakdown(usage: state.workspace.account?.cloud_storage)
-                        .padding(.horizontal, 15).padding(.vertical, 12)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("skiff-pai-engine")
-        }
         ProfileGroup {
             NavigationLink(value: SettingsRoute.usage) {
                 SkiffSurfaceRow(title: p.text("Token 统计", "Token Usage"), chevron: true, leading: {
@@ -2087,7 +2029,7 @@ private struct PaiEngineCard: View {
     }
 }
 
-private struct ExtensionEntries: View {
+private struct SecretsEntry: View {
     @EnvironmentObject private var p: Preferences
 
     var body: some View {
@@ -2098,14 +2040,6 @@ private struct ExtensionEntries: View {
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("skiff-secrets")
-        ProfileSeparator(inset: 47)
-        NavigationLink(value: SettingsRoute.mcp) {
-            SkiffSurfaceRow(title: p.text("MCP 服务", "MCP servers"), chevron: true, leading: {
-                Image(systemName: "server.rack").foregroundStyle(SkiffTheme.muted).frame(width: 22)
-            })
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("skiff-mcp")
     }
 }
 
@@ -2121,10 +2055,10 @@ struct TabletSettingsView: View {
                     ProfileCard {
                         NavigationLink { AccountCenterView() } label: { ProfileIdentityRow() }
                     }
-                    PaiEngineCard(showsSummary: false)
+                    TokenUsageCard()
                     VStack(alignment: .leading, spacing: 8) {
                         SkiffSectionHeader(p.text("扩展", "Extensions")).padding(.horizontal, 10)
-                        ProfileGroup { ExtensionEntries() }
+                        ProfileGroup { SecretsEntry() }
                     }
                     VStack(alignment: .leading, spacing: 8) {
                         SkiffSectionHeader(p.text("通用", "General")).padding(.horizontal, 10)

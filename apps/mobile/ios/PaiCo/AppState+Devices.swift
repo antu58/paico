@@ -96,7 +96,7 @@ extension AppState {
     }
     func setDefaultWorker(nodeID: String, engine: String?) async -> Bool {
         await perform {
-            guard let index = workspace.nodes.firstIndex(where: { $0.id == nodeID }), workspace.nodes[index].supportsAgents else { throw SkiffError.invalidInput }
+            guard let index = workspace.nodes.firstIndex(where: { $0.id == nodeID }), workspace.nodes[index].canManageExternalAgents else { throw SkiffError.invalidInput }
             let value = engine.flatMap { $0.isEmpty ? nil : $0 }
             guard value == nil || workspace.nodes[index].defaultWorkerCandidates.contains(where: { $0.engine == value }) else { throw SkiffError.invalidInput }
             try await endpoint.defaultWorker(self, nodeID: nodeID, index: index, value: value)
@@ -166,7 +166,7 @@ extension AppState {
     func saveAgent(nodeID: String, agent: NodeAgent) async -> Bool {
         await perform {
             guard let index = workspace.nodes.firstIndex(where: { $0.id == nodeID }), NodeAgent.thinkingLevels.contains(agent.thinking ?? "") else { throw SkiffError.invalidInput }
-            guard workspace.nodes[index].supportsAgents else { throw SkiffError.invalidInput }
+            guard workspace.nodes[index].canManageExternalAgents else { throw SkiffError.invalidInput }
             guard var updated = workspace.nodes[index].registeredAgents.first(where: { $0.id == agent.id }) else {
                 throw SkiffError.invalidInput // Mobile edits existing registrations only.
             }

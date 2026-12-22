@@ -6,7 +6,8 @@ import OSLog
 extension Workspace {
     @MainActor func nodesByName(_ p: Preferences) -> [Node] {
         func label(_ node: Node) -> String { node.localizedDisplayName(chinese: p.chinese) }
-        return physicalNodes.sorted {
+        return listedDevices.sorted {
+            if $0.isCloud != $1.isCloud { return $0.isCloud }
             let order = label($0).compare(label($1), options: [.caseInsensitive, .numeric], locale: p.locale)
             return order == .orderedSame ? $0.id < $1.id : order == .orderedAscending
         }
@@ -36,9 +37,53 @@ extension Node {
     }
 }
 
+private extension CloudUsage {
+    @MainActor func bytes(_ amount: Int64, _ p: Preferences) -> String {
+        amount.formatted(.byteCount(style: .binary).locale(p.locale))
+    }
+    @MainActor func usedLabel(_ p: Preferences) -> String {
+        let used = bytes(used_bytes, p)
+        return p.text("已用 \(used)", "\(used) used")
+    }
+}
+
+private struct PersonalStorage: View {
+    @EnvironmentObject private var state: AppState
+    @EnvironmentObject private var p: Preferences
+    @State private var open = false
+
+    var body: some View {
+        let usage = state.workspace.account?.cloud_storage
+        ProfileGroup {
+            if let usage, usage.quota_bytes > 0 {
+                Button { open = true } label: {
+                    SkiffSurfaceRow(title: usage.usedLabel(p), chevron: true, trailing: {
+                        Text(p.text("查看", "View")).font(.subheadline).foregroundStyle(SkiffTheme.muted)
+                    })
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("cloud-storage-view")
+                ProfileSeparator().padding(.trailing, 15)
+            }
+            StorageBreakdown(usage: usage).padding(15)
+        }
+        .sheet(isPresented: $open) {
+            ScrollView { StorageBreakdown(usage: usage, detailed: true).padding() }
+                .navigationTitle(p.text("个人云空间", "Personal Cloud Space"))
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .topBarTrailing) { SkiffSheetButton(.close) { open = false } }
+                }
+                .skiffSheetNavigation(background: ProfileStyle.canvas)
+                .presentationDetents([.medium, .large])
+        }
+    }
+}
+
 struct StorageBreakdown: View {
     @EnvironmentObject private var p: Preferences
     let usage: CloudUsage?
+    var detailed = false
     private let colors = [
         SkiffTheme.adaptive(dark: 0x7B86F2, light: 0x5E6AD2),
         SkiffTheme.adaptive(dark: 0x4EB38B, light: 0x3B8F6E),
@@ -70,10 +115,22 @@ struct StorageBreakdown: View {
             .frame(height: 6)
             .accessibilityHidden(true)
 
-            WrappingRow(spacing: 9) { legend(usage, labels, format) }
-                .font(.system(size: 11.5))
-                .monospacedDigit()
-                .foregroundStyle(SkiffTheme.muted)
+            if detailed {
+                ProfileGroup {
+                    ForEach(labels.indices, id: \.self) { i in
+                        let bytes = usage.amounts[i]
+                        let percent = (Double(bytes) / Double(usage.quota_bytes)).formatted(.percent.precision(.fractionLength(0)))
+                        SkiffLabeledValueRow(label: labels[i], value: bytes.formatted(format) + " · " + percent)
+                        ProfileSeparator()
+                    }
+                    SkiffLabeledValueRow(label: p.text("总容量", "Total"), value: usage.quota_bytes.formatted(format))
+                }
+            } else {
+                WrappingRow(spacing: 9) { legend(usage, labels, format) }
+                    .font(.system(size: 11.5))
+                    .monospacedDigit()
+                    .foregroundStyle(SkiffTheme.muted)
+            }
 
             if usage.used_bytes >= usage.quota_bytes {
                 Text(p.text("空间已满", "Storage full")).foregroundStyle(SkiffTheme.danger).font(.system(size: 12))
@@ -112,7 +169,7 @@ struct NodeListRow: View {
     let open: () -> Void
 
     var body: some View {
-        let running = node.deviceActivity(workers: state.workspace.workers) == .running
+        let running = !node.isCloud && node.deviceActivity(workers: state.workspace.workers) == .running
         let amber = SkiffTheme.adaptive(dark: 0xF59E0B, light: 0xD97706)
         let dot = running ? amber : node.online ? ProfileStyle.verified : SkiffTheme.weak
         let status = running ? p.text("正在执行", "Running") : node.online ? p.text("待命", "Standby") : p.text("离线", "Offline")
@@ -132,7 +189,7 @@ struct NodeListRow: View {
                             Text(node.localizedDisplayName(chinese: p.chinese))
                                 .font(.system(size: compact ? 14 : 16, weight: .semibold))
                                 .foregroundStyle(SkiffTheme.ink).lineLimit(1)
-                            if node.id == state.localNodeID {
+                            if !node.isCloud && node.id == state.localNodeID {
                                 Text(p.text("本机", "This device"))
                                     .font(.system(size: 10, weight: .medium))
                                     .foregroundStyle(SkiffTheme.railActiveFg)
@@ -142,21 +199,29 @@ struct NodeListRow: View {
                             }
                         }
                         HStack(spacing: 6) {
-                            Circle().fill(dot).frame(width: 7, height: 7)
-                                .shadow(color: dot.opacity(running ? 0.4 : 0), radius: 3)
-                            Text(status).font(.system(size: 12)).foregroundStyle(SkiffTheme.muted)
-                        }
+                            if node.isCloud {
+                                if let usage = state.workspace.account?.cloud_storage, usage.quota_bytes > 0 {
+                                    Text(usage.usedLabel(p) + " / " + usage.bytes(usage.quota_bytes, p)).monospacedDigit()
+                                } else {
+                                    Text(p.text("云空间用量暂不可用", "Storage usage unavailable"))
+                                }
+                            } else {
+                                Circle().fill(dot).frame(width: 7, height: 7)
+                                    .shadow(color: dot.opacity(running ? 0.4 : 0), radius: 3)
+                                Text(status)
+                            }
+                        }.font(.system(size: 12)).foregroundStyle(SkiffTheme.muted)
                     }
                     Spacer(minLength: 0)
                 }
                 .padding(.leading, compact ? 10 : 14)
                 .padding(.vertical, compact ? 9 : 14)
-                .opacity(node.online ? 1 : 0.62)
+                .opacity(node.isCloud || node.online ? 1 : 0.62)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("skiff-node-row-" + node.id)
-            NodeRowMenu(node: node).padding(.trailing, compact ? 0 : 6)
+            if !node.isCloud { NodeRowMenu(node: node).padding(.trailing, compact ? 0 : 6) }
         }
         .background(compact ? (selected ? SkiffTheme.selectionBg : Color.clear) : ProfileStyle.card,
                     in: RoundedRectangle(cornerRadius: compact ? 8 : 16, style: .continuous))
@@ -568,10 +633,7 @@ struct NodeDetail: View {
                     VStack(alignment: .leading, spacing: 8) {
                         SkiffSectionHeader(node.isCloud ? p.text("个人云空间", "Personal Cloud Space") : p.text("设备信息", "Device information"))
                         if node.isCloud {
-                            ProfileGroup {
-                                StorageBreakdown(usage: state.workspace.account?.cloud_storage).padding(15)
-                                NodeTransferStatus(controller: state.transfers, nodeID: node.id, localID: state.localNodeID)
-                            }
+                            PersonalStorage()
                         } else {
                             SkiffGroupedCard {
                                 VStack(alignment: .leading, spacing: 10) {
@@ -642,7 +704,7 @@ struct NodeDetail: View {
                     }
 
                     if node.isCloud {
-                        CloudPanel()
+                        CloudPanel().id(state.workspace.account?.user_id)
                     }
 
                     if node.showsDeviceTools, let account = state.workspace.account {

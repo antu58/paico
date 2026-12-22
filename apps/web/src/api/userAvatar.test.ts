@@ -289,7 +289,7 @@ describe("userAvatar private cache & preparation", () => {
       if (url.endsWith("/api/v1/me/profile") && method === "PATCH") {
         const patch = JSON.parse(String(init?.body));
         expect(headers.get("Accept-Language")).toBeTruthy();
-        expect(patch).toEqual({preferred_locale: null, preferred_timezone: "America/Los_Angeles"});
+        expect(patch).toEqual({preferred_locale: null});
         return Response.json({ ...patch, user_id: "usr_1", default_locale: "en-US", default_timezone: "UTC",
           avatar_url: null, avatar_sha256: null, avatar_updated_at: null });
       }
@@ -331,7 +331,7 @@ describe("userAvatar private cache & preparation", () => {
     const cachedUrl = await loadUserAvatar("usr_1", sha, api.readUserAvatar!);
     expect(peekUserAvatarUrl("usr_1", sha)).toBe(cachedUrl);
 
-    const patch = {preferred_locale: null, preferred_timezone: "America/Los_Angeles"};
+    const patch = {preferred_locale: null};
     expect(await api.updateRegion!(patch)).toMatchObject({...patch, default_locale: "en-US", default_timezone: "UTC"});
     const synced = await api.sync!({ domains: ["profile"] });
     expect(synced.profile).toEqual({

@@ -1,6 +1,6 @@
 import type { DeviceTool, DeviceToolsApi } from "./deviceTools";
 export type { DeviceTool, ToolLogin } from "./deviceTools";
-import type { CloudAgentsApi, CloudSelection, CloudCatalog, CloudSetup } from "./cloudAgents";
+import type { CloudExecutionApi, CloudSelection, CloudCatalog, CloudSetup } from "./cloudAgents";
 import type { SearchOptions, SearchResult } from "./search";
 import { nodeDisplayName } from "./nodeNames";
 import type { ConnectorKind, MemberConnector, MemberConnectorApi } from "./types";
@@ -335,8 +335,10 @@ export type Skill = {
   tags?:string[];
 };
 export type Account = { user_id: string; name: string; email: string };
-export type RegionPatch = {preferred_locale?:string|null;preferred_timezone?:string|null};
-export type UserProfile = RegionPatch & {
+export type RegionPatch = {preferred_locale:string|null;preferred_timezone?:never} | {preferred_timezone:string;preferred_locale?:never};
+export type UserProfile = {
+  preferred_locale?: string | null;
+  preferred_timezone?: string | null;
   default_locale?: string;
   default_timezone?: string;
   user_id: string;
@@ -488,11 +490,11 @@ export type SendMessage = ({
   delivery?: "queue" | "interrupt" | "enqueue";
   onAccepted?: (message: Message, session: Session) => void;
 };
-export type WorkspaceSyncOptions = { signal?: AbortSignal; domains?: string[]; sessionIds?: string[]; history?: { id: string; before?: string; through?: string } };
+export type WorkspaceSyncOptions = { cloudStorage?: boolean; signal?: AbortSignal; domains?: string[]; sessionIds?: string[]; history?: { id: string; before?: string; through?: string } };
 export type ActiveChatStream = { session_id: string; bot_id: string; turn_id: string; seq: number; text: string };
 export type TokenUsageGroup = {id: string; name: string; total_tokens: number; models: {model: string; series: string; total_tokens: number}[]};
 export type TokenUsage = {total_tokens?: number; bots: TokenUsageGroup[]; nodes: TokenUsageGroup[]};
-export interface SkiffApi extends MemberConnectorApi, CloudAgentsApi, DeviceToolsApi {
+export interface SkiffApi extends MemberConnectorApi, CloudExecutionApi, DeviceToolsApi {
   tokenUsage(days: number, signal: AbortSignal): Promise<TokenUsage>;
   mcp: import("./mcp").McpClient;
   secrets: import("./secrets").SecretClient;

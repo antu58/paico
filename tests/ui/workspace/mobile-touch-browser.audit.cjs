@@ -91,13 +91,12 @@ async function audit(page, width, lang, theme) {
   await nav(t("我的","Me"));
   const rows = loc(".profile-link");
   await check("me",rows);
-  assert.deepEqual(await rows.allInnerTexts(),lang==="zh"?["项目","技能","密钥"]:["Projects","Skills","Secrets"]);
+  assert.deepEqual(await rows.allInnerTexts(),lang==="zh"?["项目","技能","MCP 服务","密钥"]:["Projects","Skills","MCP servers","Secrets"]);
   assert(result.targets.me.every(box => box.h===48));
   assert.equal(await loc(".profile-page .user-avatar-trigger").count(),0);
   await check("me.preferences",loc(".profile-page select"));
   await check("me.account",loc(".profile-identity"));
-  await check("me.engine",loc(".profile-page .pai-engine-entry"));
-  assert.equal(await loc(".profile-page .pai-engine-entry .storage-legend > span").count(),4);
+  assert.equal(await loc(".profile-page .pai-engine-entry,.profile-page .region-zone").count(),0);
   await shot("me",".profile-page,.profile-card");
   await loc(".profile-identity").tap();
   const account = loc(".account-center-modal");

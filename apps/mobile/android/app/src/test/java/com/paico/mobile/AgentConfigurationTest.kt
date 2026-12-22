@@ -185,7 +185,7 @@ class AgentConfigurationTest {
             repo.load().nodes.single { it.node_id == node.node_id }.externalAgent("codex"))
     }
 
-    @Test fun cloudExternalAgentsHaveIndependentPreferencesAndCannotBeManaged() = runBlocking {
+    @Test fun cloudProjectionRejectsDeviceWritesBeforeAnyRequest() = runBlocking {
         val endpoint = RecordingEndpoint()
         val repo = Repository(endpoint, "test@preview")
         suspend fun current() = repo.load().nodes.single { it.isCloud }
@@ -197,9 +197,6 @@ class AgentConfigurationTest {
         assertTrue(cloud.copy(agents = cloud.agents.map { it.copy(enabled = false) }).defaultWorkerCandidates.isEmpty())
         assertFalse(cloud.canManageExternalAgents())
         assertTrue(runCatching { repo.setDefaultWorker(cloud, "gemini") }.isFailure)
-        repo.setDefaultWorker(cloud, "agy")
-        assertEquals(Call("/api/v1/nodes/cloud", "PATCH", json("default_worker_engine" to "agy")), endpoint.lastWrite())
-        assertEquals("agy", current().default_worker_engine)
         assertEquals("codex/standard", agentCatalog(cloud, codex)?.defaultModel)
         val external = agentCatalog(cloud, agy)
         assertEquals(listOf("gemini-3", "claude-sonnet-4.6"), external!!.ids)
@@ -212,30 +209,18 @@ class AgentConfigurationTest {
             assertEquals(listOf(capability), agentCatalog(node, NodeAgent(engine = engine))!!.models)
             assertNull(agentCatalog(cloud.copy(agent_probes = emptyList()), NodeAgent(engine = engine)))
         }
-        repo.configureAgent(cloud, agy, "claude-sonnet-4.6", "medium")
-        assertEquals(Call("/api/v1/nodes/cloud/agents/cloud-agy", "PATCH",
-            json("model" to "claude-sonnet-4.6", "thinking" to "medium")), endpoint.lastWrite())
-        assertEquals(agy.copy(model = "claude-sonnet-4.6", thinking = "medium"),
-            current().agents.single { it.engine == "agy" })
-        repo.saveAgent("cloud", agy.copy(name = "ignored", enabled = false, model = "gemini-3", thinking = "low"))
-        assertEquals(json("model" to "gemini-3", "thinking" to "low"), endpoint.lastWrite().body)
-        assertEquals(agy.copy(model = "gemini-3", thinking = "low"), current().agents.single { it.engine == "agy" })
-        assertEquals("agy", current().default_worker_engine)
+        endpoint.calls.clear()
+        assertTrue(runCatching { repo.configureAgent(cloud, agy, "claude-sonnet-4.6", "medium") }.isFailure)
+        assertTrue(runCatching { repo.saveAgent("cloud", agy) }.isFailure)
         assertTrue(runCatching { repo.deleteAgent("cloud", agy) }.isFailure)
         assertTrue(runCatching { repo.toggleAgent(cloud, "agy", false) }.isFailure)
-        assertTrue(runCatching { repo.saveAgent("cloud", NodeAgent(engine = "codex")) }.isFailure)
-        val forbiddenWrites = listOf(
-            Triple("/api/v1/nodes/cloud/agents/cloud-agy", "DELETE", null),
-            Triple("/api/v1/nodes/cloud/agents/cloud-agy", "PATCH", json("enabled" to false)),
-            Triple("/api/v1/nodes/cloud/agents", "POST", json("engine" to "codex"))
-        )
-        for ((path, method, body) in forbiddenWrites) {
-            assertEquals(409, (runCatching { endpoint.request(path, method, body) }.exceptionOrNull() as ApiFailure).status)
-        }
-        repo.setDefaultWorker(current(), null)
-        assertEquals(json("default_worker_engine" to null), endpoint.lastWrite().body)
-        assertNull(current().default_worker_engine)
-        assertEquals(listOf("codex", "agy"), current().detailAgents.map { it.engine })
+        assertTrue(runCatching { repo.setDefaultWorker(cloud, null) }.isFailure)
+        assertTrue(runCatching { repo.setDefaultWorker(cloud, "agy") }.isFailure)
+        assertTrue(runCatching { repo.manageCLI(cloud, "agy", "install") }.isFailure)
+        assertTrue(runCatching { repo.probeAgents(cloud) }.isFailure)
+        assertTrue(runCatching { repo.updateClient(cloud) }.isFailure)
+        assertTrue(runCatching { repo.setAutoUpdate(cloud.copy(node_update = NodeUpdate("current", true)), true) }.isFailure)
+        assertTrue(endpoint.calls.isEmpty())
     }
 
     @Test fun probeCatalogKeepsUniqueModelIdsAndValidDefault() {

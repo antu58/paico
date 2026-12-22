@@ -45,7 +45,7 @@ data class DisplaySettings(val language: Language = Language.system, val appeara
         Appearance.dark -> true
     }
 }
-enum class Page { Bots, Tasks, Projects, Skills, Nodes, Search, Me, Privacy, Schedules }
+enum class Page { Bots, Tasks, Projects, Skills, Mcp, Nodes, Search, Me, Privacy, Schedules }
 data class ActionCompletion(val id: Long, val failure: Throwable?)
 
 internal fun nodeAliasErrorText(e: Throwable, english: Boolean): String? {
@@ -251,13 +251,11 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             }
         }))
     }
-    internal val cloudDirectory = CloudDirectory(viewModelScope)
     internal val cloudRepository get() = repository
-    internal val cloudScope get() = viewModelScope
     internal var cloudRefresh by mutableLongStateOf(0)
         private set
 
-    internal fun cloudOverrideSaved(bot: String?, value: CloudSelection?) {
+    internal fun cloudOverrideSaved(bot: String, value: CloudSelection?) {
         workspace = workspace.copy(bots = workspace.bots.map { if (it.id == bot) it.copy(chat = value) else it })
         refreshCloudWorkspace()
     }
@@ -921,9 +919,9 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     fun t(zh: String, en: String) = if (display.english()) en else zh
     fun nodeDisplayName(node: Node): String =
         if (node.isCloud)
-            t("派派引擎", "Pai Engine") else node.displayName
+            t("云电脑", "Cloud Computer") else node.displayName
     fun nodeDisplayName(id: String?, fallback: String? = null): String? =
-        if (id == "cloud") t("派派引擎", "Pai Engine") else workspace.nodes.firstOrNull { it.node_id == id }?.let(::nodeDisplayName) ?: fallback
+        if (id == "cloud") t("云电脑", "Cloud Computer") else workspace.nodes.firstOrNull { it.node_id == id }?.let(::nodeDisplayName) ?: fallback
     fun memberName(bot: Bot) = bot.displayName(display.english())
     fun memberName(id: String, fallback: String = "") = workspace.bots.firstOrNull { it.id == id }?.let(::memberName) ?: fallback
     fun changeLanguage(value: Language) {
@@ -937,7 +935,26 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             Language.system -> null
         })
     }
-    fun changeTimezone(value: String) = changeRegion("preferred_timezone", value.ifBlank { null })
+    private var zoneJob: Job? = null
+    internal fun syncSystemZone() {
+        val repo = repository ?: return
+        val account = workspace.account?.user_id ?: return
+        if (preview || !signedIn || !foreground || zoneJob?.isActive == true) return
+        zoneJob = viewModelScope.launch {
+            try {
+                do {
+                    val zone = systemZone() ?: return@launch
+                    fun current() = repository === repo && workspace.account?.user_id == account
+                    val before = workspace.profile
+                    val profile = repo.syncZone(account, zone) { current() && foreground && systemZone() == zone }
+                    if (profile != null) snapshotLock.withLock {
+                        if (current() && workspace.profile == before) workspace = workspace.copy(profile = profile)
+                    }
+                } while (foreground && systemZone() != zone)
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { /* Retry on next foreground or timezone change. */ }
+        }
+    }
     private fun changeRegion(field: String, value: String?) {
         val repo = repository ?: return
         val account = workspace.account?.user_id ?: return
@@ -983,7 +1000,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             "INTENT_CONFLICT", "INTENT_CANCELED" -> t("消息已更改或取消，请检查会话后再发送。", "The message changed or was canceled. Check the conversation before sending again.")
             "SESSION_CLOSED" -> t("当前会话已关闭，请新建或选择其他会话。", "This chat is closed. Start a new chat or select another.")
             "CLOUD_AGENT_SETUP_REQUIRED" -> t("云端模型不可用，请选择其他模型或联系管理员。", "Choose another cloud model or contact your administrator.")
-            "CLOUD_NODE_PROTECTED" -> t("派派引擎受保护，不可删除。", "Pai Engine is protected.")
+            "CLOUD_NODE_PROTECTED" -> t("云电脑受保护，不可删除。", "Cloud Computer is protected.")
             "NODE_BUSY" -> t("设备仍有活动任务或未完成的文件传输，请完成后再删除。", "The device has active tasks or unfinished transfers. Wait for them before deleting.")
             "SCHEDULE_ALREADY_RUNNING" -> t("定时任务正在执行或等待执行。", "This scheduled task is running or waiting to run.")
             "SCHEDULE_LIMIT_REACHED" -> t("已达到活跃定时任务上限，请先暂停其他任务。", "Active schedule limit reached. Pause another task first.")
@@ -1112,7 +1129,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         clearMemorySaveHints()
         val device = device(demo)
         val repo = Repository(endpoint, email, device, isForeground = { foreground })
-        cloudDirectory.reset()
+        zoneJob?.cancel()
         repository = repo
         preview = demo
         previewChatEndpoint = (endpoint as? PreviewEndpoint)?.also { fixture ->
@@ -1151,6 +1168,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         } }
         nodeOperations?.start()
         signedIn = true
+        syncSystemZone()
         if (!demo) runCatching { push.login(requireNotNull(workspace.account).user_id, false) }
         consumePushLink()
         authJob?.cancel()
@@ -1162,6 +1180,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         startRealtime()
     }
     fun logout() = launchAction {
+        zoneJob?.cancel()
         cancelResourceJobs()
         deviceTools.detach()
         stopRealtime()
@@ -1173,7 +1192,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     }
     private fun resetWorkspace() {
         cancelResourceJobs()
-        cloudDirectory.reset()
+        zoneJob?.cancel()
         deviceTools.detach()
         pendingReadIds.clear()
         push.abandon(); pushLinks.clear()
@@ -1227,7 +1246,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         if (foreground != value) sceneGeneration++
         active = value; foreground = value
         deviceTools.setForeground(value)
-        if (value) { nodeOperations?.start(); reconnectRealtime(); consumePushLink() }
+        if (value) { syncSystemZone(); nodeOperations?.start(); reconnectRealtime(); consumePushLink() }
         else stopRealtime()
     }
     /** Restart the stream and its local backoff even if the old job still appears active. */
@@ -1521,7 +1540,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                 } else node
             })
         } else next
-        if (!sameAccount || workspace.cloudSetup != projection.cloudSetup) cloudDirectory.reset()
+        if (!sameAccount || workspace.cloudSetup != projection.cloudSetup) cloudRefresh++
         if (workspace != projection) workspace = projection
         deviceTools.reconcile()
         if (profileChanged) {
@@ -2107,7 +2126,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         this.deleteNode(id)
         if (id == nodeOperations?.localNode) nodeOperations?.registrationRemoved()
     }
-    fun saveAgent(node: Node, agent: NodeAgent) = mutate { saveAgent(node.node_id, agent) }
+    fun saveAgent(node: Node, agent: NodeAgent) = mutate { require(node.isPhysical); saveAgent(node.node_id, agent) }
     fun setDefaultWorker(node: Node, engine: String?) = mutate {
         val current = workspace.nodes.firstOrNull { it.node_id == node.node_id && it.created_at == node.created_at }
             ?: throw ApiFailure(404)
@@ -2177,7 +2196,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         try { syncAfterWrite(repo, refreshNodes = true) }
         finally { snapshotLock.withLock { if (repository === repo) applyProbes() } }
     }
-    fun removeAgent(node: Node, agent: NodeAgent) = mutate { deleteAgent(node.node_id, agent) }
+    fun removeAgent(node: Node, agent: NodeAgent) = mutate { require(node.isPhysical); deleteAgent(node.node_id, agent) }
     private suspend fun applyResetQuota(repo: Repository, node: String, agent: String, quota: AgentQuota?) {
         if (repository !== repo) throw CancellationException("Workspace changed")
         if (quota == null) return

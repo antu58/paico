@@ -1,3 +1,4 @@
+import {systemZone} from "./systemZone";
 import { currentLanguage } from "../preferences";
 import { chatID } from "./chatDrafts";
 import { replySource } from "./chatReply";
@@ -68,6 +69,7 @@ export class RemoteRequestError extends Error {
   constructor(message:string,readonly status:number,readonly message_id?:string,readonly code?:string,readonly responseStatus?:string){super(message);}
 }
 type Row = { id: string; [key: string]: any }; // API wire rows are normalized at this boundary.
+const isCloudNode = (n: Row) => n.node_id==="cloud" || n.device_type==="cloud" || n.kind==="cloud";
 type WorkspaceSnapshot = {
   default_upload_node_id?: string;
   cloud_setup?: CloudSetup | null;
@@ -143,7 +145,7 @@ export function createRemoteApi(base: string): SkiffApi {
       signal: path.startsWith("/api/v1/cloud/agents") ? AbortSignal.any([...(signal?[signal]:[]),AbortSignal.timeout(35_000)]) : signal,
       ...(nodeAction ? {cache:"no-store",redirect:"error"} as const : {}),
       ...(personalCloud ? {cache:"no-store",redirect:"error",keepalive:path.endsWith("/cancel")} as const : {}),
-      ...((path.startsWith("/api/v1/workspace")||path.startsWith("/api/v1/search?")||path==="/api/v1/me/profile")?{cache:"no-store" as const}:{}),
+      ...((path.startsWith("/api/v1/workspace")||path.startsWith("/api/v1/search?")||path==="/api/v1/me/profile"||path==="/api/me")?{cache:"no-store" as const}:{}),
       headers: {
         Accept: "application/json",
         ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
@@ -373,14 +375,18 @@ export function createRemoteApi(base: string): SkiffApi {
     }
     if(authIdentity()!==identity)throw new DOMException("登录身份已切换","AbortError");
     if(!partial||snapshot?.nodes)localStatus??=readRunnerStatus();
-    let usage = cache.nodes.find(n => n.type === "cloud")?.cloud_storage;
-    if(!snapshot){
+    const cloud = cache.nodes.find(n => n.type === "cloud");
+    let usage = cloud?.cloud_storage;
+    if(!snapshot || options?.cloudStorage || (!cloud && snapshot.nodes?.some(isCloudNode))){
       let me: { subject: string; user_id: string; cloud_storage?: Node["cloud_storage"] };
       try {me=await request("/api/me","GET",undefined,signal);}
       catch(e){if(!getAuth())return blank();throw e;}
       if(authIdentity()!==identity)throw new DOMException("登录身份已切换","AbortError");
+      if(partial && userId!==me.user_id)throw new DOMException("Account changed","AbortError");
       usage=me.cloud_storage;
       userId=me.user_id;subject=me.subject;
+    }
+    if(!snapshot){
       snapshot=await request<WorkspaceSnapshot>("/api/v1/workspace?message_limit=48","GET",undefined,signal);
     }
     const previous=partial?unfilteredCache:blank();
@@ -399,7 +405,7 @@ export function createRemoteApi(base: string): SkiffApi {
       name: String(n.name ?? ""),
       alias: typeof n.alias === "string" ? n.alias : "",
       ephemeral:Boolean(n.ephemeral),
-      type: (n.node_id === "cloud" || n.device_type === "cloud" || n.kind === "cloud" ? "cloud" : "device") as "cloud" | "device",
+      type: (isCloudNode(n) ? "cloud" : "device") as "cloud" | "device",
       online: Boolean(n.online),
       local: n.node_id===localNodeId,
       device_type: n.device_type as DeviceType,
@@ -413,20 +419,18 @@ export function createRemoteApi(base: string): SkiffApi {
       supports_remote_desktop: Boolean(n.supports_remote_desktop),
       mcp_capabilities: n.mcp_capabilities || [],
       owned: Boolean(n.owned),
-      cloud_storage: n.node_id === "cloud" || n.device_type === "cloud" ? (partial && typeof n.free_bytes === "number"
-        ? {bot_used_bytes:n.bot_used_bytes, worker_used_bytes:n.worker_used_bytes, free_bytes:n.free_bytes, quota_bytes:n.storage_quota_bytes, used_bytes:n.storage_used_bytes}
-        : usage) : undefined,
+      cloud_storage: isCloudNode(n) ? usage : undefined,
       storage_used_bytes: typeof n.storage_used_bytes === "number" ? n.storage_used_bytes : undefined,
       storage_quota_bytes: typeof n.storage_quota_bytes === "number" ? n.storage_quota_bytes : undefined,
       metrics: n.metrics ?? undefined,
       working_folders: n.working_folders,
       default_worker_engine: n.default_worker_engine || null,
-      tools:Array.isArray(n.tools) ? n.tools : undefined,
+      tools:Array.isArray(n.tools) ? n.tools : isCloudNode(n) ? [] : undefined,
       agent_probes:publicAgentProbes(n.agent_probes),
       agents: (n.agents || []).map((a: Row) => ({
         agent_id:agentId(n.node_id,a.engine),record_id:a.id,kind:a.engine,name:a.name,enabled:a.enabled,auth_status:a.auth_status,ready:a.ready,runnable:a.runnable??n.agent_probes?.find((p:Row)=>p.engine===a.engine)?.runnable,reason:a.reason||n.agent_probes?.find((p:Row)=>p.engine===a.engine)?.reason,quota:a.quota??undefined,model:a.model??null,thinking:a.thinking??null,
       })),
-    })) : previous.nodes;
+    })) : options?.cloudStorage ? previous.nodes.map(n=>n.type==="cloud"?{...n,cloud_storage:usage}:n) : previous.nodes;
     if (nodes && localNodeId) {
       const existing = mappedNodes.find((n) => n.node_id === localNodeId);
       if (existing) {
@@ -482,7 +486,7 @@ export function createRemoteApi(base: string): SkiffApi {
       skills: mappedSkills,
       nodes: mappedNodes,
       schedules: snapshot.schedules?.map(task => task.timezone ? task : {
-        ...task, timezone: profile?.preferred_timezone || profile?.default_timezone || Intl.DateTimeFormat().resolvedOptions().timeZone
+        ...task, timezone: systemZone() || profile?.preferred_timezone || profile?.default_timezone || ""
       }) ?? previous.schedules,
       schedule_limits: snapshot.schedule_limits ?? previous.schedule_limits,
       notifications: snapshot.notifications?.filter(n => n.status === "pending") ?? previous.notifications,
@@ -558,8 +562,13 @@ export function createRemoteApi(base: string): SkiffApi {
     if (!task_id?.trim() || !activity_id?.trim()) throw new RemoteRequestError("Invalid decision reference", 409);
     return {task_id, activity_id};
   }
+  function requirePhysical(id:string) {
+    if(id==="cloud" || cache.nodes.some(n=>n.node_id===id && n.type==="cloud"))
+      throw Error(copy("云电脑不支持此操作","Unavailable on the cloud computer"));
+  }
   async function mutate(a: Action): Promise<Workspace> {
     let created_id: string | undefined, has_active_workers: boolean | undefined;
+    if ("node_id" in a && a.type.startsWith("node.") && a.type!=="node.rename" && a.node_id) requirePhysical(a.node_id);
     switch (a.type) {
       case "account.upload-target":
         await write("/account/upload-target","PATCH",{node_id:a.node_id});
@@ -689,6 +698,7 @@ export function createRemoteApi(base: string): SkiffApi {
         await write("/skills/" + a.skill_id + "?confirm=true", "DELETE");
         break;
       case "node.save": {
+        requirePhysical(a.node.node_id);
         if (!desktop || !a.node.local) throw Error(copy("只能在桌面端配置本机设备", "Use the desktop app to configure this device."));
         await desktop.configureRunner({
           server: gateway,
@@ -750,8 +760,8 @@ export function createRemoteApi(base: string): SkiffApi {
     mode: "remote",
     async tokenUsage(days,signal) {
       const identity=authIdentity();
-      const tz=Intl.DateTimeFormat().resolvedOptions().timeZone;
-      const usage=await request<import("./models").TokenUsage>(path("/me/token-usage?days="+days+"&tz="+encodeURIComponent(tz)), "GET", undefined, signal);
+      const tz=systemZone();
+      const usage=await request<import("./models").TokenUsage>(path("/me/token-usage?days="+days+(tz?"&tz="+encodeURIComponent(tz):"")), "GET", undefined, signal);
       if (identity!==authIdentity()) throw new DOMException("Account changed","AbortError");
       return usage;
     },
@@ -860,17 +870,20 @@ export function createRemoteApi(base: string): SkiffApi {
     logoutDeviceTool: (node,tool) => request(toolPath(node)+"/"+encodeURIComponent(tool),"DELETE"),
     listCloudAgents: signal => request("/api/v1/cloud/agents","GET",undefined,signal),
     cloudModels: (id,signal,refresh) => request("/api/v1/cloud/agents?account_id="+encodeURIComponent(id)+(refresh?"&refresh=1":""),"GET",undefined,signal),
-    updateCloudPreferences: value => request("/api/v1/cloud/preferences","PATCH",value),
+    updateCloudPreferences: ({exec}) => request("/api/v1/cloud/preferences","PATCH",{exec}),
     chatResources: signal => request("/api/v1/chat-resources","GET",undefined,signal),
     async triggerNodeUpdate(nodeId) {
+      requirePhysical(nodeId);
       const result=await request<{node_id:string;status:"checking"}>(path("/nodes/"+encodeURIComponent(nodeId)+"/update"),"POST",{});
       if(result?.node_id!==nodeId || result.status!=="checking")throw Error("Invalid update response");
       return result;
     },
     async manageNodeCLI(nodeId,engine,action) {
+      requirePhysical(nodeId);
       await request(path("/nodes/"+encodeURIComponent(nodeId)+"/cli/"+encodeURIComponent(engine)),"POST",{action});
     },
     async probeNodeAgents(nodeId) {
+      requirePhysical(nodeId);
       const identity=authIdentity();
       const result=await request<ProbeNodeAgentsResult>(path("/nodes/"+encodeURIComponent(nodeId)+"/probe-agents"),"POST");
       if(!Array.isArray(result?.agent_probes))throw Error("Invalid agent scan result");
@@ -885,8 +898,14 @@ export function createRemoteApi(base: string): SkiffApi {
       }
       return probes;
     },
-    resetCredits:(node,agent,signal)=>request<ResetCredits>(path("/nodes/"+encodeURIComponent(node)+"/agents/"+encodeURIComponent(agent)+"/reset-credits"),"GET",undefined,signal),
-    consumeResetCredit:(node,agent,creditId,idempotencyKey)=>request<ResetCreditResult>(path("/nodes/"+encodeURIComponent(node)+"/agents/"+encodeURIComponent(agent)+"/reset-credits/consume"),"POST",{credit_id:creditId,idempotency_key:idempotencyKey}),
+    resetCredits:async(node,agent,signal)=>{
+      requirePhysical(node);
+      return request<ResetCredits>(path("/nodes/"+encodeURIComponent(node)+"/agents/"+encodeURIComponent(agent)+"/reset-credits"),"GET",undefined,signal);
+    },
+    consumeResetCredit:async(node,agent,creditId,idempotencyKey)=>{
+      requirePhysical(node);
+      return request<ResetCreditResult>(path("/nodes/"+encodeURIComponent(node)+"/agents/"+encodeURIComponent(agent)+"/reset-credits/consume"),"POST",{credit_id:creditId,idempotency_key:idempotencyKey});
+    },
     subscribe: (userId, signal, onChange, onDisconnect, onReady) => subscribeWorkspace(base, userId, signal, onChange, onDisconnect, onReady),
     mutate,
     async cancelCollaboration(id) {
@@ -937,12 +956,15 @@ export function createRemoteApi(base: string): SkiffApi {
     },
     async updateRegion(patch) {
       const identity = authIdentity();
+      if(!identity || identity!==cacheIdentity || !cache.account)throw new DOMException("Account changed","AbortError");
       const raw = await request<UserProfile>(path("/me/profile"), "PATCH", patch);
       if (identity !== authIdentity()) throw new DOMException("Account changed", "AbortError");
       const profile = normalizeUserProfile(raw);
       if (!profile || profile.user_id !== userId) throw Error("Invalid profile");
       if (cacheIdentity === identity && unfilteredCache.account) {
-        unfilteredCache = { ...unfilteredCache, profile };
+        const current = unfilteredCache.profile;
+        const change = "preferred_timezone" in patch ? {preferred_timezone:profile.preferred_timezone} : {preferred_locale:profile.preferred_locale};
+        unfilteredCache = { ...unfilteredCache, profile:current ? {...current,...change} : profile };
         cache = publicWorkspace(unfilteredCache);
       }
       return profile;

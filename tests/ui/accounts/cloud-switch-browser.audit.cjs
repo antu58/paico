@@ -2,8 +2,8 @@
 // npm --prefix apps/desktop run build, then run with Playwright on NODE_PATH.
 const { chromium, _electron } = require("playwright");
 const assert = require("node:assert/strict");
-const { mkdirSync, mkdtempSync, rmSync } = require("node:fs");
-const { tmpdir } = require("node:os");
+const { mkdirSync } = require("node:fs");
+const {resolveDesktopTestUserData,assertDesktopUserData}=require("../../../apps/desktop/test/auth-session-harness.cjs");
 const { join, resolve } = require("node:path");
 
 const base = new URL(process.env.SKIFF_QA_URL || "http://127.0.0.1:4372/");
@@ -23,12 +23,17 @@ async function check(page, surface, theme, lang) {
   };
   if (surface==="electron") await page.evaluate(configure,{theme,lang});
   else await page.addInitScript(configure,{theme,lang});
-  await page.goto(new URL("?previewCloud=personal", surface==="electron" ? page.url() : base).href);
+  await page.goto(new URL("?previewCloud=pool", surface==="electron" ? page.url() : base).href);
   await page.locator('[data-auth-state="signed-in"]').waitFor();
   await page.evaluate(async()=>{
     const entry = performance.getEntriesByType("resource").find(item=>new URL(item.name).pathname==="/src/api/index.ts");
     const {api} = await import(entry?.name ?? "/src/api/index.ts");
     if (api.mode !== "preview") throw Error("Expected Preview");
+    const list=api.listCloudAgents;
+    api.listCloudAgents=async signal=>{
+      const data=await list(signal);
+      return {...data,accounts:data.accounts.filter(a=>a.id==="oauth_google")};
+    };
     const models=api.cloudModels;
     window.modelReads=0;
     api.cloudModels=async (id,signal)=>{
@@ -44,107 +49,58 @@ async function check(page, surface, theme, lang) {
     window.writes=[];
     api.updateCloudPreferences=async value=>{window.writes.push(value);await save(value);};
   });
-  if (mobile) await page.locator(".mobile-nav").getByRole("button",{name:zh?"我的":"Me",exact:true}).click();
-  else await page.locator(".account-button").click();
-  await page.locator(".pai-engine-entry:visible").click();
-  const panel=page.locator(".cloud-accounts");
-  await panel.locator(".cloud-account-row").first().waitFor();
-  await shot("accounts");
-  assert.equal(await panel.locator(".cloud-account-row").count(),1);
-  const modal=page.locator("dialog.cloud-modal");
-  await panel.locator(".cloud-default").first().click();
-  const model=modal.locator("select").nth(1);
-  await model.waitFor();
-  assert.equal(await modal.locator("select").first().isDisabled(),true);
-  assert.equal(await modal.locator("select").first().inputValue(),"oauth_google");
-  assert.equal(await modal.locator(".field").nth(1).locator(".cloud-placeholder").innerText(),"gemini-pro");
-  assert(await model.isDisabled());
+  const t=(cn,en)=>zh?cn:en;
+  await page.locator(mobile?".mobile-nav":".rail").getByRole("button",{name:t("设备","Devices"),exact:true}).click();
+  await page.locator(".device-node-card").filter({hasText:t("云电脑","Cloud Computer")}).click();
+  const panel=page.locator(".cloud-computer");
+  await panel.getByText(t("跟随平台推荐","Follow platform recommendation"),{exact:true}).waitFor();
+  assert.equal(await panel.locator(".cloud-account-row,.cloud-default,.cloud-key,.cloud-login-card").count(),0);
+  await shot("defaults");
+  const modal=page.locator("dialog.user-model");
+  const open=()=>panel.getByRole("button",{name:t("执行模型","Execution model"),exact:true}).click();
+  const action=(cn,en)=>modal.getByRole("button",{name:t(cn,en),exact:true});
+  const save=async()=>{
+    await action("保存","Save").click();
+    await modal.waitFor({state:"hidden"});
+  };
+  await open();
+  await modal.locator(".cloud-spinner").waitFor();
+  assert.equal(await modal.locator("select,input").count(),0);
+  assert(await action("保存","Save").isDisabled());
   assert.equal(await page.evaluate(()=>window.modelReads),1);
   await shot("loading");
   await page.evaluate(()=>window.failModels());
-  const retry=modal.getByRole("button",{name:zh?"重试":"Retry"});
+  const retry=action("重试","Retry");
   await retry.waitFor();
   await shot("failed");
   await retry.click();
-  const refresh=modal.getByRole("button",{name:zh?"刷新":"Refresh"});
-  await refresh.waitFor();
+  await modal.getByText(t("暂无可用模型","No models available")).waitFor();
   await shot("empty");
-  await refresh.click();
-  await model.locator("option").first().waitFor({state:"attached"});
-  assert.deepEqual(await model.locator("option").allTextContents(),["gemini-pro","gemini-fast"]);
-  await model.click();
-  await page.waitForFunction(()=>document.querySelector("select:open"));
+  await retry.click();
+  await action("gemini-fast","gemini-fast").waitFor();
+  assert.deepEqual(await modal.locator("bdi").allTextContents(),["gemini-pro","gemini-fast"]);
   await shot("menu");
-  await page.keyboard.press("Escape");
-  await model.selectOption("gemini-fast");
-  assert.equal(await modal.locator("select").count(),3);
-  assert(await modal.locator("select").nth(2).isDisabled());
+  await action("gemini-fast","gemini-fast").click();
+  await modal.getByText(t("不支持","Not supported"),{exact:true}).waitFor();
+  assert.equal(await modal.locator(".user-model-levels button").count(),0);
   await shot("unsupported");
-  await modal.getByRole("button",{name:zh?"保存":"Save",exact:true}).click();
-  await modal.waitFor({state:"hidden"});
-  assert.deepEqual(await page.evaluate(()=>window.writes),[{chat:{account_id:"oauth_google",model:"gemini-fast"}}]);
-  await panel.locator(".cloud-default").first().click();
-  assert.equal(await model.inputValue(),"gemini-fast");
-  assert.equal(await page.evaluate(()=>window.modelReads),3);
-  await modal.getByRole("button",{name:zh?"取消":"Cancel",exact:true}).click();
-  await panel.locator(".cloud-default").nth(1).click();
-  assert.equal(await modal.locator("select").first().inputValue(),"oauth_google");
-  await modal.locator("select").nth(1).selectOption("gemini-pro");
-  await modal.locator("select").nth(2).selectOption("low");
+  await save();
+  assert.deepEqual(await page.evaluate(()=>window.writes),[{exec:{account_id:"oauth_google",model:"gemini-fast"}}]);
+  await panel.getByText(/gemini-fast/).waitFor();
+  const reads=await page.evaluate(()=>window.modelReads);
+  await open();
+  await modal.locator('.user-model-list [aria-pressed=true]').filter({hasText:"gemini-fast"}).waitFor();
+  assert.ok(await page.evaluate(()=>window.modelReads)>reads);
+  await action("gemini-pro","gemini-pro").click();
+  await action("低","Low").click();
   await shot("exec");
-  await modal.getByRole("button",{name:zh?"保存":"Save",exact:true}).click();
-  await modal.waitFor({state:"hidden"});
+  await save();
   assert.deepEqual(await page.evaluate(()=>window.writes[1]),{exec:{account_id:"oauth_google",model:"gemini-pro",thinking:"low"}});
-  await panel.getByRole("button",{name:zh?"添加 API Key":"Add API key"}).click();
-  await modal.locator('input[type=password]').waitFor();
-  await shot("key");
-  await modal.getByRole("button",{name:zh?"取消":"Cancel",exact:true}).click();
-  if(surface==="electron"&&zh){
-    for(const [brand,method] of [["ChatGPT","使用设备码"],["ChatGPT","浏览器登录"],["Claude","浏览器登录"],["Claude","复制授权码"],["GitHub Copilot"],["Kimi Code"],["xAI"],["OpenRouter"],["Google"]]){
-      await page.goto(new URL("?previewCloud=onboarding",page.url()).href);
-      await panel.getByRole("button",{name:"添加账号"}).click();
-      await page.evaluate(async browser=>{
-        const entry=performance.getEntriesByType("resource").find(item=>new URL(item.name).pathname==="/src/api/index.ts");
-        const {api}=await import(entry.name);
-        if(api.mode!=="preview")throw Error("Expected preview");
-        const submit=api.submitCloudLogin;
-        api.submitCloudLogin=async(...args)=>{
-          await new Promise(resolve=>window.allowSubmit=resolve);
-          return submit(...args);
-        };
-        const start=api.startCloudLogin;
-        api.startCloudLogin=async(...args)=>{
-          if(browser&&args[1]==="device_code")return start(...args);
-          api.startCloudLogin=start;throw Error("Fixture offline");
-        };
-      },brand==="ChatGPT"&&method==="浏览器登录");
-      await modal.getByRole("button",{name:brand,exact:true}).click();
-      const chatGPT=brand==="ChatGPT";
-      if(chatGPT&&method==="浏览器登录"){
-        await modal.locator(".chatgpt-help").click();
-        await modal.getByRole("button",{name:/^无法使用设备码/}).click();
-      } else if(!chatGPT&&method)await modal.getByRole("button",{name:method,exact:true}).click();
-      await retry.waitFor();
-      if(brand==="ChatGPT"&&method==="使用设备码")await shot("login-failed");
-      await retry.click();
-      const link=modal.locator(chatGPT?".primary":".cloud-auth-link");
-      await link.waitFor();
-      await shot(brand+"-"+(method||"single"));
-      await link.click();
-      if(!chatGPT)await modal.getByText(/未打开？/).waitFor();
-      else if(method==="使用设备码")assert.equal(await page.evaluate(()=>window.testCopy),"DEMO-CODE");
-      if(method==="浏览器登录"||await modal.locator(".cloud-callback-input").count()){
-        await modal.locator(".cloud-callback-input").fill(chatGPT?"https://example.invalid/callback?code=preview":"fixture#state");
-        await modal.getByRole("button",{name:chatGPT?"完成登录":"提交"}).click();
-        await modal.getByText(/正在确认授权/).waitFor();
-        if(brand==="Claude"&&method==="复制授权码")await shot("confirming");
-        await page.evaluate(()=>window.allowSubmit());
-      }
-      await modal.waitFor({state:"hidden"});
-      await panel.locator(".cloud-connection.ready").waitFor();
-      assert((await panel.locator(".cloud-account-row").textContent()).includes(brand));
-    }
-  }
+  await panel.getByText(/gemini-pro/).waitFor();
+  await open();
+  await action("跟随平台推荐","Follow platform recommendation").click();
+  await save();
+  assert.deepEqual(await page.evaluate(()=>window.writes[2]),{exec:null});
   console.log(name+": passed");
 }
 
@@ -160,28 +116,19 @@ async function run() {
   } finally { await browser.close(); }
 
   const desktop = resolve(__dirname,"../../../apps/desktop");
-  const profile = mkdtempSync(join(tmpdir(),"paico-cloud-"));
-  const app = await _electron.launch({
-    executablePath:require(join(desktop,"node_modules/electron")),
-    args:[desktop,"--user-data-dir="+profile],
-    env:{...process.env,SKIFF_WEB_URL:base.href,SKIFF_GATEWAY_URL:"http://127.0.0.1:1",SKIFF_RUNNER_BINARY:join(profile,"no-runner")},
-  });
+  const profile=resolveDesktopTestUserData();
+  let app;
   try {
-    const page = await app.firstWindow();
-    await page.waitForURL("http://127.0.0.1:**");
-    await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setSize(1360,900));
-    await page.addInitScript(()=>Object.defineProperty(navigator,"clipboard",{value:{async writeText(value){window.testCopy=value;}}}));
-    // Do not launch an external browser. Count only attempts to open the offline fixture.
-    await app.evaluate(({BrowserWindow,shell})=>{
-      globalThis.authorizationRequests=[];
-      shell.openExternal=async url=>{globalThis.authorizationRequests.push(url==="https://example.invalid/authorization");};
-      BrowserWindow.getAllWindows()[0].webContents.setWindowOpenHandler(({url})=>{
-        globalThis.authorizationRequests.push(url==="https://example.invalid/authorization");
-        return {action:"deny"};
-      });
+    app=await _electron.launch({
+      executablePath:require(join(desktop,"node_modules/electron")),
+      args:[desktop,"--user-data-dir="+profile.userData],
+      env:{...process.env,SKIFF_WEB_URL:base.href,SKIFF_GATEWAY_URL:"http://127.0.0.1:1",SKIFF_RUNNER_BINARY:join(profile.userData,"no-runner")},
     });
+    await assertDesktopUserData(app,profile.userData);
+    const page=await app.firstWindow();
+    await page.waitForURL("http://127.0.0.1:*/**");
+    await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setSize(1360,900));
     for (const theme of ["light","dark"]) await check(page,"electron",theme,theme==="light"?"zh":"en");
-    assert.deepEqual(await app.evaluate(()=>globalThis.authorizationRequests),Array(9).fill(true));
-  } finally { await app.close(); rmSync(profile,{recursive:true,force:true}); }
+  } finally { if(app)await app.close();profile.cleanup(); }
 }
 run().catch(error=>{console.error(error);process.exitCode=1;});

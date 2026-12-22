@@ -110,16 +110,6 @@ internal fun ProfileOption(label: String, value: String, modifier: Modifier, ico
 }
 
 @Composable
-internal fun TimeZoneGlyph() {
-    val tint = linear.secondary
-    Canvas(Modifier.size(18.dp)) {
-        drawCircle(tint, size.width * .43f, style = Stroke(1.5.dp.toPx()))
-        drawLine(tint, center, Offset(center.x, size.height * .22f), strokeWidth = 1.5.dp.toPx())
-        drawLine(tint, center, Offset(size.width * .72f, size.height * .63f), strokeWidth = 1.5.dp.toPx())
-    }
-}
-
-@Composable
 internal fun AppearanceGlyph() {
     val tint = linear.secondary
     Canvas(Modifier.size(18.dp)) {

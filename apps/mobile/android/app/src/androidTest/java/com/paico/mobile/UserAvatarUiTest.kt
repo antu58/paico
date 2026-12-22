@@ -95,7 +95,7 @@ class UserAvatarUiTest {
             for (theme in listOf(Appearance.light, Appearance.dark)) {
                 compose.runOnIdle { model.changeAppearance(theme) }
                 tag("me-identity").performScrollTo()
-                tag("pai-engine").assertIsDisplayed()
+                tag("pai-engine").assertDoesNotExist()
                 tag("me-avatar-change").assertDoesNotExist()
                 capture("android-${theme.name}-me")
                 tag("me-signout").performScrollTo()

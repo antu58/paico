@@ -1,123 +1,180 @@
-// VITE_MODE=preview npm --prefix apps/web run dev -- --port 4288
-// Run with NODE_PATH resolving Playwright; real Chrome uses isolated temporary contexts.
-const { chromium } = require("playwright");
-const assert = require("node:assert/strict");
-const { mkdirSync, writeFileSync } = require("node:fs");
-const { join } = require("node:path");
-const out = process.env.SKIFF_QA_DIR;
-const url = process.env.SKIFF_QA_URL || "http://127.0.0.1:4288/";
-const executablePath = process.env.CHROME_PATH;
-const groups = ["Gemini Models", "Claude and GPT models"];
-const near = (a,b) => Math.abs(a-b) <= 1;
-
-async function run() {
-  mkdirSync(out,{recursive:true});
-  const browser=await chromium.launch({channel:"chrome",executablePath,headless:true});
-  const results=[];
-  const cases=[
-    ...["light","dark"].flatMap(theme=>["zh","en"].map(lang=>({surface:"web",width:1440,height:1000,theme,lang}))),
-    {surface:"web",width:390,height:896,theme:"light",lang:"en"},
-    {surface:"desktop",width:1440,height:1000,theme:"dark",lang:"zh"},
-  ];
-  try {
-    for(const {surface,width,height,theme,lang} of cases){
-      const mobile=width===390,desktop=surface==="desktop",name=`${surface}-${width}-${theme}-${lang}`;
-      const context=await browser.newContext({viewport:{width,height},colorScheme:theme,locale:lang==="zh"?"zh-CN":"en-US",hasTouch:mobile,reducedMotion:"reduce"});
-      try{
-        await context.addInitScript(({theme,lang,desktop})=>{
-          localStorage.setItem("skiff.theme",theme);localStorage.setItem("skiff.language",lang);
-          if(desktop)window.skiffDesktop={isDesktop:true,hostname:"MacBook Pro",appVersion:"0.1.0",
-            windowChrome:{platform:"darwin",immersive:true,titleBarHeight:42,controlsSide:"left",insetLeft:75,insetRight:0},
-            runnerStatus:async()=>({running:true,configured:true,node_id:"node-mac",os_version:"macOS 15.4"}),
-            serverSettings:async()=>({baseUrl:"http://127.0.0.1:4288",clientId:"fixture",proxyMode:"system",proxyUrl:""}),
-            readAvatarCache:async()=>null,writeAvatarCache:async()=>true,setTitleBarTheme:async()=>{}};
-        },{theme,lang,desktop});
-        const page=await context.newPage();page.setDefaultTimeout(10000);
-        const errors=[];page.on("pageerror",error=>errors.push(error.message));
-        const t=(zh,en)=>lang==="zh"?zh:en;
-        const screenshot=suffix=>page.screenshot({path:join(out,`${name}-${suffix}.png`),animations:"disabled"});
-        await page.goto(url);
-        await page.locator('[data-auth-state="signed-in"]').waitFor();
-        if(mobile) await page.locator(".mobile-nav").getByRole("button",{name:t("我的","Me"),exact:true}).click();
-        else await page.locator(".account-button").click();
-        await page.locator(".pai-engine-entry:visible").click();
-        const legend=page.locator(".storage-legend");
-        await legend.waitFor();
-        const labels=await legend.locator("span").allTextContents();
-        assert.deepEqual(labels.map(label=>label.split(" ")[0]),lang==="zh"?["派派","任务","闲置","共"]:["Pais","Tasks","Free","Total"]);
-        await screenshot("storage");
-        const cards=page.locator(".agent-compact-row");
-        const codex=cards.filter({has:page.locator(".agent-name",{hasText:/^Codex$/})});
-        const agy=cards.filter({has:page.locator(".agent-name",{hasText:/^Agy$/})});
-        await agy.scrollIntoViewIfNeeded();
-        assert.deepEqual(await cards.locator(".agent-name").allTextContents(),["Codex","Agy"]);
-        assert.equal(await page.locator(".node-add-agent").count(),0);
-        assert.equal(await codex.locator(".agent-default-pill").textContent(),t("默认执行","Default"));
-        assert.equal(await agy.locator(".agent-model-line").textContent(),t("agy/standard · 中","agy/standard · Medium"));
-        assert.deepEqual(await agy.locator(".quota-group-title").allTextContents(),groups);
-        assert.equal(await agy.locator(".quota-scope-label").textContent(),t("共享额度","Shared quota"));
-        assert.deepEqual(await agy.locator(".quota-window-label").allTextContents(),["7d","5h","7d","5h"]);
-        assert.deepEqual(await agy.locator(".quota-percent").allTextContents(),["89%","96%","100%","100%"]);
-        const metrics=await agy.evaluate(el=>{
-          const bounds=e=>{const r=e.getBoundingClientRect();return {left:r.left,right:r.right,top:r.top,bottom:r.bottom,width:r.width,height:r.height};};
-          const text=e=>({...bounds(e),text:e.textContent,scroll:e.scrollWidth,client:e.clientWidth,whiteSpace:getComputedStyle(e).whiteSpace});
-          return {more:bounds(el.querySelector(".agent-more")),titles:[...el.querySelectorAll(".quota-group-title")].map(text),scope:text(el.querySelector(".quota-scope-label")),
-            rows:[...el.querySelectorAll(".quota-window")].map(r=>({row:bounds(r),label:text(r.querySelector(".quota-window-label")),track:bounds(r.querySelector(".quota-track")),percent:text(r.querySelector(".quota-percent"))}))};
-        });
-        for(const title of [...metrics.titles,metrics.scope])assert.ok(title.scroll<=title.client&&title.whiteSpace==="nowrap",JSON.stringify(title));
-        for(const r of metrics.rows){
-          assert.ok(near(r.percent.right,metrics.more.right)&&near(r.percent.width,40),JSON.stringify(r));
-          assert.ok(near(r.label.width,32)&&near(r.track.left,r.label.right+10)&&near(r.track.right,r.percent.left-10)&&near(r.track.width,r.row.width-92),JSON.stringify(r));
-        }
-        assert.ok(near(metrics.scope.right,metrics.more.right));
-        await screenshot("cards");
-
-        const bubble=page.getByRole("tooltip");
-        if(mobile)await agy.locator(".quota-window").first().tap();
-        else await agy.locator(".quota-group-title").first().hover();
-        await bubble.waitFor();
-        assert.equal(await bubble.locator(".quota-tooltip-scope").textContent(),t("共享额度","Shared quota"));
-        assert.deepEqual(await bubble.locator(".quota-tooltip-title").allTextContents(),groups);
-        const descriptions=await bubble.locator(".quota-tooltip-group > div:not(.quota-tooltip-title)").allTextContents();
-        assert.deepEqual(descriptions.map(s=>s.split(" · ")[0]),lang==="zh"?["7天剩余 89%","5小时剩余 96%","7天剩余 100%","5小时剩余 100%"]:["7-day window: 89% remaining","5-hour window: 96% remaining","7-day window: 100% remaining","5-hour window: 100% remaining"]);
-        const inside=async el=>{
-          const r=await el.boundingBox();
-          assert.ok(r.x>=0&&r.y>=0&&r.x+r.width<=width+1&&r.y+r.height<=height+1,JSON.stringify(r));
-        };
-        await inside(bubble);
-        if(!mobile&&!desktop&&(lang==="zh"&&theme==="light"||lang==="en"&&theme==="dark"))await screenshot("tooltip");
-        await page.keyboard.press("Escape");await page.mouse.move(2,2);await bubble.waitFor({state:"hidden"});
-
-        const menu=page.locator(".agent-menu");
-        await agy.locator(".agent-more").click();await menu.waitFor();
-        assert.deepEqual(await menu.locator("button").allTextContents(),[t("模型设置","Model"),t("设为默认","Set as default")]);
-        await inside(menu);
-        if(!mobile&&!desktop)await screenshot("menu");
-        await menu.getByRole("button",{name:t("模型设置","Model"),exact:true}).click();
-        const dialog=page.locator("dialog.agent-model-modal");await dialog.waitFor();
-        const model=dialog.getByLabel(t("模型","Model"),{exact:true}),thinking=dialog.getByLabel(t("思考","Thinking"),{exact:true});
-        assert.deepEqual(await model.locator("option").evaluateAll(options=>options.map(o=>o.value)),["agy/standard","agy/fast"]);
-        assert.deepEqual(await thinking.locator("option").evaluateAll(options=>options.map(o=>o.value)),["low","medium","high","xhigh"]);
-        assert.equal(await model.inputValue(),"agy/standard");
-        assert.equal(await thinking.inputValue(),"medium");
-        await inside(dialog);
-        if(!mobile&&!desktop)await screenshot("model");
-        await thinking.selectOption("high");
-        await dialog.getByRole("button",{name:t("保存","Save"),exact:true}).click();await dialog.waitFor({state:"hidden"});
-        await agy.locator(".agent-model-line").filter({hasText:t("agy/standard · 高","agy/standard · High")}).waitFor();
-        await agy.locator(".agent-more").click();await menu.waitFor();
-        await menu.getByRole("button",{name:t("设为默认","Set as default"),exact:true}).click();
-        await agy.locator(".agent-default-pill").waitFor();
-        assert.equal(await codex.locator(".agent-default-pill").count(),0);
-        await codex.locator(".agent-more").click();await menu.waitFor();
-        await menu.getByRole("button",{name:t("设为默认","Set as default"),exact:true}).click();
-        await codex.locator(".agent-default-pill").waitFor();
-        assert.equal(await agy.locator(".agent-default-pill").count(),0);
-        assert.deepEqual(errors,[]);
-        results.push({name,metrics,descriptions});console.log("PASS "+name);
-      }finally{await context.close();}
-    }
-    writeFileSync(join(out,"pixel-assertions.json"),JSON.stringify(results,null,2));
-  }finally{await browser.close();}
+// VITE_MODE=preview on loopback. SKIFF_QA_URL and SKIFF_QA_DIR required.
+if (process.versions.electron) {
+  // Renderer only. Never load the real main process, preload, updater or local runner.
+  const {app, BrowserWindow} = require("electron");
+  app.whenReady().then(() => {
+    const window = new BrowserWindow({show:false, width:1240, height:880, frame:false});
+    window.loadURL("about:blank");
+  });
+  return;
 }
-run().catch(error=>{console.error(error);process.exitCode=1;});
+
+const assert = require("node:assert/strict");
+const {join} = require("node:path");
+const {chromium, _electron} = require("playwright");
+const {resolveDesktopTestUserData, assertDesktopUserData} = require("../../../apps/desktop/test/auth-session-harness.cjs");
+const url = new URL(process.env.SKIFF_QA_URL || process.env.SKIFF_WEB_URL);
+assert.equal(url.hostname, "127.0.0.1");
+assert.equal(url.href, url.origin + "/");
+
+function preferences({theme,lang,desktop}) {
+  localStorage.setItem("skiff.theme",theme);
+  localStorage.setItem("skiff.language",lang);
+  if (desktop) window.skiffDesktop = {
+    isDesktop:true, hostname:"Studio 24", appVersion:"3.4.5",
+    windowChrome:{platform:"darwin",immersive:true,titleBarHeight:42,controlsSide:"left",insetLeft:75,insetRight:0},
+    runnerStatus:async()=>({running:true,configured:true,node_id:"node-mac"}),
+    serverSettings:async()=>({baseUrl:location.origin,clientId:"fixture",proxyMode:"system",proxyUrl:""}),
+    readAvatarCache:async()=>null,writeAvatarCache:async()=>true
+  };
+}
+
+const out=process.env.SKIFF_QA_DIR;
+require("node:fs").mkdirSync(out,{recursive:true});
+
+async function check(page,platform,theme) {
+  const desktop=platform==="electron", mobile=platform==="mobile"||platform==="narrow";
+  const lang=theme==="dark"?"en":"zh", t=(zh,en)=>lang==="zh"?zh:en;
+  const errors=[];
+  page.on("pageerror",e=>errors.push(e.message));
+  page.setDefaultTimeout(8000);
+  await page.emulateMedia({colorScheme:theme,reducedMotion:"reduce"});
+  await page.routeWebSocket("**/*",()=>{});
+  await page.route("**/*",route=>{
+    const u=new URL(route.request().url());
+    if(u.origin!==url.origin || /^\/(api|identity-api|oauth2|login|notifications|push|ws)\b/.test(u.pathname))return route.abort();
+    if(u.pathname==="/src/main.tsx" && !u.searchParams.has("cloud-audit"))
+      return route.fulfill({contentType:"text/javascript",body:""});
+    return route.continue();
+  });
+  await page.addInitScript(preferences,{theme,lang,desktop});
+  await page.goto(url.href+"?previewCloud=pool");
+  await page.evaluate(async lang=>{
+    const {api}=await import("/src/api/index.ts");
+    if(api.mode!=="preview")throw Error("Use isolated preview only");
+    const {previewSeed}=await import("/src/api/seed.ts");
+    const state=previewSeed(lang);
+    state.account.name="Lin";state.account.email="lin@example.test";
+    localStorage.setItem("skiff.preview.v2.pool",JSON.stringify(state));
+    window.writes=[];
+    const save=api.updateCloudPreferences;
+    api.updateCloudPreferences=body=>{window.writes.push(body);return save(body);};
+    for(const key of ["triggerNodeUpdate","manageNodeCLI","probeNodeAgents"])
+      api[key]=()=>{window.writes.push(key);throw Error(key);};
+    await import("/src/main.tsx?cloud-audit");
+  },lang);
+  await page.locator('[data-auth-state="signed-in"]').waitFor();
+  const shot=async(step,area)=>{
+    await area.waitFor();
+    await page.mouse.move(0,0);
+    await page.evaluate(()=>document.fonts.ready);
+    const label=[platform,theme,lang,step].join("-");
+    assert(await area.evaluate(el=>{const r=el.getBoundingClientRect();
+      return r.left>=-1 && r.right<=innerWidth+1 && r.bottom<=innerHeight+1 && r.top>=-1 && el.scrollWidth<=el.clientWidth+1;
+    }),label+" overflow");
+    await page.screenshot({path:join(out,label+".png"),animations:"disabled"});
+  };
+  const button=(scope,name)=>scope.getByRole("button",{name,exact:true});
+  const nav=name=>button(page.locator(mobile?".mobile-nav":".rail"),name).click();
+  await nav(t("设备","Devices"));
+  const first=page.locator(".device-row:visible").first();
+  assert.match(await first.innerText(),/云电脑|Cloud Computer/);
+  assert.match(await first.innerText(),/GB/);
+  assert.equal(await first.locator(".status-dot,.node-quick").count(),0);
+  if(mobile)await shot("list",first);
+  await first.locator("button").click();
+  const detail=page.locator(".cloud-computer");
+  const model=button(detail,t("执行模型","Execution model"));
+  await model.waitFor();
+  assert.deepEqual(await detail.locator(".section-heading h3").allTextContents(),lang==="zh"?["个人云空间","执行设置","第三方工具"]:["Personal Cloud Space","Execution settings","Third-Party Tools"]);
+  assert.equal(await detail.locator(".storage-legend span").count(),4);
+  assert.equal(await detail.locator(".node-more,.node-add-agent,.agent-compact-row,.managed-cli,.quota-track,.working-folders").count(),0);
+  assert.match(await detail.innerText(),/GitHub/);
+  assert.doesNotMatch(await detail.innerText(),/MCP|派派引擎|Pai Engine|对话模型|Chat model/i);
+  await shot("detail",detail);
+  await detail.locator(".storage-open").click();
+  await page.locator(".storage-breakdown").waitFor();
+  await page.locator(".storage-dialog .modal-title button").click();
+  await model.click();
+  const picker=page.locator(".user-model");
+  await button(picker,"gemini-pro").click();
+  await button(picker,t("高","High")).click();
+  await shot("picker",picker);
+  await picker.locator(".primary").click();
+  await picker.waitFor({state:"hidden"});
+  await model.filter({hasText:"gemini-pro"}).waitFor();
+  await model.click();
+  await button(picker,t("跟随平台推荐","Follow platform recommendation")).click();
+  await picker.locator(".primary").click();
+  await picker.waitFor({state:"hidden"});
+  assert.deepEqual(await page.evaluate(()=>window.writes),[{exec:{account_id:"oauth_google",model:"gemini-pro",thinking:"high"}},{exec:null}]);
+  if(mobile) await nav(t("我的","Me"));
+  else {
+    await page.locator(".account-button").click();
+    const menu=page.locator(".account-options");
+    assert.doesNotMatch(await menu.innerText(),/MCP|派派引擎|Pai Engine/);
+    await button(menu,t("设置","Settings")).click();
+  }
+  const settings=page.locator(mobile?".profile-page":".settings-dialog");
+  assert.doesNotMatch(await settings.innerText(),/派派引擎|Pai Engine|时区|Time zone|对话模型|Chat model/i);
+  await shot("settings",settings);
+  if(!mobile)await settings.locator(".modal-title button").click();
+  const mcp=button(page,t("MCP 服务","MCP servers"));
+  assert.equal(await mcp.count(),1);
+  await mcp.click();
+  await shot("mcp",page.locator(".mcp-dialog"));
+  await page.keyboard.press("Escape");
+  if(mobile){
+    await page.setViewportSize({width:1150,height:844});
+    await page.locator(".rail:visible").waitFor();
+    await page.locator(".profile-link").filter({hasText:"MCP"}).waitFor({state:"hidden"});
+    assert.equal(await mcp.count(),1);
+  }
+  if ((platform==="mobile" || platform==="chrome") && theme==="light") {
+    if(mobile) await page.setViewportSize({width:390,height:844});
+    await page.reload();
+    await page.evaluate(async()=>{
+      const key="skiff.preview.v2.pool", state=JSON.parse(localStorage.getItem(key));
+      state.nodes=state.nodes.filter(n=>n.type!=="cloud");
+      localStorage.setItem(key,JSON.stringify(state));
+      await import("/src/main.tsx?cloud-audit");
+    });
+    await nav("设备");
+    await first.waitFor();
+    assert.doesNotMatch(await first.innerText(),/云电脑/);
+    assert.equal(await detail.count(),0);
+    if(mobile) await nav("我的");
+    assert.equal(await mcp.count(),1);
+    await mcp.click();
+    await shot("no-cloud-mcp",page.locator(".mcp-dialog"));
+  }
+  assert.deepEqual(errors,[]);
+  console.log("PASS",platform,theme,lang);
+}
+async function run(platform,theme) {
+  const desktop = platform==="electron";
+  const width = {chrome:1280,mobile:390,narrow:320}[platform];
+  const profile = desktop && resolveDesktopTestUserData();
+  let app;
+  try {
+    app = desktop ? await _electron.launch({executablePath:require("../../../apps/desktop/node_modules/electron"),
+      args:[__filename,"--user-data-dir="+profile.userData]}) : await chromium.launch({channel:"chrome",
+      args:platform==="narrow"?["--blink-settings=minimumFontSize=17,minimumLogicalFontSize=17"]:[]});
+    if (desktop) await assertDesktopUserData(app,profile.userData);
+    const page = desktop ? await app.firstWindow() : await app.newPage({
+      viewport:{width,height:width===320?568:844},hasTouch:width<768,isMobile:width<768});
+    await check(page,platform,theme);
+  } finally {
+    await app?.close();
+    if (profile) profile.cleanup();
+  }
+}
+(async()=>{
+  let count=0;
+  for (const platform of ["chrome","mobile","narrow","electron"]) for (const theme of ["light","dark"]) {
+    if (process.env.DEVICE_CASE && process.env.DEVICE_CASE!==platform+"-"+theme) continue;
+    await run(platform,theme);
+    count++;
+  }
+  assert.ok(count,"Unknown DEVICE_CASE");
+})().catch(e=>{ console.error(e); process.exitCode=1; });

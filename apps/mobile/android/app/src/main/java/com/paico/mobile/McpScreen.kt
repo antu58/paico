@@ -1,7 +1,6 @@
 package com.paico.mobile
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -14,10 +13,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.input.KeyboardType
@@ -34,25 +29,7 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 @Composable
-internal fun McpEntry(model: AppModel, open: () -> Unit) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("mcp-entry").clickable(onClick = open)
-        .padding(horizontal = 15.dp), verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        val ink = linear.secondary
-        Canvas(Modifier.size(20.dp)) {
-            val u = size.width / 20
-            for (y in listOf(2, 11)) {
-                drawRoundRect(ink, Offset(u, y*u), Size(18*u, 7*u), CornerRadius(2*u), style = Stroke(1.5f*u))
-                drawCircle(ink, u, Offset(5*u, (y+3.5f)*u))
-            }
-        }
-        Text(model.t("MCP 服务", "MCP servers"), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, color = linear.ink)
-        LinearChevronRight(color = linear.secondary, size = 14.dp)
-    }
-}
-
-@Composable
-internal fun McpScreen(model: AppModel, modifier: Modifier = Modifier.fillMaxSize(), back: () -> Unit) {
+internal fun McpScreen(model: AppModel, modifier: Modifier = Modifier.fillMaxSize(), back: (() -> Unit)?) {
     val api = model.mcp ?: return
     val owner = model.workspace.account?.user_id ?: return
     key(api, owner) {
@@ -102,19 +79,19 @@ internal fun McpScreen(model: AppModel, modifier: Modifier = Modifier.fillMaxSiz
         }
         fun leave() {
             if (busy) return
-            if (selected == null) back() else {
+            if (selected == null) back?.invoke() else {
                 selected = null
                 if (!reload) error = ""
             }
         }
-        BackHandler { leave() }
+        BackHandler(back != null || selected != null) { leave() }
         LaunchedEffect(model.foreground) { if (model.foreground && !editing && !deleting) load() }
         val detail = selected
         val idle = !busy && !reload
         val add = t("添加服务", "Add server")
         val edit = { error = ""; editing = true }
         Column(modifier.background(ProfileStyle.canvas)) {
-            PageTopBar(model, detail?.name ?: t("MCP 服务", "MCP servers"), ::leave, containerColor = ProfileStyle.canvas) {
+            PageTopBar(model, detail?.name ?: t("MCP 服务", "MCP servers"), if (detail != null || back != null) ::leave else null, containerColor = ProfileStyle.canvas) {
                 if (detail != null) {
                     var menu by remember { mutableStateOf(false) }
                     Box {

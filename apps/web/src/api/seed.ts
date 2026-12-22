@@ -150,7 +150,7 @@ function releaseTask(lang: "zh" | "en"): ProjectActiveTask {
   const zh = lang === "zh";
   return {
     worker_id: "worker-web", project_id: "project-web", project_code: "P-003", project_name: "PaiCo Web",
-    bot_id: "bot-orange", bot_name: developerName(lang), node_id: "node-cloud", node_name: zh ? "派派引擎" : "Pai Engine",
+    bot_id: "bot-orange", bot_name: developerName(lang), node_id: "node-cloud", node_name: zh ? "云电脑" : "Cloud Computer",
     session_id: "session-launch", session_title: "派派协作 MVP 产品计划", status: "running",
     title: zh ? "梳理前端工作台结构" : "Review the workspace layout",
     description: zh ? "整理各页面的导航与交互。" : "Review navigation and interactions across pages.",
@@ -248,7 +248,7 @@ export const previewSeed = (lang: "zh" | "en" = "zh"): PreviewWorkspace => ({
           message_id: "m2",
           role: "assistant",
           content:
-            "好的，我先按 **云端、设备、客户端** 三条主线拆解一期范围。\n\n### 一期交付重点\n\n- **云端大脑**：统一派派、Skill 与项目权限，派派引擎可连接外部智能体。\n- **设备**：接入本机 Agent，按项目关联设备执行。\n- **多端体验**：Web 与桌面端共享界面，手机随时确认任务。\n\n请先确认一期范围，我会据此细化开发计划。",
+            "好的，我先按 **云端、设备、客户端** 三条主线拆解一期范围。\n\n### 一期交付重点\n\n- **云端大脑**：统一派派、Skill 与项目权限，云电脑可连接外部智能体。\n- **设备**：接入本机 Agent，按项目关联设备执行。\n- **多端体验**：Web 与桌面端共享界面，手机随时确认任务。\n\n请先确认一期范围，我会据此细化开发计划。",
           thinking:
             "先以已确认的产品边界为准，按独立模块拆解。交互设计需要负责人确认后再推进。",
           question_card:{kind:"item-decision",task_id:"item-scope",activity_id:"m2",version:1,title:"确认一期交付范围",description:"是否按此范围推进？",
@@ -378,7 +378,7 @@ export const previewSeed = (lang: "zh" | "en" = "zh"): PreviewWorkspace => ({
       cloud_storage: {bot_used_bytes:120*1024**2,worker_used_bytes:860*1024**2,free_bytes:defaultCloudQuotaBytes-980*1024**2,used_bytes:980*1024**2,quota_bytes:defaultCloudQuotaBytes},
       storage_used_bytes: 980*1024**2,
       storage_quota_bytes: defaultCloudQuotaBytes,
-      name: "派派引擎",
+      name: "云电脑",
       alias: "",
       type: "cloud",
       device_type: "cloud",

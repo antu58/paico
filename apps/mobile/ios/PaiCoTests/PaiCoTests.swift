@@ -503,11 +503,12 @@ final class CloudPreferencesTests: XCTestCase {
         _ = try await first.value
         XCTAssertEqual(client.modelReads, 1)
         account.revision = "other"
-        XCTAssertNil(cache.snapshot(.init(account)))
+        XCTAssertNotEqual(CloudDirectory.Key(account), key)
         _ = try await cache.models(key, client: client, force: true)
         XCTAssertEqual(client.modelReads, 2)
         cache.reset()
-        XCTAssertNil(cache.snapshot(key))
+        _ = try await cache.models(key, client: client)
+        XCTAssertEqual(client.modelReads, 3)
     }
 
     @MainActor func testPhysicalNativeModelClearsOldStrength() async throws {
@@ -570,36 +571,102 @@ final class CloudPreferencesTests: XCTestCase {
         XCTAssertNil(cleared.cloudSetup)
     }
 
-    @MainActor func test665RestoreSystemChat() async throws {
+    @MainActor func testIndependentExecutionAndPlatformChat() async throws {
         let client = PreviewCloudClient()
         let system = client.catalog.chat
-        try await client.saveCloud(.chat, .init(account_id: "oauth_google", model: "gemini-fast"))
-        XCTAssertEqual(client.catalog.chat_inherited, false)
-        try await client.saveCloud(.chat, nil)
+        let exec = CloudSelection(account_id: "oauth_google", model: "gemini-pro", thinking: "high")
+        try await client.saveCloud(.exec, exec)
+        XCTAssertEqual(client.catalog.exec, exec)
+        XCTAssertEqual(client.catalog.exec_inherited, false)
+        try await client.saveCloud(.exec, nil)
+        XCTAssertTrue(client.catalog.exec_inherited == true)
         XCTAssertEqual(client.catalog.chat, system)
-        XCTAssertEqual(client.catalog.chat_inherited, true)
+        XCTAssertTrue(client.catalog.chat_inherited == true)
     }
 
-    @MainActor func testChatOnlyAndIndependentExecution() async throws {
-        let client = PreviewCloudClient(configured: false)
-        let chat = CloudSelection(account_id: "oauth_google", model: "gemini-pro", thinking: "high")
-        let exec = CloudSelection(account_id: "oauth_openai-codex", model: "openai-codex-fast")
-        try await client.saveCloud(.chat, chat)
-        XCTAssertNil(client.catalog.exec)
-        try await client.saveCloud(.exec, exec)
-        XCTAssertEqual(client.catalog.chat, chat)
-        XCTAssertEqual(client.catalog.exec, exec)
+    @MainActor func test686CloudVisibilityAndPhysicalCommandBoundary() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let p = Preferences(defaults: storage.defaults)
+        let app = AppState(preferences: p, store: MemoryStore(), storage: storage)
+        await app.startPreview()
+        var cloud = try XCTUnwrap(app.workspace.nodes.first(where: \.isCloud))
+        let desktop = try XCTUnwrap(app.workspace.nodes.first { $0.id == "preview-mac" })
+        app.workspace.nodes = [desktop]
+        XCTAssertEqual(app.workspace.nodesByName(p), [desktop])
+        cloud.device_type = "desktop"
+        cloud.supports_terminal = true
+        cloud.supports_file_transfer = true
+        cloud.supports_remote_desktop = true
+        cloud.node_update = desktop.node_update
+        cloud.agent_probes = desktop.agent_probes
+        app.workspace.nodes = [cloud]
+        XCTAssertEqual(app.workspace.nodesByName(p), [cloud])
+        XCTAssertFalse(cloud.canTerminal || cloud.canTransfer || cloud.canDesktop || cloud.isUploadComputer)
+        XCTAssertFalse(cloud.supportsClientUpdate || cloud.canManageExternalAgents)
+        XCTAssertTrue(cloud.managedCLIs.isEmpty)
+        let update = await app.setAutoUpdate(cloud, enabled: true)
+        XCTAssertFalse(update)
+        XCTAssertEqual(app.workspace.nodes, [cloud])
+        cloud.online = false
+        app.workspace.nodes = [desktop, cloud]
+        XCTAssertEqual(app.workspace.nodesByName(p), [cloud, desktop])
+        app.workspace.nodes[1].owned = false
+        XCTAssertEqual(app.workspace.nodesByName(p), [desktop])
+    }
+
+    @MainActor func test686SystemZoneSync() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let store = MemoryStore()
+        let gateway = try Gateway("https://fixture.example.invalid")
+        store.session = .init(token: "fixture", email: "sample@example.test", expiresAt: .distantFuture, origin: gateway.origin)
+        let app = AppState(preferences: Preferences(defaults: storage.defaults), gateway: gateway,
+                           store: store, transport: MockProtocol.session(), storage: storage)
+        app.session = try await app.auth.restore()
+        app.workspace.account = .init(subject: "fixture", user_id: "owner")
+        app.workspace.profile = .init(user_id: "owner", preferred_locale: "en-US", preferred_timezone: "UTC")
+        var writes = 0
+        defer { MockProtocol.respond = nil }
+        MockProtocol.respond = { request in
+            XCTAssertEqual(request.url?.path, "/api/v1/me/profile")
+            XCTAssertEqual(request.httpMethod, "PATCH")
+            XCTAssertEqual(try JSONSerialization.jsonObject(with: body(request)) as? [String:String], ["preferred_timezone":"Asia/Shanghai"])
+            writes += 1
+            return (200, MockProtocol.json(["user_id":"owner", "preferred_timezone":"Asia/Shanghai","preferred_locale":"en-US"]))
+        }
+        await app.syncSystemTimeZone("UTC")
+        await app.syncSystemTimeZone("Bad/Zone")
+        await app.syncSystemTimeZone("")
+        XCTAssertEqual(writes, 0)
+        let first = Task { await app.syncSystemTimeZone("Asia/Shanghai") }
+        await app.syncSystemTimeZone("Asia/Shanghai")
+        await first.value
+        await app.syncSystemTimeZone("Asia/Shanghai")
+        XCTAssertEqual(app.workspace.profile?.scheduleTimezone, "Asia/Shanghai")
+        XCTAssertEqual(AppState.usageQuery(days: 1, zone: "Asia/Shanghai"), ["days":"1","tz":"Asia/Shanghai"])
+        XCTAssertEqual(AppState.usageQuery(days: 1, zone: ""), ["days":"1"])
+        var explicit = try XCTUnwrap(ScheduledTask.preview(chinese: false).first)
+        explicit.timezone = "America/Los_Angeles"
+        var fallback = explicit
+        fallback.id = "missing"
+        fallback.timezone = ""
+        let snapshot = Repository.Snapshot(schedules: [explicit, fallback])
+        XCTAssertEqual(snapshot.applying(to: app.workspace).schedules.map(\.timezone), ["America/Los_Angeles", "Asia/Shanghai"])
+        app.workspace.account?.user_id = "other"
+        await app.syncSystemTimeZone("UTC")
+        XCTAssertEqual(writes, 1)
     }
 
     @MainActor func testOwnerAPIPathsBodiesAndRedactedErrors() async throws {
         defer { MockProtocol.respond = nil; MockProtocol.responseHeaders = [:] }
         let repo = try await cloudRepository()
         let root = "/api/v1/cloud/agents"
-        let routes = [root, root, "/api/v1/cloud/preferences", "/api/v1/bots/one", "/api/v1/cloud/preferences"]
+        let preferences = "/api/v1/cloud/preferences", bot = "/api/v1/bots/one"
+        let routes = [root, root, preferences, bot, preferences, bot, preferences]
         var count = 0
         MockProtocol.respond = { request in
             defer { count += 1 }
             XCTAssertEqual(request.url?.path, routes[count])
+            XCTAssertEqual(request.httpMethod, count < 2 ? "GET" : "PATCH")
             XCTAssertEqual(request.value(forHTTPHeaderField: "Cache-Control"), "no-store")
             XCTAssertFalse(request.httpShouldHandleCookies)
             let fields = (try? JSONSerialization.jsonObject(with: body(request))) as? [String: Any]
@@ -610,17 +677,26 @@ final class CloudPreferencesTests: XCTestCase {
                 return (200, MockProtocol.json(["id":"oauth_google","models":[["id":"one"]]]))
             case 2:
                 XCTAssertEqual(fields?.count, 1)
-                XCTAssertEqual(fields?["chat"] as? [String:String], ["account_id":"oauth_google","model":"one"])
-            case 3,4: XCTAssertTrue(fields?["chat"] is NSNull)
+                XCTAssertEqual(fields?["exec"] as? [String:String], ["account_id":"oauth_google","model":"one"])
+            case 3: XCTAssertTrue(fields?["chat"] is NSNull)
+            case 4: XCTAssertTrue(fields?["exec"] is NSNull)
+            case 5, 6:
+                XCTAssertEqual(fields?.count, 1)
+                XCTAssertEqual(fields?[count == 5 ? "chat" : "exec"] as? [String:String],
+                               ["account_id":"oauth_google","model":"one","thinking":"high"])
             default: break
             }
+            if routes[count] == bot { return (200, MockProtocol.json(["id":"one"])) }
             return (204, Data())
         }
         _ = try await repo.cloudAgents()
         _ = try await repo.cloudModels("oauth_google")
-        try await repo.saveCloud(.chat, .init(account_id: "oauth_google", model: "one"))
+        try await repo.saveCloud(.exec, .init(account_id: "oauth_google", model: "one"))
         try await repo.saveCloud(.bot("one"), nil)
-        try await repo.saveCloud(.chat, nil)
+        try await repo.saveCloud(.exec, nil)
+        let choice = CloudSelection(account_id: "oauth_google", model: "one", thinking: "high")
+        try await repo.saveCloud(.bot("one"), choice)
+        try await repo.saveCloud(.exec, choice)
         XCTAssertEqual(count, routes.count)
     }
 }
@@ -6912,11 +6988,11 @@ final class PaiCoTests: XCTestCase {
         XCTAssertEqual(decoded.displayName, "Desk")
         XCTAssertTrue(decoded.hasDistinctAlias)
         var cloud = Node(node_id: "cloud", name: "派派引擎", online: true, engines: [])
-        XCTAssertEqual(cloud.localizedDisplayName(chinese: false), "Pai Engine")
-        XCTAssertEqual(cloud.localizedDisplayName(chinese: true), "派派引擎")
+        XCTAssertEqual(cloud.localizedDisplayName(chinese: false), "Cloud Computer")
+        XCTAssertEqual(cloud.localizedDisplayName(chinese: true), "云电脑")
         cloud.alias = "My Cloud"
-        XCTAssertEqual(cloud.localizedDisplayName(chinese: false), "Pai Engine")
-        XCTAssertEqual(cloud.localizedDisplayName(chinese: true), "派派引擎")
+        XCTAssertEqual(cloud.localizedDisplayName(chinese: false), "Cloud Computer")
+        XCTAssertEqual(cloud.localizedDisplayName(chinese: true), "云电脑")
         XCTAssertEqual(try Node.normalizedAlias("  " + String(repeating: "舟", count: 60) + " "), String(repeating: "舟", count: 60))
         XCTAssertThrowsError(try Node.normalizedAlias(String(repeating: "舟", count: 61)))
         XCTAssertThrowsError(try Node.normalizedAlias("new\nline"))
@@ -8125,7 +8201,7 @@ final class NodeQuotaTests: XCTestCase {
             cloud.agent_probes?.append(.preview(engine, found: true, available: true))
         }
         cloud.agents?.append(.init(id: "hidden", engine: "custom", name: "Hidden", enabled: false))
-        var patches: [String] = []
+        defer { MockProtocol.respond = nil }
         MockProtocol.respond = { request in
             switch request.url?.path {
             case "/api/me": return (200, MockProtocol.json(["subject": "fixture", "user_id": "owner"]))
@@ -8136,24 +8212,6 @@ final class NodeQuotaTests: XCTestCase {
                 var payload: [String: Any] = ["nodes": try JSONSerialization.jsonObject(with: JSONEncoder().encode([cloud, local]))]
                 for key in ["bots", "projects", "groups", "tasks", "skills", "workers", "sessions", "connectors"] { payload[key] = [] }
                 return (200, MockProtocol.json(payload))
-            case "/api/v1/nodes/cloud":
-                XCTAssertEqual(request.httpMethod, "PATCH")
-                let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: body(request)) as? [String: Any])
-                XCTAssertEqual(Set(fields.keys), ["default_worker_engine"])
-                let value = try XCTUnwrap(fields["default_worker_engine"])
-                XCTAssertTrue(value is NSNull || value as? String == "agy")
-                cloud.default_worker_engine = value as? String
-                patches.append("default")
-                return (200, Data())
-            case "/api/v1/nodes/cloud/agents/cloud-agy", "/api/v1/nodes/cloud/agents/cloud-codex":
-                XCTAssertEqual(request.httpMethod, "PATCH")
-                let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: body(request)) as? [String: String])
-                let id = try XCTUnwrap(request.url?.lastPathComponent)
-                XCTAssertEqual(fields, id == "cloud-agy" ? ["model": "agy-reasoning", "thinking": "max"] : ["model": "codex-standard", "thinking": "medium"])
-                let index = try XCTUnwrap(cloud.agents?.firstIndex { $0.id == id })
-                cloud.agents?[index].model = fields["model"]; cloud.agents?[index].thinking = fields["thinking"]
-                patches.append(id)
-                return (200, Data())
             default: XCTFail("Unexpected request: \(request.httpMethod ?? "") \(request.url?.path ?? "")"); return (500, Data())
             }
         }
@@ -8168,14 +8226,6 @@ final class NodeQuotaTests: XCTestCase {
             XCTAssertNotNil(node.probe(agent.engine)?.catalog.effectiveDefault)
         }
         try await exerciseCloudPreferences(app)
-        var codex = try XCTUnwrap(node.visibleAgents.first)
-        codex.model = "codex-standard"; codex.thinking = "medium"
-        let saved = await app.saveAgent(nodeID: "cloud", agent: codex)
-        XCTAssertTrue(saved)
-        let hidden = try XCTUnwrap(node.agents?.first { $0.id == "hidden" })
-        let hiddenSaved = await app.saveAgent(nodeID: "cloud", agent: hidden)
-        XCTAssertFalse(hiddenSaved)
-        XCTAssertEqual(patches, ["default", "cloud-agy", "default", "cloud-codex"])
         await app.signOut()
     }
 
@@ -8183,23 +8233,19 @@ final class NodeQuotaTests: XCTestCase {
         func cloud() throws -> Node { try XCTUnwrap(app.workspace.nodes.first { $0.id == "cloud" }) }
         let original = try cloud()
         XCTAssertEqual(original.default_worker_engine, "codex")
-        var agent = try XCTUnwrap(original.registeredAgents.first { $0.engine == "agy" })
+        let agent = try XCTUnwrap(original.registeredAgents.first { $0.engine == "agy" })
         let selected = await app.setDefaultWorker(nodeID: "cloud", engine: "agy")
-        XCTAssertTrue(selected)
-        XCTAssertEqual(try cloud().default_worker_engine, "agy")
-        let unknown = await app.setDefaultWorker(nodeID: "cloud", engine: "unknown")
-        XCTAssertFalse(unknown)
-        // A caller may submit a stale or tampered draft, but only model preferences may change.
-        agent.model = "agy-reasoning"; agent.thinking = "max"
-        agent.name = "Edited"; agent.engine = "codex"; agent.enabled = false
+        XCTAssertFalse(selected)
         let saved = await app.saveAgent(nodeID: "cloud", agent: agent)
-        XCTAssertTrue(saved)
-        let persisted = try XCTUnwrap(try cloud().registeredAgents.first { $0.id == agent.id })
-        XCTAssertEqual(persisted.model, "agy-reasoning")
-        XCTAssertEqual(persisted.thinking, "max")
-        XCTAssertEqual(persisted.engine, "agy")
-        XCTAssertEqual(persisted.name, "Agy")
-        XCTAssertTrue(persisted.enabled)
+        XCTAssertFalse(saved)
+        let probed = await app.probeAgents(nodeID: "cloud")
+        XCTAssertFalse(probed)
+        let managed = await app.manageCLI(nodeID: "cloud", engine: "codex", action: "install")
+        XCTAssertFalse(managed)
+        await app.checkClientUpdate(original)
+        XCTAssertEqual(app.workspace.nodesByName(app.preferences).first?.id, "cloud")
+        XCTAssertFalse(original.isUploadComputer)
+        XCTAssertFalse(original.canUpdateClient)
         let deleted = await app.deleteAgent(nodeID: "cloud", agent: agent)
         XCTAssertFalse(deleted)
         let disabled = await app.setAgentEnabled(nodeID: "cloud", engine: "agy", enabled: false)
@@ -8210,8 +8256,8 @@ final class NodeQuotaTests: XCTestCase {
         XCTAssertFalse(created)
         XCTAssertEqual(try cloud().registeredAgents.map(\.id), original.registeredAgents.map(\.id))
         let cleared = await app.setDefaultWorker(nodeID: "cloud", engine: nil)
-        XCTAssertTrue(cleared)
-        XCTAssertNil(try cloud().default_worker_engine)
+        XCTAssertFalse(cleared)
+        XCTAssertEqual(try cloud().default_worker_engine, original.default_worker_engine)
     }
 }
 
@@ -9819,7 +9865,7 @@ final class WorkspaceDeltaStreamTests: XCTestCase {
 final class NavigationIconTests: XCTestCase {
     @MainActor func testAllNavigationIconsLoadAsVectorTemplatesFromMainBundle() throws {
         let expected: [Area: NavigationIcon] = [
-            .bots: .chats, .tasks: .tasks, .projects: .projects, .skills: .skills, .nodes: .devices,
+            .bots: .chats, .tasks: .tasks, .projects: .projects, .skills: .skills, .mcp: .mcp, .nodes: .devices,
             .search: .search, .schedules: .schedules, .me: .me
         ]
         XCTAssertEqual(Set(expected.keys), Set(Area.allCases))
@@ -9838,7 +9884,7 @@ final class GlobalSearchTests: XCTestCase {
     @MainActor func testPhoneTabsPlaceSearchBeforeMeWithConsistentMetadata() {
         XCTAssertEqual(Area.phoneTabs, [.bots, .tasks, .nodes, .search, .me])
         XCTAssertFalse(Area.tabletAreas.contains(.search))
-        XCTAssertEqual(Area.tabletAreas, [.bots, .tasks, .projects, .skills, .nodes])
+        XCTAssertEqual(Area.tabletAreas, [.bots, .tasks, .projects, .skills, .mcp, .nodes])
         XCTAssertEqual(ProjectTaskFilter.active.map(\.rawValue), ["needs-you", "doing", "todo", "planned"])
         XCTAssertTrue(ProjectTaskFilter.needsYou.includes(ProjectTask(id: "legacy", project_id: nil, title: "Legacy", status: "blocked")))
         XCTAssertEqual(Area.search.icon, .search)

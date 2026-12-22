@@ -278,10 +278,10 @@ export function BotPanel({lang="zh",bot,state,mutate,close,showClose=false,sessi
         {editError&&<p className="member-save-error" role="alert">{editError}</p>}
       </Modal>}
       {avatarOpen&&<Modal title={zh?"选择派派头像":"Choose avatar"} close={()=>setAvatarOpen(false)}><AvatarPicker ella={bot.kind==="secretary"} lang={lang} value={bot.avatar} pool={state.avatar_pool} onChange={async avatar=>{const asset=state.avatar_pool.find(a=>a.id===avatar);if(await saveBot(current=>({...current,avatar,avatar_file_id:asset?.file_id,avatar_filename:asset?.filename}),"avatar"))setAvatarOpen(false);}}/></Modal>}
-      {state.cloud_setup&&<Section title={zh?"对话模型":"Chat model"}>
-        <ChatOverride key={bot.bot_id} title={zh?"此派派":"This Pai"} value={bot.chat} client={api} lang={lang} disabled={state.offline}
+      <Section title={zh?"对话模型":"Chat model"}>
+        <ChatOverride key={JSON.stringify([state.account?.user_id,bot.bot_id])} title={zh?"此派派":"This Pai"} value={bot.chat} client={api} lang={lang} disabled={state.offline}
           revision={cloudRevision} save={chat=>mutate({type:"bot.profile",bot_id:bot.bot_id,patch:{chat}})}/>
-      </Section>}
+      </Section>
       <Section title={zh?"技能":"Skills"} action={<IconButton className="member-skill-add" label={zh?"添加技能":"Add skills"} onClick={()=>setSkillsOpen(true)}><Plus size={16}/></IconButton>}>
         {!state.skills.some(s=>s.builtin!==true&&bot.skill_ids.includes(s.skill_id))&&<p className="section-empty">{zh?"暂无技能":"No skills"}</p>}
         {state.skills.filter(s=>s.builtin!==true&&bot.skill_ids.includes(s.skill_id)).map(s=><div className="compact-row" key={s.skill_id}><span>{s.name}</span><button type="button" className="text-button" onClick={()=>void saveBot(current=>({...current,skill_ids:current.skill_ids.filter(id=>id!==s.skill_id)}))}>{zh?"移除":"Remove"}</button></div>)}

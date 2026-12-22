@@ -1,3 +1,4 @@
+import { storageSummary } from "../api/cloudStorage";
 import { sessionDisplayTitle, sidebarSessionStatus, type SidebarSessionStatus } from "../api/sessions";
 import { nodeDisplayName } from "../api/nodeNames";
 import { SkillsEmptyIllustration } from "./SkillsEmptyIllustration";
@@ -370,15 +371,15 @@ export function WorkspaceSidebar({
               const status = !n.online ? "offline" : active ? "running" : "standby";
               const labels = {running: ["正在执行","Running"], standby: ["待命","Standby"], offline: ["离线","Offline"]};
               return <ManagedNodeActions key={n.node_id} node={n} lang={lang} mutate={mutate} quick protectedNode={active || (n.local && n.online)}>
-                {menu=><div className={"device-row"+(currentNode?.node_id===n.node_id?" selected":"")} data-status={status}>
+                {menu=><div className={"device-row"+(currentNode?.node_id===n.node_id?" selected":"")} data-status={n.type==="cloud" ? undefined : status}>
                   <button type="button" className={"list-row device-node-card "+(currentNode?.node_id===n.node_id?"selected":"")} onClick={()=>select("nodes",n.node_id)}>
                     <span className="device-icon"><DeviceIcon node={n} size={17}/></span>
                     <span className="device-copy">
                       <span className="node-card-heading">
                         <strong title={nodeListName(n,lang)}>{nodeListName(n,lang)}</strong>
-                        {n.local&&<span className="device-local">{lang==="zh"?"本机":"This device"}</span>}
+                        {n.type!=="cloud"&&n.local&&<span className="device-local">{lang==="zh"?"本机":"This device"}</span>}
                       </span>
-                      <span className="device-status"><span className="status-dot"/>{labels[status][lang==="zh"?0:1]}</span>
+                      <span className="device-status">{n.type==="cloud" ? storageSummary(n.cloud_storage,lang) : <><span className="status-dot"/>{labels[status][lang==="zh"?0:1]}</>}</span>
                     </span>
                   </button>
                   {menu}

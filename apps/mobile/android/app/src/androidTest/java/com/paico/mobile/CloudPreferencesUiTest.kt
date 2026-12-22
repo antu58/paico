@@ -2,11 +2,8 @@ package com.paico.mobile
 
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
-import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import com.google.gson.JsonElement
-import com.google.gson.JsonObject
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -33,11 +30,17 @@ class CloudPreferencesUiTest {
         compose.waitUntil(10_000) { state.signedIn && state.preview && !state.busy }
         return preview
     }
+
+    private fun tag(id: String) = compose.onNodeWithTag(id)
+    private fun click(id: String) {
+        waitForTag(id)
+        tag(id).performClick()
+    }
     private fun openCloud() {
         val state = model
-        compose.runOnIdle { state.page = Page.Me }
-        waitForTag("pai-engine")
-        compose.onNodeWithTag("pai-engine").performScrollTo().performClick()
+        compose.runOnIdle { state.page = Page.Nodes }
+        click("node-row-cloud")
+        waitForTag("cloud-exec")
     }
 
     @Test fun paiOverride665() {
@@ -46,67 +49,41 @@ class CloudPreferencesUiTest {
         compose.runOnIdle { state.openChat("bot-1", "s-1") }
         compose.openChatMemberDetails("Details")
         compose.onNodeWithText("Info").performClick()
-        fun tag(id: String) = compose.onNodeWithTag(id)
-        fun select(id: String, option: String) {
-            tag(id).performScrollTo().performClick()
-            compose.onNode(hasText(option) and hasAnyAncestor(isPopup())).performScrollTo().performClick()
-        }
         tag("cloud-override").performScrollTo().performClick()
-        select("cloud-account", "Google")
-        select("cloud-model", "gemini-pro")
-        select("cloud-thinking", "high")
-        captureUxScreenshot("665-pai-model")
-        tag("cloud-save").performClick()
-        tag("cloud-override").performScrollTo().assertTextContains("gemini-pro")
-        captureUxScreenshot("665-pai")
-        tag("cloud-override").performClick()
-        compose.onNodeWithText("Follow default").performScrollTo().performClick()
-        tag("cloud-save").performClick()
-        tag("cloud-override").assertTextContains("Follow default")
+        click("cloud-model-oauth_google-gemini-pro")
+        click("thinking-high")
+        captureUxScreenshot("686-pai-model")
+        click("cloud-save")
+        compose.waitUntil(8_000) { state.workspace.bots.first { it.id == "bot-1" }.chat?.thinking == "high" }
+        tag("cloud-override").performScrollTo().assertTextContains("gemini-pro").performClick()
+        click("cloud-inherit")
+        click("cloud-save")
+        compose.waitUntil(8_000) { state.workspace.bots.first { it.id == "bot-1" }.chat == null }
+        tag("cloud-override").assertTextContains("Follow platform recommendation")
     }
 
     @Test fun separateSavedAccountAndModel() {
-        val alias = "Studio"
         val fixture = enter(CloudPreviewMode.Pool, Language.zh, Appearance.light)
         val repo = Repository(fixture, "sample@example.invalid")
-        kotlinx.coroutines.runBlocking {
-            val id = "key_studio"
-            repo.saveCloud(CloudSelection(id, "shared"))
-            repo.saveCloud(CloudSelection(id, "secondary"), exec = true)
-        }
-        fixture.modelResponse = { id -> json("id" to id, "models" to listOf(json("id" to "shared"), json("id" to "secondary"))) }
-        fun tag(id: String) = compose.onNodeWithTag(id)
-        fun select(id: String, option: String) {
-            tag(id).performScrollTo().performClick()
-            compose.onNode(hasText(option) and hasAnyAncestor(isPopup())).performScrollTo().performClick()
-        }
-        fun shot(id: String) { compose.waitForIdle(); captureUxScreenshot("663-$id") }
+        fixture.modelResponse = { id -> json("id" to id, "models" to listOf(json("id" to "shared"))) }
         openCloud()
+        tag("cloud-chat").assertDoesNotExist()
+        tag("cloud-exec").assertTextContains("跟随平台推荐")
+        click("cloud-exec")
+        click("cloud-model-key_studio-shared")
+        click("cloud-close")
+        tag("cloud-exec").assertTextContains("跟随平台推荐")
+        click("cloud-exec")
+        click("cloud-model-oauth_openai-codex-shared")
+        click("cloud-save")
         waitForTag("cloud-exec")
-        tag("cloud-chat").assertTextContains(alias).assertTextContains("shared")
-        tag("cloud-exec").assertTextContains(alias).assertTextContains("secondary")
-        shot("defaults")
-        listOf("cloud-add", "cloud-key-add", "agent-quota-oauth_google", "agent-quota-cloud-agy", "agent-quota-cloud-codex").forEach { tag(it).assertDoesNotExist() }
-        tag("device-tool-disconnect").performScrollTo().assertIsDisplayed()
-        shot("defaults-bottom")
-        tag("cloud-exec").performScrollTo().performClick()
-        select("cloud-account", "Google")
-        select("cloud-model", "shared")
-        tag("cloud-close").performClick()
-        tag("cloud-exec").assertTextContains(alias).assertTextContains("secondary")
-        tag("cloud-exec").performScrollTo().performClick()
-        tag("cloud-account").performClick()
-        shot("picker")
-        compose.onNode(hasText("ChatGPT") and hasAnyAncestor(isPopup())).performClick()
-        select("cloud-model", "shared")
-        tag("cloud-save").performClick()
-        compose.waitUntil(8000) { compose.onAllNodesWithTag("cloud-save").fetchSemanticsNodes().isEmpty() }
-        tag("cloud-chat").assertTextContains(alias).assertTextContains("shared")
-        tag("cloud-exec").assertTextContains("ChatGPT").assertTextContains("shared")
-        compose.runOnIdle { model.changeAppearance(Appearance.dark); model.changeLanguage(Language.en) }
-        shot("defaults-switched")
-        tag("device-tool-disconnect").performScrollTo().assertIsDisplayed()
-        shot("defaults-dark-bottom")
+        tag("cloud-exec").assertTextContains("shared")
+        kotlinx.coroutines.runBlocking { check(repo.cloudAgents().exec?.account_id == "oauth_openai-codex") }
+        click("cloud-exec")
+        click("cloud-inherit")
+        click("cloud-save")
+        waitForTag("cloud-exec")
+        tag("cloud-exec").assertTextContains("跟随平台推荐")
     }
 
     @Test fun failedExecutionSaveRequiresExplicitRetryAndLeavesChatAlone() {
@@ -114,76 +91,71 @@ class CloudPreferencesUiTest {
         var attempts = 0
         fixture.beforeCloudSave = { if (++attempts == 1) throw java.io.IOException() }
         openCloud()
-        fun tag(id: String) = compose.onNodeWithTag(id)
-        fun choose(field: String, value: String) {
-            tag(field).performClick()
-            compose.onNode(hasText(value) and hasAnyAncestor(isPopup())).performClick()
-        }
-        waitForTag("cloud-exec")
-        tag("cloud-exec").performScrollTo().performClick()
-        tag("cloud-account").assertTextContains("Google").assertIsNotEnabled()
-        choose("cloud-model", "gemini-pro")
-        choose("cloud-thinking", "high")
-        choose("cloud-model", "gemini-fast")
-        tag("cloud-thinking").assertExists().assertIsNotEnabled()
-        tag("cloud-save").performClick()
+        click("cloud-exec")
+        click("cloud-model-oauth_google-gemini-pro")
+        click("thinking-high")
+        click("cloud-model-oauth_google-gemini-fast")
+        compose.onNodeWithText("Not supported").assertIsDisplayed()
+        click("cloud-save")
         tag("cloud-save").assertIsEnabled()
         compose.runOnIdle { check(attempts == 1) }
-        tag("cloud-save").performClick()
-        compose.waitUntil(8_000) { compose.onAllNodesWithTag("cloud-save").fetchSemanticsNodes().isEmpty() }
+        click("cloud-save")
+        waitForTag("cloud-exec")
         tag("cloud-exec").assertTextContains("gemini-fast")
-        tag("cloud-chat").assertTextContains("gemini-pro")
+        tag("exec-thinking").assertHasNoClickAction()
+        compose.onNodeWithText("Not supported").assertIsDisplayed()
         compose.runOnIdle { check(attempts == 2) }
+        kotlinx.coroutines.runBlocking {
+            val data = Repository(fixture, "preview").cloudAgents()
+            check(data.exec == CloudSelection("oauth_google", "gemini-fast") && data.chat?.model == "gemini-pro")
+        }
+    }
+
+    @Test fun noRecommendationOrModels() {
+        enter(CloudPreviewMode.Empty, Language.zh, Appearance.light)
+        openCloud()
+        tag("cloud-exec").assertTextContains("暂无推荐").performClick()
+        compose.onNodeWithText("暂无可用模型").assertIsDisplayed()
+        click("cloud-close")
+    }
+
+    @Test fun invalidSelectionRequiresNewChoice() {
+        val fixture = enter(CloudPreviewMode.Managed, Language.zh, Appearance.dark)
+        kotlinx.coroutines.runBlocking { Repository(fixture, "sample").saveCloud(CloudSelection("oauth_google", "removed")) }
+        openCloud()
+        tag("cloud-exec").assertTextContains("需重新选择").performClick()
+        tag("cloud-save").assertIsNotEnabled()
+        click("cloud-model-oauth_google-gemini-pro")
+        tag("cloud-save").assertIsEnabled()
     }
 
     @Test fun modelLoadingRetryAndReopen() {
-        fun tag(name: String) = compose.onNodeWithTag(name)
-        for (theme in listOf(Appearance.light, Appearance.dark)) {
-            val fixture = enter(CloudPreviewMode.Managed, Language.zh, theme)
-            val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
-            var reads = 0
-            fixture.modelResponse = { id ->
-                when (++reads) {
-                    1 -> { gate.await(); throw java.io.IOException() }
-                    2 -> json("id" to id, "models" to emptyList<String>())
-                    else -> null
-                }
+        val fixture = enter(CloudPreviewMode.Managed, Language.zh, Appearance.light)
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        var reads = 0
+        fixture.modelResponse = { id ->
+            when (++reads) {
+                1 -> { gate.await(); throw java.io.IOException() }
+                2 -> json("id" to id, "models" to emptyList<String>())
+                else -> null
             }
-            fun shot(scene: String) { compose.waitForIdle(); captureUxScreenshot("picker-$theme-$scene") }
-            openCloud()
-            waitForTag("cloud-chat")
-            tag("cloud-chat").performScrollTo().performClick()
-            waitForTag("cloud-model")
-            tag("cloud-model").assertTextContains("gemini-pro").assertIsNotEnabled()
-            tag("cloud-save").assertIsNotEnabled()
-            shot("loading")
-            gate.complete(Unit)
-            compose.onNodeWithText("模型加载失败").assertExists()
-            shot("failed")
-            compose.onNodeWithText("重试").performClick()
-            compose.onNodeWithText("暂无可用模型").assertExists()
-            shot("empty")
-            compose.onNodeWithText("刷新").performClick()
-            tag("cloud-model").performClick()
-            compose.onNode(hasText("选择模型") and hasAnyAncestor(isPopup())).assertDoesNotExist()
-            shot("menu")
-            compose.onNode(hasText("gemini-fast") and hasAnyAncestor(isPopup())).performClick()
-            tag("cloud-thinking").assertTextContains("不支持").assertIsNotEnabled()
-            shot("unsupported")
-            val save = kotlinx.coroutines.CompletableDeferred<Unit>()
-            fixture.beforeCloudSave = { save.await() }
-            tag("cloud-save").performClick()
-            listOf("cloud-account", "cloud-model", "cloud-save").forEach { tag(it).assertIsNotEnabled() }
-            save.complete(Unit)
-            compose.waitUntil(8_000) { compose.onAllNodesWithTag("cloud-save").fetchSemanticsNodes().isEmpty() }
-            tag("cloud-chat").performScrollTo().performClick()
-            tag("cloud-model").assertTextContains("gemini-fast")
-            compose.runOnIdle { check(reads == 3) }
-            androidx.test.espresso.Espresso.pressBack()
-            compose.waitUntil(8_000) { compose.onAllNodesWithTag("cloud-save").fetchSemanticsNodes().isEmpty() }
-            androidx.test.espresso.Espresso.pressBack()
-            waitForTag("pai-engine")
         }
+        openCloud()
+        click("cloud-exec")
+        tag("cloud-save").assertIsNotEnabled()
+        gate.complete(Unit)
+        compose.onNodeWithText("重试").performClick()
+        compose.onNodeWithText("暂无可用模型").assertExists()
+        compose.onNodeWithText("刷新").performClick()
+        click("cloud-model-oauth_google-gemini-fast")
+        val save = kotlinx.coroutines.CompletableDeferred<Unit>()
+        fixture.beforeCloudSave = { save.await() }
+        click("cloud-save")
+        listOf("cloud-inherit", "cloud-model-oauth_google-gemini-pro", "cloud-save").forEach { tag(it).assertIsNotEnabled() }
+        save.complete(Unit)
+        waitForTag("cloud-exec")
+        tag("cloud-exec").assertTextContains("gemini-fast").performClick()
+        waitForTag("cloud-model-oauth_google-gemini-fast")
+        compose.runOnIdle { check(reads == 5) }
     }
-
 }

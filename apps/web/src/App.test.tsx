@@ -172,11 +172,14 @@ it.each(["web", "electron"])("syncs visible devices on entry, events, reconnect 
   expect(host.querySelector(".context-sidebar .sidebar-head button:not(.mobile-close),.context-sidebar input:not([type=file])")).toBeNull();
   emit({type:"node.updated", event_id:"event", resource_type:"node", resource_id:"cloud",
     user_id:workspace.account!.user_id, payload:{}, occurred_at:new Date().toISOString()});
+  emit({type:"cloud_storage.updated",event_id:"usage",resource_type:"workspace",resource_id:"cloud",
+    user_id:workspace.account!.user_id,payload:{},occurred_at:new Date().toISOString()});
   await advance(25_000);
   expect(sync).toHaveBeenCalledOnce();
   await act(async () => finish(workspace));
   await advance(150);
   expect(sync).toHaveBeenCalledTimes(2);
+  expect(sync).toHaveBeenLastCalledWith(expect.objectContaining({cloudStorage:true}));
   await act(async () => emit());
   await advance(150);
   expect(sync).toHaveBeenCalledTimes(3);
@@ -282,169 +285,63 @@ it("keeps an empty device list quiet and recovers on the next automatic sync", a
   expect(host.querySelector(".device-node-card")).not.toBeNull();
 });
 
-describe("shared Pai Engine", () => {
-  function useCloudFixture(scenario: "pool" | "empty" | "unconfigured") {
-    const fixture = createPreviewApi(storage,0,scenario);
-    bridge.apiOverride = fixture;
-    return fixture;
-  }
-  function button(text: string, scope: ParentNode = document) {
-    const result = [...scope.querySelectorAll<HTMLButtonElement>("button")].find(el=>el.textContent?.trim() === text);
-    expect(result, text).toBeTruthy();
+describe("686 cloud computer", () => {
+  beforeEach(()=>{ localStorage.clear();localStorage.setItem("skiff.language","en"); });
+  function button(text:string) {
+    const result=[...document.querySelectorAll<HTMLButtonElement>("dialog button")].find(el=>el.textContent?.trim()===text);
+    expect(result,text).toBeTruthy();
     return result!;
   }
-  function change(select: HTMLSelectElement, value: string) {
-    return act(async()=>{ select.value=value;select.dispatchEvent(new Event("change",{bubbles:true})); });
-  }
-  async function cloudDevice() {
-    await click(titleButton("用户菜单"));
-    await click(document.querySelector<HTMLButtonElement>(".pai-engine-entry")!);
-  }
-  beforeEach(()=>{ localStorage.clear();localStorage.setItem("skiff.language","en"); });
-
-  it("663 shows saved accounts independently for matching model names and leaves canceled changes alone",async()=>{
-    const api=useCloudFixture("pool");
-    const a={id:"key_studio"},b={id:"key_east"};
-    await api.updateCloudPreferences({chat:{account_id:a.id,model:"preview-chat"}});
-    await api.updateCloudPreferences({exec:{account_id:a.id,model:"preview-fast"}});
-    await render();await cloudDevice();
-    const values=()=>Array.from(document.querySelectorAll(".cloud-default bdi"),e=>e.textContent);
-    expect(values()).toEqual(["Studio","preview-chat","Studio","preview-fast"]);
-    for(const action of ["Cancel","Save"]){
-      await click(titleButton("Default execution model"));
-      await change(document.querySelector('[aria-label="Account"]')!,b.id);
-      expect(button("Save").disabled).toBe(true);
-      await change(document.querySelector('[aria-label="Model"]')!,"preview-chat");
-      await click(button(action));
-      if(action==="Cancel")expect(values()).toEqual(["Studio","preview-chat","Studio","preview-fast"]);
-    }
-    expect(values()).toEqual(["Studio","preview-chat","East","preview-chat"]);
-    expect(document.querySelector(".cloud-accounts")?.textContent).not.toContain("fixture-only");
+  it("opens only execution settings on the cloud computer",async()=>{
+    const fixture=createPreviewApi(storage,0,"pool");
+    bridge.apiOverride=fixture;
+    const write=vi.spyOn(fixture,"updateCloudPreferences");
+    await render();await click(titleButton("Devices"));
+    const detail=host.querySelector(".cloud-computer")!;
+    expect(detail.querySelector(".node-more,.node-add-agent,.working-folders,.agent-compact-row,.managed-cli")).toBeNull();
+    expect(detail.textContent).not.toMatch(/Chat model|MCP servers|Account|API key/i);
+    await click(detail.querySelector<HTMLButtonElement>(".storage-open")!);
+    expect(document.querySelector(".storage-breakdown")?.textContent).toContain("%");
+    await click(document.querySelector<HTMLButtonElement>(".storage-dialog .modal-title button")!);
+    await click(detail.querySelector<HTMLButtonElement>(".cloud-choice")!);
+    await click(button("gemini-pro"));await click(button("High"));await click(button("Save"));
+    expect(write).toHaveBeenCalledWith({exec:{account_id:"oauth_google",model:"gemini-pro",thinking:"high"}});
   });
-  it("665 can override and follow the system chat model again",async()=>{
-    const api=useCloudFixture("pool");
-    await api.updateCloudPreferences({chat:{account_id:"key_studio",model:"preview-chat"}});
-    await render();await cloudDevice();
-    await click(titleButton("Default chat model"));
-    await click(button("Follow default"));
-    await click(button("Save"));
-    expect(await api.listCloudAgents()).toMatchObject({chat_inherited:true,chat:{model:"gemini-pro"}});
-    expect(document.querySelector(".cloud-accounts")?.textContent).toContain("Following default");
+  it("lists an offline cloud computer alone without inferring capacity or device actions",async()=>{
+    const fixture=createPreviewApi(storage,0,"empty");
+    const workspace=await fixture.load();
+    const cloud=workspace.nodes.find(node=>node.type==="cloud")!;
+    fixture.load=async()=>({...workspace,nodes:[{...cloud,online:false,cloud_storage:undefined,tools:[]}]});
+    bridge.apiOverride=fixture;
+    await render();await click(titleButton("Devices"));
+    expect(host.querySelectorAll(".device-row")).toHaveLength(1);
+    expect(host.querySelector(".device-status")?.textContent).toBe("Storage usage unavailable");
+    expect(host.querySelector(".cloud-computer")?.textContent).toContain("No platform recommendation");
+    expect(host.querySelector(".device-row .status-dot,.storage-open,.node-quick,.managed-cli,.agent-compact-row,.device-tool")).toBeNull();
   });
-  it("659 chooses ChatGPT and a key independently for execution without Google",async()=>{
-    const api=useCloudFixture("pool");
-    const id="oauth_openai-codex";
-    const chat={account_id:id,model:"openai-codex-fast"};
-    await api.updateCloudPreferences({chat});
-    const key={id:"key_studio"};
-    await render();await cloudDevice();
-    const exec=()=>document.querySelectorAll<HTMLButtonElement>(".cloud-choice")[1];
-    const field=(name:string)=>document.querySelector<HTMLSelectElement>(`[aria-label="${name}"]`)!;
-    await click(exec());
-    await change(field("Account"),id);
-    await change(field("Model"),"openai-codex-pro");
-    await change(field("Thinking"),"high");
-    await click(button("Save"));
-    expect(exec().textContent).toContain("openai-codex-pro");
-    await click(exec());
-    expect(field("Thinking").value).toBe("high");
-    await change(field("Account"),key.id);
-    await change(field("Model"),"preview-fast");
-    await click(button("Save"));
-    expect(await api.listCloudAgents()).toMatchObject({chat,exec:{account_id:key.id,model:"preview-fast"}});
-  });
-  it("keeps a draft through A-B-A and ignores a late failure from B",async()=>{
-    const api=useCloudFixture("pool");
-    const list=vi.spyOn(api,"listCloudAgents");
-    const models=api.cloudModels;
-    let reject!:()=>void;
-    const read=vi.spyOn(api,"cloudModels").mockImplementation((id,signal)=>id==="oauth_anthropic"?
-      new Promise((_,fail)=>{reject=()=>fail(Error("late"));}):models(id,signal));
-    await render();await cloudDevice();
-    await click(document.querySelector<HTMLButtonElement>(".cloud-choice")!);
-    const field=(name:string)=>document.querySelector<HTMLSelectElement>(`[aria-label="${name}"]`)!;
-    await change(field("Thinking"),"low");
-    await change(field("Account"),"oauth_anthropic");
-    expect(field("Model").disabled).toBe(true);
-    expect(field("Model").textContent).not.toContain("gemini");
-    await change(field("Account"),"oauth_google");
-    await act(async()=>reject());
-    expect(field("Thinking").value).toBe("low");
-    expect(field("Model").value).toBe("gemini-pro");
-    expect(document.querySelector(".cloud-picker .cloud-error")).toBeNull();
-    expect(list).toHaveBeenCalledTimes(1);
-    expect(read).toHaveBeenCalledTimes(2);
-  });
-  it.each([true,false])("blocks a missing model or unsupported saved level until corrected (%s)",async missing=>{
-    const api=useCloudFixture("pool");
-    vi.spyOn(api,"cloudModels").mockImplementation(async id=>({id,models:[{id:missing?"new":"gemini-pro",thinking:["low"]}]}));
-    await render();await cloudDevice();
-    await click(document.querySelector<HTMLButtonElement>(".cloud-choice")!);
-    expect(document.querySelector(".cloud-picker .cloud-error")?.textContent).toContain(missing?"Model gemini-pro":"Thinking level medium");
-    expect(button("Save").disabled).toBe(true);
-    if(missing)await change(document.querySelector('[aria-label="Model"]')!,"new");
-    else await change(document.querySelector('[aria-label="Thinking"]')!,"low");
-    expect(document.querySelector(".cloud-picker .cloud-error")).toBeNull();
-    expect(button("Save").disabled).toBe(false);
-  });
-  it("keeps the selection after failed save and locks edits while submitting",async()=>{
-    const api=useCloudFixture("pool");
-    let reject!:()=>void;
-    const save=vi.spyOn(api,"updateCloudPreferences").mockImplementationOnce(()=>new Promise((_,fail)=>{reject=()=>fail(Error("offline"));}));
-    await render();await cloudDevice();
-    await click(document.querySelector<HTMLButtonElement>(".cloud-choice")!);
-    await change(document.querySelector('[aria-label="Model"]')!,"gemini-fast");
-    await click(button("Save"));
-    expect([...document.querySelectorAll<HTMLSelectElement>(".cloud-picker select")].every(x=>x.disabled)).toBe(true);
-    await act(async()=>reject());
-    expect(document.querySelector<HTMLSelectElement>('[aria-label="Model"]')?.value).toBe("gemini-fast");
-    await click(button("Save"));
-    expect(save).toHaveBeenCalledTimes(2);
-    expect(document.querySelector(".cloud-picker")).toBeNull();
-  });
-
-  it.each(["pool","empty","unconfigured"] as const)("665 only offers shared choices, never personal credentials (%s)",async scenario=>{
-    useCloudFixture(scenario);
-    await render();await cloudDevice();
-    expect(document.querySelectorAll(".cloud-default")).toHaveLength(2);
-    expect(document.querySelector(".cloud-wizard,.cloud-add,.cloud-key,.cloud-login-card")).toBeNull();
-    await click(titleButton("Default chat model"));
-    expect(document.querySelector(".cloud-picker")?.textContent).not.toMatch(/API key|Add account|Sign in again/i);
-    if(scenario==="empty")expect(button("Save").disabled).toBe(true);
-  });
-  it("revalidates a model rejected by the server before allowing another save",async()=>{
-    const fixture=useCloudFixture("pool");
-    vi.spyOn(fixture,"updateCloudPreferences").mockRejectedValueOnce(new RemoteRequestError("private",409,undefined,"INVALID_CLOUD_SELECTION"));
-    const models=vi.spyOn(fixture,"cloudModels");
-    await render();await cloudDevice();
-    await click(document.querySelector<HTMLButtonElement>(".cloud-choice")!);
-    models.mockResolvedValueOnce({id:"oauth_google",models:[{id:"new-model"}]});
-    await click(button("Save"));
-    expect(models).toHaveBeenLastCalledWith("oauth_google",expect.anything(),true);
-    expect(button("Save").disabled).toBe(true);
-    expect(document.querySelector(".cloud-error")?.textContent).toContain("unavailable");
+  it("keeps the MCP rail available without a cloud node",async()=>{
+    const fixture=createPreviewApi(storage);
+    const workspace=await fixture.load();
+    fixture.load=async()=>({...workspace,nodes:[]});
+    bridge.apiOverride=fixture;
+    await render();
+    await click(titleButton("MCP servers"));
+    expect(document.querySelector(".mcp-dialog")).toBeTruthy();
   });
   it("665 saves a Pai override including thinking and restores inheritance",async()=>{
-    const fixture=useCloudFixture("pool");
+    const fixture=createPreviewApi(storage,0,"pool");
+    bridge.apiOverride=fixture;
     const updates=vi.spyOn(fixture,"mutate");
     await render();
     const panel=await openDetails("en");
-    expect(panel.querySelectorAll(".cloud-choice")).toHaveLength(1);
     const choice=()=>panel.querySelector<HTMLButtonElement>(".cloud-choice")!;
     await click(choice());
-    await change(document.querySelector('dialog [aria-label="Account"]')!,"oauth_google");
-    await change(document.querySelector('dialog [aria-label="Model"]')!,"gemini-pro");
-    await change(document.querySelector('dialog [aria-label="Thinking"]')!,"high");
-    await click(button("Save"));
+    await click(button("gemini-pro"));await click(button("High"));await click(button("Save"));
     expect(choice().textContent).toContain("gemini-pro");
-    await click(choice());
-    await click(button("Follow default",document.querySelector(".cloud-picker")!));
-    await click(button("Save"));
-    expect(choice().textContent).toContain("Follow default");
+    await click(choice());await click(button("Follow platform recommendation"));await click(button("Save"));
     expect(updates.mock.calls.flatMap(([action])=>action.type==="bot.profile"?[action.patch]:[]))
       .toEqual([{chat:{account_id:"oauth_google",model:"gemini-pro",thinking:"high"}},{chat:null}]);
   });
-
 });
 
 describe("remote browser silent SSO", () => {
@@ -994,14 +891,11 @@ describe("scheduled tasks", () => {
     const mobile = () => [...host.querySelectorAll<HTMLButtonElement>(".mobile-nav button")];
     expect(mobile().map(b=>b.textContent)).toEqual(["Chats","Tasks","Devices","Search","Me"]);
     await click(mobile()[4]);
-    expect([...host.querySelectorAll(".profile-link")].map(b=>b.textContent)).toEqual(["Projects","Skills","Secrets","MCP servers"]);
+    expect([...host.querySelectorAll(".profile-link")].map(b=>b.textContent)).toEqual(["Projects","Skills","MCP servers","Secrets"]);
     expect(host.querySelector(".profile-identity")?.getAttribute("aria-label")).toBe("Account Center");
     expect(host.querySelector(".profile-page .user-avatar-trigger")).toBeNull();
     expect(host.querySelector(".profile-identity")?.parentElement?.querySelector(".cloud-storage")).toBeNull();
-    expect(host.querySelector(".pai-engine-entry .storage-legend")?.textContent).toMatch(/Pais .*Tasks .*Free .*Total /);
-    await click(host.querySelector<HTMLElement>(".pai-engine-entry .storage-legend")!);
-    expect(document.querySelector(".pai-engine-dialog .storage-legend")?.textContent).toBe(host.querySelector(".pai-engine-entry .storage-legend")?.textContent);
-    await click(document.querySelector<HTMLButtonElement>(".pai-engine-dialog .modal-title button")!);
+    expect(host.querySelector(".pai-engine-entry,.region-zone,.cloud-storage")).toBeNull();
     expect(host.querySelector(".profile-page > .profile-card:last-child")?.textContent).toBe("Sign out");
     await click(mobile()[1]);
  const link = [...host.querySelectorAll<HTMLButtonElement>(".task-filters button")].find(b=>b.textContent==="Schedules")!;
@@ -1258,7 +1152,8 @@ describe("workspace title bar", () => {
       expect(button.querySelector("svg")?.getAttribute("width")).toBe("18");
     }
     const buttons = rail.querySelectorAll(".rail-button");
-    expect(buttons).toHaveLength(6);
+    expect(buttons).toHaveLength(7);
+    expect(buttons[5].getAttribute("aria-label")).toBe(lang==="zh"?"MCP 服务":"MCP servers");
     expect(rail.querySelector('button[aria-label="连接器"],button[aria-label="Connectors"]')).toBeNull();
     for (const button of buttons) {
       expect(button.querySelector("svg")?.getAttribute("width")).toBe("18");
@@ -1638,7 +1533,7 @@ describe("workspace title bar", () => {
     expect(menu.querySelector(".account-identity strong")?.textContent).toBe("开发派派");
     expect(menu.querySelector(".account-identity small")?.textContent).toBe("preview@skiff.local");
     expect(menu.querySelector(".menu-divider")).toBeTruthy();
-    expect([...menu.querySelectorAll(".account-options button")].map(b=>b.textContent)).toEqual(["账号中心","派派引擎","密钥","MCP 服务","设置","退出登录"]);
+    expect([...menu.querySelectorAll(".account-options button")].map(b=>b.textContent)).toEqual(["账号中心","密钥","设置","退出登录"]);
     expect(menu.querySelector(".pai-engine-header, .cloud-storage")).toBeNull();
     await click([...menu.querySelectorAll<HTMLButtonElement>("button")].find(b=>b.textContent==="设置")!);
     const themeSelect=document.querySelector<HTMLSelectElement>('.settings-dialog select[aria-label="外观"]')!;
@@ -1943,7 +1838,7 @@ describe("composer toolbar", () => {
     expect(host.textContent).not.toContain("Historical switch");
     expect(host.querySelector('[data-message-id="old-switch"]')).toBeNull();
     await openDetails();
-    expect(document.querySelector(".bot-panel")!.textContent).not.toMatch(/对话模型|智能体|思考/);
+    expect(document.querySelector(".bot-panel")!.textContent).not.toMatch(/智能体/);
     expect((await api.load()).sessions.find(s=>s.session_id===chat.session_id)?.messages).toEqual(chat.messages);
   });
   it("surfaces a safe platform-unavailable error and keeps the draft", async () => {
@@ -3011,14 +2906,16 @@ it("uses the system for favicon and the effective app theme for branding, with n
   expect(localStorage.getItem("skiff.appIconVariant")).toBe("dark");
 });
 
-it("keeps Pai Engine and temporary browsers out of the physical device list", async () => {
+it("pins the cloud computer without a status dot and excludes temporary browsers", async () => {
   localStorage.setItem("skiff.language","en");
   await render();
   await click(titleButton("Devices"));
   const rows = [...host.querySelectorAll(".context-sidebar .device-node-card")];
   const names = rows.map(row => row.querySelector("strong")!.textContent!);
   expect(names.indexOf("Android")).toBeGreaterThanOrEqual(0);
-  expect(names).not.toContain("Pai Engine");
+  expect(names[0]).toBe("Cloud Computer");
+  expect(rows[0].textContent).toContain(" / ");
+  expect(rows[0].querySelector(".status-dot")).toBeNull();
   expect(names).not.toContain("Safari · iPad");
   expect(rows[0].classList.contains("selected")).toBe(true);
 });
@@ -3028,15 +2925,12 @@ it("shows remote working folders read-only without duplicate detail headers or l
   await click(titleButton("设备"));
   const devices=[...host.querySelectorAll(".device-node-card")];
   const labels = devices.map(row => row.querySelector("strong")!.textContent!);
-  expect(labels).toEqual([...labels].sort((a,b) => a.localeCompare(b,"zh",{numeric:true})));
-  expect(labels).not.toContain("派派引擎");
-  await click(titleButton("用户菜单"));
-  await click(document.querySelector<HTMLButtonElement>(".pai-engine-entry")!);
-  const usage = document.querySelector(".pai-engine-dialog .cloud-storage")!;
-  await click(document.querySelector<HTMLButtonElement>(".pai-engine-dialog .modal-title button")!);
+  expect(labels[0]).toBe("云电脑");
+  expect(labels.slice(1)).toEqual(labels.slice(1).sort((a,b)=>a.localeCompare(b,"zh",{numeric:true})));
+  const usage = host.querySelector(".cloud-computer .cloud-storage")!;
   expect(usage.querySelectorAll(".cloud-storage-track > span")).toHaveLength(3);
   expect(usage.textContent).toMatch(/派派 .*任务 .*闲置 .*共 /);
-  for(const row of devices){
+  for(const row of devices.slice(1)){
     expect(row.querySelector(".linear-pill,.node-metrics-line")).toBeNull();
     expect(row.querySelector(".node-card-heading strong")).not.toBeNull();
     expect(row.querySelector(".device-status")!.textContent).toMatch(/^(正在执行|待命|离线)$/);

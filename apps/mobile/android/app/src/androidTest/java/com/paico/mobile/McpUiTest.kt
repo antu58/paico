@@ -88,14 +88,12 @@ class McpUiTest {
             }
         }
         compose.waitUntil(10_000) { !model.busy }
-        if (compose.onAllNodesWithTag("tablet-user-menu-trigger").fetchSemanticsNodes().isNotEmpty()) {
-            compose.onNodeWithTag("tablet-user-menu-trigger").performClick()
-            compose.onNodeWithTag("tablet-user-Settings").performClick()
-        } else compose.onNodeWithTag("nav-Me").performClick()
-        await("entry")
-        node("entry").performScrollTo()
+        val wide = compose.onAllNodesWithTag("tablet-user-menu-trigger").fetchSemanticsNodes().isNotEmpty()
+        if (!wide) compose.onNodeWithTag("nav-Me").performClick()
+        val entry = compose.onNodeWithTag(if (wide) "rail-Mcp" else "me-entry-Mcp")
+        if (!wide) entry.performScrollTo()
         if (only == null) shot("entry")
-        node("entry").performClick()
+        entry.performClick()
         await("error")
         click("retry")
         await("add")

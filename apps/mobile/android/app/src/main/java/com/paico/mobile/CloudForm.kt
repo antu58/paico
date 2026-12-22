@@ -1,27 +1,15 @@
 package com.paico.mobile
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.SecureFlagPolicy
-import com.google.gson.JsonObject
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.ensureActive
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -68,32 +56,4 @@ internal fun CloudForm(model: AppModel, title: String, close: () -> Unit, valid:
             else Text(model.t("保存", "Save"))
         }
     }, content = fields)
-}
-
-@Composable
-internal fun CloudMenu(label: String, value: String?, tag: String, options: List<String>, enabled: Boolean = true, loading: Boolean = false,
-                       accounts: List<CloudAccount> = emptyList(), account: CloudAccount? = null, choose: (Int) -> Unit) {
-    val active = enabled && !loading && options.isNotEmpty()
-    var expanded by remember(active, options) { mutableStateOf(false) }
-    Box {
-        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).background(linear.raised, LinearTokens.md)
-            .testTag(tag).clickable(active) { expanded = true }.padding(horizontal = 12.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(label, color = linear.muted, style = MaterialTheme.typography.bodySmall)
-            Row(Modifier.weight(1f), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
-                EngineBrand(account?.takeUnless { it.key }?.provider, Modifier.padding(end = 6.dp))
-                Text(value ?: "—", textAlign = TextAlign.End, color = if (active) linear.ink else linear.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            if (loading) CircularProgressIndicator(Modifier.size(16.dp), color = linear.muted, strokeWidth = 2.dp)
-            else if (active) Text("⌄", color = linear.muted)
-        }
-        LinearDropdownMenu(expanded && active, { expanded = false }) {
-            options.forEachIndexed { index, item ->
-                val option = accounts.getOrNull(index)
-                LinearDropdownItem(item, { expanded = false; choose(index) },
-                    selected = if (option == null) value == item else account?.id == option.id,
-                    leadingIcon = if (option == null || option.key) null else ({ EngineBrand(option.provider) }))
-            }
-        }
-    }
 }

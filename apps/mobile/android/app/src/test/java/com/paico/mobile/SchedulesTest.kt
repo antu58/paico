@@ -7,6 +7,16 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SchedulesTest {
+    @Test fun systemZoneForNewTasksDoesNotRescheduleExistingOnes() {
+        val zone = requireNotNull(systemZone())
+        val snapshot = json("profile" to json("user_id" to "fixture", "preferred_timezone" to zone),
+            "schedules" to listOf(json("id" to "current"), json("id" to "old", "timezone" to "America/Los_Angeles")))
+        val loaded = mergeWorkspace(Workspace(), snapshot)
+        assertEquals(listOf(zone, "America/Los_Angeles"), loaded.schedules.map { it.timezone })
+        val changed = mergeWorkspace(loaded, json("profile" to json("user_id" to "fixture", "preferred_timezone" to "Europe/Paris")))
+        assertEquals(loaded.schedules, changed.schedules)
+    }
+
     @Test fun localizedFailureSummary() {
         val raw = "模型服务暂时不可用 / Model service unavailable"
         assertEquals("模型服务暂时不可用，请稍后重试。", scheduleFailure(raw, false))
@@ -38,7 +48,7 @@ class SchedulesTest {
 
     @Test fun navigationStatusLimitsAndEmptyState() {
         assertEquals(listOf(Page.Bots, Page.Tasks, Page.Nodes, Page.Search, Page.Me), primaryPages)
-        assertEquals(listOf(Page.Bots, Page.Tasks, Page.Projects, Page.Skills, Page.Nodes, Page.Me), railPages)
+        assertEquals(listOf(Page.Bots, Page.Tasks, Page.Projects, Page.Skills, Page.Mcp, Page.Nodes, Page.Me), railPages)
         assertFalse(showBottomNavigation(false, Page.Schedules, false))
         assertFalse(showBottomNavigation(true, Page.Schedules, false))
         val active = ScheduledTask("active", enabled = true, status = "active")

@@ -352,7 +352,7 @@ struct Node: Codable, Identifiable, Equatable {
     var node_update: NodeUpdate? = nil
     var auto_update: Bool? = nil
     var update_status: String? = nil
-    var supportsClientUpdate: Bool { type == "desktop" && owned == true && node_update?.self_update == true }
+    var supportsClientUpdate: Bool { !isCloud && type == "desktop" && owned == true && node_update?.self_update == true }
     var updating: Bool { ![nil, "current", "failed"].contains(update_status) }
     var canUpdateClient: Bool { supportsClientUpdate && online && !updating && !managedCLIs.contains(where: \.running) }
     var clientUpdateAvailable: Bool {
@@ -392,7 +392,7 @@ struct Node: Codable, Identifiable, Equatable {
     var trimmedAlias: String { (alias ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
     var displayName: String { trimmedAlias.isEmpty ? name : trimmedAlias }
     func localizedDisplayName(chinese: Bool) -> String {
-        if isCloud { return chinese ? "派派引擎" : "Pai Engine" }
+        if isCloud { return chinese ? "云电脑" : "Cloud Computer" }
         return displayName
     }
     var hasDistinctAlias: Bool { !trimmedAlias.isEmpty && trimmedAlias != name }
@@ -430,7 +430,7 @@ struct Node: Codable, Identifiable, Equatable {
     }
     var isCloud: Bool { kind == "cloud" || device_type == "cloud" || node_id == "cloud" }
     // MCP capability objects are reserved by the backend; this release does not invoke them.
-    var type: String { device_type ?? (isCloud ? "cloud" : "server") }
+    var type: String { isCloud ? "cloud" : device_type ?? "server" }
     var symbol: String {
         switch type {
         case "cloud": "cloud"
@@ -445,9 +445,9 @@ struct Node: Codable, Identifiable, Equatable {
         owned == true && !isCloud && !isBrowser && !id.hasPrefix("browser-") && supports_file_transfer == true &&
         (device_type == "desktop" || device_type == "server")
     }
-    var canTransfer: Bool { !isBrowser && online && owned == true && supports_file_transfer == true }
-    var canTerminal: Bool { !isBrowser && online && owned == true && supports_terminal == true }
-    var canDesktop: Bool { !isBrowser && online && owned == true && supports_remote_desktop == true }
+    var canTransfer: Bool { !isCloud && !isBrowser && online && owned == true && supports_file_transfer == true }
+    var canTerminal: Bool { !isCloud && !isBrowser && online && owned == true && supports_terminal == true }
+    var canDesktop: Bool { !isCloud && !isBrowser && online && owned == true && supports_remote_desktop == true }
     var id: String { node_id }
 }
 enum NodeDeletionProtection: Equatable {
@@ -455,7 +455,7 @@ enum NodeDeletionProtection: Equatable {
     @MainActor func message(_ p: Preferences) -> String {
         switch self {
         case .browser: p.text("浏览器临时设备不可删除。", "Temporary browser devices cannot be deleted.")
-        case .cloud: p.text("派派引擎受保护，不可删除。", "Pai Engine is protected and cannot be deleted.")
+        case .cloud: p.text("云电脑受保护，不可删除。", "Cloud Computer is protected and cannot be deleted.")
         case .busy: p.text("设备有活动任务或未完成的文件传输，完成后才能删除。", "This device has active tasks or unfinished file transfers. Wait for them to finish before deleting.")
         case .missing: p.text("该设备已不存在。", "This device no longer exists.")
         }
@@ -2230,7 +2230,7 @@ struct Workspace: Equatable {
     }
     var projectNodes: [Node] { nodes.filter { !$0.isBrowser } }
     func isProjectNodeAllowed(_ id: String) -> Bool { !id.hasPrefix("browser-") && !nodes.contains { $0.id == id && $0.isBrowser } }
-    var physicalNodes: [Node] { nodes.filter { !$0.isCloud && $0.isOwnedPersistentDevice } }
+    var listedDevices: [Node] { nodes.filter { $0.isCloud ? $0.owned != false && !$0.isBrowser : $0.isOwnedPersistentDevice } }
     var visibleNodes: [Node] { nodes.filter(\.visible) }
     func hasStructuredTasks(for project: Project) -> Bool {
         project.tasks != nil || tasks != nil
@@ -2291,7 +2291,7 @@ struct Workspace: Equatable {
         ], updated_at: iso.string(from: now))
         var sharedAgyQuota = agyQuota
         sharedAgyQuota.scope = "shared"
-        w.nodes = [.init(node_id: "cloud", name: "派派引擎", online: true, engines: ["codex", "agy"],
+        w.nodes = [.init(node_id: "cloud", name: t("云电脑", "Cloud Computer"), online: true, engines: ["codex", "agy"],
                          device_type: "cloud", owned: true,
                          agents: [.init(id: "cloud-codex", engine: "codex", name: "Codex", ready: true),
                                   .init(id: "cloud-agy", engine: "agy", name: "Agy", ready: true, quota: sharedAgyQuota, model: "agy-standard", thinking: "medium")],

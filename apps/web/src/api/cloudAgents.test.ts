@@ -14,15 +14,46 @@ it("665 limits the workspace client to provider reads and preference updates",as
     expect(init.cache).toBe("no-store");
     expect(init.redirect).toBe("error");
     requests.push([init.method!,path,init.body?JSON.parse(String(init.body)):undefined]);
-    return Response.json({});
+    return init.method==="PATCH"?new Response(null,{status:204}):Response.json({});
   });
   const {createRemoteApi}=await import("./remote");
   const api=createRemoteApi("");
   for(const method of ["startCloudLogin","createCloudAccount","discoverCloudModels","deleteCloudAgent"])expect(api).not.toHaveProperty(method);
   await api.listCloudAgents();
   await api.cloudModels("oauth_google");
+  await api.cloudModels("key_demo",undefined,true);
+  const exec={account_id:"oauth_google",model:"gemini-pro",thinking:"high"};
+  await api.updateCloudPreferences({exec});
   await api.updateCloudPreferences({exec:null});
-  expect(requests).toEqual([["GET","/api/v1/cloud/agents",undefined],["GET","/api/v1/cloud/agents?account_id=oauth_google",undefined],["PATCH","/api/v1/cloud/preferences",{exec:null}]]);
+  expect(requests).toEqual([
+    ["GET","/api/v1/cloud/agents",undefined],
+    ["GET","/api/v1/cloud/agents?account_id=oauth_google",undefined],
+    ["GET","/api/v1/cloud/agents?account_id=key_demo&refresh=1",undefined],
+    ["PATCH","/api/v1/cloud/preferences",{exec}],
+    ["PATCH","/api/v1/cloud/preferences",{exec:null}],
+  ]);
+});
+
+it("writes only the chosen Pai chat override or null, never a personal default",async()=>{
+  authenticate();
+  const writes:unknown[]=[];
+  vi.stubGlobal("fetch",async(path:string,init:RequestInit)=>{
+    if(init.method==="PATCH"){
+      expect(init.cache).toBe("no-store");
+      writes.push([path,JSON.parse(String(init.body))]);
+      return Response.json({id:"demo"});
+    }
+    if(path==="/api/me")return Response.json({user_id:"fixture",subject:"fixture"});
+    if(path==="/api/v1/bot-avatars")return Response.json([]);
+    expect(path).toBe("/api/v1/workspace?message_limit=48");
+    return Response.json({});
+  });
+  const {createRemoteApi}=await import("./remote");
+  const api=createRemoteApi("");
+  const chat={account_id:"oauth_google",model:"gemini-pro",thinking:"low"};
+  await api.mutate({type:"bot.profile",bot_id:"demo",patch:{chat}});
+  await api.mutate({type:"bot.profile",bot_id:"demo",patch:{chat:null}});
+  expect(writes).toEqual([["/api/v1/bots/demo",{chat}],["/api/v1/bots/demo",{chat:null}]]);
 });
 
 it("distinguishes omitted cloud_setup on a delta from an explicit clear and handles older snapshots",async()=>{

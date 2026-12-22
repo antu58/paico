@@ -208,6 +208,7 @@ extension AppState {
         session = nil; identityProfile = nil; endpoint = RemoteWorkspaceRepository(); challengeIdentifier = ""; loginRetryAfter = nil
         workspace = Workspace()
 
+        zoneSync = nil
         cloudRefresh += 1
 
         liveChatStreams = LiveChatStreams()
@@ -268,6 +269,34 @@ extension AppState {
         let repo = repository
         return try? await avatarCache.data(filename: filename) { try await repo.avatarBytes(fileID: fileID, filename: filename) }
     }
+    static func validZone(_ zone: String) -> Bool {
+        zone == "UTC" || zone == "GMT" || (zone.contains("/") && TimeZone(identifier: zone) != nil)
+    }
+    static func usageQuery(days: Int, zone: String = TimeZone.autoupdatingCurrent.identifier) -> [String: String] {
+        var fields = ["days": String(days)]
+        if validZone(zone) { fields["tz"] = zone }
+        return fields
+    }
+
+    func syncSystemTimeZone(_ zone: String = TimeZone.autoupdatingCurrent.identifier) async {
+        guard sceneActive, !preview, let session, let account = workspace.account?.user_id, Self.validZone(zone) else { return }
+        let running = zoneSync?.owner == account
+        zoneSync = (account, zone)
+        guard !running else { return }
+        defer { if zoneSync?.owner == account { zoneSync = nil } }
+        // A system change during a write supersedes it. Coalesce identical foreground notifications.
+        while let pending = zoneSync, pending.owner == account {
+            var profile = workspace.profile
+            if profile == nil { profile = try? await repository.userProfile() }
+            guard !Task.isCancelled, sceneActive, self.session == session, workspace.account?.user_id == account,
+                  profile?.user_id == account, let latest = zoneSync?.latest, profile?.preferred_timezone != latest,
+                  let result = try? await repository.updateRegion(.timezone(latest)),
+                  self.session == session, workspace.account?.user_id == account, result.user_id == account else { return }
+            if workspace.profile == profile || workspace.profile == nil { workspace.profile = result }
+            if zoneSync?.latest == latest { return }
+        }
+    }
+
     func changeRegion(_ change: RegionChange) async {
         guard !savingRegion, signedIn, let account = workspace.account?.user_id else { return }
         savingRegion = true

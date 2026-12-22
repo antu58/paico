@@ -1182,11 +1182,9 @@ private fun MemberDetails(
                 } else {
                     MemberProfileFields(model, member, deleteMember)
                     HorizontalDivider(color = linear.border)
-                    if (model.workspace.cloudSetup != null) {
-                        Heading(model.t("对话模型", "Chat model"))
-                        CloudChoice(model, model.t("此派派", "This Pai"), member.chat, bot = member.id)
-                        HorizontalDivider(color = linear.border)
-                    }
+                    Heading(model.t("对话模型", "Chat model"))
+                    CloudChoice(model, member.chat, member.id)
+                    HorizontalDivider(color = linear.border)
                     MemberConnectors(model, member)
                     HorizontalDivider(color = linear.border)
                     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {

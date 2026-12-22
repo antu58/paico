@@ -25,7 +25,7 @@ import { quotaErrorMessage, quotaExceededCode } from "./cloudStorage";
 import { adjustPreviewStorage, previewAttachmentIds, previewBlobStore, releasePreviewAttachments, type PreviewWorkspace } from "./previewAttachments";
 import { attachmentErrorMessage, imageMimeTypes, maxAttachmentBytes, maxMessageAttachments, maxMessageImageBytes } from "./attachments";
 import {canonicalAvatarId, ellaAvatarId, mascotAvatars, unusedAvatar} from "./avatars";
-import {previewAgentProbes, isReadyAgent, supportedAgents, supportedLevels} from "./agentModels";
+import {previewAgentProbes, supportedAgents} from "./agentModels";
 import { previewSeed, previewRecommendedSkills, previewReferenceContent, nextPreviewRun } from "./seed";
 import { canHideEmptyChat, decisionRef, emptySession, isActiveWorker, matchesDecision, matchesWorkspaceAction, sessionWorkers } from "./sessions";
 import type { WorkspaceEvent } from "./notifications";
@@ -149,7 +149,7 @@ export function previewStage2(lang:"zh"|"en"):PreviewWorkspace {
   ];
   const collaborationSessions=collaborations.map(c=>({...emptySession(c.target_session_id,c.to_bot_id,c.title),collaboration_id:c.id,source_bot_id:bot_id,updated_at:at,last_message_at:at,last_message_preview:c.title}));
   const ownerWorker={worker_id:run.id,session_id,task_id:webTasks[0].id,node_id:node.node_id,bot_id,title:webTasks[0].title,agent_id:"agent-mac-codex",status:"running" as const,progress:0,progress_known:false,detail:run.summary};
-  const layoutWorker=activity("worker-web","device_run",t("梳理前端工作台结构","Review the workspace layout"),"running",{task_id:"task-preview-docs",activity_id:"worker-web",session_id:"session-launch",node_id:"node-cloud",node_name:t("派派引擎","Pai Engine")});
+  const layoutWorker=activity("worker-web","device_run",t("梳理前端工作台结构","Review the workspace layout"),"running",{task_id:"task-preview-docs",activity_id:"worker-web",session_id:"session-launch",node_id:"node-cloud",node_name:t("云电脑","Cloud Computer")});
   webTasks[2].activities.push(layoutWorker);
   return {...s,task_code_next:11,workers:[...s.workers,ownerWorker],sessions:[...s.sessions,session,cancelSession,...collaborationSessions],collaborations,tasks:[...webTasks,...serverTasks],
     closed_project_tasks:[task(5,"task-preview-history","project-web",t("完成任务接口接入","Connect task endpoints"),t("接口和数据契约已验证。","API and data contracts verified."),"done")],
@@ -461,7 +461,7 @@ export function reduceWorkspace(s: Workspace, a: Action, lang: "zh" | "en" = "zh
       return {...s,nodes:upsert(s.nodes,{...a.node,alias:existing?.alias??a.node.alias??""},"node_id")};
     }
     case "node.auto-update":
-      return {...s,nodes:s.nodes.map(n=>n.node_id===a.node_id && n.owned && n.node_update?.self_update ? {...n,auto_update:a.enabled} : n)};
+      return {...s,nodes:s.nodes.map(n=>n.node_id===a.node_id && n.type!=="cloud" && n.owned && n.node_update?.self_update ? {...n,auto_update:a.enabled} : n)};
     case "node.rename": {
       const node=s.nodes.find(n=>n.node_id===a.node_id);
       if (!node || node.owned===false || node.ephemeral || node.device_type==="browser")
@@ -482,14 +482,14 @@ export function reduceWorkspace(s: Workspace, a: Action, lang: "zh" | "en" = "zh
     }
     case "node.default-worker": {
       const node=s.nodes.find(n=>n.node_id===a.node_id);
-      if(!node||node.supports_agents===false || (a.engine && !node.agents.some(agent=>agent.kind===a.engine&&(node.type==="cloud"?isReadyAgent(agent):agent.enabled))))
+      if(!node||node.type==="cloud"||node.supports_agents===false || (a.engine && !node.agents.some(agent=>agent.kind===a.engine&&agent.enabled)))
         throw Error("请选择该设备已启用的 Agent");
       return {...s,nodes:s.nodes.map(n=>n===node?{...n,default_worker_engine:a.engine}:n)};
     }
     case "node.agent.enable": {
       const node=s.nodes.find(n=>n.node_id===a.node_id);
       if(!node||node.supports_agents===false)throw Error("该设备不支持 Agent");
-      if(node.type==="cloud")throw Error("派派引擎智能体由平台管理");
+      if(node.type==="cloud")throw Error("云电脑智能体由平台管理");
       const existing=node.agents.find(agent=>agent.kind===a.engine);
       const agents=existing?node.agents.map(agent=>agent===existing?{...agent,enabled:a.enabled}:agent):a.enabled?[...node.agents,{agent_id:uid("agent"),kind:a.engine,enabled:true}]:node.agents;
       return {...s,nodes:s.nodes.map(n=>n===node?{...n,agents,default_worker_engine:retainDefault(n,agents)}:n)};
@@ -497,26 +497,14 @@ export function reduceWorkspace(s: Workspace, a: Action, lang: "zh" | "en" = "zh
     case "node.agent.save": {
       const node=s.nodes.find(n=>n.node_id===a.node_id);
       if(!node||node.supports_agents===false)throw Error("该设备不支持 Agent");
-      const previous=node.agents.find(agent=>agent.agent_id===a.agent.agent_id);
+      if(node.type==="cloud")throw Error("云电脑智能体由平台管理");
       if (!thinkingLevels.includes(a.agent.thinking||"")) throw Error("思考强度无效");
-      const preferencesOnly=node.type==="cloud";
-      if (node.type==="cloud"&&!previous) throw Error("派派引擎智能体由平台管理");
-      if (preferencesOnly && previous && (
-        previous.name!==a.agent.name || previous.kind!==a.agent.kind || previous.command!==a.agent.command || previous.enabled!==a.agent.enabled
-      )) throw Error("仅允许设置模型与思考强度");
-      if(node.type==="cloud"&&previous&&a.agent.model){
-        const model=node.agent_probes?.find(p=>p.engine===previous.kind)?.models?.find(m=>m.id===a.agent.model);
-        if(!model)throw Error("请选择该智能体的模型");
-        const levels=supportedLevels(model);
-        if(a.agent.thinking&&!(levels.length?levels:["off"]).includes(a.agent.thinking))throw Error("思考强度无效");
-      }
-      const next=preferencesOnly&&previous?{...previous,model:a.agent.model,thinking:a.agent.thinking}:a.agent;
-      const agents=upsert(node.agents,next,"agent_id");
+      const agents=upsert(node.agents,a.agent,"agent_id");
       return {...s,nodes:s.nodes.map(n=>n===node?{...n,agents,default_worker_engine:retainDefault(n,agents)}:n)};
     }
     case "node.agent.delete": {
       const node=s.nodes.find(n=>n.node_id===a.node_id);
-      if(node?.type==="cloud")throw Error("派派引擎智能体由平台管理");
+      if(node?.type==="cloud")throw Error("云电脑智能体由平台管理");
       const agents=node?.agents.filter(x=>x.agent_id!==a.agent_id)||[];
       return {...s,nodes:s.nodes.map(n=>n===node?{...n,agents,default_worker_engine:retainDefault(n,agents)}:n)};
     }
@@ -1045,14 +1033,14 @@ export function createPreviewApi(
     chatResources: cloud.api.listCloudAgents,
     async triggerNodeUpdate(nodeId) {
       const state=load(), node=state.nodes.find(n=>n.node_id===nodeId);
-      if(!node?.online||!node.owned||!node.node_update?.self_update)throw Error("device offline or unavailable");
+      if(!node?.online||node.type==="cloud"||!node.owned||!node.node_update?.self_update)throw Error("device offline or unavailable");
       node.update_status="checking";
       save(state);listeners.forEach(listener=>listener());
       return {node_id:nodeId,status:"checking"};
     },
     async manageNodeCLI(nodeId,engine,action){
       const state=load(),node=state.nodes.find(n=>n.node_id===nodeId),row=node?.agent_probes?.find(p=>p.engine===engine);
-      if(!node?.online||!row?.managed)throw Error("Device offline");
+      if(!node?.online||node.type==="cloud"||!row?.managed)throw Error("Device offline");
       if(action==="cancel")delete row.progress;
       else if(action==="uninstall")Object.assign(row,{found:false,available:false,runnable:false,version:undefined,status:"not_installed"});
       else Object.assign(row,{found:true,version:row.latest_version||"1.0.0",status:row.available?"ready":"needs_login"});

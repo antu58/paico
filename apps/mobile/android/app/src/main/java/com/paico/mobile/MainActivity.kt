@@ -199,8 +199,14 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private val zoneReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: android.content.Context, intent: android.content.Intent) {
+            if (::model.isInitialized && intent.action == android.content.Intent.ACTION_TIMEZONE_CHANGED) model.syncSystemZone()
+        }
+    }
     override fun onStart() {
         super.onStart()
+        registerReceiver(zoneReceiver, android.content.IntentFilter(android.content.Intent.ACTION_TIMEZONE_CHANGED))
         val manager = getSystemService(android.net.ConnectivityManager::class.java)
         lastNetwork = manager.activeNetwork
         if (::model.isInitialized) model.setToolNetworkAvailable(lastNetwork != null)
@@ -219,6 +225,7 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         networkManager?.let { runCatching { it.unregisterNetworkCallback(networkCallback) } }
         networkManager = null
+        unregisterReceiver(zoneReceiver)
         super.onStop()
     }
 }
@@ -228,6 +235,7 @@ fun pageTitle(model: AppModel, page: Page) = when (page) {
     Page.Tasks -> model.t("任务", "Tasks")
     Page.Projects -> model.t("项目", "Projects")
     Page.Skills -> model.t("技能", "Skills")
+    Page.Mcp -> model.t("MCP 服务", "MCP servers")
     Page.Nodes -> model.t("设备", "Devices")
     Page.Search -> model.t("搜索", "Search")
     Page.Me -> model.t("我的", "Me")
@@ -290,6 +298,10 @@ fun PageGlyph(page: Page, size: Dp = 19.dp, tint: Color = LocalContentColor.curr
                 line(3.5f, 12f, 12f, 16.8f); line(12f, 16.8f, 20.5f, 12f)
                 line(3.5f, 16.6f, 12f, 21.4f); line(12f, 21.4f, 20.5f, 16.6f)
             }
+            Page.Mcp -> for (y in listOf(3f, 13.5f)) {
+                rect(2f, y, 20f, 7.5f, 2f)
+                drawCircle(tint, 1.1f * s, p(6.5f, y + 3.75f))
+            }
             Page.Nodes -> {
                 rect(3f, 3.5f, 18f, 12.5f, 2.2f)
                 line(12f, 16f, 12f, 20f)
@@ -322,7 +334,7 @@ fun PageGlyph(page: Page, size: Dp = 19.dp, tint: Color = LocalContentColor.curr
 }
 
 internal val primaryPages = listOf(Page.Bots, Page.Tasks, Page.Nodes, Page.Search, Page.Me)
-internal val railPages = listOf(Page.Bots, Page.Tasks, Page.Projects, Page.Skills, Page.Nodes, Page.Me)
+internal val railPages = listOf(Page.Bots, Page.Tasks, Page.Projects, Page.Skills, Page.Mcp, Page.Nodes, Page.Me)
 internal fun showBottomNavigation(wide: Boolean, page: Page, detail: Boolean) =
     !wide && page in primaryPages && !detail
 
@@ -421,6 +433,7 @@ internal fun AppShell(model: AppModel, fold: WorkspaceFold? = workspaceFold()) {
                                         Page.Tasks -> AllProjectTasksScreen(model)
                                         Page.Projects -> ProjectScreen(model, wide, windowWidth)
                                         Page.Skills -> SkillScreen(model, wide)
+                                        Page.Mcp -> McpScreen(model, back = if (wide) null else ({ model.page = Page.Me }))
                                         Page.Nodes -> NodeScreen(model, wide)
                                         Page.Search -> GlobalSearchScreen(model, wide)
                                         Page.Me -> MeScreen(model, wide)
@@ -1066,17 +1079,6 @@ private fun ProfilePreferences(model: AppModel, title: String) {
             LanguageGlyph(size = 18.dp)
         }
         ProfileDivider(icon = true)
-        val profile = model.workspace.profile
-        val zone = profile?.preferred_timezone.orEmpty()
-        val fallback = model.t("默认", "Default") + (profile?.default_timezone?.let { " · $it" } ?: "")
-        val zones = remember(zone, fallback) {
-            val options = linkedSetOf("UTC", "America/Los_Angeles", "Asia/Shanghai")
-            if (zone.isNotBlank()) options.add(zone)
-            options.addAll(java.time.ZoneId.getAvailableZoneIds().sorted())
-            listOf("" to fallback) + options.map { it to it.replace('_', ' ') }
-        }
-        ProfileChoice(model.t("时区", "Time zone"), zone, zones, model::changeTimezone) { TimeZoneGlyph() }
-        ProfileDivider(icon = true)
         ProfileChoice(model.t("外观", "Appearance"), model.display.appearance, listOf(
             Appearance.system to model.t("跟随系统", "System"),
             Appearance.light to model.t("浅色", "Light"),
@@ -1197,17 +1199,13 @@ private fun SignOutConfirmation(model: AppModel, close: () -> Unit) {
 internal fun TabletSettingsDialog(model: AppModel, close: () -> Unit) {
     var page by rememberSaveable { mutableStateOf(TabletSettingsPage.General) }
     var usageOpen by remember { mutableStateOf(false) }
-    var mcpOpen by remember { mutableStateOf(false) }
     var secretsOpen by remember { mutableStateOf(false) }
-    var engineOpen by rememberSaveable { mutableStateOf(false) }
     var accountOpen by rememberSaveable { mutableStateOf(false) }
     if (accountOpen) AccountCenter(model, true) { accountOpen = false }
     val privacy = page == TabletSettingsPage.Privacy
     fun back() {
         if (usageOpen) { usageOpen = false; return }
-        if (mcpOpen) { mcpOpen = false; return }
         if (secretsOpen) { secretsOpen = false; return }
-        if (engineOpen) { engineOpen = false; return }
         val previous = page.back()
         if (previous == null) close() else page = previous
     }
@@ -1222,9 +1220,7 @@ internal fun TabletSettingsDialog(model: AppModel, close: () -> Unit) {
             tonalElevation = 0.dp
         ) {
             if (usageOpen) TokenUsageScreen(model, ::back)
-            else if (mcpOpen) McpScreen(model, Modifier.fillMaxWidth(), ::back)
             else if (secretsOpen) SecretsScreen(model, ::back)
-            else if (engineOpen) NodeScreen(model, wide = false) { engineOpen = false }
             else Column(Modifier.fillMaxWidth().background(if (privacy) linear.floating else ProfileStyle.canvas)) {
                 LinearTopBar(
                     title = { Text(if (privacy) pageTitle(model, Page.Privacy) else model.t("设置", "Settings")) },
@@ -1241,12 +1237,9 @@ internal fun TabletSettingsDialog(model: AppModel, close: () -> Unit) {
                     if (privacy) PrivacyPolicyContent(model)
                     else {
                         ProfileHero(model) { accountOpen = true }
-                        PaiEngineEntry(model) { engineOpen = true }
                         TokenUsageEntry(model) { usageOpen = true }
                         ProfileCard(model.t("扩展", "Extensions")) {
                             SecretsEntry(model) { secretsOpen = true }
-                            ProfileDivider(icon = true)
-                            McpEntry(model) { mcpOpen = true }
                         }
                         ProfilePreferences(model, model.t("通用", "General"))
                         ProfileCard(model.t("关于", "About")) {
@@ -1320,45 +1313,6 @@ internal fun UploadTargetSetting(model: AppModel) {
 }
 
 @Composable
-private fun PaiEngineEntry(model: AppModel, open: () -> Unit) {
-    ProfileCard {
-        Column(Modifier.fillMaxWidth().testTag("pai-engine").clickable(onClick = open)) {
-            PaiEngineHeader(model)
-            HorizontalDivider(Modifier.padding(horizontal = 15.dp), color = ProfileStyle.separator)
-            Box(Modifier.padding(horizontal = 15.dp, vertical = 12.dp)) { CloudStorageUsage(model) }
-        }
-    }
-}
-
-@Composable
-private fun PaiEngineHeader(model: AppModel) {
-    val setup = model.workspace.cloudSetup
-    val count = setup?.loggedInCount ?: 0
-    val summary = if (count > 0) model.t("$count 个可用账号", "$count available") else ""
-    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
-        .padding(horizontal = 15.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        val tint = linear.secondary
-        Canvas(Modifier.size(20.dp)) {
-            val u = size.width / 20
-            drawRoundRect(tint, Offset(4*u,4*u), Size(12*u,12*u), CornerRadius(2*u), style = Stroke(1.5f*u))
-            drawRect(tint, Offset(8*u,8*u), Size(4*u,4*u), style = Stroke(1.5f*u))
-            for (i in listOf(7, 13)) for (edge in listOf(4, 16)) {
-                val end = if (edge == 4) 1 else 19
-                drawLine(tint, Offset(i*u,edge*u), Offset(i*u,end*u), 1.5f*u)
-                drawLine(tint, Offset(edge*u,i*u), Offset(end*u,i*u), 1.5f*u)
-            }
-        }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(model.t("派派引擎", "Pai Engine"), style = MaterialTheme.typography.titleSmall, color = linear.ink)
-            Text(summary.ifBlank { model.t("点击配置引擎", "Set up Pai Engine") }, color = linear.secondary,
-                style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        LinearChevronRight(color = linear.secondary, size = 14.dp)
-    }
-}
-
-@Composable
 fun MeScreen(model: AppModel, wide: Boolean = false) {
     var usageOpen by remember { mutableStateOf(false) }
     if (usageOpen) {
@@ -1366,24 +1320,13 @@ fun MeScreen(model: AppModel, wide: Boolean = false) {
         TokenUsageScreen(model) { usageOpen = false }
         return
     }
-    var mcpOpen by remember { mutableStateOf(false) }
     var secretsOpen by remember { mutableStateOf(false) }
-    if (mcpOpen) {
-        ReportDetailVisibility(true)
-        McpScreen(model) { mcpOpen = false }
-        return
-    }
     if (secretsOpen) {
         ReportDetailVisibility(true)
         SecretsScreen(model) { secretsOpen = false }
         return
     }
     var accountOpen by rememberSaveable { mutableStateOf(false) }
-    var engineOpen by rememberSaveable { mutableStateOf(false) }
-    if (engineOpen) {
-        NodeScreen(model, wide = false) { engineOpen = false }
-        return
-    }
     ReportDetailVisibility(accountOpen && !wide)
     if (accountOpen && !wide) {
         BackHandler { accountOpen = false }
@@ -1401,18 +1344,17 @@ fun MeScreen(model: AppModel, wide: Boolean = false) {
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 ProfileHero(model) { accountOpen = true }
-                PaiEngineEntry(model) { engineOpen = true }
                 TokenUsageEntry(model) { usageOpen = true }
                 ProfileCard(model.t("扩展", "Extensions")) {
                     if (!wide) {
                         MeEntry(model, pageTitle(model, Page.Projects), Page.Projects)
                         ProfileDivider(icon = true)
+                        MeEntry(model, pageTitle(model, Page.Skills), Page.Skills)
+                        ProfileDivider(icon = true)
+                        MeEntry(model, pageTitle(model, Page.Mcp), Page.Mcp)
+                        ProfileDivider(icon = true)
                     }
-                    MeEntry(model, pageTitle(model, Page.Skills), Page.Skills)
-                    ProfileDivider(icon = true)
                     SecretsEntry(model) { secretsOpen = true }
-                    ProfileDivider(icon = true)
-                    McpEntry(model) { mcpOpen = true }
                 }
                 if (!wide) ProfilePreferences(model, model.t("偏好设置", "Preferences"))
                 ProfileCard(model.t("关于", "About")) {

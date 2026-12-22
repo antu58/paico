@@ -18,8 +18,9 @@
 
 - 搜索历史消息，切换会话时保留输入中的草稿。
 - 从任务页新建个人任务或项目任务，关联、更换或解除项目；查看派派协作与设备动态，在原会话逐卡确认。
-- 「派派引擎」显示管理员设置的默认对话和云电脑执行模型。两项可分别选择可用账号、模型和思考强度，也可恢复「跟随默认」。
-- 在派派详情「信息」单独设置对话模型和思考强度。跟随默认时，优先采用个人设置，否则使用系统默认值。
+- 在「设备 → 云电脑」查看个人云空间、选择执行模型和思考强度、管理 GitHub 授权。执行模型默认跟随平台推荐。
+- 在派派详情「信息」单独设置对话模型和思考强度，未指定时跟随平台推荐。
+- MCP 服务与技能并列。手机从「我的 → 扩展」进入，平板宽屏从主导航进入。
 - 管理在线电脑的执行工具。
 - 发送图片和文件，为其他设备直传过来的文件选择保存目录。
 
@@ -56,9 +57,9 @@ adb pull "/sdcard/Download/paico-tests/${OUT##*/}" "$OUT/android"
 
 沿用上面的独立包与只读模拟器。用合成设备运行 `NodeScreenUiTest#remoteUpdatePreference` 和 `#clientUpdateConflict`，核对检查请求、自动更新偏好、断线和回滚。用 `ManageAgentsUiTest#managedCLI` 和 `CodexResetCardsUiTest` 验证菜单、查看和取消零兑换、确认单次、切号关闭、超时仅重查。手机窄屏放大字体，平板指定 `-e viewport tablet`，完成后恢复设置。JVM 选 `NodeTelemetryTest.manualClientUpdateEligibility` 和 `CodexResetCardsTest`。
 
-### 派派引擎与派派模型
+### 云电脑、派派模型与 MCP（686）
 
-按上面的定向截图步骤使用独立包、只读模拟器和唯一的 `runId`，切换宽度后恢复原值。选 `CloudPreferencesUiTest#separateSavedAccountAndModel` 验证双卡、切换和取消，`paiOverride665` 验证单派派思考强度和跟随默认，`failedExecutionSaveRequiresExplicitRetryAndLeavesChatAlone` 验证执行保存失败不影响对话。JVM 选 `CloudModelsTest`。
+按上面的定向截图步骤使用独立包、只读模拟器和唯一的 `runId`，切换宽度后恢复原值。选 `NodeScreenUiTest#cloudComputerNavigation` 验证手机和平板导航、容量、精简设置、无实体机及无云节点；`CloudPreferencesUiTest` 验证执行和单派派选择、清除、失效和重试；`McpUiTest#lightChinese` 验证独立管理；`DeviceToolsUiTest#offlineDeviceToolsMatrix` 验证模拟 GitHub 授权。JVM 选 `CloudModelsTest`、`AgentConfigurationTest`、`TokenUsageTest` 和 `SchedulesTest`，覆盖请求、云节点写保护、时区同步和已有任务时区保留。无需修改系统时区。
 
 ### 连续复制与顶部提示（664）
 

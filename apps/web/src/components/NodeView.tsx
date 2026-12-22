@@ -44,7 +44,6 @@ function DeviceDetail({
   cloudRevision = 0,
   onCloudProjection = () => {},
   mobile = false,
-  titledDialog = false,
   onUpdateAccepted,
 }: {
   node: Node;
@@ -57,7 +56,6 @@ function DeviceDetail({
   cloudRevision?: number;
   onCloudProjection?: CloudProjectionChange;
   mobile?: boolean;
-  titledDialog?: boolean;
   onUpdateAccepted?:()=>void;
 }) {
   const {show} = useToast();
@@ -139,13 +137,13 @@ function DeviceDetail({
     }
   }
   return (
-    <div className="detail-view">
-      {mobile&&<DetailHeader title={t("设备","Devices")} openList={openList} notificationEntry={notificationEntry}/>}
+    <div className={isCloud?"detail-view cloud-computer":"detail-view"}>
+      {mobile&&<DetailHeader title={isCloud?nodeDisplayName(node,lang):t("设备","Devices")} openList={openList} notificationEntry={notificationEntry}/>}
       <div className="detail-scroll node-detail-scroll">
         <div className="detail-inner">
           <ManagedNodeActions key={node.node_id} node={node} lang={lang} transferRevision={transferRevision} mutate={mutate} onUpdate={update.onUpdate} updateAvailable={update.updateAvailable}>
             {menu=><div className="node-detail-main">
-              {!titledDialog && <div className="detail-title-row node-title-row">
+              {!(mobile && isCloud) && <div className="detail-title-row node-title-row">
                 <h1>{nodeDisplayName(node,lang)}</h1>
                 {(writable||menu)&&<div className="node-title-actions">
                   {writable&&<div title={runnerLabel}><Toggle label={runnerLabel} checked={runnerState!.running} disabled={busy||state.offline} onChange={value=>void runner(value)}/></div>}
@@ -155,7 +153,7 @@ function DeviceDetail({
               <Section title={node.type==="cloud" ? t("个人云空间","Personal Cloud Space") : t("设备信息", "Device Info")}>
                 {node.type!=="cloud"&&node.alias?.trim()&&node.alias.trim()!==node.name&&<p className="device-original-name muted"><span>{t("原名称","Original name")}</span><span>{node.name}</span></p>}
                 {node.type==="cloud" ? <CloudStorage node={node} lang={lang}/> : <DeviceRuntime node={node} lang={lang}/>}
-                {update.notice}
+                {!isCloud && update.notice}
               </Section>
               {deviceType(node)==="desktop" && !node.ephemeral && node.owned!==false &&
                 <WorkingFoldersPanel key={node.node_id+":"+runnerState?.running} lang={lang} userId={state.account?.user_id ?? ""}

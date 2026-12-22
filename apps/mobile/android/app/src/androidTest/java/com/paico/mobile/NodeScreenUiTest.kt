@@ -47,11 +47,12 @@ class NodeScreenUiTest {
         }
     }
 
-    @Test fun paiEngineNavigation() {
+    @Test fun cloudComputerNavigation() {
         val model = ViewModelProvider(compose.activity)[AppModel::class.java]
         compose.waitUntil(10_000) { !model.loading && !model.busy }
         val preview = PreviewEndpoint(false, cloudMode = CloudPreviewMode.Managed)
         val empty = java.util.concurrent.atomic.AtomicBoolean(false)
+        val noCloud = java.util.concurrent.atomic.AtomicBoolean(false)
         val fixture = object : Endpoint by preview {
             override suspend fun request(path: String, method: String, body: com.google.gson.JsonObject?): com.google.gson.JsonElement {
                 val result = preview.request(path, method, body)
@@ -63,7 +64,7 @@ class NodeScreenUiTest {
                 if (path.substringBefore('?') == "/api/v1/workspace" && empty.get()) result.asJsonObject.apply {
                     val nodes = getAsJsonArray("nodes")
                     add("nodes", com.google.gson.JsonArray().apply {
-                        nodes.filter { it.asJsonObject.str("node_id") == "cloud" }.forEach { add(it) }
+                        nodes.filter { !noCloud.get() && it.asJsonObject.str("node_id") == "cloud" }.forEach { add(it) }
                     })
                 }
                 return result
@@ -74,48 +75,68 @@ class NodeScreenUiTest {
         fun tag(name: String) = compose.onNodeWithTag(name)
         fun shot(theme: Appearance, page: String) {
             compose.waitForIdle()
-            captureUxScreenshot("pai-engine-${theme.name}-$page")
+            captureUxScreenshot("686-${theme.name}-$page")
         }
-        for (theme in listOf(Appearance.light, Appearance.dark)) {
-            compose.runOnIdle { model.changeAppearance(theme); model.page = Page.Nodes }
+        val wide = compose.onAllNodesWithTag("tablet-user-menu-trigger").fetchSemanticsNodes().isNotEmpty()
+        for ((theme, language) in listOf(Appearance.light to Language.zh, Appearance.dark to Language.en)) {
+            val en = language == Language.en
+            compose.runOnIdle { model.changeAppearance(theme); model.changeLanguage(language); model.page = Page.Nodes }
             tag("node-row-demo-mac").assertIsDisplayed()
-            tag("node-row-cloud").assertDoesNotExist()
+            tag("node-row-cloud").assertIsDisplayed().assertTextContains(if (en) "used" else "已用", substring = true)
             tag("node-row-browser-preview").assertDoesNotExist()
+            tag("node-status-cloud").assertDoesNotExist()
+            tag("node-quick-cloud").assertDoesNotExist()
             shot(theme, "devices")
-            val wide = compose.onAllNodesWithTag("tablet-user-menu-trigger").fetchSemanticsNodes().isNotEmpty()
+            tag("node-row-cloud").performClick()
+            compose.waitUntil(8_000) { compose.onAllNodesWithTag("cloud-exec").fetchSemanticsNodes().isNotEmpty() }
+            tag("storage-breakdown").assertIsDisplayed()
+            tag("cloud-chat").assertDoesNotExist()
+            tag("manage-agents").assertDoesNotExist()
+            tag("node-more-menu").assertDoesNotExist()
+            tag("me-entry-Mcp").assertDoesNotExist()
+            shot(theme, "detail")
+            tag("storage-view").performClick()
+            tag("cloud-close").performClick()
+            tag("cloud-exec").performScrollTo().performClick()
+            tag("cloud-model-oauth_google-gemini-pro").performClick()
+            tag("thinking-high").performClick()
+            shot(theme, "models")
+            tag("cloud-close").performClick()
             if (wide) {
+                tag("rail-Mcp").assertIsDisplayed()
                 tag("tablet-user-menu-trigger").performClick()
                 tag("tablet-user-Settings").performClick()
-            } else compose.runOnIdle { model.page = Page.Me }
-            tag("pai-engine").assertIsDisplayed().assertTextContains("闲置 ", substring = true)
-            tag("secrets-entry").assertTextContains("密钥")
+            } else {
+                compose.onNodeWithContentDescription(if (en) "Back" else "返回").performClick()
+                tag("nav-Me").performClick()
+                tag("me-entry-Mcp").assertIsDisplayed()
+            }
+            tag("pai-engine").assertDoesNotExist()
+            compose.onNodeWithText(if (en) "Time zone" else "时区").assertDoesNotExist()
+            tag("secrets-entry").assertIsDisplayed()
             shot(theme, "me")
-            if (!wide) tag("upload-target-picker").performScrollTo().assertTextContains("个人云空间")
-            shot(theme, "preferences")
-            tag("pai-engine").performScrollTo().performClick()
-            compose.waitUntil(8_000) { compose.onAllNodesWithTag("cloud-add-agent").fetchSemanticsNodes().isNotEmpty() }
-            tag("storage-breakdown").assertIsDisplayed()
-            shot(theme, "engine")
-            tag("cloud-add-agent").performScrollTo()
-            tag("cloud-refresh-codex").performScrollTo()
-            tag("cloud-refresh-claude").performScrollTo().assertIsDisplayed()
-            shot(theme, "models")
-            compose.onNodeWithContentDescription("返回").performClick()
-            tag("secrets-entry").performScrollTo().performClick()
-            tag("secrets-screen").assertIsDisplayed()
-            compose.onNodeWithText("密钥").assertIsDisplayed()
-            shot(theme, "secrets")
-            compose.onNodeWithContentDescription("返回").performClick()
-            if (wide) compose.onNodeWithContentDescription("关闭设置").performClick()
+            if (wide) compose.onNodeWithContentDescription(if (en) "Close settings" else "关闭设置").performClick()
+            tag(if (wide) "rail-Mcp" else "me-entry-Mcp").performClick()
+            tag("mcp-add").assertIsDisplayed()
+            shot(theme, "mcp")
         }
         empty.set(true)
         compose.runOnIdle { model.page = Page.Nodes; model.refresh() }
         compose.waitUntil(10_000) { !model.busy && model.workspace.nodes.none { it.isPhysical } }
         for (theme in listOf(Appearance.light, Appearance.dark)) {
             compose.runOnIdle { model.changeAppearance(theme) }
-            tag("node-empty-content").assertIsDisplayed()
+            tag("node-row-cloud").assertIsDisplayed()
+            tag("node-empty-content").assertDoesNotExist()
             shot(theme, "empty")
         }
+        noCloud.set(true)
+        compose.runOnIdle { model.refresh() }
+        compose.waitUntil(10_000) { !model.busy && model.workspace.nodes.isEmpty() }
+        tag("node-row-cloud").assertDoesNotExist()
+        tag("cloud-exec").assertDoesNotExist()
+        if (!wide) tag("nav-Me").performClick()
+        tag(if (wide) "rail-Mcp" else "me-entry-Mcp").performClick()
+        tag("mcp-add").assertIsDisplayed()
     }
 
     @Test fun deviceCardMenus() {
@@ -177,7 +198,7 @@ class NodeScreenUiTest {
                 model.changeAppearance(theme)
                 model.page = Page.Nodes
             }
-            compose.onNodeWithTag("node-row-cloud").assertDoesNotExist()
+            compose.onNodeWithTag("node-row-cloud").assertIsDisplayed()
             compose.onNodeWithTag("node-row-demo-mac").assertIsDisplayed()
             compose.onNodeWithTag("notification-bell").assertIsDisplayed()
             compose.onAllNodes(hasSetTextAction()).assertCountEquals(0)
@@ -323,19 +344,13 @@ class NodeScreenUiTest {
         for ((language, appearance) in listOf(Language.en to Appearance.dark, Language.zh to Appearance.light)) {
             val english = language == Language.en
             compose.runOnIdle { model.changeLanguage(language); model.changeAppearance(appearance); model.page = Page.Nodes }
-            compose.runOnIdle { model.page = Page.Me }
-            compose.onNodeWithTag("pai-engine").performScrollTo().performClick()
+            compose.onNodeWithTag("node-row-cloud").performScrollTo().performClick()
             compose.onNodeWithTag("storage-breakdown").assertIsDisplayed()
             compose.onNodeWithText(if (english) "Pais " else "派派 ", substring = true).assertIsDisplayed()
             compose.onNodeWithText(if (english) "Tasks " else "任务 ", substring = true).assertIsDisplayed()
             captureUxScreenshot("pai-storage-${language.name}")
             if (InstrumentationRegistry.getArguments().getString("viewport") != "tablet") {
                 compose.onNodeWithContentDescription(if (english) "Back" else "返回").performClick()
-                compose.runOnIdle { model.page = Page.Me }
-                compose.onNodeWithTag("pai-engine").performScrollTo().assertIsDisplayed()
-                    .assertTextContains(if (english) "Free " else "闲置 ", substring = true)
-                    .assertTextContains(if (english) "Total " else "共 ", substring = true)
-                captureUxScreenshot("profile-cloud-storage-${language.name}")
             }
         }
     }
@@ -347,10 +362,9 @@ class NodeScreenUiTest {
         for ((lang,theme) in listOf(Language.en to Appearance.dark, Language.zh to Appearance.light)) {
             val en = lang == Language.en
             compose.runOnIdle { model.changeLanguage(lang); model.changeAppearance(theme); model.page = Page.Nodes }
-            compose.onNodeWithTag("node-row-cloud").assertDoesNotExist()
+            compose.onNodeWithTag("node-row-cloud").assertIsDisplayed()
             captureUxScreenshot("stage3-${theme.name}-nodes")
-            compose.runOnIdle { model.page = Page.Me }
-            compose.onNodeWithTag("pai-engine").performClick()
+            compose.onNodeWithTag("node-row-cloud").performClick()
             compose.onNodeWithTag("storage-breakdown").assertIsDisplayed()
             compose.onNodeWithText(if (en) "Pais " else "派派 ", substring = true).assertIsDisplayed()
             compose.onNodeWithText(if (en) "Tasks " else "任务 ", substring = true).assertIsDisplayed()
@@ -386,15 +400,14 @@ class NodeScreenUiTest {
         compose.onNodeWithText("Safari · iPad").assertDoesNotExist()
         compose.onNodeWithText("Online").assertDoesNotExist()
         compose.onNodeWithText("Offline").assertIsDisplayed()
-        compose.runOnIdle { model.page = Page.Me }
-        compose.onNodeWithTag("pai-engine").performClick()
+        compose.onNodeWithTag("node-row-cloud").performClick()
         compose.onNode(hasTestTag("storage-breakdown") and
             hasAnyAncestor(hasTestTag("resource-detail-pane"))).assertIsDisplayed()
         compose.onNodeWithText("CPU", substring = true).assertDoesNotExist()
         compose.onNodeWithText("Delete device").assertDoesNotExist()
         compose.onNodeWithTag("node-more-menu").assertDoesNotExist()
         compose.onNodeWithTag("manage-agents").assertDoesNotExist()
-        compose.onNodeWithContentDescription("Back").performClick()
+        backToList()
         compose.runOnIdle { model.page = Page.Nodes }
         compose.onNodeWithText("Linux").performClick()
         compose.onNodeWithText("Device offline").assertIsDisplayed()

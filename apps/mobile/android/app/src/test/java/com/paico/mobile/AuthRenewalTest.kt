@@ -13,6 +13,24 @@ class AuthRenewalTest {
         TokenSession(token, "a@b", expires, gateway.transport, gateway.clientId, "r0",
             System.currentTimeMillis() + 30L * 24 * 60 * 60 * 1000)
 
+    @Test fun rejectedPreferenceWritesAreNotReplayed() = runBlocking {
+        val store = MemorySessionStore().apply { value = saved() }
+        val paths = mutableListOf<String>()
+        val auth = AuthClient(gateway, store, Transport { path, method, _, headers ->
+            assertEquals("PATCH", method)
+            assertEquals("no-store", headers["Cache-Control"])
+            paths += path
+            throw ApiFailure(401)
+        })
+        auth.restore()
+        val writes = mapOf("/api/v1/me/profile" to json("preferred_timezone" to "Europe/Paris"),
+            "/api/v1/bots/one" to json("chat" to null), "/api/v1/cloud/preferences" to json("exec" to null))
+        writes.forEach { (path, body) ->
+            assertEquals(401, (runCatching { auth.request(path, "PATCH", body) }.exceptionOrNull() as ApiFailure).status)
+        }
+        assertEquals(writes.keys.toList(), paths)
+    }
+
     @Test fun requestUsesCurrentLanguagePreference() = runBlocking {
         var language = "en-US"
         val store = MemorySessionStore().apply { value = saved() }

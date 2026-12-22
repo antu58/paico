@@ -99,7 +99,7 @@ it("drops retired agents, probes and defaults from cached preview devices",async
   expect((await api.load()).nodes.find(n=>n.node_id===device.node_id)).toMatchObject({agents:[],agent_probes:[],default_worker_engine:null});
 });
 
-it("upgrades legacy cloud previews with a platform-opened Agy and persists independent worker/model preferences",async()=>{
+it("upgrades legacy cloud previews with a platform-opened Agy without allowing cloud agent edits",async()=>{
   const seed=previewSeed(),cloud=seed.nodes.find(n=>n.type==="cloud")!;
   cloud.agents=cloud.agents.filter(a=>a.kind==="codex");
   cloud.agents[0].model="preview/reasoning";
@@ -110,25 +110,18 @@ it("upgrades legacy cloud previews with a platform-opened Agy and persists indep
   const state=await api.load(),node=state.nodes.find(n=>n.type==="cloud")!;
   expect(node.agents.map(a=>a.kind)).toEqual(["codex","agy"]);
   expect(node.agents[0]).toMatchObject({model:"preview/reasoning",thinking:"high"});
-  const agy=node.agents[1],bot=state.bots[0];
+  const agy=node.agents[1];
   expect(agy).toMatchObject({enabled:true,ready:true,quota:{scope:"shared"}});
   expect(agy.quota!.windows!.map(w=>[w.group,w.used_percent])).toEqual([["Gemini Models",11],["Gemini Models",4],["Claude and GPT models",0],["Claude and GPT models",0]]);
   expect(node.agent_probes?.find(p=>p.engine==="agy")?.models?.map(m=>m.id)).toEqual(["agy/standard","agy/fast"]);
-  const assigned=await api.mutate({type:"node.default-worker",node_id:node.node_id,engine:"agy"});
-  const assignedQuota=assigned.nodes.find(n=>n.type==="cloud")!.agents[1].quota;
-  await api.mutate({type:"node.agent.save",node_id:node.node_id,agent:{...agy,model:"agy/standard",thinking:"xhigh"}});
-  const changed=await api.load();
-  expect(previewRoute(changed,bot,node.node_id)).toMatchObject({engine:"agy",model:"agy/standard",thinking:"xhigh"});
-  expect(changed.nodes.find(n=>n.type==="cloud")?.agents[1].quota).toEqual(assignedQuota);
-  await api.mutate({type:"node.agent.save",node_id:node.node_id,agent:{...agy,model:"agy/fast",thinking:"off"}});
-  expect(previewRoute(await api.load(),bot,node.node_id)).toMatchObject({engine:"agy",model:"agy/fast",thinking:"off"});
+  await expect(api.mutate({type:"node.default-worker",node_id:node.node_id,engine:"agy"})).rejects.toThrow();
+  await expect(api.mutate({type:"node.agent.save",node_id:node.node_id,agent:{...agy,model:"agy/standard",thinking:"high"}})).rejects.toThrow();
   await expect(api.mutate({type:"node.agent.save",node_id:node.node_id,agent:{...agy,model:"preview/standard",thinking:"medium"}})).rejects.toThrow();
   await expect(api.mutate({type:"node.agent.save",node_id:node.node_id,agent:{...agy,model:"agy/fast",thinking:"high"}})).rejects.toThrow();
   await expect(api.mutate({type:"node.agent.save",node_id:node.node_id,agent:{...agy,enabled:false}})).rejects.toThrow();
   await expect(api.mutate({type:"node.agent.enable",node_id:node.node_id,engine:"codex",enabled:true})).rejects.toThrow();
   await expect(api.mutate({type:"node.agent.delete",node_id:node.node_id,agent_id:agy.agent_id})).rejects.toThrow();
-  await api.mutate({type:"node.default-worker",node_id:node.node_id,engine:null});
-  expect(previewRoute(await api.load(),bot,node.node_id).status).toBe("agent_unavailable");
+  await expect(api.mutate({type:"node.default-worker",node_id:node.node_id,engine:null})).rejects.toThrow();
 });
 
 it("keeps webhook directions, one-time credentials and member ownership independent", async () => {
@@ -786,12 +779,12 @@ it("keeps the platform preview default independent of device Worker preferences"
   bot.chat_engine = "claude";
   const memory = new Map([["skiff.preview.v2", JSON.stringify(seed)]]);
   const api = createPreviewApi({getItem:k=>memory.get(k)||null,setItem:(k,v)=>{memory.set(k,v);}},0);
-  await api.mutate({type:"node.default-worker",node_id:cloud.node_id,engine:"agy"});
+  await api.updateCloudPreferences({exec:{account_id:"oauth_google",model:"gemini-pro"}});
   const id="b".repeat(32), shell=await api.prepareSession(bot.bot_id,id);
   expect(shell.chat_engine).toBe("codex");
   const result=await api.load();
   expect(result.sessions.some(s=>s.session_id===id)).toBe(false);
-  expect(result.nodes.find(n=>n.node_id===cloud.node_id)?.default_worker_engine).toBe("agy");
+  expect(result.nodes.find(n=>n.node_id===cloud.node_id)?.default_worker_engine).toBe(cloud.default_worker_engine);
 });
 
 it("keeps permanent task numbers across preview history, search and project deletion",async()=>{

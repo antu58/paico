@@ -1,4 +1,4 @@
-import type { CloudAccount, CloudAgentsApi, CloudSelection } from "./cloudAgents";
+import type { CloudAccount, CloudExecutionApi, CloudSelection } from "./cloudAgents";
 import { RemoteRequestError } from "./remote";
 
 export type PreviewCloudScenario = "pool" | "empty" | "unconfigured";
@@ -16,26 +16,26 @@ export function createPreviewCloud(scenario:PreviewCloudScenario|undefined,chang
     {id:"key_east",name:"East",provider:"openai-completions",status:"ready"},
   ];
   const systemChat:CloudSelection|null = scenario==="unconfigured"||!accounts.length?null:{account_id:"oauth_google",model:"gemini-pro",thinking:"medium"};
-  let chat:CloudSelection|null=null,exec:CloudSelection|undefined;
+  const systemExec:CloudSelection|null = scenario==="unconfigured"||!accounts.length?null:{account_id:"oauth_google",model:"gemini-fast"};
+  let exec:CloudSelection|null=null;
   const fail=()=>new RemoteRequestError("Invalid selection",409,undefined,"INVALID_CLOUD_SELECTION");
-  const api:CloudAgentsApi={
-    async listCloudAgents(signal){signal?.throwIfAborted();return {accounts,chat:chat??systemChat,exec,chat_inherited:!chat,exec_inherited:!exec};},
+  const api:CloudExecutionApi={
+    async listCloudAgents(signal){signal?.throwIfAborted();return {accounts,chat:systemChat,exec:exec??systemExec,chat_inherited:true,exec_inherited:!exec};},
     async cloudModels(id,signal){
       signal?.throwIfAborted();
       const a=accounts.find(a=>a.id===id);
       if(!a)throw fail();
       const prefix=a.provider==="google"?"gemini":a.provider;
       return {id,models:id.startsWith("key_")?[{id:"preview-chat"},{id:"preview-fast"}]:
-        [{id:prefix+"-pro",thinking:["medium","low","high"]},{id:prefix+"-fast"}]};
+        [{id:prefix+"-pro",thinking:["low","medium","high"]},{id:prefix+"-fast"}]};
     },
     async updateCloudPreferences(value){
-      const d="chat" in value?value.chat:value.exec;
+      const d=value.exec;
       if(d&&!(await api.cloudModels(d.account_id)).models.some(m=>m.id===d.model&&(!d.thinking||m.thinking?.includes(d.thinking))))throw fail();
-      if("chat" in value)chat=value.chat;
-      else exec=value.exec??undefined;
+      exec=d;
       changed();
     },
   };
   return {api,setup:()=>scenario?{user_managed_models:false,auth_mode:"platform_managed" as const,
-    setup_required:!chat&&!systemChat,logged_in_count:accounts.length}:undefined};
+    setup_required:!systemChat,logged_in_count:accounts.length}:undefined};
 }

@@ -937,12 +937,16 @@ internal fun mergeWorkspace(previous: Workspace, snapshot: JsonObject, full: Boo
         defaultUploadNodeId = projectedUploadTarget(snapshot, previous.defaultUploadNodeId, full))
 }
 
+internal fun systemZone(): String? = runCatching {
+    java.time.ZoneId.systemDefault().id.takeIf { it in java.time.ZoneId.getAvailableZoneIds() }
+}.getOrNull()
+
 class Repository(
     private val endpoint: Endpoint, private val email: String, private val device: AndroidDevice? = null,
     private val isForeground: () -> Boolean = { true }
 ) {
-    internal suspend fun tokenUsage(days: Int, zone: String = java.util.TimeZone.getDefault().id) =
-        objectAt("/me/token-usage?days=$days&tz=${enc(zone)}").decode<TokenUsage>()
+    internal suspend fun tokenUsage(days: Int, zone: String? = systemZone()) =
+        objectAt("/me/token-usage?days=$days" + (zone?.let { "&tz=${enc(it)}" } ?: "")).decode<TokenUsage>()
     internal val mcp = McpApi(endpoint)
     internal val resources = (endpoint as? AuthClient)?.resourceClient() ?: endpoint as? ResourceClient
     private suspend fun request(part: String, method: String = "GET", body: JsonObject? = null) =
@@ -969,11 +973,12 @@ class Repository(
     internal suspend fun cloudModels(id: String, refresh: Boolean = false): List<CloudModel> {
         val result = cloudObject("/cloud/agents?account_id=" + enc(id) + if (refresh) "&refresh=1" else "")
         if (result.str("id") != id) throw CloudFailure(CloudCode.InvalidSelection)
-        return result.rows("models").map { CloudModel(it.str("id"), it.strings("thinking")) }
+        return result.rows("models").map { CloudModel(it.str("id"), it.strings("thinking").filter(String::isNotBlank).distinct()) }
+            .filter { it.id.isNotBlank() }.distinctBy { it.id }
     }
-    internal suspend fun saveCloud(value: CloudSelection?, bot: String? = null, exec: Boolean = false) {
+    internal suspend fun saveCloud(value: CloudSelection?, bot: String? = null) {
         val path = if (bot != null) "/bots/${enc(bot)}" else "/cloud/preferences"
-        cloudObject(path, "PATCH", json((if (exec) "exec" else "chat") to value?.wire()))
+        cloudObject(path, "PATCH", json((if (bot == null) "exec" else "chat") to value?.wire()))
     }
     private suspend fun rows(part: String) = request(part).asJsonArray.map { it.asJsonObject }
     internal suspend fun search(options: SearchOptions) = SearchResponse.from(objectAt(options.path()))
@@ -1100,7 +1105,7 @@ class Repository(
         CodexResetResult.from(objectAt(resetCreditsPath(node, agent) + "/consume", "POST",
             json("credit_id" to creditId, "idempotency_key" to idempotencyKey)))
     suspend fun setDefaultWorker(node: Node, engine: String?) {
-        require(node.supports_agents && node.owned == true)
+        require(node.isPhysical && node.supports_agents && node.owned == true)
         val selected = engine?.ifBlank { null }
         require(selected == null || node.defaultWorkerCandidates.any { it.engine == selected })
         objectAt("/nodes/${enc(node.node_id)}", "PATCH", json("default_worker_engine" to selected))
@@ -1111,7 +1116,7 @@ class Repository(
         check(result.str("node_id") == node.node_id && result.str("status") == "checking")
     }
     suspend fun setAutoUpdate(node: Node, enabled: Boolean) {
-        require(node.owned == true && node.node_update?.self_update == true)
+        require(node.isPhysical && node.owned == true && node.node_update?.self_update == true)
         objectAt("/nodes/${enc(node.node_id)}", "PATCH", json("auto_update" to enabled))
     }
     suspend fun renameNode(node: Node, alias: String): String {
@@ -1119,6 +1124,13 @@ class Repository(
         return objectAt("/nodes/${enc(node.node_id)}", "PATCH", json("alias" to alias.trim())).str("alias")
     }
     suspend fun avatars() = rows("/bot-avatars").map { it.decode<AvatarAsset>() }
+    internal suspend fun syncZone(account: String, zone: String, current: () -> Boolean): UserProfile? {
+        if (account.isBlank() || zone !in java.time.ZoneId.getAvailableZoneIds() || !current()) return null
+        val profile = userProfile()
+        if (profile.user_id != account || !current()) return null
+        if (profile.preferred_timezone == zone) return profile
+        return updateRegion("preferred_timezone", zone).takeIf { it.user_id == account }
+    }
     suspend fun updateRegion(field: String, value: String?): UserProfile {
         require(field == "preferred_locale" || field == "preferred_timezone")
         return UserProfile.from(objectAt("/me/profile", "PATCH", json(field to value)))
@@ -1132,19 +1144,13 @@ class Repository(
         return endpoint.userAvatarContent(url)
     }
     suspend fun saveAgent(node: String, agent: NodeAgent) {
-        val payload = json("model" to agent.model.orEmpty().trim(), "thinking" to agent.thinking.orEmpty())
-        if (node == "cloud") {
-            require(agent.id.isNotBlank())
-        } else {
-            payload.addProperty("name", agent.name)
-            payload.addProperty("engine", agent.engine)
-            payload.addProperty("command", agent.command)
-            payload.addProperty("enabled", agent.enabled)
-        }
-        save("nodes/${enc(node)}/agents", agent.id, payload)
+        require(node != "cloud")
+        save("nodes/${enc(node)}/agents", agent.id, json("model" to agent.model.orEmpty().trim(),
+            "thinking" to agent.thinking.orEmpty(), "name" to agent.name, "engine" to agent.engine,
+            "command" to agent.command, "enabled" to agent.enabled))
     }
     suspend fun configureAgent(node: Node, agent: NodeAgent, model: String, thinking: String) {
-        require(agent.id.isNotBlank() && validAgentSelection(agentCatalog(node, agent), model, thinking))
+        require(node.isPhysical && agent.id.isNotBlank() && validAgentSelection(agentCatalog(node, agent), model, thinking))
         save("nodes/${enc(node.node_id)}/agents", agent.id, json("model" to model, "thinking" to thinking))
     }
     suspend fun manageCLI(node: Node, engine: String, action: String) {

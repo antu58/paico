@@ -96,8 +96,7 @@ class WebStyleRedesignScreenshotUiTest {
             compose.runOnIdle { model.page = Page.Nodes }
             compose.waitForIdle()
             if (!wide) shot(theme, "08-devices-list")
-            compose.runOnIdle { model.page = Page.Me }
-            compose.onNodeWithTag("pai-engine").performClick()
+            compose.onNodeWithTag("node-row-cloud").performClick()
             compose.onNodeWithTag("storage-breakdown").assertIsDisplayed()
             shot(theme, "09-device-cloud")
             if (!wide) compose.onNodeWithContentDescription("返回").performClick()

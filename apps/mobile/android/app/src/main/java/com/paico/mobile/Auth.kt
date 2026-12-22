@@ -228,7 +228,7 @@ class HttpTransport(private val gateway: Gateway) : Transport {
             }.method(method, payload).build()
             val toolRequest = path.matches(Regex("/api/v1/nodes/[^/]+/tools(?:/.*)?"))
             val client = when {
-                path.nodeMaintenance() -> noReplayHttp
+                path.nodeMaintenance() || method == "PATCH" && headers["Cache-Control"] == "no-store" -> noReplayHttp
                 method in setOf("POST", "PATCH", "DELETE") &&
                     (path == "/api/v1/mcp-servers" || path.startsWith("/api/v1/mcp-servers/")) -> noReplayHttp
                 toolRequest -> toolsHttp
@@ -628,8 +628,12 @@ class AuthClient(val gateway: Gateway, private val store: SessionStore, transpor
             return result
         }
     }
-    override suspend fun request(path: String, method: String, body: JsonObject?) =
-        apiRequest(path, method, body, if (path.nodeMaintenance()) ownerGeneration else null)
+    override suspend fun request(path: String, method: String, body: JsonObject?): JsonElement {
+        val preference = method == "PATCH" && (path == "/api/v1/cloud/preferences" ||
+            path == "/api/v1/me/profile" && body?.has("preferred_timezone") == true ||
+            path.startsWith("/api/v1/bots/") && body?.has("chat") == true)
+        return apiRequest(path, method, body, if (path.nodeMaintenance() || preference) ownerGeneration else null)
+    }
 
     private suspend fun apiRequest(path: String, method: String, body: JsonObject?, owner: Long?): JsonElement {
         require(path.startsWith("/api/") && !path.contains(".."))

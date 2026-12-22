@@ -28,15 +28,13 @@ async function run() {
         await context.route("**/*", route => {
           const target = new URL(route.request().url());
           if (target.origin === base.origin) {
-            if (target.pathname.includes("/api/v1/cloud/")) blocked.push(target.pathname);
+            if (target.pathname.startsWith("/api/")) { blocked.push(target.pathname);return route.abort(); }
             return route.continue();
           }
-          if (target.hostname === "example.invalid") return route.fulfill({body:"Offline authorization fixture",contentType:"text/plain"});
           blocked.push(target.hostname);
           return route.abort();
         });
         await context.addInitScript(({lang,theme,shell})=>{
-          Object.defineProperty(navigator,"clipboard",{value:{async writeText(value){window.testCopy=value;}}});
           localStorage.setItem("skiff.language",lang);localStorage.setItem("skiff.theme",theme);
           if (shell) window.skiffDesktop={isDesktop:true,hostname:"QA desktop",windowChrome:{platform:shell,immersive:true,titleBarHeight:42,
             controlsSide:shell==="win32"?"right":"left",customWindowControls:shell==="win32",insetLeft:shell==="win32"?0:75,insetRight:0},
@@ -57,126 +55,61 @@ async function run() {
           assert(!overflow, `${name}/${step}: viewport overflow`);
           await page.screenshot({path:join(out,`${name}-${step}.png`),animations:"disabled"});
         };
-        await go("onboarding");
         page.setDefaultTimeout(6000);
-        const modal=page.locator("dialog.cloud-modal");
-        await snap("accounts",".cloud-wizard .cloud-accounts");
-        assert.equal(await page.locator(".cloud-account-row").count(),0);
-        assert(!/Codex|CLI|Agy|Cursor|ChatGPT/.test(await page.locator(".cloud-wizard").innerText()));
-        const add=()=>button("添加账号","Add account").click();
-        await add();
-        assert.equal(await page.locator(".cloud-services .cloud-choice").count(),7);
-        await snap("services",".cloud-services");
-        await button("ChatGPT","ChatGPT",modal).click();
-        await snap("device",".chatgpt-code");
-        const switchBrowser=async()=>{
-          await button("登录遇到问题？","Trouble signing in?",modal).click();
-          await modal.getByRole("button",{name:t(/^无法使用设备码/,/^Can’t use the device code/)}).click();
+        const panel=page.locator(".cloud-computer");
+        const modal=page.locator("dialog.user-model");
+        const follow=t("跟随平台推荐","Follow platform recommendation");
+        const open=()=>button("执行模型","Execution model",panel).click();
+        const save=async()=>{
+          await button("保存","Save",modal).click();
+          await modal.waitFor({state:"hidden"});
         };
-        await switchBrowser();
-        const [tab]=await Promise.all([context.waitForEvent("page"),button("前往 ChatGPT","Open ChatGPT",modal).click()]);
-        await tab.getByText("Offline authorization fixture").waitFor();
-        await tab.close();
-        await snap("chatgpt-browser",".cloud-callback-input");
-        await modal.getByLabel(t("完整返回链接","Full redirect URL"),{exact:true}).waitFor();
-        await button("关闭","Close",modal).click();
-        await add();
-        await button("Claude","Claude",modal).click();
-        await button("复制授权码","Copy authorization code").click();
-        await snap("callback",".cloud-callback-input");
-        await modal.locator(".cloud-callback-input").fill("preview-code#state");
-        await button("提交","Submit",modal).click();
-        await modal.waitFor({state:"hidden"});
-        await button("添加 API Key","Add API key").click();
-        const fields=modal.locator("input");
-        await modal.locator("select").selectOption("openai-completions");
-        await snap("custom","dialog.cloud-modal");
-        await fields.nth(0).fill("Fixture");
-        await fields.nth(1).fill("https://denied.example.invalid");
-        await fields.nth(2).fill("preview-key-material");
-        await button("连接并获取模型","Connect and fetch models",modal).click();
-        await snap("directory-denied",".cloud-key-fields .cloud-error");
-        await fields.nth(1).fill("https://models.example.invalid/v1");
-        assert.equal(await fields.nth(2).inputValue(),"");
-        assert.equal(await fields.count(),3);
-        await fields.nth(2).fill("preview-key-material");
+        async function cloudDevice(scenario) {
+          await go(scenario);
+          await page.locator("[data-auth-state=signed-in]").waitFor();
+          await button("设备","Devices",page.locator(mobile?".mobile-nav":".rail")).click();
+          const first=page.locator(".device-node-card").first();
+          assert.match(await first.innerText(),/云电脑|Cloud Computer/);
+          await first.click();
+          await panel.waitFor();
+          assert.equal(await panel.locator(".agent-compact-row,.managed-cli,.quota-percent,.working-folders,.cloud-default").count(),0);
+          assert.doesNotMatch(await panel.innerText(),/默认对话|Default chat|添加账号|Add account|API key/i);
+        }
+        await cloudDevice("pool");
+        await panel.getByText(follow,{exact:true}).waitFor();
+        await snap("settings",".cloud-execution");
+        await open();
+        await modal.getByText("gemini-pro",{exact:true}).waitFor();
+        assert.equal(await modal.locator("select,input").count(),0);
+        await snap("models","dialog.user-model");
+        const twins=modal.locator(".user-model-list button").filter({hasText:"preview-fast"});
+        assert.equal(await twins.count(),2);
+        await twins.filter({hasText:"Studio"}).click();
+        await modal.getByText(t("不支持","Not supported"),{exact:true}).waitFor();
+        await button("取消","Cancel",modal).click();
+        await panel.getByText(follow,{exact:true}).waitFor();
+        await open();
+        await twins.filter({hasText:"East"}).click();
+        await save();
+        await panel.getByText(/preview-fast.*East/).waitFor();
+        await open();
+        await button("gemini-pro","gemini-pro",modal).click();
+        await button("高","High",modal).click();
+        await snap("thinking",".user-model-levels");
+        await save();
+        await panel.getByText("gemini-pro",{exact:false}).waitFor();
+        await open();
+        await modal.locator('.user-model-levels button[aria-pressed=true]').filter({hasText:t("高","High")}).waitFor();
+        await button("跟随平台推荐","Follow platform recommendation",modal).click();
+        await save();
+        await panel.getByText(follow,{exact:true}).waitFor();
+        await cloudDevice("empty");
+        await open();
+        await modal.getByText(t("暂无可用模型","No models available")).waitFor();
         assert(await button("保存","Save",modal).isDisabled());
-        await button("连接并获取模型","Connect and fetch models",modal).click();
-        await snap("directory",".cloud-directory");
-        assert.equal(await modal.locator(".cloud-directory li").count(),2);
-        await button("保存","Save",modal).click();
-        await page.locator(".cloud-key-edit").waitFor();
-        await page.locator(".cloud-choice").first().click();
-        const account=modal.locator("select").first();
-        const ids=await account.locator("option").evaluateAll(options=>options.map(o=>o.value));
-        assert.equal(ids.length,2);
-        assert(ids[1].startsWith("key_"));
-        assert.equal(await account.inputValue(),"");
-        await account.selectOption(ids[1]);
-        await modal.locator("select").nth(1).selectOption("preview-fast");
-        assert(await modal.locator("select").nth(2).isDisabled());
-        await snap("custom-selection","dialog.cloud-modal");
-        await account.selectOption("oauth_anthropic");
-        await modal.locator("select").nth(1).selectOption("anthropic-pro");
-        await modal.locator("select").nth(2).selectOption("low");
-        await snap("thinking","dialog.cloud-modal");
-        await modal.locator("select").nth(1).selectOption("anthropic-fast");
-        assert.equal(await modal.locator("select").count(),3);
-        assert(await modal.locator("select").nth(2).isDisabled());
-        await button("保存","Save",modal).click();
-        await page.locator('[data-session-id="session-preview-welcome"]').first().waitFor();
-        async function cloudDevice() {
-          if(mobile) await page.locator(".mobile-nav").getByRole("button",{name:t("我的","Me"),exact:true}).click();
-          else await page.locator(".account-button").click();
-          await page.locator(".pai-engine-entry:visible").click();
-        }
-        await cloudDevice();
-        await snap("settings",".cloud-accounts");
-        await page.locator(".cloud-key-edit").click();
-        assert.equal(await modal.locator('input[type="password"]').inputValue(),"");
-        await button("取消","Cancel",modal).click();
-        assert.equal(await button("测试","Test").count(),0);
-        await button("停用","Disable").click();
-        await button("启用","Enable").waitFor();
-        await page.locator(".cloud-key-edit").click();
-        await snap("disabled-key",".cloud-key-fields .cloud-hint");
-        assert.equal(await modal.locator("select,input").count(),1);
-        await button("取消","Cancel",modal).click();
-        await button("启用","Enable").click();
-        await page.locator(".cloud-account-row .cloud-choice").click();
-        await button("移除账号","Remove account",modal).click();
-        await snap("confirm","dialog.cloud-modal");
-        await button("取消","Cancel",modal).click();
+        await snap("empty",".user-model .cloud-error");
         const persisted=await page.evaluate(()=>JSON.stringify([...Object.entries(localStorage),...Object.entries(sessionStorage)]));
-        assert(!/DEMO-CODE|preview-key-material|preview-code|example\.invalid|auth_url|available_engines/.test(persisted),"Authorization data was persisted");
-        if(width===390&&lang==="zh"&&theme==="light"){
-          for(const [brand,method] of [["ChatGPT","浏览器登录"],["ChatGPT","使用设备码"],["Claude","浏览器登录"],["Claude","复制授权码"],["GitHub Copilot"],["Kimi Code"],["xAI"],["Google"],["OpenRouter"]]){
-            await go("onboarding");
-            await add();
-            await button(brand,brand,modal).click();
-            const chatGPT=brand==="ChatGPT";
-            if(chatGPT&&method==="浏览器登录")await switchBrowser();
-            else if(!chatGPT&&method)await button(method,method,modal).click();
-            const link=chatGPT?".primary":".cloud-auth-link";
-            await snap(brand+"-"+(method||"single"),link);
-            const [auth]=await Promise.all([context.waitForEvent("page"),modal.locator(link).click()]);
-            await auth.getByText("Offline authorization fixture").waitFor();
-            await auth.close();
-            if(!chatGPT)await modal.getByText(/未打开？/).waitFor();
-            else if(method==="使用设备码")assert.equal(await page.evaluate(()=>window.testCopy),"DEMO-CODE");
-            if(await modal.locator(".cloud-callback-input").count()){
-              await modal.locator(".cloud-callback-input").fill(chatGPT?"https://example.invalid/callback?code=preview":"preview-code#state");
-              await button(chatGPT?"完成登录":"提交","Submit",modal).click();
-            }
-            await modal.waitFor({state:"hidden"});
-            await page.locator(".cloud-account-row .cloud-connection.ready").waitFor();
-            assert((await page.locator(".cloud-account-row").textContent()).includes(brand));
-          }
-        }
-        await go("platform");
-        await cloudDevice();
-        await snap("platform",".cloud-accounts");
-        assert.equal(await page.locator(".cloud-account-row,.cloud-accounts .section-heading button").count(),0);
+        assert(!/preview-key-material|preview-code|example\.invalid|auth_url|available_engines/.test(persisted),"Authorization data was persisted");
         assert.deepEqual(blocked,[]);assert.deepEqual(errors,[]);
         console.log(`${name}: passed`);
       } finally { await context.close(); }

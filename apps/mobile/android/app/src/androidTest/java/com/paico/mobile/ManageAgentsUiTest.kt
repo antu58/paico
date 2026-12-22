@@ -75,7 +75,7 @@ class ManageAgentsUiTest {
         ready { model.preview }
         compose.runOnIdle { model.page = Page.Nodes }
 
-        tag("node-row-cloud").assertDoesNotExist()
+        tag("node-row-cloud").assertIsDisplayed()
         select("demo-ios")
         tag("manage-agents").assertDoesNotExist()
         back()

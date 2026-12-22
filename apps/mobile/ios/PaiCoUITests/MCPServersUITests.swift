@@ -30,8 +30,8 @@ final class MCPServersUITests: XCTestCase {
                 XCTAssertTrue(button.exists || button.waitForExistence(timeout: 5))
                 button.tap()
             }
-            showPaiSettings(app)
-            tap("skiff-mcp")
+            if phone { showPaiSettings(app) }
+            tap(phone ? "skiff-mcp" : "skiff-rail-mcp")
             XCTAssertTrue(app.buttons["mcp-add"].waitForExistence(timeout: 5))
             if only != "form" { snapshot("empty") }
             if only == "empty" { return }

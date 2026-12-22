@@ -7,10 +7,10 @@ import org.junit.Test
 class PlatformChatDefaultsTest {
     @Test fun platformDefaultAndDeviceExecutionAreIndependent() = runBlocking {
         val repo = Repository(PreviewEndpoint(true),"preview")
-        val cloud = repo.load().nodes.single { it.isCloud }
-        repo.setDefaultWorker(cloud,"agy")
+        val selection = CloudSelection("oauth_google", "gemini-pro")
+        repo.saveCloud(selection)
         assertEquals("codex",repo.createConversation("bot-1").chatEngine)
-        assertEquals("agy",repo.load().nodes.single { it.isCloud }.default_worker_engine)
+        assertEquals(selection, repo.cloudAgents().exec)
     }
 
     @Test fun historicalSwitchIsDecodedButNotRendered() = runBlocking {

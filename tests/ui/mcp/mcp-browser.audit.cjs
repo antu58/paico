@@ -122,7 +122,6 @@ async function check(page, app, mobile, theme, lang) {
     }), key + "-" + name + " overflow");
   };
   if (mobile) await page.locator(".mobile-nav").getByRole("button", { name: t("我的", "Me"), exact: true }).tap();
-  else await page.locator(".account-button").click();
   const entry = page.getByRole("button", { name: t("MCP 服务", "MCP servers"), exact: true });
   await entry.waitFor();
   if (!scene && theme === "light") await shot("entry", entry);

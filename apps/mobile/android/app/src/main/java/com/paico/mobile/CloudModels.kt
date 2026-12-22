@@ -63,7 +63,8 @@ internal data class CloudModel(val id: String, val thinking: List<String>)
 internal data class CloudCatalog(val accounts: List<CloudAccount>, val chat: CloudSelection?, val exec: CloudSelection?,
                                  val chatInherited: Boolean = false, val execInherited: Boolean = false) {
     companion object {
-        fun from(row: JsonObject) = CloudCatalog(row.rows("accounts").map(CloudAccount::from).filter { it.ready },
+        fun from(row: JsonObject) = CloudCatalog(row.rows("accounts").map(CloudAccount::from)
+            .filter { it.ready && it.id.isNotBlank() }.distinctBy { it.id },
             row.obj("chat")?.let(CloudSelection::from), row.obj("exec")?.let(CloudSelection::from),
             row.str("chat_inherited") == "true", row.str("exec_inherited") == "true")
     }
@@ -73,9 +74,9 @@ internal fun cliHint(reason: String, english: Boolean): String? = when (reason.u
     "CLI_AUTH_REQUIRED", "云端模型不可用，请选择其他模型或联系管理员", "云端智能体登录已失效或未就绪，请重新登录后再试" ->
         if (english) "Choose another cloud model or contact your administrator." else "云端模型不可用，请选择其他模型或联系管理员。"
     "CLI_NOT_FOUND", "云端智能体未安装或无法启动，请切换智能体或联系管理员" ->
-        if (english) "This cloud agent cannot start. Switch agents or contact your administrator." else "云端智能体未安装或无法启动，请切换智能体或联系管理员。"
+        if (english) "The cloud model could not start. Try another model or contact your administrator." else "云端模型无法启动，请切换模型或联系管理员。"
     "CLI_MODEL_UNAVAILABLE", "当前模型不可用，请在云端模型设置中切换模型" ->
-        if (english) "This model is unavailable. Choose another cloud model." else "当前模型不可用，请在云端模型设置中切换模型。"
+        if (english) "This model is unavailable. Choose another cloud model." else "当前模型不可用，请选择其他模型。"
     "CLI_QUOTA_EXHAUSTED", "当前模型额度不足，请切换模型或联系管理员", "当前模型额度不足，请检查账号额度或切换模型" ->
         if (english) "Model quota exhausted. Switch models or contact your administrator." else "当前模型额度不足，请切换模型或联系管理员。"
     else -> null
@@ -112,7 +113,6 @@ internal val CloudEngine.previewNativeModel get() = when (this) {
 
 internal class PreviewCloud(mode: CloudPreviewMode) {
     private val systemChat = if (mode == CloudPreviewMode.Empty) null else CloudSelection("oauth_google", "gemini-pro")
-    private var chat: CloudSelection? = null
     private var exec: CloudSelection? = null
     private val accounts = buildList {
         if (systemChat != null) add(CloudAccount("oauth_google", "google", "ready"))
@@ -121,19 +121,19 @@ internal class PreviewCloud(mode: CloudPreviewMode) {
             add(CloudAccount("key_studio", "openai-completions", "ready", "Studio"))
         }
     }
-    fun catalog() = CloudCatalog(accounts, chat ?: systemChat, exec, chat == null, exec == null)
+    fun catalog() = CloudCatalog(accounts, systemChat, exec ?: systemChat, true, exec == null)
     fun setup() = CloudSetup(accounts.size)
     fun request(path: String, method: String, body: JsonObject?): JsonObject {
         val base = "/api/v1/cloud/agents"
-        if (path == base && method == "GET") return json("accounts" to accounts, "chat" to catalog().chat?.wire(), "exec" to exec?.wire(),
-            "chat_inherited" to (chat == null), "exec_inherited" to (exec == null))
+        if (path == base && method == "GET") return json("accounts" to accounts, "chat" to catalog().chat?.wire(), "exec" to catalog().exec?.wire(),
+            "chat_inherited" to true, "exec_inherited" to (exec == null))
         if (path.startsWith("$base?account_id=") && method == "GET") {
             val a = accounts.firstOrNull { it.id == path.substringAfter('=').substringBefore('&') } ?: throw ApiFailure(404)
             val prefix = if (a.provider == "google") "gemini" else a.provider
             return json("id" to a.id, "models" to listOf(json("id" to "$prefix-pro", "thinking" to listOf("low", "medium", "high")), json("id" to "$prefix-fast")))
         }
         if (path == "/api/v1/cloud/preferences" && method == "PATCH") {
-            if (body?.has("chat") == true) chat = body.obj("chat")?.let(CloudSelection::from)
+            require(body?.keySet() == setOf("exec"))
             if (body?.has("exec") == true) exec = body.obj("exec")?.let(CloudSelection::from)
             return JsonObject()
         }

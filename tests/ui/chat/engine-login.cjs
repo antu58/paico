@@ -85,32 +85,32 @@ exports.checkEngine=async function(page,app,zh,snap,base,repeat) {
     await page.locator("[data-auth-state=signed-in]").waitFor();
   };
   await start();
-  if(await page.locator(".mobile-nav").isVisible())await page.locator(".mobile-nav").getByRole("button",{name:"Me",exact:true}).click();
-  else await page.locator(".account-button").click();
-  await page.locator(".pai-engine-entry:visible").click();
-  const panel=page.locator(".pai-engine-dialog");
-  const cards=panel.locator(".cloud-default");
+  const mobile=await page.locator(".mobile-nav").isVisible();
+  await page.locator(mobile?".mobile-nav":".rail").getByRole("button",{name:zh?"设备":"Devices",exact:true}).click();
+  await page.locator(".device-node-card").filter({hasText:zh?"云电脑":"Cloud Computer"}).click();
+  const panel=page.locator(".cloud-computer");
+  const cards=panel.locator(".cloud-execution .cloud-choice");
   await cards.last().waitFor();
   assert.equal(await cards.count(),2);
   assert.equal(await panel.locator(".cloud-account-row,.cloud-key,input[type=password],.quota-percent,.quota-track").count(),0);
-  assert.match(await panel.innerText(),/跟随默认|Following default/);
+  await panel.getByText(zh?"跟随平台推荐":"Follow platform recommendation",{exact:true}).waitFor();
   await snap("defaults");
   await panel.locator(".device-tool").last().scrollIntoViewIfNeeded();
   await snap("tools");
-  const modal=page.locator(".cloud-modal");
+  const modal=page.locator("dialog.user-model");
   const choose=async()=>{
-    await modal.locator("select").first().selectOption("oauth_google");
-    await modal.locator("select").nth(1).selectOption("gemini-pro");
-    await modal.locator("select").last().selectOption("high");
+    assert.equal(await modal.locator("select,input").count(),0);
+    await modal.getByText("gemini-pro",{exact:true}).click();
+    await modal.getByRole("button",{name:zh?"高":"High",exact:true}).click();
   };
   const save=async()=>{
     await modal.getByRole("button",{name:zh?"保存":"Save",exact:true}).click();
     await modal.waitFor({state:"hidden"});
   };
-  await cards.last().click();await choose();await snap("exec");await save();
-  assert.match(await cards.last().innerText(),/gemini-pro/);
+  await cards.first().click();await choose();await snap("exec");await save();
+  await cards.first().getByText(/gemini-pro/).waitFor();
+  if(!app&&mobile)await page.setViewportSize({width:1140,height:850});
   await start();
-  if(!app&&!zh)await page.setViewportSize({width:1140,height:850});
   await snap("workspace");
   if (!await page.locator(".bot-panel").isVisible())await page.getByRole("button",{name:zh?/展开\s*派派详情/:/Expand Pai Details/}).first().click();
   const info=page.locator(".bot-panel");
@@ -120,14 +120,14 @@ exports.checkEngine=async function(page,app,zh,snap,base,repeat) {
   assert.match(await bot.innerText(),/gemini-pro/);
   await snap("pai");
   await bot.click();
-  await modal.getByRole("button",{name:zh?"跟随默认":"Follow default"}).click();
+  await modal.getByRole("button",{name:zh?"跟随平台推荐":"Follow platform recommendation"}).click();
   await save();
-  assert.match(await bot.innerText(),/跟随默认|Follow default/);
+  assert.match(await bot.innerText(),/跟随平台推荐|Follow platform recommendation/);
   await page.keyboard.press("Control+,");
   await page.locator(".settings-dialog").getByText(zh?"Token 统计":"Token Usage",{exact:true}).click();
   await snap("usage");
   if(!app){
-    if(!zh)await page.setViewportSize({width:390,height:850});
+    if(mobile)await page.setViewportSize({width:390,height:850});
     await operations(page,base,zh,snap,repeat);
   }
 };

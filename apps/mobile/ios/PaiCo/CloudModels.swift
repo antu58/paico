@@ -82,15 +82,14 @@ struct CloudAccount: Decodable, Identifiable {
     var name: String?
     var revision: String?
     var ready: Bool { status == "ready" }
-    private var login: Bool { id == "oauth_" + provider && Self.logins.contains { $0.0 == provider } }
-    var usable: Bool { ready && (key || login) }
+    var usable: Bool { ready && !id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     var key: Bool { id.hasPrefix("key_") }
     var displayName: String {
         if let name = name?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty { return name }
         return key ? Self.providers.first { $0.0 == provider }?.1 ?? "API Key" : title
     }
     var title: String {
-        if !key { return Self.logins.first { $0.0 == provider }?.1 ?? "—" }
+        if !key { return Self.logins.first { $0.0 == provider }?.1 ?? provider }
         return [name, Self.providers.first { $0.0 == provider }?.1].compactMap { $0 }.joined(separator: " · ")
     }
 }
@@ -104,13 +103,16 @@ struct CloudCatalog: Decodable {
 struct CloudModel: Decodable, Identifiable {
     let id: String
     var thinking: [String]?
+    var levels: [String] {
+        (thinking ?? []).filter { !NodeAgent.thinkingLabel($0, chinese: false).isEmpty }
+    }
 }
 enum CloudTarget: Equatable {
-    case chat, exec, bot(String)
+    case exec, bot(String)
 
     var path: String {
         switch self {
-        case .chat, .exec: "/cloud/preferences"
+        case .exec: "/cloud/preferences"
         case .bot(let id): "/bots/" + HTTPClient.segment(id)
         }
     }
@@ -159,14 +161,15 @@ extension Repository: CloudClient {
 @MainActor final class PreviewCloudClient: CloudClient {
     private(set) var catalog: CloudCatalog
     private(set) var modelReads = 0
-    private let systemChat: CloudSelection?
+    private let systemExec: CloudSelection?
 
     init(configured: Bool = true) {
         let accounts = ["openai-codex", "anthropic", "google"].map {
             CloudAccount(id: "oauth_" + $0, provider: $0, status: "ready")
         }
-        systemChat = configured ? .init(account_id: "oauth_google", model: "gemini-pro") : nil
-        catalog = .init(accounts: accounts, chat: systemChat, chat_inherited: true, exec_inherited: true)
+        let systemChat: CloudSelection? = configured ? .init(account_id: "oauth_google", model: "gemini-pro") : nil
+        systemExec = configured ? .init(account_id: "oauth_google", model: "gemini-fast") : nil
+        catalog = .init(accounts: accounts, chat: systemChat, exec: systemExec, chat_inherited: true, exec_inherited: true)
         if ProcessInfo.processInfo.arguments.contains("--preview-engine-choices") {
             let shared = ProcessInfo.processInfo.arguments.contains("--preview-engine-shared")
             let aliases = shared ? ["Studio API"] : ["Studio · Collaborative Research and Engineering", "Design"]
@@ -175,7 +178,7 @@ extension Repository: CloudClient {
                                               name: alias, revision: "fixture"))
             }
             catalog.chat = .init(account_id: "key_0", model: "demo-large")
-            catalog.chat_inherited = false; catalog.exec_inherited = false
+            catalog.exec_inherited = false
             catalog.exec = shared ? .init(account_id: "key_0", model: "demo-small") : .init(account_id: "key_1", model: "demo-large")
         }
     }
@@ -198,8 +201,7 @@ extension Repository: CloudClient {
         return [.init(id: prefix + "-pro", thinking: ["low", "medium", "high"]), .init(id: prefix + "-fast")]
     }
     func saveCloud(_ target: CloudTarget, _ value: CloudSelection?) async throws {
-        if target == .chat { catalog.chat = value ?? systemChat; catalog.chat_inherited = value == nil }
-        if target == .exec { catalog.exec = value; catalog.exec_inherited = value == nil }
+        if target == .exec { catalog.exec = value ?? systemExec; catalog.exec_inherited = value == nil }
     }
 
 }
@@ -215,13 +217,7 @@ extension Repository: CloudClient {
             id = account.id; provider = account.provider; revision = account.revision
         }
     }
-    struct Snapshot {
-        let rows: [CloudModel]
-        let at: ContinuousClock.Instant
-        var fresh: Bool { at.duration(to: .now) < .seconds(60) }
-    }
-    private var snapshots: [Key: Snapshot] = [:]
-    private var requests: [Key: Task<Snapshot, Error>] = [:]
+    private var requests: [Key: Task<[CloudModel], Error>] = [:]
     private var listing: Task<CloudCatalog, Error>?
     private var generation = 0
 
@@ -233,12 +229,11 @@ extension Repository: CloudClient {
         invalidateListing()
         for request in requests.values { request.cancel() }
         requests.removeAll()
-        snapshots.removeAll()
     }
 
     func catalog(_ client: any CloudClient, refresh: Int) async throws -> CloudCatalog {
         if generation != refresh {
-            invalidateListing()
+            reset()
             generation = refresh
         }
         if let listing { return try await listing.value }
@@ -247,7 +242,6 @@ extension Repository: CloudClient {
             let result = try await client.cloudAgents()
             try Task.checkCancellation()
             let active = Set(result.accounts.filter(\.ready).map(Key.init))
-            snapshots = snapshots.filter { active.contains($0.key) }
             for (key, request) in requests where !active.contains(key) {
                 request.cancel(); requests[key] = nil
             }
@@ -257,31 +251,14 @@ extension Repository: CloudClient {
         return try await task.value
     }
 
-    func snapshot(_ key: Key) -> Snapshot? {
-        guard let entry = snapshots[key], entry.at.duration(to: .now) < .seconds(300) else { return nil }
-        return entry
-    }
-
-    func models(_ key: Key, client: any CloudClient, force: Bool = false) async throws -> Snapshot {
+    // Share only concurrent reads. Reopening a picker always reads the live directory.
+    func models(_ key: Key, client: any CloudClient, force: Bool = false) async throws -> [CloudModel] {
         if let request = requests[key] { return try await request.value }
-        if !force, let entry = snapshot(key), entry.fresh { return entry }
         let task = Task {
             defer { if !Task.isCancelled { requests[key] = nil } }
-            let rows: [CloudModel]
-            do { rows = try await client.cloudModels(key.id, refresh: force) }
-            catch {
-                try Task.checkCancellation()
-                switch error as? CloudFailure {
-                case .authRequired, .agentMissing, .invalidSelection, .accountChanged,
-                     .directoryDenied, .directoryEmpty, .directoryUnsupported, .storeUnavailable: snapshots[key] = nil
-                default: break
-                }
-                throw error
-            }
+            let rows = try await client.cloudModels(key.id, refresh: force)
             try Task.checkCancellation()
-            let entry = Snapshot(rows: rows, at: .now)
-            snapshots[key] = rows.isEmpty ? nil : entry
-            return entry
+            return rows
         }
         requests[key] = task
         return try await task.value

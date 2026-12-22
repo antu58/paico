@@ -417,48 +417,49 @@ it("loads scheduled tasks and limits in the workspace snapshot and uses the thre
 });
 
 describe("CLI model and Worker settings wire contract",()=>{
-  it("maps cloud external probe capabilities and shared quotas and patches only user preferences",async()=>{
+  it("686 refreshes cloud storage from me and forbids physical management before sending",async()=>{
     const memory=new Map([["skiff.auth.session",JSON.stringify({token:"fixture-login",email:"user@example.test",expiresAt:Date.now()+60000})]]);
     vi.stubGlobal("sessionStorage",{getItem:(k:string)=>memory.get(k)||null,setItem:(k:string,v:string)=>memory.set(k,v),removeItem:(k:string)=>memory.delete(k)});
-    const quota={scope:"shared",windows:[{group:"Gemini Models",name:"7d",used_percent:11},{group:"Gemini Models",name:"5h",used_percent:4},{group:"Claude and GPT models",name:"7d",used_percent:0},{group:"Claude and GPT models",name:"5h",used_percent:0}]};
-    const node={node_id:"cloud",name:"派派引擎",alias:"团队电脑",online:true,device_type:"cloud",supports_agents:true,default_worker_engine:null as string|null,
-      agents:[{id:"managed",name:"默认",engine:"codex",enabled:true,ready:true,model:"",thinking:""},{id:"agy record",name:"Agy",engine:"agy",enabled:true,ready:true,model:"",thinking:"",quota}],
-      agent_probes:[{engine:"agy",found:true,runnable:true,default_model:"agy/model",default_thinking:"medium",models:[{id:"agy/model",supported_thinking_levels:["medium","high"],default_thinking:"medium",private:"hidden"}]},
-        {engine:"codex",found:true,runnable:true,default_model:"codex/model",models:[{id:"codex/model",supported_thinking_levels:["high"],default_thinking:"high"}]}]};
-    const snapshot={bots:[],projects:[],groups:[],skills:[],nodes:[node],items:[],workers:[],connectors:[],sessions:[]};
-    const calls:unknown[]=[];
+    let used=10;
+    const node={node_id:"cloud",name:"Cloud Computer",kind:"cloud",online:true,owned:true,agents:[{id:"record",engine:"agy",enabled:true}],free_bytes:0};
+    const snapshot={cursor:"one",nodes:[node],schedules:[{timezone:"Europe/Paris"},{}],profile:{user_id:"user",preferred_timezone:null}};
+    const writes:unknown[]=[];
     vi.stubGlobal("fetch",async(path:string,init:RequestInit)=>{
-      expect((init.headers as Record<string,string>).Authorization).toBe("Bearer fixture-login");
-      if(path==="/api/me")return Response.json({user_id:"user",subject:"subject"});
+      if(path==="/api/me")return Response.json({user_id:"user",subject:"subject",cloud_storage:{used_bytes:used,quota_bytes:100,free_bytes:100-used,bot_used_bytes:used,worker_used_bytes:0}});
       if(path==="/api/v1/workspace?message_limit=48")return Response.json(snapshot);
+      if(path.startsWith("/api/v1/workspace/delta?"))return Response.json({cursor:"two",nodes:[node]});
       if(path==="/api/v1/bot-avatars")return Response.json([]);
-      const body=JSON.parse(String(init.body));calls.push([init.method,path,body]);
-      if(path==="/api/v1/nodes/cloud/agents/agy%20record"&&init.method==="PATCH"){
-        Object.assign(node.agents[1],body);return Response.json(node.agents[1]);
+      if(path==="/api/v1/me/profile"){
+        writes.push([path,init.method,JSON.parse(String(init.body))]);
+        return Response.json({user_id:"user",preferred_timezone:"Asia/Shanghai"});
       }
-      if(path==="/api/v1/nodes/cloud"&&init.method==="PATCH"){
-        if("default_worker_engine" in body)node.default_worker_engine=body.default_worker_engine;
-        if("alias" in body)node.alias=body.alias;
-        return Response.json(node);
+      if(path.startsWith("/api/v1/me/token-usage?")) {
+        expect(new URL(path,"https://example.test").searchParams.get("tz")).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone);
+        return Response.json({});
       }
+      writes.push(path);
       throw Error("Unexpected request "+path);
     });
     const {createRemoteApi}=await import("./remote"),api=createRemoteApi("");
-    const loaded=(await api.load()).nodes[0];
-    expect(loaded).toMatchObject({type:"cloud",name:"派派引擎",alias:"团队电脑",default_worker_engine:null,agents:[{kind:"codex"},{kind:"agy",record_id:"agy record",quota}],agent_probes:[{engine:"agy",default_model:"agy/model",models:[{id:"agy/model",supported_thinking_levels:["medium","high"],default_thinking:"medium"}]},{engine:"codex",default_model:"codex/model"}]});
-    expect(JSON.stringify(loaded.agent_probes)).not.toContain("hidden");
-    expect((await api.mutate({type:"node.agent.save",node_id:"cloud",agent:{...loaded.agents[1],model:"agy/model",thinking:"high"}})).nodes[0].agents[1]).toMatchObject({model:"agy/model",thinking:"high",quota});
-    expect((await api.mutate({type:"node.default-worker",node_id:"cloud",engine:"agy"})).nodes[0].default_worker_engine).toBe("agy");
-    expect((await api.mutate({type:"node.rename",node_id:"cloud",alias:"构建机"})).nodes[0]).toMatchObject({name:"派派引擎",alias:"构建机",default_worker_engine:"agy"});
-    expect((await api.mutate({type:"node.rename",node_id:"cloud",alias:""})).nodes[0]).toMatchObject({name:"派派引擎",alias:"",default_worker_engine:"agy"});
-    expect((await api.mutate({type:"node.default-worker",node_id:"cloud",engine:null})).nodes[0].default_worker_engine).toBeNull();
-    expect(calls).toEqual([
-      ["PATCH","/api/v1/nodes/cloud/agents/agy%20record",{model:"agy/model",thinking:"high"}],
-      ["PATCH","/api/v1/nodes/cloud",{default_worker_engine:"agy"}],
-      ["PATCH","/api/v1/nodes/cloud",{alias:"构建机"}],
-      ["PATCH","/api/v1/nodes/cloud",{alias:""}],
-      ["PATCH","/api/v1/nodes/cloud",{default_worker_engine:null}],
-    ]);
+    const workspace=await api.load(),loaded=workspace.nodes[0];
+    expect(workspace.schedules.map(s=>s.timezone)).toEqual(["Europe/Paris",Intl.DateTimeFormat().resolvedOptions().timeZone]);
+    expect(loaded.cloud_storage?.used_bytes).toBe(10);
+    used=30;
+    expect((await api.sync!({cloudStorage:true,domains:["nodes"]})).nodes[0].cloud_storage?.free_bytes).toBe(70);
+    await expect(api.mutate({type:"node.agent.save",node_id:"cloud",agent:loaded.agents[0]})).rejects.toThrow();
+    await expect(api.mutate({type:"node.default-worker",node_id:"cloud",engine:"agy"})).rejects.toThrow();
+    await expect(api.mutate({type:"node.agent.enable",node_id:"cloud",engine:"agy",enabled:true})).rejects.toThrow();
+    await expect(api.mutate({type:"node.agent.delete",node_id:"cloud",agent_id:loaded.agents[0].agent_id})).rejects.toThrow();
+    await expect(api.triggerNodeUpdate("cloud")).rejects.toThrow();
+    await expect(api.probeNodeAgents("cloud")).rejects.toThrow();
+    await expect(api.manageNodeCLI("cloud","codex","install")).rejects.toThrow();
+    await expect(api.resetCredits("cloud","id")).rejects.toThrow();
+    await expect(api.consumeResetCredit("cloud","id","credit","key")).rejects.toThrow();
+    await api.updateRegion!({preferred_timezone:"Asia/Shanghai"});
+    await api.tokenUsage(1,new AbortController().signal);
+    memory.set("skiff.auth.session",JSON.stringify({token:"second-login",email:"other@example.test",expiresAt:Date.now()+60000}));
+    await expect(api.updateRegion!({preferred_timezone:"Asia/Tokyo"})).rejects.toMatchObject({name:"AbortError"});
+    expect(writes).toEqual([["/api/v1/me/profile","PATCH",{preferred_timezone:"Asia/Shanghai"}]]);
   });
   it("uses the user bearer, strips non-public catalog fields and sends only allowed built-in edits",async()=>{
     const memory=new Map<string,string>([["skiff.auth.session",JSON.stringify({token:"fixture-login",email:"user@example.test",expiresAt:Date.now()+60000})]]);

@@ -332,7 +332,7 @@ struct WorkspaceList: View {
                     RecommendedSkillsHome(query: search)
                 }
             }
-        } else if area == .nodes && w.physicalNodes.isEmpty {
+        } else if area == .nodes && w.listedDevices.isEmpty {
             if embeddedSidebar { Color.clear } else { PhysicalDevicesEmptyState() }
         } else if area == .bots && state.isHydratingWorkspace {
             if state.busy || state.loading {
@@ -371,7 +371,7 @@ struct WorkspaceList: View {
                         ForEach(w.nodesByName(p)) { node in
                             nodeTarget(node)
                         }
-                    case .tasks, .projects, .me, .search, .schedules: EmptyView()
+                    case .tasks, .projects, .me, .search, .schedules, .mcp: EmptyView()
                     }
                 }
                 .padding(.leading, area == .bots ? (embeddedSidebar ? 14 : 16) : (embeddedSidebar ? 8 : 12))
@@ -761,7 +761,7 @@ struct ProjectActivityListView: View {
                let node = state.deviceWorkspace.nodes.first(where: { $0.id == nodeID }) {
                 return node.localizedDisplayName(chinese: p.chinese)
             }
-            if activity.node_id == "cloud" { return p.text("派派引擎", "Pai Engine") }
+            if activity.node_id == "cloud" { return p.text("云电脑", "Cloud Computer") }
             if let alias = activity.node_alias, !alias.isEmpty { return alias }
             if let name = activity.node_name, !name.isEmpty { return name }
             return p.text("设备执行", "Device run")
@@ -1937,7 +1937,7 @@ struct WorkspaceDetail: View {
                 if let node = state.deviceWorkspace.nodes.first(where: { $0.id == id }) {
                     NodeDetail(node: node, showsBackButton: showsBackButton)
                 } else { unavailable }
-            case .tasks, .me, .search, .schedules: unavailable
+            case .tasks, .me, .search, .schedules, .mcp: unavailable
             }
         }
         .onChange(of: state.workspace.skills.map(\.id)) { _, ids in

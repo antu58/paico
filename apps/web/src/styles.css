@@ -5140,60 +5140,33 @@ button.timeline-row:is(:hover,:focus-visible) strong { color:var(--accent-text);
   .task-detail .task-state { gap:3px; padding-inline:4px; }
 }
 .device-empty-guide { text-wrap: balance; }
-.profile-canvas > .pai-engine-entry {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  width: 100%;
-  text-align: left;
-  gap: 12px;
-  color: var(--text);
-  padding: 12px 15px;
+.cloud-computer .device-tool { border:0; background:transparent; padding:0; margin:0; }
+.cloud-computer .device-tool-name { flex-flow:column nowrap; align-items:stretch; }
+.cloud-computer .device-tool-account { max-width:100%; }
+.storage-open, .storage-open span:last-child, .storage-breakdown > div { display:flex; align-items:center; gap:6px; }
+.storage-open { width:100%; min-height:40px; justify-content:space-between; font-size:14px; font-weight:500; }
+.storage-open span:last-child { font-size:13px; font-weight:400; color:var(--muted); }
+.storage-details .cloud-storage { margin-top:8px; }
+.storage-dialog { width:min(420px, calc(100vw - 24px)); }
+.storage-breakdown { font-variant-numeric:tabular-nums; font-size:14px; }
+.storage-breakdown > div { margin-top:14px; }
+.storage-breakdown i { width:7px; height:7px; border-radius:50%; }
+.storage-breakdown .storage-color-2 { background:light-dark(#c7ccd6,#4c5260); }
+.storage-breakdown span { margin-left:auto; color:var(--muted); }
+@media(max-width:767px) {
+  .cloud-computer .node-detail-scroll { scrollbar-gutter:auto; background:var(--profile-bg); padding:14px 15px 32px; }
+  .cloud-computer .node-detail-main > .section { border:0; padding:0; margin-bottom:18px; }
+  .cloud-computer .node-detail-main > .section .section-heading { margin:0 3px 8px; }
+  .cloud-computer .section-heading h3 { font-size:13px; color:var(--muted); }
+  .cloud-computer :is(.storage-details,.device-tool,.cloud-execution) { background:var(--profile-card); border-radius:16px; padding:0 15px; }
+  .cloud-computer .storage-open { min-height:52px; font-size:15px; }
+  .cloud-computer .storage-details .cloud-storage { margin:0; padding:15px 0; border-top:1px solid var(--profile-separator); }
+  .cloud-computer .device-tool { min-height:72px; }
+  .cloud-computer .device-tool button { min-height:44px; }
 }
-.pai-engine-header { display: flex; align-items: center; gap: 12px; min-width: 0; }
-.pai-engine-header > span { display: grid; gap: 3px; flex: 1; min-width: 0; }
-.pai-engine-header small { font-size: 12px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.pai-engine-header small, .pai-engine-header svg { color: var(--muted); }
-.pai-engine-entry .cloud-storage { border-top: 1px solid var(--profile-separator); padding-top: 11px; }
-.account-options .profile-item { min-height: 35px; padding: 7px 10px; font-size: 13px; border-radius: var(--floating-item-radius); }
-.pai-engine-dialog {
-  --dialog-width: 760px;
-  height: min(784px, calc(100dvh - 24px));
-  border-radius: 16px;
-  background: var(--profile-bg);
-  border: 0;
-}
-.pai-engine-dialog > .modal-title { border: 0; }
-.pai-engine-dialog > .modal-body { padding: 0; flex: 1; min-height: 0; }
-.pai-engine-dialog > .modal-footer:empty { display: none; }
-.pai-engine-dialog .node-detail-scroll { padding: 0 clamp(15px, 3vw, 28px) 24px; }
-.pai-engine-dialog .node-detail-main > .section { border: 0; padding: 0; margin: 0 0 16px; }
-.pai-engine-dialog .node-detail-main > .section .section-heading { margin: 0 10px 8px; }
-.pai-engine-dialog :is(.cloud-storage, .device-tool, .cloud-list, .agent-compact-row) {
-  border: 0;
-  border-radius: 16px;
-  background: var(--profile-card);
-  padding: 14px 15px;
-}
-.pai-engine-dialog .cloud-accounts { margin-bottom: 16px; }
-.pai-engine-dialog .cloud-accounts > .section { min-width:0; border:0; padding:0; margin:0; }
-.pai-engine-dialog .cloud-accounts .section-heading { margin:0 10px 8px; }
-.pai-engine-dialog .section-heading h3 { color:var(--muted); font-size:13px; font-weight:500; }
-.pai-engine-dialog .cloud-list { padding-block:0; }
-.pai-engine-dialog .cloud-list .cloud-empty { margin:0; }
-.pai-engine-dialog .cloud-account-row { min-height:55px; font-size:15px; }
-.pai-engine-dialog .cloud-account-row + .cloud-account-row { border-color:var(--profile-separator); }
-.pai-engine-dialog .cloud-account-row > svg { flex:none; }
-.pai-engine-dialog .cloud-account-row .cloud-choice {
-  display:grid; grid-template-columns:20px minmax(0,1fr) auto; gap:1px 10px; font-size:inherit;
-}
-.pai-engine-dialog .cloud-account-row .cloud-choice > :is(.service-mark,svg) { grid-row:1 / 3; justify-self:center; }
-.pai-engine-dialog .cloud-account-row .cloud-choice > svg:last-child { grid-column:3; }
-.pai-engine-dialog .cloud-account-row .cloud-choice :is(span,small) { grid-column:2; margin:0; }
-.pai-engine-dialog .device-tool-name { flex-flow:column nowrap; align-items:stretch; }
-.pai-engine-dialog .device-tool-account { max-width:100%; }
 
 /* Shared inset surfaces for profile pages and the compact device list. */
-.maintenance-modal, .profile-canvas, .device-sidebar, .device-list-page, .pai-engine-dialog, .chatgpt-login, .account-options {
+.maintenance-modal, .profile-canvas, .device-sidebar, .device-list-page, .cloud-computer, .chatgpt-login, .account-options {
   --profile-bg: light-dark(#f3f4f7, #0d0f13);
   --profile-card: light-dark(#fff, #181b22);
   --profile-track: light-dark(#ecedf2, #232731);
@@ -5208,15 +5181,13 @@ button.timeline-row:is(:hover,:focus-visible) strong { color:var(--accent-text);
 }
 .profile-page .profile-page-heading { margin-bottom: 8px; }
 .profile-page h1 { font-size: 18px; }
-.profile-card, .profile-canvas > .pai-engine-entry {
+.profile-card {
   background: var(--profile-card);
   border-radius: 16px;
   overflow: hidden;
   box-shadow: 0 1px 2px rgb(15 23 42 / 3%);
 }
-.profile-card + .profile-card, .profile-canvas > .pai-engine-entry { margin-top: 16px; }
-.profile-canvas .pai-engine-header > svg:last-child { color: var(--profile-weak); display: block; flex: none; }
-.profile-canvas > .pai-engine-entry strong { font-size: 15px; font-weight: 550; }
+.profile-card + .profile-card { margin-top: 16px; }
 .profile-canvas .profile-label, .profile-dialog .account-content-heading h3 {
   font-size: 12px;
   font-weight: 500;
@@ -5290,7 +5261,7 @@ button.timeline-row:is(:hover,:focus-visible) strong { color:var(--accent-text);
 .profile-item select option { background: var(--profile-card); }
 /* Fixed popovers are positioned against the viewport, so the dialog must
    not create a containing block using transforms or backdrop filters. */
-.modal.profile-dialog[open], .modal.pai-engine-dialog[open] { animation: none; backdrop-filter: none; }
+.modal.profile-dialog[open] { animation: none; backdrop-filter: none; }
 .profile-dialog { --dialog-width: 560px; height: fit-content; }
 .profile-item.profile-card { border-radius: 16px; }
 .profile-dialog > .modal-body { flex: auto; overflow: auto; }
@@ -5331,13 +5302,12 @@ button.timeline-row:is(:hover,:focus-visible) strong { color:var(--accent-text);
 .account-delete-row button, .profile-signout button { min-height: 48px; width: 100%; font-size: 14px; color: var(--profile-danger); }
 .profile-signout { margin-top: 16px; }
 .profile-signout button svg { display: none; }
-.profile-canvas :is(.profile-identity, .profile-nickname, .account-contact-toggle, button.profile-item, .pai-engine-entry, .profile-signout button, .account-delete-row button):hover { background: light-dark(#f9fafd, #1f232c); }
+.profile-canvas :is(.profile-identity, .profile-nickname, .account-contact-toggle, button.profile-item, .profile-signout button, .account-delete-row button):hover { background: light-dark(#f9fafd, #1f232c); }
 @media (max-width: 600px) {
   .profile-dialog { width: 100%; max-width: none; height: 100dvh; max-height: none; border-radius: 0; }
   .profile-dialog .account-center-content { padding: 0 15px 20px; }
   .profile-dialog > .modal-title { padding: 6px 15px; }
   .profile-canvas .profile-item select { max-width: 45%; }
-  .profile-canvas .region-zone select { max-width: 62%; }
 }
 
 .setup-hint {

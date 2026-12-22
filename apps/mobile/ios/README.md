@@ -18,8 +18,9 @@
 
 - 搜索消息并回到原会话，连续发送消息或停止生成。
 - 在任务页新建个人任务或项目任务，关联、更换或解除项目；查看动态并在原会话逐卡确认。
-- 「派派引擎」显示管理员设置的默认对话和云电脑执行模型。两项可分别选择可用账号、模型和思考强度，也可恢复「跟随默认」。
-- 在派派详情「信息」单独设置对话模型和思考强度。跟随默认时，优先采用个人设置，否则使用系统默认值。
+- 在「设备 → 云电脑」查看个人云空间、选择执行模型和思考强度，或恢复「跟随平台推荐」。
+- 在派派详情「信息」单独设置对话模型和思考强度。未单独指定时，跟随平台推荐。
+- 在手机「我的 → 扩展」或 iPad 主导航的「技能」下方管理 MCP 服务。时区自动跟随系统，已指定时区的定时任务保持原设置。
 - 查看在线电脑的可用工具。
 - 发送图片、选择收文件的电脑，或在「文件」App 中打开收到的文件。
 
@@ -50,9 +51,11 @@
 
 将测试目标替换为 `-only-testing:PaiCoUITests` 可运行 UI 测试。测试存储、推送和接口见[客户端契约](../../../docs/okf/services/多端客户端形态.md)与[服务接口](../../../server/README.md)。
 
-派派引擎回归使用独立包名、离线预览和空闲的既有模拟器，按上面的串行命令选测：
+云电脑和单派派模型回归使用独立包名、离线预览和空闲的既有模拟器，按上面的串行命令选测：
 
-- `-only-testing:PaiCoUITests/PaiCoUITests/test663SavedChoices` 检查双卡、取消、底部工具和无账号管理入口。
+- `-only-testing:PaiCoUITests/PaiCoUITests/testCloudComputerNavigation` 检查云电脑置顶、容量明细、执行模型与思考强度、精简设置和独立 MCP 入口。
+- `-only-testing:PaiCoTests/NodeQuotaTests` 检查云电脑禁止实体机操作。`-only-testing:PaiCoTests/CloudPreferencesTests/test686SystemZoneSync` 检查时区同步去重和请求正文。
+- `-only-testing:PaiCoUITests/PaiCoUITests/test663SavedChoices` 检查跨账号同名模型、取消、底部工具和无账号管理入口。
 - `-only-testing:PaiCoUITests/PaiCoUITests/test665PaiChoice` 检查派派的模型和思考强度、保存与跟随默认；`-only-testing:PaiCoTests/CloudPreferencesTests` 检查恢复继承和目录。
 - `-only-testing:PaiCoTests/PaiCoTests/test664RepeatCopy` 和 `-only-testing:PaiCoUITests/PaiCoUITests/test664MessageCopy` 验证消息复制。
 

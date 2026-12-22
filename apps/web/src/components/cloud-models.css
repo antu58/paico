@@ -107,3 +107,29 @@
   .cloud-add, .cloud-modal :is(input,select,.primary,.secondary) { min-height:44px; }
   .cloud-login-actions { flex-wrap:wrap; }
 }
+
+.cloud-execution .cloud-choice small { font-size:13px; white-space:normal; overflow-wrap:anywhere; text-align:right; }
+.cloud-execution .cloud-choice:disabled { color:var(--muted); }
+.cloud-execution .cloud-choice + .cloud-choice { border-color:var(--profile-separator,var(--line)); }
+.user-model .modal-title, .user-model .modal-footer { border:0; }
+.user-model .cloud-picker { display:grid; gap:12px; min-width:0; }
+.user-model-list, .user-model-levels { border-radius:12px; background:var(--surface); overflow:hidden; }
+.user-model-list { overflow:auto; max-height:min(44dvh,396px); }
+.user-model .cloud-picker h3 { font-size:13px; color:var(--muted); font-weight:550; margin:4px 0 -4px; }
+.user-model .cloud-picker button[aria-pressed] { display:flex; align-items:center; gap:8px; padding:10px 14px; min-height:44px; font-size:14px; text-align:left; color:var(--text); overflow-wrap:anywhere; }
+.user-model-list button { width:100%; }
+.user-model-list button + button { border-top:1px solid var(--profile-separator,var(--line)); }
+.user-model-list button small { color:var(--muted); font-size:12px; }
+.user-model-list button svg { margin-left:auto; flex:none; }
+.user-model .cloud-picker button[aria-pressed="false"]:enabled:hover { background:var(--hover); }
+.user-model .cloud-picker button[aria-pressed="true"] { background:var(--selection-bg); font-weight:550; }
+.user-model .cloud-picker button:focus-visible { outline-offset:-2px; }
+.user-model-levels { display:flex; padding:4px; gap:2px; flex-wrap:wrap; }
+.user-model-levels span { padding:10px; font-size:14px; color:var(--muted); }
+.user-model-levels button { flex:1 0 auto; justify-content:center; border-radius:8px; }
+@media (max-width:767px) {
+  .cloud-execution .cloud-choice { min-height:52px; font-size:15px; }
+  .cloud-execution .cloud-choice span { flex:0 1 auto; }
+  .cloud-execution .cloud-choice small { font-size:14px; }
+  .user-model-list, .user-model-levels { border-radius:16px; }
+}

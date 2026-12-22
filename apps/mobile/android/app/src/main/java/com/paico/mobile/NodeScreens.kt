@@ -63,7 +63,7 @@ internal enum class NodeDetailSection { DeviceInfo, ThirdPartyTools, Agents }
 internal fun nodeDetailSections(node: Node): List<NodeDetailSection> = buildList {
     add(NodeDetailSection.DeviceInfo)
     if (!node.isCloud && node.showsDeviceTools) add(NodeDetailSection.ThirdPartyTools)
-    if (!node.isTemporary && node.supports_agents) add(NodeDetailSection.Agents)
+    if (node.isCloud || !node.isTemporary && node.supports_agents) add(NodeDetailSection.Agents)
     if (node.isCloud && node.showsDeviceTools) add(NodeDetailSection.ThirdPartyTools)
 }
 
@@ -188,7 +188,7 @@ internal fun NodeTypeIcon(node: Node, modifier: Modifier = Modifier.size(22.dp),
             drawRoundRect(color, point(x, y), Size(w * s, h * s), CornerRadius(r * s), style = Stroke(1.6f * s))
         fun line(x: Float, y: Float, a: Float, b: Float) =
             drawLine(color, point(x, y), point(a, b), strokeWidth = 1.6f * s, cap = StrokeCap.Round)
-        when (node.device_type) {
+        when (if (node.isCloud) "cloud" else node.device_type) {
             "cloud" -> {
                 val cloud = Path().apply {
                     moveTo(7f * s, 19f * s)
@@ -226,6 +226,36 @@ internal fun capabilityLabels(node: Node, english: Boolean): List<String> = buil
         if (node.supports_terminal) add(if (english) "Terminal" else "终端")
         if (node.supports_remote_desktop) add(if (english) "Remote desktop" else "远程桌面")
         if (node.supports_agents) add(if (english) "Agents" else "智能体")
+    }
+}
+
+internal fun CloudUsage.usedLabel(model: AppModel): String {
+    val used = cloudStorageBytes(used_bytes)
+    return model.t("已用 $used", "$used used")
+}
+
+@Composable
+internal fun CloudStorageCard(model: AppModel) {
+    val title = model.t("个人云空间", "Personal Cloud Space")
+    val usage = model.workspace.account?.cloud_storage?.takeIf { it.quota_bytes > 0 }
+    var open by remember { mutableStateOf(false) }
+    ProfileCard(title) {
+        if (usage != null) {
+            CloudRow(usage.usedLabel(model), model.t("查看", "View"), "storage-view") { open = true }
+            HorizontalDivider(Modifier.padding(horizontal = 15.dp), color = ProfileStyle.separator)
+        }
+        Box(Modifier.padding(15.dp)) { CloudStorageUsage(model) }
+    }
+    if (open && usage != null) CloudSheet(model, title, { open = false }) {
+        ProfileCard {
+            listOf(model.t("派派", "Pais") to usage.bot_used_bytes,
+                model.t("任务", "Tasks") to usage.worker_used_bytes,
+                model.t("闲置", "Free") to usage.free_bytes).forEach { (label, bytes) ->
+                CloudRow(label, cloudStorageBytes(bytes) + " · " + (100.0 * bytes / usage.quota_bytes).toInt() + "%")
+                ProfileDivider()
+            }
+            CloudRow(model.t("总容量", "Total"), cloudStorageBytes(usage.quota_bytes))
+        }
     }
 }
 
