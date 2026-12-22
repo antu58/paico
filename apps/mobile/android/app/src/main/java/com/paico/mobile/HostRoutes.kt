@@ -38,14 +38,15 @@ internal fun HostFirst(model: AppModel, client: HostClient) {
     val en = model.display.english()
     val snapshot = client.sync.current
     val setup = snapshot?.onboarding
-    val targets = setup?.readyHostNodeIds.orEmpty()
+    val targets = client.sync.baseline?.onboarding?.readyHostNodeIds.orEmpty()
     var selected by remember(client, targets) { mutableStateOf(targets.singleOrNull()) }
+    var name by remember(client, selected) { mutableStateOf("") }
     val host = selected?.let { snapshot?.nodes?.get(it) }
     when {
         client.first == FirstState.Checking -> HostPage(model.t("正在确认创建结果", "Checking creation status"), en, null) {
             LinearSecondaryButton(model::refreshHosts, enabled = !client.refreshing) { Text(model.t("刷新状态", "Refresh status")) }
         }
-        client.first == FirstState.Sending -> HostPage(model.t("正在创建…", "Creating…"), en, null) { LinearProgressBar() }
+        client.first == FirstState.Sending && host == null -> HostPage(model.t("正在创建…", "Creating…"), en, null) { LinearProgressBar() }
         snapshot == null || setup == null || !setup.canCreateFirst -> {
             val configured = snapshot?.nodes?.values.orEmpty().filter { it.configured && it.online }
             val wait = when {
@@ -62,6 +63,7 @@ internal fun HostFirst(model: AppModel, client: HostClient) {
             }
         }
         else -> FirstPaiForm(en, client.sync.account.userId, host.id, host.label(model), client,
+            initialName = name, rememberName = { name = it },
             change = if (targets.size > 1) ({ selected = null }) else null) { model.createFirst(host.id, it) }
     }
 }

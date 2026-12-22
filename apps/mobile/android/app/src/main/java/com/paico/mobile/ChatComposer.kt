@@ -178,7 +178,8 @@ internal fun ColumnScope.ChatComposer(
     val reply = model.replyDraft(conversation.id)
     val replying = turn != null && reply?.question != true
     val action = composerAction(replying, input, drafts.isNotEmpty())
-    val canSend = action == ComposerAction.Send && !submitting && !preparing && model.canSendAttachments(conversation.id)
+    val canSend = action == ComposerAction.Send && !submitting && !preparing && model.canSendAttachments(conversation.id) &&
+        (model.hosts?.let { it.sync.current?.canChat(conversation.botId) == true } ?: true)
     val focusRequester = remember(target) { FocusRequester() }
     val editorInteraction = remember(target) { MutableInteractionSource() }
     val editorFocused by editorInteraction.collectIsFocusedAsState()

@@ -12,6 +12,22 @@ internal fun hostCase(name: String) = vector("http").asJsonObject.obj(name)!!
 internal fun hostBody(name: String) = hostCase(name).obj("body")!!
 
 class HostVectorsTest {
+    @Test fun onlyCurrentAuthorizedHostAllowsNewChat() {
+        val sync = HostSync(HostAccount("test", "a".repeat(32), 1))
+        sync.foreground(true)
+        sync.connectionReady(true)
+        val id = "b".repeat(32)
+        assertEquals(HostResult.Applied, sync.finish(sync.begin()!!, hostBody("complete")))
+        assertTrue(sync.current!!.canChat(id))
+        assertFalse(sync.current!!.canChat("e".repeat(32)))
+        sync.connectionReady(false)
+        assertNull(sync.current)
+        for (field in listOf("owned", "host_protocol", "capabilities")) {
+            val partial = hostBody("complete").apply { rows("nodes").single().remove(field) }
+            assertFalse(partial.hostSnapshot(null, true, false).canChat(id))
+        }
+    }
+
     @Test fun snapshots() {
         fun snapshot(key: String) = hostBody(key).hostSnapshot(null, true, false)
         assertEquals(HostStage.host_required, snapshot("zero").onboarding.stage)

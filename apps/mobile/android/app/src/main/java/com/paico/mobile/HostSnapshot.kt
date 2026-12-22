@@ -57,7 +57,12 @@ internal data class HostPai(
 internal data class HostSnapshot(
     val cursor: String, val onboarding: HostOnboarding, val nodes: Map<String, HostNode>,
     val bots: Map<String, HostPai>, val defaultUploadNodeId: String?
-)
+) {
+    fun canChat(botId: String): Boolean {
+        val pai = bots[botId] ?: return false
+        return pai.online && nodes[pai.hostId]?.capabilities?.chat == true
+    }
+}
 
 internal val hostRecordId = Regex("[0-9a-f]{32}")
 private val nodeId = Regex("[A-Za-z0-9_-]{1,64}")

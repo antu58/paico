@@ -156,10 +156,11 @@ internal fun HostWaitPage(
 @Composable
 internal fun FirstPaiForm(
     english: Boolean, accountScope: String, hostId: String, hostName: String,
-    client: HostClient? = null, change: (() -> Unit)? = null, create: suspend (String) -> Unit
+    client: HostClient? = null, change: (() -> Unit)? = null,
+    initialName: String = "", rememberName: (String) -> Unit = {}, create: suspend (String) -> Unit
 ) = key(accountScope, hostId) {
     fun t(zh: String, en: String) = if (english) en else zh
-    var name by remember { mutableStateOf("") }
+    var name by remember { mutableStateOf(initialName) }
     var pending by remember { mutableStateOf(false) }
     val submitting = if (client == null) pending else client.first == FirstState.Sending || client.first == FirstState.Checking
     var failed by remember { mutableStateOf(false) }
@@ -168,7 +169,7 @@ internal fun FirstPaiForm(
         Text(t("$hostName 已就绪 · 全能助理", "$hostName is ready · General assistant"), color = linear.secondary,
             textAlign = TextAlign.Center)
         if (change != null) LinearTextButton(change, enabled = !submitting) { Text(t("更换设备", "Change device")) }
-        LinearInput(name, { name = it; failed = false }, enabled = !submitting, singleLine = true,
+        LinearInput(name, { name = it; rememberName(it); failed = false }, enabled = !submitting, singleLine = true,
             label = { Text(t("派派名称", "Pai name")) }, placeholder = { Text(t("输入名字", "Enter a name")) },
             containerColor = ProfileStyle.card)
         if (failed || client?.first == FirstState.Rejected) Text(t("未能创建派派，请重试。", "Couldn’t create your Pai. Try again."),
