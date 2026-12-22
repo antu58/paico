@@ -57,9 +57,9 @@ final class HostSetupTests: XCTestCase {
             let tablet = UIDevice.current.userInterfaceIdiom == .pad
             window.overrideUserInterfaceStyle = p.chinese == tablet ? .dark : .light
             let link = try Gateway("https://gateway.example.org").downloadPage
-            show(NavigationStack { HostSetup(downloadPage: link, refresh: { XCTFail() }) {} })
+            show(NavigationStack { HostSetup(downloadPage: link, refresh: { XCTFail() }) })
             try await capture("choices")
-            show(NavigationStack { HostSetup(addingDevice: true, downloadPage: link, refresh: { XCTFail() }) {} })
+            show(NavigationStack { HostSetup(addingDevice: true, downloadPage: link, refresh: { XCTFail() }) })
             try await capture("add")
             show(NavigationStack { HostGuide(kind: .computer, downloadPage: link, refresh: { XCTFail() }) })
             try await capture("computer")
@@ -79,59 +79,55 @@ final class HostSetupTests: XCTestCase {
         }
 
         let probe = MemoryProbe()
-        show(MemoryFixture(probe: probe))
+        let workspace = HostExample.connected()
+        func update(_ revision: String, online: Bool = true) async throws {
+            try await workspace.refresh { _ in
+                MockProtocol.json(HostExample.page(revision: revision, online: online))
+            }
+        }
+        try await update("0", online: false)
+        show(PaiMemorySheet(workspace: workspace, botID: HostExample.bot, fetch: probe.read)
+            .environment(\.scenePhase, .active))
         try await capture("offline")
-        XCTAssertEqual(probe.loads, [])
-        probe.online = true
+        XCTAssertEqual(probe.loads, 0)
+        try await update("0")
         try await capture("loading")
         let pending = try XCTUnwrap(probe.pending)
-        probe.scope += 1
+        try await update("1")
         try await capture("current")
         pending.resume(returning: "Stale content")
         try await capture("late-return")
         XCTAssertTrue(probe.cancelled)
-        probe.online = false
+        workspace.disconnect()
         try await capture("disconnected")
         p.language = .zh
         window.overrideUserInterfaceStyle = UIDevice.current.userInterfaceIdiom == .pad ? .dark : .light
-        probe.scope += 1
-        probe.online = true
+        XCTAssertTrue(workspace.receive(.ready, from: HostExample.account))
+        try await update("2")
         try await capture("empty")
-        probe.scope += 1
+        try await update("3")
         try await capture("failed")
-        XCTAssertEqual(probe.loads, [0, 1, 2, 3])
+        XCTAssertEqual(probe.loads, 4)
     }
 }
 
-@MainActor @Observable private final class MemoryProbe {
-    var online = false
-    var scope = 0
+@MainActor private final class MemoryProbe {
     var pending: CheckedContinuation<String, Never>?
-    var loads: [Int] = []
+    var loads = 0
     var cancelled = false
 
-    func read(_ scope: Int) async throws -> String {
-        loads.append(scope)
-        switch scope {
+    func read(_ path: String) async throws -> Data {
+        let index = loads
+        loads += 1
+        let text: String
+        switch index {
         case 0:
-            let value = await withCheckedContinuation { pending = $0 }
+            text = await withCheckedContinuation { pending = $0 }
             cancelled = Task.isCancelled
-            return value
-        case 1: return "Keep weekly updates brief."
-        case 2: return "  "
+        case 1: text = "Keep weekly updates brief."
+        case 2: text = "  "
         default: throw URLError(.timedOut)
         }
-    }
-}
-
-private struct MemoryFixture: View {
-    let probe: MemoryProbe
-
-    var body: some View {
-        let scope = probe.scope
-        PaiMemorySheet(pai: "Robin", host: "Home Studio", online: probe.online, scope: scope) {
-            try await probe.read(scope)
-        }
-        .environment(\.scenePhase, .active)
+        return MockProtocol.json(["host_node_id": "desk", "host_epoch": 1, "host_revision": String(index), "content": text])
     }
 }

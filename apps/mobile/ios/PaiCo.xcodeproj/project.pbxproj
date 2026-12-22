@@ -36,10 +36,12 @@
         DA6110000000000000000003 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MCPServersTests.swift; sourceTree = "<group>"; };
         DA6620000000000000000003 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TokenUsageTests.swift; sourceTree = "<group>"; };
         DA7130000000000000000003 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostSetupTests.swift; sourceTree = "<group>"; };
+        DC7130000000000000000003 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostWorkspaceTests.swift; sourceTree = "<group>"; };
         DD3900000000000000000004 = {isa = PBXBuildFile; fileRef = DD3900000000000000000003; };
         DA6110000000000000000004 = {isa = PBXBuildFile; fileRef = DA6110000000000000000003; };
         DA6620000000000000000004 = {isa = PBXBuildFile; fileRef = DA6620000000000000000003; };
         DA7130000000000000000004 = {isa = PBXBuildFile; fileRef = DA7130000000000000000003; };
+        DC7130000000000000000004 = {isa = PBXBuildFile; fileRef = DC7130000000000000000003; };
         DD3900000000000000000005 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceToolsUITests.swift; sourceTree = "<group>"; };
         DA6110000000000000000005 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MCPServersUITests.swift; sourceTree = "<group>"; };
         DD3900000000000000000006 = {isa = PBXBuildFile; fileRef = DD3900000000000000000005; };
@@ -94,11 +96,13 @@
         DA6110000000000000000001 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MCPServers.swift; sourceTree = "<group>"; };
         DA6620000000000000000001 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TokenUsage.swift; sourceTree = "<group>"; };
         DA7130000000000000000001 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostSetup.swift; sourceTree = "<group>"; };
+        DC7130000000000000000001 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostWorkspace.swift; sourceTree = "<group>"; };
         DB7130000000000000000001 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaiHost.swift; sourceTree = "<group>"; };
         DD3900000000000000000002 = {isa = PBXBuildFile; fileRef = DD3900000000000000000001; };
         DA6110000000000000000002 = {isa = PBXBuildFile; fileRef = DA6110000000000000000001; };
         DA6620000000000000000002 = {isa = PBXBuildFile; fileRef = DA6620000000000000000001; };
         DA7130000000000000000002 = {isa = PBXBuildFile; fileRef = DA7130000000000000000001; };
+        DC7130000000000000000002 = {isa = PBXBuildFile; fileRef = DC7130000000000000000001; };
         DB7130000000000000000002 = {isa = PBXBuildFile; fileRef = DB7130000000000000000001; };
         "BB0000000000000000000005" = { "isa" = "PBXFileReference"; "lastKnownFileType" = "folder"; "path" = "Desktop"; "sourceTree" = "<group>"; };
         "BB0000000000000000000006" = { "isa" = "PBXBuildFile"; "fileRef" = "BB0000000000000000000005"; };
@@ -253,6 +257,7 @@
                 DA6110000000000000000001,
                 DA6620000000000000000001,
                 DA7130000000000000000001,
+                DC7130000000000000000001,
                 DB7130000000000000000001,
                 "BB0000000000000000000007",
                 "BB0000000000000000000009",
@@ -309,6 +314,7 @@
 				DA6110000000000000000003,
 				DA6620000000000000000003,
 				DA7130000000000000000003,
+				DC7130000000000000000003,
 				E50300000000000000000001,
                 F20000000000000000000001,
 			);
@@ -527,6 +533,7 @@
                 DA6110000000000000000002,
                 DA6620000000000000000002,
                 DA7130000000000000000002,
+                DC7130000000000000000002,
                 DB7130000000000000000002,
                 "BB0000000000000000000032",
                 E50200000000000000000002,
@@ -631,6 +638,7 @@
 				DA6110000000000000000004,
 				DA6620000000000000000004,
 				DA7130000000000000000004,
+				DC7130000000000000000004,
 				E50300000000000000000002,
 			);
 			"runOnlyForDeploymentPostprocessing" = 0;

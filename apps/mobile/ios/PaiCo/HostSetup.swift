@@ -1,12 +1,12 @@
 import SwiftUI
 
 /// The same choices appear on first sign-in and when adding another device.
-struct HostSetup<Extra: View>: View {
+struct HostSetup: View {
     @EnvironmentObject private var p: Preferences
     var addingDevice = false
     let downloadPage: URL?
     let refresh: () async throws -> Void
-    @ViewBuilder var extra: () -> Extra
+    var extensions: HostExtensions? = nil
 
     var body: some View {
         CenteredPanel {
@@ -23,7 +23,7 @@ struct HostSetup<Extra: View>: View {
                     ProfileSeparator(inset: 56)
                     choice(.server, "server.rack", p.text("自建 Server", "Your own server"),
                            p.text("Linux、NAS 或家用主机", "Linux, NAS or home server"))
-                    extra()
+                    extensions?.view(.acquire)
                 }
                 RefreshHostStatus(refresh: refresh)
             }

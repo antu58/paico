@@ -17,30 +17,35 @@ struct PaiHostLabel: View {
     }
 }
 
-/// Scope the read to the current sign-in, Pai, host and ownership revision.
-/// Disconnects remove the entire reader, including any plaintext in its state.
-struct PaiMemorySheet<Scope: Hashable>: View {
+struct PaiMemorySheet: View {
     @EnvironmentObject private var p: Preferences
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
-    let pai: String
-    let host: String
-    let online: Bool
-    let scope: Scope
-    let read: () async throws -> String
+    let workspace: HostWorkspace
+    let botID: String
+    var entryID: String? = nil
+    let fetch: (String) async throws -> Data
 
     var body: some View {
         VStack(spacing: 8) {
-            Text(pai).font(.headline).multilineTextAlignment(.center)
-            PaiHostLabel(host: host, online: online)
-            if !online {
-                SkiffEmptyState(title: p.text("所在电脑离线，暂无法查看本机记忆。",
-                                              "The host is offline. Its memory is unavailable."), symbol: "wifi.slash")
-            } else if phase == .active {
-                MemoryReader(read: read).id(scope)
+            if let snapshot = workspace.current, let pai = snapshot.bots[botID],
+               let node = snapshot.nodes[pai.host_node_id] {
+                Text(pai.name).font(.headline).multilineTextAlignment(.center)
+                PaiHostLabel(host: node.displayName, online: pai.host_online)
+                if !pai.host_online {
+                    SkiffEmptyState(title: p.text("宿主机离线，暂不可查看", "The host is offline. Its memory is unavailable."),
+                                    symbol: "wifi.slash")
+                } else if phase == .active, let scope = workspace.memoryScope(botID: botID, entryID: entryID) {
+                    MemoryReader { try await workspace.readMemory(scope, using: fetch) }.id(scope)
+                } else {
+                    unavailable
+                }
             } else {
-                Spacer()
+                unavailable
             }
+        }
+        .onChange(of: phase) { _, phase in
+            if phase != .active { workspace.disconnect() }
         }
         .transaction { $0.animation = nil }
         .padding()
@@ -52,6 +57,10 @@ struct PaiMemorySheet<Scope: Hashable>: View {
         }
         .skiffSheetNavigation()
     }
+
+    private var unavailable: some View {
+        SkiffEmptyState(title: p.text("暂时无法读取记忆", "Memory is unavailable"), symbol: "lock")
+    }
 }
 
 private struct MemoryReader: View {
@@ -59,6 +68,7 @@ private struct MemoryReader: View {
     let read: () async throws -> String
     @State private var text: String?
     @State private var failed = false
+    @State private var request = UUID()
 
     var body: some View {
         VStack {
@@ -83,15 +93,56 @@ private struct MemoryReader: View {
                 ProgressView(p.text("正在读取记忆…", "Reading memory…"))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .task {
+                        let ticket = UUID()
+                        request = ticket
                         do {
                             let result = try await read()
-                            if !Task.isCancelled { text = result }
+                            if !Task.isCancelled, request == ticket { text = result }
                         } catch {
-                            if !Task.isCancelled { failed = true }
+                            if !Task.isCancelled, request == ticket {
+                                request = UUID()
+                                text = nil
+                                failed = true
+                            }
                         }
                     }
             }
         }
-        .onDisappear { text = nil }
+        .onDisappear {
+            request = UUID()
+            text = nil
+            failed = false
+        }
+    }
+}
+
+extension HostWorkspace {
+    // Only this visible-page request can decode memory. Never put the response on a store.
+    func readMemory(_ scope: MemoryScope, using fetch: (String) async throws -> Data) async throws -> String {
+        struct Page: Decodable {
+            struct Entry: Decodable {
+                let entry_id, body: String
+            }
+            let host_node_id, host_revision: String
+            let host_epoch: Int64
+            let content: String?
+            let entries: [Entry]?
+        }
+        guard scope == memoryScope(botID: scope.botID, entryID: scope.entryID) else { throw SkiffError.invalidResponse }
+        try Task.checkCancellation()
+        let query = scope.entryID.map { "?entry_id=" + $0 } ?? ""
+        let data = try await fetch(Repository.base + "/bots/" + scope.botID + "/memory" + query)
+        try Task.checkCancellation()
+        guard scope == memoryScope(botID: scope.botID, entryID: scope.entryID),
+              let page = try? JSONDecoder().decode(Page.self, from: data),
+              page.host_node_id == scope.nodeID, page.host_epoch == scope.epoch, page.host_revision == scope.revision
+        else { throw SkiffError.invalidResponse }
+        if let id = scope.entryID {
+            guard let entries = page.entries, entries.count == 1, entries[0].entry_id == id,
+                  page.content == nil else { throw SkiffError.invalidResponse }
+            return entries[0].body
+        }
+        guard let content = page.content, page.entries == nil else { throw SkiffError.invalidResponse }
+        return content
     }
 }
