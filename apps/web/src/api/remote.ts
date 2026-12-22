@@ -1,3 +1,5 @@
+import {hostMode} from "./hostMode";
+import {hostCommands} from "./hostCommands";
 import {systemZone} from "./systemZone";
 import { authGeneration } from "./auth";
 import { readHostMemory } from "./hostMemory";
@@ -243,6 +245,7 @@ export function createRemoteApi(base: string): SkiffApi {
         if(!current())return;
         if(!started.running)throw Error("Local device unavailable");
         attempt.status="ready";
+        if(hostMode)globalThis.window?.dispatchEvent(new Event("paico:local-host-ready"));
         if(retry)notifyRunner({zh:"本机设备已启用",en:"Local device started",failed:false});
       } catch {
         if(!current())return;
@@ -378,7 +381,7 @@ export function createRemoteApi(base: string): SkiffApi {
     // The cursor is private to this in-memory account cache. A gap or an old
     // server can request a fresh snapshot without discarding the visible cache.
     if (options && cursor && cache.account && userId && subject && !(hosts.snapshot && hosts.requiresFull)) {
-      const params=new URLSearchParams({since:cursor,message_limit:"48"});
+      const params=new URLSearchParams({since:cursor,message_limit:hostMode?"30":"48"});
       const domains=hosts.snapshot ? batch.domains : options.domains;
       if(domains?.length)params.set("domains",[...new Set(domains)].join(","));
       if(options.sessionIds?.length)params.set("session_ids",[...new Set(options.sessionIds)].join(","));
@@ -412,7 +415,7 @@ export function createRemoteApi(base: string): SkiffApi {
       userId=me.user_id;subject=me.subject;
     }
     if(!snapshot){
-      snapshot=await request<WorkspaceSnapshot>("/api/v1/workspace?message_limit=48","GET",undefined,signal);
+      snapshot=await request<WorkspaceSnapshot>(hostMode?"/api/v1/workspace?message_limit=30":"/api/v1/workspace?message_limit=48","GET",undefined,signal);
       if (hosts.snapshot || snapshot.host_schema_version !== undefined) {
         try { hostState=batch.decode(snapshot,false); }
         catch (error) {
@@ -431,16 +434,18 @@ export function createRemoteApi(base: string): SkiffApi {
     const avatar_pool=partial||cache.account?.user_id===userId&&cache.avatar_pool.length?cache.avatar_pool:await request<AvatarAsset[]>("/api/v1/bot-avatars","GET",undefined,signal);
     const local=await Promise.race([localStatus??Promise.resolve(null),Promise.resolve(null)]);
     const readyAttempt=runnerAttempt?.status==="ready"?runnerAttempt:undefined;
-    const localNodeId=local?.node_id||readyAttempt?.nodeId||previous.nodes.find(n=>n.local)?.node_id;
+    const localNodeId=hostMode
+      ? (readyAttempt?.identity===identity && readyAttempt.userId===userId ? readyAttempt.nodeId : undefined)
+      : local?.node_id||readyAttempt?.nodeId||previous.nodes.find(n=>n.local)?.node_id;
     const mappedNodes: Node[] = nodes ? nodes.map((n) => ({
       node_id: n.node_id as string,
       created_at: n.created_at,
       name: String(n.name ?? ""),
       alias: typeof n.alias === "string" ? n.alias : "",
       ephemeral:Boolean(n.ephemeral),
-      type: (isCloudNode(n) ? "cloud" : "device") as "cloud" | "device",
+      type: ((hostMode ? n.device_type==="cloud" : isCloudNode(n)) ? "cloud" : "device") as "cloud" | "device",
       online: Boolean(n.online),
-      local: n.node_id===localNodeId,
+      local: n.node_id===localNodeId && (!hostMode || n.owned===true && n.device_type==="desktop"),
       device_type: n.device_type as DeviceType,
       node_update: n.node_update,
       update_status: n.update_status,
@@ -450,7 +455,7 @@ export function createRemoteApi(base: string): SkiffApi {
       supports_terminal: Boolean(n.supports_terminal),
       supports_remote_desktop: Boolean(n.supports_remote_desktop),
       mcp_capabilities: n.mcp_capabilities || [],
-      owned: Boolean(n.owned),
+      owned: hostMode && n.owned === undefined ? undefined : n.owned===true,
       cloud_storage: isCloudNode(n) ? usage : undefined,
       storage_used_bytes: typeof n.storage_used_bytes === "number" ? n.storage_used_bytes : undefined,
       storage_quota_bytes: typeof n.storage_quota_bytes === "number" ? n.storage_quota_bytes : undefined,
@@ -466,7 +471,7 @@ export function createRemoteApi(base: string): SkiffApi {
     if (nodes && localNodeId) {
       const existing = mappedNodes.find((n) => n.node_id === localNodeId);
       if (existing) {
-        existing.local = true;
+        if(!hostMode)existing.local = true;
         existing.os_version ??= local?.os_version;
       }
       // A device removed on another client stays removed until its next
@@ -600,9 +605,17 @@ export function createRemoteApi(base: string): SkiffApi {
     if(id==="cloud" || cache.nodes.some(n=>n.node_id===id && n.type==="cloud"))
       throw Error(copy("云电脑不支持此操作","Unavailable on the cloud computer"));
   }
+  function requireHostCapability(id:string,capability:"configure_agents"|"manage_cli"|"probe_agents") {
+    if (!hostMode)return;
+    const node=hosts.confirmed?.nodes.find(n=>n.node_id===id);
+    if(!node?.online || !node.capabilities[capability] || accountGeneration!==authGeneration())
+      throw Error(copy("设备状态已变化，请刷新","Device changed. Refresh and try again."));
+  }
   async function mutate(a: Action): Promise<Workspace> {
     let created_id: string | undefined, has_active_workers: boolean | undefined;
     if ("node_id" in a && a.type.startsWith("node.") && a.type!=="node.rename" && a.node_id) requirePhysical(a.node_id);
+    if ("node_id" in a && a.node_id && (a.type.startsWith("node.agent.") || a.type==="node.default-worker"))
+      requireHostCapability(a.node_id,"configure_agents");
     switch (a.type) {
       case "account.upload-target":
         await write("/account/upload-target","PATCH",{node_id:a.node_id});
@@ -764,7 +777,7 @@ export function createRemoteApi(base: string): SkiffApi {
         await write("/nodes/"+encodeURIComponent(a.node_id),"PATCH",{alias:a.alias});
         break;
       case "node.default-worker":
-        await write("/nodes/"+encodeURIComponent(a.node_id),"PATCH",{default_worker_engine:a.engine});
+        await write("/nodes/"+encodeURIComponent(a.node_id),"PATCH",{default_worker_engine:hostMode ? a.engine ?? "" : a.engine});
         break;
       case "node.delete":await write("/nodes/"+encodeURIComponent(a.node_id),"DELETE");break;
       case "node.agent.delete": {
@@ -790,6 +803,8 @@ export function createRemoteApi(base: string): SkiffApi {
   return {
     mode: "remote",
     get hosts() { return hosts; },
+    hostCommands:hostMode ? hostCommands(base,()=>accountGeneration===authGeneration() && cacheIdentity===authIdentity()
+      ? hosts.confirmed : undefined) : undefined,
     readHostMemory(lease, signal, entry) {
       if (hosts.memory(lease.bot)?.signal !== lease.signal || accountGeneration !== authGeneration())
         throw new DOMException("Expired memory lease","AbortError");
@@ -919,18 +934,22 @@ export function createRemoteApi(base: string): SkiffApi {
     },
     async manageNodeCLI(nodeId,engine,action) {
       requirePhysical(nodeId);
+      requireHostCapability(nodeId,"manage_cli");
       await request(path("/nodes/"+encodeURIComponent(nodeId)+"/cli/"+encodeURIComponent(engine)),"POST",{action});
     },
     async probeNodeAgents(nodeId) {
       requirePhysical(nodeId);
       const identity=authIdentity();
-      const result=await request<ProbeNodeAgentsResult>(path("/nodes/"+encodeURIComponent(nodeId)+"/probe-agents"),"POST");
+      requireHostCapability(nodeId,"probe_agents");
+      const state=hosts.confirmed;
+      const result=await request<ProbeNodeAgentsResult>(path("/nodes/"+encodeURIComponent(nodeId)+"/probe-agents"),"POST",hostMode?{}:undefined);
       if(!Array.isArray(result?.agent_probes))throw Error("Invalid agent scan result");
       const probes=publicAgentProbes(result.agent_probes);
       // Drain any older snapshot before caching the scan result. The node's
       // SSE event will reconcile the rest of the workspace with the server.
       await loading;
       if(identity!==authIdentity())throw new DOMException("登录身份已切换","AbortError");
+      if(hostMode && state!==hosts.confirmed)throw new DOMException("Host changed","AbortError");
       if(cacheIdentity===identity){
         unfilteredCache={...unfilteredCache,nodes:unfilteredCache.nodes.map(node=>node.node_id===nodeId?{...node,agent_probes:probes}:node)};
         cache=publicWorkspace(unfilteredCache);

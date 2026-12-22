@@ -492,6 +492,7 @@ export type TokenUsageGroup = {id: string; name: string; total_tokens: number; m
 export type TokenUsage = {total_tokens?: number; bots: TokenUsageGroup[]; nodes: TokenUsageGroup[]};
 export interface SkiffApi extends MemberConnectorApi, CloudExecutionApi, DeviceToolsApi {
   readHostMemory?: import("./hostMemory").ReadHostMemory;
+  hostCommands?: ReturnType<typeof import("./hostCommands").hostCommands>;
   readonly hosts?: import("./hostSync").HostSync;
   tokenUsage(days: number, signal: AbortSignal): Promise<TokenUsage>;
   mcp: import("./mcp").McpClient;

@@ -1,0 +1,78 @@
+import {authorizedFetch,authGeneration} from "./auth";
+import type {HostSnapshot} from "./hostSnapshot";
+
+export type HostNode = HostSnapshot["nodes"][number];
+export type ChatChoice = {engine:string; model:string; thinking:string};
+type Current = () => HostSnapshot | undefined;
+
+export function choices(node:HostNode) {
+  if (!node.online || !node.host_ready || !node.capabilities.configure_chat ||
+      !node.capabilities.chat || node.device_type==="cloud") return [];
+  return node.agent_probes.filter(p=>p.managed && p.found && p.runnable && p.available && p.supports_chat &&
+    ["ready","update_available"].includes(p.status) && node.agents.some(a=>a.engine===p.engine &&
+      a.enabled && a.ready && ["authenticated","not_required"].includes(a.auth_status)));
+}
+
+export function validName(name:string) {
+  return !!name.trim() && Array.from(name.trim()).length<=60 && !/\p{Cc}/u.test(name.trim());
+}
+
+export function hostCommands(base:string,current:Current) {
+  const root=base.replace(/\/$/,"")+"/api/v1/bots/";
+  async function send(path:string,method:string,body:unknown,signal:AbortSignal,headers?:Record<string,string>) {
+    const generation=authGeneration();
+    const response=await authorizedFetch((path ? root+path : root.slice(0,-1)),{
+      method,cache:"no-store",redirect:"error",headers:{"Content-Type":"application/json",...headers},
+      body:JSON.stringify(body),signal:AbortSignal.any([signal,AbortSignal.timeout(30_000)]),
+    },false);
+    const data=await response.json().catch(()=>undefined);
+    signal.throwIfAborted();
+    if(generation!==authGeneration())throw new DOMException("Account changed","AbortError");
+    return {status:response.status,data};
+  }
+  return {
+    async create(name:string,node:string,signal:AbortSignal) {
+      const setup=current()?.onboarding;
+      if(!validName(name) || setup?.stage!=="complete" || !setup.ready_host_node_ids.includes(node))throw Error("No ready host");
+      const {status,data}=await send("","POST",{name:name.trim(),host_node_id:node},signal);
+      if(status!==201 || typeof data?.id!=="string" || !/^[a-f0-9]{32}$/.test(data.id) || data.host_node_id!==node)
+        throw Error("Creation unconfirmed");
+      return data.id as string;
+    },
+    async first(name:string,node:string,signal:AbortSignal) {
+      const setup=current()?.onboarding;
+      if (!validName(name) || !setup?.can_create_first || !setup.ready_host_node_ids.includes(node)) return "rejected";
+      const {status,data}=await send("first","POST",{name:name.trim(),host_node_id:node},signal);
+      // A lost ACK or another device winning must never unlock a different intent.
+      if(status===400 && data?.code==="INVALID_INPUT" || status===403 ||
+        (status===409 && data?.accepted===false && data.code!=="FIRST_PAI_EXISTS"))return "rejected";
+      return "confirm";
+    },
+    async sessions(id:string,signal:AbortSignal) {
+      if(current()?.onboarding.first_bot_id!==id)throw Error("Unknown Pai");
+      const {status,data}=await send(id+"/sessions","GET",undefined,signal);
+      if(status!==200 || !Array.isArray(data?.items))throw Error("Sessions unavailable");
+      return data.items.map((s:{id:string})=>{
+        if(typeof s?.id!=="string" || !/^[a-f0-9]{32}$/.test(s.id))throw Error("Invalid session");
+        return s.id;
+      }) as string[];
+    },
+    async choose(id:string,epoch:number,revision:string,chat:ChatChoice|null,signal:AbortSignal) {
+      const state=current();
+      const bot=state?.bots.find(b=>b.id===id);
+      const node=state?.nodes.find(n=>n.node_id===bot?.host_node_id);
+      if(!node || !bot || bot.host_epoch!==epoch || node.host_revision!==revision ||
+          bot.availability==="moving" || !node.online || !node.capabilities.configure_chat)throw Error("Host changed");
+      if(chat) {
+        const probe=choices(node).find(p=>p.engine===chat.engine);
+        const model=probe?.models.find(m=>m.id===chat.model);
+        if(!probe || chat.model && !model || chat.thinking && !model?.supported_thinking_levels.includes(chat.thinking))
+          throw Error("Invalid selection");
+      }
+      const {status,data}=await send(id,"PATCH",{chat:chat && {engine:chat.engine,model:chat.model,thinking:chat.thinking}},signal,
+        {"X-Pai-Host-Epoch":String(epoch),"X-Pai-Host-Revision":revision});
+      if(status!==200 || data?.id!==id || data.host_epoch!==epoch || data.host_node_id!==node.node_id)
+        throw Error("Choice unavailable");
+    },
+  };
+}

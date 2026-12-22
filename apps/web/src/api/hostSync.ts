@@ -78,8 +78,12 @@ export class HostSync {
   }
 
   event({type,resource_id}: Pick<WorkspaceEvent,"type" | "resource_id">) {
-    if (type === "bot.memory.changed") this.retire(resource_id);
-    else if (hostEvents.has(type)) this.invalidate();
+    if (type === "bot.memory.changed") {
+      this.retire(resource_id);
+      if(this.current)this.current={...this.current};
+      this.listeners.forEach(notify => notify());
+    }
+    else if (hostEvents.has(type)) this.invalidate(type==="bot.created" && !this.current?.onboarding.first_bot_id);
     else if (!ordinary.has(type)) this.invalidate(true);
   }
 

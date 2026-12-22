@@ -1,0 +1,64 @@
+import {beforeEach,expect,it,vi} from "vitest";
+import vectors from "../../../../packages/protocol/testdata/host-v1/http.json";
+import errors from "../../../../packages/protocol/testdata/host-v1/errors.json";
+import {hostCommands,choices,validName} from "./hostCommands";
+import {decodeHosts} from "./hostSnapshot";
+
+const fetcher=vi.hoisted(()=>vi.fn());
+vi.mock("./auth",()=>({authorizedFetch:fetcher,authGeneration:()=>1}));
+const signal=new AbortController().signal;
+const reply=({body,status}:{body:unknown;status:number})=>fetcher.mockResolvedValueOnce(Response.json(body,{status}));
+beforeEach(()=>{fetcher.mockReset();});
+
+it("uses the same two fields for a first creation and only confirms ambiguous results",async()=>{
+  const command=hostCommands("",()=>decodeHosts(vectors.first.body));
+  for(const response of [vectors.create_first,vectors.replay_first,errors.find(e=>e.body.code==="FIRST_PAI_EXISTS")!,{status:503,body:{}}]){
+    reply(response);
+    expect(await command.first(" 小禾 ","desk-1",signal)).toBe("confirm");
+    const [url,init,retry]=fetcher.mock.lastCall!;
+    expect(url).toBe(vectors.create_first.path);
+    expect(JSON.parse(init.body)).toEqual(vectors.create_first.request);
+    expect(retry).toBe(false);
+  }
+  expect(await command.first("name","other",signal)).toBe("rejected");
+  expect(fetcher).toHaveBeenCalledTimes(4);
+  expect(validName("😀".repeat(60))).toBe(true);
+  for(const input of [" ","x\ny","a".repeat(61)])expect(validName(input)).toBe(false);
+});
+
+it("checks current permission, epoch, revision and supported models before writing",async()=>{
+  const state=decodeHosts(vectors.complete.body);
+  const command=hostCommands("",()=>state);
+  const id=state.bots[0].id;
+  const choice=vectors.choose_chat.request.chat;
+  for(const sample of [vectors.choose_chat,vectors.follow]){
+    reply(sample);
+    await command.choose(id,1,"r1",sample.request.chat,signal);
+    const [url,init,retry]=fetcher.mock.lastCall!;
+    expect(url).toBe(sample.path);
+    expect(JSON.parse(init.body)).toEqual(sample.request);
+    expect(init.headers).toMatchObject(sample.headers);
+    expect(retry).toBe(false);
+  }
+  await expect(command.choose(id,2,"r1",choice,signal)).rejects.toThrow();
+  await expect(command.choose(id,1,"r2",choice,signal)).rejects.toThrow();
+  for(const bad of [{model:"other"},{thinking:"invalid"},{engine:"missing"}])
+    await expect(command.choose(id,1,"r1",{...choice,...bad},signal)).rejects.toThrow();
+  const host=state.nodes[0];
+  for(const field of ["found","runnable","managed","supports_chat"] as const) {
+    host.agent_probes[0][field]=false;
+    expect(choices(host)).toEqual([]);
+    host.agent_probes[0][field]=true;
+  }
+  host.capabilities.configure_chat=false;
+  await expect(command.choose(id,1,"r1",null,signal)).rejects.toThrow();
+  expect(fetcher).toHaveBeenCalledTimes(2);
+});
+
+it("reads the winning Pai's existing sessions without creating a replacement",async()=>{
+  const command=hostCommands("",()=>decodeHosts(vectors.complete.body));
+  reply(vectors.sessions);
+  expect(await command.sessions(vectors.bot.body.id,signal)).toEqual([vectors.create_first.body.session_id]);
+  expect(fetcher.mock.lastCall![0]).toBe(vectors.sessions.path);
+  expect(fetcher.mock.lastCall![1].method).toBe("GET");
+});

@@ -1,3 +1,4 @@
+import {hostMode} from "./hostMode";
 import type { Lang } from "../preferences";
 import { imageMimeTypes, maxAttachmentBytes } from "./attachments";
 import { quotaExceededCode } from "./cloudStorage";
@@ -43,12 +44,12 @@ const pendingUploads = new WeakMap<File, Map<string,string>>();
 export async function uploadDeviceFile(file: File, upload: Upload): Promise<LocalFileRef> {
   const {state,lang,bot_id,session_id,prepare,api,transfers}=upload;
   const zh=lang==="zh";
-  if(state.default_upload_node_id===null)throw Error(zh?"请先选择上传设备。":"Choose an upload device first.");
+  if(state.default_upload_node_id===null || hostMode && !state.default_upload_node_id)throw Error(zh?"请先选择上传设备。":"Choose an upload device first.");
   const target=state.default_upload_node_id??"cloud";
   if(!file.size)throw Error(zh?"无法上传空文件。":"Cannot upload an empty file.");
   if(!file.name || file.name.trim()!==file.name || file.name==="." || file.name===".." || /[\\/\p{Cc}]/u.test(file.name) || new TextEncoder().encode(file.name).length>255)
     throw Error(zh?"请缩短文件名或移除特殊字符。":"Shorten the file name or remove special characters.");
-  if(target==="cloud") {
+  if(!hostMode && target==="cloud") {
     if(file.size>maxAttachmentBytes)throw Error(zh?"单个文件不能超过 20 MB。":"Files must be 20 MB or smaller.");
     try {
       await prepare?.();
