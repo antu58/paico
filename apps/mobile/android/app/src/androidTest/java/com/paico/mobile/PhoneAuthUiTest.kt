@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.lifecycle.ViewModel
@@ -133,7 +134,7 @@ class PhoneAuthUiTest {
     @Test fun linksAndChangesPhoneAfterExistingContactVerification() {
         val model = model(Transport { path, _, _, _ -> error("Unexpected transport call: $path") })
         val wide = InstrumentationRegistry.getArguments().getString("viewport") == "tablet"
-        val profile = json("id" to "fixture", "name" to "Phone fixture", "email" to "fixture@example.test",
+        val profile = json("id" to "fixture", "name" to "Phone fixture", "email" to "long-address-for-account-center-preview@example.test",
             "email_verified" to true, "phone" to "", "phone_verified" to false)
         val finishLink = CompletableDeferred<Unit>()
         var stage = ""
@@ -189,6 +190,9 @@ class PhoneAuthUiTest {
                     }
                 }
             }
+            compose.onNodeWithTag("account-edit-email").assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Verified"))
+            compose.onNodeWithTag("account-edit-phone").assertTextContains("Not linked")
+            shot("unlinked-en-dark")
             compose.onNodeWithTag("account-edit-phone").performClick()
             compose.onNodeWithText("Link phone number").assertIsDisplayed()
             phoneField.assertDoesNotExist()
@@ -218,6 +222,8 @@ class PhoneAuthUiTest {
             assertEquals(2, confirmations)
 
             compose.runOnIdle { model.changeLanguage(Language.zh); model.changeAppearance(Appearance.light) }
+            compose.onNodeWithTag("account-edit-phone").assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "已验证"))
+            shot("linked-zh-light")
             compose.onNodeWithTag("account-edit-phone").performClick()
             compose.onNodeWithTag("account-change-phone").performClick()
             compose.onNodeWithText("更换手机号").assertIsDisplayed()

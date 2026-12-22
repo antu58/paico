@@ -95,14 +95,15 @@ export function AccountCenter({account,lang,preview,close,deleted,request:provid
             </button>
           </div>
           {(["email","phone"] as const).map(kind=>{
+            const label = contactLabel(kind,t);
             const verified = profile[kind] && (kind === "email" ? profile.email_verified : profile.phone_verified);
             const expanded = expandedContact === kind;
             const action = !profile[kind] ? t("绑定","Link") : verified ? t("更换","Change") : t("验证","Verify");
             return <div key={kind} className="account-contact">
               <button type="button" className="account-contact-toggle" aria-expanded={expanded}
+                aria-label={verified ? `${label}${t("，已验证，",", Verified, ")}${profile[kind]}` : undefined}
                 onClick={()=>setExpandedContact(expanded ? undefined : kind)}>
-                <span>{contactLabel(kind,t)}</span>
-                {verified && <span className="profile-verified" role="img" aria-label={t("已验证","Verified")}/>}
+                <span>{label}</span>
                 <span className="profile-contact-value">{verified ? profile[kind] : profile[kind] ? t("未验证","Unverified") : t("未绑定","Not linked")}</span>
                 <ChevronRight size={16} aria-hidden="true"/>
               </button>

@@ -5289,7 +5289,6 @@ button.timeline-row:is(:hover,:focus-visible) strong { color:var(--accent-text);
 .account-contact-toggle > svg { margin: 0; }
 .account-contact-toggle[aria-expanded="true"] > svg { transform: rotate(90deg); }
 .profile-contact-value { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 13.5px; }
-.profile-verified { flex: 0 0 6px; height: 6px; border-radius: 50%; background: light-dark(#16a34a, #4ade80); }
 .account-contact .account-row-actions { justify-content: flex-end; padding-inline: 15px; }
 .account-contact .account-row-actions button { min-height: 44px; min-width: 44px; padding: 0 10px; }
 .profile-dialog .account-content-heading { margin: 8px 12px 0; }

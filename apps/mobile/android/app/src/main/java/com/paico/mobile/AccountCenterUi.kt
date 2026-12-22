@@ -3,9 +3,9 @@ package com.paico.mobile
 import android.os.SystemClock
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -292,18 +292,13 @@ private fun ProfileContact(model: AppModel, info: JsonObject, type: String, edit
             .clickable { if (canUnlink) expanded = true else edit(false) }.padding(horizontal = 15.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(label, color = linear.ink, style = MaterialTheme.typography.bodyMedium)
-            Row(Modifier.weight(1f), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
-                if (verified) {
-                    val status = model.t("已验证", "Verified")
-                    Box(Modifier.size(6.dp).background(ProfileStyle.verified, CircleShape).semantics { contentDescription = status })
-                    Spacer(Modifier.width(6.dp))
-                }
-                Text(when {
-                    verified -> value
-                    value.isBlank() -> model.t("未绑定", "Not linked")
-                    else -> model.t("未验证", "Unverified")
-                }, color = linear.secondary, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
+            Text(when {
+                verified -> value
+                value.isBlank() -> model.t("未绑定", "Not linked")
+                else -> model.t("未验证", "Unverified")
+            }, Modifier.weight(1f).semantics { if (verified) stateDescription = model.t("已验证", "Verified") },
+                color = linear.secondary, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.End,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
             LinearChevronRight(color = linear.secondary, size = 14.dp)
         }
         LinearDropdownMenu(expanded, { expanded = false }) {

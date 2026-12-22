@@ -32,7 +32,7 @@ describe("embedded account center",()=>{
     });
     await act(async()=>root.render(<AccountCenter account={user} preview={false} lang="en" close={()=>{}} deleted={async()=>{}} updated={updated} request={request as AccountRequest}/>));
     expect(top().querySelector(".profile-nickname strong")?.textContent).toBe("test");
-    expect(top().querySelectorAll(".profile-verified")).toHaveLength(0);
+    expect(top().querySelector(".account-contact-toggle[aria-label]")).toBeNull();
     expect(top().textContent).toContain("Unverified");
     expect(top().textContent).toContain("Not linked");
     await act(async()=>top().querySelector<HTMLButtonElement>(".profile-nickname")!.click());
@@ -46,7 +46,8 @@ describe("embedded account center",()=>{
     await act(async()=>root.render(<AccountCenter account={user} preview={false} lang="en" close={()=>{}} deleted={async()=>{}} request={request}/>));
     const rows=top().querySelectorAll<HTMLButtonElement>(".account-contact-toggle");
     expect(rows).toHaveLength(2);
-    expect(top().querySelectorAll('[aria-label="Verified"]')).toHaveLength(2);
+    expect([...rows].map(row=>row.getAttribute("aria-label"))).toEqual([`Email, Verified, ${profile.email}`,`Phone, Verified, ${profile.phone}`]);
+    expect(top().querySelector(".profile-verified")).toBeNull();
     expect(top().textContent).not.toContain("Unlink");
     await act(async()=>rows[0].click());
     await act(async()=>rows[1].click());

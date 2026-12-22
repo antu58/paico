@@ -187,7 +187,7 @@ enum AccountPATOperation: Equatable {
             tokens = []
             return
         }
-        person = IdentityPerson(id: "preview", name: "Alex", email: "alex@example.com", email_verified: true,
+        person = IdentityPerson(id: "preview", name: "Alex", email: hasPhone ? "alex@example.com" : "long-address-for-account-center-preview@example.test", email_verified: true,
                                 phone: hasPhone ? "+8613800000000" : nil, phone_verified: hasPhone)
     }
 
@@ -456,11 +456,10 @@ private struct AccountCenterForm: View {
             AccountContactView(model: model, kind: kind)
         } label: {
             SkiffSurfaceRow(title: kind == "email" ? p.text("邮箱", "Email") : p.text("手机号", "Phone"), chevron: true, trailing: {
-                HStack(spacing: 6) {
+                Group {
                     if verified, let value, !value.isEmpty {
-                        Circle().fill(ProfileStyle.verified).frame(width: 6, height: 6)
-                            .accessibilityLabel(p.text("已验证", "Verified"))
                         Text(value).lineLimit(1).truncationMode(.middle)
+                            .accessibilityLabel(p.text("已验证，", "Verified, ") + value)
                     } else {
                         Text(value?.isEmpty != false ? p.text("未绑定", "Not linked") : p.text("未验证", "Unverified"))
                     }

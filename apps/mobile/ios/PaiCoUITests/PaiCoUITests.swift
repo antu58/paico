@@ -4399,6 +4399,14 @@ final class PhoneAuthUITests: XCTestCase {
             center.tap()
             let phoneRow = app.buttons["skiff-account-phone"]
             XCTAssertTrue(phoneRow.waitForExistence(timeout: 8))
+            let verified = zh ? "已验证" : "Verified"
+            let emailRow = app.buttons["skiff-account-email"]
+            XCTAssertTrue(emailRow.label.contains(verified))
+            if link { XCTAssertTrue(emailRow.label.contains("long-address-for-account-center-preview@example.test")) }
+            XCTAssertEqual(emailRow.frame.height, phoneRow.frame.height)
+            XCTAssertGreaterThanOrEqual(phoneRow.frame.height, 44)
+            XCTAssertTrue(phoneRow.label.contains(link ? (zh ? "未绑定" : "Not linked") : verified))
+            capture("phone-account-contacts-" + suffix)
             phoneRow.tap()
             let start = app.buttons["skiff-account-change-contact"]
             XCTAssertTrue(start.waitForExistence(timeout: 6))
