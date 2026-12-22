@@ -84,6 +84,9 @@ private fun JsonObject.flag(key: String): Boolean {
 private fun JsonObject?.allows(key: String) = this?.get(key)?.let {
     it.isJsonPrimitive && it.asJsonPrimitive.isBoolean && it.asBoolean
 } == true
+internal fun JsonObject.hostStreamReady() = runCatching {
+    number("protocol_version") == 1L && flag("requires_snapshot")
+}.getOrDefault(false)
 private fun JsonObject.array(key: String) = requireNotNull(get(key)).asJsonArray
 private fun JsonObject.ids(key: String) = array(key).map { it.stringValue() }.also { require(it.size == it.toSet().size) }
 private fun <T> List<T>.unique(key: (T) -> String) = associateBy(key).also { require(it.size == size) }

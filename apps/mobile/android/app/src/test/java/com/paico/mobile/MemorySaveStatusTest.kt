@@ -228,14 +228,14 @@ class MemorySaveStatusTest {
                         )
                     ).toString()
                     exchange.responseBody.write(
-                        ("event: ready\ndata: {\"protocol_version\":1}\n\n" +
+                        ("event: ready\ndata: {\"protocol_version\":1,\"requires_snapshot\":true}\n\n" +
                             "id: 101\nevent: memory.save.status\ndata: $data\n\n").toByteArray()
                     )
                     exchange.responseBody.flush()
                     // Hold stream briefly until client receives the saving frame, then EOF to simulate disconnect.
                     runBlocking { withTimeout(3_000) { firstBatchDelivered.await() } }
                 } else {
-                    exchange.responseBody.write("event: ready\ndata: {\"protocol_version\":1}\n\n".toByteArray())
+                    exchange.responseBody.write("event: ready\ndata: {\"protocol_version\":1,\"requires_snapshot\":true}\n\n".toByteArray())
                     exchange.responseBody.flush()
                     runBlocking { withTimeout(3_000) { reconnected.await() } }
                 }

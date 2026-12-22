@@ -258,7 +258,7 @@ internal class WorkspaceNotifications(
         awaitClose { call.cancel() }
     }
 
-    /** Null event means re-read both snapshots (ready/resync-required). */
+    /** Null event means re-read both snapshots (ready, including after resync). */
     suspend fun subscribe(onConnection: (Boolean) -> Unit, onEvent: (WorkspaceEvent?) -> Unit,
                           onUnauthorized: suspend () -> Unit) {
         var backoff = 250L
@@ -274,14 +274,14 @@ internal class WorkspaceNotifications(
                     when (frame.event) {
                         "ready" -> {
                             val ready = runCatching { JsonParser.parseString(frame.data).asJsonObject }.getOrNull()
-                            if (ready?.str("protocol_version") != "1")
+                            if (ready?.hostStreamReady() != true)
                                 throw IOException("Unsupported notification protocol")
                             backoff = 250
                             retried = false
                             onConnection(true)
                             onEvent(null)
                         }
-                        "resync-required" -> { onEvent(null); throw IOException("Notification resync required") }
+                        "resync-required" -> throw IOException("Notification resync required")
                         else -> cursor.accept(frame)?.let(onEvent)
                     }
                 }

@@ -130,6 +130,25 @@ class HostSyncTest {
         }
     }
 
+    @Test fun unknownEventAndInvalidReadyCannotExtendALease() {
+        assertTrue(json("protocol_version" to 1, "requires_snapshot" to true).hostStreamReady())
+        assertFalse(json("protocol_version" to 1).hostStreamReady())
+        assertFalse(json("protocol_version" to "1", "requires_snapshot" to true).hostStreamReady())
+        assertFalse(json("protocol_version" to 2, "requires_snapshot" to true).hostStreamReady())
+        apply(snapshot())
+        val prior = lease()!!
+        event("chat.stream.delta")
+        assertEquals(prior, lease())
+        val pending = sync.begin()!!
+        event("future.unknown")
+        assertNull(lease())
+        assertEquals(HostResult.Stale, sync.finish(pending, snapshot()))
+        val next = sync.begin()!!
+        assertNull(next.cursor)
+        assertEquals(HostResult.Applied, sync.finish(next, snapshot()))
+        assertNotEquals(prior, lease())
+    }
+
     @Test fun staleWorkAndMemoryAreRevokedBeforeReread() {
         apply(snapshot())
         var prior = lease()!!

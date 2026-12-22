@@ -66,6 +66,15 @@ internal class HostSync(val account: HostAccount) {
             }
             "bot.created", "bot.updated", "bot.deleted", "profile.updated", "node.registered",
             "node.updated", "node.deleted", "node.agent.updated" -> invalidate()
+            "session.updated", "message.created", "task.updated", "worker.updated", "question.updated",
+            "notice.ready", "notice.closed", "notification.created", "notification.updated", "toast",
+            "chat.stream.start", "chat.stream.delta", "chat.stream.snapshot", "chat.stream.end",
+            "connector.updated", "project.updated", "token_usage.updated", "cloud_storage.updated",
+            MEMORY_SAVE_EVENT_TYPE -> Unit
+            else -> {
+                forceFull = true
+                invalidate()
+            }
         }
     }
 
