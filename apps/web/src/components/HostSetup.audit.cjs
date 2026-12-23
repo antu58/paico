@@ -68,8 +68,8 @@ async function audit(electron, origin) {
         await page.keyboard.press("Escape");
       }
       await choices.nth(wide ? 0 : 1).click();
-      await page.locator("dialog footer button").click();
-      await page.getByRole("alert").waitFor();
+      await page.getByRole("dialog").waitFor();
+      assert.equal(await page.getByRole("button", {name:/刷新状态|Refresh status/}).count(), 0);
       await shot(size+"-instructions");
       await page.keyboard.press("Escape");
       await page.getByRole("dialog").waitFor({state:"detached"});
