@@ -14,9 +14,9 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/** Isolated offline fixture: past-task menu, retry, immediate projection, and compact tile. */
+/** Isolated offline fixture: past-task menu, retry, immediate update and stable identity. */
 @RunWith(AndroidJUnit4::class)
-class ProjectTaskReopenUiTest {
+class TaskReopenUiTest {
     @get:Rule(order = 0) val storage = TemporaryStorageRule()
     @get:Rule(order = 1) val compose = createAndroidComposeRule<MainActivity>()
 
@@ -48,7 +48,7 @@ class ProjectTaskReopenUiTest {
         val done = "task-preview-history"
         val canceled = "task-preview-release"
         val label = if (english) "Reopen" else "重新打开"
-        fun active() = model.workspace.projects.single { it.id == "p-1" }.resolvedActiveTasks(model.workspace)
+        fun active() = model.workspace.tasks
         fun menu(id: String) = compose.onNodeWithTag("task-more-$id").performScrollTo().performClick()
         fun reopen(id: String) = compose.onNodeWithTag("task-action-reopen-$id")
         fun shot(scene: String) {
@@ -63,8 +63,13 @@ class ProjectTaskReopenUiTest {
         }
         compose.startPostLoginFlow { compose.runOnIdle { model.enterPreview(endpoint) } }
         compose.waitUntil(10_000) { model.preview && !model.busy }
-        compose.runOnIdle { model.openProject("p-1", "project") }
-        compose.onNodeWithTag("project-task-history-p-1").performScrollTo().performClick()
+        compose.runOnIdle { model.page = Page.Tasks }
+        fun filter(value: String, id: String) {
+            compose.onNodeWithTag("tasks-filter").performClick()
+            compose.onNodeWithTag("tasks-filter-$value").performClick()
+            compose.waitUntil(10_000) { compose.onAllNodesWithTag("structured-task-$id").fetchSemanticsNodes().isNotEmpty() }
+        }
+        filter("done", done)
         compose.waitUntil(10_000) {
             compose.onAllNodesWithTag("structured-task-$done").fetchSemanticsNodes().isNotEmpty()
         }
@@ -90,25 +95,26 @@ class ProjectTaskReopenUiTest {
             releaseReopen.complete(Unit)
             // Apply the mutation response without waiting for the blocked workspace refresh.
             compose.waitUntil(10_000) { active().any { it.id == done && it.status == "doing" && it.closed_at == null } }
-            compose.onAllNodesWithTag("structured-task-$done").assertCountEquals(1)
+            compose.onAllNodesWithTag("structured-task-$done").assertCountEquals(0)
             assertEquals(2, reopenRequests)
             releaseRefresh.complete(Unit)
 
+            filter("canceled", canceled)
             menu(canceled)
             reopen(canceled).assertIsDisplayed().assertTextEquals(label)
             shot("canceled-menu")
             reopen(canceled).performClick()
             compose.waitUntil(10_000) { active().any { it.id == canceled && it.status == "doing" && it.closed_at == null } }
-            compose.onAllNodesWithTag("structured-task-$canceled").assertCountEquals(1)
+            compose.onAllNodesWithTag("structured-task-$canceled").assertCountEquals(0)
+            filter("active", canceled)
             assertEquals("running", model.workspace.workers.single { it.id == "w-stage2-run" }.status)
             menu(canceled)
             reopen(canceled).assertDoesNotExist()
             compose.onNodeWithTag("task-action-complete-$canceled").assertIsDisplayed()
             shot("active-menu")
 
-            // Both reopened tasks also reach the parent group's compact project card.
             androidx.test.espresso.Espresso.pressBack()
-            compose.runOnIdle { model.openProject("g-1", "project_group") }
+            assertEquals(2L, active().single { it.id == done }.epoch)
             compose.onNodeWithTag("structured-task-$done", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
             compose.onNodeWithTag("structured-task-$canceled", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
         } finally {

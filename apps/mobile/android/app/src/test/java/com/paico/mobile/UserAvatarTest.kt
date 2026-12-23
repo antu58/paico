@@ -33,7 +33,7 @@ class UserAvatarTest {
             "cursor" to "c-1",
             "bots" to emptyList<Any>(),
             "nodes" to emptyList<Any>(),
-            "projects" to emptyList<Any>(),
+            "tasks" to emptyList<Any>(),
             "groups" to emptyList<Any>(),
             "skills" to emptyList<Any>(),
             "items" to emptyList<Any>(),

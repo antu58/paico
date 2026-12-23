@@ -497,7 +497,7 @@ class NodeScreenUiTest {
             back(english)
             if (wide) {
                 // Reset the wide detail by navigating away and back to Nodes.
-                compose.runOnIdle { model.page = Page.Projects }
+                compose.runOnIdle { model.page = Page.Tasks }
                 compose.waitForIdle()
                 route()
             }

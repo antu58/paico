@@ -63,8 +63,15 @@ internal fun WorkspaceEvent?.invalidatesWorkspace() =
         type != MEMORY_SAVE_EVENT_TYPE && type != "bot.memory.changed" && type != "token_usage.updated")
 internal fun WorkspaceEvent?.refreshesNodes() = this == null || resourceType in setOf("node", "node_agent") ||
     type.startsWith("node.")
-internal fun WorkspaceEvent?.refreshesProjects() = this == null || resourceType in setOf("project", "task") ||
-    type in setOf("worker.updated", "project.updated", "task.updated", "question.updated")
+internal fun WorkspaceEvent?.workspaceDomains(): Set<String> = when {
+    this == null -> setOf("tasks")
+    resourceType == "bot" || type.startsWith("bot.") -> setOf("bots", "tasks")
+    type == "worker.updated" -> setOf("workers")
+    type == "collaboration.updated" -> setOf("collaborations")
+    resourceType in setOf("task", "item") ||
+        type in setOf("item.updated", "task.updated", "question.updated", "message.created") -> setOf("tasks")
+    else -> emptySet()
+}
 internal fun WorkspaceEvent?.refreshesProfile() = this == null || resourceType == "profile" ||
     type == "profile.updated"
 

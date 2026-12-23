@@ -241,8 +241,7 @@ class GatewayIntegrationTest {
         val secretary = requireNotNull(repository.load().secretary)
         assertEquals(firstPai.obj("bot")!!.str("id"), secretary.id)
         assertTrue(secretary.protected)
-        assertTrue(initial.projects.isEmpty())
-        assertTrue(initial.groups.isEmpty())
+        assertTrue(initial.tasks.isEmpty())
         try {
             repository.delete("bots", secretary.id); fail("Secretary deletion accepted")
         } catch (e: ApiFailure) { assertEquals(409, e.status) }
@@ -250,22 +249,24 @@ class GatewayIntegrationTest {
         val botId = member.id
         assertFalse(member.protected)
         repository.saveBot(member.copy(name = "Android integration assistant", summary = "Connectivity test"), member)
-        val first = repository.saveProject(Project("", "Android document archive", context_note = "# Shared notes"))
-        val second = repository.saveProject(Project("", "Internal design reference"))
+        val task = repository.createTask("Android document archive")
+        val other = repository.createTask("Internal design reference")
         val workspace = repository.load()
-        val p = workspace.projects.single { it.id == first }
-        assertTrue(p.code.startsWith("P-"))
-        assertEquals("# Shared notes", p.context_note)
-        assertTrue(p.resolvedActiveTasks(workspace).isEmpty())
-        val group = repository.saveGroup(Group("", "Android test group", project_ids = listOf(first, second)))
-        val grouped = repository.load()
-        assertTrue(grouped.groups.single { it.id == group }.code.startsWith("PG-"))
-        assertEquals(2, grouped.projects.count { it.group_id == group })
-        assertEquals(setOf(first, second), grouped.groups.single { it.id == group }.project_ids.toSet())
-        repository.delete("project-groups", group)
-        assertTrue(repository.load().projects.all { it.group_id == null })
-        repository.saveProject(repository.load().projects.single { it.id == p.id }.copy(name = "Renamed"))
-        assertEquals(p.code, repository.load().projects.single { it.id == p.id }.code)
+        assertEquals(setOf(task.id, other.id), workspace.tasks.map { it.id }.toSet())
+        assertNull(task.bot_id)
+        assertNull(task.session_id)
+        val edited = repository.patchTask(task.id, title = "Renamed", version = task.version).task
+        assertEquals(task.code, edited.code)
+        val stale = runCatching { repository.completeTask(task.id, task.version) }.exceptionOrNull()
+        assertEquals(409, (stale as ApiFailure).status)
+        val done = repository.completeTask(task.id, edited.version).task
+        val canceled = repository.cancelTask(other.id, other.version).task
+        assertTrue(repository.load(workspace, forcedDomains = setOf("tasks")).tasks.isEmpty())
+        for (closed in listOf(done, canceled)) {
+            val hit = repository.search(SearchOptions(closed.code.lowercase(), SearchScope.Tasks)).tasks.single()
+            assertEquals(closed.id, hit.id)
+            assertEquals(closed.status, repository.tasks("all", taskId = hit.id).tasks.single().status)
+        }
         val created = repository.load().bots.single { it.id == botId }
         assertEquals("Connectivity test", created.summary)
         assertTrue(initial.skills.none { it.builtin })
@@ -314,8 +315,7 @@ class GatewayIntegrationTest {
         checkAvatarCache(renewedClient, repository, secretary)
         val kept = repository.createConversation(botId)
         repository.uploadAttachment(botId, kept.id, "kept.txt", "text/plain", payload, UUID.randomUUID().toString())
-        repository.delete("projects", p.id)
-        repository.delete("projects", second)
+        assertEquals(done.epoch + 1, repository.reopenTask(done.id, version = done.version).task.epoch)
         assertTrue(repository.load().bots.any { it.id == botId })
         assertTrue(repository.load().sessions.any { it.id == kept.id })
         repository.deleteBot(repository.load().bots.single { it.id == botId })

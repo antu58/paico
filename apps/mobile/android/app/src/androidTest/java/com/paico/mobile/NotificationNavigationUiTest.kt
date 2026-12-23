@@ -156,12 +156,12 @@ class NotificationNavigationUiTest {
             }
             compose.closeChatMemberDetails("收起")
             if (!wide) back()
-            route(Page.Projects)
+            route(Page.Tasks)
             primary()
-            if (!wide) shot("$name-projects")
-            compose.runOnIdle { model.openProject("p-3", "project") }
+            if (!wide) shot("$name-tasks")
+            compose.onNodeWithTag("structured-task-link-task-preview-release").performClick()
             phoneDetail()
-            if (!wide) shot("$name-project-detail")
+            if (!wide) shot("$name-task-detail")
             back()
             route(Page.Nodes)
             primary()

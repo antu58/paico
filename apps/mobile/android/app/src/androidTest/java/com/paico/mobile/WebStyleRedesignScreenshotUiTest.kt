@@ -83,13 +83,12 @@ class WebStyleRedesignScreenshotUiTest {
             shot(theme, "05-member-info-connectors")
             compose.closeChatMemberDetails("收起")
 
-            // 4. Projects grid & project detail with active tasks
-            compose.runOnIdle { model.page = Page.Projects }
+            compose.runOnIdle { model.page = Page.Tasks }
             compose.waitForIdle()
-            shot(theme, "06-projects-grid")
-            compose.runOnIdle { model.openProject("p-1", "project") }
+            shot(theme, "06-task-list")
+            compose.onNodeWithTag("structured-task-link-task-preview-release").performClick()
             compose.waitForIdle()
-            shot(theme, "07-project-detail")
+            shot(theme, "07-task-detail")
             compose.onNodeWithContentDescription("返回").performClick()
 
             // 5. Devices: Mac Studio 3-col quota + Codex reset cards dialog

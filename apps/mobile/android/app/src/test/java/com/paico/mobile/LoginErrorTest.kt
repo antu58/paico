@@ -97,7 +97,7 @@ class LoginErrorTest {
             "Sign-in failed. Check your email or request a new code and try again.",
             *listOf("/login", "/login/codes", "/oauth2/authorize?client_id=skiff-client", "/oauth2/token")
                 .map { failure(400, "error", "unknown", it) }.toTypedArray())
-        assertNull(loginErrorText(failure(403, "error", "access_denied", "/api/v1/projects"), false))
+        assertNull(loginErrorText(failure(403, "error", "access_denied", "/api/v1/tasks"), false))
         assertNull(loginErrorText(ApiFailure(400), true))
         assertNull(loginErrorText(SessionExpired(), false))
     }

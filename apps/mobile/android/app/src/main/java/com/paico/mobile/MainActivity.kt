@@ -44,6 +44,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
@@ -234,7 +235,6 @@ class MainActivity : ComponentActivity() {
 fun pageTitle(model: AppModel, page: Page) = when (page) {
     Page.Bots -> model.t("对话", "Chats")
     Page.Tasks -> model.t("任务", "Tasks")
-    Page.Projects -> model.t("项目", "Projects")
     Page.Skills -> model.t("技能", "Skills")
     Page.Mcp -> model.t("MCP 服务", "MCP servers")
     Page.Nodes -> model.t("设备", "Devices")
@@ -282,14 +282,6 @@ fun PageGlyph(page: Page, size: Dp = 19.dp, tint: Color = LocalContentColor.curr
                 line(8f, 11.2f, 16f, 11.2f)
                 line(8f, 15.6f, 13.5f, 15.6f)
             }
-            Page.Projects -> {
-                val path = Path().apply {
-                    moveTo(3 * s, 7 * s); lineTo(3 * s, 5 * s); lineTo(9.5f * s, 5 * s)
-                    lineTo(12 * s, 7.5f * s); lineTo(21 * s, 7.5f * s); lineTo(21 * s, 19 * s)
-                    lineTo(3 * s, 19 * s); close()
-                }
-                drawPath(path, tint, style = Stroke(stroke, join = StrokeJoin.Round, cap = StrokeCap.Round))
-            }
             Page.Skills -> {
                 val top = Path().apply {
                     moveTo(12 * s, 2.5f * s); lineTo(20.5f * s, 7.2f * s)
@@ -335,7 +327,7 @@ fun PageGlyph(page: Page, size: Dp = 19.dp, tint: Color = LocalContentColor.curr
 }
 
 internal val primaryPages = listOf(Page.Bots, Page.Tasks, Page.Nodes, Page.Search, Page.Me)
-internal val railPages = listOf(Page.Bots, Page.Tasks, Page.Projects, Page.Skills, Page.Mcp, Page.Nodes, Page.Me)
+internal val railPages = listOf(Page.Bots, Page.Tasks, Page.Skills, Page.Mcp, Page.Nodes, Page.Me)
 internal fun showBottomNavigation(wide: Boolean, page: Page, detail: Boolean) =
     !wide && page in primaryPages && !detail
 
@@ -404,16 +396,17 @@ internal fun AppShell(model: AppModel, fold: WorkspaceFold? = workspaceFold()) {
                 model.page = Page.Bots
             }
         }
-        if (model.globalSearchOpen && current != Page.Search) {
+        if (model.globalSearchOpen && current != Page.Search && model.taskDetail == null) {
             GlobalSearchDialog(model, search, singlePane)
         }
         var userDialog by rememberSaveable(model.pushNavigationVersion) { mutableStateOf<TabletUserAction?>(null) }
         BackHandler(current !in (if (wide) railPages else primaryPages)) {
             model.page = if (current == Page.Schedules) Page.Tasks else Page.Me
         }
-        val showBottomNav = model.taskDetail == null && showBottomNavigation(wide, current, detail)
+        // Keep the covered list at the same height so its last hit stays anchored on return.
+        val showBottomNav = showBottomNavigation(wide, current, detail)
         Scaffold(
-            modifier = Modifier.padding(safePane),
+            modifier = Modifier.padding(safePane).then(if (model.taskDetail == null) Modifier else Modifier.clearAndSetSemantics {}),
             containerColor = linear.canvas,
             contentWindowInsets = if (wide || showBottomNav) WindowInsets(0, 0, 0, 0) else WindowInsets.navigationBars,
             bottomBar = {
@@ -443,8 +436,7 @@ internal fun AppShell(model: AppModel, fold: WorkspaceFold? = workspaceFold()) {
                                 holder.SaveableStateProvider(current.name) {
                                     when (current) {
                                         Page.Bots -> BotScreen(model, wide, dual)
-                                        Page.Tasks -> AllProjectTasksScreen(model)
-                                        Page.Projects -> ProjectScreen(model, wide, windowWidth)
+                                        Page.Tasks -> AllTasksScreen(model)
                                         Page.Skills -> SkillScreen(model, wide)
                                         Page.Mcp -> McpScreen(model, back = if (wide) null else ({ model.page = Page.Me }))
                                         Page.Nodes -> NodeScreen(model, wide)
@@ -461,18 +453,20 @@ internal fun AppShell(model: AppModel, fold: WorkspaceFold? = workspaceFold()) {
             }
         }
         model.taskDetail?.let { initial ->
-            val live = model.workspace.activeTaskRows.find { it.id == initial.id }
+            val live = model.workspace.tasks.find { it.id == initial.id && (it.version ?: 0) >= (initial.version ?: 0) }
             val close = { model.taskDetail = null }
             BackHandler { close() }
-            LaunchedEffect(current, live?.active) {
-                if (initial.active != (live != null)) close()
+            var wasLive by remember(initial) { mutableStateOf(live != null) }
+            LaunchedEffect(initial, live) {
+                if (wasLive && live == null || !initial.active && live != null) close()
+                if (live != null) wasLive = true
             }
-            Surface(Modifier.fillMaxSize().testTag("task-detail"), color = linear.canvas) {
+            Surface(Modifier.fillMaxSize().padding(singlePane).testTag("task-detail"), color = linear.canvas) {
                 Column(Modifier.fillMaxSize().navigationBarsPadding()) {
                     PageTopBar(model, initial.code, back = close)
                     LazyColumn(Modifier.widthIn(max = 760.dp).fillMaxWidth().align(Alignment.CenterHorizontally),
                         contentPadding = PaddingValues(12.dp)) {
-                        item { ProjectTaskCard(model, live ?: initial, linear.canvas, model::openSourceConversation, detail = true) }
+                        item { TaskCard(model, live ?: initial, linear.canvas, model::openSourceConversation, detail = true) }
                     }
                 }
             }
@@ -1369,8 +1363,6 @@ fun MeScreen(model: AppModel, wide: Boolean = false) {
                 ProfileCard(model.t("扩展", "Extensions")) {
                     model.hosts?.slot(HostSlot.Account)
                     if (!wide) {
-                        MeEntry(model, pageTitle(model, Page.Projects), Page.Projects)
-                        ProfileDivider(icon = true)
                         MeEntry(model, pageTitle(model, Page.Skills), Page.Skills)
                         ProfileDivider(icon = true)
                         MeEntry(model, pageTitle(model, Page.Mcp), Page.Mcp)
@@ -1419,8 +1411,8 @@ private fun PrivacyPolicyContent(model: AppModel, modifier: Modifier = Modifier)
         Text(model.t("派派协作隐私政策", "PaiCo privacy policy"), style = MaterialTheme.typography.headlineSmall)
         val sections = listOf(
             model.t("账号与工作区", "Account and workspace") to model.t(
-                "登录时使用邮箱和身份验证信息。派派协作在工作区中保存你创建的派派、会话、项目、技能和上传的附件，以提供跨端同步与协作。",
-                "Your email and authentication information are used to sign in. PaiCo stores Pais, conversations, projects, skills and uploaded attachments in your workspace to provide synchronization and collaboration."
+                "登录时使用邮箱和身份验证信息。派派协作在工作区中保存你创建的派派、会话、任务、技能和上传的附件，以提供跨端同步与协作。",
+                "Your email and authentication information are used to sign in. PaiCo stores Pais, conversations, tasks, skills and uploaded attachments in your workspace to provide synchronization and collaboration."
             ),
             model.t("设备与权限", "Devices and permissions") to model.t(
                 "注册用于识别你的设备。通知权限用于接收提醒；照片和文件访问仅在你主动选择附件或接收目录时使用。你可以在系统设置中管理权限。",

@@ -130,10 +130,10 @@ class AgentConfigurationTest {
         assertNull(legacy.model)
         assertNull(legacy.thinking)
         assertEquals("", NodeAgent.from(json("engine" to "codex", "model" to "", "thinking" to "")).thinking)
-        val bot = Bot.from(json("id" to "b", "name" to "Bot", "last_engine" to "agy", "last_node_id" to "d"))
+        val bot = Bot.from(json("kind" to "member", "id" to "b", "name" to "Bot", "last_engine" to "agy", "last_node_id" to "d"))
         assertEquals("agy", bot.last_engine)
         assertEquals("d", bot.last_node_id)
-        val oldBot = Bot.from(json("id" to "b"))
+        val oldBot = Bot.from(json("kind" to "member", "id" to "b"))
         assertNull(oldBot.last_engine)
         assertNull(oldBot.last_node_id)
         val worker = json("id" to "w", "bot_id" to "b", "task" to "Task", "status" to "queued", "node_id" to "d",

@@ -32,9 +32,9 @@ class ReferenceReceiptUiTest {
         }
         val outgoing = messages(run, request.copy(id = "send"), device, peer.copy(from_bot_id = "bot-2"))
         val incoming = messages(request)
-        val activity = ProjectActivity(request.id, "collaboration", "running", summary, task_id = "task",
+        val activity = TaskActivity(request.id, "collaboration", "running", summary, task_id = "task",
             bot_id = "bot-2", session_id = "s-2", message_id = request.id, target_bot_name = "艾拉", updated_at = "2026-12-17T03:30:00Z")
-        val task = ProjectTask("task", null, bot_id = "bot-2", session_id = "s-2", title = "复核发布说明",
+        val task = Task("task", bot_id = "bot-2", session_id = "s-2", title = "复核发布说明",
             status = "doing", activities = listOf(activity), code = "T-137", created_at = "2026-12-17T03:20:00Z")
         val endpoint = object : Endpoint by preview {
             override suspend fun request(path: String, method: String, body: JsonObject?): JsonElement = when {
@@ -93,7 +93,7 @@ class ReferenceReceiptUiTest {
             captureUxScreenshot("$scene-full")
             more.performClick()
             more.assertTextEquals(if (zh) "展开" else "Expand")
-            compose.onNodeWithTag("project-activity-collaboration-receive").performClick()
+            compose.onNodeWithTag("task-activity-collaboration-receive").performClick()
             compose.waitUntil(5000) { model.taskDetail == null }
             toggle("receive").assertIsDisplayed()
             if (details.isDisplayed()) toggle("receive").performClick()

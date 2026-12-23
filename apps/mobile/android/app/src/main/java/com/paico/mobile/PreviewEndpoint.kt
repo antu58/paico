@@ -108,10 +108,10 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
             t("统一深浅主题、紧凑布局与跨端界面体验。", "Consistent themes, compact layouts and cross-platform UI craft."),
             listOf("references/DESIGN.md", "references/cross-platform-craft.md"), listOf("design"), listOf("设计", "UI", "通用")),
         recommendation("okf-generate", "OKF Generate",
-            t("创建、维护和验证结构化项目知识库。", "Create, maintain and validate a structured project knowledge base."),
+            t("创建、维护和验证结构化知识库。", "Create, maintain and validate a structured knowledge base."),
             listOf("references/schema.md"), listOf("developer"), listOf("文档", "开发", "通用")),
         recommendation("okf-consume", "OKF Consume",
-            t("查询项目知识并追溯来源与可信度。", "Look up project knowledge with provenance and trust."),
+            t("查询知识并追溯来源与可信度。", "Look up knowledge with provenance and trust."),
             listOf("references/lookup.md"), listOf("general"), listOf("文档", "通用")),
         recommendation("okf-audit", "OKF Audit",
             t("核查文档与代码的一致性，清理过时信息。", "Check docs against code and remove stale information."),
@@ -144,9 +144,9 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
             if (!detail) remove("content")
         }
     }
-    private val projectNodes = mutableMapOf<String, MutableMap<String, String>>()
-    private val projectTasks = mutableListOf<ProjectTask>()
+    private val tasks = mutableListOf<Task>()
     private var taskCodeSequence = 10
+    private val creations = mutableMapOf<String, Pair<JsonObject, String>>()
     private val collaborations = mutableListOf<BotCollaboration>()
     private val taskWorkerMap = mutableMapOf<String, MutableSet<String>>()
     private data class StoredAttachment(val metadata: JsonObject, val bot: String, val session: String,
@@ -155,8 +155,6 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
     private val uploadKeys = mutableMapOf<Pair<String, String>, String>()
     private var previewProfile = UserProfile(user_id = "preview")
     private val previewAvatars = mutableMapOf<String, ByteArray>()
-    private var projectSequence = 3
-    private var groupSequence = 1
     private fun old(hours: Long) = Instant.now().minusSeconds(hours * 3600).toString()
     private val scheduleLimits = ScheduleLimits()
     private fun nextDailyRun(): String {
@@ -167,19 +165,13 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
     private fun list(key: String) = data.getOrPut(key) { mutableListOf() }
     private fun seed(key: String, vararg rows: Any) { list(key).addAll(rows.map { gson.toJsonTree(it).asJsonObject }) }
     private fun member(id: String, name: String, summary: String, secretary: Boolean = false) =
-        json("id" to id, "name" to name, "summary" to summary, "kind" to if (secretary) "secretary" else "project",
+        json("id" to id, "name" to name, "summary" to summary, "kind" to if (secretary) "secretary" else "member",
             "avatar" to when (id) {
                 "bot-1" -> "mascot:lion"
                 "bot-2" -> "mascot:cat"
                 "bot-3" -> "mascot:starling"
                 else -> if (secretary) SoftAvatarCatalog.ELLA_ID else "mascot:cloudlet"
             })
-    private fun project(id: String, code: String, name: String, description: String, group: String?, context: String, hours: Long) =
-        json("id" to id, "code" to code, "name" to name, "description" to description, "group_id" to group,
-            "context_note" to context, "created_at" to old(hours))
-    private fun group(id: String, code: String, name: String, description: String, context: String) =
-        json("id" to id, "code" to code, "name" to name, "description" to description, "context_note" to context,
-            "created_at" to old(12), "updated_at" to old(12))
     private var conversations = SessionBook()
     private val explicitShells = mutableSetOf<String>()
     private val intentFingerprints = mutableMapOf<Pair<String,String>, String>()
@@ -191,27 +183,21 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
     private val receivedFiles = mutableMapOf<String, MutableSet<String>>()
     init {
         seed("bots", member("secretary", "艾拉", t("协调工作与日程", "Coordinates work and schedules"), true),
-            member("bot-1", t("项目协调员", "Project lead"), t("规划工作并检查交付", "Plans work and reviews delivery")),
+            member("bot-1", t("协调员", "Coordinator"), t("规划工作并检查交付", "Plans work and reviews delivery")),
             member("bot-2", t("开发助手", "Developer"), t("实现功能与修复问题", "Implements features and fixes issues")),
             member("bot-3", t("研究助手", "Researcher"), t("收集资料与分析信息", "Researches and analyzes information")))
-        seed("projects", project("p-1", "P-003", t("派派协作", "PaiCo"), t("移动工作台", "Mobile workspace"), "g-1",
-            "# " + t("共享约定", "Shared conventions") + "\n- " + t("提交前运行测试", "Run tests before committing") + "\n- 😀 搜索 Search 发布计划 · Release plan", 48),
-            project("p-2", "P-001", t("文档", "Docs"), "", "g-1", "", 36),
-            project("p-3", "P-002", t("独立项目", "Independent"), t("研究与实验", "Research and experiments"), null, "", 1))
-        seed("project-groups", group("g-1", "PG-001", t("产品研发", "Product development"), t("协同开发", "Collaborative development"), "😀 搜索 Search · 共享档案 Shared archive"))
         seed("skills", Skill("skill-1", t("交付检查", "Review"), t("交付检查清单", "Delivery checklist")),
             Skill("skill-2", t("代码审查", "Code review"), t("审查变更边界与回归风险", "Review scope and regression risks")))
         content["skill-2"] = "# Code review\n" + t("核查改动边界、测试覆盖与潜在风险。", "Check change scope, tests, and risks.")
         mounts["bot-3"] = mutableSetOf("skill-1")
-        projectNodes["p-1"] = mutableMapOf("demo-mac" to t("界面开发与发布前视觉验收", "UI development and pre-release visual review"))
-        seed("workers", Worker("w-1", "bot-1", t("检查项目状态", "Inspect project status"), "succeeded", "demo-mac", "codex", t("已完成检查", "Review complete")))
+        seed("workers", Worker("w-1", "bot-1", t("检查任务状态", "Inspect task status"), "succeeded", "demo-mac", "codex", t("已完成检查", "Review complete")))
         val activeWorkers = listOf(
             SessionWorker("w-running", "running", updated_at = old(1)),
             SessionWorker("w-queued", "queued", updated_at = old(1)))
         activeWorkers.forEach { worker ->
             seed("workers", Worker(worker.id, "bot-1", t("检查资料", "Review documents"), worker.status, "demo-mac", "codex", session_id = "s-3"))
         }
-        seed("connectors", json("id" to "c-1", "bot_id" to "bot-1", "name" to t("项目群", "Project group"),
+        seed("connectors", json("id" to "c-1", "bot_id" to "bot-1", "name" to t("工作群", "Work chat"),
             "kind" to "feishu", "enabled" to true, "configured" to true, "status" to "connected",
             "config" to json("app_id" to "cli_demo", "has_app_secret" to true, "allowed_senders" to emptyList<String>())),
             json("id" to "c-2", "bot_id" to "bot-1", "name" to t("发布通知", "Release alerts"),
@@ -225,10 +211,10 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
             ScheduledTask("schedule-1", "preview", "secretary", t("艾拉", "Ella"),
                 "bot-2", t("开发助手", "Developer"), "s-schedule-1",
                 schedule_kind = "cron", cron_expr = "0 9 * * *", timezone = "Asia/Shanghai",
-                content = t("整理每日项目进展", "Summarize daily project progress"), enabled = true, status = "active",
+                content = t("整理每日进展", "Summarize daily progress"), enabled = true, status = "active",
                 next_run_at = nextDailyRun(), last_run_at = old(24), last_run_status = "succeeded",
                 created_at = old(72), updated_at = old(1)),
-            ScheduledTask("schedule-2", "preview", "bot-1", t("项目协调员", "Project lead"),
+            ScheduledTask("schedule-2", "preview", "bot-1", t("协调员", "Coordinator"),
                 "bot-3", t("研究助手", "Researcher"),
                 schedule_kind = "interval", interval_seconds = 129600, timezone = "Asia/Shanghai",
                 content = t("检查共享资料的更新", "Check for updates to shared documents"), status = "paused",
@@ -236,7 +222,7 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
                 last_error = t("模型暂不可用", "Model temporarily unavailable"), consecutive_failures = 3,
                 created_at = old(96), updated_at = old(12)),
             ScheduledTask("schedule-3", "preview", "secretary", t("艾拉", "Ella"),
-                "bot-1", t("项目协调员", "Project lead"),
+                "bot-1", t("协调员", "Coordinator"),
                 schedule_kind = "once", timezone = "Asia/Shanghai", run_at = old(48),
                 content = t("汇总本周交付记录", "Summarize this week's deliveries"), status = "completed",
                 last_run_at = old(48), last_run_status = "succeeded", created_at = old(96), updated_at = old(48)))
@@ -259,7 +245,7 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
                 listOf(Message.from(json("id" to "m-1", "role" to "user", "content" to t("设计草图", "Design draft"), "attachments" to listOf(image))),
                     Message("system", "Historical engine switch", id = "m-old-switch", engineSwitch = EngineSwitch("codex", "agy", "legacy")),
                     Message("assistant", t("准备好开始协作。", "Ready to collaborate."), id = "m-2"),
-                    Message("assistant", "😀 搜索 Search · 近期发布计划 / Recent release plan", id = "m-search-recent")), lastMessageAt = old(1), connectorKind = "feishu", connectorId = "c-1", externalChatId = "chat-project"),
+                    Message("assistant", "😀 搜索 Search · 近期发布计划 / Recent release plan", id = "m-search-recent")), lastMessageAt = old(1), connectorKind = "feishu", connectorId = "c-1", externalChatId = "chat-team"),
             Conversation("s-2", "bot-1", t("需求确认", "Requirements review"),
                 listOf(Message("assistant", t("需求已整理，请查看。", "Requirements ready for review."), "m-3",
                     QuestionCard("item-decision", t("确认移动端设计", "Confirm mobile design"), "", t("请确认是否进入开发阶段", "Approve the next development stage"), emptyList(), task_id = "i-1", version = 1))),
@@ -288,7 +274,7 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
                 listOf(Message("assistant", "😀 搜索 Search · 已关闭飞书会话 / Closed Feishu archive", id = "m-search-feishu")),
                 lastMessageAt = old(76), connectorKind = "feishu", connectorId = "c-search-preview", closedAt = old(75)),
             Conversation("s-schedule-1", "bot-2", t("定时任务 · 每日进展", "Schedule · Daily progress"),
-                listOf(Message("user", t("整理每日项目进展", "Summarize daily project progress"), id = "m-schedule-request"),
+                listOf(Message("user", t("整理每日进展", "Summarize daily progress"), id = "m-schedule-request"),
                     Message("assistant", t("今日进展：移动端设计已完成，正在实现功能。", "Daily progress: mobile design is complete and implementation is underway."),
                         id = "m-schedule-response")), lastMessageAt = old(25)),
             Conversation("s-audit-worker", "bot-3", t("资料检查", "Document review"),
@@ -299,15 +285,15 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
                     attachments = listOf(failedAttachment.decode<Attachment>()))),
                 lastMessageAt = old(3)),
             Conversation("s-audit-markdown", "bot-3", t("共享笔记", "Shared notes"),
-                listOf(Message("assistant", t("# 会议记录\n**结论**：*确认*进度\n1. 检查资料\n2. 同步任务\n- 执行 `review`\n\n| 项目 | 状态 |\n| --- | --- |\n| 设计 | 完成 |\n\n```text\nreview complete\n```\n\n[查看文档](https://example.org/)",
-                    "# Meeting notes\n**Result**: _confirmed_\n1. Review documents\n2. Sync tasks\n- Run `review`\n\n| Project | Status |\n| --- | --- |\n| Design | Done |\n\n```text\nreview complete\n```\n\n[Read docs](https://example.org/)"),
+                listOf(Message("assistant", t("# 会议记录\n**结论**：*确认*进度\n1. 检查资料\n2. 同步任务\n- 执行 `review`\n\n| 事项 | 状态 |\n| --- | --- |\n| 设计 | 完成 |\n\n```text\nreview complete\n```\n\n[查看文档](https://example.org/)",
+                    "# Meeting notes\n**Result**: _confirmed_\n1. Review documents\n2. Sync tasks\n- Run `review`\n\n| Item | Status |\n| --- | --- |\n| Design | Done |\n\n```text\nreview complete\n```\n\n[Read docs](https://example.org/)"),
                     id = "m-audit-markdown")), lastMessageAt = old(4)),
             Conversation("s-audit-draft", "bot-3", t("未发附件", "Unsent attachments"), lastMessageAt = old(4)),
         ))
         // Two independent, pending questions are available in the offline chat history.
         val permission = WorkerDecision("w-permission-preview", "q-permission-preview", "permission",
-            t("需要访问项目目录", "Project folder access needed"),
-            t("设备无法读取项目资料。请选择如何继续。", "The device cannot read project files. Choose how to continue."),
+            t("需要访问工作目录", "Working folder access needed"),
+            t("设备无法读取工作资料。请选择如何继续。", "The device cannot read work files. Choose how to continue."),
             "demo-mac", "Mac Studio", t("在 Mac Studio 上检查目录权限，然后选择重试。", "Check folder access on Mac Studio, then retry."),
             "/Users/demo/Projects/skiff", listOf(
                 WorkerDecisionOption("retry", t("重试", "Retry"), "primary"),
@@ -327,37 +313,34 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
                     question_card = QuestionCard("worker-decision", question.title, "", "", emptyList(), worker_decision = question))),
                 needsYou = true, lastMessageAt = old(8))
         })
-        val projectQuestion = WorkerDecision("w-project-review", "q-project-review", "decision",
+        val reviewQuestion = WorkerDecision("w-review", "q-review", "decision",
             t("确认访谈摘要", "Approve interview notes"), t("请确认可引用的访谈记录。", "Review the notes for publication."),
             "demo-mac", "Mac Studio", options = listOf(WorkerDecisionOption("approve", t("确认", "Approve"), "primary")))
-        val reviewWorker = SessionWorker(projectQuestion.worker_id, "waiting_user", updated_at = old(2))
-        seed("workers", Worker(reviewWorker.id, "bot-3", projectQuestion.title, reviewWorker.status, "demo-mac", "codex"))
-        val projectSession = Conversation("s-project-review", "bot-3", t("访谈记录", "Interview notes"), listOf(
-            Message("assistant", "", "m-project-question", question_card = QuestionCard("worker-decision", projectQuestion.title,
-                "", "", emptyList(), worker_decision = projectQuestion)),
-            Message("user", t("请标出可公开引用的片段。", "Mark the excerpts we can publish."), "m-project-collab",
-                status = "queued", source = MessageSource("collaboration", "session", t("项目协调员", "Project lead"),
-                    "s-3", "bot-1", "p-3", reviewWorker.id, "collab-project-notes")),
-            Message("user", t("第二位受访者已同意引用。", "The second participant approved the quote."), "m-project-forward",
+        val reviewWorker = SessionWorker(reviewQuestion.worker_id, "waiting_user", updated_at = old(2))
+        seed("workers", Worker(reviewWorker.id, "bot-3", reviewQuestion.title, reviewWorker.status, "demo-mac", "codex"))
+        val reviewSession = Conversation("s-review", "bot-3", t("访谈记录", "Interview notes"), listOf(
+            Message("assistant", "", "m-review-question", question_card = QuestionCard("worker-decision", reviewQuestion.title,
+                "", "", emptyList(), worker_decision = reviewQuestion)),
+            Message("user", t("请标出可公开引用的片段。", "Mark the excerpts we can publish."), "m-review-collab",
+                status = "queued", source = MessageSource("collaboration", "session", t("协调员", "Coordinator"),
+                    "s-3", "bot-1", reviewWorker.id, "collab-notes")),
+            Message("user", t("第二位受访者已同意引用。", "The second participant approved the quote."), "m-review-forward",
                 status = "queued", source = MessageSource("forward", "feishu", t("研究助手", "Researcher"),
-                    bot_id = "bot-3", project_id = "p-3", worker_id = reviewWorker.id))),
+                    bot_id = "bot-3", worker_id = reviewWorker.id))),
             needsYou = true, lastMessageAt = old(24))
-        conversations = conversations.copy(sessions = conversations.sessions + projectSession)
-        fun projectTask(worker: String, session: String, title: String, description: String, hours: Long) {
+        conversations = conversations.copy(sessions = conversations.sessions + reviewSession)
+        fun workerDetails(worker: String, session: String, title: String, description: String, hours: Long) {
             list("workers").first { it.str("id") == worker }.apply {
-                addProperty("project_id", "p-3"); addProperty("session_id", session)
+                addProperty("session_id", session)
                 addProperty("title", title); addProperty("description", description); addProperty("created_at", old(hours))
             }
         }
-        projectTask(reviewWorker.id, projectSession.id, projectQuestion.title, projectQuestion.summary, 1)
-        projectTask("w-running", "s-3", t("核对调研资料", "Review research files"),
+        workerDetails(reviewWorker.id, reviewSession.id, reviewQuestion.title, reviewQuestion.summary, 1)
+        workerDetails("w-running", "s-3", t("核对调研资料", "Review research files"),
             t("检查引用及资料来源。", "Verify citations and sources."), 2)
-        projectTask("w-queued", "s-3", t("整理参考文献", "Index references"),
+        workerDetails("w-queued", "s-3", t("整理参考文献", "Index references"),
             t("汇总文档中的参考资料。", "Collect references from the drafts."), 3)
 
-        // Stage 2: durable project tasks spanning two projects in one session,
-        // nested activities, independent activities, closed history task, and
-        // workspace configuration confirmation cards.
         val stage2At = old(1)
         val stage2SessionId = "session-workspace-stage2"
         val stage2WorkerId = "w-stage2-run"
@@ -377,72 +360,72 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
         )
         collaborations += listOf(stage2Collab, stage2UnlinkedCollab)
 
-        val stage2RunActivity = ProjectActivity(
+        val stage2RunActivity = TaskActivity(
             id = stage2WorkerId, activity_type = "device_run", status = "running", message_id = "m-stage2-req",
             summary = t("检查导航和响应式布局", "Review navigation and responsive layouts"),
-            project_id = "p-1", task_id = "task-preview-release", bot_id = "bot-1", session_id = stage2SessionId,
+            task_id = "task-preview-release", bot_id = "bot-1", session_id = stage2SessionId,
             node_id = "demo-mac", node_name = "Mac Studio", updated_at = stage2At
         )
-        val stage2CollabActivity = ProjectActivity(
+        val stage2CollabActivity = TaskActivity(
             id = stage2Collab.id, activity_type = "collaboration", status = "running",
             summary = t("正在复核交付范围", "Reviewing release scope"),
-            project_id = "p-1", task_id = "task-preview-release", bot_id = "bot-1", session_id = stage2SessionId,
+            task_id = "task-preview-release", bot_id = "bot-1", session_id = stage2SessionId,
             target_bot_id = "bot-2", target_bot_name = t("开发助手", "Developer"), updated_at = stage2At
         )
-        val stage2NeedsYouActivity = ProjectActivity(
+        val stage2NeedsYouActivity = TaskActivity(
             id = "m-wa-preview-update", activity_id = "m-wa-preview-update", decision_kind = "workspace-action", activity_type = "needs_you", status = "needs-you",
-            project_id = "p-1", task_id = "task-preview-config", bot_id = "bot-1", session_id = stage2SessionId,
+            task_id = "task-preview-config", bot_id = "bot-1", session_id = stage2SessionId,
             updated_at = stage2At
         )
-        projectTasks += listOf(
-            ProjectTask(
-                id = "task-preview-release", code = "T-001", project_id = "p-1", project_code = "P-003", project_name = t("派派协作", "PaiCo"),
-                bot_id = "bot-1", bot_name = t("项目协调员", "Project lead"), session_id = stage2SessionId,
+        tasks += listOf(
+            Task(
+                id = "task-preview-release", code = "T-001",
+                bot_id = "bot-1", bot_name = t("协调员", "Coordinator"), session_id = stage2SessionId,
                 session_title = t("工作台与配置", "Workspace & configuration"),
-                title = t("发布前界面验收", "Release UI review"),
+                title = t("发布前界面验收", "Release UI review"), description = "😀 搜索 Search · Release",
                 summary = t("已完成主要页面检查，正在验证深浅主题。", "Main screens reviewed; checking both themes."),
                 status = "doing", created_at = stage2At, updated_at = stage2At,
                 activities = listOf(stage2RunActivity, stage2CollabActivity)
             ),
-            ProjectTask(
-                id = "task-preview-config", code = "T-002", project_id = "p-1", project_code = "P-003", project_name = t("派派协作", "PaiCo"),
-                bot_id = "bot-1", bot_name = t("项目协调员", "Project lead"), session_id = stage2SessionId,
+            Task(
+                id = "task-preview-config", code = "T-002",
+                bot_id = "bot-1", bot_name = t("协调员", "Coordinator"), session_id = stage2SessionId,
                 session_title = t("工作台与配置", "Workspace & configuration"),
                 title = t("更新共享文档技能", "Update shared writing skill"),
                 summary = t("等待主人确认技能变更。", "Waiting for approval of skill changes."),
                 status = "needs-you", created_at = stage2At, updated_at = stage2At,
                 activities = listOf(stage2NeedsYouActivity)
             ),
-            ProjectTask(
-                id = "task-preview-docs", code = "T-003", project_id = "p-1", project_code = "P-003", project_name = t("派派协作", "PaiCo"),
-                bot_id = "bot-1", bot_name = t("项目协调员", "Project lead"), session_id = stage2SessionId,
+            Task(
+                id = "task-preview-docs", code = "T-003",
+                bot_id = "bot-1", bot_name = t("协调员", "Coordinator"), session_id = stage2SessionId,
                 session_title = t("工作台与配置", "Workspace & configuration"),
                 title = t("整理上线清单", "Prepare rollout checklist"),
                 summary = t("汇总界面验收结果。", "Collect UI review results."),
                 status = "todo", created_at = stage2At, updated_at = stage2At
             ),
-            ProjectTask(
-                id = "task-preview-history", code = "T-005", project_id = "p-1", project_code = "P-003", project_name = t("派派协作", "PaiCo"),
-                bot_id = "bot-1", bot_name = t("项目协调员", "Project lead"), session_id = stage2SessionId,
+            Task(
+                id = "task-preview-history", code = "T-005",
+                bot_id = "bot-1", bot_name = t("协调员", "Coordinator"), session_id = stage2SessionId,
                 session_title = t("工作台与配置", "Workspace & configuration"),
-                title = t("完成任务接口接入", "Connect task endpoints"),
+                title = t("完成任务接口接入", "Connect task endpoints"), description = "😀 搜索 Search · API",
                 summary = t("接口和数据契约已验证。", "API and data contracts verified."),
                 status = "done", created_at = old(8), updated_at = old(6), closed_at = old(6)
             ),
-            ProjectTask(
-                id = "task-preview-api", code = "T-004", project_id = "p-3", project_code = "P-002", project_name = t("独立项目", "Independent"),
-                bot_id = "bot-1", bot_name = t("项目协调员", "Project lead"), session_id = stage2SessionId,
+            Task(
+                id = "task-preview-api", code = "T-004",
+                bot_id = "bot-1", bot_name = t("协调员", "Coordinator"), session_id = stage2SessionId,
                 session_title = t("工作台与配置", "Workspace & configuration"),
                 title = t("核对任务接口", "Review task endpoints"),
                 summary = t("等待接口验收资料。", "Waiting for API acceptance notes."),
                 status = "blocked", created_at = stage2At, updated_at = stage2At
             ),
-            ProjectTask("task-preview-plan", "p-1", "P-003", t("派派协作", "PaiCo"),
-                bot_id = "bot-1", bot_name = t("项目协调员", "Project lead"), session_id = stage2SessionId,
+            Task("task-preview-plan",
+                bot_id = "bot-1", bot_name = t("协调员", "Coordinator"), session_id = stage2SessionId,
                 session_title = t("工作台与配置", "Workspace & configuration"), title = t("安排发布演练", "Plan release test"),
                 status = "planned", created_at = stage2At, updated_at = stage2At, code = "T-006"),
-            ProjectTask("task-preview-notes", "p-3", "P-002", t("独立项目", "Independent"),
-                bot_id = "bot-1", bot_name = t("项目协调员", "Project lead"), session_id = stage2SessionId,
+            Task("task-preview-notes",
+                bot_id = "bot-1", bot_name = t("协调员", "Coordinator"), session_id = stage2SessionId,
                 session_title = t("工作台与配置", "Workspace & configuration"), title = t("准备变更说明", "Draft change notes"),
                 status = "planned", created_at = stage2At, updated_at = stage2At, code = "T-007")
         )
@@ -458,7 +441,7 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
             messages = listOf(
                 Message("user", t("更新交付检查技能并同步任务状态。", "Update the review skill and sync task status."), id = "m-stage2-req"),
                 workspaceActionMessage("wa-preview-update", "update_skill", "skill-1",
-                    "「${t("交付检查", "Review")}」", listOf(t("项目协调员", "Project lead"), t("研究助手", "Researcher")))
+                    "「${t("交付检查", "Review")}」", listOf(t("协调员", "Coordinator"), t("研究助手", "Researcher")))
             ),
             needsYou = true, lastMessageAt = stage2At, updatedAt = stage2At,
         )
@@ -475,7 +458,7 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
             messages = listOf(
                 Message("user", t("暂停 Mac Studio 上的 Codex 智能体。", "Disable Codex on Mac Studio."), id = "m-stage2-agent-req"),
                 workspaceActionMessage("wa-preview-disable", "disable_device_agent", "codex",
-                    "「Mac Studio」「Codex」", listOf(t("项目协调员", "Project lead")))
+                    "「Mac Studio」「Codex」", listOf(t("协调员", "Coordinator")))
             ),
             needsYou = true, lastMessageAt = old(3), updatedAt = old(3)
         )
@@ -573,8 +556,8 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
             if (row.id == message.id) row.previewBinding().settleDecision(taskId, message.id, status) else row
         }
         updatePreviewSession(chat.copy(messages = messages, needsYou = needsAttention(session, messages)))
-        val index = projectTasks.indexOfFirst { it.id == taskId }
-        if (index >= 0) projectTasks[index] = projectTasks[index].let { task ->
+        val index = tasks.indexOfFirst { it.id == taskId }
+        if (index >= 0) tasks[index] = tasks[index].let { task ->
             task.copy(activities = task.activities.map {
                 if (it.session_id == session && it.activity_id == message.id) it.copy(status = status) else it
             })
@@ -602,10 +585,12 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
                 unreadCount = session.unreadCount + 1,
                 lastMessageAt = now, updatedAt = now, preview = reply)
         })
-        projectTasks.indices.forEach { idx ->
-            val task = projectTasks[idx]
+        tasks.indices.forEach { idx ->
+            val task = tasks[idx]
             if (task.activities.any { it.activity_type == "device_run" && it.id == workerId }) {
-                projectTasks[idx] = task.copy(activities = task.activities.filterNot { it.activity_type == "device_run" && it.id == workerId })
+                tasks[idx] = task.copy(activities = task.activities.map {
+                    if (it.activity_type == "device_run" && it.id == workerId) it.copy(status = "canceled") else it
+                })
             }
         }
         return worker.deepCopy()
@@ -643,19 +628,7 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
     private fun removeAttachments(predicate: (StoredAttachment) -> Boolean) {
         attachments.entries.removeAll { predicate(it.value) }
     }
-    private fun activeTasks(project: JsonObject) = list("workers")
-        .filter { it.str("project_id") == project.str("id") && SessionWorker(it.str("id"), it.str("status")).active }
-        .sortedByDescending { it.str("created_at") }.map { worker ->
-            val session = conversations.sessions.find { it.id == worker.str("session_id") }
-            val bot = list("bots").find { it.str("id") == worker.str("bot_id") }
-            json("worker_id" to worker.str("id"), "title" to worker.str("title"), "description" to worker.str("description"),
-                "status" to worker.str("status"), "bot_id" to worker.str("bot_id"), "bot_name" to bot?.str("name"),
-                "node_id" to worker.str("node_id"), "node_name" to agents.find { it.node_id == worker.str("node_id") }?.displayName,
-                "project_id" to project.str("id"), "project_name" to project.str("name"), "project_code" to project.str("code"),
-                "session_id" to session?.id, "session_title" to session?.title, "created_at" to worker.str("created_at"),
-                "updated_at" to worker.str("created_at"), "started_at" to worker.str("created_at").takeUnless { worker.str("status") == "queued" })
-        }
-    private fun hydrateActivity(a: ProjectActivity): ProjectActivity {
+    private fun hydrateActivity(a: TaskActivity): TaskActivity {
         val node = a.node_id?.let { id -> agents.find { it.node_id == id } }
         val targetBot = a.target_bot_id?.let { id -> list("bots").find { it.str("id") == id } }
         return a.copy(
@@ -664,28 +637,18 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
             target_bot_name = targetBot?.str("name") ?: a.target_bot_name
         )
     }
-    private fun emitTaskChange(task: ProjectTask) {
+    private fun emitTaskChange(task: Task) {
         chatEvent?.invoke(WorkspaceEvent((++eventSeq).toString(), "task.updated", task.id,
-            json("project_id" to task.project_id, "code" to task.code), "task"))
-        if (task.project_id != null) chatEvent?.invoke(WorkspaceEvent((++eventSeq).toString(), "project.updated", task.project_id,
-            json("project_id" to task.project_id), "project"))
+            json("code" to task.code, "operation" to if (task.version == 1L) "insert" else "update"), "task"))
     }
 
-    private fun hydrateTask(task: ProjectTask): ProjectTask {
-        val project = list("projects").find { it.str("id") == task.project_id }
+    private fun hydrateTask(task: Task): Task {
         val bot = task.bot_id?.let { id -> list("bots").find { it.str("id") == id } }
         return task.copy(
-            project_code = project?.str("code") ?: task.project_code,
-            project_name = project?.str("name") ?: task.project_name,
-            bot_name = bot?.str("name") ?: task.bot_name,
+            bot_name = bot?.str("name") ?: task.bot_name, version = task.version ?: 1,
             activities = task.activities.map(::hydrateActivity)
         )
     }
-    private fun projectNodeRelationRows(projectId: String): List<JsonObject> =
-        projectNodes[projectId].orEmpty().entries.sortedBy { it.key }.mapNotNull { (nodeId, desc) ->
-            val node = agents.find { it.node_id == nodeId } ?: return@mapNotNull null
-            json("project_id" to projectId, "node_id" to nodeId, "node_name" to node.displayName, "relation_description" to desc)
-        }
     private fun taskHasActiveWorkers(taskId: String): Boolean {
         val workerIds = taskWorkerMap[taskId].orEmpty()
         return list("workers").any { row ->
@@ -693,45 +656,10 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
                 SessionWorker(row.str("id"), row.str("status")).active
         }
     }
-    private fun entityRow(row: JsonObject, isGroup: Boolean): JsonObject = row.deepCopy().apply {
-        val id = str("id")
-        if (isGroup) {
-            add("project_ids", array(list("projects").filter { it.str("group_id") == id }.map { it.str("id") }))
-        } else {
-            addProperty("archived_task_count", projectTasks.count { it.project_id == id && !it.active })
-            add("active_tasks", array(activeTasks(row)))
-            add("tasks", array(projectTasks.filter { it.project_id == id && it.active }.map(::hydrateTask)))
-            add("node_relations", array(projectNodeRelationRows(id)))
-        }
-    }
     private fun memberRow(row: JsonObject) = row.deepCopy().apply {
         val bot = str("id")
         add("skill_ids", array(mounts[bot].orEmpty()))
         add("connectors", array(list("connectors").filter { it.str("bot_id") == bot }))
-    }
-    private fun saveEntity(type: String, id: String, input: JsonObject, create: Boolean): JsonObject {
-        val grouped = type == "project-groups"
-        val selected = input.strings("project_ids").map { projectId ->
-            list("projects").find { it.str("id") == projectId && it.str("group_id").isBlank() } ?: throw ApiFailure(400)
-        }
-        val existing = list(type).find { it.str("id") == id }
-        if (!create && existing == null) throw ApiFailure(404)
-        val name = input.str("name", existing?.str("name").orEmpty()).trim()
-            .ifBlank { if (grouped && selected.isNotEmpty()) selected.joinToString(" + ") { it.str("name") }.take(80) else "" }
-        if (name.isBlank() || name.length > 80 || input.str("context_note").toByteArray().size > 1024 * 1024) throw ApiFailure(400)
-        if (!grouped && input.str("group_id").isNotBlank() && list("project-groups").none { it.str("id") == input.str("group_id") }) throw ApiFailure(404)
-        val saved = existing ?: json("id" to UUID.randomUUID().toString(), "code" to
-            (if (grouped) "PG-%03d".format(java.util.Locale.ROOT, ++groupSequence) else "P-%03d".format(java.util.Locale.ROOT, ++projectSequence)),
-            "created_at" to Instant.now().toString(), "description" to "", "context_note" to "", "group_id" to null)
-        saved.addProperty("name", name)
-        listOf("description", "context_note").forEach { key -> if (input.has(key)) saved.addProperty(key, input.str(key)) }
-        if (!grouped && input.has("group_id")) saved.add("group_id", input.get("group_id"))
-        if (create) {
-            list(type).add(saved)
-            if (grouped) selected.forEach { it.addProperty("group_id", saved.str("id")) }
-        }
-        if (grouped) saved.addProperty("updated_at", Instant.now().toString())
-        return entityRow(saved, grouped)
     }
     private fun previewRoute(botId: String, nodeId: String): ExecutionRoute {
         val bot = list("bots").first { it.str("id") == botId }
@@ -789,11 +717,11 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
             Message("assistant", summary, id, card, turnId = "live")
         }
         val activities = messages.map {
-            ProjectActivity(it.id, "needs_you", "needs-you", it.text, task_id = "personal", bot_id = "bot-1",
+            TaskActivity(it.id, "needs_you", "needs-you", it.text, task_id = "personal", bot_id = "bot-1",
                 session_id = session, activity_id = it.id, decision_kind = "agent-approval",
                 approval_id = it.question_card?.approval_id, expires_at = it.question_card?.expires_at)
         }
-        projectTasks.add(0, ProjectTask("personal", null, bot_id = "bot-1", session_id = session,
+        tasks.add(0, Task("personal", bot_id = "bot-1", session_id = session,
             title = title, status = "doing", activities = activities, code = "T-010"))
         conversations = conversations.copy(sessions = conversations.sessions + Conversation(session, "bot-1", title,
             messages, needsYou = true, status = "running", activeTurnId = "live"))
@@ -801,12 +729,10 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
 
     private fun snapshot() = json(
         "bots" to list("bots").map(::memberRow),
-        "projects" to list("projects").map { entityRow(it, false) },
-        "groups" to list("project-groups").map { entityRow(it, true) },
         "skills" to list("skills").map { row -> row.deepCopy().apply { addProperty("content", content[row.str("id")].orEmpty()) } },
         "nodes" to agents, "workers" to list("workers"),
         "collaborations" to collaborations,
-        "tasks" to projectTasks.filter { it.active }.map(::hydrateTask),
+        "tasks" to tasks.filter { it.active }.sortedWith(taskOrder).map(::hydrateTask),
         "sessions" to visibleSessions().map(::sessionWire),
         "notifications" to list("notifications").filter { it.str("status") == "pending" },
         "schedules" to list("schedules"), "schedule_limits" to scheduleLimits,
@@ -819,8 +745,8 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
     private var chatEvent: ((WorkspaceEvent) -> Unit)? = null
     private val liveTurns = mutableMapOf<String, PreviewTurn>()
     private val queuedReplies = mutableMapOf(
-        "m-project-forward" to PreviewReply(t("引用说明已更新。", "The quote notes are updated."), null),
-        "m-project-collab" to PreviewReply(t("可公开引用的片段已标出。", "Publishable excerpts are marked."), null))
+        "m-review-forward" to PreviewReply(t("引用说明已更新。", "The quote notes are updated."), null),
+        "m-review-collab" to PreviewReply(t("可公开引用的片段已标出。", "Publishable excerpts are marked."), null))
     private var eventSeq = 0L
     internal fun enableLiveChat(scope: CoroutineScope, listener: (WorkspaceEvent) -> Unit) {
         chatScope = scope
@@ -880,13 +806,13 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
         val session = Conversation(id, "secretary", lastMessageAt = Instant.now().toString())
         val start = java.time.ZonedDateTime.now().withHour(16).withMinute(16).withSecond(0).withNano(0).toInstant()
         val workers = listOf(SessionWorker("timeline-succeeded", "succeeded"), SessionWorker("timeline-running", "running"))
-        val titles = listOf(t("整理会议纪要", "Meeting notes"), t("汇总项目进展", "Project progress"))
+        val titles = listOf(t("整理会议纪要", "Meeting notes"), t("汇总工作进展", "Work progress"))
         list("workers").removeAll { it.str("id").startsWith("timeline-") }
         workers.forEachIndexed { index, row ->
             seed("workers", Worker(row.id, session.botId, titles[index], row.status, "demo-mac", "codex", session_id = id))
         }
         val rows = listOf(
-            Message("user", t("整理会议纪要和项目进展。", "Summarize the meeting and project progress."), "request", turnId = "dispatch"),
+            Message("user", t("整理会议纪要和工作进展。", "Summarize the meeting and work progress."), "request", turnId = "dispatch"),
             Message("assistant", "", "notes", task_card = workers[0].previewDevice(), activityTurnId = "dispatch"),
             Message("assistant", "", "progress", task_card = workers[1].previewDevice(), activityTurnId = "dispatch"),
             Message("assistant", t("已交给设备分别整理。", "Both tasks are on the device."), "summary", turnId = "dispatch", replyToMessageId = "request"),
@@ -1156,39 +1082,21 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
                 "connector_kind" to session.connectorKind.ifBlank { null }, "closed_at" to session.closedAt.ifBlank { null },
                 "last_message_preview" to textPreview, "last_message_at" to session.lastMessageAt), session.title, "title", false))
         }
-        val projectRows = if (SearchScope.Projects !in scope.groups) emptyList() else listOf("projects", "project-groups").flatMap { collection ->
-            val group = collection == "project-groups"
-            list(collection).mapNotNull { entity ->
-                val id = entity.str("id")
-                val bot = options.botId
-                if (bot != null && projectTasks.none { task ->
-                        task.bot_id == bot && if (group) list("projects").any { it.str("group_id") == id && it.str("id") == task.project_id }
-                        else task.project_id == id
-                    }) return@mapNotNull null
-                val taskMatch = if (group || !taskCodePattern.matches(phrase)) null else projectTasks.firstOrNull {
-                    it.project_id == id && it.code.equals(phrase, true) && (bot == null || it.bot_id == bot)
-                }
-                if (taskMatch != null) {
-                    return@mapNotNull Ranked(0, instant(taskMatch.updated_at), id,
-                        highlighted(json("kind" to "project", "id" to id, "code" to entity.str("code"),
-                            "name" to entity.str("name"), "description" to entity.str("description"),
-                            "matched_field" to "task_code", "updated_at" to taskMatch.updated_at),
-                            "${taskMatch.code} ${taskMatch.title}", "snippet"))
-                }
-                val fields = listOf("code", "name", "description", "context_note")
-                val values = fields.map { entity.str(it) }
-                if (!searchMatches(values.joinToString("\n"), terms)) return@mapNotNull null
-                val exact = values.take(2).indexOfFirst { searchFold(it) == phrase }
-                val field = if (exact >= 0) exact else values.indexOfFirst { value -> terms.any { it in searchFold(value) } }
-                if (field < 0) return@mapNotNull null
-                val time = if (group) entity.str("updated_at", entity.str("created_at")) else entity.str("created_at")
-                Ranked(if (exact >= 0) 0 else maxOf(1, field), instant(time), id,
-                    highlighted(json("kind" to if (group) "group" else "project", "id" to id, "code" to values[0],
-                        "name" to values[1], "description" to values[2], "matched_field" to fields[field],
-                        "updated_at" to time), values[field], "snippet"))
-            }
+        val taskRows = if (SearchScope.Tasks !in scope.groups) emptyList() else tasks.mapNotNull { task ->
+            if (options.botId != null && options.botId != task.bot_id) return@mapNotNull null
+            val fields = listOf("code" to task.code, "title" to task.title, "description" to task.description, "summary" to task.summary)
+            if (taskCodePattern.matches(phrase)) {
+                if (!task.code.equals(phrase, true)) return@mapNotNull null
+            } else if (!terms.all { term -> fields.any { term in searchFold(it.second) } }) return@mapNotNull null
+            val exact = fields.take(2).indexOfFirst { searchFold(it.second) == phrase }
+            val index = if (exact >= 0) exact else fields.indexOfFirst { (_, value) -> terms.any { it in searchFold(value) } }
+            val (field, text) = fields[index]
+            Ranked(if (exact >= 0) exact else index + 2, instant(task.updated_at), task.id,
+                highlighted(json("id" to task.id, "code" to task.code, "title" to task.title, "status" to task.status,
+                    "bot_id" to task.bot_id.orEmpty(), "session_id" to task.session_id.orEmpty(),
+                    "matched_field" to field, "updated_at" to task.updated_at), text, "snippet"))
         }
-        val groups = mapOf("messages" to messageRows, "sessions" to sessionRows, "projects" to projectRows)
+        val groups = mapOf("messages" to messageRows, "sessions" to sessionRows, "tasks" to taskRows)
         return json("query" to options.normalized, "terms" to options.terms, "scope" to scope.wire,
             "counts" to groups.mapValues { it.value.size }, "has_more" to groups.mapValues { it.value.size > options.limit }).apply {
             groups.forEach { (key, rows) ->
@@ -1649,9 +1557,6 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
         val input = body ?: JsonObject()
         val row = list(type).find { it.str("id") == id }
         val empty = JsonObject()
-        if (type == "projects" && sub == "active-tasks" && method == "GET") {
-            return json("active_tasks" to activeTasks(row ?: throw ApiFailure(404)))
-        }
         if (type == "tasks" && id.isEmpty() && method == "GET") {
             val query = path.substringAfter('?', "").split('&').filter { '=' in it }.associate {
                 it.substringBefore('=') to URLDecoder.decode(it.substringAfter('='), "UTF-8")
@@ -1661,52 +1566,39 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
             val code = query["task_code"]?.takeIf { it.isNotEmpty() }
             val taskId = query["task_id"]?.takeIf { it.isNotEmpty() }
             if (code != null && !taskCodePattern.matches(code)) throw ApiFailure(400)
-            if (code != null && taskId != null && projectTasks.none { it.id == taskId && it.code.equals(code, true) }) {
+            if (code != null && taskId != null && tasks.none { it.id == taskId && it.code.equals(code, true) }) {
                 throw ApiFailure(400)
             }
-            val projectId = query["project_id"]
-            val tasks = projectTasks.filter {
-                (projectId == null || it.project_id == projectId) && when (status) {
+            val tasks = tasks.filter {
+                when (status) {
                     "in_progress" -> it.inProgress
                     "active" -> it.active
                     "all" -> true
                     else -> it.status == status
                 } &&
                     (code == null || it.code.equals(code, true)) && (taskId == null || it.id == taskId)
-            }.sortedWith(compareByDescending<ProjectTask> { it.updated_at }.thenBy { it.id }).map(::hydrateTask)
+            }.sortedWith(taskOrder).map(::hydrateTask)
             return json("tasks" to tasks)
         }
         if (type == "tasks" && id.isBlank() && method == "POST") {
-            val project = input.str("project_id").ifBlank { null }
-            val owner = project?.let { key -> list("projects").find { it.str("id") == key } ?: throw ApiFailure(404) }
             val title = input.str("title").trim()
             val description = input.str("description").trim()
             val status = input.str("status", "planned")
             if (title.isBlank() || title.codePointCount(0, title.length) > 120 ||
                 description.codePointCount(0, description.length) > 8000 || status !in setOf("planned", "todo", "doing")) throw ApiFailure(400)
             val now = Instant.now().toString()
-            val task = ProjectTask(UUID.randomUUID().toString(), project, owner?.str("code"), owner?.str("name"),
+            val key = input.str("client_request_id")
+            creations[key]?.let { (original, taskId) ->
+                if (original != input) throw ApiFailure(409)
+                return gson.toJsonTree(tasks.single { it.id == taskId })
+            }
+            val task = Task(UUID.randomUUID().toString(), version = 1,
                 title = title, description = description, status = status, created_at = now, updated_at = now,
                 code = "T-" + (++taskCodeSequence).toString().padStart(3, '0'))
-            projectTasks.add(0, task)
+            if (key.isNotBlank()) creations[key] = input.deepCopy() to task.id
+            tasks.add(0, task)
             emitTaskChange(task)
             return gson.toJsonTree(task)
-        }
-        if (type == "projects" && sub == "nodes") {
-            if (row == null) throw ApiFailure(404)
-            if (method == "GET") return array(projectNodeRelationRows(id))
-            if (method == "PATCH") {
-                if (child.isBlank() || child.startsWith("browser-")) throw ApiFailure(400, json("error" to "invalid device"))
-                val node = agents.find { it.node_id == child && it.owned == true && !it.isTemporary } ?: throw ApiFailure(404, json("error" to "device not found"))
-                val desc = input.str("relation_description").trim()
-                if (!validNodePurpose(desc) || listOf("sk-", "Bearer ", "ghp_", "-----BEGIN").any { desc.contains(it) }) {
-                    throw ApiFailure(400, json("error" to "invalid relation_description"))
-                }
-                projectNodes.getOrPut(id) { mutableMapOf() }[child] = desc
-                chatEvent?.invoke(WorkspaceEvent((++eventSeq).toString(), "project.updated", id, json("project_id" to id), "project"))
-                return json("project_id" to id, "node_id" to child, "node_name" to node.displayName, "relation_description" to desc)
-            }
-            throw ApiFailure(410, json("error" to "PROJECT_NODES_REMOVED"))
         }
         if (type == "tasks") {
             if (method == "PATCH" && input.has("activity_id")) {
@@ -1716,10 +1608,13 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
                 settleCard(session.id, card, if (input.str("status") == "done") "confirmed" else "canceled")
                 return json("id" to id, "status" to input.str("status"))
             }
-            val idx = projectTasks.indexOfFirst { it.id == id || taskCodePattern.matches(id) && it.code.equals(id, true) }
+            val idx = tasks.indexOfFirst { it.id == id || taskCodePattern.matches(id) && it.code.equals(id, true) }
             if (idx < 0) throw ApiFailure(404, json("error" to "task not found"))
-            val current = projectTasks[idx]
+            val current = tasks[idx]
+            if (current.status == "blocked") throw ApiFailure(409)
+            if (input.has("expected_version") && input.str("expected_version").toLongOrNull() != (current.version ?: 1L)) throw ApiFailure(409)
             val now = Instant.now().toString()
+            if (method == "POST" && sub == "reopen" && current.active && current.status != "doing") throw ApiFailure(409)
             if (method == "POST" && sub == "start" && current.status !in setOf("planned", "todo", "doing")) throw ApiFailure(409)
             if (method == "POST" && sub in setOf("reopen", "start")) {
                 val summary = if (input.has("summary")) input.str("summary").trim() else current.summary
@@ -1727,11 +1622,12 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
                     throw ApiFailure(400, json("error" to "invalid task summary"))
                 }
                 val updated = if (current.status == "doing" && current.summary == summary) current else current.copy(
-                    status = "doing", summary = summary, updated_at = now, closed_at = null
+                    status = "doing", summary = summary, updated_at = now, closed_at = null,
+                    version = (current.version ?: 1L) + 1, epoch = if (current.active) current.epoch else current.epoch + 1
                 )
                 if (updated != current) {
-                    projectTasks.removeAt(idx)
-                    projectTasks.add(0, updated)
+                    tasks.removeAt(idx)
+                    tasks.add(0, updated)
                     emitTaskChange(updated)
                 }
                 return gson.toJsonTree(hydrateTask(updated)).asJsonObject.apply {
@@ -1748,12 +1644,9 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
                     input.has("status") && status !in setOf("planned", "todo", "doing", "needs-you", "done", "canceled")) throw ApiFailure(400)
                 val closed = status in setOf("done", "canceled")
                 if (!current.active && status != current.status) throw ApiFailure(409)
-                val project = if (input.has("project_id")) input.str("project_id").ifBlank { null } else current.project_id
-                if (project != null && list("projects").none { it.str("id") == project }) throw ApiFailure(404)
                 val updated = current.copy(title = nextTitle, summary = nextSummary, description = nextDesc, status = status,
-                    project_id = project, project_code = null, project_name = null,
-                    closed_at = if (closed) current.closed_at ?: now else null, updated_at = now)
-                projectTasks[idx] = updated
+                    closed_at = if (closed) current.closed_at ?: now else null, updated_at = now, version = (current.version ?: 1L) + 1)
+                tasks[idx] = updated
                 emitTaskChange(updated)
                 return gson.toJsonTree(hydrateTask(updated)).asJsonObject.apply {
                     addProperty("has_active_workers", taskHasActiveWorkers(updated.id))
@@ -1918,8 +1811,6 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
             changed(file.session)
             return empty
         }
-        if (type in setOf("projects", "project-groups") && sub.isBlank() && method in setOf("POST", "PATCH"))
-            return saveEntity(type, id, input, method == "POST")
         if (type == "nodes" && sub == "agents") {
             val index = agents.indexOfFirst { it.node_id == id }
             if (index < 0) throw ApiFailure(404)
@@ -1947,11 +1838,11 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
                 ?.takeIf { target -> rows.any { it.engine == target && it.enabled } })
             return updated?.let { gson.toJsonTree(it) } ?: empty
         }
+        if (type !in setOf("bots", "skills", "nodes", "workers", "connectors", "notifications", "schedules")) throw ApiFailure(404)
         if (type == "skills" && sub == "versions") return json("content" to content[id].orEmpty())
         if (method == "GET") {
             fun exposed(value: JsonObject) = when (type) {
                 "bots" -> memberRow(value)
-                "projects", "project-groups" -> entityRow(value, type == "project-groups")
                 else -> value
             }
             return if (id.isBlank()) array(list(type).map(::exposed)) else exposed(row ?: throw ApiFailure(404))
@@ -1973,13 +1864,6 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
                 mounts.remove(id)
                 list("connectors").removeAll { it.str("bot_id") == id }
             }
-            if (type == "projects") {
-                if (projectTasks.any { it.project_id == id && it.active }) {
-                    throw ApiFailure(409, json("error" to "PROJECT_HAS_ACTIVE_TASKS"))
-                }
-                projectTasks.removeAll { it.project_id == id }
-            }
-            if (type == "project-groups") list("projects").filter { it.str("group_id") == id }.forEach { it.add("group_id", com.google.gson.JsonNull.INSTANCE) }
             list(type).remove(row)
             return empty
         }

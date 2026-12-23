@@ -6,7 +6,7 @@ import java.util.UUID
 
 class HostPrivacyTest {
     private val marker = "memory-${UUID.randomUUID()}"
-    private val legacy = json("id" to "pai", "name" to "Orbit", "skill_ids" to listOf("skill"),
+    private val legacy = json("id" to "pai", "kind" to "member", "name" to "Orbit", "skill_ids" to listOf("skill"),
         "memory" to marker, "memory_change" to json("at" to marker, "source" to "chat"),
         "last_memory_upkeep_at" to marker, "memory_hash" to marker, "entries" to listOf(marker))
 

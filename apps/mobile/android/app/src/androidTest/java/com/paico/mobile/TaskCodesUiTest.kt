@@ -36,8 +36,8 @@ class TaskCodesUiTest {
             compose.runOnIdle { model.enterPreview(PreviewEndpoint(english).apply { seedApprovals() }) }
         }
         compose.waitUntil(10_000) { model.preview && model.signedIn && !model.busy }
-        val wide = compose.activity.resources.configuration.screenWidthDp >= 768
-        val tabs = if (wide) listOf("Bots", "Tasks", "Projects", "Skills", "Nodes", "Schedules")
+        val wide = compose.activity.resources.configuration.screenWidthDp >= 600
+        val tabs = if (wide) listOf("Bots", "Tasks", "Skills", "Mcp", "Nodes")
             else listOf("Bots", "Tasks", "Nodes", "Search", "Me")
         val prefix = if (wide) "rail-" else "nav-"
         for (theme in listOf(Appearance.light, Appearance.dark)) {
@@ -53,7 +53,7 @@ class TaskCodesUiTest {
             tag("task-timeline").assertDoesNotExist()
             tag("structured-task-link-task-preview-release").performClick()
             tag("task-timeline").assertIsDisplayed()
-            val origin = "project-activity-device_run-w-stage2-run"
+            val origin = "task-activity-device_run-w-stage2-run"
             tag(origin).assertHasClickAction().assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(240.dp)
             compose.onNodeWithText(if (english) "View chat ›" else "查看对话 ›").assertDoesNotExist()
             shot("timeline", theme)
@@ -81,25 +81,17 @@ class TaskCodesUiTest {
             tag("tasks-filter").performClick()
             shot("filter", theme)
             tag("tasks-filter-planned").performClick()
-            tag("tasks-result-task-preview-plan").assertIsDisplayed()
+            tag("structured-task-link-task-preview-plan").assertIsDisplayed()
             shot("backlog", theme)
             tag("tasks-filter").performClick()
             tag("tasks-filter-active").performClick()
-            if (wide) tag("rail-Projects").performClick() else {
+            if (!wide) {
                 tag("nav-Me").performClick()
-                tag("me-entry-Projects").performScrollTo().assertIsDisplayed()
+                tag("me-entry-Skills").performScrollTo().assertIsDisplayed()
+                tag("me-entry-Mcp").performScrollTo().assertIsDisplayed()
                 compose.onNodeWithText("通知中心").assertDoesNotExist()
                 shot("me", theme)
-                tag("me-entry-Projects").performClick()
             }
-            tag("structured-task-personal").assertDoesNotExist()
-            tag("project-tile-p-3").assertIsDisplayed()
-            shot("projects", theme)
-            tag("project-tile-p-3").performClick()
-            tag("project-info-tab").assertIsDisplayed()
-            shot("detail", theme)
-            compose.onNodeWithContentDescription("返回").performClick()
-            if (!wide) compose.onNodeWithContentDescription("返回").performClick()
         }
     }
 
@@ -109,14 +101,14 @@ class TaskCodesUiTest {
         for (language in listOf(Language.zh, Language.en)) {
             compose.runOnIdle { model.changeLanguage(language) }
             val time = "2026-12-06T08:30:00Z"
-            val done = ProjectActivity("checked", "device_run", "succeeded", model.t("检查完成", "Review complete"),
+            val done = TaskActivity("checked", "device_run", "succeeded", model.t("检查完成", "Review complete"),
                 bot_id = "bot", session_id = "chat", node_name = "Studio", updated_at = time)
             val failed = done.copy(id = "offline", status = "failed", session_id = null,
                 action_title = model.t("检查导航和多语言布局", "Check navigation and multilingual layouts"),
                 summary = model.t("无法连接设备，请检查网络。", "The device could not connect. Please check the network. ") + "longtext".repeat(7))
-            val decision = ProjectActivity("question", "needs_you", "waiting_user",
+            val decision = TaskActivity("question", "needs_you", "waiting_user",
                 model.t("是否继续执行？", "Continue the review?"), updated_at = time)
-            val task = ProjectTask("review", null, title = model.t("界面验收", "UI review"),
+            val task = Task("review", title = model.t("界面验收", "UI review"),
                 bot_name = model.t("开发派派", "Developer"), status = "doing", created_at = time,
                 activities = listOf(done, failed, decision))
             for (dark in listOf(false, true)) {
@@ -126,7 +118,7 @@ class TaskCodesUiTest {
                             Surface(Modifier.fillMaxSize(), color = linear.canvas) {
                                 Column(Modifier.windowInsetsPadding(WindowInsets.safeDrawing)
                                     .verticalScroll(rememberScrollState()).padding(16.dp)) {
-                                    ProjectTaskCard(model, task, linear.canvas, { _, _ -> }, detail = true)
+                                    TaskCard(model, task, linear.canvas, { _, _ -> }, detail = true)
                                 }
                             }
                         }
@@ -134,7 +126,7 @@ class TaskCodesUiTest {
                 }
                 compose.onNodeWithText(failed.summary).assertIsDisplayed().assertHasNoClickAction()
                 compose.onNodeWithText(decision.summary).assertIsDisplayed().assertHasNoClickAction()
-                compose.onNodeWithTag("project-activity-device_run-checked").assertHasClickAction()
+                compose.onNodeWithTag("task-activity-device_run-checked").assertHasClickAction()
                 captureUxScreenshot("matrix-${language.name}-${if (dark) "dark" else "light"}")
             }
         }
@@ -156,10 +148,6 @@ class TaskCodesUiTest {
         fun await(id: String) = compose.waitUntil(10_000) { has(id) }
         fun shot(scene: String) { compose.waitForIdle(); captureUxScreenshot("task-codes-$suffix-$scene") }
         fun back() = compose.onNodeWithContentDescription(if (en) "Back" else "返回").performClick()
-        fun openProject(id: String) {
-            compose.runOnIdle { model.openProject(id, "project") }
-            await("project-detail-$id")
-        }
         compose.waitUntil(10_000) { !model.loading && !model.busy }
         compose.runOnIdle {
             model.changeLanguage(language)
@@ -169,63 +157,75 @@ class TaskCodesUiTest {
         compose.waitUntil(10_000) { model.preview && model.signedIn && !model.busy }
         val workers = model.workspace.workers
 
-        openProject("p-1")
+        compose.runOnIdle { model.page = Page.Tasks }
         val start = "task-start-task-preview-plan"
+        tag("all-tasks").performScrollToKey("task-preview-plan")
         tag("structured-task-link-task-preview-plan").performScrollTo().performClick()
         tag(start).assertIsDisplayed()
         compose.onNode(hasText("T-006") and hasAnyAncestor(hasTestTag("task-detail")), useUnmergedTree = true).assertIsDisplayed()
         shot("plan")
         tag(start).performClick()
-        compose.waitUntil(10_000) { model.workspace.tasks.orEmpty().any { it.code == "T-006" && it.status == "doing" } }
+        compose.waitUntil(10_000) { model.workspace.tasks.any { it.code == "T-006" && it.status == "doing" } }
         assertEquals(workers, model.workspace.workers)
         tag(start).assertDoesNotExist()
         compose.onAllNodesWithContentDescription(if (en) "Back" else "返回").onLast().performClick()
 
-        back()
         compose.runOnIdle { model.page = Page.Tasks }
         tag("tasks-filter").performClick()
         tag("tasks-filter-planned").performClick()
         tag("tasks-query").performTextInput("t-007")
         tag("tasks-query").performImeAction()
-        await("tasks-result-task-preview-notes")
-        tag("tasks-result-task-preview-notes").assertIsDisplayed()
+        await("structured-task-link-task-preview-notes")
+        tag("structured-task-link-task-preview-notes").assertIsDisplayed()
         shot("filter")
-        tag("tasks-result-task-preview-notes").performClick()
-        await("project-detail-p-3")
-        tag("task-more-task-preview-notes").performScrollTo().performClick()
+        tag("structured-task-link-task-preview-notes").performClick()
+        await("task-detail")
+        compose.onNode(hasTestTag("task-more-task-preview-notes") and hasAnyAncestor(hasTestTag("task-detail"))).performClick()
         tag("task-action-cancel-task-preview-notes").performClick()
         compose.waitUntil(5_000) { has("task-cancel-dialog") && tag("task-cancel-dialog").isDisplayed() }
         shot("confirm")
         tag("task-cancel-confirm-task-preview-notes").performClick()
-        compose.waitUntil(10_000) { model.workspace.tasks.orEmpty().none { it.code == "T-007" } }
+        compose.waitUntil(10_000) { model.workspace.tasks.none { it.code == "T-007" } }
 
-        back()
+        compose.waitUntil(10_000) { model.taskDetail == null }
         if (has("rail-Bots")) tag("global-search-open").performClick() else tag("nav-Search").performClick()
         tag("global-search-query").performTextReplacement("t-007")
         tag("global-search-query").performImeAction()
-        await("search-hit-project-p-3")
-        tag("search-hit-project-p-3").performClick()
+        await("search-hit-task-task-preview-notes")
+        tag("search-hit-task-task-preview-notes").performClick()
         await("structured-task-task-preview-notes")
-        compose.waitUntil(10_000) { model.taskJump == null }
+        assertEquals("canceled", model.taskDetail?.status)
         tag("structured-task-task-preview-notes").assertIsDisplayed()
         assertFalse(has("task-timeline"))
         shot("history")
 
-        openProject("p-1")
-        tag("project-task-history-p-1").performScrollTo().performClick()
+        back()
+        await("search-hit-task-task-preview-notes")
+        tag("search-hit-task-task-preview-notes").assertIsSelected()
+        tag("global-search-query").performTextReplacement("t-005")
+        tag("global-search-query").performImeAction()
+        await("search-hit-task-task-preview-history")
+        tag("search-hit-task-task-preview-history").performClick()
         await("task-more-task-preview-history")
         tag("task-more-task-preview-history").performScrollTo().performClick()
         tag("task-action-reopen-task-preview-history").performClick()
-        compose.waitUntil(10_000) { model.workspace.tasks.orEmpty().any { it.code == "T-005" && it.status == "doing" } }
-        tag("new-plan-p-1").performScrollTo().performClick()
+        compose.waitUntil(10_000) { model.workspace.tasks.any { it.code == "T-005" && it.status == "doing" } }
+        compose.waitUntil(10_000) { model.taskDetail == null }
+        if (has("rail-Bots")) androidx.test.espresso.Espresso.pressBack()
+        tag(if (has("rail-Bots")) "rail-Tasks" else "nav-Tasks").performClick()
+        tag("tasks-query").performTextClearance()
+        tag("tasks-filter").performClick()
+        tag("tasks-filter-active").performClick()
+        tag("new-task").performClick()
         tag("new-plan-save").assertIsNotEnabled()
         compose.onNodeWithContentDescription(if (en) "Cancel" else "取消").assertIsDisplayed()
         compose.waitUntil(8_000) { model.notificationCenter.toasts.isEmpty() }
         shot("new-plan")
         tag("new-plan-title").performTextInput(if (en) "Review new delivery" else "复核交付计划")
         tag("new-plan-save").performClick()
-        compose.waitUntil(10_000) { model.workspace.tasks.orEmpty().any { it.code == "T-011" } }
-        val created = model.workspace.tasks.orEmpty().single { it.code == "T-011" }
+        compose.waitUntil(10_000) { model.workspace.tasks.any { it.code == "T-011" } }
+        val created = model.workspace.tasks.single { it.code == "T-011" }
+        tag("all-tasks").performScrollToKey(created.id)
         tag("structured-task-link-${created.id}").performScrollTo().assertIsDisplayed()
         tag("structured-task-link-${created.id}").assert(hasClickAction())
         compose.onNodeWithText("T-011", useUnmergedTree = true).assertIsDisplayed()

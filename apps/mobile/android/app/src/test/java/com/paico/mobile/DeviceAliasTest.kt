@@ -51,9 +51,9 @@ class DeviceAliasTest {
         assertEquals("Workstation", saved.displayName)
         assertEquals("codex", saved.default_worker_engine)
         assertTrue(state.agents.filter { it.node == mac.node_id }.all { it.label.startsWith("Workstation / ") })
-        val activeTasks = state.projects.flatMap { it.active_tasks }.filter { it.node_id == mac.node_id }
+        val activeTasks = state.tasks.flatMap { it.activities }.filter { it.node_id == mac.node_id }
         assertTrue(activeTasks.isNotEmpty())
-        assertTrue(activeTasks.all { it.node_name == "Workstation" })
+        assertTrue(activeTasks.all { it.node_alias == "Workstation" })
         repo.setDefaultWorker(saved, null)
         assertEquals("Workstation", repo.load().nodes.single { it.node_id == mac.node_id }.alias)
         assertEquals("", repo.renameNode(saved, ""))

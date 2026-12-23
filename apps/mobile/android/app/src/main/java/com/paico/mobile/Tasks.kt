@@ -1,16 +1,11 @@
-@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 package com.paico.mobile
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.relocation.BringIntoViewRequester
-import androidx.compose.foundation.relocation.bringIntoViewRequester
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.ImeAction
@@ -22,12 +17,10 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -37,7 +30,6 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -50,7 +42,7 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
-internal fun projectTaskStatusLabel(model: AppModel, status: String): String = when (status) {
+internal fun taskStatusLabel(model: AppModel, status: String): String = when (status) {
     "planned" -> model.t("待规划", "Backlog")
     "todo" -> model.t("待办", "Todo")
     "doing" -> model.t("进行中", "In Progress")
@@ -61,7 +53,7 @@ internal fun projectTaskStatusLabel(model: AppModel, status: String): String = w
     else -> model.t("未知", "Unknown")
 }
 
-internal fun projectActivityStatusLabel(model: AppModel, status: String): String = when (status) {
+internal fun taskActivityStatusLabel(model: AppModel, status: String): String = when (status) {
     "queued" -> model.t("排队中", "Queued")
     "running" -> model.t("执行中", "Running")
     "waiting_user", "needs-you" -> model.t("待你处理", "Needs You")
@@ -117,49 +109,6 @@ internal fun TaskStatusGlyph(status: String, size: Dp = 15.dp) {
     }
 }
 
-@Composable
-private fun ActivityTypeGlyph(type: String, color: Color = linear.secondary, size: Dp = 13.dp) {
-    Canvas(Modifier.size(size)) {
-        val s = this.size.width / 24f
-        val stroke = 1.8f * s
-        when (type) {
-            "device_run" -> {
-                drawRoundRect(color, Offset(3f * s, 4f * s), Size(18f * s, 12f * s), CornerRadius(2.2f * s), style = Stroke(stroke))
-                drawLine(color, Offset(12f * s, 16f * s), Offset(12f * s, 20f * s), stroke, StrokeCap.Round)
-                drawLine(color, Offset(8f * s, 20f * s), Offset(16f * s, 20f * s), stroke, StrokeCap.Round)
-            }
-            "collaboration" -> {
-                drawCircle(color, 3.3f * s, Offset(9.5f * s, 8.2f * s), style = Stroke(stroke))
-                drawArc(color, 195f, 150f, false, Offset(3.5f * s, 14f * s), Size(12f * s, 8f * s), style = Stroke(stroke, cap = StrokeCap.Round))
-                drawCircle(color, 2.5f * s, Offset(16.8f * s, 9.2f * s), style = Stroke(stroke))
-                drawArc(color, 210f, 120f, false, Offset(13.5f * s, 14.5f * s), Size(7.5f * s, 7f * s), style = Stroke(stroke, cap = StrokeCap.Round))
-            }
-            else -> {
-                drawCircle(color, 9.2f * s, Offset(12f * s, 12f * s), style = Stroke(stroke))
-                drawLine(color, Offset(12f * s, 7.6f * s), Offset(12f * s, 13.0f * s), stroke, StrokeCap.Round)
-                drawCircle(color, 1.25f * s, Offset(12f * s, 16.4f * s))
-            }
-        }
-    }
-}
-
-@Composable
-private fun PencilGlyph(color: Color = linear.secondary, size: Dp = 15.dp) {
-    Canvas(Modifier.size(size)) {
-        val s = this.size.width / 24f
-        val stroke = 1.75f * s
-        val path = Path().apply {
-            moveTo(16.8f * s, 4.2f * s)
-            lineTo(19.8f * s, 7.2f * s)
-            lineTo(8.4f * s, 18.6f * s)
-            lineTo(4.2f * s, 19.8f * s)
-            lineTo(5.4f * s, 15.6f * s)
-            close()
-        }
-        drawPath(path, color, style = Stroke(stroke, join = StrokeJoin.Round, cap = StrokeCap.Round))
-    }
-}
-
 private fun taskTime(model: AppModel, value: String): String = runCatching {
     val instant = Instant.parse(value)
     val minutes = (Instant.now().epochSecond - instant.epochSecond) / 60
@@ -171,13 +120,14 @@ private fun taskTime(model: AppModel, value: String): String = runCatching {
 }.getOrDefault("")
 
 @Composable
-private fun TaskTimeline(model: AppModel, task: ProjectTask, member: String) {
-    val rows = listOf(null) + task.activities.sortedBy { runCatching { Instant.parse(it.updated_at) }.getOrNull() }
+private fun TaskTimeline(model: AppModel, task: Task, member: String) {
+    if (task.activities.isEmpty()) return
+    val rows = task.activities.sortedBy { runCatching { Instant.parse(it.updated_at) }.getOrNull() }
     val line = linear.border
     Column(Modifier.padding(horizontal = 12.dp).testTag("task-timeline")) {
         Text(model.t("动态", "Activity"), Modifier.padding(vertical = 16.dp), style = MaterialTheme.typography.titleMedium)
         rows.forEachIndexed { index, item ->
-            val status = item?.status.orEmpty()
+            val status = item.status
             val done = status in listOf("completed", "succeeded", "done", "confirmed", "allowed", "delivered")
             val waiting = status in listOf("needs-you", "waiting_user")
             val running = status in listOf("running", "queued")
@@ -191,10 +141,9 @@ private fun TaskTimeline(model: AppModel, task: ProjectTask, member: String) {
                 done -> model.t("节点完成", "Completed")
                 waiting -> model.t("待确认", "Pending")
                 running -> model.t("处理中", "Processing")
-                else -> projectActivityStatusLabel(model, status)
+                else -> taskActivityStatusLabel(model, status)
             }
-            val action = when (item?.activity_type) {
-                null -> model.t("创建了任务", "created the task")
+            val action = when (item.activity_type) {
                 "device_run" -> {
                     val device = model.nodeDisplayName(item.node_id, item.node_alias?.ifBlank { null } ?: item.node_name)
                         .orEmpty().ifBlank { model.t("设备", "device") }
@@ -207,10 +156,9 @@ private fun TaskTimeline(model: AppModel, task: ProjectTask, member: String) {
                 }
                 else -> if (waiting) model.t("等待你的确认", "requested confirmation") else model.t("收到你的决定", "received your decision")
             }
-            val linked = item != null && !item.session_id.isNullOrBlank() && !item.bot_id.isNullOrBlank() &&
-                (item.activity_type != "needs_you" || item.id != task.id)
+            val linked = !item.session_id.isNullOrBlank() && !item.bot_id.isNullOrBlank()
             val source = if (linked) {
-                Modifier.testTag("project-activity-${item.activity_type}-${item.id}")
+                Modifier.testTag("task-activity-${item.activity_type}-${item.id}")
                     .clickable(role = Role.Button, onClickLabel = model.t("查看原消息", "View original message")) {
                         model.openActivity(item)
                     }
@@ -225,20 +173,20 @@ private fun TaskTimeline(model: AppModel, task: ProjectTask, member: String) {
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     val actor = SpanStyle(color = linear.ink, fontWeight = FontWeight.SemiBold)
                     Text(buildAnnotatedString {
-                        withStyle(actor) { append(member.ifBlank { model.t("你", "You") }) }
+                        withStyle(actor) { append(model.memberName(item.bot_id.orEmpty(), member)) }
                         append(" $action")
-                        if (item != null && !(waiting && item.activity_type == "needs_you")) append(" · $badge")
+                        if (!(waiting && item.activity_type == "needs_you")) append(" · $badge")
                     }, Modifier.weight(1f).alignByBaseline(), style = MaterialTheme.typography.bodyMedium,
                         color = if (waiting) linear.warning else linear.secondary)
                     if (linked && waiting) {
                         Text(model.t("去处理", "Review"), Modifier.alignByBaseline(),
                             style = MaterialTheme.typography.bodySmall, color = linear.warning)
                     }
-                    Text(messageTime(item?.updated_at ?: task.created_at).orEmpty(), Modifier.alignByBaseline(),
+                    Text(messageTime(item.updated_at).orEmpty(), Modifier.alignByBaseline(),
                         style = MaterialTheme.typography.bodySmall, color = linear.weak, softWrap = false)
                     if (linked) LinearChevronRight(size = 12.dp)
                 }
-                if (item != null && item.summary.isNotBlank() && item.summary != item.action_title) {
+                if (item.summary.isNotBlank() && item.summary != item.action_title) {
                     key(task.id, item.activity_type, item.id) {
                         var expanded by rememberSaveable { mutableStateOf(false) }
                         var overflow by remember { mutableStateOf(false) }
@@ -264,13 +212,11 @@ private fun TaskCode(value: String) {
 }
 
 @Composable
-internal fun ProjectTaskCard(
+internal fun TaskCard(
     model: AppModel,
-    task: ProjectTask,
+    task: Task,
     surfaceColor: Color,
     openSource: (String, String) -> Unit,
-    jump: ProjectTaskJump? = null,
-    showProject: Boolean = false,
     detail: Boolean = false
 ) {
     val scope = rememberCoroutineScope()
@@ -283,7 +229,7 @@ internal fun ProjectTaskCard(
     var editSummary by remember(task.id) { mutableStateOf(task.summary) }
     var busy by remember(task.id) { mutableStateOf(false) }
     var error by remember(task.id) { mutableStateOf("") }
-    val member = model.memberName(task.bot_id.orEmpty(), task.bot_name)
+    val member = model.memberName(task.bot_id.orEmpty(), task.bot_name).ifBlank { model.t("未分配", "Unassigned") }
     var editDescription by remember(task.id) { mutableStateOf(task.description) }
     val inFlight = busy || task.id in model.taskActionsInFlight
 
@@ -301,32 +247,21 @@ internal fun ProjectTaskCard(
         }
     }
 
-    val bringIntoView = remember { BringIntoViewRequester() }
-    var highlighted by remember(task.id) { mutableStateOf(false) }
-    LaunchedEffect(jump) {
-        if (jump?.taskId == task.id) {
-            highlighted = true
-            withFrameNanos { }
-            bringIntoView.bringIntoView()
-            model.consumeTaskJump(jump)
-        }
-    }
     Surface(
-        modifier = Modifier.fillMaxWidth().bringIntoViewRequester(bringIntoView).testTag("structured-task-${task.id}"),
+        modifier = Modifier.fillMaxWidth().testTag("structured-task-${task.id}"),
         shape = LinearTokens.md,
         color = surfaceColor,
-        border = if (detail || showProject) null else if (highlighted) BorderStroke(1.dp, linear.link) else linearBorder,
         tonalElevation = 0.dp
     ) {
         Column(Modifier.fillMaxWidth()) {
             Row(
-                Modifier.fillMaxWidth().padding(vertical = 8.dp).then(if (showProject) Modifier else Modifier.padding(start = 10.dp, end = 4.dp)),
+                Modifier.fillMaxWidth().padding(vertical = 8.dp).then(if (detail) Modifier.padding(start = 10.dp, end = 4.dp) else Modifier),
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 val canOpen = !task.bot_id.isNullOrBlank() && !task.session_id.isNullOrBlank()
                 if (detail) {
-                    Row(Modifier.weight(1f).heightIn(min = 48.dp).clickable(enabled = task.active) {
+                    Row(Modifier.weight(1f).heightIn(min = 48.dp).clickable(enabled = task.active && task.status != "blocked") {
                         editStatus = task.status
                         editTitle = task.title
                         editSummary = task.summary
@@ -334,10 +269,10 @@ internal fun ProjectTaskCard(
                         dialog = "edit"
                     }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         TaskStatusGlyph(task.status)
-                        Text(projectTaskStatusLabel(model, task.status), style = MaterialTheme.typography.bodyMedium)
-                        if (task.active) Text("⌄", color = linear.secondary)
+                        Text(taskStatusLabel(model, task.status), style = MaterialTheme.typography.bodyMedium)
+                        if (task.active && task.status != "blocked") Text("⌄", color = linear.secondary)
                     }
-                    if (task.planned) LinearTextButton(onClick = { run { model.startProjectTask(task) } },
+                    if (task.planned) LinearTextButton(onClick = { run { model.startTask(task) } },
                         modifier = Modifier.testTag("task-start-${task.id}")) { Text(model.t("开始执行", "Start task")) }
                 } else {
                     Row(Modifier.weight(1f).heightIn(min = 48.dp).testTag("structured-task-link-${task.id}")
@@ -348,26 +283,19 @@ internal fun ProjectTaskCard(
                             Text(task.title, style = MaterialTheme.typography.titleSmall, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
                                 TaskCode(task.code)
-                                task.project_id?.let { id ->
-                                    val project = model.workspace.projects.find { it.id == id }
-                                    Text("·", color = linear.muted)
-                                    Box(Modifier.widthIn(max = 84.dp).then(if (showProject) Modifier.testTag("tasks-result-${task.id}").clickable { model.openTaskProject(task) } else Modifier)) {
-                                        TaskCode(project?.code ?: task.project_code ?: project?.name.orEmpty())
-                                    }
-                                }
                                 model.workspace.bots.find { it.id == task.bot_id }?.let {
                                     Avatar(model, it.name, it.avatarId, it.avatar_file_id, it.avatar_filename, size = 14.dp)
                                 }
                                 Text(member, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
                                     style = MaterialTheme.typography.labelSmall, color = linear.secondary)
-                                if (task.status == "blocked") Text(projectTaskStatusLabel(model, task.status),
+                                if (task.status == "blocked") Text(taskStatusLabel(model, task.status),
                                     style = MaterialTheme.typography.labelSmall, color = linear.danger)
                                 Text(taskTime(model, task.updated_at), style = MaterialTheme.typography.labelSmall, color = linear.secondary)
                             }
                         }
                     }
                 }
-                Box {
+                if (task.status != "blocked" || canOpen) Box {
                     LinearIconAction(
                         glyph = "⋯",
                         description = model.t("任务操作", "Task actions") + " · " + task.title,
@@ -375,7 +303,7 @@ internal fun ProjectTaskCard(
                         modifier = Modifier.size(48.dp).testTag("task-more-${task.id}")
                     ) { menu = true }
                     LinearDropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                        if (showProject && canOpen) {
+                        if (canOpen) {
                             LinearDropdownItem(model.t("查看对话", "Open chat"), onClick = {
                                 menu = false
                                 openSource(task.bot_id!!, task.session_id!!)
@@ -384,28 +312,16 @@ internal fun ProjectTaskCard(
                         if (!detail && task.planned) {
                             LinearDropdownItem(model.t("开始执行", "Start task"), onClick = {
                                 menu = false
-                                run { model.startProjectTask(task) }
+                                run { model.startTask(task) }
                             })
                         }
-                        if (task.active) {
-                            if (model.workspace.projects.any { it.id != task.project_id }) {
-                                LinearDropdownItem(
-                                    text = if (task.project_id == null) model.t("关联项目", "Link to project")
-                                        else model.t("更换项目", "Move to project"),
-                                    modifier = Modifier.testTag("task-link-${task.id}"),
-                                    onClick = { menu = false; dialog = "move" }
-                                )
-                            }
-                            if (task.project_id != null) {
-                                LinearDropdownItem(text = model.t("解除关联", "Unlink project"),
-                                    onClick = { menu = false; run { model.linkTask(task, null) } })
-                            }
+                        if (task.active && task.status != "blocked") {
                             LinearDropdownItem(
                                 text = model.t("标记完成", "Mark complete"),
                                 modifier = Modifier.testTag("task-action-complete-${task.id}"),
                                 onClick = {
                                     menu = false
-                                    run { model.completeProjectTask(task) }
+                                    run { model.completeTask(task) }
                                 }
                             )
                             LinearDropdownItem(
@@ -432,14 +348,14 @@ internal fun ProjectTaskCard(
                                     dialog = "cancel"
                                 }
                             )
-                        } else {
+                        } else if (!task.active) {
                             LinearDropdownItem(
                                 text = model.t("重新打开", "Reopen"),
                                 modifier = Modifier.testTag("task-action-reopen-${task.id}"),
                                 enabled = !inFlight,
                                 onClick = {
                                     menu = false
-                                    run { model.reopenProjectTask(task) }
+                                    run { model.reopenTask(task) }
                                 }
                             )
                         }
@@ -454,9 +370,6 @@ internal fun ProjectTaskCard(
                             Avatar(model, it.name, it.avatarId, it.avatar_file_id, it.avatar_filename, size = 16.dp)
                         }
                         Text(member, style = MaterialTheme.typography.labelMedium, color = linear.secondary)
-                        if (task.project_id != null) LinearTextButton(onClick = { model.taskDetail = null; model.openTaskProject(task) }) {
-                            Text(task.project_code ?: task.project_name ?: model.t("项目", "Project"))
-                        }
                     }
                     if (task.description.isNotBlank()) Text(task.description, style = MaterialTheme.typography.bodyMedium)
                     if (task.summary.isNotBlank() && task.summary != task.description)
@@ -476,24 +389,6 @@ internal fun ProjectTaskCard(
         }
     }
 
-    if (dialog == "move") {
-        ModalBottomSheet(
-            onDismissRequest = { dialog = null },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            containerColor = linear.floating,
-            tonalElevation = 0.dp
-        ) {
-            ToastDialogHost()
-            LinearSheetTopBar(model, model.t("选择项目", "Choose project"), "task-project-top-bar") { dialog = null }
-            LazyColumn(Modifier.fillMaxWidth().heightIn(max = 360.dp), contentPadding = PaddingValues(vertical = 8.dp)) {
-                items(model.workspace.projects.filter { it.id != task.project_id }, key = { it.id }) { project ->
-                    LinearDropdownItem(text = project.name, enabled = !inFlight,
-                        modifier = Modifier.testTag("task-target-${project.id}"),
-                        onClick = { dialog = null; run { model.linkTask(observed, project.id) } })
-                }
-            }
-        }
-    }
     if (dialog == "edit") {
         val trimmedTitle = editTitle.trim()
         val valid = trimmedTitle.isNotEmpty() &&
@@ -531,7 +426,7 @@ internal fun ProjectTaskCard(
             },
             confirmButton = {
                 TextButton(
-                    onClick = { run { model.editProjectTask(observed, editTitle, editSummary, editStatus.takeIf { it != observed.status }, editDescription) } },
+                    onClick = { run { model.editTask(observed, editTitle, editSummary, editStatus.takeIf { it != observed.status }, editDescription) } },
                     enabled = !inFlight && valid,
                     modifier = Modifier.testTag("task-edit-save")
                 ) { Text(if (inFlight) model.t("保存中…", "Saving…") else model.t("保存", "Save")) }
@@ -556,7 +451,7 @@ internal fun ProjectTaskCard(
             },
             confirmButton = {
                 LinearDangerButton(
-                    onClick = { run { model.cancelProjectTask(observed) } },
+                    onClick = { run { model.cancelTask(observed) } },
                     enabled = !inFlight,
                     modifier = Modifier.testTag("task-cancel-confirm-${task.id}")
                 ) { Text(model.t("取消任务", "Cancel task")) }
@@ -571,138 +466,12 @@ internal fun ProjectTaskCard(
 }
 
 @Composable
-internal fun ProjectTasksSection(
-    model: AppModel,
-    project: Project,
-    compact: Boolean = false,
-    openAll: (() -> Unit)? = null
-) {
-    val tasks = project.resolvedActiveTasks(model.workspace)
-    val plans = tasks.planQueue()
-    val pending = tasks.filterNot { it.planned }
-    val visible = if (compact) (pending + plans).take(2) else pending
-    val cardSurface = if (compact) linear.panel else linear.canvas
-    val jump = model.taskJump?.takeIf { !compact && it.projectId == project.id }
-    var expanded by remember(project.id) { mutableStateOf(false) }
-    var creating by remember(project.id) { mutableStateOf(false) }
-    LaunchedEffect(jump) { if (jump?.past == true) expanded = true }
-    var history by remember(project.id) { mutableStateOf<List<ProjectTask>?>(null) }
-    var historyFailed by remember(project.id) { mutableStateOf(false) }
-    var retryTick by remember(project.id) { mutableIntStateOf(0) }
-    val visibleHistory = history?.let { visiblePastProjectTasks(it, tasks) }
-
-    LaunchedEffect(expanded, project.id, model.projectHistoryRevision, project.tasks, retryTick) {
-        if (!expanded) return@LaunchedEffect
-        historyFailed = false
-        try {
-            history = model.loadProjectHistoryTasks(project.id)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            historyFailed = true
-        }
-    }
-
-    Column(Modifier.fillMaxWidth().testTag("project-tasks-${project.id}"), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-        if (compact) {
-            if (tasks.isNotEmpty()) TaskSectionLabel(model.t("任务", "Tasks"))
-            visible.forEach { task ->
-                key(task.id) { ProjectTaskCard(model, task, cardSurface, model::openSourceConversation, jump) }
-            }
-        } else {
-            LinearTextButton(onClick = { creating = true }, modifier = Modifier.heightIn(min = 48.dp).testTag("new-plan-${project.id}")) {
-                Text(model.t("新建任务", "New task"), maxLines = 1)
-            }
-            TaskFilter.activeGroups.forEach { group ->
-                val grouped = if (group == TaskFilter.Planned) plans else pending.filter(group::includes)
-                if (grouped.isNotEmpty()) TaskSectionLabel(model.t(group.zh, group.en))
-                grouped.forEach { task ->
-                    key(task.id) { ProjectTaskCard(model, task, cardSurface, model::openSourceConversation, jump) }
-                }
-            }
-        }
-        if (compact && visible.size < tasks.size) {
-            val remaining = tasks.size - visible.size
-            Text(
-                model.t("还有 $remaining 项任务", "$remaining more"),
-                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
-                color = linear.secondary,
-                modifier = Modifier
-                    .clip(LinearTokens.xs)
-                    .then(if (openAll != null) Modifier.clickable(role = Role.Button, onClick = openAll) else Modifier)
-                    .testTag("project-tasks-more-${project.id}")
-                    .padding(vertical = 2.dp)
-            )
-        }
-        Row(
-            Modifier.clip(LinearTokens.xs)
-                .testTag("project-task-history-${project.id}")
-                .clickable(role = Role.Button) { expanded = !expanded }
-                .heightIn(min = 48.dp)
-                .padding(vertical = 3.dp, horizontal = 2.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            if (expanded) LinearChevronDown(color = linear.secondary, size = 12.dp)
-            else LinearChevronRight(color = linear.secondary, size = 12.dp)
-            Text(
-                model.t("历史任务", "Past tasks"),
-                style = MaterialTheme.typography.labelMedium,
-                color = linear.secondary
-            )
-        }
-        if (expanded) {
-            when {
-                historyFailed -> Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        model.t("无法加载历史任务，请重试。", "Could not load past tasks. Try again."),
-                        color = linear.danger,
-                        style = MaterialTheme.typography.labelSmall,
-                        modifier = Modifier.weight(1f)
-                    )
-                    LinearTextButton(
-                        onClick = { retryTick++ },
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                    ) { Text(model.t("重试", "Retry"), style = MaterialTheme.typography.labelSmall) }
-                }
-                visibleHistory == null -> Text(
-                    model.t("加载中…", "Loading…"),
-                    color = linear.secondary,
-                    style = MaterialTheme.typography.labelSmall
-                )
-                visibleHistory.isEmpty() -> Text(
-                    model.t("暂无历史任务", "No past tasks"),
-                    color = linear.secondary,
-                    style = MaterialTheme.typography.labelSmall
-                )
-                else -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    visibleHistory.forEach { task ->
-                        key(task.id) {
-                            ProjectTaskCard(model, task, cardSurface, model::openSourceConversation, jump)
-                        }
-                    }
-                }
-            }
-        }
-    }
-    if (creating) NewPlanDialog(model, project.id) { creating = false }
-}
-
-@Composable
-private fun TaskSectionLabel(title: String) {
-    Text(title, style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium), color = linear.secondary)
-}
-
-@Composable
 private fun StatusPicker(model: AppModel, status: String, options: List<TaskFilter>, select: (String) -> Unit) {
     var menu by remember { mutableStateOf(false) }
     Box {
         LinearTextButton(onClick = { menu = true }, modifier = Modifier.heightIn(min = 48.dp)) {
             TaskStatusGlyph(status)
-            Text(projectTaskStatusLabel(model, status), Modifier.padding(horizontal = 6.dp))
+            Text(taskStatusLabel(model, status), Modifier.padding(horizontal = 6.dp))
             LinearChevronDown(size = 12.dp)
         }
         LinearDropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
@@ -715,15 +484,13 @@ private fun StatusPicker(model: AppModel, status: String, options: List<TaskFilt
 }
 
 @Composable
-internal fun NewPlanDialog(model: AppModel, projectId: String?, close: () -> Unit) {
+internal fun NewPlanDialog(model: AppModel, close: () -> Unit) {
     var status by remember { mutableStateOf("planned") }
-    var project by remember { mutableStateOf(projectId) }
-    var menu by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     var title by remember { mutableStateOf("") }
     var description by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
-    val requestId = remember(project, title, description, status) { java.util.UUID.randomUUID().toString() }
+    val requestId = remember(title, description, status) { java.util.UUID.randomUUID().toString() }
     var busy by remember { mutableStateOf(false) }
     LinearFormPage(
         model = model, dismissEnabled = !busy,
@@ -731,22 +498,7 @@ internal fun NewPlanDialog(model: AppModel, projectId: String?, close: () -> Uni
         title = { Text(model.t("新建任务", "New task")) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    StatusPicker(model, status, listOf(TaskFilter.Planned, TaskFilter.Todo)) { status = it }
-                    if (projectId == null) Box {
-                        val personal = model.t("个人任务", "Personal task")
-                        LinearTextButton(onClick = { menu = true }) {
-                            Text(model.workspace.projects.find { it.id == project }?.name ?: personal, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            LinearChevronDown(size = 12.dp)
-                        }
-                        LinearDropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                            LinearDropdownItem(personal, onClick = { project = null; menu = false })
-                            model.workspace.projects.forEach { item ->
-                                LinearDropdownItem(item.name, onClick = { project = item.id; menu = false })
-                            }
-                        }
-                    }
-                }
+                StatusPicker(model, status, listOf(TaskFilter.Planned, TaskFilter.Todo)) { status = it }
                 LinearInput(title, { if (it.codePointCount(0, it.length) <= 120) title = it },
                     modifier = Modifier.fillMaxWidth().testTag("new-plan-title"), singleLine = true, enabled = !busy,
                     label = { Text(model.t("标题", "Title")) })
@@ -761,7 +513,7 @@ internal fun NewPlanDialog(model: AppModel, projectId: String?, close: () -> Uni
                 if (busy) return@TextButton
                 busy = true
                 scope.launch {
-                    error = model.createProjectTask(project, title, description, status, requestId)
+                    error = model.createTask(title, description, status, requestId)
                     busy = false
                     if (error == null) close()
                 }
@@ -771,16 +523,16 @@ internal fun NewPlanDialog(model: AppModel, projectId: String?, close: () -> Uni
 }
 
 @Composable
-internal fun AllProjectTasksScreen(model: AppModel) {
+internal fun AllTasksScreen(model: AppModel) {
     ReportDetailVisibility(false)
     var creating by remember { mutableStateOf(false) }
-    if (creating) NewPlanDialog(model, null) { creating = false }
+    if (creating) NewPlanDialog(model) { creating = false }
     var filter by rememberSaveable { mutableStateOf(TaskFilter.Open) }
     var query by rememberSaveable { mutableStateOf("") }
     var menu by remember { mutableStateOf(false) }
 
     var retries by remember { mutableIntStateOf(0) }
-    val open = model.workspace.activeTaskRows
+    val open = model.workspace.tasks
     val openIDs = open.mapTo(HashSet()) { it.id }
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
@@ -790,8 +542,8 @@ internal fun AllProjectTasksScreen(model: AppModel) {
         filter == TaskFilter.Open && open.isEmpty() && query.isBlank() -> "all"
         else -> null
     }
-    val revision = model.projectHistoryRevision
-    var remote by remember(status, revision, retries) { mutableStateOf<List<ProjectTask>?>(null) }
+    val revision = model.taskHistoryRevision
+    var remote by remember(status, revision, retries) { mutableStateOf<List<Task>?>(null) }
     var error by remember(status, revision, retries) { mutableStateOf(false) }
     LaunchedEffect(status, revision, retries) {
         if (status == null) return@LaunchedEffect
@@ -857,7 +609,7 @@ internal fun AllProjectTasksScreen(model: AppModel) {
                         })
                     }
                 }
-                else -> LazyColumn(Modifier.testTag("all-project-tasks")) {
+                else -> LazyColumn(Modifier.testTag("all-tasks")) {
                     val groups = if (filter == TaskFilter.Open) TaskFilter.activeGroups else listOf(filter)
                     groups.forEach { group ->
                         val grouped = if (group == TaskFilter.Planned) rows.planQueue() else rows.filter(group::includes)
@@ -872,188 +624,12 @@ internal fun AllProjectTasksScreen(model: AppModel) {
                             }
                         }
                         items(grouped, key = { it.id }) { task ->
-                            ProjectTaskCard(model, task, Color.Transparent, model::openSourceConversation, showProject = true)
+                            TaskCard(model, task, Color.Transparent, model::openSourceConversation)
                             if (task.id != grouped.last().id) HorizontalDivider(Modifier.padding(start = 25.dp), color = linear.border)
                         }
                     }
                 }
             }
         }
-    }
-}
-
-@Composable
-internal fun ProjectDevicesSection(model: AppModel, project: Project) {
-    val scope = rememberCoroutineScope()
-    val relations = project.node_relations
-    val available = model.workspace.nodes.filter { node ->
-        node.owned == true && !node.isTemporary && relations.none { it.node_id == node.node_id }
-    }
-    var editing by remember(project.id) { mutableStateOf(false) }
-    var nodeId by remember(project.id) { mutableStateOf("") }
-    var value by remember(project.id) { mutableStateOf("") }
-    var busy by remember(project.id) { mutableStateOf(false) }
-    var error by remember(project.id) { mutableStateOf("") }
-
-    fun start(id: String, description: String) {
-        nodeId = id
-        value = description
-        error = ""
-        editing = true
-    }
-
-    Panel {
-        Heading(model.t("设备", "Devices")) {
-            if (available.isNotEmpty()) {
-                LinearTextButton(
-                    onClick = { start(available.first().node_id, "") },
-                    enabled = !model.busy,
-                    modifier = Modifier.testTag("project-add-device-purpose")
-                ) { Text(model.t("添加用途", "Add purpose")) }
-            }
-        }
-        if (relations.isEmpty()) {
-            SectionEmptyState(model.t("暂无设备用途备注", "No device purposes"), Modifier.testTag("project-devices-empty"))
-        } else {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                relations.forEach { relation ->
-                    key(relation.node_id) {
-                        val node = model.workspace.nodes.firstOrNull { it.node_id == relation.node_id }
-                        val displayName = model.nodeDisplayName(relation.node_id, relation.node_name).orEmpty().ifBlank { relation.node_id }
-                        Row(
-                            Modifier.fillMaxWidth()
-                                .clip(LinearTokens.sm)
-                                .testTag("project-device-relation-${relation.node_id}")
-                                .padding(vertical = 4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Surface(
-                                shape = LinearTokens.sm,
-                                color = linear.canvas,
-                                tonalElevation = 0.dp,
-                                modifier = Modifier.size(34.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    if (node != null) NodeTypeIcon(node, Modifier.size(18.dp))
-                                    else ActivityTypeGlyph("device_run", color = linear.secondary, size = 17.dp)
-                                }
-                            }
-                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(
-                                    displayName,
-                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                                    color = linear.ink,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                if (relation.relation_description.isNotBlank()) {
-                                    Text(
-                                        relation.relation_description,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = linear.secondary
-                                    )
-                                }
-                            }
-                            Box(
-                                Modifier.size(34.dp)
-                                    .clip(LinearTokens.sm)
-                                    .testTag("project-edit-device-purpose-${relation.node_id}")
-                                    .clickable(enabled = !model.busy, role = Role.Button) {
-                                        start(relation.node_id, relation.relation_description)
-                                    }
-                                    .semantics { contentDescription = model.t("编辑用途", "Edit purpose") + " · " + displayName },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                PencilGlyph(color = if (model.busy) linear.weak else linear.secondary, size = 15.dp)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    if (editing) {
-        val existing = relations.any { it.node_id == nodeId }
-        val valid = validNodePurpose(value)
-        val existingName = model.nodeDisplayName(
-            nodeId,
-            relations.firstOrNull { it.node_id == nodeId }?.node_name
-        ).orEmpty().ifBlank { nodeId }
-        LinearFormPage(
-            model = model, dismissEnabled = !busy,
-            onDismissRequest = { if (!busy) editing = false },
-            title = {
-                Text(
-                    if (existing) model.t("编辑设备用途", "Edit device purpose")
-                    else model.t("添加设备用途", "Add device purpose")
-                )
-            },
-            text = {
-                Column(Modifier.fillMaxWidth().testTag("project-device-purpose-dialog"), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    if (existing) {
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(model.t("设备", "Device"), style = MaterialTheme.typography.labelMedium, color = linear.secondary)
-                            Text(existingName, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold), color = linear.ink)
-                        }
-                    } else {
-                        Choice(
-                            model.t("设备", "Device"),
-                            nodeId,
-                            available.map { it.node_id to model.nodeDisplayName(it) },
-                            { nodeId = it },
-                            enabled = !busy
-                        )
-                    }
-                    LinearInput(
-                        value = value,
-                        onValueChange = { value = it; error = "" },
-                        modifier = Modifier.fillMaxWidth().testTag("device-purpose-input"),
-                        enabled = !busy,
-                        singleLine = true,
-                        isError = !valid,
-                        label = { Text(model.t("用途备注", "Purpose")) },
-                        placeholder = { Text(model.t("一句话描述用途", "Describe its purpose")) }
-                    )
-                    if (!valid) {
-                        Text(
-                            model.t("用途备注限 200 字，且只能填写一行。", "Use one line, up to 200 characters."),
-                            color = linear.danger,
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.testTag("device-purpose-error")
-                        )
-                    }
-                    if (error.isNotBlank()) {
-                        Text(
-                            error,
-                            color = linear.danger,
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.testTag("device-purpose-error")
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        if (!busy && nodeId.isNotBlank() && valid) {
-                            busy = true
-                            error = ""
-                            scope.launch {
-                                try {
-                                    val failure = model.saveProjectNodeRelation(project.id, nodeId, value)
-                                    if (failure == null) editing = false else error = failure
-                                } finally {
-                                    busy = false
-                                }
-                            }
-                        }
-                    },
-                    enabled = !busy && nodeId.isNotBlank() && valid,
-                    modifier = Modifier.testTag("device-purpose-save")
-                ) { Text(if (busy) model.t("保存中…", "Saving…") else model.t("保存", "Save")) }
-            }
-        )
     }
 }

@@ -168,7 +168,7 @@ class SessionTabsUiTest {
         val model = ViewModelProvider(compose.activity)[AppModel::class.java]
         compose.waitUntil(10_000) { !model.loading && !model.busy }
         val preview = PreviewEndpoint(english = true)
-        repeat(24) { preview.receivePreviewIM("c-1", "chat-project", "Review note $it") }
+        repeat(24) { preview.receivePreviewIM("c-1", "chat-team", "Review note $it") }
         compose.startPostLoginFlow { compose.runOnIdle { model.enterPreview(preview) } }
         compose.waitUntil(10_000) { model.preview && !model.busy }
         compose.runOnIdle { model.openChat("bot-1", "s-1") }

@@ -78,7 +78,7 @@ class Stage4ScheduleUiTest {
             }
             node("schedule-active-count").assertTextEquals("1 / 20")
             reveal("schedule-card-schedule-1")
-            compose.onNodeWithText(t("整理每日项目进展", "Summarize daily project progress")).assertIsDisplayed()
+            compose.onNodeWithText(t("整理每日进展", "Summarize daily progress")).assertIsDisplayed()
             compose.onNodeWithText(t("执行 · 开发助手", "Executor · Developer")).assertIsDisplayed()
             compose.onNode(hasText(t("创建 · 艾拉", "Creator · Ella")) and
                 hasAnyAncestor(hasTestTag("schedule-card-schedule-1"))).assertIsDisplayed()

@@ -309,7 +309,7 @@ class UnusedSessionUiTest {
         }
         ready(model) { model.selection == second }
         input.assertTextContains("second draft")
-        for (page in listOf(Page.Projects, Page.Nodes, Page.Search, Page.Me)) {
+        for (page in listOf(Page.Tasks, Page.Nodes, Page.Search, Page.Me)) {
             compose.runOnIdle { model.page = page }
             compose.runOnIdle { model.page = Page.Bots }
             input.assertTextContains("second draft")

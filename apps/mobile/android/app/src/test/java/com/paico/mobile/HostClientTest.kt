@@ -100,6 +100,42 @@ class HostClientTest {
         }
     }
 
+    @Test fun taskDeltaPreservesCursorUntilSuccessfulMergeAndResyncs() = runBlocking {
+        var reads = 0
+        val client = client(transport = Transport { path, _, _, _ ->
+            HttpReply(if (path == "/api/me") identity else when (reads++) {
+                0 -> hostBody("complete").apply {
+                    addProperty("cursor", "one + two")
+                    add("tasks", gson.toJsonTree(listOf(Task("task", title = "Review"))))
+                }
+                1 -> {
+                    assertEquals("/api/v1/workspace/delta?since=one%20%2B%20two&message_limit=30&domains=tasks,workers", path)
+                    json("host_schema_version" to 1, "cursor" to "next", "workers" to emptyList<Worker>())
+                }
+                2 -> json("host_schema_version" to 1, "cursor" to "bad", "tasks" to "bad")
+                3 -> {
+                    assertTrue(path.startsWith("/api/v1/workspace/delta?since=next"))
+                    hostBody("resync")
+                }
+                else -> {
+                    assertEquals("/api/v1/workspace?message_limit=30", path)
+                    hostBody("complete").apply { add("tasks", com.google.gson.JsonArray()) }
+                }
+            })
+        })
+        val repo = Repository(client.endpoint, "test").apply { hostClient = { client } }
+        client.sync.connectionReady(true)
+        val first = repo.load()
+        val second = repo.load(first, forcedDomains = setOf("tasks", "workers"))
+        assertEquals(first.tasks, second.tasks)
+        val invalid = repo.load(second)
+        assertEquals("next", invalid.cursor)
+        assertEquals("next", client.sync.baseline!!.cursor)
+        assertTrue(client.failed)
+        assertTrue(repo.load(invalid).tasks.isEmpty())
+        assertEquals(5, reads)
+    }
+
     @Test fun realLoopbackReadyResyncAndMemory() = runBlocking {
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         server.createContext("/") { exchange -> exchange.use {
@@ -177,7 +213,7 @@ class HostClientTest {
             HttpReply(if (path == "/api/me") identity else {
                 assertEquals("/api/v1/workspace?message_limit=30", path)
                 when (reads++) {
-                    0 -> json("bots" to listOf(json("id" to bot, "name" to "Orbit")),
+                    0 -> json("bots" to listOf(json("id" to bot, "kind" to "member", "name" to "Orbit")),
                         "sessions" to listOf(json("id" to "old", "bot_id" to bot)),
                         "default_upload_node_id" to "cloud", "cloud_setup" to json("logged_in_count" to 1))
                     1 -> json("host_schema_version" to 1, "nodes" to emptyList<String>())

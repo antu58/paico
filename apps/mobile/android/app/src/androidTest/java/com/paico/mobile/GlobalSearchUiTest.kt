@@ -177,17 +177,22 @@ class GlobalSearchUiTest {
         captureUxScreenshot("global-search-$suffix-closed-chat")
         assertEquals(initialIds, m.book.sessions.map { it.id }.toSet())
         openSearch()
-        awaitTag("search-results") // project hits include shared notes and group context
-        tag("search-scope-projects").performScrollTo().performClick()
-        awaitTag("search-hit-project-p-1")
-        captureUxScreenshot("global-search-$suffix-project-result")
-        tag("search-hit-project-p-1").performClick()
-        compose.waitUntil(10_000) { m.page == Page.Projects && !m.globalSearchOpen }
-        awaitTag("project-detail-p-1")
-        compose.onNodeWithText(if (english) "PaiCo" else "派派协作").assertIsDisplayed()
-        compose.onNodeWithTag("project-detail-code").assertIsDisplayed().assertTextEquals("P-003")
-        compose.onNodeWithText("PG-001").assertDoesNotExist()
-        captureUxScreenshot("global-search-$suffix-project-detail")
+        awaitTag("search-results")
+        tag("search-scope-tasks").performScrollTo().performClick()
+        val history = "search-hit-task-task-preview-history"
+        awaitTag(history)
+        captureUxScreenshot("global-search-$suffix-task-result")
+        tag(history).performClick()
+        awaitTag("task-detail")
+        assertEquals("done", m.taskDetail?.status)
+        assertFalse(m.workspace.tasks.any { it.code == "T-005" })
+        compose.onNodeWithText("T-005").assertIsDisplayed()
+        captureUxScreenshot("global-search-$suffix-task-detail")
+        compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        awaitTag(history)
+        tag(history).assertIsSelected().assertIsDisplayed()
+        tag("search-scope-tasks").assertIsSelected()
+        tag("global-search-query").assertTextContains("搜索 Search")
     }
 
     @Test fun foldResizeKeepsSearchAndPosition() {
@@ -210,14 +215,14 @@ class GlobalSearchUiTest {
         openSearch()
         query("搜索 Search")
         awaitTag("search-results")
-        tag("search-results").performScrollToKey("project-p-1")
-        val project = tag("search-hit-project-p-1")
-        val y = project.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top
-        project.performClick()
-        awaitTag("project-detail-p-1")
+        tag("search-results").performScrollToKey("task-task-preview-release")
+        val task = tag("search-hit-task-task-preview-release")
+        val y = task.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top
+        task.performClick()
+        awaitTag("task-detail")
         compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
         awaitTag("search-results")
-        assertEquals(y, project.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top, 2f)
+        assertEquals(y, task.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top, 2f)
         captureUxScreenshot("search-outer-return")
         for (size in listOf(599, 600, 344)) {
             compose.runOnIdle { width.value = size.dp }
@@ -258,7 +263,7 @@ class GlobalSearchUiTest {
                     if (completed) listOf(json("id" to "done", "status" to "done")) else emptyList())
                 val result = preview.request(path, method, body)
                 if (path.substringBefore('?') == "/api/v1/workspace") {
-                    listOf("bots", "projects", "groups", "nodes", "sessions", "tasks", "connectors").forEach {
+                    listOf("bots", "nodes", "sessions", "tasks", "connectors").forEach {
                         result.asJsonObject.add(it, com.google.gson.JsonArray())
                     }
                 }
@@ -307,6 +312,7 @@ class GlobalSearchUiTest {
         val endpoint = object : Endpoint by preview {
             override suspend fun request(path: String, method: String, body: JsonObject?): JsonElement {
                 requests += "$method $path"
+                if (path == "/api/v1/tasks?status=all&task_id=task-preview-history") return json("tasks" to emptyList<Task>())
                 if (path.substringBefore('?') == "/api/v1/workspace") {
                     val snapshot = preview.request(path, method, body).asJsonObject
                     snapshot.add("sessions", gson.toJsonTree(snapshot.rows("sessions").filterNot { it.str("id") == "s-search-history" }))
@@ -358,11 +364,13 @@ class GlobalSearchUiTest {
         awaitTag("search-results")
         tag("search-hit-message-m-search-feishu").assertDoesNotExist()
         assertEquals("s-search-history", m.selection.conversation)
-        tag("search-scope-projects").performScrollTo().performClick()
-        awaitTag("search-hit-group-g-1")
-        tag("search-hit-group-g-1").performClick()
-        compose.waitUntil(10_000) { m.page == Page.Projects && !m.globalSearchOpen }
-        awaitTag("project-detail-g-1")
-        compose.onNodeWithTag("project-detail-code").assertIsDisplayed().assertTextEquals("PG-001")
+        tag("search-scope-tasks").performScrollTo().performClick()
+        query("t-005")
+        awaitTag("search-hit-task-task-preview-history")
+        tag("search-hit-task-task-preview-history").performClick()
+        awaitTag("search-open-error")
+        assertTrue(requests.contains("GET /api/v1/tasks?status=all&task_id=task-preview-history"))
+        assertNull(m.taskDetail)
+        assertEquals("s-search-history", m.selection.conversation)
     }
 }

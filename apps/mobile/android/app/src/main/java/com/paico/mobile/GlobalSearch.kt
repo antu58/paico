@@ -6,7 +6,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import com.google.gson.JsonObject
 
 internal enum class SearchScope(val wire: String) {
-    All("all"), Messages("messages"), Sessions("sessions"), Projects("projects");
+    All("all"), Messages("messages"), Sessions("sessions"), Tasks("tasks");
     val groups get() = if (this == All) entries.drop(1) else listOf(this)
 }
 
@@ -72,24 +72,21 @@ internal sealed interface SearchHit {
                           override val ranges: List<SearchRange>) : SearchHit {
         override val stableId get() = "session-$id"
     }
-    data class ProjectHit(val kind: String, val id: String, val code: String, val name: String,
-                          val description: String, val matchedField: String, val snippet: String,
-                          override val ranges: List<SearchRange>, val updatedAt: String) : SearchHit {
-        override val stableId get() = "$kind-$id"
-        val taskCode: String? get() = snippet.substringBefore(' ').takeIf {
-            kind == "project" && matchedField == "task_code" && taskCodePattern.matches(it)
-        }
+    data class TaskHit(val id: String, val code: String, val title: String, val status: String,
+                       val botId: String, val sessionId: String, val matchedField: String, val snippet: String,
+                       override val ranges: List<SearchRange>, val updatedAt: String) : SearchHit {
+        override val stableId get() = "task-$id"
     }
 }
 
 internal data class SearchResponse(val messages: List<SearchHit.MessageHit>, val sessions: List<SearchHit.SessionHit>,
-                                   val projects: List<SearchHit.ProjectHit>, val counts: Map<String, Int>,
+                                   val tasks: List<SearchHit.TaskHit>, val counts: Map<String, Int>,
                                    val hasMore: Map<String, Boolean>) {
     fun hits(scope: SearchScope): List<SearchHit> = when (scope) {
         SearchScope.Messages -> messages
         SearchScope.Sessions -> sessions
-        SearchScope.Projects -> projects
-        SearchScope.All -> messages + sessions + projects
+        SearchScope.Tasks -> tasks
+        SearchScope.All -> messages + sessions + tasks
     }
     fun count(scope: SearchScope) = scope.groups.sumOf { counts[it.wire] ?: 0 }
     companion object {
@@ -100,8 +97,8 @@ internal data class SearchResponse(val messages: List<SearchHit.MessageHit>, val
             row.rows("sessions").map { with(it) { SearchHit.SessionHit(str("session_id"), str("title"), str("bot_id"),
                 str("bot_name"), str("connector_kind"), str("closed_at"), str("last_message_preview"), str("last_message_at"),
                 searchRanges()) } },
-            row.rows("projects").map { with(it) { SearchHit.ProjectHit(str("kind"), str("id"), str("code"), str("name"),
-                str("description"), str("matched_field"), str("snippet"), searchRanges(), str("updated_at")) } },
+            row.rows("tasks").map { with(it) { SearchHit.TaskHit(str("id"), str("code"), str("title"), str("status"),
+                str("bot_id"), str("session_id"), str("matched_field"), str("snippet"), searchRanges(), str("updated_at")) } },
             SearchScope.All.groups.associate { it.wire to (row.obj("counts")?.str(it.wire)?.toIntOrNull() ?: 0) },
             SearchScope.All.groups.associate { it.wire to (row.obj("has_more")?.str(it.wire) == "true") })
     }

@@ -184,7 +184,7 @@ class MemorySaveStatusTest {
                     type = MEMORY_SAVE_EVENT_TYPE,
                     resourceId = "s-1",
                     payload = json("session_id" to "s-1", "status" to "idle", "changed" to false),
-                    resourceType = "project"
+                    resourceType = "task"
                 )
             )
         )

@@ -122,7 +122,7 @@ class RecommendedSkillsTest {
             override suspend fun request(path: String, method: String, body: JsonObject?): JsonElement {
                 val result = preview.request(path, method, body)
                 if (path.substringBefore('?') == "/api/v1/workspace") result.asJsonObject.apply {
-                    getAsJsonArray("skills").add(json("id" to "legacy", "name" to "project-bootstrap", "builtin" to true))
+                    getAsJsonArray("skills").add(json("id" to "legacy", "name" to "sample-bootstrap", "builtin" to true))
                     getAsJsonArray("bots").first().asJsonObject.getAsJsonArray("skill_ids").add("legacy")
                 }
                 return result
@@ -131,7 +131,7 @@ class RecommendedSkillsTest {
         val workspace = Repository(fixture, "preview").load()
         assertTrue(workspace.skills.none { it.builtin || it.id == "legacy" })
         assertTrue(workspace.bots.none { "legacy" in it.skills })
-        assertTrue(searchMemberSkills(listOf(Skill("legacy", "project-bootstrap", builtin = true)), "").isEmpty())
+        assertTrue(searchMemberSkills(listOf(Skill("legacy", "sample-bootstrap", builtin = true)), "").isEmpty())
         val old = Skill.from(json("id" to "old", "name" to "Old", "content" to "# Old"))
         assertNull(old.recommendedSkillId)
         assertEquals(0, old.referenceCount)

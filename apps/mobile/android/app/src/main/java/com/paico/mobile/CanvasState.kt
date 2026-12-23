@@ -67,7 +67,7 @@ internal fun canvasRow(row: JsonObject) = row.str("status") == "sent" && row.str
     (!row.has("interrupted") || row.get("interrupted") == JsonPrimitive(false)) &&
     (!row.has("attachment_count") || row.get("attachment_count")?.toString() == "0") &&
     listOf("question_card", "task_card", "secret_export_card", "execution_route", "source", "card_status",
-        "engine_switch", "created_project_id", "created_group_id")
+        "engine_switch")
         .none { row.get(it)?.isJsonNull == false } &&
     listOf("attachments", "local_files").none { row.get(it)?.let { value -> !value.isJsonNull && value != JsonArray() } == true }
 

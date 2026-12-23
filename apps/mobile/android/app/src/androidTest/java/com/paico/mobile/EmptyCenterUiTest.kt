@@ -40,17 +40,14 @@ class EmptyCenterUiTest {
         val wide = args.getString("viewport") == "tablet"
         val model = ViewModelProvider(compose.activity)[AppModel::class.java]
         val preview = PreviewEndpoint(false)
-        val includeGroup = java.util.concurrent.atomic.AtomicBoolean(false)
         val fixture = object : Endpoint by preview {
             override suspend fun request(path: String, method: String, body: JsonObject?): JsonElement {
                 if (path == "/api/v1/recommended-skills") return JsonArray()
                 val result = preview.request(path, method, body)
                 if (path.substringBefore('?') == "/api/v1/workspace") result.asJsonObject.apply {
-                    listOf("projects", "groups", "skills", "nodes", "connectors", "sessions", "schedules").forEach {
+                    listOf("tasks", "skills", "nodes", "connectors", "sessions", "schedules").forEach {
                         add(it, JsonArray())
                     }
-                    if (includeGroup.get()) getAsJsonArray("groups").add(json(
-                        "id" to "empty-group", "name" to "Empty group", "code" to "PG-EMPTY"))
                 }
                 return result
             }
@@ -110,21 +107,6 @@ class EmptyCenterUiTest {
             if (!wide) assertTrue("Two empty skill panels share the phone viewport",
                 bounds(tag("resource-empty-skill")).height > bounds(tag("recommended-skill-empty")).height)
             shot("skills")
-
-            route(Page.Projects)
-            centered("project-list-empty", text(t("暂无项目", "No projects yet")))
-            shot("projects")
-            includeGroup.set(true)
-            compose.runOnIdle { model.refresh() }
-            compose.waitUntil(10_000) { !model.busy && model.workspace.groups.any { it.id == "empty-group" } }
-            compose.runOnIdle { model.openProject("empty-group", "project_group") }
-            tag("group-children-empty").performScrollTo()
-            centered("group-children-empty", text(t("暂无子项目", "No projects")))
-            shot("project-group")
-            compose.onNodeWithContentDescription(t("返回", "Back")).performClick()
-            includeGroup.set(false)
-            compose.runOnIdle { model.refresh() }
-            compose.waitUntil(10_000) { !model.busy && model.workspace.groups.isEmpty() }
 
             route(Page.Schedules)
             centered("schedule-empty", text(scheduleEmptyText(english)))

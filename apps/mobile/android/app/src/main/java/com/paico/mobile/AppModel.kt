@@ -45,7 +45,7 @@ data class DisplaySettings(val language: Language = Language.system, val appeara
         Appearance.dark -> true
     }
 }
-enum class Page { Bots, Tasks, Projects, Skills, Mcp, Nodes, Search, Me, Privacy, Schedules }
+enum class Page { Bots, Tasks, Skills, Mcp, Nodes, Search, Me, Privacy, Schedules }
 data class ActionCompletion(val id: Long, val failure: Throwable?)
 
 internal fun deviceFailureHint(reason: String): Pair<String, String>? = when (reason.trimEnd('。').uppercase()) {
@@ -109,22 +109,11 @@ internal fun workspaceActionErrorText(e: Throwable, english: Boolean): String {
     return t("暂时无法保存，请稍后重试。", "Could not save. Try again later.")
 }
 
-internal fun projectNodeRelationErrorText(e: Throwable, english: Boolean): String {
+internal fun taskErrorText(e: Throwable, english: Boolean): String {
     fun t(zh: String, en: String) = if (english) en else zh
     if (e is ApiFailure) {
         when (e.status) {
-            400 -> return t("请输入不含凭据的一句话用途备注（最多 200 字）。", "Enter a one-line purpose without credentials, up to 200 characters.")
-            404 -> return t("项目或设备已不存在。", "The project or device no longer exists.")
-        }
-    }
-    return t("暂时无法保存，请稍后重试。", "Could not save. Try again later.")
-}
-
-internal fun projectTaskErrorText(e: Throwable, english: Boolean): String {
-    fun t(zh: String, en: String) = if (english) en else zh
-    if (e is ApiFailure) {
-        when (e.status) {
-            409 -> return t("任务已结项，请刷新查看。", "This task has already closed. Refresh to view it.")
+            409 -> return t("任务已变化，请刷新后重试。", "The task changed. Refresh and try again.")
             404 -> return t("任务已不存在。", "The task no longer exists.")
             400 -> return t("请检查任务标题和摘要。", "Check the task title and summary.")
         }
@@ -139,13 +128,13 @@ internal fun taskCanceledNotice(hasActiveWorkers: Boolean): JsonObject = if (has
     "duration_ms" to 5000L
 ) else json("title" to "任务已取消", "title_en" to "Task canceled")
 
-internal fun reopenProjectTaskErrorText(e: Throwable, english: Boolean): String {
+internal fun reopenTaskErrorText(e: Throwable, english: Boolean): String {
     fun t(zh: String, en: String) = if (english) en else zh
     if (e is ApiFailure) {
         when (e.status) {
             401 -> return t("请重新登录后再试。", "Sign in again and retry.")
             403 -> return t("没有权限重新打开此任务。", "You do not have permission to reopen this task.")
-            404 -> return projectTaskErrorText(e, english)
+            404 -> return taskErrorText(e, english)
             400 -> return t("请检查任务摘要。", "Check the task summary.")
             409 -> return t("任务状态已变化，请刷新后重试。", "The task status changed. Refresh and try again.")
         }
@@ -594,13 +583,6 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     internal fun consumeComposerFocus(request: ComposerFocusRequest) {
         if (composerFocusRequest == request) composerFocusRequest = null
     }
-    var projectNavigation by mutableStateOf<Pair<String, String>?>(null)
-        private set
-    internal var taskJump by mutableStateOf<ProjectTaskJump?>(null)
-        private set
-    internal fun consumeTaskJump(jump: ProjectTaskJump) {
-        if (taskJump == jump) taskJump = null
-    }
     internal var searchConversation by mutableStateOf<Selection?>(null)
     internal var globalSearchOpen by mutableStateOf(false)
     internal var searchMessageTarget by mutableStateOf<SearchMessageTarget?>(null)
@@ -629,31 +611,13 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             snapshotLock.withLock {
                 if (repository !== repo) throw CancellationException("Workspace changed")
                 when (hit) {
-                    is SearchHit.ProjectHit -> {
-                        when (hit.kind) {
-                            "project" -> {
-                                val project = repo.projectDetail(hit.id).takeIf { it.id == hit.id } ?: throw ApiFailure(404)
-                                val task = hit.taskCode?.let { code ->
-                                    repo.tasks(project.id, "all", taskCode = code).tasks
-                                        .singleOrNull { it.project_id == project.id && it.code.equals(code, true) }
-                                        ?: throw ApiFailure(404)
-                                }
-                                if (repository !== repo) throw CancellationException("Workspace changed")
-                                val old = workspace.projects.find { it.id == project.id }
-                                val merged = project.copy(tasks = project.tasks ?: old?.tasks,
-                                    archived_task_count = old?.archived_task_count ?: project.archived_task_count)
-                                workspace = workspace.copy(projects = workspace.projects.filterNot { it.id == project.id } + merged)
-                                if (task != null) workspace = workspace.withProjectTask(task)
-                                if (task != null) openTaskProject(task) else openProject(project.id, "project")
-                            }
-                            "group" -> {
-                                val group = repo.groupDetail(hit.id).takeIf { it.id == hit.id } ?: throw ApiFailure(404)
-                                if (repository !== repo) throw CancellationException("Workspace changed")
-                                workspace = workspace.copy(groups = workspace.groups.filterNot { it.id == group.id } + group)
-                                openProject(group.id, "project_group")
-                            }
-                            else -> throw ApiFailure(404)
-                        }
+                    is SearchHit.TaskHit -> {
+                        if (hit.id.isBlank()) throw ApiFailure(404)
+                        val task = repo.tasks(status = "all", taskId = hit.id).tasks
+                            .singleOrNull { it.id == hit.id && it.code == hit.code } ?: throw ApiFailure(404)
+                        if (repository !== repo) throw CancellationException("Workspace changed")
+                        taskDetail = task
+                        return@withLock
                     }
                     else -> {
                         val botId = when (hit) { is SearchHit.MessageHit -> hit.botId; is SearchHit.SessionHit -> hit.botId; else -> error("group") }
@@ -790,7 +754,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             }
         }
     }
-    internal var taskDetail by mutableStateOf<ProjectTask?>(null)
+    internal var taskDetail by mutableStateOf<Task?>(null)
     private var activePage by mutableStateOf(Page.Bots)
     var page: Page
         get() = activePage
@@ -921,14 +885,14 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     private var realtimeGeneration = 0L
     private var invalidations = SnapshotInvalidations()
     private var pendingNodes = false
-    private var pendingProjects = false
+    private var pendingDomains = emptySet<String>()
     private var pendingProfile = false
     private var pendingStreams = false
     private var pendingIdentity = false
     private var pendingSessionIds = emptySet<String>()
     private val pendingReadIds = mutableSetOf<String>()
     private var sceneGeneration = 0
-    internal var projectHistoryRevision by mutableStateOf(0L)
+    internal var taskHistoryRevision by mutableStateOf(0L)
         private set
     internal var workspaceActionsInFlight by mutableStateOf(emptySet<String>())
         private set
@@ -1056,7 +1020,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         is EllaUnavailable -> t("暂时找不到首位派派，请刷新后重试。", "Your first Pai is unavailable. Refresh and try again.")
         is IntegrityFailure -> t("文件 SHA-256 校验失败，请重试。", "File SHA-256 verification failed. Retry.")
         is ApiFailure -> when (val code = e.body.str("code").ifBlank { e.body.str("error") }) {
-            "SECRETARY_PROTECTED", "MANAGER_PROTECTED" -> t("首位派派不可删除。", "Your first Pai cannot be deleted.")
+            "SECRETARY_PROTECTED" -> t("首位派派不可删除。", "Your first Pai cannot be deleted.")
             "ATTACHMENT_TOO_LARGE" -> t("单个附件不能超过 20 MiB。", "An attachment cannot exceed 20 MiB.")
             "CHAT_IMAGE_SIZE_EXCEEDED" -> t("每条消息的图片合计不能超过 40 MiB。", "Images cannot exceed 40 MiB per message.")
             "CHAT_ATTACHMENT_LIMIT" -> t("每条消息最多添加 5 个附件。", "Add up to 5 attachments per message.")
@@ -1081,7 +1045,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             400 -> t("请求内容无效，请检查填写项。", "Invalid request. Check the form.")
             401 -> if (e is SessionExpired) t("登录已过期，请重新登录。", "Your session expired. Sign in again.")
                 else t("认证暂不可用，请稍后重试。", "Authentication is temporarily unavailable. Try again.")
-            403 -> t("没有访问权限，请检查设备或项目归属。", "Access denied. Check device or project ownership.")
+            403 -> t("没有访问权限，请检查设备归属。", "Access denied. Check device ownership.")
             404 -> t("记录不存在。", "Record not found.")
             409 -> t("数据冲突或仍有引用，请刷新并检查。", "Conflict or active references. Refresh and review.")
             429 -> t("请求过于频繁，请稍后重试。", "Too many requests. Try again later.")
@@ -1226,7 +1190,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                         event.type == MEMORY_SAVE_EVENT_TYPE -> receiveMemorySaveStatus(event)
                         else -> requestWorkspaceSync(
                             refreshNodes = event.refreshesNodes(),
-                            refreshProjects = event.refreshesProjects(),
+                            forcedDomains = event.workspaceDomains(),
                             refreshProfile = event.refreshesProfile(),
                             refreshIdentity = true,
                             sessionIds = setOfNotNull(event.resourceId.takeIf { event.type == "session.updated" || event.type == "question.updated" })
@@ -1290,9 +1254,9 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         notificationCenter = NotificationCenterState(); notificationOpen = false; retryingNotifications = emptySet()
         notificationRevision++
         invalidations = SnapshotInvalidations()
-        pendingNodes = false; pendingProjects = false; pendingProfile = false; pendingStreams = false; pendingIdentity = false; pendingSessionIds = emptySet()
+        pendingNodes = false; pendingDomains = emptySet(); pendingProfile = false; pendingStreams = false; pendingIdentity = false; pendingSessionIds = emptySet()
         approvalRequests = emptySet()
-        projectHistoryRevision = 0L; workspaceActionsInFlight = emptySet(); taskActionsInFlight = emptySet()
+        taskHistoryRevision = 0L; workspaceActionsInFlight = emptySet(); taskActionsInFlight = emptySet()
         chatJobs.values.toList().forEach { it.cancel() }
         chatJobs.clear()
         clearCanvases()
@@ -1322,7 +1286,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         realTextDrafts = emptyMap(); replyDrafts.clear(); textRevisions.clear(); lastEditedHistory.clear()
         cancelingWorkers = emptySet()
         sessionShelf = SessionShelf()
-        pendingConversationView = false; viewedConversation = ""; avatarSource = null; chatNavigation = 0; composerFocusRequest = null; projectNavigation = null; taskJump = null; taskDetail = null; globalSearchOpen = false; searchMessageTarget = null
+        pendingConversationView = false; viewedConversation = ""; avatarSource = null; chatNavigation = 0; composerFocusRequest = null; taskDetail = null; globalSearchOpen = false; searchMessageTarget = null
         searchConversation = null
         repository = null; signedIn = false; preview = false; retryRestore = false
         challengeIdentifier = ""; resendAt = 0L; page = Page.Bots; referenceWarning = null
@@ -1359,7 +1323,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         viewModelScope.launch {
             if (notifications != null) delay(450)
             if (current() && !notificationConnected) {
-                requestWorkspaceSync(refreshNodes = true, refreshProjects = true, refreshProfile = true,
+                requestWorkspaceSync(refreshNodes = true, forcedDomains = setOf("tasks"), refreshProfile = true,
                     recoverStreams = !preview, refreshIdentity = true)
                 nodeOperations?.requestSync()
             }
@@ -1418,7 +1382,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                             event?.type?.startsWith("chat.stream.") == true -> receiveLiveStream(event)
                             event?.type == MEMORY_SAVE_EVENT_TYPE -> receiveMemorySaveStatus(event)
                             event.invalidatesWorkspace() -> requestWorkspaceSync(
-                                refreshNodes = event.refreshesNodes(), refreshProjects = event.refreshesProjects(), refreshProfile = event.refreshesProfile(), recoverStreams = event == null,
+                                refreshNodes = event.refreshesNodes(), forcedDomains = event.workspaceDomains(), refreshProfile = event.refreshesProfile(), recoverStreams = event == null,
                                 refreshIdentity = event == null || event.type == "attachment.updated",
                                 sessionIds = setOfNotNull(event?.takeIf { it.type == "session.updated" || (it.type == "question.updated" && it.resourceType == "session") }?.resourceId
                                     ?: event?.payload?.str("session_id")?.takeIf(String::isNotBlank)))
@@ -1443,12 +1407,12 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         if (foreground && signedIn && !preview) requestWorkspaceSync(refreshNodes = true)
     }
 
-    private fun requestWorkspaceSync(refreshNodes: Boolean = false, refreshProjects: Boolean = false,
+    private fun requestWorkspaceSync(refreshNodes: Boolean = false, forcedDomains: Set<String> = emptySet(),
                                      refreshProfile: Boolean = false,
                                      recoverStreams: Boolean = false, refreshIdentity: Boolean = false,
                                      sessionIds: Set<String> = emptySet()) {
         pendingNodes = pendingNodes || refreshNodes
-        pendingProjects = pendingProjects || refreshProjects
+        pendingDomains = pendingDomains + forcedDomains
         pendingProfile = pendingProfile || refreshProfile
         pendingStreams = pendingStreams || recoverStreams
         pendingIdentity = pendingIdentity || refreshIdentity
@@ -1478,7 +1442,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     }
 
     private suspend fun syncWorkspace(repo: Repository, background: Boolean = false, forceNodes: Boolean = false,
-                                      forceProjects: Boolean = false,
+                                      forceTasks: Boolean = false,
                                       requestedSessions: Set<String> = emptySet()) = snapshotLock.withLock {
         if (repository !== repo) return@withLock
         // Preserve the selection/optimistic state of short local mutations;
@@ -1490,12 +1454,12 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         val revision = actionRevision
         val noticeRevision = notificationRevision
         val refreshNodes = pendingNodes || forceNodes
-        val refreshProjects = pendingProjects || forceProjects
+        val forcedDomains = if (forceTasks) pendingDomains + "tasks" else pendingDomains
         val refreshProfile = pendingProfile
         val recoverStreams = pendingStreams
         val refreshIdentity = pendingIdentity
         var sessionIds = pendingSessionIds + requestedSessions
-        pendingNodes = false; pendingProjects = false; pendingProfile = false; pendingStreams = false; pendingIdentity = false; pendingSessionIds = emptySet()
+        pendingNodes = false; pendingDomains = emptySet(); pendingProfile = false; pendingStreams = false; pendingIdentity = false; pendingSessionIds = emptySet()
         try {
             if (recoverStreams && workspace.cursor != null) {
                 val before = liveChatStreams.entries
@@ -1509,11 +1473,11 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             sessionIds = sessionIds + ended.keys
             val baseTools = workspace.nodes.filter { it.showsDeviceTools }.associate { it.node_id to it.tools }
             val next = repo.load(workspace.copy(sessions = book.sessions), refreshNodes, sessionIds, refreshIdentity = !background || refreshIdentity,
-                refreshProjects = refreshProjects, refreshProfile = refreshProfile)
+                forcedDomains = forcedDomains, refreshProfile = refreshProfile)
             if (repository !== repo) return@withLock
             if (background && (revision != actionRevision || (busy && !liveChatInFlight))) {
                 pendingNodes = pendingNodes || refreshNodes
-                pendingProjects = pendingProjects || refreshProjects
+                pendingDomains = pendingDomains + forcedDomains
                 pendingProfile = pendingProfile || refreshProfile
                 pendingIdentity = pendingIdentity || refreshIdentity
                 pendingSessionIds = pendingSessionIds + sessionIds
@@ -1561,11 +1525,11 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                 if (session != null && book.sessions.any { it.id == session && it.botId == bot }) openChat(bot, session)
                 else { page = Page.Bots; updateSelection(Selection(bot)) }
             }
-            if (refreshProjects) projectHistoryRevision++
+            if ("tasks" in forcedDomains) taskHistoryRevision++
         } catch (e: Exception) {
             if (repository === repo) {
                 pendingNodes = pendingNodes || refreshNodes
-                pendingProjects = pendingProjects || refreshProjects
+                pendingDomains = pendingDomains + forcedDomains
                 pendingProfile = pendingProfile || refreshProfile
                 pendingStreams = pendingStreams || recoverStreams
                 pendingIdentity = pendingIdentity || refreshIdentity
@@ -1752,7 +1716,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         deleteConnector(bot, id)
         showOperationToast("连接器已删除", "Connector deleted")
     }
-    internal fun openActivity(activity: ProjectActivity) {
+    internal fun openActivity(activity: TaskActivity) {
         val bot = activity.bot_id ?: return
         val session = activity.session_id ?: return
         fun locate() {
@@ -1767,6 +1731,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                 }.minByOrNull { it.first }?.second
             } ?: activity.activity_id ?: activity.id
             taskDetail = null
+            globalSearchOpen = false
             if (page != Page.Bots || selection.conversation != session) openChat(bot, session)
             searchMessageTarget = SearchMessageTarget(session, anchor, ++searchTargetSequence)
         }
@@ -1782,6 +1747,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         else launchAction {
             val repo = repository ?: return@launchAction
             syncWorkspace(repo, requestedSessions = setOf(sessionId))
+            if (repository !== repo) return@launchAction
             if (book.sessions.any { it.id == sessionId && it.botId == botId }) openChat(botId, sessionId)
             else throw ApiFailure(404)
         }
@@ -1993,26 +1959,14 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         chatNavigation++
     }
     fun openChat(botId: String, session: String = "") {
+        taskDetail = null
+        globalSearchOpen = false
         composerFocusRequest = null
         if (session.isNotBlank()) selectSession(botId, session) else selectBot(botId)
         page = Page.Bots
         chatNavigation++
     }
     fun consumeChatNavigation() { chatNavigation = 0 }
-    internal fun openTaskProject(task: ProjectTask) {
-        openProject(task.project_id ?: return, "project")
-        taskJump = ProjectTaskJump(task.project_id, task.id, !task.active, ++searchTargetSequence)
-    }
-
-    internal var projectOrigin: Page? = null
-    fun openProject(entityId: String, kind: String) {
-        taskJump = null
-        searchMessageTarget = null
-        projectOrigin = page.takeIf { it == Page.Tasks || it == Page.Bots || it == Page.Search }
-        projectNavigation = entityId to kind
-        page = Page.Projects
-    }
-    fun consumeProjectNavigation() { projectNavigation = null }
     fun createMember(description: String) {
         if (repository == null || description.isBlank()) return
         val ella = workspace.secretary
@@ -2102,7 +2056,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         } catch (e: CancellationException) { throw e }
         catch (e: SessionExpired) { if (repository === repo) resetWorkspace() }
         catch (_: Exception) { /* Reconcile via the session delta on reconnect. */ }
-        finally { if (repository === repo) requestWorkspaceSync(refreshProjects = true, sessionIds = setOf(id)) }
+        finally { if (repository === repo) requestWorkspaceSync(forcedDomains = setOf("tasks"), sessionIds = setOf(id)) }
     }
 
     internal fun answerApproval(id: String, message: Message, decision: String) {
@@ -2116,12 +2070,12 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                 val status = repo.answerApproval(id, current, decision)
                 if (repository !== repo) return@launch
                 settleDecision(id, current.decisionTaskId.orEmpty(), current.id, status)
-                requestWorkspaceSync(refreshProjects = true, sessionIds = setOf(id))
+                requestWorkspaceSync(forcedDomains = setOf("tasks"), sessionIds = setOf(id))
             } catch (e: CancellationException) { throw e }
             catch (e: SessionExpired) { if (repository === repo) resetWorkspace() }
             catch (e: Exception) {
                 if (repository !== repo) return@launch
-                requestWorkspaceSync(refreshProjects = true, sessionIds = setOf(id))
+                requestWorkspaceSync(forcedDomains = setOf("tasks"), sessionIds = setOf(id))
                 if (e is ApiFailure && e.status == 409)
                     showOperationToast("申请状态已变更，请查看最新消息", "Request changed. Check the latest message.")
                 else showOperationToast("未能确认申请，请检查连接", "Could not confirm. Check your connection.", true)
@@ -2146,7 +2100,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             repo.answerWorkspaceAction(sessionId, pending, choice)
             if (repository === repo) {
                 settleDecision(sessionId, pending.decisionTaskId.orEmpty(), pending.id, if (choice == "confirm") "confirmed" else "canceled")
-                syncWorkspace(repo, forceNodes = true, forceProjects = true, requestedSessions = setOf(sessionId))
+                syncWorkspace(repo, forceNodes = true, forceTasks = true, requestedSessions = setOf(sessionId))
                 receiveNotification(WorkspaceEvent(UUID.randomUUID().toString(), "toast", proposalId,
                     json("title" to "已更新", "title_en" to "Updated")))
             }
@@ -2386,55 +2340,6 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                     json("title" to "已删除「${bot.name}」", "title_en" to "Deleted \"${bot.name}\"")))
         } else invalidations.request()
     }
-    internal suspend fun refreshProjectTasks(id: String) {
-        val repo = repository ?: return
-        if (workspace.projects.find { it.id == id }?.hasStructuredTasks(workspace) == true) return
-        try {
-            snapshotLock.withLock {
-                if (repository !== repo) return@withLock
-                val tasks = repo.projectActiveTasks(id)
-                if (repository === repo) workspace = workspace.copy(projects = workspace.projects.map {
-                    if (it.id == id) it.copy(active_tasks = tasks) else it
-                })
-            }
-        } catch (e: CancellationException) { throw e }
-        catch (e: Exception) {
-            if (repository === repo) {
-                if (e is SessionExpired) resetWorkspace() else error = e
-            }
-        }
-    }
-
-    internal suspend fun loadProjectHistoryTasks(projectId: String): List<ProjectTask> {
-        val repo = repository ?: throw ApiFailure(401)
-        return try {
-            val result = repo.projectTasks(projectId, "all")
-            if (repository !== repo) throw CancellationException("Workspace changed")
-            result.tasks.filterNot { it.active }
-        } catch (e: SessionExpired) {
-            if (repository === repo) resetWorkspace()
-            throw e
-        }
-    }
-
-    internal suspend fun saveProjectNodeRelation(projectId: String, nodeId: String, description: String): String? {
-        val repo = repository ?: return projectNodeRelationErrorText(ApiFailure(401), display.english())
-        return try {
-            repo.saveProjectNodeRelation(projectId, nodeId, description)
-            if (repository === repo) {
-                syncWorkspace(repo, forceProjects = true)
-                receiveNotification(WorkspaceEvent(UUID.randomUUID().toString(), "toast", "$projectId:$nodeId",
-                    json("title" to "已更新", "title_en" to "Updated")))
-            }
-            null
-        } catch (e: CancellationException) { throw e }
-        catch (e: Exception) {
-            if (repository !== repo) return null
-            if (e is SessionExpired) { resetWorkspace(); return errorText(e) }
-            projectNodeRelationErrorText(e, display.english())
-        }
-    }
-
     internal suspend fun loadCards(id: String, before: Long, cardId: String? = null): List<HandoffCard> {
         val repo = repository ?: throw ApiFailure(401)
         val rows = repo.taskCards(id, before, cardId)
@@ -2449,7 +2354,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         return page
     }
 
-    internal suspend fun loadTasks(status: String): List<ProjectTask> {
+    internal suspend fun loadTasks(status: String): List<Task> {
         val repo = repository ?: throw ApiFailure(401)
         try {
             val tasks = repo.tasks(status = status).tasks
@@ -2461,39 +2366,32 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         }
     }
 
-    internal suspend fun createProjectTask(projectId: String?, title: String, description: String, status: String = "planned",
+    internal suspend fun createTask(title: String, description: String, status: String = "planned",
                                            requestId: String = UUID.randomUUID().toString()): String? =
-        runTaskAction("create:$projectId", "已新建任务", "Task created") { repo ->
-            TaskMutationResult(repo.createProjectTask(projectId, title, description, status, requestId), false)
+        runTaskAction("create", "已新建任务", "Task created") { repo ->
+            TaskMutationResult(repo.createTask(title, description, status, requestId), false)
         }
 
-    internal suspend fun linkTask(task: ProjectTask, projectId: String?): String? =
-        runTaskAction(task.id, "已更新", "Updated") { repo ->
-            repo.linkTask(task.id, projectId, task.version).also {
-                require(it.task.id == task.id && it.task.code == task.code && it.task.project_id == projectId)
-            }
-        }
-
-    internal suspend fun startProjectTask(task: ProjectTask): String? =
+    internal suspend fun startTask(task: Task): String? =
         runTaskAction(task.id, "任务已开始", "Task started") { it.startTask(task.id, task.version) }
 
-    internal suspend fun completeProjectTask(task: ProjectTask): String? =
+    internal suspend fun completeTask(task: Task): String? =
         runTaskAction(task.id, "任务已完成", "Task completed") { it.completeTask(task.id, task.version) }
 
-    internal suspend fun cancelProjectTask(task: ProjectTask): String? =
+    internal suspend fun cancelTask(task: Task): String? =
         runTaskAction(task.id, "任务已取消", "Task canceled", canceling = true) { it.cancelTask(task.id, task.version) }
 
-    internal suspend fun reopenProjectTask(task: ProjectTask, summary: String? = null): String? =
-        runTaskAction(task.id, "任务已重新打开", "Task reopened", reopening = true) { it.reopenProjectTask(task.id, summary, task.version) }
+    internal suspend fun reopenTask(task: Task, summary: String? = null): String? =
+        runTaskAction(task.id, "任务已重新打开", "Task reopened", reopening = true) { it.reopenTask(task.id, summary, task.version) }
 
-    internal suspend fun editProjectTask(task: ProjectTask, title: String, summary: String, status: String? = null, description: String? = null): String? =
+    internal suspend fun editTask(task: Task, title: String, summary: String, status: String? = null, description: String? = null): String? =
         runTaskAction(task.id, "已更新", "Updated") { it.patchTask(task.id, version = task.version, title = title, summary = summary, status = status, description = description) }
 
     private suspend fun runTaskAction(
         key: String, successZh: String, successEn: String, canceling: Boolean = false, reopening: Boolean = false,
         action: suspend (Repository) -> TaskMutationResult
     ): String? {
-        val repo = repository ?: return projectTaskErrorText(ApiFailure(401), display.english())
+        val repo = repository ?: return taskErrorText(ApiFailure(401), display.english())
         if (key.isBlank() || key in taskActionsInFlight) return null
         taskActionsInFlight = taskActionsInFlight + key
         return try {
@@ -2501,39 +2399,25 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                 if (repository !== repo) return@withLock
                 val result = action(repo)
                 if (repository !== repo) return@withLock
-                workspace = workspace.withProjectTask(result.task)
-                projectHistoryRevision++
+                workspace = workspace.withTask(result.task)
+                taskHistoryRevision++
                 val payload = if (canceling) taskCanceledNotice(result.hasActiveWorkers) else
                     json("title" to successZh, "title_en" to successEn)
                 receiveNotification(WorkspaceEvent(UUID.randomUUID().toString(), "toast", result.task.id, payload))
             }
-            if (repository === repo) requestWorkspaceSync(refreshProjects = true)
+            if (repository === repo) requestWorkspaceSync(forcedDomains = setOf("tasks"))
             null
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) {
             if (repository !== repo) return null
             if (e is SessionExpired) { resetWorkspace(); return errorText(e) }
-            if (e is ApiFailure && e.status == 409) requestWorkspaceSync(refreshProjects = true)
-            if (reopening) reopenProjectTaskErrorText(e, display.english()) else projectTaskErrorText(e, display.english())
+            if (e is ApiFailure && e.status == 409) requestWorkspaceSync(forcedDomains = setOf("tasks"))
+            if (reopening) reopenTaskErrorText(e, display.english()) else taskErrorText(e, display.english())
         } finally {
             if (repository === repo) taskActionsInFlight = taskActionsInFlight - key
         }
     }
 
-    fun saveProject(project: Project) = launchAction {
-        val repo = repository ?: return@launchAction
-        val id = repo.saveProject(project)
-        syncAfterWrite(repo)
-        if (project.id.isBlank()) openProject(id, "project")
-    }
-    fun removeProject(id: String) = mutate { delete("projects", id) }
-    fun saveGroup(group: Group) = launchAction {
-        val repo = repository ?: return@launchAction
-        val id = repo.saveGroup(group)
-        syncAfterWrite(repo)
-        if (group.id.isBlank()) openProject(id, "project_group")
-    }
-    fun removeGroup(id: String) = mutate { delete("project-groups", id) }
     fun loadRecommendedSkills() {
         if (busy) return
         val repo = repository ?: return
@@ -2955,7 +2839,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     private fun currentReply(id: String, reply: ReplyTarget): Boolean {
         val row = book.sessions.find { it.id == id }
         if (reply.valid && row != null && reply.source(row) != null) return true
-        requestWorkspaceSync(refreshProjects = true, sessionIds = setOf(id))
+        requestWorkspaceSync(forcedDomains = setOf("tasks"), sessionIds = setOf(id))
         showOperationToast("引用已失效，请重新选择。", "Reply unavailable. Select a message again.", error = true)
         return false
     }
@@ -3076,8 +2960,8 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                         if (hit != null) {
                             mergeChatReceipt(repo, turn, json("session_id" to id, "message" to hit))
                             if (turn.reply != null && repository === repo) acceptReply(turn)
-                            requestWorkspaceSync(sessionIds = setOf(id), refreshProjects = turn.reply != null)
-                        } else syncWorkspace(repo, requestedSessions = setOf(id), forceProjects = turn.reply != null, background = true)
+                            requestWorkspaceSync(sessionIds = setOf(id), forcedDomains = if (turn.reply != null) setOf("tasks") else emptySet())
+                        } else syncWorkspace(repo, requestedSessions = setOf(id), forceTasks = turn.reply != null, background = true)
                     }
                 } catch (_: Exception) { currentCoroutineContext().ensureActive() }
                 if (repository !== repo || !outbox.owns(turn)) return@launchChat
@@ -3116,7 +3000,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             }
             throw e
         }
-        if (repository === repo) requestWorkspaceSync(refreshProjects = turn.reply != null, sessionIds = setOf(id))
+        if (repository === repo) requestWorkspaceSync(forcedDomains = if (turn.reply != null) setOf("tasks") else emptySet(), sessionIds = setOf(id))
     }
 
     private fun chatControl(sessionId: String, key: String, action: suspend (Repository) -> Unit) {

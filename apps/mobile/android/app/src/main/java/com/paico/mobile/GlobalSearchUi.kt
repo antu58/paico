@@ -81,7 +81,7 @@ private fun SearchScope.label(model: AppModel) = when (this) {
     SearchScope.All -> model.t("全部", "All")
     SearchScope.Messages -> model.t("消息", "Messages")
     SearchScope.Sessions -> model.t("会话", "Chats")
-    SearchScope.Projects -> model.t("项目", "Projects")
+    SearchScope.Tasks -> model.t("任务", "Tasks")
 }
 
 private fun searchChannelLabel(model: AppModel, value: String?) = when (value) {
@@ -189,10 +189,14 @@ private fun FilterAction(model: AppModel, active: Boolean, enabled: Boolean, ope
 
 // The phone tab and the wide dialog share one cursor, including when a window changes size.
 internal class SearchSession(private val state: MutableState<SearchOptions>, val list: LazyListState) {
+    var selected by mutableStateOf<String?>(null)
     var options: SearchOptions
         get() = state.value
         set(value) {
-            if (value != state.value) list.requestScrollToItem(0)
+            if (value != state.value) {
+                selected = null
+                list.requestScrollToItem(0)
+            }
             state.value = value
         }
 }
@@ -284,8 +288,8 @@ private fun GlobalSearchBody(
         actions.launch {
             try {
                 model.openSearchHit(hit)
-                if (hit is SearchHit.ProjectHit) model.projectOrigin = Page.Search
-                else model.searchConversation = model.selection
+                session.selected = hit.stableId
+                if (hit !is SearchHit.TaskHit) model.searchConversation = model.selection
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -322,7 +326,7 @@ private fun GlobalSearchBody(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
                 .fillMaxWidth().focusRequester(focus).testTag("global-search-query"),
             enabled = !opening, singleLine = true,
-            placeholder = { Text(model.t("搜索消息、会话、项目", "Search messages, chats, projects"),
+            placeholder = { Text(model.t("搜索消息、会话、任务", "Search messages, chats, tasks"),
                 maxLines = 1, overflow = TextOverflow.Ellipsis) },
             trailingIcon = if (query.isNotEmpty() && !opening) ({
                 LinearIconAction("×", model.t("清空搜索", "Clear search"), modifier = Modifier.size(48.dp).testTag("global-search-clear")) {
@@ -395,7 +399,7 @@ private fun GlobalSearchBody(
                                     Modifier.padding(start = 16.dp, top = 16.dp, bottom = 2.dp),
                                     color = linear.secondary, style = MaterialTheme.typography.labelLarge)
                             }
-                            items(hits, key = { it.stableId }) { hit -> SearchResultRow(model, hit, !opening) { choose(hit) } }
+                            items(hits, key = { it.stableId }) { hit -> SearchResultRow(model, hit, !opening, session.selected == hit.stableId) { choose(hit) } }
                             if (result.hasMore[group.wire] == true) item("more-${group.wire}") {
                                 Text(model.t("仅显示前 ${hits.size} 条，请缩小关键词", "Showing the first ${hits.size}. Narrow your search."),
                                     Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
@@ -416,13 +420,13 @@ private fun searchDate(model: AppModel, value: String): String = runCatching {
 }.getOrDefault("")
 
 @Composable
-private fun SearchResultRow(model: AppModel, hit: SearchHit, enabled: Boolean, open: () -> Unit) {
+private fun SearchResultRow(model: AppModel, hit: SearchHit, enabled: Boolean, isSelected: Boolean, open: () -> Unit) {
     val title: String
     val snippet: String
     val source: String
     val time: String
     val bot: Bot?
-    val titleHit = hit is SearchHit.SessionHit || (hit is SearchHit.ProjectHit && hit.matchedField == "name" && hit.snippet == hit.name)
+    val titleHit = hit is SearchHit.SessionHit || (hit is SearchHit.TaskHit && hit.matchedField == "title" && hit.snippet == hit.title)
     fun attribution(name: String, connector: String, closedAt: String, author: String? = null) =
         listOfNotNull(author, name, searchChannelLabel(model, connector.ifBlank { "manual" }),
             if (closedAt.isNotBlank()) model.t("已关闭", "Closed") else null).joinToString(" · ")
@@ -441,27 +445,22 @@ private fun SearchResultRow(model: AppModel, hit: SearchHit, enabled: Boolean, o
             source = attribution(hit.botName, hit.connector, hit.closedAt)
             time = hit.lastMessageAt
         }
-        is SearchHit.ProjectHit -> {
-            bot = null
-            title = hit.name
-            snippet = if (titleHit) hit.description else hit.snippet
-            val field = when (hit.matchedField) {
-                "code" -> model.t("编号", "Code")
-                "task_code" -> model.t("任务编号", "Task code")
-                "name" -> model.t("名称", "Name")
-                "description" -> model.t("简介", "Description")
-                "context_note" -> model.t("共享档案", "Shared notes")
-                else -> ""
-            }
-            source = listOf(hit.code, field).filter(String::isNotBlank).joinToString(" · ")
+        is SearchHit.TaskHit -> {
+            bot = model.workspace.bots.find { it.id == hit.botId }
+            title = hit.title
+            snippet = if (titleHit) "" else hit.snippet
+            source = listOfNotNull(hit.code.takeUnless { hit.matchedField == "code" },
+                taskStatusLabel(model, hit.status), bot?.let(model::memberName)).joinToString(" · ")
             time = hit.updatedAt
         }
     }
     val emphasis = SpanStyle(color = linear.link, fontWeight = FontWeight.SemiBold)
-    Row(Modifier.fillMaxWidth().testTag("search-hit-${hit.stableId}").clickable(enabled = enabled, onClick = open)
+    Row(Modifier.fillMaxWidth().testTag("search-hit-${hit.stableId}")
+        .semantics { selected = isSelected }.background(if (isSelected) linear.selectionBg else Color.Transparent)
+        .clickable(enabled = enabled, onClick = open)
         .padding(horizontal = 16.dp, vertical = 11.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         if (bot != null) Avatar(model, bot.name, bot.avatarId, bot.avatar_file_id, bot.avatar_filename, size = 24.dp)
-        else PageGlyph(if (hit is SearchHit.ProjectHit) Page.Projects else Page.Bots, size = 24.dp, tint = linear.secondary)
+        else PageGlyph(if (hit is SearchHit.TaskHit) Page.Tasks else Page.Bots, size = 24.dp, tint = linear.secondary)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(searchAnnotated(title, if (titleHit) hit.ranges else emptyList(), emphasis), Modifier.weight(1f),
