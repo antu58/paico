@@ -157,7 +157,7 @@ async function audit(origin,electron) {
     if(electron)window.skiffDesktop={isDesktop:true,hostname:"Studio",serverSettings:async()=>({baseUrl:location.origin,clientId:"test"}),
       onViewChange:listener=>{powerListeners.add(listener);return ()=>powerListeners.delete(listener);},
       authSession:async()=>auth,runnerStatus:async()=>({running:true,configured:true,node_id:"desk-1"}),
-      configureRunner:async()=>({running:true}),startRunner:async()=>({running:true}),stopRunner:async()=>({running:false}),
+      configureRunner:async()=>({configured:true,running:false}),startRunner:async()=>({running:true}),stopRunner:async()=>({running:false}),
       readAvatarCache:async()=>null,writeAvatarCache:async()=>false,toolboxStatus:async()=>window.catalog || [
         {engine:"codex",managed:true,found:false,runnable:false,status:"not_installed"},
         {engine:"claude",managed:true,found:true,runnable:false,status:"needs_login"}]};

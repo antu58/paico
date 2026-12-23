@@ -4,7 +4,7 @@ import {HostRoute,CreateHostedPai,RefreshHostContext} from "./components/HostRou
 import {HostDeviceAccess} from "./components/HostDevices";
 import {HostExtension} from "./components/HostExtensions";
 import { watchSystemZone } from "./api/systemZone";
-import { createRef, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { createRef, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import {
   MessageSquare,
   Box,
@@ -58,7 +58,7 @@ import { UserAvatar, useUserAvatar } from "./components/UserAvatar";
 import { clearUserAvatarCache, prepareUserAvatarUpload } from "./api/userAvatar";
 import { p2pFailure, type Transfer } from "./api/nodeCapabilities";
 import { AuthRequestError, clearDeletedAccount, desktopAuthIdentity, getDesktopAuthState, isDesktopAuthRestoring, retryDesktopAuthRestore, startAuthRefresh, validAuth, authIdentity } from "./api/auth";
-import { cleanClientError, type RunnerNotice } from "./api/clientErrors";
+import { cleanClientError } from "./api/clientErrors";
 import { quotaErrorMessage } from "./api/storage";
 import { attachmentErrorMessage } from "./api/attachments";
 import {
@@ -130,6 +130,7 @@ function App() {
   return <ToastProvider lang={language[2]}><UpdateGate zh={language[2] === "zh"}><WorkspaceApp languagePreference={language}/></UpdateGate></ToastProvider>;
 }
 
+const noRunner=()=>()=>{};
 function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<typeof useLanguagePreference>}) {
   const [language, setLanguage, lang] = languagePreference;
   const {show: showToast, clear: clearToasts} = useToast();
@@ -143,8 +144,8 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   const [desktopAuthState,setDesktopAuthState]=useState(getDesktopAuthState);
   const [retryingAuth,setRetryingAuth]=useState(false);
   const reconnectFlight=useRef(false);
-  const [runnerFailed,setRunnerFailed]=useState(false);
-  const [retryingRunner,setRetryingRunner]=useState(false);
+  const runner=useSyncExternalStore(api.observeLocalRunner??noRunner,()=>api.localRunnerStatus?.());
+  const [runnerRetryEpoch,setRunnerRetryEpoch]=useState<number>();
   const [error, setError] = useState("");
   const [callbackError, setCallbackError] = useState<unknown>(null);
   const [connectorSyncVersion, setConnectorSyncVersion] = useState(0);
@@ -398,7 +399,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   }, [lang]);
   useEffect(() => {
     const stop=startAuthRefresh();
-    const clear=()=>{if(api.mode!=="remote")return;authEpoch.current++;revision.current++;clearDrafts();localTurns.abort();nodeApi.clear();updateLiveChats(new Map());memorySaveStore.clear();void clearUserAvatarCache();setState(null);setSearchOpen(false);setMessageJump(undefined);setBotId("");setSessionId(null);setOpenedTabs([]);setPendingCloseId(undefined);setPendingDeleteMember(undefined);setCollapsedState([]);setSelected({});setGroupId("");setCreation(null);setPage("bots");clearToasts();setRunnerFailed(false);setRetryingRunner(false);transferToasts.current.clear();completedBotOperations.current.clear();notificationLocks.current.clear();setDrawer(false);if(!desktop)setPanel(false);setAccountCenterOpen(false);setSettingsTab(undefined);setAccountProfile(undefined);void load();};
+    const clear=()=>{if(api.mode!=="remote")return;authEpoch.current++;revision.current++;clearDrafts();localTurns.abort();nodeApi.clear();updateLiveChats(new Map());memorySaveStore.clear();void clearUserAvatarCache();setState(null);setSearchOpen(false);setMessageJump(undefined);setBotId("");setSessionId(null);setOpenedTabs([]);setPendingCloseId(undefined);setPendingDeleteMember(undefined);setCollapsedState([]);setSelected({});setGroupId("");setCreation(null);setPage("bots");clearToasts();transferToasts.current.clear();completedBotOperations.current.clear();notificationLocks.current.clear();setDrawer(false);if(!desktop)setPanel(false);setAccountCenterOpen(false);setSettingsTab(undefined);setAccountProfile(undefined);void load();};
     let previousAuth=getDesktopAuthState(),recoveringSameAccount=false,sameAccount=false;
     const authChanged=()=>{
       const current=getDesktopAuthState();
@@ -474,21 +475,6 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     schedule();
     return()=>{closed=true;clearTimeout(timer);};
   },[state?.offline,desktopAuthState.status]);
-  useEffect(()=>{
-    const runnerNotice=(event:Event)=>{
-      const detail=(event as CustomEvent<RunnerNotice>).detail;
-      setRunnerFailed(detail.failed);
-      showToast(lang==="zh"?detail.zh:detail.en,{tone:detail.failed?"error":"success"});
-    };
-    window.addEventListener("skiff:runner-notice",runnerNotice);
-    return()=>window.removeEventListener("skiff:runner-notice",runnerNotice);
-  },[lang]);
-  async function retryRunner() {
-    const epoch=authEpoch.current;
-    setRetryingRunner(true);
-    try{await api.retryLocalRunner?.();}
-    finally{if(epoch===authEpoch.current)setRetryingRunner(false);}
-  }
   useEffect(() => {
     if (!api.subscribe || !state?.account || state.offline) return;
     const controller = new AbortController(),scopeEpoch=authEpoch.current;
@@ -1742,10 +1728,23 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   const refreshHosts=async (ids?:string[])=>{
     if(currentEpoch!==authEpoch.current)throw Error("Account changed");
     const data=await (ids && api.sync ? api.sync({sessionIds:ids}) : api.load());
-    if(currentEpoch!==authEpoch.current || data.account?.user_id!==state.account?.user_id || data.offline)
+    if(currentEpoch!==authEpoch.current || data.account?.user_id!==state.account?.user_id)
       throw Error("Account unavailable");
     revision.current++;
     setState(prev=>reconcileWorkspace(prev,data));
+    // Offline snapshots disconnect HostSync. Restore its subscription via the offline screen.
+    if(data.offline)throw Error("Workspace offline");
+  };
+  const retryingRunner=runnerRetryEpoch===currentEpoch;
+  const retryRunner=async()=>{
+    if(retryingRunner || currentEpoch!==authEpoch.current || api.localRunnerStatus?.()!=="failed")return;
+    setRunnerRetryEpoch(currentEpoch);
+    try {
+      await api.retryLocalRunner?.();
+      await refreshHosts();
+    } finally {
+      if(currentEpoch===authEpoch.current)setRunnerRetryEpoch(undefined);
+    }
   };
   const profileProps = {
     lang, preview: api.mode === "preview", language, theme, setTheme, regionBusy,
@@ -1965,7 +1964,9 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       setCreation={setCreation}
       closeList={() => setDrawer(false)}
       mergedHeader={compactDevices || (!desktop&&!mobile&&page==="bots")}
-      retryRunner={runnerFailed&&api.retryLocalRunner?retryRunner:undefined}
+      retryRunner={!state.offline && (runner==="failed" || retryingRunner) ? ()=>void retryRunner().catch(()=>{
+        if(currentEpoch===authEpoch.current)noticeError(lang==="zh"?"刷新设备失败，请重试。":"Couldn’t refresh devices. Try again.");
+      }) : undefined}
       retryingRunner={retryingRunner}
     />
   );
@@ -2137,7 +2138,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     </div>
   );
   return <RefreshHostContext.Provider value={refreshHosts}>
-    <HostRoute key={JSON.stringify([owner,resourceEpoch])} state={state} theme={resolvedTheme} lang={lang}
+    <HostRoute key={JSON.stringify([owner,resourceEpoch])} state={state} runner={runner} retryRunner={retryRunner} retryingRunner={retryingRunner} theme={resolvedTheme} lang={lang}
       navigation={hostNavigation} requestDevices={()=>requestDeviceSync.current?.(true)} openDevice={id=>select("nodes",id)}
       offlineNotice={offlineNotice} mutate={mutate} refresh={refreshHosts} open={(id,session)=>{
         if(session)selectSession(session,id);

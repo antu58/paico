@@ -21,7 +21,7 @@ function Step({theme, title, detail, children}: {
 }) {
   return <section className="host-step">
     <AppIcon theme={theme}/>
-    <h1>{title}</h1>
+    <h1 aria-live="polite">{title}</h1>
     {detail && <p>{detail}</p>}
     {children}
   </section>;
@@ -96,24 +96,36 @@ export function HostGuide({theme, lang, refresh, extensions, download}: Setup & 
   </Step>;
 }
 
-export function HostWaiting({theme, lang, status, refresh}: Setup & Refresh & {
-  status: "loading" | "failed" | "offline" | "disabled" | "attached";
+export function HostWaiting({theme, lang, status, refresh, retry, extensions}: Setup & Options & {
+  retry?:()=>Promise<void>;
+  status: "loading" | "failed" | "offline" | "disabled" | "attached" | "starting" | "retrying" | "start_failed" | "connecting";
 }) {
   const zh = lang === "zh";
+  const [syncFailed,fail]=useState(false);
   const title = {
+    starting: zh ? "正在启动本机设备…" : "Starting the local device…",
+    start_failed: zh ? "本机设备启动失败" : "Couldn’t start the local device",
+    connecting: zh ? "本机设备已启动，等待连接" : "Local device started. Waiting for connection.",
     loading: zh ? "正在检查设备…" : "Checking devices…",
     failed: zh ? "暂时无法获取设备状态" : "Device status unavailable",
     offline: zh ? "等待设备上线" : "Waiting for the device to come online",
     attached: zh ? "设备已接入，等待智能体就绪" : "Device connected. Waiting for an agent.",
     disabled: zh ? "请在设备上启用支持对话的智能体" : "Enable a chat-capable agent on the device",
-  }[status];
+  }[status==="retrying"?"starting":status];
   return <Step theme={theme} title={title}>
-    {status !== "loading" && <RefreshStatus lang={lang} refresh={refresh}/>}
+    {syncFailed && <p role="alert">{zh?"设备状态刷新失败，请重试。":"Couldn’t refresh device status. Try again."}</p>}
+    {status==="start_failed" || status==="retrying" ?
+      <button className="primary" disabled={status==="retrying"} onClick={()=>{
+        fail(false);
+        void retry?.().catch(()=>fail(true));
+      }}>{status==="retrying" ? (zh?"正在重试…":"Retrying…") : (zh?"重试启动":"Retry startup")}</button> :
+      status!=="loading" && status!=="starting" && <RefreshStatus lang={lang} refresh={()=>{fail(false);return refresh();}}/>}
+    {extensions && <HostExtension extensions={extensions} slot="host.acquire" lang={lang}/>}
   </Step>;
 }
 
 // Only the account snapshot decides whether to supply skip or advance to naming.
-export function DesktopHostSetup({theme, lang, node, user, toggle, skip, refresh}: Setup & Refresh & {
+export function DesktopHostSetup({theme, lang, node, user, toggle, skip, refresh, extensions}: Setup & Options & {
   node: Node; user: string; toggle: (engine: AgentKind, enabled: boolean) => Promise<boolean>; skip?: () => void;
 }) {
   const zh = lang === "zh";
@@ -134,6 +146,7 @@ export function DesktopHostSetup({theme, lang, node, user, toggle, skip, refresh
           </span>}
           disabled={!local} toggle={enabled => toggle(row.engine, enabled)}/>)}
       </div>}
+    {extensions && <HostExtension extensions={extensions} slot="host.acquire" lang={lang}/>}
     {skip && <button className="secondary ghost" onClick={skip}>{zh ? "跳过，先远程使用" : "Skip and use Pai remotely"}</button>}
   </Step>;
 }

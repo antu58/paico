@@ -34,5 +34,3 @@ export function cleanClientError(error: unknown, lang: Lang): string {
   }
   return message;
 }
-
-export type RunnerNotice = { zh: string; en: string; failed: boolean };

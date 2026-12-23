@@ -475,6 +475,8 @@ export type SendMessage = ({
 };
 export type WorkspaceSyncOptions = { admission?: { session: Session; key: string; quote?: string }; signal?: AbortSignal; domains?: string[]; sessionIds?: string[]; history?: { id: string; before?: string; through?: string } };
 export type ActiveChatStream = { session_id: string; bot_id: string; turn_id: string; seq: number; text: string };
+export type RunnerStartup = "pending" | "ready" | "failed";
+
 export interface SkiffApi extends MemberConnectorApi, DeviceToolsApi {
   readHostMemory?: import("./hostMemory").ReadHostMemory;
   hostCommands?: ReturnType<typeof import("./hostCommands").hostCommands>;
@@ -499,7 +501,9 @@ export interface SkiffApi extends MemberConnectorApi, DeviceToolsApi {
   reopenProjectTask(taskId:string, summary?:string, version?:number):Promise<Workspace>;
   listProjectActiveTasks(id: string, signal?: AbortSignal): Promise<ProjectActiveTask[]>;
   activeStreams?(signal?: AbortSignal): Promise<ActiveChatStream[]>;
-  retryLocalRunner?(): Promise<void>;
+  localRunnerStatus?(): RunnerStartup | undefined;
+  observeLocalRunner?(notify:()=>void): ()=>void;
+  retryLocalRunner?(): Promise<boolean>;
   listRecommendedSkills(): Promise<RecommendedSkill[]>;
   getRecommendedSkill(id: string): Promise<RecommendedSkill>;
   installRecommendedSkill(id: string): Promise<Skill>;
