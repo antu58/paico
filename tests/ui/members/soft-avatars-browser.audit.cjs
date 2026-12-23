@@ -17,8 +17,8 @@ async function checkAvatarFrames(page, selector, theme, circle = false) {
   assert.ok(await page.locator(selector).evaluateAll((avatars, {theme, circle}) => avatars.length && avatars.every(el => {
     const s = getComputedStyle(el), r = el.getBoundingClientRect(), image = el.querySelector("img");
     const color = circle ? (theme === "light" ? "rgb(241, 242, 246)" : "rgb(30, 33, 42)") : "rgba(0, 0, 0, 0)";
-    const retired = ["mascot:scallop","mascot:shroom","mascot:flutter","mascot:wisp","mascot:seraph"].includes(el.dataset.avatarId);
-    const scale = circle ? 0.86 : retired ? 1 : 1.18;
+    const headphones = ["mascot:cat","mascot:dino","mascot:panda"].includes(el.dataset.avatarId);
+    const scale = circle ? 0.86 : headphones ? 1.12 : 1.18;
     const inner = image.getBoundingClientRect();
     return Math.abs(r.width-r.height)<1 && s.padding==="0px" && s.borderWidth==="0px" &&
       s.backgroundColor===color && s.borderRadius===(circle ? "50%" : "0px") && s.overflow==="visible" &&
@@ -50,6 +50,30 @@ async function takePhoto(page, name, touch = false) {
   await page.locator(".toast").first().waitFor({state:"hidden"});
   await open();
   await shot("camera");
+  assert.equal(await camera.locator("canvas").count(), 1);
+  assert.equal(await camera.getByRole("button",{name:"无饰品"}).locator("svg").count(), 1);
+  const thumbs = camera.locator("#extras img");
+  assert.equal(await thumbs.count(), 8);
+  assert.ok(await thumbs.evaluateAll(async images => {
+    const canvas = document.createElement("canvas"), ctx = canvas.getContext("2d");
+    for (const image of images) {
+      await image.decode();
+      const size = canvas.width = canvas.height = image.naturalWidth;
+      ctx.drawImage(image,0,0);
+      const pixels = ctx.getImageData(0,0,size,size).data;
+      let left=size, right=0, top=size, bottom=0;
+      for (let i=0;i<size*size;i++) if (pixels[i*4+3]) {
+        const x=i%size, y=Math.floor(i/size);
+        left=Math.min(left,x); right=Math.max(right,x);
+        top=Math.min(top,y); bottom=Math.max(bottom,y);
+      }
+      const span = Math.max(right-left,bottom-top)/size;
+      if (span<0.70 || span>0.88 || Math.abs(left+right+1-size)>2 || Math.abs(top+bottom+1-size)>2) return false;
+      // Headphones and glasses must be hollow, with no bell behind them.
+      if (["1","7"].includes(image.parentElement.dataset.style) && pixels[4*(Math.round(size*.6)*size+size/2)+3]) return false;
+    }
+    return true;
+  }));
   assert.equal(await camera.locator("#hex").evaluate(input=>input.scrollWidth<=input.clientWidth),true);
   await camera.locator("#capture").click();
   await close();
@@ -71,6 +95,16 @@ async function takePhoto(page, name, touch = false) {
     await page.mouse.move(x+width*.37,y+width*.56,{steps:3});
     await page.mouse.up();
   }
+  const posed = await model.evaluate(() => [state.yaw,state.tilt]);
+  await camera.locator('[data-color="#FA795E"]').click();
+  assert.equal(await camera.locator('#extras [aria-pressed=true]').getAttribute("data-style"), "8");
+  for (let n=0; n<=8; n++) {
+    await camera.locator('[data-style="'+n+'"]').click();
+    assert.deepEqual(await model.evaluate(() => [state.yaw,state.tilt,state.color,state.acc]), [...posed,"#FA795E",n]);
+    assert.equal(await camera.locator('#extras [aria-pressed=true]').getAttribute("data-style"), String(n));
+    if (n===3) await shot("accessories");
+  }
+  await camera.locator('[data-color="#388DE4"]').click();
   await camera.locator("#capture").click();
   const frozen = await camera.locator("#still").getAttribute("src");
   assert.equal(await profile.getAttribute("src"), original);
@@ -95,6 +129,8 @@ async function takePhoto(page, name, touch = false) {
   await profile.evaluate(img=>img.decode());
   assert.equal(await profile.evaluate(img=>img.naturalWidth),128);
   assert.equal(await page.locator(".sidebar-member-row canvas, .assistant-message canvas").count(),0);
+  const savedRow = page.locator('.sidebar-pai-main [data-avatar-mode="photo"] img').first();
+  if (!touch) assert.equal(await savedRow.evaluate(img=>getComputedStyle(img).scale), "1.18");
   await shot("saved");
   await open();
   assert.equal(await digest(),standard);

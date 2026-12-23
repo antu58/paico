@@ -39,10 +39,10 @@ p{font-size:13px;color:var(--muted)}header button{padding:0 6px}
 #palette i{width:26px;height:26px;border-radius:50%}
 #palette [aria-pressed=true] i{outline:1.6px solid var(--text);outline-offset:3px}
 #extras button{background:var(--surface);height:auto;aspect-ratio:1;border-radius:12px}
-#extras img{width:100%;pointer-events:none}
+#extras img{width:100%;pointer-events:none;filter:drop-shadow(0 1px 1px #11131838)}
 #extras [aria-pressed=true]{box-shadow:inset 0 0 0 1.7px var(--text)}
 #extras button:hover{background:var(--hover)}
-#extras svg{color:var(--muted);width:20px;height:20px}
+#extras svg{color:var(--muted);width:26px;height:26px}
 #name,#choice{font-size:12px;color:var(--muted)}
 footer{justify-content:flex-end;margin-top:14px}
 .primary{background:var(--main);color:#fff;font-weight:550;min-width:98px}
@@ -96,23 +96,22 @@ const $=k=>document.getElementById(k),canvas=$('model'),pal={
  "10":["珊瑚红","#FA795E"],
  "11":["覆盆莓","#BD3B68"],
  "12":["樱花粉","#EA86AE"]
-}
-,looks={
- "01":["星拍耳机","01"],
- "02":["奶油蝴蝶结","10"],
- "03":["小雏菊","05"],
- "04":["弯月星簪","02"],
- "05":["双生樱桃","08"],
- "06":["薄荷贝雷帽","12"],
- "07":["蜂蜜圆镜","03"],
- "08":["蜜糖帆船","04"]
-}
-;
+};
+// Stable accessory order. Frame each model by its best view and longest side.
+const looks=[
+ {zh:'星拍耳机',en:'Headphones',yaw:-39,tilt:-8,fill:.84},
+ {zh:'奶油蝴蝶结',en:'Bow',yaw:-42,tilt:-10,fill:.78},
+ {zh:'小雏菊',en:'Daisy',yaw:-55,tilt:10,fill:.75},
+ {zh:'弯月星簪',en:'Moon',yaw:-48,tilt:4,fill:.73},
+ {zh:'双生樱桃',en:'Cherries',yaw:-36,tilt:5,fill:.73},
+ {zh:'薄荷贝雷帽',en:'Beret',yaw:-36,tilt:6,fill:.78},
+ {zh:'蜂蜜圆镜',en:'Glasses',yaw:-8,tilt:-16,fill:.86},
+ {zh:'蜜糖帆船',en:'Sailboat',yaw:-33,tilt:-8,fill:.82}
+]
 const E={yaw:-33,tilt:-16},DISTANCE=8,SPAN=2.4729169819062413,EYE=[-4.2643914222717285,-6.566587448120117,-1.718032956123352];
-const base={...E,color:'#6068DE',acc:0};
 const presets={"mascot:ella":["#6068DE",0],"mascot:product":["#F5B537",0],"mascot:design":["#FA795E",0],"mascot:development":["#138883",0],"mascot:operations":["#9659C9",0],"mascot:data":["#393878",0],"mascot:content":["#BD3B68",0],"mascot:video":["#4BBCA3",0],"mascot:cloudlet":["#388DE4",0],"mascot:crescent":["#9659C9",4],"mascot:bellflower":["#138883",3],"mascot:snowpuff":["#EA86AE",0],"mascot:cactus":["#83AC41",0],"mascot:visual-orange":["#F3892E",0],"mascot:narwhal":["#388DE4",8],"mascot:dino":["#83AC41",1],"mascot:axolotl":["#EA86AE",6],"mascot:starling":["#F5B537",5],"mascot:sproutling":["#4BBCA3",3],"mascot:ember":["#FA795E",2],"mascot:cat":["#F3892E",1],"mascot:jellyfish":["#BD3B68",4],"mascot:rabbit":["#EA86AE",2],"mascot:octopus":["#393878",7],"mascot:lion":["#138883",8],"mascot:hamster":["#F5B537",6],"mascot:panda":["#388DE4",1],"mascot:scallop":["#FA795E",3],"mascot:shroom":["#83AC41",7],"mascot:flutter":["#BD3B68",2],"mascot:wisp":["#4BBCA3",5],"mascot:seraph":["#393878",4],"mascot:A1":["#388DE4",0],"mascot:B1":["#393878",4],"mascot:D1":["#FA795E",3],"mascot:E1":["#138883",8],"mascot:F1":["#F5B537",5],"mascot:G1":["#83AC41",7],"mascot:H1":["#F3892E",1],"mascot:H2":["#388DE4",8],"mascot:I1":["#EA86AE",0],"mascot:J1":["#BD3B68",4],"mascot:K2":["#FA795E",2],"mascot:L2":["#9659C9",4],"mascot:M1":["#83AC41",0],"mascot:N1":["#138883",3],"mascot:O1":["#EA86AE",2],"mascot:P3":["#393878",7],"mascot:Q1":["#F5B537",6],"mascot:R3":["#BD3B68",2],"mascot:S2":["#4BBCA3",3],"mascot:T1":["#388DE4",1]};
 let english=false,isElla=false,pending=false;
-let state={...base},snap='',grab=null,request=0,models=[],occlusion=[],engine;
+let state={...E,color:'#6068DE',acc:0},snap='',grab=null,request=0,models=[],occlusion=[],engine;
 const radians=x=>x*Math.PI/180,clamp=(v,a,b)=>Math.max(a,Math.min(v,b)),rgb=hex=>[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16)/255);
 // Evaluated Blender meshes: quantized positions, normals, per-vertex pigment,
 // triangle indices and one bell contact-shadow map per accessory.
@@ -186,10 +185,10 @@ function project(obj,M,center,light,baseColor){
  }
  return radius
 }
-function raster(ctx,objects,span){
+function raster(ctx,objects,span,centerX=0,centerY=0){
  const w=ctx.canvas.width,h=w,zoom=w/span,im=ctx.createImageData(w,h),pixels=im.data,depth=new Float32Array(w*h).fill(-10)
  for(const {q,tri} of objects){
-  for(let t=0;t<q.length;t+=6){q[t]=w*.5+q[t]*zoom;q[t+1]=w*.5-q[t+1]*zoom}
+  for(let t=0;t<q.length;t+=6){q[t]=w*.5+(q[t]-centerX)*zoom;q[t+1]=w*.5-(q[t+1]-centerY)*zoom}
   for(let t=0;t<tri.length;t+=3){
    const A=6*tri[t],B=6*tri[t+1],C=6*tri[t+2],ax=q[A],ay=q[A+1],bx=q[B],by=q[B+1],cx=q[C],cy=q[C+1]
    const det=(by-cy)*(ax-cx)+(cx-bx)*(ay-cy)
@@ -211,25 +210,32 @@ function raster(ctx,objects,span){
 }
 // At E use the exact orthographic camera. Outside E only expand framing
 // when a projected vertex would leave the canvas.
-function draw(size=1024){
- const a=Math.cos(radians(state.yaw)),b=Math.sin(radians(state.yaw)),d=Math.cos(radians(state.tilt)),e=Math.sin(radians(state.tilt))
+function draw(size=1024,thumbnail=0){
+ const {yaw,tilt,fill}=looks[thumbnail-1]||state
+ const a=Math.cos(radians(yaw)),b=Math.sin(radians(yaw)),d=Math.cos(radians(tilt)),e=Math.sin(radians(tilt))
  const M=[a,-b*e,b*d,b,a*e,-a*d,0,d,e]
- const atE=state.yaw===E.yaw&&state.tilt===E.tilt
+ const atE=yaw===E.yaw&&tilt===E.tilt
  const center=atE?EYE.map((x,i)=>x-DISTANCE*M[3*i+2]):[0,0,.5066944232811641/Math.cos(radians(-16))]
- const objects=models.filter(o=>o.kind<3||o.kind===state.acc+2)
+ const objects=models.filter(o=>thumbnail?o.kind===thumbnail+2:o.kind<3||o.kind===state.acc+2)
  const light=[b*d-.511,-a*d-.681,e+.523],mag=Math.hypot(...light)
  const scale=light.map(x=>x/mag)
  const pigment=rgb(state.color)
  let radius=0
  for(const obj of objects)radius=Math.max(radius,project(obj,M,center,scale,pigment))
- const span=atE?SPAN:Math.max(SPAN,2*radius+.018)
  canvas.width=canvas.height=size
- raster(engine,objects,span)
+ if(!thumbnail)return raster(engine,objects,atE?SPAN:Math.max(SPAN,2*radius+.018))
+ let left=Infinity,right=-Infinity,bottom=Infinity,top=-Infinity
+ for(const {q} of objects)for(let i=0;i<q.length;i+=6){
+  left=Math.min(left,q[i]);right=Math.max(right,q[i])
+  bottom=Math.min(bottom,q[i+1]);top=Math.max(top,q[i+1])
+ }
+ raster(engine,objects,Math.max(right-left,top-bottom)/fill,(left+right)/2,(bottom+top)/2)
 }
 function paint(){
  if(!request)request=requestAnimationFrame(()=>{request=0;if(!snap)draw(grab?416:1024)})
 }
-const colors=Object.keys(pal).sort(),choices=Object.keys(looks).sort()
+const colors=Object.keys(pal).sort()
+const accessoryName=n=>looks[n-1][english?'en':'zh']
 function tools(){
  colors.forEach(k=>{
   const [name,c]=pal[k];if(!isElla&&c==='#6068DE') return;const el=document.createElement('button')
@@ -238,15 +244,14 @@ function tools(){
   el.onclick=()=>changeColor(c)
   $('palette').append(el)
  })
- for(let n=0;n<=8;n++){
+ for(let n=0;n<=looks.length;n++){
   const el=document.createElement('button')
-  el.ariaLabel=el.title=n?looks[choices[n-1]][0]:(english?'None':'无饰品')
+  el.ariaLabel=el.title=n?accessoryName(n):(english?'None':'无饰品')
   el.dataset.style=n
   if(n){
-   state={...base,acc:n,color:pal[looks[choices[n-1]][1]][1]}
-   draw(144)
+   draw(192,n)
    const image=new Image();image.src=canvas.toDataURL();image.alt='';el.append(image)
-  }else el.innerHTML='<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m6 6 12 12"/></svg>'
+  }else el.innerHTML='<svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m6 6 12 12"/></svg>'
   el.onclick=()=>{state.acc=n;sync();draw()}
   $('extras').append(el)
  }
@@ -258,7 +263,7 @@ function sync(){
  $('msg').textContent=reserved?(english?'This blue is reserved for Ella.':'艾拉专属蓝，请换一种颜色。'):''
   $('hex').value=$('tint').value=c
  $('name').textContent=Object.values(pal).find(p=>p[1]===c)?.[0]||(english?'Custom':'自定义')
- $('choice').textContent=state.acc?looks[choices[state.acc-1]][0]:(english?'None':'无')
+ $('choice').textContent=state.acc?accessoryName(state.acc):(english?'None':'无')
  for(const i of $('palette').children)i.setAttribute('aria-pressed',i.dataset.color===c)
  for(const i of $('extras').children)i.setAttribute('aria-pressed',Number(i.dataset.style)===state.acc)
 }
@@ -357,7 +362,6 @@ window.ellaOpen=async(avatar,lang,ella,showPresets=false)=>{
    document.documentElement.lang='en'
    const strings=['Ella','Iris','Midnight','Sky','Pine','Mint','Pear','Mango','Tangerine','Coral','Berry','Blossom']
    colors.forEach((k,i)=>pal[k][0]=strings[i])
-   choices.forEach((k,i)=>looks[k][0]=['Headphones','Bow','Daisy','Moon','Cherries','Beret','Glasses','Sailboat'][i])
    for(const [id,label] of Object.entries({home:'Reset view',capture:'Capture',cancel:'Cancel',again:'Retake',save:'Save'}))$(id).lastChild.textContent=label
    document.querySelectorAll('h2').forEach((h,i)=>h.textContent=['Color','Accessories'][i])
    canvas.ariaLabel='Drag or use arrow keys to rotate';$('tint').ariaLabel='Custom color';$('hex').ariaLabel='Hex color';$('still').alt='Avatar preview'

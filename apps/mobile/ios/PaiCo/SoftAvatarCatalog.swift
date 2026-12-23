@@ -45,7 +45,7 @@ final class SoftAvatarCatalog {
     private struct FlatManifest: Decodable {
         let avatars, retiredAvatars: [FlatAvatar]
         let exclusiveAvatar: FlatAvatar
-        let paiScale: CGFloat
+        let paiScale, headphoneScale: CGFloat
     }
     private struct Mapping: Decodable {
         let defaultId: String
@@ -62,7 +62,7 @@ final class SoftAvatarCatalog {
     private let flatRoot: URL?
     private let flatByID: [String: FlatAvatar]
     private let choiceIDs: [String]
-    private let paiScale: CGFloat
+    private let paiScale, headphoneScale: CGFloat
     private let byID: [String: SoftAvatar]
     private let images = NSCache<NSString, UIImage>()
 
@@ -77,6 +77,7 @@ final class SoftAvatarCatalog {
         choiceIDs = choices.map(\.canonicalID)
         flatByID = Dictionary(uniqueKeysWithValues: (choices + (flat?.retiredAvatars ?? [])).map { ($0.canonicalID, $0) })
         paiScale = flat?.paiScale ?? 1
+        headphoneScale = flat?.headphoneScale ?? paiScale
         let manifest = root.flatMap { try? Data(contentsOf: $0.appendingPathComponent("manifest.json")) }
             .flatMap { try? JSONDecoder().decode(Manifest.self, from: $0) }
         let mapping = root.flatMap { try? Data(contentsOf: $0.appendingPathComponent("legacy-mapping.json")) }
@@ -111,7 +112,10 @@ final class SoftAvatarCatalog {
     func isPai(_ id: String) -> Bool { flatByID[id]?.group == "pai" }
 
     func transparentScale(_ id: String?) -> CGFloat {
-        choiceIDs.contains(normalize(id)) ? paiScale : 1
+        if let id, id.hasPrefix("jelly:") {
+            return id.split(separator: ":", maxSplits: 4).dropFirst(3).first == "1" ? headphoneScale : paiScale
+        }
+        return flatByID[normalize(id)]?.ornament == 1 ? headphoneScale : paiScale
     }
 
     func flatData(_ id: String?, highResolution: Bool = false) -> Data? {

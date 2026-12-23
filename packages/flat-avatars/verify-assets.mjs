@@ -24,6 +24,7 @@ assert.equal(manifest.count, 26);
 assert.equal(avatars.length, manifest.count);
 assert.equal(exclusiveAvatar.exclusiveTo, "ella");
 assert.equal(manifest.paiScale, 1.18);
+assert.equal(manifest.headphoneScale, 1.12);
 const all = [exclusiveAvatar, ...avatars, ...retiredAvatars];
 assert.equal(new Set(all.map(a => a.id)).size, 32);
 const editor = read("../jelly-avatar/editor.html").toString();

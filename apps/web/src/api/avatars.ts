@@ -7,7 +7,10 @@ import { authorizedFetch } from "./auth";
 export const defaultAvatarId = mapping.defaultId;
 export const ellaAvatarId = "mascot:" + flatManifest.exclusiveAvatar.id;
 export const mascotAvatars = flatManifest.avatars.map(avatar => "mascot:" + avatar.id);
-export const paiScale = flatManifest.paiScale;
+export function transparentScale(id: string) {
+  const headphones = id.startsWith("jelly:") ? id.split(":", 4)[3] === "1" : flatAvatar(id).ornament === 1;
+  return headphones ? flatManifest.headphoneScale : flatManifest.paiScale;
+}
 const legacy = new Map(Object.entries(mapping.legacyToCanonical));
 
 // The fixed PNG prefix includes the 128×128 IHDR dimensions. Never accept

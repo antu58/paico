@@ -1701,7 +1701,7 @@ struct BotAvatar: View {
             }
         }
         .frame(width: size, height: size)
-        .scaleEffect(variant == .circle ? 0.86 : photo == nil ? SoftAvatarCatalog.shared.transparentScale(id) : 1)
+        .scaleEffect(variant == .circle ? 0.86 : SoftAvatarCatalog.shared.transparentScale(photo == nil ? id : avatarID))
         .background(variant == .circle ? SkiffTheme.paiAvatar : .clear, in: Circle())
         .accessibilityHidden(true)
     }

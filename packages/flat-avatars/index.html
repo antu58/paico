@@ -22,7 +22,6 @@
   for (const theme of ["light","dark"]) {
     const section = document.createElement("section");
     section.className = theme;
-    section.style.setProperty("--scale", catalog.paiScale);
     for (const [i, avatars] of groups.entries()) {
       const heading = document.createElement("div");
       heading.innerHTML = "<b>水母 " + (i + 1) + "</b>" +
@@ -33,7 +32,7 @@
         row.style.setProperty("--size", size + "px");
         if (size === 28 || size === 48) row.className = "circle";
         row.innerHTML = (row.className ? "圆底 " : "") + size + " px" +
-          avatars.map(a => '<span><img alt="' + a.name + '" src="' + (size === 50 ? a.png512 : a.png256) + '"></span>').join("");
+          avatars.map(a => '<span style="--scale:' + (a.ornament === 1 ? catalog.headphoneScale : catalog.paiScale) + '"><img alt="' + a.name + '" src="' + (size === 50 ? a.png512 : a.png256) + '"></span>').join("");
         section.append(row);
       }
     }

@@ -16,6 +16,9 @@ class JellyPhotoTest {
     private val photo = prefix + Base64.getEncoder().encodeToString(png())
 
     @Test fun onlyBoundedVersionOnePngPhotosAreDisplayed() {
+        val catalog = SoftAvatarCatalog.preview()
+        assertEquals(1.18f, catalog.transparentScale(photo))
+        assertEquals(1.12f, catalog.transparentScale(photo.replace(":8:", ":1:")))
         assertArrayEquals(png(), jellyPhoto(photo))
         assertNotNull(jellyPhoto(photo.replace("-3300:-1600", "18000:-9000")))
         assertNull(jellyPhoto(photo.replace("9659C9", "6068DE"), ella = false))

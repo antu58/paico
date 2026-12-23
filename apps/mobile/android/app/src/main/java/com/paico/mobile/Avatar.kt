@@ -56,7 +56,7 @@ internal fun Avatar(
         contentAlignment = Alignment.Center
     ) {
         if (bitmap != null) {
-            Image(bitmap, null, Modifier.fillMaxSize().scale(if (circle) 0.86f else if (photo != null) 1f else catalogue.transparentScale(id)), contentScale = ContentScale.Fit)
+            Image(bitmap, null, Modifier.fillMaxSize().scale(if (circle) 0.86f else catalogue.transparentScale(if (photo != null) avatarId else id)), contentScale = ContentScale.Fit)
         } else {
             Text(name.take(1).uppercase().ifBlank { "?" }, fontWeight = FontWeight.SemiBold,
                 color = linear.muted, style = MaterialTheme.typography.labelSmall)

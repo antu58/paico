@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import mapping from "../../../../packages/soft-avatars/legacy-mapping.json";
-import { avatarImage, canonicalAvatarId, isFlatAvatarFile, jellyImage, mascotAvatars, unusedAvatar } from "./avatars";
+import { avatarImage, canonicalAvatarId, isFlatAvatarFile, jellyImage, transparentScale, mascotAvatars, unusedAvatar } from "./avatars";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -101,6 +101,10 @@ describe("local avatar catalogue", () => {
 it("only accepts bounded 128px jelly snapshots with valid camera and reserved color", () => {
   const png = "iVBORw0KGgoAAAANSUhEUgAAAIAAAACA" + "A".repeat(80);
   const value = "jelly:1:6068DE:8:-3300:-1600:" + png;
+  expect(transparentScale(value)).toBe(1.18);
+  expect(transparentScale("mascot:D1")).toBe(1.18);
+  expect(transparentScale("mascot:H1")).toBe(1.12);
+  expect(transparentScale(value.replace(":8:", ":1:"))).toBe(1.12);
   expect(jellyImage(value, true)).toBe("data:image/png;base64," + png);
   expect(jellyImage(value)).toBeUndefined();
   expect(jellyImage(value.replace("6068DE","F3892E"))).toBeTruthy();

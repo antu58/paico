@@ -9,7 +9,7 @@ import com.google.gson.JsonParser
 
 internal class SoftAvatarCatalog private constructor(
     val legacy: Map<String, String>, val defaultId: String,
-    val ids: List<String>, private val flat: Map<String, FlatAvatar>, private val paiScale: Float
+    val ids: List<String>, private val flat: Map<String, FlatAvatar>, private val paiScale: Float, private val headphoneScale: Float
 ) {
     private data class FlatAvatar(val name: String, val nameEn: String, val ornament: Int, val small: String, val large: String, val filename: String)
     // Byte-weighted and lazy: static lists / large fallback frames share the same bounded cache.
@@ -19,7 +19,11 @@ internal class SoftAvatarCatalog private constructor(
         }
     }
     fun hasAccessory(id: String) = flat.getValue(normalize(id)).ornament != 0
-    fun transparentScale(id: String) = if (id == ELLA_ID || id in ids) paiScale else 1f
+    fun transparentScale(id: String): Float {
+        val headphones = if (id.startsWith("jelly:")) id.splitToSequence(':').elementAtOrNull(3) == "1"
+            else flat[normalize(id)]?.ornament == 1
+        return if (headphones) headphoneScale else paiScale
+    }
     fun normalize(id: String): String = (legacy[id] ?: id).takeIf { it in flat } ?: defaultId
     fun name(id: String, english: Boolean = false) = flat.getValue(normalize(id)).run { if (english) nameEn else name }
     fun assets(ella: Boolean = true): List<AvatarAsset> =
@@ -84,7 +88,7 @@ internal class SoftAvatarCatalog private constructor(
             }
             val ids = choices.map { "mascot:" + it.asJsonObject.get("id").asString }
             require(defaultId in ids && ids.distinct() == ids && legacy.values.all { it in flat })
-            return SoftAvatarCatalog(legacy, defaultId, ids, flat, data.get("paiScale").asFloat)
+            return SoftAvatarCatalog(legacy, defaultId, ids, flat, data.get("paiScale").asFloat, data.get("headphoneScale").asFloat)
         }
     }
 }

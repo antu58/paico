@@ -2,6 +2,7 @@
   "schemaVersion": 3,
   "count": 26,
   "paiScale": 1.18,
+  "headphoneScale": 1.12,
   "avatars": [
     {
       "index": 1,

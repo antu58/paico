@@ -6,7 +6,7 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { Parser, Plugin } from "unified";
 import type { AvatarAsset, Bot } from "../api/models";
-import { avatarImage, paiScale, canonicalAvatarId, defaultAvatarId, ellaAvatarId, flatAvatar, isFlatAvatarFile, loadAvatar, mascotAvatars, jellyImage } from "../api/avatars";
+import { avatarImage, transparentScale, canonicalAvatarId, defaultAvatarId, ellaAvatarId, flatAvatar, isFlatAvatarFile, loadAvatar, mascotAvatars, jellyImage } from "../api/avatars";
 
 export function Avatar({
   bot, size = 34, variant = "transparent", highResolution = false,
@@ -38,7 +38,7 @@ export function Avatar({
   const src = stage === 0 ? source : stage === 1 ? avatarImage(id, !large) : remoteUrl || avatarImage(defaultAvatarId);
   return <span className={"avatar avatar-size-" + size} data-avatar-id={photo && !stage ? "jelly" : id} data-avatar-mode={photo && !stage ? "photo" : "flat"} data-variant={variant}>
     <img src={src} alt="" draggable={false}
-      style={(!photo || stage > 0) && variant === "transparent" && (id === ellaAvatarId || mascotAvatars.includes(id)) ? {scale: paiScale} : undefined}
+      style={variant === "transparent" ? {scale: transparentScale(photo && !stage ? bot.avatar! : id)} : undefined}
       onError={() => {
         if (stage < 2 || remoteUrl) setFailed({source, stage: stage + 1});
       }}/>
