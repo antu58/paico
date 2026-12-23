@@ -120,6 +120,7 @@ describe("AccountCenter user avatar editor", () => {
       await act(async () => {
         root.render(
           <AccountCenter
+            signOut={async()=>true}
             lang={lang}
             preview={true}
             close={() => {}}

@@ -109,7 +109,7 @@ async function audit(browser, theme, lang, width, admin) {
     }
     if(width>=768) {
       await dialog.locator(".account-delete-row button").click();
-      await page.getByRole("dialog",{name:lang==="zh"?"注销账号":"Delete account",exact:true}).waitFor();
+      await page.getByRole("dialog",{name:lang==="zh"?"注销账号":"Delete Account",exact:true}).waitFor();
     }
     assert.deepEqual(errors,[]);
     console.log("PASS",theme,lang,width,admin?"admin":"user", "SSO failure isolated from login");

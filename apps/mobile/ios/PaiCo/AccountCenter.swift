@@ -317,6 +317,7 @@ private struct AccountCenterForm: View {
     @EnvironmentObject private var state: AppState
     @ObservedObject var model: AccountCenterModel
     @State private var revoke: PersonalAccessToken?
+    @State private var logout = false
 
     var body: some View {
         ScrollView {
@@ -353,7 +354,33 @@ private struct AccountCenterForm: View {
                         ProfileSeparator()
                         contactRow("phone", person.phone, person.phone_verified)
                     }
+                } else if model.busy {
+                    HStack { Spacer(); ProgressView().tint(SkiffTheme.muted); Spacer() }.padding(.vertical, 40)
+                } else {
+                    HStack {
+                        Spacer()
+                        SkiffSecondaryButton(title: p.text("重试", "Retry"), compact: true) { Task { await model.load() } }
+                        Spacer()
+                    }
+                    .padding(.vertical, 40)
+                }
 
+                ProfileGroup {
+                    Button { logout = true } label: {
+                        Text(p.text("退出登录", "Sign Out"))
+                            .font(.body.weight(.medium)).foregroundStyle(SkiffTheme.ink)
+                            .frame(maxWidth: .infinity, minHeight: 48).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(state.busy)
+                    .accessibilityIdentifier("skiff-account-sign-out")
+                    .alert(p.text("退出当前账号？", "Sign out of this account?"), isPresented: $logout) {
+                        Button(p.text("取消", "Cancel"), role: .cancel) {}
+                        Button(p.text("退出登录", "Sign Out")) { Task { await state.signOut() } }
+                    }
+                }
+
+                if let person = model.person {
                     VStack(alignment: .leading, spacing: 0) {
                         SkiffSectionHeader(p.text("个人访问令牌", "Personal access tokens")) {
                             Button(p.text("+ 创建", "+ Create")) { model.sheet = .create }
@@ -417,24 +444,18 @@ private struct AccountCenterForm: View {
                         }
                     }
 
-                    ProfileGroup {
-                        NavigationLink { AccountDeletionView(model: model, person: person) } label: {
-                            Text(p.text("注销账号", "Delete account"))
-                                .font(.subheadline.weight(.medium)).foregroundStyle(ProfileStyle.danger)
-                                .frame(maxWidth: .infinity, minHeight: 48).contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("skiff-account-delete")
+                    NavigationLink {
+                        AccountDeletionView(model: model, person: person)
+                            .id(p.chinese)
+                    } label: {
+                        Text(p.text("注销账号", "Delete Account"))
+                            .font(.footnote).foregroundStyle(SkiffTheme.danger)
+                            .padding(.horizontal, 12).frame(minHeight: 44).contentShape(Rectangle())
                     }
-                } else if model.busy {
-                    HStack { Spacer(); ProgressView().tint(SkiffTheme.muted); Spacer() }.padding(.vertical, 40)
-                } else {
-                    HStack {
-                        Spacer()
-                        SkiffSecondaryButton(title: p.text("重试", "Retry"), compact: true) { Task { await model.load() } }
-                        Spacer()
-                    }
-                    .padding(.vertical, 40)
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("skiff-account-delete")
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 16)
                 }
             }
             .padding(16)
@@ -1031,10 +1052,58 @@ private struct AccountContactView: View {
     }
 }
 
+enum AccountDeletionPhrase: String {
+    case chinese = "我确认注销账号"
+    case english = "I confirm account deletion"
+
+    func matches(_ text: String) -> Bool {
+        text.utf8.elementsEqual(rawValue.utf8)
+    }
+}
+
+// A marked IME candidate must never authorize a write, even if it displays the exact phrase.
+private struct DeletionPhraseField: UIViewRepresentable {
+    let label: String
+    @Binding var text: String
+
+    // Some input methods commit the marked range without changing the visible text.
+    final class Field: UITextField {
+        override func unmarkText() {
+            super.unmarkText()
+            sendActions(for: .editingChanged)
+        }
+    }
+
+    func makeUIView(context: Context) -> UITextField {
+        let field = Field()
+        field.accessibilityLabel = label
+        field.accessibilityIdentifier = "skiff-account-delete-confirmation"
+        field.autocorrectionType = .no
+        field.autocapitalizationType = .none
+        field.inlinePredictionType = .no
+        field.spellCheckingType = .no
+        field.returnKeyType = .done
+        field.font = .preferredFont(forTextStyle: .body)
+        field.adjustsFontForContentSizeCategory = true
+        field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        field.addAction(UIAction { [weak field] _ in
+            guard let field else { return }
+            text = field.markedTextRange == nil ? field.text ?? "" : ""
+        }, for: .editingChanged)
+        field.addAction(UIAction { [weak field] _ in field?.resignFirstResponder() }, for: .editingDidEndOnExit)
+        return field
+    }
+
+    func updateUIView(_ field: UITextField, context: Context) {
+        if field.markedTextRange == nil, field.text != text { field.text = text }
+        field.isEnabled = context.environment.isEnabled
+    }
+}
+
 private struct AccountDeletionView: View {
     @EnvironmentObject private var p: Preferences
     @EnvironmentObject private var state: AppState
-    @Environment(\.dismiss) private var dismiss
+    @State private var session: AuthSession?
     @ObservedObject var model: AccountCenterModel
     let person: IdentityPerson
     @State private var identifier = ""
@@ -1050,14 +1119,31 @@ private struct AccountDeletionView: View {
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.contains("@") ? trimmed.lowercased() : trimmed
     }
-    private var valid: Bool { person.verifiedContacts.map(normalized).contains(normalized(identifier)) && confirmation == "我确认注销账号" }
-    private var fields: [String: Any] { ["identifier": normalized(identifier), "confirmation": confirmation] }
+    private var phrase: AccountDeletionPhrase { p.chinese ? .chinese : .english }
+    private var prompt: String { p.text("请输入「\(phrase.rawValue)」", "Type “\(phrase.rawValue)”") }
+    private var current: Bool {
+        state.identityProfile?.id == person.id && state.session == session && (session != nil || state.preview)
+    }
+    private var valid: Bool {
+        current && !busy && phrase.matches(confirmation) && person.verifiedContacts.map(normalized).contains(normalized(identifier))
+    }
+    private var canDelete: Bool { valid && sent && code.count == 6 && code.allSatisfy { $0.isASCII && $0.isNumber } }
+    // Identity expects the same fixed confirmation regardless of the UI language.
+    private var fields: [String: Any] { ["identifier": normalized(identifier), "confirmation": AccountDeletionPhrase.chinese.rawValue] }
 
     var body: some View {
         VStack(spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    SkiffCard {
+                    Text(p.text(
+                        "注销后，你的账号和云端数据（包括历史消息、任务、技能、远程 MCP 及云电脑空间中的数据等）将永久清除，无法恢复。你电脑上的本地项目文件不受影响。",
+                        "Your account and all cloud data will be permanently deleted. This includes your message history, tasks, skills, remote MCP servers, and data stored on your Cloud Computer. This can’t be undone. Local project files on your computer won’t be affected."
+                    ))
+                    .font(.callout.weight(.medium)).foregroundStyle(SkiffTheme.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("skiff-account-delete-warning")
+
+                    ProfileGroup {
                         VStack(alignment: .leading, spacing: 12) {
                             VStack(alignment: .leading, spacing: 6) {
                                 SkiffFieldLabel(p.text("已验证邮箱或手机号", "Verified email or phone"))
@@ -1069,26 +1155,22 @@ private struct AccountDeletionView: View {
                                         .textFieldStyle(.plain)
                                         .textInputAutocapitalization(.never)
                                         .autocorrectionDisabled()
-                                        .disabled(sent)
+                                        .disabled(sent || busy)
                                         .accessibilityIdentifier("skiff-account-delete-identifier")
                                 }
                             }
                             VStack(alignment: .leading, spacing: 6) {
-                                SkiffFieldLabel(p.text("请输入「我确认注销账号」", "Type 我确认注销账号 to confirm"))
+                                Text(prompt).font(.subheadline).foregroundStyle(SkiffTheme.ink)
                                 SkiffInputFrame {
-                                    TextField("我确认注销账号", text: $confirmation,
-                                              prompt: Text("我确认注销账号").foregroundStyle(SkiffTheme.weak))
-                                        .font(.system(size: 14.5))
-                                        .foregroundStyle(SkiffTheme.ink)
-                                        .textFieldStyle(.plain)
-                                        .disabled(sent)
-                                        .accessibilityIdentifier("skiff-account-delete-confirmation")
+                                    DeletionPhraseField(label: prompt, text: $confirmation)
+                                        .disabled(busy).privacySensitive()
                                 }
                             }
                         }
+                        .padding(15)
                     }
 
-                    SkiffCard {
+                    ProfileGroup {
                         VStack(alignment: .leading, spacing: 12) {
                             if sent {
                                 if !sentTo.isEmpty {
@@ -1098,13 +1180,14 @@ private struct AccountDeletionView: View {
                                 }
                                 HStack(spacing: 8) {
                                     AccountCodeField(code: $code)
-                                    AccountResendButton(retryAt: retryAt, busy: busy) { Task { await send() } }
+                                    AccountResendButton(retryAt: retryAt, busy: !valid) { Task { await send() } }
                                 }
-                                Button(role: .destructive) { confirm = true } label: {
-                                    Text(p.text("注销账号", "Delete account"))
+                                Button(role: .destructive) { if canDelete { confirm = true } } label: {
+                                    Text(p.text("注销账号", "Delete Account"))
                                 }
                                 .buttonStyle(SkiffDangerButtonStyle(fullWidth: true, solid: true))
-                                .disabled(code.count != 6 || busy)
+                                .disabled(!canDelete)
+                                .accessibilityIdentifier("skiff-account-delete-review")
                             } else {
                                 TimelineView(.periodic(from: .now, by: 1)) { context in
                                     let seconds = max(0, Int(ceil(retryAt.timeIntervalSince(context.date))))
@@ -1112,10 +1195,12 @@ private struct AccountDeletionView: View {
                                                        fullWidth: true) {
                                         Task { await send() }
                                     }
-                                    .disabled(!valid || busy || seconds > 0)
+                                    .disabled(!valid || seconds > 0)
+                                    .accessibilityIdentifier("skiff-account-delete-send")
                                 }
                             }
                         }
+                        .padding(15)
                     }
 
                     if state.preview && sent {
@@ -1129,11 +1214,20 @@ private struct AccountDeletionView: View {
                 .frame(maxWidth: .infinity)
             }
         }
-        .navigationTitle(p.text("注销账号", "Delete account"))
+        .navigationTitle(p.text("注销账号", "Delete Account"))
         .navigationBarTitleDisplayMode(.inline)
-        .background(SkiffTheme.canvas.ignoresSafeArea())
-        .confirmationDialog(p.text("永久注销账号？", "Permanently delete account?"), isPresented: $confirm, titleVisibility: .visible) {
-            Button(p.text("确认注销", "Delete account"), role: .destructive) { Task { await delete() } }
+        .background(ProfileStyle.canvas.ignoresSafeArea())
+        .scrollDismissesKeyboard(.interactively)
+        .onAppear { session = state.session }
+        .onDisappear { confirmation = "" }
+        .onChange(of: current) { _, active in
+            if !active { confirmation = ""; confirm = false }
+        }
+        .alert(p.text("永久注销账号？", "Permanently delete account?"), isPresented: $confirm) {
+            Button(p.text("取消", "Cancel"), role: .cancel) { confirmation = "" }
+                .keyboardShortcut(.defaultAction)
+            Button(p.text("确认注销", "Delete Account"), role: .destructive) { Task { await delete() } }
+                .disabled(!canDelete)
         } message: {
             Text(p.text("账号、所有设备会话和个人访问令牌将永久失效。", "Your account, device sessions and personal access tokens will be permanently revoked."))
         }
@@ -1141,7 +1235,7 @@ private struct AccountDeletionView: View {
     }
 
     private func send() async {
-        guard valid, !busy else { return }
+        guard valid, retryAt <= .now else { return }
         busy = true; defer { busy = false }
         do {
             let reply = try await model.read(AccountCodeReply.self, "/api/me/deletion/verification-codes", "POST", fields)
@@ -1152,11 +1246,13 @@ private struct AccountDeletionView: View {
         }
     }
     private func delete() async {
-        guard valid, !busy else { return }
+        guard canDelete else { return }
+        confirmation = ""
         busy = true; defer { busy = false }
         do {
             var body = fields; body["verification_code"] = code
             try await model.raw("/api/me/deletion", "POST", body)
+            guard current else { return }
             try await state.accountDeleted()
         } catch { self.error = error }
     }

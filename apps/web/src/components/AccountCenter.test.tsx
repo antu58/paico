@@ -30,7 +30,7 @@ describe("embedded account center",()=>{
       if(method==="PATCH")return {...profile,...body};
       return {...profile,name:"  ",email_verified:false,phone:undefined,phone_verified:false};
     });
-    await act(async()=>root.render(<AccountCenter account={user} preview={false} lang="en" close={()=>{}} deleted={async()=>{}} updated={updated} request={request as AccountRequest}/>));
+    await act(async()=>root.render(<AccountCenter signOut={async()=>true} account={user} preview={false} lang="en" close={()=>{}} deleted={async()=>{}} updated={updated} request={request as AccountRequest}/>));
     expect(top().querySelector(".profile-nickname strong")?.textContent).toBe("test");
     expect(top().querySelector(".account-contact-toggle[aria-label]")).toBeNull();
     expect(top().textContent).toContain("Unverified");
@@ -43,7 +43,7 @@ describe("embedded account center",()=>{
   });
   it("expands just one mobile contact and routes unlink to its verification step",async()=>{
     const request=vi.fn(async(path:string)=>path==="/api/me" ? profile : {personal_access_tokens:[]}) as AccountRequest;
-    await act(async()=>root.render(<AccountCenter account={user} preview={false} lang="en" close={()=>{}} deleted={async()=>{}} request={request}/>));
+    await act(async()=>root.render(<AccountCenter signOut={async()=>true} account={user} preview={false} lang="en" close={()=>{}} deleted={async()=>{}} request={request}/>));
     const rows=top().querySelectorAll<HTMLButtonElement>(".account-contact-toggle");
     expect(rows).toHaveLength(2);
     expect([...rows].map(row=>row.getAttribute("aria-label"))).toEqual([`Email, Verified, ${profile.email}`,`Phone, Verified, ${profile.phone}`]);
@@ -71,7 +71,7 @@ describe("embedded account center",()=>{
       if(path==="/api/reauth"){expect(body).toEqual({verification_code:"123456"});recent=true;return {};}
       throw Error("Unexpected "+path);
     });
-    await act(async()=>root.render(<AccountCenter account={user} preview={false} lang="en" close={()=>{}} deleted={async()=>{}} request={request as AccountRequest}/>));
+    await act(async()=>root.render(<AccountCenter signOut={async()=>true} account={user} preview={false} lang="en" close={()=>{}} deleted={async()=>{}} request={request as AccountRequest}/>));
     await click("+ Create");
     await fill(top().querySelector("input")!,"CLI");
     await act(async()=>top().querySelector("form")!.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true})));
@@ -96,7 +96,7 @@ describe("embedded account center",()=>{
       if(path.endsWith("confirm")){expect(body).toEqual({verification_code:"222222"});current={...current,email:"new@example.test",phone_verified:false};return current;}
       throw Error(path);
     });
-    await act(async()=>root.render(<AccountCenter account={user} preview={false} lang="zh" close={()=>{}} deleted={async()=>{}} updated={updated} request={request as AccountRequest}/>));
+    await act(async()=>root.render(<AccountCenter signOut={async()=>true} account={user} preview={false} lang="zh" close={()=>{}} deleted={async()=>{}} updated={updated} request={request as AccountRequest}/>));
     await act(async()=>top().querySelector<HTMLButtonElement>(".account-contact-toggle")!.click());
     await click("更换");
     await click("发送验证码");
@@ -107,6 +107,68 @@ describe("embedded account center",()=>{
     expect(top().textContent).not.toContain("解绑");
     expect(updated).toHaveBeenCalledWith(current);
   });
+  it("keeps sign-out available after a failed profile load, without a deletion request",async()=>{
+    const request=vi.fn(async()=>{throw Error("offline");});
+    const signOut=vi.fn(async()=>true);
+    await act(async()=>root.render(<AccountCenter account={user} lang="en" preview={false} close={()=>{}} signOut={signOut} deleted={async()=>{}} request={request}/>));
+    expect(top().textContent).not.toContain("Delete Account");
+    await click("Sign Out");await click("Cancel");
+    expect(signOut).not.toHaveBeenCalled();
+    await click("Sign Out");await click("Sign Out");
+    expect(signOut).toHaveBeenCalledOnce();
+    expect(request).toHaveBeenCalledOnce();
+  });
+  it.each(["zh","en"] as const)("gates deletion on the committed local phrase, session and code (%s)",async lang=>{
+    const zh=lang==="zh", phrase=zh?confirmation:"I confirm account deletion";
+    const deleted=vi.fn(async()=>{});
+    let reject!:()=>void, writes=0;
+    const request=vi.fn(async(path:string,_method="GET",body?:object)=>{
+      if(path==="/api/me")return profile;
+      if(path.endsWith("personal-access-tokens"))return {personal_access_tokens:[]};
+      if(path.endsWith("verification-codes"))return {identifier:user.email};
+      expect(path).toBe("/api/me/deletion");
+      expect(body).toEqual({identifier:user.email,confirmation,verification_code:"123456"});
+      writes++;
+      return new Promise((_,fail)=>{reject=()=>fail(new AuthRequestError("invalid",400,0,"invalid_verification_code"));});
+    });
+    await act(async()=>root.render(<AccountCenter account={user} preview={false} lang={lang} close={()=>{}} signOut={async()=>true} deleted={deleted} request={request as AccountRequest}/>));
+    const open=()=>click(zh?"注销账号":"Delete Account");
+    await open();
+    expect(top().textContent).toContain(zh?"你电脑上的本地项目文件不受影响。":"Local project files on your computer won’t be affected.");
+    const [identifier,input]=top().querySelectorAll("input");
+    const send=top().querySelector<HTMLButtonElement>(".modal-body button")!;
+    await fill(identifier,user.email);
+    for(const wrong of ["", phrase.slice(1), phrase+" ", " "+phrase, phrase+"!", zh?"我确认注销帐号":phrase.toLowerCase()]){
+      await fill(input,wrong);
+      expect(send.disabled).toBe(true);
+    }
+    await fill(input,phrase);
+    await act(async()=>send.click());
+    const confirm=top().querySelector<HTMLButtonElement>(".danger")!;
+    expect(confirm.disabled).toBe(true);
+    await fill(top().querySelectorAll("input")[2],"123456");
+    expect(confirm.disabled).toBe(false);
+    act(()=>{input.dispatchEvent(new CompositionEvent("compositionstart",{bubbles:true}));});
+    expect(confirm.disabled).toBe(true);
+    act(()=>{input.dispatchEvent(new CompositionEvent("compositionend",{bubbles:true}));});
+    await fill(input,phrase+" ");
+    expect(confirm.disabled).toBe(true);
+    await fill(input,phrase);
+    expect(writes).toBe(0);
+    sessionStorage.setItem("skiff.auth.session",JSON.stringify({loginId:"another",expiresAt:Date.now()+60000}));
+    try {await act(async()=>confirm.click());expect(writes).toBe(0);}
+    finally {sessionStorage.removeItem("skiff.auth.session");}
+    await act(async()=>{confirm.click();confirm.click();});
+    expect(writes).toBe(1);
+    expect(confirm.disabled).toBe(true);
+    await act(async()=>reject());
+    expect(top().querySelector('[role="alert"]')?.textContent).toContain(zh?"验证码错误":"Incorrect verification code");
+    expect(deleted).not.toHaveBeenCalled();
+    await click(zh?"取消":"Cancel");
+    await open();
+    expect(top().querySelectorAll("input")[1].value).toBe("");
+    expect(writes).toBe(1);
+  });
   it("requires the verified identifier, exact confirmation and deletion verification code",async()=>{
     const deleted=vi.fn(async()=>{});
     const request=vi.fn(async(path:string,_method="GET",body?:object)=>{
@@ -115,7 +177,7 @@ describe("embedded account center",()=>{
       if(path.endsWith("verification-codes")){expect(body).toEqual({identifier:user.email,confirmation});return {identifier:"t***@example.test"};}
       expect(body).toEqual({identifier:user.email,confirmation,verification_code:"123456"});return {};
     });
-    await act(async()=>root.render(<AccountCenter account={user} preview={false} lang="zh" close={()=>{}} deleted={deleted} request={request as AccountRequest}/>));
+    await act(async()=>root.render(<AccountCenter signOut={async()=>true} account={user} preview={false} lang="zh" close={()=>{}} deleted={deleted} request={request as AccountRequest}/>));
     await click("注销账号");
     const [identifier,phrase]=top().querySelectorAll("input");
     await fill(identifier,user.email);await fill(phrase,confirmation);
@@ -143,7 +205,7 @@ it("replays a PAT revocation only after validating recent authentication",async(
     if(path==="/api/reauth"){expect(body).toEqual({verification_code:"123456"});recent=true;return {};}
     throw Error(path);
   });
-  await act(async()=>root.render(<AccountCenter account={user} preview={false} lang="en" close={()=>{}} deleted={async()=>{}} request={request as AccountRequest}/>));
+  await act(async()=>root.render(<AccountCenter signOut={async()=>true} account={user} preview={false} lang="en" close={()=>{}} deleted={async()=>{}} request={request as AccountRequest}/>));
   await click("Revoke token CLI");expect(top().textContent).toContain("Apps using this token");
   await click("Revoke");expect(top().textContent).toContain("Verify your identity");
   await fill(top().querySelector("input")!,"123456");await click("Verify and continue");
@@ -153,7 +215,7 @@ it("replays a PAT revocation only after validating recent authentication",async(
 
 it.each([true, false])("shows the new operations link only for an Identity admin (admin=%s)", async admin=>{
   const request=vi.fn(async()=>({...profile, is_admin:admin})) as unknown as AccountRequest;
-  await act(async()=>root.render(<AccountCenter account={user} preview={false} lang="zh" close={()=>{}} deleted={async()=>{}} request={request}/>));
+  await act(async()=>root.render(<AccountCenter signOut={async()=>true} account={user} preview={false} lang="zh" close={()=>{}} deleted={async()=>{}} request={request}/>));
   const entry=top().querySelector<HTMLAnchorElement>(".account-operations-link");
   if(admin) {
     expect(entry?.textContent).toContain("管理后台");

@@ -995,7 +995,7 @@ describe("scheduled tasks", () => {
     expect(host.querySelector(".profile-page .user-avatar-trigger")).toBeNull();
     expect(host.querySelector(".profile-identity")?.parentElement?.querySelector(".cloud-storage")).toBeNull();
     expect(host.querySelector(".pai-engine-entry,.region-zone,.cloud-storage")).toBeNull();
-    expect(host.querySelector(".profile-page > .profile-card:last-child")?.textContent).toBe("Sign out");
+    expect(host.querySelector(".profile-page")?.textContent).not.toContain("Sign out");
     await click(mobile()[1]);
  const link = [...host.querySelectorAll<HTMLButtonElement>(".task-filters button")].find(b=>b.textContent==="Schedules")!;
     await click(link);
