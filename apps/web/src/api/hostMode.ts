@@ -8,5 +8,5 @@ export const hostExtensions = (sync: HostSync): HostExtensions => ({sync, regist
 // An authorized attempt may still be rejected as offline by Core.
 export function canSubmitChat(hosts:HostSnapshot|undefined, bot:string) {
   const pai=hosts?.bots.find(b=>b.id===bot);
-  return !!pai && hosts?.nodes.some(n=>n.node_id===pai.host_node_id && n.capabilities.chat)===true;
+  return !!pai && (!pai.setup_status || pai.setup_status==="ready") && hosts?.nodes.some(n=>n.node_id===pai.host_node_id && n.capabilities.chat)===true;
 }

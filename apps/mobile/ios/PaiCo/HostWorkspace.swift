@@ -52,7 +52,28 @@ struct HostOnboarding: Decodable {
     let extensions: Grants?
 }
 
+struct EffectiveModel: Decodable {
+    let provider, model: String
+    let reasoning_effort, speed, inherited_from: String?
+    let inherited: Bool
+}
+
 struct HostDevice: Decodable {
+    let effective_chat_model, effective_worker_model: EffectiveModel?
+    let is_cloud_pc, ready_for_bots, has_configured_agent: Bool?
+
+    var cloud: Bool { is_cloud_pc ?? (device_type == "cloud") }
+    var configuredAgent: Bool {
+        has_configured_agent ?? (host_configured && !all_agents_disabled && agents?.contains {
+            $0.enabled && $0.ready && ["authenticated", "not_required"].contains($0.auth_status)
+        } == true)
+    }
+    var canHostPai: Bool {
+        owned == true && host_attached && host_protocol == 1 && online && capabilities?.chat == true &&
+            (cloud || (configuredAgent && !all_agents_disabled)) &&
+            (ready_for_bots ?? (cloud ? host_ready : !readyChatProbes.isEmpty))
+    }
+
     struct Capabilities: Decodable {
         let chat, memory_read, worker, move: Bool?
         fileprivate(set) var manage_cli, probe_agents, configure_agents, configure_chat, working_folders: Bool?
@@ -91,6 +112,10 @@ struct HostDevice: Decodable {
 }
 
 struct HostPai: Decodable {
+    let effective_chat_model: EffectiveModel?
+    let setup_status, setup_error: String?
+    var needsSetup: Bool { setup_status != nil && setup_status != "ready" }
+
     enum Availability: String, Decodable {
         case ready, host_offline, host_initializing, storage_unavailable, agent_unavailable, model_unavailable, moving
 
@@ -113,6 +138,7 @@ struct HostPai: Decodable {
     fileprivate(set) var effective_chat: Chat?
 
     private enum CodingKeys: CodingKey {
+        case effective_chat_model, setup_status, setup_error
         case id, name, host_node_id, host_epoch, host_online, online, availability, chat_model, chat, effective_chat
     }
 
@@ -121,6 +147,9 @@ struct HostPai: Decodable {
         id = try c.decode(String.self, forKey: .id)
         name = try c.decode(String.self, forKey: .name)
         host_node_id = try c.decode(String.self, forKey: .host_node_id)
+        effective_chat_model = try c.decodeIfPresent(EffectiveModel.self, forKey: .effective_chat_model)
+        setup_status = try c.decodeIfPresent(String.self, forKey: .setup_status)
+        setup_error = try c.decodeIfPresent(String.self, forKey: .setup_error)
         host_epoch = try c.decode(Int64.self, forKey: .host_epoch)
         host_online = try c.decode(Bool.self, forKey: .host_online)
         online = try c.decode(Bool.self, forKey: .online)
@@ -234,7 +263,8 @@ struct HostSnapshot {
             guard onboarding.stage == .complete, pais[first] != nil else { throw invalid }
         } else {
             guard onboarding.first_session_id == nil, bots.isEmpty,
-                  onboarding.stage == (configured.isEmpty ? .host_required : .first_pai_required) else { throw invalid }
+                  (onboarding.stage == (configured.isEmpty ? .host_required : .first_pai_required) ||
+                   (onboarding.stage == .complete && onboarding.ever_configured)) else { throw invalid }
         }
     }
 }
@@ -312,7 +342,7 @@ struct HostPage: Decodable {
     private var acquisition: (target: String, previous: UUID, expires: ContinuousClock.Instant)?
     private(set) var readingProjection = false
     private var expiration: Task<Void, Never>?
-    enum Arrival: Equatable { case naming(String), detail(String) }
+    enum Arrival: Equatable { case workspace, detail(String) }
     private(set) var arrival: Arrival?
     var waitingForAcquisition: Bool { acquisition != nil && arrival == nil }
     private var connection: UUID?
@@ -323,16 +353,17 @@ struct HostPage: Decodable {
     private var syncing: UUID?
     private var pending = false
 
-    var submitting = false
-    var awaitingFirst = false
-    var pendingWelcome: String?
-    var firstDraft = FirstPaiDraft()
-    var selectedHost: String?
+    var submission: UUID?
+    var pendingPai: String?
+    var offeredCreation = false
+    var memorySummary: ((MemoryScope) -> PaiMemorySummary?)?
     var checking = false
     var hasConfiguredHost: Bool { baseline?.onboarding.ever_configured == true }
     var current: HostSnapshot? { connection != nil && !forceDomains ? baseline : nil }
 
     private func clearProjection() {
+        submission = nil
+        pendingPai = nil
         cancelAcquisition()
         baseline = nil
         cursor = nil
@@ -342,11 +373,8 @@ struct HostPage: Decodable {
         clearProjection()
         self.account = account
         modelWriter = nil
-        selectedHost = nil
-        firstDraft = FirstPaiDraft()
-        awaitingFirst = false
-        pendingWelcome = nil
-        submitting = false
+        offeredCreation = false
+        memorySummary = nil
         checking = false
         syncing = nil
         readingProjection = false
@@ -367,7 +395,7 @@ struct HostPage: Decodable {
 
     fileprivate func acquired(_ target: String, owner: AccountScope, operation: UUID) -> Bool {
         guard account == owner, acquisitionID == operation, acquisition == nil,
-              !firstDraft.pending, HostSnapshot.validNodeID(target) else { return false }
+              submission == nil, HostSnapshot.validNodeID(target) else { return false }
         acquisition = (target, projection, .now + Self.acquisitionLifetime)
         expiration = Task { [weak self] in
             do { try await Task.sleep(for: Self.acquisitionLifetime) } catch { return }
@@ -380,7 +408,7 @@ struct HostPage: Decodable {
     // missing target waits for another event or an explicit read, never a POST.
     func reconcileAcquisition(in workspace: Workspace) {
         guard let request = acquisition else { return }
-        guard request.expires > .now, account?.userID == workspace.account?.user_id, !firstDraft.pending else {
+        guard request.expires > .now, account?.userID == workspace.account?.user_id, submission == nil else {
             cancelAcquisition()
             return
         }
@@ -395,17 +423,10 @@ struct HostPage: Decodable {
             cancelAcquisition()
             return
         }
-        let setup = current.onboarding
-        if let first = setup.first_bot_id {
-            guard workspace.bots.contains(where: { $0.id == first }) else { return }
+        if current.bots.isEmpty {
+            if current.onboarding.ever_configured { arrival = .workspace }
+        } else {
             arrival = .detail(node.node_id)
-        } else if setup.can_create_first, let id = setup.setup_host_node_id,
-                  setup.ready_host_node_ids.contains(id), current.nodes[id]?.owned == true {
-            if let selectedHost, selectedHost != id, !firstDraft.name.isEmpty {
-                cancelAcquisition()
-                return
-            }
-            arrival = .naming(id)
         }
     }
 
@@ -413,10 +434,6 @@ struct HostPage: Decodable {
         arrival = nil
         reconcileAcquisition(in: workspace)
         guard let route = arrival else { return nil }
-        switch route {
-        case .naming(let id): selectedHost = id
-        case .detail: awaitingFirst = false
-        }
         cancelAcquisition()
         return route
     }
@@ -467,7 +484,7 @@ struct HostPage: Decodable {
                 if baseline?.bots[event.resource_id] != nil { memoryGeneration[event.resource_id] = UUID() }
                 return false
             case "bot.created":
-                if awaitingFirst { cursor = nil }
+                cursor = nil
             case "node.deleted":
                 if baseline?.nodes[event.resource_id] != nil { clearProjection() }
                 else if event.resource_id == acquisition?.target { cancelAcquisition() }
@@ -539,14 +556,7 @@ struct HostPage: Decodable {
                         else { throw SkiffError.invalidResponse }
                     }
                     try validate(data, page, since == nil)
-                    if next.onboarding.stage != .complete {
-                        awaitingFirst = true
-                        let targets = next.onboarding.ready_host_node_ids
-                        if !firstDraft.pending, selectedHost.map(targets.contains) != true {
-                            if selectedHost != nil && firstDraft.name.isEmpty { firstDraft = FirstPaiDraft() }
-                            selectedHost = targets.count == 1 ? targets.first : nil
-                        }
-                    }
+                    if !next.bots.isEmpty { offeredCreation = false }
                     baseline = next
                     projection = UUID()
                     updateEntries(next.onboarding)
@@ -629,7 +639,7 @@ extension HostWorkspace {
 
     func canChat(_ id: String) -> Bool {
         // The current grant controls submission. Core decides whether the host can accept it.
-        guard let current, let bot = current.bots[id] else { return false }
+        guard let current, let bot = current.bots[id], !bot.needsSetup else { return false }
         return current.nodes[bot.host_node_id]?.capabilities?.chat == true
     }
 

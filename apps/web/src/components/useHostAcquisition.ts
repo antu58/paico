@@ -12,7 +12,7 @@ type Pending={id:string;before?:HostSnapshot["onboarding"];expires:number};
 // The shell outlives a granted slot. Its visibility may end before the result
 // arrives. Only a newer confirmed projection can authorize the destination.
 export function useHostAcquisition(sync:HostSync|undefined, navigation:object, state:Workspace,
-  hosts:HostSnapshot|undefined, request:()=>void, open:(id:string)=>void, name:(id:string)=>void) {
+  hosts:HostSnapshot|undefined, request:()=>void, open:(id:string)=>void) {
   const [pending,setPending]=useState<Pending>();
   const scope=useMemo(()=>{
     let active=false, intent:Pending|undefined;
@@ -50,11 +50,8 @@ export function useHostAcquisition(sync:HostSync|undefined, navigation:object, s
     if(setup.stage==="complete" && state.bots.some(b=>b.bot_id===setup.first_bot_id)){
       scope.finish();
       open(id);
-    }else if(setup.stage==="first_pai_required" && setup.can_create_first){
-      const target=hosts.nodes.find(n=>n.node_id===setup.setup_host_node_id);
-      if(!target?.owned || !readyForCreation(target))return;
+    }else if(!state.bots.length && !hosts.bots.length && hosts.nodes.some(readyForCreation)){
       scope.finish();
-      name(target.node_id);
     }
   },[scope,pending,state,hosts]);
   return {accept:scope.accept,waiting:!!pending && scope.owns(pending)};

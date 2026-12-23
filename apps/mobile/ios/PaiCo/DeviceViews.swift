@@ -610,7 +610,8 @@ struct NodeDetail: View {
                         }
                     }
 
-                    if let host = display, host.host_attached, host.owned == true, host.hasModelSettings, !node.isCloud {
+                    if let host = display, host.host_attached, host.owned == true, !node.isCloud,
+                       host.hasModelSettings || host.effective_chat_model != nil || host.effective_worker_model != nil {
                         DeviceModelDefaults(host: host)
                     }
 

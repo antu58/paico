@@ -1,104 +1,7 @@
 import SwiftUI
 
-struct PaiMemorySheet: View {
-    @EnvironmentObject private var p: Preferences
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.scenePhase) private var phase
-    let workspace: HostWorkspace
-    let botID: String
-    var entryID: String? = nil
-    let fetch: (String) async throws -> Data
-
-    var body: some View {
-        VStack(spacing: 8) {
-            if let snapshot = workspace.current, let pai = snapshot.bots[botID],
-               snapshot.nodes[pai.host_node_id] != nil {
-                HStack(spacing: 5) {
-                    Text(pai.name).font(.headline).lineLimit(1)
-                    PaiStatus(hosts: workspace, id: botID)
-                }
-                if !pai.host_online {
-                    SkiffEmptyState(title: p.text("工作电脑离线，暂时无法查看记忆", "The computer is offline. Memory is unavailable."),
-                                    symbol: "wifi.slash")
-                } else if phase == .active, let scope = workspace.memoryScope(botID: botID, entryID: entryID) {
-                    MemoryReader { try await workspace.readMemory(scope, using: fetch) }.id(scope)
-                } else {
-                    unavailable
-                }
-            } else {
-                unavailable
-            }
-        }
-        .onChange(of: phase) { _, phase in
-            if phase != .active { workspace.disconnect() }
-        }
-        .transaction { $0.animation = nil }
-        .padding()
-        .frame(maxWidth: .infinity)
-        .navigationTitle(p.text("长期记忆", "Long-term memory"))
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) { SkiffSheetButton(.close) { dismiss() } }
-        }
-        .skiffSheetNavigation()
-    }
-
-    private var unavailable: some View {
-        SkiffEmptyState(title: p.text("暂时无法读取记忆", "Memory is unavailable"), symbol: "lock")
-    }
-}
-
-private struct MemoryReader: View {
-    @EnvironmentObject private var p: Preferences
-    let read: () async throws -> String
-    @State private var text: String?
-    @State private var failed = false
-    @State private var request = UUID()
-
-    var body: some View {
-        VStack {
-            if let text {
-                if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    SkiffEmptyState(title: p.text("还没有长期记忆", "No long-term memory yet"), symbol: "brain")
-                } else {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 12) {
-                            Text(p.text("只读", "Read only")).font(.caption).foregroundStyle(SkiffTheme.muted)
-                            Text(verbatim: text).privacySensitive()
-                        }
-                        .frame(maxWidth: 620, alignment: .leading)
-                    }
-                    .padding(.top, 12)
-                }
-            } else if failed {
-                SkiffEmptyState(title: p.text("暂时无法读取记忆", "Couldn’t read memory"), symbol: "exclamationmark.circle") {
-                    SkiffSecondaryButton(title: p.text("重试", "Retry")) { failed = false }
-                }
-            } else {
-                ProgressView(p.text("正在读取记忆…", "Reading memory…"))
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .task {
-                        let ticket = UUID()
-                        request = ticket
-                        do {
-                            let result = try await read()
-                            if !Task.isCancelled, request == ticket { text = result }
-                        } catch {
-                            if !Task.isCancelled, request == ticket {
-                                request = UUID()
-                                text = nil
-                                failed = true
-                            }
-                        }
-                    }
-            }
-        }
-        .onDisappear {
-            request = UUID()
-            text = nil
-            failed = false
-        }
-    }
+struct PaiMemorySummary: Decodable {
+    @RequiredField var updated_at: String?
 }
 
 extension HostWorkspace {
@@ -156,35 +59,40 @@ struct HostInformation: View {
     @EnvironmentObject private var state: AppState
     let hosts: HostWorkspace
     let id: String
-    @State private var memory = false
+    private var memoryStatus: String {
+        let unavailable = p.text("暂不可用", "Unavailable")
+        guard let current = hosts.current, let pai = current.bots[id] else {
+            return hosts.readFailed ? unavailable : p.text("确认中", "Checking")
+        }
+        guard pai.host_online else { return p.text("设备离线", "Device offline") }
+        guard let scope = hosts.memoryScope(botID: id), let summary = hosts.memorySummary?(scope) else { return unavailable }
+        guard let raw = summary.updated_at else { return p.text("暂无长期记忆", "No memory yet") }
+        let date = Conversation.parseDate(raw)
+        guard date != .distantPast else { return unavailable }
+        return date.formatted(.dateTime.year().month().day().hour().minute().locale(p.locale))
+    }
+
     @State private var editor: HostWorkspace.Configuration?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             if let snapshot = hosts.baseline, let pai = snapshot.bots[id], let node = snapshot.nodes[pai.host_node_id] {
                 HStack(spacing: 8) {
-                    Text(p.text("工作电脑", "Computer")).layoutPriority(1)
+                    Text(p.text("所属设备", "Device")).layoutPriority(1)
                     Spacer(minLength: 0)
                     Text(node.displayName).foregroundStyle(SkiffTheme.muted)
                         .multilineTextAlignment(.trailing)
                 }
                 .font(.subheadline)
-            }
-            if let snapshot = hosts.current, let pai = snapshot.bots[id], let node = snapshot.nodes[pai.host_node_id] {
-                if node.capabilities?.memory_read == true {
-                    Button { memory = true } label: {
-                        HStack {
-                            Text(p.text("长期记忆", "Long-term memory"))
-                            Spacer()
-                            Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(SkiffTheme.weak)
-                        }
-                        .font(.subheadline)
-                        .frame(minHeight: 44).contentShape(Rectangle())
-                    }.buttonStyle(.plain)
+                HStack(spacing: 8) {
+                    Text(p.text("长期记忆", "Long-term memory")).layoutPriority(1)
+                    Spacer(minLength: 0)
+                    Text(memoryStatus).foregroundStyle(SkiffTheme.muted).multilineTextAlignment(.trailing)
                 }
+                .font(.subheadline)
                 let scope = hosts.configuration(id)
-                let summary = pai.effective_chat.map { node.chatSummary($0, chinese: p.chinese) }
-                if node.hasModelSettings || pai.chat_model?.selection != nil {
+                let summary = pai.effective_chat_model?.label(p) ?? pai.effective_chat.map { node.chatSummary($0, chinese: p.chinese) }
+                if node.hasModelSettings || pai.chat_model?.selection != nil || (pai.effective_chat_model != nil && node.readyChatProbes.isEmpty) {
                     ModelSettingRow(host: node, target: .pai(id))
                 } else if scope != nil || summary != nil {
                     Button { editor = scope } label: {
@@ -192,7 +100,7 @@ struct HostInformation: View {
                             Text(p.text("对话模型", "Chat model")).layoutPriority(1)
                             Spacer(minLength: 0)
                             Text(summary ?? p.text("当前选择不可用", "Selection unavailable"))
-                                .foregroundStyle(SkiffTheme.muted).lineLimit(1)
+                                .foregroundStyle(SkiffTheme.muted).multilineTextAlignment(.trailing)
                             if scope != nil {
                                 Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(SkiffTheme.weak)
                             }
@@ -209,14 +117,10 @@ struct HostInformation: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .sheet(isPresented: $memory) {
-            PaiMemorySheet(workspace: hosts, botID: id, fetch: state.readHostMemory)
-        }
         .sheet(item: $editor) { scope in
             HostChatPicker(hosts: hosts, scope: scope)
         }
         .onChange(of: hosts.account) { _, _ in
-            memory = false
             editor = nil
         }
     }

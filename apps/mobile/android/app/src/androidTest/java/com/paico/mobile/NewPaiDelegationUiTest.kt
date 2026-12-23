@@ -14,7 +14,7 @@ class NewPaiDelegationUiTest {
     @get:Rule(order = 0) val storage = TemporaryStorageRule()
     @get:Rule(order = 1) val compose = createAndroidComposeRule<MainActivity>()
 
-    @Test fun createPaiDelegatesToEllaAndRefreshesList() {
+    @Test fun createPaiDirectlyAndRefreshList() {
         val model = ViewModelProvider(compose.activity)[AppModel::class.java]
         compose.waitUntil(10_000) { !model.loading && !model.busy }
         for ((language, appearance) in listOf(Language.zh to Appearance.light, Language.en to Appearance.dark)) {
@@ -32,20 +32,14 @@ class NewPaiDelegationUiTest {
             compose.onNodeWithContentDescription(if (en) "New Pai" else "新建派派").performClick()
             compose.onNodeWithText(if (en) "Create" else "创建").assertIsNotEnabled()
             captureUxScreenshot("new-pai-$scene-dialog")
-            compose.onNode(hasSetTextAction()).performTextInput(description)
+            compose.onNodeWithTag("pai-name").performTextInput(description)
+            compose.onNodeWithText(if (en) "Create" else "创建").assertIsNotEnabled()
+            compose.onNodeWithTag("pai-purpose").performTextInput(description)
             compose.onNodeWithText(if (en) "Create" else "创建").performClick()
-            compose.waitUntil(10_000) { model.selection.bot == "secretary" && model.selection.conversation !in oldIds && model.selection.conversation.isNotBlank() }
+            compose.waitUntil(10_000) { !model.busy && model.workspace.bots.any { it.id !in oldBots && it.id == model.selection.bot } }
             compose.onNodeWithTag("chat-pane").assertIsDisplayed()
             compose.onNodeWithText(if (en) "Create" else "创建").assertDoesNotExist()
-            val sessionId = model.selection.conversation
-            compose.waitUntil(20_000) {
-                model.workspace.bots.any { it.id !in oldBots && it.name == description } &&
-                    model.book.sessions.any { it.id == sessionId && it.messages.any { m -> m.role == "assistant" && m.text.contains(description) } }
-            }
-            val session = model.book.sessions.single { it.id == sessionId }
-            assertEquals(NewPaiDelegation.message(description, en), session.messages.first { it.role == "user" }.text)
-            compose.waitForIdle()
-            compose.onNodeWithText(if (en) "I've created the Pai" else "已为你新建派派", substring = true).assertIsDisplayed()
+            assertEquals(oldIds, model.book.sessions.map { it.id }.toSet())
             captureUxScreenshot("new-pai-$scene-chat")
             val back = compose.onAllNodesWithContentDescription(if (en) "Back to list" else "返回列表")
             if (back.fetchSemanticsNodes().isNotEmpty()) back.onFirst().performClick()

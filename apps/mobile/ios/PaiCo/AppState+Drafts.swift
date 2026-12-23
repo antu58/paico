@@ -35,8 +35,7 @@ extension AppState {
         let accountID: String
         let botID: String
         let draftSessionId: String
-        var isDelegation = false
-        var storageKey: String { isDelegation ? draftSessionId : botID }
+        var storageKey: String { botID }
         let createdAt = Conversation.now()
         var text = DraftText()
         var submitting = false
@@ -171,7 +170,7 @@ extension AppState {
         // keeps the same ID and owner; a late response cannot navigate.
         revision += 1
         if !conversations.contains(where: { $0.id == row.id }) { conversations.append(row) }
-        if !admittedMessage && !draft.isDelegation && !(row.draft_attachments ?? []).isEmpty {
+        if !admittedMessage && !(row.draft_attachments ?? []).isEmpty {
             attachmentShellByBot[row.botID] = row.id
         }
         cancelDraftFocus(for: row.id)

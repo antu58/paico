@@ -2,18 +2,10 @@ package com.paico.mobile
 
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.*
-import com.google.gson.JsonObject
-import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.Lifecycle
-import androidx.test.espresso.Espresso
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Rule
 import org.junit.Test
 
@@ -90,39 +82,6 @@ class HostAccessUiTest {
         shot("disabled")
     }
 
-    @Test fun nameOnly() {
-        var account by mutableStateOf("A")
-        val names = mutableListOf<String>()
-        val gate = CompletableDeferred<Unit>()
-        compose.setContent {
-            Theme(dark = true) {
-                FirstPaiForm(true, account, "id", "Studio PC") {
-                    names += it
-                    gate.await()
-                    if (names.size == 1) error("private diagnostic")
-                }
-            }
-        }
-        val name = compose.onNode(hasSetTextAction())
-        text("Enter a name").assertIsDisplayed()
-        name.performTextInput("  ")
-        text("Create Pai").assertIsNotEnabled()
-        name.performTextReplacement("  Orbit  ")
-        Espresso.closeSoftKeyboard()
-        shot("name")
-        text("Create Pai").performSemanticsAction(SemanticsActions.OnClick) { it(); it() }
-        text("Creating…").assertIsNotEnabled()
-        compose.runOnIdle { assertEquals(listOf("Orbit"), names); gate.complete(Unit) }
-        text("Couldn’t create your Pai. Try again.").assertExists()
-        text("private diagnostic").assertDoesNotExist()
-        text("Create Pai").performClick()
-        text("Creating…").assertIsNotEnabled()
-        compose.runOnIdle { assertEquals(listOf("Orbit", "Orbit"), names) }
-        compose.runOnIdle { account = "B" }
-        text("Enter a name").assertIsDisplayed()
-        text("Create Pai").assertIsNotEnabled()
-    }
-
     private fun host(owner: String) = HostSync(HostAccount("test", owner, 1)).apply {
         foreground(true)
         connectionReady(true)
@@ -171,73 +130,19 @@ class HostAccessUiTest {
         text("Sample").assertDoesNotExist()
     }
 
-    @Test fun privateRead() {
-        var sync by mutableStateOf(host("A").apply { update(false) })
-        var pai by mutableStateOf(first)
-        var visible by mutableStateOf(true)
-        var reads = 0
-        val marker = "late-" + java.util.UUID.randomUUID()
-        val gate = CompletableDeferred<String>()
-        val endpoint = object : Endpoint {
-            override suspend fun request(path: String, method: String, body: JsonObject?): JsonObject {
-                assertEquals("GET", method)
-                assertEquals("/api/v1/bots/$pai/memory", path)
-                val lease = sync.memoryLease(pai, null)!!
-                val value = when (++reads) {
-                    1 -> withContext(NonCancellable) { gate.await() }
-                    2 -> "先写结论"
-                    3 -> error("private diagnostic")
-                    4 -> ""
-                    5 -> marker
-                    else -> "new generation"
-                }
-                return json("host_node_id" to lease.hostId, "host_epoch" to lease.epoch,
-                    "host_revision" to lease.revision, "content" to value)
-            }
-        }
+    @Test fun memorySummaryRequiresLivePermission() {
+        val sync = host("A").apply { update(false) }
+        val client = HostClient(sync, PreviewEndpoint(false),
+            HostExtensions(memorySummary = { json("updated_at" to null) }))
         compose.setContent {
-            val en = sync.account.userId == "B"
-            Theme(dark = en) {
-                if (visible) PaiHostMemory(en, sync, pai, endpoint, back = { visible = false })
-            }
+            Theme(false) { MemorySummaryRow(false, client, sync.baseline!!.bots.getValue(first)) }
         }
-        text("工作电脑离线，暂时无法查看记忆").assertIsDisplayed()
-        compose.runOnIdle { assertEquals(0, reads); sync.update(true) }
-        compose.runOnIdle { assertEquals(1, reads); sync.update(true, moved = true) }
-        text("先写结论").assertIsDisplayed()
-        compose.runOnIdle { gate.complete("stale host") }
-        text("stale host").assertDoesNotExist()
-        text("来自 Home NAS").assertDoesNotExist()
-        shot("memory")
-        compose.runOnIdle { sync.connectionReady(false) }
-        text("先写结论").assertDoesNotExist()
-        compose.runOnIdle { sync.connectionReady(true) }
-        compose.runOnIdle { assertEquals(2, reads); sync.update(true, moved = true) }
-        text("private diagnostic").assertDoesNotExist()
-        text("重试").performClick()
-        text("还没有长期记忆。").assertIsDisplayed()
-        compose.runOnIdle { pai = second }
-        text(marker).assertIsDisplayed()
-        compose.runOnIdle { sync.close(); sync = host("B").apply { update(true) } }
-        text(marker).assertDoesNotExist()
-        text("new generation").assertIsDisplayed()
-        compose.runOnIdle { sync.event(WorkspaceEvent("1", "bot.memory.changed", second, json())) }
-        compose.runOnIdle { assertEquals(7, reads) }
-        compose.activityRule.scenario.moveToState(Lifecycle.State.STARTED)
-        compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
-        text("new generation").assertDoesNotExist()
-        compose.runOnIdle { sync.foreground(true); sync.update(false) }
-        text("The computer is offline. Memory is unavailable.").assertIsDisplayed()
-        shot("offline")
+        text("设备离线").assertIsDisplayed()
         compose.runOnIdle { sync.update(true) }
-        text("new generation").assertIsDisplayed()
-        compose.onNodeWithContentDescription("Back").performClick()
-        text("new generation").assertDoesNotExist()
-        val context = compose.activity
-        assertEquals(EXPECTED_UI_TEST_APP_ID, context.packageName)
-        for (dir in listOf(context.filesDir, context.noBackupFilesDir, context.cacheDir,
-            context.dataDir.resolve("shared_prefs"), context.dataDir.resolve("databases"))) {
-            assertFalse(dir.walkTopDown().filter { it.isFile }.any { it.readText().contains(marker) })
-        }
+        text("暂无").assertIsDisplayed()
+        compose.onNodeWithTag("host-memory").assertHasNoClickAction()
+        compose.runOnIdle { sync.connectionReady(false) }
+        text("暂无").assertDoesNotExist()
+        text("确认中…").assertIsDisplayed()
     }
 }

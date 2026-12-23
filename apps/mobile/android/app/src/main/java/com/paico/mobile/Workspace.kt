@@ -879,6 +879,7 @@ class Repository(
     internal suspend fun tokenUsage(days: Int, zone: String? = systemZone()) =
         objectAt("/me/token-usage?days=$days" + (zone?.let { "&tz=${enc(it)}" } ?: "")).decode<TokenUsage>()
     internal val mcp = McpApi(endpoint)
+    internal val paiDraft = PaiDraft()
     internal val canvas = (endpoint as? AuthClient)?.canvasClient()
     internal val resources = (endpoint as? AuthClient)?.resourceClient() ?: endpoint as? ResourceClient
     private suspend fun request(part: String, method: String = "GET", body: JsonObject? = null) =
@@ -1095,8 +1096,20 @@ class Repository(
     suspend fun save(collection: String, id: String, payload: JsonObject): JsonObject =
         objectAt(target(collection, id), if (id.isBlank()) "POST" else "PATCH", payload)
     suspend fun delete(collection: String, id: String) { request(target(collection, id), "DELETE") }
-    suspend fun createMember(description: String): Bot =
-        Bot.from(objectAt("/bots", "POST", json("description" to description)))
+    internal suspend fun createMember(host: String): String {
+        val result = objectAt("/bots", "POST", paiDraft.request(host))
+        val id = result.str("id")
+        require((id.matches(hostRecordId) || endpoint is PreviewEndpoint && id.isNotBlank()) &&
+            result.str("setup_status") in setOf("initializing", "ready", "failed") &&
+            result.str("host_node_id", host) == host)
+        paiDraft.reset()
+        return id
+    }
+
+    internal suspend fun retrySetup(id: String) {
+        require(id.matches(hostRecordId))
+        request("/bots/$id/retry-setup", "POST")
+    }
     suspend fun saveBot(bot: Bot, before: Bot?): String {
         require(bot.id.isNotBlank())
         val payload = JsonObject()
@@ -1112,11 +1125,11 @@ class Repository(
         request("/bots/${enc(id)}/skills/${enc(skill)}", "DELETE")
     }
     suspend fun deleteBot(bot: Bot) {
-        require(!bot.protected)
+        require(bot.id.isNotBlank())
         delete("bots", bot.id)
     }
     suspend fun deleteBotAsync(bot: Bot) {
-        require(!bot.protected)
+        require(endpoint is PreviewEndpoint && bot.id.isNotBlank())
         val reply = objectAt("/bots/${enc(bot.id)}?async=1", "DELETE")
         check(reply.str("status") == "accepted")
     }

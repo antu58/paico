@@ -86,10 +86,6 @@ import kotlinx.coroutines.launch
 @Composable
 internal fun BotScreen(model: AppModel, wide: Boolean, dual: WorkspaceFold? = null) {
     val hosts = model.hosts
-    if (hosts != null && model.workspace.bots.isEmpty()) {
-        HostFirst(model, hosts)
-        return
-    }
     val restoredRealText = rememberSaveable(model.workspace.account?.subject,
         saver = listSaver<List<String>, String>(save = { model.exportRealComposerText() }, restore = { it })) {
         emptyList<String>()
@@ -101,7 +97,11 @@ internal fun BotScreen(model: AppModel, wide: Boolean, dual: WorkspaceFold? = nu
     val pushNavigation = model.pushNavigationVersion
     var detailsMemberId by rememberSaveable(pushNavigation) { mutableStateOf("") }
     var wideProfileVisible by remember(pushNavigation) { mutableStateOf(false) }
-    var createMember by rememberSaveable(pushNavigation) { mutableStateOf(false) }
+    var createMember by remember(hosts, pushNavigation) { mutableStateOf(false) }
+    fun startCreation() {
+        hosts?.prompted = true
+        createMember = true
+    }
     var pendingDelete by remember(pushNavigation) { mutableStateOf<Conversation?>(null) }
     var pendingCloseTab by remember(pushNavigation) { mutableStateOf<Selection?>(null) }
     var deleteMember by remember(pushNavigation) { mutableStateOf<Bot?>(null) }
@@ -130,6 +130,10 @@ internal fun BotScreen(model: AppModel, wide: Boolean, dual: WorkspaceFold? = nu
     val bot = model.workspace.bots.find { it.id == model.selection.bot }
     val detailMember = model.workspace.bots.find { it.id == detailsMemberId }
     val details = detailMember != null
+    LaunchedEffect(details, bot?.id) {
+        if (!details) detailsMemberId = ""
+        if (bot == null) phoneChat = false
+    }
     val realConversation = model.book.sessions.find { it.id == model.selection.conversation && it.botId == bot?.id }
     val conversation = realConversation ?: model.draftRow(model.selection)
     fun open(id: String, session: String) {
@@ -141,7 +145,7 @@ internal fun BotScreen(model: AppModel, wide: Boolean, dual: WorkspaceFold? = nu
     LaunchedEffect(wide, bot?.id) {
         if (wide) {
             phoneChat = bot != null
-            if (detailsMemberId.isNotBlank()) detailsMemberId = bot?.id.orEmpty()
+            if (details) detailsMemberId = bot?.id.orEmpty()
         }
     }
     val chatVisible = (wide || phoneChat) && bot != null
@@ -174,7 +178,7 @@ internal fun BotScreen(model: AppModel, wide: Boolean, dual: WorkspaceFold? = nu
         BackHandler(overlay) { drawer = false }
         val members = @Composable {
             MemberList(
-                model, wide, open = ::open, create = { createMember = true }, listState = membersState,
+                model, wide, open = ::open, create = ::startCreation, listState = membersState,
                 collapse = if (!wide || bot == null) null else ({ if (pinned) collapsed = true else drawer = false }),
                 onRing = { id, visible -> if (visible) visibleRing = id else if (visibleRing == id) visibleRing = null }
             )
@@ -235,7 +239,7 @@ internal fun BotScreen(model: AppModel, wide: Boolean, dual: WorkspaceFold? = nu
                     }
                 }
             } else if ((wide || phoneChat) && !details) {
-                if (wide && model.workspace.bots.isEmpty()) EmptyPais(model, Modifier.weight(1f))
+                if (wide && model.workspace.bots.isEmpty()) EmptyPais(model, Modifier.weight(1f), ::startCreation)
                 else EmptyState(model.t("选择或新建派派", "Choose or create a Pai"), Modifier.weight(1f))
             }
         }
@@ -254,27 +258,20 @@ internal fun BotScreen(model: AppModel, wide: Boolean, dual: WorkspaceFold? = nu
             )
         }
     }
-    if (createMember) {
-        var description by rememberSaveable { mutableStateOf("") }
-        FormDialog(
-            model, model.t("新建派派", "New Pai"), { createMember = false }, description.isNotBlank(),
-            saveLabel = model.t("创建", "Create"), save = {
-                createMember = false
-                model.createMember(description.trim())
-            }
-        ) {
-            LinearInput(
-                description, { description = it }, Modifier.fillMaxWidth(), minLines = 4, maxLines = 7,
-                placeholder = {
-                    Text(
-                        model.t(
-                            "描述你想创建什么样的派派，例如：帮我做全栈开发和排查线上部署",
-                            "Describe the Pai you want to create, e.g., full-stack development and deployment debugging"
-                        ),
-                        color = linear.secondary
-                    )
-                }
-            )
+    val waiting = hosts?.waitingFor
+    when {
+        createMember -> PaiForm(model) { createMember = false }
+        hosts != null && waiting != null -> PaiSetupDialog(model, hosts, waiting)
+        hosts != null && !hosts.prompted && deleteMember == null && !model.busy &&
+            model.workspace.bots.isEmpty() && hosts.sync.current?.bots?.isEmpty() == true -> {
+            fun skip() { hosts.prompted = true }
+            LinearDialog(onDismissRequest = ::skip,
+                title = { Text(model.t("新建一位派派？", "Create a Pai?")) },
+                text = { Text(model.t("告诉派派你需要它做什么，随时开始对话。", "Tell your Pai what you need and start a conversation.")) },
+                confirmButton = { LinearPrimaryButton(::startCreation, Modifier.testTag("pai-guide-create")) {
+                    Text(model.t("新建派派", "New Pai"))
+                } },
+                dismissButton = { LinearTextButton(::skip) { Text(model.t("暂不", "Not now")) } })
         }
     }
     pendingCloseTab?.let { tab ->
@@ -318,7 +315,13 @@ internal fun BotScreen(model: AppModel, wide: Boolean, dual: WorkspaceFold? = nu
         )
     }
     deleteMember?.let { member ->
-        DeleteMemberDialog(model, member, close = { deleteMember = null }, deleted = {
+        if (!model.busy && model.workspace.bots.none { it.id == member.id && it.name == member.name }) {
+            LaunchedEffect(member.id) {
+                deleteMember = null
+                phoneChat = false
+                detailsMemberId = ""
+            }
+        } else DeleteMemberDialog(model, member, close = { deleteMember = null }, deleted = {
             phoneChat = false
             detailsMemberId = ""
         })
@@ -337,8 +340,12 @@ private val SidebarSlot = 48.dp
 private val SidebarLeadingInset = 8.dp
 
 @Composable
-private fun EmptyPais(model: AppModel, modifier: Modifier) {
-    RiverEmpty(model, River.Call, model.t("还没有派派", "No Pais yet"), modifier.testTag("member-list-empty"))
+private fun EmptyPais(model: AppModel, modifier: Modifier, create: () -> Unit) {
+    RiverEmpty(model, River.Call, model.t("还没有派派", "No Pais yet"), modifier.testTag("member-list-empty")) {
+        LinearTextButton(create, Modifier.testTag("empty-new-pai"), enabled = !model.busy) {
+            Text(model.t("新建派派", "New Pai"))
+        }
+    }
 }
 
 @Composable
@@ -365,7 +372,7 @@ private fun MemberList(
             if (collapse != null) ConversationListToggle(model, true, collapse)
         })
         if (model.workspace.bots.isEmpty()) {
-            if (!wide) EmptyPais(model, Modifier.weight(1f))
+            if (!wide) EmptyPais(model, Modifier.weight(1f), create)
         } else {
             LazyColumn(
                 Modifier.weight(1f).fillMaxWidth().testTag("member-list"),
@@ -374,7 +381,9 @@ private fun MemberList(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 items(model.workspace.bots.sortedByDescending { it.kind == "secretary" }, key = { it.id }) { member ->
-                    val sessions = model.conversationRows(member.id, sidebar = true, wide = wide)
+                    val setup = model.hosts?.sync?.baseline?.bots?.get(member.id)?.setupStatus
+                    val preparing = setup != null && setup != "ready"
+                    val sessions = if (preparing) emptyList() else model.conversationRows(member.id, sidebar = true, wide = wide)
                     val deleting = member.deletingAt.isNotEmpty()
                     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Row(
@@ -391,7 +400,8 @@ private fun MemberList(
                                         onClickLabel = if (first != null) model.t("打开首个会话", "Open first conversation")
                                             else model.t("开启新会话", "New conversation")
                                     ) {
-                                        if (first != null) open(member.id, first.id) else model.openNewConversation(member.id)
+                                        if (preparing) open(member.id, "")
+                                        else if (first != null) open(member.id, first.id) else model.openNewConversation(member.id)
                                     }
                                     .padding(start = SidebarLeadingInset, top = 4.dp, bottom = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically
@@ -403,6 +413,12 @@ private fun MemberList(
                                     style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp, fontWeight = FontWeight.Normal),
                                     color = linear.paiHeading, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 HostLabel(model, member.id, Modifier.padding(start = 5.dp))
+                            }
+                            if (preparing) {
+                                Text(if (setup == "failed") model.t("配置失败", "Setup failed") else model.t("配置中", "Setting up"),
+                                    Modifier.padding(end = 8.dp), style = MaterialTheme.typography.labelSmall,
+                                    color = if (setup == "failed") linear.danger else linear.secondary)
+                                return@Row
                             }
                             val penTint = if (deleting) linear.weak.copy(alpha = 0.45f) else linear.secondary
                             Box(
@@ -579,6 +595,18 @@ private fun Chat(
     model: AppModel, member: Bot, conversation: Conversation?, wide: Boolean, onBack: (() -> Unit)?,
     onDetails: () -> Unit, details: Boolean, profileVisible: Boolean
 ) {
+    val client = model.hosts
+    val setup = client?.sync?.baseline?.bots?.get(member.id)
+    if (client != null && setup?.setupStatus != null && setup.setupStatus != "ready") {
+        Column(Modifier.fillMaxSize()) {
+            if (!wide) PageTopBar(model, model.memberName(member), back = onBack)
+            if (client.waitingFor != member.id) PaiSetup(model, client, setup)
+            if (!wide) LinearTextButton(onDetails, Modifier.align(Alignment.CenterHorizontally)) {
+                Text(model.t("详情", "Details"))
+            }
+        }
+        return
+    }
     val hasDraft = model.hasDraftContent(model.selection)
     val pending = model.draftRow(model.selection) != null || model.pendingNewChat(member.id) == model.selection
     val drafts = model.drafts(conversation?.id.orEmpty())
@@ -1172,11 +1200,6 @@ private fun MemberDetails(
         onDispose { onInfoVisibility(false) }
     }
     val client = model.hosts
-    var memory by remember(member.id, client, model.selection) { mutableStateOf(false) }
-    if (memory && client != null) {
-        PaiHostMemory(model.display.english(), client.sync, member.id, client.endpoint, back = { memory = false })
-        return
-    }
     var addSkill by remember(member.id) { mutableStateOf(false) }
     val (conversationScroll, infoScroll) = key(member.id) { rememberScrollState() to rememberScrollState() }
     Column(
@@ -1205,7 +1228,7 @@ private fun MemberDetails(
             Column(
                 Modifier.fillMaxWidth().weight(1f)
                     .verticalScroll(if (info) infoScroll else conversationScroll)
-                    .padding(if (info) 14.dp else 8.dp),
+                    .padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(if (info) 14.dp else 0.dp)
             ) {
                 if (!info) {
@@ -1222,7 +1245,7 @@ private fun MemberDetails(
                     ProfileCard { MemberProfileFields(model, member, deleteMember) }
                     ProfileCard {
                         if (client != null) {
-                            HostInfo(model, client, member.id) { memory = true }
+                            HostInfo(model, client, member.id)
                         }
                         MemberAddRow(model.t("技能", "Skills"), { PageGlyph(Page.Skills, 20.dp, linear.ink) }) {
                             MemberAddButton(model, model.t("添加技能", "Add skills"), "add-member-skills", !model.busy) { addSkill = true }
@@ -1234,7 +1257,7 @@ private fun MemberDetails(
                 } else {
                     MemberProfileFields(model, member, deleteMember)
                     HorizontalDivider(color = linear.border)
-                    if (client != null) HostInfo(model, client, member.id) { memory = true }
+                    if (client != null) HostInfo(model, client, member.id)
                     MemberConnectors(model, member)
                     HorizontalDivider(color = linear.border)
                     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {

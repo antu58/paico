@@ -1,6 +1,5 @@
 import {beforeEach,expect,it,vi} from "vitest";
 import vectors from "../../../../packages/protocol/testdata/host-v1/http.json";
-import errors from "../../../../packages/protocol/testdata/host-v1/errors.json";
 import {hostCommands,choices,validHostChoice,validName} from "./hostCommands";
 import {decodeHosts} from "./hostSnapshot";
 
@@ -10,32 +9,37 @@ const signal=new AbortController().signal;
 const reply=({body,status}:{body:unknown;status:number})=>fetcher.mockResolvedValueOnce(Response.json(body,{status}));
 beforeEach(()=>{fetcher.mockReset();});
 
-it("uses the same two fields for a first creation and only confirms ambiguous results",async()=>{
-  const command=hostCommands("",()=>decodeHosts(vectors.first.body));
-  for(const response of [vectors.create_first,vectors.replay_first,errors.find(e=>e.body.code==="FIRST_PAI_EXISTS")!,{status:503,body:{}}]){
-    reply(response);
-    expect(await command.first(" 小禾 ","desk-1",signal)).toBe("confirm");
-    const [url,init,retry]=fetcher.mock.lastCall!;
-    expect(url).toBe(vectors.create_first.path);
-    expect(JSON.parse(init.body)).toEqual(vectors.create_first.request);
-    expect(retry).toBe(false);
+const input={name:"小禾",purpose:"整理资料",host_node_id:"desk-1",idempotency_key:"one"};
+
+it("uses a single idempotent endpoint and requires a setup receipt for first and subsequent Pai",async()=>{
+  const state=decodeHosts(vectors.complete.body);
+  const command=hostCommands("",()=>state);
+  for(const avatar of ["mascot:design",undefined]){
+    if(!avatar){state.bots=[];state.onboarding=decodeHosts(vectors.first.body).onboarding;}
+    reply({status:201,body:{...vectors.bot.body,setup_status:"initializing"}});
+    expect(await command.create({...input,avatar},signal)).toEqual({id:vectors.bot.body.id,status:"initializing"});
+    const [url,init,replay]=fetcher.mock.lastCall!;
+    expect(url).toBe("/api/v1/bots");
+    expect(JSON.parse(init.body)).toStrictEqual(avatar ? {...input,avatar} : input);
+    expect(replay).toBe(false);
   }
-  expect(await command.first("name","other",signal)).toBe("rejected");
-  expect(fetcher).toHaveBeenCalledTimes(4);
+  reply(vectors.create_pai);
+  await expect(command.create(input,signal)).rejects.toThrow();
   expect(validName("😀".repeat(60))).toBe(true);
-  for(const input of [" ","x\ny","a".repeat(61)])expect(validName(input)).toBe(false);
+  for(const name of [" ","x\ny","a".repeat(61)])expect(validName(name)).toBe(false);
 });
 
-it("unlocks only explicit validation and host rejections, never a timeout",async()=>{
-  const command=hostCommands("",()=>decodeHosts(vectors.first.body));
-  reply({status:409,body:{code:"HOST_AGENT_UNAVAILABLE"}});
-  expect(await command.first("小禾","desk-1",signal)).toBe("agent_unavailable");
-  reply({status:503,body:{code:"HOST_AGENT_UNAVAILABLE"}});
-  expect(await command.first("小禾","desk-1",signal)).toBe("confirm");
-  for(const code of ["HOST_NOT_FOUND","HOST_UNSUPPORTED","PAI_HOST_OFFLINE","HOST_AGENT_UNAVAILABLE","INVALID_INPUT","HOST_TIMEOUT"]) {
-    reply(errors.find(e=>e.body.code===code)!);
-    expect(await command.first("小禾","desk-1",signal)).toBe(code==="HOST_TIMEOUT"?"confirm":code==="HOST_AGENT_UNAVAILABLE"?"agent_unavailable":"rejected");
-  }
+it("only retries failed setup on the original Pai and never posts a second creation",async()=>{
+  const state=decodeHosts(vectors.complete.body);
+  const command=hostCommands("",()=>state),bot=state.bots[0];
+  await expect(command.retrySetup(bot.id,signal)).rejects.toThrow();
+  bot.setup_status="failed";
+  reply({status:202,body:{}});
+  await command.retrySetup(bot.id,signal);
+  expect(fetcher.mock.lastCall!.slice(0,2)).toEqual(["/api/v1/bots/"+bot.id+"/retry-setup",expect.objectContaining({method:"POST",body:undefined})]);
+  state.nodes[0].ready_for_bots=false;
+  await expect(command.retrySetup(bot.id,signal)).rejects.toThrow();
+  expect(fetcher).toHaveBeenCalledOnce();
 });
 
 it("checks current permission, epoch, revision and supported models before writing",async()=>{
@@ -79,42 +83,19 @@ it("requires a known effort only for an explicitly selected adjustable model",()
   expect(validHostChoice(engines,choice)).toBe(false);
 });
 
-it("reads the winning Pai's existing sessions without creating a replacement",async()=>{
-  const command=hostCommands("",()=>decodeHosts(vectors.complete.body));
-  reply(vectors.sessions);
-  expect(await command.sessions(vectors.bot.body.id,signal)).toEqual([vectors.create_first.body.session_id]);
-  expect(fetcher.mock.lastCall![0]).toBe(vectors.sessions.path);
-  expect(fetcher.mock.lastCall![1].method).toBe("GET");
-});
-
-it("rejects a worker-only probe even if a detailed host still advertises readiness",async()=>{
-  const state=decodeHosts(vectors.first.body);
-  const node=decodeHosts(vectors.complete.body).nodes[0];
-  state.nodes=[node];
+it("respects explicit false, denies missing permissions, and requires no ordinary agent on cloud",async()=>{
+  const state=decodeHosts(vectors.complete.body);
   const command=hostCommands("",()=>state);
-  node.agent_probes[0].supports_chat=false;
-  expect(await command.first("小禾",node.node_id,signal)).toBe("rejected");
-  expect(fetcher).not.toHaveBeenCalled();
-  node.agent_probes[0].supports_chat=true;
-  node.capabilities.configure_chat=false;
-  reply(vectors.create_first);
-  expect(await command.first("小禾",node.node_id,signal)).toBe("confirm");
-  expect(fetcher).toHaveBeenCalledOnce();
-});
-
-it("includes a chosen avatar in first and later creation only when provided",async()=>{
-  const first=hostCommands("",()=>decodeHosts(vectors.first.body));
-  const later=hostCommands("",()=>decodeHosts(vectors.complete.body));
-  const avatar="mascot:design";
-  reply(vectors.create_first);
-  await first.first("小禾","desk-1",signal,avatar);
-  expect(JSON.parse(fetcher.mock.lastCall![1].body)).toEqual({...vectors.create_first.request,avatar});
-  for(const selected of [undefined, avatar]){
-    reply(vectors.create_pai);
-    await later.create("小雨","desk-1",signal,selected);
-    const expected=vectors.create_pai.request;
-    expect(JSON.parse(fetcher.mock.lastCall![1].body)).toEqual(selected ? {...expected,avatar} : expected);
+  const node=state.nodes[0];
+  for(const patch of [{owned:false},{capabilities:{...node.capabilities,chat:false}},{ready_for_bots:false},{has_configured_agent:false},{agent_probes:[]},{online:false}]){
+    state.nodes=[{...node,...patch}];
+    await expect(command.create(input,signal)).rejects.toThrow();
   }
+  state.nodes=[{...node,is_cloud_pc:true,has_configured_agent:false,agents:[],agent_probes:[]}];
+  await expect(command.create({...input,purpose:" "},signal)).rejects.toThrow();
+  expect(fetcher).not.toHaveBeenCalled();
+  reply({status:200,body:{...vectors.bot.body,setup_status:"ready"}});
+  expect((await command.create(input,signal)).status).toBe("ready");
 });
 
 it("writes just one device default, verifies the receipt and refuses stale or unsupported writes",async()=>{

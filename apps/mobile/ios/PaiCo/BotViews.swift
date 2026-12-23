@@ -3,78 +3,6 @@ import Combine
 import PhotosUI
 import UniformTypeIdentifiers
 
-struct MemberCreateView: View {
-    @EnvironmentObject private var p: Preferences
-    @EnvironmentObject private var state: AppState
-    var onSaved: () -> Void
-    @State private var description = ""
-    @FocusState private var focused: Bool
-
-    private var canCreate: Bool {
-        !state.busy && !description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
-
-    private func submit() {
-        guard canCreate else { return }
-        let value = description.trimmingCharacters(in: .whitespacesAndNewlines)
-        focused = false
-        onSaved()
-        Task { await state.createMember(description: value) }
-    }
-
-    var body: some View {
-        VStack(spacing: 0) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    ZStack(alignment: .topLeading) {
-                        if description.isEmpty {
-                            Text(p.text("描述你想创建什么样的派派，例如：帮我做全栈开发和排查线上部署",
-                                        "Describe the Pai you want to create, e.g., full-stack development and deployment debugging"))
-                                .font(.system(size: 14))
-                                .foregroundStyle(SkiffTheme.weak)
-                                .padding(.horizontal, 13)
-                                .padding(.vertical, 14)
-                                .allowsHitTesting(false)
-                        }
-                        TextEditor(text: $description)
-                            .font(.system(size: 14))
-                            .foregroundStyle(SkiffTheme.ink)
-                            .scrollContentBackground(.hidden)
-                            .padding(8)
-                            .frame(minHeight: 130)
-                            .focused($focused)
-                            .accessibilityIdentifier("skiff-member-description")
-                    }
-                    .background(SkiffTheme.input, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .strokeBorder(focused ? SkiffTheme.lineStrong : SkiffTheme.line, lineWidth: 1)
-                            .allowsHitTesting(false)
-                    }
-                }
-                .padding(18)
-            }
-            .scrollDismissesKeyboard(.interactively)
-        }
-        .navigationTitle(p.text("新建派派", "New Pai"))
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .cancellationAction) {
-                SkiffSheetButton(.cancel, action: onSaved)
-                    .disabled(state.busy)
-            }
-            ToolbarItem(placement: .confirmationAction) {
-                SkiffSheetButton(.confirm(p.text("创建", "Create")), busy: state.busy) {
-                    submit()
-                }
-                .disabled(!canCreate)
-            }
-        }
-        .skiffSheetNavigation()
-        .onAppear { focused = true }
-    }
-}
-
 struct ChatEmptyGuide: View {
     @EnvironmentObject private var p: Preferences
     var bot: Bot? = nil
@@ -3334,17 +3262,17 @@ struct BotPanel: View {
     init(bot: Bot, selectedSession: String?, choose: @escaping (String) -> Void, initialInformation: Bool = true, requestDeletion: ((Bot) -> Void)? = nil) {
         self.bot = bot; self.selectedSession = selectedSession; self.choose = choose; self.requestDeletion = requestDeletion
         _information = State(initialValue: initialInformation)
-        _topSession = State(initialValue: selectedSession)
     }
     @State private var deleting: Conversation?
     var current: Bot { state.workspace.bots.first(where: { $0.id == bot.id }) ?? bot }
 
     var body: some View {
         VStack(spacing: 0) {
-            SkiffSegmentedControl(options: [
-                (true, p.text("信息", "Information")),
-                (false, p.text("会话记录", "Chat history"))
-            ], selection: $information)
+            Picker(p.text("派派详情", "Pai Details"), selection: $information) {
+                Text(p.text("信息", "Information")).tag(true)
+                Text(p.text("会话记录", "Chat history")).tag(false)
+            }
+            .pickerStyle(.segmented)
             .padding(.horizontal, 16)
             .padding(.vertical, 4)
             .accessibilityElement(children: .contain)
@@ -3364,6 +3292,7 @@ struct BotPanel: View {
                 }
             }
         }
+        .background(ProfileStyle.canvas)
         .alert(p.text("删除会话？", "Delete conversation?"), isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), presenting: deleting) { session in
             Button(p.text("删除", "Delete"), role: .destructive) { Task { await state.deleteConversation(session) } }
             Button(p.text("取消", "Cancel"), role: .cancel) {}
@@ -3372,38 +3301,41 @@ struct BotPanel: View {
         }
     }
 
-    @State private var topSession: String?
     private func history(_ rows: [Conversation]) -> some View {
-        ScrollView {
-            LazyVStack(spacing: 0) {
-                ForEach(rows) { session in
-                    let isSelected = selectedSession == session.id
-                    Button { state.revealConversation(session.id); choose(session.id) } label: {
-                        SessionLabel(conversation: session, selected: isSelected)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 10)
-                            .frame(minHeight: 48)
-                            .contentShape(Rectangle())
+        ScrollViewReader { reader in
+            ScrollView {
+                LazyVStack(spacing: 0) {
+                    ForEach(rows) { session in
+                        let isSelected = selectedSession == session.id
+                        Button { state.revealConversation(session.id); choose(session.id) } label: {
+                            SessionLabel(conversation: session, selected: isSelected)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 10)
+                                .frame(minHeight: 48)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(isSelected ? .isSelected : [])
+                        .accessibilityIdentifier("skiff-history-session-" + session.id)
+                        .background(isSelected ? SkiffTheme.selectionBg.opacity(0.55) : Color.clear,
+                                    in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .overlay(alignment: .bottom) {
+                            if session.id != rows.last?.id { SkiffHairlineDivider().padding(.horizontal, 10) }
+                        }
+                        .contextMenu { historyActions(session) }
+                        .accessibilityActions { historyActions(session) }
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(isSelected ? .isSelected : [])
-                    .accessibilityIdentifier("skiff-history-session-" + session.id)
-                    .background(isSelected ? SkiffTheme.selectionBg.opacity(0.55) : Color.clear,
-                                in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .overlay(alignment: .bottom) {
-                        if session.id != rows.last?.id { SkiffHairlineDivider().padding(.horizontal, 10) }
-                    }
-                    .contextMenu { historyActions(session) }
-                    .accessibilityActions { historyActions(session) }
                 }
+                .frame(maxWidth: .infinity)
+                .padding(4)
+                .background(ProfileStyle.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
             }
-            .scrollTargetLayout()
-            .padding(4)
-            .background(ProfileStyle.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
+            .onAppear {
+                if let selectedSession { reader.scrollTo(selectedSession, anchor: .top) }
+            }
         }
-        .scrollPosition(id: $topSession)
     }
 
     private func requestDelete(_ session: Conversation) {
@@ -3542,20 +3474,23 @@ final class MemberDeletionConfirmation: ObservableObject {
     var prompt: String { chinese ? "请在下方输入「\(phrase)」以确认删除" : "Type \"\(phrase)\" below to confirm" }
     var impact: String {
         chinese
-            ? "删除后将永久清空该派派的全部记忆与配置、全部历史会话、会话内上传的图片与文件，以及派派连接器。此操作不可撤销。"
-            : "Permanently removes all memory and settings, conversation history, uploaded chat images and files, and connectors for this Pai. This action cannot be undone."
+            ? "该派派的会话、上传的附件、配置、连接器及由它执行的定时任务将一并删除。此操作不可撤销。"
+            : "This will delete this Pai’s chats, uploaded attachments, settings, connectors and the scheduled tasks it runs. This action cannot be undone."
     }
     var canDelete: Bool { accepts(input) }
     func accepts(_ candidate: String) -> Bool {
-        !bot.protected && (phase == .waiting || phase == .failed) &&
+        (phase == .waiting || phase == .failed) &&
             candidate.trimmingCharacters(in: .whitespacesAndNewlines) == phrase.trimmingCharacters(in: .whitespacesAndNewlines)
     }
     var deletingTitle: String { chinese ? "正在删除「\(bot.name)」…" : "Deleting \"\(bot.name)\"…" }
     var completedTitle: String { chinese ? "已受理" : "Accepted" }
     func confirm(in state: AppState) async -> Bool {
         guard canDelete, !state.busy else { return false }
+        let owner = state.hosts?.account
         phase = .deleting; failure = nil
-        if await state.deleteBot(bot) {
+        let deleted = await state.deleteBot(bot)
+        guard state.hosts?.account == owner else { return false }
+        if deleted {
             phase = .completed
             return true
         }
@@ -3685,12 +3620,12 @@ struct MemberInformation: View {
         Menu {
             Button(p.text("修改名称", "Rename"), systemImage: "pencil") { editField = .name }
             Button(p.text("编辑简介", "Edit summary"), systemImage: "text.alignleft") { editField = .summary }
-            if !bot.protected {
-                Divider()
-                Button(p.text("删除", "Delete"), systemImage: "trash", role: .destructive) {
-                    if let requestDeletion { requestDeletion(bot) } else { state.memberDeletionRequest = bot }
-                }.accessibilityIdentifier("skiff-member-delete")
+            Divider()
+            Button(p.text("删除", "Delete"), systemImage: "trash", role: .destructive) {
+                if let requestDeletion { requestDeletion(bot) } else { state.memberDeletionRequest = bot }
             }
+            .disabled(state.hosts != nil && state.hosts?.current?.bots[bot.id] == nil)
+            .accessibilityIdentifier("skiff-member-delete")
         } label: {
             Image(systemName: "ellipsis")
         }
@@ -3777,7 +3712,7 @@ struct MemberInformation: View {
         }
     }
 
-    private var phoneInformation: some View {
+    private var informationGroups: some View {
         VStack(alignment: .leading, spacing: 16) {
             ProfileGroup {
                 profile.padding(.horizontal, 16).padding(.vertical, 18)
@@ -3804,42 +3739,7 @@ struct MemberInformation: View {
 
     var body: some View {
         ScrollView {
-            if phone {
-                phoneInformation
-            } else {
-                VStack(alignment: .leading, spacing: 18) {
-                    SkiffCard { profile }
-
-                    // Connectors
-                    MemberConnectorSection(presentation: connectorPresentation, botID: bot.id)
-
-                    if let hosts = state.hosts {
-                        HostInformation(hosts: hosts, id: bot.id).id(bot.id)
-                    }
-                    // Skills
-                    VStack(alignment: .leading, spacing: 8) {
-                        SkiffSectionHeader(p.text("技能", "Skills")) {
-                            Button { addSkill = true } label: {
-                                Image(systemName: "plus")
-                                    .font(.system(size: 12, weight: .semibold))
-                                    .foregroundStyle(SkiffTheme.muted)
-                                    .frame(width: 24, height: 24)
-                                    .background(SkiffTheme.card, in: Circle())
-                                    .overlay { Circle().strokeBorder(SkiffTheme.line, lineWidth: 1) }
-                                    .frame(width: 44, height: 44, alignment: .trailing)
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(p.text("添加技能", "Add skills"))
-                            .accessibilityIdentifier("skiff-member-add-skills")
-                            .padding(.trailing, 12)
-                            .disabled(state.busy)
-                        }
-                        SkiffGroupedCard { skillRows }
-                    }
-                }
-                .padding(14)
-            }
+            informationGroups
         }
         .accessibilityIdentifier("skiff-member-info-scroll")
         .toolbar {

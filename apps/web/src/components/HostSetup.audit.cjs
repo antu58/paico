@@ -42,17 +42,7 @@ async function audit(electron, origin) {
       assert.doesNotMatch(await page.locator(".host-step").innerText(), /安装|install/i);
       await shot((electron?"":"chrome-")+(skip ? "optional" : "required"));
     }
-    if (electron) {
-      await page.setViewportSize({width:960,height:720});
-      await page.goto(origin+"/?scene=memory&en&dark");
-      await page.locator(".pai-memory").waitFor();
-      await shot("desktop-memory");
-      await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
-      await page.getByText("Memory is currently unavailable.").waitFor();
-      assert.equal(await page.locator(".pai-memory").count(), 0);
-      await shot("desktop-memory-hidden");
-      return;
-    }
+    if (electron) return;
     for (const wide of [true,false]) {
       const suffix = wide ? "" : "&dark&en";
       const size = wide ? "wide" : "phone";
@@ -73,16 +63,6 @@ async function audit(electron, origin) {
       await shot(size+"-instructions");
       await page.keyboard.press("Escape");
       await page.getByRole("dialog").waitFor({state:"detached"});
-      await page.goto(origin+"/?scene=name"+suffix);
-      const input = page.getByRole("textbox");
-      await input.fill("星辉");
-      await input.press("Enter");
-      await page.getByRole("alert").waitFor();
-      assert.equal(await input.inputValue(), "星辉");
-      await shot(size+"-name");
-      await page.goto(origin+"/?scene=memory"+suffix+(wide?"":"&offline"));
-      await page.locator(wide ? ".pai-memory" : "dialog [role=status]").waitFor();
-      await shot(size+"-memory");
       await page.goto(origin+"/?scene=destination"+suffix);
       await page.locator(".profile-card select").first().waitFor();
       assert.equal(await page.locator(".profile-card select").count(), 2);

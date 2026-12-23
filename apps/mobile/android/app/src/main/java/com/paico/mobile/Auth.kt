@@ -51,6 +51,9 @@ internal fun JsonObject.str(key: String, fallback: String = ""): String =
     get(key)?.takeUnless { it.isJsonNull }?.takeIf { it.isJsonPrimitive }?.asString ?: fallback
 internal fun JsonObject.rows(key: String): List<JsonObject> =
     get(key)?.takeIf { it.isJsonArray }?.asJsonArray?.map { it.asJsonObject }.orEmpty()
+private fun String.paiMutation(method: String) = method == "POST" && this == "/api/v1/bots" ||
+    (method == "POST" && endsWith("/retry-setup") || method == "DELETE") &&
+        matches(Regex("/api/v1/bots/[a-f0-9]{32}(?:/retry-setup)?"))
 private fun String.nodeMaintenance() = startsWith("/api/v1/nodes/") &&
     (endsWith("/reset-credits") || endsWith("/reset-credits/consume") || endsWith("/update"))
 
@@ -230,7 +233,7 @@ class HttpTransport(private val gateway: Gateway) : Transport {
             }.method(method, payload).build()
             val toolRequest = path.matches(Regex("/api/v1/nodes/[^/]+/tools(?:/.*)?"))
             val client = when {
-                nodeSecrets || path == "/api/v1/bots/first" || path.nodeMaintenance() || method == "PATCH" && headers["Cache-Control"] == "no-store" -> noReplayHttp
+                nodeSecrets || path.paiMutation(method) || path.nodeMaintenance() || method == "PATCH" && headers["Cache-Control"] == "no-store" -> noReplayHttp
                 method in setOf("POST", "PATCH", "DELETE") &&
                     (path == "/api/v1/mcp-servers" || path.startsWith("/api/v1/mcp-servers/")) -> noReplayHttp
                 toolRequest -> toolsHttp
@@ -661,7 +664,7 @@ class AuthClient(val gateway: Gateway, private val store: SessionStore, transpor
         val preference = method == "PATCH" && (path == "/api/v1/me/profile" && body?.has("preferred_timezone") == true ||
             path.startsWith("/api/v1/bots/") && body?.has("chat") == true)
         val memoryRead = method == "GET" && path.startsWith("/api/v1/bots/") && path.substringBefore('?').endsWith("/memory")
-        val hostRequest = memoryRead || path == "/api/v1/bots/first" || path.startsWith("/api/v1/workspace")
+        val hostRequest = memoryRead || path.paiMutation(method) || path.startsWith("/api/v1/workspace")
         val defaultModel = method == "PATCH" && path.startsWith("/api/v1/nodes/") &&
             (body?.has("default_chat_model") == true || body?.has("default_worker_model") == true)
         val owner = if (path.nodeMaintenance() || preference || hostRequest || defaultModel || path.endsWith("/workspace-action")) ownerGeneration else null

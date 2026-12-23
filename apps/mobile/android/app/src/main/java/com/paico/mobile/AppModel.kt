@@ -259,15 +259,6 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         private set
     private var hostLogin = 0L
 
-    internal fun createFirst(host: String, name: String) {
-        val client = hosts ?: return
-        client.sync.cancelAcquisition()
-        viewModelScope.launch {
-            client.createFirst(host, name)
-            if (hosts === client) requestWorkspaceSync(refreshNodes = true)
-        }
-    }
-
     internal fun refreshHosts() {
         if (!notificationConnected && !preview) reconnectRealtime()
         else requestWorkspaceSync(refreshNodes = true)
@@ -783,6 +774,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         set(value) {
             if (value != activePage) {
                 hosts?.sync?.cancelAcquisition()
+                hosts?.waitingFor = null
                 searchConversation = null
                 activePage = value
             }
@@ -1046,10 +1038,8 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     }
 
     fun errorText(e: Throwable): String = loginErrorText(e, display.english()) ?: nodeAliasErrorText(e, display.english()) ?: connectorErrorText(e) ?: when (e) {
-        is EllaUnavailable -> t("暂时找不到首位派派，请刷新后重试。", "Your first Pai is unavailable. Refresh and try again.")
         is IntegrityFailure -> t("文件 SHA-256 校验失败，请重试。", "File SHA-256 verification failed. Retry.")
         is ApiFailure -> when (val code = e.body.str("code").ifBlank { e.body.str("error") }) {
-            "SECRETARY_PROTECTED" -> t("首位派派不可删除。", "Your first Pai cannot be deleted.")
             "ATTACHMENT_TOO_LARGE" -> t("单个附件不能超过 20 MiB。", "An attachment cannot exceed 20 MiB.")
             "CHAT_IMAGE_SIZE_EXCEEDED" -> t("每条消息的图片合计不能超过 40 MiB。", "Images cannot exceed 40 MiB per message.")
             "CHAT_ATTACHMENT_LIMIT" -> t("每条消息最多添加 5 个附件。", "Add up to 5 attachments per message.")
@@ -1525,34 +1515,14 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             applyWorkspace(next, repo, baseTools)
             val client = hosts
             if (client != null && client.sync.awaitingAcquisition && repository === repo) {
-                client.consumeWelcome()
                 when (val arrival = client.sync.takeAcquisition(workspace)) {
-                    is HostSync.Arrival.Name -> {
-                        if (client.firstHost !in client.sync.current?.firstTargets.orEmpty()) client.firstHost = arrival.id
-                        page = Page.Bots
-                    }
+                    HostSync.Arrival.Workspace -> page = Page.Bots
                     is HostSync.Arrival.Detail -> {
                         client.selectedNode.value = arrival.id
                         page = Page.Nodes
                     }
                     null -> Unit
                 }
-            }
-            if (client != null && client.welcome && repository === repo) {
-                val snapshot = client.sync.current ?: return@withLock
-                val bot = snapshot.onboarding.firstBotId ?: return@withLock
-                val session = snapshot.onboarding.firstSessionId
-                if (session == null || book.sessions.none { it.botId == bot && it.id == session }) {
-                    val rows = repo.memberSessions(bot)
-                    if (repository !== repo || client.sync.current !== snapshot) return@withLock
-                    val ids = book.sessions.mapTo(mutableSetOf()) { it.id }
-                    val missing = rows.filter { (it.botId.isEmpty() || it.botId == bot) && ids.add(it.id) }
-                        .map { it.copy(botId = bot) }
-                    book = book.copy(sessions = book.sessions + missing)
-                }
-                client.consumeWelcome()
-                if (session != null && book.sessions.any { it.id == session && it.botId == bot }) openChat(bot, session)
-                else { page = Page.Bots; updateSelection(Selection(bot)) }
             }
             if ("tasks" in forcedDomains) taskHistoryRevision++
         } catch (e: Exception) {
@@ -1570,6 +1540,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     }
     private suspend fun applyWorkspace(next: Workspace, repo: Repository, baseTools: Map<String, List<DeviceTool>>) {
         val removedBots = workspace.bots.map { it.id }.toSet() - next.bots.map { it.id }.toSet()
+        if (hosts?.waitingFor in removedBots) hosts?.waitingFor = null
         val sameAccount = workspace.account?.subject == next.account?.subject && workspace.account?.user_id == next.account?.user_id
         val known = if (sameAccount) book.sessions.associateBy { it.id } else emptyMap()
         val incoming = next.sessionChanges?.takeIf { sameAccount }?.let { changed ->
@@ -1988,6 +1959,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         chatNavigation++
     }
     fun openChat(botId: String, session: String = "") {
+        hosts?.waitingFor = null
         taskDetail = null
         globalSearchOpen = false
         composerFocusRequest = null
@@ -1996,22 +1968,44 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         chatNavigation++
     }
     fun consumeChatNavigation() { chatNavigation = 0 }
-    fun createMember(description: String) {
-        if (repository == null || description.isBlank()) return
-        val ella = workspace.secretary
-        if (ella == null) {
-            error = EllaUnavailable()
-            return
+    internal fun createMember(host: String) = launchAction(quiet = true) {
+        val repo = repository ?: return@launchAction
+        val client = hosts
+        val navigation = pushNavigationVersion
+        if (!preview && client?.sync?.current?.nodes?.get(host)?.canCreate != true) throw ApiFailure(409)
+        client?.sync?.cancelAcquisition()
+        val id = try { repo.createMember(host) } finally {
+            if (repository === repo && client != null) {
+                client.sync.resync()
+                requestWorkspaceSync(refreshNodes = true)
+            }
         }
-        // A delegation is always a fresh conversation, without replacing an
-        // unfinished composer (or its attachments) already belonging to Ella.
-        val draft = NewSessionDraft(SessionDraftKey(draftAccountScope, ella.id, newDraftSessionId()))
-        newSessionDrafts = newSessionDrafts.put(draft)
-        updateSelection(draft.selection)
-        composerFocusRequest = null
-        page = Page.Bots
-        chatNavigation++
-        send(NewPaiDelegation.message(description, display.english()), execute = false)
+        if (repository !== repo || page != Page.Bots || pushNavigationVersion != navigation) return@launchAction
+        if (client != null) client.waitingFor = id
+        else if (preview) {
+            syncWorkspace(repo)
+            if (repository === repo && page == Page.Bots) openChat(id)
+        }
+    }
+
+    internal fun retrySetup(id: String) = launchAction(quiet = true) {
+        val repo = repository ?: return@launchAction
+        val client = hosts ?: return@launchAction
+        val current = client.sync.current ?: throw ApiFailure(409)
+        val bot = current.bots[id] ?: throw ApiFailure(404)
+        if (bot.setupStatus != "failed" || current.nodes[bot.hostId]?.canCreate != true) throw ApiFailure(409)
+        val navigation = pushNavigationVersion
+        val selected = selection
+        try {
+            repo.retrySetup(id)
+            if (repository === repo && page == Page.Bots && navigation == pushNavigationVersion &&
+                (client.waitingFor == id || selected == selection && selected.bot == id)) client.waitingFor = id
+        } finally {
+            if (repository === repo) {
+                client.sync.resync()
+                requestWorkspaceSync(refreshNodes = true)
+            }
+        }
     }
     internal val resourceJobs = mutableStateMapOf<Pair<String, String>, Job>()
     private fun cancelResourceJobs() {
@@ -2367,14 +2361,19 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     fun deleteBot(id: String) = launchAction(quiet = true) {
         val repo = repository ?: return@launchAction
         val bot = workspace.bots.first { it.id == id }
-        repo.deleteBotAsync(bot)
-        // Acceptance is not deletion. Only an authoritative snapshot removes the member.
-        if (preview) {
-            syncWorkspace(repo)
-            if (workspace.bots.none { it.id == id })
-                receiveNotification(WorkspaceEvent(UUID.randomUUID().toString(), "toast", id,
-                    json("title" to "已删除「${bot.name}」", "title_en" to "Deleted \"${bot.name}\"")))
-        } else invalidations.request()
+        if (!preview && hosts?.sync?.current?.bots?.containsKey(id) != true) throw ApiFailure(409)
+        if (preview) repo.deleteBotAsync(bot) else repo.deleteBot(bot)
+        if (repository !== repo) return@launchAction
+        if (hosts?.waitingFor == id) hosts?.waitingFor = null
+        hosts?.sync?.resync()
+        syncWorkspace(repo, forceNodes = true)
+        if (repository !== repo) return@launchAction
+        if (workspace.bots.any { it.id == id && it.deletingAt.isEmpty() }) {
+            if (preview) return@launchAction
+            throw ApiFailure(409)
+        }
+        if (preview) receiveNotification(WorkspaceEvent(UUID.randomUUID().toString(), "toast", id,
+            json("title" to "已删除「${bot.name}」", "title_en" to "Deleted \"${bot.name}\"")))
     }
     internal suspend fun loadCards(id: String, before: Long, cardId: String? = null): List<HandoffCard> {
         val repo = repository ?: throw ApiFailure(401)

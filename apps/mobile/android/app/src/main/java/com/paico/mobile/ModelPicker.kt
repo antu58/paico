@@ -60,6 +60,17 @@ private fun speed(value: String, en: Boolean) = when (value) {
     else -> value
 }
 
+internal data class EffectiveModel(val value: ModelSelection, val inheritedFrom: String?) {
+    fun summary(en: Boolean): String {
+        val source = when (inheritedFrom) {
+            "device" -> if (en) "Device default" else "跟随设备默认"
+            "platform" -> if (en) "Platform default" else "跟随平台默认"
+            else -> null
+        }
+        return listOfNotNull(source, value.summary(emptyList(), en)).joinToString(" · ")
+    }
+}
+
 private fun ModelSelection.summary(options: List<ModelOption>, en: Boolean): String {
     val selected = options.option(this)
     return listOfNotNull(selected?.vendor ?: provider, selected?.tool ?: engine,
@@ -73,7 +84,8 @@ internal fun HostModels(model: AppModel, client: HostClient, host: HostNode, pai
     key(client, host.id, pai?.id, pai?.epoch) {
         if (pai != null) {
             ModelRow(english, host.modelCatalog?.forUse(false), pai.chatModel, host.online, false,
-                inherit = true, default = host.defaultChatModel, revision = host.revision, loading = client.refreshing,
+                inherit = true, default = host.defaultChatModel, effective = pai.effectiveChatModel
+                    ?: host.effectiveChatModel.takeIf { pai.chatModel == null }, revision = host.revision, loading = client.refreshing,
                 failed = client.failed, allowed = live && client.canEditModel(host, pai)) { value ->
                 try {
                     client.saveModel(host, pai, value)
@@ -85,6 +97,7 @@ internal fun HostModels(model: AppModel, client: HostClient, host: HostNode, pai
             val writer = client.writeDefault
             ModelDefaults(english, host.modelCatalog, host.defaultChatModel, host.defaultWorkerModel, host.online,
                 revision = host.revision, loading = client.refreshing, failed = client.failed,
+                effectiveChat = host.effectiveChatModel, effectiveWorker = host.effectiveWorkerModel,
                 allowChat = live && host.capabilities.configureChat, allowWorker = live && host.capabilities.configureAgents,
                 save = if (writer == null) null else { worker, choice ->
                     if (client.sync.current?.nodes?.get(host.id) != host || client.refreshing || client.failed)
@@ -101,15 +114,16 @@ internal fun ModelDefaults(
     english: Boolean, catalog: List<ModelOption>?, chat: ModelSelection?, worker: ModelSelection?, online: Boolean,
     revision: String = "", loading: Boolean = false, failed: Boolean = false,
     allowChat: Boolean = true, allowWorker: Boolean = true,
+    effectiveChat: EffectiveModel? = null, effectiveWorker: EffectiveModel? = null,
     save: (suspend (worker: Boolean, value: ModelSelection) -> Unit)? = null
 ) {
     ProfileCard {
         ModelRow(english, catalog?.forUse(false), chat, online, false,
-            revision = revision, loading = loading, failed = failed, allowed = allowChat,
+            revision = revision, loading = loading, failed = failed, allowed = allowChat, effective = effectiveChat,
             save = save?.let { { choice -> it(false, requireNotNull(choice)) } })
         ProfileDivider()
         ModelRow(english, catalog?.forUse(true), worker, online, true,
-            revision = revision, loading = loading, failed = failed, allowed = allowWorker,
+            revision = revision, loading = loading, failed = failed, allowed = allowWorker, effective = effectiveWorker,
             save = save?.let { { choice -> it(true, requireNotNull(choice)) } })
     }
 }
@@ -118,7 +132,7 @@ internal fun ModelDefaults(
 @Composable
 private fun ModelRow(
     en: Boolean, catalog: List<ModelOption>?, value: ModelSelection?, online: Boolean, worker: Boolean,
-    inherit: Boolean = false, default: ModelSelection? = null, revision: String = "",
+    effective: EffectiveModel? = null, inherit: Boolean = false, default: ModelSelection? = null, revision: String = "",
     loading: Boolean = false, failed: Boolean = false, allowed: Boolean = true,
     save: (suspend (ModelSelection?) -> Unit)?
 ) {
@@ -130,7 +144,7 @@ private fun ModelRow(
         else -> t("默认对话", "Default chat")
     }
     val follow = t("跟随电脑默认", "Use computer default")
-    val summary = value?.summary(options, en) ?: if (inherit)
+    val summary = effective?.summary(en) ?: value?.summary(options, en) ?: if (inherit)
         listOfNotNull(follow, default?.summary(options, en)).joinToString(" · ") else t("未设置", "Not set")
     var open by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().testTag(if (inherit) "host-chat" else if (worker) "model-worker" else "model-chat")

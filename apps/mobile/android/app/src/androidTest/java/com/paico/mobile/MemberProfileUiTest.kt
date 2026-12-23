@@ -460,7 +460,7 @@ class MemberProfileUiTest {
         compose.closeChatMemberDetails()
         openInfo(model, "secretary", "")
         compose.onNodeWithTag("member-more").performClick()
-        compose.onNodeWithText("Delete").assertDoesNotExist()
+        compose.onNodeWithText("Delete").assertIsDisplayed()
         androidx.test.espresso.Espresso.pressBack()
         compose.onNodeWithTag("unmount-skill-bootstrap").assertDoesNotExist()
         compose.onNodeWithTag("add-member-skills").performScrollTo().performClick()

@@ -115,6 +115,15 @@ it("keeps the origin and account read mounted without retaining live access",()=
   expect(document.querySelector(".host-origin,output")).toBeNull();
   expect(row?.hasAttribute("data-online")).toBe(false);
 });
+it("keeps legacy chat settings editable when only effective model metadata arrives",async()=>{
+  const bot={...http.complete.body.bots[0],effective_chat_model:{provider:"Studio",model:"Helper",inherited:true,inherited_from:"device"}};
+  publish({...http.complete.body,bots:[bot]});
+  act(()=>root.render(<HostProfile id={bot.id} lang="en"/>));
+  expect(button("Chat agent")?.textContent).toContain("Device default · Studio · Helper");
+  await click("Chat agent");
+  expect(document.querySelector("select")).not.toBeNull();
+});
+
 function renderDevice(node: Partial<Node>, mutate = vi.fn(async()=>true)) {
   const state = previewSeed();
   const view: Node = {node_id:desk.node_id,device_type:"desktop",type:"device",name:desk.name,owned:true,

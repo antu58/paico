@@ -415,17 +415,19 @@ internal fun LinearInput(
     }
 }
 
+internal val LocalDialogPane = staticCompositionLocalOf<PaddingValues?> { null }
+
 @Composable
 internal fun LinearDialog(
     onDismissRequest: () -> Unit, title: @Composable () -> Unit,
     text: @Composable () -> Unit, confirmButton: @Composable () -> Unit, dismissButton: @Composable () -> Unit,
     modifier: Modifier = Modifier,
     securePolicy: androidx.compose.ui.window.SecureFlagPolicy = androidx.compose.ui.window.SecureFlagPolicy.Inherit,
-    properties: DialogProperties = DialogProperties(securePolicy = securePolicy),
+    properties: DialogProperties = DialogProperties(securePolicy = securePolicy, usePlatformDefaultWidth = LocalDialogPane.current == null),
 ) {
     AlertDialog(
         onDismissRequest = onDismissRequest,
-        modifier = modifier.dismissKeyboardOnBlankTap(),
+        modifier = modifier.padding(LocalDialogPane.current ?: PaddingValues()).dismissKeyboardOnBlankTap(),
         properties = properties,
         containerColor = linear.floating,
         titleContentColor = linear.ink,

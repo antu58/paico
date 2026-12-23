@@ -29,11 +29,11 @@ import com.google.gson.JsonParser
 import kotlinx.coroutines.delay
 
 @Composable
-internal fun FirstAvatar(model: AppModel, client: HostClient, enabled: Boolean) {
+internal fun FirstAvatar(model: AppModel, client: PaiDraft, enabled: Boolean) {
     var open by remember(client) { mutableStateOf(false) }
-    val draft = Bot("", client.firstName, kind = "secretary", avatar = client.firstAvatar)
+    val draft = Bot("", client.name, avatar = client.avatar)
     Box(Modifier.testTag("first-avatar").clickable(enabled, model.t("更换头像", "Change avatar"), Role.Button) { open = true }) {
-        if (client.firstAvatar.isEmpty()) {
+        if (client.avatar.isEmpty()) {
             val assets = LocalContext.current.assets
             val preview = remember(assets) {
                 assets.open("first-pai.png").use { BitmapFactory.decodeStream(it).asImageBitmap() }
@@ -41,7 +41,7 @@ internal fun FirstAvatar(model: AppModel, client: HostClient, enabled: Boolean) 
             Image(preview, null, Modifier.size(64.dp).background(linear.paiAvatar, CircleShape).padding(4.5.dp))
         } else Avatar(model, draft.name, draft.avatarId, "", "", 64.dp, variant = AvatarVariant.Circle)
     }
-    if (open && enabled) MemberAvatarEditor(model, draft, onDraft = { client.firstAvatar = it }) { open = false }
+    if (open && enabled) MemberAvatarEditor(model, draft, onDraft = { client.avatar = it }) { open = false }
 }
 
 @Composable
@@ -86,7 +86,7 @@ internal fun MemberAvatarEditor(model: AppModel, member: Bot, onDraft: ((String)
     ) {
         val wide = LocalConfiguration.current.screenWidthDp > 605
         Surface(
-            Modifier.widthIn(max = 760.dp).heightIn(max = if (wide) 600.dp else Dp.Infinity).fillMaxSize(),
+            Modifier.padding(LocalDialogPane.current ?: PaddingValues()).widthIn(max = 760.dp).heightIn(max = if (wide) 600.dp else Dp.Infinity).fillMaxSize(),
             shape = if (wide) LinearTokens.xl else RectangleShape, color = linear.floating
         ) {
             Column(Modifier.imePadding()) {

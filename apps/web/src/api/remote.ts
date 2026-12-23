@@ -5,7 +5,7 @@ import {systemZone} from "./systemZone";
 import { authGeneration } from "./auth";
 import { readHostMemory } from "./hostMemory";
 import { HostSync } from "./hostSync";
-import { InvalidHostSnapshot, type HostSnapshot } from "./hostSnapshot";
+import { InvalidHostSnapshot, setupStatus, type HostSnapshot } from "./hostSnapshot";
 import { currentLanguage } from "../preferences";
 import { chatID } from "./chatDrafts";
 import { grantBlock, validWorkspaceAction } from "./workspaceAction";
@@ -583,7 +583,9 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
     const mappedBots:Bot[]=bots?bots.map(b=>({
       connectors: Array.isArray(b.connectors) ? b.connectors as MemberConnector[] : [],
       bot_id:b.id,host_node_id:b.host_node_id,chat_engine:b.chat_engine,chat_model:typeof b.chat_model==="string" ? b.chat_model : null,chat_thinking:b.chat_thinking,kind:b.kind,last_node_id:b.last_node_id,last_engine:b.last_engine||null,role_type:b.role_type,deleting_at:b.deleting_at??null,
-      name:b.name,summary:b.summary||"",avatar:b.avatar,avatar_file_id:b.avatar_file_id,avatar_filename:b.avatar_filename,color:"teal",soul:b.persona,skill_ids:b.skill_ids||[],
+      ...(b.setup_status===undefined ? {} : {setup_status:setupStatus(b.setup_status)}),
+      ...(b.setup_status==="failed" && typeof b.setup_error==="string" && {setup_error:b.setup_error}),
+      name:b.name,summary:b.summary||b.purpose||"",avatar:b.avatar,avatar_file_id:b.avatar_file_id,avatar_filename:b.avatar_filename,color:"teal",soul:b.persona,skill_ids:b.skill_ids||[],
     })):previous.bots;
     const mappedSkills=Array.isArray(skills)?skills.filter(s=>s && s.builtin!==true).map(mapSkill):previous.skills;
     const known=new Map(previous.sessions.map(s=>[s.session_id,s]));
@@ -600,7 +602,7 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
       avatar_pool,
       bots: mappedBots,
       collaborations: snapshot.collaborations ?? previous.collaborations,
-      sessions,
+      sessions:bots ? sessions.filter(s=>mappedBots.some(b=>b.bot_id===s.bot_id)) : sessions,
       tasks:snapshot.tasks ?? previous.tasks,
       skills: mappedSkills,
       nodes: mappedNodes,
@@ -747,7 +749,20 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
         if ("avatar" in patch && saved.avatar!==patch.avatar) throw Error(copy("头像已变更","Avatar changed"));
         return refreshed;
       }
-      case "bot.delete": await write("/bots/" + a.bot_id, "DELETE"); break;
+      case "bot.delete": {
+        const generation=authGeneration();
+        if(!currentHosts()?.bots.some(bot=>bot.id===a.bot_id))throw Error(copy("派派暂不可用","Pai unavailable"));
+        await write("/bots/" + encodeURIComponent(a.bot_id), "DELETE");
+        if(generation!==authGeneration())throw new DOMException("Account changed","AbortError");
+        const read=()=>sync({domains:["bots","tasks","sessions"]});
+        const refreshed=await read().catch(error=>{
+          if(generation===authGeneration() && staleHost(error))return read();
+          throw error;
+        });
+        if(refreshed.offline || refreshed.bots.some(bot=>bot.bot_id===a.bot_id))
+          throw Error(copy("尚未确认删除结果","Deletion not confirmed"));
+        return refreshed;
+      }
       case "session.create": {
         const saved = await request<Row>(
           `/api/v1/bots/${a.session.bot_id}/sessions`,
@@ -1118,7 +1133,6 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
     async cancelWorker(workerId) {
       await write("/workers/" + encodeURIComponent(workerId) + "/cancel", "POST");
     },
-    deleteBotAsync: id => request(path("/bots/" + encodeURIComponent(id) + "?async=1"), "DELETE"),
     retryNotification: id => request(path("/notifications/" + encodeURIComponent(id) + "/retry"), "POST"),
     dismissNotification: id => request(path("/notifications/" + encodeURIComponent(id) + "/dismiss"), "POST"),
     async uploadAttachment(file: File, context: AttachmentContext = {}) {

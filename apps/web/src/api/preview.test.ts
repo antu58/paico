@@ -365,11 +365,13 @@ describe("workspace mutations", () => {
     expect(next.bots.map((x) => x.soul)).toEqual(s.bots.map((x) => x.soul));
     expect(next.workers).toEqual(s.workers);
   });
-  it("protects only the secretary by kind", () => {
+  it("allows removing any Pai including the last secretary", () => {
     const s=previewSeed();
     Object.assign(s.bots.find(b=>b.bot_id==="bot-web-manager")!,{name:"艾拉",role_type:"secretary"});
     expect(reduceWorkspace(s,{type:"bot.delete",bot_id:"bot-web-manager"}).bots).toHaveLength(s.bots.length-1);
-    expect(()=>reduceWorkspace(s,{type:"bot.delete",bot_id:"bot-secretary"})).toThrow();
+    const last={...s,bots:s.bots.filter(b=>b.bot_id==="bot-secretary"),tasks:[],workers:[]};
+    expect(last.bots).toHaveLength(1);
+    expect(reduceWorkspace(last,{type:"bot.delete",bot_id:"bot-secretary"}).bots).toEqual([]);
   });
   it("only lists online and enabled Agents", () => {
     const s = previewSeed();

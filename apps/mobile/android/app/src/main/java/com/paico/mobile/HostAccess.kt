@@ -15,8 +15,6 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.launch
 
 @Composable
 internal fun HostPage(
@@ -150,54 +148,6 @@ internal fun HostWaitPage(
             }
             if (state == HostWait.Failed) HostRetry(english, refreshing, refresh)
             if (logout != null) LinearTextButton(logout) { Text(t("退出登录", "Sign out")) }
-        }
-    }
-}
-
-/** Success stays locked until navigation. Resolve ambiguous outcomes before reporting a failure. */
-@Composable
-internal fun FirstPaiForm(
-    english: Boolean, accountScope: String, hostId: String, hostName: String,
-    client: HostClient? = null, change: (() -> Unit)? = null,
-    avatar: @Composable (Boolean) -> Unit = { BrandIcon(Modifier.size(56.dp)) },
-    initialName: String = "", rememberName: (String) -> Unit = {}, create: suspend (String) -> Unit
-) = key(accountScope, hostId) {
-    fun t(zh: String, en: String) = if (english) en else zh
-    var name by remember { mutableStateOf(initialName) }
-    var pending by remember { mutableStateOf(false) }
-    val submitting = if (client == null) pending else client.first == FirstState.Sending || client.first == FirstState.Checking
-    var failed by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
-    HostPage(t("给你的第一个派派取名", "Name your first Pai"), english, null, icon = { avatar(!submitting) }) {
-        Text(t("$hostName 已就绪 · 全能助理", "$hostName is ready · General assistant"), color = linear.secondary,
-            textAlign = TextAlign.Center)
-        if (change != null) LinearTextButton(change, enabled = !submitting) { Text(t("更换设备", "Change device")) }
-        LinearInput(name, { name = it; rememberName(it); failed = false }, enabled = !submitting, singleLine = true,
-            label = { Text(t("派派名称", "Pai name")) }, placeholder = { Text(t("输入名字", "Enter a name")) },
-            containerColor = ProfileStyle.card)
-        if (client?.first == FirstState.AgentUnavailable)
-            Text(t("请在这台设备上登录并启用支持对话的智能体。", "Sign in to a chat-capable agent on this device and enable it."), color = linear.danger)
-        if (failed || client?.first == FirstState.Rejected) Text(t("未能创建派派，请重试。", "Couldn’t create your Pai. Try again."),
-            Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = linear.danger)
-        LinearPrimaryButton({
-            val value = name.trim()
-            if (!pending && !submitting && validPaiName(value)) {
-                pending = true
-                failed = false
-                scope.launch {
-                    try {
-                        create(value)
-                        if (client != null) pending = false // The session now owns the in-flight state.
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (_: Exception) {
-                        failed = true
-                        pending = false
-                    }
-                }
-            }
-        }, Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = !submitting && (client == null || client.sync.current != null) && validPaiName(name)) {
-            Text(if (submitting) t("正在创建…", "Creating…") else t("创建派派", "Create Pai"))
         }
     }
 }

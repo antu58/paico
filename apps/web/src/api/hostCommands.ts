@@ -1,6 +1,6 @@
 import {authorizedFetch,authGeneration} from "./auth";
 import {supportedLevels} from "./agentModels";
-import {matchesOption,selection,type ModelSelection,type HostSnapshot} from "./hostSnapshot";
+import {matchesOption,setupStatus,selection,type ModelSelection,type HostSnapshot} from "./hostSnapshot";
 
 export type HostNode = HostSnapshot["nodes"][number];
 export type ChatChoice = {engine:string; model:string; thinking:string};
@@ -17,10 +17,18 @@ export function choices(node:HostNode) {
   return node.capabilities.configure_chat ? chatAgents(node) : [];
 }
 
-export function readyForCreation(node:HostNode) {
-  // The abbreviated onboarding projection has no probe catalog.
-  return node.host_ready && (node.host_protocol===undefined || node.device_type==="cloud" || chatAgents(node).length>0);
+export function configuredForPai(node:HostNode) {
+  return node.is_cloud_pc || (node.has_configured_agent ?? (node.host_configured && !node.all_agents_disabled &&
+    node.agents.some(a=>a.enabled && a.ready && ["authenticated","not_required"].includes(a.auth_status))));
 }
+
+export function readyForCreation(node:HostNode) {
+  return node.owned && node.host_attached && !node.ephemeral && node.online && node.capabilities.chat &&
+    (node.is_cloud_pc || !node.all_agents_disabled && configuredForPai(node)) && (node.ready_for_bots ?? (node.is_cloud_pc ? node.host_ready : chatAgents(node).length>0));
+}
+
+export class PaiRejected extends Error {}
+export type CreatePai = {name:string;purpose:string;host_node_id:string;avatar?:string;idempotency_key:string};
 
 export function validHostChoice(engines:ReturnType<typeof choices>,chat:ChatChoice) {
   const probe=engines.find(p=>p.engine===chat.engine);
@@ -48,33 +56,22 @@ export function hostCommands(base:string,current:Current) {
     return {status:response.status,data};
   }
   return {
-    async create(name:string,node:string,signal:AbortSignal,avatar?:string) {
-      const snapshot=current();
-      if(!validName(name) || snapshot?.onboarding.stage!=="complete" || !snapshot.nodes.some(n=>n.node_id===node && readyForCreation(n)))throw Error("No ready host");
-      const {status,data}=await send("bots","POST",{name:name.trim(),host_node_id:node,avatar},signal);
-      if(status!==201 || typeof data?.id!=="string" || !/^[a-f0-9]{32}$/.test(data.id) || data.host_node_id!==node)
+    async create({name,purpose,host_node_id,avatar,idempotency_key}:CreatePai,signal:AbortSignal) {
+      if(!validName(name) || !purpose.trim() || !idempotency_key ||
+         !current()?.nodes.some(n=>n.node_id===host_node_id && readyForCreation(n)))throw new PaiRejected("No ready device");
+      const {status,data}=await send("bots","POST",{name:name.trim(),purpose:purpose.trim(),host_node_id,avatar,idempotency_key},signal);
+      if([400,403,404,409,422].includes(status))throw new PaiRejected("Creation rejected");
+      if(status<200 || status>=300 || typeof data?.id!=="string" || !/^[a-f0-9]{32}$/.test(data.id) || data.host_node_id!==host_node_id)
         throw Error("Creation unconfirmed");
-      return data.id as string;
+      return {id:data.id as string,status:setupStatus(data.setup_status)};
     },
-    async first(name:string,node:string,signal:AbortSignal,avatar?:string) {
+    async retrySetup(id:string,signal:AbortSignal) {
       const snapshot=current();
-      if (!validName(name) || !snapshot?.onboarding.can_create_first || !snapshot.nodes.some(n=>n.node_id===node && readyForCreation(n))) return "rejected";
-      const {status,data}=await send("bots/first","POST",{name:name.trim(),host_node_id:node,avatar},signal);
-      // A lost ACK or another device winning must never unlock a different intent.
-      if(status===409 && data?.code==="HOST_AGENT_UNAVAILABLE")return "agent_unavailable";
-      if(status===400 && data?.code==="INVALID_INPUT" || status===403 ||
-        status===404 && data?.code==="HOST_NOT_FOUND" || status===409 && ["HOST_UNSUPPORTED","PAI_HOST_OFFLINE","HOST_STORAGE_UNAVAILABLE"].includes(data?.code) ||
-        (status===409 && data?.accepted===false && data.code!=="FIRST_PAI_EXISTS"))return "rejected";
-      return "confirm";
-    },
-    async sessions(id:string,signal:AbortSignal) {
-      if(current()?.onboarding.first_bot_id!==id)throw Error("Unknown Pai");
-      const {status,data}=await send("bots/"+id+"/sessions","GET",undefined,signal);
-      if(status!==200 || !Array.isArray(data?.items))throw Error("Sessions unavailable");
-      return data.items.map((s:{id:string})=>{
-        if(typeof s?.id!=="string" || !/^[a-f0-9]{32}$/.test(s.id))throw Error("Invalid session");
-        return s.id;
-      }) as string[];
+      const bot=snapshot?.bots.find(b=>b.id===id);
+      if(bot?.setup_status!=="failed" || !snapshot?.nodes.some(n=>n.node_id===bot.host_node_id && readyForCreation(n)))
+        throw Error("Setup unavailable");
+      const {status}=await send("bots/"+id+"/retry-setup","POST",undefined,signal);
+      if(status<200 || status>=300)throw Error("Retry failed");
     },
     async deviceModel(node:HostNode,target:"chat"|"worker",value:ModelSelection,signal:AbortSignal) {
       const host=current()?.nodes.find(n=>n.node_id===node.node_id);

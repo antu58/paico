@@ -135,8 +135,7 @@ class Stage3ScreenshotUiTest {
             compose.onNodeWithTag("notification-pending-dot", useUnmergedTree = true).assertExists()
             if (!wide && compose.onAllNodesWithContentDescription(t("返回列表", "Back to list")).fetchSemanticsNodes().isNotEmpty()) back()
             compose.onNodeWithContentDescription(t("新建派派", "New Pai")).performClick()
-            compose.onNodeWithText(t("描述你想创建什么样的派派，例如：帮我做全栈开发和排查线上部署",
-                "Describe the Pai you want to create, e.g., full-stack development and deployment debugging")).assertIsDisplayed()
+            compose.onNodeWithTag("pai-purpose").assertIsDisplayed()
             shot("new-member")
             compose.onNodeWithContentDescription(t("取消", "Cancel")).performClick()
             if (!wide) {

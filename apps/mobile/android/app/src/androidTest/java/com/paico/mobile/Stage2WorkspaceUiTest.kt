@@ -70,7 +70,8 @@ class Stage2WorkspaceUiTest {
     @Test fun createMemberUsesDescriptionAndOpensNewConversation() {
         val model = openPreview()
         compose.onNodeWithContentDescription("New Pai").performClick()
-        compose.onNodeWithText("Describe the Pai you want to create", substring = true).performTextInput("Documentation assistant")
+        compose.onNodeWithTag("pai-name").performTextInput("Documentation assistant")
+        compose.onNodeWithTag("pai-purpose").performTextInput("Review documentation")
         captureUxScreenshot("new-pai-en-dark")
         compose.onNodeWithText("Create").performClick()
         ready(model) { model.workspace.bots.any { it.name == "Documentation assistant" } }

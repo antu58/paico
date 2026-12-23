@@ -169,7 +169,11 @@ class CoreTest {
         w = r.load()
         assertTrue(w.skills.none { it.id == skill.id })
         assertTrue(w.bots.all { skill.id !in it.skills })
-        val member = r.createMember("Document archive assistant")
+        val member = run {
+            r.paiDraft.apply { name = "Archive"; purpose = "Organize documents" }
+            val created = r.createMember("demo-mac")
+            r.load().bots.single { it.id == created }
+        }
         assertFalse(member.protected)
         r.saveBot(member.copy(name = "Archive", summary = "Organizes documents"), member)
         assertEquals("Organizes documents", r.load().bots.single { it.id == member.id }.summary)
@@ -208,7 +212,9 @@ class CoreTest {
         var w = r.load()
         assertTrue(requireNotNull(w.secretary).protected)
         assertEquals(1, w.bots.count { it.protected })
-        assertTrue(runCatching { r.deleteBot(w.secretary!!) }.isFailure)
+        r.deleteBot(w.secretary!!)
+        w = r.load()
+        assertNull(w.secretary)
         val initialIds = w.bots.map { it.id }.toSet()
         val member = w.bots.single { it.id == "bot-2" }
         val session = r.createConversation(member.id)

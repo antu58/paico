@@ -4,7 +4,6 @@ import { previewDeviceTools } from "./deviceTools";
 import { previewSearch } from "./previewSearch";
 import { nodeDisplayName, aliasValidationError } from "./nodeNames";
 import { RemoteRequestError } from "./remote";
-import { memberDisplayName } from "./memberNames";
 import { hasPendingCard, needsAttention } from "./attention";
 import { publicWorkspace } from "./publicWorkspace";
 import { type Action, type Bot, type Task, type TaskActivity, type Collaboration, type Attachment, type AttachmentContext, type SkiffApi, type Session, type Skill, type RecommendedSkill, type Workspace, type Message, type ActiveChatStream, type SendMessage, isWorkerCancellation, type Agent, type AgentKind, type ScheduledTask, type UserProfile, maxLocalFiles, now, uid } from "./models";
@@ -204,7 +203,7 @@ export function reduceWorkspace(s: Workspace, a: Action, lang: "zh" | "en" = "zh
       }))};
     }
     case "bot.delete": {
-      const bot=s.bots.find(b=>b.bot_id===a.bot_id);if(!bot)throw Error(lang==="zh"?"派派不存在":"Pai not found");if(bot.kind==="secretary")throw Error(lang==="zh"?`${memberDisplayName(bot,lang)}不可删除`:`${memberDisplayName(bot,lang)} cannot be deleted`);
+      const bot=s.bots.find(b=>b.bot_id===a.bot_id);if(!bot)throw Error(lang==="zh"?"派派不存在":"Pai not found");
       if(s.workers.some(w=>w.bot_id===a.bot_id&&(w.status==="running"||w.status==="queued"||w.status==="waiting_user")))throw Error("ACTIVE_WORKERS_EXIST: 仍有任务正在执行，请等待完成或停止后再删除");
       return {...releasePreviewAttachments(s,{bot_id:a.bot_id}),bots:s.bots.filter(b=>b.bot_id!==a.bot_id),sessions:s.sessions.filter(x=>x.bot_id!==a.bot_id),workers:s.workers.filter(x=>x.bot_id!==a.bot_id),schedules:s.schedules.filter(t=>t.executor_bot_id!==a.bot_id).map(t=>t.creator_bot_id===a.bot_id?{...t,creator_bot_id:null}:t)};
     }

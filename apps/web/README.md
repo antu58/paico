@@ -30,7 +30,9 @@ node src/components/Updates.audit.cjs
 
 ## 宿主协议隔离验收
 
-在 `apps/web` 验证 Host v1 解析、记忆失效、首派创建、宿主选择和设备权限。
+在 `apps/web` 验证 Host v1 解析、记忆摘要、空工作台、新建派派、初始化、删除和设备权限。
+
+派派生命周期选测 `npm test -- src/api/hostCommands.test.ts src/components/{HostSetup,HostAcquisition,ModelPicker}.test.tsx` 和 `npm test -- src/App.test.tsx -t 'hosted Pai|ambiguous creation|strong member deletion|granted acquisition|removes a Pai'`。下方界面回环覆盖可跳过引导、未配置设备拦截、同键重试、初始化失败恢复、先于回执的事件、最后一位派派删除和切号。详情仅显示授权范围内的记忆更新时间，摘要缺失时显示暂不可用。
 
 ```sh
 npx vitest run src/api/host*.test.ts src/components/Host*.test.tsx src/api/{workspacePrivacy,notifications,deviceFiles}.test.ts

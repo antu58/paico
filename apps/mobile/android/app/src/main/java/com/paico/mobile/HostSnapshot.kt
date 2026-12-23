@@ -39,8 +39,15 @@ internal data class HostNode(
     val supportsAgents: Boolean, val supportsFileTransfer: Boolean, val supportsTerminal: Boolean,
     val supportsRemoteDesktop: Boolean, val selfUpdate: Boolean,
     val modelCatalog: List<ModelOption>? = null, val defaultChatModel: ModelSelection? = null,
-    val defaultWorkerModel: ModelSelection? = null, val managedModels: Boolean = false
+    val defaultWorkerModel: ModelSelection? = null, val managedModels: Boolean = false,
+    val cloud: Boolean = deviceType == "cloud", val readyForBots: Boolean? = null,
+    val configuredAgent: Boolean? = null, val effectiveChatModel: EffectiveModel? = null,
+    val effectiveWorkerModel: EffectiveModel? = null
 ) {
+    val hasAgent get() = cloud || (configuredAgent ?: agents.any { it.enabled && it.ready &&
+        it.authStatus in setOf("authenticated", "not_required") })
+    val canCreate get() = owned && attached && online && capabilities.chat && !allAgentsDisabled &&
+        hasAgent && (readyForBots ?: firstReady)
     val hasModels get() = modelCatalog != null || defaultChatModel != null || defaultWorkerModel != null
     val displayName get() = alias.trim().ifBlank { name.trim().ifBlank { id } }
     val canWork get() = owned && online && deviceType in setOf("desktop", "server", "cloud") &&
@@ -53,7 +60,7 @@ internal data class HostNode(
                 it.supportsChat && it.status in setOf("ready", "update_available") }
     }
     // Summary projections omit the catalog. Detailed physical hosts must also prove chat readiness.
-    val firstReady get() = ready && (protocol == null || deviceType == "cloud" || chatAgents.isNotEmpty())
+    private val firstReady get() = ready && (cloud || chatAgents.isNotEmpty())
 }
 
 internal data class HostChat(val engine: String, val model: String, val thinking: String, val source: String?) {
@@ -75,19 +82,27 @@ internal data class HostChat(val engine: String, val model: String, val thinking
 internal data class HostPai(
     val id: String, val name: String, val kind: String, val hostId: String, val epoch: Long, val hostOnline: Boolean,
     val online: Boolean, val availability: PaiAvailability, val chat: HostChat?, val effectiveChat: HostChat?,
-    val chatModel: ModelSelection? = null, val hasChatModel: Boolean = false
+    val chatModel: ModelSelection? = null, val hasChatModel: Boolean = false,
+    val effectiveChatModel: EffectiveModel? = null, val setupStatus: String? = null,
+    val setupError: String? = null
 )
 
 internal data class HostSnapshot(
     val cursor: String, val onboarding: HostOnboarding, val nodes: Map<String, HostNode>,
     val bots: Map<String, HostPai>
 ) {
-    val firstTargets get() = onboarding.readyHostNodeIds.filter { nodes[it]?.firstReady == true }
+    val creationDevices get() = nodes.values.filter { it.owned && it.deviceType in setOf("cloud", "desktop", "server") }
+        .sortedBy { when {
+            it.cloud -> 0
+            it.canCreate -> 1
+            it.hasAgent -> 2
+            else -> 3
+        } }
 
     fun canChat(botId: String): Boolean {
         val pai = bots[botId] ?: return false
         // Only the current grant controls submission. Core returns the host's acceptance status.
-        return nodes[pai.hostId]?.capabilities?.chat == true
+        return (pai.setupStatus == null || pai.setupStatus == "ready") && nodes[pai.hostId]?.capabilities?.chat == true
     }
 }
 
@@ -134,6 +149,14 @@ private fun JsonObject.onboarding(): HostOnboarding {
 internal fun JsonObject.selection(key: String) = obj(key)?.let {
     ModelSelection(it.text("provider"), it.text("model"), it.optional("thinking")?.ifEmpty { null },
         it.optional("speed")?.ifEmpty { null }, it.optional("engine"))
+}
+
+private fun JsonObject.effectiveModel(key: String): EffectiveModel? {
+    val row = obj(key) ?: return null
+    val provider = row.str("provider").trim().ifEmpty { return null }
+    val model = row.str("model").trim().ifEmpty { return null }
+    return EffectiveModel(ModelSelection(provider, model, row.str("reasoning_effort").ifBlank { null },
+        row.str("speed").ifBlank { null }), row.str("inherited_from").ifBlank { null }.takeIf { row.allows("inherited") })
 }
 
 internal fun JsonObject.catalog(): List<ModelOption>? =
@@ -190,7 +213,12 @@ private fun JsonObject.hostNode(): HostNode {
         type == "desktop" && obj("node_update").allows("self_update"),
         if (caps != null) catalog() else null,
         if (caps != null) selection("default_chat_model") else null,
-        if (caps != null) selection("default_worker_model") else null, managed).also { node ->
+        if (caps != null) selection("default_worker_model") else null, managed,
+        if (has("is_cloud_pc")) flag("is_cloud_pc") else type == "cloud",
+        if (has("ready_for_bots")) flag("ready_for_bots") else null,
+        if (has("has_configured_agent")) flag("has_configured_agent") else null,
+        if (caps != null) effectiveModel("effective_chat_model") else null,
+        if (caps != null) effectiveModel("effective_worker_model") else null).also { node ->
         if (type == "cloud") require(node.modelCatalog.orEmpty().none { it.engine != null } &&
             node.defaultChatModel?.engine == null && node.defaultWorkerModel?.engine == null)
     }
@@ -213,7 +241,8 @@ internal fun JsonObject.hostPai(): HostPai {
         online, availability,
         if (hasModel && !has("chat")) null else chat("chat"),
         if (hasModel && !has("effective_chat")) null else chat("effective_chat"),
-        selection("chat_model"), hasModel)
+        selection("chat_model"), hasModel, effectiveModel("effective_chat_model"),
+        optional("setup_status"), optional("setup_error"))
 }
 
 internal fun JsonObject.hostSnapshot(previous: HostSnapshot?, forceDomains: Boolean, delta: Boolean): HostSnapshot {
@@ -245,7 +274,7 @@ internal fun JsonObject.hostSnapshot(previous: HostSnapshot?, forceDomains: Bool
     require(when (setup.stage) {
         HostStage.host_required -> configured.isEmpty() && bots.isEmpty()
         HostStage.first_pai_required -> configured.isNotEmpty() && bots.isEmpty()
-        HostStage.complete -> setup.firstBotId != null
+        HostStage.complete -> true
     })
     for (bot in bots.values) {
         val host = requireNotNull(nodes[bot.hostId])

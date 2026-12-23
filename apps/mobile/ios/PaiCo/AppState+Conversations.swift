@@ -122,7 +122,7 @@ extension AppState {
         newChat(botID)
     }
     func newChat(_ botID: String, focus: Bool = false) -> String? {
-        guard let account = workspace.account?.user_id, signedIn, !deletingBotIDs.contains(botID),
+        guard let account = workspace.account?.user_id, signedIn, !deletingBotIDs.contains(botID), hosts?.baseline?.bots[botID]?.needsSetup != true,
               workspace.bots.contains(where: { $0.id == botID && $0.deleting_at == nil }) else { return nil }
         if let id = pendingNewChat(botID) ?? newChatDrafts[botID]?.draftSessionId {
             if focus { requestDraftFocus(id) }

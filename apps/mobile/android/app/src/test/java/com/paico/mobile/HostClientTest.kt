@@ -23,65 +23,43 @@ class HostClientTest {
         return HostClient(HostSync(HostAccount(origin.canonical, owner, 1)).apply { foreground(true) }, auth, HostExtensions())
     }
 
-    @Test fun firstAvatarIsSentOnlyWhenSelectedAndIsScopedToLogin() = runBlocking {
-        var sent: com.google.gson.JsonObject? = null
-        val client = client(transport = Transport { path, _, body, _ ->
-            HttpReply(when {
-                path == "/api/me" -> identity
-                path.startsWith("/api/v1/workspace") -> hostBody("first")
-                path == "/api/v1/bots/first" -> {
-                    sent = JsonParser.parseString(body).asJsonObject
-                    hostBody("create_first")
-                }
-                else -> error(path)
-            })
+    @Test fun creationAndRetryUseExactRoutesAndReuseOnlyIdenticalRequests() = runBlocking {
+        val posts = mutableListOf<com.google.gson.JsonObject>()
+        val routes = mutableListOf<String>()
+        val client = client(transport = Transport { path, method, body, headers ->
+            if (path == "/api/me") return@Transport HttpReply(identity)
+            assertEquals("no-store", headers["Cache-Control"])
+            routes += "$method $path"
+            if (path == "/api/v1/bots") {
+                posts += JsonParser.parseString(body).asJsonObject
+                if (posts.size == 1) throw IOException()
+            } else assertNull(body)
+            HttpReply(json("id" to bot, "setup_status" to "initializing"))
         })
-        client.sync.connectionReady(true)
-        Repository(client.endpoint, "test").apply { hostClient = { client } }.load()
-        client.firstAvatar = "mascot:panda"
-        client.createFirst("desk-1", "小禾")
-        assertEquals(json("name" to "小禾", "host_node_id" to "desk-1", "avatar" to "mascot:panda"), sent)
-        assertEquals("", client().firstAvatar)
-    }
-
-    @Test fun firstCreationReadsWinnerAfterReplayConflictOrUnknownAndNeverReposts() = runBlocking {
-        for (result in listOf("create_first", "replay_first", "conflict", "lost")) {
-            var calls = 0
-            var completed = false
-            val client = client(transport = Transport { path, method, body, headers ->
-                HttpReply(when {
-                    path == "/api/me" -> identity
-                    path == "/api/v1/bots/first" -> {
-                        calls++
-                        assertEquals("POST",method)
-                        assertEquals("no-store",headers["Cache-Control"])
-                        assertEquals(hostCase("create_first").obj("request"), JsonParser.parseString(body))
-                        when (result) {
-                            "conflict" -> throw ApiFailure(409,json("code" to "FIRST_PAI_EXISTS"))
-                            "lost" -> throw IOException()
-                            else -> hostBody(result)
-                        }
-                    }
-                    path.startsWith("/api/v1/workspace") -> hostBody(if (completed) "complete" else "first")
-                    else -> error(path)
-                })
-            })
-            val repo = Repository(client.endpoint,"test").apply { hostClient = { client } }
-            client.sync.connectionReady(true)
-            var state = repo.load()
-            client.createFirst("elsewhere", "小禾")
-            client.createFirst("desk-1", "x".repeat(61))
-            client.createFirst("desk-1", " 小禾 ")
-            state = repo.load(state)
-            client.createFirst("desk-1", "另一个")
-            assertEquals(FirstState.Checking, client.first)
-            completed = true
-            client.sync.event(WorkspaceEvent("1","bot.created",bot,json()))
-            val ready = repo.load(state)
-            assertEquals(1, calls)
-            assertTrue(client.welcome)
-            assertEquals(bot, ready.bots.single().id)
-        }
+        val repo = Repository(client.endpoint, "test")
+        val draft = repo.paiDraft
+        draft.name = " Orbit "
+        assertTrue(runCatching { repo.createMember("desk") }.isFailure)
+        draft.purpose = " Review "
+        assertTrue(runCatching { repo.createMember("desk") }.isFailure)
+        assertEquals(bot, repo.createMember("desk"))
+        assertEquals(posts.first(), posts.last())
+        val key = posts.first().str("idempotency_key")
+        assertTrue(key.isNotBlank())
+        assertEquals(json("name" to "Orbit", "purpose" to "Review", "host_node_id" to "desk",
+            "idempotency_key" to key), posts.first())
+        assertEquals("", draft.name)
+        draft.name = "Orbit"
+        draft.purpose = "Review"
+        draft.avatar = "mascot:panda"
+        repo.createMember("desk")
+        assertNotEquals(key, posts.last().str("idempotency_key"))
+        assertEquals("mascot:panda", posts.last().str("avatar"))
+        assertEquals("", draft.avatar)
+        repo.retrySetup(bot)
+        repo.deleteBot(Bot(bot, "Orbit", kind = "secretary"))
+        assertEquals(List(3) { "POST /api/v1/bots" } +
+            listOf("POST /api/v1/bots/$bot/retry-setup", "DELETE /api/v1/bots/$bot"), routes)
     }
 
     @Test fun taskDeltaPreservesCursorUntilSuccessfulMergeAndResyncs() = runBlocking {
@@ -325,31 +303,10 @@ class HostClientTest {
             assertNull(state!!.cursor)
             assertTrue(client.failed)
             assertNull(client.sync.current)
-            client.createFirst("desk-1", "Orbit")
         }
         repo.load(state)
         assertEquals(4, reads)
         assertFalse(client.failed)
         assertTrue(client.sync.current!!.canChat(bot))
-    }
-
-    @Test fun firstRejectionInvalidatesReadinessWithoutAcceptedFlag() = runBlocking {
-        for (code in listOf("HOST_AGENT_UNAVAILABLE", "PAI_HOST_OFFLINE")) {
-            var writes = 0
-            val client = client(transport = Transport { path, method, _, _ ->
-                if (method == "POST") {
-                    writes++
-                    throw ApiFailure(409, json("code" to code))
-                }
-                HttpReply(if (path == "/api/me") identity else hostBody("first"))
-            })
-            client.sync.connectionReady(true)
-            Repository(client.endpoint,"test").apply { hostClient = { client } }.load()
-            client.createFirst("desk-1", "Orbit")
-            assertNull(client.sync.current)
-            client.createFirst("desk-1", "Orbit")
-            assertEquals(1, writes)
-            assertEquals(if (code == "HOST_AGENT_UNAVAILABLE") FirstState.AgentUnavailable else FirstState.Rejected, client.first)
-        }
     }
 }

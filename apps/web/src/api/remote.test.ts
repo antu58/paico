@@ -615,7 +615,7 @@ it("normalizes Worker cards, failed turns and server drafts before retry and can
   expect(writes).toEqual([["/api/v1/sessions/session/retry","POST",{message_id:"turn"}],["/api/v1/sessions/session/execution","POST",{task_id:"t",activity_id:"a",confirm:false}],["/api/v1/sessions/session/approvals/grant","POST",{task_id:"t2",activity_id:"a2",decision:"deny"}]]);
 });
 
-it("initializes notifications and deletion markers from workspace and sends accepted async commands without an extra snapshot", async () => {
+it("initializes notifications and deletion markers from workspace and sends notification commands without an extra snapshot", async () => {
   const mem=new Map([["skiff.auth.session",JSON.stringify({token:"fixture",email:"fixture@test",expiresAt:Date.now()+900_000})]]);
   vi.stubGlobal("sessionStorage",{getItem:(k:string)=>mem.get(k)||null,setItem:(k:string,v:string)=>mem.set(k,v),removeItem:(k:string)=>mem.delete(k)});
   const failure={id:"n",user_id:"u",status:"pending",kind:"bot.delete",title:"删除失败",attempts:1};
@@ -625,7 +625,6 @@ it("initializes notifications and deletion markers from workspace and sends acce
     if(url==="/api/me")return Response.json({user_id:"u",subject:"s"});
     if(url==="/api/v1/workspace?message_limit=30"){snapshots++;return Response.json({bots:[{id:"b",kind:"member",name:"B",deleting_at:"now"}],notifications:[failure,{...failure,id:"resolved",status:"resolved"}],skills:[],nodes:[],tasks:[],workers:[],connectors:[],sessions:[]});}
     if(url==="/api/v1/bot-avatars")return Response.json([]);
-    if(url==="/api/v1/bots/b?async=1" && init.method==="DELETE")return Response.json({status:"accepted",bot_id:"b",bot_name:"B"},{status:202});
     if(url==="/api/v1/notifications/n/retry" && init.method==="POST")return Response.json({status:"accepted",notification_id:"n"},{status:202});
     if(url==="/api/v1/notifications/n/dismiss" && init.method==="POST")return Response.json({...failure,status:"dismissed"});
     throw Error("Unexpected request "+url);
@@ -635,7 +634,6 @@ it("initializes notifications and deletion markers from workspace and sends acce
   const state=await api.load();
   expect(state.notifications).toEqual([failure]);
   expect(state.bots[0].deleting_at).toBe("now");
-  expect(await api.deleteBotAsync!("b")).toMatchObject({status:"accepted"});
   expect(await api.retryNotification!("n")).toMatchObject({status:"accepted"});
   expect(await api.dismissNotification!("n")).toMatchObject({status:"dismissed"});
   expect(snapshots).toBe(1);

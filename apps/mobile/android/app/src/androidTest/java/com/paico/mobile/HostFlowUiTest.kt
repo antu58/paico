@@ -490,6 +490,7 @@ class HostFlowUiTest {
 
         override suspend fun request(path: String, method: String, body: JsonObject?): JsonElement {
             check(path != "/api/v1/bots/first")
+            if (method == "GET" && path.endsWith("/connectors")) return com.google.gson.JsonArray()
             if (path.substringBefore('?') !in setOf("/api/v1/workspace", "/api/v1/workspace/delta"))
                 return preview.request(path, method, body)
             assertEquals("GET", method)
@@ -520,13 +521,13 @@ class HostFlowUiTest {
         render(model) { AuthStateContent(model) }
         connect()
         compose.waitUntil(10_000) { model.hosts?.sync?.current?.onboarding?.canCreateFirst == true }
-        val client = model.hosts!!
+        compose.onNodeWithTag("pai-guide-create").performClick()
         val avatar = compose.onNodeWithTag("first-avatar")
-        assertEquals("", client.firstAvatar)
+        assertEquals("", model.activeRepository!!.paiDraft.avatar)
         shot("first-preview")
         avatar.performScrollTo().performClick()
         compose.awaitJellyEditor()
-        assertEquals("true", compose.editorScript("state.color==='#6068DE' && state.yaw===-33 && state.tilt===-16"))
+        assertEquals("true", compose.editorScript("state.color==='#388DE4' && state.yaw===-33 && state.tilt===-16"))
         assertEquals("true", compose.editorScript("matchMedia('(max-height:736px)').matches === (innerHeight<=736)"))
         val close = compose.onNode(hasContentDescription("关闭") and hasAnyAncestor(hasTestTag("jelly-top-bar")))
         compose.editorScript("document.querySelector('[data-style=\"8\"]').click()")
@@ -543,25 +544,25 @@ class HostFlowUiTest {
             }
             shot(name)
         }
-        editorShot("jelly-ella")
+        editorShot("jelly-pai")
         close.performClick()
         compose.waitUntil(5_000) { compose.onAllNodesWithTag("jelly-editor").fetchSemanticsNodes().isEmpty() }
-        assertEquals("", client.firstAvatar)
+        assertEquals("", model.activeRepository!!.paiDraft.avatar)
         avatar.performScrollTo().performClick()
         compose.awaitJellyEditor()
         compose.editorScript("document.querySelector('[data-style=\"3\"]').click();$('capture').click()")
-        assertEquals("", client.firstAvatar)
+        assertEquals("", model.activeRepository!!.paiDraft.avatar)
         compose.editorScript("$('save').click()")
-        compose.waitUntil(5_000) { client.firstAvatar.startsWith("jelly:1:6068DE:3:-3300:-1600:") }
-        val draft = client.firstAvatar
+        compose.waitUntil(5_000) { model.activeRepository!!.paiDraft.avatar.startsWith("jelly:1:388DE4:3:-3300:-1600:") }
+        val draft = model.activeRepository!!.paiDraft.avatar
         shot("jelly-draft")
         avatar.performScrollTo().performClick()
         compose.awaitJellyEditor()
         assertEquals("true", compose.editorScript("state.acc===3"))
         editorShot("jelly-reopened")
         Espresso.pressBack()
-        assertEquals(draft, client.firstAvatar)
-        compose.onNodeWithText("创建派派").assertIsNotEnabled()
+        assertEquals(draft, model.activeRepository!!.paiDraft.avatar)
+        compose.onNodeWithText("创建").assertIsNotEnabled()
     }
 
     @Test fun acquireAfterSseKeepsNameDraft() {
@@ -583,25 +584,29 @@ class HostFlowUiTest {
         stream!!.getOutputStream().write("id: 111\nevent: node.registered\ndata: $event\n\n".toByteArray())
         compose.waitUntil(10_000) { client.sync.current?.onboarding?.canCreateFirst == true }
         compose.onNodeWithText("接入示例").assertDoesNotExist()
-        compose.onNode(hasSetTextAction()).performTextInput("保留草稿")
+        compose.onNodeWithTag("pai-guide-create").performClick()
+        compose.onNodeWithTag("pai-name").performTextInput("保留草稿")
         Espresso.closeSoftKeyboard()
         val before = api.reads
         compose.runOnIdle {
             callback("desk-1")
             callback("other")
         }
-        compose.waitUntil(10_000) { client.firstHost == "desk-1" && !client.sync.awaitingAcquisition }
-        compose.onNode(hasSetTextAction()).assertTextContains("保留草稿")
+        compose.waitUntil(10_000) { api.reads > before && !client.sync.awaitingAcquisition }
+        compose.onNodeWithTag("pai-name").assertTextContains("保留草稿")
         compose.runOnIdle { callback("desk-1") }
         assertEquals(before + 1, api.reads)
         assertEquals(emptyList<String>(), legacyRequests)
         shot("acquired-name")
     }
 
+    private var nextEvent = 112
     private fun nodeEvent(model: AppModel, type: String) {
-        val event = json("event_id" to "112", "type" to type, "user_id" to model.hosts!!.sync.account.userId,
-            "resource_id" to "desk-1", "resource_type" to "node")
-        stream!!.getOutputStream().write("id: 112\nevent: $type\ndata: $event\n\n".toByteArray())
+        val id = (nextEvent++).toString()
+        val bot = type.startsWith("bot.")
+        val event = json("event_id" to id, "type" to type, "user_id" to model.hosts!!.sync.account.userId,
+            "resource_id" to if (bot) "b".repeat(32) else "desk-1", "resource_type" to if (bot) "bot" else "node")
+        stream!!.getOutputStream().write("id: $id\nevent: $type\ndata: $event\n\n".toByteArray())
     }
 
     @Test fun bannerWaitsForExactNodeAndHonorsNavigation() {
@@ -649,12 +654,177 @@ class HostFlowUiTest {
         shot("acquired-detail")
     }
 
+    @Test fun foldedCreationAndDetails() {
+        val api = AcquisitionEndpoint("first")
+        val model = restoredModel(api)
+        connect()
+        compose.waitUntil(10_000) { model.signedIn && model.hosts?.sync?.current != null && !model.busy }
+        val pane = (compose.activity.windowManager.currentWindowMetrics.bounds.width() / compose.density.density - 12).dp / 2
+        render(model) { AppShell(model, WorkspaceFold(true, pane, pane + 12.dp)) }
+        compose.onNodeWithTag("pai-guide-create").assertIsDisplayed().performClick()
+        val field = compose.onNodeWithTag("pai-name").assertIsDisplayed()
+        field.performTextInput("Team planner")
+        shot("folded-create")
+        compose.onNodeWithContentDescription("取消").performClick()
+        compose.onNodeWithTag("empty-new-pai").assertIsDisplayed()
+        shot("folded-empty")
+        api.stage = "complete"
+        nodeEvent(model, "bot.created")
+        compose.waitUntil(10_000) { model.workspace.bots.size == 1 }
+        compose.openChatMemberDetails("详情")
+        compose.onNodeWithText("所属设备").assertIsDisplayed()
+        shot("folded-info")
+        compose.runOnIdle { model.error?.let { throw it } }
+    }
+
+    @Test fun paiLifecycle() {
+        val api = AcquisitionEndpoint("first").apply { extra = true }
+        val preview = PreviewEndpoint(false)
+        var setup = ""
+        var creates = 0
+        var retries = 0
+        var deletes = 0
+        val bot = "b".repeat(32)
+        val session = "c".repeat(32)
+        val name = "Orbit · Project planning and research"
+        val endpoint = object : Endpoint by preview {
+            override suspend fun request(path: String, method: String, body: JsonObject?): JsonElement = when {
+                path == "/api/v1/bots" -> {
+                    assertEquals("POST", method)
+                    assertEquals("desk-1", body!!.str("host_node_id"))
+                    assertEquals(setOf("name", "purpose", "host_node_id", "idempotency_key"), body.keySet())
+                    creates++
+                    api.stage = "complete"
+                    setup = "initializing"
+                    json("id" to bot, "setup_status" to setup)
+                }
+                path == "/api/v1/bots/$bot/retry-setup" -> {
+                    assertEquals("POST", method)
+                    assertEquals(null, body)
+                    retries++
+                    setup = "initializing"
+                    json("id" to bot, "setup_status" to setup)
+                }
+                path == "/api/v1/bots/$bot" && method == "DELETE" -> {
+                    deletes++
+                    if (deletes == 1) throw ApiFailure(409, json("code" to "ACTIVE_WORKERS_EXIST"))
+                    api.stage = "first"
+                    setup = ""
+                    json()
+                }
+                path == "/api/v1/bots/$bot/connectors" -> com.google.gson.JsonArray()
+                path.endsWith("/memory") -> error("Unexpected memory read")
+                path.substringBefore('?') == "/api/v1/sessions/$session/messages" -> json("items" to emptyList<Message>())
+                path == "/api/v1/workspace/streams" -> json("streams" to emptyList<String>())
+                path.startsWith("/api/v1/workspace") -> api.request(path, method, body).asJsonObject.apply {
+                    val unconfigured = rows("nodes").first().deepCopy().apply {
+                        addProperty("node_id", "studio")
+                        addProperty("name", "Studio")
+                        addProperty("has_configured_agent", false)
+                        remove("host_bot_ids")
+                    }
+                    getAsJsonArray("nodes").add(unconfigured)
+                    obj("onboarding")!!.getAsJsonArray("configured_host_node_ids").add("studio")
+                    obj("onboarding")!!.getAsJsonArray("ready_host_node_ids").add("studio")
+                    rows("bots").singleOrNull()?.apply {
+                        addProperty("name", name)
+                        addProperty("setup_status", setup)
+                        if (setup == "failed") addProperty("setup_error", "设备存储空间不足")
+                        add("effective_chat_model", json("provider" to "Example", "model" to "Orbit 1",
+                            "reasoning_effort" to "high", "speed" to "fast", "inherited" to true, "inherited_from" to "device"))
+                    }
+                    val sessions = if (setup == "ready") listOf(Conversation(session, bot, title = "Planning",
+                        messages = listOf(Message("assistant", "Welcome", id = "welcome"))).wire()) else emptyList()
+                    add("sessions", gson.toJsonTree(sessions))
+                }
+                else -> preview.request(path, method, body)
+            }
+        }
+        val model = restoredModel(endpoint, HostExtensions(memorySummary = { json("updated_at" to "2026-04-07T12:30:00Z") }))
+        render(model) { AuthStateContent(model) }
+        connect()
+        fun tag(key: String) = compose.onNodeWithTag(key)
+        fun text(label: String) = compose.onNodeWithText(label)
+        fun ready(predicate: () -> Boolean) = compose.waitUntil(10_000) {
+            model.hosts?.sync?.current != null && !model.busy && predicate()
+        }
+        ready { model.signedIn }
+        shot("guide-once")
+        text("暂不").performClick()
+        compose.runOnIdle { model.page = Page.Me }
+        compose.runOnIdle { model.page = Page.Bots }
+        tag("pai-guide-create").assertDoesNotExist()
+        shot("empty")
+        tag("empty-new-pai").performClick()
+        tag("pai-device-host-3").assertIsSelected()
+        tag("pai-device-studio").performScrollTo().performClick()
+        text("该设备尚未配置可用智能体，请先前往设备页启用后再选择").assertIsDisplayed()
+        shot("device-warning")
+        text("知道了").performClick()
+        tag("pai-device-desk-1").performScrollTo().performClick()
+        tag("pai-name").performScrollTo().performTextInput(name)
+        text("创建").assertIsNotEnabled()
+        tag("pai-purpose").performTextInput("核对计划并汇总进展")
+        Espresso.closeSoftKeyboard()
+        val reads = api.reads
+        nodeEvent(model, "node.updated")
+        ready { api.reads > reads && model.hosts!!.sync.current!!.nodes.size == 3 }
+        tag("pai-device-desk-1").assertIsSelected()
+        shot("create")
+        text("创建").performSemanticsAction(SemanticsActions.OnClick) { it(); it() }
+        ready { model.hosts!!.waitingFor == bot }
+        shot("initializing")
+        setup = "failed"
+        nodeEvent(model, "bot.updated")
+        ready { model.hosts!!.sync.current!!.bots[bot]?.setupStatus == "failed" }
+        text("设备存储空间不足").assertIsDisplayed()
+        shot("failed")
+        text("重试初始化").performClick()
+        ready { retries == 1 && model.hosts!!.sync.current!!.bots[bot]?.setupStatus == "initializing" }
+        stream?.close()
+        compose.waitUntil(10_000) { model.hosts!!.sync.current == null }
+        setup = "ready"
+        connect()
+        ready { model.hosts!!.waitingFor == null && model.selection.conversation == session }
+        assertEquals(1, creates)
+        assertEquals(1, retries)
+        compose.runOnIdle { model.changeLanguage(Language.en); model.changeAppearance(Appearance.dark) }
+        compose.openChatMemberDetails("Details")
+        text("Device").assertIsDisplayed()
+        tag("host-memory").assertHasNoClickAction()
+        text("Device default · Example · Orbit 1 · High · Fast").assertExists()
+        shot("effective-model")
+        fun delete() {
+            tag("member-more").performClick()
+            text("Delete").performClick()
+        }
+        delete()
+        text("Cancel").performClick()
+        assertEquals(0, deletes)
+        delete()
+        tag("delete-member-phrase").performTextReplacement("I confirm deleting $name")
+        Espresso.closeSoftKeyboard()
+        shot("delete-last")
+        tag("confirm-delete-member").performClick()
+        ready { deletes == 1 }
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag("confirm-delete-member").fetchSemanticsNodes().isNotEmpty() }
+        shot("delete-failed")
+        tag("confirm-delete-member").performClick()
+        ready { deletes == 2 && model.workspace.bots.isEmpty() }
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag("pai-guide-create").fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(Selection(), model.selection)
+        tag("member-details").assertDoesNotExist()
+        shot("guide-again")
+        tag("pai-guide-create").performClick()
+        tag("pai-name").assertTextContains("")
+        shot("create-dark")
+    }
+
     @Test fun chatIdentity() {
         val cases = InstrumentationRegistry.getInstrumentation().context.assets.open("http.json").reader().use {
             JsonParser.parseReader(it).asJsonObject
         }
         val snapshot = cases.obj("complete")!!.obj("body")!!
-        val memory = cases.obj("memory")!!.obj("body")!!
         val session = snapshot.obj("onboarding")!!.str("first_session_id")
         val pai = snapshot.rows("bots").single().apply { addProperty("name", "艾拉") }.str("id")
         val messages = listOf(Message("assistant", """你好，我是艾拉，你的全能助理。很高兴认识你！
@@ -677,7 +847,7 @@ class HostFlowUiTest {
                 "/api/v1/workspace", "/api/v1/workspace/delta" -> snapshot.deepCopy().apply {
                     add("sessions", gson.toJsonTree(rows.map { it.wire() }))
                 }
-                "/api/v1/bots/$pai/memory" -> memory
+                "/api/v1/bots/$pai/memory" -> error("Unexpected memory read")
                 "/api/v1/bots/$pai/connectors" -> com.google.gson.JsonArray()
                 "/api/v1/sessions/$session/messages", "/api/v1/sessions/$other/messages" -> {
                     val row = rows.single { path.startsWith("/api/v1/sessions/${it.id}/") }
@@ -706,16 +876,13 @@ class HostFlowUiTest {
         val info = compose.onNodeWithText("信息")
         val history = compose.onNodeWithText("会话记录")
         info.assertIsSelected().assertHeightIsAtLeast(48.dp)
-        compose.onNodeWithText("工作电脑").assertIsDisplayed()
+        compose.onNodeWithText("所属设备").assertIsDisplayed()
         compose.onNodeWithText("书房电脑").assertIsDisplayed()
         compose.onNode(hasContentDescription("在线") and hasAnyAncestor(hasTestTag("member-profile")), useUnmergedTree = true).assertIsDisplayed()
         capture("info")
         val entry = compose.onNodeWithTag("host-memory").assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(220.dp)
-        entry.performTouchInput { click(percentOffset(.85f, .5f)) }
-        compose.onNodeWithText(memory.str("content")).assertIsDisplayed()
-        compose.onNodeWithText("书房电脑", substring = true, useUnmergedTree = true).assertDoesNotExist()
-        capture("memory")
-        compose.onNodeWithContentDescription("返回").performClick()
+        entry.assertHasNoClickAction()
+        compose.onNodeWithText("暂不可用").assertIsDisplayed()
         info.assertIsSelected()
         history.assertHeightIsAtLeast(48.dp).performTouchInput { click() }
         history.assertIsSelected()
@@ -734,7 +901,7 @@ class HostFlowUiTest {
         compose.openChatMemberDetails("详情")
         info.assertIsSelected()
         compose.runOnIdle { model.changeLanguage(Language.en); model.changeAppearance(Appearance.dark) }
-        compose.onNodeWithText("Computer").assertIsDisplayed()
+        compose.onNodeWithText("Device").assertIsDisplayed()
         compose.onNodeWithText("书房电脑").assertIsDisplayed()
         capture("info-dark")
         compose.onNodeWithText("Chat history").performClick().assertIsSelected()
@@ -804,18 +971,19 @@ class HostFlowUiTest {
                             add("effective_chat", com.google.gson.JsonNull.INSTANCE)
                         }
                     }
+                    if (stage == "complete") rows("bots").single().addProperty("setup_status", "ready")
                     if (stage == "complete") add("sessions", gson.toJsonTree(listOf(
                         Conversation(id = session, botId = bot, title = "你好", messages = messages).wire()
                     )))
                 }
-                path == cases.obj("create_first")!!.str("path") -> {
+                path == "/api/v1/bots" -> {
                     assertEquals("POST", method)
-                    assertEquals(cases.obj("create_first")!!.obj("request"), body)
+                    assertEquals(setOf("name", "purpose", "host_node_id", "idempotency_key"), body!!.keySet())
                     submissions++
                     stage = "complete"
-                    response("create_first")
+                    response("bot").apply { addProperty("setup_status", "ready") }
                 }
-                path == cases.obj("memory")!!.str("path") -> response("memory")
+                path.endsWith("/memory") -> error("Unexpected memory read")
                 else -> preview.request(path, method, body)
             }
         }
@@ -830,9 +998,12 @@ class HostFlowUiTest {
         compose.onNodeWithText("刷新状态").assertDoesNotExist()
         nodeEvent(model, "node.registered")
         compose.waitUntil(10_000) { model.hosts!!.sync.current?.onboarding?.canCreateFirst == true }
-        compose.onNodeWithText("创建派派").assertIsNotEnabled()
-        compose.onNode(hasSetTextAction()).performClick().performTextInput("小禾")
-        compose.onNode(hasSetTextAction()).assertIsFocused()
+        compose.onNodeWithTag("pai-guide-create").performClick()
+        compose.onNodeWithText("创建").assertIsNotEnabled()
+        compose.onNodeWithTag("pai-name").performTextInput("小禾")
+        compose.onNodeWithText("创建").assertIsNotEnabled()
+        compose.onNodeWithTag("pai-purpose").performClick().performTextInput("组织会议")
+        compose.onNodeWithTag("pai-purpose").assertIsFocused()
         compose.runOnIdle { compose.activity.window.insetsController?.show(android.view.WindowInsets.Type.ime()) }
         compose.waitUntil(5_000) {
             compose.activity.window.decorView.rootWindowInsets?.isVisible(android.view.WindowInsets.Type.ime()) == true
@@ -840,7 +1011,7 @@ class HostFlowUiTest {
         shot("keyboard")
         Espresso.closeSoftKeyboard()
         shot("first")
-        compose.onNodeWithText("创建派派").performScrollTo().performClick()
+        compose.onNodeWithText("创建").performClick()
         compose.waitUntil(10_000) { model.selection.conversation == session }
         assertEquals(1, submissions)
         compose.onAllNodesWithContentDescription("在线", useUnmergedTree = true).onFirst().assertIsDisplayed()
@@ -897,15 +1068,10 @@ class HostFlowUiTest {
         compose.onNodeWithText("保存").assertIsEnabled()
         shot("model")
         compose.onNodeWithText("取消").performClick()
-        compose.onNodeWithTag("host-memory").performScrollTo().performClick()
-        val content = response("memory").str("content")
-        compose.onNodeWithText(content).assertIsDisplayed()
-        compose.onNodeWithText("派派详情").assertDoesNotExist()
-        shot("memory")
+        compose.onNodeWithTag("host-memory").performScrollTo().assertHasNoClickAction()
         stream?.close()
         compose.waitUntil(10_000) { model.hosts!!.sync.current == null }
-        compose.onNodeWithText(content).assertDoesNotExist()
-        compose.onNodeWithText("正在确认设备状态…").assertExists()
+        compose.onNodeWithText("确认中…").assertExists()
         compose.runOnIdle {
             model.changeLanguage(Language.en)
             model.changeAppearance(Appearance.dark)

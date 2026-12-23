@@ -63,7 +63,7 @@ internal class HostSync(val account: HostAccount, private val now: () -> Long = 
     }
 
     sealed interface Arrival {
-        data class Name(val id: String) : Arrival
+        data object Workspace : Arrival
         data class Detail(val id: String) : Arrival
     }
 
@@ -71,7 +71,6 @@ internal class HostSync(val account: HostAccount, private val now: () -> Long = 
         val intent = acquisition ?: return null
         val snapshot = current ?: return null
         if (intent.before == projection || workspace.cursor != snapshot.cursor) return null
-        val setup = snapshot.onboarding
         val node = snapshot.nodes[intent.id]
         val row = workspace.nodes.find { it.node_id == intent.id }
         val route = when {
@@ -80,9 +79,8 @@ internal class HostSync(val account: HostAccount, private val now: () -> Long = 
             !node.attached || !node.owned || node.protocol != 1L -> null
             row == null || row.device_type != node.deviceType -> return null
             row.owned != true || row.isTemporary -> null
-            setup.stage == HostStage.complete && workspace.bots.any { it.id == setup.firstBotId } -> Arrival.Detail(intent.id)
-            setup.canCreateFirst && setup.setupHostNodeId in snapshot.firstTargets &&
-                snapshot.nodes[setup.setupHostNodeId]?.owned == true -> Arrival.Name(requireNotNull(setup.setupHostNodeId))
+            snapshot.bots.isNotEmpty() && workspace.bots.isNotEmpty() -> Arrival.Detail(intent.id)
+            snapshot.bots.isEmpty() && workspace.bots.isEmpty() -> Arrival.Workspace
             else -> return null
         }
         cancelAcquisition()

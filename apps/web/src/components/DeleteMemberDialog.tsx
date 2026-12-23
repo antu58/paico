@@ -3,9 +3,8 @@ import { useEffect, useRef, useState } from "react";
 import { CircleCheck, LoaderCircle } from "lucide-react";
 import { Field, Modal } from "./ui";
 
-export function DeleteMemberDialog({ name, lang, close, remove, asyncAccepted = false }: {
+export function DeleteMemberDialog({ name, lang, close, remove }: {
   name: string;
-  asyncAccepted?: boolean;
   lang: "zh" | "en";
   close: () => void;
   remove: (onError: (message: string) => void) => Promise<boolean>;
@@ -36,7 +35,6 @@ export function DeleteMemberDialog({ name, lang, close, remove, asyncAccepted = 
     let reason = "";
     try {
       if (await remove(message => { reason = message; })) {
-        if (!asyncAccepted) show(zh ? "派派已删除" : "Pai deleted", {tone:"success"});
         setPhase("done");
         return;
       }
@@ -52,11 +50,11 @@ export function DeleteMemberDialog({ name, lang, close, remove, asyncAccepted = 
       <button type="button" className="danger" disabled={input.trim() !== phrase} onClick={() => void submit()}>{zh ? "删除" : "Delete"}</button>
     </> : phase === "done" ? <button type="button" className="secondary" onClick={() => setClosing(true)} disabled={closing}>{zh ? "完成" : "Done"}</button> : <span /> }>
     {phase === "confirm" ? <>
-      <p>{zh ? "删除后将永久清空该派派的全部记忆与配置、全部历史会话、会话内上传的图片与文件，以及派派连接器。此操作不可撤销。" : "Permanently removes all memory and settings, conversation history, uploaded chat images and files, and connectors for this Pai. This action cannot be undone."}</p>
+      <p>{zh ? "该派派的会话、上传的附件、配置、连接器及由它执行的定时任务将一并删除。此操作不可撤销。" : "This will delete this Pai’s chats, uploaded attachments, settings, connectors and the scheduled tasks it runs. This action cannot be undone."}</p>
       <Field label={zh ? `请在下方输入「${phrase}」以确认删除` : `Type "${phrase}" below to confirm`}><input aria-label={zh ? "删除确认口令" : "Deletion confirmation phrase"} value={input} onChange={e => setInput(e.target.value)} autoComplete="off" /></Field>
     </> : <div className={`member-delete-status ${phase}`} role="status">
       {phase === "deleting" ? <LoaderCircle size={34} className="member-delete-spinner" strokeWidth={1.7} /> : <CircleCheck size={34} strokeWidth={1.7} />}
-      <strong>{phase === "deleting" ? (zh ? `正在删除「${name}」…` : `Deleting "${name}"…`) : (asyncAccepted ? (zh ? "删除请求已受理" : "Deletion request accepted") : (zh ? `已删除「${name}」` : `Deleted "${name}"`))}</strong>
+      <strong>{phase === "deleting" ? (zh ? `正在删除「${name}」…` : `Deleting "${name}"…`) : (zh ? `已删除「${name}」` : `Deleted "${name}"`)}</strong>
     </div>}
   </Modal>;
 }

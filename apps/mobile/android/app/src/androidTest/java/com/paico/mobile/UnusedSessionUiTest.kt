@@ -509,7 +509,8 @@ class UnusedSessionUiTest {
             assertEquals(attached.conversation, posts.last().second.str("session_id"))
             assertFalse(posts.last().second.has("new_session_id"))
 
-            compose.runOnIdle { model.createMember("Unused session fixture") }
+            compose.runOnIdle { model.activeRepository!!.paiDraft.apply { name = "Unused session fixture"; purpose = name }
+                model.createMember("demo-mac") }
             ready(model) { model.workspace.bots.any { it.name == "Unused session fixture" } }
             val created = model.workspace.bots.single { it.name == "Unused session fixture" }
             compose.runOnIdle { model.openNewConversation(created.id) }

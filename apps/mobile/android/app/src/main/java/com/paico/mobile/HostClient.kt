@@ -8,8 +8,6 @@ import java.io.IOException
 
 internal class StaleHostRead : IOException()
 
-internal enum class FirstState { Idle, Sending, Checking, Rejected, AgentUnavailable }
-
 /** One per login. Uses the repository's serialized read, never a second workspace stream. */
 internal class HostClient(val sync: HostSync, val endpoint: Endpoint, val extensions: HostExtensions) {
     // Bound to this login. An adapter must persist only the requested field and verify the revision.
@@ -24,18 +22,12 @@ internal class HostClient(val sync: HostSync, val endpoint: Endpoint, val extens
     }
     var authorizeManagedModel: ((HostNode, HostPai) -> Boolean)? = null
     val selectedNode = mutableStateOf("")
-    var firstHost by mutableStateOf<String?>(null)
-    var firstName by mutableStateOf("")
-    var firstAvatar by mutableStateOf("")
-    var first by mutableStateOf(FirstState.Idle)
-        private set
+    var prompted by mutableStateOf(false)
+    var waitingFor by mutableStateOf<String?>(null)
     var failed by mutableStateOf(false)
         private set
     var refreshing by mutableStateOf(false)
         private set
-    var welcome by mutableStateOf(false)
-        private set
-
     suspend fun load(identity: Account, old: Workspace?, nodes: Boolean, profile: Boolean,
                      forcedDomains: Set<String>, sessions: Set<String>): Workspace {
         require(identity.user_id == sync.account.userId)
@@ -68,7 +60,6 @@ internal class HostClient(val sync: HostSync, val endpoint: Endpoint, val extens
                 val base = if (delta) requireNotNull(old).copy(account = identity)
                     else Workspace(account = identity, sessions = old?.sessions.orEmpty(), tasks = old?.tasks.orEmpty())
                 val decoded = runCatching { mergeWorkspace(base, reply, full = !delta) }
-                val before = sync.baseline?.onboarding?.stage
                 when (sync.finish(ticket, reply.takeIf { decoded.isSuccess })) {
                     HostResult.Resync -> continue
                     HostResult.Stale -> throw StaleHostRead()
@@ -84,13 +75,10 @@ internal class HostClient(val sync: HostSync, val endpoint: Endpoint, val extens
                 }
                 val snapshot = requireNotNull(sync.baseline)
                 val merged = decoded.getOrThrow()
-                if (before != null && before != HostStage.complete && snapshot.onboarding.stage == HostStage.complete) {
-                    firstAvatar = ""
-                    welcome = true
-                    first = FirstState.Idle
-                }
+                if (snapshot.bots.isNotEmpty()) prompted = false
                 failed = false
                 return merged.copy(
+                    sessions = merged.sessions.filter { it.botId in snapshot.bots },
                     nodes = merged.nodes.map { node ->
                         val host = snapshot.nodes.getValue(node.node_id)
                         val managed = host.deviceType == "cloud"
@@ -114,36 +102,6 @@ internal class HostClient(val sync: HostSync, val endpoint: Endpoint, val extens
             throw e
         } finally {
             refreshing = false
-        }
-    }
-
-    fun consumeWelcome() { welcome = false }
-
-    suspend fun createFirst(hostId: String, input: String) {
-        val state = sync.current ?: return
-        val name = input.trim()
-        if (first == FirstState.Sending || first == FirstState.Checking || !state.onboarding.canCreateFirst ||
-            hostId !in state.firstTargets || !validPaiName(name)) return
-        first = FirstState.Sending
-        try {
-            val input = json("name" to name, "host_node_id" to hostId)
-            if (firstAvatar.isNotEmpty()) input.addProperty("avatar", firstAvatar)
-            val result = endpoint.request("/api/v1/bots/first", "POST", input).asJsonObject
-            require(result.obj("bot")?.hostPai()?.hostId == hostId)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            if (e is ApiFailure && (e.status == 400 || e.body.str("code") in setOf("HOST_NOT_FOUND",
-                    "HOST_UNSUPPORTED", "PAI_HOST_OFFLINE", "HOST_AGENT_UNAVAILABLE"))) {
-                first = if (e.body.str("code") == "HOST_AGENT_UNAVAILABLE") FirstState.AgentUnavailable else FirstState.Rejected
-                sync.resync()
-                return
-            }
-        } finally {
-            if (first == FirstState.Sending) {
-                first = FirstState.Checking
-                sync.resync()
-            }
         }
     }
 
