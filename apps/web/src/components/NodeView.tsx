@@ -33,7 +33,7 @@ import { ResetCardsDialog } from "./ResetCardsDialog";
 import { AgentSummary, canManageDevice, DeviceExtension, DeviceSummary, deviceAvailability, hostDeviceName,
   useHostBaseline, useHostDevices, type Device } from "./HostDevices";
 
-export function NodeView(props:Omit<React.ComponentProps<typeof DeviceDetail>,"device">) {
+export function NodeView(props:Omit<React.ComponentProps<typeof DeviceDetail>,"device"|"pending">) {
   const {node,state,lang,mobile,openList,notificationEntry} = props;
   const device = useHostDevices()?.nodes.find(d => d.node_id === node.node_id);
   const snapshot = useHostBaseline();
@@ -42,7 +42,8 @@ export function NodeView(props:Omit<React.ComponentProps<typeof DeviceDetail>,"d
   const cloud = node.device_type==="cloud" && baseline?.device_type==="cloud" && baseline.owned &&
     baseline.host_attached && baseline.managed_models && snapshot?.onboarding.extensions.node_detail &&
     api.hosts && hostExtensions(api.hosts).registered?.["node.detail"]?.({slot:"node.detail",nodeId:node.node_id,deviceType:"cloud",lang});
-  const managed = !state.offline && canManageDevice(node,device);
+  const physical = !state.offline && canManageDevice(node,baseline) ? baseline : undefined;
+  const managed = !!physical && !!device;
   const computer = node.type==="device" && !node.ephemeral && ["desktop","server"].includes(node.device_type ?? "");
   const pending = !device && baseline?.owned && !state.offline;
   const title = managed || (computer && pending) ? (lang==="zh" ? "设备" : "Devices") : hostDeviceName(node,lang);
@@ -60,8 +61,9 @@ export function NodeView(props:Omit<React.ComponentProps<typeof DeviceDetail>,"d
     {mobile && <DetailHeader title={title} openList={openList} notificationEntry={notificationEntry}/>}
     <div className="detail-scroll node-detail-scroll"><div className="detail-inner">
       <div className="node-detail-main" ref={details} style={{minHeight:pending ? height.current : undefined}}>
-        {managed ? <DeviceDetail key={JSON.stringify([state.account?.user_id,node.node_id,node.created_at,device.host_revision])}
-          {...props} device={device}/> : <DeviceSummary {...props} device={state.offline ? undefined : device}/>}
+        {physical ? <DeviceDetail key={JSON.stringify([state.account?.user_id,node.node_id,node.created_at,physical.host_revision])}
+          {...props} device={physical} pending={!managed}/> :
+          <DeviceSummary {...props} device={state.offline ? undefined : device}>{cloud}</DeviceSummary>}
       </div>
       {(computer || cloud) && <DeviceSecretsSection node={node} lang={lang} offline={state.offline} userId={state.account?.user_id}/>}
     </div></div>
@@ -71,6 +73,8 @@ export function NodeView(props:Omit<React.ComponentProps<typeof DeviceDetail>,"d
 function DeviceDetail({
   node,
   device,
+  pending,
+  mobile,
   state,
   lang,
   mutate,
@@ -79,6 +83,7 @@ function DeviceDetail({
 }: {
   node: Node;
   device: Device;
+  pending: boolean;
   state: Workspace;
   lang: "zh" | "en";
   mutate: Mutate;
@@ -97,7 +102,7 @@ function DeviceDetail({
   // Workspace SSE changes, visibility restoration and the IPC result are the
   // synchronization points; no business-state polling is needed.
   useEffect(()=>{
-    if(!desktop||deviceType(node)!=="desktop")return;
+    if(pending||!desktop||deviceType(node)!=="desktop")return;
     let live=true;
     const sync=()=>{
       if(runnerBusy.current)return;
@@ -107,7 +112,7 @@ function DeviceDetail({
     const foreground=()=>{if(!document.hidden)sync();};
     sync();window.addEventListener("focus",foreground);window.addEventListener("pageshow",foreground);document.addEventListener("visibilitychange",foreground);
     return()=>{live=false;window.removeEventListener("focus",foreground);window.removeEventListener("pageshow",foreground);document.removeEventListener("visibilitychange",foreground);};
-  },[node.node_id,node.online,node.device_type,busy]);
+  },[node.node_id,node.online,node.device_type,busy,pending]);
   const [agentDraft, setAgentDraft] = useState<Agent | null>(null);
   const [agentDelete, setAgentDelete] = useState<Agent | null>(null);
   const [resetId,setResetId]=useState<string>();
@@ -118,7 +123,7 @@ function DeviceDetail({
   const writable = Boolean(desktop?.isDesktop && runnerState?.node_id===node.node_id && deviceType(node)==="desktop" && node.local);
   const caps = device.capabilities;
   const folders = caps.working_folders && device.online;
-  const manageable = node.supports_agents!==false && device.online && device.supports_agents && caps.configure_agents;
+  const manageable = !pending && node.supports_agents!==false && device.online && device.supports_agents && caps.configure_agents;
   const update=useClientUpdate(node.node_update?.self_update !== true ?
     {...node,node_update:undefined} : node,!!state.offline,lang,onUpdateAccepted);
   const modelDefaults = device.model_catalog !== undefined || device.default_chat_model !== undefined || device.default_worker_model !== undefined;
@@ -169,6 +174,7 @@ function DeviceDetail({
   }
   return (
     <>
+          {pending ? <DeviceSummary node={node} lang={lang} mobile={mobile}/> :
           <ManagedNodeActions key={node.node_id} node={node} lang={lang} transferRevision={transferRevision} mutate={mutate} onUpdate={update.onUpdate} updateAvailable={update.updateAvailable}>
             {menu=><>
               <div className="detail-title-row node-title-row">
@@ -184,7 +190,10 @@ function DeviceDetail({
                 {device.host_attached && device.online && !device.host_ready && <p className="muted" role="status">{deviceAvailability(device,lang)}</p>}
                 {update.notice}
               </Section>
-              {modelDefaults && <HostModels node={device} lang={lang}/>}
+            </>}
+          </ManagedNodeActions>}
+          {modelDefaults && <HostModels node={device} lang={lang} pending={pending}/>}
+          {!pending && <>
               <DeviceExtension device={device} lang={lang}/>
               {folders && ["desktop","server"].includes(deviceType(node)) &&
                 <WorkingFoldersPanel key={node.node_id+":"+runnerState?.running} lang={lang} userId={state.account?.user_id ?? ""}
@@ -223,8 +232,6 @@ function DeviceDetail({
               </Section>}
               {!!node.tools?.length && ["server","desktop"].includes(deviceType(node)) &&
                 <DeviceToolsSection key={`${state.account?.user_id}:${node.node_id}`} client={api} node={node} lang={lang} offline={state.offline}/>}
-            </>}
-          </ManagedNodeActions>
           {canAdd && probeOpen && (desktopAgents ?
             <Modal title={manageLabel} close={()=>setProbeOpen(false)} closeLabel={t("关闭","Close")} className="manage-agents-modal">
               {!node.online || state.offline ? <p role="status">{t("设备离线，连接后可启用智能体。","Reconnect the device to enable agents.")}</p> :
@@ -278,7 +285,7 @@ function DeviceDetail({
               </DialogActions>
             </Modal>
           )}
-
+          </>}
     </>
   );
 }

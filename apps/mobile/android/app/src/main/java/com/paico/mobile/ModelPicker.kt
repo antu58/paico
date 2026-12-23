@@ -132,7 +132,7 @@ private fun ModelRow(
     val follow = t("跟随电脑默认", "Use computer default")
     val summary = value?.summary(options, en) ?: if (inherit)
         listOfNotNull(follow, default?.summary(options, en)).joinToString(" · ") else t("未设置", "Not set")
-    var open by remember(allowed, online) { mutableStateOf(false) }
+    var open by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().testTag(if (inherit) "host-chat" else if (worker) "model-worker" else "model-chat")
         .clickable(role = Role.Button) { open = true }.heightIn(min = 48.dp).padding(horizontal = 15.dp, vertical = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -154,7 +154,7 @@ private fun ModelRow(
     val active = options.option(selected)
     val valid = if (selected == null) inherit else active?.accepts(selected) == true
     val blocked = when {
-        loading -> t("正在加载…", "Loading…")
+        loading && catalog == null -> t("正在加载…", "Loading…")
         failed -> t("无法加载模型", "Couldn’t load models")
         !online -> t("电脑已离线", "Computer offline")
         !allowed || error == 403 -> t("没有修改权限", "You can’t edit this setting")
@@ -165,7 +165,7 @@ private fun ModelRow(
         save == null -> t("暂时无法保存", "Saving unavailable")
         else -> null
     }
-    val enabled = !busy && valid && selected != original && blocked == null
+    val enabled = !busy && !loading && valid && selected != original && blocked == null
     ModalBottomSheet(onDismissRequest = { if (!busy) open = false }, sheetGesturesEnabled = !busy,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = linear.floating, tonalElevation = 0.dp) {

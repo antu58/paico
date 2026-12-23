@@ -86,7 +86,7 @@ typealias ModelWriter = @MainActor (ModelSelection?) async throws -> Void
 struct ModelContext: Equatable {
     let owner: HostWorkspace.AccountScope
     let nodeID, revision: String
-    let generation: UUID
+    var generation: UUID
     let target: ModelTarget
     let epoch: Int64?
     let online: Bool
@@ -106,8 +106,9 @@ struct ModelContext: Equatable {
 }
 
 extension HostWorkspace {
-    func modelContext(_ nodeID: String, _ target: ModelTarget) -> ModelContext? {
-        guard let account, let host = current?.nodes[nodeID], host.owned == true, host.host_attached,
+    func modelContext(_ nodeID: String, _ target: ModelTarget, display: Bool = false) -> ModelContext? {
+        let page = display ? baseline : current
+        guard let account, let host = page?.nodes[nodeID], host.owned == true, host.host_attached,
               host.host_protocol == 1, let revision = host.host_revision else { return nil }
         let saved: BotModel?
         var epoch: Int64?
@@ -115,7 +116,7 @@ extension HostWorkspace {
         case .chat: saved = host.default_chat_model.map(BotModel.selected)
         case .worker: saved = host.default_worker_model.map(BotModel.selected)
         case .pai(let id):
-            guard let bot = current?.bots[id], bot.host_node_id == nodeID else { return nil }
+            guard let bot = page?.bots[id], bot.host_node_id == nodeID else { return nil }
             epoch = bot.host_epoch
             saved = bot.chat_model
         }
@@ -128,6 +129,14 @@ extension HostWorkspace {
         let unique = options.map { Set($0.map(\.value)).count == $0.count } == true
         return ModelContext(owner: account, nodeID: nodeID, revision: revision, generation: generation,
                             target: target, epoch: epoch, online: host.online, options: unique ? options : nil, saved: saved)
+    }
+
+    // Rebind a draft only if the new grant describes exactly the same setting.
+    func revalidated(_ draft: ModelContext) -> ModelContext? {
+        var expected = draft
+        expected.generation = generation
+        let live = modelContext(draft.nodeID, draft.target)
+        return live == expected ? live : nil
     }
 
     // The adapter grants access per account, target and version. Never use the legacy chat PATCH for these values.
@@ -175,7 +184,7 @@ struct ModelSettingRow: View {
     @State private var editor: ModelContext?
 
     var body: some View {
-        if let hosts = state.hosts, let context = hosts.modelContext(host.node_id, target) {
+        if let hosts = state.hosts, let context = hosts.modelContext(host.node_id, target, display: true) {
             Button { editor = context } label: {
                 HStack(spacing: 10) {
                     VStack(alignment: .leading, spacing: 4) {
@@ -229,10 +238,10 @@ private struct ModelPicker: View {
         }
     }
 
-    private var readOnly: Bool { hosts.modelWriter?(context) == nil }
+    private var readOnly: Bool { hosts.revalidated(context).flatMap { hosts.modelWriter?($0) } == nil }
 
     private var status: String? {
-        if context != hosts.modelContext(context.nodeID, context.target) || failure == .invalidInput {
+        if hosts.current != nil && hosts.revalidated(context) == nil || failure == .invalidInput {
             return p.text("设置已变化，请重新打开。", "Settings changed. Reopen to choose again.")
         }
         if !context.online { return p.text("设备离线", "Device offline") }
@@ -244,11 +253,10 @@ private struct ModelPicker: View {
 
     var body: some View {
         Form {
-            if hosts.checking { ProgressView(p.text("正在加载…", "Loading…")) }
-            else if let status { Text(status).foregroundStyle(SkiffTheme.muted) }
+            if let status { Text(status).foregroundStyle(SkiffTheme.muted) }
             else if let options = context.options {
                 fields(options).disabled(readOnly)
-                if readOnly {
+                if readOnly && hosts.current != nil {
                     Text(p.text("暂时无法更改", "Changes unavailable")).foregroundStyle(SkiffTheme.muted)
                 }
                 if failure != nil {
@@ -337,7 +345,7 @@ private struct ModelPicker: View {
     }
 
     private func save() {
-        guard !saving else { return }
+        guard !saving, let context = hosts.revalidated(context) else { return }
         saving = true
         let value = draft
         Task {

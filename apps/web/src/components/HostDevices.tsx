@@ -67,8 +67,8 @@ export function AgentSummary({device,lang}: {device: Device; lang: Lang}) {
 }
 
 // Read-only projections never mount physical command handlers.
-export function DeviceSummary({node,device,lang,mobile}: {
-  node: Node; device?: Device; lang: Lang; mobile?: boolean;
+export function DeviceSummary({node,device,lang,mobile,children}: {
+  node: Node; device?: Device; lang: Lang; mobile?: boolean; children?: React.ReactNode;
 }) {
   const title = hostDeviceName(node,lang);
   const type = device?.host_attached ? deviceName(node,lang) : title;
@@ -77,7 +77,7 @@ export function DeviceSummary({node,device,lang,mobile}: {
       <Section title={lang === "zh" ? "设备信息" : "Device Info"}>
         <span role="status">{title === type ? "" : type+" · "}{deviceAvailability(device,lang)}</span>
       </Section>
-      {device && <>{device.device_type!=="cloud" && <AgentSummary device={device} lang={lang}/>}<DeviceExtension device={device} lang={lang}/></>}
+      {children || (device && <>{device.device_type!=="cloud" && <AgentSummary device={device} lang={lang}/>}<DeviceExtension device={device} lang={lang}/></>)}
   </>;
 }
 

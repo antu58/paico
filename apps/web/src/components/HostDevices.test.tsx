@@ -327,6 +327,22 @@ it("keeps device secrets stable over lease gaps and retires the editor on actual
   expect(list).toHaveBeenCalledOnce();
 });
 
+it("keeps physical model rows and an open editor during sibling refresh but drops them on deletion",async()=>{
+  const page={...http.complete.body,nodes:[{...desk,owned:true,model_catalog:[]}]};
+  publish(page);
+  await renderDevice({});
+  const row=button("Default chat")!;
+  await click("Default chat");
+  const editor=document.querySelector("dialog")!;
+  act(()=>sync.event({type:"node.updated",resource_id:"sibling"}));
+  expect(sync.confirmed).toBeUndefined();
+  expect(editor.isConnected && row.isConnected).toBe(true);
+  publish(page);
+  expect(editor.isConnected && row.isConnected).toBe(true);
+  act(()=>sync.event({type:"node.deleted",resource_id:desk.node_id}));
+  expect(editor.isConnected || row.isConnected).toBe(false);
+});
+
 it("keeps managed secrets mounted across grant gaps but drops them on node.detail revocation",async()=>{
   const list=vi.spyOn(api.nodeSecrets!,"list").mockResolvedValue([secret]);
   const page=http.managed.body;
@@ -336,6 +352,11 @@ it("keeps managed secrets mounted across grant gaps but drops them on node.detai
   await renderDevice({node_id:node.node_id,device_type:"cloud",type:"cloud"});
   const row=document.querySelector(".device-secret-row");
   expect(row?.textContent).toContain(secret.name);
+  const details = [...document.querySelectorAll("span")].find(s=>s.textContent==="Test details")!;
+  act(()=>sync.event({type:"node.updated",resource_id:"sibling"}));
+  expect(details.isConnected).toBe(true);
+  send(true);
+  expect(details.isConnected).toBe(true);
   act(()=>sync.connection(false));
   expect(document.querySelector(".device-secret-row")).toBe(row);
   expect(byLabel("Add secret")?.disabled).toBe(true);

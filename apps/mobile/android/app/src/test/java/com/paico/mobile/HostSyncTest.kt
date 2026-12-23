@@ -451,6 +451,20 @@ class HostSyncTest {
         assertFalse(sync.awaitingAcquisition)
     }
 
+    @Test fun managedModelsStayMountedWithoutAWriteGrantDuringSiblingUpdates() {
+        val registry = HostExtensions(managedAgents = { {} })
+        val data = snapshot(type = "cloud", host = "pc-target")
+        data.rows("nodes").single().addProperty("managed_models", true)
+        data.obj("onboarding")!!.obj("extensions")!!.addProperty("node_detail", true)
+        apply(data)
+        sync.event(WorkspaceEvent("2", "node.updated", "desk", json()))
+        assertNull(sync.current)
+        assertNotNull(registry.managedAgentSection("pc-target", sync))
+        data.obj("onboarding")!!.obj("extensions")!!.addProperty("node_detail", false)
+        apply(data)
+        assertNull(registry.managedAgentSection("pc-target", sync))
+    }
+
     @Test fun managedAgentProviderOnlyResolvesTheCurrentGrantedNode() {
         val registry = HostExtensions(managedAgents = { if (it.id == "host-3") ({}) else null })
         val data = snapshot(type = "cloud", host = "host-3")

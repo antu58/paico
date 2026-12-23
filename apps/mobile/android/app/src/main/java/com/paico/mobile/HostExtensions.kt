@@ -40,9 +40,10 @@ internal class HostExtensions(
     }
 
     fun managedAgentSection(nodeId: String, sync: HostSync): (@Composable () -> Unit)? {
-        val current = sync.current ?: return null
-        if (HostSlot.NodeDetail !in current.onboarding.extensions) return null
-        val node = current.nodes[nodeId]?.takeIf { it.attached && it.owned && it.deviceType == "cloud" } ?: return null
+        val page = sync.baseline ?: return null
+        if (HostSlot.NodeDetail !in page.onboarding.extensions) return null
+        val node = page.nodes[nodeId]?.takeIf { it.attached && it.owned && it.deviceType == "cloud" } ?: return null
+        if (!node.managedModels && sync.current == null) return null
         return managedAgents?.invoke(node)
     }
 

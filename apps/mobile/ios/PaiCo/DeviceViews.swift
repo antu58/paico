@@ -553,6 +553,7 @@ struct NodeDetail: View {
 
     private func detail(_ node: Node) -> some View {
         let host = state.hosts?.current?.nodes[node.id]
+        let display = state.hosts?.baseline?.nodes[node.id]
         let preview = state.preview
         return VStack(spacing: 0) {
             ScrollView {
@@ -609,7 +610,7 @@ struct NodeDetail: View {
                         }
                     }
 
-                    if let host, host.host_attached, host.owned == true, host.hasModelSettings, !node.isCloud {
+                    if let host = display, host.host_attached, host.owned == true, host.hasModelSettings, !node.isCloud {
                         DeviceModelDefaults(host: host)
                     }
 
@@ -638,7 +639,7 @@ struct NodeDetail: View {
                         DeviceSecretsSection(node: node)
                     }
 
-                    if let host, host.device_type == "cloud" {
+                    if let host = display, host.device_type == "cloud" {
                         if let detail = state.hostExtensions.view(.nodeDetail, nodeID: node.id) {
                             detail
                         } else if let agents = host.agents, !agents.isEmpty {

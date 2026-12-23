@@ -1113,6 +1113,22 @@ extension HostWorkspaceTests {
         XCTAssertEqual(hosts.modelContext("desk", .chat), chat)
     }
 
+    func testDeviceModelsSurviveSiblingChangeWithoutReusingAuthorization() async throws {
+        let hosts = HostExample.connected()
+        try await hosts.refresh { _ in page() }
+        let previous = try XCTUnwrap(hosts.modelContext("desk", .chat))
+        _ = hosts.receive(try HostExample.event("node.updated"), from: HostExample.account)
+        XCTAssertNil(hosts.modelContext("desk", .chat))
+        XCTAssertEqual(hosts.modelContext("desk", .chat, display: true)?.options, previous.options)
+        try await hosts.refresh { _ in page() }
+        let next = try XCTUnwrap(hosts.modelContext("desk", .chat))
+        XCTAssertNotEqual(previous, next)
+        XCTAssertEqual(hosts.revalidated(previous), next)
+        hosts.reset(nil)
+        XCTAssertNil(hosts.modelContext("desk", .chat, display: true))
+        XCTAssertNil(hosts.revalidated(previous))
+    }
+
     func testMissingGrantStaleOfflineAndEmptyCatalog() async throws {
         let hosts = HostExample.connected()
         try await hosts.refresh { _ in page() }

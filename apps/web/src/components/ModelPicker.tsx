@@ -23,7 +23,7 @@ export const ModelWriters = createContext<{
   pai?:(node:Device,bot:Pai)=>PaiSave | undefined;
 } | null>(null);
 
-type Common = Pick<Device,"default_chat_model"|"model_catalog"|"online"> & {lang:Lang; scope:string};
+type Common = Pick<Device,"default_chat_model"|"model_catalog"|"online"> & {lang:Lang; scope:string; pending?:boolean};
 type DeviceProps = Common & Pick<Device,"default_worker_model"> & {onSave?:DeviceSave};
 
 export function modelWriters(scope:string,refresh:()=>Promise<unknown>) {
@@ -42,11 +42,11 @@ export function modelWriters(scope:string,refresh:()=>Promise<unknown>) {
   };
 }
 
-export function HostModels({node,bot,lang}:{node:Device;bot?:Pai;lang:Lang}) {
+export function HostModels({node,bot,lang,pending}:{node:Device;bot?:Pai;lang:Lang;pending?:boolean}) {
   const writers=useContext(ModelWriters);
   const refresh=useContext(RefreshHostContext);
   const scope=JSON.stringify([authGeneration(),writers?.scope,node.node_id,node.host_revision,bot?.id,bot?.host_epoch]);
-  const canEdit=node.owned && node.host_revision && node.online;
+  const canEdit=!pending && node.owned && node.host_revision && node.online;
   if (bot) {
     const commands=api.hostCommands;
     const save:PaiSave | undefined=node.device_type==="cloud" ? writers?.pai?.(node,bot) :
@@ -60,7 +60,7 @@ export function HostModels({node,bot,lang}:{node:Device;bot?:Pai;lang:Lang}) {
     return <ModelRow {...node} scope={scope} lang={lang} target="pai" value={bot.chat_model}
       onSave={canEdit && bot.availability!=="moving" ? save : undefined}/>;
   }
-  return <DeviceModels {...node} scope={scope} lang={lang} onSave={canEdit ? writers?.device?.(node) : undefined}/>;
+  return <DeviceModels {...node} scope={scope} lang={lang} pending={pending} onSave={canEdit ? writers?.device?.(node) : undefined}/>;
 }
 
 export function DeviceModels({onSave,default_worker_model,...props}:DeviceProps) {
@@ -96,7 +96,7 @@ function summary(value:ModelSelection,options:ModelOption[],lang:Lang) {
 }
 
 function ModelRow(props:RowProps) {
-  const {scope,target,online,value,model_catalog,lang,onSave,default_chat_model}=props;
+  const {scope,target,value,model_catalog,lang,default_chat_model}=props;
   const zh=lang==="zh",pai=target==="pai";
   const title=pai ? (zh?"对话模型":"Chat model") : target==="chat" ? (zh?"默认对话":"Default chat") : (zh?"默认执行":"Default execution");
   const options=model_catalog?.filter(m=>target==="worker" ? m.supports_worker : m.supports_chat) ?? [];
@@ -104,7 +104,7 @@ function ModelRow(props:RowProps) {
   const shown=pai && value===null ? [follow,default_chat_model && summary(default_chat_model,options,lang)].filter(Boolean).join(" · ")
     : value ? summary(value,options,lang) : zh?"未设置":"Not set";
   const [open,setOpen]=useState<string>();
-  const key=JSON.stringify([scope,online,value,model_catalog,!!onSave]);
+  const key=JSON.stringify([scope,value,model_catalog]);
   useLayoutEffect(()=>setOpen(undefined),[key]);
   return <>
     <button type="button" className="model-row" aria-haspopup="dialog" onClick={()=>setOpen(key)}>
@@ -114,7 +114,7 @@ function ModelRow(props:RowProps) {
   </>;
 }
 
-function ModelEditor({lang,online,title,target,options,model_catalog,value,follow,close,onSave}:RowProps & {
+function ModelEditor({lang,online,pending:checking,title,target,options,model_catalog,value,follow,close,onSave}:RowProps & {
   options:ModelOption[];title:string;follow:string;close:()=>void;
 }) {
   const zh=lang==="zh",pai=target==="pai";
@@ -133,7 +133,7 @@ function ModelEditor({lang,online,title,target,options,model_catalog,value,follo
     : model_catalog===undefined ? (zh?"正在加载模型…":"Loading models…")
     : model_catalog===null ? (zh?"模型加载失败":"Could not load models")
     : !options.length ? (zh?"没有可用模型":"No models available")
-    : !onSave ? (zh?"暂时无法更改":"Changes unavailable") : "";
+    : !onSave && !checking ? (zh?"暂时无法更改":"Changes unavailable") : "";
   const valid=draft===null ? pai : !!draft && !!model && matchesOption(draft,model);
   const changed=draft===null || !value ? draft!==value : !!draft &&
     (source(draft)!==source(value) || draft.model!==value.model || draft.thinking!==value.thinking || draft.speed!==value.speed);

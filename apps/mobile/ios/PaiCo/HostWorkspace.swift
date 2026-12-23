@@ -600,8 +600,9 @@ struct HostPage: Decodable {
     }
 
     func view(_ slot: HostSlot, nodeID: String? = nil) -> AnyView? {
+        let display = slot == .accountExtensions || (slot == .nodeDetail && nodeID.flatMap { workspace.baseline?.nodes[$0]?.managed_models } == true)
         guard let build = registered[slot], let account = workspace.account,
-              let page = slot == .accountExtensions ? workspace.baseline : workspace.current,
+              let page = display ? workspace.baseline : workspace.current,
               page.onboarding.extensions?.permits(slot) == true else { return nil }
         let node = nodeID.flatMap { page.nodes[$0] }
         if slot == .nodeDetail {
