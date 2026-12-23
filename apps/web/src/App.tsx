@@ -7,6 +7,7 @@ import {HostExtension} from "./components/HostExtensions";
 import { watchSystemZone } from "./api/systemZone";
 import { createRef, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import {
+  ArrowDownCircle,
   MessageSquare,
   Box,
   ChevronRight,
@@ -1946,6 +1947,9 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
         </div>
         <h2 className="profile-label">{lang==="zh"?"偏好设置":"Preferences"}</h2>
         <ProfilePreferences {...profileProps}/>
+        <button className="profile-item profile-card" onClick={()=>openSettings("updates")}>
+          <ArrowDownCircle/>{lang==="zh"?"更新":"Updates"}<ChevronRight size={17}/>
+        </button>
         <h2 className="profile-label">{lang==="zh"?"关于":"About"}</h2>
         <ProfileAbout lang={lang}/>
         {(api.mode === "preview" || desktop?.isDesktop) && <button className="profile-item profile-card" onClick={()=>openSettings("device")}>

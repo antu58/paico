@@ -24,6 +24,34 @@ import UIKit
 }
 
 final class PaiCoUITests: XCTestCase {
+    @MainActor func testUpdateSettingsNavigation() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        defer { app.terminate() }
+        let pad = UIDevice.current.userInterfaceIdiom == .pad
+        app.launchArguments = ["--preview", "--ui-testing-fresh", pad ? "--preview-en" : "--preview-zh",
+                               pad ? "--preview-dark" : "--preview-light"]
+        app.launch()
+        showPaiSettings(app)
+        let entry = app.buttons["skiff-updates"].firstMatch
+        XCTAssertTrue(entry.waitForExistence(timeout: 6))
+        if !entry.isHittable { app.swipeUp() }
+        screenshot("Updates entry")
+        entry.tap()
+        let toggle = app.switches["skiff-beta-updates"].firstMatch
+        XCTAssertTrue(toggle.waitForExistence(timeout: 6))
+        XCTAssertEqual(toggle.value as? String, "0")
+        app.buttons["skiff-check-updates"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts[pad ? "Couldn’t check for updates" : "检查更新失败"].waitForExistence(timeout: 5))
+        setSwitch(toggle, enabled: true)
+        screenshot("Updates on")
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(entry.waitForExistence(timeout: 5))
+        entry.tap()
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+        XCTAssertEqual(toggle.value as? String, "1")
+    }
+
     @MainActor func testDefaultDecisionRequiresExplicitSubmission() {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -1299,7 +1327,7 @@ final class PaiCoUITests: XCTestCase {
             let about = app.staticTexts[zh ? "关于" : "About"]
             if !about.isHittable { app.swipeUp() }
             XCTAssertTrue(about.waitForExistence(timeout: 8))
-            XCTAssertTrue(app.staticTexts[zh ? "版本" : "Version"].exists)
+            XCTAssertTrue(app.buttons["skiff-updates"].exists)
             screenshot("Brand about " + suffix)
             let privacy = app.staticTexts[zh ? "隐私政策" : "Privacy Policy"].firstMatch
             if !privacy.isHittable { app.swipeUp() }
@@ -1665,7 +1693,7 @@ final class PaiCoUITests: XCTestCase {
                 XCTAssertTrue(app.staticTexts["Settings"].waitForExistence(timeout: 8))
                 XCTAssertTrue(app.staticTexts["General"].exists)
                 XCTAssertTrue(app.staticTexts["About"].exists)
-                XCTAssertTrue(app.staticTexts["Version"].exists)
+                XCTAssertTrue(app.buttons["skiff-updates"].exists)
                 screenshot("Tablet settings " + theme)
                 app.buttons["Close"].tap()
             } else {
@@ -1955,7 +1983,7 @@ final class PaiCoUITests: XCTestCase {
                 XCTAssertTrue(app.staticTexts["Extensions"].waitForExistence(timeout: 8))
                 screenshot("Stage2 iPhone me " + theme)
                 app.swipeUp()
-                XCTAssertTrue(app.staticTexts["Version"].exists)
+                XCTAssertTrue(app.buttons["skiff-updates"].exists)
                 XCTAssertTrue(app.buttons["Exit preview"].exists)
                 screenshot("Stage2 iPhone me about " + theme)
                 let privacy = app.staticTexts["Privacy Policy"]

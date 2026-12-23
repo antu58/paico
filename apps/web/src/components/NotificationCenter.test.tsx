@@ -23,7 +23,7 @@ it("opens from a native notification, counts the release and shows progress, ret
       <NotificationCenter lang="en" notifications={[]} deletingBots={new Set()} action={vi.fn()}/>
     </ToastProvider>));
     const publish = bridge.onUpdate.mock.calls[0][0];
-    const release = {id:"r12", label:"1.0.2 (12)", forced:false, notes:"Faster startup"};
+    const release = {channel:"beta" as const, id:"r12", label:"1.0.2 (12)", forced:false, notes:"Faster startup"};
     const available: UpdateState = {beta:true, status:"available", release};
     const card = () => document.querySelector<HTMLElement>(".app-update")!;
     const click = (label: string) => act(() => [...card().querySelectorAll("button")].find(b => b.textContent === label)!.click());
@@ -47,6 +47,10 @@ it("opens from a native notification, counts the release and shows progress, ret
     expect(bridge.installUpdate).toHaveBeenCalledTimes(2);
     act(() => publish({...available, status:"installing"}));
     expect(card().textContent).toContain("restarting");
+    act(() => publish({beta:true,status:"available",manual:{...release,channel:"stable"},origin:"https://updates.invalid"}));
+    expect(card().textContent).toContain(" · Stable");
+    expect(card().textContent).toContain("Open download page");
+    expect(card().textContent).not.toContain("Update and restart");
     act(() => publish({beta:true, status:"idle"}));
     expect(host.querySelector(".notification-dot")).toBeNull();
   } finally {

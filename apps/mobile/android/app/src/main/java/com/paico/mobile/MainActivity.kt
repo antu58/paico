@@ -135,7 +135,7 @@ class MainActivity : ComponentActivity() {
             LinearTheme(dark) {
                 NotificationToastHost(this@MainActivity, model) { AuthStateContent(model) }
                 if (!model.preview && !BuildConfig.UI_TEST_STORAGE) {
-                    LaunchedEffect(model.betaUpdates) { model.watchUpdates() }
+                    LaunchedEffect(model) { model.watchUpdates() }
                 }
             }
         }
@@ -220,6 +220,7 @@ class MainActivity : ComponentActivity() {
         if (::model.isInitialized) model.setWindowFocused(hasFocus)
     }
     override fun onResume() { super.onResume(); if (::model.isInitialized) {
+        model.openingUpdate = false
         model.setWindowFocused(hasWindowFocus())
         model.setActive(true)
     } }
@@ -1079,7 +1080,7 @@ internal fun BrandIcon(modifier: Modifier) {
 }
 
 @Composable
-private fun ProfilePreferences(model: AppModel, title: String) {
+private fun ProfilePreferences(model: AppModel, title: String, updates: () -> Unit) {
     ProfileCard(title) {
         ProfileChoice(model.t("语言", "Language"), model.display.language, languageOptions(model), model::changeLanguage) {
             LanguageGlyph(size = 18.dp)
@@ -1093,18 +1094,7 @@ private fun ProfilePreferences(model: AppModel, title: String) {
         ProfileDivider(icon = true)
         UploadTargetSetting(model)
         ProfileDivider(icon = true)
-        Row(Modifier.fillMaxWidth().padding(horizontal = 15.dp), verticalAlignment = Alignment.CenterVertically) {
-            val label = model.t("接收测试版更新", "Receive beta updates")
-            val tint = linear.secondary
-            Canvas(Modifier.size(20.dp)) {
-                val u = size.width / 20
-                drawCircle(tint, 8*u, style = Stroke(1.5f*u))
-                drawLine(tint, Offset(10*u, 6*u), Offset(10*u, 14*u), 1.5f*u, StrokeCap.Round)
-                for (x in listOf(7, 13)) drawLine(tint, Offset(x*u, 11*u), Offset(10*u, 14*u), 1.5f*u, StrokeCap.Round)
-            }
-            Text(label, Modifier.weight(1f).padding(start = 12.dp), color = linear.ink, style = MaterialTheme.typography.bodyMedium)
-            LinearSwitch(model.betaUpdates, model::changeBetaUpdates, Modifier.size(48.dp).semantics { contentDescription = label })
-        }
+        UpdatesEntry(model, updates)
     }
 }
 
@@ -1204,12 +1194,14 @@ private fun SignOutConfirmation(model: AppModel, close: () -> Unit) {
 @Composable
 internal fun TabletSettingsDialog(model: AppModel, close: () -> Unit) {
     var page by rememberSaveable { mutableStateOf(TabletSettingsPage.General) }
+    var updatesOpen by rememberSaveable { mutableStateOf(false) }
     var usageOpen by remember { mutableStateOf(false) }
     var secretsOpen by remember { mutableStateOf(false) }
     var accountOpen by rememberSaveable { mutableStateOf(false) }
     if (accountOpen) AccountCenter(model, true) { accountOpen = false }
     val privacy = page == TabletSettingsPage.Privacy
     fun back() {
+        if (updatesOpen) { updatesOpen = false; return }
         if (usageOpen) { usageOpen = false; return }
         if (secretsOpen) { secretsOpen = false; return }
         val previous = page.back()
@@ -1225,7 +1217,8 @@ internal fun TabletSettingsDialog(model: AppModel, close: () -> Unit) {
             shadowElevation = if (linear.dark) 16.dp else 10.dp,
             tonalElevation = 0.dp
         ) {
-            if (usageOpen) TokenUsageScreen(model, ::back)
+            if (updatesOpen) UpdatesScreen(model, ::back)
+            else if (usageOpen) TokenUsageScreen(model, ::back)
             else if (secretsOpen) SecretsScreen(model, ::back)
             else Column(Modifier.fillMaxWidth().background(if (privacy) linear.floating else ProfileStyle.canvas)) {
                 LinearTopBar(
@@ -1248,7 +1241,7 @@ internal fun TabletSettingsDialog(model: AppModel, close: () -> Unit) {
                             model.hosts?.slot(HostSlot.Account)
                             SecretsEntry(model) { secretsOpen = true }
                         }
-                        ProfilePreferences(model, model.t("通用", "General"))
+                        ProfilePreferences(model, model.t("通用", "General")) { updatesOpen = true }
                         ProfileCard(model.t("关于", "About")) {
                             Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { page = TabletSettingsPage.Privacy }
                                 .testTag("tablet-settings-privacy").padding(horizontal = 15.dp),
@@ -1258,30 +1251,11 @@ internal fun TabletSettingsDialog(model: AppModel, close: () -> Unit) {
                                 Text(pageTitle(model, Page.Privacy), Modifier.weight(1f), color = linear.ink)
                                 LinearChevronRight(color = linear.secondary, size = 14.dp)
                             }
-                            ProfileDivider(icon = true)
-                            AppVersionRow(model)
                         }
                     }
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun AppVersionRow(model: AppModel) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 15.dp), horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically) {
-        val tint = linear.secondary
-        Canvas(Modifier.size(20.dp)) {
-            val u = size.width / 20
-            drawCircle(tint, 8*u, style = Stroke(1.5f*u))
-            drawCircle(tint, u, Offset(10*u, 6.5f*u))
-            drawLine(tint, Offset(10*u, 10*u), Offset(10*u, 14*u), 1.5f*u, StrokeCap.Round)
-        }
-        Spacer(Modifier.width(12.dp))
-        Text(model.t("版本", "Version"), Modifier.weight(1f), color = linear.ink, style = MaterialTheme.typography.bodyMedium)
-        Text("${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})", color = linear.secondary, style = LinearTokens.mono)
     }
 }
 
@@ -1329,7 +1303,13 @@ internal fun UploadTargetSetting(model: AppModel) {
 
 @Composable
 fun MeScreen(model: AppModel, wide: Boolean = false) {
+    var updatesOpen by rememberSaveable { mutableStateOf(false) }
     var usageOpen by remember { mutableStateOf(false) }
+    if (updatesOpen) {
+        ReportDetailVisibility(true)
+        UpdatesScreen(model) { updatesOpen = false }
+        return
+    }
     if (usageOpen) {
         ReportDetailVisibility(true)
         TokenUsageScreen(model) { usageOpen = false }
@@ -1370,11 +1350,9 @@ fun MeScreen(model: AppModel, wide: Boolean = false) {
                     }
                     SecretsEntry(model) { secretsOpen = true }
                 }
-                if (!wide) ProfilePreferences(model, model.t("偏好设置", "Preferences"))
+                if (!wide) ProfilePreferences(model, model.t("偏好设置", "Preferences")) { updatesOpen = true }
                 ProfileCard(model.t("关于", "About")) {
                     MeEntry(model, pageTitle(model, Page.Privacy), Page.Privacy)
-                    ProfileDivider(icon = true)
-                    AppVersionRow(model)
                 }
                 ProfileCard {
                     LinearTextButton(

@@ -105,7 +105,10 @@ final class SkiffNotificationDelegate: NSObject, UIApplicationDelegate, UNUserNo
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
                                            withCompletionHandler completionHandler: @escaping @Sendable (UNNotificationPresentationOptions) -> Void) {
         if notification.request.identifier == AppUpdate.notificationID && notification.request.trigger == nil {
-            completionHandler([.banner, .list])
+            let id = notification.request.content.userInfo["release_id"] as? String
+            DispatchQueue.main.async { [weak self] in
+                completionHandler(id != nil && self?.state?.appUpdate?.latest?.release_id == id ? [.banner, .list] : [])
+            }
             return
         }
         let info = notification.request.content.userInfo
@@ -212,7 +215,7 @@ struct PaiCoApp: App {
                 if !state.signedIn && ProcessInfo.processInfo.arguments.contains("--preview") { await state.startPreview() }
                 #endif
             }
-            .task(id: preferences.betaUpdates) {
+            .task {
                 guard !state.storage.isIsolated, !ProcessInfo.processInfo.arguments.contains("--preview") else { return }
                 while !Task.isCancelled {
                     await state.checkUpdate()
@@ -1648,9 +1651,6 @@ struct ProfileView: View {
                                 })
                             }
                             .buttonStyle(.plain)
-
-                            ProfileSeparator(inset: 47)
-                            AppVersionRow()
                         }
                     }
 
@@ -1831,24 +1831,6 @@ struct TabletUserMenu: View {
     }
 }
 
-private struct AppVersionRow: View {
-    @EnvironmentObject private var p: Preferences
-
-    var body: some View {
-        SkiffSurfaceRow(title: p.text("版本", "Version"), leading: {
-            Image(systemName: "info.circle")
-                .font(.system(size: 15, weight: .medium))
-                .foregroundStyle(SkiffTheme.muted)
-                .frame(width: 22)
-        }, trailing: {
-            Text("\(AppUpdate.version) (\(AppUpdate.build))")
-                .font(.footnote.monospacedDigit())
-                .foregroundStyle(SkiffTheme.muted)
-        })
-        .accessibilityElement(children: .combine)
-    }
-}
-
 struct PreferenceRows: View {
     @EnvironmentObject private var state: AppState
     @EnvironmentObject private var p: Preferences
@@ -1917,12 +1899,13 @@ struct PreferenceRows: View {
             ProfileSeparator(inset: 47)
             UploadTargetSetting()
             ProfileSeparator(inset: 47)
-            SkiffSurfaceRow(title: p.text("接收测试版更新", "Receive beta updates"), leading: {
-                Image(systemName: "arrow.down.circle").foregroundStyle(SkiffTheme.muted).frame(width: 22)
-            }, trailing: {
-                Toggle(p.text("接收测试版更新", "Receive beta updates"),
-                       isOn: Binding(get: { p.betaUpdates }, set: state.changeBetaUpdates)).labelsHidden()
-            })
+            NavigationLink(value: SettingsRoute.updates) {
+                SkiffSurfaceRow(title: p.text("更新", "Updates"), chevron: true, leading: {
+                    Image(systemName: "arrow.down.circle").foregroundStyle(SkiffTheme.muted).frame(width: 22)
+                })
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("skiff-updates")
         }
     }
 }
@@ -2014,7 +1997,7 @@ struct PhysicalDevicesEmptyState: View {
     }
 }
 
-private enum SettingsRoute: Hashable { case secrets, mcp }
+private enum SettingsRoute: Hashable { case secrets, mcp, updates }
 
 private struct SettingsDestination: View {
     @EnvironmentObject private var p: Preferences
@@ -2023,6 +2006,7 @@ private struct SettingsDestination: View {
 
     var body: some View {
         switch route {
+        case .updates: UpdateSettingsView()
         case .secrets: SecretsView()
         case .mcp: MCPServersView().id(state.workspace.account?.user_id)
         }
@@ -2102,9 +2086,6 @@ struct TabletSettingsView: View {
                                 })
                             }
                             .buttonStyle(.plain)
-
-                            ProfileSeparator(inset: 47)
-                            AppVersionRow()
                         }
                     }
                 }

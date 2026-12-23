@@ -59,17 +59,47 @@ it("synchronizes the beta channel switch with the native preference", async () =
   bridge.desktop!.updateState = async () => ({ beta: false, status: "idle" });
   bridge.desktop!.onUpdate = listener => { publish = listener; return () => {}; };
   bridge.desktop!.setBetaUpdates = setBeta;
+  const check = vi.fn(async()=>{});
+  bridge.desktop!.checkUpdate = check;
   await render("zh", false, "general");
   expect(document.body.textContent).not.toContain("自动更新");
-  const toggle = button("接收测试版更新", document);
+  expect(button("接收 Beta 版更新", document)).toBeUndefined();
+  await click(button("更新",document));
+  const toggle = button("接收 Beta 版更新", document);
   expect(toggle.getAttribute("aria-checked")).toBe("false");
+  await click(button("检查更新",document));
+  expect(check).toHaveBeenCalledOnce();
   await click(toggle);
   expect(setBeta).toHaveBeenCalledWith(true);
   act(() => publish({ beta: true, status: "checking" }));
   await render("en", false, "general");
-  expect(button("Receive beta updates", document).getAttribute("aria-checked")).toBe("true");
+  expect(button("Receive Beta Updates", document).getAttribute("aria-checked")).toBe("true");
   act(() => publish({ beta: true, status: "downloading" }));
   expect(toggle.disabled).toBe(true);
+});
+
+it("discards a delayed Web Beta reply after opting out and restores the preference on remount",async()=>{
+  const storage = new Map<string,string>();
+  vi.stubGlobal("localStorage",{getItem:(k:string)=>storage.get(k),setItem:(k:string,v:string)=>storage.set(k,v)});
+  vi.stubGlobal("location",new URL("https://updates.invalid"));
+  let resolve!: (reply:Response)=>void;
+  const delayed = new Promise<Response>(done=>{ resolve=done; });
+  const request = vi.fn(async (url:string)=>url.includes("beta") ? delayed : Response.json({releases:[]}));
+  vi.stubGlobal("fetch",request);
+  await render("en",false,"updates");
+  const toggle = ()=>button("Receive Beta Updates",document);
+  await click(toggle());
+  expect(request).toHaveBeenCalledTimes(2);
+  await click(toggle());
+  expect(request).toHaveBeenCalledTimes(3);
+  expect(document.body.textContent).toContain("No installers available");
+  await act(async()=>resolve(new Response("",{status:503})));
+  expect(document.body.textContent).toContain("No installers available");
+  expect(document.querySelector('[role="alert"]')).toBeNull();
+  await click(toggle());
+  await click(button("General",document));
+  await click(button("Updates",document));
+  expect(toggle().getAttribute("aria-checked")).toBe("true");
 });
 
 it("loads the macOS directory list only on the device tab, without probing or opening System Settings", async () => {

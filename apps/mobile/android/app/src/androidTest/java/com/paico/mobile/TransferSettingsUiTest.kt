@@ -72,12 +72,116 @@ class TransferSettingsUiTest {
                 compose.onNodeWithTag("tablet-user-menu-trigger").performClick()
                 compose.onNodeWithTag("tablet-user-Settings").performClick()
             } else compose.onNodeWithTag("nav-Me").performClick()
-            val toggle = compose.onNodeWithContentDescription(model.t("接收测试版更新", "Receive beta updates"))
+            val entry = compose.onNodeWithTag("settings-updates")
+            entry.performScrollTo().assertIsDisplayed()
+            captureUxScreenshot("update-entry-$lang")
+            entry.performClick()
+            val toggle = compose.onNodeWithContentDescription(model.t("接收 Beta 版更新", "Receive Beta Updates"))
+            val check = compose.onNodeWithTag("updates-check")
+            compose.onNodeWithText("${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})").assertIsDisplayed()
+            compose.runOnIdle {
+                model.releaseTransport = Transport { _, _, _, _ -> HttpReply(json("has_update" to false)) }
+            }
+            check.performClick()
+            compose.onNodeWithText(model.t("已是最新版本", "Up to date")).assertIsDisplayed()
+            captureUxScreenshot("update-current-$lang")
+            var betaBuild = 11
+            compose.runOnIdle {
+                val id = "a".repeat(32)
+                model.releaseTransport = Transport { path, _, _, _ ->
+                    val beta = path.contains("channel=beta")
+                    val channel = if (beta) "beta" else "stable"
+                    HttpReply(json("has_update" to true, "force_update" to false, "latest" to json(
+                        "platform" to "android", "arch" to "universal", "release_id" to channel,
+                        "channel" to channel, "version" to BuildConfig.VERSION_NAME,
+                        "build_number" to if (beta) betaBuild else 12,
+                        "release_notes" to model.t("启动更快了。", "Faster startup."),
+                        "artifacts" to listOf(json("id" to id, "filename" to "test.apk", "kind" to "apk", "arch" to "any",
+                            "size_bytes" to 42, "sha256" to "b".repeat(64),
+                            "download_url" to "/release/v1/public/apps/paico/artifacts/$id/download")))))
+                }
+            }
             toggle.performScrollTo().performClick()
-            compose.onNodeWithText(model.t("自动更新", "Automatic updates")).assertDoesNotExist()
-            compose.runOnIdle { assertEquals(lang == Language.en, model.betaUpdates) }
-            captureUxScreenshot("update-settings-$lang")
-            if (wide) androidx.test.espresso.Espresso.pressBack()
+            compose.onNodeWithText(model.t(" · 正式版", " · Stable"), substring = true).assertIsDisplayed()
+            compose.runOnIdle {
+                assertEquals(lang == Language.en, model.betaUpdates)
+                assertEquals(model.betaUpdates, AppStorage.current(compose.activity).settings().getBoolean("betaUpdates", false))
+            }
+            captureUxScreenshot("update-stable-$lang")
+            if (lang == Language.zh) toggle.performClick()
+            compose.runOnIdle { betaBuild = 13 }
+            check.performClick()
+            compose.onNodeWithText(" · Beta", substring = true).assertIsDisplayed()
+            val download = compose.onNodeWithText(model.t("下载更新", "Download update"))
+            download.performScrollTo().assertIsDisplayed()
+            captureUxScreenshot("update-beta-$lang")
+            compose.runOnIdle { model.apkDownload = ApkDownload(progress = 47) }
+            toggle.assertIsNotEnabled()
+            check.assertIsNotEnabled()
+            compose.onNodeWithText("47%", substring = true).performScrollTo().assertIsDisplayed()
+            captureUxScreenshot("update-progress-$lang")
+            compose.runOnIdle { model.apkDownload = ApkDownload(failed = true) }
+            compose.onNodeWithText(model.t("重试下载", "Retry download")).assertExists()
+            compose.onNodeWithText(model.t("打开官网下载页", "Open download page")).performScrollTo().assertIsDisplayed()
+            captureUxScreenshot("update-failure-$lang")
+            compose.runOnIdle {
+                model.appUpdate = model.appUpdate!!.copy(notes = model.t("启动更快了。", "Faster startup. ").repeat(100))
+            }
+            compose.onNodeWithText(model.t("重试下载", "Retry download")).performScrollTo().assertIsDisplayed()
+            captureUxScreenshot("update-notes-$lang")
+            compose.runOnIdle { model.releaseTransport = Transport { _, _, _, _ -> throw ApiFailure(503) } }
+            check.performScrollTo().performClick()
+            compose.onNodeWithText(model.t("检查更新失败", "Could not check for updates")).assertIsDisplayed()
+            captureUxScreenshot("update-check-failure-$lang")
+            if (lang == Language.zh) toggle.performClick()
+            compose.onNodeWithContentDescription(model.t("返回", "Back")).performClick()
+            if (wide) compose.onNodeWithContentDescription(model.t("关闭设置", "Close settings")).performClick()
+        }
+    }
+
+    @Test fun updateRejectsInstalledBuildAndDoesNotPublishIt() {
+        val app = compose.activity.application
+        val installed = java.io.File(app.applicationInfo.sourceDir)
+        val update = AppUpdate("same", BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE, false, "", false, null)
+        assertThrows(IllegalStateException::class.java) { app.verifyUpdatePackage(installed, update) }
+        assertThrows(IllegalStateException::class.java) { app.verifyUpdatePackage(installed, update.copy(build = update.build + 1)) }
+    }
+
+    @Test fun updateSwitchRejectsLateResponse() {
+        val model = ViewModelProvider(compose.activity)[AppModel::class.java]
+        compose.waitUntil(10_000) { !model.loading && !model.busy }
+        val barrier = kotlinx.coroutines.CompletableDeferred<Unit>()
+        var started = false
+        var calls = 0
+        compose.runOnIdle {
+            assertFalse(model.betaUpdates)
+            model.releaseTransport = Transport { _, _, _, _ ->
+                calls++
+                if (calls == 1) {
+                    started = true
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { barrier.await() }
+                    HttpReply(json("has_update" to true, "force_update" to true, "latest" to json(
+                        "version" to BuildConfig.VERSION_NAME, "build_number" to 12, "release_id" to "obsolete",
+                        "channel" to "stable", "platform" to "android", "arch" to "any")))
+                } else HttpReply(json("has_update" to false))
+            }
+            model.checkUpdate(manual = true)
+            model.checkUpdate(manual = true)
+        }
+        compose.waitUntil { started }
+        compose.runOnIdle {
+            assertEquals(1, calls)
+            model.changeBetaUpdates(true)
+            val restored = AppModel(compose.activity.application, model.gateway, model.releaseTransport)
+            assertTrue(restored.betaUpdates)
+            model.changeBetaUpdates(false)
+        }
+        compose.waitUntil { model.updateCheck == UpdateCheck.Current }
+        compose.runOnIdle { barrier.complete(Unit) }
+        compose.runOnIdle {
+            assertFalse(model.updateRequired)
+            assertFalse(model.betaUpdates)
+            assertNull(model.appUpdate)
         }
     }
 
@@ -137,7 +241,7 @@ class TransferSettingsUiTest {
                 compose.onNodeWithText("General").assertIsDisplayed()
                 compose.onNodeWithText("Language").assertIsDisplayed()
                 compose.onNodeWithText("Appearance").assertIsDisplayed()
-                compose.onNodeWithText("Version").performScrollTo().assertIsDisplayed()
+                compose.onNodeWithTag("settings-updates").performScrollTo().assertIsDisplayed()
                 captureUxScreenshot("p2p-$theme-settings")
                 compose.onNodeWithText("Appearance").performClick()
                 compose.onNodeWithText(if (appearance == Appearance.dark) "Light" else "Dark").performClick()

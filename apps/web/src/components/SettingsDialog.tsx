@@ -1,7 +1,7 @@
 import {HostExtension,type HostExtensions} from "./HostExtensions";
 import { useToast } from "./Toast";
 import { useState } from "react";
-import { ChevronRight, Info, Laptop, Settings2, Globe, SunMoon, FolderDown, ShieldCheck } from "lucide-react";
+import { ArrowDownCircle, ChevronRight, Info, Laptop, Settings2, Globe, SunMoon, FolderDown, ShieldCheck } from "lucide-react";
 import { desktop } from "../desktop";
 import type { Lang, LanguagePreference, Theme } from "../preferences";
 import { isUploadComputer } from "../api/deviceFiles";
@@ -9,14 +9,14 @@ import { nodeDisplayName } from "../api/nodeNames";
 import type { Account, Node } from "../api/models";
 import { Modal } from "./ui";
 import { languageLabel } from "./LanguageOptions";
-import { AvailableUpdate, BetaUpdatesSetting } from "./AppUpdate";
+import { Updates } from "./Updates";
 import { PreventSleepSetting } from "./PreventSleepSetting";
 import { ReceiveDirectorySetting } from "./ReceiveDirectorySetting";
 import { UserAvatar } from "./UserAvatar";
 import { SkillCacheSetting, useSkillCacheSetting } from "./SkillCacheSetting";
 import { FolderPermissionsSetting } from "./FolderPermissionsSetting";
 
-export type SettingsTab = "general" | "device" | "about";
+export type SettingsTab = "general" | "device" | "updates" | "about";
 type Props = {
   lang: Lang;
   preview: boolean;
@@ -83,7 +83,6 @@ export function ProfilePreferences({lang, language, setLanguage, regionBusy, the
         </select>
       </label>
     </>}
-    <BetaUpdatesSetting zh={lang === "zh"}/>
   </div>;
 }
 
@@ -91,8 +90,6 @@ export function ProfileAbout({lang}: Pick<Props, "lang">) {
   const t = (zh: string, en: string) => lang === "zh" ? zh : en;
   const [privacy, setPrivacy] = useState(false);
   return <div className="profile-card">
-    <div className="profile-item"><Info/><strong>{t("应用版本", "App version")}</strong><div className="account-row-actions"><span className="muted">{desktop?.isDesktop ? desktop.appVersion || "—" : "Web"}{desktop?.appBuild != null && ` (${desktop.appBuild})`}</span></div></div>
-    <AvailableUpdate zh={lang === "zh"}/>
     <button className="profile-item settings-policy-row" onClick={()=>setPrivacy(true)}><ShieldCheck/><strong>{t("隐私政策", "Privacy Policy")}</strong><ChevronRight size={16}/></button>
     {privacy && <PrivacyPolicy lang={lang} close={()=>setPrivacy(false)}/>}
   </div>;
@@ -107,6 +104,7 @@ export function SettingsDialog(props: Props) {
   const tabs = [
     {id: "general", title: t("通用", "General"), icon: Settings2},
     ...(showDevice ? [{id: "device", title: t("本机设备", "Local Device"), icon: Laptop}] : []),
+    {id: "updates", title: t("更新", "Updates"), icon: ArrowDownCircle},
     {id: "about", title: t("关于", "About"), icon: Info},
   ];
   return <Modal className="account-center-modal settings-dialog" title={t("设置", "Settings")} close={close} closeLabel={t("关闭", "Close")}>
@@ -134,6 +132,7 @@ export function SettingsDialog(props: Props) {
           <SkillCacheSetting lang={lang} state={skillCache}/>
           <FolderPermissionsSetting lang={lang} settings/>
         </>}
+        {tab === "updates" && <Updates zh={lang === "zh"}/>}
         {tab === "about" && <ProfileAbout lang={lang}/>}
       </section>
     </div>

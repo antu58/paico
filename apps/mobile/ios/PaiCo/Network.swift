@@ -350,7 +350,8 @@ struct HTTPClient {
         }
         guard let http = response as? HTTPURLResponse else { throw SkiffError.invalidResponse }
         if canvasChat, (200..<300).contains(http.statusCode), http.statusCode != 202 { throw SkiffError.invalidResponse }
-        if http.statusCode == 426 { await upgrade.requireUpdate() }
+        // A release response must first pass the active channel check.
+        if http.statusCode == 426 && !release { await upgrade.requireUpdate() }
         guard (200..<300).contains(http.statusCode) else {
             struct Failure: Decodable { var error: String?; var error_description: String?; var code: String?; var status: String?; var bots: [NamedRef]?; var execution_route: ExecutionRoute?; var session_id: String?; var message_id: String? }
             let failure = try? JSONDecoder().decode(Failure.self, from: data)

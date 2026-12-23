@@ -10,11 +10,11 @@
 2. **首次导入**：`python3 apps/mobile/ios/scripts/import-local-config.py`。脚本只创建一次 `apps/mobile/ios/Config/Local.xcconfig`，不会覆盖它。以后直接编辑该文件，地址写成 `SKIFF_GATEWAY_ORIGIN = https:/$()/gateway.example.org`，然后重新构建。
 3. **启动**：`open apps/mobile/ios/PaiCo.xcodeproj`。选择 **PaiCo** 和已有模拟器，按 ⌘R，用管理员已开通的账号登录。只看示例数据时，可跳过前两步，在 Debug Scheme 的启动参数中加入 `--preview`。
 
-发布构建可在 `Config/Local.xcconfig` 或构建参数中设置 `PAICO_APP_STORE_ID`（纯数字）和 `PAICO_TESTFLIGHT_INVITE_CODE`（区分大小写）。未配置或不匹配对应标识的更新链接只走网关下载页。
+发布构建可在 `Config/Local.xcconfig` 或构建参数中设置 `PAICO_APP_STORE_ID`（纯数字）和 `PAICO_TESTFLIGHT_INVITE_CODE`（区分大小写）。正式版只接受与该 ID 匹配的 App Store 详情页，Beta 版只接受与邀请码匹配的 TestFlight 链接。未配置、链接缺失或不匹配时，提示链接不可用并提供网关下载页。
 
 ## 常用功能
 
-- 启动时匿名检查更新。登录前可直接前往商店或下载页，登录后可在通知中心查看。必须更新时，可从升级页打开[官网下载页](../../../docs/okf/services/多端客户端形态.md#登录前更新)。
+- 启动时匿名检查更新，也可在 iPhone「我的 → 偏好设置 → 更新」或 iPad「设置 → 通用 → 更新」主动检查。默认只查正式版。开启「接收 Beta 版更新」后同时查正式版与 Beta 版，先比较版本号，再比较构建号，相同时优先正式版。登录前可直接前往商店或下载页，登录后可在通知中心查看。必须更新时，可从升级页打开[官网下载页](../../../docs/okf/services/多端客户端形态.md#登录前更新)。
 
 - 搜索消息、会话和任务，支持范围和派派筛选。渠道仅筛选消息与会话。输入完整任务编号（如 t-001）可以直达已完成或已取消的任务，返回时保留筛选和阅读位置。
 - 新建任务后可以暂不分派。在任务详情中查看动态，回到原会话逐卡确认。重新打开任务保留原编号。
@@ -50,6 +50,8 @@
 ```
 
 将测试目标替换为 `-only-testing:PaiCoUITests` 可运行 UI 测试。测试存储、推送和接口见[客户端契约](../../../docs/okf/services/多端客户端形态.md)与[服务接口](../../../server/README.md)。
+
+更新专项使用独立测试包名及离线数据。选择 `-only-testing:PaiCoTests/AppUpdateTests` 覆盖双通道竞争、同版本高构建、忽略与重查、乱序响应、平台与商店链接校验、通知状态、强制更新及设置页实拍。选择 `-only-testing:PaiCoUITests/PaiCoUITests/testUpdateSettingsNavigation` 检查设置跳转、手动检查失败、开关和返回后状态。预览模式不请求发行服务，不发真实通知。
 
 宿主定向测试用独立包名 `SKIFF_BUNDLE_ID=com.paico.app.uitest.host713`，在空闲的 iPhone 和 iPad 模拟器上串行运行，使用合成数据，不连接真实宿主。
 

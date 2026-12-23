@@ -14,7 +14,7 @@
 
 ## 常用功能
 
-- 启动时匿名检查更新。登录前可直接前往商店或下载页，登录后可在通知中心查看。必须更新时，可从升级页打开[官网下载页](../../../docs/okf/services/多端客户端形态.md#登录前更新)。
+- 启动时匿名检查更新。登录前可直接前往商店或下载页，登录后可在通知中心查看，也可从手机「我的 → 偏好设置 → 更新」或平板「设置 → 更新」手动检查。默认仅检查正式版，开启「接收 Beta 版更新」后取两个通道中更高的版本，版本与构建号相同时优先正式版。点「下载更新」后才下载 APK，校验通过后保存到系统下载目录，由你确认安装。没有匹配的 APK 时可前往 Google Play 或官网下载页。必须更新时，可从升级页打开[官网下载页](../../../docs/okf/services/多端客户端形态.md#登录前更新)。
 
 - 搜索消息、会话和任务。用完整编号（如 `t-001`）可查到已完成或已取消的任务。返回后保留筛选和阅读位置。
 - 在任务页新建任务、跟进同一会话里的多条任务，查看派派协作与设备动态，回原会话逐卡确认。重新打开任务后编号不变，设备执行可单独停止。
@@ -39,6 +39,10 @@
 联调[本机服务栈](../../../deploy/local/README.md)时可运行 `SKIFF_GATEWAY_INTEGRATION=1 ./gradlew testDebugUnitTest assembleDebug --rerun-tasks`。若服务栈在另一工作树，设置 `SKIFF_LOCAL_DEPLOY_DIR` 指向它的 `deploy/local`。
 
 测试隔离、推送和接口见[客户端契约](../../../docs/okf/services/多端客户端形态.md)与[服务接口](../../../server/README.md)。
+
+### 客户端更新
+
+在 Android 工程运行 `./gradlew :app:testDebugUnitTest --tests com.paico.mobile.AppUpdateTest`，覆盖通道竞争、强制更新、来源和文件校验。在下文的定向截图命令中指定 HTTPS 回环网关和独立测试包，分别选 `TransferSettingsUiTest#updateNotificationsAndBetaPreference`、`#updateSwitchRejectsLateResponse`、`#updateRejectsInstalledBuildAndDoesNotPublishIt`、`#preloginUpdateGate`，核对中英文、开关持久化、过期返回、下载中禁用切换和失败重试。用例注入发布数据和下载状态，不触发真实下载、商店或系统通知。
 
 ### 派派头像
 
@@ -72,7 +76,7 @@ adb pull "/sdcard/Download/paico-tests/${OUT##*/}" "$OUT/android"
 
 ### 设备更新与重置卡（672）
 
-沿用上面的独立包与只读模拟器。用合成设备运行 `NodeScreenUiTest#manualClientUpdate` 和 `#clientUpdateConflict`，核对仅点击后提交、断线和回滚。`TransferSettingsUiTest#updateNotificationsAndBetaPreference` 与 `#preloginUpdateGate` 使用 HTTPS 回环网关，检查测试版渠道、更新提醒与强制门禁。用 `ManageAgentsUiTest#managedCLI` 和 `CodexResetCardsUiTest` 验证菜单、查看和取消零兑换、确认单次、切号关闭、超时仅重查。手机窄屏放大字体，平板指定 `-e viewport tablet`，完成后恢复设置。JVM 选 `NodeTelemetryTest.manualClientUpdateEligibility` 和 `CodexResetCardsTest`。
+沿用上面的独立包与只读模拟器。用合成设备运行 `NodeScreenUiTest#manualClientUpdate` 和 `#clientUpdateConflict`，核对仅点击后提交、断线和回滚。本机更新提醒与强制门禁见[客户端更新](#客户端更新)。用 `ManageAgentsUiTest#managedCLI` 和 `CodexResetCardsUiTest` 验证菜单、查看和取消零兑换、确认单次、切号关闭、超时仅重查。手机窄屏放大字体，平板指定 `-e viewport tablet`，完成后恢复设置。JVM 选 `NodeTelemetryTest.manualClientUpdateEligibility` 和 `CodexResetCardsTest`。
 
 ### 云电脑、派派模型与 MCP（#685、#691）
 

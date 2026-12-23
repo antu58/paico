@@ -29,7 +29,8 @@ export function NotificationCenter({ lang, profile, placement="below", notificat
   const locks = useRef(new Set<string>());
   const pending = notifications.filter(n => n.status === "pending");
   const update = useAppUpdate(setOpen);
-  const count=pending.length+decisions.length+Number(Boolean(update?.release));
+  const candidate = update?.release ?? update?.manual;
+  const count=pending.length+decisions.length+Number(Boolean(candidate));
   async function submit(n: UserNotification, kind: "retry" | "dismiss") {
     if (locks.current.has(n.id)) return;
     locks.current.add(n.id);
@@ -51,7 +52,7 @@ export function NotificationCenter({ lang, profile, placement="below", notificat
     {open && <Popover anchor={anchor} label={label} placement={placement} className="notification-center" close={() => setOpen(false)}>
       <header className="notification-heading"><strong>{label}</strong><button type="button" className="icon-button" aria-label={zh ? "关闭通知中心" : "Close notifications"} onClick={() => { setOpen(false); anchor.current?.focus(); }}><X size={15} strokeWidth={1.5}/></button></header>
       {count === 0 ? <p className="notification-empty">{zh ? "暂无待处理通知" : "No pending notifications"}</p> : <div className="notification-items">
-        {update?.release && <UpdateCard state={update} zh={zh}/>}
+        {update && candidate && <UpdateCard state={update} zh={zh}/>}
         {decisions.map(entry=><button className="notification-item" key={entry.key} onClick={()=>{setOpen(false);openDecision?.(entry)}}>
           <strong>{zh?"待你处理":"Needs You"}</strong><span>{entry.title}</span>
         </button>)}

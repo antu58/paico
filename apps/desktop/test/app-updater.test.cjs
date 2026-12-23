@@ -12,10 +12,12 @@ const gateway = "https://gateway.example.org";
 const current = { version: "1.0.2", build_number: 8 };
 const build = { ...current, build_number: 12 };
 const fixture = Buffer.from("archive bytes");
-const artifact = { filename: "PaiCo.zip", arch: "arm64", size_bytes: fixture.length,
-  sha256: createHash("sha256").update(fixture).digest("hex"), download_url: gateway + "/download" };
+const id = "1".repeat(32);
+const path = `/release/v1/public/apps/paico/artifacts/${id}/download`;
+const artifact = { id, kind: "zip", filename: "PaiCo.zip", arch: "arm64", size_bytes: fixture.length,
+  sha256: createHash("sha256").update(fixture).digest("hex"), download_url: gateway + path };
 const release = (channel = "stable", force_update = false) => ({ has_update: true, force_update, latest: {
-  ...build, channel, release_id: "r12", release_notes: "Faster startup", artifacts: [{ ...artifact, arch: "x64", download_url: "invalid" }, artifact],
+  ...build, channel, platform:"macos", arch:"arm64", release_id: "r12", release_notes: "Faster startup", artifacts: [{ ...artifact, arch: "x64", download_url: "invalid" }, artifact],
 } });
 
 function temporary(t) {
@@ -26,14 +28,14 @@ function temporary(t) {
 
 function setup(t, request) {
   const notices = [], states = [];
-  const config = { settings: join(temporary(t), "settings.json"), current, platform: "macos", arch: "arm64", gateway: () => gateway,
+  const config = { canInstall:Promise.resolve(true), settings: join(temporary(t), "settings.json"), current, platform: "macos", arch: "arm64", gateway: () => gateway,
     target: { packaged: false }, request, notify: item => { notices.push(item); return true; }, publish: state => states.push(state),
     quit: () => assert.fail("unexpected quit") };
   return { updater: new AppUpdater(config), config, notices, states };
 }
 
 test("rejects off-origin, non-TLS, credentialed, ambiguous or redirected downloads", async t => {
-  assert.equal(downloadURL("/download", gateway), artifact.download_url);
+  assert.equal(downloadURL(path, gateway), artifact.download_url);
   for (const value of ["http://gateway.example.org/app", "https://gateway.example.org:8443/app", "//other.example.org/",
     "https://gateway.example.org.evil.example/app", "https://user@gateway.example.org/app", "file:///tmp/app", "/\\other.example.org", "", null])
     assert.throws(() => downloadURL(value, gateway));
@@ -119,7 +121,7 @@ test("gateway changes invalidate in-flight checks and never retarget a relative 
   const { updater, config, notices } = setup(t, async url => {
     requests.push(new URL(url).origin);
     const result = release();
-    result.latest.artifacts = [{ ...artifact, download_url: "/download" }];
+    result.latest.artifacts = [{ ...artifact, download_url: path }];
     return Response.json(result);
   });
   let origin = gateway;
@@ -155,6 +157,126 @@ test("optional service failures are silent and a stale stable check cannot repla
   await new Promise(done => setImmediate(done));
   assert.equal(updater.state.release.label, "1.0.2 (12)");
   assert.ok(updater.state.beta);
+});
+
+test("757: Beta opt-in compares both channels, resolves ties to stable and keeps a mandatory update", async t => {
+  const stable = release(), beta = release("beta");
+  beta.latest.release_id = "b13";
+  const channels = [];
+  const {updater, config, notices} = setup(t, async url => {
+    const channel = new URL(url).searchParams.get("channel");
+    channels.push(channel);
+    return Response.json(channel === "stable" ? stable : beta);
+  });
+  updater.setBeta(true);
+  await updater.check();
+  assert.deepEqual(channels, ["stable", "beta"]);
+  assert.equal(updater.state.release.channel, "stable");
+  assert.equal(new AppUpdater(config).state.beta, true);
+  beta.latest.build_number++;
+  await updater.check();
+  assert.equal(updater.state.release.channel, "beta");
+  assert.deepEqual(notices.map(item => item.channel), ["stable", "beta"]);
+  stable.latest.version = "1.0.10";
+  stable.latest.build_number = 1;
+  beta.force_update = true;
+  await updater.check();
+  assert.equal(updater.state.release.channel, "stable");
+  assert.equal(updater.state.required, true);
+  updater.setBeta(false);
+  assert.equal(updater.state.beta, true);
+});
+
+test("757: stable only after opting out, even when an older check returns late with a 426", async t => {
+  const late = Promise.withResolvers();
+  const {updater, config, notices} = setup(t, () => late.promise);
+  updater.setBeta(true);
+  const old = updater.check();
+  const channels = [];
+  config.request = async url => {
+    channels.push(new URL(url).searchParams.get("channel"));
+    return Response.json({ has_update:false, latest:release().latest });
+  };
+  config.current = build;
+  updater.setBeta(false);
+  await updater.check(true);
+  late.resolve(new Response(null, {status:426}));
+  await old;
+  assert.deepEqual(channels, ["stable"]);
+  assert.equal(updater.state.status, "current");
+  assert.equal(updater.state.required, false);
+  assert.equal(new AppUpdater(config).state.beta, false);
+  assert.deepEqual(notices, []);
+});
+
+test("757: partial results reject a mismatched platform or architecture and cannot claim up to date", async t => {
+  const beta = release("beta");
+  beta.latest.build_number++;
+  const {updater, config} = setup(t, async url => Response.json(url.includes("channel=beta") ? beta : release()));
+  for (const [platform, arch] of [["windows", "arm64"], ["macos", "x64"]]) {
+    Object.assign(beta.latest, {platform, arch});
+    updater.setBeta(true);
+    await updater.check(true);
+    assert.equal(updater.state.release.channel, "stable");
+    assert.equal(updater.state.partial, true);
+  }
+  config.request = async url => url.includes("channel=beta") ? new Response(null, {status:503}) : Response.json({has_update:false});
+  await updater.check(true);
+  assert.equal(updater.state.error, "check");
+  assert.equal(updater.available, undefined);
+});
+
+test("757: only trusted matching archives can install, otherwise the website is the sole fallback", async t => {
+  const reply = release();
+  const {updater, config, notices} = setup(t, async () => Response.json(reply));
+  for (const patch of [{kind:"dmg", filename:"PaiCo.dmg"}, {kind:"other"}, {arch:"any"}, {arch:"x64"}, {size_bytes:0},
+    {sha256:""}, {id:"0".repeat(32)}, {download_url:gateway + "/download"}, {download_url:path + "?token=1"},
+    {download_url:gateway + "/a/.." + path}, {download_url:"https://other.example.org" + path}]) {
+    reply.latest.artifacts = [{...artifact, ...patch}];
+    await updater.check();
+    assert.equal(updater.state.manual.id, "r12");
+    assert.equal(updater.state.release, undefined);
+  }
+  assert.equal(notices.length, 1);
+  updater.dismiss("r12");
+  assert.equal(updater.available, undefined);
+  reply.latest.artifacts = [{...artifact, arch:"universal", download_url:path}];
+  await updater.check(true);
+  assert.equal(updater.state.release.id, "r12");
+  config.platform = "windows";
+  config.arch = "x64";
+  Object.assign(reply.latest, {platform:"windows", arch:"x64"});
+  reply.latest.artifacts = [{...artifact, arch:"x64", kind:"exe", filename:"PaiCo.exe"}];
+  await updater.check(true);
+  assert.equal(updater.state.manual.id, "r12");
+  reply.latest.artifacts = [{...artifact, arch:"x64"}];
+  config.canInstall = Promise.resolve(false);
+  await updater.check(true);
+  assert.equal(updater.state.manual.id, "r12");
+  config.request = () => assert.fail("manual downloads cannot install");
+  await updater.install("r12");
+  assert.equal(updater.state.status, "available");
+});
+
+test("757: toggle, recheck and duplicate install cannot retarget or start a second download", async t => {
+  const file = Promise.withResolvers();
+  let downloads = 0;
+  const {updater} = setup(t, async url => {
+    if (url !== artifact.download_url) return Response.json(release());
+    downloads++;
+    return file.promise;
+  });
+  await updater.check();
+  const installing = updater.install("r12");
+  updater.setBeta(true);
+  await updater.check(true);
+  await updater.install("r12");
+  assert.equal(updater.state.beta, false);
+  assert.equal(updater.state.status, "downloading");
+  file.resolve(new Response("", {status:503}));
+  await installing;
+  assert.equal(downloads, 1);
+  assert.equal(updater.state.error, "download");
 });
 
 test("streams SHA-256, deletes tampered or truncated files, and never installs an unverified zip", async t => {

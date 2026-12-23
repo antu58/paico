@@ -16,6 +16,18 @@
 
 3. **启动**：`npm run dev`，打开 <http://127.0.0.1:5173/>。改动环境变量后重启开发服务器。
 
+## 客户端更新
+
+「设置 → 更新」显示当前 Web 包版本。浏览器无法读取已安装客户端版本。手动检查时按通道读取同源 HTTPS 的 `/release/v1/public/apps/paico/releases`，每个通道最多取 1000 条。默认只查正式版，开启 Beta 后同时检查两个通道。同等版本与构建号优先正式版。只有与当前平台匹配的通用包可自动选中，其他架构由用户选择。点击下载后校验同源制品地址、大小和 SHA-256，再交给浏览器保存。离开更新页会取消未完成的网页下载。桌面端由主进程维护设置、通知和安装进度。
+
+在 `apps/web` 单独验收。实拍脚本需要 Chrome、`apps/desktop` 的 Electron 和可由 Node 加载的 Playwright。脚本启动临时本地服务，使用独立用户目录、合成发布数据和桌面接口，输出目录默认为系统临时目录，可通过 `SKIFF_QA_DIR` 指定已有目录。
+
+```sh
+npm test -- src/api/browserUpdates.test.ts src/components/{SettingsDialog,NotificationCenter,LoginScreen}.test.tsx
+npm test -- src/App.test.tsx -t 'central settings dialog|Updates from mobile Me|regular Web settings dialog|installed desktop version'
+node src/components/Updates.audit.cjs
+```
+
 ## 宿主协议隔离验收
 
 在 `apps/web` 验证 Host v1 解析、记忆失效、首派创建、宿主选择和设备权限。

@@ -793,22 +793,28 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     internal var notificationCenter by mutableStateOf(NotificationCenterState())
         private set
     internal var notificationOpen by mutableStateOf(false)
-    internal val releaseTransport = auth.publicTransport
+    internal var releaseTransport = auth.publicTransport
+    internal var updateCheck by mutableStateOf(UpdateCheck.Idle)
+    internal var updateJob: Job? = null
+    internal var apkDownload by mutableStateOf(ApkDownload())
+    internal var openingUpdate by mutableStateOf(false)
+    internal var linkFailed by mutableStateOf(false)
     internal val updateRequired get() = auth.upgradeRequired.value || appUpdate?.forced == true
     internal var appUpdate by mutableStateOf<AppUpdate?>(null)
     internal var betaUpdates by mutableStateOf(settings.getBoolean("betaUpdates", false))
         private set
     internal fun changeBetaUpdates(enabled: Boolean) {
-        if (updateRequired) return
+        if (updateRequired || apkDownload.busy || openingUpdate || enabled == betaUpdates) return
         settings.edit().putBoolean("betaUpdates", enabled).remove("dismissedUpdate").apply()
-        appUpdate = null
+        clearUpdate()
         betaUpdates = enabled
+        checkUpdate(manual = true)
     }
     internal fun dismissUpdate() {
-        if (updateRequired) return
+        if (updateRequired || apkDownload.busy || openingUpdate) return
         val update = appUpdate ?: return
         settings.edit().putString("dismissedUpdate", update.id).apply()
-        appUpdate = null
+        clearUpdate()
     }
     internal var retryingNotifications by mutableStateOf(emptySet<String>())
         private set

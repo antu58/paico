@@ -1,0 +1,17 @@
+.updates { overflow-wrap: anywhere; }
+.updates > [aria-live] > .profile-card { margin-top: 16px; }
+.updates .app-update { padding: 15px; background: transparent; }
+.updates .app-update strong { font-size: 14.5px; }
+.updates .app-update p:not([role]) {
+  display: block;
+  white-space: pre-wrap;
+  font-size: 13.5px;
+  line-height: 1.55;
+  margin: 8px 0 14px;
+}
+.updates .app-update > button { display: block; margin-top: 12px; }
+.updates .power-switch-knob { flex: none; }
+.updates > p, .updates > [aria-live] > p { margin: 14px 12px 8px; font-size: 13px; color: var(--muted); }
+.updates p[role="alert"] { color: var(--danger); }
+.updates .profile-item:disabled { opacity: .6; }
+.updates .profile-item select { max-width: 68%; }

@@ -3,8 +3,11 @@ const assert = require("node:assert/strict");
 const { setTimeout: delay } = require("node:timers/promises");
 const { assertIsolatedDesktopUserData } = require("./auth-session-harness.cjs");
 const profile = assertIsolatedDesktopUserData(app.commandLine.getSwitchValue("user-data-dir"));
+require("../dist/app-install").canInstallArchive = async () => true;
+const id = "1".repeat(32);
 const mac = process.platform === "darwin";
 let tray, notice, checks = 0, available = true;
+const channels = [];
 const boxes = [], links = [];
 const setMenu = Tray.prototype.setContextMenu;
 Tray.prototype.setContextMenu = function(menu) { tray = menu; return setMenu.call(this, menu); };
@@ -19,8 +22,11 @@ app.whenReady().then(() => {
     assert.equal(new URL(url).pathname, "/release/v1/public/apps/paico/check");
     assert.equal(options.credentials, "omit");
     checks++;
-    return Response.json({has_update:available, latest:{ version:"99.1.0", build_number:2, release_id:"r2", channel:"stable",
-      artifacts:[{ filename:"PaiCo.zip", arch:process.arch, download_url:"/app.zip" }] }});
+    const channel = new URL(url).searchParams.get("channel");
+    channels.push(channel);
+    return Response.json({has_update:available, latest:{ version:"99.1.0", platform:mac ? "macos" : "windows", arch:process.arch,
+      build_number:channel === "stable" ? 2 : 3, release_id:channel === "stable" ? "r2" : "r3", channel,
+      artifacts:[{ id, kind:"zip", filename:"PaiCo.zip", arch:process.arch, download_url:`/release/v1/public/apps/paico/artifacts/${id}/download`, size_bytes:1, sha256:"0".repeat(64) }] }});
   };
 });
 
@@ -45,11 +51,23 @@ async function check(window) {
   assert.equal(boxes[0].buttons[0], "立即更新");
   await language("en");
   const item = menus("Update to 99.1.0 (2)…");
+  await window.webContents.executeJavaScript("skiffDesktop.setBetaUpdates(true)");
+  const read = () => window.webContents.executeJavaScript("skiffDesktop.updateState()");
+  assert.equal((await read()).release.channel, "beta");
+  assert.match(notice.title, /Beta/);
+  const oldNotice = notice;
+  await window.webContents.executeJavaScript("skiffDesktop.setBetaUpdates(false)");
+  assert.equal((await read()).release.channel, "stable");
+  oldNotice.emit("click");
+  assert.equal(boxes.length, 1);
+  await window.webContents.executeJavaScript("skiffDesktop.checkUpdate()");
+  assert.equal((await read()).release.label, "99.1.0 (2)");
+  assert.deepEqual(channels, ["stable", "stable", "beta", "stable", "stable"]);
   window.emit("unresponsive");
   item.click();
   item.click();
   await delay(10);
-  assert.equal(checks, 2);
+  assert.equal(checks, 6);
   assert.equal(boxes[1].buttons[0], "Update Now");
   // Simulate loss of the main frame without creating OS crash reports.
   window.webContents.emit("render-process-gone", {}, { reason:"crashed" });
@@ -62,7 +80,7 @@ async function check(window) {
   available = true;
   menus("Check for Updates…").click();
   await delay(10);
-  assert.equal(checks, 4);
+  assert.equal(checks, 8);
   assert.equal(boxes.length, 4);
   assert.deepEqual(links, Array(3).fill(process.env.SKIFF_GATEWAY_URL + "/download"));
 }
