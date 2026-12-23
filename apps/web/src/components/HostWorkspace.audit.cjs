@@ -318,7 +318,7 @@ async function audit(origin,electron) {
     emit("node.updated");await updated;await visible(".host-step input");
     assert.equal(await page.locator(".host-step input").inputValue(),"temporary name");
     mode="lost";await name();
-    await button("Refresh status").waitFor();await button("Refresh status").click();
+    await button("Retry confirmation").waitFor();await button("Retry confirmation").click();
     await shot("phone-confirm");
     assert.equal(attempts,1);
     assert.equal(posts.length,1);

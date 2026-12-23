@@ -1402,7 +1402,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                 })
         }
     }
-    internal suspend fun observeDevices() = observeDeviceMetrics {
+    internal fun onDeviceListEntry() {
         if (foreground && signedIn && !preview) requestWorkspaceSync(refreshNodes = true)
     }
 

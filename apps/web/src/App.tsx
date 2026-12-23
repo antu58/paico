@@ -497,8 +497,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       pending = true;
       if (!timer && !refreshing) timer = setTimeout(refresh, retryDelay);
     };
-    // Use the same single-flight queue as SSE. Events received during a
-    // heartbeat sample are merged into the next snapshot.
+    // Entry and acquisition reads share the SSE queue.
     requestDeviceSync.current = join => {
       if (!isCurrent() || document.hidden || (join && refreshingHosts)) return;
       domains.add("nodes");
@@ -535,7 +534,12 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
           if(requestedDomains.includes("tasks"))setTaskHistoryRevision(value=>value+1);
           updateLiveChats(settleLiveChats(liveChatsRef.current,streamsBefore,next));
         } else pending = true;
-      } catch {
+      } catch (error) {
+        if(error instanceof RemoteRequestError && error.status>=400 && error.status<500 && ![408,429].includes(error.status)){
+          // Drop only this failed batch. Do not replay a rejected domain on every event.
+          applied=true;
+          return;
+        }
         // Preserve visible state and retry transient snapshot failures.
         pending = true;
         if(!snapshot.signal.aborted)retryDelay = Math.min(Math.max(1000, retryDelay * 2), 15_000);

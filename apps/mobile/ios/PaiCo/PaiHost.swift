@@ -203,8 +203,8 @@ struct HostInformation: View {
                     .buttonStyle(.plain).disabled(scope == nil)
                     .accessibilityIdentifier("host-chat-model")
                 }
-            } else {
-                Button(p.text("刷新状态", "Refresh status")) { Task { try? await state.refreshHosts() } }
+            } else if hosts.readFailed {
+                Button(p.text("重试", "Retry")) { Task { try? await state.refreshHosts() } }
                     .frame(minHeight: 44).disabled(hosts.checking)
             }
         }

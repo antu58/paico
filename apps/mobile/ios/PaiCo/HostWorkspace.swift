@@ -274,7 +274,9 @@ struct HostPage: Decodable {
     private(set) var account: AccountScope?
     private(set) var cursor: String?
     private(set) var uploadTarget: String?
-    private var baseline: HostSnapshot?
+    // Display only. Actions, memory and extensions must always use current.
+    private(set) var baseline: HostSnapshot?
+    private(set) var readFailed = false
     private var projection = UUID()
     private(set) var acquisitionID = UUID()
     private static let acquisitionLifetime: Duration = .seconds(30)
@@ -316,6 +318,7 @@ struct HostPage: Decodable {
         syncing = nil
         readingProjection = false
         baseline = nil
+        readFailed = false
         cursor = nil
         uploadTarget = nil
         disconnect()
@@ -486,6 +489,7 @@ struct HostPage: Decodable {
             } catch {
                 guard owner == account, ticket == generation else { continue }
                 invalidate()
+                if !Task.isCancelled { readFailed = true }
                 throw error
             }
             guard owner == account, ticket == generation, cursor == since else {
@@ -523,10 +527,11 @@ struct HostPage: Decodable {
                 else if since == nil { uploadTarget = nil }
                 cursor = page.cursor
                 forceDomains = false
+                readFailed = false
             } catch {
                 cursor = nil
                 invalidate()
-                guard since != nil else { throw SkiffError.invalidResponse }
+                guard since != nil else { readFailed = true; throw SkiffError.invalidResponse }
                 pending = true
             }
         } while pending && syncing == syncID && owner == account && (connection != nil || allowDisconnected) && !Task.isCancelled

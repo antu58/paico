@@ -283,6 +283,16 @@ it("updates device status on worker events and keeps quick actions separate from
   }
 });
 
+it("does not retry a rejected snapshot until a new event", async () => {
+  const fixture = createPreviewApi(storage);
+  fixture.sync = vi.fn().mockRejectedValue(new RemoteRequestError("Bad domain",400));
+  bridge.apiOverride = fixture;
+  await render();
+  await click(titleButton("设备"));
+  await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+  expect(fixture.sync).toHaveBeenCalledOnce();
+});
+
 it("keeps an empty device list quiet and recovers on the next automatic sync", async () => {
   const fixture = createPreviewApi(storage);
   const workspace = await fixture.load();
@@ -649,7 +659,7 @@ describe("desktop cold boot",()=>{
     let posts=0,online=false;
     const desk={...onboarding.node.body,...onboarding.attached.body.nodes[0],node_id:"local-device",host_bot_ids:[],agents:[],agent_probes:[]};
     fetcher.mockImplementation(async path=>{
-      if(path.startsWith("/api/v1/workspace?"))return Response.json({...onboarding.attached.body,nodes:[{...desk,online}]});
+      if(path.startsWith("/api/v1/workspace"))return Response.json({...onboarding.attached.body,nodes:[{...desk,online}]});
       if(path.endsWith("/register-device") && ++posts<=2)return Response.json({code:"HOST_CHANGED"},{status:409});
       return normal(path);
     });
@@ -669,8 +679,14 @@ describe("desktop cold boot",()=>{
     expect(startRunner).toHaveBeenCalledOnce();
     expect(host.textContent).toContain("等待连接");
     expect(host.querySelector(".managed-cli")).toBeNull();
+    expect(host.querySelector(".host-refresh")).toBeNull();
     online=true;
-    await click(host.querySelector(".host-refresh button")!);
+    await act(async()=>{
+      const emit=vi.mocked(bridge.apiOverride!.subscribe!).mock.calls.at(-1)![2];
+      emit({type:"node.updated",event_id:"connected",resource_type:"node",resource_id:desk.node_id,
+        user_id:"user",occurred_at:new Date().toISOString(),payload:{}});
+      await vi.advanceTimersByTimeAsync(180);
+    });
     expect(posts).toBe(3);
     expect(host.querySelector(".managed-cli button")?.textContent).toBe("启用");
     expect(document.body.textContent).not.toContain("启动失败");

@@ -4,7 +4,7 @@ import {validName} from "../api/hostCommands";
 import { HostActionGroup, HostActionRow, HostExtension, type HostExtensions } from "./HostExtensions";
 import { useState, type ReactNode } from "react";
 import { ServiceMark, serviceMark } from "./ServiceMark";
-import { Bot, Laptop, RefreshCw, Server } from "lucide-react";
+import { Bot, Laptop, Server } from "lucide-react";
 import { deviceEngineNames } from "../api/agentModels";
 import type { AgentKind, Node } from "../api/models";
 import type { Lang, ResolvedTheme } from "../preferences";
@@ -27,33 +27,25 @@ function Step({theme, title, detail, children}: {
   </section>;
 }
 
-type Refresh = { lang: Lang; refresh: () => Promise<void> };
+type Options = {lang: Lang; extensions?: HostExtensions; download?: () => void};
+type Retry = {refresh: () => Promise<void>};
 
-function RefreshStatus({lang, refresh}: Refresh) {
-  const [state, setState] = useState<"busy" | "failed" | "done">();
-  const zh = lang === "zh";
-  async function check() {
-    setState("busy");
-    try { await refresh(); setState("done"); }
-    catch { setState("failed"); }
-  }
-  return <div className="host-refresh">
-    {state === "failed" && <p role="alert">{zh ? "刷新失败，请检查网络后重试。" : "Couldn’t refresh. Check your connection and try again."}</p>}
-    <button className="secondary ghost" aria-live="polite" disabled={state === "busy"} onClick={check}>
-      <RefreshCw size={16} aria-hidden/>
-      {state === "busy" ? (zh ? "正在刷新…" : "Refreshing…") : state === "done" ? (zh ? "再次刷新" : "Refresh again") : (zh ? "刷新状态" : "Refresh status")}
-    </button>
-  </div>;
+function RetryRead({lang, refresh}: Retry & {lang: Lang}) {
+  const [busy, setBusy] = useState(false);
+  return <button className="secondary ghost" disabled={busy} onClick={async () => {
+    setBusy(true);
+    try { await refresh(); } catch { /* Keep the retry available. */ }
+    finally { setBusy(false); }
+  }}>{lang === "zh" ? "重试" : "Retry"}</button>;
 }
 
-type Options = Refresh & {extensions?: HostExtensions; download?: () => void};
-function DesktopChoices({lang, refresh, extensions}: Options) {
-  return extensions && <HostActionGroup.Provider value={row => <HostOptions lang={lang} refresh={refresh}>{row}</HostOptions>}>
+function DesktopChoices({lang, extensions}: Options) {
+  return extensions && <HostActionGroup.Provider value={row => <HostOptions lang={lang}>{row}</HostOptions>}>
     <HostExtension extensions={extensions} slot="host.acquire" lang={lang}/>
   </HostActionGroup.Provider>;
 }
 
-function HostOptions({lang, refresh, children, download}: Options & {children: ReactNode}) {
+function HostOptions({lang, children, download}: Options & {children: ReactNode}) {
   const [guide, setGuide] = useState<"desktop" | "server">();
   const zh = lang === "zh";
   const server = guide === "server";
@@ -66,38 +58,36 @@ function HostOptions({lang, refresh, children, download}: Options & {children: R
       {children}
     </div>
     {guide && <Modal className="host-guide" close={() => setGuide(undefined)} closeLabel={zh ? "关闭" : "Close"}
-      title={server ? (zh ? "接入自建 Server" : "Connect a self-hosted Server") : (zh ? "接入自己的电脑" : "Connect your computer")}
-      footer={<RefreshStatus lang={lang} refresh={refresh}/>}>
+      title={server ? (zh ? "接入自建 Server" : "Connect a self-hosted Server") : (zh ? "接入自己的电脑" : "Connect your computer")}>
       <ol>
         {server ? <>
           <li>{zh ? "在 Linux、Mac 或 Windows 上安装派派协作 Server 套件。" : "Install PaiCo Server on Linux, Mac or Windows."}</li>
           <li>{zh ? "在终端登录同一账号，固定设备 ID 和专用数据目录。" : "Sign in to the same account in the terminal. Keep the device ID and dedicated data directory stable."}</li>
           <li>{zh ? "用本机配置启动并保持运行" : "Start with your local configuration and keep it running"} <code>node-runner -config {zh ? "<配置路径>" : "<config path>"}</code></li>
           <li>{zh ? "如需工作文件夹，请在服务器本机授权。" : "Grant optional folder access on the server itself."}</li>
-          <li>{zh ? "在那台设备上安装、登录并启用支持对话的智能体，就绪后回到这里刷新状态。" : "Install, sign in and enable a chat-capable agent on that device. When it’s ready, refresh the status here."}</li>
+          <li>{zh ? "在那台设备上安装、登录并启用支持对话的智能体。" : "Install, sign in and enable a chat-capable agent on that device."}</li>
         </> : <>
           <li>{zh ? "在派派协作官网下载并打开 Mac 或 Windows 桌面端。" : "Download and open the Mac or Windows app from the PaiCo website."}
             {download && <button className="text-button" onClick={download}>{zh ? "打开官网下载页" : "Open download page"}</button>}
           </li>
           <li>{zh ? "登录同一个派派协作账号，电脑会自动接入。打开内置工具箱。" : "Sign in to the same PaiCo account to connect automatically. Open the built-in toolbox."}</li>
-          <li>{zh ? "启用支持对话的智能体并登录，等它就绪后回来刷新状态。" : "Enable a chat-capable agent and sign in to it. When it’s ready, return here and refresh."}</li>
+          <li>{zh ? "启用支持对话的智能体并登录。" : "Enable a chat-capable agent and sign in to it."}</li>
         </>}
       </ol>
     </Modal>}
   </>;
 }
 
-export function HostGuide({theme, lang, refresh, extensions, download}: Setup & Options) {
+export function HostGuide({theme, lang, extensions, download}: Setup & Options) {
   return <Step theme={theme} title={lang === "zh" ? "派派在哪里运行？" : "Where will Pai run?"}
     detail={lang === "zh" ? "接入一台设备，就能在这里与派派对话。" : "Connect a device to chat with Pai here."}>
-    <HostOptions lang={lang} refresh={refresh} download={download}>
+    <HostOptions lang={lang} download={download}>
       {extensions && <HostExtension extensions={extensions} slot="host.acquire" lang={lang}/>}
     </HostOptions>
-    <RefreshStatus lang={lang} refresh={refresh}/>
   </Step>;
 }
 
-export function HostWaiting({theme, lang, status, refresh, retry, extensions}: Setup & Options & {
+export function HostWaiting({theme, lang, status, refresh, retry, extensions}: Setup & Options & Retry & {
   retry?:()=>Promise<void>;
   status: "loading" | "failed" | "offline" | "disabled" | "attached" | "starting" | "retrying" | "start_failed" | "connecting";
 }) {
@@ -120,13 +110,13 @@ export function HostWaiting({theme, lang, status, refresh, retry, extensions}: S
         fail(false);
         void retry?.().catch(()=>fail(true));
       }}>{status==="retrying" ? (zh?"正在重试…":"Retrying…") : (zh?"重试启动":"Retry startup")}</button> :
-      status!=="loading" && status!=="starting" && <RefreshStatus lang={lang} refresh={()=>{fail(false);return refresh();}}/>}
-    <DesktopChoices extensions={extensions} lang={lang} refresh={refresh}/>
+      status==="failed" && <RetryRead lang={lang} refresh={refresh}/>}
+    <DesktopChoices extensions={extensions} lang={lang}/>
   </Step>;
 }
 
 // Only the account snapshot decides whether to supply skip or advance to naming.
-export function DesktopHostSetup({theme, lang, node, user, toggle, skip, refresh, extensions}: Setup & Options & {
+export function DesktopHostSetup({theme, lang, node, user, toggle, skip, refresh, extensions}: Setup & Options & Retry & {
   node: Node; user: string; toggle: (engine: AgentKind, enabled: boolean) => Promise<boolean>; skip?: () => void;
 }) {
   const zh = lang === "zh";
@@ -138,7 +128,7 @@ export function DesktopHostSetup({theme, lang, node, user, toggle, skip, refresh
     {toolbox.waiting ? <p role="status">{zh ? "正在检查智能体…" : "Checking agents…"}</p> :
       toolbox.failed || !toolbox.rows?.length ? <>
         <p role="status">{zh ? "暂无可启用的智能体" : "No agents to enable right now"}</p>
-        <RefreshStatus lang={lang} refresh={async () => { await refresh(); await toolbox.refresh.current(); }}/>
+        {toolbox.failed && <RetryRead lang={lang} refresh={async () => { await refresh(); await toolbox.refresh.current(); }}/>}
       </> : <div className="host-options">
         {toolbox.rows.map(row => <ManagedCLI key={JSON.stringify([user,node.node_id,node.created_at,row.engine])}
           row={row} node={node} lang={lang} name={row.engine === "custom" ? row.engine : deviceEngineNames[row.engine] || row.engine}
@@ -147,7 +137,7 @@ export function DesktopHostSetup({theme, lang, node, user, toggle, skip, refresh
           </span>}
           disabled={!local} toggle={enabled => toggle(row.engine, enabled)}/>)}
       </div>}
-    <DesktopChoices extensions={extensions} lang={lang} refresh={refresh}/>
+    <DesktopChoices extensions={extensions} lang={lang}/>
     {skip && <button className="secondary ghost" onClick={skip}>{zh ? "跳过，先远程使用" : "Skip and use Pai remotely"}</button>}
   </Step>;
 }

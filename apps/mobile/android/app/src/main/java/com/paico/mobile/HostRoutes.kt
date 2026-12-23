@@ -35,11 +35,6 @@ internal fun HostRoot(model: AppModel, client: HostClient) = key(client.sync.acc
         known == null && model.workspace.bots.isEmpty() ->
             HostWaitPage(en, if (client.refreshing) HostWait.Loading else HostWait.Failed, client.refreshing, model::logout, model::refreshHosts)
         else -> Column {
-            if (sync.awaitingAcquisition && !client.failed) {
-                LinearTextButton(model::refreshHosts, Modifier.statusBarsPadding().fillMaxWidth(), enabled = !client.refreshing) {
-                    Text(model.t("刷新设备状态", "Refresh device status"))
-                }
-            }
             if (client.failed) LinearTextButton(model::refreshHosts, Modifier.statusBarsPadding().fillMaxWidth(), enabled = !client.refreshing) {
                 Text(model.t("无法确认设备状态，点按重试", "Couldn’t check devices. Tap to retry."))
             }
@@ -54,14 +49,16 @@ private fun HostNode.label(model: AppModel) =
 @Composable
 internal fun HostFirst(model: AppModel, client: HostClient) {
     val en = model.display.english()
-    val snapshot = client.sync.current
+    val snapshot = client.sync.baseline
     val setup = snapshot?.onboarding
-    val targets = client.sync.baseline?.firstTargets.orEmpty()
+    val targets = snapshot?.firstTargets.orEmpty()
     val selected = client.firstHost?.takeIf { it in targets } ?: targets.singleOrNull()
     val host = selected?.let { snapshot?.nodes?.get(it) }
     when {
         client.first == FirstState.Checking -> HostPage(model.t("正在确认创建结果", "Checking creation status"), en, null) {
-            LinearSecondaryButton(model::refreshHosts, enabled = !client.refreshing) { Text(model.t("刷新状态", "Refresh status")) }
+            if (client.failed) LinearSecondaryButton(model::refreshHosts, enabled = !client.refreshing) {
+                Text(model.t("重试确认", "Retry confirmation"))
+            } else LinearProgressBar()
         }
         client.first == FirstState.Sending && host == null -> HostPage(model.t("正在创建…", "Creating…"), en, null) { LinearProgressBar() }
         snapshot == null || setup == null || !setup.canCreateFirst || targets.isEmpty() -> {

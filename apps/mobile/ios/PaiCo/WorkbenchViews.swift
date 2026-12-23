@@ -254,7 +254,7 @@ struct WorkspaceList: View {
                 }
             }
 
-            if area == .nodes, state.hosts?.waitingForAcquisition == true {
+            if area == .nodes, state.hosts?.readFailed == true {
                 RefreshHostStatus(refresh: state.refreshHosts)
             }
             listContent

@@ -30,7 +30,6 @@ class SyncDeltaTest {
             assertTrue(WorkspaceEvent("1", type, "n", json(), "").refreshesNodes())
         }
         val changes = SnapshotInvalidations()
-        var requests = 0
         var snapshots = 0
         var running = false
         val worker = launch {
@@ -43,14 +42,10 @@ class SyncDeltaTest {
             }
         }
         repeat(2) { round ->
-            val before = requests
-            val visible = launch { observeDeviceMetrics(10) { requests++; changes.request() } }
-            withTimeout(1000) { while (requests < before + 2) delay(2) }
-            visible.cancelAndJoin()
-            val stopped = requests
+            repeat(3) { changes.request() }
             withTimeout(1000) { while (snapshots == round) delay(5) }
+            delay(150)
             assertEquals(round + 1, snapshots)
-            assertEquals(stopped, requests)
         }
         worker.cancelAndJoin()
     }

@@ -29,10 +29,9 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("keeps the guide on refresh failure, without leaking diagnostics or adding a third option", async () => {
-  const refresh = vi.fn().mockRejectedValueOnce(Error("private")).mockResolvedValue(undefined);
+it("offers setup instructions and downloads without a manual refresh", async () => {
   const download = vi.fn();
-  act(() => root.render(<HostGuide {...options} refresh={refresh} download={download}/>));
+  act(() => root.render(<HostGuide {...options} download={download}/>));
   const choices = document.querySelectorAll<HTMLButtonElement>(".host-options button");
   expect(choices).toHaveLength(2);
   for (const [i, detail] of ["打开内置工具箱", "终端"].entries()) {
@@ -41,17 +40,10 @@ it("keeps the guide on refresh failure, without leaking diagnostics or adding a 
     expect(modal.textContent).toContain(detail);
     if (!i) await click("打开官网下载页");
     else expect(modal.textContent).not.toContain("打开官网下载页");
-    const check = modal.querySelector<HTMLButtonElement>("footer button")!;
-    await act(async () => check.click());
-    if (!i) {
-      expect(modal.querySelector("[role=alert]")?.textContent).toContain("刷新失败");
-      expect(modal.textContent).not.toContain("private");
-      await act(async () => check.click());
-    }
-    expect(modal.querySelector("[role=alert]")).toBeNull();
+    expect(modal.textContent).not.toMatch(/刷新状态|再次刷新/);
     act(() => modal.querySelector<HTMLButtonElement>("header button")!.click());
   }
-  expect(refresh).toHaveBeenCalledTimes(3);
+  expect(document.querySelector(".host-refresh")).toBeNull();
   expect(download).toHaveBeenCalledOnce();
 });
 
@@ -86,7 +78,7 @@ it("does not offer first creation or local skip during unresolved or unavailable
   for (const status of ["loading","failed","offline","disabled","attached"] as const) {
     act(() => root.render(<HostWaiting {...options} status={status} refresh={vi.fn()}/>));
     expect(document.querySelector("input")).toBeNull();
-    expect(document.querySelectorAll("button").length).toBe(status === "loading" ? 0 : 1);
+    expect(document.querySelectorAll("button").length).toBe(status === "failed" ? 1 : 0);
   }
 });
 

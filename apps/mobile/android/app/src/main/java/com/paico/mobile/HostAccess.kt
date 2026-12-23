@@ -113,20 +113,16 @@ internal fun HostAccessGuide(
                     }
                 }
             }
-            if (refreshFailed && !refreshing) Text(t("刷新失败，请重试。", "Couldn’t refresh. Try again."),
-                Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = linear.danger)
-            HostRefresh(english, refreshing, refresh)
+            if (refreshFailed) HostRetry(english, refreshing, refresh)
             if (logout != null && server == null) LinearTextButton(logout) { Text(t("退出登录", "Sign out")) }
         }
     }
 }
 
 @Composable
-private fun HostRefresh(english: Boolean, refreshing: Boolean, refresh: () -> Unit) {
+private fun HostRetry(english: Boolean, refreshing: Boolean, refresh: () -> Unit) {
     LinearSecondaryButton(refresh, enabled = !refreshing) {
-        Text(if (refreshing) {
-            if (english) "Refreshing…" else "正在刷新…"
-        } else if (english) "Refresh status" else "刷新状态")
+        Text(if (english) "Retry" else "重试")
     }
 }
 
@@ -152,7 +148,7 @@ internal fun HostWaitPage(
                 Text(t("请在已接入的电脑或服务器上登录并启用支持对话的智能体。", "Sign in to a chat-capable agent on the host and enable it."),
                     color = linear.secondary, textAlign = TextAlign.Center)
             }
-            HostRefresh(english, refreshing, refresh)
+            if (state == HostWait.Failed) HostRetry(english, refreshing, refresh)
             if (logout != null) LinearTextButton(logout) { Text(t("退出登录", "Sign out")) }
         }
     }
@@ -200,7 +196,7 @@ internal fun FirstPaiForm(
                     }
                 }
             }
-        }, Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = !submitting && validPaiName(name)) {
+        }, Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = !submitting && (client == null || client.sync.current != null) && validPaiName(name)) {
             Text(if (submitting) t("正在创建…", "Creating…") else t("创建派派", "Create Pai"))
         }
     }

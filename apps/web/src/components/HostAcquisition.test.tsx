@@ -102,8 +102,7 @@ it("waits for the exact target on later SSE and allows only read-only retry",()=
   publish(decodeHosts(vectors.complete.body));
   expect(openDevice).not.toHaveBeenCalled();
   expect(requestDevices).toHaveBeenCalledOnce();
-  act(()=>view.querySelector<HTMLButtonElement>(".acquired-refresh")!.click());
-  expect(requestDevices).toHaveBeenCalledTimes(2);
+  expect(view.querySelector(".acquired-refresh")).toBeNull();
   publish(complete());publish(complete());
   expect(openDevice.mock.calls).toEqual([["other"]]);
   expect(create).not.toHaveBeenCalled();

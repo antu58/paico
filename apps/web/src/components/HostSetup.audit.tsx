@@ -41,5 +41,5 @@ root.render(
   scene === "name" ? <FirstPai theme={theme} lang={lang} scope="test" device={device} create={async () => { throw Error(); }}/> :
   scene === "memory" ? <PaiMemoryDialog lang={lang} device={device} lease={sync.memory(bot)} online={!params.has("offline")}
     close={close} read={async () => lang === "zh" ? "喜欢早上看简短的任务进展。" : "Prefers brief task updates in the morning."}/> :
-  <HostGuide theme={theme} lang={lang} refresh={refresh} download={close}/>
+  <HostGuide theme={theme} lang={lang} download={close}/>
 );

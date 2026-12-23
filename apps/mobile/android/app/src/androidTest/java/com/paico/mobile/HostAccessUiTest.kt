@@ -56,10 +56,11 @@ class HostAccessUiTest {
         shot("desktop")
         compose.onNodeWithContentDescription("返回").performClick()
         text("自建 Server").performClick()
-        text("刷新状态").performScrollTo().performClick()
-        text("正在刷新…").assertIsNotEnabled()
-        compose.runOnIdle { refreshing = false; failed = true }
-        text("刷新失败，请重试。").assertExists()
+        text("刷新状态").assertDoesNotExist()
+        compose.runOnIdle { failed = true }
+        text("重试").performScrollTo().performClick()
+        text("重试").assertIsNotEnabled()
+        compose.runOnIdle { refreshing = false }
         compose.runOnIdle { english = true; failed = false }
         text("Where will your Pai run?").assertIsDisplayed()
         text("Your own server").performClick()
@@ -82,9 +83,10 @@ class HostAccessUiTest {
             compose.runOnIdle { state = reason }
             text(label).assertIsDisplayed()
             text("创建派派").assertDoesNotExist()
-            text("刷新状态").performClick()
+            text("刷新状态").assertDoesNotExist()
+            if (reason == HostWait.Failed) text("重试").performClick() else text("重试").assertDoesNotExist()
         }
-        compose.runOnIdle { assertEquals(4, checks) }
+        compose.runOnIdle { assertEquals(1, checks) }
         shot("disabled")
     }
 

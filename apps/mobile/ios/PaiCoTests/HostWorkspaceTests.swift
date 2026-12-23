@@ -178,6 +178,21 @@ enum HostExample {
         XCTAssertEqual(workspace.current?.bots.count, 1)
     }
 
+    func testLandingKeepsLastPageButNotPermissionsDuringReconnect() async throws {
+        let workspace = Sample.connected()
+        try await workspace.refresh { _ in MockProtocol.json(Sample.first) }
+        for signal in [try Sample.event("node.registered"), .disconnected, .ready] {
+            _ = workspace.receive(signal, from: Sample.account)
+            XCTAssertNil(workspace.current)
+            XCTAssertFalse(workspace.readFailed)
+            XCTAssertEqual(workspace.baseline?.onboarding.stage, .host_required)
+        }
+        try await workspace.refresh { _ in MockProtocol.json(Sample.page(created: false)) }
+        XCTAssertEqual(workspace.current?.onboarding.stage, .first_pai_required)
+        workspace.reset(nil)
+        XCTAssertNil(workspace.baseline)
+    }
+
     func testUnknownEventAndResyncRequireFullSnapshot() async throws {
         let workspace = Sample.connected()
         func fullSnapshot(_ path: String) -> Data {
@@ -901,7 +916,7 @@ extension HostWorkspaceTests {
                            store: store, transport: MockProtocol.session(), notificationTransport: HostStream.session(), storage: storage)
         let hosts = try XCTUnwrap(app.hosts)
         let lock = NSLock()
-        var synced = false, reads = 0
+        var synced = false, reads = 0, status = 200
         defer { app.resetWorkspace(); MockProtocol.respond = nil }
         MockProtocol.respond = { request in
             XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer fixture")
@@ -914,7 +929,9 @@ extension HostWorkspaceTests {
             case "/api/v1/workspace/streams": return (200, MockProtocol.json(["streams":[]]))
             case "/api/v1/workspace", "/api/v1/workspace/delta":
                 if url.path.hasSuffix("delta") { XCTAssertTrue(url.query?.contains("onboarding,nodes,bots") == true) }
-                let available = lock.withLock { reads += 1; return synced }
+                XCTAssertFalse(url.query?.contains("projects") == true)
+                let (available, code) = lock.withLock { reads += 1; return (synced, status) }
+                if code != 200 { return (code, Data()) }
                 return (200, MockProtocol.json(Sample.acquisition(created: true, grant: available ? nil : .nodeListBanner,
                                                                  acquired: available)))
             default: XCTFail("Unexpected request: " + url.path); return (404, Data())
@@ -946,5 +963,21 @@ extension HostWorkspaceTests {
         callback("studio-2")
         XCTAssertNil(app.syncTask)
         XCTAssertNil(hosts.arrival)
+
+        let total = lock.withLock { status = 400; return reads }
+        app.requestSync(workspace: true, transfers: false, immediate: true, refreshNodes: true)
+        try await waitFor { app.syncTask == nil }
+        XCTAssertEqual(lock.withLock { reads }, total + 1)
+        XCTAssertNil(hosts.current)
+        XCTAssertTrue(hosts.readFailed)
+        XCTAssertEqual(hosts.baseline?.onboarding.stage, .complete)
+        lock.withLock { status = 503 }
+        app.requestSync(workspace: true, transfers: false, immediate: true, refreshNodes: true)
+        try await waitFor { lock.withLock { reads == total + 2 } }
+        lock.withLock { status = 200 }
+        try await waitFor { app.syncTask == nil }
+        XCTAssertEqual(lock.withLock { reads }, total + 3)
+        XCTAssertNotNil(hosts.current)
+        XCTAssertFalse(hosts.readFailed)
     }
 }

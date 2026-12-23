@@ -173,6 +173,25 @@ class NotificationsTest {
         }
     }
 
+    @Test fun permanentReadFailureWaitsForAnotherEvent() = runBlocking {
+        val changes = SnapshotInvalidations()
+        val calls = Channel<Unit>(Channel.UNLIMITED)
+        val job = launch {
+            changes.run(10, onError = {}) {
+                calls.send(Unit)
+                throw ApiFailure(400)
+            }
+        }
+        try {
+            repeat(2) {
+                changes.request()
+                withTimeout(2000) { calls.receive() }
+                kotlinx.coroutines.delay(100)
+                assertTrue(calls.tryReceive().isFailure)
+            }
+        } finally { job.cancelAndJoin() }
+    }
+
     @Test fun invalidationDuringSnapshotIsNotLost() = runBlocking {
         val invalidations = SnapshotInvalidations()
         val started = Channel<Int>(Channel.UNLIMITED)

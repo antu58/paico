@@ -37,7 +37,9 @@ type Props={
 
 export function HostRoute({state,theme,lang,mutate,refresh,open,children,offlineNotice,navigation,requestDevices,openDevice,
   runner,retryRunner,retryingRunner}:Props) {
-  const hosts=useHostDevices(), sync=api.hosts;
+  const live=useHostDevices(), sync=api.hosts;
+  // Keep the last page while SSE catches up. Only a live grant permits actions.
+  const hosts=live ?? sync?.snapshot;
   const setup=hosts?.onboarding;
   const local=desktop && state.nodes.find(n=>n.local && n.owned && n.device_type==="desktop");
   const here=local && hosts?.nodes.find(n=>n.node_id===local.node_id && n.owned && n.host_attached);
@@ -51,7 +53,7 @@ export function HostRoute({state,theme,lang,mutate,refresh,open,children,offline
   const zh=lang==="zh";
   const account=state.account!.user_id;
   const localID=local?.node_id;
-  const acquisition=useHostAcquisition(sync,navigation,state,hosts,requestDevices,id=>{
+  const acquisition=useHostAcquisition(sync,navigation,state,live,requestDevices,id=>{
     started.current=false;
     openDevice(id);
   },id=>{
@@ -59,8 +61,6 @@ export function HostRoute({state,theme,lang,mutate,refresh,open,children,offline
   });
   const wrap=(body:ReactNode)=><HostAcquisition.Provider value={acquisition.accept}>
     {body}
-    {acquisition.waiting && (hasHistory || initial?.stage==="complete") && <button className="secondary acquired-refresh"
-      onClick={requestDevices}>{zh?"刷新设备状态":"Refresh device status"}</button>}
   </HostAcquisition.Provider>;
   const common={theme,lang,refresh};
   useEffect(()=>{
@@ -72,7 +72,7 @@ export function HostRoute({state,theme,lang,mutate,refresh,open,children,offline
     return ()=>{ pending.current?.abort(); pending.current=null; };
   },[localID]);
   useEffect(()=>{
-    if(!setup)return;
+    if(!live || !setup)return;
     if(setup.stage!=="complete"){ started.current=true; return; }
     const id=setup.first_bot_id;
     if(acquisition.waiting || !started.current || !id || !state.bots.some(b=>b.bot_id===id))return;
@@ -92,7 +92,7 @@ export function HostRoute({state,theme,lang,mutate,refresh,open,children,offline
     })
       .catch(()=>{ /* Existing history remains accessible in the workspace. */ });
     return ()=>controller.abort();
-  },[setup?.stage,setup?.first_bot_id,state.bots.length]);
+  },[!!live,setup?.stage,setup?.first_bot_id,state.bots.length]);
   const initial=sync?.snapshot?.onboarding;
   const hasHistory=state.bots.length>0 || state.sessions.length>0;
   const optional=here && !here.host_configured && !skipped && setup?.configured_host_node_ids.length;
@@ -112,7 +112,7 @@ export function HostRoute({state,theme,lang,mutate,refresh,open,children,offline
   if (initial?.stage!=="complete" && (checking || posting && (!setup?.can_create_first || posting!==target?.node_id))) {
     page=<section className="host-step">
       <h1 role="status">{zh?"正在确认创建结果…":"Confirming creation…"}</h1>
-      {!posting && <button className="secondary" onClick={()=>void refresh().catch(()=>{})}>{zh?"刷新状态":"Refresh status"}</button>}
+      {!posting && <button className="secondary" onClick={()=>void refresh().catch(()=>{})}>{zh?"重试确认":"Retry confirmation"}</button>}
     </section>;
   } else if (toolbox && (!hasHistory || optional)) {
     page=<DesktopHostSetup {...common} extensions={setup?.stage==="host_required"?extensions:undefined} user={account} node={local}
@@ -137,10 +137,10 @@ export function HostRoute({state,theme,lang,mutate,refresh,open,children,offline
       <Target lang={lang} nodes={ready} selected="" select={select}/></section>;
   } else {
     page=<FirstPai lang={lang} theme={theme} scope={scope}
-      locked={!!posting} initialName={draft?.scope===scope ? draft.name : ""} initialAvatar={draft?.scope===scope ? draft.avatar : undefined}
+      locked={!live || !!posting} initialName={draft?.scope===scope ? draft.name : ""} initialAvatar={draft?.scope===scope ? draft.avatar : undefined}
       remember={(name,avatar)=>{select(target.node_id);setDraft({scope,name,avatar});}}
       device={deviceName(target,lang)} change={!posting && ready.length>1?()=>select(""):undefined} create={async (name,avatar)=>{
-        if(pending.current || !api.hostCommands)return;
+        if(pending.current || !api.hostCommands || !sync?.confirmed)return;
         const request=new AbortController();
         pending.current=request;
         post(target.node_id);

@@ -295,6 +295,7 @@ internal class WorkspaceNotifications(
             } catch (e: CancellationException) { throw e }
             catch (e: SessionExpired) { onUnauthorized(); return }
             catch (e: ApiFailure) {
+                if (e.status == 400) return
                 if (e.status == 426) { auth.upgradeRequired.value = true; return }
                 if (e.status == 401 && token != null && !retried) {
                     rejected = token
@@ -306,15 +307,6 @@ internal class WorkspaceNotifications(
             delay((backoff + Random.nextLong(backoff / 5 + 1)).coerceAtMost(15_000))
             backoff = (backoff * 2).coerceAtMost(15_000)
         }
-    }
-}
-
-// Timestamp-only heartbeats and mobile presence expiry emit no event.
-// The device screen owns this coroutine and cancels it on pause or exit.
-internal suspend fun observeDeviceMetrics(intervalMillis: Long = 25_000, request: () -> Unit) {
-    while (currentCoroutineContext().isActive) {
-        request()
-        delay(intervalMillis)
     }
 }
 
@@ -338,7 +330,7 @@ internal class SnapshotInvalidations {
                 retry = false
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
-                retry = true
+                retry = e !is ApiFailure || e.status !in 400..499 || e.status == 408 || e.status == 429
                 onError(e)
             }
         }

@@ -162,6 +162,7 @@ export async function subscribeWorkspace(
         signal: attempt.signal,
         cache: "no-store",
       });
+      if (response.status === 400) return;
       if (response.status === 401) {
         if (!signal.aborted && !getAuth()) {onChange();return;}
         throw Error("notification authorization unavailable");

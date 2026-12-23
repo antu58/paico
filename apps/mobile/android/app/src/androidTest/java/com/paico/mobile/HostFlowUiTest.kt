@@ -309,6 +309,12 @@ class HostFlowUiTest {
         shot("acquired-name")
     }
 
+    private fun nodeEvent(model: AppModel, type: String) {
+        val event = json("event_id" to "112", "type" to type, "user_id" to model.hosts!!.sync.account.userId,
+            "resource_id" to "desk-1", "resource_type" to "node")
+        stream!!.getOutputStream().write("id: 112\nevent: $type\ndata: $event\n\n".toByteArray())
+    }
+
     @Test fun bannerWaitsForExactNodeAndHonorsNavigation() {
         val api = AcquisitionEndpoint("complete")
         lateinit var callback: (String) -> Unit
@@ -340,11 +346,11 @@ class HostFlowUiTest {
         }
         compose.waitUntil(10_000) { api.reads > before && client.sync.current?.onboarding?.extensions?.isEmpty() == true }
         compose.onNodeWithText("设备示例").assertDoesNotExist()
-        compose.onNodeWithText("刷新设备状态").assertIsDisplayed()
+        compose.onNodeWithText("刷新设备状态").assertDoesNotExist()
         assertEquals("", client.selectedNode.value)
         shot("acquired-pending")
         api.extra = true
-        compose.onNodeWithText("刷新设备状态").performClick()
+        nodeEvent(model, "node.updated")
         compose.waitUntil(10_000) { client.selectedNode.value == "host-3" && !client.sync.awaitingAcquisition }
         compose.onNodeWithTag("resource-detail-pane").assertIsDisplayed()
         compose.onNodeWithText("平台智能体").assertIsDisplayed()
@@ -428,7 +434,8 @@ class HostFlowUiTest {
         compose.onNodeWithText("自己的电脑").assertIsDisplayed()
         shot("guide")
         compose.runOnIdle { stage = "first" }
-        compose.onNodeWithText("刷新状态").performScrollTo().performClick()
+        compose.onNodeWithText("刷新状态").assertDoesNotExist()
+        nodeEvent(model, "node.registered")
         compose.waitUntil(10_000) { model.hosts!!.sync.current?.onboarding?.canCreateFirst == true }
         compose.onNodeWithText("创建派派").assertIsNotEnabled()
         compose.onNode(hasSetTextAction()).performClick().performTextInput("小禾")

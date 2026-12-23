@@ -522,7 +522,7 @@ internal fun DeviceHelpHeading(
 fun NodeScreen(model: AppModel, wide: Boolean) {
     val client = model.hosts
     if (client == null && model.foreground && !model.preview) {
-        LaunchedEffect(model) { model.observeDevices() }
+        LaunchedEffect(model) { model.onDeviceListEntry() }
     }
     val selection: MutableState<String> = client?.selectedNode ?: rememberSaveable { mutableStateOf("") }
     var selected by selection

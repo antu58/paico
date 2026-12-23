@@ -3,7 +3,6 @@ import SwiftUI
 struct HostSetup: View {
     @EnvironmentObject private var p: Preferences
     let downloadPage: URL?
-    let refresh: () async throws -> Void
     var extensions: HostExtensions? = nil
 
     var body: some View {
@@ -24,7 +23,6 @@ struct HostSetup: View {
                         option.buttonStyle(.plain)
                     }
                 }
-                RefreshHostStatus(refresh: refresh)
             }
             .frame(maxWidth: 460)
         }
@@ -35,7 +33,7 @@ struct HostSetup: View {
 
     private func choice(_ kind: HostGuide.Kind, _ symbol: String, _ name: String, _ detail: String) -> some View {
         NavigationLink {
-            HostGuide(kind: kind, downloadPage: downloadPage, refresh: refresh)
+            HostGuide(kind: kind, downloadPage: downloadPage)
         } label: {
             HostChoiceLabel(symbol: symbol, name: name, detail: detail)
         }
@@ -69,7 +67,6 @@ struct HostGuide: View {
     @EnvironmentObject private var p: Preferences
     let kind: Kind
     let downloadPage: URL?
-    let refresh: () async throws -> Void
 
     private var server: Bool { kind == .server }
 
@@ -94,9 +91,8 @@ struct HostGuide: View {
                     step(2, p.text("用同一账号登录即可自动接入。打开内置工具箱。",
                                    "Sign in with the same account to connect automatically. Open the built-in toolbox."))
                 }
-                step(3, p.text("启用支持对话的智能体并登录，等它就绪后回来刷新状态。",
-                               "Enable a chat-capable agent and sign in to it. When it’s ready, come back here and refresh."))
-                RefreshHostStatus(refresh: refresh).frame(maxWidth: .infinity)
+                step(3, p.text("启用支持对话的智能体并登录。",
+                               "Enable a chat-capable agent and sign in to it."))
             }
             .frame(maxWidth: 460).padding(20)
         }
@@ -138,12 +134,12 @@ struct HostWaitingView: View {
                 SkiffEmptyState(title: p.text("等待设备上线", "Waiting for your device"),
                                 subtitle: p.text("\(host) 离线，恢复在线后再创建派派。",
                                                  "You can create a Pai once \(host) is back online."),
-                                symbol: "wifi.slash") { RefreshHostStatus(refresh: refresh) }
+                                symbol: "wifi.slash")
             case .needsAgent(let host):
                 SkiffEmptyState(title: p.text("等待智能体就绪", "Waiting for an agent"),
                                 subtitle: p.text("请在 \(host) 上启用并登录支持对话的智能体。",
                                                  "Enable a chat agent on \(host) and sign in to it."),
-                                symbol: "desktopcomputer") { RefreshHostStatus(refresh: refresh) }
+                                symbol: "desktopcomputer")
             }
         }
         .skiffCanvasBackground()
@@ -169,7 +165,7 @@ struct RefreshHostStatus: View {
                 if busy {
                     ProgressView().accessibilityLabel(p.text("刷新中", "Refreshing"))
                 } else {
-                    Label(p.text("刷新状态", "Refresh status"), systemImage: "arrow.clockwise")
+                    Label(p.text("重试", "Retry"), systemImage: "arrow.clockwise")
                 }
             }
             .buttonStyle(SkiffSecondaryButtonStyle(ghost: true)).disabled(busy)
@@ -234,7 +230,7 @@ struct FirstPaiForm: View {
     @Bindable var draft: FirstPaiDraft
     let host: String
     let create: (String) -> Void
-    var confirm: (() async throws -> Void)?
+    var enabled = true
 
     var body: some View {
         CenteredPanel {
@@ -270,21 +266,20 @@ struct FirstPaiForm: View {
                 SkiffTextField(placeholder: p.text("输入名字", "Enter a name"), text: $draft.name, isFocused: focused)
                     .focused($focused).disabled(draft.pending).multilineTextAlignment(.leading)
                     .accessibilityLabel(p.text("派派名称", "Pai name"))
-                    .submitLabel(.done).onSubmit { draft.submit(create) }
+                    .submitLabel(.done).onSubmit { if enabled { draft.submit(create) } }
                 if draft.rejected {
                     Text(draft.agentUnavailable
                          ? p.text("请在设备上启用并登录支持对话的智能体。", "Enable a chat agent and sign in on the device.")
                          : p.text("未能创建派派，请重试。", "Couldn’t create your Pai. Try again."))
                         .font(.footnote).foregroundStyle(SkiffTheme.danger)
                 }
-                if draft.pending, let confirm {
+                if draft.pending {
                     Text(p.text("正在确认创建结果…", "Checking creation status…")).font(.subheadline)
-                    RefreshHostStatus(refresh: confirm)
                 } else {
                     SkiffPrimaryButton(title: p.text("创建派派", "Create Pai"), busy: draft.pending, fullWidth: true) {
                         draft.submit(create)
                     }
-                    .disabled(draft.pending || draft.trimmed.isEmpty)
+                    .disabled(!enabled || draft.pending || draft.trimmed.isEmpty)
                 }
             }
             .frame(maxWidth: 420)
@@ -302,16 +297,20 @@ struct HostLanding: View {
     var body: some View {
         NavigationStack {
             Group {
-                if let snapshot = hosts.current {
+                if let snapshot = hosts.baseline {
                     if snapshot.onboarding.stage == .host_required {
-                        HostSetup(downloadPage: state.gateway.downloadPage, refresh: state.refreshHosts,
-                                  extensions: state.hostExtensions)
+                        HostSetup(downloadPage: state.gateway.downloadPage, extensions: state.hostExtensions)
                     } else {
                         first(snapshot)
                     }
                 } else {
-                    HostWaitingView(reason: hosts.checking || state.busy || state.loading ? .loading : .failed,
+                    HostWaitingView(reason: hosts.readFailed && !hosts.checking ? .failed : .loading,
                                     refresh: state.refreshHosts)
+                }
+            }
+            .safeAreaInset(edge: .bottom) {
+                if hosts.baseline != nil && hosts.readFailed {
+                    RefreshHostStatus(refresh: state.refreshHosts)
                 }
             }
             .toolbar {
@@ -370,7 +369,7 @@ struct HostLanding: View {
         return FirstPaiForm(draft: draft, host: name, create: { entered in
             hosts.selectedHost = id
             Task { await state.createFirstPai(name: entered, target: id, draft: draft) }
-        }, confirm: state.refreshHosts)
+        }, enabled: hosts.current != nil)
         .id(id)
     }
 }

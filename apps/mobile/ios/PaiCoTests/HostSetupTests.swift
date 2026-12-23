@@ -89,11 +89,11 @@ final class HostSetupTests: XCTestCase {
             let tablet = UIDevice.current.userInterfaceIdiom == .pad
             window.overrideUserInterfaceStyle = p.chinese == tablet ? .dark : .light
             let link = try Gateway("https://gateway.example.org").downloadPage
-            show(NavigationStack { HostSetup(downloadPage: link, refresh: { XCTFail() }) })
+            show(NavigationStack { HostSetup(downloadPage: link) })
             try await capture("choices")
-            show(NavigationStack { HostGuide(kind: .computer, downloadPage: link, refresh: { XCTFail() }) })
+            show(NavigationStack { HostGuide(kind: .computer, downloadPage: link) })
             try await capture("computer")
-            show(NavigationStack { HostGuide(kind: .server, downloadPage: nil, refresh: { XCTFail() }) })
+            show(NavigationStack { HostGuide(kind: .server, downloadPage: nil) })
             try await capture("server")
             show(HostWaitingView(reason: p.chinese ? .loading : .failed, refresh: { XCTFail() }))
             try await capture("checking")

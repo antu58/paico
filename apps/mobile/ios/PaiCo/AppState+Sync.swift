@@ -2,17 +2,6 @@ import SwiftUI
 import NetworkBasePush
 import CryptoKit
 
-// Heartbeat timestamps and mobile presence expiry emit no event. The parent
-// view cancels this task on tab exit or suspension, including on detail pages.
-enum DeviceRefresh {
-    @MainActor static func run(interval: Duration = .seconds(25), request: () -> Void) async {
-        while !Task.isCancelled {
-            request()
-            do { try await Task.sleep(for: interval) } catch { return }
-        }
-    }
-}
-
 extension AppState {
     func refresh(automatic: Bool = false) async {
         await perform(automatic: automatic) { try await reload(refreshNodes: true, refreshTasks: true) }
@@ -455,6 +444,13 @@ extension AppState {
                     return
                 } catch {
                     guard !Task.isCancelled, self.streamGeneration == generation else { return }
+                    // A new event can request a fresh projection. Never replay a permanent client error.
+                    if case SkiffError.http(let status, _) = error, (400..<500).contains(status),
+                       status != 408, status != 429 {
+                        if self.pendingWorkspace || self.pendingTransfers { continue }
+                        self.syncTask = nil
+                        return
+                    }
                     // Keep the visible snapshot; retry even when no new event comes.
                     self.pendingWorkspace = self.pendingWorkspace || refreshWorkspace
                     self.pendingTransfers = self.pendingTransfers || refreshTransfers
