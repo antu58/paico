@@ -775,7 +775,7 @@ export function BotView({
   const liveBubble=running&&activeTurn&&(
     <>
       <div className="assistant-message" data-live-stream="true">
-        <Avatar bot={bot} variant="circle" size={28} />
+        <Avatar bot={bot} variant="circle" size={36} />
         <div className="message-content">
           <div className="message-author">{memberDisplayName(bot,lang)}</div>
           {waiting ? <div className="stream-thinking" role="status" aria-label={zh?"正在思考":"Thinking"}>
@@ -935,7 +935,7 @@ export function BotView({
                 </div>
               ) : (
                 <div key={m.message_id} id={"message-" + m.message_id} tabIndex={-1} data-message-id={m.message_id} data-message-status={m.status} className="assistant-message">
-                  <Avatar bot={bot} variant="circle" size={28} />
+                  <Avatar bot={bot} variant="circle" size={36} />
                   <div className="message-content">
                     <div className="message-author">
                       {memberDisplayName(bot, lang)}
@@ -1011,7 +1011,7 @@ export function BotView({
             {unlistedWorkers.map(worker => {
               const record = state.workers.find(w => w.worker_id === worker.id);
               return <div className="assistant-message" key={worker.id} id={"message-"+worker.id} tabIndex={-1}>
-                <Avatar bot={bot} variant="circle" size={28}/>
+                <Avatar bot={bot} variant="circle" size={36}/>
                 <div className="message-content">
                   <div className="message-author">{memberDisplayName(bot,lang)}</div>
                   {record

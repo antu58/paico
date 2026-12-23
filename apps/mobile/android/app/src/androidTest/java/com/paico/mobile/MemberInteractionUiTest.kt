@@ -36,7 +36,7 @@ class MemberInteractionUiTest {
     @get:Rule(order = 0) val storage = TemporaryStorageRule()
     @get:Rule(order = 1) val compose = createAndroidComposeRule<MainActivity>()
 
-    @Test fun staticHeadingsDetailsAndExplicitNewConversations() {
+    @Test fun headingDetailsAndExplicitNewConversations() {
         val model = ViewModelProvider(compose.activity)[AppModel::class.java]
         compose.waitUntil(10_000) { !model.loading && !model.busy }
         compose.runOnIdle {
@@ -52,7 +52,7 @@ class MemberInteractionUiTest {
         }
         fun member(id: String) = reveal(hasTestTag("member-row-$id"))
         fun verifyHeading(id: String) {
-            member(id).assertHasNoClickAction()
+            member(id).assertHasClickAction()
             compose.onNodeWithTag("member-fold-count-$id", useUnmergedTree = true).assertDoesNotExist()
             compose.onNodeWithTag("member-tree-$id", useUnmergedTree = true).assertDoesNotExist()
         }

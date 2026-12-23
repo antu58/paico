@@ -748,9 +748,9 @@ struct BotChat: View {
                         } else {
                             let local = outbox.first { $0.message.id == message.id }
                             let text = message.transcriptText
-                            HStack(alignment: .top, spacing: 10) {
+                            HStack(alignment: .top, spacing: message.user ? 10 : 8) {
                                 if message.user { Spacer(minLength: 28) }
-                                else { MemberAvatar(bot: bot, size: 28, variant: .circle) }
+                                else { MemberAvatar(bot: bot, size: 36, variant: .message) }
                                 VStack(alignment: .leading, spacing: 7) {
                                     if !message.user || message.source?.label(p) != nil || message.interrupted == true {
                                         HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -872,8 +872,8 @@ struct BotChat: View {
                         }
                     }
                     ForEach(standalone) { worker in
-                        HStack(alignment: .top, spacing: 10) {
-                            MemberAvatar(bot: bot, size: 28, variant: .circle)
+                        HStack(alignment: .top, spacing: 8) {
+                            MemberAvatar(bot: bot, size: 36, variant: .message)
                             VStack(alignment: .leading, spacing: 7) {
                                 Text(bot.displayName(chinese: p.chinese)).font(.caption.weight(.medium))
                                     .foregroundStyle(SkiffTheme.muted).padding(.top, 4)

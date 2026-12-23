@@ -403,6 +403,7 @@ struct WorkspaceList: View {
 
     private func memberSection(_ bot: Bot) -> some View {
         let short = state.conversationRows(for: bot.id, sidebar: true)
+        let first = short.first { $0.deleting_at == nil }
         let deleting = state.deletingBotIDs.contains(bot.id)
         let destination = Destination(id: bot.id, conversation: nil, startNewSession: true)
         let name = bot.displayName(chinese: p.chinese)
@@ -422,18 +423,18 @@ struct WorkspaceList: View {
 
         return VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 0) {
-                if short.isEmpty {
-                    Button { open(destination) } label: { heading }
-                        .buttonStyle(.plain)
-                        .accessibilityValue(p.text("新建会话", "New conversation"))
-                        .accessibilityIdentifier("skiff-member-row-" + bot.id)
-                        .disabled(deleting)
-                } else {
-                    heading
-                        .accessibilityElement(children: .combine)
-                        .accessibilityAddTraits(.isHeader)
-                        .accessibilityIdentifier("skiff-member-row-" + bot.id)
+                Group {
+                    if let first {
+                        target(bot.id, conversation: first.id) { heading }
+                    } else {
+                        Button { open(destination) } label: { heading }
+                    }
                 }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityValue(first?.displayTitle(chinese: p.chinese) ?? p.text("新建会话", "New conversation"))
+                .accessibilityIdentifier("skiff-member-row-" + bot.id)
+                .disabled(deleting || (first == nil && (!short.isEmpty || state.loading || state.busy)))
 
                 Button { open(destination) } label: {
                     Group {
@@ -1234,7 +1235,7 @@ struct TaskListView: View {
     }
 }
 
-enum AvatarVariant { case transparent, circle }
+enum AvatarVariant { case transparent, circle, message }
 
 struct MemberAvatar: View {
     let bot: Bot
@@ -1299,6 +1300,11 @@ struct BotAvatar: View {
     var body: some View {
         let photo = JellyPhoto.image(avatarID, ella: ella)
         let id = SoftAvatarCatalog.shared.normalize(avatarID, ella: ella)
+        let scale: CGFloat = switch variant {
+        case .transparent: SoftAvatarCatalog.shared.transparentScale(photo == nil ? id : avatarID)
+        case .circle: 0.86
+        case .message: 1
+        }
         Group {
             if let image = photo ?? SoftAvatarCatalog.shared.flatImage(id, highResolution: size * displayScale > 256) ?? SoftAvatarCatalog.shared.flatImage(SoftAvatarCatalog.defaultID) {
                 Image(uiImage: image).resizable().scaledToFit()
@@ -1309,8 +1315,8 @@ struct BotAvatar: View {
             }
         }
         .frame(width: size, height: size)
-        .scaleEffect(variant == .circle ? 0.86 : SoftAvatarCatalog.shared.transparentScale(photo == nil ? id : avatarID))
-        .background(variant == .circle ? SkiffTheme.paiAvatar : .clear, in: Circle())
+        .scaleEffect(scale)
+        .background(variant == .transparent ? .clear : SkiffTheme.paiAvatar, in: Circle())
         .accessibilityHidden(true)
     }
 }

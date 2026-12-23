@@ -106,9 +106,9 @@ async function typeText(element: HTMLInputElement | HTMLTextAreaElement, value: 
 function topbarDetail(label: "展开" | "隐藏") {
   return host.querySelector<HTMLButtonElement>(`.topbar-actions button[aria-label="${label} 派派详情"]`)!;
 }
-function staticHeading(name: string) {
+function memberButton(name: string) {
   const row = member(name);
-  expect(row.getAttribute("role")).toBe("heading");
+  expect(row.tagName).toBe("BUTTON");
   expect(row.getAttribute("aria-expanded")).toBeNull();
   expect(row.querySelector(".sidebar-chevron-slot, .sidebar-chevron, .sidebar-fold-count")).toBeNull();
   expect(ownList(name)).not.toBeNull();
@@ -1010,15 +1010,15 @@ describe("scheduled tasks", () => {
 });
 
 describe("member sidebar navigation", () => {
-  it("keeps all sessions visible and the same conversation selected when pressing headings", async () => {
+  it("opens the current first shortcut of the chosen Pai without collapsing or duplicating chats", async () => {
     await render();
     expect(host.querySelector(".app-shell")?.getAttribute("data-auth-state")).toBe("signed-in");
     expect(heading()).toBe("艾拉");
     expect(selected()).toBe("Secretary chat");
-    staticHeading("艾拉");
-    staticHeading("开发派派");
+    memberButton("艾拉");
+    memberButton("开发派派");
     await click(member("开发派派"));
-    staticHeading("开发派派");
+    memberButton("开发派派");
     expect(ownList("艾拉")?.textContent).toContain("Secretary chat");
     expect(ownList("开发派派")?.textContent).toContain("Dev recent");
     expect(ownList("开发派派")?.querySelectorAll(".new-session")).toHaveLength(0);
@@ -1031,17 +1031,20 @@ describe("member sidebar navigation", () => {
       expect(row.querySelector(".lucide-message-square, .session-badges")).toBeNull();
     }
     expect(ownList("开发派派")?.querySelectorAll("header, .group-label")).toHaveLength(0);
-    expect(heading()).toBe("艾拉");
-    expect(selected()).toBe("Secretary chat");
+    expect(heading()).toBe("开发派派");
+    expect(selected()).toBe("Dev needs you");
     await click(findSession("开发派派", "Dev recent"));
     expect(heading()).toBe("开发派派");
     expect(selected()).toBe("Dev recent");
     await click(member("开发派派"));
-    staticHeading("开发派派");
+    memberButton("开发派派");
     expect(ownList("开发派派")).not.toBeNull();
     expect(ownList("艾拉")).not.toBeNull();
+    expect(selected()).toBe("Dev needs you");
+    const input = host.querySelector(".composer textarea");
     await click(member("开发派派"));
-    expect(selected()).toBe("Dev recent");
+    expect(selected()).toBe("Dev needs you");
+    expect(host.querySelector(".composer textarea")).toBe(input);
     expect(ownList("艾拉")).not.toBeNull();
     expect(ownList("开发派派")).not.toBeNull();
   });
@@ -1075,6 +1078,19 @@ describe("member sidebar navigation", () => {
     expect(tab("Research history").getAttribute("aria-selected")).toBe("true");
     expect(host.querySelector(".session-tab[data-temporary]")).toBeNull();
     expect(member("研究员").textContent).not.toContain("草稿");
+  });
+  it("skips deleting chats without treating an unavailable list as empty", async () => {
+    const state: Workspace = JSON.parse(localStorage.getItem("skiff.preview.v2")!);
+    for (const row of state.sessions) {
+      if (row.needs_you || row.bot_id === "bot-research") row.deleting_at = new Date().toISOString();
+    }
+    localStorage.setItem("skiff.preview.v2", JSON.stringify(state));
+    await render();
+    await click(member("开发派派"));
+    expect(selected()).toBe("Dev unread");
+    expect(member("研究员").matches(":disabled")).toBe(true);
+    await click(member("研究员"));
+    expect(selected()).toBe("Dev unread");
   });
   it("opens an empty input when the member has no chats", async () => {
     await render();
@@ -1201,14 +1217,19 @@ describe("member sidebar navigation", () => {
     expect(selected()).toBe(draft);
     expect(storedSessions().some(s=>s.session_id===draft)).toBe(false);
   });
-  it("keeps the narrow drawer open for static headings, closes it for session and empty-member navigation, and opens the details drawer", async () => {
+  it("closes the narrow drawer on first, current and empty chat navigation and keeps details reachable", async () => {
     await render(390);
     expect(host.querySelector(".workspace-titlebar, .session-tabs")).toBeNull();
     expect(host.querySelector(".session-select")).not.toBeNull();
     await openDrawer();
     await click(member("开发派派"));
-    expect(document.querySelector(".context-sidebar")).not.toBeNull();
-    expect(heading()).toBe("艾拉");
+    expect(document.querySelector(".context-sidebar")).toBeNull();
+    expect(selected()).toBe("Dev needs you");
+    await openDrawer();
+    await click(member("开发派派"));
+    expect(document.querySelector(".context-sidebar")).toBeNull();
+    expect(selected()).toBe("Dev needs you");
+    await openDrawer();
     await click(findSession("开发派派", "Dev recent"));
     expect(document.querySelector(".context-sidebar")).toBeNull();
     expect(heading()).toBe("开发派派");

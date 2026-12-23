@@ -37,7 +37,7 @@ class Stage2WorkspaceUiTest {
         val model = openPreview()
         compose.onNodeWithText("To-do").assertDoesNotExist()
         compose.onAllNodesWithText("Coordinator").onFirst().assertIsDisplayed()
-        compose.onNodeWithTag("member-row-bot-1").assertHasNoClickAction()
+        compose.onNodeWithTag("member-row-bot-1").assertHasClickAction()
         compose.onNodeWithContentDescription("Expand conversations").assertDoesNotExist()
         compose.onNodeWithTag("member-list").performScrollToNode(hasText("Requirements review"))
         compose.onNodeWithText("Archived design").assertDoesNotExist()

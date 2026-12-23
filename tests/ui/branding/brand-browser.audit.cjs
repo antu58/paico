@@ -59,7 +59,7 @@ mkdirSync(shots, { recursive:true });
         await capture("create",create);
         await button(create,t("取消","Cancel")).click();
         const owner = sidebar.locator(".sidebar-pai-main").filter({hasText:t("开发派派","Dev Pai")});
-        assert.equal(await owner.getAttribute("role"),"heading");
+        assert.equal(await owner.evaluate(el=>el.tagName),"BUTTON");
         const session = owner.locator("xpath=../..").locator(".session-row").first();
         await session.click();
         const panel = page.locator(".bot-panel:visible");

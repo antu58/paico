@@ -127,6 +127,7 @@ export function WorkspaceSidebar({
   const renderBot = (b: Bot) => {
     const ownSidebarSessions = sidebar.filter(s => s.bot_id === b.bot_id);
     const empty = ownSidebarSessions.length === 0;
+    const first = ownSidebarSessions.find(s => !s.deleting_at);
     const name = memberDisplayName(b, lang);
     const zh = lang === "zh";
     const composeLabel = zh ? `与${name}开启新会话` : `New chat with ${name}`;
@@ -141,19 +142,19 @@ export function WorkspaceSidebar({
     return (
       <div className="sidebar-pai" key={b.bot_id}>
         <div className={"sidebar-member-row" + (empty ? " sidebar-empty" : "")}>
-          {empty ? (
-            <button
-              type="button"
-              className="sidebar-pai-main"
-              aria-label={zh ? `打开与${name}的新会话` : `Open new chat with ${name}`}
-              title={title}
-              onMouseDown={e => e.preventDefault()}
-              onClick={() => void newSession(b)}
-              disabled={Boolean(b.deleting_at)}
-            >{identity}</button>
-          ) : (
-            <div className="sidebar-pai-main" role="heading" aria-level={3} title={title}>{identity}</div>
-          )}
+          <button
+            type="button"
+            className="sidebar-pai-main"
+            aria-label={empty ? (zh ? `打开与${name}的新会话` : `Open new chat with ${name}`) : undefined}
+            title={title}
+            onMouseDown={e => e.preventDefault()}
+            onClick={() => {
+              if (!first) return void newSession(b);
+              if (first.session_id === session?.session_id) closeList();
+              else selectSession(first.session_id);
+            }}
+            disabled={Boolean(b.deleting_at) || (!first && !empty)}
+          >{identity}</button>
           <button
             type="button"
             className="sidebar-compose"

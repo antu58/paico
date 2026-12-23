@@ -134,7 +134,7 @@ internal fun BotScreen(model: AppModel, wide: Boolean, dual: WorkspaceFold? = nu
     val conversation = realConversation ?: model.draftRow(model.selection)
     fun open(id: String, session: String) {
         drawer = false
-        model.selectSession(id, session)
+        if (model.selection != Selection(id, session)) model.selectSession(id, session)
         if (!wide) detailsMemberId = ""
         phoneChat = true
     }
@@ -381,15 +381,18 @@ private fun MemberList(
                             Modifier.fillMaxWidth().heightIn(min = SidebarSlot).clip(LinearTokens.md),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            val heading = if (sessions.isEmpty()) {
-                                Modifier.clickable(enabled = !deleting, role = Role.Button,
-                                    onClickLabel = model.t("开启新会话", "New conversation")) {
-                                    model.openNewConversation(member.id)
-                                }
-                            } else Modifier.semantics(mergeDescendants = true) { heading() }
+                            val first = sessions.firstOrNull { it.id.isNotBlank() && it.deletingAt.isEmpty() }
                             Row(
                                 Modifier.weight(1f).heightIn(min = SidebarSlot)
-                                    .testTag("member-row-${member.id}").then(heading)
+                                    .testTag("member-row-${member.id}").semantics { heading() }
+                                    .clickable(
+                                        enabled = !deleting && (first != null || sessions.isEmpty() && !model.loading),
+                                        role = Role.Button,
+                                        onClickLabel = if (first != null) model.t("打开首个会话", "Open first conversation")
+                                            else model.t("开启新会话", "New conversation")
+                                    ) {
+                                        if (first != null) open(member.id, first.id) else model.openNewConversation(member.id)
+                                    }
                                     .padding(start = SidebarLeadingInset, top = 4.dp, bottom = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -787,10 +790,10 @@ private fun Chat(
                                             else Modifier
                                         )
                                         .testTag(messageTag),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     verticalAlignment = Alignment.Top
                                 ) {
-                                    Avatar(model, member.name, member.avatarId, member.avatar_file_id, member.avatar_filename, size = 28.dp, variant = AvatarVariant.Circle)
+                                    Avatar(model, member.name, member.avatarId, member.avatar_file_id, member.avatar_filename, size = 36.dp, variant = AvatarVariant.Message)
                                     val text = message.transcriptText
                                     AssistantMessageContent(model, message, Modifier.weight(1f),
                                         copyText = text.takeIf { message.id != live?.id && message.id != waiting?.id && message.isSettled }) {
@@ -864,8 +867,8 @@ private fun Chat(
                     items(unlinkedWorkers, key = { "worker-${it.id}" }) { worker ->
                         Row(Modifier.widthIn(max = 756.dp).fillMaxWidth()
                             .then(if (highlighted == worker.id) Modifier.border(1.dp, linear.link.copy(alpha = highlightPulse.value), LinearTokens.md) else Modifier),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Avatar(model, member.name, member.avatarId, member.avatar_file_id, member.avatar_filename, size = 28.dp, variant = AvatarVariant.Circle)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Avatar(model, member.name, member.avatarId, member.avatar_file_id, member.avatar_filename, size = 36.dp, variant = AvatarVariant.Message)
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(7.dp)) {
                                 Text(model.memberName(member), style = MaterialTheme.typography.labelMedium, color = linear.muted)
                                 WorkerProgressCard(model, worker)

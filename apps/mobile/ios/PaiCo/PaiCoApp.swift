@@ -1267,6 +1267,7 @@ struct Workbench: View {
         let tab = SessionTab(botID: botID, sessionID: sessionID)
         guard validTabs.contains(tab) else { return }
         sidebarDrawer = false
+        guard tabs.active != tab else { return }
         state.revealConversation(sessionID)
         tabs.open(tab, temporary: state.newChatDraft(for: sessionID) != nil)
     }

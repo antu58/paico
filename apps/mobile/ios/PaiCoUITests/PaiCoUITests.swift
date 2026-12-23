@@ -850,7 +850,7 @@ final class PaiCoUITests: XCTestCase {
                 app.navigationBars.buttons.firstMatch.tap()
                 app.navigationBars.buttons.firstMatch.tap()
                 XCTAssertTrue(draft.waitForExistence(timeout: 8))
-                XCTAssertEqual(app.staticTexts["skiff-member-row-preview-member"].label, "Developer")
+                XCTAssertEqual(app.buttons["skiff-member-row-preview-member"].label, "Developer")
                 XCTAssertEqual(sidebar.count, originalCount + 1)
                 draft.tap()
                 XCTAssertTrue(composer.waitForExistence(timeout: 8))
@@ -999,17 +999,37 @@ final class PaiCoUITests: XCTestCase {
             XCTAssertTrue(title.exists)
             if !phone { XCTAssertEqual(secretary.frame.minX, title.frame.minX, accuracy: 1.5) }
             XCTAssertEqual(hello.frame.minX - secretary.frame.minX, 0, accuracy: 1.5)
-            if !phone {
-                hello.tap()
-                XCTAssertTrue(app.buttons["skiff-tablet-tab-pattern-hello"].isSelected)
-                XCTAssertFalse(app.keyboards.firstMatch.exists)
-                RunLoop.current.run(until: Date().addingTimeInterval(0.35))
-            }
-            secretary.tap()
-            XCTAssertTrue(hello.exists && intro.exists)
-            XCTAssertTrue(app.buttons["skiff-sidebar-session-pattern-review"].exists)
-            XCTAssertTrue(app.buttons["skiff-sidebar-session-pattern-progress"].exists)
+            let first = app.buttons["skiff-sidebar-session-pattern-review"]
+            let second = app.buttons["skiff-sidebar-session-pattern-progress"]
+            XCTAssertLessThan(first.frame.minY, second.frame.minY)
+            XCTAssertLessThan(second.frame.minY, hello.frame.minY)
             screenshot("Flat list " + theme)
+            let composer = app.descendants(matching: .any)["skiff-chat-composer"].firstMatch
+            func back() {
+                if phone { app.navigationBars.buttons.firstMatch.tap() }
+                XCTAssertTrue(secretary.waitForExistence(timeout: 5))
+            }
+            first.tap()
+            composer.tap()
+            composer.typeText("Review")
+            back()
+            second.tap()
+            XCTAssertTrue(composer.waitForExistence(timeout: 5))
+            XCTAssertNotEqual(composer.value as? String, "Review")
+            back()
+            secretary.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5)).tap()
+            XCTAssertTrue(composer.waitForExistence(timeout: 5))
+            XCTAssertEqual(composer.value as? String, "Review")
+            if !phone {
+                secretary.tap()
+                XCTAssertTrue(app.buttons["skiff-tablet-tab-pattern-review"].isSelected)
+                XCTAssertFalse(app.keyboards.firstMatch.exists)
+            }
+            back()
+            app.buttons["skiff-member-row-preview-member"].tap()
+            XCTAssertTrue(composer.waitForExistence(timeout: 5))
+            if !phone { XCTAssertTrue(app.buttons["skiff-tablet-tab-pattern-intro"].isSelected) }
+            back()
             empty.tap()
             XCTAssertTrue(app.descendants(matching: .any)["skiff-chat-composer"].firstMatch.waitForExistence(timeout: 8))
             XCTAssertTrue(app.buttons["skiff-chat-member-details"].waitForExistence(timeout: 8))
@@ -1067,13 +1087,15 @@ final class PaiCoUITests: XCTestCase {
                 let session = thread(id)
                 XCTAssertTrue(session.exists, id)
                 XCTAssertEqual(session.value as? String, label, id)
-                XCTAssertGreaterThanOrEqual(session.frame.height, 44)
+                XCTAssertGreaterThanOrEqual(session.frame.height, 44 - 0.001)
                 XCTAssertEqual(session.frame.minX - secretary.frame.minX, 0, accuracy: 1.5, id)
                 // Its fixed 44pt status column ends at the row trailing edge.
                 XCTAssertEqual(session.frame.maxX - 22, pen.frame.midX, accuracy: 1.5, id)
             }
             if phone {
-                XCTAssertEqual(plus.frame.midX, pen.frame.midX, accuracy: 1.5)
+                // The system navigation bar owns the trailing inset on iPhone.
+                XCTAssertTrue(plus.isHittable)
+                XCTAssertTrue((pen.frame.minX...pen.frame.maxX).contains(plus.frame.midX))
             } else {
                 let title = app.staticTexts["skiff-workspace-title"].frame
                 let toggle = app.buttons["skiff-toggle-sidebar"]
@@ -1101,12 +1123,17 @@ final class PaiCoUITests: XCTestCase {
                 XCTAssertTrue(app.buttons["skiff-tablet-tab-pattern-read"].isSelected)
                 XCTAssertFalse(app.keyboards.firstMatch.exists, "History selection must not request composer focus")
             }
-            secretary.tap()
-            manager.tap()
-            developer.tap()
+            for (heading, id) in [(secretary, "attention"), (manager, "manager-attention"), (developer, "member-unread")] {
+                heading.tap()
+                if phone {
+                    XCTAssertTrue(app.buttons["skiff-chat-member-details"].waitForExistence(timeout: 5))
+                    app.navigationBars.buttons.firstMatch.tap()
+                } else {
+                    XCTAssertTrue(app.buttons["skiff-tablet-tab-pattern-" + id].isSelected)
+                }
+            }
             XCTAssertTrue(thread("running").exists)
             XCTAssertTrue(thread("manager-attention").exists)
-            if !phone { XCTAssertTrue(app.buttons["skiff-tablet-tab-pattern-read"].isSelected) }
 
             XCTAssertTrue(pen.isHittable)
             pen.tap()
@@ -1707,6 +1734,8 @@ final class PaiCoUITests: XCTestCase {
         let sessions = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "skiff-sidebar-session-"))
         let count = sessions.count
         existing.tap()
+        XCTAssertTrue(app.buttons["skiff-chat-member-details"].waitForExistence(timeout: 8))
+        if UIDevice.current.userInterfaceIdiom == .phone { app.navigationBars.buttons.firstMatch.tap() }
         XCTAssertGreaterThan(count, 0)
         XCTAssertEqual(count, sessions.count)
 

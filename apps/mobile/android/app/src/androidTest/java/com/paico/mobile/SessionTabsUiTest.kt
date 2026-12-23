@@ -312,7 +312,7 @@ class SessionTabsUiTest {
         }
         fun member(id: String) {
             reveal(hasTestTag("member-row-$id"))
-            compose.onNodeWithTag("member-row-$id").assertHasNoClickAction()
+            compose.onNodeWithTag("member-row-$id").assertHasClickAction()
         }
         fun clickRow(id: String) {
             reveal(row(id))
@@ -730,7 +730,7 @@ class SessionTabsUiTest {
             assertCleanPaiRow()
             compose.onNodeWithTag("member-fold-count-bot-1", useUnmergedTree = true)
                 .assertDoesNotExist()
-            member.assertHasNoClickAction()
+            member.assertHasClickAction()
             assertRings("member-list", palette, english = language == Language.en)
             list.performScrollToNode(hasTestTag("member-row-bot-1"))
             screenshot("flat-$suffix")

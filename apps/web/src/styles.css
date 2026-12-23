@@ -929,6 +929,7 @@ code {
 .avatar-size-30 { --avatar-size: 30px; }
 .avatar-size-32 { --avatar-size: 32px; }
 .avatar-size-34 { --avatar-size: 34px; }
+.avatar-size-36 { --avatar-size: 36px; }
 .avatar-size-46 { --avatar-size: 46px; }
 .avatar-size-54 { --avatar-size: 54px; }
 .avatar-size-62 { --avatar-size: 62px; }
@@ -1174,6 +1175,7 @@ code {
   height: 28px;
   font-size: 12px;
 }
+.assistant-message > .avatar img { width: 100%; height: 100%; }
 .assistant-message {
   display: flex;
   align-items: flex-start;
@@ -2817,7 +2819,7 @@ button.local-file-card:focus-visible { outline: 2px solid var(--accent); outline
   .chat-inner {
     padding: 17px 13px 48px;
   }
-  .assistant-message { gap: 9px; }
+  .assistant-message { gap: 6px; }
   .user-message {
     gap: 8px;
     margin-bottom: 19px;
@@ -4594,9 +4596,9 @@ button.structured-task-link:hover { background:var(--hover); }
   border-radius: 9px;
   transition: background 0.12s;
 }
-.chat-sidebar .sidebar-member-row.sidebar-empty:hover { background: var(--hover); }
-.chat-sidebar .sidebar-member-row.sidebar-empty button:not(:disabled) { cursor: pointer; }
-.chat-sidebar .sidebar-empty .sidebar-pai-main::after {
+.chat-sidebar .sidebar-member-row:hover { background: var(--hover); }
+.chat-sidebar .sidebar-member-row button:not(:disabled) { cursor: pointer; }
+.chat-sidebar .sidebar-pai-main::after {
   content: "";
   position: absolute;
   inset: 0;

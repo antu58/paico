@@ -409,7 +409,7 @@ class HostFlowUiTest {
         compose.onAllNodesWithContentDescription("在线", useUnmergedTree = true).onFirst().assertIsDisplayed()
         compose.onNodeWithText("在线", useUnmergedTree = true).assertDoesNotExist()
         capture("list")
-        compose.onNodeWithTag("conversation-row-$session").performClick()
+        compose.onNodeWithTag("member-row-$pai").assertHasClickAction().performClick()
         compose.onNodeWithTag("message-welcome", useUnmergedTree = true).assertIsDisplayed()
         compose.onNodeWithText("书房电脑", substring = true, useUnmergedTree = true).assertDoesNotExist()
         capture("welcome")

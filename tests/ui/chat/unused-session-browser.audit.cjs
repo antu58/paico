@@ -96,7 +96,7 @@ async function verify(page,width,theme,lang){
  assert.match(await resume.textContent(),/草稿|Draft/);await shot("resume-draft");await resume.click();
  assert.equal(await selected(),id);
  assert.equal(await input().inputValue(),t("未发送的草稿","Unsent draft"));
- await openDrawer();assert.equal(await research.getAttribute("role"),"heading");await research.locator("xpath=../..").locator(".draft-preview").click();
+ await openDrawer();assert.equal(await research.evaluate(el=>el.tagName),"BUTTON");await research.locator("xpath=../..").locator(".draft-preview").click();
  assert.equal(await selected(),other);assert.equal(await input().inputValue(),"research unsent");
  await btn(mobile?t("关闭会话","Close chat"):t("关闭会话 新会话","Close chat New chat")).click();
  assert.equal(await selected(),"");assert.equal(await input().count(),0);await shot("guide");

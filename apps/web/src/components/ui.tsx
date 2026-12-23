@@ -23,7 +23,7 @@ export function Avatar({
   bot, size = 34, variant = "transparent",
 }: {
   bot: Pick<Bot, "avatar" | "color" | "avatar_file_id" | "avatar_filename"> & {name?: string; kind?: Bot["kind"]};
-  size?: 16 | 18 | 19 | 20 | 24 | 28 | 30 | 32 | 34 | 46 | 54 | 62;
+  size?: 16 | 18 | 19 | 20 | 24 | 28 | 30 | 32 | 34 | 36 | 46 | 54 | 62;
   variant?: "transparent" | "circle";
 }) {
   const id = canonicalAvatarId(bot.avatar, bot.kind === "secretary");
