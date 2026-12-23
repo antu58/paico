@@ -112,7 +112,7 @@ func (a *app) nodeSocket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer ws.Close()
-	ws.SetReadLimit(256 << 10) // Eight complete capability catalogs.
+	ws.SetReadLimit(2 << 20) // Bounded multi-provider CLI catalogs.
 	_ = ws.SetReadDeadline(time.Now().Add(10 * time.Second))
 	var m protocol.Message
 	if ws.ReadJSON(&m) != nil {
@@ -126,7 +126,7 @@ func (a *app) nodeSocket(w http.ResponseWriter, r *http.Request) {
 	cloud := m.Capabilities != nil && m.Capabilities.DeviceType == "cloud"
 	if trusted && (!cloud || m.NodeID != managedNode || m.UserID != p.UserID || m.HostProtocol != protocol.HostProtocol ||
 		!m.Capabilities.SupportsAgents || m.Engines == nil || !managedReport(m) || !p.Expires.After(time.Now())) ||
-		!trusted && (cloud || m.NodeID == "cloud" || slices.Contains(m.Engines, protocol.ManagedEngine)) {
+		!trusted && (m.ManagedModels || cloud || m.NodeID == "cloud" || slices.Contains(m.Engines, protocol.ManagedEngine)) {
 		_ = ws.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.ClosePolicyViolation, "403 invalid managed registration"), time.Now().Add(time.Second))
 		return
 	}
@@ -218,17 +218,17 @@ func (a *app) nodeSocket(w http.ResponseWriter, r *http.Request) {
 			 os_version=COALESCE(NULLIF(excluded.os_version,''),agent_nodes.os_version) WHERE agent_nodes.owner_subject=excluded.owner_subject`,
 				p.UserID, nid, p.Subject, m.Name, n.generation, caps.DeviceType, caps.SupportsAgents, caps.SupportsFileTransfer, caps.SupportsTerminal, caps.SupportsRemoteDesktop, string(caps.MCPCapabilities), p.Expires, telemetryJSON(cleanMetrics(m.Metrics, caps.DeviceType)), protocol.CleanOSVersion(m.OSVersion), update)
 			require(exists(ctx, t, "SELECT 1 FROM agent_nodes WHERE user_id=$1 AND id=$2 AND owner_subject=$3", p.UserID, nid, p.Subject), 403, "device owner mismatch")
-			exec(ctx, t, "UPDATE agent_nodes SET agent_probes=$3::jsonb,host_protocol=$4 WHERE user_id=$1 AND id=$2", p.UserID, nid, probeJSON(probes), m.HostProtocol)
+			exec(ctx, t, "UPDATE agent_nodes SET agent_probes=$3::jsonb,host_protocol=$4,managed_models=$5 WHERE user_id=$1 AND id=$2", p.UserID, nid, probeJSON(probes), m.HostProtocol, m.ManagedModels)
 			if n.toolSupported {
 				storeDeviceTools(ctx, t, p.UserID, nid, m.Tools)
 			}
 			if personal && m.AgentProbes != nil {
 				registerReadyAgents(ctx, t, p.UserID, nid, seen)
 			}
-			if trusted {
+			if trusted && !m.ManagedModels {
 				exec(ctx, t, `INSERT INTO node_agents(user_id,node_id,id,engine,name) VALUES($1,$2,$3,'managed','平台智能体')
 					ON CONFLICT(user_id,node_id,engine) DO NOTHING`, p.UserID, nid, id())
-			} else {
+			} else if !trusted {
 				storeAgentQuotas(ctx, t, p.UserID, nid, seen, m.AgentQuotas, true)
 			}
 			refreshExternalAgentReadiness(ctx, t, p.UserID, nid, seen)
@@ -621,19 +621,24 @@ func (a *app) nodeHeartbeat(ctx context.Context, user, node string, n *nodeConn,
 			// Explicit probes replace external readiness; legacy discovery
 			// augments the advertised startup capability on personal devices.
 			next := probeReadyEngines(probes)
-			if n.TrustedCloud && len(m.Engines) != 0 {
-				next[protocol.ManagedEngine] = true
+			if n.TrustedCloud {
+				if len(m.Engines) != 0 {
+					next[protocol.ManagedEngine] = true
+				}
+				if engines[protocol.ManagedEngine] != next[protocol.ManagedEngine] {
+					exec(ctx, t, `INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload) SELECT 'node.updated',$1,'node',$2,'{}' FROM agent_nodes WHERE user_id=$1 AND id=$2 AND managed_models`, user, node)
+				}
 			}
 			if personal && m.AgentProbes != nil {
 				registerReadyAgents(ctx, t, user, node, next)
 			}
 			refreshExternalAgentReadiness(ctx, t, user, node, next)
-			if n.host != nil {
-				a.markHostReady(ctx, t, n.host.actor, node)
-			}
 			a.nodesMu.Lock()
 			n.engines = next
 			a.nodesMu.Unlock()
+			if n.host != nil {
+				a.markHostReady(ctx, t, n.host.actor, node)
+			}
 			engines = next
 		}
 		if personal && len(m.AgentQuotas) > 0 {
@@ -792,7 +797,7 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 		}
 		keys = authorizedCredentials(ctx, t, job, refs)
 		if saved := receipt.lookup(ctx, t); saved != "" {
-			must(t.QueryRowContext(ctx, `SELECT id,coalesce(task_id,''),node_id,engine,local_path,model,thinking FROM workers WHERE user_id=$1 AND id=$2 AND bot_id=$3 AND session_id IS NOT DISTINCT FROM nullif($4,'')`, p.UserID, saved, bot, receipt.session).Scan(&job.ID, &job.TaskID, &job.NodeID, &job.Engine, &job.Path, &job.Model, &job.Thinking))
+			must(t.QueryRowContext(ctx, `SELECT id,coalesce(task_id,''),node_id,engine,local_path,model,thinking,provider,speed FROM workers WHERE user_id=$1 AND id=$2 AND bot_id=$3 AND session_id IS NOT DISTINCT FROM nullif($4,'')`, p.UserID, saved, bot, receipt.session).Scan(&job.ID, &job.TaskID, &job.NodeID, &job.Engine, &job.Path, &job.Model, &job.Thinking, &job.Provider, &job.Speed))
 			call.checkIngressTarget(job.TaskID)
 			must(json.Unmarshal(many(ctx, t, `SELECT ws.skill_id,ws.version,sv.content_hash,s.name,s.description,sv.references_manifest AS "references" FROM worker_skills ws JOIN skill_versions sv ON (sv.user_id,sv.skill_id,sv.version)=(ws.user_id,ws.skill_id,ws.version) JOIN skills s ON (s.user_id,s.id)=(ws.user_id,ws.skill_id) WHERE ws.user_id=$1 AND ws.worker_id=$2 ORDER BY ws.skill_id,ws.version`, p.UserID, saved), &job.Skills))
 			replayed = true
@@ -810,7 +815,7 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 		}
 		job.NodeID = route.NodeID
 		job.Engine = route.Engine
-		job.Model, job.Thinking = route.Model, route.Thinking
+		job.Model, job.Thinking, job.Provider, job.Speed = route.Model, route.Thinking, route.Provider, route.Speed
 		path := i.str("local_path")
 		// A directory hint never overrides device or OS boundaries.
 		if path != "" {
@@ -870,7 +875,7 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 			refs = []string{}
 		}
 		exec(ctx, t, "SELECT set_config('paico.grant',$1,true),set_config('paico.callback',$2,true),set_config('paico.refs',$3,true),set_config('paico.attachments',$4,true)", grant, fmt.Sprint(callback), string(mustJSON(refs)), attachments)
-		exec(ctx, t, "INSERT INTO workers(user_id,id,bot_id,node_id,engine,task,local_path,model,thinking,session_id,message_id,task_title,task_description,task_id,collaboration_id,root_origin) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,nullif($14,''),nullif($15,''),$16)", p.UserID, job.ID, bot, job.NodeID, job.Engine, job.Task, job.Path, job.Model, job.Thinking, sessionID, messageID, title, description, job.TaskID, parent, source)
+		exec(ctx, t, "INSERT INTO workers(user_id,id,bot_id,node_id,engine,task,local_path,model,thinking,session_id,message_id,task_title,task_description,task_id,collaboration_id,root_origin,provider,speed) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,nullif($14,''),nullif($15,''),$16,$17,$18)", p.UserID, job.ID, bot, job.NodeID, job.Engine, job.Task, job.Path, job.Model, job.Thinking, sessionID, messageID, title, description, job.TaskID, parent, source, job.Provider, job.Speed)
 		touchTask(ctx, t, p.UserID, job.TaskID, sourceSession)
 		syncWorker(ctx, t, p.UserID, job.ID)
 		rows, err := t.QueryContext(ctx, `SELECT s.id,s.name,s.description,v.version,v.content_hash,v.references_manifest FROM skills s JOIN bot_skills bs ON (s.user_id,s.id)=(bs.user_id,bs.skill_id) JOIN LATERAL(SELECT version,content_hash,references_manifest FROM skill_versions WHERE user_id=s.user_id AND skill_id=s.id ORDER BY version DESC LIMIT 1)v ON true WHERE s.user_id=$1 AND bs.bot_id=$2 AND s.deleted_at IS NULL AND NOT s.builtin AND s.scope IN ('worker','both') ORDER BY s.id,v.version`, p.UserID, bot)
@@ -951,7 +956,7 @@ func (a *app) dispatchHTTP(w http.ResponseWriter, r *http.Request) {
 	i := readInput(w, r)
 	scheduleFields(i, "task", "task_id", "task_code", "title", "task_title", "task_description", "node_id", "account_id", "engine", "model", "thinking", "local_path", "secret_refs")
 	job := a.dispatch(r.Context(), p, safeID(r.PathValue("id")), i, "full")
-	jsonOut(w, 202, map[string]any{"worker_id": job.ID, "user_id": p.UserID, "bot_id": job.BotID, "task_id": job.TaskID, "node_id": job.NodeID, "engine": job.Engine, "model": job.Model, "thinking": job.Thinking})
+	jsonOut(w, 202, map[string]any{"worker_id": job.ID, "user_id": p.UserID, "bot_id": job.BotID, "task_id": job.TaskID, "node_id": job.NodeID, "engine": job.Engine, "model": job.Model, "thinking": job.Thinking, "provider": job.Provider, "speed": job.Speed})
 }
 
 // The path belongs to the device, not to Core's operating system.

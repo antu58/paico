@@ -99,7 +99,7 @@ func TestProbeAgentThreeStatesAndCapabilities(t *testing.T) {
 		writeAgentFixture(t, home, file, content, 0600)
 	}
 	rows := check("available")
-	defaults := map[string][2]string{"copilot": {"gpt-mini", ""}, "cursor": {"auto", ""}, "kimi": {"kimi-code/flash", ""}, "gemini": {"gemini-3-flash", "medium"}, "codex": {"codex-fixture", "xhigh"}, "claude": {"opus", "max"}, "agy": {"gemini-fixture", "xhigh"}, "zcode": {"zcode-fixture", "high"}}
+	defaults := map[string][2]string{"copilot": {"gpt-mini", ""}, "cursor": {"auto", ""}, "kimi": {"kimi-code/flash", ""}, "gemini": {"gemini-3-flash", "medium"}, "codex": {"codex-fixture", ""}, "claude": {"opus", "max"}, "agy": {"gemini-fixture", "xhigh"}, "zcode": {"zcode-fixture", "high"}}
 	for _, p := range rows {
 		if !p.Found {
 			continue
@@ -109,7 +109,21 @@ func TestProbeAgentThreeStatesAndCapabilities(t *testing.T) {
 		}
 		count := 0
 		for _, m := range p.Models {
-			if !slices.Equal(m.SupportedThinkingLevels, protocol.AgentThinkingLevels(p.Engine)) || m.DefaultThinking != p.DefaultThinking {
+			levels, effort := protocol.AgentThinkingLevels(p.Engine), p.DefaultThinking
+			switch p.Engine {
+			case "codex":
+				levels = nil // no published capabilities in this cache
+			case "claude":
+				switch m.ID {
+				case "sonnet":
+					levels, effort = []string{"low", "medium", "high"}, ""
+				case "opus":
+					levels = []string{"low", "medium", "high", "max"}
+				case "haiku":
+					levels, effort = nil, ""
+				}
+			}
+			if !slices.Equal(m.SupportedThinkingLevels, levels) || m.DefaultThinking != effort {
 				t.Fatalf("wrong model capabilities: %+v", m)
 			}
 			if m.IsDefault {
@@ -387,7 +401,7 @@ printf '%s %s\n' "$0" "$1" >> "$HOME/probe-calls"
 	}
 	check := func(rows []protocol.AgentProbeStatus) {
 		t.Helper()
-		defaults := map[string][2]string{"copilot": {"gpt-mini", ""}, "cursor": {"auto", ""}, "kimi": {"kimi-code/flash", ""}, "gemini": {"gemini-3-flash", "medium"}, "codex": {"codex-fixture", "high"}, "claude": {"opus", "max"}, "agy": {"gemini-local", "xhigh"}, "zcode": {"zcode-fixture", "high"}}
+		defaults := map[string][2]string{"copilot": {"gpt-mini", ""}, "cursor": {"auto", ""}, "kimi": {"kimi-code/flash", ""}, "gemini": {"gemini-3-flash", "medium"}, "codex": {"codex-fixture", ""}, "claude": {"opus", "max"}, "agy": {"gemini-local", "xhigh"}, "zcode": {"zcode-fixture", "high"}}
 		modelCounts := map[string]int{"copilot": 2, "cursor": 2, "kimi": 2, "gemini": 2, "codex": 2, "claude": 3, "agy": 1, "zcode": 2}
 		if len(rows) != len(externalEngines) {
 			t.Fatalf("expected all engines: %+v", rows)

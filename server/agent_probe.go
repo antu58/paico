@@ -39,7 +39,7 @@ func cleanAgentProbe(input protocol.AgentProbeStatus) protocol.AgentProbeStatus 
 	p := protocol.AgentProbeStatus{Engine: input.Engine, Found: input.Found, Status: "not_installed", InteractiveApproval: input.Engine == "codex" && input.InteractiveApproval}
 	if input.Managed && protocol.ManagedCLI(input.Engine) {
 		p.Managed = true
-		p.SupportsChat = input.SupportsChat
+		p.SupportsChat = input.SupportsChat && (p.Engine == "codex" || p.Engine == "claude" || p.Engine == "gemini" || p.Engine == "pi-agent")
 		if q := input.Progress; q != nil && protocol.CLIAction(q.Action) && q.Action != "cancel" && q.Bytes >= 0 && q.Total >= 0 && q.Bytes <= 1<<30 && q.Total <= 1<<30 {
 			clean := *q
 			switch clean.Error {
@@ -92,7 +92,18 @@ func cleanAgentProbe(input protocol.AgentProbeStatus) protocol.AgentProbeStatus 
 	}
 	p.DefaultThinking = cleanThinking(input.DefaultThinking)
 	seen := map[string]bool{}
+	multi := p.Engine == "pi-agent" || p.Engine == "opencode"
+	qualified := false
 	for _, model := range input.Models {
+		if multi && model.Provider != "" && model.Model != "" {
+			qualified = true
+		}
+		if model.ID == "" {
+			model.ID, model.Name = model.Model, model.ModelLabel
+			if multi {
+				model.ID = model.Provider + "/" + model.Model
+			}
+		}
 		if len(p.Models) >= protocol.MaxAgentModelCapabilities || !protocol.ValidAgentModelID(model.ID) || seen[model.ID] {
 			continue
 		}
@@ -100,6 +111,16 @@ func cleanAgentProbe(input protocol.AgentProbeStatus) protocol.AgentProbeStatus 
 		m := protocol.AgentModelCapability{ID: model.ID, Name: model.Name}
 		if len(m.Name) > 128 || m.Name == "" || strings.ContainsAny(m.Name, "/\\\x00\r\n\t") {
 			m.Name = m.ID
+		}
+		if p.Engine == "codex" {
+			for _, speed := range model.SpeedLevels {
+				if protocol.CodexSpeed(speed) && !slices.Contains(m.SpeedLevels, speed) {
+					m.SpeedLevels = append(m.SpeedLevels, speed)
+				}
+			}
+		}
+		if model.ThinkingLevels != nil {
+			model.SupportedThinkingLevels = model.ThinkingLevels
 		}
 		for _, level := range model.SupportedThinkingLevels {
 			if slices.Contains(levels, level) && !slices.Contains(m.SupportedThinkingLevels, level) {
@@ -123,6 +144,11 @@ func cleanAgentProbe(input protocol.AgentProbeStatus) protocol.AgentProbeStatus 
 		if p.Models[i].IsDefault && !slices.Contains(p.Models[i].SupportedThinkingLevels, p.DefaultThinking) {
 			p.DefaultThinking = p.Models[i].DefaultThinking
 		}
+	}
+	// Older multi-provider runners only understand a qualified model ID.
+	// Never send them a bare model with a provider field they would ignore.
+	if !multi || qualified {
+		p.PopulateModels()
 	}
 	return p
 }

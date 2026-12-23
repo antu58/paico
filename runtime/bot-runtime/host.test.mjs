@@ -84,10 +84,13 @@ const fs=require('node:fs'), profile=process.env.PI_CODING_AGENT_DIR;
 for(const flag of ['--print','--offline','--no-session','--no-tools','--no-extensions','--no-mcp','--no-context-files','--no-skills','--no-prompt-templates','--no-approve']){
   if(!process.argv.includes(flag))process.exit(1);
 }
+for(const [flag,value] of [['--provider','alpha'],['--model','same'],['--thinking','low']]){
+  if(process.argv[process.argv.indexOf(flag)+1]!==value)process.exit(1);
+}
 if(fs.existsSync(profile+'/pi')||JSON.parse(fs.readFileSync(profile+'/settings.json')).packages)process.exit(1);
 console.log(JSON.stringify({type:'message_end',message:{role:'assistant',stopReason:'stop',content:[{type:'thinking',text:'private'},{type:'text',text:'ok'}]}}));
 `,{mode:0o700});
-  const turn={engine:'pi-agent',input:{message:'hello'},allowed_tools:[]};
+  const turn={engine:'pi-agent',provider:'alpha',model:'same',thinking:'low',input:{message:'hello'},allowed_tools:[]};
   const run=()=>spawnSync(process.execPath,[adapter],{cwd:mkdtempSync(join(root,'turn-')),encoding:'utf8',timeout:5000,
     env:{HOME:root,PI_CODING_AGENT_DIR:root},input:JSON.stringify({executable,turn,memory:''})+'\n'});
   writeFileSync(join(root,'settings.json'),JSON.stringify({packages:['untrusted']}));
@@ -104,6 +107,7 @@ test('native actions fail closed without forwarding CLI diagnostics or tool argu
     ['claude',{type:'assistant',message:{content:[{type:'tool_use',name:'Read'}]}}],
     ['codex',{type:'item.completed',item:{type:'command_execution',command:'private'}}],
     ['codex',{type:'item.started',item:{type:'file_change'}}],
+    ['codex',{type:'item.completed',item:{type:'error',message:'Code Mode is unavailable because of a native action'}}],
     ['codex',{type:'item.completed',item:{type:'tool_call',tool:'view_image'}}],
     ['gemini',{response:'private',stats:{tools:{totalCalls:1}}}],
     ['pi-agent',{type:'tool_execution_start',toolName:'bash'}],

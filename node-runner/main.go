@@ -563,6 +563,9 @@ func codexArguments(j protocol.Job, prompt string, policy ...string) []string {
 	if j.Model != "" {
 		args = append(args, "-m", j.Model)
 	}
+	if j.Speed != "" {
+		args = append(args, "-c", "service_tier="+strconv.Quote(j.Speed))
+	}
 	if effort := codexThinking(j.Thinking); effort != "" {
 		args = append(args, "-c", "model_reasoning_effort="+strconv.Quote(effort))
 	}
@@ -591,8 +594,20 @@ func executionArguments(j protocol.Job, e engine, skills []string, paths *cloudP
 	case "pi-agent", "opencode":
 		if j.Engine == "pi-agent" {
 			args = append(piFlags, "--mode", "json", "--print", "--tools", "read,edit,write,grep,find,ls")
+			if j.Provider != "" {
+				args = append(args, "--provider", j.Provider)
+			}
+			if j.Thinking != "" {
+				args = append(args, "--thinking", j.Thinking)
+			}
 		} else {
 			args = []string{"run", "--standalone", "--format", "json"}
+			if j.Provider != "" {
+				j.Model = j.Provider + "/" + j.Model
+			}
+			if j.Thinking != "" {
+				j.Model += "#" + j.Thinking
+			}
 		}
 		if j.SessionRef != "" {
 			args = append(args, "--session", j.SessionRef)
@@ -943,7 +958,9 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		fail("too many skills")
 		return
 	}
-	if (j.Thinking != "" && !validThinking(j.Thinking)) || !validModelArg(j.Model) {
+	if (j.Thinking != "" && !validThinking(j.Thinking)) || !validModelArg(j.Model) ||
+		(j.Provider != "" && !c.workerModelReady(j)) ||
+		(j.Speed != "" && (j.Engine != "codex" || !protocol.CodexSpeed(j.Speed))) {
 		fail("invalid model or thinking configuration")
 		return
 	}

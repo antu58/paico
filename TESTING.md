@@ -29,6 +29,8 @@ python3 tests/run.py e2e/lifeline/beta-lifeline-smoke.mjs --case C1 --dry-run
 
 ## Host v1
 
+四段选模：独占 PostgreSQL 16 和 Node 24 下运行 `go test -race -count=1 ./server ./node-runner -run '^Test(HostModelSelection|HostManagedModelSelection|ModelCatalogArguments|OpenCodeProviderCatalog|PiDualProviderLoopback)$'`。设置 `PAICO_TEST_PI` 为独立 Pi ≥ 1.11.0 可执行文件绝对路径，验证同一临时目录两个合成供应商的同名模型、不同思考档位在对话和任务中均命中对应回环凭据；未设置会跳过。另用隔离托管工具箱的 `PAICO_TEST_CHAT_STATE` 跑 `TestHostChatInstalled` 核验原生工具拒绝。
+
 按 `node_id` 核对电脑及宿主连接，按 `worker_id` 核对每次异步执行的排队、启动和终态。宿主路由和撤权用例模拟空闲负载，启动后撤权并检查私有副本没有回写。实际采样、压力排队与熔断另跑 `go test -race -count=1 ./packages/host ./node-runner -run '^Test(WorkLoadSample|WorkerLoadAdmission|WorkerLaunchCircuit|MaxWorkLoadPercent|QuotaCPU)$'`。
 
 使用独占 PostgreSQL 16、Redis 7.4 和 Node 24。定向检查不能代替全量 race。双 WS 用隔离托管 CLI 替身，不能作为真实供应商登录证明。

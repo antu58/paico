@@ -344,7 +344,10 @@ func TestHostManagedExtensions(t *testing.T) {
 	}
 }
 
-func TestHostManagedLoop(t *testing.T) {
+func TestHostManagedLoop(t *testing.T)           { managedLoop(t, false) }
+func TestHostManagedModelSelection(t *testing.T) { managedLoop(t, true) }
+
+func managedLoop(t *testing.T, independent bool) {
 	f := newAgentProbeFixture(t)
 	ctx, p, a := t.Context(), f.p, f.a
 	key := id()
@@ -356,6 +359,7 @@ func TestHostManagedLoop(t *testing.T) {
 		h := f.headers(p.Subject, "nodeSocket")
 		m := managedRegister(p.UserID, node)
 		if engine == "managed" {
+			m.ManagedModels = independent
 			h.Set(managedHeader, signedHost(key, p, node, "", time.Now().Add(time.Minute).Unix()))
 		} else {
 			m.Capabilities.DeviceType = "desktop"
@@ -370,6 +374,9 @@ func TestHostManagedLoop(t *testing.T) {
 		r := readAgentProbeFrame(t, ws)
 		child, cancel := context.WithCancel(ctx)
 		rt := host.Runtime{Ready: func(e protocol.TurnEngine) bool { return e.Engine == "" || e.Engine == engine }, Run: func(ctx context.Context, d protocol.TurnStartPayload, page string, stream func(string), tool func(protocol.ToolCallPayload) (protocol.ToolResultPayload, error)) (string, []host.Change, error) {
+			if independent && engine == "managed" && (d.Provider != "pool-a" || d.Model != "same" || d.Thinking != "medium" || d.Speed != "fast") {
+				return "", nil, errors.New("wrong managed model")
+			}
 			if d.Engine != engine {
 				return "", nil, errors.New("wrong turn engine")
 			}
@@ -432,6 +439,13 @@ func TestHostManagedLoop(t *testing.T) {
 		case <-time.After(5 * time.Second):
 			t.Fatal("no dispatch to " + target)
 		}
+	}
+	if independent {
+		if exists(ctx, a.db, "SELECT FROM node_agents WHERE user_id=$1 AND node_id='pool'", p.UserID) {
+			t.Fatal("managed directory created a CLI")
+		}
+		f.patchSelection("pool", bot, `{"chat_model":{"engine":"codex","model":"same","provider":"pool-a"}}`, 400)
+		f.patchSelection("pool", bot, `{"chat_model":{"provider":"pool-a","model":"same","thinking":"medium","speed":"fast"}}`, 200)
 	}
 	run(bot, session, "desk", "claude")
 	run(desk, call("POST", "/bots/"+desk+"/sessions", "createChatSession", "{}", 201)["id"].(string), "pool", "managed")

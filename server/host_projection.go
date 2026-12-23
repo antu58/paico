@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"net/http"
-	"slices"
 	"strconv"
 	"time"
 
@@ -45,7 +44,7 @@ type hostRoster map[string]*hostSnapshot
 // One account read under userLock. Never derive a lease from SQL online alone.
 func (a *app) hosts(ctx context.Context, q querier, p actor) hostRoster {
 	rows, err := q.QueryContext(ctx, `SELECT n.id,n.device_type,n.host_protocol,n.host_configured_at,coalesce(n.connection_id,''),n.owner_subject=$2,
- coalesce(n.online AND n.connection_expires_at>clock_timestamp(),false),coalesce(n.default_worker_engine,''),n.agent_probes,n.supports_agents,
+ coalesce(n.online AND n.connection_expires_at>clock_timestamp(),false),coalesce(n.default_worker_engine,''),n.agent_probes,n.supports_agents,n.default_chat_model,n.default_worker_model,n.managed_models,
  coalesce((SELECT json_agg(json_build_object('engine',engine,'model',model,'thinking',thinking,'enabled',enabled,'ready',ready,'authorized',auth_status<>'unauthenticated') ORDER BY engine) FROM node_agents WHERE user_id=n.user_id AND node_id=n.id),'[]'),
  coalesce((SELECT json_agg(id ORDER BY id) FROM bots WHERE user_id=n.user_id AND host_node_id=n.id AND deleted_at IS NULL),'[]')
  FROM agent_nodes n WHERE n.user_id=$1 AND n.host_protocol=1`, p.UserID, p.Subject)
@@ -55,9 +54,15 @@ func (a *app) hosts(ctx context.Context, q querier, p actor) hostRoster {
 	for rows.Next() {
 		h := &hostSnapshot{}
 		var at sql.NullTime
-		var probes, agents, bots []byte
+		var probes, agents, bots, chat, worker []byte
 		var supports bool
-		must(rows.Scan(&h.NodeID, &h.DeviceType, &h.Protocol, &at, &h.ConnectionID, &h.Owned, &h.Online, &h.DefaultWorkerEngine, &probes, &supports, &agents, &bots))
+		must(rows.Scan(&h.NodeID, &h.DeviceType, &h.Protocol, &at, &h.ConnectionID, &h.Owned, &h.Online, &h.DefaultWorkerEngine, &probes, &supports, &chat, &worker, &h.ManagedModels, &agents, &bots))
+		if chat != nil {
+			must(json.Unmarshal(chat, &h.DefaultChatModel))
+		}
+		if worker != nil {
+			must(json.Unmarshal(worker, &h.DefaultWorkerModel))
+		}
 		h.ConfiguredAt = at.Time
 		must(json.Unmarshal(agents, &h.Agents))
 		must(json.Unmarshal(bots, &h.ids))
@@ -66,12 +71,13 @@ func (a *app) hosts(ctx context.Context, q querier, p actor) hostRoster {
 		}
 		a.nodesMu.Lock()
 		n := a.nodes[nodeKey(p.UserID, h.NodeID)]
+		h.ManagedReady = h.ManagedModels && n != nil && n.TrustedCloud && n.engines[protocol.ManagedEngine]
 		a.nodesMu.Unlock()
 		h.Online = h.Online && h.Owned && n != nil && n.host != nil && n.generation == h.ConnectionID && time.Now().UnixNano() < n.expiresAt.Load()
 		if h.DeviceType == "cloud" {
 			// Only a signed registration can persist a cloud v1 host. Keep
 			// attachment offline, but never infer a live lease from SQL.
-			h.TrustedCloud = len(h.Agents) == 1 && h.Agents[0].Engine == protocol.ManagedEngine
+			h.TrustedCloud = h.ManagedModels || len(h.Agents) == 1 && h.Agents[0].Engine == protocol.ManagedEngine
 			h.Online = h.Online && h.TrustedCloud && n.TrustedCloud
 		}
 		if h.Online {
@@ -89,7 +95,7 @@ func (a *app) hosts(ctx context.Context, q querier, p actor) hostRoster {
 			}
 		}
 		configurable := supports && h.DeviceType != "cloud"
-		h.Capabilities = hostCapabilities{Chat: supports, MemoryRead: h.Owned, Worker: supports, ManageCLI: configurable, ProbeAgents: configurable, ConfigureAgents: configurable, ConfigureChat: configurable, WorkingFolders: configurable}
+		h.Capabilities = hostCapabilities{Chat: supports, MemoryRead: h.Owned, Worker: supports, ManageCLI: configurable, ProbeAgents: configurable, ConfigureAgents: configurable, ConfigureChat: configurable || h.ManagedModels, WorkingFolders: configurable}
 		out[h.NodeID] = h
 	}
 	must(rows.Err())
@@ -104,7 +110,7 @@ func (a *app) markHostReady(ctx context.Context, t *sql.Tx, p actor, node string
 	// failure, and clear it only when a new probe confirms removal.
 	for _, probe := range h.Probes {
 		if probe.Engine == h.DefaultWorkerEngine && probe.Managed && !probe.Found && probe.Status == "not_installed" && probe.Progress == nil {
-			exec(ctx, t, "UPDATE agent_nodes SET default_worker_engine=NULL WHERE user_id=$1 AND id=$2 AND default_worker_engine=$3", p.UserID, node, probe.Engine)
+			exec(ctx, t, "UPDATE agent_nodes SET default_worker_engine=NULL,default_worker_model=NULL WHERE user_id=$1 AND id=$2 AND default_worker_engine=$3", p.UserID, node, probe.Engine)
 			break
 		}
 	}
@@ -140,6 +146,15 @@ func (r hostRoster) node(row map[string]json.RawMessage) {
 	}
 	row["host_protocol"] = mustJSON(h.Protocol)
 	row["host_bot_ids"] = mustJSON(h.ids)
+	row["default_chat_model"] = mustJSON(h.DefaultChatModel)
+	row["default_worker_model"] = mustJSON(h.DefaultWorkerModel)
+	row["model_catalog"] = mustJSON(h.catalog())
+	if h.ManagedModels {
+		delete(row, "agents")
+		delete(row, "engines")
+		delete(row, "agent_probes")
+		delete(row, "default_worker_engine")
+	}
 	c := h.Capabilities
 	row["capabilities"] = mustJSON(map[string]bool{"chat": c.Chat, "worker": c.Worker, "memory_read": c.MemoryRead, "manage_cli": c.ManageCLI, "configure_chat": c.ConfigureChat, "probe_agents": c.ProbeAgents, "configure_agents": c.ConfigureAgents, "working_folders": c.WorkingFolders, "move": false})
 }
@@ -158,15 +173,33 @@ func (h *hostSnapshot) storage(bot string, epoch int64) string {
 }
 
 type hostChat struct {
-	Engine   string `json:"engine"`
-	Model    string `json:"model"`
-	Thinking string `json:"thinking"`
-	Source   string `json:"source,omitempty"`
+	protocol.ModelSelection
+	Source string `json:"source,omitempty"`
 }
 
 func (h *hostSnapshot) choose(c hostChat) (hostChat, string) {
 	if !h.RuntimeReady {
 		return c, "host_initializing"
+	}
+	c.Source = "bot"
+	if c.Engine == "" && c.Provider == "" {
+		c.Source = "host_default"
+		if h.DefaultChatModel != nil {
+			c.ModelSelection = *h.DefaultChatModel
+		}
+	}
+	if h.ManagedModels && h.TrustedCloud {
+		if !h.ManagedReady {
+			return c, "model_unavailable"
+		}
+		c.Engine = protocol.ManagedEngine
+		return c, "ready"
+	}
+	if c.Provider != "" {
+		if !h.supports(c.ModelSelection, true) {
+			return c, "model_unavailable"
+		}
+		return c, "ready"
 	}
 	if c.Engine == "" {
 		d := h.project().DefaultChatEngine
@@ -174,16 +207,13 @@ func (h *hostSnapshot) choose(c hostChat) (hostChat, string) {
 			return c, "agent_unavailable"
 		}
 		c.Engine = *d
-		c.Source = "host_default"
-	} else {
-		c.Source = "bot"
 	}
 	for _, v := range h.Agents {
 		if v.Engine != c.Engine || !v.Enabled || !h.usable(v) {
 			continue
 		}
 		if h.TrustedCloud {
-			return hostChat{Engine: protocol.ManagedEngine, Source: "host_default"}, "ready"
+			return c, "ready"
 		}
 		for _, p := range h.Probes {
 			if p.Engine != v.Engine {
@@ -195,7 +225,10 @@ func (h *hostSnapshot) choose(c hostChat) (hostChat, string) {
 				return c, "ready"
 			}
 			for _, m := range p.Models {
-				if m.ID == c.Model && (c.Thinking == "" || slices.Contains(m.SupportedThinkingLevels, c.Thinking)) {
+				if m.Matches("", c.Model, c.Thinking, c.Speed) {
+					if m.Provider != "" {
+						c.Provider, c.Model = m.Provider, m.Model
+					}
 					return c, "ready"
 				}
 			}
@@ -212,15 +245,22 @@ func (r hostRoster) decorate(b map[string]any) {
 	h := r[node]
 	epoch := int64(b["host_epoch"].(float64))
 	s := h.storage(b["id"].(string), epoch)
-	c := hostChat{Engine: b["chat_engine"].(string), Model: b["chat_model"].(string), Thinking: b["chat_thinking"].(string)}
-	if c.Engine != "" {
+	c := hostChat{ModelSelection: protocol.ModelSelection{Engine: b["chat_engine"].(string), Provider: b["chat_provider"].(string), Model: b["chat_model"].(string), Thinking: b["chat_thinking"].(string), Speed: b["chat_speed"].(string)}}
+	b["chat_model"] = nil
+	if c.Provider != "" {
+		b["chat_model"] = c.ModelSelection
+	}
+	if c.Engine != "" || c.Provider != "" {
 		b["chat"] = c
 	}
 	b["effective_chat"] = nil
 	if s == "ready" {
 		var effective hostChat
 		effective, s = h.choose(c)
-		if s == "ready" {
+		if s == "ready" && (!h.ManagedModels || effective.Provider != "") {
+			if h.ManagedModels {
+				effective.Engine = ""
+			}
 			b["effective_chat"] = effective
 		}
 	}
@@ -239,13 +279,21 @@ func (a *app) patchHost(w http.ResponseWriter, r *http.Request, p actor, bot str
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
 		require(a.botAccess(ctx, t, p, bot), 404, "Pai not found")
-		if raw := i["chat"]; raw != nil {
+		raw, modern := i["chat_model"]
+		if modern {
+			require(i["chat"] == nil, 400, "duplicate chat selection")
+		} else {
+			raw = i["chat"]
+		}
+		if raw != nil {
 			var node, kind string
 			var epoch int64
 			must(t.QueryRowContext(ctx, `SELECT b.host_node_id,b.host_epoch,n.device_type FROM bots b
 				JOIN agent_nodes n ON (n.user_id,n.id)=(b.user_id,b.host_node_id) WHERE b.user_id=$1 AND b.id=$2 FOR UPDATE OF b`, p.UserID, bot).Scan(&node, &epoch, &kind))
-			requireUnmanaged(kind, node)
 			h := a.hosts(ctx, t, p)[node]
+			if kind == "cloud" && (!modern || h == nil || !h.ManagedModels) {
+				panic(hostError{"HOST_MANAGED", node, false})
+			}
 			if h == nil || !h.Online {
 				panic(hostError{"PAI_HOST_OFFLINE", node, false})
 			}
@@ -259,19 +307,24 @@ func (a *app) patchHost(w http.ResponseWriter, r *http.Request, p actor, bot str
 			}
 			var choice hostChat
 			if string(raw) != "null" {
-				var fields input
-				mustInput := json.Unmarshal(raw, &fields) == nil && json.Unmarshal(raw, &choice) == nil && choice.Engine != ""
-				for k, v := range fields {
-					mustInput = mustInput && (k == "engine" || k == "model" || k == "thinking") && string(v) != "null"
-				}
-				if !mustInput {
-					panic(hostError{"INVALID_INPUT", node, false})
+				if modern {
+					choice.ModelSelection = *parseSelection(raw, h.ManagedModels)
+				} else {
+					var fields input
+					mustInput := json.Unmarshal(raw, &fields) == nil && json.Unmarshal(raw, &choice) == nil && choice.Engine != ""
+					for k, v := range fields {
+						mustInput = mustInput && (k == "engine" || k == "model" || k == "thinking") && string(v) != "null"
+					}
+					if !mustInput {
+						panic(hostError{"INVALID_INPUT", node, false})
+					}
 				}
 				if _, s := h.choose(choice); s != "ready" {
 					panic(hostError{hostCode(s), node, false})
 				}
 			}
-			changed(ctx, t, `UPDATE bots SET chat_engine=$3,chat_model=$4,chat_thinking=$5 WHERE user_id=$1 AND id=$2 AND deleting_at IS NULL`, p.UserID, bot, choice.Engine, choice.Model, choice.Thinking)
+			changed(ctx, t, `UPDATE bots SET chat_engine=$3,chat_model=$4,chat_thinking=$5,chat_provider=$6,chat_speed=$7 WHERE user_id=$1 AND id=$2 AND deleting_at IS NULL`, p.UserID, bot, choice.Engine, choice.Model, choice.Thinking, choice.Provider, choice.Speed)
+			delete(i, "chat_model")
 			delete(i, "chat")
 		}
 		if len(i) > 0 {

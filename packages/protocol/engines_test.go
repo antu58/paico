@@ -12,7 +12,7 @@ func TestExternalEngineCapabilities(t *testing.T) {
 	}
 	for _, id := range ids {
 		levels := AgentThinkingLevels(id)
-		if levels == nil || len(levels) == 0 != slices.Contains([]string{"copilot", "cursor", "kimi", "pi-agent", "opencode", "qwen"}, id) {
+		if levels == nil || len(levels) == 0 != slices.Contains([]string{"copilot", "cursor", "kimi", "qwen"}, id) {
 			t.Fatalf("unexpected capabilities %s: %v", id, levels)
 		}
 	}

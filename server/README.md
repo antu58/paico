@@ -11,10 +11,16 @@ Gateway 统一对接 network-base OIDC 邮箱验证码登录。Identity 设置 `
 开源 Core 只使用 Host v1。电脑以节点（Node）身份接入，可作为派派的宿主（Host）。`workers` 的每条记录对应一次异步派工的执行实例，不代表设备。隔离新库以唯一 `migrations/001_initial.sql` 初始化；`bots.host_node_id` 必填，必须引用同账号设备。新装时由渲染器生成独立的 `PAICO_SOURCE_SECRET`，只交给 Core 做来源脱敏。存量环境须受控沿用原来源标签密钥；缺失时停止切换，不能随机重置或回退到空密钥。`WORKSPACE_ROOT` 保留技能等业务文件，不是记忆盘。
 
 - 本人设备在 `/ws/node` 注册 `host_protocol:1`，接收 `host.sync` 后回 `host.state`。当前连接、票、主本、探测与显式启用状态共同决定可用性。`GET /workspace` 和 `/workspace/delta?since=…&domains=nodes,bots,onboarding` 同组返回 `host_schema_version:1`、节点、派派、引导四态。`GET /nodes?hosts_only=true` 和 `GET /nodes/{nodeId}` 复用含 owned、host_revision、capabilities 的节点投影。
-- `POST /bots/first` 必填 name、host_node_id，可选 avatar。预留成功后一个事务写入首派、欢迎会话、消息和原意图收据。初建 201；同意图 200、replayed 为真；异意图 409 FIRST_PAI_EXISTS，按 first_bot_id 回读。后续 `POST /bots` 指定宿主。派派 chat 覆盖或 null 需带 `X-Pai-Host-Epoch` 和 `X-Pai-Host-Revision`，过期 409 HOST_CHANGED，不允许 PATCH 改主。
+- `POST /bots/first` 必填 name、host_node_id，可选 avatar。预留成功后一个事务写入首派、欢迎会话、消息和原意图收据。初建 201；同意图 200、replayed 为真；异意图 409 FIRST_PAI_EXISTS，按 first_bot_id 回读。后续 `POST /bots` 指定宿主。`PATCH /bots/{id}` 的 `chat_model` 覆盖或 null 需带 `X-Pai-Host-Epoch` 和 `X-Pai-Host-Revision`，过期 409 HOST_CHANGED，不允许 PATCH 改主。
 - `POST /bots/{id}/chat` 先验原收据，后做 3 秒接手预检；离线 409 PAI_HOST_OFFLINE，超时 504 HOST_TIMEOUT，均为 accepted:false。事务提交才接收，回 202 后才执行。丢 ACK 以原 client_message_id 和相同正文重查；掉线后已提交的排队项转失败，不跨代开工。仅用户显式调用 `POST /sessions/{id}/retry` 重试可重试项。工具按 Core 发放的本轮 grant 复核；创建派派的原卡含目标节点。
 - `GET /bots/{id}/memory` 可带 entry_id，仅在线本人请求、5 秒超时，回包复核归属与权限，private, no-store。写入返回 405；停用最后一个 Agent 不删除历史，在线仍可读记忆。SSE `bot.memory.changed` 仅带空对象，撤下旧页后按需重读；node 与 bot 事件合并刷新三域。个人记忆与夜间游标只在[宿主](../node-runner/README.md#独立运行)。
 - 对话记忆先暂存，Core 在持久回复后复核来源。只有当前轮 `turn.committed` 成功、带消息 ID 和 `memory_write:true` 时，宿主才提交有原文依据的修改。设备回执只带原请求对应的历史，不能把设备输出当作主人记忆写入。
+
+### 设备与派派选模
+
+`GET /nodes/{nodeId}`、节点列表和工作台的 `model_catalog` 按 `engine + provider + model` 区分来源。按 `supports_chat` 或 `supports_worker` 过滤，显示 `provider_label`、`model_label`。`thinking_levels`、`speed_levels` 只列可选值，空数组隐藏该维度。提交 `{engine,provider,model,thinking?,speed?}`，不提交名称、路径或凭据。
+
+桌面与无头 Server 支持同一请求保存两个独立默认项。未传不改，`null` 清除。派派的 `chat_model` 为 null 时跟随宿主的 `default_chat_model`，否则整项覆盖。设备执行使用目标设备的 `default_worker_model`。无四段设置时沿用既有就绪引擎策略。保存及使用时复核目录，失效选择不切换账号。会话快照按轮次更新，已派发任务续跑保留原选择。
 
 ### 受信托管宿主（可选）
 
@@ -24,7 +30,7 @@ Gateway 统一对接 network-base OIDC 邮箱验证码登录。Identity 设置 `
 - 令 `B = base64url(JSON)`，`S = base64url(HMAC-SHA256(key, "paico/managed-host/v1." + B))`，均不带填充，签名输入是前缀与 B 的 ASCII 字节。请求头值 `B.S` 最多 4096 字节。Core 在 Upgrade 前原子核销账号内的一次性 jti，防重放记录保留至 exp；即使握手或注册失败也须重签。签发未开启、验签失败、身份不匹配、过期或重放均返回 403。
 - `GET /ws/node` 升级后首帧 `register` 必须带签发一致的 `user_id,node_id`、`name`、`host_protocol:1`、`capabilities:{"device_type":"cloud","supports_agents":true}` 和 `engines:["managed"]` 或 `engines:[]`。越权注册在已升级的连接上以 WS 1008 拒绝，不发 `registered`。注册不沿用旧代就绪态。沿用 `registered → host.sync → host.state`，每 15 秒心跳，45 秒超时。心跳省略 engines 保持原值，空数组停用就绪，不停用 Agent；不接受物理探测目录。连接最迟在本人票和签发授权中较早者到期时失效。
 - 续期用本人票和全新授权调用 `POST /nodes/{nodeId}/renew-connection`，声明和请求体均带当代 `connection_id`，其他绑定不变。成功 204，仅延长未过期的同代连接。重连必须重新签发建连授权。
-- Core 只维护一条只读「平台智能体」；可用时默认对话引擎为 `managed`，否则为 null。按能力开放对话、只读记忆、Worker、文件传输与设备工具；可与本人实体节点双向派工。CLI 读写、探测、Agent 增删改、默认引擎和派派 chat 写入（含 null）均返回 409 `HOST_MANAGED`。可另按既有协议在注册时声明 `tools` 并在心跳更新公开状态，工具登录与退出只走本人的同代 WS。文件接收另需 `capabilities.supports_file_transfer:true`。
+- 受信注册可声明 `managed_models:true`。Core 不创建 `node_agents`，目录与双默认由受信服务提供；`PATCH /bots/{id}` 的 `chat_model` 不带 `engine`，Core 校验归属、代次和格式后随轮次传递，受信服务复核模型并解析未覆盖的默认项。未声明时仅提供只读 `managed` 能力。实体机的 CLI、探测与引擎管理接口不对托管宿主开放。可另按既有协议在注册时声明 `tools` 并在心跳更新公开状态，工具登录与退出只走本人的同代 WS。文件接收另需 `capabilities.supports_file_transfer:true`。
 
 工作台的 `onboarding.extensions` 由 Core 启动时读取的 `PAICO_ONBOARDING_EXTENSIONS` 配置，格式为按 Core user_id 索引的 JSON 对象，例如 `{"<user_id>":{"node_detail":true,"node.list.banner":true}}`。独立键为 `host_acquisition`、`node_detail`、`account_extensions`、`file_destinations`、`operations_panels`、`node.list.banner`（最后一项是带点的单个键）。未配置账号或缺失项均为 false。仅声明入口，不授予任何资源权限。
 
@@ -346,7 +352,7 @@ BotSession: `id,user_id,bot_id,title,status,runtime_activity,active_turn_id,unre
 
 QuestionCard 支持 `kind,title,name,description,fields`；字段 `mode` 为 single 或 multiple，`options` 可选 `reason/online/agent_count`，`custom_input` 可补充输入。事项与明确执行在对应会话确认。
 
-ExecutionRoute：`status` 为 ready/select_node/agent_unavailable/node_offline/update_required/updating，含目标设备、引擎、模型、强度与提示。根据显式指定、唯一设备或最近成功设备选择；无匹配时请求确认。物理节点使用 `default_worker_engine` 和节点 Agent 配置。不读取派派或请求的遗留配置；不可用或离线时 options 返回可在线执行的目标设备，卡内改选后重新确认。`local_path` 是本次任务的设备目录提示，Core 按 POSIX 或 Windows 绝对路径语法核验，设备独立校验存在性与原生权限，并按原生项目主目录执行。
+ExecutionRoute：`status` 为 ready/select_node/agent_unavailable/node_offline/update_required/updating，含目标设备、引擎、模型、强度与提示。根据显式指定、唯一设备或最近成功设备选择；无匹配时请求确认。物理节点优先使用 `default_worker_model`，未设置时使用 `default_worker_engine` 和节点 Agent 配置。不读取派派或请求的遗留配置；不可用或离线时 options 返回可在线执行的目标设备，卡内改选后重新确认。`local_path` 是本次任务的设备目录提示，Core 按 POSIX 或 Windows 绝对路径语法核验，设备独立校验存在性与原生权限，并按原生项目主目录执行。
 
 ## Skills、Items、连接器
 
@@ -375,9 +381,9 @@ ExecutionRoute：`status` 为 ready/select_node/agent_unavailable/node_offline/u
 
 | 方法/路径 | 契约 |
 | --- | --- |
-| GET /nodes | Node[]：`user_id,node_id,name,alias,kind:"device",online,last_seen,created_at,device_type,supports_agents,supports_file_transfer,supports_terminal,supports_remote_desktop,mcp_capabilities,owned,engines:string[],agents:NodeAgent[],agent_probes?,tools?:DeviceTool[],default_worker_engine?,metrics?`；受信托管宿主为 `kind:"cloud"`，在线浏览器带 `ephemeral:true,device_type:"browser"`，四项远程能力均 false |
+| GET /nodes | Node[]：`user_id,node_id,name,alias,kind:"device",online,last_seen,created_at,device_type,supports_agents,supports_file_transfer,supports_terminal,supports_remote_desktop,mcp_capabilities,owned,engines:string[],agents:NodeAgent[],agent_probes?,tools?:DeviceTool[],default_worker_engine?,default_chat_model,default_worker_model,model_catalog,metrics?`；受信托管宿主为 `kind:"cloud"`，在线浏览器带 `ephemeral:true,device_type:"browser"`，四项远程能力均 false |
 | POST /nodes/register-device | `{node_id,name,device_type:"desktop"|"server"|"ios"|"android",supports_agents,supports_file_transfer,supports_terminal,supports_remote_desktop,mcp_capabilities?}`；200 Node，不含 engines/agents/owned；同主同 ID 同类型刷新上报名称且保留别名；已接入 Host v1 的桌面重复登记只返回原记录，在线与能力由 WS 更新，其他宿主拒绝 REST 重登记；移动 90s 未刷新显示离线 |
-| PATCH /nodes/{nodeId} | `{alias?: string,default_worker_engine?: string|null,auto_update?: boolean}`；200 Node，各字段独立可选。旧客户端仍可为本人支持 `self_update` 的桌面提交 `auto_update`，服务端只校验，不保存或触发更新。别名 trim 后 0–60 Unicode 字，禁止控制字符及换行，空字符串清除；当前账户持久节点均可修改，临时浏览器不可修改。默认引擎 null/空字符串清空默认项，指定引擎必须是节点已登记且启用的 Agent，禁用或删除时重置。配置变更后发 `node.updated`，设备名或别名变更同时为关联任务发 `task.updated`。 |
+| PATCH /nodes/{nodeId} | `{alias?: string,default_chat_model?: ModelSelection|null,default_worker_model?: ModelSelection|null,default_worker_engine?: string|null,auto_update?: boolean}`；200 Node，各字段独立可选。旧客户端仍可为本人支持 `self_update` 的桌面提交 `auto_update`，服务端只校验，不保存或触发更新。别名 trim 后 0–60 Unicode 字，禁止控制字符及换行，空字符串清除；当前账户持久节点均可修改，临时浏览器不可修改。默认引擎 null/空字符串清空默认项，指定引擎必须是节点已登记且启用的 Agent，禁用或删除时重置。配置变更后发 `node.updated`，设备名或别名变更同时为关联任务发 `task.updated`。 |
 | DELETE /nodes/{nodeId} | 204；承载派派时返回 409 HOST_IN_USE，禁止删除有活动任务/传输的节点；允许在线硬删 |
 | GET/POST /nodes/{nodeId}/agents；PATCH/DELETE /nodes/{nodeId}/agents/{agentId} | `{id,user_id,node_id,engine,name,enabled,auth_status,ready,model?,thinking?,quota?}`。物理节点每种引擎唯一，启用前检查节点在线、安装状态与就绪状态。模型与思考档位由探针提供，停用或删除时清空相关默认选择。 |
 | GET /nodes/{nodeId}/cli/{tool} | 读取本人在线实体电脑的单项托管探测结果，含版本和可选的下载进度或失败原因。 |

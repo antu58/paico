@@ -5,6 +5,9 @@ description: "Host v1 接入、受信托管宿主、账号隔离工具箱、目�
 tags: [节点执行器, Go, Agents, Worker, 远程协作]
 status: draft
 sources:
+  - id: model-selection
+    resource: "本仓库 packages/protocol/model.go、node-runner/model_catalog.go、node-runner/model_catalog_test.go、server/model_selection.go、server/model_selection_test.go、server/host_projection.go、server/routing.go"
+    title: "模型目录、宿主双默认、派派继承与来源隔离"
   - id: managed-host
     resource: "本仓库 server/managed_host.go、server/workers.go、server/host_projection.go、server/device_tools.go、server/devices.go、server/routing.go、server/cloud_uploads.go、server/workspace.go、server/managed_host_test.go"
     title: "托管授权、只读投影、节点派工与扩展隔离测试"
@@ -46,7 +49,7 @@ sources:
     title: "Agy 家族模型探测、Worker 参数还原及设备配置规范化"
 generated:
   by: "pi/gpt-6.3-astra"
-  at: "2026-12-23T06:03:22Z"
+  at: "2026-12-23T10:58:25Z"
 ---
 
 # 节点体系与生命周期
@@ -73,7 +76,7 @@ generated:
 
 Core 默认拒绝托管注册。受信签发服务与 Core 单独配置 `PAICO_TRUSTED_MANAGED_HOST_SECRET`。除本人网关身份外，`/ws/node` 还须提供一次性 `X-Pai-Managed-Host`，绑定账号、主体、设备、类型和过期时间，续期再绑定连接代次。详见[签发格式](../../../server/README.md#受信托管宿主可选)。节点名或固定 ID 不构成授权。[^managed-host]
 
-`cloud` 宿主只用 `engines:["managed"]` 或空数组上报可用性。心跳省略不改，重连重验。派派使用只读默认项；CLI、探测、Agent 和引擎配置受 `409 HOST_MANAGED` 保护。对话、记忆读取和双向跨节点 Worker 复用 Host v1 权限与任务绑定。本人可使用同代设备工具，支持传输的节点可作上传目标，离线不改投。[^managed-host]
+`cloud` 宿主只用 `engines:["managed"]` 或空数组上报可用性。心跳省略不改，重连重验。受信注册可用 `managed_models:true` 声明独立选模；该模式不创建 `node_agents`，由受信服务提供目录、解析双默认并复核每次派派覆盖。未声明时派派使用只读默认项。CLI、探测、Agent 和引擎管理受 `409 HOST_MANAGED` 保护。对话、记忆读取和双向跨节点 Worker 复用 Host v1 权限与任务绑定。本人可使用同代设备工具，支持传输的节点可作上传目标，离线不改投。[^managed-host]
 
 `PAICO_ONBOARDING_EXTENSIONS` 按账号控制六个中性扩展槽：`host_acquisition`、`node_detail`、`account_extensions`、`file_destinations`、`operations_panels` 和 `node.list.banner`。缺省关闭，显示入口不替代业务授权。[^managed-host]
 
@@ -87,7 +90,7 @@ Core 默认拒绝托管注册。受信签发服务与 Core 单独配置 `PAICO_T
 
 ## 设备配置与客户端更新
 
-主人可在设备详情修改设备别名、个人设备的默认执行引擎、模型和思考档位。派派可以查看和使用设备，不能通过模型工具改配置或停用引擎。[^devices]
+主人可修改设备别名、个人设备的默认对话与默认执行模型。派派可以查看和使用设备，不能通过模型工具改配置或停用引擎。[^devices]
 
 主人在任一端的设备详情点「··· → 客户端更新 → 检查并更新」，直接调用 `POST /api/v1/nodes/{nodeId}/update`，请求体为空或 `{}`，不接收 URL、版本或强制参数。Core 核对本人归属、在线连接代次和桌面自更新能力，受理返回 202 `{node_id,status:"checking"}`，不代表安装成功。非法请求 400、非主人 403、找不到本人设备 404、离线、不支持或正在更新 409。客户端按设备事件回读进展和重连后的更新或回滚结果。[^maintenance]
 
@@ -104,9 +107,10 @@ Core 默认拒绝托管注册。受信签发服务与 Core 单独配置 `PAICO_T
 - **执行器**：桌面和独立服务器共用 `node-runner`。无 CLI 也可保持设备在线，但不能接收对话。[^devices][^runner]
 - **桌面安装状态**：目标电脑的工具仓按系统与架构提供托管清单。注册时只核对安装，后台再核实版本、登录、模型与额度，通过心跳上报。进入本机详情、打开「配置本机」或回到前台时，桌面端向当前账号和节点的运行进程读取安装与进度，不启动发现命令，也不提供手动扫描入口。对外的 `agent_probes` 不含本机路径。[^desktop-catalog][^agent-probe]
 - **启用与切换**：首次上报已验证就绪的个人设备引擎自动登记；重新扫描不会覆盖显式禁用。Electron 管理本机开关，手机根据电脑或服务器上报的探测结果远程管理，不在手机上执行。未安装或未就绪返回 409（`AGENT_NOT_INSTALLED` 或 `AGENT_UNAVAILABLE`）。模型、思考档位变更触发 `node.agent.updated`，从后续派工生效。[^devices]
-- **默认执行选择与容错**：选择目标节点后，`default_worker_engine` 决定执行器，留空时仅有一个就绪引擎才可直接执行。非空须指向登记且启用的 Agent；删除或禁用时自动重置。成功执行记忆设备和引擎；目标不可用时提示用户检查节点配置或选择其他节点，不静默切换。
+- **设备默认**：`PATCH /api/v1/nodes/{nodeId}` 可独立写入 `default_chat_model`、`default_worker_model`，省略保留、null 清除。未指定四段执行默认时沿用 `default_worker_engine` 与节点配置；仅一个可用引擎时可自动选择。[^model-selection]
 - **托管工具箱**：实体电脑按需安装 Codex、Agy、Claude Code、Gemini CLI、Pi Agent、OpenCode、Qwen Code 和 Kimi Code CLI，启用安装、手动体检和更新均查询官方最新稳定版。GitHub Release 资产按平台和 ID 校验 SHA-256，Agy 清单和 npm 包校验 SHA-512。拒绝预发布与降级，版本自检成功才切换当前账号节点 `state_dir/cli-toolbox/` 中的程序；运行中的任务固定版本。登录在设备本地完成，不从云端接收模型登录票据。真实探测区分 `not_installed`、`needs_login`、`ready`、`update_available`，有更新仍可运行，启用状态另计。桌面端忽略系统路径中的工具，卸载只作用于托管目录。禁止远端指定命令、路径或参数。[^maintenance][^desktop-catalog]
-- **对话与执行**：对话使用派派归属宿主的就绪智能体，执行按目标设备的引擎、模型与思考档位。二者可位于不同设备。[^devices]
+- **四段选模**：`model_catalog` 按 `supports_chat`、`supports_worker` 过滤。以 `provider,model,thinking,speed` 表达选择，实体宿主另须 `engine` 区分同一供应商在不同 CLI 的登录。空的 `thinking_levels`、`speed_levels` 不显示、不提交。Pi 按登录目录解析模型与档位，OpenCode 使用 `provider/model`，Codex 服务档位以每个模型的声明为准。[^model-selection]
+- **派派覆盖**：`PATCH /api/v1/bots/{id}` 带 `X-Pai-Host-Epoch` 和 `X-Pai-Host-Revision`。非空 `chat_model` 整项覆盖，null 跟随宿主默认。执行只用目标设备的配置，已派发任务续跑保留原选择。来源或档位失效不改投其他账号。[^model-selection]
 - **账号 CLI 隔离**：Cursor 优先 `cursor-agent`；完整扫描核验 `agent --help`，快速扫描不执行通用别名。Copilot、Cursor 使用任务私有 HOME、凭据白名单和本任务会话标识。Pi Agent、OpenCode、Qwen Code、Kimi Code CLI 的登录与执行共用该账号节点的 `cli-home/`，不读取系统安装的配置。进度与结果只提取原生结构化消息并脱敏；本地 stdio MCP 只读设备规则，不获得派派的 HTTP 授权。[^agent-probe]
 - **Agy 1.5.31**：本机快扫与个人执行均识别统一登录对。文件必须为单链接常规文件，主文件有效、会话标志恰好零字节；残缺或损坏时不能用旧凭据或模型缓存兜底。个人凭据隔离复制，启动前比对源摘要，结束清理。进度增量不作为最终答复，交互认证等待触发中止。[^foundation]
 - **Agy 家族模型**：按模型 ID 的 `-low`、`-medium`、`-high`、`-xhigh`、`-max` 后缀（不区分大小写）归并为家族，移除显示名尾部的对应括号；`supported_thinking_levels` 按上述顺序列出探测到的档位。默认变体拆为 `default_model` 与 `default_thinking`；其他家族优先配置的档位，其次 `medium`、`high` 或首个支持档位。无后缀模型支持全档位；`gemini-pro-orchestrator*` 保留原模型和显示名，不传 `--effort`。同账户最新探测缓存用于执行时还原原始 `--model` 与对应 `--effort`；带后缀模型仍可执行及切换到已探测的同族档位，无缓存时透传模型与合法档位。Core 在对应节点目录支持后缀档位时规范化存量设备配置和执行路由。[^agy-models]
@@ -226,5 +230,6 @@ Worker 执行过程、工具调用和 stdout/stderr 留在节点本地。云端�
 [^device-tools]: `packages/protocol/device_tools.go`、`server/device_tools.go`、`node-runner/device_tools.go`、`apps/web/src/components/DeviceToolsSection.tsx`、iOS `DeviceTools.swift`、Android `DeviceTools.kt`。
 [^desktop-catalog]: 设备进程确定支持项，Electron 主进程校验本机身份，设备详情与新手配置共用状态读取逻辑。
 [^agent-probe]: `server/remote_agent_probe.go`、`server/agent_probe.go`、`server/devices.go`、`server/workers.go`、`packages/protocol/protocol.go`。
+[^model-selection]: 目录与参数映射、设备配置和单派覆盖的正反例，以及合成供应商回环测试。
 [^maintenance]: 托管版本和探测状态、工作文件夹授权与撤销、执行参数、客户端更新的接收条件及安全原因分类。
 [^foundation]: `node-runner/agy_profile.go`，Agy 登录对校验与执行隔离。
