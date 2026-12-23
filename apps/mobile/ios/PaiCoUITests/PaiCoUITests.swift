@@ -4872,7 +4872,7 @@ final class TaskCodesUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["T-007"].waitForExistence(timeout: 8))
         XCTAssertTrue(button(zh ? "已取消" : "Canceled").exists)
         shot("history")
-        back()
+        app.navigationBars["T-007"].buttons.firstMatch.tap()
 
         XCTAssertTrue(searchHit.waitForExistence(timeout: 8))
         XCTAssertTrue(searchHit.isSelected)

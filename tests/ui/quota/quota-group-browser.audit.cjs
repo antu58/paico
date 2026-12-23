@@ -23,12 +23,16 @@ async function run() {
           await context.addInitScript(({theme,lang,desktop})=>{
             localStorage.setItem("skiff.theme",theme);localStorage.setItem("skiff.language",lang);
             let running=true;
+            const setRunning=async value=>{
+              await new Promise(resolve=>setTimeout(resolve,180));
+              running=window.localHost.online=value;
+              return runnerStatus();
+            };
             const runnerStatus=()=>({running,configured:running,node_id:"node-mac",os_version:"macOS 15.4"});
             if(desktop) window.skiffDesktop={isDesktop:true,hostname:"MacBook Pro",appVersion:"0.1.0",
               windowChrome:{platform:"darwin",immersive:true,titleBarHeight:42,controlsSide:"left",insetLeft:75,insetRight:0},
               runnerStatus:async()=>runnerStatus(),
-              startRunner:async()=>{await new Promise(resolve=>setTimeout(resolve,180));running=true;return runnerStatus();},
-              stopRunner:async()=>{await new Promise(resolve=>setTimeout(resolve,180));running=false;return runnerStatus();},
+              startRunner:()=>setRunning(true),stopRunner:()=>setRunning(false),
               serverSettings:async()=>({baseUrl:"http://127.0.0.1:4287",clientId:"fixture",proxyMode:"system",proxyUrl:""}),
               readAvatarCache:async()=>null,writeAvatarCache:async()=>true,setTitleBarTheme:async()=>{}};
           },{theme,lang,desktop});
@@ -37,13 +41,23 @@ async function run() {
           const screenshot=suffix=>page.screenshot({path:join(out,`${name}-${suffix}.png`),animations:"disabled"});
           await page.goto(url);
           await page.locator('[data-auth-state="signed-in"]').waitFor();
-          await page.locator(mobile?".mobile-nav":".rail").getByRole("button",{name:lang==="zh"?"设备":"Devices",exact:true}).click();
-          await page.locator(".context-sidebar:visible .device-node-card").filter({hasText:"MacBook Pro"}).click();
+          await page.evaluate(async()=>{
+            const {api}=await import("/src/api/index.ts");
+            const {fixtureHosts}=await import("/src/hostFixture.ts");
+            const {nodes}=JSON.parse(localStorage.getItem("skiff.preview.v2"));
+            // Unbound Host v1 fixture: exercise quota cards, not the local CLI installer.
+            api.hosts=fixtureHosts({nodes,bots:[]});
+            window.localHost=api.hosts.confirmed.nodes.find(n=>n.node_id==="node-mac");
+            window.localHost.capabilities.manage_cli=false;
+          });
+          const t=(zh,en)=>lang==="zh"?zh:en;
+          await page.locator(mobile?".mobile-nav":".rail").getByRole("button",{name:t("设备","Devices"),exact:true}).click();
+          await page.locator(".context-sidebar:visible .device-node-card").filter({hasText:t("研发 Mac","Dev Mac")}).click();
           const card=agent=>page.locator(".agent-compact-row").filter({has:page.locator(".agent-name",{hasText:new RegExp(`^${agent}$`)})});
           const codex=card("Codex"),agy=card("Agy");
+          if(mobile)assert.ok((await page.locator(".node-title-row").boundingBox()).y>=56);
           await agy.scrollIntoViewIfNeeded();
-          const t=(zh,en)=>lang==="zh"?zh:en;
-          assert.deepEqual(await page.locator(".node-detail-main .section-heading h3").allTextContents(),[t("设备信息","Device Info"),t("智能体","Agents")]);
+          assert.deepEqual(await page.locator(".node-detail-main .section-heading h3").allTextContents(),[t("设备信息","Device Info"),t("工作文件夹","Working folders"),t("智能体","Agents"),t("第三方工具","Third-Party Tools")]);
           assert.equal(await page.locator(".device-delete,.transfer-card,.node-session").count(),0);
           const more=page.locator(".node-title-row .node-more"),plus=page.locator(".section-heading .node-add-agent");
           const toggle=page.locator(".node-title-row [role=switch]");
@@ -91,8 +105,8 @@ async function run() {
             const rect=await button.boundingBox();assert.ok(near(rect.x+rect.width,metrics[0].more.right),JSON.stringify(rect));
           }
           if(mobile){
-            const title=await page.locator(".node-title-row").boundingBox(),card=await agy.boundingBox();
-            assert.ok(title.y>=56&&card.y+card.height<=height-56,JSON.stringify({title,card}));
+            const card=await agy.boundingBox();
+            assert.ok(card.y>=56&&card.y+card.height<=height-56,JSON.stringify(card));
           }
           await screenshot("cards");
           const bubble=page.getByRole("tooltip");
@@ -127,8 +141,8 @@ async function run() {
           const menu=page.locator(".node-menu"),openMenu=async()=>{await more.click();await menu.waitFor();};
           const items=()=>menu.locator("button").allTextContents();
           await openMenu();
-          assert.deepEqual(await items(),[t("发送文件","Send file"),t("开启终端","Open terminal"),t("远程桌面","Remote desktop"),t("删除设备","Delete device")]);
-          assert.equal(await menu.locator(".node-menu-divider").count(),1);
+          assert.deepEqual(await items(),[t("客户端更新","Client update"),t("发送文件","Send file"),t("开启终端","Open terminal"),t("远程桌面","Remote desktop"),t("修改设备名称","Rename device"),t("删除设备","Delete device")]);
+          assert.equal(await menu.locator(".node-menu-divider").count(),2);
           const menuMetrics=await menu.evaluate(el=>{const r=el.getBoundingClientRect(),css=getComputedStyle(el);return {left:r.left,right:r.right,top:r.top,bottom:r.bottom,shadow:css.boxShadow,border:css.borderTopWidth};});
           assert.ok(menuMetrics.left>=7&&menuMetrics.right<=width-7&&menuMetrics.top>=7&&menuMetrics.bottom<=height-7&&menuMetrics.shadow!=="none"&&menuMetrics.border==="1px",JSON.stringify(menuMetrics));
           await screenshot("menu");
@@ -138,7 +152,7 @@ async function run() {
           await confirm.waitFor({state:"hidden"});
           await plus.click();
           const manage=page.locator("dialog.manage-agents-modal");await manage.waitFor();
-          assert.equal(await manage.locator(".manage-agent-row").count(),5);
+          assert.equal(await manage.locator(".manage-agent-row").count(),11);
           await manage.getByRole("button",{name:t("完成","Done"),exact:true}).click();
           await manage.waitFor({state:"hidden"});
           if(desktop){
@@ -147,7 +161,7 @@ async function run() {
             await page.waitForFunction(()=>document.querySelector('.node-title-row [role="switch"]')?.getAttribute("aria-checked")==="false"&&!document.querySelector('.node-title-row [role="switch"]').disabled);
             await page.getByRole("status").filter({hasText:t("本机设备已停止","Local device stopped")}).waitFor();
             await screenshot("stopped-toast");
-            await openMenu();assert.deepEqual(await items(),[t("删除设备","Delete device")]);await page.keyboard.press("Escape");
+            await openMenu();assert.deepEqual(await items(),[t("客户端更新","Client update"),t("修改设备名称","Rename device"),t("删除设备","Delete device")]);await page.keyboard.press("Escape");
             await toggle.click();
             await page.waitForFunction(()=>document.querySelector('.node-title-row [role="switch"]')?.getAttribute("aria-checked")==="true"&&!document.querySelector('.node-title-row [role="switch"]').disabled);
             await page.getByRole("status").filter({hasText:t("本机设备已启用","Local device started")}).waitFor();

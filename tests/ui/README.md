@@ -115,4 +115,4 @@ SKIFF_QA_DIR="$OUT/reopen" node tests/ui/devices/runner-reopen.audit.cjs
 - `tasks/task-layout.audit.cjs` 核对深浅宽窄、任务分组计数、长标题、键盘和详情边界。`tasks/task-lifecycle.audit.cjs` 验编辑、结项、设备独立执行及技能确认原卡。`tasks/task-reopen-browser.audit.cjs` 验重开和动态。
 - `workspace/global-search-browser.audit.cjs` 验消息、会话、任务筛选、空态、历史编号、摘录高亮和返回。`workspace/mobile-touch-browser.audit.cjs` 验手机扩展与菜单热区。
 - `workspace/workspace-live-browser.audit.cjs` 用远程构建搭配本地模拟网关，`SKIFF_QA_TASKS_ONLY=1` 单测两个窗口对同一任务的实时更新、缺域保留和空域清除。
-- `tasks/verify_tasks_browser.py` 需要独占的完整本机栈、登录和设备夹具，`SKIFF_WEB_URL` 指向该栈的远程模式网页。`quota/verify_quota_browser.py` 单独检查账号准入。
+- `tasks/verify_tasks_browser.py` 需要独占的完整本机栈、登录和设备夹具，`SKIFF_WEB_URL` 指向该栈的远程模式网页。`quota/verify_quota_browser.py` 单独检查账号准入。`quota/quota-group-browser.audit.cjs` 在 Vite 预览下用 Host v1 夹具检查额度分组、窗口、提示浮层和设备操作。
