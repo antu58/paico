@@ -57,6 +57,7 @@ http {
         location = /callback { proxy_pass http://skiff_web; }
         location = /skiff/callback { proxy_pass http://skiff_web; }
         location = /jelly-avatar/editor.html { proxy_pass http://skiff_web; }
+        location ~ ^/river/(?:call|crossing|drift|lookout|summit)-(?:light|dark)\.svg$ { proxy_pass http://skiff_web; }
         location = /skiff { return 308 /$is_args$args; }
         location = /skiff/ { return 308 /$is_args$args; }
         location ~ ^/(assets/|flat-avatars/|soft-avatars/|(?:sw\.js|theme-init\.js|manifest\.webmanifest|(?:icon|favicon|apple-touch-icon)[a-z0-9-]*\.(?:svg|png|ico))$) {

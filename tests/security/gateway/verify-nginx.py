@@ -18,6 +18,7 @@ sys.path.insert(0, str(DEPLOY / "dev"))
 from public_config import render_edge
 
 NOT_FOUND = (DEPLOY.parent / "apps/web/public/404.html").read_bytes()
+RIVER = {p.name: p.read_bytes() for p in (DEPLOY.parent / "apps/web/public/river").glob("*.svg")}
 EDITOR = (DEPLOY.parent / "packages/jelly-avatar/editor.html").read_bytes()
 MISSING = (404, None, NOT_FOUND, "no-store")
 HOST = "paico.example.com"
@@ -71,8 +72,11 @@ def check_paths(port_number, host, tls):
     for path in ("/skiff", "/skiff/"):
         assert request(port_number, host, path + "?x=1", tls=tls)[:2] == (308, "/?x=1")
     assert request(port_number, host, "/jelly-avatar/editor.html", tls=tls)[:3] == (200, None, EDITOR)
+    assert len(RIVER) == 10
+    for name, svg in RIVER.items():
+        assert request(port_number, host, "/river/" + name, tls=tls)[:3] == (200, None, svg), name
     for path in ("/nonexistent", "/404.html", "/assets/missing.js", "/_internal/ops-auth",
-                 "/download", "/internal/", "/jelly-avatar/", "/jelly-avatar/other.html", "/jelly-avatar/editor.html/"):
+                 "/download", "/internal/", "/river/other.svg", "/river/call-light.svg/", "/jelly-avatar/", "/jelly-avatar/other.html", "/jelly-avatar/editor.html/"):
         assert request(port_number, host, path, tls=tls) == MISSING, path
     for path in ("/nonexistent", "/operations"):
         assert request(port_number, host, path, method="HEAD", tls=tls) == (404, None, b"", "no-store")
@@ -117,6 +121,10 @@ def verify(directory, dev, extra=False):
     (static / "jelly-avatar").mkdir()
     (static / "jelly-avatar/editor.html").write_bytes(EDITOR)
     (static / "jelly-avatar/other.html").write_text("not public")
+    (static / "river").mkdir()
+    for name, svg in RIVER.items():
+        (static / "river" / name).write_bytes(svg)
+    (static / "river/other.svg").write_text("not public")
     tls = directory / "tls"
     tls.mkdir()
     subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
@@ -137,7 +145,7 @@ def verify(directory, dev, extra=False):
     config = config.rstrip().rsplit("}", 1)[0] + f"""
     {identity}
     server {{ listen 8181; access_log off;
-        location ~ ^/(?:nonexistent|api/missing|extra-demo/|download$|jelly-avatar/|(?:identity-api/)?internal/) {{
+        location ~ ^/(?:nonexistent|api/missing|extra-demo/|download$|river/|jelly-avatar/|(?:identity-api/)?internal/) {{
             default_type application/json;
             return 404 "{{}}";
         }}
