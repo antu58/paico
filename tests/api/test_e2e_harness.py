@@ -54,8 +54,7 @@ class Handler(BaseHTTPRequestHandler):
                 status, data = 201, {'id': state.hook, 'config': {'public_id': state.hook},
                                      'inbound_secret': 'whsec_' + base64.b64encode(state.webhook_key).decode(),
                                      'trust_mode': content['trust_mode']}
-        elif path == f'/secrets/{state.key}/reveal':
-            status, data = 200, {'value': state.canary}
+
         elif path == '/bots' and self.command == 'POST':
             state.host = json.loads(body)['host_node_id']
             status, data = 201, {'id': state.bot}
@@ -75,8 +74,8 @@ class Handler(BaseHTTPRequestHandler):
                                               {'creator_bot_id': uid(), 'id': uid()}]}
         elif path.startswith('/tasks?'):
             status, data = 200, {'tasks': state.tasks}
-        elif path == '/secrets' and self.command == 'GET':
-            status, data = 200, [{'handle': state.tag, 'id': state.key}, {'handle': uid(), 'id': uid()}]
+        elif path == '/nodes/test-host/secrets' and self.command == 'GET':
+            status, data = 200, {'node_id':'test-host', 'online':True, 'secrets':[]}
         elif self.command == 'DELETE':
             status = 204
         elif path == '/redirect':
@@ -86,7 +85,7 @@ class Handler(BaseHTTPRequestHandler):
         elif path == '/workers/' + state.key:
             status, data = 409, {'code': 'NODE_OFFLINE'}
         self.send_response(status)
-        if path.endswith('/reveal') and state.no_store:
+        if path.endswith('/secrets') and state.no_store:
             self.send_header('Cache-Control', 'private, no-store')
         if status == 307:
             self.send_header('Location', API + '/workers')
@@ -328,14 +327,14 @@ class Harness(unittest.TestCase):
         s = self.server
         f = Fixture(self.api)
         f.bots.add(s.bot)
-        f.handles.add(s.tag)
+        f.defer(self.api.delete, '/nodes/test-host/secrets/' + s.tag)
         hook = '/bots/' + s.bot + '/connectors/' + uid()
         f.defer(self.api.delete, hook)
         f.defer(self.api.get, '/failure')
         with self.assertRaises(Check):
             f.cleanup()
         self.assertEqual([p for m, p in s.calls if m == 'DELETE'],
-                         [hook, '/schedules/' + s.rule, '/secrets/' + s.key,
+                         [hook, '/nodes/test-host/secrets/' + s.tag, '/schedules/' + s.rule,
                           '/sessions/' + s.sid, '/bots/' + s.bot])
 
     def test_redirect_rejected_and_expected_error_code(self):
@@ -530,24 +529,12 @@ class Harness(unittest.TestCase):
             with self.assertRaisesRegex(Check, '回复失败'):
                 runner.secrets.convenient(f)
 
-    def test_s3_natural_handoff_rejects_unrelated_card(self):
-        f, mid = Mock(tag=uid()), uid()
-        f.pair.return_value = (uid(), self.server.sid)
-        f.send.return_value = {'message_id': mid}
-        f.messages.return_value = [{'id': mid, 'turn_id': uid()},
-                                   {'activity_turn_id': uid(), 'secret_export_card': {'items': []}}]
-        with patch.object(runner.secrets, 'create'), self.assertRaisesRegex(Check, '交接卡'):
-            runner.secrets.handoff(f)
-        f.send.assert_called_once_with(self.server.sid, f'把 {f.tag} 导出给我交接给同事')
-
-    def test_reveal_checks_header_and_no_store(self):
+    def test_device_metadata_requires_no_store(self):
         s, f = self.server, Fixture(self.api)
-        runner.secrets.reveal(f, {'id': s.key}, s.canary)
-        with self.assertRaisesRegex(Check, '原字解密不一致'):
-            runner.secrets.reveal(f, {'id': s.key}, ' ' + s.canary + '\n')
+        self.assertEqual(runner.secrets.listing(f), [])
         s.no_store = False
         with self.assertRaisesRegex(Check, 'no-store'):
-            runner.secrets.reveal(f, {'id': s.key}, s.canary)
+            runner.secrets.listing(f)
         with self.assertRaises(Check):
             runner.secrets.opaque({'nested': [s.canary]}, s.canary)
 

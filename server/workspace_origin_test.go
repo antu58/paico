@@ -92,10 +92,10 @@ func ownerFollowUp(t *testing.T, explicit bool) {
 		if strings.Contains(history, "external") || msg == follow && !strings.Contains(history, first) {
 			t.Fatal("wrong owner history")
 		}
-		if start.MemoryMode != "read_write" || start.Origin != originOwner {
+		if start.MemoryMode != "read_write" || start.Origin != originOwner || slices.Contains(start.AllowedTools, "export_secret_card") {
 			t.Fatal("owner follow-up lost authority")
 		}
-		for _, tool := range []string{"save_memory", "read_memory_index", "search_workspace", "create_task", "send_to_bot", "dispatch_worker", "save_secret", "export_secret_card"} {
+		for _, tool := range []string{"save_memory", "read_memory_index", "search_workspace", "create_task", "send_to_bot", "dispatch_worker", "save_secret", "list_secrets"} {
 			if !slices.Contains(start.AllowedTools, tool) {
 				t.Errorf("direct turn missing %s", tool)
 			}

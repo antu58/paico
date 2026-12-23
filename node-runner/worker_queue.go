@@ -17,7 +17,6 @@ import (
 )
 
 type queuedWorker struct {
-	sealed      *protocol.SecretBox
 	job         protocol.Job
 	decisionKey string
 	commandID   string
@@ -48,13 +47,13 @@ func (q *workerQueue) receipt(id, key string) string {
 	return filepath.Join(q.config.StateDir, "worker-decisions", id, hash([]byte(key)))
 }
 
-func (q *workerQueue) submitDispatch(j protocol.Job, decisionKey string, sealed *protocol.SecretBox) {
+func (q *workerQueue) submitDispatch(j protocol.Job, decisionKey string) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	q.submitLocked(j, decisionKey, "", sealed)
+	q.submitLocked(j, decisionKey, "")
 	q.startLocked()
 }
-func (q *workerQueue) submitLocked(j protocol.Job, decisionKey, commandID string, sealed *protocol.SecretBox) {
+func (q *workerQueue) submitLocked(j protocol.Job, decisionKey, commandID string) {
 	if q.ctx.Err() != nil || q.canceled[j.ID] || q.running[j.ID] != nil || q.reconciling[j.ID].Job != nil {
 		return
 	}
@@ -70,7 +69,7 @@ func (q *workerQueue) submitLocked(j protocol.Job, decisionKey, commandID string
 		return
 	}
 	delete(q.waiting, j.ID)
-	q.pending = append(q.pending, queuedWorker{job: j, decisionKey: decisionKey, commandID: commandID, sealed: sealed})
+	q.pending = append(q.pending, queuedWorker{job: j, decisionKey: decisionKey, commandID: commandID})
 	q.conn.liveProgress.enqueue(j.ID, j.Engine, len(q.pending))
 }
 
@@ -129,7 +128,7 @@ func (q *workerQueue) launchLocked() {
 			}
 		}
 		q.wg.Go(func() {
-			question := runJobStarted(ctx, q.config, q.cache, q.conn, j, next.commandID != "", next.sealed)
+			question := runJobStarted(ctx, q.config, q.cache, q.conn, j, next.commandID != "")
 			if j.Engine == "codex" && q.telemetry != nil {
 				q.telemetry.codexChanged(false)
 			}
@@ -320,7 +319,7 @@ func (q *workerQueue) accept(m protocol.Message) error {
 	if m.Type == protocol.WorkerCancel {
 		q.cancelLocked(m.WorkerID, m.Job)
 	} else {
-		q.submitLocked(*m.Job, decision, key, nil)
+		q.submitLocked(*m.Job, decision, key)
 	}
 	if err = ack(); err != nil {
 		return err
@@ -500,7 +499,7 @@ func (q *workerQueue) reconcile(items []protocol.WorkerReconcileItem) error {
 	}
 	sort.SliceStable(ready, func(i, j int) bool { return ready[i].AcceptedAt < ready[j].AcceptedAt })
 	for _, r := range ready {
-		q.submitLocked(*r.Job, r.DecisionID, r.CommandID, nil)
+		q.submitLocked(*r.Job, r.DecisionID, r.CommandID)
 	}
 	q.startLocked()
 	return nil

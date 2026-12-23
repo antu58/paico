@@ -29,8 +29,8 @@ func policyMatrix(c callContext, f toolFacts) []toolRule {
 	return []toolRule{
 		{p.audience != externalMemoryAudience, false, []string{"read_memory_index"}},
 		{f.save && (p.internal || p.original), false, []string{"save_memory"}},
-		{p.original, false, []string{"save_secret", "export_secret_card"}},
-		{p.execute, false, []string{"list_secrets"}},
+		{p.direct, false, []string{"save_secret"}},
+		{p.internal && c.RootOrigin == originOwner, false, []string{"list_secrets"}},
 		{p.execute, true, []string{"dispatch_worker"}},
 		{p.execute, false, []string{"send_to_bot", "update_task"}},
 		{p.mode != "none", false, []string{"ask_task"}},

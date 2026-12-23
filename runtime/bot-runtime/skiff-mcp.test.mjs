@@ -44,7 +44,7 @@ test("side effects forward a stable typed operation independent of the HTTP atte
   const mcp=await startSkiffMCP({callback:await listen(core)});
   try {
     const token=mcp.issueGrant(body(userA,tokenA,complete));
-    for(const params of [{name:"send_card",arguments:{to:"device:Mac",description:"fixture"}},use("secrets.export_card",{handles:["test"]}),
+    for(const params of [{name:"send_card",arguments:{to:"device:Mac",description:"fixture"}},
       use("devices.trigger_update",{node_id:"desk"}),
       use("resources.files",{title:"batch",device:"desk",paths:["/report.txt"]}),
       use("resources.transfer",{title:"copy",device:"desk",paths:["/report.txt"],target:"cloud",operation:"copy"}),
@@ -181,7 +181,7 @@ test("rejected saves mark the source without sending a credential or storage req
   try{
     const token=mcp.issueGrant(body(userA,tokenA,complete));
     const value="synthetic-private";
-    const result=await rpc(mcp.url,token,"tools/call",use("secrets.save",{handle:"x",kind:"env",target_name:"PATH",value}));
+    const result=await rpc(mcp.url,token,"tools/call",use("secrets.save",{name:"PATH",value}));
     assert.ok(result.body.result.isError);
     assert.equal(seen.length,1);
     assert.equal(seen[0][0],"/internal/tools/protect_secret_source");
@@ -189,7 +189,7 @@ test("rejected saves mark the source without sending a credential or storage req
     assert.ok(!JSON.stringify([seen,result]).includes(value));
     const ctx=mcp.turnContext(token);
     assert.equal(ctx.sourcePending(),false);
-    await rpc(mcp.url,token,"tools/call",use("secrets.save",{handle:"x",kind:"env",target_name:"PATH",value}));
+    await rpc(mcp.url,token,"tools/call",use("secrets.save",{name:"PATH",value}));
     assert.equal(ctx.sourcePending(),true);
   }finally{await mcp.close();await close(core)}
 });
@@ -241,7 +241,7 @@ test("card contracts normalize empty slots and report paths, not argument values
     const blocked=await rpc(mcp.url,restricted,"tools/call",use("cards.send",{to:"device",description:"check"}));
     assert.match(blocked.body.result.content[0].text,/403.*cards\.send.*owner/);
     assert.ok(!authorizeTool(complete,"use_action",{action:"secrets.export_card",input:{handles:["a","a"]}}));
-    assert.ok(!authorizeTool(complete,"use_action",{action:"secrets.save",input:{kind:"env",handle:"a",target_name:"PATH",value:"sample"}}));
+    assert.ok(!authorizeTool(complete,"use_action",{action:"secrets.save",input:{name:"PATH",value:"sample"}}));
   }finally{await mcp.close();await close(core)}
 });
 
@@ -333,11 +333,11 @@ test("secret handles are discoverable only by grant and values cannot enter the 
   assert.equal(authorizeTool(complete,"use_action",{action:"secrets.list",input:{}}),true);
   assert.equal(authorizeTool({allowed_tools:["lookup_nodes"]},"use_action",{action:"secrets.list",input:{}}),false);
   const dispatchOnly={allowed_tools:["dispatch_worker"]};
-  const goal={to:"device",description:"sign",secret_refs:["ci-signing"]};
+  const goal={to:"device",description:"sign",secret_refs:["CI_SIGNING"]};
   assert.equal(authorizeTool(dispatchOnly,"send_card",goal),false);
   assert.equal(authorizeTool(dispatchOnly,"use_action",{action:"cards.send",input:goal}),false);
   assert.equal(authorizeTool(dispatchOnly,"send_card",{to:"device",description:"build"}),true);
-  for(const secret_refs of [[],["ci-signing"]]){
+  for(const secret_refs of [[],["CI_SIGNING"]]){
     const input={to:"device",description:"sign",secret_refs};
     assert.ok(authorizeTool(complete,"send_card",input));
     assert.ok(authorizeTool(complete,"use_action",{action:"cards.send",input}));
@@ -346,27 +346,14 @@ test("secret handles are discoverable only by grant and values cannot enter the 
     assert.equal(authorizeTool(complete,"send_card",{to:"device",description:"sign",secret_refs}),false);
 });
 
-test("natural export and handoff queries select the owner reveal card only when granted",()=>{
-  for(const query of ["导出 密码","交接 密钥","分享凭据","把 build-save-demo 导出给我交接给同事","hand over secret","export secret","share credential","reveal card"]){
-    assert.equal(findActions(complete,query).actions[0].action,"secrets.export_card",query);
-    const read=findActions({allowed_tools:["list_secrets"]},query);
-    assert.ok(!read.actions?.some(op=>op.action==="secrets.export_card"));
-  }
-});
-
-test("secret writes and handoffs require their own grants and validated input",()=>{
-  const save={handle:"build",kind:"file",target_name:"build.pem",value:"fixture"};
-  for(const [action,input] of [["secrets.save",save],["secrets.export_card",{handles:["build"]}]]){
-    assert.equal(findActions(complete,action).actions[0].action,action);
-    assert.ok(authorizeTool(complete,"use_action",{action,input}));
-    const read={allowed_tools:["list_secrets"]};
-    assert.ok(!authorizeTool(read,"use_action",{action,input}));
-    assert.ok(!findActions(read,action).actions?.some(a=>a.action===action));
-  }
-  for(const handles of [[],["../bad"],Array(17).fill("a")])
-    assert.ok(!authorizeTool(complete,"use_action",{action:"secrets.export_card",input:{handles}}));
-  for(const invalid of [{kind:"text"},{value:""},{value:"short"},{handle:"bad/"},{target_name:""},{target_name:"../x"},{enabled:true}])
-    assert.ok(!authorizeTool(complete,"use_action",{action:"secrets.save",input:{...save,...invalid}}));
+test("secret writes require a grant, a device environment name and a valid value",()=>{
+  const save={node_id:"desk",name:"BUILD_KEY",value:"fixture"};
+  const allowed=input=>authorizeTool(complete,"use_action",{action:"secrets.save",input});
+  assert.ok(allowed(save));
+  assert.ok(!authorizeTool({allowed_tools:["list_secrets"]},"use_action",{action:"secrets.save",input:save}));
+  assert.ok(!authorizeTool(complete,"use_action",{action:"secrets.export_card",input:{handles:["BUILD_KEY"]}}));
+  for(const invalid of [{kind:"file"},{value:""},{value:"short"},{name:"bad/"},{name:"PATH"},{name:"NODE_OPTIONS"},{name:"lower"},{enabled:true}])
+    assert.ok(!allowed({...save,...invalid}));
 });
 
 test("message resource discovery stays on demand and within the issued grant",()=>{
@@ -404,7 +391,7 @@ test("working folders: one owner card request, bounded batch, no write or approv
 });
 
 test("all registered actions are discoverable with one grant and closed input, without siblings",()=>{
-  assert.equal(Object.keys(catalog).length,40);
+  assert.equal(Object.keys(catalog).length,39);
   for(const [action,op] of Object.entries(catalog)){
     if(op.direct)continue;
     const grant={permission:op.upkeep?"memory_upkeep":"plain_chat",allowed_tools:[op.backend==="send_card"?"dispatch_worker":op.backend]};
@@ -420,7 +407,7 @@ test("all registered actions are discoverable with one grant and closed input, w
     const input=Object.fromEntries([...op.required,...(op.anyOf??op.oneOf??[[]])[0]].map(k=>[k,sample(op.properties[k])]));
     if(action==="cards.send")input.to="device";
     if(input.paths)input.paths=["/sample.txt"];
-    if(action==="secrets.save")input.value="fixture";
+    if(action==="secrets.save")Object.assign(input,{name:"BUILD_KEY",value:"fixture"});
     if(op.timing)input.cron_expr="0 0 * * *";
     assert.equal(authorizeTool(grant,"use_action",{action,input}),true,action);
   }

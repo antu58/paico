@@ -245,11 +245,11 @@ func (s *workerSummary) cleanReport(src, dst *reportSpool) error {
 	if s.injected != nil {
 		clean := &reportSpool{}
 		defer clean.reset()
-		filter := &secretStream{matcher: s.injected, dst: clean}
+		filter := s.injected.Stream(clean)
 		if _, err := io.Copy(filter, src.section(0, src.size)); err != nil {
 			return err
 		}
-		if err := filter.finish(); err != nil {
+		if err := filter.Finish(); err != nil {
 			return err
 		}
 		src = clean

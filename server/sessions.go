@@ -32,7 +32,6 @@ const publicSessionMessageColumns = `m.id,m.session_id,m.role,m.content,
     ` + replyKind + ` AS reply_kind,` + publicQuote + ` AS quote,
     (SELECT row_to_json(card) FROM (` + chatCardProjection + ` WHERE c.kind<>'decision' AND NOT (m.role='user' AND m.queue_input ? 'quoted_message_id') AND
       (c.origin_message_id=m.id OR (c.id=m.queue_input->>'card_id' AND c.target_session_id=m.session_id)) LIMIT 1) card) AS task_card,
-    CASE WHEN m.role='assistant' THEN m.queue_input->'secret_export_card' END AS secret_export_card,
     CASE WHEN m.role='assistant' THEN m.queue_input->'resource_card' END AS resource_card,
     m.thinking,` + publicQuestion + ` AS question_card,d.payload_json->'route' AS execution_route,m.created_at,
     ` + publicCardStatus + ` AS card_status,m.status,m.error,m.turn_id,m.attachment_count,

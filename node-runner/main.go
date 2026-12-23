@@ -4,8 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"crypto/ecdh"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -31,6 +29,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/antu58/paico/packages/devicesecrets"
 	"github.com/antu58/paico/packages/host"
 	"github.com/antu58/paico/packages/protocol"
 )
@@ -702,7 +701,7 @@ func executionArguments(j protocol.Job, e engine, skills []string, paths *cloudP
 type connection struct {
 	starts       *sync.Map
 	generation   string
-	secretKey    *ecdh.PrivateKey
+	secrets      *devicesecrets.Store
 	liveProgress liveProgressStore
 	discovery    *agentDiscovery
 	progress     bool
@@ -788,7 +787,7 @@ func workerFailureClass(ctx context.Context, reason string) string {
 	}
 }
 
-func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection, j protocol.Job, alreadyStarted bool, sealed *protocol.SecretBox) (question *protocol.WorkerQuestionPayload) {
+func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection, j protocol.Job, alreadyStarted bool) (question *protocol.WorkerQuestionPayload) {
 	if j.UserID != c.UserID || j.NodeID != c.NodeID || !validID.MatchString(j.ID) {
 		return
 	}
@@ -935,7 +934,8 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		failCode(code, 0)
 		return
 	}
-	routerDir, rules, err := routerContextFor(c, sealed != nil)
+	withSecrets := len(j.SecretRefs) > 0
+	routerDir, rules, err := routerContextFor(c, withSecrets)
 	if err != nil {
 		fail("task memory preparation failed")
 		return
@@ -997,7 +997,7 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 			return
 		}
 		if errors.Is(err, os.ErrPermission) || os.IsNotExist(err) {
-			if sealed != nil {
+			if withSecrets {
 				failAs(failurePreflight, retryWithCredentials)
 				return
 			}
@@ -1056,7 +1056,7 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 			agentEnv = withCLIKeys(withEnv(localProcessEnv(agentEnv), "HOME", home), j.Engine)
 			agentEnv = withEnv(agentEnv, "USERPROFILE", home)
 		}
-		if err = installWorkerMCP(home, j.Engine, box != nil, c.shared != nil, sealed != nil); err != nil {
+		if err = installWorkerMCP(home, j.Engine, box != nil, c.shared != nil, withSecrets); err != nil {
 			fail("task MCP preparation failed")
 			return
 		}
@@ -1161,19 +1161,14 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		}
 	}
 	var injection secretInjection
-	if sealed != nil {
-		injection.items, err = sealed.Open(conn.secretKey, j)
+	if withSecrets {
+		injection.items, err = conn.secrets.Resolve(j.BotID, j.SecretRefs)
 		if err != nil {
-			fail("凭据传递失败")
+			fail("本机密钥不存在或未授权")
 			return
 		}
 		defer injection.close()
-		notice, prepareErr := injection.prepare(box)
-		if prepareErr != nil {
-			fail("凭据准备失败")
-			return
-		}
-		promptJob.Task += notice
+		promptJob.Task += injection.prepare()
 	}
 	args := executionArguments(promptJob, e, files, paths, d)
 	if c.shared != nil && j.AuthKind == "cli_login" && j.Engine == "zcode" {
@@ -1243,9 +1238,6 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		}
 	} else {
 		if c.shared != nil {
-			for _, file := range injection.files {
-				files = append(files, file.f.Name())
-			}
 			cmd = sharedCommand(ctx, c, e.Executable, args, files, approved)
 		} else {
 			cmd = exec.CommandContext(ctx, e.Executable, e.commandArgs(args)...)
@@ -1335,7 +1327,7 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		failCode("agent_auth_expired", 0)
 		return
 	}
-	if sealed != nil {
+	if withSecrets {
 		result.live.finishDelta()
 	}
 	stderrProgress.flush()
@@ -1355,14 +1347,14 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 	if sessionRef == "" {
 		sessionRef = promptJob.SessionRef
 	}
-	if sealed == nil && sessionEngine && sessionRef != "" {
+	if !withSecrets && sessionEngine && sessionRef != "" {
 		if err := saveWorkerSession(c, j.ID, j.Engine, sessionRef, result.usage.baseline(), binding); err != nil {
 			fail("task session persistence failed")
 			return
 		}
 	}
 	suspend := func(q *protocol.WorkerQuestionPayload, category string) *protocol.WorkerQuestionPayload {
-		if sealed != nil {
+		if withSecrets {
 			failAs(category, retryWithCredentials)
 			return nil
 		}
@@ -1596,11 +1588,11 @@ func connectWithTokens(ctx context.Context, c config, tokens *tokenSource, sampl
 		registration.ClientVersion = "1.0.2"
 	}
 	registration.SelfUpdate = c.SelfUpdate && c.DeviceType == "desktop" && (runtime.GOOS == "darwin" || runtime.GOOS == "windows")
-	key, err := ecdh.X25519().GenerateKey(rand.Reader)
+	store, err := devicesecrets.New(c.StateDir, c.Server, c.UserID, c.NodeID)
 	if err != nil {
 		return errors.New("credential channel unavailable")
 	}
-	registration.SecretPublicKey = key.PublicKey().Bytes()
+	registration.DeviceSecretKey = store.PublicKey()
 	registration.WorkerLiveProgressSupported = true
 	registration.MessageResources = c.shared == nil || c.shared.box != nil
 	registration.ChatUploads = registration.MessageResources
@@ -1613,7 +1605,7 @@ func connectWithTokens(ctx context.Context, c config, tokens *tokenSource, sampl
 	if err != nil {
 		return err
 	}
-	conn := &connection{Connection: client, generation: m.ConnectionID, starts: &tokens.starts, discovery: c.discovery, secretKey: key, progress: m.WorkerProgress, workerUsage: m.SupportsWorkerUsage}
+	conn := &connection{Connection: client, generation: m.ConnectionID, starts: &tokens.starts, discovery: c.discovery, secrets: store, progress: m.WorkerProgress, workerUsage: m.SupportsWorkerUsage}
 	tokens.registered.Store(true)
 	log.Printf("registered device %s (%s)", c.NodeID, strings.Join(names, ", "))
 	child, cancel := context.WithCancel(ctx)
@@ -1684,8 +1676,12 @@ func connectWithTokens(ctx context.Context, c config, tokens *tokenSource, sampl
 			return samples.heartbeat(conn, message)
 		},
 		Reconcile: queue.reconcile, Accept: queue.accept,
-		Dispatch: func(j protocol.Job, sealed *protocol.SecretBox) { queue.submitDispatch(j, "", sealed) },
+		Dispatch: func(j protocol.Job) { queue.submitDispatch(j, "") },
 		Handle: func(m protocol.Message) bool {
+			if m.Type == protocol.DeviceSecrets {
+				_ = conn.Send(store.Reply(m))
+				return true
+			}
 			if kernel != nil && kernel.Handle(m) {
 				return true
 			}

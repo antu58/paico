@@ -49,7 +49,7 @@ func TestToolGrantCeiling(t *testing.T) {
 			c.issueTools(payload)
 			names := payload["allowed_tools"].([]string)
 			for backend := range hostActions {
-				if slices.Contains(names, backend) != (tc.name == "direct") {
+				if slices.Contains(names, backend) != (tc.name == "direct" || tc.name == "owner continuation" && backend == "list_secrets") {
 					t.Errorf("unexpected extension policy: %s", backend)
 				}
 			}

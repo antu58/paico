@@ -47,7 +47,7 @@ func main() {
 	defer k.Close()
 	go func() { in.Scan(); conn.Close() }()
 	fmt.Println(node)
-	_ = conn.Run(ctx, host.Loop{Handle: k.Handle, Initial: protocol.Message{AgentProbes: &probes}, Dispatch: func(j protocol.Job, _ *protocol.SecretBox) {
+	_ = conn.Run(ctx, host.Loop{Handle: k.Handle, Initial: protocol.Message{AgentProbes: &probes}, Dispatch: func(j protocol.Job) {
 		_ = conn.StartWorker(j.ID, "", "")
 	}, Accept: func(m protocol.Message) error {
 		if m.Type != protocol.WorkerCancel {

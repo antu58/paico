@@ -268,7 +268,7 @@ func (b *userContainer) command(ctx context.Context, c config, j protocol.Job, e
 		opts = append(opts, "-i", "--env", "PI_OFFLINE=1")
 	}
 	for _, c := range credentials {
-		opts = append(opts, "--env", c.EnvVarName)
+		opts = append(opts, "--env", c.Name)
 	}
 	if len(files) > 0 {
 		skills := filepath.Join(c.turnDir, "skill-cache")

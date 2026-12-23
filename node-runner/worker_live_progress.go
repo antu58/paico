@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/antu58/paico/packages/devicesecrets"
 	"github.com/antu58/paico/packages/protocol"
 )
 
@@ -157,7 +158,7 @@ func redactProgressText(text string) string {
 
 // Each stream has its own PEM state so even multi-line keys cannot leak.
 type progressObserver struct {
-	injected        *secretMatcher
+	injected        *devicesecrets.Matcher
 	store           *liveProgressStore
 	id              string
 	redact          func(string) string
@@ -168,7 +169,7 @@ type progressObserver struct {
 }
 
 func (o *progressObserver) clean(text string) string {
-	text = o.injected.redact(text)
+	text = o.injected.Redact(text)
 	if o.inPEM {
 		if end := progressPEMEnd.FindStringIndex(text); end != nil {
 			o.inPEM = false

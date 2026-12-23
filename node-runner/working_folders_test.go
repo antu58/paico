@@ -346,7 +346,7 @@ func TestWorkingFoldersRevoke(t *testing.T) {
 			q.threshold, q.sample = 90, highLoad
 			q.mu.Unlock()
 		}
-		q.submitDispatch(job, "", nil)
+		q.submitDispatch(job, "")
 	}
 	for range 2 {
 		requireFrame(t, frames, protocol.WorkerRunning, "")

@@ -171,7 +171,7 @@ Task 字段：`id,code,bot_id,bot_name,session_id,session_title,title,descriptio
 | send_to_bot | `task_id` 或 `task_code` 关联本次协作的父任务（同样须先开始）；`target_task_id?` 定向到接单派派的原任务会话，可省略 `to_bot_id`；新单依次使用显式父任务、定向任务，作为父任务必须处于 doing；两者都没有才创建任务；`expect_reply?` 默认为 `true`，单向交办传 `false` |
 | forward_to_session / route_to_active_task_session | `target_task_id?` 或原 `target_session_id/target_worker_id`；转达给同派派另一原会话，父任务活跃即可命中，无需活跃 Worker |
 
-IM 和 Webhook 统一使用 [入口信任](../docs/okf/integrations/连接器与飞书机器人.md#入口信任)。旧 `auto_dispatch`、`analyze_only` 以及未知值均为 `require_approval`：一请求一主人会话，原卡批准前不运行派派。`bot_judged` 可读合规记忆、回答或提问；`full_trust` 仅限已验证的本人私聊。批准与本人独占入口可在所绑定的任务、代次和时限内开展工作。向设备挂载 `secret_refs` 另需本派派的有效[密钥授权](../docs/okf/services/密钥库与设备注入.md)；替我判断或未获批准的请求返回 403。原地址与策略版本复验通过才回发公开终态，不把内部消息作为外发正文。
+IM 和 Webhook 统一使用 [入口信任](../docs/okf/integrations/连接器与飞书机器人.md#入口信任)。旧 `auto_dispatch`、`analyze_only` 以及未知值均为 `require_approval`：一请求一主人会话，原卡批准前不运行派派。`bot_judged` 可读合规记忆、回答或提问；`full_trust` 仅限已验证的本人私聊。批准与本人独占入口可在所绑定的任务、代次和时限内开展工作。IM 和 Webhook 均不授予密钥操作或 `secret_refs` 挂载权。原地址与策略版本复验通过才回发公开终态，不把内部消息作为外发正文。
 
 ### 消息引用与待答
 
@@ -423,6 +423,10 @@ DataChannel 名称 `skiff-file`，有序可靠传输。发送首条 JSON `{type:
 设备可在没有 CLI 时上线并提供已声明的非执行能力。执行前须启用已就绪的外部 CLI。
 
 设备删除为硬删除，不拉黑设备 ID，同步删除该设备智能体。在线设备也可删除，但承载派派的宿主、活动 Worker 和未完成传输（NODE_BUSY）受保护。旧 WS 登录自动重连不能使节点复活（仅在其令牌有效期内保留重连标记，过期或显式注册即清除）；下次登录调用 register-device，即使用同 ID，也创建全新记录和 `created_at`（GET /nodes、register-device 返回此字段）。原设备本地文件不受影响。实时订阅端会先收到 node.deleted，再在注册成功后收到 node.registered。
+
+### 设备密钥（环境变量）
+
+`GET /nodes/{nodeId}/secrets` 透传在线设备的 `{node_id,online,secrets:[{name,description,updated_at}]}`。同路径加 `/{name}`：PUT 接收 `{value,description?}`，只返回元数据；DELETE 成功返回 204。跨账号 403，离线 409 `node_offline`。名称为 `^[A-Z][A-Z0-9_]{0,63}$`，不允许运行时控制变量。详见[密钥存储、派工和脱敏](../docs/okf/services/密钥库与设备注入.md)。
 
 ### 第三方工具
 

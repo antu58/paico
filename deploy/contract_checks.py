@@ -113,11 +113,9 @@ def verify_chat_queue_contract(contract):
 
 def verify_secrets_contract(contract):
     _verify_skiff_operations(contract, {
-        ("GET", "/api/v1/secrets", "listSecrets"),
-        ("POST", "/api/v1/secrets", "createSecret"),
-        ("PATCH", "/api/v1/secrets/{id}", "updateSecret"),
-        ("DELETE", "/api/v1/secrets/{id}", "deleteSecret"),
-        ("POST", "/api/v1/secrets/{id}/reveal", "revealSecret"),
+        ("GET", "/api/v1/nodes/{nodeId}/secrets", "listNodeSecrets"),
+        ("PUT", "/api/v1/nodes/{nodeId}/secrets/{name}", "putNodeSecret"),
+        ("DELETE", "/api/v1/nodes/{nodeId}/secrets/{name}", "deleteNodeSecret"),
     }, "Secret management must require skiff.access in the Core runtime contract")
 
 

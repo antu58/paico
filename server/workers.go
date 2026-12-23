@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"github.com/antu58/paico/packages/protocol"
-	"github.com/antu58/paico/server/secrets"
 	"github.com/gorilla/websocket"
 	"github.com/lib/pq"
 )
@@ -169,7 +168,7 @@ func (a *app) nodeSocket(w http.ResponseWriter, r *http.Request) {
 	update := versionSnapshot(m.NodeVersion, caps.DeviceType)
 	key := nodeKey(p.UserID, nid)
 	n := &nodeConn{
-		ws: ws, generation: id(), engines: seen, secretPublicKey: m.SecretPublicKey, TrustedCloud: trusted,
+		ws: ws, generation: id(), engines: seen, secretPublicKey: m.DeviceSecretKey, TrustedCloud: trusted,
 		liveProgressSupported: m.WorkerLiveProgressSupported,
 		chatUploads:           m.ChatUploads && m.HostProtocol == 1 && (personal || trusted),
 		messageResources:      m.MessageResources && personal && caps.SupportsFileTransfer,
@@ -383,7 +382,7 @@ func (a *app) nodeSocket(w http.ResponseWriter, r *http.Request) {
 			a.forwardCodexResetResult(ctx, p.UserID, nid, n, m)
 		case protocol.WorkerProgressResult:
 			n.forwardWorkerProgress(m)
-		case protocol.ToolResult, protocol.ResourceResult, protocol.ManageCLIResult, protocol.GrantFoldersResult:
+		case protocol.DeviceSecretsResult, protocol.ToolResult, protocol.ResourceResult, protocol.ManageCLIResult, protocol.GrantFoldersResult:
 			m.DecisionID = wire.DecisionID
 			n.forwardToolResult(m)
 		case protocol.ProbeAgentsResult:
@@ -786,13 +785,9 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 	title, description := a.taskCardText(firstConfigured(i.str("title"), i.str("task_title")), i.str("task_description"), job.Task)
 	refs := secretReferences(i)
 	if len(refs) > 0 {
-		trusted := permission == "full" || pass.internal && call.RootOrigin == originOwner ||
-			call.IngressID != "" && call.SourceTaskID == i.str("task_id")
-		require(trusted, 403, "owner approval required to use secrets")
-		defer a.secretLocks.lock(p.UserID)()
+		require(permission == "full" || pass.internal && call.RootOrigin == originOwner, 403, "owner approval required to use secrets")
+		job.SecretRefs = refs
 	}
-	var keys []secrets.Ref
-	var box *protocol.SecretBox
 	var node *nodeConn
 	receipt := toolIntent(ctx)
 	replayed := false
@@ -803,7 +798,6 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 		} else {
 			require(a.owner(ctx, t, p) && a.botAccess(ctx, t, p, bot), 403, "Pai access denied")
 		}
-		keys = authorizedCredentials(ctx, t, job, refs)
 		if saved := receipt.lookup(ctx, t); saved != "" {
 			must(t.QueryRowContext(ctx, `SELECT id,coalesce(task_id,''),node_id,engine,local_path,model,thinking,provider,speed FROM workers WHERE user_id=$1 AND id=$2 AND bot_id=$3 AND session_id IS NOT DISTINCT FROM nullif($4,'')`, p.UserID, saved, bot, receipt.session).Scan(&job.ID, &job.TaskID, &job.NodeID, &job.Engine, &job.Path, &job.Model, &job.Thinking, &job.Provider, &job.Speed))
 			call.checkIngressTarget(job.TaskID)
@@ -901,7 +895,7 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 		for _, s := range job.Skills {
 			exec(ctx, t, "INSERT INTO worker_skills VALUES($1,$2,$3,$4)", p.UserID, job.ID, s.ID, s.Version)
 		}
-		box = sealWorkerSecrets(ctx, t, node, job, keys)
+		require(len(refs) == 0 || node.host != nil && len(node.secretPublicKey) == 32, 409, "update the device to use secrets")
 		receipt.save(ctx, t, job.ID)
 	})
 	if len(origins) == 1 {
@@ -919,7 +913,7 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 	} else if !exists(ctx, a.db, `SELECT FROM workers w JOIN agent_nodes n ON (n.user_id,n.id)=(w.user_id,w.node_id) WHERE w.user_id=$1 AND w.id=$2 AND w.status='queued' AND n.online AND n.connection_id=$3`, p.UserID, job.ID, node.generation) {
 		sendErr = context.Canceled
 	} else {
-		sendErr = node.send(protocol.Message{Type: "dispatch", Job: &job, SecretBox: box})
+		sendErr = node.send(protocol.Message{Type: "dispatch", Job: &job})
 	}
 	if err := sendErr; err != nil {
 		log.Printf("event=worker_dispatch class=delivery_failed worker_id=%s elapsed_ms=%d attempt=1", job.ID, time.Since(started).Milliseconds())
@@ -943,16 +937,6 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 		}
 		if len(origins) == 0 {
 			fail(503, "task delivery failed")
-		}
-	} else if box != nil {
-		ids := make([]string, len(keys))
-		for k, ref := range keys {
-			ids[k] = ref.ID
-		}
-		auditCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		defer cancel()
-		if _, err := a.db.ExecContext(auditCtx, "UPDATE user_secrets SET last_used_at=statement_timestamp() WHERE user_id=$1 AND id=ANY($2)", job.UserID, pq.Array(ids)); err != nil {
-			log.Printf("event=worker_dispatch class=secret_audit_failed worker_id=%s", job.ID)
 		}
 	}
 	return job

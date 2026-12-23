@@ -27,12 +27,10 @@ func TestLocallyRejectedSecretSource(t *testing.T) {
 		}
 	}
 	f.tool(f.sender, "save_memory", map[string]any{"note": value}, 403)
-	f.fact("SELECT WHERE NOT EXISTS(SELECT FROM user_secrets WHERE user_id=$1)", f.p.UserID)
+	f.fact("SELECT WHERE to_regclass('user_secrets') IS NULL")
 }
 
 func TestOwnerTurnSecondSecretAfterRedaction(t *testing.T) {
-	t.Setenv("PAICO_SECRET_STORE", "local")
-	t.Setenv("PAICO_SECRET_MASTER_KEY", digest(id()))
 	for _, outcome := range []string{"saved", "invalid", "local-rejection"} {
 		t.Run(outcome, func(t *testing.T) {
 			f, dir, mid := personalFixture(t)
@@ -42,10 +40,10 @@ func TestOwnerTurnSecondSecretAfterRedaction(t *testing.T) {
 			first, second := id()[:12], id()[:12]
 			const safe = "简报先写结论"
 			exec(f.ctx, f.a.db, "UPDATE session_messages SET content=$2 WHERE id=$1", mid, first+" 和 "+second+"；"+safe)
-			save := func(handle, target, value string, status int) {
-				f.tool(f.sender, "use_action", map[string]any{"action": "secrets.save", "input": map[string]string{"kind": "env", "handle": handle, "target_name": target, "value": value}}, status)
+			save := func(target, value string, status int) {
+				f.tool(f.sender, "use_action", map[string]any{"action": "secrets.save", "input": map[string]string{"name": target, "value": value}}, status)
 			}
-			save("first", "FIRST", first, 201)
+			save("FIRST", first, 201)
 			f.fact("SELECT FROM session_messages WHERE id=$1 AND strpos(content,$2)=0 AND queue_input ? 'sensitive'", mid, second)
 			for _, text := range []string{second, safe} {
 				add := map[string]any{"action": "memory", "input": map[string]string{"op": "add", "text": text}}
@@ -53,9 +51,9 @@ func TestOwnerTurnSecondSecretAfterRedaction(t *testing.T) {
 			}
 			switch outcome {
 			case "saved":
-				save("second", "SECOND", second, 201)
+				save("SECOND", second, 201)
 			case "invalid":
-				save("second", "PATH", second, 400)
+				save("PATH", second, 400)
 			case "local-rejection":
 				f.tool(f.sender, "protect_secret_source", map[string]any{"tag": sourceTag([]byte(f.sender), second)}, 200)
 			}
@@ -72,8 +70,6 @@ func TestOwnerTurnSecondSecretAfterRedaction(t *testing.T) {
 }
 
 func TestPaiProfileSecretSource(t *testing.T) {
-	t.Setenv("PAICO_SECRET_STORE", "local")
-	t.Setenv("PAICO_SECRET_MASTER_KEY", digest(id()))
 	for _, order := range []string{"forward", "reverse", "failed", "denied"} {
 		t.Run(order, func(t *testing.T) {
 			f, _, mid := personalFixture(t)
@@ -97,18 +93,18 @@ func TestPaiProfileSecretSource(t *testing.T) {
 					}
 				})
 			}
-			save := func(handle, target, value string, status int) {
-				f.tool(f.sender, "use_action", map[string]any{"action": "secrets.save", "input": map[string]string{"handle": handle, "kind": "env", "target_name": target, "value": value}}, status)
+			save := func(target, value string, status int) {
+				f.tool(f.sender, "use_action", map[string]any{"action": "secrets.save", "input": map[string]string{"name": target, "value": value}}, status)
 			}
-			save("ci", "FIRST", x, 201)
+			save("FIRST", x, 201)
 			attempt("记录 "+x, 400)
 			switch order {
 			case "failed":
-				save("next", "PATH", y, 400)
+				save("PATH", y, 400)
 			case "denied":
 				f.tool(f.sender, "protect_secret_source", map[string]any{"tag": sourceTag([]byte(f.sender), y)}, 200)
 			default:
-				save("next", "SECOND", y, 201)
+				save("SECOND", y, 201)
 			}
 			for _, v := range []string{x, y} {
 				attempt("核对 "+v, 400)
@@ -125,8 +121,6 @@ func TestPaiProfileSecretSource(t *testing.T) {
 }
 
 func TestSecretSourceCrossTurnProtection(t *testing.T) {
-	t.Setenv("PAICO_SECRET_STORE", "local")
-	t.Setenv("PAICO_SECRET_MASTER_KEY", digest(id()))
 	f, dir, mid := personalFixture(t)
 	ctx, a, p := f.ctx, f.a, f.p
 	value := "arbitrary" + id()
@@ -137,7 +131,7 @@ func TestSecretSourceCrossTurnProtection(t *testing.T) {
 	a.calls[f.sender] = c
 	note := map[string]any{"note": "说明：" + value}
 	f.tool(f.sender, "save_memory", note, 403)
-	save := map[string]any{"action": "secrets.save", "input": map[string]string{"handle": "fixture", "kind": "env", "target_name": "TEST_KEY", "value": value}}
+	save := map[string]any{"action": "secrets.save", "input": map[string]string{"name": "TEST_KEY", "value": value}}
 	f.tool(f.sender, "use_action", save, 201)
 	other := id()
 	save["input"].(map[string]string)["value"] = other
@@ -148,7 +142,7 @@ func TestSecretSourceCrossTurnProtection(t *testing.T) {
 	f.tool(f.sender, "save_memory", note, 403)
 	f.fact("SELECT FROM session_messages WHERE id=$1 AND queue_input ? 'sensitive' AND content<>$2", mid, original)
 	f.fact("SELECT FROM bot_sessions WHERE id=$1 AND title<>$2 AND last_message_preview<>$3", f.origin, textPreview(original, 24), textPreview(original, 160))
-	f.tool(f.sender, "use_action", map[string]any{"action": "secrets.export_card", "input": map[string]any{"handles": []string{"fixture"}, "note": value}}, 400)
+
 	tx(ctx, a.db, func(q *sql.Tx) {
 		finishPlainChatMessageTx(ctx, q, p, f.origin, f.turn, id(), chatModelReply{Text: "reply-excluded"}, true)
 	})

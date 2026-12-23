@@ -133,8 +133,7 @@ func (a *app) checkSourceText(ctx context.Context, q querier, user string, texts
 	}
 }
 
-// Commit source protection independently. A validation error, duplicate
-// handle or failed approval in the vault transaction must not undo it.
+// Protect the source even when validation or delivery to the device fails.
 func (a *app) protectSecretSource(ctx context.Context, c callContext, value, token string, hint secretTag) {
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, c.Actor.UserID)
@@ -142,7 +141,7 @@ func (a *app) protectSecretSource(ctx context.Context, c callContext, value, tok
 		require(ok, 409, "source message unavailable")
 		original := evidence.OwnerExcerpt
 		// Redacting the first credential hides every later one in this message.
-		if g := c.sourceGuard; g != nil && c.IngressID == "" {
+		if g := c.sourceGuard; g != nil {
 			g.mu.Lock()
 			original = firstConfigured(g.original, original)
 			g.original = original
@@ -160,12 +159,6 @@ func (a *app) protectSecretSource(ctx context.Context, c callContext, value, tok
 			}
 		}
 		label := localized(userLanguage(ctx, t, c.Actor.UserID), "已隐藏密钥", "Credential hidden")
-		if c.IngressID != "" {
-			// Only the message stores tags. Admission scope and card are immutable.
-			exec(ctx, t, `INSERT INTO session_messages(id,session_id,role,content,turn_id,queue_input)
-                SELECT $1,$2,'user',$3,$4,'{"source":{"kind":"admission"}}'
-                WHERE NOT EXISTS(SELECT FROM session_messages WHERE session_id=$2 AND turn_id=$4 AND role='user')`, id(), c.Session, label, c.Turn)
-		}
 		key := a.sourceKey(c.Actor.UserID)
 		tags := []secretTag{}
 		value = strings.TrimSpace(value)

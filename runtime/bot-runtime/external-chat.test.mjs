@@ -252,7 +252,7 @@ const emit=(text,thinking="fixture reasoning")=>{
   const vault=prompt.match(/vault fixture (pb|binary|large) ([a-f0-9]{47})/);
   if(vault){
     const [,format,value]=vault;
-    const input={handle:"sample",kind:"env",target_name:"SAMPLE",value};
+    const input={name:"SAMPLE",value};
     const saved=await mcp("tools/call",{name:"use_action",arguments:{action:"secrets.save",input}});
     assert.ok(!saved.isError);
     const file=path.join(path.dirname(history),"native."+format);
@@ -261,11 +261,11 @@ const emit=(text,thinking="fixture reasoning")=>{
     return emit("saved "+value,"reason "+value);
   }
   if(prompt.includes("first fixture")&&engine==="claude"){
-    const input={handle:"sample",kind:"env",target_name:"SAMPLE",value:"fixture-private-m4"+String.fromCharCode(10)+"two"};
+    const input={name:"SAMPLE",value:"fixture-private-m4"+String.fromCharCode(10)+"two"};
     const call={action:"secrets.save",input};
     const saved=await mcp("tools/call",{name:"use_action",arguments:call});
     assert.ok(!saved.isError);
-    const compact={action:"secrets.save",input:{...input,handle:"small",value:"短值"}};
+    const compact={action:"secrets.save",input:{...input,name:"SMALL",value:"短值"}};
     assert.ok(!(await mcp("tools/call",{name:"use_action",arguments:compact})).isError);
     fs.writeFileSync(path.join(path.dirname(history),"save.jsonl"),JSON.stringify({call,args:JSON.stringify([call,compact])}));
   }

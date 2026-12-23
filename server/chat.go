@@ -45,7 +45,7 @@ func (a *app) handleTool(w http.ResponseWriter, r *http.Request, call callContex
 	// Privacy-only callback for saves rejected before use_action (including
 	// denied native confirmations). It cannot write a credential or grant.
 	if tool == "protect_secret_source" {
-		require(pass.original, 403, "owner required")
+		require(pass.direct, 403, "owner required")
 		ctx = a.authorizeTool(ctx, call, "save_secret")
 		var hint secretTag
 		require(json.Unmarshal(i["tag"], &hint) == nil && hint.Size >= 6 && hint.Size <= 32768 && len(hint.Full) == 64 && len(hint.Prefix) == 64, 400, "invalid source marker")
@@ -60,19 +60,17 @@ func (a *app) handleTool(w http.ResponseWriter, r *http.Request, call callContex
 	envelope := i
 	if modelAction {
 		action := i.raw("action")
-		if action == "secrets.save" || action == "secrets.export_card" {
+		if action == "secrets.save" {
 			defer clear(envelope["input"])
-			require(pass.original, 403, "owner approval required for secrets")
-			if action == "secrets.save" {
-				var args struct{ Value string }
-				_ = json.Unmarshal(i["input"], &args)
-				a.protectSecretSource(ctx, call, args.Value, "", secretTag{})
-			}
+			require(pass.direct, 403, "direct owner request required")
+			var args struct{ Value string }
+			_ = json.Unmarshal(i["input"], &args)
+			a.protectSecretSource(ctx, call, args.Value, "", secretTag{})
 		}
 		ctx, tool, i = a.authorizeAction(ctx, call, i)
 		if tool != "create_pai" { // Pai creation consumes approval in its insert transaction.
 			approvedDestination = consumeApproval(ctx, a.db, call, envelope, r)
-			if tool != "trigger_update" && tool != "request_folder_grant" { // Require the exact device ID, never a matching alias.
+			if tool != "trigger_update" && tool != "request_folder_grant" && tool != "save_secret" && tool != "list_secrets" { // Require the exact device ID, never a matching alias.
 				resolveActionTarget(ctx, a.db, call, i)
 			}
 		}
@@ -93,7 +91,7 @@ func (a *app) handleTool(w http.ResponseWriter, r *http.Request, call callContex
 		i["task_id"] = mustJSON(call.SourceTaskID)
 	}
 	switch tool {
-	case "send_to_bot", "dispatch_worker", "run_on_node", "create_task", "ask_task", "export_secret_card", "create_skill", "create_mcp_server", "create_pai", "reference_files", "publish_artifact", "propose_transfer", "trigger_update", "request_folder_grant":
+	case "send_to_bot", "dispatch_worker", "run_on_node", "create_task", "ask_task", "create_skill", "create_mcp_server", "create_pai", "reference_files", "publish_artifact", "propose_transfer", "trigger_update", "request_folder_grant":
 		name := tool
 		if name == "run_on_node" {
 			name = "dispatch_worker"
@@ -212,11 +210,9 @@ func (a *app) handleTool(w http.ResponseWriter, r *http.Request, call callContex
 			return
 		}
 		jsonOut(w, 200, a.lookupBots(ctx, a.db, p, bot, i.str("query"), i.str("role")))
-	case "save_secret", "export_secret_card":
+	case "save_secret", "list_secrets":
 		require(modelAction, 403, "use_action required")
 		a.secretAction(ctx, w, call, tool, i)
-	case "list_secrets":
-		jsonOut(w, 200, many(ctx, a.db, "SELECT s.handle,s.kind,s.description"+grantedSecrets+" ORDER BY s.handle", p.UserID, bot))
 	case "request_folder_grant":
 		jsonOut(w, 202, a.requestFolderGrant(ctx, call, i))
 	case "trigger_update":
