@@ -399,7 +399,7 @@ private fun MemberList(
                                 Text(model.memberName(member), Modifier.weight(1f, fill = false),
                                     style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp, fontWeight = FontWeight.Normal),
                                     color = linear.paiHeading, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                HostLabel(model, member.id, Modifier.padding(start = 8.dp).widthIn(max = 126.dp))
+                                HostLabel(model, member.id, Modifier.padding(start = 5.dp))
                             }
                             val penTint = if (deleting) linear.weak.copy(alpha = 0.45f) else linear.secondary
                             Box(
@@ -674,19 +674,21 @@ private fun Chat(
         }
     }
     Column(Modifier.fillMaxSize().background(linear.canvas)) {
-        if (!wide) LinearTopBar(
+        if (!wide) CenterAlignedTopAppBar(
+            modifier = Modifier.testTag("page-top-bar"),
+            windowInsets = WindowInsets(0, 0, 0, 0),
+            colors = TopAppBarDefaults.topAppBarColors(
+                containerColor = linear.canvas, scrolledContainerColor = linear.canvas,
+                titleContentColor = linear.ink, navigationIconContentColor = linear.secondary,
+                actionIconContentColor = linear.secondary
+            ),
             title = {
                 val source = conversation?.let { sourceLabel(model, it) }
-                Column {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                        Text(
-                            model.memberName(member),
-                            Modifier.weight(1f, fill = false),
-                            maxLines = 1, overflow = TextOverflow.Ellipsis
-                        )
-                        source?.let { LinearStatus(it) }
-                    }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Text(model.memberName(member), Modifier.weight(1f, fill = false),
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
                     HostLabel(model, member.id)
+                    source?.let { LinearStatus(it) }
                 }
             },
             navigationIcon = {
@@ -707,7 +709,11 @@ private fun Chat(
                 NotificationBell(model)
             }
         )
-        if (wide) HostLabel(model, member.id, Modifier.padding(horizontal = 24.dp, vertical = 4.dp))
+        val pai = model.hosts?.sync?.current?.bots?.get(member.id)
+        if (pai?.hostOnline == true && !pai.online) {
+            Text(model.t("暂不可用", "Unavailable"), Modifier.align(Alignment.CenterHorizontally),
+                style = MaterialTheme.typography.bodySmall, color = linear.muted)
+        }
         if (conversation == null) {
             CenteredEmptyContent(Modifier.weight(1f).testTag("chat-empty-guide"), contentTag = "chat-empty-guide-content") {
                 val name = model.memberName(member)

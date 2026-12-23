@@ -1,6 +1,6 @@
 import {PaiAvatarDialog} from "./PaiAvatarDialog";
 import {canSubmitChat} from "../api/hostMode";
-import {HostOrigin,HostProfile} from "./HostProfile";
+import {HostOrigin,HostIssue,HostProfile} from "./HostProfile";
 import {useHostDevices} from "./HostDevices";
 import { useCopyText } from "./useCopyText";
 import type { LiveChatStore } from "../api/chatStreams";
@@ -288,6 +288,7 @@ export function BotPanel({historyOpened,lang="zh",phone=false,bot,state,mutate,c
           <button className="member-avatar-button" type="button" disabled={Boolean(bot.deleting_at||state.offline)} aria-label={zh?"更换头像":"Change avatar"} title={zh?"更换头像":"Change avatar"} onClick={()=>setAvatarOpen(true)}><Avatar bot={bot} variant="circle" size={phone?62:54}/></button>
           <div className="member-profile-text">
             <div className="member-profile-heading"><strong title={memberDisplayName(bot,lang)}>{memberDisplayName(bot,lang)}</strong>
+              <HostOrigin id={bot.bot_id} lang={lang}/>
               {bot.deleting_at?<small>{zh?"删除中…":"Deleting…"}</small>:<button type="button" className="icon-button" ref={menuAnchor} disabled={state.offline} aria-label={zh?"派派更多操作":"More Pai actions"} aria-expanded={menuOpen} aria-haspopup="menu" onClick={()=>setMenuOpen(!menuOpen)}><MoreHorizontal size={18}/></button>}
             </div>
             {bot.summary&&<p>{bot.summary}</p>}
@@ -812,15 +813,19 @@ export function BotView({
     <div className="bot-workspace" aria-label={memberDisplayName(bot,lang)} data-session-id={session?.session_id || ""}>
       <div className="chat-area">
         {mobile && <header className={"topbar compact-chat-heading" + (session?.connector_kind ? " connector-chat-heading" : composerDraft?.temporary ? " temporary-chat-heading" : "")}>
-          <button
-            className="mobile-list-button"
-            aria-label={lang==="zh"?"打开 对话列表":"Open chat list"}
-            onClick={openList}
-          >
-            <PanelLeftOpen size={19} />
-          </button>
+          <div className="chat-navigation">
+            <button
+              className="mobile-list-button"
+              aria-label={lang==="zh"?"打开 对话列表":"Open chat list"}
+              onClick={openList}
+            >
+              <PanelLeftOpen size={19} />
+            </button>
+            {notificationEntry}
+          </div>
           <div className="chat-heading">
             <strong>{memberDisplayName(bot,lang)}</strong>
+            <HostOrigin id={bot.bot_id} lang={lang}/>
             {session?.connector_kind && <SessionChannel session={session} lang={lang}/>}
           </div>
           <select
@@ -843,7 +848,6 @@ export function BotView({
             <IconButton label={lang==="zh"?"新建会话":"New chat"} onClick={newSession}>
               <Plus size={19} />
             </IconButton>
-            {notificationEntry}
             <IconButton
               label={panel ? (lang==="zh" ? "隐藏 派派详情" : "Hide Pai Details") : (lang==="zh" ? "展开 派派详情" : "Expand Pai Details")}
               onClick={() => setPanel(!panel)}
@@ -856,7 +860,7 @@ export function BotView({
             </IconButton>
           </div>
         </header>}
-        <div className="host-chat-heading"><HostOrigin id={bot.bot_id} lang={lang} retry/></div>
+        <HostIssue id={bot.bot_id} lang={lang}/>
         <div className="chat-scroll" ref={scroll} onScroll={({currentTarget:view})=>{
           if(!earlier || !session?.next_before_cursor || prepend.current || view.scrollTop>48 || view.scrollHeight-view.clientHeight-view.scrollTop<96)return;
           const anchor={id:session.session_id,before:session.next_before_cursor,height:view.scrollHeight,top:view.scrollTop};

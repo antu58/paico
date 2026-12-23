@@ -406,6 +406,8 @@ class HostFlowUiTest {
             android.os.SystemClock.sleep(600)
             shot(name)
         }
+        compose.onAllNodesWithContentDescription("在线", useUnmergedTree = true).onFirst().assertIsDisplayed()
+        compose.onNodeWithText("在线", useUnmergedTree = true).assertDoesNotExist()
         capture("list")
         compose.onNodeWithTag("conversation-row-$session").performClick()
         compose.onNodeWithTag("message-welcome", useUnmergedTree = true).assertIsDisplayed()
@@ -417,6 +419,7 @@ class HostFlowUiTest {
         info.assertIsSelected().assertHeightIsAtLeast(48.dp)
         compose.onNodeWithText("工作电脑").assertIsDisplayed()
         compose.onNodeWithText("书房电脑").assertIsDisplayed()
+        compose.onNode(hasContentDescription("在线") and hasAnyAncestor(hasTestTag("member-profile")), useUnmergedTree = true).assertIsDisplayed()
         capture("info")
         val entry = compose.onNodeWithTag("host-memory").assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(220.dp)
         entry.performTouchInput { click(percentOffset(.85f, .5f)) }
@@ -449,11 +452,16 @@ class HostFlowUiTest {
         capture("history-dark")
         compose.onNode(hasTestTag("conversation-row-$session") and detail).performClick()
         if (InstrumentationRegistry.getArguments().getString("viewport") == "tablet") compose.closeChatMemberDetails()
-        compose.onAllNodesWithText("Online", useUnmergedTree = true).onFirst().assertIsDisplayed()
+        compose.onAllNodesWithContentDescription("Online", useUnmergedTree = true).onFirst().assertIsDisplayed()
         capture("welcome-dark")
+        val longName = "Ella · Product design and engineering research team"
+        compose.runOnIdle { snapshot.rows("bots").single().addProperty("name", longName); model.refreshHosts() }
+        compose.waitUntil(5_000) { model.workspace.bots.singleOrNull()?.name == longName }
+        compose.onAllNodesWithContentDescription("Online", useUnmergedTree = true).onFirst().assertIsDisplayed()
+        capture("long-name")
         stream?.close()
         compose.waitUntil(10_000) { model.hosts!!.sync.current == null }
-        compose.onAllNodesWithText("Checking…", useUnmergedTree = true).onFirst().assertIsDisplayed()
+        compose.onAllNodesWithContentDescription("Checking…", useUnmergedTree = true).onFirst().assertIsDisplayed()
     }
 
     @OptIn(ExperimentalTestApi::class)
@@ -546,14 +554,14 @@ class HostFlowUiTest {
         compose.onNodeWithText("创建派派").performScrollTo().performClick()
         compose.waitUntil(10_000) { model.selection.conversation == session }
         assertEquals(1, submissions)
-        compose.onAllNodesWithText("在线").onFirst().assertIsDisplayed()
+        compose.onAllNodesWithContentDescription("在线", useUnmergedTree = true).onFirst().assertIsDisplayed()
         shot("chat")
         val input = compose.onNodeWithTag("composer-input")
         val send = compose.onNodeWithTag("composer-send")
         assertEquals(bot, model.selection.bot)
         compose.runOnIdle { offline = true; model.refreshHosts() }
         compose.waitUntil(10_000) { model.hosts!!.sync.current?.bots?.get(bot)?.hostOnline == false }
-        compose.onAllNodesWithText("离线", useUnmergedTree = true).onFirst().assertIsDisplayed()
+        compose.onAllNodesWithContentDescription("离线", useUnmergedTree = true).onFirst().assertIsDisplayed()
         input.performTextInput("整理本周的笔记")
         Espresso.closeSoftKeyboard()
         send.assertIsEnabled().performClick()

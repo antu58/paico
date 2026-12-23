@@ -287,7 +287,7 @@ extension HostSetupTests {
                 nodes[0]["name"] = p.text("云电脑", "Cloud computer")
                 page["nodes"] = nodes
                 app.workspace = try await HostExample.install(page, on: hosts)
-                app.workspace.bots[0].name = p.text("艾拉", "Ella")
+                app.workspace.bots[0].name = p.text("艾拉", "Ella · Product design and engineering research team")
                 app.workspace.bots[0].kind = .secretary
                 app.workspace.bots[0].avatar = "jelly:1:6068DE:0:3300:1600:" + png.base64EncodedString()
             }

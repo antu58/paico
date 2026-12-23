@@ -71,12 +71,15 @@ internal fun MemberProfileFields(model: AppModel, member: Bot, deleteMember: () 
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    model.memberName(member),
-                    Modifier.weight(1f).testTag("member-profile-name"),
-                    style = (if (phone) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium).copy(fontWeight = FontWeight.SemiBold),
-                    maxLines = if (phone) Int.MAX_VALUE else 1, overflow = TextOverflow.Ellipsis
-                )
+                Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        model.memberName(member),
+                        Modifier.weight(1f, fill = false).testTag("member-profile-name"),
+                        style = (if (phone) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium).copy(fontWeight = FontWeight.SemiBold),
+                        maxLines = 1, overflow = TextOverflow.Ellipsis
+                    )
+                    HostLabel(model, member.id, Modifier.padding(start = 5.dp))
+                }
                 if (member.deletingAt.isNotEmpty()) {
                     Text(model.t("删除中…", "Deleting…"), style = MaterialTheme.typography.labelSmall, color = linear.secondary)
                 } else Box {

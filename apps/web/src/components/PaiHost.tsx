@@ -7,15 +7,6 @@ import "./pai-host.css";
 
 type Origin = { lang: Lang; online: boolean | undefined };
 
-export function PaiOrigin({lang, device, online}: Origin & {device?: string}) {
-  const zh = lang === "zh";
-  return <span className="pai-origin">
-    {device && <span title={device}>{device}</span>}
-    <span data-online={online}>{online === undefined ? (zh ? "确认中…" : "Checking…")
-      : online ? (zh ? "在线" : "Online") : (zh ? "离线" : "Offline")}</span>
-  </span>;
-}
-
 // A lease is issued after the current SSE connection and workspace agree.
 // Never revive one after a page resumes, even if the same device is online.
 export function PaiMemoryDialog({lang, online, lease, entry, read, close}: Origin & {

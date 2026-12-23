@@ -1,5 +1,6 @@
 package com.paico.mobile
 
+import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -13,6 +14,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -97,13 +100,13 @@ internal fun HostLabel(model: AppModel, id: String, modifier: Modifier = Modifie
     val status = when {
         live == null -> model.t("确认中…", "Checking…")
         !live.hostOnline -> model.t("离线", "Offline")
-        !live.online -> model.t("在线，暂不可用", "Online, unavailable")
+        !live.online -> model.t("暂不可用", "Unavailable")
         else -> model.t("在线", "Online")
     }
-    Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-        Box(Modifier.size(6.dp).background(if (live?.online == true) linear.success else linear.muted, CircleShape))
-        Text(status, color = linear.muted, style = MaterialTheme.typography.bodySmall)
-    }
+    Box(modifier.size(7.dp)
+        .then(if (live == null) Modifier.border(1.dp, linear.muted, CircleShape)
+              else Modifier.background(if (live.online) linear.success else linear.muted, CircleShape))
+        .semantics { contentDescription = status })
 }
 
 @Composable

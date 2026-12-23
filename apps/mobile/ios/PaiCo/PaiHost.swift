@@ -1,20 +1,5 @@
 import SwiftUI
 
-struct PaiHostLabel: View {
-    @EnvironmentObject private var p: Preferences
-    let online: Bool
-
-    var body: some View {
-        HStack(spacing: 5) {
-            Circle().fill(online ? ProfileStyle.verified : SkiffTheme.muted)
-                .frame(width: 7, height: 7).accessibilityHidden(true)
-            Text(online ? p.text("在线", "Online") : p.text("离线", "Offline")).layoutPriority(1)
-        }
-        .font(.caption).foregroundStyle(SkiffTheme.muted)
-        .accessibilityElement(children: .combine)
-    }
-}
-
 struct PaiMemorySheet: View {
     @EnvironmentObject private var p: Preferences
     @Environment(\.dismiss) private var dismiss
@@ -28,8 +13,10 @@ struct PaiMemorySheet: View {
         VStack(spacing: 8) {
             if let snapshot = workspace.current, let pai = snapshot.bots[botID],
                snapshot.nodes[pai.host_node_id] != nil {
-                Text(pai.name).font(.headline).multilineTextAlignment(.center)
-                PaiHostLabel(online: pai.host_online)
+                HStack(spacing: 5) {
+                    Text(pai.name).font(.headline).lineLimit(1)
+                    PaiStatus(hosts: workspace, id: botID)
+                }
                 if !pai.host_online {
                     SkiffEmptyState(title: p.text("工作电脑离线，暂时无法查看记忆", "The computer is offline. Memory is unavailable."),
                                     symbol: "wifi.slash")
@@ -151,16 +138,16 @@ struct PaiStatus: View {
     let id: String
 
     var body: some View {
-        if let pai = hosts.current?.bots[id] {
-            HStack(spacing: 6) {
-                PaiHostLabel(online: pai.host_online)
-                if pai.host_online, !pai.online {
-                    Text(p.text("暂不可用", "Unavailable")).font(.caption).foregroundStyle(SkiffTheme.muted)
-                }
-            }.lineLimit(1)
-        } else {
-            Text(p.text("确认中…", "Checking…")).font(.caption).foregroundStyle(SkiffTheme.muted)
-        }
+        let pai = hosts.current?.bots[id]
+        let status = if let pai {
+            pai.online ? p.text("在线", "Online") : pai.host_online ? p.text("暂不可用", "Unavailable") : p.text("离线", "Offline")
+        } else { p.text("确认中", "Checking") }
+        Circle()
+            .fill(pai == nil ? Color.clear : pai?.online == true ? ProfileStyle.verified : SkiffTheme.muted)
+            .overlay { if pai == nil { Circle().strokeBorder(SkiffTheme.muted, lineWidth: 1) } }
+            .frame(width: 7, height: 7)
+            .accessibilityElement()
+            .accessibilityLabel(status)
     }
 }
 
@@ -180,7 +167,6 @@ struct HostInformation: View {
                     Spacer(minLength: 0)
                     Text(node.displayName).foregroundStyle(SkiffTheme.muted)
                         .multilineTextAlignment(.trailing)
-                    PaiStatus(hosts: hosts, id: id).fixedSize()
                 }
                 .font(.subheadline)
                 if node.capabilities?.memory_read == true {
@@ -213,12 +199,9 @@ struct HostInformation: View {
                     .buttonStyle(.plain).disabled(scope == nil)
                     .accessibilityIdentifier("host-chat-model")
                 }
-            } else {
-                PaiStatus(hosts: hosts, id: id)
-                if hosts.readFailed {
-                    Button(p.text("重试", "Retry")) { Task { try? await state.refreshHosts() } }
-                        .frame(minHeight: 44).disabled(hosts.checking)
-                }
+            } else if hosts.readFailed {
+                Button(p.text("重试", "Retry")) { Task { try? await state.refreshHosts() } }
+                    .frame(minHeight: 44).disabled(hosts.checking)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

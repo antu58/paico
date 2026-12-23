@@ -1,39 +1,24 @@
 .pai-origin {
-  display: inline-flex;
-  align-items: center;
-  min-width: 0;
-  max-width: 100%;
-  gap: 8px;
-  color: var(--muted);
-  font-size: 12px;
-  font-weight: 400;
-  white-space: nowrap;
-}
-.pai-origin > [title] { white-space: normal; overflow-wrap: anywhere; text-align: end; }
-.pai-origin > :last-child { display: inline-flex; align-items: center; gap: 5px; }
-.pai-origin > :last-child::before {
-  content: "";
-  width: 6px;
-  height: 6px;
+  flex: none;
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
-  background: var(--muted);
+  border: 1px solid var(--muted);
 }
-.pai-origin [data-online=true]::before { background: var(--success); }
+.pai-origin[data-online] { border: none; background: var(--muted); }
+.pai-origin[data-online=true] { background: var(--success); }
 .pai-memory p { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.65; }
 
-.host-origin, .host-chat-heading { min-width: 0; display: flex; align-items: center; gap: 8px; }
-.host-origin small { color: var(--muted); font-size: 12px; flex-shrink: 0; }
-.host-chat-heading .text-button { min-width: 44px; min-height: 44px; font-size: 14px; }
-.host-chat-heading { padding: 6px var(--chat-gutter); justify-content: center; }
-.sidebar-pai-main .host-origin { flex: none; }
-.sidebar-pai-main .pai-origin + small { display: none; }
+.host-origin { display: flex; align-items: center; gap: 8px; font-size: 14px; min-height: 32px; }
+.host-origin > :first-child { flex: none; margin-inline-end: auto; }
+.host-origin > :last-child { overflow-wrap: anywhere; text-align: end; color: var(--muted); }
+.host-issue { text-align: center; color: var(--muted); }
+.host-issue .text-button { min-width: 44px; min-height: 44px; font-size: 14px; }
 .host-profile { padding: 12px 0; display: grid; gap: 4px; }
-.host-label { flex: none; margin-inline-end: auto; font-size: 14px; }
 .host-memory { display: flex; align-items: center; justify-content: space-between;
   min-height: 44px; font-size: 14px; border-top: 1px solid var(--line); }
 .host-memory svg { color: var(--muted); }
 .host-memory:hover { color: var(--rail-active-fg); }
-.host-profile > .host-origin { min-height: 32px; }
 .host-choice { display: flex; align-items: center; gap: 8px; justify-content: space-between;
   min-height: 44px; text-align: start; padding: 0; font-size: 14px; }
 .host-choice span:last-child { color: var(--muted); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }

@@ -1234,6 +1234,19 @@ describe("member sidebar navigation", () => {
 });
 
 describe("workspace title bar", () => {
+  it("keeps Pai presence next to the name without a status row or a stale green dot", async () => {
+    await render();
+    const sync = api.hosts!, base = sync.confirmed!;
+    const dots = () => [...host.querySelectorAll(".sidebar-pai-main .pai-origin, .titlebar-current-member .pai-origin")];
+    expect(dots().length).toBeGreaterThan(1);
+    expect(dots().every(dot => dot.textContent === "" && dot.getAttribute("aria-label") === "在线")).toBe(true);
+    expect(host.querySelector(".host-chat-heading, .message-author .pai-origin, .host-profile .pai-origin")).toBeNull();
+    act(() => sync.begin().publish({...base, bots: base.bots.map(bot => ({...bot, online: false, host_online: false, availability: "host_offline"}))}));
+    expect(dots().every(dot => dot.getAttribute("aria-label") === "离线")).toBe(true);
+    act(() => sync.connection(false));
+    expect(dots().every(dot => !dot.hasAttribute("data-online") && dot.getAttribute("aria-label") === "确认中")).toBe(true);
+  });
+
   it.each([["zh", "派派协作"], ["en", "PaiCo"]] as const)("shows the %s browser brand as an icon only and uses 18px navigation glyphs", async (lang, name) => {
     localStorage.setItem("skiff.language", lang);
     await render();

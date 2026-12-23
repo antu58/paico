@@ -408,11 +408,13 @@ struct WorkspaceList: View {
         let name = bot.displayName(chinese: p.chinese)
         let heading = HStack(spacing: SidebarGeometry.gap) {
             MemberAvatar(bot: bot, size: SidebarGeometry.avatarSize)
-            Text(name)
-                .font(.subheadline)
-                .foregroundStyle(SkiffTheme.paiHeading)
-                .lineLimit(1)
-            if let hosts = state.hosts { PaiStatus(hosts: hosts, id: bot.id).layoutPriority(1) }
+            HStack(spacing: 5) {
+                Text(name)
+                    .font(.subheadline)
+                    .foregroundStyle(SkiffTheme.paiHeading)
+                    .lineLimit(1)
+                if let hosts = state.hosts { PaiStatus(hosts: hosts, id: bot.id) }
+            }
             Spacer(minLength: 0)
         }
         .frame(minHeight: SidebarGeometry.controlWidth)

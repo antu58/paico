@@ -342,7 +342,9 @@ struct BotChat: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if let hosts = state.hosts { PaiStatus(hosts: hosts, id: bot.id).padding(.vertical, 4) }
+            if let pai = state.hosts?.current?.bots[bot.id], pai.host_online && !pai.online {
+                Text(p.text("暂不可用", "Unavailable")).font(.caption).foregroundStyle(SkiffTheme.muted)
+            }
             Group {
                 if let current {
                     if !state.outbox(for: current).isEmpty || current.messages.contains(where: { !$0.system }) || !runningWork.workers.isEmpty || replying || state.liveChatStreams.message(for: current.id) != nil {
@@ -398,6 +400,19 @@ struct BotChat: View {
         .navigationTitle(showsConversationToolbar ? headerTitle : "")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            if showsConversationToolbar, let hosts = state.hosts {
+                ToolbarItem(placement: .principal) {
+                    HStack(spacing: 5) {
+                        Text(bot.displayName(chinese: p.chinese)).font(.headline)
+                        PaiStatus(hosts: hosts, id: bot.id)
+                        if let source = current?.channelLabel(p) {
+                            Text(source).font(.caption).foregroundStyle(SkiffTheme.muted)
+                        }
+                    }
+                    .lineLimit(1)
+                    .accessibilityElement(children: .combine)
+                }
+            }
             ToolbarItemGroup(placement: .topBarTrailing) {
                 if showsConversationToolbar {
                     if let current, state.isPendingNewChat(current.id) {
@@ -3661,8 +3676,9 @@ struct MemberInformation: View {
                     Text(bot.displayName(chinese: p.chinese))
                         .font(phone ? .title3.weight(.semibold) : .system(size: 15.5, weight: .semibold))
                         .foregroundStyle(SkiffTheme.ink)
-                        .fixedSize(horizontal: false, vertical: true)
+                        .lineLimit(1)
                         .accessibilityIdentifier("skiff-member-name")
+                    if let hosts = state.hosts { PaiStatus(hosts: hosts, id: bot.id) }
                     Spacer(minLength: 4)
                     if bot.deleting_at != nil {
                         Text(p.text("删除中…", "Deleting…"))

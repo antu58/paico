@@ -3200,7 +3200,6 @@ button.local-file-card:focus-visible { outline: 2px solid var(--accent); outline
   .mobile-list-button { width: 44px; height: 44px; }
   .topbar-actions .icon-button { width: 44px; height: 44px; }
   .compact-chat-heading .session-select { min-height: 44px; }
-  .compact-chat-heading .chat-heading { margin-right: 4px; }
   .login-screen { padding: max(12px, env(safe-area-inset-top)) 16px 12px; }
   .login-language > .secondary { min-height: 44px; }
   .login-language-menu button, .language-options button { min-height: 44px; }
@@ -3567,7 +3566,8 @@ dialog.device-terminal-dialog { width:min(860px,calc(100vw - 28px)); }
   .session-tab:not(.active, :hover, :focus-within) .session-tab-close { opacity: 0; }
 }
 .session-tab-close:hover { color: var(--text); background: var(--session-tab-close-hover); }
-.titlebar-current-member { color: var(--text); font-size: 13px; font-weight: 550; padding: 0 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.titlebar-current-member { display: flex; align-items: center; gap: 5px; max-width: 25%; min-width: 0; color: var(--text); font-size: 13px; font-weight: 550; padding-inline: 6px; }
+.titlebar-current-member > :first-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 @media (min-width: 768px) {
   .app-shell { --titlebar-leading-width: calc(var(--rail-width) + var(--sidebar-width)); }
   .app-shell:is(.profile-shell,.content-shell) { --titlebar-leading-width: auto; }
@@ -4220,15 +4220,17 @@ button.runtime-title:hover { color:var(--text); }
   /* The title and subtitle share one full-height switcher hit area. */
   .compact-chat-heading {
     display: grid;
-    grid-template-columns: 44px minmax(0, 1fr) auto;
+    grid-template-columns: auto minmax(0, 1fr) auto;
     grid-template-rows: 44px;
     align-content: center;
     column-gap: 4px;
   }
-  .compact-chat-heading .mobile-list-button { grid-area: 1 / 1; }
+  .compact-chat-heading .chat-navigation { grid-area: 1 / 1; display: flex; align-items: center; gap: 2px; }
+  .compact-chat-heading .chat-navigation .icon-button { width: 44px; height: 44px; }
   .compact-chat-heading .chat-heading {
     grid-area: 1 / 2;
-    padding-right: 16px;
+    padding-inline: 16px;
+    justify-content: center;
     max-width: none;
     flex-direction: row;
     align-items: center;
@@ -4416,8 +4418,8 @@ button.runtime-title:hover { color:var(--text); }
 .memory-change { display: block; margin-bottom: 12px; font-size: 12px; color: var(--muted); }
 .member-profile-text { flex: 1; min-width: 0; }
 .member-profile-heading { display: flex; align-items: center; gap: 6px; }
-.member-profile-heading strong { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.member-profile-heading .icon-button { flex: none; }
+.member-profile-heading strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.member-profile-heading .icon-button { flex: none; margin-inline-start: auto; }
 .member-profile-text p { margin: 3px 0 0; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; white-space: pre-wrap; }
 .member-summary-count { display:block; text-align:right; color:var(--muted); }
 
@@ -5145,7 +5147,7 @@ button.timeline-row:is(:hover,:focus-visible) strong { color:var(--accent-text);
 .phone-pai .panel-scroll { padding-top: 16px; }
 .phone-pai :is(.member-profile, .pai-config) { background: var(--profile-card); border-radius: 16px; padding: 0 16px; border: 0; }
 .phone-pai .member-avatar-field { margin: 0; padding: 14px 0; }
-.phone-pai .member-profile-heading strong { white-space: normal; overflow-wrap: anywhere; font-size: 20px; }
+.phone-pai .member-profile-heading strong { font-size: 20px; }
 .phone-pai .member-profile-text p { font-size: 14px; line-height: 1.45; margin: 0; }
 .phone-pai .memory-change { display: flex; align-items: center; gap: 6px; margin: 0; min-height: 45px; font-size: 13px; border-top: 1px solid var(--profile-separator); }
 .phone-pai .memory-change span { margin-left: auto; text-align: right; }
