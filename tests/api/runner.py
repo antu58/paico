@@ -66,10 +66,10 @@ def contracts():
     source = (ROOT / 'server/main.go').read_text(encoding='utf-8')
     routes = set(re.findall(r'add\("(\w+)", (?:base\+"|"/api/v1)(/[^"]+)"', source))
     for method, paths in {
-        'GET': ['/nodes/{nodeId}', '/mcp-servers', '/bots/{id}/skills', '/workspace/delta', '/workspace', '/bots/{id}/connectors', '/bots/{id}/memory', '/sessions/{id}/messages', '/tasks',
+        'GET': ['/search', '/nodes/{nodeId}', '/mcp-servers', '/bots/{id}/skills', '/workspace/delta', '/workspace', '/bots/{id}/connectors', '/bots/{id}/memory', '/sessions/{id}/messages', '/tasks',
                 '/workers', '/workers/{id}', '/nodes', '/collaborations', '/schedules',
                 '/me/memory-upkeep', '/secrets', '/bots/{id}/sessions'],
-        'POST': ['/nodes/register-device', '/nodes/{nodeId}/update', '/mcp-servers', '/bots/{id}/skills', '/bots/{id}/sessions', '/bots/{id}/chat', '/sessions/{id}/stop',
+        'POST': ['/tasks', '/tasks/{id}/start', '/tasks/{id}/reopen', '/nodes/register-device', '/nodes/{nodeId}/update', '/mcp-servers', '/bots/{id}/skills', '/bots/{id}/sessions', '/bots/{id}/chat', '/sessions/{id}/stop',
                  '/bots/first', '/bots/{id}/connectors', '/webhooks/inbound/{publicId}',
                  '/sessions/{id}/approvals/{approval}',
                  '/bots/{id}/workers', '/workers/{id}/cancel', '/collaborations/{id}/cancel',
@@ -84,7 +84,7 @@ def contracts():
         path == '/bots/{id}/memory' and method != 'GET' for method, path in routes),
         '开源宿主契约不允许云管理或记忆写入')
     require(all(fragment in source for fragment in (
-        '"projects"', '"bots"', '"skills"', 'add("PATCH", path+"/{id}", "update_"', 'add("POST", path, "create_"', 'add("GET", path+"/{id}", "get_"',
+        '"bots"', '"skills"', 'add("PATCH", path+"/{id}", "update_"', 'add("POST", path, "create_"', 'add("GET", path+"/{id}", "get_"',
         'add("DELETE", path+"/{id}", "delete_"', '"/notifications/stream"'))
         and 'event-subscriptions' not in source, '资源契约已变化')
 

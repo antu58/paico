@@ -26,9 +26,8 @@ def check_sessions():
 
 def sessions_for(owner, other, node):
     base = "/api/v1"
-    project = owner.request(base+"/projects","POST",{"name":"Chat fixture","description":"Verify ordinary chat session behavior"},201)["id"]
-    bot = owner.request(base + "/bots", "POST", {"host_node_id":node,"name": "Ordinary Chat Fixture", "project_id":project}, 201)["id"]
-    bot2 = owner.request(base + "/bots", "POST", {"host_node_id":node,"name": "Other Pai","project_id":project}, 201)["id"]
+    bot = owner.request(base + "/bots", "POST", {"host_node_id":node,"name": "Ordinary Chat Fixture"}, 201)["id"]
+    bot2 = owner.request(base + "/bots", "POST", {"host_node_id":node,"name": "Other Pai"}, 201)["id"]
     bot_path = f"/api/v1/bots/{bot}"
     bot2_path = f"/api/v1/bots/{bot2}"
     sessions = bot_path + "/sessions"
@@ -94,7 +93,6 @@ def sessions_for(owner, other, node):
     finally:
         owner.request(bot_path, "DELETE", expected=204)
         owner.request(bot2_path, "DELETE", expected=204)
-        owner.request(base + "/projects/" + project, "DELETE", expected=204)
 
 
 if __name__ == "__main__":

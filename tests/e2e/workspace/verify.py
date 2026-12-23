@@ -58,12 +58,12 @@ def verify(owner, other, node):
     assert len(bots) == 1 and bots[0]["kind"] == "secretary"
     secretary = bots[0]["id"]
     snapshot=request("/workspace")
-    assert set(snapshot)>={"bots","projects","groups","skills","nodes","workers","sessions","tasks"}
+    assert set(snapshot)>={"bots","skills","nodes","workers","sessions","tasks"}
     assert "connectors" not in snapshot and "connectors" in snapshot["bots"][0]
     assert snapshot["bots"][0]["id"] == secretary and "memory" not in snapshot["bots"][0] and snapshot["bots"][0]["skill_ids"]
     assert snapshot["onboarding"]["stage"] == "complete" and created["bot"]["id"] == secretary
     assert not other.request(BASE+"/workspace")["bots"]
-    assert snapshot["projects"] == [] and snapshot["groups"] == []
+    assert snapshot["tasks"] == [] and not {"projects","groups"}.intersection(snapshot)
     welcome, = snapshot["sessions"]
     assert welcome["bot_id"] == secretary and welcome["title"] in {"欢迎使用派派协作", "Welcome to PaiCo"}
     assert welcome["status"] == "idle" and welcome["active_turn_id"] is None and welcome["unread_count"] == 1
@@ -91,26 +91,34 @@ def verify(owner, other, node):
     request("/bots/" + secretary, "DELETE", expected=409)
     member = request("/bots", "POST", {"host_node_id":node,"name": "独立开发派派", "description": "开发和文档"}, 201)
     peer = request("/bots", "POST", {"host_node_id":node,"name": "独立测试派派", "description": "测试与验收"}, 201)
-    request("/projects", "POST", {"description": "a"}, 400)
+    request("/tasks", "POST", {"description": "a"}, 400)
+    assert member["kind"] == peer["kind"] == "member"
     check("OIDC user isolation, protected secretary, independent members")
 
-    p1 = request("/projects", "POST", {"name":"独立项目 A"}, 201)
-    p2 = request("/projects", "POST", {"name":"独立项目 B"}, 201)
-    assert "node_ids" not in p1
     assert len(request("/bots")) == 3
-    changed = request("/projects/"+p1["id"],"PATCH",{"name":"项目 A 改名","context_note":"# 共享信息"})
-    assert changed["code"] == p1["code"] and changed["context_note"] == "# 共享信息"
-    request("/projects/"+p1["id"]+"/nodes","POST",{"node_id":"unregistered"},(403,404,405))
-    request("/projects/"+p1["id"]+"/nodes/unregistered","DELETE",expected=(403,404,405))
-    other.request(BASE+"/projects/"+p1["id"],expected=404)
+    body = {"title": "复核 🌿 Release", "description": "交付清单", "client_request_id": secrets.token_hex(12)}
+    task = request("/tasks", "POST", body, 201)
+    assert not task["bot_id"] and not task["session_id"]
+    assert request("/tasks", "POST", body, 201) == task
+    request("/tasks", "POST", {**body, "title":"changed"}, 409)
+    path = "/tasks/" + task["id"]
+    version = {"expected_version": task["version"]}
+    started = request(path + "/start", "POST", version)
+    request(path, "PATCH", {**version, "title":"stale"}, 409)
+    closed = request(path, "PATCH", {"status":"done", "expected_version":started["version"]})
+    assert not request("/tasks?task_id=" + task["id"])["tasks"]
+    search = "/search?scope=tasks&q=" + task["code"].lower()
+    hit, = request(search)["tasks"]
+    assert hit["id"] == task["id"] and hit["status"] == "done"
+    assert not other.request(BASE+search)["tasks"]
+    assert not other.request(BASE+"/tasks?status=all&task_id="+task["id"])["tasks"]
+    opened = request(path + "/reopen", "POST", {"expected_version":closed["version"]})
+    assert opened["code"] == task["code"] and opened["epoch"] == closed["epoch"] + 1
+    request(path, "PATCH", {"status":"canceled", "expected_version":opened["version"]})
     other.request(BASE+"/bots/"+member["id"]+"/memory",expected=404)
-    g = request("/project-groups", "POST", {"name":"测试项目组","project_ids":[p1["id"],p2["id"]]},201)
-    assert set(g["project_ids"]) == {p1["id"], p2["id"]}
     lookup = request("/bots/"+member["id"]+"/collaborators")
     assert lookup["resolved_scope"] == "global" and peer["id"] in {b["bot_id"] for b in lookup["items"]}
-    request("/project-groups/"+g["id"],"DELETE",expected=204)
-    assert request("/projects/"+p1["id"])["group_id"] is None
-    check("independent projects, immutable codes, account lookup, obsolete node binding rejected")
+    check("permanent codes, retry, stale edit, history, reopen and account isolation")
 
     member_api = "/bots/" + member["id"]
     sid = request(member_api + "/sessions", "POST", {"title": "本机验收"}, 201)["id"]
@@ -155,26 +163,24 @@ def verify(owner, other, node):
             process.terminate()
             process.wait(timeout=10)
 
-    project_path = "/projects/" + p1["id"]
-    task = request("/tasks", "POST", {"project_id": p1["id"], "title": "确认验收", "status": "doing"}, 201)
+    task = request("/tasks", "POST", {"title": "确认验收", "status": "doing"}, 201)
     connectors = "/bots/" + member["id"] + "/connectors"
     request(connectors, "POST", {"name": "Unconfigured", "enabled": True}, 400)
     connector = request(connectors, "POST", {"name": "Unconfigured", "enabled": False}, 201)
     path = connectors + "/" + connector["id"]
     assert request(path + "/status")["status"] == "disabled"
     request(path, "DELETE", expected=204)
-    request(project_path, "DELETE", expected=409)
-    assert request("/tasks/" + task["id"], "PATCH", {"status": "canceled"})["status"] == "canceled"
-    request(project_path, "DELETE", expected=204)
+    assert request("/tasks/" + task["id"], "PATCH", {"status": "canceled", "expected_version": task["version"]})["status"] == "canceled"
     assert request(member_api)["id"] == member["id"]
     request("/sessions/"+sid+"/messages")
     retained, = request("/tasks?status=canceled&task_id=" + task["id"])["tasks"]
-    assert retained["status"] == "canceled" and not retained["project_id"] and retained["code"] == task["code"]
+    assert retained["status"] == "canceled" and not retained["bot_id"] and not retained["session_id"] and retained["code"] == task["code"]
     request(member_api, "DELETE", expected=409)  # The worker did not close its parent task.
-    request("/tasks/" + result["task_id"], "PATCH", {"status": "done"})
+    parent, = request("/tasks?task_id=" + result["task_id"])["tasks"]
+    request("/tasks/" + result["task_id"], "PATCH", {"status": "done", "expected_version":parent["version"]})
     request(member_api, "DELETE", expected=204)
     request("/sessions/"+sid+"/messages",expected=404)
-    check("project deletion retains independent members and sessions; member deletion removes its sessions")
+    check("task cancellation retains independent members and sessions; member deletion removes its sessions")
     print("All personal workspace gateway checks passed.",flush=True)
 
 if __name__=="__main__":
