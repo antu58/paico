@@ -9,7 +9,7 @@ export type UsageDays = typeof periods[number];
 export type ModelUsage = { model: string; chat: number; execution: number };
 export type UsageSource = {
   canRead: () => boolean;
-  summary: (signal: AbortSignal) => Promise<{ used: number; limit: number } | null>;
+  summary: (signal: AbortSignal) => Promise<{ used: number; limit: number | null } | null>;
   breakdown: (days: UsageDays, signal: AbortSignal) => Promise<ModelUsage[] | null>;
 };
 
@@ -73,7 +73,7 @@ let nextSession = 0;
 export function createUsageSession(source: UsageSource) {
   const summary = resource(source.canRead, async signal => {
     const data = await source.summary(signal);
-    return data && { used: count(data.used), limit: count(data.limit) };
+    return data && { used: count(data.used), limit: data.limit === null ? null : count(data.limit) };
   });
   const details = periods.map(days => resource(source.canRead, async signal => totals(await source.breakdown(days, signal))));
   const all = [summary, ...details];
@@ -102,8 +102,8 @@ function UsageCard({ session, lang }: Props) {
   const subtitle = summary === undefined ? (zh ? "加载中…" : "Loading…")
     : summary === "error" ? (zh ? "暂时无法加载" : "Usage unavailable")
     : summary === null ? (zh ? "暂无用量数据" : "No usage data")
-    : zh ? `累计已用 ${format(summary.used)} / 额度 ${format(summary.limit)}`
-    : `All-time used ${format(summary.used)} / Limit ${format(summary.limit)}`;
+    : (zh ? "累计已用 " : "All-time used ") + format(summary.used)
+      + (summary.limit === null ? "" : (zh ? " / 额度 " : " / Limit ") + format(summary.limit));
   return <>
     <div className="profile-card usage-card">
       <button type="button" className="profile-item" aria-haspopup="dialog" onClick={() => setOpen(true)}>

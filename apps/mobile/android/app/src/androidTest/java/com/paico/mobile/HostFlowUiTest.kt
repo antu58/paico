@@ -325,7 +325,7 @@ class HostFlowUiTest {
     @Test fun settingsRevokeExtensionsWithoutRedirectingFiles() {
         var grant = true
         val model = settingsModel({ grant }, HostExtensions(mapOf(
-            HostSlot.Account to { Text("账号示例") }, HostSlot.Destinations to { Text("目标示例") }
+            HostSlot.Account to { Text("账号示例") }
         )))
         val wide = InstrumentationRegistry.getArguments().getString("viewport") == "tablet"
         render(model) { if (wide) TabletSettingsDialog(model) {} else MeScreen(model) }

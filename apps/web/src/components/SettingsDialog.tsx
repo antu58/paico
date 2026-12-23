@@ -3,6 +3,7 @@ import { ArrowDownCircle, ChevronRight, Info, Laptop, Settings2, Globe, SunMoon,
 import { desktop } from "../desktop";
 import type { Lang, LanguagePreference, Theme } from "../preferences";
 import type { Account } from "../api/models";
+import {HostExtension,type HostExtensions} from "./HostExtensions";
 import { Modal } from "./ui";
 import { languageLabel } from "./LanguageOptions";
 import { Updates } from "./Updates";
@@ -28,6 +29,7 @@ type Props = {
   accountEmail?: string;
   openAccount?: () => void;
   avatarUrl?: string | null;
+  hostSlots?:HostExtensions;
   extensionEntries?: React.ReactNode;
   offline?: boolean;
 };

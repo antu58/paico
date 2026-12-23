@@ -1770,6 +1770,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     }
   };
   const profileProps = {
+    hostSlots:api.hosts ? hostExtensions(api.hosts) : undefined,
     lang, preview: api.mode === "preview", language, theme, setTheme, regionBusy,
     setLanguage: (value: typeof language) => void saveLanguage(value==="system"?null:value==="zh"?"zh-CN":"en-US"),
     account: state.account, accountName: accountProfile?.name ?? state.account.name,

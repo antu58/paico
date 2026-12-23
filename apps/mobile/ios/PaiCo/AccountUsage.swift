@@ -7,7 +7,8 @@ import SwiftUI
     enum Period: Int, CaseIterable { case today = 1, week = 7, month = 30 }
 
     struct Summary {
-        let used, limit: Int64
+        let used: Int64
+        let limit: Int64?
     }
 
     struct Report {
@@ -123,7 +124,7 @@ struct AccountUsageCard: View {
         case .success(nil): p.text("暂无用量数据", "No usage data")
         case .success(let value?):
             p.text("累计已用 ", "All-time used ") + value.used.formatted(.number.locale(p.locale))
-                + p.text(" / 额度 ", " / Limit ") + value.limit.formatted(.number.locale(p.locale))
+                + (value.limit.map { p.text(" / 额度 ", " / Limit ") + $0.formatted(.number.locale(p.locale)) } ?? "")
         }
     }
 

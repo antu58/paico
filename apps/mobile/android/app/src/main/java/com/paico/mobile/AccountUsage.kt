@@ -26,8 +26,8 @@ import java.text.NumberFormat
 import java.util.Locale
 import kotlinx.coroutines.*
 
-internal data class UsageAllowance(val used: Long, val limit: Long) {
-    init { require(used >= 0 && limit >= 0) }
+internal data class UsageAllowance(val used: Long, val limit: Long?) {
+    init { require(used >= 0 && (limit == null || limit >= 0)) }
 }
 
 internal data class PeriodUsage(val chat: Long, val execution: Long, val models: Map<String, Long>) {
@@ -101,8 +101,8 @@ internal fun AccountUsageCard(
             val value = summary.result?.getOrNull()
             val caption = if (value == null) status(model, summary.result, live) else {
                 val used = numbers.format(value.used)
-                val limit = numbers.format(value.limit)
-                model.t("累计已用 $used / 额度 $limit", "All-time used $used / Limit $limit")
+                model.t("累计已用 $used", "All-time used $used") +
+                    (value.limit?.let { model.t(" / 额度 ", " / Limit ") + numbers.format(it) } ?: "")
             }
             ProfileCard {
                 Row(Modifier.fillMaxWidth().testTag("account-usage").clickable(role = Role.Button) { days = 1 }
