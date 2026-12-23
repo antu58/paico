@@ -178,6 +178,78 @@ enum HostExample {
         XCTAssertEqual(workspace.current?.bots.count, 1)
     }
 
+    func testStableDisplayDuringReconnect() async throws {
+        let hosts = Sample.connected()
+        var reads = 0, mounts = 0
+        let registry = HostExtensions(workspace: hosts, registered: [
+            .accountExtensions: { _ in AnyView(Text("Usage").task { reads += 1 }) },
+            .fileDestinations: { _ in AnyView(Text("Upload")) }
+        ])
+        struct Screen: View {
+            let registry: HostExtensions
+            let appeared: () -> Void
+            var body: some View {
+                VStack {
+                    HostOrigin(hosts: registry.workspace, id: HostExample.bot).onAppear(perform: appeared)
+                    registry.view(.accountExtensions)
+                }
+            }
+        }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        defer { window.isHidden = true }
+        func publish(_ online: Bool, granted: Bool = true) async throws {
+            var page = Sample.page(kind: "cloud", online: online)
+            var setup = page["onboarding"] as! [String: Any]
+            setup["extensions"] = ["account_extensions": granted, "file_destinations": true]
+            page["onboarding"] = setup
+            try await hosts.refresh { _ in MockProtocol.json(page) }
+        }
+        try await publish(false)
+        window.rootViewController = UIHostingController(rootView: Screen(registry: registry) { mounts += 1 }
+            .environmentObject(Preferences(defaults: SkiffStorage(mode: .isolatedFresh).defaults)))
+        window.isHidden = false
+        for online in [false, true] {
+            try await publish(online)
+            for signals in Array(repeating: [NotificationSignal.disconnected, .ready], count: 3)
+                + [[try Sample.event("node.updated")], [try Sample.event("profile.updated")]] {
+                for signal in signals {
+                    _ = hosts.receive(signal, from: Sample.account)
+                    try await Task.sleep(for: .milliseconds(60))
+                    XCTAssertEqual(hosts.baseline?.bots[Sample.bot]?.host_online, online)
+                    XCTAssertNotNil(registry.view(.accountExtensions))
+                    XCTAssertNil(registry.view(.fileDestinations))
+                    XCTAssertNil(hosts.current)
+                    XCTAssertNil(hosts.memoryScope(botID: Sample.bot))
+                    XCTAssertFalse(hosts.canChat(Sample.bot))
+                }
+                try await publish(online)
+                XCTAssertNotNil(registry.view(.fileDestinations))
+                try await hosts.refresh { _ in MockProtocol.json(["host_schema_version": 1, "cursor": "next"]) }
+                try await Task.sleep(for: .milliseconds(60))
+                XCTAssertEqual(reads, 1)
+                XCTAssertEqual(mounts, 1)
+            }
+        }
+        try await publish(true, granted: false)
+        XCTAssertNil(registry.view(.accountExtensions))
+        try await publish(true)
+        _ = hosts.receive(try Sample.event("node.deleted", id: "desk"), from: Sample.account)
+        XCTAssertNil(hosts.baseline)
+        XCTAssertNil(registry.view(.accountExtensions))
+        try await publish(true)
+        do {
+            try await hosts.refresh { _ in throw SkiffError.http(403, "denied") }
+            XCTFail("Forbidden workspace was accepted")
+        } catch SkiffError.http(403, _) {}
+        XCTAssertNil(hosts.baseline)
+        try await publish(true)
+        hosts.reset(.init(origin: Gateway.local, userID: "owner", authEpoch: UUID()))
+        XCTAssertNil(hosts.baseline)
+        hosts.reset(nil)
+        XCTAssertNil(registry.view(.accountExtensions))
+    }
+
     func testLandingKeepsLastPageButNotPermissionsDuringReconnect() async throws {
         let workspace = Sample.connected()
         try await workspace.refresh { _ in MockProtocol.json(Sample.first) }

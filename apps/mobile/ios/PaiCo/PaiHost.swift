@@ -4,13 +4,15 @@ struct PaiHostLabel: View {
     @EnvironmentObject private var p: Preferences
     let host: String
     let online: Bool
+    var stale = false
 
     var body: some View {
         HStack(spacing: 5) {
             Text(p.text("来自 \(host)", "From \(host)")).lineLimit(1)
-            Circle().fill(online ? ProfileStyle.verified : SkiffTheme.muted)
+            Circle().fill(online && !stale ? ProfileStyle.verified : SkiffTheme.muted)
                 .frame(width: 7, height: 7).accessibilityHidden(true)
-            Text(online ? p.text("在线", "Online") : p.text("离线", "Offline")).layoutPriority(1)
+            Text(online && stale ? p.text("上次在线", "Last seen online") :
+                 online ? p.text("在线", "Online") : p.text("离线", "Offline")).layoutPriority(1)
         }
         .font(.caption).foregroundStyle(SkiffTheme.muted)
         .accessibilityElement(children: .combine)
@@ -153,9 +155,9 @@ struct HostOrigin: View {
     let id: String
 
     var body: some View {
-        if let snapshot = hosts.current, let pai = snapshot.bots[id], let host = snapshot.nodes[pai.host_node_id] {
+        if let snapshot = hosts.baseline, let pai = snapshot.bots[id], let host = snapshot.nodes[pai.host_node_id] {
             HStack(spacing: 6) {
-                PaiHostLabel(host: host.displayName, online: pai.host_online)
+                PaiHostLabel(host: host.displayName, online: pai.host_online, stale: hosts.current == nil)
                 if pai.host_online, !pai.online {
                     Text(p.text("暂不可用", "Unavailable")).font(.caption).foregroundStyle(SkiffTheme.muted)
                 }

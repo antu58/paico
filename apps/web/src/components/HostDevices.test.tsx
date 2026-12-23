@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
-import { act } from "react";
+import { act, useEffect } from "react";
+import { HostOrigin } from "./HostProfile";
+import { HostExtension } from "./HostExtensions";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import http from "../../../../packages/protocol/testdata/host-v1/http.json";
@@ -41,6 +43,71 @@ beforeEach(()=>{
 });
 
 const desk = http.complete.body.nodes[0];
+
+it("keeps the origin and account read mounted without retaining live access",()=>{
+  const read = vi.fn();
+  function Account() {
+    useEffect(()=>{ read(); },[]);
+    return <output>Usage</output>;
+  }
+  const registered = {"account.extensions":Account,"file.destinations":()=> <select/>};
+  const id = "b".repeat(32);
+  const page = (online:boolean, grant=true)=>publish({
+    host_schema_version:1,cursor:"same",
+    nodes:[{...desk,owned:true,online,host_ready:online,capabilities:{memory_read:true}}],
+    bots:[{id,host_node_id:desk.node_id,host_epoch:1,host_online:online,online,chat:null,
+      availability:online?"ready":"host_offline",effective_chat:null}],
+    onboarding:{...http.complete.body.onboarding,first_bot_id:id,ready_host_node_ids:online?[desk.node_id]:[],
+      extensions:{account_extensions:grant,file_destinations:true}},
+  });
+  page(false);
+  act(()=>root.render(<>
+    <HostOrigin id={id} lang="en"/>
+    <HostExtension slot="account.extensions" extensions={{sync,registered}} lang="en"/>
+    <HostExtension slot="file.destinations" extensions={{sync,registered}} lang="en"/>
+  </>));
+  const row=document.querySelector(".pai-origin"), account=document.querySelector("output");
+  expect(row).not.toBeNull();
+  expect(account).not.toBeNull();
+  const stale=()=>{
+    expect(sync.confirmed).toBeUndefined();
+    expect(sync.memory(id)).toBeUndefined();
+    expect(document.querySelector("select")).toBeNull();
+    expect(document.querySelector(".pai-origin")).toBe(row);
+    expect(row?.textContent).not.toContain("Checking");
+    expect(row?.querySelector("[data-online=true]")).toBeNull();
+    expect(document.querySelector("output")).toBe(account);
+  };
+  for(const online of [false,true]){
+    page(online);
+    for(const type of [null,null,null,"node.updated","profile.updated"]){
+      if(type) act(()=>sync.event({type,resource_id:desk.node_id}));
+      else {
+        act(()=>sync.connection(false));
+        stale();
+        act(()=>sync.connection(true));
+      }
+      stale();
+      page(online);
+      const batch=sync.begin();
+      act(()=>batch.publish(batch.decode({host_schema_version:1,cursor:"delta"},true)));
+      expect(document.querySelector("select")).not.toBeNull();
+      expect(!!sync.memory(id)).toBe(online);
+      expect(document.querySelector(".pai-origin")).toBe(row);
+      expect(document.querySelector("output")).toBe(account);
+      expect(read).toHaveBeenCalledTimes(1);
+    }
+  }
+  page(true,false);
+  expect(document.querySelector("output")).toBeNull();
+  page(true);
+  act(()=>sync.event({type:"node.deleted",resource_id:desk.node_id}));
+  expect(document.querySelector(".pai-origin,output")).toBeNull();
+  page(true);
+  act(()=>sync.reset());
+  expect(sync.snapshot).toBeUndefined();
+  expect(document.querySelector(".pai-origin,output")).toBeNull();
+});
 function renderDevice(node: Partial<Node>, mutate = vi.fn(async()=>true)) {
   const state = previewSeed();
   const view: Node = {node_id:desk.node_id,device_type:"desktop",type:"device",name:desk.name,owned:true,

@@ -29,6 +29,8 @@ python3 tests/run.py e2e/lifeline/beta-lifeline-smoke.mjs --case C1 --dry-run
 
 ## Host v1
 
+宿主展示与撤权（#764）：Web / Electron 选 `HostDevices.test.tsx -t "keeps the origin"`、`hostSnapshot.test.ts`；Apple 选 `HostWorkspaceTests/testStableDisplayDuringReconnect`；Android 选 `HostSyncTest.stableDisplayDuringReconnect`、`HostClientTest.modelWriteBoundToVersionAndLiveCatalog`。同一账号分别以在线、离线投影回放三轮断连、ready、宿主事件及缺域增量；来源行和只读账号槽不重挂，断流不得读记忆、写配置或沿用旧代授权。删除、拒绝访问、退出或换号立即清除。
+
 设备入口与首建预览选测 Web 的 `HostSetup.test.tsx`、`HostDevices.test.tsx`、`HostAcquisition.test.tsx`、`App.test.tsx -t "authorized list banner|routes the list action|empty device list"`，以及下方宿主 v1 的双端浏览器脚本、Apple `HostSetupTests` 和 Android `HostAccessUiTest`、`HostFlowUiTest`。对照默认构建和静态注册的测试行，核对引导第三行、列表末尾、空态、滚动、撤权和切号。首建只展示静态预览，未选图提交不带照片。
 
 四段选模：独占 PostgreSQL 16 和 Node 24 下运行 `go test -race -count=1 ./server ./node-runner -run '^Test(HostModelSelection|HostManagedModelSelection|ModelCatalogArguments|OpenCodeProviderCatalog|PiDualProviderLoopback)$'`。设置 `PAICO_TEST_PI` 为独立 Pi ≥ 1.11.0 可执行文件绝对路径，验证同一临时目录两个合成供应商的同名模型、不同思考档位在对话和任务中均命中对应回环凭据；未设置会跳过。另用隔离托管工具箱的 `PAICO_TEST_CHAT_STATE` 跑 `TestHostChatInstalled` 核验原生工具拒绝。

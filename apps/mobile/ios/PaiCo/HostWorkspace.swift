@@ -299,7 +299,7 @@ struct HostPage: Decodable {
 
     private(set) var account: AccountScope?
     private(set) var cursor: String?
-    // Display only. Actions, memory and extensions must always use current.
+    // Display only, including the read-only account surface. All capabilities require current.
     private(set) var baseline: HostSnapshot?
     private(set) var readFailed = false
     private var projection = UUID()
@@ -332,8 +332,15 @@ struct HostPage: Decodable {
     var hasConfiguredHost: Bool { baseline?.onboarding.ever_configured == true }
     var current: HostSnapshot? { connection != nil && !forceDomains ? baseline : nil }
 
-    func reset(_ account: AccountScope?) {
+    private func clearProjection() {
         cancelAcquisition()
+        baseline = nil
+        cursor = nil
+        uploadTarget = nil
+    }
+
+    func reset(_ account: AccountScope?) {
+        clearProjection()
         self.account = account
         modelWriter = nil
         selectedHost = nil
@@ -344,9 +351,8 @@ struct HostPage: Decodable {
         checking = false
         syncing = nil
         readingProjection = false
-        baseline = nil
         readFailed = false
-        cursor = nil
+
         disconnect()
     }
 
@@ -463,9 +469,10 @@ struct HostPage: Decodable {
                 return false
             case "bot.created":
                 if awaitingFirst { cursor = nil }
-            case "node.deleted" where event.resource_id == acquisition?.target:
-                cancelAcquisition()
-            case "node.registered", "node.updated", "node.deleted", "node.agent.updated",
+            case "node.deleted":
+                if baseline?.nodes[event.resource_id] != nil { clearProjection() }
+                else if event.resource_id == acquisition?.target { cancelAcquisition() }
+            case "node.registered", "node.updated", "node.agent.updated",
                  "bot.updated", "bot.deleted", "profile.updated":
                 break
             case "canvas.updated", "session.updated", "message.created", "task.updated", "worker.updated", "question.updated",
@@ -514,6 +521,7 @@ struct HostPage: Decodable {
                 try Task.checkCancellation()
             } catch {
                 guard owner == account, ticket == generation else { continue }
+                if case SkiffError.http(let status, _) = error, status == 401 || status == 403 { clearProjection() }
                 invalidate()
                 if !Task.isCancelled { readFailed = true }
                 throw error
@@ -593,9 +601,10 @@ struct HostPage: Decodable {
     }
 
     func view(_ slot: HostSlot, nodeID: String? = nil) -> AnyView? {
-        guard let build = registered[slot], let account = workspace.account, let current = workspace.current,
-              current.onboarding.extensions?.permits(slot) == true else { return nil }
-        let node = nodeID.flatMap { current.nodes[$0] }
+        guard let build = registered[slot], let account = workspace.account,
+              let page = slot == .accountExtensions ? workspace.baseline : workspace.current,
+              page.onboarding.extensions?.permits(slot) == true else { return nil }
+        let node = nodeID.flatMap { page.nodes[$0] }
         if slot == .nodeDetail {
             guard let node, node.host_attached, node.device_type == "cloud", node.owned == true else { return nil }
         }

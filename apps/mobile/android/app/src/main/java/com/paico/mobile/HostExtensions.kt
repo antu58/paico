@@ -46,6 +46,8 @@ internal class HostExtensions(
         return managedAgents?.invoke(node)
     }
 
-    fun resolve(slot: HostSlot, sync: HostSync): (@Composable () -> Unit)? =
-        registered[slot]?.takeIf { sync.current?.onboarding?.extensions?.contains(slot) == true }
+    fun resolve(slot: HostSlot, sync: HostSync): (@Composable () -> Unit)? {
+        val page = if (slot == HostSlot.Account) sync.baseline else sync.current
+        return registered[slot]?.takeIf { page?.onboarding?.extensions?.contains(slot) == true }
+    }
 }

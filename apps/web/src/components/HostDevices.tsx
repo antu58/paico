@@ -18,6 +18,11 @@ export function useHostDevices(enabled = true) {
   return useSyncExternalStore(sync?.observe ?? idle, () => sync?.confirmed, () => undefined);
 }
 
+export function useHostBaseline() {
+  const sync = api.hosts;
+  return useSyncExternalStore(sync?.observe ?? idle, () => sync?.snapshot, () => undefined);
+}
+
 export function hostDeviceName(node: Node, lang: Lang) {
   const zh = lang === "zh";
   return node.alias?.trim() || node.name?.trim() || (node.device_type === "cloud" ? (zh ? "云电脑" : "Cloud Computer")
