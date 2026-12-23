@@ -1323,7 +1323,12 @@ final class PaiCoUITests: XCTestCase {
             XCTAssertTrue(filter.waitForExistence(timeout: 8))
             let label = zh ? "派派" : "Pai"
             let value = zh ? "全部派派" : "All Pais"
-            XCTAssertTrue(filter.label == label && (filter.value as? String) == value || filter.label == label + ", " + value)
+            let title = filter.label.replacingOccurrences(of: "、", with: ", ")
+            if title == label {
+                XCTAssertEqual(filter.value as? String, value)
+            } else {
+                XCTAssertEqual(title, label + ", " + value)
+            }
             screenshot("Pai search filter " + suffix)
             app.buttons["skiff-search-apply"].tap()
             if phone {
