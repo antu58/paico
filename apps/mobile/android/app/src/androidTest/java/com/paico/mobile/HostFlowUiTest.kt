@@ -1,6 +1,14 @@
 package com.paico.mobile
 
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.ui.Modifier
+import androidx.lifecycle.viewModelScope
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
+import kotlinx.coroutines.CompletableDeferred
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.material3.Text
@@ -167,26 +175,158 @@ class HostFlowUiTest {
         assertEquals(emptyList<String>(), legacyRequests)
     }
 
-    @Test fun settingsRevokeExtensionsWithoutRedirectingFiles() {
+    private fun settingsModel(grant: () -> Boolean, extensions: HostExtensions): AppModel {
         val snapshot = InstrumentationRegistry.getInstrumentation().context.assets.open("http.json").reader().use {
             JsonParser.parseReader(it).asJsonObject.obj("complete")!!.obj("body")!!
         }
-        var grant = true
         val preview = PreviewEndpoint(false)
         val endpoint = object : Endpoint by preview {
             override suspend fun request(path: String, method: String, body: JsonObject?): JsonElement {
                 if (path.substringBefore('?') !in setOf("/api/v1/workspace", "/api/v1/workspace/delta"))
                     return preview.request(path, method, body)
                 return snapshot.deepCopy().apply {
-                    obj("onboarding")!!.add("extensions", json("account_extensions" to grant, "file_destinations" to grant))
+                    obj("onboarding")!!.add("extensions", json("account_extensions" to grant(), "file_destinations" to grant()))
                 }
             }
         }
-        val model = restoredModel(endpoint, HostExtensions(mapOf(
-            HostSlot.Account to { Text("账号示例") }, HostSlot.Destinations to { Text("目标示例") }
-        )))
+        val model = restoredModel(endpoint, extensions)
         connect()
         compose.waitUntil(10_000) { model.hosts?.sync?.current != null }
+        return model
+    }
+
+    @Test fun accountUsage() {
+        val live = mutableStateOf(true)
+        var revision = 0L
+        lateinit var store: AccountUsageStore
+        val mounted = mutableStateOf(true)
+        val large = mutableStateOf(false)
+        val first = CompletableDeferred<UsageAllowance>()
+        val week = CompletableDeferred<PeriodUsage>()
+        val reads = mutableListOf<Int>()
+        var summaries = 0
+        var grant = true
+        lateinit var model: AppModel
+        model = settingsModel({ grant }, HostExtensions(mapOf(HostSlot.Account to {
+            AccountUsageCard(model, store, { live.value }, {
+                summaries++
+                when (revision) {
+                    0L -> first.await()
+                    1L -> error("unavailable")
+                    2L -> null
+                    else -> UsageAllowance(1_234_567_890_123, 9_000_000_000_000)
+                }
+            }, { days ->
+                reads += days
+                when (days) {
+                    1 -> PeriodUsage(0, 0, emptyMap())
+                    7 -> week.await()
+                    else -> PeriodUsage(10_500, 3_000, mapOf("Model A" to 8_500, "Model B" to 5_000))
+                }
+            })
+        })))
+        store = AccountUsageStore(model.viewModelScope)
+        val account = model.hosts!!.sync.account
+        val wide = InstrumentationRegistry.getArguments().getString("viewport") == "tablet"
+        check((compose.activity.resources.configuration.screenWidthDp >= 600) == wide)
+        render(model) {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides if (large.value) Density(density.density, 1.5f) else density) {
+                if (mounted.value) {
+                    if (wide) TabletSettingsDialog(model) {} else Box(Modifier.systemBarsPadding()) { MeScreen(model) }
+                }
+            }
+        }
+        val card = compose.onNodeWithTag("account-usage")
+        val sheet = compose.onNodeWithTag("account-usage-sheet")
+        val next = compose.onNodeWithText("扩展")
+        card.assertDoesNotExist()
+        val without = next.getUnclippedBoundsInRoot()
+        assertEquals(null, HostExtensions().resolve(HostSlot.Account, model.hosts!!.sync))
+        shot("usage-none")
+        compose.runOnIdle { store.update(account) }
+        card.assertHasClickAction().assertHeightIsAtLeast(48.dp)
+        val initial = card.getUnclippedBoundsInRoot()
+        val hero = compose.onNodeWithTag("me-identity").getUnclippedBoundsInRoot()
+        assertEquals(hero.left, initial.left)
+        assertEquals(hero.right, initial.right)
+        check(initial.top > hero.bottom)
+        val below = next.getUnclippedBoundsInRoot()
+        check(below.top > initial.bottom)
+        assertEquals(emptyList<Int>(), reads)
+        shot("usage-loading")
+        compose.runOnIdle { first.complete(UsageAllowance(0, 1_000_000)) }
+        compose.onNodeWithText("累计已用 0 / 额度 1,000,000").assertIsDisplayed()
+        shot("usage-zero")
+        repeat(3) {
+            compose.runOnIdle { live.value = false }
+            assertEquals(below, next.getUnclippedBoundsInRoot())
+            compose.runOnIdle { live.value = true }
+            assertEquals(below, next.getUnclippedBoundsInRoot())
+        }
+        compose.runOnIdle { mounted.value = false }
+        card.assertDoesNotExist()
+        compose.runOnIdle { mounted.value = true }
+        compose.onNodeWithText("累计已用 0 / 额度 1,000,000").assertIsDisplayed()
+        assertEquals(1, summaries)
+        card.performClick()
+        compose.onNodeWithText("周期总量").assertIsDisplayed()
+        compose.runOnIdle { live.value = false }
+        compose.onNodeWithText("近 7 天").performClick()
+        compose.onNodeWithText("等待连接…").assertIsDisplayed()
+        assertEquals(listOf(1), reads)
+        compose.runOnIdle { live.value = true }
+        compose.onNodeWithText("近 30 天").performClick()
+        compose.onNodeWithText("近 7 天").performClick()
+        compose.onNodeWithText("近 30 天").performClick()
+        compose.runOnIdle { week.complete(PeriodUsage(70, 0, mapOf("Week" to 70))) }
+        compose.onNodeWithText("13,500").assertIsDisplayed()
+        compose.onNodeWithText("Week").assertDoesNotExist()
+        assertEquals(listOf(1, 7, 30), reads)
+        shot("usage-detail")
+        val nextLogin = account.copy(authEpoch = account.authEpoch + 1)
+        compose.runOnIdle { store.update(nextLogin) }
+        sheet.assertDoesNotExist()
+        assertEquals(2, summaries)
+        compose.runOnIdle { revision++; store.update(nextLogin, revision) }
+        compose.onNodeWithText("用量暂时不可用").assertIsDisplayed()
+        assertEquals(below, next.getUnclippedBoundsInRoot())
+        shot("usage-error")
+        compose.runOnIdle { revision++; store.update(nextLogin, revision) }
+        compose.onNodeWithText("暂无用量记录").assertIsDisplayed()
+        assertEquals(below, next.getUnclippedBoundsInRoot())
+        compose.runOnIdle { store.update(null) }
+        assertEquals(without, next.getUnclippedBoundsInRoot())
+        val other = account.copy(userId = "another")
+        compose.runOnIdle {
+            model.changeLanguage(Language.en)
+            model.changeAppearance(Appearance.dark)
+            large.value = true
+            store.update(other, revision)
+        }
+        val empty = card.getUnclippedBoundsInRoot()
+        compose.runOnIdle { revision = 0; store.update(other, revision) }
+        compose.onNodeWithText("All-time used 0 / Limit 1,000,000").assertIsDisplayed()
+        assertEquals(empty, card.getUnclippedBoundsInRoot())
+        compose.runOnIdle { revision = 3; store.update(other, revision) }
+        compose.onNodeWithText("All-time used 1,234,567,890,123 / Limit 9,000,000,000,000").assertIsDisplayed()
+        shot("usage-large")
+        card.performClick()
+        compose.onNodeWithText("Last 30 days").performClick()
+        compose.onNodeWithText("13,500").assertIsDisplayed()
+        shot("usage-detail-large")
+        compose.runOnIdle { grant = false; model.refreshHosts() }
+        compose.waitUntil(10_000) { model.hosts!!.sync.current?.onboarding?.extensions?.isEmpty() == true }
+        sheet.assertDoesNotExist()
+        card.assertDoesNotExist()
+        assertEquals(emptyList<String>(), legacyRequests)
+    }
+
+    @Test fun settingsRevokeExtensionsWithoutRedirectingFiles() {
+        var grant = true
+        val model = settingsModel({ grant }, HostExtensions(mapOf(
+            HostSlot.Account to { Text("账号示例") }, HostSlot.Destinations to { Text("目标示例") }
+        )))
         val wide = InstrumentationRegistry.getArguments().getString("viewport") == "tablet"
         render(model) { if (wide) TabletSettingsDialog(model) {} else MeScreen(model) }
         val account = compose.onNodeWithText("账号示例")

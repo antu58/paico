@@ -24,6 +24,8 @@
 npx vitest run src/api/host*.test.ts src/components/Host*.test.tsx src/api/{workspacePrivacy,notifications,deviceFiles}.test.ts
 ```
 
+账号用量卡选测 `npm test -- src/components/AccountUsage.test.tsx src/components/HostExtensions.test.tsx`。检查未注册或未授权时没有占位，断流期间已挂载卡片保留显示并暂停新读取，切换周期、撤权和重新登录不会串用结果。
+
 只改设备入口或首建预览时，选测 `npm test -- src/components/{HostSetup,HostAcquisition,HostDevices,HostExtensions}.test.tsx src/api/serviceWorker.test.ts` 和 `npm test -- src/App.test.tsx -t 'empty device list|authorized list banner|routes the list action|granted acquisition'`。检查引导第三行仅在注册并授权后显示，设备操作随列表滚动至末尾，撤权后无占位。确认首建只展示本地静态图，取消拍照不提交头像。
 
 完整界面回环需要已安装的 Chrome、桌面端 Electron 和可由 Node 加载的 Playwright。先将 `SKIFF_QA_DIR` 设为当前任务新建的 `tests/.runs/` 子目录绝对路径。以下命令在该目录生成站点和截图，使用独立浏览器目录、本机临时端口、合成登录和模拟桌面 IPC，不需要个人凭据。

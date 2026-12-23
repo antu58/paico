@@ -1,0 +1,20 @@
+.usage-card .profile-item { padding-block: 12px; font-size: max(14.5px, 1rem); }
+.usage-card .profile-item > span { flex: 1; container-type: inline-size; min-width: 0; overflow-wrap: anywhere; }
+.usage-card small { display: block; margin-top: 2px; font-size: min(.9rem, max(14px, 8cqi)); line-height: 1.35rem; color: var(--muted); }
+@container (width < 15rem) {
+  .usage-card small { min-height: 2lh; }
+}
+.usage-dialog.modal { --dialog-width: 440px; height: min(460px, 100dvh); }
+.usage-dialog .modal-title button { width: 44px; height: 44px; }
+.usage-periods { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 3px; margin-bottom: 20px; }
+.usage-periods button { min-height: 44px; border-radius: 8px; color: var(--muted); }
+.usage-periods button:hover { background: var(--hover); }
+.usage-periods button[aria-pressed=true] { background: var(--selection-bg); color: var(--text); font-weight: 550; }
+.usage-total, .usage-dialog h3 { color: var(--muted); font-size: .95rem; }
+.usage-total strong { display: block; font-size: 2rem; color: var(--text); }
+.usage-dialog .modal-body { container-type: inline-size; }
+.usage-total .long-total { font-size: min(2rem, max(1rem, 8cqi)); }
+.usage-dialog h3 { margin: 16px 0 4px; }
+.usage-dialog dl > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 3px 16px; padding-block: 9px; }
+.usage-dialog dl > div + div { border-top: 1px solid var(--line); }
+.usage-dialog dd { margin-left: auto; text-align: right; }

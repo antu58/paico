@@ -104,3 +104,5 @@ adb pull "/sdcard/Download/paico-tests/${OUT##*/}" "$OUT/android"
 沿用上面的唯一隔离设备、临时存储和截图步骤。选 `HostFlowUiTest#firstPaiThenMemoryAndDevices`，测试代码显式开启新入口，按共享 HTTP 样本注入工作台和连接状态。核对首建直达会话、离线拒收与手动重发、模型菜单、断流清空记忆及英文深色设备接入，截图见 `<viewport>-host-flow-*.png`。另选 `HostAccessUiTest` 验证切号、挂起、乱序回写和错误恢复。上述合成场景不代表真实宿主联验。
 
 设备接入界面改动时，手机和宽屏分别选 `HostAccessUiTest#guideAndRefresh`、`HostAccessUiTest#extensionRequiresLiveGrant`、`HostFlowUiTest#nodeListBanner`。校验引导原生行与内缩分隔、空态、末台设备后的唯一操作行、撤权和空实现无占位。接入回调另选 `HostFlowUiTest#acquireAfterSseKeepsNameDraft` 和 `HostFlowUiTest#bannerWaitsForExactNodeAndHonorsNavigation`，检查切页失效与迟到回调去重。用 `HostFlowUiTest#firstAvatarIsDraftUntilCreation` 比对 `first-preview`、`jelly-ella` 与 `jelly-draft` 三张截图，首建静态图来自共享资源 `packages/jelly-avatar/first-pai.png`，未拍照时不向创建请求写入头像字段。
+
+账号用量选 `./gradlew :app:testUiTestUnitTest --tests com.paico.mobile.AccountUsageTest`。按定向截图步骤在隔离包选 `HostFlowUiTest#accountUsage`，分别传 `-e viewport phone` 和 `-e viewport tablet`。以合成登录和测试注册核对空槽、同宽与行高、按需分段、迟到结果、显示身份更换和实际撤权。断流仅切换组件的实时授权输入，宿主槽跨重连的持续挂载须与宿主同步改动合验。
