@@ -132,7 +132,13 @@ async function audit(page, width, lang, theme) {
   }
   await account.locator(".modal-title button").tap();
   await nav(t("搜索","Search"));
-  await loc(".search-input-row input").fill("飞书 release");
+  const searchField=loc(".search-input-row input");
+  assert.ok(await searchField.evaluate(el=>{
+    const context=document.createElement("canvas").getContext("2d");
+    context.font=getComputedStyle(el).font;
+    return context.measureText(el.placeholder).width <= el.clientWidth-8;
+  }),prefix+" search placeholder is clipped");
+  await searchField.fill("飞书 release");
   await loc(".search-hit").first().waitFor();
   const searchBounds = ".global-search,.search-input-row,.search-toolbar,.search-scopes,.search-chips,.search-results";
   await shot("search",searchBounds);

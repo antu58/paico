@@ -255,7 +255,7 @@ export function GlobalSearch({lang, bots, search, close, navigate, position}: Se
       <Search size={17} aria-hidden="true"/>
       <input ref={input} role="combobox" aria-autocomplete="list" aria-expanded={hits.length > 0} aria-controls="workspace-search-results"
         aria-activedescendant={hits.length ? "search-hit-" + activeIndex : undefined}
-        aria-label={label(lang, "搜索工作台", "Search workspace")} placeholder={label(lang, "搜索消息、会话、项目", "Search messages, chats, projects")}
+        aria-label={label(lang, "搜索工作台", "Search workspace")} placeholder={label(lang, "搜索消息、会话、项目", "Messages, chats, projects")}
         value={query} onChange={e => {const value=e.target.value; if(trimSearch(value)===trimmed)setQuery(value);else changeFilter(()=>setQuery(value));}} onKeyDown={keyDown} autoComplete="off" spellCheck={false}/>
       {(loading || opening) && <LoaderCircle className="search-spinner" size={17} aria-label={label(lang, "加载中", "Loading")}/>}
       {query && <IconButton label={label(lang,"清除搜索","Clear search")} onClick={()=>{changeFilter(()=>setQuery(""));input.current?.focus();}}><X size={16}/></IconButton>}
