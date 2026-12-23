@@ -94,7 +94,7 @@ export function HostDeviceAccess({lang, refresh, empty=false}: {empty?: boolean;
       <Plus size={16} aria-hidden/>{label}
     </button>;
   return <>
-    {empty && (!api.hosts || (devices && !devices.nodes.some(node=>node.owned || node.host_attached)))
+    {empty && (!api.hosts || (devices && !devices.nodes.some(node=>node.device_type !== "browser" && !node.node_id.startsWith("browser-") && (node.owned || node.host_attached))))
       ? <RiverEmpty scene="crossing" title={lang === "zh" ? "暂无设备" : "No devices yet"}>{action}</RiverEmpty>
       : action}
     {open && <Modal title={label} closeLabel={lang === "zh" ? "关闭" : "Close"} close={() => {view.cancelled=true;setOpen(false);}}>

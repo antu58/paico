@@ -183,6 +183,8 @@ it("only illustrates an empty device projection after host confirmation",()=>{
   expect(scene()).toBeNull();
   publish(http.zero.body);
   expect(scene()).not.toBeNull();
+  publish({...http.zero.body,nodes:[{node_id:"browser-test",device_type:"browser",online:true,owned:true,ephemeral:true}]});
+  expect(scene()).not.toBeNull();
   publish(http.offline.body);
   expect(scene()).toBeNull();
   expect(button("Connect a device")).toBeDefined();
