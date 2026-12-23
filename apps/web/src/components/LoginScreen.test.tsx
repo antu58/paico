@@ -58,7 +58,7 @@ const input = (select: string, value: string) => act(async () => {
 
 it("updates before login and replaces sign-in on forced releases or HTTP 426", async () => {
   const origin = "https://gateway.example.org:8443";
-  const release = {id:"r12", label:"1.0.2 (12)", forced:false, notes:""};
+  const release = {channel:"stable" as const, id:"r12", label:"1.0.2 (12)", forced:false, notes:""};
   const available: UpdateState = {origin, beta:false, status:"available", release};
   let publish!: (state: UpdateState) => void;
   const installUpdate = vi.fn(async () => {}), dismissUpdate = vi.fn(async () => {});

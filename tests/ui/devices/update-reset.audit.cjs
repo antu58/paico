@@ -22,11 +22,11 @@ assert.equal(url.href, url.origin + "/");
 function preferences({theme,lang,desktop}) {
   localStorage.setItem("skiff.theme",theme);
   localStorage.setItem("skiff.language",lang);
-  const update = {status:"available",beta:false,release:{id:"r12",label:"3.4.7 (12)",notes:"",forced:false}};
+  const update = {status:"available",beta:false,release:{channel:"stable",id:"r12",label:"3.4.7 (12)",notes:"",forced:false}};
   const listeners = new Set();
   window.installs = [];
   if (desktop) window.skiffDesktop = {
-    updateState:async()=>update, onUpdate:f=>{listeners.add(f);return ()=>listeners.delete(f);},
+    checkUpdate:async()=>{},updateState:async()=>update, onUpdate:f=>{listeners.add(f);return ()=>listeners.delete(f);},
     installUpdate:async id=>{window.installs.push(id);},
     setBetaUpdates:async beta=>{update.beta=beta;listeners.forEach(f=>f({...update}));},
     isDesktop:true, hostname:"Studio 24", appVersion:"3.4.5",
@@ -128,18 +128,19 @@ async function check(page, platform, theme) {
     const settings = page.locator(".settings-dialog");
     await settings.waitFor();
     assert.doesNotMatch(await settings.innerText(),/自动更新|automatic updates/i);
+    await shot("settings",settings);
+    await button(settings,t("更新","Updates")).click();
     if (desktop) {
-      const beta = settings.getByRole("switch",{name:t("接收测试版更新","Receive beta updates")});
+      const beta = settings.getByRole("switch",{name:t("接收 Beta 版更新","Receive Beta Updates")});
       await beta.click();
       assert.equal(await beta.getAttribute("aria-checked"),"true");
     }
-    await shot("settings",settings);
-    await button(settings,t("关于","About")).click();
+
     assert.doesNotMatch(await settings.innerText(),/自动更新|automatic updates/i);
     const install = t("更新并重启","Update and restart");
     if (desktop) {
       assert.deepEqual(await page.evaluate(()=>window.installs),[]);
-      await shot("about",settings);
+      await shot("updates",settings);
       await button(settings,install).click();
       assert.deepEqual(await page.evaluate(()=>window.installs),["r12"]);
     } else assert.equal(await button(settings,install).count(),0);

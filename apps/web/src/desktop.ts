@@ -85,6 +85,7 @@ export interface DesktopBridge {
   openSystemPrivacySettings?(target: SystemPrivacyTarget): Promise<void>;
   updateUI?(locale?: "zh" | "en", release?: string): Promise<void>;
   updateState?(): Promise<UpdateState>;
+  checkUpdate?(): Promise<void>;
   setBetaUpdates?(enabled: boolean): Promise<void>;
   installUpdate?(id: string): Promise<void>;
   dismissUpdate?(id: string): Promise<void>;

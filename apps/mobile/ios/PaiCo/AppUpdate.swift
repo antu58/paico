@@ -2,11 +2,15 @@ import SwiftUI
 import UserNotifications
 
 struct AppUpdate: Decodable {
+    enum Status { case idle, checking, current, failed }
+
     let has_update: Bool
     let force_update: Bool
     let latest: Release?
 
     struct Release: Decodable {
+        let platform: String
+        let arch: String
         let release_id: String
         let version: String
         let build_number: Int
@@ -21,8 +25,8 @@ struct AppUpdate: Decodable {
             let flight = #"^https://testflight\.apple\.com(?::443)?/join/[A-Za-z0-9]{8}\z"#
             let appID = info["PaiCoAppStoreID"] as? String
             let invite = info["PaiCoTestFlightInviteCode"] as? String
-            guard (appID == String(identifier.dropFirst(2)) && raw.range(of: app, options: .regularExpression) != nil) ||
-                    (invite == String(identifier) && raw.range(of: flight, options: .regularExpression) != nil) else { return nil }
+            guard (channel == "stable" && appID == String(identifier.dropFirst(2)) && raw.range(of: app, options: .regularExpression) != nil) ||
+                    (channel == "beta" && invite == String(identifier) && raw.range(of: flight, options: .regularExpression) != nil) else { return nil }
             return URL(string: raw)
         }
 
@@ -33,7 +37,7 @@ struct AppUpdate: Decodable {
         func title(chinese: Bool) -> String {
             let label = "\(version) (\(build_number))"
             return (chinese ? "发现新版本 \(label)" : "Version \(label) available") +
-                (channel == "beta" ? (chinese ? " · 测试版" : " · Beta") : "")
+                (channel == "beta" ? " · Beta" : (chinese ? " · 正式版" : " · Stable"))
         }
     }
 
@@ -41,55 +45,194 @@ struct AppUpdate: Decodable {
     static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—"
     static let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "—"
 
-    func visible(beta: Bool, dismissed: String?) -> Bool {
-        guard has_update, let latest, !latest.release_id.isEmpty,
-              latest.version.range(of: #"^[0-9]+\.[0-9]+\.[0-9]+$"#, options: .regularExpression) != nil,
-              latest.build_number >= 0, latest.channel == (beta ? "beta" : "stable") else { return false }
-        let order = latest.version.compare(Self.version, options: .numeric)
-        guard order == .orderedDescending || (order == .orderedSame && latest.build_number > (Int(Self.build) ?? 0))
-        else { return false }
-        return force_update || latest.release_id != dismissed
+    func valid(for channel: String) -> Bool {
+        guard let latest else { return !has_update && !force_update }
+        return latest.platform == "ios" && ["universal", "any"].contains(latest.arch) &&
+            latest.channel == channel && !latest.release_id.isEmpty && latest.build_number >= 0 &&
+            latest.version.range(of: #"^[0-9]+\.[0-9]+\.[0-9]+\z"#, options: .regularExpression) != nil
+    }
+
+    func newer(than other: Release? = nil) -> Bool {
+        guard has_update, let latest else { return false }
+        let order = latest.version.compare(other?.version ?? Self.version, options: .numeric)
+        return order == .orderedDescending ||
+            (order == .orderedSame && latest.build_number > (other?.build_number ?? Int(Self.build) ?? 0))
     }
 }
 
 extension AppState {
+    private func clearUpdateNotification() {
+        guard !storage.isIsolated else { return }
+        let center = UNUserNotificationCenter.current()
+        center.removePendingNotificationRequests(withIdentifiers: [AppUpdate.notificationID])
+        center.removeDeliveredNotifications(withIdentifiers: [AppUpdate.notificationID])
+    }
+
     func changeBetaUpdates(_ enabled: Bool) {
-        guard !updateRequired else { return }
+        guard !updateRequired, enabled != preferences.betaUpdates else { return }
         preferences.defaults.removeObject(forKey: "dismissedUpdate")
+        updateRevision += 1
+        updateStatus = .idle
         appUpdate = nil
+        clearUpdateNotification()
         preferences.betaUpdates = enabled
     }
 
     func dismissUpdate() {
         guard let update = appUpdate, !updateRequired else { return }
         preferences.defaults.set(update.latest?.release_id, forKey: "dismissedUpdate")
+        updateRevision += 1
+        updateStatus = .idle
         appUpdate = nil
+        clearUpdateNotification()
     }
 
-    func checkUpdate() async {
-        guard gateway.downloadPage != nil else { return }
-        let beta = preferences.betaUpdates
-        let defaults = preferences.defaults
-        let query = HTTPClient.form(["platform": "ios", "arch": "universal", "channel": beta ? "beta" : "stable",
+    private func release(_ channel: String, revision: Int) async -> AppUpdate? {
+        let query = HTTPClient.form(["platform": "ios", "arch": "universal", "channel": channel,
                                      "current_version": AppUpdate.version, "current_build": AppUpdate.build])
-        guard let data = try? await auth.http.request("/release/v1/public/apps/paico/check?" + query),
-              let result = try? JSONDecoder().decode(AppUpdate.self, from: data),
-              !Task.isCancelled, preferences.betaUpdates == beta else { return }
-        let next = result.visible(beta: beta, dismissed: defaults.string(forKey: "dismissedUpdate")) ? result : nil
-        if appUpdate?.force_update == true && next?.force_update != true { return }
-        appUpdate = next
+        do {
+            let data = try await auth.http.request("/release/v1/public/apps/paico/check?" + query)
+            let result = try JSONDecoder().decode(AppUpdate.self, from: data)
+            return result.valid(for: channel) ? result : nil
+        } catch SkiffError.http(426, _) {
+            if !Task.isCancelled, updateRevision == revision { auth.http.upgrade.requireUpdate() }
+        } catch {}
+        return nil
+    }
+
+    func checkUpdate(manual: Bool = false) async {
+        guard updateStatus != .checking else { return }
+        guard gateway.downloadPage != nil, !storage.isIsolated || transport != nil else {
+            updateStatus = .failed
+            return
+        }
+        updateRevision += 1
+        let revision = updateRevision
+        let beta = preferences.betaUpdates
+        updateStatus = .checking
+        async let stable = release("stable", revision: revision)
+        async let preview = beta ? release("beta", revision: revision) : nil
+        let (stableResult, betaResult) = await (stable, preview)
+        guard revision == updateRevision else { return }
+        guard !Task.isCancelled, beta == preferences.betaUpdates else { updateStatus = .idle; return }
+
+        let defaults = preferences.defaults
+        let candidates = [stableResult, betaResult].compactMap { $0 }.filter { $0.newer() }
+        let forced = candidates.contains { $0.force_update }
+        let next = candidates.max { left, right in right.newer(than: left.latest) }
+        let failed = stableResult == nil || (beta && betaResult == nil)
+        updateStatus = failed ? .failed : next == nil ? .current : .idle
+        if appUpdate?.force_update == true && !forced { return }
+        guard let release = next?.latest, manual || forced || updateRequired ||
+                release.release_id != defaults.string(forKey: "dismissedUpdate") else {
+            appUpdate = nil
+            clearUpdateNotification()
+            return
+        }
+        if appUpdate?.latest?.release_id != release.release_id { clearUpdateNotification() }
+        appUpdate = AppUpdate(has_update: true, force_update: forced, latest: release)
+        guard !storage.isIsolated, !manual else { return }
         let notified = defaults.stringArray(forKey: "notifiedUpdates") ?? []
         let center = UNUserNotificationCenter.current()
-        guard let release = appUpdate?.latest, !notified.contains(release.release_id),
+        guard !notified.contains(release.release_id),
               await center.notificationSettings().authorizationStatus == .authorized,
-              !Task.isCancelled, appUpdate?.latest?.release_id == release.release_id else { return }
+              !Task.isCancelled, revision == updateRevision else { return }
         let content = UNMutableNotificationContent()
         content.title = release.title(chinese: preferences.chinese)
         content.body = String((release.release_notes ?? "").prefix(140))
+        content.userInfo = ["release_id": release.release_id]
         do {
             try await center.add(UNNotificationRequest(identifier: AppUpdate.notificationID, content: content, trigger: nil))
+            guard revision == updateRevision else {
+                if appUpdate == nil { clearUpdateNotification() }
+                return
+            }
             defaults.set(notified + [release.release_id], forKey: "notifiedUpdates")
         } catch { return }
+    }
+}
+
+struct UpdateSettingsView: View {
+    @EnvironmentObject private var p: Preferences
+    @EnvironmentObject private var state: AppState
+    @Environment(\.scenePhase) private var phase
+    @State private var notificationsOff = false
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                ProfileGroup {
+                    LabeledContent(p.text("当前版本", "Current version"),
+                                   value: "\(AppUpdate.version) (\(AppUpdate.build))")
+                        .padding(15)
+                    ProfileSeparator()
+                    Toggle(p.text("接收 Beta 版更新", "Receive Beta Updates"), isOn: Binding(
+                        get: { p.betaUpdates }, set: { enabled in
+                            state.changeBetaUpdates(enabled)
+                            Task { await state.checkUpdate() }
+                        }))
+                        .tint(.accentColor)
+                        .padding(.horizontal, 15).padding(.vertical, 10)
+                        .accessibilityIdentifier("skiff-beta-updates")
+                    ProfileSeparator()
+                    UpdateCheckButton()
+                }
+                if notificationsOff {
+                    Text(p.text("系统通知未开启", "System notifications are off"))
+                        .font(.footnote).foregroundStyle(SkiffTheme.muted).padding(.horizontal, 15)
+                }
+                if state.appUpdate != nil {
+                    ProfileGroup { UpdateCard(expanded: true).padding(.vertical, 15) }
+                }
+            }
+            .font(.callout)
+            .padding(15)
+            .frame(maxWidth: 560)
+            .frame(maxWidth: .infinity)
+        }
+        .background(ProfileStyle.canvas.ignoresSafeArea())
+        .navigationTitle(p.text("更新", "Updates"))
+        .navigationBarTitleDisplayMode(.inline)
+        .task(id: phase) {
+            guard phase == .active else { return }
+            let status = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
+            notificationsOff = status != .authorized
+        }
+    }
+}
+
+private struct UpdateCheckButton: View {
+    @EnvironmentObject private var p: Preferences
+    @EnvironmentObject private var state: AppState
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if state.updateStatus == .failed {
+                Text(state.appUpdate == nil ? p.text("检查更新失败", "Couldn’t check for updates") :
+                        p.text("部分更新信息暂不可用", "Some update information is unavailable"))
+                    .foregroundStyle(ProfileStyle.danger).padding(.top, 14)
+            } else if state.updateStatus == .current && !state.updateRequired {
+                Text(p.text("已是最新版本", "You’re up to date"))
+                    .foregroundStyle(SkiffTheme.muted).padding(.top, 14)
+            }
+            Button {
+                Task { await state.checkUpdate(manual: true) }
+            } label: {
+                HStack {
+                    if state.updateStatus == .checking {
+                        ProgressView()
+                        Text(p.text("正在检查…", "Checking…"))
+                    } else {
+                        Text(state.updateStatus == .failed ? p.text("重试", "Retry") : p.text("检查更新", "Check for Updates"))
+                    }
+                }
+                .frame(maxWidth: .infinity, minHeight: 48)
+                .contentShape(Rectangle())
+            }
+            .disabled(state.updateStatus == .checking)
+            .accessibilityIdentifier("skiff-check-updates")
+        }
+        .frame(maxWidth: .infinity)
     }
 }
 
@@ -98,16 +241,19 @@ struct UpdateGateView: View {
     @EnvironmentObject private var state: AppState
 
     var body: some View {
-        VStack(spacing: 20) {
-            Text(p.text("当前版本过旧，请先更新", "Update required to continue"))
-                .font(.title2.bold()).foregroundStyle(SkiffTheme.ink)
-            UpdateCard()
-            if let url = state.gateway.downloadPage {
-                Link(p.text("打开官网下载页", "Open download page"), destination: url).frame(minHeight: 44)
+        ScrollView {
+            VStack(spacing: 20) {
+                Text(p.text("当前版本过旧，请先更新", "Update required to continue"))
+                    .font(.title2.bold()).foregroundStyle(SkiffTheme.ink)
+                UpdateCard(expanded: true)
+                UpdateCheckButton()
+                if let url = state.gateway.downloadPage {
+                    Link(p.text("打开官网下载页", "Open download page"), destination: url).frame(minHeight: 44)
+                }
             }
+            .padding().frame(maxWidth: 420)
+            .frame(maxWidth: .infinity)
         }
-        .padding().frame(maxWidth: 420)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(SkiffTheme.canvas.ignoresSafeArea())
     }
 }
@@ -116,33 +262,56 @@ struct UpdateCard: View {
     @EnvironmentObject private var p: Preferences
     @EnvironmentObject private var state: AppState
     @Environment(\.openURL) private var openURL
+    @State private var opening = false
+    var expanded = false
 
     var body: some View {
-        if let update = state.appUpdate, let release = update.latest {
+        if let release = state.appUpdate?.latest {
+            let store = release.storeURL()
             VStack(alignment: .leading, spacing: 8) {
-                Text(release.title(chinese: p.chinese)).font(.system(size: 14.5, weight: .semibold))
+                Text(release.title(chinese: p.chinese)).font(.headline)
                     .foregroundStyle(SkiffTheme.ink)
                 if let notes = release.release_notes, !notes.isEmpty {
-                    Text(notes).font(.system(size: 13)).foregroundStyle(SkiffTheme.muted).lineLimit(3)
+                    Text(notes).font(.callout).foregroundStyle(SkiffTheme.muted)
+                        .lineLimit(expanded ? nil : 3)
                 }
-                HStack {
-                    if let url = release.updateURL(gateway: state.gateway, required: state.updateRequired) {
-                        SkiffSecondaryButton(title: p.text("前往更新", "Update"), compact: true) {
-                            openURL(url) { success in
-                                if !success {
-                                    state.showLocalToast(zh: "无法打开更新链接", en: "Could not open the update link",
-                                                         resourceType: "update", resourceID: release.release_id, error: true)
-                                }
-                            }
-                        }
-                    }
-                    if !state.updateRequired {
-                        SkiffSecondaryButton(title: p.text("忽略", "Dismiss"), compact: true, ghost: true) {
-                            state.dismissUpdate()
-                        }
-                    }
+                if store == nil {
+                    Text(release.channel == "beta" ? p.text("TestFlight 链接不可用", "TestFlight link unavailable") :
+                            p.text("App Store 链接不可用", "App Store link unavailable"))
+                        .font(.footnote).foregroundStyle(SkiffTheme.muted)
+                }
+                ViewThatFits(in: .horizontal) {
+                    HStack { actions(release, store: store) }.fixedSize(horizontal: true, vertical: false)
+                    VStack(alignment: .leading) { actions(release, store: store) }
                 }
             }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 14)
+        }
+    }
+
+    @ViewBuilder private func actions(_ release: AppUpdate.Release, store: URL?) -> some View {
+        if let url = release.updateURL(gateway: state.gateway, required: state.updateRequired) {
+            Button {
+                guard !opening, state.appUpdate?.latest?.release_id == release.release_id else { return }
+                opening = true
+                openURL(url) { success in
+                    opening = false
+                    if !success {
+                        state.showLocalToast(zh: "无法打开更新链接", en: "Could not open the update link",
+                                             resourceType: "update", resourceID: release.release_id, error: true)
+                    }
+                }
+            } label: {
+                Text(store == nil ? p.text("打开官网下载页", "Open download page") :
+                        release.channel == "beta" ? p.text("前往 TestFlight", "Open TestFlight") :
+                        p.text("前往 App Store", "Open App Store"))
+            }
+            .buttonStyle(.borderedProminent).controlSize(.large)
+            .foregroundStyle(SkiffTheme.canvas)
+            .disabled(opening)
+        }
+        if !state.updateRequired {
+            Button(p.text("忽略", "Dismiss")) { state.dismissUpdate() }
+                .foregroundStyle(SkiffTheme.muted).frame(minWidth: 64, minHeight: 44)
         }
     }
 }

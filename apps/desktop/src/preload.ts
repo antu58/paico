@@ -61,6 +61,7 @@ contextBridge.exposeInMainWorld("skiffDesktop", {
   openSystemPrivacySettings: (target: SystemPrivacyTarget): Promise<void> => ipcRenderer.invoke("skiff:open-system-privacy-settings", target),
   updateUI: (locale?: string, release?: string) => ipcRenderer.invoke("skiff:update-ui", locale, release),
   updateState: (): Promise<UpdateState> => ipcRenderer.invoke("skiff:update-state"),
+  checkUpdate: () => ipcRenderer.invoke("skiff:update-check"),
   setBetaUpdates: (enabled: boolean) => ipcRenderer.invoke("skiff:update-beta", enabled),
   installUpdate: (id: string) => ipcRenderer.invoke("skiff:update-install", id),
   dismissUpdate: (id: string) => ipcRenderer.invoke("skiff:update-dismiss", id),

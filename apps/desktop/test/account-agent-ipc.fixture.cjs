@@ -84,6 +84,8 @@ async function check(window) {
   const trustedURL = window.webContents.getURL();
   await window.loadURL("data:text/html,<title>Untrusted account fixture</title>");
   await assert.rejects(invoke("accountAuthToken"), /Untrusted renderer/);
+  if (["darwin", "win32"].includes(process.platform))
+    await assert.rejects(invoke("checkUpdate"), /Untrusted renderer/);
   await assert.rejects(invoke("toolboxStatus","other","fixture-node"), /Untrusted renderer/);
   await assert.rejects(invoke("authState"), /Untrusted renderer/);
   await assert.rejects(invoke("retryAuthRestore"), /Untrusted renderer/);

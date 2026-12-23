@@ -231,33 +231,6 @@ internal fun NotificationSheet(model: AppModel) {
     }
 }
 
-@Composable
-internal fun UpdateCard(model: AppModel, modifier: Modifier = Modifier) {
-    val update = model.appUpdate
-    val required = model.updateRequired
-    Column(modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (required) Text(model.t("当前版本过旧，请先更新", "Update required to continue"),
-            style = MaterialTheme.typography.titleLarge, color = linear.ink)
-        if (update != null) {
-            Text(update.title(model.display.english()), style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold, color = linear.ink)
-            if (update.notes.isNotBlank()) Text(update.notes, style = MaterialTheme.typography.bodySmall,
-                maxLines = 3, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, color = linear.secondary)
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = if (required) Arrangement.Start else Arrangement.End) {
-                if (!required) LinearTextButton(onClick = model::dismissUpdate) { Text(model.t("忽略", "Dismiss")) }
-                update.updateURL(model.gateway, required)?.let { url ->
-                    LinearSecondaryButton(onClick = { model.openUpdate(url) }, modifier = Modifier.height(48.dp)) {
-                        Text(model.t("前往更新", "Update"))
-                    }
-                }
-            }
-        }
-        if (required) model.gateway.downloadPage?.let { page ->
-            LinearTextButton(onClick = { model.openUpdate(page) }) { Text(model.t("打开官网下载页", "Open download page")) }
-        }
-    }
-}
-
 private val toastShadowPadding = 12.dp
 // Only controls that need to stay clear of the floating toast observe its measured height.
 internal val LocalToastHeight = staticCompositionLocalOf<State<Dp>> { mutableStateOf(0.dp) }

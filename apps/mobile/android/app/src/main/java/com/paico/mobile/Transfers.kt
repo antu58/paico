@@ -139,7 +139,8 @@ internal class ReceiveVerifier(private val record: TransferRecord, private val o
 
 /** Publish only verified files. MediaStore creates a new row (never overwrites another
  * download); IS_PENDING hides incomplete copies. SAF uses a temporary document then rename. */
-internal class DownloadPublisher(context: Context, private val storage: AppStorage = AppStorage.current(context)) {
+internal class DownloadPublisher(context: Context, private val storage: AppStorage = AppStorage.current(context),
+                                private val mime: String = "application/octet-stream") {
     private val resolver = context.contentResolver
     @Synchronized fun publish(file: File, name: String, tree: String?): String =
         if (tree == null) downloads(name) { copy(file, it) } else document(file, name, Uri.parse(tree))
@@ -158,7 +159,7 @@ internal class DownloadPublisher(context: Context, private val storage: AppStora
         val chosen = distinctName(name) { it in names }
         val uri = resolver.insert(collection, ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, chosen)
-            put(MediaStore.MediaColumns.MIME_TYPE, "application/octet-stream")
+            put(MediaStore.MediaColumns.MIME_TYPE, mime)
             put(MediaStore.MediaColumns.RELATIVE_PATH, directory)
             put(MediaStore.MediaColumns.IS_PENDING, 1)
         }) ?: error("Cannot create download")

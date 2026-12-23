@@ -3063,14 +3063,15 @@ it("opens the central settings dialog by shortcut, switches language and tabs wi
   expect(document.querySelectorAll(".settings-dialog")).toHaveLength(1);
   expect(dialog.open).toBe(true);expect(dialog.classList.contains("account-center-modal")).toBe(true);
   const button=(label:string)=>[...dialog.querySelectorAll<HTMLButtonElement>("button")].find(b=>b.textContent===label)!;
-  expect(dialog.querySelectorAll(".account-center-nav button")).toHaveLength(3);
+  expect(dialog.querySelectorAll(".account-center-nav button")).toHaveLength(4);
   const language=dialog.querySelector<HTMLSelectElement>('[aria-label="语言"]')!;
   await act(async()=>{language.value="en";language.dispatchEvent(new Event("change",{bubbles:true}));});
   expect(localStorage.getItem("skiff.language")).toBe("en");expect(dialog.textContent).toContain("Settings");
   await click(button("Local Device"));expect(dialog.textContent).toContain("Prevent computer sleep");expect(dialog.textContent).toContain("Incoming files directory");expect(dialog.textContent).not.toContain("/test/desktop");
   expect(dialog.textContent).not.toContain("Authorized working directories");
   expect(button("Add directory")).toBeUndefined();
-  await click(button("About"));expect(dialog.textContent).toContain("0.1.0");await click(button("Privacy Policy"));expect(document.body.textContent).toContain("Workspace data");
+  await click(button("Updates"));expect(dialog.textContent).toContain("0.1.0");
+  await click(button("About"));expect(dialog.textContent).not.toContain("0.1.0");await click(button("Privacy Policy"));expect(document.body.textContent).toContain("Workspace data");
 });
 
 it("uses the system for favicon and the effective app theme for branding, with no icon setting",async()=>{
@@ -3216,13 +3217,26 @@ it("routes desktop receive success and failure into the unified toast queue",asy
   expect(toast()?.getAttribute("data-tone")).toBe("error");expect(toast()?.textContent).toContain("点对点连接失败，请检查双方网络后重试。");
 });
 
+it("opens Updates from mobile Me without identifying the browser as an installed client",async()=>{
+  localStorage.setItem("skiff.language","en");
+  await render(390);
+  await click([...host.querySelectorAll<HTMLButtonElement>(".mobile-nav button")].find(b=>b.textContent==="Me")!);
+  const links = [...host.querySelectorAll<HTMLButtonElement>(".profile-page button")].filter(b=>b.textContent==="Updates");
+  expect(links).toHaveLength(1);
+  await click(links[0]);
+  const dialog = document.querySelector(".settings-dialog")!;
+  expect(dialog.querySelector('[aria-current="page"]')?.textContent).toBe("Updates");
+  expect(dialog.textContent).toContain("Web version");
+  expect(dialog.textContent).not.toMatch(/Update and restart|Up to date/);
+});
+
 it("does not expose native local-device permissions in a regular Web settings dialog",async()=>{
   const {SettingsDialog}=await import("./components/SettingsDialog");
   await act(async()=>root.render(<SettingsDialog lang="en" preview={false} initialTab="device" close={()=>{}} language="system" setLanguage={()=>{}} theme="system" setTheme={()=>{}}/>));
   const dialog=document.querySelector(".settings-dialog")!;
-  expect([...dialog.querySelectorAll(".account-center-nav button")].map(b=>b.textContent)).toEqual(["General","About"]);
-  await click([...dialog.querySelectorAll<HTMLButtonElement>("button")].find(b=>b.textContent==="About")!);
-  expect(dialog.querySelector(".account-center-content")?.textContent).toContain("App versionWeb");
+  expect([...dialog.querySelectorAll(".account-center-nav button")].map(b=>b.textContent)).toEqual(["General","Updates","About"]);
+  await click([...dialog.querySelectorAll<HTMLButtonElement>("button")].find(b=>b.textContent==="Updates")!);
+  expect(dialog.querySelector(".account-center-content")?.textContent).toContain("Web version");
 });
 
 it("resolves both preview worker questions in the conversation and replaces the controls with final status",async()=>{
@@ -5472,7 +5486,7 @@ describe("desktop local file references", () => {
   });
 });
 
-it("About exposes the installed desktop version", async () => {
+it("Updates exposes the installed desktop version", async () => {
   bridge.desktop = {
     isDesktop: true, hostname: "Local", appVersion: "1.2.3", appBuild: 12,
     runnerStatus: async () => ({ running: false, configured: false }),
@@ -5487,7 +5501,7 @@ it("About exposes the installed desktop version", async () => {
   act(() => window.dispatchEvent(new KeyboardEvent("keydown", { key: ",", ctrlKey: true })));
   const settings = document.querySelector(".settings-dialog")!;
   expect(settings).not.toBeNull();
-  await click([...settings.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent === "关于")!);
+  await click([...settings.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent === "更新")!);
   expect(settings.textContent).toContain("1.2.3 (12)");
 });
 

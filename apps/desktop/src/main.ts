@@ -1,7 +1,7 @@
 import { runnerProfile } from "./runner-profile";
 import { AppUpdater } from "./app-updater";
 import { NativeUpdates } from "./native-updates";
-import { updateHealthy } from "./app-install";
+import { canInstallArchive, updateHealthy } from "./app-install";
 import { NodeUpdate } from "./node-update";
 import type { UpdateState } from "../../web/src/update-state";
 import { NativePushNotices } from "./push-notifications";
@@ -678,6 +678,10 @@ function installIpc() {
     ?powerMonitor.getSystemIdleTime()*1000:60000);
   if (process.platform === "darwin" || process.platform === "win32") {
     const publish = (state: UpdateState) => {
+      if (!updater.available || state.required || updater.busy) {
+        activeUpdateNotice?.close();
+        activeUpdateNotice = undefined;
+      }
       nodeUpdate.publish(state);
       native.sync();
       const label = native.menuItem().label;
@@ -699,7 +703,7 @@ function installIpc() {
       drain: () => nodeUpdate.drain(),
       gateway: () => gateway().replace(/\/+$/, ""), settings: join(app.getPath("userData"), "desktop-settings.json"),
       platform: process.platform === "darwin" ? "macos" : "windows",
-      arch: process.arch, current: desktopBuild,
+      arch: process.arch, current: desktopBuild, canInstall: canInstallArchive(app.isPackaged, storagePolicy.useMockKeychain),
       target: { packaged: app.isPackaged, exe: process.execPath, userData: app.getPath("userData"), bundleId: loadBuildConfig(app.isPackaged).apple_bundle_id },
       request: (url, options) => desktopSession().fetch(url, options),
       publish,
@@ -707,40 +711,43 @@ function installIpc() {
         if (updater.state.required || !Notification.isSupported()) return false;
         const title = native.releaseTitle(release.label);
         activeUpdateNotice?.close();
-        const note = new Notification({ title, body: release.notes || localizedAppName(nativeLocale()) });
+        const note = new Notification({ title, body: release.notes.slice(0, 240) || localizedAppName(nativeLocale()) });
         activeUpdateNotice = note;
         const clear = () => { if (activeUpdateNotice === note) activeUpdateNotice = undefined; };
         note.once("close", clear);
         note.once("failed", clear);
         note.once("click", () => {
           clear();
-          void native.show(updater.state.release?.id !== release.id);
+          if (updater.available === release) void native.show();
         });
         note.show();
         return true;
       },
       quit: () => app.quit(),
     });
-    const native = nativeUpdates = new NativeUpdates(updater, nativeLocale, desktopBuild.version, { dialog, shell });
+    const native = nativeUpdates = new NativeUpdates(updater, nativeLocale, `${desktopBuild.version} (${desktopBuild.build_number})`, { dialog, shell });
     let menuLabel = native.menuItem().label;
     handle("skiff:update-ui", (locale, release) => {
       if ((locale === "zh" || locale === "en") && locale !== menuLocale) {
         menuLocale = locale;
         refreshMenus();
       }
-      if (typeof release === "string" && release === updater.state.release?.id)
+      if (typeof release === "string" && release === updater.available?.id)
         native.rendererPresented(release);
     }, false, true);
     for (const client of [desktopSession(), session.fromPartition(storagePolicy.ssoPartition)]) {
       client.webRequest.onResponseStarted(({ statusCode, url }) => {
         if (statusCode !== 426) return;
-        const origin = new URL(url).origin;
+        const { origin, pathname } = new URL(url);
+        // The updater checks the request generation before applying release responses.
+        if (pathname === "/release/v1/public/apps/paico/check") return;
         if (origin === gateway() || origin === trustedOrigin) updater.requireUpdate();
       });
     }
     void updater.check();
     setInterval(() => { if (!quitting) void updater.check(); }, 4 * 60 * 60_000).unref();
     handle("skiff:update-state", () => updater.state, false, true);
+    handle("skiff:update-check", async () => { await updater.check(true); }, false, true);
     handle("skiff:update-beta", beta => updater.setBeta(beta), false, true);
     handle("skiff:update-install", id => updater.install(id), false, true);
     handle("skiff:update-dismiss", id => updater.dismiss(id), false, true);

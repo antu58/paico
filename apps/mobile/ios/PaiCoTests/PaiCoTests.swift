@@ -8,10 +8,10 @@ import WebKit
 @testable import PaiCo
 
 final class AppUpdateTests: XCTestCase {
-    private func update(_ link: String, forced: Bool = false) throws -> AppUpdate {
+    private func update(_ link: String, channel: String = "beta", forced: Bool = false, notes: String = "Faster startup") throws -> AppUpdate {
         try JSONDecoder().decode(AppUpdate.self, from: Data("""
-        {"has_update":true,"force_update":\(forced),"latest":{"release_id":"r12","version":"1.0.2","build_number":12,
-        "channel":"beta","release_notes":"Faster startup","external_url":"\(link)"}}
+        {"has_update":true,"force_update":\(forced),"latest":{"platform":"ios","arch":"universal","release_id":"r12","version":"1.0.2","build_number":12,
+        "channel":"\(channel)","release_notes":"\(notes)","external_url":"\(link)"}}
         """.utf8))
     }
 
@@ -35,7 +35,9 @@ final class AppUpdateTests: XCTestCase {
         for forced in [false, true] {
             for valid in ["https://apps.apple.com/app/id1234567890", "https://apps.apple.com:443/cn/app/paico/id1234567890",
                           "https://apps.apple.com/cn/app/%E6%B4%BE/id1234567890", "https://testflight.apple.com/join/aB3dE6gH"] {
-                let release = try XCTUnwrap(update(valid, forced: forced).latest)
+                let beta = valid.contains("testflight.")
+                let release = try XCTUnwrap(update(valid, channel: beta ? "beta" : "stable", forced: forced).latest)
+                XCTAssertNil(try update(valid, channel: beta ? "stable" : "beta").latest?.storeURL(info: info))
                 XCTAssertEqual(release.updateURL(gateway: gateway, required: forced, info: info)?.absoluteString, valid)
             }
             for bad in ["", "https://other.example.org/update", "https://apps.apple.com.example.org/app/id1234567890",
@@ -47,7 +49,7 @@ final class AppUpdateTests: XCTestCase {
                         "https://testflight.apple.com/join/AB3dE6gH", "https://testflight.apple.com/join/bad",
                         "https://testflight.apple.com.example.org/join/aB3dE6gH",
                         "https://gateway.example.org/download", "https://gateway.example.org/download?next=bad"] {
-                let release = try XCTUnwrap(update(bad, forced: forced).latest)
+                let release = try XCTUnwrap(update(bad, channel: bad.contains("testflight") ? "beta" : "stable", forced: forced).latest)
                 XCTAssertNil(release.storeURL(info: info), bad)
                 XCTAssertEqual(release.updateURL(gateway: gateway, required: forced, info: info),
                                forced ? nil : gateway.downloadPage, bad)
@@ -58,7 +60,7 @@ final class AppUpdateTests: XCTestCase {
     @MainActor func testUpdateNotifications() throws {
         let url = "https://apps.apple.com/app/id1234567890"
         let result = try update(url)
-        XCTAssertEqual(result.latest?.title(chinese: true), "发现新版本 1.0.2 (12) · 测试版")
+        XCTAssertEqual(result.latest?.title(chinese: true), "发现新版本 1.0.2 (12) · Beta")
         let (p, state) = PaiCoApp.makeDependencies(storage: SkiffStorage(mode: .isolatedFresh))
         XCTAssertFalse(p.betaUpdates)
         state.changeBetaUpdates(true)
@@ -67,10 +69,9 @@ final class AppUpdateTests: XCTestCase {
         XCTAssertTrue(state.hasPendingNotifications)
         state.dismissUpdate()
         XCTAssertFalse(state.hasPendingNotifications)
-        let dismissed = p.defaults.string(forKey: "dismissedUpdate")
-        XCTAssertFalse(result.visible(beta: true, dismissed: dismissed))
-        XCTAssertFalse(result.visible(beta: false, dismissed: nil))
-        XCTAssertTrue(try update(url, forced: true).visible(beta: true, dismissed: dismissed))
+        XCTAssertEqual(p.defaults.string(forKey: "dismissedUpdate"), "r12")
+        XCTAssertTrue(result.valid(for: "beta"))
+        XCTAssertFalse(result.valid(for: "stable"))
         state.changeBetaUpdates(false)
         XCTAssertNil(p.defaults.string(forKey: "dismissedUpdate"))
     }
@@ -83,21 +84,24 @@ final class AppUpdateTests: XCTestCase {
         app.changeBetaUpdates(true)
         let version = AppUpdate.version, build = AppUpdate.build
         XCTAssertNotNil(Int(build))
-        var called = false
+        var channels: [String] = []
+        let lock = NSLock()
         MockProtocol.respond = { request in
-            called = true
+            let channel = query(request.url?.query ?? "")["channel"] ?? ""
+            lock.withLock { channels.append(channel) }
             XCTAssertEqual(request.url?.host, "gateway.example.org")
             XCTAssertEqual(request.url?.path, "/release/v1/public/apps/paico/check")
             XCTAssertFalse(request.httpShouldHandleCookies)
             XCTAssertEqual(request.value(forHTTPHeaderField: "Cache-Control"), "no-store")
             XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
-            XCTAssertEqual(query(request.url?.query ?? ""), ["platform":"ios", "arch":"universal", "channel":"beta",
+            XCTAssertEqual(query(request.url?.query ?? ""), ["platform":"ios", "arch":"universal", "channel":channel,
                                                             "current_version":version, "current_build":build])
             return (404, Data())
         }
         defer { MockProtocol.respond = nil }
         await app.checkUpdate()
-        XCTAssertTrue(called)
+        XCTAssertEqual(lock.withLock { channels.sorted() }, ["beta", "stable"])
+        XCTAssertEqual(app.updateStatus, .failed)
         XCTAssertNil(app.appUpdate)
         XCTAssertNil(app.error)
         XCTAssertEqual(gateway.downloadPage?.absoluteString, "https://gateway.example.org/download")
@@ -118,7 +122,7 @@ final class AppUpdateTests: XCTestCase {
         defer { MockProtocol.respond = nil }
         for (channel, version) in [("stable", "9.0.0"), ("beta", "9.1.0"), ("stable", AppUpdate.version), ("stable", "0.1.0")] {
             MockProtocol.respond = { _ in (200, Data("""
-            {"has_update":true,"force_update":true,"latest":{"channel":"\(channel)","release_id":"r","version":"\(version)","build_number":1}}
+            {"has_update":true,"force_update":true,"latest":{"platform":"ios","arch":"universal","channel":"\(channel)","release_id":"r","version":"\(version)","build_number":1}}
             """.utf8)) }
             await app.checkUpdate()
             XCTAssertEqual(app.authScreenState, .updateRequired)
@@ -131,16 +135,149 @@ final class AppUpdateTests: XCTestCase {
         app.loading = false
         prefs.betaUpdates = true
         let forced = try update("https://example.org", forced: true)
-        XCTAssertTrue(forced.visible(beta: true, dismissed: "r12"))
-        let stale = AppUpdate(has_update: true, force_update: true, latest: .init(release_id: "old", version: AppUpdate.version,
+        XCTAssertTrue(forced.newer())
+        let stale = AppUpdate(has_update: true, force_update: true, latest: .init(platform: "ios", arch: "universal", release_id: "old", version: AppUpdate.version,
             build_number: Int(AppUpdate.build)!, channel: "beta", release_notes: nil, external_url: nil))
-        XCTAssertFalse(stale.visible(beta: true, dismissed: nil))
+        XCTAssertFalse(stale.newer())
         app.appUpdate = forced
         app.dismissUpdate()
         XCTAssertEqual(app.authScreenState, .updateRequired)
         await app.startPreview()
         XCTAssertTrue(app.signedIn)
         XCTAssertEqual(app.authScreenState, .updateRequired)
+    }
+
+    @MainActor func testChannelSelectionAndManualRetry() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let app = AppState(preferences: Preferences(defaults: storage.defaults), gateway: try Gateway("https://gateway.example.org"),
+                           transport: MockProtocol.session(), storage: storage)
+        defer { MockProtocol.respond = nil }
+        app.changeBetaUpdates(true)
+        let current = try XCTUnwrap(Int(AppUpdate.build))
+        for (stable, beta, winner) in [(1, 2, "beta"), (2, 2, "stable"), (3, 1, "stable"), (0, 0, nil)] {
+            MockProtocol.respond = { request in
+                let channel = query(request.url?.query ?? "")["channel"]!
+                let build = current + (channel == "stable" ? stable : beta)
+                return (200, Data("""
+                {"has_update":true,"force_update":false,"latest":{"platform":"ios","arch":"any","channel":"\(channel)",
+                "release_id":"\(channel)","version":"\(AppUpdate.version)","build_number":\(build)}}
+                """.utf8))
+            }
+            await app.checkUpdate()
+            XCTAssertEqual(app.appUpdate?.latest?.channel, winner)
+        }
+        XCTAssertEqual(app.updateStatus, .current)
+        for (platform, arch) in [("android","universal"), ("ios","x64")] {
+            MockProtocol.respond = { request in
+                let isBeta = query(request.url?.query ?? "")["channel"] == "beta"
+                return (200, Data("""
+                {"has_update":true,"force_update":false,"latest":{"platform":"\(isBeta ? platform : "ios")",
+                "arch":"\(isBeta ? arch : "universal")","channel":"\(isBeta ? "beta" : "stable")","release_id":"r-\(platform)-\(arch)",
+                "version":"\(isBeta ? "10.0.0" : "9.0.0")","build_number":1}}
+                """.utf8))
+            }
+            await app.checkUpdate()
+            XCTAssertEqual(app.appUpdate?.latest?.channel, "stable")
+            XCTAssertEqual(app.updateStatus, .failed)
+            app.dismissUpdate()
+            await app.checkUpdate()
+            XCTAssertNil(app.appUpdate)
+            await app.checkUpdate(manual: true)
+            XCTAssertEqual(app.appUpdate?.latest?.channel, "stable")
+        }
+        app.changeBetaUpdates(false)
+        XCTAssertNil(app.appUpdate)
+        await app.checkUpdate()
+        XCTAssertEqual(app.updateStatus, .idle)
+        XCTAssertEqual(app.appUpdate?.latest?.channel, "stable")
+        app.changeBetaUpdates(true)
+        MockProtocol.respond = { request in
+            let beta = query(request.url?.query ?? "")["channel"] == "beta"
+            return (200, Data("""
+            {"has_update":true,"force_update":\(!beta),"latest":{"platform":"ios","arch":"universal",
+            "channel":"\(beta ? "beta" : "stable")","release_id":"\(beta ? "b" : "s")",
+            "version":"\(beta ? "10.0.0" : "9.0.0")","build_number":1}}
+            """.utf8))
+        }
+        await app.checkUpdate()
+        XCTAssertTrue(app.updateRequired)
+        XCTAssertEqual(app.appUpdate?.latest?.channel, "beta")
+    }
+
+    @MainActor func testChannelReversalIgnoresLateResult() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let app = AppState(preferences: Preferences(defaults: storage.defaults), gateway: try Gateway("https://gateway.example.org"),
+                           transport: MockProtocol.session(), storage: storage)
+        let held = expectation(description: "Old stable request")
+        var resume: (() -> Void)?
+        let lock = NSLock()
+        defer { MockProtocol.respond = nil; MockProtocol.hold = nil }
+        MockProtocol.hold = { _, deliver in
+            lock.withLock { resume = deliver }
+            held.fulfill()
+            return true
+        }
+        let old = Task { await app.checkUpdate() }
+        await fulfillment(of: [held], timeout: 3)
+        XCTAssertEqual(app.updateStatus, .checking)
+        await app.checkUpdate(manual: true)
+        app.changeBetaUpdates(true)
+        app.changeBetaUpdates(false)
+        MockProtocol.hold = nil
+        MockProtocol.respond = { _ in (200, Data(#"{"has_update":false,"force_update":false}"#.utf8)) }
+        await app.checkUpdate()
+        MockProtocol.respond = { _ in (426, Data()) }
+        lock.withLock { resume?() }
+        await old.value
+        XCTAssertEqual(app.updateStatus, .current)
+        XCTAssertFalse(app.updateRequired)
+        await app.checkUpdate()
+        XCTAssertTrue(app.updateRequired)
+    }
+
+    @MainActor func testUpdateSettings() async throws {
+        let (p, state) = PaiCoApp.makeDependencies(storage: SkiffStorage(mode: .isolatedFresh))
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previous = scene.windows.first { $0.isKeyWindow }
+        let window = UIWindow(windowScene: scene)
+        defer { window.isHidden = true; previous?.makeKeyAndVisible() }
+        let pad = UIDevice.current.userInterfaceIdiom == .pad
+        p.language = pad ? .en : .zh
+        window.overrideUserInterfaceStyle = pad ? .dark : .light
+        func capture<Content: View>(_ name: String, @ViewBuilder content: () -> Content) async throws {
+            window.rootViewController = UIHostingController(rootView: NavigationStack { content() }
+                .environmentObject(p).environmentObject(state).environment(\.locale, p.locale))
+            window.makeKeyAndVisible()
+            try await Task.sleep(for: .milliseconds(300))
+            let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                XCTAssertTrue(window.drawHierarchy(in: window.bounds, afterScreenUpdates: true))
+            }
+            let shot = XCTAttachment(image: image)
+            shot.name = "updates-" + name
+            shot.lifetime = .keepAlways
+            add(shot)
+        }
+        try await capture("entry") {
+            if pad { TabletSettingsView() } else { ProfileView(secondaryNavigation: true) }
+        }
+        state.updateStatus = .current
+        try await capture("current") { UpdateSettingsView() }
+        state.changeBetaUpdates(true)
+        state.appUpdate = try update("https://apps.apple.com/app/id1234567890", channel: "stable")
+        try await capture("stable") { UpdateSettingsView() }
+        state.appUpdate = try update("https://testflight.apple.com/join/aB3dE6gH")
+        window.overrideUserInterfaceStyle = pad ? .light : .dark
+        p.language = pad ? .zh : .en
+        try await capture("beta") { UpdateSettingsView().dynamicTypeSize(.xxxLarge) }
+        state.changeBetaUpdates(false)
+        state.updateStatus = .failed
+        try await capture("failure") { UpdateSettingsView() }
+        state.appUpdate = try update("")
+        state.updateStatus = .idle
+        p.betaUpdates = true
+        try await capture("missing") { UpdateSettingsView() }
+        state.appUpdate = try update("https://testflight.apple.com/join/aB3dE6gH", notes: String(repeating: "Faster startup. ", count: 40))
+        try await capture("notes") { UpdateSettingsView() }
     }
 
     @MainActor func testUpdateViews() async throws {
@@ -152,7 +289,7 @@ final class AppUpdateTests: XCTestCase {
         p.betaUpdates = true
         for (lang, forced) in [(Language.zh, false), (.en, false), (.zh, true), (.en, true)] {
             let url = lang == .zh ? "https://testflight.apple.com/join/aB3dE6gH" : "https://apps.apple.com/app/id1234567890"
-            state.appUpdate = try update(url, forced: forced)
+            state.appUpdate = try update(url, channel: lang == .zh ? "beta" : "stable", forced: forced)
             p.language = lang
             window.overrideUserInterfaceStyle = lang == .zh ? .light : .dark
             let content = Group {

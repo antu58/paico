@@ -235,6 +235,8 @@ final class AppState: ObservableObject {
     @Published var operationToasts: [OperationToast] = []
     @Published var showsNotificationCenter = false
     @Published var appUpdate: AppUpdate?
+    @Published var updateStatus: AppUpdate.Status = .idle
+    var updateRevision = 0
     var notificationRevision = 0
     var deletedBotIDs: Set<String> = []
     // Manual preview isolates account data, but still supports copying ordinary text.

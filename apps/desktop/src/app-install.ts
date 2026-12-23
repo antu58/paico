@@ -108,6 +108,18 @@ function powershell(command: string) {
 }
 const ps = () => join(process.env.SystemRoot!, "System32/WindowsPowerShell/v1.0/powershell.exe");
 
+// A portable unsigned copy has no trusted signer to match against the downloaded package.
+export async function canInstallArchive(packaged: boolean, mockKeychain: boolean) {
+  if (!packaged) return false;
+  if (process.platform === "darwin") return !mockKeychain;
+  if (process.platform !== "win32" || process.arch !== "x64") return false;
+  try {
+    await run(ps(), powershell("if ((Get-AuthenticodeSignature -LiteralPath $env:PAICO_EXE).Status -ne 'Valid') { exit 1 }"),
+      { windowsHide: true, timeout: 10000, env: { ...process.env, PAICO_EXE: process.execPath } });
+    return true;
+  } catch { return false; }
+}
+
 async function verifyMac(source: string, target: string, current: InstallTarget, build: Build) {
   const { stdout } = await run("/usr/bin/plutil", ["-convert", "json", "-o", "-", join(source, "Contents/Info.plist")]);
   const plist = JSON.parse(stdout);

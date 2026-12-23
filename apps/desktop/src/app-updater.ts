@@ -7,8 +7,8 @@ import { patchDesktopSettings, readDesktopSettings } from "./desktop-settings";
 import { installArchive, type Build, type InstallTarget } from "./app-install";
 import type { UpdateState } from "../../web/src/update-state";
 
-type Artifact = { filename: string; arch: string; size_bytes: number; sha256: string; download_url: string };
-type Latest = Build & { release_id: string; channel: string; release_notes?: string; artifacts: Artifact[] };
+type Artifact = { id: string; kind: string; filename: string; arch: string; size_bytes: number; sha256: string; download_url: string };
+type Latest = Build & { release_id: string; platform: string; arch: string; channel: "stable" | "beta"; release_notes?: string; artifacts: Artifact[] };
 type ReleaseCheck = { has_update: boolean; force_update: boolean; latest?: Latest };
 type Check = { origin: string; beta: boolean; explicit: boolean; result?: Promise<UpdateState["release"] | "current"> };
 type Request = (url: string, init: RequestInit) => Promise<Response>;
@@ -18,8 +18,10 @@ export function newer(current: Build, next: Build) {
   if (!Number.isSafeInteger(next.build_number) || next.build_number < 0 || typeof next.version !== "string" ||
       !/^\d+\.\d+\.\d+$/.test(next.version)) return false;
   const installed = current.version.split(".").map(Number);
-  for (const [index, part] of next.version.split(".").entries()) {
-    if (+part !== installed[index]) return +part > installed[index];
+  const candidate = next.version.split(".").map(Number);
+  if (!candidate.every(Number.isSafeInteger)) return false;
+  for (const [index, part] of candidate.entries()) {
+    if (part !== installed[index]) return part > installed[index];
   }
   return next.build_number > current.build_number;
 }
@@ -32,8 +34,15 @@ export function downloadURL(raw: string, gateway: string) {
   return url.href;
 }
 
+function archiveURL(file: Artifact, origin: string) {
+  if (typeof file.id !== "string" || !/^[a-f0-9]{32}$/.test(file.id)) return;
+  const path = `/release/v1/public/apps/paico/artifacts/${file.id}/download`;
+  if (file.download_url === path || file.download_url === origin + path) return origin + path;
+}
+
 export async function download(artifact: Artifact, gateway: string, request: Request, zip: string, progress: (percent: number) => void) {
-  const url = downloadURL(artifact.download_url, gateway);
+  const url = archiveURL(artifact, gateway);
+  if (!url || downloadURL(url, gateway) !== url) throw Error("download");
   if (!/^[a-f0-9]{64}$/i.test(artifact.sha256) || !Number.isSafeInteger(artifact.size_bytes) || artifact.size_bytes <= 0)
     throw Error("checksum");
   const response = await request(url, { ...options, signal: AbortSignal.timeout(30 * 60_000) });
@@ -64,11 +73,10 @@ export class AppUpdater {
   private candidate?: { build: Build; artifact: Artifact };
   private checking?: Check;
   verifiedZip?: string;
-  manualVersion?: string;
 
   constructor(private config: {
     gateway: () => string; settings: string; platform: "macos" | "windows"; arch: string; current: Build;
-    target: InstallTarget; drain?: () => Promise<boolean>; request: Request; publish: (state: UpdateState) => void;
+    canInstall: Promise<boolean>; target: InstallTarget; drain?: () => Promise<boolean>; request: Request; publish: (state: UpdateState) => void;
     notify: (release: NonNullable<UpdateState["release"]>) => boolean; quit: () => void;
   }) {
     this.state = { status: "idle", beta: readDesktopSettings(config.settings).betaUpdates === true };
@@ -83,6 +91,7 @@ export class AppUpdater {
     if (!this.state.required) this.set({ ...this.state, required: true });
   }
 
+  get available() { return this.state.release ?? this.state.manual; }
   get busy() { return ["downloading", "verifying", "draining", "installing"].includes(this.state.status); }
 
   async remote(connected: () => boolean) {
@@ -90,6 +99,7 @@ export class AppUpdater {
     const result = await this.check(true);
     if (!connected() || !result) return "failed";
     if (result === "current") return result;
+    if (result !== this.state.release) return "failed";
     await this.install(result.id);
     return this.state.status === "installing" ? "installing" : "failed";
   }
@@ -106,54 +116,72 @@ export class AppUpdater {
     return check.result = this.fetchRelease(check);
   }
 
-  private async fetchRelease(check: Check) {
-    const { current, gateway, platform, arch, request, settings, notify } = this.config;
-    const { origin, beta } = check;
-    this.manualVersion = undefined;
-    const channel = beta ? "beta" : "stable";
+  private async query(origin: string, channel: Latest["channel"]) {
+    const { current, platform, arch, request } = this.config;
+    if (!origin.startsWith("https://") || new URL(origin).origin !== origin) throw Error("origin");
     const query = new URLSearchParams({ platform, arch, channel, current_version: current.version, current_build: String(current.build_number) });
-    if (origin !== this.state.origin) {
-      this.candidate = undefined;
-      this.set({ origin, required: false, beta, status: "checking" });
-    } else if (!this.state.release) this.set({ beta, status: "checking" });
+    const response = await request(`${origin}/release/v1/public/apps/paico/check?${query}`, { ...options, signal: AbortSignal.timeout(15000) });
+    if (response.redirected) throw Error("redirect");
+    if (response.status === 426) return "required" as const;
+    if (!response.ok) throw Error("check");
+    const { has_update, force_update, latest } = await response.json() as ReleaseCheck;
+    if (has_update === false && !force_update) return "current" as const;
+    if (has_update !== true || !latest || latest.channel !== channel || latest.platform !== platform ||
+        ![arch, "universal", "any"].includes(latest.arch) || (platform === "windows" ? arch !== "x64" : !["arm64", "x64"].includes(arch)) ||
+        typeof latest.release_id !== "string" || !latest.release_id.trim() || !newer(current, latest)) throw Error("check");
+    let artifact: Artifact | undefined;
+    if (Array.isArray(latest.artifacts) && await this.config.canInstall) {
+      for (const file of latest.artifacts) {
+        if (file?.kind !== "zip" || (file.arch !== arch && !(platform === "macos" && file.arch === "universal")) ||
+            typeof file.filename !== "string" || !/\.zip$/i.test(file.filename) ||
+            !Number.isSafeInteger(file.size_bytes) || file.size_bytes <= 0 || typeof file.sha256 !== "string" || !/^[a-f0-9]{64}$/i.test(file.sha256)) continue;
+        const download_url = archiveURL(file, origin);
+        if (!download_url) continue;
+        artifact = { ...file, download_url };
+        if (file.arch === arch) break;
+      }
+    }
+    return { latest, artifact, forced: force_update === true };
+  }
+
+  private async fetchRelease(check: Check) {
+    const { gateway, settings, notify } = this.config;
+    const { origin, beta } = check;
+    this.candidate = undefined;
+    this.set({ origin, required: origin === this.state.origin && this.state.required === true, beta, status: "checking" });
     try {
-      if (!origin.startsWith("https://") || new URL(origin).origin !== origin) return;
-      const response = await request(`${origin}/release/v1/public/apps/paico/check?${query}`, { ...options, signal: AbortSignal.timeout(15000) });
-      if (response.redirected || check !== this.checking || origin !== gateway()) return;
-      if (response.status === 426) {
-        this.candidate = undefined;
-        this.set({ beta, status: "idle", required: true });
-        return;
-      }
-      if (!response.ok) return;
-      const { has_update, force_update, latest } = await response.json() as ReleaseCheck;
+      // Stable first: a tie always stays on the stable channel.
+      const requests = [this.query(origin, "stable")];
+      if (beta) requests.push(this.query(origin, "beta"));
+      const results = await Promise.all(requests.map(request => request.catch(() => undefined)));
       if (check !== this.checking || origin !== gateway()) return;
+      const partial = results.includes(undefined);
+      let required = this.state.required === true;
+      let best;
+      for (const result of results) {
+        if (result === "required") required = true;
+        if (!result || typeof result === "string") continue;
+        required ||= result.forced;
+        if (!best || newer(best.latest, result.latest)) best = result;
+      }
+      if (!best) {
+        if (partial || required) {
+          this.set({ beta, required, status: check.explicit ? "error" : "idle", error: "check" });
+          return;
+        }
+        this.set({ beta, status: "current" });
+        return "current" as const;
+      }
+      const { latest, artifact } = best;
       const prefs = readDesktopSettings(settings);
-      if (has_update !== true || !latest || latest.channel !== channel || !latest.release_id || !newer(current, latest) ||
-          (!check.explicit && prefs.dismissedUpdate === latest.release_id && !force_update && !this.state.required)) {
-        this.candidate = undefined;
-        this.set({ beta, status: "idle" });
-        return has_update === false && !force_update ? "current" as const : undefined;
-      }
-      if (force_update === true) {
-        this.candidate = undefined;
-        this.set({ beta, required: true, status: "checking" });
-      }
-      const files = (Array.isArray(latest.artifacts) ? latest.artifacts : []).filter(file => /\.zip$/i.test(file.filename));
-      const artifact = files.find(file => file.arch === arch) ?? files.find(file => file.arch === "universal");
-      const label = `${latest.version} (${latest.build_number})`;
-      if (!artifact) {
-        // A published build may have only a standalone installer for this platform.
-        this.candidate = undefined;
-        this.manualVersion = label;
+      if (!required && !check.explicit && prefs.dismissedUpdate === latest.release_id) {
         this.set({ beta, status: "idle" });
         return;
       }
-      const download_url = downloadURL(artifact.download_url, origin);
-      const release = { id: latest.release_id, label, forced: force_update === true,
-        notes: latest.release_notes?.trim().slice(0, 240) || "" };
-      this.candidate = { build: latest, artifact: { ...artifact, download_url } };
-      this.set({ beta, release, status: "available" });
+      const release = { channel: latest.channel, label: `${latest.version} (${latest.build_number})`,
+        id: latest.release_id, forced: required, notes: typeof latest.release_notes === "string" ? latest.release_notes.trim() : "" };
+      if (artifact) this.candidate = { build: latest, artifact };
+      this.set({ beta, required, partial, status: "available", ...(artifact ? { release } : { manual: release }) });
       const notified = Array.isArray(prefs.notifiedUpdates) ? prefs.notifiedUpdates : [];
       if (!check.explicit && !notified.includes(release.id) && notify(release))
         patchDesktopSettings(settings, { notifiedUpdates: [...notified, release.id] });
@@ -176,7 +204,7 @@ export class AppUpdater {
   }
 
   dismiss(id: string) {
-    if (this.busy || this.state.required || !this.state.release || id !== this.state.release.id) return;
+    if (this.busy || this.state.required || !this.available || id !== this.available.id) return;
     patchDesktopSettings(this.config.settings, { dismissedUpdate: id });
     this.checking = undefined;
     this.candidate = undefined;
