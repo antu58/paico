@@ -336,7 +336,6 @@ struct HostPage: Decodable {
         cancelAcquisition()
         baseline = nil
         cursor = nil
-        uploadTarget = nil
     }
 
     func reset(_ account: AccountScope?) {

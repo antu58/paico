@@ -1243,8 +1243,8 @@ internal fun TabletSettingsDialog(model: AppModel, close: () -> Unit) {
                     else {
                         ProfileHero(model) { accountOpen = true }
                         if (model.preview) TokenUsageEntry(model) { usageOpen = true }
+                        model.hosts?.slot(HostSlot.Account)
                         ProfileCard(model.t("扩展", "Extensions")) {
-                            model.hosts?.slot(HostSlot.Account)
                             SecretsEntry(model) { secretsOpen = true }
                         }
                         ProfilePreferences(model, model.t("通用", "General"))
@@ -1317,8 +1317,8 @@ fun MeScreen(model: AppModel, wide: Boolean = false) {
             ) {
                 ProfileHero(model) { accountOpen = true }
                 if (model.preview) TokenUsageEntry(model) { usageOpen = true }
+                model.hosts?.slot(HostSlot.Account)
                 ProfileCard(model.t("扩展", "Extensions")) {
-                    model.hosts?.slot(HostSlot.Account)
                     if (!wide) {
                         MeEntry(model, pageTitle(model, Page.Skills), Page.Skills)
                         ProfileDivider(icon = true)

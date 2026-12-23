@@ -106,3 +106,5 @@ iPad 对话工作台定向回归复用空闲的既有模拟器，指定独立包
 - `-only-testing:PaiCoTests/TaskCodesTests` 和 `-only-testing:PaiCoTests/TaskReopenTests` 检查编号、版本、重开和设备执行独立性。
 - `-only-testing:PaiCoTests/WorkspaceDeltaStreamTests/testTaskDeltaReplacementAndOmission` 检查顶层 `tasks` 出现即替换、空数组清空、缺失保留。历史查询不写入活动列表。
 - `-only-testing:PaiCoUITests/TaskCodesUITests/testEnglishDark` 检查任务筛选、取消、历史编号直达、重开和手建任务。`-only-testing:PaiCoUITests/Stage2TasksWorkspaceUITests` 检查回到原卡、独立设备执行与冲突。
+
+账号扩展用量组件选测 `-only-testing:PaiCoTests/AccountUsageTests`。复用上述串行命令并设置隔离包名。测试在内存中注入合成数据，检查未注册、无授权、首次读取、分段切换、重连去重、迟到响应、撤权与同账号重新登录。手机与平板的分组卡和系统详情 Sheet 截图保存在 xcresult 附件。默认构建不注册该组件。

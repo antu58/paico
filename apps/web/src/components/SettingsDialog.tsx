@@ -32,16 +32,19 @@ type Props = {
   offline?: boolean;
 };
 
-export function ProfileHero({lang, account, accountName, accountEmail, avatarUrl, openAccount}: Props) {
+export function ProfileHero({lang, account, accountName, accountEmail, avatarUrl, openAccount, hostSlots}: Props) {
   const contact = accountEmail ?? account?.email ?? "";
   const name = (accountName ?? account?.name)?.trim() || contact.split("@")[0] || account?.user_id || "";
-  return <div className="profile-card">
-    <button className="profile-identity" onClick={openAccount} aria-label={lang === "zh" ? "账号中心" : "Account Center"}>
-      <UserAvatar avatarUrl={avatarUrl} fallback={name.slice(0, 1).toUpperCase()} />
-      <span className="profile-name"><strong>{name}</strong>{contact && <small>{contact}</small>}</span>
-      <ChevronRight size={16} />
-    </button>
-  </div>;
+  return <>
+    <div className="profile-card">
+      <button className="profile-identity" onClick={openAccount} aria-label={lang === "zh" ? "账号中心" : "Account Center"}>
+        <UserAvatar avatarUrl={avatarUrl} fallback={name.slice(0, 1).toUpperCase()} />
+        <span className="profile-name"><strong>{name}</strong>{contact && <small>{contact}</small>}</span>
+        <ChevronRight size={16} />
+      </button>
+    </div>
+    {hostSlots && <HostExtension extensions={hostSlots} slot="account.extensions" lang={lang}/>}
+  </>;
 }
 
 export function ProfilePreferences({lang, language, setLanguage, regionBusy, theme, setTheme, offline}: Props) {

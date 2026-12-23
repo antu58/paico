@@ -183,7 +183,7 @@ enum HostExample {
         var reads = 0, mounts = 0
         let registry = HostExtensions(workspace: hosts, registered: [
             .accountExtensions: { _ in AnyView(Text("Usage").task { reads += 1 }) },
-            .fileDestinations: { _ in AnyView(Text("Upload")) }
+            .nodeListBanner: { _ in AnyView(Text("Banner")) }
         ])
         struct Screen: View {
             let registry: HostExtensions
@@ -201,7 +201,7 @@ enum HostExample {
         func publish(_ online: Bool, granted: Bool = true) async throws {
             var page = Sample.page(kind: "cloud", online: online)
             var setup = page["onboarding"] as! [String: Any]
-            setup["extensions"] = ["account_extensions": granted, "file_destinations": true]
+            setup["extensions"] = ["account_extensions": granted, "node.list.banner": true]
             page["onboarding"] = setup
             try await hosts.refresh { _ in MockProtocol.json(page) }
         }
@@ -218,13 +218,13 @@ enum HostExample {
                     try await Task.sleep(for: .milliseconds(60))
                     XCTAssertEqual(hosts.baseline?.bots[Sample.bot]?.host_online, online)
                     XCTAssertNotNil(registry.view(.accountExtensions))
-                    XCTAssertNil(registry.view(.fileDestinations))
+                    XCTAssertNil(registry.view(.nodeListBanner))
                     XCTAssertNil(hosts.current)
                     XCTAssertNil(hosts.memoryScope(botID: Sample.bot))
                     XCTAssertFalse(hosts.canChat(Sample.bot))
                 }
                 try await publish(online)
-                XCTAssertNotNil(registry.view(.fileDestinations))
+                XCTAssertNotNil(registry.view(.nodeListBanner))
                 try await hosts.refresh { _ in MockProtocol.json(["host_schema_version": 1, "cursor": "next"]) }
                 try await Task.sleep(for: .milliseconds(60))
                 XCTAssertEqual(reads, 1)

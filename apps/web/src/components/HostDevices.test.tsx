@@ -50,7 +50,7 @@ it("keeps the origin and account read mounted without retaining live access",()=
     useEffect(()=>{ read(); },[]);
     return <output>Usage</output>;
   }
-  const registered = {"account.extensions":Account,"file.destinations":()=> <select/>};
+  const registered = {"account.extensions":Account,"node.list.banner":()=> <select/>};
   const id = "b".repeat(32);
   const page = (online:boolean, grant=true)=>publish({
     host_schema_version:1,cursor:"same",
@@ -58,13 +58,13 @@ it("keeps the origin and account read mounted without retaining live access",()=
     bots:[{id,host_node_id:desk.node_id,host_epoch:1,host_online:online,online,chat:null,
       availability:online?"ready":"host_offline",effective_chat:null}],
     onboarding:{...http.complete.body.onboarding,first_bot_id:id,ready_host_node_ids:online?[desk.node_id]:[],
-      extensions:{account_extensions:grant,file_destinations:true}},
+      extensions:{account_extensions:grant,"node.list.banner":true}},
   });
   page(false);
   act(()=>root.render(<>
     <HostOrigin id={id} lang="en"/>
     <HostExtension slot="account.extensions" extensions={{sync,registered}} lang="en"/>
-    <HostExtension slot="file.destinations" extensions={{sync,registered}} lang="en"/>
+    <HostExtension slot="node.list.banner" extensions={{sync,registered}} lang="en"/>
   </>));
   const row=document.querySelector(".pai-origin"), account=document.querySelector("output");
   expect(row).not.toBeNull();

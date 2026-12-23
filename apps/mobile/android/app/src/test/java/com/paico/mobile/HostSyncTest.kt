@@ -55,9 +55,9 @@ class HostSyncTest {
     private fun lease() = sync.memoryLease(bot, null)
 
     @Test fun stableDisplayDuringReconnect() {
-        val registry = HostExtensions(mapOf(HostSlot.Account to {}, HostSlot.Destinations to {}))
+        val registry = HostExtensions(mapOf(HostSlot.Account to {}, HostSlot.NodeListBanner to {}))
         fun page(online: Boolean) = snapshot(type = "cloud", online = online).apply {
-            obj("onboarding")!!.add("extensions", json("account_extensions" to true, "file_destinations" to true))
+            obj("onboarding")!!.add("extensions", json("account_extensions" to true, "node.list.banner" to true))
         }
         apply(page(false))
         val surface = requireNotNull(registry.resolve(HostSlot.Account, sync))
@@ -67,7 +67,7 @@ class HostSyncTest {
                 assertSame(surface, registry.resolve(HostSlot.Account, sync))
                 assertEquals(online, sync.baseline!!.bots.getValue(bot).hostOnline)
                 assertNull(sync.current)
-                assertNull(registry.resolve(HostSlot.Destinations, sync))
+                assertNull(registry.resolve(HostSlot.NodeListBanner, sync))
                 assertNull(lease())
             }
             repeat(5) { step ->
@@ -82,7 +82,7 @@ class HostSyncTest {
                 assertNotSame(previous, sync.current)
                 apply(json("host_schema_version" to 1, "cursor" to "delta"))
                 assertSame(surface, registry.resolve(HostSlot.Account, sync))
-                assertNotNull(registry.resolve(HostSlot.Destinations, sync))
+                assertNotNull(registry.resolve(HostSlot.NodeListBanner, sync))
                 assertEquals(online, lease() != null)
             }
         }

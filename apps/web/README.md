@@ -24,6 +24,8 @@
 npx vitest run src/api/host*.test.ts src/components/Host*.test.tsx src/api/{workspacePrivacy,notifications,deviceFiles}.test.ts
 ```
 
+账号用量卡选测 `npm test -- src/components/AccountUsage.test.tsx src/components/HostExtensions.test.tsx`。检查未注册或未授权时没有占位，断流期间已挂载卡片保留显示并暂停新读取，切换周期、撤权和重新登录不会串用结果。
+
 只改设备入口或首建预览时，选测 `npm test -- src/components/{HostSetup,HostAcquisition,HostDevices,HostExtensions}.test.tsx src/api/serviceWorker.test.ts` 和 `npm test -- src/App.test.tsx -t 'empty device list|authorized list banner|routes the list action|granted acquisition'`。检查引导第三行仅在注册并授权后显示，设备操作随列表滚动至末尾，撤权后无占位。确认首建只展示本地静态图，取消拍照不提交头像。
 
 设备默认和派派对话模型选测 `npm test -- ModelPicker.test hostCommands.test hostSnapshot.test`。核对两个默认值分别保存、同名模型按来源区分、档位独立显隐，以及单派派覆盖与恢复继承的请求正文和版本头。

@@ -4,7 +4,6 @@ import {ModelWriters,modelWriters} from "./components/ModelPicker";
 import {HostRoute,CreateHostedPai,RefreshHostContext} from "./components/HostRoute";
 import {RiverEmpty} from "./components/RiverEmpty";
 import {EmptyDevices} from "./components/HostDevices";
-import {HostExtension} from "./components/HostExtensions";
 import { watchSystemZone } from "./api/systemZone";
 import { createRef, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import {
@@ -1677,13 +1676,12 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       {lang === "zh" ? "退出登录" : "Sign out"}
     </button>
   );
-  const extensionEntries = <>
-    {api.hosts && <HostExtension extensions={hostExtensions(api.hosts)} slot="account.extensions" lang={lang}/>}
+  const extensionEntries = (
     <button type="button" className="profile-link profile-item" onClick={()=>{setAccountPinned(false);setSecretsOpen(true);}}>
       <KeyRound size={20} aria-hidden="true"/>{lang==="zh"?"密钥":"Secrets"}
       <ChevronRight size={17} aria-hidden="true"/>
     </button>
-  </>;
+  );
   const accountOptions = (
     <>
       <div className="account-identity">
