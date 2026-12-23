@@ -4065,8 +4065,9 @@ final class PaiCoTests: XCTestCase {
         let storage = SkiffStorage(mode: .isolatedFresh)
         let app = AppState(preferences: Preferences(defaults: storage.defaults), store: MemoryStore(), storage: storage)
         await app.startPreview()
-        let first = try XCTUnwrap(app.workspace.bots.first)
-        let second = try XCTUnwrap(app.workspace.bots.last)
+        let online = app.workspace.bots.filter { app.attachmentHost($0.id)?.online == true }
+        let first = try XCTUnwrap(online.first)
+        let second = try XCTUnwrap(online.dropFirst().first)
         let a = await app.newConversation(first.id)
         let b = await app.newConversation(second.id)
         let firstID = try XCTUnwrap(a)
