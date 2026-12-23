@@ -134,22 +134,26 @@ async function audit(page, width, lang, theme) {
   await nav(t("搜索","Search"));
   await loc(".search-input-row input").fill("飞书 release");
   await loc(".search-hit").first().waitFor();
-  const searchBounds = ".global-search,.search-input-row,.search-filters,.search-scopes,.search-selects,.search-results";
+  const searchBounds = ".global-search,.search-input-row,.search-toolbar,.search-scopes,.search-chips,.search-results";
   await shot("search",searchBounds);
   await check("search.scope",loc(".search-scopes button"));
-  await check("search.filter",loc(".search-selects select"));
-  await check("search.close",loc(".search-input-row button"));
+  await check("search.toolbar",loc(".search-toolbar button"));
+  await check("search.clear",loc(".search-input-row button"));
   for(const scope of await loc(".search-scopes button").all()){
     await scope.tap();
     assert.equal(await scope.getAttribute("aria-pressed"),"true");
   }
   await loc(".search-scopes button").first().tap();
-  await loc(".search-selects select").first().selectOption("bot-orange");
-  await loc(".search-selects select").last().selectOption("feishu");
+  await loc(".search-filter-button").tap();
+  await check("search.filter",loc(".search-options select"));
+  await loc(".search-options select").first().selectOption("bot-orange");
+  await loc(".search-options select").last().selectOption("feishu");
+  await loc('.search-options button[type="submit"]').tap();
   await loc(".search-spinner").waitFor({state:"hidden"});
   await loc(".search-results[aria-busy=false]").waitFor();
   await shot("filtered",searchBounds);
-  await loc(".search-input-row button").tap();
+  await check("search.chips",loc(".search-chips button"));
+  await loc(".search-toolbar button").last().tap();
 
   await nav(t("我的","Me"));
   await page.locator(".profile-link").first().tap();

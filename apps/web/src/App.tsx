@@ -1,6 +1,7 @@
 import {unusedAvatar} from "./api/avatars";
 import {canSubmitChat,hostExtensions} from "./api/hostMode";
 import {HostRoute,CreateHostedPai,RefreshHostContext} from "./components/HostRoute";
+import {RiverEmpty} from "./components/RiverEmpty";
 import {HostDeviceAccess} from "./components/HostDevices";
 import {HostExtension} from "./components/HostExtensions";
 import { watchSystemZone } from "./api/systemZone";
@@ -24,7 +25,7 @@ import { api, nodeApi } from "./api";
 import { displayChat, presentOnce, viewing } from "./api/visibility";
 import { SkiffPushPresence, stablePushDeviceId, createPushNotifications, pageActive, resolvePushTarget, eventPush, shouldSuppress } from "./api/push";
 import type { WorkspaceEvent } from "./api/notifications";
-import { GlobalSearch } from "./components/GlobalSearch";
+import { GlobalSearch, type SearchPosition } from "./components/GlobalSearch";
 import type { SearchHit } from "./api/search";
 import { isChatImage, uploadDeviceFile } from "./api/deviceFiles";
 import { nodeNameForId } from "./api/nodeNames";
@@ -166,6 +167,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   const completedBotOperations = useRef(new Map<string, number>());
   const notificationLocks = useRef(new Set<string>());
   const [page, setPage] = useState<Page>("bots");
+  const searchPosition = useMemo(() => createRef<SearchPosition>(), [state?.account?.user_id]);
   const taskPosition = useMemo(() => createRef<TaskListPosition>(), [state?.account?.user_id]);
   const [mcpOpen,setMcpOpen] = useState(false);
   const [secretsOpen,setSecretsOpen] = useState(false);
@@ -1866,12 +1868,12 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
           userAvatarUrl={userAvatarUrl}
           userName={accountProfile?.name}
         />
-      ) : (
-        <Empty title={state.offline?(lang==="zh"?"派派暂不可用":"Pais unavailable"):(lang === "zh" ? "还没有派派" : "No Pais yet")}>
-          {!state.offline&&<button className="primary" onClick={() => setCreation("bot")}>
+      ) : state.offline ? <Empty title={lang==="zh"?"派派暂不可用":"Pais unavailable"}/> : (
+        <RiverEmpty scene="call" title={lang === "zh" ? "还没有派派" : "No Pais yet"}>
+          <button className="primary" onClick={() => setCreation("bot")}>
             {lang === "zh" ? "新建派派" : "New Pai"}
-          </button>}
-        </Empty>
+          </button>
+        </RiverEmpty>
       )
     ) : page === "projects" || page === "tasks" ? (
       <>
@@ -1919,7 +1921,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
           openList={() => setDrawer(true)}
         />
       ) : (
-        <HostDeviceAccess lang={lang} refresh={refreshHosts}/>
+        <HostDeviceAccess empty={!state.offline} lang={lang} refresh={refreshHosts}/>
       )
     ) : page === "schedules" ? (
       <SchedulesPage state={state} lang={lang} mutate={mutate}
@@ -2154,7 +2156,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       {mcpOpen && <McpDialog key={userId} client={api.mcp} lang={lang} close={()=>setMcpOpen(false)}/>}
       {secretsOpen && <SecretsDialog client={api.secrets} bots={state.bots} lang={lang} close={()=>setSecretsOpen(false)}/>}
       {settingsTab && !mcpOpen && !secretsOpen && !accountCenterOpen && <SettingsDialog {...profileProps} extensionEntries={extensionEntries} key={settingsTab} initialTab={settingsTab}/>}
-      {searchOpen && <GlobalSearch key={state.account.user_id} lang={lang} bots={state.bots} search={api.search} close={()=>setSearchOpen(false)} navigate={navigateSearchHit}/>}
+      {searchOpen && <GlobalSearch key={state.account.user_id} position={searchPosition} lang={lang} bots={state.bots} search={api.search} close={()=>setSearchOpen(false)} navigate={navigateSearchHit}/>}
     </div>
   );
   return <RefreshHostContext.Provider value={refreshHosts}>

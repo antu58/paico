@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { RiverEmpty } from "./RiverEmpty";
 import { Circle, CircleAlert, Contrast, CircleX, CircleCheck, CircleMinus, ChevronDown, ChevronRight, Ellipsis, Pencil, Check, X, RotateCcw, CircleDashed, Play, Plus, Search, Folder, History } from "lucide-react";
 import type { Project, ProjectGroup, ProjectActivity, ProjectTask, SkiffApi, Workspace } from "../api/models";
 import { nodeNameForId } from "../api/nodeNames";
@@ -290,7 +291,16 @@ export function WorkspaceTasks({openProject, listWorkspaceTasks, historyRevision
   const [history,setHistory] = useState<ProjectTask[]>(), [failed,setFailed] = useState(false);
   const [retry,setRetry] = useState(0);
   const {tasks:current, projects} = props.state;
-  const loading = historical && !history && !failed;
+  const seen = new Set<string>();
+  const open = [...(current ?? []), ...projects.flatMap(p=>p.tasks??[])].filter(task=>{
+    if (!active(task) || seen.has(task.id)) return false;
+    seen.add(task.id);
+    return true;
+  });
+  const needle = query.trim().toLowerCase();
+  // An empty open projection alone cannot tell whether the workspace has older tasks.
+  const checkHistory = !props.state.offline && (historical || !open.length);
+  const loading = checkHistory && !history && !failed;
   useLayoutEffect(() => {
     const el = list.current!, saved = position.current;
     const top = saved?.query === query && saved.filter === filter ? saved.top : 0;
@@ -298,23 +308,17 @@ export function WorkspaceTasks({openProject, listWorkspaceTasks, historyRevision
     return () => { position.current = {query, filter, top: loading ? top : el.scrollTop}; };
   }, [position, query, filter, loading]);
   useEffect(() => {
-    if (!historical) return;
+    if (!checkHistory) return;
     const controller = new AbortController();
     setFailed(false);
     listWorkspaceTasks(controller.signal).then(result => {
-      if (!controller.signal.aborted) setHistory(result.tasks.filter(t => !active(t)));
+      if (!controller.signal.aborted) setHistory(result.tasks);
     }).catch(() => { if (!controller.signal.aborted) setFailed(true); });
     return () => controller.abort();
-  }, [historical, listWorkspaceTasks, historyRevision, current, projects, retry]);
-  const seen = new Set<string>();
-  const open = [...(current ?? []), ...projects.flatMap(p=>p.tasks??[])].filter(task=>{
-    if (!active(task) || seen.has(task.id)) return false;
-    seen.add(task.id);
-    return true;
-  });
+  }, [checkHistory, listWorkspaceTasks, historyRevision, current, projects, retry]);
+  const available = open.length || !checkHistory ? open : (history ?? []).filter(active);
   const rows = historical ? (history ?? []).filter(t => !seen.has(t.id) && t.status===filter)
-    : open.filter(t => filter === "active" || groupOf(t)===filter);
-  const needle = query.trim().toLowerCase();
+    : available.filter(t => filter === "active" || groupOf(t)===filter);
   const tasks = rows.filter(t => [t.code,t.title,t.project_name,t.project_code].some(s => s?.toLowerCase().includes(needle)));
   const placeholder=zh?"搜索编号、标题或项目":"Search code, title or project";
   const [selected,showDetail]=useState<string>();
@@ -346,10 +350,17 @@ export function WorkspaceTasks({openProject, listWorkspaceTasks, historyRevision
       </div>
       <label className="task-search"><Search size={15}/><input type="search" aria-label={placeholder} placeholder={placeholder} value={query} onChange={e=>setQuery(e.target.value)}/></label>
     </div>
-    {historical && failed ? <button className="secondary" onClick={() => setRetry(v => v+1)}>
-      {zh ? "无法加载历史任务，重试" : "Could not load history. Retry"}
-    </button> : historical && !history ? <p className="projects-empty">{zh ? "加载中…" : "Loading…"}</p> :
-    tasks.length?<TaskGroups {...props} selected={selected} showDetail={showDetail} tasks={tasks} compact={filter!=="active"} openProject={openProject}/>:<p className="projects-empty">{needle?(zh?"没有匹配的任务":"No matching tasks"):(zh?"暂无任务":"No tasks")}</p>}
+    {checkHistory && failed ? <button className="secondary" onClick={() => setRetry(v => v+1)}>
+      {zh ? "无法加载任务，重试" : "Could not load tasks. Retry"}
+    </button> : loading ? <p className="projects-empty">{zh ? "加载中…" : "Loading…"}</p> :
+    tasks.length ? <TaskGroups {...props} selected={selected} showDetail={showDetail} tasks={tasks} compact={filter!=="active"} openProject={openProject}/> :
+    !props.state.offline && (needle || filter!=="active"
+      ? <RiverEmpty scene="drift" title={needle ? (zh?"没有匹配的任务":"No matching tasks") : (zh?"没有符合条件的任务":"No tasks match this filter")}>
+          <button className="secondary" onClick={()=>{setFilter("active");setQuery("");}}>
+            {needle ? (filter==="active" ? (zh?"清除搜索":"Clear search") : (zh?"清除搜索和筛选":"Clear search and filters")) : (zh?"清除筛选":"Clear filter")}
+          </button>
+        </RiverEmpty>
+      : <RiverEmpty scene="summit" title={history?.length ? (zh?"暂无未完成的任务":"No open tasks") : (zh?"暂无任务":"No tasks yet")}/>)}
     </div></div>
     </div>
     {detail&&<TaskCard {...props} task={detail} key={detail.id} openProject={openProject} close={()=>showDetail(undefined)}/>}

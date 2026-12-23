@@ -159,7 +159,10 @@ async function audit(page,platform,theme,lang,width,height) {
   };
   await verifyFocus(".task-search");
   await shot("tasks");
-  for(const [name,label] of [["skills",t("技能","Skills")],["devices",t("设备","Devices")],["schedules",t("定时任务","Schedules")]]){
+  await loc(".task-schedules").click();
+  await header("schedules");
+  await shot("schedules");
+  for(const [name,label] of [["skills",t("技能","Skills")],["devices",t("设备","Devices")]]){
     await nav(label);
     await header(name);
     await shot(name);
@@ -182,6 +185,7 @@ async function audit(page,platform,theme,lang,width,height) {
   await page.keyboard.press("Escape");
   await loc(".settings-dialog").waitFor({state:"hidden"});
   await loc(".search-rail-button").click();
+  await loc(".search-input-row input").fill("飞书 release");
   await selected(".search-scopes [aria-pressed=true]");
   await shot("search");
   assert.deepEqual(result.errors,[]);
