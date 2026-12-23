@@ -100,6 +100,10 @@ class CanvasStateTest {
         assertNull(state.due(key))
     }
 
+    @Test fun nullResourceIsNotCanvasEligible() {
+        assertFalse(Message.from(row().apply { add("resource_card", null) }).canvasEligible)
+    }
+
     @Test fun staticHasNoState() {
         val static = row().apply {
             obj("resource_card")!!.rows("versions").single().obj("canvas")!!.apply {

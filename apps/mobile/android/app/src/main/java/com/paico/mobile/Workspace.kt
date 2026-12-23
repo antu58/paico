@@ -644,7 +644,7 @@ data class Message(val role: String, val text: String, val id: String = "", val 
                 MessageQuote(it.str("message_id"), it.str("role").ifBlank { null }, it.str("content").ifBlank { null })
             }, row.str("awaiting_claim").toBooleanStrictOrNull(),
             row.get("canvas_ack")?.takeIf { it.isJsonArray && it.asJsonArray.size() in 1..3 }?.asJsonArray,
-            row.has("resource_card") && row.str("status") == "sent" && canvasRow(row))
+            row.obj("resource_card") != null && row.str("status") == "sent" && canvasRow(row))
     }
 }
 
