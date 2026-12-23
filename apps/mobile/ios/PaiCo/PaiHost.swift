@@ -186,7 +186,9 @@ struct HostInformation: View {
                 }
                 let scope = hosts.configuration(id)
                 let summary = pai.effective_chat.map { node.chatSummary($0, chinese: p.chinese) }
-                if scope != nil || summary != nil {
+                if node.hasModelSettings || pai.chat_model?.selection != nil {
+                    ModelSettingRow(host: node, target: .pai(id))
+                } else if scope != nil || summary != nil {
                     Button { editor = scope } label: {
                         HStack(spacing: 8) {
                             Text(p.text("对话模型", "Chat model")).layoutPriority(1)

@@ -37,8 +37,11 @@ internal data class HostNode(
     val capabilities: HostCapabilities, val defaultChatEngine: String?, val defaultWorkerEngine: String?,
     val agents: List<HostAgent>, val probes: List<HostProbe>, val engines: List<String>,
     val supportsAgents: Boolean, val supportsFileTransfer: Boolean, val supportsTerminal: Boolean,
-    val supportsRemoteDesktop: Boolean, val selfUpdate: Boolean
+    val supportsRemoteDesktop: Boolean, val selfUpdate: Boolean,
+    val modelCatalog: List<ModelOption>? = null, val defaultChatModel: ModelSelection? = null,
+    val defaultWorkerModel: ModelSelection? = null
 ) {
+    val hasModels get() = modelCatalog != null || defaultChatModel != null || defaultWorkerModel != null
     val displayName get() = alias.trim().ifBlank { name.trim().ifBlank { id } }
     val canWork get() = owned && online && deviceType in setOf("desktop", "server", "cloud") &&
         (if (attached) capabilities.worker else supportsAgents && deviceType != "cloud")
@@ -71,7 +74,8 @@ internal data class HostChat(val engine: String, val model: String, val thinking
 }
 internal data class HostPai(
     val id: String, val name: String, val kind: String, val hostId: String, val epoch: Long, val hostOnline: Boolean,
-    val online: Boolean, val availability: PaiAvailability, val chat: HostChat?, val effectiveChat: HostChat?
+    val online: Boolean, val availability: PaiAvailability, val chat: HostChat?, val effectiveChat: HostChat?,
+    val chatModel: ModelSelection? = null, val hasChatModel: Boolean = false
 )
 
 internal data class HostSnapshot(
@@ -118,7 +122,7 @@ internal fun JsonObject.hostStreamReady() = runCatching {
 }.getOrDefault(false)
 private fun JsonObject.array(key: String) = requireNotNull(get(key)).asJsonArray
 private fun JsonObject.ids(key: String) = array(key).map { it.stringValue() }.also { require(it.size == it.toSet().size) }
-private fun <T> List<T>.unique(key: (T) -> String) = associateBy(key).also { require(it.size == size) }
+private fun <T, K> List<T>.unique(key: (T) -> K) = associateBy(key).also { require(it.size == size) }
 
 private fun JsonObject.onboarding(): HostOnboarding {
     val extensions = obj("extensions")
@@ -126,6 +130,18 @@ private fun JsonObject.onboarding(): HostOnboarding {
         ids("configured_host_node_ids"), ids("ready_host_node_ids"), nullable("first_bot_id"), nullable("first_session_id"),
         flag("can_create_first"), HostSlot.entries.filterTo(mutableSetOf()) { extensions.allows(it.permission) })
 }
+
+private fun JsonObject.selection(key: String) = obj(key)?.let {
+    ModelSelection(it.text("provider"), it.text("model"), it.optional("thinking"), it.optional("speed"), it.optional("engine"))
+}
+
+private fun JsonObject.catalog(): List<ModelOption>? =
+    get("model_catalog")?.takeUnless { it.isJsonNull }?.asJsonArray?.map { item ->
+        with(item.asJsonObject) {
+            ModelOption(text("provider"), str("provider_label"), text("model"), str("model_label"),
+                ids("thinking_levels"), ids("speed_levels"), flag("supports_chat"), flag("supports_worker"), optional("engine"))
+        }
+    }?.also { models -> models.unique { Triple(it.provider, it.engine, it.model) } }
 
 private fun JsonObject.hostNode(): HostNode {
     val id = text("node_id")
@@ -169,7 +185,13 @@ private fun JsonObject.hostNode(): HostNode {
         optional("default_chat_engine")?.takeIf { attached && (editable || it == "managed") },
         optional("default_worker_engine"), agents, probes, strings("engines"), allows("supports_agents"),
         allows("supports_file_transfer"), allows("supports_terminal"), allows("supports_remote_desktop"),
-        type == "desktop" && obj("node_update").allows("self_update"))
+        type == "desktop" && obj("node_update").allows("self_update"),
+        if (caps != null) catalog() else null,
+        if (caps != null) selection("default_chat_model") else null,
+        if (caps != null) selection("default_worker_model") else null).also { node ->
+        if (type == "cloud") require(node.modelCatalog.orEmpty().none { it.engine != null } &&
+            node.defaultChatModel?.engine == null && node.defaultWorkerModel?.engine == null)
+    }
 }
 
 private fun JsonObject.chat(key: String): HostChat? {
@@ -184,8 +206,12 @@ internal fun JsonObject.hostPai(): HostPai {
     val availability = PaiAvailability.valueOf(text("availability"))
     val online = flag("online")
     require(id.matches(hostRecordId) && epoch > 0 && online == (availability == PaiAvailability.ready))
+    val hasModel = get("chat_model")?.let { it.isJsonObject || it.isJsonNull } == true
     return HostPai(id, str("name"), paiKind(), text("host_node_id"), epoch, flag("host_online"),
-        online, availability, chat("chat"), chat("effective_chat"))
+        online, availability,
+        if (hasModel && !has("chat")) null else chat("chat"),
+        if (hasModel && !has("effective_chat")) null else chat("effective_chat"),
+        selection("chat_model"), hasModel)
 }
 
 internal fun JsonObject.hostSnapshot(previous: HostSnapshot?, forceDomains: Boolean, delta: Boolean): HostSnapshot {
@@ -201,7 +227,7 @@ internal fun JsonObject.hostSnapshot(previous: HostSnapshot?, forceDomains: Bool
     val bots = array("bots").map {
         val bot = it.asJsonObject.hostPai()
         if (nodes[bot.hostId]?.deviceType != "cloud") bot else {
-            require(bot.chat == null)
+            require(bot.chat == null && bot.chatModel?.engine == null)
             bot.copy(effectiveChat = bot.effectiveChat?.let { effective ->
                 require(effective.engine == "managed" && effective.source == "host_default")
                 effective.copy(model = "", thinking = "")

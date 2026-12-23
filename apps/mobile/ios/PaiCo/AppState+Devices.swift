@@ -87,9 +87,12 @@ extension AppState {
             try await reload(refreshNodes: true)
         }
     }
+    func usesLegacyWorkerDefault(_ nodeID: String) -> Bool {
+        preview || hosts?.current?.nodes[nodeID]?.hasModelSettings == false
+    }
     func setDefaultWorker(nodeID: String, engine: String?) async -> Bool {
         await perform {
-            guard canUseHost(nodeID, \.configure_agents),
+            guard usesLegacyWorkerDefault(nodeID), canUseHost(nodeID, \.configure_agents),
                   let index = workspace.nodes.firstIndex(where: { $0.id == nodeID }), workspace.nodes[index].canManageExternalAgents else { throw SkiffError.invalidInput }
             let value = engine.flatMap { $0.isEmpty ? nil : $0 }
             guard value == nil || workspace.nodes[index].defaultWorkerCandidates.contains(where: { $0.engine == value }) else { throw SkiffError.invalidInput }

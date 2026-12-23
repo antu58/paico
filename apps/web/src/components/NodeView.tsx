@@ -1,3 +1,4 @@
+import { HostModels } from "./ModelPicker";
 import { AgentHelp } from "./AgentHelp";
 import { WorkingFoldersPanel } from "./WorkingFoldersPanel";
 import { FolderPermissionsSetting } from "./FolderPermissionsSetting";
@@ -95,6 +96,7 @@ function DeviceDetail({
   const manageable = node.supports_agents!==false && device.online && device.supports_agents && caps.configure_agents;
   const update=useClientUpdate(node.node_update?.self_update !== true ?
     {...node,node_update:undefined} : node,!!state.offline,lang,onUpdateAccepted);
+  const modelDefaults = device.model_catalog !== undefined || device.default_chat_model !== undefined || device.default_worker_model !== undefined;
   const desktopAgents = manageable && writable && caps.manage_cli;
   const canAdd = manageable && (desktopAgents || caps.probe_agents);
   const visibleAgents=desktopAgents?[]:node.agents.filter(agent=>agent.enabled&&!managed.some(p=>p.engine===agent.kind));
@@ -160,6 +162,7 @@ function DeviceDetail({
                 {device.host_attached && device.online && !device.host_ready && <p className="muted" role="status">{deviceAvailability(device,lang)}</p>}
                 {update.notice}
               </Section>
+              {modelDefaults && <HostModels node={device} lang={lang}/>}
               <DeviceExtension device={device} lang={lang}/>
               {folders && ["desktop","server"].includes(deviceType(node)) &&
                 <WorkingFoldersPanel key={node.node_id+":"+runnerState?.running} lang={lang} userId={state.account?.user_id ?? ""}
@@ -173,7 +176,7 @@ function DeviceDetail({
                 {(desktopAgents ? installs.visible : managed).map(row=>{
                   const a=node.agents.find(agent=>agent.kind===row.engine);
                   const name=agentLabel(row.engine);
-                  const current=node.default_worker_engine===row.engine;
+                  const current=!modelDefaults && node.default_worker_engine===row.engine;
                   if (restrictedAgent(device,row,writable))
                     return <HostAgentRow key={row.engine} row={row} node={node} lang={lang} disabled={update.active}
                       save={enabled=>mutate({type:"node.agent.enable",node_id:node.node_id,engine:row.engine,enabled})}/>;
@@ -183,13 +186,13 @@ function DeviceDetail({
                     menu={close=>a&&<>
                       {row.available&&<button onClick={()=>{close();setAgentDraft(a);}}>{t("模型设置","Model")}</button>}
                       {a.kind==="codex"&&<button disabled={resetDisabled} onClick={()=>{close();setResetId(target);}}>{t("查看重置卡","View reset cards")}</button>}
-                      {(current||a.enabled&&row.available)&&<button disabled={state.offline} onClick={()=>{close();void mutate({type:"node.default-worker",node_id:node.node_id,engine:current?null:a.kind});}}>{current?t("取消默认","Clear default"):t("设为默认","Set as default")}</button>}
+                      {!modelDefaults&&(current||a.enabled&&row.available)&&<button disabled={state.offline} onClick={()=>{close();void mutate({type:"node.default-worker",node_id:node.node_id,engine:current?null:a.kind});}}>{current?t("取消默认","Clear default"):t("设为默认","Set as default")}</button>}
                     </>}>
                     {a?.enabled&&<>{(a.model||current)&&<small className="muted">{[a.model,a.thinking&&thinkingLabel(a.thinking,lang),current&&t("默认执行","Default")].filter(Boolean).join(" · ")}</small>}<AgentQuotaLine agent={withQuota(a)} lang={lang}/></>}
                   </ManagedCLI>;
                 })}
                 {visibleAgents.map(a=>{
-                  return <AgentRow key={a.agent_id} agent={withQuota(a)} node={node} multipleAgents={visibleAgents.length>1} lang={lang} saving={defaultSaving}
+                  return <AgentRow key={a.agent_id} agent={withQuota(a)} node={node} multipleAgents={!modelDefaults && visibleAgents.length>1} lang={lang} saving={defaultSaving}
                     edit={()=>setAgentDraft(a)} remove={()=>setAgentDelete(a)}
                     resetCards={a.kind==="codex"?()=>setResetId(target):undefined} resetDisabled={resetDisabled}
                     setDefault={async()=>{setDefaultSaving(true);try{await mutate({type:"node.default-worker",node_id:node.node_id,engine:a.kind});}finally{setDefaultSaving(false);}}}/>;

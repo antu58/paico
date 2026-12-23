@@ -23,6 +23,7 @@ final class RemoteWorkspaceRepository: WorkspaceRepository {
         let initialLoad = state.workspace.account?.user_id != account.user_id
         if let hosts = state.hosts, let session, hosts.account?.userID != account.user_id {
             hosts.reset(.init(origin: session.origin, userID: account.user_id, authEpoch: UUID()))
+            hosts.modelWriter = { [weak state] context in state?.paiModelWriter(context) }
         }
         if state.workspace.account == nil {
             state.initialAccount = account

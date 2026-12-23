@@ -92,7 +92,7 @@ struct Bot: Codable, Identifiable, Equatable {
     var deleting_at: String? = nil
     var connectors: [Connector]? = nil
     var chat_engine: String? = nil
-    var chat_model: String? = nil
+    var chat_model: BotModel? = nil
     var chat_thinking: String? = nil
     var protected: Bool { kind == .secretary }
     var host_node_id: String? = nil

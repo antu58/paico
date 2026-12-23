@@ -1,6 +1,6 @@
 import {authorizedFetch,authGeneration} from "./auth";
 import {supportedLevels} from "./agentModels";
-import type {HostSnapshot} from "./hostSnapshot";
+import {matchesOption,selection,type ModelSelection,type HostSnapshot} from "./hostSnapshot";
 
 export type HostNode = HostSnapshot["nodes"][number];
 export type ChatChoice = {engine:string; model:string; thinking:string};
@@ -75,6 +75,21 @@ export function hostCommands(base:string,current:Current) {
         if(typeof s?.id!=="string" || !/^[a-f0-9]{32}$/.test(s.id))throw Error("Invalid session");
         return s.id;
       }) as string[];
+    },
+    async chooseModel(bot:HostSnapshot["bots"][number],revision:string,value:ModelSelection|null,signal:AbortSignal) {
+      const state=current();
+      const pai=state?.bots.find(b=>b.id===bot.id);
+      const node=state?.nodes.find(n=>n.node_id===bot.host_node_id);
+      if(!node?.online || !node.owned || !node.capabilities.chat || !node.capabilities.configure_chat || node.host_revision!==revision ||
+          !pai || pai.host_epoch!==bot.host_epoch || pai.host_node_id!==bot.host_node_id || pai.availability==="moving" ||
+          !node.model_catalog || (value!==null && !node.model_catalog.some(m=>m.supports_chat && matchesOption(value,m))))
+        throw Error("Model unavailable");
+      const chat_model=selection(value);
+      const {status,data}=await send(pai.id,"PATCH",{chat_model},signal,
+        {"X-Pai-Host-Epoch":String(pai.host_epoch),"X-Pai-Host-Revision":revision});
+      if(status!==200 || data?.id!==pai.id || data.host_epoch!==pai.host_epoch || data.host_node_id!==node.node_id ||
+          JSON.stringify(selection(data.chat_model))!==JSON.stringify(chat_model))
+        throw Object.assign(Error("Choice unconfirmed"),{status});
     },
     async choose(id:string,epoch:number,revision:string,chat:ChatChoice|null,signal:AbortSignal) {
       const state=current();

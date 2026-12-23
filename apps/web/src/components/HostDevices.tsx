@@ -30,6 +30,7 @@ export function deviceAvailability(device: Device | undefined, lang: Lang) {
   const zh = lang === "zh";
   if (!device) return zh ? "确认中…" : "Checking…";
   if (!device.online) return zh ? "离线" : "Offline";
+  if (device.device_type === "cloud") return zh ? "在线" : "Online";
   if (device.all_agents_disabled) return zh ? "智能体已全部停用" : "All agents disabled";
   if (!device.host_attached) return zh ? "在线" : "Online";
   if (!device.host_configured) return zh ? "待配置智能体" : "Set up an agent";

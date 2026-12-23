@@ -12,6 +12,9 @@ internal enum class FirstState { Idle, Sending, Checking, Rejected, AgentUnavail
 
 /** One per login. Uses the repository's serialized read, never a second workspace stream. */
 internal class HostClient(val sync: HostSync, val endpoint: Endpoint, val extensions: HostExtensions) {
+    // Bound to this login. An adapter must persist only the requested field and verify the revision.
+    var writeDefault: (suspend (HostNode, Boolean, ModelSelection) -> Unit)? = null
+    var authorizeManagedModel: ((HostNode, HostPai) -> Boolean)? = null
     val selectedNode = mutableStateOf("")
     var firstHost by mutableStateOf<String?>(null)
     var firstName by mutableStateOf("")
@@ -134,6 +137,32 @@ internal class HostClient(val sync: HostSync, val endpoint: Endpoint, val extens
                 sync.resync()
             }
         }
+    }
+
+    fun canEditModel(host: HostNode, pai: HostPai) =
+        host.owned && host.attached && host.capabilities.chat && host.id == pai.hostId &&
+            pai.availability != PaiAvailability.moving && pai.hasChatModel &&
+            if (host.deviceType == "cloud") authorizeManagedModel?.invoke(host, pai) == true
+            else host.capabilities.configureChat
+
+    suspend fun saveModel(host: HostNode, pai: HostPai, value: ModelSelection?) {
+        val snapshot = sync.current
+        if (snapshot?.nodes?.get(host.id) != host || snapshot.bots[pai.id] != pai || refreshing || failed)
+            throw ApiFailure(409)
+        require(host.online && canEditModel(host, pai))
+        require(host.deviceType != "cloud" || value?.engine == null)
+        val options = requireNotNull(host.modelCatalog).forUse(false)
+        val model = value?.let { choice ->
+            require(options.singleOrNull { it.accepts(choice) } != null)
+            json("provider" to choice.provider, "model" to choice.model).apply {
+                choice.engine?.let { addProperty("engine", it) }
+                choice.thinking?.let { addProperty("thinking", it) }
+                choice.speed?.let { addProperty("speed", it) }
+            }
+        }
+        val saved = (endpoint as AuthClient).saveHostChat(pai, host.revision, json("chat_model" to model))
+        if (saved.id != pai.id || saved.hostId != host.id || saved.epoch != pai.epoch ||
+            !saved.hasChatModel || saved.chatModel != value) throw ApiFailure(409)
     }
 
     suspend fun saveChat(snapshot: HostSnapshot, botId: String, choice: HostChat?) {

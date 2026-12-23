@@ -237,3 +237,40 @@ extension AppState {
         return data
     }
 }
+
+extension AppState {
+    func paiModelWriter(_ context: ModelContext) -> ModelWriter? {
+        guard case .pai(let id) = context.target, let hosts, let current = hosts.current,
+              current.nodes[context.nodeID]?.canConfigureChat == true,
+              current.nodes[context.nodeID]?.capabilities?.chat == true,
+              current.bots[id]?.availability.memoryAvailable == true else { return nil }
+        return { [weak self] value in
+            guard let self, let session, session.origin == context.owner.origin,
+                  workspace.account?.user_id == context.owner.userID,
+                  hosts.modelContext(context.nodeID, context.target) == context else { throw SkiffError.invalidInput }
+            defer {
+                if hosts.account == context.owner, self.session == session {
+                    requestSync(workspace: true, transfers: false, immediate: true, refreshNodes: true)
+                }
+            }
+            try await context.patchPai(value, auth: auth)
+        }
+    }
+}
+
+extension ModelContext {
+    func patchPai(_ value: ModelSelection?, auth: AuthService) async throws {
+        guard case .pai(let id) = target, let epoch, accepts(value) else { throw SkiffError.invalidInput }
+        let json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(value), options: .fragmentsAllowed)
+        struct Receipt: Decodable {
+            let id, host_node_id: String
+            let host_epoch: Int64
+            @RequiredField var chat_model: ModelSelection?
+        }
+        let data = try await auth.hostWrite(Repository.base + "/bots/" + id, method: "PATCH",
+            fields: ["chat_model": json], headers: ["X-Pai-Host-Epoch": String(epoch), "X-Pai-Host-Revision": revision])
+        let receipt = try JSONDecoder().decode(Receipt.self, from: data)
+        guard receipt.id == id, receipt.host_node_id == nodeID, receipt.host_epoch == epoch,
+              receipt.chat_model == value else { throw SkiffError.invalidResponse }
+    }
+}

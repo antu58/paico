@@ -981,3 +981,152 @@ extension HostWorkspaceTests {
         XCTAssertFalse(hosts.readFailed)
     }
 }
+
+@MainActor final class ModelSettingsTests: XCTestCase {
+    private let pai = ModelTarget.pai(HostExample.bot)
+
+    private func page(_ online: Bool = true, revision: String = "r", epoch: Int = 1, empty: Bool = false) -> Data {
+        var page = HostExample.page(epoch: epoch, revision: revision, online: online)
+        var host = (page["nodes"] as! [[String: Any]])[0]
+        var bot = (page["bots"] as! [[String: Any]])[0]
+        func item(_ engine: String, _ model: String, _ chat: Bool, _ worker: Bool, _ thinking: [String], _ speed: [String]) -> [String: Any] {
+            ["engine": engine, "provider": "one", "provider_label": "One", "model": model, "model_label": model,
+             "supports_chat": chat, "supports_worker": worker, "thinking_levels": thinking, "speed_levels": speed]
+        }
+        host["model_catalog"] = empty ? [] : [
+            item("codex", "same", true, false, ["high"], ["fast"]),
+            item("pi-agent", "same", true, true, [], []),
+            item("pi-agent", "speed", false, true, [], ["fast"]),
+            item("pi-agent", "think", true, false, ["max"], [])
+        ]
+        host["default_chat_model"] = ["provider":"one", "model":"same", "engine":"codex", "thinking":"high", "speed":"fast"]
+        host["default_worker_model"] = ["provider":"one", "model":"speed", "engine":"pi-agent", "speed":"fast"]
+        bot["chat_model"] = ["provider":"one", "model":"retired", "engine":"pi-agent"]
+        page["nodes"] = [host]
+        page["bots"] = [bot]
+        return MockProtocol.json(page)
+    }
+
+    func testIndependentDefaultsAndNullOverride() async throws {
+        let hosts = HostExample.connected()
+        let data = page()
+        try await hosts.refresh { _ in data }
+        let snapshot = try JSONDecoder().decode(HostPage.self, from: data).projection(data)
+        XCTAssertEqual(snapshot.bots?.first?.chat_model?.selection?.model, "retired")
+        let chat = try XCTUnwrap(hosts.modelContext("desk", .chat))
+        let worker = try XCTUnwrap(hosts.modelContext("desk", .worker))
+        let override = try XCTUnwrap(hosts.modelContext("desk", pai))
+        XCTAssertEqual(chat.options, override.options)
+        XCTAssertEqual(chat.options?.count, 3)
+        XCTAssertEqual(worker.options?.count, 2)
+        XCTAssertEqual(chat.saved?.selection?.engine, "codex")
+        XCTAssertEqual(worker.saved?.selection?.model, "speed")
+        XCTAssertNil(override.option(override.saved?.selection))
+        XCTAssertFalse(chat.accepts(nil))
+        let plain = ModelSelection(provider: "one", model: "same", engine: "pi-agent")
+        XCTAssertTrue(chat.accepts(plain))
+        XCTAssertTrue(worker.accepts(plain))
+        XCTAssertFalse(worker.accepts(chat.saved?.selection))
+        let thinking = ModelSelection(provider: "one", model: "think", thinking: "max", engine: "pi-agent")
+        XCTAssertTrue(override.accepts(thinking))
+        XCTAssertFalse(worker.accepts(thinking))
+        var both = try XCTUnwrap(chat.saved?.selection)
+        XCTAssertTrue(override.accepts(both))
+        both.speed = "unknown"
+        XCTAssertFalse(override.accepts(both))
+        both.speed = nil
+        XCTAssertFalse(override.accepts(both))
+        both.engine = "pi-agent"
+        XCTAssertFalse(override.accepts(both))
+        var writes = [(ModelTarget, ModelSelection?)]()
+        hosts.modelWriter = { context in { value in writes.append((context.target, value)) } }
+        try await hosts.saveModel(plain, in: worker)
+        try await hosts.saveModel(nil, in: override)
+        XCTAssertEqual(writes.map { $0.0 }, [.worker, pai])
+        XCTAssertEqual(writes.map { $0.1 }, [plain, nil])
+        XCTAssertEqual(hosts.modelContext("desk", .chat), chat)
+    }
+
+    func testMissingGrantStaleOfflineAndEmptyCatalog() async throws {
+        let hosts = HostExample.connected()
+        try await hosts.refresh { _ in page() }
+        let original = try XCTUnwrap(hosts.modelContext("desk", pai))
+        func reject(_ context: ModelContext) async {
+            do {
+                try await hosts.saveModel(nil, in: context)
+                XCTFail("Expected invalid context")
+            } catch { XCTAssertEqual(error as? SkiffError, .invalidInput) }
+        }
+        await reject(original)
+        hosts.modelWriter = { _ in { _ in XCTFail("Stale write") } }
+        for next in [page(revision: "new"), page(epoch: 2), page(false, epoch: 2), page(epoch: 2, empty: true)] {
+            try await hosts.refresh { _ in next }
+            await reject(original)
+            let current = try XCTUnwrap(hosts.modelContext("desk", pai))
+            if !current.online { await reject(current) }
+        }
+        XCTAssertTrue(try XCTUnwrap(hosts.modelContext("desk", pai)).accepts(nil))
+        hosts.reset(.init(origin: Gateway.local, userID: "other", authEpoch: UUID()))
+        XCTAssertNil(hosts.modelWriter)
+        await reject(original)
+    }
+}
+
+extension ModelSettingsTests {
+    func testLateCompletionAfterReassignment() async throws {
+        let hosts = HostExample.connected()
+        try await hosts.refresh { _ in page() }
+        let old = try XCTUnwrap(hosts.modelContext("desk", pai))
+        let changed = page(epoch: 2)
+        hosts.modelWriter = { _ in { _ in try await hosts.refresh { _ in changed } } }
+        defer { hosts.modelWriter = nil }
+        do {
+            try await hosts.saveModel(nil, in: old)
+            XCTFail("Late completion after reassignment")
+        } catch { XCTAssertTrue(error is CancellationError) }
+    }
+
+    func testPatchOnlyChatModelAndHostVersion() async throws {
+        let hosts = HostExample.connected()
+        try await hosts.refresh { _ in page() }
+        let context = try XCTUnwrap(hosts.modelContext("desk", pai))
+        let store = SkiffStorage(mode: .isolatedFresh).makeSessionStore()
+        try store.write(.init(token: "test", email: "owner@example.test", expiresAt: .distantFuture, origin: Gateway.local))
+        let auth = AuthService(gateway: try Gateway(Gateway.local), store: store, transport: MockProtocol.session())
+        _ = try await auth.restore()
+        defer { MockProtocol.respond = nil }
+        let selection = ModelSelection(provider: "one", model: "same", thinking: "high", speed: "fast", engine: "codex")
+        for value in [selection, nil] {
+            MockProtocol.respond = { request in
+                XCTAssertEqual(request.httpMethod, "PATCH")
+                XCTAssertEqual(request.url?.path, "/api/v1/bots/" + HostExample.bot)
+                XCTAssertEqual(request.value(forHTTPHeaderField: "X-Pai-Host-Epoch"), "1")
+                XCTAssertEqual(request.value(forHTTPHeaderField: "X-Pai-Host-Revision"), "r")
+                let body: Any
+                if let data = request.httpBody {
+                    body = try JSONSerialization.jsonObject(with: data)
+                } else {
+                    let stream = try XCTUnwrap(request.httpBodyStream)
+                    stream.open()
+                    defer { stream.close() }
+                    body = try JSONSerialization.jsonObject(with: stream)
+                }
+                let fields = try XCTUnwrap(body as? [String: Any])
+                XCTAssertEqual(Array(fields.keys), ["chat_model"])
+                if let value {
+                    XCTAssertEqual(try JSONDecoder().decode(ModelSelection.self, from: MockProtocol.json(fields["chat_model"]!)), value)
+                } else { XCTAssertTrue(fields["chat_model"] is NSNull) }
+                return (200, MockProtocol.json(["id": HostExample.bot, "host_node_id": "desk", "host_epoch": 1,
+                                                "chat_model": fields["chat_model"]!]))
+            }
+            try await context.patchPai(value, auth: auth)
+        }
+        MockProtocol.respond = { _ in
+            (200, MockProtocol.json(["id": HostExample.bot, "host_node_id": "desk", "host_epoch": 2, "chat_model": NSNull()]))
+        }
+        do {
+            try await context.patchPai(nil, auth: auth)
+            XCTFail("Stale response")
+        } catch { XCTAssertEqual(error as? SkiffError, .invalidResponse) }
+    }
+}

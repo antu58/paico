@@ -116,3 +116,45 @@ it("includes a chosen avatar in first and later creation only when provided",asy
     expect(JSON.parse(fetcher.mock.lastCall![1].body)).toEqual(selected ? {...expected,avatar} : expected);
   }
 });
+
+it("patches only the selected Pai model, fences stale hosts and restores inheritance even with no options",async()=>{
+  const sample=vectors.complete.body;
+  const model={provider:"one",engine:"codex",model:"alpha",thinking:"high",speed:"fast"};
+  const option={...model,provider_label:"One",model_label:"Alpha",thinking_levels:["high"],speed_levels:["fast"],
+    supports_chat:true,supports_worker:false};
+  const state=decodeHosts({...sample,nodes:[{...sample.nodes[0],model_catalog:[option]}],
+    bots:[{...sample.bots[0],chat_model:"legacy"}]});
+  const command=hostCommands("",()=>state);
+  const bot=state.bots[0], node=state.nodes[0];
+  expect(bot.chat_model).toBeUndefined();
+  const write=(value:typeof model|null)=>command.chooseModel(bot,"r1",value,signal);
+  for(const bad of [{engine:"pi-agent"},{provider:"other"},{speed:"slow"},{thinking:""}])
+    await expect(write({...model,...bad})).rejects.toThrow();
+  await expect(command.chooseModel({...bot,host_epoch:3},"r1",null,signal)).rejects.toThrow();
+  await expect(command.chooseModel(bot,"r2",null,signal)).rejects.toThrow();
+  for(const permission of ["chat","configure_chat"] as const) {
+    node.capabilities[permission]=false;
+    await expect(write(null)).rejects.toThrow();
+    node.capabilities[permission]=true;
+  }
+  expect(fetcher).not.toHaveBeenCalled();
+  for(const value of [model,null]){
+    if(!value)node.model_catalog=[];
+    reply({status:200,body:{...bot,chat_model:value}});
+    await write(value);
+    const [url,init,retry]=fetcher.mock.lastCall!;
+    expect(url).toBe(vectors.bot.path);
+    expect(init.method).toBe("PATCH");
+    expect(init.headers).toMatchObject({"X-Pai-Host-Epoch":"1","X-Pai-Host-Revision":"r1"});
+    expect(JSON.parse(init.body)).toEqual({chat_model:value});
+    expect(retry).toBe(false);
+  }
+  for(const chat_model of [undefined,model]){
+    reply({status:200,body:{...bot,chat_model}});
+    await expect(write(null)).rejects.toThrow();
+  }
+  for(const status of [409,412]){
+    reply({status,body:{}});
+    await expect(write(null)).rejects.toMatchObject({status});
+  }
+});

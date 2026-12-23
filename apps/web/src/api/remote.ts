@@ -556,7 +556,7 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
     }
     const mappedBots:Bot[]=bots?bots.map(b=>({
       connectors: Array.isArray(b.connectors) ? b.connectors as MemberConnector[] : [],
-      bot_id:b.id,chat_engine:b.chat_engine,chat_model:b.chat_model,chat_thinking:b.chat_thinking,kind:b.kind,last_node_id:b.last_node_id,last_engine:b.last_engine||null,role_type:b.role_type,deleting_at:b.deleting_at??null,
+      bot_id:b.id,chat_engine:b.chat_engine,chat_model:typeof b.chat_model==="string" ? b.chat_model : null,chat_thinking:b.chat_thinking,kind:b.kind,last_node_id:b.last_node_id,last_engine:b.last_engine||null,role_type:b.role_type,deleting_at:b.deleting_at??null,
       name:b.name,summary:b.summary||"",avatar:b.avatar,avatar_file_id:b.avatar_file_id,avatar_filename:b.avatar_filename,color:"teal",soul:b.persona,skill_ids:b.skill_ids||[],
     })):previous.bots;
     const mappedSkills=Array.isArray(skills)?skills.filter(s=>s && s.builtin!==true).map(mapSkill):previous.skills;
