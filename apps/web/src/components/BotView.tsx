@@ -304,7 +304,7 @@ export function BotPanel({historyOpened,lang="zh",phone=false,bot,state,mutate,c
         {editError&&<p className="member-save-error" role="alert">{editError}</p>}
       </Modal>}
       {avatarOpen && !bot.deleting_at && !state.offline && <PaiAvatarDialog lang={lang} ella={bot.kind==="secretary"}
-        value={bot.avatar} pool={state.avatar_pool} close={()=>setAvatarOpen(false)} save={avatar=>saveBot({avatar})}/>}
+        value={bot.avatar} close={()=>setAvatarOpen(false)} save={avatar=>saveBot({avatar})}/>}
       {phone ? <div className="pai-config">
         {choice}
         <div className="pai-setting"><Sparkles size={20}/>{skills}</div>

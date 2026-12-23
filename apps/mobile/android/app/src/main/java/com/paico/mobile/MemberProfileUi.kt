@@ -1,7 +1,6 @@
 package com.paico.mobile
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -10,7 +9,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -166,48 +164,6 @@ private fun MemberProfileEditDialog(model: AppModel, member: Bot, name: Boolean,
         confirmButton = { LinearPrimaryButton(onClick = ::save, enabled = valid && submitted == null && !model.busy) { Text(model.t("保存", "Save")) } },
         dismissButton = { LinearTextButton(onClick = close, enabled = submitted == null) { Text(model.t("取消", "Cancel")) } }
     )
-}
-
-@Composable
-internal fun MemberAvatarPicker(model: AppModel, member: Bot, close: () -> Unit, save: (String) -> Unit) {
-    val selectedBefore = if (member.avatarId.startsWith("jelly:")) "" else model.softAvatarCatalog.normalize(member.avatarId)
-    val choices = model.avatars.filter { member.protected || it.id != SoftAvatarCatalog.ELLA_ID }
-    var avatar by remember(member.id) { mutableStateOf(selectedBefore) }
-    FormDialog(
-        model, model.t("更换头像", "Change avatar"), close,
-        avatar != selectedBefore && choices.any { it.id == avatar },
-        save = { save(avatar) },
-        toastFeedback = true
-    ) {
-        choices.groupBy { model.softAvatarCatalog.hasAccessory(it.id) }.forEach { (decorated, group) ->
-            Text(if (decorated) model.t("饰品", "Accessories") else model.t("纯色", "Colors"),
-                style = MaterialTheme.typography.titleSmall, color = linear.paiHeading,
-                modifier = Modifier.padding(top = if (decorated) 8.dp else LocalToastHeight.current.value))
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                group.forEach { asset ->
-                    val selected = avatar == asset.id
-                    val name = model.softAvatarCatalog.name(asset.id, model.display.english())
-                    Box(
-                        Modifier.size(48.dp)
-                            .selectable(selected, role = Role.RadioButton) { avatar = asset.id }
-                            .testTag("avatar-option-${asset.id}")
-                            .semantics { contentDescription = name },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Avatar(model, name, asset.id, asset.file_id, asset.filename, size = 48.dp, variant = AvatarVariant.Circle)
-                        if (selected) Text("✓", color = androidx.compose.ui.graphics.Color.White,
-                            style = MaterialTheme.typography.labelSmall, modifier = Modifier.align(Alignment.BottomEnd)
-                                .offset(4.dp, 4.dp)
-                                .background(linear.canvas, RoundedCornerShape(50)).padding(2.dp)
-                                .size(18.dp).background(LinearTokens.accent, RoundedCornerShape(50))
-                                .wrapContentSize(Alignment.Center))
-                    }
-                }
-            }
-        }
-    }
 }
 
 @Composable

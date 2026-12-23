@@ -3816,8 +3816,7 @@ struct MemberAvatarPicker: View {
     @EnvironmentObject private var p: Preferences
     @EnvironmentObject private var state: AppState
     @Environment(\.dismiss) private var dismiss
-    @State private var savingID: String?
-    @State private var presets = false
+    @State private var saving = false
     @State private var loading = true
     @State private var bot: Bot
     @State private var owner: HostWorkspace.AccountScope?
@@ -3830,27 +3829,23 @@ struct MemberAvatarPicker: View {
     }
 
     var body: some View {
-        Group {
-            if presets {
-                presetsBody
-            } else {
-                let photo = JellyPhoto.image(bot.avatar, ella: bot.protected)
-                JellyAvatarEditor(avatar: photo == nil ? bot.softAvatarID : bot.avatar ?? "", chinese: p.chinese,
-                                  ella: bot.protected, save: { await save($0) }, cancel: { dismiss() },
-                                  fallback: { presets = true }, ready: { loading = false })
-                    .background(SkiffTheme.canvas)
-                    .overlay { if loading { ProgressView().allowsHitTesting(false) } }
-            }
-        }
-        .presentationDetents(presets ? [.fraction(0.83)] : [.large])
-        .interactiveDismissDisabled(savingID != nil)
+        let photo = JellyPhoto.image(bot.avatar, ella: bot.protected)
+        JellyAvatarEditor(avatar: photo == nil ? bot.softAvatarID : bot.avatar ?? "", chinese: p.chinese,
+                          ella: bot.protected, save: save, cancel: { dismiss() }, fallback: {
+            dismiss()
+            state.showLocalToast(zh: "暂时无法拍照，请重试。", en: "Camera unavailable. Try again.",
+                                 resourceType: "bot", resourceID: bot.id, error: true)
+        }, ready: { loading = false })
+        .background(SkiffTheme.canvas)
+        .overlay { if loading { ProgressView().allowsHitTesting(false) } }
+        .interactiveDismissDisabled(saving)
         .onChange(of: state.hosts?.account) { _, _ in dismiss() }
     }
 
-    private func save(_ avatar: String, asset: AvatarAsset? = nil) async -> Bool {
-        guard savingID == nil, !state.busy, state.signedIn, owner == state.hosts?.account else { return false }
-        savingID = asset?.id ?? "photo"
-        defer { savingID = nil }
+    private func save(_ avatar: String) async -> Bool {
+        guard !saving, !state.busy, state.signedIn, owner == state.hosts?.account else { return false }
+        saving = true
+        defer { saving = false }
         if let toast = state.currentOperationToast, toast.kind == "local.failed",
            toast.resource_type == "bot", toast.resource_id == bot.id {
             state.dismissOperationToast()
@@ -3860,94 +3855,12 @@ struct MemberAvatarPicker: View {
         } else {
             var changed = bot
             changed.avatar = avatar
-            changed.avatar_file_id = asset?.file_id
-            changed.avatar_filename = asset?.filename
+            changed.avatar_file_id = nil
+            changed.avatar_filename = nil
             guard await state.saveBotProfile(changed, baseline: bot) else { return false }
         }
         dismiss()
         return true
-    }
-
-    private var presetsBody: some View {
-        GeometryReader { geometry in
-            let gap: CGFloat = 12
-            let width = max(0, geometry.size.width - 36)
-            let count = max(1, Int((width + gap) / (72 + gap)))
-            let size = max(0, (width + gap) / CGFloat(count) - gap)
-            let columns = Array(repeating: GridItem(.fixed(size), spacing: gap), count: count)
-            let assets = SoftAvatarCatalog.shared.choices(ella: bot.protected, pool: state.avatarPool)
-            ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    ForEach([false, true], id: \.self) { decorated in
-                        let group = assets.filter { SoftAvatarCatalog.shared.hasOrnament($0.id) == decorated }
-                        VStack(alignment: .leading, spacing: gap) {
-                            Text(decorated ? p.text("饰品", "Accessories") : p.text("纯色", "Colors"))
-                                .font(.subheadline).foregroundStyle(SkiffTheme.paiHeading)
-                                .accessibilityAddTraits(.isHeader)
-                            LazyVGrid(columns: columns, spacing: gap) {
-                                ForEach(Array(group.enumerated()), id: \.element.id) { index, asset in
-                                    option(asset, index: index, size: size)
-                                }
-                            }
-                        }
-                    }
-                }
-                .padding(18)
-                .disabled(state.busy || savingID != nil)
-            }
-            .accessibilityIdentifier("skiff-avatar-grid")
-        }
-        .navigationTitle(p.text("选择头像", "Choose avatar"))
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                SkiffSheetButton(.close) { dismiss() }
-                    .disabled(savingID != nil)
-                    .accessibilityIdentifier("skiff-avatar-close")
-            }
-        }
-        .skiffSheetNavigation()
-        .task { await state.loadAvatars() }
-    }
-
-    private func option(_ asset: AvatarAsset, index: Int, size: CGFloat) -> some View {
-        let isCurrent = bot.avatar?.hasPrefix("jelly:") != true && bot.softAvatarID == asset.id
-        let saving = savingID == asset.id
-        return Button {
-            guard savingID == nil, !state.busy else { return }
-            guard !isCurrent else { dismiss(); return }
-            Task { _ = await save(asset.id, asset: asset) }
-        } label: {
-            BotAvatar(avatarID: asset.id, size: size, variant: .circle)
-                .overlay(alignment: .bottomTrailing) {
-                    if isCurrent {
-                        Image(systemName: "checkmark")
-                            .font(.system(size: 10, weight: .bold))
-                            .foregroundStyle(.white)
-                            .frame(width: 18, height: 18)
-                            .background(SkiffTheme.accent, in: Circle())
-                            .padding(2)
-                            .background(SkiffTheme.canvas, in: Circle())
-                            .offset(x: 4, y: 4)
-                            .accessibilityHidden(true)
-                    }
-                }
-        }
-        .buttonStyle(.plain)
-        .overlay {
-            if saving {
-                ProgressView().tint(.white)
-                    .frame(width: 32, height: 32)
-                    .background(.black.opacity(0.64), in: Circle())
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-            }
-        }
-        .accessibilityLabel(p.text("头像", "Avatar") + " \(index + 1), " +
-            SoftAvatarCatalog.shared.name(asset.id, chinese: p.chinese))
-        .accessibilityValue(saving ? p.text("保存中", "Saving") : "")
-        .accessibilityAddTraits(isCurrent ? .isSelected : [])
-        .accessibilityIdentifier("skiff-avatar-option-" + asset.id)
     }
 }
 

@@ -41,11 +41,10 @@ private fun ComposeContentTestRule.tapEditorButton(id: String) {
     onNodeWithTag("jelly-editor").performTouchInput { click(Offset(width * x, height * y)) }
 }
 
-internal fun ComposeContentTestRule.openJellyPresets() {
+internal fun ComposeContentTestRule.awaitJellyEditor() {
     onNodeWithTag("jelly-editor").assertIsDisplayed()
-    waitUntil(15_000) { editorScript("!!document.querySelector('#editing:not([hidden]) #presets:not([hidden])')") == "true" }
-    tapEditorButton("presets")
-    waitUntil(5_000) { onAllNodesWithTag("jelly-editor").fetchSemanticsNodes().isEmpty() }
+    waitUntil(15_000) { editorScript("!!document.querySelector('#editing:not([hidden])')") == "true" }
+    assertEquals("true", editorScript("!document.getElementById('presets') && !$('capture').hidden"))
 }
 
 @RunWith(AndroidJUnit4::class)
@@ -99,8 +98,7 @@ class MemberProfileUiTest {
         val editor = compose.onNodeWithTag("jelly-editor")
         fun open() {
             compose.onNodeWithTag("member-avatar").performScrollTo().performClick()
-            editor.assertIsDisplayed()
-            compose.waitUntil(15_000) { compose.editorScript("!!document.querySelector('#editing:not([hidden])')") == "true" }
+            compose.awaitJellyEditor()
             assertEquals("true", compose.editorScript("state.yaw===-33 && state.tilt===-16"))
         }
         val old = current()
@@ -155,10 +153,9 @@ class MemberProfileUiTest {
         assertEquals("true", compose.editorScript("state.acc===8 && state.color==='#9659C9'"))
         compose.editorScript("send('error')")
         compose.waitUntil(5_000) { compose.onAllNodesWithTag("jelly-editor").fetchSemanticsNodes().isEmpty() }
-        compose.onNodeWithTag("avatar-option-mascot:ella").assertDoesNotExist()
-        compose.onNodeWithTag("avatar-option-mascot:cloudlet").assertIsNotSelected().performScrollTo().performClick()
-        compose.onNodeWithText("Save").performClick()
-        ready(model) { current() == "mascot:cloudlet" }
+        compose.onNodeWithText("Camera unavailable. Try again.").assertIsDisplayed()
+        assertEquals(photo, current())
+        assertEquals(2, writes)
     }
 
     @Test fun replacingTheSessionClosesTheEditorWithoutApplyingItsDraft() {
@@ -225,7 +222,7 @@ class MemberProfileUiTest {
         shot("soft-avatar-member-list-light")
     }
 
-    @Test fun ellaExclusiveAvatarCanBeRestoredAcrossThemes() {
+    @Test fun ellaExclusiveAvatarSurvivesCancellationAcrossThemes() {
         val model = init()
         val ellaId = SoftAvatarCatalog.ELLA_ID
         assertEquals(ellaId, model.workspace.bots.single { it.protected }.avatarId)
@@ -234,23 +231,16 @@ class MemberProfileUiTest {
         shot("ella-member-list-light")
         openInfo(model, "secretary", "")
         val avatar = compose.onNodeWithTag("member-avatar")
-        avatar.performScrollTo().performClick()
-        compose.openJellyPresets()
-        val exclusive = compose.onNodeWithTag("avatar-option-" + ellaId)
-        exclusive.assertIsDisplayed().assertIsSelected()
-        shot("ella-picker-light")
-        compose.runOnIdle { model.changeAppearance(Appearance.dark) }
-        shot("ella-picker-dark")
-        compose.onNodeWithTag("avatar-option-mascot:scallop").assertDoesNotExist()
-        compose.onNodeWithTag("avatar-option-mascot:development").assertIsDisplayed()
-        compose.onNodeWithTag("avatar-option-mascot:cloudlet").performScrollTo().performClick()
-        compose.onNodeWithText("Save").performClick()
-        ready(model) { model.workspace.bots.single { it.protected }.avatarId == "mascot:cloudlet" }
-        avatar.performScrollTo().performClick()
-        compose.openJellyPresets()
-        exclusive.assertIsDisplayed().assertIsNotSelected().performClick()
-        compose.onNodeWithText("Save").performClick()
-        ready(model) { model.workspace.bots.single { it.protected }.avatarId == ellaId }
+        for (theme in listOf(Appearance.light, Appearance.dark)) {
+            compose.runOnIdle { model.changeAppearance(theme) }
+            avatar.performScrollTo().performClick()
+            compose.awaitJellyEditor()
+            assertEquals("true", compose.editorScript("state.color==='#6068DE'"))
+            shot("ella-editor-$theme")
+            compose.tapEditorButton("cancel")
+            compose.waitUntil(5_000) { compose.onAllNodesWithTag("jelly-editor").fetchSemanticsNodes().isEmpty() }
+            assertEquals(ellaId, model.workspace.bots.single { it.protected }.avatarId)
+        }
     }
 
     @Test fun avatarSaveFailureAndRetryUseToastWithoutMovingProfile() = toastMatrix(english = true)
@@ -260,7 +250,6 @@ class MemberProfileUiTest {
     private fun toastMatrix(english: Boolean) {
         val model = init()
         compose.runOnIdle { model.changeLanguage(if (english) Language.en else Language.zh) }
-        val save = compose.onNodeWithText(if (english) "Save" else "保存")
         val dismiss = compose.onNodeWithContentDescription(if (english) "Dismiss toast" else "关闭提示")
         val screen = compose.activity.window.decorView
         val safeTop = screen.rootWindowInsets.getInsets(
@@ -273,8 +262,8 @@ class MemberProfileUiTest {
             assertEquals(scene, expected.toFloat(), origin.y, 0f)
             assertEquals(scene, screen.width / 2f, origin.x + toast.size.width / 2f, 1f)
             assertTrue(origin.x >= with(compose.density) { 16.dp.roundToPx() })
-            if (compose.activity.resources.configuration.screenWidthDp < 768) {
-                val bar = compose.onNodeWithTag(if (scene.contains("save-error")) "form-top-bar" else "page-top-bar").fetchSemanticsNode()
+            if (!scene.contains("save-error") && compose.activity.resources.configuration.screenWidthDp < 768) {
+                val bar = compose.onNodeWithTag("page-top-bar").fetchSemanticsNode()
                 assertEquals(with(compose.density) { 64.dp.roundToPx() }, bar.size.height)
                 val gap = origin.y - bar.positionOnScreen.y - bar.size.height
                 assertEquals(scene, with(compose.density) { 12.dp.roundToPx().toFloat() }, gap, 0f)
@@ -305,20 +294,18 @@ class MemberProfileUiTest {
             val profile = compose.onNodeWithTag("member-profile-name")
             val originalBounds = profile.fetchSemanticsNode().boundsInRoot
             avatar.performScrollTo().performClick()
-            compose.openJellyPresets()
-            shot("flat-picker-$name")
-            compose.onNodeWithTag("avatar-option-mascot:panda").performScrollTo().performClick()
-            save.performClick()
+            compose.awaitJellyEditor()
+            shot("editor-$name")
+            compose.tapEditorButton("capture")
+            compose.tapEditorButton("save")
             ready(model) { model.notificationCenter.toasts.any { it.isError } }
             assertFalse(throwOnce)
             checkToast("avatar-save-error-$name")
-            val toast = compose.onNodeWithTag("notification-toast").fetchSemanticsNode()
-            val first = compose.onNodeWithTag("avatar-option-mascot:cloudlet").fetchSemanticsNode()
-            assertTrue(first.positionOnScreen.y >= toast.positionOnScreen.y + toast.size.height)
+            assertEquals("true", compose.editorScript("!!snap && !$('save').disabled"))
             compose.onNodeWithText(if (english) "Could not save the avatar. Try again." else "头像保存失败，请重试。").assertIsDisplayed()
             dismiss.performClick()
-            save.performClick()
-            ready(model) { model.workspace.bots.single { it.id == "bot-1" }.avatarId == "mascot:panda" }
+            compose.tapEditorButton("save")
+            ready(model) { model.workspace.bots.single { it.id == "bot-1" }.avatarId.startsWith("jelly:") }
             compose.onNodeWithText(if (english) "Pai avatar updated" else "派派头像已更新").assertIsDisplayed()
             assertEquals(originalBounds, profile.fetchSemanticsNode().boundsInRoot)
             checkToast("avatar-save-success-$name")
@@ -392,18 +379,10 @@ class MemberProfileUiTest {
         ready(model) { model.workspace.bots.single { it.id == "bot-1" }.summary == "Coordinates Android delivery" }
         hideKeyboard()
         avatar.performScrollTo().performClick()
-        compose.openJellyPresets()
-        compose.onNodeWithText("Change avatar").assertIsDisplayed()
-        compose.onNodeWithTag("avatar-option-mascot:lion").assertIsSelected()
-        compose.onNodeWithTag("avatar-option-mascot:cloudlet").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithTag("avatar-option-mascot:ella").assertDoesNotExist()
-        compose.onNodeWithTag("avatar-option-mascot:panda").performScrollTo().assertIsDisplayed().performClick()
-        compose.onNodeWithTag("avatar-option-mascot:panda").assertIsSelected()
-        shot("soft-avatar-picker-dark")
-        compose.runOnIdle { model.changeAppearance(Appearance.light) }
-        shot("soft-avatar-picker-light")
-        compose.onNodeWithText("Save").performClick()
-        ready(model) { model.workspace.bots.single { it.id == "bot-1" }.avatarId == "mascot:panda" }
+        compose.awaitJellyEditor()
+        compose.tapEditorButton("capture")
+        compose.tapEditorButton("save")
+        ready(model) { model.workspace.bots.single { it.id == "bot-1" }.avatarId.startsWith("jelly:") }
         compose.runOnIdle { model.changeAppearance(Appearance.dark) }
         // Reopen the panel to drop the editing focus/keyboard before the visual audit.
         compose.closeChatMemberDetails()

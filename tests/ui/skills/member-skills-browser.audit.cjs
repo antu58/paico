@@ -221,8 +221,9 @@ async function audit(page, scene, width, theme, lang) {
           await modal.locator(".toast").waitFor();
           await page.keyboard.press("Escape");
           await button(panel, t("更换头像", "Change avatar")).click();
-          await button(modal, t("预设", "Presets")).click();
-          await modal.locator('.avatar-picker [aria-pressed="false"]').first().click();
+          const camera = modal.frameLocator("iframe");
+          await camera.locator("#capture").click();
+          await camera.locator("#save").click();
           await feedback(t("派派头像已更新", "Pai avatar updated"));
         }
       }

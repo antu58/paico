@@ -303,19 +303,9 @@ async function verify(page, surface, theme, lang, touch, mobile) {
   if(!await info.isVisible()) await page.getByRole("button",{name:/展开\s*派派详情|Expand Pai Details/}).first().click();
   await info.click();
   await loc(".member-avatar-button").click();
-  await page.getByRole("button",{name:t("预设","Presets"),exact:true}).click();
-  const picker=loc("dialog[open] .avatar-picker");
-  await picker.waitFor();
-  assert.equal(await picker.locator(".avatar").count(),26);
-  assert.equal(await picker.locator("[aria-pressed=true] .avatar-choice-check").count(),1);
-  const frames=await picker.locator(".avatar").evaluateAll(async els=>Promise.all(els.map(async el=>{
-    await el.querySelector("img").decode();
-    return [el.dataset.avatarId,getComputedStyle(el).backgroundColor];
-  })));
-  for (const [id,color] of frames) {
-    assert.equal(color,theme==="light"?"rgb(241, 242, 246)":"rgb(30, 33, 42)",id);
-  }
-  await shot("picker");
+  await page.frameLocator(".pai-avatar-modal iframe").locator("#capture").waitFor();
+  assert.equal(await loc(".pai-avatar-modal .tabs").count(),0);
+  await shot("editor");
   await page.keyboard.press("Escape");
   if(mobile || await loc("dialog.web-member-drawer[open]").count()) await page.keyboard.press("Escape");
   await openList();

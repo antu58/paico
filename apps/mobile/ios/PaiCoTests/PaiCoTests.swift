@@ -1579,7 +1579,7 @@ final class PaiCoTests: XCTestCase {
     }
 
     @MainActor func testJellyWebKitRendererFailureFallsBackWithoutSaving() async {
-        let failed = expectation(description: "Missing renderer returns to static presets")
+        let failed = expectation(description: "Missing renderer reports an error without saving")
         let editor = JellyAvatarEditor(avatar: "", chinese: true, ella: true, save: { _ in
             XCTFail("Must not write on renderer error")
             return false

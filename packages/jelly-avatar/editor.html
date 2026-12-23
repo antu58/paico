@@ -47,8 +47,7 @@ p{font-size:13px;color:var(--muted)}header button{padding:0 6px}
 footer{justify-content:flex-end;margin-top:14px}
 .primary{background:var(--main);color:#fff;font-weight:550;min-width:98px}
 .primary:hover{background:#515dc4}
-#presets{margin-right:auto;padding:0 6px}
-#editing.frozen #presets,#editing.frozen #controls,#editing.frozen #home{display:none}
+#editing.frozen #controls,#editing.frozen #home{display:none}
 #editing.frozen #desk{display:block}
 #editing.frozen #photo{width:min(100%,365px);margin:auto}
 #msg{font-size:12px;color:var(--muted)}
@@ -78,7 +77,7 @@ footer{justify-content:flex-end;margin-top:14px}
 <div class="row"><h2>饰品</h2><span id="choice"></span></div>
 <div id="extras"></div>
 </div></div>
-<footer><button id="presets" hidden>预设头像</button><button id="again" hidden>重拍</button><button class="primary" id="capture"><svg viewBox="0 0 24 24"><path d="M4 7h3l2-3h6l2 3h3a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2Z"/><circle cx="12" cy="13" r="4"/></svg>拍照</button><button class="primary" id="save" hidden>保存</button></footer>
+<footer><button id="again" hidden>重拍</button><button class="primary" id="capture"><svg viewBox="0 0 24 24"><path d="M4 7h3l2-3h6l2 3h3a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2Z"/><circle cx="12" cy="13" r="4"/></svg>拍照</button><button class="primary" id="save" hidden>保存</button></footer>
 </section><div id="msg" role="status"></div>
 </main>
 <script>
@@ -294,7 +293,6 @@ function busy(value){
 }
 window.ellaResult=ok=>{if(!ok)busy(false)}
 $('cancel').onclick=()=>{if(!pending)send('cancel')}
-$('presets').onclick=()=>{if(!pending&&!snap)send('presets')}
 $('home').onclick=()=>{Object.assign(state,E);draw()}
 $('capture').onclick=()=>{draw();freeze(canvas.toDataURL('image/png'))}
 $('again').onclick=()=>{freeze('');draw()}
@@ -345,12 +343,10 @@ canvas.onkeydown=e=>{
 }
 document.onkeydown=e=>{if(e.key==='Escape'&&!pending)send('cancel')}
 const initialized=unpack().then(()=>{engine=canvas.getContext('2d',{alpha:true});return !!engine}).catch(()=>false)
-window.ellaOpen=async(avatar,lang,ella,showPresets=false)=>{
+window.ellaOpen=async(avatar,lang,ella)=>{
  try{
   if(!await initialized)throw new Error()
   isElla=!!ella;english=lang==='en'
-  $('presets').hidden=!showPresets
-  $('presets').textContent=english?'Presets':'预设头像'
   $('home').title=english?'Reset view':'恢复视角'
   const fields=String(avatar||'').split(':')
   let [color,acc]=presets[avatar]||presets[isElla?'mascot:ella':'mascot:cloudlet']
