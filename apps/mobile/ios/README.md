@@ -72,7 +72,7 @@
 
 - `-only-testing:PaiCoTests/PaiCoTests/testJellyWebKitCaptureAndProfileReadback` 实拍并通过模拟接口检查保存、工作台回读和其他端改回预设。`testJellyWebKitRendererFailureFallsBackWithoutSaving` 检查渲染失败，`testJellyAvatarPhotoSaveAndCompatibility` 检查首建字段、专属色、损坏照片和过期编辑。
 - `-only-testing:PaiCoTests/SoftAvatarTests/testBundleCatalogAndLegacyNormalization` 检查历史映射。`testJellyPortraitsAtListAndProfileSizes` 生成两套底色的 22、24、48 像素截图。
-- `-only-testing:PaiCoUITests/PaiCoUITests/testJellyAvatarCaptureRetryAndCancel` 在 iPhone 浅色和 iPad 深色检查拖动、复位、拍照、重拍、失败重试、重开和取消。`testEllaExclusiveAvatarPickerBothThemes` 检查预设切换。
+- `-only-testing:PaiCoUITests/PaiCoUITests/testJellyAvatarCaptureRetryAndCancel` 在 iPhone 浅色和 iPad 深色检查拖动、复位、拍照、重拍、失败重试、重开和取消。`testSoftAvatarPickerThemeMatrix` 检查中英文深浅色、原生取消、拍照键位置与 iPad 横竖屏。iPhone 开启软件键盘时同时检查色值输入与拍照键是否被遮挡。
 
 云电脑和单派派模型回归使用独立包名、离线预览和空闲的既有模拟器，按上面的串行命令选测：
 

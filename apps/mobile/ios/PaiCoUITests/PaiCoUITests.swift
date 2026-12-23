@@ -2033,7 +2033,7 @@ final class PaiCoUITests: XCTestCase {
         avatar.tap()
         avatarEditorButton(app, "拍照", "Capture")
         screenshot("Pai avatar editor")
-        avatarEditorButton(app, "取消", "Cancel").tap()
+        cancelAvatarEditor(app)
         let skills = app.buttons["skiff-member-add-skills"]
         XCTAssertTrue(skills.waitForExistence(timeout: 8))
         skills.tap()
@@ -2539,7 +2539,7 @@ final class PaiCoUITests: XCTestCase {
                 continue
             }
             verify("picker-error")
-            avatarEditorButton(app, "取消", "Cancel").tap()
+            cancelAvatarEditor(app)
             verify("profile-error")
             dismiss.tap()
             XCTAssertTrue(toast.waitForNonExistence(timeout: 2))
@@ -2563,10 +2563,10 @@ final class PaiCoUITests: XCTestCase {
         let app = XCUIApplication()
         let phone = UIDevice.current.userInterfaceIdiom == .phone
         let original = XCUIDevice.shared.orientation
-        if !phone { XCUIDevice.shared.orientation = .landscapeLeft }
         defer { app.terminate(); if !phone { XCUIDevice.shared.orientation = original } }
         for language in ["zh", "en"] {
             for theme in ["light", "dark"] {
+                if !phone { XCUIDevice.shared.orientation = .landscapeLeft }
                 let zh = language == "zh"
                 let suffix = (phone ? "iPhone-" : "iPad-") + language + "-" + theme
                 app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-notifications", "--preview-session-switch", "--preview-" + language, "--preview-" + theme,
@@ -2583,7 +2583,23 @@ final class PaiCoUITests: XCTestCase {
                 XCTAssertTrue(avatar.waitForExistence(timeout: 8))
                 screenshot("Soft Avatar profile " + suffix)
                 avatar.tap()
-                avatarEditorButton(app, "拍照", "Capture").tap()
+                let capture = avatarEditorButton(app, "拍照", "Capture")
+                XCTAssertTrue(app.navigationBars[zh ? "调整头像" : "Edit avatar"].exists)
+                let web = app.webViews.firstMatch
+                web.descendants(matching: .any)[zh ? "蜜糖帆船" : "Sailboat"].firstMatch.tap()
+                func checkShutter(_ name: String) {
+                    XCTAssertTrue(capture.wait(for: \.isHittable, toEqual: true, timeout: 5))
+                    XCTAssertEqual(capture.frame.midX, web.frame.midX, accuracy: 2)
+                    XCTAssertEqual(capture.frame.maxY, web.frame.maxY, accuracy: 20)
+                    screenshot(name + suffix)
+                }
+                checkShutter("Avatar sailboat ")
+                if !phone {
+                    XCUIDevice.shared.orientation = .portrait
+                    XCTAssertLessThan(app.frame.width, app.frame.height)
+                    checkShutter("Avatar portrait ")
+                }
+                capture.tap()
                 screenshot("Avatar photo " + suffix)
                 let save = avatarEditorButton(app, "保存", "Save")
                 save.tap()
@@ -2596,7 +2612,18 @@ final class PaiCoUITests: XCTestCase {
                 avatar.tap()
                 avatarEditorButton(app, "拍照", "Capture")
                 screenshot("Avatar reopened " + suffix)
-                avatarEditorButton(app, "取消", "Cancel").tap()
+                if phone {
+                    let hex = web.textFields.firstMatch
+                    hex.tap()
+                    let keyboard = app.keyboards.firstMatch
+                    if keyboard.waitForExistence(timeout: 2), keyboard.frame.height > 100 {
+                        screenshot("Avatar keyboard " + suffix)
+                        XCTAssertLessThanOrEqual(hex.frame.maxY, keyboard.frame.minY)
+                        XCTAssertLessThanOrEqual(capture.frame.maxY, keyboard.frame.minY)
+                        XCTAssertTrue(capture.isHittable)
+                    }
+                }
+                cancelAvatarEditor(app)
                 app.terminate()
             }
         }
@@ -2609,6 +2636,12 @@ final class PaiCoUITests: XCTestCase {
         XCTAssertTrue(button.waitForExistence(timeout: 15))
         XCTAssertFalse(buttons.matching(NSPredicate(format: "label IN %@", ["Presets", "预设头像"])).firstMatch.exists)
         return button
+    }
+
+    @MainActor private func cancelAvatarEditor(_ app: XCUIApplication) {
+        let cancel = NSPredicate(format: "label IN %@", ["取消", "Cancel"])
+        XCTAssertFalse(app.webViews.firstMatch.buttons.matching(cancel).firstMatch.exists)
+        app.navigationBars.buttons.matching(cancel).firstMatch.tap()
     }
 
     @MainActor func testJellyAvatarCaptureRetryAndCancel() throws {
@@ -2641,11 +2674,13 @@ final class PaiCoUITests: XCTestCase {
         screenshot("Jelly default " + theme)
         web.descendants(matching: .any)[zh ? "薄荷冰" : "Mint"].firstMatch.tap()
         web.descendants(matching: .any)[zh ? "蜜糖帆船" : "Sailboat"].firstMatch.tap()
-        let center = web.buttons[zh ? "恢复视角" : "Reset view"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-            .withOffset(CGVector(dx: 0, dy: -110))
+        let reset = web.buttons[zh ? "恢复视角" : "Reset view"]
+        XCTAssertGreaterThanOrEqual(reset.frame.width, 44)
+        XCTAssertGreaterThanOrEqual(reset.frame.height, 44)
+        let center = web.coordinate(withNormalizedOffset: CGVector(dx: web.frame.width > 560 ? 0.25 : 0.5, dy: 0.2))
         center.press(forDuration: 0.15, thenDragTo: center.withOffset(CGVector(dx: 52, dy: 22)))
         screenshot("Jelly rotated " + theme)
-        web.buttons[zh ? "恢复视角" : "Reset view"].tap()
+        reset.tap()
         capture.tap()
         XCTAssertTrue(save.waitForExistence(timeout: 5))
         XCTAssertFalse(capture.exists)
@@ -2672,7 +2707,7 @@ final class PaiCoUITests: XCTestCase {
         screenshot("Jelly reopened " + theme)
         web.descendants(matching: .any)[zh ? "鸢尾紫" : "Iris"].firstMatch.tap()
         capture.tap()
-        web.buttons[zh ? "取消" : "Cancel"].tap()
+        cancelAvatarEditor(app)
         XCTAssertTrue(save.waitForNonExistence(timeout: 8))
         XCTAssertEqual(avatar.screenshot().pngRepresentation, after)
     }
@@ -2706,7 +2741,7 @@ final class PaiCoUITests: XCTestCase {
             avatar.tap()
             avatarEditorButton(app, "拍照", "Capture").tap()
             screenshot("Ella photo " + theme)
-            avatarEditorButton(app, "取消", "Cancel").tap()
+            cancelAvatarEditor(app)
             XCTAssertTrue(app.webViews.firstMatch.waitForNonExistence(timeout: 8))
             XCTAssertEqual(avatar.screenshot().pngRepresentation, before)
             app.terminate()

@@ -390,9 +390,18 @@ class HostFlowUiTest {
         compose.awaitJellyEditor()
         assertEquals("true", compose.editorScript("state.color==='#6068DE' && state.yaw===-33 && state.tilt===-16"))
         assertEquals("true", compose.editorScript("matchMedia('(max-height:736px)').matches === (innerHeight<=736)"))
+        compose.onNodeWithText("调整头像").assertIsDisplayed()
+        val close = compose.onNode(hasContentDescription("关闭") and hasAnyAncestor(hasTestTag("jelly-top-bar")))
+        close.assertIsDisplayed()
+        compose.editorScript("document.querySelector('[data-style=\"8\"]').click()")
         // The WebView posts its first frame after the DOM is ready.
         Thread.sleep(350)
         shot("jelly-ella")
+        close.performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag("jelly-editor").fetchSemanticsNodes().isEmpty() }
+        assertEquals("", client.firstAvatar)
+        avatar.performScrollTo().performClick()
+        compose.awaitJellyEditor()
         compose.editorScript("document.querySelector('[data-style=\"3\"]').click();$('capture').click()")
         assertEquals("", client.firstAvatar)
         compose.editorScript("$('save').click()")

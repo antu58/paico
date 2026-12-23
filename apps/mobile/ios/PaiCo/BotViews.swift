@@ -3888,8 +3888,15 @@ struct MemberAvatarPicker: View {
             state.showLocalToast(zh: "暂时无法拍照，请重试。", en: "Camera unavailable. Try again.",
                                  resourceType: "bot", resourceID: bot.id, error: true)
         }, ready: { loading = false })
-        .background(SkiffTheme.canvas)
         .overlay { if loading { ProgressView().allowsHitTesting(false) } }
+        .navigationTitle(p.text("调整头像", "Edit avatar"))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                SkiffSheetButton(.cancel) { dismiss() }.disabled(saving)
+            }
+        }
+        .skiffSheetNavigation()
         .interactiveDismissDisabled(saving)
         .onChange(of: state.hosts?.account) { _, _ in dismiss() }
     }

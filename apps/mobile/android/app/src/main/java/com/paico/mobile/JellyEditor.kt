@@ -87,45 +87,48 @@ internal fun MemberAvatarEditor(model: AppModel, member: Bot, onDraft: ((String)
         val wide = LocalConfiguration.current.screenWidthDp > 605
         Surface(
             Modifier.widthIn(max = 760.dp).heightIn(max = if (wide) 600.dp else Dp.Infinity).fillMaxSize(),
-            shape = if (wide) LinearTokens.xl else RectangleShape, color = linear.canvas
+            shape = if (wide) LinearTokens.xl else RectangleShape, color = linear.floating
         ) {
-            Box(Modifier.imePadding(), contentAlignment = Alignment.Center) {
-                val initial = baseline.avatarId.let { if (it.startsWith("jelly:")) it else model.softAvatarCatalog.normalize(it) }
-                val background = linear.canvas.toArgb()
-                val theme = if (linear.dark) "dark" else "light"
-                if (web != null) AndroidView(
-                    modifier = Modifier.fillMaxSize().testTag("jelly-editor"),
-                    factory = {
-                        // WRAP_CONTENT reports a zero CSS media height, even in a full-screen Compose box.
-                        web.layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
-                        web.setBackgroundColor(background)
-                        web.loadEditor(initial, model.t("zh", "en"), baseline.protected, theme) { type, avatar ->
-                            if (submitted != null || owner !== model.activeRepository) return@loadEditor
-                            when (type) {
-                                "ready" -> ready = true
-                                "cancel" -> close()
-                                "save" -> {
-                                    if (!ready || model.busy || jellyPhoto(avatar, baseline.protected) == null) {
-                                        web.evaluateJavascript("window.ellaResult(false)", null)
-                                        model.showOperationToast("头像保存失败，请重试。", "Could not save the avatar. Try again.", error = true)
-                                        return@loadEditor
+            Column(Modifier.imePadding()) {
+                LinearSheetTopBar(model, model.t("调整头像", "Edit avatar"), "jelly-top-bar", submitted == null, close)
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    val initial = baseline.avatarId.let { if (it.startsWith("jelly:")) it else model.softAvatarCatalog.normalize(it) }
+                    val background = linear.floating.toArgb()
+                    val theme = if (linear.dark) "dark" else "light"
+                    if (web != null) AndroidView(
+                        modifier = Modifier.fillMaxSize().testTag("jelly-editor"),
+                        factory = {
+                            // WRAP_CONTENT reports a zero CSS media height, even in a full-screen Compose box.
+                            web.layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
+                            web.setBackgroundColor(background)
+                            web.loadEditor(initial, model.t("zh", "en"), baseline.protected, theme) { type, avatar ->
+                                if (submitted != null || owner !== model.activeRepository) return@loadEditor
+                                when (type) {
+                                    "ready" -> ready = true
+                                    "cancel" -> close()
+                                    "save" -> {
+                                        if (!ready || model.busy || jellyPhoto(avatar, baseline.protected) == null) {
+                                            web.evaluateJavascript("window.ellaResult(false)", null)
+                                            model.showOperationToast("头像保存失败，请重试。", "Could not save the avatar. Try again.", error = true)
+                                            return@loadEditor
+                                        }
+                                        val prior = model.actionId
+                                        save(avatar)
+                                        if (model.actionId != prior) submitted = model.actionId else close()
                                     }
-                                    val prior = model.actionId
-                                    save(avatar)
-                                    if (model.actionId != prior) submitted = model.actionId else close()
+                                    "error" -> unavailable()
                                 }
-                                "error" -> unavailable()
                             }
+                            web
+                        },
+                        onRelease = {
+                            it.removeJavascriptInterface("Ella")
+                            it.stopLoading()
+                            it.destroy()
                         }
-                        web
-                    },
-                    onRelease = {
-                        it.removeJavascriptInterface("Ella")
-                        it.stopLoading()
-                        it.destroy()
-                    }
-                )
-                if (!ready) CircularProgressIndicator()
+                    )
+                    if (!ready) CircularProgressIndicator()
+                }
             }
         }
     }

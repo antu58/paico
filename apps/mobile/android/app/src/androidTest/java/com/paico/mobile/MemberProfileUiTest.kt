@@ -42,9 +42,10 @@ private fun ComposeContentTestRule.tapEditorButton(id: String) {
 }
 
 internal fun ComposeContentTestRule.awaitJellyEditor() {
+    onNodeWithTag("jelly-top-bar").assertIsDisplayed()
     onNodeWithTag("jelly-editor").assertIsDisplayed()
     waitUntil(15_000) { editorScript("!!document.querySelector('#editing:not([hidden])')") == "true" }
-    assertEquals("true", editorScript("!document.getElementById('presets') && !$('capture').hidden"))
+    assertEquals("true", editorScript("!document.querySelector('header,#presets') && !$('capture').hidden"))
 }
 
 @RunWith(AndroidJUnit4::class)
@@ -115,7 +116,8 @@ class MemberProfileUiTest {
         assertEquals(pose, compose.editorScript("JSON.stringify(state)"))
         compose.editorScript("$('home').click()")
         assertEquals("true", compose.editorScript("state.yaw===-33 && state.tilt===-16 && state.acc===7 && state.color==='#357A9E'"))
-        compose.editorScript("$('capture').click();$('cancel').click()")
+        compose.tapEditorButton("capture")
+        compose.onNode(hasContentDescription("Close") and hasAnyAncestor(hasTestTag("jelly-top-bar"))).performClick()
         compose.waitUntil(5_000) { compose.onAllNodesWithTag("jelly-editor").fetchSemanticsNodes().isEmpty() }
         assertEquals(old, current())
         assertEquals(0, writes)
@@ -236,8 +238,9 @@ class MemberProfileUiTest {
             avatar.performScrollTo().performClick()
             compose.awaitJellyEditor()
             assertEquals("true", compose.editorScript("state.color==='#6068DE'"))
+            compose.editorScript("document.querySelector('[data-style=\"8\"]').click()")
             shot("ella-editor-$theme")
-            compose.tapEditorButton("cancel")
+            compose.onNode(hasContentDescription("Close") and hasAnyAncestor(hasTestTag("jelly-top-bar"))).performClick()
             compose.waitUntil(5_000) { compose.onAllNodesWithTag("jelly-editor").fetchSemanticsNodes().isEmpty() }
             assertEquals(ellaId, model.workspace.bots.single { it.protected }.avatarId)
         }

@@ -48,7 +48,7 @@
 
 ### 派派头像
 
-构建时 Gradle 自动把 [共享编辑器](../../../packages/jelly-avatar/editor.html) 打入 APK。编辑器使用系统 WebView 离线渲染，无法加载时仍能选择内置头像。列表和消息只显示本地静态图或已保存的照片。
+构建时 Gradle 自动把 [共享编辑器](../../../packages/jelly-avatar/editor.html) 打入 APK。编辑器使用系统 WebView 离线渲染，加载失败时关闭编辑器并提示重试，保留原头像。列表和消息只显示本地静态图或已保存的照片。
 
 用 `./gradlew :app:testDebugUnitTest --tests com.paico.mobile.JellyPhotoTest --tests com.paico.mobile.SoftAvatarCatalogTest --tests com.paico.mobile.HostClientTest` 检查照片边界、旧 ID 与首建请求。按下面的截图步骤，选 `MemberProfileUiTest#jellyPhotoRequiresConfirmationAndCanRetryOrRestore` 验证实拍、重试、取消、重开和渲染失败回退；选 `HostFlowUiTest#firstAvatarIsDraftUntilCreation` 验证首次创建前仅保存草稿。两项均使用隔离测试数据。
 

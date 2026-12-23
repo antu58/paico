@@ -51,7 +51,34 @@ async function takePhoto(page, name, touch = false) {
   });
   await page.locator(".toast").first().waitFor({state:"hidden"});
   await open();
+  await camera.locator('[data-style="8"]').click();
   await shot("camera");
+  if (touch) {
+    const viewport = page.viewportSize();
+    await page.setViewportSize({width:320,height:568});
+    await camera.locator('[data-style="8"]').click();
+    assert.ok(await model.evaluate(canvas=>canvas.getBoundingClientRect().top>=0), "Sailboat must fit above the controls");
+    await shot("small");
+    await page.setViewportSize(viewport);
+  }
+  const capture = camera.locator("#capture"), home = camera.getByRole("button",{name:"恢复视角"});
+  const shutter = await capture.boundingBox();
+  const frame = await dialog.locator("iframe").boundingBox();
+  assert.ok(Math.abs(shutter.x + shutter.width/2 - frame.x - frame.width/2)<1);
+  assert.ok(Math.abs(frame.y+frame.height-shutter.y-shutter.height)<=16 && shutter.height>=44);
+  assert.equal(await home.getAttribute("title"),"恢复视角");
+  assert.ok(await home.evaluate(button=>{
+    const r=button.getBoundingClientRect(), box=button.parentElement.getBoundingClientRect();
+    return r.width>=44 && r.height>=44 && r.right===box.right && r.bottom===box.bottom && !button.innerText;
+  }));
+  await camera.locator("#hex").fill("#357A9E");
+  const selected = camera.locator('#extras [aria-pressed=true]');
+  const accent = name.includes("-dark") ? "rgb(164, 170, 255)" : "rgb(94, 106, 210)";
+  assert.ok(await selected.evaluate((el,color)=>getComputedStyle(el).boxShadow.includes(color)
+    && getComputedStyle(el,"::after").content!=="none",accent));
+  await camera.locator("#hex").press("Tab");
+  assert.ok(await camera.locator("#palette button").first().evaluate(el=>el.matches(":focus-visible")));
+  assert.deepEqual(await capture.boundingBox(),shutter);
   assert.equal(await camera.locator("canvas").count(), 1);
   assert.equal(await camera.getByRole("button",{name:"无饰品"}).locator("svg").count(), 1);
   const thumbs = camera.locator("#extras img");
@@ -235,9 +262,11 @@ async function run() {
         await page.locator(".pai-avatar-modal .modal-title .icon-button").click();
         assert.equal(await page.locator(".member-avatar-field .avatar").getAttribute("data-avatar-id"),"mascot:cloudlet");
         await page.locator("dialog.web-member-drawer[open]").getByRole("button",{name:"折叠派派详情",exact:true}).click();
-        await page.locator(".rail").getByRole("button",{name:"任务",exact:true}).click();
-        await checkAvatarFrames(page,'.task-meta .avatar[data-avatar-mode="flat"]',theme);
-        await shot(page,theme+"-task-avatars");
+        if (!process.argv.includes("--editor-only")) {
+          await page.locator(".rail").getByRole("button",{name:"任务",exact:true}).click();
+          await checkAvatarFrames(page,'.task-meta .avatar[data-avatar-mode="flat"]',theme);
+          await shot(page,theme+"-task-avatars");
+        }
         await page.evaluate(async()=>{await navigator.serviceWorker.ready;});
         const cached=await page.evaluate(async()=>{
           const cache=await caches.open((await caches.keys()).find(key=>key.startsWith("skiff-shell-v")));return (await cache.keys()).filter(r=>r.url.includes("/flat-avatars/")&&/\.(png|svg)$/.test(r.url)).length;
@@ -322,6 +351,7 @@ async function electronFlow(){
       await p.locator(".member-avatar-button").click();
       const camera=p.frameLocator(".pai-avatar-modal iframe");
       await camera.locator("#capture").waitFor();
+      await camera.locator('[data-style="8"]').click();
       await p.screenshot({animations:"disabled",path:join(out,"electron-"+theme+"-narrow.png")});
       const capture=await camera.locator("#capture").boundingBox();
       const body=await p.locator(".pai-avatar-modal .modal-body").boundingBox();

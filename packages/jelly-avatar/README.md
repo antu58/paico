@@ -1,6 +1,6 @@
 # 水母头像拍照
 
-[editor.html](editor.html) 是四端共用的离线页面。Web 和桌面用受限 iframe，移动端加载随应用打包的 HTML。无需联网、摄像头、Blender 或 WebGL。只在编辑时解压网格、用 Canvas 和深度缓冲绘制。若 WebView 不支持 gzip DecompressionStream 或初始化失败，宿主提供静态预设。
+[editor.html](editor.html) 是四端共用的离线页面。Web 和桌面用受限 iframe，移动端加载随应用打包的 HTML。无需联网、摄像头、Blender 或 WebGL。只在编辑时解压网格、用 Canvas 和深度缓冲绘制。若 WebView 不支持 gzip DecompressionStream 或初始化失败，宿主提示重试，原头像不变。
 
 [首建静态预览](first-pai.png) 使用同一编辑器。更新时在本地打开页面，调用 `await window.ellaOpen("mascot:ella", "zh", true)`，点拍照，把 `#model` 按保存时的高质量缩放方式绘制到 256 × 256 的透明画布并导出 PNG。四端共享此文件，仅在首建未选图时展示，提交仍沿用原来的默认头像规则。
 
@@ -13,11 +13,13 @@
 
 ## 验收
 
-按 [Chrome 与 Electron 头像脚本](../../tests/ui/members/soft-avatars-browser.audit.cjs) 运行离线预览，检查八款缩略图的透明留白、移除入口、转动后换色换饰品和保存重开。移动端选 [Apple 拍照用例](../../apps/mobile/ios/README.md#签名与测试) 和 [Android 拍照用例](../../apps/mobile/android/README.md#派派头像)。在深浅主题的消息列表中同屏对照艾拉、耳机、历史预设、E 机位和其他角度的照片，检查白眼、伞盖与饰品边缘。
+按 [Chrome 与 Electron 头像脚本](../../tests/ui/members/soft-avatars-browser.audit.cjs) 运行离线预览（编辑器选测加 `--editor-only`），检查八款缩略图的透明留白、移除入口、转动后换色换饰品和保存重开。移动端选 [Apple 拍照用例](../../apps/mobile/ios/README.md#签名与测试) 和 [Android 拍照用例](../../apps/mobile/android/README.md#派派头像)。在深浅主题的消息列表中同屏对照艾拉、耳机、历史预设、E 机位和其他角度的照片，检查白眼、伞盖与饰品边缘。
+
+苹果端选 `testSoftAvatarPickerThemeMatrix` 和 `testJellyAvatarCaptureRetryAndCancel`，Android 选 `MemberProfileUiTest#ellaExclusiveAvatarSurvivesCancellationAcrossThemes`、`#jellyPhotoRequiresConfirmationAndCanRetryOrRestore` 和 `HostFlowUiTest#firstAvatarIsDraftUntilCreation`。选艾拉蓝和蜜糖帆船，核对单层原生导航、紫蓝选中标记、右下角复位和底部拍照。窄屏滚到最后一排，拍照按钮位置应保持不变。
 
 ## 宿主约定
 
-Web 向 iframe 发送 `{type:"open",avatar,lang,ella,theme,embedded:true}`，原生调用 `window.ellaOpen(avatar,lang,ella,true)`。`lang` 取 zh 或 en，`ella` 来自被编辑派派身份。原生第四参数启用预设入口。页面回传 ready、presets、cancel、error 或携带 avatar 的 save。宿主只接受本次编辑器的消息，保存中锁定操作，成功关闭，失败回传 `{type:"result",ok:false}` 或调用 `window.ellaResult(false)`。页面不保存账号或本地状态。
+Web 向 iframe 发送 `{type:"open",avatar,lang,ella,theme,embedded:true}`，原生调用 `window.ellaOpen(avatar,lang,ella)`。标题与关闭操作由宿主提供。`lang` 取 zh 或 en，`ella` 来自被编辑派派身份。页面回传 ready、cancel、error 或携带 avatar 的 save。宿主只接受本次编辑器的消息，保存中锁定操作，成功关闭，失败回传 `{type:"result",ok:false}` 或调用 `window.ellaResult(false)`。页面不保存账号或本地状态。
 
 `avatar` 沿用派派资料原字段。静态预设用 `mascot:<id>`，照片用 `jelly:1:RRGGBB:饰品编号:方位角百分度:高度角百分度:标准Base64编码的PNG`，PNG 只保留 IHDR、IDAT 和 IEND 块，整体不超过 49152 字节。方位角限 ±180°，高度角限 ±90°。用户拍摄的方向只用于记录和展示成片，重开仍从 E 开始。服务端校验见 [jelly_avatar.go](../../server/jelly_avatar.go)。
 
