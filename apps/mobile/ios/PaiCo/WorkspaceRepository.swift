@@ -48,7 +48,7 @@ protocol WorkspaceRepository: AnyObject {
 
     // MARK: - Project tasks
     func taskHistory(_ state: AppState, projectID: String) async throws -> [ProjectTask]
-    func taskList(_ state: AppState, filter: ProjectTaskFilter) async throws -> [ProjectTask]
+    func taskList(_ state: AppState, filter: ProjectTaskFilter?) async throws -> [ProjectTask]
     func createTask(_ state: AppState, projectID: String?, cleanTitle: String, cleanDescription: String, status: String, requestID: String) async throws -> ProjectTask
     func linkTask(_ state: AppState, task: ProjectTask, projectID: String?) async throws
     func startTask(_ state: AppState, taskID: String, version: Int?) async throws

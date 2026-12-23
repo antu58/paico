@@ -377,7 +377,8 @@ struct WorkspaceList: View {
         } else if area == .bots, w.bots.isEmpty, let hosts = state.hosts {
             if embeddedSidebar { Color.clear } else { HostLanding(hosts: hosts) }
         } else if area == .bots && w.orderedMembers.isEmpty {
-            SkiffEmptyState(title: p.text("暂无派派", "No Pais"), symbol: "person.crop.circle")
+            if embeddedSidebar { Color.clear }
+            else { RiverEmptyState(scene: .call, title: p.text("还没有派派", "No Pais yet")) }
         } else if !search.isEmpty && !hasSearchResults {
             SkiffEmptyState(title: p.text("未找到匹配内容", "No matching results"),
                             subtitle: search,
@@ -1478,6 +1479,21 @@ struct NewProjectPlanView: View {
     }
 }
 
+extension ProjectTaskFilter {
+    func rows(active: [ProjectTask], fetched: [ProjectTask], query: String) -> [ProjectTask] {
+        let source: [ProjectTask]
+        if isHistory {
+            let openIDs = Set(active.map(\.id))
+            source = fetched.filter { !openIDs.contains($0.id) }
+        } else {
+            // A status=all reply can include new work before the next workspace event.
+            source = self == .open && active.isEmpty ? fetched : active
+        }
+        let matches = source.filter { includes($0) && $0.matches(query) }
+        return self == .planned ? matches.planQueue : matches
+    }
+}
+
 struct AllProjectTasksView: View {
     @EnvironmentObject private var state: AppState
     @EnvironmentObject private var p: Preferences
@@ -1485,34 +1501,55 @@ struct AllProjectTasksView: View {
     @State private var filter: ProjectTaskFilter = .open
     @State private var query = ""
     @State private var remote: [ProjectTask]?
-    @State private var failed = false
+    @State private var completed: Fetch?
     @State private var retry = 0
+    @FocusState private var focused: Bool
 
-    private var openRows: [ProjectTask] {
-        state.workspace.activeTaskRows
+    private struct Fetch: Equatable {
+        let owner: String?
+        let filter: ProjectTaskFilter?
+        let revision: Int
+        let retry: Int
     }
-    private var rows: [ProjectTask] {
-        let open = openRows
-        let openIDs = Set(open.map(\.id))
-        let source = filter.isHistory ? (remote ?? []).filter { !openIDs.contains($0.id) } : open
-        let matches = source.filter { filter.includes($0) && $0.matches(query) }
-        return filter == .planned ? matches.planQueue : matches
+
+    private var unavailable: Bool {
+        state.isHydratingWorkspace || (state.workspace.activeTaskRows.isEmpty && state.networkAvailable == false && !state.preview)
+    }
+    private var fetch: Fetch? {
+        guard !unavailable, filter.isHistory || (filter == .open && state.workspace.activeTaskRows.isEmpty) else { return nil }
+        return Fetch(owner: state.workspace.account?.user_id, filter: filter.isHistory ? filter : nil,
+                     revision: state.projectHistoryRevision, retry: retry)
     }
 
     var body: some View {
+        let request = fetch
+        let fetched = request != nil && completed == request ? remote : nil
+        let rows = filter.rows(active: state.workspace.activeTaskRows, fetched: fetched ?? [], query: query)
         VStack(alignment: .leading, spacing: 0) {
-            SkiffSearchField(placeholder: p.text("搜索编号或标题", "Search code or title"), text: $query,
-                             clearLabel: p.text("清除搜索", "Clear search"), identifier: "skiff-project-task-query")
-                .padding(14)
-            if failed {
+            WorkspaceSearchField(placeholder: p.text("搜索编号或标题", "Search code or title"),
+                                 query: $query, focused: $focused, identifier: "skiff-project-task-query")
+            if unavailable {
+                WorkspaceUnavailable()
+            } else if request != nil && completed != request {
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if request != nil && fetched == nil {
                 Button(p.text("无法加载任务，重试", "Couldn't load tasks. Retry")) { retry += 1 }
                     .foregroundStyle(SkiffTheme.danger)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if filter.isHistory && remote == nil {
-                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if rows.isEmpty {
-                SkiffEmptyState(title: p.text("未找到任务", "No tasks found"), symbol: "checklist")
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                let searching = !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                if filter == .open && !searching {
+                    RiverEmptyState(scene: .summit, title: fetched?.isEmpty == true ? p.text("暂无任务", "No tasks yet")
+                                    : p.text("暂无未完成的任务", "No open tasks"), focused: focused)
+                } else {
+                    RiverEmptyState(scene: .drift, title: searching ? p.text("没有找到相关任务", "No matching tasks")
+                                    : p.text("没有符合条件的任务", "No tasks match this filter"),
+                                    focused: focused, actionTitle: searching ? p.text("清除搜索", "Clear search")
+                                    : p.text("清除筛选", "Clear filter")) {
+                        if searching { query = "" }
+                        else { filter = .open }
+                    }
+                }
             } else {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
@@ -1548,7 +1585,7 @@ struct AllProjectTasksView: View {
                 Menu {
                     ForEach(ProjectTaskFilter.allCases) { selection in
                         Button {
-                            if selection != filter { remote = nil; failed = false; filter = selection }
+                            filter = selection
                         } label: {
                             Label(selection.label(p), systemImage: selection.symbol)
                         }
@@ -1565,11 +1602,12 @@ struct AllProjectTasksView: View {
             }
         }
         .sheet(isPresented: $creating) { NewProjectPlanView(projectID: nil) }
-        .task(id: "\(filter.rawValue):\(state.projectHistoryRevision):\(retry)") {
-            guard filter.isHistory else { return }
-            failed = false
-            do { remote = try await state.loadTaskList(filter) }
-            catch { if !Task.isCancelled { failed = true } }
+        .task(id: request) {
+            guard let request else { completed = nil; remote = nil; return }
+            let rows = try? await state.loadTaskList(request.filter)
+            guard !Task.isCancelled, request == fetch else { return }
+            remote = rows
+            completed = request
         }
     }
 }

@@ -753,6 +753,8 @@ struct Workbench: View {
     @State private var visibleRunningSession: String?
     @State private var tabletNewRecord: NewRecord?
     @State private var pendingSearchTarget: SearchTarget?
+    @State private var search = WorkspaceSearchState()
+    @State private var phoneHit: SearchTarget?
     private var currentBotID: String? {
         let ids = state.workspace.bots.map(\.id)
         return tabs.lastBotID.flatMap { ids.contains($0) ? $0 : nil } ?? state.workspace.orderedMembers.first?.id
@@ -795,13 +797,13 @@ struct Workbench: View {
         case .bots: botPath.isEmpty
         case .tasks: taskPath.isEmpty
         case .nodes: nodePath.isEmpty
-        case .search: true
+        case .search: phoneHit == nil
         case .me: profilePath.isEmpty
         default: false
         }
     }
 
-    var body: some View {
+    private var shell: some View {
         Group {
             if isTablet {
                 tabletShell
@@ -845,8 +847,20 @@ struct Workbench: View {
             botPath.removeAll { !ids.contains($0.id) }
             if let deleting = state.memberDeletionRequest, !ids.contains(deleting.id) { memberInspector = false }
         }
+    }
+
+    var body: some View {
+        shell
+        .onChange(of: state.workspace.account?.user_id) { _, _ in
+            search = WorkspaceSearchState()
+            state.showsGlobalSearch = false
+            pendingSearchTarget = nil
+            phoneHit = nil
+        }
         .sheet(isPresented: $state.showsGlobalSearch, onDismiss: openSearchTarget) {
-            GlobalSearchSheet { target in pendingSearchTarget = target }
+            GlobalSearchContent(search: $search, embedded: false) { target in pendingSearchTarget = target }
+                .skiffSheetNavigation()
+                .presentationDetents([.large])
         }
         .sheet(isPresented: $state.showsNotificationCenter) { NotificationCenterSheet() }
         .modifier(MemberDeletionPrompt())
@@ -864,12 +878,22 @@ struct Workbench: View {
         .onChange(of: layout) { _, _ in sidebarDrawer = false }
         .onChange(of: isTablet) { _, expanded in
             if expanded {
+                if area == .search, let target = phoneHit {
+                    phoneHit = nil
+                    openSearchTarget(target)
+                    return
+                }
+                if area == .search { state.showsGlobalSearch = true }
                 if area == .me || area == .search { area = .bots }
                 if let destination = botPath.last {
                     let selected = state.chatConversation(state.activeConversation)
                     openTab(destination.id, selected?.botID == destination.id ? selected?.id : destination.conversation)
                 }
             } else {
+                if state.showsGlobalSearch {
+                    state.showsGlobalSearch = false
+                    area = .search
+                }
                 botPath = tabs.active.map { [$0.destination] } ?? []
             }
         }
@@ -898,6 +922,7 @@ struct Workbench: View {
             guard let original = request, let request = original.resolvingDraft(in: state) else { return }
             let needsNewStack = area != .bots || (!botPath.isEmpty && botPath != [request])
             pendingSearchTarget = nil
+            phoneHit = nil
             state.showsNotificationCenter = false
             state.showsGlobalSearch = false
             memberInspector = false
@@ -1172,6 +1197,10 @@ struct Workbench: View {
 
     // MARK: - iPhone Minimal Shell
 
+    private var phoneTabs: some View {
+        PhoneTabBar(selection: Binding(get: { activePhoneTab }, set: { area = $0 }))
+    }
+
     private var phoneShell: some View {
         VStack(spacing: 0) {
             Group {
@@ -1193,8 +1222,24 @@ struct Workbench: View {
                         WorkspaceList(area: .nodes, botPath: $nodePath)
                     }
                 case .search:
-                    GlobalSearchTabView { target in
-                        openSearchTarget(target)
+                    NavigationStack {
+                        // Push the tab bar with the search page. Resizing its list mid-push loses the bottom offset.
+                        VStack(spacing: 0) {
+                            GlobalSearchContent(search: $search, embedded: true, onOpen: openSearchTarget)
+                                .accessibilityElement(children: .contain)
+                                .accessibilityIdentifier("skiff-search-tab")
+                            phoneTabs
+                        }
+                        .navigationDestination(item: $phoneHit) { target in
+                            switch target {
+                            case .conversation(let bot, let session, _):
+                                WorkspaceDetail(area: .bots, id: bot, requestedSession: session)
+                            case .project(let kind, let id):
+                                WorkspaceDetail(area: .projects, id: kind == .group ? "group:" + id : id)
+                            case .projectTask(let id, _):
+                                WorkspaceDetail(area: .projects, id: id)
+                            }
+                        }
                     }
                 case .me:
                     NavigationStack(path: $profilePath) {
@@ -1208,12 +1253,7 @@ struct Workbench: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            if showsPhoneTabBar {
-                PhoneTabBar(selection: Binding(
-                    get: { activePhoneTab },
-                    set: { area = $0 }
-                ))
-            }
+            if showsPhoneTabBar && activePhoneTab != .search { phoneTabs }
         }
         .background(SkiffTheme.canvas.ignoresSafeArea())
         .background {
@@ -1233,31 +1273,24 @@ struct Workbench: View {
     }
 
     private func openSearchTarget(_ target: SearchTarget) {
+        state.searchMessageJump = nil
+        state.projectTaskJump = nil
         switch target {
         case .conversation(let botID, let sessionID, let messageID):
-            area = .bots
-            profilePath = NavigationPath()
             state.searchMessageJump = messageID.map { .init(sessionID: sessionID, messageID: $0) }
-            if isTablet { openTab(botID, sessionID) }
-            else { botPath = [Destination(id: botID, conversation: sessionID)] }
+            if isTablet { area = .bots; openTab(botID, sessionID) }
         case .project(let kind, let id):
-            state.searchMessageJump = nil
-            state.projectTaskJump = nil
-            openProject(kind == .group ? "group:" + id : id)
+            if isTablet { openProject(kind == .group ? "group:" + id : id) }
         case .projectTask(let id, let code):
-            state.searchMessageJump = nil
             state.projectTaskJump = ProjectTaskJump(projectID: id, reference: code)
-            openProject(id)
+            if isTablet { openProject(id) }
         }
+        if !isTablet { area = .search; phoneHit = target }
     }
+
     private func openProject(_ id: String) {
-        if isTablet {
-            area = .projects
-            projectPath = [Destination(id: id, conversation: nil)]
-        } else {
-            area = .me
-            profilePath = NavigationPath([ProfileRoute.projects, .project(id)])
-        }
+        area = .projects
+        projectPath = [Destination(id: id, conversation: nil)]
     }
 
     private func openTab(_ botID: String, _ sessionID: String?) {
@@ -1395,6 +1428,8 @@ struct TabletChatWorkspace: View {
                         SkiffTheme.canvas
                     } else if let hosts = state.hosts, state.workspace.bots.isEmpty {
                         HostLanding(hosts: hosts)
+                    } else if activeBot == nil {
+                        RiverEmptyState(scene: .call, title: p.text("还没有派派", "No Pais yet"))
                     } else if let active = tabs.active, let bot = activeBot {
                         // Keep task details inside the active conversation pane.
                         NavigationStack {
@@ -1994,14 +2029,18 @@ private struct SettingsPresentation: PresentationSizing {
 }
 
 struct PhysicalDevicesEmptyState: View {
+    @EnvironmentObject private var state: AppState
     @EnvironmentObject private var p: Preferences
 
     var body: some View {
-        SkiffEmptyState(title: p.text("还没有绑定的实体设备", "No physical devices linked"),
-                        subtitle: p.text("安装派派协作桌面端并登录，即可让派派直接使用你的电脑",
-                                         "Install PaiCo on your computer and sign in so Pai can use it directly."),
-                        symbol: Area.nodes.emptyStateSymbol)
-            .multilineTextAlignment(.center)
+        if state.isHydratingWorkspace || (!state.preview && state.networkAvailable == false) {
+            WorkspaceUnavailable()
+        } else if let hosts = state.hosts, hosts.current == nil {
+            HostWaitingView(reason: hosts.checking ? .loading : .failed, refresh: state.refreshHosts)
+        } else {
+            RiverEmptyState(scene: .crossing, title: p.text("暂无设备", "No devices yet"),
+                            subtitle: p.text("在电脑上用同一账号登录派派协作", "Sign in to PaiCo on your computer with the same account."))
+        }
     }
 }
 

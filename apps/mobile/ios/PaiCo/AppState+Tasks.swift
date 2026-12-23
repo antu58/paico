@@ -61,7 +61,7 @@ extension AppState {
         return try await endpoint.taskHistory(self, projectID: projectID)
     }
 
-    func loadTaskList(_ filter: ProjectTaskFilter) async throws -> [ProjectTask] {
+    func loadTaskList(_ filter: ProjectTaskFilter?) async throws -> [ProjectTask] {
         return try await endpoint.taskList(self, filter: filter)
     }
 

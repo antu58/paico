@@ -1192,11 +1192,13 @@ final class PaiCoUITests: XCTestCase {
                 XCTAssertTrue(search.waitForExistence(timeout: 8))
                 search.tap()
             }
+            app.buttons["skiff-search-filter"].tap()
             let filter = app.buttons["skiff-search-member"]
             XCTAssertTrue(filter.waitForExistence(timeout: 8))
             XCTAssertEqual(filter.label, zh ? "派派" : "Pai")
             XCTAssertEqual(filter.value as? String, zh ? "全部派派" : "All Pais")
             screenshot("Pai search filter " + suffix)
+            app.buttons["skiff-search-apply"].tap()
             if phone {
                 app.buttons["skiff-phone-tab-bots"].tap()
             } else {
@@ -4323,7 +4325,7 @@ final class NodeQuotaUITests: XCTestCase {
                     let global = app.buttons["skiff-global-search"]
                     XCTAssertTrue(global.isHittable)
                     global.tap()
-                    XCTAssertTrue(app.descendants(matching: .any)["skiff-search-scope"].firstMatch.waitForExistence(timeout: 8))
+                    XCTAssertTrue(app.descendants(matching: .any)["skiff-search-filter"].firstMatch.waitForExistence(timeout: 8))
                     app.buttons[zh ? "关闭" : "Close"].tap()
                     app.buttons["skiff-rail-skills"].firstMatch.tap()
                     XCTAssertTrue(app.staticTexts[zh ? "技能" : "Skills"].firstMatch.waitForExistence(timeout: 8))
@@ -4623,7 +4625,12 @@ final class NavigationIconUITests: XCTestCase {
 }
 
 final class GlobalSearchUITests: XCTestCase {
-    @MainActor func testCompactFilterRowAndSharedArchiveMatrix() throws {
+    @MainActor func testSearchFiltersChineseLight() { checkSearchFilters("zh", "light") }
+    @MainActor func testSearchFiltersChineseDark() { checkSearchFilters("zh", "dark") }
+    @MainActor func testSearchFiltersEnglishLight() { checkSearchFilters("en", "light") }
+    @MainActor func testSearchFiltersEnglishDark() { checkSearchFilters("en", "dark") }
+
+    @MainActor private func checkSearchFilters(_ language: String, _ theme: String) {
         continueAfterFailure = false
         let app = XCUIApplication()
         let phone = UIDevice.current.userInterfaceIdiom == .phone
@@ -4645,54 +4652,59 @@ final class GlobalSearchUITests: XCTestCase {
             let item = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
             item.name = label; item.lifetime = .keepAlways; add(item)
         }
-        for language in ["zh", "en"] {
-            for theme in ["light", "dark"] {
-                let zh = language == "zh", suffix = (phone ? "iPhone-" : "iPad-") + language + "-" + theme
-                app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-global-search", "--preview-" + language, "--preview-" + theme,
-                                       "-AppleLanguages", zh ? "(zh-Hans)" : "(en)", "-AppleLocale", zh ? "zh_CN" : "en_US"]
-                app.launch()
-                XCTAssertTrue(app.descendants(matching: .any)["skiff-auth-state-signed-in-isolated"].waitForExistence(timeout: 15))
-                if phone {
-                    let tabIDs = ["bots", "tasks", "nodes", "search", "me"]
-                    let tabs = tabIDs.map { app.buttons["skiff-phone-tab-" + $0] }
-                    XCTAssertEqual(tabs.map(\.label), zh ? ["对话", "任务", "设备", "搜索", "我的"] : ["Chats", "Tasks", "Devices", "Search", "Me"])
-                    let xs = tabs.map { $0.frame.minX }
-                    XCTAssertEqual(xs, xs.sorted())
-                    XCTAssertFalse(app.buttons["skiff-global-search"].exists)
-                    capture("Phone chats 5-tab " + suffix)
-                    app.buttons["skiff-phone-tab-search"].tap()
-                    XCTAssertFalse(app.buttons["skiff-search-close"].exists)
-                    XCTAssertTrue(app.descendants(matching: .any)["skiff-phone-tab-bar"].firstMatch.exists)
-                    capture("Search tab empty " + suffix)
-                } else {
-                    let search = app.buttons.matching(identifier: "skiff-global-search").allElementsBoundByIndex.first(where: { $0.isHittable })
-                    XCTAssertNotNil(search); search?.tap()
-                }
-                let scope = menu("skiff-search-scope")
-                XCTAssertTrue(scope.exists || scope.waitForExistence(timeout: 5))
-                let field = app.textFields["skiff-search-input"]
-                field.tap(); field.typeText(zh ? "飞书 12小时" : "Feishu release"); field.typeText("\n")
-                select("skiff-search-scope", choice: zh ? "消息" : "Messages")
-                select("skiff-search-member", choice: zh ? "开发助手" : "Developer")
-                select("skiff-search-channel", choice: zh ? "工作台" : "Workbench")
-                XCTAssertTrue(app.buttons["skiff-search-message-preview-search-history-message"].waitForExistence(timeout: 6))
-                let filters = [scope, menu("skiff-search-member"), menu("skiff-search-channel")]
-                for control in filters + [app.buttons["skiff-search-clear"]] {
-                    XCTAssertTrue(control.isHittable && app.frame.contains(control.frame))
-                    XCTAssertGreaterThanOrEqual(control.frame.width, 44)
-                    XCTAssertGreaterThanOrEqual(control.frame.height, 44)
-                    print("Touch target", control.identifier, control.frame.size)
-                }
-                XCTAssertTrue(filters.allSatisfy { $0.frame.height <= 44.5 })
-                XCTAssertEqual(filters[0].frame.midY, filters[1].frame.midY, accuracy: 2)
-                XCTAssertEqual(filters[1].frame.midY, filters[2].frame.midY, accuracy: 2)
-                capture("Compact filters " + suffix)
-                select("skiff-search-scope", choice: zh ? "项目" : "Projects")
-                XCTAssertTrue(app.buttons["skiff-search-project-preview-project"].waitForExistence(timeout: 6))
-                capture("Shared archive results " + suffix)
-                app.terminate()
-            }
+        let zh = language == "zh", suffix = (phone ? "iPhone-" : "iPad-") + language + "-" + theme
+        app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-global-search", "--preview-" + language, "--preview-" + theme,
+                               "-AppleLanguages", zh ? "(zh-Hans)" : "(en)", "-AppleLocale", zh ? "zh_CN" : "en_US"]
+        app.launch()
+        XCTAssertTrue(app.descendants(matching: .any)["skiff-auth-state-signed-in-isolated"].waitForExistence(timeout: 15))
+        if phone {
+            let tabIDs = ["bots", "tasks", "nodes", "search", "me"]
+            let tabs = tabIDs.map { app.buttons["skiff-phone-tab-" + $0] }
+            XCTAssertEqual(tabs.map(\.label), zh ? ["对话", "任务", "设备", "搜索", "我的"] : ["Chats", "Tasks", "Devices", "Search", "Me"])
+            let xs = tabs.map { $0.frame.minX }
+            XCTAssertEqual(xs, xs.sorted())
+            XCTAssertFalse(app.buttons["skiff-global-search"].exists)
+            capture("Phone chats 5-tab " + suffix)
+            app.buttons["skiff-phone-tab-search"].tap()
+            XCTAssertFalse(app.buttons["skiff-search-close"].exists)
+            XCTAssertTrue(app.descendants(matching: .any)["skiff-phone-tab-bar"].firstMatch.exists)
+            capture("Search tab empty " + suffix)
+        } else {
+            let search = app.buttons.matching(identifier: "skiff-global-search").allElementsBoundByIndex.first(where: { $0.isHittable })
+            XCTAssertNotNil(search); search?.tap()
         }
+        let filter = app.buttons["skiff-search-filter"]
+        XCTAssertTrue(filter.waitForExistence(timeout: 5))
+        XCTAssertFalse(menu("skiff-search-member").exists)
+        if phone { XCTAssertLessThan(filter.frame.midX, app.buttons["skiff-notification-bell"].frame.midX) }
+        let field = app.textFields["skiff-search-input"]
+        field.tap(); field.typeText(zh ? "飞书 12小时" : "Feishu release"); field.typeText("\n")
+        XCTAssertTrue(app.buttons["skiff-search-range-all"].waitForExistence(timeout: 6))
+        XCTAssertTrue(app.buttons["skiff-search-range-all"].label.contains("8"))
+        capture("Grouped results " + suffix)
+        filter.tap()
+        select("skiff-search-scope", choice: zh ? "消息" : "Messages")
+        select("skiff-search-member", choice: zh ? "开发助手" : "Developer")
+        select("skiff-search-channel", choice: zh ? "工作台" : "Workbench")
+        capture("Filter choices " + suffix)
+        app.buttons["skiff-search-apply"].tap()
+        XCTAssertTrue(app.buttons["skiff-search-message-preview-search-history-message"].waitForExistence(timeout: 6))
+        for control in ["remove-member", "remove-channel", "clear", "reset"].map({ app.buttons["skiff-search-" + $0] }) {
+            XCTAssertTrue(control.isHittable && app.frame.contains(control.frame))
+            XCTAssertGreaterThanOrEqual(control.frame.width, 44)
+            XCTAssertGreaterThanOrEqual(control.frame.height, 44)
+        }
+        capture("Compact filters " + suffix)
+        app.buttons["skiff-search-remove-channel"].tap()
+        XCTAssertFalse(app.buttons["skiff-search-remove-channel"].exists)
+        app.buttons["skiff-search-reset"].tap()
+        XCTAssertEqual(field.value as? String, zh ? "飞书 12小时" : "Feishu release")
+        XCTAssertFalse(app.buttons["skiff-search-remove-member"].exists)
+        let projects = app.buttons["skiff-search-range-projects"]
+        XCTAssertTrue(projects.waitForExistence(timeout: 6))
+        projects.tap()
+        XCTAssertTrue(app.buttons["skiff-search-project-preview-project"].waitForExistence(timeout: 6))
+        capture("Shared archive results " + suffix)
     }
 
     @MainActor func testJumpToMessageInMiddleOfHistory() throws {
@@ -4715,13 +4727,12 @@ final class GlobalSearchUITests: XCTestCase {
             XCTAssertNotNil(search)
             app.typeKey("k", modifierFlags: .command)
         }
-        let scope = app.descendants(matching: .any).matching(identifier: "skiff-search-scope").firstMatch
+        let scope = app.descendants(matching: .any).matching(identifier: "skiff-search-filter").firstMatch
         XCTAssertTrue(scope.exists || scope.waitForExistence(timeout: 5))
         let field = app.textFields["skiff-search-input"]
         field.tap(); field.typeText("Feishu release"); field.typeText("\n")
-        scope.tap()
-        let messages = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Messages")).firstMatch
-        XCTAssertTrue(messages.exists || messages.waitForExistence(timeout: 5))
+        let messages = app.buttons["skiff-search-range-messages"]
+        XCTAssertTrue(messages.waitForExistence(timeout: 5))
         messages.tap()
         let hit = app.buttons["skiff-search-message-preview-search-history-message"]
         XCTAssertTrue(hit.waitForExistence(timeout: 6)); hit.tap()
@@ -4736,6 +4747,70 @@ final class GlobalSearchUITests: XCTestCase {
         attachment.name = "Middle history jump " + (phone ? "iPhone-en-dark" : "iPad-en-dark")
         attachment.lifetime = .keepAlways
         add(attachment)
+        if phone { app.navigationBars.buttons.firstMatch.tap() }
+        else { app.buttons["skiff-global-search"].firstMatch.tap() }
+        XCTAssertTrue(hit.waitForExistence(timeout: 8))
+        XCTAssertEqual(field.value as? String, "Feishu release")
+        XCTAssertTrue(messages.isSelected)
+        let restored = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        restored.name = "Restored search"; restored.lifetime = .keepAlways; add(restored)
+
+        app.buttons["skiff-search-range-all"].tap()
+        app.scrollViews["skiff-search-results"].swipeUp()
+        let project = app.buttons["skiff-search-project-preview-project"]
+        XCTAssertTrue(project.isHittable)
+        let y = project.frame.midY
+        project.tap()
+        XCTAssertTrue(app.staticTexts["P-001 · Product roadmap"].firstMatch.waitForExistence(timeout: 8))
+        if phone { app.navigationBars.buttons.firstMatch.tap() }
+        else { app.buttons["skiff-global-search"].firstMatch.tap() }
+        XCTAssertTrue(project.waitForExistence(timeout: 8))
+        let visible = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: project)
+        let status = XCTWaiter.wait(for: [visible], timeout: 4)
+        let scrolled = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        scrolled.name = "Project return"; scrolled.lifetime = .keepAlways; add(scrolled)
+        XCTAssertEqual(status, .completed, "Project now at \(project.frame.midY), previously at \(y)")
+        XCTAssertEqual(project.frame.midY, y, accuracy: 48)
+    }
+
+    @MainActor func testRiverEmptyAndNoMatches() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
+        let prefix = phone ? "skiff-phone-tab-" : "skiff-rail-"
+        let orientation = XCUIDevice.shared.orientation
+        defer { app.terminate(); if !phone { XCUIDevice.shared.orientation = orientation } }
+        for zh in [true, false] {
+            if !phone { XCUIDevice.shared.orientation = zh ? .portrait : .landscapeLeft }
+            app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-empty-workspace",
+                                   zh ? "--preview-zh" : "--preview-en", zh ? "--preview-light" : "--preview-dark"]
+            app.launch()
+            XCTAssertTrue(app.descendants(matching: .any)["skiff-auth-state-signed-in-isolated"].waitForExistence(timeout: 12))
+            func capture(_ name: String, _ title: String) {
+                XCTAssertTrue(app.staticTexts[title].firstMatch.waitForExistence(timeout: 6))
+                let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+                attachment.name = name + (zh ? "-zh-light" : "-en-dark")
+                attachment.lifetime = .keepAlways; add(attachment)
+            }
+            capture("Chats", zh ? "还没有派派" : "No Pais yet")
+            app.buttons[prefix + "tasks"].tap()
+            capture("Tasks", zh ? "暂无任务" : "No tasks yet")
+            let task = app.textFields["skiff-project-task-query"]
+            task.tap(); task.typeText("T-777\n")
+            capture("Task match", zh ? "没有找到相关任务" : "No matching tasks")
+            app.buttons[prefix + "nodes"].tap()
+            capture("Devices", zh ? "暂无设备" : "No devices yet")
+            app.buttons[phone ? prefix + "search" : "skiff-global-search"].firstMatch.tap()
+            capture("Initial", zh ? "想找什么？" : "What are you looking for?")
+            let field = app.textFields["skiff-search-input"]
+            field.tap(); field.typeText("river")
+            capture("Typing", zh ? "没有找到相关内容" : "No results found")
+            field.typeText("\n")
+            capture("No matches", zh ? "没有找到相关内容" : "No results found")
+            app.buttons["skiff-search-clear"].tap()
+            XCTAssertTrue(app.staticTexts[zh ? "想找什么？" : "What are you looking for?"].exists)
+            app.terminate()
+        }
     }
 
     @MainActor func testSearchMatrixAndHistoryProjectNavigation() throws {
@@ -4766,7 +4841,7 @@ final class GlobalSearchUITests: XCTestCase {
                 XCTAssertNotNil(button)
                 button?.tap()
             }
-            let scope = app.descendants(matching: .any).matching(identifier: "skiff-search-scope").firstMatch
+            let scope = app.descendants(matching: .any).matching(identifier: "skiff-search-filter").firstMatch
             XCTAssertTrue(scope.exists || scope.waitForExistence(timeout: 6))
         }
         func enter(_ text: String) {
@@ -4797,7 +4872,7 @@ final class GlobalSearchUITests: XCTestCase {
                 XCTAssertTrue(app.buttons["skiff-sidebar-session-preview-search-history"].exists)
                 if !phone && zh && theme == "light" {
                     app.typeKey("k", modifierFlags: .command)
-                    let scope = app.descendants(matching: .any).matching(identifier: "skiff-search-scope").firstMatch
+                    let scope = app.descendants(matching: .any).matching(identifier: "skiff-search-filter").firstMatch
                     XCTAssertTrue(scope.exists || scope.waitForExistence(timeout: 6))
                 } else { openSearch() }
                 app.textFields["skiff-search-input"].tap()
@@ -4806,9 +4881,11 @@ final class GlobalSearchUITests: XCTestCase {
                 let historical = app.buttons["skiff-search-message-preview-search-history-message"]
                 XCTAssertTrue(historical.waitForExistence(timeout: 8))
                 screenshot("Global search results " + suffix)
+                app.buttons["skiff-search-filter"].tap()
                 picker("skiff-search-scope", option: zh ? "消息" : "Messages")
                 picker("skiff-search-member", option: zh ? "开发助手" : "Developer")
                 picker("skiff-search-channel", option: zh ? "工作台" : "Workbench")
+                app.buttons["skiff-search-apply"].tap()
                 XCTAssertTrue(historical.waitForExistence(timeout: 8))
                 XCTAssertFalse(app.buttons["skiff-search-message-preview-search-closed-message"].exists)
                 screenshot("Global search filters " + suffix)
@@ -4819,10 +4896,15 @@ final class GlobalSearchUITests: XCTestCase {
                 if phone { XCTAssertFalse(app.buttons["skiff-global-search"].exists) }
                 screenshot("Historic jump " + suffix)
 
-                openSearch(); enter(zh ? "飞书 12小时" : "Feishu release")
+                openSearch()
+                XCTAssertTrue(historical.waitForExistence(timeout: 8))
+                XCTAssertEqual(app.textFields["skiff-search-input"].value as? String, zh ? "飞书 12小时" : "Feishu release")
+                app.buttons["skiff-search-reset"].tap()
                 let bySession = theme == "dark"
+                app.buttons["skiff-search-filter"].tap()
                 picker("skiff-search-scope", option: bySession ? (zh ? "会话" : "Chats") : (zh ? "消息" : "Messages"))
                 picker("skiff-search-channel", option: zh ? "飞书" : "Feishu")
+                app.buttons["skiff-search-apply"].tap()
                 let closed = app.buttons[bySession ? "skiff-search-session-preview-search-closed" : "skiff-search-message-preview-search-closed-message"]
                 XCTAssertTrue(closed.waitForExistence(timeout: 8))
                 screenshot("Closed channel results " + suffix)
@@ -4833,8 +4915,13 @@ final class GlobalSearchUITests: XCTestCase {
 
                 let group = theme == "dark"
                 let code = group ? "PG-001" : "P-001"
-                openSearch(); enter(group ? code : (zh ? "飞书 12小时" : "Feishu release"))
+                openSearch()
+                app.buttons["skiff-search-reset"].tap()
+                app.buttons["skiff-search-clear"].tap()
+                enter(group ? code : (zh ? "飞书 12小时" : "Feishu release"))
+                app.buttons["skiff-search-filter"].tap()
                 picker("skiff-search-scope", option: zh ? "项目" : "Projects")
+                app.buttons["skiff-search-apply"].tap()
                 let project = app.buttons[group ? "skiff-search-project-preview-group" : "skiff-search-project-preview-project"]
                 XCTAssertTrue(project.waitForExistence(timeout: 8))
                 screenshot("Project search " + suffix)

@@ -316,9 +316,9 @@ final class PreviewRepository: WorkspaceRepository {
         return rows
     }
 
-    func taskList(_ state: AppState, filter: ProjectTaskFilter) async throws -> [ProjectTask] {
+    func taskList(_ state: AppState, filter: ProjectTaskFilter?) async throws -> [ProjectTask] {
         let open = state.workspace.activeTaskRows
-        return (open + state.workspace.projectTaskHistory.values.flatMap { $0 }).filter(filter.includes)
+        return (open + state.workspace.projectTaskHistory.values.flatMap { $0 }).filter { filter?.includes($0) ?? true }
     }
 
     func createTask(_ state: AppState, projectID: String?, cleanTitle: String, cleanDescription: String, status: String, requestID: String) async throws -> ProjectTask {

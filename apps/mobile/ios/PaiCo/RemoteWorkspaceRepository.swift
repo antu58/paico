@@ -247,7 +247,7 @@ final class RemoteWorkspaceRepository: WorkspaceRepository {
         do {
             let result: SearchResponse = try await state.repository.get(request.path)
             try Task.checkCancellation()
-            guard state.workspace.account?.user_id == account, state.endpoint === self else { throw CancellationError() }
+            guard state.workspace.account?.user_id == account, state.session == expectedSession, state.endpoint === self else { throw CancellationError() }
             return result
         } catch SkiffError.expired {
             if !Task.isCancelled { await state.expireSession(expectedSession) }
@@ -277,10 +277,10 @@ final class RemoteWorkspaceRepository: WorkspaceRepository {
         return rows
     }
 
-    func taskList(_ state: AppState, filter: ProjectTaskFilter) async throws -> [ProjectTask] {
+    func taskList(_ state: AppState, filter: ProjectTaskFilter?) async throws -> [ProjectTask] {
         guard let expectedSession = state.session else { throw SkiffError.expired }
         do {
-            let rows = try await state.repository.tasks(status: filter.rawValue).tasks
+            let rows = try await state.repository.tasks(status: filter?.rawValue ?? "all").tasks
             try Task.checkCancellation()
             guard state.session == expectedSession, state.endpoint === self else { throw CancellationError() }
             return rows
