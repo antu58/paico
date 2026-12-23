@@ -1,6 +1,6 @@
 import {useLayoutEffect, useRef, useState} from "react";
 import {Camera} from "lucide-react";
-import {canonicalAvatarId, jellyImage} from "../api/avatars";
+import {canonicalAvatarId, ellaAvatarId, jellyImage} from "../api/avatars";
 import {desktop} from "../desktop";
 import type {Lang} from "../preferences";
 import {Modal} from "./overlays";
@@ -94,7 +94,9 @@ export function NewPaiAvatar({value, lang, ella, disabled, change}: Pick<Props, 
   return <>
     <button type="button" className="member-avatar-button" disabled={disabled} onClick={()=>setOpen(true)}
       aria-label={lang==="zh"?"更换头像":"Change avatar"}>
-      <Avatar bot={{avatar:value,kind:ella?"secretary":"member",color:"teal"}} variant="circle" size={54}/>
+      {ella && value === ellaAvatarId ? <span className="avatar avatar-size-54" data-variant="circle">
+        <img src={import.meta.env.BASE_URL + "jelly-avatar/first-pai.png"} alt="" draggable={false}/>
+      </span> : <Avatar bot={{avatar:value,kind:ella?"secretary":"member",color:"teal"}} variant="circle" size={54}/>}
       <Camera size={13} aria-hidden="true"/>
     </button>
     {open && <PaiAvatarDialog value={value} lang={lang} ella={ella} close={()=>setOpen(false)}

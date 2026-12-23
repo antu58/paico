@@ -1,19 +1,14 @@
 import { RiverEmpty } from "./RiverEmpty";
-import { Plus } from "lucide-react";
-import {HostAcquisition} from "./useHostAcquisition";
-import { useContext, useMemo, useState, useSyncExternalStore } from "react";
+import { useSyncExternalStore } from "react";
 import { api } from "../api";
 import { hostExtensions } from "../api/hostMode";
 import type { HostSnapshot } from "../api/hostSnapshot";
 import type { Node } from "../api/models";
 import type { Lang } from "../preferences";
-import { HostOptions } from "./HostSetup";
 import { HostExtension } from "./HostExtensions";
 import { DetailHeader } from "./DetailHeader";
 import { deviceName } from "./NodeActions";
 import { Section } from "./ui";
-import { Modal } from "./overlays";
-import "./host-devices.css";
 
 export type Device = HostSnapshot["nodes"][number];
 const idle = () => () => {};
@@ -84,27 +79,15 @@ export function DeviceSummary({node,device,lang,mobile,notificationEntry,openLis
   </div>;
 }
 
-export function HostDeviceAccess({lang, refresh, empty=false}: {empty?: boolean; lang: Lang; refresh: () => Promise<void>}) {
-  const [open,setOpen] = useState(false);
-  const accept=useContext(HostAcquisition);
-  const view=useMemo(()=>({cancelled:false}),[open,accept]);
-  const devices = useHostDevices(empty);
-  const label = lang === "zh" ? "接入设备" : "Connect a device";
-  const action = <button className="secondary ghost host-device-access" onClick={() => setOpen(true)}>
-      <Plus size={16} aria-hidden/>{label}
-    </button>;
-  return <>
-    {empty && (!api.hosts || (devices && !devices.nodes.some(node=>node.device_type !== "browser" && !node.node_id.startsWith("browser-") && (node.owned || node.host_attached))))
-      ? <RiverEmpty scene="crossing" title={lang === "zh" ? "暂无设备" : "No devices yet"}>{action}</RiverEmpty>
-      : action}
-    {open && <Modal title={label} closeLabel={lang === "zh" ? "关闭" : "Close"} close={() => {view.cancelled=true;setOpen(false);}}>
-      <HostAcquisition.Provider value={id=>{
-        if(view.cancelled || !accept?.(id))return false;
-        setOpen(false);
-        return true;
-      }}>
-        <HostOptions lang={lang} refresh={refresh} extensions={api.hosts && hostExtensions(api.hosts)}/>
-      </HostAcquisition.Provider>
-    </Modal>}
-  </>;
+export function EmptyDevices({lang}: {lang: Lang}) {
+  const devices = useHostDevices();
+  // Abbreviated onboarding rows omit ownership. Wait for the full workspace.
+  if (api.hosts && (!devices || devices.nodes.some(node =>
+    (node.host_attached && !node.ownershipKnown) ||
+    (node.owned && !node.ephemeral && node.device_type !== "browser" && !node.node_id.startsWith("browser-"))))) return null;
+  return <RiverEmpty scene="crossing" title={lang === "zh" ? "暂无设备" : "No devices yet"}>
+    <p className="device-empty-help">{lang === "zh"
+      ? "在自己的电脑上登录同一账号，设备会自动接入。自建 Server 请在终端登录同一账号并启动服务。"
+      : "Sign in with the same account on your computer to connect automatically. For a self-hosted Server, sign in from the terminal and start the service."}</p>
+  </RiverEmpty>;
 }

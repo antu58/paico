@@ -4948,9 +4948,8 @@ button.timeline-row:is(:hover,:focus-visible) strong { color:var(--accent-text);
   .task-detail .task-start svg { display:none; }
   .task-detail .task-state { gap:3px; padding-inline:4px; }
 }
-.device-empty-guide { text-wrap: balance; }
 /* Shared inset surfaces for profile pages and the compact device list. */
-.phone-pai, .maintenance-modal, .profile-canvas, .device-sidebar, .device-list-page, .account-options {
+.phone-pai, .maintenance-modal, .profile-canvas, .host-entry, .host-step, .device-sidebar, .device-list-page, .account-options {
   --profile-bg: light-dark(#f3f4f7, #0d0f13);
   --profile-card: light-dark(#fff, #181b22);
   --profile-track: light-dark(#ecedf2, #232731);
@@ -4958,7 +4957,7 @@ button.timeline-row:is(:hover,:focus-visible) strong { color:var(--accent-text);
   --profile-danger: light-dark(#c84b4b, #e06c6c);
   --profile-weak: light-dark(#828998, #929bad);
 }
-.profile-canvas { background: var(--profile-bg); }
+.profile-canvas, .host-entry:has(.host-options) { background: var(--profile-bg); }
 .profile-page.profile-canvas {
   max-width: none;
   padding: 6px max(15px, (100% - 520px) / 2) 24px;

@@ -18,10 +18,11 @@ describe("PWA scope and public pages", () => {
     const waitUntil = vi.fn();
     handlers.install({waitUntil});
     await waitUntil.mock.calls[0][0];
-    expect(open.mock.calls).toEqual([["skiff-shell-v23"], ["skiff-shell-v23"]]);
+    expect(open.mock.calls).toEqual([["skiff-shell-v24"], ["skiff-shell-v24"]]);
     expect(fetch.mock.calls[0]).toEqual([new URL("flat-avatars/manifest.json",scope)]);
     const paths = addAll.mock.calls.flatMap(([paths]) => paths);
     expect(paths).toContain("./jelly-avatar/editor.html");
+    expect(paths).toContain("./jelly-avatar/first-pai.png");
     expect(paths.filter(path=>path.endsWith(".png")&&path.includes("flat-avatars"))).toHaveLength(64);
     expect(paths.filter(path=>path.endsWith(".svg")&&path.includes("flat-avatars"))).toHaveLength(0);
     expect(paths).toContain("./flat-avatars/png-512/02-design.png");
@@ -57,8 +58,9 @@ describe("PWA scope and public pages", () => {
     const source = readFileSync(new URL("../../public/sw.js", import.meta.url), "utf8");
     const fetch = vi.fn(async () => new Response("test"));
     const put = vi.fn();
+    const match = vi.fn(async () => new Response("preview"));
     runInNewContext(source, {
-      URL, Response, fetch, caches: {open: async () => ({put})},
+      URL, Response, fetch, caches: {open: async () => ({put,match})},
       self: {
         location: {origin}, registration: {scope: origin + base},
         addEventListener: (name: string, handler: (event: unknown) => void) => { handlers[name] = handler; },
@@ -79,6 +81,9 @@ describe("PWA scope and public pages", () => {
     expect(request("/skiff/operations/config.js", "script")).not.toHaveBeenCalled();
     expect(request("/skiff/operations/favicon.svg", "image")).not.toHaveBeenCalled();
     expect(request("/skiff/operations/favicon.ico", "image")).not.toHaveBeenCalled();
+    expect(request(base+"jelly-avatar/other.png", "image")).not.toHaveBeenCalled();
+    const preview = request(base+"jelly-avatar/first-pai.png", "image");
+    expect(await (await preview.mock.calls[0][0]).text()).toBe("preview");
     expect(fetch).not.toHaveBeenCalled();
     expect(put).not.toHaveBeenCalled();
     const shell = request(base);

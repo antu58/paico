@@ -1996,6 +1996,7 @@ private struct SettingsPresentation: PresentationSizing {
 }
 
 struct PhysicalDevicesEmptyState: View {
+    var footer: AnyView?
     @EnvironmentObject private var state: AppState
     @EnvironmentObject private var p: Preferences
 
@@ -2006,7 +2007,9 @@ struct PhysicalDevicesEmptyState: View {
             HostWaitingView(reason: hosts.checking ? .loading : .failed, refresh: state.refreshHosts)
         } else {
             RiverEmptyState(scene: .crossing, title: p.text("暂无设备", "No devices yet"),
-                            subtitle: p.text("在电脑上用同一账号登录派派协作", "Sign in to PaiCo on your computer with the same account."))
+                            subtitle: p.text("自己的电脑用同一账号登录派派协作即可自动接入。自建 Server 请在终端登录并启动服务。",
+                                             "Sign in to PaiCo on your computer with the same account to connect automatically. For a self-hosted server, sign in from the terminal and start the service."),
+                            footer: footer)
         }
     }
 }

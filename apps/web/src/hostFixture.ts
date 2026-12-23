@@ -15,7 +15,7 @@ export function fixtureHosts({nodes,bots}:Pick<Workspace,"nodes"|"bots">) {
     device_type:n.device_type??"desktop",online:n.online,host_ready:n.online && n.node_id===owner?.node_id,
     supports_agents:!!n.supports_agents,supports_file_transfer:!!n.supports_file_transfer,
     supports_terminal:!!n.supports_terminal,supports_remote_desktop:!!n.supports_remote_desktop,
-    owned:n.owned===true,host_bot_ids:undefined}));
+    owned:n.owned===true,ownershipKnown:typeof n.owned==="boolean",ephemeral:!!n.ephemeral,host_bot_ids:undefined}));
   sync.connection(true);
   sync.begin().publish({...sample,nodes:devices,
     bots:bots.map(b=>({...sample.bots[0],id:b.bot_id,host_node_id:owner?.node_id})),

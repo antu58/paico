@@ -1,9 +1,7 @@
 import SwiftUI
 
-/// The same choices appear on first sign-in and when adding another device.
 struct HostSetup: View {
     @EnvironmentObject private var p: Preferences
-    var addingDevice = false
     let downloadPage: URL?
     let refresh: () async throws -> Void
     var extensions: HostExtensions? = nil
@@ -11,26 +9,27 @@ struct HostSetup: View {
     var body: some View {
         CenteredPanel {
             VStack(spacing: 20) {
-                if !addingDevice {
-                    SkiffMark()
-                    Text(p.text("派派在哪里运行？", "Where will your Pai run?"))
-                        .font(.title2.bold()).accessibilityAddTraits(.isHeader)
-                    Text(p.text("接入一台设备，就能在这里与派派对话。", "Connect a device to chat with your Pai here."))
-                        .font(.subheadline).foregroundStyle(SkiffTheme.muted)
-                }
+                SkiffMark()
+                Text(p.text("派派在哪里运行？", "Where will your Pai run?"))
+                    .font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                Text(p.text("接入一台设备，就能在这里与派派对话。", "Connect a device to chat with your Pai here."))
+                    .font(.subheadline).foregroundStyle(SkiffTheme.muted)
                 ProfileGroup {
                     choice(.computer, "laptopcomputer", p.text("自己的电脑", "Your computer"), "Mac · Windows")
                     ProfileSeparator(inset: 56)
                     choice(.server, "server.rack", p.text("自建 Server", "Your own server"),
                            p.text("Linux、NAS 或家用主机", "Linux, NAS or home server"))
-                    extensions?.view(.acquire)
+                    if let option = extensions?.view(.acquire) {
+                        ProfileSeparator(inset: 56)
+                        option.buttonStyle(.plain)
+                    }
                 }
                 RefreshHostStatus(refresh: refresh)
             }
             .frame(maxWidth: 460)
         }
         .background(ProfileStyle.canvas)
-        .navigationTitle(addingDevice ? p.text("添加设备", "Add device") : "")
+        .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
     }
 
@@ -38,20 +37,30 @@ struct HostSetup: View {
         NavigationLink {
             HostGuide(kind: kind, downloadPage: downloadPage, refresh: refresh)
         } label: {
-            HStack(spacing: 12) {
-                Image(systemName: symbol).font(.title3).frame(width: 28).accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(name).font(.body.weight(.medium))
-                    Text(detail).font(.subheadline).foregroundStyle(SkiffTheme.muted)
-                }
-                Spacer(minLength: 0)
-                Image(systemName: "chevron.right").font(.caption.bold())
-                    .foregroundStyle(SkiffTheme.weak).accessibilityHidden(true)
-            }
-            .multilineTextAlignment(.leading)
-            .padding(16).contentShape(Rectangle())
+            HostChoiceLabel(symbol: symbol, name: name, detail: detail)
         }
         .buttonStyle(.plain)
+    }
+}
+
+struct HostChoiceLabel: View {
+    let symbol: String
+    let name: String
+    let detail: String
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: symbol).font(.title3).frame(width: 28).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(name).font(.body.weight(.medium))
+                Text(detail).font(.subheadline).foregroundStyle(SkiffTheme.muted)
+            }
+            Spacer(minLength: 0)
+            Image(systemName: "chevron.right").font(.caption.bold())
+                .foregroundStyle(SkiffTheme.weak).accessibilityHidden(true)
+        }
+        .multilineTextAlignment(.leading)
+        .padding(16).contentShape(Rectangle())
     }
 }
 
@@ -82,8 +91,8 @@ struct HostGuide: View {
                         Link(p.text("打开官网下载页", "Open download page"), destination: downloadPage)
                             .frame(minHeight: 44).padding(.leading, 40)
                     }
-                    step(2, p.text("登录同一个派派协作账号，打开内置工具箱。",
-                                   "Sign in to the same PaiCo account and open the built-in toolbox."))
+                    step(2, p.text("用同一账号登录即可自动接入。打开内置工具箱。",
+                                   "Sign in with the same account to connect automatically. Open the built-in toolbox."))
                 }
                 step(3, p.text("启用支持对话的智能体并登录，等它就绪后回来刷新状态。",
                                "Enable a chat-capable agent and sign in to it. When it’s ready, come back here and refresh."))
@@ -231,12 +240,20 @@ struct FirstPaiForm: View {
         CenteredPanel {
             VStack(spacing: 18) {
                 Button { focused = false; editingAvatar = true } label: {
-                    BotAvatar(avatarID: draft.avatar, size: 72, variant: .circle, ella: true)
-                        .overlay(alignment: .bottomTrailing) {
-                            Image(systemName: "camera.fill").font(.caption)
-                                .foregroundStyle(.white).frame(width: 24, height: 24)
-                                .background(SkiffTheme.accent, in: Circle())
+                    Group {
+                        if draft.avatar == nil, let image = UIImage(named: "first-pai") {
+                            Image(uiImage: image).resizable().scaledToFit()
+                                .frame(width: 72, height: 72).scaleEffect(0.86)
+                                .background(SkiffTheme.paiAvatar, in: Circle())
+                        } else {
+                            BotAvatar(avatarID: draft.avatar, size: 72, variant: .circle, ella: true)
                         }
+                    }
+                    .overlay(alignment: .bottomTrailing) {
+                        Image(systemName: "camera.fill").font(.caption)
+                            .foregroundStyle(.white).frame(width: 24, height: 24)
+                            .background(SkiffTheme.accent, in: Circle())
+                    }
                 }
                 .buttonStyle(.plain)
                 .disabled(draft.pending)

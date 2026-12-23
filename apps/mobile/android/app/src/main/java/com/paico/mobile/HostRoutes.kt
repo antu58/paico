@@ -35,7 +35,7 @@ internal fun HostRoot(model: AppModel, client: HostClient) = key(client.sync.acc
         known == null && model.workspace.bots.isEmpty() ->
             HostWaitPage(en, if (client.refreshing) HostWait.Loading else HostWait.Failed, client.refreshing, model::logout, model::refreshHosts)
         else -> Column {
-            if (sync.awaitingAcquisition && !client.addingHost && !client.failed) {
+            if (sync.awaitingAcquisition && !client.failed) {
                 LinearTextButton(model::refreshHosts, Modifier.statusBarsPadding().fillMaxWidth(), enabled = !client.refreshing) {
                     Text(model.t("刷新设备状态", "Refresh device status"))
                 }

@@ -761,7 +761,6 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         set(value) {
             if (value != activePage) {
                 hosts?.sync?.cancelAcquisition()
-                hosts?.addingHost = false
                 searchConversation = null
                 activePage = value
             }
@@ -1498,11 +1497,9 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                 when (val arrival = client.sync.takeAcquisition(workspace)) {
                     is HostSync.Arrival.Name -> {
                         if (client.firstHost !in client.sync.current?.firstTargets.orEmpty()) client.firstHost = arrival.id
-                        client.addingHost = false
                         page = Page.Bots
                     }
                     is HostSync.Arrival.Detail -> {
-                        client.addingHost = false
                         client.selectedNode.value = arrival.id
                         page = Page.Nodes
                     }

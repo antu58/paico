@@ -26,7 +26,7 @@ import { SessionSource } from "./CollaborationCard";
 import { ManagedNodeActions } from "./NodeView";
 import type { Mutate } from "./BotView";
 import { DeviceIcon } from "./NodeActions";
-import { HostDeviceAccess, deviceAvailability, hostDeviceName, useHostDevices } from "./HostDevices";
+import { EmptyDevices, deviceAvailability, hostDeviceName, useHostDevices } from "./HostDevices";
 
 export type Page =
   | "bots"
@@ -99,7 +99,6 @@ export function WorkspaceSidebar({
   closeList,
   mergedHeader=false,
   retryRunner,
-  refreshHosts,
   retryingRunner=false,
 }: {
   state: Workspace;
@@ -121,7 +120,6 @@ export function WorkspaceSidebar({
   closeList: () => void;
   mergedHeader?:boolean;
   retryRunner?:()=>void;
-  refreshHosts?:()=>Promise<void>;
   retryingRunner?:boolean;
 }) {
   const devices = useHostDevices(page === "nodes");
@@ -273,7 +271,6 @@ export function WorkspaceSidebar({
         )}
         {page === "nodes" && (
           <>
-            {api.hosts && <HostExtension extensions={hostExtensions(api.hosts)} slot="node.list.banner" lang={lang}/>}
             {nodes.map(n=>{
               const active = state.workers.some(w=>w.node_id===n.node_id && ["queued","running","waiting_user"].includes(w.status));
               const device = devices?.nodes.find(d => d.node_id === n.node_id);
@@ -298,7 +295,8 @@ export function WorkspaceSidebar({
                 </div>}
               </ManagedNodeActions>;
             })}
-            {refreshHosts && (mergedHeader || nodes.length > 0) && <HostDeviceAccess empty={!state.offline && !nodes.length} lang={lang} refresh={refreshHosts}/>}
+            {mergedHeader && !state.offline && !nodes.length && <EmptyDevices lang={lang}/>}
+            {api.hosts && <HostExtension extensions={hostExtensions(api.hosts)} slot="node.list.banner" lang={lang}/>}
           </>
         )}
       </div>

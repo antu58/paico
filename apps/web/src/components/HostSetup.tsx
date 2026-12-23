@@ -1,10 +1,10 @@
 import {NewPaiAvatar} from "./PaiAvatarDialog";
 import {ellaAvatarId} from "../api/avatars";
 import {validName} from "../api/hostCommands";
-import { HostExtension, type HostExtensions } from "./HostExtensions";
+import { HostActionGroup, HostActionRow, HostExtension, type HostExtensions } from "./HostExtensions";
 import { useState, type ReactNode } from "react";
 import { ServiceMark, serviceMark } from "./ServiceMark";
-import { Bot, ChevronRight, Laptop, RefreshCw, Server } from "lucide-react";
+import { Bot, Laptop, RefreshCw, Server } from "lucide-react";
 import { deviceEngineNames } from "../api/agentModels";
 import type { AgentKind, Node } from "../api/models";
 import type { Lang, ResolvedTheme } from "../preferences";
@@ -46,25 +46,24 @@ function RefreshStatus({lang, refresh}: Refresh) {
   </div>;
 }
 
-// The same options can be mounted in Devices without the first-run heading.
 type Options = Refresh & {extensions?: HostExtensions; download?: () => void};
-export function HostOptions({lang, refresh, extensions, download}: Options) {
+function DesktopChoices({lang, refresh, extensions}: Options) {
+  return extensions && <HostActionGroup.Provider value={row => <HostOptions lang={lang} refresh={refresh}>{row}</HostOptions>}>
+    <HostExtension extensions={extensions} slot="host.acquire" lang={lang}/>
+  </HostActionGroup.Provider>;
+}
+
+function HostOptions({lang, refresh, children, download}: Options & {children: ReactNode}) {
   const [guide, setGuide] = useState<"desktop" | "server">();
   const zh = lang === "zh";
   const server = guide === "server";
   return <>
     <div className="host-options">
-      <button onClick={() => setGuide("desktop")}>
-        <Laptop aria-hidden/>
-        <span>{zh ? "自己的电脑" : "Your computer"}<small>{zh ? "Mac 或 Windows 桌面端" : "Desktop app for Mac or Windows"}</small></span>
-        <ChevronRight size={16} aria-hidden/>
-      </button>
-      <button onClick={() => setGuide("server")}>
-        <Server aria-hidden/>
-        <span>{zh ? "自建 Server" : "Self-hosted Server"}<small>{zh ? "服务器、NAS 或家用主机" : "Server, NAS or home computer"}</small></span>
-        <ChevronRight size={16} aria-hidden/>
-      </button>
-      {extensions && <HostExtension extensions={extensions} slot="host.acquire" lang={lang}/>}
+      <HostActionRow icon={Laptop} onClick={() => setGuide("desktop")} title={zh ? "自己的电脑" : "Your computer"}
+        subtitle={zh ? "Mac 或 Windows 桌面端" : "Desktop app for Mac or Windows"}/>
+      <HostActionRow icon={Server} onClick={() => setGuide("server")} title={zh ? "自建 Server" : "Self-hosted Server"}
+        subtitle={zh ? "服务器、NAS 或家用主机" : "Server, NAS or home computer"}/>
+      {children}
     </div>
     {guide && <Modal className="host-guide" close={() => setGuide(undefined)} closeLabel={zh ? "关闭" : "Close"}
       title={server ? (zh ? "接入自建 Server" : "Connect a self-hosted Server") : (zh ? "接入自己的电脑" : "Connect your computer")}
@@ -80,7 +79,7 @@ export function HostOptions({lang, refresh, extensions, download}: Options) {
           <li>{zh ? "在派派协作官网下载并打开 Mac 或 Windows 桌面端。" : "Download and open the Mac or Windows app from the PaiCo website."}
             {download && <button className="text-button" onClick={download}>{zh ? "打开官网下载页" : "Open download page"}</button>}
           </li>
-          <li>{zh ? "登录同一个派派协作账号，打开内置工具箱。" : "Sign in to the same PaiCo account and open the built-in toolbox."}</li>
+          <li>{zh ? "登录同一个派派协作账号，电脑会自动接入。打开内置工具箱。" : "Sign in to the same PaiCo account to connect automatically. Open the built-in toolbox."}</li>
           <li>{zh ? "启用支持对话的智能体并登录，等它就绪后回来刷新状态。" : "Enable a chat-capable agent and sign in to it. When it’s ready, return here and refresh."}</li>
         </>}
       </ol>
@@ -91,7 +90,9 @@ export function HostOptions({lang, refresh, extensions, download}: Options) {
 export function HostGuide({theme, lang, refresh, extensions, download}: Setup & Options) {
   return <Step theme={theme} title={lang === "zh" ? "派派在哪里运行？" : "Where will Pai run?"}
     detail={lang === "zh" ? "接入一台设备，就能在这里与派派对话。" : "Connect a device to chat with Pai here."}>
-    <HostOptions lang={lang} refresh={refresh} download={download} extensions={extensions}/>
+    <HostOptions lang={lang} refresh={refresh} download={download}>
+      {extensions && <HostExtension extensions={extensions} slot="host.acquire" lang={lang}/>}
+    </HostOptions>
     <RefreshStatus lang={lang} refresh={refresh}/>
   </Step>;
 }
@@ -120,7 +121,7 @@ export function HostWaiting({theme, lang, status, refresh, retry, extensions}: S
         void retry?.().catch(()=>fail(true));
       }}>{status==="retrying" ? (zh?"正在重试…":"Retrying…") : (zh?"重试启动":"Retry startup")}</button> :
       status!=="loading" && status!=="starting" && <RefreshStatus lang={lang} refresh={()=>{fail(false);return refresh();}}/>}
-    {extensions && <HostExtension extensions={extensions} slot="host.acquire" lang={lang}/>}
+    <DesktopChoices extensions={extensions} lang={lang} refresh={refresh}/>
   </Step>;
 }
 
@@ -146,7 +147,7 @@ export function DesktopHostSetup({theme, lang, node, user, toggle, skip, refresh
           </span>}
           disabled={!local} toggle={enabled => toggle(row.engine, enabled)}/>)}
       </div>}
-    {extensions && <HostExtension extensions={extensions} slot="host.acquire" lang={lang}/>}
+    <DesktopChoices extensions={extensions} lang={lang} refresh={refresh}/>
     {skip && <button className="secondary ghost" onClick={skip}>{zh ? "跳过，先远程使用" : "Skip and use Pai remotely"}</button>}
   </Step>;
 }

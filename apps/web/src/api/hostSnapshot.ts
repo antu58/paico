@@ -111,6 +111,7 @@ function node(value: unknown) {
   const probes = attached && !cloud ? list(n.agent_probes ?? [],probe) : [];
   unique(agents.map(a => a.id)); unique(agents.map(a => a.engine)); unique(probes.map(p => p.engine));
   return {node_id:key, device_type:type, host_protocol:n.host_protocol === 1 ? 1 : undefined, owned:n.owned === true,
+    ownershipKnown:typeof n.owned === "boolean", ephemeral:n.ephemeral === true,
     host_bot_ids:n.host_bot_ids === undefined ? undefined : unique(list(n.host_bot_ids,id)),
     supports_file_transfer:n.supports_file_transfer === true, supports_terminal:n.supports_terminal === true,
     supports_remote_desktop:n.supports_remote_desktop === true, supports_agents:n.supports_agents === true,

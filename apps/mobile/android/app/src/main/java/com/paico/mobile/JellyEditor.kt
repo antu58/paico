@@ -1,6 +1,11 @@
 package com.paico.mobile
 
 import android.annotation.SuppressLint
+import android.graphics.BitmapFactory
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.graphics.asImageBitmap
 import android.view.ViewGroup.LayoutParams
 import android.webkit.*
 import androidx.compose.foundation.clickable
@@ -28,7 +33,13 @@ internal fun FirstAvatar(model: AppModel, client: HostClient, enabled: Boolean) 
     var open by remember(client) { mutableStateOf(false) }
     val draft = Bot("", client.firstName, kind = "secretary", avatar = client.firstAvatar)
     Box(Modifier.testTag("first-avatar").clickable(enabled, model.t("更换头像", "Change avatar"), Role.Button) { open = true }) {
-        Avatar(model, draft.name, draft.avatarId, "", "", 64.dp, variant = AvatarVariant.Circle)
+        if (client.firstAvatar.isEmpty()) {
+            val assets = LocalContext.current.assets
+            val preview = remember(assets) {
+                assets.open("first-pai.png").use { BitmapFactory.decodeStream(it).asImageBitmap() }
+            }
+            Image(preview, null, Modifier.size(64.dp).background(linear.paiAvatar, CircleShape).padding(4.5.dp))
+        } else Avatar(model, draft.name, draft.avatarId, "", "", 64.dp, variant = AvatarVariant.Circle)
     }
     if (open && enabled) MemberAvatarEditor(model, draft, onDraft = { client.firstAvatar = it }) { open = false }
 }

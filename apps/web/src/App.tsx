@@ -2,7 +2,7 @@ import {unusedAvatar} from "./api/avatars";
 import {canSubmitChat,hostExtensions} from "./api/hostMode";
 import {HostRoute,CreateHostedPai,RefreshHostContext} from "./components/HostRoute";
 import {RiverEmpty} from "./components/RiverEmpty";
-import {HostDeviceAccess} from "./components/HostDevices";
+import {EmptyDevices} from "./components/HostDevices";
 import {HostExtension} from "./components/HostExtensions";
 import { watchSystemZone } from "./api/systemZone";
 import { createRef, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
@@ -1905,7 +1905,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
           openList={() => setDrawer(true)}
         />
       ) : (
-        <HostDeviceAccess empty={!state.offline} lang={lang} refresh={refreshHosts}/>
+        !state.offline && <EmptyDevices lang={lang}/>
       )
     ) : page === "schedules" ? (
       <SchedulesPage state={state} lang={lang} mutate={mutate}
@@ -1951,7 +1951,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       </div>
     );
   const listSidebar = (
-    <WorkspaceSidebar refreshHosts={refreshHosts}
+    <WorkspaceSidebar
       observeRunning={sidebarRing.observe}
       mutate={mutate}
       state={state}

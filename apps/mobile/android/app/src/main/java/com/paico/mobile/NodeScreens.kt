@@ -184,6 +184,11 @@ internal fun ManageAgentsAction(english: Boolean, onClick: () -> Unit) {
 
 @Composable
 internal fun NodeTypeIcon(node: Node, modifier: Modifier = Modifier.size(22.dp), color: Color = linear.secondary) {
+    DeviceIcon(if (node.isCloud) "cloud" else node.device_type, modifier, color)
+}
+
+@Composable
+internal fun DeviceIcon(type: String, modifier: Modifier = Modifier.size(20.dp), color: Color = linear.ink) {
     Canvas(modifier) {
         val s = size.width / 24
         fun point(x: Float, y: Float) = Offset(x * s, y * s)
@@ -191,7 +196,7 @@ internal fun NodeTypeIcon(node: Node, modifier: Modifier = Modifier.size(22.dp),
             drawRoundRect(color, point(x, y), Size(w * s, h * s), CornerRadius(r * s), style = Stroke(1.6f * s))
         fun line(x: Float, y: Float, a: Float, b: Float) =
             drawLine(color, point(x, y), point(a, b), strokeWidth = 1.6f * s, cap = StrokeCap.Round)
-        when (if (node.isCloud) "cloud" else node.device_type) {
+        when (type) {
             "cloud" -> {
                 val cloud = Path().apply {
                     moveTo(7f * s, 19f * s)

@@ -5,6 +5,8 @@ import XCTest
 final class HostSetupTests: XCTestCase {
     func testFirstPaiSubmission() {
         let draft = FirstPaiDraft()
+        XCTAssertNotNil(UIImage(named: "first-pai"))
+        XCTAssertNil(draft.fields(target: "desk")["avatar"])
         XCTAssertEqual(draft.name, "")
         draft.name = " \t\n"
         draft.submit { _ in XCTFail() }
@@ -62,7 +64,7 @@ final class HostSetupTests: XCTestCase {
             if key == "complete" { body["bots"] = [try XCTUnwrap(examples["choose_chat"]?["body"])] }
             if grants {
                 var setup = try XCTUnwrap(body["onboarding"] as? [String:Any])
-                setup["extensions"] = ["node.list.banner": true, "node_detail": true]
+                setup["extensions"] = ["host_acquisition": true, "node.list.banner": true, "node_detail": true]
                 body["onboarding"] = setup
                 if key == "managed" {
                     var nodes = try XCTUnwrap(body["nodes"] as? [[String:Any]])
@@ -89,8 +91,6 @@ final class HostSetupTests: XCTestCase {
             let link = try Gateway("https://gateway.example.org").downloadPage
             show(NavigationStack { HostSetup(downloadPage: link, refresh: { XCTFail() }) })
             try await capture("choices")
-            show(NavigationStack { HostSetup(addingDevice: true, downloadPage: link, refresh: { XCTFail() }) })
-            try await capture("add")
             show(NavigationStack { HostGuide(kind: .computer, downloadPage: link, refresh: { XCTFail() }) })
             try await capture("computer")
             show(NavigationStack { HostGuide(kind: .server, downloadPage: nil, refresh: { XCTFail() }) })
@@ -125,14 +125,25 @@ final class HostSetupTests: XCTestCase {
             show(NavigationStack { NodeDetail(node: node) }.environmentObject(state))
             try await capture("managed")
             state.hostExtensions = state.makeHostExtensions([
-                .nodeListBanner: { _ in AnyView(Text("List fixture")) },
+                .acquire: { _ in AnyView(Button(action: { XCTFail() }) {
+                    HostChoiceLabel(symbol: "externaldrive", name: "Fixture", detail: "Test option")
+                }) },
+                .nodeListBanner: { _ in AnyView(Button(action: { XCTFail() }) {
+                    DeviceActionLabel(symbol: "plus", title: "Test action")
+                }) },
                 .nodeDetail: { _ in AnyView(Text("Detail fixture")) }
             ])
+            try await install("zero")
+            XCTAssertNil(state.hostExtensions.view(.acquire))
+            XCTAssertNil(state.hostExtensions.view(.nodeListBanner))
             try await install("zero", grants: true)
+            show(HostLanding(hosts: hosts).environmentObject(state))
+            try await capture("choices-extension")
             let list = WorkspaceList(area: .nodes, embeddedSidebar: tablet)
             show(NavigationStack { list }.environmentObject(state))
             try await capture("empty-banner")
             try await install("managed", grants: true)
+            XCTAssertNotNil(state.hostExtensions.view(.nodeListBanner))
             let selected = try XCTUnwrap(state.workspace.listedDevices.first)
             XCTAssertEqual(state.workspace.listedDevices.map(\.id), ["host-3"])
             if tablet {
@@ -146,6 +157,7 @@ final class HostSetupTests: XCTestCase {
             }
             try await capture("detail-extension")
             try await install("managed")
+            XCTAssertNil(state.hostExtensions.view(.nodeListBanner))
             try await capture("revoked")
             for created in [false, true] {
                 let slot: HostSlot = created ? .nodeListBanner : .acquire

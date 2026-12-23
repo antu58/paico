@@ -49,9 +49,11 @@ internal fun HostPage(
 }
 
 @Composable
-private fun HostOption(label: String, subtitle: String, open: () -> Unit) {
+internal fun HostOption(label: String, subtitle: String, icon: @Composable () -> Unit, divider: Boolean = true, open: () -> Unit) {
+    if (divider) ProfileDivider(icon = true)
     Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = open).padding(16.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) { icon() }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(label, color = linear.ink, fontWeight = FontWeight.Medium)
             Text(subtitle, color = linear.secondary, style = MaterialTheme.typography.bodySmall)
@@ -63,32 +65,31 @@ private fun HostOption(label: String, subtitle: String, open: () -> Unit) {
 @Composable
 internal fun HostAccessGuide(
     english: Boolean, sync: HostSync, refreshing: Boolean, refreshFailed: Boolean, refresh: () -> Unit,
-    back: (() -> Unit)? = null, extensions: HostExtensions = HostExtensions(), logout: (() -> Unit)? = null
+    extensions: HostExtensions = HostExtensions(), logout: (() -> Unit)? = null
 ) = key(sync) {
     fun t(zh: String, en: String) = if (english) en else zh
     var server by remember { mutableStateOf<Boolean?>(null) }
     val title = when (server) {
         true -> t("接入自建 Server", "Connect a server")
         false -> t("接入自己的电脑", "Connect your computer")
-        null -> if (back == null) t("派派在哪里运行？", "Where will your Pai run?") else t("添加设备", "Add device")
+        null -> t("派派在哪里运行？", "Where will your Pai run?")
     }
-    val goBack: (() -> Unit)? = if (server == null) back else ({ server = null })
+    val goBack: (() -> Unit)? = if (server == null) null else ({ server = null })
     key(server) {
         HostPage(title, english, goBack) {
             if (server == null) {
-                if (back == null) {
-                    val attached = sync.baseline?.nodes?.values.orEmpty().filter { it.attached }
-                    val hint = when {
-                        attached.isEmpty() -> t("接入一台设备，就能在这里与派派对话。", "Connect a device to chat with your Pai here.")
-                        attached.none { it.online } -> t("设备已接入，等待上线。", "Device connected. Waiting for it to come online.")
-                        else -> t("设备已接入，请在设备上登录并启用支持对话的智能体。", "Device connected. Sign in to a chat-capable agent there and enable it.")
-                    }
-                    Text(hint, color = linear.secondary, textAlign = TextAlign.Center)
+                val attached = sync.baseline?.nodes?.values.orEmpty().filter { it.attached }
+                val hint = when {
+                    attached.isEmpty() -> t("接入一台设备，就能在这里与派派对话。", "Connect a device to chat with your Pai here.")
+                    attached.none { it.online } -> t("设备已接入，等待上线。", "Device connected. Waiting for it to come online.")
+                    else -> t("设备已接入，请在设备上登录并启用支持对话的智能体。", "Device connected. Sign in to a chat-capable agent there and enable it.")
                 }
+                Text(hint, color = linear.secondary, textAlign = TextAlign.Center)
                 ProfileCard {
-                    HostOption(t("自己的电脑", "Your computer"), t("Mac 或 Windows 桌面端", "Mac or Windows desktop app")) { sync.cancelAcquisition(); server = false }
-                    ProfileDivider()
-                    HostOption(t("自建 Server", "Your own server"), t("服务器、NAS 或家用主机", "Server, NAS or home computer")) { sync.cancelAcquisition(); server = true }
+                    HostOption(t("自己的电脑", "Your computer"), t("Mac 或 Windows 桌面端", "Mac or Windows desktop app"),
+                        icon = { DeviceIcon("desktop") }, divider = false) { sync.cancelAcquisition(); server = false }
+                    HostOption(t("自建 Server", "Your own server"), t("服务器、NAS 或家用主机", "Server, NAS or home computer"),
+                        icon = { DeviceIcon("server") }) { sync.cancelAcquisition(); server = true }
                     extensions.Acquisition(HostSlot.Acquire, sync, refresh)
                 }
             } else {
@@ -99,7 +100,7 @@ internal fun HostAccessGuide(
                     t("在主机上安装、登录并启用支持对话的智能体，再回到设备页确认主机已上线。", "Install, sign in to and enable a chat-capable agent there, then check that the server is online in Devices.")
                 ) else listOf(
                     t("在电脑上前往派派协作官网下载 Mac 或 Windows 桌面端。", "Download the Mac or Windows desktop app from the PaiCo website."),
-                    t("登录同一个派派协作账号。", "Sign in to the same PaiCo account."),
+                    t("登录同一个派派协作账号，电脑会自动接入。", "Sign in with the same PaiCo account to connect automatically."),
                     t("在内置工具箱启用支持对话的智能体，并登录智能体账号。", "Enable a chat-capable agent in the built-in toolbox and sign in to it.")
                 )
                 ProfileCard {

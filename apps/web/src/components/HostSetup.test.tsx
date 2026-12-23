@@ -4,6 +4,9 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DesktopHostSetup, FirstPai, HostGuide, HostWaiting } from "./HostSetup";
 import { PaiMemoryDialog } from "./PaiHost";
+import { Server } from "lucide-react";
+import { HostActionRow } from "./HostExtensions";
+import { fixtureHosts } from "../hostFixture";
 import { api } from "../api";
 import type { Node } from "../api/models";
 
@@ -52,6 +55,33 @@ it("keeps the guide on refresh failure, without leaking diagnostics or adding a 
   expect(download).toHaveBeenCalledOnce();
 });
 
+it.each([true,false])("groups a granted third choice without leaving a gap on revocation, desktop=%s",desktop=>{
+  const sync=fixtureHosts({nodes:[],bots:[]});
+  const action=vi.fn();
+  const Entry=()=> <HostActionRow icon={Server} title="Test" subtitle="Details" onClick={action}/>;
+  const draw=(entry?:()=>React.ReactElement|null)=>{
+    const props={...options,refresh:vi.fn(),extensions:{sync,registered:{"host.acquire":entry}}};
+    act(()=>root.render(desktop ? <HostWaiting {...props} status="connecting"/> : <HostGuide {...props}/>));
+  };
+  const rows=()=>[...document.querySelectorAll<HTMLButtonElement>(".host-options > .host-action-row")];
+  const initial=desktop ? 0 : 2;
+  draw(Entry);
+  expect(rows()).toHaveLength(initial);
+  const base=sync.confirmed!;
+  act(()=>sync.begin().publish({...base,onboarding:{...base.onboarding,extensions:{...base.onboarding.extensions,host_acquisition:true}}}));
+  expect(rows()).toHaveLength(3);
+  expect(rows()[2].querySelector("small")?.textContent).toBe("Details");
+  act(()=>rows()[2].click());
+  expect(action).toHaveBeenCalledOnce();
+  draw(()=>null);
+  expect(rows()).toHaveLength(initial);
+  draw();
+  expect(rows()).toHaveLength(initial);
+  draw(Entry);
+  act(()=>sync.connection(false));
+  expect(rows()).toHaveLength(initial);
+});
+
 it("does not offer first creation or local skip during unresolved or unavailable states", () => {
   for (const status of ["loading","failed","offline","disabled","attached"] as const) {
     act(() => root.render(<HostWaiting {...options} status={status} refresh={vi.fn()}/>));
@@ -64,6 +94,12 @@ it("accepts a name without customization, prevents duplicate submission, and dro
   const create = vi.fn().mockRejectedValueOnce(Error()).mockResolvedValue(undefined);
   const draw = (scope: string) => act(() => root.render(<FirstPai {...options} scope={scope} device="NAS" create={create}/>));
   draw("a");
+  const preview=()=>document.querySelector<HTMLImageElement>(".member-avatar-button img")!.src;
+  expect(preview()).toMatch(/jelly-avatar\/first-pai\.png$/);
+  act(()=>document.querySelector<HTMLButtonElement>(".member-avatar-button")!.click());
+  expect(document.querySelector("iframe")?.src).toMatch(/jelly-avatar\/editor\.html$/);
+  act(()=>document.querySelector<HTMLButtonElement>("dialog header button")!.click());
+  expect(preview()).toMatch(/jelly-avatar\/first-pai\.png$/);
   expect(document.querySelectorAll("input")).toHaveLength(1);
   const input = document.querySelector("input")!;
   expect(input.value).toBe("");
@@ -88,7 +124,10 @@ it("accepts a name without customization, prevents duplicate submission, and dro
 
 it("keeps a restored name locked until the outstanding creation settles", async () => {
   const create=vi.fn();
-  act(()=>root.render(<FirstPai {...options} scope="a" device="NAS" locked initialName="小禾" create={create}/>));
+  const png="iVBORw0KGgoAAAANSUhEUgAAAIAAAACA" + "A".repeat(80);
+  act(()=>root.render(<FirstPai {...options} scope="a" device="NAS" locked initialName="小禾"
+    initialAvatar={"jelly:1:6068DE:8:-3300:-1600:"+png} create={create}/>));
+  expect(document.querySelector<HTMLImageElement>(".member-avatar-button img")?.src).toBe("data:image/png;base64,"+png);
   const input=document.querySelector("input")!;
   expect(input.value).toBe("小禾");
   expect(input.disabled).toBe(true);

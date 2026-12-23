@@ -34,6 +34,33 @@ extension Node {
     }
 }
 
+extension EnvironmentValues {
+    @Entry var compactDeviceList = false
+}
+
+struct DeviceActionLabel: View {
+    @Environment(\.compactDeviceList) private var compact
+    let symbol: String
+    let title: String
+
+    var body: some View {
+        HStack(spacing: compact ? 9 : 12) {
+            Image(systemName: symbol).font(compact ? .body : .title3)
+                .frame(width: compact ? 28 : 36).accessibilityHidden(true)
+            Text(title).font((compact ? Font.subheadline : .body).weight(.medium))
+            Spacer(minLength: 0)
+            Image(systemName: "chevron.right").font(.caption.bold())
+                .foregroundStyle(SkiffTheme.weak).accessibilityHidden(true)
+        }
+        .foregroundStyle(SkiffTheme.ink)
+        .multilineTextAlignment(.leading)
+        .padding(.horizontal, compact ? 10 : 14)
+        .padding(.vertical, 10)
+        .frame(minHeight: 44)
+        .contentShape(Rectangle())
+    }
+}
+
 struct NodeListRow: View {
     @EnvironmentObject private var p: Preferences
     @EnvironmentObject private var state: AppState

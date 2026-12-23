@@ -26,7 +26,9 @@
         E11A00000000000000000001 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JellyAvatarEditor.swift; sourceTree = "<group>"; };
         E11A00000000000000000002 = { isa = PBXBuildFile; fileRef = E11A00000000000000000001; };
         E11A00000000000000000003 = { isa = PBXFileReference; lastKnownFileType = text.html; path = "../../../packages/jelly-avatar/editor.html"; sourceTree = SOURCE_ROOT; };
+        E11A00000000000000000005 = { isa = PBXFileReference; lastKnownFileType = image.png; path = "../../../packages/jelly-avatar/first-pai.png"; sourceTree = SOURCE_ROOT; };
         E11A00000000000000000004 = { isa = PBXBuildFile; fileRef = E11A00000000000000000003; };
+        E11A00000000000000000006 = { isa = PBXBuildFile; fileRef = E11A00000000000000000005; };
         "AA0000000000000000001051" = { isa = PBXFileReference; lastKnownFileType = folder; path = "Resources/FlatAvatars"; sourceTree = "<group>"; };
         "AA0000000000000000001052" = { isa = PBXBuildFile; fileRef = "AA0000000000000000001051"; };
         "AA0000000000000000001061" = { isa = PBXFileReference; lastKnownFileType = text; path = "Resources/Lucide-LICENSE.txt"; sourceTree = "<group>"; };
@@ -254,6 +256,7 @@
                 "AA0000000000000000001051",
                 E11A00000000000000000001,
                 E11A00000000000000000003,
+                E11A00000000000000000005,
                 "AA0000000000000000001061",
                 "BB0000000000000000000001",
                 "BB0000000000000000000003",
@@ -601,6 +604,7 @@
 			"AA0000000000000000001042",
                 "AA0000000000000000001052",
                 E11A00000000000000000004,
+                E11A00000000000000000006,
                 "AA0000000000000000001062",
                 F10000000000000000000004,
                 "BB0000000000000000000006",

@@ -464,12 +464,29 @@ internal fun NodeListCard(
 }
 
 @Composable
-private fun PhysicalDevicesEmptyState(model: AppModel) {
+internal fun NodeListAction(label: String, icon: @Composable () -> Unit, open: () -> Unit) {
+    val wide = LocalWide.current
+    Row(Modifier.fillMaxWidth().clip(if (wide) LinearTokens.md else ProfileStyle.shape)
+        .background(if (wide) Color.Transparent else ProfileStyle.card)
+        .clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = open)
+        .heightIn(min = if (wide) 48.dp else 56.dp).padding(horizontal = if (wide) 10.dp else 14.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (wide) 9.dp else 12.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(if (wide) 28.dp else 36.dp), contentAlignment = Alignment.Center) { icon() }
+        Text(label, Modifier.weight(1f), style = if (wide) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge,
+            color = linear.ink, fontWeight = FontWeight.Medium)
+        LinearChevronRight()
+    }
+}
+
+@Composable
+private fun PhysicalDevicesEmptyState(model: AppModel, action: @Composable () -> Unit = {}) {
     val client = model.hosts
-    if (client != null && (client.sync.current == null || client.refreshing || client.failed || client.sync.awaitingAcquisition)) return
+    if (client != null && (client.sync.current == null || client.refreshing || client.failed || client.sync.awaitingAcquisition)) return action()
     Box(Modifier.fillMaxSize().testTag("node-list-empty")) {
         RiverEmpty(model, River.Crossing, model.t("暂无设备", "No devices yet"), Modifier.testTag("node-empty-content"),
-            model.t("在电脑上用同一账号登录派派协作", "Sign in to PaiCo on your computer with this account."))
+            model.t("在自己的电脑上登录同一账号即可自动接入，也可配置并启动自建 Server。",
+                "Sign in to PaiCo on your computer with this account to connect automatically, or configure and start your own server."), action)
     }
 }
 
@@ -504,11 +521,6 @@ internal fun DeviceHelpHeading(
 @Composable
 fun NodeScreen(model: AppModel, wide: Boolean) {
     val client = model.hosts
-    if (client != null && client.addingHost) {
-        HostAccessGuide(model.display.english(), client.sync, client.refreshing, client.failed, model::refreshHosts,
-            back = { client.sync.cancelAcquisition(); client.addingHost = false }, extensions = client.extensions)
-        return
-    }
     if (client == null && model.foreground && !model.preview) {
         LaunchedEffect(model) { model.observeDevices() }
     }
@@ -592,20 +604,18 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
             fun label(node: Node) = model.nodeDisplayName(node)
             model.workspace.nodes.filter(::visible).sortedWith(compareBy(order) { node: Node -> label(node) }.thenBy { it.node_id })
         }
-        Column(Modifier.fillMaxSize()) {
-            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
-                .padding(horizontal = if (wide) 8.dp else 14.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(if (wide) 2.dp else 10.dp)
-            ) {
-                if (client != null) LinearTextButton({ client.sync.cancelAcquisition(); client.addingHost = true }, Modifier.heightIn(min = 48.dp).testTag("host-add")) {
-                    Text(model.t("添加设备", "Add device"))
-                }
-                if (client != null) client.extensions.Acquisition(HostSlot.NodeListBanner, client.sync, model::refreshHosts)
-                nodes.forEach { n -> key(n.node_id, n.created_at) {
-                    NodeListCard(model, n, node?.node_id == n.node_id, wide, { selectAction(n, it) }) { client?.sync?.cancelAcquisition(); selected = n.node_id }
-                } }
-            }
-            if (nodes.isEmpty() && !wide) PhysicalDevicesEmptyState(model)
+        val footer: @Composable () -> Unit = {
+            client?.extensions?.Acquisition(HostSlot.NodeListBanner, client.sync, model::refreshHosts)
+        }
+        if (nodes.isEmpty() && !wide) PhysicalDevicesEmptyState(model, footer)
+        else Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+            .padding(horizontal = if (wide) 8.dp else 14.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(if (wide) 2.dp else 10.dp)
+        ) {
+            nodes.forEach { n -> key(n.node_id, n.created_at) {
+                NodeListCard(model, n, node?.node_id == n.node_id, wide, { selectAction(n, it) }) { client?.sync?.cancelAcquisition(); selected = n.node_id }
+            } }
+            footer()
         }
     }, {
         node?.let { n ->

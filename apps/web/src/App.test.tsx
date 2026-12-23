@@ -7,6 +7,8 @@ import fixture718 from "../../../tests/fixtures/canvas/v1.json";
 import type { CanvasClient } from "./api/canvasHost";
 import { CanvasState } from "./api/canvasState";
 import { AllSessions } from "./components/SessionList";
+import { Server } from "lucide-react";
+import { HostActionRow } from "./components/HostExtensions";
 import * as hostRegistry from "./api/hostMode";
 import onboarding from "../../../packages/protocol/testdata/host-v1/http.json";
 import {fixtureHosts} from "./hostFixture";
@@ -290,8 +292,7 @@ it("keeps an empty device list quiet and recovers on the next automatic sync", a
   await render();
   await click(titleButton("设备"));
   await act(async () => { await vi.advanceTimersByTimeAsync(200); });
-  expect(host.textContent).toContain("接入设备");
-  expect(host.querySelector(".main-area .empty button,[role=alert]")).toBeNull();
+  expect(host.querySelector(".river-empty,.device-sidebar button.host-action-row,[role=alert]")).toBeNull();
   await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
   expect(host.querySelector(".device-node-card")).not.toBeNull();
 });
@@ -5454,17 +5455,18 @@ it("About exposes the installed desktop version", async () => {
   expect(settings.textContent).toContain("1.2.3 (12)");
 });
 
-it.each([[390,true],[390,false],[1440,true],[1440,false]] as const)("mounts one authorized list banner before devices at %i, empty=%s",async(width,empty)=>{
+it.each([[390,true],[390,false],[1440,true],[1440,false]] as const)("mounts one authorized list banner after devices at %i, empty=%s",async(width,empty)=>{
   const state=await api.load();
   if(empty)state.nodes=[];
+  const action=vi.fn();
   storage.setItem("skiff.preview.v2",JSON.stringify(state));
   vi.spyOn(hostRegistry,"hostExtensions").mockImplementation(sync=>({sync,registered:{
-    "node.list.banner":()=> <div data-testid="device-banner">Test</div>,
+    "node.list.banner":()=> <HostActionRow icon={Server} title="Test" onClick={action}/>,
   }}));
   await render(width);
   await click(width===390 ? [...host.querySelectorAll<HTMLButtonElement>(".mobile-nav button")].find(b=>b.textContent==="设备")! : titleButton("设备"));
   const sync=api.hosts!,snapshot=sync.snapshot!;
-  const banner=()=>host.querySelectorAll(".sidebar-scroll [data-testid=device-banner]");
+  const banner=()=>host.querySelectorAll<HTMLButtonElement>(".host-action-row");
   const devices=()=>[...host.querySelectorAll(".device-row")].map(row=>[row.textContent,row.className]);
   expect(banner()).toHaveLength(0);
   const before=devices();
@@ -5472,8 +5474,10 @@ it.each([[390,true],[390,false],[1440,true],[1440,false]] as const)("mounts one 
   const granted={...snapshot,onboarding:{...snapshot.onboarding,extensions:{...snapshot.onboarding.extensions,"node.list.banner":true}}};
   act(()=>sync.begin().publish(granted));
   expect(banner()).toHaveLength(1);
-  expect(banner()[0].previousElementSibling).toBeNull();
-  expect(host.querySelector(".node-detail-main [data-testid=device-banner]")).toBeNull();
+  expect(banner()[0].matches(".sidebar-scroll > :last-child")).toBe(true);
+  if (empty) expect(host.querySelector(".river-empty")?.textContent).toContain("自动接入");
+  await click(banner()[0]);
+  expect(action).toHaveBeenCalledOnce();
   expect(devices()).toEqual(before);
   act(()=>sync.begin().publish(snapshot));
   expect(banner()).toHaveLength(0);
@@ -5482,7 +5486,7 @@ it.each([[390,true],[390,false],[1440,true],[1440,false]] as const)("mounts one 
   expect(banner()).toHaveLength(0);
 });
 
-it.each(["host.acquire","node.list.banner"] as const)("routes %s once to the acquired device after SSE removes the slot",async slot=>{
+it("routes the list action once to the acquired device after SSE removes the slot",async()=>{
   const fixture=createPreviewApi(storage);
   bridge.apiOverride=fixture;
   const workspace=await fixture.load();
@@ -5495,19 +5499,14 @@ it.each(["host.acquire","node.list.banner"] as const)("routes %s once to the acq
     acquired=onHostAcquired;
     return <button>Test acquisition</button>;
   };
-  vi.spyOn(hostRegistry,"hostExtensions").mockImplementation(sync=>({sync,registered:{[slot]:Entry}}));
+  vi.spyOn(hostRegistry,"hostExtensions").mockImplementation(sync=>({sync,registered:{"node.list.banner":Entry}}));
   await render();
   await click(titleButton("设备"));
   const sync=api.hosts!,base=sync.snapshot!;
   const publish=(grant:boolean)=>act(()=>sync.begin().publish({...base,onboarding:{...base.onboarding,
     extensions:{...base.onboarding.extensions,host_acquisition:grant,"node.list.banner":grant}}}));
   publish(true);
-  if(slot==="host.acquire")await click(host.querySelector<HTMLButtonElement>(".host-device-access")!);
   expect(document.body.textContent).toContain("Test acquisition");
-  if(slot==="host.acquire"){
-    await act(async()=>vi.advanceTimersByTimeAsync(160));
-    expect(refresh).toHaveBeenCalledOnce();
-  }
   publish(false);
   expect(document.body.textContent).not.toContain("Test acquisition");
   act(()=>{acquired("node-mac");acquired("node-linux");});

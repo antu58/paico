@@ -20,8 +20,8 @@
 .host-step form input { display: block; width: 100%; margin-top: 8px; min-height: 44px; font-size: 16px; }
 .host-step :is(.primary,.secondary), .host-refresh button, .host-guide .text-button { min-height: 44px; }
 .host-guide .text-button { display: block; }
-.host-options { background: var(--surface); border-radius: 14px; }
-.host-options > button, .host-options > .managed-cli {
+.host-options { background: var(--profile-card); border-radius: 16px; }
+.host-options > .host-action-row, .host-options > .managed-cli {
   margin: 0;
   padding: 14px 16px;
   width: 100%;
@@ -29,20 +29,20 @@
   background: transparent;
 }
 .host-agent-mark { flex: none; width: 24px; display: grid; place-items: center; color: var(--ink-muted); }
-.host-options > button {
-  display: flex;
-  align-items: center;
+.host-options > .host-action-row {
+  position: relative;
   gap: 14px;
   border-radius: inherit;
-  text-align: start;
   font-size: 15px;
   font-weight: 550;
 }
-.host-options > button:hover { background: var(--hover); }
-.host-options > button > span { flex: 1; }
 .host-options small { display: block; margin-top: 3px; font-size: 13px; font-weight: 400; }
-.host-options > :is(button,.managed-cli):not(:first-child) { border-top: 1px solid var(--line); border-top-left-radius: 0; border-top-right-radius: 0; }
-.host-options > button:not(:last-child) { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+.host-options > .managed-cli:not(:first-child) { border-top: 1px solid var(--line); }
+.host-options > .host-action-row + .host-action-row::before {
+  content: ""; position: absolute; inset: 0 0 auto 54px; height: 1px; background: var(--line);
+}
+.host-options > :is(.host-action-row,.managed-cli):not(:first-child) { border-top-left-radius: 0; border-top-right-radius: 0; }
+.host-options > .host-action-row:not(:last-child) { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
 .host-guide ol { margin: 0; padding-inline-start: 24px; list-style: decimal; line-height: 1.6; }
 .host-guide li { padding-inline-start: 6px; }
 .host-guide li + li { margin-top: 14px; }

@@ -5,6 +5,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.material3.Text
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -112,7 +113,7 @@ class HostFlowUiTest {
         val visible = mutableStateOf(true)
         val applicable = mutableStateOf(true)
         val model = restoredModel(endpoint, HostExtensions(
-            acquisition = mapOf(HostSlot.NodeListBanner to { if (visible.value) Text("设备提示") }),
+            acquisition = mapOf(HostSlot.NodeListBanner to { if (visible.value) NodeListAction("设备提示", { DeviceIcon("server") }) {} }),
             managedAgents = { node ->
                 if (node.id == "host-3" && applicable.value) ({ Text("设备附加信息") }) else null
             }
@@ -123,16 +124,18 @@ class HostFlowUiTest {
         render(model) { AppShell(model) }
         val banner = compose.onNodeWithText("设备提示")
         val row = compose.onNodeWithTag("node-row-desk-1")
-        banner.assertIsDisplayed()
+        banner.assertIsDisplayed().assertHasClickAction().assertHeightIsAtLeast(48.dp)
         row.assertDoesNotExist()
         shot("banner-empty")
         compose.runOnIdle { empty = false; model.refreshHosts() }
         compose.waitUntil(10_000) { model.workspace.nodes.isNotEmpty() }
         compose.onAllNodesWithText("设备提示").assertCountEquals(1)
         val bounds = banner.getUnclippedBoundsInRoot()
-        check(bounds.top >= compose.onNodeWithTag("host-add").getUnclippedBoundsInRoot().bottom)
-        check(bounds.bottom <= row.getUnclippedBoundsInRoot().top)
-        check(bounds.right <= row.getUnclippedBoundsInRoot().right)
+        check(bounds.top >= row.getUnclippedBoundsInRoot().bottom)
+        check(bounds.top >= compose.onNodeWithTag("node-row-host-3").getUnclippedBoundsInRoot().bottom)
+        assertEquals(row.getUnclippedBoundsInRoot().left, bounds.left)
+        banner.performClick()
+        assertEquals("", model.hosts!!.selectedNode.value)
         shot("banner-list")
         compose.runOnIdle { visible.value = false }
         banner.assertDoesNotExist()
@@ -249,6 +252,8 @@ class HostFlowUiTest {
         compose.waitUntil(10_000) { model.hosts?.sync?.current?.onboarding?.canCreateFirst == true }
         val client = model.hosts!!
         val avatar = compose.onNodeWithTag("first-avatar")
+        assertEquals("", client.firstAvatar)
+        shot("first-preview")
         avatar.performScrollTo().performClick()
         compose.awaitJellyEditor()
         assertEquals("true", compose.editorScript("state.color==='#6068DE' && state.yaw===-33 && state.tilt===-16"))
@@ -512,10 +517,6 @@ class HostFlowUiTest {
         compose.onNodeWithText("Token Usage").assertDoesNotExist()
         assertEquals("", model.workspace.defaultUploadNodeId)
         shot("devices")
-        compose.onNodeWithTag("host-add").performClick()
-        compose.onNodeWithText("Your own server").performClick()
-        compose.onNodeWithText("Connect a server").assertIsDisplayed()
-        shot("server")
         compose.runOnIdle { model.error?.let { throw it } }
         assertEquals(emptyList<String>(), legacyRequests)
     }

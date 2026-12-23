@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import http from "../../../../packages/protocol/testdata/host-v1/http.json";
 import { HostSync } from "../api/hostSync";
 import { api } from "../api";
-import { HostDeviceAccess, deviceAvailability } from "./HostDevices";
+import { EmptyDevices, deviceAvailability } from "./HostDevices";
 import { NodeView } from "./NodeView";
 import type { Node } from "../api/models";
 import { previewSeed } from "../api/seed";
@@ -16,7 +16,6 @@ vi.mock("../desktop",()=>({get desktop(){return bridge.desktop;}}));
 vi.mock("../api/mode", () => ({isPreviewMode:()=>false}));
 vi.mock("../api/hostMode", () => ({
   hostExtensions: (sync: HostSync) => ({sync,registered:{
-    "host.acquire": () => <button>Test option</button>,
     "node.detail": ({nodeId,deviceType}:{nodeId:string;deviceType:string}) => deviceType==="cloud" && nodeId==="host-3" ? <span>Test details</span> : null,
   }}),
 }));
@@ -178,29 +177,23 @@ it("keeps authoritative offline, disabled, attached and unavailable states disti
 });
 
 it("only illustrates an empty device projection after host confirmation",()=>{
-  act(()=>root.render(<HostDeviceAccess empty lang="en" refresh={async()=>{}}/>));
+  act(()=>root.render(<EmptyDevices lang="en"/>));
   const scene=()=>document.querySelector('[data-scene="crossing"]');
   expect(scene()).toBeNull();
   publish(http.zero.body);
-  expect(scene()).not.toBeNull();
+  expect(scene()?.textContent).toContain("connect automatically");
+  expect(scene()?.textContent).toContain("self-hosted Server");
+  expect(document.querySelector("button")).toBeNull();
   publish({...http.zero.body,nodes:[{node_id:"browser-test",device_type:"browser",online:true,owned:true,ephemeral:true}]});
   expect(scene()).not.toBeNull();
+  publish({...http.complete.body,nodes:[{...desk,ephemeral:true}]});
+  expect(scene()).not.toBeNull();
+  publish({...http.complete.body,nodes:[{...desk,owned:false}]});
+  expect(scene()).not.toBeNull();
+  publish(http.complete.body);
+  expect(scene()).toBeNull();
   publish(http.offline.body);
   expect(scene()).toBeNull();
-  expect(button("Connect a device")).toBeDefined();
-});
-
-it("reuses both host guides in Devices and immediately hides an acquisition option on revocation",async()=>{
-  const refresh = vi.fn(async()=>{});
-  const initial = http.zero.body;
-  publish({...initial,onboarding:{...initial.onboarding,extensions:{host_acquisition:true}}});
-  act(()=>root.render(<HostDeviceAccess lang="en" refresh={refresh}/>));
-  await click("Connect a device");
-  expect(button("Your computer")).toBeDefined();
-  expect(button("Test option")).toBeDefined();
-  act(()=>sync.event({type:"profile.updated",resource_id:"test"}));
-  expect(button("Test option")).toBeUndefined();
-  await click("Self-hosted Server");
-  await click("Refresh status");
-  expect(refresh).toHaveBeenCalledOnce();
+  publish(http.attached.body);
+  expect(scene()).toBeNull();
 });

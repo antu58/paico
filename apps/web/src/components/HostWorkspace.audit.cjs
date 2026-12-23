@@ -267,6 +267,8 @@ async function audit(origin,electron) {
       assert.equal(await page.getByText("已更新",{exact:true}).count(),0);
       await page.getByText("已启用 Codex",{exact:true}).waitFor({state:"detached"});
       await shot("electron-first");
+      await visible('.host-step .member-avatar-button img[src$="/jelly-avatar/first-pai.png"]');
+      assert.equal(posts.length,0);
       await page.locator(".host-step .member-avatar-button").click();
       const camera=page.frameLocator(".pai-avatar-modal iframe");
       await camera.locator('[data-style="6"]').click();
@@ -386,13 +388,13 @@ async function audit(origin,electron) {
     emit("node.updated");
     await page.locator(".host-chat-heading").getByText(/Home Server/).waitFor();
     await page.locator('.rail button[aria-label="设备"]').click();
-    await visible(".host-device-access");
+    await visible(".device-node-card");
+    assert.equal(await page.locator(".device-sidebar .host-action-row").count(),0);
     await page.locator(".device-node-card").filter({hasText:"云电脑"}).click();
     await page.locator(".node-detail-main").getByText(state.nodes[0].agents[0].name).waitFor();
     assert.equal(await page.locator(".node-detail-main .agent-compact-row").count(),1);
     await shot("web-managed");
     await page.locator(".device-node-card").filter({hasText:"Home Server"}).click();await shot("web-server");
-    await page.locator(".host-device-access").click();await visible("dialog .host-options");await shot("web-connect");
     switchTo("first");await go(false);
     mode="reject";await name();
     await page.getByRole("alert").filter({hasText:"启用支持对话的智能体"}).waitFor();

@@ -883,6 +883,7 @@ struct RiverEmptyState: View {
     var focused = false
     var actionTitle: String?
     var action: (() -> Void)?
+    var footer: AnyView?
 
     var body: some View {
         GeometryReader { pane in
@@ -915,6 +916,7 @@ struct RiverEmptyState: View {
             if let actionTitle, let action {
                 SkiffSecondaryButton(title: actionTitle, compact: true, action: action)
             }
+            footer?.padding(.top, 10)
         }
     }
 }

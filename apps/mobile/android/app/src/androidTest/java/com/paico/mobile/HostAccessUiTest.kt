@@ -2,7 +2,6 @@ package com.paico.mobile
 
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.*
-import androidx.compose.material3.Text
 import com.google.gson.JsonObject
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
@@ -42,12 +41,12 @@ class HostAccessUiTest {
     @Test fun guideAndRefresh() {
         var refreshing by mutableStateOf(false)
         var failed by mutableStateOf(false)
-        var devices by mutableStateOf(false)
+        var english by mutableStateOf(false)
         compose.setContent {
-            Theme(dark = devices) {
-                val sync = remember(devices) { host(if (devices) "B" else "A") }
-                HostAccessGuide(devices, sync, refreshing, failed,
-                    refresh = { refreshing = true }, back = if (devices) ({ devices = false }) else null)
+            Theme(dark = english) {
+                val sync = remember(english) { host(if (english) "B" else "A") }
+                HostAccessGuide(english, sync, refreshing, failed,
+                    refresh = { refreshing = true })
             }
         }
         text("自己的电脑").assertHeightIsAtLeast(48.dp)
@@ -61,8 +60,8 @@ class HostAccessUiTest {
         text("正在刷新…").assertIsNotEnabled()
         compose.runOnIdle { refreshing = false; failed = true }
         text("刷新失败，请重试。").assertExists()
-        compose.runOnIdle { devices = true; failed = false }
-        text("Add device").assertIsDisplayed()
+        compose.runOnIdle { english = true; failed = false }
+        text("Where will your Pai run?").assertIsDisplayed()
         text("Your own server").performClick()
         text("Connect a server").assertIsDisplayed()
         shot("server")
@@ -152,13 +151,20 @@ class HostAccessUiTest {
 
     @Test fun extensionRequiresLiveGrant() {
         val sync = host("A").apply { update(true) }
-        val extensions = HostExtensions(acquisition = mapOf(HostSlot.Acquire to { Text("Sample") }))
+        val extensions = HostExtensions(acquisition = mapOf(HostSlot.Acquire to {
+            HostOption("Sample", "Details", { DeviceIcon("desktop") }) {}
+        }))
         compose.setContent {
             Theme(dark = false) { HostAccessGuide(false, sync, false, false, {}, extensions = extensions) }
         }
         text("Sample").assertDoesNotExist()
         compose.runOnIdle { sync.update(true, grant = true) }
-        text("Sample").assertIsDisplayed()
+        text("Sample").assertIsDisplayed().assertHasClickAction().assertHeightIsAtLeast(48.dp)
+        val server = text("自建 Server").getUnclippedBoundsInRoot()
+        val third = text("Sample").getUnclippedBoundsInRoot()
+        assertEquals(server.left, third.left)
+        assertEquals(server.right, third.right)
+        check(third.top > server.bottom)
         compose.runOnIdle { sync.event(WorkspaceEvent("1", "profile.updated", "", json())) }
         text("Sample").assertDoesNotExist()
     }

@@ -210,7 +210,6 @@ enum NewRecord: String, Identifiable {
 }
 
 struct WorkspaceList: View {
-    @State private var addingHost = false
     @EnvironmentObject private var p: Preferences
     @EnvironmentObject private var state: AppState
     @Environment(\.dismiss) private var dismiss
@@ -255,34 +254,8 @@ struct WorkspaceList: View {
                 }
             }
 
-            if area == .nodes, let hosts = state.hosts {
-                Button {
-                    hosts.cancelAcquisition()
-                    addingHost = true
-                } label: {
-                    Label(p.text("添加设备", "Add device"), systemImage: "plus")
-                        .frame(minHeight: 44)
-                }
-                .onChange(of: hosts.arrival) { _, route in
-                    if route != nil { addingHost = false }
-                }
-                .sheet(isPresented: $addingHost, onDismiss: {
-                    if hosts.arrival == nil && !hosts.waitingForAcquisition { hosts.cancelAcquisition() }
-                }) {
-                    NavigationStack {
-                        HostSetup(addingDevice: true, downloadPage: state.gateway.downloadPage,
-                                  refresh: state.refreshHosts, extensions: state.hostExtensions)
-                            .toolbar {
-                                ToolbarItem(placement: .topBarTrailing) {
-                                    SkiffSheetButton(.close) { addingHost = false }
-                                }
-                            }
-                    }
-                }
-                state.hostExtensions.view(.nodeListBanner)
-                if hosts.waitingForAcquisition {
-                    RefreshHostStatus(refresh: state.refreshHosts)
-                }
+            if area == .nodes, state.hosts?.waitingForAcquisition == true {
+                RefreshHostStatus(refresh: state.refreshHosts)
             }
             listContent
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -329,6 +302,11 @@ struct WorkspaceList: View {
         }
     }
 
+    private var deviceFooter: AnyView? {
+        guard state.hosts != nil, let action = state.hostExtensions.view(.nodeListBanner) else { return nil }
+        return AnyView(action.environment(\.compactDeviceList, embeddedSidebar).buttonStyle(.plain))
+    }
+
     @ViewBuilder private var listContent: some View {
         if area == .skills && w.skills.isEmpty {
             if select != nil {
@@ -348,8 +326,8 @@ struct WorkspaceList: View {
                     RecommendedSkillsHome(query: search)
                 }
             }
-        } else if area == .nodes && w.listedDevices.isEmpty {
-            if embeddedSidebar { Color.clear } else { PhysicalDevicesEmptyState() }
+        } else if area == .nodes && !embeddedSidebar && w.listedDevices.isEmpty {
+            PhysicalDevicesEmptyState(footer: deviceFooter)
         } else if area == .bots && state.isHydratingWorkspace {
             if state.busy || state.loading {
                 chatSkeleton
@@ -390,6 +368,7 @@ struct WorkspaceList: View {
                         ForEach(w.nodesByName(p)) { node in
                             nodeTarget(node)
                         }
+                        deviceFooter
                     case .tasks, .me, .search, .schedules, .mcp: EmptyView()
                     }
                 }
