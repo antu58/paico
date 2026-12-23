@@ -107,7 +107,7 @@ it("writes just one device default, verifies the receipt and refuses stale or un
   const node=state.nodes[0], command=hostCommands("",()=>state);
   for(const target of ["chat","worker"] as const) {
     const field="default_"+target+"_model";
-    reply({status:200,body:{node_id:node.node_id,[field]:{...value,speed:"",thinking:""}}});
+    reply({status:200,body:{node_id:node.node_id,[field]:{...value,speed:"standard",thinking:"off"}}});
     await command.deviceModel(node,target,value,signal);
     const [url,init,replay]=fetcher.mock.lastCall!;
     expect(url).toBe("/api/v1/nodes/"+node.node_id);

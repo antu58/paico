@@ -1081,10 +1081,12 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       setPanel(false);
       setChatTask(undefined);
       setMessageJump(undefined);
-    } else if (sessionId === null && bot && !settingUp) {
+    } else if (sessionId === null && bot && !settingUp && creation !== "bot") {
       if (previewMemoryMode && !session && sidebar[0]) {
         setBotId(sidebar[0].bot_id);
         setSessionId(sidebar[0].session_id);
+      } else if (page === "bots" && botId && bot.setup_status === "ready" && !bot.deleting_at && !sessions.length) {
+        activateDraft(botId);
       } else {
         setSessionId(session?.session_id || "");
       }
@@ -1098,7 +1100,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     if (session && !draftSession && !collapsedIds.has(session.session_id) && !valid.includes(session.session_id)) valid.push(session.session_id);
     if (valid.length !== openedTabs.length || valid.some((id, i) => id !== openedTabs[i])) setOpenedTabs(valid);
     previousTabs.current = {bot: bot?.bot_id, ids: openTabs.map(s => s.session_id)};
-  }, [state, bot?.bot_id, sessionId, selectedSession, session?.session_id, openedTabs]);
+  }, [state, botId, bot?.bot_id, sessionId, selectedSession, session?.session_id, openedTabs, creation, page]);
   useEffect(() => {
     const listener = () => setDocumentVisible(!document.hidden);
     document.addEventListener("visibilitychange", listener);

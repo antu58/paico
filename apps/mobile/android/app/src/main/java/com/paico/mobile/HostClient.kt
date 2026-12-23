@@ -18,7 +18,10 @@ internal class HostClient(val sync: HostSync, val endpoint: Endpoint, val extens
             host.modelCatalog?.forUse(worker)?.any { it.accepts(value) } == true)
         val field = if (worker) "default_worker_model" else "default_chat_model"
         val saved = endpoint.request("/api/v1/nodes/${host.id}", "PATCH", json(field to value.wire())).asJsonObject
-        if (saved.str("node_id") != host.id || saved.selection(field) != value) throw ApiFailure(409)
+        val choice = saved.selection(field) ?: throw ApiFailure(409)
+        if (saved.str("node_id") != host.id || choice.copy(
+            thinking = choice.thinking.takeUnless { it == "off" && value.thinking == null },
+            speed = choice.speed.takeUnless { it == "standard" && value.speed == null }) != value) throw ApiFailure(409)
     }
     var authorizeManagedModel: ((HostNode, HostPai) -> Boolean)? = null
     val selectedNode = mutableStateOf("")

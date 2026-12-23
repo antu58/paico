@@ -84,7 +84,10 @@ export function hostCommands(base:string,current:Current) {
       const field=chat ? "default_chat_model" : "default_worker_model";
       const model=selection(value);
       const {status,data}=await send("nodes/"+host.node_id,"PATCH",{[field]:model},signal);
-      if(status!==200 || data?.node_id!==host.node_id || JSON.stringify(selection(data[field]))!==JSON.stringify(model))
+      const saved=selection(data?.[field]);
+      if(saved?.thinking==="off" && !value.thinking)delete saved.thinking;
+      if(saved?.speed==="standard" && !value.speed)delete saved.speed;
+      if(status!==200 || data?.node_id!==host.node_id || JSON.stringify(saved)!==JSON.stringify(model))
         throw Object.assign(Error("Choice unconfirmed"),{status});
     },
     async chooseModel(bot:HostSnapshot["bots"][number],revision:string,value:ModelSelection|null,signal:AbortSignal) {

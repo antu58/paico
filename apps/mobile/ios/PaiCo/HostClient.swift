@@ -277,8 +277,10 @@ extension ModelContext {
         let json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(value))
         let data = try await auth.hostWrite(Repository.base + "/nodes/" + nodeID, method: "PATCH", fields: [field: json])
         let receipt = try JSONDecoder().decode(HostDevice.self, from: data)
-        guard receipt.node_id == nodeID,
-              (target == .worker ? receipt.default_worker_model : receipt.default_chat_model) == value else {
+        var saved = target == .worker ? receipt.default_worker_model : receipt.default_chat_model
+        if value.thinking == nil, saved?.thinking == "off" { saved?.thinking = nil }
+        if value.speed == nil, saved?.speed == "standard" { saved?.speed = nil }
+        guard receipt.node_id == nodeID, saved == value else {
             throw SkiffError.invalidResponse
         }
     }

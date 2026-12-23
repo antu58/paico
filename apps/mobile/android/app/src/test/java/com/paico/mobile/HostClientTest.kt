@@ -184,7 +184,7 @@ class HostClientTest {
                     val field = patch.keySet().single()
                     assertEquals(choice.wire(), patch.get(field))
                     writes += field
-                    json("node_id" to "desk-1", field to choice.wire().apply { addProperty("speed", "") })
+                    json("node_id" to "desk-1", field to choice.wire().apply { addProperty("speed", "standard"); addProperty("thinking", "off") })
                 }
                 else -> data
             })

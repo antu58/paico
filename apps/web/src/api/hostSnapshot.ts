@@ -99,7 +99,7 @@ export type EffectiveModel = ModelSelection & {inherited:boolean; inherited_from
 function effectiveModel(raw:unknown):EffectiveModel|undefined {
   if (raw == null) return;
   const m=row(raw);
-  return {provider:required(m.provider),model:required(m.model),inherited:flag(m.inherited),
+  return {...modelKey(m),inherited:flag(m.inherited),
     inherited_from:m.inherited_from==null ? undefined : oneOf(m.inherited_from,["platform","device"] as const),
     thinking:m.reasoning_effort ? required(m.reasoning_effort) : undefined,
     speed:m.speed ? required(m.speed) : undefined};

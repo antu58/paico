@@ -73,6 +73,10 @@ const server=http.createServer(async(req,res)=>{
     switchTo("complete");
     const receipt={...state.bots[0],setup_status:mode==="immediate"?"ready":"initializing",...draft};
     state.bots[0]=receipt;
+    if(mode==="immediate" && draft.avatar) {
+      state.sessions=[];
+      state.onboarding.first_session_id=null;
+    }
     if(mode==="early"){
       state.bots[0]={...receipt,setup_status:"ready"};
       emit("bot.created");
@@ -286,6 +290,7 @@ async function audit(origin,electron) {
       assert.equal(posts.length,0);
       await shot("electron-first-avatar");
       mode="immediate";await name();await visible(":is(.chat-heading,.titlebar-current-member) .pai-origin[data-online]");
+      await visible("textarea:visible");
       assert.match(posts[0].avatar,/^jelly:1:6068DE:6:-3300:-1600:iVBOR/);
       assert.equal(posts.length,1);assert(posts[0].purpose && posts[0].idempotency_key);
       switchTo("managed");state.nodes.push({...desk,agent_probes:[]});
