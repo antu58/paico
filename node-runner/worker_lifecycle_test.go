@@ -290,8 +290,8 @@ func TestWorkerQueueFIFOReplayAndOfflineCancel(t *testing.T) {
 	cache := &cache{root: filepath.Join(c.StateDir, "skill-cache")}
 	q := &workerQueue{ctx: ctx, config: c, cache: cache, conn: conn, wg: &wg, running: map[string]context.CancelCauseFunc{}, canceled: map[string]bool{}}
 	defer func() { cancel(); wg.Wait() }()
-	q.submitDispatch(jobs[0], "", nil)
-	q.submitDispatch(jobs[1], "", nil)
+	q.submitDispatch(jobs[0], "")
+	q.submitDispatch(jobs[1], "")
 	started := []string{requireFrame(t, frames, protocol.WorkerRunning, "").WorkerID, requireFrame(t, frames, protocol.WorkerRunning, "").WorkerID}
 	if !slices.Contains(started, jobs[0].ID) || !slices.Contains(started, jobs[1].ID) {
 		t.Fatal(started)
@@ -306,10 +306,10 @@ func TestWorkerQueueFIFOReplayAndOfflineCancel(t *testing.T) {
 		return 0, -1
 	}
 	q.mu.Unlock()
-	q.submitDispatch(jobs[2], "decision", nil)
-	q.submitDispatch(jobs[2], "decision", nil) // duplicate pending
-	q.submitDispatch(jobs[3], "other", nil)
-	q.submitDispatch(jobs[4], "another", nil)
+	q.submitDispatch(jobs[2], "decision")
+	q.submitDispatch(jobs[2], "decision") // duplicate pending
+	q.submitDispatch(jobs[3], "other")
+	q.submitDispatch(jobs[4], "another")
 	for i, job := range jobs[2:] {
 		if got := conn.liveProgress.snapshot(job.ID); got.Phase != "queued" || got.QueuePosition != i+1 {
 			t.Fatal(got)
@@ -342,7 +342,7 @@ func TestWorkerQueueFIFOReplayAndOfflineCancel(t *testing.T) {
 	if got := conn.liveProgress.snapshot(jobs[2].ID); got.Phase == "queued" || got.QueuePosition != 0 {
 		t.Fatal(got)
 	}
-	q.submitDispatch(jobs[2], "decision", nil) // duplicate running
+	q.submitDispatch(jobs[2], "decision") // duplicate running
 	waitWorkerFile(t, c, jobs[2].ID, "ready")
 	if err := os.WriteFile(filepath.Join(workspaceRoot(c, jobs[2].ID), "merged", "release"), nil, 0600); err != nil {
 		t.Fatal(err)
@@ -356,7 +356,7 @@ func TestWorkerQueueFIFOReplayAndOfflineCancel(t *testing.T) {
 	}
 	requireFrame(t, frames, protocol.WorkerResult, jobs[1].ID)
 	wg.Wait()
-	q.submitDispatch(jobs[2], "decision", nil) // duplicate completed
+	q.submitDispatch(jobs[2], "decision") // duplicate completed
 	q.mu.Lock()
 	if len(q.pending) != 0 || len(q.running) != 0 {
 		t.Fatalf("duplicate replay accepted: %v %v", q.pending, q.running)

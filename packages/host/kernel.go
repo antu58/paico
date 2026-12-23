@@ -17,6 +17,7 @@ import (
 	_ "time/tzdata"
 
 	"github.com/antu58/paico/packages/canvas"
+	"github.com/antu58/paico/packages/devicesecrets"
 	"github.com/antu58/paico/packages/protocol"
 )
 
@@ -320,8 +321,17 @@ func validCanvasInput(d protocol.TurnStartPayload) bool {
 func (k *Kernel) run(ctx context.Context, t *localTurn, d protocol.TurnStartPayload, page string) {
 	m := t.frame
 	var seq int64
+	var saved []protocol.Credential
+	var filter *devicesecrets.Matcher
+	defer func() {
+		protocol.ClearCredentials(saved)
+		if filter != nil {
+			filter.Clear()
+		}
+	}()
 	stream := func(s string) {
-		if ctx.Err() == nil {
+		// Partial output can split a pasted value. Only publish the filtered final answer.
+		if len(saved) == 0 && ctx.Err() == nil {
 			seq++
 			k.reply(m, protocol.TurnStream, protocol.TurnStreamPayload{Seq: seq, Text: &s})
 		}
@@ -331,7 +341,7 @@ func (k *Kernel) run(ctx context.Context, t *localTurn, d protocol.TurnStartPayl
 		if !slices.Contains(d.AllowedTools, v.Tool) || strings.Contains(v.Tool, "memory") || ctx.Err() != nil {
 			return out, os.ErrPermission
 		}
-		if page != "" {
+		if page != "" || filter != nil {
 			// Match decoded keys and values too: JSON escapes must not bypass the boundary.
 			var values strings.Builder
 			values.Write(v.Args)
@@ -349,11 +359,25 @@ func (k *Kernel) run(ctx context.Context, t *localTurn, d protocol.TurnStartPayl
 					values.WriteString(text)
 				}
 			}
+			if filter != nil && filter.Redact(values.String()) != values.String() {
+				return out, os.ErrPermission
+			}
 			for line := range strings.Lines(page) {
 				if body, ok := strings.CutPrefix(strings.TrimSpace(line), "- "); ok && body != "" && strings.Contains(values.String(), body) {
 					return out, os.ErrPermission
 				}
 			}
+		}
+		if v.Tool == "save_secret" {
+			var arg struct{ Value string }
+			if json.Unmarshal(v.Args, &arg) != nil || len(saved) >= protocol.MaxSecretRefs {
+				return out, os.ErrPermission
+			}
+			saved = append(saved, protocol.Credential{Name: "hidden", Value: []byte(arg.Value)})
+			if filter != nil {
+				filter.Clear()
+			}
+			filter = devicesecrets.NewMatcher(saved)
 		}
 		if err := k.reply(m, protocol.HostToolCall, v); err == os.ErrInvalid {
 			return protocol.ToolResultPayload{Code: "TOOL_INPUT_TOO_LARGE"}, nil
@@ -368,6 +392,10 @@ func (k *Kernel) run(ctx context.Context, t *localTurn, d protocol.TurnStartPayl
 		}
 	}
 	text, changes, err := k.runtime.Run(ctx, d, page, stream, tool)
+	if filter != nil {
+		changes = nil
+		text = filter.Redact(text)
+	}
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	if k.turns[m.TurnID] != t {

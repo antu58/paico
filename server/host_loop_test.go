@@ -184,7 +184,7 @@ func hostLoop(t *testing.T, drop bool) {
 					started <- m
 				}
 				return k.Handle(m)
-			}, Dispatch: func(j protocol.Job, _ *protocol.SecretBox) { jobs <- j }})
+			}, Dispatch: func(j protocol.Job) { jobs <- j }})
 		}()
 		stop := sync.OnceFunc(func() {
 			cancel()

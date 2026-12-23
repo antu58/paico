@@ -9,7 +9,7 @@ import (
 func TestCloudEnvelopeIsolation(t *testing.T) {
 	t.Setenv("PAICO_SECRET_STORE", "local")
 	t.Setenv("PAICO_SECRET_MASTER_KEY", strings.Repeat("1", 64))
-	s, err := Open(nil)
+	s, err := Open()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -35,12 +35,8 @@ func TestCloudEnvelopeIsolation(t *testing.T) {
 			t.Fatal("envelope substitution accepted")
 		}
 	}
-	local := s.(*LocalEnvelopeStore)
-	if _, _, err = local.unseal(r.Ciphertext, r.Nonce, r.Wrapped, aad(Ref{"a", "key_1"}, Meta{}, 1), 1); err == nil {
-		t.Fatal("opened as vault credential")
-	}
 	t.Setenv("PAICO_SECRET_MASTER_KEY", strings.Repeat("2", 64))
-	wrong, _ := Open(nil)
+	wrong, _ := Open()
 	if _, err = r.Open(wrong); err == nil {
 		t.Fatal("accepted other master")
 	}

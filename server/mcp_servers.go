@@ -68,8 +68,8 @@ func loadMCP(ctx context.Context, q querier, user, key, tool string) mcpServer {
 	return s
 }
 
-func mcpVault() secrets.Store {
-	store, err := secrets.Open(nil)
+func mcpVault() *secrets.Store {
+	store, err := secrets.Open()
 	require(err == nil, 503, mcpUnavailable)
 	return store
 }

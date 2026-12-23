@@ -152,9 +152,8 @@ class Fixture:
     def __init__(self, api):
         self.api = api
         self.tag = 'e2e-' + uid()[:16]
-        self.bots, self.sessions, self.handles = set(), {}, set()
+        self.bots, self.sessions = set(), {}
         self.unconfirmed = set()
-        self.prior_secrets = None
         self.callbacks, self.metrics = [], []
         self.sent = set()
 
@@ -223,7 +222,7 @@ class Fixture:
             # A card can be the only output. Do not mistake an in-flight card for completion.
             if turn:
                 card = next((m for m in rows if m.get('activity_turn_id') == turn and
-                             (m.get('secret_export_card') or m.get('task_card'))), None)
+                             m.get('task_card')), None)
                 if card:
                     sessions = self.api.get(f'/bots/{self.sessions[sid]}/sessions')['items']
                     if any(s['id'] == sid and s['active_turn_id'] != turn for s in sessions):
@@ -381,14 +380,7 @@ class Fixture:
                 for t in attempt(self.bot_tasks, bot):
                     if t['bot_id'] == bot and t['status'] not in ('done', 'canceled'):
                         attempt(self.api.call, 'PATCH', '/tasks/' + t['id'], {'status': 'canceled', 'expected_version': t['version']}, (200, 404))
-        if self.handles:
-            for row in attempt(self.api.get, '/secrets'):
-                # secrets.save may have committed under a misspelled handle before a timeout.
-                newly_granted = (self.prior_secrets is not None and row['id'] not in self.prior_secrets
-                                 and len(row.get('authorized_bot_ids', [])) == 1
-                                 and row['authorized_bot_ids'][0] in self.bots)
-                if row['handle'] in self.handles or newly_granted:
-                    attempt(self.api.delete, '/secrets/' + row['id'])
+
         for sid in self.sessions:
             attempt(self.api.delete, '/sessions/' + sid)
         for bot in self.bots:

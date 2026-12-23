@@ -90,7 +90,7 @@ python3 tests/run.py api --suite all
 - **memory**：M-5 需要能返回长报告的测试设备；M-7、M-9 在已启用整理的隔离栈以新派派运行，建议设 `PAICO_E2E_TIMEOUT=1200` 覆盖默认 15 分钟检查间隔；仅从本人的记忆页核对 `memory_change.source=upkeep` 的新提交，窗口内未见变更（含无改动、未到窗口或冷却）记 PARTIAL，不改后台时钟。M-3 由主人发消息写入，支持条目 ID 的宿主按 ID 逐字核对两版全文，验证撤回后返回 `MEMORY_ENTRY_NOT_FOUND`；仅投影原文时标为 BLOCKED。M-9 需单独授权并设置 `PAICO_E2E_MEMORY_LOAD=175`，由主人发起 175 轮写入，使旧条目移出热页，核验整理前后的冷热召回并计时。
 - **tasks**：T-1 固定静观 45 秒；T-12 检查离线派工的结构化故障建议；T-12 和 T-5 需账号下已有可执行但离线的测试设备，缺少时仍验证设备失败命令并记 BLOCKED。脚本不会主动断开设备。T-9 创建两名临时派派，验证设备回执结项后同轮按 `pai:<名称>` 新开协作，无需主人二次回复；清理时只取消本次未结任务。T-10 以未写入协作请求的随机批次、乘积回执、按 `target_task_id` 定向的原会话和接收方独立任务和设备回执验收；T-11 校验主人查询随机工程路径及受限入口中文路径遮蔽。
 - **ingress**：使用签名入站，不用诊断请求代替执行。I-3 验证 Webhook 和未绑定的 IM 不能获得 `full_trust`，不模拟真实本人私聊认证。I-4 需要通知 SSE 和投递服务，比较看屏与空闲两组 `notice.ready`，不是仅检查 204。
-- **secrets**：仅用运行时随机生成、无实际权限的测试值。S-1 对话只传代号，比较设备哈希并检查可见投影；S-2 主动直贴会进入原消息和本轮模型输入，检查实际存库、授权、保存后原消息遮蔽、回复和长期记忆；S-3 验证交接、原字解密、轮换与删除后的不可用性。检查范围为公开 API，不宣称覆盖不可见的内部日志或物理介质。
+- **secrets**：仅用随机合成值。S-1 对话只传环境变量名，比较设备摘要并检查可见投影；S-2 检查主人直贴保存后的来源遮蔽与回复；S-3 覆盖同名替换与删除；S-4 校验缺失代号时设备拒绝执行。
 
 公开 API 不返回所有内部计数。如隔离栈已有独立观测器，可由它在运行期间原子更新 `PAICO_E2E_EVIDENCE_FILE`：JSON 顶层字段 `memory_bytes`（M-4，每个主人消息 ID 对应当轮记忆正文投影字节数）、`remaining_processes`（T-3，每个 Worker ID 对应停止后的残留进程数）各为 ID 到整数的映射。M-3、T-10、T-11 只用公开 API 即可判定，以下证据可选且只能补充校验：T-10、T-11 的 `tools` 按会话 ID 记录本次所有 `[动作名, HTTP 状态码]`，含失败。哈希用小写十六进制。仅收本次真实证据，不带原文、参数或凭据。M-4、T-3 缺计量证据或未启用整理时为 BLOCKED；已启用但未观察到整理时为 PARTIAL；非零计数为 FAIL。不得用空响应或猜测值替代计量。
 
@@ -102,9 +102,9 @@ python3 tests/run.py api --suite all
 用现有工具按风险挑一条。Go 示例：仅向独占临时 PostgreSQL 注入 `SKIFF_TEST_DATABASE_URL`，`go test -count=1 -v ./server -run '^TestAdmissionDuplicateAndConcurrentDecision$'`。逐条核对精确命中与 PASS；跳过、零命中不算通过。
 
 - 换号与离线：[Web A-1](../../apps/web/src/api/remote.test.ts) 延迟工作台、搜索及附件；同文件 `account-scoped cursor` 校验游标失效。通知选 [SSE 重连](../../apps/web/src/api/notifications.test.ts)、`TestVisibilityLeaseRejectsOldSceneAndIdleInput`、`./server/notification` 的 `TestNoticeGroupingAndTwoMinuteFallback`。均不向真实设备发推送。
-- 入站并发：上述 Go 示例；回发选 `TestIMTerminalPublication`。密钥断线撤权选 `TestSecretEnvelopeAndGrantLifecycle`。记忆跨派派及撤回选 `TestMemoryOpenSessionSeesWithdrawalWithoutRotation`；引擎交接选 `TestSessionEngineSwitchHandoff`。
+- 入站并发：上述 Go 示例；回发选 `TestIMTerminalPublication`。密钥断线撤权选 `TestDeviceSecrets`。记忆跨派派及撤回选 `TestMemoryOpenSessionSeesWithdrawalWithoutRotation`；引擎交接选 `TestSessionEngineSwitchHandoff`。
 - 设备重试选 `TestToolIntentReclaimAndIndependentCalls`，节点重连选 `./node-runner` 的 `TestWorkerQueueFIFOReplayAndOfflineCancel`。任务编号与重开选 `TestPlannedTaskOwnerAndSearch`、`TestDurableTaskLifecycle`；并发上传临界配额选 `TestCloudUploadsOwnerLeaseQuotaAndReceipt`；千次调度去重选 `TestCardScheduleThousandOccurrences`，单独留足超时，不代表模型吞吐。
-- 升级仅用本机 Docker、缓存 `postgres:16-alpine` 和 Git 前一版基线。确认隔离后 `PAICO_E2E_ISOLATED=1 python3 tests/run.py e2e/upgrade/verify.py`。在无网络、内存盘临时容器内对比 MCP 引入前后的合成行、事务回滚与备份恢复；只比密文占位和附件摘要，不验证真实历史数据、解密或文件恢复。另跑 `TestWorkspaceBaselineFreshAndIdempotent` 核对启动拒绝错校验和。不是存量库升级脚本。
+- 升级仅用本机 Docker、缓存 `postgres:16-alpine` 和 Git 前一版基线。确认隔离后 `PAICO_E2E_ISOLATED=1 python3 tests/run.py e2e/upgrade/verify.py`。在无网络、内存盘临时容器内核验个人密钥旧表移除、MCP 等合成行保留、事务回滚与备份恢复；只比密文占位和附件摘要，不验证真实历史数据、解密或文件恢复。另跑 `TestWorkspaceBaselineFreshAndIdempotent` 核对启动拒绝错校验和。不是存量库升级脚本。
 
 ## 手工验收
 

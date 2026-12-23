@@ -377,7 +377,7 @@ func managedLoop(t *testing.T, independent bool) {
 		go func() {
 			defer close(done)
 			defer k.Close()
-			_ = c.Run(child, host.Loop{Load: idleHostLoad, Handle: k.Handle, Dispatch: func(j protocol.Job, _ *protocol.SecretBox) {
+			_ = c.Run(child, host.Loop{Load: idleHostLoad, Handle: k.Handle, Dispatch: func(j protocol.Job) {
 				jobs <- j
 				_ = c.Send(protocol.Message{Type: protocol.WorkerResult, WorkerID: j.ID, Status: "succeeded", Log: "checked"})
 			}})

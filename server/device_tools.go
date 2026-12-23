@@ -29,7 +29,11 @@ func (n *nodeConn) forwardToolResult(m protocol.Message) {
 	n.sessionMu.Lock()
 	defer n.sessionMu.Unlock()
 	p := n.probePending[m.RequestID]
-	if p == nil || p.kind == protocol.ProbeAgentsRequest || (p.kind == protocol.GrantFolders) != (m.Type == protocol.GrantFoldersResult) || (p.kind == protocol.ManageCLI) != (m.Type == protocol.ManageCLIResult) || (p.kind == protocol.ResourceRequest) != (m.Type == protocol.ResourceResult) || p.received || p.ctx.Err() != nil {
+	if p == nil || p.received || p.ctx.Err() != nil || p.kind == protocol.ProbeAgentsRequest ||
+		(p.kind == protocol.DeviceSecrets) != (m.Type == protocol.DeviceSecretsResult) ||
+		(p.kind == protocol.GrantFolders) != (m.Type == protocol.GrantFoldersResult) ||
+		(p.kind == protocol.ManageCLI) != (m.Type == protocol.ManageCLIResult) ||
+		(p.kind == protocol.ResourceRequest) != (m.Type == protocol.ResourceResult) {
 		return
 	}
 	p.received = true

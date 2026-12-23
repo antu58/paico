@@ -28,9 +28,7 @@ sources:
   - id: live-progress
     resource: "本仓库 server/worker_live_progress.go、runtime/bot-runtime/skiff-mcp.mjs、runtime/bot-runtime/bot-context.mjs"
     title: "设备任务按需只读进展查询"
-generated:
-  by: "pi/gpt-6.3-astra"
-  at: "2026-12-23T05:44:41Z"
+generated: { by: "openai-codex/gpt-6.3-astra", at: "2026-12-23T13:41:22Z" }
 ---
 
 派派（Pai）可以向其他派派提问、委托任务，也可以向获授权的电脑派工。目标节点（Node）为每次派工启动一个智能体执行实例（Worker）。若引擎支持并行子任务，由该 Worker 汇总结果。技能从[只读版本缓存](技能资产与缓存模型.md)装载。[^api][^skills]
@@ -59,9 +57,8 @@ Core 在校验当前授权后，按账户、派派、来源会话、可信原始
 
 | 动作 | 用途 |
 | --- | --- |
-| `secrets.list` | 列出当前派派获授权且启用的密钥代号、类型和用途。 |
-| `secrets.save` | 主人直发或本人独占入口新建密钥并授权当前派派，同代号不覆盖。 |
-| `secrets.export_card` | 在同一权限下向主人会话发送[凭据交接卡](../services/密钥库与设备注入.md#会话交接)，派派不读取密钥值。 |
+| `secrets.list` | 读取[在线设备](../services/密钥库与设备注入.md)可用环境变量名和备注；缺省为本宿主。 |
+| `secrets.save` | 仅主人工作台直发，在指定设备新建本派派可用的环境变量；重名不覆盖。 |
 | `cards.send` | 提问、委派或设备执行；设备任务可指定已授权代号。 |
 | `cards.finish` | 当前接单派派提交成功或失败摘要和附件引用。 |
 

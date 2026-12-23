@@ -3,8 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/ecdh"
-	"crypto/rand"
+
 	"database/sql"
 	"net/http/httptest"
 	"os"
@@ -13,7 +12,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/antu58/paico/packages/protocol"
 	"github.com/antu58/paico/server/internal/connector"
 )
 
@@ -223,37 +221,13 @@ func TestRevokedAdmissionCleanup(t *testing.T) {
 }
 
 func TestPrivateIMSecretGuard(t *testing.T) {
-	for _, scenario := range []string{"rejected", "mismatch", "before", "failed"} {
-		t.Run(scenario, func(t *testing.T) {
-			value := "松林" + id()[:12]
-			goal := "保存 " + value
-			f, c := admittedIM(t, fullTrust, goal)
-			hint := sourceTag([]byte(f.sender), value)
-			if scenario == "mismatch" {
-				hint = sourceTag([]byte(id()), value)
-			}
-			protect := func() { f.tool(f.sender, "protect_secret_source", map[string]any{"tag": hint}, 200) }
-			if scenario == "before" {
-				protect()
-			}
-			for _, prefix := range []string{"记录 ", "备忘\n"} {
-				f.tool(f.sender, "save_memory", map[string]any{"note": prefix + value}, 403)
-			}
-			switch scenario {
-			case "rejected", "mismatch":
-				protect()
-			case "failed":
-				f.tool(f.sender, "use_action", map[string]any{"action": "secrets.save", "input": map[string]string{"value": value}}, 400)
-			}
-			f.fact(`SELECT FROM task_cards j JOIN admissions a ON a.id=j.grant_ref WHERE j.id=$1 AND j.description=$2 AND a.scope_json->>'goal'=$2`, c.IngressID, goal)
-			if scenario != "mismatch" && !f.a.sourceTags(f.ctx, f.a.db, c.Actor.UserID).contains(f.a.sourceKey(c.Actor.UserID), value) {
-				t.Fatal("missing source protection")
-			}
-			f.fact("SELECT WHERE NOT EXISTS(SELECT FROM user_secrets)")
-			if _, err := os.Stat(filepath.Join(f.a.root, f.p.UserID, "bots", c.Bot)); !os.IsNotExist(err) {
-				t.Fatal("Core persisted private files")
-			}
-		})
+	value := "松林" + id()[:12]
+	f, c := admittedIM(t, fullTrust, "保存 "+value)
+	f.tool(f.sender, "protect_secret_source", map[string]any{"tag": sourceTag([]byte(f.sender), value)}, 403)
+	f.tool(f.sender, "save_memory", map[string]any{"note": value}, 403)
+	f.tool(f.sender, "use_action", map[string]any{"action": "secrets.save", "input": map[string]string{"name": "CI_KEY", "value": value}}, 403)
+	if _, err := os.Stat(filepath.Join(f.a.root, f.p.UserID, "bots", c.Bot)); !os.IsNotExist(err) {
+		t.Fatal("Core persisted private files")
 	}
 }
 
@@ -264,22 +238,15 @@ func TestIngressMemoryAndSecretGrants(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			f := newIMFixture(t)
 			a, ctx := f.a, f.ctx
-			t.Setenv("PAICO_SECRET_STORE", "local")
-			t.Setenv("PAICO_SECRET_MASTER_KEY", digest(id()))
 			value := id()
-			callPlatform(t, a, "POST", "/api/v1/secrets", "createSecret", string(mustJSON(map[string]any{
-				"name": "fixture", "handle": "ci", "kind": "env", "env_var_name": "CI_ACCESS", "value": value, "authorized_bot_ids": []string{f.bot},
-			})), false, 201)
-			private, err := ecdh.X25519().GenerateKey(rand.Reader)
-			must(err)
-			connect, disconnect := reauditSocket(t, a, f.p, "claude", private.PublicKey().Bytes())
+			connect, disconnect := reauditSocket(t, a, f.p, "claude")
 			ws := connect("device")
 			defer disconnect(ws, "device")
 			e := f.inboundMode(mode)
 			f.submit(e, "请记住测试偏好并执行检查")
 			var session, task, grant, decision string
 			must(a.db.QueryRow("SELECT session_id,task_id,id,coalesce(decision_id,'') FROM admissions WHERE actor=$1", e.ConnectorID).Scan(&session, &task, &grant, &decision))
-			dispatch := map[string]any{"action": "cards.send", "input": map[string]any{"to": "device:device", "description": "check", "secret_refs": []string{"ci"}}}
+			dispatch := map[string]any{"action": "cards.send", "input": map[string]any{"to": "device:device", "description": "check", "secret_refs": []string{"CI_KEY"}}}
 			callback := func(token, name string, input any, status int) []byte {
 				req := httptest.NewRequest("POST", "/internal/tools/"+name, bytes.NewReader(mustJSON(input)))
 				req.Header.Set("Authorization", "Bearer "+token)
@@ -297,7 +264,7 @@ func TestIngressMemoryAndSecretGrants(t *testing.T) {
 					t.Error("missing owner approval signal")
 				}
 			}
-			save := map[string]any{"action": "secrets.save", "input": map[string]string{"handle": "admitted", "kind": "env", "target_name": "CI_TEST", "value": value}}
+			save := map[string]any{"action": "secrets.save", "input": map[string]string{"name": "CI_KEY", "value": value}}
 			export := map[string]any{"action": "secrets.export_card", "input": map[string]any{"handles": []string{"admitted"}}}
 			if mode == requireApproval {
 				if decision == "" || a.collaborationDispatcher().claim(ctx) != nil || exists(ctx, a.db, "SELECT FROM live_ingress WHERE grant_id=$1", grant) {
@@ -327,31 +294,29 @@ func TestIngressMemoryAndSecretGrants(t *testing.T) {
 				Tools []string
 			}{token, start.AllowedTools}
 			if job.hostJob.host.call.TrustMode != mode || len(start.History) != 0 || start.MemoryMode != map[bool]string{true: "read_write", false: "read_only"}[canWrite] ||
-				slices.Contains(in.Tools, "save_memory") != canWrite || slices.Contains(in.Tools, "list_secrets") != canExecute || slices.Contains(in.Tools, "dispatch_worker") != canExecute {
+				slices.Contains(in.Tools, "save_memory") != canWrite || slices.Contains(in.Tools, "list_secrets") || slices.Contains(in.Tools, "dispatch_worker") != canExecute {
 				t.Error("incorrect ingress projection")
 			}
-			if slices.Contains(in.Tools, "save_secret") != canWrite || slices.Contains(in.Tools, "export_secret_card") != canWrite {
+			if slices.Contains(in.Tools, "save_secret") || slices.Contains(in.Tools, "export_secret_card") {
 				t.Error("incorrect secret action grants")
 			}
-			callback(in.Token, "use_action", save, map[bool]int{true: 201, false: 403}[canWrite])
-			if canWrite {
-				callback(in.Token, "use_action", save, 409)
-			}
-			callback(in.Token, "use_action", export, map[bool]int{true: 200, false: 403}[canWrite])
+			callback(in.Token, "use_action", save, 403)
+			callback(in.Token, "use_action", export, 403)
 			callback(in.Token, "use_action", map[string]any{"action": "working_folders.request_grant", "input": map[string]any{"node_id": "device", "paths": []string{"/src/a"}, "reason": "build"}}, 403)
 			callback(in.Token, "read_memory_index", map[string]any{}, 403)
 			for _, action := range []string{"skills.list", "mcp_servers.list"} {
 				callback(in.Token, "use_action", map[string]any{"action": action, "input": map[string]any{}}, 403)
 			}
 			callback(in.Token, "save_memory", map[string]any{"note": "测试偏好为简明摘要"}, 403)
-			callback(in.Token, "use_action", map[string]any{"action": "secrets.list", "input": map[string]any{}}, map[bool]int{true: 200, false: 403}[canExecute])
+			callback(in.Token, "use_action", map[string]any{"action": "secrets.list", "input": map[string]any{}}, 403)
 			if canExecute {
-				callback(in.Token, "use_action", map[string]any{"action": "cards.send", "input": map[string]any{"to": "device:device", "description": "check", "secret_refs": []string{"ungranted"}}}, 403)
+				callback(in.Token, "use_action", dispatch, 403)
 			} else {
 				callback(in.Token, "ask_task", map[string]string{"question": "继续吗？"}, 200)
 			}
 			if canExecute {
 				callback(in.Token, "use_action", map[string]any{"action": "cards.send", "input": map[string]string{"to": "pai:" + f.bot, "description": "check", "target_task_id": id()}}, 403)
+				delete(dispatch["input"].(map[string]any), "secret_refs")
 				callback(in.Token, "use_action", dispatch, 202)
 			} else {
 				deniedExecution(in.Token)
@@ -365,14 +330,8 @@ func TestIngressMemoryAndSecretGrants(t *testing.T) {
 			}
 			if canExecute {
 				frame := readSharedDispatch(t, ws)
-				if frame.SecretBox == nil || frame.Job == nil || frame.Job.TaskID != task || bytes.Contains(mustJSON(frame), []byte(value)) {
+				if frame.Job == nil || len(frame.Job.SecretRefs) != 0 || frame.Job.TaskID != task || bytes.Contains(mustJSON(frame), []byte(value)) {
 					t.Fatal("unbound or unsafe delivery")
-				}
-				items, err := frame.SecretBox.Open(private, *frame.Job)
-				must(err)
-				defer protocol.ClearCredentials(items)
-				if len(items) != 1 || string(items[0].Value) != value {
-					t.Fatal("missing credential")
 				}
 			}
 		})

@@ -25,7 +25,7 @@ type Connection struct {
 	mu               sync.Mutex
 	active, canceled map[string]bool
 	unsent           map[string]protocol.Message
-	queued           []protocol.Message
+	queued           []protocol.Job
 	tasks            map[string]string // worker ID -> task; includes queued work
 }
 
@@ -102,7 +102,7 @@ type Loop struct {
 	Handle    func(protocol.Message) bool
 	Reconcile func([]protocol.WorkerReconcileItem) error
 	Accept    func(protocol.Message) error
-	Dispatch  func(protocol.Job, *protocol.SecretBox)
+	Dispatch  func(protocol.Job)
 }
 
 func (c *Connection) Run(ctx context.Context, l Loop) error {
@@ -121,10 +121,10 @@ func (c *Connection) Run(ctx context.Context, l Loop) error {
 			l.Load = WorkLoad
 		}
 		probing := false
-		l.Dispatch = func(j protocol.Job, box *protocol.SecretBox) {
+		l.Dispatch = func(j protocol.Job) {
 			c.mu.Lock()
 			defer c.mu.Unlock()
-			c.queued = append(c.queued, protocol.Message{Job: &j, SecretBox: box})
+			c.queued = append(c.queued, j)
 			if probing {
 				return
 			}
@@ -141,7 +141,7 @@ func (c *Connection) Run(ctx context.Context, l Loop) error {
 					probing = false
 					c.mu.Unlock()
 					for _, m := range batch {
-						dispatch(*m.Job, m.SecretBox)
+						dispatch(m)
 					}
 					return true
 				})
@@ -214,8 +214,8 @@ func (c *Connection) worker(l *Loop, m protocol.Message) error {
 		if workerID.MatchString(m.WorkerID) {
 			if !l.OwnQueue {
 				c.mu.Lock()
-				c.queued = slices.DeleteFunc(c.queued, func(p protocol.Message) bool {
-					if p.Job.ID != m.WorkerID {
+				c.queued = slices.DeleteFunc(c.queued, func(p protocol.Job) bool {
+					if p.ID != m.WorkerID {
 						return false
 					}
 					delete(c.tasks, m.WorkerID)
@@ -246,7 +246,7 @@ func (c *Connection) worker(l *Loop, m protocol.Message) error {
 		}
 		if l.Dispatch != nil {
 			if l.OwnQueue || c.ReserveWorker(*j) {
-				l.Dispatch(*j, m.SecretBox)
+				l.Dispatch(*j)
 			}
 			return nil
 		}

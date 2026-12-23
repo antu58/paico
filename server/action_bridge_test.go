@@ -14,8 +14,6 @@ import (
 // Use the real loopback bridge and a disposable PG-backed Core, not a mock
 // accepting any action. The child receives only the test lease on stdin.
 func TestActionBridgeReplay(t *testing.T) {
-	t.Setenv("PAICO_SECRET_STORE", "local")
-	t.Setenv("PAICO_SECRET_MASTER_KEY", digest(id()))
 	f := newCollaborationFixture(t)
 	frame, next := f.startOwnerTurn("Bridge")
 	n := f.a.hosts(f.ctx, f.a.db, f.p)["fixture-host"].conn

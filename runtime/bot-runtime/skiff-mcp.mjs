@@ -87,7 +87,7 @@ const domains={
   working_folders:"工作文件夹 工作目录 文件夹授权 working_folder folder directory",
   skills:"技能 推荐 skill",mcp_servers:"MCP 服务 server",
   memory:"记忆 笔记 长期 偏好 memory facts notes",tasks:"任务 计划 task plan",admissions:"外部 请求 准入 批准 审批 external approval",
-  secrets:"密钥 密码 代号 凭据 交接 secret password credential handle",devices:"设备 电脑 引擎 device agent engine",pais:"派派 成员 pai",
+  secrets:"密钥 密码 代号 凭据 环境变量 secret password credential environment",devices:"设备 电脑 引擎 device agent engine",pais:"派派 成员 pai",
   cards:"协作 委托 回复 设备 提问 主人 collaboration reply decision device",schedules:"定时 日程 提醒 schedule timer reminder cron",
   sessions:"会话 聊天 session chat",resources:"文件 作品 传输 附件 预览 下载 file artifact transfer preview download",
   connectors:"连接器 渠道 飞书 企微 connector channel",search:"搜索 检索 历史 search history",
@@ -129,15 +129,14 @@ export function findActions(grant,query,lookup){
   if(Buffer.byteLength(q)>96&&!remoteAction.test(q)||page?.length>9)return {error:"shorter_query_required"};
   const hits=[],available=new Set();
   const match=words=>words.split(" ").some(word=>word&&q.includes(word.toLowerCase()));
-  // An explicit handoff intent outranks a verb embedded in a handle like build-save-demo.
-  const handoff=/导出|交接|分享|\b(?:export|share|hand[ -]?(?:off|over)|reveal)\b/.test(q);
+
   for(const [action,op] of Object.entries(catalog)){
     if(!availableAction(grant,names,op))continue;
     const [domain,verb]=action.split(".");
     available.add(domain);
     const score=action===q?100:q===op.label||q===op.label_en.toLowerCase()?8:
       (match(domain+" "+domains[domain])?4:0)+
-      (action==="secrets.export_card"&&handoff?3:match(verb+" "+(aliases[verb]??""))?2:0);
+      (match(verb+" "+(aliases[verb]??""))?2:0);
     if(score)hits.push({score,action,inputSchema:schema(grant,op)});
   }
 
@@ -212,7 +211,7 @@ function cardInput(raw){
   return input;
 }
 function resolveCall(grant,name,args){
-  const secretWrite=name==="use_action"&&["secrets.save","secrets.export_card"].includes(args?.action);
+  const secretWrite=name==="use_action"&&args?.action==="secrets.save";
   const deny={error:403,message:secretWrite?"HTTP 403: Owner approval required for secrets":"HTTP 403: Action unavailable"};
   const bad=(msg,field)=>({error:400,message:"HTTP 400: "+msg,field});
   const tool=allowedTools(grant).find(t=>t.name===name);
@@ -293,15 +292,11 @@ function resolveCall(grant,name,args){
   if(problem)return bad(problem);
   if(action==="secrets.save"){
     if(Buffer.byteLength(input.value.trim())<6||Buffer.byteLength(input.value)>32768||input.value.includes("\0"))return bad("input.value: expected 6-32768 UTF-8 bytes, no NUL");
-    const target=input.kind==="env"?/^[A-Za-z_][A-Za-z0-9_]{0,95}$/:/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,126}$/;
-    if(!target.test(input.target_name))return bad("input.target_name: expected env variable or file name");
-    if(input.kind==="file"?/^(CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])(\.|$)|\.$/i.test(input.target_name):
-      /^(?:(?:HOME|USERPROFILE|PATH|PATHEXT|COMSPEC|SYSTEMROOT|WINDIR|TMP|TEMP|TMPDIR|SHELL|BASH_ENV|ENV|IFS|CDPATH|PS4|PROMPT_COMMAND|ZDOTDIR|RUBYOPT|PERL5OPT|JAVA_TOOL_OPTIONS|GCONV_PATH|SSL_CERT_FILE|SSL_CERT_DIR|HTTP_PROXY|HTTPS_PROXY|ALL_PROXY|NO_PROXY|PAICO_SECRET_MASTER_KEY)$|LD_|DYLD_|NODE_|PYTHON|DOCKER_|XDG_|BASH_FUNC_|GIT_CONFIG|GIT_SSH|SKIFF_)/i.test(input.target_name))
-      return bad("input.target_name: expected non-reserved name");
+    if(/^(?:(?:HOME|USERPROFILE|PATH|PATHEXT|COMSPEC|SYSTEMROOT|WINDIR|TMP|TEMP|TMPDIR|SHELL|BASH_ENV|ENV|IFS|CDPATH|PS4|PROMPT_COMMAND|ZDOTDIR|RUBYOPT|JAVA_TOOL_OPTIONS|GCONV_PATH|SSL_CERT_FILE|SSL_CERT_DIR|HTTP_PROXY|HTTPS_PROXY|ALL_PROXY|NO_PROXY|GIT_PROXY_COMMAND|GIT_EDITOR|GIT_PAGER|PAGER|EDITOR|BASHOPTS|SHELLOPTS|RUSTC_WRAPPER|JDK_JAVA_OPTIONS)$|LD_|DYLD_|NODE_|PYTHON|DOCKER_|XDG_|BASH_FUNC_|GIT_CONFIG|GIT_SSH|SKIFF_|PAICO_|PERL5|RUBYLIB|GODEBUG|GOTOOLCHAIN|GORACE|GOTRACEBACK|GOCOVERDIR|GOMAXPROCS|GIT_EXEC|GIT_ASKPASS|SSH_ASKPASS)/.test(input.name))
+      return bad("input.name: expected non-reserved name");
   }
   const backend=op.backend==="send_card"?cardBackend(grantedNames(grant),input.to):op.backend;
   if(!backend)return deny;
-  if(action==="secrets.export_card"&&new Set(input.handles).size!==input.handles.length)return bad("input.handles: expected unique handles");
   return {name:backend,action,args:input};
 }
 export function authorizeTool(grant,name,args){return !resolveCall(grant,name,args).error}
@@ -583,8 +578,7 @@ export async function startSkiffMCP({handoffMs=35000,callback=process.env.SKIFF_
       if(durableText.includes(name)&&Object.values(args).flat().some(v=>typeof v==="string"&&
         (v.includes("<!-- skiff:")||redact(v,name==="create_pai"?{preserveProjectPaths:true}:{preserveEngineeringText:true})!==v)))
         return rejectTool(400,"HTTP 400: Never save credentials or private paths.");
-      if(name==="export_secret_card"&&args.note&&redact(args.note,{preserveEngineeringText:true})!==args.note)
-        return rejectTool(400,"Invalid note");
+
       // A grant may outlive a turn. Never throttle another turn or older work.
       const fresh=turn.dispatched;
       if(fresh&&["list_workers","inspect_worker_progress","list_tasks"].includes(name)&&action!=="tasks.read_report"){
@@ -616,7 +610,7 @@ export async function startSkiffMCP({handoffMs=35000,callback=process.env.SKIFF_
         headers["X-Skiff-Approval"]=proof.approval_id;
         headers["X-Skiff-Item"]=proof.item_digest;
       }
-      if(["send_to_bot","dispatch_worker","create_task","ask_task","export_secret_card","create_pai","create_skill","create_mcp_server","reference_files","propose_transfer","publish_artifact","trigger_update","request_folder_grant"].includes(name)){
+      if(["send_to_bot","dispatch_worker","create_task","ask_task","create_pai","create_skill","create_mcp_server","reference_files","propose_transfer","publish_artifact","trigger_update","request_folder_grant"].includes(name)){
         // Core scopes this typed RPC identity to its trusted source message.
         if(!(typeof id==="string"&&id.length>0&&id.length<=256)&&!Number.isSafeInteger(id))
           return rejectTool(400,"HTTP 400: Missing tool operation ID");
@@ -634,7 +628,7 @@ export async function startSkiffMCP({handoffMs=35000,callback=process.env.SKIFF_
         "tasks.list","tasks.create","tasks.update","tasks.read_report"].includes(action);
       const result=await responseText(response,redact,preserveTaskPaths,workbench&&name==="search_workspace",preserveMemory,name==="call_mcp_tool",name==="dispatch_worker");
       const closedSchedule=scope.rootOrigin==="schedule"&&action==="tasks.update"&&args.status==="done";
-      if(response.ok&&!result.isError&&(closedSchedule||["ask_task","send_to_bot","dispatch_worker","reply_collaboration","export_secret_card","reference_files","propose_transfer","publish_artifact","trigger_update","request_folder_grant"].includes(name)))turn.committedCard=true;
+      if(response.ok&&!result.isError&&(closedSchedule||["ask_task","send_to_bot","dispatch_worker","reply_collaboration","reference_files","propose_transfer","publish_artifact","trigger_update","request_folder_grant"].includes(name)))turn.committedCard=true;
       if(name==="dispatch_worker"&&response.status===202&&!result.isError){
         const data=JSON.parse(result.content[0].text.replace(/^HTTP 202: /,""));
         if(data.accepted===true && data.activity){

@@ -95,10 +95,9 @@ class SecretsContractTest(unittest.TestCase):
         oauth = {"alternatives": [{"requirements": [
             {"scheme": "oauth2", "type": "oauth2", "scopes": ["skiff.access"]}
         ]}]}
-        ops = [dict(method=method, path_template="/api/v1/secrets" + suffix, operation_id=name, security=oauth)
-               for method, suffix, name in [("GET", "", "listSecrets"), ("POST", "", "createSecret"),
-                                            ("PATCH", "/{id}", "updateSecret"), ("DELETE", "/{id}", "deleteSecret"),
-                                            ("POST", "/{id}/reveal", "revealSecret")]]
+        ops = [dict(method=method, path_template="/api/v1/nodes/{nodeId}/secrets" + suffix, operation_id=name, security=oauth)
+               for method, suffix, name in [("GET", "", "listNodeSecrets"), ("PUT", "/{name}", "putNodeSecret"),
+                                            ("DELETE", "/{name}", "deleteNodeSecret")]]
         contract = {"business_routes": [{"path_prefix": "/api", "upstreams": ["http://skiff-server:8080"], "operations": ops}]}
         verify_secrets_contract(contract)
         for op in ops:

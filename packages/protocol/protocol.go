@@ -211,6 +211,7 @@ type WorkerDecisionPayload struct {
 const ProviderPool = "00000000000000000000000000000000"
 
 type Job struct {
+	SecretRefs    []string                `json:"secret_refs,omitempty"`
 	AuthKind      string                  `json:"auth_kind,omitempty"`
 	TaskID        string                  `json:"task_id,omitempty"`
 	SessionRef    string                  `json:"session_ref,omitempty"`
@@ -499,8 +500,9 @@ type Message struct {
 	ChatUploads                 bool                `json:"chat_uploads,omitempty"`
 	MessageResources            bool                `json:"message_resources,omitempty"`
 	Resource                    *ResourceRPC        `json:"resource,omitempty"`
-	SecretPublicKey             []byte              `json:"secret_public_key,omitempty"`
-	SecretBox                   *SecretBox          `json:"secret_box,omitempty"`
+	DeviceSecretKey             []byte              `json:"device_secret_key,omitempty"`
+	SecretRequest               *SecretRequest      `json:"secret_request,omitempty"`
+	Secrets                     []SecretMeta        `json:"secrets,omitempty"`
 	PiWorkerSupported           bool                `json:"pi_worker_supported,omitempty"`
 	UserCLISupported            bool                `json:"user_cli_supported,omitempty"`
 	WorkerLiveProgressSupported bool                `json:"worker_live_progress_supported,omitempty"`

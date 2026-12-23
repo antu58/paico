@@ -41,11 +41,11 @@ try {
   assert.equal(update.rev,2);
   assert.equal(update.message_id,artifact.message_id);
   assert.deepEqual(await invoke("secrets.list"),[]);
-  const credential={handle:"bridge",kind:"env",target_name:"BRIDGE_AUTH",value:crypto.randomUUID()};
+  const credential={name:"BRIDGE_AUTH",value:crypto.randomUUID()};
   const result=await invoke("secrets.save",credential,201);
-  assert.ok(result.authorized&&!JSON.stringify(result).includes(credential.value));
+  assert.ok(result.name==="BRIDGE_AUTH"&&!JSON.stringify(result).includes(credential.value));
   await invoke("secrets.save",credential,409);
-  await invoke("secrets.export_card",{handles:["bridge"]});
+  assert.deepEqual(await invoke("secrets.list"),[{name:"BRIDGE_AUTH",description:""}]);
   await invoke("cards.send",{to:"device:missing",description:"inspect"},404);
   await invoke("skills.list");
   await invoke("skills.list_recommended");

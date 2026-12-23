@@ -40,7 +40,7 @@ type app struct {
 	platformSkillMu             sync.Mutex
 	root, issuer, gatewayIP     string
 	nodesMu, callsMu            sync.Mutex
-	fileLocks, secretLocks      accountLocks
+	fileLocks                   accountLocks
 	preferences                 preferenceQueue
 	nodes                       map[string]*nodeConn
 	calls                       map[string]callContext
@@ -186,7 +186,12 @@ func recoverHTTP(next http.Handler) http.Handler {
 				case apiError:
 					body := map[string]string{"error": e.message}
 					if code, _, ok := strings.Cut(e.message, ":"); ok && strings.ToUpper(code) == code && !strings.Contains(code, " ") {
-						body["code"] = code
+						if code == "DEVICE_SECRET_OFFLINE" {
+							body["code"] = "node_offline"
+							body["error"] = "设备离线，暂时无法查看或修改本机密钥"
+						} else {
+							body["code"] = code
+						}
 					}
 					jsonOut(w, e.status, body)
 				case *pq.Error:
@@ -462,11 +467,9 @@ func (a *app) routes() []route {
 
 	add("GET", "/api/v1/me/memory-upkeep", "getMemoryUpkeep", a.memoryUpkeepSettings)
 	add("PATCH", "/api/v1/me/memory-upkeep", "updateMemoryUpkeep", a.memoryUpkeepSettings)
-	add("GET", "/api/v1/secrets", "listSecrets", a.secretsHTTP)
-	add("POST", "/api/v1/secrets", "createSecret", a.secretsHTTP)
-	add("PATCH", "/api/v1/secrets/{id}", "updateSecret", a.secretsHTTP)
-	add("DELETE", "/api/v1/secrets/{id}", "deleteSecret", a.secretsHTTP)
-	add("POST", "/api/v1/secrets/{id}/reveal", "revealSecret", a.revealSecret)
+	add("GET", "/api/v1/nodes/{nodeId}/secrets", "listNodeSecrets", a.secretsHTTP)
+	add("PUT", "/api/v1/nodes/{nodeId}/secrets/{name}", "putNodeSecret", a.secretsHTTP)
+	add("DELETE", "/api/v1/nodes/{nodeId}/secrets/{name}", "deleteNodeSecret", a.secretsHTTP)
 	add("GET", "/api/v1/search", "searchWorkspace", a.searchWorkspace)
 
 	add("GET", "/api/v1/collaborations", "listCollaborations", a.listCollaborations)

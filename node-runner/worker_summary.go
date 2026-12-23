@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/antu58/paico/packages/devicesecrets"
 	"github.com/antu58/paico/packages/protocol"
 )
 
@@ -18,7 +19,7 @@ import (
 const maxAgentEventBytes = 2 << 20
 
 type workerSummary struct {
-	injected           *secretMatcher
+	injected           *devicesecrets.Matcher
 	outcome            workerOutcome
 	live               *progressObserver
 	paths              *cloudPathBoundary
@@ -73,11 +74,11 @@ func newWorkerSummary(engine string, env []string, loginToken string) *workerSum
 }
 
 func (s *workerSummary) redact(text string) string {
-	return s.redactCredentials(s.paths.clean(s.injected.redact(text)))
+	return s.redactCredentials(s.paths.clean(s.injected.Redact(text)))
 }
 
 func (s *workerSummary) redactCredentials(text string) string {
-	text = s.injected.redact(text)
+	text = s.injected.Redact(text)
 	for _, secret := range s.secrets {
 		if secret != "" {
 			text = strings.ReplaceAll(text, secret, "[redacted]")
@@ -125,7 +126,7 @@ func (s *workerSummary) set(text string) {
 		}
 		text = src.buf.String()
 	}
-	text = s.injected.redact(text)
+	text = s.injected.Redact(text)
 	s.report.reset()
 	s.question = s.readQuestion(text)
 	s.summary, s.report, s.blockedReason = "", nil, ""

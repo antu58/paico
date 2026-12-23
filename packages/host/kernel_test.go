@@ -32,6 +32,37 @@ func TestCanvasInput(t *testing.T) {
 	check(row, false)
 }
 
+func TestHostSecretSaveMasksTurn(t *testing.T) {
+	value := nonce()
+	turn := &localTurn{frame: protocol.Message{TurnID: "turn"}, tool: make(chan protocol.ToolResultPayload, 1)}
+	k := Kernel{turns: map[string]*localTurn{"turn": turn}}
+	k.runtime.Run = func(_ context.Context, _ protocol.TurnStartPayload, _ string, stream func(string), tool func(protocol.ToolCallPayload) (protocol.ToolResultPayload, error)) (string, []Change, error) {
+		_, err := tool(protocol.ToolCallPayload{Tool: "save_secret", Args: marshal(map[string]string{"name": "BUILD_KEY", "value": value})})
+		if _, e := tool(protocol.ToolCallPayload{Tool: "dispatch_worker", Args: marshal(map[string]string{"task": value})}); e != os.ErrPermission {
+			t.Fatal("pasted credential forwarded")
+		}
+		stream(value[:8])
+		stream(value[8:])
+		return "saved " + value, []Change{{Body: value}}, err
+	}
+	finished := false
+	k.send = func(m protocol.Message) error {
+		switch m.Type {
+		case protocol.HostToolCall:
+			turn.tool <- protocol.ToolResultPayload{OK: true}
+		case protocol.TurnFinish:
+			finished = strings.Contains(string(m.Payload), "REDACTED_SECRET") && !strings.Contains(string(m.Payload), value)
+		default:
+			t.Fatal("pasted value streamed")
+		}
+		return nil
+	}
+	k.run(t.Context(), turn, protocol.TurnStartPayload{AllowedTools: []string{"save_secret", "save_memory", "dispatch_worker"}, MemoryMode: "read_write", Input: marshal(map[string]string{"message": value})}, "")
+	if !finished || len(turn.changes) != 0 {
+		t.Fatal("plaintext committed")
+	}
+}
+
 func TestHostAccountRoundTrip(t *testing.T) {
 	state, bot, a, b := t.TempDir(), nonce(), nonce(), nonce()
 	open := func(service, user string) *Kernel {

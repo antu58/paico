@@ -68,14 +68,15 @@ def contracts():
     for method, paths in {
         'GET': ['/search', '/nodes/{nodeId}', '/mcp-servers', '/bots/{id}/skills', '/workspace/delta', '/workspace', '/bots/{id}/connectors', '/bots/{id}/memory', '/sessions/{id}/messages', '/tasks',
                 '/workers', '/workers/{id}', '/nodes', '/collaborations', '/schedules',
-                '/me/memory-upkeep', '/secrets', '/bots/{id}/sessions'],
+                '/me/memory-upkeep', '/nodes/{nodeId}/secrets', '/bots/{id}/sessions'],
         'POST': ['/tasks', '/tasks/{id}/start', '/tasks/{id}/reopen', '/nodes/register-device', '/nodes/{nodeId}/update', '/mcp-servers', '/bots/{id}/skills', '/bots/{id}/sessions', '/bots/{id}/chat', '/sessions/{id}/stop',
                  '/bots/first', '/bots/{id}/connectors', '/webhooks/inbound/{publicId}',
                  '/sessions/{id}/approvals/{approval}',
                  '/bots/{id}/workers', '/workers/{id}/cancel', '/collaborations/{id}/cancel',
-                 '/schedules/{id}/run', '/notifications/visibility', '/secrets', '/secrets/{id}/reveal'],
-        'PATCH': ['/mcp-servers/{id}', '/secrets/{id}', '/tasks/{id}'],
-        'DELETE': ['/mcp-servers/{id}', '/bots/{id}/skills/{skill}', '/sessions/{id}', '/bots/{id}/connectors/{connectorId}', '/schedules/{id}', '/secrets/{id}'],
+                 '/schedules/{id}/run', '/notifications/visibility'],
+        'PUT': ['/nodes/{nodeId}/secrets/{name}'],
+        'PATCH': ['/mcp-servers/{id}', '/tasks/{id}'],
+        'DELETE': ['/mcp-servers/{id}', '/bots/{id}/skills/{skill}', '/sessions/{id}', '/bots/{id}/connectors/{connectorId}', '/schedules/{id}', '/nodes/{nodeId}/secrets/{name}'],
     }.items():
         require(all((method, p) in routes for p in paths), '服务端路由契约已变化')
     admin = (ROOT / 'server/admin_auth.go').read_text(encoding='utf-8')

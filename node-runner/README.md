@@ -3,6 +3,7 @@
 电脑作为节点（Node）接入，可托管派派（Host）。接到异步派工后，节点使用本机配置的 Agent 引擎（`codex`、`claude`、`gemini`、`agy`、`zcode`、`copilot`、`cursor`、`kimi`、`pi-agent`、`opencode`、`qwen`）启动执行实例（Worker）。支持 macOS、Linux 和 Windows 基础适配。
 
 - 自动维护 `state_dir/router-bot/`（执行规则只在任务输入提供一次，清空旧的自动加载副本，持久保留两层设备记忆，切换引擎共用）；
+- [设备环境变量密钥](../docs/okf/services/密钥库与设备注入.md)按网关、账号、设备保存在 `state_dir/.secrets-<scope>/`，不在工作目录。只在 Worker 启动时解析 `secret_refs`，本机注入并脱敏；缺失则拒绝执行。备份需保护整个私有目录。
 - 实体机任务遵循[工作文件夹授权](#本机工作文件夹授权)、入口校验和工具沙箱限制，同时保留操作系统权限、根目录、节点 `state_dir` 和凭据保护；
 - 逐个校验 Skill 版本和哈希。外部 CLI 从当轮提示读取只读缓存路径。用户工作目录中不创建技能链接。执行器在当前授权范围内完成任务并汇总结果；
 - 遇真实的操作系统权限不足（`Operation not permitted` / `EACCES` / `Permission denied` / `Read-only file system`）或需人工决策时，通过固定结构化 `worker_question` 挂起并直通原会话弹卡片，收到 `worker_resume`/`worker_cancel` 后直接续跑或取消；内置文件护栏拒绝不视为系统权限不足，不触发权限卡片；
