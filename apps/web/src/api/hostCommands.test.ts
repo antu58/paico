@@ -117,6 +117,29 @@ it("includes a chosen avatar in first and later creation only when provided",asy
   }
 });
 
+it("writes just one device default, verifies the receipt and refuses stale or unsupported writes",async()=>{
+  const sample=vectors.complete.body;
+  const value={provider:"one",engine:"codex",model:"beta"};
+  const option={...value,provider_label:"One",model_label:"Beta",thinking_levels:[],speed_levels:[],
+    supports_chat:true,supports_worker:true};
+  const state=decodeHosts({...sample,nodes:[{...sample.nodes[0],model_catalog:[option]}]});
+  const node=state.nodes[0], command=hostCommands("",()=>state);
+  for(const target of ["chat","worker"] as const) {
+    const field="default_"+target+"_model";
+    reply({status:200,body:{node_id:node.node_id,[field]:{...value,speed:"",thinking:""}}});
+    await command.deviceModel(node,target,value,signal);
+    const [url,init,replay]=fetcher.mock.lastCall!;
+    expect(url).toBe("/api/v1/nodes/"+node.node_id);
+    expect(JSON.parse(init.body)).toEqual({[field]:value});
+    expect(replay).toBe(false);
+  }
+  await expect(command.deviceModel({...node,host_revision:"old"},"chat",value,signal)).rejects.toThrow();
+  await expect(command.deviceModel(node,"worker",{...value,speed:"fast"},signal)).rejects.toThrow();
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  reply({status:200,body:{node_id:node.node_id}});
+  await expect(command.deviceModel(node,"chat",value,signal)).rejects.toThrow();
+});
+
 it("patches only the selected Pai model, fences stale hosts and restores inheritance even with no options",async()=>{
   const sample=vectors.complete.body;
   const model={provider:"one",engine:"codex",model:"alpha",thinking:"high",speed:"fast"};

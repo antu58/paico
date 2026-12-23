@@ -1095,6 +1095,19 @@ extension ModelSettingsTests {
         let auth = AuthService(gateway: try Gateway(Gateway.local), store: store, transport: MockProtocol.session())
         _ = try await auth.restore()
         defer { MockProtocol.respond = nil }
+        let plain = ModelSelection(provider: "one", model: "same", engine: "pi-agent")
+        let nodes = try XCTUnwrap((JSONSerialization.jsonObject(with: page()) as? [String: Any])?["nodes"] as? [[String: Any]])
+        for target in [ModelTarget.chat, .worker] {
+            let field = target == .chat ? "default_chat_model" : "default_worker_model"
+            MockProtocol.respond = { request in
+                XCTAssertEqual(request.httpMethod, "PATCH")
+                XCTAssertEqual(request.url?.path, "/api/v1/nodes/desk")
+                var node = nodes[0]
+                node[field] = ["engine": "pi-agent", "provider": "one", "model": "same", "thinking": "", "speed": ""]
+                return (200, MockProtocol.json(node))
+            }
+            try await XCTUnwrap(hosts.modelContext("desk", target)).patchDefault(plain, auth: auth)
+        }
         let selection = ModelSelection(provider: "one", model: "same", thinking: "high", speed: "fast", engine: "codex")
         for value in [selection, nil] {
             MockProtocol.respond = { request in

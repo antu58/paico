@@ -642,7 +642,9 @@ class AuthClient(val gateway: Gateway, private val store: SessionStore, transpor
             path.startsWith("/api/v1/bots/") && body?.has("chat") == true)
         val memoryRead = method == "GET" && path.startsWith("/api/v1/bots/") && path.substringBefore('?').endsWith("/memory")
         val hostRequest = memoryRead || path == "/api/v1/bots/first" || path.startsWith("/api/v1/workspace")
-        val owner = if (path.nodeMaintenance() || preference || hostRequest) ownerGeneration else null
+        val defaultModel = method == "PATCH" && path.startsWith("/api/v1/nodes/") &&
+            (body?.has("default_chat_model") == true || body?.has("default_worker_model") == true)
+        val owner = if (path.nodeMaintenance() || preference || hostRequest || defaultModel) ownerGeneration else null
         val result = apiRequest(path, method, body, owner)
         if (hostRequest && owner != ownerGeneration) throw SessionExpired()
         return result

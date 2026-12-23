@@ -1,5 +1,6 @@
 import {unusedAvatar} from "./api/avatars";
 import {canSubmitChat,hostExtensions} from "./api/hostMode";
+import {ModelWriters,modelWriters} from "./components/ModelPicker";
 import {HostRoute,CreateHostedPai,RefreshHostContext} from "./components/HostRoute";
 import {RiverEmpty} from "./components/RiverEmpty";
 import {EmptyDevices} from "./components/HostDevices";
@@ -2136,12 +2137,14 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     </div>
   );
   return <RefreshHostContext.Provider value={refreshHosts}>
+    <ModelWriters.Provider value={modelWriters(userId ?? "",refreshHosts)}>
     <HostRoute key={JSON.stringify([owner,resourceEpoch])} state={state} runner={runner} retryRunner={retryRunner} retryingRunner={retryingRunner} theme={resolvedTheme} lang={lang}
       navigation={hostNavigation} requestDevices={()=>requestDeviceSync.current?.(true)} openDevice={id=>select("nodes",id)}
       offlineNotice={offlineNotice} mutate={mutate} refresh={refreshHosts} open={(id,session)=>{
         if(session)selectSession(session,id);
         else {setBotId(id);setSessionId(null);switchPage("bots");setHistoryTarget(id);}
       }}>{shell}</HostRoute>
+    </ModelWriters.Provider>
   </RefreshHostContext.Provider>;
 }
 function adjacentTab(tabs: string[], closing: string, valid: ReadonlySet<string>) {

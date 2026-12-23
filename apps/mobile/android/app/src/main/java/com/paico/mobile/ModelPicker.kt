@@ -21,6 +21,11 @@ internal data class ModelSelection(
     val provider: String, val model: String, val thinking: String? = null, val speed: String? = null, val engine: String? = null
 ) {
     val source get() = provider to engine
+    fun wire() = json("provider" to provider, "model" to model).apply {
+        engine?.let { addProperty("engine", it) }
+        thinking?.let { addProperty("thinking", it) }
+        speed?.let { addProperty("speed", it) }
+    }
 }
 
 internal data class ModelOption(
@@ -84,7 +89,8 @@ internal fun HostModels(model: AppModel, client: HostClient, host: HostNode, pai
                 save = if (writer == null) null else { worker, choice ->
                     if (client.sync.current?.nodes?.get(host.id) != host || client.refreshing || client.failed)
                         throw ApiFailure(409)
-                    writer(host, worker, choice)
+                    try { writer(host, worker, choice) }
+                    finally { if (model.hosts === client) model.refreshHosts() }
                 })
         }
     }

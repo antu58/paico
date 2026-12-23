@@ -13,7 +13,15 @@ internal enum class FirstState { Idle, Sending, Checking, Rejected, AgentUnavail
 /** One per login. Uses the repository's serialized read, never a second workspace stream. */
 internal class HostClient(val sync: HostSync, val endpoint: Endpoint, val extensions: HostExtensions) {
     // Bound to this login. An adapter must persist only the requested field and verify the revision.
-    var writeDefault: (suspend (HostNode, Boolean, ModelSelection) -> Unit)? = null
+    var writeDefault: (suspend (HostNode, Boolean, ModelSelection) -> Unit)? = { host, worker, value ->
+        require(sync.current?.nodes?.get(host.id) == host && host.owned && host.attached && host.online &&
+            !failed && !refreshing && host.deviceType in setOf("desktop", "server") && value.engine != null &&
+            (if (worker) host.capabilities.configureAgents else host.capabilities.configureChat) &&
+            host.modelCatalog?.forUse(worker)?.any { it.accepts(value) } == true)
+        val field = if (worker) "default_worker_model" else "default_chat_model"
+        val saved = endpoint.request("/api/v1/nodes/${host.id}", "PATCH", json(field to value.wire())).asJsonObject
+        if (saved.str("node_id") != host.id || saved.selection(field) != value) throw ApiFailure(409)
+    }
     var authorizeManagedModel: ((HostNode, HostPai) -> Boolean)? = null
     val selectedNode = mutableStateOf("")
     var firstHost by mutableStateOf<String?>(null)
@@ -154,11 +162,7 @@ internal class HostClient(val sync: HostSync, val endpoint: Endpoint, val extens
         val options = requireNotNull(host.modelCatalog).forUse(false)
         val model = value?.let { choice ->
             require(options.singleOrNull { it.accepts(choice) } != null)
-            json("provider" to choice.provider, "model" to choice.model).apply {
-                choice.engine?.let { addProperty("engine", it) }
-                choice.thinking?.let { addProperty("thinking", it) }
-                choice.speed?.let { addProperty("speed", it) }
-            }
+            choice.wire()
         }
         val saved = (endpoint as AuthClient).saveHostChat(pai, host.revision, json("chat_model" to model))
         if (saved.id != pai.id || saved.hostId != host.id || saved.epoch != pai.epoch ||

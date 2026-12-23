@@ -150,6 +150,7 @@ func (r hostRoster) node(row map[string]json.RawMessage) {
 	row["default_worker_model"] = mustJSON(h.DefaultWorkerModel)
 	row["model_catalog"] = mustJSON(h.catalog())
 	if h.ManagedModels {
+		row["managed_models"] = mustJSON(true)
 		delete(row, "agents")
 		delete(row, "engines")
 		delete(row, "agent_probes")
@@ -250,17 +251,15 @@ func (r hostRoster) decorate(b map[string]any) {
 	if c.Provider != "" {
 		b["chat_model"] = c.ModelSelection
 	}
-	if c.Engine != "" || c.Provider != "" {
+	if c.Engine != "" {
 		b["chat"] = c
 	}
 	b["effective_chat"] = nil
 	if s == "ready" {
 		var effective hostChat
 		effective, s = h.choose(c)
-		if s == "ready" && (!h.ManagedModels || effective.Provider != "") {
-			if h.ManagedModels {
-				effective.Engine = ""
-			}
+		// The managed service, not Core, resolves the actual model. Legacy chat fields require an engine.
+		if s == "ready" && !h.ManagedModels {
 			b["effective_chat"] = effective
 		}
 	}

@@ -144,7 +144,11 @@ function node(value: unknown) {
   check(!ready || (configured && online && !disabled));
   const cloud = type === "cloud";
   const caps = bits(attached && n.host_protocol === 1 && n.owned === true ? n.capabilities : undefined, capabilities);
-  if (cloud) caps.configure_chat = caps.manage_cli = caps.probe_agents = caps.configure_agents = caps.working_folders = false;
+  const managed_models = cloud && n.managed_models === true;
+  if (cloud) {
+    if (!managed_models) caps.configure_chat = false;
+    caps.manage_cli = caps.probe_agents = caps.configure_agents = caps.working_folders = false;
+  }
   const agents = attached ? list(n.agents ?? [],agent) : [];
   const probes = attached && !cloud ? list(n.agent_probes ?? [],probe) : [];
   unique(agents.map(a => a.id)); unique(agents.map(a => a.engine)); unique(probes.map(p => p.engine));
@@ -153,7 +157,7 @@ function node(value: unknown) {
     default_chat_model:selection(n.default_chat_model), default_worker_model:selection(n.default_worker_model)
   } : {};
   if (cloud) check(!models?.some(m=>m.engine) && !defaults.default_chat_model?.engine && !defaults.default_worker_model?.engine);
-  return {model_catalog:models, ...defaults,
+  return {managed_models, model_catalog:models, ...defaults,
     node_id:key, device_type:type, host_protocol:n.host_protocol === 1 ? 1 : undefined, owned:n.owned === true,
     ownershipKnown:typeof n.owned === "boolean", ephemeral:n.ephemeral === true,
     host_bot_ids:n.host_bot_ids === undefined ? undefined : unique(list(n.host_bot_ids,id)),

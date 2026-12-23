@@ -71,6 +71,7 @@ struct HostDevice: Decodable {
     let host_protocol: Int?
     let default_chat_model, default_worker_model: ModelSelection?
     let model_catalog: [ModelOption]?
+    let managed_models: Bool?
     let online, host_attached, host_configured, host_ready, all_agents_disabled: Bool
     let owned, supports_agents, supports_file_transfer, supports_terminal, supports_remote_desktop, self_update: Bool?
     let host_bot_ids, engines: [String]?
@@ -173,7 +174,9 @@ struct HostSnapshot {
             if node.device_type == "cloud" {
                 node.capabilities?.manage_cli = false
                 node.capabilities?.configure_agents = false
-                node.capabilities?.configure_chat = false
+                if node.managed_models != true || onboarding.extensions?.node_detail != true {
+                    node.capabilities?.configure_chat = false
+                }
                 node.capabilities?.probe_agents = false
                 node.capabilities?.working_folders = false
                 node.agent_probes = nil

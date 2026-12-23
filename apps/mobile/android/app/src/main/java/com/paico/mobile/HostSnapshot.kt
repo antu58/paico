@@ -39,7 +39,7 @@ internal data class HostNode(
     val supportsAgents: Boolean, val supportsFileTransfer: Boolean, val supportsTerminal: Boolean,
     val supportsRemoteDesktop: Boolean, val selfUpdate: Boolean,
     val modelCatalog: List<ModelOption>? = null, val defaultChatModel: ModelSelection? = null,
-    val defaultWorkerModel: ModelSelection? = null
+    val defaultWorkerModel: ModelSelection? = null, val managedModels: Boolean = false
 ) {
     val hasModels get() = modelCatalog != null || defaultChatModel != null || defaultWorkerModel != null
     val displayName get() = alias.trim().ifBlank { name.trim().ifBlank { id } }
@@ -131,11 +131,12 @@ private fun JsonObject.onboarding(): HostOnboarding {
         flag("can_create_first"), HostSlot.entries.filterTo(mutableSetOf()) { extensions.allows(it.permission) })
 }
 
-private fun JsonObject.selection(key: String) = obj(key)?.let {
-    ModelSelection(it.text("provider"), it.text("model"), it.optional("thinking"), it.optional("speed"), it.optional("engine"))
+internal fun JsonObject.selection(key: String) = obj(key)?.let {
+    ModelSelection(it.text("provider"), it.text("model"), it.optional("thinking")?.ifEmpty { null },
+        it.optional("speed")?.ifEmpty { null }, it.optional("engine"))
 }
 
-private fun JsonObject.catalog(): List<ModelOption>? =
+internal fun JsonObject.catalog(): List<ModelOption>? =
     get("model_catalog")?.takeUnless { it.isJsonNull }?.asJsonArray?.map { item ->
         with(item.asJsonObject) {
             ModelOption(text("provider"), str("provider_label"), text("model"), str("model_label"),
@@ -160,6 +161,7 @@ private fun JsonObject.hostNode(): HostNode {
     } else require(protocol != 1L && !ready && !disabled && !configured)
     require(!ready || (online && configured && !disabled))
     val caps = obj("capabilities").takeIf { attached && protocol == 1L && allows("owned") }
+    val managed = type == "cloud" && allows("managed_models") && caps.allows("configure_chat")
     val capabilities = HostCapabilities(caps.allows("chat"), caps.allows("memory_read"), caps.allows("worker"),
         editable && caps.allows("manage_cli"), editable && caps.allows("probe_agents"),
         editable && caps.allows("configure_agents"), editable && caps.allows("configure_chat"),
@@ -188,7 +190,7 @@ private fun JsonObject.hostNode(): HostNode {
         type == "desktop" && obj("node_update").allows("self_update"),
         if (caps != null) catalog() else null,
         if (caps != null) selection("default_chat_model") else null,
-        if (caps != null) selection("default_worker_model") else null).also { node ->
+        if (caps != null) selection("default_worker_model") else null, managed).also { node ->
         if (type == "cloud") require(node.modelCatalog.orEmpty().none { it.engine != null } &&
             node.defaultChatModel?.engine == null && node.defaultWorkerModel?.engine == null)
     }

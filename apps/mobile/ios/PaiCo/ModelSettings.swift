@@ -5,6 +5,17 @@ struct ModelSelection: Codable, Hashable {
     var thinking, speed, engine: String?
 }
 
+extension ModelSelection {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        provider = try c.decode(String.self, forKey: .provider)
+        model = try c.decode(String.self, forKey: .model)
+        engine = try c.decodeIfPresent(String.self, forKey: .engine)
+        thinking = try c.decodeIfPresent(String.self, forKey: .thinking).flatMap { $0.isEmpty ? nil : $0 }
+        speed = try c.decodeIfPresent(String.self, forKey: .speed).flatMap { $0.isEmpty ? nil : $0 }
+    }
+}
+
 // Existing Pai records can still contain a model ID without provider metadata.
 enum BotModel: Codable, Equatable {
     case legacy(String)

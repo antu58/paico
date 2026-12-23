@@ -239,11 +239,17 @@ extension AppState {
 }
 
 extension AppState {
-    func paiModelWriter(_ context: ModelContext) -> ModelWriter? {
-        guard case .pai(let id) = context.target, let hosts, let current = hosts.current,
-              current.nodes[context.nodeID]?.canConfigureChat == true,
-              current.nodes[context.nodeID]?.capabilities?.chat == true,
-              current.bots[id]?.availability.memoryAvailable == true else { return nil }
+    func hostModelWriter(_ context: ModelContext) -> ModelWriter? {
+        guard let hosts, let current = hosts.current, let node = current.nodes[context.nodeID],
+              node.online, node.owned == true, node.host_attached else { return nil }
+        switch context.target {
+        case .pai(let id):
+            guard node.capabilities?.configure_chat == true, node.capabilities?.chat == true,
+                  current.bots[id]?.availability.memoryAvailable == true else { return nil }
+        case .chat, .worker:
+            guard node.device_type != "cloud", context.target == .worker ?
+                node.capabilities?.configure_agents == true : node.canConfigureChat else { return nil }
+        }
         return { [weak self] value in
             guard let self, let session, session.origin == context.owner.origin,
                   workspace.account?.user_id == context.owner.userID,
@@ -253,12 +259,28 @@ extension AppState {
                     requestSync(workspace: true, transfers: false, immediate: true, refreshNodes: true)
                 }
             }
-            try await context.patchPai(value, auth: auth)
+            if case .pai = context.target {
+                try await context.patchPai(value, auth: auth)
+            } else {
+                try await context.patchDefault(value, auth: auth)
+            }
         }
     }
 }
 
 extension ModelContext {
+    func patchDefault(_ value: ModelSelection?, auth: AuthService) async throws {
+        guard let value, value.engine != nil, !target.canInherit, accepts(value) else { throw SkiffError.invalidInput }
+        let field = target == .worker ? "default_worker_model" : "default_chat_model"
+        let json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(value))
+        let data = try await auth.hostWrite(Repository.base + "/nodes/" + nodeID, method: "PATCH", fields: [field: json])
+        let receipt = try JSONDecoder().decode(HostDevice.self, from: data)
+        guard receipt.node_id == nodeID,
+              (target == .worker ? receipt.default_worker_model : receipt.default_chat_model) == value else {
+            throw SkiffError.invalidResponse
+        }
+    }
+
     func patchPai(_ value: ModelSelection?, auth: AuthService) async throws {
         guard case .pai(let id) = target, let epoch, accepts(value) else { throw SkiffError.invalidInput }
         let json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(value), options: .fragmentsAllowed)

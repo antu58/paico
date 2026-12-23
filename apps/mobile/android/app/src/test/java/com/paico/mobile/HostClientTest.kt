@@ -206,6 +206,37 @@ class HostClientTest {
         assertEquals(2,writes)
     }
 
+    @Test fun writesDeviceDefaultsIndependently() = runBlocking {
+        val data = hostBody("complete")
+        val device = data.rows("nodes").single()
+        val option = ModelOption("org", "Vendor", "m", "Model", emptyList(), emptyList(), true, true, "codex")
+        device.add("model_catalog", gson.toJsonTree(listOf(option)))
+        val choice = ModelSelection("org", "m", engine = "codex")
+        val writes = mutableListOf<String>()
+        val client = client(transport = Transport { path, method, body, _ ->
+            HttpReply(when {
+                path == "/api/me" -> identity
+                method == "PATCH" -> {
+                    assertEquals("/api/v1/nodes/desk-1", path)
+                    val patch = JsonParser.parseString(body).asJsonObject
+                    val field = patch.keySet().single()
+                    assertEquals(choice.wire(), patch.get(field))
+                    writes += field
+                    json("node_id" to "desk-1", field to choice.wire().apply { addProperty("speed", "") })
+                }
+                else -> data
+            })
+        })
+        client.sync.connectionReady(true)
+        Repository(client.endpoint, "test").apply { hostClient = { client } }.load()
+        val host = client.sync.current!!.nodes.values.single()
+        val write = requireNotNull(client.writeDefault)
+        assertTrue(runCatching { write(host, false, choice.copy(speed = "fast")) }.isFailure)
+        write(host, false, choice)
+        write(host, true, choice)
+        assertEquals(listOf("default_chat_model", "default_worker_model"), writes)
+    }
+
     @Test fun onlyModelOrExplicitNullIsPatchedOnCurrentHost() = runBlocking {
         val data = hostBody("complete")
         val device = data.rows("nodes").single()

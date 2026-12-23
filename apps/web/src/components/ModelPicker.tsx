@@ -26,6 +26,22 @@ export const ModelWriters = createContext<{
 type Common = Pick<Device,"default_chat_model"|"model_catalog"|"online"> & {lang:Lang; scope:string};
 type DeviceProps = Common & Pick<Device,"default_worker_model"> & {onSave?:DeviceSave};
 
+export function modelWriters(scope:string,refresh:()=>Promise<unknown>) {
+  const commands=api.hostCommands;
+  if(!commands)return null;
+  const confirm=async (save:Promise<void>,signal:AbortSignal)=>{
+    try { await save; } finally { if(!signal.aborted)await refresh(); }
+  };
+  return {
+    scope,
+    device:(node:Device):DeviceSave|undefined=>["desktop","server"].includes(node.device_type) ?
+      (target,value,signal)=>confirm(commands.deviceModel(node,target,value,signal),signal) : undefined,
+    pai:(node:Device,bot:Pai):PaiSave|undefined=>node.managed_models && node.capabilities.configure_chat &&
+      api.hosts?.snapshot?.onboarding.extensions.node_detail ?
+      (value,signal)=>confirm(commands.chooseModel(bot,node.host_revision!,value,signal),signal) : undefined,
+  };
+}
+
 export function HostModels({node,bot,lang}:{node:Device;bot?:Pai;lang:Lang}) {
   const writers=useContext(ModelWriters);
   const refresh=useContext(RefreshHostContext);
