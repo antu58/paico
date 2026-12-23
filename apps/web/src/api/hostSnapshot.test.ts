@@ -148,8 +148,10 @@ it("requires a new connection and snapshot after a hidden window, freeze, sign-o
     if(name==="abort") stream.abort();
     else (["visibilitychange","freeze"].includes(name) ? document : window).dispatchEvent(new Event(name));
     expect(old.signal.aborted).toBe(true);
+    const logout=name.startsWith("skiff:auth-");
+    expect(!!sync.snapshot).toBe(!logout);
     const batch=sync.begin();
-    batch.publish(batch.decode(fixture(),true));
+    batch.publish(batch.decode(fixture(),!logout));
     expect(sync.memory(pai)).toBeUndefined();
     stream.abort();
   }

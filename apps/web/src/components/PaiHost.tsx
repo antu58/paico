@@ -7,12 +7,12 @@ import "./pai-host.css";
 
 type Origin = { lang: Lang; device: string; online: boolean | undefined };
 
-export function PaiOrigin({lang, device, online}: Origin) {
+export function PaiOrigin({lang, device, online, stale}: Origin & {stale?:boolean}) {
   const zh = lang === "zh";
   return <span className="pai-origin">
     <span title={device}>{zh ? "来自 " : "From "}{device}</span>
-    <span data-online={online}>{online === undefined ? (zh ? "确认中…" : "Checking…")
-      : online ? (zh ? "在线" : "Online") : (zh ? "离线" : "Offline")}</span>
+    <span data-online={stale ? undefined : online}>{online === undefined ? (zh ? "确认中…" : "Checking…")
+      : online && stale ? (zh ? "上次在线" : "Last seen online") : online ? (zh ? "在线" : "Online") : (zh ? "离线" : "Offline")}</span>
   </span>;
 }
 

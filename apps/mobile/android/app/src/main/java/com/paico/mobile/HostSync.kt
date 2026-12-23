@@ -3,6 +3,7 @@ package com.paico.mobile
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.referentialEqualityPolicy
 import androidx.compose.runtime.setValue
 import com.google.gson.JsonObject
 
@@ -19,7 +20,8 @@ internal enum class HostResult { Applied, Stale, Resync, Failed }
 /** One main-thread instance per authenticated login. Never restore a workspace cursor from disk. */
 internal class HostSync(val account: HostAccount, private val now: () -> Long = { System.nanoTime() / 1_000_000 }) {
     companion object { const val ACQUISITION_MS = 30_000L }
-    var baseline by mutableStateOf<HostSnapshot?>(null)
+    // A re-confirmed page is a new write lease even when every field is identical.
+    var baseline by mutableStateOf<HostSnapshot?>(null, referentialEqualityPolicy())
         private set
     private var request: HostRequest? = null
     private var generation by mutableLongStateOf(0L)
@@ -29,8 +31,8 @@ internal class HostSync(val account: HostAccount, private val now: () -> Long = 
     private var foreground = false
     private var connection = 0L
     private var invalidations by mutableStateOf(emptyMap<String, Long>())
-    var current by mutableStateOf<HostSnapshot?>(null)
-        private set
+    private var confirmed by mutableStateOf(false)
+    val current get() = baseline.takeIf { confirmed }
 
     // A live slot can disappear on SSE invalidation before the extension finishes.
     // Bind to this login and navigation instead of the composition lifetime.
@@ -89,16 +91,21 @@ internal class HostSync(val account: HostAccount, private val now: () -> Long = 
 
     private fun invalidate() {
         generation++
-        current = null
+        confirmed = false
+    }
+
+    private fun clearProjection() {
+        cancelAcquisition()
+        baseline = null
+        forceFull = true
+        invalidations = emptyMap()
     }
 
     fun close() {
-        cancelAcquisition()
         retired = true
-        invalidate()
         request = null
-        baseline = null
-        invalidations = emptyMap()
+        clearProjection()
+        invalidate()
     }
 
     fun foreground(active: Boolean) {
@@ -123,7 +130,11 @@ internal class HostSync(val account: HostAccount, private val now: () -> Long = 
                     invalidations = invalidations + (id to ((invalidations[id] ?: 0L) + 1L))
             }
             "bot.created", "bot.updated", "bot.deleted", "profile.updated", "node.registered",
-            "node.updated", "node.deleted", "node.agent.updated" -> invalidate()
+            "node.updated", "node.agent.updated" -> invalidate()
+            "node.deleted" -> {
+                if (baseline?.nodes?.containsKey(event.resourceId) == true) clearProjection()
+                invalidate()
+            }
             "canvas.updated", "session.updated", "message.created", "task.updated", "worker.updated", "question.updated",
             "notice.ready", "notice.closed", "notification.created", "notification.updated", "toast",
             "chat.stream.start", "chat.stream.delta", "chat.stream.snapshot", "chat.stream.end",
@@ -149,13 +160,14 @@ internal class HostSync(val account: HostAccount, private val now: () -> Long = 
     }
 
     /** A null reply is a transport failure. Resync requests one full read, never a retry loop. */
-    fun finish(ticket: HostRequest, reply: JsonObject?): HostResult {
+    fun finish(ticket: HostRequest, reply: JsonObject?, denied: Boolean = false): HostResult {
         if (ticket !== request) return HostResult.Stale
         request = null
         if (ticket.generation != generation || ticket.account != account ||
             ticket.cursor != baseline?.cursor.takeUnless { forceFull }) return HostResult.Stale
         val snapshot = reply?.let { runCatching { it.hostSnapshot(baseline, ticket.force, ticket.cursor != null) }.getOrNull() }
         if (snapshot == null) {
+            if (denied) clearProjection()
             invalidate()
             if (reply != null) forceFull = true
             return if (reply != null && ticket.cursor != null) HostResult.Resync else HostResult.Failed
@@ -164,7 +176,7 @@ internal class HostSync(val account: HostAccount, private val now: () -> Long = 
         invalidations = invalidations.filterKeys { it in snapshot.bots }
         if (reply.has("onboarding")) projection++
         baseline = snapshot
-        current = snapshot.takeIf { foreground && connected }
+        confirmed = foreground && connected
         return HostResult.Applied
     }
 

@@ -13,7 +13,7 @@ import androidx.compose.ui.unit.dp
 
 @Composable
 internal fun HostClient.slot(slot: HostSlot) {
-    extensions.resolve(slot, sync)?.invoke()
+    key(sync) { extensions.resolve(slot, sync)?.invoke() }
 }
 
 @Composable
@@ -89,11 +89,10 @@ internal fun HostLabel(model: AppModel, id: String, modifier: Modifier = Modifie
     val known = sync.baseline ?: return
     val pai = known.bots[id] ?: return
     val device = known.nodes.getValue(pai.hostId).label(model)
-    val live = sync.current?.bots?.get(id)
     val status = when {
-        live == null -> model.t("确认中…", "Checking…")
-        !live.hostOnline -> model.t("离线", "Offline")
-        !live.online -> model.t("在线，暂不可用", "Online, unavailable")
+        !pai.hostOnline -> model.t("离线", "Offline")
+        sync.current == null -> model.t("上次在线", "Last seen online")
+        !pai.online -> model.t("在线，暂不可用", "Online, unavailable")
         else -> model.t("在线", "Online")
     }
     Text(model.t("来自 $device · $status", "From $device · $status"), modifier, color = linear.secondary,

@@ -50,8 +50,9 @@ export type HostExtensions = {
 // a named slot and can never supply markup, scripts or a destination.
 export function HostExtension({extensions,children=null,...context}: Context & {extensions: HostExtensions;children?:ReactElement|null}) {
   const {sync,registered} = extensions;
-  const state = useSyncExternalStore(sync.observe, () => sync.confirmed);
   const key = context.slot;
+  // Only the read-only account surface survives a lease gap.
+  const state = useSyncExternalStore(sync.observe, () => key==="account.extensions" ? sync.snapshot : sync.confirmed);
   const accept=useContext(HostAcquisition);
   const granted=state?.onboarding.extensions[permissions[key]]===true;
   const lease=useMemo(()=>({until:Infinity,used:false}),[key,accept,granted]);
@@ -75,5 +76,5 @@ export function HostExtension({extensions,children=null,...context}: Context & {
   }
   if (context.slot === "operations.panels" && (desktop || !context.administrator)) return null;
   const Component = registered[key];
-  return Component ? <Component {...context}/> : null;
+  return Component ? <Component key={sync.session} {...context}/> : null;
 }

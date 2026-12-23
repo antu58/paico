@@ -54,6 +54,53 @@ class HostSyncTest {
     private fun event(type: String) = sync.event(WorkspaceEvent("1", type, bot, json("online" to true)))
     private fun lease() = sync.memoryLease(bot, null)
 
+    @Test fun stableDisplayDuringReconnect() {
+        val registry = HostExtensions(mapOf(HostSlot.Account to {}, HostSlot.Destinations to {}))
+        fun page(online: Boolean) = snapshot(type = "cloud", online = online).apply {
+            obj("onboarding")!!.add("extensions", json("account_extensions" to true, "file_destinations" to true))
+        }
+        apply(page(false))
+        val surface = requireNotNull(registry.resolve(HostSlot.Account, sync))
+        for (online in listOf(false, true)) {
+            apply(page(online))
+            fun stale() {
+                assertSame(surface, registry.resolve(HostSlot.Account, sync))
+                assertEquals(online, sync.baseline!!.bots.getValue(bot).hostOnline)
+                assertNull(sync.current)
+                assertNull(registry.resolve(HostSlot.Destinations, sync))
+                assertNull(lease())
+            }
+            repeat(5) { step ->
+                when (step) {
+                    3 -> event("node.updated")
+                    4 -> event("profile.updated")
+                    else -> { sync.connectionReady(false); stale(); sync.connectionReady(true) }
+                }
+                stale()
+                val previous = sync.baseline
+                apply(page(online))
+                assertNotSame(previous, sync.current)
+                apply(json("host_schema_version" to 1, "cursor" to "delta"))
+                assertSame(surface, registry.resolve(HostSlot.Account, sync))
+                assertNotNull(registry.resolve(HostSlot.Destinations, sync))
+                assertEquals(online, lease() != null)
+            }
+        }
+        apply(snapshot(type = "cloud"))
+        assertNull(registry.resolve(HostSlot.Account, sync))
+        apply(page(true))
+        sync.event(WorkspaceEvent("2", "node.deleted", "desk", json()))
+        assertNull(sync.baseline)
+        assertNull(registry.resolve(HostSlot.Account, sync))
+        apply(page(true))
+        assertEquals(HostResult.Failed, sync.finish(sync.begin()!!, null, denied = true))
+        assertNull(sync.baseline)
+        apply(page(true))
+        sync.close()
+        assertNull(sync.baseline)
+        assertNull(registry.resolve(HostSlot.Account, HostSync(account.copy(authEpoch = 2))))
+    }
+
     @Test fun independentHostFactsAndNoGuessing() {
         apply(snapshot(configured = false, attached = false))
         assertEquals(HostStage.host_required, sync.current!!.onboarding.stage)

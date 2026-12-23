@@ -6,7 +6,7 @@ import type {HostSnapshot} from "../api/hostSnapshot";
 import type {Lang} from "../preferences";
 import {PaiOrigin,PaiMemoryDialog} from "./PaiHost";
 import {RefreshHostContext,deviceName} from "./HostRoute";
-import {useHostDevices} from "./HostDevices";
+import {useHostBaseline,useHostDevices} from "./HostDevices";
 import {Modal} from "./overlays";
 
 type Props={id:string;lang:Lang};
@@ -15,7 +15,8 @@ type Pai=HostSnapshot["bots"][number];
 export function HostOrigin({id,lang,retry}:Props & {retry?:boolean}) {
   const refresh=useContext(RefreshHostContext);
   const [busy,setBusy]=useState(false);
-  const state=useHostDevices();
+  const state=useHostBaseline();
+  const live=useHostDevices();
   const bot=state?.bots.find(b=>b.id===id);
   const host=state?.nodes.find(n=>n.node_id===bot?.host_node_id);
   const zh=lang==="zh";
@@ -33,7 +34,7 @@ export function HostOrigin({id,lang,retry}:Props & {retry?:boolean}) {
     storage_unavailable:zh?"存储不可用":"Storage unavailable",host_initializing:zh?"准备中":"Preparing",
   }[bot.availability];
   return <span className="host-origin">
-    <PaiOrigin lang={lang} device={deviceName(host,lang)} online={bot.host_online}/>
+    <PaiOrigin lang={lang} device={deviceName(host,lang)} online={bot.host_online} stale={!live}/>
     {unavailable && <small>{unavailable}</small>}
   </span>;
 }

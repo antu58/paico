@@ -13,11 +13,12 @@ const hostEvents = new Set(["node.registered","node.updated","node.deleted","nod
 export type MemoryLease = {
   bot: string; node: string; epoch: number; revision: string; generation: number; signal: AbortSignal;
 };
-let nextRead = 0;
+let nextRead = 0, nextSession = 0;
 
 // One instance per authenticated service session. Replace it on account change.
 // A generation fence is necessary even when the new opaque cursor is identical.
 export class HostSync {
+  readonly session = ++nextSession;
   private current?: HostSnapshot;
   private sequence = 0;
   private connected = false;
@@ -32,6 +33,7 @@ export class HostSync {
     return () => { this.listeners.delete(listener); };
   };
 
+  // Display only. Never derive command or memory permissions from this getter.
   get snapshot() { return this.current; }
   get requiresFull() { return this.full; }
   get confirmed() { return this.connected && !this.dirty ? this.current : undefined; }
@@ -57,6 +59,16 @@ export class HostSync {
     this.invalidate();
   }
 
+  revoke() {
+    this.current = undefined;
+    this.invalidate(true);
+  }
+
+  reset = () => {
+    this.connected = false;
+    this.revoke();
+  };
+
   watchLifecycle(signal: AbortSignal) {
     const stop = () => this.connection(false);
     const hidden = () => { if (document.hidden) stop(); };
@@ -66,12 +78,16 @@ export class HostSync {
       stop();
       if(awake)window.dispatchEvent(new Event("paico:host-resume"));
     });
-    const events = ["pagehide","offline","skiff:auth-cleared","skiff:auth-restored"];
+    const events = ["pagehide","offline"];
+    window.addEventListener("skiff:auth-cleared",this.reset);
+    window.addEventListener("skiff:auth-restored",this.reset);
     for (const key of events) window.addEventListener(key,stop);
     document.addEventListener("visibilitychange",hidden);
     document.addEventListener("freeze",stop);
     const close = () => {
       stop();
+      window.removeEventListener("skiff:auth-cleared",this.reset);
+      window.removeEventListener("skiff:auth-restored",this.reset);
       for (const key of events) window.removeEventListener(key,stop);
       document.removeEventListener("visibilitychange",hidden);
       document.removeEventListener("freeze",stop);
@@ -87,6 +103,9 @@ export class HostSync {
       this.retire(resource_id);
       if(this.current)this.current={...this.current};
       this.listeners.forEach(notify => notify());
+    }
+    else if (type==="node.deleted" && this.current?.nodes.some(n=>n.node_id===resource_id)) {
+      this.revoke();
     }
     else if (hostEvents.has(type)) this.invalidate(type==="bot.created" && !this.current?.onboarding.first_bot_id);
     else if (!ordinary.has(type)) this.invalidate(true);

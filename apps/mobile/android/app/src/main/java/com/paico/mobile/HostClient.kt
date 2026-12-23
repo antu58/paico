@@ -47,7 +47,7 @@ internal class HostClient(val sync: HostSync, val endpoint: Endpoint, val extens
                 val reply = try {
                     endpoint.request(path).asJsonObject
                 } catch (e: Exception) {
-                    sync.finish(ticket, null)
+                    sync.finish(ticket, null, denied = e is ApiFailure && (e.status == 401 || e.status == 403))
                     if (delta && e is ApiFailure && e.status == 404) {
                         sync.resync()
                         continue

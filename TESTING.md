@@ -29,6 +29,8 @@ python3 tests/run.py e2e/lifeline/beta-lifeline-smoke.mjs --case C1 --dry-run
 
 ## Host v1
 
+宿主展示与撤权（#764）：Web / Electron 选 `HostDevices.test.tsx -t "keeps the origin"`、`hostSnapshot.test.ts`；Apple 选 `HostWorkspaceTests/testStableDisplayDuringReconnect`；Android 选 `HostSyncTest.stableDisplayDuringReconnect`、`HostClientTest.modelWriteBoundToVersionAndLiveCatalog`。同一账号分别以在线、离线投影回放三轮断连、ready、宿主事件及缺域增量；来源行和只读账号槽不重挂，断流不得读记忆、写配置或沿用旧代授权。删除、拒绝访问、退出或换号立即清除。
+
 设备入口与首建预览选测 Web 的 `HostSetup.test.tsx`、`HostDevices.test.tsx`、`HostAcquisition.test.tsx`、`App.test.tsx -t "authorized list banner|routes the list action|empty device list"`，以及下方宿主 v1 的双端浏览器脚本、Apple `HostSetupTests` 和 Android `HostAccessUiTest`、`HostFlowUiTest`。对照默认构建和静态注册的测试行，核对引导第三行、列表末尾、空态、滚动、撤权和切号。首建只展示静态预览，未选图提交不带照片。
 
 按 `node_id` 核对电脑及宿主连接，按 `worker_id` 核对每次异步执行的排队、启动和终态。宿主路由和撤权用例模拟空闲负载，启动后撤权并检查私有副本没有回写。实际采样、压力排队与熔断另跑 `go test -race -count=1 ./packages/host ./node-runner -run '^Test(WorkLoadSample|WorkerLoadAdmission|WorkerLaunchCircuit|MaxWorkLoadPercent|QuotaCPU)$'`。

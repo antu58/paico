@@ -145,7 +145,7 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
     const current=()=>capable && !!identity && !!bot && generation===authGeneration() && identity===authIdentity() &&
       (getAuth()?.expiresAt??0)>Date.now() && cache.account?.user_id===owner &&
       cache.sessions.some(s=>s.session_id===id && !s.closed_at && !s.deleting_at &&
-        hosts.snapshot?.bots.some(b=>b.id===s.bot_id && b.id===bot.id && b.host_epoch===bot.host_epoch && b.host_node_id===bot.host_node_id && b.host_online && b.online));
+        hosts.confirmed?.bots.some(b=>b.id===s.bot_id && b.id===bot.id && b.host_epoch===bot.host_epoch && b.host_node_id===bot.host_node_id && b.host_online && b.online));
     if (!current())return;
     let client=canvases.get(id);
     if(!client?.state.active(owner,id)){
@@ -415,7 +415,7 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
   async function loadSnapshot(signal?:AbortSignal, options?: WorkspaceSyncOptions): Promise<Workspace> {
     signal?.throwIfAborted();
     if(desktop&&(isDesktopAuthRestoring()||(getAuth()&&globalThis.navigator?.onLine===false)))return offlineWorkspace();
-    const identity=authIdentity();
+    const identity=authIdentity(), generation=authGeneration();
     try{
       if(options?.admission){
         const confirmed=await findAdmission(options.admission,signal).catch(()=>undefined);
@@ -428,6 +428,8 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
     }catch(error){
       signal?.throwIfAborted();
       if(staleHost(error) || authIdentity()!==identity&&!isDesktopAuthRestoring())throw error;
+      if(error instanceof RemoteRequestError && [401,403].includes(error.status) && generation===authGeneration() && identity===authIdentity())
+        hosts.revoke();
       if(desktop&&(isDesktopAuthRestoring()||getAuth())&&
           !(error instanceof RemoteRequestError&&error.status>=400&&error.status<500&&![408,429].includes(error.status)))return offlineWorkspace();
       throw error;
@@ -438,7 +440,7 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
     const identity=authIdentity();
     const generation = authGeneration();
     if(cacheIdentity!==identity || generation!==accountGeneration){
-      hosts.connection(false);
+      hosts.reset();
       hosts=new HostSync();
       accountGeneration=generation;
       resetCanvases();resetLocalRunner();void clearUserAvatarCache();cache=blank();unfilteredCache=blank();cursor="";cacheIdentity=identity;
@@ -447,7 +449,7 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
     if (!user) {
       resetCanvases();
       if(desktop&&isDesktopAuthRestoring())return offlineWorkspace();
-      hosts.connection(false);
+      hosts.reset();
       void clearUserAvatarCache();
       userId = "";
       subject = "";
@@ -462,7 +464,7 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
     let localStatus=(!options||!cursor||options.domains?.includes("nodes")||offlineSinceLastLoad)?readRunnerStatus():undefined;
     // The cursor is private to this in-memory account cache. A gap or an old
     // server can request a fresh snapshot without discarding the visible cache.
-    if (options && cursor && cache.account && userId && subject && !(hosts.snapshot && hosts.requiresFull)) {
+    if (options && cursor && cache.account && userId && subject && !hosts.requiresFull) {
       const params=new URLSearchParams({since:cursor,message_limit:"30"});
       const domains=hosts.snapshot ? batch.domains : options.domains;
       if(domains?.length)params.set("domains",[...new Set(domains)].join(","));
@@ -488,7 +490,7 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
       catch(e){if(!getAuth())return blank();throw e;}
       if(authIdentity()!==identity)throw new DOMException("登录身份已切换","AbortError");
       if((partial || hosts.snapshot) && userId!==me.user_id){
-        hosts.connection(false);
+        hosts.reset();
         throw new DOMException("Account changed","AbortError");
       }
       userId=me.user_id;subject=me.subject;
