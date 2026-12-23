@@ -107,11 +107,13 @@ it("keeps the origin and account read mounted without retaining live access",()=
   expect(document.querySelector("output")).toBeNull();
   page(true);
   act(()=>sync.event({type:"node.deleted",resource_id:desk.node_id}));
-  expect(document.querySelector(".pai-origin,output")).toBeNull();
+  expect(document.querySelector(".host-origin,output")).toBeNull();
+  expect(row?.hasAttribute("data-online")).toBe(false);
   page(true);
   act(()=>sync.reset());
   expect(sync.snapshot).toBeUndefined();
-  expect(document.querySelector(".pai-origin,output")).toBeNull();
+  expect(document.querySelector(".host-origin,output")).toBeNull();
+  expect(row?.hasAttribute("data-online")).toBe(false);
 });
 function renderDevice(node: Partial<Node>, mutate = vi.fn(async()=>true)) {
   const state = previewSeed();

@@ -16,7 +16,7 @@ type Pai=HostSnapshot["bots"][number];
 
 export function HostOrigin({id,lang}:Props) {
   const bot=useHostDevices()?.bots.find(b=>b.id===id);
-  if(!useHostBaseline()?.bots.some(b=>b.id===id))return null;
+  if(!api.hosts)return null;
   const zh=lang==="zh";
   const label=!bot ? (zh?"确认中":"Checking") : bot.online ? (zh?"在线":"Online")
     : bot.host_online ? (zh?"暂不可用":"Unavailable") : (zh?"离线":"Offline");

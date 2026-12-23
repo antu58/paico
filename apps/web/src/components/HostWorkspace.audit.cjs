@@ -339,6 +339,7 @@ async function audit(origin,electron) {
     const retryDevice=page.locator(".host-issue button");
     await retryDevice.waitFor();
     assert(await retryDevice.evaluate(b=>b.offsetWidth>=44 && b.offsetHeight>=44));
+    assert.equal(await page.locator(":is(.chat-heading,.titlebar-current-member) .pai-origin").getAttribute("aria-label"),"确认中");
     await shot("web-unknown");
     switchTo("complete");await retryDevice.click();
     await visible(":is(.chat-heading,.titlebar-current-member) .pai-origin[data-online]");
