@@ -29,7 +29,7 @@ extension ChatMessage {
     var canvasCandidate: MessageResource.Item? {
         guard status == "sent", interrupted != true, task_card == nil, secret_export_card == nil,
               question_card == nil, execution_route == nil, source == nil, card_status == nil,
-              engine_switch == nil, !replyQuestion, created_project_id == nil, created_group_id == nil,
+              engine_switch == nil, !replyQuestion,
               (attachment_count ?? 0) == 0, attachments?.isEmpty != false, local_files?.isEmpty != false,
               let card = resource, card.kind == .artifact, let versions = card.versions, versions.count <= 50,
               let item = versions.last, let version = item.version, (1...50).contains(version),

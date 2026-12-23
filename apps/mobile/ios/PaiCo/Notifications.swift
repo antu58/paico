@@ -218,8 +218,9 @@ struct WorkspaceEvent: Decodable, Equatable {
         payload = try Payload(from: c.superDecoder(forKey: .payload), event: type)
     }
 
-    var refreshesProjects: Bool {
-        resource_type == "project" || resource_type == "task" || ["worker.updated", "project.updated", "task.updated", "question.updated"].contains(type)
+    var refreshesTasks: Bool {
+        ["task", "item", "bot"].contains(resource_type) || type.hasPrefix("bot.") ||
+            ["task.updated", "item.updated", "question.updated"].contains(type)
     }
     var refreshesProfile: Bool {
         resource_type == "profile" || type == "profile.updated"

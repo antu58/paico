@@ -32,7 +32,7 @@ enum HostExample {
         ]
         let effective: [String: Any] = ["engine": engine, "source": "host_default"]
         let pai: [String: Any] = [
-            "id": bot, "name": "Robin", "host_node_id": node, "host_online": online, "host_epoch": epoch,
+            "id": bot, "name": "Robin", "kind": "member", "host_node_id": node, "host_online": online, "host_epoch": epoch,
             "online": ready, "availability": online ? (disabled ? "agent_unavailable" : "ready") : "host_offline",
             "chat": NSNull(), "effective_chat": ready ? effective as Any : NSNull()
         ]

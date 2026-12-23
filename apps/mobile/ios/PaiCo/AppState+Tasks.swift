@@ -3,22 +3,7 @@ import NetworkBasePush
 import CryptoKit
 
 extension AppState {
-    func openProjectTask(_ task: ProjectActiveTask) async {
-        guard let id = task.session_id, !id.isEmpty else { return }
-        do {
-            // A workspace row may contain only session metadata. Resolve the
-            // history before selecting the target, just as a search result does.
-            try await prepareSearchTarget(.conversation(botID: task.bot_id, sessionID: id, messageID: nil))
-            let message = conversations.first(where: { $0.id == id })?.realMessages.last { message in
-                message.task_card?.id == task.worker_id ||
-                    message.workerDecision?.worker_id == task.worker_id
-            }
-            searchMessageJump = message.map { .init(sessionID: id, messageID: $0.id) }
-            navigationRequest = Destination(id: task.bot_id, conversation: id)
-        } catch { self.error = error }
-    }
-
-    func openProjectTask(_ task: ProjectTask) async {
+    func openTask(_ task: WorkspaceTask) async {
         guard let botID = task.bot_id, !botID.isEmpty, let sessionID = task.session_id, !sessionID.isEmpty else { return }
         do {
             try await prepareSearchTarget(.conversation(botID: botID, sessionID: sessionID, messageID: nil))
@@ -33,7 +18,7 @@ extension AppState {
         } catch { self.error = error }
     }
 
-    func openProjectActivity(_ activity: ProjectActivity, returningTo source: String? = nil) async {
+    func openTaskActivity(_ activity: TaskActivity, returningTo source: String? = nil) async {
         guard let botID = activity.bot_id, !botID.isEmpty, let sessionID = activity.session_id, !sessionID.isEmpty else { return }
         do {
             try await prepareSearchTarget(.conversation(botID: botID, sessionID: sessionID, messageID: activity.message_id))
@@ -57,48 +42,38 @@ extension AppState {
         } catch { self.error = error }
     }
 
-    func loadProjectTasksHistory(_ projectID: String) async throws -> [ProjectTask] {
-        return try await endpoint.taskHistory(self, projectID: projectID)
-    }
-
-    func loadTaskList(_ filter: ProjectTaskFilter?) async throws -> [ProjectTask] {
+    func loadTaskList(_ filter: TaskFilter?) async throws -> [WorkspaceTask] {
         return try await endpoint.taskList(self, filter: filter)
     }
 
-    func createProjectTask(_ projectID: String?, title: String, description: String, status: String = "planned", requestID: String = UUID().uuidString) async -> String? {
+    func createTask(title: String, description: String, status: String = "planned", requestID: String = UUID().uuidString) async -> String? {
         let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanDescription = description.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanTitle.isEmpty, cleanTitle.unicodeScalars.count <= 120, cleanDescription.unicodeScalars.count <= 8000 else {
-            return preferences.projectTaskError(SkiffError.invalidInput)
+            return preferences.taskError(SkiffError.invalidInput)
         }
-        return await runProjectTaskAction("create:" + (projectID ?? "")) {
-            let task = try await endpoint.createTask(self, projectID: projectID, cleanTitle: cleanTitle, cleanDescription: cleanDescription, status: status, requestID: requestID)
+        return await runTaskAction("create") {
+            let task = try await endpoint.createTask(self, cleanTitle: cleanTitle, cleanDescription: cleanDescription, status: status, requestID: requestID)
             showLocalToast(zh: "任务已新建", en: "Task created", resourceType: "task", resourceID: task.id)
         }
     }
 
-    func linkTask(_ task: ProjectTask, projectID: String?) async -> String? {
-        await runProjectTaskAction(task.id) {
-            try await endpoint.linkTask(self, task: task, projectID: projectID)
-            showLocalToast(zh: "已更新", en: "Updated", resourceType: "task", resourceID: task.id)
-        }
-    }
-    func startProjectTask(_ taskID: String, version: Int? = nil) async -> String? {
-        await runProjectTaskAction(taskID) {
+    func startTask(_ taskID: String, version: Int? = nil) async -> String? {
+        await runTaskAction(taskID) {
             try await endpoint.startTask(self, taskID: taskID, version: version)
             showLocalToast(zh: "任务已开始", en: "Task started", resourceType: "task", resourceID: taskID)
         }
     }
 
-    func completeProjectTask(_ taskID: String, version: Int? = nil) async -> String? {
-        await runProjectTaskAction(taskID) {
+    func completeTask(_ taskID: String, version: Int? = nil) async -> String? {
+        await runTaskAction(taskID) {
             try await endpoint.completeTask(self, taskID: taskID, version: version)
             showLocalToast(zh: "任务已完成", en: "Task completed", resourceType: "task", resourceID: taskID)
         }
     }
 
-    func cancelProjectTask(_ taskID: String, version: Int? = nil) async -> String? {
-        await runProjectTaskAction(taskID) {
+    func cancelTask(_ taskID: String, version: Int? = nil) async -> String? {
+        await runTaskAction(taskID) {
             let hasActiveWorkers = try await endpoint.cancelTask(self, taskID: taskID, version: version)
             if hasActiveWorkers {
                 showLocalToast(
@@ -112,40 +87,39 @@ extension AppState {
         }
     }
 
-    func reopenProjectTask(_ taskID: String, version: Int? = nil, summary: String? = nil) async -> String? {
+    func reopenTask(_ taskID: String, version: Int? = nil, summary: String? = nil) async -> String? {
         guard (summary?.unicodeScalars.count ?? 0) <= 4000 else {
-            return preferences.projectTaskError(SkiffError.invalidInput)
+            return preferences.taskError(SkiffError.invalidInput)
         }
-        return await runProjectTaskAction(taskID) {
+        return await runTaskAction(taskID) {
             try await endpoint.reopenTask(self, taskID: taskID, version: version, summary: summary)
             showLocalToast(zh: "任务已重新打开", en: "Task reopened", resourceType: "task", resourceID: taskID)
         }
     }
 
-    func editProjectTask(_ taskID: String, version: Int? = nil, title: String, summary: String, description: String? = nil, status: String? = nil) async -> String? {
+    func editTask(_ taskID: String, version: Int? = nil, title: String, summary: String, description: String? = nil, status: String? = nil) async -> String? {
         let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanSummary = summary.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanTitle.isEmpty, cleanTitle.unicodeScalars.count <= 120, cleanSummary.unicodeScalars.count <= 4000 else {
-            return preferences.projectTaskError(SkiffError.invalidInput)
+            return preferences.taskError(SkiffError.invalidInput)
         }
-        return await runProjectTaskAction(taskID) {
+        return await runTaskAction(taskID) {
             try await endpoint.editTask(self, taskID: taskID, version: version, cleanTitle: cleanTitle, cleanSummary: cleanSummary, description: description, status: status)
             showLocalToast(zh: "已更新", en: "Updated", resourceType: "task", resourceID: taskID)
         }
     }
 
-    func applyRemoteTask(_ task: ProjectTask, expectedSession: AuthSession?, expectedProjectID: String? = nil,
-                                 expectedID: String? = nil) throws {
+    func applyRemoteTask(_ task: WorkspaceTask, expectedSession: AuthSession?, expectedID: String? = nil) throws {
         guard !preview, session == expectedSession else { throw CancellationError() }
-        guard (expectedID == nil || expectedID == task.id),
-              (expectedProjectID == nil || expectedProjectID == task.project_id),
-              task.project_id == nil || workspace.projects.contains(where: { $0.id == task.project_id }) else { throw SkiffError.invalidResponse }
-        applyProjectTaskMutation(task)
+        guard expectedID == nil || expectedID == task.id else { throw SkiffError.invalidResponse }
+        if let current = workspace.tasks.first(where: { $0.id == task.id }),
+           (current.version ?? 0) > (task.version ?? 0) { return }
+        applyTaskMutation(task)
         // A successful write is authoritative even when the follow-up sync fails.
-        requestSync(workspace: true, transfers: false, refreshProjects: true)
+        requestSync(workspace: true, transfers: false, refreshTasks: true)
     }
 
-    func runProjectTaskAction(_ key: String, operation: () async throws -> Void) async -> String? {
+    func runTaskAction(_ key: String, operation: () async throws -> Void) async -> String? {
         guard !key.isEmpty, !taskActionsInFlight.contains(key) else { return nil }
         taskActionsInFlight.insert(key)
         let expectedSession = session
@@ -161,94 +135,30 @@ extension AppState {
             return preferences.message(SkiffError.expired)
         } catch {
             if case SkiffError.http(409, _) = error, !preview, session == expectedSession {
-                requestSync(workspace: true, transfers: false, refreshProjects: true)
+                requestSync(workspace: true, transfers: false, refreshTasks: true)
             }
-            return preferences.projectTaskError(error)
+            return preferences.taskError(error)
         }
     }
 
-    func applyProjectTaskMutation(_ task: ProjectTask) {
+    func applyTaskMutation(_ task: WorkspaceTask) {
         var next = workspace
-        func replace(_ rows: [ProjectTask], include: Bool) -> [ProjectTask] {
+        func replace(_ rows: [WorkspaceTask], include: Bool) -> [WorkspaceTask] {
             var result = rows.filter { $0.id != task.id }
             if include { result.append(task) }
             return result.sorted {
                 $0.updated_at == $1.updated_at ? $0.id < $1.id : $0.updated_at > $1.updated_at
             }
         }
-        next.tasks = replace(workspace.activeTaskRows, include: task.isActive)
-        for i in next.projects.indices {
-            let project = next.projects[i]
-            if project.id == task.project_id || project.tasks?.contains(where: { $0.id == task.id }) == true {
-                next.projects[i].tasks = replace(workspace.activeTasks(for: project), include: project.id == task.project_id && task.isActive)
-            }
-        }
-        for key in next.projectTaskHistory.keys {
-            next.projectTaskHistory[key]?.removeAll { $0.id == task.id }
-        }
-        let key = task.project_id ?? ""
-        if !task.isActive, preview || next.projectTaskHistory[key] != nil {
-            next.projectTaskHistory[key] = replace(next.projectTaskHistory[key] ?? [], include: true)
+        next.tasks = replace(workspace.tasks, include: task.isActive)
+        if let preview = endpoint as? PreviewRepository {
+            preview.history = replace(preview.history, include: !task.isActive)
         }
         // Publish a single workspace value so the same ID cannot briefly
         // appear in both the active and historical lists across surfaces.
         revision += 1
         workspace = next
-        projectHistoryRevision += 1
-    }
-
-    func loadProjectNodeRelations(_ projectID: String) async {
-        guard !preview, let session, workspace.projects.contains(where: { $0.id == projectID }) else { return }
-        let cursor = workspace.cursor
-        let requestRevision = revision
-        do {
-            let rows = try await repository.projectNodeRelations(projectID)
-            guard !Task.isCancelled, !busy, self.session == session, workspace.cursor == cursor, revision == requestRevision,
-                  let index = workspace.projects.firstIndex(where: { $0.id == projectID }),
-                  workspace.projects[index].node_relations != rows else { return }
-            revision += 1
-            workspace.projects[index].node_relations = rows
-        } catch {
-            // Keep workspace snapshot projection if direct fetch fails.
-        }
-    }
-
-    func saveProjectNodeRelation(projectID: String, nodeID: String, description: String) async -> String? {
-        guard ProjectNodeRelation.isValidPurpose(description) else {
-            return preferences.projectNodeRelationError(SkiffError.invalidInput)
-        }
-        let trimmed = description.trimmingCharacters(in: .whitespacesAndNewlines)
-        let expectedSession = session
-        do {
-            try await endpoint.saveNodeRelation(self, projectID: projectID, nodeID: nodeID, trimmed: trimmed)
-            showLocalToast(zh: "已更新", en: "Updated", resourceType: "project", resourceID: projectID)
-            return nil
-        } catch SkiffError.expired {
-            if let expectedSession { await expireSession(expectedSession) }
-            return preferences.message(SkiffError.expired)
-        } catch {
-            return preferences.projectNodeRelationError(error)
-        }
-    }
-
-    func refreshProjectTasks(_ id: String) async {
-        guard !preview, let session, let before = workspace.projects.first(where: { $0.id == id }) else { return }
-        if workspace.hasStructuredTasks(for: before) {
-            await loadProjectNodeRelations(id)
-            return
-        }
-        let cursor = workspace.cursor
-        let requestRevision = revision
-        do {
-            let tasks = try await repository.projectActiveTasks(id)
-            guard !Task.isCancelled, !busy, self.session == session, workspace.cursor == cursor, revision == requestRevision,
-                  let index = workspace.projects.firstIndex(where: { $0.id == id }),
-                  workspace.projects[index].active_tasks == before.active_tasks, before.active_tasks != tasks else { return }
-            revision += 1
-            workspace.projects[index].active_tasks = tasks
-        } catch {
-            // Keep the workspace projection available when the detail request fails.
-        }
+        taskRevision += 1
     }
 
     func answerTask(_ message: ChatMessage, decision: String, cancel: Bool) async -> Bool {
@@ -257,7 +167,7 @@ extension AppState {
                   let task = card.task_id, let version = card.version else { throw SkiffError.invalidInput }
             let fields = try message.decisionFields(["status": cancel ? "canceled" : "done", "decision": decision, "expected_version": version])
             try await endpoint.answerTask(self, task: task, fields: fields)
-            try await reload()
+            try await reload(refreshTasks: true)
         }
     }
 }

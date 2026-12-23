@@ -3,7 +3,7 @@ import Foundation
 extension AppState {
     // One request supplies both the host snapshot and the existing workspace.
     // The host cursor cannot advance if the conversation projection is invalid.
-    func loadWorkspace(from previous: Workspace, refreshNodes: Bool = false, refreshProjects: Bool = false,
+    func loadWorkspace(from previous: Workspace, refreshNodes: Bool = false, refreshTasks: Bool = false,
                        refreshProfile: Bool = false,
                        sessionIDs: Set<String> = []) async throws -> Workspace {
         guard let hosts, let account = previous.account, let owner = hosts.account, account.user_id == owner.userID,
@@ -21,7 +21,7 @@ extension AppState {
         }) { path in
             var request = path
             if path.contains("/delta?") {
-                let extra = [refreshProfile ? "profile" : nil, refreshProjects ? "projects" : nil].compactMap { $0 }
+                let extra = [refreshProfile ? "profile" : nil, refreshTasks ? "tasks" : nil].compactMap { $0 }
                 if !extra.isEmpty {
                     if let domains = request.range(of: "domains=") {
                         request.insert(contentsOf: extra.joined(separator: ",") + ",", at: domains.upperBound)

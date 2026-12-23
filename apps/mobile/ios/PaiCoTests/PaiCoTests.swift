@@ -902,7 +902,7 @@ final class ChatReplyTests: XCTestCase {
                 reads += 1
                 XCTAssertEqual(request.httpMethod, "GET")
                 XCTAssertEqual(query(request.url?.query ?? "")["session_ids"], "s")
-                XCTAssertTrue(request.url?.query?.contains("domains=projects") == true)
+                XCTAssertTrue(request.url?.query?.contains("domains=tasks") == true)
                 return (200, MockProtocol.json(["host_schema_version": 1, "cursor": "b", "sessions": []]))
             }
             XCTAssertEqual(request.url?.path, "/api/v1/bots/\(HostExample.bot)/chat")
@@ -943,14 +943,14 @@ final class ChatReplyTests: XCTestCase {
         XCTAssertNil(state.replyDrafts["s"])
         XCTAssertTrue(state.conversations[0].messages[0].awaitingReply)
         XCTAssertEqual(state.conversations[0].messages.filter(\.user).count, 1)
-        XCTAssertTrue(state.pendingProjects && state.pendingSessions.contains("s"))
+        XCTAssertTrue(state.pendingTasks && state.pendingSessions.contains("s"))
     }
 
     func testVersionBoundaries() async throws {
         for version in [nil, 0, -1] as [Int?] {
             let state = try await fixture(version: version)
             XCTAssertNil(begin(state))
-            XCTAssertTrue(state.pendingProjects && state.pendingSessions.contains("s"))
+            XCTAssertTrue(state.pendingTasks && state.pendingSessions.contains("s"))
             XCTAssertEqual(state.draftText(for: "s"), "Noon")
         }
         let state = try await fixture()
@@ -981,7 +981,7 @@ final class ChatReplyTests: XCTestCase {
             let ok = await state.deliver(send)
             XCTAssertFalse(ok)
             XCTAssertEqual(posts, 1)
-            XCTAssertTrue(state.pendingProjects && state.pendingSessions.contains("s"))
+            XCTAssertTrue(state.pendingTasks && state.pendingSessions.contains("s"))
             XCTAssertEqual(state.draftText(for: "s"), "Noon")
             XCTAssertEqual(state.replyDrafts["s"], send.reply)
             XCTAssertTrue(state.conversations[0].needs_you)
@@ -1255,8 +1255,7 @@ final class MobileExperienceTests: XCTestCase {
             case "/api/me": return (200, MockProtocol.json(["subject": subject, "user_id": subject]))
             case "/api/v1/nodes/register-device": return (201, Data())
             case "/api/v1/workspace", "/api/v1/workspace/delta":
-                return (200, HostExample.workspace(["cursor": "same", "bots": members, "tasks": [], "projects": [], "groups": [],
-                    "skills": [], "workers": [], "connectors": [], "sessions": sessions,
+                return (200, HostExample.workspace(["cursor": "same", "bots": members, "tasks": [], "skills": [], "workers": [], "connectors": [], "sessions": sessions,
                     "nodes": [["node_id": localID, "name": "Device", "online": true, "engines": []]]]))
             case "/api/v1/workspace/streams": return (200, MockProtocol.json(["streams": []]))
             case "/api/v1/bots/\(HostExample.bot)/sessions": return (200, MockProtocol.json(["items": Array(sessions.prefix(2))]))
@@ -1385,8 +1384,7 @@ final class MobileExperienceTests: XCTestCase {
             case "/api/v1/nodes/register-device": return (201, Data())
             case "/api/v1/workspace", "/api/v1/workspace/delta":
                 let member = ["id": HostExample.bot, "name": "Pai", "persona": "", "model": "", "thinking": "", "default_engine": ""]
-                return (200, HostExample.workspace(["cursor": "same", "bots": [member], "tasks": [], "projects": [], "groups": [],
-                    "skills": [], "workers": [], "connectors": [], "sessions": [["id": "s", "bot_id": HostExample.bot, "unread_count": 1]],
+                return (200, HostExample.workspace(["cursor": "same", "bots": [member], "tasks": [], "skills": [], "workers": [], "connectors": [], "sessions": [["id": "s", "bot_id": HostExample.bot, "unread_count": 1]],
                     "nodes": [["node_id": localID, "name": "Device", "online": true, "engines": []]]]))
             case "/api/v1/workspace/streams": return (200, MockProtocol.json(["streams": []]))
             case "/api/v1/sessions/s/read":
@@ -1898,7 +1896,7 @@ final class PaiCoTests: XCTestCase {
             window.overrideUserInterfaceStyle = dark ? .dark : .light
             prefs.language = dark ? .en : .zh
             let id = try XCTUnwrap(app.newChat(bot.id))
-            let text = prefs.text("帮我整理本周的项目进展", "Summarize this week’s project updates")
+            let text = prefs.text("帮我整理本周的工作进展", "Summarize this week’s updates")
             app.setDraftText(text, sessionID: id)
             let turn = try XCTUnwrap(app.beginSend(bot: bot, conversation: id, message: text, dispatch: false, agent: nil))
             XCTAssertEqual(app.draftText(for: id), "")
@@ -2533,7 +2531,7 @@ final class PaiCoTests: XCTestCase {
                 let bot = try JSONSerialization.jsonObject(with: JSONEncoder().encode(owner))
                 var payload: [String: Any] = ["bots": [bot], "nodes": [["node_id": localID, "name":"Phone", "online":true, "engines":[]]],
                                                "sessions": [["bot_id":HostExample.bot,"id":"s","connector_kind":"webhook","title":"History"]]]
-                for key in ["projects","groups","tasks","skills","workers","connectors"] { payload[key] = [] }
+                for key in ["tasks","skills","workers","connectors"] { payload[key] = [] }
                 return (200, HostExample.workspace(payload))
             case base where req.httpMethod == "GET": return (200, MockProtocol.json([wire]))
             case base:
@@ -2604,7 +2602,7 @@ final class PaiCoTests: XCTestCase {
                                             status:current, config:.init(bot_id:"account", has_secret:true))]
                 var snapshot: [String:Any] = ["bots":try JSONSerialization.jsonObject(with: JSONEncoder().encode([bot])),
                                                "nodes":[["node_id":localID,"name":"Phone","online":true,"engines":[]]]]
-                for key in ["tasks","projects","groups","skills","workers","sessions","connectors"] { snapshot[key] = [] }
+                for key in ["tasks","skills","workers","sessions","connectors"] { snapshot[key] = [] }
                 return (200, HostExample.workspace(snapshot))
             default: XCTFail("Unexpected request: " + (request.url?.path ?? "")); return (500, Data())
             }
@@ -3089,7 +3087,7 @@ final class PaiCoTests: XCTestCase {
                     "sessions": try raw([chat]), "schedules": try raw([task]),
                     "schedule_limits": ["max_active": 7, "min_interval_hours": 12]
                 ]
-                for key in ["tasks", "projects", "groups", "skills", "workers", "connectors"] { snapshot[key] = [] }
+                for key in ["tasks", "skills", "workers", "connectors"] { snapshot[key] = [] }
                 return (200, HostExample.workspace(snapshot))
             case ("PATCH", "/api/v1/schedules/" + task.id):
                 let data = try JSONSerialization.jsonObject(with: body(request)) as? [String: Bool]
@@ -3148,7 +3146,7 @@ final class PaiCoTests: XCTestCase {
             case "/notifications/stream": return (503, Data()) // No ready/reconnect snapshot can mask the domain event.
             case "/api/v1/workspace", "/api/v1/workspace/delta":
                 var payload: [String: Any] = ["nodes": [["node_id": nodeID, "name": "Local", "online": true, "engines": []]]]
-                for key in ["bots", "tasks", "projects", "groups", "skills", "workers", "sessions", "connectors"] { payload[key] = [] }
+                for key in ["bots", "tasks", "skills", "workers", "sessions", "connectors"] { payload[key] = [] }
                 let current = lock.withLock { snapshotCount += 1; return schedules }
                 payload["schedules"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(current))
                 return (200, HostExample.workspace(payload))
@@ -3362,7 +3360,7 @@ final class PaiCoTests: XCTestCase {
             case "/api/v1/nodes/register-device": return (201, Data())
             case "/api/v1/workspace", "/api/v1/workspace/delta":
                 var payload: [String: Any] = ["nodes": [["node_id": localID, "name": "Isolated device", "online": true, "engines": []]]]
-                for name in ["bots", "projects", "groups", "tasks", "skills", "workers", "sessions", "connectors"] { payload[name] = [] }
+                for name in ["bots", "tasks", "skills", "workers", "sessions", "connectors"] { payload[name] = [] }
                 return (200, HostExample.workspace(payload))
             case "/api/v1/transfers": return (200, MockProtocol.json([]))
             default: XCTFail("Unexpected path: \(path)"); return (500, Data())
@@ -3680,7 +3678,7 @@ final class PaiCoTests: XCTestCase {
             case "/api/v1/workspace":
                 let member = ["id": HostExample.bot,"name": "Bot","persona": "","model": "","thinking": "","default_engine": ""]
                 let sessions = ["s", "second"].map { ["id": $0,"bot_id": HostExample.bot] }
-                return (200, HostExample.workspace(["cursor": "same","bots": [member],"tasks": [],"projects": [],"groups": [],"skills": [],
+                return (200, HostExample.workspace(["cursor": "same","bots": [member],"tasks": [],"skills": [],
                                                "workers": [],"connectors": [],"sessions": sessions,
                                                "nodes": [["node_id":localID,"name":"Device","online":true,"engines":[]]]]))
             case "/api/v1/bots/\(HostExample.bot)/chat":
@@ -3766,7 +3764,7 @@ final class PaiCoTests: XCTestCase {
                                                   ["id": "worker-wait","bot_id": HostExample.other,"status": "running","needs_you": true,
                                                    "workers": [["id": "waiting-worker","status": "waiting_user"]]]]
                 return (200, HostExample.workspace(["cursor": "before","bots": members,"sessions": sessions,"collaborations": [collaboration],
-                                                "tasks": [],"projects": [],"groups": [],"skills": [],"workers": [],"connectors": [],
+                                                "tasks": [],"skills": [],"workers": [],"connectors": [],
                                                 "nodes": [["node_id": localID, "name": "Device", "online": true, "engines": []]]]))
             case "/api/v1/collaborations/job/cancel":
                 XCTAssertEqual(request.httpMethod, "POST")
@@ -3807,10 +3805,10 @@ final class PaiCoTests: XCTestCase {
         route.execution_route = .init(status: "ready", message: "Select a device")
         let linked = card("item-decision","linked")
         conversation.messages = [card("item-decision","first"), route,
-                                 card("item-decision","project"), linked, card("retired","unknown"), ChatMessage(user: true, content: "Progress?")]
+                                 card("item-decision","task"), linked, card("retired","unknown"), ChatMessage(user: true, content: "Progress?")]
         XCTAssertFalse(conversation.messages[4].pendingCard)
         XCTAssertEqual(conversation.pendingCard?.id, "linked")
-        XCTAssertEqual(conversation.attentionEntries(collaborations: []).map(\.id), ["first","route","project","linked"])
+        XCTAssertEqual(conversation.attentionEntries(collaborations: []).map(\.id), ["first","route","task","linked"])
         conversation.messages[2].card_status = "confirmed"
         XCTAssertEqual(conversation.attentionEntries(collaborations: []).map(\.id), ["first","route","linked"])
     }
@@ -4005,7 +4003,7 @@ final class PaiCoTests: XCTestCase {
             case ("GET", "/api/v1/transfers"): return (200, MockProtocol.json([]))
             case ("GET", "/api/v1/workspace"), ("GET", "/api/v1/workspace/delta"):
                 var payload: [String: Any] = ["bots": try raw([Bot(id: HostExample.bot, name: "Member")]), "nodes": nodes, "notifications": try raw([notice])]
-                for name in ["tasks", "projects", "groups", "skills", "workers", "sessions", "connectors"] { payload[name] = [] }
+                for name in ["tasks", "skills", "workers", "sessions", "connectors"] { payload[name] = [] }
                 return (200, HostExample.workspace(payload))
             case ("GET", "/api/v1/notifications"):
                 XCTAssertEqual(request.url?.query, "status=pending")
@@ -4204,7 +4202,7 @@ final class PaiCoTests: XCTestCase {
                 let member: [String: Any] = ["id": HostExample.bot, "name": "Member", "persona": "", "model": "", "thinking": "", "default_node_id": NSNull(), "default_engine": ""]
                 let raw = try JSONSerialization.jsonObject(with: JSONEncoder().encode(sessions))
                 var payload: [String: Any] = ["bots": [member], "nodes": nodes, "sessions": raw]
-                for name in ["projects", "groups", "tasks", "skills", "workers", "connectors"] { payload[name] = [] }
+                for name in ["tasks", "skills", "workers", "connectors"] { payload[name] = [] }
                 return (200, HostExample.workspace(payload))
             default: XCTFail("Closing a tab must not issue a server mutation: \(request.url?.path ?? "")"); return (500, Data())
             }
@@ -4343,8 +4341,8 @@ final class PaiCoTests: XCTestCase {
         let app = AppState(preferences: Preferences(defaults: storage.defaults), store: MemoryStore(), storage: storage)
         await app.startPreview()
         let secretary = try XCTUnwrap(app.workspace.secretary)
-        let hidden = Skill(id: "internal", name: "project-bootstrap", description: "Create projects", builtin: true)
-        let first = Skill(id: "first", name: "project-bootstrap", description: "Research independently")
+        let hidden = Skill(id: "internal", name: "internal-sample", description: "Internal", builtin: true)
+        let first = Skill(id: "first", name: "internal-sample", description: "Research independently")
         let second = Skill(id: "second", name: "Review", description: "Research findings")
         let third = Skill(id: "third", name: "Release notes", description: "Summarize changes")
         for skill in [first, second, third] {
@@ -4474,7 +4472,7 @@ final class PaiCoTests: XCTestCase {
         let store = MemoryStore()
         store.session = .init(token: "fixture", email: "fixture@example.test", expiresAt: .distantFuture, origin: gateway.origin)
         let localID = DeviceIdentity.id(installation: p.installationID, origin: gateway.origin, subject: "fixture")
-        let hidden = Skill(id: "hidden", name: "project-bootstrap", builtin: true, content: "# Internal")
+        let hidden = Skill(id: "hidden", name: "internal-sample", builtin: true, content: "# Internal")
         let ref = SkillReference(path: "references/guide + 中文.md", size: 5, hash: "hash")
         let manual = Skill(id: "manual", name: "Design", content: "# Unrelated")
         var personal: Skill?
@@ -4501,9 +4499,9 @@ final class PaiCoTests: XCTestCase {
             case ("GET", "/api/v1/nodes"): return (200, MockProtocol.json(nodes))
             case ("GET", "/api/v1/transfers"): return (200, MockProtocol.json([]))
             case ("GET", "/api/v1/workspace"), ("GET", "/api/v1/workspace/delta"):
-                let bot = Bot(id: HostExample.bot, name: "Secretary", kind: "secretary", skill_ids: [hidden.id])
+                let bot = Bot(id: HostExample.bot, name: "Secretary", kind: .secretary, skill_ids: [hidden.id])
                 var payload: [String: Any] = ["bots": try raw([bot]), "nodes": nodes, "skills": try raw([hidden, manual] + [personal].compactMap { $0 })]
-                for key in ["projects", "groups", "tasks", "workers", "sessions", "connectors"] { payload[key] = [] }
+                for key in ["tasks", "workers", "sessions", "connectors"] { payload[key] = [] }
                 return (200, HostExample.workspace(payload))
             case ("GET", "/api/v1/recommended-skills"):
                 calls.append("list")
@@ -4748,7 +4746,7 @@ final class PaiCoTests: XCTestCase {
         await app.startPreview()
         let bot = try XCTUnwrap(app.workspace.secretary)
         let ordinary = try XCTUnwrap(app.workspace.bots.first { !$0.protected })
-        let required = Skill(id: "personal", name: "project-bootstrap", description: "识别建项意图并协助确认")
+        let required = Skill(id: "personal", name: "internal-sample", description: "记录会议摘要")
         let optional = Skill(id: "review", name: "报告审阅", description: "核对报告和交付内容")
         for skill in [required, optional] {
             let saved = await app.saveSkill(skill, content: "# Skill", source: "")
@@ -4965,7 +4963,7 @@ final class PaiCoTests: XCTestCase {
                 var payload: [String: Any] = ["nodes": nodes]
                 payload["schedules"] = sentEvent ? scheduleJSON : []
                 payload["schedule_limits"] = ["max_active": 20, "min_interval_hours": 12]
-                for name in ["bots", "projects", "groups", "tasks", "skills", "workers", "sessions", "connectors"] { payload[name] = [] }
+                for name in ["bots", "tasks", "skills", "workers", "sessions", "connectors"] { payload[name] = [] }
                 return (200, HostExample.workspace(payload))
             case "/api/v1/transfers": return (200, MockProtocol.json([]))
             case "/api/v1/workspace/streams": return (200, MockProtocol.json(["streams": []]))
@@ -5078,8 +5076,7 @@ final class PaiCoTests: XCTestCase {
         try await snapshot("Linear - Chat - Dark") { BotChat(bot: bot, requestedSession: conversation.id) }
         try await snapshot("Linear - Chat - Light", style: .light) { BotChat(bot: bot, requestedSession: conversation.id) }
         try await snapshot("Linear - Pai sidebar") { WorkspaceList(area: .bots) }
-        try await snapshot("Linear - Project bootstrap") { ProjectBootstrapEditor(onSaved: {}) }
-        try await snapshot("Linear - Group bootstrap", style: .light) { GroupBootstrapEditor(onSaved: {}) }
+        try await snapshot("Linear - New task") { NewTaskView() }
         try await snapshot("Linear - Desktop CLI agents") { NodeDetail(node: desktop) }
         try await snapshot("Linear - Markdown code block") {
             ScrollView {
@@ -5111,9 +5108,9 @@ final class PaiCoTests: XCTestCase {
                 try await snapshot("Clean skill " + suffix, style: style) { SkillDetailView(skill: skill, content: app.workspace.skillContent[skill.id] ?? "") }
                 try await snapshot("Clean terminal " + suffix, style: style) { TerminalView(node: desktop) }
                 try await snapshot("Clean remote desktop " + suffix, style: style) { RemoteDesktopView(node: desktop) }
-                try await snapshot("Stage2 project grid " + suffix, style: style, embedNavigation: false) { Workbench(initialArea: .projects) }
+                try await snapshot("Stage2 tasks " + suffix, style: style, embedNavigation: false) { Workbench(initialArea: .tasks) }
                 try await snapshot("Stage2 member information " + suffix, style: style) { BotPanel(bot: member, selectedSession: nil, choose: { _ in }, initialInformation: true).navigationTitle(member.name) }
-                try await snapshot("Stage2 project details " + suffix, style: style) { ProjectEditor(project: app.workspace.projects[0]) }
+                if let task = app.workspace.tasks.first { try await snapshot("Stage2 task details " + suffix, style: style) { TaskDetail(initial: task) } }
                 try await snapshot("Audit worker and retry " + suffix, style: style) {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 12) {
@@ -5400,7 +5397,7 @@ final class PaiCoTests: XCTestCase {
                 ]]
                 let local: [String: Any] = ["node_id": localID, "name": "Local", "online": true, "engines": []]
                 var payload: [String: Any] = ["nodes": [node, local]]
-                for name in ["bots", "projects", "groups", "tasks", "skills", "workers", "sessions", "connectors"] { payload[name] = [] }
+                for name in ["bots", "tasks", "skills", "workers", "sessions", "connectors"] { payload[name] = [] }
                 return (200, HostExample.workspace(payload))
             case "/api/v1/transfers": return (200, MockProtocol.json([]))
             case "/api/v1/nodes/mac":
@@ -5513,7 +5510,7 @@ final class PaiCoTests: XCTestCase {
                 let bot: [String: Any] = ["id": HostExample.bot, "name": "Bot", "persona": "", "model": "", "thinking": "", "default_node_id": "mac", "default_engine": "", "last_node_id": "mac", "last_engine": "gemini", "worker_model": "", "worker_thinking": "low"]
                 let session: [String: Any] = ["id": "session", "bot_id": HostExample.bot, "title": "Task", "status": "idle", "unread_count": 0, "has_unread": false, "needs_you": !handled, "messages": messages]
                 var payload: [String: Any] = ["bots": [bot], "sessions": [session], "nodes": [["node_id": localID, "name": "Local", "online": true, "engines": [], "device_type": "ios", "supports_agents": false], ["node_id": "mac", "name": "Mac", "online": true, "engines": ["codex"], "supports_agents": true, "device_type": "desktop"]]]
-                for name in ["projects", "groups", "tasks", "skills", "workers", "connectors"] { payload[name] = [] }
+                for name in ["tasks", "skills", "workers", "connectors"] { payload[name] = [] }
                 return (200, HostExample.workspace(payload))
             case "/api/v1/transfers": return (200, MockProtocol.json([]))
             case "/api/v1/sessions/session/execution":
@@ -5579,7 +5576,7 @@ final class PaiCoTests: XCTestCase {
         XCTAssertTrue(browser.visible)
         XCTAssertFalse(browser.canTransfer || browser.canDesktop || browser.canTerminal || browser.supportsAgents)
         var w = Workspace(); w.nodes = [browser]
-        XCTAssertTrue(w.projectNodes.isEmpty)
+        XCTAssertTrue(w.agentChoices.isEmpty)
         XCTAssertTrue(w.agentChoices.isEmpty)
         browser.online = false; w.nodes = [browser]
         XCTAssertTrue(w.visibleNodes.isEmpty)
@@ -6262,7 +6259,7 @@ final class PaiCoTests: XCTestCase {
             case "/api/v1/nodes": return (200, MockProtocol.json([full, old, partial]))
             case "/api/v1/workspace":
                 var snapshot: [String: Any] = ["nodes": [full, old, partial]]
-                for name in ["bots", "projects", "groups", "tasks", "skills", "workers", "sessions", "connectors"] { snapshot[name] = [] }
+                for name in ["bots", "tasks", "skills", "workers", "sessions", "connectors"] { snapshot[name] = [] }
                 return (200, MockProtocol.json(snapshot))
             default: XCTFail("Unexpected path: \(request.url?.path ?? "")"); return (500, Data())
             }
@@ -6431,8 +6428,6 @@ final class PaiCoTests: XCTestCase {
         let decoded = try JSONDecoder().decode(Bot.self, from: json)
         XCTAssertTrue(decoded.protected)
         XCTAssertNil(decoded.fields["persona"])
-        let project = try JSONDecoder().decode(Project.self, from: MockProtocol.json(["id": "p", "name": "Project", "description": "", "group_id": NSNull()]))
-        XCTAssertNil(project.group_id)
         let page = try JSONDecoder().decode(ItemsPage<Conversation>.self, from: MockProtocol.json(["items": [
             ["id": "s", "bot_id": "b", "title": "Hi", "status": "idle", "unread_count": 2, "has_unread": false, "last_message_at": "2026-12-05T12:00:00Z"]
         ]]))
@@ -6480,7 +6475,7 @@ final class PaiCoTests: XCTestCase {
         XCTAssertEqual(NewPaiDelegation.message("  Design assistant  ", chinese: false),
                        "Please create a new Pai for me and write a clear self-identity and introduction based on this description:\n\nDesign assistant")
         var workspace = Workspace()
-        workspace.bots = [Bot(id: "ella", name: "Ella", kind: "secretary")]
+        workspace.bots = [Bot(id: "ella", name: "Ella", kind: .secretary)]
         XCTAssertEqual(workspace.secretary?.id, "ella")
     }
     @MainActor func testNewPaiDelegationUsesEllaChatAdmissionNotBotPost() async throws {
@@ -6494,7 +6489,7 @@ final class PaiCoTests: XCTestCase {
         let lock = NSLock()
         var sent: [String: Any] = [:]
         var row: [String: Any] = [:]
-        let ella = Bot(id: HostExample.bot, name: "Ella", kind: "secretary")
+        let ella = Bot(id: HostExample.bot, name: "Ella", kind: .secretary)
         MockProtocol.respond = { request in
             switch request.url?.path {
             case "/api/me": return (200, MockProtocol.json(["subject": account, "user_id": account]))
@@ -6502,7 +6497,7 @@ final class PaiCoTests: XCTestCase {
             case "/api/v1/transfers": return (200, MockProtocol.json([]))
             case "/api/v1/workspace":
                 let bots = try JSONSerialization.jsonObject(with: JSONEncoder().encode([ella]))
-                return (200, HostExample.workspace(["cursor": "c1", "bots": bots, "tasks": [], "projects": [], "groups": [], "skills": [], "workers": [], "sessions": [], "nodes": [["node_id": localID, "name": "Device", "online": true, "engines": []]]]))
+                return (200, HostExample.workspace(["cursor": "c1", "bots": bots, "tasks": [], "skills": [], "workers": [], "sessions": [], "nodes": [["node_id": localID, "name": "Device", "online": true, "engines": []]]]))
             case "/api/v1/workspace/delta":
                 return lock.withLock {
                     (200, MockProtocol.json(["host_schema_version": 1, "cursor": "c2", "session_ids": [row["id"]].compactMap { $0 }, "sessions": row.isEmpty ? [] : [row]]))
@@ -6540,7 +6535,7 @@ final class PaiCoTests: XCTestCase {
         XCTAssertEqual(app.conversations.first { $0.id == id }?.botID, ella.id)
         XCTAssertEqual(app.workspace.bots.map(\.id), [ella.id])
     }
-    @MainActor func testIndependentMemberAndSharedProjectLifecycle() async throws {
+    @MainActor func testIndependentMemberAndTaskLifecycle() async throws {
         let key = "skiff.shared.tests." + UUID().uuidString
         let defaults = UserDefaults(suiteName: key)!
         defer { defaults.removePersistentDomain(forName: key) }
@@ -6560,22 +6555,10 @@ final class PaiCoTests: XCTestCase {
         XCTAssertEqual(app.newChatDraft(for: session)?.botID, member.id)
         XCTAssertFalse(app.conversations.contains { $0.id == session })
         let before = app.workspace.bots.count
-        let first = await app.createProject(name: "First project", description: "Delivery", context: "# Shared"); XCTAssertTrue(first)
-        let project = try XCTUnwrap(app.workspace.projects.first { $0.name == "First project" })
-        XCTAssertTrue(app.workspace.activeTasks(for: project).isEmpty)
+        let first = await app.createTask(title: "First task", description: "Delivery")
+        XCTAssertNil(first)
+        XCTAssertNil(app.workspace.tasks.first?.bot_id)
         XCTAssertEqual(app.workspace.bots.count, before)
-        XCTAssertEqual(project.context_note, "# Shared")
-        var updated = project; updated.name = "Renamed"; updated.context_note = "# Updated"
-        let saved = await app.saveProject(updated); XCTAssertTrue(saved)
-        XCTAssertEqual(app.workspace.projects.first { $0.id == project.id }?.code, project.code)
-        XCTAssertEqual(app.workspace.projects.first { $0.id == project.id }?.context_note, "# Updated")
-        let groupCreated = await app.createGroup(name: "", description: "", projects: [project.id]); XCTAssertTrue(groupCreated)
-        let group = try XCTUnwrap(app.workspace.groups.first { $0.project_ids?.contains(project.id) == true })
-        XCTAssertTrue(group.code?.hasPrefix("PG-") == true)
-        XCTAssertFalse(ProjectCardData.mixed(app.workspace).contains { $0.id == project.id })
-        let dissolved = await app.dissolveGroup(group); XCTAssertTrue(dissolved)
-        XCTAssertTrue(ProjectCardData.mixed(app.workspace).contains { $0.id == project.id })
-        let deleted = await app.deleteProject(project); XCTAssertTrue(deleted)
         XCTAssertTrue(app.workspace.bots.contains { $0.id == member.id })
         XCTAssertEqual(app.newChatDraft(for: session)?.botID, member.id)
         let removed = await app.deleteBot(member); XCTAssertTrue(removed)
@@ -6747,8 +6730,8 @@ final class PaiCoTests: XCTestCase {
                 capture("member skill picker", suffix: suffix)
                 try await show(NotificationCenterSheet(), style: style)
                 capture("notifications", suffix: suffix)
-                for area in [Area.skills, .nodes, .projects, .schedules] {
-                    if tablet || area == .nodes || area == .projects {
+                for area in [Area.skills, .nodes, .schedules] {
+                    if tablet || area == .nodes {
                         try await show(Workbench(initialArea: area), style: style)
                     } else if area == .schedules {
                         try await show(NavigationStack { SchedulesView() }, style: style)
@@ -6757,11 +6740,6 @@ final class PaiCoTests: XCTestCase {
                     }
                     capture(area.rawValue, suffix: suffix)
                 }
-                let created = await app.createGroup(name: p.text("空项目组", "Empty group"), description: "", projects: [])
-                XCTAssertTrue(created)
-                let group = try XCTUnwrap(app.workspace.groups.first)
-                try await show(NavigationStack { GroupEditor(group: group) }, style: style)
-                capture("group", suffix: suffix)
                 let newSession = await app.newConversation(bot.id)
                 let sessionID = try XCTUnwrap(newSession)
                 try await show(NavigationStack { BotChat(bot: bot, requestedSession: sessionID) }, style: style)
@@ -6799,7 +6777,7 @@ final class PaiCoTests: XCTestCase {
         let running = try XCTUnwrap(runningResult)
         let unreadResult = await app.newConversation(second.id)
         let completedUnread = try XCTUnwrap(unreadResult)
-        let runningSent = await app.send(bot: first, conversation: running, message: "项目进展", dispatch: false, agent: nil)
+        let runningSent = await app.send(bot: first, conversation: running, message: "工作进展", dispatch: false, agent: nil)
         let unreadSent = await app.send(bot: second, conversation: completedUnread, message: "发布清单", dispatch: false, agent: nil)
         let readResult = await app.newConversation(second.id)
         let completedRead = try XCTUnwrap(readResult)
@@ -7194,7 +7172,7 @@ final class PaiCoTests: XCTestCase {
                 let node: [String: Any] = ["node_id": "desk", "name": "Mac", "alias": alias, "online": true, "engines": ["codex"], "device_type": "desktop", "default_worker_engine": "codex"]
                 let local: [String: Any] = ["node_id": localID, "name": "Local", "online": true, "engines": []]
                 var payload: [String: Any] = ["nodes": [node, local]]
-                for name in ["bots", "projects", "groups", "tasks", "skills", "workers", "sessions", "connectors"] { payload[name] = [] }
+                for name in ["bots", "tasks", "skills", "workers", "sessions", "connectors"] { payload[name] = [] }
                 return (200, HostExample.workspace(payload))
             case ("GET", "/api/v1/transfers"): return (200, MockProtocol.json([]))
             case ("PATCH", "/api/v1/nodes/desk"):
@@ -7395,53 +7373,9 @@ final class PaiCoTests: XCTestCase {
         let updated = await app.answerTask(message, decision: "Confirmed", cancel: false)
         XCTAssertTrue(updated)
         XCTAssertNil(app.conversations.first { $0.id == seeded.id }?.pendingCard)
-        let project = try XCTUnwrap(app.workspace.projects.first)
-        let saved = await app.saveProject(project)
-        XCTAssertTrue(saved)
         await app.signOut()
         XCTAssertFalse(app.signedIn)
         XCTAssertTrue(app.conversations.isEmpty)
-    }
-    @MainActor func testProjectAndGroupWriteFields() async throws {
-        let storage = SkiffStorage(mode: .isolatedFresh)
-        let store = MemoryStore()
-        store.session = .init(token: "fixture", email: "fixture@example.test", expiresAt: .distantFuture, origin: Gateway.local)
-        let app = AppState(preferences: Preferences(defaults: storage.defaults),
-                           gateway: try Gateway(Gateway.local, clientID: Gateway.localClientID),
-                           store: store, transport: MockProtocol.session(), storage: storage)
-        _ = try await app.auth.restore()
-        var paths = [String]()
-        MockProtocol.respond = { request in
-            let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: body(request)) as? [String: Any])
-            let path = try XCTUnwrap(request.url?.path)
-            paths.append(path)
-            if path == "/api/v1/projects" {
-                XCTAssertEqual(request.httpMethod, "POST")
-                XCTAssertEqual(fields as? [String: String], ["name": "P", "description": "Plan", "context_note": "Note", "group_id": "g"])
-                return (201, MockProtocol.json(["id": "p", "name": "P", "description": "Plan", "group_id": "g"]))
-            }
-            if path == "/api/v1/project-groups" {
-                XCTAssertEqual(request.httpMethod, "POST")
-                XCTAssertEqual(Set(fields.keys), ["name", "description", "context_note", "project_ids"])
-                XCTAssertEqual(fields["project_ids"] as? [String], ["p"])
-                return (201, MockProtocol.json(["id": "g", "name": "Group", "description": "Team"]))
-            }
-            XCTAssertEqual(request.httpMethod, "PATCH")
-            XCTAssertEqual(fields as? [String: String], ["context_note": "Changed"])
-            return (204, Data())
-        }
-        defer { MockProtocol.respond = nil }
-        app.workspace.account = .init(subject: "fixture", user_id: "owner")
-        let repo = app.endpoint
-        try await repo.createGroup(app, name: "Group", description: "Team", projects: ["p"], context: "")
-        try await repo.createProject(app, name: "P", description: "Plan", context: "Note", groupID: "g")
-        let group = GroupRecord(id: "g", name: "Group", context_note: "Changed")
-        let project = Project(id: "p", name: "P", context_note: "Changed")
-        try await repo.saveGroup(app, group: group, baseline: nil, old: group)
-        try await repo.saveProject(app, project: project, baseline: nil, old: project)
-        try await repo.saveGroup(app, group: group, baseline: .init(id: "g", name: "Group"), old: group)
-        try await repo.saveProject(app, project: project, baseline: .init(id: "p", name: "P"), old: project)
-        XCTAssertEqual(paths, ["/api/v1/project-groups", "/api/v1/projects", "/api/v1/project-groups/g", "/api/v1/projects/p"])
     }
     @MainActor func testWorkerDecisionConfirmationWireAndExpiredCard() async throws {
         let key = "skiff.worker-decision." + UUID().uuidString
@@ -7464,7 +7398,7 @@ final class PaiCoTests: XCTestCase {
                 let raw = try JSONSerialization.jsonObject(with: JSONEncoder().encode(decision))
                 let message: [String: Any] = ["id": "message", "role": "assistant", "content": "", "question_card": ["kind": "worker-decision", "worker_decision": raw, "task_id": "task", "activity_id": "message"], "card_status": cardStatus as Any? ?? NSNull()]
                 var payload: [String: Any] = ["bots": [member], "nodes": [["node_id": localID, "name": "Device", "online": true, "engines": []]], "sessions": [["id": "session", "bot_id": HostExample.bot, "needs_you": cardStatus == nil, "messages": [message]]]]
-                for name in ["projects", "groups", "tasks", "skills", "workers", "connectors"] { payload[name] = [] }
+                for name in ["tasks", "skills", "workers", "connectors"] { payload[name] = [] }
                 return (200, HostExample.workspace(payload))
             case "/api/v1/sessions/session/worker-decision":
                 XCTAssertEqual(request.httpMethod, "POST")
@@ -7542,7 +7476,7 @@ final class PaiCoTests: XCTestCase {
                     "needs_you": statuses["waiting"] == "waiting_user", "messages": messages]
                 var payload: [String: Any] = ["bots": [member], "nodes": [["node_id": localID, "name": "Device", "online": true, "engines": []]],
                                               "sessions": [session], "workers": workers]
-                for name in ["projects", "groups", "tasks", "skills", "connectors"] { payload[name] = [] }
+                for name in ["tasks", "skills", "connectors"] { payload[name] = [] }
                 return (200, HostExample.workspace(payload))
             case "/api/v1/workers/queued/cancel", "/api/v1/workers/running/cancel", "/api/v1/workers/waiting/cancel":
                 let id = try XCTUnwrap(request.url?.pathComponents.dropLast().last)
@@ -7868,7 +7802,7 @@ final class PaiCoTests: XCTestCase {
                 let attachments = try JSONSerialization.jsonObject(with: JSONEncoder().encode([file]))
                 let messages: [[String: Any]] = bound ? [["id": "message", "role": "user", "content": "", "attachments": attachments, "status": retried ? "sent" : "failed", "error": retried ? "" : "model unavailable"]] : []
                 var payload: [String: Any] = ["bots": [member], "sessions": [["id": "session", "bot_id": HostExample.bot, "title": "New", "messages": messages, "draft_attachments": uploaded > 0 && !bound ? attachments : []]], "nodes": [["node_id": localID, "name": "Device", "online": true, "engines": [], "device_type": "ios"]]]
-                for name in ["projects", "groups", "tasks", "skills", "workers", "connectors"] { payload[name] = [] }
+                for name in ["tasks", "skills", "workers", "connectors"] { payload[name] = [] }
                 return (200, HostExample.workspace(payload))
             case "/api/v1/attachments":
                 uploaded += 1
@@ -8049,8 +7983,8 @@ final class PaiCoTests: XCTestCase {
         XCTAssertEqual(draft.summary, "Cross-device summary")
         XCTAssertEqual(draft.profileChanges(from: latest) as? [String: String], ["name": "Edited"])
         XCTAssertEqual(draft.skill_ids, ["skill"])
-        XCTAssertFalse(Skill(name: "project-bootstrap", builtin: true).isPersonal)
-        XCTAssertTrue(Skill(name: "project-bootstrap").isPersonal)
+        XCTAssertFalse(Skill(name: "internal-sample", builtin: true).isPersonal)
+        XCTAssertTrue(Skill(name: "internal-sample").isPersonal)
     }
 
     func testConversationOrderAcrossTimeZonesAndPrecision() {
@@ -8072,16 +8006,20 @@ final class PaiCoTests: XCTestCase {
 
     func testEllaDisplayAndAvatarFallbackPreserveCustomNames() {
         for name in ["艾拉", "小秘书", "Ella", "Secretary"] {
-            let bot = Bot(name: name, kind: "secretary", avatar_file_id: "same-avatar")
+            let bot = Bot(name: name, kind: .secretary, avatar_file_id: "same-avatar")
             XCTAssertEqual(bot.displayName(chinese: true), "艾拉")
             XCTAssertEqual(bot.displayName(chinese: false), "Ella")
             XCTAssertEqual(bot.avatarFallbackName(chinese: true), "小秘书")
             XCTAssertEqual(bot.avatar_file_id, "same-avatar")
         }
-        let renamed = Bot(name: "我的助手", kind: "secretary")
+        let renamed = Bot(name: "我的助手", kind: .secretary)
         XCTAssertEqual(renamed.displayName(chinese: false), renamed.name)
-        let normal = Bot(name: "小秘书", kind: "project")
+        let normal = Bot(name: "小秘书", kind: .member, role_type: "secretary")
+        XCTAssertFalse(normal.protected)
+        XCTAssertTrue(renamed.protected)
         XCTAssertEqual(normal.displayName(chinese: false), normal.name)
+        let unknown = MockProtocol.json(["id": "b", "name": "Ella", "persona": "", "kind": "unknown"])
+        XCTAssertThrowsError(try JSONDecoder().decode(Bot.self, from: unknown))
     }
 
     @MainActor func testDeviceEntryAndCancellation() async throws {
@@ -8119,7 +8057,7 @@ final class PaiCoTests: XCTestCase {
             case "/api/v1/workspace", "/api/v1/workspace/delta":
                 snapshots += 1
                 var payload: [String: Any] = ["nodes": [["node_id": localID, "name": "Local", "online": online, "engines": []]]]
-                for name in ["bots", "projects", "groups", "tasks", "skills", "workers", "sessions", "connectors"] { payload[name] = [] }
+                for name in ["bots", "tasks", "skills", "workers", "sessions", "connectors"] { payload[name] = [] }
                 return (200, HostExample.workspace(payload))
             case "/api/v1/workspace/streams": return (200, MockProtocol.json(["streams": []]))
             case "/notifications/stream": streams += 1; return (503, Data())
@@ -8295,7 +8233,7 @@ final class PlatformChatDefaultsTests: XCTestCase {
                 return (200, MockProtocol.json(["accounts": []]))
             case "/api/v1/workspace", "/api/v1/workspace/delta":
                 var snapshot: [String: Any] = ["nodes": try raw([Node(node_id: localID, name: "Local", online: true, engines: [])]), "bots": try raw([bot]), "sessions": try raw([chat])]
-                for key in ["tasks", "projects", "groups", "skills", "workers", "connectors"] { snapshot[key] = [] }
+                for key in ["tasks", "skills", "workers", "connectors"] { snapshot[key] = [] }
                 return (200, HostExample.workspace(snapshot))
             case "/api/v1/sessions/chat/messages": return (200, MockProtocol.json(["items": try raw(chat.messages)]))
             case "/api/v1/bots/\(HostExample.bot)/chat": return (409, MockProtocol.json(["code": "SESSION_ENGINE_UNAVAILABLE", "error": detail]))
@@ -8378,7 +8316,7 @@ final class NodeQuotaTests: XCTestCase {
             case "/api/v1/workspace":
                 let local = Node(node_id: localID, name: "Local", online: true, engines: [])
                 var payload: [String: Any] = ["nodes": try JSONSerialization.jsonObject(with: JSONEncoder().encode([cloud, local]))]
-                for key in ["bots", "projects", "groups", "tasks", "skills", "workers", "sessions", "connectors"] { payload[key] = [] }
+                for key in ["bots", "tasks", "skills", "workers", "sessions", "connectors"] { payload[key] = [] }
                 return (200, HostExample.workspace(payload))
             default: XCTFail("Unexpected request: \(request.httpMethod ?? "") \(request.url?.path ?? "")"); return (500, Data())
             }
@@ -8736,7 +8674,7 @@ final class LiveGatewayTests: XCTestCase {
         let browser = try XCTUnwrap(app.workspace.visibleNodes.first { $0.isBrowser })
         XCTAssertEqual(browser.ephemeral, true)
         XCTAssertFalse(browser.canTransfer)
-        XCTAssertFalse(app.workspace.projectNodes.contains { $0.id == browser.id })
+        XCTAssertFalse(app.workspace.listedDevices.contains { $0.id == browser.id })
         XCTAssertEqual(app.nodeDeletionProtection(browser.id), .browser)
         browserBytes.task.cancel()
         try await waitFor { !app.workspace.visibleNodes.contains { $0.id == browser.id } }
@@ -8771,19 +8709,13 @@ final class LiveGatewayTests: XCTestCase {
         try await api.register(id: peerID, name: "Other iOS restored")
         try await waitFor { app.workspace.nodes.contains { $0.id == peerID } }
 
-        let project: Project = try await other.write(Repository.base + "/projects", "POST", ["name": "SSE proof", "description": "Verify real event-driven project updates"])
-        try await waitFor { app.workspace.projects.contains { $0.id == project.id } }
+        let task = try await other.createTask(title: "SSE proof")
+        try await waitFor { app.workspace.tasks.contains { $0.id == task.id } }
         XCTAssertNil(app.nodeDeletionProtection(peerID))
-        try await other.change(Repository.base + "/projects/" + project.id, "PATCH", ["context_note": "# Event shared context"])
-        try await waitFor { app.workspace.projects.first { $0.id == project.id }?.context_note == "# Event shared context" }
-        let group: GroupRecord = try await other.write(Repository.base + "/project-groups", "POST", ["project_ids": [project.id]])
-        try await waitFor { app.workspace.groups.contains { $0.id == group.id } && app.workspace.projects.first { $0.id == project.id }?.group_id == group.id }
-        try await other.change(Repository.base + "/project-groups/" + group.id, "PATCH", ["context_note": "Shared group"])
-        try await waitFor { app.workspace.groups.first { $0.id == group.id }?.context_note == "Shared group" }
-        try await other.change(Repository.base + "/project-groups/" + group.id, "DELETE")
-        try await waitFor { !app.workspace.groups.contains { $0.id == group.id } && app.workspace.projects.first { $0.id == project.id }?.group_id == nil }
-        try await other.change(Repository.base + "/projects/" + project.id, "DELETE")
-        try await waitFor { !app.workspace.projects.contains { $0.id == project.id } }
+        let edited = try await other.updateTask(task.id, title: "Changed", version: task.version)
+        try await waitFor { app.workspace.tasks.first { $0.id == task.id }?.title == "Changed" }
+        _ = try await other.completeTask(task.id, version: edited.task.version)
+        try await waitFor { !app.workspace.tasks.contains { $0.id == task.id } }
 
         let secretary = try XCTUnwrap(app.workspace.secretary)
         let updated: Bot = try await other.write(Repository.base + "/bots/" + secretary.id, "PATCH", ["name": "SSE secretary"])
@@ -8800,7 +8732,7 @@ final class LiveGatewayTests: XCTestCase {
         }
         try await other.deleteAttachment(item.id)
         try await waitFor { events.filter { $0.type == "attachment.updated" && $0.resource_id == item.id }.count >= 2 && app.drafts(for: conversation.id).isEmpty }
-        let decision: ProjectTask = try await other.write(Repository.base + "/tasks", "POST", ["title": "SSE decision"])
+        let decision: WorkspaceTask = try await other.write(Repository.base + "/tasks", "POST", ["title": "SSE decision"])
         try await other.change(Repository.base + "/tasks/" + decision.id, "PATCH", ["status": "needs-you"])
         try await waitFor {
             events.contains { $0.type == "message.created" } &&
@@ -8865,7 +8797,7 @@ final class LiveGatewayTests: XCTestCase {
         await app.signOut()
         XCTAssertFalse(app.signedIn)
         XCTAssertFalse(app.notificationReady)
-        print("Live gateway: SSE register/delete/re-register timestamps, project/Bot/session invalidation, native P2P auto-receipt and foreground resync passed.")
+        print("Live gateway: SSE register/delete/re-register timestamps, task/Bot/session invalidation, native P2P auto-receipt and foreground resync passed.")
     }
     private func sendJSON(_ socket: URLSessionWebSocketTask, _ fields: [String: Any]) async throws {
         let bytes = try JSONSerialization.data(withJSONObject: fields)
@@ -8991,31 +8923,7 @@ final class LiveGatewayTests: XCTestCase {
         let reset = await app.resetConversationState(sessionID, status: "idle", needsYou: false)
         XCTAssertTrue(reset)
         XCTAssertFalse(app.conversations.first { $0.id == sessionID }?.unread ?? true)
-        let didCreate = await app.createProject(name: "iOS QA", description: "Testing workspace", context: "# Shared QA")
-        XCTAssertTrue(didCreate, String(describing: app.error))
-        let project = try XCTUnwrap(app.workspace.projects.first { $0.name == "iOS QA" })
-        let projectID = project.id
-        XCTAssertTrue(project.code?.hasPrefix("P-") == true)
-        XCTAssertEqual(project.context_note, "# Shared QA")
-        var edited = project; edited.name = "Updated QA"; edited.context_note = "## Plan"
-        let edit = await app.saveProject(edited); XCTAssertTrue(edit, String(describing: app.error))
-        XCTAssertEqual(app.workspace.projects.first { $0.id == projectID }?.code, project.code)
-        XCTAssertEqual(app.workspace.projects.first { $0.id == projectID }?.context_note, "## Plan")
-        let groupCreated = await app.createGroup(name: "", description: "", projects: [projectID]); XCTAssertTrue(groupCreated, String(describing: app.error))
-        let group = try XCTUnwrap(app.workspace.groups.first { $0.project_ids?.contains(projectID) == true })
-        XCTAssertTrue(group.code?.hasPrefix("PG-") == true)
-        XCTAssertEqual(app.workspace.projects.first { $0.id == projectID }?.group_id, group.id)
-        var editedGroup = group; editedGroup.context_note = "**Shared group**"
-        let savedGroup = await app.saveGroup(editedGroup); XCTAssertTrue(savedGroup)
-        XCTAssertEqual(app.workspace.groups.first { $0.id == group.id }?.context_note, "**Shared group**")
-        let childCreated = await app.createProject(name: "Child project", description: "", groupID: group.id)
-        XCTAssertTrue(childCreated)
-        let child = try XCTUnwrap(app.workspace.projects.first { $0.name == "Child project" })
-        XCTAssertEqual(child.group_id, group.id)
-        let dissolved = await app.dissolveGroup(group); XCTAssertTrue(dissolved)
-        XCTAssertNil(app.workspace.projects.first { $0.id == projectID }?.group_id)
-        XCTAssertNil(app.workspace.projects.first { $0.id == child.id }?.group_id)
-        let decision: ProjectTask = try await repo.write(base + "/tasks", "POST", ["title": "Native decision", "description": "Confirm QA"])
+        let decision: WorkspaceTask = try await repo.write(base + "/tasks", "POST", ["title": "Native decision", "description": "Confirm QA"])
         try await repo.change(base + "/tasks/" + decision.id, "PATCH", ["status": "needs-you"])
         await app.refresh()
         let decisionSession = try XCTUnwrap(app.conversations.first { $0.messages.contains { $0.decisionTaskID == decision.id } })
@@ -9064,7 +8972,6 @@ final class LiveGatewayTests: XCTestCase {
         XCTAssertTrue(app.drafts(for: sessionID).isEmpty)
         do { _ = try await repo.attachmentBytes(draft); XCTFail("Deleted attachment still readable") } catch SkiffError.http(404, _) {}
         let nextSession = await app.newConversation(member.id)
-        let deleted = await app.deleteProject(project); XCTAssertTrue(deleted)
         let final = try await repo.load()
         XCTAssertTrue(final.bots.contains { $0.id == member.id })
         XCTAssertFalse(final.sessions.contains { $0.id == nextSession })
@@ -9259,8 +9166,7 @@ final class WorkspaceDeltaStreamTests: XCTestCase {
                 case "/api/v1/nodes/register-device": return (201, Data())
                 case "/api/v1/transfers": return (200, MockProtocol.json([]))
                 case "/api/v1/workspace":
-                    return (200, HostExample.workspace(["cursor": "fixture", "bots": try raw([bot]), "tasks": [], "projects": [], "groups": [],
-                        "skills": [], "workers": [], "connectors": [], "sessions": try raw([server]),
+                    return (200, HostExample.workspace(["cursor": "fixture", "bots": try raw([bot]), "tasks": [], "skills": [], "workers": [], "connectors": [], "sessions": try raw([server]),
                         "nodes": [["node_id": localID, "name": "Device", "online": true, "engines": []]]]))
                 case "/api/v1/workspace/delta":
                     return (200, MockProtocol.json(["host_schema_version": 1, "cursor": "fixture", "session_ids": ["s"], "sessions": try raw([server])]))
@@ -9633,49 +9539,31 @@ final class WorkspaceDeltaStreamTests: XCTestCase {
         XCTAssertFalse(streams.event(try streamEvent("delta", 5, delta: "late")))
     }
 
-    func testProjectGridBreakpoints() {
-        XCTAssertEqual([390, 599, 600, 820, 959, 960, 1366].map(ProjectCardData.columns), [1, 1, 2, 2, 2, 3, 3])
-    }
-
-    @MainActor func testProjectActiveTasksReadAndDeltaReplacement() async throws {
-        let gateway = try Gateway(Gateway.local, clientID: Gateway.localClientID)
-        let store = MemoryStore()
-        store.session = .init(token: "fixture", email: "fixture@example.test", expiresAt: .distantFuture, origin: gateway.origin)
-        let repo = Repository(auth: AuthService(gateway: gateway, store: store, transport: MockProtocol.session()))
-        let card: [String: Any] = ["worker_id": "w", "bot_id": "b", "bot_name": "Ella", "node_name": "Mac",
-            "session_id": NSNull(), "title": "Verify", "description": "Check the brief", "status": "waiting_user"]
-        MockProtocol.respond = { request in
-            XCTAssertEqual(request.url?.path, "/api/v1/projects/p/active-tasks")
-            return (200, MockProtocol.json(["active_tasks": [card]]))
-        }
-        defer { MockProtocol.respond = nil }
-        _ = try await repo.auth.restore()
-        let tasks = try await repo.projectActiveTasks("p")
-        XCTAssertEqual(tasks.map(\.id), ["w"])
-        XCTAssertNil(tasks.first?.session_id)
-        var project = Project(id: "p", name: "Release", active_tasks: tasks)
+    func testTaskDeltaReplacementAndOmission() throws {
         var workspace = Workspace()
-        workspace.projects = [project]
-        let other = try JSONDecoder().decode(Repository.Snapshot.self, from: MockProtocol.json(["cursor": "2", "workers": []]))
-        XCTAssertEqual(other.applying(to: workspace).projects.first?.active_tasks, tasks)
-        project.active_tasks = []
-        let rows = try JSONSerialization.jsonObject(with: JSONEncoder().encode([project]))
-        let terminal = try JSONDecoder().decode(Repository.Snapshot.self, from: MockProtocol.json(["cursor": "3", "projects": rows]))
-        XCTAssertEqual(terminal.applying(to: workspace).projects.first?.active_tasks, [])
+        workspace.tasks = [.init(id: "a", title: "old", status: "todo")]
+        func merging(_ payload: [String: Any]) throws -> Workspace {
+            try JSONDecoder().decode(Repository.Snapshot.self, from: MockProtocol.json(payload)).applying(to: workspace)
+        }
+        XCTAssertEqual(try merging(["cursor":"1"]).tasks, workspace.tasks)
+        let fresh = try merging(["cursor":"2", "tasks":[["id":"b", "title":"new", "status":"doing"]], "workers":[]])
+        XCTAssertEqual(fresh.tasks.map(\.id), ["b"])
+        XCTAssertEqual(fresh.cursor, "2")
+        XCTAssertTrue(try merging(["cursor":"3", "tasks":[]]).tasks.isEmpty)
     }
 
-    @MainActor func testProjectTaskOpensSourceAndLocatesWorkerMessage() async throws {
+    @MainActor func testTaskOpensSourceAndLocatesWorkerMessage() async throws {
         let storage = SkiffStorage(mode: .isolatedFresh)
         let state = AppState(preferences: Preferences(defaults: storage.defaults), store: MemoryStore(), storage: storage)
-        await state.startPreview(includeProjectTasks: true)
-        let review = try XCTUnwrap(state.workspace.projects.flatMap { $0.active_tasks ?? [] }.first { $0.id == "feedback-review" })
-        await state.openProjectTask(review)
+        await state.startPreview(includeFeedback: true)
+        let review = try XCTUnwrap(state.workspace.tasks.first { $0.id == "follow-up-list" })
+        await state.openTask(review)
         XCTAssertEqual(state.navigationRequest?.conversation, "feedback-review-chat")
         XCTAssertEqual(state.searchMessageJump?.sessionID, "feedback-review-chat")
         XCTAssertEqual(state.searchMessageJump?.messageID, "review-candidates")
     }
 
-    @MainActor func testProjectTaskLoadsUncachedMessagesBeforeNavigation() async throws {
+    @MainActor func testTaskLoadsUncachedMessagesBeforeNavigation() async throws {
         let storage = SkiffStorage(mode: .isolatedFresh)
         let prefs = Preferences(defaults: storage.defaults)
         let store = MemoryStore()
@@ -9688,11 +9576,9 @@ final class WorkspaceDeltaStreamTests: XCTestCase {
         let conversation = Conversation(id: sessionID, botID: botID, title: "Task conversation", status: "running")
         var request = ChatMessage(id: messageID, user: true, content: "Verify the release")
         request.task_card = .previewDevice(workerID, task: request.content, status: "running")
+        request.task_card?.task_id = "source"
+        let task = WorkspaceTask(id: "source", bot_id: botID, session_id: sessionID, title: "Verify", status: "doing")
         let messages = [request, ChatMessage(id: "unrelated", user: false, content: "Another message")]
-        let task = try JSONDecoder().decode(ProjectActiveTask.self, from: MockProtocol.json([
-            "worker_id": workerID, "bot_id": botID, "bot_name": bot.name, "node_name": "Device", "session_id": sessionID,
-            "title": "Verify", "description": "Check the release", "status": "running"
-        ]))
         let lock = NSLock()
         var historyReads = 0
         func raw<T: Encodable>(_ value: T) throws -> Any {
@@ -9709,7 +9595,7 @@ final class WorkspaceDeltaStreamTests: XCTestCase {
             case "/api/v1/workspace", "/api/v1/workspace/delta":
                 return (200, HostExample.workspace(["bots": try raw([bot]), "sessions": try raw([conversation]),
                     "nodes": [["node_id": localID, "name": "Phone", "online": true, "engines": []]],
-                    "tasks": [], "projects": [], "groups": [], "skills": [], "workers": []]))
+                    "tasks": [], "skills": [], "workers": []]))
             case "/api/v1/bots/" + botID + "/sessions":
                 return (200, MockProtocol.json(["items": try raw([conversation])]))
             case "/api/v1/sessions/" + sessionID + "/messages":
@@ -9724,7 +9610,7 @@ final class WorkspaceDeltaStreamTests: XCTestCase {
         await state.restore()
         await state.setSceneActive(false)
         XCTAssertEqual(state.conversations.first?.messages, [])
-        await state.openProjectTask(task)
+        await state.openTask(task)
         XCTAssertEqual(lock.withLock { historyReads }, 1)
         XCTAssertEqual(state.navigationRequest?.conversation, sessionID)
         XCTAssertEqual(state.searchMessageJump?.messageID, messageID)
@@ -9736,7 +9622,7 @@ final class WorkspaceDeltaStreamTests: XCTestCase {
         let p = Preferences(defaults: storage.defaults)
         p.language = .en
         let state = AppState(preferences: p, store: MemoryStore(), storage: storage)
-        await state.startPreview(includeProjectTasks: true)
+        await state.startPreview(includeFeedback: true)
         let sessionID = "feedback-review-chat"
         func message(_ id: String) -> ChatMessage? {
             state.conversations.first { $0.id == sessionID }?.messages.first { $0.id == id }
@@ -9750,7 +9636,7 @@ final class WorkspaceDeltaStreamTests: XCTestCase {
         XCTAssertTrue(failure.allowsRetry)
         failure.source = nil
         XCTAssertTrue(failure.allowsRetry)
-        XCTAssertEqual(collab.source?.label(p), "From Project assistant")
+        XCTAssertEqual(collab.source?.label(p), "From Delivery assistant")
         await state.cancelQueuedMessage(sessionID: sessionID, messageID: collab.id)
         await state.interruptQueuedMessage(sessionID: sessionID, messageID: collab.id)
         XCTAssertEqual(message(collab.id)?.status, "queued")
@@ -9775,7 +9661,7 @@ final class WorkspaceDeltaStreamTests: XCTestCase {
         var requests: [String] = []
         var expire = false
         let full: [String: Any] = [
-            "cursor": "c1", "bots": [], "projects": [], "groups": [], "skills": [], "tasks": [], "workers": [], "connectors": [],
+            "cursor": "c1", "bots": [], "skills": [], "tasks": [], "workers": [], "connectors": [],
             "nodes": [["node_id": "node", "name": "Device", "online": false, "engines": []]],
             "sessions": [["id": "a", "bot_id": "b"], ["id": "b", "bot_id": "b", "chat_engine": "codex"]]
         ]
@@ -9786,7 +9672,9 @@ final class WorkspaceDeltaStreamTests: XCTestCase {
             case "/api/me": return (200, MockProtocol.json(["subject": "fixture", "user_id": "account"]))
             case "/api/v1/workspace?message_limit=48": return (200, MockProtocol.json(full))
             case "/api/v1/workspace/delta?since=c1&message_limit=48&domains=nodes":
-                return (200, MockProtocol.json(["cursor": "c2", "nodes": [["node_id": "node", "name": "Device", "online": true, "engines": []]]]))
+                return (200, MockProtocol.json(["cursor": "c2",
+                    "tasks": [["id": "other-domain", "title": "Task update", "status": "todo"]],
+                    "nodes": [["node_id": "node", "name": "Device", "online": true, "engines": []]]]))
             case "/api/v1/workspace/delta?since=c2&message_limit=48&session_ids=a":
                 return (200, MockProtocol.json(["cursor": "c3", "session_ids": ["a"], "sessions": [["id": "a", "bot_id": "b", "chat_engine": "agy", "messages": [["id": "reply", "role": "assistant", "content": "Answer"]]]]]))
             case "/api/v1/workspace/delta?since=c3&message_limit=48&session_ids=b":
@@ -9800,12 +9688,14 @@ final class WorkspaceDeltaStreamTests: XCTestCase {
         let online = try await repo.loadChanges(from: initial, refreshNodes: true)
         XCTAssertEqual(initial.sessions, online.sessions)
         XCTAssertEqual(online.nodes.first?.online, true)
+        XCTAssertEqual(online.tasks.map(\.id), ["other-domain"])
         let updated = try await repo.loadChanges(from: online, sessionIDs: ["a"])
         XCTAssertEqual(updated.sessions.first { $0.id == "a" }?.messages.first?.content, "Answer")
         XCTAssertEqual(updated.sessions.first { $0.id == "a" }?.chatEngine, "agy")
         XCTAssertEqual(updated.sessions.first { $0.id == "b" }?.chatEngine, "codex")
         XCTAssertEqual(updated.sessions.first { $0.id == "b" }, initial.sessions.first { $0.id == "b" })
         XCTAssertEqual(updated.nodes, online.nodes)
+        XCTAssertEqual(updated.tasks, online.tasks)
         XCTAssertEqual(lock.withLock { requests }, [
             "/api/me", "/api/v1/workspace?message_limit=48", "/api/v1/workspace/delta?since=c1&message_limit=48&domains=nodes", "/api/v1/workspace/delta?since=c2&message_limit=48&session_ids=a"
         ])
@@ -9887,26 +9777,24 @@ final class WorkspaceDeltaStreamTests: XCTestCase {
             case "/api/v1/workspace?message_limit=30":
                 let bot = Bot(id: HostExample.bot, name: "Bot")
                 let bots = try JSONSerialization.jsonObject(with: JSONEncoder().encode([bot]))
-                return (200, HostExample.workspace(["cursor": "c1", "bots": bots, "projects": [], "groups": [], "skills": [], "tasks": [],
+                return (200, HostExample.workspace(["cursor": "c1", "bots": bots, "skills": [], "tasks": [],
                     "workers": [], "connectors": [], "nodes": [localNode], "sessions": [["id": "s", "bot_id": HostExample.bot], ["id": "other", "bot_id": HostExample.bot]]]))
-            case "/api/v1/workspace/delta?since=c1&domains=profile,projects,onboarding,nodes,bots&message_limit=30":
+            case "/api/v1/workspace/delta?since=c1&domains=profile,tasks,onboarding,nodes,bots&message_limit=30":
                 return (200, HostExample.workspace(["cursor": "c2", "nodes": [localNode], "bots": [["id": HostExample.bot, "name": "Bot"]]]))
             case "/api/v1/workspace/delta?since=c2&message_limit=30&session_ids=s":
                 return (200, MockProtocol.json(["host_schema_version": 1, "cursor": "c3", "session_ids": ["s"], "sessions": [["id": "s", "bot_id": HostExample.bot, "status": "running", "chat_engine": "agy", "active_turn_id": "turn"]]]))
             case "/api/v1/workspace/delta?since=c3&message_limit=30&session_ids=s":
                 return (200, MockProtocol.json(["host_schema_version": 1, "cursor": "c4", "session_ids": ["s"], "sessions": [["id": "s", "bot_id": HostExample.bot, "chat_engine": "agy",
                     "messages": [["id": "reply", "role": "assistant", "content": "hello world", "turn_id": "turn"]]]]]))
-            case "/api/v1/workspace/delta?since=c4&message_limit=30&domains=projects", "/api/v1/workspace/delta?since=c5&message_limit=30&domains=projects":
+            case "/api/v1/workspace/delta?since=c4&message_limit=30&domains=tasks", "/api/v1/workspace/delta?since=c5&message_limit=30&domains=tasks":
                 let active = path.contains("since=c4")
-                let task = ProjectActiveTask(worker_id: "w", bot_id: HostExample.bot, bot_name: "Ella", node_name: "Mac", session_id: "s",
-                                             title: "Review", description: "Prepare the brief", status: "running")
-                let projects = [Project(id: "p", active_tasks: active ? [task] : [])]
-                let rows = try JSONSerialization.jsonObject(with: JSONEncoder().encode(projects))
-                return (200, MockProtocol.json(["host_schema_version": 1, "cursor": active ? "c5" : "c6", "projects": rows]))
+                let task = WorkspaceTask(id: "w", bot_id: HostExample.bot, session_id: "s", title: "Review", status: "doing")
+                let rows = try JSONSerialization.jsonObject(with: JSONEncoder().encode(active ? [task] : []))
+                return (200, MockProtocol.json(["host_schema_version": 1, "cursor": active ? "c5" : "c6", "tasks": rows]))
             case "/api/v1/workspace/delta?since=c6&message_limit=30&session_ids=archived":
                 return (200, MockProtocol.json(["host_schema_version": 1, "cursor": "c7", "session_ids": ["archived"],
                     "sessions": [["id": "archived", "bot_id": HostExample.bot, "title": "Earlier research"]]]))
-            case "/api/v1/workspace/delta?since=c7&message_limit=30":
+            case "/api/v1/workspace/delta?since=c7&domains=tasks,onboarding,nodes,bots&message_limit=30":
                 let bots = try JSONSerialization.jsonObject(with: JSONEncoder().encode([Bot(id: HostExample.bot, name: "Bot"), Bot(id: HostExample.other, name: "Design assistant")]))
                 return (200, HostExample.workspace(["cursor": "c8", "bots": bots, "nodes": [localNode]]))
             default: XCTFail("Unexpected request: \(path)"); return (500, Data())
@@ -9949,15 +9837,15 @@ final class WorkspaceDeltaStreamTests: XCTestCase {
         XCTAssertEqual(app.conversations.first(where: { $0.id == "s" })?.chatEngine, "agy")
         XCTAssertEqual(Set(app.conversations.map(\.id)), ["s", "other"])
         XCTAssertEqual(lock.withLock { requests.filter { $0 == "/api/v1/workspace?message_limit=30" }.count }, 1)
-        for (kind, resource, cursor) in [("project", "p", "c5"), ("worker", "w", "c6")] {
+        for (kind, resource, cursor) in [("task", "p", "c5"), ("item", "w", "c6")] {
             let event = try JSONDecoder().decode(WorkspaceEvent.self, from: MockProtocol.json([
-                "event_id": kind == "project" ? "8" : "9", "type": kind + ".updated", "resource_type": kind, "resource_id": resource,
+                "event_id": kind == "task" ? "8" : "9", "type": kind + ".updated", "resource_type": kind, "resource_id": resource,
                 "user_id": "account", "occurred_at": Conversation.now(), "payload": ["operation": "update", "worker_id": "w"]
             ]))
             await app.receiveWorkspaceEvent(event)
             for _ in 0..<60 where app.workspace.cursor != cursor { try await Task.sleep(for: .milliseconds(50)) }
             XCTAssertEqual(app.workspace.cursor, cursor)
-            XCTAssertEqual(app.workspace.projects.first?.active_tasks?.map(\.id), kind == "project" ? ["w"] : [])
+            XCTAssertEqual(app.workspace.tasks.map(\.id), kind == "task" ? ["w"] : [])
         }
         try await app.prepareSourceConversation(HostExample.bot, sessionID: "archived")
         XCTAssertTrue(app.conversations.contains { $0.id == "archived" && $0.botID == HostExample.bot })
@@ -9977,7 +9865,7 @@ final class WorkspaceDeltaStreamTests: XCTestCase {
 final class NavigationIconTests: XCTestCase {
     @MainActor func testAllNavigationIconsLoadAsVectorTemplatesFromMainBundle() throws {
         let expected: [Area: NavigationIcon] = [
-            .bots: .chats, .tasks: .tasks, .projects: .projects, .skills: .skills, .mcp: .mcp, .nodes: .devices,
+            .bots: .chats, .tasks: .tasks, .skills: .skills, .mcp: .mcp, .nodes: .devices,
             .search: .search, .schedules: .schedules, .me: .me
         ]
         XCTAssertEqual(Set(expected.keys), Set(Area.allCases))
@@ -10004,12 +9892,12 @@ final class GlobalSearchTests: XCTestCase {
     }
 
     func testSearchGroupSwitchPreservesFiltersAndCounts() {
-        var request = SearchRequest(query: "河", scope: .projects, botID: "test", channel: .feishu)
+        var request = SearchRequest(query: "河", scope: .tasks, botID: "test", channel: .feishu)
         XCTAssertTrue(request.filtered)
         XCTAssertEqual(request.grouped, SearchRequest(query: "河", botID: "test", channel: .feishu))
         request = SearchRequest(query: request.query)
         XCTAssertFalse(request.filtered)
-        let result = SearchResponse(query: "河", terms: ["河"], scope: "all", counts: ["messages": 23, "sessions": 2, "projects": 1])
+        let result = SearchResponse(query: "河", terms: ["河"], scope: "all", counts: ["messages": 23, "sessions": 2, "tasks": 1])
         XCTAssertEqual(SearchScope.allCases.map(result.count), [26, 23, 2, 1])
     }
 
@@ -10018,27 +9906,26 @@ final class GlobalSearchTests: XCTestCase {
         let state = AppState(preferences: Preferences(defaults: storage.defaults), store: MemoryStore(), storage: storage)
         await state.startPreview(emptyPanels: true)
         state.workspace.tasks = []
-        state.workspace.projectTaskHistory = [:]
         let empty = try await state.loadTaskList(nil)
         XCTAssertTrue(empty.isEmpty)
-        state.workspace.projectTaskHistory[""] = [.init(id: "old", project_id: nil, title: "Past", status: "done")]
-        XCTAssertTrue(state.workspace.activeTaskRows.isEmpty)
+        try XCTUnwrap(state.endpoint as? PreviewRepository).history = [.init(id: "old", title: "Past", status: "done")]
+        XCTAssertTrue(state.workspace.tasks.isEmpty)
         let history = try await state.loadTaskList(nil)
         XCTAssertEqual(history.first?.id, "old")
-        let new = ProjectTask(id: "incoming", project_id: nil, title: "New", status: "todo")
+        let new = WorkspaceTask(id: "incoming", title: "New", status: "todo")
         let fetched = history + [new]
-        XCTAssertEqual(ProjectTaskFilter.open.rows(active: [], fetched: fetched, query: "").map(\.id), ["incoming"])
-        XCTAssertTrue(ProjectTaskFilter.open.rows(active: [], fetched: fetched, query: "Past").isEmpty)
-        let synced = ProjectTask(id: "synced", project_id: nil, title: "Newer", status: "todo")
-        XCTAssertEqual(ProjectTaskFilter.open.rows(active: [synced], fetched: fetched, query: "").map(\.id), ["synced"])
+        XCTAssertTrue(TaskFilter.open.rows(active: [], fetched: fetched, query: "").isEmpty)
+        XCTAssertTrue(TaskFilter.open.rows(active: [], fetched: fetched, query: "Past").isEmpty)
+        let synced = WorkspaceTask(id: "synced", title: "Newer", status: "todo")
+        XCTAssertEqual(TaskFilter.open.rows(active: [synced], fetched: fetched, query: "").map(\.id), ["synced"])
     }
 
     @MainActor func testPhoneTabsPlaceSearchBeforeMeWithConsistentMetadata() {
         XCTAssertEqual(Area.phoneTabs, [.bots, .tasks, .nodes, .search, .me])
         XCTAssertFalse(Area.tabletAreas.contains(.search))
-        XCTAssertEqual(Area.tabletAreas, [.bots, .tasks, .projects, .skills, .mcp, .nodes])
-        XCTAssertEqual(ProjectTaskFilter.active.map(\.rawValue), ["needs-you", "doing", "todo", "planned"])
-        XCTAssertTrue(ProjectTaskFilter.needsYou.includes(ProjectTask(id: "legacy", project_id: nil, title: "Legacy", status: "blocked")))
+        XCTAssertEqual(Area.tabletAreas, [.bots, .tasks, .skills, .mcp, .nodes])
+        XCTAssertEqual(TaskFilter.active.map(\.rawValue), ["needs-you", "doing", "todo", "planned"])
+        XCTAssertTrue(TaskFilter.needsYou.includes(WorkspaceTask(id: "legacy", title: "Legacy", status: "blocked")))
         XCTAssertEqual(Area.search.icon, .search)
         let storage = SkiffStorage(mode: .isolatedFresh)
         let prefs = Preferences(defaults: storage.defaults)
@@ -10095,8 +9982,8 @@ final class GlobalSearchTests: XCTestCase {
         XCTAssertFalse(app.sidebarConversations(for: "preview-manager").contains(where: { $0.id == "preview-search-closed" }))
         let query = try await app.searchWorkspace(.init(query: "飞书 12小时"))
         XCTAssertEqual(query.messages.count, 3)
-        XCTAssertEqual(query.projects.count, 2)
-        XCTAssertTrue(query.projects.allSatisfy { $0.matched_field == "context_note" })
+        XCTAssertEqual(query.tasks.count, 2)
+        XCTAssertEqual(Set(query.tasks.map(\.id)), ["preview-search-task","preview-canceled"])
         let first = try XCTUnwrap(query.messages.first)
         XCTAssertEqual(first.snippet.unicodeScalars.first, "😀")
         XCTAssertEqual(searchTextPieces(first.snippet, ranges: first.highlights).filter(\.matched).map(\.text), ["飞书", "12小时"])
@@ -10106,14 +9993,14 @@ final class GlobalSearchTests: XCTestCase {
         let english = try await app.searchWorkspace(.init(query: "FEISHU RELEASE", scope: .messages, limit: 1))
         XCTAssertEqual(english.messages.count, 1)
         XCTAssertEqual(english.counts["messages"], 3)
-        XCTAssertEqual(english.counts["projects"], 0)
+        XCTAssertEqual(english.counts["tasks"], 0)
         XCTAssertEqual(english.has_more["messages"], true)
         let member = try await app.searchWorkspace(.init(query: "FEISHU RELEASE", botID: "preview-manager", channel: .feishu))
         XCTAssertEqual(member.messages.map(\.id), ["preview-search-closed-message"])
         XCTAssertNotNil(member.messages.first?.closed_at)
-        XCTAssertEqual(Set(member.projects.map(\.id)), ["preview-group", "preview-project"])
+        XCTAssertEqual(member.tasks.map(\.id), ["preview-search-task"])
         let other = try await app.searchWorkspace(.init(query: "FEISHU RELEASE", botID: "preview-member"))
-        XCTAssertTrue(other.projects.isEmpty)
+        XCTAssertTrue(other.tasks.isEmpty)
         let manual = try await app.searchWorkspace(.init(query: "飞书 12小时", scope: .messages, channel: .manual))
         XCTAssertEqual(Set(manual.messages.map(\.id)), ["preview-search-current-message", "preview-search-history-message"])
         let historic: SearchTarget = .conversation(botID: "preview-member", sessionID: "preview-search-history", messageID: "preview-search-history-message")
@@ -10122,8 +10009,17 @@ final class GlobalSearchTests: XCTestCase {
         try await app.prepareSearchTarget(.conversation(botID: "preview-manager", sessionID: "preview-search-closed", messageID: nil))
         XCTAssertTrue(app.sidebarConversations(for: "preview-manager").contains(where: { $0.id == "preview-search-closed" }))
         XCTAssertEqual(app.conversations.count, before)
-        try await app.prepareSearchTarget(.project(kind: .project, id: "preview-project"))
-        try await app.prepareSearchTarget(.project(kind: .group, id: "preview-group"))
+        for (code, status) in [("t-009", "done"), ("T-10001", "canceled")] {
+            let results = try await app.searchWorkspace(.init(query: code, scope: .tasks))
+            XCTAssertEqual(results.tasks.count, 1)
+            let row = try XCTUnwrap(results.tasks.first)
+            XCTAssertEqual(row.matched_field, "code")
+            let resolved = try await app.prepareSearchTarget(.task(id: row.id))
+            XCTAssertEqual(resolved?.status, status)
+            XCTAssertTrue(app.workspace.tasks.isEmpty)
+        }
+        let padded = try await app.searchWorkspace(.init(query: "T-9"))
+        XCTAssertTrue(padded.tasks.isEmpty)
         do {
             try await app.prepareSearchTarget(.conversation(botID: "preview-member", sessionID: "preview-search-history", messageID: "missing"))
             XCTFail("Missing result must not navigate")
@@ -10138,7 +10034,7 @@ final class GlobalSearchTests: XCTestCase {
         let gateway = try Gateway(Gateway.local, clientID: Gateway.localClientID)
         store.session = .init(token: "fixture", email: "fixture@example.test", expiresAt: .distantFuture, origin: gateway.origin)
         let botID = String(repeating: "a", count: 32), sessionID = String(repeating: "b", count: 32)
-        let projectID = String(repeating: "c", count: 32), messageID = String(repeating: "d", count: 32)
+        let taskID = String(repeating: "c", count: 32), messageID = String(repeating: "d", count: 32)
         let localID = DeviceIdentity.id(installation: prefs.installationID, origin: gateway.origin, subject: "fixture")
         let old = ISO8601DateFormatter().string(from: .now.addingTimeInterval(-72 * 3600))
         var closed = Conversation(id: sessionID, botID: botID, title: "Feishu release", lastMessageAt: old)
@@ -10149,7 +10045,7 @@ final class GlobalSearchTests: XCTestCase {
             messages: [.init(message_id: messageID, session_id: sessionID, session_title: closed.title,
                              bot_id: botID, bot_name: "Member", role: "assistant", connector_kind: .feishu,
                              closed_at: old, snippet: message.content, highlights: [.init(start: 1, end: 7), .init(start: 8, end: 15)], created_at: old)],
-            counts: ["messages": 1, "sessions": 0, "projects": 0])
+            counts: ["messages": 1, "sessions": 0, "tasks": 0])
         let lock = NSLock()
         var deleted = false
         var historyReads = 0
@@ -10183,7 +10079,7 @@ final class GlobalSearchTests: XCTestCase {
             case "/api/v1/workspace", "/api/v1/workspace/delta":
                 var snapshot: [String:Any] = ["bots":try JSONSerialization.jsonObject(with: JSONEncoder().encode([bot])),
                     "nodes":[["node_id":localID,"name":"Phone","online":true,"engines":[]]]]
-                for key in ["tasks","projects","groups","skills","workers","sessions"] { snapshot[key] = [] }
+                for key in ["tasks","skills","workers","sessions"] { snapshot[key] = [] }
                 return (200, HostExample.workspace(snapshot))
             case "/api/v1/search":
                 XCTAssertEqual(query(URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.percentEncodedQuery ?? "")["q"], "Feishu release")
@@ -10195,8 +10091,10 @@ final class GlobalSearchTests: XCTestCase {
                 let gone = lock.withLock { historyReads += 1; return deleted }
                 if gone { return (404, MockProtocol.json(["error":"not found"])) }
                 return (200, MockProtocol.json(["items":try JSONSerialization.jsonObject(with: JSONEncoder().encode([message]))]))
-            case "/api/v1/projects/" + projectID:
-                return (200, try JSONEncoder().encode(Project(id: projectID, name: "Roadmap", code: "P-001", context_note: "Shared notes")))
+            case "/api/v1/tasks":
+                XCTAssertEqual(query(request.url?.query ?? ""), ["status":"all", "task_id":taskID])
+                if lock.withLock({ deleted }) { return (200, MockProtocol.json(["tasks":[]])) }
+                return (200, MockProtocol.json(["tasks":[["id":taskID,"title":"Roadmap","status":"done","code":"T-001"]]]))
             default: XCTFail("Unexpected path: " + path); return (500, Data())
             }
         }
@@ -10214,9 +10112,14 @@ final class GlobalSearchTests: XCTestCase {
         XCTAssertEqual(app.conversations.first?.messages.map(\.id), [messageID])
         XCTAssertNotNil(app.conversations.first?.closed_at)
         XCTAssertTrue(app.sidebarConversations(for: botID).contains(where: { $0.id == sessionID }))
-        try await app.prepareSearchTarget(.project(kind: .project, id: projectID))
-        XCTAssertEqual(app.workspace.projects.first?.context_note, "Shared notes")
+        let resolvedTask = try await app.prepareSearchTarget(.task(id: taskID))
+        XCTAssertEqual(resolvedTask?.code, "T-001")
+        XCTAssertTrue(app.workspace.tasks.isEmpty)
         lock.withLock { deleted = true }
+        do {
+            try await app.prepareSearchTarget(.task(id: taskID))
+            XCTFail("Empty lookup must invalidate the result")
+        } catch SkiffError.http(404, _) {}
         do {
             try await app.prepareSearchTarget(target)
             XCTFail("A cached but deleted result cannot open")
@@ -10252,7 +10155,7 @@ final class GlobalSearchTests: XCTestCase {
                 "proposal_id": "prop-1",
                 "action": "update_skill",
                 "target_id": "skill-docs",
-                "affected_members": ["艾拉", "项目助手"]
+                "affected_members": ["艾拉", "交付助手"]
             ],
             "worker_decision": [
                 "worker_id": "prop-1",
@@ -10265,7 +10168,7 @@ final class GlobalSearchTests: XCTestCase {
         ])
         let card = try JSONDecoder().decode(QuestionCard.self, from: json)
         XCTAssertEqual(card.workspace_action?.proposal_id, "prop-1")
-        XCTAssertEqual(card.workspace_action?.affected_members, ["艾拉", "项目助手"])
+        XCTAssertEqual(card.workspace_action?.affected_members, ["艾拉", "交付助手"])
 
         var message = ChatMessage(id: "msg-prop-1", user: false, content: "")
         message.question_card = card
@@ -10291,7 +10194,7 @@ final class GlobalSearchTests: XCTestCase {
         store.session = .init(token: "fixture", email: "fixture@example.test", expiresAt: .distantFuture, origin: gateway.origin)
         let localID = DeviceIdentity.id(installation: prefs.installationID, origin: gateway.origin, subject: "fixture")
         let botID = HostExample.bot, sessionID = "sess-stage2", msgID = "msg-wa"
-        let action = WorkspaceAction(proposal_id: "prop-remote", action: "disable_device_agent", target_id: "agent-1", affected_members: ["项目助手"])
+        let action = WorkspaceAction(proposal_id: "prop-remote", action: "disable_device_agent", target_id: "agent-1", affected_members: ["交付助手"])
         var cardMsg = ChatMessage(id: msgID, user: false, content: "")
         cardMsg.question_card = QuestionCard(kind: "workspace-action", title: "确认工作台配置", name: "", description: "「Mac」「Codex」",
                                              fields: [], workspace_action: action)
@@ -10317,7 +10220,7 @@ final class GlobalSearchTests: XCTestCase {
                     "bots": encodedBots,
                     "sessions": encodedSessions,
                     "nodes": [["node_id": localID, "name": "Phone", "online": true, "engines": []]],
-                    "tasks": [], "projects": [], "groups": [], "skills": [], "workers": []
+                    "tasks": [], "skills": [], "workers": []
                 ]))
             case "/api/v1/sessions/" + sessionID + "/workspace-action":
                 XCTAssertEqual(request.httpMethod, "POST")
@@ -10356,44 +10259,6 @@ final class GlobalSearchTests: XCTestCase {
         XCTAssertEqual(lock.withLock { calledPaths.count }, 2)
     }
 
-    @MainActor func testStage2ProjectNodeRelationsAndValidation() async throws {
-        // Unicode code point & single-line validation
-        XCTAssertTrue(ProjectNodeRelation.isValidPurpose(""))
-        XCTAssertTrue(ProjectNodeRelation.isValidPurpose(String(repeating: "测", count: 200)))
-        XCTAssertTrue(ProjectNodeRelation.isValidPurpose(String(repeating: "😀", count: 200)))
-        XCTAssertFalse(ProjectNodeRelation.isValidPurpose(String(repeating: "测", count: 201)))
-        XCTAssertFalse(ProjectNodeRelation.isValidPurpose("第一行\n第二行"))
-        XCTAssertFalse(ProjectNodeRelation.isValidPurpose("line1\u{2028}line2"))
-
-        // Remote GET/PATCH contract (never POST/DELETE)
-        let gateway = try Gateway(Gateway.local, clientID: Gateway.localClientID)
-        let store = MemoryStore()
-        store.session = .init(token: "fixture", email: "fixture@example.test", expiresAt: .distantFuture, origin: gateway.origin)
-        let repo = Repository(auth: AuthService(gateway: gateway, store: store, transport: MockProtocol.session()))
-        _ = try await repo.auth.restore()
-
-        var methods: [String] = []
-        MockProtocol.respond = { request in
-            methods.append("\(request.httpMethod ?? "") \(request.url?.path ?? "")")
-            if request.httpMethod == "GET" && request.url?.path == "/api/v1/projects/p1/nodes" {
-                return (200, MockProtocol.json([["project_id": "p1", "node_id": "n1", "node_name": "Mac", "relation_description": "Build"]]))
-            }
-            if request.httpMethod == "PATCH" && request.url?.path == "/api/v1/projects/p1/nodes/n1" {
-                return (200, MockProtocol.json(["project_id": "p1", "node_id": "n1", "node_name": "Mac", "relation_description": ""]))
-            }
-            XCTFail("Unexpected request: \(request.httpMethod ?? "") \(request.url?.path ?? "")")
-            return (500, Data())
-        }
-        defer { MockProtocol.respond = nil }
-
-        let list = try await repo.projectNodeRelations("p1")
-        XCTAssertEqual(list.count, 1)
-        XCTAssertEqual(list.first?.relation_description, "Build")
-        let cleared = try await repo.saveProjectNodeRelation(projectID: "p1", nodeID: "n1", description: "")
-        XCTAssertEqual(cleared.relation_description, "")
-        XCTAssertEqual(methods, ["GET /api/v1/projects/p1/nodes", "PATCH /api/v1/projects/p1/nodes/n1"])
-    }
-
     @MainActor func testPreviewRejectsCrossBoundWorkspaceDecisionAndPreservesSibling() async throws {
         let storage = SkiffStorage(mode: .isolatedFresh)
         let state = AppState(preferences: Preferences(defaults: storage.defaults), store: MemoryStore(), storage: storage)
@@ -10419,7 +10284,7 @@ final class GlobalSearchTests: XCTestCase {
         let chat = state.conversations[index]
         XCTAssertTrue(chat.needs_you)
         XCTAssertEqual(chat.pendingWorkspaceActions.map(\.id), [sibling.id])
-        XCTAssertEqual(state.workspace.activeTaskRows.first { $0.id == "task-preview-config" }?.activities.first?.status, "canceled")
+        XCTAssertEqual(state.workspace.tasks.first { $0.id == "task-preview-config" }?.activities.first?.status, "canceled")
     }
 
     @MainActor func testStage2PreviewTasksActivitiesActionsAndWorkspaceCards() async throws {
@@ -10429,51 +10294,36 @@ final class GlobalSearchTests: XCTestCase {
         let state = AppState(preferences: prefs, store: MemoryStore(), storage: storage)
         await state.startPreview(includeStage2: true)
 
-        let pInd = try XCTUnwrap(state.workspace.projects.first { $0.id == "preview-independent" })
-        let pGrp = try XCTUnwrap(state.workspace.projects.first { $0.id == "preview-project" })
-        XCTAssertTrue(state.workspace.hasStructuredTasks(for: pInd))
-        XCTAssertTrue(state.workspace.hasStructuredTasks(for: pGrp))
-
-        // Same session owns parallel tasks across two different projects
-        let indTasks = state.workspace.activeTasks(for: pInd)
-        let grpTasks = state.workspace.activeTasks(for: pGrp)
-        XCTAssertEqual(indTasks.count, 4)
-        XCTAssertEqual(grpTasks.count, 2)
-        XCTAssertEqual(indTasks.first?.session_id, "session-workspace-stage2")
-        XCTAssertEqual(grpTasks.first?.session_id, "session-workspace-stage2")
+        let indTasks = state.workspace.tasks
+        XCTAssertEqual(indTasks.count, 6)
+        XCTAssertEqual(Set(indTasks.compactMap(\.session_id)), ["session-workspace-stage2"])
 
         // All 3 nested activity types + independent unlinked activities
         let nestedTypes = Set(indTasks.flatMap(\.activities).map(\.activity_type))
         XCTAssertEqual(nestedTypes, Set(["device_run", "collaboration", "needs_you"]))
 
         // Past history loading
-        let historyBefore = try await state.loadProjectTasksHistory(pInd.id)
+        let historyBefore = try await state.loadTaskList(.done)
         XCTAssertEqual(historyBefore.map(\.id), ["task-preview-history"])
 
         // Edit task
-        let editErr = await state.editProjectTask("task-preview-docs", title: "整理上线检查清单", summary: "全部检查已汇总。")
+        let editErr = await state.editTask("task-preview-docs", title: "整理上线检查清单", summary: "全部检查已汇总。")
         XCTAssertNil(editErr)
-        XCTAssertEqual(state.workspace.projects.first(where: { $0.id == pInd.id })?.tasks?.first(where: { $0.id == "task-preview-docs" })?.title, "整理上线检查清单")
+        let conflict = await state.editTask("task-preview-docs", version: 1, title: "Obsolete", summary: "")
+        XCTAssertNotNil(conflict)
+        XCTAssertEqual(state.workspace.tasks.first(where: { $0.id == "task-preview-docs" })?.title, "整理上线检查清单")
 
         // Complete task moves it out of active into history
-        let completeErr = await state.completeProjectTask("task-preview-docs")
+        let completeErr = await state.completeTask("task-preview-docs")
         XCTAssertNil(completeErr)
-        let historyAfterComplete = try await state.loadProjectTasksHistory(pInd.id)
+        let historyAfterComplete = try await state.loadTaskList(.done)
         XCTAssertTrue(historyAfterComplete.contains { $0.id == "task-preview-docs" && $0.status == "done" })
 
         // Cancel task with active device_run keeps worker running and emits 5s warning toast
-        let cancelErr = await state.cancelProjectTask("task-preview-release")
+        let cancelErr = await state.cancelTask("task-preview-release")
         XCTAssertNil(cancelErr)
         XCTAssertTrue(state.workspace.workers.first(where: { $0.id == "worker-stage2-run" })?.active == true)
         XCTAssertTrue(state.operationToasts.contains { $0.title.contains("设备仍在执行") && $0.displayDurationMs == 5000 })
-
-        // Device purpose add, edit, clear
-        let addPurposeErr = await state.saveProjectNodeRelation(projectID: pInd.id, nodeID: "preview-ios", description: "真机体验与推送验证")
-        XCTAssertNil(addPurposeErr)
-        XCTAssertEqual(state.workspace.projects.first(where: { $0.id == pInd.id })?.node_relations?.first(where: { $0.node_id == "preview-ios" })?.relation_description, "真机体验与推送验证")
-        let clearPurposeErr = await state.saveProjectNodeRelation(projectID: pInd.id, nodeID: "preview-ios", description: "")
-        XCTAssertNil(clearPurposeErr)
-        XCTAssertEqual(state.workspace.projects.first(where: { $0.id == pInd.id })?.node_relations?.first(where: { $0.node_id == "preview-ios" })?.relation_description, "")
 
         // Workspace action preview samples: 409 busy conflict, 409 expired, confirm, cancel
         let disableAction = try XCTUnwrap(state.conversations.first(where: { $0.id == "session-stage2-disable" })?.messages.last?.workspaceAction)
@@ -10497,11 +10347,11 @@ final class GlobalSearchTests: XCTestCase {
         XCTAssertEqual(state.conversations.first(where: { $0.id == "session-stage2-delete" })?.messages.last?.card_status, "canceled")
 
         // Task & activity jump to source session
-        await state.openProjectTask(grpTasks[0])
+        await state.openTask(indTasks[4])
         XCTAssertEqual(state.navigationRequest?.conversation, "session-workspace-stage2")
     }
 
-    @MainActor func testStage2SSETaskUpdatedRefreshesProjectsDomainAndHistoryRevision() async throws {
+    @MainActor func testStage2SSETaskUpdatedRefreshesTasksDomainAndHistoryRevision() async throws {
         let storage = SkiffStorage(mode: .isolatedFresh)
         let prefs = Preferences(defaults: storage.defaults)
         let store = MemoryStore()
@@ -10522,12 +10372,12 @@ final class GlobalSearchTests: XCTestCase {
             case "/api/v1/workspace":
                 return (200, HostExample.workspace([
                     "cursor": "1",
-                    "bots": [], "sessions": [], "tasks": [], "projects": [], "groups": [], "skills": [], "workers": [],
+                    "bots": [], "sessions": [], "tasks": [], "skills": [], "workers": [],
                     "nodes": [["node_id": localID, "name": "Phone", "online": true, "engines": []]]
                 ]))
             case "/api/v1/workspace/delta":
                 lock.withLock { deltaQueries.append(request.url?.query ?? "") }
-                return (200, MockProtocol.json(["host_schema_version": 1, "cursor": "2", "projects": []]))
+                return (200, MockProtocol.json(["host_schema_version": 1, "cursor": "2", "tasks": []]))
             default:
                 XCTFail("Unexpected path: " + path); return (500, Data())
             }
@@ -10537,18 +10387,21 @@ final class GlobalSearchTests: XCTestCase {
         let app = AppState(preferences: prefs, gateway: gateway, store: store, transport: MockProtocol.session(),
                            notificationTransport: MockProtocol.session(), storage: storage)
         await app.restore()
-        let revBefore = app.projectHistoryRevision
-        let taskEvent = try JSONDecoder().decode(WorkspaceEvent.self, from: MockProtocol.json([
-            "event_id": "evt-task-1", "type": "task.updated", "user_id": "account",
-            "resource_type": "task", "resource_id": "t1", "occurred_at": "2026-12-10T01:00:00Z", "payload": [:]
-        ]))
-        XCTAssertTrue(taskEvent.refreshesProjects)
-        await app.receiveWorkspaceEvent(taskEvent)
-        for _ in 0..<40 where app.projectHistoryRevision == revBefore {
-            try await Task.sleep(for: .milliseconds(50))
+        for resource in ["task", "item"] {
+            let revBefore = app.taskRevision
+            let event = try JSONDecoder().decode(WorkspaceEvent.self, from: MockProtocol.json([
+                "event_id": "evt-" + resource, "type": resource + ".updated", "user_id": "account",
+                "resource_type": resource, "resource_id": "t1", "occurred_at": "2026-12-10T01:00:00Z", "payload": [:]
+            ]))
+            XCTAssertTrue(event.refreshesTasks)
+            lock.withLock { deltaQueries.removeAll() }
+            await app.receiveWorkspaceEvent(event)
+            for _ in 0..<40 where app.taskRevision == revBefore {
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            XCTAssertGreaterThan(app.taskRevision, revBefore)
+            XCTAssertTrue(lock.withLock { deltaQueries.contains { $0.contains("domains=tasks") } })
         }
-        XCTAssertGreaterThan(app.projectHistoryRevision, revBefore)
-        XCTAssertTrue(lock.withLock { deltaQueries.contains { $0.contains("domains=projects") || $0.contains("projects") } })
         await app.setSceneActive(false)
     }
 }
@@ -10566,7 +10419,7 @@ final class ApprovalContractTests: XCTestCase {
         XCTAssertEqual(page.mergingPending(with: notices), page.notifications)
     }
 
-    @MainActor func testPersonalTaskCreationLinkMoveAndUnlinkRequests() async throws {
+    @MainActor func testPersonalTaskCreationAndCompletionRequests() async throws {
         let gateway = try Gateway(Gateway.local, clientID: Gateway.localClientID)
         let store = MemoryStore()
         store.session = .init(token: UUID().uuidString, email: "", expiresAt: .distantFuture, origin: gateway.origin)
@@ -10575,68 +10428,44 @@ final class ApprovalContractTests: XCTestCase {
         MockProtocol.respond = { request in
             let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: body(request)) as? [String: Any])
             var row: [String: Any] = ["id": "t", "code": "T-009", "title": "Review", "status": "planned",
-                                      "project_id": NSNull(), "has_active_workers": true, "version": 9]
+                                      "has_active_workers": true, "version": 9]
             switch request.url?.path {
             case "/api/v1/tasks":
                 XCTAssertEqual(request.httpMethod, "POST")
                 XCTAssertEqual(fields["title"] as? String, "Review")
-                XCTAssertNil(fields["project_id"])
+                XCTAssertEqual(Set(fields.keys), ["title","status","client_request_id"])
                 return (201, MockProtocol.json(row))
             case "/api/v1/tasks/T-009":
                 XCTAssertEqual(request.httpMethod, "PATCH")
                 XCTAssertEqual(fields["expected_version"] as? Int, 9)
-                if let status = fields["status"] as? String {
-                    XCTAssertEqual(status, "done")
-                    row["status"] = status
-                } else {
-                    XCTAssertEqual(Set(fields.keys), ["project_id", "expected_version"])
-                    row["project_id"] = fields["project_id"]
-                }
+                XCTAssertEqual(Set(fields.keys), ["status", "expected_version"])
+                row["status"] = try XCTUnwrap(fields["status"] as? String)
             default: throw URLError(.unsupportedURL)
             }
             return (200, MockProtocol.json(row))
         }
         defer { MockProtocol.respond = nil }
-        let created = try await repo.createProjectTask(nil, title: "Review")
-        XCTAssertNil(created.project_id)
-        for project in ["p1", "p2", nil] {
-            let result = try await repo.linkTask(created.code, projectID: project, version: created.version)
-            XCTAssertEqual(result.task.project_id, project)
-            XCTAssertEqual(result.task.code, created.code)
-            XCTAssertTrue(result.has_active_workers)
-        }
+        let created = try await repo.createTask(title: "Review")
         let done = try await repo.completeTask(created.code, version: created.version)
         XCTAssertFalse(done.task.isActive)
+        XCTAssertTrue(done.has_active_workers)
+        XCTAssertEqual(done.task.code, created.code)
     }
 
     func testNullableTaskAndActivityProjection() throws {
         let data = MockProtocol.json(["id": "personal", "code": "T-001", "title": "Review", "status": "doing",
-            "project_id": NSNull(), "project_name": NSNull(), "project_code": NSNull(),
+            "schedule_id": NSNull(), "bot_id":"", "session_id":"", "epoch":4,
             "activities": [["id": "m", "task_id": "personal", "activity_id": "m", "activity_type": "needs_you", "message_id": "source",
                 "decision_kind": "agent-approval", "approval_id": "a", "status": "allowed", "expires_at": "2032-01-01T00:00:00Z"]]])
-        let row = try JSONDecoder().decode(ProjectTask.self, from: data)
-        XCTAssertNil(row.project_id); XCTAssertNil(row.project_name); XCTAssertNil(row.project_code)
+        let row = try JSONDecoder().decode(WorkspaceTask.self, from: data)
+        XCTAssertNil(row.schedule_id); XCTAssertEqual(row.epoch, 4); XCTAssertEqual(row.bot_id, "")
         XCTAssertEqual(row.activities.first?.activity_id, "m")
         XCTAssertEqual(row.activities.first?.message_id, "source")
         XCTAssertEqual(row.activities.first?.approval_id, "a")
         XCTAssertEqual(row.activities.first?.decision_kind, "agent-approval")
         XCTAssertEqual(row.activities.first?.status, "allowed")
         XCTAssertTrue(row.isActive)
-        var workspace = Workspace()
-        var attached = row
-        attached.project_id = "p"
-        var project = Project(id: "p", name: "Project")
-        project.tasks = [attached]
-        workspace.projects = [project]
-        workspace.tasks = [row, row]
-        XCTAssertEqual(workspace.personalTasks, [row])
-        XCTAssertTrue(workspace.activeTasks(for: project).isEmpty)
-        workspace.tasks = [attached]
-        XCTAssertEqual(workspace.activeTasks(for: project), [attached])
-        XCTAssertTrue(workspace.personalTasks.isEmpty)
-        attached.project_id = nil; attached.status = "done"
-        workspace.tasks = [attached]
-        XCTAssertTrue(workspace.personalTasks.isEmpty)
+        XCTAssertEqual(row.session_id, "")
     }
 
     func testLegacyTaskDecisionFieldsWithoutOptions() throws {
@@ -10705,7 +10534,7 @@ final class ApprovalContractTests: XCTestCase {
                 ]]
                 return (200, HostExample.workspace(["bots": [bot], "sessions": [chat, other],
                     "nodes": [["node_id": localID, "name": "Phone", "online": true, "engines": []]],
-                    "tasks": [], "projects": [], "groups": [], "skills": [], "workers": []]))
+                    "tasks": [], "skills": [], "workers": []]))
             case "/api/v1/tasks/item":
                 XCTAssertEqual(request.httpMethod, "PATCH")
                 let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: body(request)) as? [String: Any])
@@ -10765,7 +10594,7 @@ final class ApprovalContractTests: XCTestCase {
     }
 }
 
-final class ProjectTaskCodesTests: XCTestCase {
+final class TaskCodesTests: XCTestCase {
     @MainActor func testTimelineStatesAndWrapping() async throws {
         let storage = SkiffStorage(mode: .isolatedFresh)
         let prefs = Preferences(defaults: storage.defaults)
@@ -10778,7 +10607,7 @@ final class ProjectTaskCodesTests: XCTestCase {
         for language in [Language.zh, .en] {
             prefs.language = language
             await app.startPreview(includeStage2: true)
-            var task = try XCTUnwrap(app.workspace.tasks?.first { $0.code == "T-001" })
+            var task = try XCTUnwrap(app.workspace.tasks.first { $0.code == "T-001" })
             var done = try XCTUnwrap(task.activities.first)
             done.id = "checked"
             done.status = "succeeded"
@@ -10789,12 +10618,12 @@ final class ProjectTaskCodesTests: XCTestCase {
             failed.session_id = nil
             failed.action_title = prefs.text("检查导航和多语言布局", "Check navigation and multilingual layouts")
             failed.summary = prefs.text("无法连接设备，请检查网络。", "The device could not connect. Please check the network. ") + String(repeating: "longtext", count: 7)
-            let decision = ProjectActivity(id: "question", activity_type: "needs_you", status: "waiting_user",
+            let decision = TaskActivity(id: "question", activity_type: "needs_you", status: "waiting_user",
                                            summary: prefs.text("是否继续执行？", "Continue the review?"), updated_at: done.updated_at)
             task.activities = [done, failed, decision]
             for style in [UIUserInterfaceStyle.light, .dark] {
                 window.overrideUserInterfaceStyle = style
-                let root = ScrollView { ProjectTaskCardView(task: task, detail: true).padding(10).frame(maxWidth: 740) }
+                let root = ScrollView { TaskCardView(task: task).padding(10).frame(maxWidth: 740) }
                     .background(SkiffTheme.canvas).environmentObject(prefs).environmentObject(app)
                     .environment(\.locale, prefs.locale)
                 window.rootViewController = UIHostingController(rootView: root)
@@ -10815,10 +10644,10 @@ final class ProjectTaskCodesTests: XCTestCase {
         let states = ["planned", "todo", "doing", "needs-you", "blocked", "done", "canceled"]
         let rows = try states.map { status in
             let data = try JSONSerialization.data(withJSONObject: [
-                "id": "stable", "project_id": "project", "status": status,
+                "id": "stable", "status": status,
                 "code": "T-001", "title": "Deploy preview", "bot_id": "", "session_id": ""
             ])
-            return try JSONDecoder().decode(ProjectTask.self, from: data)
+            return try JSONDecoder().decode(WorkspaceTask.self, from: data)
         }
         XCTAssertEqual(rows.filter(\.isActive).count, 5)
         XCTAssertEqual(rows.filter(\.isInProgress).count, 3)
@@ -10826,17 +10655,17 @@ final class ProjectTaskCodesTests: XCTestCase {
         XCTAssertTrue(rows[0].matches(" t-001 "))
         XCTAssertTrue(rows[0].matches("PREVIEW"))
         XCTAssertFalse(rows[0].matches("t-1"))
-        let old = try JSONDecoder().decode(ProjectTask.self, from:
-            Data(#"{"id":"legacy","project_id":"p","title":"Old","status":"future"}"#.utf8))
+        let old = try JSONDecoder().decode(WorkspaceTask.self, from:
+            Data(#"{"id":"legacy","title":"Old","status":"future"}"#.utf8))
         XCTAssertEqual(old.id, "legacy")
         XCTAssertEqual(old.code, "")
         XCTAssertTrue(old.isActive)
         XCTAssertFalse(old.isInProgress)
         XCTAssertFalse(old.isPlanned)
         let queue = [
-            ProjectTask(id: "b", project_id: "p", title: "B", status: "planned", created_at: "2026-12-12T10:00:00.1Z"),
-            ProjectTask(id: "a", project_id: "p", title: "A", status: "planned", created_at: "2026-12-12T10:00:00.1Z"),
-            ProjectTask(id: "c", project_id: "p", title: "C", status: "planned", created_at: "2026-12-12T10:00:00Z")
+            WorkspaceTask(id: "b", title: "B", status: "planned", created_at: "2026-12-12T10:00:00.1Z"),
+            WorkspaceTask(id: "a", title: "A", status: "planned", created_at: "2026-12-12T10:00:00.1Z"),
+            WorkspaceTask(id: "c", title: "C", status: "planned", created_at: "2026-12-12T10:00:00Z")
         ]
         XCTAssertEqual(queue.planQueue.map(\.id), ["c", "a", "b"])
     }
@@ -10847,43 +10676,48 @@ final class ProjectTaskCodesTests: XCTestCase {
         let app = AppState(preferences: prefs, store: MemoryStore(), storage: storage)
         await app.startPreview(includeStage2: true)
         let workers = app.workspace.workers
-        XCTAssertEqual(app.workspace.tasks?.count, 6)
-        XCTAssertEqual(app.workspace.tasks?.filter(\.isInProgress).count, 3)
-        XCTAssertEqual(app.workspace.tasks?.planQueue.map(\.code), ["T-007", "T-006"])
-        let startError = await app.startProjectTask("task-preview-plan")
+        XCTAssertEqual(app.workspace.tasks.count, 6)
+        XCTAssertEqual(app.workspace.tasks.filter(\.isInProgress).count, 3)
+        XCTAssertEqual(app.workspace.tasks.planQueue.map(\.code), ["T-007", "T-006"])
+        let plan = try XCTUnwrap(app.workspace.tasks.first { $0.id == "task-preview-plan" })
+        let startError = await app.startTask(plan.id, version: plan.version)
         XCTAssertNil(startError)
-        XCTAssertEqual(app.workspace.tasks?.first(where: { $0.code == "T-006" })?.status, "doing")
-        XCTAssertEqual(app.workspace.tasks?.count, 6)
+        let stale = await app.cancelTask(plan.id, version: plan.version)
+        XCTAssertNotNil(stale)
+        XCTAssertEqual(app.workspace.tasks.first(where: { $0.code == "T-006" })?.status, "doing")
+        XCTAssertEqual(app.workspace.tasks.count, 6)
         XCTAssertEqual(app.workspace.workers, workers)
-        let cancelError = await app.cancelProjectTask("task-preview-notes")
+        let cancelError = await app.cancelTask("task-preview-notes")
         XCTAssertNil(cancelError)
-        XCTAssertEqual(app.workspace.tasks?.count, 5)
-        let results = PreviewWorkspaceSearch.search(.init(query: "t-007", scope: .projects),
-            workspace: app.workspace, sessions: app.conversations, chinese: false)
-        let hit = try XCTUnwrap(results.projects.first)
-        XCTAssertEqual(hit.matched_field, "task_code")
-        XCTAssertEqual(hit.target, .projectTask(projectID: "preview-project", code: "T-007"))
-        try await app.prepareSearchTarget(hit.target)
-        let history = try await app.loadProjectTasksHistory("preview-project")
+        XCTAssertEqual(app.workspace.tasks.count, 5)
+        let results = try await app.searchWorkspace(.init(query: "t-007", scope: .tasks))
+        let hit = try XCTUnwrap(results.tasks.first)
+        XCTAssertEqual(hit.matched_field, "code")
+        XCTAssertEqual(hit.code, "T-007")
+        let selected = try await app.prepareSearchTarget(.task(id: hit.id))
+        XCTAssertEqual(selected?.status, "canceled")
+        let history = try await app.loadTaskList(.canceled)
         XCTAssertEqual(history.first?.status, "canceled")
         XCTAssertNotNil(history.first?.closed_at)
-        let createError = await app.createProjectTask("preview-independent", title: " Review delivery ", description: "Optional context")
+        let createError = await app.createTask(title: " Review delivery ", description: "Optional context")
         XCTAssertNil(createError)
-        let created = try XCTUnwrap(app.workspace.tasks?.first(where: { $0.code == "T-011" }))
+        let created = try XCTUnwrap(app.workspace.tasks.first(where: { $0.code == "T-011" }))
         XCTAssertEqual(created.title, "Review delivery")
         XCTAssertTrue(created.isPlanned)
         XCTAssertTrue((created.bot_id ?? "").isEmpty && (created.session_id ?? "").isEmpty)
-        let cancelNew = await app.cancelProjectTask(created.id)
+        let cancelNew = await app.cancelTask(created.id)
         XCTAssertNil(cancelNew)
         await app.refresh()
-        let createAgain = await app.createProjectTask(nil, title: "Second", description: "", status: "todo")
+        let createAgain = await app.createTask(title: "Second", description: "", status: "todo")
         XCTAssertNil(createAgain)
-        XCTAssertTrue(app.workspace.personalTasks.contains { $0.code == "T-012" && $0.status == "todo" })
-        let old = try XCTUnwrap(app.workspace.projectTaskHistory["preview-independent"]?.first(where: { $0.code == "T-005" }))
-        let reopenError = await app.reopenProjectTask(old.id)
+        XCTAssertTrue(app.workspace.tasks.contains { $0.code == "T-012" && $0.status == "todo" })
+        let past = try await app.loadTaskList(.done)
+        let old = try XCTUnwrap(past.first(where: { $0.code == "T-005" }))
+        let reopenError = await app.reopenTask(old.id)
         XCTAssertNil(reopenError)
-        let reopened = try XCTUnwrap(app.workspace.tasks?.first(where: { $0.id == old.id }))
+        let reopened = try XCTUnwrap(app.workspace.tasks.first(where: { $0.id == old.id }))
         XCTAssertEqual(reopened.code, old.code)
+        XCTAssertEqual(reopened.epoch, old.epoch + 1)
         XCTAssertEqual(reopened.status, "doing")
         XCTAssertNil(reopened.closed_at)
     }
@@ -10905,12 +10739,12 @@ final class ProjectTaskCodesTests: XCTestCase {
                 XCTAssertEqual(params?.first { $0.name == "task_code" }?.value, "t-007")
                 XCTAssertEqual(params?.first { $0.name == "task_id" }?.value, "fixture-id")
                 return (200, MockProtocol.json(["tasks": [
-                    ["id": "fixture-id", "code": "T-007", "project_id": "p", "title": "Notes", "status": "canceled"]
+                    ["id": "fixture-id", "code": "T-007", "title": "Notes", "status": "canceled"]
                 ]]))
             case ("POST", "/api/v1/tasks"):
                 let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: body(request)) as? [String: String])
                 XCTAssertNotNil(fields["client_request_id"].flatMap(UUID.init(uuidString:)))
-                XCTAssertEqual(fields.filter { $0.key != "client_request_id" }, ["project_id": "p", "title": "New", "description": "Optional", "status": "planned"])
+                XCTAssertEqual(fields.filter { $0.key != "client_request_id" }, ["title": "New", "description": "Optional", "status": "planned"])
                 status = "planned"; code = "T-011"
             case ("POST", "/api/v1/tasks/t-007/start"), ("POST", "/api/v1/tasks/t-007/reopen"):
                 status = "doing"; code = "T-007"
@@ -10920,16 +10754,14 @@ final class ProjectTaskCodesTests: XCTestCase {
             default: throw URLError(.unsupportedURL)
             }
             return (code == "T-011" ? 201 : 200, MockProtocol.json([
-                "id": "fixture-id", "project_id": "p", "code": code, "title": "New", "status": status,
+                "id": "fixture-id", "code": code, "title": "New", "status": status,
                 "has_active_workers": status == "canceled"
             ]))
         }
         defer { MockProtocol.respond = nil }
-        for project in [nil, "p"] as [String?] {
-            let projection = try await repo.tasks(projectID: project, status: "all", taskCode: "t-007", taskID: "fixture-id")
-            XCTAssertEqual(projection.tasks.first?.code, "T-007")
-        }
-        let created = try await repo.createProjectTask("p", title: "New", description: "Optional")
+        let projection = try await repo.tasks(status: "all", taskCode: "t-007", taskID: "fixture-id")
+        XCTAssertEqual(projection.tasks.first?.code, "T-007")
+        let created = try await repo.createTask(title: "New", description: "Optional")
         XCTAssertEqual(created.code, "T-011")
         XCTAssertTrue(created.isPlanned)
         let started = try await repo.startTask("t-007")
@@ -10939,7 +10771,7 @@ final class ProjectTaskCodesTests: XCTestCase {
         let canceled = try await repo.cancelTask("t-007")
         XCTAssertEqual(canceled.task.status, "canceled")
         XCTAssertTrue(canceled.has_active_workers)
-        let reopened = try await repo.reopenProjectTask(id: "t-007")
+        let reopened = try await repo.reopenTask(id: "t-007")
         XCTAssertEqual(reopened.task.code, "T-007")
         XCTAssertEqual(reopened.task.status, "doing")
         let completed = try await repo.completeTask("t-007")
@@ -10949,7 +10781,7 @@ final class ProjectTaskCodesTests: XCTestCase {
     }
 }
 
-final class ProjectTaskReopenTests: XCTestCase {
+final class TaskReopenTests: XCTestCase {
     @MainActor func testReopenRepositoryContractForBothTerminalStatuses() async throws {
         let gateway = try Gateway(Gateway.local, clientID: Gateway.localClientID)
         let store = MemoryStore()
@@ -10966,15 +10798,15 @@ final class ProjectTaskReopenTests: XCTestCase {
             let done = path == "/api/v1/tasks/task-done/reopen"
             XCTAssertEqual(fields, done ? [:] : ["summary": "Resume"])
             return (200, MockProtocol.json([
-                "id": done ? "task-done" : "task-canceled", "project_id": "p1", "title": "Task",
+                "id": done ? "task-done" : "task-canceled", "title": "Task",
                 "summary": done ? "Original" : "Resume", "status": "doing",
                 "updated_at": "2026-12-10T05:00:00Z", "closed_at": NSNull(),
                 "has_active_workers": !done, "activities": []
             ]))
         }
         defer { MockProtocol.respond = nil }
-        let done = try await repo.reopenProjectTask(id: "task-done")
-        let canceled = try await repo.reopenProjectTask(id: "task-canceled", summary: "Resume")
+        let done = try await repo.reopenTask(id: "task-done")
+        let canceled = try await repo.reopenTask(id: "task-canceled", summary: "Resume")
         XCTAssertEqual(lock.withLock { paths }, ["/api/v1/tasks/task-done/reopen", "/api/v1/tasks/task-canceled/reopen"])
         XCTAssertEqual(done.task.summary, "Original")
         XCTAssertEqual(canceled.task.summary, "Resume")
@@ -10997,16 +10829,15 @@ final class ProjectTaskReopenTests: XCTestCase {
         let localID = DeviceIdentity.id(installation: prefs.installationID, origin: gateway.origin, subject: "fixture")
         let oldStamp = "2026-12-10T01:00:00Z"
         let newStamp = "2026-12-10T05:00:00Z"
-        let active = ProjectTask(id: "task-active", project_id: "p1", title: "Active", status: "doing", updated_at: oldStamp)
-        let done = ProjectTask(id: "task-done", project_id: "p1", title: "Done", summary: "Old summary", status: "done", updated_at: oldStamp, closed_at: oldStamp)
-        let canceled = ProjectTask(id: "task-canceled", project_id: "p1", title: "Canceled", status: "canceled", updated_at: oldStamp, closed_at: oldStamp,
+        let active = WorkspaceTask(id: "task-active", title: "Active", status: "doing", updated_at: oldStamp)
+        let done = WorkspaceTask(id: "task-done", title: "Done", summary: "Old summary", status: "done", updated_at: oldStamp, closed_at: oldStamp)
+        let canceled = WorkspaceTask(id: "task-canceled", title: "Canceled", status: "canceled", updated_at: oldStamp, closed_at: oldStamp,
             activities: [.init(id: "run-1", activity_type: "device_run", status: "running")])
         func jsonObject<T: Encodable>(_ value: T) throws -> Any {
             try JSONSerialization.jsonObject(with: JSONEncoder().encode(value))
         }
         let snapshot = try HostExample.workspace([
-            "cursor": "1", "bots": [], "sessions": [], "groups": [], "skills": [], "workers": [],
-            "projects": jsonObject([Project(id: "p1", name: "Project", tasks: [active])]),
+            "cursor": "1", "bots": [], "sessions": [], "skills": [], "workers": [],
             "tasks": jsonObject([active]),
             "nodes": [["node_id": localID, "name": "Phone", "online": true, "engines": []]]
         ])
@@ -11023,7 +10854,7 @@ final class ProjectTaskReopenTests: XCTestCase {
             case "/notifications/stream": return (503, Data())
             case "/api/v1/tasks":
                 XCTAssertEqual(request.httpMethod, "GET")
-                XCTAssertEqual(request.url?.query, "project_id=p1&status=all")
+                XCTAssertEqual(request.url?.query, "status=all")
                 let rows = lock.withLock { serverRows }
                 return (200, try JSONEncoder().encode(TaskProjection(tasks: rows)))
             case "/api/v1/tasks/task-done/reopen", "/api/v1/tasks/task-canceled/reopen":
@@ -11059,45 +10890,44 @@ final class ProjectTaskReopenTests: XCTestCase {
                            notificationTransport: MockProtocol.session(), storage: storage)
         await app.restore()
         await app.setSceneActive(false)
-        let firstHistory = try await app.loadProjectTasksHistory("p1")
+        let firstHistory = try await app.loadTaskList(nil).filter { !$0.isActive }
         XCTAssertEqual(firstHistory, [done, canceled])
         let before = app.workspace
-        let beforeRevision = app.projectHistoryRevision
-        let failed = await app.reopenProjectTask(canceled.id)
+        let beforeRevision = app.taskRevision
+        let failed = await app.reopenTask(canceled.id)
         XCTAssertEqual(failed, "Could not save. Try again later.")
         XCTAssertEqual(app.workspace, before)
-        XCTAssertEqual(app.projectHistoryRevision, beforeRevision)
+        XCTAssertEqual(app.taskRevision, beforeRevision)
         XCTAssertTrue(app.taskActionsInFlight.isEmpty)
 
-        let first = Task { await app.reopenProjectTask(done.id) }
+        let first = Task { await app.reopenTask(done.id) }
         for _ in 0..<20 where !app.taskActionsInFlight.contains(done.id) { await Task.yield() }
         XCTAssertTrue(app.taskActionsInFlight.contains(done.id))
-        _ = await app.reopenProjectTask(done.id)
+        _ = await app.reopenTask(done.id)
         let firstError = await first.value
         XCTAssertNil(firstError)
         XCTAssertEqual(lock.withLock { posts }, [canceled.id, done.id])
-        XCTAssertEqual(app.workspace.projectTaskHistory["p1"], [canceled])
-        let current = try XCTUnwrap(app.workspace.projects.first)
-        let reopened = try XCTUnwrap(app.workspace.activeTasks(for: current).first(where: { $0.id == done.id }))
+        XCTAssertFalse(app.workspace.tasks.contains { $0.id == canceled.id })
+        let reopened = try XCTUnwrap(app.workspace.tasks.first(where: { $0.id == done.id }))
         XCTAssertEqual(reopened.status, "doing")
         XCTAssertEqual(reopened.summary, done.summary)
         XCTAssertNil(reopened.closed_at)
         XCTAssertEqual(reopened.updated_at, newStamp)
-        XCTAssertEqual(app.workspace.tasks?.first(where: { $0.id == done.id }), reopened)
-        XCTAssertGreaterThan(app.projectHistoryRevision, beforeRevision)
+        XCTAssertEqual(app.workspace.tasks.first(where: { $0.id == done.id }), reopened)
+        XCTAssertGreaterThan(app.taskRevision, beforeRevision)
 
         lock.withLock { rejectCanceled = false }
-        let secondError = await app.reopenProjectTask(canceled.id, summary: "Restarted")
+        let secondError = await app.reopenTask(canceled.id, summary: "Restarted")
         XCTAssertNil(secondError)
-        XCTAssertEqual(app.workspace.projectTaskHistory["p1"], [])
-        let second = try XCTUnwrap(app.workspace.projects.first?.tasks?.first(where: { $0.id == canceled.id }))
+        XCTAssertEqual(app.workspace.tasks.count, 3)
+        let second = try XCTUnwrap(app.workspace.tasks.first(where: { $0.id == canceled.id }))
         XCTAssertEqual(second.status, "doing")
         XCTAssertEqual(second.summary, "Restarted")
         XCTAssertNil(second.closed_at)
         XCTAssertEqual(second.activities, canceled.activities)
-        XCTAssertEqual(app.workspace.tasks?.first(where: { $0.id == canceled.id }), second)
-        XCTAssertEqual(Set(app.workspace.projects.first?.tasks?.map(\.id) ?? []), [active.id, done.id, canceled.id])
-        let refreshedHistory = try await app.loadProjectTasksHistory("p1")
+        XCTAssertEqual(app.workspace.tasks.first(where: { $0.id == canceled.id }), second)
+        XCTAssertEqual(Set(app.workspace.tasks.map(\.id)), [active.id, done.id, canceled.id])
+        let refreshedHistory = try await app.loadTaskList(nil).filter { !$0.isActive }
         XCTAssertTrue(refreshedHistory.isEmpty)
         XCTAssertTrue(app.taskActionsInFlight.isEmpty)
     }
@@ -11108,31 +10938,31 @@ final class ProjectTaskReopenTests: XCTestCase {
         prefs.language = .zh
         let app = AppState(preferences: prefs, store: MemoryStore(), storage: storage)
         await app.startPreview(includeStage2: true)
-        let projectID = "preview-independent"
-        let done = try XCTUnwrap(app.workspace.projectTaskHistory[projectID]?.first)
-        let cancelError = await app.cancelProjectTask("task-preview-release")
+        let preview = try XCTUnwrap(app.endpoint as? PreviewRepository)
+        let done = try XCTUnwrap(preview.history.first)
+        let cancelError = await app.cancelTask("task-preview-release")
         XCTAssertNil(cancelError)
-        let canceled = try XCTUnwrap(app.workspace.projectTaskHistory[projectID]?.first(where: { $0.id == "task-preview-release" }))
+        let canceled = try XCTUnwrap(preview.history.first(where: { $0.id == "task-preview-release" }))
         XCTAssertEqual(canceled.status, "canceled")
         XCTAssertNotNil(canceled.closed_at)
         let before = app.workspace
-        let missing = await app.reopenProjectTask("missing")
+        let missing = await app.reopenTask("missing")
         XCTAssertEqual(missing, "任务已不存在。")
         XCTAssertEqual(app.workspace, before)
         for historical in [done, canceled] {
-            let err = await app.reopenProjectTask(historical.id, summary: "继续推进")
+            let err = await app.reopenTask(historical.id, summary: "继续推进")
             XCTAssertNil(err)
-            let project = try XCTUnwrap(app.workspace.projects.first(where: { $0.id == projectID }))
-            let task = try XCTUnwrap(app.workspace.activeTasks(for: project).first(where: { $0.id == historical.id }))
+            let task = try XCTUnwrap(app.workspace.tasks.first(where: { $0.id == historical.id }))
             XCTAssertEqual(task.status, "doing")
             XCTAssertNil(task.closed_at)
             XCTAssertEqual(task.summary, "继续推进")
             XCTAssertGreaterThanOrEqual(task.updated_at, historical.updated_at)
             XCTAssertEqual(task.activities, historical.activities)
-            XCTAssertEqual(app.workspace.tasks?.first(where: { $0.id == task.id }), task)
-            XCTAssertFalse(app.workspace.projectTaskHistory[projectID]?.contains(where: { $0.id == task.id }) ?? true)
+            XCTAssertEqual(app.workspace.tasks.first(where: { $0.id == task.id }), task)
+            XCTAssertFalse(preview.history.contains(where: { $0.id == task.id }))
+            XCTAssertEqual(task.epoch, historical.epoch + 1)
         }
-        let history = try await app.loadProjectTasksHistory(projectID)
+        let history = try await app.loadTaskList(nil).filter { !$0.isActive }
         XCTAssertTrue(history.isEmpty)
         XCTAssertTrue(app.workspace.workers.first(where: { $0.id == "worker-stage2-run" })?.active == true)
         XCTAssertTrue(app.operationToasts.contains(where: { $0.title == "任务已重新打开" }))
@@ -11206,14 +11036,14 @@ final class MemorySaveHintTests: XCTestCase {
         let app = AppState(preferences: Preferences(defaults: storage.defaults), store: MemoryStore(), storage: storage)
         app.conversations = [Conversation(id: "s", botID: "b", title: "History")]
         app.setDraftText("draft", sessionID: "s")
-        let bot: [String: Any] = ["id": "b", "name": "Name", "persona": "", "skill_ids": ["skill"],
+        let bot: [String: Any] = ["id": "b", "name": "Name", "persona": "", "kind": "member", "skill_ids": ["skill"],
                                   "memory": marker, "memory_change": ["at": marker, "source": "chat"],
                                   "last_memory_upkeep_at": marker]
         let detail = try JSONDecoder().decode(Bot.self, from: MockProtocol.json(bot))
         XCTAssertFalse(String(decoding: try JSONEncoder().encode(detail), as: UTF8.self).contains(marker))
         var full: [String: Any] = ["cursor": "a", "bots": [bot]]
         full["skills"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode([Skill(id: "skill")]))
-        for key in ["groups", "tasks", "projects", "nodes", "workers", "sessions"] { full[key] = [] }
+        for key in ["tasks", "nodes", "workers", "sessions"] { full[key] = [] }
         for data in [full, ["cursor": "b", "bots": [bot]], ["cursor": "c"]] {
             let page = try JSONDecoder().decode(Repository.Snapshot.self, from: MockProtocol.json(data))
             app.workspace = page.applying(to: app.workspace)
@@ -11416,7 +11246,7 @@ final class MemorySaveHintTests: XCTestCase {
             case "/api/v1/workspace":
                 return (200, HostExample.workspace([
                     "cursor": "1",
-                    "bots": [], "sessions": [], "tasks": [], "projects": [], "groups": [], "skills": [], "workers": [],
+                    "bots": [], "sessions": [], "tasks": [], "skills": [], "workers": [],
                     "nodes": [["node_id": localID, "name": "Phone", "online": true, "engines": []]]
                 ]))
             case "/api/v1/workspace/delta":
@@ -11734,8 +11564,6 @@ final class UserAvatarTests: XCTestCase {
             "cursor": "c-1",
             "bots": [],
             "items": [],
-            "projects": [],
-            "groups": [],
             "skills": [],
             "nodes": [],
             "workers": [],

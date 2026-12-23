@@ -16,7 +16,7 @@ final class RemoteWorkspaceRepository: WorkspaceRepository {
         }
     }
 
-    func refresh(_ state: AppState, refreshNodes: Bool, refreshProjects: Bool, refreshProfile: Bool, sessionIDs: Set<String>) async throws {
+    func refresh(_ state: AppState, refreshNodes: Bool, refreshTasks: Bool, refreshProfile: Bool, sessionIDs: Set<String>) async throws {
         let session = state.session
         let account: Account = try await state.repository.get("/api/me")
         guard state.session == session else { return }
@@ -49,10 +49,10 @@ final class RemoteWorkspaceRepository: WorkspaceRepository {
             repeat {
                 base = state.syncBase
                 baseTools = AppState.deviceToolSnapshots(base.nodes)
-                historyRevision = state.projectHistoryRevision
-                fresh = try await state.loadWorkspace(from: base, refreshNodes: refreshNodes, refreshProjects: refreshProjects, refreshProfile: refreshProfile, sessionIDs: Set(ended.keys).union(sessionIDs))
+                historyRevision = state.taskRevision
+                fresh = try await state.loadWorkspace(from: base, refreshNodes: refreshNodes, refreshTasks: refreshTasks, refreshProfile: refreshProfile, sessionIDs: Set(ended.keys).union(sessionIDs))
                 guard state.workspace.account?.user_id == account.user_id else { return }
-            } while historyRevision != state.projectHistoryRevision || (state.workspace.cursor != base.cursor && state.workspace.cursor != fresh.cursor)
+            } while historyRevision != state.taskRevision || (state.workspace.cursor != base.cursor && state.workspace.cursor != fresh.cursor)
             fresh.account = account
         } else {
             state.clearMemorySaveHints()
@@ -62,7 +62,7 @@ final class RemoteWorkspaceRepository: WorkspaceRepository {
         // The first full response supersedes the early bell request. Events
         // overlapping this snapshot are reconciled by the cursor catch-up.
         if !initialLoad && noticeRevision != state.notificationRevision { fresh.notifications = state.workspace.notifications }
-        try await state.applySnapshot(fresh, endedBeforeRequest: ended, checkedTurns: checkedTurns, refreshedProjects: refreshProjects, baseTools: baseTools)
+        try await state.applySnapshot(fresh, endedBeforeRequest: ended, checkedTurns: checkedTurns, refreshedTasks: refreshTasks, baseTools: baseTools)
         if initialLoad {
             state.initialAccount = nil
             if state.pendingWorkspace || state.pendingTransfers {
@@ -255,29 +255,13 @@ final class RemoteWorkspaceRepository: WorkspaceRepository {
         }
     }
 
-    func resolveSearch(_ state: AppState, target: SearchTarget) async throws {
+    func resolveSearch(_ state: AppState, target: SearchTarget) async throws -> WorkspaceTask? {
         try await state.resolveRemoteTarget(target)
     }
 
-    // MARK: - Project tasks
+    // MARK: - Tasks
 
-    func taskHistory(_ state: AppState, projectID: String) async throws -> [ProjectTask] {
-        let expectedAccount = state.workspace.account?.user_id
-        let expectedSession = state.session
-        let historyRevision = state.projectHistoryRevision
-        let projection = try await state.repository.projectTasks(projectID, status: "all")
-        try Task.checkCancellation()
-        guard state.endpoint === self, state.session == expectedSession, state.workspace.account?.user_id == expectedAccount,
-              historyRevision == state.projectHistoryRevision else { throw CancellationError() }
-        let activeIDs = Set(state.workspace.projects.first(where: { $0.id == projectID }).map {
-            state.workspace.activeTasks(for: $0).map(\.id)
-        } ?? [])
-        let rows = projection.tasks.filter { !$0.isActive && !activeIDs.contains($0.id) }
-        state.workspace.projectTaskHistory[projectID] = rows
-        return rows
-    }
-
-    func taskList(_ state: AppState, filter: ProjectTaskFilter?) async throws -> [ProjectTask] {
+    func taskList(_ state: AppState, filter: TaskFilter?) async throws -> [WorkspaceTask] {
         guard let expectedSession = state.session else { throw SkiffError.expired }
         do {
             let rows = try await state.repository.tasks(status: filter?.rawValue ?? "all").tasks
@@ -290,18 +274,11 @@ final class RemoteWorkspaceRepository: WorkspaceRepository {
         }
     }
 
-    func createTask(_ state: AppState, projectID: String?, cleanTitle: String, cleanDescription: String, status: String, requestID: String) async throws -> ProjectTask {
+    func createTask(_ state: AppState, cleanTitle: String, cleanDescription: String, status: String, requestID: String) async throws -> WorkspaceTask {
         let expectedSession = state.session
-        let task = try await state.repository.createProjectTask(projectID, title: cleanTitle, description: cleanDescription, status: status, requestID: requestID)
-        try state.applyRemoteTask(task, expectedSession: expectedSession, expectedProjectID: projectID)
+        let task = try await state.repository.createTask(title: cleanTitle, description: cleanDescription, status: status, requestID: requestID)
+        try state.applyRemoteTask(task, expectedSession: expectedSession)
         return task
-    }
-
-    func linkTask(_ state: AppState, task: ProjectTask, projectID: String?) async throws {
-        let account = state.session
-        let result = try await state.repository.linkTask(task.id, projectID: projectID, version: task.version)
-        guard result.task.project_id == projectID, result.task.code == task.code else { throw SkiffError.invalidResponse }
-        try state.applyRemoteTask(result.task, expectedSession: account, expectedID: task.id)
     }
 
     func startTask(_ state: AppState, taskID: String, version: Int?) async throws {
@@ -326,7 +303,7 @@ final class RemoteWorkspaceRepository: WorkspaceRepository {
 
     func reopenTask(_ state: AppState, taskID: String, version: Int?, summary: String?) async throws {
         let expectedSession = state.session
-        let result = try await state.repository.reopenProjectTask(id: taskID, summary: summary, version: version)
+        let result = try await state.repository.reopenTask(id: taskID, summary: summary, version: version)
         guard result.task.status == "doing", result.task.closed_at == nil else { throw SkiffError.invalidResponse }
         try state.applyRemoteTask(result.task, expectedSession: expectedSession, expectedID: taskID)
     }
@@ -335,11 +312,6 @@ final class RemoteWorkspaceRepository: WorkspaceRepository {
         let expectedSession = state.session
         let result = try await state.repository.updateTask(taskID, title: cleanTitle, summary: cleanSummary, description: description, status: status, version: version)
         try state.applyRemoteTask(result.task, expectedSession: expectedSession, expectedID: taskID)
-    }
-
-    func saveNodeRelation(_ state: AppState, projectID: String, nodeID: String, trimmed: String) async throws {
-        _ = try await state.repository.saveProjectNodeRelation(projectID: projectID, nodeID: nodeID, description: trimmed)
-        try await state.reload(refreshProjects: true)
     }
 
     // MARK: - Decisions
@@ -385,7 +357,7 @@ final class RemoteWorkspaceRepository: WorkspaceRepository {
         } catch { try? await state.reload(sessionIDs: [sessionID]); throw error }
     }
 
-    // MARK: - Members and projects
+    // MARK: - Members
 
     func saveProfile(_ state: AppState, bot: Bot, baseline: Bot, current: Bot) async throws {
         try await state.repository.change(state.path("bots", bot.id), "PATCH", bot.profileChanges(from: baseline))
@@ -419,45 +391,6 @@ final class RemoteWorkspaceRepository: WorkspaceRepository {
 
     func deleteBot(_ state: AppState, bot: Bot) async throws {
         try await state.repository.deleteBotAsync(bot.id)
-    }
-
-    func createProject(_ state: AppState, name: String, description: String, context: String, groupID: String?) async throws {
-        var fields: [String: Any] = ["name": name, "description": description, "context_note": context]
-        if let groupID { fields["group_id"] = groupID }
-        let _: Project = try await state.repository.write(state.path("projects"), "POST", fields)
-    }
-
-    func createGroup(_ state: AppState, name: String, description: String, projects: [String], context: String) async throws {
-        let _: GroupRecord = try await state.repository.write(state.path("project-groups"), "POST", ["name": name, "description": description, "context_note": context, "project_ids": projects])
-    }
-
-    func saveGroup(_ state: AppState, group: GroupRecord, baseline: GroupRecord?, old: GroupRecord) async throws {
-        let original = baseline ?? old
-        var fields: [String: Any] = [:]
-        if original.name != group.name { fields["name"] = group.name }
-        if original.description != group.description { fields["description"] = group.description }
-        if original.context_note != group.context_note { fields["context_note"] = group.context_note ?? "" }
-        guard !fields.isEmpty else { return }
-        try await state.repository.change(state.path("project-groups", group.id), "PATCH", fields)
-    }
-
-    func dissolveGroup(_ state: AppState, group: GroupRecord) async throws {
-        try await state.repository.change(state.path("project-groups", group.id), "DELETE")
-    }
-
-    func saveProject(_ state: AppState, project: Project, baseline: Project?, old: Project) async throws {
-        let original = baseline ?? old
-        var fields: [String: Any] = [:]
-        if original.name != project.name { fields["name"] = project.name }
-        if original.description != project.description { fields["description"] = project.description }
-        if original.context_note != project.context_note { fields["context_note"] = project.context_note ?? "" }
-        if original.group_id != project.group_id { fields["group_id"] = (project.group_id as Any?) ?? NSNull() }
-        guard !fields.isEmpty else { return }
-        try await state.repository.change(state.path("projects", project.id), "PATCH", fields)
-    }
-
-    func deleteProject(_ state: AppState, project: Project) async throws {
-        try await state.repository.change(state.path("projects", project.id), "DELETE")
     }
 
     // MARK: - Devices

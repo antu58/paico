@@ -442,7 +442,7 @@ struct HostPage: Decodable {
             case "canvas.updated", "session.updated", "message.created", "task.updated", "worker.updated", "question.updated",
                  "notice.ready", "notice.closed", "notification.created", "notification.updated", "toast",
                  "memory.save.status", "chat.stream.start", "chat.stream.delta", "chat.stream.snapshot",
-                 "chat.stream.end", "connector.updated", "project.updated", "token_usage.updated", "cloud_storage.updated":
+                 "chat.stream.end", "connector.updated", "item.updated", "collaboration.updated", "token_usage.updated", "cloud_storage.updated":
                 return false
             default:
                 cursor = nil

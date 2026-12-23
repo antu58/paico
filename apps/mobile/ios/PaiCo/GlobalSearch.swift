@@ -1,13 +1,13 @@
 import SwiftUI
 
 enum SearchScope: String, CaseIterable, Hashable {
-    case all, messages, sessions, projects
+    case all, messages, sessions, tasks
     @MainActor func label(_ p: Preferences) -> String {
         switch self {
         case .all: p.text("全部", "All")
         case .messages: p.text("消息", "Messages")
         case .sessions: p.text("会话", "Chats")
-        case .projects: p.text("项目", "Projects")
+        case .tasks: p.text("任务", "Tasks")
         }
     }
 }
@@ -122,34 +122,17 @@ struct SearchSession: Codable, Identifiable {
     var highlights: [SearchRange]
 }
 
-struct SearchProject: Codable, Identifiable {
-    enum Kind: String, Codable, Hashable { case project, group }
-    var kind: Kind
+struct SearchTask: Codable, Identifiable {
     var id: String
     var code: String
-    var name: String
-    var description: String
+    var title: String
+    var status: String
+    var bot_id: String
+    var session_id: String
     var matched_field: String
     var snippet: String
     var highlights: [SearchRange]
     var updated_at: String
-    var key: String { kind.rawValue + ":" + id }
-    var target: SearchTarget {
-        let prefix = String(snippet.prefix(while: { $0 != " " }))
-        if kind == .project, matched_field == "task_code", validTaskCode(prefix) {
-            return .projectTask(projectID: id, code: prefix)
-        }
-        return .project(kind: kind, id: id)
-    }
-    @MainActor func fieldLabel(_ p: Preferences) -> String {
-        switch matched_field {
-        case "code": p.text("编号", "Code")
-        case "task_code": p.text("任务编号", "Task code")
-        case "name": p.text("名称", "Name")
-        case "description": p.text("简介", "Description")
-        default: p.text("共享档案", "Shared notes")
-        }
-    }
 }
 
 struct SearchResponse: Codable {
@@ -158,16 +141,15 @@ struct SearchResponse: Codable {
     var scope: String
     var messages: [SearchMessage] = []
     var sessions: [SearchSession] = []
-    var projects: [SearchProject] = []
-    var counts: [String: Int] = ["messages": 0, "sessions": 0, "projects": 0]
-    var has_more: [String: Bool] = ["messages": false, "sessions": false, "projects": false]
+    var tasks: [SearchTask] = []
+    var counts: [String: Int] = ["messages": 0, "sessions": 0, "tasks": 0]
+    var has_more: [String: Bool] = ["messages": false, "sessions": false, "tasks": false]
     var total: Int { counts.values.reduce(0, +) }
 }
 
 enum SearchTarget: Hashable {
     case conversation(botID: String, sessionID: String, messageID: String?)
-    case project(kind: SearchProject.Kind, id: String)
-    case projectTask(projectID: String, code: String)
+    case task(id: String)
 }
 func validTaskCode(_ value: String) -> Bool {
     let bytes = value.utf8
@@ -229,7 +211,7 @@ enum PreviewWorkspaceSearch {
             return $0.2 < $1.2
         }.map(\.3)
     }
-    @MainActor static func search(_ request: SearchRequest, workspace: Workspace, sessions: [Conversation], chinese: Bool) -> SearchResponse {
+    @MainActor static func search(_ request: SearchRequest, workspace: Workspace, sessions: [Conversation], history: [WorkspaceTask] = [], chinese: Bool) -> SearchResponse {
         let terms = request.terms
         var out = SearchResponse(query: request.trimmed, terms: terms, scope: request.scope.rawValue)
         guard request.valid else { return out }
@@ -268,47 +250,27 @@ enum PreviewWorkspaceSearch {
             out.counts["sessions"] = rows.count
             out.sessions = Array(sorted(rows).prefix(request.limit))
         }
-        if request.scope == .all || request.scope == .projects {
-            var rows: [(Int, String, String, SearchProject)] = []
-            let matchingProjects = Set((workspace.activeTaskRows + workspace.projectTaskHistory.values.flatMap { $0 })
-                .filter { $0.bot_id == request.botID }.compactMap(\.project_id))
-            func append(kind: SearchProject.Kind, id: String, code: String?, name: String, description: String, note: String?, date: String?, projectIDs: [String]) {
-                if let bot = request.botID, members[bot] == nil || matchingProjects.isDisjoint(with: projectIDs) { return }
-                let fields = [code ?? "", name, description, note ?? ""]
-                guard matches(fields.joined(separator: "\n"), terms) else { return }
+        if request.scope == .all || request.scope == .tasks {
+            var rows: [(Int, String, String, SearchTask)] = []
+            for task in workspace.tasks + history {
+                if let bot = request.botID, task.bot_id != bot { continue }
+                if validTaskCode(phrase), task.code.lowercased() != phrase.lowercased() { continue }
+                let fields = [task.code, task.title, task.description, task.summary]
+                guard matches(fields.joined(separator: "\n"), terms) else { continue }
                 let exact = fields.prefix(2).firstIndex { folded($0) == folded(phrase) }
-                guard let index = exact ?? fields.firstIndex(where: { field in terms.contains(where: { includes(field, $0) }) }) else { return }
+                guard let index = exact ?? fields.firstIndex(where: { field in terms.contains(where: { includes(field, $0) }) }) else { continue }
                 let rank = exact != nil ? 0 : max(1, index)
                 let (snippet, ranges) = excerpt(fields[index], terms: terms)
-                rows.append((rank, date ?? "", id + ":" + kind.rawValue,
-                             .init(kind: kind, id: id, code: code ?? "", name: name, description: description,
-                                   matched_field: ["code","name","description","context_note"][index], snippet: snippet,
-                                   highlights: ranges, updated_at: date ?? "")))
+                rows.append((rank, task.updated_at, task.id,
+                             .init(id: task.id, code: task.code, title: task.title, status: task.status,
+                                   bot_id: task.bot_id ?? "", session_id: task.session_id ?? "",
+                                   matched_field: ["code", "title", "description", "summary"][index],
+                                   snippet: snippet, highlights: ranges, updated_at: task.updated_at)))
             }
-            for project in workspace.projects {
-                let tasks = workspace.activeTasks(for: project) + (workspace.projectTaskHistory[project.id] ?? [])
-                if validTaskCode(phrase), let match = tasks.first(where: {
-                    $0.code.lowercased() == phrase.lowercased() && (request.botID == nil || $0.bot_id == request.botID)
-                }) {
-                    let (snippet, ranges) = excerpt(match.code + " " + match.title, terms: terms)
-                    rows.append((0, match.updated_at, project.id + ":project",
-                        .init(kind: .project, id: project.id, code: project.code ?? "", name: project.name,
-                              description: project.description, matched_field: "task_code", snippet: snippet,
-                              highlights: ranges, updated_at: match.updated_at)))
-                    continue
-                }
-                append(kind: .project, id: project.id, code: project.code, name: project.name, description: project.description,
-                       note: project.context_note, date: project.created_at, projectIDs: [project.id])
-            }
-            for group in workspace.groups {
-                let children = workspace.projects.filter { $0.group_id == group.id }.map(\.id)
-                append(kind: .group, id: group.id, code: group.code, name: group.name, description: group.description,
-                       note: group.context_note, date: group.updated_at ?? group.created_at, projectIDs: children)
-            }
-            out.counts["projects"] = rows.count
-            out.projects = Array(sorted(rows).prefix(request.limit))
+            out.counts["tasks"] = rows.count
+            out.tasks = Array(sorted(rows).prefix(request.limit))
         }
-        for (scope, count) in [("messages", out.messages.count), ("sessions", out.sessions.count), ("projects", out.projects.count)] {
+        for (scope, count) in [("messages", out.messages.count), ("sessions", out.sessions.count), ("tasks", out.tasks.count)] {
             out.has_more[scope] = (out.counts[scope] ?? 0) > count
         }
         return out
@@ -346,6 +308,7 @@ struct GlobalSearchButton: View {
 
 struct WorkspaceSearchState {
     var request = SearchRequest(query: "")
+    var selected: SearchTarget?
     var anchor: String?
     var sheetPosition: CGFloat = 0
 }
@@ -376,6 +339,7 @@ struct GlobalSearchContent: View {
     @State private var responseJob: Job?
     @State private var retry = 0
     @State private var opening: Selection?
+    @State private var selectedTask: WorkspaceTask?
     @State private var openError: String?
     @FocusState private var searchFocused: Bool
     // Track geometry without invalidating the whole result list for every pixel.
@@ -398,7 +362,7 @@ struct GlobalSearchContent: View {
             let hasRanges = pane.size.height >= 220 && (currentResult?.total ?? 0) > 0
             let showScope = scope != .all && !hasRanges
             VStack(spacing: 0) {
-                WorkspaceSearchField(placeholder: p.text("搜索消息、会话、项目", "Search messages, chats, projects"),
+                WorkspaceSearchField(placeholder: p.text("搜索消息、会话、任务", "Search messages, chats, tasks"),
                                      query: $search.request.query, focused: $searchFocused)
                 if pane.size.height >= 150 && (request.botID != nil || request.channel != .all || showScope) {
                     appliedFilters(showScope: showScope)
@@ -434,14 +398,18 @@ struct GlobalSearchContent: View {
                 }
             }
         }
+        .navigationDestination(isPresented: Binding(get: { selectedTask != nil }, set: { if !$0 { selectedTask = nil } })) {
+            if let task = selectedTask { TaskDetail(initial: task) }
+        }
         .sheet(isPresented: $editing) { filterSheet }
         .alert(p.text("无法打开", "Couldn't open"), isPresented: Binding(
             get: { openError != nil }, set: { if !$0 { openError = nil } }
         )) { Button(p.text("知道了", "OK"), role: .cancel) { openError = nil } }
         message: { Text(openError ?? "") }
         .onAppear { if !embedded && request.query.isEmpty { searchFocused = true } }
-        .onChange(of: request) { _, _ in opening = nil; search.anchor = nil; search.sheetPosition = 0 }
+        .onChange(of: request) { _, _ in opening = nil; search.selected = nil; search.anchor = nil; search.sheetPosition = 0 }
         .onChange(of: job.owner) { _, _ in
+            selectedTask = nil
             editing = false
             draft = SearchRequest(query: "")
             openError = nil
@@ -455,11 +423,16 @@ struct GlobalSearchContent: View {
         .task(id: opening) {
             guard !Task.isCancelled, let selection = opening, selection.job == job else { return }
             do {
-                try await state.prepareSearchTarget(selection.target)
+                let task = try await state.prepareSearchTarget(selection.target)
                 try Task.checkCancellation()
                 guard opening == selection, selection.job == job else { return }
                 searchFocused = false
                 opening = nil
+                search.selected = selection.target
+                if let task {
+                    selectedTask = task
+                    return
+                }
                 onOpen(selection.target)
                 if !embedded { dismiss() }
             } catch {
@@ -626,11 +599,11 @@ struct GlobalSearchContent: View {
                             date: hit.last_message_at, bot: hit.bot_id)
                     } target: { .conversation(botID: $0.bot_id, sessionID: $0.session_id, messageID: nil) }
                 }
-                if scope == .all || scope == .projects {
-                    group(result, .projects, result.projects, id: \.key) { hit in
-                        row(title: Text(hit.name), excerpt: highlighted(hit.snippet, hit.highlights),
-                            source: hit.code + " · " + hit.fieldLabel(p), date: hit.updated_at)
-                    } target: { $0.target }
+                if scope == .all || scope == .tasks {
+                    group(result, .tasks, result.tasks, id: \.id) { hit in
+                        row(title: Text(hit.title), excerpt: highlighted(hit.snippet, hit.highlights),
+                            source: hit.code + " · " + p.taskStatus(hit.status), date: hit.updated_at)
+                    } target: { .task(id: $0.id) }
                 }
             }
             .scrollTargetLayout()
@@ -663,6 +636,7 @@ struct GlobalSearchContent: View {
             }
             ForEach(rows, id: id) { hit in
                 let key = kind.rawValue + hit[keyPath: id]
+                let selected = search.selected == target(hit)
                 Button {
                     if !embedded { search.sheetPosition = reading.ratio }
                     opening = Selection(target: target(hit), job: job)
@@ -671,6 +645,8 @@ struct GlobalSearchContent: View {
                     .overlay(alignment: .top) {
                         if hit[keyPath: id] != rows.first?[keyPath: id] { SkiffHairlineDivider().padding(.leading, 36) }
                     }
+                    .background(selected ? SkiffTheme.selected : Color.clear, in: RoundedRectangle(cornerRadius: 8))
+                    .accessibilityAddTraits(selected ? .isSelected : [])
                     .accessibilityIdentifier("skiff-search-" + String(kind.rawValue.dropLast()) + "-" + hit.id)
                     .id(key)
             }
@@ -691,7 +667,7 @@ struct GlobalSearchContent: View {
             if let bot, let member = selectableMembers.first(where: { $0.id == bot }) {
                 MemberAvatar(bot: member, size: 24).accessibilityHidden(true)
             } else {
-                (bot == nil ? Area.projects : Area.bots).icon.image().foregroundStyle(SkiffTheme.muted)
+                (bot == nil ? Area.tasks : Area.bots).icon.image().foregroundStyle(SkiffTheme.muted)
                     .frame(width: 24, height: 24).accessibilityHidden(true)
             }
             VStack(alignment: .leading, spacing: 4) {

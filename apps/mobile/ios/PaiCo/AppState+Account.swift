@@ -219,8 +219,7 @@ extension AppState {
         revealedClosedConversations = []
         pendingNotificationActions = []; deletingBotIDs = []; deletedBotIDs = []; showsNotificationCenter = false
         toastTask?.cancel(); toastTask = nil; operationToasts = []
-        projectHistoryRevision = 0
-        projectTaskJump = nil
+        taskRevision = 0
         workspaceActionsInFlight = []; taskActionsInFlight = []
         conversations = []
         activeConversation = nil

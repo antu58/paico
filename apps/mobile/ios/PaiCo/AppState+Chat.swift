@@ -51,7 +51,7 @@ extension AppState {
     private func replyUnavailable(_ id: String) {
         showLocalToast(zh: "引用已失效，请重新选择", en: "This quote is unavailable. Choose another message.",
                        resourceType: "session", resourceID: id, error: true)
-        requestSync(workspace: true, transfers: false, refreshProjects: true, sessionIDs: [id])
+        requestSync(workspace: true, transfers: false, refreshTasks: true, sessionIDs: [id])
     }
 
     private func admitted(_ send: LocalSend, user: ChatMessage? = nil) {
@@ -253,10 +253,10 @@ extension AppState {
                 do {
                     if let user = try await lookup(send), let row = chatConversation(id) { return (row, user) }
                 } catch { return nil }
-                // A reply also depends on the current question and project version.
+                // A reply also depends on the current question and task version.
                 guard send.reply != nil else { return nil }
             }
-            guard current(send), let fresh = try? await loadWorkspace(from: syncBase, refreshProjects: send.reply != nil, sessionIDs: [id]),
+            guard current(send), let fresh = try? await loadWorkspace(from: syncBase, refreshTasks: send.reply != nil, sessionIDs: [id]),
                   let row = fresh.sessions.first(where: { $0.id == id && $0.botID == send.bot.id }),
                   let user = row.messages.first(where: { send.matches($0) || (send.canvas == nil && send.reply == nil && $0.user && $0.id == messageID) }) else { return nil }
             return (row, user)
@@ -265,7 +265,7 @@ extension AppState {
         if newChatDraft(for: id) != nil { promoteNewChat(row, admittedMessage: true) }
         mergeAdmission(ChatResponse(session_id: id, session: row, message: user), sessionID: id, observedTurn: nil)
         admitted(send, user: user)
-        requestSync(workspace: true, transfers: false, refreshProjects: send.reply != nil, sessionIDs: [id])
+        requestSync(workspace: true, transfers: false, refreshTasks: send.reply != nil, sessionIDs: [id])
     }
 
     @discardableResult
@@ -313,7 +313,7 @@ extension AppState {
                 admitted(send, user: result.message)
                 if result.message != nil {
                     mergeAdmission(result, sessionID: id, observedTurn: previous.active_turn_id)
-                    requestSync(workspace: true, transfers: false, refreshProjects: send.reply != nil, sessionIDs: [id])
+                    requestSync(workspace: true, transfers: false, refreshTasks: send.reply != nil, sessionIDs: [id])
                     return
                 }
                 // Older synchronous servers can return a reply without a receipt.
@@ -332,7 +332,7 @@ extension AppState {
                         conversations[index].status = hasBackgroundWork(id) ? "running" : "idle"
                     }
                 }
-                try? await reload(refreshProjects: send.reply != nil, sessionIDs: [id])
+                try? await reload(refreshTasks: send.reply != nil, sessionIDs: [id])
             } catch {
                 guard current(send) else { return }
                 if case SkiffError.http(409, "PAI_HOST_OFFLINE") = error {
@@ -363,7 +363,7 @@ extension AppState {
                 if case SkiffError.http(409, _) = error {
                     await recover(send)
                     guard current(send) else { return }
-                    requestSync(workspace: true, transfers: false, refreshProjects: send.reply != nil, sessionIDs: [id])
+                    requestSync(workspace: true, transfers: false, refreshTasks: send.reply != nil, sessionIDs: [id])
                 }
                 let rejected: Bool
                 switch error {

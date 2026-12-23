@@ -243,7 +243,7 @@ struct FirstPaiForm: View {
                 .accessibilityLabel(p.text("更换头像", "Change avatar"))
                 .accessibilityIdentifier("skiff-first-pai-avatar")
                 .sheet(isPresented: $editingAvatar) {
-                    MemberAvatarPicker(bot: Bot(kind: "secretary", avatar: draft.avatar),
+                    MemberAvatarPicker(bot: Bot(kind: .secretary, avatar: draft.avatar),
                                        owner: state.hosts?.account) { draft.avatar = $0 }
                 }
                 Text(p.text("给你的第一个派派取名", "Name your first Pai"))

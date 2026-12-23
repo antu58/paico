@@ -618,7 +618,6 @@ struct AppearancePicker: View {
 enum NavigationIcon: String, CaseIterable {
     case chats = "NavChats"
     case tasks = "NavTasks"
-    case projects = "NavProjects"
     case skills = "NavSkills"
     case mcp = "NavMCP"
     case devices = "NavDevices"
@@ -638,15 +637,14 @@ enum NavigationIcon: String, CaseIterable {
 }
 
 enum Area: String, CaseIterable, Identifiable {
-    case bots, tasks, projects, skills, mcp, nodes, search, schedules, me
+    case bots, tasks, skills, mcp, nodes, search, schedules, me
     static let phoneTabs: [Self] = [.bots, .tasks, .nodes, .search, .me]
-    static let tabletAreas: [Self] = [.bots, .tasks, .projects, .skills, .mcp, .nodes]
+    static let tabletAreas: [Self] = [.bots, .tasks, .skills, .mcp, .nodes]
     var id: String { rawValue }
     var icon: NavigationIcon {
         switch self {
         case .bots: .chats
         case .tasks: .tasks
-        case .projects: .projects
         case .skills: .skills
         case .mcp: .mcp
         case .nodes: .devices
@@ -660,7 +658,6 @@ enum Area: String, CaseIterable, Identifiable {
         switch self {
         case .bots: "bubble.left.and.bubble.right"
         case .tasks: "checkmark.circle"
-        case .projects: "folder"
         case .skills: "sparkles.rectangle.stack"
         case .mcp: "server.rack"
         case .nodes: "desktopcomputer"
@@ -673,7 +670,6 @@ enum Area: String, CaseIterable, Identifiable {
         switch self {
         case .bots: p.text("对话", "Chats")
         case .tasks: p.text("任务", "Tasks")
-        case .projects: p.text("项目", "Projects")
         case .skills: p.text("技能", "Skills")
         case .mcp: p.text("MCP 服务", "MCP servers")
         case .nodes: p.text("设备", "Devices")
@@ -741,7 +737,6 @@ struct Workbench: View {
     @State private var botPath: [Destination] = []
     @State private var pendingPhoneRoute: Destination?
     @State private var taskPath: [Destination] = []
-    @State private var projectPath: [Destination] = []
     @State private var nodePath: [Destination] = []
     @State private var profilePath = NavigationPath()
     @State private var skillSelection: String?
@@ -850,6 +845,7 @@ struct Workbench: View {
     var body: some View {
         shell
         .onChange(of: state.workspace.account?.user_id) { _, _ in
+            taskPath = []
             search = WorkspaceSearchState()
             state.showsGlobalSearch = false
             pendingSearchTarget = nil
@@ -865,8 +861,6 @@ struct Workbench: View {
         .sheet(item: $tabletNewRecord) { type in
             switch type {
             case .member: MemberCreateView { tabletNewRecord = nil }
-            case .project: ProjectBootstrapEditor(onSaved: { tabletNewRecord = nil })
-            case .group: GroupBootstrapEditor(onSaved: { tabletNewRecord = nil })
             case .skill: AddSkillSheet(onClose: { tabletNewRecord = nil })
             }
         }
@@ -974,15 +968,7 @@ struct Workbench: View {
                     NavigationStack { tabletBotsArea.toolbar(.hidden, for: .navigationBar) }
                 case .tasks:
                     NavigationStack(path: $taskPath) {
-                        AllProjectTasksView()
-                            .navigationDestination(for: Destination.self) { dest in
-                                WorkspaceDetail(area: .projects, id: dest.id, showsBackButton: true)
-                            }
-                    }
-                    .id(area)
-                case .projects:
-                    NavigationStack(path: $projectPath) {
-                        WorkspaceList(area: .projects, botPath: $projectPath, tabletRoot: true)
+                        TaskListView().id(state.workspace.account?.user_id)
                     }
                     .id(area)
                 case .nodes:
@@ -1204,10 +1190,7 @@ struct Workbench: View {
                     }
                 case .tasks:
                     NavigationStack(path: $taskPath) {
-                        AllProjectTasksView()
-                            .navigationDestination(for: Destination.self) { dest in
-                                WorkspaceDetail(area: .projects, id: dest.id, showsBackButton: true)
-                            }
+                        TaskListView().id(state.workspace.account?.user_id)
                     }
                     .id(area)
                 case .nodes:
@@ -1224,13 +1207,8 @@ struct Workbench: View {
                             phoneTabs
                         }
                         .navigationDestination(item: $phoneHit) { target in
-                            switch target {
-                            case .conversation(let bot, let session, _):
+                            if case .conversation(let bot, let session, _) = target {
                                 WorkspaceDetail(area: .bots, id: bot, requestedSession: session)
-                            case .project(let kind, let id):
-                                WorkspaceDetail(area: .projects, id: kind == .group ? "group:" + id : id)
-                            case .projectTask(let id, _):
-                                WorkspaceDetail(area: .projects, id: id)
                             }
                         }
                     }
@@ -1267,23 +1245,13 @@ struct Workbench: View {
 
     private func openSearchTarget(_ target: SearchTarget) {
         state.searchMessageJump = nil
-        state.projectTaskJump = nil
         switch target {
         case .conversation(let botID, let sessionID, let messageID):
             state.searchMessageJump = messageID.map { .init(sessionID: sessionID, messageID: $0) }
             if isTablet { area = .bots; openTab(botID, sessionID) }
-        case .project(let kind, let id):
-            if isTablet { openProject(kind == .group ? "group:" + id : id) }
-        case .projectTask(let id, let code):
-            state.projectTaskJump = ProjectTaskJump(projectID: id, reference: code)
-            if isTablet { openProject(id) }
+        case .task: return
         }
         if !isTablet { area = .search; phoneHit = target }
-    }
-
-    private func openProject(_ id: String) {
-        area = .projects
-        projectPath = [Destination(id: id, conversation: nil)]
     }
 
     private func openTab(_ botID: String, _ sessionID: String?) {
@@ -1609,7 +1577,7 @@ struct SessionTabBar: View {
     }
 }
 
-enum ProfileRoute: Hashable { case account, projects, project(String), skills, schedules, privacy }
+enum ProfileRoute: Hashable { case account, skills, schedules, privacy }
 
 // MARK: - iPhone "Me" Aggregated Page
 
@@ -1639,14 +1607,6 @@ struct ProfileView: View {
                     VStack(alignment: .leading, spacing: 8) {
                         SkiffSectionHeader(p.text("扩展", "Extensions")).padding(.horizontal, 10)
                         ProfileGroup {
-                            NavigationLink(value: ProfileRoute.projects) {
-                                SkiffSurfaceRow(title: Area.projects.label(p), chevron: true, leading: {
-                                    Area.projects.icon.image(size: 17).foregroundStyle(SkiffTheme.muted).frame(width: 22)
-                                })
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityIdentifier("skiff-profile-projects")
-                            ProfileSeparator(inset: 47)
                             NavigationLink(value: ProfileRoute.skills) {
                                 SkiffSurfaceRow(title: Area.skills.label(p), chevron: true, leading: {
                                     Area.skills.icon.image(size: 17)
@@ -1725,8 +1685,6 @@ struct ProfileView: View {
             Group {
                 switch route {
                 case .account: AccountCenterView()
-                case .projects: WorkspaceList(area: .projects, isRoot: false)
-                case .project(let id): WorkspaceDetail(area: .projects, id: id, showsBackButton: true)
                 case .skills: WorkspaceList(area: .skills, isRoot: false)
                 case .schedules: SchedulesView(showsBackButton: true)
                 case .privacy: PrivacyPolicyView()
@@ -2175,7 +2133,7 @@ struct PrivacyPolicyView: View {
                 VStack(alignment: .leading, spacing: 18) {
                     policy("适用范围", "Scope", "本政策说明派派协作客户端如何处理你的账号、工作台和设备数据。", "This policy explains how the PaiCo client handles your account, workspace and device data.")
                     policy("账号与身份", "Account and identity", "登录使用邮箱或短信验证码。登录凭据存储于系统钥匙串，用于验证身份及保持登录。", "Sign-in uses an email or SMS verification code. Credentials are stored in the system Keychain to verify your identity and keep you signed in.")
-                    policy("工作台数据", "Workspace data", "派派、项目、会话、消息、附件、技能和连接器配置由服务端保存及同步。使用模型、设备或连接器功能时，相关内容会按你的操作提供给相应服务。", "Pais, projects, conversations, messages, attachments, skills and connector settings are stored and synchronized by the service. When you use a model, device or connector, relevant content is sent to that service according to your actions.")
+                    policy("工作台数据", "Workspace data", "派派、会话、消息、附件、技能和连接器配置由服务端保存及同步。使用模型、设备或连接器功能时，相关内容会按你的操作提供给相应服务。", "Pais, conversations, messages, attachments, skills and connector settings are stored and synchronized by the service. When you use a model, device or connector, relevant content is sent to that service according to your actions.")
                     policy("设备与权限", "Devices and permissions", "设备登记及连接状态用于跨端协作。相册、相机、文件与通知权限仅在使用相关功能时请求。设备之间的文件传输通过直连完成；接收的文件保存在你选择的本地位置。", "Device registration and connectivity enable collaboration across devices. Photos, camera, file and notification permissions are requested when needed. Device-to-device transfers use a direct connection; received files are stored in your chosen local location.")
                     policy("存储与安全", "Storage and security", "客户端使用加密网络连接与身份验证访问服务。偏好、草稿和缓存保存在设备上。服务端数据保留及备份由服务运营方管理。", "The client uses encrypted connections and authentication to access the service. Preferences, drafts and caches are stored on your device. Server retention and backups are managed by the service operator.")
                     policy("你的选择", "Your choices", "你可以在工作台编辑或删除相关记录、管理派派连接器、管理设备，并在系统设置中更改权限。退出登录会清除本地登录凭据，不会删除服务端账号。", "You can edit or delete workspace records, manage Pai connectors, manage devices and change permissions in system Settings. Signing out clears local sign-in credentials without deleting the server account.")

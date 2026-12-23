@@ -140,21 +140,7 @@ final class Preferences: ObservableObject {
         }
         return text("暂时无法保存，请稍后重试。", "Could not save. Try again later.")
     }
-    func projectNodeRelationError(_ error: Error) -> String {
-        if case SkiffError.invalidInput = error {
-            return text("请输入不含凭据的一句话用途备注（最多 200 字）。", "Enter a one-line purpose without credentials, up to 200 characters.")
-        }
-        if case SkiffError.http(let status, _) = error {
-            if status == 400 {
-                return text("请输入不含凭据的一句话用途备注（最多 200 字）。", "Enter a one-line purpose without credentials, up to 200 characters.")
-            }
-            if status == 404 {
-                return text("项目或设备已不存在。", "The project or device no longer exists.")
-            }
-        }
-        return text("暂时无法保存，请稍后重试。", "Could not save. Try again later.")
-    }
-    func projectTaskError(_ error: Error) -> String {
+    func taskError(_ error: Error) -> String {
         if case SkiffError.invalidInput = error {
             return text("请检查任务标题和摘要。", "Check the task title and summary.")
         }
