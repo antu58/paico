@@ -225,14 +225,13 @@ const deletionInProgress = "DELETION_IN_PROGRESS: 正在删除，请稍候"
 // Only a short metadata transaction is needed to accept a job. The database
 // marker prevents duplicate execution across HTTP requests.
 func (a *app) claimDeletion(ctx context.Context, t *sql.Tx, p actor, kind, key string) asyncOperation {
-	var name, botKind string
+	var name string
 	var deleting bool
 	var deletingAt time.Time
 	switch kind {
 	case "bot":
 		require(!exists(ctx, t, "SELECT 1 FROM items WHERE user_id=$1 AND bot_id=$2 AND status IN "+taskActive, p.UserID, key), 409, activeTaskError)
-		must(t.QueryRowContext(ctx, `SELECT name,kind,deleting_at IS NOT NULL FROM bots WHERE user_id=$1 AND id=$2 AND deleted_at IS NULL FOR UPDATE`, p.UserID, key).Scan(&name, &botKind, &deleting))
-		require(botKind != "secretary", 403, "SECRETARY_PROTECTED: 艾拉是受保护的默认派派，无法删除")
+		must(t.QueryRowContext(ctx, `SELECT name,deleting_at IS NOT NULL FROM bots WHERE user_id=$1 AND id=$2 AND deleted_at IS NULL FOR UPDATE`, p.UserID, key).Scan(&name, &deleting))
 		require(!deleting && !exists(ctx, t, `SELECT 1 FROM bot_sessions WHERE user_id=$1 AND bot_id=$2 AND deleting_at IS NOT NULL`, p.UserID, key), 409, deletionInProgress)
 		must(t.QueryRowContext(ctx, `UPDATE bots SET deleting_at=clock_timestamp() WHERE user_id=$1 AND id=$2 RETURNING deleting_at`, p.UserID, key).Scan(&deletingAt))
 	case "session":

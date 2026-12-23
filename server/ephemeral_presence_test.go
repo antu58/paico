@@ -67,7 +67,7 @@ func TestBrowserPresenceAndEphemeralTransfers(t *testing.T) {
 			for _, r := range rows {
 				if r["node_id"] == "browser-"+bid {
 					present = true
-					if r["device_type"] != "browser" || r["ephemeral"] != true || r["online"] != true || r["supports_file_transfer"] != false || r["supports_agents"] != false || (want && r["os_version"] != osVersion) {
+					if r["device_type"] != "browser" || r["is_cloud_pc"] != false || r["ready_for_bots"] != false || r["has_configured_agent"] != false || r["ephemeral"] != true || r["online"] != true || r["supports_file_transfer"] != false || r["supports_agents"] != false || (want && r["os_version"] != osVersion) {
 						t.Fatal(r)
 					}
 				}

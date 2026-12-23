@@ -72,7 +72,7 @@ func TestHostModelSelection(t *testing.T) {
 			t.Fatal(v)
 		}
 		r := a.routeExecution(ctx, a.db, p, bot, "desk")
-		if r.Status != "ready" || r.Engine != "codex" || r.Model != "same" || r.Provider != "openai" || r.Speed != "fast" || r.Thinking != "" {
+		if r.Status != "ready" || r.Engine != "codex" || r.Model != "same" || r.Provider != "openai" || r.Speed != "fast" || r.Thinking != "high" {
 			t.Fatal(r)
 		}
 	}
@@ -82,4 +82,27 @@ func TestHostModelSelection(t *testing.T) {
 	f.patchSelection("desk", bot, `{"chat_model":null}`, 200)
 	check("pi-agent", "", "high")
 	patch(`{"default_chat_model":null,"default_worker_model":null}`, 200)
+	f.patchSelection("desk", bot, `{"chat_model":`+worker+`}`, 200)
+	patch(`{"default_chat_model":`+worker+`,"default_worker_model":`+worker+`}`, 200)
+	var agent string
+	must(a.db.QueryRowContext(ctx, "SELECT id FROM node_agents WHERE user_id=$1 AND node_id='desk' AND engine='codex'", p.UserID).Scan(&agent))
+	assertProbeHTTP(t, f.call(p.Subject, "PATCH", "/nodes/desk/agents/"+agent, "updateNodeAgent", `{"enabled":false}`), 200, "")
+	row = platformObject(t, f.call(p.Subject, "GET", "/nodes/desk", "getNode", ""))
+	for _, key := range []string{"default_chat_model", "default_worker_model"} {
+		m := row[key].(map[string]any)
+		if m["engine"] == "codex" || m["provider"] != "openai" || m["reasoning"] != "high" || m["speed"] != "standard" {
+			t.Fatal("fallback", key, m)
+		}
+	}
+	b := a.hostBot(ctx, a.db, p, bot)
+	if b["inherited"] != true || b["effective_chat"].(hostChat).Engine == "codex" {
+		t.Fatal("stale override")
+	}
+	x, _ := a.turnRoute(ctx, a.db, &foregroundJob{p: p, bot: bot, session: id()})
+	if x == nil || x.offer.Engine == "codex" || x.offer.Model != "same" || x.offer.Speed != "" {
+		t.Fatal("invalid fallback wire selection")
+	}
+	if !exists(ctx, a.db, `SELECT FROM agent_nodes WHERE id='desk' AND default_worker_model->>'speed'='standard' AND default_chat_model->>'reasoning'='high'`) {
+		t.Fatal("incomplete persisted choice")
+	}
 }

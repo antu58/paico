@@ -31,12 +31,16 @@ func (a *app) turnRoute(ctx context.Context, q querier, j *foregroundJob) (*host
 	p := j.p
 	var node string
 	var epoch int64
+	var setup string
 	var c hostChat
-	must(q.QueryRowContext(ctx, `SELECT host_node_id,host_epoch,chat_engine,chat_model,chat_thinking,chat_provider,chat_speed FROM bots WHERE user_id=$1 AND id=$2 AND deleted_at IS NULL AND deleting_at IS NULL`, p.UserID, j.bot).Scan(&node, &epoch, &c.Engine, &c.Model, &c.Thinking, &c.Provider, &c.Speed))
+	must(q.QueryRowContext(ctx, `SELECT setup_status,host_node_id,host_epoch,chat_engine,chat_model,chat_thinking,chat_provider,chat_speed FROM bots WHERE user_id=$1 AND id=$2 AND deleted_at IS NULL AND deleting_at IS NULL`, p.UserID, j.bot).Scan(&setup, &node, &epoch, &c.Engine, &c.Model, &c.Thinking, &c.Provider, &c.Speed))
+	if setup != "ready" {
+		return nil, hostError{"HOST_INITIALIZING", node, true}
+	}
 	h := a.hosts(ctx, q, p)[node]
 	s := h.storage(j.bot, epoch)
 	if s == "ready" {
-		c, s = h.choose(c)
+		c, s = h.effective(c)
 	}
 	if s != "ready" {
 		return nil, hostError{hostCode(s), node, true}
@@ -187,7 +191,7 @@ func (a *app) startHost(j *foregroundJob) {
 			}
 		}
 		payload := map[string]any{"message": message}
-		data.Profile = one(ctx, t, `SELECT id,name,persona,summary,profile_seq FROM bots WHERE user_id=$1 AND id=$2`, p.UserID, j.bot)
+		data.Profile = one(ctx, t, `SELECT `+botMCP+`,id,name,persona,summary,profile_seq FROM bots x WHERE user_id=$1 AND id=$2`, p.UserID, j.bot)
 		if pass.execute || data.Origin == originBusinessEvent {
 			payload["skills"] = many(ctx, t, `SELECT s.name,s.id AS skill_id,v.version,v.content_hash,v.content,v.references_manifest AS references FROM skills s JOIN bot_skills bs ON (s.user_id,s.id)=(bs.user_id,bs.skill_id) JOIN LATERAL(SELECT version,content_hash,content,references_manifest FROM skill_versions WHERE user_id=s.user_id AND skill_id=s.id ORDER BY version DESC LIMIT 1)v ON true WHERE s.user_id=$1 AND bs.bot_id=$2 AND s.scope IN ('bot','both') AND s.deleted_at IS NULL
    AND NOT(s.builtin AND s.name='device-onboarding' AND NOT $3) ORDER BY s.id`, p.UserID, j.bot, data.Origin == originBusinessEvent)

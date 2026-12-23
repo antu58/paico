@@ -55,6 +55,12 @@ func (a *app) deviceToolsAPI(w http.ResponseWriter, r *http.Request) {
 	require(owner == p.Subject, 403, "device owner mismatch")
 	require(hardwareDevice(kind), 409, toolUnavailable)
 	tool, sid := r.PathValue("tool"), r.PathValue("session_id")
+	const missing = "DEVICE_TOOL_LOGIN_NOT_FOUND: 登录会话不存在"
+	if r.Method == "GET" && sid == "current" {
+		err := a.db.QueryRowContext(ctx, "SELECT session_id FROM device_tool_logins WHERE user_id=$1 AND node_id=$2 AND expires_at>now()", p.UserID, node).Scan(&sid)
+		require(!errors.Is(err, sql.ErrNoRows), 404, missing)
+		must(err)
+	}
 	list := func(tools []protocol.DeviceTool) { jsonOut(w, 200, map[string]any{"node_id": node, "tools": tools}) }
 	if r.Method == "GET" && sid == "" {
 		var tools []protocol.DeviceTool
@@ -91,7 +97,7 @@ func (a *app) deviceToolsAPI(w http.ResponseWriter, r *http.Request) {
 	require(n != nil && n.generation == generation && n.expiresAt.Load() > time.Now().UnixNano(), 409, "DEVICE_TOOL_OFFLINE: 设备离线")
 	require(n.toolSupported && (kind != "cloud" || n.TrustedCloud), 409, toolUnavailable)
 	m := n.deviceRPC(ctx, protocol.Message{Type: frame, Tool: tool, SessionID: sid}, 20*time.Second, "DEVICE_TOOL")
-	require(m.Error != "not_found", 404, "DEVICE_TOOL_LOGIN_NOT_FOUND: 登录会话不存在")
+	require(m.Error != "not_found", 404, missing)
 	require(m.Error != "busy", 409, "DEVICE_TOOL_BUSY: 请稍后重试")
 	require(m.Error == "" && m.Tool == tool, 502, toolUnavailable)
 	if action == "logout" {
@@ -102,6 +108,7 @@ func (a *app) deviceToolsAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	if action == "logout" {
 		require(len(result.Tools) > 0, 502, toolUnavailable)
+		exec(ctx, a.db, "DELETE FROM device_tool_logins WHERE user_id=$1 AND node_id=$2", p.UserID, node)
 		list(protocol.PublicTools(result.Tools, online))
 		return
 	}
@@ -120,6 +127,12 @@ func (a *app) deviceToolsAPI(w http.ResponseWriter, r *http.Request) {
 		require(slices.ContainsFunc(result.Tools, func(t protocol.DeviceTool) bool { return t.ID == tool && t.LoggedIn }), 502, toolUnavailable)
 	} else {
 		result.Tools = nil
+	}
+	if action == "start" && result.Status == "pending" {
+		exec(ctx, a.db, `INSERT INTO device_tool_logins SELECT user_id,id,$4,$5 FROM agent_nodes WHERE user_id=$1 AND id=$2 AND connection_id=$3 AND online
+			ON CONFLICT(user_id,node_id) DO UPDATE SET session_id=excluded.session_id,expires_at=excluded.expires_at WHERE device_tool_logins.expires_at<=excluded.expires_at`, p.UserID, node, generation, result.SessionID, result.ExpiresAt)
+	} else if result.Status != "pending" {
+		exec(ctx, a.db, "DELETE FROM device_tool_logins WHERE user_id=$1 AND node_id=$2 AND session_id=$3", p.UserID, node, result.SessionID)
 	}
 	jsonOut(w, 200, result)
 }

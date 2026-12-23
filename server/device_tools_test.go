@@ -49,12 +49,16 @@ func checkDeviceTools(t *testing.T, f *agentProbeFixture, ws *websocket.Conn, no
 	if !strings.Contains(rpc("POST", "/github/login/start", "startDeviceToolLogin", protocol.ToolLoginStart, 200), "ABCD-1234") {
 		t.Fatal("missing challenge")
 	}
+	if !strings.Contains(rpc("GET", "/login/current", "getDeviceToolLogin", protocol.ToolLoginStatus, 200), sid) {
+		t.Fatal("session not recovered")
+	}
 	view.AuthURL += "?code=private-code"
 	rpc("GET", "/login/"+sid, "getDeviceToolLogin", protocol.ToolLoginStatus, 502)
 	view.Status = "canceled"
 	if strings.Contains(rpc("POST", "/login/"+sid+"/cancel", "cancelDeviceToolLogin", protocol.ToolLoginCancel, 200), "ABCD-") {
 		t.Fatal("canceled login exposed")
 	}
+	check(f.call(owner, "GET", base+"/login/current", "getDeviceToolLogin", ""), 404)
 	tool.LoggedIn = true
 	tool.AccountLabel = "sample"
 	tool.AccountSource = "gh"

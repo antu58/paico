@@ -6,9 +6,27 @@ import (
 	"encoding/json"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/antu58/paico/packages/protocol"
 )
+
+// A live managed host resolves only public model metadata. Jobs still carry no
+// provider credentials or caller-selected execution override.
+func (a *app) managedResolution(ctx context.Context, p actor, node, kind string, override any) *protocol.ModelResolution {
+	a.nodesMu.Lock()
+	n := a.nodes[nodeKey(p.UserID, node)]
+	a.nodesMu.Unlock()
+	if n == nil || !n.resolveModels || n.expiresAt.Load() <= time.Now().UnixNano() {
+		return nil
+	}
+	var out protocol.ModelResolution
+	code := n.askHost(ctx, protocol.Message{Type: protocol.ResolveModel, RequestID: id(), ConnectionID: n.generation, Payload: mustJSON(map[string]any{"kind": kind, "model": override})}, protocol.ModelResolved, 3*time.Second, &out)
+	if code != "" || out.Engine != "" || !protocol.ValidAgentModelID(out.Provider) || !protocol.ValidAgentModelID(out.Model) || !slices.Contains([]string{"bot", "device", "platform"}, out.Source) {
+		return nil
+	}
+	return &out
+}
 
 func parseSelection(raw json.RawMessage, managed bool) *protocol.ModelSelection {
 	if string(raw) == "null" {
@@ -19,9 +37,14 @@ func parseSelection(raw json.RawMessage, managed bool) *protocol.ModelSelection 
 	const invalid = "invalid model selection"
 	require(json.Unmarshal(raw, &fields) == nil && json.Unmarshal(raw, &c) == nil, 400, invalid)
 	for k, v := range fields {
-		require((k == "engine" && !managed || k == "provider" || k == "model" || k == "thinking" || k == "speed") && string(v) != "null", 400, invalid)
+		require((k == "engine" && !managed || k == "provider" || k == "model" || k == "thinking" || k == "reasoning" || k == "speed") && string(v) != "null", 400, invalid)
 	}
 	require((managed || validAgentKind(c.Engine)) && protocol.ValidAgentModelID(c.Provider) && !strings.Contains(c.Provider, "/") && protocol.ValidAgentModelID(c.Model), 400, invalid)
+	if v, ok := fields["reasoning"]; ok {
+		var level string
+		require(json.Unmarshal(v, &level) == nil && (fields["thinking"] == nil || c.Thinking == level), 400, invalid)
+		c.Thinking = level
+	}
 	validateThinking(c.Thinking)
 	require(c.Speed == "" || len(c.Speed) <= 32 && protocol.ValidAgentModelID(c.Speed), 400, invalid)
 	return &c
@@ -43,6 +66,29 @@ func (h hostFacts) catalog() []protocol.ModelOption {
 	return out
 }
 
+// "off" and "standard" are neutral display values, not invented CLI flags.
+func (h hostFacts) nativeModel(c *protocol.ModelSelection) {
+	if c == nil || h.ManagedModels {
+		return
+	}
+	for _, p := range h.Probes {
+		if p.Engine != c.Engine {
+			continue
+		}
+		for _, m := range p.Models {
+			if m.Provider == c.Provider && m.Model == c.Model {
+				if len(m.ThinkingLevels) == 0 && c.Thinking == "off" {
+					c.Thinking = ""
+				}
+				if len(m.SpeedLevels) == 0 && c.Speed == "standard" {
+					c.Speed = ""
+				}
+				return
+			}
+		}
+	}
+}
+
 func (h hostFacts) supports(c protocol.ModelSelection, chat bool) bool {
 	for _, m := range h.catalog() {
 		if m.Engine == c.Engine && m.Provider == c.Provider && m.Model == c.Model && (chat && m.SupportsChat || !chat && m.SupportsWorker) &&
@@ -51,6 +97,101 @@ func (h hostFacts) supports(c protocol.ModelSelection, chat bool) bool {
 		}
 	}
 	return false
+}
+
+// Keep a valid explicit model. Otherwise prefer the configured agent and its
+// advertised default; never derive provider IDs from unqualified CLI names.
+func (h hostFacts) resolveDefault(old *protocol.ModelSelection, chat bool) *protocol.ModelSelection {
+	var best *protocol.ModelSelection
+	score := -1
+	for _, p := range h.Probes {
+		if !p.Found || !p.Available || !p.Runnable || chat && !p.SupportsChat {
+			continue
+		}
+		idx := slices.IndexFunc(h.Agents, func(a hostAgent) bool { return a.Engine == p.Engine && a.Enabled && a.Ready && a.Authorized })
+		if idx < 0 {
+			continue
+		}
+		a := h.Agents[idx]
+		for _, m := range p.Models {
+			if m.Provider == "" || m.Model == "" || chat && !m.SupportsChat || !chat && !m.SupportsWorker {
+				continue
+			}
+			rank := 0
+			if p.Engine == h.DefaultWorkerEngine {
+				rank += 4
+			}
+			if m.IsDefault || m.ID == p.DefaultModel {
+				rank++
+			}
+			if a.Model == m.ID {
+				rank += 2
+			}
+			thinking, speed := a.Thinking, ""
+			if old != nil && old.Engine == p.Engine && old.Model == m.Model && old.Provider == m.Provider &&
+				(old.Thinking == "" || slices.Contains(m.ThinkingLevels, old.Thinking)) &&
+				(old.Speed == "" || slices.Contains(m.SpeedLevels, old.Speed)) {
+				rank = 8
+				thinking, speed = old.Thinking, old.Speed
+			}
+			if rank <= score {
+				continue
+			}
+			score = rank
+			best = &protocol.ModelSelection{Engine: p.Engine, Provider: m.Provider, Model: m.Model,
+				Thinking: firstLevel(m.ThinkingLevels, thinking, m.DefaultThinking, p.DefaultThinking, "medium"),
+				Speed:    firstLevel(m.SpeedLevels, speed, "standard", "default")}
+		}
+	}
+	return best
+}
+
+func firstLevel(levels []string, preferences ...string) string {
+	for _, v := range preferences {
+		if slices.Contains(levels, v) {
+			return v
+		}
+	}
+	if len(levels) > 0 {
+		return levels[0]
+	}
+	return ""
+}
+
+func (a *app) reconcileDefaults(ctx context.Context, t *sql.Tx, p actor, h *hostSnapshot) {
+	if h == nil || !h.Owned || h.DeviceType == "cloud" || h.Protocol != protocol.HostProtocol {
+		return
+	}
+	chat := h.resolveDefault(h.DefaultChatModel, true)
+	worker := h.resolveDefault(h.DefaultWorkerModel, false)
+	engine := h.DefaultWorkerEngine
+	if worker != nil {
+		engine = worker.Engine
+	} else if h.DefaultWorkerModel != nil {
+		engine = ""
+	}
+	if engine == h.DefaultWorkerEngine && sameModel(chat, h.DefaultChatModel) && sameModel(worker, h.DefaultWorkerModel) {
+		return
+	}
+	h.DefaultChatModel, h.DefaultWorkerModel, h.DefaultWorkerEngine = chat, worker, engine
+	exec(ctx, t, `UPDATE agent_nodes SET default_chat_model=nullif($3::jsonb,'null'),default_worker_model=nullif($4::jsonb,'null'),default_worker_engine=nullif($5,'') WHERE user_id=$1 AND id=$2`, p.UserID, h.NodeID, string(mustJSON(publicModel(chat))), string(mustJSON(publicModel(worker))), engine)
+}
+
+func sameModel(x, y *protocol.ModelSelection) bool { return x == y || x != nil && y != nil && *x == *y }
+
+// The wire format makes non-configurable dimensions explicit without passing
+// unsupported flags to a native CLI.
+func publicModel(c *protocol.ModelSelection) any {
+	if c == nil {
+		return nil
+	}
+	v := *c
+	v.Thinking = firstConfigured(v.Thinking, "off")
+	v.Speed = firstConfigured(v.Speed, "standard")
+	return struct {
+		protocol.ModelSelection
+		Reasoning string `json:"reasoning"`
+	}{v, v.Thinking}
 }
 
 func (a *app) updateModels(ctx context.Context, t *sql.Tx, p actor, node string, i input) {
@@ -65,12 +206,13 @@ func (a *app) updateModels(ctx context.Context, t *sql.Tx, p actor, node string,
 			continue
 		}
 		c := parseSelection(raw, false)
+		h.nativeModel(c)
 		if c != nil && !h.supports(*c, k == "default_chat_model") {
 			panic(hostError{"HOST_MODEL_UNAVAILABLE", node, false})
 		}
 		var value any
 		if c != nil {
-			value = string(mustJSON(c))
+			value = string(mustJSON(publicModel(c)))
 		}
 		if k == "default_chat_model" {
 			exec(ctx, t, "UPDATE agent_nodes SET default_chat_model=$3 WHERE user_id=$1 AND id=$2", p.UserID, node, value)

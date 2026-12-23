@@ -230,7 +230,7 @@ export function decodeHosts(raw: unknown, previous?: HostSnapshot, delta = false
   check(o.setup_host_node_id === (o.configured_host_node_ids[0] ?? null));
   check(!configured.size || o.ever_configured);
   check(o.first_bot_id ? bots.some(b=>b.id === o.first_bot_id) : !o.first_session_id && !bots.length);
-  check(o.stage === (o.first_bot_id ? "complete" : configured.size ? "first_pai_required" : "host_required"));
+  check(o.stage === "complete" && !o.can_create_first || o.stage === (o.first_bot_id ? "complete" : configured.size ? "first_pai_required" : "host_required"));
   check(!o.can_create_first || (!o.first_bot_id && ready.size));
   return {cursor,onboarding:o,nodes,bots};
 }

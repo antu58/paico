@@ -47,9 +47,7 @@ sources:
   - id: agy-models
     resource: "本仓库 node-runner/agent_probe.go、node-runner/main.go、packages/protocol/agy.go、server/agy_preferences.go、server/devices.go、server/routing.go"
     title: "Agy 家族模型探测、Worker 参数还原及设备配置规范化"
-generated:
-  by: "pi/gpt-6.3-astra"
-  at: "2026-12-23T18:16:44Z"
+generated: { by: "openai-codex/gpt-6.3-astra", at: "2026-12-23T18:38:35.815Z" }
 ---
 
 # 节点体系与生命周期
@@ -84,7 +82,7 @@ Core 默认拒绝托管注册。受信签发服务与 Core 单独配置 `PAICO_T
 
 主人在四端的桌面电脑或服务器详情查看 `nodes[].tools`。GitHub 按已登录（显示账号）、未登录、未安装区分。实体电脑以 `gh auth status` 为准，Git 全局用户名只补充已验证的登录；扫描不读取凭据文件。工具不作为派派、Webhook 或 IM 操作开放。[^device-tools]
 
-统一入口 `/api/v1/nodes/{node_id}/tools`。登录从 `POST /github/login/start` 开始，短时查询 `GET /login/{session_id}`。客户端只在弹窗中接收官方授权链接和设备码，浏览器授权返回前台后补查原会话，确认成功自动关闭弹窗并刷新工具状态；主动取消时 `POST /login/{session_id}/cancel`，会话 5 分钟超时。GitHub 不接收回调输入。确认退出调用 `DELETE /github`。工作台以 `node.updated` 补同步，数据库仅保存公开工具快照，不保留挑战。[^device-tools][^notify]
+统一入口 `/api/v1/nodes/{node_id}/tools`。登录从 `POST /github/login/start` 开始，同一挑战内重复开始复用原会话，短时查询 `GET /login/{session_id}`。云电脑详情可用 `GET /login/current` 恢复。客户端只在弹窗中接收官方授权链接和设备码，浏览器授权返回前台后补查原会话，确认成功自动关闭弹窗并刷新工具状态；主动取消时 `POST /login/{session_id}/cancel`，会话 5 分钟超时。GitHub 不接收回调输入。确认退出调用 `DELETE /github`。工作台以 `node.updated` 补同步，数据库只存公开工具快照、会话标识和过期时间，不保留挑战。[^device-tools][^notify]
 
 实体与受信托管设备均通过当前 WebSocket 连接处理工具请求。Core 在请求和回执时核对账号、节点和连接代次。[^device-tools]
 
@@ -107,10 +105,10 @@ Core 默认拒绝托管注册。受信签发服务与 Core 单独配置 `PAICO_T
 - **执行器**：桌面和独立服务器共用 `node-runner`。无 CLI 也可保持设备在线，但不能接收对话。[^devices][^runner]
 - **桌面安装状态**：目标电脑的工具仓按系统与架构提供托管清单。注册时只核对安装，后台再核实版本、登录、模型与额度，通过心跳上报。进入本机详情、打开「配置本机」或回到前台时，桌面端向当前账号和节点的运行进程读取安装与进度，不启动发现命令，也不提供手动扫描入口。对外的 `agent_probes` 不含本机路径。[^desktop-catalog][^agent-probe]
 - **启用与切换**：首次上报已验证就绪的个人设备引擎自动登记；重新扫描不会覆盖显式禁用。Electron 管理本机开关，手机根据电脑或服务器上报的探测结果远程管理，不在手机上执行。未安装或未就绪返回 409（`AGENT_NOT_INSTALLED` 或 `AGENT_UNAVAILABLE`）。模型、思考档位变更触发 `node.agent.updated`，从后续派工生效。[^devices]
-- **设备默认**：`PATCH /api/v1/nodes/{nodeId}` 可独立写入 `default_chat_model`、`default_worker_model`，省略保留、null 清除。未指定四段执行默认时沿用 `default_worker_engine` 与节点配置；仅一个可用引擎时可自动选择。[^model-selection]
+- **设备默认**：`PATCH /api/v1/nodes/{nodeId}` 可独立写入 `default_chat_model`、`default_worker_model`，省略保留、null 恢复自动选择。设备启用或目录变化时，按可用引擎和目录默认项分别补齐并保存。`is_cloud_pc`、`has_configured_agent` 用于排序，`ready_for_bots` 表示当前能建派。[^model-selection]
 - **托管工具箱**：实体电脑按需安装 Codex、Agy、Claude Code、Gemini CLI、Pi Agent、OpenCode、Qwen Code 和 Kimi Code CLI，启用安装、手动体检和更新均查询官方最新稳定版。GitHub Release 资产按平台和 ID 校验 SHA-256，Agy 清单和 npm 包校验 SHA-512。拒绝预发布与降级，版本自检成功才切换当前账号节点 `state_dir/cli-toolbox/` 中的程序；运行中的任务固定版本。登录在设备本地完成，不从云端接收模型登录票据。真实探测区分 `not_installed`、`needs_login`、`ready`、`update_available`，有更新仍可运行，启用状态另计。桌面端忽略系统路径中的工具，卸载只作用于托管目录。禁止远端指定命令、路径或参数。[^maintenance][^desktop-catalog]
-- **四段选模**：`model_catalog` 按 `supports_chat`、`supports_worker` 过滤。以 `provider,model,thinking,speed` 表达选择，实体宿主另须 `engine` 区分同一供应商在不同 CLI 的登录。空的 `thinking_levels`、`speed_levels` 不显示、不提交。Pi 按登录目录解析模型与档位，OpenCode 使用 `provider/model`，Codex 服务档位以每个模型的声明为准。[^model-selection]
-- **派派覆盖**：`PATCH /api/v1/bots/{id}` 带 `X-Pai-Host-Epoch` 和 `X-Pai-Host-Revision`。非空 `chat_model` 整项覆盖，null 跟随宿主默认。执行只用目标设备的配置，已派发任务续跑保留原选择。来源或档位失效不改投其他账号。[^model-selection]
+- **四段选模**：`model_catalog` 按 `supports_chat`、`supports_worker` 过滤。以 `provider,model,thinking,speed` 表达选择，实体宿主另须 `engine` 区分同一供应商在不同 CLI 的登录。`reasoning` 与 `thinking` 同义。不支持调整的维度回显 `off`、`standard`，不传给 CLI。Pi 按登录目录解析模型与档位，OpenCode 使用 `provider/model`，Codex 服务档位以每个模型的声明为准。[^model-selection]
+- **派派覆盖**：`PATCH /api/v1/bots/{id}` 带 `X-Pai-Host-Epoch` 和 `X-Pai-Host-Revision`。非空 `chat_model` 整项覆盖，null 跟随宿主默认。执行只用目标设备的配置，已派发任务续跑保留原选择。失效覆盖跟随设备默认，以 `inherited` 和 `effective_chat_model` 为准。[^model-selection]
 - **账号 CLI 隔离**：Cursor 优先 `cursor-agent`；完整扫描核验 `agent --help`，快速扫描不执行通用别名。Copilot、Cursor 使用任务私有 HOME、凭据白名单和本任务会话标识。Pi Agent、OpenCode、Qwen Code、Kimi Code CLI 的登录与执行共用该账号节点的 `cli-home/`，不读取系统安装的配置。进度与结果只提取原生结构化消息并脱敏；本地 stdio MCP 只读设备规则，不获得派派的 HTTP 授权。[^agent-probe]
 - **Agy 1.5.31**：本机快扫与个人执行均识别统一登录对。文件必须为单链接常规文件，主文件有效、会话标志恰好零字节；残缺或损坏时不能用旧凭据或模型缓存兜底。个人凭据隔离复制，启动前比对源摘要，结束清理。进度增量不作为最终答复，交互认证等待触发中止。[^foundation]
 - **Agy 家族模型**：按模型 ID 的 `-low`、`-medium`、`-high`、`-xhigh`、`-max` 后缀（不区分大小写）归并为家族，移除显示名尾部的对应括号；`supported_thinking_levels` 按上述顺序列出探测到的档位。默认变体拆为 `default_model` 与 `default_thinking`；其他家族优先配置的档位，其次 `medium`、`high` 或首个支持档位。无后缀模型支持全档位；`gemini-pro-orchestrator*` 保留原模型和显示名，不传 `--effort`。同账户最新探测缓存用于执行时还原原始 `--model` 与对应 `--effort`；带后缀模型仍可执行及切换到已探测的同族档位，无缓存时透传模型与合法档位。Core 在对应节点目录支持后缀档位时规范化存量设备配置和执行路由。[^agy-models]

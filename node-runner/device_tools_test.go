@@ -91,6 +91,9 @@ esac
 		return ""
 	}
 	sid := start()
+	if retry := call(protocol.ToolLoginStart, "").ToolLogin; retry == nil || retry.SessionID != sid {
+		t.Fatal("pending login replaced")
+	}
 	if call(protocol.ToolLoginStatus, strings.Repeat("b", 32)).Error != "not_found" {
 		t.Fatal("wrong session")
 	}

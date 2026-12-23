@@ -22,6 +22,7 @@ CREATE TABLE users (
     profile_updated_at timestamptz,
     preferred_locale text,
     preferred_timezone text,
+    onboarding_complete boolean NOT NULL DEFAULT false,
     CONSTRAINT users_avatar_complete CHECK (num_nonnulls(avatar_file_id,avatar_sha256,avatar_mime,avatar_updated_at,avatar_batch_id,avatar_upload_id) IN (0,6)),
     CONSTRAINT users_avatar_sha256_check CHECK (avatar_sha256 ~ '^[0-9a-f]{64}$'),
     CONSTRAINT users_avatar_mime_check CHECK (avatar_mime IN ('image/png','image/jpeg','image/webp')),
@@ -106,10 +107,26 @@ CREATE TABLE device_session_audit (
 
 -- Independent members
 
+-- Recover the login handle, never the GitHub challenge or credential.
+CREATE TABLE device_tool_logins (
+    user_id text NOT NULL,
+    node_id text NOT NULL,
+    session_id text NOT NULL,
+    expires_at timestamptz NOT NULL,
+    PRIMARY KEY(user_id,node_id),
+    FOREIGN KEY(user_id,node_id) REFERENCES agent_nodes(user_id,id) ON DELETE CASCADE
+);
+
+CREATE TABLE host_bot_cleanup (
+    user_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    node_id text NOT NULL,
+    bot_id text NOT NULL,
+    PRIMARY KEY(user_id,node_id,bot_id)
+);
+
 CREATE TABLE bots (
     host_node_id text NOT NULL,
     host_epoch bigint NOT NULL DEFAULT 1 CHECK (host_epoch>0),
-    memory_updated_at timestamptz,
     FOREIGN KEY (user_id,host_node_id) REFERENCES agent_nodes(user_id,id) ON DELETE NO ACTION,
     chat_provider text NOT NULL DEFAULT '',
     chat_speed text NOT NULL DEFAULT '',
@@ -133,6 +150,16 @@ CREATE TABLE bots (
 
     profile_seq bigint NOT NULL DEFAULT 0 CHECK (profile_seq>=0),
     CONSTRAINT bots_kind_check CHECK (kind IN ('secretary','member')),
+    purpose text NOT NULL DEFAULT '',
+    setup_status text NOT NULL DEFAULT 'ready' CHECK (setup_status IN ('initializing','ready','failed')),
+    setup_error text NOT NULL DEFAULT '',
+    setup_attempt text,
+    setup_key text,
+    setup_hash text,
+    description_zh text NOT NULL DEFAULT '',
+    description_en text NOT NULL DEFAULT '',
+    UNIQUE(user_id,setup_key),
+    memory_updated_at timestamptz,
     CONSTRAINT bots_pkey PRIMARY KEY (user_id, id)
 );
 
@@ -1747,6 +1774,14 @@ CREATE TABLE mcp_servers (
     PRIMARY KEY (user_id,id),
     CHECK ((header_names='[]' AND num_nonnulls(ciphertext,nonce,wrapped_dek)=0)
         OR (header_names<>'[]' AND num_nonnulls(ciphertext,nonce,wrapped_dek)=3))
+);
+CREATE TABLE bot_mcp_servers (
+    user_id text NOT NULL,
+    bot_id text NOT NULL,
+    server_id text NOT NULL,
+    PRIMARY KEY(user_id,bot_id,server_id),
+    FOREIGN KEY(user_id,bot_id) REFERENCES bots(user_id,id) ON DELETE CASCADE,
+    FOREIGN KEY(user_id,server_id) REFERENCES mcp_servers(user_id,id) ON DELETE CASCADE
 );
 CREATE UNIQUE INDEX mcp_servers_name ON mcp_servers (user_id,lower(btrim(name)));
 

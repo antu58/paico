@@ -492,6 +492,7 @@ type WorkerUsage struct {
 type Message struct {
 	NodeVersion
 	HostProtocol                int                 `json:"host_protocol,omitempty"`
+	ResolveModels               bool                `json:"resolve_models,omitempty"`
 	ManagedModels               bool                `json:"managed_models,omitempty"`
 	BotID                       string              `json:"bot_id,omitempty"`
 	HostEpoch                   int64               `json:"host_epoch,omitempty"`

@@ -245,7 +245,7 @@ internal fun JsonObject.hostSnapshot(previous: HostSnapshot?, forceDomains: Bool
     require(when (setup.stage) {
         HostStage.host_required -> configured.isEmpty() && bots.isEmpty()
         HostStage.first_pai_required -> configured.isNotEmpty() && bots.isEmpty()
-        HostStage.complete -> setup.firstBotId != null
+        HostStage.complete -> !setup.canCreateFirst && (setup.firstBotId != null || bots.isEmpty())
     })
     for (bot in bots.values) {
         val host = requireNotNull(nodes[bot.hostId])

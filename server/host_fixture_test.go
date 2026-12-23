@@ -88,6 +88,8 @@ func (a *app) connectTestHost(t *testing.T, p actor) {
 	must(err)
 	t.Cleanup(func() { ws.Close(); <-done })
 	probes := []protocol.AgentProbeStatus{{Engine: "claude", Managed: true, Found: true, Runnable: true, Available: true, SupportsChat: true, Status: "ready", Version: "2.1.1"}}
+	probes[0].Models = []protocol.AgentModelCapability{{ID: "sonnet", IsDefault: true}}
+	probes[0].PopulateModels()
 	store, err := devicesecrets.New(t.TempDir(), "test", p.UserID, "fixture-host")
 	must(err)
 	must(ws.WriteJSON(protocol.Message{Type: "register", DeviceSecretKey: store.PublicKey(), UserID: p.UserID, NodeID: "fixture-host", Name: "Test host", ChatUploads: true, HostProtocol: 1, FolderGrantSupported: true, NodeVersion: currentTestNode, AgentProbes: &probes, Capabilities: &protocol.DeviceCapabilities{DeviceType: "server", SupportsAgents: true, MCPCapabilities: json.RawMessage(`[]`)}}))
@@ -137,6 +139,8 @@ func (a *app) connectTestHost(t *testing.T, p actor) {
 					s.Bots = append(s.Bots, protocol.HostBotState{ID: b.ID, HostEpoch: b.HostEpoch, State: "ready"})
 				}
 				reply = hostEnvelope(protocol.HostState, m, s)
+			case protocol.PaiSetup:
+				reply = hostEnvelope(protocol.PaiSetupResult, m, protocol.PaiSetupOutput{Soul: "Profile", DescriptionZH: "简介", DescriptionEN: "Description"})
 			case protocol.PaiPrepare:
 				reply = hostEnvelope(protocol.PaiPrepared, m, protocol.PaiPreparedPayload{OK: true})
 			case protocol.TurnStart, protocol.TurnCancel:

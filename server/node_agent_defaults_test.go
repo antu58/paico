@@ -292,9 +292,9 @@ func TestNodeAgentWorkerDefaults(t *testing.T) {
 	}
 	call("PATCH", codexPath, "updateNodeAgent", `{"model":"custom-model","thinking":"xhigh"}`, 200)
 	call("PATCH", codexPath, "updateNodeAgent", `{"thinking":"max"}`, 400)
-	assertRoute(route("?engine=codex"), "agent_unavailable", "", "", "")
+	assertRoute(route("?engine=codex"), "ready", "codex", "configured-model", "medium")
 	setDefault(`"codex"`)
-	assertRoute(route(""), "ready", "codex", "custom-model", "xhigh")
+	assertRoute(route(""), "ready", "codex", "configured-model", "medium")
 	if !exists(ctx, db, "SELECT 1 FROM event_outbox WHERE user_id=$1 AND type='node.agent.updated' AND resource_id=$2 AND payload->>'model'='custom-model' AND payload->>'thinking'='xhigh'", user, strings.TrimPrefix(codexPath, agentsPath+"/")) {
 		t.Fatal("updated defaults missing from event")
 	}
@@ -355,7 +355,7 @@ func TestNodeAgentWorkerDefaults(t *testing.T) {
 		t.Fatal("Worker wrote memory in Core")
 	}
 	setDefault("null")
-	assertRoute(route(""), "agent_unavailable", "", "", "")
+	assertRoute(route(""), "ready", "codex", "configured-model", "high")
 	// Reconnect without Codex: remembered target never silently falls back.
 	ws2 := connect("gemini")
 	defer ws2.Close()

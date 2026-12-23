@@ -5,6 +5,20 @@ import (
 	"strings"
 )
 
+const (
+	ResolveModel  = "model.resolve"
+	ModelResolved = "model.resolved"
+)
+
+type ModelQuery struct {
+	Kind  string          `json:"kind"`
+	Model *ModelSelection `json:"model,omitempty"`
+}
+type ModelResolution struct {
+	ModelSelection
+	Source string `json:"source"`
+}
+
 func CodexSpeed(s string) bool {
 	switch s {
 	case "fast", "priority", "default", "flex":

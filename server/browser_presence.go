@@ -132,7 +132,7 @@ func (a *app) appendBrowserPresence(p actor, rows json.RawMessage) json.RawMessa
 		if b.UserID != p.UserID || now.Sub(b.Seen) >= browserTTL {
 			continue
 		}
-		raw, err := json.Marshal(map[string]any{"user_id": b.UserID, "node_id": b.ID, "name": b.Name, "alias": "", "os_version": b.OSVersion, "device_type": "browser", "kind": "device", "online": true, "ephemeral": true, "owned": true, "supports_agents": false, "supports_file_transfer": false, "supports_terminal": false, "supports_remote_desktop": false, "mcp_capabilities": []any{}, "agents": []any{}, "engines": []any{}, "last_seen": b.Seen, "created_at": b.Created})
+		raw, err := json.Marshal(map[string]any{"user_id": b.UserID, "node_id": b.ID, "name": b.Name, "alias": "", "os_version": b.OSVersion, "device_type": "browser", "kind": "device", "is_cloud_pc": false, "ready_for_bots": false, "has_configured_agent": false, "online": true, "ephemeral": true, "owned": true, "supports_agents": false, "supports_file_transfer": false, "supports_terminal": false, "supports_remote_desktop": false, "mcp_capabilities": []any{}, "agents": []any{}, "engines": []any{}, "last_seen": b.Seen, "created_at": b.Created})
 		must(err)
 		list = append(list, raw)
 	}

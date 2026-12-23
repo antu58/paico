@@ -262,41 +262,44 @@ func (a *app) installRecommendedSkill(w http.ResponseWriter, r *http.Request) {
 func (a *app) copyRecommended(ctx context.Context, p actor, key string, i input) (json.RawMessage, int) {
 	a.platformSkillMu.Lock()
 	defer a.platformSkillMu.Unlock()
-	var newID string
-	status := 201
 	var result json.RawMessage
-	var cleanup func()
+	var status int
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
 		require(a.owner(ctx, t, p), 403, "owner access required")
 		recheckWorkspaceTurn(ctx, t)
-		var spec recommendedSkill
-		must(json.Unmarshal(one(ctx, t, "SELECT "+recommendedColumns+",r.content FROM recommended_skills r WHERE enabled AND id=$1 FOR SHARE", key), &spec))
-		err := t.QueryRowContext(ctx, "SELECT id FROM skills WHERE user_id=$1 AND recommended_skill_id=$2 AND deleted_at IS NULL", p.UserID, spec.ID).Scan(&newID)
-		if err == nil {
-			status = 200
-			result = one(ctx, t, skillSelect+" AND s.id=$2", p.UserID, newID)
-			return
-		}
-		if err != sql.ErrNoRows {
-			must(err)
-		}
-		newID = id()
-		name := i.def("name", spec.Name)
-		scope := i.def("scope", spec.Scope)
-		require(scope == "bot" || scope == "worker" || scope == "both", 400, "invalid scope")
-		files := readSkillFiles(skillDirectory(a.root, "_platform", "recommended-skills", spec.ID, "files"), spec.References)
-		exec(ctx, t, "INSERT INTO skills(user_id,id,name,description,scope,tags,recommended_roles,recommended_skill_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8)", p.UserID, newID, required(name), spec.Description, scope, pq.Array(spec.Tags), pq.Array(spec.Roles), spec.ID)
-		exec(ctx, t, "INSERT INTO skill_versions(user_id,skill_id,version,content_hash,source_type,source_ref,content,references_manifest) VALUES($1,$2,1,$3,'recommended',$4,$5,$6)", p.UserID, newID, digest(spec.Content), "recommended:"+spec.Slug, spec.Content, string(mustJSON(skillFileManifest(files))))
-		parent := skillDirectory(a.root, p.UserID, "skill-files", newID)
-		onTransactionRollback(t, func() { _ = os.RemoveAll(parent) })
-		cleanup = replaceSkillFiles(t, parent, "1", files)
+		var newID string
+		newID, status = a.installRecommended(ctx, t, p, key, i)
 		result = one(ctx, t, skillSelect+" AND s.id=$2", p.UserID, newID)
 	})
-	if cleanup != nil {
-		cleanup()
-	}
 	return result, status
+}
+
+func (a *app) installRecommended(ctx context.Context, t *sql.Tx, p actor, key string, i input) (string, int) {
+	var newID string
+	var spec recommendedSkill
+	must(json.Unmarshal(one(ctx, t, "SELECT "+recommendedColumns+",r.content FROM recommended_skills r WHERE enabled AND id=$1 FOR SHARE", key), &spec))
+	err := t.QueryRowContext(ctx, "SELECT id FROM skills WHERE user_id=$1 AND recommended_skill_id=$2 AND deleted_at IS NULL", p.UserID, spec.ID).Scan(&newID)
+	if err == nil {
+		return newID, 200
+	}
+	if err != sql.ErrNoRows {
+		must(err)
+	}
+	newID = id()
+	name := i.def("name", spec.Name)
+	scope := i.def("scope", spec.Scope)
+	require(scope == "bot" || scope == "worker" || scope == "both", 400, "invalid scope")
+	files := readSkillFiles(skillDirectory(a.root, "_platform", "recommended-skills", spec.ID, "files"), spec.References)
+	exec(ctx, t, "INSERT INTO skills(user_id,id,name,description,scope,tags,recommended_roles,recommended_skill_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8)", p.UserID, newID, required(name), spec.Description, scope, pq.Array(spec.Tags), pq.Array(spec.Roles), spec.ID)
+	exec(ctx, t, "INSERT INTO skill_versions(user_id,skill_id,version,content_hash,source_type,source_ref,content,references_manifest) VALUES($1,$2,1,$3,'recommended',$4,$5,$6)", p.UserID, newID, digest(spec.Content), "recommended:"+spec.Slug, spec.Content, string(mustJSON(skillFileManifest(files))))
+	parent := skillDirectory(a.root, p.UserID, "skill-files", newID)
+	onTransactionRollback(t, func() { _ = os.RemoveAll(parent) })
+
+	if cleanup := replaceSkillFiles(t, parent, "1", files); cleanup != nil {
+		onTransactionCommit(t, cleanup)
+	}
+	return newID, 201
 }
 
 func boolField(i input, k string, fallback bool) bool {

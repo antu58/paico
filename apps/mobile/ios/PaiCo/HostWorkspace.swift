@@ -234,7 +234,7 @@ struct HostSnapshot {
             guard onboarding.stage == .complete, pais[first] != nil else { throw invalid }
         } else {
             guard onboarding.first_session_id == nil, bots.isEmpty,
-                  onboarding.stage == (configured.isEmpty ? .host_required : .first_pai_required) else { throw invalid }
+                  onboarding.stage == .complete && !onboarding.can_create_first || onboarding.stage == (configured.isEmpty ? .host_required : .first_pai_required) else { throw invalid }
         }
     }
 }

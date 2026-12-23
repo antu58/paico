@@ -422,7 +422,7 @@ func TestBotAvatarWritesAndSequentialAllocation(t *testing.T) {
 	assertAsset(platformObject(t, callPlatform(t, a, "PATCH", ellaPath, "update_bots", `{"avatar":"mascot:cat"}`, false, 200)), "mascot:cat")
 	assertAsset(platformObject(t, callPlatform(t, a, "PATCH", ellaPath, "update_bots", `{"avatar":"mascot:ella"}`, false, 200)), ellaAvatarID)
 	for i := 1; i < 29; i++ {
-		row := platformObject(t, callPlatform(t, a, "POST", "/api/v1/bots", "create_bots", fmt.Sprintf(`{"host_node_id":"fixture-host","name":"Member %d"}`, i), false, 201))
+		row := platformObject(t, callPlatform(t, a, "POST", "/api/v1/bots", "create_bots", fmt.Sprintf(`{"host_node_id":"fixture-host","name":"Member %d","purpose":"Help","idempotency_key":"%[1]d"}`, i), false, 201))
 		index := i - 1
 		if index >= len(ordinaryAvatarIDs) {
 			index = i % len(ordinaryAvatarIDs)
@@ -440,13 +440,13 @@ func TestBotAvatarWritesAndSequentialAllocation(t *testing.T) {
 	if got := a.memberAvatar(ctx, a.db, newUser, ""); got != "mascot:product" {
 		t.Fatalf("alias and deleted allocation: %s", got)
 	}
-	row := platformObject(t, callPlatform(t, a, "POST", "/api/v1/bots", "create_bots", `{"host_node_id":"fixture-host","name":"Alias","avatar":"mascot:H1"}`, false, 201))
+	row := platformObject(t, callPlatform(t, a, "POST", "/api/v1/bots", "create_bots", `{"host_node_id":"fixture-host","name":"Alias","idempotency_key":"alias","purpose":"Help","avatar":"mascot:H1"}`, false, 201))
 	assertAsset(row, "mascot:cat")
 	path := "/api/v1/bots/" + row["id"].(string)
 	assertAsset(platformObject(t, callPlatform(t, a, "PATCH", path, "update_bots", `{"avatar":"mascot:J1"}`, false, 200)), "mascot:jellyfish")
 	assertAsset(platformObject(t, callPlatform(t, a, "PATCH", path, "update_bots", `{"avatar":"mascot:ember"}`, false, 200)), "mascot:ember")
 	for _, raw := range []string{`"mascot:D1"`, `"mascot:scallop"`, `"mascot:unknown"`, `"mascot:ella"`, `""`, `null`, `123`} {
-		callPlatform(t, a, "POST", "/api/v1/bots", "create_bots", `{"host_node_id":"fixture-host","name":"Invalid","avatar":`+raw+"}", false, 400)
+		callPlatform(t, a, "POST", "/api/v1/bots", "create_bots", `{"host_node_id":"fixture-host","name":"Invalid","idempotency_key":"invalid","purpose":"Help","avatar":`+raw+"}", false, 400)
 		callPlatform(t, a, "PATCH", path, "update_bots", `{"avatar":`+raw+"}", false, 400)
 	}
 	assertAsset(platformObject(t, callPlatform(t, a, "GET", path, "get_bots", "", false, 200)), "mascot:ember")

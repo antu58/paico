@@ -56,6 +56,7 @@ type Kernel struct {
 	config           protocol.HostSyncPayload
 	stores           map[string]*primary
 	prepared         map[string]*primary
+	setups           map[string]context.CancelFunc
 	offers           map[string]reservation
 	turns            map[string]*localTurn
 	nightly          map[string]*upkeep
@@ -72,7 +73,7 @@ func NewKernel(ctx context.Context, state, service, user, node, generation strin
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	k := &Kernel{ctx: ctx, stop: cancel, root: root, generation: generation, runtime: rt, send: send, stores: map[string]*primary{}, prepared: map[string]*primary{}, offers: map[string]reservation{}, turns: map[string]*localTurn{}, nightly: map[string]*upkeep{}, sessions: map[string]projection{}}
+	k := &Kernel{ctx: ctx, stop: cancel, root: root, generation: generation, runtime: rt, send: send, stores: map[string]*primary{}, prepared: map[string]*primary{}, setups: map[string]context.CancelFunc{}, offers: map[string]reservation{}, turns: map[string]*localTurn{}, nightly: map[string]*upkeep{}, sessions: map[string]projection{}}
 	k.wg.Go(func() {
 		tick := time.NewTicker(time.Minute)
 		defer tick.Stop()
@@ -133,6 +134,9 @@ func (k *Kernel) sync(m protocol.Message) {
 		}
 		if p == nil {
 			p, _ = openPrimary(k.root, b.ID, b.HostEpoch, false)
+			if p == nil && workerID.MatchString(b.SetupAttempt) {
+				p, _ = openPrimary(k.root, b.ID, b.HostEpoch, true)
+			}
 		}
 		status := "storage_unavailable"
 		if p != nil && p.epoch == b.HostEpoch && p.available() {
@@ -175,13 +179,27 @@ func (k *Kernel) sync(m protocol.Message) {
 			delete(k.turns, id)
 		}
 	}
+	for id, cancel := range k.setups {
+		if next[id] == nil {
+			cancel()
+			delete(k.setups, id)
+		}
+	}
 	k.stores = next
+	for _, id := range cfg.Cleanup {
+		if !workerID.MatchString(id) || k.prepared[id] != nil || slices.ContainsFunc(cfg.Bots, func(b protocol.HostAssignment) bool { return b.ID == id }) {
+			continue
+		}
+		if os.RemoveAll(filepath.Join(k.root, id)) == nil {
+			state.Cleaned = append(state.Cleaned, id)
+		}
+	}
 	k.reply(m, protocol.HostState, state)
 	k.nightLocked(time.Now())
 }
 func (k *Kernel) Handle(m protocol.Message) bool {
 	switch m.Type {
-	case protocol.HostSync, protocol.PaiPrepare, protocol.TurnOffer, protocol.TurnStart, protocol.TurnCancel, protocol.HostToolResult, protocol.TurnCommitted, protocol.MemoryRead, protocol.UpkeepResult:
+	case protocol.HostSync, protocol.PaiSetup, protocol.PaiPrepare, protocol.TurnOffer, protocol.TurnStart, protocol.TurnCancel, protocol.HostToolResult, protocol.TurnCommitted, protocol.MemoryRead, protocol.UpkeepResult:
 	default:
 		return false
 	}
@@ -222,6 +240,10 @@ func (k *Kernel) Handle(m protocol.Message) bool {
 		return true
 	}
 	p := k.stores[m.BotID]
+	if m.Type == protocol.PaiSetup {
+		k.startSetup(m, p)
+		return true
+	}
 	if p == nil || p.epoch != m.HostEpoch {
 		return true
 	}

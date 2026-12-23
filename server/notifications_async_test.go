@@ -345,9 +345,7 @@ func TestAsyncNotificationsPostgres(t *testing.T) {
 	}
 	deleteBot(id(), owner, "", 404)
 	deleteBot(good, outsider, "", 404)
-	if raw := deleteBot(secretary, owner, "", 403); !bytes.Contains(raw, []byte("SECRETARY_PROTECTED: 艾拉是受保护的默认派派，无法删除")) {
-		t.Fatal(string(raw))
-	}
+	deleteBot(secretary, owner, "", 202)
 
 	// The operation returns 202 while the worker waits on the attachment lock. A
 	// second HTTP request must not start another deletion.

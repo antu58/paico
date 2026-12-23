@@ -24,6 +24,7 @@ import (
 const nodeHeartbeatTimeout = 45 * time.Second
 
 type nodeConn struct {
+	resolveModels         bool
 	TrustedCloud          bool
 	host                  *hostLink
 	chatUploads           bool
@@ -168,7 +169,7 @@ func (a *app) nodeSocket(w http.ResponseWriter, r *http.Request) {
 	update := versionSnapshot(m.NodeVersion, caps.DeviceType)
 	key := nodeKey(p.UserID, nid)
 	n := &nodeConn{
-		ws: ws, generation: id(), engines: seen, secretPublicKey: m.DeviceSecretKey, TrustedCloud: trusted,
+		ws: ws, generation: id(), engines: seen, secretPublicKey: m.DeviceSecretKey, TrustedCloud: trusted, resolveModels: trusted && m.ManagedModels && m.ResolveModels,
 		liveProgressSupported: m.WorkerLiveProgressSupported,
 		chatUploads:           m.ChatUploads && m.HostProtocol == 1 && (personal || trusted),
 		messageResources:      m.MessageResources && personal && caps.SupportsFileTransfer,
@@ -235,6 +236,9 @@ func (a *app) nodeSocket(w http.ResponseWriter, r *http.Request) {
 				storeAgentQuotas(ctx, t, p.UserID, nid, seen, m.AgentQuotas, true)
 			}
 			refreshExternalAgentReadiness(ctx, t, p.UserID, nid, seen)
+			if personal && n.host != nil {
+				a.reconcileDefaults(ctx, t, p, a.hosts(ctx, t, p)[nid])
+			}
 			if m.AgentProbes != nil || caps.DeviceType == "ios" || caps.DeviceType == "android" {
 				notifyDeviceJoined(ctx, t, p.UserID, nid)
 			}

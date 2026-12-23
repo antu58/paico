@@ -576,6 +576,7 @@ func (a *app) routes() []route {
 	add("GET", base+"/workers/{id}", "getWorker", a.workers)
 	add("POST", base+"/workers/{id}/cancel", "cancelWorker", a.cancelWorker)
 	add("GET", base+"/workers/{id}/skills/{skill}/{version}", "downloadSkill", a.downloadSkill)
+	add("POST", base+"/bots/{id}/retry-setup", "retryBotSetup", a.retrySetup)
 	add("POST", base+"/bots/first", "createFirstPai", a.firstPai)
 	add("GET", base+"/nodes/{nodeId}", "getNode", a.agents)
 	add("GET", base+"/nodes", "listAgents", a.agents)
@@ -691,7 +692,7 @@ func recoverWorkerStateContext(ctx context.Context, db *sql.DB) error {
 		return err
 	}
 	defer t.Rollback()
-	if _, err = t.ExecContext(ctx, "UPDATE agent_nodes SET online=false WHERE online; UPDATE node_agents SET ready=false;"); err != nil {
+	if _, err = t.ExecContext(ctx, "UPDATE agent_nodes SET online=false WHERE online; UPDATE node_agents SET ready=false; UPDATE bots SET setup_status='failed',setup_error='Setup interrupted by server restart' WHERE setup_status='initializing';"); err != nil {
 		return err
 	}
 	rows, err := t.QueryContext(ctx, `UPDATE workers w SET status='failed',updated_at=now(),

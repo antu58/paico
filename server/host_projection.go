@@ -69,6 +69,8 @@ func (a *app) hosts(ctx context.Context, q querier, p actor) hostRoster {
 		if len(probes) > 0 {
 			must(json.Unmarshal(probes, &h.Probes))
 		}
+		h.nativeModel(h.DefaultChatModel)
+		h.nativeModel(h.DefaultWorkerModel)
 		a.nodesMu.Lock()
 		n := a.nodes[nodeKey(p.UserID, h.NodeID)]
 		h.ManagedReady = h.ManagedModels && n != nil && n.TrustedCloud && n.engines[protocol.ManagedEngine]
@@ -114,6 +116,9 @@ func (a *app) markHostReady(ctx context.Context, t *sql.Tx, p actor, node string
 			break
 		}
 	}
+	if h.Online {
+		a.reconcileDefaults(ctx, t, p, h)
+	}
 	if !h.ConfiguredAt.IsZero() || !h.project().Ready {
 		return
 	}
@@ -121,14 +126,19 @@ func (a *app) markHostReady(ctx context.Context, t *sql.Tx, p actor, node string
 	exec(ctx, t, `UPDATE users SET first_host_ready_at=clock_timestamp() WHERE id=$1 AND first_host_ready_at IS NULL`, p.UserID)
 }
 func (r hostRoster) onboarding(ctx context.Context, q querier, p actor) onboarding {
-	var ever bool
+	var ever, complete bool
 	var first, session string
-	must(q.QueryRowContext(ctx, `SELECT first_host_ready_at IS NOT NULL,coalesce(b.id,''),coalesce((SELECT m.session_id FROM session_messages m JOIN bot_sessions s ON s.id=m.session_id WHERE m.id=$2 AND s.user_id=u.id AND s.bot_id=b.id AND s.deleting_at IS NULL),'') FROM users u LEFT JOIN bots b ON b.user_id=u.id AND b.kind='secretary' AND b.deleted_at IS NULL WHERE u.id=$1`, p.UserID, welcomeMessageID(p.UserID)).Scan(&ever, &first, &session))
+	must(q.QueryRowContext(ctx, `SELECT first_host_ready_at IS NOT NULL,onboarding_complete OR EXISTS(SELECT FROM bots WHERE user_id=u.id AND deleted_at IS NULL),coalesce(b.id,''),coalesce((SELECT m.session_id FROM session_messages m JOIN bot_sessions s ON s.id=m.session_id WHERE m.id=$2 AND s.user_id=u.id AND s.bot_id=b.id AND s.deleting_at IS NULL),'') FROM users u LEFT JOIN LATERAL (SELECT id FROM bots WHERE user_id=u.id AND deleted_at IS NULL ORDER BY (kind='secretary') DESC,id LIMIT 1) b ON true WHERE u.id=$1`, p.UserID, welcomeMessageID(p.UserID)).Scan(&ever, &complete, &first, &session))
 	var all []hostFacts
 	for _, h := range r {
 		all = append(all, h.hostFacts)
 	}
-	return projectOnboarding(true, ever, first, session, all)
+	o := projectOnboarding(true, ever, first, session, all)
+	if complete {
+		o.Stage = "complete"
+		o.CanCreateFirst = false
+	}
+	return o
 }
 func (r hostRoster) node(row map[string]json.RawMessage) {
 	var node string
@@ -146,8 +156,15 @@ func (r hostRoster) node(row map[string]json.RawMessage) {
 	}
 	row["host_protocol"] = mustJSON(h.Protocol)
 	row["host_bot_ids"] = mustJSON(h.ids)
-	row["default_chat_model"] = mustJSON(h.DefaultChatModel)
-	row["default_worker_model"] = mustJSON(h.DefaultWorkerModel)
+	row["is_cloud_pc"] = mustJSON(h.DeviceType == "cloud" && h.TrustedCloud)
+	configured := h.TrustedCloud || h.DefaultChatModel != nil && h.DefaultWorkerModel != nil
+	row["has_configured_agent"] = mustJSON(configured)
+	row["ready_for_bots"] = mustJSON(h.readyForBots())
+	if !configured && h.Owned {
+		row["agent_status"] = mustJSON("no_configured_agent")
+	}
+	row["default_chat_model"] = mustJSON(publicModel(h.DefaultChatModel))
+	row["default_worker_model"] = mustJSON(publicModel(h.DefaultWorkerModel))
 	row["model_catalog"] = mustJSON(h.catalog())
 	if h.ManagedModels {
 		row["managed_models"] = mustJSON(true)
@@ -238,6 +255,14 @@ func (h *hostSnapshot) choose(c hostChat) (hostChat, string) {
 	}
 	return c, "agent_unavailable"
 }
+func (h *hostSnapshot) effective(c hostChat) (hostChat, string) {
+	selected, s := h.choose(c)
+	if s != "ready" && (c.Engine != "" || c.Provider != "") && h.DefaultChatModel != nil {
+		return h.choose(hostChat{})
+	}
+	return selected, s
+}
+
 func (r hostRoster) decorate(b map[string]any) {
 	node, _ := b["host_node_id"].(string)
 	if node == "" {
@@ -255,13 +280,22 @@ func (r hostRoster) decorate(b map[string]any) {
 		b["chat"] = c
 	}
 	b["effective_chat"] = nil
+	if h != nil && !h.ManagedModels && h.DefaultChatModel != nil && (c.Provider == "" && c.Engine == "" || c.Provider != "" && !h.supports(c.ModelSelection, true)) {
+		b["inherited"] = true
+		b["effective_chat_model"] = publicModel(h.DefaultChatModel)
+	}
 	if s == "ready" {
 		var effective hostChat
-		effective, s = h.choose(c)
+		effective, s = h.effective(c)
 		// The managed service, not Core, resolves the actual model. Legacy chat fields require an engine.
 		if s == "ready" && !h.ManagedModels {
 			b["effective_chat"] = effective
+			b["inherited"] = effective.Source == "host_default"
+			b["effective_chat_model"] = publicModel(&effective.ModelSelection)
 		}
+	}
+	if status, _ := b["setup_status"].(string); s == "ready" && status != "" && status != "ready" {
+		s = "host_initializing"
 	}
 	b["availability"], b["host_online"], b["online"] = s, h != nil && h.Online, s == "ready"
 }
@@ -308,6 +342,7 @@ func (a *app) patchHost(w http.ResponseWriter, r *http.Request, p actor, bot str
 			if string(raw) != "null" {
 				if modern {
 					choice.ModelSelection = *parseSelection(raw, h.ManagedModels)
+					h.nativeModel(&choice.ModelSelection)
 				} else {
 					var fields input
 					mustInput := json.Unmarshal(raw, &fields) == nil && json.Unmarshal(raw, &choice) == nil && choice.Engine != ""

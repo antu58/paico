@@ -16,6 +16,8 @@ const (
 
 	HostSync       = "host.sync"
 	HostState      = "host.state"
+	PaiSetup       = "pai.setup"
+	PaiSetupResult = "pai.setup_result"
 	PaiPrepare     = "pai.prepare"
 	PaiPrepared    = "pai.prepared"
 	TurnOffer      = "turn.offer"
@@ -59,14 +61,25 @@ const (
 	CodeSessionIDConflict      = "SESSION_ID_CONFLICT"
 )
 
+type PaiSetupOutput struct {
+	Soul          string   `json:"soul"`
+	DescriptionZH string   `json:"description_zh"`
+	DescriptionEN string   `json:"description_en"`
+	Skills        []string `json:"skill_ids"`
+	Recommended   []string `json:"recommended_ids"`
+	MCP           []string `json:"mcp_server_ids"`
+}
+
 type HostAssignment struct {
-	ID         string `json:"id"`
-	HostEpoch  int64  `json:"host_epoch"`
-	ProfileSeq int64  `json:"profile_seq"`
-	Soul       string `json:"soul,omitempty"`
+	SetupAttempt string `json:"setup_attempt,omitempty"`
+	ID           string `json:"id"`
+	HostEpoch    int64  `json:"host_epoch"`
+	ProfileSeq   int64  `json:"profile_seq"`
+	Soul         string `json:"soul,omitempty"`
 }
 
 type HostSyncPayload struct {
+	Cleanup       []string         `json:"cleanup,omitempty"`
 	Bots          []HostAssignment `json:"bots"`
 	Timezone      string           `json:"timezone"`
 	UpkeepEnabled bool             `json:"upkeep_enabled"`
@@ -81,6 +94,7 @@ type HostBotState struct {
 }
 
 type HostStatePayload struct {
+	Cleaned      []string       `json:"cleaned,omitempty"`
 	RuntimeReady bool           `json:"runtime_ready"`
 	Bots         []HostBotState `json:"bots"`
 }

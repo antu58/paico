@@ -1,0 +1,152 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+
+	"github.com/antu58/paico/packages/host"
+	"github.com/antu58/paico/packages/protocol"
+	"github.com/gorilla/websocket"
+)
+
+func TestPaiBootstrapAndCleanup(t *testing.T) {
+	f := newAgentProbeFixture(t)
+	ctx, p, a := t.Context(), f.p, f.a
+	root := t.TempDir()
+	srv := httptest.NewServer(f.h)
+	t.Cleanup(srv.Close)
+	skill, mcp, recommended := id(), "mcp_"+id(), id()
+	exec(ctx, a.db, "INSERT INTO recommended_skills(id,slug,name,content,content_hash) VALUES($1,'test-glossary','Glossary','Glossary',$2)", recommended, digest("Glossary"))
+	exec(ctx, a.db, "INSERT INTO skills(user_id,id,name) VALUES($1,$2,'Translation')", p.UserID, skill)
+	exec(ctx, a.db, "INSERT INTO mcp_servers(user_id,id,name,url) VALUES($1,$2,'Glossary','https://example.invalid')", p.UserID, mcp)
+	var calls atomic.Int32
+	rt := host.Runtime{Ready: func(protocol.TurnEngine) bool { return true }, Run: func(ctx context.Context, d protocol.TurnStartPayload, page string, stream func(string), tool func(protocol.ToolCallPayload) (protocol.ToolResultPayload, error)) (string, []host.Change, error) {
+		if d.Origin != "pai_setup" || d.Engine != "claude" || d.Model != "sonnet" || d.Thinking != "medium" || page != "" || len(d.AllowedTools) != 0 || !strings.Contains(string(d.Input), "Translate") || !strings.Contains(string(d.Input), skill) || !strings.Contains(string(d.Input), mcp) || !strings.Contains(string(d.Input), recommended) || strings.Contains(string(d.Input), "example.invalid") {
+			t.Error("wrong setup scope")
+		}
+		if calls.Add(1) == 1 {
+			return "invalid", nil, nil
+		}
+		return string(mustJSON(protocol.PaiSetupOutput{Soul: "Translator", DescriptionZH: "翻译", DescriptionEN: "Translate", Skills: []string{skill, id()}, Recommended: []string{recommended}, MCP: []string{mcp, "mcp_" + id()}})), nil, nil
+	}}
+	connect := func() func() {
+		ws, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http")+"/ws/node", f.headers(p.Subject, "nodeSocket"))
+		must(err)
+		c := host.NewConnection(ws, p.UserID, "desk")
+		probes := []protocol.AgentProbeStatus{{Engine: "claude", Found: true, Available: true, Runnable: true, Managed: true, SupportsChat: true, Status: "ready", Version: "2.1.1", Models: []protocol.AgentModelCapability{{ID: "sonnet", SupportedThinkingLevels: []string{"medium"}}}}}
+		must(c.Send(protocol.Message{Type: "register", NodeVersion: f.version, UserID: p.UserID, NodeID: "desk", Name: "desk", HostProtocol: 1, AgentProbes: &probes, Capabilities: &protocol.DeviceCapabilities{DeviceType: "server", SupportsAgents: true, MCPCapabilities: json.RawMessage("[]")}}))
+		r := readAgentProbeFrame(t, ws)
+		child, cancel := context.WithCancel(ctx)
+		k, err := host.NewKernel(child, root, srv.URL, p.UserID, "desk", r.ConnectionID, rt, c.Send)
+		must(err)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			defer k.Close()
+			_ = c.Run(child, host.Loop{Load: idleHostLoad, Handle: k.Handle})
+		}()
+		stop := sync.OnceFunc(func() {
+			cancel()
+			c.Close()
+			<-done
+			queueEventually(t, func() bool {
+				return !exists(context.Background(), a.db, "SELECT FROM agent_nodes WHERE id='desk' AND online")
+			})
+		})
+		t.Cleanup(stop)
+		queueEventually(t, func() bool { h := a.hosts(ctx, a.db, p)["desk"]; return h != nil && h.readyForBots() })
+		return stop
+	}
+	stop := connect()
+	call := func(method, path, op, body string, status int) map[string]any {
+		t.Helper()
+		w := f.call(p.Subject, method, path, op, body)
+		assertProbeHTTP(t, w, status, "")
+		if status == 204 {
+			return nil
+		}
+		return platformObject(t, w)
+	}
+	node := call("GET", "/nodes/desk", "getNode", "", 200)
+	if node["ready_for_bots"] != true || node["has_configured_agent"] != true || node["is_cloud_pc"] != false {
+		t.Fatal("missing readiness")
+	}
+	for _, key := range []string{"default_chat_model", "default_worker_model"} {
+		v := node[key].(map[string]any)
+		if v["model"] != "sonnet" || v["provider"] != "anthropic" || v["speed"] != "standard" || v["reasoning"] != "medium" {
+			t.Fatal(v)
+		}
+	}
+	first := call("POST", "/bots/first", "createFirstPai", `{"name":"Ella","host_node_id":"desk"}`, 201)["bot"].(map[string]any)["id"].(string)
+	remove := func(bot string) {
+		call("DELETE", "/bots/"+bot, "delete_bots", "", 204)
+		page := call("GET", "/workspace", "workspaceSnapshot", "", 200)
+		if len(page["bots"].([]any)) != 0 || page["onboarding"].(map[string]any)["stage"] != "complete" || exists(ctx, a.db, "SELECT FROM bot_sessions WHERE user_id=$1 AND bot_id=$2", p.UserID, bot) {
+			t.Fatal("zero-Pai workspace")
+		}
+	}
+	remove(first)
+	queueEventually(t, func() bool { return !exists(ctx, a.db, "SELECT FROM host_bot_cleanup WHERE user_id=$1", p.UserID) })
+	const body = `{"name":"Translator","host_node_id":"desk","purpose":"Translate","idempotency_key":"once"}`
+	call("POST", "/bots", "create_bots", strings.Replace(body, "Translate\"", " \"", 1), 400)
+	result := call("POST", "/bots", "create_bots", body, 201)
+	bot := result["id"].(string)
+	if result["setup_status"] != "initializing" {
+		t.Fatal("setup skipped")
+	}
+	if call("POST", "/bots", "create_bots", body, 200)["id"] != bot {
+		t.Fatal("duplicate")
+	}
+	call("POST", "/bots", "create_bots", strings.Replace(body, "Translator", "Different", 1), 409)
+	queueEventually(t, func() bool {
+		return exists(ctx, a.db, "SELECT FROM bots WHERE id=$1 AND setup_status='failed' AND setup_error<>''", bot)
+	})
+	call("POST", "/bots/"+bot+"/retry-setup", "retryBotSetup", "{}", 202)
+	queueEventually(t, func() bool { return exists(ctx, a.db, "SELECT FROM bots WHERE id=$1 AND setup_status='ready'", bot) })
+	call("POST", "/bots/"+bot+"/retry-setup", "retryBotSetup", "{}", 409)
+	if !exists(ctx, a.db, "SELECT FROM bot_skills b JOIN skills s ON (s.user_id,s.id)=(b.user_id,b.skill_id) WHERE b.bot_id=$1 AND s.recommended_skill_id=$2", bot, recommended) {
+		t.Fatal("recommended skill not installed and attached")
+	}
+	row := call("GET", "/bots/"+bot, "get_bots", "", 200)
+	if row["description_zh"] != "翻译" || row["description_en"] != "Translate" || row["inherited"] != true || len(row["mcp_server_ids"].([]any)) != 1 || calls.Load() != 2 || !exists(ctx, a.db, "SELECT FROM bot_skills WHERE bot_id=$1 AND skill_id=$2", bot, skill) || !exists(ctx, a.db, "SELECT FROM event_outbox WHERE resource_id=$1 AND type='bot.updated'", bot) {
+		t.Fatal("setup result incomplete")
+	}
+	files, _ := filepath.Glob(filepath.Join(root, "hosts", "*", bot, "SOUL.md"))
+	if len(files) != 1 {
+		t.Fatal("missing SOUL.md")
+	}
+	data, err := os.ReadFile(files[0])
+	if err != nil || string(data) != "Translator\n" {
+		t.Fatal("wrong soul")
+	}
+	dir := filepath.Dir(files[0])
+	if data, err := os.ReadFile(filepath.Join(dir, "MEMORY.md")); err != nil || len(data) != 0 {
+		t.Fatal("missing or nonempty initial memory")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "memory.sqlite")); !os.IsNotExist(err) {
+		t.Fatal("unexpected SQLite primary")
+	}
+	stop()
+	remove(bot)
+	if !exists(ctx, a.db, "SELECT FROM host_bot_cleanup WHERE bot_id=$1", bot) {
+		t.Fatal("missing tombstone")
+	}
+	if exists(ctx, a.db, "SELECT FROM bot_skills WHERE bot_id=$1 UNION ALL SELECT FROM bot_mcp_servers WHERE bot_id=$1", bot) {
+		t.Fatal("deleted Pai retained mounts")
+	}
+	if call("POST", "/bots", "create_bots", body, 409)["code"] != "node_offline" {
+		t.Fatal("offline admission")
+	}
+	connect()
+	queueEventually(t, func() bool {
+		_, err := os.Stat(filepath.Dir(files[0]))
+		return os.IsNotExist(err) && !exists(ctx, a.db, "SELECT FROM host_bot_cleanup WHERE bot_id=$1", bot)
+	})
+}
