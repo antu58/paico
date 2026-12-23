@@ -415,6 +415,7 @@
                 CODE_SIGN_ENTITLEMENTS = PaiCo/PaiCo.entitlements;
                 APS_ENVIRONMENT = development;
 				"ASSETCATALOG_COMPILER_APPICON_NAME" = "AppIcon";
+				"ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME" = "AccentColor";
 				"GENERATE_INFOPLIST_FILE" = "NO";
 				"MARKETING_VERSION" = "1.0.2";
 				"CURRENT_PROJECT_VERSION" = "1";
@@ -445,6 +446,7 @@
                 CODE_SIGN_ENTITLEMENTS = PaiCo/PaiCo.entitlements;
                 APS_ENVIRONMENT = production;
 				"ASSETCATALOG_COMPILER_APPICON_NAME" = "AppIcon";
+				"ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME" = "AccentColor";
 				"GENERATE_INFOPLIST_FILE" = "NO";
 				"MARKETING_VERSION" = "1.0.2";
 				"CURRENT_PROJECT_VERSION" = "1";

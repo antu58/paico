@@ -37,7 +37,7 @@ final class HostSetupTests: XCTestCase {
 
         func show<Content: View>(_ view: Content) {
             window.rootViewController = UIHostingController(rootView: view.environmentObject(p)
-                .environment(\.locale, p.locale).tint(SkiffTheme.accent))
+                .environment(\.locale, p.locale))
             window.makeKeyAndVisible()
         }
 

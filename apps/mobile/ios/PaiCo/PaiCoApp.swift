@@ -198,7 +198,6 @@ struct PaiCoApp: App {
             .environmentObject(state)
             .environment(\.locale, preferences.locale)
             .preferredColorScheme(preferences.appearance.scheme)
-            .tint(SkiffTheme.accent)
             .task {
                 #if DEBUG
                 let args = ProcessInfo.processInfo.arguments
@@ -818,7 +817,6 @@ struct Workbench: View {
             }
         }
         .background(SkiffTheme.canvas.ignoresSafeArea())
-        .foregroundStyle(SkiffTheme.ink)
         .task(id: area == .nodes && deviceScenePhase == .active && !state.preview) {
             guard area == .nodes, deviceScenePhase == .active, !state.preview else { return }
             state.requestSync(workspace: true, transfers: false, refreshNodes: true)
@@ -1035,21 +1033,17 @@ struct Workbench: View {
                 }
 
                 HStack(spacing: 0) {
-                    NotificationBell(railStyle: true)
-                    SkiffIconButton(symbol: "plus",
-                                    label: p.text("新建会话", "New conversation"),
-                                    size: 16) {
+                    NotificationBell(placement: .header)
+                    TabletBarButton(symbol: "plus", label: p.text("新建会话", "New conversation")) {
                         if let bot = activeBot { createTabletSession(for: bot.id) }
                     }
                     .disabled(activeBot == nil || state.busy)
                     .accessibilityIdentifier("skiff-chat-new-conversation")
 
-                    SkiffIconButton(symbol: "ellipsis",
-                                    label: p.text("派派详情", "Pai Details"),
-                                    active: memberInspector,
-                                    size: 15) {
+                    TabletBarButton(symbol: "ellipsis", label: p.text("派派详情", "Pai Details")) {
                         withAnimation(.easeInOut(duration: 0.2)) { memberInspector.toggle() }
                     }
+                    .accessibilityAddTraits(memberInspector ? .isSelected : [])
                     .accessibilityValue(memberInspector ? p.text("已展开", "Expanded") : p.text("已收起", "Collapsed"))
                     .accessibilityIdentifier("skiff-chat-member-details")
                     .disabled(activeBot == nil)
@@ -1076,7 +1070,7 @@ struct Workbench: View {
                             .accessibilityIdentifier("skiff-workspace-title")
                         Spacer(minLength: 4)
                         if state.hosts == nil || activeBot != nil {
-                            SkiffIconButton(symbol: "plus", label: p.text("新建派派", "New Pai")) {
+                            TabletBarButton(symbol: "plus", label: p.text("新建派派", "New Pai")) {
                                 tabletNewRecord = .member
                             }
                             .disabled(state.busy)
@@ -1100,9 +1094,8 @@ struct Workbench: View {
     }
 
     private var sidebarToggle: some View {
-        SkiffIconButton(symbol: "sidebar.left",
-                        label: sidebarOpen ? p.text("收起左侧栏", "Collapse sidebar") : p.text("展开左侧栏", "Expand sidebar"),
-                        size: 15) {
+        TabletBarButton(symbol: "sidebar.left",
+                       label: sidebarOpen ? p.text("收起左侧栏", "Collapse sidebar") : p.text("展开左侧栏", "Expand sidebar")) {
             withAnimation(.easeInOut(duration: 0.18)) {
                 if layout == .wide { pinnedSidebar.toggle() }
                 else { sidebarDrawer.toggle() }
@@ -1157,7 +1150,7 @@ struct Workbench: View {
                         .font(.headline)
                         .foregroundStyle(SkiffTheme.ink)
                 }, trailing: {
-                    SkiffIconButton(symbol: "plus", label: p.text("添加技能", "Add skill"), size: 16) {
+                    TabletBarButton(symbol: "plus", label: p.text("添加技能", "Add skill")) {
                         tabletNewRecord = .skill
                     }
                     .disabled(state.busy)
@@ -1306,6 +1299,22 @@ struct Workbench: View {
     }
 }
 
+// These split-pane headers sit outside the navigation bar, so the label owns the hit area.
+private struct TabletBarButton: View {
+    let symbol: String
+    let label: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Label(label, systemImage: symbol)
+                .labelStyle(.iconOnly)
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+        }
+    }
+}
+
 // MARK: - iPad Left Icon Rail
 
 private struct TabletIconRail: View {
@@ -1357,7 +1366,7 @@ private struct TabletIconRail: View {
 
             Spacer(minLength: 8)
 
-            if area != .bots { NotificationBell(railStyle: true) }
+            if area != .bots { NotificationBell(placement: .rail) }
             TabletUserMenu()
                 .padding(.bottom, 10)
         }
@@ -1460,7 +1469,7 @@ struct TabletChatWorkspace: View {
                                 .foregroundStyle(SkiffTheme.ink)
                                 .lineLimit(1)
                             Spacer(minLength: 8)
-                            SkiffIconButton(symbol: "xmark", label: p.text("关闭", "Close"), size: 13) {
+                            TabletBarButton(symbol: "xmark", label: p.text("关闭", "Close")) {
                                 withAnimation(.easeInOut(duration: 0.2)) { memberInspector = false }
                             }
                         }
@@ -1706,7 +1715,7 @@ struct ProfileView: View {
                 if secondaryNavigation {
                     NotificationBell()
                 } else {
-                    Button(p.text("完成", "Done")) { dismiss() }
+                    SkiffSheetButton(.close) { dismiss() }
                 }
             }
         }

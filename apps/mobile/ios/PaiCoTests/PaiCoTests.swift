@@ -2926,7 +2926,7 @@ final class PaiCoTests: XCTestCase {
                             TransferFailureRow(failure: failure, dismiss: {})
                         }
                     }.navigationTitle("Mac Studio").navigationBarTitleDisplayMode(.inline)
-                }.environmentObject(p).environment(\.locale, p.locale).tint(LinearStyle.accent)
+                }.environmentObject(p).environment(\.locale, p.locale)
                 let host = UIHostingController(rootView: root)
                 window.rootViewController = host
                 window.makeKeyAndVisible()
@@ -3530,8 +3530,7 @@ final class PaiCoTests: XCTestCase {
             for style in [UIUserInterfaceStyle.light, .dark] {
                 window.overrideUserInterfaceStyle = style
                 window.rootViewController = UIHostingController(rootView: LoginView(initialAddress: address)
-                    .environmentObject(p).environmentObject(app).environment(\.locale, p.locale)
-                    .tint(LinearStyle.accent))
+                    .environmentObject(p).environmentObject(app).environment(\.locale, p.locale))
                 window.makeKeyAndVisible()
                 try await Task.sleep(for: .milliseconds(400))
                 window.layoutIfNeeded()
@@ -4450,7 +4449,7 @@ final class PaiCoTests: XCTestCase {
                 let host = UIHostingController(rootView: NavigationStack {
                     SkillDetailView(skill: skill, content: content)
                 }.environmentObject(preferences).environmentObject(app)
-                    .environment(\.locale, preferences.locale).tint(LinearStyle.accent))
+                    .environment(\.locale, preferences.locale))
                 window.rootViewController = host
                 window.makeKeyAndVisible()
                 try await Task.sleep(for: .milliseconds(300))
@@ -4772,7 +4771,7 @@ final class PaiCoTests: XCTestCase {
             window.overrideUserInterfaceStyle = style
             window.rootViewController = UIHostingController(rootView: view
                 .environmentObject(p).environmentObject(app).environment(\.locale, p.locale)
-                .environment(\.scenePhase, .active).tint(LinearStyle.accent))
+                .environment(\.scenePhase, .active))
             window.makeKeyAndVisible()
             try await Task.sleep(for: .milliseconds(800))
             window.layoutIfNeeded()
@@ -5029,6 +5028,11 @@ final class PaiCoTests: XCTestCase {
         assertRGB(LinearStyle.paiAvatar, 0xF1F2F6, style: .light)
         assertRGB(LinearStyle.accent, 0x5E6AD2, style: .dark)
         assertRGB(LinearStyle.accent, 0x5E6AD2, style: .light)
+        // A standalone EnvironmentValues has the system tint. Check the built app's catalog binding.
+        let name = try XCTUnwrap(Bundle.main.object(forInfoDictionaryKey: "NSAccentColorName") as? String)
+        XCTAssertEqual(name, "AccentColor")
+        assertRGB(Color(name), 0x5E6AD2, style: .light)
+        assertRGB(Color(name), 0xA4AAFF, style: .dark)
     }
 
     @MainActor func testLinearPreviewCoreScreensRender() async throws {
@@ -5054,7 +5058,7 @@ final class PaiCoTests: XCTestCase {
             window.overrideUserInterfaceStyle = style
             let root = Group { if embedNavigation { NavigationStack { content() } } else { content() } }
                 .environmentObject(preferences).environmentObject(appOverride ?? app)
-                .environment(\.locale, preferences.locale).tint(LinearStyle.accent)
+                .environment(\.locale, preferences.locale)
             let host = UIHostingController(rootView: root)
             window.rootViewController = host
             window.makeKeyAndVisible()
@@ -5328,7 +5332,7 @@ final class PaiCoTests: XCTestCase {
             window.overrideUserInterfaceStyle = style
             let host = UIHostingController(rootView: content()
                 .environmentObject(preferences).environmentObject(app)
-                .environment(\.locale, preferences.locale).tint(LinearStyle.accent))
+                .environment(\.locale, preferences.locale))
             window.rootViewController = host
             window.makeKeyAndVisible()
             try await Task.sleep(for: .milliseconds(650))
@@ -6589,7 +6593,7 @@ final class PaiCoTests: XCTestCase {
             preferences.language = language
             let app = AppState(preferences: preferences, store: MemoryStore(), storage: storage)
             try await AuthAcceptance.preparePreview(app)
-            let host = UIHostingController(rootView: Workbench().environmentObject(preferences).environmentObject(app).environment(\.locale, preferences.locale).environment(\.scenePhase, .active).preferredColorScheme(scheme).tint(LinearStyle.accent))
+            let host = UIHostingController(rootView: Workbench().environmentObject(preferences).environmentObject(app).environment(\.locale, preferences.locale).environment(\.scenePhase, .active).preferredColorScheme(scheme))
             window.rootViewController = host; window.makeKeyAndVisible()
             try await Task.sleep(for: .milliseconds(300))
             let description = language == .zh ? "设计助手" : "Review releases"
@@ -6630,7 +6634,7 @@ final class PaiCoTests: XCTestCase {
         func show<V: View>(_ view: V, _ scheme: ColorScheme) async throws {
             window.rootViewController = UIHostingController(rootView: view
                 .environmentObject(p).environmentObject(app).environment(\.locale, p.locale)
-                .environment(\.scenePhase, .active).preferredColorScheme(scheme).tint(LinearStyle.accent))
+                .environment(\.scenePhase, .active).preferredColorScheme(scheme))
             window.makeKeyAndVisible()
             try await Task.sleep(for: .milliseconds(550))
             window.layoutIfNeeded()
@@ -6672,7 +6676,7 @@ final class PaiCoTests: XCTestCase {
         func capture<V: View>(_ view: V, _ name: String, dark: Bool) async throws {
             window.overrideUserInterfaceStyle = dark ? .dark : .light
             window.rootViewController = UIHostingController(rootView: NavigationStack { view }
-                .environmentObject(p).environmentObject(app).environment(\.locale,p.locale).tint(LinearStyle.accent))
+                .environmentObject(p).environmentObject(app).environment(\.locale,p.locale))
             window.makeKeyAndVisible()
             try await Task.sleep(for:.milliseconds(450))
             window.layoutIfNeeded()
@@ -6704,7 +6708,7 @@ final class PaiCoTests: XCTestCase {
             window.overrideUserInterfaceStyle = style
             window.rootViewController = UIHostingController(rootView: view
                 .environmentObject(p).environmentObject(app).environment(\.locale, p.locale)
-                .environment(\.scenePhase, .active).tint(LinearStyle.accent))
+                .environment(\.scenePhase, .active))
             window.makeKeyAndVisible()
             try await Task.sleep(for: .milliseconds(500))
             window.layoutIfNeeded()
@@ -6824,7 +6828,7 @@ final class PaiCoTests: XCTestCase {
             window.overrideUserInterfaceStyle = style
             window.rootViewController = UIHostingController(rootView: view
                 .environmentObject(p).environmentObject(app).environment(\.locale, p.locale)
-                .environment(\.scenePhase, .active).tint(LinearStyle.accent))
+                .environment(\.scenePhase, .active))
             window.makeKeyAndVisible()
             try await Task.sleep(for: .milliseconds(700))
             window.layoutIfNeeded()
@@ -6970,7 +6974,7 @@ final class PaiCoTests: XCTestCase {
         let window = UIWindow(windowScene: scene)
         defer { window.isHidden = true; previous?.makeKeyAndVisible() }
         let host = UIHostingController(rootView: Workbench(initialTabs: tabs)
-            .environmentObject(p).environmentObject(app).environment(\.scenePhase, .active).tint(LinearStyle.accent))
+            .environmentObject(p).environmentObject(app).environment(\.scenePhase, .active))
         window.rootViewController = host
         window.makeKeyAndVisible()
         for width: CGFloat in [1000, 740, 510, 600, 960] {
@@ -7005,7 +7009,7 @@ final class PaiCoTests: XCTestCase {
         defer { window.isHidden = true; previous?.makeKeyAndVisible() }
         let fixture = WorkbenchSizeFixture()
         let host = UIHostingController(rootView: WorkbenchSizeHost(fixture: fixture)
-            .environmentObject(preferences).environmentObject(app).tint(LinearStyle.accent))
+            .environmentObject(preferences).environmentObject(app))
         window.rootViewController = host; window.makeKeyAndVisible()
         for (index, size) in [UserInterfaceSizeClass.regular, .compact, .regular].enumerated() {
             fixture.size = size
@@ -9087,7 +9091,7 @@ final class LiveGatewayTests: XCTestCase {
                 let root = Workbench()
                     .sheet(isPresented: .constant(true)) { NavigationStack { ProfileView(secondaryNavigation: false) } }
                     .environmentObject(preferences).environmentObject(app)
-                    .environment(\.locale, preferences.locale).tint(LinearStyle.accent)
+                    .environment(\.locale, preferences.locale)
                 let host = UIHostingController(rootView: root)
                 window.rootViewController = host
                 window.makeKeyAndVisible()
@@ -9842,7 +9846,7 @@ final class WorkspaceDeltaStreamTests: XCTestCase {
             window.overrideUserInterfaceStyle = style
             window.rootViewController = UIHostingController(rootView: NavigationStack { BotChat(bot: bot, requestedSession: id) }
                 .environmentObject(preferences).environmentObject(app).environment(\.locale, preferences.locale)
-                .environment(\.scenePhase, .active).preferredColorScheme(style == .dark ? .dark : .light).tint(LinearStyle.accent))
+                .environment(\.scenePhase, .active).preferredColorScheme(style == .dark ? .dark : .light))
             window.makeKeyAndVisible()
             try await Task.sleep(for: .milliseconds(550))
             XCTAssertEqual(app.activeConversation, id)
@@ -11994,8 +11998,7 @@ final class UserAvatarTests: XCTestCase {
             let host = UIHostingController(rootView: content()
                 .environmentObject(p)
                 .environmentObject(app)
-                .environment(\.locale, p.locale)
-                .tint(SkiffTheme.accent))
+                .environment(\.locale, p.locale))
             window.rootViewController = host
             window.makeKeyAndVisible()
             try await settle()

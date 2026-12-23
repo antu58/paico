@@ -525,11 +525,18 @@ struct NotificationStream {
 struct NotificationBell: View {
     @EnvironmentObject private var p: Preferences
     @EnvironmentObject private var state: AppState
-    var railStyle: Bool = false
+    enum Placement { case toolbar, header, rail }
+    var placement: Placement = .toolbar
 
     var body: some View {
         Button { state.showsNotificationCenter = true } label: {
-            if railStyle {
+            let bell = Image(systemName: state.hasPendingNotifications ? "bell.badge" : "bell")
+            switch placement {
+            case .toolbar:
+                bell
+            case .header:
+                bell.frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+            case .rail:
                 NavigationIcon.notifications.image(size: 20)
                     .foregroundStyle(SkiffTheme.muted)
                     .overlay(alignment: .topTrailing) {
@@ -539,8 +546,6 @@ struct NotificationBell: View {
                     }
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
-            } else {
-                Image(systemName: state.hasPendingNotifications ? "bell.badge" : "bell")
             }
         }
         .accessibilityLabel(p.text("通知中心", "Notifications"))

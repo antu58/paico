@@ -186,7 +186,7 @@ final class MCPServersTests: XCTestCase {
         window.overrideUserInterfaceStyle = .dark
         let host = UIHostingController(rootView: NavigationStack { MCPServersView(directory: model) }
             .environmentObject(p).environmentObject(state).environment(\.locale, p.locale)
-            .dynamicTypeSize(.xxxLarge).tint(SkiffTheme.accent))
+            .dynamicTypeSize(.xxxLarge))
         window.rootViewController = host
         window.makeKeyAndVisible()
         try await Task.sleep(for: .milliseconds(400))

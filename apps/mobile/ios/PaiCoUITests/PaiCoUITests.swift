@@ -2281,6 +2281,9 @@ final class PaiCoUITests: XCTestCase {
             checkIcon("skiff-notification-close", leading: false)
             shot("notifications")
             button("skiff-notification-close").tap()
+            if !phone && !app.buttons["skiff-add-member"].exists {
+                button("skiff-toggle-sidebar").tap()
+            }
             button("skiff-add-member").tap()
             checkBar("新建派派")
             XCTAssertFalse(button("创建").isEnabled)
@@ -4676,6 +4679,8 @@ final class GlobalSearchUITests: XCTestCase {
         let filter = app.buttons["skiff-search-filter"]
         XCTAssertTrue(filter.waitForExistence(timeout: 5))
         XCTAssertFalse(menu("skiff-search-member").exists)
+        XCTAssertTrue(filter.isHittable)
+        XCTAssertEqual(filter.value as? String, zh ? "未筛选" : "No filters")
         if phone { XCTAssertLessThan(filter.frame.midX, app.buttons["skiff-notification-bell"].frame.midX) }
         let field = app.textFields["skiff-search-input"]
         field.tap(); field.typeText(zh ? "飞书 12小时" : "Feishu release"); field.typeText("\n")
@@ -4694,10 +4699,12 @@ final class GlobalSearchUITests: XCTestCase {
             XCTAssertGreaterThanOrEqual(control.frame.width, 44)
             XCTAssertGreaterThanOrEqual(control.frame.height, 44)
         }
+        XCTAssertEqual(filter.value as? String, zh ? "已筛选" : "Filters applied")
         capture("Compact filters " + suffix)
         app.buttons["skiff-search-remove-channel"].tap()
         XCTAssertFalse(app.buttons["skiff-search-remove-channel"].exists)
         app.buttons["skiff-search-reset"].tap()
+        XCTAssertEqual(filter.value as? String, zh ? "未筛选" : "No filters")
         XCTAssertEqual(field.value as? String, zh ? "飞书 12小时" : "Feishu release")
         XCTAssertFalse(app.buttons["skiff-search-remove-member"].exists)
         let projects = app.buttons["skiff-search-range-projects"]
@@ -4793,6 +4800,13 @@ final class GlobalSearchUITests: XCTestCase {
                 attachment.lifetime = .keepAlways; add(attachment)
             }
             capture("Chats", zh ? "还没有派派" : "No Pais yet")
+            if !phone {
+                for id in ["skiff-chat-new-conversation", "skiff-chat-member-details"] {
+                    let action = app.buttons[id]
+                    XCTAssertTrue(action.exists)
+                    XCTAssertFalse(action.isEnabled)
+                }
+            }
             app.buttons[prefix + "tasks"].tap()
             capture("Tasks", zh ? "暂无任务" : "No tasks yet")
             let task = app.textFields["skiff-project-task-query"]
