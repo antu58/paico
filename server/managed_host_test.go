@@ -103,6 +103,53 @@ func TestHostProtocolAdmission(t *testing.T) {
 	}
 }
 
+func TestHostDesktopReregistration(t *testing.T) {
+	f := newAgentProbeFixture(t)
+	p, ctx, db := f.p, t.Context(), f.a.db
+	post := func(node, kind string) *httptest.ResponseRecorder {
+		return f.call(p.Subject, "POST", "/nodes/register-device", "registerDevice", `{"node_id":"`+node+`","device_type":"`+kind+`","name":"new","os_version":"new"}`)
+	}
+	assertProbeHTTP(t, post("desk", "desktop"), 200, "")
+	ws := f.connect("desk", true, nil, nil, nil)
+	exec(ctx, db, `INSERT INTO bots(user_id,id,host_node_id,host_epoch,name,avatar_file_id,avatar_filename) VALUES($1,$2,'desk',7,'Bot','file','seed.png')`, p.UserID, id())
+	for _, online := range []bool{true, false} {
+		if !online {
+			must(ws.Close())
+			reauditWait(t, f.a, "SELECT FROM agent_nodes WHERE user_id=$1 AND id='desk' AND NOT online", p.UserID)
+		}
+		snapshot := func() string {
+			return string(one(ctx, db, `SELECT n.xmin,n.*,b.host_epoch FROM agent_nodes n JOIN bots b ON (b.user_id,b.host_node_id)=(n.user_id,n.id)
+				WHERE n.user_id=$1 AND n.id='desk' AND n.host_protocol=1 AND b.host_epoch=7`, p.UserID))
+		}
+		before := snapshot()
+		for range 2 {
+			w := post("desk", "desktop")
+			assertProbeHTTP(t, w, 200, "")
+			row := platformObject(t, w)
+			if row["online"] != online || row["name"] != "desk" || row["supports_agents"] != true {
+				t.Fatal("expected the existing desktop")
+			}
+		}
+		for _, kind := range []string{"ios", "android", "server"} {
+			assertProbeHTTP(t, post("desk", kind), 409, "HOST_CHANGED")
+		}
+		assertProbeHTTP(t, f.call(p.Subject, "POST", "/nodes/register-device", "registerDevice", `{"node_id":"desk","device_type":"desktop","name":"new","host_protocol":0}`), 409, "HOST_CHANGED")
+		if snapshot() != before {
+			t.Fatal("REST rewrote a Host v1 registration")
+		}
+	}
+	for _, kind := range []string{"server", "cloud"} {
+		exec(ctx, db, `INSERT INTO agent_nodes(user_id,id,owner_subject,name,device_type,host_protocol) VALUES($1,$2,$3,'original',$4,1)`, p.UserID, "host-"+kind, p.Subject, kind)
+		assertProbeHTTP(t, post("host-"+kind, "desktop"), 409, "HOST_CHANGED")
+	}
+	assertProbeHTTP(t, post("host-server", "server"), 409, "HOST_CHANGED")
+	assertProbeHTTP(t, post("phone", "ios"), 200, "")
+	assertProbeHTTP(t, post("phone", "desktop"), 409, "HOST_CHANGED")
+	assertProbeHTTP(t, f.call("other", "POST", "/nodes/register-device", "registerDevice", `{"user_id":"`+p.UserID+`","node_id":"desk","device_type":"desktop","name":"other"}`), 403, "")
+	exec(ctx, db, "UPDATE agent_nodes SET owner_subject='other' WHERE user_id=$1 AND id='desk'", p.UserID)
+	assertProbeHTTP(t, post("desk", "desktop"), 403, "")
+}
+
 func TestHostManagedAdmission(t *testing.T) {
 	f := newAgentProbeFixture(t)
 	p := f.p

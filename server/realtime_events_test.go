@@ -206,8 +206,8 @@ func TestCommittedWorkspaceEvents(t *testing.T) {
 		t.Fatal("unchanged or empty OS version emitted an unnecessary event")
 	}
 	checkNode("macOS 26.3")
-	// Updating metadata by REST must not clobber a live WS registration.
-	call(app.registerDevice, "POST", strings.Replace(reg, "macOS 15.4", "macOS 26.4", 1), "", 409)
+	// Desktop preflight returns the live WS metadata without changing it.
+	assertOS(call(app.registerDevice, "POST", strings.Replace(reg, "macOS 15.4", "macOS 26.4", 1), "", 200), "macOS 26.3")
 	checkNode("macOS 26.3")
 	heartbeat(&[]string{}, strings.Repeat("界", 50))
 	checkNode(strings.Repeat("界", 42))

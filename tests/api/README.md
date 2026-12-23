@@ -34,6 +34,7 @@ python3 tests/run.py api --case P-8 --dry-run
 | --- | --- |
 | P-8 | 随机不存在节点、浏览器及额外字段拒绝，不接触真实更新器。 |
 | P-9 | `PAICO_E2E_UPDATE_FIXTURE` 仅指向本账号在线、支持自更新、只回报状态的合成桌面，ID 为 `e2e-update-` 加 32 位小写十六进制。只验 POST 受理和 checking，不证明安装。 |
+| P-10 | `PAICO_E2E_HOST` 指向本账号已接入的独占桌面宿主。重复预登记应保留节点、名称、能力与协议，拒绝冒充手机。离线、在线、跨账号及派派代次另以隔离 PostgreSQL 运行 `go test -race -count=1 ./server -run '^TestHostDesktopReregistration$'`。 |
 
 ## dev 定向问答
 

@@ -399,7 +399,7 @@ ExecutionRoute：`status` 为 ready/select_node/agent_unavailable/node_offline/u
 | 方法/路径 | 契约 |
 | --- | --- |
 | GET /nodes | Node[]：`user_id,node_id,name,alias,kind:"device",online,last_seen,created_at,device_type,supports_agents,supports_file_transfer,supports_terminal,supports_remote_desktop,mcp_capabilities,owned,engines:string[],agents:NodeAgent[],agent_probes?,tools?:DeviceTool[],default_worker_engine?,metrics?`；受信托管宿主为 `kind:"cloud"`，在线浏览器带 `ephemeral:true,device_type:"browser"`，四项远程能力均 false |
-| POST /nodes/register-device | `{node_id,name,device_type:"desktop"|"server"|"ios"|"android",supports_agents,supports_file_transfer,supports_terminal,supports_remote_desktop,mcp_capabilities?}`；200 Node，不含 engines/agents/owned；同账户同 ID 刷新上报名称且保留别名，桌面在线依 WS，移动 90s 未刷新显示离线 |
+| POST /nodes/register-device | `{node_id,name,device_type:"desktop"|"server"|"ios"|"android",supports_agents,supports_file_transfer,supports_terminal,supports_remote_desktop,mcp_capabilities?}`；200 Node，不含 engines/agents/owned；同主同 ID 同类型刷新上报名称且保留别名；已接入 Host v1 的桌面重复登记只返回原记录，在线与能力由 WS 更新，其他宿主拒绝 REST 重登记；移动 90s 未刷新显示离线 |
 | PATCH /nodes/{nodeId} | `{alias?: string,default_worker_engine?: string|null,auto_update?: boolean}`；200 Node，各字段独立可选。旧客户端仍可为本人支持 `self_update` 的桌面提交 `auto_update`，服务端只校验，不保存或触发更新。别名 trim 后 0–60 Unicode 字，禁止控制字符及换行，空字符串清除；当前账户持久节点均可修改，临时浏览器不可修改。默认引擎 null/空字符串清空默认项，指定引擎必须是节点已登记且启用的 Agent，禁用或删除时重置。配置变更后发 `node.updated`，若有活动项目任务同时发 `project.updated`。 |
 | DELETE /nodes/{nodeId} | 204；承载派派时返回 409 HOST_IN_USE，禁止删除有活动任务/传输的节点；允许在线硬删 |
 | GET/POST /nodes/{nodeId}/agents；PATCH/DELETE /nodes/{nodeId}/agents/{agentId} | `{id,user_id,node_id,engine,name,enabled,auth_status,ready,model?,thinking?,quota?}`。物理节点每种引擎唯一，启用前检查节点在线、安装状态与就绪状态。模型与思考档位由探针提供，停用或删除时清空相关默认选择。 |

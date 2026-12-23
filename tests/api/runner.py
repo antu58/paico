@@ -19,7 +19,7 @@ from api.tasks import cases as tasks
 SUITES = {'memory': (memory, 'M', 10), 'tasks': (tasks, 'T', 12),
           'ingress': (ingress, 'I', 6), 'secrets': (secrets, 'S', 4),
           'chat': (chat, 'Q', 4), 'skills': (skills, 'SK', 1), 'mcp': (mcp, 'MCP', 1),
-          'platform': (platform, 'P', 3)}
+          'platform': (platform, 'P', 4)}
 
 
 MEASURED = {'M-4', 'T-3', 'MCP-1', 'Q-1', 'Q-3', 'I-6'}
@@ -50,7 +50,7 @@ def select(args):
     for name, (module, prefix, minimum) in SUITES.items():
         require(len(module.CASES) >= minimum, '条款缺失')
         for n, (code, fn) in enumerate(module.CASES, 1):
-            number = (1, 8, 9)[n - 1] if name == 'platform' else n
+            number = (1, 8, 9, 10)[n - 1] if name == 'platform' else n
             require(code == f'{prefix}-{number}' and inspect.isfunction(fn) and fn.__doc__
                     and len(inspect.signature(fn).parameters) == 1, '条款编号、说明或签名不符')
             if opts.suite in ('all', name) and opts.case in (None, code):
@@ -69,7 +69,7 @@ def contracts():
         'GET': ['/nodes/{nodeId}', '/mcp-servers', '/bots/{id}/skills', '/workspace/delta', '/workspace', '/bots/{id}/connectors', '/bots/{id}/memory', '/sessions/{id}/messages', '/tasks',
                 '/workers', '/workers/{id}', '/nodes', '/collaborations', '/schedules',
                 '/me/memory-upkeep', '/secrets', '/bots/{id}/sessions'],
-        'POST': ['/nodes/{nodeId}/update', '/mcp-servers', '/bots/{id}/skills', '/bots/{id}/sessions', '/bots/{id}/chat', '/sessions/{id}/stop',
+        'POST': ['/nodes/register-device', '/nodes/{nodeId}/update', '/mcp-servers', '/bots/{id}/skills', '/bots/{id}/sessions', '/bots/{id}/chat', '/sessions/{id}/stop',
                  '/bots/first', '/bots/{id}/connectors', '/webhooks/inbound/{publicId}',
                  '/sessions/{id}/approvals/{approval}',
                  '/bots/{id}/workers', '/workers/{id}/cancel', '/collaborations/{id}/cancel',

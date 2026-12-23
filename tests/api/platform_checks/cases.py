@@ -44,4 +44,19 @@ def update(f):
             '未受理更新检查')
 
 
-CASES = [('P-1', anonymous), ('P-8', reject_update), ('P-9', update)]
+def desktop_reopen(f):
+    """已有桌面宿主可重复预登记，保留名称、能力和协议，拒绝冒充移动端"""
+    node = next((n for n in f.api.get('/workspace')['nodes'] if n['node_id'] == f.api.host), None)
+    if not node or not node['owned'] or node['device_type'] != 'desktop' or node.get('host_protocol') != 1:
+        raise Blocked('需要本账号已接入的独占桌面宿主 PAICO_E2E_HOST')
+    body = {'node_id': f.api.host, 'name': f.tag, 'device_type': 'desktop'}
+    for _ in range(2):
+        row = f.api.post('/nodes/register-device', body)
+        require(all(row[k] == node[k] for k in ('node_id', 'name', 'device_type', 'supports_agents', 'created_at')),
+                '重复登记改写了桌面宿主')
+    f.api.post('/nodes/register-device', {**body, 'device_type': 'ios'}, 409)
+    require(any(n['node_id'] == f.api.host and n.get('host_protocol') == 1
+                for n in f.api.get('/workspace')['nodes']), '桌面宿主协议已改变')
+
+
+CASES = [('P-1', anonymous), ('P-8', reject_update), ('P-9', update), ('P-10', desktop_reopen)]

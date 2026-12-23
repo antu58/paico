@@ -40,6 +40,7 @@ func (a *app) registerDevice(w http.ResponseWriter, r *http.Request) {
 	p, i, ctx := who(r), readInput(w, r), r.Context()
 	nid := i.str("node_id")
 	name := required(i.str("name"))
+	require(i["user_id"] == nil || i.str("user_id") == p.UserID, 403, "device owner mismatch")
 	require(validNode.MatchString(nid) && nid != "cloud" && !strings.HasPrefix(nid, "browser-") && len(name) <= 128, 400, "invalid device registration")
 	c := deviceCapabilities(&protocol.DeviceCapabilities{
 		DeviceType: i.str("device_type"), SupportsAgents: i.yes("supports_agents"),
@@ -50,8 +51,20 @@ func (a *app) registerDevice(w http.ResponseWriter, r *http.Request) {
 	osVersion := protocol.CleanOSVersion(configString(i, "os_version"))
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
-		require(!exists(ctx, t, "SELECT FROM agent_nodes WHERE user_id=$1 AND id=$2 AND host_protocol=1", p.UserID, nid), 409, "HOST_CHANGED: registered host")
-		wasOnline := exists(ctx, t, "SELECT 1 FROM agent_nodes WHERE user_id=$1 AND id=$2 AND online", p.UserID, nid)
+		var owner, kind string
+		var version int
+		var wasOnline bool
+		err := t.QueryRowContext(ctx, "SELECT owner_subject,device_type,host_protocol,online FROM agent_nodes WHERE user_id=$1 AND id=$2", p.UserID, nid).Scan(&owner, &kind, &version, &wasOnline)
+		if err != sql.ErrNoRows {
+			must(err)
+			require(owner == p.Subject, 403, "device owner mismatch")
+			require(kind == c.DeviceType, 409, "HOST_CHANGED: device type")
+			if version != 0 {
+				// Desktop preflight may read an existing host. Only its WS can update it.
+				require(version == 1 && kind == "desktop" && i["host_protocol"] == nil, 409, "HOST_CHANGED: registered host")
+				return
+			}
+		}
 		exec(ctx, t, `INSERT INTO agent_nodes(user_id,id,owner_subject,name,device_type,supports_agents,supports_file_transfer,supports_terminal,supports_remote_desktop,mcp_capabilities,online,allowed_repos,os_version)
 		 VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'{}',$12)
 		 ON CONFLICT(user_id,id) DO UPDATE SET name=excluded.name,last_seen=now(),

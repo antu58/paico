@@ -30,7 +30,7 @@ func TestAuditBaselineConstraints(t *testing.T) {
 		t.Fatal("partial unique index did not prevent duplicate active copy")
 	}
 	// Registration clears the obsolete directory metadata rather than exposing it.
-	exec(ctx, db, "INSERT INTO agent_nodes(user_id,id,owner_subject,name,allowed_repos) VALUES($1,'device','platform-owner','Device',ARRAY['/fixture'])", user)
+	exec(ctx, db, "INSERT INTO agent_nodes(user_id,id,owner_subject,name,device_type,allowed_repos) VALUES($1,'device','platform-owner','Device','desktop',ARRAY['/fixture'])", user)
 	callPlatform(t, a, "POST", "/api/v1/nodes/register-device", "registerDevice", `{"node_id":"device","name":"Device","device_type":"desktop"}`, false, 200)
 	if !exists(ctx, db, "SELECT 1 FROM agent_nodes WHERE user_id=$1 AND id='device' AND allowed_repos='{}'", user) {
 		t.Fatal("directory metadata not cleared on registration")
