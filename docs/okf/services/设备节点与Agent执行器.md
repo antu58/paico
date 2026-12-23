@@ -46,7 +46,7 @@ sources:
     title: "Agy 家族模型探测、Worker 参数还原及设备配置规范化"
 generated:
   by: "pi/gpt-6.3-astra"
-  at: "2026-12-23T04:43:00Z"
+  at: "2026-12-23T05:39:33Z"
 ---
 
 # 节点体系与生命周期
@@ -59,7 +59,7 @@ generated:
 
 登记、曾经配置、全部停用与当前就绪相互独立；浏览器、手机和未声明 Host v1 的节点不能托管派派。Core 按同代连接、有效登录、运行时与对话 Agent 判定就绪，派派另验主本状态。工作台与节点详情共用能力投影，节点或派派变化同步失效 nodes、bots、onboarding。[^host]
 
-`turn.offer` 只预留三秒，不带正文；提交后才发 `turn.start`。Go 管理进程组，Node 24 通过私有 stdio 调用托管 Claude Code、Codex 0.179.0、Gemini CLI 0.74.1 或 Pi Agent 1.11.0。Pi 只读静态认证和模型配置，禁用扩展、项目上下文与原生工具，拒绝命令式凭据。聊天中关闭命令、文件和原生 MCP 工具。Agy、OpenCode、Qwen Code、Kimi Code CLI 不能证明已禁用原生文件访问，仅作 Worker。跨节点执行必须经 Core 核验 `tool.call`，再交目标设备复核目录授权。断线使原代授权和未执行队列失效，收据可查但不自动重发。[^host]
+`turn.offer` 只预留三秒，不带正文；提交后才发 `turn.start`。Go 管理进程组，Node 24 通过私有 stdio 调用托管 Claude Code、Codex 0.179.0、Gemini CLI 0.74.1 或 Pi Agent（1.11.0 起）。对话资格不限制下载版本。Pi 在体检和启动对话时检查当前可执行文件的 `--help`，缺少 `--no-tools` 等必要选项或探测失败时降级为仅执行任务。Pi 只读静态认证和模型配置，禁用扩展、项目上下文与原生工具，拒绝命令式凭据。聊天中关闭命令、文件和原生 MCP 工具。Agy、OpenCode、Qwen Code、Kimi Code CLI 不能证明已禁用原生文件访问，仅作 Worker。跨节点执行必须经 Core 核验 `tool.call`，再交目标设备复核目录授权。断线使原代授权和未执行队列失效，收据可查但不自动重发。[^host]
 
 对话记忆由宿主暂存，Core 持久化回复后复核来源。只有当前连接、归属、会话、轮次和请求全部匹配，且 `turn.committed` 成功、带消息 ID 和 `memory_write:true` 时，宿主才按原消息证据提交。该字段缺失、撤权、取消或超时均不写。设备回执只读，不能将设备输出用作主人证据。[^host]
 
@@ -105,7 +105,7 @@ Core 默认拒绝托管注册。受信签发服务与 Core 单独配置 `PAICO_T
 - **桌面安装状态**：目标电脑的工具仓按系统与架构提供托管清单。注册时只核对安装，后台再核实版本、登录、模型与额度，通过心跳上报。进入本机详情、打开「配置本机」或回到前台时，桌面端向当前账号和节点的运行进程读取安装与进度，不启动发现命令，也不提供手动扫描入口。对外的 `agent_probes` 不含本机路径。[^desktop-catalog][^agent-probe]
 - **启用与切换**：首次上报已验证就绪的个人设备引擎自动登记；重新扫描不会覆盖显式禁用。Electron 管理本机开关，手机根据电脑或服务器上报的探测结果远程管理，不在手机上执行。未安装或未就绪返回 409（`AGENT_NOT_INSTALLED` 或 `AGENT_UNAVAILABLE`）。模型、思考档位变更触发 `node.agent.updated`，从后续派工生效。[^devices]
 - **默认执行选择与容错**：选择目标节点后，`default_worker_engine` 决定执行器，留空时仅有一个就绪引擎才可直接执行。非空须指向登记且启用的 Agent；删除或禁用时自动重置。成功执行记忆设备和引擎；目标不可用时提示用户检查节点配置或选择其他节点，不静默切换。
-- **托管工具箱**：实体电脑按需安装 Codex、Agy、Claude Code、Gemini CLI、Pi Agent、OpenCode、Qwen Code 和 Kimi Code CLI，执行当前账号节点 `state_dir/cli-toolbox/` 中校验通过的版本；运行中的任务固定版本。登录在设备本地完成，不从云端接收模型登录票据。真实探测区分 `not_installed`、`needs_login`、`ready`、`update_available`，有更新仍可运行，启用状态另计。桌面端忽略系统路径中的工具，卸载只作用于托管目录。禁止远端指定命令、路径或参数。[^maintenance]
+- **托管工具箱**：实体电脑按需安装 Codex、Agy、Claude Code、Gemini CLI、Pi Agent、OpenCode、Qwen Code 和 Kimi Code CLI，启用安装、手动体检和更新均查询官方最新稳定版。GitHub Release 资产按平台和 ID 校验 SHA-256，Agy 清单和 npm 包校验 SHA-512。拒绝预发布与降级，版本自检成功才切换当前账号节点 `state_dir/cli-toolbox/` 中的程序；运行中的任务固定版本。登录在设备本地完成，不从云端接收模型登录票据。真实探测区分 `not_installed`、`needs_login`、`ready`、`update_available`，有更新仍可运行，启用状态另计。桌面端忽略系统路径中的工具，卸载只作用于托管目录。禁止远端指定命令、路径或参数。[^maintenance][^desktop-catalog]
 - **对话与执行**：对话使用派派归属宿主的就绪智能体，执行按目标设备的引擎、模型与思考档位。二者可位于不同设备。[^devices]
 - **账号 CLI 隔离**：Cursor 优先 `cursor-agent`；完整扫描核验 `agent --help`，快速扫描不执行通用别名。Copilot、Cursor 使用任务私有 HOME、凭据白名单和本任务会话标识。Pi Agent、OpenCode、Qwen Code、Kimi Code CLI 的登录与执行共用该账号节点的 `cli-home/`，不读取系统安装的配置。进度与结果只提取原生结构化消息并脱敏；本地 stdio MCP 只读设备规则，不获得派派的 HTTP 授权。[^agent-probe]
 - **Agy 1.5.31**：本机快扫与个人执行均识别统一登录对。文件必须为单链接常规文件，主文件有效、会话标志恰好零字节；残缺或损坏时不能用旧凭据或模型缓存兜底。个人凭据隔离复制，启动前比对源摘要，结束清理。进度增量不作为最终答复，交互认证等待触发中止。[^foundation]

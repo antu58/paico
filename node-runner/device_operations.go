@@ -241,6 +241,11 @@ func (d *deviceOperations) handleProbeAgents(requestID string) {
 				// Bypass the periodic model TTL for explicit rescans.
 				cache.invalidate()
 			}
+			if b := d.config.toolbox; b != nil {
+				b.mu.Lock()
+				clear(b.checked)
+				b.mu.Unlock()
+			}
 			response.Tools = d.config.discovery.scanTools(ctx, false)
 			response.DetectedEngines, response.AgentProbes = reportAgentProbesWithCache(ctx, d.config, false, cache)
 			if d.ctx.Err() != nil {

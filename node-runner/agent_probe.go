@@ -854,7 +854,7 @@ func reportAgentProbesWithCache(ctx context.Context, c config, localOnly bool, c
 	resolved, seq := discovery.prepare(c, localOnly)
 	statuses := probeResolvedAgents(ctx, names, resolved, true, localOnly, cache, c.toolbox)
 	for i, p := range statuses {
-		statuses[i].SupportsChat = c.HostModule != "" && p.Managed && restrictedChat(p.Engine, p.Version) && p.Runnable
+		statuses[i].SupportsChat = c.HostModule != "" && p.SupportsChat
 	}
 	result := []string{}
 	for _, p := range statuses {

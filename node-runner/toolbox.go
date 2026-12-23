@@ -25,9 +25,9 @@ var managedTools = map[string]struct {
 	privateHome                bool
 	authFiles                  []string
 }{
-	"codex":    {minimum: "0.120.0", login: []string{"login", "--device-auth"}},
+	"codex":    {minimum: "0.120.0", repo: "openai/codex", login: []string{"login", "--device-auth"}},
 	"agy":      {minimum: "1.0.0", login: []string{"login", "--no-browser"}},
-	"claude":   {minimum: "2.1.0", login: []string{"auth", "login"}},
+	"claude":   {minimum: "2.1.0", pkg: "@anthropic-ai/claude-code", login: []string{"auth", "login"}},
 	"gemini":   {minimum: "0.30.0", pkg: "@google/gemini-cli", script: "bundle/gemini.js"},
 	"pi-agent": {minimum: "1.11.0", repo: "earendil-works/pi", privateHome: true, authFiles: []string{".pi/agent/auth.json", ".pi/agent/models.json"}},
 	"opencode": {minimum: "2.6.7", repo: "anomalyco/opencode", login: []string{"auth", "login", "--standalone"}, privateHome: true, authFiles: []string{".config/opencode/opencode.json"}},
@@ -75,7 +75,7 @@ func older(a, b string) bool {
 }
 
 func managedEngine(name, dir string) engine {
-	if p := managedTools[name]; p.pkg != "" {
+	if p := managedTools[name]; p.script != "" {
 		return engine{managed: name, Executable: nodeBinary(dir), script: filepath.Join(dir, "node_modules", p.pkg, p.script)}
 	}
 	exe := name
@@ -370,7 +370,7 @@ func cleanInterrupted(dir, name string) error {
 	return nil
 }
 
-func (b *toolbox) install(ctx context.Context, name string, progress downloadProgress) error {
+func (b *toolbox) install(ctx context.Context, name, action string, progress downloadProgress) error {
 	lock, err := b.lockPackage(name)
 	if err != nil {
 		return err
@@ -386,6 +386,21 @@ func (b *toolbox) install(ctx context.Context, name string, progress downloadPro
 	d, err := b.release(ctx, name)
 	if err != nil {
 		return err
+	}
+	// A stale registry response must not roll back a working installation.
+	if current, ok := b.resolve(name); ok {
+		installed := managedVersion(ctx, current)
+		if older(d.version, installed) {
+			return errIntegrity
+		}
+		// A repeated update must not replace the rollback slot. An explicit
+		// install can still repair a damaged copy of the same version.
+		if action == "update" && installed == d.version {
+			b.mu.Lock()
+			b.latest[name], b.checked[name] = d.version, time.Now()
+			b.mu.Unlock()
+			return nil
+		}
 	}
 	stage, err := os.MkdirTemp(dir, "staging-")
 	if err != nil {
@@ -404,7 +419,7 @@ func (b *toolbox) install(ctx context.Context, name string, progress downloadPro
 			return err
 		}
 	}
-	if version := managedVersion(ctx, e); version != d.version || older(version, managedTools[name].minimum) {
+	if managedVersion(ctx, e) != d.version {
 		return errSelfTest
 	}
 	version := "v-" + strings.TrimPrefix(filepath.Base(stage), "staging-")
@@ -476,13 +491,18 @@ func (b *toolbox) checkLatest(ctx context.Context, name string) string {
 		b.mu.Unlock()
 		return latest
 	}
-	b.checked[name] = time.Now()
+	started := time.Now()
+	b.checked[name] = started
 	b.mu.Unlock()
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	release, err := b.release(ctx, name)
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	// A newer explicit scan or install supersedes this in-flight lookup.
+	if b.checked[name] != started {
+		return b.latest[name]
+	}
 	if err == nil {
 		b.latest[name] = release.version
 	} else {
@@ -578,6 +598,7 @@ func (b *toolbox) probe(ctx context.Context, name string, localOnly bool, cache 
 	p.Status = "needs_login"
 	if ready {
 		p.Status, p.Available, p.Runnable = "ready", true, true
+		p.SupportsChat = e.supportsChat(ctx, p.Version)
 		if older(p.Version, p.LatestVersion) {
 			p.Status = "update_available"
 		}

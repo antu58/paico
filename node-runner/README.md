@@ -48,7 +48,7 @@ Server 是自有 Linux、macOS 或 Windows 上的常驻客户端，只需出站 
 
 本人在该机独立登录。以同一配置执行 `node-runner -config <路径> -local-cli install -agent claude`，将 install 换为 login、probe 可在本机交互登录、核验。由本机服务管理器守护 `node-runner -config <路径>`，通过受保护的环境注入设备票、私有标准输入续票，不写进配置、日志或启动链接。在线后可用同样的 `-local-cli enable -agent claude` 和本人票显式启用。首次就绪可在设备列表核对归属并命名首派。未配运行时只按原节点能力工作。
 
-受限聊天仅启用就绪的托管 Claude Code（2.1.0 起）、Codex 0.179.0、Gemini CLI 0.74.1 和 Pi Agent 1.11.0。Claude Code 清空工具和 MCP、关闭斜线命令；Codex 忽略用户配置与规则，禁用内建命令、图像、插件和子代理；Gemini CLI 使用独立配置目录、空工具集和拒绝全部调用的管理策略。Agy 1.6.2 的计划模式与终端沙箱不能证明任意文件读取已禁用，只用于 Worker。未经验证的 Codex、Gemini CLI、Pi Agent 版本同样不声明 `supports_chat`。更新后按实际版本重新核对，不能改用 PATH 或别的引擎。
+受限聊天仅启用就绪的托管 Claude Code（2.1.0 起）、Codex 0.179.0、Gemini CLI 0.74.1 和 Pi Agent（1.11.0 起，须通过禁工具参数探测）。Claude Code 清空工具和 MCP、关闭斜线命令；Codex 忽略用户配置与规则，禁用内建命令、图像、插件和子代理；Gemini CLI 使用独立配置目录、空工具集和拒绝全部调用的管理策略。Agy 1.6.2 的计划模式与终端沙箱不能证明任意文件读取已禁用，只用于 Worker。Codex、Gemini CLI 的对话版本白名单不限制安装和任务执行。Pi 在体检与启动受限对话时均对当前程序运行 `--help`，缺少 `--no-tools`、`--no-mcp`、`--no-extensions` 等必要选项或探测失败时只允许任务执行，不改用 PATH 或别的引擎。
 
 工作文件夹不是聊天前提。限本机受保护的守护进程 stdin 每行一个 JSON，例如 `{"folders":{"id":"11111111111111111111111111111111","action":"add","paths":["/absolute/project"]}}`；list 查询，remove 撤销单根。读取对应的 `SKIFF_FOLDERS` 回执；绝不把该输入代理给远端。撤销会重验队列并停止关联执行，不能依靠协议上报的目录授权。
 
@@ -58,7 +58,11 @@ Server 是自有 Linux、macOS 或 Windows 上的常驻客户端，只需出站 
 
 在设备详情点「启用」按需下载 Codex、Claude Code、Gemini CLI、Agy、Pi Agent、OpenCode、Qwen Code 或 Kimi Code CLI。安装包不含第三方 CLI。清单内工具忽略 PATH、`engines` 和 `SKIFF_AGENT_CONFIG` 路径。桌面端的支持清单只取工具仓适配当前系统和架构的托管工具。注册、心跳和操作结束时自动核实状态，进入设备、配置本机和回前台时通过已连接的本机进程读取安装与进度。独立服务器对其他适配器保留配置和自动发现。体检区分未安装、需登录、就绪和有更新；有更新的就绪版本仍可执行。
 
-程序位于当前节点的 `state_dir/cli-toolbox/`；桌面按网关、账号隔离，不读取旧的跨账号共享安装，原用户须重新启用。桌面登录目录为同级 `cli-home/`。独立 Server 的 Pi Agent、OpenCode、Qwen Code、Kimi Code CLI 也使用该私有目录，其余工具沿用运行用户环境。Codex、Pi Agent 和 OpenCode 校验官方 GitHub Release 的 SHA-256，Agy 校验官方清单的 SHA-512；Claude Code 平台包、Gemini CLI、Qwen Code 和 Kimi Code CLI 校验 npm SHA-512 integrity，使用校验过 SHA-256 的私有 Node 24 离线安装，禁用包脚本。版本自检通过才切换 `current`，保留回退版本和运行中的版本。安装、更新和卸载按工具跨进程互斥。重试只清理可确认归属的暂存包、仅含对应下载文件的旧版暂存目录及格式有效的临时指针，保留不明内容和无标记的旧版本。无法识别当前或回退版本时，跳过旧版本清理。卸载不清除官方登录目录。登录使用设备终端；Gemini 根据所选认证方式检查本地 OAuth 凭据或环境密钥，不发起计费请求。
+「启用」和「更新」均重新查询官方稳定版，不使用后台版本缓存。手动体检刷新版本；后台体检成功后缓存 6 小时，失败后 10 分钟可再查。仅接受正式三段版本号，拒绝预发布、低于兼容下限或比已装版本更旧的包。同版更新不重复下载，显式安装仍可修复同版程序。独立 Server 使用 `-local-cli install|update|probe -agent <标识>`，`enable` 仅切换账号启用状态。
+
+程序位于当前节点的 `state_dir/cli-toolbox/`；桌面按网关、账号隔离，不读取旧的跨账号共享安装，原用户须重新启用。桌面登录目录为同级 `cli-home/`。独立 Server 的 Pi Agent、OpenCode、Qwen Code、Kimi Code CLI 也使用该私有目录，其余工具沿用运行用户环境。Codex、Pi Agent 和 OpenCode 从对应仓库的 GitHub 最新正式 Release 精确匹配平台资产，按资产 ID 下载并校验 SHA-256。Agy 按官方平台清单核对版本、文件名与 SHA-512。Claude Code、Gemini CLI、Qwen Code 和 Kimi Code CLI 读取官方 npm `latest`；Claude Code 取同版本平台包。校验 npm SHA-512 integrity 后由私有 Node 24（官方 24.x 最新版，SHA-256）离线安装，禁用包脚本。版本自检通过才切换 `current`，保留回退版本和运行中的版本。安装、更新和卸载按工具跨进程互斥。重试只清理可确认归属的暂存包、仅含对应下载文件的旧版暂存目录及格式有效的临时指针，保留不明内容和无标记的旧版本。无法识别当前或回退版本时，跳过旧版本清理。卸载不清除官方登录目录。登录使用设备终端；Gemini 根据所选认证方式检查本地 OAuth 凭据或环境密钥，不发起计费请求。
+
+离线回归：`go test -race -count=1 ./node-runner -run '^Test(ManagedCLI|HostRestrictedChat)'`。覆盖伪造来源、预发布、摘要篡改、旧包、同版重试、失败回退及 Pi 参数移除。实装核验用独立空 HOME 和 `state_dir`，逐项比对 `probe` 的 `version`、`latest_version` 与官方元数据，未登录应为 `needs_login`。
 
 ### 自定义提供商与执行边界
 

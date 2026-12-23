@@ -74,7 +74,7 @@ func (d *deviceOperations) manageCLI(m protocol.Message) {
 			err = b.uninstall(m.Tool)
 		} else {
 			var last time.Time
-			err = b.install(ctx, m.Tool, func(bytes, total int64) {
+			err = b.install(ctx, m.Tool, m.Status, func(bytes, total int64) {
 				if time.Since(last) < time.Second && bytes != total {
 					return
 				}

@@ -29,7 +29,7 @@ func TestManagedCLIReleaseAssets(t *testing.T) {
 			ext = ".zip"
 		}
 		file := tc.tool + "-" + runtime.GOOS + "-" + arch + ext
-		url := "https://github.com/" + tc.repo + "/releases/download/v2.3.4/" + file
+		url := "https://github.com/" + tc.repo + "/releases/download/v3.3.4/" + file
 		for _, test := range []struct {
 			url, digest string
 			ok          bool
@@ -39,11 +39,11 @@ func TestManagedCLIReleaseAssets(t *testing.T) {
 				if req.URL.String() != "https://api.github.com/repos/"+tc.repo+"/releases/latest" {
 					t.Fatal(req.URL)
 				}
-				body := fmt.Sprintf(`{"tag_name":"v2.3.4","assets":[{"name":%q,"digest":%q,"browser_download_url":%q}]}`, file, test.digest, test.url)
+				body := fmt.Sprintf(`{"tag_name":"v3.3.4","assets":[{"id":123,"name":%q,"digest":%q,"browser_download_url":%q}]}`, file, test.digest, test.url)
 				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
 			})
 			d, err := s.release(t.Context(), tc.name)
-			if (err == nil) != test.ok || test.ok && (d.url != url || d.version != "2.3.4" || len(d.digest) != 32) {
+			if (err == nil) != test.ok || test.ok && (d.url != "https://api.github.com/repos/"+tc.repo+"/releases/assets/123" || d.version != "3.3.4" || len(d.digest) != 32) {
 				t.Fatal(tc.name, err)
 			}
 		}

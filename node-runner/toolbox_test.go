@@ -68,7 +68,7 @@ func TestManagedCLI(t *testing.T) {
 	}
 	var version atomic.Int32
 	version.Store(1)
-	var corrupt, slow, invalid atomic.Bool
+	var corrupt, slow, invalid, mismatch atomic.Bool
 	started := make(chan struct{}, 1)
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		v := fmt.Sprintf("1.2.%d", version.Load())
@@ -79,24 +79,25 @@ case "$1" in
  run) while [ ! -f "$HOME/finish" ]; do /bin/sleep 0.01;done; test -x "$0" && echo %s;;
 esac
 `, v, v)
+		if mismatch.Load() {
+			body = "#!/bin/sh\necho 1.0.0\n"
+		}
 		archive := cliArchive(t, "bin/codex", body)
 		agy := cliArchive(t, "antigravity", body)
 		switch {
 		case strings.HasSuffix(r.URL.Path, "/latest"):
-			fmt.Fprintf(w, `{"tag_name":"rust-v%s"}`, v)
-		case strings.HasSuffix(r.URL.Path, "SHA256SUMS"):
-			for _, cpu := range []string{"aarch64", "x86_64"} {
-				for _, os := range []string{"apple-darwin", "unknown-linux-musl"} {
-					fmt.Fprintf(w, "%s  codex-package-%s-%s.tar.gz\n", hash(archive), cpu, os)
-				}
-			}
+			_, file := githubAsset("codex")
+			fmt.Fprintf(w, `{"tag_name":"rust-v%s","assets":[{"id":42,"name":"%s","digest":"sha256:%s","browser_download_url":"https://github.com/openai/codex/releases/download/rust-v%s/%s"}]}`, v, file, hash(archive), v, file)
 		case strings.Contains(r.URL.Path, "/manifests/"):
 			host := "storage.googleapis.com"
 			if invalid.Load() {
 				host = "untrusted.example"
 			}
-			fmt.Fprintf(w, `{"version":"%s","url":"https://%s/antigravity-public/antigravity-cli/%s-123/darwin-arm/cli_mac_arm64.tar.gz","sha512":"%x"}`, v, host, v, sha512.Sum512(agy))
+			fmt.Fprintf(w, `{"version":"%s","url":"https://%s/antigravity-public/antigravity-cli/%s-123/%s","sha512":"%x"}`, v, host, v, agyAsset(), sha512.Sum512(agy))
 		default:
+			if !strings.Contains(r.URL.Path, "antigravity") && (r.URL.Path != "/repos/openai/codex/releases/assets/42" || r.Header.Get("Accept") != "application/octet-stream") {
+				t.Error("unexpected asset request", r.URL.Path)
+			}
 			if slow.Load() {
 				started <- struct{}{}
 				<-r.Context().Done()
@@ -125,7 +126,7 @@ esac
 	for _, name := range []string{"codex", "agy"} {
 		stale := filepath.Join(name, "staging-123")
 		writeAgentFixture(t, b.root, filepath.Join(stale, packageMarker), name, 0600)
-		if err := b.install(ctx, name, report); err != nil || received == 0 {
+		if err := b.install(ctx, name, "install", report); err != nil || received == 0 {
 			t.Fatal(name, err)
 		}
 		if _, err := os.Stat(filepath.Join(b.root, stale)); !os.IsNotExist(err) {
@@ -133,7 +134,7 @@ esac
 		}
 		before, _ := b.slots(name)
 		corrupt.Store(true)
-		if !errors.Is(b.install(ctx, name, report), errIntegrity) {
+		if !errors.Is(b.install(ctx, name, "install", report), errIntegrity) {
 			t.Fatal("tampered release accepted", name)
 		}
 		corrupt.Store(false)
@@ -141,6 +142,16 @@ esac
 			t.Fatal("failed update replaced active version")
 		}
 	}
+	version.Store(0)
+	if err := b.install(ctx, "codex", "update", report); err != errIntegrity {
+		t.Fatal("accepted stale release", err)
+	}
+	version.Store(2)
+	mismatch.Store(true)
+	if err := b.install(ctx, "codex", "update", report); err != errSelfTest {
+		t.Fatal("accepted wrong executable version", err)
+	}
+	mismatch.Store(false)
 	invalid.Store(true)
 	if _, err := b.release(ctx, "agy"); err != errIntegrity {
 		t.Fatal("off-list URL accepted")
@@ -156,7 +167,18 @@ esac
 		t.Fatal(p)
 	}
 	version.Store(2)
-	delete(b.checked, "codex")
+	if p := b.probe(ctx, "codex", false, nil); p.LatestVersion != "1.2.1" {
+		t.Fatal("background scan ignored TTL", p)
+	}
+	conn, frames := workerSocket(t)
+	c.DeviceType, c.discovery = "desktop", &agentDiscovery{box: b}
+	ops := newDeviceOperations(t.Context(), c, "", conn)
+	ops.handleProbeAgents(strings.Repeat("a", 32))
+	resp := requireFrame(t, frames, protocol.ProbeAgentsResult, "")
+	ops.wg.Wait()
+	if resp.Error != "" || resp.AgentProbes == nil {
+		t.Fatal("explicit rescan failed", resp.Error)
+	}
 	if p := b.probe(ctx, "codex", false, nil); p.Status != "update_available" || !p.Available || p.LatestVersion != "1.2.2" {
 		t.Fatal(p)
 	}
@@ -175,7 +197,7 @@ esac
 	}
 	for _, n := range []int32{2, 3} {
 		version.Store(n)
-		if err := b.install(ctx, "codex", report); err != nil {
+		if err := b.install(ctx, "codex", "update", report); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -203,7 +225,8 @@ esac
 	}
 	slow.Store(true)
 	done := make(chan error)
-	go func() { done <- b.install(child, "codex", report) }()
+	version.Store(4)
+	go func() { done <- b.install(child, "codex", "update", report) }()
 	select {
 	case <-started:
 	case <-time.After(5 * time.Second):
@@ -273,8 +296,12 @@ esac
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/@google/gemini-cli/latest":
-			fmt.Fprintf(w, `{"name":"@google/gemini-cli","version":"1.2.3","dist":{"integrity":"sha512-%s","tarball":"https://registry.npmjs.org/@google/gemini-cli/-/gemini-cli-1.2.3.tgz"}}`, base64.StdEncoding.EncodeToString(digest[:]))
-		case "/@google/gemini-cli/-/gemini-cli-1.2.3.tgz":
+			v := "1.2.3"
+			if tamper.Load() {
+				v = "1.2.4"
+			}
+			fmt.Fprintf(w, `{"name":"@google/gemini-cli","version":"%s","dist":{"integrity":"sha512-%s","tarball":"https://registry.npmjs.org/@google/gemini-cli/-/gemini-cli-%s.tgz"}}`, v, base64.StdEncoding.EncodeToString(digest[:]), v)
+		case "/@google/gemini-cli/-/gemini-cli-1.2.3.tgz", "/@google/gemini-cli/-/gemini-cli-1.2.4.tgz":
 			if tamper.Load() {
 				w.Write([]byte("tamper"))
 			} else {
@@ -336,6 +363,13 @@ esac
 	}
 	if p := send("install"); !p.Available || p.Status != "ready" {
 		t.Fatal(p)
+	}
+	before, _ := b.slots("gemini")
+	if p := send("update"); !p.Available || p.LatestVersion != "1.2.3" || p.Progress != nil {
+		t.Fatal(p)
+	}
+	if after, previous := b.slots("gemini"); after != before || previous != "" {
+		t.Fatal("same-version update replaced rollback slots")
 	}
 	tamper.Store(true)
 	if p := send("update"); p.Progress == nil || p.Progress.Error != "integrity" || !p.Available {
@@ -509,7 +543,7 @@ func TestManagedCLIInterruptedRetry(t *testing.T) {
 	defer lock.Close()
 	restart := newToolbox(data)
 	restart.client.Transport = mirror(func(*http.Request) (*http.Response, error) { return nil, errors.New("offline") })
-	retry := func() error { return restart.install(t.Context(), "codex", func(int64, int64) {}) }
+	retry := func() error { return restart.install(t.Context(), "codex", "install", func(int64, int64) {}) }
 	if err := retry(); err == nil || err.Error() != "busy" {
 		t.Fatal(err)
 	}

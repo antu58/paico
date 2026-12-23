@@ -19,12 +19,12 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 )
 
 const (
-	codexRepo    = "https://github.com/openai/codex/releases/download/"
 	agyManifests = "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/"
 	nodeDist     = "https://nodejs.org/dist/"
 	npmRegistry  = "https://registry.npmjs.org/"
@@ -36,8 +36,8 @@ var (
 	errPlatform   = errors.New("unsupported")
 	errPackage    = errors.New("package")
 	errSelfTest   = errors.New("self_test")
-	stableVersion = regexp.MustCompile(`^[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}$`)
-	agyURL        = regexp.MustCompile(`^https://storage\.googleapis\.com/antigravity-public/antigravity-cli/([0-9.]+)-[0-9]+/[a-z0-9-]+/cli_[a-z0-9_]+\.(tar\.gz|exe)$`)
+	stableVersion = regexp.MustCompile(`^(0|[1-9][0-9]{0,5})(\.(0|[1-9][0-9]{0,5})){2}$`)
+	agyURL        = regexp.MustCompile(`^https://storage\.googleapis\.com/antigravity-public/antigravity-cli/([0-9.]+)-[0-9]+/(.+)$`)
 )
 
 type distribution struct {
@@ -49,7 +49,7 @@ type publisher struct{ client *http.Client }
 
 func officialSources() publisher {
 	return publisher{&http.Client{Timeout: 15 * time.Minute, CheckRedirect: func(r *http.Request, via []*http.Request) error {
-		if len(via) <= 3 && r.URL.Scheme == "https" && r.URL.User == nil && via[0].URL.Host == "github.com" && r.URL.Host == "release-assets.githubusercontent.com" {
+		if len(via) <= 3 && r.URL.Scheme == "https" && r.URL.User == nil && via[0].URL.Host == "api.github.com" && via[0].Header.Get("Accept") == "application/octet-stream" && r.URL.Host == "release-assets.githubusercontent.com" {
 			return nil
 		}
 		return errSource
@@ -60,6 +60,9 @@ func (s publisher) get(ctx context.Context, url string) (*http.Response, error) 
 	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
 	if err != nil {
 		return nil, errSource
+	}
+	if req.URL.Host == "api.github.com" && strings.Contains(req.URL.Path, "/releases/assets/") {
+		req.Header.Set("Accept", "application/octet-stream")
 	}
 	res, err := s.client.Do(req)
 	if err != nil {
@@ -108,38 +111,45 @@ func supportedPlatform() bool {
 	return (runtime.GOOS == "darwin" || runtime.GOOS == "linux" || runtime.GOOS == "windows") && (runtime.GOARCH == "amd64" || runtime.GOARCH == "arm64")
 }
 
-func (s publisher) release(ctx context.Context, name string) (distribution, error) {
-	var d distribution
-	if !supportedPlatform() {
-		return d, errPlatform
+func githubAsset(name string) (prefix, file string) {
+	_, arch := target()
+	if name == "codex" {
+		triple := map[string]string{"arm64": "aarch64", "amd64": "x86_64"}[runtime.GOARCH] + map[string]string{"darwin": "-apple-darwin", "linux": "-unknown-linux-musl", "windows": "-pc-windows-msvc"}[runtime.GOOS]
+		return "rust-v", "codex-package-" + triple + ".tar.gz"
 	}
+	_, tool, _ := strings.Cut(managedTools[name].repo, "/")
+	ext := ".tar.gz"
+	if runtime.GOOS == "windows" || name == "opencode" && runtime.GOOS == "darwin" {
+		ext = ".zip"
+	}
+	return "v", tool + "-" + runtime.GOOS + "-" + arch + ext
+}
+
+func agyAsset() string {
+	_, arch := target()
+	platform := map[string]string{"darwin": "mac", "linux": "linux", "windows": "windows"}[runtime.GOOS]
+	ext := ".tar.gz"
+	if runtime.GOOS == "windows" {
+		ext = ".exe"
+	}
+	return runtime.GOOS + "-" + map[string]string{"x64": "x64", "arm64": "arm"}[arch] + "/cli_" + platform + "_" + arch + ext
+}
+
+func (s publisher) release(ctx context.Context, name string) (distribution, error) {
+	if !supportedPlatform() {
+		return distribution{}, errPlatform
+	}
+	d, err := s.resolveRelease(ctx, name)
+	if err == nil && older(d.version, managedTools[name].minimum) {
+		return distribution{}, errSelfTest
+	}
+	return d, err
+}
+
+func (s publisher) resolveRelease(ctx context.Context, name string) (distribution, error) {
+	var d distribution
 	osName, arch := target()
 	switch name {
-	case "codex":
-		var r struct {
-			Tag string `json:"tag_name"`
-		}
-		if err := s.metadata(ctx, "https://api.github.com/repos/openai/codex/releases/latest", &r); err != nil {
-			return d, err
-		}
-		d.version = strings.TrimPrefix(r.Tag, "rust-v")
-		if !stableVersion.MatchString(d.version) || r.Tag != "rust-v"+d.version {
-			return d, errIntegrity
-		}
-		base := codexRepo + r.Tag + "/"
-		triple := map[string]string{"arm64": "aarch64", "amd64": "x86_64"}[runtime.GOARCH] + map[string]string{"darwin": "-apple-darwin", "linux": "-unknown-linux-musl", "windows": "-pc-windows-msvc"}[runtime.GOOS]
-		file := "codex-package-" + triple + ".tar.gz"
-		var sums string
-		if err := s.metadata(ctx, base+"codex-package_SHA256SUMS", &sums); err != nil {
-			return d, err
-		}
-		for line := range strings.SplitSeq(sums, "\n") {
-			if f := strings.Fields(line); len(f) == 2 && f[1] == file && validHash.MatchString(f[0]) {
-				d.url = base + file
-				d.digest, _ = hex.DecodeString(f[0])
-				return d, nil
-			}
-		}
 	case "agy":
 		var r struct{ Version, URL, SHA512 string }
 		if err := s.metadata(ctx, agyManifests+runtime.GOOS+"_"+runtime.GOARCH+".json", &r); err != nil {
@@ -147,7 +157,7 @@ func (s publisher) release(ctx context.Context, name string) (distribution, erro
 		}
 		m := agyURL.FindStringSubmatch(r.URL)
 		digest, err := hex.DecodeString(r.SHA512)
-		if err == nil && len(digest) == 64 && stableVersion.MatchString(r.Version) && m != nil && m[1] == r.Version && (m[2] == "exe") == (runtime.GOOS == "windows") {
+		if err == nil && len(digest) == 64 && stableVersion.MatchString(r.Version) && m != nil && m[1] == r.Version && m[2] == agyAsset() {
 			return distribution{r.Version, r.URL, digest}, nil
 		}
 	case "node":
@@ -170,64 +180,72 @@ func (s publisher) release(ctx context.Context, name string) (distribution, erro
 				return distribution{version, nodeDist + "v" + version + "/" + f[1], digest}, nil
 			}
 		}
-	case "pi-agent", "opencode":
+	case "codex", "pi-agent", "opencode":
 		repo := managedTools[name].repo
-		_, tool, _ := strings.Cut(repo, "/")
+		api := "https://api.github.com/repos/" + repo + "/releases/"
 		var r struct {
 			Tag               string `json:"tag_name"`
 			Draft, Prerelease bool
 			Assets            []struct {
+				ID           int64
 				Name, Digest string
 				URL          string `json:"browser_download_url"`
 			}
 		}
-		if err := s.metadata(ctx, "https://api.github.com/repos/"+repo+"/releases/latest", &r); err != nil {
+		if err := s.metadata(ctx, api+"latest", &r); err != nil {
 			return d, err
 		}
-		version := strings.TrimPrefix(r.Tag, "v")
-		if r.Draft || r.Prerelease || !stableVersion.MatchString(version) || r.Tag != "v"+version {
+		prefix, file := githubAsset(name)
+		version := strings.TrimPrefix(r.Tag, prefix)
+		if r.Draft || r.Prerelease || !stableVersion.MatchString(version) || r.Tag != prefix+version {
 			return d, errIntegrity
 		}
-		ext := ".tar.gz"
-		if runtime.GOOS == "windows" || name == "opencode" && runtime.GOOS == "darwin" {
-			ext = ".zip"
-		}
-		file := tool + "-" + runtime.GOOS + "-" + arch + ext
 		for _, a := range r.Assets {
 			if a.Name != file {
 				continue
 			}
 			url := "https://github.com/" + repo + "/releases/download/" + r.Tag + "/" + file
 			digest, err := hex.DecodeString(strings.TrimPrefix(a.Digest, "sha256:"))
-			if a.URL != url || !strings.HasPrefix(a.Digest, "sha256:") || err != nil || len(digest) != sha256.Size {
+			if a.ID <= 0 || a.URL != url || !strings.HasPrefix(a.Digest, "sha256:") || err != nil || len(digest) != sha256.Size {
 				return d, errIntegrity
 			}
-			return distribution{version, url, digest}, nil
+			// Fetch this exact immutable asset ID, not a mutable tag URL.
+			return distribution{version, api + "assets/" + strconv.FormatInt(a.ID, 10), digest}, nil
 		}
 		return d, errPlatform
 	default:
 		pkg := managedTools[name].pkg
-		// Anthropic's wrapper now ships a placeholder replaced by postinstall.
-		// Install its official platform package directly; never run package scripts.
-		if name == "claude" {
-			pkg = "@anthropic-ai/claude-code-" + osName + "-" + arch
-		} else if pkg == "" {
+		if pkg == "" {
 			return d, errPlatform
 		}
-		var r struct {
-			Name, Version string
-			Dist          struct{ Tarball, Integrity string }
-		}
-		if err := s.metadata(ctx, npmRegistry+pkg+"/latest", &r); err != nil {
+		d, err := s.npmRelease(ctx, pkg, "latest")
+		if err != nil || name != "claude" {
 			return d, err
 		}
-		_, short, _ := strings.Cut(pkg, "/")
-		digest, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(r.Dist.Integrity, "sha512-"))
-		if err == nil && strings.HasPrefix(r.Dist.Integrity, "sha512-") && len(digest) == 64 && r.Name == pkg && stableVersion.MatchString(r.Version) && r.Dist.Tarball == npmRegistry+pkg+"/-/"+short+"-"+r.Version+".tgz" {
-			return distribution{r.Version, r.Dist.Tarball, digest}, nil
-		}
+		// Follow the wrapper's latest, not an independently promoted native
+		// package or the postinstall script that replaces its placeholder.
+		return s.npmRelease(ctx, pkg+"-"+osName+"-"+arch, d.version)
 	}
 	return d, errIntegrity
+}
+
+func (s publisher) npmRelease(ctx context.Context, pkg, tag string) (distribution, error) {
+	var r struct {
+		Name, Version string
+		Dist          struct{ Tarball, Integrity string }
+	}
+	if err := s.metadata(ctx, npmRegistry+pkg+"/"+tag, &r); err != nil {
+		return distribution{}, err
+	}
+	_, short, _ := strings.Cut(pkg, "/")
+	encoded, ok := strings.CutPrefix(r.Dist.Integrity, "sha512-")
+	digest, err := base64.StdEncoding.Strict().DecodeString(encoded)
+	if !ok || err != nil || len(digest) != sha512.Size || len(encoded) != base64.StdEncoding.EncodedLen(sha512.Size) ||
+		r.Name != pkg || !stableVersion.MatchString(r.Version) || tag != "latest" && r.Version != tag ||
+		r.Dist.Tarball != npmRegistry+pkg+"/-/"+short+"-"+r.Version+".tgz" {
+		return distribution{}, errIntegrity
+	}
+	return distribution{r.Version, r.Dist.Tarball, digest}, nil
 }
 
 type downloadProgress func(int64, int64)
@@ -371,9 +389,13 @@ func (s publisher) stage(ctx context.Context, dir, name string, d distribution, 
 	if name == "agy" && runtime.GOOS == "windows" {
 		return s.download(ctx, d, filepath.Join(dir, "agy.exe"), progress)
 	}
-	path := filepath.Join(dir, "download"+filepath.Ext(d.url))
+	filename := d.url
+	if managedTools[name].repo != "" {
+		_, filename = githubAsset(name)
+	}
+	path := filepath.Join(dir, "download"+filepath.Ext(filename))
 	defer os.Remove(path)
-	npm := name == "claude" || managedTools[name].pkg != ""
+	npm := managedTools[name].pkg != ""
 	var packageBytes int64
 	report := progress
 	if npm {

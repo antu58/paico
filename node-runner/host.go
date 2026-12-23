@@ -30,21 +30,45 @@ func (c config) checkRuntime(ctx context.Context) bool {
 	return cmd.Run() == nil
 }
 
-// Tool availability changes independently of Worker compatibility. Only enable
-// versions whose negative native-tool probes were reviewed. Agy plan/sandbox
-// still allows local reads.
+// Chat admission is independent of the download target. Codex and Gemini
+// require reviewed native-tool denial behavior, not just flag recognition.
 func restrictedChat(name, version string) bool {
 	switch name {
-	case "claude":
+	case "claude", "pi-agent":
 		return stableVersion.MatchString(version) && !older(version, managedTools[name].minimum)
 	case "codex":
 		return version == "0.179.0"
 	case "gemini":
 		return version == "0.74.1"
-	case "pi-agent":
-		return version == "1.11.0"
 	}
 	return false
+}
+
+func (e engine) supportsChat(ctx context.Context, version string) bool {
+	if !restrictedChat(e.managed, version) {
+		return false
+	}
+	if e.managed != "pi-agent" {
+		return true
+	}
+	// Match option declarations only, not examples or similarly named flags.
+	guard := append(piFlags, "--offline", "--no-session", "--no-tools")
+	help, err := managedCommand(ctx, e, append([]string{"--help"}, guard...)...)
+	if err != nil {
+		return false
+	}
+	flags := make(map[string]bool)
+	for line := range strings.SplitSeq(help, "\n") {
+		if fields := strings.Fields(line); len(fields) > 0 {
+			flags[strings.TrimSuffix(fields[0], ",")] = true
+		}
+	}
+	for _, flag := range append(guard, "--mode", "--print") {
+		if !flags[flag] {
+			return false
+		}
+	}
+	return true
 }
 
 func (c config) chatReady(e protocol.TurnEngine) bool {
@@ -79,7 +103,7 @@ func (c config) runChat(ctx context.Context, d protocol.TurnStartPayload, page s
 	}
 	defer release()
 	// Updates can replace the active slot between probe and reservation.
-	if !restrictedChat(e.managed, managedVersion(ctx, e)) {
+	if !e.supportsChat(ctx, managedVersion(ctx, e)) {
 		return "", nil, os.ErrPermission
 	}
 	dir, err := os.MkdirTemp(c.StateDir, ".pai-")
@@ -147,7 +171,7 @@ func (c config) localCLI(ctx context.Context, action, name, token string) error 
 	}
 	switch action {
 	case "install", "update":
-		return c.toolbox.install(ctx, name, func(int64, int64) {})
+		return c.toolbox.install(ctx, name, action, func(int64, int64) {})
 	case "enable":
 		if token == "" {
 			return os.ErrPermission
@@ -170,7 +194,9 @@ func (c config) localCLI(ctx context.Context, action, name, token string) error 
 		}
 		return nil
 	case "probe":
-		return json.NewEncoder(os.Stdout).Encode(c.toolbox.probe(ctx, name, false, nil))
+		p := c.toolbox.probe(ctx, name, false, nil)
+		p.SupportsChat = c.HostModule != "" && p.SupportsChat
+		return json.NewEncoder(os.Stdout).Encode(p)
 	case "login":
 		e, release, ok := c.toolbox.acquire(name)
 		if !ok {
