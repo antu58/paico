@@ -8,6 +8,13 @@ enum ChatRecovery {
     @TaskLocal static var canvasLookup = false
 }
 
+struct FolderGrantReceipt: Decodable, Error {
+    let session_id: String
+    let proposal_id: String
+    let status: String
+    let text: String
+}
+
 enum SkiffError: Error, Equatable {
     case invalidGateway, invalidResponse, invalidCallback, noChallenge, expired, storage, invalidInput, invalidNodeAlias
     case workspaceActionExpired, ellaUnavailable
@@ -381,6 +388,9 @@ struct HTTPClient {
                 }
                 if http.statusCode >= 500 { throw SkiffError.http(http.statusCode, code) }
             }
+            if http.statusCode == 409, path.hasSuffix("/workspace-action"), failure?.status == "failed" {
+                throw try JSONDecoder().decode(FolderGrantReceipt.self, from: data)
+            }
             if http.statusCode == 409, failure?.status == "expired" { throw SkiffError.workspaceActionExpired }
             if http.statusCode == 409, let bots = failure?.bots { throw SkiffError.skillReferenced(bots) }
             if http.statusCode == 409, let route = failure?.execution_route { throw SkiffError.executionRoute(route) }
@@ -676,6 +686,16 @@ actor AuthService {
             return result
         }
     }
+    func submitFolderGrant(_ path: String, body: Data, active: @MainActor () -> Bool) async throws -> FolderGrantReceipt {
+        let epoch = generation
+        return try await authorized(replay: false) { token in
+            guard await active(), generation == epoch else { throw SkiffError.invalidInput }
+            let (data, response) = try await http.response(path, method: "POST", body: body, token: token)
+            guard response.statusCode == 200 else { throw SkiffError.invalidResponse }
+            return try JSONDecoder().decode(FolderGrantReceipt.self, from: data)
+        }
+    }
+
     func resource(_ card: MessageResource, item: MessageResource.Item? = nil,
                   action: MessageResource.Action? = nil, active: @MainActor () -> Bool) async throws -> Data {
         let current = generation
@@ -982,12 +1002,18 @@ struct Repository {
         fields["status"] = status
         return try await write(Self.base + "/tasks/" + HTTPClient.segment(id), "PATCH", taskFields(fields, version))
     }
-    func answerWorkspaceAction(sessionID: String, message: ChatMessage, proposalID: String, choice: String) async throws {
-        guard !sessionID.isEmpty, !proposalID.isEmpty, ["confirm", "cancel"].contains(choice) else {
-            throw SkiffError.invalidInput
-        }
-        try await change(Self.base + "/sessions/" + HTTPClient.segment(sessionID) + "/workspace-action",
-                         "POST", message.decisionFields(["proposal_id": proposalID, "choice": choice]))
+    func answerWorkspaceAction(sessionID: String, message: ChatMessage, proposalID: String, choice: String,
+                               active: @MainActor () -> Bool) async throws {
+        guard !sessionID.isEmpty, let action = message.workspaceAction, action.proposal_id == proposalID,
+              message.pendingCard, ["confirm", "cancel"].contains(choice) else { throw SkiffError.invalidInput }
+        let path = Self.base + "/sessions/" + HTTPClient.segment(sessionID) + "/workspace-action"
+        var fields = try message.decisionFields(["proposal_id": proposalID, "choice": choice])
+        guard action.folderGrant else { return try await change(path, "POST", fields) }
+        guard let revision = message.question_card?.revision else { throw SkiffError.invalidInput }
+        fields["expected_version"] = revision
+        let receipt = try await auth.submitFolderGrant(path, body: JSONSerialization.data(withJSONObject: fields), active: active)
+        guard receipt.session_id == sessionID, receipt.proposal_id == proposalID,
+              receipt.status == (choice == "confirm" ? "confirmed" : "denied") else { throw SkiffError.invalidResponse }
     }
     func activeChatStreams() async throws -> [LiveChatStream] {
         struct Streams: Decodable { var streams: [LiveChatStream] }

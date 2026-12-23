@@ -224,6 +224,14 @@ Core 签发 `root_origin` 和 `workspace_write_mode`（`direct/continuation/ingr
 
 主人确认时在同一事务校验会话、指定卡片及提议、受影响派派/技能版本及设备在途执行，再执行；拒绝只取消；已变化的技能或目标令卡片失效（409 + expired），关停出现新的执行任务则 409 并保留待确认。响应 `{session_id,proposal_id,status:"confirmed"|"canceled"|"expired",text}`。重复确认 409；消息关联持久化决策，失败或重启不会丢失。SSE `question.updated` / `message.created` / `session.updated` 通知补同步，处理后重算 needs_you。四端均使用专用确认卡和端点，保留历史卡终态。
 
+#### 工作文件夹申请
+
+仅主人工作台直发轮次可用 `working_folders.request_grant`（Host v1：`request_folder_grant`）。`node_id` 是本人在线实体电脑或自建服务器的精确 ID，缺省为当前宿主；不支持云电脑。必填 `paths`（1–20 个绝对目录，每个不超过 2048 字节，规范化后去重）和 `reason`（1–300 字）。调用只生成一张 15 分钟有效的确认卡，返回 202 与 `{status:"needs-you",node_id,task_id,activity_id}`。外部 IM、Webhook、定时任务和回执轮次无权申请。
+
+原卡 `kind="workspace-action"`、`target_kind="working-folder-grant"`，`workspace_action={proposal_id,action:"grant_working_folders",target_id,node_name,paths,reason}`。沿用上述确认接口，同意时须带 `expected_version=revision`（初版 1），防止不展示目录的旧端误批。不接收客户端回传的路径。拒绝为 `denied`；离线、换代、过期或重复决定返回 409，不下发指令。
+
+确认提交后，Core 向原代节点发一次[批量授权](../node-runner/README.md#本机工作文件夹授权)。节点确认落盘才返回 `confirmed`；本机拒绝或结果不明返回 409 与 `status:"failed"` 和 `text`，不重发。卡片终态表示主人的决定，写入结果另有会话消息。确认与拒绝均经原任务回执唤醒派派；`node.updated` 驱动本人工作台重读 `working_folders`。
+
 ### 派派档案
 
 最新资料和 `profile_seq` 在 `turn.start.profile` 中作为数据传给宿主，不拼入可信规则。Core 不创建或改写 `SOUL.md`。

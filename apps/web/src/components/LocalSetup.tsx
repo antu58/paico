@@ -61,7 +61,7 @@ export function LocalSetup({state, lang, mutate, close}: {
             name={row.engine==="custom"?row.engine:deviceEngineNames[row.engine] || row.engine}
             toggle={enabled => mutate({type:"node.agent.enable",node_id:node.node_id,engine:row.engine,enabled})}/>)}
       </Section>
-      {scope && userId && <WorkingFoldersPanel key={scope} lang={lang} userId={userId} local embedded
+      {scope && userId && <WorkingFoldersPanel key={scope} lang={lang} userId={userId} local embedded folders={node?.working_folders}
         onStateChange={({count,loading}) => setGranted(!loading && count > 0 ? scope : undefined)}/>}
       <DialogActions>
         <button className={ready ? "primary" : "secondary ghost"} onClick={dismiss}>

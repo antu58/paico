@@ -325,7 +325,12 @@ final class RemoteWorkspaceRepository: WorkspaceRepository {
     }
 
     func answerWorkspace(_ state: AppState, sessionID: String, message: ChatMessage, action: WorkspaceAction, choice: String) async throws {
-        try await state.repository.answerWorkspaceAction(sessionID: sessionID, message: message, proposalID: action.proposal_id, choice: choice)
+        let owner = state.draftGeneration
+        try await state.repository.answerWorkspaceAction(sessionID: sessionID, message: message, proposalID: action.proposal_id, choice: choice) {
+            guard owner == state.draftGeneration, state.activeConversation == sessionID,
+                  let current = state.conversations.first(where: { $0.id == sessionID })?.history.byID[message.id] else { return false }
+            return current.pendingCard && current.question_card == message.question_card
+        }
     }
 
     func cancelCollaboration(_ state: AppState, collaboration: BotCollaboration) async throws {

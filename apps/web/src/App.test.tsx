@@ -4584,6 +4584,37 @@ describe("tasks and workspace configuration",()=>{
     expect(card(view,past.id).textContent).toContain("历史任务进展已更新");
     expect(listWorkspaceTasks).toHaveBeenCalledTimes(2);
   });
+  it.each(["confirm","cancel"] as const)("folder grant %s only on the original card, then rereads after a lost response",async choice=>{
+    const state=fixture();
+    const chat=state.sessions.find(s=>s.session_id==="session-workspace-stage2")!;
+    const message=chat.messages[1], question=message.question_card!;
+    const paths=Array.from({length:20},(_,i)=>"/"+String(i).padStart(2,"0")+"x".repeat(2045));
+    paths[0]="/Studio  Lab/[Click](site.example)";
+    message.content="[open](https://example.test)";
+    message.reply_kind="question";
+    Object.assign(question,{revision:7,version:41,decision_only:choice==="cancel",target_id:"desk",target_kind:"working-folder-grant",
+      expires_at:new Date(Date.now()+900000).toISOString(),
+      workspace_action:{proposal_id:"p",action:"grant_working_folders",target_id:"desk",node_name:"Mac",paths,reason:message.content}});
+    const answer=vi.fn(async(_action:unknown)=>{throw Error("lost");});
+    const settled=structuredClone(state);
+    settled.sessions.find(s=>s.session_id===chat.session_id)!.messages[1].card_status=choice==="confirm"?"confirmed":"denied";
+    const sync=vi.fn(async()=>settled).mockRejectedValueOnce(new DOMException("Stale host response","AbortError"));
+    bridge.apiOverride={...api,load:async()=>state,sync,mutate:async a=>a.type==="workspace.action.answer"?answer(a):state};
+    await render();await openTasks();await click(card(list(),"task-preview-config").querySelector("button")!);
+    expect(answer).not.toHaveBeenCalled();
+    await click(document.querySelector<HTMLButtonElement>(".task-timeline button")!);
+    const row=host.querySelector("#message-"+message.message_id)!;
+    expect(row.querySelector("a,.message-reply,.reply-status")).toBeNull();
+    expect([...row.querySelectorAll("li bdi")].map(el=>el.textContent)).toEqual(paths);
+    const submit=button(row,choice==="confirm"?"同意全部":"拒绝全部");
+    await act(async()=>{submit.click();submit.click();});
+    expect(answer).toHaveBeenCalledExactlyOnceWith({type:"workspace.action.answer",session_id:chat.session_id,
+      task_id:question.task_id,activity_id:message.message_id,proposal_id:"p",expected_version:7,choice});
+    expect(sync).toHaveBeenCalledTimes(2);
+    expect(row.textContent).toContain(choice==="confirm"?"已同意":"已拒绝");
+    expect(row.querySelector("button")).toBeNull();
+    expect(document.querySelector(".toast [role=alert]")).toBeNull();
+  });
   it("preserves workspace action on a busy-device conflict, disables repeats and reconciles expired cards",async()=>{
     const state=fixture();
     let reject!:(e:Error)=>void;

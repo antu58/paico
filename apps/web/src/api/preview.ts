@@ -26,6 +26,7 @@ import { attachmentErrorMessage, imageMimeTypes, maxAttachmentBytes, maxMessageA
 import {canonicalAvatarId, jellyImage, ellaAvatarId, mascotAvatars, unusedAvatar} from "./avatars";
 import {previewAgentProbes, supportedAgents} from "./agentModels";
 import { previewSeed, previewRecommendedSkills, previewReferenceContent, nextPreviewRun } from "./seed";
+import { validWorkspaceAction } from "./workspaceAction";
 import { canHideEmptyChat, decisionRef, emptySession, isActiveWorker, matchesDecision, matchesWorkspaceAction, sessionWorkers } from "./sessions";
 import type { WorkspaceEvent } from "./notifications";
 import { executionIntent, previewRoute, memberSummary } from "./bootstrap";
@@ -282,8 +283,9 @@ export function reduceWorkspace(s: Workspace, a: Action, lang: "zh" | "en" = "zh
     case "workspace.action.answer": {
       const session=s.sessions.find(x=>x.session_id===a.session_id);
       const message=session?.messages.find(m=>matchesWorkspaceAction(m,a));
-      const proposal=message?.question_card?.workspace_action;
-      if(!session||!proposal)throw new RemoteRequestError("No pending workspace action",409);
+      const card=message?.question_card, proposal=card?.workspace_action;
+      if(!session||!proposal||proposal.action==="grant_working_folders"||!validWorkspaceAction(card))
+        throw new RemoteRequestError("No pending workspace action",409);
       let next=s;
       if(a.choice==="confirm"){
         if(proposal.action==="disable_device_agent"){

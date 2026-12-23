@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 	"unicode"
 
 	"github.com/antu58/paico/packages/protocol"
@@ -18,7 +19,7 @@ import (
 
 var grantRequired = errors.New(protocol.GrantRequired)
 
-// Only the desktop's private stdin can change this list. A generation binds a
+// Local selection and owner-approved RPCs share one list. A generation binds a
 // suspended native session to the grant it started with, even after re-adding.
 type folderGrant struct {
 	Path, Generation string
@@ -60,20 +61,15 @@ func (c config) blockedFolder(path string) bool {
 	if c.DeviceType == "desktop" && inside(c.desktopData(), path) {
 		return true
 	}
-	lower := "/" + strings.Trim(strings.ToLower(filepath.ToSlash(strings.TrimPrefix(path, filepath.VolumeName(path)))), "/") + "/"
-	if runtime.GOOS == "windows" && (strings.HasPrefix(path, `\\`) || strings.Contains(strings.TrimPrefix(path, filepath.VolumeName(path)), ":")) {
+	root := strings.TrimPrefix(path, filepath.VolumeName(path))
+	if runtime.GOOS == "windows" && (strings.HasPrefix(path, `\\`) || strings.Contains(root, ":")) {
 		return true
 	}
-	for _, prefix := range []string{"/system/", "/library/", "/applications/", "/bin/", "/sbin/", "/dev/", "/etc/", "/usr/", "/proc/", "/sys/", "/boot/", "/root/", "/run/", "/private/etc/", "/private/var/db/", "/private/var/root/", "/var/lib/", "/windows/", "/program files/", "/program files (x86)/", "/programdata/"} {
-		if strings.HasPrefix(lower, prefix) {
-			return true
-		}
-	}
-	return strings.Contains(lower, "/library/application support/") || inside(filepath.Join(home, "Library"), path) || slices.Contains([]string{"/private/", "/var/", "/private/var/", "/tmp/", "/private/tmp/", "/volumes/", "/users/", "/home/"}, lower) || strings.Contains(lower, "/appdata/")
+	return protocol.BlockedFolder(filepath.ToSlash(root)) || inside(filepath.Join(home, "Library"), path)
 }
 
 func (c config) projectFolders(m *protocol.Message) {
-	if c.DeviceType != "desktop" || c.folders == nil {
+	if c.shared != nil || c.folders == nil || c.DeviceType != "desktop" && c.DeviceType != "server" {
 		return
 	}
 	var metrics protocol.NodeMetrics
@@ -129,6 +125,10 @@ func (c config) workspaceLock(generation string) *sync.RWMutex {
 func (c config) hasGrant(generation string) bool { return c.workspaceLock(generation) != nil }
 
 func (c config) changeFolders(add []string, remove string) error {
+	return c.applyFolders(add, remove, nil, time.Time{})
+}
+
+func (c config) applyFolders(add []string, remove string, remote *protocol.FolderGrantResult, deadline time.Time) error {
 	f := c.folders
 	f.Lock()
 	defer f.Unlock()
@@ -142,11 +142,21 @@ func (c config) changeFolders(add []string, remove string) error {
 	home, _ := os.UserHomeDir()
 	homeInfo, homeErr := os.Stat(home)
 	for _, path := range add {
+		if remote != nil {
+			remote.FailedPath = path
+		}
 		if !filepath.IsAbs(path) || c.blockedFolder(path) {
 			return grantRequired
 		}
 		real := existingProjectDir(path)
-		if real == "" || c.blockedFolder(real) {
+		if real == "" {
+			return errors.New("not_directory")
+		}
+		// The owner saw this exact path, not the destination of a symlink.
+		if remote != nil && real != path {
+			return errors.New("symlink")
+		}
+		if c.blockedFolder(real) {
 			return grantRequired
 		}
 		info, err := os.Stat(real)
@@ -167,14 +177,26 @@ func (c config) changeFolders(add []string, remove string) error {
 		}
 		if !duplicate {
 			if len(entries) >= 64 {
-				return grantRequired
+				return errors.New("limit")
+			}
+			if remote != nil {
+				remote.Added = append(remote.Added, real)
 			}
 			entries = append(entries, folderGrant{real, rand.Text(), new(sync.RWMutex)})
 		}
 	}
+	if remote != nil {
+		remote.FailedPath = ""
+		if !time.Now().Before(deadline) {
+			return errors.New("expired")
+		}
+		if len(remote.Added) == 0 {
+			return nil
+		}
+	}
 	b, err := json.Marshal(entries)
 	if err != nil || writePrivateFile(c.StateDir, f.file, b) != nil {
-		return grantRequired
+		return errors.New("persist")
 	}
 	f.entries = entries
 	select {
@@ -182,6 +204,48 @@ func (c config) changeFolders(add []string, remove string) error {
 	default:
 	}
 	return nil
+}
+
+// The authenticated socket reader owns the replay fence. A reconnect has a
+// new generation, and consumed decisions remain fenced even after local removal.
+func (d *deviceOperations) grantFolders(m protocol.Message) {
+	c := d.config
+	var grant protocol.FolderGrant
+	now := time.Now()
+	if c.shared != nil || c.folders == nil || (c.DeviceType != "desktop" && c.DeviceType != "server") ||
+		!validID.MatchString(m.RequestID) || !validID.MatchString(m.DecisionID) ||
+		m.ConnectionID == "" || m.ConnectionID != d.conn.generation || m.UserID != c.UserID || m.NodeID != c.NodeID ||
+		json.Unmarshal(m.Payload, &grant) != nil || !now.Before(grant.ExpiresAt) || grant.ExpiresAt.After(now.Add(time.Minute)) ||
+		len(grant.Paths) == 0 || !slices.Equal(protocol.GrantPaths(grant.Paths), grant.Paths) {
+		return
+	}
+	if d.folderDecisions == nil {
+		d.folderDecisions = map[string]time.Time{}
+	}
+	for key, until := range d.folderDecisions {
+		if !now.Before(until) {
+			delete(d.folderDecisions, key)
+		}
+	}
+	if _, seen := d.folderDecisions[m.DecisionID]; seen {
+		return
+	}
+	d.folderDecisions[m.DecisionID] = grant.ExpiresAt
+	d.wg.Go(func() {
+		reply := protocol.Message{Type: protocol.GrantFoldersResult, RequestID: m.RequestID, DecisionID: m.DecisionID, ConnectionID: m.ConnectionID}
+		var result protocol.FolderGrantResult
+		if d.ctx.Err() != nil || !time.Now().Before(grant.ExpiresAt) {
+			return
+		}
+		if err := c.applyFolders(grant.Paths, "", &result, grant.ExpiresAt); err != nil {
+			result.Added = nil
+			reply.Error = err.Error()
+		} else {
+			reply.Status = "granted"
+		}
+		reply.Payload, _ = json.Marshal(result)
+		_ = d.conn.Send(reply)
+	})
 }
 
 // File selections are session-only and bind the exact file, not its parent.

@@ -73,7 +73,8 @@ import {
 } from "./api/sessions";
 import { collapsedSessionSnapshot, reconcileCollapsedSessions, type CollapsedSession } from "./api/collapsedSessions";
 import { BotView, type Mutate } from "./components/BotView";
-import { RemoteRequestError } from "./api/remote";
+import { grantBlock, grantBlockLabel } from "./api/workspaceAction";
+import { RemoteRequestError, staleHost } from "./api/remote";
 import { scheduleErrorMessage } from "./api/schedules";
 import { SchedulesPage } from "./components/SchedulesPage";
 import { useAttachmentDrafts, type DraftScope } from "./api/attachmentDrafts";
@@ -124,6 +125,16 @@ const nav = [
 ] as const;
 const pageName = (page: Page, lang: Lang) =>
   nav.find((n) => n.id === page)?.[lang] || (lang === "zh" ? "我的" : "Me");
+function folderGrantError(error:unknown, lang:string) {
+  const t=(zh:string,en:string)=>lang==="zh"?zh:en;
+  if (error instanceof RemoteRequestError && error.status===409) {
+    if (error.responseStatus==="failed") return error.message || t("设备写入结果不明，请核对设备详情。","Access unconfirmed. Check device details.");
+    if (error.responseStatus==="expired") return t("申请已过期，请重新申请。","This request expired. Ask again.");
+    return grantBlockLabel(grantBlock(error.code+" "+error.message),lang==="zh");
+  }
+  return t("未能确认决定，请核对原卡和设备回执。","Decision unconfirmed. Check the card and device receipt.");
+}
+
 function App() {
   const language = useLanguagePreference();
   return <ToastProvider lang={language[2]}><UpdateGate zh={language[2] === "zh"}><WorkspaceApp languagePreference={language}/></UpdateGate></ToastProvider>;
@@ -760,6 +771,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       if (action.type !== "session.read") (onError ?? noticeError)(lang === "zh" ? "上一项操作尚未完成，请重试。" : "Another operation is in progress. Try again.");
       return false;
     }
+    const grant=action.type==="workspace.action.answer" && action.expected_version!==undefined;
     mutationLock.current = true;
     revision.current++;
     const epoch=authEpoch.current;
@@ -817,7 +829,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
         const label=next.nodes.find(n=>n.node_id===action.node_id)?.agents.find(a=>a.kind===action.engine)?.name || action.engine;
         noticeSuccess(lang==="zh" ? (action.enabled?"已启用 ":"已停用 ")+label : label+(action.enabled?" enabled":" disabled"));
       }
-      else if (action.type !== "session.read" && action.type !== "session.close" && action.type !== "bot.save" && action.type !== "bot.profile" && action.type !== "bot.delete" && action.type !== "worker.decision" && action.type !== "approval.answer" && action.type !== "node.save" && action.type !== "node.rename" && action.type !== "account.logout") noticeSuccess(lang === "zh" ? "已更新" : "Updated");
+      else if (!grant && action.type !== "session.read" && action.type !== "session.close" && action.type !== "bot.save" && action.type !== "bot.profile" && action.type !== "bot.delete" && action.type !== "worker.decision" && action.type !== "approval.answer" && action.type !== "node.save" && action.type !== "node.rename" && action.type !== "account.logout") noticeSuccess(lang === "zh" ? "已更新" : "Updated");
       return true;
     } catch (e) {
       if(epoch!==authEpoch.current)return false;
@@ -826,20 +838,33 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
         const options=action.type.startsWith("task.")?{domains:["tasks"]}:action.type==="bot.save"?{domains:["bots","skills","tasks"]}
           :action.type==="workspace.action.answer"?{sessionIds:[action.session_id]}:undefined;
         try {
-          const refreshed=await (api.sync?.(options)??api.load());
+          const read=()=>api.sync?.(options)??api.load();
+          const refreshed=await read().catch(error=>{
+            if (grant && epoch===authEpoch.current && staleHost(error)) return read();
+            throw error;
+          });
           if(epoch===authEpoch.current){
             setState(prev=>reconcileWorkspace(prev,refreshed));
+            if (grant) {
+              const row=refreshed.sessions.find(s=>s.session_id===action.session_id)?.messages.find(m=>
+                m.message_id===action.activity_id && m.question_card?.workspace_action?.proposal_id===action.proposal_id);
+              if (row?.grant_blocked || row?.card_status && !(e instanceof RemoteRequestError && e.status===409)) return false;
+            }
             if(action.type.startsWith("task."))setTaskHistoryRevision(value=>value+1);
           }
         } catch { /* retain original failure */ }
+        if (epoch!==authEpoch.current) return false;
         // An explicit expired response is authoritative even if a follow-up
         // snapshot is delayed or unavailable.
-        if(action.type==="workspace.action.answer"&&e instanceof RemoteRequestError&&e.responseStatus==="expired"&&epoch===authEpoch.current)
-          setState(prev=>prev?{...prev,sessions:prev.sessions.map(s=>s.session_id===action.session_id?{...s,messages:s.messages.map(m=>matchesWorkspaceAction(m,action)?{...m,card_status:"expired"}:m)}:s)}:prev);
+        if(action.type==="workspace.action.answer"&&e instanceof RemoteRequestError&&
+          (e.responseStatus==="expired" || e.responseStatus==="failed" && action.expected_version!==undefined))
+          setState(prev=>prev?{...prev,sessions:prev.sessions.map(s=>s.session_id===action.session_id?{...s,messages:s.messages.map(m=>matchesWorkspaceAction(m,action) && (action.expected_version===undefined || action.expected_version===m.question_card?.revision)?{...m,card_status:e.responseStatus==="failed"?"confirmed":"expired"}:m)}:s)}:prev);
       }
       if (action.type !== "session.read") {
         const raw = cleanClientError(e,lang);
-        const workspaceError = action.type==="workspace.action.answer" && e instanceof RemoteRequestError && e.status===409
+        const workspaceError = grant
+          ? folderGrantError(e,lang)
+          : action.type==="workspace.action.answer" && e instanceof RemoteRequestError && e.status===409
           ? e.responseStatus==="expired"
             ? (lang==="zh"?"配置已变化，确认卡已失效，请重新提出。":"Configuration changed. This request expired; ask again.")
             : (e.code==="ACTIVE_WORKERS_EXIST"||/ACTIVE_WORKERS_EXIST/.test(e.message))

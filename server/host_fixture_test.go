@@ -87,7 +87,7 @@ func (a *app) connectTestHost(t *testing.T, p actor) {
 	must(err)
 	t.Cleanup(func() { ws.Close(); <-done })
 	probes := []protocol.AgentProbeStatus{{Engine: "claude", Managed: true, Found: true, Runnable: true, Available: true, SupportsChat: true, Status: "ready", Version: "2.1.1"}}
-	must(ws.WriteJSON(protocol.Message{Type: "register", UserID: p.UserID, NodeID: "fixture-host", Name: "Test host", ChatUploads: true, HostProtocol: 1, NodeVersion: currentTestNode, AgentProbes: &probes, Capabilities: &protocol.DeviceCapabilities{DeviceType: "server", SupportsAgents: true, MCPCapabilities: json.RawMessage(`[]`)}}))
+	must(ws.WriteJSON(protocol.Message{Type: "register", UserID: p.UserID, NodeID: "fixture-host", Name: "Test host", ChatUploads: true, HostProtocol: 1, FolderGrantSupported: true, NodeVersion: currentTestNode, AgentProbes: &probes, Capabilities: &protocol.DeviceCapabilities{DeviceType: "server", SupportsAgents: true, MCPCapabilities: json.RawMessage(`[]`)}}))
 	if readAgentProbeFrame(t, ws).Type != "registered" {
 		t.Fatal("host registration failed")
 	}

@@ -10509,6 +10509,278 @@ final class GlobalSearchTests: XCTestCase {
     }
 }
 
+// -only-testing:PaiCoTests/WorkingFolderGrantTests (isolated simulator pair, see README)
+@MainActor
+final class WorkingFolderGrantTests: XCTestCase {
+    private func message(_ paths: [String] = ["/Projects/Pai  Lab"], standalone: Bool = true,
+                         reason: String = "联合构建", change: (inout [String: Any]) -> Void = { _ in }) throws -> ChatMessage {
+        let action: [String: Any] = ["proposal_id": "proposal", "action": "grant_working_folders", "target_id": "desk-766",
+                                    "node_name": "Studio", "paths": paths, "reason": reason]
+        var card: [String: Any] = [
+            "kind": "workspace-action", "target_kind": "working-folder-grant", "target_id": "desk-766", "revision": 7, "version": 41,
+            "task_id": "task", "activity_id": "decision", "decision_id": "decision", "workspace_action": action,
+            "expires_at": Date().addingTimeInterval(900).ISO8601Format(.init(includingFractionalSeconds: true))
+        ]
+        if standalone { card["decision_only"] = true }
+        change(&card)
+        return try JSONDecoder().decode(ChatMessage.self, from: MockProtocol.json([
+            "id": "decision", "role": "assistant", "content": "[open](https://example.invalid)", "question_card": card
+        ]))
+    }
+
+    private func fixture(_ message: ChatMessage) async throws -> AppState {
+        XCTAssertTrue(SkiffStorage.current.isIsolated)
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let store = storage.makeSessionStore()
+        let gateway = try Gateway("https://fixture.invalid")
+        try store.write(.init(token: "fixture", email: "", expiresAt: .distantFuture, origin: gateway.origin))
+        let state = AppState(preferences: Preferences(defaults: storage.defaults), gateway: gateway, store: store,
+                             transport: MockProtocol.session(), notificationTransport: MockProtocol.session(), storage: storage)
+        await state.setSceneActive(false)
+        state.session = try await state.auth.restore()
+        state.workspace.account = .init(subject: "fixture", user_id: "fixture")
+        state.workspace.bots = [.init(id: "bot", name: "Pai")]
+        var row = Conversation(id: "s", botID: "bot", title: "Studio", needsYou: message.pendingCard)
+        row.messages = [message]
+        row.next_before_cursor = ""
+        state.conversations = [row]
+        state.workspace.sessions = [row]
+        state.activeConversation = "s"
+        return state
+    }
+
+    private func submit(_ message: ChatMessage, _ state: AppState, choice: String = "confirm", owner: UUID? = nil) async throws {
+        let action = try XCTUnwrap(message.question_card?.workspace_action)
+        _ = await state.answerWorkspaceAction(sessionID: "s", messageID: message.id, action: action, choice: choice,
+                                              shown: message.question_card, owner: owner ?? state.draftGeneration)
+    }
+
+    func testInvalidAndStaleDoNotSubmit() async throws {
+        MockProtocol.respond = { _ in XCTFail("Unexpected request"); return (500, Data()) }
+        defer { MockProtocol.respond = nil }
+        let good = try message()
+        let state = try await fixture(good)
+        XCTAssertTrue(good.pendingCard)
+        XCTAssertNil(good.transcriptText)
+        XCTAssertEqual(good.workspaceAction?.paths, ["/Projects/Pai  Lab"])
+        let maxPath = "/" + String(repeating: "A", count: 2047)
+        XCTAssertTrue(try message([maxPath], reason: String(repeating: "目", count: 300)).pendingCard)
+        for paths in [[], [""], ["a"], ["/"], ["/a/../b"], ["/a", "/a"], ["/a", "/b\u{202e}c"], [maxPath + "界"],
+                      (1...21).map { "/Project/\($0)" }] {
+            let invalid = try message(paths)
+            XCTAssertNil(invalid.workspaceAction)
+            state.conversations[0].messages = [invalid]
+            try await submit(invalid, state)
+        }
+        for field in ["kind", "target_kind", "target_id", "task_id", "activity_id", "workspace_action", "expires_at", "revision"] {
+            var invalid = try message { $0[field] = nil }
+            invalid.reply_kind = "question"
+            XCTAssertNil(invalid.workspaceAction, field)
+            XCTAssertNil(invalid.replyTarget)
+            XCTAssertNil(invalid.transcriptText)
+            XCTAssertFalse(invalid.pendingCard)
+            state.conversations[0].messages = [invalid]
+            try await submit(good, state)
+        }
+        for field in ["proposal_id", "target_id", "node_name", "paths", "reason", "action"] {
+            let invalid = try message { card in
+                var action = card["workspace_action"] as! [String: Any]
+                action[field] = nil
+                card["workspace_action"] = action
+            }
+            XCTAssertFalse(invalid.pendingCard)
+        }
+        for (key, value) in [("target_id", "another"), ("kind", "item-decision"), ("target_kind", "task"),
+                             ("decision_id", "other"), ("expires_at", "bad"), ("revision", "7")] {
+            XCTAssertFalse(try message { $0[key] = value }.pendingCard)
+        }
+        XCTAssertFalse(try message(reason: String(repeating: "目", count: 301)).pendingCard)
+        XCTAssertFalse(try message { $0["workspace_action"] = ["action": "unknown", "proposal_id": "a", "target_id": "b"] }.pendingCard)
+        for kind in ["update_skill", "delete_skill", "disable_device_agent", "trigger_update"] {
+            var legacy = good
+            legacy.question_card?.workspace_action = .init(proposal_id: "a", action: kind, target_id: "desk-766")
+            XCTAssertFalse(legacy.pendingCard, "An action change alone cannot downgrade the grant.")
+            legacy.question_card?.target_kind = "unknown"
+            XCTAssertFalse(legacy.pendingCard)
+            legacy.question_card?.target_kind = nil
+            XCTAssertTrue(legacy.pendingCard, kind)
+            legacy.question_card?.target_id = "another"
+            XCTAssertFalse(legacy.pendingCard)
+        }
+        for node in ["cloud", "browser-123", "a/b"] {
+            XCTAssertFalse(try message { card in
+                var action = card["workspace_action"] as! [String: Any]
+                action["target_id"] = node
+                card["target_id"] = node
+                card["workspace_action"] = action
+            }.pendingCard)
+        }
+        for status in ["denied", "expired", "confirmed", "failed", "pending", "other"] {
+            state.conversations[0].messages = [good]
+            state.conversations[0].messages[0].card_status = status
+            try await submit(good, state)
+        }
+        state.conversations[0].messages = [try message { $0["expires_at"] = Date.distantPast.ISO8601Format() }]
+        try await submit(good, state)
+        state.conversations[0].messages = [good]
+        state.conversations[0].messages[0].question_card?.revision = 8
+        try await submit(good, state)
+        state.conversations[0].messages = [good]
+        try await submit(good, state, owner: UUID())
+        state.activeConversation = "other"
+        try await submit(good, state)
+        state.activeConversation = "s"
+        state.workspaceActionsInFlight.insert(good.id)
+        try await submit(good, state)
+    }
+
+    func testWireAndReadback() async throws {
+        defer { MockProtocol.respond = nil }
+        let cases: [(String, FolderGrantIssue?)] = [
+            ("confirmed", nil), ("denied", nil), ("failed", .failed("No folders added.")), ("timeout", .unknown),
+            ("FOLDER_GRANT_CLIENT_UPDATE", .update), ("FOLDER_GRANT_CHANGED", .changed),
+            ("FOLDER_GRANT_OFFLINE", .offline), ("VERSION_CONFLICT", .conflict), ("expired", nil)
+        ]
+        for (mode, issue) in cases {
+            let choice = mode == "denied" ? "cancel" : "confirm"
+            let row = try message(standalone: choice == "confirm")
+            let state = try await fixture(row)
+            var posts = 0, reads = 0
+            MockProtocol.respond = { request in
+                if request.url?.path == "/api/me" { reads += 1; return (503, Data()) }
+                XCTAssertEqual(request.httpMethod, "POST")
+                XCTAssertEqual(request.url?.path, "/api/v1/sessions/s/workspace-action")
+                posts += 1
+                let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: body(request)) as? NSDictionary)
+                XCTAssertEqual(fields, ["task_id": "task", "activity_id": "decision", "proposal_id": "proposal",
+                                        "expected_version": 7, "choice": choice] as NSDictionary)
+                if mode == "timeout" { throw URLError(.timedOut) }
+                return (["confirmed", "denied"].contains(mode) ? 200 : 409, MockProtocol.json(["session_id": "s", "proposal_id": "proposal",
+                        "text": "No folders added.", "status": mode, "code": mode]))
+            }
+            try await submit(row, state, choice: choice)
+            try await submit(row, state, choice: choice)
+            XCTAssertEqual(posts, 1, mode)
+            XCTAssertEqual(reads, 1, mode)
+            XCTAssertTrue(state.workspaceActionsInFlight.isEmpty)
+            XCTAssertEqual(state.folderGrantIssues["proposal:7"], issue)
+            if ["confirmed", "denied", "expired", "failed"].contains(mode) {
+                XCTAssertEqual(state.conversations.first?.messages.first?.card_status, mode == "failed" ? "confirmed" : mode)
+            }
+        }
+        let state = try await fixture(message())
+        let event = try JSONDecoder().decode(WorkspaceEvent.self, from: MockProtocol.json([
+            "type": "question.updated", "event_id": "event", "resource_type": "session", "resource_id": "s",
+            "user_id": "fixture", "occurred_at": "", "payload": ["task_id": "task", "activity_id": "decision", "status": "denied"]]))
+        await state.receiveWorkspaceEvent(event)
+        XCTAssertEqual(state.conversations.first?.messages.first?.card_status, "denied")
+        try await state.applySnapshot(state.workspace)
+        XCTAssertEqual(state.conversations.first?.messages.first?.card_status, "denied")
+    }
+
+    func testConflictReadbackSupersedesLocalError() async throws {
+        let row = try message()
+        let state = try await fixture(row)
+        var denied = row
+        denied.card_status = "denied"
+        let wire = try JSONSerialization.jsonObject(with: JSONEncoder().encode(denied))
+        let response = HostExample.workspace(["bots": [["id": HostExample.bot]], "nodes": [[String: Any]](),
+            "sessions": [["id": "s", "bot_id": HostExample.bot, "messages": [wire]]], "tasks": [], "skills": [], "workers": []])
+        var posts = 0
+        MockProtocol.respond = { request in
+            switch request.url?.path {
+            case "/api/v1/sessions/s/workspace-action":
+                posts += 1
+                return (409, MockProtocol.json(["error": "decision no longer active"]))
+            case "/api/me": return (200, MockProtocol.json(["subject": "fixture", "user_id": "fixture"]))
+            case "/api/v1/nodes/register-device": return (201, Data())
+            case "/api/v1/transfers": return (200, MockProtocol.json([]))
+            case "/api/v1/workspace": return (200, response)
+            default: XCTFail("Unexpected request"); return (500, Data())
+            }
+        }
+        defer { MockProtocol.respond = nil }
+        try await submit(row, state)
+        try await submit(row, state)
+        XCTAssertEqual(posts, 1)
+        XCTAssertEqual(state.conversations.first?.messages.first?.card_status, "denied")
+        XCTAssertTrue(state.folderGrantIssues.isEmpty)
+    }
+
+    func testCardAppearance() async throws {
+        if !UIApplication.shared.connectedScenes.contains(where: { $0.activationState == .foregroundActive }) {
+            let active = expectation(forNotification: UIScene.didActivateNotification, object: nil)
+            await fulfillment(of: [active], timeout: 15)
+        }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previous = scene.windows.first { $0.isKeyWindow }
+        let window = UIWindow(windowScene: scene)
+        defer { window.isHidden = true; previous?.makeKeyAndVisible() }
+        let tablet = UIDevice.current.userInterfaceIdiom == .pad
+        let triple = ["/Projects/Pai  Lab", "/Studio/[Notes](ReadMe)", #"D:\Projects\Source"#]
+        let batch = (1...20).map { index in
+            let prefix = "/Projects/Group \(index)/"
+            return prefix + String(repeating: "LongName/", count: 224) + "END-\(index)"
+        }
+        func transcript(in view: UIView) -> UIScrollView? {
+            if let scroll = view as? UIScrollView, scroll.contentSize.height > window.bounds.height { return scroll }
+            for child in view.subviews {
+                if let scroll = transcript(in: child) { return scroll }
+            }
+            return nil
+        }
+        func capture(_ name: String) {
+            let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                XCTAssertTrue(window.drawHierarchy(in: window.bounds, afterScreenUpdates: true))
+            }
+            let attachment = XCTAttachment(image: image, quality: .original)
+            attachment.name = "766-\(tablet ? "iPad" : "iPhone")-\(name)"
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+        for (index, name) in ["single", "three", "long", "twenty", "confirmed", "denied", "expired", "conflict", "failed"].enumerated() {
+            let dark = !index.isMultiple(of: 2)
+            let paths = name == "twenty" ? batch : name == "three" ? triple : name == "long" ? ["/START-" + String(repeating: "x", count: 2038) + "END"] : [triple[0]]
+            var row = try message(paths, reason: dark ? "Build the app and libraries together" : "联合构建应用和依赖库")
+            if ["confirmed", "denied", "failed"].contains(name) { row.card_status = name == "failed" ? "confirmed" : name }
+            if name == "expired" { row.question_card?.expires_at = Date.distantPast.ISO8601Format() }
+            let state = try await fixture(row)
+            XCTAssertNotNil(row.workspaceAction)
+            if name == "conflict" { state.folderGrantIssues["proposal:7"] = .conflict }
+            if name == "failed" { state.folderGrantIssues["proposal:7"] = .failed("未添加任何工作文件夹：目录不存在或不可访问。") }
+            state.preferences.language = dark ? .en : .zh
+            let chat = WorkspaceDetail(area: .bots, id: "bot", requestedSession: "s", showsBackButton: false)
+            let root = Group {
+                if tablet {
+                    NavigationSplitView(columnVisibility: .constant(.all)) {
+                        WorkspaceList(area: .bots, selected: "bot", selectedSession: "s")
+                    } detail: { chat }
+                    .navigationSplitViewStyle(.balanced)
+                } else { NavigationStack { chat } }
+            }
+            .environmentObject(state).environmentObject(state.preferences).environment(\.locale, state.preferences.locale)
+            .environment(\.dynamicTypeSize, name == "long" ? .accessibility1 : .large)
+            window.overrideUserInterfaceStyle = dark ? .dark : .light
+            window.rootViewController = UIHostingController(rootView: root)
+            window.makeKeyAndVisible()
+            try await Task.sleep(for: .milliseconds(500))
+            XCTAssertEqual(state.activeConversation, "s")
+            if name == "long" || name == "twenty" {
+                let scroll = try XCTUnwrap(transcript(in: window))
+                XCTAssertLessThanOrEqual(scroll.contentSize.width, scroll.bounds.width + 1)
+                let top = -scroll.adjustedContentInset.top
+                let bottom = scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom
+                for (edge, y) in [("end", bottom), ("start", top)] {
+                    scroll.setContentOffset(CGPoint(x: 0, y: y), animated: false)
+                    try await Task.sleep(for: .milliseconds(200))
+                    XCTAssertEqual(scroll.contentOffset.y, y, accuracy: 2)
+                    capture(name + "-" + edge)
+                }
+            } else { capture(name) }
+        }
+    }
+}
+
 final class ApprovalContractTests: XCTestCase {
     func testPartialPendingPagePreservesOlderNotifications() {
         let notices = (0...100).map { id in

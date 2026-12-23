@@ -2,7 +2,7 @@ import { type Collaboration, type DecisionRef, type Message, type Session, type 
 
 export function decisionRef(message: Message): Required<DecisionRef> | undefined {
   const card = message.question_card ?? message.execution_route;
-  if (!card?.task_id?.trim() || !message.message_id.trim() || card.activity_id !== message.message_id) return;
+  if (typeof card?.task_id!=="string" || !card.task_id.trim() || typeof message.message_id!=="string" || !message.message_id.trim() || card.activity_id !== message.message_id) return;
   return {task_id:card.task_id, activity_id:message.message_id};
 }
 

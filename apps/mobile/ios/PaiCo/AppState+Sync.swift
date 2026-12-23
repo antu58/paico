@@ -509,6 +509,8 @@ extension AppState {
             }
         }
         if accountSwitched {
+            workspaceActionsInFlight.removeAll()
+            folderGrantIssues.removeAll()
             conversations = []
             await userAvatarCache.clearAll()
             guard currentSession == session else { return }
@@ -580,11 +582,21 @@ extension AppState {
             next.contains { $0.botID == bot && $0.id == id && !$0.hasHistory && $0.closed_at == nil }
         }
         reconcileDrafts(next)
-        let oldRows = Dictionary(conversations.map { ($0.id, $0.messages) }, uniquingKeysWith: { first, _ in first })
+        let previous = Dictionary(conversations.map { ($0.id, $0.history) }, uniquingKeysWith: { first, _ in first })
         for i in next.indices {
             let id = next[i].id
             if fresh.sessionChanges?.contains(id) != false {
-                next[i].messages = next[i].messages.mergingResources(from: oldRows[id] ?? [])
+                let history = previous[id]
+                var messages = next[i].messages.mergingResources(from: history?.messages ?? [])
+                // A snapshot started before question.updated cannot reopen a settled grant.
+                for index in messages.indices where messages[index].question_card?.workspace_action?.folderGrant == true {
+                    let incoming = messages[index]
+                    if incoming.settledCardStatus == nil, let old = history?.byID[incoming.id],
+                       old.question_card?.grantKey == incoming.question_card?.grantKey, let status = old.settledCardStatus {
+                        messages[index].card_status = status
+                    }
+                }
+                next[i].messages = messages
             }
             // A start may have arrived while the delta request was in flight.
             // Preserve that observed turn, never infer it from background status.

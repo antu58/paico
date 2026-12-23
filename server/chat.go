@@ -72,7 +72,7 @@ func (a *app) handleTool(w http.ResponseWriter, r *http.Request, call callContex
 		ctx, tool, i = a.authorizeAction(ctx, call, i)
 		if tool != "create_pai" { // Pai creation consumes approval in its insert transaction.
 			approvedDestination = consumeApproval(ctx, a.db, call, envelope, r)
-			if tool != "trigger_update" { // Restart only the exact device ID, never a matching alias.
+			if tool != "trigger_update" && tool != "request_folder_grant" { // Require the exact device ID, never a matching alias.
 				resolveActionTarget(ctx, a.db, call, i)
 			}
 		}
@@ -93,7 +93,7 @@ func (a *app) handleTool(w http.ResponseWriter, r *http.Request, call callContex
 		i["task_id"] = mustJSON(call.SourceTaskID)
 	}
 	switch tool {
-	case "send_to_bot", "dispatch_worker", "run_on_node", "create_task", "ask_task", "export_secret_card", "create_skill", "create_mcp_server", "create_pai", "reference_files", "publish_artifact", "propose_transfer", "trigger_update":
+	case "send_to_bot", "dispatch_worker", "run_on_node", "create_task", "ask_task", "export_secret_card", "create_skill", "create_mcp_server", "create_pai", "reference_files", "publish_artifact", "propose_transfer", "trigger_update", "request_folder_grant":
 		name := tool
 		if name == "run_on_node" {
 			name = "dispatch_worker"
@@ -217,6 +217,8 @@ func (a *app) handleTool(w http.ResponseWriter, r *http.Request, call callContex
 		a.secretAction(ctx, w, call, tool, i)
 	case "list_secrets":
 		jsonOut(w, 200, many(ctx, a.db, "SELECT s.handle,s.kind,s.description"+grantedSecrets+" ORDER BY s.handle", p.UserID, bot))
+	case "request_folder_grant":
+		jsonOut(w, 202, a.requestFolderGrant(ctx, call, i))
 	case "trigger_update":
 		require(modelAction && pass.direct, 403, "direct owner request required")
 		jsonOut(w, 202, a.triggerUpdate(ctx, call, i.str("node_id")))

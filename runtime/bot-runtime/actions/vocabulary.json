@@ -4,6 +4,7 @@
   "target_worker_id": "target_activity",
   "default_worker_engine": "default_engine",
   "worker_receipt": "my_device_result",
+  "request_folder_grant": "working_folders.request_grant",
   "dispatch_worker": "send_card",
   "worker_status": "device_status",
   "workers": "activities",

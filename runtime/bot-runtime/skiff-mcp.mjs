@@ -84,6 +84,7 @@ export function allowedTools(grant){
 }
 
 const domains={
+  working_folders:"工作文件夹 工作目录 文件夹授权 working_folder folder directory",
   skills:"技能 推荐 skill",mcp_servers:"MCP 服务 server",
   memory:"记忆 笔记 长期 偏好 memory facts notes",tasks:"任务 计划 task plan",admissions:"外部 请求 准入 批准 审批 external approval",
   secrets:"密钥 密码 代号 凭据 交接 secret password credential handle",devices:"设备 电脑 引擎 device agent engine",pais:"派派 成员 pai",
@@ -95,6 +96,7 @@ const aliases={
   mount:"挂载 绑定",unmount:"卸载 解绑",install_recommended:"安装 install",list_recommended:"推荐 recommended",
   files:"引用 下载 预览 reference download preview",artifact:"作品 图表 设计稿 原型 网页 chart html svg mockup",transfer:"传输 复制 移动 copy move",
   ask:"提问 决策 选择 decision approval",request:"申请 执行 admission",index:"索引 热层 核实 全量 MEMORY.md",
+  request_grant:"授权 grant",
   trigger_update:"更新 升级 重启 update upgrade restart",
   list:"列表 查找 查看 查询 find",update:"更新 修改 笔记 编辑 edit",create:"创建 新建 add",delete:"删除 移除 remove",
   use:"使用 执行 run execute",send:"发送 委托 通知 delegate notify",reply:"答复 回复 respond",
@@ -614,7 +616,7 @@ export async function startSkiffMCP({handoffMs=35000,callback=process.env.SKIFF_
         headers["X-Skiff-Approval"]=proof.approval_id;
         headers["X-Skiff-Item"]=proof.item_digest;
       }
-      if(["send_to_bot","dispatch_worker","create_task","ask_task","export_secret_card","create_pai","create_skill","create_mcp_server","reference_files","propose_transfer","publish_artifact","trigger_update"].includes(name)){
+      if(["send_to_bot","dispatch_worker","create_task","ask_task","export_secret_card","create_pai","create_skill","create_mcp_server","reference_files","propose_transfer","publish_artifact","trigger_update","request_folder_grant"].includes(name)){
         // Core scopes this typed RPC identity to its trusted source message.
         if(!(typeof id==="string"&&id.length>0&&id.length<=256)&&!Number.isSafeInteger(id))
           return rejectTool(400,"HTTP 400: Missing tool operation ID");
@@ -632,7 +634,7 @@ export async function startSkiffMCP({handoffMs=35000,callback=process.env.SKIFF_
         "tasks.list","tasks.create","tasks.update","tasks.read_report"].includes(action);
       const result=await responseText(response,redact,preserveTaskPaths,workbench&&name==="search_workspace",preserveMemory,name==="call_mcp_tool",name==="dispatch_worker");
       const closedSchedule=scope.rootOrigin==="schedule"&&action==="tasks.update"&&args.status==="done";
-      if(response.ok&&!result.isError&&(closedSchedule||["ask_task","send_to_bot","dispatch_worker","reply_collaboration","export_secret_card","reference_files","propose_transfer","publish_artifact","trigger_update"].includes(name)))turn.committedCard=true;
+      if(response.ok&&!result.isError&&(closedSchedule||["ask_task","send_to_bot","dispatch_worker","reply_collaboration","export_secret_card","reference_files","propose_transfer","publish_artifact","trigger_update","request_folder_grant"].includes(name)))turn.committedCard=true;
       if(name==="dispatch_worker"&&response.status===202&&!result.isError){
         const data=JSON.parse(result.content[0].text.replace(/^HTTP 202: /,""));
         if(data.accepted===true && data.activity){

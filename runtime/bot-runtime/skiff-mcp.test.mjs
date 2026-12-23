@@ -392,8 +392,19 @@ test("owner skill and MCP contracts keep grants separate and credentials write-o
   assert.ok(!authorizeTool(complete,"use_action",{action:"pais.create",input:{name:"A",summary:"B",persona:"C",project_code:"P-001"}}));
 });
 
+test("working folders: one owner card request, bounded batch, no write or approval fields",()=>{
+  const action="working_folders.request_grant";
+  const use=(paths,extra={})=>authorizeTool(complete,"use_action",{action,input:{reason:"编译",paths,...extra}});
+  assert.equal(findActions(complete,"申请工作文件夹授权").actions[0].action,action);
+  assert.ok(use(["/src/a"]));
+  assert.ok(use(["/src/a","/src/b","/src/c"],{node_id:"desk"}));
+  for(const paths of [[],[""],[1],Array(21).fill("/src")])assert.ok(!use(paths));
+  assert.ok(!use(["/src"],{confirm:true}));
+  assert.ok(!authorizeTool({allowed_tools:["lookup_nodes"]},"use_action",{action,input:{paths:["/src"],reason:"build"}}));
+});
+
 test("all registered actions are discoverable with one grant and closed input, without siblings",()=>{
-  assert.equal(Object.keys(catalog).length,39);
+  assert.equal(Object.keys(catalog).length,40);
   for(const [action,op] of Object.entries(catalog)){
     if(op.direct)continue;
     const grant={permission:op.upkeep?"memory_upkeep":"plain_chat",allowed_tools:[op.backend==="send_card"?"dispatch_worker":op.backend]};

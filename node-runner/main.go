@@ -154,21 +154,7 @@ func inside(root, path string) bool {
 	return err == nil && (rel == "." || (!strings.HasPrefix(rel, ".."+string(filepath.Separator)) && rel != ".."))
 }
 func protectedTaskPath(path string) bool {
-	normalized := strings.ToLower(filepath.ToSlash(path))
-	parts := strings.Split(normalized, "/")
-	for _, part := range parts {
-		switch strings.TrimRight(part, " .") {
-		case ".git", ".ssh", ".aws", ".gnupg", ".azure", ".kube", ".docker", ".cargo", ".gem", ".config", ".pi", ".codex", ".claude", ".gemini", ".kimi-code", ".qwen", ".opencode", ".antigravity", ".password-store":
-			return true
-		}
-	}
-	normalized = "/" + strings.Join(parts, "/") + "/"
-	for _, protected := range []string{"/.config/gh/", "/.config/gcloud/", "/library/keychains/", "/.local/share/keyrings/"} {
-		if strings.Contains(normalized, protected) {
-			return true
-		}
-	}
-	return false
+	return protocol.ProtectedTaskPath(filepath.ToSlash(path))
 }
 func unsafeRepo(c config, path string) bool {
 	return filepath.Dir(path) == path || inside(path, c.StateDir) || inside(c.StateDir, path) ||
@@ -1620,13 +1606,14 @@ func connectWithTokens(ctx context.Context, c config, tokens *tokenSource, sampl
 	registration.ChatUploads = registration.MessageResources
 	registration.ProbeAgentsSupported = c.shared == nil
 	registration.ManagedCLISupported = c.toolbox != nil
+	registration.FolderGrantSupported = c.shared == nil && c.folders != nil
 	registration.UserCLISupported = c.shared != nil
 	registration.PiWorkerSupported = c.shared != nil && c.shared.box != nil && c.shared.box.manager.piWorker
 	client, m, err := host.Dial(ctx, c.Server, token, registration)
 	if err != nil {
 		return err
 	}
-	conn := &connection{Connection: client, starts: &tokens.starts, discovery: c.discovery, secretKey: key, progress: m.WorkerProgress, workerUsage: m.SupportsWorkerUsage}
+	conn := &connection{Connection: client, generation: m.ConnectionID, starts: &tokens.starts, discovery: c.discovery, secretKey: key, progress: m.WorkerProgress, workerUsage: m.SupportsWorkerUsage}
 	tokens.registered.Store(true)
 	log.Printf("registered device %s (%s)", c.NodeID, strings.Join(names, ", "))
 	child, cancel := context.WithCancel(ctx)
@@ -1677,7 +1664,6 @@ func connectWithTokens(ctx context.Context, c config, tokens *tokenSource, sampl
 		defer kernel.Close()
 	}
 	if registration.SelfUpdate && validID.MatchString(generation) {
-		conn.generation = generation
 		tokens.updater.Store(conn)
 		fmt.Println("SKIFF_UPDATE registered", generation)
 		defer func() {

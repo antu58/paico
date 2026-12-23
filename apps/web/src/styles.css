@@ -3385,7 +3385,7 @@ dialog.device-terminal-dialog { width:min(860px,calc(100vw - 28px)); }
 .working-folders .section-heading { column-gap:10px; }
 .working-folders .section-heading .secondary { margin-left:auto; }
 .working-folder { display:flex; align-items:center; gap:10px; margin-top:12px; }
-.working-folder > div { flex:1; min-width:0; overflow-wrap:anywhere; }
+.working-folder > div { white-space:break-spaces; flex:1; min-width:0; overflow-wrap:anywhere; }
 .working-folder > svg { color:var(--muted); }
 .working-folder strong { font-weight:550; }
 .working-folder .muted { user-select:text; font-size:12px; }
@@ -4432,6 +4432,17 @@ button.structured-task-link:hover { background:var(--hover); }
 .workspace-action-card .worker-decision-actions .secondary { color:var(--ink-muted); background:var(--subtle-fill); }
 .message-content .worker-card { border:0; background:var(--chat-card); }
 .worker-card .activity-toggle { min-height:52px; }
+.folder-grant { overflow-wrap:anywhere; line-height:1.55; }
+.folder-grant bdi { white-space:break-spaces; }
+.folder-grant dt, .folder-grant li::marker { color:var(--muted); }
+.folder-grant dl { display:grid; grid-template-columns:auto minmax(0,1fr); gap:4px 14px; margin:0; }
+.folder-grant dd { margin:0; }
+.folder-grant ol { list-style:decimal; margin:6px 0 0; padding-inline-start:2.2em; }
+.folder-grant li { font-family:ui-monospace,monospace; }
+.folder-grant li + li { margin-top:6px; }
+.message-content .folder-grant .worker-decision-actions { justify-content:flex-end; }
+.folder-grant .worker-decision-actions button { min-height:44px; }
+.folder-grant .worker-decision-actions .secondary { background:transparent; }
 .workspace-action-card .worker-decision-body:empty { display: none; }
 .workspace-action-card .worker-decision-body { overflow-wrap:anywhere; }
 .workspace-action-card .worker-decision-body > p + p { margin-top: 4px; }

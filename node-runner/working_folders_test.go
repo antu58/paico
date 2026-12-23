@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -153,6 +154,95 @@ func TestWorkingFoldersBoundaries(t *testing.T) {
 	req.Path = filepath.Join(f.repo, "sibling.txt")
 	if code := d.resourceSource(protocol.Message{Resource: req}, &out); code != "ACCESS_REVOKED" {
 		t.Fatal(code)
+	}
+}
+
+func TestWorkingFolderGrantRPC(t *testing.T) {
+	f := newProjectFixture(t)
+	c := f.c
+	c.DeviceType, c.NodeID, c.UserID = "server", "desk", strings.Repeat("a", 32)
+	if err := c.loadFolders(); err != nil {
+		t.Fatal(err)
+	}
+	conn, frames := workerSocket(t)
+	conn.generation = strings.Repeat("b", 32)
+	d := newDeviceOperations(t.Context(), c, "", conn)
+	defer d.wg.Wait()
+	dirs := []string{f.repo, testDir(t, filepath.Join(f.home, "two")), testDir(t, filepath.Join(f.home, "three"))}
+	encode := func(paths []string, expiry time.Time) json.RawMessage {
+		b, err := json.Marshal(protocol.FolderGrant{Paths: paths, ExpiresAt: expiry})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	expiry := time.Now().Add(30 * time.Second)
+	m := protocol.Message{Type: protocol.GrantFolders, ConnectionID: conn.generation, NodeID: c.NodeID, UserID: c.UserID, DecisionID: strings.Repeat("c", 32), RequestID: strings.Repeat("d", 32), Payload: encode(dirs, expiry)}
+	for _, bad := range []func(*protocol.Message){
+		func(r *protocol.Message) { r.NodeID = "other" }, func(r *protocol.Message) { r.UserID = "other" }, func(r *protocol.Message) { r.ConnectionID = "old" }, func(r *protocol.Message) { r.Payload = encode(dirs, time.Now().Add(-time.Minute)) },
+	} {
+		r := m
+		bad(&r)
+		d.handle(r)
+	}
+	d.wg.Wait()
+	if len(c.folders.list()) != 0 || len(frames) > 0 {
+		t.Fatal("unbound grant")
+	}
+	send := func(r protocol.Message, want string) protocol.FolderGrantResult {
+		t.Helper()
+		d.handle(r)
+		d.wg.Wait()
+		select {
+		case reply := <-frames:
+			var result protocol.FolderGrantResult
+			if reply.Type != protocol.GrantFoldersResult || reply.DecisionID != r.DecisionID || reply.Error != want || json.Unmarshal(reply.Payload, &result) != nil {
+				t.Fatal(reply.Error)
+			}
+			return result
+		case <-time.After(3 * time.Second):
+			t.Fatal("no receipt")
+		}
+		return protocol.FolderGrantResult{}
+	}
+	alias := filepath.Join(f.home, "alias")
+	if err := os.Symlink(dirs[1], alias); err != nil {
+		t.Fatal(err)
+	}
+	for n, item := range []struct{ path, code string }{{alias, "symlink"}, {filepath.Join(f.home, "missing"), "not_directory"}, {f.c.StateDir, protocol.GrantRequired}, {f.home, protocol.GrantRequired}} {
+		r := m
+		r.DecisionID = strings.Repeat(string(rune('0'+n)), 32)
+		r.Payload = encode([]string{f.repo, item.path}, expiry)
+		result := send(r, item.code)
+		if len(result.Added) > 0 || result.FailedPath != item.path || len(c.folders.list()) != 0 {
+			t.Fatal("partial grant")
+		}
+	}
+	if result := send(m, ""); !slices.Equal(result.Added, dirs) {
+		t.Fatal("missing batch")
+	}
+	generation := c.grant(f.repo)
+	twice := m
+	twice.DecisionID = strings.Repeat("e", 32)
+	if result := send(twice, ""); len(result.Added) != 0 || generation == "" || generation != c.grant(f.repo) {
+		t.Fatal("duplicate grant")
+	}
+	var heartbeat protocol.Message
+	c.projectFolders(&heartbeat)
+	if !slices.Equal(heartbeat.Metrics.WorkingFolders, dirs) {
+		t.Fatal("missing server projection")
+	}
+	restored := c
+	if err := restored.loadFolders(); err != nil || !slices.Equal(restored.folders.list(), dirs) {
+		t.Fatal("not persisted", err)
+	}
+	if err := c.changeFolders(nil, f.repo); err != nil {
+		t.Fatal(err)
+	}
+	d.handle(m)
+	d.wg.Wait()
+	if c.grant(f.repo) != "" {
+		t.Fatal("replay restored revoked root")
 	}
 }
 

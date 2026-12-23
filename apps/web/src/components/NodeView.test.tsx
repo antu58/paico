@@ -128,6 +128,35 @@ it("working folders: native-only edits, embedded summary and account isolation",
  expect(list).toHaveBeenLastCalledWith("b");
 });
 
+it("working folders: coalesces snapshots during edits and drops stale reads after a switch", async()=>{
+ let finish!:(paths:string[])=>void;
+ const deferred=()=>new Promise<string[]>(resolve=>{finish=resolve;});
+ const list=vi.fn(async()=>["/live"]).mockImplementationOnce(deferred);
+ const add=vi.fn(deferred);
+ bridge.desktop={isDesktop:true,workingFoldersList:list,workingFoldersAdd:add,workingFoldersRemove:vi.fn()} as unknown as DesktopBridge;
+ const draw=(folders?:string[],userId="owner",node="a")=>act(async()=>root.render(
+   <WorkingFoldersPanel key={node} lang="en" userId={userId} local folders={folders}/>));
+ await draw();await draw([]);await draw(["/one"]);await draw(["/two"]);await draw(["/two"]);
+ expect(list).toHaveBeenCalledTimes(1);
+ await act(async()=>finish(["/stale"]));
+ expect(list).toHaveBeenCalledTimes(2);
+ expect(host.textContent).toContain("/live");
+ await draw(["/two"]);
+ await act(async()=>host.querySelector<HTMLButtonElement>(".working-folders .secondary")!.click());
+ await draw(["/three"]);await draw();
+ expect(list).toHaveBeenCalledTimes(2);
+ list.mockResolvedValueOnce([]);
+ await act(async()=>finish(["/edited"]));
+ expect(list).toHaveBeenCalledTimes(3);
+ expect(host.querySelector(".working-folder")).toBeNull();
+ list.mockImplementationOnce(deferred);
+ await draw(["/new"]);
+ await draw(undefined,"other","b");
+ await act(async()=>finish(["/stale"]));
+ expect(host.textContent).not.toContain("/stale");
+ expect(list).toHaveBeenLastCalledWith("other");
+});
+
 it("692 only lists on the local Mac and never infers child folder access",async()=>{
  const {previewSeed}=await import("../api/seed");const seed=previewSeed();
  const mac=seed.nodes.find(n=>n.device_type==="desktop")!;

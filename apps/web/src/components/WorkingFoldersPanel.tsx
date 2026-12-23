@@ -3,6 +3,10 @@ import { Folder, Plus } from "lucide-react";
 import { DeviceSectionHelp } from "./AgentHelp";
 import { desktop } from "../desktop";
 
+// Host confirmation can remount the panel while the native picker is open.
+// Share only the outstanding edit, never its paths, with the next mount.
+const editing = new Map<string,Promise<string[]>>();
+
 export type WorkingFoldersPanelProps = {
   lang: "zh" | "en";
   userId: string;
@@ -27,16 +31,42 @@ function FolderList({lang, userId, local, folders, embedded, onStateChange}: Wor
   notify.current = onStateChange;
   useEffect(() => { notify.current?.({count:rows.length, loading}); }, [rows.length, loading]);
 
+  // Serialize IPC reads with the native picker and removals. A change during
+  // either needs one trailing read, even when the latest snapshot is empty.
+  const busy = useRef(false);
+  const dirty = useRef(false);
+  const snapshot = JSON.stringify(folders ?? []);
   async function run(action: "list" | "add" | "remove", path?: string) {
+    if (action !== "list" && editing.has(userId)) return;
+    if (busy.current) {
+      if (action === "list") dirty.current = true;
+      return;
+    }
+    busy.current = true;
     setLoading(true);
     setError(false);
     try {
-      setPaths(await (action === "list" ? desktop!.workingFoldersList!(userId) : action === "add"
-        ? desktop!.workingFoldersAdd!(userId) : desktop!.workingFoldersRemove!(userId, path!)));
+      const edit = editing.get(userId);
+      if (edit) await edit.catch(()=>{});
+      const request = action === "list" ? desktop!.workingFoldersList!(userId) : action === "add"
+        ? desktop!.workingFoldersAdd!(userId) : desktop!.workingFoldersRemove!(userId, path!);
+      if (action !== "list") editing.set(userId,request);
+      const result = await request;
+      if (!dirty.current) setPaths(result);
     } catch { setError(true); }
-    finally { setLoading(false); }
+    finally {
+      if (action !== "list") editing.delete(userId);
+      busy.current = false;
+      if (dirty.current) {
+        dirty.current = false;
+        void run("list");
+      } else setLoading(false);
+    }
   }
-  useEffect(() => { if (editable) void run("list"); }, [editable]);
+  useEffect(() => {
+    if (editable) void run("list");
+    return () => { dirty.current = false; };
+  }, [editable, snapshot]);
 
   return <section className={embedded ? "working-folders" : "working-folders section"} aria-busy={loading}>
     <div className="section-heading">

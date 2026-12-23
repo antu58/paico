@@ -364,7 +364,7 @@ final class PreviewRepository: WorkspaceRepository {
 
     func answerWorkspace(_ state: AppState, sessionID: String, message: ChatMessage, action: WorkspaceAction, choice: String) async throws {
         let (_, current, _) = try pending(state, sessionID, message.decisionFields([:]), kind: "workspace-action")
-        guard current.workspaceAction == action else { throw SkiffError.invalidInput }
+        guard !action.folderGrant, current.workspaceAction == action else { throw SkiffError.invalidInput }
         if choice == "confirm" {
             switch action.action {
             case "disable_device_agent":

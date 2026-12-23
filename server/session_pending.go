@@ -69,12 +69,16 @@ func insertDecision(ctx context.Context, t *sql.Tx, user, session, turn, task, a
 
 // Lock the exact payload and session in the transaction that applies it.
 func lockProposal(ctx context.Context, t *sql.Tx, user, session, kind string, i input, dest any) {
+	version := int64(1)
+	if i["expected_version"] != nil {
+		version = i.integer("expected_version")
+	}
 	var raw []byte
 	err := t.QueryRowContext(ctx, `SELECT d.payload_json->'proposal' FROM decisions d JOIN bot_sessions s ON (s.user_id,s.id)=(d.user_id,d.session_id)
      JOIN items i ON (i.user_id,i.id,i.epoch)=(d.user_id,d.task_id,d.task_epoch)
      WHERE d.user_id=$1 AND s.id=$2 AND s.active_turn_id IS NULL AND s.deleting_at IS NULL
-     AND d.id=$3 AND d.task_id=$4 AND d.kind=$5 AND d.status='pending' AND i.status IN `+taskActive+`
-     AND (d.expires_at IS NULL OR d.expires_at>clock_timestamp()) AND d.payload_json->'proposal'<>'null'::jsonb FOR UPDATE OF s,d,i`, user, session, safeID(i.str("activity_id")), safeID(i.str("task_id")), kind).Scan(&raw)
+     AND d.id=$3 AND d.task_id=$4 AND d.kind=$5 AND d.status='pending' AND d.revision=$6 AND i.status IN `+taskActive+`
+     AND (d.expires_at IS NULL OR d.expires_at>clock_timestamp()) AND d.payload_json->'proposal'<>'null'::jsonb FOR UPDATE OF s,d,i`, user, session, safeID(i.str("activity_id")), safeID(i.str("task_id")), kind, version).Scan(&raw)
 	require(err != sql.ErrNoRows, 409, "decision no longer active")
 	must(err)
 	if dest != nil {

@@ -213,7 +213,7 @@ class HttpTransport(private val gateway: Gateway) : Transport {
             val contentType = headers.entries.firstOrNull { it.key.equals("Content-Type", true) }?.value?.toMediaTypeOrNull()
             val payload = when {
                 // OkHttp may replay a 503 with Retry-After: 0 even when connection retries are off.
-                body != null && (path.endsWith("/chat") || path.startsWith("/api/v1/message-resources/")) -> object : okhttp3.RequestBody() {
+                body != null && (path.endsWith("/chat") || path.endsWith("/workspace-action") || path.startsWith("/api/v1/message-resources/")) -> object : okhttp3.RequestBody() {
                     override fun contentType() = contentType
                     override fun contentLength() = body.toByteArray().size.toLong()
                     override fun writeTo(sink: okio.BufferedSink) { sink.writeUtf8(body) }
@@ -646,7 +646,7 @@ class AuthClient(val gateway: Gateway, private val store: SessionStore, transpor
         val hostRequest = memoryRead || path == "/api/v1/bots/first" || path.startsWith("/api/v1/workspace")
         val defaultModel = method == "PATCH" && path.startsWith("/api/v1/nodes/") &&
             (body?.has("default_chat_model") == true || body?.has("default_worker_model") == true)
-        val owner = if (path.nodeMaintenance() || preference || hostRequest || defaultModel) ownerGeneration else null
+        val owner = if (path.nodeMaintenance() || preference || hostRequest || defaultModel || path.endsWith("/workspace-action")) ownerGeneration else null
         val result = apiRequest(path, method, body, owner)
         if (hostRequest && owner != ownerGeneration) throw SessionExpired()
         return result
