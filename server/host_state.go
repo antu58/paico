@@ -18,6 +18,8 @@ type hostFacts struct {
 	Owned, TrustedCloud, Online, RuntimeReady             bool
 	ConfiguredAt                                          time.Time
 	Capabilities                                          hostCapabilities
+	DefaultChatModel, DefaultWorkerModel                  *protocol.ModelSelection
+	ManagedModels, ManagedReady                           bool
 	Agents                                                []hostAgent
 	Probes                                                []protocol.AgentProbeStatus
 }
@@ -70,6 +72,10 @@ func (h hostFacts) project() hostView {
 		return hostView{}
 	}
 	v := hostView{Attached: true, Configured: !h.ConfiguredAt.IsZero(), Revision: digest(string(mustJSON(h)))}
+	if h.ManagedModels && h.TrustedCloud {
+		v.Ready = h.Online && h.ConnectionID != "" && h.RuntimeReady && h.ManagedReady
+		return v
+	}
 	var disabled, enabled bool
 	for _, a := range h.Agents {
 		if physical && !protocol.ManagedCLI(a.Engine) || !physical && a.Engine != protocol.ManagedEngine {
@@ -80,11 +86,22 @@ func (h hostFacts) project() hostView {
 			continue
 		}
 		enabled = true
+		if h.DefaultChatModel != nil {
+			c := h.DefaultChatModel
+			if a.Engine == c.Engine && h.Capabilities.Chat && h.supports(*c, true) {
+				v.DefaultChatEngine = &c.Engine
+			}
+			continue
+		}
 		if !h.Capabilities.Chat || !h.usable(a) {
 			continue
 		}
 		current := v.DefaultChatEngine
-		if current == nil || a.Engine == h.DefaultWorkerEngine || *current != h.DefaultWorkerEngine && a.Engine < *current {
+		preferred := h.DefaultWorkerEngine
+		if h.DefaultWorkerModel != nil {
+			preferred = ""
+		}
+		if current == nil || a.Engine == preferred || *current != preferred && a.Engine < *current {
 			v.DefaultChatEngine = &a.Engine
 		}
 	}

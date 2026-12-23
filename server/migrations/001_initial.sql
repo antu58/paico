@@ -49,6 +49,9 @@ CREATE TABLE agent_nodes (
     connection_expires_at timestamptz,
     metrics jsonb,
     default_worker_engine text,
+    default_chat_model jsonb,
+    default_worker_model jsonb,
+    managed_models boolean NOT NULL DEFAULT false,
     agent_probes jsonb DEFAULT '[]'::jsonb NOT NULL,
     allowed_repos text[] DEFAULT '{}'::text[] NOT NULL,
     os_version text DEFAULT ''::text NOT NULL,
@@ -108,6 +111,8 @@ CREATE TABLE bots (
     host_node_id text NOT NULL,
     host_epoch bigint NOT NULL DEFAULT 1 CHECK (host_epoch>0),
     FOREIGN KEY (user_id,host_node_id) REFERENCES agent_nodes(user_id,id) ON DELETE NO ACTION,
+    chat_provider text NOT NULL DEFAULT '',
+    chat_speed text NOT NULL DEFAULT '',
     chat_engine text NOT NULL DEFAULT '' CHECK (chat_engine IN ('','codex','claude','agy','zcode','gemini','copilot','cursor','kimi','pi-agent')),
     chat_model text NOT NULL DEFAULT '',
     chat_thinking text NOT NULL DEFAULT '',
@@ -216,6 +221,8 @@ CREATE TABLE bot_sessions (
     updated_at timestamptz DEFAULT now() NOT NULL,
     active_turn_id text,
     deleting_at timestamptz,
+    chat_provider text NOT NULL DEFAULT '',
+    chat_speed text NOT NULL DEFAULT '',
     chat_engine text,
     chat_model text NOT NULL DEFAULT '',
     chat_thinking text NOT NULL DEFAULT '',
@@ -632,6 +639,8 @@ CREATE TABLE workers (
     updated_at timestamptz DEFAULT now() NOT NULL,
     model text DEFAULT ''::text NOT NULL,
     thinking text DEFAULT ''::text NOT NULL,
+    provider text NOT NULL DEFAULT '',
+    speed text NOT NULL DEFAULT '',
     session_id text,
     message_id text,
     pending_question_id text,
@@ -1067,7 +1076,7 @@ CREATE INDEX workers_session_status ON workers USING btree (user_id, session_id,
 CREATE FUNCTION clear_node_default_worker() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     IF TG_OP = 'DELETE' OR NEW.engine IS DISTINCT FROM OLD.engine OR NOT NEW.enabled THEN
-        UPDATE agent_nodes SET default_worker_engine=NULL
+        UPDATE agent_nodes SET default_worker_engine=NULL,default_worker_model=NULL
         WHERE user_id=OLD.user_id AND id=OLD.node_id AND default_worker_engine=OLD.engine;
     END IF;
     RETURN NULL;

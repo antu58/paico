@@ -226,6 +226,6 @@ func guardAgent(ctx context.Context, t *sql.Tx, user, node, key, engine string) 
 		panic(hostError{"ACTIVE_WORKERS_EXIST", node, false})
 	}
 	if key != "" {
-		exec(ctx, t, `UPDATE agent_nodes SET default_worker_engine=NULL WHERE user_id=$1 AND id=$2 AND default_worker_engine=$3`, user, node, engine)
+		exec(ctx, t, `UPDATE agent_nodes SET default_worker_engine=NULL,default_worker_model=NULL WHERE user_id=$1 AND id=$2 AND default_worker_engine=$3`, user, node, engine)
 	}
 }

@@ -18,16 +18,18 @@ async function receive() {
 
 function invocation(executable,script,turn) {
   if(!isAbsolute(executable)) throw new Error('unsupported adapter');
-  for(const value of [turn.model,turn.thinking]) {
-    if(value&&!/^[a-zA-Z0-9][a-zA-Z0-9_./:-]{0,127}$/.test(value)) throw new Error('invalid selection');
+  for(const value of [turn.provider,turn.model,turn.thinking,turn.speed]) {
+    if(value&&!/^[a-zA-Z0-9_][a-zA-Z0-9_./:@+-]{0,199}$/.test(value)) throw new Error('invalid selection');
   }
+  if(turn.speed&&turn.engine!=='codex')throw new Error('unsupported speed');
   const model=turn.model?['--model',turn.model]:[];
   if(turn.engine==='codex') {
     // read-only alone still exposes shell and view_image. Disable the
     // native handlers, not just their confirmation UI.
-    const off=['shell_tool','shell_snapshot','unified_exec','view_image','image_generation','goals','hooks','plugins','apps','memories','multi_agent','multi_agent_v2','js_repl'];
+    const off=['shell_tool','shell_snapshot','unified_exec','view_image','image_generation','goals','hooks','plugins','apps','memories','multi_agent','multi_agent_v2','js_repl','code_mode','code_mode_only','code_mode_host'];
     const args=['exec','--json','--ignore-user-config','--ignore-rules','--strict-config','--ephemeral','--skip-git-repo-check',
       '--sandbox','read-only','--config','approval_policy="never"','--web-search','disabled',...off.flatMap(k=>['--disable',k]),...model];
+    if(turn.speed)args.push('--config','service_tier='+JSON.stringify(turn.speed));
     if(turn.thinking) {
       const effort=turn.thinking==='off'?'none':turn.thinking==='max'?'xhigh':turn.thinking;
       args.push('--config','model_reasoning_effort='+JSON.stringify(effort));
@@ -36,7 +38,7 @@ function invocation(executable,script,turn) {
   }
   if(turn.engine==='pi-agent') {
     const src=process.env.PI_CODING_AGENT_DIR,dir=join(process.cwd(),'profile');
-    if(!isAbsolute(src)||turn.thinking)throw new Error('unsupported selection');
+    if(!isAbsolute(src))throw new Error('unsupported selection');
     mkdirSync(dir,{mode:0o700});
     // Pi also supports executable credential commands. Copy only static
     // provider data and the model selection, never packages or instructions.
@@ -53,7 +55,8 @@ function invocation(executable,script,turn) {
       writeFileSync(join(dir,name),JSON.stringify(config),{mode:0o600});
     }
     return {env:{...process.env,PI_CODING_AGENT_DIR:dir},args:['--mode','json','--print','--offline','--no-session',
-      '--no-tools','--no-extensions','--no-mcp','--no-skills','--no-prompt-templates','--no-context-files','--no-themes','--no-approve',...model]};
+      '--no-tools','--no-extensions','--no-mcp','--no-skills','--no-prompt-templates','--no-context-files','--no-themes','--no-approve',
+      ...(turn.provider?['--provider',turn.provider]:[]),...model,...(turn.thinking?['--thinking',turn.thinking]:[])]};
   }
   if(turn.engine==='gemini') {
     if(!isAbsolute(script)||turn.thinking)throw new Error('unsupported selection');
@@ -115,6 +118,8 @@ async function infer(executable,{args,...options},engine,prompt) {
           result={result:row.message.content.filter(b=>b.type==='text').map(b=>b.text).join('')};
         }
       } else if(engine==='codex') {
+        // Codex 0.180 reports the deliberately disabled code host as a diagnostic.
+        if(row.type==='item.completed'&&row.item?.type==='error'&&row.item.message==='Code Mode is unavailable because code-mode host is disabled. Code mode will fail closed; enable `features.code_mode_host` and install `codex-code-mode-host`.')continue;
         if(row.type==='turn.failed'||row.type==='error'||row.item&&!['agent_message','reasoning'].includes(row.item.type))throw new Error('native action');
         if(row.type==='item.completed'&&row.item?.type==='agent_message')result={result:row.item.text};
       } else {

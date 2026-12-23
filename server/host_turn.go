@@ -32,7 +32,7 @@ func (a *app) turnRoute(ctx context.Context, q querier, j *foregroundJob) (*host
 	var node string
 	var epoch int64
 	var c hostChat
-	must(q.QueryRowContext(ctx, `SELECT host_node_id,host_epoch,chat_engine,chat_model,chat_thinking FROM bots WHERE user_id=$1 AND id=$2 AND deleted_at IS NULL AND deleting_at IS NULL`, p.UserID, j.bot).Scan(&node, &epoch, &c.Engine, &c.Model, &c.Thinking))
+	must(q.QueryRowContext(ctx, `SELECT host_node_id,host_epoch,chat_engine,chat_model,chat_thinking,chat_provider,chat_speed FROM bots WHERE user_id=$1 AND id=$2 AND deleted_at IS NULL AND deleting_at IS NULL`, p.UserID, j.bot).Scan(&node, &epoch, &c.Engine, &c.Model, &c.Thinking, &c.Provider, &c.Speed))
 	h := a.hosts(ctx, q, p)[node]
 	s := h.storage(j.bot, epoch)
 	if s == "ready" {
@@ -41,8 +41,8 @@ func (a *app) turnRoute(ctx context.Context, q querier, j *foregroundJob) (*host
 	if s != "ready" {
 		return nil, hostError{hostCode(s), node, true}
 	}
-	e := protocol.TurnEngine{Engine: c.Engine, Model: c.Model, Thinking: c.Thinking, MessageID: j.messageID}
-	mustUnlessNoRows(q.QueryRowContext(ctx, `SELECT engine_generation+CASE WHEN chat_engine IS NOT NULL AND (chat_engine,chat_model,chat_thinking) IS DISTINCT FROM ($4,$5,$6) THEN 1 ELSE 0 END FROM bot_sessions WHERE user_id=$1 AND bot_id=$2 AND id=$3`, p.UserID, j.bot, j.session, c.Engine, c.Model, c.Thinking).Scan(&e.EngineGeneration))
+	e := protocol.TurnEngine{Provider: c.Provider, Speed: c.Speed, Engine: c.Engine, Model: c.Model, Thinking: c.Thinking, MessageID: j.messageID}
+	mustUnlessNoRows(q.QueryRowContext(ctx, `SELECT engine_generation+CASE WHEN chat_engine IS NOT NULL AND (chat_engine,chat_model,chat_thinking,chat_provider,chat_speed) IS DISTINCT FROM ($4,$5,$6,$7,$8) THEN 1 ELSE 0 END FROM bot_sessions WHERE user_id=$1 AND bot_id=$2 AND id=$3`, p.UserID, j.bot, j.session, c.Engine, c.Model, c.Thinking, c.Provider, c.Speed).Scan(&e.EngineGeneration))
 	return &hostTurn{n: h.conn, frame: protocol.Message{ConnectionID: h.ConnectionID, BotID: j.bot, HostEpoch: epoch, SessionID: j.session, TurnID: j.turn}, offer: protocol.TurnOfferPayload{TurnEngine: e}}, hostError{node: node, send: true}
 }
 func (a *app) offerHost(ctx context.Context, j *foregroundJob, mode string) hostError {
@@ -126,7 +126,7 @@ func (a *app) activateHost(ctx context.Context, t *sql.Tx, j *foregroundJob) {
 	x := j.host
 	e := x.offer.TurnEngine
 	x.call = callContext{host: x, Actor: j.p, Session: j.session, Bot: j.bot, Turn: j.turn, SourceMessageID: j.messageID, Permission: "plain_chat", ChatEngine: e.Engine}
-	changed(ctx, t, `UPDATE bot_sessions SET status='running',active_turn_id=$3,active_host_connection_id=$4,active_turn_expires_at=clock_timestamp()+interval '10 minutes',chat_engine=$5,chat_model=$6,chat_thinking=$7,engine_generation=$8,needs_you=skiff_session_pending(id),updated_at=now() WHERE user_id=$1 AND id=$2 AND active_turn_id IS NULL`, j.p.UserID, j.session, j.turn, x.frame.ConnectionID, e.Engine, e.Model, e.Thinking, e.EngineGeneration)
+	changed(ctx, t, `UPDATE bot_sessions SET status='running',active_turn_id=$3,active_host_connection_id=$4,active_turn_expires_at=clock_timestamp()+interval '10 minutes',chat_engine=$5,chat_model=$6,chat_thinking=$7,engine_generation=$8,chat_provider=$9,chat_speed=$10,needs_you=skiff_session_pending(id),updated_at=now() WHERE user_id=$1 AND id=$2 AND active_turn_id IS NULL`, j.p.UserID, j.session, j.turn, x.frame.ConnectionID, e.Engine, e.Model, e.Thinking, e.EngineGeneration, e.Provider, e.Speed)
 }
 func (a *app) startHost(j *foregroundJob) {
 	x, p := j.host, j.p

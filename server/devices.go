@@ -206,6 +206,9 @@ func ownedDeviceType(ctx context.Context, q querier, p actor, node string) strin
 // Caller holds account lock.
 func (a *app) updateNodeTx(ctx context.Context, t *sql.Tx, p actor, node string, i input) {
 	deviceType := ownedDeviceType(ctx, t, p, node)
+	if i["default_chat_model"] != nil || i["default_worker_model"] != nil {
+		a.updateModels(ctx, t, p, node, i)
+	}
 	if i["default_worker_engine"] != nil {
 		requireUnmanaged(deviceType, node)
 	}
@@ -223,13 +226,13 @@ func (a *app) updateNodeTx(ctx context.Context, t *sql.Tx, p actor, node string,
 	}
 	engine := configString(i, "default_worker_engine")
 	if engine == "" {
-		exec(ctx, t, "UPDATE agent_nodes SET default_worker_engine=NULL WHERE user_id=$1 AND id=$2 AND default_worker_engine IS NOT NULL", p.UserID, node)
+		exec(ctx, t, "UPDATE agent_nodes SET default_worker_engine=NULL,default_worker_model=NULL WHERE user_id=$1 AND id=$2 AND default_worker_engine IS NOT NULL", p.UserID, node)
 		return
 	}
 	require(validAgentKind(engine), 400, "invalid default execution agent")
 	require(exists(ctx, t, `SELECT 1 FROM node_agents a JOIN agent_nodes n ON (a.user_id,a.node_id)=(n.user_id,n.id)
 		WHERE a.user_id=$1 AND a.node_id=$2 AND a.engine=$3 AND a.enabled AND n.supports_agents`, p.UserID, node, engine), 400, "default execution agent must be registered and enabled")
-	exec(ctx, t, "UPDATE agent_nodes SET default_worker_engine=$3 WHERE user_id=$1 AND id=$2 AND default_worker_engine IS DISTINCT FROM $3", p.UserID, node, engine)
+	exec(ctx, t, "UPDATE agent_nodes SET default_worker_engine=$3,default_worker_model=NULL WHERE user_id=$1 AND id=$2 AND default_worker_engine IS DISTINCT FROM $3", p.UserID, node, engine)
 }
 func (a *app) agentReady(ctx context.Context, q querier, user, node, engine string, enabled bool) bool {
 	if !enabled {
@@ -237,13 +240,14 @@ func (a *app) agentReady(ctx context.Context, q querier, user, node, engine stri
 	}
 	a.nodesMu.Lock()
 	n := a.nodes[nodeKey(user, node)]
+	ready := n != nil && n.engines[engine]
 	a.nodesMu.Unlock()
 	if n == nil || n.expiresAt.Load() <= time.Now().UnixNano() {
 		return false
 	}
 	if n.TrustedCloud {
-		return engine == protocol.ManagedEngine && exists(ctx, q, `SELECT FROM agent_nodes n JOIN node_agents a ON (n.user_id,n.id)=(a.user_id,a.node_id)
-			WHERE n.user_id=$1 AND n.id=$2 AND n.connection_id=$3 AND n.online AND n.device_type='cloud' AND a.engine='managed' AND a.enabled AND a.ready`, user, node, n.generation)
+		return engine == protocol.ManagedEngine && ready && exists(ctx, q, `SELECT FROM agent_nodes n
+ WHERE n.user_id=$1 AND n.id=$2 AND n.connection_id=$3 AND n.online AND n.device_type='cloud' AND (n.managed_models OR EXISTS (SELECT FROM node_agents a WHERE a.user_id=n.user_id AND a.node_id=n.id AND a.engine='managed' AND a.enabled AND a.ready))`, user, node, n.generation)
 	}
 	if !allowedEngine[engine] {
 		return false

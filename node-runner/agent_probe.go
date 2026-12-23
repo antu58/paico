@@ -180,6 +180,7 @@ type modelDiscovery struct {
 	names                         map[string]string
 	defaultModel, defaultThinking string
 	limit                         int
+	thinking, speeds              map[string][]string
 }
 
 func (d *modelDiscovery) modelLimit() int {
@@ -594,7 +595,7 @@ type boundedProbeOutput struct {
 }
 
 func (b *boundedProbeOutput) Write(p []byte) (int, error) {
-	if b.buf.Len()+len(p) > 128<<10 {
+	if b.buf.Len()+len(p) > 2<<20 {
 		b.truncated = true
 	} else if !b.truncated {
 		_, _ = b.buf.Write(p)
@@ -612,7 +613,7 @@ func probeResolvedAgent(ctx context.Context, e engine, name string, versions, lo
 	p.Found, p.Status = true, "unavailable"
 	home := progressFirst(e.home, managedHome())
 	root := func(parts ...string) string { return filepath.Join(append([]string{home}, parts...)...) }
-	var d modelDiscovery
+	d := modelDiscovery{thinking: map[string][]string{}, speeds: map[string][]string{}}
 	ready := false
 	switch name {
 	case "codex":
@@ -623,7 +624,7 @@ func probeResolvedAgent(ctx context.Context, e engine, name string, versions, lo
 		ready = len(probeJSONFile(filepath.Join(dir, "auth.json"))) > 0 || hasEnv("OPENAI_API_KEY")
 		cfg := probeTOML(filepath.Join(dir, "config.toml"))
 		d.defaultModel, d.defaultThinking = cfg["model"], cfg["model_reasoning_effort"]
-		d.addJSONModels(probeJSONFile(filepath.Join(dir, "models_cache.json"))["models"])
+		d.codexModels(probeJSONFile(filepath.Join(dir, "models_cache.json"))["models"])
 	case "claude":
 		login := probeJSONFile(root(".claude.json"))
 		account, _ := login["oauthAccount"].(map[string]any)
@@ -648,7 +649,13 @@ func probeResolvedAgent(ctx context.Context, e engine, name string, versions, lo
 		d.addJSONModels(cfg["models"])
 		d.addJSONModels(probeJSONFile(root(".gemini", "models.json"))["models"])
 		if ready && !localOnly && len(d.models) == 0 {
-			data := probeCommand(ctx, e.Executable, "models", "list", "--output-format", "json")
+			var data []byte
+			if e.managed != "" {
+				out, _ := managedCommand(ctx, e, "models", "list", "--output-format", "json")
+				data = []byte(out)
+			} else {
+				data = probeCommand(ctx, e.Executable, "models", "list", "--output-format", "json")
+			}
 			d.addJSONModels(probeJSON(data)["models"])
 			var rows []any
 			if json.Unmarshal(data, &rows) == nil {
@@ -683,40 +690,17 @@ func probeResolvedAgent(ctx context.Context, e engine, name string, versions, lo
 		}
 	case "pi-agent":
 		if e.managed != "" && !localOnly {
-			out, err := managedCommand(ctx, e, append(piFlags, "--list-models")...)
-			if err == nil {
-				for line := range strings.SplitSeq(out, "\n") {
-					f := strings.Fields(line)
-					if len(f) == 6 && (f[5] == "yes" || f[5] == "no") {
-						d.add(f[0] + "/" + f[1])
-					}
-				}
-				ready = len(d.models) > 0
-				cfg := probeJSONFile(root(".pi", "agent", "settings.json"))
-				if model := field(cfg, "defaultProvider") + "/" + field(cfg, "defaultModel"); slices.Contains(d.models, model) {
-					d.defaultModel = model
-				}
+			d.piModels(ctx, e)
+			ready = len(d.models) > 0
+			cfg := probeJSONFile(root(".pi", "agent", "settings.json"))
+			if model := field(cfg, "defaultProvider") + "/" + field(cfg, "defaultModel"); slices.Contains(d.models, model) {
+				d.defaultModel = model
 			}
+			d.defaultThinking = field(cfg, "defaultThinkingLevel")
 		}
 	case "opencode":
 		if e.managed != "" && !localOnly {
-			out, err := managedCommand(ctx, e, "auth", "list", "--standalone", "--format", "json")
-			var providers []struct {
-				ID          string
-				Connections []struct{ Type string }
-			}
-			if err == nil && json.Unmarshal([]byte(out), &providers) == nil {
-				for _, p := range providers {
-					for _, c := range p.Connections {
-						if c.Type == "credential" && p.ID != "" {
-							ready = true
-						}
-					}
-				}
-			}
-		}
-		if ready {
-			d.defaultModel = field(probeJSONFile(root(".config", "opencode", "opencode.json")), "model")
+			ready = d.openCodeModels(ctx, e, probeJSONFile(root(".config", "opencode", "opencode.json")))
 		}
 	case "qwen":
 		cfg := probeJSONFile(root(".qwen", "settings.json"))
@@ -772,7 +756,7 @@ func probeResolvedAgent(ctx context.Context, e engine, name string, versions, lo
 		p.Available, p.Runnable, p.Status = true, true, "available"
 	}
 	levels := protocol.AgentThinkingLevels(name)
-	if len(levels) > 0 && !slices.Contains(levels, d.defaultThinking) {
+	if name != "pi-agent" && name != "opencode" && name != "codex" && len(levels) > 0 && !slices.Contains(levels, d.defaultThinking) {
 		d.defaultThinking = "medium"
 	}
 	if !protocol.ValidAgentModelID(d.defaultModel) {
@@ -794,14 +778,31 @@ func probeResolvedAgent(ctx context.Context, e engine, name string, versions, lo
 	}
 	if name == "agy" {
 		agyCapabilities(d, &p)
+		p.PopulateModels()
 		return p
 	}
 	slices.Sort(d.models)
 	p.DefaultModel, p.DefaultThinking = d.defaultModel, d.defaultThinking
 	for _, id := range d.models {
 		supported, effort := levels, d.defaultThinking
+		switch name {
+		case "pi-agent", "opencode", "codex":
+			supported = d.thinking[id]
+		case "claude":
+			switch id {
+			case "opus":
+				supported = []string{"low", "medium", "high", "max"}
+			case "sonnet":
+				supported = []string{"low", "medium", "high"}
+			default:
+				supported = nil
+			}
+		}
 		if name == "gemini" {
 			switch {
+			case e.managed != "":
+				// The managed CLI has no per-run thinking flag shared by chat and Worker.
+				supported = nil
 			case strings.HasPrefix(id, "gemini-3-pro"), strings.HasPrefix(id, "gemini-3.0-pro"):
 				supported = []string{"low", "high"}
 				if effort == "medium" {
@@ -811,12 +812,16 @@ func probeResolvedAgent(ctx context.Context, e engine, name string, versions, lo
 				supported = nil
 				effort = ""
 			}
-			if id == d.defaultModel {
-				p.DefaultThinking = effort
-			}
 		}
-		p.Models = append(p.Models, protocol.AgentModelCapability{ID: id, Name: id, IsDefault: id == d.defaultModel, SupportedThinkingLevels: supported, DefaultThinking: effort})
+		if !slices.Contains(supported, effort) {
+			effort = ""
+		}
+		if id == d.defaultModel {
+			p.DefaultThinking = effort
+		}
+		p.Models = append(p.Models, protocol.AgentModelCapability{ID: id, Name: progressFirst(d.names[id], id), IsDefault: id == d.defaultModel, SupportedThinkingLevels: supported, DefaultThinking: effort, ModelOption: protocol.ModelOption{SpeedLevels: d.speeds[id]}})
 	}
+	p.PopulateModels()
 	return p
 }
 
@@ -855,6 +860,7 @@ func reportAgentProbesWithCache(ctx context.Context, c config, localOnly bool, c
 	statuses := probeResolvedAgents(ctx, names, resolved, true, localOnly, cache, c.toolbox)
 	for i, p := range statuses {
 		statuses[i].SupportsChat = c.HostModule != "" && p.SupportsChat
+		statuses[i].PopulateModels()
 	}
 	result := []string{}
 	for _, p := range statuses {

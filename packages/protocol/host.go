@@ -90,6 +90,8 @@ type PaiPreparedPayload struct {
 }
 
 type TurnEngine struct {
+	Provider         string `json:"provider,omitempty"`
+	Speed            string `json:"speed,omitempty"`
 	MessageID        string `json:"message_id"`
 	Engine           string `json:"engine"`
 	Model            string `json:"model"`

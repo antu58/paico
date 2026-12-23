@@ -220,6 +220,8 @@ type Job struct {
 	Engine        string                  `json:"engine"`
 	Path          string                  `json:"local_path"`
 	Task          string                  `json:"task"`
+	Provider      string                  `json:"provider,omitempty"`
+	Speed         string                  `json:"speed,omitempty"`
 	Model         string                  `json:"model,omitempty"`
 	Thinking      string                  `json:"thinking,omitempty"`
 	Skills        []Skill                 `json:"skills"`
@@ -365,8 +367,22 @@ func BoundWorkerSummary(s string) string {
 	return s[:i] + "…"
 }
 
-// AgentModelCapability is the public model and thinking selector metadata.
+// ModelOption is safe to project to an owner without runtime or credential details.
+type ModelOption struct {
+	Engine         string   `json:"engine,omitempty"`
+	Provider       string   `json:"provider"`
+	ProviderLabel  string   `json:"provider_label"`
+	Model          string   `json:"model"`
+	ModelLabel     string   `json:"model_label"`
+	ThinkingLevels []string `json:"thinking_levels"`
+	SpeedLevels    []string `json:"speed_levels"`
+	SupportsChat   bool     `json:"supports_chat"`
+	SupportsWorker bool     `json:"supports_worker"`
+}
+
 type AgentModelCapability struct {
+	ModelOption
+	// Legacy selectors use the CLI-qualified id.
 	ID                      string   `json:"id"`
 	Name                    string   `json:"name"`
 	IsDefault               bool     `json:"is_default,omitempty"`
@@ -387,15 +403,17 @@ func ExternalEngines() []string {
 }
 
 // Bound each engine's contribution to the node WebSocket snapshot.
-const MaxAgentModelCapabilities = 40
+const MaxAgentModelCapabilities = 512
 
 func AgentThinkingLevels(engine string) []string {
 	switch engine {
 	case "codex":
-		return []string{"low", "medium", "high", "xhigh"}
+		return []string{"off", "minimal", "low", "medium", "high", "xhigh"}
 	case "gemini":
 		return []string{"low", "medium", "high"}
-	case "copilot", "cursor", "kimi", "pi-agent", "opencode", "qwen":
+	case "pi-agent", "opencode":
+		return []string{"off", "minimal", "low", "medium", "high", "xhigh", "max"}
+	case "copilot", "cursor", "kimi", "qwen":
 		// Native model defaults; no portable effort flag across account models.
 		return []string{}
 	case "claude", "zcode":
@@ -472,6 +490,7 @@ type WorkerUsage struct {
 type Message struct {
 	NodeVersion
 	HostProtocol                int                 `json:"host_protocol,omitempty"`
+	ManagedModels               bool                `json:"managed_models,omitempty"`
 	BotID                       string              `json:"bot_id,omitempty"`
 	HostEpoch                   int64               `json:"host_epoch,omitempty"`
 	TurnID                      string              `json:"turn_id,omitempty"`

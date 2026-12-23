@@ -12,21 +12,24 @@ import (
 )
 
 type executionNode struct {
-	UpdateRequired      bool     `json:"update_required,omitempty"`
-	Draining            bool     `json:"draining,omitempty"`
-	ID                  string   `json:"id"`
-	Name                string   `json:"name"`
-	Online              bool     `json:"online"`
-	Engines             []string `json:"engines"`
-	DeviceType          string   `json:"device_type,omitempty"`
-	DefaultWorkerEngine *string  `json:"default_worker_engine,omitempty"`
-	Recommended         bool     `json:"recommended,omitempty"`
+	UpdateRequired      bool                     `json:"update_required,omitempty"`
+	Draining            bool                     `json:"draining,omitempty"`
+	ID                  string                   `json:"id"`
+	Name                string                   `json:"name"`
+	Online              bool                     `json:"online"`
+	Engines             []string                 `json:"engines"`
+	DeviceType          string                   `json:"device_type,omitempty"`
+	DefaultWorkerEngine *string                  `json:"default_worker_engine,omitempty"`
+	DefaultWorkerModel  *protocol.ModelSelection `json:"default_worker_model,omitempty"`
+	Recommended         bool                     `json:"recommended,omitempty"`
 }
 type executionCandidate struct {
 	Engine string `json:"engine"`
 	Name   string `json:"name"`
 }
 type executionRoute struct {
+	Provider     string               `json:"provider,omitempty"`
+	Speed        string               `json:"speed,omitempty"`
 	Status       string               `json:"status"`
 	NodeID       string               `json:"node_id,omitempty"`
 	NodeName     string               `json:"node_name,omitempty"`
@@ -46,6 +49,9 @@ type executionRouteError struct {
 
 // Prefer the node's own default. A single ready engine is unambiguous.
 func readyExecutionEngine(node executionNode) string {
+	if node.DefaultWorkerModel != nil {
+		return node.DefaultWorkerModel.Engine
+	}
 	var preferred string
 	if node.DefaultWorkerEngine != nil {
 		preferred = *node.DefaultWorkerEngine
@@ -112,7 +118,7 @@ func (a *app) routeExecution(ctx context.Context, q querier, p actor, bot, expli
 	var last sql.NullString
 	must(q.QueryRowContext(ctx, "SELECT last_node_id FROM bots WHERE user_id=$1 AND id=$2 AND deleted_at IS NULL", p.UserID, bot).Scan(&last))
 	var nodes []executionNode
-	must(json.Unmarshal(many(ctx, q, `SELECT n.id,COALESCE(NULLIF(n.alias, ''), n.name) AS name,n.device_type,n.default_worker_engine,n.online,n.metrics#>>'{node_update,compatibility}'='update_required' AS update_required,n.metrics->>'update_status' IN ('draining','installing') AS draining,COALESCE((SELECT json_agg(a.engine ORDER BY a.engine) FROM node_agents a WHERE a.user_id=n.user_id AND a.node_id=n.id AND a.enabled AND a.ready AND n.supports_agents),'[]') AS engines FROM agent_nodes n WHERE n.user_id=$1 AND n.supports_agents AND n.device_type IN ('cloud','desktop','server') ORDER BY n.name,n.id`, p.UserID), &nodes))
+	must(json.Unmarshal(many(ctx, q, `SELECT n.id,COALESCE(NULLIF(n.alias, ''), n.name) AS name,n.device_type,n.default_worker_engine,n.default_worker_model,n.online,n.metrics#>>'{node_update,compatibility}'='update_required' AS update_required,n.metrics->>'update_status' IN ('draining','installing') AS draining,CASE WHEN n.managed_models THEN '["managed"]'::json ELSE COALESCE((SELECT json_agg(a.engine ORDER BY a.engine) FROM node_agents a WHERE a.user_id=n.user_id AND a.node_id=n.id AND a.enabled AND a.ready AND n.supports_agents),'[]') END AS engines FROM agent_nodes n WHERE n.user_id=$1 AND n.supports_agents AND n.device_type IN ('cloud','desktop','server') ORDER BY n.name,n.id`, p.UserID), &nodes))
 	// The live connection is authoritative; an enabled registration alone
 	// cannot make an external engine runnable.
 	for idx := range nodes {
@@ -204,6 +210,13 @@ func (a *app) routeExecution(ctx context.Context, q querier, p actor, bot, expli
 			route.Message = localized(lang, "设备 ", "Device ") + selected.Name + localized(lang, " 的目标智能体 ", ": agent ") + selectedName + localized(lang, " 不可用。请选择其他设备，或检查当前设备配置。", " is unavailable. Check settings or choose another device.")
 		}
 		return route
+	}
+	if c := selected.DefaultWorkerModel; c != nil {
+		h := a.hosts(ctx, q, p)[selected.ID]
+		if h == nil || !h.supports(*c, false) {
+			return executionRoute{Status: "agent_unavailable", NodeID: selected.ID, Message: localized(lang, "默认执行模型不可用。", "Default execution model unavailable.")}
+		}
+		route.Provider, route.Model, route.Thinking, route.Speed = c.Provider, c.Model, c.Thinking, c.Speed
 	}
 	validateWorkerModel(route.Model)
 	validateThinking(route.Thinking)

@@ -455,9 +455,16 @@ func (b *toolbox) install(ctx context.Context, name, action string, progress dow
 }
 
 func managedCommand(ctx context.Context, e engine, args ...string) (string, error) {
+	return managedInput(ctx, e, "", args...)
+}
+
+func managedInput(ctx context.Context, e engine, input string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 6*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, e.Executable, e.commandArgs(args)...)
+	if input != "" {
+		cmd.Stdin = strings.NewReader(input)
+	}
 	cmd.Env = managedEnv(e)
 	cmd.Dir = progressFirst(e.home, managedHome())
 	cmd.WaitDelay = 200 * time.Millisecond
@@ -545,7 +552,7 @@ func (b *toolbox) probe(ctx context.Context, name string, localOnly bool, cache 
 	if name == "agy" && cache == nil {
 		cache = &agyModelsCache{}
 	}
-	models := probeResolvedAgent(ctx, e, name, false, name != "agy" && e.home == "", cache)
+	models := probeResolvedAgent(ctx, e, name, false, name != "agy" && name != "gemini" && e.home == "", cache)
 	p.Models, p.DefaultModel, p.DefaultThinking = models.Models, models.DefaultModel, models.DefaultThinking
 	ready := models.Available
 	switch name {
@@ -605,5 +612,6 @@ func (b *toolbox) probe(ctx context.Context, name string, localOnly bool, cache 
 			p.Status = "update_available"
 		}
 	}
+	p.PopulateModels()
 	return p
 }

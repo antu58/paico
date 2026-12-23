@@ -24,7 +24,7 @@ const chatSessionColumns = `id,user_id,bot_id,title,source_bot_id,collaboration_
         AND w.status IN ('queued','running','waiting_user')) OR EXISTS (
       SELECT 1 FROM task_cards c WHERE c.to_kind='pai' AND c.user_id=bot_sessions.user_id AND
         ((c.origin_session_id=bot_sessions.id AND c.need_callback) OR c.target_session_id=bot_sessions.id) AND c.status IN ('pending','running'))
-    THEN 'running' ELSE status END AS status,chat_engine,chat_model,chat_thinking,active_turn_id,deleting_at,unread_count,needs_you,last_read_at,last_message_at,
+    THEN 'running' ELSE status END AS status,chat_engine,chat_provider,chat_model,chat_thinking,chat_speed,active_turn_id,deleting_at,unread_count,needs_you,last_read_at,last_message_at,
     last_message_preview,created_at,updated_at,` + eventbus.SessionActivitySQL + ` AS runtime_activity,
     ` + sessionDraftAttachments
 

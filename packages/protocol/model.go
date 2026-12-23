@@ -1,0 +1,68 @@
+package protocol
+
+import (
+	"slices"
+	"strings"
+)
+
+func CodexSpeed(s string) bool {
+	switch s {
+	case "fast", "priority", "default", "flex":
+		return true
+	}
+	return false
+}
+
+// ModelSelection identifies the credential source as well as the model.
+// Managed hosts resolve provider IDs in their own pool, without a CLI.
+type ModelSelection struct {
+	Engine   string `json:"engine,omitempty"`
+	Provider string `json:"provider"`
+	Model    string `json:"model"`
+	Thinking string `json:"thinking"`
+	Speed    string `json:"speed"`
+}
+
+var providerLabels = map[string]string{"openai": "OpenAI", "openai-codex": "OpenAI Codex", "anthropic": "Anthropic", "google": "Google", "alibaba": "Alibaba Cloud", "moonshot": "Moonshot AI", "deepseek": "DeepSeek"}
+
+func (p *AgentProbeStatus) PopulateModels() {
+	for i := range p.Models {
+		m := &p.Models[i]
+		m.Engine, m.Model, m.ModelLabel = p.Engine, m.ID, m.Name
+		switch p.Engine {
+		case "pi-agent", "opencode":
+			m.Provider, m.Model, _ = strings.Cut(m.ID, "/")
+			if m.Name == m.ID {
+				m.ModelLabel = m.Model
+			}
+		case "codex":
+			m.Provider = "openai"
+		case "claude":
+			m.Provider = "anthropic"
+		case "gemini", "agy":
+			m.Provider = "google"
+		case "qwen":
+			m.Provider = "alibaba"
+		case "kimi":
+			m.Provider = "moonshot"
+		default:
+			m.Provider = p.Engine
+		}
+		m.ProviderLabel = providerLabels[m.Provider]
+		if m.ProviderLabel == "" {
+			m.ProviderLabel = m.Provider
+		}
+		m.ThinkingLevels = append([]string{}, m.SupportedThinkingLevels...)
+		if m.SpeedLevels == nil {
+			m.SpeedLevels = []string{}
+		}
+		m.SupportsChat, m.SupportsWorker = p.SupportsChat, p.Runnable
+	}
+}
+
+// Empty provider is accepted only for the qualified legacy selector.
+func (m AgentModelCapability) Matches(provider, model, thinking, speed string) bool {
+	return (provider == "" && m.ID == model || provider != "" && m.Provider == provider && m.Model == model) &&
+		(thinking == "" || slices.Contains(m.SupportedThinkingLevels, thinking)) &&
+		(speed == "" || slices.Contains(m.SpeedLevels, speed))
+}

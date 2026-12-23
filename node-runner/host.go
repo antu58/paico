@@ -11,7 +11,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 	"time"
 
@@ -98,7 +97,7 @@ func (e engine) supportsChat(ctx context.Context, version string) bool {
 	return true
 }
 
-var codexChatDisabled = strings.Fields("shell_tool shell_snapshot unified_exec view_image image_generation goals hooks plugins apps memories multi_agent multi_agent_v2 js_repl")
+var codexChatDisabled = strings.Fields("shell_tool shell_snapshot unified_exec view_image image_generation goals hooks plugins apps memories multi_agent multi_agent_v2 js_repl code_mode code_mode_only code_mode_host")
 
 func (e engine) codexChatFeatures(ctx context.Context) bool {
 	// exec --help alone cannot tell whether --disable still recognizes each
@@ -130,20 +129,35 @@ func (e engine) codexChatFeatures(ctx context.Context) bool {
 }
 
 func (c config) chatReady(e protocol.TurnEngine) bool {
+	return c.modelReady(e, true)
+}
+
+// A stale selection must not fall back to a different logged-in provider.
+func (c config) workerModelReady(j protocol.Job) bool {
+	return c.modelReady(protocol.TurnEngine{Engine: j.Engine, Provider: j.Provider, Model: j.Model, Thinking: j.Thinking, Speed: j.Speed}, false)
+}
+
+func (c config) modelReady(e protocol.TurnEngine, chat bool) bool {
+	if c.discovery == nil {
+		return false
+	}
 	var m protocol.Message
 	c.discovery.applyLatest(&m)
 	if m.AgentProbes == nil {
 		return false
 	}
 	for _, p := range *m.AgentProbes {
-		if (e.Engine != "" && e.Engine != p.Engine) || !restrictedChat(p.Engine, p.Version) || !p.Managed || !p.SupportsChat || !p.Runnable || !p.Available || !p.Found || (p.Engine == "gemini" && e.Thinking != "") {
+		if (e.Engine != "" && e.Engine != p.Engine) || !p.Runnable || !p.Available || !p.Found {
 			continue
 		}
-		if e.Model == "" && e.Thinking == "" {
+		if chat && (!restrictedChat(p.Engine, p.Version) || !p.Managed || !p.SupportsChat || p.Engine == "gemini" && e.Thinking != "") {
+			continue
+		}
+		if e.Provider == "" && e.Model == "" && e.Thinking == "" && e.Speed == "" {
 			return true
 		}
 		for _, model := range p.Models {
-			if model.ID == e.Model && (e.Thinking == "" || slices.Contains(model.SupportedThinkingLevels, e.Thinking)) {
+			if model.Matches(e.Provider, e.Model, e.Thinking, e.Speed) {
 				return true
 			}
 		}
@@ -254,6 +268,7 @@ func (c config) localCLI(ctx context.Context, action, name, token string) error 
 	case "probe":
 		p := c.toolbox.probe(ctx, name, false, nil)
 		p.SupportsChat = c.HostModule != "" && p.SupportsChat
+		p.PopulateModels()
 		return json.NewEncoder(os.Stdout).Encode(p)
 	case "login":
 		e, release, ok := c.toolbox.acquire(name)

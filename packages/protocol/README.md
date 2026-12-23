@@ -4,7 +4,9 @@
 
 ## 宿主与执行设备
 
-桌面和无头 Server 使用 Host v1，按账号注册真实节点。受信托管节点由 Core 验证签发、归属与代次，仅投影只读 `managed` 能力；配置写入返回 `409 HOST_MANAGED`。见[接入契约](../../server/README.md#受信托管宿主可选)。
+桌面和无头 Server 使用 Host v1，按账号注册真实节点。受信托管节点由 Core 验证签发、归属与代次，通过 `managed_models:true` 声明独立选模能力，设备端目录和双默认由受信服务提供。见[接入契约](../../server/README.md#受信托管宿主可选)。
+
+[ModelSelection](model.go) 包含 `provider,model,thinking,speed`；实体宿主另带 `engine` 指明凭据来源。目录 [ModelOption](protocol.go) 以 `engine + provider + model` 为键，`thinking_levels` 和 `speed_levels` 为空数组时不显示该维度。Host v1 的 `turn.offer`、`turn.start` 和 Worker Job 均平铺传输选择字段，绝不传供应商凭据。
 
 ## 设备第三方工具
 

@@ -1,0 +1,161 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/antu58/paico/packages/protocol"
+)
+
+func TestModelCatalogArguments(t *testing.T) {
+	home := isolatedAgentHome(t)
+	writeAgentFixture(t, home, ".codex/models_cache.json", `{"models":[{"slug":"fast-model","supported_reasoning_levels":[{"effort":"high"}],"service_tiers":[{"id":"fast"},{"id":"unexpected"}]},{"slug":"ordinary"}]}`, 0600)
+	p := probeResolvedAgent(t.Context(), engine{Executable: "codex"}, "codex", false, true, nil)
+	if len(p.Models) != 2 || !p.Models[0].Matches("openai", "fast-model", "high", "fast") || p.Models[0].Matches("openai", "fast-model", "low", "") || !slices.Equal(p.Models[0].SpeedLevels, []string{"fast"}) || len(p.Models[1].SpeedLevels) != 0 || len(p.Models[1].ThinkingLevels) != 0 {
+		t.Fatal(p)
+	}
+	for _, tc := range []struct {
+		job  protocol.Job
+		want string
+	}{
+		{protocol.Job{Engine: "codex", Model: "fast-model", Speed: "fast"}, `-c service_tier="fast"`},
+		{protocol.Job{Engine: "opencode", Provider: "account-b", Model: "vendor/same"}, "--model account-b/vendor/same"},
+		{protocol.Job{Engine: "pi-agent", Provider: "account-a", Model: "same", Thinking: "high"}, "--provider account-a --thinking high --model same"},
+	} {
+		if args := strings.Join(executionArguments(tc.job, engine{}, nil, nil), " "); !strings.Contains(args, tc.want) {
+			t.Fatal(args)
+		}
+	}
+}
+
+func TestOpenCodeProviderCatalog(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX fixture")
+	}
+	home := isolatedAgentHome(t)
+	writeAgentFixture(t, home, "opencode", `#!/bin/sh
+case "$*" in
+ "auth list --standalone --format json") echo '[{"id":"one","connections":[{"type":"credential"}]},{"id":"two","connections":[{"type":"credential"}]}]';;
+ "models --standalone") printf 'one/same\ntwo/same\ntwo/same#high\nother/same\n';;
+ *) exit 1;;
+esac
+`, 0700)
+	e := engine{Executable: filepath.Join(home, "opencode"), managed: "opencode", home: home}
+	p := probeResolvedAgent(t.Context(), e, e.managed, false, false, nil)
+	if len(p.Models) != 2 || p.Models[0].Provider != "one" || p.Models[0].SupportsChat || p.Models[1].Provider != "two" || !slices.Equal(p.Models[1].ThinkingLevels, []string{"high"}) {
+		t.Fatalf("invalid catalog: %+v", p)
+	}
+	c := config{discovery: &agentDiscovery{probes: &[]protocol.AgentProbeStatus{p}}}
+	j := protocol.Job{Engine: "opencode", Provider: "two", Model: "same", Thinking: "high"}
+	if !c.workerModelReady(j) || !slices.Contains(executionArguments(j, e, nil, nil), "two/same#high") {
+		t.Fatal("provider variant lost")
+	}
+	j.Provider = "one"
+	if c.workerModelReady(j) {
+		t.Fatal("variant crossed accounts")
+	}
+}
+
+// Opt in with a real isolated Pi binary, never a developer login or provider.
+func TestPiDualProviderLoopback(t *testing.T) {
+	binary := os.Getenv("PAICO_TEST_PI")
+	if binary == "" {
+		t.Skip("set PAICO_TEST_PI to Pi >= 1.11.0; requires Node 24")
+	}
+	if !filepath.IsAbs(binary) {
+		t.Fatal("absolute Pi executable required")
+	}
+	home := isolatedAgentHome(t)
+	e := engine{managed: "pi-agent", Executable: binary, home: home}
+	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+	defer cancel()
+	version := managedVersion(ctx, e)
+	if !e.supportsChat(ctx, version) {
+		t.Fatal("restricted Pi chat unavailable", version)
+	}
+	providers := map[string]any{}
+	auth := map[string]any{}
+	type hit struct {
+		path, model, thinking string
+		authorized            bool
+	}
+	hits := make(chan hit, 8)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Model    string
+			Thinking string `json:"reasoning_effort"`
+		}
+		if json.NewDecoder(r.Body).Decode(&body) != nil {
+			t.Error("invalid request")
+		}
+		provider := strings.Split(r.URL.Path, "/")[1]
+		hits <- hit{provider, body.Model, body.Thinking, r.Header.Get("Authorization") == "Bearer fixture-"+provider}
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: "+`{"id":"local","object":"chat.completion.chunk","model":"same","choices":[{"index":0,"delta":{"role":"assistant","content":"ok"},"finish_reason":null}]}`+"\n\ndata: "+`{"id":"local","object":"chat.completion.chunk","model":"same","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}`+"\n\ndata: [DONE]\n\n")
+	}))
+	defer srv.Close()
+	for _, provider := range []string{"alpha", "beta"} {
+		auth[provider] = map[string]string{"type": "api_key", "key": "fixture-" + provider}
+		providers[provider] = map[string]any{"baseUrl": srv.URL + "/" + provider + "/v1", "api": "openai-completions", "models": []any{map[string]any{"id": "same", "reasoning": true, "thinkingLevelMap": map[string]any{"minimal": nil, "off": nil, "medium": nil}, "compat": map[string]bool{"supportsReasoningEffort": true}}}}
+	}
+	for name, data := range map[string]any{"models": map[string]any{"providers": providers}, "auth": auth} {
+		b, err := json.Marshal(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeAgentFixture(t, home, ".pi/agent/"+name+".json", string(b), 0600)
+	}
+	p := probeResolvedAgent(ctx, e, e.managed, false, false, nil)
+	p.SupportsChat = true
+	p.PopulateModels()
+	if !p.Runnable || len(p.Models) != 2 {
+		t.Fatalf("expected two providers; got %d", len(p.Models))
+	}
+	adapter, err := filepath.Abs("../runtime/bot-runtime/host.mjs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, m := range p.Models {
+		provider := []string{"alpha", "beta"}[i]
+		thinking := []string{"low", "high"}[i]
+		if m.Provider != provider || m.Model != "same" || !m.SupportsChat || !m.SupportsWorker || !slices.Equal(m.ThinkingLevels, []string{"low", "high"}) || len(m.SpeedLevels) != 0 {
+			t.Fatalf("unexpected option: %+v", m.ModelOption)
+		}
+		j := protocol.Job{Engine: e.managed, Provider: provider, Model: m.Model, Thinking: thinking, Task: "reply ok"}
+		for _, kind := range []string{"chat", "worker"} {
+			var cmd *exec.Cmd
+			if kind == "chat" {
+				cmd = exec.CommandContext(ctx, "node", adapter)
+				frame, _ := json.Marshal(map[string]any{"turn": map[string]any{"engine": j.Engine, "provider": provider, "model": j.Model, "thinking": thinking, "input": map[string]string{"message": j.Task}, "allowed_tools": []string{}}, "executable": binary, "memory": ""})
+				cmd.Stdin = strings.NewReader(string(frame) + "\n")
+			} else {
+				cmd = exec.CommandContext(ctx, binary, executionArguments(j, e, nil, nil)...)
+			}
+			cmd.Dir = t.TempDir()
+			cmd.Env = managedEnv(e)
+			if out, err := cmd.Output(); err != nil || !strings.Contains(string(out), `"ok"`) {
+				t.Fatalf("%s failed: %v", kind, err)
+			}
+			select {
+			case got := <-hits:
+				if got != (hit{provider, "same", thinking, true}) {
+					t.Fatalf("wrong routing: %+v", got)
+				}
+			default:
+				t.Fatal("missing provider request")
+			}
+			t.Log(version, kind, provider, m.Model, thinking, "credential matched")
+		}
+	}
+}
