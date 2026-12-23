@@ -31,7 +31,7 @@ func cleanMetrics(m *protocol.NodeMetrics, deviceType string) *protocol.NodeMetr
 	result := &protocol.NodeMetrics{SampledAt: m.SampledAt, Scope: "user"}
 	if deviceType == "cloud" {
 		result.Scope = "shared"
-	} else if deviceType == "desktop" && len(m.WorkingFolders) <= 64 {
+	} else if len(m.WorkingFolders) <= 64 {
 		for _, p := range m.WorkingFolders {
 			if len(p) > 0 && len(p) <= 2048 && !strings.ContainsAny(p, "\x00\r\n") {
 				result.WorkingFolders = append(result.WorkingFolders, p)

@@ -338,6 +338,7 @@ func TestIngressMemoryAndSecretGrants(t *testing.T) {
 				callback(in.Token, "use_action", save, 409)
 			}
 			callback(in.Token, "use_action", export, map[bool]int{true: 200, false: 403}[canWrite])
+			callback(in.Token, "use_action", map[string]any{"action": "working_folders.request_grant", "input": map[string]any{"node_id": "device", "paths": []string{"/src/a"}, "reason": "build"}}, 403)
 			callback(in.Token, "read_memory_index", map[string]any{}, 403)
 			for _, action := range []string{"skills.list", "mcp_servers.list"} {
 				callback(in.Token, "use_action", map[string]any{"action": action, "input": map[string]any{}}, 403)

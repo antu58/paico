@@ -44,6 +44,7 @@ type nodeConn struct {
 	probePending          map[string]*agentProbePending
 	probeSending          int
 	toolSupported         bool
+	folderGrantSupported  bool
 	managedCLISupported   bool
 	probeAgentsSupported  bool
 	reportedEngines       map[string]bool
@@ -171,6 +172,7 @@ func (a *app) nodeSocket(w http.ResponseWriter, r *http.Request) {
 		liveProgressSupported: m.WorkerLiveProgressSupported,
 		messageResources:      m.MessageResources && personal && caps.SupportsFileTransfer,
 		managedCLISupported:   personal && m.ManagedCLISupported,
+		folderGrantSupported:  personal && m.FolderGrantSupported,
 		probeAgentsSupported:  personal && m.ProbeAgentsSupported,
 		toolSupported:         hardwareDevice(caps.DeviceType) && len(m.Tools) > 0,
 		reportedEngines:       reported, registrationDone: make(chan struct{}),
@@ -376,7 +378,8 @@ func (a *app) nodeSocket(w http.ResponseWriter, r *http.Request) {
 			a.forwardCodexResetResult(ctx, p.UserID, nid, n, m)
 		case protocol.WorkerProgressResult:
 			n.forwardWorkerProgress(m)
-		case protocol.ToolResult, protocol.ResourceResult, protocol.ManageCLIResult:
+		case protocol.ToolResult, protocol.ResourceResult, protocol.ManageCLIResult, protocol.GrantFoldersResult:
+			m.DecisionID = wire.DecisionID
 			n.forwardToolResult(m)
 		case protocol.ProbeAgentsResult:
 			a.forwardAgentProbeResult(p, nid, n, m)

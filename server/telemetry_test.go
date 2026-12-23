@@ -44,7 +44,7 @@ func TestWorkingFoldersReadOnly(t *testing.T) {
 		for _, owner := range []bool{true, false} {
 			row := map[string]json.RawMessage{"device_type": mustJSON(typ), "owned": mustJSON(owner), "metrics": mustJSON(protocol.NodeMetrics{WorkingFolders: []string{"/demo"}})}
 			cleanNodeRow(row)
-			if (len(row["working_folders"]) != 0) != (owner && typ == "desktop") || strings.Contains(string(row["metrics"]), "/demo") {
+			if (len(row["working_folders"]) != 0) != (owner && (typ == "desktop" || typ == "server")) || strings.Contains(string(row["metrics"]), "/demo") {
 				t.Fatal(typ, owner)
 			}
 		}

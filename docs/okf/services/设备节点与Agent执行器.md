@@ -1,7 +1,7 @@
 ---
 type: Service
 title: "设备节点与Agent执行器"
-description: "Host v1 接入、受信托管宿主、账号隔离工具箱、目录授权与执行回执。"
+description: "Host v1 接入、受信托管宿主、账号隔离工具箱、工作文件夹申请与执行回执。"
 tags: [节点执行器, Go, Agents, Worker, 远程协作]
 status: draft
 sources:
@@ -12,7 +12,7 @@ sources:
     resource: "本仓库 packages/host、packages/protocol/host.go、packages/protocol/testdata/host-v1、server/host_state.go、server/host_link.go、server/host_turn.go、server/host_projection.go、server/host_api.go、node-runner/host.go、runtime/bot-runtime/host.mjs、node-runner/host_chat_test.go、tests/fixtures/chat/restricted-cli.mjs"
     title: "节点连接、宿主协议样本与独立判定"
   - id: maintenance
-    resource: "本仓库 node-runner/toolbox.go、node-runner/working_folders.go、node-runner/project_root.go、node-runner/main.go、node-runner/codex_reset_credits.go、server/node_update.go、server/workspace_config.go、server/devices.go、server/telemetry.go、apps/desktop/src/node-update.ts、packages/protocol/worker_failure.go"
+    resource: "本仓库 node-runner/toolbox.go、node-runner/working_folders.go、packages/protocol/working_folders.go、server/working_folders.go、server/tool_policy.go、server/bot_collaboration_queue.go、server/migrations/001_initial.sql、node-runner/project_root.go、node-runner/main.go、node-runner/codex_reset_credits.go、server/node_update.go、server/workspace_config.go、server/devices.go、server/telemetry.go、apps/desktop/src/node-update.ts、packages/protocol/worker_failure.go"
     title: "本机托管、工作目录授权、额度、更新与失败协议"
   - id: foundation
     resource: "本仓库 node-runner/agy_profile.go"
@@ -46,7 +46,7 @@ sources:
     title: "Agy 家族模型探测、Worker 参数还原及设备配置规范化"
 generated:
   by: "pi/gpt-6.3-astra"
-  at: "2026-12-23T06:03:22Z"
+  at: "2026-12-23T11:16:16Z"
 ---
 
 # 节点体系与生命周期
@@ -140,9 +140,11 @@ Core 默认拒绝托管注册。受信签发服务与 Core 单独配置 `PAICO_T
 
 ## 本机原生项目归属
 
+`working_folders.request_grant` 每次只为一台本人在线电脑或自建服务器申请 1–20 个绝对目录。外部 IM、Webhook、定时任务和回执不能申请。主人在原卡确认后，原连接上的节点核实真实路径，跳过已授权目录，其余一次写入；任一目录不合规则整批不添加。拒绝不写入。授权结果经原会话回执送回派派，设备列表由 `node.updated` 触发同步。[^maintenance][^notify]
+
 实体机采用三层轻护栏，限制工作范围，不承诺隔离同一系统用户下的所有读取。[^maintenance]
 
-1. **本机授权**。桌面原生选择器支持多选添加、逐项移除，按服务、账号、设备隔离。远端只读；历史工作、记忆、系统权限不能代替授权。
+1. **本机授权**。桌面原生选择器支持多选添加、逐项移除，按服务、账号、设备隔离。主人也可在工作台直发会话中确认派派提交的[多目录申请](../../../server/README.md#工作文件夹申请)。历史工作、记忆、系统权限不能代替授权。
 2. **入口校验**。Core 校验路径语法，节点按真实路径和授权代次核对派工、排队开工、决策续跑和消息资源。主动选择单文件只授权当次运行器会话中的原文件。撤销拒绝排队与待决工作，停止关联在途进程树，保留用户文件。Codex 和 Agy 只在授权范围内匹配已登记项目或最近 Git 根，禁止借父级 `.git` 或多根项目扩权；Agy 仅识别单根，续跑沿用原生会话 ID。禁止扫描未授权宿主目录。
 3. **工具沙箱**。启动和续跑固定 Codex `workspace-write`、Agy `--sandbox`、Claude Code 内置沙箱，macOS 的 Gemini CLI、Qwen Code 使用 Seatbelt，其他系统不自动拉起容器。Pi Agent 限制可用工具，OpenCode 和 Kimi 不追加自动批准；均不承诺工作区外访问隔离。实际能力受系统和工具支持约束。详见[节点配置](../../../node-runner/README.md#本机工作文件夹授权)。[^maintenance]
 

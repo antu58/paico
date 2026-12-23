@@ -28,6 +28,8 @@ try {
   await invoke("memory.remember",{fact:"hello"},403);
   await invoke("memory.forget",{fact:"hello"},403);
   await invoke("devices.list");
+  const folders=await invoke("working_folders.request_grant",{paths:["/src/a","/src/b"],reason:"Build"},202);
+  assert.equal(folders.status,"needs-you");
   await invoke("devices.trigger_update",{node_id:"missing"},409);
   const ref={title:"Example",device:"missing",paths:["/example.txt"]};
   await invoke("resources.files",ref,404);

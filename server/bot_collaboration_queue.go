@@ -237,16 +237,24 @@ func (d *collaborationDispatcher) prompt(ctx context.Context, t *sql.Tx, j *coll
 		if j.Kind == "receipt" && j.From == "owner" {
 			// The card preview is bounded. Bind the full answer to its exact
 			// question even if another question has since taken the foreground.
-			var question, choice, answer string
-			must(t.QueryRowContext(ctx, `SELECT m.content,d.answer_json->>'option_label',d.answer_json->>'custom_input'
+			var question, choice, answer, grantTurn string
+			must(t.QueryRowContext(ctx, `SELECT m.content,coalesce(d.answer_json->>'option_label',d.status),
+             coalesce(d.answer_json->>'custom_input',nullif(c.result_summary,''),CASE WHEN d.status='declined' THEN 'declined' ELSE 'unconfirmed' END),
+             CASE WHEN d.target_kind='working-folder-grant' THEN d.turn_id ELSE '' END
 			 FROM decisions d JOIN session_messages m ON (m.session_id,m.id)=(d.session_id,d.id)
-			 WHERE d.user_id=$1 AND d.session_id=$2 AND d.task_id=$3 AND d.id=$4 AND d.result_ref=$5
-			 AND d.kind='task-question' AND d.status='accepted'`, j.User, j.Session, j.Task, j.Collaboration, j.ID).Scan(&question, &choice, &answer))
-			return string(header) + "\n" + string(mustJSON(map[string]string{
+             JOIN task_cards c ON (c.user_id,c.reply_to_card_id)=(d.user_id,d.id)
+			 WHERE d.user_id=$1 AND d.session_id=$2 AND d.task_id=$3 AND d.id=$4 AND c.id=$5
+			 AND ((d.kind='task-question' AND d.status='accepted' AND d.result_ref=$5)
+             OR (d.target_kind='working-folder-grant' AND d.status IN ('accepted','declined')))`, j.User, j.Session, j.Task, j.Collaboration, j.ID).Scan(&question, &choice, &answer, &grantTurn))
+			prompt := string(header) + "\n" + string(mustJSON(map[string]string{
 				"question":     d.app.receiptSafeText(mask.text(question)),
 				"option_label": d.app.receiptSafeText(mask.text(choice)),
 				"answer":       d.app.receiptSafeText(mask.text(answer)),
 			}))
+			if grantTurn != "" {
+				prompt = d.app.handoffPrompt(ctx, t, callContext{Actor: j.Actor, Bot: j.Bot, Session: j.Session, Turn: j.Turn, SourceMessageID: j.ID}, prompt, grantTurn, false)
+			}
+			return prompt
 		}
 		if j.Kind == "receipt" && j.From == "pai" {
 			return string(header) + "\n" + string(mustJSON(map[string]string{

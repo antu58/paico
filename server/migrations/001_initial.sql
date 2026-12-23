@@ -1850,7 +1850,7 @@ BEGIN
         WHERE user_id=NEW.user_id AND id=NEW.schedule_id;
     END IF;
     IF TG_OP='UPDATE' AND NEW.need_callback AND OLD.status IN ('pending','running') AND NEW.status IN ('done','failed') THEN
-        IF NEW.to_kind='owner' THEN
+        IF NEW.to_kind='owner' AND NEW.purpose='task-question' THEN
             SELECT result_ref,payload_json#>>'{card,title}',concat_ws(' ',answer_json->>'option_label',answer_json->>'custom_input')
             INTO STRICT receipt,subject,result FROM decisions WHERE user_id=NEW.user_id AND id=NEW.id AND kind='task-question';
         ELSE
@@ -1911,7 +1911,7 @@ BEGIN
             INSERT INTO task_cards(user_id,id,task_id,task_epoch,root_id,parent_id,kind,purpose,origin,grant_ref,from_bot_id,origin_session_id,
                    origin_message_id,to_kind,status,description,need_callback)
             VALUES(NEW.user_id,NEW.id,NEW.task_id,NEW.task_epoch,NEW.id,parent,'decision',NEW.kind,coalesce(source,'owner_workbench'),current_grant,
-                   sender,NEW.session_id,NEW.id,'owner',state,'',NEW.kind='task-question');
+                   sender,NEW.session_id,NEW.id,'owner',state,'',NEW.kind='task-question' OR NEW.target_kind='working-folder-grant');
             RETURN NULL;
         END IF;
     END IF;

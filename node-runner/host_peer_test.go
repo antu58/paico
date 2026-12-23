@@ -39,7 +39,9 @@ func TestHostPeer(t *testing.T) {
 	if peer.State != "" {
 		box := newToolbox(peer.State)
 		c := config{Server: peer.URL, UserID: peer.User, NodeID: "desk", DeviceType: "desktop", Name: "desk", StateDir: peer.State, HostNode: node, HostModule: module, toolbox: box}
-		grantFixture(t, &c, peer.Root)
+		if err := c.loadFolders(); err != nil {
+			t.Fatal(err)
+		}
 		writeManagedFixture(t, box, "codex", `#!/bin/sh
 case "$1" in
  --version) echo 0.180.0;;

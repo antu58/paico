@@ -378,6 +378,9 @@ func (a *app) runHostTool(x *hostTurn, v protocol.ToolCallPayload) {
 	r.Header.Set("X-Skiff-Tool-Operation", v.OperationID)
 	w := &toolResponse{headers: http.Header{}}
 	token := digest(x.frame.RequestID)
+	if v.Tool == "request_folder_grant" && args["node_id"] == nil {
+		args["node_id"] = jsonString(l.node)
+	}
 	if v.Tool == "create_pai" {
 		if args["host_node_id"] == nil {
 			args["host_node_id"] = jsonString(l.node)

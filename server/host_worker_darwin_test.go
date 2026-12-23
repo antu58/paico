@@ -86,7 +86,7 @@ func concurrentDesktopWorkers(t *testing.T, legacy bool) {
 	state, err := filepath.EvalSymlinks(t.TempDir())
 	must(err)
 	cmd := process.Command("go", "test", "-race", "../node-runner", "-run", "^TestHostPeer$", "-count=1", "-timeout=90s")
-	cmd.Env = []string{"HOME=" + os.Getenv("HOME"), "PATH=" + os.Getenv("PATH"), "GOPROXY=off", "PAICO_SYNTHETIC_HOST=" + string(mustJSON(map[string]string{"URL": proxy.URL, "User": p.UserID, "Root": root, "State": state}))}
+	cmd.Env = []string{"HOME=" + os.Getenv("HOME"), "PATH=" + os.Getenv("PATH"), "GOPROXY=off", "PAICO_SYNTHETIC_HOST=" + string(mustJSON(map[string]string{"URL": proxy.URL, "User": p.UserID, "State": state}))}
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	must(cmd.Start())
 	var n *nodeConn
@@ -109,6 +109,42 @@ func concurrentDesktopWorkers(t *testing.T, legacy bool) {
 	a.nodesMu.Unlock()
 	if n == nil || n.host == nil {
 		t.Fatal("missing Host v1")
+	}
+	// Start with an empty local list and use the real owner turn and device
+	// RPC. The following Workers must be able to use the new grant immediately.
+	a.connectTestHost(t, p)
+	f := &collaborationFixture{t: t, a: a, p: p, ctx: ctx, bots: []string{bot}, origin: a.createChatSession(ctx, a.db, p, bot, "Grant")}
+	paths := []string{root}
+	if legacy {
+		for range 2 {
+			dir, err := filepath.EvalSymlinks(t.TempDir())
+			must(err)
+			paths = append(paths, dir)
+		}
+	}
+	body := f.folderCard("desk", paths)
+	f.fact("SELECT FROM agent_nodes WHERE id='desk' AND metrics->'working_folders' IS NULL")
+	cursor := workspaceCursorAt(ctx, a.db, p.UserID).encode()
+	f.answerFolderCard(body, 200)
+	f.answerFolderCard(body, 409)
+	f.folderReceipt(body, root)
+	queueEventually(t, func() bool {
+		r := httptest.NewRequest("GET", "/workspace/delta?since="+cursor, nil).WithContext(context.WithValue(ctx, contextKey{}, p))
+		w := httptest.NewRecorder()
+		a.workspaceDelta(w, r)
+		var delta struct{ Nodes []protocol.NodeMetrics }
+		must(json.Unmarshal(w.Body.Bytes(), &delta))
+		return slices.ContainsFunc(delta.Nodes, func(row protocol.NodeMetrics) bool { return slices.Equal(row.WorkingFolders, paths) })
+	})
+	f.fact("SELECT FROM event_outbox WHERE type='node.updated' AND user_id=$1 AND resource_id='desk'", p.UserID)
+	if legacy {
+		missing := filepath.Join(root, "missing")
+		body = f.folderCard("desk", []string{paths[0], missing})
+		if !strings.Contains(f.answerFolderCard(body, 409), missing) {
+			t.Fatal("missing failure detail")
+		}
+		f.answerFolderCard(body, 409)
+		f.folderReceipt(body, missing)
 	}
 	for round, count := range []int{2, 4, 2} {
 		workers := make([]string, count)

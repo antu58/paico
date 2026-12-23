@@ -106,6 +106,7 @@ type deviceOperations struct {
 	codexBusy       bool
 	progressReaders chan struct{}
 	probeReaders    chan struct{}
+	folderDecisions map[string]time.Time
 }
 
 func newDeviceOperations(ctx context.Context, c config, token string, conn *connection) *deviceOperations {
@@ -154,6 +155,8 @@ func (d *deviceOperations) handle(m protocol.Message) bool {
 		if validID.MatchString(m.RequestID) && d.config.shared == nil && m.Tool == "github" {
 			d.handleGithub(m)
 		}
+	case protocol.GrantFolders:
+		d.grantFolders(m)
 	case protocol.ManageCLI:
 		if validID.MatchString(m.RequestID) && d.config.shared == nil {
 			d.manageCLI(m)
