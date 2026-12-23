@@ -78,7 +78,7 @@ it("returns to the empty workspace with a single dismissible invitation after ac
   first.onboarding={...first.onboarding,stage:"first_pai_required",first_bot_id:null,first_session_id:null,can_create_first:true};
   publish(first);
   expect(view.querySelector("input")).toBeNull();
-  expect(document.querySelector("dialog")!.textContent).toContain("Create your first Pai?");
+  expect(document.querySelector("dialog")!.textContent).toContain("Create a Pai now?");
   act(()=>document.querySelector<HTMLButtonElement>("dialog .ghost")!.click());
   act(()=>sync.connection(false));
   act(()=>sync.connection(true));

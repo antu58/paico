@@ -461,7 +461,7 @@ async function audit(origin,electron) {
     if(!await page.locator(".host-profile").count())await page.locator('button[aria-label*="派派详情"]').first().click();
     Object.assign(state.bots[0],{effective_chat_model:{provider:"Example",model:"Long model name for narrow panels",reasoning_effort:"high",speed:"fast",inherited:true,inherited_from:"platform"}});
     emit("bot.updated");
-    await page.locator(".model-row").getByText(/跟随平台默认/).waitFor();
+    await page.locator(".host-profile").getByText(/跟随平台默认 · Example · Long model name for narrow panels/).waitFor();
     await shot("web-effective");
     await button("会话记录").click();await shot("web-history");
     await button("信息").click();await button("派派更多操作").click();await button("删除").click();
@@ -473,8 +473,10 @@ async function audit(origin,electron) {
     await card.locator("[role=alert]").waitFor();
     mode="success";await card.locator(".danger").click();
     await button("暂不").waitFor();assert.equal(deletes,2);
+    await page.getByText("现在创建一个派派吗？",{exact:true}).waitFor();
+    await page.locator(".toast [role=alert]").waitFor({state:"hidden"});
+    await shot("web-invite-after-delete");
     await button("暂不").click();
-    await page.locator(".toast-close").evaluateAll(buttons=>buttons.forEach(button=>button.click()));
     await shot("web-empty-last");
     await page.locator(".main-area").getByText("新建派派").click();
     await form.locator("input").fill("Draft before switching");

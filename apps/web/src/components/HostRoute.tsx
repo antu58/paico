@@ -70,7 +70,7 @@ export function HostRoute({state,theme,lang,mutate,refresh,create,offerCreation,
     const invite=offerCreation && !dismissed && !state.offline && live && ready &&
       !live.bots.length && !state.bots.length && !acquisition.waiting;
     return wrap(<>{children}
-      {invite && <Modal title={zh?"创建你的第一个派派？":"Create your first Pai?"}
+      {invite && <Modal title={zh?"现在创建一个派派吗？":"Create a Pai now?"}
         closeLabel={zh?"关闭":"Close"} close={()=>dismiss(true)} footer={<>
           <button className="secondary ghost" onClick={()=>dismiss(true)}>{zh?"暂不":"Not now"}</button>
           <button className="primary" onClick={()=>{dismiss(true);create();}}>{zh?"新建派派":"New Pai"}</button>
