@@ -145,7 +145,7 @@ export function WorkspaceSidebar({
           <button
             type="button"
             className="sidebar-pai-main"
-            aria-label={empty ? (zh ? `打开与${name}的新会话` : `Open new chat with ${name}`) : undefined}
+            aria-description={empty ? (zh ? "新建会话" : "New chat") : (zh ? "打开首个会话" : "Open first conversation")}
             title={title}
             onMouseDown={e => e.preventDefault()}
             onClick={() => {

@@ -1108,7 +1108,10 @@ describe("member sidebar navigation", () => {
     for (const row of host.querySelectorAll("button.sidebar-pai-main")) {
       const siblings = row.parentElement!.querySelectorAll(":scope > button");
       expect(siblings).toHaveLength(2);
+      expect(row.hasAttribute("aria-label")).toBe(false);
     }
+    expect(member("负责人").getAttribute("aria-description")).toBe("新建会话");
+    expect(member("开发派派").getAttribute("aria-description")).toBe("打开首个会话");
     expect(host.querySelector(".context-sidebar .sidebar-member-details-button")).toBeNull();
     expect(host.querySelector(".context-sidebar .lucide-panel-right-open")).toBeNull();
     expect(document.querySelector(".bot-panel")).toBeNull();
