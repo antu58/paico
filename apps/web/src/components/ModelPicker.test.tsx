@@ -1,0 +1,142 @@
+// @vitest-environment jsdom
+import {act} from "react";
+import {createRoot,type Root} from "react-dom/client";
+import {beforeEach,afterEach,expect,it,vi} from "vitest";
+import http from "../../../../packages/protocol/testdata/host-v1/http.json";
+import {decodeHosts,type ModelOption} from "../api/hostSnapshot";
+import {RefreshHostContext} from "./HostRoute";
+import {api} from "../api";
+import {DeviceModels,HostModels} from "./ModelPicker";
+
+vi.mock("../api",()=>({api:{hostCommands:{chooseModel:vi.fn()}}}));
+const base={provider:"one",engine:"codex",model:"a"};
+const option:ModelOption={...base,provider_label:"Example",model_label:"A",thinking_levels:["high","low"],speed_levels:["fast"],
+  supports_chat:true,supports_worker:true};
+const options=[option,{...option,engine:"pi-agent",thinking_levels:[]},
+  {...option,model:"b",model_label:"B",speed_levels:[],supports_worker:false},
+  {...option,model:"c",model_label:"C",thinking_levels:[],speed_levels:[],supports_chat:false}];
+const props={lang:"en" as const,scope:"first",online:true,model_catalog:options,
+  default_chat_model:{...base,thinking:"high",speed:"fast"},default_worker_model:{...base,model:"c"}};
+let root:Root;
+beforeEach(()=>{
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT",true);
+  HTMLDialogElement.prototype.showModal=function(){this.open=true;};
+  HTMLDialogElement.prototype.close=function(){this.open=false;};
+  root=createRoot(document.body.appendChild(document.createElement("div")));
+});
+afterEach(()=>{act(()=>root.unmount());document.body.replaceChildren();vi.unstubAllGlobals();vi.restoreAllMocks();});
+const rows=()=>document.querySelectorAll<HTMLButtonElement>(".model-row");
+const fields=()=>document.querySelectorAll<HTMLSelectElement>("dialog select");
+const save=()=>document.querySelector<HTMLButtonElement>("dialog .primary")!;
+const click=async(el:HTMLElement)=>act(async()=>el.click());
+function pick(i:number,index:number) {
+  const field=fields()[i];
+  act(()=>{field.selectedIndex=index;field.dispatchEvent(new Event("change",{bubbles:true}));});
+}
+
+it("distinguishes sources, filters roles and removes hidden settings before independent writes",async()=>{
+  const write=vi.fn(async()=>{});
+  act(()=>root.render(<DeviceModels {...props} onSave={write}/>));
+  await click(rows()[0]);
+  expect(fields()).toHaveLength(4);
+  expect(fields()[0].textContent).toContain("Pi Agent");
+  expect(fields()[1].options).toHaveLength(3);
+  pick(1,2);
+  expect(fields()).toHaveLength(3);
+  expect(save().disabled).toBe(true);
+  pick(2,2);
+  await click(save());
+  expect(write).toHaveBeenCalledWith("chat",{...base,model:"b",thinking:"low"},expect.any(AbortSignal));
+  expect(rows()[1].textContent).toContain(" · C");
+  await click(rows()[1]);
+  expect(fields()).toHaveLength(2);
+  expect(fields()[1].textContent).not.toContain("B");
+  pick(0,2);
+  expect(fields()[1].value).toBe("");
+  pick(1,1);
+  expect(fields()).toHaveLength(3);
+  expect(save().disabled).toBe(true);
+  pick(2,1);
+  await click(save());
+  expect(write).toHaveBeenLastCalledWith("worker",{...base,engine:"pi-agent",speed:"fast"},expect.any(AbortSignal));
+});
+
+it("keeps provider and model visible without guessing a first default",async()=>{
+  act(()=>root.render(<DeviceModels {...props} default_chat_model={null} onSave={vi.fn()}/>));
+  await click(rows()[0]);
+  expect(fields()).toHaveLength(2);
+  expect(fields()[0].value).toBe("");
+  expect(fields()[1].disabled).toBe(true);
+  pick(0,1);
+  expect(fields()[1].value).toBe("");
+  expect(save().disabled).toBe(true);
+});
+
+it("does not silently replace stale choices, drops pending requests when scope changes",async()=>{
+  const first=vi.fn((_target:string,_model:unknown,_signal:AbortSignal)=>new Promise<void>(()=>{}));
+  const draw=(scope:string)=>act(()=>root.render(<DeviceModels {...props} scope={scope} onSave={first}
+    default_chat_model={{...base,thinking:"obsolete",speed:"fast"}}/>));
+  draw("one");
+  await click(rows()[0]);
+  expect(fields()[2].value).toBe("obsolete");
+  expect(save().disabled).toBe(true);
+  pick(2,2);
+  await click(save());
+  await click(save());
+  expect(first).toHaveBeenCalledTimes(1);
+  draw("two");
+  expect(first.mock.calls[0][2].aborted).toBe(true);
+  expect(document.querySelector("dialog")).toBeNull();
+});
+
+it("maps the host catalog, saves an override and explicitly restores inheritance with null",async()=>{
+  const sample=http.complete.body;
+  const write=vi.fn(async()=>{});
+  vi.spyOn(api.hostCommands!,"chooseModel").mockImplementation(write);
+  const draw=(chat_model:unknown,model_catalog=options)=>{
+    const state=decodeHosts({...sample,nodes:[{...sample.nodes[0],...props,model_catalog}],bots:[{...sample.bots[0],chat_model}]});
+    act(()=>root.render(<RefreshHostContext.Provider value={async()=>{}}>
+      <HostModels node={state.nodes[0]} bot={state.bots[0]} lang="en"/>
+    </RefreshHostContext.Provider>));
+  };
+  draw(null);
+  expect(rows()[0].textContent).toContain("Use computer default · Example");
+  await click(rows()[0]);
+  pick(0,1);pick(1,1);pick(2,1);pick(3,1);
+  await click(save());
+  expect(write).toHaveBeenCalledWith(expect.objectContaining({id:sample.bots[0].id}),"r1",props.default_chat_model,expect.any(AbortSignal));
+  draw({...base,model:"retired"},[]);
+  await click(rows()[0]);
+  expect(fields()[1].textContent).toContain("retired");
+  pick(0,0);
+  expect(fields()).toHaveLength(1);
+  await click(save());
+  expect(write).toHaveBeenLastCalledWith(expect.anything(),"r1",null,expect.any(AbortSignal));
+});
+
+it("blocks malformed, empty, loading, offline and unauthorized directories, cancellation never writes",async()=>{
+  const sample=http.complete.body;
+  const broken=decodeHosts({...sample,nodes:[{...sample.nodes[0],model_catalog:[option,option]}]}).nodes[0].model_catalog;
+  expect(broken).toBeNull();
+  const write=vi.fn(async()=>{});
+  for(const change of [{model_catalog:broken},{model_catalog:[]},{model_catalog:undefined},{online:false},{onSave:undefined}]) {
+    act(()=>root.render(<DeviceModels {...props} onSave={write} {...change}/>));
+    await click(rows()[0]);
+    expect(save().disabled).toBe(true);
+    expect(document.querySelector('dialog [role="status"]')?.textContent).toBeTruthy();
+    await click(document.querySelector("dialog header button")!);
+  }
+  expect(write).not.toHaveBeenCalled();
+});
+
+it("keeps confirmed values on rejection and requires a new choice on conflict",async()=>{
+  const write=vi.fn().mockRejectedValueOnce(new Error()).mockRejectedValueOnce({status:409});
+  act(()=>root.render(<DeviceModels {...props} onSave={write}/>));
+  await click(rows()[0]);pick(2,2);
+  await click(save());
+  expect(document.querySelector("dialog")?.textContent).toContain("Could not save");
+  await click(save());
+  expect(document.querySelector("dialog")?.textContent).toContain("Settings changed");
+  expect(save().disabled).toBe(true);
+  expect(fields()[2].value).toBe("high");
+});

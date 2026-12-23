@@ -642,6 +642,7 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
                         }
                         val transfers = ops?.activeTransfersFor(n).orEmpty()
                         val transferIssues = ops?.transferIssuesFor(n).orEmpty()
+                        val details = attached[n.node_id]?.takeIf { it.owned && it.attached && !n.isCloud }
                         if (!n.isCloud && host?.attached == true) client.slot(HostSlot.NodeDetail)
                         nodeDetailSections(n).forEach { section ->
                             when (section) {
@@ -680,6 +681,8 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
                                             }
                                         }
                                     }
+                                    if (client != null && details?.hasModels == true)
+                                        HostModels(model, client, details)
                                     if (if (client == null) n.isPhysical && n.device_type == "desktop" else host?.capabilities?.workingFolders == true) Panel {
                                         DeviceHelpHeading(model, n, model.t("工作文件夹授权", "Working folders"),
                                             model.t("工作文件夹使用说明", "About working folders"),
@@ -743,7 +746,7 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
                                         }
                                     }
                                     detailAgents.forEach { agent ->
-                                        val current = n.default_worker_engine == agent.engine
+                                        val current = details?.hasModels != true && n.default_worker_engine == agent.engine
                                         val catalog = agentCatalog(n, agent)
                                         val effective = effectiveModel(catalog, agent.model)
                                         val thinking = effectiveThinking(catalog, effective, agent.thinking).takeIf { it.isNotEmpty() }
@@ -768,7 +771,7 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
                                                 enabled = !model.busy && n.canViewCards(agent),
                                                 onClick = { close(); resetCardsAgent = agent }
                                             )
-                                            if (n.owned == true && detailAgents.size > 1 && !current && agent.enabled) LinearDropdownItem(
+                                            if (details?.hasModels != true && n.owned == true && detailAgents.size > 1 && !current && agent.enabled) LinearDropdownItem(
                                                 text = model.t("设为默认", "Set as default"), enabled = !model.busy,
                                                 onClick = { close(); model.setDefaultWorker(n, agent.engine) }
                                             )

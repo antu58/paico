@@ -104,12 +104,14 @@
         DC7130000000000000000008 = {isa = PBXBuildFile; fileRef = DC7130000000000000000007; };
         DC7130000000000000000001 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostWorkspace.swift; sourceTree = "<group>"; };
         DB7130000000000000000001 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaiHost.swift; sourceTree = "<group>"; };
+        DB7550000000000000000001 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelSettings.swift; sourceTree = "<group>"; };
         DD3900000000000000000002 = {isa = PBXBuildFile; fileRef = DD3900000000000000000001; };
         DA6110000000000000000002 = {isa = PBXBuildFile; fileRef = DA6110000000000000000001; };
         DA6620000000000000000002 = {isa = PBXBuildFile; fileRef = DA6620000000000000000001; };
         DA7130000000000000000002 = {isa = PBXBuildFile; fileRef = DA7130000000000000000001; };
         DC7130000000000000000002 = {isa = PBXBuildFile; fileRef = DC7130000000000000000001; };
         DB7130000000000000000002 = {isa = PBXBuildFile; fileRef = DB7130000000000000000001; };
+        DB7550000000000000000002 = {isa = PBXBuildFile; fileRef = DB7550000000000000000001; };
         "BB0000000000000000000005" = { "isa" = "PBXFileReference"; "lastKnownFileType" = "folder"; "path" = "Desktop"; "sourceTree" = "<group>"; };
         "BB0000000000000000000006" = { "isa" = "PBXBuildFile"; "fileRef" = "BB0000000000000000000005"; };
 		"AA0000000000000000000001" = { "isa" = "PBXFileReference"; "lastKnownFileType" = "folder.assetcatalog"; "path" = "Assets.xcassets"; "sourceTree" = "<group>"; };
@@ -267,6 +269,7 @@
                 DC7130000000000000000001,
                 DC7130000000000000000007,
                 DB7130000000000000000001,
+                DB7550000000000000000001,
                 "BB0000000000000000000007",
                 "BB0000000000000000000009",
                 "AA0587000000000000000001",
@@ -546,6 +549,7 @@
                 DC7130000000000000000002,
                 DC7130000000000000000008,
                 DB7130000000000000000002,
+                DB7550000000000000000002,
                 E50200000000000000000002,
                 E50500000000000000000002,
                 E50600000000000000000002,

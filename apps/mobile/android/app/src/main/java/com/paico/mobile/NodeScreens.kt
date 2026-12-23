@@ -381,7 +381,8 @@ internal fun ManagedCLIRow(model: AppModel, node: Node, probe: AgentProbe, login
     val engine = probe.engine
     val name = externalAgents.first { it.first == engine }.second
     val agent = node.externalAgent(engine)
-    val current = node.default_worker_engine == engine
+    val legacy = model.hosts?.sync?.baseline?.nodes?.get(node.node_id)?.hasModels != true
+    val current = legacy && node.default_worker_engine == engine
     val enabled = node.online && node.owned == true && !model.busy && !node.updating
     val canUpdate = enabled && node.node_update?.compatibility != "update_required" && !probe.running
     val hasUpdate = canUpdate && probe.updatable && probe.latest_version.isNotBlank() && probe.latest_version != probe.version
@@ -460,7 +461,7 @@ internal fun ManagedCLIRow(model: AppModel, node: Node, probe: AgentProbe, login
                     if (engine == "codex") LinearDropdownItem(text = model.t("查看重置卡", "View reset cards"),
                         enabled = enabled && probe.ready && agent != null && node.canViewCards(agent),
                         onClick = { menu = false; agent?.let(reset) })
-                    if (current || (probe.ready && agent?.enabled == true)) LinearDropdownItem(
+                    if (legacy && (current || probe.ready && agent?.enabled == true)) LinearDropdownItem(
                         enabled = enabled, text = if (current) model.t("取消默认", "Clear default") else model.t("设为默认", "Set as default"),
                         onClick = { menu = false; model.setDefaultWorker(node, if (current) null else engine) })
                     HorizontalDivider(Modifier.padding(vertical = 4.dp), color = linear.floatingDivider)

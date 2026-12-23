@@ -162,7 +162,7 @@ private struct ManagedCLIRow: View {
     @State private var confirm = false
     private var name: String { AgentProbe.label(probe.engine) }
     private var agent: NodeAgent? { node.externalAgent(probe.engine) }
-    private var selected: Bool { node.default_worker_engine == probe.engine }
+    private var selected: Bool { state.usesLegacyWorkerDefault(node.id) && node.default_worker_engine == probe.engine }
 
     private var updateAvailable: Bool {
         node.online && !node.updating && node.node_update?.compatibility != "update_required" &&
@@ -236,7 +236,7 @@ private struct ManagedCLIRow: View {
                     if probe.ready, let agent {
                         if let onEdit { Button(p.text("模型设置", "Model"), action: onEdit) }
                         if let onReset { Button(p.text("查看重置卡", "View reset cards"), action: onReset).disabled(!node.canReadCards(agent)) }
-                        if agent.enabled || selected {
+                        if state.usesLegacyWorkerDefault(node.id), agent.enabled || selected {
                             Button(selected ? p.text("取消默认", "Clear default") : p.text("设为默认", "Set as default")) {
                                 Task { _ = await state.setDefaultWorker(nodeID: node.id, engine: selected ? nil : probe.engine) }
                             }
@@ -609,6 +609,10 @@ struct NodeDetail: View {
                         }
                     }
 
+                    if let host, host.host_attached, host.owned == true, host.hasModelSettings, !node.isCloud {
+                        DeviceModelDefaults(host: host)
+                    }
+
                     if node.isOwnedPersistentDevice, preview ? node.type == "desktop" : host?.capabilities?.working_folders == true {
                         VStack(alignment: .leading, spacing: 10) {
                             DeviceHelpHeading(title: p.text("工作文件夹授权", "Working folders"),
@@ -710,11 +714,11 @@ struct NodeDetail: View {
                                     }
                                 }
                                 ForEach(node.visibleAgents.filter { node.probe($0.engine)?.managed != true }) { agent in
-                                    let selected = node.default_worker_engine == agent.engine
+                                    let selected = state.usesLegacyWorkerDefault(node.id) && node.default_worker_engine == agent.engine
                                     NodeAgentRow(agent: effectiveAgent(agent, node: node), online: node.online,
                                                  selectedDefault: selected && node.visibleAgents.count > 1,
                                                  onEdit: { editingAgent = agent },
-                                                 onSelectDefault: node.visibleAgents.count > 1 && !selected && agent.enabled ? {
+                                                 onSelectDefault: state.usesLegacyWorkerDefault(node.id) && node.visibleAgents.count > 1 && !selected && agent.enabled ? {
                                                      Task { _ = await state.setDefaultWorker(nodeID: node.id, engine: agent.engine) }
                                                  } : nil,
                                                  onDelete: (node.isCloud || node.owned == false) ? nil : { deletingAgent = agent },

@@ -69,6 +69,8 @@ struct HostDevice: Decodable {
     let node_id, device_type: String
     let name, alias, host_revision, default_worker_engine, default_chat_engine: String?
     let host_protocol: Int?
+    let default_chat_model, default_worker_model: ModelSelection?
+    let model_catalog: [ModelOption]?
     let online, host_attached, host_configured, host_ready, all_agents_disabled: Bool
     let owned, supports_agents, supports_file_transfer, supports_terminal, supports_remote_desktop, self_update: Bool?
     let host_bot_ids, engines: [String]?
@@ -79,6 +81,10 @@ struct HostDevice: Decodable {
     var displayName: String {
         let value = alias?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return value.isEmpty ? (name ?? node_id) : value
+    }
+
+    var hasModelSettings: Bool {
+        model_catalog != nil || default_chat_model != nil || default_worker_model != nil
     }
 
     var canConfigureChat: Bool {
@@ -104,8 +110,31 @@ struct HostPai: Decodable {
     let host_epoch: Int64
     let host_online, online: Bool
     let availability: Availability
-    @RequiredField fileprivate(set) var chat: Chat?
-    @RequiredField fileprivate(set) var effective_chat: Chat?
+    let chat_model: BotModel?
+    let chat: Chat?
+    fileprivate(set) var effective_chat: Chat?
+
+    private enum CodingKeys: CodingKey {
+        case id, name, host_node_id, host_epoch, host_online, online, availability, chat_model, chat, effective_chat
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        host_node_id = try c.decode(String.self, forKey: .host_node_id)
+        host_epoch = try c.decode(Int64.self, forKey: .host_epoch)
+        host_online = try c.decode(Bool.self, forKey: .host_online)
+        online = try c.decode(Bool.self, forKey: .online)
+        availability = try c.decode(Availability.self, forKey: .availability)
+        guard c.contains(.chat_model) || (c.contains(.chat) && c.contains(.effective_chat)) else {
+            throw SkiffError.invalidResponse
+        }
+        let model = try c.decodeIfPresent(BotModel.self, forKey: .chat_model)
+        chat_model = model == .legacy("") ? nil : model
+        chat = try c.decodeIfPresent(Chat.self, forKey: .chat)
+        effective_chat = try c.decodeIfPresent(Chat.self, forKey: .effective_chat)
+    }
 }
 
 private extension KeyedDecodingContainer {
@@ -289,7 +318,8 @@ struct HostPage: Decodable {
     private(set) var arrival: Arrival?
     var waitingForAcquisition: Bool { acquisition != nil && arrival == nil }
     private var connection: UUID?
-    private var generation = UUID()
+    private(set) var generation = UUID()
+    var modelWriter: ((ModelContext) -> ModelWriter?)?
     private var forceDomains = true
     private var memoryGeneration: [String: UUID] = [:]
     private var syncing: UUID?
@@ -307,6 +337,7 @@ struct HostPage: Decodable {
     func reset(_ account: AccountScope?) {
         cancelAcquisition()
         self.account = account
+        modelWriter = nil
         selectedHost = nil
         firstDraft = FirstPaiDraft()
         awaitingFirst = false
@@ -597,7 +628,7 @@ extension HostWorkspace {
 
     func configuration(_ id: String) -> Configuration? {
         guard let account, let current, let bot = current.bots[id], bot.host_online,
-              let node = current.nodes[bot.host_node_id], !node.chatProbes.isEmpty,
+              let node = current.nodes[bot.host_node_id], !node.hasModelSettings, bot.chat_model?.selection == nil, !node.chatProbes.isEmpty,
               let revision = node.host_revision, bot.availability.memoryAvailable else { return nil }
         return Configuration(owner: account, bot: id, node: node.node_id, revision: revision,
                              epoch: bot.host_epoch, generation: generation)

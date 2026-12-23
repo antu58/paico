@@ -7,6 +7,7 @@ import type {Lang} from "../preferences";
 import {PaiOrigin,PaiMemoryDialog} from "./PaiHost";
 import {RefreshHostContext,deviceName} from "./HostRoute";
 import {useHostDevices} from "./HostDevices";
+import {HostModels} from "./ModelPicker";
 import {Modal} from "./overlays";
 
 type Props={id:string;lang:Lang};
@@ -51,7 +52,9 @@ export function HostProfile({id,lang}:Props) {
     {canRead && <button className="text-button" onClick={()=>read(true)}>{zh?"长期记忆":"Long-term memory"}</button>}
     {reading && api.readHostMemory && <PaiMemoryDialog lang={lang} device={node ? deviceName(node,lang) : zh?"设备":"Device"}
       online={node?.online} lease={lease} read={api.readHostMemory} close={()=>read(false)}/>}
-    {bot && node?.online && node.host_revision && node.capabilities.configure_chat &&
+    {bot && node?.owned && (node.model_catalog!==undefined || node.default_chat_model!==undefined || bot.chat_model!==undefined) ?
+      <HostModels node={node} bot={bot} lang={lang}/> :
+      bot && node?.online && node.host_revision && node.capabilities.configure_chat &&
       bot.availability!=="moving" && <HostChoice key={JSON.stringify([id,node.node_id,bot.host_epoch,node.host_revision])}
       bot={bot} node={node} lang={lang}/>}
   </div>;

@@ -206,6 +206,82 @@ class HostClientTest {
         assertEquals(2,writes)
     }
 
+    @Test fun onlyModelOrExplicitNullIsPatchedOnCurrentHost() = runBlocking {
+        val data = hostBody("complete")
+        val device = data.rows("nodes").single()
+        val row = data.rows("bots").single()
+        row.add("chat_model", com.google.gson.JsonNull.INSTANCE)
+        val option = ModelOption("org", "Vendor", "m", "Model", emptyList(), listOf("fast"), true, false, "codex")
+        device.add("model_catalog", gson.toJsonTree(listOf(option)))
+        val writes = mutableListOf<com.google.gson.JsonObject>()
+        val client = client(transport = Transport { path, method, body, headers ->
+            HttpReply(when {
+                path == "/api/me" -> identity
+                method == "PATCH" -> {
+                    assertEquals("/api/v1/bots/$bot", path)
+                    assertEquals("1", headers["X-Pai-Host-Epoch"])
+                    assertEquals("r1", headers["X-Pai-Host-Revision"])
+                    if (writes.size == 1) assertTrue(requireNotNull(body).contains("\"chat_model\":null"))
+                    val patch = JsonParser.parseString(body).asJsonObject
+                    writes += patch
+                    row.add("chat_model", patch.get("chat_model"))
+                    row.deepCopy()
+                }
+                else -> data
+            })
+        })
+        val repo = Repository(client.endpoint, "test").apply { hostClient = { client } }
+        client.sync.connectionReady(true)
+        val state = repo.load()
+        val host = client.sync.current!!.nodes.values.single()
+        val pai = client.sync.current!!.bots.getValue(bot)
+        val value = ModelSelection("org", "m", speed = "fast", engine = "codex")
+        assertFalse(client.canEditModel(host.copy(capabilities = host.capabilities.copy(chat = false)), pai))
+        assertFalse(client.canEditModel(host.copy(capabilities = host.capabilities.copy(configureChat = false)), pai))
+        assertFalse(client.canEditModel(host.copy(deviceType = "cloud"), pai))
+        for (invalid in listOf(value.copy(speed = null), value.copy(thinking = "low"), value.copy(engine = "other")))
+            assertTrue(runCatching { client.saveModel(host, pai, invalid) }.isFailure)
+        assertTrue(runCatching { client.saveModel(host, pai.copy(epoch = 2), value) }.isFailure)
+        client.saveModel(host, pai, value)
+        repo.load(state)
+        assertTrue(runCatching { client.saveModel(host, pai, null) }.isFailure)
+        client.saveModel(host, client.sync.current!!.bots.getValue(bot), null)
+        client.sync.connectionReady(false)
+        assertTrue(runCatching { client.saveModel(host, pai, value) }.isFailure)
+        assertEquals(listOf(json("chat_model" to json("provider" to "org", "model" to "m", "speed" to "fast",
+            "engine" to "codex")), json("chat_model" to null)), writes)
+    }
+
+    @Test fun modelWriteRequiresCurrentGrantAndMatchingResponse() = runBlocking {
+        val data = hostBody("complete")
+        val row = data.rows("bots").single()
+        row.add("chat_model", com.google.gson.JsonNull.INSTANCE)
+        val device = data.rows("nodes").single()
+        val model = ModelOption("org", "Vendor", "m", "Model", emptyList(), emptyList(), true, false)
+        device.add("model_catalog", gson.toJsonTree(listOf(model)))
+        var writes = 0
+        val client = client(transport = Transport { path, method, body, _ ->
+            HttpReply(when {
+                path == "/api/me" -> identity
+                method == "PATCH" -> {
+                    writes++
+                    assertEquals(json("chat_model" to json("provider" to "org", "model" to "m")),
+                        JsonParser.parseString(body))
+                    row.deepCopy().apply { addProperty("host_epoch", 2) }
+                }
+                else -> data
+            })
+        })
+        client.sync.connectionReady(true)
+        Repository(client.endpoint, "test").apply { hostClient = { client } }.load()
+        val host = client.sync.current!!.nodes.values.single()
+        val pai = client.sync.current!!.bots.values.single()
+        val stale = runCatching { client.saveModel(host, pai, ModelSelection("org", "m")) }.exceptionOrNull()
+        assertEquals(409, (stale as? ApiFailure)?.status)
+        assertEquals(1, writes)
+        assertNull(client.sync.current!!.bots.values.single().chatModel)
+    }
+
     @Test fun unrecognizedWorkspacePreservesHistoryAndRequiresFullRead() = runBlocking {
         var reads = 0
         val client = client(transport = Transport { path, method, _, _ ->

@@ -23,6 +23,17 @@ function start() {
   return sync;
 }
 
+it("allows a model-only Pai projection without relaxing legacy field checks",()=>{
+  const raw=fixture();
+  const bot={...raw.bots[0],chat:undefined,effective_chat:undefined};
+  for(const chat_model of [null,{provider:"one",model:"alpha"}]) {
+    const decoded=decodeHosts({...raw,bots:[{...bot,chat_model}]});
+    expect(decoded.bots[0]).toMatchObject({chat_model,chat:null,effective_chat:null});
+  }
+  for(const chat_model of [undefined,"legacy"])
+    expect(()=>decodeHosts({...raw,bots:[{...bot,chat_model}]})).toThrow(InvalidHostSnapshot);
+});
+
 it("distinguishes no device, old Worker, newly attached host and historical removal",()=>{
   const raw=fixture();
   const onboarding={...raw.onboarding,stage:"host_required",ever_configured:false,configured_host_node_ids:[],

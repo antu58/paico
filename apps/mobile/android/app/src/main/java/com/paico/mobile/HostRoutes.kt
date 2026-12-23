@@ -115,6 +115,11 @@ internal fun HostInfo(model: AppModel, client: HostClient, botId: String, memory
         ProfileDivider()
     }
     if (pai.availability == PaiAvailability.moving) return
+    if (host.owned && (host.hasModels || pai.hasChatModel)) {
+        HostModels(model, client, host, pai)
+        ProfileDivider()
+        return
+    }
     val choices = host.chatChoices
     if (choices.isEmpty()) return
     var editing by remember(client, pai.id, pai.epoch, host.revision) { mutableStateOf(false) }

@@ -19,7 +19,7 @@
 - 搜索消息、会话和任务。用完整编号（如 `t-001`）可查到已完成或已取消的任务。返回后保留筛选和阅读位置。
 - 在任务页新建任务、跟进同一会话里的多条任务，查看派派协作与设备动态，回原会话逐卡确认。重新打开任务后编号不变，设备执行可单独停止。
 - 在「设备 → 云电脑」查看个人云空间、启停智能体、设置默认项或管理 GitHub 授权。点智能体名称调整模型与思考强度。
-- 在派派详情「信息」查看和设置此派派的对话模型。点来源行可切换来源，模型支持调节时须选择一个思考档位再保存。
+- 在设备详情查看默认对话和默认执行。派派详情「信息」中的对话模型可以跟随电脑默认，也可以单独选择供应商和模型。思考强度和速度只在模型提供相应档位时显示。
 - 账号级 MCP 服务与技能并列，无需云节点。手机从「我的 → 扩展」进入，平板宽屏从主导航进入。
 - 自动同步系统时区，已建定时任务保留原时区。
 - 管理在线电脑的执行工具。
@@ -73,6 +73,10 @@ adb pull "/sdcard/Download/paico-tests/${OUT##*/}" "$OUT/android"
 ### 设备更新与重置卡（672）
 
 沿用上面的独立包与只读模拟器。用合成设备运行 `NodeScreenUiTest#manualClientUpdate` 和 `#clientUpdateConflict`，核对仅点击后提交、断线和回滚。`TransferSettingsUiTest#updateNotificationsAndBetaPreference` 与 `#preloginUpdateGate` 使用 HTTPS 回环网关，检查测试版渠道、更新提醒与强制门禁。用 `ManageAgentsUiTest#managedCLI` 和 `CodexResetCardsUiTest` 验证菜单、查看和取消零兑换、确认单次、切号关闭、超时仅重查。手机窄屏放大字体，平板指定 `-e viewport tablet`，完成后恢复设置。JVM 选 `NodeTelemetryTest.manualClientUpdateEligibility` 和 `CodexResetCardsTest`。
+
+### 设备默认和派派对话模型
+
+用 `./gradlew :app:testDebugUnitTest --tests com.paico.mobile.ModelPickerTest --tests com.paico.mobile.HostClientTest.onlyModelOrExplicitNullIsPatchedOnCurrentHost` 验证目录与用途过滤、同名来源、旧值失效、版本头和显式恢复继承。沿用定向截图的独立包运行 `ModelPickerUiTest`，按 `phone`、`phone-en`、`tablet`、`tablet-en` 验证四种档位组合、分开保存、取消与冲突。设备默认写入使用合成回调。
 
 ### 云电脑、派派模型与 MCP（#685、#691）
 

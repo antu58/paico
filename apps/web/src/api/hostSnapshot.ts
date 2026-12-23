@@ -59,16 +59,54 @@ function chat(value: unknown) {
   const r = row(value);
   return {engine:required(r.engine), model:string(r.model ?? ""), thinking:string(r.thinking ?? "")};
 }
+export type ModelSelection = {provider:string; model:string; engine?:string; thinking?:string; speed?:string};
+export type ModelOption = Pick<ModelSelection,"provider"|"model"|"engine"> & {
+  provider_label:string; model_label:string; thinking_levels:string[]; speed_levels:string[];
+  supports_chat:boolean; supports_worker:boolean;
+};
+
+export function matchesOption(value:ModelSelection,option:ModelOption) {
+  return option.provider===value.provider && option.engine===value.engine && option.model===value.model &&
+    (option.thinking_levels.length ? option.thinking_levels.includes(value.thinking ?? "") : value.thinking===undefined) &&
+    (option.speed_levels.length ? option.speed_levels.includes(value.speed ?? "") : value.speed===undefined);
+}
+
+function modelKey(r: Row) {
+  return {provider:required(r.provider), model:required(r.model), ...(r.engine == null ? {} : {engine:required(r.engine)})};
+}
+export function selection(value: unknown): ModelSelection | null | undefined {
+  if (value == null) return value;
+  const r = row(value);
+  return {...modelKey(r), ...(r.thinking ? {thinking:required(r.thinking)} : {}), ...(r.speed ? {speed:required(r.speed)} : {})};
+}
+function catalog(value: unknown): ModelOption[] | null | undefined {
+  if (value === undefined) return;
+  try {
+    const options = list(value, item => {
+      const m = row(item);
+      return {...modelKey(m), provider_label:string(m.provider_label), model_label:string(m.model_label),
+        thinking_levels:unique(list(m.thinking_levels,required)), speed_levels:unique(list(m.speed_levels,required)),
+        supports_chat:flag(m.supports_chat), supports_worker:flag(m.supports_worker)};
+    });
+    unique(options.map(m => JSON.stringify([m.provider,m.engine,m.model])));
+    return options;
+  } catch (error) {
+    if (!(error instanceof InvalidHostSnapshot)) throw error;
+    return null;
+  }
+}
 function bot(value: unknown) {
   const b = row(value);
   const epoch = b.host_epoch;
   check(typeof epoch === "number" && Number.isSafeInteger(epoch) && epoch > 0);
-  const effective = chat(b.effective_chat);
+  const chat_model = typeof b.chat_model==="string" ? undefined : selection(b.chat_model);
+  const legacy = (value:unknown) => chat(value===undefined && chat_model!==undefined ? null : value);
+  const effective = legacy(b.effective_chat);
   const availability = oneOf(b.availability,states);
   const online = flag(b.online), host_online = flag(b.host_online);
   check(online === (availability === "ready") && (!online || host_online));
   return {id:id(b.id), host_node_id:nodeId(b.host_node_id), host_epoch:epoch, host_online, online, availability,
-    chat:chat(b.chat), effective_chat:effective && {...effective,source:oneOf(row(b.effective_chat).source,["host_default","bot"] as const)}};
+    chat_model, chat:legacy(b.chat), effective_chat:effective && {...effective,source:oneOf(row(b.effective_chat).source,["host_default","bot"] as const)}};
 }
 function model(value: unknown) {
   const m = row(value);
@@ -110,7 +148,13 @@ function node(value: unknown) {
   const agents = attached ? list(n.agents ?? [],agent) : [];
   const probes = attached && !cloud ? list(n.agent_probes ?? [],probe) : [];
   unique(agents.map(a => a.id)); unique(agents.map(a => a.engine)); unique(probes.map(p => p.engine));
-  return {node_id:key, device_type:type, host_protocol:n.host_protocol === 1 ? 1 : undefined, owned:n.owned === true,
+  const models = attached && n.owned === true ? catalog(n.model_catalog) : undefined;
+  const defaults = attached && n.owned === true ? {
+    default_chat_model:selection(n.default_chat_model), default_worker_model:selection(n.default_worker_model)
+  } : {};
+  if (cloud) check(!models?.some(m=>m.engine) && !defaults.default_chat_model?.engine && !defaults.default_worker_model?.engine);
+  return {model_catalog:models, ...defaults,
+    node_id:key, device_type:type, host_protocol:n.host_protocol === 1 ? 1 : undefined, owned:n.owned === true,
     ownershipKnown:typeof n.owned === "boolean", ephemeral:n.ephemeral === true,
     host_bot_ids:n.host_bot_ids === undefined ? undefined : unique(list(n.host_bot_ids,id)),
     supports_file_transfer:n.supports_file_transfer === true, supports_terminal:n.supports_terminal === true,
@@ -167,7 +211,7 @@ export function decodeHosts(raw: unknown, previous?: HostSnapshot, delta = false
     check(host.online || b.availability === "host_offline" || b.availability === "moving");
     check(!host.host_bot_ids || host.host_bot_ids.includes(b.id));
     if (host.device_type === "cloud") {
-      check(b.chat === null);
+      check(b.chat === null && !b.chat_model?.engine);
       if (b.effective_chat) {
         check(b.effective_chat.engine === "managed" && b.effective_chat.source === "host_default");
         b.effective_chat.model = b.effective_chat.thinking = "";
