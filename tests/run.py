@@ -42,7 +42,7 @@ def main():
     parts = Path(target).parts
     valid = (len(parts) == 3 and parts[0] in ('api', 'ui', 'e2e', 'security')
              and '/'.join(parts) == target and (script.name.startswith('verify')
-             or 'audit.' in script.name or script.name == 'beta-lifeline-smoke.mjs'))
+             or 'audit.' in script.name))
     if not (api or valid) or not script.is_file() or script.resolve() != script:
         sys.exit('请选择 TESTING.md 中的测试入口')
     scene = target in ('ui/mcp/mcp-browser.audit.cjs', 'ui/chat/session-switch-browser.audit.cjs')
