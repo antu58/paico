@@ -5,7 +5,7 @@ import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { isAbsolute, join } from 'node:path';
 import { homedir } from 'node:os';
-import { mkdirSync, writeFileSync, existsSync, symlinkSync } from 'node:fs';
+import { mkdirSync, writeFileSync, readFileSync, lstatSync, existsSync, symlinkSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 
 const write = value => process.stdout.write(JSON.stringify(value) + '\n');
@@ -33,6 +33,27 @@ function invocation(executable,script,turn) {
       args.push('-c','model_reasoning_effort='+JSON.stringify(effort));
     }
     return {args:[...args,'-']};
+  }
+  if(turn.engine==='pi-agent') {
+    const src=process.env.PI_CODING_AGENT_DIR,dir=join(process.cwd(),'profile');
+    if(!isAbsolute(src)||turn.thinking)throw new Error('unsupported selection');
+    mkdirSync(dir,{mode:0o700});
+    // Pi also supports executable credential commands. Copy only static
+    // provider data and the model selection, never packages or instructions.
+    for(const name of ['auth.json','models.json','settings.json']){
+      const file=join(src,name);
+      if(!existsSync(file))continue;
+      const stat=lstatSync(file);
+      if(!stat.isFile()||stat.size>2*1024*1024)throw new Error('invalid profile');
+      const data=JSON.parse(readFileSync(file,'utf8'),(_,value)=>{
+        if(typeof value==='string'&&value.trimStart().startsWith('!'))throw new Error('command credential');
+        return value;
+      });
+      const config=name==='settings.json'?{defaultProvider:data.defaultProvider,defaultModel:data.defaultModel}:data;
+      writeFileSync(join(dir,name),JSON.stringify(config),{mode:0o600});
+    }
+    return {env:{...process.env,PI_CODING_AGENT_DIR:dir},args:['--mode','json','--print','--offline','--no-session',
+      '--no-tools','--no-extensions','--no-mcp','--no-skills','--no-prompt-templates','--no-context-files','--no-themes','--no-approve',...model]};
   }
   if(turn.engine==='gemini') {
     if(!isAbsolute(script)||turn.thinking)throw new Error('unsupported selection');
@@ -87,7 +108,13 @@ async function infer(executable,{args,...options},engine,prompt) {
           last=Date.now();
         }
       }
-      if(engine==='codex') {
+      if(engine==='pi-agent'){
+        if(row.type?.startsWith('tool_')||row.message?.content?.some?.(b=>b.type==='toolCall'))throw new Error('native action');
+        if(row.type==='message_end'&&row.message?.role==='assistant'){
+          if(row.message.stopReason!=='stop')throw new Error('incomplete response');
+          result={result:row.message.content.filter(b=>b.type==='text').map(b=>b.text).join('')};
+        }
+      } else if(engine==='codex') {
         if(row.type==='turn.failed'||row.type==='error'||row.item&&!['agent_message','reasoning'].includes(row.item.type))throw new Error('native action');
         if(row.type==='item.completed'&&row.item?.type==='agent_message')result={result:row.item.text};
       } else {

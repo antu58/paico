@@ -167,7 +167,7 @@ func (a *app) validateAgentModel(node, engine, model string) {
 	require(protocol.ValidAgentModelID(model), 400, "invalid model")
 }
 
-var externalAgentNames = map[string]string{"codex": "Codex", "claude": "Claude Code", "agy": "Agy", "zcode": "ZCode", "gemini": "Gemini CLI", "copilot": "GitHub Copilot CLI", "cursor": "Cursor CLI", "kimi": "Kimi Code CLI"}
+var externalAgentNames = map[string]string{"codex": "Codex", "claude": "Claude Code", "agy": "Agy", "zcode": "ZCode", "gemini": "Gemini CLI", "copilot": "GitHub Copilot CLI", "cursor": "Cursor CLI", "kimi": "Kimi Code CLI", "pi-agent": "Pi Agent", "opencode": "OpenCode", "qwen": "Qwen Code"}
 
 func validatedNodeAlias(raw json.RawMessage) string {
 	var alias *string

@@ -118,6 +118,21 @@ func (f *agentProbeFixture) enable(node, engine string, status int) map[string]a
 	return got
 }
 
+func TestManagedToolboxExpansion(t *testing.T) {
+	f := newAgentProbeFixture(t)
+	names := []string{"pi-agent", "opencode", "qwen", "kimi"}
+	var probes []protocol.AgentProbeStatus
+	for _, name := range names {
+		probes = append(probes, protocol.AgentProbeStatus{Engine: name, Managed: true, Found: true, Available: true, Runnable: true, Status: "ready", Version: "1.11.0", SupportsChat: name == "pi-agent"})
+	}
+	f.connect("desktop", true, nil, &names, &probes)
+	for _, name := range names {
+		f.enable("desktop", name, 200)
+		w := f.call(f.p.Subject, "PATCH", "/nodes/desktop", "updateNode", `{"default_worker_engine":"`+name+`"}`)
+		assertProbeHTTP(t, w, 200, "")
+	}
+}
+
 func TestDeviceOnlineWithoutCLI(t *testing.T) {
 	f := newAgentProbeFixture(t)
 	probes := []protocol.AgentProbeStatus{}

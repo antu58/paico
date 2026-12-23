@@ -15,8 +15,9 @@ export function effectiveConfig(agent:Pick<Agent,"model"|"thinking">,catalog:Age
 export const deviceEngineNames = {
   codex: "Codex", claude: "Claude Code", gemini: "Gemini CLI", agy: "Agy", zcode: "ZCode",
   copilot: "GitHub Copilot CLI", cursor: "Cursor CLI", kimi: "Kimi Code CLI",
+  "pi-agent": "Pi Agent", opencode: "OpenCode", qwen: "Qwen Code",
 };
-export const supportedAgents = (["codex","claude","agy","gemini","zcode","copilot","cursor","kimi"] as const)
+export const supportedAgents = (["codex","claude","agy","gemini","zcode","copilot","cursor","kimi","pi-agent","opencode","qwen"] as const)
   .map(engine=>({engine,name:deviceEngineNames[engine]}));
 export const previewAgentProbes:AgentCapability[]=supportedAgents.map(({engine},index)=>index>=5?{
   engine,found:true,runnable:true,available:true,status:"available",version:"1.0.0",default_model:engine+"/standard",models:[{id:engine+"/standard"}]

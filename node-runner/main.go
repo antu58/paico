@@ -37,6 +37,7 @@ import (
 
 type engine struct {
 	managed    string
+	home       string
 	script     string
 	Executable string `json:"executable"`
 	// Legacy locally configured ZCode arguments; dispatch never supplies flags.
@@ -111,7 +112,7 @@ func parseConfig(path string) (config, error) {
 	// Legacy allowed_repos whitelist is retired; tolerate it in old config files
 	// without blocking startup on stale or unmounted entries.
 	c.AllowedRepos = nil
-	c.toolbox = newToolbox(c.desktopData())
+	c.toolbox = newToolbox(c.StateDir)
 	for name, e := range c.Engines {
 		if !slices.Contains(externalEngines, name) {
 			return c, fmt.Errorf("unsupported engine %s", name)
@@ -157,7 +158,7 @@ func protectedTaskPath(path string) bool {
 	parts := strings.Split(normalized, "/")
 	for _, part := range parts {
 		switch strings.TrimRight(part, " .") {
-		case ".git", ".ssh", ".aws", ".gnupg", ".azure", ".kube", ".docker", ".cargo", ".gem", ".config", ".pi", ".codex", ".claude", ".gemini", ".antigravity", ".password-store":
+		case ".git", ".ssh", ".aws", ".gnupg", ".azure", ".kube", ".docker", ".cargo", ".gem", ".config", ".pi", ".codex", ".claude", ".gemini", ".kimi-code", ".qwen", ".opencode", ".antigravity", ".password-store":
 			return true
 		}
 	}
@@ -568,6 +569,8 @@ func codexArguments(j protocol.Job, prompt string, policy ...string) []string {
 	return append(args, "--", prompt)
 }
 
+var piFlags = []string{"--no-approve", "--no-extensions", "--no-mcp", "--no-skills", "--no-prompt-templates", "--no-context-files", "--no-themes"}
+
 func executionArguments(j protocol.Job, e engine, skills []string, paths *cloudPathBoundary, discovery ...modelDiscovery) []string {
 	preamble := ""
 	for i, f := range skills {
@@ -585,6 +588,18 @@ func executionArguments(j protocol.Job, e engine, skills []string, paths *cloudP
 	switch j.Engine {
 	case "pi":
 		return []string{"/opt/pi/pi-worker.mjs", prompt}
+	case "pi-agent", "opencode":
+		if j.Engine == "pi-agent" {
+			args = append(piFlags, "--mode", "json", "--print", "--tools", "read,edit,write,grep,find,ls")
+		} else {
+			args = []string{"run", "--standalone", "--format", "json"}
+		}
+		if j.SessionRef != "" {
+			args = append(args, "--session", j.SessionRef)
+		}
+		if j.Model != "" {
+			args = append(args, "--model", j.Model)
+		}
 	case "codex":
 		return codexArguments(j, prompt, "--sandbox", "workspace-write", "-c", "sandbox_workspace_write.writable_roots=[]", "-c", "project_root_markers=[]")
 	case "claude":
@@ -601,9 +616,15 @@ func executionArguments(j protocol.Job, e engine, skills []string, paths *cloudP
 		if j.Thinking != "" {
 			args = append(args, "--effort", j.Thinking)
 		}
-	case "gemini":
+	case "gemini", "qwen":
 		args = []string{"--output-format", "stream-json"}
-		if paths == nil && runtime.GOOS == "darwin" {
+		if j.Engine == "qwen" {
+			backend := "false"
+			if runtime.GOOS == "darwin" {
+				backend = "sandbox-exec"
+			}
+			args = append(args, "--safe-mode", "--approval-mode", "default", "--sandbox", backend)
+		} else if paths == nil && runtime.GOOS == "darwin" {
 			args = append(args, "--sandbox")
 		}
 		if j.SessionRef != "" {
@@ -648,7 +669,12 @@ func executionArguments(j protocol.Job, e engine, skills []string, paths *cloudP
 				args = append(args, "--approve-mcps", "--trust", "--force")
 			}
 		case "kimi":
-			args = []string{"--print", "--output-format", "stream-json", "--session", progressFirst(j.SessionRef, j.ID)}
+			args = []string{"--output-format", "stream-json"}
+			if e.managed == "" {
+				args = append(args, "--print", "--session", progressFirst(j.SessionRef, j.ID))
+			} else if j.SessionRef != "" {
+				args = append(args, "--session", j.SessionRef)
+			}
 		}
 		if j.SessionRef != "" && j.Engine != "kimi" {
 			args = append(args, "--resume", j.SessionRef)
@@ -937,7 +963,7 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		return
 	}
 	resume := len(j.ResumeHistory) > 0
-	sessionEngine := isolatedCLI(j.Engine) || j.Engine == "gemini" || j.Engine == "codex" || j.Engine == "claude" || j.Engine == "agy"
+	sessionEngine := isolatedCLI(j.Engine) || protocol.ManagedCLI(j.Engine)
 	var saved workerSession
 	var refErr error
 	if resume {
@@ -996,7 +1022,7 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 	if c.toolbox != nil && protocol.ManagedCLI(j.Engine) {
 		agentEnv = managedEnv(e)
 	}
-	var home string
+	home := e.home
 	if c.shared != nil {
 		if j.Engine == "pi" {
 			home = filepath.Join(c.StateDir, "home")
@@ -1016,7 +1042,7 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		agentEnv = withEnv(localProcessEnv(agentEnv), "HOME", home)
 		agentEnv = withEnv(agentEnv, "TMPDIR", home)
 	}
-	if isolatedCLI(j.Engine) {
+	if isolatedCLI(j.Engine) && e.managed == "" {
 		if c.shared == nil {
 			home, err = localAccountHome(c, j.ID, j.Engine)
 			defer removeProfile(workerSessionDir(c, j.ID), j.Engine)
@@ -1196,13 +1222,13 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 	if home != "" {
 		result.secrets = append(result.secrets, cliSecrets(home, j.Engine)...)
 	}
-	if isolatedCLI(j.Engine) || j.Engine == "agy" {
+	if e.home != "" || isolatedCLI(j.Engine) || j.Engine == "agy" {
 		result.profileHome = home
 		if box != nil {
 			result.profileHome = box.runtimePath("home")
 		}
 	}
-	if j.Engine == "kimi" {
+	if j.Engine == "kimi" && e.managed == "" {
 		result.sessionRef = progressFirst(promptJob.SessionRef, j.ID)
 	}
 	var cmd *exec.Cmd
@@ -1246,7 +1272,7 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 	cmd.Stderr = io.MultiWriter(&result.outcome, diagnostic, stderrProgress)
 	if j.Engine == "pi" {
 		cmd.Stderr = io.Discard
-	} else if isolatedCLI(j.Engine) || c.shared != nil && j.AuthKind == "cli_login" {
+	} else if e.home != "" || isolatedCLI(j.Engine) || c.shared != nil && j.AuthKind == "cli_login" {
 		cmd.Stderr = &result.outcome
 	}
 	if conn.progress {

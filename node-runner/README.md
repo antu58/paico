@@ -1,6 +1,6 @@
 # `node-runner/` — Go 设备节点执行器（Sidecar / 独立守护进程）
 
-电脑作为节点（Node）接入，可托管派派（Host）。接到异步派工后，节点使用本机配置的 Agent 引擎（`codex`、`claude`、`gemini`、`agy`、`zcode`、`copilot`、`cursor`、`kimi`）启动执行实例（Worker）。支持 macOS、Linux 和 Windows 基础适配。
+电脑作为节点（Node）接入，可托管派派（Host）。接到异步派工后，节点使用本机配置的 Agent 引擎（`codex`、`claude`、`gemini`、`agy`、`zcode`、`copilot`、`cursor`、`kimi`、`pi-agent`、`opencode`、`qwen`）启动执行实例（Worker）。支持 macOS、Linux 和 Windows 基础适配。
 
 - 自动维护 `state_dir/router-bot/`（执行规则只在任务输入提供一次，清空旧的自动加载副本，持久保留两层设备记忆，切换引擎共用）；
 - 实体机任务遵循[工作文件夹授权](#本机工作文件夹授权)、入口校验和工具沙箱限制，同时保留操作系统权限、根目录、节点 `state_dir` 和凭据保护；
@@ -15,8 +15,8 @@
 
 - Worker 执行过程、工具调用与 stdout/stderr 留在节点本地。节点通过 `worker_running` 告知开始运行，每 15 秒随 `heartbeat` 上报 `active_worker_ids`（含等待用户确认中的任务；空数组表示空闲），遇权限或决策卡点上报固定结构化 `worker_question` 挂起并等待 `worker_resume`/`worker_cancel`，结束时以 `worker_result` 上报 `succeeded` / `failed` / `canceled` 和精炼终态摘要。
 - 进展观察器随原有流式扫描提取 Codex、Agy、Claude 的步骤和通用 CLI 文本，在节点连接内存保留阶段、1-based 排队位次、最近活动与静默时间、待确认摘要、最多 12 条精炼事件及最多 2 KiB 文本尾部。凭据脱敏，UTF-8 安全截断，单次 RPC 回包最多 4 KiB。注册声明 `worker_live_progress_supported`；仅收到 `worker_progress_read` 时短协程回复 `worker_progress_result`（回显 RequestID、Worker ID），没有记录时返回 `not_found`。终态及取消立即清除，连接结束释放内存；最多保留 512 个最近待确认快照。进展查询不读会话文件、不暂停或重启执行器，不主动上传日志。
-- `copilot`、`cursor-agent`、`kimi` 使用账号配置的私有副本。Cursor 仅在完整扫描核对 `agent --help` 特征后接受通用别名，不运行同名编辑器。GitHub Copilot CLI 和 Kimi Code CLI 使用设备授权，Cursor CLI 使用浏览器验证链接。
-- 三者分别读取 Copilot JSONL、Cursor stream-json 和 Kimi assistant 消息。仅使用本任务记录的会话标识续跑；Kimi 首轮以任务 ID 指定会话。独立 HOME 中的 stdio MCP 只提供设备规则，不继承派派授权；无 Node 的实体电脑仍通过任务提示接收规则。
+- `copilot`、`cursor-agent` 使用账号配置的私有副本。Cursor 仅在完整扫描核对 `agent --help` 特征后接受通用别名，不运行同名编辑器。GitHub Copilot CLI 和 Kimi Code CLI 使用设备授权，Cursor CLI 使用浏览器验证链接。
+- 分别读取 Copilot JSONL、Cursor stream-json 和 Kimi assistant 消息。仅使用本任务记录的会话标识续跑；托管 Kimi 使用原生 `session.resume_hint` 中的 ID。独立 HOME 中的 stdio MCP 只提供设备规则，不继承派派授权；无 Node 的实体电脑仍通过任务提示接收规则。
 - Codex 提取最终 `agent_message`，Agy（Antigravity CLI 1.5.31）通过 `--output-format stream-json` 的终态 `result` 提取最终答复，ZCode 非交互适配器通过 stdout 单行 JSON `{"type":"worker_result","summary":"最终答复"}` 标识结果。未提供有效最终答复时报告失败（不伪报成功）；仅当结构化工具失败还未解决，或进程非零退出/明确报告失败且诊断包含权限错误时，转为权限卡片；成功摘要引用权限错误原文不发卡。摘要上限 8 KiB，过滤已知登录凭据、Agent 环境密钥和常见凭据格式；失败通过 `failure` 提供安全的 `code`、`reason` 和 `suggested_action`，与派工拒绝、回执、任务动态口径一致。
 
 设计文档见 [设备节点与Agent执行器](../docs/okf/services/设备节点与Agent执行器.md)。
@@ -48,7 +48,7 @@ Server 是自有 Linux、macOS 或 Windows 上的常驻客户端，只需出站 
 
 本人在该机独立登录。以同一配置执行 `node-runner -config <路径> -local-cli install -agent claude`，将 install 换为 login、probe 可在本机交互登录、核验。由本机服务管理器守护 `node-runner -config <路径>`，通过受保护的环境注入设备票、私有标准输入续票，不写进配置、日志或启动链接。在线后可用同样的 `-local-cli enable -agent claude` 和本人票显式启用。首次就绪可在设备列表核对归属并命名首派。未配运行时只按原节点能力工作。
 
-受限聊天仅启用就绪的托管 Claude Code（2.1.0 起）、Codex 0.179.0 和 Gemini CLI 0.74.1。Claude Code 清空工具和 MCP、关闭斜线命令；Codex 忽略用户配置与规则，禁用内建命令、图像、插件和子代理；Gemini CLI 使用独立配置目录、空工具集和拒绝全部调用的管理策略。Agy 1.6.2 的计划模式与终端沙箱不能证明任意文件读取已禁用，只用于 Worker。未经验证的 Codex、Gemini CLI 版本同样不声明 `supports_chat`。更新后按实际版本重新核对，不能改用 PATH 或别的引擎。
+受限聊天仅启用就绪的托管 Claude Code（2.1.0 起）、Codex 0.179.0、Gemini CLI 0.74.1 和 Pi Agent 1.11.0。Claude Code 清空工具和 MCP、关闭斜线命令；Codex 忽略用户配置与规则，禁用内建命令、图像、插件和子代理；Gemini CLI 使用独立配置目录、空工具集和拒绝全部调用的管理策略。Agy 1.6.2 的计划模式与终端沙箱不能证明任意文件读取已禁用，只用于 Worker。未经验证的 Codex、Gemini CLI、Pi Agent 版本同样不声明 `supports_chat`。更新后按实际版本重新核对，不能改用 PATH 或别的引擎。
 
 工作文件夹不是聊天前提。限本机受保护的守护进程 stdin 每行一个 JSON，例如 `{"folders":{"id":"11111111111111111111111111111111","action":"add","paths":["/absolute/project"]}}`；list 查询，remove 撤销单根。读取对应的 `SKIFF_FOLDERS` 回执；绝不把该输入代理给远端。撤销会重验队列并停止关联执行，不能依靠协议上报的目录授权。
 
@@ -56,9 +56,22 @@ Server 是自有 Linux、macOS 或 Windows 上的常驻客户端，只需出站 
 
 ## 本机托管工具箱
 
-在设备详情安装 Codex、Claude Code、Gemini CLI 和 Agy，登录后可启用或禁用。实体电脑只执行托管版本，忽略这四款工具的 PATH、`engines` 和 `SKIFF_AGENT_CONFIG` 路径。桌面端的支持清单只取工具仓适配当前系统和架构的托管工具。注册、心跳和操作结束时自动核实状态，进入设备、配置本机和回前台时通过已连接的本机进程读取安装与进度。独立服务器对其他适配器保留配置和自动发现。体检区分未安装、需登录、就绪和有更新；有更新的就绪版本仍可执行。
+在设备详情点「启用」按需下载 Codex、Claude Code、Gemini CLI、Agy、Pi Agent、OpenCode、Qwen Code 或 Kimi Code CLI。安装包不含第三方 CLI。清单内工具忽略 PATH、`engines` 和 `SKIFF_AGENT_CONFIG` 路径。桌面端的支持清单只取工具仓适配当前系统和架构的托管工具。注册、心跳和操作结束时自动核实状态，进入设备、配置本机和回前台时通过已连接的本机进程读取安装与进度。独立服务器对其他适配器保留配置和自动发现。体检区分未安装、需登录、就绪和有更新；有更新的就绪版本仍可执行。
 
-桌面托管 CLI 的登录目录按网关、账号隔离；独立 Server 默认使用运行用户的本机环境。工具箱位于桌面应用用户数据或独立节点 `state_dir` 下的 `cli-toolbox/`。Codex 校验官方发布的 SHA-256，Agy 校验官方清单的 SHA-512；Claude Code 平台包和 Gemini CLI 校验 npm integrity，使用校验过 SHA-256 的私有 Node 24 离线安装，禁用包脚本。版本自检通过才切换 `current`，保留回退版本和运行中的版本。安装、更新和卸载按工具跨进程互斥。重试只清理可确认归属的暂存包、仅含对应下载文件的旧版暂存目录及格式有效的临时指针，保留不明内容和无标记的旧版本。无法识别当前或回退版本时，跳过旧版本清理。卸载不清除官方登录目录。登录使用设备终端；Gemini 根据所选认证方式检查本地 OAuth 凭据或环境密钥，不发起计费请求。
+程序位于当前节点的 `state_dir/cli-toolbox/`；桌面按网关、账号隔离，不读取旧的跨账号共享安装，原用户须重新启用。桌面登录目录为同级 `cli-home/`。独立 Server 的 Pi Agent、OpenCode、Qwen Code、Kimi Code CLI 也使用该私有目录，其余工具沿用运行用户环境。Codex、Pi Agent 和 OpenCode 校验官方 GitHub Release 的 SHA-256，Agy 校验官方清单的 SHA-512；Claude Code 平台包、Gemini CLI、Qwen Code 和 Kimi Code CLI 校验 npm SHA-512 integrity，使用校验过 SHA-256 的私有 Node 24 离线安装，禁用包脚本。版本自检通过才切换 `current`，保留回退版本和运行中的版本。安装、更新和卸载按工具跨进程互斥。重试只清理可确认归属的暂存包、仅含对应下载文件的旧版暂存目录及格式有效的临时指针，保留不明内容和无标记的旧版本。无法识别当前或回退版本时，跳过旧版本清理。卸载不清除官方登录目录。登录使用设备终端；Gemini 根据所选认证方式检查本地 OAuth 凭据或环境密钥，不发起计费请求。
+
+### 自定义提供商与执行边界
+
+下列路径相对于该账号的 `cli-home/`。在目标设备的托管登录终端输入凭据，不要放入派派对话、任务参数或工程配置。体检只确认本地配置或登录状态，不保证余额、有效期或远端可达。独立 Server 使用上述 `-local-cli login`，`-agent` 分别填表内标识。
+
+| 工具 | 登录与模型 | 任务执行 |
+| --- | --- | --- |
+| [Pi Agent](https://github.com/earendil-works/pi) · `pi-agent` | 输入 `/login deepseek`，选择 API Key，再用 `/model` 选 DeepSeek 模型。其他提供商可用 OAuth；自定义兼容端点见 [models.json](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/models.md)，目录 `.pi/agent/`。 | `--mode json --print`，仅启用 read、edit、write、grep、find、ls，禁用扩展、MCP 和项目配置。无原生路径沙箱。与云端 `pi` 不共用凭据或适配器。 |
+| [OpenCode](https://github.com/anomalyco/opencode) · `opencode` | 托管终端打开 `auth login`，选择 DeepSeek 和 API Key，按提示保存；支持 OAuth 的提供商可改选 OAuth。在 `.config/opencode/opencode.json` 将 `model` 设为实际可用的 `deepseek/<模型 ID>`。自建端点按[官方提供商配置](https://opencode.ai/docs/providers/)填写 `providers`，凭据由登录命令保存至 `.local/share/opencode/`，不用系统后台服务。 | `run --standalone --format json`，不传 `--auto`。权限规则不是系统沙箱。 |
+| [Qwen Code](https://github.com/QwenLM/qwen-code) · `qwen` | `/auth` 选择订阅账号或 API Key；体检读取 `.qwen/settings.json` 的认证选择和本地密钥，或相应 OAuth 文件。 | `--safe-mode --approval-mode default`，macOS 显式 `--sandbox sandbox-exec`，其他系统不自动运行容器。 |
+| [Kimi Code CLI](https://github.com/MoonshotAI/kimi-code) · `kimi` | `/login` 选择 Kimi Code OAuth 或 Moonshot API Key，`/model` 选模型。只认 `.kimi-code/`，不导入旧版 `.kimi/`。 | `-p --output-format stream-json`，不额外授权目录、不传 `--auto` 或 `--yolo`。非交互模式仍有原生工具，无可核实的工作区硬沙箱。 |
+
+Pi 受限对话只载入静态提供商数据和默认模型，使用临时配置、`--no-tools` 和 `--no-session`，拒绝命令式凭据及原生工具事件。OpenCode、Qwen、Kimi 仅供任务执行。工作副本和登录目录按账号分开，不等于同一系统用户下的强制访问隔离。MiniMax Code 的原生 SQLite 依赖要求额外安装脚本；ZCode 的公开 Release 仅含桌面应用，两者未加入托管清单。
 
 注册和心跳上报本机探测清单 `detected_engines` 及真实系统版本 `os_version`。实体机任务的显式路径（含续跑、决策卡）必须位于本机已授权工作文件夹内，否则返回 `GRANT_REQUIRED`。没有目标路径的任务只在独立的 `state_dir/empty-work/<worker_id>/` 中启动。有目标目录的执行在私有副本中进行，成功后才回写差异。普通文件夹和 Git 项目采用同一路径，保留依赖、未跟踪文件和 Git 忽略文件；节点不代替用户提交或推送。历史 `state_dir/worktrees/` 中已有的副本和成果保留，用户可自行取回，不自动删除。设备只发起出站 WebSocket；非本机地址必须使用 HTTPS/WSS。
 
@@ -121,7 +134,7 @@ Skill 缓存目录为 `state_dir/skill-cache/<skill_id>/<version>/SKILL.md`，�
 | `SKIFF_VNC_ADDR` | `vnc_addr` | `127.0.0.1:5900`，仅允许回环 IP |
 
 - 文件经 WebRTC DataChannel 直达本机（Pion WebRTC v4，显式启用 mDNS 查询兼容 Safari `.local` 候选）；服务端在内存转发 SDP/Trickle ICE、活跃进度与终态。流式写接收目录临时文件，验证 SHA-256 后以同文件系统原子发布并同名加序号；自动保存，无需确认。优先使用服务端下发的 `ice_servers`（含短期 TURN 凭据），由 ICE 优先直连、必要时经 TURN 转发加密数据包。25 秒建连超时，不通过 HTTP 中转文件。
-- `node-runner -probe-agents` 为独立诊断入口，检查桌面工具仓的托管版本（可用 `SKIFF_DESKTOP_DATA` 指定应用数据目录）。追加 `-probe-local-only` 只核对安装，不执行智能体。桌面应用不启动这个命令。
+- `node-runner -probe-agents` 为独立诊断入口，检查桌面工具仓的托管版本（用 `SKIFF_DESKTOP_DATA` 指定目标账号的 `state_dir`）。追加 `-probe-local-only` 只核对安装，不执行智能体。桌面应用不启动这个命令。
 - 节点先以本地探测和快速硬件指标注册；收到 `registered` 后在后台补全 CLI 版本、模型、GPU 指标及 Agy 分组配额，完成即发送一次心跳，后续每 15 秒的保活心跳不等待探测完成。Agy 识别新版 `~/.gemini/antigravity-cli/antigravity-oauth-token`、Gemini 凭据及 API Key，优先读取新版设置；托管 Agy 还须成功获取模型列表才能就绪。后台复用 5 分钟内存模型列表缓存，凭据变化或显式完整扫描立即刷新；`agy usage` 的剩余百分比换算为已用百分比，分别呈现模型组的 5 小时与 7 天窗口，零值重置时间省略。注册及心跳不上传凭据、安装路径或命令参数。
 - 个人 runner 注册声明 `probe_agents_supported`；收到 `probe_agents_request` 后后台执行有界完整扫描（最多 4 个并发请求、每次 12 秒超时），回复同 `request_id` 的 `probe_agents_result` 及最新探测清单。托管工具派工时锁定当前版本，其余工具在路径缓存未命中时重新查找；迟到的后台探测不会覆盖较新的探测结果。探测不会阻塞任务调度，不接收远程命令、路径或参数。
 - 实体电脑和服务器注册后，后台通过托管 `codex app-server` 调用 `account/rateLimits/read`（`excludeResetCreditDetails: true`，8 秒超时），只采 5 小时和 7 天窗口。缓存 5 分钟，任务结束或窗口重置可提前刷新。失败退避 1 分钟，快照最长保留 10 分钟，换号或权威空结果清除。

@@ -152,7 +152,7 @@ async function pickChatFiles(parent: BrowserWindow) {
 const systemTitleBarTheme = (): TitleBarTheme => nativeTheme.shouldUseDarkColors ? "dark" : "light";
 let rendererThemePreference: "system" | TitleBarTheme | undefined;
 let rendererTitleBarTheme: TitleBarTheme | undefined;
-const agentKinds = ["codex", "claude", "agy", "zcode", "gemini", "copilot", "cursor", "kimi"] as const;
+const agentKinds = ["codex", "claude", "agy", "zcode", "gemini", "copilot", "cursor", "kimi", "pi-agent", "opencode", "qwen"] as const;
 type AgentKind = typeof agentKinds[number];
 type Choice = { kind: AgentKind; enabled: boolean };
 type LocalSettings = {

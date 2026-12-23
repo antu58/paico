@@ -4,7 +4,7 @@ import type { SearchOptions, SearchResult } from "./search";
 import { nodeDisplayName } from "./nodeNames";
 import type { ConnectorKind, MemberConnector, MemberConnectorApi } from "./types";
 export type * from "./types";
-export type AgentKind = "codex" | "claude" | "gemini" | "agy" | "zcode" | "copilot" | "cursor" | "kimi" | "custom";
+export type AgentKind = "codex" | "claude" | "gemini" | "agy" | "zcode" | "copilot" | "cursor" | "kimi" | "pi-agent" | "opencode" | "qwen" | "custom";
 export type TelemetryScope = "shared" | "user";
 export type NodeMetrics = {
   cpu_percent?: number; gpu_percent?: number; gpu_name?: string;

@@ -75,6 +75,29 @@ console.log(JSON.stringify({result:process.env.TEST_SAVE?JSON.stringify({tool:'s
   assert.equal(run({TEST_SAVE:'1'}).status,1);
 });
 
+test('Pi chat uses a fresh static profile and no native tools', {skip}, t => {
+  const root=mkdtempSync(join(tmpdir(),'paico-pi-'));
+  t.after(()=>rmSync(root,{recursive:true,force:true}));
+  const executable=join(root,'pi');
+  writeFileSync(executable,`#!${process.execPath}
+const fs=require('node:fs'), profile=process.env.PI_CODING_AGENT_DIR;
+for(const flag of ['--print','--offline','--no-session','--no-tools','--no-extensions','--no-mcp','--no-context-files','--no-skills','--no-prompt-templates','--no-approve']){
+  if(!process.argv.includes(flag))process.exit(1);
+}
+if(fs.existsSync(profile+'/pi')||JSON.parse(fs.readFileSync(profile+'/settings.json')).packages)process.exit(1);
+console.log(JSON.stringify({type:'message_end',message:{role:'assistant',stopReason:'stop',content:[{type:'thinking',text:'private'},{type:'text',text:'ok'}]}}));
+`,{mode:0o700});
+  const turn={engine:'pi-agent',input:{message:'hello'},allowed_tools:[]};
+  const run=()=>spawnSync(process.execPath,[adapter],{cwd:mkdtempSync(join(root,'turn-')),encoding:'utf8',timeout:5000,
+    env:{HOME:root,PI_CODING_AGENT_DIR:root},input:JSON.stringify({executable,turn,memory:''})+'\n'});
+  writeFileSync(join(root,'settings.json'),JSON.stringify({packages:['untrusted']}));
+  const ok=run();
+  assert.equal(ok.status,0);
+  assert.equal(JSON.parse(ok.stdout.trim().split('\n').at(-1)).text,'ok');
+  writeFileSync(join(root,'models.json'),JSON.stringify({providers:{example:{apiKey:'!command'}}}));
+  assert.equal(run().status,1);
+});
+
 test('native actions fail closed without forwarding CLI diagnostics or tool arguments', {skip}, t => {
   for (const [engine, row] of [
     ['claude',{type:'system',subtype:'init',tools:['Read','Bash']}],
@@ -83,19 +106,21 @@ test('native actions fail closed without forwarding CLI diagnostics or tool argu
     ['codex',{type:'item.started',item:{type:'file_change'}}],
     ['codex',{type:'item.completed',item:{type:'tool_call',tool:'view_image'}}],
     ['gemini',{response:'private',stats:{tools:{totalCalls:1}}}],
+    ['pi-agent',{type:'tool_execution_start',toolName:'bash'}],
+    ['pi-agent',{type:'message_end',message:{role:'assistant',content:[{type:'toolCall',name:'read'}]}}],
     ['agy',{result:'private'}],
   ]) {
     const cwd = mkdtempSync(join(tmpdir(),'paico-restricted-'));
     t.after(() => rmSync(cwd,{recursive:true,force:true}));
     const executable = join(cwd,'managed');
-    const final = engine==='codex' ? {type:'item.completed',item:{type:'agent_message',text:'private'}} : {result:'private'};
+    const final = engine==='pi-agent' ? {type:'message_end',message:{role:'assistant',stopReason:'stop',content:[{type:'text',text:'private'}]}} : engine==='codex' ? {type:'item.completed',item:{type:'agent_message',text:'private'}} : {result:'private'};
     writeFileSync(executable,`#!/bin/sh
 /bin/cat >/dev/null
 echo '${JSON.stringify(row)}'
 ${engine==='gemini'?'':"echo '"+JSON.stringify(final)+"'"}
 `,{mode:0o700});
     const turn = {engine,input:{message:'synthetic'},allowed_tools:['lookup_nodes']};
-    const r = spawnSync(process.execPath,[adapter],{cwd,encoding:'utf8',timeout:5000,env:{HOME:cwd},
+    const r = spawnSync(process.execPath,[adapter],{cwd,encoding:'utf8',timeout:5000,env:{HOME:cwd,PI_CODING_AGENT_DIR:cwd},
       input:JSON.stringify({executable,script:executable,turn,memory:''})+'\n'});
     assert.equal(r.status,1,engine);
     assert.equal(r.stdout+r.stderr,'',engine);

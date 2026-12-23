@@ -63,6 +63,12 @@ func TestProbeAgentThreeStatesAndCapabilities(t *testing.T) {
 			t.Fatalf("expected all probes: %+v", rows)
 		}
 		for _, p := range rows {
+			if slices.Contains([]string{"pi-agent", "opencode", "qwen"}, p.Engine) {
+				if p.Found || p.Status != "not_installed" {
+					t.Fatalf("managed-only engine used PATH: %+v", p)
+				}
+				continue
+			}
 			if p.Status != status || p.Found != (status != "not_installed") || p.Runnable != (status == "available") || p.Available != p.Runnable || p.Reason != "" {
 				t.Fatalf("unexpected probe: %+v", p)
 			}
@@ -95,6 +101,9 @@ func TestProbeAgentThreeStatesAndCapabilities(t *testing.T) {
 	rows := check("available")
 	defaults := map[string][2]string{"copilot": {"gpt-mini", ""}, "cursor": {"auto", ""}, "kimi": {"kimi-code/flash", ""}, "gemini": {"gemini-3-flash", "medium"}, "codex": {"codex-fixture", "xhigh"}, "claude": {"opus", "max"}, "agy": {"gemini-fixture", "xhigh"}, "zcode": {"zcode-fixture", "high"}}
 	for _, p := range rows {
+		if !p.Found {
+			continue
+		}
 		if [2]string{p.DefaultModel, p.DefaultThinking} != defaults[p.Engine] || len(p.Models) < 2 {
 			t.Fatalf("capabilities missing: %+v", p)
 		}
@@ -115,7 +124,7 @@ func TestProbeAgentThreeStatesAndCapabilities(t *testing.T) {
 		}
 	}
 	detected, statuses := reportAgentProbes(context.Background(), config{}, false)
-	if len(*detected) != len(externalEngines) {
+	if len(*detected) != len(defaults) {
 		t.Fatalf("detected: %+v", *detected)
 	}
 	local, _ := json.Marshal(rows)
@@ -381,9 +390,12 @@ printf '%s %s\n' "$0" "$1" >> "$HOME/probe-calls"
 		defaults := map[string][2]string{"copilot": {"gpt-mini", ""}, "cursor": {"auto", ""}, "kimi": {"kimi-code/flash", ""}, "gemini": {"gemini-3-flash", "medium"}, "codex": {"codex-fixture", "high"}, "claude": {"opus", "max"}, "agy": {"gemini-local", "xhigh"}, "zcode": {"zcode-fixture", "high"}}
 		modelCounts := map[string]int{"copilot": 2, "cursor": 2, "kimi": 2, "gemini": 2, "codex": 2, "claude": 3, "agy": 1, "zcode": 2}
 		if len(rows) != len(externalEngines) {
-			t.Fatalf("expected all eight engines: %+v", rows)
+			t.Fatalf("expected all engines: %+v", rows)
 		}
 		for _, p := range rows {
+			if _, legacy := defaults[p.Engine]; !legacy && !p.Found {
+				continue
+			}
 			if !p.Found || !p.Available || !p.Runnable || p.Status != "available" || p.Version != "" || [2]string{p.DefaultModel, p.DefaultThinking} != defaults[p.Engine] || len(p.Models) != modelCounts[p.Engine] {
 				t.Fatalf("incorrect local probe: %+v", p)
 			}

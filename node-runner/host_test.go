@@ -208,7 +208,8 @@ func TestHostRestrictedChat(t *testing.T) {
 	}{
 		{"codex", "0.179.0", true}, {"gemini", "0.74.1", true}, {"claude", "2.1.9", true},
 		{"codex", "0.179.1", false}, {"codex", "0.179.0-rc", false}, {"gemini", "0.75.0", false},
-		{"claude", "", false}, {"claude", "2.0.0", false}, {"agy", "1.6.2", false}, {"custom", "0.179.0", false},
+		{"claude", "", false}, {"claude", "2.0.0", false}, {"agy", "1.6.2", false}, {"pi-agent", "1.11.0", true}, {"pi-agent", "1.11.1", false},
+		{"opencode", "2.6.7", false}, {"kimi", "2.10.2", false}, {"qwen", "0.31.0", false}, {"custom", "0.179.0", false},
 	} {
 		if restrictedChat(tc.name, tc.version) != tc.want {
 			t.Errorf("%s %s: unexpected chat eligibility", tc.name, tc.version)

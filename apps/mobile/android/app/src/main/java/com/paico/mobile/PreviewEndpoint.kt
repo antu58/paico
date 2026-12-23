@@ -45,7 +45,7 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
                 AgentProbe("gemini", false, false, status = "not_installed"),
                 AgentProbe("zcode", false, false, status = "not_installed")) + listOf("copilot" to "auto", "cursor" to "auto", "kimi" to "default").map { (engine, model) ->
                 AgentProbe(engine, true, true, models = listOf(ModelCapability(model, is_default = true)), default_model = model)
-            })),
+            } + listOf("pi-agent", "opencode", "qwen").map { AgentProbe(it, false, false, status = "not_installed", managed = true) })),
         Node("demo-no-cli", t("备用电脑", "Spare computer"), true, emptyList(), "desktop", supports_agents = true, owned = true,
             tools = listOf(DeviceTool.preview(DeviceTool.State.LoggedIn))),
         Node("demo-linux", "Linux", false, listOf("codex"), "server", true, true, true, owned = true,

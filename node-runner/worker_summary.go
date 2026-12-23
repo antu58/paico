@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/antu58/paico/packages/protocol"
@@ -306,9 +307,104 @@ func (s *workerSummary) flush() {
 	s.dropping = false
 }
 
+// A login may rotate during execution. Scrub both old and new credentials.
+func (s *workerSummary) refreshSecrets() {
+	if s.profileHome == "" {
+		return
+	}
+	for _, secret := range cliSecrets(s.profileHome, s.engine) {
+		if !slices.Contains(s.secrets, secret) {
+			s.secrets = append(s.secrets, secret)
+		}
+	}
+}
+
+func (s *workerSummary) captureSession(ref string) {
+	if ref == "" {
+		return
+	}
+	if !sessionIDPattern.MatchString(ref) || s.redactCredentials(ref) != ref || s.sessionRef != "" && ref != s.sessionRef {
+		s.failed = true
+		return
+	}
+	s.sessionRef = ref
+}
+
+// Only terminal assistant content is a result. Never forward raw events,
+// reasoning, tool output or a partial answer preceding a tool call.
+func (s *workerSummary) managedEvent(line []byte) {
+	var row struct {
+		Type, ID, SessionID string
+		Part                struct{ Text, Reason string }
+		Message             struct {
+			Role, StopReason string
+			Content          []struct{ Type, Text string }
+		}
+	}
+	if json.Unmarshal(line, &row) != nil {
+		return
+	}
+	if s.engine == "pi-agent" {
+		switch row.Type {
+		case "session":
+			s.captureSession(row.ID)
+		case "message_end":
+			if row.Message.Role != "assistant" {
+				return
+			}
+			s.set("")
+			switch row.Message.StopReason {
+			case "error", "aborted":
+				s.failed = true
+			case "stop":
+				s.refreshSecrets()
+				var text strings.Builder
+				for _, part := range row.Message.Content {
+					if part.Type == "toolCall" {
+						return
+					}
+					if part.Type == "text" {
+						text.WriteString(part.Text)
+					}
+				}
+				s.set(text.String())
+			}
+		}
+		return
+	}
+	switch row.Type {
+	case "step_start":
+		s.geminiText.reset()
+		s.set("")
+		s.captureSession(row.SessionID)
+	case "text":
+		s.appendCandidate(&s.geminiText, row.Part.Text)
+	case "step_finish":
+		if row.Part.Reason == "stop" {
+			s.refreshSecrets()
+			s.finishCandidate()
+		}
+	case "error":
+		s.failed = true
+	}
+}
+
+func (s *workerSummary) finishCandidate() {
+	if s.geminiText.file != nil || s.geminiText.err != nil {
+		s.setSpool(&s.geminiText)
+	} else {
+		s.set(s.geminiText.buf.String())
+	}
+	s.geminiText.reset()
+}
+
 func (s *workerSummary) event(line []byte) {
 	if isolatedCLI(s.engine) {
 		s.accountEvent(line)
+		return
+	}
+	if s.engine == "pi-agent" || s.engine == "opencode" {
+		s.managedEvent(line)
 		return
 	}
 	if s.engine == "gemini" {
@@ -344,11 +440,8 @@ func (s *workerSummary) event(line []byte) {
 			if s.failed && s.failureDiagnostic == "" {
 				s.failureDiagnostic = string(line)
 			} else if !s.failed {
-				if s.geminiText.file != nil || s.geminiText.err != nil {
-					s.setSpool(&s.geminiText)
-				} else {
-					s.set(s.geminiText.buf.String())
-				}
+				s.finishCandidate()
+				return
 			}
 			s.geminiText.reset()
 		}
@@ -396,6 +489,9 @@ func (s *workerSummary) event(line []byte) {
 	}
 	// A tool result is an object while Claude's terminal result is text.
 	if json.Unmarshal(line, &event) != nil {
+		if s.engine == "qwen" {
+			return
+		}
 		// Codex may use a string message rather than an assistant envelope.
 		if event.Type == "error" {
 			s.failureDiagnostic = string(line)
@@ -419,7 +515,12 @@ func (s *workerSummary) event(line []byte) {
 	if s.engine == "codex" && event.Type == "thread.started" {
 		ref = event.ThreadID
 	}
-	if (s.engine == "codex" || s.engine == "claude") && sessionIDPattern.MatchString(ref) {
+	if s.engine == "qwen" {
+		if event.Type == "result" || event.Type == "assistant" {
+			s.refreshSecrets()
+		}
+		s.captureSession(ref)
+	} else if (s.engine == "codex" || s.engine == "claude") && sessionIDPattern.MatchString(ref) {
 		s.sessionRef = ref
 	}
 	if s.engine == "zcode" && event.Type == "result" && event.Response != "" {
@@ -509,7 +610,7 @@ func (s *workerSummary) event(line []byte) {
 				s.summary = ""
 			}
 		}
-	case "claude":
+	case "claude", "qwen":
 		if event.Type == "assistant" || event.Type == "user" {
 			var parts []struct {
 				Type, ID, Name, Text string
@@ -549,7 +650,7 @@ func (s *workerSummary) event(line []byte) {
 		}
 		if event.Type == "result" {
 			s.live.event("message", "", finalText)
-			s.failed = event.IsError
+			s.failed = s.failed || event.IsError
 			if s.failed {
 				s.failureDiagnostic = finalText
 			}
@@ -633,8 +734,8 @@ func (s *workerSummary) agyEvent(line []byte) {
 	if event.Event == "result" {
 		s.usage.read(s.engine, event.Result.Usage)
 	}
-	if s.profileHome != "" && event.Event == "result" {
-		s.secrets = append(s.secrets, cliSecrets(s.profileHome, s.engine)...)
+	if event.Event == "result" {
+		s.refreshSecrets()
 	}
 	denied := event.Result.Denied
 	if denied == nil {

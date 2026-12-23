@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -71,22 +70,12 @@ func (s *workerSummary) accountEvent(line []byte) {
 		}
 		return
 	}
-	// Refreshes may rotate both tokens during this turn. Capture the new
-	// literals before projecting any answer, decision, progress or session ID.
-	if s.profileHome != "" && (e.Type == "assistant.message" || e.Type == "result" || e.Type == "assistant" || e.Role == "assistant" || e.Ref != "" || e.Data.SessionID != "") {
-		for _, secret := range cliSecrets(s.profileHome, s.engine) {
-			if !slices.Contains(s.secrets, secret) {
-				s.secrets = append(s.secrets, secret)
-			}
-		}
-	}
 	ref := progressFirst(e.Ref, e.SessionID, e.Data.SessionID)
-	if ref != "" && s.engine != "kimi" && (e.Type == "session.start" || e.Type == "session.resume" || e.Type == "system" || e.Type == "result") {
-		if !sessionIDPattern.MatchString(ref) || s.redactCredentials(ref) != ref || s.sessionRef != "" && ref != s.sessionRef {
-			s.failed = true
-			return
-		}
-		s.sessionRef = ref
+	if e.Type == "assistant.message" || e.Type == "result" || e.Type == "assistant" || e.Role == "assistant" || ref != "" {
+		s.refreshSecrets()
+	}
+	if s.engine == "kimi" && e.Type == "session.resume_hint" || s.engine != "kimi" && (e.Type == "session.start" || e.Type == "session.resume" || e.Type == "system" || e.Type == "result") {
+		s.captureSession(ref)
 	}
 	var answer string
 	switch {

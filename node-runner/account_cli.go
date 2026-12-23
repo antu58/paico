@@ -52,7 +52,7 @@ func cursorSignature(path string) bool {
 	return cmd.Run() == nil && !out.truncated && cursorHelp.Match(out.buf.Bytes())
 }
 
-var profileKey = regexp.MustCompile(`(?i)^(?:.*token|api.?key|auth|authorization|access|password|secret|client.?secret|key)$`)
+var profileKey = regexp.MustCompile(`(?i)^(?:.*token|api.?key|auth|authorization|access|refresh|password|secret|client.?secret|key)$`)
 var profileTOML = regexp.MustCompile(`(?m)^\s*([\w-]+)\s*=\s*["']([^"']+)["']`)
 var kimiModels = regexp.MustCompile(`(?m)^\s*\[models\.["']?([^\]"']+)["']?\]`)
 var copilotChoices = regexp.MustCompile(`(?i)--model\s+<[^>]+>[^()]{0,256}\(choices:\s*([^)]+)\)`)
@@ -120,11 +120,18 @@ func copyCLIProfile(src, home, engine string) error {
 	return nil
 }
 
-func probeIsolatedCLI(ctx context.Context, home, name, exe string, localOnly bool) (modelDiscovery, bool) {
+func probeIsolatedCLI(ctx context.Context, home, name, exe string, localOnly, managed bool) (modelDiscovery, bool) {
 	var d modelDiscovery
-	ready := hasEnv(cliKeys[name]...)
-	clean := newWorkerSummary(name, withCLIKeys(nil, name), "")
+	ready := !managed && hasEnv(cliKeys[name]...)
+	var env []string
+	if !managed {
+		env = withCLIKeys(nil, name)
+	}
+	clean := newWorkerSummary(name, env, "")
 	for _, rel := range cliProfiles[name] {
+		if managed && !strings.HasPrefix(rel, ".kimi-code/") {
+			continue
+		}
 		b, err := readPrivateState(home, filepath.Join(home, rel), 2<<20)
 		if err != nil {
 			continue
@@ -191,6 +198,9 @@ func probeIsolatedCLI(ctx context.Context, home, name, exe string, localOnly boo
 	}
 	if clean.redactCredentials(d.defaultModel) != d.defaultModel || len(d.models) > 0 && !slices.Contains(d.models, d.defaultModel) {
 		d.defaultModel = ""
+	}
+	if managed && d.defaultModel == "" {
+		return modelDiscovery{}, false
 	}
 	if len(d.models) == 0 && d.defaultModel == "" {
 		d.defaultModel = "auto"

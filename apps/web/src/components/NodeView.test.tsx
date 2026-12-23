@@ -501,8 +501,8 @@ it("manages supported external agents as switches with no paths and opposite foo
   const save=vi.fn(async()=>true);
   await act(async()=>root.render(<ProbeAgentsDialog node={{...node,agent_probes:previewAgentProbes}} lang="zh" close={()=>{}} scan={async()=>previewAgentProbes.map(p=>({...p,path:"/private/bin/secret"}))} save={save}/>));
   const dialog=document.querySelector("dialog")!;
-  expect(dialog.querySelectorAll(".manage-agent-row")).toHaveLength(8);
-  for(const label of ["GitHub Copilot CLI","Cursor CLI","Kimi Code CLI"])expect(dialog.textContent).toContain(label);
+  expect(dialog.querySelectorAll(".manage-agent-row")).toHaveLength(11);
+  for(const label of ["GitHub Copilot CLI","Cursor CLI","Kimi Code CLI","Pi Agent","OpenCode","Qwen Code"])expect(dialog.textContent).toContain(label);
   expect(dialog.textContent).not.toContain("/private");
   expect(dialog.textContent).toContain("可用");expect(dialog.textContent).toContain("需登录");expect(dialog.textContent).toContain("未检测到");
   const codex=dialog.querySelector<HTMLButtonElement>('[role=switch][aria-label=Codex]')!;
@@ -522,7 +522,7 @@ it.each(["desktop","server"] as const)("manages an online %s device from a brows
     await act(async()=>root.render(<NodeView node={node} state={state} lang="en" mobile={deviceType==="server"} mutate={mutate} openList={()=>{}}/>));
     await act(async()=>host.querySelector<HTMLButtonElement>('.node-add-agent[aria-label="Manage agents"]')!.click());
     const dialog=document.querySelector("dialog")!;
-    expect(dialog.querySelectorAll(".manage-agent-row")).toHaveLength(8);
+    expect(dialog.querySelectorAll(".manage-agent-row")).toHaveLength(11);
     expect(dialog.textContent).toContain("last-reported");expect(dialog.textContent).toContain("Available");expect(dialog.textContent).toContain("Sign in required");expect(dialog.textContent).toContain("Not detected");
     expect(scan).not.toHaveBeenCalled();
     const rescan=[...dialog.querySelectorAll<HTMLButtonElement>("button")].find(b=>b.textContent==="Rescan")!;

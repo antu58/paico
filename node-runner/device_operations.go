@@ -410,7 +410,8 @@ func runTerminal(parent context.Context, input <-chan protocol.Message, rows, co
 	if err != nil {
 		return errors.New("local user shell unavailable")
 	}
-	return runPTY(parent, input, rows, cols, output, executable, args, terminalEnvironment())
+	home, _ := os.UserHomeDir()
+	return runPTY(parent, input, rows, cols, output, executable, home, args, terminalEnvironment())
 }
 
 func (d *deviceOperations) loginCLI(ctx context.Context, input <-chan protocol.Message, m protocol.Message, output func([]byte) error) error {
@@ -422,9 +423,9 @@ func (d *deviceOperations) loginCLI(ctx context.Context, input <-chan protocol.M
 		return errors.New("agent unavailable")
 	}
 	defer release()
-	args := map[string][]string{"codex": {"login", "--device-auth"}, "claude": {"auth", "login"}, "agy": {"login", "--no-browser"}}[m.Tool]
+	args := managedTools[m.Tool].login
 	env := append(managedEnv(e), "NO_BROWSER=true", "TERM=xterm-256color")
-	err := runPTY(ctx, input, m.Rows, m.Cols, output, e.Executable, e.commandArgs(args), env)
+	err := runPTY(ctx, input, m.Rows, m.Cols, output, e.Executable, progressFirst(e.home, managedHome()), e.commandArgs(args), env)
 	if m.Tool == "codex" && d.telemetry != nil {
 		d.telemetry.codexChanged(true)
 	}
@@ -439,7 +440,7 @@ func (d *deviceOperations) loginCLI(ctx context.Context, input <-chan protocol.M
 	return err
 }
 
-func runPTY(parent context.Context, input <-chan protocol.Message, rows, cols uint16, output func([]byte) error, executable string, args, env []string) error {
+func runPTY(parent context.Context, input <-chan protocol.Message, rows, cols uint16, output func([]byte) error, executable, dir string, args, env []string) error {
 	term, err := pty.New()
 	if err != nil {
 		return err
@@ -457,7 +458,7 @@ func runPTY(parent context.Context, input <-chan protocol.Message, rows, cols ui
 	defer cancel()
 	cmd := term.CommandContext(ctx, executable, args...)
 	cmd.Env = env
-	cmd.Dir, _ = os.UserHomeDir()
+	cmd.Dir = dir
 	if err = cmd.Start(); err != nil {
 		return err
 	}

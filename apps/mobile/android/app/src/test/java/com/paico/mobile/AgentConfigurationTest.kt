@@ -46,7 +46,7 @@ class AgentConfigurationTest {
         assertTrue(empty.online && empty.canManageExternalAgents())
         assertTrue(empty.detailAgents.isEmpty())
         assertNull(empty.readyWorkerEngine)
-        assertEquals(listOf("codex", "claude", "gemini", "agy", "zcode", "copilot", "cursor", "kimi"), externalAgents.map { it.first })
+        assertEquals(listOf("codex", "claude", "gemini", "agy", "zcode", "copilot", "cursor", "kimi", "pi-agent", "opencode", "qwen"), externalAgents.map { it.first })
         assertTrue(externalAgents.all { empty.agentAvailability(it.first) == AgentAvailability.NotInstalled })
     }
 

@@ -5346,6 +5346,10 @@ final class PaiCoTests: XCTestCase {
             .init(managed: true, latest_version: "0.179.0", engine: "codex", found: true, runnable: true, status: "update_available", version: "0.176.0"),
             .init(managed: true, engine: "claude", found: true, runnable: false, status: "needs_login", version: "2.1.353"),
             .init(managed: true, engine: "agy", found: false, runnable: false, status: "not_installed"),
+            .init(managed: true, engine: "pi-agent", found: false, runnable: false, status: "not_installed"),
+            .init(managed: true, engine: "opencode", found: false, runnable: false, status: "not_installed"),
+            .init(managed: true, engine: "qwen", found: false, runnable: false, status: "not_installed"),
+            .init(managed: true, engine: "kimi", found: false, runnable: false, status: "not_installed"),
             .init(managed: true, progress: .init(action: "install", bytes: 32, total: 100), engine: "gemini", found: false, runnable: false, status: "not_installed")
         ]
         for language in [Language.zh, .en] {
@@ -5768,7 +5772,7 @@ final class PaiCoTests: XCTestCase {
         XCTAssertTrue(empty.online && empty.supportsAgents && empty.canManageExternalAgents)
         XCTAssertTrue(empty.visibleAgents.isEmpty)
         XCTAssertNil(empty.readyWorkerEngine)
-        XCTAssertEqual(AgentProbe.supportedEngines, ["codex", "claude", "gemini", "agy", "zcode", "copilot", "cursor", "kimi"])
+        XCTAssertEqual(AgentProbe.supportedEngines, ["codex", "claude", "gemini", "agy", "zcode", "copilot", "cursor", "kimi", "pi-agent", "opencode", "qwen"])
         XCTAssertTrue(AgentProbe.supportedEngines.allSatisfy { empty.availability($0) == .notInstalled })
         let enabled = await app.setAgentEnabled(nodeID: node.id, engine: "codex", enabled: true)
         XCTAssertTrue(enabled)

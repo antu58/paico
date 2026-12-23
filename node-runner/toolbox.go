@@ -17,7 +17,24 @@ import (
 	"github.com/antu58/paico/packages/protocol"
 )
 
-var minimumCLI = map[string]string{"codex": "0.120.0", "agy": "1.0.0", "claude": "2.1.0", "gemini": "0.30.0"}
+// Only self-contained npm packages and official platform archives. An empty
+// login command opens the vendor's interactive login/model picker.
+var managedTools = map[string]struct {
+	minimum, pkg, script, repo string
+	login                      []string
+	privateHome                bool
+	authFiles                  []string
+}{
+	"codex":    {minimum: "0.120.0", login: []string{"login", "--device-auth"}},
+	"agy":      {minimum: "1.0.0", login: []string{"login", "--no-browser"}},
+	"claude":   {minimum: "2.1.0", login: []string{"auth", "login"}},
+	"gemini":   {minimum: "0.30.0", pkg: "@google/gemini-cli", script: "bundle/gemini.js"},
+	"pi-agent": {minimum: "1.11.0", repo: "earendil-works/pi", privateHome: true, authFiles: []string{".pi/agent/auth.json", ".pi/agent/models.json"}},
+	"opencode": {minimum: "2.6.7", repo: "anomalyco/opencode", login: []string{"auth", "login", "--standalone"}, privateHome: true, authFiles: []string{".config/opencode/opencode.json"}},
+	"qwen":     {minimum: "0.31.0", pkg: "@qwen-code/qwen-code", script: "cli-entry.js", privateHome: true, authFiles: []string{".qwen/settings.json", ".qwen/oauth_creds.json", ".qwen/subscription_credentials.json"}},
+	"kimi":     {minimum: "2.10.2", pkg: "@moonshot-ai/kimi-code", script: "dist/main.mjs", privateHome: true},
+}
+
 var versionDirectory = regexp.MustCompile(`^v-[0-9]+$`)
 
 type cliOperation struct {
@@ -58,20 +75,32 @@ func older(a, b string) bool {
 }
 
 func managedEngine(name, dir string) engine {
+	if p := managedTools[name]; p.pkg != "" {
+		return engine{managed: name, Executable: nodeBinary(dir), script: filepath.Join(dir, "node_modules", p.pkg, p.script)}
+	}
 	exe := name
+	if name == "pi-agent" {
+		dir, exe = filepath.Join(dir, "pi"), "pi"
+	}
 	if runtime.GOOS == "windows" {
 		exe += ".exe"
 	}
 	switch name {
 	case "codex":
 		dir = filepath.Join(dir, "bin")
-	case "gemini":
-		return engine{managed: name, Executable: nodeBinary(dir), script: filepath.Join(dir, "node_modules", "@google", "gemini-cli", "bundle", "gemini.js")}
 	case "claude":
 		osName, arch := target()
 		dir = filepath.Join(dir, "node_modules", "@anthropic-ai", "claude-code-"+osName+"-"+arch)
 	}
 	return engine{managed: name, Executable: filepath.Join(dir, exe)}
+}
+
+func (b *toolbox) engine(name, dir string) engine {
+	e := managedEngine(name, dir)
+	if managedTools[name].privateHome {
+		e.home = filepath.Join(filepath.Dir(b.root), "cli-home")
+	}
+	return e
 }
 
 func (e engine) commandArgs(args []string) []string {
@@ -91,13 +120,25 @@ func managedHome() string {
 
 func managedEnv(e engine) []string {
 	env := localProcessEnv(safeEnv())
-	if home := os.Getenv("PAICO_MANAGED_HOME"); filepath.IsAbs(home) {
+	home := e.home
+	if home == "" {
+		home = os.Getenv("PAICO_MANAGED_HOME")
+	}
+	if filepath.IsAbs(home) {
 		for _, key := range []string{"HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA"} {
 			env = withEnv(env, key, home)
 		}
 	}
 	var keys []string
 	switch e.managed {
+	case "pi-agent":
+		env = append(env, "PI_CODING_AGENT_DIR="+filepath.Join(home, ".pi", "agent"), "PI_OFFLINE=1")
+	case "opencode":
+		env = append(env, "XDG_CONFIG_HOME="+filepath.Join(home, ".config"), "XDG_DATA_HOME="+filepath.Join(home, ".local", "share"), "XDG_STATE_HOME="+filepath.Join(home, ".local", "state"), "XDG_CACHE_HOME="+filepath.Join(home, ".cache"), "OPENCODE_DISABLE_AUTOUPDATE=1")
+	case "qwen":
+		env = append(env, "QWEN_HOME="+filepath.Join(home, ".qwen"))
+	case "kimi":
+		env = append(env, "KIMI_CODE_HOME="+filepath.Join(home, ".kimi-code"))
 	case "codex":
 		keys = []string{"CODEX_HOME", "OPENAI_API_KEY"}
 	case "claude":
@@ -157,7 +198,12 @@ func (b *toolbox) resolve(name string) (engine, bool) {
 	if current == "" {
 		return engine{}, false
 	}
-	e := managedEngine(name, filepath.Join(b.root, name, current))
+	e := b.engine(name, filepath.Join(b.root, name, current))
+	if e.home != "" {
+		if info, err := os.Lstat(e.home); err != nil || !info.IsDir() {
+			return engine{}, false
+		}
+	}
 	if _, err := exec.LookPath(e.Executable); err != nil {
 		return engine{}, false
 	}
@@ -219,8 +265,7 @@ func (b *toolbox) prune(name string) {
 	}
 }
 
-// Different desktop accounts have separate runner processes but share the
-// toolbox. Keep the lock outside the package so uninstall cannot unlink it.
+// Keep the lock outside the package so uninstall cannot unlink it.
 func (b *toolbox) lockPackage(name string) (*os.File, error) {
 	if !b.safePath(name) {
 		return nil, errPackage
@@ -353,7 +398,13 @@ func (b *toolbox) install(ctx context.Context, name string, progress downloadPro
 	if err = b.stage(ctx, stage, name, d, progress); err != nil {
 		return err
 	}
-	if version := managedVersion(ctx, managedEngine(name, stage)); version != d.version || older(version, minimumCLI[name]) {
+	e := b.engine(name, stage)
+	if e.home != "" {
+		if err = ensureRouterDirectory(e.home); err != nil {
+			return err
+		}
+	}
+	if version := managedVersion(ctx, e); version != d.version || older(version, managedTools[name].minimum) {
 		return errSelfTest
 	}
 	version := "v-" + strings.TrimPrefix(filepath.Base(stage), "staging-")
@@ -393,7 +444,7 @@ func managedCommand(ctx context.Context, e engine, args ...string) (string, erro
 	defer cancel()
 	cmd := exec.CommandContext(ctx, e.Executable, e.commandArgs(args)...)
 	cmd.Env = managedEnv(e)
-	cmd.Dir = managedHome()
+	cmd.Dir = progressFirst(e.home, managedHome())
 	cmd.WaitDelay = 200 * time.Millisecond
 	configureProcess(cmd)
 	var out boundedProbeOutput
@@ -411,7 +462,7 @@ func managedVersion(ctx context.Context, e engine) string {
 	if err != nil {
 		return ""
 	}
-	version := probeVersion.FindString(output)
+	version := probeVersion.FindString(strings.TrimPrefix(output, "opencode v"))
 	if !stableVersion.MatchString(version) {
 		return ""
 	}
@@ -465,7 +516,7 @@ func (b *toolbox) probe(ctx context.Context, name string, localOnly bool, cache 
 		p.Reason = "self_test"
 		return p
 	}
-	if older(p.Version, minimumCLI[name]) {
+	if older(p.Version, managedTools[name].minimum) {
 		p.Status, p.LatestVersion = "update_required", <-latest
 		return p
 	}
@@ -474,9 +525,9 @@ func (b *toolbox) probe(ctx context.Context, name string, localOnly bool, cache 
 	if name == "agy" && cache == nil {
 		cache = &agyModelsCache{}
 	}
-	models := probeResolvedAgent(ctx, e, name, false, name != "agy", cache)
+	models := probeResolvedAgent(ctx, e, name, false, name != "agy" && e.home == "", cache)
 	p.Models, p.DefaultModel, p.DefaultThinking = models.Models, models.DefaultModel, models.DefaultThinking
-	ready := false
+	ready := models.Available
 	switch name {
 	case "codex":
 		out, err := managedCommand(ctx, e, "login", "status")

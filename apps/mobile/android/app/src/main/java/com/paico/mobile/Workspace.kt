@@ -93,7 +93,8 @@ data class AgentProbe(val engine: String, val found: Boolean, val runnable: Bool
 internal enum class AgentAvailability { Available, Unavailable, NotInstalled }
 internal val externalAgents = listOf(
     "codex" to "Codex", "claude" to "Claude Code", "gemini" to "Gemini CLI", "agy" to "Agy",
-    "zcode" to "ZCode", "copilot" to "GitHub Copilot CLI", "cursor" to "Cursor CLI", "kimi" to "Kimi Code CLI"
+    "zcode" to "ZCode", "copilot" to "GitHub Copilot CLI", "cursor" to "Cursor CLI", "kimi" to "Kimi Code CLI",
+    "pi-agent" to "Pi Agent", "opencode" to "OpenCode", "qwen" to "Qwen Code"
 )
 internal fun Node.agentAvailability(engine: String) = agent_probes.firstOrNull { it.engine == engine }?.state ?: AgentAvailability.NotInstalled
 internal fun Node.canManageExternalAgents(): Boolean =

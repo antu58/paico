@@ -54,7 +54,7 @@ CREATE TABLE agent_nodes (
     os_version text DEFAULT ''::text NOT NULL,
     alias text DEFAULT ''::text NOT NULL,
     joined_notified_at timestamptz,
-    CONSTRAINT agent_nodes_default_worker_engine_check CHECK (default_worker_engine IN ('managed','codex','claude','custom','agy','zcode','gemini','copilot','cursor','kimi')),
+    CONSTRAINT agent_nodes_default_worker_engine_check CHECK (default_worker_engine IN ('managed','codex','claude','custom','agy','zcode','gemini','copilot','cursor','kimi','pi-agent','opencode','qwen')),
     CONSTRAINT agent_nodes_device_type_check CHECK ((device_type = ANY (ARRAY['cloud'::text, 'desktop'::text, 'server'::text, 'ios'::text, 'android'::text]))),
     CONSTRAINT agent_nodes_mcp_capabilities_check CHECK ((jsonb_typeof(mcp_capabilities) = 'array'::text)),
     CONSTRAINT agent_nodes_metrics_check CHECK (((metrics IS NULL) OR (jsonb_typeof(metrics) = 'object'::text))),
@@ -75,7 +75,7 @@ CREATE TABLE node_agents (
     model text DEFAULT ''::text NOT NULL,
     thinking text DEFAULT ''::text NOT NULL,
     CONSTRAINT node_agents_auth_status_check CHECK ((auth_status = ANY (ARRAY['not_required'::text, 'unauthenticated'::text, 'authenticated'::text]))),
-    CONSTRAINT node_agents_engine_check CHECK (engine IN ('managed','codex','claude','custom','agy','zcode','gemini','copilot','cursor','kimi')),
+    CONSTRAINT node_agents_engine_check CHECK (engine IN ('managed','codex','claude','custom','agy','zcode','gemini','copilot','cursor','kimi','pi-agent','opencode','qwen')),
     CONSTRAINT node_agents_model_check CHECK ((length(model) <= 512)),
     CONSTRAINT node_agents_quota_check CHECK (((quota IS NULL) OR (jsonb_typeof(quota) = 'object'::text))),
     CONSTRAINT node_agents_thinking_check CHECK ((thinking = ANY (ARRAY[''::text, 'off'::text, 'minimal'::text, 'low'::text, 'medium'::text, 'high'::text, 'xhigh'::text, 'max'::text]))),
@@ -143,7 +143,7 @@ CREATE TABLE bots (
     host_node_id text NOT NULL,
     host_epoch bigint NOT NULL DEFAULT 1 CHECK (host_epoch>0),
     FOREIGN KEY (user_id,host_node_id) REFERENCES agent_nodes(user_id,id) ON DELETE NO ACTION,
-    chat_engine text NOT NULL DEFAULT '' CHECK (chat_engine IN ('','codex','claude','agy','zcode','gemini','copilot','cursor','kimi')),
+    chat_engine text NOT NULL DEFAULT '' CHECK (chat_engine IN ('','codex','claude','agy','zcode','gemini','copilot','cursor','kimi','pi-agent')),
     chat_model text NOT NULL DEFAULT '',
     chat_thinking text NOT NULL DEFAULT '',
     user_id text NOT NULL,
@@ -289,7 +289,7 @@ CREATE TABLE bot_sessions (
     CONSTRAINT im_binding CHECK ((im_chat_type IS NULL)=(im_last_activity_at IS NULL)
         AND (im_chat_type IS NULL OR (im_chat_type IN ('group','p2p') AND connector_id IS NOT NULL
             AND connector_kind IS NOT NULL AND connector_kind IN ('feishu','wechat') AND external_chat_id IS NOT NULL))),
-    CONSTRAINT bot_sessions_chat_engine_check CHECK (chat_engine IN ('','managed','codex','claude','agy','zcode','gemini','copilot','cursor','kimi')),
+    CONSTRAINT bot_sessions_chat_engine_check CHECK (chat_engine IN ('','managed','codex','claude','agy','zcode','gemini','copilot','cursor','kimi','pi-agent')),
     CONSTRAINT bot_sessions_status_check CHECK ((status = ANY (ARRAY['idle'::text, 'running'::text]))),
     CONSTRAINT bot_sessions_unread_count_check CHECK ((unread_count >= 0)),
     CONSTRAINT bot_sessions_pkey PRIMARY KEY (id)

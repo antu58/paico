@@ -47,6 +47,10 @@ func resolveEngine(configured map[string]engine, name string) (engine, bool) {
 }
 
 func discoverEngine(configured map[string]engine, name string, localOnly bool) (engine, bool) {
+	// New adapters have no PATH or user-configured variant.
+	if name == "pi-agent" || name == "opencode" || name == "qwen" {
+		return engine{}, false
+	}
 	e := configured[name]
 	if name == "cursor" {
 		names := []string{e.Executable}
@@ -606,7 +610,7 @@ func probeResolvedAgent(ctx context.Context, e engine, name string, versions, lo
 		return p
 	}
 	p.Found, p.Status = true, "unavailable"
-	home := managedHome()
+	home := progressFirst(e.home, managedHome())
 	root := func(parts ...string) string { return filepath.Join(append([]string{home}, parts...)...) }
 	var d modelDiscovery
 	ready := false
@@ -677,8 +681,61 @@ func probeResolvedAgent(ctx context.Context, e engine, name string, versions, lo
 			ready = false
 			d = modelDiscovery{}
 		}
+	case "pi-agent":
+		if e.managed != "" && !localOnly {
+			out, err := managedCommand(ctx, e, append(piFlags, "--list-models")...)
+			if err == nil {
+				for line := range strings.SplitSeq(out, "\n") {
+					f := strings.Fields(line)
+					if len(f) == 6 && (f[5] == "yes" || f[5] == "no") {
+						d.add(f[0] + "/" + f[1])
+					}
+				}
+				ready = len(d.models) > 0
+				cfg := probeJSONFile(root(".pi", "agent", "settings.json"))
+				if model := field(cfg, "defaultProvider") + "/" + field(cfg, "defaultModel"); slices.Contains(d.models, model) {
+					d.defaultModel = model
+				}
+			}
+		}
+	case "opencode":
+		if e.managed != "" && !localOnly {
+			out, err := managedCommand(ctx, e, "auth", "list", "--standalone", "--format", "json")
+			var providers []struct {
+				ID          string
+				Connections []struct{ Type string }
+			}
+			if err == nil && json.Unmarshal([]byte(out), &providers) == nil {
+				for _, p := range providers {
+					for _, c := range p.Connections {
+						if c.Type == "credential" && p.ID != "" {
+							ready = true
+						}
+					}
+				}
+			}
+		}
+		if ready {
+			d.defaultModel = field(probeJSONFile(root(".config", "opencode", "opencode.json")), "model")
+		}
+	case "qwen":
+		cfg := probeJSONFile(root(".qwen", "settings.json"))
+		security, _ := cfg["security"].(map[string]any)
+		auth, _ := security["auth"].(map[string]any)
+		switch field(auth, "selectedType") {
+		case "qwen-subscription":
+			creds := probeJSONFile(root(".qwen", "subscription_credentials.json"))
+			tokens, _ := creds["tokens"].(map[string]any)
+			ready = hasAuthFields(tokens)
+		case "qwen-oauth":
+			ready = hasAuthFields(probeJSONFile(root(".qwen", "oauth_creds.json")))
+		case "openai", "openai-responses", "anthropic", "gemini", "vertex-ai":
+			ready = field(auth, "apiKey") != ""
+		}
+		model, _ := cfg["model"].(map[string]any)
+		d.defaultModel = field(model, "name")
 	case "copilot", "cursor", "kimi":
-		d, ready = probeIsolatedCLI(ctx, home, name, e.Executable, localOnly)
+		d, ready = probeIsolatedCLI(ctx, home, name, e.Executable, localOnly, e.managed != "")
 	case "zcode":
 		cfg := probeJSONFile(root(".zcode", "config.json"))
 		if cfg == nil {
@@ -701,6 +758,14 @@ func probeResolvedAgent(ctx context.Context, e engine, name string, versions, lo
 		p.Version = probeVersion.FindString(version)
 		if len(p.Version) > 64 {
 			p.Version = ""
+		}
+	}
+	if e.home != "" && len(managedTools[name].authFiles) > 0 {
+		clean := newWorkerSummary(name, nil, "")
+		clean.secrets = cliSecrets(home, name)
+		d.models = slices.DeleteFunc(d.models, func(id string) bool { return clean.redactCredentials(id) != id })
+		if clean.redactCredentials(d.defaultModel) != d.defaultModel {
+			d.defaultModel = ""
 		}
 	}
 	if ready {

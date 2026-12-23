@@ -446,7 +446,10 @@ struct DeviceEngine: RawRepresentable, Codable, Hashable {
     static let copilot = Self(rawValue: "copilot")
     static let cursor = Self(rawValue: "cursor")
     static let kimi = Self(rawValue: "kimi")
-    static let standard: [Self] = [.codex, .claude, .gemini, .agy, .zcode, .copilot, .cursor, .kimi]
+    static let piAgent = Self(rawValue: "pi-agent")
+    static let openCode = Self(rawValue: "opencode")
+    static let qwen = Self(rawValue: "qwen")
+    static let standard: [Self] = [.codex, .claude, .gemini, .agy, .zcode, .copilot, .cursor, .kimi, .piAgent, .openCode, .qwen]
 
     var title: String {
         switch self {
@@ -458,6 +461,9 @@ struct DeviceEngine: RawRepresentable, Codable, Hashable {
         case .copilot: "GitHub Copilot CLI"
         case .cursor: "Cursor CLI"
         case .kimi: "Kimi Code CLI"
+        case .piAgent: "Pi Agent"
+        case .openCode: "OpenCode"
+        case .qwen: "Qwen Code"
         default: rawValue
         }
     }

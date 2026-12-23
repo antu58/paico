@@ -58,6 +58,7 @@ async function audit({page,app,control,open,shot},platform) {
       mac=node;state=workspace;
       node.agents=[{id:"d".repeat(32),engine:"codex",enabled:true,ready:true,runnable:true,model:"gpt-5.4",thinking:"high",
         quota:{windows:[{name:"5h",used_percent:12},{name:"1w",used_percent:38}]}}];
+      node.agent_probes.push(...["pi-agent","opencode","qwen","kimi"].map(engine=>({engine,managed:true})));
       node.agent_probes.forEach(p=>Object.assign(p,p.engine==="codex"?
         {found:true,status:"ready",available:true,runnable:true,supports_chat:true}:{found:false,status:"not_installed",available:false,runnable:false}));
       if(platform==="electron"){
@@ -84,12 +85,13 @@ async function audit({page,app,control,open,shot},platform) {
     assert.match(await details.innerText(),/gpt-5.4/);
     assert.deepEqual(await details.locator(".quota-percent").allTextContents(),["88%","62%"]);
     if(platform==="chrome"){
-      assert.equal(await details.locator(".managed-cli").count(),4);
+      assert.equal(await details.locator(".managed-cli").count(),8);
       await photo("web");
       await add.click();
       await dialog.waitFor();
       const buttons=dialog.getByRole("button",{name:lang==="zh"?"启用":"Enable",exact:true});
-      assert.equal(await buttons.count(),3);
+      assert.equal(await buttons.count(),7);
+      for(const name of ["Pi Agent","OpenCode","Qwen Code","Kimi Code CLI"])assert.ok((await dialog.innerText()).includes(name));
       await photo("add");
       await page.keyboard.press("Escape");
       continue;
@@ -102,7 +104,7 @@ async function audit({page,app,control,open,shot},platform) {
     async function install(){
       await add.click();
       await dialog.waitFor();
-      assert.equal(await dialog.locator(".managed-cli").count(),3);
+      assert.equal(await dialog.locator(".managed-cli").count(),7);
       assert.equal(await dialog.locator(".manage-agent-row").count(),0);
       assert.doesNotMatch(await dialog.innerText(),/Cursor|扫描|Rescan|Not scanned|Not found/);
       await photo("add");

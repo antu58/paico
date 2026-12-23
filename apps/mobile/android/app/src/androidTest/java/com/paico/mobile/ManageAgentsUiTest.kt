@@ -24,13 +24,17 @@ class ManageAgentsUiTest {
                 AgentProbe("codex", true, true, status = "update_available", version = "0.176.0", latest_version = "0.179.0", managed = true),
                 AgentProbe("claude", true, false, status = "needs_login", version = "2.1.353", managed = true),
                 AgentProbe("agy", false, false, status = "not_installed", managed = true),
+                AgentProbe("pi-agent", false, false, status = "not_installed", managed = true),
+                AgentProbe("opencode", false, false, status = "not_installed", managed = true),
+                AgentProbe("qwen", false, false, status = "not_installed", managed = true),
+                AgentProbe("kimi", false, false, status = "not_installed", managed = true),
                 AgentProbe("gemini", false, false, status = "not_installed", managed = true, progress = CLIProgress("install", 32, 100))
             )))
         }
         compose.waitUntil(10_000) { model.preview && !model.busy }
         compose.runOnIdle { model.page = Page.Nodes }
         compose.onNodeWithTag("node-row-demo-mac").performScrollTo().performClick()
-        compose.onNodeWithText("启用").performScrollTo().assertIsDisplayed()
+        compose.onAllNodesWithText("启用").onFirst().performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("登录").assertExists()
         compose.onNodeWithTag("agent-switch-claude").assertDoesNotExist()
         compose.onNodeWithTag("agent-switch-codex").assertIsOn()
@@ -39,7 +43,7 @@ class ManageAgentsUiTest {
         compose.waitForIdle()
         captureUxScreenshot("cli-zh-light")
         compose.runOnIdle { model.changeLanguage(Language.en); model.changeAppearance(Appearance.dark) }
-        compose.onNodeWithText("Enable").assertExists()
+        compose.onAllNodesWithText("Enable").onFirst().assertExists()
         compose.onNodeWithText("Enabling 32%").assertExists()
         compose.onNodeWithText("Cancel").performScrollTo()
         compose.waitForIdle()

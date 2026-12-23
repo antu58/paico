@@ -136,6 +136,11 @@ func prepareUserHome(c config, j protocol.Job) (string, error) {
 
 func cliSecrets(home, engine string) []string {
 	var secrets []string
+	for _, rel := range managedTools[engine].authFiles {
+		if b, err := readPrivateState(home, filepath.Join(home, rel), 2<<20); err == nil {
+			secrets = append(secrets, profileSecrets(rel, b)...)
+		}
+	}
 	for _, rel := range cliProfiles[engine] {
 		b, err := readPrivateState(home, filepath.Join(home, rel), 2<<20)
 		if err != nil {

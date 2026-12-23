@@ -384,7 +384,7 @@ func ValidAgentModelID(id string) bool {
 
 // ExternalEngines returns the stable discovery and recommendation order.
 func ExternalEngines() []string {
-	return []string{"codex", "claude", "agy", "zcode", "gemini", "copilot", "cursor", "kimi"}
+	return []string{"codex", "claude", "agy", "zcode", "gemini", "copilot", "cursor", "kimi", "pi-agent", "opencode", "qwen"}
 }
 
 // Bound each engine's contribution to the node WebSocket snapshot.
@@ -396,7 +396,7 @@ func AgentThinkingLevels(engine string) []string {
 		return []string{"low", "medium", "high", "xhigh"}
 	case "gemini":
 		return []string{"low", "medium", "high"}
-	case "copilot", "cursor", "kimi":
+	case "copilot", "cursor", "kimi", "pi-agent", "opencode", "qwen":
 		// Native model defaults; no portable effort flag across account models.
 		return []string{}
 	case "claude", "zcode":
@@ -410,7 +410,7 @@ func AgentThinkingLevels(engine string) []string {
 
 func ManagedCLI(name string) bool {
 	switch name {
-	case "codex", "claude", "gemini", "agy":
+	case "codex", "claude", "gemini", "agy", "pi-agent", "opencode", "qwen", "kimi":
 		return true
 	}
 	return false

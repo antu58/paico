@@ -170,12 +170,49 @@ func (s publisher) release(ctx context.Context, name string) (distribution, erro
 				return distribution{version, nodeDist + "v" + version + "/" + f[1], digest}, nil
 			}
 		}
-	case "gemini", "claude":
-		pkg := "@google/gemini-cli"
+	case "pi-agent", "opencode":
+		repo := managedTools[name].repo
+		_, tool, _ := strings.Cut(repo, "/")
+		var r struct {
+			Tag               string `json:"tag_name"`
+			Draft, Prerelease bool
+			Assets            []struct {
+				Name, Digest string
+				URL          string `json:"browser_download_url"`
+			}
+		}
+		if err := s.metadata(ctx, "https://api.github.com/repos/"+repo+"/releases/latest", &r); err != nil {
+			return d, err
+		}
+		version := strings.TrimPrefix(r.Tag, "v")
+		if r.Draft || r.Prerelease || !stableVersion.MatchString(version) || r.Tag != "v"+version {
+			return d, errIntegrity
+		}
+		ext := ".tar.gz"
+		if runtime.GOOS == "windows" || name == "opencode" && runtime.GOOS == "darwin" {
+			ext = ".zip"
+		}
+		file := tool + "-" + runtime.GOOS + "-" + arch + ext
+		for _, a := range r.Assets {
+			if a.Name != file {
+				continue
+			}
+			url := "https://github.com/" + repo + "/releases/download/" + r.Tag + "/" + file
+			digest, err := hex.DecodeString(strings.TrimPrefix(a.Digest, "sha256:"))
+			if a.URL != url || !strings.HasPrefix(a.Digest, "sha256:") || err != nil || len(digest) != sha256.Size {
+				return d, errIntegrity
+			}
+			return distribution{version, url, digest}, nil
+		}
+		return d, errPlatform
+	default:
+		pkg := managedTools[name].pkg
 		// Anthropic's wrapper now ships a placeholder replaced by postinstall.
 		// Install its official platform package directly; never run package scripts.
 		if name == "claude" {
 			pkg = "@anthropic-ai/claude-code-" + osName + "-" + arch
+		} else if pkg == "" {
+			return d, errPlatform
 		}
 		var r struct {
 			Name, Version string
@@ -189,8 +226,6 @@ func (s publisher) release(ctx context.Context, name string) (distribution, erro
 		if err == nil && strings.HasPrefix(r.Dist.Integrity, "sha512-") && len(digest) == 64 && r.Name == pkg && stableVersion.MatchString(r.Version) && r.Dist.Tarball == npmRegistry+pkg+"/-/"+short+"-"+r.Version+".tgz" {
 			return distribution{r.Version, r.Dist.Tarball, digest}, nil
 		}
-	default:
-		return d, errPlatform
 	}
 	return d, errIntegrity
 }
@@ -338,7 +373,7 @@ func (s publisher) stage(ctx context.Context, dir, name string, d distribution, 
 	}
 	path := filepath.Join(dir, "download"+filepath.Ext(d.url))
 	defer os.Remove(path)
-	npm := name == "claude" || name == "gemini"
+	npm := name == "claude" || managedTools[name].pkg != ""
 	var packageBytes int64
 	report := progress
 	if npm {
@@ -363,7 +398,7 @@ func (s publisher) stage(ctx context.Context, dir, name string, d distribution, 
 		return err
 	}
 	// No user .npmrc, external registries, global prefix, lifecycle scripts or
-	// inherited secrets. Both packages ship self-contained tarballs.
+	// inherited secrets. These packages ship self-contained tarballs.
 	scratch := filepath.Join(dir, "npm-home")
 	if err = os.Mkdir(scratch, 0700); err != nil {
 		return err

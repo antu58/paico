@@ -10,7 +10,7 @@ const { assertIsolatedDesktopUserData, assertDesktopUserData } = require("./auth
 const profile = assertIsolatedDesktopUserData(process.argv.find(arg=>arg.startsWith("--user-data-dir=")).slice("--user-data-dir=".length));
 const first=join(profile,"first");
 mkdirSync(first,{recursive:true});
-const agents=["codex","claude","agy","zcode","gemini","copilot","cursor","kimi"].map(kind=>({kind,enabled:true}));
+const agents=["codex","claude","agy","zcode","gemini","copilot","cursor","kimi","pi-agent","opencode","qwen"].map(kind=>({kind,enabled:true}));
 writeFileSync(join(profile,"runner-settings.json"),JSON.stringify({node_id:"fixture-node",agents,allowed_repos:[first],extra:"keep"}));
 writeFileSync(process.env.SKIFF_RUNNER_BINARY,"");
 const read=(file)=>JSON.parse(readFileSync(join(profile,file),"utf8"));

@@ -36,11 +36,13 @@ func (c config) checkRuntime(ctx context.Context) bool {
 func restrictedChat(name, version string) bool {
 	switch name {
 	case "claude":
-		return stableVersion.MatchString(version) && !older(version, minimumCLI[name])
+		return stableVersion.MatchString(version) && !older(version, managedTools[name].minimum)
 	case "codex":
 		return version == "0.179.0"
 	case "gemini":
 		return version == "0.74.1"
+	case "pi-agent":
+		return version == "1.11.0"
 	}
 	return false
 }
@@ -175,8 +177,9 @@ func (c config) localCLI(ctx context.Context, action, name, token string) error 
 			return os.ErrNotExist
 		}
 		defer release()
-		args := map[string][]string{"codex": {"login", "--device-auth"}, "claude": {"auth", "login"}, "agy": {"login", "--no-browser"}}[name]
+		args := managedTools[name].login
 		cmd := exec.CommandContext(ctx, e.Executable, e.commandArgs(args)...)
+		cmd.Dir = progressFirst(e.home, managedHome())
 		cmd.Env = append(managedEnv(e), "NO_BROWSER=true")
 		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 		return cmd.Run()
