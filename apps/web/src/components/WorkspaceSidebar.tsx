@@ -299,7 +299,7 @@ export function WorkspaceSidebar({
                 </div>}
               </ManagedNodeActions>;
             })}
-            {refreshHosts && (mergedHeader || nodes.length > 0) && <HostDeviceAccess lang={lang} refresh={refreshHosts}/>}
+            {refreshHosts && (mergedHeader || nodes.length > 0) && <HostDeviceAccess empty={!state.offline && !nodes.length} lang={lang} refresh={refreshHosts}/>}
           </>
         )}
       </div>

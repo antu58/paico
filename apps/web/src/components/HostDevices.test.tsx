@@ -177,6 +177,17 @@ it("keeps authoritative offline, disabled, attached and unavailable states disti
   expect(deviceAvailability(sync.confirmed?.nodes[0],"en")).toBe("Checking…");
 });
 
+it("only illustrates an empty device projection after host confirmation",()=>{
+  act(()=>root.render(<HostDeviceAccess empty lang="en" refresh={async()=>{}}/>));
+  const scene=()=>document.querySelector('[data-scene="crossing"]');
+  expect(scene()).toBeNull();
+  publish(http.zero.body);
+  expect(scene()).not.toBeNull();
+  publish(http.offline.body);
+  expect(scene()).toBeNull();
+  expect(button("Connect a device")).toBeDefined();
+});
+
 it("reuses both host guides in Devices and immediately hides an acquisition option on revocation",async()=>{
   const refresh = vi.fn(async()=>{});
   const initial = http.zero.body;

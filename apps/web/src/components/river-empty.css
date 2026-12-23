@@ -1,0 +1,42 @@
+/* Size the visible artwork in the space left after toolbars and navigation. */
+.river-empty { container: river / size; flex: 1; min-height: 0; overflow: auto; }
+.river-empty[data-scene="call"], .river-empty[data-scene="drift"] { --optical: 1.045; }
+.river-empty[data-scene="crossing"] { --optical: .94; }
+.river-content {
+  --width: min(55cqw, 46cqh, 216px);
+  min-height: 100%; display: flex; flex-direction: column; align-items: center;
+  text-align: center; padding: 12px; gap: 10px; overflow-wrap: anywhere;
+}
+.river-content::before, .river-content::after { content: ""; flex: 42; }
+.river-content::after { flex: 58; }
+.river-content img { width: calc(var(--width) * var(--optical, 1)); margin-bottom: 12px; }
+.river-content h3 { margin: 0; font-size: 18px; font-weight: 600; line-height: 1.45; color: var(--text); }
+.river-content button { width: fit-content; max-width: 100%; }
+.river-night, [data-theme="dark"] .river-day { display: none; }
+[data-theme="dark"] .river-night { display: block; }
+@media (prefers-color-scheme: dark) {
+  [data-theme="system"] .river-day { display: none; }
+  [data-theme="system"] .river-night { display: block; }
+}
+@container river (width >= 480px) {
+  .river-content { --width: min(46cqh, 224px); }
+}
+@container river (width >= 600px) {
+  .river-content { --width: min(46cqh, 248px); }
+}
+@container river (height < 410px) {
+  .river-content { --width: min(55cqw, 53cqh, 166px); }
+  .river-content img { margin-bottom: 6px; }
+}
+@container river (width < 300px) or (height < 290px) {
+  .river-content { --width: min(72cqw, 54cqh, 136px); }
+  .river-content img { margin-bottom: 2px; }
+  .river-content h3 { font-size: 15px; }
+}
+@container river (width < 176px) or (height < 212px) {
+  .river-empty .river-content img { display: none; }
+  .river-content { gap: 4px; padding-block: 4px; }
+}
+.main-area:has(> .river-empty), .device-sidebar .sidebar-scroll:has(> .river-empty),
+.workspace-tasks:has(> .river-empty) { display: flex; flex-direction: column; }
+.workspace-tasks:has(> .river-empty) { height: 100%; }

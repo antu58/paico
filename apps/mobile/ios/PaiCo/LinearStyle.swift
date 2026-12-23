@@ -798,3 +798,123 @@ struct SkiffSearchField: View {
         }
     }
 }
+
+struct WorkspaceSearchField: View {
+    @EnvironmentObject private var p: Preferences
+    let placeholder: String
+    @Binding var query: String
+    @FocusState.Binding var focused: Bool
+    var identifier = "skiff-search-input"
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass").font(.system(size: 15, weight: .medium))
+                .foregroundStyle(SkiffTheme.muted)
+            TextField(placeholder, text: $query, prompt: Text(placeholder).foregroundStyle(SkiffTheme.muted))
+                .font(.system(size: 15))
+                .foregroundStyle(SkiffTheme.ink)
+                .textFieldStyle(.plain)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .submitLabel(.search)
+                .focused($focused)
+                .onSubmit { focused = false }
+                .accessibilityIdentifier(identifier)
+            if !query.isEmpty {
+                Button { query = "" } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 15)).foregroundStyle(SkiffTheme.muted)
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(p.text("清除搜索", "Clear search"))
+                .accessibilityIdentifier("skiff-search-clear")
+            }
+        }
+        .padding(.leading, 12)
+        .padding(.trailing, query.isEmpty ? 12 : 0)
+        .frame(height: 44)
+        .background(SkiffTheme.input, in: RoundedRectangle(cornerRadius: 12))
+        .overlay {
+            RoundedRectangle(cornerRadius: 12).strokeBorder(focused ? SkiffTheme.lineStrong : SkiffTheme.line)
+                .allowsHitTesting(false)
+        }
+        .padding(.horizontal, 16).padding(.vertical, 10)
+    }
+}
+
+struct WorkspaceUnavailable: View {
+    @EnvironmentObject private var state: AppState
+    @EnvironmentObject private var p: Preferences
+
+    var body: some View {
+        if state.busy || state.loading {
+            ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            ContentUnavailableView {
+                Label(p.text("无法加载", "Couldn't load"), systemImage: "wifi.exclamationmark")
+            } actions: {
+                Button(p.text("重试", "Retry")) { Task { await state.refresh() } }
+            }
+        }
+    }
+}
+
+/// Assets are cropped to the visible drawing. Measure the pane after navigation and keyboard insets.
+enum RiverScene: String {
+    case call = "RiverCall", summit = "RiverSummit", crossing = "RiverCrossing"
+    case lookout = "RiverLookout", drift = "RiverDrift"
+
+    func layout(in size: CGSize, focused: Bool) -> (width: CGFloat, gap: CGFloat) {
+        let w = size.width, h = size.height
+        let tiny = w < 300 || h < 290
+        let short = focused || h < 410
+        let cap: CGFloat = tiny ? 136 : short ? 166 : w >= 600 ? 248 : w >= 480 ? 224 : 216
+        let optical: CGFloat = self == .crossing ? 0.94 : self == .call || self == .drift ? 1.045 : 1
+        let width = min(w - 32, optical * min(cap, w * (tiny ? 0.72 : 0.553), h * (tiny ? 0.54 : short ? 0.53 : 0.46)))
+        return (width < 114 || w < 176 || h < 182 ? 0 : width.rounded(.down), tiny ? 12 : short ? 16 : 22)
+    }
+}
+
+struct RiverEmptyState: View {
+    let scene: RiverScene
+    let title: String
+    var subtitle: String?
+    var focused = false
+    var actionTitle: String?
+    var action: (() -> Void)?
+
+    var body: some View {
+        GeometryReader { pane in
+            let layout = scene.layout(in: pane.size, focused: focused)
+            ViewThatFits(in: .vertical) {
+                if layout.width > 0 {
+                    VStack(spacing: layout.gap) {
+                        Image(scene.rawValue).resizable().scaledToFit()
+                            .frame(width: layout.width).accessibilityHidden(true)
+                        caption
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.bottom, pane.size.height * 0.09)
+                }
+                caption.fixedSize(horizontal: false, vertical: true)
+                ScrollView { caption }
+            }
+            .padding(.horizontal, 16)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .multilineTextAlignment(.center)
+        }
+    }
+
+    private var caption: some View {
+        VStack(spacing: 6) {
+            Text(title).font(.headline).foregroundStyle(SkiffTheme.ink)
+            if let subtitle {
+                Text(subtitle).font(.subheadline).foregroundStyle(SkiffTheme.muted).frame(maxWidth: 300)
+            }
+            if let actionTitle, let action {
+                SkiffSecondaryButton(title: actionTitle, compact: true, action: action)
+            }
+        }
+    }
+}

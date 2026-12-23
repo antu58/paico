@@ -9989,6 +9989,46 @@ final class NavigationIconTests: XCTestCase {
 }
 
 final class GlobalSearchTests: XCTestCase {
+    func testRiverUsesRemainingPaneAndCappedOpticalWidth() {
+        let phone = CGSize(width: 393, height: 598)
+        XCTAssertEqual(RiverScene.lookout.layout(in: phone, focused: false).width, 216)
+        XCTAssertEqual(RiverScene.lookout.layout(in: phone, focused: true).width, 166)
+        XCTAssertEqual(RiverScene.crossing.layout(in: phone, focused: false).width, 203)
+        XCTAssertEqual(RiverScene.call.layout(in: CGSize(width: 1024, height: 1000), focused: false).width, 259)
+        XCTAssertEqual(RiverScene.drift.layout(in: CGSize(width: 390, height: 160), focused: true).width, 0)
+        XCTAssertEqual(RiverScene.summit.layout(in: CGSize(width: 130, height: 800), focused: false).width, 0)
+    }
+
+    func testSearchGroupSwitchPreservesFiltersAndCounts() {
+        var request = SearchRequest(query: "河", scope: .projects, botID: "test", channel: .feishu)
+        XCTAssertTrue(request.filtered)
+        XCTAssertEqual(request.grouped, SearchRequest(query: "河", botID: "test", channel: .feishu))
+        request = SearchRequest(query: request.query)
+        XCTAssertFalse(request.filtered)
+        let result = SearchResponse(query: "河", terms: ["河"], scope: "all", counts: ["messages": 23, "sessions": 2, "projects": 1])
+        XCTAssertEqual(SearchScope.allCases.map(result.count), [26, 23, 2, 1])
+    }
+
+    @MainActor func testAllTasksIncludesPersonalHistoryWhenOpenProjectionIsEmpty() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let state = AppState(preferences: Preferences(defaults: storage.defaults), store: MemoryStore(), storage: storage)
+        await state.startPreview(emptyPanels: true)
+        state.workspace.tasks = []
+        state.workspace.projectTaskHistory = [:]
+        let empty = try await state.loadTaskList(nil)
+        XCTAssertTrue(empty.isEmpty)
+        state.workspace.projectTaskHistory[""] = [.init(id: "old", project_id: nil, title: "Past", status: "done")]
+        XCTAssertTrue(state.workspace.activeTaskRows.isEmpty)
+        let history = try await state.loadTaskList(nil)
+        XCTAssertEqual(history.first?.id, "old")
+        let new = ProjectTask(id: "incoming", project_id: nil, title: "New", status: "todo")
+        let fetched = history + [new]
+        XCTAssertEqual(ProjectTaskFilter.open.rows(active: [], fetched: fetched, query: "").map(\.id), ["incoming"])
+        XCTAssertTrue(ProjectTaskFilter.open.rows(active: [], fetched: fetched, query: "Past").isEmpty)
+        let synced = ProjectTask(id: "synced", project_id: nil, title: "Newer", status: "todo")
+        XCTAssertEqual(ProjectTaskFilter.open.rows(active: [synced], fetched: fetched, query: "").map(\.id), ["synced"])
+    }
+
     @MainActor func testPhoneTabsPlaceSearchBeforeMeWithConsistentMetadata() {
         XCTAssertEqual(Area.phoneTabs, [.bots, .tasks, .nodes, .search, .me])
         XCTAssertFalse(Area.tabletAreas.contains(.search))

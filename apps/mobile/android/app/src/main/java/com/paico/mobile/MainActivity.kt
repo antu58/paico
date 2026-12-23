@@ -367,7 +367,9 @@ internal fun PageTopBar(
 
 @Composable
 internal fun AppShell(model: AppModel, fold: WorkspaceFold? = workspaceFold()) {
-    val holder = rememberSaveableStateHolder()
+    val account = model.workspace.account
+    val holder = key(account?.subject, account?.user_id) { rememberSaveableStateHolder() }
+    val search = key(account?.subject, account?.user_id) { rememberSearchSession() }
     val current = model.page
     var detail by remember(current) { mutableStateOf(false) }
     BoxWithConstraints(
@@ -382,18 +384,28 @@ internal fun AppShell(model: AppModel, fold: WorkspaceFold? = workspaceFold()) {
             current == Page.Bots && it.vertical && it.start >= 300.dp && maxWidth - it.end >= 320.dp
         }
         // A single pane must stay on one side, including in tabletop posture.
-        val safePane = when {
-            hinge == null || dual != null -> PaddingValues()
+        val singlePane = when {
+            hinge == null -> PaddingValues()
             !hinge.vertical -> if (hinge.start >= maxHeight - hinge.end) PaddingValues(bottom = maxHeight - hinge.start)
                 else PaddingValues(top = hinge.end)
             hinge.start >= maxWidth - hinge.end -> PaddingValues(end = maxWidth - hinge.start)
             else -> PaddingValues(start = hinge.end)
         }
+        val safePane = if (dual == null) singlePane else PaddingValues()
         val windowWidth = maxWidth - safePane.calculateLeftPadding(LayoutDirection.Ltr) - safePane.calculateRightPadding(LayoutDirection.Ltr)
         val windowHeight = maxHeight - safePane.calculateTopPadding() - safePane.calculateBottomPadding()
         val wide = dual != null || (windowWidth >= 600.dp && windowHeight >= 480.dp)
         LaunchedEffect(wide, current) {
-            if (wide && current == Page.Search) model.page = Page.Bots
+            if (!wide && model.globalSearchOpen) {
+                model.globalSearchOpen = false
+                model.page = Page.Search
+            } else if (wide && current == Page.Search) {
+                model.globalSearchOpen = true
+                model.page = Page.Bots
+            }
+        }
+        if (model.globalSearchOpen && current != Page.Search) {
+            GlobalSearchDialog(model, search, singlePane)
         }
         var userDialog by rememberSaveable(model.pushNavigationVersion) { mutableStateOf<TabletUserAction?>(null) }
         BackHandler(current !in (if (wide) railPages else primaryPages)) {
@@ -436,7 +448,7 @@ internal fun AppShell(model: AppModel, fold: WorkspaceFold? = workspaceFold()) {
                                         Page.Skills -> SkillScreen(model, wide)
                                         Page.Mcp -> McpScreen(model, back = if (wide) null else ({ model.page = Page.Me }))
                                         Page.Nodes -> NodeScreen(model, wide)
-                                        Page.Search -> GlobalSearchScreen(model, wide)
+                                        Page.Search -> GlobalSearchScreen(model, search, wide)
                                         Page.Me -> MeScreen(model, wide)
                                         Page.Privacy -> PrivacyScreen(model, wide)
                                         Page.Schedules -> ScheduleScreen(model, wide)
@@ -473,7 +485,6 @@ internal fun AppShell(model: AppModel, fold: WorkspaceFold? = workspaceFold()) {
         }
     }
     if (model.notificationOpen) NotificationSheet(model)
-    if (model.globalSearchOpen) GlobalSearchDialog(model)
     model.referenceWarning?.let { pending ->
         LinearDialog(
             onDismissRequest = { model.resolveSkillDelete(false) },

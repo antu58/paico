@@ -778,29 +778,35 @@ internal fun AllProjectTasksScreen(model: AppModel) {
     var filter by rememberSaveable { mutableStateOf(TaskFilter.Open) }
     var query by rememberSaveable { mutableStateOf("") }
     var menu by remember { mutableStateOf(false) }
-    var remote by remember(filter) { mutableStateOf<List<ProjectTask>?>(null) }
-    var error by remember(filter) { mutableStateOf(false) }
+
     var retries by remember { mutableIntStateOf(0) }
     val open = model.workspace.activeTaskRows
     val openIDs = open.mapTo(HashSet()) { it.id }
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     val closed = filter == TaskFilter.Done || filter == TaskFilter.Canceled
-    LaunchedEffect(filter, model.projectHistoryRevision, retries) {
-        if (!closed) return@LaunchedEffect
-        error = false
-        try { remote = model.loadTasks(filter.wire) }
+    val status = when {
+        closed -> filter.wire
+        filter == TaskFilter.Open && open.isEmpty() && query.isBlank() -> "all"
+        else -> null
+    }
+    val revision = model.projectHistoryRevision
+    var remote by remember(status, revision, retries) { mutableStateOf<List<ProjectTask>?>(null) }
+    var error by remember(status, revision, retries) { mutableStateOf(false) }
+    LaunchedEffect(status, revision, retries) {
+        if (status == null) return@LaunchedEffect
+        try { remote = model.loadTasks(status) }
         catch (e: CancellationException) { throw e }
         catch (_: Exception) { error = true }
     }
-    val rows = (if (closed) remote.orEmpty() else open).filter {
+    val rows = (remote ?: open).filter {
         filter.includes(it) && it.matches(query) && (!closed || it.id !in openIDs)
     }
     Column(Modifier.fillMaxSize().background(linear.canvas)) {
         PageTopBar(model, model.t("任务", "Tasks")) {
             LinearIconAction("+", model.t("新建任务", "New task"), modifier = Modifier.testTag("new-task")) { creating = true }
         }
-        Column(Modifier.widthIn(max = 750.dp).fillMaxWidth().align(Alignment.CenterHorizontally).weight(1f)
+        Column(Modifier.widthIn(max = 750.dp).fillMaxWidth().align(Alignment.CenterHorizontally).weight(1f).imePadding()
             .padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             LinearInput(query, { query = it }, modifier = Modifier.fillMaxWidth().testTag("tasks-query"), singleLine = true,
                 placeholder = { Text(model.t("搜索编号或标题", "Search code or title")) },
@@ -832,8 +838,25 @@ internal fun AllProjectTasksScreen(model: AppModel) {
             }
             when {
                 error -> LinearTextButton(onClick = { retries++ }) { Text(model.t("无法加载任务，重试", "Couldn't load tasks. Retry")) }
-                closed && remote == null -> CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                rows.isEmpty() -> EmptyState(model.t("未找到任务", "No tasks found"), Modifier.weight(1f))
+                status != null && remote == null -> LinearProgressBar()
+                rows.isEmpty() && status == "all" -> RiverEmpty(model, River.Summit,
+                    if (remote.isNullOrEmpty()) model.t("暂无任务", "No tasks yet")
+                    else model.t("暂无未完成的任务", "No open tasks"),
+                    Modifier.weight(1f).testTag("tasks-empty"),
+                    model.t("点右上角的 ＋ 新建任务", "Tap + to create a task"))
+                rows.isEmpty() -> RiverEmpty(model, River.Drift,
+                    if (query.isNotBlank()) model.t("没有找到相关任务", "No tasks found")
+                    else model.t("没有符合条件的任务", "No matching tasks"), Modifier.weight(1f)) {
+                    LinearSecondaryButton({
+                        query = ""; filter = TaskFilter.Open; focus.clearFocus()
+                    }, Modifier.heightIn(min = 48.dp).testTag("tasks-clear")) {
+                        Text(when {
+                            filter == TaskFilter.Open -> model.t("清除搜索", "Clear search")
+                            query.isBlank() -> model.t("清除筛选", "Clear filters")
+                            else -> model.t("清除搜索和筛选", "Clear search and filters")
+                        })
+                    }
+                }
                 else -> LazyColumn(Modifier.testTag("all-project-tasks")) {
                     val groups = if (filter == TaskFilter.Open) TaskFilter.activeGroups else listOf(filter)
                     groups.forEach { group ->

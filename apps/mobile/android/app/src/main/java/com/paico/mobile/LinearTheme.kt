@@ -638,43 +638,6 @@ internal fun LinearSwitch(
     }
 }
 
-/** Keep the search scope borderless and distinguish dropdowns with a hairline. */
-@Composable
-internal fun LinearFilterPill(
-    label: String, selected: Boolean, onClick: () -> Unit,
-    modifier: Modifier = Modifier, enabled: Boolean = true,
-    trailingChevron: Boolean = false
-) {
-    Surface(
-        onClick = onClick,
-        enabled = enabled,
-        modifier = modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
-        shape = LinearTokens.sm,
-        color = if (selected) linear.selected else if (trailingChevron) linear.panel else Color.Transparent,
-        border = if (trailingChevron) linearBorder else null,
-        tonalElevation = 0.dp
-    ) {
-        Row(
-            Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
-        ) {
-            Text(
-                label,
-                style = MaterialTheme.typography.labelMedium.copy(
-                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
-                ),
-                color = if (!enabled) linear.weak else if (selected) linear.ink else linear.secondary,
-                maxLines = 1, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.widthIn(max = 128.dp)
-            )
-            if (trailingChevron) {
-                LinearChevronDown(color = if (selected) linear.ink else linear.secondary, size = 11.dp)
-            }
-        }
-    }
-}
-
 @Composable
 internal fun LinearProgressBar(modifier: Modifier = Modifier.fillMaxWidth()) {
     LinearProgressIndicator(

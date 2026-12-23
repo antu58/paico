@@ -344,102 +344,86 @@ struct GlobalSearchButton: View {
     }
 }
 
-struct GlobalSearchTabView: View {
-    var onOpen: (SearchTarget) -> Void
-    var body: some View {
-        GlobalSearchContent(embedded: true, onOpen: onOpen)
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("skiff-search-tab")
+struct WorkspaceSearchState {
+    var request = SearchRequest(query: "")
+    var anchor: String?
+    var sheetPosition: CGFloat = 0
+}
+
+extension SearchRequest {
+    var filtered: Bool { scope != .all || botID != nil || channel != .all }
+
+    // All returns the same per-group limit, plus complete counts. A scope change only selects a group.
+    var grouped: SearchRequest { SearchRequest(query: query, botID: botID, channel: channel, limit: limit) }
+}
+
+extension SearchResponse {
+    func count(_ scope: SearchScope) -> Int {
+        scope == .all ? total : counts[scope.rawValue] ?? 0
     }
 }
 
-struct GlobalSearchSheet: View {
-    var onOpen: (SearchTarget) -> Void
-    var body: some View {
-        GlobalSearchContent(embedded: false, onOpen: onOpen)
-            .presentationDetents([.large])
-    }
-}
-
-private struct GlobalSearchContent: View {
+struct GlobalSearchContent: View {
     @EnvironmentObject private var p: Preferences
     @EnvironmentObject private var state: AppState
     @Environment(\.dismiss) private var dismiss
+    @Binding var search: WorkspaceSearchState
     var embedded: Bool
-    @State private var query = ""
-    @State private var scope = SearchScope.all
-    @State private var botID: String?
-    @State private var channel = SearchChannel.all
+    var onOpen: (SearchTarget) -> Void
+    @State private var editing = false
+    @State private var draft = SearchRequest(query: "")
     @State private var result: SearchResponse?
     @State private var responseJob: Job?
-    @State private var loading = false
-    @State private var failed = false
     @State private var retry = 0
     @State private var opening: Selection?
     @State private var openError: String?
     @FocusState private var searchFocused: Bool
-    var onOpen: (SearchTarget) -> Void
-    private struct Job: Hashable { var request: SearchRequest; var retry: Int }
+    // Track geometry without invalidating the whole result list for every pixel.
+    private final class ReadingPosition { var ratio: CGFloat = 0 }
+    @State private var reading = ReadingPosition()
+
+    private struct Job: Hashable { var owner: String?; var request: SearchRequest; var retry: Int }
     private struct Selection: Hashable { var target: SearchTarget; var job: Job }
+    private var request: SearchRequest { search.request }
+    private var job: Job { .init(owner: state.workspace.account?.user_id, request: request.grouped, retry: retry) }
     private var currentResult: SearchResponse? { responseJob == job ? result : nil }
     private var selectableMembers: [Bot] { state.workspace.orderedMembers.filter { $0.deleting_at == nil } }
-    private var request: SearchRequest { .init(query: query, scope: scope, botID: botID, channel: channel) }
-    private var job: Job { .init(request: request, retry: retry) }
+    private var scope: SearchScope { request.scope }
+    private var filterLabel: String { p.text("筛选", "Filter") }
+    private var clearLabel: String { p.text("清除筛选", "Clear filters") }
 
     var body: some View {
-        VStack(spacing: 0) {
-            VStack(spacing: 10) {
-                HStack(spacing: 8) {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(SkiffTheme.muted)
-                    TextField(p.text("搜索消息、会话、项目", "Search messages, chats, projects"), text: $query,
-                              prompt: Text(p.text("搜索消息、会话、项目", "Search messages, chats, projects")).foregroundStyle(SkiffTheme.weak))
-                        .font(.system(size: 15))
-                        .foregroundStyle(SkiffTheme.ink)
-                        .textFieldStyle(.plain)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .submitLabel(.search)
-                        .focused($searchFocused)
-                        .accessibilityIdentifier("skiff-search-input")
-                    if !query.isEmpty {
-                        Button { query = "" } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .font(.system(size: 14))
-                                .foregroundStyle(SkiffTheme.weak)
-                                .frame(width: 44, height: 44)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(p.text("清除搜索", "Clear search"))
-                        .accessibilityIdentifier("skiff-search-clear")
-                    }
+        GeometryReader { pane in
+            // Keep at least one result readable when the software keyboard compresses a small window.
+            let hasRanges = pane.size.height >= 220 && (currentResult?.total ?? 0) > 0
+            let showScope = scope != .all && !hasRanges
+            VStack(spacing: 0) {
+                WorkspaceSearchField(placeholder: p.text("搜索消息、会话、项目", "Search messages, chats, projects"),
+                                     query: $search.request.query, focused: $searchFocused)
+                if pane.size.height >= 150 && (request.botID != nil || request.channel != .all || showScope) {
+                    appliedFilters(showScope: showScope)
                 }
-                .padding(.leading, 12)
-                .padding(.trailing, query.isEmpty ? 12 : 0)
-                .frame(height: 44)
-                .background(SkiffTheme.input, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .strokeBorder(searchFocused ? SkiffTheme.lineStrong : SkiffTheme.line, lineWidth: 1)
-                }
-
-                filters
+                if hasRanges, let response = currentResult { ranges(response) }
+                content.frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .padding(.horizontal, 16)
-            .padding(.top, embedded ? 4 : 12)
-            .padding(.bottom, 12)
-            .background(SkiffTheme.canvas)
-
-            SkiffHairlineDivider()
-
-            content
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .background(SkiffTheme.canvas.ignoresSafeArea())
         .navigationTitle(embedded ? Area.search.label(p) : p.text("全局搜索", "Search workspace"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    searchFocused = false
+                    draft = request
+                    editing = true
+                } label: {
+                    Image(systemName: "slider.horizontal.3")
+                        .foregroundStyle(request.filtered ? SkiffTheme.accentText : SkiffTheme.ink)
+                }
+                .accessibilityLabel(filterLabel)
+                .accessibilityValue(request.filtered ? p.text("已筛选", "Filters applied") : p.text("未筛选", "No filters"))
+                .accessibilityIdentifier("skiff-search-filter")
+            }
             if embedded {
                 ToolbarItem(placement: .topBarTrailing) { NotificationBell() }
             } else {
@@ -450,27 +434,33 @@ private struct GlobalSearchContent: View {
                 }
             }
         }
-        .skiffSheetNavigation()
+        .sheet(isPresented: $editing) { filterSheet }
         .alert(p.text("无法打开", "Couldn't open"), isPresented: Binding(
             get: { openError != nil }, set: { if !$0 { openError = nil } }
         )) { Button(p.text("知道了", "OK"), role: .cancel) { openError = nil } }
         message: { Text(openError ?? "") }
-        .onAppear { if !embedded { searchFocused = true } }
-        .onChange(of: job) { _, _ in opening = nil }
-        .onChange(of: selectableMembers.map(\.id)) { _, members in
-            if let botID, !members.contains(botID) { self.botID = nil }
+        .onAppear { if !embedded && request.query.isEmpty { searchFocused = true } }
+        .onChange(of: request) { _, _ in opening = nil; search.anchor = nil; search.sheetPosition = 0 }
+        .onChange(of: job.owner) { _, _ in
+            editing = false
+            draft = SearchRequest(query: "")
+            openError = nil
+            opening = nil
+        }
+        .onChange(of: selectableMembers.map(\.id), initial: true) { _, members in
+            if let id = request.botID, !members.contains(id) { search.request.botID = nil }
+            if let id = draft.botID, !members.contains(id) { draft.botID = nil }
         }
         .task(id: job) { await load(job) }
         .task(id: opening) {
             guard !Task.isCancelled, let selection = opening, selection.job == job else { return }
-            let target = selection.target
             do {
-                try await state.prepareSearchTarget(target)
+                try await state.prepareSearchTarget(selection.target)
                 try Task.checkCancellation()
                 guard opening == selection, selection.job == job else { return }
                 searchFocused = false
                 opening = nil
-                onOpen(target)
+                onOpen(selection.target)
                 if !embedded { dismiss() }
             } catch {
                 guard !Task.isCancelled, opening == selection, selection.job == job else { return }
@@ -478,7 +468,7 @@ private struct GlobalSearchContent: View {
                 switch error {
                 case SkiffError.http(404, _), SkiffError.http(403, _):
                     openError = p.text("该记录已不存在或不可访问，已刷新搜索。", "This result is no longer available. Search refreshed.")
-                    result = nil; retry += 1
+                    retry += 1
                 default:
                     openError = p.text("打开失败，请稍后重试。", "Couldn't open the result. Try again.")
                 }
@@ -486,265 +476,269 @@ private struct GlobalSearchContent: View {
         }
     }
 
-    private var memberLabel: String {
-        selectableMembers.first { $0.id == botID }?.displayName(chinese: p.chinese) ??
-            p.text("全部派派", "All Pais")
-    }
-    private var filters: some View {
-        HStack(spacing: 8) {
-            filterMenu(scopeLabel(scope), title: p.text("范围", "Scope"), id: "skiff-search-scope") {
-                Picker(p.text("范围", "Scope"), selection: $scope) {
-                    ForEach(SearchScope.allCases, id: \.self) { item in
-                        Text(scopeLabel(item)).tag(item)
-                    }
-                }
-            }
-            filterMenu(memberLabel, title: p.text("派派", "Pai"), id: "skiff-search-member") {
-                Picker(p.text("派派", "Pai"), selection: $botID) {
+    private var filterSheet: some View {
+        NavigationStack {
+            Form {
+                Picker(p.text("范围", "Scope"), selection: $draft.scope) {
+                    ForEach(SearchScope.allCases, id: \.self) { Text($0.label(p)).tag($0) }
+                }.accessibilityIdentifier("skiff-search-scope")
+                Picker(p.text("派派", "Pai"), selection: $draft.botID) {
                     Text(p.text("全部派派", "All Pais")).tag(String?.none)
                     ForEach(selectableMembers) { member in
                         Text(member.displayName(chinese: p.chinese)).tag(Optional(member.id))
                     }
+                }.accessibilityIdentifier("skiff-search-member")
+                Picker(p.text("渠道", "Channel"), selection: $draft.channel) {
+                    ForEach(SearchChannel.allCases, id: \.self) { Text($0.label(p)).tag($0) }
+                }.accessibilityIdentifier("skiff-search-channel")
+                Button(p.text("重置", "Reset")) { draft = SearchRequest(query: request.query) }
+                    .disabled(!draft.filtered)
+            }
+            .pickerStyle(.menu)
+            .navigationTitle(filterLabel)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    SkiffSheetButton(.cancel) { editing = false }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    SkiffSheetButton(.confirm(p.text("应用", "Apply"))) {
+                        search.request = draft
+                        editing = false
+                    }.accessibilityIdentifier("skiff-search-apply")
                 }
             }
-            filterMenu(channel.label(p), title: p.text("渠道", "Channel"), id: "skiff-search-channel") {
-                Picker(p.text("渠道", "Channel"), selection: $channel) {
-                    ForEach(SearchChannel.allCases, id: \.self) { item in Text(item.label(p)).tag(item) }
-                }
-            }
-            Spacer(minLength: 0)
         }
-        .disabled(opening != nil)
+        .presentationDetents([.medium, .large])
     }
 
-    private func filterMenu<Options: View>(_ value: String, title: String, id: String,
-                                          @ViewBuilder options: () -> Options) -> some View {
-        Menu(content: options) {
+    private func reset() { search.request = SearchRequest(query: request.query) }
+
+    private func appliedFilters(showScope: Bool) -> some View {
+        HStack(spacing: 4) {
+            ScrollView(.horizontal) {
+                HStack(spacing: 6) {
+                    if showScope {
+                        chip(scope.label(p), "scope") { search.request.scope = .all }
+                    }
+                    if let bot = selectableMembers.first(where: { $0.id == request.botID }) {
+                        chip(bot.displayName(chinese: p.chinese), "member") { search.request.botID = nil }
+                    }
+                    if request.channel != .all {
+                        chip(request.channel.label(p), "channel") { search.request.channel = .all }
+                    }
+                }
+            }
+            .scrollIndicators(.hidden)
+            Button(action: reset) {
+                Text(clearLabel).font(.system(size: 13)).foregroundStyle(SkiffTheme.muted)
+                    .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+            }
+            .accessibilityIdentifier("skiff-search-reset")
+        }
+        .padding(.horizontal, 16)
+    }
+
+    private func chip(_ title: String, _ id: String, remove: @escaping () -> Void) -> some View {
+        Button(action: remove) {
             HStack(spacing: 5) {
-                Text(value)
-                    .font(.system(size: 12.5, weight: .medium))
-                    .foregroundStyle(SkiffTheme.ink)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 9.5, weight: .semibold))
-                    .foregroundStyle(SkiffTheme.muted)
+                Text(title).lineLimit(1).frame(maxWidth: 150)
+                Image(systemName: "xmark").font(.system(size: 10, weight: .semibold))
             }
-            .padding(.horizontal, 10)
-            .frame(height: 32)
-            .linearPanel(SkiffTheme.card, radius: 7)
-            .frame(minWidth: 44, minHeight: 44)
-            .contentShape(Rectangle())
+            .font(.system(size: 13, weight: .medium))
+            .foregroundStyle(SkiffTheme.ink)
+            .padding(.horizontal, 10).frame(height: 30)
+            .background(SkiffTheme.selectionBg, in: RoundedRectangle(cornerRadius: 8))
+            .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
         }
-        .accessibilityLabel(title)
-        .accessibilityValue(value)
-        .accessibilityIdentifier(id)
+        .buttonStyle(.plain)
+        .accessibilityLabel(p.text("移除\(title)", "Remove \(title)"))
+        .accessibilityIdentifier("skiff-search-remove-" + id)
     }
 
-    private func scopeLabel(_ item: SearchScope) -> String {
-        let label = item.label(p)
-        guard let result = currentResult else { return label }
-        if result.scope == "all" && item == .all { return "\(label) \(result.total)" }
-        if item != .all && (result.scope == "all" || result.scope == item.rawValue) {
-            return "\(label) \(result.counts[item.rawValue] ?? 0)"
+    private func ranges(_ result: SearchResponse) -> some View {
+        ScrollViewReader { scroll in
+            ScrollView(.horizontal) {
+                HStack(spacing: 2) {
+                    ForEach(SearchScope.allCases, id: \.self) { item in
+                        Button { search.request.scope = item } label: {
+                            HStack(spacing: 4) {
+                                Text(item.label(p)).font(.system(size: 14, weight: item == scope ? .semibold : .regular))
+                                Text(String(result.count(item))).font(.system(size: 12).monospacedDigit())
+                            }
+                            .foregroundStyle(item == scope ? SkiffTheme.ink : SkiffTheme.muted)
+                            .padding(.horizontal, 9).frame(height: 32)
+                            .background(item == scope ? SkiffTheme.selectionBg : Color.clear, in: RoundedRectangle(cornerRadius: 8))
+                            .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(item == scope ? .isSelected : [])
+                        .accessibilityIdentifier("skiff-search-range-" + item.rawValue)
+                    }
+                }.padding(.horizontal, 16)
+            }
+            .scrollIndicators(.hidden)
+            .onChange(of: scope, initial: true) { _, selected in scroll.scrollTo(selected) }
         }
-        return label
     }
 
     @ViewBuilder private var content: some View {
         if request.trimmed.isEmpty {
-            SkiffEmptyState(title: p.text("输入关键词", "Enter a keyword"),
-                            subtitle: p.text("搜索消息、会话、项目和共享信息", "Search messages, chats, projects and notes"),
-                            symbol: "magnifyingglass")
+            RiverEmptyState(scene: .lookout, title: p.text("想找什么？", "What are you looking for?"), focused: searchFocused)
         } else if !request.valid {
-            SkiffEmptyState(title: p.text("关键词最多 200 个字符", "Use up to 200 characters"), symbol: "text.magnifyingglass")
-        } else if opening != nil || loading {
-            CenteredPanel { ProgressView().tint(SkiffTheme.muted) }
-        } else if failed && responseJob == job {
+            SkiffEmptyState(title: p.text("请输入 1 至 200 个有效字符", "Enter 1–200 valid characters"), symbol: "text.magnifyingglass")
+        } else if responseJob != job {
+            ProgressView().tint(SkiffTheme.muted)
+        } else if let result = currentResult {
+            if result.count(scope) == 0 {
+                RiverEmptyState(scene: .drift, title: request.filtered ? p.text("没有符合条件的结果", "No results match these filters")
+                                : p.text("没有找到相关内容", "No results found"),
+                                subtitle: request.filtered ? nil : p.text("换个关键词试试", "Try another keyword."),
+                                focused: searchFocused)
+            } else {
+                results(result)
+                    .disabled(opening != nil)
+                    .overlay { if opening != nil { ProgressView() } }
+            }
+        } else {
             SkiffEmptyState(title: p.text("搜索失败", "Search failed"), symbol: "exclamationmark.circle") {
                 SkiffSecondaryButton(title: p.text("重试", "Retry"), compact: true) { retry += 1 }
             }
-        } else if let result = currentResult {
-            if result.total == 0 {
-                SkiffEmptyState(title: p.text("未找到结果", "No results"), symbol: "magnifyingglass")
-            } else {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 18) {
-                        if !result.messages.isEmpty {
-                            VStack(alignment: .leading, spacing: 8) {
-                                SkiffSectionHeader(scopeLabel(.messages))
-                                SkiffGroupedCard {
-                                    ForEach(Array(result.messages.enumerated()), id: \.element.id) { index, hit in
-                                        if index > 0 { SkiffHairlineDivider() }
-                                        Button {
-                                            opening = .init(target: .conversation(botID: hit.bot_id, sessionID: hit.session_id, messageID: hit.message_id), job: job)
-                                        } label: { messageRow(hit) }
-                                            .buttonStyle(.plain)
-                                            .accessibilityIdentifier("skiff-search-message-" + hit.id)
-                                    }
-                                    more(result, scope: .messages, count: result.messages.count)
-                                }
-                            }
-                        }
-                        if !result.sessions.isEmpty {
-                            VStack(alignment: .leading, spacing: 8) {
-                                SkiffSectionHeader(scopeLabel(.sessions))
-                                SkiffGroupedCard {
-                                    ForEach(Array(result.sessions.enumerated()), id: \.element.id) { index, hit in
-                                        if index > 0 { SkiffHairlineDivider() }
-                                        Button {
-                                            opening = .init(target: .conversation(botID: hit.bot_id, sessionID: hit.session_id, messageID: nil), job: job)
-                                        } label: { sessionRow(hit) }
-                                            .buttonStyle(.plain)
-                                            .accessibilityIdentifier("skiff-search-session-" + hit.id)
-                                    }
-                                    more(result, scope: .sessions, count: result.sessions.count)
-                                }
-                            }
-                        }
-                        if !result.projects.isEmpty {
-                            VStack(alignment: .leading, spacing: 8) {
-                                SkiffSectionHeader(scopeLabel(.projects))
-                                SkiffGroupedCard {
-                                    ForEach(Array(result.projects.enumerated()), id: \.element.key) { index, hit in
-                                        if index > 0 { SkiffHairlineDivider() }
-                                        Button { opening = .init(target: hit.target, job: job) } label: { projectRow(hit) }
-                                            .buttonStyle(.plain)
-                                            .accessibilityIdentifier("skiff-search-project-" + hit.id)
-                                    }
-                                    more(result, scope: .projects, count: result.projects.count)
-                                }
-                            }
-                        }
-                    }
-                    .padding(16)
-                }
-                .scrollDismissesKeyboard(.interactively)
-                .accessibilityIdentifier("skiff-search-results")
-            }
-        } else { Color.clear }
-    }
-    @ViewBuilder private func more(_ result: SearchResponse, scope: SearchScope, count: Int) -> some View {
-        if result.has_more[scope.rawValue] == true {
-            SkiffHairlineDivider()
-            Text(p.text("仅显示前 \(count) 条，请缩小关键词", "Showing first \(count). Refine your search."))
-                .font(.system(size: 12))
-                .foregroundStyle(SkiffTheme.muted)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
         }
     }
+
+    @ViewBuilder private func results(_ result: SearchResponse) -> some View {
+        // Search requests twenty results per group. Lay out every target before restoring a sheet.
+        let list = ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                if scope == .all || scope == .messages {
+                    group(result, .messages, result.messages, id: \.id) { hit in
+                        row(title: Text(hit.session_title), excerpt: highlighted(hit.snippet, hit.highlights),
+                            source: source(hit.bot_name, hit.connector_kind, hit.closed_at),
+                            date: hit.created_at, bot: hit.bot_id, fromUser: hit.role == "user")
+                    } target: { .conversation(botID: $0.bot_id, sessionID: $0.session_id, messageID: $0.message_id) }
+                }
+                if scope == .all || scope == .sessions {
+                    group(result, .sessions, result.sessions, id: \.id) { hit in
+                        row(title: highlighted(hit.title, hit.highlights),
+                            excerpt: hit.last_message_preview.isEmpty ? nil : Text(hit.last_message_preview),
+                            source: source(hit.bot_name, hit.connector_kind, hit.closed_at),
+                            date: hit.last_message_at, bot: hit.bot_id)
+                    } target: { .conversation(botID: $0.bot_id, sessionID: $0.session_id, messageID: nil) }
+                }
+                if scope == .all || scope == .projects {
+                    group(result, .projects, result.projects, id: \.key) { hit in
+                        row(title: Text(hit.name), excerpt: highlighted(hit.snippet, hit.highlights),
+                            source: hit.code + " · " + hit.fieldLabel(p), date: hit.updated_at)
+                    } target: { $0.target }
+                }
+            }
+            .scrollTargetLayout()
+            .padding(.horizontal, 18)
+            .padding(.bottom, 18)
+            .onGeometryChange(for: CGFloat.self) { content in
+                guard let viewport = content.bounds(of: .scrollView) else { return 0 }
+                let distance = max(1, content.size.height - viewport.height)
+                return min(1, max(0, viewport.minY / distance))
+            } action: { reading.ratio = $0 }
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .accessibilityIdentifier("skiff-search-results")
+        if embedded {
+            list.scrollPosition(id: $search.anchor, anchor: .top)
+        } else {
+            list.defaultScrollAnchor(UnitPoint(x: 0.5, y: search.sheetPosition))
+        }
+    }
+
+    @ViewBuilder private func group<Item: Identifiable, Content: View>(_ result: SearchResponse, _ kind: SearchScope,
+        _ rows: [Item], id: KeyPath<Item, String>, @ViewBuilder content: @escaping (Item) -> Content,
+        target: @escaping (Item) -> SearchTarget) -> some View where Item.ID == String {
+        if !rows.isEmpty {
+            if scope == .all {
+                Text("\(kind.label(p))  \(result.count(kind))")
+                    .font(.system(size: 13, weight: .medium)).foregroundStyle(SkiffTheme.muted)
+                    .padding(.top, 16).padding(.bottom, 3).accessibilityAddTraits(.isHeader)
+                    .id(kind.rawValue)
+            }
+            ForEach(rows, id: id) { hit in
+                let key = kind.rawValue + hit[keyPath: id]
+                Button {
+                    if !embedded { search.sheetPosition = reading.ratio }
+                    opening = Selection(target: target(hit), job: job)
+                } label: { content(hit) }
+                    .buttonStyle(.plain)
+                    .overlay(alignment: .top) {
+                        if hit[keyPath: id] != rows.first?[keyPath: id] { SkiffHairlineDivider().padding(.leading, 36) }
+                    }
+                    .accessibilityIdentifier("skiff-search-" + String(kind.rawValue.dropLast()) + "-" + hit.id)
+                    .id(key)
+            }
+            if result.has_more[kind.rawValue] == true {
+                Text(p.text("仅显示前 \(rows.count) 条，请缩小关键词", "Showing first \(rows.count). Refine your search."))
+                    .font(.footnote).foregroundStyle(SkiffTheme.muted).padding(.vertical, 10)
+            }
+        }
+    }
+
+    private func source(_ name: String, _ kind: ConnectorKind?, _ closed: String?) -> String {
+        let channel = kind.flatMap { SearchChannel(rawValue: $0.rawValue) } ?? .manual
+        return name + " · " + channel.label(p) + (closed == nil ? "" : " · " + p.text("已关闭", "Closed"))
+    }
+
+    private func row(title: Text, excerpt: Text?, source: String, date: String, bot: String? = nil, fromUser: Bool = false) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            if let bot, let member = selectableMembers.first(where: { $0.id == bot }) {
+                MemberAvatar(bot: member, size: 24).accessibilityHidden(true)
+            } else {
+                (bot == nil ? Area.projects : Area.bots).icon.image().foregroundStyle(SkiffTheme.muted)
+                    .frame(width: 24, height: 24).accessibilityHidden(true)
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    title.font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(SkiffTheme.ink).lineLimit(2)
+                    Spacer(minLength: 0)
+                    let timestamp = Conversation.parseDate(date)
+                    if timestamp != .distantPast {
+                        Text(timestamp, format: Calendar.current.isDateInToday(timestamp)
+                             ? .dateTime.hour().minute() : .dateTime.month().day())
+                            .font(.system(size: 12)).foregroundStyle(SkiffTheme.muted).fixedSize()
+                    }
+                }
+                if let excerpt {
+                    (fromUser ? Text(p.text("你：", "You: ")) + excerpt : excerpt)
+                        .font(.system(size: 14)).foregroundStyle(SkiffTheme.inkMuted).lineLimit(3)
+                }
+                Text(source).font(.system(size: 12)).foregroundStyle(SkiffTheme.muted).lineLimit(2)
+            }
+        }
+        .multilineTextAlignment(.leading)
+        .padding(.vertical, 11)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+    }
+
     private func highlighted(_ text: String, _ ranges: [SearchRange]) -> Text {
         searchTextPieces(text, ranges: ranges).reduce(Text(verbatim: "")) { combined, piece in
             let segment = Text(verbatim: piece.text)
             return combined + (piece.matched ? segment.bold().foregroundColor(SkiffTheme.accentText) : segment)
         }
     }
-    private func date(_ raw: String) -> Text {
-        Text(Conversation.parseDate(raw), format: .dateTime.month().day().hour().minute())
-    }
-    @ViewBuilder private func badges(_ kind: ConnectorKind?, _ closed: String?) -> some View {
-        if let kind, let channel = SearchChannel(rawValue: kind.rawValue) {
-            SkiffBadge(title: channel.label(p))
-        }
-        if closed != nil {
-            SkiffBadge(title: p.text("已关闭", "Closed"))
-        }
-    }
-    private func messageRow(_ hit: SearchMessage) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 6) {
-                Text(hit.bot_name + " · " + hit.session_title)
-                    .font(.system(size: 13.5, weight: .semibold))
-                    .foregroundStyle(SkiffTheme.ink)
-                    .lineLimit(1)
-                badges(hit.connector_kind, hit.closed_at)
-            }
-            HStack {
-                Text(hit.role == "user" ? p.text("你", "You") : p.text("派派", "Pai"))
-                Spacer(minLength: 4)
-                date(hit.created_at)
-            }
-            .font(.system(size: 11.5))
-            .foregroundStyle(SkiffTheme.muted)
-            highlighted(hit.snippet, hit.highlights)
-                .font(.system(size: 13.5))
-                .foregroundStyle(SkiffTheme.inkMuted)
-                .lineLimit(3)
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 11)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .contentShape(Rectangle())
-    }
-    private func sessionRow(_ hit: SearchSession) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 6) {
-                Text(hit.bot_name).font(.system(size: 12)).foregroundStyle(SkiffTheme.muted).lineLimit(1)
-                badges(hit.connector_kind, hit.closed_at)
-                Spacer(minLength: 4)
-                date(hit.last_message_at).font(.system(size: 11.5)).foregroundStyle(SkiffTheme.muted)
-            }
-            highlighted(hit.title, hit.highlights)
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(SkiffTheme.ink)
-                .lineLimit(2)
-            if !hit.last_message_preview.isEmpty {
-                Text(hit.last_message_preview)
-                    .font(.system(size: 13))
-                    .foregroundStyle(SkiffTheme.muted)
-                    .lineLimit(2)
-            }
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 11)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .contentShape(Rectangle())
-    }
-    private func projectRow(_ hit: SearchProject) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 6) {
-                Text(hit.code)
-                    .font(.system(size: 11.5, design: .monospaced))
-                    .foregroundStyle(SkiffTheme.muted)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(SkiffTheme.hover, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
-                    .fixedSize(horizontal: true, vertical: false)
-                Text(hit.name)
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(SkiffTheme.ink)
-                    .lineLimit(1)
-                Spacer(minLength: 4)
-                Text(hit.fieldLabel(p)).font(.system(size: 11.5)).foregroundStyle(SkiffTheme.muted)
-            }
-            highlighted(hit.snippet, hit.highlights)
-                .font(.system(size: 13.5))
-                .foregroundStyle(SkiffTheme.inkMuted)
-                .lineLimit(3)
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 11)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .contentShape(Rectangle())
-    }
+
     private func load(_ job: Job) async {
         guard !Task.isCancelled, job == self.job else { return }
-        responseJob = nil
-        result = nil
-        failed = false
-        loading = false
+        if responseJob != job { result = nil; responseJob = nil }
         guard job.request.valid else { return }
-        loading = true
         do {
             try await Task.sleep(for: .milliseconds(230))
             let response = try await state.searchWorkspace(job.request)
-            try Task.checkCancellation()
-            guard job == self.job else { return }
-            result = response; responseJob = job; loading = false
+            guard !Task.isCancelled, job == self.job else { return }
+            result = response
         } catch {
             guard !Task.isCancelled, job == self.job else { return }
-            failed = true; responseJob = job; loading = false
+            result = nil
         }
+        responseJob = job
     }
 }

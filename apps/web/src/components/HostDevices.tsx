@@ -1,3 +1,4 @@
+import { RiverEmpty } from "./RiverEmpty";
 import { Plus } from "lucide-react";
 import {HostAcquisition} from "./useHostAcquisition";
 import { useContext, useMemo, useState, useSyncExternalStore } from "react";
@@ -83,15 +84,19 @@ export function DeviceSummary({node,device,lang,mobile,notificationEntry,openLis
   </div>;
 }
 
-export function HostDeviceAccess({lang, refresh}: {lang: Lang; refresh: () => Promise<void>}) {
+export function HostDeviceAccess({lang, refresh, empty=false}: {empty?: boolean; lang: Lang; refresh: () => Promise<void>}) {
   const [open,setOpen] = useState(false);
   const accept=useContext(HostAcquisition);
   const view=useMemo(()=>({cancelled:false}),[open,accept]);
+  const devices = useHostDevices(empty);
   const label = lang === "zh" ? "接入设备" : "Connect a device";
-  return <>
-    <button className="secondary ghost host-device-access" onClick={() => setOpen(true)}>
+  const action = <button className="secondary ghost host-device-access" onClick={() => setOpen(true)}>
       <Plus size={16} aria-hidden/>{label}
-    </button>
+    </button>;
+  return <>
+    {empty && (!api.hosts || (devices && !devices.nodes.some(node=>node.owned || node.host_attached)))
+      ? <RiverEmpty scene="crossing" title={lang === "zh" ? "暂无设备" : "No devices yet"}>{action}</RiverEmpty>
+      : action}
     {open && <Modal title={label} closeLabel={lang === "zh" ? "关闭" : "Close"} close={() => {view.cancelled=true;setOpen(false);}}>
       <HostAcquisition.Provider value={id=>{
         if(view.cancelled || !accept?.(id))return false;

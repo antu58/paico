@@ -7,8 +7,10 @@ import com.google.gson.JsonObject
 
 internal enum class SearchScope(val wire: String) {
     All("all"), Messages("messages"), Sessions("sessions"), Projects("projects");
-    val groups get() = if (this == All) listOf(Messages, Sessions, Projects) else listOf(this)
+    val groups get() = if (this == All) entries.drop(1) else listOf(this)
 }
+
+internal val searchChannels = listOf("manual", "feishu", "wechat", "webhook")
 
 internal data class SearchOptions(val query: String, val scope: SearchScope = SearchScope.All,
                                   val botId: String? = null, val connector: String? = null, val limit: Int = 20) {
@@ -18,7 +20,7 @@ internal data class SearchOptions(val query: String, val scope: SearchScope = Se
     val terms get() = normalized.split(Regex("[\\t\\n\\x0B\\f\\r \\u0085\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000]+")).filter(String::isNotEmpty)
     fun path(): String {
         require(valid && limit in 1..50)
-        require(connector == null || connector in listOf("manual", "feishu", "wechat", "webhook"))
+        require(connector == null || connector in searchChannels)
         return buildString {
             append("/search?q=").append(enc(normalized).replace(".", "%2E")).append("&scope=").append(scope.wire).append("&limit=").append(limit)
             botId?.takeIf(String::isNotBlank)?.let { append("&bot_id=").append(enc(it)) }

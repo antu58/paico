@@ -301,7 +301,10 @@ extension PreviewRepository {
             }
         }
         #endif
-        if emptyPanels || ProcessInfo.processInfo.arguments.contains("--preview-empty-panels") {
+        if state.storage.isIsolated && ProcessInfo.processInfo.arguments.contains("--preview-empty-workspace") {
+            state.workspace = Workspace(account: state.workspace.account)
+            state.conversations = []
+        } else if emptyPanels || ProcessInfo.processInfo.arguments.contains("--preview-empty-panels") {
             state.workspace.bots = Array(state.workspace.bots.prefix(1))
             state.workspace.projects = []
             state.workspace.groups = []

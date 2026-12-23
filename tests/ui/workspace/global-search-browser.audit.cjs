@@ -38,8 +38,12 @@ async function audit(page, {theme,lang,width,desktop=false}) {
   const hit=id=>search.locator(`[data-search-hit="${id}"]`);
   const input=search.getByRole("combobox",{name:t("搜索工作台","Search workspace")});
   const scope=g=>search.locator(".search-scopes button").nth(g);
-  const member=search.getByRole("combobox",{name:t("按派派筛选","Filter by Pai")});
-  const channel=search.getByRole("combobox",{name:t("按渠道筛选","Filter by channel")});
+  const panel=page.locator("dialog.search-options[open]");
+  const filter=search.locator(".search-toolbar .search-filter-button");
+  const apply=()=>panel.locator('button[type="submit"]').click();
+  const chips=search.locator(".search-chips button");
+  const member=panel.getByRole("combobox",{name:t("按派派筛选","Filter by Pai")});
+  const channel=panel.getByRole("combobox",{name:t("按渠道筛选","Filter by channel")});
   const shortcut=()=>page.keyboard.press(process.platform==="darwin"?"Meta+k":"Control+k");
   const open=async ()=>{
     await shortcut();await search.waitFor();await assertInside(page,search);
@@ -71,6 +75,19 @@ async function audit(page, {theme,lang,width,desktop=false}) {
   if(mobile){
     assert.deepEqual(await page.locator(".mobile-nav button.active").allInnerTexts(),[t("搜索","Search")]);
   }
+  const scene=async id=>{
+    const frame=search.locator(`.river-empty[data-scene="${id}"]`);
+    await frame.waitFor();
+    const art=frame.locator("img:visible");
+    await art.evaluate(el=>el.decode());
+    assert.ok((await art.getAttribute("src")).endsWith("-"+theme+".svg"));
+    await assertInside(page,art);
+    await capture(id);
+  };
+  await scene("lookout");
+  assert.equal(await search.locator("select,.search-scopes,.search-chips").count(),0);
+  assert.ok((await filter.boundingBox()).y < (await input.boundingBox()).y);
+  await input.fill("missing-737-zzz");await scene("drift");
   await input.fill("😀".repeat(201));
   await search.getByRole("alert").waitFor();
   await query("飞书 release");
@@ -79,8 +96,13 @@ async function audit(page, {theme,lang,width,desktop=false}) {
   assert.match(await hit("session-search-history-user").innerText(),/😀飞书 Release/);
   assert.match(await scope(0).innerText(),/7/);
   await capture("search");
-  await scope(1).click();await member.selectOption("bot-research");await channel.selectOption("manual");
+  await filter.click();
+  await panel.locator(".search-scopes button").nth(1).click();
+  await member.selectOption("bot-research");await channel.selectOption("manual");
+  await capture("filters");await apply();
+  assert.equal(await filter.getAttribute("data-active"),"true");
   await hit("session-search-history-user").waitFor();
+  assert.equal(await chips.count(),3);
   assert.equal(await search.locator("[data-search-hit]").count(),2);
   assert.equal(await search.locator('[data-search-group="projects"]').count(),0);
   await capture("filtered");
@@ -93,12 +115,22 @@ async function audit(page, {theme,lang,width,desktop=false}) {
   await page.waitForFunction(()=>{const b=document.querySelector('[data-message-id="session-search-history-user"]')?.getBoundingClientRect();const s=document.querySelector(".chat-scroll")?.getBoundingClientRect();return b&&s&&b.top>=s.top-1&&b.bottom<=s.bottom+1;});
   await page.waitForTimeout(150);
   await capture("history-jump");
-  await open();await query("飞书 release");await channel.selectOption("feishu");await member.selectOption("bot-orange");
+  await open();
+  assert.equal(await input.inputValue(),"飞书 release");
+  await hit("session-search-history-user").waitFor();
+  assert.equal(await chips.count(),3);
+  await capture("return");
+  await filter.click();await channel.selectOption("feishu");await member.selectOption("bot-orange");await apply();
   await hit("session-search-closed-user").waitFor();await hit("session-search-closed-user").click();
   await search.waitFor({state:"hidden"});await page.locator('.bot-workspace[data-session-id="session-search-closed"]').waitFor();
   await page.locator('[data-message-id="session-search-closed-user"].search-message-highlight').waitFor();
   await capture("closed-jump");
-  await open();await query("飞书 release");await scope(3).click();await hit("project-notes").waitFor();
+  await open();await hit("session-search-closed-user").waitFor();
+  await chips.first().click();await hit("session-search-closed-user").waitFor();
+  assert.equal(await chips.count(),2);
+  await chips.last().click();assert.equal(await chips.count(),0);
+  assert.equal(await input.inputValue(),"飞书 release");
+  await scope(3).click();await hit("project-notes").waitFor();
   assert.match(await hit("project-notes").innerText(),/P-001/);
   assert.deepEqual(await hit("project-notes").locator("mark").allTextContents(),["飞书","Release"]);
   await capture("project-search");
@@ -131,7 +163,7 @@ async function audit(page, {theme,lang,width,desktop=false}) {
 }
 (async()=>{
   const selected=process.env.SKIFF_QA_MATRIX;
-  const cases=(theme,lang,width,desktop)=>!selected||selected===`${desktop?"electron":"chrome"}-${theme}-${lang}-${width}`;
+  const cases=(theme,lang,width,desktop)=>!selected||selected===(desktop?"electron":"chrome")||selected===`${desktop?"electron":"chrome"}-${theme}-${lang}-${width}`;
   const browser=await chromium.launch({channel:"chrome",executablePath:chromePath,headless:true});
   try{
     for(const theme of ["light","dark"])for(const lang of ["zh","en"])for(const width of [1440,390]){

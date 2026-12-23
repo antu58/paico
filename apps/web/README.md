@@ -31,6 +31,12 @@ VITE_MODE=remote VITE_API_BASE="" npx vite build --outDir "$SKIFF_QA_DIR/site"
 node src/components/HostWorkspace.audit.cjs
 ```
 
+## 搜索与空态验收
+
+在 `apps/web` 选测 `npm test -- src/App.test.tsx -t 'global workspace search|river empties|empty device list'` 和 `npm test -- src/api/search.test.ts src/components/HostDevices.test.tsx`。核对已完成任务、加载失败、离线设备不会被当成新账号空列表。
+
+按[搜索验收脚本](../../tests/ui/workspace/global-search-browser.audit.cjs)准备本机预览。用 `SKIFF_QA_MATRIX=chrome-light-zh-390` 选手机窄屏，用 `electron-dark-en-960` 选桌面小窗。检查筛选与关闭都在输入框上方，选中条件可撤销，打开历史消息再回到搜索时保留关键词和位置。
+
 ## 常用功能
 
 Web 和 Electron 共用[会话时间线与停止契约](../../docs/okf/services/前台会话排队与打断.md)。发送时本地气泡即时显示文本和附件，按 `client_message_id` 与回执或事件补读合并。网络失败可原键重试或删除本地气泡，明确拒绝则恢复草稿。输入框的停止生成只中断当前回复；运行条的「全部停止」使用 `scope:"all"`，空闲时整条隐藏。`memory.save.status` 只在对应会话短暂显示结果，连续成功合计条数，不写通知中心。
@@ -40,7 +46,7 @@ Web 和 Electron 共用[会话时间线与停止契约](../../docs/okf/services/
 - 在「信息」或创建派派时点击头像，选预设或调色、换饰品、拖动旋转。点「拍照」定格后可重拍，点「保存」才应用。新建时头像跟随表单提交。再次打开时保留颜色和饰品，视角回到默认机位。
 - 在宽屏主导航或手机「我的 → 扩展」中，账号级 MCP 服务与技能并列。
 - 自动同步系统时区，已建定时任务保留原时区。
-- 搜索会话和项目，继续历史对话，查看待确认请求。
+- 搜索消息、会话和项目，按派派或渠道收窄结果。用 ⌘K 或 Ctrl+K 回到搜索。
 - 在「任务」查看个人任务和项目任务，按编号、标题或项目搜索。手机端从「我的 → 扩展 → 项目」进入项目列表。关联、更换或解除项目都保留任务编号和动态。
 - 给派派添加技能，接入飞书、企业微信或 Webhook。
 - 选择在线设备接收文件，按设备能力打开终端或远程桌面。

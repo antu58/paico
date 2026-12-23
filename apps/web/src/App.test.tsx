@@ -4060,6 +4060,70 @@ describe("global workspace search", () => {
     await act(async()=>vi.advanceTimersByTimeAsync(1800));
     expect(bubble.classList.contains("search-message-highlight")).toBe(false);
   });
+  it("restores filtered results and scroll after a jump and clears conditions without losing the query",async()=>{
+    localStorage.setItem("skiff.preview.v2",JSON.stringify(previewSeed()));
+    await render(390);
+    await shortcut();
+    const trigger=()=>dialog().querySelector<HTMLButtonElement>(".search-toolbar .search-filter-button")!;
+    const chips=()=>dialog().querySelectorAll<HTMLButtonElement>(".search-chips button");
+    const list=()=>dialog().querySelector(".search-results")!;
+    expect(dialog().querySelector('[data-scene="lookout"]')).not.toBeNull();
+    expect(dialog().querySelector(".search-scopes, select")).toBeNull();
+    await click(trigger());
+    const panel=document.querySelector("dialog.search-options[open]")!;
+    await click(panel.querySelectorAll<HTMLButtonElement>(".search-scopes button")[1]);
+    const [member,channel]=panel.querySelectorAll("select");
+    await act(async()=>{
+      member.value="bot-research";member.dispatchEvent(new Event("change",{bubbles:true}));
+      channel.value="manual";channel.dispatchEvent(new Event("change",{bubbles:true}));
+    });
+    expect(chips()).toHaveLength(0);
+    await click(panel.querySelector<HTMLButtonElement>('button[type=submit]')!);
+    expect(trigger().getAttribute("data-active")).toBe("true");
+    await submit("飞书 release");
+    expect(chips()).toHaveLength(3);
+    expect(dialog().querySelectorAll("[data-search-hit]")).toHaveLength(2);
+    list().scrollTop=72;
+    await click(result("session-search-history-user"));
+    await shortcut();await act(async()=>vi.advanceTimersByTimeAsync(225));
+    expect(searchInput().value).toBe("飞书 release");
+    expect(list().scrollTop).toBe(72);
+    expect(result("session-search-history-user").getAttribute("aria-selected")).toBe("true");
+    await click(chips()[0]);await act(async()=>vi.advanceTimersByTimeAsync(225));
+    expect(chips()).toHaveLength(2);
+    await click(chips()[1]);expect(chips()).toHaveLength(0);
+    expect(searchInput().value).toBe("飞书 release");
+    await act(async()=>vi.advanceTimersByTimeAsync(225));
+    expect(dialog().querySelectorAll("[data-search-hit]")).toHaveLength(7);
+    await submit("no-such-thing-737");
+    expect(dialog().querySelector('[data-scene="drift"]')).not.toBeNull();
+    await click(dialog().querySelector<HTMLButtonElement>(".search-input-row button")!);
+    expect(dialog().querySelector('[data-scene="lookout"]')).not.toBeNull();
+  });
+  it("drops the saved search and a pending restore response when the account changes",async()=>{
+    let state=previewSeed(),emit!: (event?:WorkspaceEvent)=>void;
+    localStorage.setItem("skiff.preview.v2",JSON.stringify(state));
+    const search=vi.fn(api.search);
+    bridge.apiOverride={...api,search,load:async()=>state,sync:async()=>state,
+      subscribe:async(_uid,_signal,listener)=>{emit=listener;}};
+    await render();await shortcut();await submit("飞书 release");
+    await click(result("session-search-history-user"));
+    expect(dialog()).toBeNull();
+    let respond!: (value:Awaited<ReturnType<SkiffApi["search"]>>)=>void;
+    search.mockImplementationOnce(()=>new Promise(resolve=>{respond=resolve;}));
+    await shortcut();await act(async()=>vi.advanceTimersByTimeAsync(225));
+    expect(searchInput().value).toBe("飞书 release");
+    const signal=search.mock.calls.at(-1)?.[1];
+    state={...state,account:{...state.account!,user_id:"account-b"}};
+    await act(async()=>{emit();await vi.advanceTimersByTimeAsync(150);});
+    expect(dialog()).toBeNull();
+    expect(signal?.aborted).toBe(true);
+    await shortcut();
+    await act(async()=>respond(await search.mock.results[0].value));
+    expect(searchInput().value).toBe("");
+    expect(dialog().querySelector("[data-search-hit]")).toBeNull();
+    expect(dialog().querySelector('[data-scene="lookout"]')).not.toBeNull();
+  });
   it("refreshes the source transcript even when absent, navigates closed chats, and jumps to both project kinds",async()=>{
     const full=previewSeed(), cached={...full,sessions:full.sessions.filter(s=>s.session_id!=="session-search-closed")};
     localStorage.setItem("skiff.preview.v2",JSON.stringify(cached));
@@ -4095,7 +4159,10 @@ describe("global workspace search", () => {
     expect(result("session-search-history-user")).not.toBeNull();
     const scopes=dialog().querySelectorAll<HTMLButtonElement>(".search-scopes button");
     await click(scopes[1]);await act(async()=>vi.advanceTimersByTimeAsync(225));
-    expect(request.mock.calls.at(-1)?.[0].scope).toBe("messages");
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(request.mock.calls.at(-1)?.[0].scope).toBe("all");
+    expect(scopes[1].getAttribute("aria-pressed")).toBe("true");
+    expect(dialog().querySelector(".search-chips")).toBeNull();
     expect(dialog().querySelectorAll('[data-search-group="sessions"]')).toHaveLength(0);
     expect(scopes[2].textContent).toContain("2");
     localStorage.setItem("skiff.preview.v2",JSON.stringify({...full,sessions:full.sessions.filter(s=>s.session_id!=="session-search-history")}));
@@ -4162,7 +4229,8 @@ describe("global workspace search", () => {
     await submit("飞书 release");
     const hit=result(response.messages[0].message_id)!;
     expect(hit.textContent).toContain("<img src=x>😀飞书");
-    expect(hit.querySelector("img, mark")).toBeNull();
+    expect(hit.querySelector(".search-hit-snippet")!.querySelector("img, mark")).toBeNull();
+    expect(hit.querySelector('img[src="x"]')).toBeNull();
     await act(async()=>dialog().dispatchEvent(new Event("cancel",{cancelable:true})));
     expect(dialog()).toBeNull();
   });
@@ -4279,6 +4347,25 @@ describe("stage 2 projects and workspace configuration",()=>{
     expect(button(view,"待你处理").getAttribute("aria-pressed")).toBe("true");
     await openProjects();
     expect(host.querySelector(".structured-task,.task-view-switch")).toBeNull();
+  });
+  it.each([true,false])("river empties distinguish a closed-only list (%s), load failure and no matches",async closed=>{
+    const state=fixture();
+    state.tasks=[];state.projects.forEach(p=>p.tasks=[]);
+    if(!closed)state.closed_project_tasks=[];
+    localStorage.setItem("skiff.preview.v2",JSON.stringify(state));
+    vi.spyOn(api,"listWorkspaceTasks").mockRejectedValueOnce(Error("unavailable"));
+    await render();await click(titleButton("任务"));
+    const view=host.querySelector(".workspace-tasks")!;
+    expect(view.querySelector(".river-empty")).toBeNull();
+    await click(button(view,"无法加载任务，重试"));
+    expect(view.querySelector('[data-scene="summit"] h3')?.textContent).toBe(closed?"暂无未完成的任务":"暂无任务");
+    await typeText(view.querySelector("input")!,"T-9999");
+    expect(view.querySelector('[data-scene="drift"] h3')?.textContent).toBe("没有匹配的任务");
+    await click(button(view,"清除搜索"));
+    await click(button(view,"待你处理"));
+    expect(view.querySelector('[data-scene="drift"] h3')?.textContent).toBe("没有符合条件的任务");
+    await click(button(view,"清除筛选"));
+    expect(view.querySelector('[data-scene="summit"]')).not.toBeNull();
   });
   it("loads history on demand in the task view and moves reopened tasks back to Open",async()=>{
     fixture();

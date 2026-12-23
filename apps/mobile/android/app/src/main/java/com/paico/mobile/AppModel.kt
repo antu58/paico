@@ -332,6 +332,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         fun closeOverlays() {
             notificationOpen = false
             globalSearchOpen = false
+            searchConversation = null
             referenceWarning = null
             pushNavigationVersion++
         }
@@ -600,6 +601,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     internal fun consumeTaskJump(jump: ProjectTaskJump) {
         if (taskJump == jump) taskJump = null
     }
+    internal var searchConversation by mutableStateOf<Selection?>(null)
     internal var globalSearchOpen by mutableStateOf(false)
     internal var searchMessageTarget by mutableStateOf<SearchMessageTarget?>(null)
         private set
@@ -796,6 +798,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             if (value != activePage) {
                 hosts?.sync?.cancelAcquisition()
                 hosts?.addingHost = false
+                searchConversation = null
                 activePage = value
             }
         }
@@ -1320,6 +1323,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         cancelingWorkers = emptySet()
         sessionShelf = SessionShelf()
         pendingConversationView = false; viewedConversation = ""; avatarSource = null; chatNavigation = 0; composerFocusRequest = null; projectNavigation = null; taskJump = null; taskDetail = null; globalSearchOpen = false; searchMessageTarget = null
+        searchConversation = null
         repository = null; signedIn = false; preview = false; retryRestore = false
         challengeIdentifier = ""; resendAt = 0L; page = Page.Bots; referenceWarning = null
     }
@@ -1825,6 +1829,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         if (searchMessageTarget?.sessionId != next.conversation) searchMessageTarget = null
         if (composerFocusRequest?.target != next) composerFocusRequest = null
         if (next != selection) {
+            searchConversation = null
             memorySaveTracker.clearSession(selection.conversation)
             leaveComposer()
             invalidateChatUpload()
