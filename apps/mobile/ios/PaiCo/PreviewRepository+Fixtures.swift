@@ -108,6 +108,9 @@ extension PreviewRepository {
             initialWorkspace.skills = initialWorkspace.skills.filter { !$0.isPersonal }
         }
         #endif
+        for index in initialWorkspace.bots.indices {
+            initialWorkspace.bots[index].host_node_id = initialWorkspace.bots[index].id == "preview-independent-manager" ? "preview-server" : "preview-mac"
+        }
         initialWorkspace.hideSystemSkills()
         #if DEBUG
         previewDeviceTools = PreviewDeviceToolsClient(nodes: initialWorkspace.nodes)

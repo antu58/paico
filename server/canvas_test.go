@@ -154,6 +154,11 @@ func TestCanvasAdmission(t *testing.T) {
 	if in.raw("message") != "Continue" || !bytes.Contains(in["untrusted_canvas_states"], []byte(`"focus":"B"`)) || bytes.Contains(turn.Input, []byte("edit_id")) {
 		t.Fatalf("wrong frozen input: %s", turn.Input)
 	}
+	a.deleteSession(f.ctx, p, f.origin, nil)
+	if exists(f.ctx, a.db, `SELECT FROM artifact_versions WHERE message_id IN ($1,$2) UNION ALL SELECT FROM canvas_edits WHERE session_id=$3`, mid, snapshot, f.origin) {
+		t.Fatal("deleted session retained canvas data")
+	}
+	callPlatformAs(t, a, p.Subject, "GET", path(mid), "readCanvas", "", false, 404)
 }
 
 func TestCanvasImages(t *testing.T) {

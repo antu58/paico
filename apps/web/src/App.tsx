@@ -817,7 +817,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
         const label=next.nodes.find(n=>n.node_id===action.node_id)?.agents.find(a=>a.kind===action.engine)?.name || action.engine;
         noticeSuccess(lang==="zh" ? (action.enabled?"已启用 ":"已停用 ")+label : label+(action.enabled?" enabled":" disabled"));
       }
-      else if (action.type !== "account.upload-target" && action.type !== "session.read" && action.type !== "session.close" && action.type !== "bot.save" && action.type !== "bot.profile" && action.type !== "bot.delete" && action.type !== "worker.decision" && action.type !== "approval.answer" && action.type !== "node.save" && action.type !== "node.rename" && action.type !== "account.logout") noticeSuccess(lang === "zh" ? "已更新" : "Updated");
+      else if (action.type !== "session.read" && action.type !== "session.close" && action.type !== "bot.save" && action.type !== "bot.profile" && action.type !== "bot.delete" && action.type !== "worker.decision" && action.type !== "approval.answer" && action.type !== "node.save" && action.type !== "node.rename" && action.type !== "account.logout") noticeSuccess(lang === "zh" ? "已更新" : "Updated");
       return true;
     } catch (e) {
       if(epoch!==authEpoch.current)return false;
@@ -1361,11 +1361,16 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       showToast(lang==="zh"?"请先重试发送上一条消息。":"Retry the previous send first.");
       return;
     }
-    const images=desktop?files:files.filter(isChatImage);
-    const documents=desktop?[]:files.filter(file=>!isChatImage(file));
+    const host=state.nodes.find(n=>n.node_id===bot.host_node_id && n.owned && !n.ephemeral);
+    if(!host?.online) {
+      noticeError(lang==="zh"?"派派所在电脑已离线，无法发送附件。":"This Pai’s computer is offline. Cannot send attachments.");
+      return;
+    }
+    const images=host.type==="cloud"?files:files.filter(isChatImage);
+    const documents=host.type==="cloud"?[]:files.filter(file=>!isChatImage(file));
     const prepare=draft?()=>prepareAttachmentSession(draft):undefined;
     const slot=drafts.localFiles(id);
-    if(images.length)await attachmentDrafts.add(images,scope,prepare,draft?attachment=>{
+    if(images.length)await attachmentDrafts.add(images,{...scope,target_node_id:host.node_id},prepare,draft?attachment=>{
       if(epoch!==authEpoch.current||!workspaceRef.current?.bots.some(b=>b.bot_id===scope.bot_id&&!b.deleting_at))return;
       const shell=draft.prepared;
       if(!shell)return;
@@ -1389,7 +1394,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     try {
       for (const file of documents) {
         if (epoch!==authEpoch.current || draft && !drafts.isCurrent(draft)) return;
-        const ref=await uploadDeviceFile(file,{state,lang,transfers:nodeApi});
+        const ref=await uploadDeviceFile(file,{state,lang,transfers:nodeApi,bot_id:scope.bot_id,session_id:id,prepare});
         if(epoch!==authEpoch.current||slot.add([ref])===undefined)return;
       }
     } catch (cause) {
@@ -1770,10 +1775,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     setLanguage: (value: typeof language) => void saveLanguage(value==="system"?null:value==="zh"?"zh-CN":"en-US"),
     account: state.account, accountName: accountProfile?.name ?? state.account.name,
     accountEmail: accountProfile ? accountProfile.email || accountProfile.phone || "" : state.account.email,
-    avatarUrl: userAvatarUrl, offline: state.offline, nodes: state.nodes,
-    hostSlots:api.hosts ? hostExtensions(api.hosts) : undefined,
-    uploadTarget: state.default_upload_node_id,
-    setUploadTarget: (node_id: string) => mutate({type:"account.upload-target",node_id},()=>{}),
+    avatarUrl: userAvatarUrl, offline: state.offline,
     close: () => setSettingsTab(undefined),
     openAccount: () => setAccountCenterOpen(true),
   };

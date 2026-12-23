@@ -448,8 +448,6 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     private var uploadErrors by mutableStateOf<Map<String, String>>(emptyMap())
     internal fun uploadError(id: String) = uploadErrors[id]
     internal fun uploadingFiles(id: String) = id in uploadingSessions
-    internal var uploadPreferenceError by mutableStateOf<String?>(null)
-        private set
     internal var outbox by mutableStateOf(LocalChatTurns())
         private set
     internal fun localSends(row: Conversation) = outbox.visible(draftAccountScope, row)
@@ -1271,7 +1269,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         attachmentDrafts = emptyMap()
         cancelledUploads.clear(); deletingAttachments = emptySet()
         uploadEpoch++; outgoingChatTransfers.values.toList().forEach(Job::cancel)
-        uploadingSessions = emptySet(); uploadErrors = emptyMap(); uploadPreferenceError = null
+        uploadingSessions = emptySet(); uploadErrors = emptyMap()
         storage.attachments.deleteRecursively()
         userAvatarCache.clearAll()
         userAvatarBusy = false; userAvatarError = ""; userAvatarVersion++
@@ -2522,26 +2520,11 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     }
     internal fun captureUploadSelection(): UploadSelection? =
         selection.takeIf { it.bot.isNotBlank() && it.conversation.isNotBlank() }
-            ?.let { UploadSelection(it, workspace.account?.user_id, uploadEpoch, workspace.defaultUploadNodeId) }
+            ?.let { UploadSelection(it, workspace.account?.user_id, uploadEpoch, workspace.attachmentHost(it.bot)?.node_id.orEmpty()) }
     internal fun ensureAttachmentSession(onReady: () -> Unit) {
         attachmentPickerTarget = captureUploadSelection() ?: return
         onReady()
     }
-    internal fun changeUploadTarget(id: String) {
-        val client = hosts
-        if (client != null && client.sync.current == null) return
-        if (id.isNotEmpty() && workspace.nodes.none { it.node_id == id && it.isUploadComputer }) return
-        val repo = repository ?: return
-        val account = workspace.account?.user_id
-        uploadPreferenceError = null
-        launchAction(onFailure = {
-            uploadPreferenceError = t("无法更新保存位置，请重试。", "Could not update the save location. Try again.")
-        }) {
-            val value = repo.updateUploadTarget(id)
-            if (repository === repo && workspace.account?.user_id == account) workspace = workspace.copy(defaultUploadNodeId = value)
-        }
-    }
-
     internal fun addAttachments(uris: List<Uri>, picked: UploadSelection? = captureUploadSelection(),
                                 imageOnly: Boolean = false) = launchAction {
         picked ?: return@launchAction
@@ -2592,35 +2575,37 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                     fail(t("请选择 PNG、JPEG、WebP 或 GIF 图片。", "Choose a PNG, JPEG, WebP, or GIF image."))
                     continue
                 }
-                val computer = workspace.nodes.find { it.node_id == picked.nodeId && it.isUploadComputer }
-                if (!image && computer?.online != true) {
-                    fail(if (computer == null) t("接收设备不可用，无法上传文件。", "The receiving computer is unavailable.")
-                        else t("${computer.displayName} 已离线，无法上传文件。", "${computer.displayName} is offline. Could not upload the file."))
-                    continue
+                val computer = workspace.attachmentHost(target.bot)
+                if (computer?.online != true || computer.node_id != picked.nodeId) {
+                    fail(t("派派所在电脑已离线，无法发送附件。", "This Pai’s computer is offline. Cannot send attachments."))
+                    break
                 }
+                val privateUpload = image || computer.isCloud
                 val existing = drafts(session)
-                if (image && existing.count { it.attachment != null } >= MAX_CHAT_ATTACHMENTS ||
-                    !image && existing.count { it.deviceFile != null } >= MAX_CHAT_DEVICE_FILES) {
-                    fail(if (image) t("每条消息最多添加 5 张图片。", "Add up to 5 images per message.")
+                if (privateUpload && existing.count { it.attachment != null } >= MAX_CHAT_ATTACHMENTS ||
+                    !privateUpload && existing.count { it.deviceFile != null } >= MAX_CHAT_DEVICE_FILES) {
+                    fail(if (privateUpload) t("每条消息最多添加 5 个附件。", "Add up to 5 attachments per message.")
                         else t("每条消息最多添加 10 个文件。", "Add up to 10 files per message."))
                     continue
                 }
                 if (!current()) break
                 setDrafts(session, existing + AttachmentDraft(file.localId, file.filename, file.size, sourceUri = file.uri.takeIf { image }))
                 try {
-                    val completed = if (image) {
+                    if (shell == null) sessionDraft(target)?.let { local ->
+                        newSessionDrafts = newSessionDrafts.put(local.copy(shellCreated = true))
+                        shell = repo.createConversation(target.bot, session)
+                        sessionDraft(target)?.let { newSessionDrafts = newSessionDrafts.put(it.copy(shellReady = true)) }
+                    }
+                    if (!current() || file.localId in cancelledUploads) continue
+                    val completed = if (privateUpload) {
                         val bytes = readAttachment(context, file.uri)
-                        require(isChatImage(bytes)) { "The selected file changed" }
-                        if (existing.mapNotNull { it.attachment }.filter { it.kind == "image" }.sumOf { it.size_bytes } +
-                            bytes.size > MAX_CHAT_IMAGE_BYTES) throw attachmentLimit("CHAT_IMAGE_SIZE_EXCEEDED")
-                        if (!current() || file.localId in cancelledUploads) continue
-                        if (shell == null) sessionDraft(target)?.let { local ->
-                            newSessionDrafts = newSessionDrafts.put(local.copy(shellCreated = true))
-                            shell = repo.createConversation(target.bot, session)
-                            sessionDraft(target)?.let { newSessionDrafts = newSessionDrafts.put(it.copy(shellReady = true)) }
+                        if (image) {
+                            require(isChatImage(bytes)) { "The selected file changed" }
+                            if (existing.mapNotNull { it.attachment }.filter { it.kind == "image" }.sumOf { it.size_bytes } +
+                                bytes.size > MAX_CHAT_IMAGE_BYTES) throw attachmentLimit("CHAT_IMAGE_SIZE_EXCEEDED")
                         }
                         if (!current() || file.localId in cancelledUploads) continue
-                        val uploaded = repo.uploadAttachment(target.bot, session, file.filename, file.mime, bytes, file.localId)
+                        val uploaded = repo.uploadAttachment(target.bot, session, computer.node_id, file.filename, file.mime, bytes, file.localId)
                         if (!current() || file.localId in cancelledUploads) {
                             runCatching { repo.deleteAttachment(uploaded.id) }
                             continue
@@ -2632,7 +2617,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                         }
                         AttachmentDraft(file.localId, uploaded.filename, uploaded.size_bytes, uploaded, uploading = false)
                     } else {
-                        val node = requireNotNull(computer)
+                        val node = computer
                         val ref = if (preview) {
                             val size = withContext(Dispatchers.IO) {
                                 requireNotNull(context.contentResolver.openInputStream(file.uri)).use { stream ->
@@ -2649,7 +2634,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                             }
                             requireNotNull(previewChatEndpoint).receiveDeviceFile(node, file.filename, size)
                         } else coroutineScope {
-                            val job = async { requireNotNull(nodeOperations).sendChatFile(node, file) }
+                            val job = async { requireNotNull(nodeOperations).sendChatFile(node, file, target) }
                             outgoingChatTransfers[file.localId] = job
                             try { job.await() } finally { outgoingChatTransfers.remove(file.localId) }
                         }
@@ -2662,9 +2647,9 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                 catch (e: SessionExpired) { throw e }
                 catch (e: Exception) {
                     fail(when {
-                        image -> errorText(e)
-                        else -> t("上传到 ${computer?.displayName} 失败，请检查网络和磁盘空间。",
-                            "Upload to ${computer?.displayName} failed. Check the connection and disk space.")
+                        privateUpload -> errorText(e)
+                        else -> t("上传到 ${computer.displayName} 失败，请检查网络和磁盘空间。",
+                            "Upload to ${computer.displayName} failed. Check the connection and disk space.")
                     })
                 } finally {
                     cancelledUploads.remove(file.localId)

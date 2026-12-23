@@ -179,7 +179,6 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
     private fun visibleSession(session: Conversation) = session.id !in explicitShells ||
         session.messages.isNotEmpty() || drafts(session.id).isNotEmpty() || session.lastMessageAt.isNotBlank()
     private fun visibleSessions() = conversations.sessions.filter(::visibleSession)
-    private var uploadTarget = ""
     private val receivedFiles = mutableMapOf<String, MutableSet<String>>()
     init {
         seed("bots", member("secretary", "艾拉", t("协调工作与日程", "Coordinates work and schedules"), true),
@@ -469,9 +468,6 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
         })
     }
     private fun array(rows: Iterable<Any>) = gson.toJsonTree(rows.toList())
-    private fun uploadEvent(type: String, resource: String) {
-        chatEvent?.invoke(WorkspaceEvent((++eventSeq).toString(), type, "preview", json("operation" to "update"), resource))
-    }
     internal fun receiveDeviceFile(node: Node, filename: String, size: Long): DeviceFileRef {
         val current = agents.find { it.node_id == node.node_id && it.isUploadComputer && it.online } ?: throw ApiFailure(409)
         require(validUploadName(filename) && size > 0)
@@ -499,7 +495,7 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
         attachments[id] = StoredAttachment(metadata, bot, session, bytes.copyOf())
         return metadata.deepCopy()
     }
-    override suspend fun uploadAttachment(botId: String, sessionId: String, filename: String, mimeType: String, bytes: ByteArray,
+    override suspend fun uploadAttachment(botId: String, sessionId: String, hostId: String, filename: String, mimeType: String, bytes: ByteArray,
                                           clientUploadId: String): JsonObject {
         if (conversations.sessions.none { it.id == sessionId && it.botId == botId }) throw ApiFailure(404)
         uploadKeys[sessionId to clientUploadId]?.let { id -> attachments[id]?.let { prior ->
@@ -658,6 +654,7 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
     }
     private fun memberRow(row: JsonObject) = row.deepCopy().apply {
         val bot = str("id")
+        addProperty("host_node_id", if (bot == "bot-2") "demo-linux" else "demo-mac")
         add("skill_ids", array(mounts[bot].orEmpty()))
         add("connectors", array(list("connectors").filter { it.str("bot_id") == bot }))
     }
@@ -736,7 +733,7 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
         "sessions" to visibleSessions().map(::sessionWire),
         "notifications" to list("notifications").filter { it.str("status") == "pending" },
         "schedules" to list("schedules"), "schedule_limits" to scheduleLimits,
-        "profile" to previewProfile, "default_upload_node_id" to uploadTarget.ifEmpty { null })
+        "profile" to previewProfile)
     // The offline UI uses the same independent message and turn identities as
     // the gateway. Unit-only fixtures can leave the live clock disconnected.
     private data class PreviewReply(val text: String, val waiter: CompletableDeferred<JsonObject>?)
@@ -1128,16 +1125,6 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
         if (path.startsWith("/api/v1/me/token-usage?")) return json("bots" to emptyList<Any>(), "nodes" to emptyList<Any>())
         if (path.startsWith("/api/v1/mcp-servers")) return previewMcp(path, method, body)
         if (path.substringBefore('?') == "/api/v1/search" && method == "GET") return synchronized(this) { previewSearch(path) }
-        if (path == "/api/v1/account/upload-target" && method == "PATCH") {
-            val selected = body?.str("node_id").orEmpty()
-            if (body?.keySet() != setOf("node_id") || !body.get("node_id").isJsonNull && selected.isBlank()) throw ApiFailure(400)
-            if (selected.isNotEmpty() && agents.none { it.node_id == selected && it.isUploadComputer }) throw ApiFailure(404)
-            if (selected != uploadTarget) {
-                uploadTarget = selected
-                uploadEvent("profile.updated", "profile")
-            }
-            return json("default_upload_node_id" to uploadTarget.ifEmpty { null })
-        }
         if (path == "/api/me") return json("subject" to "preview", "user_id" to "preview")
         if (path == "/api/v1/nodes/register-device") {
             val node = Node.from((body ?: throw ApiFailure(400)).deepCopy().apply {
@@ -1768,10 +1755,6 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
             if (id == "cloud") throw ApiFailure(409, json("code" to "CLOUD_NODE_PROTECTED"))
             if (agents.any { it.node_id == id && it.isTemporary }) throw ApiFailure(409)
             if (!agents.removeAll { it.node_id == id }) throw ApiFailure(404)
-            if (uploadTarget == id) {
-                uploadTarget = ""
-                uploadEvent("profile.updated", "profile")
-            }
             list("bots").filter { it.str("last_node_id") == id }.forEach { bot ->
                 bot.add("last_node_id", com.google.gson.JsonNull.INSTANCE)
                 bot.add("last_engine", com.google.gson.JsonNull.INSTANCE)

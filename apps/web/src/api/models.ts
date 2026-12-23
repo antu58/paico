@@ -59,6 +59,7 @@ export type Node = {
 };
 export type SkillChanges = {add:string[]; remove:string[]};
 export type Bot = ChatDefaults & {
+  host_node_id?: string;
   bot_id: string;
   kind: "secretary" | "member";
   role_type?: string;
@@ -196,7 +197,7 @@ export type Attachment = {
   content_url: string;
   deleting?:boolean;
 };
-export type AttachmentContext = { bot_id?: string; session_id?: string; client_upload_id?:string };
+export type AttachmentContext = { bot_id?: string; session_id?: string; client_upload_id?:string; target_node_id?:string };
 export type QuestionOption = { id: string; label: string; recommended?: boolean; reason?:string;online?:boolean;agent_count?:number };
 export type QuestionField = { id: string; label: string; mode: "single" | "multiple"; options: QuestionOption[]; default?: string[]; custom_input?: boolean };
 export type WorkerDecisionOption = {
@@ -349,7 +350,6 @@ export type ScheduledTask = {
 export type ScheduleLimits = { max_active: number; min_interval_hours: number };
 export const defaultScheduleLimits: ScheduleLimits = { max_active: 20, min_interval_hours: 12 };
 export type Workspace = {
-  default_upload_node_id?: string | null;
   account: Account | null;
   profile?: UserProfile;
   /** An in-memory local shell while credentials or the network recover. */
@@ -374,7 +374,6 @@ export type SessionPatch = Partial<
   Pick<Session, "status" | "needs_you" | "title">
 > & {has_unread?:boolean};
 export type Action =
-  | { type: "account.upload-target"; node_id: string }
   | {type:"bot.create";description:string}
   | { type: "bot.profile"; bot_id:string; patch: {name:string} | {summary:string} }
   | { type: "bot.save"; bot_id:string; patch: SkillChanges | {avatar:string} }

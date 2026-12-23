@@ -27,6 +27,7 @@ const nodeHeartbeatTimeout = 45 * time.Second
 type nodeConn struct {
 	TrustedCloud          bool
 	host                  *hostLink
+	chatUploads           bool
 	messageResources      bool
 	secretPublicKey       []byte
 	ws                    *websocket.Conn
@@ -169,6 +170,7 @@ func (a *app) nodeSocket(w http.ResponseWriter, r *http.Request) {
 	n := &nodeConn{
 		ws: ws, generation: id(), engines: seen, secretPublicKey: m.SecretPublicKey, TrustedCloud: trusted,
 		liveProgressSupported: m.WorkerLiveProgressSupported,
+		chatUploads:           m.ChatUploads && m.HostProtocol == 1 && (personal || trusted),
 		messageResources:      m.MessageResources && personal && caps.SupportsFileTransfer,
 		managedCLISupported:   personal && m.ManagedCLISupported,
 		probeAgentsSupported:  personal && m.ProbeAgentsSupported,
@@ -311,6 +313,9 @@ func (a *app) nodeSocket(w http.ResponseWriter, r *http.Request) {
 	close(n.registrationDone)
 	if n.host != nil {
 		a.syncHost(ctx, n)
+		if n.chatUploads {
+			go a.cleanupUploads(ctx, p.UserID, nid)
+		}
 	}
 	if !a.deliverWorkerCommands(ctx, p.UserID, nid, n) {
 		return

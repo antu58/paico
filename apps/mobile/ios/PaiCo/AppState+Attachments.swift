@@ -21,7 +21,7 @@ extension AppState {
         let scope = uploadScopes[sessionID] ?? UUID()
         uploadScopes[sessionID] = scope
         return .init(account: account, generation: draftGeneration, scope: scope, botID: botID, sessionID: sessionID,
-                     target: workspace.defaultUploadNodeID)
+                     target: attachmentHost(botID)?.id ?? "")
     }
     func invalidateUpload(sessionID: String) {
         uploadScopes.removeValue(forKey: sessionID)
@@ -37,25 +37,13 @@ extension AppState {
         if validUpload(picked) { uploadErrors[picked.sessionID] = message }
     }
 
-    func changeUploadTarget(_ id: String) async {
-        let computer = workspace.nodes.contains { $0.id == id && $0.isUploadComputer }
-        if let hosts {
-            guard let snapshot = hosts.current, id.isEmpty ||
-                (computer && snapshot.nodes[id]?.supports_file_transfer == true && snapshot.nodes[id]?.owned == true) else { return }
-        } else if !id.isEmpty && !computer { return }
-        uploadPreferenceError = nil
-        let account = workspace.account?.user_id, generation = draftGeneration
-        do {
-            let value = try await endpoint.uploadTarget(self, id: id)
-            guard generation == draftGeneration, workspace.account?.user_id == account else { return }
-            revision += 1
-            workspace.defaultUploadNodeID = value
-        } catch SkiffError.expired {
-            if generation == draftGeneration, let session { await expireSession(session) }
-        } catch {
-            guard generation == draftGeneration else { return }
-            uploadPreferenceError = preferences.text("无法更新保存位置，请重试。", "Could not update the save location. Try again.")
-        }
+    func attachmentHost(_ botID: String) -> Node? {
+        let id = hosts == nil ? workspace.bots.first { $0.id == botID }?.host_node_id : hosts?.current?.bots[botID]?.host_node_id
+        return workspace.nodes.first { $0.id == id && $0.owned == true && ($0.isCloud || $0.isUploadComputer) }
+    }
+
+    private var offlineAttachment: String {
+        preferences.text("派派所在电脑已离线，无法发送附件。", "This Pai’s computer is offline. Cannot send attachments.")
     }
     nonisolated private static func accessFile<T>(_ url: URL, _ work: (URL) throws -> T) throws -> T {
         let granted = url.startAccessingSecurityScopedResource()
@@ -100,32 +88,21 @@ extension AppState {
                 continue
             }
             guard validUpload(picked) else { return }
-            let image = imageMIME != nil
-            let computer = workspace.nodes.first { $0.id == picked.target && $0.isUploadComputer }
-            if !image, let hosts {
-                let device = hosts.current?.nodes[picked.target]
-                guard device?.owned == true, device?.supports_file_transfer == true, device?.online == true else {
-                    showUploadError(preferences.text("请重新选择在线设备。", "Choose an online device."), picked: picked)
-                    continue
-                }
+            guard let computer = attachmentHost(picked.botID), computer.id == picked.target, computer.online else {
+                showUploadError(offlineAttachment, picked: picked)
+                return
             }
-            if !image && computer?.online != true {
-                let device = computer?.displayName
-                showUploadError(device.map {
-                    preferences.text("\($0) 已离线，无法上传文件。", "\($0) is offline. Could not upload the file.")
-                } ?? preferences.text("接收设备不可用，无法上传文件。", "The receiving computer is unavailable."), picked: picked)
-                continue
-            }
-            if image && size > 20 * 1024 * 1024 {
+            let privateUpload = imageMIME != nil || computer.isCloud
+            if privateUpload && size > 20 * 1024 * 1024 {
                 showUploadError(preferences.text("单个文件不能超过 20 MB。", "Files must be 20 MB or smaller."), picked: picked)
                 continue
             }
-            if let imageMIME {
+            if privateUpload {
                 do {
                     let data = try await Self.readPickedFile(url, size: size)
                     guard validUpload(picked) else { return }
                     guard UploadInput.rasterMIME(data) == imageMIME else { throw SkiffError.invalidInput }
-                    await uploadAttachments([.init(bytes: data, filename: name, mime: imageMIME)], botID: picked.botID, sessionID: sessionID, picked: picked)
+                    await uploadAttachments([.init(bytes: data, filename: name, mime: imageMIME ?? "application/octet-stream")], botID: picked.botID, sessionID: sessionID, picked: picked)
                 } catch {
                     showUploadError(preferences.text("无法读取所选文件，请重新选择。", "Could not read the selected file. Choose it again."), picked: picked)
                 }
@@ -140,8 +117,9 @@ extension AppState {
             defer { attachmentDrafts[sessionID]?.removeAll { $0.id == slot.id && $0.pending } }
             func stillPending() -> Bool { validUpload(picked) && drafts(for: sessionID).contains { $0.id == slot.id } }
             do {
-                guard let computer else { throw SkiffError.invalidInput }
-                let file = try await source.sendFile(self, url: url, computer: computer, name: name, size: size, uploadID: slot.id)
+                try await ensureAttachmentShell(botID: picked.botID, sessionID: sessionID)
+                guard stillPending() else { continue }
+                let file = try await source.sendFile(self, url: url, computer: computer, name: name, size: size, uploadID: slot.id, botID: picked.botID, sessionID: sessionID)
                 guard stillPending(), let index = attachmentDrafts[sessionID]?.firstIndex(where: { $0.id == slot.id }),
                       !drafts(for: sessionID).contains(where: { $0.deviceFile?.id == file.id }) else { continue }
                 attachmentDrafts[sessionID]?[index].filename = file.name
@@ -152,7 +130,7 @@ extension AppState {
                 if validUpload(picked), let session { await expireSession(session) }
                 return
             } catch {
-                let device = computer?.displayName ?? ""
+                let device = computer.displayName
                 showUploadError(preferences.text("上传到 \(device) 失败，请检查网络和磁盘空间。",
                                      "Upload to \(device) failed. Check the connection and disk space."), picked: picked)
             }
@@ -177,6 +155,10 @@ extension AppState {
             else { reportActionError(reason) }
         }
         guard chatConversation(sessionID)?.botID == botID, !blocksFirstSend(sessionID) else { fail(SkiffError.invalidInput); return }
+        guard let host = attachmentHost(botID), host.online, picked == nil || picked?.target == host.id else {
+            uploadErrors[sessionID] = offlineAttachment
+            return
+        }
         let current = drafts(for: sessionID).filter { $0.deviceFile == nil }
         guard current.count + files.count <= 5 else { fail(SkiffError.http(413, "ATTACHMENT_COUNT_EXCEEDED")); return }
         guard files.allSatisfy({ !$0.bytes.isEmpty && $0.bytes.count <= 20 * 1024 * 1024 }) else { fail(SkiffError.http(413, "ATTACHMENT_TOO_LARGE")); return }
@@ -208,7 +190,7 @@ extension AppState {
         for (file, slot) in zip(files, queued) {
             guard generation == draftGeneration, workspace.account?.user_id == scope, endpoint === source, picked.map(validUpload) != false, drafts(for: sessionID).contains(where: { $0.id == slot.id }) else { continue }
             do {
-                let uploaded = try await source.uploadAttachment(self, file: file, botID: botID, sessionID: sessionID, uploadID: slot.id)
+                let uploaded = try await source.uploadAttachment(self, file: file, botID: botID, sessionID: sessionID, hostID: host.id, uploadID: slot.id)
                 if generation == draftGeneration, workspace.account?.user_id == scope, endpoint === source, picked.map(validUpload) != false,
                    let i = attachmentDrafts[sessionID]?.firstIndex(where: { $0.id == slot.id }) {
                     attachmentDrafts[sessionID]?[i].attachment = uploaded

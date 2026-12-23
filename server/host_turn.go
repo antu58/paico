@@ -221,10 +221,18 @@ func (a *app) startHost(j *foregroundJob) {
 			}
 		}
 		if files := j.options["local_files"]; files != nil {
+			var refs []localFileRef
+			must(json.Unmarshal(files, &refs))
+			for _, ref := range refs {
+				require(ref.NodeID == l.node && !x.n.TrustedCloud, 409, "HOST_CHANGED")
+			}
 			payload["local_files"] = files
 		}
 		if j.expectedAttachments > 0 {
-			must(json.Unmarshal(many(ctx, t, `SELECT id,filename FROM session_attachments WHERE user_id=$1 AND session_id=$2 AND message_id=$3`, p.UserID, j.session, j.messageID), &data.Resources))
+			must(json.Unmarshal(many(ctx, t, `SELECT a.id,a.filename,u.saved_path AS path FROM session_attachments a
+				JOIN chat_uploads u ON (u.id,u.user_id,u.session_id)=(a.id,a.user_id,a.session_id)
+				WHERE a.user_id=$1 AND a.session_id=$2 AND a.message_id=$3 AND u.node_id=$4 AND NOT u.deleting AND NOT a.deleting AND u.saved_path IS NOT NULL`, p.UserID, j.session, j.messageID, l.node), &data.Resources))
+			require(len(data.Resources) == j.expectedAttachments, 409, "HOST_CHANGED")
 		}
 		data.Input = mustJSON(payload)
 		a.chatStreams.start(a.liveBus, p.UserID, j.bot, j.session, j.turn)

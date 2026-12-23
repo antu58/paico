@@ -49,7 +49,7 @@ curl -fsS http://127.0.0.1:28130/__gateway/readyz
 
 Connect a [desktop or headless Server](./node-runner/README.md) with a chat-ready managed CLI. Create the first Pai via `POST /api/v1/bots/first` with `name`, `host_node_id` and an optional [Pai avatar](./packages/jelly-avatar/README.md). Login alone creates no Pai or virtual computer.
 
-Core is the cloud state machine for authentication, permissions, messages and jobs. Each Pai has one local SQLite memory on its host. The desktop and headless Server use the same host protocol. [Six optional extension slots and trusted managed hosts](./server/README.md#受信托管宿主可选) are independent of device authorization.
+Core is the cloud state machine for authentication, permissions, messages and jobs. Each Pai has one local SQLite memory on its host. The desktop and headless Server use the same host protocol. [Optional extension slots and trusted managed hosts](./server/README.md#受信托管宿主可选) are independent of device authorization.
 
 ### Preview the web app
 
@@ -111,7 +111,7 @@ flowchart LR
 | Who handles a request? | Core checks permissions and dispatches work. | The host runs the selected managed CLI. |
 | Where does code run? | Core checks the target and grant. | The target computer (node) starts a Worker for each dispatch. It can be a different computer from the Pai’s host. |
 | Is my repo uploaded? | PaiCo receives messages, referenced file paths, progress, and result summaries. | Connecting does not upload your repo. Your CLI may send code snippets to its model provider. |
-| Where do files go? | Chat images use the file service. | Choose a receiving device for other files. |
+| Where do files go? | Attachments go to the computer hosting the Pai. | Same-computer selections reference originals. Deleting a chat removes managed copies only. |
 
 Read [DESIGN.md](./DESIGN.md) and reuse the platform Design Tokens when developing or reviewing UI and UX.
 

@@ -224,9 +224,7 @@ func (a *app) deleteSession(ctx context.Context, p actor, key string, op *asyncO
 	}
 	var bot string
 	var endedTurn sql.NullString
-	func() {
-		conn, release := a.attachmentDeletionConn(ctx, p.UserID)
-		defer release()
+	a.withChatDeletion(ctx, p.UserID, func(conn *sql.Conn) {
 		bot = a.chatSessionBot(ctx, conn, p, key)
 		validate := func(q querier) {
 			require(!exists(ctx, q, "SELECT 1 FROM items WHERE user_id=$1 AND session_id=$2 AND status IN "+taskActive, p.UserID, key), 409, activeTaskError)
@@ -248,7 +246,7 @@ func (a *app) deleteSession(ctx context.Context, p actor, key string, op *asyncO
 				op.complete(ctx, t, p.UserID)
 			}
 		})
-	}()
+	})
 	if endedTurn.Valid {
 		a.chatStreams.finish(p.UserID, key, endedTurn.String, "canceled", "")
 		a.cancelHost(p, endedTurn.String)

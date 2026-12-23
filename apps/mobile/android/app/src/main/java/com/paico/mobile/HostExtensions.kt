@@ -8,8 +8,7 @@ internal enum class HostSlot(val key: String, val permission: String) {
     Acquire("host.acquire", "host_acquisition"),
     NodeListBanner("node.list.banner", "node.list.banner"),
     NodeDetail("node.detail", "node_detail"),
-    Account("account.extensions", "account_extensions"),
-    Destinations("file.destinations", "file_destinations")
+    Account("account.extensions", "account_extensions")
 }
 
 /** On the main thread, after server confirmation and before dismissal, pass only the stable node ID. */

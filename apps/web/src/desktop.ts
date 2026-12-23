@@ -37,11 +37,10 @@ export type DesktopAuthState = {
   clientId?: string;
   loginId?: string;
 };
-export type PickedChatImage = {name: string; mime_type: string; bytes: Uint8Array<ArrayBuffer>};
-export type ChatFileSelection<Image> = {local_files: LocalFileRef[]; images: Image[]; skipped: boolean; image_limit: boolean};
+export type ChatFileSelection = {local_files: LocalFileRef[]; skipped: boolean};
 export interface DesktopBridge {
-  pickChatFiles?(): Promise<ChatFileSelection<PickedChatImage>>;
-  inspectLocalPaths?(files: File[]): Promise<ChatFileSelection<number>>;
+  pickChatFiles?(): Promise<ChatFileSelection>;
+  inspectLocalPaths?(files: File[]): Promise<ChatFileSelection>;
   revealLocalFile?(path: string, nodeId: string): Promise<void>;
   readonly appVersion?: string;
   readonly appBuild?: number;

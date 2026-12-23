@@ -28,31 +28,17 @@ test('native folders and oversized non-images are stat-only references, deduped 
     {...device, name: 'Archive.zip', path: big, size_bytes: size, is_directory: false},
     {...device, name: 'Assets.png', path: dir, size_bytes: 0, is_directory: true},
   ];
-  for (const native of [true, false]) {
-    assert.deepEqual(selectChatPaths([big, dir, big], device, native), {local_files: expected, images: [], skipped: false, image_limit: false});
-  }
+  assert.deepEqual(selectChatPaths([big, dir, big], device), {local_files: expected, skipped: false});
   assert.equal(open.mock.callCount(), 0);
   open.mock.restore();
 });
 
-test('picker reads only bounded verified images; drop returns indices without image bytes', t => {
-  const root = folder(t), actual = join(root, 'Screenshot.PNG'), fake = join(root, 'Notes.png'), large = join(root, 'Too big.png');
-  fs.writeFileSync(actual, png);
-  fs.writeFileSync(fake, 'this is a document, not an image');
-  fs.writeFileSync(large, png);
-  fs.truncateSync(large, 21 * 1024 * 1024);
-  const read = t.mock.method(fs, 'readSync');
-  const dropped = selectChatPaths([fake, actual, large], device, false);
-  assert.deepEqual(dropped.images, [1]);
-  assert.deepEqual(dropped.local_files.map(file => file.name), ['Notes.png']);
-  assert.equal(dropped.image_limit, true);
-  assert.equal(read.mock.callCount(), 3);
-  assert(read.mock.calls.every(({arguments: args}) => args[3] === 12));
-  const picked = selectChatPaths([actual], device, true);
-  assert.equal(picked.local_files.length, 0);
-  assert.equal(picked.images[0].mime_type, 'image/png');
-  assert.deepEqual(Buffer.from(picked.images[0].bytes), png);
-  read.mock.restore();
+test('a native image is only a reference, with no bytes copied over IPC', t => {
+  const path = join(folder(t), 'Screenshot.PNG');
+  fs.writeFileSync(path, png);
+  const open = t.mock.method(fs, 'openSync', () => { throw Error('must not read file'); });
+  assert.deepEqual(selectChatPaths([path], device), {local_files: [{...device,path,name:'Screenshot.PNG',size_bytes:png.length,is_directory:false}],skipped:false});
+  assert.equal(open.mock.callCount(), 0);
 });
 
 test('validates path scope, type, existence and node before reveal', t => {
@@ -65,9 +51,9 @@ test('validates path scope, type, existence and node before reveal', t => {
   }
   assert.throws(() => revealChatPath(file, 'desk-elsewhere', device.node_id), /Not on this device/);
   assert.throws(() => revealChatPath(file, undefined, undefined), /Not on this device/);
-  assert.throws(() => selectChatPaths(file, device, false), /Invalid file selection/);
-  assert.throws(() => selectChatPaths(Array(20).fill(file), device, false), /Invalid file selection/);
-  assert.deepEqual(selectChatPaths([missing], device, false), {local_files: [], images: [], skipped: true, image_limit: false});
+  assert.throws(() => selectChatPaths(file, device), /Invalid file selection/);
+  assert.throws(() => selectChatPaths(Array(20).fill(file), device), /Invalid file selection/);
+  assert.deepEqual(selectChatPaths([missing], device), {local_files: [], skipped: true});
   for (const path of ['C:test.txt', '\\machine\\drive\\data.txt', '\\\\machine\\share\\data.txt', '\\\\?\\C:\\file.txt', 'C:\\file.txt:alternate', 'C:\\CON.txt']) {
     assert.throws(() => checkChatPath(path, 'win32'), /Invalid local path/);
   }

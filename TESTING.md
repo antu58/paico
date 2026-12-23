@@ -46,7 +46,7 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 python3 -m unittest discover -s deploy
 ```
 
-[受信托管宿主](server/README.md#受信托管宿主可选)：隔离 PostgreSQL 16 跑 `go test -race -count=1 -v ./server -run '^Test(HostProtocolAdmission|HostManaged.*|HostOnboardingSamples|DeviceToolsWebSocket|RemoteAgentProbeRPC|ManageNodeCLI|NullableUploadTarget)$'`。检查旧宿主注册以 WS 1008 拒绝且不写节点、Host v1 和手机文件通道正常续期。合成签发检查默认拒绝、身份与设备绑定、重放和同代续期、心跳与重连、只读门禁、设备工具登录/退出、上传目标、六个扩展位逐项隔离；双 WS 检查首建、后续建派、对话记忆、离线拒收、双向派工与任务终态。不使用真实账号或密钥。
+[受信托管宿主](server/README.md#受信托管宿主可选)：隔离 PostgreSQL 16 跑 `go test -race -count=1 -v ./server -run '^Test(HostProtocolAdmission|HostManaged.*|HostOnboardingSamples|DeviceToolsWebSocket|RemoteAgentProbeRPC|ManageNodeCLI)$'`。检查旧宿主注册以 WS 1008 拒绝且不写节点、Host v1 和手机文件通道正常续期。合成签发检查默认拒绝、身份与设备绑定、重放和同代续期、心跳与重连、只读门禁、设备工具登录/退出、附件宿主、扩展位逐项隔离；双 WS 检查首建、后续建派、对话记忆、离线拒收、双向派工与任务终态。不使用真实账号或密钥。
 
 检查未知 CLI、版本变更、原生读写与命令请求被拒；宿主断线后 409、同键重放、队列失效、在线只读记忆不进工作台，以及 H1 派工到 E2 后撤销文件夹授权。`TestSessionAttachmentsPostgres` 验证本轮附件只传引用、重试复用及删除撤销；`TestFoundationAdmissionAndAgyRouting` 验证原卡授权和独立设备派工。`TestCoreWithoutCloud` 反查开户、表列、API 和内部代理。
 
@@ -69,7 +69,7 @@ python3 -m unittest discover -s deploy
 | 编号接口 | [记忆 M-1](tests/api/memory/cases.py) · [任务 T-1](tests/api/tasks/cases.py) · [入站 I-1](tests/api/ingress/cases.py) · [密钥 S-1](tests/api/secrets/cases.py) · [模型 / 对话 / 联网 Q-1～4](tests/api/chat/cases.py) · [技能 SK-1](tests/api/skills/cases.py) · [MCP-1](tests/api/mcp/cases.py) |
 | 手工 API / 真实问答 | [公共步骤](tests/api/README.md#手工验收)、[Skill](tests/api/README.md#skill-加载)、[记忆](tests/api/README.md#记忆)、[MCP](tests/api/README.md#mcp) |
 | 运维台与设备更新 | [P-1、P-8、P-9](tests/api/README.md#平台接口选测)：匿名 404、无效更新拒绝与合成设备接单。回环自检：`(cd tests && python3 -B -m unittest api.test_e2e_harness api.test_dev)`。 |
-| 文件目标 | 隔离 PostgreSQL：`go test -count=1 ./server -run ^TestNullableUploadTarget$`，检查空目标、离线拒绝及偏好保留。 |
+| 会话附件 | 隔离 PostgreSQL：`go test -race -count=1 ./server ./node-runner -run '^Test(P2PTransferEndToEnd\|ChatUploadCleanup\|SessionAttachmentsPostgres\|LocalFileRefsAdmissionQueueRetryAndHistory)$'`。检查跨机落盘、删会话、离线重连、原件保护、越界拒绝与配额回收。 |
 
 ### 单测与集成：服务、引擎和设备
 
@@ -84,7 +84,7 @@ go test -race -count=1 ./packages/host ./node-runner -run '^Test(Host.*|ServerEn
 
 | 变更与风险 | 最小选测与断言 |
 | --- | --- |
-| 宿主协议与消息对账 | `go test -race -count=1 ./packages/host ./packages/protocol ./server/... ./node-runner -run '^Test(Host.*\|ExactClientMessage\|WorkspaceMemoryBoundary\|NullableUploadTarget\|LegacySourceTags\|MemorySaveStatusSSEOnly\|ConnectTwoStageRegisterAndHeartbeat)$'`。隔离 PostgreSQL 16 验证只读对账、空值上传偏好、工作台与 SSE 记忆隔离；[共用样本](packages/protocol/testdata/host-v1) 覆盖帧、HTTP、错误和事件，未接通的宿主路径仅验契约。 |
+| 宿主协议与消息对账 | `go test -race -count=1 ./packages/host ./packages/protocol ./server/... ./node-runner -run '^Test(Host.*\|ExactClientMessage\|WorkspaceMemoryBoundary\|LegacySourceTags\|MemorySaveStatusSSEOnly\|ConnectTwoStageRegisterAndHeartbeat)$'`。隔离 PostgreSQL 16 验证只读对账、工作台与 SSE 记忆隔离；[共用样本](packages/protocol/testdata/host-v1) 覆盖帧、HTTP、错误和事件，未接通的宿主路径仅验契约。 |
 | Go / Node 单测 | [服务](server) / [设备](node-runner) / [协议](packages/protocol) 按 Go 包和 `-run`；[对话运行时](runtime/bot-runtime) / [桌面](apps/desktop/test) 用 `--test-name-pattern` |
 | 客户端单测 | [Web](apps/web/src) 用文件名和 `-t`；[Apple](apps/mobile/ios/PaiCoTests) 用 `-only-testing`，[Android](apps/mobile/android/app/src/test) 用 `--tests` |
 | 设备回执与交接 | 隔离 PostgreSQL：`go test -race -count=1 ./server -run '^Test(SessionHandoffHistoryBudget\|DeviceHandoffReceiptHistory\|HandoffHistoryBoundaries\|ReceiptBindingPreservesUntrustedText\|ReceiptConsumesSiblingDevice)$'`。核对回执原请求、交错消息、私密来源、断线终态、并行设备与只读记忆授权。 |

@@ -9,7 +9,7 @@ function fixture() {
   const node = {node_id:"desk",device_type:"desktop",owned:true,online:true,host_protocol:1,
     host_attached:true,host_configured:true,host_revision:"rev",host_ready:true,all_agents_disabled:false,
     capabilities:{memory_read:true,configure_chat:true},name:"Studio",alias:"Office"};
-  const bot = {id:pai,host_node_id:"desk",host_epoch:2,host_online:true,online:true,availability:"ready",
+  const bot = {id:pai,kind:"member",host_node_id:"desk",host_epoch:2,host_online:true,online:true,availability:"ready",
     chat:null,effective_chat:{engine:"codex",model:"a",thinking:"",source:"host_default"}};
   const onboarding = {stage:"complete",ever_configured:true,setup_host_node_id:"desk",configured_host_node_ids:["desk"],
     ready_host_node_ids:["desk"],first_bot_id:pai,first_session_id:null,can_create_first:false};
@@ -74,7 +74,7 @@ it("reads only known extension grants and strips provider data, probes and write
   expect(state.nodes[0].capabilities.configure_chat).toBe(false);
   expect(state.nodes[0].agents[0].name).toBe("Preset");
   expect(state.onboarding.extensions).toEqual({host_acquisition:false,node_detail:true,
-    operations_panels:false,file_destinations:false,account_extensions:false,"node.list.banner":false});
+    operations_panels:false,account_extensions:false,"node.list.banner":false});
 });
 
 it("only advances a matching baseline and rejects malformed or stale whole batches",()=>{
@@ -141,7 +141,7 @@ it("resyncs partial, missing version and expired deltas without publishing their
     throw Error(url);
   });
   const api=createRemoteApi("");
-  expect((await api.load()).default_upload_node_id).toBeNull();
+  expect((await api.load()).bots[0]?.host_node_id).toBe(fixture().bots[0]?.host_node_id);
   for(let i=0;i<3;i++)await api.sync!({domains:["nodes"]});
   expect(full).toBe(4);
   expect(params.map(p=>p.get("since"))).toEqual(Array(3).fill("opaque:Z+/="));

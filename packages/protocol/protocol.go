@@ -109,6 +109,7 @@ type ICEServer struct {
 }
 
 type Transfer struct {
+	ChatSessionID    string      `json:"chat_session_id,omitempty"`
 	ICEServers       []ICEServer `json:"ice_servers,omitzero"`
 	BytesTransferred *int64      `json:"bytes_transferred,omitempty"`
 	SourceNodeID     string      `json:"source_node_id,omitempty"`
@@ -495,6 +496,7 @@ type Message struct {
 	HostEpoch                   int64               `json:"host_epoch,omitempty"`
 	TurnID                      string              `json:"turn_id,omitempty"`
 	Payload                     json.RawMessage     `json:"payload,omitempty"`
+	ChatUploads                 bool                `json:"chat_uploads,omitempty"`
 	MessageResources            bool                `json:"message_resources,omitempty"`
 	Resource                    *ResourceRPC        `json:"resource,omitempty"`
 	SecretPublicKey             []byte              `json:"secret_public_key,omitempty"`

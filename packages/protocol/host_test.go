@@ -130,7 +130,7 @@ func TestHostV1HTTP(t *testing.T) {
 		ResponseHeaders map[string]string `json:"response_headers"`
 	}
 	hostSample(t, "http", &cases)
-	for _, name := range strings.Fields("zero attached first offline managed complete zero_agents disabled unknown_extension removed unchanged resync create_first replay_first create_pai bots bot sessions nodes hosts node agents enable disable remove_agent set_default probe cli install choose_chat follow update upload clear_upload chat queue exact miss history retry memory entry streams stop remove_queued interrupt execution worker_decision workspace_action approval task identity") {
+	for _, name := range strings.Fields("zero attached first offline managed complete zero_agents disabled unknown_extension removed unchanged resync create_first replay_first create_pai bots bot sessions nodes hosts node agents enable disable remove_agent set_default probe cli install choose_chat follow update chat queue exact miss history retry memory entry streams stop remove_queued interrupt execution worker_decision workspace_action approval task identity") {
 		c := cases[name]
 		if !strings.HasPrefix(c.Path, "/api/") || c.Status < 200 || c.Status >= 300 || (c.Status == 204) != (c.Body == nil) || (c.Method == "GET" && c.Request != nil) {
 			t.Fatal(name)

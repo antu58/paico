@@ -76,9 +76,9 @@ generated:
 
 Core 默认拒绝托管注册。受信签发服务与 Core 单独配置 `PAICO_TRUSTED_MANAGED_HOST_SECRET`。除本人网关身份外，`/ws/node` 还须提供一次性 `X-Pai-Managed-Host`，绑定账号、主体、设备、类型和过期时间，续期再绑定连接代次。详见[签发格式](../../../server/README.md#受信托管宿主可选)。节点名或固定 ID 不构成授权。[^managed-host]
 
-`cloud` 宿主只用 `engines:["managed"]` 或空数组上报可用性。心跳省略不改，重连重验。受信注册可用 `managed_models:true` 声明独立选模；该模式不创建 `node_agents`，由受信服务提供目录、解析双默认并复核每次派派覆盖。未声明时派派使用只读默认项。CLI、探测、Agent 和引擎管理受 `409 HOST_MANAGED` 保护。对话、记忆读取和双向跨节点 Worker 复用 Host v1 权限与任务绑定。本人可使用同代设备工具，支持传输的节点可作上传目标，离线不改投。[^managed-host]
+`cloud` 宿主只用 `engines:["managed"]` 或空数组上报可用性。心跳省略不改，重连重验。受信注册可用 `managed_models:true` 声明独立选模；该模式不创建 `node_agents`，由受信服务提供目录、解析双默认并复核每次派派覆盖。未声明时派派使用只读默认项。CLI、探测、Agent 和引擎管理受 `409 HOST_MANAGED` 保护。对话、记忆读取和双向跨节点 Worker 复用 Host v1 权限与任务绑定。本人可使用同代设备工具，会话附件绑定当前派派的宿主机，离线不改投。[^managed-host]
 
-`PAICO_ONBOARDING_EXTENSIONS` 按账号控制六个中性扩展槽：`host_acquisition`、`node_detail`、`account_extensions`、`file_destinations`、`operations_panels` 和 `node.list.banner`。缺省关闭，显示入口不替代业务授权。[^managed-host]
+`PAICO_ONBOARDING_EXTENSIONS` 按账号控制中性扩展槽：`host_acquisition`、`node_detail`、`account_extensions`、`operations_panels` 和 `node.list.banner`。缺省关闭，显示入口不替代业务授权。[^managed-host]
 
 ## 第三方工具登录
 

@@ -10,7 +10,6 @@ CREATE TABLE users (
     created_at timestamptz DEFAULT now() NOT NULL,
     first_host_ready_at timestamptz,
     memory_upkeep_enabled boolean NOT NULL DEFAULT true,
-    default_upload_node_id text,
     deleted_at timestamptz,
     CONSTRAINT users_pkey PRIMARY KEY (id),
     CONSTRAINT users_subject_key UNIQUE (subject),
@@ -388,6 +387,28 @@ ALTER TABLE bot_sessions ADD CONSTRAINT session_collaboration_source FOREIGN KEY
     REFERENCES bots(user_id,id) ON DELETE SET NULL (source_bot_id);
 ALTER TABLE bot_sessions ADD CONSTRAINT session_collaboration FOREIGN KEY (user_id,collaboration_id)
     REFERENCES task_cards(user_id,id) ON DELETE SET NULL (collaboration_id) DEFERRABLE INITIALLY DEFERRED;
+
+-- Only Core-created transfers enter this ledger. Keep the scope until
+-- the receiving host acknowledges cleanup, even across offline deletion.
+CREATE TABLE chat_uploads (
+    id text PRIMARY KEY,
+    user_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    session_id text NOT NULL,
+    node_id text NOT NULL,
+    filename text NOT NULL,
+    size_bytes bigint NOT NULL CHECK (size_bytes > 0),
+    sha256 text NOT NULL,
+    saved_path text,
+    deleting boolean NOT NULL DEFAULT false
+);
+CREATE INDEX chat_uploads_scope ON chat_uploads(user_id, session_id);
+CREATE INDEX chat_uploads_path ON chat_uploads USING hash(saved_path);
+CREATE FUNCTION retire_chat_uploads() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    UPDATE chat_uploads SET deleting=true WHERE user_id=OLD.user_id AND session_id=OLD.id;
+    RETURN OLD;
+END $$;
+CREATE TRIGGER retire_chat_uploads AFTER DELETE ON bot_sessions FOR EACH ROW EXECUTE FUNCTION retire_chat_uploads();
 
 CREATE TABLE session_attachments (
     id text NOT NULL,

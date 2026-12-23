@@ -118,9 +118,10 @@ struct DeviceAPI {
     }
     func list() async throws -> [FileTransfer] { try await repository.get(Self.prefix) }
     func get(_ id: String) async throws -> FileTransfer { try await repository.get(path(id)) }
-    func create(source: String, target: String, name: String, size: Int64, hash: String) async throws -> FileTransfer {
-        try await repository.write(Self.prefix, "POST", ["source_node_id": source, "target_node_id": target,
-                                      "file_name": name, "file_size": size, "sha256": hash])
+    func create(source: String, target: String, name: String, size: Int64, hash: String, chat: (String, String)? = nil) async throws -> FileTransfer {
+        var fields: [String: Any] = ["source_node_id": source, "target_node_id": target, "file_name": name, "file_size": size, "sha256": hash]
+        if let (bot, session) = chat { fields["bot_id"] = bot; fields["session_id"] = session }
+        return try await repository.write(Self.prefix, "POST", fields)
     }
     func send(_ id: String, signal: TransferSignal) async throws {
         try await repository.change(path(id) + "/signals", "POST", signal.fields)
@@ -1113,7 +1114,7 @@ final class DeviceTransferController: ObservableObject {
     }
 
     /// Await the existing direct peer, then require the receiver's authoritative terminal receipt.
-    func sendChatFile(_ url: URL, filename: String, target: Node) async throws -> DeviceFileRef {
+    func sendChatFile(_ url: URL, filename: String, target: Node, botID: String, sessionID: String) async throws -> DeviceFileRef {
         guard connected, let api, let disk, target.id != nodeID else { throw TransferError.connectionFailed }
         let epoch = generation, sourceID = nodeID
         let (file, size, hash) = try await Task.detached { try Self.stagedSource(url, disk: disk) }.value
@@ -1123,7 +1124,7 @@ final class DeviceTransferController: ObservableObject {
         guard size > 0, epoch == generation else { throw TransferError.invalidFile }
         // Do not cancel admission in mid-flight: we need the ID to cancel the
         // server record if the draft disappears before the response comes back.
-        let record = try await Task { try await api.create(source: sourceID, target: target.id, name: filename, size: size, hash: hash) }.value
+        let record = try await Task { try await api.create(source: sourceID, target: target.id, name: filename, size: size, hash: hash, chat: (botID, sessionID)) }.value
         let id = record.id
         do {
             try Task.checkCancellation()

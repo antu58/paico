@@ -59,7 +59,6 @@ function seed() {
   const session = (id: string, bot: string, age: number, patch: Partial<Session> = {}) => ({
     ...emptySession(id, bot, id), last_message_at: new Date(Date.now() - age).toISOString(), ...patch,
   });
-  state.default_upload_node_id="node-mac";
   state.sessions = [
     session("Secretary chat", "bot-secretary", hour),
     session("Dev recent", "bot-orange", hour),
@@ -5178,7 +5177,7 @@ describe("unused chat drafts",()=>{
    const picker=host.querySelector<HTMLInputElement>('.composer input[type=file]')!;
    const pickerClick=vi.spyOn(picker,"click");await click(titleButton("添加附件"));expect(pickerClick).toHaveBeenCalledOnce();
    await selectFiles([]);await selectFiles([new File([],"empty.txt")]);
-   const large=new File(["a"],"huge.txt");Object.defineProperty(large,"size",{value:21*1024**2});
+   const large=new File(["a"],"huge.png",{type:"image/png"});Object.defineProperty(large,"size",{value:21*1024**2});
    await selectFiles([large]);expect(prepare).not.toHaveBeenCalled();
    await selectFiles([new File(["a"],"one.png",{type:"image/png"})]);
    await selectFiles([new File(["b"],"two.png",{type:"image/png"})]);expect(prepare).toHaveBeenCalledOnce();
@@ -5302,7 +5301,7 @@ describe("desktop local file references", () => {
   it("counts a local reference alone and discards the empty slot after removal", async () => {
     markLocalNode();
     vi.stubGlobal("skiffDesktop", {isDesktop:true, pickChatFiles:async () => ({
-      local_files:[archive], images:[], skipped:false, image_limit:false,
+      local_files:[archive], skipped:false,
     })});
     await render();
     await click(titleButton("新建会话"));
@@ -5319,7 +5318,7 @@ describe("desktop local file references", () => {
   });
   it("picks metadata instantly, restores a rejected draft, and sends it alone without an upload or shell reservation", async () => {
     markLocalNode();
-    const pickChatFiles=vi.fn(async()=>({local_files:[archive,folder],images:[],skipped:false,image_limit:false}));
+    const pickChatFiles=vi.fn(async()=>({local_files:[archive,folder],skipped:false}));
     const revealLocalFile=vi.fn(async()=>{});
     vi.stubGlobal("skiffDesktop",{isDesktop:true,pickChatFiles,revealLocalFile});
     const prepare=vi.spyOn(api,"prepareSession"),upload=vi.spyOn(api,"uploadAttachment");
@@ -5347,14 +5346,14 @@ describe("desktop local file references", () => {
     await click(titleButton("定位本机文件 build.tar"));
     expect(revealLocalFile).toHaveBeenCalledWith(archive.path,"node-mac");
   });
-  it("uploads only images from the native picker, drop, and clipboard", async () => {
+  it("references local images and never uploads pathless clipboard data", async () => {
     markLocalNode();
-    const pickChatFiles=vi.fn(async()=>({local_files:[archive],images:[{name:"picked.png",mime_type:"image/png",bytes:png}],skipped:false,image_limit:false}));
+    const pickChatFiles=vi.fn(async()=>({local_files:[archive,{...archive,name:"picked.png",path:"/picked.png"}],skipped:false}));
     const pickedFolder=new File([],"assets");
     const droppedPhoto=new File([png],"dropped.png",{type:"image/png"});
     const pastedPhoto=new File([png],"pasted.png",{type:"image/png"});
     mockImageUrls();
-    const inspectLocalPaths=vi.fn(async()=>({local_files:[folder],images:[1],skipped:false,image_limit:false}));
+    const inspectLocalPaths=vi.fn(async(files:File[])=>files.includes(pastedPhoto)?{local_files:[],skipped:true}:{local_files:[folder,{...archive,name:"dropped.png",path:"/dropped.png"}],skipped:false});
     vi.stubGlobal("skiffDesktop",{isDesktop:true,pickChatFiles,inspectLocalPaths});
     const upload=vi.spyOn(api,"uploadAttachment");
     const send=vi.spyOn(api,"send");
@@ -5362,13 +5361,15 @@ describe("desktop local file references", () => {
     const form=host.querySelector<HTMLElement>(".composer")!;
     await transfer(form,"drop",[pickedFolder,droppedPhoto]);
     await transfer(form.querySelector("textarea")!,"paste",[pastedPhoto]);
-    expect(inspectLocalPaths).toHaveBeenCalledExactlyOnceWith([pickedFolder,droppedPhoto]);
-    expect(upload.mock.calls.map(([file])=>[file.name,file.type,file.size])).toEqual(["picked.png","dropped.png","pasted.png"].map(name=>[name,"image/png",8]));
-    expect(form.querySelectorAll(".draft-local-file")).toHaveLength(2);
+    expect(inspectLocalPaths).toHaveBeenNthCalledWith(1,[pickedFolder,droppedPhoto]);
+    expect(inspectLocalPaths).toHaveBeenNthCalledWith(2,[pastedPhoto]);
+    expect(upload).not.toHaveBeenCalled();
+    expect(nodeApi.send).not.toHaveBeenCalled();
+    expect(form.querySelectorAll(".draft-local-file")).toHaveLength(4);
     await click(titleButton("发送消息"));
-    expect(send.mock.calls[0][0]).toMatchObject({local_files:[archive,{...folder,node_id:"node-mac"}],attachment_ids:[expect.any(String),expect.any(String),expect.any(String)]});
+    expect(send.mock.calls[0][0]).toMatchObject({local_files:[archive,{name:"picked.png"},{...folder,node_id:"node-mac"},{name:"dropped.png"}]});
   });
-  it("shows historical references as read-only in Web and routes ordinary Web drops to the selected device", async () => {
+  it("shows historical references as read-only in Web and routes ordinary Web drops to the Pai host", async () => {
     const state=JSON.parse(localStorage.getItem("skiff.preview.v2")!) as Workspace;
     state.sessions[0].messages=[{message_id:"local-history",role:"user",content:"",created_at:new Date().toISOString(),local_files:[archive]}];
     localStorage.setItem("skiff.preview.v2",JSON.stringify(state));
@@ -5442,8 +5443,27 @@ describe("desktop local file references", () => {
     expect(send.mock.calls[0][0]).toMatchObject({session_id:id,attachment_ids:[expect.any(String)],local_files:[
       {node_id:"node-mac",path:"/devices/report.pdf"},{node_id:"node-mac",path:"/devices/report (1).pdf"}]});
   });
-  it("shows a local error and never switches to cloud when the selected computer is offline",async()=>{
-    await api.mutate({type:"account.upload-target",node_id:"node-linux"});
+  it("sends cross-computer desktop files to the current cloud Pai without invoking the local picker",async()=>{
+    markLocalNode();
+    const state=JSON.parse(localStorage.getItem("skiff.preview.v2")!) as Workspace;
+    const cloud=state.nodes.find(n=>n.type==="cloud")!;
+    cloud.owned=true;
+    state.bots.forEach(b=>b.host_node_id=cloud.node_id);
+    localStorage.setItem("skiff.preview.v2",JSON.stringify(state));
+    const pickChatFiles=vi.fn();
+    vi.stubGlobal("skiffDesktop",{isDesktop:true,pickChatFiles});
+    const upload=vi.spyOn(api,"uploadAttachment");
+    await render();
+    const file=new File(["data"],"cloud.txt");
+    await transfer(host.querySelector(".composer")!,"drop",[file]);
+    expect(upload).toHaveBeenCalledWith(file,expect.objectContaining({target_node_id:cloud.node_id,session_id:selected()}));
+    expect(pickChatFiles).not.toHaveBeenCalled();
+    expect(nodeApi.send).not.toHaveBeenCalled();
+  });
+  it("shows a local error and never switches to cloud when the Pai host is offline",async()=>{
+    const state=JSON.parse(localStorage.getItem("skiff.preview.v2")!) as Workspace;
+    state.bots.forEach(b=>b.host_node_id="node-linux");
+    localStorage.setItem("skiff.preview.v2",JSON.stringify(state));
     const image=vi.spyOn(api,"uploadAttachment");
     await render();
     await transfer(host.querySelector(".composer")!,"drop",[new File(["notes"],"notes.txt")]);

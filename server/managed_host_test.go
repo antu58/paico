@@ -282,11 +282,6 @@ func TestHostManagedAdmission(t *testing.T) {
 	} {
 		assertProbeHTTP(t, f.call(p.Subject, tc.method, "/nodes/"+node+tc.path, tc.op, tc.body), 409, "HOST_MANAGED")
 	}
-	target := func(subject string, status int) {
-		assertProbeHTTP(t, f.call(subject, "PATCH", "/account/upload-target", "updateUploadTarget", `{"node_id":"pool-1"}`), status, "")
-	}
-	target("other", 404)
-	target(p.Subject, 200)
 	transfer := func(status int) {
 		assertProbeHTTP(t, f.call(p.Subject, "POST", "/transfers", "createTransfer", `{"target_node_id":"pool-1","file_name":"note.txt","file_size":0,"sha256":"`+digest("")+`"}`), status, "")
 	}
@@ -295,13 +290,7 @@ func TestHostManagedAdmission(t *testing.T) {
 	queueEventually(t, func() bool {
 		return exists(t.Context(), f.a.db, `SELECT FROM agent_nodes WHERE id=$1 AND NOT online`, node)
 	})
-	snapshot := func() any {
-		return platformObject(t, f.call(p.Subject, "GET", "/workspace", "workspaceSnapshot", ""))["default_upload_node_id"]
-	}
 	transfer(409)
-	if snapshot() != node {
-		t.Fatal("offline preference lost")
-	}
 	reconnected := dial(signedHost(key, p, node, "", exp), 101)
 	defer reconnected.Close()
 	register.Capabilities.SupportsFileTransfer = false
@@ -309,11 +298,7 @@ func TestHostManagedAdmission(t *testing.T) {
 	if readAgentProbeFrame(t, reconnected).Type != "registered" || !exists(t.Context(), f.a.db, "SELECT FROM node_agents WHERE node_id=$1 AND id=$2 AND NOT ready", node, agent) {
 		t.Fatal("reconnect must re-establish readiness and preserve the agent ID")
 	}
-	target(p.Subject, 404)
 	assertProbeHTTP(t, f.call(p.Subject, "DELETE", "/nodes/"+node, "deleteNode", ""), 204, "")
-	if snapshot() != nil {
-		t.Fatal("removed preference")
-	}
 }
 
 func TestHostManagedExtensions(t *testing.T) {
@@ -322,7 +307,7 @@ func TestHostManagedExtensions(t *testing.T) {
 		v := platformObject(t, f.call(subject, "GET", "/workspace", "workspaceSnapshot", ""))
 		return v["onboarding"].(map[string]any)["extensions"].(map[string]any)
 	}
-	keys := []string{"host_acquisition", "node_detail", "account_extensions", "file_destinations", "operations_panels", "node.list.banner"}
+	keys := []string{"host_acquisition", "node_detail", "account_extensions", "operations_panels", "node.list.banner"}
 	for _, enabled := range append([]string{""}, keys...) {
 		raw := ""
 		if enabled != "" {

@@ -1617,6 +1617,7 @@ func connectWithTokens(ctx context.Context, c config, tokens *tokenSource, sampl
 	registration.SecretPublicKey = key.PublicKey().Bytes()
 	registration.WorkerLiveProgressSupported = true
 	registration.MessageResources = c.shared == nil || c.shared.box != nil
+	registration.ChatUploads = registration.MessageResources
 	registration.ProbeAgentsSupported = c.shared == nil
 	registration.ManagedCLISupported = c.toolbox != nil
 	registration.UserCLISupported = c.shared != nil

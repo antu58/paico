@@ -220,8 +220,9 @@ func TestP2PTransferEndToEnd(t *testing.T) {
 	configPath := filepath.Join(tmp, "runner.json")
 	node, err := osexec.LookPath("node")
 	must(err)
-	module, err := filepath.Abs("../runtime/bot-runtime/host.mjs")
-	must(err)
+	// This transport fixture never executes chat or loads external model SDKs.
+	module := filepath.Join(tmp, "host.mjs")
+	must(os.WriteFile(module, []byte("process.exit(process.argv[2]==='--check'?0:1)"), 0600))
 	configData, _ := json.Marshal(map[string]any{"server": server.URL, "host_node": node, "host_module": module, "user_id": user, "node_id": "receiver", "name": "Receiver", "device_type": "desktop", "state_dir": filepath.Join(tmp, "state"), "received_dir": received, "engines": map[string]any{}, "allowed_repos": []string{}})
 	if err = os.WriteFile(configPath, configData, 0600); err != nil {
 		t.Fatal(err)
@@ -482,6 +483,31 @@ func TestP2PTransferEndToEnd(t *testing.T) {
 	if withTURN {
 		return
 	}
+	// The same real Pion channel isolates chat copies from normal downloads.
+	bot, session := id(), id()
+	execDB("INSERT INTO bots(user_id,id,name,host_node_id,avatar_file_id,avatar_filename) VALUES($1,$2,'Test','receiver','seed','seed.webp')", user, bot)
+	execDB("INSERT INTO bot_sessions(user_id,id,bot_id) VALUES($1,$2,$3)", user, session, bot)
+	metadata["bot_id"], metadata["session_id"] = id(), session
+	call("POST", "", metadata, 404, &rejected)
+	metadata["bot_id"] = bot
+	copy := send(false)
+	if copy.SavedPath != filepath.Join(received, "PaiCo", user, session, copy.ID, "fixture.bin") {
+		t.Fatal("unscoped chat file")
+	}
+	if data, e := os.ReadFile(copy.SavedPath); e != nil || !bytes.Equal(data, payload) {
+		t.Fatal("missing chat copy")
+	}
+	ref := localFileRef{NodeID: "receiver", Name: first.FileName, Path: first.SavedPath, SizeBytes: first.FileSize, Source: "reference"}
+	execDB(`INSERT INTO session_messages(id,session_id,role,content,queue_input) VALUES($1,$2,'user','',$3)`, id(), session, string(mustJSON(map[string]any{"local_files": []localFileRef{ref}})))
+	a.deleteSession(ctx, person, session, nil)
+	if _, e := os.Stat(copy.SavedPath); !os.IsNotExist(e) || exists(ctx, db, "SELECT FROM chat_uploads WHERE id=$1", copy.ID) {
+		t.Fatalf("managed copy not retired: %v", e)
+	}
+	if data, e := os.ReadFile(first.SavedPath); e != nil || !bytes.Equal(data, payload) {
+		t.Fatal("reference deleted")
+	}
+	delete(metadata, "bot_id")
+	delete(metadata, "session_id")
 	var failure protocol.Transfer
 	call("POST", "", metadata, 201, &failure)
 	// A valid SDP offer with no viable ICE candidates cannot connect.
@@ -573,4 +599,23 @@ func TestP2PTransferEndToEnd(t *testing.T) {
 	call("POST", "", metadata, 201, &disconnected)
 	a.failNodeTransfers(user, "receiver")
 	assertFailure(disconnected, protocol.TransferFailure)
+	session = id()
+	execDB("INSERT INTO bot_sessions(user_id,id,bot_id) VALUES($1,$2,$3)", user, session, bot)
+	metadata["bot_id"], metadata["session_id"] = bot, session
+	offline := send(false)
+	a.nodesMu.Lock()
+	n := a.nodes[nodeKey(user, "receiver")]
+	a.nodesMu.Unlock()
+	_ = n.ws.Close()
+	queueEventually(t, func() bool {
+		return exists(ctx, db, "SELECT FROM agent_nodes WHERE user_id=$1 AND id='receiver' AND NOT online", user)
+	})
+	a.deleteSession(ctx, person, session, nil)
+	if !exists(ctx, db, "SELECT FROM chat_uploads WHERE id=$1 AND deleting", offline.ID) {
+		t.Fatal("lost offline cleanup")
+	}
+	queueEventually(t, func() bool { return !exists(ctx, db, "SELECT FROM chat_uploads WHERE id=$1", offline.ID) })
+	if _, e := os.Stat(offline.SavedPath); !os.IsNotExist(e) {
+		t.Fatal("reconnect left a chat copy")
+	}
 }

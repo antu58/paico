@@ -458,7 +458,6 @@ func (a *app) deleteNode(w http.ResponseWriter, r *http.Request) {
 		}
 		require(!a.nodeHasTransfers(p.UserID, node), 409, "NODE_BUSY: 设备有未完成传输")
 		exec(ctx, t, "DELETE FROM workers WHERE user_id=$1 AND node_id=$2", p.UserID, node)
-		setUploadTarget(ctx, t, p.UserID, "", node)
 		exec(ctx, t, "UPDATE bots SET last_node_id=NULL,last_engine=NULL WHERE user_id=$1 AND last_node_id=$2", p.UserID, node)
 		exec(ctx, t, `INSERT INTO deleted_node_sessions(user_id,node_id,expires_at)
 			SELECT user_id,id,connection_expires_at FROM agent_nodes WHERE user_id=$1 AND id=$2 AND connection_expires_at>now()

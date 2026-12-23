@@ -64,7 +64,7 @@ export function useAttachmentDrafts(api: SkiffApi, workspace: Workspace | null, 
     } finally { if(accountRef.current===entry.user_id)refresh(entry); }
   }
 
-  async function add(files: File[], scope: DraftScope, prepare?:()=>Promise<unknown>, uploaded?:(attachment:Attachment)=>void) {
+  async function add(files: File[], scope: DraftScope & {target_node_id:string}, prepare?:()=>Promise<unknown>, uploaded?:(attachment:Attachment)=>void) {
     const valid = files.filter(file=>file.size>0&&file.size<=maxAttachmentBytes);
     if(valid.length!==files.length) notify(currentLanguage()==="zh"?"单个附件大小须在 20 MB 以内。":"Each attachment must be nonempty and at most 20 MB.");
     const available = Math.max(0,maxMessageAttachments-current.current.filter(d=>matches(d,scope)).length);
@@ -76,7 +76,7 @@ export function useAttachmentDrafts(api: SkiffApi, workspace: Workspace | null, 
       try {
         await prepare?.();
         if(accountRef.current!==scope.user_id)return;
-        const attachment=await api.uploadAttachment(entry.file,{bot_id:scope.bot_id,session_id:scope.session_id,client_upload_id:entry.key});
+        const attachment=await api.uploadAttachment(entry.file,{bot_id:scope.bot_id,session_id:scope.session_id,client_upload_id:entry.key,target_node_id:scope.target_node_id});
         if(accountRef.current!==scope.user_id)return;
         const active=current.current.find(d=>d.key===entry.key);
         if(!active||active.removing) {

@@ -16,8 +16,10 @@ data class DeviceFileRef(val node_id: String, val device_name: String, val name:
 internal val Node.isUploadComputer get() = owned == true && !isCloud && !isTemporary &&
     !node_id.startsWith("browser-") && supports_file_transfer == true && device_type in setOf("desktop", "server")
 
-internal fun projectedUploadTarget(snapshot: JsonObject, previous: String, full: Boolean) =
-    if (full || snapshot.has("default_upload_node_id")) snapshot.str("default_upload_node_id") else previous
+internal fun Workspace.attachmentHost(botId: String): Node? {
+    val target = bots.find { it.id == botId }?.host_node_id ?: return null
+    return nodes.find { it.node_id == target && it.owned == true && !it.isTemporary && (it.isCloud || it.isUploadComputer) }
+}
 
 internal fun validUploadName(name: String) = name.isNotEmpty() && name == name.trim() &&
     name != "." && name != ".." && name.toByteArray().size <= 255 &&

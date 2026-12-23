@@ -26,6 +26,12 @@ func (d *deviceOperations) handleResource(m protocol.Message) {
 			defer func() { <-d.probeReaders }()
 			reply := protocol.Message{Type: protocol.ResourceResult, RequestID: m.RequestID}
 			switch m.Resource.Op {
+			case "delete_upload":
+				if err := d.deleteUpload(m); err != nil {
+					reply.Error = "INTERRUPTED"
+				} else {
+					reply.Transfer = m.Transfer
+				}
 			case "inspect", "read", "remove":
 				reply.Error = d.resourceSource(m, &reply)
 			default:
@@ -257,7 +263,7 @@ type resourceReceivers struct {
 
 func (d *deviceOperations) resourceTarget(m protocol.Message, out *protocol.Message) string {
 	t := m.Transfer
-	if t == nil || !validTransfer(*t) || !allowedResourceName(t.FileName) || t.FileSize > protocol.MaxCloudUploadBytes || !validID.MatchString(m.SessionID) {
+	if t == nil || !validTransfer(*t) || (t.ChatSessionID != "" && (t.ChatSessionID != m.SessionID || t.TargetNodeID != d.config.NodeID)) || !allowedResourceName(t.FileName) || t.FileSize > protocol.MaxCloudUploadBytes || !validID.MatchString(m.SessionID) {
 		return "ACCESS_REVOKED"
 	}
 	s := &d.resources
@@ -286,7 +292,11 @@ func (d *deviceOperations) resourceTarget(m protocol.Message, out *protocol.Mess
 			}
 		}
 		var err error
-		r, err = newFileReceiver(dir, *t)
+		if d.config.shared == nil && t.ChatSessionID != "" {
+			r, err = d.config.receiveFile(*t)
+		} else {
+			r, err = newFileReceiver(dir, *t)
+		}
 		if err != nil {
 			if d.config.shared != nil {
 				os.Remove(dir)
@@ -314,7 +324,7 @@ func (d *deviceOperations) resourceTarget(m protocol.Message, out *protocol.Mess
 		})
 		return ""
 	}
-	if r == nil || r.transfer.FileName != t.FileName || r.transfer.SHA256 != t.SHA256 || r.transfer.FileSize != t.FileSize {
+	if r == nil || r.transfer.ChatSessionID != t.ChatSessionID || r.transfer.FileName != t.FileName || r.transfer.SHA256 != t.SHA256 || r.transfer.FileSize != t.FileSize {
 		return "INTERRUPTED"
 	}
 	if m.Resource.Op == "write" {
@@ -331,7 +341,7 @@ func (d *deviceOperations) resourceTarget(m protocol.Message, out *protocol.Mess
 	if m.Resource.Op != "commit" || d.ctx.Err() != nil {
 		return "INTERRUPTED"
 	}
-	_, err := r.publish(false)
+	saved, err := r.publish(false)
 	if errors.Is(err, os.ErrExist) {
 		return "CONFLICT"
 	}
@@ -358,13 +368,20 @@ func (d *deviceOperations) resourceTarget(m protocol.Message, out *protocol.Mess
 			return "BUSY"
 		}
 		req := (&http.Request{Body: io.NopCloser(f), ContentLength: t.FileSize}).WithContext(d.ctx)
-		_, err = (uploadTenant{d.config, d.resourceToken}).store(req, m.SessionID, t.FileName, t)
+		uploaded, err := (uploadTenant{d.config, d.resourceToken}).store(req, m.SessionID, t.FileName, t)
+		if errors.Is(err, errStorageExceeded) {
+			return "CLOUD_STORAGE_QUOTA_EXCEEDED"
+		}
+		saved = uploaded.VirtualPath
 		if os.IsExist(err) {
 			return "CONFLICT"
 		}
 		if err != nil {
 			return "DELIVERY_UNKNOWN"
 		}
+	}
+	if t.ChatSessionID != "" {
+		t.SavedPath = saved
 	}
 	out.Transfer = t
 	return ""

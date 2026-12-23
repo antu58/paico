@@ -76,7 +76,6 @@ type Row = { id: string; [key: string]: any }; // API wire rows are normalized a
 type WorkspaceSnapshot = {
   capabilities?:{canvas?:unknown};
   host_schema_version?: unknown;
-  default_upload_node_id?: string | null;
   profile?: UserProfile;
   tasks?: TaskList["tasks"];
   bots?: Row[]; skills?: Row[]; nodes?: Row[];
@@ -556,7 +555,7 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
     }
     const mappedBots:Bot[]=bots?bots.map(b=>({
       connectors: Array.isArray(b.connectors) ? b.connectors as MemberConnector[] : [],
-      bot_id:b.id,chat_engine:b.chat_engine,chat_model:typeof b.chat_model==="string" ? b.chat_model : null,chat_thinking:b.chat_thinking,kind:b.kind,last_node_id:b.last_node_id,last_engine:b.last_engine||null,role_type:b.role_type,deleting_at:b.deleting_at??null,
+      bot_id:b.id,host_node_id:b.host_node_id,chat_engine:b.chat_engine,chat_model:typeof b.chat_model==="string" ? b.chat_model : null,chat_thinking:b.chat_thinking,kind:b.kind,last_node_id:b.last_node_id,last_engine:b.last_engine||null,role_type:b.role_type,deleting_at:b.deleting_at??null,
       name:b.name,summary:b.summary||"",avatar:b.avatar,avatar_file_id:b.avatar_file_id,avatar_filename:b.avatar_filename,color:"teal",soul:b.persona,skill_ids:b.skill_ids||[],
     })):previous.bots;
     const mappedSkills=Array.isArray(skills)?skills.filter(s=>s && s.builtin!==true).map(mapSkill):previous.skills;
@@ -571,7 +570,6 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
     const next:Workspace = {
       account,
       profile,
-      default_upload_node_id:hostState?.default_upload_node_id ?? null,
       avatar_pool,
       bots: mappedBots,
       collaborations: snapshot.collaborations ?? previous.collaborations,
@@ -676,12 +674,6 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
     if ((a.type==="bot.profile" || a.type==="session.state") && "chat" in a.patch)
       throw Error(copy("请重新选择对话模型","Select the chat model again"));
     switch (a.type) {
-      case "account.upload-target":
-        if (accountGeneration!==authGeneration() || !hosts.confirmed?.nodes.some(n=>n.node_id===a.node_id && n.owned &&
-          n.supports_file_transfer && (n.device_type==="desktop" || n.device_type==="server")))
-          throw Error(copy("接收设备不可用","Receiving device unavailable"));
-        await write("/account/upload-target","PATCH",{node_id:a.node_id});
-        return sync({domains:["profile"]});
       case "account.login":
         return load();
       case "account.logout":
@@ -1064,6 +1056,7 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
       const form = new FormData();
       if(!context.session_id)throw Error(copy("请先创建会话", "Start a chat first."));
       form.append("file", file, file.name);
+      if(context.target_node_id)form.append("target_node_id",context.target_node_id);
       if(context.client_upload_id)form.append("client_upload_id",context.client_upload_id);
       if (context.bot_id) form.append("bot_id", context.bot_id);
       if (context.session_id) form.append("session_id", context.session_id);

@@ -492,7 +492,6 @@ func (a *app) routes() []route {
 	add("POST", "/api/v1/bots/{id}/chat", "plainChat", a.plainChat)
 	add("GET", "/api/me", "me", a.me)
 	base := "/api/v1"
-	add("PATCH", base+"/account/upload-target", "updateUploadTarget", a.updateUploadTarget)
 
 	add("GET", base+"/me/profile", "getUserProfile", a.getUserProfile)
 	add("PATCH", base+"/me/profile", "updateUserProfile", a.updateUserProfile)

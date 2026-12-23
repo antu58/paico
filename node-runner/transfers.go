@@ -75,6 +75,10 @@ func newFileReceiver(dir string, t protocol.Transfer) (*fileReceiver, error) {
 	if err != nil {
 		return nil, receiveDiskError(err)
 	}
+	return openReceiver(root, t)
+}
+
+func openReceiver(root *os.Root, t protocol.Transfer) (*fileReceiver, error) {
 	path := ".skiff-" + t.ID + ".part"
 	f, err := root.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
@@ -196,7 +200,7 @@ func addRemoteICECandidate(pc *webrtc.PeerConnection, transferID string, raw jso
 var transferICEPolicy = webrtc.ICETransportPolicyAll
 
 // receiveP2P owns one offer/answer exchange and a single ordered reliable data channel.
-func receiveP2P(ctx context.Context, dir string, t protocol.Transfer, offer protocol.Signal, signals <-chan protocol.Signal, send func(protocol.Message) error) error {
+func receiveP2P(ctx context.Context, c config, t protocol.Transfer, offer protocol.Signal, signals <-chan protocol.Signal, send func(protocol.Message) error) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	settings := webrtc.SettingEngine{}
@@ -362,7 +366,7 @@ func receiveP2P(ctx context.Context, dir string, t protocol.Transfer, offer prot
 				if receiver != nil || control.FileName != t.FileName || control.FileSize != t.FileSize || control.SHA256 != t.SHA256 {
 					return &fileReceiveError{reason: protocol.TransferDataFailure}
 				}
-				receiver, err = newFileReceiver(dir, t)
+				receiver, err = c.receiveFile(t)
 				if err != nil {
 					return err
 				}
@@ -373,7 +377,7 @@ func receiveP2P(ctx context.Context, dir string, t protocol.Transfer, offer prot
 				if err = reportProgress(); err != nil {
 					return err
 				}
-				path, err := receiver.finish()
+				path, err := receiver.publish(t.ChatSessionID == "")
 				if err != nil {
 					return err
 				}

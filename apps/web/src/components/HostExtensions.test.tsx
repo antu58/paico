@@ -10,7 +10,7 @@ it("renders only statically registered, authorized slots and withdraws them befo
   const sync=new HostSync(), target=document.createElement("div"), root=createRoot(target);
   const Slot = () => <button/>;
   const registered = {"node.list.banner":Slot,"host.acquire":Slot,"node.detail":Slot,"account.extensions":Slot,
-    "file.destinations":Slot,"operations.panels":Slot};
+    "operations.panels":Slot};
   const refresh=(extensions:unknown)=>{
     const batch=sync.begin();
     const state=batch.decode({host_schema_version:1,cursor:"cur",nodes:[{node_id:"desk",device_type:"desktop",
@@ -28,7 +28,6 @@ it("renders only statically registered, authorized slots and withdraws them befo
       <HostExtension {...props} slot="node.detail" nodeId="desk"/>
       <HostExtension {...props} slot="node.detail" nodeId="missing"/>
       <HostExtension {...props} slot="account.extensions"/>
-      <HostExtension {...props} slot="file.destinations"/>
       <HostExtension {...props} slot="operations.panels" administrator/>
       <HostExtension {...props} slot="operations.panels" administrator={false}/>
     </>));
@@ -41,8 +40,8 @@ it("renders only statically registered, authorized slots and withdraws them befo
     expect(target.innerHTML).toBe("");
     refresh({host_acquisition:true});
     expect(target.childElementCount).toBe(1);
-    refresh({host_acquisition:true,node_detail:true,account_extensions:true,file_destinations:true,operations_panels:true});
-    expect(target.childElementCount).toBe(5);
+    refresh({host_acquisition:true,node_detail:true,account_extensions:true,operations_panels:true});
+    expect(target.childElementCount).toBe(4);
     refresh({"node.list.banner":"true",node_list_banner:true});
     expect(target.innerHTML).toBe("");
     refresh({"node.list.banner":true});

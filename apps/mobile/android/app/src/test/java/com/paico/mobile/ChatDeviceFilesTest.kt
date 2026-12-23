@@ -9,12 +9,13 @@ class ChatDeviceFilesTest {
     private val computer = Node("desk", "Computer", false, emptyList(), "desktop",
         supports_file_transfer = true, owned = true, alias = " Studio ")
 
-    @Test fun preferenceProjectionAndComputerEligibility() {
-        assertEquals("", projectedUploadTarget(json(), "desk", full = true))
-        assertEquals("", projectedUploadTarget(json("default_upload_node_id" to null), "desk", full = false))
-        assertEquals("desk", projectedUploadTarget(json("profile" to json("default_upload_node_id" to "cloud")), "desk", full = false))
-        assertEquals("missing", projectedUploadTarget(json("default_upload_node_id" to "missing"), "desk", full = false))
-        assertEquals("cloud", projectedUploadTarget(json("default_upload_node_id" to "cloud"), "desk", full = false))
+    @Test fun attachmentHostFollowsTheCurrentPai() {
+        val cloud = computer.copy(node_id = "pool-1", kind = "cloud", device_type = "cloud", online = true)
+        val workspace = Workspace(bots = listOf(Bot("a", "A", host_node_id = "desk"), Bot("b", "B", host_node_id = "pool-1")), nodes = listOf(cloud, computer))
+        assertEquals(computer, workspace.attachmentHost("a"))
+        assertEquals(cloud, workspace.attachmentHost("b"))
+        assertNull(workspace.attachmentHost("missing"))
+        assertNull(workspace.copy(nodes = listOf(cloud)).attachmentHost("a"))
         assertTrue(computer.isPhysical)
         assertFalse(computer.copy(node_id = "cloud").isPhysical)
         assertFalse(computer.copy(node_id = "browser-legacy").isPhysical)
@@ -41,26 +42,17 @@ class ChatDeviceFilesTest {
         }
     }
 
-    @Test fun previewRoutesSeparatelyAndDefaultResetsOnlyOnDeletion() = runBlocking {
+    @Test fun previewRefusesOfflineAndPreservesDeviceReceipt() = runBlocking {
         val endpoint = PreviewEndpoint(true)
         val repo = Repository(endpoint, "preview@example.test")
         val book = repo.load()
         val node = book.nodes.single { it.node_id == "demo-mac" }
         val offline = book.nodes.single { it.node_id == "demo-linux" }
-        assertEquals(offline.node_id, repo.updateUploadTarget(offline.node_id))
-        assertEquals(offline.node_id, repo.load().defaultUploadNodeId)
+        assertEquals(node, book.attachmentHost("bot-1"))
         try {
             endpoint.receiveDeviceFile(offline, "Brief.txt", 3)
             fail("Offline preview cannot return a file reference")
         } catch (e: ApiFailure) { assertEquals(409, e.status) }
-        assertEquals(offline.node_id, repo.load().defaultUploadNodeId)
-        repo.deleteNode(offline.node_id)
-        assertEquals("", repo.load().defaultUploadNodeId)
-        assertTrue(runCatching { repo.updateUploadTarget("cloud") }.isFailure)
-        assertEquals(node.node_id, repo.updateUploadTarget(node.node_id))
-        assertEquals("", repo.updateUploadTarget(""))
-        assertEquals("", repo.load().defaultUploadNodeId)
-
         repo.createConversation("bot-1", session)
         val peer = endpoint.receiveDeviceFile(node, "Brief.txt", 3)
         val second = endpoint.receiveDeviceFile(node, "Brief.txt", 3)

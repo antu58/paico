@@ -2,7 +2,7 @@ import type {Workspace,Session,Message,Bot} from "./models";
 import { reconcileResources } from "./messageResources";
 
 const botFields = new Set<keyof Bot>([
-  "bot_id","kind","role_type","deleting_at","last_node_id","last_engine",
+  "bot_id","host_node_id","kind","role_type","deleting_at","last_node_id","last_engine",
   "name","summary","avatar","avatar_file_id","avatar_filename","color","soul","skill_ids","connectors",
   "chat_engine","chat_model","chat_thinking",
 ]);

@@ -61,11 +61,29 @@ func assertBadLocalFiles(t *testing.T, i input) {
 	}
 }
 
+func TestChatReceiptScope(t *testing.T) {
+	f := newCollaborationFixture(t)
+	api := foregroundTestAPI{t, f.a, f.p, f.bots[0], f.origin}
+	other := f.a.createChatSession(f.ctx, f.a.db, f.p, api.bot, "Other")
+	file := localFileRef{NodeID: "fixture-host", DeviceName: "Desk", Source: "reference", Name: "doc.txt", Path: "/received/doc.txt", SizeBytes: 3}
+	exec(f.ctx, f.a.db, `INSERT INTO chat_uploads(id,user_id,session_id,node_id,filename,size_bytes,sha256,saved_path)
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, id(), f.p.UserID, f.origin, file.NodeID, file.Name, file.SizeBytes, digest("abc"), file.Path)
+	send := func(session string, status int) map[string]any {
+		return api.call(f.a.plainChat, "POST", api.bot, string(mustJSON(map[string]any{"session_id": session, "client_message_id": id(), "delivery": "queue", "local_files": []localFileRef{file}})), "", status)
+	}
+	send(other, 409)
+	file.SizeBytes++
+	send(f.origin, 409)
+	file.SizeBytes--
+	accepted := send(f.origin, 202)
+	f.fact(`SELECT FROM session_messages WHERE id=$1 AND queue_input#>>'{local_files,0,source}'='transferred'`, accepted["message_id"])
+}
+
 func TestLocalFileRefsAdmissionQueueRetryAndHistory(t *testing.T) {
 	f := newCollaborationFixture(t)
 	api := foregroundTestAPI{t, f.a, f.p, f.bots[0], f.origin}
-	ref := localFileRef{NodeID: "desktop-0123456789abcdef01234567", DeviceName: `Work "Mac"`, Name: "huge.bin", Path: "/Users/test/huge.bin", SizeBytes: 50 << 30}
-	folder := localFileRef{Name: "docs", Path: `C:\work\docs`, IsDirectory: true}
+	ref := localFileRef{Source: "reference", NodeID: "fixture-host", DeviceName: `Work "Mac"`, Name: "huge.bin", Path: "/Users/test/huge.bin", SizeBytes: 50 << 30}
+	folder := localFileRef{Source: "reference", NodeID: "fixture-host", Name: "docs", Path: `C:\work\docs`, IsDirectory: true}
 	refs := []localFileRef{ref, folder}
 	var calls atomic.Int32
 	queuePeers.Store(f.a, func(m protocol.Message, send func(protocol.Message) error) {
@@ -91,6 +109,15 @@ func TestLocalFileRefsAdmissionQueueRetryAndHistory(t *testing.T) {
 	send := func(status int) map[string]any {
 		return api.call(f.a.plainChat, "POST", api.bot, string(mustJSON(request)), "", status)
 	}
+	for _, node := range []string{"desk", "worker", "foreign", ""} {
+		bad := ref
+		bad.NodeID = node
+		request["local_files"] = []localFileRef{bad}
+		send(409)
+	}
+	forged := ref
+	forged.Source = "transferred"
+	request["local_files"] = []localFileRef{forged, folder}
 	accepted := send(202)
 	messageID := accepted["message_id"].(string)
 	assertRefs := func(row map[string]any) {

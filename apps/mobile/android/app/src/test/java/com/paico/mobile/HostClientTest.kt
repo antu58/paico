@@ -23,21 +23,6 @@ class HostClientTest {
         return HostClient(HostSync(HostAccount(origin.canonical, owner, 1)).apply { foreground(true) }, auth, HostExtensions())
     }
 
-    @Test fun uploadPreferenceAndClearAreExplicit() = runBlocking {
-        for ((target, key) in listOf("srv-2" to "upload", "" to "clear_upload")) {
-            val expected = hostCase(key)
-            val client = client(transport = Transport { path, method, body, _ ->
-                if (path == "/api/me") HttpReply(identity) else {
-                    assertEquals(expected.str("path"), path)
-                    assertEquals(expected.str("method"), method)
-                    assertEquals(expected.obj("request"), JsonParser.parseString(body))
-                    HttpReply(hostBody(key))
-                }
-            })
-            assertEquals(target, Repository(client.endpoint, "test").updateUploadTarget(target))
-        }
-    }
-
     @Test fun firstAvatarIsSentOnlyWhenSelectedAndIsScopedToLogin() = runBlocking {
         var sent: com.google.gson.JsonObject? = null
         val client = client(transport = Transport { path, _, body, _ ->
@@ -96,7 +81,6 @@ class HostClientTest {
             assertEquals(1, calls)
             assertTrue(client.welcome)
             assertEquals(bot, ready.bots.single().id)
-            assertEquals("", ready.defaultUploadNodeId)
         }
     }
 
@@ -322,7 +306,7 @@ class HostClientTest {
                 when (reads++) {
                     0 -> json("bots" to listOf(json("id" to bot, "kind" to "member", "name" to "Orbit")),
                         "sessions" to listOf(json("id" to "old", "bot_id" to bot)),
-                        "default_upload_node_id" to "cloud", "cloud_setup" to json("logged_in_count" to 1))
+                        "cloud_setup" to json("logged_in_count" to 1))
                     1 -> json("host_schema_version" to 1, "nodes" to emptyList<String>())
                     2 -> hostBody("complete").apply { addProperty("host_schema_version", 2) }
                     else -> hostBody("complete")
@@ -337,7 +321,6 @@ class HostClientTest {
             assertEquals(owner, state!!.account!!.user_id)
             assertEquals("old", state!!.sessions.single().id)
             assertEquals("Orbit", state!!.bots.single().name)
-            assertEquals("", state!!.defaultUploadNodeId)
             assertTrue(state!!.nodes.isEmpty())
             assertNull(state!!.cursor)
             assertTrue(client.failed)

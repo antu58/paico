@@ -74,7 +74,7 @@ def contracts():
                  '/sessions/{id}/approvals/{approval}',
                  '/bots/{id}/workers', '/workers/{id}/cancel', '/collaborations/{id}/cancel',
                  '/schedules/{id}/run', '/notifications/visibility', '/secrets', '/secrets/{id}/reveal'],
-        'PATCH': ['/account/upload-target', '/mcp-servers/{id}', '/secrets/{id}', '/tasks/{id}'],
+        'PATCH': ['/mcp-servers/{id}', '/secrets/{id}', '/tasks/{id}'],
         'DELETE': ['/mcp-servers/{id}', '/bots/{id}/skills/{skill}', '/sessions/{id}', '/bots/{id}/connectors/{connectorId}', '/schedules/{id}', '/secrets/{id}'],
     }.items():
         require(all((method, p) in routes for p in paths), '服务端路由契约已变化')

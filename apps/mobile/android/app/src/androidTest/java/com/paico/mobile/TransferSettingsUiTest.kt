@@ -97,7 +97,6 @@ class TransferSettingsUiTest {
             compose.runOnIdle { model.changeAppearance(theme); model.changeLanguage(lang) }
             val label = if (lang == Language.zh) "时区" else "Time zone"
             compose.onNodeWithText(label).assertDoesNotExist()
-            compose.onNodeWithTag("upload-target-picker").performScrollTo().assertIsDisplayed()
             captureUxScreenshot("region-$wide-$lang")
         }
     }

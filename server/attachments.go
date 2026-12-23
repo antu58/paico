@@ -16,12 +16,15 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/antu58/paico/packages/protocol"
 )
 
 const maxChatAttachments = 5
 const maxChatImageBytes = 40 << 20
 
 type attachmentMetadata struct {
+	Source     string `json:"source"`
 	ID         string `json:"id"`
 	Filename   string `json:"filename"`
 	MimeType   string `json:"mime_type"`
@@ -43,13 +46,14 @@ type attachmentScanner interface{ Scan(...any) error }
 
 func scanAttachment(s attachmentScanner) (m chatAttachment, err error) {
 	err = s.Scan(&m.ID, &m.Filename, &m.MimeType, &m.Size, &m.Kind, &m.Object.ID, &m.Object.BatchID, &m.Object.UploadID, &m.Bot, &m.Session, &m.Message, &m.Deleting)
+	m.Source = "transferred"
 	m.ContentURL = "/api/v1/attachments/" + m.ID + "/content"
 	return
 }
 
 // Only the public metadata is serialized. Keep storage identities and scope
 // fields inside the service; clients fetch content via the authenticated URL.
-const publicAttachmentJSON = `json_build_object('id',a.id,'filename',a.filename,'mime_type',a.mime_type,'size_bytes',a.size_bytes,'kind',a.kind,'content_url','/api/v1/attachments/'||a.id||'/content','deleting',a.deleting)`
+const publicAttachmentJSON = `json_build_object('id',a.id,'source','transferred','filename',a.filename,'mime_type',a.mime_type,'size_bytes',a.size_bytes,'kind',a.kind,'content_url','/api/v1/attachments/'||a.id||'/content','deleting',a.deleting)`
 const messageAttachments = `COALESCE((SELECT json_agg(` + publicAttachmentJSON + ` ORDER BY a.created_at,a.id) FROM session_attachments a WHERE a.user_id=(SELECT user_id FROM bot_sessions WHERE id=m.session_id) AND a.session_id=m.session_id AND a.message_id=m.id AND NOT a.deleting),'[]') AS attachments`
 const sessionDraftAttachments = `COALESCE((SELECT json_agg(` + publicAttachmentJSON + ` ORDER BY a.created_at,a.id) FROM session_attachments a WHERE a.user_id=bot_sessions.user_id AND a.session_id=bot_sessions.id AND a.message_id IS NULL),'[]') AS draft_attachments`
 
@@ -111,21 +115,26 @@ func (a *app) uploadAttachment(w http.ResponseWriter, r *http.Request) {
 	require(len(content) <= maxAttachmentBytes, 413, "ATTACHMENT_TOO_LARGE: File exceeds 20 MiB")
 	mimeType, kind := attachmentType(content)
 	key := id()
-	meta := chatAttachment{attachmentMetadata: attachmentMetadata{ID: key, Filename: name, MimeType: mimeType, Size: int64(len(content)), Kind: kind, ContentURL: "/api/v1/attachments/" + key + "/content"}}
+	meta := chatAttachment{attachmentMetadata: attachmentMetadata{Source: "transferred", ID: key, Filename: name, MimeType: mimeType, Size: int64(len(content)), Kind: kind, ContentURL: "/api/v1/attachments/" + key + "/content"}}
 	bot, session := strings.TrimSpace(r.Form.Get("bot_id")), strings.TrimSpace(r.Form.Get("session_id"))
-	if bot != "" {
-		safeID(bot)
-	}
+	safeID(bot)
+	target := r.Form.Get("target_node_id")
+	require(validNode.MatchString(target), 400, "attachment host required")
 	require(session != "", 400, "请先创建会话再上传附件")
 	safeID(session)
 	clientUploadID := strings.TrimSpace(r.Form.Get("client_upload_id"))
 	require(len(clientUploadID) <= 128 && strings.IndexFunc(clientUploadID, unicode.IsControl) < 0, 400, "invalid client upload ID")
 	uploadDigest := digest(string(content))
+	var host *nodeConn
+	transfer := protocol.Transfer{ID: key, TargetNodeID: target, ChatSessionID: session, FileName: name, FileSize: meta.Size, SHA256: uploadDigest}
 	duplicate := false
 	defer a.fileLocks.lock(p.UserID + "/attachments")()
 	committed := false
 	defer func() {
-		if !committed && !duplicate && meta.Object.valid() {
+		if committed || duplicate || host == nil {
+			return
+		}
+		if meta.Object.valid() {
 			cleanup, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 			defer cancel()
 			// A lost COMMIT reply is ambiguous. Do not undo storage if the
@@ -138,12 +147,13 @@ func (a *app) uploadAttachment(w http.ResponseWriter, r *http.Request) {
 				log.Print("attachment upload cleanup failed")
 			}
 		}
+		if _, err := a.db.Exec(`UPDATE chat_uploads SET deleting=true WHERE id=$1 AND NOT EXISTS(SELECT FROM session_attachments WHERE id=$1)`, key); err == nil {
+			a.cleanupUploads(context.Background(), p.UserID, target)
+		}
 	}()
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
-		sessionBot := a.chatSessionBot(ctx, t, p, session)
-		require(bot == "" || bot == sessionBot, 404, "session not found")
-		bot = sessionBot
+		host = a.uploadHost(ctx, t, p, bot, session, target)
 		if clientUploadID != "" {
 			var existing, filename, hash string
 			err := t.QueryRowContext(ctx, `SELECT id,filename,coalesce(upload_digest,'') FROM session_attachments WHERE user_id=$1 AND session_id=$2 AND client_upload_id=$3`, p.UserID, session, clientUploadID).Scan(&existing, &filename, &hash)
@@ -158,13 +168,16 @@ func (a *app) uploadAttachment(w http.ResponseWriter, r *http.Request) {
 				must(err)
 			}
 		}
+		trackUpload(ctx, t, p.UserID, target, transfer)
 	})
 	if !duplicate {
 		// Recheck ownership and the session after upload, before linking the object.
 		require(a.storeAttachment(ctx, &meta, content) == nil, 503, "attachment storage unavailable")
+		saved := sendAttachment(ctx, host, transfer, content)
 		tx(ctx, a.db, func(t *sql.Tx) {
 			userLock(ctx, t, p.UserID)
-			require(bot == a.chatSessionBot(ctx, t, p, session), 404, "session not found")
+			require(host == a.uploadHost(ctx, t, p, bot, session, target), 409, "HOST_CHANGED")
+			changed(ctx, t, `UPDATE chat_uploads SET saved_path=$2 WHERE id=$1 AND NOT deleting`, key, saved)
 			exec(ctx, t, `INSERT INTO session_attachments(id,user_id,bot_id,session_id,file_object_id,file_batch_id,file_upload_id,filename,mime_type,size_bytes,kind,client_upload_id,upload_digest)
 		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,NULLIF($12,''),$13)`, meta.ID, p.UserID, bot, session, meta.Object.ID, meta.Object.BatchID, meta.Object.UploadID, meta.Filename, meta.MimeType, meta.Size, meta.Kind, clientUploadID, uploadDigest)
 		})
@@ -219,14 +232,23 @@ func (a *app) attachmentDeletionConn(ctx context.Context, user string) (*sql.Con
 	}
 }
 
+// A node may call Core for its storage lease. Release both the advisory lock
+// and the SQL connection before requesting cleanup, even on partial failure.
+func (a *app) withChatDeletion(ctx context.Context, user string, fn func(*sql.Conn)) {
+	conn, release := a.attachmentDeletionConn(ctx, user)
+	defer a.cleanupUploads(ctx, user, "")
+	defer release()
+	fn(conn)
+}
+
 func (a *app) deleteAttachment(w http.ResponseWriter, r *http.Request) {
 	a.requireOwner(r)
 	p, ctx, key := who(r), r.Context(), safeID(r.PathValue("id"))
-	conn, release := a.attachmentDeletionConn(ctx, p.UserID)
-	defer release()
-	meta := readAttachmentMeta(ctx, conn, p.UserID, key, false)
-	require(!meta.Message.Valid, 409, "sent attachment belongs to its session")
-	a.deleteAttachmentObjectRow(ctx, conn, p.UserID, meta)
+	a.withChatDeletion(ctx, p.UserID, func(conn *sql.Conn) {
+		meta := readAttachmentMeta(ctx, conn, p.UserID, key, false)
+		require(!meta.Message.Valid, 409, "sent attachment belongs to its session")
+		a.deleteAttachmentObjectRow(ctx, conn, p.UserID, meta)
+	})
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -241,7 +263,8 @@ func (a *app) deleteAttachmentObjectRow(ctx context.Context, conn *sql.Conn, use
 	// Complete bookkeeping even when the browser disconnects after remote DELETE.
 	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	exec(cleanup, conn, `DELETE FROM session_attachments WHERE user_id=$1 AND id=$2`, user, meta.ID)
+	exec(cleanup, conn, `WITH removed AS (DELETE FROM session_attachments WHERE user_id=$1 AND id=$2 RETURNING id)
+		UPDATE chat_uploads SET deleting=true WHERE user_id=$1 AND id IN (SELECT id FROM removed)`, user, meta.ID)
 }
 
 // Never sweep sent history; this is invoked only upon deletion of its owner
@@ -296,6 +319,8 @@ func (a *app) bindChatAttachments(ctx context.Context, t *sql.Tx, p actor, bot, 
 		selected = append(selected, meta)
 	}
 	for _, meta := range selected {
+		require(exists(ctx, t, `SELECT FROM chat_uploads u JOIN bots b ON b.user_id=u.user_id AND b.id=$2
+			WHERE u.id=$1 AND u.user_id=$3 AND u.session_id=$4 AND u.node_id=b.host_node_id AND u.saved_path IS NOT NULL AND NOT u.deleting`, meta.ID, bot, p.UserID, session), 409, "HOST_CHANGED")
 		changed(ctx, t, `UPDATE session_attachments SET bot_id=$3,session_id=$4,message_id=$5 WHERE user_id=$1 AND id=$2 AND message_id IS NULL`, p.UserID, meta.ID, bot, session, messageID)
 	}
 	return selected

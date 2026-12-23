@@ -34,7 +34,7 @@ sources:
     title: "新包推送配置与切换窗口"
   - id: uploads
     resource: "本仓库 server/migrations/001_initial.sql、deploy/dev/docker-compose.yml、server/cloud_uploads.go"
-    title: "接收设备偏好与部署边界"
+    title: "会话附件宿主机与部署边界"
 generated:
   by: "pi/gpt-6.3-astra"
   at: "2026-12-22T17:10:00Z"

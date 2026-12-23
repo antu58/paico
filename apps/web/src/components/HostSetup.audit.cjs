@@ -84,7 +84,8 @@ async function audit(electron, origin) {
       await page.locator(wide ? ".pai-memory" : "dialog [role=status]").waitFor();
       await shot(size+"-memory");
       await page.goto(origin+"/?scene=destination"+suffix);
-      assert.equal(await page.locator(".upload-target select").inputValue(), "");
+      await page.locator(".profile-card select").first().waitFor();
+      assert.equal(await page.locator(".profile-card select").count(), 2);
       await shot(size+"-destination");
     }
   } finally { await app.close(); }

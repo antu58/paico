@@ -39,13 +39,6 @@ class ChatDeviceFilesUiTest {
                 tag("tablet-user-menu-trigger").performClick()
                 tag("tablet-user-Settings").performClick()
             } else tag("nav-Me").performClick()
-            tag("upload-target-picker").performScrollTo().assertIsDisplayed()
-        }
-        fun pick(id: String) {
-            tag("upload-target-picker").performClick()
-            tag("upload-target-demo-ios").assertDoesNotExist()
-            tag("upload-target-$id").performClick()
-            ready { model.workspace.defaultUploadNodeId == id }
         }
         fun closeSettings() {
             if (wide) compose.onNodeWithContentDescription(t("关闭设置", "Close settings")).performClick()
@@ -75,40 +68,19 @@ class ChatDeviceFilesUiTest {
         }
         try {
             openSettings()
-            tag("upload-target-picker").performClick()
-            tag("upload-target-cloud").assertDoesNotExist()
-            tag("upload-target-demo-mac").assertIsDisplayed()
-            tag("upload-target-demo-linux").assertIsDisplayed()
-            screenshot("choices")
-            tag("upload-target-demo-linux").performClick()
-            ready { model.workspace.defaultUploadNodeId == "demo-linux" }
+            screenshot("settings")
             closeSettings()
-            val draft = openDraft("bot-3")
+            val offline = openDraft("bot-2")
             add(file)
-            ready { model.uploadError(draft) != null }
+            ready { model.uploadError(offline) != null }
             tag("chat-file-upload-error").assertTextContains(t("已离线", "is offline"), substring = true)
-            assertTrue(model.drafts(draft).isEmpty())
-            assertEquals("demo-linux", model.workspace.defaultUploadNodeId)
-            assertFalse(compose.onAllNodes(isDialog()).fetchSemanticsNodes().isNotEmpty())
+            assertTrue(model.drafts(offline).isEmpty())
             screenshot("offline")
-            // Selecting an online computer produces an absolute device path.
-            if (!wide) compose.runOnIdle { model.page = Page.Me }
-            openSettings(); pick("demo-mac"); closeSettings()
-            openDraft("bot-3")
+            val draft = openDraft("bot-3")
             add(file)
             ready { model.drafts(draft).any { it.deviceFile?.path == "/Downloads/Brief.txt" } }
             compose.onNodeWithContentDescription(t("移除附件 Brief.txt", "Remove attachment Brief.txt")).performClick()
             assertTrue(model.drafts(draft).isEmpty())
-            if (!wide) compose.runOnIdle { model.page = Page.Me }
-            openSettings(); pick(""); closeSettings()
-            openDraft("bot-3")
-            add(file)
-            ready { model.uploadError(draft) != null }
-            assertTrue(model.drafts(draft).isEmpty())
-            assertEquals("", model.workspace.defaultUploadNodeId)
-            if (!wide) compose.runOnIdle { model.page = Page.Me }
-            openSettings(); pick("demo-mac"); closeSettings()
-            openDraft("bot-3")
             add(file, png)
             ready { model.drafts(draft).count { it.attachment != null || it.deviceFile != null } == 2 }
             screenshot("mixed-draft")

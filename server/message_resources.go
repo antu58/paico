@@ -223,7 +223,7 @@ func resourceRPC(ctx context.Context, n *nodeConn, m protocol.Message) protocol.
 	m.Type = protocol.ResourceRequest
 	out := n.deviceRPC(ctx, m, 15*time.Second, "NODE")
 	if out.Error != "" {
-		status := map[string]int{"NOT_FOUND": 404, "FILE_CHANGED": 409, "TOO_LARGE": 413, "ACCESS_REVOKED": 403, "CONFLICT": 409, "BUSY": 429, "SOURCE_RETAINED": 409, "DELIVERY_UNKNOWN": 409, "INTERRUPTED": 409}[out.Error]
+		status := map[string]int{"NOT_FOUND": 404, "FILE_CHANGED": 409, "TOO_LARGE": 413, "CLOUD_STORAGE_QUOTA_EXCEEDED": 413, "ACCESS_REVOKED": 403, "CONFLICT": 409, "BUSY": 429, "SOURCE_RETAINED": 409, "DELIVERY_UNKNOWN": 409, "INTERRUPTED": 409}[out.Error]
 		require(status != 0, 409, "INTERRUPTED: invalid device reply")
 		fail(status, out.Error+": resource unavailable")
 	}

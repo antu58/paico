@@ -32,9 +32,7 @@ async function check(window) {
   if (process.platform === "darwin") {
     const selected = await execute("skiffDesktop.pickChatFiles()");
     assert.equal(dialogs, 1);
-    assert.deepEqual(selected.local_files.map(f => [f.path, f.is_directory, f.node_id]), [[file, false, localNodeId], [folder, true, localNodeId]]);
-    assert.equal(selected.images[0].mime_type, "image/png");
-    assert.deepEqual(Buffer.from(selected.images[0].bytes), bytes);
+    assert.deepEqual(selected.local_files.map(f => [f.path, f.is_directory, f.node_id]), [[file, false, localNodeId], [folder, true, localNodeId], [png, false, localNodeId]]);
   }
 
   wc.debugger.attach("1.3");
@@ -44,8 +42,7 @@ async function check(window) {
     const { nodeId } = await wc.debugger.sendCommand("DOM.querySelector", { nodeId: root.nodeId, selector: "input" });
     await wc.debugger.sendCommand("DOM.setFileInputFiles", { nodeId, files: [file, png] });
     const inspected = await execute("skiffDesktop.inspectLocalPaths(Array.from(document.querySelector('input').files))");
-    assert.deepEqual(inspected.local_files.map(f => [f.path, f.name, f.size_bytes, f.node_id]), [[file, "notes.txt", 12, localNodeId]]);
-    assert.deepEqual(inspected.images, [1]);
+    assert.deepEqual(inspected.local_files.map(f => [f.path, f.name, f.size_bytes, f.node_id]), [[file, "notes.txt", 12, localNodeId], [png, "photo.png", bytes.length, localNodeId]]);
 
     await execute(`
       document.body.style = "min-height: 100vh";
@@ -59,10 +56,9 @@ async function check(window) {
     const drop = {x:40,y:80,data:{items:[],files:[folder,png],dragOperationsMask:1}};
     for (const type of ["dragEnter","dragOver","drop"]) await wc.debugger.sendCommand("Input.dispatchDragEvent", {...drop,type});
     const fromDrop = await execute("window.inspectDrop");
-    assert.deepEqual(fromDrop.local_files.map(f=>[f.path,f.is_directory]), [[folder,true]]);
-    assert.deepEqual(fromDrop.images, [1]);
+    assert.deepEqual(fromDrop.local_files.map(f=>[f.path,f.is_directory]), [[folder,true],[png,false]]);
   } finally { wc.debugger.detach(); }
-  assert.deepEqual(await execute("skiffDesktop.inspectLocalPaths([new File(['fake'], 'synthetic.txt')])"), {local_files:[],images:[],skipped:true,image_limit:false});
+  assert.deepEqual(await execute("skiffDesktop.inspectLocalPaths([new File(['fake'], 'synthetic.txt')])"), {local_files:[],skipped:true});
   await assert.rejects(execute(`skiffDesktop.inspectLocalPaths([${JSON.stringify(file)}])`));
   // A picker reference cannot stand in for an authenticated runner.
   await assert.rejects(execute(`skiffDesktop.revealLocalFile(${JSON.stringify(file)}, ${JSON.stringify(localNodeId)})`), /Local device unavailable/);
