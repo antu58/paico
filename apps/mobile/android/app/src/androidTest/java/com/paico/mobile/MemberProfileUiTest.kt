@@ -30,14 +30,18 @@ internal fun ComposeContentTestRule.editorScript(expression: String): String {
     return result.get(10, TimeUnit.SECONDS)
 }
 
-private fun ComposeContentTestRule.tapEditorButton(id: String) {
+internal fun ComposeContentTestRule.editorPoint(id: String, fractionX: Float): FloatArray {
     val point = editorScript("""
         (() => {
           const r = document.getElementById('$id').getBoundingClientRect()
-          return [(r.x + r.width / 2) / innerWidth, (r.y + r.height / 2) / innerHeight]
+          return [(r.x + r.width * $fractionX) / innerWidth, (r.y + r.height / 2) / innerHeight]
         })()
     """.trimIndent())
-    val (x, y) = gson.fromJson(point, FloatArray::class.java)
+    return gson.fromJson(point, FloatArray::class.java)
+}
+
+private fun ComposeContentTestRule.tapEditorButton(id: String) {
+    val (x, y) = editorPoint(id, 0.5f)
     onNodeWithTag("jelly-editor").performTouchInput { click(Offset(width * x, height * y)) }
 }
 
@@ -46,6 +50,13 @@ internal fun ComposeContentTestRule.awaitJellyEditor() {
     onNodeWithTag("jelly-editor").assertIsDisplayed()
     waitUntil(15_000) { editorScript("!!document.querySelector('#editing:not([hidden])')") == "true" }
     assertEquals("true", editorScript("!document.querySelector('header,#presets') && !$('capture').hidden"))
+    assertEquals("true", editorScript("""
+        (() => {
+          const photo = $('photo').getBoundingClientRect(), action = $('capture').getBoundingClientRect()
+          return innerWidth > 560 ? photo.right < action.left && Math.abs(photo.bottom - action.bottom) < 1
+            : Math.abs(action.left * 2 + action.width - innerWidth) < 1
+        })()
+    """.trimIndent()))
 }
 
 @RunWith(AndroidJUnit4::class)

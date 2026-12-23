@@ -18,7 +18,7 @@ button:disabled{cursor:wait;opacity:.5}
 svg{fill:none;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round;stroke-width:1.7;width:18px;height:18px}
 main{height:100dvh;max-width:760px;margin:auto}
 #editing{height:100%;display:flex;flex-direction:column}
-#desk{flex:1;display:grid;grid-template-columns:minmax(0,1fr) minmax(300px,45%);gap:20px;padding:8px 16px 4px;overflow:auto;overscroll-behavior:contain}
+#desk{flex:1;display:grid;gap:20px;padding:8px 16px 4px;overflow:auto;overscroll-behavior:contain}
 #photo{position:relative;display:grid;place-items:center;container-type:size;border-radius:18px;background:var(--surface)}
 #model,#still{width:min(100cqw,100cqh);height:auto;display:block;aspect-ratio:1}
 #model{touch-action:none;cursor:grab}#model:active{cursor:grabbing}
@@ -52,16 +52,14 @@ footer{justify-content:center;padding:14px 16px max(16px,env(safe-area-inset-bot
 footer button{min-height:48px;font-size:16px;font-weight:550;border-radius:14px;width:min(100%,360px)}
 .primary{background:var(--main);color:#fff}
 .primary:hover{background:#515dc4}
-#editing.frozen #controls,#editing.frozen #home{display:none}
-#editing.frozen #desk{grid-template-columns:1fr;grid-template-rows:1fr}
-#editing.frozen #photo{width:min(100%,420px);justify-self:center}
+#editing.frozen #home{display:none}
 #editing.frozen footer button{max-width:175px}
 #again:not(:hover){background:var(--surface)}
-@media(min-width:561px){
- #controls{overflow:auto;padding:6px}
-}
 @media(max-width:560px){
  #desk{grid-template-columns:1fr;grid-template-rows:minmax(120px,1fr) auto;gap:14px}
+ #editing.frozen #controls{display:none}
+ #editing.frozen #desk{grid-template-rows:1fr}
+ #editing.frozen #photo{width:min(100%,420px);justify-self:center}
  #controls{gap:10px}
  #hex{font-size:16px;width:74px}
 }
@@ -72,6 +70,14 @@ footer button{min-height:48px;font-size:16px;font-weight:550;border-radius:14px;
  footer{padding-block:8px max(10px,env(safe-area-inset-bottom))}
 }
 @media(max-width:319px){#desk{padding-inline:8px}}
+@media(width>560px){
+ #editing{display:grid;grid-template-columns:minmax(0,1fr) minmax(300px,45%);grid-template-rows:minmax(0,1fr) auto auto;column-gap:14px;padding:8px 10px max(12px,env(safe-area-inset-bottom)) 16px}
+ #desk{display:contents}
+ #photo{grid-row:1/-1}
+ #controls{overflow:auto;overscroll-behavior:contain;padding:6px}
+ #controls[inert]{opacity:.55}
+ footer{padding:10px 6px 0}
+}
 </style>
 <body><main>
 <section id="editing" hidden>

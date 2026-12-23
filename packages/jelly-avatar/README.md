@@ -15,7 +15,7 @@
 
 按 [Chrome 与 Electron 头像脚本](../../tests/ui/members/soft-avatars-browser.audit.cjs) 运行离线预览（编辑器选测加 `--editor-only`），检查八款缩略图的透明留白、移除入口、转动后换色换饰品和保存重开。移动端选 [Apple 拍照用例](../../apps/mobile/ios/README.md#签名与测试) 和 [Android 拍照用例](../../apps/mobile/android/README.md#派派头像)。在深浅主题的消息列表中同屏对照艾拉、耳机、历史预设、E 机位和其他角度的照片，检查白眼、伞盖与饰品边缘。
 
-苹果端选 `testSoftAvatarPickerThemeMatrix` 和 `testJellyAvatarCaptureRetryAndCancel`，Android 选 `MemberProfileUiTest#ellaExclusiveAvatarSurvivesCancellationAcrossThemes`、`#jellyPhotoRequiresConfirmationAndCanRetryOrRestore` 和 `HostFlowUiTest#firstAvatarIsDraftUntilCreation`。选艾拉蓝和蜜糖帆船，核对单层原生导航、紫蓝选中标记、右下角复位和底部拍照。窄屏滚到最后一排，拍照按钮位置应保持不变。
+苹果端选 `testSoftAvatarPickerThemeMatrix` 和 `testJellyAvatarCaptureRetryAndCancel`，Android 选 `MemberProfileUiTest#ellaExclusiveAvatarSurvivesCancellationAcrossThemes`、`#jellyPhotoRequiresConfirmationAndCanRetryOrRestore` 和 `HostFlowUiTest#firstAvatarIsDraftUntilCreation`。选艾拉蓝和蜜糖帆船，核对单层原生导航、紫蓝选中标记、右下角复位和底部拍照。编辑区超过 560 px 时，左侧预览与右侧操作底边对齐，右栏选项独立滚动。定格后重拍和保存留在原位。窄屏操作区仍在整页底部。转屏后检查视角、颜色、饰品和定格图保持不变。
 
 ## 宿主约定
 

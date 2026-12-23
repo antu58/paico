@@ -12,6 +12,7 @@ import kotlinx.coroutines.CompletableDeferred
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.material3.Text
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.semantics.SemanticsActions
@@ -390,13 +391,22 @@ class HostFlowUiTest {
         compose.awaitJellyEditor()
         assertEquals("true", compose.editorScript("state.color==='#6068DE' && state.yaw===-33 && state.tilt===-16"))
         assertEquals("true", compose.editorScript("matchMedia('(max-height:736px)').matches === (innerHeight<=736)"))
-        compose.onNodeWithText("调整头像").assertIsDisplayed()
         val close = compose.onNode(hasContentDescription("关闭") and hasAnyAncestor(hasTestTag("jelly-top-bar")))
-        close.assertIsDisplayed()
         compose.editorScript("document.querySelector('[data-style=\"8\"]').click()")
-        // The WebView posts its first frame after the DOM is ready.
-        Thread.sleep(350)
-        shot("jelly-ella")
+        fun editorShot(name: String) {
+            // DOM readiness can precede the WebView's first composited frame.
+            close.assertIsDisplayed()
+            val title = compose.onNodeWithText("调整头像").assertIsDisplayed()
+            val (x, y) = compose.editorPoint("capture", 0.25f)
+            compose.waitUntil(5_000) {
+                val pixels = compose.onNodeWithTag("jelly-editor").captureToImage().toPixelMap()
+                val color = pixels[(pixels.width * x).toInt(), (pixels.height * y).toInt()]
+                val bar = title.captureToImage().toPixelMap()
+                color.blue - color.red > 0.25f && (0 until bar.width).any { bar[it, bar.height / 2].red < 0.5f }
+            }
+            shot(name)
+        }
+        editorShot("jelly-ella")
         close.performClick()
         compose.waitUntil(5_000) { compose.onAllNodesWithTag("jelly-editor").fetchSemanticsNodes().isEmpty() }
         assertEquals("", client.firstAvatar)
@@ -411,6 +421,7 @@ class HostFlowUiTest {
         avatar.performScrollTo().performClick()
         compose.awaitJellyEditor()
         assertEquals("true", compose.editorScript("state.acc===3"))
+        editorShot("jelly-reopened")
         Espresso.pressBack()
         assertEquals(draft, client.firstAvatar)
         compose.onNodeWithText("创建派派").assertIsNotEnabled()

@@ -28,6 +28,19 @@ async function checkAvatarFrames(page, selector, theme, circle = false) {
   }), {theme, circle}), selector + " must use " + (circle ? "a borderless circle" : "transparent artwork") + " in " + theme);
 }
 
+async function checkShutter(camera) {
+  const shutter = await camera.locator("#capture").boundingBox();
+  assert.ok(await camera.locator("#capture").evaluate(button => {
+    const rect = id => document.getElementById(id).getBoundingClientRect();
+    const action = button.getBoundingClientRect(), photo = rect("photo"), extras = rect("extras");
+    if (action.height < 44 || Math.abs(innerHeight-action.bottom)>16) return false;
+    if (innerWidth <= 560) return Math.abs(action.left*2+action.width-innerWidth)<1;
+    return photo.right < action.left && Math.abs(photo.bottom-action.bottom)<1 &&
+      Math.abs(extras.left-action.left)<1 && Math.abs(extras.right-action.right)<1;
+  }));
+  return shutter;
+}
+
 // Test the actual isolated renderer, including cancellation after a capture and
 // re-opening from the saved image. No model code should run in a list row.
 async function takePhoto(page, name, touch = false) {
@@ -62,10 +75,7 @@ async function takePhoto(page, name, touch = false) {
     await page.setViewportSize(viewport);
   }
   const capture = camera.locator("#capture"), home = camera.getByRole("button",{name:"恢复视角"});
-  const shutter = await capture.boundingBox();
-  const frame = await dialog.locator("iframe").boundingBox();
-  assert.ok(Math.abs(shutter.x + shutter.width/2 - frame.x - frame.width/2)<1);
-  assert.ok(Math.abs(frame.y+frame.height-shutter.y-shutter.height)<=16 && shutter.height>=44);
+  const shutter = await checkShutter(camera);
   assert.equal(await home.getAttribute("title"),"恢复视角");
   assert.ok(await home.evaluate(button=>{
     const r=button.getBoundingClientRect(), box=button.parentElement.getBoundingClientRect();
@@ -125,6 +135,19 @@ async function takePhoto(page, name, touch = false) {
     await page.mouse.up();
   }
   const posed = await model.evaluate(() => [state.yaw,state.tilt]);
+  if (touch) {
+    const viewport = page.viewportSize();
+    const rotated = await digest();
+    await page.setViewportSize({width:844,height:390});
+    await checkShutter(camera);
+    assert.equal(await digest(), rotated);
+    await capture.click();
+    const image = await camera.locator("#still").getAttribute("src");
+    await page.setViewportSize(viewport);
+    assert.equal(await camera.locator("#still").getAttribute("src"), image);
+    await camera.locator("#again").click();
+    assert.equal(await digest(), rotated);
+  }
   await camera.locator('[data-color="#FA795E"]').click();
   assert.equal(await camera.locator('#extras [aria-pressed=true]').getAttribute("data-style"), "8");
   for (let n=0; n<=8; n++) {
@@ -147,6 +170,13 @@ async function takePhoto(page, name, touch = false) {
   await model.press("ArrowRight");
   await camera.locator("#capture").click();
   await shot("frozen");
+  const save = await camera.locator("#save").boundingBox(), again = await camera.locator("#again").boundingBox();
+  assert.equal(save.y, shutter.y);
+  assert.equal(again.y, shutter.y);
+  if (!touch) {
+    assert.equal(again.x, shutter.x);
+    assert.equal(save.x + save.width, shutter.x + shutter.width);
+  }
   await camera.locator("#save").click();
   await dialog.waitFor({state:"detached"});
   const saved = await profile.getAttribute("src");
@@ -353,9 +383,13 @@ async function electronFlow(){
       await camera.locator("#capture").waitFor();
       await camera.locator('[data-style="8"]').click();
       await p.screenshot({animations:"disabled",path:join(out,"electron-"+theme+"-narrow.png")});
-      const capture=await camera.locator("#capture").boundingBox();
+      const capture=await checkShutter(camera);
       const body=await p.locator(".pai-avatar-modal .modal-body").boundingBox();
       assert.ok(capture && capture.y+capture.height<=body.y+body.height);
+      await camera.locator("#capture").click();
+      await p.screenshot({animations:"disabled",path:join(out,"electron-"+theme+"-narrow-frozen.png")});
+      await camera.locator("#again").click();
+      assert.deepEqual(await checkShutter(camera),capture);
       await p.locator(".pai-avatar-modal .modal-title .icon-button").click();
       await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setSize(1440,900));
     }

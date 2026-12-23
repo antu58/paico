@@ -2587,19 +2587,32 @@ final class PaiCoUITests: XCTestCase {
                 XCTAssertTrue(app.navigationBars[zh ? "调整头像" : "Edit avatar"].exists)
                 let web = app.webViews.firstMatch
                 web.descendants(matching: .any)[zh ? "蜜糖帆船" : "Sailboat"].firstMatch.tap()
-                func checkShutter(_ name: String) {
-                    XCTAssertTrue(capture.wait(for: \.isHittable, toEqual: true, timeout: 5))
-                    XCTAssertEqual(capture.frame.midX, web.frame.midX, accuracy: 2)
-                    XCTAssertEqual(capture.frame.maxY, web.frame.maxY, accuracy: 20)
-                    screenshot(name + suffix)
+                XCTAssertTrue(capture.wait(for: \.isHittable, toEqual: true, timeout: 5))
+                let viewport = web.frame
+                let shutter = capture.frame
+                if viewport.width > 560 {
+                    XCTAssertGreaterThan(shutter.midX, viewport.midX)
+                    XCTAssertEqual(shutter.maxX, viewport.maxX - 16, accuracy: 2)
+                } else {
+                    XCTAssertEqual(shutter.midX, viewport.midX, accuracy: 2)
                 }
-                checkShutter("Avatar sailboat ")
-                if !phone {
+                XCTAssertEqual(shutter.maxY, viewport.maxY, accuracy: 20)
+                screenshot("Avatar sailboat " + suffix)
+                if phone {
+                    capture.tap()
+                } else {
                     XCUIDevice.shared.orientation = .portrait
-                    XCTAssertLessThan(app.frame.width, app.frame.height)
-                    checkShutter("Avatar portrait ")
+                    let settled = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                        let sheet = web.frame, screen = app.frame
+                        return screen.width < screen.height && abs(sheet.midX - screen.midX) < 2
+                            && abs(sheet.width - viewport.width) < 2
+                    }, object: nil)
+                    XCTAssertEqual(XCTWaiter.wait(for: [settled], timeout: 5), .completed)
+                    screenshot("Avatar portrait " + suffix)
+                    // WebKit can retain landscape accessibility coordinates after the sheet moves.
+                    let offset = CGVector(dx: shutter.midX - viewport.maxX, dy: shutter.midY - viewport.maxY)
+                    web.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 1)).withOffset(offset).tap()
                 }
-                capture.tap()
                 screenshot("Avatar photo " + suffix)
                 let save = avatarEditorButton(app, "保存", "Save")
                 save.tap()
