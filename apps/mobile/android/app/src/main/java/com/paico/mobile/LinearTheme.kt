@@ -427,12 +427,13 @@ internal fun LinearDialog(
     onDismissRequest: () -> Unit, title: @Composable () -> Unit,
     text: @Composable () -> Unit, confirmButton: @Composable () -> Unit, dismissButton: @Composable () -> Unit,
     modifier: Modifier = Modifier,
+    decorFitsSystemWindows: Boolean = true,
     securePolicy: androidx.compose.ui.window.SecureFlagPolicy = androidx.compose.ui.window.SecureFlagPolicy.Inherit,
 ) {
     AlertDialog(
         onDismissRequest = onDismissRequest,
         modifier = modifier.dismissKeyboardOnBlankTap(),
-        properties = DialogProperties(securePolicy = securePolicy),
+        properties = DialogProperties(securePolicy = securePolicy, decorFitsSystemWindows = decorFitsSystemWindows),
         containerColor = linear.floating,
         titleContentColor = linear.ink,
         textContentColor = linear.muted,

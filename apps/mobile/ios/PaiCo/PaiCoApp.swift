@@ -1587,7 +1587,6 @@ struct ProfileView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.horizontalSizeClass) private var size
     var secondaryNavigation: Bool
-    @State private var logout = false
     @State private var accountSheet = false
 
     var body: some View {
@@ -1653,17 +1652,6 @@ struct ProfileView: View {
                             AppVersionRow()
                         }
                     }
-
-                    // Sign out
-                    Button { logout = true } label: {
-                        Text(state.preview ? p.text("退出预览", "Exit preview") : p.text("退出登录", "Sign out"))
-                            .font(.subheadline.weight(.medium))
-                            .foregroundStyle(ProfileStyle.danger)
-                            .frame(maxWidth: .infinity, minHeight: 48)
-                            .background(ProfileStyle.card, in: RoundedRectangle(cornerRadius: 16))
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(state.busy)
                 }
                 .padding(.horizontal, 15).padding(.vertical, 8)
             }
@@ -1694,10 +1682,6 @@ struct ProfileView: View {
         .sheet(isPresented: $accountSheet) {
             AccountCenterView(sheet: true).skiffSheetNavigation()
                 .presentationDetents([.large])
-        }
-        .confirmationDialog(p.text("退出当前账号？", "Sign out of this account?"), isPresented: $logout, titleVisibility: .visible) {
-            Button(p.text("退出", "Sign out"), role: .destructive) { Task { await state.signOut() } }
-            Button(p.text("取消", "Cancel"), role: .cancel) {}
         }
     }
 

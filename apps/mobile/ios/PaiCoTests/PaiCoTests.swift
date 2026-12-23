@@ -5699,6 +5699,18 @@ final class PaiCoTests: XCTestCase {
         XCTAssertNil(revokeModel.sheet)
     }
 
+    func testAccountDeletionPhrase() {
+        for (phrase, expected) in [(AccountDeletionPhrase.chinese, "我确认注销账号"), (.english, "I confirm account deletion")] {
+            XCTAssertTrue(phrase.matches(expected))
+            for invalid in ["", String(expected.dropLast()), expected + " ", " " + expected, expected + "\n",
+                            expected + "x", "我确认注销帐号", "i confirm account deletion", "I confirm  account deletion"] {
+                XCTAssertFalse(phrase.matches(invalid))
+            }
+        }
+        XCTAssertFalse(AccountDeletionPhrase.chinese.matches(AccountDeletionPhrase.english.rawValue))
+        XCTAssertFalse(AccountDeletionPhrase.english.matches(AccountDeletionPhrase.chinese.rawValue))
+    }
+
     @MainActor func testStage3ContactChangeAndDeletionPreviewContract() async throws {
         let preview = PreviewAccountAPI()
         let model = AccountCenterModel(request: { path, method, fields in

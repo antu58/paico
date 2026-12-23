@@ -55,6 +55,36 @@ class Stage3Test {
         assertEquals(2, calls.size)
     }
 
+    @Test fun accountDeletionCannotRetryWithAnotherLogin() = runBlocking {
+        val gateway = Gateway("https://fixture.example")
+        val session = TokenSession("business", "a@b", System.currentTimeMillis() + 600_000, gateway.transport, gateway.clientId, "r0")
+        val store = MemorySessionStore().apply { value = session }
+        val pending = CompletableDeferred<Unit>()
+        var attempts = 0
+        val auth = AuthClient(gateway, store, Transport { path, _, _, _ ->
+            when (path) {
+                "/identity-api/oauth2/token" -> HttpReply(json("access_token" to "account", "expires_in" to 900))
+                "/identity-api/api/me/deletion" -> {
+                    attempts++
+                    pending.await()
+                    throw ApiFailure(401)
+                }
+                else -> error(path)
+            }
+        })
+        auth.restore()
+        val result = async(start = CoroutineStart.UNDISPATCHED) {
+            runCatching { auth.accountRequest("/api/me/deletion", "POST", json()) }
+        }
+        auth.clearSession()
+        store.value = session.copy(email = "other@example.test")
+        auth.restore()
+        pending.complete(Unit)
+        assertTrue(result.await().exceptionOrNull() is CancellationException)
+        assertEquals(1, attempts)
+        assertEquals("other@example.test", store.value!!.email)
+    }
+
     @Test fun accountPermissionFailureDoesNotSignOutOrOverwriteBusinessToken() = runBlocking {
         val gateway = Gateway("https://fixture.example")
         val store = MemorySessionStore().apply {

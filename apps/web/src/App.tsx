@@ -1776,7 +1776,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     close: () => setSettingsTab(undefined),
     openAccount: () => setAccountCenterOpen(true),
   };
-  const accountDialog = accountCenterOpen && <AccountCenter account={state.account} lang={lang} preview={api.mode==="preview"} close={()=>setAccountCenterOpen(false)} updated={setAccountProfile} userProfile={state.profile} avatarUrl={userAvatarUrl} offline={state.offline} onUploadAvatar={api.uploadUserAvatar?handleUploadUserAvatar:undefined} onDeleteAvatar={api.deleteUserAvatar?handleDeleteUserAvatar:undefined} deleted={async()=>{setAccountCenterOpen(false);await clearUserAvatarCache();if(api.mode==="remote")await clearDeletedAccount();else await mutate({type:"account.logout"});}}/>;
+  const accountDialog = accountCenterOpen && <AccountCenter key={`${currentEpoch}:${state.account.user_id}:${lang}`} signOut={()=>mutate({type:"account.logout"})} account={state.account} lang={lang} preview={api.mode==="preview"} close={()=>setAccountCenterOpen(false)} updated={setAccountProfile} userProfile={state.profile} avatarUrl={userAvatarUrl} offline={state.offline} onUploadAvatar={api.uploadUserAvatar?handleUploadUserAvatar:undefined} onDeleteAvatar={api.deleteUserAvatar?handleDeleteUserAvatar:undefined} deleted={async()=>{setAccountCenterOpen(false);await clearUserAvatarCache();if(api.mode==="remote")await clearDeletedAccount();else await mutate({type:"account.logout"});}}/>;
   const notificationCenter = (profile=false) => <NotificationCenter profile={profile} decisions={attentionEntries(state,lang)} openDecision={entry=>{
     setSearchTask(undefined);selectSession(entry.session,entry.bot);
     if(entry.message)setMessageJump({sessionId:entry.session,messageId:entry.message});
@@ -1951,7 +1951,6 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
         {(api.mode === "preview" || desktop?.isDesktop) && <button className="profile-item profile-card" onClick={()=>openSettings("device")}>
           <Settings2/>{lang==="zh"?"本机设备":"Local Device"}<ChevronRight size={17}/>
         </button>}
-        <div className="profile-card profile-signout">{logoutButton}</div>
       </div>
     );
   const listSidebar = (

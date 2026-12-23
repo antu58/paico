@@ -1193,10 +1193,10 @@ private fun TabletUserMenu(model: AppModel, page: Page, onAction: (TabletUserAct
 }
 
 @Composable
-private fun SignOutConfirmation(model: AppModel, close: () -> Unit) {
+internal fun SignOutConfirmation(model: AppModel, close: () -> Unit) {
     Confirm(
-        model, model.t("退出当前会话？", "Sign out?"),
-        model.t("本机登录和会话界面将被清除。", "Local sign-in and conversation view will be cleared."),
+        model, model.t("退出登录？", "Sign Out?"),
+        model.t("下次使用这台设备时需要重新登录。", "You’ll need to sign in again on this device."),
         close, model::logout
     )
 }
@@ -1207,7 +1207,10 @@ internal fun TabletSettingsDialog(model: AppModel, close: () -> Unit) {
     var usageOpen by remember { mutableStateOf(false) }
     var secretsOpen by remember { mutableStateOf(false) }
     var accountOpen by rememberSaveable { mutableStateOf(false) }
-    if (accountOpen) AccountCenter(model, true) { accountOpen = false }
+    if (accountOpen) {
+        AccountCenter(model, true) { accountOpen = false }
+        return
+    }
     val privacy = page == TabletSettingsPage.Privacy
     fun back() {
         if (usageOpen) { usageOpen = false; return }
@@ -1349,7 +1352,6 @@ fun MeScreen(model: AppModel, wide: Boolean = false) {
         return
     }
     if (accountOpen) AccountCenter(model, true) { accountOpen = false }
-    var logout by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().background(ProfileStyle.canvas)) {
         PageTopBar(model, pageTitle(model, Page.Me), containerColor = ProfileStyle.canvas)
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
@@ -1376,20 +1378,10 @@ fun MeScreen(model: AppModel, wide: Boolean = false) {
                     ProfileDivider(icon = true)
                     AppVersionRow(model)
                 }
-                ProfileCard {
-                    LinearTextButton(
-                        onClick = { logout = true }, enabled = !model.busy,
-                        modifier = Modifier.fillMaxWidth().height(48.dp).testTag("me-signout"),
-                        colors = ButtonDefaults.textButtonColors(contentColor = ProfileStyle.danger)
-                    ) {
-                        Text(if (model.preview) model.t("退出预览", "Exit preview") else model.t("退出登录", "Sign out"))
-                    }
-                }
                 Spacer(Modifier.height(8.dp))
             }
         }
     }
-    if (logout) SignOutConfirmation(model) { logout = false }
 }
 
 @Composable

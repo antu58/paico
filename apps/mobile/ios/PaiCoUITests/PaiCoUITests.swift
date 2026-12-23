@@ -1601,6 +1601,124 @@ final class PaiCoUITests: XCTestCase {
         }
     }
 
+    @MainActor func testAccountSignOutAndDeletionSafety() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        defer { app.terminate() }
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
+        for (language, theme) in [("zh", "light"), ("en", "dark"), ("en", "light"), ("zh", "dark")] {
+            let zh = language == "zh"
+            let large = zh == (theme == "dark")
+            let signOut = zh ? "退出登录" : "Sign Out"
+            let cancel = zh ? "取消" : "Cancel"
+            let phrase = zh ? "我确认注销账号" : "I confirm account deletion"
+            func shot(_ name: String) {
+                RunLoop.current.run(until: Date().addingTimeInterval(0.35))
+                screenshot([phone ? "iphone" : "ipad", language, theme, name].joined(separator: "-"))
+            }
+            app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-profile", "--preview-" + language, "--preview-" + theme,
+                                   "-AppleLanguages", zh ? "(zh-Hans)" : "(en)", "-AppleLocale", zh ? "zh_CN" : "en_US"]
+            if large { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryXXXL"] }
+            app.launch()
+            let signedIn = app.descendants(matching: .any)["skiff-auth-state-signed-in-isolated"]
+            XCTAssertTrue(signedIn.waitForExistence(timeout: 15))
+            showPaiSettings(app)
+            for label in ["退出登录", "Sign out", "Sign Out", "退出预览", "Exit preview"] { XCTAssertFalse(app.buttons[label].exists) }
+            shot("settings")
+            app.buttons["skiff-account-center"].firstMatch.tap()
+            let logout = app.buttons["skiff-account-sign-out"]
+            let deletion = app.buttons["skiff-account-delete"]
+            XCTAssertTrue(deletion.waitForExistence(timeout: 6))
+            XCTAssertEqual(logout.label, signOut)
+            XCTAssertGreaterThanOrEqual(deletion.frame.height, 44)
+            XCTAssertGreaterThan(deletion.frame.minY - logout.frame.maxY, 32)
+            shot("account")
+            let alert = app.alerts.firstMatch
+            logout.tap()
+            XCTAssertTrue(alert.buttons[signOut].waitForExistence(timeout: 5))
+            XCTAssertEqual(app.alerts.count, 1)
+            shot("signout")
+            alert.buttons[cancel].tap()
+            XCTAssertTrue(signedIn.exists)
+            if !deletion.isHittable { app.swipeUp() }
+            deletion.tap()
+            let warning = app.staticTexts["skiff-account-delete-warning"]
+            XCTAssertTrue(warning.waitForExistence(timeout: 5))
+            XCTAssertTrue(warning.label.contains("MCP"))
+            XCTAssertTrue(warning.label.hasSuffix(zh ? "你电脑上的本地项目文件不受影响。" : "Local project files on your computer won’t be affected."))
+            let input = app.textFields["skiff-account-delete-confirmation"]
+            let send = app.buttons["skiff-account-delete-send"]
+            XCTAssertFalse(send.isEnabled)
+            shot(large ? "warning-large" : "warning")
+            if large {
+                if !send.isHittable { app.swipeUp() }
+                XCTAssertTrue(input.isHittable)
+                app.terminate()
+                continue
+            }
+
+            input.tap()
+            input.typeText("x")
+            app.navigationBars.buttons.firstMatch.tap()
+            XCTAssertTrue(deletion.waitForExistence(timeout: 5))
+            deletion.tap()
+            XCTAssertTrue(input.waitForExistence(timeout: 5))
+            XCTAssertEqual(input.value as? String ?? "", "")
+            let identifier = app.textFields["skiff-account-delete-identifier"]
+            identifier.tap()
+            identifier.typeText("linfeng@example.com")
+            input.tap()
+            input.typeText(String(phrase.dropLast()))
+            XCTAssertFalse(send.isEnabled)
+            input.typeText(String(phrase.suffix(1)) + "\n")
+            XCTAssertTrue(send.isEnabled)
+            send.tap()
+            let code = app.textFields["skiff-account-code"]
+            XCTAssertTrue(code.waitForExistence(timeout: 5))
+            let review = app.buttons["skiff-account-delete-review"]
+            XCTAssertFalse(review.isEnabled)
+            code.tap()
+            code.typeText("000000")
+            XCTAssertTrue(review.isEnabled)
+            func editPhrase() {
+                if phone { input.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.5)).tap() }
+                else { input.tap() }
+            }
+            editPhrase()
+            input.typeText(" \n")
+            XCTAssertFalse(review.isEnabled)
+            shot("disabled")
+            editPhrase()
+            input.typeText(XCUIKeyboardKey.delete.rawValue + "\n")
+            XCTAssertFalse(alert.exists)
+            XCTAssertTrue(review.isEnabled)
+            shot("enabled")
+            review.doubleTap()
+            XCTAssertTrue(alert.buttons[cancel].waitForExistence(timeout: 5))
+            XCTAssertEqual(app.alerts.count, 1)
+            shot("confirm")
+            alert.buttons[cancel].tap()
+            XCTAssertTrue(alert.waitForNonExistence(timeout: 5))
+            XCTAssertFalse(review.isEnabled)
+            XCTAssertEqual(input.value as? String ?? "", "")
+            XCTAssertTrue(signedIn.exists)
+
+            input.tap()
+            input.typeText(phrase + "\n")
+            review.tap()
+            alert.buttons[zh ? "确认注销" : "Delete Account"].tap()
+            XCTAssertTrue(alert.buttons[zh ? "确定" : "OK"].waitForExistence(timeout: 5))
+            alert.buttons[zh ? "确定" : "OK"].tap()
+            XCTAssertFalse(review.isEnabled)
+            app.navigationBars.buttons.firstMatch.tap()
+            XCTAssertTrue(logout.waitForExistence(timeout: 5))
+            logout.tap()
+            alert.buttons[signOut].tap()
+            XCTAssertTrue(app.descendants(matching: .any)["skiff-auth-state-signed-out-isolated"].waitForExistence(timeout: 8))
+            app.terminate()
+        }
+    }
+
     @MainActor func testTabletAvatarMenuAccountAndCancelLogout() throws {
         guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("iPad avatar menu") }
         continueAfterFailure = false
@@ -1956,7 +2074,8 @@ final class PaiCoUITests: XCTestCase {
                 screenshot("Stage2 iPhone me " + theme)
                 app.swipeUp()
                 XCTAssertTrue(app.staticTexts["Version"].exists)
-                XCTAssertTrue(app.buttons["Exit preview"].exists)
+                XCTAssertFalse(app.buttons["Exit preview"].exists)
+                XCTAssertFalse(app.buttons["skiff-account-sign-out"].exists)
                 screenshot("Stage2 iPhone me about " + theme)
                 let privacy = app.staticTexts["Privacy Policy"]
                 if !privacy.isHittable { app.swipeUp() }

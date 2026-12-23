@@ -403,7 +403,8 @@ class AuthClient(val gateway: Gateway, private val store: SessionStore, transpor
     }
     // A rotating refresh token belongs to the login, not to either resource.
     // Keep the entire exchange and atomic write inside the same mutex as business refresh.
-    private suspend fun accountToken(rejected: String? = null): String = mutex.withLock {
+    private suspend fun accountToken(owner: Long?, rejected: String? = null): String = mutex.withLock {
+        if (owner != null && owner != ownerGeneration) throw CancellationException("Account changed")
         val current = session ?: throw SessionExpired()
         accountBearer?.let { (token, expires) ->
             if (token != rejected && expires > System.currentTimeMillis() + 30_000) return@withLock token
@@ -439,11 +440,12 @@ class AuthClient(val gateway: Gateway, private val store: SessionStore, transpor
             !path.contains(".."))
         suspend fun send(token: String) = http.send("/identity-api$path", method, body?.toString(),
             mapOf("Authorization" to "Bearer $token", "Content-Type" to "application/json")).value.asJsonObject
-        val token = accountToken()
+        val owner = if (path.startsWith("/api/me/deletion")) ownerGeneration else null
+        val token = accountToken(owner)
         return try { send(token) } catch (e: ApiFailure) {
             // A wrong verification code is also HTTP 401; never replay it as a token failure.
             if (e.status != 401 || e.body.str("error") == "reauthentication_failed") throw e
-            send(accountToken(token))
+            send(accountToken(owner, token))
         }
     }
     private suspend fun active(rejected: String? = null, owner: Long? = null): TokenSession = mutex.withLock {

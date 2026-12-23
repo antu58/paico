@@ -5,7 +5,7 @@ import { Copy, Trash2, ExternalLink, ChevronRight } from "lucide-react";
 import { Modal, Field } from "./ui";
 import { DialogActions } from "./overlays";
 import { accountRequest, confirmation, needsReauthentication, previewAccount, operationsUrl, type AccountProfile, type AccountRequest, type CodeReceipt, type PersonalToken } from "../api/account";
-import { AuthRequestError } from "../api/auth";
+import { authGeneration, authIdentity, AuthRequestError } from "../api/auth";
 import type { Account, UserProfile } from "../api/models";
 import { UserAvatar, UserAvatarEditor } from "./UserAvatar";
 import { phoneIdentifier, splitPhoneInput } from "../api/phoneNumber";
@@ -51,7 +51,7 @@ function CodeField({code,setCode,t,disabled=false}:{code:string;setCode:(v:strin
 }
 function ErrorLine({error}:{error:string}) {return error?<p className="danger-text small" role="alert">{error}</p>:null;}
 
-export function AccountCenter({account,lang,preview,close,deleted,request:provided,updated,userProfile,avatarUrl,offline=false,onUploadAvatar,onDeleteAvatar}:{account:Account;lang:Lang;preview:boolean;close:()=>void;deleted:()=>Promise<void>;request?:AccountRequest;updated?:(profile:AccountProfile)=>void;userProfile?:UserProfile|null;avatarUrl?:string|null;offline?:boolean;onUploadAvatar?:(file:File)=>Promise<void>;onDeleteAvatar?:()=>Promise<void>}) {
+export function AccountCenter({account,lang,preview,close,signOut,deleted,request:provided,updated,userProfile,avatarUrl,offline=false,onUploadAvatar,onDeleteAvatar}:{account:Account;lang:Lang;preview:boolean;close:()=>void;signOut:()=>Promise<boolean>;deleted:()=>Promise<void>;request?:AccountRequest;updated?:(profile:AccountProfile)=>void;userProfile?:UserProfile|null;avatarUrl?:string|null;offline?:boolean;onUploadAvatar?:(file:File)=>Promise<void>;onDeleteAvatar?:()=>Promise<void>}) {
   const t:T=(zh,en)=>lang==="zh"?zh:en;
   const [request]=useState(()=>provided||(preview?previewAccount(account):accountRequest));
   const [editing,setEditing]=useState(false);
@@ -62,7 +62,7 @@ export function AccountCenter({account,lang,preview,close,deleted,request:provid
   const setToast = (text: string) => show(text, {tone:"success"});
   const [expandedContact,setExpandedContact]=useState<Contact>();
   const [contact,setContact]=useState<{kind:Contact;action:"bind"|"unbind"}>();
-  const [deletion,setDeletion]=useState(false),[create,setCreate]=useState(false),[revoke,setRevoke]=useState<PersonalToken>();
+  const [action,setAction]=useState<"signOut"|"delete">(),[create,setCreate]=useState(false),[revoke,setRevoke]=useState<PersonalToken>();
   const [secret,setSecret]=useState(""),[reauth,setReauth]=useState<{receipt:CodeReceipt;replay:()=>Promise<void>}>();
   const {busy,error,run}=useAction(t);
   const loadProfile=async()=>{const p=await request<AccountProfile>("/api/me");setProfile(p);setName(p.name);updated?.(p);};
@@ -116,6 +116,9 @@ export function AccountCenter({account,lang,preview,close,deleted,request:provid
           })}
         </div>
         {operationsHref && <a className="profile-card profile-item account-operations-link" href={operationsHref} target="_blank" rel="noopener noreferrer">{t("管理后台","Operations")}<ExternalLink size={14}/></a>}
+      </> : busy && <p className="muted">{t("加载中…","Loading…")}</p>}
+      <button className="profile-card profile-signout" onClick={()=>setAction("signOut")}>{t("退出登录","Sign Out")}</button>
+      {profile && <>
         <header className="account-content-heading"><h3>{t("个人访问令牌","Personal access tokens")}</h3>
           <button disabled={busy} onClick={()=>setCreate(true)}>{t("+ 创建","+ Create")}</button>
         </header>
@@ -138,10 +141,10 @@ export function AccountCenter({account,lang,preview,close,deleted,request:provid
             </article>)}
           </div> : !error && <p className="account-empty">{busy ? t("加载中…","Loading…") : t("暂无访问令牌","No access tokens")}</p>}
         </div>
-        <div className="profile-card account-delete-row"><button onClick={()=>setDeletion(true)}>{t("注销账号","Delete account")}</button></div>
-      </> : busy && <p className="muted">{t("加载中…","Loading…")}</p>}
+      </>}
       <ErrorLine error={error}/>
       {error&&<button className="secondary" disabled={busy} onClick={()=>void run(profile ? loadTokens : load)}>{t("重试","Retry")}</button>}
+      {profile && <div className="account-delete-row"><button onClick={()=>setAction("delete")}>{t("注销账号","Delete Account")}</button></div>}
     </section>
     {editing && profile && <Modal title={t("修改昵称","Edit nickname")} closeLabel={t("关闭","Close")} close={()=>setEditing(false)}
       dismissible={!busy} onSubmit={e=>{e.preventDefault();if (!name.trim() || name.trim()===profile.name) return;
@@ -154,7 +157,8 @@ export function AccountCenter({account,lang,preview,close,deleted,request:provid
       <DialogActions><button className="primary" disabled={busy||!name.trim()||name.trim()===profile.name}>{t("保存","Save")}</button></DialogActions>
     </Modal>}
     {contact&&profile&&<ContactDialog key={contact.kind+contact.action} profile={profile} {...contact} t={t} request={request} close={()=>setContact(undefined)} saved={p=>{saved(p);setContact(undefined);}}/>}
-    {deletion&&profile&&<DeletionDialog profile={profile} t={t} request={request} close={()=>setDeletion(false)} deleted={deleted}/>}
+    {action==="signOut" && <SignOutDialog t={t} close={()=>setAction(undefined)} signOut={signOut}/>}
+    {action==="delete" && profile && <DeletionDialog profile={profile} t={t} request={request} close={()=>setAction(undefined)} deleted={deleted}/>}
     {create&&<CreateTokenDialog t={t} close={()=>setCreate(false)} create={(name,days)=>patOperation(async()=>{const {token,...metadata}=await request<PersonalToken>("/api/me/personal-access-tokens","POST",{name,expires_in_days:days});setCreate(false);setSecret(token||"");setTokens(current=>[...current.filter(row=>row.id!==metadata.id),metadata]);await loadTokens().catch(()=>{});})}/>}
     {revoke&&<ConfirmRevoke t={t} token={revoke} close={()=>setRevoke(undefined)} revoke={()=>patOperation(async()=>{await request("/api/me/personal-access-tokens/"+encodeURIComponent(revoke.id),"DELETE");setRevoke(undefined);setTokens(current=>current.filter(row=>row.id!==revoke.id));await loadTokens().catch(()=>{});setToast(t("令牌已撤销","Token revoked"));})}/>}
     {reauth&&<ReauthDialog t={t} request={request} receipt={reauth.receipt} close={()=>setReauth(undefined)} replay={async()=>{await reauth.replay();setReauth(undefined);}}/>}
@@ -245,18 +249,57 @@ function ContactDialog({kind,action,profile,t,request,close,saved}:{kind:Contact
     </DialogActions>
   </Modal>;
 }
+function SignOutDialog({t,close,signOut}:{t:T;close:()=>void;signOut:()=>Promise<boolean>}) {
+  const {busy,run,error}=useAction(t);
+  return <Modal title={t("退出登录？","Sign Out?")} close={close} closeLabel={t("关闭","Close")} dismissible={!busy}>
+    <p>{t("你可以随时重新登录。","You can sign back in at any time.")}</p>
+    <ErrorLine error={error}/>
+    <DialogActions>
+      <button className="secondary ghost" disabled={busy} onClick={close}>{t("取消","Cancel")}</button>
+      <button className="primary" disabled={busy} onClick={()=>void run(async()=>{if(await signOut())close();})}>{t("退出登录","Sign Out")}</button>
+    </DialogActions>
+  </Modal>;
+}
 function DeletionDialog({profile,t,request,close,deleted}:{profile:AccountProfile;t:T;request:AccountRequest;close:()=>void;deleted:()=>Promise<void>}) {
   const [identifier,setIdentifier]=useState(""),[phrase,setPhrase]=useState(""),[code,setCode]=useState(""),[receipt,setReceipt]=useState<CodeReceipt>();
+  const [composing,setComposing]=useState(false);
+  const [session]=useState(()=>({generation:authGeneration(),identity:authIdentity()}));
+  const current=()=>session.generation===authGeneration() && session.identity===authIdentity();
   const {busy,error,run}=useAction(t),[remaining,cooldown]=useCooldown();
-  const valid=phrase===confirmation&&((profile.email_verified&&identifier===profile.email)||(profile.phone_verified&&identifier===profile.phone));
-  const payload={identifier,confirmation:phrase};
-  return <Modal title={t("注销账号","Delete account")} close={close} closeLabel={t("关闭","Close")} dismissible={!busy}>
-    <p className="danger-text">{t("此操作不可撤销。账号、所有设备登录及个人访问令牌将被永久删除或失效。","This cannot be undone. Your account will be permanently deleted, all sessions and tokens revoked.")}</p>
-    <Field label={t("已验证邮箱或手机号","Verified email or phone")}><input autoComplete="username" value={identifier} onChange={e=>{setIdentifier(e.target.value);setReceipt(undefined);setCode("");}}/></Field>
-    <Field label={t("输入「我确认注销账号」","Enter “我确认注销账号” to confirm")}><input value={phrase} onChange={e=>{setPhrase(e.target.value);setReceipt(undefined);setCode("");}}/></Field>
-    <button className="secondary" disabled={busy||!valid||remaining>0} onClick={()=>void run(async()=>{setReceipt(await request<CodeReceipt>("/api/me/deletion/verification-codes","POST",payload));cooldown();},e=>{if(e instanceof AuthRequestError&&e.status===429)cooldown(e.retryAfter||60);})}>{remaining?t(`${remaining} 秒后重发`,`Resend in ${remaining}s`):t("发送验证码","Send code")}</button>
-    {receipt&&<CodeField code={code} setCode={setCode} t={t}/>}<ErrorLine error={error}/>
-    <DialogActions><button className="secondary ghost" disabled={busy} onClick={close}>{t("取消","Cancel")}</button><button className="danger" disabled={busy||!valid||!receipt||!sixDigits(code)} onClick={()=>void run(async()=>{await request("/api/me/deletion","POST",{...payload,verification_code:code});await deleted();})}>{t("确认注销","Delete account permanently")}</button></DialogActions>
+  const required=t(confirmation,"I confirm account deletion");
+  const valid=!busy && !composing && phrase===required && ((profile.email_verified&&identifier===profile.email)||(profile.phone_verified&&identifier===profile.phone));
+  const ready=valid && !!receipt && sixDigits(code);
+  // The identity API requires the same confirmation value in every locale.
+  const payload={identifier,confirmation};
+  function sendCode() {
+    if(!valid || remaining || !current())return;
+    void run(async()=>{
+      setReceipt(await request<CodeReceipt>("/api/me/deletion/verification-codes","POST",payload));
+      cooldown();
+    },e=>{if(e instanceof AuthRequestError&&e.status===429)cooldown(e.retryAfter||60);});
+  }
+  function submit() {
+    if(!ready || !current())return;
+    void run(async()=>{
+      await request("/api/me/deletion","POST",{...payload,verification_code:code});
+      if(current())await deleted();
+    });
+  }
+  return <Modal className="account-deletion" title={t("注销账号","Delete Account")} close={close} closeLabel={t("关闭","Close")} dismissible={!busy}>
+    <p><strong>{t("注销后，你的账号和云端数据（包括历史消息、任务、技能、远程 MCP 及云电脑空间中的数据等）将永久清除，无法恢复。","Your account and all cloud data will be permanently deleted. This includes your message history, tasks, skills, remote MCP servers, and data stored on your Cloud Computer. This can’t be undone.")}</strong>
+      {t("你电脑上的本地项目文件不受影响。"," Local project files on your computer won’t be affected.")}</p>
+    <p>{t("所有设备上的登录会话和个人访问令牌都将失效。","All sessions on all devices and all personal access tokens will be revoked.")}</p>
+    <Field label={t("已验证邮箱或手机号","Verified email or phone")}><input disabled={busy} autoComplete="username" value={identifier} onChange={e=>{setIdentifier(e.target.value);setReceipt(undefined);setCode("");}}/></Field>
+    <Field label={t(`输入「${required}」`,`Type “${required}”`)}>
+      <input value={phrase} disabled={busy} autoComplete="off" autoCorrect="off" autoCapitalize="none" spellCheck={false}
+        onCompositionStart={()=>setComposing(true)} onCompositionEnd={()=>setComposing(false)} onChange={e=>setPhrase(e.target.value)}/>
+    </Field>
+    <button className="secondary" disabled={!valid||remaining>0} onClick={sendCode}>{remaining?t(`${remaining} 秒后重发`,`Resend in ${remaining}s`):t("发送验证码","Send code")}</button>
+    {receipt&&<CodeField code={code} setCode={setCode} t={t} disabled={busy}/>}<ErrorLine error={error}/>
+    <DialogActions>
+      <button className="secondary ghost" disabled={busy} onClick={close}>{t("取消","Cancel")}</button>
+      <button type="button" className="danger" disabled={!ready} onKeyDown={e=>{if(e.key==="Enter")e.preventDefault();}} onClick={submit}>{t("确认注销","Confirm Deletion")}</button>
+    </DialogActions>
   </Modal>;
 }
 function CreateTokenDialog({t,close,create}:{t:T;close:()=>void;create:(name:string,days:number)=>Promise<void>}) {

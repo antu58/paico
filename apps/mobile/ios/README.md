@@ -82,6 +82,7 @@ iPad 对话工作台定向回归复用空闲的既有模拟器，指定独立包
 
 - `-only-testing:PaiCoTests/PaiCoTests/testChatWindowContinuity` 在同一宿主窗口切换 1000、740、510、600、960 pt，检查当前会话和草稿，并截图长标题与多标签。
 - `-only-testing:PaiCoUITests/PaiCoUITests/testChatSidebarAndTabTargets` 验证横竖屏、明暗主题、折展与标签热区。`testCompactChatDrawer` 在隔离预览中限定 600 pt，验证浮层选取、横滚与草稿。
+- 账号安全用隔离包名和离线预览，在 iPhone 和 iPad 串行选测 `-only-testing:PaiCoUITests/PaiCoUITests/testAccountSignOutAndDeletionSafety`。核对设置、账号中心、退出取消与确认、双语注销提醒和短语改错、二次取消及错误验证码。用 `-only-testing:PaiCoTests/PaiCoTests/testAccountDeletionPhrase` 和 `-only-testing:PaiCoTests/PaiCoTests/testStage3ContactChangeAndDeletionPreviewContract` 验证逐字匹配与模拟请求约定。
 - `-only-testing:PaiCoUITests/PaiCoUITests/testTabletAvatarMenuAccountAndCancelLogout` 验证头像菜单、设置进入账号中心和取消退出。
 
 原生工具栏和强调色复用上述隔离测试环境。

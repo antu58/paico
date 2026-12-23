@@ -3802,7 +3802,6 @@ button.runtime-title:hover { color:var(--text); }
 .account-contact-code-row { align-items: end; }
 .account-contact-code-row > .field { margin-bottom: 0; min-width: 0; }
 .account-contact-code-row input, .account-contact-code-row .secondary { min-height: 44px; }
-.account-delete-row { border-bottom: 0; padding-bottom: 0; }
 .account-content-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 14px; }
 .account-content-heading h3 { margin: 0; }
 .account-content-heading button { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
@@ -4954,7 +4953,6 @@ button.timeline-row:is(:hover,:focus-visible) strong { color:var(--accent-text);
   --profile-card: light-dark(#fff, #181b22);
   --profile-track: light-dark(#ecedf2, #232731);
   --profile-separator: light-dark(rgb(15 23 42 / 6.5%), rgb(255 255 255 / 6.5%));
-  --profile-danger: light-dark(#c84b4b, #e06c6c);
   --profile-weak: light-dark(#828998, #929bad);
 }
 .profile-canvas, .host-entry:has(.host-options) { background: var(--profile-bg); }
@@ -5081,10 +5079,13 @@ button.timeline-row:is(:hover,:focus-visible) strong { color:var(--accent-text);
 .account-token-list { gap: 0; }
 .account-token { position: relative; background: transparent; padding: 10px 15px 14px; border-radius: 0; }
 .account-token-heading button { min-width: 44px; min-height: 44px; }
-.account-delete-row button, .profile-signout button { min-height: 48px; width: 100%; font-size: 14px; color: var(--profile-danger); }
-.profile-signout { margin-top: 16px; }
-.profile-signout button svg { display: none; }
-.profile-canvas :is(.profile-identity, .profile-nickname, .account-contact-toggle, button.profile-item, .profile-signout button, .account-delete-row button):hover { background: light-dark(#f9fafd, #1f232c); }
+.profile-signout { min-height: 48px; width: 100%; font-size: 15px; font-weight: 500; color: var(--text); }
+.account-delete-row { margin-top: 28px; text-align: center; }
+.account-delete-row button { min-height: 44px; padding: 0 12px; border-radius: 8px; font-size: 13px; color: var(--danger); }
+.account-delete-row button:hover { background: var(--danger-bg); }
+.account-deletion .modal-body > p:first-child { margin-top: 0; font-size: 14px; }
+.account-deletion .secondary + .field { margin: 16px 0 0; }
+.profile-canvas :is(.profile-identity, .profile-nickname, .account-contact-toggle, button.profile-item, .profile-signout):hover { background: light-dark(#f9fafd, #1f232c); }
 @media (max-width: 600px) {
   .profile-dialog { width: 100%; max-width: none; height: 100dvh; max-height: none; border-radius: 0; }
   .profile-dialog .account-center-content { padding: 0 15px 20px; }

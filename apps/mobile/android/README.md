@@ -60,6 +60,10 @@ OUT=$(python3 tests/run.py --start) || exit 1
 adb pull "/sdcard/Download/paico-tests/${OUT##*/}" "$OUT/android"
 ```
 
+### 退出登录和注销账号
+
+手机、平板分别按上方隔离截图步骤选 `AccountSafetyUiTest`，传入 `viewport=phone` 或 `viewport=tablet`。仅使用临时存储、预览身份和模拟请求。核对设置根页、各账号入口、退出确认与取消、引导兜底、注销两步取消、口令严格匹配、验证码失败和防重复提交。截图为 `skiff-android-ux/<viewport>-account-*.png`。用 `./gradlew :app:testUiTestUnitTest --tests 'com.paico.mobile.Stage3Test.*ccount*'` 检查切换登录后旧请求不能用新账号重试。
+
 ### 搜索与空列表
 
 按上面的隔离截图步骤选 [GlobalSearchUiTest](app/src/androidTest/java/com/paico/mobile/GlobalSearchUiTest.kt) 的单条用例。手机或平板选 `lightChinese`、`darkEnglish` 验证筛选、清除、分类计数和打开历史消息、会话、任务。需要实测软键盘时，先确认模拟器已开启硬件键盘下显示输入法，再传 `-e ime true`。用 `emptyWorkspace` 核对空对话、设备、任务和已全部完成的任务，用 `staleAndMissingCachedHistoryAndCancellation` 验证旧请求取消和结果失效。宽屏选 `foldResizeKeepsSearchAndPosition` 检查从任务详情返回的位置、599/600 dp 切换和模拟铰链。接口、分页计数及高亮用 `./gradlew :app:testUiTestUnitTest --tests com.paico.mobile.GlobalSearchTest`。

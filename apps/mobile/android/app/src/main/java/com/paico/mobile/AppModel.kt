@@ -217,16 +217,24 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     }
 
     private var previewAccount = PreviewAccountEndpoint()
+    internal val accountSession: Any? get() = if (preview) previewAccount else hosts?.sync?.account
+    internal var deletingAccount by mutableStateOf(false)
+        private set
     internal suspend fun accountRequest(path: String, method: String = "GET", body: JsonObject? = null): JsonObject {
         suspend fun perform() = if (preview) previewAccount.request(path, method, body) else auth.accountRequest(path, method, body)
         return try {
             if (path == "/api/me/deletion" && method == "POST") withContext(NonCancellable) {
-                val result = perform()
-                if (result.str("status") == "deleted") {
-                    auth.clearSession()
-                    resetWorkspace()
-                }
-                result
+                val owner = accountSession
+                if (owner == null || deletingAccount) throw CancellationException()
+                deletingAccount = true
+                try {
+                    val result = perform()
+                    if (result.str("status") == "deleted" && owner == accountSession) {
+                        auth.clearSession()
+                        resetWorkspace()
+                    }
+                    result
+                } finally { deletingAccount = false }
             } else perform()
         } catch (e: SessionExpired) { resetWorkspace(); throw e }
     }

@@ -3,13 +3,20 @@ package com.paico.mobile
 import android.os.SystemClock
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -29,6 +36,9 @@ import kotlinx.coroutines.launch
 
 @Composable
 internal fun AccountCenter(model: AppModel, wide: Boolean, request: AccountRequest = model::accountRequest, close: () -> Unit) {
+    val content = @Composable {
+        key(model.accountSession) { AccountCenterContent(model, request, close) }
+    }
     if (wide) KeyboardDismissDialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(
             Modifier.widthIn(max = 820.dp).fillMaxWidth(0.86f).fillMaxHeight(0.86f),
@@ -38,9 +48,9 @@ internal fun AccountCenter(model: AppModel, wide: Boolean, request: AccountReque
             shadowElevation = if (linear.dark) 16.dp else 10.dp,
             tonalElevation = 0.dp
         ) {
-            AccountCenterContent(model, request, close)
+            content()
         }
-    } else AccountCenterContent(model, request, close)
+    } else content()
 }
 
 @Composable
@@ -54,7 +64,8 @@ private fun AccountCenterContent(model: AppModel, request: AccountRequest, close
     var error by remember { mutableStateOf("") }
     var nickname by remember { mutableStateOf<String?>(null) }
     var contact by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
-    var deleting by remember { mutableStateOf(false) }
+    var signingOut by remember { mutableStateOf(false) }
+    var deleting by remember(model.display.language, model.display.english()) { mutableStateOf(false) }
     var creating by remember { mutableStateOf(false) }
     var revoking by remember { mutableStateOf<JsonObject?>(null) }
     var reauth by remember { mutableStateOf<String?>(null) }
@@ -119,6 +130,15 @@ private fun AccountCenterContent(model: AppModel, request: AccountRequest, close
                         ProfileContact(model, info, type) { contact = type to it }
                     }
                 }
+            }
+            ProfileCard {
+                LinearTextButton(onClick = { signingOut = true }, enabled = !model.busy && !model.deletingAccount,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("account-signout"),
+                    colors = ButtonDefaults.textButtonColors(contentColor = linear.ink)) {
+                    Text(model.t("退出登录", "Sign Out"), style = MaterialTheme.typography.bodyLarge)
+                }
+            }
+            if (profile != null) {
                 Column {
                     Row(Modifier.fillMaxWidth().padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(model.t("个人访问令牌", "Personal access tokens"), Modifier.weight(1f),
@@ -146,11 +166,11 @@ private fun AccountCenterContent(model: AppModel, request: AccountRequest, close
                         }
                     }
                 }
-                ProfileCard {
-                    LinearTextButton(onClick = { deleting = true }, enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                        colors = ButtonDefaults.textButtonColors(contentColor = ProfileStyle.danger)) {
-                        Text(model.t("注销账号", "Delete account"))
-                    }
+                LinearTextButton(onClick = { deleting = true }, enabled = !busy && !model.deletingAccount,
+                    modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 20.dp)
+                        .heightIn(min = 48.dp).testTag("account-delete"),
+                    colors = ButtonDefaults.textButtonColors(contentColor = if (linear.dark) ProfileStyle.danger else linear.dangerStrong)) {
+                    Text(model.t("注销账号", "Delete Account"), style = MaterialTheme.typography.bodySmall)
                 }
             }
         }
@@ -184,7 +204,8 @@ private fun AccountCenterContent(model: AppModel, request: AccountRequest, close
             } else toast()
         }
     }
-    if (deleting) DeletionDialog(model, profile!!, request, { deleting = false })
+    if (signingOut) SignOutConfirmation(model) { signingOut = false }
+    else if (deleting) DeletionDialog(model, profile!!, request, { deleting = false })
     if (creating) {
         var name by remember { mutableStateOf("") }
         var days by remember { mutableStateOf(90) }
@@ -511,40 +532,69 @@ private fun DeletionDialog(model: AppModel, profile: JsonObject, request: Accoun
     val scope = rememberCoroutineScope()
     val contacts = listOf("email", "phone").filter { profile.str("${it}_verified") == "true" }.map { profile.str(it) }
     var identifier by remember { mutableStateOf("") }
-    var confirmation by remember { mutableStateOf("") }
+    val session = remember { model.accountSession }
+    val english = remember { model.display.english() }
+    val phrase = model.t("我确认注销账号", "I confirm account deletion")
+    var confirmation by remember { mutableStateOf(TextFieldValue()) }
     var code by remember { mutableStateOf("") }
     var sent by remember { mutableStateOf(false) }
     var cooldown by remember { mutableIntStateOf(0) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     LaunchedEffect(cooldown) { if (cooldown > 0) { delay(1000); cooldown-- } }
-    val valid = identifier.trim() in contacts && confirmation == "我确认注销账号"
+    val scroll = rememberScrollState()
+    LaunchedEffect(sent, error) { if (sent || error.isNotBlank()) scroll.scrollTo(scroll.maxValue) }
+    fun valid() = session != null && session == model.accountSession && model.signedIn && !model.deletingAccount &&
+        identifier.isNotBlank() && identifier.trim() in contacts && confirmation.composition == null &&
+        confirmation.text == phrase && english == model.display.english()
     fun run(action: suspend () -> Unit) {
-        if (busy) return
+        if (busy || !valid()) return
         busy = true; error = ""
         scope.launch {
-            try { action() }
+            try { if (valid()) action() }
             catch (e: CancellationException) { throw e }
             catch (e: Exception) { error = accountError(model, e); if (e is ApiFailure && e.retryAfter > 0) cooldown = e.retryAfter }
             finally { busy = false }
         }
     }
-    fun payload() = json("identifier" to identifier.trim(), "confirmation" to confirmation)
-    fun send() = run { request("/api/me/deletion/verification-codes", "POST", payload()); sent = true; cooldown = 60 }
+    // Identity requires the same wire value in both languages.
+    fun payload() = json("identifier" to identifier.trim(), "confirmation" to "我确认注销账号")
+    fun send() = run {
+        if (cooldown == 0) {
+            request("/api/me/deletion/verification-codes", "POST", payload())
+            sent = true; cooldown = 60
+        }
+    }
+    fun dismiss() {
+        if (busy) return
+        confirmation = TextFieldValue()
+        close()
+    }
     LinearDialog(
-        onDismissRequest = { if (!busy) close() },
-        title = { Text(model.t("注销账号", "Delete account")) },
+        onDismissRequest = ::dismiss,
+        decorFitsSystemWindows = false,
+        modifier = Modifier.safeDrawingPadding(),
+        title = { Text(model.t("注销账号", "Delete Account")) },
         text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    model.t("账号及访问令牌将永久删除，所有设备将退出登录。", "Your account and tokens will be permanently deleted and all devices signed out."),
-                    color = linear.danger, style = MaterialTheme.typography.bodySmall
-                )
-                Field(identifier, { identifier = it }, model.t("已验证的邮箱或手机号", "Verified email or phone"), enabled = !sent)
-                Field(confirmation, { confirmation = it }, model.t("输入：我确认注销账号", "Enter: 我确认注销账号"), enabled = !sent)
+            Column(Modifier.verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(model.t(
+                    "注销后，你的账号和云端数据（包括历史消息、任务、技能、远程 MCP 及云电脑空间中的数据等）将永久清除，无法恢复。你电脑上的本地项目文件不受影响。",
+                    "Your account and all cloud data will be permanently deleted. This includes your message history, tasks, skills, remote MCP servers, and data stored on your Cloud Computer. This can’t be undone. Local project files on your computer won’t be affected."
+                ), color = linear.ink, style = MaterialTheme.typography.bodyMedium)
+                Text(model.t("个人访问令牌也将永久删除，所有设备将退出登录。",
+                    "Your personal access tokens will also be permanently deleted, and you’ll be signed out on all devices."),
+                    color = linear.muted, style = MaterialTheme.typography.bodySmall)
+                Field(identifier, { identifier = it }, model.t("已验证的邮箱或手机号", "Verified email or phone"), enabled = !sent && !busy)
+                val prompt = model.t("请输入「$phrase」", "Type “$phrase”")
+                Text(prompt, color = linear.ink, style = MaterialTheme.typography.labelMedium)
+                OutlinedTextField(confirmation, { confirmation = it }, enabled = !busy,
+                    modifier = Modifier.fillMaxWidth().testTag("delete-phrase").semantics { contentDescription = prompt },
+                    keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Done),
+                    textStyle = MaterialTheme.typography.bodyMedium, shape = LinearTokens.md,
+                    colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = linear.strongBorder, unfocusedBorderColor = linear.border))
                 if (sent) {
-                    CodeField(model, code, { code = it })
-                    LinearTextButton(enabled = !busy && cooldown == 0, onClick = ::send) {
+                    CodeField(model, code, { code = it }, enabled = !busy)
+                    LinearTextButton(enabled = valid() && !busy && cooldown == 0, onClick = ::send) {
                         Text(if (cooldown > 0) "${cooldown}s" else model.t("重新发送", "Resend code"))
                     }
                 }
@@ -553,18 +603,22 @@ private fun DeletionDialog(model: AppModel, profile: JsonObject, request: Accoun
         },
         confirmButton = {
             if (sent) {
-                LinearDangerButton(enabled = valid && !busy && code.length == 6, onClick = {
-                    run {
-                        request("/api/me/deletion", "POST", payload().apply { addProperty("verification_code", code) })
-                        close()
+                LinearDangerButton(
+                    modifier = Modifier.testTag("delete-confirm").onPreviewKeyEvent { it.key == Key.Enter || it.key == Key.NumPadEnter },
+                    enabled = valid() && !busy && code.length == 6, onClick = {
+                        run {
+                            if (!sent || code.length != 6) return@run
+                            request("/api/me/deletion", "POST", payload().apply { addProperty("verification_code", code) })
+                            close()
+                        }
                     }
-                }) { Text(model.t("确认注销", "Delete account")) }
+                ) { Text(model.t("确认注销", "Delete Account")) }
             } else {
-                LinearPrimaryButton(enabled = valid && !busy, onClick = ::send) {
+                LinearPrimaryButton(enabled = valid() && !busy && cooldown == 0, onClick = ::send) {
                     Text(model.t("发送验证码", "Send code"))
                 }
             }
         },
-        dismissButton = { LinearTextButton(onClick = close, enabled = !busy) { Text(model.t("取消", "Cancel")) } }
+        dismissButton = { LinearTextButton(onClick = ::dismiss, enabled = !busy) { Text(model.t("取消", "Cancel")) } }
     )
 }
