@@ -3,6 +3,7 @@ WORKDIR /app/apps/web
 COPY apps/web/package.json apps/web/package-lock.json ./
 RUN npm ci
 COPY apps/web/ ./
+COPY tests/fixtures/canvas/v1.json /app/tests/fixtures/canvas/v1.json
 COPY packages/protocol/testdata/host-v1/ /app/packages/protocol/testdata/host-v1/
 COPY packages/soft-avatars/ /app/packages/soft-avatars/
 COPY packages/flat-avatars/ /app/packages/flat-avatars/
