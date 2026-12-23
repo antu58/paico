@@ -352,7 +352,7 @@ class SessionTabsUiTest {
         assertEquals(pen.width, plus.width, 1f)
         compose.onAllNodes(hasAnyAncestor(hasTestTag("member-list")) and
             (hasText("Unread") or hasText("Recent") or hasText("Running") or hasText("Completed, read") or hasText("Completed, unread") or hasText("Needs you") or
-                hasText("Conversations")), useUnmergedTree = true).assertCountEquals(0)
+                hasText("Chat history")), useUnmergedTree = true).assertCountEquals(0)
         for ((id, label, title, state) in listOf(
             RingFixture("s-2", "Needs you", "Requirements review", SessionRingState.NeedsYou),
             RingFixture("s-3", "Running", "Review in progress", SessionRingState.Running),
@@ -402,8 +402,7 @@ class SessionTabsUiTest {
             compose.onNodeWithText("Details").performClick()
             compose.onNodeWithContentDescription("Back").assertIsDisplayed()
             compose.onNodeWithTag("member-details").assertIsDisplayed()
-            compose.onNodeWithText("Conversations").assertIsSelected()
-            compose.onNodeWithText("Info").performClick()
+            compose.onNodeWithText("Info").assertIsSelected()
             compose.onNodeWithTag("add-member-skills").performScrollTo().assertIsDisplayed()
             return
         }
@@ -420,6 +419,7 @@ class SessionTabsUiTest {
         tab("s-1").assertDoesNotExist()
         clickRow("s-1")
         details.performClick()
+        compose.onNodeWithText("Chat history").performClick()
         compose.onNodeWithTag("member-details-sidebar").assertIsDisplayed()
         assertTabletPaneLayout(expanded = true)
         compose.onNode(hasTestTag("conversation-row-s-4") and hasAnyAncestor(hasTestTag("member-details-sidebar")))
@@ -547,8 +547,8 @@ class SessionTabsUiTest {
         }
         fun historyRow(id: String) = compose.onNode(hasTestTag("conversation-row-$id") and hasAnyAncestor(hasTestTag("member-details")))
         fun protectedDelete(id: String, vararg warnings: String) {
-            compose.onNode(hasTestTag("session-delete-$id") and hasAnyAncestor(hasTestTag("member-details")))
-                .performScrollTo().performClick()
+            compose.onNodeWithTag("session-actions-$id").performScrollTo().performClick()
+            compose.onNodeWithTag("session-delete-$id").performClick()
             compose.onNodeWithText("Delete conversation?").assertIsDisplayed()
             warnings.forEach { compose.onNodeWithText(it, substring = true).assertIsDisplayed() }
             compose.onNodeWithText("permanently deleted", substring = true).assertIsDisplayed()
@@ -594,7 +594,7 @@ class SessionTabsUiTest {
             compose.runOnIdle { model.refresh() }
             ready()
             assertTrue("s-1" in model.sessionShelf.hidden)
-            compose.openChatMemberDetails()
+            compose.openChatHistory()
             historyRow("s-1").performScrollTo().performClick()
             ready { model.selection.conversation == "s-1" && "s-1" !in model.sessionShelf.hidden }
             compose.onNode(hasTestTag("conversation-row-s-1") and hasAnyAncestor(hasTestTag("member-list"))).assertExists()
@@ -618,9 +618,9 @@ class SessionTabsUiTest {
             open("bot-1", "s-1")
         }
 
-        compose.openChatMemberDetails()
+        compose.openChatHistory()
         compose.onNodeWithText("All conversations").assertDoesNotExist()
-        compose.onNodeWithText("Conversations").assertIsSelected()
+        compose.onNodeWithText("Chat history").assertIsSelected()
         protectedDelete("s-2", "This conversation contains unread replies.", "This conversation needs your attention.")
         protectedDelete("s-1", "Conversation attachments will also be deleted")
         if (!wide) protectedDelete("s-3", "This conversation is running.")
@@ -628,7 +628,7 @@ class SessionTabsUiTest {
         else protectedDelete("s-4", "“Archived design”")
         compose.closeChatMemberDetails()
         open("bot-3", "s-audit-draft")
-        compose.openChatMemberDetails()
+        compose.openChatHistory()
         protectedDelete("s-audit-draft", "Conversation attachments will also be deleted")
     }
 
@@ -676,7 +676,7 @@ class SessionTabsUiTest {
                     item
                 }
                 val node = ring(id, ancestor)
-                if (container != "member-details" && state == SessionRingState.CompletedRead) {
+                if (state == SessionRingState.CompletedRead) {
                     node.assertDoesNotExist()
                     if (container == "session-tab-bar") {
                         compose.onNode(ancestor).assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, state.label(english)))
@@ -758,14 +758,14 @@ class SessionTabsUiTest {
             switchTheme(Language.en, Appearance.dark)
         }
 
-        compose.openChatMemberDetails()
+        compose.openChatHistory()
         assertRings("member-details", LinearDark, english = true)
         compose.onNode(row(unread, "member-details")).performScrollTo()
         screenshot("four-rings-details-dark")
         // Settings are outside the conversation screen: dismiss details before changing language.
         compose.closeChatMemberDetails()
         switchTheme(Language.zh, Appearance.light)
-        compose.openChatMemberDetails("详情")
+        compose.openChatHistory("详情")
         assertRings("member-details", LinearLight, english = false)
         compose.onNode(row(unread, "member-details")).performScrollTo()
         screenshot("four-rings-details-light")

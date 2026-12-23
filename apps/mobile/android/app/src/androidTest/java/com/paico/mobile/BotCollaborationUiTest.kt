@@ -109,11 +109,7 @@ class BotCollaborationUiTest {
         compose.onNodeWithTag("collaboration-c").performScrollTo().performClick()
         compose.waitUntil(10000) { model.viewedConversation == "s-5" && !model.busy }
         assertEquals("bot-1", model.book.sessions.single { it.id == "s-5" }.sourceBotId)
-        if (InstrumentationRegistry.getArguments().getString("viewport") == "tablet") {
-            compose.onNodeWithTag("tablet-member-details").performClick()
-        } else {
-            compose.onNodeWithText(t("详情", "Details")).performClick()
-        }
+        compose.openChatHistory(t("详情", "Details"))
         val source = model.memberName(model.workspace.bots.first { it.id == "bot-1" })
         compose.onAllNodesWithText(t("来自 $source", "From $source")).onFirst().assertIsDisplayed()
         capture("source")

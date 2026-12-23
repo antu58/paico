@@ -87,7 +87,7 @@ it("opens a multi-file picker, pastes and drops files, cancels drafts, sends onl
   expect(dialog.querySelector("[style]")).toBeNull();
   act(()=>dialog.dispatchEvent(new Event("cancel",{cancelable:true})));
   expect(document.querySelector("dialog")).toBeNull();
-  await act(async()=>[...host.querySelectorAll<HTMLButtonElement>(".bot-panel .tabs button")].find(b=>b.textContent==="历史会话")!.click());
+  await act(async()=>[...host.querySelectorAll<HTMLButtonElement>(".bot-panel .tabs button")].find(b=>b.textContent==="会话记录")!.click());
   await act(async()=>button("删除会话 架构与技术选型").click());
   const confirm=document.querySelector("dialog")!;
   expect(confirm.textContent).toContain("会话附件也将一并删除");

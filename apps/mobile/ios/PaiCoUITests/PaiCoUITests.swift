@@ -726,6 +726,7 @@ final class PaiCoUITests: XCTestCase {
             let scene = "ios-" + lang + "-" + theme
             screenshot(scene + "-chat")
             app.buttons["skiff-chat-member-details"].tap()
+            app.buttons.matching(NSPredicate(format: "label IN %@", ["会话记录", "Chat history"])).firstMatch.tap()
             let record = app.buttons["skiff-history-session-preview-channel"]
             XCTAssertTrue(record.waitForExistence(timeout: 8))
             XCTAssertTrue(record.label.contains("[\(label)] " + text), record.label)
@@ -839,6 +840,7 @@ final class PaiCoUITests: XCTestCase {
                 XCTAssertEqual(composer.value as? String, "Retain this text")
             }
             app.buttons["skiff-chat-member-details"].tap()
+            app.buttons.matching(NSPredicate(format: "label IN %@", ["会话记录", "Chat history"])).firstMatch.tap()
             let history = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "skiff-history-session-"))
             XCTAssertTrue(app.descendants(matching: .any)["skiff-member-details-tabs"].waitForExistence(timeout: 8))
             XCTAssertEqual(history.count, 1)
@@ -1584,7 +1586,7 @@ final class PaiCoUITests: XCTestCase {
                 app.buttons["skiff-connector-cancel"].tap()
                 showAdd()
             }
-            let history = app.buttons[zh ? "会话" : "Conversations"].firstMatch
+            let history = app.buttons[zh ? "会话记录" : "Chat history"].firstMatch
             history.tap()
             let record = app.buttons["skiff-history-session-preview-channel"]
             XCTAssertTrue(record.waitForExistence(timeout: 6))
@@ -1593,7 +1595,7 @@ final class PaiCoUITests: XCTestCase {
             XCTAssertTrue(close.waitForExistence(timeout: 6))
             close.tap()
             if app.alerts.firstMatch.exists { app.alerts.firstMatch.buttons[zh ? "关闭" : "Close"].tap() }
-            if !app.buttons[zh ? "会话" : "Conversations"].firstMatch.exists { details.tap() }
+            if !history.exists { details.tap(); history.tap() }
             XCTAssertTrue(record.waitForExistence(timeout: 8))
             XCTAssertTrue(record.label.contains(zh ? "已关闭" : "Closed"))
             screenshot("Closed connector history " + suffix)
@@ -1754,6 +1756,7 @@ final class PaiCoUITests: XCTestCase {
         XCTAssertFalse(app.buttons["skiff-sidebar-session-" + suffix].exists)
         screenshot("Tablet empty guide after closing last tab")
         app.buttons["skiff-chat-member-details"].tap()
+        app.buttons.matching(NSPredicate(format: "label IN %@", ["会话记录", "Chat history"])).firstMatch.tap()
         let history = app.buttons["skiff-history-session-" + suffix]
         XCTAssertTrue(history.waitForExistence(timeout: 8))
         history.tap()
@@ -1793,7 +1796,7 @@ final class PaiCoUITests: XCTestCase {
                 XCTAssertTrue(app.buttons["skiff-chat-member-details"].waitForExistence(timeout: 5))
             } else if mode == "large" {
                 XCTAssertFalse(app.buttons["cloud-override"].exists)
-                tap("会话")
+                tap("会话记录")
                 XCTAssertFalse(app.buttons["cloud-override"].exists)
                 tap("信息")
                 tap("skiff-add-connector")
@@ -1892,6 +1895,43 @@ final class PaiCoUITests: XCTestCase {
         XCTAssertFalse(app.buttons["skiff-member-row-preview-member"].exists)
     }
 
+    @MainActor func testPaiDetailsHistoryNavigation() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-sidebar-b2-sparse", "--preview-en", "--preview-dark"]
+        app.launch()
+        defer { app.terminate() }
+        let first = app.buttons["skiff-sidebar-session-pattern-review"]
+        if UIDevice.current.userInterfaceIdiom == .pad, !first.exists {
+            app.buttons["skiff-toggle-sidebar"].tap()
+        }
+        XCTAssertTrue(first.waitForExistence(timeout: 12))
+        first.tap()
+        let details = app.buttons["skiff-chat-member-details"]
+        let info = app.buttons["Information"].firstMatch
+        let history = app.buttons["Chat history"].firstMatch
+        let second = app.buttons["skiff-history-session-pattern-progress"]
+        details.tap()
+        XCTAssertTrue(info.isSelected)
+        XCTAssertTrue(app.buttons["skiff-member-avatar"].exists)
+        XCTAssertGreaterThanOrEqual(history.frame.height.rounded(), 44)
+        history.tap()
+        XCTAssertTrue(history.isSelected)
+        XCTAssertTrue(app.buttons["skiff-history-session-pattern-review"].isSelected)
+        XCTAssertGreaterThanOrEqual(second.frame.height, 44)
+        screenshot("Pai history")
+        info.tap()
+        XCTAssertFalse(second.exists)
+        history.tap()
+        second.tap()
+        XCTAssertTrue(second.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["skiff-chat-composer"].firstMatch.exists)
+        details.tap()
+        history.tap()
+        XCTAssertTrue(second.isSelected)
+        screenshot("Pai history after opening second chat")
+    }
+
     @MainActor func testHistoryDeleteRequiresConfirmationAfterReading() {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -1907,10 +1947,13 @@ final class PaiCoUITests: XCTestCase {
                 let details = app.buttons["skiff-chat-member-details"]
                 XCTAssertTrue(details.waitForExistence(timeout: 8))
                 details.tap()
-                let delete = app.buttons["skiff-history-delete-preview-recent"]
-                XCTAssertTrue(delete.waitForExistence(timeout: 8))
-                XCTAssertGreaterThanOrEqual(delete.frame.width, 44)
+                app.buttons.matching(NSPredicate(format: "label IN %@", ["会话记录", "Chat history"])).firstMatch.tap()
+                let row = app.buttons["skiff-history-session-preview-recent"]
+                XCTAssertTrue(row.waitForExistence(timeout: 8))
                 screenshot("history-\(language)-\(theme)")
+                row.press(forDuration: 0.8)
+                let delete = app.buttons[zh ? "删除会话" : "Delete conversation"].firstMatch
+                XCTAssertTrue(delete.waitForExistence(timeout: 5))
                 delete.tap()
                 let alert = app.alerts.firstMatch
                 XCTAssertTrue(alert.waitForExistence(timeout: 5))
@@ -1920,9 +1963,10 @@ final class PaiCoUITests: XCTestCase {
                 XCTAssertTrue(alert.buttons[zh ? "删除" : "Delete"].exists)
                 screenshot("confirm-\(language)-\(theme)")
                 alert.buttons[zh ? "取消" : "Cancel"].tap()
-                XCTAssertTrue(delete.exists)
-                let empty = app.buttons["skiff-history-delete-preview-history"]
-                empty.tap()
+                XCTAssertTrue(row.exists)
+                let empty = app.buttons["skiff-history-session-preview-history"]
+                empty.press(forDuration: 0.8)
+                delete.tap()
                 XCTAssertTrue(empty.waitForNonExistence(timeout: 5))
                 XCTAssertFalse(alert.exists)
                 app.terminate()
@@ -1978,9 +2022,10 @@ final class PaiCoUITests: XCTestCase {
                 XCTAssertFalse(app.buttons["skiff-tablet-tab-preview-recent"].exists)
                 app.buttons["skiff-sidebar-session-preview-recent"].tap()
                 app.buttons["skiff-chat-member-details"].tap()
+                app.buttons.matching(NSPredicate(format: "label IN %@", ["会话记录", "Chat history"])).firstMatch.tap()
                 let history = app.buttons["skiff-history-session-preview-history"]
                 XCTAssertTrue(history.waitForExistence(timeout: 8))
-                XCTAssertTrue(app.buttons["skiff-history-delete-preview-history"].exists)
+                XCTAssertFalse(app.buttons["skiff-history-delete-preview-history"].exists)
                 let plus = app.buttons["skiff-chat-new-conversation"]
                 let member = app.buttons["skiff-chat-member-details"]
                 let userMenu = app.buttons["skiff-tablet-user-menu"].firstMatch

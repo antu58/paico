@@ -53,9 +53,9 @@ class Stage2WorkspaceUiTest {
             val chat = model.book.sessions.single { it.id == "s-2" }
             chat.messages.first().card_status == "confirmed" && !chat.needsYou
         }
-        compose.openChatMemberDetails()
+        compose.openChatHistory()
         compose.onNodeWithTag("member-details").assertIsDisplayed()
-        compose.onNodeWithText("Conversations").assertIsSelected()
+        compose.onNodeWithText("Chat history").assertIsSelected()
         compose.onNode(hasText("Mobile planning") and hasAnyAncestor(hasTestTag("member-details"))).performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Archived design").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Info").performClick()
@@ -139,8 +139,9 @@ class Stage2WorkspaceUiTest {
             ready(model) { model.book.sessions.single { it.id == session }.messages.any { it.attachments.isNotEmpty() } }
             compose.onNodeWithContentDescription("Preview image photo.png").assertIsDisplayed().performClick()
             compose.onNodeWithContentDescription("Close image").assertIsDisplayed().performClick()
-            compose.openChatMemberDetails()
-            compose.onNodeWithTag("session-delete-$session").performScrollTo().performClick()
+            compose.openChatHistory()
+            compose.onNodeWithTag("session-actions-$session").performScrollTo().performClick()
+            compose.onNodeWithTag("session-delete-$session").performClick()
             compose.onNodeWithText("Conversation attachments will also be deleted.", substring = true).assertIsDisplayed()
             compose.onNodeWithText("Delete").performClick()
             ready(model) { model.book.sessions.none { it.id == session } }

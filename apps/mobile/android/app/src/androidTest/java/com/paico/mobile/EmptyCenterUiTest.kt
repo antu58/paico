@@ -90,14 +90,14 @@ class EmptyCenterUiTest {
                 assertEquals("Chat guide common axis", axis, bounds(it).center.x, 2f)
             }
             shot("chat-guide")
-            compose.openChatMemberDetails(t("详情", "Details"))
+            compose.openChatHistory(t("详情", "Details"))
             centered("member-history-empty", text(t("暂无会话", "No conversations")))
             if (wide) centered("chat-empty-guide", guide)
             shot("member-history")
             compose.onNodeWithText(t("信息", "Info")).performClick()
             tag("add-connector").performScrollTo().assertIsDisplayed()
             shot("member-info")
-            compose.onNodeWithText(t("会话", "Conversations")).performClick()
+            compose.onNodeWithText(t("会话记录", "Chat history")).performClick()
             compose.closeChatMemberDetails(t("收起", "Close"))
 
             route(Page.Skills)

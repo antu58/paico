@@ -1977,6 +1977,7 @@ button.local-file-card:focus-visible { outline: 2px solid var(--accent); outline
   gap: 20px;
 }
 .tabs > button:not(.panel-close) {
+  min-width: 44px;
   font-size: 13px;
   padding: 10px 3px 11px;
   color: var(--muted);
@@ -2933,12 +2934,14 @@ button.local-file-card:focus-visible { outline: 2px solid var(--accent); outline
 @keyframes session-ring-spin { to { transform: rotate(360deg); } }
 .session-row.unread .session-name, .session-row.unread .all-session-text strong { color: var(--text); font-weight: 650; }
 .session-tab.unread:not(.active) .session-tab-title { color: var(--text); font-weight: 500; }
-.all-sessions {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  padding-top: 8px;
-}
+.all-sessions { display: flex; flex-direction: column; padding-top: 8px; }
+.all-session-entry + .all-session-entry::before { content: ""; display: block; margin-inline: 10px; border-top: 1px solid var(--line); }
+.history-title { display: flex; gap: 6px; align-items: baseline; }
+.history-title strong { font-size: 14px; color: var(--text); font-weight: 500; }
+.history-title time { flex: none; margin-left: auto; color: var(--muted); font-size: 11px; font-weight: 400; }
+.phone-pai .all-sessions:not(:has(.sessions-empty)) { background: var(--profile-card); border-radius: 16px; padding: 4px; }
+.phone-pai .history-title strong { font-size: 15px; }
+.phone-pai .history-title time, .phone-pai .all-session-text small { font-size: 12px; }
 .panel-scroll:has(> .all-sessions > .sessions-empty) { padding-block: 0; }
 .all-sessions:has(> .sessions-empty) {
   min-height: 100%;
@@ -2948,6 +2951,7 @@ button.local-file-card:focus-visible { outline: 2px solid var(--accent); outline
 }
 .sessions-empty { text-align: center; padding: 12px 0; }
 .all-session-row {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 3px;
@@ -2956,18 +2960,21 @@ button.local-file-card:focus-visible { outline: 2px solid var(--accent); outline
   border-radius: 8px;
 }
 .all-session-row:hover, .all-session-row:focus-within { background: var(--hover); }
-.all-session-row.selected { background: var(--selection-bg); }
+.all-session-row.selected { background: color-mix(in srgb, var(--selection-bg) 55%, transparent); }
 .all-session-row.selected .session-row { color: var(--text); font-weight: 600; }
 .all-session-row .session-row:hover { background: transparent; }
 .all-session-row > .session-row {
+  min-height: 44px;
   padding: 8px 6px 8px 10px;
   gap: 10px;
 }
+.all-session-row > .session-row::after { content: ""; position: absolute; inset: 0; }
 .all-session-row > button:first-child {
   flex: 1;
   min-width: 0;
 }
 .all-session-text {
+  align-self: flex-start;
   display: flex;
   flex: 1;
   min-width: 0;
@@ -2987,11 +2994,13 @@ button.local-file-card:focus-visible { outline: 2px solid var(--accent); outline
   font-size: 11px;
 }
 .session-delete {
+  position: relative;
   flex-shrink: 0;
   color: var(--muted);
 }
-@media (hover: hover) {
-  .icon-button.session-delete:hover {
+@media (hover: hover) and (pointer: fine) and (min-width: 768px) {
+  .all-session-row:not(:hover, :focus-within) .session-delete { opacity: 0; pointer-events: none; }
+  .icon-button.session-delete:not([aria-expanded]):hover {
     color: var(--danger);
     background: color-mix(in srgb, var(--danger) 9%, transparent);
   }
@@ -3545,7 +3554,8 @@ dialog.device-terminal-dialog { width:min(860px,calc(100vw - 28px)); }
 .session-tab-select { display: flex; align-items: center; gap: 6px; min-width: 0; flex: auto; height: 100%; text-align: left; }
 
 /* Keep the completed state available to screen readers without marking every read tab. */
-.session-tab-select .session-status-ring.complete-read {
+.session-tab-select .session-status-ring.complete-read,
+.all-session-row .session-status-ring.complete-read {
   position: absolute;
   width: 1px;
   height: 1px;

@@ -5084,7 +5084,7 @@ final class PaiCoTests: XCTestCase {
                     .padding(16)
             }.background(LinearStyle.canvas)
         }
-        try await snapshot("Member conversations") { BotPanel(bot: bot, selectedSession: conversation.id, choose: { _ in }) }
+        try await snapshot("Member conversations") { BotPanel(bot: bot, selectedSession: conversation.id, choose: { _ in }, initialInformation: false) }
         try await snapshot("Member information") { MemberInformation(bot: bot) }
         for language in [Language.en, .zh] {
             preferences.language = language
@@ -6722,7 +6722,7 @@ final class PaiCoTests: XCTestCase {
                     try await show(Workbench(initialMemberInspector: true), style: style)
                     capture("chat with empty inspector", suffix: suffix)
                 }
-                try await show(NavigationStack { BotPanel(bot: bot, selectedSession: nil, choose: { _ in }) }, style: style)
+                try await show(NavigationStack { BotPanel(bot: bot, selectedSession: nil, choose: { _ in }, initialInformation: false) }, style: style)
                 capture("member history", suffix: suffix)
                 try await show(NavigationStack { BotPanel(bot: bot, selectedSession: nil, choose: { _ in }, initialInformation: true) }, style: style)
                 capture("member information", suffix: suffix)
@@ -6835,7 +6835,7 @@ final class PaiCoTests: XCTestCase {
                 XCTAssertEqual(app.activeConversation, attention.id)
                 capture("Phone Chat without Tabs - \(mode)")
                 try await show(NavigationStack {
-                    BotPanel(bot: second, selectedSession: completedRead, choose: { _ in })
+                    BotPanel(bot: second, selectedSession: completedRead, choose: { _ in }, initialInformation: false)
                         .navigationTitle(second.displayName(chinese: p.chinese)).navigationBarTitleDisplayMode(.inline)
                 }, style: style)
                 capture("Phone Member Inspector - \(mode)")

@@ -362,7 +362,7 @@ module.exports = async (page, options = {}) => {
       "确认删除会话",
       async () => {
         await botSetup();
-        await click(btn("历史会话", panel()));
+        await click(btn("会话记录", panel()));
         await click(btn("删除会话 派派协作 MVP 产品计划", panel()));
       },
     ],

@@ -122,7 +122,7 @@ async function openDetails(lang: "zh" | "en" = "zh") {
 }
 async function openHistory(lang: "zh" | "en" = "zh") {
   const panel = document.querySelector<HTMLElement>(".bot-panel") ?? await openDetails(lang);
-  await click([...panel.querySelectorAll<HTMLButtonElement>(".tabs button")].find(b => b.textContent === (lang === "zh" ? "历史会话" : "Chat history"))!);
+  await click([...panel.querySelectorAll<HTMLButtonElement>(".tabs button")].find(b => b.textContent === (lang === "zh" ? "会话记录" : "Chat history"))!);
   return panel;
 }
 function closeDetails() { return click(document.querySelector<HTMLButtonElement>(".bot-panel .panel-close")!); }
@@ -1558,7 +1558,7 @@ describe("workspace title bar", () => {
     expect(panel.querySelector(".panel-title, .bot-identity")).toBeNull();
     expect(panel.querySelector(".panel-close svg.lucide-x")).not.toBeNull();
     const [info, history] = panel.querySelectorAll<HTMLButtonElement>(".tabs button");
-    expect([info.textContent, history.textContent]).toEqual(["信息", "历史会话"]);
+    expect([info.textContent, history.textContent]).toEqual(["信息", "会话记录"]);
     expect(info.getAttribute("aria-pressed")).toBe("true");
     expect(history.getAttribute("aria-pressed")).toBe("false");
     const avatarRow = panel.querySelector(".member-avatar-field")!;
@@ -1581,6 +1581,7 @@ describe("workspace title bar", () => {
     expect(panel.querySelector(".memory-change")).toBeNull();
     expect(panel.querySelector("input,textarea")).toBeNull();
     expect(panel.textContent).not.toContain("基本信息");
+    expect(panel.querySelector(".host-memory")).toBeNull(); // Preview has no reader.
     expect(avatarRow.querySelector("select")).toBeNull();
     expect(panel.querySelector(".primary.full-width, button[type=submit]")).toBeNull();
     expect(panel.textContent).not.toContain("internal-only");
@@ -3010,6 +3011,35 @@ it("protects read history and local drafts and translates the entire delete dial
   await act(async () => root.render(<AllSessions lang="en" sessions={[{...session,unread_count:1,needs_you:true}]} select={vi.fn()} mutate={mutate}/>));
   expect(host.textContent).toContain("Mark as read");
   expect(host.textContent).toContain("Mark as resolved");
+});
+
+it("shows real history times and distinct summaries, opening the exact second chat", async () => {
+  const select = vi.fn();
+  const rows = ["A", "B", "C"].map((id, i) => ({
+    ...emptySession(id, "bot", id), last_message_at: new Date(Date.now()-i*hour).toISOString(),
+    last_message_preview: ["A", "Summary", ""][i],
+  }));
+  await act(async () => root.render(<AllSessions sessions={rows} selected="A" select={select} mutate={vi.fn()}/>));
+  const buttons = host.querySelectorAll<HTMLButtonElement>(".all-session-row .session-row");
+  expect(buttons[0].getAttribute("aria-current")).toBe("true");
+  expect([...host.querySelectorAll(".all-sessions time")].map(n=>n.getAttribute("datetime"))).toEqual(rows.map(s=>s.last_message_at));
+  expect([...host.querySelectorAll(".all-session-text small")].map(n=>n.textContent)).toEqual(["Summary"]);
+  await click(buttons[1]);
+  expect(select).toHaveBeenCalledWith("B");
+});
+
+it("keeps phone history actions separate from the row and confirms a nonempty deletion", async () => {
+  const select = vi.fn(), mutate = vi.fn();
+  const row = {...emptySession("history", "bot", "Review"), last_message_preview: "Ready"};
+  await act(async () => root.render(<AllSessions phone sessions={[row]} select={select} mutate={mutate}/>));
+  const action = titleButton("会话操作 Review");
+  expect(action.querySelector(".lucide-trash2")).toBeNull();
+  await click(action);
+  expect(action.getAttribute("aria-expanded")).toBe("true");
+  await click(document.querySelector<HTMLButtonElement>(".agent-menu .danger")!);
+  expect(document.querySelector("dialog.modal")?.textContent).toContain("确认删除会话");
+  expect(select).not.toHaveBeenCalled();
+  expect(mutate).not.toHaveBeenCalled();
 });
 
 it("stops a history delete click at the trash button instead of bubbling to row selection", async () => {

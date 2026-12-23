@@ -212,7 +212,6 @@ enum NewRecord: String, Identifiable {
 struct WorkspaceList: View {
     @EnvironmentObject private var p: Preferences
     @EnvironmentObject private var state: AppState
-    @Environment(\.dismiss) private var dismiss
     let area: Area
     var selected: String?
     var selectedSession: String?
@@ -409,13 +408,11 @@ struct WorkspaceList: View {
         let name = bot.displayName(chinese: p.chinese)
         let heading = HStack(spacing: SidebarGeometry.gap) {
             MemberAvatar(bot: bot, size: SidebarGeometry.avatarSize)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(name)
-                    .font(.subheadline)
-                    .foregroundStyle(SkiffTheme.paiHeading)
-                    .lineLimit(1)
-                if let hosts = state.hosts { HostOrigin(hosts: hosts, id: bot.id) }
-            }
+            Text(name)
+                .font(.subheadline)
+                .foregroundStyle(SkiffTheme.paiHeading)
+                .lineLimit(1)
+            if let hosts = state.hosts { PaiStatus(hosts: hosts, id: bot.id).layoutPriority(1) }
             Spacer(minLength: 0)
         }
         .frame(minHeight: SidebarGeometry.controlWidth)
@@ -1320,6 +1317,7 @@ private struct ConversationPreview: View {
     @EnvironmentObject private var state: AppState
     @EnvironmentObject private var p: Preferences
     let conversation: Conversation
+    var history = false
 
     var body: some View {
         if let input = state.draftInput(for: conversation.id), state.hasDraftText(input.value) {
@@ -1328,6 +1326,13 @@ private struct ConversationPreview: View {
                     .fontWeight(.regular)
                     .foregroundStyle(SkiffTheme.muted)
                     .lineLimit(1)
+            }
+        } else if history {
+            if let source = state.workspace.bots.first(where: { $0.id == conversation.source_bot_id }) {
+                Text(p.text("来自 ", "From ") + source.displayName(chinese: p.chinese))
+            } else if let preview = conversation.last_message_preview?.trimmingCharacters(in: .whitespacesAndNewlines),
+                      !preview.isEmpty, preview != conversation.displayTitle(chinese: p.chinese) {
+                Text(preview)
             }
         } else {
             Text(conversation.displayTitle(chinese: p.chinese))
@@ -1386,43 +1391,30 @@ struct SessionLabel: View {
     @EnvironmentObject private var p: Preferences
     var conversation: Conversation
     var selected = false
-    var compact = false
     var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            SessionStatusRing(conversation: conversation).padding(.top, compact ? 2 : 3)
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 5) {
-                    ConversationPreview(conversation: conversation)
-                        .font(.system(size: compact ? 13 : 14, weight: conversation.unread || selected ? .semibold : .regular))
-                        .foregroundStyle(selected || conversation.unread ? SkiffTheme.ink : SkiffTheme.inkMuted)
-                        .lineLimit(1)
-                    if let channel = conversation.channelLabel(p) {
-                        Text(channel)
-                            .font(.system(size: 10.5, weight: .medium))
-                            .foregroundStyle(SkiffTheme.muted)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 1.5)
-                            .background(SkiffTheme.hover, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
-                            .fixedSize()
-                    }
+        let title = conversation.displayTitle(chinese: p.chinese)
+        let date = conversation.lastMessageDate
+        let status = SidebarSessionStatus.resolve(conversation, collaborations: state.workspace.collaborations)
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                if status != .completedRead { SessionStatusRing(status: status) }
+                Text(title)
+                    .font(.subheadline.weight(conversation.unread || selected ? .semibold : .medium))
+                    .foregroundStyle(SkiffTheme.ink)
+                if let channel = conversation.channelLabel(p) {
+                    Text(channel).font(.caption2).foregroundStyle(SkiffTheme.muted)
                 }
-                if let source = state.workspace.bots.first(where: { $0.id == conversation.source_bot_id }) {
-                    Text(p.text("来自 ", "From ") + source.displayName(chinese: p.chinese))
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(SkiffTheme.muted)
-                        .lineLimit(1)
-                } else if !compact, let preview = conversation.last_message_preview, !preview.isEmpty {
-                    Text(preview)
-                        .font(.system(size: 12))
-                        .foregroundStyle(SkiffTheme.muted)
-                        .lineLimit(1)
+                Spacer(minLength: 0)
+                if date != .distantPast {
+                    Text(date, format: messageTimeStyle(date, today: .now, locale: p.locale))
+                        .font(.caption).foregroundStyle(SkiffTheme.muted)
+                        .layoutPriority(1)
                 }
             }
-            Spacer(minLength: 0)
+            ConversationPreview(conversation: conversation, history: true)
+                .font(.footnote).foregroundStyle(SkiffTheme.muted)
         }
-        .frame(minHeight: compact ? 28 : 38, alignment: .center)
-        .contentShape(Rectangle())
-        .accessibilityValue(conversation.unread ? p.text("未读", "Unread") : "")
+        .lineLimit(1)
     }
 }
 

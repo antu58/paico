@@ -19,6 +19,7 @@
 - 搜索消息、会话和任务。用完整编号（如 `t-001`）可查到已完成或已取消的任务。返回后保留筛选和阅读位置。
 - 在任务页新建任务、跟进同一会话里的多条任务，查看派派协作与设备动态，回原会话逐卡确认。重新打开任务后编号不变，设备执行可单独停止。
 - 在「设备 → 云电脑」查看个人云空间、启停智能体、设置默认项或管理 GitHub 授权。点智能体名称调整模型与思考强度。
+- 派派详情默认打开「信息」，显示工作电脑。在有权限且设备在线时，可点「长期记忆」查看。切到「会话记录」可打开指定会话。
 - 在派派详情「信息」查看和设置此派派的对话模型。点来源行可切换来源，模型支持调节时须选择一个思考档位再保存。
 - 账号级 MCP 服务与技能并列，无需云节点。手机从「我的 → 扩展」进入，平板宽屏从主导航进入。
 - 自动同步系统时区，已建定时任务保留原时区。
@@ -59,6 +60,10 @@ OUT=$(python3 tests/run.py --start) || exit 1
   -Pandroid.testInstrumentationRunnerArguments.class=com.paico.mobile.McpUiTest#retryEmptyLightChinese) || exit 1
 adb pull "/sdcard/Download/paico-tests/${OUT##*/}" "$OUT/android"
 ```
+
+### 派派详情
+
+按上面的隔离截图步骤在手机和平板分别运行 `HostFlowUiTest#chatIdentity`，平板传 `viewport=tablet`。用回环连接核对欢迎消息、在线状态、工作电脑、记忆入口和会话记录切换，截图在 `skiff-android-ux/`。断线撤权和离线拒收分别选 `HostAccessUiTest#privateRead`、`HostFlowUiTest#firstPaiThenMemoryAndDevices`。
 
 ### 搜索与空列表
 

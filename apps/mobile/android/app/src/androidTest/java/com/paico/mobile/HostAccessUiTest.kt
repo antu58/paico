@@ -201,13 +201,13 @@ class HostAccessUiTest {
                 if (visible) PaiHostMemory(en, sync, pai, endpoint, back = { visible = false })
             }
         }
-        text("宿主机离线，暂不可查看").assertIsDisplayed()
+        text("工作电脑离线，暂时无法查看记忆").assertIsDisplayed()
         compose.runOnIdle { assertEquals(0, reads); sync.update(true) }
         compose.runOnIdle { assertEquals(1, reads); sync.update(true, moved = true) }
         text("先写结论").assertIsDisplayed()
         compose.runOnIdle { gate.complete("stale host") }
         text("stale host").assertDoesNotExist()
-        text("来自 Home NAS").assertIsDisplayed()
+        text("来自 Home NAS").assertDoesNotExist()
         shot("memory")
         compose.runOnIdle { sync.connectionReady(false) }
         text("先写结论").assertDoesNotExist()
@@ -227,7 +227,7 @@ class HostAccessUiTest {
         compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
         text("new generation").assertDoesNotExist()
         compose.runOnIdle { sync.foreground(true); sync.update(false) }
-        text("Offline").assertIsDisplayed()
+        text("The computer is offline. Memory is unavailable.").assertIsDisplayed()
         shot("offline")
         compose.runOnIdle { sync.update(true) }
         text("new generation").assertIsDisplayed()

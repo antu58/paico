@@ -1,13 +1,19 @@
 package com.paico.mobile
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
@@ -86,9 +92,7 @@ internal fun HostFirst(model: AppModel, client: HostClient) {
 @Composable
 internal fun HostLabel(model: AppModel, id: String, modifier: Modifier = Modifier) {
     val sync = model.hosts?.sync ?: return
-    val known = sync.baseline ?: return
-    val pai = known.bots[id] ?: return
-    val device = known.nodes.getValue(pai.hostId).label(model)
+    if (sync.baseline?.bots?.containsKey(id) != true) return
     val live = sync.current?.bots?.get(id)
     val status = when {
         live == null -> model.t("确认中…", "Checking…")
@@ -96,8 +100,10 @@ internal fun HostLabel(model: AppModel, id: String, modifier: Modifier = Modifie
         !live.online -> model.t("在线，暂不可用", "Online, unavailable")
         else -> model.t("在线", "Online")
     }
-    Text(model.t("来自 $device · $status", "From $device · $status"), modifier, color = linear.secondary,
-        style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+        Box(Modifier.size(6.dp).background(if (live?.online == true) linear.success else linear.muted, CircleShape))
+        Text(status, color = linear.muted, style = MaterialTheme.typography.bodySmall)
+    }
 }
 
 @Composable
@@ -105,9 +111,18 @@ internal fun HostInfo(model: AppModel, client: HostClient, botId: String, memory
     val snapshot = client.sync.current ?: return
     val pai = snapshot.bots[botId] ?: return
     val host = snapshot.nodes.getValue(pai.hostId)
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(model.t("工作电脑", "Computer"))
+        Text(host.label(model), Modifier.weight(1f), color = linear.secondary, textAlign = TextAlign.End)
+    }
+    ProfileDivider()
     if (client.sync.memoryLease(botId, null) != null) {
-        LinearTextButton(memory, Modifier.heightIn(min = 48.dp).testTag("host-memory")) {
-            Text(model.t("长期记忆", "Long-term memory"))
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("host-memory")
+            .clickable(role = Role.Button, onClick = memory).padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Text(model.t("长期记忆", "Long-term memory"), Modifier.weight(1f))
+            LinearChevronRight()
         }
         ProfileDivider()
     }

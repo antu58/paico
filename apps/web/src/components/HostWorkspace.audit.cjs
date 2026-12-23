@@ -386,7 +386,11 @@ async function audit(origin,electron) {
     state.onboarding.stage="complete";state.onboarding.can_create_first=false;
     state.onboarding.first_bot_id=bot;state.bots=[{...v.bot.body,host_node_id:"srv-2",host_epoch:2}];
     emit("node.updated");
-    await page.locator(".host-chat-heading").getByText(/Home Server/).waitFor();
+    if(!await page.locator(".host-profile").count())await page.locator('button[aria-label*="派派详情"]').first().click();
+    await page.locator(".host-profile").getByText("Home Server").waitFor();
+    await page.locator(".host-profile").getByText("工作电脑").waitFor();
+    assert.equal(await page.locator(".host-chat-heading,.sidebar-pai-main").getByText(/Home Server/).count(),0);
+    await page.keyboard.press("Escape");
     await page.locator('.rail button[aria-label="设备"]').click();
     await visible(".device-node-card");
     assert.equal(await page.locator(".device-sidebar .host-action-row").count(),0);

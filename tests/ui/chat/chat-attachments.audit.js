@@ -66,8 +66,11 @@ module.exports = async (page) => {
     // IndexedDB retains image bytes across reload, not just the React memory.
     await page.reload();await page.waitForFunction(()=>document.querySelector(".user-message .attachment-image img")?.naturalWidth===640);
     if(!(await page.locator(".bot-panel").isVisible()))await button(width>=768?"展开派派详情":"展开 派派详情").click();
-    await button("历史会话",page.locator(".bot-panel")).click();
-    await button("删除会话 "+session.title,page.locator(".bot-panel")).click();
+    await button("会话记录",page.locator(".bot-panel")).click();
+    if(width<768) {
+      await button("会话操作 "+session.title,page.locator(".bot-panel")).click();
+      await button("删除会话").click();
+    } else await button("删除会话 "+session.title,page.locator(".bot-panel")).click();
     const confirm=page.locator("dialog[open]").last();await confirm.waitFor();
     await boundary(confirm);await shot("delete-confirm");await button("确认删除",confirm).click();
     await page.waitForFunction(id=>!JSON.parse(localStorage.getItem("skiff.preview.v2")).sessions.some(s=>s.session_id===id),selected);

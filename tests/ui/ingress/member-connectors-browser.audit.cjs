@@ -142,7 +142,7 @@ async function auditPage(page, {width, theme, lang, out, platform = "chrome"}) {
   }
   async function historyRow(channel) {
     await openPanel();
-    await button(panel,t("历史会话","Chat history")).click();
+    await button(panel,t("会话记录","Chat history")).click();
     return panel.locator(".all-session-row .session-row").filter({
       has:page.getByText(channel,{exact:true}),
     });

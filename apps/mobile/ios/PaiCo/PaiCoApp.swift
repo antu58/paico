@@ -1447,6 +1447,7 @@ struct TabletChatWorkspace: View {
                         BotPanel(bot: bot, selectedSession: tabs.active?.sessionID, choose: { id in
                             state.revealConversation(id)
                             tabs.open(SessionTab(botID: bot.id, sessionID: id))
+                            memberInspector = false
                         })
                         .id(bot.id)
                     }
