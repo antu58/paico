@@ -99,7 +99,7 @@ function fixture(card, lang, live, scenario) {
     if (live) session.messages = [live.message];
     if (switched) session.messages[0].resource_card = {...card,items:[{...file,name:"second.txt"}]};
     if (path === "/api/me") return json({subject:"fixture",user_id:switched?"second":"fixture"});
-    if (path === "/api/v1/workspace" || path === "/api/v1/workspace/delta") return json({...workspace,cursor:"1",projects:[],groups:[],skills:[],items:[],workers:[],connectors:[],schedules:[],notifications:[],sessions:[session]});
+    if (path === "/api/v1/workspace" || path === "/api/v1/workspace/delta") return json({...workspace,cursor:"1",tasks:[],skills:[],workers:[],connectors:[],schedules:[],notifications:[],sessions:[session]});
     if (path === "/api/v1/workspace/streams") return json({streams:[]});
     if (path === "/notifications/stream") {
       clients.add(res);

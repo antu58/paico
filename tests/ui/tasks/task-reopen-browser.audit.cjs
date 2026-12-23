@@ -19,11 +19,14 @@ async function audit(page,platform,theme,lang,width,height){
   await page.locator("[data-auth-state=signed-in]").waitFor();
   await page.locator(`html[data-theme=${theme}]`).waitFor();
   assert.deepEqual(await page.evaluate(()=>[innerWidth,innerHeight]),[width,height]);
-  if(width<768) await page.locator(".mobile-nav button").last().click();
-  await page.locator(width<768?".profile-page":".rail").getByRole("button",{name:t("项目","Projects"),exact:true}).click();
-  const grid=page.locator(".projects-grid"),project=grid.locator(".project-card").filter({has:page.getByRole("button",{name:"PaiCo Web",exact:true})});
-  const drawer=page.locator(".project-drawer"),card=(scope,id)=>scope.locator(`[data-task-id="${id}"]`);
-  const history=scope=>scope.getByRole("button",{name:t("历史任务","Past tasks"),exact:true});
+  const tasks=page.locator(width<768?".mobile-nav":".rail").getByRole("button",{name:t("任务","Tasks"),exact:true});
+  await tasks.click();
+  const list=page.locator(".workspace-tasks"),card=(scope,id)=>scope.locator(`[data-task-id="${id}"]`);
+  const filter=async(key,name)=>{
+    const select=list.locator(".task-filter-menu select");
+    if(await select.isVisible()) await select.selectOption(key);
+    else await list.getByRole("button",{name,exact:true}).click();
+  };
   const menu=async(scope,id)=>{
     await card(scope,id).locator(".task-more").click();
     const actions=page.locator(".task-action-menu");await actions.waitFor();
@@ -38,41 +41,44 @@ async function audit(page,platform,theme,lang,width,height){
   };
   const shot=name=>page.screenshot({path:join(out,`${prefix}-${name}.png`),animations:"disabled"});
   const done="task-preview-history",canceled="task-preview-release";
-  assert.equal(await history(project).count(),0);
-  await project.click();
-  await history(drawer).click();
-  await status(drawer,done,"done");
-  let actions=await menu(drawer,done);assert.equal(await actions.locator("button").count(),1);
+  assert.equal(await card(list,done).count(),0);
+  await filter("done",t("已完成","Done"));
+  await status(list,done,"done");
+  let actions=await menu(list,done);assert.equal(await actions.locator("button").count(),2);
   await shot("01-done-menu");
   await reopen(actions).click();
-  await status(drawer,done,"doing");
-  await drawer.locator(".project-drawer-meta > button:last-child").click();
-  await project.getByRole("button",{name:"PaiCo Web",exact:true}).click();
-  await drawer.waitFor();
-  await status(drawer,done,"doing");
-  // Active tasks also support changing their project.
-  actions=await menu(drawer,canceled);assert.equal(await actions.locator("button").count(),4);assert.equal(await reopen(actions).count(),0);
+  await card(list,done).waitFor({state:"hidden"});
+  await filter("active",t("未完成","Open"));
+  await status(list,done,"doing");
+  await page.reload();await tasks.click();
+  await status(list,done,"doing");
+  actions=await menu(list,canceled);assert.equal(await actions.locator("button").count(),4);assert.equal(await reopen(actions).count(),0);
   await actions.getByRole("button",{name:t("取消任务","Cancel task"),exact:true}).click();
   await page.locator("dialog.modal[open]").getByRole("button",{name:t("取消任务","Cancel task"),exact:true}).click();
-  await card(drawer,canceled).waitFor({state:"hidden"});
-  await history(drawer).click();
-  await status(drawer,canceled,"canceled");
+  await card(list,canceled).waitFor({state:"hidden"});
+  await filter("canceled",t("已取消","Canceled"));
+  await status(list,canceled,"canceled");
   async function details() {
-    await card(drawer,canceled).locator(".structured-task-link").click();
+    await card(list,canceled).locator(".structured-task-link").click();
     const content=await page.locator(".task-detail").evaluate(el=>[el.querySelector("p")?.textContent,el.querySelector(".task-timeline")?.textContent]);
     await page.locator(".task-detail header .icon-button").last().click();
     return content;
   }
   const previous=await details();
-  actions=await menu(drawer,canceled);assert.equal(await actions.locator("button").count(),1);
+  actions=await menu(list,canceled);assert.equal(await actions.locator("button").count(),2);
   await shot("02-canceled-menu");
   await reopen(actions).click();
-  await status(drawer,canceled,"doing");
+  await card(list,canceled).waitFor({state:"hidden"});
+  await filter("active",t("未完成","Open"));
+  await status(list,canceled,"doing");
   assert.deepEqual(await details(),previous);
-  await card(drawer,canceled).scrollIntoViewIfNeeded();
+  await card(list,canceled).scrollIntoViewIfNeeded();
   await shot("03-reopened");
-  assert.equal(await card(project,canceled).count(),0);
-  assert.ok((await project.locator(".project-summary").innerText()).includes(t("进行中","In Progress")));
+  await status(list,done,"doing");
+  const state=await page.evaluate(()=>JSON.parse(localStorage.getItem("skiff.preview.v2")));
+  assert.deepEqual(state.task_history,[]);
+  for(const id of [done,canceled]) assert.equal(state.tasks.find(task=>task.id===id).epoch,2);
+  assert.equal(state.workers.find(w=>w.worker_id==="worker-stage2").status,"running");
   assert.deepEqual(errors,[]);
   results.push({platform,theme,lang,width,height,ok:true});console.log("PASS",prefix);
 }

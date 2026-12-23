@@ -14,14 +14,10 @@ it("rebuilds mixed Bot details before restore, optimistic reconciliation and pre
   const seed = previewSeed();
   const original = seed.bots[0];
   seed.bots[0] = {...original,...injected};
-  Object.assign(seed.projects[0],injected);
-  Object.assign(seed.groups[0],injected);
   expect(cleanBot(seed.bots[0])).toEqual(original);
   const restored = reconcileWorkspace(null,seed);
   expect(reconcileWorkspace(restored,seed)).toBe(restored);
   expect(restored.sessions).toBe(seed.sessions);
-  expect(restored.projects).toEqual(previewSeed().projects);
-  expect(restored.groups).toEqual(previewSeed().groups);
   const data = new Map([["skiff.preview.v2",JSON.stringify({...seed,preview_format:3,cursor:marker,raw:marker,memory:marker})],["draft","keep"]]);
   const preview = createPreviewApi({getItem:key=>data.get(key)??null,setItem:(k,v)=>data.set(k,v)},0);
   for (const state of [await preview.load(),await preview.load()]) {
@@ -33,13 +29,12 @@ it("rebuilds mixed Bot details before restore, optimistic reconciliation and pre
   expect(JSON.stringify(memoryStatusPayload({...injected,summary:marker,status:"saved",count:1}))).not.toContain(marker);
 });
 
-it("expires retired project prompts on disk while preserving pending task decisions",async()=>{
+it("keeps resolved prompts separate from pending task decisions",async()=>{
   const seed = previewSeed(), [first,second]=seed.sessions;
-  const old={message_id:"old",role:"assistant" as const,content:"History",created_at:first.updated_at,
-    question_card:{kind:"project-relation",description:marker}};
-  const current={...old,message_id:"decision",question_card:{kind:"item-decision",task_id:"task",activity_id:"activity",version:1}};
+  const old={message_id:"old",role:"assistant" as const,content:"History",created_at:first.updated_at,card_status:"expired" as const};
+  const current={...old,card_status:undefined,message_id:"decision",question_card:{kind:"item-decision",task_id:"task",activity_id:"activity",version:1}};
   first.messages=[old]; second.messages=[old,current];
-  first.needs_you=second.needs_you=true;
+  first.needs_you=false; second.needs_you=true;
   const data=new Map([["skiff.preview.v2",JSON.stringify({...seed,preview_format:3})]]);
   const api=createPreviewApi({getItem:key=>data.get(key)??null,setItem:(key,value)=>data.set(key,value)},0);
   const restored=await api.load();
@@ -53,7 +48,7 @@ it("expires retired project prompts on disk while preserving pending task decisi
 it("drops injected fields in full, partial and missing-domain responses and preserves conversation history", async () => {
   const auth = JSON.stringify({token:"fixture",email:"fixture@test",expiresAt:Date.now()+900_000});
   vi.stubGlobal("sessionStorage",{getItem:(k:string)=>k==="skiff.auth.session"?auth:null});
-  const bot = {id:"member",name:"Member",...injected};
+  const bot = {id:"member",kind:"member",name:"Member",...injected};
   const responses = [
     {cursor:"first",bots:[bot],sessions:[{id:"s",bot_id:bot.id,messages:[{id:"m",role:"user",content:"keep"}]}]},
     {cursor:"second",bots:[bot]}, {cursor:"third"},

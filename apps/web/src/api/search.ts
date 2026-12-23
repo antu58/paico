@@ -1,6 +1,6 @@
 import type { ConnectorKind } from "./types";
 
-export const searchGroups = ["messages", "sessions", "projects"] as const;
+export const searchGroups = ["messages", "sessions", "tasks"] as const;
 export type SearchGroup = typeof searchGroups[number];
 export type SearchScope = "all" | SearchGroup;
 export type SearchConnector = "manual" | ConnectorKind;
@@ -15,21 +15,21 @@ export type SearchRange = {start: number; end: number};
 type SearchChat = {session_id: string; bot_id: string; bot_name: string; connector_kind: ConnectorKind | null; closed_at: string | null};
 export type SearchMessage = SearchChat & {message_id: string; session_title: string; role: "user" | "assistant"; snippet: string; highlights: SearchRange[]; created_at: string};
 export type SearchSession = SearchChat & {title: string; last_message_preview: string; last_message_at: string; highlights: SearchRange[]};
-export type SearchProject = {kind: "project" | "group"; id: string; code: string; name: string; description: string; matched_field: "task_code" | "code" | "name" | "description" | "context_note"; snippet: string; highlights: SearchRange[]; updated_at: string};
+export type SearchTask = {id: string; code: string; title: string; status: import("./models").TaskStatus; bot_id: string; session_id: string; matched_field: "code" | "title" | "description" | "summary"; snippet: string; highlights: SearchRange[]; updated_at: string};
 export type SearchResult = {
   query: string;
   terms: string[];
   scope: SearchScope;
   messages: SearchMessage[];
   sessions: SearchSession[];
-  projects: SearchProject[];
+  tasks: SearchTask[];
   counts: Record<SearchGroup, number>;
   has_more: Record<SearchGroup, boolean>;
 };
 export type SearchHit =
   | {group: "messages"; item: SearchMessage}
   | {group: "sessions"; item: SearchSession}
-  | {group: "projects"; item: SearchProject};
+  | {group: "tasks"; item: SearchTask};
 
 export function trimSearch(text: string) {
   return text.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, "");

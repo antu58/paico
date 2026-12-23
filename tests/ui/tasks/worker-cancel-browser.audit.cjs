@@ -57,8 +57,6 @@ async function run() {
           session.needs_you=false;
           session.last_message_at=new Date().toISOString();
           session.messages[1].card_status="confirmed";
-          session.messages[1].workers=[{id,status:"queued"}];
-          session.messages.push({message_id:"fixture-running",role:"assistant",content:" \n ",created_at:new Date().toISOString(),worker_ids:["fixture-running"]});
           session.messages.push({message_id:"fixture-reply",role:"assistant",content:lang==="zh"?"我会在摘要中标出待确认事项。":"I'll flag the open questions in the summary.",created_at:new Date().toISOString()});
           state.workers.push({...worker,worker_id:"fixture-running",status:"running",title:lang==="zh"?"生成摘要":"Prepare summary"});
           localStorage.setItem("skiff.preview.v2",JSON.stringify(state));
@@ -74,7 +72,7 @@ async function run() {
         await target.click();
         const cards=page.locator(".worker-card");
         await cards.nth(1).waitFor();
-        const pure=page.locator('.assistant-message[data-message-id="fixture-running"]');
+        const pure=page.locator(".assistant-message#message-fixture-running");
         assert.equal(await pure.locator(".markdown").count(),0);
         assert.equal(await pure.locator(".message-author").innerText(),t("开发派派","Dev Pai"));
         assert.equal(await pure.locator(":scope > .avatar").count(),1);

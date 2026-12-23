@@ -8,29 +8,34 @@ const { resolveDesktopTestUserData, assertDesktopUserData } = require("../../../
 
 const origin = process.env.SKIFF_QA_URL || "http://127.0.0.1:39762/";
 const archive = process.env.SKIFF_QA_DIR;
-const target = ".bot-workspace[data-session-id=session-project-release]";
-const worker = ".project-task-card[data-worker-id=worker-web]";
+const target = ".bot-workspace[data-session-id=session-release]";
 
 async function seed(page, lang, theme, mode) {
   await page.evaluate(async ({ lang, theme, mode }) => {
-    const { previewProjectTasks } = await import("/src/api/seed.ts");
+    const { previewWorkerActivity } = await import("/src/api/seed.ts");
     localStorage.setItem("skiff.language", lang);
     localStorage.setItem("skiff.theme", theme);
-    localStorage.setItem("skiff.preview.v2", JSON.stringify(previewProjectTasks(lang, mode)));
+    const state=previewWorkerActivity(lang, mode);
+    const { previewStage2 } = await import("/src/api/preview.ts");
+    const task=previewStage2(lang).tasks[0];
+    state.tasks=[{...task,session_id:state.sessions[0].session_id,activities:state.workers.map(w=>({
+      ...task.activities[0],id:w.worker_id,activity_id:w.worker_id,status:w.status,
+      session_id:w.session_id,action_title:w.title,summary:w.detail
+    }))}];
+    localStorage.setItem("skiff.preview.v2", JSON.stringify(state));
   }, { lang, theme, mode });
   await page.reload();
   await page.locator("[data-auth-state=signed-in]").waitFor();
   assert.equal(await page.locator("html").getAttribute("data-theme"), theme);
 }
 
-async function projects(page, lang) {
+async function tasks(page, lang) {
   const mobile = page.locator(".mobile-nav");
   const phone = await mobile.isVisible();
-  if (phone) await mobile.getByRole("button",{name:lang==="zh"?"我的":"Me",exact:true}).click();
-  await page.locator(phone?".profile-page":".rail").getByRole("button", {
-    name: lang === "zh" ? "项目" : "Projects", exact: true,
+  await page.locator(phone?".mobile-nav":".rail").getByRole("button", {
+    name: lang === "zh" ? "任务" : "Tasks", exact: true,
   }).click();
-  await page.locator(".projects-grid").waitFor();
+  await page.locator(".workspace-tasks").waitFor();
 }
 
 async function frame(locator) {
@@ -79,25 +84,21 @@ async function flow(page, platform, lang, theme, width) {
   }
   try {
     await seed(page, lang, theme, "dual");
-    await projects(page, lang);
-    const grid = page.locator(".projects-grid");
-    const card = grid.locator(".project-card").filter({ hasText: "PaiCo Web" });
-    const subset = await card.locator(".project-task-card").count();
-    assert.equal(subset, 0);
-    const emptyProject = grid.locator(".project-card").filter({ hasText: "PaiCo Server" });
-    assert.equal(await emptyProject.locator(".project-active-tasks").count(), 0);
-    assert.equal((await frame(emptyProject)).height,(await frame(card)).height);
-    await inside(page, card.locator(".project-summary"));
-    await capture("project-list");
-    await card.locator(".project-card-open").click();
-    const drawer = page.locator(".project-drawer");
-    await drawer.waitFor();
-    const detailCount = await drawer.locator(".project-task-card").count();
-    assert.equal(detailCount, 3);
-    assert.equal(await drawer.locator(".project-task-card[data-status=queued]").evaluate(el => el.tagName), "DIV");
-    await inside(page, drawer.locator(worker));
-    await capture("project-detail");
-    await drawer.locator(worker).click();
+    await tasks(page, lang);
+    const card = page.locator('.structured-task[data-task-code="T-001"]');
+    const link = card.locator(".structured-task-link");
+    await inside(page,link);
+    assert.equal(await card.locator(".task-timeline").count(),0);
+    await capture("task-list");
+    await link.click();
+    const rows=page.locator(".task-detail .task-timeline li");
+    await rows.last().waitFor();
+    assert.equal(await rows.count(),4);
+    assert.equal(await rows.last().locator(".timeline-row").evaluate(el=>el.tagName),"DIV");
+    const source=rows.nth(1).locator("button.timeline-row");
+    await inside(page,source);
+    await capture("task-detail");
+    await source.click();
     await page.locator(target).waitFor();
     const collaboration = page.locator('[data-message-id="release-collaboration"]');
     const forward = page.locator('[data-message-id="release-forward"]');
@@ -106,7 +107,7 @@ async function flow(page, platform, lang, theme, width) {
       assert.ok((await message.locator(".message-source").innerText()).trim().length > 0);
     }
     assert.equal(await collaboration.getByRole("button").count(), 0);
-    assert.equal(await collaboration.locator(".message-source").innerText(), lang === "zh" ? "来自 项目经理" : "From Project lead");
+    assert.equal(await collaboration.locator(".message-source").innerText(), lang === "zh" ? "来自 负责人" : "From Lead");
     assert.equal(await forward.locator(".message-source").innerText(), lang === "zh" ? "来自飞书" : "From Feishu");
     assert.equal(await forward.getByRole("button", { name: lang === "zh" ? "引导" : "Steer", exact: true }).count(), 1);
     assert.equal(await forward.getByRole("button", { name: lang === "zh" ? "取消排队" : "Cancel queued message", exact: true }).count(), 1);
@@ -120,9 +121,9 @@ async function flow(page, platform, lang, theme, width) {
     await panel.locator(".runtime-stop").first().waitFor();
     await capture("running");
     await seed(page, lang, theme, "single");
-    await projects(page, lang);
-    await card.locator(".project-card-open").click();
-    await drawer.locator(worker).click();
+    await tasks(page, lang);
+    await link.click();
+    await source.click();
     await page.locator(target).waitFor();
     await checkPills(page);
     await capture("conversation-single");

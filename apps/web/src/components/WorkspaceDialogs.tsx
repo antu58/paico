@@ -14,7 +14,7 @@ import type { LanguagePreference, ResolvedTheme } from "../preferences";
 import { defaultPhoneRegion, phoneIdentifier, type PhoneInput } from "../api/phoneNumber";
 import { PhoneNumberField } from "./PhoneNumberField";
 
-export type Creation = "bot" | "project" | "group" | "skill";
+export type Creation = "bot" | "skill";
 export type SimpleCreation = "bot" | "skill";
 type Lang = "zh" | "en";
 

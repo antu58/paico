@@ -12,7 +12,6 @@ type Intent = {
   local_files: LocalFileRef[];
   agent_id: string;
   dispatch?: boolean;
-  project_id?: string;
   delivery: "queue" | "interrupt" | "enqueue";
 };
 export type LocalTurn = Intent & {

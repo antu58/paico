@@ -1,14 +1,14 @@
-import { cleanWorkspace, retiredProjectCard } from "./workspaceSync";
+import { cleanWorkspace } from "./workspaceSync";
 import { memoryStatusPayload } from "./memorySaveStatus";
 import { previewDeviceTools } from "./deviceTools";
 import { previewSearch } from "./previewSearch";
-import { nodeDisplayName, nodeNameForId, aliasValidationError } from "./nodeNames";
+import { nodeDisplayName, aliasValidationError } from "./nodeNames";
 import { RemoteRequestError } from "./remote";
 import { memberDisplayName } from "./memberNames";
 import { hasPendingCard, needsAttention } from "./attention";
 import { isUploadComputer } from "./deviceFiles";
 import { publicWorkspace } from "./publicWorkspace";
-import { type Action, type Bot, type ProjectTask, type ProjectActivity, type Collaboration, type Attachment, type AttachmentContext, type SkiffApi, type Session, type Skill, type RecommendedSkill, type Workspace, type Message, type ActiveChatStream, type SendMessage, isWorkerCancellation, type Agent, type AgentKind, type ScheduledTask, type UserProfile, maxLocalFiles, now, uid } from "./models";
+import { type Action, type Bot, type Task, type TaskActivity, type Collaboration, type Attachment, type AttachmentContext, type SkiffApi, type Session, type Skill, type RecommendedSkill, type Workspace, type Message, type ActiveChatStream, type SendMessage, isWorkerCancellation, type Agent, type AgentKind, type ScheduledTask, type UserProfile, maxLocalFiles, now, uid } from "./models";
 import { sha256 as hashSha256 } from "@noble/hashes/sha256";
 import { bytesToHex } from "@noble/hashes/utils";
 import {
@@ -29,7 +29,7 @@ import {previewAgentProbes, supportedAgents} from "./agentModels";
 import { previewSeed, previewRecommendedSkills, previewReferenceContent, nextPreviewRun } from "./seed";
 import { canHideEmptyChat, decisionRef, emptySession, isActiveWorker, matchesDecision, matchesWorkspaceAction, sessionWorkers } from "./sessions";
 import type { WorkspaceEvent } from "./notifications";
-import { executionIntent, previewCreateProject, previewGroup, previewRoute, memberSummary } from "./bootstrap";
+import { executionIntent, previewRoute, memberSummary } from "./bootstrap";
 import { currentLanguage } from "../preferences";
 import { migratePreviewConnectors, previewConnectors } from "./previewConnectors";
 import { parsePaiCreationMessage } from "./paiCreation";
@@ -58,7 +58,6 @@ function previewPai(state: Workspace, description: string, lang: "zh" | "en"): B
     [/产品|product/i,"产品助手","Product Assistant","产品规划","product planning"],
     [/财务|记账|finance|accounting/i,"财务助手","Finance Assistant","财务整理","financial organization"],
     [/翻译|translation|translator/i,"翻译助手","Translation Assistant","翻译与语言沟通","translation"],
-    [/项目管理|project management/i,"项目助手","Project Assistant","项目管理","project management"],
   ];
   const role=roles.find(([pattern])=>pattern.test(description));
   const explicitName=description.match(/(?:名字(?:叫|为|是)?|名叫|命名为|取名(?:为)?|名称[：:]|\bnamed\b|\bcalled\b|\bname\s*:)[\s：:]*[「“"']([^」”"'\n]{1,30})[」”"']/i)?.[1]??
@@ -79,28 +78,10 @@ function previewPai(state: Workspace, description: string, lang: "zh" | "en"): B
     `I’m ${name}. I help with ${focus} and ${style?`work ${style[2]}.`:"keep you informed."}`;
   const soul=zh?`# 自我认知\n\n${summary}\n\n## 职责与协作风格\n\n${description}`:
     `# Self-identity\n\n${summary}\n\n## Responsibilities and collaboration style\n\n${description}`;
-  return {bot_id:uid("bot"),kind:"project",name,summary,soul,
+  return {bot_id:uid("bot"),kind:"member",name,summary,soul,
     avatar:unusedAvatar(state.bots.map(b=>b.avatar)),color:"teal",skill_ids:[]};
 }
 const taskCode = (n:number) => "T-"+String(n).padStart(3,"0");
-
-// Old local fixtures may store the same task in both project and workspace arrays.
-function restoreTaskCodes(state:PreviewWorkspace) {
-  const tasks=[...(state.tasks||[]),...state.projects.flatMap(p=>p.tasks||[]),...(state.closed_project_tasks||[])];
-  const codes=new Map<string,string>();
-  let next=state.task_code_next??1;
-  for(const row of tasks){
-    if(!row.code)continue;
-    codes.set(row.id,row.code);
-    next=Math.max(next,Number(row.code.slice(2))+1);
-  }
-  for(const row of tasks){
-    const id=row.id;
-    row.code=codes.get(id)??taskCode(next++);
-    codes.set(id,row.code);
-  }
-  state.task_code_next=next;
-}
 
 /** A fresh Preview shares the production task and confirmation contracts. */
 export function previewStage2(lang:"zh"|"en"):PreviewWorkspace {
@@ -108,54 +89,49 @@ export function previewStage2(lang:"zh"|"en"):PreviewWorkspace {
   const at="2026-12-06T08:30:00Z", session_id="session-workspace-stage2",bot_id="bot-orange";
   const node=s.nodes.find(n=>n.node_id==="node-mac")!;
   node.alias=t("研发 Mac","Dev Mac");
-  const task=(number:number,id:string,project_id:string,title:string,summary:string,status:ProjectTask["status"],activities:ProjectActivity[]=[]):ProjectTask=>({
-    id,code:taskCode(number),project_id,project_code:s.projects.find(p=>p.project_id===project_id)?.code,project_name:s.projects.find(p=>p.project_id===project_id)?.name,bot_id,bot_name:t("开发派派","Dev Pai"),session_id,session_title:t("发布与配置","Release & configuration"),
-    title,summary,description:"",status,activities:activities.map(a=>({...a,task_id:id,activity_id:a.id})),created_at:at,updated_at:at,closed_at:status==="done"?at:null
+  const task=(number:number,id:string,title:string,summary:string,status:Task["status"],activities:TaskActivity[]=[]):Task=>({
+    id,code:taskCode(number),version:1,epoch:1,bot_id,bot_name:t("开发派派","Dev Pai"),session_id,session_title:t("发布与配置","Release & configuration"),
+    title,summary,description:number===1||number===5?"😀飞书 Release 12小时："+title:"",status,activities:activities.map(a=>({...a,task_id:id,activity_id:a.id})),created_at:at,updated_at:at,closed_at:status==="done"?at:null
   });
-  const activity=(id:string,activity_type:ProjectActivity["activity_type"],summary:string,status:string,fields:Partial<ProjectActivity>={}):ProjectActivity=>
+  const activity=(id:string,activity_type:TaskActivity["activity_type"],summary:string,status:string,fields:Partial<TaskActivity>={}):TaskActivity=>
     ({id,activity_type,summary,status,bot_id,session_id,updated_at:at,...fields});
   const run=activity("worker-stage2","device_run",t("检查导航和响应式布局","Review navigation and responsive layouts"),"running",{node_id:node.node_id,node_name:node.name,node_alias:node.alias});
-  const webTasks=[
-    task(1,"task-preview-release","project-web",t("发布前界面验收","Release UI review"),t("已完成主要页面检查，正在验证深浅主题。","Main screens reviewed; checking both themes."),"doing",[
-      run,activity("activity-review","collaboration",t("正在复核交付范围","Reviewing release scope"),"running",{target_bot_id:"bot-web-manager",target_bot_name:t("项目经理","Project lead")})]),
-    task(2,"task-preview-config","project-web",t("更新共享文档技能","Update shared writing skill"),t("等待主人确认技能变更。","Waiting for approval of skill changes."),"needs-you",[
+  const summaryActivity=activity("activity-unlinked","collaboration",t("准备发布摘要","Preparing release summary"),"queued",{task_id:"task-preview-api",activity_id:"activity-unlinked",target_bot_id:"bot-server",target_bot_name:t("负责人","Lead")});
+  const tasks=[
+    task(1,"task-preview-release",t("发布前界面验收","Release UI review"),t("已完成主要页面检查，正在验证深浅主题。","Main screens reviewed; checking both themes."),"doing",[
+      run,activity("activity-review","collaboration",t("正在复核交付范围","Reviewing release scope"),"running",{target_bot_id:"bot-web-manager",target_bot_name:t("负责人","Lead")})]),
+    task(2,"task-preview-config",t("更新共享文档技能","Update shared writing skill"),t("等待主人确认技能变更。","Waiting for approval of skill changes."),"needs-you",[
       activity("workspace-stage2-update","needs_you","","needs-you")]),
-    task(3,"task-preview-docs","project-web",t("整理上线清单","Prepare rollout checklist"),t("汇总界面验收结果。","Collect UI review results."),"todo"),
-    task(6,"task-preview-plan","project-web",t("安排发布演练","Plan release test"),"","planned")
-  ];
-  const serverTasks=[task(4,"task-preview-api","project-server",t("核对任务接口","Review task endpoints"),t("等待接口验收资料。","Waiting for API acceptance notes."),"blocked"),
-    task(7,"task-preview-notes","project-server",t("准备变更说明","Draft change notes"),"","planned")];
-  const summaryActivity=activity("activity-unlinked","collaboration",t("准备发布摘要","Preparing release summary"),"queued",{task_id:"task-preview-api",activity_id:"activity-unlinked",target_bot_id:"bot-server",target_bot_name:t("项目经理","Project lead")});
-  serverTasks[0].activities.push(summaryActivity);
+    task(3,"task-preview-docs",t("整理上线清单","Prepare rollout checklist"),t("汇总界面验收结果。","Collect UI review results."),"todo"),
+    task(6,"task-preview-plan",t("安排发布演练","Plan release test"),"","planned"),
+    task(4,"task-preview-api",t("核对任务接口","Review task endpoints"),t("等待接口验收资料。","Waiting for API acceptance notes."),"blocked",[summaryActivity]),
+    task(7,"task-preview-notes",t("准备变更说明","Draft change notes"),"","planned")];
   const card=(id:string,action:"update_skill"|"delete_skill",target_id:string,name:string,members:string[]):Message=>({
     message_id:id,role:"assistant",content:"",created_at:at,question_card:{kind:"workspace-action",activity_id:id,task_id:action==="update_skill"?"task-preview-config":"task-preview-cleanup",workspace_action:{proposal_id:id,action,target_id,affected_members:members},
       title:t("确认工作台配置","Confirm workspace configuration"),description:`「${name}」`}});
   const skill=s.skills.find(v=>v.skill_id==="skill-docs")!;
   const review=s.skills.find(v=>v.skill_id==="skill-review")!;
   skill.name=t("技术文档","Technical writing");review.name=t("代码审查","Code review");
-  const members=[t("研究员","Researcher"),t("项目经理","Project lead")];
-  s.bots=s.bots.map(b=>b.bot_id==="bot-web-manager"?{...b,name:t("项目经理","Project lead"),skill_ids:[...b.skill_ids,skill.skill_id]}:
-    b.bot_id==="bot-server"?{...b,name:t("项目经理","Project lead")}:b);
+  const members=[t("研究员","Researcher"),t("负责人","Lead")];
+  s.bots=s.bots.map(b=>b.bot_id==="bot-web-manager"?{...b,name:t("负责人","Lead"),skill_ids:[...b.skill_ids,skill.skill_id]}:
+    b.bot_id==="bot-server"?{...b,name:t("负责人","Lead")}:b);
   const session:Session={...emptySession(session_id,bot_id,t("发布与配置","Release & configuration")),needs_you:true,updated_at:at,last_message_at:at,
     messages:[{message_id:"workspace-stage2-request",role:"user",content:t("更新发布检查技能。","Update the release checklist skill."),created_at:at},
       card("workspace-stage2-update","update_skill",skill.skill_id,skill.name,members)]};
   const cancelSession:Session={...emptySession("session-workspace-stage2-cancel",bot_id,t("技能清理","Skill cleanup")),needs_you:true,updated_at:at,last_message_at:at,
     messages:[{message_id:"workspace-stage2-cancel-request",role:"user",content:t("移除不再使用的审查技能。","Remove the unused review skill."),created_at:at},card("workspace-stage2-delete","delete_skill",review.skill_id,review.name,[])]};
-  serverTasks.push({...task(8,"task-preview-cleanup","project-server",cancelSession.title,"","needs-you",[
+  tasks.push({...task(8,"task-preview-cleanup",cancelSession.title,"","needs-you",[
     activity("workspace-stage2-delete","needs_you","","needs-you",{session_id:cancelSession.session_id})]),session_id:cancelSession.session_id,session_title:cancelSession.title});
   const collaborations:Collaboration[]=[
-    {task_id:"task-preview-release",activity_id:"activity-review",id:"activity-review",kind:"ask",from_bot_id:bot_id,to_bot_id:"bot-web-manager",origin_session_id:session_id,target_session_id:"session-stage2-review",title:t("复核交付范围","Review release scope"),status:"running",progress_note:webTasks[0].activities[1].summary},
+    {task_id:"task-preview-release",activity_id:"activity-review",id:"activity-review",kind:"ask",from_bot_id:bot_id,to_bot_id:"bot-web-manager",origin_session_id:session_id,target_session_id:"session-stage2-review",title:t("复核交付范围","Review release scope"),status:"running",progress_note:tasks[0].activities[1].summary},
     {task_id:"task-preview-api",activity_id:"activity-unlinked",id:"activity-unlinked",kind:"delegate",from_bot_id:bot_id,to_bot_id:"bot-server",origin_session_id:session_id,target_session_id:"session-stage2-summary",title:summaryActivity.summary,status:"queued"}
   ];
   const collaborationSessions=collaborations.map(c=>({...emptySession(c.target_session_id,c.to_bot_id,c.title),collaboration_id:c.id,source_bot_id:bot_id,updated_at:at,last_message_at:at,last_message_preview:c.title}));
-  const ownerWorker={worker_id:run.id,session_id,task_id:webTasks[0].id,node_id:node.node_id,bot_id,title:webTasks[0].title,agent_id:"agent-mac-codex",status:"running" as const,progress:0,progress_known:false,detail:run.summary};
+  const ownerWorker={worker_id:run.id,session_id,task_id:tasks[0].id,node_id:node.node_id,bot_id,title:tasks[0].title,agent_id:"agent-mac-codex",status:"running" as const,progress:0,progress_known:false,detail:run.summary};
   const layoutWorker=activity("worker-web","device_run",t("梳理前端工作台结构","Review the workspace layout"),"running",{task_id:"task-preview-docs",activity_id:"worker-web",session_id:"session-launch",node_id:node.node_id,node_name:node.name,node_alias:node.alias});
-  webTasks[2].activities.push(layoutWorker);
-  return {...s,task_code_next:11,workers:[...s.workers,ownerWorker],sessions:[...s.sessions,session,cancelSession,...collaborationSessions],collaborations,tasks:[...webTasks,...serverTasks],
-    closed_project_tasks:[task(5,"task-preview-history","project-web",t("完成任务接口接入","Connect task endpoints"),t("接口和数据契约已验证。","API and data contracts verified."),"done")],
-    projects:s.projects.map(p=>({...p,archived_task_count:p.project_id==="project-web"?1:0,tasks:p.project_id==="project-web"?webTasks:p.project_id==="project-server"?serverTasks:[],
-      active_tasks:p.project_id==="project-web"?[...(p.active_tasks||[]),{worker_id:run.id,project_id:p.project_id,project_code:p.code!,project_name:p.name,bot_id,bot_name:webTasks[0].bot_name!,node_id:node.node_id,node_name:node.alias||node.name,session_id,session_title:session.title,title:webTasks[0].title,description:run.summary,status:"running",created_at:at,updated_at:at,started_at:at}]:p.active_tasks,
-      node_relations:p.project_id==="project-web"?[{project_id:p.project_id,node_id:node.node_id,node_name:node.alias||node.name,relation_description:t("界面开发与发布前视觉验收","UI development and pre-release visual review")}]:[]}))
+  tasks[2].activities.push(layoutWorker);
+  return {...s,task_code_next:11,workers:[...s.workers,ownerWorker],sessions:[...s.sessions,session,cancelSession,...collaborationSessions],collaborations,tasks,
+    task_history:[task(5,"task-preview-history",t("完成任务接口接入","Connect task endpoints"),t("接口和数据契约已验证。","API and data contracts verified."),"done")],
   };
 }
 export function reduceWorkspace(s: Workspace, a: Action, lang: "zh" | "en" = "zh"): Workspace {
@@ -165,11 +141,10 @@ export function reduceWorkspace(s: Workspace, a: Action, lang: "zh" | "en" = "zh
       throw Error(lang==="zh"?"该设备不支持配置智能体。":"Agent configuration is unavailable on this device.");
     return node;
   }
-  const openTasks=s.tasks??s.projects.flatMap(p=>p.tasks||[]);
+  const openTasks=s.tasks;
   if ((a.type==="session.delete" && openTasks.some(t=>t.session_id===a.session_id)) ||
-      (a.type==="bot.delete" && openTasks.some(t=>t.bot_id===a.bot_id)) ||
-      (a.type==="project.delete" && openTasks.some(t=>t.project_id===a.project_id)))
-    throw new RemoteRequestError("请先完成或取消仍在推进的项目任务",409);
+      (a.type==="bot.delete" && openTasks.some(t=>t.bot_id===a.bot_id)))
+    throw new RemoteRequestError("请先完成或取消仍在推进的任务",409);
   switch (a.type) {
     case "session.stop":
     case "session.queue.cancel":
@@ -233,8 +208,6 @@ export function reduceWorkspace(s: Workspace, a: Action, lang: "zh" | "en" = "zh
       if(s.workers.some(w=>w.bot_id===a.bot_id&&(w.status==="running"||w.status==="queued"||w.status==="waiting_user")))throw Error("ACTIVE_WORKERS_EXIST: 仍有任务正在执行，请等待完成或停止后再删除");
       return {...releasePreviewAttachments(s,{bot_id:a.bot_id}),bots:s.bots.filter(b=>b.bot_id!==a.bot_id),sessions:s.sessions.filter(x=>x.bot_id!==a.bot_id),workers:s.workers.filter(x=>x.bot_id!==a.bot_id),schedules:s.schedules.filter(t=>t.executor_bot_id!==a.bot_id).map(t=>t.creator_bot_id===a.bot_id?{...t,creator_bot_id:null}:t)};
     }
-    case "project.create":return previewCreateProject(s,a.data);
-    case "group.create":return previewGroup(s,a.data);
     case "session.create": return s; // Reserved by the API, not the durable reducer.
     case "session.close": {
       const session = s.sessions.find(row => row.session_id === a.session_id);
@@ -292,8 +265,11 @@ export function reduceWorkspace(s: Workspace, a: Action, lang: "zh" | "en" = "zh
     case "task.answer": {
       const session=s.sessions.find(x=>x.messages.some(m=>matchesDecision(m,a)&&m.question_card?.kind==="item-decision"&&m.question_card.version===a.expected_version));
       if (!session) throw new RemoteRequestError("Invalid decision reference",409);
-      const messages=session.messages.map(m=>m.message_id===a.activity_id?{...m,card_status:a.cancel?"canceled" as const:"confirmed" as const,question_card:{...m.question_card!,decision:a.decision}}:m);
-      return {...s,sessions:s.sessions.map(x=>x===session?{...x,messages,needs_you:needsAttention(messages)}:x)};
+      const messages=session.messages.map(m=>matchesDecision(m,a)?{...m,card_status:a.cancel?"canceled" as const:"confirmed" as const,question_card:{...m.question_card!,decision:a.decision}}:m);
+      const next={...s,sessions:s.sessions.map(x=>x===session?{...x,messages,needs_you:needsAttention(messages)}:x)};
+      return openTasks.some(t=>t.id===a.task_id)
+        ? reduceWorkspace(next,{type:a.cancel?"task.cancel":"task.complete",task_id:a.task_id,expected_version:a.expected_version},lang)
+        : next;
     }
     case "approval.answer": {
       const chat=s.sessions.find(x=>x.session_id===a.session_id);
@@ -301,8 +277,8 @@ export function reduceWorkspace(s: Workspace, a: Action, lang: "zh" | "en" = "zh
       if(!chat||!card||!(Date.parse(card.question_card?.expires_at??"")>Date.now()))throw new RemoteRequestError("Approval expired",409);
       const status=a.decision==="allow"?"allowed" as const:"denied" as const;
       const messages=chat.messages.map(m=>m===card?{...m,card_status:status}:m);
-      const update=(task:ProjectTask)=>task.id===a.task_id?{...task,activities:task.activities.map(act=>act.id===a.activity_id?{...act,status}:act)}:task;
-      return {...s,tasks:s.tasks?.map(update),projects:s.projects.map(p=>({...p,tasks:p.tasks?.map(update)})),sessions:s.sessions.map(x=>x===chat?{...chat,messages,needs_you:needsAttention(messages)}:x)};
+      const update=(task:Task)=>task.id===a.task_id?{...task,activities:task.activities.map(act=>act.id===a.activity_id?{...act,status}:act)}:task;
+      return {...s,tasks:s.tasks.map(update),sessions:s.sessions.map(x=>x===chat?{...chat,messages,needs_you:needsAttention(messages)}:x)};
     }
     case "workspace.action.answer": {
       const session=s.sessions.find(x=>x.session_id===a.session_id);
@@ -328,65 +304,49 @@ export function reduceWorkspace(s: Workspace, a: Action, lang: "zh" | "en" = "zh
       const messages=session.messages.map(m=>m===message?{...m,card_status:a.choice==="confirm"?"confirmed" as const:"canceled" as const}:m);
       return {...next,sessions:next.sessions.map(x=>x===session?{...session,messages,needs_you:needsAttention(messages),updated_at:now()}:x)};
     }
-    case "project.node.relation": {
-      const project=s.projects.find(p=>p.project_id===a.project_id),node=s.nodes.find(n=>n.node_id===a.node_id&&!n.ephemeral&&n.owned!==false);
-      if(!project||!node)throw new RemoteRequestError("Project or device not found",404);
-      if([...a.relation_description.trim()].length>200||/[\p{Cc}\p{Zl}\p{Zp}]/u.test(a.relation_description))throw new RemoteRequestError("Invalid device purpose",400);
-      const relation={project_id:project.project_id,node_id:node.node_id,node_name:nodeDisplayName(node,lang),relation_description:a.relation_description.trim()};
-      return {...s,projects:s.projects.map(p=>p===project?{...p,node_relations:upsert(p.node_relations||[],relation,"node_id")}:p)};
-    }
     case "task.create": {
-      const project=s.projects.find(p=>p.project_id===a.project_id);
-      if(a.project_id&&!project)throw new RemoteRequestError("Project not found",404);
       const title=a.title.trim(),description=a.description.trim(),at=now();
       if(!title||[...title].length>120||[...description].length>8000)throw new RemoteRequestError("Invalid task",400);
       const n=s.task_code_next??1;
-      const task:ProjectTask={id:uid("task"),code:taskCode(n),title,description,summary:"",project_id:a.project_id,
-        project_code:project?.code,project_name:project?.name,status:a.status??"planned",created_at:at,updated_at:at,closed_at:null,activities:[]};
-      return {...s,task_code_next:n+1,tasks:[task,...openTasks],projects:s.projects.map(p=>p!==project?p:{...p,
-        tasks:[task,...(p.tasks??openTasks.filter(t=>t.project_id===a.project_id))]})};
+      const task:Task={id:uid("task"),code:taskCode(n),title,description,summary:"",version:1,epoch:1,
+        status:a.status??"planned",created_at:at,updated_at:at,closed_at:null,activities:[]};
+      return {...s,task_code_next:n+1,tasks:[task,...openTasks]};
     }
     case "task.start":
     case "task.reopen": {
-      const history=(s as PreviewWorkspace).closed_project_tasks||[];
-      const task=s.projects.flatMap(p=>p.tasks||[]).find(t=>t.id===a.task_id)||s.tasks?.find(t=>t.id===a.task_id)||history.find(t=>t.id===a.task_id);
-      if(!task||task.project_id&&!s.projects.some(p=>p.project_id===task.project_id))throw new RemoteRequestError("Task not found",404);
-      if(a.type==="task.start"&&task.status!=="planned"&&task.status!=="doing")throw new RemoteRequestError("Task is not planned",409);
+      const history=(s as PreviewWorkspace).task_history||[];
+      const task=openTasks.find(t=>t.id===a.task_id)||history.find(t=>t.id===a.task_id);
+      if(!task)throw new RemoteRequestError("Task not found",404);
+      if(a.expected_version!==undefined&&task.version!==a.expected_version)throw new RemoteRequestError("Task changed",409);
+      if(a.type==="task.reopen"&&!["done","canceled","doing"].includes(task.status))throw new RemoteRequestError("Task is not closed",409);
+      if(a.type==="task.start"&&!["planned","todo","doing"].includes(task.status))throw new RemoteRequestError("Task is not planned",409);
       const summary=a.type==="task.reopen"&&a.summary!==undefined?a.summary.trim():task.summary;
       if([...summary].length>4000)throw new RemoteRequestError("Invalid task summary",400);
-      const updated:ProjectTask=task.status==="doing"&&task.summary===summary?task:{...task,summary,status:"doing",closed_at:null,updated_at:now()};
-      const insert=(rows:ProjectTask[])=>[updated,...rows.filter(t=>t.id!==task.id)].sort((a,b)=>Date.parse(b.updated_at)-Date.parse(a.updated_at));
+      const updated:Task=task.status==="doing"?task:{...task,version:(task.version??0)+1,
+        ...(a.type==="task.reopen"?{epoch:(task.epoch??1)+1,completion_note:"",cancel_reason:""}:{}),
+        summary,status:"doing",closed_at:null,updated_at:now()};
+      const insert=(rows:Task[])=>[updated,...rows.filter(t=>t.id!==task.id)].sort((a,b)=>Date.parse(b.updated_at)-Date.parse(a.updated_at));
       const next:PreviewWorkspace={...s,
-        tasks:insert(s.tasks??s.projects.flatMap(p=>p.tasks||[])),
-        projects:s.projects.map(p=>p.project_id===task.project_id?{...p,tasks:insert(p.tasks??s.tasks?.filter(t=>t.project_id===p.project_id)??[])}:p),
-        closed_project_tasks:history.filter(t=>t.id!==task.id),
+        tasks:insert(openTasks),
+        task_history:history.filter(t=>t.id!==task.id),
         has_active_workers:task.activities.some(act=>act.activity_type==="device_run"&&["running","queued","waiting_user"].includes(act.status))};
       return next;
     }
     case "task.complete":
     case "task.cancel":
     case "task.edit": {
-      const task=s.projects.flatMap(p=>p.tasks||[]).find(t=>t.id===a.task_id)||s.tasks?.find(t=>t.id===a.task_id);
+      const task=openTasks.find(t=>t.id===a.task_id);
       if(!task)throw new RemoteRequestError("Task not found",404);
-      if(["done","canceled"].includes(task.status))throw new RemoteRequestError("Task already closed",409);
-      const updated:ProjectTask={...task,updated_at:now(),...(a.type==="task.edit"?a.patch:{status:a.type==="task.complete"?"done":"canceled",closed_at:now()})};
-      if(a.type==="task.edit"&&"project_id" in a.patch){
-        const project=s.projects.find(p=>p.project_id===updated.project_id);
-        updated.project_name=project?.name;updated.project_code=project?.code;
-        return {...s,tasks:s.tasks?.map(t=>t.id===updated.id?updated:t),projects:s.projects.map(p=>({...p,tasks:[...(p===project?[updated]:[]),...(p.tasks??[]).filter(t=>t.id!==updated.id)]}))};
-      }
+      if(a.expected_version!==undefined&&task.version!==a.expected_version)throw new RemoteRequestError("Task changed",409);
+      const updated:Task={...task,version:(task.version??0)+1,updated_at:now(),...(a.type==="task.edit"?a.patch:{status:a.type==="task.complete"?"done":"canceled",closed_at:now()})};
       const closed=a.type!=="task.edit";
       const has_active_workers=closed&&task.activities.some(act=>act.activity_type==="device_run"&&["running","queued","waiting_user"].includes(act.status));
-      const history=(s as PreviewWorkspace).closed_project_tasks||[];
-      const replace=(rows:ProjectTask[]|undefined)=>rows?.flatMap(t=>t.id===task.id?(closed?[]:[updated]):[t]);
-      const next:PreviewWorkspace={...s,tasks:replace(s.tasks),projects:s.projects.map(p=>({...p,tasks:replace(p.tasks)})),
-        closed_project_tasks:closed?[updated,...history]:history,has_active_workers};
+      const history=(s as PreviewWorkspace).task_history||[];
+      const remaining=openTasks.filter(t=>t.id!==task.id);
+      const next:PreviewWorkspace={...s,tasks:closed?remaining:[updated,...remaining],
+        task_history:closed?[updated,...history]:history,has_active_workers};
       return next;
     }
-    case "project.save":
-      return {...s,projects:upsert(s.projects,a.project,"project_id"),groups:s.groups.map(g=>({...g,project_ids:a.project.group_id===g.group_id?[...new Set([...g.project_ids,a.project.project_id])]:g.project_ids.filter(id=>id!==a.project.project_id)}))};
-    case "project.delete":
-      return {...s,projects:s.projects.filter(p=>p.project_id!==a.project_id),groups:s.groups.map(g=>({...g,project_ids:g.project_ids.filter(id=>id!==a.project_id)}))};
     case "worker.decision": {
       const session = s.sessions.find(x => x.session_id === a.session_id);
       const message = session?.messages.find(m => matchesDecision(m,a) && m.question_card?.kind === "worker-decision" &&
@@ -413,16 +373,6 @@ export function reduceWorkspace(s: Workspace, a: Action, lang: "zh" | "en" = "zh
         sessions: s.sessions.map(x => x === session ? {...x, needs_you, status: "idle", updated_at: ts,
           last_message_at: ts, last_message_preview: content, unread_count: x.unread_count + 1,
           messages: [...messages, {message_id: uid("msg"), role: "assistant", content, created_at: ts}]} : x)};
-    }
-    case "group.update": {
-      const previous=s.groups.find(g=>g.group_id===a.group.group_id);
-      const changed = !previous || previous.name!==a.group.name || previous.description!==a.group.description || (previous.context_note??"")!==(a.group.context_note??"");
-      return {...s,groups:upsert(s.groups,{...a.group,updated_at:changed?now():previous.updated_at},"group_id")};
-    }
-    case "group.delete": {
-      const group=s.groups.find(g=>g.group_id===a.group_id);
-      if(!group)throw Error("项目组不存在");
-      return {...s,groups:s.groups.filter(g=>g.group_id!==a.group_id),projects:s.projects.map(p=>p.group_id===a.group_id?{...p,group_id:null}:p)};
     }
     case "execution.confirm": {
       const session=s.sessions.find(x=>x.session_id===a.session_id),bot=s.bots.find(b=>b.bot_id===session?.bot_id);
@@ -468,8 +418,7 @@ export function reduceWorkspace(s: Workspace, a: Action, lang: "zh" | "en" = "zh
       const invalid=aliasValidationError(a.alias,lang);
       if(invalid)throw Error(invalid);
       const renamed={...node,alias:a.alias.trim()};
-      return {...s,nodes:s.nodes.map(n=>n===node?renamed:n),
-        projects:s.projects.map(p=>({...p,active_tasks:p.active_tasks?.map(task=>task.node_id===renamed.node_id?{...task,node_name:nodeDisplayName(renamed)}:task)}))};
+      return {...s,nodes:s.nodes.map(n=>n===node?renamed:n)};
     }
     case "account.upload-target":
       if(!s.nodes.some(n=>n.node_id===a.node_id&&isUploadComputer(n)))throw Error("Invalid upload target");
@@ -528,22 +477,15 @@ import { previewMcp } from "./previewMcp";
 import { previewSecrets } from "./secrets";
 // No cursor or arbitrary raw response belongs to the synthetic disk format.
 const previewFields = new Set<keyof PreviewWorkspace | "preview_format">([
-  "account","profile","offline","bots","sessions","workers","collaborations","projects","tasks",
-  "has_active_workers","groups","avatar_pool","skills","nodes","schedules","schedule_limits",
-  "notifications","created_id","project_code_next","task_code_next","group_code_next","default_upload_node_id",
-  "first_chat_receipts","closed_project_tasks","attachment_drafts",
+  "account","profile","offline","bots","sessions","workers","collaborations","tasks",
+  "has_active_workers","avatar_pool","skills","nodes","schedules","schedule_limits",
+  "notifications","created_id","task_code_next","default_upload_node_id",
+  "first_chat_receipts","task_receipts","task_history","attachment_drafts",
   "recommended_skill_installs","reset_credits","reset_attempts","preview_format",
 ]);
 function restorePreviewWorkspace(state: PreviewWorkspace) {
   const keys = Object.keys(state) as (keyof PreviewWorkspace)[];
   const known = keys.filter(k => previewFields.has(k));
-  const sessions = state.sessions.map(session => {
-    if (!session.messages.some(m => retiredProjectCard(m.question_card?.kind))) return session;
-    const messages = session.messages.map(m => retiredProjectCard(m.question_card?.kind)
-      ? {...m,question_card:undefined,card_status:"expired" as const} : m);
-    return {...session,messages,needs_you:needsAttention(messages)};
-  });
-  if (sessions.some((row,i)=>row!==state.sessions[i])) state = {...state,sessions};
   return cleanWorkspace(known.length === keys.length ? state :
     Object.fromEntries(known.map(k => [k,state[k]])) as PreviewWorkspace);
 }
@@ -583,6 +525,7 @@ export function createPreviewApi(
       const stored = storage.getItem(key);
       if (stored) {
         const raw = JSON.parse(stored) as PreviewWorkspace;
+        if (!Array.isArray(raw.tasks) || raw.bots.some(b=>b.kind!=="member" && b.kind!=="secretary")) return withDrafts(previewStage2(currentLanguage()));
         const migrated = migratePreviewConnectors(raw);
         const restored = restorePreviewWorkspace(migrated);
         // Only the synthetic preview has a persisted workspace. Upgrade before exposing it.
@@ -590,7 +533,6 @@ export function createPreviewApi(
           storage.setItem(key, JSON.stringify({...restored, preview_format: 3}));
         }
         const {recommended_skill_installs: legacyInstalls, ...state} = publicWorkspace(restored);
-        restoreTaskCodes(state);
         // Preserve the source of copies made before Skill carried the catalog ID.
         if (legacyInstalls) {
           const origins = new Map(Object.entries(legacyInstalls).map(([catalogId, skillId])=>[skillId, catalogId]));
@@ -613,10 +555,7 @@ export function createPreviewApi(
           schedules,
           schedule_limits: state.schedule_limits ?? seed.schedule_limits,
           avatar_pool:seed.avatar_pool,
-          bots:state.bots.map(b=>({...b,avatar:jellyImage(b.avatar,b.kind==="secretary")?b.avatar:canonicalAvatarId(b.avatar,b.kind==="secretary"),name:({"项目管理 Bot":"项目经理","项目组管理者 Bot":"项目总监","开发 Bot":"开发","产品 Bot":"产品","设计 Bot":"设计","测试 Bot":"测试","运维 Bot":"运维","增长 Bot":"增长","自定义 Bot":"自定义派派"} as Record<string,string>)[b.name]||b.name,summary:b.summary??memberSummary(b.role_type),kind:b.kind==="secretary"?"secretary":"project"})),
-          projects:state.projects.map((p,i)=>({...p,archived_task_count:state.closed_project_tasks?.filter(t=>t.project_id===p.project_id).length,code:p.code||"P-"+String(i+1).padStart(3,"0"),created_at:p.created_at||seed.projects.find(x=>x.project_id===p.project_id)?.created_at})),
-          groups:state.groups.map((g,i)=>({...g,code:g.code||"PG-"+String(i+1).padStart(3,"0")})),
-          project_code_next:state.project_code_next||state.projects.length+1,group_code_next:state.group_code_next||state.groups.length+1,
+          bots:state.bots.map(b=>({...b,avatar:jellyImage(b.avatar,b.kind==="secretary")?b.avatar:canonicalAvatarId(b.avatar,b.kind==="secretary"),summary:b.summary??memberSummary(b.role_type)})),
           nodes: state.nodes.map((node) => {
             const example = seed.nodes.find((n) => n.node_id === node.node_id);
             const agents = node.type==="cloud" ? [] : node.agents.filter(agent => supportedEngine(agent.kind));
@@ -642,21 +581,12 @@ export function createPreviewApi(
   }
   function save(s: PreviewWorkspace) {
     s = restorePreviewWorkspace(s);
-    const projects = s.projects.map(project => ({...project, active_tasks:project.active_tasks?.flatMap(task => {
-      const worker = s.workers.find(w => w.worker_id === task.worker_id);
-      const status = worker?.status ?? task.status;
-      if (status !== "queued" && status !== "running" && status !== "waiting_user") return [];
-      return [{...task, status, project_name:project.name,
-        bot_name:s.bots.find(b => b.bot_id === task.bot_id)?.name ?? task.bot_name,
-        node_name:nodeNameForId(s.nodes,task.node_id,task.node_name),
-        session_title:s.sessions.find(chat => chat.session_id === task.session_id)?.title ?? task.session_title}];
-    })}));
-    const refreshActivity=(a:ProjectActivity):ProjectActivity=>{
+    const refreshActivity=(a:TaskActivity):TaskActivity=>{
       const run=a.activity_type==="device_run"?s.workers.find(w=>w.worker_id===a.id):undefined;
       const collab=a.activity_type==="collaboration"?s.collaborations?.find(c=>c.id===a.id):undefined;
       return {...a,status:run?(run.status==="completed"?"succeeded":run.status):collab?.status||a.status};
     };
-    const refreshTask=(t:ProjectTask):ProjectTask=>({...t,activities:t.activities.map(a=>{
+    const refreshTask=(t:Task):Task=>({...t,activities:t.activities.map(a=>{
       if(a.activity_type!=="needs_you")return refreshActivity(a);
       const message=s.sessions.find(chat=>chat.session_id===a.session_id)?.messages.find(m=>{
         const bound=decisionRef(m);
@@ -665,10 +595,8 @@ export function createPreviewApi(
       return message?.card_status?{...a,status:message.card_status}:a;
     })});
     const first_chat_receipts=s.first_chat_receipts&&Object.fromEntries(Object.entries(s.first_chat_receipts).filter(([id])=>s.sessions.some(row=>row.session_id===id)));
-    const next=withDrafts({...s,first_chat_receipts,projects:projects.map(p=>({...p,archived_task_count:s.closed_project_tasks?.filter(t=>t.project_id===p.project_id).length,tasks:p.tasks?.map(refreshTask),
-      node_relations:p.node_relations?.filter(r=>s.nodes.some(n=>n.node_id===r.node_id)).map(r=>({...r,node_name:nodeNameForId(s.nodes,r.node_id,r.node_name)}))})),
-      tasks:s.tasks?.filter(t=>!t.project_id||projects.some(p=>p.project_id===t.project_id)).map(refreshTask),
-      closed_project_tasks:s.closed_project_tasks?.filter(t=>!t.project_id||projects.some(p=>p.project_id===t.project_id)).map(refreshTask)});
+    const next=withDrafts({...s,first_chat_receipts,tasks:s.tasks.map(refreshTask),
+      task_history:s.task_history?.map(refreshTask)});
     storage.setItem(key, JSON.stringify({...next, preview_format: 3}));
     return next;
   }
@@ -794,7 +722,7 @@ export function createPreviewApi(
     const agent=s.nodes.flatMap(n=>n.agents.map(a=>({...a,node:n}))).find(a=>a.agent_id===req.agent_id);
     const pending=session.messages.some(hasPendingCard);
     const creation=!hasLocalFiles&&bot&&bot.kind==="secretary"&&parsePaiCreationMessage(content);
-    const route=!pending&&!creation&&bot?.kind==="project"&&req.dispatch?previewRoute(s,bot,s.nodes.find(n=>content.includes(nodeDisplayName(n))||content.includes(n.name))?.node_id):undefined;
+    const route=!pending&&!creation&&bot?.kind==="member"&&req.dispatch?previewRoute(s,bot,s.nodes.find(n=>content.includes(nodeDisplayName(n))||content.includes(n.name))?.node_id):undefined;
     const zh=currentLanguage()==="zh";
     let creationReply: string | undefined;
     if(creation&&s.account){
@@ -964,7 +892,6 @@ export function createPreviewApi(
       if (state.account) state.schedules.forEach(schedulePreviewFinish);
       return state;
     },
-    reopenProjectTask(taskId,summary) {return api.mutate({type:"task.reopen",task_id:taskId,summary});},
     async taskCards(task,before,_signal,cardId) {
       const cards=new Map<string,import("./models").HandoffCard>();
       for(const session of load().sessions) for(const message of session.messages){
@@ -973,20 +900,12 @@ export function createPreviewApi(
       }
       return {cards:Array.from(cards.values()).sort((a,b)=>b.created_seq-a.created_seq).slice(0,50)};
     },
-    async listWorkspaceTasks() {
+    async listWorkspaceTasks(signal, taskId) {
       const state = load();
-      const open = state.tasks ?? state.projects.flatMap(p => p.tasks ?? []);
-      return {tasks:[...open, ...state.closed_project_tasks ?? []]};
-    },
-    async listProjectTasks(id) {
-      const state=load(),project=state.projects.find(p=>p.project_id===id);
-      if(!project)throw new RemoteRequestError("Project not found",404);
-      return {tasks:[...(project.tasks||state.tasks?.filter(t=>t.project_id===id)||[]),...(state.closed_project_tasks||[]).filter(t=>t.project_id===id)]};
-    },
-    async listProjectActiveTasks(id) {
-      const project = load().projects.find(p => p.project_id === id);
-      if (!project) throw new RemoteRequestError("Project not found", 404);
-      return project.active_tasks ?? [];
+      signal?.throwIfAborted();
+      if (!state.account) throw new RemoteRequestError("Sign in required",401);
+      const tasks = [...state.tasks, ...state.task_history ?? []];
+      return {tasks:taskId ? tasks.filter(task=>task.id===taskId) : tasks};
     },
     async triggerNodeUpdate(nodeId) {
       const state=load(), node=state.nodes.find(n=>n.node_id===nodeId);
@@ -1078,6 +997,14 @@ export function createPreviewApi(
       }
       if(action.type==="session.stop"||action.type==="session.queue.cancel"||action.type==="session.queue.interrupt")return mutateQueue(action);
       const previous={...load(),created_id:undefined};
+      if(action.type==="task.create" && action.client_request_id) {
+        const key=JSON.stringify([previous.account?.user_id,action.client_request_id]);
+        const body=JSON.stringify([action.title,action.description,action.status??"planned"]);
+        const saved=previous.task_receipts?.[key];
+        if(saved===body)return previous;
+        if(saved)throw new RemoteRequestError("Task request changed",409);
+        previous.task_receipts={...previous.task_receipts,[key]:body};
+      }
       let reduced:PreviewWorkspace;
       try{reduced=reduceWorkspace({...previous,has_active_workers:undefined},action,currentLanguage());}
       catch(e){
@@ -1097,11 +1024,11 @@ export function createPreviewApi(
         const event:WorkspaceEvent={event_id:uid("event"),type:"profile.updated",user_id:user,resource_type:"profile",resource_id:user,occurred_at:now(),payload:{operation:"update"}};
         listeners.forEach(listener=>listener(event));
       }
-      if(updated.account&&(action.type.startsWith("task.")||action.type==="project.node.relation"||action.type==="workspace.action.answer")){
+      if(updated.account&&(action.type.startsWith("task.")||action.type==="workspace.action.answer")){
         const task=action.type==="task.create"?updated.tasks?.[0]:"task_id" in action?
-          (updated.tasks?.find(t=>t.id===action.task_id)??updated.closed_project_tasks?.find(t=>t.id===action.task_id)):undefined;
-        const event:WorkspaceEvent={event_id:uid("event"),type:action.type.startsWith("task.")?"task.updated":action.type==="project.node.relation"?"project.updated":"question.updated",
-          resource_type:task?"task":"project_id" in action?"project":"session",resource_id:task?.id??("project_id" in action?action.project_id??"":"session_id" in action?action.session_id:""),
+          (updated.tasks?.find(t=>t.id===action.task_id)??updated.task_history?.find(t=>t.id===action.task_id)):undefined;
+        const event:WorkspaceEvent={event_id:uid("event"),type:action.type.startsWith("task.")?"task.updated":"question.updated",
+          resource_type:task?"task":"session",resource_id:task?.id??("session_id" in action?action.session_id:""),
           user_id:updated.account.user_id,occurred_at:now(),payload:task?{operation:action.type==="task.create"?"insert":"update",code:task.code}:{}};
         listeners.forEach(listener=>listener(event));
       }

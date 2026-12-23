@@ -22,7 +22,7 @@ it("only a completed, explicitly marked assistant artifact can request a lease",
   expect(spec).toEqual({...work,size_bytes:128,mode:"isolated",assets:[]});
   for (const patch of [{status:"streaming"},{interrupted:true},{status:"failed"},{role:"user"},{message_id:"other"},
     {question_card:{}},{task_card:{}},{secret_export_card:{}},{card_status:"allowed"},{attachments:[{}]},{attachment_count:1},
-    {engine_switch:{}},{created_project_id:"p"},{created_group_id:"g"},{reply_kind:"question"},
+    {engine_switch:{}},{reply_kind:"question"},
     {resource_card:{kind:"transfer"}},{resource_card:{kind:"files"}},{resource_card:null,content:"<html>"}])
     expect(canvasSpec({...message,...patch} as Message)).toBeUndefined();
   const card=fixture.resource_card, last=card.versions[1];
@@ -190,7 +190,7 @@ it("loses a chat ACK without replay, then posts exactly the original intent on m
   vi.stubGlobal("fetch",async(url:string,init:RequestInit)=>{
     if(url==="/api/me")return Response.json({user_id:"u",subject:"s"});
     if(url==="/api/v1/bot-avatars")return Response.json([]);
-    if(url.startsWith("/api/v1/workspace"))return Response.json({cursor:"x",sessions:[session],bots:[{id:"bot"}]});
+    if(url.startsWith("/api/v1/workspace"))return Response.json({cursor:"x",sessions:[session],bots:[{id:"bot",kind:"member"}]});
     if(url.endsWith("/chat")){
       posts.push(String(init.body));
       if(posts.length===1)throw Error("offline");

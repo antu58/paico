@@ -1,7 +1,7 @@
 import { nodeDisplayName } from "./nodeNames";
-import { type ProjectInput, type Bot, type Workspace, type Node, type ExecutionRoute, type GroupInput, now, uid } from "./models";
+import { type Bot, type Workspace, type Node, type ExecutionRoute } from "./models";
 export const isExecutionNode = (n:Node) => !n.ephemeral && n.supports_agents!==false && !["browser","ios","android"].includes(n.device_type||"server");
-export const memberSummary = (role?:string,persona?:string) => ({secretary:"协助安排个人事务、创建项目并协调派派之间的协作",project_manager:"负责项目目标、计划、进度与派派协作",group_manager:"统筹组内项目，协调目标、进度与跨项目协作",product:"梳理产品目标与需求，规划功能及验收标准",design:"负责体验与视觉设计，完善交互及可用性",developer:"负责技术方案、功能开发与代码质量",qa:"制定测试计划，验证功能质量与交付结果",ops:"负责部署、运行维护与服务稳定性",growth:"分析增长机会，推动实验并复盘效果"} as Record<string,string>)[role||""] || persona?.trim().split(/[。\n！？]/).filter(Boolean)[0]?.slice(0,45) || "协助推进项目任务并跟踪交付结果";
+export const memberSummary = (role?:string,persona?:string) => ({secretary:"协助安排个人事务、协调派派之间的协作",product:"梳理产品目标与需求，规划功能及验收标准",design:"负责体验与视觉设计，完善交互及可用性",developer:"负责技术方案、功能开发与代码质量",qa:"制定测试计划，验证功能质量与交付结果",ops:"负责部署、运行维护与服务稳定性",growth:"分析增长机会，推动实验并复盘效果"} as Record<string,string>)[role||""] || persona?.trim().split(/[。\n！？]/).filter(Boolean)[0]?.slice(0,45) || "协助推进任务并跟踪交付结果";
 export const executionIntent=(text:string)=>/帮我执行|执行任务|开始工作|帮我开发|帮我实现|帮我编写|运行任务|继续开发|execute the task|run the task|implement the/i.test(text);
 export function previewRoute(state:Workspace,bot:Bot,explicit?:string,_explicitEngine?:string):ExecutionRoute{
  const nodes=state.nodes.filter(isExecutionNode);
@@ -15,17 +15,4 @@ export function previewRoute(state:Workspace,bot:Bot,explicit?:string,_explicitE
  const agent=selected.agents.find(a=>a.kind===target&&a.enabled&&a.ready!==false&&a.runnable!==false);
  if(!agent)return{...result,status:"agent_unavailable",engine:target,message:"请检查设备的默认智能体配置。",options};
  return{...result,status:"ready",engine:agent.kind,model:agent.model||undefined,thinking:agent.thinking||undefined,message:"已锁定设备 "+nodeDisplayName(selected)+"。请确认提交本次任务。"};
-}
-export function previewCreateProject(state:Workspace,data:ProjectInput):Workspace {
- const name=data.name.trim(); if(!name)throw Error("请填写项目名称");
- const project_id=uid("project"),n=state.project_code_next||state.projects.length+1,code="P-"+String(n).padStart(3,"0");
- return {...state,project_code_next:n+1,projects:[...state.projects,{...data,name,code,project_id,created_at:now()}],groups:state.groups.map(g=>g.group_id===data.group_id?{...g,project_ids:[...g.project_ids,project_id]}:g),created_id:project_id};
-}
-export function previewGroup(state:Workspace,data:GroupInput):Workspace{
- const projects=state.projects.filter(p=>data.project_ids.includes(p.project_id)&&!p.group_id);
- if(projects.length!==new Set(data.project_ids).size)throw Error("请选择独立项目");
- const name=data.name.trim()||(projects.length?projects.map(p=>p.name).join(" · ").slice(0,30).replace(/项目$/,"")+"项目组":"");if(!name)throw Error("请填写项目组名称");
- const group_id=uid("group"),n=state.group_code_next||state.groups.length+1,code="PG-"+String(n).padStart(3,"0");
- const description=data.description.trim()||projects.map(p=>p.description?p.name+"："+p.description:p.name).join("；");
- return {...state,group_code_next:n+1,groups:[...state.groups,{...data,name,description,group_id,code,created_at:now(),updated_at:now()}],projects:state.projects.map(p=>data.project_ids.includes(p.project_id)?{...p,group_id}:p),created_id:group_id};
 }

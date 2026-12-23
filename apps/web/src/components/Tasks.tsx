@@ -1,15 +1,15 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { RiverEmpty } from "./RiverEmpty";
-import { Circle, CircleAlert, Contrast, CircleX, CircleCheck, CircleMinus, ChevronDown, ChevronRight, Ellipsis, Pencil, Check, X, RotateCcw, CircleDashed, Play, Plus, Search, Folder, History } from "lucide-react";
-import type { Project, ProjectGroup, ProjectActivity, ProjectTask, SkiffApi, Workspace } from "../api/models";
+import { Circle, CircleAlert, Contrast, CircleX, CircleCheck, CircleMinus, ChevronDown, ChevronRight, Ellipsis, Pencil, Check, X, RotateCcw, CircleDashed, Play, Plus, Search, History } from "lucide-react";
+import type { TaskActivity, Task, SkiffApi, Workspace } from "../api/models";
 import { nodeNameForId } from "../api/nodeNames";
 import { memberDisplayName } from "../api/memberNames";
 import type { Mutate } from "./BotView";
 import { Avatar, Modal, Field } from "./ui";
-import { Drawer, DialogActions, Popover } from "./overlays";
+import { DialogActions, Popover } from "./overlays";
 
 type Lang="zh"|"en";
-type OpenTask=(bot:string,session:string,activity?:ProjectActivity)=>void;
+type OpenTask=(bot:string,session:string,activity?:TaskActivity)=>void;
 const statuses={
   planned:{icon:CircleDashed,zh:"待规划",en:"Backlog"},
   todo:{icon:Circle,zh:"待办",en:"Todo"}, doing:{icon:Contrast,zh:"进行中",en:"In Progress"},
@@ -18,9 +18,9 @@ const statuses={
 };
 const activeGroups = ["needs-you","doing","todo","planned"] as const;
 const groups = [...activeGroups, "done", "canceled"] as const;
-const groupOf = (task:ProjectTask) => task.status === "blocked" ? "needs-you" : task.status;
+const groupOf = (task:Task) => task.status === "blocked" ? "needs-you" : task.status;
 
-const active=(t:ProjectTask)=>t.status!=="done"&&t.status!=="canceled";
+const active=(t:Task)=>t.status!=="done"&&t.status!=="canceled";
 const activityStatuses:Record<string,[string,string]>={
   queued:["排队中","Queued"], running:["执行中","Running"], waiting_user:["待你处理","Needs You"], "needs-you":["待你处理","Needs You"],
   succeeded:["已完成","Completed"], completed:["已完成","Completed"], done:["已完成","Completed"],
@@ -28,38 +28,6 @@ const activityStatuses:Record<string,[string,string]>={
   allowed:["已允许","Allowed"], denied:["已拒绝","Denied"], expired:["已超时失效","Expired"], confirmed:["已确认","Confirmed"],
   delivered:["已送达","Delivered"], blocked:["受阻","Blocked"],
 };
-export function hasStructuredTasks(project:Project,state:Workspace){
-  return project.tasks!==undefined||state.tasks!==undefined;
-}
-export function projectOwners(state: Workspace, data: Project | ProjectGroup) {
-  const projects = "project_id" in data ? [data] : state.projects.filter(p => p.group_id === data.group_id);
-  const ids = new Set(projects.flatMap(p => projectWork(p,state).rows.map(t=>t.bot_id)));
-  return state.bots.filter(bot => ids.has(bot.bot_id));
-}
-function projectWork(project: Project, state: Workspace) {
-  const tasks = (project.tasks ?? state.tasks ?? []).filter(t => t.project_id === project.project_id && active(t));
-  const activityCount = tasks.reduce((n,t) => n + (t.activities?.length ?? 0), 0);
-  return {tasks, activityCount, rows: hasStructuredTasks(project,state) ? tasks : project.active_tasks ?? []};
-}
-
-export function ProjectSummary({project, state, lang}: {project: Project; state: Workspace; lang: Lang}) {
-  const zh = lang === "zh";
-  const {rows, activityCount} = projectWork(project, state);
-  const counts = new Map<string, number>();
-  for (const {status} of rows) counts.set(status, (counts.get(status) ?? 0) + 1);
-  const priority = ["blocked", "needs-you", "waiting_user", "doing", "running", "todo", "queued", "planned"] as const;
-  return <div className="project-summary">
-    {!rows.length && <span>{zh ? "无进行中任务" : "No active tasks"}</span>}
-    {priority.map(status => {
-      const n = counts.get(status);
-      const label = status === "running" || status === "queued" || status === "waiting_user"
-        ? activityStatuses[status][zh ? 0 : 1] : statuses[status][lang];
-      return n && <span key={status} data-status={status}>{n} {label}</span>;
-    })}
-    {activityCount > 0 && <span>{activityCount} {zh ? "条动态" : activityCount === 1 ? "activity" : "activities"}</span>}
-  </div>;
-}
-
 function memberName(state:Workspace,id:string|null|undefined,fallback:string|null|undefined,lang:Lang){
   const bot=state.bots.find(b=>b.bot_id===id);return bot?memberDisplayName(bot,lang):fallback||"";
 }
@@ -100,7 +68,7 @@ function TimelineRow({summary, children, jump, lang}:{
   </>;
 }
 
-function Timeline({task,state,lang,openTask}:{task:ProjectTask;state:Workspace;lang:Lang;openTask:OpenTask}){
+function Timeline({task,state,lang,openTask}:{task:Task;state:Workspace;lang:Lang;openTask:OpenTask}){
   const zh=lang==="zh";
   const name=memberName(state,task.bot_id,task.bot_name,lang)||(zh?"你":"You");
   return <section className="task-timeline">
@@ -139,15 +107,14 @@ function Timeline({task,state,lang,openTask}:{task:ProjectTask;state:Workspace;l
   </section>;
 }
 
-type TaskViewProps={showDetail?:(id:string)=>void;selected?:string;summarize?:boolean;state:Workspace;lang:Lang;openTask:OpenTask;mutate:Mutate};
-export function TaskCard({task,state,lang,openTask,mutate,openProject,showDetail,selected,close}:TaskViewProps & {close?:()=>void;task:ProjectTask;openProject?:(id:string)=>void}){
+type TaskViewProps={showDetail?:(id:string)=>void;selected?:string;state:Workspace;lang:Lang;openTask:OpenTask;mutate:Mutate};
+export function TaskCard({task,state,lang,openTask,mutate,showDetail,selected,close}:TaskViewProps & {close?:()=>void;task:Task}){
   const zh=lang==="zh", status=statuses[task.status], Icon=status?.icon||Circle;
-  const anchor=useRef<HTMLButtonElement>(null),[menu,setMenu]=useState(false),[dialog,setDialog]=useState<"edit"|"cancel"|"link"|null>(null);
+  const anchor=useRef<HTMLButtonElement>(null),[menu,setMenu]=useState(false),[dialog,setDialog]=useState<"edit"|"cancel"|null>(null);
   const [editStatus,setEditStatus]=useState(task.status);
-  const [expanded,setExpanded]=useState(false),[description,setDescription]=useState(task.description);
+  const [description,setDescription]=useState(task.description);
   const dialogVersion=useRef(task.version);
   const edit=()=>{dialogVersion.current=task.version;setMenu(false);setDescription(task.description);setTitle(task.title);setSummary(task.summary||"");setEditStatus(task.status);setDialog("edit");};
-  const [project,setProject]=useState(task.project_id??"");
   const [title,setTitle]=useState(task.title),[summary,setSummary]=useState(task.summary||""),[busy,setBusy]=useState(false);
   const EditIcon = statuses[editStatus]?.icon ?? Circle;
   const submitting=useRef(false);
@@ -161,60 +128,46 @@ export function TaskCard({task,state,lang,openTask,mutate,openProject,showDetail
   };
   const name=memberName(state,task.bot_id,task.bot_name,lang);
   const bot=state.bots.find(b=>b.bot_id===task.bot_id);
-  const projectCode=task.project_code||state.projects.find(p=>p.project_id===task.project_id)?.code||task.project_name;
-  const projectLabel=task.project_id&&(openProject?<button className="task-project" title={task.project_name??undefined} onClick={()=>openProject(task.project_id!)}>{projectCode}</button>:<code className="task-code">{projectCode}</code>);
   const more=<button className="icon-button task-more" ref={anchor} disabled={busy} aria-label={(zh?"任务操作":"Task actions")+" · "+task.title} aria-haspopup="true" aria-expanded={menu} onClick={()=>setMenu(v=>!v)}><Ellipsis size={17}/></button>;
   return <>
     {close?<article className="task-detail" data-status={task.status}>
       <header><code className="task-code">{task.code}</code>
-        <button className="task-state" disabled={busy} onClick={()=>active(task)?edit():setMenu(true)}><Icon className="project-task-mark" size={15}/>{status?.[lang]}<ChevronDown size={13}/></button>
+        <button className="task-state" disabled={busy} onClick={()=>active(task)?edit():setMenu(true)}><Icon className="task-mark" size={15}/>{status?.[lang]}<ChevronDown size={13}/></button>
         {task.status==="planned"&&<button className="task-start" disabled={busy} onClick={()=>void submit({type:"task.start",task_id:task.id})}><Play size={13}/>{zh?"开始执行":"Start task"}</button>}
         {more}<button className="icon-button" aria-label={zh?"关闭":"Close"} onClick={close}><X size={17}/></button>
       </header>
       <h2>{task.title}</h2>
-      <div className="task-properties">{bot&&<Avatar bot={bot} size={16}/>}{name}{projectLabel}</div>
+      <div className="task-properties">{bot&&<Avatar bot={bot} size={16}/>}{name}</div>
       {task.description&&<p>{task.description}</p>}
       {task.summary&&task.summary!==task.description&&<p>{task.summary}</p>}
       <Timeline {...{task,state,lang,openTask}}/>
     </article>:<li className="structured-task" data-task-id={task.id} data-task-code={task.code} data-status={task.status} aria-current={selected===task.id}>
       <div className="macro-row">
-        <button className="structured-task-link structured-task-clickable" onClick={()=>showDetail?showDetail(task.id):setExpanded(true)}>
-          <Icon className="project-task-mark" size={16} aria-label={status?.[lang]}/><strong>{task.title}</strong>
+        <button className="structured-task-link structured-task-clickable" onClick={()=>showDetail?.(task.id)}>
+          <Icon className="task-mark" size={16} aria-label={status?.[lang]}/><strong>{task.title}</strong>
         </button>
         {more}
-        <div className="project-task-meta">
-          <code className="task-code">{task.code}</code>{projectLabel}
+        <div className="task-meta">
+          <code className="task-code">{task.code}</code>
           {bot&&<Avatar bot={bot} size={16}/>}<span>{name}</span>
           {task.status==="blocked"&&<b>{status[lang]}</b>}
           <time>{taskTime(task.updated_at,lang)}</time>
         </div>
       </div>
     </li>}
-    {expanded&&<Drawer side="right" wide label={task.title} close={()=>setExpanded(false)}>
-      <TaskCard {...{task,state,lang,openTask,mutate,openProject}} close={()=>setExpanded(false)}/>
-    </Drawer>}
     {menu&&<Popover anchor={anchor} label={zh?"任务操作":"Task actions"} close={()=>setMenu(false)} placement="below" className="agent-menu task-action-menu">
       {!close&&task.status==="planned"&&<button onClick={()=>{setMenu(false);void submit({type:"task.start",task_id:task.id})}}><Play size={13}/>{zh?"开始执行":"Start task"}</button>}
-      {(openProject||close)&&task.bot_id&&task.session_id&&<button onClick={()=>{setMenu(false);openTask(task.bot_id!,task.session_id!);}}>{zh?"查看对话":"Open chat"}</button>}
+      {task.bot_id&&task.session_id&&<button onClick={()=>{setMenu(false);openTask(task.bot_id!,task.session_id!);}}>{zh?"查看对话":"Open chat"}</button>}
       {active(task)?<>
-      {(task.project_id||state.projects.length>0)&&<button onClick={()=>{setMenu(false);setProject(task.project_id??"");dialogVersion.current=task.version;setDialog("link")}}><Folder size={15}/>{zh?"关联项目":"Link project"}</button>}
       <button onClick={()=>{setMenu(false);void submit({type:"task.complete",task_id:task.id});}}><Check size={15}/>{zh?"标记完成":"Mark complete"}</button>
       <button onClick={edit}><Pencil size={15}/>{zh?"编辑标题/摘要":"Edit title / summary"}</button>
       <button className="danger" onClick={()=>{setMenu(false);dialogVersion.current=task.version;setDialog("cancel");}}><X size={15}/>{zh?"取消任务":"Cancel task"}</button>
       </>:<button disabled={busy} onClick={()=>{setMenu(false);void submit({type:"task.reopen",task_id:task.id});}}><RotateCcw size={15}/>{zh?"重新打开":"Reopen"}</button>}
     </Popover>}
-    {dialog==="link"&&<Modal close={()=>setDialog(null)} dismissible={!busy} closeLabel={zh?"关闭":"Close"} title={zh?"关联项目":"Link project"}
-      onSubmit={e=>{e.preventDefault();void submit({type:"task.edit",task_id:task.id,patch:{project_id:project||null}})}}>
-      <Field label={task.code+" · "+task.title}><select value={project} onChange={e=>setProject(e.target.value)}>
-        <option value="">{zh?"无项目":"No project"}</option>
-        {state.projects.map(p=><option key={p.project_id} value={p.project_id}>{[p.code,p.name].filter(Boolean).join(" · ")}</option>)}
-      </select></Field>
-      <DialogActions><button type="button" className="secondary ghost" disabled={busy} onClick={()=>setDialog(null)}>{zh?"取消":"Cancel"}</button><button className="primary" disabled={busy||project===(task.project_id??"")}>{zh?"保存":"Save"}</button></DialogActions>
-    </Modal>}
     {dialog==="edit"&&<Modal close={()=>setDialog(null)} dismissible={!busy} closeLabel={zh?"关闭":"Close"} title={zh?"编辑任务":"Edit task"}
       onSubmit={e=>{e.preventDefault();if(title.trim())void submit({type:"task.edit",task_id:task.id,patch:{title:title.trim(),description:description.trim(),summary:summary.trim(),...(editStatus!==task.status?{status:editStatus}:{})}});}}>
       <Field label={zh?"标题":"Title"}><input value={title} onChange={e=>setTitle(e.target.value)} required maxLength={120}/></Field>
-      <Field label={zh?"状态":"Status"}><span className="task-status-select" data-status={editStatus}><EditIcon size={15} className="project-task-mark"/><select value={editStatus} onChange={e=>setEditStatus(e.target.value as ProjectTask["status"])}>
+      <Field label={zh?"状态":"Status"}><span className="task-status-select" data-status={editStatus}><EditIcon size={15} className="task-mark"/><select value={editStatus} onChange={e=>setEditStatus(e.target.value as Task["status"])}>
         {task.status==="blocked"&&<option value="blocked">{statuses.blocked[lang]}</option>}
         {activeGroups.map(key=><option key={key} value={key}>{statuses[key][lang]}</option>)}
       </select></span></Field>
@@ -229,35 +182,30 @@ export function TaskCard({task,state,lang,openTask,mutate,openProject,showDetail
   </>;
 }
 
-export function NewPlan({project,projects,lang,mutate}:{project?:Project;projects?:Project[];lang:Lang;mutate:Mutate}){
+function NewPlan({lang,mutate}:{lang:Lang;mutate:Mutate}){
   const zh=lang==="zh", label=zh?"新建任务":"New task";
-  const [projectID,setProjectID]=useState("");
   const attempt=useRef<{body:string;id:string}|undefined>(undefined);
   const [status,setStatus]=useState<"planned"|"todo">("planned");
   const Icon = statuses[status].icon;
   const [open,setOpen]=useState(false),[title,setTitle]=useState(""),[description,setDescription]=useState("");
   const [busy,setBusy]=useState(false);
   return <>
-    <button className={project?"secondary":"primary"} onClick={()=>{setProjectID("");setStatus("planned");setTitle("");setDescription("");attempt.current=undefined;setOpen(true);}}><Plus size={14}/>{label}</button>
+    <button className="primary" onClick={()=>{setStatus("planned");setTitle("");setDescription("");attempt.current=undefined;setOpen(true);}}><Plus size={14}/>{label}</button>
     {open&&<Modal title={label} close={()=>setOpen(false)} closeLabel={zh?"关闭":"Close"} dismissible={!busy} onSubmit={async e=>{
       e.preventDefault();
       if(!title.trim()||busy)return;
       setBusy(true);
       try {
-        const fields={project_id:project?.project_id||projectID||null,status,title:title.trim(),description:description.trim()};
+        const fields={status,title:title.trim(),description:description.trim()};
         const body=JSON.stringify(fields);
         if(attempt.current?.body!==body)attempt.current={body,id:crypto.randomUUID()};
         if(await mutate({type:"task.create",...fields,client_request_id:attempt.current.id}))setOpen(false);
       } finally {setBusy(false);}
     }}>
       <Field label={zh?"标题":"Title"}><input autoFocus required maxLength={120} value={title} onChange={e=>setTitle(e.target.value)}/></Field>
-      <Field label={zh?"状态":"Status"}><span className="task-status-select"><Icon size={15} className="project-task-mark"/><select value={status} onChange={e=>setStatus(e.target.value==="planned"?"planned":"todo")}>
+      <Field label={zh?"状态":"Status"}><span className="task-status-select"><Icon size={15} className="task-mark"/><select value={status} onChange={e=>setStatus(e.target.value==="planned"?"planned":"todo")}>
         <option value="planned">{statuses.planned[lang]}</option><option value="todo">{statuses.todo[lang]}</option>
       </select></span></Field>
-      {!project&&<Field label={zh?"项目":"Project"}><select value={projectID} onChange={e=>setProjectID(e.target.value)}>
-        <option value="">{zh?"个人任务":"Personal task"}</option>
-        {projects?.map(p=><option key={p.project_id} value={p.project_id}>{p.code} · {p.name}</option>)}
-      </select></Field>}
       <Field label={zh?"描述":"Description"}><textarea rows={3} maxLength={8000} value={description} onChange={e=>setDescription(e.target.value)}/></Field>
       <DialogActions><button type="button" className="secondary ghost" disabled={busy} onClick={()=>setOpen(false)}>{zh?"取消":"Cancel"}</button>
         <button className="primary" disabled={busy||!title.trim()}>{zh?"创建":"Create"}</button></DialogActions>
@@ -265,38 +213,32 @@ export function NewPlan({project,projects,lang,mutate}:{project?:Project;project
   </>;
 }
 
-function TaskGroups({tasks,compact,openProject,...props}:TaskViewProps & {tasks:ProjectTask[];compact?:boolean;openProject?:(id:string)=>void}){
+function TaskGroups({tasks,compact,...props}:TaskViewProps & {tasks:Task[];compact?:boolean}){
   return groups.map(key=>{
     const rows=tasks.filter(task=>groupOf(task)===key);
     if (!rows.length) return null;
     if(key==="planned") rows.sort((a,b)=>a.created_at.localeCompare(b.created_at)||a.id.localeCompare(b.id));
     const label=statuses[key][props.lang];
     return <section className="task-group" key={key}>
-      {!compact&&<div className="project-task-label">{label}{props.showDetail&&<small>{rows.length}</small>}</div>}
-      <ul className="structured-task-list" aria-label={label}>{rows.map(task=><TaskCard {...props} openProject={openProject} task={task} key={task.id}/>)}</ul>
+      {!compact&&<div className="task-label">{label}{props.showDetail&&<small>{rows.length}</small>}</div>}
+      <ul className="structured-task-list" aria-label={label}>{rows.map(task=><TaskCard {...props} task={task} key={task.id}/>)}</ul>
     </section>;
   });
 }
 
 export type TaskListPosition = {query:string; filter:"active"|typeof groups[number]; top:number};
 
-export function WorkspaceTasks({openProject, listWorkspaceTasks, historyRevision, schedules, position, ...props}:TaskViewProps & {
-  position:React.RefObject<TaskListPosition | null>; schedules:()=>void; openProject:(id:string)=>void; listWorkspaceTasks:SkiffApi["listWorkspaceTasks"]; historyRevision:number;
+export function WorkspaceTasks({listWorkspaceTasks, historyRevision, schedules, position, ...props}:TaskViewProps & {
+  position:React.RefObject<TaskListPosition | null>; schedules:()=>void; listWorkspaceTasks:SkiffApi["listWorkspaceTasks"]; historyRevision:number;
 }){
   const zh = props.lang === "zh";
   const [query,setQuery] = useState(position.current?.query ?? "");
   const [filter,setFilter] = useState<TaskListPosition["filter"]>(position.current?.filter ?? "active");
   const list = useRef<HTMLDivElement>(null);
   const historical = filter==="done" || filter==="canceled";
-  const [history,setHistory] = useState<ProjectTask[]>(), [failed,setFailed] = useState(false);
+  const [history,setHistory] = useState<Task[]>(), [failed,setFailed] = useState(false);
   const [retry,setRetry] = useState(0);
-  const {tasks:current, projects} = props.state;
-  const seen = new Set<string>();
-  const open = [...(current ?? []), ...projects.flatMap(p=>p.tasks??[])].filter(task=>{
-    if (!active(task) || seen.has(task.id)) return false;
-    seen.add(task.id);
-    return true;
-  });
+  const {tasks:open} = props.state;
   const needle = query.trim().toLowerCase();
   // An empty open projection alone cannot tell whether the workspace has older tasks.
   const checkHistory = !props.state.offline && (historical || !open.length);
@@ -312,23 +254,22 @@ export function WorkspaceTasks({openProject, listWorkspaceTasks, historyRevision
     const controller = new AbortController();
     setFailed(false);
     listWorkspaceTasks(controller.signal).then(result => {
-      if (!controller.signal.aborted) setHistory(result.tasks);
+      if (!controller.signal.aborted) setHistory(result.tasks.filter(task=>!active(task)));
     }).catch(() => { if (!controller.signal.aborted) setFailed(true); });
     return () => controller.abort();
-  }, [checkHistory, listWorkspaceTasks, historyRevision, current, projects, retry]);
-  const available = open.length || !checkHistory ? open : (history ?? []).filter(active);
-  const rows = historical ? (history ?? []).filter(t => !seen.has(t.id) && t.status===filter)
-    : available.filter(t => filter === "active" || groupOf(t)===filter);
-  const tasks = rows.filter(t => [t.code,t.title,t.project_name,t.project_code].some(s => s?.toLowerCase().includes(needle)));
-  const placeholder=zh?"搜索编号、标题或项目":"Search code, title or project";
+  }, [checkHistory, listWorkspaceTasks, historyRevision, open, retry]);
+  const rows = historical ? (history ?? []).filter(t => t.status===filter && !open.some(row=>row.id===t.id))
+    : open.filter(t => filter === "active" || groupOf(t)===filter);
+  const tasks = rows.filter(t => [t.code,t.title].some(s => s?.toLowerCase().includes(needle)));
+  const placeholder=zh?"搜索编号或标题":"Search code or title";
   const [selected,showDetail]=useState<string>();
   const detail=tasks.find(t=>t.id===selected);
-  return <div className="task-split"><div className="projects-page">
-    <header className="projects-top workspace-page-header">
+  return <div className="task-split"><div className="tasks-page">
+    <header className="tasks-top workspace-page-header">
       <h1 className="workspace-page-title">{zh?"任务":"Tasks"}</h1>
-      <div className="actions"><NewPlan projects={projects} lang={props.lang} mutate={props.mutate}/></div>
+      <div className="actions"><NewPlan lang={props.lang} mutate={props.mutate}/></div>
     </header>
-    <div className="projects-scroll" ref={list}>
+    <div className="tasks-scroll" ref={list}>
     <div className="workspace-tasks structured-tasks">
     <div className="task-toolbar">
       <div className="task-filters">
@@ -343,7 +284,7 @@ export function WorkspaceTasks({openProject, listWorkspaceTasks, historyRevision
         {groups.map(key=>{
           const Icon=statuses[key].icon;
           return <button key={key} data-status={key} aria-pressed={filter===key} onClick={()=>setFilter(key)}>
-            <Icon className="project-task-mark" size={14}/>{statuses[key][props.lang]}
+            <Icon className="task-mark" size={14}/>{statuses[key][props.lang]}
           </button>;
         })}
         <button className="task-schedules" onClick={schedules}><History size={15}/>{zh?"定时任务":"Schedules"}</button>
@@ -352,8 +293,8 @@ export function WorkspaceTasks({openProject, listWorkspaceTasks, historyRevision
     </div>
     {checkHistory && failed ? <button className="secondary" onClick={() => setRetry(v => v+1)}>
       {zh ? "无法加载任务，重试" : "Could not load tasks. Retry"}
-    </button> : loading ? <p className="projects-empty">{zh ? "加载中…" : "Loading…"}</p> :
-    tasks.length ? <TaskGroups {...props} selected={selected} showDetail={showDetail} tasks={tasks} compact={filter!=="active"} openProject={openProject}/> :
+    </button> : loading ? <p className="tasks-empty">{zh ? "加载中…" : "Loading…"}</p> :
+    tasks.length ? <TaskGroups {...props} selected={selected} showDetail={showDetail} tasks={tasks} compact={filter!=="active"}/> :
     !props.state.offline && (needle || filter!=="active"
       ? <RiverEmpty scene="drift" title={needle ? (zh?"没有匹配的任务":"No matching tasks") : (zh?"没有符合条件的任务":"No tasks match this filter")}>
           <button className="secondary" onClick={()=>{setFilter("active");setQuery("");}}>
@@ -363,50 +304,6 @@ export function WorkspaceTasks({openProject, listWorkspaceTasks, historyRevision
       : <RiverEmpty scene="summit" title={history?.length ? (zh?"暂无未完成的任务":"No open tasks") : (zh?"暂无任务":"No tasks yet")}/>)}
     </div></div>
     </div>
-    {detail&&<TaskCard {...props} task={detail} key={detail.id} openProject={openProject} close={()=>showDetail(undefined)}/>}
-  </div>;
-}
-
-export function ProjectTasks({project,state,lang,openTask,mutate,listProjectTasks,historyRevision,compact=false,openAll,focusCode}:{
-  project:Project;state:Workspace;lang:Lang;openTask:OpenTask;mutate:Mutate;
-  listProjectTasks:SkiffApi["listProjectTasks"];historyRevision:number;compact?:boolean;openAll?:()=>void;focusCode?:string;
-}){
-  const zh=lang==="zh", [expanded,setExpanded]=useState(false),[history,setHistory]=useState<ProjectTask[]>(),[failed,setFailed]=useState(false);
-  const source=project.tasks??state.tasks;
-  const {tasks, activityCount} = projectWork(project, state);
-  const container=useRef<HTMLDivElement>(null);
-  const pendingFocus=useRef(focusCode);
-  useEffect(()=>{
-    if(!pendingFocus.current)return;
-    const card=Array.from(container.current?.querySelectorAll<HTMLElement>("[data-task-code]")??[]).find(c=>c.dataset.taskCode===pendingFocus.current);
-    if(!card){setExpanded(true);return;}
-    pendingFocus.current=undefined;
-    card.scrollIntoView?.({block:"center"});
-    card.querySelector<HTMLButtonElement>("button")?.focus({preventScroll:true});
-  },[history,tasks]);
-  useEffect(()=>{
-    if(!expanded)return;
-    const controller=new AbortController();
-    setFailed(false);
-    listProjectTasks(project.project_id,controller.signal).then(result=>{
-      if(!controller.signal.aborted)setHistory(result.tasks.filter(t=>!active(t)));
-    }).catch(()=>{if(!controller.signal.aborted)setFailed(true);});
-    return()=>controller.abort();
-  },[expanded,project.project_id,source,historyRevision,listProjectTasks]);
-  const visible=compact?[...tasks.filter(t=>t.status!=="planned"),...tasks.filter(t=>t.status==="planned")].slice(0,2):tasks;
-  const more = tasks.length - visible.length;
-  const past=history?.filter(t=>!tasks.some(activeTask=>activeTask.id===t.id));
-  return <div className="structured-tasks" ref={container}>
-    {visible.length?<TaskGroups tasks={visible} summarize={compact} compact={compact} state={state} lang={lang} openTask={openTask} mutate={mutate}/>:!compact&&<span className="section-empty">{zh?"暂无未完成任务":"No open tasks"}</span>}
-    {compact ? (more > 0 || activityCount > 0) && (
-      <button className="project-task-overflow" onClick={openAll}>
-        {[
-          more && (zh ? `还有 ${more} 项任务` : `${more} more`),
-          activityCount && (zh ? `${activityCount} 条动态` : `${activityCount} ${activityCount === 1 ? "activity" : "activities"}`),
-        ].filter(Boolean).join(" · ")}
-      </button>
-    ) : null}
-    <button className="project-task-history" aria-expanded={expanded} onClick={()=>setExpanded(v=>!v)}>{expanded?<ChevronDown size={14}/>:<ChevronRight size={14}/>} {zh?"历史任务":"Past tasks"}</button>
-    {expanded&&(failed?<small className="task-inline-error" role="alert">{zh?"无法加载历史任务，请重试。":"Could not load past tasks. Try again."}</small>:past===undefined?<small className="section-empty">{zh?"加载中…":"Loading…"}</small>:past.length?<ul className="structured-task-list">{past.map(t=><TaskCard key={t.id} task={t} state={state} lang={lang} openTask={openTask} mutate={mutate}/>)}</ul>:<small className="section-empty">{zh?"暂无历史任务":"No past tasks"}</small>)}
+    {detail&&<TaskCard {...props} task={detail} key={detail.id} close={()=>showDetail(undefined)}/>}
   </div>;
 }

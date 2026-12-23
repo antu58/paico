@@ -1,6 +1,6 @@
 import host from "../../../../packages/protocol/testdata/host-v1/http.json";
 import {afterEach,describe,expect,it,vi} from "vitest";
-import {previewProjectTasks, previewSeed} from "./seed";
+import {previewWorkerActivity, previewSeed} from "./seed";
 import {emptySession} from "./sessions";
 import {replyTarget,replyText} from "./chatReply";
 afterEach(()=>{vi.unstubAllGlobals();vi.resetModules()});
@@ -10,7 +10,7 @@ describe("chat reply",()=>{
     const auth=JSON.stringify({token:"fixture",email:"fixture@test",expiresAt:Date.now()+900_000});
     vi.stubGlobal("sessionStorage",{getItem:(k:string)=>k==="skiff.auth.session"?auth:null});
     const message={id:"original",role:"assistant",content:"Details?",reply_kind,question_card:kind?{kind,version}:null};
-    const snapshot={cursor:"first",bots:[{id:"bot",name:"Member"}],sessions:[{id:"s",bot_id:"bot",messages:[message]}]};
+    const snapshot={cursor:"first",bots:[{id:"bot",kind:"member",name:"Member"}],sessions:[{id:"s",bot_id:"bot",messages:[message]}]};
     const posts:unknown[]=[],reads:string[]=[];
     vi.stubGlobal("fetch",async (url:string,init:RequestInit)=>{
       if(url==="/api/me")return Response.json({user_id:"u",subject:"s"});
@@ -87,7 +87,7 @@ describe("chat reply",()=>{
     expect(posts).toEqual([{session_id:"s",client_message_id:"stable",message:"Details",quoted_message_id:"original",
       ...(type==="question"?{delivery:"queue"}:{delivery:"interrupt"}),...(version?{expected_version:version}:{})}]);
     expect(reads).toHaveLength(1);
-    expect(reads[0]).toContain("domains=projects");
+    expect(reads[0]).toContain("domains=tasks");
     expect(reads[0]).toContain("session_ids=s");
     expect(onAccepted.mock.calls[0][0].quote).toEqual({message_id:"original"});
   });
@@ -201,7 +201,7 @@ it("keeps engine metadata and discards account overrides in workspace and sessio
   vi.stubGlobal("sessionStorage",{getItem:(k:string)=>mem.get(k)||null,setItem:(k:string,v:string)=>mem.set(k,v),removeItem:(k:string)=>mem.delete(k)});
   const chat={account_id:"oauth_google",model:"gemini-pro"};
   const row = {id:"locked",chat,bot_id:"bot",connector_kind:"wechat",connector_id:"a",external_chat_id:"external",closed_at:null,title:"Chat",chat_engine:"agy" as unknown,chat_model:"agy/old",chat_thinking:"low",messages:[{id:"marker",role:"system",content:"old switch",engine_switch:{from_engine:"codex",to_engine:"agy",to_model:"agy/old"}}]};
-  const snapshot = {bots:[{id:"bot",chat,name:"Member",kind:"project"}],projects:[],groups:[],skills:[],nodes:[],items:[],workers:[],connectors:[],sessions:[
+  const snapshot = {bots:[{id:"bot",chat,name:"Member",kind:"member"}],skills:[],nodes:[],tasks:[],workers:[],connectors:[],sessions:[
     row, {...row,id:"legacy",chat:null,chat_engine:undefined}, {...row,id:"blank",chat_engine:""}, {...row,id:"invalid",chat_engine:42},
   ]};
   vi.stubGlobal("fetch",async(path:string,init:RequestInit)=>{
@@ -246,7 +246,7 @@ it("manages member connectors over authenticated member-scoped routes", async ()
   vi.stubGlobal("sessionStorage",{getItem:(k:string)=>mem.get(k)||null,setItem:(k:string,v:string)=>mem.set(k,v),removeItem:(k:string)=>mem.delete(k)});
   const status = {enabled:true,configured:true,status:"configured"};
   const row = {id:"hook id",bot_id:"bot id",kind:"webhook",name:"Events",...status,config:{inbound_enabled:true}};
-  const snapshot = {bots:[{id:"bot id",name:"Member",connectors:[row]}],skills:[],projects:[],groups:[],items:[],nodes:[],workers:[],sessions:[]};
+  const snapshot = {bots:[{id:"bot id",kind:"member",name:"Member",connectors:[row]}],skills:[],tasks:[],nodes:[],workers:[],sessions:[]};
   const credentials = {...row,inbound_secret:"fixture-once"};
   const tested = {ok:true,status:"connected",message:"OK",tested_at:"2026-12-08T00:00:00Z"};
   const calls:unknown[] = [];
@@ -289,7 +289,7 @@ it("normalizes malformed skill metadata and bindings without dropping usable ski
     if (path === "/api/me") return Response.json({user_id:"u",subject:"s"});
     if (path === "/api/v1/bot-avatars") return Response.json([]);
     if (path === "/api/v1/workspace?message_limit=30") return Response.json({
-      bots:[{id:"one",skill_ids:{}},{id:"two",skill_ids:[null, "s", "unknown"]}],
+      bots:[{id:"one",kind:"member",skill_ids:{}},{id:"two",kind:"member",skill_ids:[null, "s", "unknown"]}],
       skills:[null, {}, {id:"s",name:"Review",description:{},tags:{},version:1}],
     });
     if (path === "/api/v1/recommended-skills") return Response.json([
@@ -312,7 +312,7 @@ it("filters internal skills and bindings; calls the recommended catalog, detail 
   const rec={id:"catalog id",slug:"paico-design",name:"paico-design",description:"Design",scope:"both",tags:["UI"],recommended_roles:["design"],content_hash:"fixture",reference_count:1,installed:false};
   const personal={id:"personal",name:rec.name,recommended_skill_id:null as string|null,description:"",version:1,source_type:"manual",source_ref:"",content:"# Personal"};
   const copy={...personal,id:"copied",name:rec.name,recommended_skill_id:rec.id,content:"# Design",reference_count:1,references};
-  const snapshot={bots:[{id:"member",name:"Member",skill_ids:["personal","hidden","not-returned"]}],skills:[personal,{...personal,id:"hidden",name:"project-bootstrap",builtin:true}],projects:[],groups:[],items:[],nodes:[],workers:[],connectors:[],sessions:[]};
+  const snapshot={bots:[{id:"member",kind:"member",name:"Member",skill_ids:["personal","hidden","not-returned"]}],skills:[personal,{...personal,id:"hidden",name:"internal-only",builtin:true}],items:[],nodes:[],workers:[],connectors:[],sessions:[]};
   const calls:string[]=[];
   vi.stubGlobal("fetch",async(path:string,init:RequestInit)=>{
     expect((init.headers as Record<string,string>).Authorization).toBe("Bearer fixture-skills");
@@ -320,7 +320,7 @@ it("filters internal skills and bindings; calls the recommended catalog, detail 
     if(path==="/api/v1/workspace?message_limit=30")return Response.json(snapshot);
     if(path==="/api/v1/bot-avatars")return Response.json([]);
     calls.push(init.method+" "+path);
-    if(path==="/api/v1/recommended-skills")return Response.json([rec,{...rec,id:"hidden",slug:"project-bootstrap",builtin:true}]);
+    if(path==="/api/v1/recommended-skills")return Response.json([rec,{...rec,id:"hidden",slug:"internal-only",builtin:true}]);
     if(path==="/api/v1/recommended-skills/catalog%20id")return Response.json({...rec,content:"# Design",references});
     if(path==="/api/v1/recommended-skills/catalog%20id/install"){
       expect(init.body).toBeUndefined();
@@ -376,7 +376,7 @@ it("posts worker decisions with only the agreed fields, and reloads the handled 
   const ref={task_id:"task",activity_id:"card"};
   const question = {...seed.messages[1].question_card!,...ref};
   const message = {id:"card",role:"assistant",content:"",question_card:question,card_status:null as string|null};
-  const snapshot = {bots:[{id:"bot",kind:"project",name:"Member"},{id:"router",kind:"router",name:"Internal route"}],projects:[],groups:[],skills:[],nodes:[],items:[],workers:[{id:"worker",bot_id:"bot",session_id:"session",status:"waiting_user"}],connectors:[],
+  const snapshot = {bots:[{id:"bot",kind:"member",name:"Member"},{id:"router",kind:"router",name:"Internal route"}],skills:[],nodes:[],tasks:[],workers:[{id:"worker",bot_id:"bot",session_id:"session",status:"waiting_user"}],connectors:[],
     sessions:[{id:"session",bot_id:"bot",messages:[message],needs_you:true},{id:"router-session",bot_id:"router",messages:[],needs_you:false}]};
   const writes: unknown[] = [];
   vi.stubGlobal("fetch",async(path:string,init:RequestInit)=>{
@@ -414,7 +414,7 @@ it("loads scheduled tasks and limits in the workspace snapshot and uses the thre
   const mem=new Map([["skiff.auth.session",JSON.stringify({token:"fixture-schedules",email:"fixture@test",expiresAt:Date.now()+900_000})]]);
   vi.stubGlobal("sessionStorage",{getItem:(k:string)=>mem.get(k)||null,setItem:(k:string,v:string)=>mem.set(k,v),removeItem:(k:string)=>mem.delete(k)});
   const seed=previewSeed();
-  const snapshot={bots:[],projects:[],groups:[],skills:[],nodes:[],items:[],workers:[],connectors:[],sessions:[],schedules:seed.schedules,schedule_limits:{max_active:25,min_interval_hours:24}};
+  const snapshot={bots:[],skills:[],nodes:[],tasks:[],workers:[],connectors:[],sessions:[],schedules:seed.schedules,schedule_limits:{max_active:25,min_interval_hours:24}};
   const writes: unknown[]=[];
   let conflict: string | undefined;
   vi.stubGlobal("fetch",async(path:string,init:RequestInit)=>{
@@ -497,7 +497,7 @@ describe("CLI model and Worker settings wire contract",()=>{
     const memory=new Map<string,string>([["skiff.auth.session",JSON.stringify({token:"fixture-login",email:"user@example.test",expiresAt:Date.now()+60000})]]);
     vi.stubGlobal("sessionStorage",{getItem:(k:string)=>memory.get(k)||null,setItem:(k:string,v:string)=>memory.set(k,v),removeItem:(k:string)=>memory.delete(k)});
     const node={...host.attached.body.nodes[0],owned:true,host_protocol:1,capabilities:{configure_agents:true},node_id:"desktop",name:"Desktop",online:true,device_type:"desktop",os_version:" macOS 15.4 ",allowed_repos:["/test/repos"],default_worker_engine:null as string|null,supports_agents:true,agent_probes:[{engine:"codex",found:true,runnable:true,available:true,status:"available",default_model:"codex/model",default_thinking:"medium",path:"/private/cli",models:[{id:"codex/model",supported_thinking_levels:["medium","high"],default_thinking:"medium",private:"hidden"}]}],agents:[] as Array<{id:string;name:string;engine:string;enabled:boolean;ready:boolean;model:string;thinking:string}>};
-    const snapshot={...host.zero.body,bots:[],projects:[],groups:[],skills:[],nodes:[node],items:[],workers:[],connectors:[],sessions:[]};
+    const snapshot={...host.zero.body,bots:[],skills:[],nodes:[node],tasks:[],workers:[],connectors:[],sessions:[]};
     const fetcher=vi.fn(async(path:string,init:RequestInit)=>{
       expect((init.headers as Record<string,string>).Authorization).toBe("Bearer fixture-login");
       if(path==="/api/me")return Response.json({user_id:"user",subject:"subject"});
@@ -547,7 +547,7 @@ describe("chat attachment wire contract",()=>{
     const attachment={id:"attachment-id",filename:"photo.png",mime_type:"image/png",size_bytes:8,kind:"image",content_url:"/api/v1/attachments/attachment-id/content"};
     const localFile={node_id:"desktop-local-node",device_name:"Desk",name:"archive.bin",path:"/work/archive.bin",size_bytes:1_000_000_000_000,is_directory:false};
     const session={id:"session",bot_id:"bot",title:"新会话",status:"idle",last_message_at:new Date().toISOString(),messages:[] as any[]};
-    const snapshot={bots:[],projects:[],groups:[],skills:[],nodes:[],items:[],workers:[],connectors:[],sessions:[session]};
+    const snapshot={bots:[],skills:[],nodes:[],tasks:[],workers:[],connectors:[],sessions:[session]};
     const bytes=new Uint8Array([137,80,78,71,13,10,26,10]);
     const fetcher=vi.fn(async(path:string,init:RequestInit)=>{
       expect((init.headers as Record<string,string>).Authorization).toBe("Bearer fixture-login");
@@ -626,7 +626,7 @@ it("normalizes Worker cards, failed turns and server drafts before retry and can
   vi.stubGlobal("sessionStorage",{getItem:(k:string)=>mem.get(k)||null,setItem:(k:string,v:string)=>mem.set(k,v),removeItem:(k:string)=>mem.delete(k)});
   const workers=[{id:"job",status:"failed",summary:"任务结束",error:"失败原因"}];
   const draft={id:"draft",kind:"file",filename:"test.txt",size_bytes:12};
-  const snapshot={bots:[],projects:[],groups:[],skills:[],nodes:[],tasks:[],workers:workers.map(w=>({...w,session_id:"session"})),sessions:[{id:"session",bot_id:"bot",status:"idle",needs_you:true,draft_attachments:[draft],messages:[{id:"turn",role:"user",content:"原消息",status:"failed",error:"云模型不可用"},{id:"card",role:"assistant",content:"确认",card_status:"canceled"}]}]};
+  const snapshot={bots:[],skills:[],nodes:[],tasks:[],workers:workers.map(w=>({...w,session_id:"session"})),sessions:[{id:"session",bot_id:"bot",status:"idle",needs_you:true,draft_attachments:[draft],messages:[{id:"turn",role:"user",content:"原消息",status:"failed",error:"云模型不可用"},{id:"card",role:"assistant",content:"确认",card_status:"canceled"}]}]};
   const writes:unknown[]=[];
   vi.stubGlobal("fetch",async(path:string,init:RequestInit)=>{
     if(path==="/api/me")return Response.json({user_id:"u",subject:"s"});
@@ -650,7 +650,7 @@ it("initializes notifications and deletion markers from workspace and sends acce
   const fetcher=vi.fn(async (url:string,init:RequestInit) => {
     expect((init.headers as Record<string,string>).Authorization).toBe("Bearer fixture");
     if(url==="/api/me")return Response.json({user_id:"u",subject:"s"});
-    if(url==="/api/v1/workspace?message_limit=30"){snapshots++;return Response.json({bots:[{id:"b",name:"B",deleting_at:"now"}],notifications:[failure,{...failure,id:"resolved",status:"resolved"}],projects:[],groups:[],skills:[],nodes:[],items:[],workers:[],connectors:[],sessions:[]});}
+    if(url==="/api/v1/workspace?message_limit=30"){snapshots++;return Response.json({bots:[{id:"b",kind:"member",name:"B",deleting_at:"now"}],notifications:[failure,{...failure,id:"resolved",status:"resolved"}],skills:[],nodes:[],tasks:[],workers:[],connectors:[],sessions:[]});}
     if(url==="/api/v1/bot-avatars")return Response.json([]);
     if(url==="/api/v1/bots/b?async=1" && init.method==="DELETE")return Response.json({status:"accepted",bot_id:"b",bot_name:"B"},{status:202});
     if(url==="/api/v1/notifications/n/retry" && init.method==="POST")return Response.json({status:"accepted",notification_id:"n"},{status:202});
@@ -680,7 +680,7 @@ it("registers the desktop OS version without legacy allowed_repos and ignores in
     if(path==="/api/me")return Response.json({user_id:"user",subject:"subject"});
     if(path==="/api/v1/nodes/register-device"){register(JSON.parse(String(init.body)));return Response.json({});}
     if(path==="/api/v1/nodes/desktop/agents"||path==="/api/v1/bot-avatars")return Response.json([]);
-    if(path==="/api/v1/workspace?message_limit=30")return Response.json({bots:[],projects:[],groups:[],skills:[],nodes,items:[],workers:[],connectors:[],sessions:[]});
+    if(path==="/api/v1/workspace?message_limit=30")return Response.json({bots:[],skills:[],nodes,tasks:[],workers:[],connectors:[],sessions:[]});
     throw Error("Unexpected request "+path);
   });
   const {createRemoteApi}=await import("./remote");
@@ -713,7 +713,7 @@ describe("desktop runner boot",()=>{
     const notices:unknown[]=[];
     const mem=new Map<string,string>();
     vi.stubGlobal("sessionStorage",{getItem:(k:string)=>mem.get(k)||null,setItem:(k:string,v:string)=>mem.set(k,v),removeItem:(k:string)=>mem.delete(k)});
-    const snapshot={bots:[{id:"bot",name:"Fixture"}],projects:[],groups:[],skills:[],nodes:[{node_id:"desktop",name:"Local",device_type:"desktop",owned:true,online:false}],items:[],workers:[],connectors:[],sessions:[]};
+    const snapshot={bots:[{id:"bot",kind:"member",name:"Fixture"}],skills:[],nodes:[{node_id:"desktop",name:"Local",device_type:"desktop",owned:true,online:false}],tasks:[],workers:[],connectors:[],sessions:[]};
     const fetcher=vi.fn(async(path:string,_init:RequestInit)=>{
       if(path==="/api/me")return Response.json({user_id:"user",subject:"subject"});
       if(path==="/api/v1/workspace?message_limit=30")return Response.json(snapshot);
@@ -917,7 +917,7 @@ it("cancels an active Worker by encoded ID with an authenticated bodyless POST",
 });
 
 
-it("A-1 drops late workspace, search and attachment responses after a login switch",async()=>{
+it("A-1 drops late workspace, search, task history and attachment responses after a login switch",async()=>{
   const mem=new Map<string,string>();
   const login=(id:string)=>mem.set("skiff.auth.session",JSON.stringify({token:id,email:id+"@test",loginId:id,expiresAt:Date.now()+900_000}));
   const store={getItem:(k:string)=>mem.get(k)||null,setItem:(k:string,v:string)=>mem.set(k,v),removeItem:(k:string)=>mem.delete(k)};
@@ -929,14 +929,15 @@ it("A-1 drops late workspace, search and attachment responses after a login swit
     if(path==="/api/v1/bot-avatars")return Response.json([]);
     if(owner==="first")await new Promise<void>(resolve=>pending.push(resolve));
     if(path==="/api/v1/workspace?message_limit=30")return Response.json({cursor:owner,sessions:[]});
+    if(path==="/api/v1/tasks?status=all&task_id=fixture")return Response.json({tasks:[{id:"fixture",title:owner}]});
     if(path==="/api/v1/search?q=fixture")return Response.json({query:owner});
     if(path==="/api/v1/attachments/file/content")return new Response(owner);
     throw Error("Unexpected route");
   });
   login("first");
   const {createRemoteApi}=await import("./remote"),api=createRemoteApi("");
-  const late=Promise.allSettled([api.load(),api.search({q:"fixture"}),api.attachmentContent("file")]);
-  await vi.waitFor(()=>expect(pending).toHaveLength(3));
+  const late=Promise.allSettled([api.load(),api.search({q:"fixture"}),api.listWorkspaceTasks(undefined,"fixture"),api.attachmentContent("file")]);
+  await vi.waitFor(()=>expect(pending).toHaveLength(4));
   login("second");
   const second=api.load(); // Workspace reads serialize; unblock the old requests first.
   pending.forEach(release=>release());
@@ -950,8 +951,8 @@ it("uses an account-scoped cursor for session merge/deletion and node-only refre
   const mem=new Map([["skiff.auth.session",JSON.stringify({token:"delta-fixture",email:"first@test",loginId:"first",expiresAt:Date.now()+900_000})]]);
   const store={getItem:(k:string)=>mem.get(k)||null,setItem:(k:string,v:string)=>mem.set(k,v),removeItem:(k:string)=>mem.delete(k)};
   vi.stubGlobal("sessionStorage",store);vi.stubGlobal("localStorage",store);
-  const bot={id:"b",name:"Member",skill_ids:[]},row=(id:string,content:string,engine:string|null=null)=>({id,chat_engine:engine,bot_id:"b",title:id,status:"idle",active_turn_id:null,last_message_at:"2026-12-08T00:00:00Z",messages:[{id:id+"-message",role:"assistant",content}]});
-  const initial={cursor:"first:0",bots:[bot],projects:[],groups:[],skills:[],nodes:[{node_id:"n",name:"Device",online:true}],items:[],workers:[],connectors:[],sessions:[row("one","old"),row("two","unchanged","codex")]};
+  const bot={id:"b",kind:"member",name:"Member",skill_ids:[]},row=(id:string,content:string,engine:string|null=null)=>({id,chat_engine:engine,bot_id:"b",title:id,status:"idle",active_turn_id:null,last_message_at:"2026-12-08T00:00:00Z",messages:[{id:id+"-message",role:"assistant",content}]});
+  const initial={cursor:"first:0",bots:[bot],skills:[],nodes:[{node_id:"n",name:"Device",online:true}],tasks:[{id:"old",status:"planned"}],workers:[],connectors:[],sessions:[row("one","old"),row("two","unchanged","codex")]};
   let full={...initial},fullReads=0,meReads=0;
   const replies=[{cursor:"first:1",session_ids:["one"],sessions:[row("one","new","agy")]},{cursor:"first:2",nodes:[{node_id:"n",name:"Device",online:false}]},{cursor:"first:3",session_ids:["one"],sessions:[]},{resync_required:true}];
   const deltas:URLSearchParams[]=[];
@@ -980,12 +981,15 @@ it("uses an account-scoped cursor for session merge/deletion and node-only refre
   expect(three.sessions.map(s=>s.session_id)).toEqual(["two"]);expect(three.sessions[0]).toBe(untouched);
   expect(fullReads).toBe(1);expect(meReads).toBe(1);
   expect(await api.activeStreams!()).toMatchObject([{turn_id:"turn",seq:4,text:"half"}]);
-  full={...initial,cursor:"first:4",sessions:[row("two","after fallback")]};
-  const fallback=await api.sync!();
+  full={...initial,cursor:"first:4",tasks:[{id:"fresh",status:"todo"}],sessions:[row("two","after fallback")]};
+  expect(three.tasks).toEqual(initial.tasks);
+  const fallback=await api.sync!({domains:["tasks"]});
+  expect(fallback.tasks).toEqual(full.tasks);
   expect(fallback.sessions[0].messages[0].content).toBe("after fallback");expect(fullReads).toBe(2);expect(meReads).toBe(2);
   mem.set("skiff.auth.session",JSON.stringify({token:"second-token",email:"second@test",loginId:"second",expiresAt:Date.now()+900_000}));
-  full={...initial,cursor:"second:0",sessions:[]};
+  full={...initial,cursor:"second:0",tasks:[],sessions:[]};
   const second=await api.sync!();
+  expect(second.tasks).toEqual([]);
   expect(second.account?.user_id).toBe("second");expect(second.sessions).toEqual([]);expect(fullReads).toBe(3);expect(deltas).toHaveLength(4);
 });
 
@@ -994,7 +998,7 @@ it("uses the authoritative 202 queue receipt and precise stop/interrupt/cancel w
   vi.stubGlobal("sessionStorage",{getItem:(k:string)=>mem.get(k)||null,setItem:(k:string,v:string)=>mem.set(k,v),removeItem:(k:string)=>mem.delete(k)});
   const stamp=new Date().toISOString();
   const session={id:"session",bot_id:"bot",status:"running",active_turn_id:"turn",updated_at:stamp,last_message_at:stamp,messages:[] as any[]};
-  const snapshot={bots:[{id:"bot",name:"Member"}],projects:[],groups:[],skills:[],nodes:[],items:[],workers:[],sessions:[session]};
+  const snapshot={bots:[{id:"bot",kind:"member",name:"Member"}],skills:[],nodes:[],tasks:[],workers:[],sessions:[session]};
   const calls:unknown[]=[];
   vi.stubGlobal("fetch",async(path:string,init:RequestInit)=>{
     if(path==="/api/me")return Response.json({user_id:"u",subject:"s"});
@@ -1049,111 +1053,78 @@ it("uses the authoritative 202 queue receipt and precise stop/interrupt/cancel w
   ]);
 });
 
-it("sends only editable project and group fields on create and update", async () => {
-  const auth=JSON.stringify({token:"fixture",email:"fixture@test",expiresAt:Date.now()+900_000});
-  vi.stubGlobal("sessionStorage",{getItem:(k:string)=>k==="skiff.auth.session"?auth:null});
-  const fields={name:"Site",description:"Release",context_note:"# Notes"};
-  const project={...fields,group_id:"group"}, group={...fields,project_ids:["project"]};
-  const writes:unknown[]=[];
-  const snapshot={cursor:"current",projects:[{...project,id:"project"}],groups:[{...group,id:"group"}]};
-  vi.stubGlobal("fetch", async (path:string,init:RequestInit) => {
-    if(path==="/api/me") return Response.json({user_id:"u",subject:"s"});
-    if(path==="/api/v1/bot-avatars") return Response.json([]);
-    if(path.startsWith("/api/v1/workspace")) return Response.json(snapshot);
-    writes.push([path,init.method,JSON.parse(String(init.body))]);
-    return Response.json({id:"created"});
-  });
-  const api=(await import("./remote")).createRemoteApi("");
-  const initial=await api.load();
-  const createProject={...project,unrecognized:"discard"}, createGroup={...group,unrecognized:"discard"};
-  expect((await api.mutate({type:"project.create",data:createProject})).created_id).toBe("created");
-  expect((await api.mutate({type:"group.create",data:createGroup})).created_id).toBe("created");
-  await api.mutate({type:"project.save",project:{...initial.projects[0],group_id:null}});
-  await api.mutate({type:"group.update",group:{...initial.groups[0],name:"Renamed"}});
-  expect(writes).toEqual([
-    ["/api/v1/projects","POST",project], ["/api/v1/project-groups","POST",group],
-    ["/api/v1/projects/project","PATCH",{...fields,group_id:null}],
-    ["/api/v1/project-groups/group","PATCH",{...fields,name:"Renamed"}],
-  ]);
-});
-
-it("retains task and source projections across unrelated deltas and reads project details by ID", async () => {
+it("retains task and source projections across unrelated deltas and reads task history by ID", async () => {
   const memory = new Map([["skiff.auth.session",JSON.stringify({token:"fixture",email:"fixture@test",expiresAt:Date.now()+900_000})]]);
   vi.stubGlobal("sessionStorage",{getItem:(k:string)=>memory.get(k)||null,setItem:(k:string,v:string)=>memory.set(k,v),removeItem:(k:string)=>memory.delete(k)});
-  const fixture = previewProjectTasks("en","dual");
-  const project = {...fixture.projects[0], id:"project/one"};
+  const fixture = previewWorkerActivity("en","dual");
+  const task = {...(await import("./preview")).previewStage2("en").tasks[0],id:"task/one"};
   const chat = fixture.sessions[0];
   const session = {...chat, id:chat.session_id, messages:chat.messages.map(m=>({...m, id:m.message_id}))};
-  const delta = [{cursor:"2", workers:[]}, {cursor:"3", projects:[{...project, active_tasks:[]}]}];
+  const delta = [{cursor:"2", workers:[]}, {cursor:"3", tasks:[], workers:[{id:"new",status:"running"}]}];
   vi.stubGlobal("fetch", async (path:string) => {
     if(path==="/api/me") return Response.json({user_id:"u", subject:"s"});
     if(path==="/api/v1/bot-avatars") return Response.json([]);
-    if(path==="/api/v1/workspace?message_limit=30") return Response.json({cursor:"1",projects:[project],sessions:[session]});
+    if(path==="/api/v1/workspace?message_limit=30") return Response.json({cursor:"one:1",tasks:[task],sessions:[session]});
     if(path.startsWith("/api/v1/workspace/delta?")) return Response.json(delta.shift());
-    if(path==="/api/v1/projects/project%2Fone/active-tasks") return Response.json({active_tasks:project.active_tasks});
+    if(path==="/api/v1/tasks?status=all&task_id=task%2Fone") return Response.json({tasks:[{...task,status:"done"}]});
     throw Error("Unexpected " + path);
   });
   const {createRemoteApi} = await import("./remote"), api = createRemoteApi("");
   const initial = await api.load();
-  expect(initial.projects[0].active_tasks).toEqual(project.active_tasks);
+  expect(initial.tasks).toEqual([task]);
   expect(initial.sessions[0].messages.map(m=>m.source)).toEqual(chat.messages.map(m=>m.source));
-  expect(await api.listProjectActiveTasks(project.id)).toEqual(project.active_tasks);
-  expect((await api.sync!()).projects).toBe(initial.projects);
-  expect((await api.sync!()).projects[0].active_tasks).toEqual([]);
+  expect((await api.listWorkspaceTasks(undefined,task.id)).tasks[0].status).toBe("done");
+  expect((await api.sync!()).tasks).toBe(initial.tasks);
+  expect(initial.tasks[0].status).toBe("doing");
+  const next = await api.sync!({domains:["tasks"]});
+  expect(next.tasks).toEqual([]);
+  expect(next.workers[0].worker_id).toBe("new");
 });
 
-it("uses dedicated workspace configuration, device purpose and durable task endpoints and preserves delta projections", async()=>{
+it("uses dedicated workspace configuration, and durable task endpoints and preserves delta projections", async()=>{
   const memory=new Map([["skiff.auth.session",JSON.stringify({token:"fixture",email:"fixture@test",expiresAt:Date.now()+900_000})]]);
   vi.stubGlobal("sessionStorage",{getItem:(k:string)=>memory.get(k)||null,setItem:(k:string,v:string)=>memory.set(k,v),removeItem:(k:string)=>memory.delete(k)});
   const {previewStage2}=await import("./preview"),fixture=previewStage2("en");
-  const project={...fixture.projects[0],id:"project-web"};
   const chat=fixture.sessions.find(s=>s.session_id==="session-workspace-stage2")!;
   const row={...chat,id:chat.session_id,messages:chat.messages.map(m=>({...m,id:m.message_id}))};
   const writes:unknown[]=[];
   let conflict:"expired"|"active"|undefined;
   let cursor=1;
-  let task=project.tasks![0];
+  let task=fixture.tasks![0];
   const fetcher=vi.fn(async(path:string,init:RequestInit)=>{
     if(path==="/api/me")return Response.json({user_id:"u",subject:"s"});
     if(path==="/api/v1/bot-avatars")return Response.json([]);
-    if(path==="/api/v1/workspace?message_limit=30")return Response.json({cursor:"1",projects:[project],tasks:project.tasks,sessions:[row],items:[{id:"legacy-closed",title:"Closed",status:"canceled"}]});
-    if(path.startsWith("/api/v1/workspace/delta?"))return Response.json({cursor:String(++cursor),projects:[project],tasks:project.tasks,sessions:[row]});
-    if(path==="/api/v1/tasks?status=all"||path==="/api/v1/tasks?status=all&project_id=project-web")return Response.json({tasks:[...project.tasks!,...(fixture.closed_project_tasks||[])]});
+    if(path==="/api/v1/workspace?message_limit=30")return Response.json({cursor:"1",tasks:fixture.tasks,sessions:[row],items:[{id:"legacy-closed",title:"Closed",status:"canceled"}]});
+    if(path.startsWith("/api/v1/workspace/delta?"))return Response.json({cursor:String(++cursor),tasks:fixture.tasks,sessions:[row]});
+    if(path==="/api/v1/tasks?status=all")return Response.json({tasks:[...fixture.tasks,...fixture.task_history??[]]});
     writes.push([init.method,path,JSON.parse(String(init.body))]);
     if(path.endsWith("/workspace-action")){
       if(conflict==="expired"){row.messages[1].card_status="expired";return Response.json({status:"expired",text:"changed"},{status:409});}
       if(conflict==="active")return Response.json({error:"ACTIVE_WORKERS_EXIST"},{status:409});
       const status=JSON.parse(String(init.body)).choice==="cancel"?"canceled":"confirmed";row.messages[1].card_status=status;return Response.json({status});
     }
-    if(path.endsWith("/nodes/node-mac")){
-      project.node_relations![0].relation_description=JSON.parse(String(init.body)).relation_description;
-      return Response.json(project.node_relations![0]);
-    }
     if(path.endsWith("/tasks/task-preview-plan/start")){
-      const plan=project.tasks!.find(t=>t.id==="task-preview-plan")!;
+      const plan=fixture.tasks!.find(t=>t.id==="task-preview-plan")!;
       plan.status="doing"; return Response.json(plan);
     }
     if(path==="/api/v1/tasks")return Response.json({code:"T-012",status:"todo"},{status:201});
     const {status}=JSON.parse(String(init.body));
     if(init.method==="PATCH" && ["done","canceled"].includes(status)){
-      project.tasks=project.tasks!.filter(t=>t.id!==path.split("/").at(-1));
+      fixture.tasks=fixture.tasks!.filter(t=>t.id!==path.split("/").at(-1));
       return Response.json({...task,has_active_workers:status==="canceled"});
     }
     if(path.endsWith("/tasks/"+task.id)){
-      task={...task,...JSON.parse(String(init.body))};project.tasks![0]=task;return Response.json(task);
+      task={...task,...JSON.parse(String(init.body))};fixture.tasks![0]=task;return Response.json(task);
     }
     throw Error("Unexpected "+path);
   });
   vi.stubGlobal("fetch",fetcher);
   const {createRemoteApi}=await import("./remote"),api=createRemoteApi("");
   const initial=await api.load();
-  expect(initial.projects[0].archived_task_count).toBe(1);
   expect((await api.listWorkspaceTasks()).tasks.some(t=>t.status==="done")).toBe(true);
-  expect(initial.projects[0].tasks).toEqual(project.tasks);
-  expect(initial.tasks).toEqual(project.tasks);
+  expect(initial.tasks).toEqual(fixture.tasks);
   expect(initial).not.toHaveProperty("activities");
   expect(initial.tasks?.find(t=>t.code==="T-006")?.status).toBe("planned");
-  expect(initial.projects[0].node_relations).toEqual(project.node_relations);
   expect(initial).not.toHaveProperty("items");
   const answer={type:"workspace.action.answer" as const,task_id:"task-preview-config",activity_id:"workspace-stage2-update",session_id:chat.session_id,proposal_id:"workspace-stage2-update",choice:"confirm" as const};
   conflict="active";await expect(api.mutate(answer)).rejects.toMatchObject({status:409,message:"ACTIVE_WORKERS_EXIST"});
@@ -1162,60 +1133,53 @@ it("uses dedicated workspace configuration, device purpose and durable task endp
   conflict=undefined;row.messages[1].card_status=undefined;expect((await api.mutate({...answer,choice:"cancel"})).sessions[0].messages[1].card_status).toBe("canceled");
   expect(writes.slice(0,3).map(w=>(w as unknown[])[1])).toEqual(Array(3).fill("/api/v1/sessions/"+chat.session_id+"/workspace-action"));
   expect(writes[2]).toEqual(["POST","/api/v1/sessions/"+chat.session_id+"/workspace-action",{task_id:answer.task_id,activity_id:answer.activity_id,proposal_id:answer.proposal_id,choice:"cancel"}]);
-  for(const note of ["Build and review",""]){
-    const state=await api.mutate({type:"project.node.relation",project_id:"project-web",node_id:"node-mac",relation_description:note});
-    expect(state.projects[0].node_relations![0].relation_description).toBe(note);
-  }
   const updated=await api.mutate({type:"task.edit",task_id:task.id,expected_version:7,patch:{title:"Edited",summary:"New summary"}});
   expect(writes.at(-1)).toEqual(["PATCH","/api/v1/tasks/"+task.id,{title:"Edited",summary:"New summary",expected_version:7}]);
-  expect(updated.projects[0].tasks![0]).toMatchObject({title:"Edited",summary:"New summary",status:"doing"});
+  expect(updated.tasks![0]).toMatchObject({title:"Edited",summary:"New summary",status:"doing"});
   expect((await api.mutate({type:"task.cancel",task_id:task.id})).has_active_workers).toBe(true);
   expect((await api.mutate({type:"task.complete",task_id:"task-preview-docs"})).has_active_workers).toBe(false);
   expect(writes.slice(-2)).toEqual([
     ["PATCH","/api/v1/tasks/"+task.id,{status:"canceled"}],
     ["PATCH","/api/v1/tasks/task-preview-docs",{status:"done"}],
   ]);
-  expect((await api.listProjectTasks("project-web")).tasks.some(t=>t.status==="done")).toBe(true);
   const started=await api.mutate({type:"task.start",task_id:"task-preview-plan"});
   expect(started.tasks?.find(t=>t.code==="T-006")?.status).toBe("doing");
   expect(writes.at(-1)).toEqual(["POST","/api/v1/tasks/task-preview-plan/start",{}]);
-  await api.mutate({type:"task.create",project_id:"project-web",title:"Later",description:"Details"});
-  expect(writes.at(-1)).toEqual(["POST","/api/v1/tasks",{project_id:"project-web",title:"Later",description:"Details",status:"planned",client_request_id:expect.any(String)}]);
-  await api.mutate({type:"task.create",project_id:null,title:"Check",description:"",status:"todo"});
-  expect(writes.at(-1)).toEqual(["POST","/api/v1/tasks",{project_id:null,title:"Check",description:"",status:"todo",client_request_id:expect.any(String)}]);
+  await api.mutate({type:"task.create",title:"Later",description:"Details"});
+  expect(writes.at(-1)).toEqual(["POST","/api/v1/tasks",{title:"Later",description:"Details",status:"planned",client_request_id:expect.any(String)}]);
+  await api.mutate({type:"task.create",title:"Check",description:"",status:"todo"});
+  expect(writes.at(-1)).toEqual(["POST","/api/v1/tasks",{title:"Check",description:"",status:"todo",client_request_id:expect.any(String)}]);
   expect(writes.map(w=>(w as unknown[])[1])).not.toContain("/api/v1/workers/worker-stage2/cancel");
-  expect(fetcher.mock.calls.some(([url])=>url.includes("domains=projects"))).toBe(true);
+  expect(fetcher.mock.calls.some(([url])=>url.includes("domains=tasks"))).toBe(true);
 });
 
-it("posts an encoded task reopen with optional summary and projects the returned authority before delta reconciliation",async()=>{
+it("posts an encoded task reopen with optional summary and applies the returned task before delta reconciliation",async()=>{
   const memory=new Map([["skiff.auth.session",JSON.stringify({token:"fixture",email:"fixture@test",expiresAt:Date.now()+900_000})]]);
   vi.stubGlobal("sessionStorage",{getItem:(k:string)=>memory.get(k)||null,setItem:(k:string,v:string)=>memory.set(k,v),removeItem:(k:string)=>memory.delete(k)});
   const {previewStage2}=await import("./preview"),fixture=previewStage2("en");
-  const project={...fixture.projects[0],id:"project-web"};
-  const done={...fixture.closed_project_tasks![0],id:"past/done"};
-  const canceled={...project.tasks![0],id:"past/canceled",status:"canceled" as const,closed_at:"2026-12-06T09:00:00Z"};
-  project.tasks=project.tasks!.slice(1);
+  const done={...fixture.task_history![0],id:"past/done"};
+  const canceled={...fixture.tasks![0],id:"past/canceled",status:"canceled" as const,closed_at:"2026-12-06T09:00:00Z"};
+  fixture.tasks=fixture.tasks!.slice(1);
   const past=[done,canceled];
-  project.archived_task_count=past.length;
   const writes:unknown[]=[];
   let cursor=1,failPost=false,failDelta=false;
   const fetcher=vi.fn(async(path:string,init:RequestInit)=>{
     if(path==="/api/me")return Response.json({user_id:"u",subject:"s"});
     if(path==="/api/v1/bot-avatars")return Response.json([]);
-    if(path==="/api/v1/workspace?message_limit=30")return Response.json({cursor:"1",projects:[project],tasks:project.tasks});
+    if(path==="/api/v1/workspace?message_limit=30")return Response.json({cursor:"1",tasks:fixture.tasks});
     if(path.startsWith("/api/v1/workspace/delta?")){
       if(failDelta)return Response.json({error:"network unavailable"},{status:503});
       // The task event may not be reflected in the delta yet.
       return Response.json({cursor:String(++cursor)});
     }
-    if(path==="/api/v1/tasks?status=all&project_id=project-web")return Response.json({tasks:[...project.tasks!,...past]});
+    if(path==="/api/v1/tasks?status=all")return Response.json({tasks:[...fixture.tasks,...past]});
     const task=past.find(t=>path==="/api/v1/tasks/"+encodeURIComponent(t.id)+"/reopen");
     if(task){
       const body=JSON.parse(String(init.body));
       writes.push([init.method,path,body]);
       if(failPost)return Response.json({error:"task not found"},{status:404});
       const reopened={...task,...body,status:"doing" as const,closed_at:null,updated_at:"2026-12-10T01:00:00Z"};
-      project.tasks=[reopened,...project.tasks!.filter(t=>t.id!==task.id)];
+      fixture.tasks=[reopened,...fixture.tasks!.filter(t=>t.id!==task.id)];
       past.splice(past.indexOf(task),1);
       return Response.json({...reopened,has_active_workers:task.id===canceled.id});
     }
@@ -1225,28 +1189,24 @@ it("posts an encoded task reopen with optional summary and projects the returned
   const {createRemoteApi}=await import("./remote"),api=createRemoteApi("");
   const initial=await api.load();
   failPost=true;
-  await expect(api.reopenProjectTask(canceled.id)).rejects.toMatchObject({status:404});
-  expect((await api.sync!()).projects).toEqual(initial.projects);
-  expect((await api.listProjectTasks(project.id)).tasks.find(t=>t.id===canceled.id)?.status).toBe("canceled");
+  await expect(api.mutate({type:"task.reopen",task_id:canceled.id})).rejects.toMatchObject({status:404});
+  expect((await api.sync!()).tasks).toEqual(initial.tasks);
+  expect((await api.listWorkspaceTasks()).tasks.find(t=>t.id===canceled.id)?.status).toBe("canceled");
   failPost=false;
-  const reopened=await api.reopenProjectTask(done.id);
-  expect(reopened.projects[0].tasks![0]).toMatchObject({...done,status:"doing",closed_at:null,updated_at:"2026-12-10T01:00:00Z"});
-  expect(reopened.tasks![0]).toEqual(reopened.projects[0].tasks![0]);
+  const reopened=await api.mutate({type:"task.reopen",task_id:done.id});
+  expect(reopened.tasks![0]).toMatchObject({...done,status:"doing",closed_at:null,updated_at:"2026-12-10T01:00:00Z"});
   expect(reopened.has_active_workers).toBe(false);
-  expect(reopened.projects[0].archived_task_count).toBe(1);
   failDelta=true;
-  const next=await api.reopenProjectTask(canceled.id,"Resume work");
-  expect(next.projects[0].tasks![0]).toMatchObject({...canceled,summary:"Resume work",status:"doing",closed_at:null,updated_at:"2026-12-10T01:00:00Z"});
-  expect(next.tasks![0]).toEqual(next.projects[0].tasks![0]);
+  const next=await api.mutate({type:"task.reopen",task_id:canceled.id,summary:"Resume work"});
+  expect(next.tasks![0]).toMatchObject({...canceled,summary:"Resume work",status:"doing",closed_at:null,updated_at:"2026-12-10T01:00:00Z"});
   expect(next.has_active_workers).toBe(true);
-  expect(next.projects[0].archived_task_count).toBe(0);
-  expect((await api.listProjectTasks(project.id)).tasks.filter(t=>t.id===canceled.id)).toEqual([next.tasks![0]]);
+  expect((await api.listWorkspaceTasks()).tasks.filter(t=>t.id===canceled.id)).toEqual([next.tasks![0]]);
   expect(writes).toEqual([
     ["POST","/api/v1/tasks/past%2Fcanceled/reopen",{}],
     ["POST","/api/v1/tasks/past%2Fdone/reopen",{}],
     ["POST","/api/v1/tasks/past%2Fcanceled/reopen",{summary:"Resume work"}]
   ]);
-  expect(fetcher.mock.calls.some(([url])=>url.includes("domains=projects"))).toBe(true);
+  expect(fetcher.mock.calls.some(([url])=>url.includes("domains=tasks"))).toBe(true);
 });
 
 it("posts a hidden upload shell and an idempotent lazy first message, then uses the real session ID", async()=>{
@@ -1263,7 +1223,7 @@ it("posts a hidden upload shell and an idempotent lazy first message, then uses 
  vi.stubGlobal("fetch",async(path:string,init:RequestInit)=>{
   if(path==="/api/me")return Response.json({user_id:"u",subject:"s"});
   if(path==="/api/v1/bot-avatars")return Response.json([]);
-  if(path==="/api/v1/workspace?message_limit=30")return Response.json({cursor:"0",bots:[{id:"bot",name:"Bot"}],items:[],skills:[],projects:[],groups:[],nodes:[],workers:[],sessions});
+  if(path==="/api/v1/workspace?message_limit=30")return Response.json({cursor:"0",bots:[{id:"bot",kind:"member",name:"Bot"}],tasks:[],skills:[],nodes:[],workers:[],sessions});
   if(path.startsWith("/api/v1/workspace/delta")){
     return Response.json({cursor:String(++delta),session_ids:[id],sessions});
   }
@@ -1362,7 +1322,7 @@ describe("Pai profile and skill edits",()=>{
     let account="owner";
     vi.stubGlobal("sessionStorage",{getItem:(key:string)=>key==="skiff.auth.session"
       ? JSON.stringify({loginId:account,token:"fixture",email:"fixture@example.invalid",expiresAt:Date.now()+900_000}) : null});
-    const bot={id:"pai/a",name:"Pai",summary:"Original",avatar:"first",skill_ids:["a","d"]};
+    const bot={id:"pai/a",kind:"member",name:"Pai",summary:"Original",avatar:"first",skill_ids:["a","d"]};
     const skills=["a","b","c","d","e"].map(id=>({id,name:id}));
     const writes:unknown[]=[];
     let failure="", switchAccount=false;

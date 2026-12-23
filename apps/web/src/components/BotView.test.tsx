@@ -77,7 +77,7 @@ it("attributes pure worker cards to the current Pai, renders mixed historical me
     selectSession={noop} newSession={noop} closeSession={noop} mutate={ok}
     cancelWorker={ok} cancelCollaboration={ok} send={ok} outbox={[]} retryLocal={ok} chatOperation={ok}
     attachmentApi={api} attachmentDrafts={[]} draftSessionIds={[]} uploadFiles={async()=>{}} removeAttachment={noop}
-    attachmentError={noop} openList={noop} openNode={noop} openProject={noop} openGroup={noop}
+    attachmentError={noop} openList={noop} openNode={noop}
     panel={false} panelLayout="inline" requestDeleteMember={noop} setPanel={noop}
   />);
   const doc = new DOMParser().parseFromString(markup, "text/html");

@@ -8,29 +8,31 @@ const { createServer } = require("node:http");
 
 const out = process.env.SKIFF_QA_DIR;
 mkdirSync(out, {recursive:true});
-const dist = resolve(__dirname, "../../../apps/web/dist");
+const dist = process.env.SKIFF_QA_DIST ? resolve(process.env.SKIFF_QA_DIST) : resolve(__dirname, "../../../apps/web/dist");
 const states = ["queued", "running", "waiting_user", "completed", "failed", "canceled"];
 const now = () => new Date().toISOString();
 const variants = ["zh", "en"].flatMap(lang => ["light", "dark"].flatMap(theme =>
   [{width:1440,desktop:false}, {width:390,desktop:false}, {width:1024,desktop:true}].map(v => ({lang,theme,...v}))));
 let state, streams, clients = new Set(), cursor, evidence;
+const host = require("../../../packages/protocol/testdata/host-v1/http.json").complete.body;
+const senderId = host.bots[0].id, receiverId = "a".repeat(32);
 const json = (res, data, status = 200) => {res.writeHead(status, {"content-type":"application/json"});res.end(JSON.stringify(data));};
 function fixture(lang) {
   const t = (zh,en) => lang === "zh" ? zh : en;
-  const member = (id,name,kind) => ({id, name, kind, avatar:"mascot:A1", color:"teal", skill_ids:[]});
+  const member = (id,name,kind) => ({...host.bots[0],id, name, kind, avatar:"mascot:A1", color:"teal", skill_ids:[]});
   const session = (id, bot_id, title) => ({id, bot_id, title, status:"idle", active_turn_id:null, chat_engine:"codex",
     last_message_at:now(), updated_at:now(), has_unread:false, needs_you:false, unread_count:0, messages:[]});
-  const origin = {...session("origin","author",t("本周发布准备","Release preparation")),status:"running",needs_you:true};
+  const origin = {...session("origin",senderId,t("本周发布准备","Release preparation")),status:"running",needs_you:true};
   const sessions=[origin];
   const titles=t(["核对发布清单","检查平板排版","确认更新说明","整理测试结果","验证预览环境","收集宣传素材"],
     ["Check release tasks","Check tablet layout","Review release notes","Summarize tests","Check preview build","Collect assets"]);
   const notes=t(["等待排版检查完成。","已检查首页，正在核对设置页。","更新说明已就绪，等待你确认用词。","六项定向检查均已通过。","预览服务未响应。","素材清单已归档。"],
     ["Waiting for the layout review.","Home is checked. Reviewing Settings.","The release notes are ready for your review.","All six checks passed.","The preview service did not respond.","The asset list is archived."]);
   const collaborations=states.map((status,i)=>{
-    const target = session("target-"+i,"receiver",titles[i]);
-    Object.assign(target,{source_bot_id:"author",collaboration_id:"order-"+i,needs_you:status==="waiting_user",status:i<=2?"running":"idle"});
+    const target = session("target-"+i,receiverId,titles[i]);
+    Object.assign(target,{source_bot_id:senderId,collaboration_id:"order-"+i,needs_you:status==="waiting_user",status:i<=2?"running":"idle"});
     target.messages=[{id:"context-"+i,role:"assistant",content:notes[i],created_at:now()}];
-    const order={id:"order-"+i,title:titles[i],status,kind:"delegate",from_bot_id:"author",to_bot_id:"receiver",origin_session_id:"origin",
+    const order={id:"order-"+i,title:titles[i],status,kind:"delegate",from_bot_id:senderId,to_bot_id:receiverId,origin_session_id:"origin",
       origin_message_id:"card-"+i,target_session_id:target.id,progress_note:i<=2?notes[i]:"",result_summary:i>=3&&i<=4?notes[i]:""};
     sessions.push(target);
     origin.messages.push({id:order.origin_message_id,role:"assistant",content:"",created_at:now(),
@@ -42,17 +44,17 @@ function fixture(lang) {
       options:[{id:"approve",style:"primary",label:t("确认","Confirm")}]}}});
   origin.messages.push(question("local-decision", t("选择发布窗口","Choose a release window")));
   sessions[3].messages.push(question("remote-decision", t("核对更新说明","Approve release notes")));
-  const idle = session("idle", "author", t("空闲会话","Idle chat"));
-  const stream = {...session("stream-only", "author", t("仅回复","Foreground reply")),status:"running",active_turn_id:"foreground"};
+  const idle = session("idle", senderId, t("空闲会话","Idle chat"));
+  const stream = {...session("stream-only", senderId, t("仅回复","Foreground reply")),status:"running",active_turn_id:"foreground"};
   stream.messages.push({id:"stream-user",role:"user",content:t("发布准备得怎么样？","How is the release going?"),turn_id:"foreground",created_at:now()});
-  const other = {...session("other-active","author",t("另一项发布准备","Another release")),status:"running",worker_ids:["other-worker"]};
+  const other = {...session("other-active",senderId,t("另一项发布准备","Another release")),status:"running"};
   sessions.push(idle,stream,other);
-  origin.worker_ids=["origin-worker"];
   streams=[{session_id:stream.id,bot_id:stream.bot_id,turn_id:"foreground",seq:0,text:""}];
-  state = {sessions, collaborations, bots:[member("author",t("艾拉","Ella"),"secretary"),member("receiver",t("设计","Design"),"project")],
-    projects:[],groups:[],skills:[],nodes:[],items:[],connectors:[],schedules:[],notifications:[],
-    workers:[{id:"origin-worker",bot_id:"author",engine:"codex",task:t("整理发布资料","Prepare release assets"),status:"running"},
-      {id:"other-worker",bot_id:"author",engine:"codex",task:t("整理其他资料","Prepare other assets"),status:"queued"}]};
+  state = {sessions, collaborations, bots:[member(senderId,t("艾拉","Ella"),"secretary"),member(receiverId,t("设计","Design"),"member")],
+    host_schema_version:1,onboarding:host.onboarding,nodes:[{...host.nodes[0],host_bot_ids:[senderId,receiverId]}],
+    tasks:[],skills:[],connectors:[],schedules:[],notifications:[],
+    workers:[{id:"origin-worker",session_id:"origin",bot_id:senderId,engine:"codex",task:t("整理发布资料","Prepare release assets"),status:"running"},
+      {id:"other-worker",session_id:"other-active",bot_id:senderId,engine:"codex",task:t("整理其他资料","Prepare other assets"),status:"queued"}]};
   cursor=1;evidence={full:0,delta:0,cancels:0,workerCancels:0,chats:0,decisions:0};
 }
 function changed(kind,id,payload={}) {
@@ -71,8 +73,7 @@ const server = createServer(async(req,res) => {
   if (pathname === "/api/v1/workspace") {evidence.full++;return json(res,{...state,cursor:String(cursor)});}
   if (pathname === "/api/v1/workspace/delta") {
     evidence.delta++;
-    if (Number(searchParams.get("since")) >= cursor) return json(res,{cursor:String(cursor)});
-    return json(res,{cursor:String(cursor),collaborations:state.collaborations,workers:state.workers,session_ids:state.sessions.map(s=>s.id),sessions:state.sessions});
+    return json(res,{...state,cursor:String(cursor),session_ids:state.sessions.map(s=>s.id)});
   }
   if (pathname === "/api/v1/workspace/streams") return json(res,{streams});
   if (pathname === "/api/v1/collaborations/order-0/cancel" && req.method==="POST") {
@@ -94,7 +95,7 @@ const server = createServer(async(req,res) => {
     if(id!=="origin")s.needs_you=false;
     evidence.decisions++;changed("session.updated",id);return json(res,{});
   }
-  if (pathname === "/api/v1/bots/author/chat" && req.method==="POST") {
+  if (pathname === "/api/v1/bots/"+senderId+"/chat" && req.method==="POST") {
     let body="";for await(const chunk of req)body+=chunk;
     const {session_id,message}=JSON.parse(body);
     if(session_id!=="origin"||message!=="Progress?")return json(res,{},400);
@@ -171,7 +172,7 @@ async function audit(browser,origin,v) {
     assert.equal(await page.locator(".session-runtime").count(),0);
     await bounds(thinking);await capture("thinking");
     const first=t("已整理发布清单。","The release checklist is ready.");
-    const turn={session_id:"stream-only",bot_id:"author",turn_id:"foreground"};
+    const turn={session_id:"stream-only",bot_id:senderId,turn_id:"foreground"};
     Object.assign(streams[0], {seq:1,text:first});
     changed("chat.stream.delta","stream-only",{...turn,seq:1,delta:first});
     await bubble.locator(".markdown").getByText(first,{exact:true}).waitFor();
@@ -246,9 +247,14 @@ async function audit(browser,origin,v) {
     await bookmark.click();
     await pop.locator('[data-kind="collaboration"] .runtime-stop').click();
     await card("queued").waitFor({state:"detached"});
+    if(mobile && !desktop){
+      await pop.locator('[data-kind="collaboration"]').waitFor({state:"detached"});
+      assert.equal(await pop.locator('[data-kind="device"]').count(),1);
+      await pop.locator("header button").click();
+    }
     await pop.waitFor({state:"detached"});
     await workerRow.click();
-    await page.locator(".session-runtime").getByRole("button",{name:t(/^停止 .+ 执行$/, /^Stop .+ execution$/)}).click();
+    await pop.getByRole("button",{name:t(/^停止 .+ 执行$/, /^Stop .+ execution$/)}).click();
     await pop.waitFor({state:"detached"});await bookmark.waitFor({state:"detached"});await chat("origin").waitFor();
     assert.equal(state.workers[1].status,"queued");
     const oneWay = state.collaborations[1];

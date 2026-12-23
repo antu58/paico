@@ -66,11 +66,11 @@ export function previewSearch(workspace: PreviewWorkspace, options: SearchOption
   }
   if (!workspace.account) throw new RemoteRequestError("Sign in required", 401);
   const terms = query.split(/\p{White_Space}+/u), folded = terms.map(fold), phrase = fold(query);
-  const result: SearchResult = {query, terms, scope, messages: [], sessions: [], projects: [], counts: {messages: 0, sessions: 0, projects: 0}, has_more: {messages: false, sessions: false, projects: false}};
+  const result: SearchResult = {query, terms, scope, messages: [], sessions: [], tasks: [], counts: {messages: 0, sessions: 0, tasks: 0}, has_more: {messages: false, sessions: false, tasks: false}};
   const members = new Map(workspace.bots.filter(b => !b.deleting_at).map(b => [b.bot_id, b]));
   if (options.bot_id && !members.has(options.bot_id)) return result;
   const messages: Ranked<SearchResult["messages"][number]>[] = [], sessions: Ranked<SearchResult["sessions"][number]>[] = [];
-  if (scope !== "projects") for (const s of workspace.sessions) {
+  if (scope !== "tasks") for (const s of workspace.sessions) {
     const bot = members.get(s.bot_id);
     if (!bot || s.deleting_at || (options.bot_id && options.bot_id !== s.bot_id) ||
         (options.connector_kind && options.connector_kind !== (s.connector_kind ?? "manual"))) continue;
@@ -93,40 +93,27 @@ export function previewSearch(workspace: PreviewWorkspace, options: SearchOption
           last_message_preview: Array.from(trimSearch(redact(s.last_message_preview))).slice(0, 160).join(""), highlights: previewSnippet(title, folded, true).highlights}});
     }
   }
-  const projects: Ranked<SearchResult["projects"][number]>[] = [];
-  if (scope === "all" || scope === "projects") {
-    const tasks = [...(workspace.tasks ?? workspace.projects.flatMap(p => p.tasks || [])), ...(workspace.closed_project_tasks ?? [])];
-    const owned = new Set(tasks.filter(t => t.bot_id === options.bot_id).map(t => t.project_id));
-    const filtered = options.bot_id ? workspace.projects.filter(p => owned.has(p.project_id)) : workspace.projects;
-    const entities = [
-      ...filtered.map(p => ({...p, id: p.project_id, kind: "project" as const, updated_at: p.created_at ?? ""})),
-      ...workspace.groups.filter(g => !options.bot_id || filtered.some(p => p.group_id === g.group_id))
-        .map(g => ({...g, id: g.group_id, kind: "group" as const, updated_at: g.updated_at ?? g.created_at ?? ""})),
-    ];
-    const task = /^[Tt]-[0-9]+$/.test(query) ? tasks.find(t => t.code === query.toUpperCase()) : undefined;
-    for (const e of entities) {
-      const fields = [e.code ?? "", e.name, e.description, e.context_note ?? ""].map(redact), lower = fields.map(needle);
-      if (e.kind === "project" && task?.project_id === e.id) {
-        projects.push({rank: 0, time: e.updated_at, id: e.id, item: {
-          kind: e.kind, id: e.id, updated_at: e.updated_at, code: fields[0], name: fields[1], description: fields[2],
-          matched_field: "task_code", ...previewSnippet(redact(task.code+" "+task.title), folded)
-        }});
-        continue;
-      }
-      if (!matches(lower.join("\n"), folded)) continue;
-      const exact = lower.findIndex((f, i) => i <= 1 && f === phrase);
-      const index = exact >= 0 ? exact : lower.findIndex(f => folded.some(term => f.includes(term)));
-      if (index < 0) continue;
-      projects.push({rank: exact >= 0 ? 0 : Math.max(1, index), time: e.updated_at, id: e.id, item: {
-        kind: e.kind, id: e.id, updated_at: e.updated_at, code: fields[0], name: fields[1], description: fields[2],
-        matched_field: (["code", "name", "description", "context_note"] as const)[index], ...previewSnippet(fields[index], folded)
+  const tasks: Ranked<SearchResult["tasks"][number]>[] = [];
+  if (scope === "all" || scope === "tasks") {
+    const exactCode = /^[Tt]-[0-9]+$/.test(query);
+    const keys = ["code","title","description","summary"] as const;
+    for (const task of [...workspace.tasks, ...workspace.task_history ?? []]) {
+      if ((options.bot_id && task.bot_id !== options.bot_id) || (task.bot_id && !members.has(task.bot_id))) continue;
+      if (exactCode && fold(task.code) !== phrase) continue;
+      const fields = keys.map(key=>redact(task[key])), lower = fields.map(needle);
+      if (!folded.every(term=>lower.some(field=>field.includes(term)))) continue;
+      const exact = lower.findIndex((field,i)=>i<2 && field===phrase);
+      const index = exact >= 0 ? exact : lower.findIndex(field=>folded.some(term=>field.includes(term)));
+      tasks.push({rank:exact>=0 ? 0 : Math.max(1,index), time:task.updated_at, id:task.id, item:{
+        id:task.id, code:fields[0], title:fields[1], status:task.status, updated_at:task.updated_at,
+        bot_id:task.bot_id??"", session_id:task.session_id??"", matched_field:keys[index], ...previewSnippet(fields[index], folded)
       }});
     }
   }
   result.messages = sorted(messages, limit);
   result.sessions = sorted(sessions, limit);
-  result.projects = sorted(projects, limit);
-  result.counts = {messages: messages.length, sessions: sessions.length, projects: projects.length};
+  result.tasks = sorted(tasks, limit);
+  result.counts = {messages: messages.length, sessions: sessions.length, tasks: tasks.length};
   for (const group of searchGroups) result.has_more[group] = result.counts[group] > result[group].length;
   return result;
 }

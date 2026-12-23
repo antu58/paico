@@ -91,7 +91,7 @@ async function audit(page, {theme,lang,width,desktop=false}) {
   await input.fill("😀".repeat(201));
   await search.getByRole("alert").waitFor();
   await query("飞书 release");
-  await hit("session-search-closed-user").waitFor();await hit("project-notes").waitFor();
+  await hit("session-search-closed-user").waitFor();await hit("task-preview-release").waitFor();
   assert.deepEqual(await hit("session-search-history-user").locator("mark").allTextContents(),["飞书","Release"]);
   assert.match(await hit("session-search-history-user").innerText(),/😀飞书 Release/);
   assert.match(await scope(0).innerText(),/7/);
@@ -104,7 +104,7 @@ async function audit(page, {theme,lang,width,desktop=false}) {
   await hit("session-search-history-user").waitFor();
   assert.equal(await chips.count(),3);
   assert.equal(await search.locator("[data-search-hit]").count(),2);
-  assert.equal(await search.locator('[data-search-group="projects"]').count(),0);
+  assert.deepEqual(await search.locator("[data-search-group]").evaluateAll(rows=>rows.map(row=>row.dataset.searchGroup)),["messages","messages"]);
   await capture("filtered");
   await input.focus();await page.keyboard.press("ArrowDown");
   assert.equal(await hit("session-search-history-user").getAttribute("aria-selected"),"true");
@@ -130,33 +130,42 @@ async function audit(page, {theme,lang,width,desktop=false}) {
   assert.equal(await chips.count(),2);
   await chips.last().click();assert.equal(await chips.count(),0);
   assert.equal(await input.inputValue(),"飞书 release");
-  await scope(3).click();await hit("project-notes").waitFor();
-  assert.match(await hit("project-notes").innerText(),/P-001/);
-  assert.deepEqual(await hit("project-notes").locator("mark").allTextContents(),["飞书","Release"]);
-  await capture("project-search");
-  await hit("project-notes").click();await search.waitFor({state:"hidden"});
-  if(mobile){
-    assert.deepEqual(await page.locator(".mobile-nav button.active").allInnerTexts(),[t("我的","Me")]);
-  }
-  await page.locator(".project-drawer").waitFor();
-  await page.waitForFunction(()=>{const box=document.querySelector(".project-drawer")?.getBoundingClientRect();return box&&box.left>=-1&&Math.abs(box.right-innerWidth)<=1;});
-  await assertInside(page,page.locator(".project-drawer"));
-  assert.match(await page.locator(".project-drawer").innerText(),/个人知识库/);
-  await capture("project-jump");
-  await open();await query("飞书 release");await scope(2).click();await hit("session-search-closed").waitFor();
+  await scope(3).click();await hit("task-preview-release").waitFor();
+  assert.match(await hit("task-preview-release").innerText(),/T-001/);
+  await query("飞书 12小时");
+  assert.deepEqual(await hit("task-preview-release").locator("mark").allTextContents(),["飞书","12小时"]);
+  assert.match(await hit("task-preview-release").innerText(),/😀飞书 Release/);
+  await capture("task-search");
+  const openTask=async (id,query,code,status,stage)=>{
+    const results=search.locator(".search-results");
+    await hit(id).scrollIntoViewIfNeeded();
+    const top=await results.evaluate(el=>el.scrollTop);
+    await hit(id).click();await search.waitFor({state:"hidden"});
+    const detail=page.locator("dialog.drawer-wide .task-detail");
+    await detail.waitFor();
+    await page.waitForFunction(()=>{const box=document.querySelector("dialog.drawer-wide .task-detail")?.getBoundingClientRect();return box&&box.left>=-1&&Math.abs(box.right-innerWidth)<=1;});
+    await assertInside(page,detail);
+    if(mobile)assert.deepEqual(await page.locator(".mobile-nav button.active").allInnerTexts(),[t("搜索","Search")]);
+    assert.equal(await detail.locator(".task-code").innerText(),code);
+    assert.equal(await detail.getAttribute("data-status"),status);
+    await capture(stage);
+    await detail.getByRole("button",{name:t("关闭","Close"),exact:true}).click();
+    await hit(id).waitFor();
+    assert.equal(await input.inputValue(),query);
+    assert.equal(await hit(id).getAttribute("aria-selected"),"true");
+    assert.equal(await results.evaluate(el=>el.scrollTop),top);
+    assert.equal(await search.locator('[data-search-group]:not([data-search-group="tasks"])').count(),0);
+  };
+  await openTask("task-preview-release","飞书 12小时","T-001","doing","task-jump");
+  await scope(2).click();await query("飞书 release");await hit("session-search-closed").waitFor();
   await hit("session-search-closed").click();await search.waitFor({state:"hidden"});
   if(mobile){
     assert.deepEqual(await page.locator(".mobile-nav button.active").allInnerTexts(),[t("对话","Chats")]);
   }
   await page.locator('.bot-workspace[data-session-id="session-search-closed"]').waitFor();
-  await open();await query("飞书 release");await scope(3).click();await hit("group-search").waitFor();
-  await hit("group-search").click();await search.waitFor({state:"hidden"});
-  await page.locator(".project-drawer").waitFor();
-  await page.waitForFunction(()=>{const box=document.querySelector(".project-drawer")?.getBoundingClientRect();return box&&box.left>=-1&&Math.abs(box.right-innerWidth)<=1;});
-  await assertInside(page,page.locator(".project-drawer"));
-  assert.match(await page.locator(".project-drawer").innerText(),/发布项目组/);
-  await capture("group-jump");
-  await open();await page.keyboard.press("Escape");await search.waitFor({state:"hidden"});
+  await open();await scope(3).click();await query("t-005");await hit("task-preview-history").waitFor();
+  await openTask("task-preview-history","t-005","T-005","done","history-task-jump");
+  await page.keyboard.press("Escape");await search.waitFor({state:"hidden"});
   assert.deepEqual(errors,[]);
   page.off("pageerror",onError);
   console.log("PASS "+name);

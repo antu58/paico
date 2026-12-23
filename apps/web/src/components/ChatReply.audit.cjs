@@ -43,7 +43,8 @@ if (action==="boundary") messages.push(
     expires_at:new Date(Date.now()+600000).toISOString()}}),
   row("resource","assistant","",{reply_kind:null,resource_card:{schema:1,id:"resource",kind:"files",rev:1,title:"Notes",
     items:[{id:"file",name:"notes.txt",node_id:"mac",device_name:"Mac",size_bytes:5,mime_type:"text/plain"}]}}));
-const chat = {id:"chat",bot_id:"mia",title:"Gallery",status:"idle",updated_at:now,last_message_at:now,needs_you:true,messages};
+const workspace = require("../../../../packages/protocol/testdata/host-v1/http.json").complete.body;
+const chat = {id:"chat",bot_id:workspace.bots[0].id,title:"Gallery",status:"idle",updated_at:now,last_message_at:now,needs_you:true,messages};
 if (action==="attachment") chat.draft_attachments=[{kind:"file",id:"f",filename:"map.txt",size_bytes:32}];
 const other = {...chat,id:"other",title:"Notes",needs_you:false,messages:[row("other","assistant","Notes")]};
 const calls = [], unexpected = [], clients = new Set();
@@ -66,10 +67,10 @@ const server = createServer(async (req,res)=>{
   if (path==="/api/v1/workspace" || path==="/api/v1/workspace/delta") {
     reread=calls.length;
     const sessions = account==="two"?[{...chat,messages:[row("fresh","assistant","Welcome")]}]:action==="session"?[chat,other]:[chat];
-    return json({cursor:"1",bots:[{id:"mia",kind:"secretary",name:"Mia",avatar:"mascot:A1",skill_ids:[]}],
-      nodes:[],projects:[],groups:[],skills:[],items:[],workers:[],connectors:[],schedules:[],notifications:[],sessions});
+    return json({...workspace,cursor:"1",bots:[{...workspace.bots[0],name:"Mia",avatar:"mascot:A1",skill_ids:[]}],
+      tasks:[],skills:[],workers:[],connectors:[],schedules:[],notifications:[],sessions});
   }
-  if (req.method==="POST" && path==="/api/v1/bots/mia/chat") {
+  if (req.method==="POST" && path==="/api/v1/bots/"+chat.bot_id+"/chat") {
     const request=await new Response(req).json();
     calls.push(request);
     if (action==="late" || action==="retry" && calls.length===1) return json({},502);
@@ -341,7 +342,9 @@ test([platform,theme,size,lang,action].join("/"),{timeout:45000},async t=>{
       await app.evaluate(({BrowserWindow},w)=>BrowserWindow.getAllWindows()[0].setContentSize(w,820),width);
     } else {
       process.env.VITE_GATEWAY_URL=url;
-      vite=await (await import("vite")).preview({root:resolve(__dirname,"../.."),preview:{port:0,host:"127.0.0.1"}});
+      const outDir=process.env.SKIFF_QA_DIST ? realpathSync(process.env.SKIFF_QA_DIST) : "dist";
+      assert.ok(outDir==="dist" || outDir.startsWith(root+sep));
+      vite=await (await import("vite")).preview({root:resolve(__dirname,"../.."),build:{outDir},preview:{port:0,host:"127.0.0.1"}});
       context=await chromium.launchPersistentContext(join(dir,"profile"),{channel:"chrome",headless:true,viewport:{width,height:820},
         serviceWorkers:"block",hasTouch:width<768});
       page=context.pages()[0];

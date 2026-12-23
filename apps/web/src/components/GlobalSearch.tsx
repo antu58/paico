@@ -1,6 +1,6 @@
 import { useToast } from "./Toast";
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
-import { ArrowDown, ArrowUp, CornerDownLeft, Folder, LoaderCircle, MessageSquare, Search, SlidersHorizontal, X } from "lucide-react";
+import { ArrowDown, ArrowUp, CornerDownLeft, ClipboardList, LoaderCircle, MessageSquare, Search, SlidersHorizontal, X } from "lucide-react";
 import type { Bot, SkiffApi } from "../api/models";
 import { memberDisplayName } from "../api/memberNames";
 import { RemoteRequestError } from "../api/remote";
@@ -11,10 +11,10 @@ import { Avatar, IconButton, Modal } from "./ui";
 
 type Lang = "zh" | "en";
 const label = (lang: Lang, zh: string, en: string) => lang === "zh" ? zh : en;
-const groupLabels = {all: ["全部", "All"], messages: ["消息", "Messages"], sessions: ["会话", "Chats"], projects: ["项目", "Projects"]} as const;
+const groupLabels = {all: ["全部", "All"], messages: ["消息", "Messages"], sessions: ["会话", "Chats"], tasks: ["任务", "Tasks"]} as const;
 const localized = (lang: Lang, pair: readonly [string, string]) => pair[lang === "zh" ? 0 : 1];
 const groupName = (lang: Lang, group: SearchScope) => localized(lang, groupLabels[group]);
-const fieldLabels = {task_code: ["任务编号", "Task code"], code: ["编号", "Code"], name: ["名称", "Name"], description: ["简介", "Description"], context_note: ["共享档案", "Shared context"]} as const;
+const fieldLabels = {code: ["任务编号", "Task code"], title: ["标题", "Title"], description: ["描述", "Description"], summary: ["摘要", "Summary"]} as const;
 const channels = {manual: ["工作台", "Workspace"], feishu: ["飞书", "Feishu"], wechat: ["企业微信", "WeCom"], webhook: ["Webhook", "Webhook"]} as const;
 const MAX_RESULTS = 20;
 
@@ -33,7 +33,7 @@ function SearchTime({value, lang}: {value: string; lang: Lang}) {
 }
 
 function SearchHitContent({hit, lang, bot}: {hit: SearchHit; lang: Lang; bot?: Bot}) {
-  if (hit.group !== "projects") {
+  if (hit.group !== "tasks") {
     const item = hit.item;
     const message = "message_id" in item;
     // Only localize an exact name match. Keep server redactions intact.
@@ -54,7 +54,7 @@ function SearchHitContent({hit, lang, bot}: {hit: SearchHit; lang: Lang; bot?: B
   const item = hit.item;
   return <>
     <div className="search-hit-head">
-      <span className="search-code">{item.code}</span><strong className="search-hit-title">{item.name}</strong>
+      <span className="search-code">{item.code}</span><strong className="search-hit-title">{item.title}</strong>
       <SearchTime value={item.updated_at} lang={lang}/>
     </div>
     <div className="search-hit-snippet"><HighlightedText text={item.snippet} ranges={item.highlights}/></div>
@@ -65,7 +65,11 @@ function SearchHitContent({hit, lang, bot}: {hit: SearchHit; lang: Lang; bot?: B
 type Filters = {scope: SearchScope; botId: string; connector: SearchConnector | ""};
 const defaults: Filters = {scope:"all", botId:"", connector:""};
 const scopes = ["all", ...searchGroups] as const;
-export type SearchPosition = Filters & {query: string; top: number; active: number};
+export type SearchPosition = Filters & {query: string; top: number; active: string};
+function hitId(hit:SearchHit) {
+  return hit.group === "messages" ? hit.item.message_id : hit.group === "sessions" ? hit.item.session_id : hit.item.id;
+}
+const selection = (hit:SearchHit) => hit.group + ":" + hitId(hit);
 
 type SearchProps = {
   position: React.RefObject<SearchPosition | null>;
@@ -110,7 +114,7 @@ export function GlobalSearch({lang, bots, search, close, navigate, position}: Se
     if (!current) return [];
     if (group === "messages") return current.messages.map(item => ({group, item}));
     if (group === "sessions") return current.sessions.map(item => ({group, item}));
-    return current.projects.map(item => ({group, item}));
+    return current.tasks.map(item => ({group, item}));
   });
   const activeIndex = Math.min(active, hits.length - 1);
   function interruptNavigation() {
@@ -130,7 +134,7 @@ export function GlobalSearch({lang, bots, search, close, navigate, position}: Se
         if (controller.signal.aborted) return;
         setResult({key: requestKey, value});
         setFailure(undefined);
-        setActive(position.current?.active ?? 0);
+        setActive(0);
       } catch {
         if (!controller.signal.aborted) setFailure({key: requestKey});
       }
@@ -142,6 +146,7 @@ export function GlobalSearch({lang, bots, search, close, navigate, position}: Se
   useLayoutEffect(() => {
     if (current && results.current) {
       results.current.scrollTop = position.current?.top ?? 0;
+      if (position.current) setActive(Math.max(0,hits.findIndex(hit=>selection(hit)===position.current?.active)));
       position.current = null;
     }
   }, [current, position, scope]);
@@ -193,7 +198,7 @@ export function GlobalSearch({lang, bots, search, close, navigate, position}: Se
     queryRequest.current?.abort();
     close();
   }
-  async function openHit(hit: SearchHit, index: number) {
+  async function openHit(hit: SearchHit) {
     if (navigateRequest.current) return;
     const controller = new AbortController();
     navigateRequest.current = controller;
@@ -202,7 +207,7 @@ export function GlobalSearch({lang, bots, search, close, navigate, position}: Se
     try {
       await navigate(hit, controller.signal);
       if (!controller.signal.aborted) {
-        position.current = {scope, botId, connector, query, top, active:index};
+        position.current = {scope, botId, connector, query, top, active:selection(hit)};
         close();
       }
     } catch (error) {
@@ -229,7 +234,7 @@ export function GlobalSearch({lang, bots, search, close, navigate, position}: Se
       document.getElementById("search-hit-" + index)?.scrollIntoView?.({block: "nearest"});
     } else if (event.key === "Enter") {
       event.preventDefault();
-      void openHit(hits[activeIndex], activeIndex);
+      void openHit(hits[activeIndex]);
     }
   }
   function chip(name: string, patch: Partial<Filters>) {
@@ -255,7 +260,7 @@ export function GlobalSearch({lang, bots, search, close, navigate, position}: Se
       <Search size={17} aria-hidden="true"/>
       <input ref={input} role="combobox" aria-autocomplete="list" aria-expanded={hits.length > 0} aria-controls="workspace-search-results"
         aria-activedescendant={hits.length ? "search-hit-" + activeIndex : undefined}
-        aria-label={label(lang, "搜索工作台", "Search workspace")} placeholder={label(lang, "搜索消息、会话、项目", "Messages, chats, projects")}
+        aria-label={label(lang, "搜索工作台", "Search workspace")} placeholder={label(lang, "搜索消息、会话、任务", "Messages, chats, tasks")}
         value={query} onChange={e => {const value=e.target.value; if(trimSearch(value)===trimmed)setQuery(value);else changeFilter(()=>setQuery(value));}} onKeyDown={keyDown} autoComplete="off" spellCheck={false}/>
       {(loading || opening) && <LoaderCircle className="search-spinner" size={17} aria-label={label(lang, "加载中", "Loading")}/>}
       {query && <IconButton label={label(lang,"清除搜索","Clear search")} onClick={()=>{changeFilter(()=>setQuery(""));input.current?.focus();}}><X size={16}/></IconButton>}
@@ -312,13 +317,13 @@ export function GlobalSearch({lang, bots, search, close, navigate, position}: Se
             {scope === "all" && <h3>{groupName(lang, group)} <span>{current?.counts[group]}</span></h3>}
             {items.map(hit => {
               const i = index++;
-              const key = hit.group === "messages" ? hit.item.message_id : hit.group === "sessions" ? hit.item.session_id : hit.item.id;
+              const key = hitId(hit);
               const item = hit.item;
-              const bot = "bot_id" in item ? bots.find(b=>b.bot_id===item.bot_id) : undefined;
-              return <button key={hit.group === "projects" ? hit.item.kind + ":" + key : key} type="button" role="option" id={"search-hit-" + i} data-search-hit={key} data-search-group={group}
+              const bot = bots.find(b=>b.bot_id===item.bot_id);
+              return <button key={key} type="button" role="option" id={"search-hit-" + i} data-search-hit={key} data-search-group={group}
                 className={"search-hit" + (activeIndex === i ? " active" : "")} aria-selected={activeIndex === i} disabled={opening}
-                onMouseMove={() => setActive(i)} onClick={() => void openHit(hit, i)}>
-                {group === "projects" ? <Folder className="search-hit-icon" size={17} strokeWidth={1.55}/> : bot ? <Avatar size={24} bot={bot}/> : <MessageSquare className="search-hit-icon" size={17} strokeWidth={1.55}/>}
+                onMouseMove={() => setActive(i)} onClick={() => void openHit(hit)}>
+                {group === "tasks" ? <ClipboardList className="search-hit-icon" size={17} strokeWidth={1.55}/> : bot ? <Avatar size={24} bot={bot}/> : <MessageSquare className="search-hit-icon" size={17} strokeWidth={1.55}/>}
                 <div className="search-hit-body"><SearchHitContent hit={hit} lang={lang} bot={bot}/></div>
               </button>;
             })}
