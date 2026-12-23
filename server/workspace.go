@@ -114,17 +114,8 @@ func (a *app) readWorkspaceDomains(ctx context.Context, t *sql.Tx, p actor, sele
 		snapshot["schedules"] = schedulesFor(ctx, t, p.UserID, "", true)
 		snapshot["schedule_limits"] = a.scheduler().config.scheduleLimits
 	}
-	if selection.domains["projects"] {
-		snapshot["tasks"] = a.projectTasks(ctx, t, p.UserID, "", "", "", "active")
-		// Keep history rows lazy. Only the owner's workspace needs totals on the grid.
-		const overview = `SELECT p.*, coalesce(h.total, 0) AS archived_task_count FROM (` + projectSelect + `) p
-			LEFT JOIN (SELECT project_id, count(*) AS total FROM items
-				WHERE user_id=$1 AND project_id IS NOT NULL AND status IN ('done','canceled')
-				GROUP BY project_id) h ON h.project_id=p.id`
-		snapshot["projects"] = a.projectCards(ctx, t, p.UserID, many(ctx, t, overview, p.UserID), "", false, false)
-	}
-	if selection.domains["groups"] {
-		snapshot["groups"] = many(ctx, t, groupSelect, p.UserID)
+	if selection.domains["tasks"] {
+		snapshot["tasks"] = a.filteredTasks(ctx, t, p.UserID, "", "", "active", "")
 	}
 	if selection.domains["skills"] {
 		snapshot["skills"] = many(ctx, t, strings.Replace(skillSelect, "v.created_at FROM", "v.created_at,v.content FROM", 1), p.UserID)
@@ -139,7 +130,7 @@ func (a *app) readWorkspaceDomains(ctx context.Context, t *sql.Tx, p actor, sele
         ) ORDER BY x.created_at DESC,x.id DESC`, p.UserID)
 	}
 	if selection.domains["collaborations"] {
-		snapshot["collaborations"] = many(ctx, t, `SELECT id,purpose AS kind,from_bot_id,origin_session_id,origin_message_id,to_bot_id,target_session_id,project_id,task_id,depends_on_id,root_id,parent_id,depth,CASE status WHEN 'pending' THEN 'queued' WHEN 'done' THEN 'completed' ELSE status END AS status,title,progress_note,left(result_summary,1200) AS result_summary,CASE WHEN status='failed' THEN left(result_summary,1200) ELSE '' END AS error_message,created_at,started_at,updated_at,completed_at,need_callback AS expect_reply FROM task_cards WHERE user_id=$1 AND from_kind='pai' AND to_kind='pai' AND kind='request' ORDER BY status IN ('running','pending') DESC,created_seq DESC LIMIT (500+(SELECT count(*) FROM task_cards WHERE user_id=$1 AND status IN ('running','pending')))`, p.UserID)
+		snapshot["collaborations"] = many(ctx, t, `SELECT id,purpose AS kind,from_bot_id,origin_session_id,origin_message_id,to_bot_id,target_session_id,task_id,depends_on_id,root_id,parent_id,depth,CASE status WHEN 'pending' THEN 'queued' WHEN 'done' THEN 'completed' ELSE status END AS status,title,progress_note,left(result_summary,1200) AS result_summary,CASE WHEN status='failed' THEN left(result_summary,1200) ELSE '' END AS error_message,created_at,started_at,updated_at,completed_at,need_callback AS expect_reply FROM task_cards WHERE user_id=$1 AND from_kind='pai' AND to_kind='pai' AND kind='request' ORDER BY status IN ('running','pending') DESC,created_seq DESC LIMIT (500+(SELECT count(*) FROM task_cards WHERE user_id=$1 AND status IN ('running','pending')))`, p.UserID)
 	}
 	if selection.domains["sessions"] {
 		query := "SELECT " + chatSessionColumns

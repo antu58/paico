@@ -46,7 +46,7 @@ func admittedIM(t *testing.T, mode, goal string) (*collaborationFixture, callCon
 		must(a.db.QueryRow("SELECT task_id,decision_id,id,session_id FROM admissions WHERE actor=$1", e.ConnectorID).Scan(&task, &decision, &grant, &session))
 		tx(ctx, a.db, func(q *sql.Tx) {
 			userLock(ctx, q, im.p.UserID)
-			decideAdmission(ctx, q, im.p, session, task, decision, grant, "allowed", nil)
+			decideAdmission(ctx, q, im.p, session, task, decision, grant, "allowed")
 		})
 	}
 	j := a.collaborationDispatcher().claim(ctx)
@@ -94,8 +94,8 @@ func TestRestrictedCollaborationProjection(t *testing.T) {
 				}
 			}
 			f.tool(f.sender, "list_collaborations", nil, 403)
-			if len(f.send(token, target, nil, 202)["in_flight"].([]any)) != 0 {
-				t.Fatal("projectless response included unrelated tasks")
+			if f.send(token, target, nil, 202)["in_flight"] != nil {
+				t.Fatal("response included unrelated tasks")
 			}
 			if len(f.tool(token, "list_collaborations", map[string]any{"direction": "sent", "active_only": true}, 200)["items"].([]any)) != 3 {
 				t.Fatal("internal view lost")
@@ -118,13 +118,12 @@ func TestRestrictedCollaborationProjection(t *testing.T) {
 	}
 }
 
-func TestIngressProjectReattachment(t *testing.T) {
+func TestIngressGrantRevocation(t *testing.T) {
 	for _, mode := range []string{botJudged, requireApproval, fullTrust} {
 		t.Run(mode, func(t *testing.T) {
 			f, c := admittedIM(t, mode, "external")
 			user, task := f.p.UserID, c.SourceTaskID
-			project, target := id(), id()
-			exec(f.ctx, f.a.db, "INSERT INTO projects(user_id,id,name) VALUES($1,$2,'secret project')", user, project)
+			target := id()
 			seedTestHost(f.ctx, f.a.db, user)
 			exec(f.ctx, f.a.db, "INSERT INTO bots(host_node_id,user_id,id,name,avatar_file_id,avatar_filename) VALUES('fixture-host',$1,$2,'Target','seed','seed.webp')", user, target)
 			runtimeDeviceDispatcher(t, f)
@@ -133,7 +132,7 @@ func TestIngressProjectReattachment(t *testing.T) {
 			command := func(to string, status int) {
 				t.Helper()
 				if to == "owner" {
-					v := f.tool(f.sender, "ask_project_task", ask, status, op)
+					v := f.tool(f.sender, "ask_task", ask, status, op)
 					if status == 200 && (v["id"] != task || len(v) > 4) {
 						t.Fatal("excess question reply")
 					}
@@ -160,17 +159,17 @@ func TestIngressProjectReattachment(t *testing.T) {
 				exec(f.ctx, f.a.db, "UPDATE workers SET task_id=$2 WHERE id=$1", other, task)
 				unrelated = reauditAsk(t, f.a, f.p, "test-device", other)
 			}
-			exec(f.ctx, f.a.db, "UPDATE items SET project_id=$2 WHERE id=$1", task, project)
+			exec(f.ctx, f.a.db, "UPDATE admissions SET revoked_at=now() WHERE id=$1", c.IngressID)
 			for _, to := range targets {
 				command(to, 403)
 			}
 			if ingressLive(f.ctx, f.a.db, c) {
-				t.Fatal("reparented grant live")
+				t.Fatal("revoked grant live")
 			}
-			exec(f.ctx, f.a.db, "UPDATE items SET project_id=NULL WHERE id=$1", task)
 			tx(f.ctx, f.a.db, func(q *sql.Tx) {
 				userLock(f.ctx, q, user)
-				f.a.changeTask(f.ctx, q, f.p, task, "", "", input{"project_id": mustJSON(project)})
+				f.a.expireGrantDecisions(f.ctx, q, user, task, c.IngressID)
+				closeTaskAdmissions(f.ctx, q, user, task, "")
 			})
 			f.fact("SELECT WHERE NOT EXISTS(SELECT FROM decisions WHERE task_id=$1 AND status='pending' AND target_id<>$2)", task, other)
 			if worker != "" {
@@ -179,8 +178,7 @@ func TestIngressProjectReattachment(t *testing.T) {
 			}
 			f.a.settleIngress(f.ctx)
 			f.a.settleIngress(f.ctx)
-			f.fact("SELECT FROM items WHERE id=$1 AND project_id=$2 AND status NOT IN ('done','canceled')", task, project)
-			exec(f.ctx, f.a.db, "UPDATE items SET project_id=NULL WHERE id=$1", task)
+			f.fact("SELECT FROM items WHERE id=$1 AND status NOT IN ('done','canceled')", task)
 			op = digest(id())
 			for _, to := range targets {
 				command(to, 403)
@@ -212,16 +210,16 @@ func TestRevokedAdmissionCleanup(t *testing.T) {
 	f.a.settleIngress(f.ctx)
 	f.a.settleIngress(f.ctx)
 	f.fact("SELECT FROM items i JOIN decisions d ON (d.task_id,d.task_epoch)=(i.id,i.epoch) WHERE i.id=$1 AND i.epoch=2 AND i.status='needs-you' AND d.status='pending'", task)
-	project, source := id(), id()
+	im := imFixture{a: f.a, p: f.p, bot: c.Bot, ctx: f.ctx, t: t}
+	e, _ := im.submit(im.inboundMode(requireApproval), "公开信息")
+	var key string
+	must(f.a.db.QueryRow("SELECT task_id FROM admissions WHERE actor=$1", e.ConnectorID).Scan(&key))
 	tx(f.ctx, f.a.db, func(q *sql.Tx) {
 		userLock(f.ctx, q, user)
-		exec(f.ctx, q, "INSERT INTO projects(user_id,id,name) VALUES($1,$2,'改挂')", user, project)
-		f.a.proposeAdmission(f.ctx, q, user, c.Bot, "shared", source, "guest", "公开信息")
-		var key string
-		must(q.QueryRow("SELECT task_id FROM admissions WHERE source_id=$1", source).Scan(&key))
-		f.a.changeTask(f.ctx, q, f.p, key, "", "", input{"project_id": mustJSON(project)})
+		f.a.expireGrantDecisions(f.ctx, q, user, key, "")
+		closeTaskAdmissions(f.ctx, q, user, key, "")
 	})
-	f.fact("SELECT FROM admissions a JOIN decisions d ON d.id=a.decision_id JOIN bot_sessions s ON s.id=a.session_id WHERE a.source_id=$1 AND a.status='revoked' AND d.status='expired' AND NOT s.needs_you", source)
+	f.fact("SELECT FROM admissions a JOIN decisions d ON d.id=a.decision_id JOIN bot_sessions s ON s.id=a.session_id WHERE a.actor=$1 AND a.status='revoked' AND d.status='expired' AND NOT s.needs_you", e.ConnectorID)
 }
 
 func TestPrivateIMSecretGuard(t *testing.T) {
@@ -344,16 +342,15 @@ func TestIngressMemoryAndSecretGrants(t *testing.T) {
 			for _, action := range []string{"skills.list", "mcp_servers.list"} {
 				callback(in.Token, "use_action", map[string]any{"action": action, "input": map[string]any{}}, 403)
 			}
-			callback(in.Token, "use_action", map[string]any{"action": "projects.list", "input": map[string]any{}}, 403)
 			callback(in.Token, "save_memory", map[string]any{"note": "测试偏好为简明摘要"}, 403)
 			callback(in.Token, "use_action", map[string]any{"action": "secrets.list", "input": map[string]any{}}, map[bool]int{true: 200, false: 403}[canExecute])
 			if canExecute {
 				callback(in.Token, "use_action", map[string]any{"action": "cards.send", "input": map[string]any{"to": "device:device", "description": "check", "secret_refs": []string{"ungranted"}}}, 403)
 			} else {
-				callback(in.Token, "ask_project_task", map[string]string{"question": "继续吗？"}, 200)
+				callback(in.Token, "ask_task", map[string]string{"question": "继续吗？"}, 200)
 			}
 			if canExecute {
-				callback(in.Token, "use_action", map[string]any{"action": "cards.send", "input": map[string]string{"to": "pai:" + f.bot, "description": "check", "project_id": id()}}, 403)
+				callback(in.Token, "use_action", map[string]any{"action": "cards.send", "input": map[string]string{"to": "pai:" + f.bot, "description": "check", "target_task_id": id()}}, 403)
 				callback(in.Token, "use_action", dispatch, 202)
 			} else {
 				deniedExecution(in.Token)

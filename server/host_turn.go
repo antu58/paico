@@ -190,7 +190,7 @@ func (a *app) startHost(j *foregroundJob) {
 		data.Profile = one(ctx, t, `SELECT id,name,persona,summary,profile_seq FROM bots WHERE user_id=$1 AND id=$2`, p.UserID, j.bot)
 		if pass.execute || data.Origin == originBusinessEvent {
 			payload["skills"] = many(ctx, t, `SELECT s.name,s.id AS skill_id,v.version,v.content_hash,v.content,v.references_manifest AS references FROM skills s JOIN bot_skills bs ON (s.user_id,s.id)=(bs.user_id,bs.skill_id) JOIN LATERAL(SELECT version,content_hash,content,references_manifest FROM skill_versions WHERE user_id=s.user_id AND skill_id=s.id ORDER BY version DESC LIMIT 1)v ON true WHERE s.user_id=$1 AND bs.bot_id=$2 AND s.scope IN ('bot','both') AND s.deleted_at IS NULL
-   AND NOT(s.builtin AND (s.name='project-bootstrap' OR s.name='device-onboarding' AND NOT $3)) ORDER BY s.id`, p.UserID, j.bot, data.Origin == originBusinessEvent)
+   AND NOT(s.builtin AND s.name='device-onboarding' AND NOT $3) ORDER BY s.id`, p.UserID, j.bot, data.Origin == originBusinessEvent)
 		}
 		if pass.direct {
 			if states := j.options["canvas_states"]; states != nil {

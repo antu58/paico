@@ -218,7 +218,7 @@ func (a *app) answerApproval(w http.ResponseWriter, r *http.Request) {
 					panic(e)
 				}
 			}
-			decideAdmission(ctx, t, p, session, task, activity, approval, status, preflight)
+			decideAdmission(ctx, t, p, session, task, activity, approval, status)
 		})
 		a.foregroundDispatcher().signal()
 		jsonOut(w, 200, map[string]string{"status": status, "task_id": task, "activity_id": activity, "approval_id": approval})
@@ -248,10 +248,8 @@ func (a *app) answerApproval(w http.ResponseWriter, r *http.Request) {
 // On restart there are no live callbacks. A stop only revokes that turn.
 func expireApprovals(ctx context.Context, t *sql.Tx, session, turn string) {
 	rows, err := t.QueryContext(ctx, `SELECT m.user_id,m.session_id,m.id FROM decisions m
-	WHERE m.status='pending' AND (
-	    (m.kind='agent-approval' AND ($1='' OR (m.session_id=$1 AND m.turn_id=$2)))
-	    OR ($1='' AND m.kind IN ('project-relation','project-bootstrap'))
-	) FOR UPDATE OF m`, session, turn)
+	WHERE m.status='pending' AND m.kind='agent-approval' AND ($1='' OR (m.session_id=$1 AND m.turn_id=$2))
+	FOR UPDATE OF m`, session, turn)
 	must(err)
 	var pending [][3]string
 	for rows.Next() {

@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"database/sql"
 	"encoding/json"
 	"net/http/httptest"
 	"net/url"
@@ -125,16 +124,15 @@ func TestWorkspaceSearch(t *testing.T) {
 	msg(manual, "user", "unrelated password=only-hidden-needle", recent)
 	msg(manual, "user", "unrelated password=已脱敏秘密", recent)
 
-	group, direct, inherited, description, note, foreignProject := id(), id(), id(), id(), id(), id()
-	exec(ctx, db, "INSERT INTO project_groups(user_id,id,name,context_note,updated_at) VALUES($1,$2,'飞书 12小时项目组','# 组归档',$3)", owner.UserID, group, recent)
-	exec(ctx, db, "INSERT INTO projects(user_id,id,name,description,created_at) VALUES($1,$2,'飞书','上线 12小时',$3)", owner.UserID, direct, old)
-	exec(ctx, db, "INSERT INTO projects(user_id,id,name,description,group_id,created_at) VALUES($1,$2,'飞书 12小时','子项目',$3,$4)", owner.UserID, inherited, group, old)
-	exec(ctx, db, "INSERT INTO projects(user_id,id,name,description,created_at) VALUES($1,$2,'部署','飞书 12小时 P-001',$3)", owner.UserID, description, recent)
-	exec(ctx, db, "INSERT INTO projects(user_id,id,name,context_note,created_at) VALUES($1,$2,'档案','# 共享 Markdown\n飞书 12小时 skiff-server',$3)", owner.UserID, note, recent)
-	exec(ctx, db, "INSERT INTO projects(user_id,id,name,context_note) VALUES($1,$2,'飞书 12小时','foreign-marker')", other.UserID, foreignProject)
-	for _, pair := range [][2]string{{direct, alice}, {description, deleting}, {inherited, bob}, {inherited, alice}} {
-		exec(ctx, db, "INSERT INTO items(user_id,id,project_id,bot_id,title,status) VALUES($1,$2,$3,$4,'fixture','done')", owner.UserID, id(), pair[0], pair[1])
-	}
+	archive, direct, exact, note, foreignTask := id(), id(), id(), id(), id()
+	var code string
+	must(db.QueryRow(`INSERT INTO items(user_id,id,bot_id,session_id,title,description,status) VALUES($1,$2,$3,$4,'飞书','上线 12小时','done') RETURNING code`, owner.UserID, direct, alice, manual).Scan(&code))
+	exec(ctx, db, `INSERT INTO items(user_id,id,bot_id,title,description,summary,status) VALUES
+	 ($1,$2,$3,'飞书 12小时','','','doing'),
+	 ($1,$4,$3,'档案','','飞书 12小时 组归档','canceled'),
+	 ($1,$5,$6,'部署','飞书 12小时 '||$7,'','done'),
+	 ($1,$8,$6,'存档','','共享 Markdown 飞书 12小时 skiff-server','planned'),
+	 ($9,$10,$6,'飞书 12小时','foreign-marker','','doing')`, owner.UserID, exact, bob, archive, id(), alice, code, note, other.UserID, foreignTask)
 
 	requestRaw := func(p actor, rawQuery string, status int) searchResult {
 		t.Helper()
@@ -153,7 +151,7 @@ func TestWorkspaceSearch(t *testing.T) {
 		var r searchResult
 		if status == 200 {
 			must(json.Unmarshal(w.Body.Bytes(), &r))
-			if r.Messages == nil || r.Sessions == nil || r.Projects == nil {
+			if r.Messages == nil || r.Sessions == nil || r.Tasks == nil {
 				t.Fatal("result arrays must never be null")
 			}
 		}
@@ -190,7 +188,7 @@ func TestWorkspaceSearch(t *testing.T) {
 		!slices.Equal(messageIDs(result), []string{second, fourth, first, third}) {
 		t.Fatal(result)
 	}
-	if result.Counts["messages"] != 4 || result.Counts["sessions"] != 4 || result.Counts["projects"] != 5 {
+	if result.Counts["messages"] != 4 || result.Counts["sessions"] != 4 || result.Counts["tasks"] != 5 {
 		t.Fatalf("incorrect safe total counts: %+v", result.Counts)
 	}
 	if result.Sessions[0].SessionID != webhook || result.Sessions[1].SessionID != manual || result.Sessions[2].SessionID != feishu || result.Sessions[3].SessionID != wechat {
@@ -214,7 +212,7 @@ func TestWorkspaceSearch(t *testing.T) {
 		kind, message, session string
 	}{{"manual", first, manual}, {"feishu", second, feishu}, {"wechat", third, wechat}, {"webhook", fourth, webhook}} {
 		r := q("飞书 12小时", "all", "connector_kind", c.kind)
-		if len(r.Messages) != 1 || r.Messages[0].MessageID != c.message || len(r.Sessions) != 1 || r.Sessions[0].SessionID != c.session || len(r.Projects) != 5 {
+		if len(r.Messages) != 1 || r.Messages[0].MessageID != c.message || len(r.Sessions) != 1 || r.Sessions[0].SessionID != c.session || len(r.Tasks) != 5 {
 			t.Fatal(c, r)
 		}
 		if c.kind == "manual" && r.Messages[0].ConnectorKind != nil ||
@@ -223,36 +221,35 @@ func TestWorkspaceSearch(t *testing.T) {
 		}
 	}
 	if r := q("飞书 12小时", "all", "bot_id", bob); !slices.Equal(messageIDs(r), []string{second, third}) ||
-		len(r.Projects) != 2 || r.Projects[0].ID != inherited || r.Projects[1].ID != group {
+		len(r.Tasks) != 2 || r.Tasks[0].ID != exact || r.Tasks[1].ID != archive {
 		t.Fatal(r)
 	}
-	if r := q("飞书 12小时", "projects", "bot_id", alice); len(r.Projects) != 3 {
+	if r := q("飞书 12小时", "tasks", "bot_id", alice); len(r.Tasks) != 3 {
 		t.Fatal(r)
 	}
-	if r := q("飞书", "all", "bot_id", deleting); r.Counts["messages"]+r.Counts["sessions"]+r.Counts["projects"] != 0 {
+	if r := q("飞书", "all", "bot_id", deleting); r.Counts["messages"]+r.Counts["sessions"]+r.Counts["tasks"] != 0 {
 		t.Fatal(r)
 	}
 
-	if r := q("P-001", "projects"); len(r.Projects) != 2 || r.Projects[0].ID != direct || r.Projects[0].MatchedField != "code" ||
-		r.Projects[1].ID != description || r.Projects[1].MatchedField != "description" {
+	if r := q(strings.ToLower(code), "tasks"); len(r.Tasks) != 1 || r.Tasks[0].ID != direct || r.Tasks[0].Status != "done" || r.Tasks[0].SessionID != manual || r.Tasks[0].BotID != alice || r.Tasks[0].MatchedField != "code" || r.Tasks[0].Snippet != code || !slices.Equal(r.Tasks[0].Highlights, []searchHighlight{{0, len(code)}}) {
 		t.Fatal("exact code ranking", r)
 	}
 	for _, c := range []struct{ query, id, field string }{
-		{"飞书", direct, "name"}, {"上线", direct, "description"}, {"共享 Markdown", note, "context_note"}, {"组归档", group, "context_note"}, {"PG-001", group, "code"},
+		{"飞书", direct, "title"}, {"上线", direct, "description"}, {"共享 Markdown", note, "summary"}, {"组归档", archive, "summary"},
 	} {
-		r := q(c.query, "projects")
-		if len(r.Projects) == 0 || r.Projects[0].ID != c.id || r.Projects[0].MatchedField != c.field {
+		r := q(c.query, "tasks")
+		if len(r.Tasks) == 0 || r.Tasks[0].ID != c.id || r.Tasks[0].MatchedField != c.field {
 			t.Fatal(c, r)
 		}
 	}
-	if r := q("飞书 12小时", "all", "limit", "1"); len(r.Messages) != 1 || len(r.Sessions) != 1 || len(r.Projects) != 1 ||
-		!r.HasMore["messages"] || !r.HasMore["sessions"] || !r.HasMore["projects"] || r.Counts["messages"] != 4 {
+	if r := q("飞书 12小时", "all", "limit", "1"); len(r.Messages) != 1 || len(r.Sessions) != 1 || len(r.Tasks) != 1 ||
+		!r.HasMore["messages"] || !r.HasMore["sessions"] || !r.HasMore["tasks"] || r.Counts["messages"] != 4 {
 		t.Fatal(r)
 	}
 
 	for _, query := range []string{"foreign-marker", "hidden-preview-token", "private-value", "bearer-fixture-token", "basic-fixture-token", "fixture-private-key-data", "fixture-pass", "runtime-fixture-secret", "fixtureabcd123456", "only-hidden-needle", "已脱敏", "internal-session-marker", "internal-queue-marker", "internal-thinking-marker"} {
 		r := q(query, "all")
-		if r.Counts["messages"]+r.Counts["sessions"]+r.Counts["projects"] != 0 {
+		if r.Counts["messages"]+r.Counts["sessions"]+r.Counts["tasks"] != 0 {
 			t.Fatalf("private/internal text matched: %s %+v", query, r.Counts)
 		}
 	}
@@ -276,7 +273,7 @@ func TestWorkspaceSearch(t *testing.T) {
 	}
 	isolated := request(other, url.Values{"q": {"飞书 12小时"}}, 200)
 	if isolated.Counts["messages"] != 1 || isolated.Messages[0].SessionID != foreign || isolated.Counts["sessions"] != 1 ||
-		isolated.Counts["projects"] != 1 || isolated.Projects[0].ID != foreignProject {
+		isolated.Counts["tasks"] != 1 || isolated.Tasks[0].ID != foreignTask {
 		t.Fatal(isolated)
 	}
 	for _, values := range []url.Values{
@@ -288,7 +285,7 @@ func TestWorkspaceSearch(t *testing.T) {
 	}
 	request(owner, url.Values{"q": {strings.Repeat("😀", 200)}}, 200)
 	requestRaw(owner, "q=hello&scope=%zz", 400)
-	request(owner, url.Values{"q": {"飞书"}, "scope": {"messages", "projects"}}, 400)
+	request(owner, url.Values{"q": {"飞书"}, "scope": {"messages", "tasks"}}, 400)
 	for _, param := range []string{"scope", "limit", "connector_kind"} {
 		request(owner, url.Values{"q": {"飞书"}, param: {""}}, 400)
 	}
@@ -296,13 +293,13 @@ func TestWorkspaceSearch(t *testing.T) {
 	tied := []string{msg(manual, "user", "tie-rank", recent), msg(feishu, "assistant", "tie-rank", recent)}
 	slices.Sort(tied)
 	messageMatch("tie-rank", tied...)
-	exec(ctx, db, "UPDATE projects SET description=$3 WHERE user_id=$1 AND id=$2", owner.UserID, note, "项目安全词 token=project-secret-fixture")
-	r := q("项目安全词", "projects")
-	if len(r.Projects) != 1 || strings.Contains(r.Projects[0].Description, "project-secret-fixture") ||
-		strings.Contains(r.Projects[0].Snippet, "project-secret-fixture") {
+	exec(ctx, db, "UPDATE items SET description=$3 WHERE user_id=$1 AND id=$2", owner.UserID, note, "任务安全词 token=task-secret-fixture")
+	r := q("任务安全词", "tasks")
+	if len(r.Tasks) != 1 ||
+		strings.Contains(r.Tasks[0].Snippet, "task-secret-fixture") {
 		t.Fatal(r)
 	}
-	if r := q("project-secret-fixture", "projects"); r.Counts["projects"] != 0 {
+	if r := q("task-secret-fixture", "tasks"); r.Counts["tasks"] != 0 {
 		t.Fatal(r)
 	}
 	bad := httptest.NewRecorder()
@@ -340,13 +337,12 @@ func TestWorkspaceSearch(t *testing.T) {
 		tool(call, args, 400)
 	}
 	for _, change := range []func(*callContext){
-		func(c *callContext) { c.Permission = "read_only"; c.External = true; c.Project = direct },
+		func(c *callContext) { c.Permission = "read_only"; c.External = true },
 		func(c *callContext) { c.Permission = "full" },
 		func(c *callContext) { c.Permission = "lookup_only" },
 		func(c *callContext) { c.External = true },
 		func(c *callContext) { c.External = true; c.IM = true },
 		func(c *callContext) { c.RootOrigin = originWebhook },
-		func(c *callContext) { c.Project = direct },
 		func(c *callContext) { c.Scheduled = true },
 		func(c *callContext) { c.Collaboration = true },
 		func(c *callContext) { c.Session = "" },
@@ -397,26 +393,7 @@ func TestWorkspaceSearch(t *testing.T) {
 		t.Fatal("not a live external conversation")
 	}
 	tool(external, map[string]any{"query": "飞书"}, 403)
-	if r := q("connector-secret-marker", "all"); r.Counts["messages"]+r.Counts["sessions"]+r.Counts["projects"] != 0 {
+	if r := q("connector-secret-marker", "all"); r.Counts["messages"]+r.Counts["sessions"]+r.Counts["tasks"] != 0 {
 		t.Fatal(r)
-	}
-}
-
-func TestSearchGroupUpdateTimestamp(t *testing.T) {
-	f := newCollaborationFixture(t)
-	key := id()
-	old := time.Now().Add(-time.Hour)
-	exec(f.ctx, f.a.db, "INSERT INTO project_groups(user_id,id,name,updated_at) VALUES($1,$2,'旧组名',$3)", f.p.UserID, key, old)
-	patch := func(name string) time.Time {
-		tx(f.ctx, f.a.db, func(t *sql.Tx) {
-			f.a.updateProjectEntity(f.ctx, t, f.p, key, true, input{"name": jsonString(name)})
-		})
-		var updated time.Time
-		must(f.a.db.QueryRow("SELECT updated_at FROM project_groups WHERE user_id=$1 AND id=$2", f.p.UserID, key).Scan(&updated))
-		return updated
-	}
-	updated := patch("新组名")
-	if !updated.After(old) || !updated.Equal(patch("新组名")) {
-		t.Fatal("group content timestamp should change exactly when searchable content changes")
 	}
 }

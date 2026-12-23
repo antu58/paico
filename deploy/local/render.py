@@ -14,7 +14,7 @@ from user_avatar_env import prepare_user_avatar_env, user_avatar_identity
 from contract_checks import verify_user_avatar_contract, verify_user_avatar_identity
 from event_env import prepare_event_env
 from push_env import prepare_push_env
-from contract_checks import verify_reset_credits_contract, verify_connector_contract, verify_chat_queue_contract, verify_project_active_tasks_contract, verify_search_contract, verify_secrets_contract, verify_host_contract, verify_memory_upkeep_contract, verify_admin_gateway, push_admin_route, verify_push_gateway, verify_push_contract
+from contract_checks import verify_reset_credits_contract, verify_connector_contract, verify_chat_queue_contract, verify_tasks_contract, verify_search_contract, verify_secrets_contract, verify_host_contract, verify_memory_upkeep_contract, verify_admin_gateway, push_admin_route, verify_push_gateway, verify_push_contract
 from contract_checks import verify_workspace_control_contract, verify_browser_session_gateway
 
 here = Path(__file__).resolve().parent
@@ -185,7 +185,7 @@ verify_user_avatar_contract(contract)
 verify_reset_credits_contract(contract)
 verify_connector_contract(contract)
 verify_chat_queue_contract(contract)
-verify_project_active_tasks_contract(contract)
+verify_tasks_contract(contract)
 verify_search_contract(contract)
 verify_secrets_contract(contract)
 verify_memory_upkeep_contract(contract)

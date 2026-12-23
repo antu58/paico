@@ -179,7 +179,7 @@ func TestOwnerTaskIntentAndVersion(t *testing.T) {
 	if task["id"] != create("review", 201)["id"] {
 		t.Fatal("duplicate task")
 	}
-	retry := platformObject(t, callPlatform(t, a, "POST", "/api/v1/tasks", "createTask", `{"project_id":null,"title":"review","client_request_id":"create-one"}`, false, 201))
+	retry := platformObject(t, callPlatform(t, a, "POST", "/api/v1/tasks", "createTask", `{"title":"review","client_request_id":"create-one"}`, false, 201))
 	if retry["id"] != task["id"] {
 		t.Fatal("explicit null changed unassigned task receipt")
 	}

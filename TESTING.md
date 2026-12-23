@@ -35,7 +35,7 @@ python3 tests/run.py e2e/lifeline/beta-lifeline-smoke.mjs --case C1 --dry-run
 
 ```sh
 go test -race -count=1 ./packages/host ./node-runner ./server -run '^Test(Host.*|CoreWithoutCloud|LegacySourceTags|WorkspaceBaselineFreshAndIdempotent|WorkspaceMemoryBoundary|ForegroundQueueFIFOAttachmentsAndRecovery|ForegroundStopInterruptFenceAndPreserveWork|ChatIntentReceipt)$'
-go test -race -count=1 ./server -run '^Test(ActionBridgeReplay|AuditCoreSessionClosure|ChatStreamHTTPAuthoritativeCommitAndAccountIsolation|PlatformSkillsIsolationAndCopy|DurableProjectTaskLifecycleReceiptPermissions|TargetedCollaboration.*|WorkerDecisionConversationLifecycle|671DispatchRejection)$'
+go test -race -count=1 ./server -run '^Test(ActionBridgeReplay|AuditCoreSessionClosure|ChatStreamHTTPAuthoritativeCommitAndAccountIsolation|PlatformSkillsIsolationAndCopy|DurableTaskLifecycleReceiptPermissions|TargetedCollaboration.*|WorkerDecisionConversationLifecycle|671DispatchRejection)$'
 GOFLAGS=-timeout=40m go test -race -count=1 ./packages/... ./server/... ./node-runner/...
 node --test runtime/bot-runtime/host.test.mjs
 npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
@@ -94,7 +94,7 @@ go test -race -count=1 ./packages/host ./node-runner -run '^Test(Host.*|ServerEn
 | 手动更新（674、704） | 隔离 PostgreSQL：`go test -race -count=1 ./server ./node-runner -run '^Test(NodeVersionGate\|NodeUpdateHTTP\|NodeUpdateConfirmationAndDrain\|ConnectTwoStageRegisterAndHeartbeat)$'`；`npm --prefix apps/desktop run build && node --test apps/desktop/test/app-updater.test.cjs`。核对旧 `auto_update` 读回 false、旧值为 true 时仍需确认、远程直调只发一次、检查不下载、签名校验与回滚。Web 选 NodeView「remote update」、LoginScreen、NotificationCenter、SettingsDialog 的更新用例；Apple `AppUpdateTests`、`testManualClientUpdate`；Android `AppUpdateTest`、`NodeScreenUiTest#manualClientUpdate`、`TransferSettingsUiTest#updateNotificationsAndBetaPreference` 和 `#preloginUpdateGate`（HTTPS 回环）。 |
 | ChatGPT 登录（649） | `go test ./server -run '^Test649ChatGPTCallback$'`；Pi `node --test --test-name-pattern='608-3\|649-3' runtime/bot-runtime/pi-rpc.test.mjs`；管理员设备码见上面的浏览器隔离预览。只使用合成挑战，不采集真实回调。 |
 | Pi 环境代理（650） | Node 24 + OpenSSL：`node --test runtime/bot-runtime/{proxy,web}.test.mjs`。本地 TLS 代理验证设备码、轮询与换票，Core 和回环直连；另验网页 DNS、代理隧道与重定向拦截。 |
-| 手机派派信息（682） | iPhone `PaiCoUITests/PaiCoUITests/testPhonePaiInformation`、`testMemberInformationAvatarAndSkillSheetNativeControls`，Android 手机 `PaiInformationUiTest#phonePaiInformation`，本机静态 Web 构建用 `node tests/ui/skills/member-skills-browser.audit.cjs info`。隔离预览检查明暗、空配置与已添加、添加入口、切换历史后旧响应不回挂项目、窄屏重试。 |
+| 手机派派信息（682） | iPhone `PaiCoUITests/PaiCoUITests/testPhonePaiInformation`、`testMemberInformationAvatarAndSkillSheetNativeControls`，Android 手机 `PaiInformationUiTest#phonePaiInformation`，本机静态 Web 构建用 `node tests/ui/skills/member-skills-browser.audit.cjs info`。隔离预览检查明暗、空配置与已添加、添加入口、切换历史后旧响应不覆盖当前资料、窄屏重试。 |
 | 记忆来源、撤回与并发 | `go test -race -count=1 ./packages/host ./server -run '^Test(Host.*\|SecretSourceCrossTurnProtection\|OwnerTurnSecondSecretAfterRedaction\|MemoryReadOnlyIngressBoundToActiveTurn\|WorkspaceMemoryBoundary)$'`。检查同轮密钥处理后才授权落盘、旧代与重复提交拒绝、并发版本冲突、撤回不复活、夜间游标、非 GET 405 和工作台零正文。 |
 | 定时结项与设备回执（653） | 独占 PostgreSQL：`go test -count=1 -v ./server -run '^Test(653.*\|ScheduledReceiptAggregation\|SchedulesPostgres\|DeviceHandoffReceiptHistory\|CollaborationRequestFailureAfterDispatch)$'`；Node 24：`node --test runtime/bot-runtime/{external-chat,skiff-mcp}.test.mjs`。核对同轮结项、撤权、静默与唯一完整结论。 |
 
@@ -139,7 +139,7 @@ go test -race -count=1 ./packages/host ./node-runner -run '^Test(Host.*|ServerEn
 npm --prefix apps/web test -- src/components/McpDialog.test.tsx -t 'retries list failures'
 ```
 
-**技能、远程 MCP 与项目任务**：隔离 PostgreSQL 下运行 `go test -race -count=1 ./server -run '^Test(OwnerSkillActions|MCPResourceAndActions|ToolGrantCeiling|HostLoop|FlexibleProjectsAndLookup|ProjectCollaborationContextIsolation|EllaCreatePaiInOwnerTurn)$'`。覆盖直发授权、跨账号拒绝、凭据保护、超限提示、项目共享说明和协作隔离；动作契约用 Node 24 执行 `node --test runtime/bot-runtime/{host,skiff-mcp}.test.mjs`。
+**技能、远程 MCP 与任务**：隔离 PostgreSQL 下运行 `go test -race -count=1 ./server -run '^Test(OwnerSkillActions|MCPResourceAndActions|ToolGrantCeiling|HostLoop|WorkspaceSearch|WorkspaceDeltaCommittedLocalProjections|TaskCollaborationContextIsolation|RestrictedTaskAccessDenied|IngressGrantRevocation|TaskReopenSSE|EllaCreatePaiInOwnerTurn)$'`。覆盖直发授权、跨账号拒绝、凭据保护、超限提示、历史编号检索、任务增量、重开与协作隔离；动作契约用 Node 24 执行 `node --test runtime/bot-runtime/{host,skiff-mcp}.test.mjs`。
 
 **改共享 `findActions` 分页**：选[运行时测试](runtime/bot-runtime/skiff-mcp.test.mjs)两条，覆盖内置动作排序与翻页、远程 MCP 混排与停用，不跑管理界面。
 

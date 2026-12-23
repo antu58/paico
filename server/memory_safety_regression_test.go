@@ -71,7 +71,7 @@ func TestOwnerTurnSecondSecretAfterRedaction(t *testing.T) {
 	}
 }
 
-func TestProjectSecretSource(t *testing.T) {
+func TestPaiProfileSecretSource(t *testing.T) {
 	t.Setenv("PAICO_SECRET_STORE", "local")
 	t.Setenv("PAICO_SECRET_MASTER_KEY", digest(id()))
 	for _, order := range []string{"forward", "reverse", "failed", "denied"} {
@@ -88,14 +88,14 @@ func TestProjectSecretSource(t *testing.T) {
 			}
 			attempt := func(text string, status int) {
 				t.Helper()
-				f.tool(f.sender, "use_action", map[string]any{"action": "projects.create", "input": map[string]string{"name": "新项目", "description": text}}, status)
-				for _, field := range []string{"description", "context_note"} {
-					data := map[string]any{"code": f.code, field: text}
-					if field == "context_note" {
-						data["append_context_note"] = true
+				tx(ctx, db, func(q *sql.Tx) {
+					check := func() { f.a.checkPaiText(ctx, q, f.p.UserID, f.sender, text) }
+					if status == 200 {
+						check()
+					} else {
+						expectMCPError(t, status, check)
 					}
-					f.tool(f.sender, "use_action", map[string]any{"action": "projects.update", "input": data}, status)
-				}
+				})
 			}
 			save := func(handle, target, value string, status int) {
 				f.tool(f.sender, "use_action", map[string]any{"action": "secrets.save", "input": map[string]string{"handle": handle, "kind": "env", "target_name": target, "value": value}}, status)
@@ -113,13 +113,12 @@ func TestProjectSecretSource(t *testing.T) {
 			for _, v := range []string{x, y} {
 				attempt("核对 "+v, 400)
 			}
-			f.tool(f.sender, "use_action", map[string]any{"action": "projects.update", "input": map[string]string{"code": f.code, "description": "凭据代号 ci", "context_note": "只用 ci"}}, 200)
-			f.fact("SELECT WHERE NOT EXISTS(SELECT FROM decisions) AND (SELECT count(*) FROM projects)=1")
-			f.send(f.sender, f.bots[1], nil, 202)
+			attempt("凭据代号 ci", 200)
+			f.send(f.sender, f.bots[1], map[string]any{"body": "凭据代号 ci"}, 202)
 			j, _ := f.claim()
-			view := j.Prompt + string(f.a.lookupProjects(ctx, db, f.p, "", ""))
+			view := j.Prompt
 			if strings.Contains(view, x) || strings.Contains(view, y) || !strings.Contains(j.Prompt, "凭据代号 ci") {
-				t.Fatal("unsafe project context")
+				t.Fatal("unsafe task context")
 			}
 		})
 	}
@@ -170,25 +169,20 @@ func TestSecretSourceCrossTurnProtection(t *testing.T) {
 	}
 }
 
-func TestProjectSourceAfterWrite(t *testing.T) {
+func TestTaskSourceAfterWrite(t *testing.T) {
 	f, _, mid := personalFixture(t)
 	ctx, a, user := f.ctx, f.a, f.p.UserID
 	c := a.calls[f.sender]
 	c.SourceMessageID, c.sourceGuard = mid, &sourceGuard{}
 	a.calls[f.sender] = c
 	say := func(s string) { exec(ctx, a.db, "UPDATE session_messages SET content=$2 WHERE id=$1", mid, s) }
-	say("请新建项目春游计划")
-	project := f.tool(f.sender, "use_action", map[string]any{"action": "projects.create", "input": map[string]any{"name": "春游计划"}}, 201)
-	say("项目说明改成三月出发，代号 spring")
-	f.tool(f.sender, "use_action", map[string]any{"action": "projects.update", "input": map[string]any{"code": project["code"], "description": "三月出发", "context_note": "代号 spring"}}, 200)
 	value := id() + "中文"
-	f.tool(f.sender, "update_project", map[string]any{"code": f.code, "description": value, "context_note": "内容 " + value}, 200)
+	task := f.tool(f.sender, "create_task", map[string]any{"title": "春游计划 " + value, "description": "内容 " + value}, 201)
 	f.tool(f.sender, "save_memory", map[string]any{"note": "短行 " + value}, 403)
 	f.tool(f.sender, "save_memory", map[string]any{"note": strings.Repeat("记", 89) + value + strings.Repeat("记", 400)}, 403)
 	say("保存 " + value)
 	a.protectSecretSource(ctx, c, value, "", secretTag{})
-	f.tool(f.sender, "update_project", map[string]any{"code": f.code, "description": a.sourceSecret}, 400)
-	f.send(f.sender, f.bots[1], nil, 202)
+	f.send(f.sender, f.bots[1], map[string]any{"task_id": task["id"]}, 202)
 	j, _ := f.claim()
 	check := func(text string) {
 		t.Helper()
@@ -197,8 +191,7 @@ func TestProjectSourceAfterWrite(t *testing.T) {
 		}
 	}
 	check(j.Prompt)
-	check(string(a.lookupProjects(ctx, a.db, f.p, "", "")))
-	check(string(mustJSON(a.searchWorkspaceTool(ctx, c, input{"query": mustJSON(f.code), "scope": mustJSON("projects")}))))
+	check(string(mustJSON(a.searchWorkspaceTool(ctx, c, input{"query": mustJSON(task["code"]), "scope": mustJSON("tasks")}))))
 	check(a.sourceMask(ctx, a.db, user).text(value))
 }
 

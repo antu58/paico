@@ -8,15 +8,7 @@ import (
 	"testing"
 )
 
-func TestIndependentProjectInputAndDeviceMatching(t *testing.T) {
-	// Legacy setup fields are not instructions to synthesize a project.
-	w := httptest.NewRecorder()
-	recoverHTTP(http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {
-		parseBootstrap(input{"description": jsonString("帮我建立一个项目"), "bot_templates": json.RawMessage("[]")})
-	})).ServeHTTP(w, httptest.NewRequest("POST", "/", nil))
-	if w.Code != 400 {
-		t.Fatal(w.Code, w.Body.String())
-	}
+func TestDeviceMatching(t *testing.T) {
 	nodes := []questionOption{{ID: "cloud", Label: "云节点"}, {ID: "mac", Label: "Anchor MacBook Pro"}}
 	if matched := matchNodes("在 Mac 节点工作", nodes); len(matched) != 1 || matched[0] != "mac" {
 		t.Fatal(matched)
@@ -57,7 +49,7 @@ func TestExecutionRoutePreference(t *testing.T) {
 	}
 }
 func TestSkillRole(t *testing.T) {
-	for _, v := range []struct{ text, role string }{{"研发工程师", "developer"}, {"视觉设计", "design"}, {"项目管理 Bot", "project_manager"}, {"项目组管理者", "group_manager"}} {
+	for _, v := range []struct{ text, role string }{{"研发工程师", "developer"}, {"视觉设计", "design"}} {
 		if inferRole(v.text) != v.role {
 			t.Fatalf("bad role for %s", v.text)
 		}

@@ -173,7 +173,7 @@ func TestWorkspaceRootOriginMultiHop(t *testing.T) {
 				f.a.callsMu.Unlock()
 				f.tool(token, "mount_skill", map[string]any{"skill_id": skill}, 403)
 				f.tool(token, "mount_skill", map[string]any{"skill_id": skill, "bot_id": f.bots[0]}, 403)
-				for _, tool := range []string{"update_self_profile", "delete_skill", "update_skill", "create_project_group", "install_recommended_skill", "rename_device", "set_device_defaults", "disable_device_agent", "rename_session", "close_session", "create_schedule", "update_project_node_relation"} {
+				for _, tool := range []string{"update_self_profile", "delete_skill", "update_skill", "install_recommended_skill", "rename_device", "set_device_defaults", "disable_device_agent", "rename_session", "close_session", "create_schedule", "update_project_node_relation"} {
 					f.tool(token, tool, map[string]any{}, 403)
 				}
 				if exists(f.ctx, f.a.db, "SELECT 1 FROM bot_skills WHERE bot_id=$1 AND skill_id=$2", j.Bot, skill) {
@@ -210,7 +210,7 @@ func (f *collaborationFixture) pendingConfig(task string, action workspaceAction
 func TestParallelWorkspaceActivities(t *testing.T) {
 	f := newCollaborationFixture(t)
 	workspaceCapability(f, f.sender, originOwner, "direct", false)
-	task := f.tool(f.sender, "create_project_task", map[string]any{"title": "Plan"}, 201)["id"].(string)
+	task := f.tool(f.sender, "create_task", map[string]any{"title": "Plan"}, 201)["id"].(string)
 	propose := func(name string) (string, string) {
 		key := id()
 		f.a.createSkill(f.ctx, f.p, key, input{"name": mustJSON(name), "content": mustJSON("body")})
@@ -295,7 +295,7 @@ func TestWorkspaceSkillConfirmAndCancel(t *testing.T) {
 	}
 }
 
-func TestWorkspaceDeviceSessionAndProjectControls(t *testing.T) {
+func TestWorkspaceDeviceSessionControls(t *testing.T) {
 	f := newCollaborationFixture(t)
 	workspaceCapability(f, f.sender, originOwner, "direct", false)
 	db, p := f.a.db, f.p
@@ -317,20 +317,6 @@ func TestWorkspaceDeviceSessionAndProjectControls(t *testing.T) {
 	f.fact("SELECT 1 FROM node_agents WHERE id=$1 AND NOT enabled AND NOT ready", codex)
 	f.fact("SELECT 1 FROM agent_nodes WHERE user_id=$1 AND id='desk' AND default_worker_engine IS NULL", p.UserID)
 	f.nextWorkspaceTurn()
-	for _, bad := range []string{strings.Repeat("字", 201), "two\nlines", "password=private"} {
-		workspaceHTTP(t, f, f.a.projectNodes, "PATCH", f.project, "desk", string(mustJSON(map[string]string{"relation_description": bad})), 400)
-	}
-	workspaceHTTP(t, f, f.a.projectNodes, "PATCH", f.project, "desk", `{"relation_description":"本机测试"}`, 200)
-	exec(f.ctx, db, "INSERT INTO agent_nodes(user_id,id,owner_subject,name,device_type,supports_agents) VALUES($1,'tablet',$2,'Tablet','ios',false)", p.UserID, p.Subject)
-	workspaceHTTP(t, f, f.a.projectNodes, "PATCH", f.project, "tablet", `{"relation_description":"现场评审"}`, 200)
-	read := workspaceHTTP(t, f, f.a.projectNodes, "GET", f.project, "desk", "", 200)
-	if !strings.Contains(read.Body.String(), "本机测试") || !strings.Contains(read.Body.String(), "现场评审") {
-		t.Fatal(read.Body.String())
-	}
-	fact := one(f.ctx, db, projectSelect+" AND x.id=$2", p.UserID, f.project)
-	if !strings.Contains(string(fact), "node_relations") || !strings.Contains(string(fact), "本机测试") {
-		t.Fatal(string(fact))
-	}
 	exec(f.ctx, db, "UPDATE bot_sessions SET close_after_turn_id=$2 WHERE id=$1", f.origin, f.turn)
 	f.fact("SELECT 1 FROM bot_sessions WHERE id=$1 AND closed_at IS NULL AND close_after_turn_id=$2", f.origin, f.turn)
 	f.a.finishPlainChat(f.p, f.origin, f.turn, "关闭完成", "", true)

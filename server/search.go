@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"net/http"
-	"net/url"
 	"regexp"
 	"slices"
 	"strconv"
@@ -31,7 +30,7 @@ func parseSearchOptions(query, scope, bot, connector, limit string, maxLimit int
 	if scope == "" {
 		scope = "all"
 	}
-	require(slices.Contains([]string{"all", "messages", "sessions", "projects"}, scope), 400, "invalid search scope")
+	require(slices.Contains([]string{"all", "messages", "sessions", "tasks"}, scope), 400, "invalid search scope")
 	if bot != "" {
 		safeID(bot)
 	}
@@ -78,12 +77,13 @@ type searchSession struct {
 	Highlights         []searchHighlight `json:"highlights"`
 }
 
-type searchProject struct {
-	Kind         string            `json:"kind"`
+type searchTask struct {
 	ID           string            `json:"id"`
 	Code         string            `json:"code"`
-	Name         string            `json:"name"`
-	Description  string            `json:"description"`
+	Title        string            `json:"title"`
+	Status       string            `json:"status"`
+	BotID        string            `json:"bot_id"`
+	SessionID    string            `json:"session_id"`
 	MatchedField string            `json:"matched_field"`
 	Snippet      string            `json:"snippet"`
 	Highlights   []searchHighlight `json:"highlights"`
@@ -96,7 +96,7 @@ type searchResult struct {
 	Scope    string          `json:"scope"`
 	Messages []searchMessage `json:"messages"`
 	Sessions []searchSession `json:"sessions"`
-	Projects []searchProject `json:"projects"`
+	Tasks    []searchTask    `json:"tasks"`
 	Counts   map[string]int  `json:"counts"`
 	HasMore  map[string]bool `json:"has_more"`
 }
@@ -304,44 +304,27 @@ func (a *app) searchSessions(ctx context.Context, tx *sql.Tx, user string, o sea
 	return ranked.items(), ranked.count
 }
 
-func (a *app) searchProjects(ctx context.Context, tx *sql.Tx, user string, o searchOptions, terms []string) ([]searchProject, int) {
-	// The immutable baseline has created_at but no updated_at on projects.
-	// Groups have their own updated_at. Use created_at as the stable project
-	// fallback rather than an ephemeral outbox event or a synthetic date.
-	rows, err := tx.QueryContext(ctx, `SELECT kind,id,code,name,description,context_note,updated_at,task_match FROM (
-	SELECT 'project' AS kind,p.id,p.code,p.name,p.description,p.context_note,p.created_at AS updated_at,
-		coalesce(i.code || ' ' || i.title,'') AS task_match
-	FROM projects p
-	LEFT JOIN items i ON (i.user_id,i.project_id,i.code)=(p.user_id,p.id,$4)
-	WHERE p.user_id=$1 AND ($2='' OR EXISTS(SELECT FROM items t WHERE (t.user_id,t.project_id,t.bot_id)=(p.user_id,p.id,$2) AND (i.id IS NULL OR t.id=i.id)))
-	UNION ALL
-	SELECT 'group',g.id,g.code,g.name,g.description,g.context_note,g.updated_at,''
-	FROM project_groups g WHERE g.user_id=$1 AND ($2='' OR EXISTS(
-		SELECT FROM projects p JOIN items t ON (t.user_id,t.project_id)=(p.user_id,p.id)
-		WHERE (p.user_id,p.group_id,t.bot_id)=(g.user_id,g.id,$2)))
-	) e WHERE ($2='' OR EXISTS(SELECT 1 FROM bots b WHERE b.user_id=$1 AND b.id=$2 AND b.deleted_at IS NULL AND b.deleting_at IS NULL))
+func (a *app) searchTasks(ctx context.Context, tx *sql.Tx, user string, o searchOptions, terms []string) ([]searchTask, int) {
+	// Exact permanent numbers resolve one task, including closed history.
+	code := ""
+	if taskCodePattern.MatchString(o.query) {
+		code = strings.ToUpper(o.query)
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT id,code,title,status,bot_id,session_id,updated_at,description,summary
+	FROM items WHERE user_id=$1 AND ($2='' OR bot_id=$2) AND ($4='' OR code=$4)
 	AND NOT EXISTS (SELECT 1 FROM unnest($3::text[]) AS needle(term)
-		WHERE strpos(lower(concat_ws(E'\n',code,name,description,context_note,task_match)),needle.term)=0)
-	ORDER BY updated_at DESC,id ASC,kind ASC`, user, o.bot, pq.Array(terms), strings.ToUpper(o.query))
+		WHERE strpos(lower(concat_ws(E'\n',code,title,description,summary)),needle.term)=0)
+	ORDER BY updated_at DESC,id`, user, o.bot, pq.Array(terms), code)
 	must(err)
 	defer rows.Close()
-	ranked := searchRanked[searchProject]{limit: o.limit}
+	ranked := searchRanked[searchTask]{limit: o.limit}
 	phrase := strings.ToLower(o.query)
 	for rows.Next() {
-		var hit searchProject
-		var contextNote, taskMatch string
-		must(rows.Scan(&hit.Kind, &hit.ID, &hit.Code, &hit.Name, &hit.Description, &contextNote, &hit.UpdatedAt, &taskMatch))
-		hit.Code, hit.Name, hit.Description, contextNote = o.redact(hit.Code), o.redact(hit.Name), o.redact(hit.Description), o.redact(contextNote)
-		// Exact T numbers navigate to the owning project, including closed history.
-		if taskMatch != "" {
-			hit.MatchedField = "task_code"
-			hit.Snippet, hit.Highlights = searchSnippet(o.redact(taskMatch), terms)
-			if ranked.accept(0) {
-				ranked.add(0, hit)
-			}
-			continue
-		}
-		fields := []string{hit.Code, hit.Name, hit.Description, contextNote}
+		var hit searchTask
+		var description, summary string
+		must(rows.Scan(&hit.ID, &hit.Code, &hit.Title, &hit.Status, &hit.BotID, &hit.SessionID, &hit.UpdatedAt, &description, &summary))
+		hit.Title = o.redact(hit.Title)
+		fields := []string{hit.Code, hit.Title, o.redact(description), o.redact(summary)}
 		lower := make([]string, len(fields))
 		for i, field := range fields {
 			lower[i] = searchFold(field)
@@ -349,27 +332,15 @@ func (a *app) searchProjects(ctx context.Context, tx *sql.Tx, user string, o sea
 		if !matchesSearch(strings.Join(lower, "\n"), terms) {
 			continue
 		}
-		// Prefer exact code/name, then partial code/name, description and
-		// shared Markdown. For terms split across fields, show the highest
-		// priority matching field (the remaining terms may occur elsewhere).
-		fieldIndex, rank := -1, 4
-		for i, field := range lower {
-			if i <= 1 && field == phrase {
-				fieldIndex, rank = i, 0
-				break
-			}
-		}
-		if fieldIndex < 0 {
-			for i, field := range lower {
-				if slices.ContainsFunc(terms, func(term string) bool { return strings.Contains(field, term) }) {
-					fieldIndex = i
-					rank = max(1, i)
-					break
-				}
-			}
+		fieldIndex := slices.IndexFunc(lower, func(field string) bool {
+			return slices.ContainsFunc(terms, func(term string) bool { return strings.Contains(field, term) })
+		})
+		rank := max(1, fieldIndex)
+		if fieldIndex >= 0 && fieldIndex <= 1 && lower[fieldIndex] == phrase {
+			rank = 0
 		}
 		if fieldIndex >= 0 && ranked.accept(rank) {
-			hit.MatchedField = []string{"code", "name", "description", "context_note"}[fieldIndex]
+			hit.MatchedField = []string{"code", "title", "description", "summary"}[fieldIndex]
 			hit.Snippet, hit.Highlights = searchSnippet(fields[fieldIndex], terms)
 			ranked.add(rank, hit)
 		}
@@ -395,9 +366,9 @@ func (a *app) workspaceSearch(ctx context.Context, p actor, o searchOptions, cal
 	}
 	result := searchResult{
 		Query: o.query, Terms: o.terms, Scope: o.scope,
-		Messages: []searchMessage{}, Sessions: []searchSession{}, Projects: []searchProject{},
-		Counts:  map[string]int{"messages": 0, "sessions": 0, "projects": 0},
-		HasMore: map[string]bool{"messages": false, "sessions": false, "projects": false},
+		Messages: []searchMessage{}, Sessions: []searchSession{}, Tasks: []searchTask{},
+		Counts:  map[string]int{"messages": 0, "sessions": 0, "tasks": 0},
+		HasMore: map[string]bool{"messages": false, "sessions": false, "tasks": false},
 	}
 	terms := make([]string, len(o.terms))
 	for i, term := range o.terms {
@@ -411,20 +382,16 @@ func (a *app) workspaceSearch(ctx context.Context, p actor, o searchOptions, cal
 		result.Sessions, result.Counts["sessions"] = a.searchSessions(ctx, tx, p.UserID, o, terms)
 		result.HasMore["sessions"] = result.Counts["sessions"] > len(result.Sessions)
 	}
-	if o.scope == "all" || o.scope == "projects" {
-		result.Projects, result.Counts["projects"] = a.searchProjects(ctx, tx, p.UserID, o, terms)
-		result.HasMore["projects"] = result.Counts["projects"] > len(result.Projects)
+	if o.scope == "all" || o.scope == "tasks" {
+		result.Tasks, result.Counts["tasks"] = a.searchTasks(ctx, tx, p.UserID, o, terms)
+		result.HasMore["tasks"] = result.Counts["tasks"] > len(result.Tasks)
 	}
 	must(tx.Commit())
 	return result
 }
 
 func (a *app) searchWorkspace(w http.ResponseWriter, r *http.Request) {
-	q, err := url.ParseQuery(r.URL.RawQuery)
-	require(err == nil, 400, "invalid search query string")
-	for _, key := range []string{"q", "scope", "bot_id", "limit", "connector_kind"} {
-		require(len(q[key]) <= 1, 400, "duplicate search parameter")
-	}
+	q := strictQuery(r, "q", "scope", "bot_id", "limit", "connector_kind")
 	for _, key := range []string{"scope", "limit", "connector_kind"} {
 		require(!q.Has(key) || q.Get(key) != "", 400, "invalid search parameter")
 	}
@@ -447,10 +414,5 @@ func (a *app) searchWorkspaceTool(ctx context.Context, call callContext, i input
 		}
 	}
 	o := parseSearchOptions(i.str("query"), i.raw("scope"), i.str("bot_id"), "", string(i["limit"]), 10)
-	result := a.workspaceSearch(ctx, call.Actor, o, &call)
-	// MCP returns short context, not a full project document.
-	for j := range result.Projects {
-		result.Projects[j].Description = textPreview(result.Projects[j].Description, searchSnippetLimit)
-	}
-	return result
+	return a.workspaceSearch(ctx, call.Actor, o, &call)
 }

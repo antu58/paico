@@ -11,7 +11,7 @@ import { noProxy } from "./web/extension.mjs";
 import { usageReporter } from "./token-usage.mjs";
 import { chatStreamResponse } from "./chat-stream.mjs";
 import { externalChat, publishExternalHistory } from "./external-chat.mjs";
-import { conversationScope, privateMemory } from "./bot-context.mjs";
+import { conversationScope, invalidAudience, privateMemory } from "./bot-context.mjs";
 import { startSkiffMCP } from "./skiff-mcp.mjs";
 
 // Pi's lazy Undici 8 import can replace Node's --use-env-proxy dispatcher.
@@ -262,7 +262,7 @@ async function skillReference(userID,s,ref){
 }
 const historyScope=Symbol("historyScope");
 function scopeChat(body,endpoint){
-  if(Object.hasOwn(body,"webhook_permission"))throw publicError("cli_action_denied","Webhook admission required");
+  if(invalidAudience(body)||Object.hasOwn(body,"webhook_permission"))throw publicError("cli_action_denied","Invalid admission");
   body.background=endpoint!=="/chat";
   const scope=conversationScope(body);
   if(privateMemory(scope)){
@@ -363,7 +363,7 @@ async function stagedChat(body,control,onFrame,{background,collaboration,staged}
   if(background&&(!upkeep&&body.permission!=="plain_chat" || body.images?.length))throw new Error("Invalid background turn");
   if(collaboration){
     assertID(body.turn_id);
-    if(body.external||body.project||body.project_id)throw new Error("Invalid collaboration turn");
+    if(body.external)throw new Error("Invalid collaboration turn");
   }
   const cacheKey=userID+"/"+bot+"/"+key;
   const stageKey=cacheKey+"/staged";

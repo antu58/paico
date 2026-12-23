@@ -166,8 +166,7 @@ func TestToolIntentReclaimAndIndependentCalls(t *testing.T) {
 	}
 	target := f.a.createChatSession(f.ctx, f.a.db, f.p, f.bots[1], "Receiver")
 	w := f.worker(target, f.bots[1], "desk", "running")
-	exec(f.ctx, f.a.db, "UPDATE workers SET project_id=$2 WHERE id=$1", w, f.project)
-	body := map[string]string{"kind": "delegate", "title": "Example", "body": "Review fixture", "target_worker_id": w, "to_bot_id": f.bots[1], "project_code": f.code}
+	body := map[string]string{"kind": "delegate", "title": "Example", "body": "Review fixture", "target_worker_id": w, "to_bot_id": f.bots[1]}
 	send := func(op string) any {
 		return post("send_to_bot", op, body, http.StatusAccepted)["collaboration"].(map[string]any)["id"]
 	}

@@ -64,7 +64,7 @@ func TestApprovalExpiredBeforeCard(t *testing.T) {
 	f.a.approvals.Range(func(_, _ any) bool { t.Error("approval waiter leaked"); return false })
 }
 
-func TestProjectlessTaskAndLiveApprovals(t *testing.T) {
+func TestTaskAndLiveApprovals(t *testing.T) {
 	a := platformTestApp(t)
 	p, bot := reauditOwner(t, a)
 	ctx := context.Background()
@@ -99,7 +99,7 @@ func TestProjectlessTaskAndLiveApprovals(t *testing.T) {
 					t.Fatal(out.Code, out.Body)
 				}
 			}
-			body = string(mustJSON(map[string]any{"operation": "tool", "target": "skiff", "action": "projects.create", "args_digest": digest("args"), "item_digest": digest("item"), "timeout_seconds": 1}))
+			body = string(mustJSON(map[string]any{"operation": "tool", "target": "skiff", "action": "skills.create", "args_digest": digest("args"), "item_digest": digest("item"), "timeout_seconds": 1}))
 		}
 		r := httptest.NewRequest("POST", "/internal/v1/approvals", strings.NewReader(body)).WithContext(callback)
 		r.Header.Set("Authorization", "Bearer "+token)
@@ -108,7 +108,7 @@ func TestProjectlessTaskAndLiveApprovals(t *testing.T) {
 		go func() { defer close(done); a.toolTestHandler().ServeHTTP(w, r) }()
 		var activity, approval, task, code string
 		for n := 0; n < 100; n++ {
-			err := a.db.QueryRow(`SELECT m.id,(m.payload_json->'card')->>'approval_id',i.id,i.code FROM decisions m JOIN items i ON i.id=(m.payload_json->'card')->>'task_id' WHERE m.turn_id=$1 AND m.status='pending' AND i.project_id IS NULL`, turn).Scan(&activity, &approval, &task, &code)
+			err := a.db.QueryRow(`SELECT m.id,(m.payload_json->'card')->>'approval_id',i.id,i.code FROM decisions m JOIN items i ON i.id=(m.payload_json->'card')->>'task_id' WHERE m.turn_id=$1 AND m.status='pending'`, turn).Scan(&activity, &approval, &task, &code)
 			if err == nil {
 				break
 			}
@@ -121,7 +121,7 @@ func TestProjectlessTaskAndLiveApprovals(t *testing.T) {
 		}
 		f.fact("SELECT FROM bot_sessions WHERE id=$1 AND needs_you", session)
 		if result == "denied" {
-			f.fact("SELECT FROM decisions WHERE id=$1 AND (payload_json->'card')->>'action_key'='projects.create' AND (payload_json->'card')->>'action_label'='创建项目'", activity)
+			f.fact("SELECT FROM decisions WHERE id=$1 AND (payload_json->'card')->>'action_key'='skills.create' AND (payload_json->'card')->>'action_label'='新建技能'", activity)
 		} else {
 			f.fact("SELECT FROM decisions WHERE id=$1 AND (payload_json->'card')->>'target'='workspace' AND (payload_json->'card')->>'description'='Claude Code 请求执行命令 · 当前工作区'", activity)
 		}
@@ -169,14 +169,10 @@ func TestProjectlessTaskAndLiveApprovals(t *testing.T) {
 			t.Fatal(row)
 		}
 		if previous == "" {
-			first, second := id(), id()
-			exec(ctx, a.db, `INSERT INTO projects(user_id,id,name) VALUES($1,$2,'A'),($1,$3,'B')`, p.UserID, first, second)
-			for _, project := range []any{first, second, nil} {
-				linked := platformObject(t, callPlatform(t, a, "PATCH", "/api/v1/tasks/"+code, "updateTask", string(mustJSON(map[string]any{"project_id": project})), false, 200))
-				if linked["code"] != code || linked["project_id"] != project || len(linked["activities"].([]any)) != 1 ||
-					linked["activities"].([]any)[0].(map[string]any)["message_id"] != activity {
-					t.Fatal(linked)
-				}
+			linked := platformObject(t, callPlatform(t, a, "PATCH", "/api/v1/tasks/"+code, "updateTask", string(mustJSON(map[string]any{"summary": "updated"})), false, 200))
+			if linked["code"] != code || len(linked["activities"].([]any)) != 1 ||
+				linked["activities"].([]any)[0].(map[string]any)["message_id"] != activity {
+				t.Fatal(linked)
 			}
 			if _, err := a.db.Exec("UPDATE items SET code='T-98765' WHERE id=$1", task); err == nil {
 				t.Fatal("mutable code")
@@ -257,11 +253,11 @@ func TestApprovalRechecksTurn(t *testing.T) {
 	}
 }
 
-func TestProjectlessHandoffIsTaskScoped(t *testing.T) {
+func TestHandoffIsTaskScoped(t *testing.T) {
 	f := newCollaborationFixture(t)
-	exec(f.ctx, f.a.db, "INSERT INTO items(user_id,id,project_id,title) VALUES($1,$2,$3,'unrelated-private-asset')", f.p.UserID, id(), f.project)
-	task := f.tool(f.sender, "create_project_task", map[string]any{"title": "public-goal"}, 201)
-	f.send(f.sender, f.bots[1], map[string]any{"project_code": "", "task_id": task["id"]}, 202)
+	exec(f.ctx, f.a.db, "INSERT INTO items(user_id,id,title) VALUES($1,$2,'unrelated-private-asset')", f.p.UserID, id())
+	task := f.tool(f.sender, "create_task", map[string]any{"title": "public-goal"}, 201)
+	f.send(f.sender, f.bots[1], map[string]any{"task_id": task["id"]}, 202)
 	j, _ := f.claim()
 	if !strings.Contains(j.Prompt, "public-goal") || strings.Contains(j.Prompt, "unrelated-private-asset") || strings.Contains(j.Prompt, "MEMORY.md") {
 		t.Fatal(j.Prompt)

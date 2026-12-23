@@ -67,7 +67,7 @@ func TestNodeAgentWorkerDefaults(t *testing.T) {
 	if err := migrate(db); err != nil {
 		t.Fatal(err)
 	}
-	user, subject, bot, project := id(), "routing-user", id(), id()
+	user, subject, bot := id(), "routing-user", id()
 	const node = "desktop"
 	const prefix = "/api/v1"
 	a := &app{db: db, root: t.TempDir(), nodes: map[string]*nodeConn{}, gatewayIP: "127.0.0.1", issuer: "http://test.example"}
@@ -121,8 +121,6 @@ func TestNodeAgentWorkerDefaults(t *testing.T) {
 	if len(list(call("GET", agentsPath, "listNodeAgents", "", 200))) != 0 {
 		t.Fatal("unexpected agent")
 	}
-	exec(ctx, db, "INSERT INTO projects(user_id,id,name) VALUES($1,$2,'Routing test')", user, project)
-	exec(ctx, db, "INSERT INTO project_nodes VALUES($1,$2,$3)", user, project, node)
 	seedTestHost(ctx, db, user)
 	exec(ctx, db, "INSERT INTO bots(host_node_id,user_id,id,name,avatar_file_id,avatar_filename) VALUES('fixture-host',$1,$2,'Bot','file','avatar.webp')", user, bot)
 	if !exists(ctx, db, `SELECT FROM (`+botSelect+`) b WHERE id=$2 AND NOT (to_jsonb(b) ?| ARRAY['project_id','group_id','role_kind','model','thinking','worker_model','worker_thinking','default_node_id','default_engine','is_protected'])`, user, bot) {
@@ -380,7 +378,7 @@ func TestNodeAgentWorkerDefaults(t *testing.T) {
 	exec(ctx, db, "INSERT INTO bot_sessions(id,user_id,bot_id,needs_you) VALUES($1,$2,$3,true)", sid, user, bot)
 	confirmPath := "/sessions/" + sid + "/execution"
 	tx(ctx, db, func(t *sql.Tx) {
-		task := a.insertTask(ctx, t, user, "", bot, sid, "doing", input{"title": mustJSON("replacement")})
+		task := a.insertTask(ctx, t, user, bot, sid, "doing", input{"title": mustJSON("replacement")})
 		insertDecision(ctx, t, user, sid, "", task, id(), "", map[string]any{"kind": "execution-route"}, json.RawMessage(state), map[string]any{})
 	})
 	call("POST", confirmPath, "confirmExecution", decisionInput(db, sid, `{"confirm":true}`), 202)

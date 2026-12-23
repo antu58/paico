@@ -101,7 +101,7 @@ func TestSchedulesPostgres(t *testing.T) {
 	seedBot := func(p actor, name string) string {
 		key := id()
 		seedTestHost(ctx, db, p.UserID)
-		exec(ctx, db, `INSERT INTO bots(host_node_id,user_id,id,name,kind,avatar_file_id,avatar_filename) VALUES('fixture-host',$1,$2,$3,'project','file','avatar.webp')`, p.UserID, key, name)
+		exec(ctx, db, `INSERT INTO bots(host_node_id,user_id,id,name,kind,avatar_file_id,avatar_filename) VALUES('fixture-host',$1,$2,$3,'member','file','avatar.webp')`, p.UserID, key, name)
 		return key
 	}
 	// The real protected secretary cannot be deleted; use a normal creator
@@ -109,11 +109,9 @@ func TestSchedulesPostgres(t *testing.T) {
 	creator, executor, otherBot := seedBot(p, "小秘书"), seedBot(p, "项目经理"), seedBot(other, "其他成员")
 	a.connectTestHost(t, p)
 	a.connectTestHost(t, other)
-	project := id()
-	exec(ctx, db, `INSERT INTO projects(user_id,id,name) VALUES($1,$2,'Project')`, p.UserID, project)
 	token, external, otherToken := id()+id(), id()+id(), id()+id()
 	a.calls[token] = callContext{Actor: p, Bot: creator, Permission: "plain_chat", Until: p.Expires}
-	a.calls[external] = callContext{Actor: p, Bot: creator, Permission: "read_only", Project: project, Until: p.Expires}
+	a.calls[external] = callContext{Actor: p, Bot: creator, Permission: "read_only", Until: p.Expires}
 	a.calls[otherToken] = callContext{Actor: other, Bot: otherBot, Permission: "plain_chat", Until: other.Expires}
 	h := a.toolTestHandler()
 	headers := func(r *http.Request, p actor, op string) {
@@ -236,9 +234,7 @@ func TestSchedulesPostgres(t *testing.T) {
 	for _, name := range []string{"create_schedule", "update_schedule", "delete_schedule"} {
 		tool(external, name, map[string]any{"schedule_id": cron.ID}, 403)
 	}
-	if result := tool(external, "list_schedules", map[string]any{}, 200); !strings.Contains(string(result), `"schedules":[]`) {
-		t.Fatal("external connector exposed private schedules")
-	}
+	tool(external, "list_schedules", map[string]any{}, 403)
 	tool(otherToken, "update_schedule", map[string]any{"schedule_id": cron.ID, "content": "steal"}, 404)
 	tool(token, "update_schedule", map[string]any{"schedule_id": cron.ID, "content": "跨成员任务"}, 200)
 	checkCode(patch(cron.ID, map[string]any{"cron_expr": "0 * * * *"}, 400), "SCHEDULE_INTERVAL_TOO_SHORT")

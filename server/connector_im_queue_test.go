@@ -264,11 +264,11 @@ func TestIMCannotUseCrossSessionWorkerTools(t *testing.T) {
 				t.Fatal("unsafe read projection")
 			}
 			cf := collaborationFixture{a: f.a, ctx: f.ctx, p: f.p, t: t}
-			for _, tool := range []string{"dispatch_worker", "send_to_bot", "forward_to_session", "save_memory", "create_schedule", "send_connector_message", "update_project_task"} {
+			for _, tool := range []string{"dispatch_worker", "send_to_bot", "forward_to_session", "save_memory", "create_schedule", "send_connector_message", "update_task"} {
 				cf.tool(token, tool, nil, 403)
 			}
 			cf.tool(token, "read_memory_index", nil, 403)
-			cf.tool(token, "ask_project_task", map[string]any{"question": "confirm?"}, 200)
+			cf.tool(token, "ask_task", map[string]any{"question": "confirm?"}, 200)
 			if !f.a.collaborationDispatcher().saveOutcome(j, chatModelReply{}, nil) {
 				t.Fatal("uncommitted card")
 			}

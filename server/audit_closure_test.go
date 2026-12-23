@@ -68,20 +68,15 @@ func TestAuditCoreSessionClosure(t *testing.T) {
 	remove := func(table, key string, status int) map[string]any {
 		return invoke(func(w http.ResponseWriter, r *http.Request) { a.remove(w, r, table) }, "DELETE", key, "", status)
 	}
-	update := func(table, key, body string, status int) map[string]any {
-		return invoke(func(w http.ResponseWriter, r *http.Request) { a.update(w, r, table) }, "PATCH", key, body, status)
-	}
 	member := create("bots", `{"host_node_id":"fixture-host","name":"开发助手"}`)["id"].(string)
-	project := create("projects", `{"name":"共享项目"}`)["id"].(string)
 	other := create("bots", `{"host_node_id":"fixture-host","name":"无关成员"}`)["id"].(string)
-	create("projects", `{"name":"无关项目"}`)
 	connect, closeNode := reauditSocket(t, a, p, "claude")
 	ws := connect("remote")
 	defer closeNode(ws, "remote")
 	// B02: unavailable/offline cards keep the online default-ready choices.
 	exec(ctx, db, "INSERT INTO agent_nodes(user_id,id,owner_subject,name,device_type,supports_agents,online) VALUES($1,'offline',$2,'Offline','desktop',true,false),($1,'not-ready',$2,'Unavailable','desktop',true,true)", p.UserID, p.Subject)
 	for _, node := range []string{"offline", "not-ready"} {
-		route := a.resolveExecution(ctx, db, p, member, "", node)
+		route := a.routeExecution(ctx, db, p, member, node)
 		if route.Status != "node_offline" && route.Status != "agent_unavailable" || len(route.Options) != 2 {
 			t.Fatal(route)
 		}
@@ -144,9 +139,8 @@ func TestAuditCoreSessionClosure(t *testing.T) {
 			t.Fatal("missing event", typ)
 		}
 	}
-	// B04: an ordinary reply is not an item decision, and project deletion
-	// closes the item card rather than leaving its decision session stuck.
-	item := invoke(a.createOwnerTask, "POST", "", `{"project_id":"`+project+`","title":"需要选择"}`, 201)["id"].(string)
+	// An ordinary reply is not an item decision.
+	item := invoke(a.createOwnerTask, "POST", "", `{"title":"需要选择"}`, 201)["id"].(string)
 	patchTask := func(w http.ResponseWriter, r *http.Request) { a.taskHTTP(w, r, "") }
 	invoke(patchTask, "PATCH", item, `{"status":"needs-you"}`, 200)
 	var itemSession, itemBot string
@@ -156,52 +150,27 @@ func TestAuditCoreSessionClosure(t *testing.T) {
 	if !exists(ctx, db, "SELECT 1 FROM bot_sessions WHERE id=$1 AND needs_you", itemSession) {
 		t.Fatal("item pending state was cleared by ordinary message")
 	}
-	// B06: project-scoped worker is protected too.
-	projectWorker := id()
-	exec(ctx, db, "INSERT INTO workers(user_id,id,bot_id,project_id,node_id,engine,task) VALUES($1,$2,$3,$4,'remote','claude','fixture')", p.UserID, projectWorker, member, project)
-	remove("projects", project, 409)
-	exec(ctx, db, "UPDATE workers SET status='failed' WHERE id=$1", projectWorker)
-	// B05: use scoped lookup helpers and validate only bound data.
-	if raw := string(a.lookupBoundProject(ctx, db, p, project, "", "")); strings.Contains(raw, "无关项目") || strings.Contains(raw, "无关成员") || !strings.Contains(raw, "共享项目") {
-		t.Fatal(raw)
-	}
-	if raw := string(a.lookupBoundProjectBots(ctx, db, p, itemBot, project, "", "").Items); strings.Contains(raw, "无关成员") {
-		t.Fatal(raw)
-	}
 	token := id() + id()
 	a.callsMu.Lock()
-	a.calls[token] = callContext{Actor: p, Bot: member, Permission: "read_only", Project: project, Until: p.Expires}
+	a.calls[token] = callContext{Actor: p, Bot: member, Permission: "read_only", Until: p.Expires}
 	a.callsMu.Unlock()
-	for _, tool := range []string{"lookup_bots", "lookup_projects", "lookup_nodes", "list_agents"} {
+	for _, tool := range []string{"lookup_bots", "list_tasks", "lookup_nodes", "list_agents"} {
 		r := httptest.NewRequest("POST", "/internal/tools/"+tool, strings.NewReader(`{"scope":"global"}`))
 		r.SetPathValue("tool", tool)
 		r.Header.Set("Authorization", "Bearer "+token)
 		w := httptest.NewRecorder()
 		recoverHTTP(http.HandlerFunc(a.internalTool)).ServeHTTP(w, r)
-		want := 200
-		if tool == "lookup_nodes" || tool == "list_agents" {
-			want = 403
-		}
-		if w.Code != want || strings.Contains(w.Body.String(), "无关成员") || strings.Contains(w.Body.String(), "无关项目") || strings.Contains(w.Body.String(), "not-ready") {
+		if w.Code != 403 || strings.Contains(w.Body.String(), "无关成员") || strings.Contains(w.Body.String(), "not-ready") {
 			t.Fatalf("read-only scoped response invalid: %s", tool)
 		}
 	}
-	// Project-only changes never write member files.
 	first := filepath.Join(a.root, p.UserID, "bots", member, "MEMORY.md")
 	second := filepath.Join(a.root, p.UserID, "bots", other, "MEMORY.md")
 	for _, path := range []string{first, second} {
 		must(os.MkdirAll(filepath.Dir(path), 0700))
 		must(os.WriteFile(path, []byte("private"), 0600))
 	}
-	firstBefore, secondBefore := "private", "private"
-	update("projects", project, `{"description":"`+strings.Repeat("长", 1000)+`"}`, 200)
-	firstAfter, err := os.ReadFile(first)
-	must(err)
-	secondAfter, err := os.ReadFile(second)
-	must(err)
-	if string(firstAfter) != firstBefore || string(secondAfter) != secondBefore {
-		t.Fatal("project edit touched memory")
-	}
+	firstBefore := "private"
 	// B09: cancel execution, preserve other real pending facts.
 	send(itemBot, itemSession, "执行任务", true)
 	invoke(a.confirmExecution, "POST", itemSession, decisionInput(db, itemSession, `{"confirm":false}`), 200)
@@ -210,20 +179,17 @@ func TestAuditCoreSessionClosure(t *testing.T) {
 	}
 	var secretary string
 	must(db.QueryRow("SELECT id FROM bots WHERE user_id=$1 AND kind='secretary'", p.UserID).Scan(&secretary))
-	groupSession := a.createChatSession(ctx, db, p, secretary, "项目组")
-	send(secretary, groupSession, "创建项目组", false)
-	if !exists(ctx, db, "SELECT FROM session_messages WHERE session_id=$1 AND role='assistant' AND content='reply 创建项目组' AND NOT EXISTS(SELECT FROM decisions d WHERE (d.session_id,d.id)=(session_messages.session_id,session_messages.id))", groupSession) {
+	groupSession := a.createChatSession(ctx, db, p, secretary, "讨论组")
+	send(secretary, groupSession, "创建讨论组", false)
+	if !exists(ctx, db, "SELECT FROM session_messages WHERE session_id=$1 AND role='assistant' AND content='reply 创建讨论组' AND NOT EXISTS(SELECT FROM decisions d WHERE (d.session_id,d.id)=(session_messages.session_id,session_messages.id))", groupSession) {
 		t.Fatal("group keywords should reach the chat model")
 	}
 	if exists(ctx, db, "SELECT 1 FROM bot_sessions WHERE id=$1 AND (needs_you OR skiff_session_pending(id))", groupSession) {
 		t.Fatal("group keywords intercepted the chat")
 	}
-	// Even after the worker exits, the unresolved item protects the project.
-	remove("projects", project, 409)
 	invoke(patchTask, "PATCH", item, `{"status":"done"}`, 200)
-	remove("projects", project, 204)
-	if !exists(ctx, db, "SELECT 1 FROM bot_sessions s JOIN decisions m ON m.session_id=s.id WHERE s.id=$1 AND NOT s.needs_you AND m.kind='item-decision' AND m.task_id=$2 AND m.status='revoked' AND EXISTS(SELECT 1 FROM items WHERE id=$2 AND project_id IS NULL)", itemSession, item) {
-		t.Fatal("deleted project left item pending")
+	if !exists(ctx, db, "SELECT 1 FROM bot_sessions s JOIN decisions m ON m.session_id=s.id WHERE s.id=$1 AND NOT s.needs_you AND m.kind='item-decision' AND m.task_id=$2 AND m.status='revoked' AND EXISTS(SELECT 1 FROM items WHERE id=$2)", itemSession, item) {
+		t.Fatal("completed item left decision pending")
 	}
 	// B16: one device preference per member, remove it when deleting
 	// that node. Other notes must be left alone.

@@ -16,11 +16,9 @@ func seedPrivateTasks(t *testing.T, a *app, p actor, bot string) func(map[string
 	ctx := context.Background()
 	s := a.createChatSession(ctx, a.db, p, bot, privateTaskMark)
 	rule := a.createSchedule(ctx, p, bot, input{"schedule_kind": mustJSON("once"), "run_at": mustJSON(time.Now().Add(time.Hour)), "content": mustJSON(privateTaskMark)})
-	project, key := id(), id()
-	exec(ctx, a.db, "INSERT INTO projects(user_id,id,name,context_note) VALUES($1,$2,'internal',$3)", p.UserID, project, privateTaskMark)
+	key := id()
 	var code string
 	must(a.db.QueryRow("INSERT INTO items(user_id,id,bot_id,session_id,title,description,status) VALUES($1,$2,$3,$4,'private',$5,'doing') RETURNING code", p.UserID, key, bot, s, rule.Content).Scan(&code))
-	exec(ctx, a.db, "INSERT INTO items(user_id,id,bot_id,session_id,title,description,status,project_id) VALUES($1,$2,$3,$4,$5,$5,'doing',$6)", p.UserID, id(), bot, s, privateTaskMark, project)
 	tx(ctx, a.db, func(t *sql.Tx) {
 		insertDecision(ctx, t, p.UserID, s, "", key, id(), "", map[string]any{"kind": "worker-decision", "description": privateTaskMark}, nil, nil)
 	})
@@ -41,14 +39,14 @@ func seedPrivateTasks(t *testing.T, a *app, p actor, bot string) func(map[string
 			t.Error("private context on external turn")
 		}
 		grants := string(mustJSON(payload["allowed_tools"]))
-		for _, tool := range []string{"list_workers", "lookup_projects", "list_project_tasks", "list_schedules", "lookup_bots"} {
+		for _, tool := range []string{"list_workers", "list_tasks", "list_schedules", "lookup_bots"} {
 			if strings.Contains(grants, tool) {
 				t.Error("external grant", tool)
 			}
 		}
 		for _, body := range []string{
 			`{"action":"memory","input":{"op":"find"}}`, `{"action":"memory","input":{"op":"add","text":"no"}}`, `{"action":"tasks.list","input":{}}`, `{"action":"tasks.list","input":{"status":"all"}}`, `{"action":"tasks.list","input":{"task_code":"` + code + `"}}`,
-			`{"action":"tasks.list","input":{"task_id":"` + key + `"}}`, `{"action":"projects.list","input":{}}`, `{"action":"projects.linked","input":{}}`,
+			`{"action":"tasks.list","input":{"task_id":"` + key + `"}}`,
 			`{"action":"schedules.list","input":{}}`, `{"action":"activities.list","input":{}}`,
 		} {
 			r := httptest.NewRequest("POST", "/internal/tools/use_action", strings.NewReader(body))
@@ -62,32 +60,18 @@ func seedPrivateTasks(t *testing.T, a *app, p actor, bot string) func(map[string
 	}
 }
 
-func TestSharedProjectMinimalProjection(t *testing.T) {
+func TestRestrictedTaskAccessDenied(t *testing.T) {
 	f := newCollaborationFixture(t)
-	user, bot := f.p.UserID, f.bots[0]
-	seedPrivateTasks(t, f.a, f.p, bot)
-	exec(f.ctx, f.a.db, "UPDATE projects SET context_note=$2 WHERE id=$1", f.project, privateTaskMark)
-	exec(f.ctx, f.a.db, "INSERT INTO items(user_id,id,bot_id,session_id,title,description,summary,status,project_id) VALUES($1,$2,$3,$4,$5,$5,$5,'done',$6)", user, id(), bot, f.origin, privateTaskMark, f.project)
+	seedPrivateTasks(t, f.a, f.p, f.bots[0])
 	c := f.a.calls[f.sender]
 	c.Permission = "read_only"
 	c.Actor.Subject = id()
 	c.External = true
-	c.Project = f.project
 	c.SourceMessageID = id()
 	f.a.calls[f.sender] = c
-	f.tool(f.sender, "use_action", map[string]any{"action": "cards.send", "input": map[string]string{"to": "owner", "description": "核对公开状态"}}, 202)
-	f.fact("SELECT FROM admissions WHERE source_id=$1 AND channel='shared' AND status='pending'", c.SourceMessageID)
-	result := f.tool(f.sender, "list_project_tasks", map[string]any{"status": "all"}, 200)
-	if len(result["tasks"].([]any)) != 1 || len(result["tasks"].([]any)[0].(map[string]any)) != 3 || strings.Contains(string(mustJSON(result)), privateTaskMark) {
-		t.Fatal(result)
-	}
-	if rows := f.tool(f.sender, "list_project_tasks", map[string]any{"task_code": "T-001"}, 200)["tasks"].([]any); len(rows) != 0 {
-		t.Fatal(rows)
-	}
-	projects := f.a.lookupBoundProject(f.ctx, f.a.db, c.Actor, c.Project, "", "")
-	if strings.Contains(string(projects), privateTaskMark) || strings.Contains(string(projects), "internal") {
-		t.Fatal(string(projects))
-	}
+	f.tool(f.sender, "use_action", map[string]any{"action": "cards.send", "input": map[string]string{"to": "owner", "description": "核对公开状态"}}, 403)
+	f.fact("SELECT WHERE NOT EXISTS(SELECT FROM admissions WHERE source_id=$1)", c.SourceMessageID)
+	f.tool(f.sender, "list_tasks", map[string]any{"status": "all"}, 403)
 }
 
 func TestDeviceReceiptTaskAttachment(t *testing.T) {
@@ -121,12 +105,11 @@ func TestDeviceReceiptTaskAttachment(t *testing.T) {
 					}
 					delete(args, field)
 				}
-				args["project_id"] = f.project
 			}
 			use("cards.send", args, 202)
 			f.fact(`SELECT FROM task_cards c JOIN items i ON i.id=c.task_id
 				WHERE c.parent_id=$1 AND c.to_bot_id=$2 AND (i.id<>$3)=$4 AND i.status='doing'
-				AND i.project_id IS NOT DISTINCT FROM nullif($5,'') AND i.bot_id=$6`, j.ID, f.bots[1], j.Task, closed, args["project_id"], j.Bot)
+				AND i.bot_id=$5`, j.ID, f.bots[1], j.Task, closed, j.Bot)
 			next := dispatch("再次核对")
 			f.fact("SELECT FROM workers WHERE id=$1 AND (task_id<>$2)=$3", next, j.Task, closed)
 			f.fact("SELECT FROM items WHERE id=$1 AND status=$2", j.Task, status)
@@ -136,15 +119,13 @@ func TestDeviceReceiptTaskAttachment(t *testing.T) {
 
 func TestCollaborationTargetScopeAndStatus(t *testing.T) {
 	f := newCollaborationFixture(t)
-	f.send(f.sender, "B", map[string]any{"project_id": f.project}, 202)
-	f.send(f.sender, "B", map[string]any{"project_id": id()}, 400)
-	f.send(f.sender, "B", map[string]any{"project_id": id(), "project_code": ""}, 403)
+	f.send(f.sender, "B", nil, 202)
 	f.send(f.sender, "missing", nil, 404)
 	f.send(f.sender, id(), nil, 403)
 	f.send(f.sender, "B", map[string]any{"task_id": id()}, 403)
 	session := f.a.createChatSession(f.ctx, f.a.db, f.p, f.bots[1], "Target")
 	key := id()
-	exec(f.ctx, f.a.db, "INSERT INTO items(user_id,id,bot_id,session_id,title,status,project_id) VALUES($1,$2,$3,$4,'target','done',$5)", f.p.UserID, key, f.bots[1], session, f.project)
+	exec(f.ctx, f.a.db, "INSERT INTO items(user_id,id,bot_id,session_id,title,status) VALUES($1,$2,$3,$4,'target','done')", f.p.UserID, key, f.bots[1], session)
 	f.send(f.sender, "B", map[string]any{"task_id": key}, 403)
 	f.send(f.sender, "C", map[string]any{"target_task_id": key}, 403)
 	f.send(f.sender, "B", map[string]any{"target_task_id": key}, 409)
@@ -216,7 +197,7 @@ func TestOnceScheduleFailureBoundaries(t *testing.T) {
 func TestTaskModelDecisionProjection(t *testing.T) {
 	f := newCollaborationFixture(t)
 	seedPrivateTasks(t, f.a, f.p, f.bots[0])
-	raw := f.a.projectTasks(f.ctx, f.a.db, f.p.UserID, "", "", "", "all")
+	raw := f.a.filteredTasks(f.ctx, f.a.db, f.p.UserID, "", "", "all", "")
 	value := modelEvent(json.RawMessage(raw))
 	if !strings.Contains(value, `"decision_kind":"device-decision"`) || !strings.Contains(value, `"message_id"`) || !strings.Contains(value, `"action_title"`) {
 		t.Fatal(value)

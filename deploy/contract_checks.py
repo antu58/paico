@@ -90,17 +90,15 @@ def verify_user_avatar_identity(identity, origin):
             raise SystemExit("Avatar workload must use only its dedicated audience and scope: " + name)
 
 
-
-def verify_project_active_tasks_contract(contract):
+def verify_tasks_contract(contract):
     _verify_skiff_operations(contract, {
-        ("GET", "/api/v1/projects/{id}/active-tasks", "listProjectActiveTasks"),
         ("GET", "/api/v1/tasks", "listTasks"),
         ("POST", "/api/v1/tasks", "createTask"),
         ("POST", "/api/v1/sessions/{id}/approvals/{approval}", "answerApproval"),
         ("POST", "/api/v1/tasks/{id}/start", "startTask"),
         ("PATCH", "/api/v1/tasks/{id}", "updateTask"),
         ("POST", "/api/v1/tasks/{id}/reopen", "reopenTask")
-    }, "Project active tasks must require skiff.access in the Core runtime contract")
+    }, "Tasks must require skiff.access in the Core runtime contract")
 
 
 def verify_chat_queue_contract(contract):
@@ -138,7 +136,7 @@ def verify_host_contract(contract):
     for route in contract["business_routes"]:
         for op in route["operations"]:
             path = op["path_template"]
-            if path.startswith(("/api/v1/cloud/", "/api/v1/admin/cloud-", "/internal/")) or path in (
+            if path.startswith(("/api/v1/projects", "/api/v1/project-groups", "/api/v1/cloud/", "/api/v1/admin/cloud-", "/internal/")) or path in (
                 "/api/v1/chat-resources", "/api/v1/me/token-usage",
             ) or (path == "/api/v1/bots/{id}/memory" and op["method"] != "GET"):
                 raise SystemExit("Unexpected legacy operation in Core contract")
@@ -164,11 +162,9 @@ def verify_memory_upkeep_contract(contract):
 
 def verify_workspace_control_contract(contract):
     _verify_skiff_operations(contract, {
-        ("GET", "/api/v1/projects/{id}/nodes", "listProjectNodes"),
-        ("PATCH", "/api/v1/projects/{id}/nodes/{nodeId}", "updateProjectNodeRelation"),
         ("POST", "/api/v1/sessions/{id}/workspace-action", "answerWorkspaceAction"),
         ("POST", "/api/v1/sessions/{id}/worker-decision", "answerWorkerDecision"),
-    }, "Workbench configuration relations and confirmations must require skiff.access")
+    }, "Workbench confirmations must require skiff.access")
 
 
 

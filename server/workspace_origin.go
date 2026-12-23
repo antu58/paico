@@ -35,7 +35,7 @@ func validRootOrigin(origin string) bool {
 // A collaboration receipt inherits the child chain (including when it returns
 // into a previously manual conversation); a worker receipt inherits its task.
 func (c callContext) origin() string {
-	if validRootOrigin(c.RootOrigin) {
+	if c.RootOrigin != "" {
 		return c.RootOrigin
 	}
 	switch {
@@ -56,13 +56,12 @@ func (c callContext) origin() string {
 type turnPass struct {
 	mode, audience                                 string
 	direct, internal, workspace, execute, original bool
-	shared, bound, upkeep, readOnly                bool
+	bound, upkeep, readOnly                        bool
 }
 
 func (c callContext) pass() turnPass {
 	p := turnPass{mode: "none", audience: externalMemoryAudience}
-	p.shared = c.Project != "" && (c.Permission == "read_only" || c.Permission == "full")
-	if c.Project != "" || c.External || c.IM {
+	if c.External || c.IM || c.RootOrigin != "" && !validRootOrigin(c.RootOrigin) {
 		return p
 	}
 	p.bound = c.Permission == "plain_chat" && c.Session != "" && c.Turn != ""
@@ -77,7 +76,7 @@ func (c callContext) pass() turnPass {
 		}
 	case c.Permission == "memory_upkeep" && c.origin() == originMemory && !background && c.Turn != "":
 		p.upkeep, p.audience = true, originMemory
-	case c.Permission == "full" && c.origin() == originOwner && !background:
+	case c.Permission == "full" && c.origin() == originOwner && !background && (c.WorkspaceWriteMode == "" || c.WorkspaceWriteMode == "none"):
 		p.workspace, p.readOnly, p.audience = true, true, originOwner
 	case p.bound:
 		p.direct = !background && c.RootOrigin == originOwner && c.WorkspaceWriteMode == "direct"

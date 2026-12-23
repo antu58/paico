@@ -25,7 +25,7 @@ const (
 	workspaceCheckpointInterval = 30 * time.Minute
 )
 
-var workspaceDomains = []string{"onboarding", "bots", "notifications", "schedules", "projects", "groups", "skills", "workers", "collaborations", "sessions", "nodes", "profile"}
+var workspaceDomains = []string{"onboarding", "bots", "notifications", "schedules", "tasks", "skills", "workers", "collaborations", "sessions", "nodes", "profile"}
 
 // A cursor records transaction visibility, not the maximum outbox ID. A
 // transaction may allocate its outbox ID before another transaction commits;
@@ -157,7 +157,7 @@ func (s workspaceSelection) sortedSessionIDs() []string {
 	return ids
 }
 
-func (s *workspaceSelection) apply(kind, resource, id, session string) bool {
+func (s *workspaceSelection) apply(resource, id, session string) bool {
 	switch resource {
 	case "canvas":
 		return true // Saved state is never a workspace projection.
@@ -182,17 +182,15 @@ func (s *workspaceSelection) apply(kind, resource, id, session string) bool {
 		}
 	case "bot":
 		// Active task projections include the responsible Pai’s display name.
-		s.add("bots", "projects")
-	case "project", "project_group":
-		s.add("projects", "groups")
+		s.add("bots", "tasks")
 	case "skill":
 		s.add("skills", "bots", "workers", "nodes")
 	case "collaboration":
 		s.add("collaborations")
 	case "worker":
 		s.add("workers")
-	case "item", "task", "task_projection":
-		s.add("projects")
+	case "item", "task":
+		s.add("tasks")
 	case "connector":
 		s.add("bots")
 	case "schedule":
@@ -206,7 +204,7 @@ func (s *workspaceSelection) apply(kind, resource, id, session string) bool {
 }
 
 func readWorkspaceChanges(ctx context.Context, t *sql.Tx, before, after workspaceCursor, selection *workspaceSelection) bool {
-	rows, err := t.QueryContext(ctx, `SELECT type,CASE WHEN task_projection THEN 'task_projection' ELSE resource_type END,resource_id,COALESCE(delta_session_id,''),
+	rows, err := t.QueryContext(ctx, `SELECT resource_type,resource_id,COALESCE(delta_session_id,''),
 		CASE WHEN resource_type='task' THEN ARRAY(
 			SELECT d.session_id || '/' || d.id FROM decisions d JOIN items i ON (i.user_id,i.id,i.epoch)=(d.user_id,d.task_id,d.task_epoch)
 			WHERE d.user_id=e.user_id AND d.task_id=e.resource_id AND d.kind='item-decision' AND d.status='pending'
@@ -219,11 +217,11 @@ func readWorkspaceChanges(ctx context.Context, t *sql.Tx, before, after workspac
 	defer rows.Close()
 	count := 0
 	for rows.Next() {
-		var kind, resource, id, session string
+		var resource, id, session string
 		var cardSessions pq.StringArray
-		must(rows.Scan(&kind, &resource, &id, &session, &cardSessions))
+		must(rows.Scan(&resource, &id, &session, &cardSessions))
 		count++
-		if count > workspaceDeltaLimit || !selection.apply(kind, resource, id, session) {
+		if count > workspaceDeltaLimit || !selection.apply(resource, id, session) {
 			return false
 		}
 		// Pending owner cards project the current task text and version.

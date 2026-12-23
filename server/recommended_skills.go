@@ -81,9 +81,6 @@ type builtinSpec struct {
 
 var builtinSkills = []builtinSpec{
 	{"device-onboarding", "新设备发现与接入引导", []string{"secretary"}, true, true},
-	{"project-bootstrap", "按不变编号维护共享项目", []string{"secretary", "project_manager", "group_manager"}, true, false},
-	{"project-management", "项目目标、计划与进度管理", []string{"project_manager"}, false, true},
-	{"group-management", "项目组协调与记忆汇总", []string{"group_manager"}, false, true},
 	{"development", "研发需求、设计与验证", []string{"developer"}, false, true},
 	{"design", "设计需求与可用性检查", []string{"design"}, false, true},
 	{"product", "产品目标与需求拆解", []string{"product"}, false, true},
@@ -94,17 +91,14 @@ var builtinSkills = []builtinSpec{
 }
 
 var builtinEnglish = map[string]string{
-	"device-onboarding":  "Set up a new device",
-	"project-bootstrap":  "Manage shared projects by permanent code",
-	"project-management": "Manage project goals, plans and progress",
-	"group-management":   "Coordinate project groups and summarize memory",
-	"development":        "Engineering requirements, design and validation",
-	"design":             "Design requirements and usability reviews",
-	"product":            "Product goals and requirements",
-	"quality-assurance":  "Test plans and acceptance",
-	"operations":         "Operations and change records",
-	"growth":             "Growth goals and experiment reviews",
-	"user-onboarding":    "Get started with PaiCo",
+	"device-onboarding": "Set up a new device",
+	"development":       "Engineering requirements, design and validation",
+	"design":            "Design requirements and usability reviews",
+	"product":           "Product goals and requirements",
+	"quality-assurance": "Test plans and acceptance",
+	"operations":        "Operations and change records",
+	"growth":            "Growth goals and experiment reviews",
+	"user-onboarding":   "Get started with PaiCo",
 }
 
 func inferRole(s string) string {
@@ -113,8 +107,6 @@ func inferRole(s string) string {
 		role  string
 		words []string
 	}{
-		{"project_manager", []string{"项目管理", "项目经理", "project manager"}},
-		{"group_manager", []string{"项目组管理", "项目总监", "group manager", "group lead"}},
 		{"developer", []string{"开发", "研发", "工程师", "developer", "coding"}},
 		{"design", []string{"设计", "视觉", "design"}},
 		{"product", []string{"产品", "product"}},

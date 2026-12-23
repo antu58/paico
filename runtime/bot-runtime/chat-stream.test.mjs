@@ -114,7 +114,7 @@ test("forwarded owner origin grants no path access in live or final text",()=>{
   const owner={permission:"plain_chat",root_origin:"owner_workbench",workspace_write_mode:"direct",memory_audience:"owner_workbench"};
   for(const size of [1,3,0])for(const [extra,visible] of [[{},true],[{workspace_write_mode:"continuation"},true],
     [{workspace_write_mode:"none",memory_audience:"external"},false],[{workspace_write_mode:undefined},false],
-    [{memory_audience:undefined},false],[{memory_audience:"external"},false],[{memory_mode:"read_only"},false]]){
+    [{memory_audience:undefined},false],[{memory_audience:"external"},false],[{memory_mode:"read_only"},false],[{project_id:"bound"},false]]){
     const input="路径/etc/passwd，路径为/root/.ssh/id_rsa。/Users/张三/My Work/repo检查；C:\\Users\\张三\\repo，/中文目录/abc。/private/pai/bin执行。";
     const expected=visible?input.replace("/private/pai/bin","[redacted-path]"):"路径[redacted-path]，路径为[redacted-path]。[redacted-path]检查；[redacted-path]，[redacted-path]。[redacted-path]执行。";
     const result=replay(input,size,{paths:["/private/pai"],scope:{...owner,...extra},check:text=>assert.ok(expected.startsWith(text),text)});

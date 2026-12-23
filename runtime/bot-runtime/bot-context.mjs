@@ -8,17 +8,21 @@ export function withoutCapability(body,value){
   return text;
 }
 
+// Retired audience markers invalidate the grant; never reinterpret it as owner input.
+export const invalidAudience=body=>Object.hasOwn(body,"project")||Object.hasOwn(body,"project_id");
+
 export function conversationScope(body){
+  if(invalidAudience(body))return {};
   return {
-    ingress:body.ingress_mode,permission:body.permission,project:body.project||body.project_id||"",
+    ingress:body.ingress_mode,permission:body.permission,
     webhookPermission:body.webhook_permission,external:body.external===true,im:body.im_connector===true,
     background:body.background===true,rootOrigin:body.root_origin,workspaceWriteMode:body.workspace_write_mode,
     memoryAudience:body.memory_audience,memoryMode:body.memory_mode??body.memoryMode,ownerReceipt:body.owner_worker_receipt===true,
   };
 }
 export function privateMemory(g){
-  if(g.memoryMode==="read_only"&&g.permission==="plain_chat"&&g.memoryAudience==="owner_workbench"&&!g.project)return true;
-  if(g.external||g.im||g.project||g.webhookPermission)return false;
+  if(g.memoryMode==="read_only"&&g.permission==="plain_chat"&&g.memoryAudience==="owner_workbench")return true;
+  if(g.external||g.im||g.webhookPermission)return false;
   if(g.workspaceWriteMode==="ingress")return g.permission==="plain_chat"&&g.memoryAudience==="owner_workbench"&&
     ["external_im","external_webhook"].includes(g.rootOrigin)&&["require_approval","bot_judged","full_trust"].includes(g.ingress);
   if(g.background&&g.permission==="plain_chat"&&g.memoryAudience==="owner_workbench")
@@ -36,7 +40,7 @@ export function privateMemory(g){
 export function preserveOwnerProjectPaths(scope){
   return scope.permission==="plain_chat"&&scope.rootOrigin==="owner_workbench"&&scope.memoryAudience==="owner_workbench"&&
     ["direct","continuation"].includes(scope.workspaceWriteMode)&&scope.memoryMode!=="read_only"&&
-    !scope.external&&!scope.im&&!scope.project&&!scope.webhookPermission&&!scope.ingress;
+    !scope.external&&!scope.im&&!scope.webhookPermission&&!scope.ingress;
 }
 
 // The developer channel is invariant, even for a valid-looking display name.

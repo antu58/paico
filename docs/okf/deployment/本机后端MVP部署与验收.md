@@ -25,7 +25,7 @@ sources:
     title: "内部上传服务与挂载边界"
 generated:
   by: "pi/gpt-6.3-astra"
-  at: "2026-12-22T17:10:00Z"
+  at: "2026-12-23T05:48:58Z"
 ---
 
 # 本机服务栈（`skiff-local`）
@@ -61,7 +61,7 @@ curl -fsS http://127.0.0.1:28130/__gateway/readyz
 
 # 3. 运行全链路端到端验收脚本
 python3 tests/run.py api/quota/verify_quota_registration.py # 未开通邮箱拒绝登录、管理员幂等开户（隔离测试用户）
-python3 tests/run.py e2e/workspace/verify.py               # 身份隔离、建项/建组、路由、协作、Skill 与系统头像
+python3 tests/run.py e2e/workspace/verify.py               # 身份隔离、路由、协作、Skill 与系统头像
 python3 tests/run.py api/chat/verify_sessions.py      # 会话归属、未读与待办独立性、状态复位与并发保护
 python3 tests/run.py api/devices/verify_nodes.py         # 设备注册、点对点文件、PTY 终端与 noVNC 远程桌面
 python3 tests/run.py api/notifications/verify_notifications.py # 跨客户端实时 SSE 推送、用户隔离与节点硬删重登
@@ -70,7 +70,7 @@ python3 tests/run.py api/notifications/verify_push.py          # 真实管理员
 
 API 验收可执行 `python3 tests/run.py e2e/workspace/verify_all.py` 共享本机管理员会话；对话用例需就绪的隔离测试宿主。启动 preview 与 remote 前端服务后可加 `--browser`，覆盖设备、登录状态与实时渲染；实时通知协议详见 [工作台事件广播与通知服务](../services/工作台事件广播与通知服务.md)。
 
-用户个人资料与头像的后端用例使用独立 PostgreSQL 16、Redis 7.4 及文件控制/数据面 HTTP fixture，覆盖规范化、本人鉴权、内容指纹缓存、失败补偿与 SSE；部署渲染同时校验文件及 Identity 只读目录 workload。见[头像契约](../data-models/个人工作台与项目模型.md#用户资料与自定义头像)。[^deploy]
+用户个人资料与头像的后端用例使用独立 PostgreSQL 16、Redis 7.4 及文件控制/数据面 HTTP fixture，覆盖规范化、本人鉴权、内容指纹缓存、失败补偿与 SSE；部署渲染同时校验文件及 Identity 只读目录 workload。见[头像契约](../data-models/个人工作台与任务模型.md#用户资料与自定义头像)。[^deploy]
 
 会话附件验收在独立测试栈进行。`python3 tests/run.py api/chat/verify_attachments.py` 覆盖文件保留、鉴权、Host v1 文件元数据与对象回收。
 

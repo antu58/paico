@@ -26,19 +26,19 @@ func runCollaborationQueueForTest(parent context.Context, a *app) func() {
 }
 
 type collaborationFixture struct {
-	t                                   *testing.T
-	ctx                                 context.Context
-	a                                   *app
-	p                                   actor
-	bots                                []string
-	origin, turn, project, code, sender string
+	t                    *testing.T
+	ctx                  context.Context
+	a                    *app
+	p                    actor
+	bots                 []string
+	origin, turn, sender string
 }
 
 func newCollaborationFixture(t *testing.T) *collaborationFixture {
 	t.Helper()
 	db := connectorTestDB(t)
 	must(migrate(db))
-	f := &collaborationFixture{t: t, ctx: context.Background(), a: &app{db: db, root: t.TempDir(), calls: map[string]callContext{}, sourceSecret: strings.Repeat("z", 32)}, p: actor{UserID: id(), Subject: id(), Expires: time.Now().Add(time.Hour)}, turn: id(), project: id()}
+	f := &collaborationFixture{t: t, ctx: context.Background(), a: &app{db: db, root: t.TempDir(), calls: map[string]callContext{}, sourceSecret: strings.Repeat("z", 32)}, p: actor{UserID: id(), Subject: id(), Expires: time.Now().Add(time.Hour)}, turn: id()}
 
 	exec(f.ctx, db, `INSERT INTO users(id,subject) VALUES($1,$2)`, f.p.UserID, f.p.Subject)
 	exec(f.ctx, db, `INSERT INTO agent_nodes(user_id,id,owner_subject,name,device_type) VALUES($1,'desk',$2,'Desk','desktop'),($1,'worker',$2,'Worker','server')`, f.p.UserID, f.p.Subject)
@@ -51,7 +51,6 @@ func newCollaborationFixture(t *testing.T) *collaborationFixture {
 	f.a.connectTestHost(t, f.p)
 	f.origin = f.a.createChatSession(f.ctx, db, f.p, f.bots[0], "Origin")
 	exec(f.ctx, db, `UPDATE bot_sessions SET status='running',active_turn_id=$2 WHERE id=$1`, f.origin, f.turn)
-	must(db.QueryRow(`INSERT INTO projects(user_id,id,name) VALUES($1,$2,'Project') RETURNING code`, f.p.UserID, f.project).Scan(&f.code))
 	f.sender = f.cap(f.p, f.bots[0], f.origin, f.turn)
 	return f
 }
@@ -120,7 +119,7 @@ func (f *collaborationFixture) tool(token, name string, i map[string]any, status
 
 func (f *collaborationFixture) send(token, to string, extra map[string]any, status int) map[string]any {
 	f.t.Helper()
-	in := map[string]any{"to_bot_id": to, "kind": "delegate", "title": "交叉核对", "body": "请核对计划。", "project_code": f.code}
+	in := map[string]any{"to_bot_id": to, "kind": "delegate", "title": "交叉核对", "body": "请核对计划。"}
 	for k, v := range extra {
 		in[k] = v
 	}
@@ -187,17 +186,17 @@ func TestBotCollaborationDispatchDependencyAndReceipts(t *testing.T) {
 	f.fact("SELECT FROM event_outbox WHERE type='message.created' AND resource_id=$1 HAVING count(*)=1", x["origin_message_id"])
 	f.fact("SELECT FROM event_outbox WHERE type='task.updated' AND resource_id=$1 HAVING count(*)=1", x["task_id"])
 	dependent := f.send(f.sender, f.bots[2], map[string]any{"depends_on_id": key}, 202)
-	if len(dependent["in_flight"].([]any)) != 1 {
-		t.Fatal("same project missing from radar")
+	if dependent["in_flight"] != nil {
+		t.Fatal("unrelated orders in response")
 	}
 	next := dependent["collaboration"].(map[string]any)
-	res := f.tool(f.sender, "list_collaborations", map[string]any{"collaboration_id": next["id"], "direction": "sent", "active_only": true, "project_code": f.code}, 200)
+	res := f.tool(f.sender, "list_collaborations", map[string]any{"collaboration_id": next["id"], "direction": "sent", "active_only": true}, 200)
 	if res["items"].([]any)[0].(map[string]any)["blocked_reason"] != "dependency" {
 		t.Fatal(res)
 	}
 	j, b := f.claim()
-	if j.Session != target || !strings.Contains(j.Prompt, "Collaboration") || !strings.Contains(j.Prompt, f.code) || !strings.Contains(j.Prompt, "Active device tasks") || d.claim(f.ctx) != nil {
-		t.Fatal("dependency started early or missing radar")
+	if j.Session != target || !strings.Contains(j.Prompt, "Collaboration") || !strings.Contains(j.Prompt, j.Task) || d.claim(f.ctx) != nil {
+		t.Fatal("dependency started early or missing task")
 	}
 	f.direct(b, "update_collaboration_progress", map[string]any{"collaboration_id": key, "progress_note": strings.Repeat("字", 241)}, 400)
 	f.direct(b, "update_collaboration_progress", map[string]any{"collaboration_id": key, "progress_note": "核对中"}, 200)
@@ -281,7 +280,7 @@ func TestBotCollaborationDepthCycleAndOwnerScope(t *testing.T) {
 	f.tool(ft, "cancel_collaboration", map[string]any{"collaboration_id": x["id"]}, 403)
 	f.tool(f.sender, "reply_collaboration", map[string]any{"collaboration_id": x["id"], "status": "completed", "summary": "wrong sender"}, 403)
 	for _, c := range []callContext{
-		{Actor: f.p, Bot: f.bots[0], Permission: "read_only", Project: f.project, Until: f.p.Expires},
+		{Actor: f.p, Bot: f.bots[0], Permission: "read_only", Until: f.p.Expires},
 		{Actor: f.p, Bot: f.bots[0], Permission: "plain_chat", External: true, Session: f.origin, Turn: f.turn, Until: f.p.Expires},
 		{Actor: f.p, Bot: f.bots[0], Permission: "plain_chat", External: true, RootOrigin: originWebhook, Session: f.origin, Turn: f.turn, Until: f.p.Expires},
 	} {

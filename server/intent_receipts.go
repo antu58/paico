@@ -49,7 +49,7 @@ func withToolIntent(ctx context.Context, c callContext, tool, key string, args i
 		return ctx
 	}
 	origin := firstConfigured(c.SourceMessageID, c.Turn)
-	hash := digest(string(mustJSON([]any{tool, c.origin(), c.Project, args})))
+	hash := digest(string(mustJSON([]any{tool, c.origin(), "", args})))
 	return context.WithValue(ctx, toolIntentContext{}, intentReceipt{c.Actor.UserID, c.Bot, c.Session, "tool:" + origin, key, hash})
 }
 func chatIntentHash(message, delivery string, attachments []string, options input, localFiles []localFileRef) string {

@@ -212,7 +212,7 @@ func TestWorkspaceDeltaCommittedLocalProjections(t *testing.T) {
 		}
 	}
 	full := call(p, a.workspaceSnapshot, "/api/v1/workspace")
-	if full["items"] != nil || full["activities"] != nil || full["tasks"] == nil || full["workers"] == nil {
+	if full["projects"] != nil || full["groups"] != nil || full["items"] != nil || full["activities"] != nil || full["tasks"] == nil || full["workers"] == nil {
 		t.Fatal("unexpected workspace task projection")
 	}
 	base := cursor(full)
@@ -282,17 +282,10 @@ func TestWorkspaceDeltaCommittedLocalProjections(t *testing.T) {
 		('worker.updated',$1,'worker',$2,'{}'),('schedule.updated',$1,'schedule',$2,'{}'),('connector.updated',$1,'connector',$2,'{}'),('notification.updated',$1,'notification',$2,'{}')`, p.UserID, id())
 	modules := delta(p, cursor(nodeChanged), "")
 	assertOnly(modules, "nodes", "onboarding", "bots", "workers", "schedules", "schedule_limits", "notifications")
-	// Project changes refresh task labels and the containing group.
-	exec(ctx, db, `INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload) VALUES('project.updated',$1,'project',$2,'{}')`, p.UserID, id())
+	exec(ctx, db, `INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload) VALUES('task.updated',$1,'task',$2,'{}')`, p.UserID, id())
 	relations := delta(p, cursor(modules), "")
-	assertOnly(relations, "projects", "groups", "tasks")
-	var projected []map[string]json.RawMessage
-	must(json.Unmarshal(relations["projects"], &projected))
-	for _, project := range projected {
-		if _, duplicate := project["tasks"]; duplicate {
-			t.Fatal("workspace duplicated task projection")
-		}
-	}
+	assertOnly(relations, "tasks")
+	assertOnly(delta(p, cursor(relations), "&domains=tasks"), "tasks")
 	// A toast is ephemeral feedback, not replayable workspace state.
 	exec(ctx, db, `INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload) VALUES('toast',$1,'bot',$2,'{}')`, p.UserID, id())
 	toast := delta(p, cursor(relations), "")
@@ -340,9 +333,7 @@ func TestWorkspaceDeltaPendingOwnerTaskEdits(t *testing.T) {
 		t.Helper()
 		return platformObject(t, callPlatform(t, a, method, "/api/v1"+path, op, body, false, want))
 	}
-	from := call("POST", "/projects", "create_projects", `{"name":"Plan"}`, 201)["id"]
-	to := call("POST", "/projects", "create_projects", `{"name":"Release"}`, 201)["id"]
-	key := call("POST", "/tasks", "createTask", fmt.Sprintf(`{"title":"Review","project_id":%q}`, from), 201)["id"].(string)
+	key := call("POST", "/tasks", "createTask", `{"title":"Review"}`, 201)["id"].(string)
 	patch := func(body string, want int) map[string]any {
 		return call("PATCH", "/tasks/"+key, "updateTask", body, want)
 	}
@@ -363,7 +354,7 @@ func TestWorkspaceDeltaPendingOwnerTaskEdits(t *testing.T) {
 		patch(fmt.Sprintf(`{"task_id":%q,"activity_id":%q,"expected_version":%v,"decision":"Yes","status":"done"}`, key, activity["id"], version), want)
 	}
 	full, version := snapshot(), task["version"]
-	for _, edit := range []string{`{"title":"Revised"}`, `{"description":"Details"}`, fmt.Sprintf(`{"project_id":%q}`, to)} {
+	for _, edit := range []string{`{"title":"Revised"}`, `{"description":"Details"}`, `{"done_means":"Ready"}`} {
 		task = patch(edit, 200)
 		delta := call("GET", "/workspace/delta?since="+full["cursor"].(string), "workspaceDelta", "", 200)
 		if !reflect.DeepEqual(delta["session_ids"], []any{session}) || len(delta["sessions"].([]any)) != 1 || delta["items"] != nil {

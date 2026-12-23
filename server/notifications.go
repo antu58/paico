@@ -40,8 +40,6 @@ func (o asyncOperation) failureTitles() (string, string) {
 		return "入站 Webhook「" + o.resourceName + "」执行失败", "Inbound Webhook failed: " + o.resourceName
 	case "schedule.failed":
 		return "定时任务「" + o.resourceName + "」执行失败", "Scheduled task failed: " + o.resourceName
-	case "project.memory_sync":
-		return "同步项目记忆失败", "Could not sync project memory"
 	default:
 		return "操作失败", "Operation failed"
 	}
@@ -109,7 +107,7 @@ func (o asyncOperation) pendingID(ctx context.Context, t *sql.Tx, user string) s
 	return key
 }
 
-// Called with notificationLock, including by future project.memory_sync jobs.
+// Called with notificationLock.
 // Only failures create records; repeated failures update the pending record.
 func (o asyncOperation) recordFailure(ctx context.Context, t *sql.Tx, user string, reason asyncFailure) {
 	title, titleEN := o.failureTitles()
@@ -150,9 +148,6 @@ func (o asyncOperation) complete(ctx context.Context, t *sql.Tx, user string) {
 		}
 	case "schedule.failed":
 		title, titleEN = "定时任务执行成功", "Scheduled task succeeded"
-		message, messageEN = title, titleEN
-	case "project.memory_sync":
-		title, titleEN = "项目记忆已同步", "Project memory synced"
 		message, messageEN = title, titleEN
 	}
 	if userLanguage(ctx, t, user) == region.English {
@@ -235,13 +230,13 @@ func (a *app) claimDeletion(ctx context.Context, t *sql.Tx, p actor, kind, key s
 	var deletingAt time.Time
 	switch kind {
 	case "bot":
-		require(!exists(ctx, t, "SELECT 1 FROM items WHERE user_id=$1 AND bot_id=$2 AND status IN "+taskActive, p.UserID, key), 409, activeProjectTaskError)
+		require(!exists(ctx, t, "SELECT 1 FROM items WHERE user_id=$1 AND bot_id=$2 AND status IN "+taskActive, p.UserID, key), 409, activeTaskError)
 		must(t.QueryRowContext(ctx, `SELECT name,kind,deleting_at IS NOT NULL FROM bots WHERE user_id=$1 AND id=$2 AND deleted_at IS NULL FOR UPDATE`, p.UserID, key).Scan(&name, &botKind, &deleting))
 		require(botKind != "secretary", 403, "SECRETARY_PROTECTED: 艾拉是受保护的默认派派，无法删除")
 		require(!deleting && !exists(ctx, t, `SELECT 1 FROM bot_sessions WHERE user_id=$1 AND bot_id=$2 AND deleting_at IS NOT NULL`, p.UserID, key), 409, deletionInProgress)
 		must(t.QueryRowContext(ctx, `UPDATE bots SET deleting_at=clock_timestamp() WHERE user_id=$1 AND id=$2 RETURNING deleting_at`, p.UserID, key).Scan(&deletingAt))
 	case "session":
-		require(!exists(ctx, t, "SELECT 1 FROM items WHERE user_id=$1 AND session_id=$2 AND status IN "+taskActive, p.UserID, key), 409, activeProjectTaskError)
+		require(!exists(ctx, t, "SELECT 1 FROM items WHERE user_id=$1 AND session_id=$2 AND status IN "+taskActive, p.UserID, key), 409, activeTaskError)
 		must(t.QueryRowContext(ctx, `SELECT s.title,(s.deleting_at IS NOT NULL OR b.deleting_at IS NOT NULL)
 			FROM bot_sessions s JOIN bots b ON (b.user_id,b.id)=(s.user_id,s.bot_id)
 			WHERE s.user_id=$1 AND s.id=$2 AND b.deleted_at IS NULL FOR UPDATE OF s`, p.UserID, key).Scan(&name, &deleting))

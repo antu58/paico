@@ -33,7 +33,7 @@ func TestActionBridgeReplay(t *testing.T) {
 	}
 	cmd := osExec.Command(node, "testdata/action-replay.mjs")
 	cmd.Env = []string{}
-	cmd.Stdin = strings.NewReader(string(mustJSON(map[string]string{"callback": server.URL, "token": f.sender, "project": f.code})))
+	cmd.Stdin = strings.NewReader(string(mustJSON(map[string]string{"callback": server.URL, "token": f.sender})))
 	f.a.avatars = newAvatarStore()
 	f.a.avatars.catalog = testAvatarCatalog(t)
 	var out strings.Builder
@@ -77,9 +77,9 @@ func TestCodexApprovalBoundOnce(t *testing.T) {
 	c := f.a.calls[token]
 	c.ChatEngine = "codex"
 	f.a.calls[token] = c
-	const action = "projects.update"
+	const action = "schedules.create"
 	envelope := func(alias string) string {
-		return string(mustJSON(map[string]any{"action": action, "input": map[string]string{"code": f.code, "context_note": alias}}))
+		return string(mustJSON(map[string]any{"action": action, "input": map[string]any{"schedule_kind": "interval", "interval_seconds": 43200, "content": alias}}))
 	}
 	item := digest("item")
 	req := string(mustJSON(map[string]any{"operation": "tool", "target": "skiff", "action": action, "args_digest": digest(envelope("A & B")), "item_digest": item, "timeout_seconds": 5}))
@@ -123,7 +123,7 @@ func TestCodexApprovalBoundOnce(t *testing.T) {
 	call("A & B", "", "", 403)
 	call("different", approval, item, 403)
 	call("A & B", approval, digest("other"), 403)
-	call("A & B", approval, item, 200)
+	call("A & B", approval, item, 201)
 	call("A & B", approval, item, 403)
 	f.nextWorkspaceTurn()
 	token = f.sender

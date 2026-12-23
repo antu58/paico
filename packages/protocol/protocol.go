@@ -216,7 +216,6 @@ type Job struct {
 	ID            string                  `json:"worker_id"`
 	UserID        string                  `json:"user_id"`
 	BotID         string                  `json:"bot_id"`
-	ProjectID     string                  `json:"project_id"`
 	NodeID        string                  `json:"node_id"`
 	Engine        string                  `json:"engine"`
 	Path          string                  `json:"local_path"`

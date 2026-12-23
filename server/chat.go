@@ -29,9 +29,6 @@ func (a *app) handleTool(w http.ResponseWriter, r *http.Request, call callContex
 		jsonOut(w, status, v)
 	}
 	pass := call.pass()
-	if call.Project != "" {
-		require(a.sharedProjectAccess(ctx, a.db, p, call.Project, bot), 403, "project access revoked")
-	}
 
 	if tool == "schedule_turn_valid" || tool == "collaboration_turn_valid" {
 		require(call.Scheduled && call.Collaboration == (tool == "collaboration_turn_valid"), 403, "invalid background turn")
@@ -82,9 +79,9 @@ func (a *app) handleTool(w http.ResponseWriter, r *http.Request, call callContex
 	}
 	if call.IngressID != "" {
 		switch tool {
-		case "ask_project_task", "update_project_task", "dispatch_worker", "send_to_bot", "run_on_node":
+		case "ask_task", "update_task", "dispatch_worker", "send_to_bot", "run_on_node":
 			require(i["task_id"] == nil || i.str("task_id") == call.SourceTaskID, 403, "request task mismatch")
-			for _, k := range []string{"task_code", "target_task_id", "target_session_id", "target_worker_id", "depends_on_id", "collaboration_id", "project_code", "project_id", "unlink_project"} {
+			for _, k := range []string{"task_code", "target_task_id", "target_session_id", "target_worker_id", "depends_on_id", "collaboration_id"} {
 				require(i[k] == nil, 403, "request target mismatch")
 			}
 			i["task_id"] = mustJSON(call.SourceTaskID)
@@ -96,7 +93,7 @@ func (a *app) handleTool(w http.ResponseWriter, r *http.Request, call callContex
 		i["task_id"] = mustJSON(call.SourceTaskID)
 	}
 	switch tool {
-	case "send_to_bot", "dispatch_worker", "run_on_node", "create_project_task", "ask_project_task", "export_secret_card", "create_skill", "create_mcp_server", "create_pai", "reference_files", "publish_artifact", "propose_transfer", "trigger_update":
+	case "send_to_bot", "dispatch_worker", "run_on_node", "create_task", "ask_task", "export_secret_card", "create_skill", "create_mcp_server", "create_pai", "reference_files", "publish_artifact", "propose_transfer", "trigger_update":
 		name := tool
 		if name == "run_on_node" {
 			name = "dispatch_worker"
@@ -113,11 +110,6 @@ func (a *app) handleTool(w http.ResponseWriter, r *http.Request, call callContex
 	// A lost response must not replay an attempted side effect.
 	if (call.Collaboration || call.Scheduled || call.IngressID != "") && !readOnlyCollaborationTool(tool) {
 		changed(ctx, a.db, `UPDATE task_cards SET effect_attempted=true WHERE target_session_id=$1 AND turn_id=$2 AND user_id=$3 AND status='running' AND lease_until>clock_timestamp()`, call.Session, call.Turn, p.UserID)
-	}
-	if tool == "request_external_admission" {
-		a.requestExternalAdmission(ctx, call, i)
-		jsonOut(w, 202, map[string]string{"status": "pending"})
-		return
 	}
 
 	switch tool {
@@ -147,23 +139,23 @@ func (a *app) handleTool(w http.ResponseWriter, r *http.Request, call callContex
 	case "search_workspace":
 		jsonOut(w, 200, a.searchWorkspaceTool(ctx, call, i))
 		return
-	case "list_project_tasks":
+	case "list_tasks":
 		if i["report_id"] != nil {
 			jsonOut(w, 200, a.readTaskReport(ctx, call, i))
 			return
 		}
 		taskResult(200, a.listTasksTool(ctx, call, i))
 		return
-	case "ask_project_task":
+	case "ask_task":
 		scheduleFields(i, "task_id", "task_code", "question", "options", "expected_version")
 		required(i.str("question"))
 		i["status"] = mustJSON("needs-you")
 		taskResult(200, a.updateTaskTool(ctx, call, i))
 		return
-	case "create_project_task", "update_project_task":
+	case "create_task", "update_task":
 		var result json.RawMessage
 		status := 200
-		if tool == "create_project_task" {
+		if tool == "create_task" {
 			result = a.createTaskTool(ctx, call, i)
 			status = 201
 		} else {
@@ -181,9 +173,6 @@ func (a *app) handleTool(w http.ResponseWriter, r *http.Request, call callContex
 		a.callsMu.Unlock()
 		taskResult(status, result)
 		return
-	case "list_project_active_tasks":
-		taskResult(200, a.listProjectActiveTasksTool(ctx, call, i))
-		return
 	case "list_connectors", "send_connector_message":
 		a.connectorTool(ctx, w, tool, call, i, token, approvedDestination)
 		return
@@ -194,22 +183,6 @@ func (a *app) handleTool(w http.ResponseWriter, r *http.Request, call callContex
 	if tool == "run_on_node" {
 		tool = "dispatch_worker"
 	}
-	if pass.shared {
-		switch tool {
-		case "lookup_bots":
-			jsonOut(w, 200, a.lookupBoundProjectBots(ctx, a.db, p, bot, call.Project, i.str("query"), i.str("role")))
-		case "lookup_projects":
-			jsonOut(w, 200, a.lookupBoundProject(ctx, a.db, p, call.Project, i.str("query"), i.str("code")))
-		case "list_schedules":
-			// Project-scoped external conversations cannot read personal task
-			// instructions: schedules have no shared project scope.
-			jsonOut(w, 200, map[string]any{"schedules": []any{}, "limits": a.scheduler().config.scheduleLimits})
-		default:
-			fail(403, "只读项目会话不能修改项目、派派或派发任务，请前往个人工作台操作")
-		}
-		return
-	}
-
 	switch tool {
 	case "list_schedules", "create_schedule", "update_schedule", "delete_schedule":
 		switch tool {
@@ -231,18 +204,6 @@ func (a *app) handleTool(w http.ResponseWriter, r *http.Request, call callContex
 			scheduleFields(i, "schedule_id")
 			a.deleteSchedule(ctx, p, safeID(i.str("schedule_id")))
 			jsonOut(w, 200, map[string]string{"status": "deleted"})
-		}
-	case "lookup_projects", "create_project", "update_project":
-		switch tool {
-		case "lookup_projects":
-			jsonOut(w, 200, a.lookupProjects(ctx, a.db, p, i.str("query"), i.str("code")))
-		case "create_project":
-			jsonOut(w, 201, a.createProjectTool(ctx, p, i))
-		case "update_project":
-			if pass.mode == "continuation" {
-				scheduleFields(i, "code", "project_id", "description", "context_note", "append_context_note")
-			}
-			jsonOut(w, 200, a.updateProjectTool(ctx, p, i))
 		}
 	case "lookup_bots":
 		if call.IngressID != "" {
@@ -267,7 +228,7 @@ func (a *app) handleTool(w http.ResponseWriter, r *http.Request, call callContex
 			defer modelDispatchError(w)
 		}
 		var replayed bool
-		job := a.dispatch(ctx, p, bot, i, call.Permission, call.Project, dispatchOrigin{Session: call.Session, Turn: call.Turn, historyAudience: call.historyAudience, replayed: &replayed})
+		job := a.dispatch(ctx, p, bot, i, call.Permission, dispatchOrigin{Session: call.Session, Turn: call.Turn, historyAudience: call.historyAudience, replayed: &replayed})
 		if modelAction || call.IngressID != "" {
 			var state, summary string
 			var wake bool

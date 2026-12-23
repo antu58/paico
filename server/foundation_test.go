@@ -78,19 +78,15 @@ func TestFoundationAdmissionAndAgyRouting(t *testing.T) {
 	ws := connect("local-agy")
 	defer disconnect(ws, "local-agy")
 	a.projectNodePreference(ctx, nodePreference{user: p.UserID, bot: bot, node: "local-agy", engine: "agy"})
-	route := a.resolveExecution(ctx, a.db, p, bot, "", "")
+	route := a.routeExecution(ctx, a.db, p, bot, "")
 	if route.Status != "ready" || route.NodeID != "local-agy" || route.Engine != "agy" {
 		t.Fatal(route)
 	}
-	source := id()
-	for range 2 {
-		tx(ctx, a.db, func(t *sql.Tx) {
-			userLock(ctx, t, p.UserID)
-			a.proposeAdmission(ctx, t, p.UserID, bot, "shared", source, "guest", "核对公开资料")
-		})
-	}
+	im := imFixture{a: a, p: p, bot: bot, ctx: ctx, t: t}
+	e, _ := im.submit(im.inboundMode(requireApproval), "核对公开资料")
+	must(a.SubmitIM(ctx, e))
 	var session, task, activity, approval string
-	must(a.db.QueryRow(`SELECT session_id,task_id,decision_id,id FROM admissions WHERE source_id=$1 AND status='pending'`, source).Scan(&session, &task, &activity, &approval))
+	must(a.db.QueryRow(`SELECT session_id,task_id,decision_id,id FROM admissions WHERE actor=$1 AND status='pending'`, e.ConnectorID).Scan(&session, &task, &activity, &approval))
 	f.fact(`SELECT FROM bot_sessions WHERE id=$1 AND needs_you`, session)
 	f.fact(`SELECT FROM event_outbox WHERE type='question.updated' AND payload->>'decision_id'=$1 AND payload->>'decision_status'='pending'`, activity)
 	f.fact(`SELECT WHERE NOT EXISTS(SELECT FROM workers WHERE task_id=$1)`, task)
@@ -108,34 +104,26 @@ func TestFoundationAdmissionAndAgyRouting(t *testing.T) {
 	allow(200)
 	allow(409)
 	f.fact(`SELECT FROM admissions WHERE parent_admission_id=$1 AND status='active' HAVING count(*)=1`, approval)
-	j := a.foregroundDispatcher().claimAccount(ctx, p.UserID)
-	if j == nil || j.session != session || j.host == nil {
-		t.Fatal("approved grant not dispatched")
-	}
-	a.runBackgroundForeground(ctx, j)
-	f.fact(`SELECT FROM workers w JOIN decisions d ON w.id=d.result_ref WHERE w.task_id=$1 AND w.node_id='local-agy' AND w.engine='agy' AND w.root_origin='external_im' AND d.status='accepted'`, task)
-	f.fact(`SELECT FROM decisions WHERE task_id=$1 HAVING count(*)=1`, task)
-	// An external root does not inherit write authority from an execution grant.
-	exec(ctx, a.db, "UPDATE workers SET status='succeeded' WHERE task_id=$1", task)
-	receipt, token := f.claim()
-	if receipt.Session != session || receipt.Kind != "receipt" {
-		t.Fatal("wrong receipt")
+	j, token := f.claim()
+	if j.Session != session {
+		t.Fatal("wrong approval session")
 	}
 	call := a.calls[token]
-	call.Scheduled, call.Collaboration, call.SourceMessageID = true, true, receipt.ID
-	tx(ctx, a.db, func(t *sql.Tx) {
-		admitWorkspaceOrigin(ctx, t, &call)
-		if call.pass().mode != "none" || call.pass().audience != externalMemoryAudience {
-			f.t.Fatal("external root elevated")
-		}
-	})
-	call.issueTools(map[string]any{"memory_audience": originOwner})
+	call.SourceMessageID = j.ID
+	tx(ctx, a.db, func(q *sql.Tx) { admitWorkspaceOrigin(ctx, q, &call) })
+	if call.pass().mode != "ingress" || call.pass().internal || call.SourceTaskID != task || call.TrustMode != requireApproval {
+		t.Fatal("approved grant crossed its task or audience")
+	}
+	call.issueTools(map[string]any{})
 	a.calls[token] = call
-	f.tool(token, "dispatch_worker", map[string]any{"task": "new"}, 403)
+	f.tool(token, "use_action", map[string]any{"action": "cards.send", "input": map[string]string{"to": "device:local-agy", "description": "核对公开资料"}}, 202)
+	f.fact(`SELECT FROM workers w JOIN task_cards c ON c.id=w.id JOIN decisions d ON d.result_ref=c.grant_ref WHERE w.task_id=$1 AND w.node_id='local-agy' AND w.engine='agy' AND w.root_origin='external_im' AND d.status='accepted'`, task)
+	f.fact(`SELECT FROM decisions WHERE task_id=$1 HAVING count(*)=1`, task)
+	f.tool(token, "list_tasks", nil, 403)
 	f.tool(token, "use_action", map[string]any{"action": "memory", "input": map[string]any{"op": "add", "text": "已核对公开资料"}}, 403)
-	f.tool(token, "use_action", map[string]any{"action": "memory", "input": map[string]any{"op": "find", "query": "已核对"}}, 403)
+	exec(ctx, a.db, "UPDATE admissions SET revoked_at=now() WHERE id=$1", call.IngressID)
+	f.tool(token, "dispatch_worker", map[string]any{"task": "new"}, 403)
 	f.tool(token, "save_memory", map[string]any{"action": "forget", "note": "已核对公开资料"}, 403)
-	exec(ctx, a.db, "UPDATE bot_sessions SET active_turn_id=NULL WHERE id=$1", session)
 	f.tool(token, "read_memory_index", nil, 403)
 	f.tool(token, "save_memory", map[string]any{"note": "stale"}, 403)
 }
@@ -187,13 +175,13 @@ func TestFoundationTaskCASQuestionEpoch(t *testing.T) {
 	exec(ctx, a.db, "UPDATE bot_sessions SET active_turn_id=$2,status='running' WHERE id=$1", session, turn)
 	f := collaborationFixture{t: t, ctx: ctx, p: p, a: a}
 	token := f.cap(p, bot, session, turn)
-	row := f.tool(token, "create_project_task", map[string]any{"title": "版本", "done_means": "检查通过"}, 201)
+	row := f.tool(token, "create_task", map[string]any{"title": "版本", "done_means": "检查通过"}, 201)
 	task := row["id"].(string)
 	path := "/api/v1/tasks/" + task
 	if row["version"] != float64(1) || row["done_means"] != "检查通过" {
 		t.Fatal("initial version")
 	}
-	f.tool(token, "ask_project_task", map[string]any{"task_id": task, "expected_version": 1, "question": "哪种格式？", "options": []string{"文档", "表格"}}, 200)
+	f.tool(token, "ask_task", map[string]any{"task_id": task, "expected_version": 1, "question": "哪种格式？", "options": []string{"文档", "表格"}}, 200)
 	var activity string
 	must(a.db.QueryRow(`SELECT id FROM decisions WHERE task_id=$1 AND kind='task-question' AND status='pending'`, task).Scan(&activity))
 	if _, err := a.db.Exec("UPDATE decisions SET payload_json='{}' WHERE id=$1", activity); err == nil {

@@ -188,10 +188,3 @@ type sourceGuard struct {
 	mu       sync.Mutex
 	original string
 }
-
-func (a *app) checkProjectText(ctx context.Context, t *sql.Tx, user string, texts ...string) {
-	for _, text := range texts {
-		a.checkMemoryText(text)
-	}
-	a.checkSourceText(ctx, t, user, texts...)
-}

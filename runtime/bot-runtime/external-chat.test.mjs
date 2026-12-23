@@ -184,10 +184,6 @@ const emit=(text,thinking="fixture reasoning")=>{
       assert.deepEqual(tools.find(t=>t.name==="memory").inputSchema.properties.op.enum,["find"]);
       return emit("private");
     }
-    if(prompt.includes("legacy project fixture")){
-      assert.ok(restricted&&!names.includes("memory")&&names.includes("tasks"));
-      return emit("bound");
-    }
     if(prompt.includes("lookup only fixture"))assert.deepEqual(names,[]);
     if(prompt.includes("first fixture")){
       assert.match(tools.find(t=>t.name==="memory").description,/stable cross-chat preferences; omit temporary progress, grant no rights/);
@@ -618,8 +614,10 @@ test("member chat isolates native engines, bridges authorized tools, continues, 
     const legacy={permission:"full",workspace_write_mode:"none",memory_mode:"read_only",memory_audience:"owner_workbench",
       audience_key:sha("legacy"),history_audience:sha("legacy"),allowed_tools:["read_memory_index"]};
     assert.equal((await ok("/chat",payload("agy","0","legacy owner fixture",legacy))).text,"private");
-    assert.equal((await ok("/chat",payload("agy","0","legacy project fixture",{...legacy,project_id:sha("project"),
-      memory_audience:"external",allowed_tools:["lookup_projects","lookup_bots","list_project_tasks"]}))).text,"bound");
+    for(const scope of [{project_id:sha("project")},{project:"bound"}]){
+      const denied=await post("/chat",payload("agy","0","retired turn",{...legacy,...scope,allowed_tools:["lookup_bots","list_tasks"]}));
+      assert.equal(denied.body.code,"cli_action_denied");
+    }
     for(const engine of ["agy"]){
       const session_key=sha(engine+"-projection");
       const file=join(root,user,"bots",bot,"rpc",session_key,"bot-workspace","MEMORY.md");

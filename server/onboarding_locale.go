@@ -9,31 +9,31 @@ func welcomeMessageID(user string) string { return digest(user + ":initial-welco
 
 func welcomeCopy(chinese bool, client string) (title, body string) {
 	if chinese {
-		hint := "网页打开即用。装上桌面端，让我帮你处理本机项目；搭配手机随时跟进，三端进度实时同步。"
+		hint := "网页打开即用。装上桌面端，让我帮你处理本机文件；搭配手机随时跟进，三端进度实时同步。"
 		switch client {
 		case "desktop":
-			hint = "这台电脑适合在后台读写项目、干重活；搭配手机端（iOS / Android），出门也能看进度、点确认、发新任务。"
+			hint = "这台电脑适合在后台读写文件、干重活；搭配手机端（iOS / Android），出门也能看进度、点确认、发新任务。"
 		case "ios", "android":
-			hint = "在手机上，你随时可以找我商量、安排任务；搭配桌面端（Mac / Windows / Linux），我还能帮你读写电脑上的项目和代码。"
+			hint = "在手机上，你随时可以找我商量、安排任务；搭配桌面端（Mac / Windows / Linux），我还能帮你读写电脑上的文件和代码。"
 		}
 		return "欢迎使用派派协作", strings.Join([]string{
-			"你好，我是艾拉，你在派派协作里的默认派派。我能帮你组建派派团队、管理项目、协调分工。",
+			"你好，我是艾拉，你在派派协作里的默认派派。我能帮你组建派派团队、跟进任务、协调分工。",
 			hint,
-			"要不要花两分钟一起上手？我可以帮你按职能建派派，接手电脑上已有的项目。",
+			"要不要花两分钟一起上手？我可以帮你按职能建派派，接手你的第一项任务。",
 			"也可以跳过，直接告诉我你现在想做什么。",
 		}, "  \n")
 	}
 	hint := "The web app is ready to go. Add the desktop app for work on local files and the mobile app for quick check-ins. All three stay in sync."
 	switch client {
 	case "desktop":
-		hint = "Your computer can work on project files in the background. Pair it with the iOS or Android app to check progress, approve a request, or send a task on the go."
+		hint = "Your computer can work on files in the background. Pair it with the iOS or Android app to check progress, approve a request, or send a task on the go."
 	case "ios", "android":
-		hint = "You can chat and give me tasks from anywhere on your phone. Pair it with the desktop app for Mac, Windows, or Linux so I can work on your local projects and code."
+		hint = "You can chat and give me tasks from anywhere on your phone. Pair it with the desktop app for Mac, Windows, or Linux so I can work on your local files and code."
 	}
 	return "Welcome to PaiCo", strings.Join([]string{
-		"Hi, I'm Ella, your default Pai in PaiCo. I can help you build a team of Pais, manage projects, and share out the work.",
+		"Hi, I'm Ella, your default Pai in PaiCo. I can help you build a team of Pais, track tasks, and share out the work.",
 		hint,
-		"Want a two-minute tour? We can set up your first Pais by role and pick up a project from your computer.",
+		"Want a two-minute tour? We can set up your first Pais by role and start your first task.",
 		"Or skip the tour and tell me what you'd like to do.",
 	}, "  \n")
 }
@@ -44,13 +44,13 @@ func newAccountProfile(chinese bool) onboardingProfile {
 	if chinese {
 		return onboardingProfile{
 			name:    "艾拉",
-			summary: "我是你的默认派派，协助安排个人事务、创建派派和项目，并协调协作。",
-			persona: "我是艾拉，派派协作（PaiCo）中主人的默认派派。我负责个人事务、创建派派与项目，并协调其他派派。",
+			summary: "我是你的默认派派，协助安排个人事务、创建派派，并协调协作。",
+			persona: "我是艾拉，派派协作（PaiCo）中主人的默认派派。我负责个人事务、创建派派，并协调其他派派。",
 		}
 	}
 	return onboardingProfile{
 		name:    "Ella",
-		summary: "I'm your default Pai, here to help with personal work, create Pais and projects, and coordinate across your team.",
-		persona: "I'm Ella, your default Pai in PaiCo. I help organize personal work, create new Pais and projects, and coordinate with other Pais.",
+		summary: "I'm your default Pai, here to help with personal work, create Pais, and coordinate across your team.",
+		persona: "I'm Ella, your default Pai in PaiCo. I help organize personal work, create new Pais, and coordinate with other Pais.",
 	}
 }

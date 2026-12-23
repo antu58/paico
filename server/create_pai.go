@@ -16,8 +16,9 @@ func authorizeCreatePai(ctx context.Context, t *sql.Tx, call callContext) {
 func (a *app) checkPaiText(ctx context.Context, t *sql.Tx, user, token string, texts ...string) {
 	for _, s := range texts {
 		require(a.connectorText(s, token) == s, 400, "unsafe Pai profile")
+		a.checkMemoryText(s)
 	}
-	a.checkProjectText(ctx, t, user, texts...)
+	a.checkSourceText(ctx, t, user, texts...)
 }
 
 func paiPreviewDigest(i input) string {
