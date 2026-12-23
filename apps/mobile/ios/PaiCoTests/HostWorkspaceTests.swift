@@ -190,7 +190,7 @@ enum HostExample {
             let appeared: () -> Void
             var body: some View {
                 VStack {
-                    HostOrigin(hosts: registry.workspace, id: HostExample.bot).onAppear(perform: appeared)
+                    PaiStatus(hosts: registry.workspace, id: HostExample.bot).onAppear(perform: appeared)
                     registry.view(.accountExtensions)
                 }
             }
