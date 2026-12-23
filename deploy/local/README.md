@@ -1,6 +1,6 @@
 # 本机 Docker 联调
 
-运行 `./deploy/local/up.sh` 启动 `skiff-local`。用 `admin@skiff.test` 登录 [Web 工作台](http://127.0.0.1:28130/)，在[本机测试收件箱](http://127.0.0.1:28135/) 查看验证码。从「账号中心 → [管理后台](http://127.0.0.1:28130/operations/) → 用户管理」开通普通账号。管理员在「服务提供商」添加 OAuth 账号或 API Key，并选好系统默认对话、执行模型及思考强度。
+运行 `./deploy/local/up.sh` 启动 `skiff-local`。用 `admin@skiff.test` 登录 [Web 工作台](http://127.0.0.1:28130/)，在[本机测试收件箱](http://127.0.0.1:28135/) 查看验证码。从「账号中心 → [管理后台](http://127.0.0.1:28130/operations/) → 用户管理」开通普通账号。
 
 准备 Python 3、Docker Compose v2 和 BuildKit（支持 `volume-subpath`）。默认从仓库 `platform/` 与公开依赖构建。可通过 `NETWORK_BASE_DIR` 指向兼容源码，或通过 `IDENTITY_IMAGE`、`GATEWAY_IMAGE`、`FILE_SERVICE_IMAGE`、`PUSH_SERVICE_IMAGE` 复用指定镜像。配置保存在本目录忽略的 `.env` 和 `.local/` 中；不要提交。仅在[预检](../../TESTING.md#预检与补齐)确认可丢弃栈、临时开户及写入授权并设 `PAICO_E2E_ISOLATED=1` 后，执行 `python3 tests/run.py e2e/workspace/verify.py` 验收（验收脚本另需 Git、Go 和 Node.js）。
 

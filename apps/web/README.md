@@ -18,7 +18,7 @@
 
 ## 宿主协议隔离验收
 
-Web 与 Electron 共用构建开关 `VITE_PAI_HOST_V1=1`。默认关闭，地址栏参数不能打开。仅在隔离构建中使用。到 `apps/web` 执行以下定向测试，覆盖正式向量、旧协议拒绝授权、记忆失效、首建回读、模型选择和设备权限。
+在 `apps/web` 验证 Host v1 解析、记忆失效、首派创建、宿主选择和设备权限。
 
 ```sh
 npx vitest run src/api/host*.test.ts src/components/Host*.test.tsx src/api/{workspacePrivacy,notifications,deviceFiles}.test.ts
@@ -27,7 +27,7 @@ npx vitest run src/api/host*.test.ts src/components/Host*.test.tsx src/api/{work
 完整界面回环需要已安装的 Chrome、桌面端 Electron 和可由 Node 加载的 Playwright。先将 `SKIFF_QA_DIR` 设为当前任务新建的 `tests/.runs/` 子目录绝对路径。以下命令在该目录生成站点和截图，使用独立浏览器目录、本机临时端口、合成登录和模拟桌面 IPC，不需要个人凭据。
 
 ```sh
-VITE_PAI_HOST_V1=1 VITE_MODE=remote VITE_API_BASE="" npx vite build --outDir "$SKIFF_QA_DIR/site"
+VITE_MODE=remote VITE_API_BASE="" npx vite build --outDir "$SKIFF_QA_DIR/site"
 node src/components/HostWorkspace.audit.cjs
 ```
 
@@ -35,20 +35,21 @@ node src/components/HostWorkspace.audit.cjs
 
 Web 和 Electron 共用[会话时间线与停止契约](../../docs/okf/services/前台会话排队与打断.md)。发送时本地气泡即时显示文本和附件，按 `client_message_id` 与回执或事件补读合并。网络失败可原键重试或删除本地气泡，明确拒绝则恢复草稿。输入框的停止生成只中断当前回复；运行条的「全部停止」使用 `scope:"all"`，空闲时整条隐藏。`memory.save.status` 只在对应会话短暂显示结果，连续成功合计条数，不写通知中心。
 
-- 在「设备 → 云电脑」查看个人云空间、启停智能体、设置默认项或管理 GitHub 等第三方授权。点智能体名称修改该项的模型与思考强度。
-- 在派派详情「信息」查看或更改当前生效的对话来源、模型与思考强度。可调模型须选定档位后保存。
-- 在宽屏主导航或手机「我的 → 扩展」中，账号级 MCP 服务与技能并列，没有云节点也能管理。
+- 在「设备」查看本人电脑和服务器，按设备管理智能体与第三方工具。
+- 在派派「信息」查看宿主和可用的对话引擎。
+- 在「信息」或创建派派时点击头像，选预设或调色、换饰品、拖动旋转。点「拍照」定格后可重拍，点「保存」才应用。新建时头像跟随表单提交。再次打开时保留颜色和饰品，视角回到默认机位。
+- 在宽屏主导航或手机「我的 → 扩展」中，账号级 MCP 服务与技能并列。
 - 自动同步系统时区，已建定时任务保留原时区。
 - 搜索会话和项目，继续历史对话，查看待确认请求。
 - 在「任务」查看个人任务和项目任务，按编号、标题或项目搜索。手机端从「我的 → 扩展 → 项目」进入项目列表。关联、更换或解除项目都保留任务编号和动态。
 - 给派派添加技能，接入飞书、企业微信或 Webhook。
-- 选择个人云空间或在线电脑保存文件，按设备能力打开终端或远程桌面。
+- 选择在线设备接收文件，按设备能力打开终端或远程桌面。
 
 ## 统一登录与运维台
 
-部署后从 `/` 登录工作台，使用管理员预先开通的账号。管理员从「账号中心 → 管理后台」进入 `/operations/`；未授权访问直接返回 404。管理员在「服务提供商」管理 [OAuth 账号、API Key 和系统默认模型](../../docs/okf/services/云端模型与受控登录.md)。管理后台请通过实际部署的网关访问。
+部署后从 `/` 登录工作台，使用管理员预先开通的账号。管理员从「账号中心 → 管理后台」进入 `/operations/`；未授权访问直接返回 404。管理后台请通过实际部署的网关访问。
 
-设置中的「Token 统计」展示本人实际用量，云服务提供商剩余额度只在管理后台显示。桌面侧栏、手机运行明细与设备维护见[四端交互](../../docs/okf/services/多端客户端形态.md)。
+桌面侧栏、手机运行明细与设备维护见[客户端契约](../../docs/okf/services/多端客户端形态.md)。
 
 ## 测试与构建
 
@@ -58,5 +59,7 @@ Web 和 Electron 共用[会话时间线与停止契约](../../docs/okf/services/
 npm run typecheck && npm test
 VITE_MODE=remote VITE_API_BASE=/ VITE_GATEWAY_URL='' npm run build
 ```
+
+头像编辑器由 Vite 从 `packages/jelly-avatar/editor.html` 原样打包，Web 和桌面共用，列表只显示静态图。改动头像后可在 `apps/web` 运行 `npm test -- src/api/avatars.test.ts src/App.test.tsx src/api/hostCommands.test.ts`。#730 写后回读用 `npm test -- src/api/remote.test.ts -t '730 avatar'`，核对 Web 和桌面收到 `bot.updated` 后只重读一次、不重复提交，换号或结果不符不报成功。用真实浏览器检查拍照、断网、重拍与取消时，按 [头像验收脚本](../../tests/ui/members/soft-avatars-browser.audit.cjs) 中的构建和运行说明操作。
 
 生产构建默认连接同源网关，输出在 `dist/`。部署、回调和接口见[部署与统一登录](../../docs/okf/deployment/dev服务器部署与统一登录.md)和[服务接口](../../server/README.md)。

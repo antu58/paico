@@ -1,0 +1,26 @@
+# 水母头像拍照
+
+[editor.html](editor.html) 是四端共用的离线页面。Web 和桌面用受限 iframe，移动端加载随应用打包的 HTML。无需联网、摄像头、Blender 或 WebGL。只在编辑时解压网格、用 Canvas 和深度缓冲绘制。若 WebView 不支持 gzip DecompressionStream 或初始化失败，宿主提供静态预设。
+
+## 交互
+
+- 每次打开都在 E 机位。镜头方位 −33°、高度角 −16°，画面右转 33°、仰视 16°，正交宽度 2.4729169819062413、距离 8。只读取现有颜色和饰品。拖动或方向键调整，恢复视角不动颜色和饰品。
+- 拍照固定 1024 像素画面，重拍延续角度。点保存才从该画面缩制透明 128 像素 PNG。创建表单暂存至提交，已存在的派派等服务器成功后应用。请求失败可原图重试，取消不写。
+- 打开时复用同一画布，只投影各饰品的网格，按投影边界居中生成透明缩略图。`looks` 中的角度与长边占比只影响缩略图。换色保留饰品，换饰品保留颜色和角度。
+- 饰品编号依次为 0 无、1 耳机、2 蝴蝶结、3 雏菊、4 弯月、5 樱桃、6 贝雷帽、7 圆镜、8 帆船。旧编号不可复用。修改预设后按 [静态头像说明](../flat-avatars/README.md) 同步。
+
+## 验收
+
+按 [Chrome 与 Electron 头像脚本](../../tests/ui/members/soft-avatars-browser.audit.cjs) 运行离线预览，检查八款缩略图的透明留白、移除入口、转动后换色换饰品和保存重开。移动端选 [Apple 拍照用例](../../apps/mobile/ios/README.md#签名与测试) 和 [Android 拍照用例](../../apps/mobile/android/README.md#派派头像)。在深浅主题的消息列表中同屏对照艾拉、耳机、历史预设、E 机位和其他角度的照片，检查白眼、伞盖与饰品边缘。
+
+## 宿主约定
+
+Web 向 iframe 发送 `{type:"open",avatar,lang,ella,theme,embedded:true}`，原生调用 `window.ellaOpen(avatar,lang,ella,true)`。`lang` 取 zh 或 en，`ella` 来自被编辑派派身份。原生第四参数启用预设入口。页面回传 ready、presets、cancel、error 或携带 avatar 的 save。宿主只接受本次编辑器的消息，保存中锁定操作，成功关闭，失败回传 `{type:"result",ok:false}` 或调用 `window.ellaResult(false)`。页面不保存账号或本地状态。
+
+`avatar` 沿用派派资料原字段。静态预设用 `mascot:<id>`，照片用 `jelly:1:RRGGBB:饰品编号:方位角百分度:高度角百分度:标准Base64编码的PNG`，PNG 只保留 IHDR、IDAT 和 IEND 块，整体不超过 49152 字节。方位角限 ±180°，高度角限 ±90°。用户拍摄的方向只用于记录和展示成片，重开仍从 E 开始。服务端校验见 [jelly_avatar.go](../../server/jelly_avatar.go)。
+
+实时光照以顶点颜色、法线和接触阴影近似离线渲染。保存静态成片可避免其他端重新渲染带来的色差。旧客户端只能看到后备预设。应用更新前先更新服务端，无需数据库迁移。
+
+## 模型来源
+
+八个饰品与伞体共用同一套母模。设计源包中 `source/pack.py` 从 Blender 4.5 的 `models/A01.blend` 至 `A08.blend` 导出第 1 帧网格、法线、颜色和遮挡。换模型时在设计源包内运行 `blender -b -P source/pack.py`，使用生成的 `source/mesh.txt` 更新本页 `unpack()` 中的 gzip Base64 参数。日常构建只用仓库内自包含页面。页面不含用户素材、外部脚本或外部模型地址。

@@ -1,6 +1,5 @@
 import type { DeviceTool, DeviceToolsApi } from "./deviceTools";
 export type { DeviceTool, ToolLogin } from "./deviceTools";
-import type { CloudExecutionApi, CloudSelection, CloudCatalog, CloudSetup } from "./cloudAgents";
 import type { SearchOptions, SearchResult } from "./search";
 import { nodeDisplayName } from "./nodeNames";
 import type { ConnectorKind, MemberConnector, MemberConnectorApi } from "./types";
@@ -27,8 +26,7 @@ export type ResetCreditOutcome = "reset"|"nothingToReset"|"noCredit"|"alreadyRed
 export type ResetCreditResult = Partial<ResetCredits> & {outcome:ResetCreditOutcome};
 export type AgentModel = { id: string; name?: string; owned_by?: string; is_default?: boolean; supported_thinking_levels?: string[]; default_thinking?: string };
 export type AgentModelList = { data: AgentModel[]; default_model?: string; default_thinking?: string };
-export type CloudUsage = {bot_used_bytes:number; worker_used_bytes:number; free_bytes:number; quota_bytes:number; used_bytes:number};
-export type ChatDefaults = {chat?:CloudSelection|null; chat_engine?:string | null; chat_model?:string | null; chat_thinking?:string | null};
+export type ChatDefaults = {chat_engine?:string | null; chat_model?:string | null; chat_thinking?:string | null};
 export type CLIAction = "install" | "update" | "cancel" | "uninstall";
 export type AgentCapability = {engine: AgentKind; supports_chat?: boolean; managed?:boolean; reason?:string; latest_version?:string; progress?:{action:CLIAction;bytes?:number;total?:number;error?:string}; interactive_approval?:boolean; found: boolean; runnable: boolean; available?: boolean; status?: "available"|"unavailable"|"not_installed"|"needs_login"|"ready"|"update_available"|"update_required"; version?: string; default_model?: string; default_thinking?: string; models?: AgentModel[]};
 export type Agent = { agent_id: string; record_id?: string; kind: AgentKind; enabled: boolean; name?: string; command?: string;auth_status?:"authenticated"|"unauthenticated"|"not_required";ready?:boolean;quota?:AgentQuota; model?: string | null; thinking?: string | null; runnable?:boolean; reason?:string };
@@ -56,15 +54,12 @@ export type Node = {
   supports_remote_desktop?: boolean;
   mcp_capabilities?: unknown[];
   owned?: boolean;
-  cloud_storage?: CloudUsage;
-  storage_used_bytes?: number;
-  storage_quota_bytes?: number;
   metrics?: NodeMetrics;
   working_folders?: string[];
 };
+export type SkillChanges = {add:string[]; remove:string[]};
 export type Bot = ChatDefaults & {
   bot_id: string;
-  project_relations?:ProjectRelation[];
   kind: "secretary" | "project" | "group_manager";
   role_type?: string;
   deleting_at?: string | null;
@@ -206,8 +201,6 @@ export type Attachment = {
 export type AttachmentContext = { bot_id?: string; session_id?: string; client_upload_id?:string };
 export type QuestionOption = { id: string; label: string; recommended?: boolean; reason?:string;online?:boolean;agent_count?:number };
 export type QuestionField = { id: string; label: string; mode: "single" | "multiple"; options: QuestionOption[]; default?: string[]; custom_input?: boolean };
-export type RelationChoice="link_existing"|"create_and_link"|"unlink"|"skip";
-export type RelationProposal={proposal_id:string;action:Exclude<RelationChoice,"skip">;code?:string;existing_name?:string;name?:string;description?:string;context_note?:string;relation_description:string};
 export type WorkerDecisionOption = {
   description?: string;
   recommended?: boolean;
@@ -237,12 +230,10 @@ export type WorkerDecisionCard = {
 };
 export type WorkspaceAction = {proposal_id:string; action:"update_skill"|"delete_skill"|"disable_device_agent"|"trigger_update"; target_id:string; affected_members?:string[]|null};
 export type DecisionRef = { task_id?:string; activity_id?:string };
-export type QuestionCard = DecisionRef & { version?:number; decision?:string; approval_id?:string; expires_at?:string; action_label?:string; action_label_en?:string; engine_name?:string; operation?:string; target?:string; workspace_action?:WorkspaceAction; kind: string; collaboration?: Collaboration; title?: string; name?: string; description?: string; fields?: QuestionField[]; relation?:RelationProposal; worker_decision?:WorkerDecisionCard };
-export type MemberRelation={bot_id:string;relation_description:string;name?:string;summary?:string;updated_at?:string|null;direct?:boolean};
-export type ProjectRelation={entity_id:string;kind:"project"|"project_group";project_id?:string|null;group_id?:string|null;code:string;name:string;relation_description:string;updated_at?:string};
-export type ProjectInput = {name:string;description:string;context_note?:string;group_id?:string;bot_ids?:string[];member_relations?:MemberRelation[]};
-export type GroupInput = {name:string;description:string;project_ids:string[];bot_ids?:string[];context_note?:string;member_relations?:MemberRelation[]};
-export type ProjectGroup = GroupInput & {group_id:string;code?:string;direct_bot_ids?:string[];members?:MemberRelation[];created_at?:string;updated_at?:string};
+export type QuestionCard = DecisionRef & { version?:number; decision?:string; approval_id?:string; expires_at?:string; action_label?:string; action_label_en?:string; engine_name?:string; operation?:string; target?:string; workspace_action?:WorkspaceAction; kind: string; collaboration?: Collaboration; title?: string; description?: string; fields?: QuestionField[]; worker_decision?:WorkerDecisionCard };
+export type ProjectInput = {name:string;description:string;context_note?:string;group_id?:string};
+export type GroupInput = {name:string;description:string;project_ids:string[];context_note?:string};
+export type ProjectGroup = GroupInput & {group_id:string;code?:string;created_at?:string;updated_at?:string};
 export type ExecutionRoute = DecisionRef & {status:"ready"|"select_node"|"agent_unavailable"|"node_offline"|"update_required"|"updating";node_id?:string;node_name?:string;engine?:string;model?:string;thinking?:string;message:string;can_associate?:boolean;candidates?: {engine: string; name: string}[];options?:{id:string;name:string;online:boolean;engines:string[];recommended?:boolean}[]};
 export type WorkerSummary = DecisionRef & {id:string;status:"queued"|"running"|"waiting_user"|"succeeded"|"failed"|"canceled"|"cancelled";summary?:string;error?:string;updated_at?:string};
 export type Worker = {
@@ -302,12 +293,10 @@ export type Project = {
   active_tasks?: ProjectActiveTask[];
   code?:string;
   context_note?:string;
-  members?:MemberRelation[];
   created_at?: string;
   name: string;
   description: string;
   group_id?:string|null;
-  bot_ids: string[];
 };
 export type SkillReference = { path: string; size: number; content_hash: string };
 export type RecommendedSkill = {
@@ -398,7 +387,6 @@ export type ScheduleLimits = { max_active: number; min_interval_hours: number };
 export const defaultScheduleLimits: ScheduleLimits = { max_active: 20, min_interval_hours: 12 };
 export type Workspace = {
   default_upload_node_id?: string | null;
-  cloud_setup?: CloudSetup | null;
   account: Account | null;
   profile?: UserProfile;
   /** An in-memory local shell while credentials or the network recover. */
@@ -424,15 +412,15 @@ export type Workspace = {
 };
 export type AvatarAsset={id:string;file_id:string;filename:string;protected:boolean;exclusive_to?:string};
 export type SessionPatch = Partial<
-  Pick<Session, "status" | "needs_you" | "title" | "chat">
+  Pick<Session, "status" | "needs_you" | "title">
 > & {has_unread?:boolean};
 export type Action =
   | { type: "account.upload-target"; node_id: string }
   | {type:"bot.create";description:string}
   | {type:"project.create";data:ProjectInput}
   | {type:"group.create";data:GroupInput}
-  | { type: "bot.profile"; bot_id:string; patch: {name:string} | {summary:string} | {chat:CloudSelection|null} }
-  | { type: "bot.save"; bot: Bot }
+  | { type: "bot.profile"; bot_id:string; patch: {name:string} | {summary:string} }
+  | { type: "bot.save"; bot_id:string; patch: SkillChanges | {avatar:string} }
   | { type: "bot.delete"; bot_id: string }
   | { type: "session.create"; session: Session }
   | { type: "session.close"; session_id: string }
@@ -450,7 +438,6 @@ export type Action =
   | { type:"task.edit"; expected_version?:number; task_id:string; patch:{title:string;description?:string;summary:string;status?:TaskStatus} | {project_id:string|null} }
   | { type: "project.delete"; project_id: string }
   | Required<DecisionRef> & {type:"worker.decision";session_id:string;worker_id:string;question_id:string;option_id:string;custom_input?:string}
-  | Required<DecisionRef> & {type:"project.relation.answer";session_id:string;proposal_id:string;choice:RelationChoice}
   | {type:"group.update";group:ProjectGroup}
   | {type:"group.delete";group_id:string}
   | Required<DecisionRef> & { type:"execution.confirm"; session_id:string; node_id?:string;local_path?:string;confirm?:boolean }
@@ -488,15 +475,12 @@ export type SendMessage = ({
   delivery?: "queue" | "interrupt" | "enqueue";
   onAccepted?: (message: Message, session: Session) => void;
 };
-export type WorkspaceSyncOptions = { admission?: { session: Session; key: string; quote?: string }; cloudStorage?: boolean; signal?: AbortSignal; domains?: string[]; sessionIds?: string[]; history?: { id: string; before?: string; through?: string } };
+export type WorkspaceSyncOptions = { admission?: { session: Session; key: string; quote?: string }; signal?: AbortSignal; domains?: string[]; sessionIds?: string[]; history?: { id: string; before?: string; through?: string } };
 export type ActiveChatStream = { session_id: string; bot_id: string; turn_id: string; seq: number; text: string };
-export type TokenUsageGroup = {id: string; name: string; total_tokens: number; models: {model: string; series: string; total_tokens: number}[]};
-export type TokenUsage = {total_tokens?: number; bots: TokenUsageGroup[]; nodes: TokenUsageGroup[]};
-export interface SkiffApi extends MemberConnectorApi, CloudExecutionApi, DeviceToolsApi {
+export interface SkiffApi extends MemberConnectorApi, DeviceToolsApi {
   readHostMemory?: import("./hostMemory").ReadHostMemory;
   hostCommands?: ReturnType<typeof import("./hostCommands").hostCommands>;
   readonly hosts?: import("./hostSync").HostSync;
-  tokenUsage(days: number, signal: AbortSignal): Promise<TokenUsage>;
   mcp: import("./mcp").McpClient;
   secrets: import("./secrets").SecretClient;
   mode: "preview" | "remote";
@@ -523,7 +507,6 @@ export interface SkiffApi extends MemberConnectorApi, CloudExecutionApi, DeviceT
   installRecommendedSkill(id: string): Promise<Skill>;
   /** Current reference text, or null for a binary file. */
   skillReferenceContent?(skillId: string, path: string, signal?: AbortSignal): Promise<string | null>;
-  chatResources(signal?: AbortSignal): Promise<CloudCatalog>;
   triggerNodeUpdate(nodeId:string):Promise<{node_id:string;status:'checking'}>;
   manageNodeCLI(nodeId:string, engine:AgentKind, action:CLIAction):Promise<void>;
   probeNodeAgents(nodeId: string): Promise<AgentCapability[]>;
@@ -538,7 +521,6 @@ export interface SkiffApi extends MemberConnectorApi, CloudExecutionApi, DeviceT
   dismissNotification?(id: string): Promise<UserNotification>;
   /** Reserve an upload scope without adding an unused shell to history. */
   prepareSession(botId: string, sessionId: string): Promise<Session>;
-  uploadCloudFile(file: File, context: AttachmentContext & {session_id:string}): Promise<LocalFileRef>;
   uploadAttachment(file: File, context?: AttachmentContext): Promise<Attachment>;
   deleteAttachment(id: string): Promise<void>;
   attachmentContent(id: string, signal?: AbortSignal): Promise<Blob>;

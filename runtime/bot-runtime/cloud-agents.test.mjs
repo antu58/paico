@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, writeFile, readFile, rm, realpath, symlink, link, trunc
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { argumentsFor } from "./external-cli.mjs";
-import { agyOmittedThinking, agySession, agyUnified, agyAuthWatcher, agentEnv, agentConfiguration, resolveAgent, probe, redactor, probeCloudAgents, parseAgyQuota, agentLocation, cachedAgyFamilies } from "./cloud-agents.mjs";
+import { agyOmittedThinking, agySession, agyUnified, agyAuthWatcher, agentEnv, agentConfiguration, resolveAgent, probe, redactor, agyQuota, parseAgyQuota, agentLocation, cachedAgyFamilies } from "./cloud-agents.mjs";
 
 test("Agy unified credentials require a trusted regular pair and an exactly empty marker",async t=>{
   const home=await realpath(await mkdtemp(join(tmpdir(),"paico-pair-")));
@@ -94,92 +94,6 @@ test("proxy secrets include credentialed URLs and their encoded and decoded pass
   }finally{await rm(home,{recursive:true,force:true})}
 });
 
-test("external probe discovery, shared quota windows, cache and explicit rescan",async()=>{
-  const root=await realpath(await mkdtemp(join(tmpdir(),"skiff-cloud-agents-")));
-  const home=join(root,"home"),bin=join(root,"bin"),local=join(home,".local","bin"),npm=join(home,".npm-global","bin");
-  const old={...process.env};
-  const wallClock=Date.now;
-  let offset=0;
-  Date.now=()=>wallClock()+offset;
-  const put=async(path,content,mode=0o600)=>{await mkdir(dirname(path),{recursive:true});await writeFile(path,content,{mode})};
-  const executable=(base,name,content)=>put(join(base,name),"#!/bin/sh\n"+content,0o700);
-  const status=scan=>scan.probes.map(p=>[p.engine,p.status]);
-  const token="fixture-private-token";
-  try{
-    Object.assign(process.env,{CLOUD_AGENTS_DIR:root,PATH:"/bin",BOT_RUNTIME_SECRET:"fixture-runtime-secret"});
-    for(const key of ["OPENAI_API_KEY","ANTHROPIC_API_KEY","ANTHROPIC_AUTH_TOKEN","GEMINI_API_KEY","GOOGLE_API_KEY","ZCODE_API_KEY"])delete process.env[key];
-    await mkdir(home,{recursive:true});
-    await executable(npm,"agy",`case "$1" in
---version) echo "agy 1.5.25";;
-models) echo m >> "$HOME/models-count"; printf 'gemini-pro-high\\tGemini Pro (High) (default)\\ngemini-pro-LOW\\tGemini Pro (low)\\nclaude-fixture-max\\tClaude Fixture (MAX)\\ngemini-pro-orchestrator-high\\tOrchestrator (High)\\ngpt-fixture\\tGPT Test\\n/secret/path\\tBad\\ngpt-leak\\t${token}\\n';;
-usage) echo u >> "$HOME/usage-count"; printf 'Gemini Models\\tWeekly Limit Remaining\\t75%%\\t2099-01-01T00:00:00Z\\nClaude and GPT models\\tFive Hour Limit Remaining\\t80%%\\t1970-01-01T00:00:00Z\\nGemini Models\\tFive Hour Limit Remaining\\t10%%\\t2000-01-01T00:00:00Z\\n';;
-esac
-`);
-    await put(join(home,".gemini","antigravity-cli","antigravity-oauth-token"),token);
-    await put(join(home,".gemini","settings.json"),JSON.stringify({model:"gpt-fixture",thinking:"high"}));
-    await put(join(home,".gemini","antigravity-cli","settings.json"),JSON.stringify({model:{name:"gemini-pro-high",effort:"low"}}));
-    const first=await probeCloudAgents(true);
-    assert.deepEqual(status(first),[["agy","available"]]);
-    const agy=first.probes[0];
-    assert.equal(agy.default_model,"gemini-pro");
-    assert.equal(agy.default_thinking,"high");
-    assert.deepEqual(agy.models.find(m=>m.id==="gemini-pro"),{id:"gemini-pro",name:"Gemini Pro",is_default:true,supported_thinking_levels:["low","high"],default_thinking:"high"});
-    assert.deepEqual(agy.models.find(m=>m.id==="claude-fixture"),{id:"claude-fixture",name:"Claude Fixture",is_default:false,supported_thinking_levels:["max"],default_thinking:"max"});
-    assert.deepEqual(agy.models.find(m=>m.id==="gemini-pro-orchestrator-high"),{id:"gemini-pro-orchestrator-high",name:"Orchestrator (High)",is_default:false,supported_thinking_levels:[],default_thinking:""});
-    assert.deepEqual(agy.models.find(m=>m.id==="gpt-fixture").supported_thinking_levels,["low","medium","high","xhigh","max"]);
-    const location=await agentLocation(),{files}=await agentConfiguration("agy",location);
-    const families=cachedAgyFamilies(join(npm,"agy"),location,files,process.env);
-    assert.ok(families);
-    const omitted=agyOmittedThinking({agent:agy,rawAgyFamilies:families,entry:{default_thinking:"low"}});
-    assert.deepEqual(omitted["gemini-pro"],{chat:"high",exec:"low"});
-    assert.deepEqual(omitted["gpt-fixture"],{chat:"",exec:""});
-    assert.deepEqual(omitted["gemini-pro-orchestrator-high"],{chat:"",exec:""});
-    const flags=(model,thinking,cached=families)=>argumentsFor({engine:"agy",model,thinking},"","fixture","/workspace",cached).slice(4,-1);
-    for(const [model,thinking,raw,effort] of [
-      ["gemini-pro","high","gemini-pro-high","high"],
-      ["gemini-pro","low","gemini-pro-LOW","low"],
-      ["gemini-pro","","gemini-pro-high","high"],
-      ["gemini-pro-high","","gemini-pro-high","high"],
-      ["gemini-pro-high","high","gemini-pro-high","high"],
-      ["gemini-pro-high","low","gemini-pro-LOW","low"],
-      ["gemini-pro-high","medium","gemini-pro-high","high"],
-      ["claude-fixture","max","claude-fixture-max","max"],
-      ["gpt-fixture","","gpt-fixture",""],
-      ["gpt-fixture","medium","gpt-fixture","medium"],
-      ["gemini-pro-orchestrator-high","high","gemini-pro-orchestrator-high",""],
-    ])assert.deepEqual(flags(model,thinking),["--model",raw,...(effort?["--effort",effort]:[])]);
-    assert.deepEqual(flags("gemini-pro","high",null),["--model","gemini-pro","--effort","high"]);
-    assert.deepEqual(flags("gemini-pro-high","",null),["--model","gemini-pro-high","--effort","high"]);
-    assert.equal(first.quotas.codex,undefined); // A private session fixture must be ignored.
-    assert.equal(first.quotas.agy.scope,"shared");
-    assert.deepEqual(first.quotas.agy.windows.map(w=>[w.group,w.name,w.used_percent]),[["Gemini Models","7天窗口",25],["Claude and GPT models","5小时窗口",20]]);
-    assert.equal(first.quotas.agy.windows[1].resets_at,undefined);
-    const serialized=JSON.stringify(first);
-    for(const sensitive of [root,token,"/secret/path","/data/cloud-agents",process.env.BOT_RUNTIME_SECRET])assert.ok(!serialized.includes(sensitive),sensitive);
-    assert.deepEqual(await probeCloudAgents(),first);
-    assert.equal(await readFile(join(home,"models-count"),"utf8"),"m\n");
-    const second=await probeCloudAgents(true);
-    assert.deepEqual(status(second),status(first));
-    assert.equal(await readFile(join(home,"models-count"),"utf8"),"m\nm\n");
-    assert.equal(await readFile(join(home,"usage-count"),"utf8"),"u\nu\n");
-    // An ordinary refresh after one minute reuses the five-minute model
-    // cache, but a credential fingerprint change refreshes it immediately.
-    offset+=61000;
-    await probeCloudAgents();
-    assert.equal(await readFile(join(home,"models-count"),"utf8"),"m\nm\n");
-    assert.equal(await readFile(join(home,"usage-count"),"utf8"),"u\nu\nu\n");
-    await put(join(home,".gemini","antigravity-cli","antigravity-oauth-token"),"refreshed-token");
-    offset+=61000;
-    await probeCloudAgents();
-    assert.equal(await readFile(join(home,"models-count"),"utf8"),"m\nm\nm\n");
-  }finally{
-    Date.now=wallClock;
-    for(const key of Object.keys(process.env))if(!Object.hasOwn(old,key))delete process.env[key];
-    Object.assign(process.env,old);
-    await rm(root,{recursive:true,force:true});
-  }
-});
-
 test("probes receive proxy variables but never expose credentials in metadata or failures",async()=>{
   const root=await realpath(await mkdtemp(join(tmpdir(),"skiff-proxy-probe-")));
   const home=join(root,"home"),bin=join(root,"bin"),old={...process.env};
@@ -203,12 +117,14 @@ test("probes receive proxy variables but never expose credentials in metadata or
       'usage) printf "%s\\tWeekly Limit Remaining\\t80%%\\t2099-01-01T00:00:00Z\\n" "$HTTP_PROXY";;',
       'esac'
     ].join("\n"));
-    const scan=await probeCloudAgents(true);
-    assert.equal(scan.probes[0].available,true);
-    assert.equal(scan.probes[0].available,true);
+    const location=await agentLocation(process.env);
+    const config=await agentConfiguration("agy",location,process.env);
+    const agy=await probe("agy",location,true,config,config.secrets,process.env);
+    const scan={probes:[agy.p],quotas:{agy:await agyQuota(agy.executable,location,agy.clean,process.env)}};
+    assert.equal(agy.p.available,true);
     assert.ok(scan.probes[0].models.some(m=>m.id==="gpt-fixture"));
     assert.equal(scan.probes[0].models.find(m=>m.id==="gpt-proxy").name,"gpt-proxy");
-    assert.equal(scan.quotas.agy,undefined);
+    assert.equal(scan.quotas.agy,null);
     for(const sensitive of [proxy,https,"ops:topsecret","topsecret","ops:1.2.3","1.2.3"])
       assert.ok(!JSON.stringify(scan).includes(sensitive));
   }finally{

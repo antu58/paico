@@ -125,7 +125,6 @@ func TestNodeAgentWorkerDefaults(t *testing.T) {
 	exec(ctx, db, "INSERT INTO project_nodes VALUES($1,$2,$3)", user, project, node)
 	seedTestHost(ctx, db, user)
 	exec(ctx, db, "INSERT INTO bots(host_node_id,user_id,id,name,avatar_file_id,avatar_filename) VALUES('fixture-host',$1,$2,'Bot','file','avatar.webp')", user, bot)
-	exec(ctx, db, "INSERT INTO project_bots(user_id,project_id,bot_id) VALUES($1,$2,$3)", user, project, bot)
 	if !exists(ctx, db, `SELECT FROM (`+botSelect+`) b WHERE id=$2 AND NOT (to_jsonb(b) ?| ARRAY['project_id','group_id','role_kind','model','thinking','worker_model','worker_thinking','default_node_id','default_engine','is_protected'])`, user, bot) {
 		t.Fatal("new bot must inherit the node's engine")
 	}
@@ -137,16 +136,12 @@ func TestNodeAgentWorkerDefaults(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := ws.WriteJSON(protocol.Message{Type: "register", NodeVersion: currentTestNode, UserID: user, NodeID: nodeID, Name: "Test desktop", Engines: engines, DetectedEngines: func() *[]string {
+		if err := ws.WriteJSON(protocol.Message{Type: "register", HostProtocol: 1, NodeVersion: currentTestNode, UserID: user, NodeID: nodeID, Name: "Test desktop", Engines: engines, DetectedEngines: func() *[]string {
 			return &engines
 		}(), Capabilities: &protocol.DeviceCapabilities{DeviceType: "desktop", SupportsAgents: true, MCPCapabilities: json.RawMessage(`[]`)}}); err != nil {
 			t.Fatal(err)
 		}
-		_ = ws.SetReadDeadline(time.Now().Add(5 * time.Second))
-		var m protocol.Message
-		if err := ws.ReadJSON(&m); err != nil || m.Type != "registered" {
-			t.Fatalf("WS register %+v %v", m, err)
-		}
+		readHostRegistration(t, ws)
 		return ws
 	}
 	connect := func(engines ...string) *websocket.Conn { return connectAt(server.URL, node, engines...) }

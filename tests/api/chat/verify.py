@@ -85,18 +85,21 @@ def smoke(api, case):
         return row['id']
 
     try:
-        bot = created('/bots', {'name': f.tag, 'persona': '仅回答本轮合成问题，不操作设备、项目或外发。'})
+        if not api.host:
+            raise Blocked('请指定专用 PAICO_E2E_HOST')
+        bot = created('/bots', {'host_node_id': api.host, 'name': f.tag, 'persona': '仅回答本轮合成问题，不操作设备、项目或外发。'})
         path = '/bots/' + bot
         cleanup.append(path)
-        choice = api.call('PATCH', path, {'chat': api.target})
-        require(choice['chat'] == api.target and choice['name'] == f.tag, '临时派派模型不匹配')
         question = '只回复 ' + marker
         if case == 'web':
             source = 'https://www.rfc-editor.org/rfc/rfc9457.txt'
             question = (f'请用联网工具读取 IETF 公开原文 {source}，只返回文中第一个 JSON 示例的 detail 原文和该来源网址。'
                         '不能联网时只回复无法联网，不要凭记忆作答。')
         if case == 'memory':
-            api.post(path + '/memory', {'content': '合成验收代号为 ' + marker + '。'})
+            seed = created(path + '/sessions', {'title': f.tag})
+            f.sessions[seed] = bot
+            cleanup.append('/sessions/' + seed)
+            f.chat(seed, '请长期记住：合成验收代号为 ' + marker + '。')
             require(marker in f.memory(bot), '记忆未提交')
             question = '我的合成验收代号是什么？只回复代号。'
         if case == 'skill':
@@ -190,9 +193,8 @@ def main(args):
         return 2
     try:
         api, engine = connect()
-        with api.preferences(engine):
-            print('PASS: check 命中 1 条；指定渠道、主体一致、普通权限及模型目录')
-            smoke(api, args[0])
+        print('PASS: 指定渠道、主体一致与普通权限')
+        smoke(api, args[0])
         return 0
     except Blocked as error:
         print('BLOCKED:', error)

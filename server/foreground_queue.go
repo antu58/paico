@@ -15,24 +15,19 @@ import (
 // and dependency rules. Only the foreground dispatcher consumes other inputs.
 const foregroundOwned = "coalesce(m.queue_input->'source'->>'kind','') NOT IN ('collaboration','business_event','schedule')"
 const foregroundRunnable = foregroundOwned + " AND m.status='queued' AND NOT (m.queue_input ? 'canceling')"
-const noForegroundQueue = ` AND NOT EXISTS (SELECT 1 FROM session_messages m WHERE m.session_id=s.id AND ` + foregroundRunnable + `)`
 const sessionInactiveStatus = `CASE WHEN EXISTS(SELECT 1 FROM workers w WHERE w.user_id=bot_sessions.user_id AND w.session_id=bot_sessions.id AND w.status IN ` + collaborationActive + `)
 	OR EXISTS(SELECT 1 FROM task_cards c WHERE c.to_kind='pai' AND c.user_id=bot_sessions.user_id AND ((c.origin_session_id=bot_sessions.id AND c.need_callback) OR c.target_session_id=bot_sessions.id) AND c.status IN ('pending','running'))
 	THEN 'running' ELSE 'idle' END`
 
 type foregroundJob struct {
-	host                                                                      *hostTurn
-	p                                                                         actor
-	bot, session, turn, messageID, name, persona, message, prompt, externalID string
-	target                                                                    cloudChatTarget
-	engineErr                                                                 error
-	options                                                                   input
-	pendingProposal, replay                                                   bool
-	images                                                                    []chatImage
-	attachments                                                               []attachmentMetadata
+	host                                   *hostTurn
+	p                                      actor
+	bot, session, turn, messageID, message string
+	options                                input
+	replay                                 bool
+	attachments                            []attachmentMetadata
 	// Bound attachments are read again after the claim, not copied into the
 	// queue payload. Only object metadata is durable in PostgreSQL.
-	readBound           bool
 	expectedAttachments int
 }
 
@@ -42,9 +37,7 @@ func foregroundOptions(i input) input {
 	o := input{}
 	if i.yes("execute") {
 		o["execute"] = mustJSON(true)
-		if account := i.executionAccount(); account != "" {
-			o["account_id"] = jsonString(account)
-		}
+		require(i["account_id"] == nil, 400, "invalid execution account")
 		for _, key := range []string{"node_id", "engine", "model", "thinking"} {
 			if v := configString(i, key); v != "" {
 				o[key] = jsonString(v)
@@ -74,7 +67,7 @@ func (a *app) chatAccepted(ctx context.Context, q querier, j *foregroundJob) map
 
 func (a *app) plainChat(w http.ResponseWriter, r *http.Request) {
 	p, ctx, bot := who(r), r.Context(), safeID(r.PathValue("id"))
-	i := readInput(w, r)
+	i := chatBody(w, r)
 	var message, delivery string
 	if raw, ok := i["message"]; ok {
 		require(json.Unmarshal(raw, &message) == nil, 400, "invalid message")
@@ -112,6 +105,12 @@ func (a *app) plainChat(w http.ResponseWriter, r *http.Request) {
 	if explicitQueue {
 		require(delivery == "queue" && clientMessageID != "", 400, "invalid queue intent")
 		intent = "enqueue"
+	}
+	var edits []canvasEdit
+	if raw := i["canvas_states"]; raw != nil {
+		require(j.session != "" && newSessionID == "" && clientMessageID != "" && !i.yes("execute") && i["quoted_message_id"] == nil && strings.TrimSpace(message) != "", 422, "ordinary chat required")
+		edits = parseCanvasBatch(raw)
+		j.options["canvas_states"] = mustJSON(edits)
 	}
 	receipt := intentReceipt{user: p.UserID, bot: bot, scope: "chat", key: clientMessageID, fingerprint: chatIntentHash(message, intent, attachmentIDs, j.options, localFiles)}
 	if len(localFiles) > 0 {
@@ -205,12 +204,22 @@ func (a *app) plainChat(w http.ResponseWriter, r *http.Request) {
 		} else {
 			require(!i.yes("execute"), 403, "owner workbench conversation required")
 		}
+		if len(edits) != 0 {
+			require(workbench, 403, "owner workbench conversation required")
+			acks := make([]canvasAck, len(edits))
+			states := make([]input, len(edits))
+			for n, edit := range edits {
+				acks[n] = a.applyCanvas(ctx, t, p, j.session, edit)
+				states[n] = input{"message_id": jsonString(edit.Message), "version": mustJSON(edit.Version), "state": edit.State}
+			}
+			j.options["canvas_ack"] = mustJSON(acks)
+			j.options["canvas_states"] = mustJSON(states)
+		}
 		queued = delivery == "queue" && (active || explicitQueue || exists(ctx, t, "SELECT FROM session_messages m WHERE session_id=$1 AND "+foregroundRunnable, j.session))
 		selected := a.bindChatAttachments(ctx, t, p, bot, j.session, j.messageID, attachmentIDs)
 		for _, meta := range selected {
 			j.attachments = append(j.attachments, meta.attachmentMetadata)
 		}
-		j.readBound = true
 		j.expectedAttachments = len(selected)
 		preview := message
 		if strings.TrimSpace(preview) == "" {
@@ -248,50 +257,6 @@ func (a *app) plainChat(w http.ResponseWriter, r *http.Request) {
 	}
 	a.foregroundDispatcher().signal()
 	jsonOut(w, http.StatusAccepted, accepted)
-}
-
-func (j *foregroundJob) loadTarget(ctx context.Context, t *sql.Tx, a *app) {
-	j.target, j.engineErr = a.resolveCloudChatTarget(ctx, t, j.p.UserID, j.session)
-	j.externalID = j.target.ExternalSessionID
-	must(t.QueryRowContext(ctx, `SELECT name,persona,EXISTS(SELECT FROM decisions WHERE user_id=$1 AND session_id=$3 AND status='pending' AND payload_json->'proposal'<>'null'::jsonb) FROM bots WHERE user_id=$1 AND id=$2 AND deleted_at IS NULL AND deleting_at IS NULL`, j.p.UserID, j.bot, j.session).Scan(&j.name, &j.persona, &j.pendingProposal))
-}
-
-func (a *app) runForegroundJob(ctx context.Context, w http.ResponseWriter, j *foregroundJob) {
-	defer a.renewForegroundTurn(j.p.UserID, j.session, j.turn)()
-	defer a.foregroundDispatcher().signal()
-	defer a.collaborationDispatcher().signal()
-	defer a.imDispatcher().signal()
-	completed := false
-	defer func() {
-		if !completed {
-			a.finishPlainChat(j.p, j.session, j.turn, "", "", false, chatFailureReason(j.engineErr, ""))
-		}
-	}()
-	if j.readBound && a.runLegacyDeviceAdmission(ctx, j) {
-		completed = true
-		return
-	}
-	must(j.engineErr)
-	if j.readBound {
-		selected := a.boundChatAttachments(ctx, a.db, j.p.UserID, j.session, j.messageID)
-		require(len(selected) == j.expectedAttachments, 409, "原附件正在删除，请完成排队消息删除")
-		j.prompt, j.images, j.attachments = a.materializeChatAttachments(ctx, j.message, selected)
-	}
-	localFiles := parseLocalFiles(j.options)
-	j.prompt = appendLocalFilesPrompt(j.prompt, localFiles)
-	if source := j.options["source"]; source != nil {
-		j.prompt = a.forwardedTaskPrompt(ctx, j.p.UserID, j.bot, j.session, j.prompt, source)
-	} else if len(j.attachments)+len(localFiles) == 0 && !j.pendingProposal {
-		if handled, result := a.executionTurn(ctx, j.p, j.bot, j.session, j.turn, j.message, j.options, j.host); handled {
-			completed = true
-			if w != nil {
-				jsonOut(w, 200, result)
-			}
-			return
-		}
-	}
-	completed = true
-	a.runPlainChatModel(w, ctx, j.p, j.bot, j.session, j.turn, j.messageID, j.name, j.persona, j.prompt, j.target, j.externalID, j.images, j.attachments)
 }
 
 func (a *app) runBackgroundForeground(ctx context.Context, j *foregroundJob) {
@@ -364,7 +329,7 @@ func (d *foregroundDispatcher) claimAccount(ctx context.Context, user string) (j
 		if !locked {
 			return
 		}
-		j := &foregroundJob{p: actor{UserID: user}, turn: id(), readBound: true}
+		j := &foregroundJob{p: actor{UserID: user}, turn: id()}
 		var options []byte
 		err := t.QueryRowContext(ctx, `SELECT s.id,s.bot_id,u.subject,m.id,m.content,m.attachment_count,m.queue_input`+d.app.foregroundReady()+foregroundAccountFree+
 			` AND s.user_id=$1 ORDER BY m.created_at,m.id LIMIT 1 FOR UPDATE OF s,m`, user).
@@ -380,12 +345,6 @@ func (d *foregroundDispatcher) claimAccount(ctx context.Context, user string) (j
 		return nil
 	}
 	return
-}
-
-func (j *foregroundJob) claim(ctx context.Context, t *sql.Tx) {
-	changed(ctx, t, `UPDATE bot_sessions SET status='running',active_turn_id=$3,active_turn_expires_at=clock_timestamp()+interval '90 seconds',chat_engine=COALESCE(chat_engine,$4),updated_at=now()
-		WHERE user_id=$1 AND id=$2 AND active_turn_id IS NULL`, j.p.UserID, j.session, j.turn, j.target.Engine)
-	changed(ctx, t, `UPDATE session_messages SET status='sent',turn_id=$3,error='' WHERE session_id=$1 AND id=$2 AND status='queued'`, j.session, j.messageID, j.turn)
 }
 
 func (d *foregroundDispatcher) run(ctx context.Context) {
@@ -425,19 +384,4 @@ func (d *foregroundDispatcher) run(ctx context.Context) {
 		}()
 	}
 	<-ctx.Done()
-}
-
-func (a *app) boundChatAttachments(ctx context.Context, q *sql.DB, user, session, messageID string) []chatAttachment {
-	rows, err := q.QueryContext(ctx, `SELECT `+attachmentColumns+` FROM session_attachments WHERE user_id=$1 AND session_id=$2 AND message_id=$3 ORDER BY created_at,id`, user, session, messageID)
-	must(err)
-	defer rows.Close()
-	var selected []chatAttachment
-	for rows.Next() {
-		meta, err := scanAttachment(rows)
-		must(err)
-		require(!meta.Deleting, 409, "附件正在删除")
-		selected = append(selected, meta)
-	}
-	must(rows.Err())
-	return selected
 }

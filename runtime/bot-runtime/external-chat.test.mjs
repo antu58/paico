@@ -432,9 +432,8 @@ if(process.argv.at(-1).includes("wait fixture")){
   await denied("missing marker");assert.ok(!await exists(session));
   await put(session,"");await put(join(profile,".gemini/settings.json"),"");
   // Explicit refresh rotates the staged login and saves raw effort variants.
-  const refresh=await fetch(url+"/internal/user-cli/probe",{method:"POST",headers:{Authorization:"Bearer "+secret},body:JSON.stringify({user_id:"0".repeat(32),engine:"agy",validate:"true"})});
-  assert.equal(refresh.status,200);
-  await refresh.json();
+  const {personalAgent}=await import("./user-cli.mjs");
+  await personalAgent("0".repeat(32),"agy",{PATH:process.env.PATH,CLOUD_AGENTS_DIR:base,SKIFF_USER_CLI_HOMES_DIR:profiles},true);
   const res=await chat("paired");assert.equal(res.status,200);
   assert.equal((await res.json()).text,"Authentication required is a string. [redacted] [redacted]");
   const dir=join(workspace,user,"bots",bot,"rpc",sha("paired"));

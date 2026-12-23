@@ -13,7 +13,7 @@ export type ChatFileDevice = { node_id?: string; device_name: string };
 export type PickedImage = { name: string; mime_type: string; bytes: Uint8Array };
 export type ChatFileSelection<Image> = { local_files: LocalFileRef[]; images: Image[]; skipped: boolean; image_limit: boolean };
 
-export const maxChatFileSelection = 15; // up to 10 references and 5 cloud attachments
+export const maxChatFileSelection = 15; // up to 10 references and 5 image attachments
 const maxImageBytes = 20 * 1024 * 1024;
 const maxBatchImageBytes = 40 * 1024 * 1024;
 const controls = /\p{Cc}/u;
@@ -56,7 +56,7 @@ function imageMimeType(header: Buffer) {
 type PathMetadata = ReturnType<typeof inspectPath>;
 
 // Folders and non-image extensions never open a file descriptor. Candidates
-// get a signature check so a renamed document cannot become a cloud upload.
+// get a signature check so a renamed document cannot become an image attachment.
 function inspectImage(meta: PathMetadata, includeBytes: boolean, remaining: number) {
   if (meta.is_directory || ![meta.name, meta.path].some(name => imageExtensions.has(extname(name).toLowerCase()))) return undefined;
   const fd = openSync(meta.path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0) | (constants.O_NOFOLLOW ?? 0));

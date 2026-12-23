@@ -7,7 +7,6 @@ import math
 import os
 import secrets
 import time
-from contextlib import contextmanager
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import urlencode, urlsplit
@@ -15,7 +14,6 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 ROOT = Path(__file__).resolve().parents[2]
 API = '/api/v1'
-ACCOUNT = re.compile(r'key_[a-f0-9]{32}|oauth_(?:openai-codex|anthropic|github-copilot|kimi-coding|xai|openrouter|google)')
 ACTIVE = {'queued', 'running', 'waiting_user'}
 
 
@@ -52,7 +50,8 @@ def external(name):
 
 def validate_options():
     engine = os.getenv('PAICO_E2E_ENGINE')
-    require(engine in (None, 'agy') or ACCOUNT.fullmatch(engine), '模型账号参数无效')
+    require(engine in (None, 'agy', 'claude', 'codex', 'gemini'), '宿主引擎参数无效')
+    require(bool(engine) == bool(os.getenv('PAICO_E2E_MODEL')), '请同时指定引擎和模型')
     timeout = int(os.getenv('PAICO_E2E_TIMEOUT', '180'))
     require(1 <= timeout <= 3600, '超时参数无效')
     base = os.getenv('PAICO_E2E_BASE_URL', '').rstrip('/')
@@ -72,7 +71,9 @@ class Client:
     def __init__(self, base, pat, timeout):
         self.base, self.pat, self.timeout = base, pat, timeout
         self.opener = build_opener(NoRedirect())
-        self.target = None
+        self.host = os.getenv('PAICO_E2E_HOST', '')
+        engine = os.getenv('PAICO_E2E_ENGINE')
+        self.target = {'engine': engine, 'model': os.getenv('PAICO_E2E_MODEL')} if engine else None
         self.expires = 0
 
     @classmethod
@@ -147,31 +148,6 @@ class Client:
     def delete(self, path):
         self.call('DELETE', path, expected=(204, 404))
 
-    @contextmanager
-    def preferences(self, engine):
-        # Set the target only on disposable Pais, never on the owner's defaults.
-        model = os.getenv('PAICO_E2E_MODEL')
-        self.target = None
-        if engine or model:
-            view = self.get('/cloud/agents')
-            old = view.get('chat') or {}
-            account = 'oauth_google' if engine == 'agy' else engine or old.get('account_id')
-            selected = next((x for x in view['accounts'] if x['id'] == account), None)
-            if not account or not selected or selected['status'] != 'ready' or not ACCOUNT.fullmatch(account):
-                raise Blocked('请在管理台确认所选服务提供商已就绪')
-            models = self.get('/cloud/agents?account_id=' + account)['models']
-            if not model and account == old.get('account_id'):
-                model = old.get('model')
-            model = model or selected.get('model') or (models[0]['id'] if len(models) == 1 else None)
-            if not model or not any(x['id'] == model for x in models):
-                raise Blocked('请明确指定可用的 PAICO_E2E_MODEL')
-            self.target = {'account_id': account, 'model': model}
-        try:
-            yield
-        finally:
-            self.target = None
-
-
 class Fixture:
     def __init__(self, api):
         self.api = api
@@ -198,14 +174,13 @@ class Fixture:
 
     def bot(self, suffix='A'):
         name = self.tag + suffix
+        if not self.api.host:
+            raise Blocked('请指定独占、已就绪的 PAICO_E2E_HOST')
         self.unconfirmed.add(name)
-        data = self.api.post('/bots', {'name': name, 'persona':
-                             '隔离测试派派。只做指定测试，设备仅用云电脑，不改文件或配置。'}, 201)
+        data = self.api.post('/bots', {'host_node_id': self.api.host, 'name': name, 'persona':
+                             '隔离测试派派。只做指定测试，设备仅用本宿主，不改文件或配置。'}, 201)
         self.bots.add(data['id'])
         self.unconfirmed.remove(name)
-        if self.api.target:
-            row = self.api.call('PATCH', '/bots/' + data['id'], {'chat': self.api.target})
-            require(row.get('chat') == self.api.target, '临时派派模型回读不一致')
         return data['id']
 
     def session(self, bot):
@@ -259,7 +234,7 @@ class Fixture:
             self.sent.add(mid)
             sessions = self.api.get(f'/bots/{self.sessions[sid]}/sessions')['items']
             row = next((s for s in sessions if s['id'] == sid), {})
-            require(row.get('chat_engine') == self.api.target['account_id']
+            require(row.get('chat_engine') == self.api.target['engine']
                     and row.get('chat_model') == self.api.target['model'], '会话实际模型与指定目标不符')
         return reply
 

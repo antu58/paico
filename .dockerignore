@@ -10,6 +10,7 @@ ops/.runs/
 **/*.log
 
 **/secrets
+!server/secrets/store.go
 **/*.key
 **/*.pem
 **/*.p8

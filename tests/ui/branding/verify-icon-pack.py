@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Verify the v3.0 M3 pack and all direct client icon imports, read-only.
+"""Verify the v4 jelly pack and all direct client icon imports, read-only.
 
-Usage: python3 tests/run.py ui/branding/verify-icon-pack.py /path/to/skiff-app-icon-final [--apk app.apk]
+Usage: python3 tests/run.py ui/branding/verify-icon-pack.py /path/to/paico-icons [--apk app.apk]
 """
 import argparse
 import importlib.util
@@ -37,12 +37,15 @@ def main():
     args = parser.parse_args()
     pack = args.pack.resolve()
     manifest = json.loads((pack / "manifest.json").read_text(encoding="utf-8"))
-    icons.require(manifest["version"] == "3.0.0", "Expected v3.0.0 delivery pack")
+    icons.require(manifest["version"] == "4.0.0", "Expected v4.0.0 delivery pack")
     for name in manifest["files"]:
         icons.read_source(pack, manifest, name)
     print(f"{len(manifest['files'])} manifest entries verified (SHA-256 and bytes)", flush=True)
 
     subprocess.run(["node", str(ROOT / "apps/desktop/scripts/sync-icons.cjs"), str(pack), "--verify-only"], check=True)
+    for suffix, size in (("", 18), ("@2x", 36)):
+        name = f"tray/trayTemplate{suffix}.png"
+        icons.verify_rgba(icons.read_source(pack, manifest, name), size, "template", name)
     android_command = ["python3", str(ANDROID), str(pack), "--verify-only"]
     for apk in args.apk:
         android_command.extend(["--apk", str(apk)])

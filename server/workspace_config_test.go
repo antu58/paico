@@ -41,18 +41,6 @@ func (f *collaborationFixture) nextWorkspaceTurn() {
 	workspaceCapability(f, f.sender, originOwner, "direct", false)
 }
 
-func TestManagedProfileBrandPreservesCustomPersona(t *testing.T) {
-	custom := "\n我曾是轻舟成员。用户提供的旧人设不应被改写。\n"
-	old := profileStart + "当前权威名称：\"旧名称\"\n" + profileEnd + custom
-	got := profileSoul("艾拉", "默认派派", old)
-	if !strings.HasPrefix(got, profileStart) || strings.Count(got, profileStart) != 1 || !strings.Contains(got, "PaiCo Pai.") || !strings.Contains(got, `Name: "艾拉"`) || !strings.Contains(got, `Bio: "默认派派"`) || !strings.HasSuffix(got, profileEnd+custom) {
-		t.Fatal(got)
-	}
-	if again := profileSoul("艾拉", "默认派派", got); again != got {
-		t.Fatal("managed profile should be idempotent")
-	}
-}
-
 func TestWorkspaceProfileProjectionAndNotice(t *testing.T) {
 	f := newCollaborationFixture(t)
 	a, bot := f.a, f.bots[0]
@@ -329,9 +317,6 @@ func TestWorkspaceDeviceSessionAndProjectControls(t *testing.T) {
 	f.fact("SELECT 1 FROM node_agents WHERE id=$1 AND NOT enabled AND NOT ready", codex)
 	f.fact("SELECT 1 FROM agent_nodes WHERE user_id=$1 AND id='desk' AND default_worker_engine IS NULL", p.UserID)
 	f.nextWorkspaceTurn()
-	exec(f.ctx, db, "INSERT INTO project_bots(user_id,project_id,bot_id) VALUES($1,$2,$3)", p.UserID, f.project, f.bots[0])
-	f.tool(f.sender, "update_project", map[string]any{"code": f.code, "relation_description": "自己的职责"}, 200)
-	f.tool(f.sender, "update_project", map[string]any{"code": f.code, "relation_description": "illegal", "bot_id": f.bots[1]}, 403)
 	for _, bad := range []string{strings.Repeat("字", 201), "two\nlines", "password=private"} {
 		workspaceHTTP(t, f, f.a.projectNodes, "PATCH", f.project, "desk", string(mustJSON(map[string]string{"relation_description": bad})), 400)
 	}

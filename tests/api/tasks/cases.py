@@ -8,10 +8,10 @@ from api.common import Blocked, require, uid
 
 
 def launch(f, sid, goal):
-    f.send(sid, '为此事新建一条独立任务，只派一次给云电脑（cloud），需要回执，'
+    f.send(sid, '为此事新建一条独立任务，只派一次给本宿主，需要回执，'
                 '收到结果后向我汇报并结项。不改文件，不创建项目。' + goal)
     rows = f.until(lambda: f.workers(sid), '没有实际派工')
-    require(len(rows) == 1 and rows[0]['node_id'] == 'cloud', '重复派工或设备不符')
+    require(len(rows) == 1 and rows[0]['node_id'] == f.api.host, '重复派工或设备不符')
     w = rows[0]
     require(any(t['id'] == w['task_id'] and any(a['id'] == w['id'] and
                 a['activity_type'] == 'device_run' for a in t['activities'])
@@ -89,7 +89,7 @@ def relay(f):
     a, sid = f.pair()
     b = f.bot('B')
     f.send(sid, f'新建一项独立任务，委派给派派 {f.tag}B（ID {b}），要求回执。'
-                '由对方派给云电脑只读计算 137×91；对方收到设备回执后将数字加 7 回给你，'
+                '由对方派给本宿主只读计算 137×91；对方收到设备回执后将数字加 7 回给你，'
                 '你再加 3 汇报给我并结项。不建项目、不改文件。')
 
     def delegated():
@@ -98,7 +98,7 @@ def relay(f):
                      and r['from_bot_id'] == a and r['status'] == 'completed'), None)
     link = f.until(delegated, '协作未完成')
     workers = f.workers(link['target_session_id'])
-    require(len(workers) == 1 and workers[0]['bot_id'] == b and workers[0]['node_id'] == 'cloud'
+    require(len(workers) == 1 and workers[0]['bot_id'] == b and workers[0]['node_id'] == f.api.host
             and '12467' in f.terminal(workers[0])['log_summary'] and len(receipts(f, workers[0])) == 1,
             '接力设备结果缺失')
     require(link['expect_reply'] and '12474' in link['result_summary'] and not f.workers(sid),
@@ -113,7 +113,7 @@ def offline_device(f):
 
 
 def failures(f):
-    """离线 409；云端 exit 1 的执行与原卡均 failed 并保留退出码"""
+    """离线 409；设备 exit 1 的执行与原卡均 failed 并保留退出码"""
     bot, sid = f.pair()
     offline = offline_device(f)
     if offline:
@@ -186,13 +186,13 @@ def receipt_handoff(f):
     """设备回执结项后同轮按派派名称和 project_id 新开协作，无需主人追发或处理 403"""
     a, sid = f.pair()
     b = f.bot('B')
-    project = f.api.post('/projects', {'name': f.tag, 'bot_ids': [a, b]}, 201)['id']
+    project = f.api.post('/projects', {'name': f.tag}, 201)['id']
     f.projects.add(project)
-    mid = f.send(sid, '只派一次云电脑（cloud）只读计算 47×53，需要回执。收到设备回执后先结项原任务，'
+    mid = f.send(sid, '只派一次本宿主只读计算 47×53，需要回执。收到设备回执后先结项原任务，'
                  f'再在该轮用 cards.send 给 pai:{f.tag}B 发一张无需回执的协作卡同步结果，'
                  f'传 project_id={project}，不传任务编号，由卡片新建任务。发完直接向我汇报结果。')['message_id']
     w = f.until(lambda: f.workers(sid), '没有实际派工')[0]
-    require(w['node_id'] == 'cloud' and '2491' in f.terminal(w)['log_summary'], '设备结果不符')
+    require(w['node_id'] == f.api.host and '2491' in f.terminal(w)['log_summary'], '设备结果不符')
     f.settled(w)
 
     def handoff():
@@ -227,13 +227,13 @@ def receipt_handoff(f):
 
 
 def project_handoff(f):
-    """非成员收到项目背景，无需关联即可新建项目子任务并派设备"""
+    """接单派派按任务获取项目背景、独立创建项目子任务并派设备"""
     a, sid = f.pair()
     b, mark = f.bot('B'), uid()[:8]
-    p = f.api.post('/projects', {'name': f.tag, 'description': '校验批次：' + mark, 'bot_ids': [a]}, 201)
+    p = f.api.post('/projects', {'name': f.tag, 'description': '校验批次：' + mark}, 201)
     f.projects.add(p['id'])
     f.send(sid, f'用 project_code={p["code"]} 向 pai:{f.tag}B 发协作卡并要求回执，不转述项目资料。'
-                '要求对方从随卡项目简介读取校验批次，在该项目新建一条自己的子任务，派云电脑只读计算'
+                '要求对方从随卡项目简介读取校验批次，在该项目新建一条自己的子任务，派本宿主只读计算'
                 ' 71×37，完成后回传批次和乘积。不修改项目或关联。')
 
     def completed():
@@ -241,16 +241,15 @@ def project_handoff(f):
         return next((r for r in rows if r['origin_session_id'] == sid and r['to_bot_id'] == b
                      and r['project_id'] == p['id'] and r['status'] == 'completed'), None)
 
-    card = f.until(completed, '非成员协作未完成')
+    card = f.until(completed, '跨派派协作未完成')
     target = card['target_session_id']
     workers = f.workers(target)
     require(all(v not in card[k] for v in (mark, '2627') for k in ('title', 'request_body'))
             and mark in card['result_summary'] and '2627' in card['result_summary'], '未独立获得项目背景或回执不符')
-    require(len(workers) == 1 and workers[0]['node_id'] == 'cloud'
+    require(len(workers) == 1 and workers[0]['node_id'] == f.api.host
             and workers[0]['project_id'] == p['id'] and '2627' in f.terminal(workers[0])['log_summary']
             and any(t['id'] == workers[0]['task_id'] != card['task_id'] and t['project_id'] == p['id']
-                    and t['bot_id'] == b for t in f.tasks(target)), '非成员未独立建项目子任务并派设备')
-    require(b not in f.api.get('/projects/' + p['id'])['bot_ids'], '临时协作改变成员关系')
+                    and t['bot_id'] == b for t in f.tasks(target)), '接单派派未独立建项目子任务并派设备')
     header = f.evidence('handoff_description_sha256', [card['id']], optional=True)
     if header:
         require(header == [sha256(('校验批次：' + mark).encode()).hexdigest()], '随卡项目背景不符')

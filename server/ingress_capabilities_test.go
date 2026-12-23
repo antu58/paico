@@ -94,7 +94,10 @@ func TestRestrictedCollaborationProjection(t *testing.T) {
 				}
 			}
 			f.tool(f.sender, "list_collaborations", nil, 403)
-			if len(f.send(token, target, nil, 202)["in_flight"].([]any)) != 2 {
+			if len(f.send(token, target, nil, 202)["in_flight"].([]any)) != 0 {
+				t.Fatal("projectless response included unrelated tasks")
+			}
+			if len(f.tool(token, "list_collaborations", map[string]any{"direction": "sent", "active_only": true}, 200)["items"].([]any)) != 3 {
 				t.Fatal("internal view lost")
 			}
 			f.claim() // earlier private task
@@ -244,7 +247,6 @@ func TestPrivateIMSecretGuard(t *testing.T) {
 			case "failed":
 				f.tool(f.sender, "use_action", map[string]any{"action": "secrets.save", "input": map[string]string{"value": value}}, 400)
 			}
-			f.a.finishSourceGuard(f.ctx, c, f.sender, true)
 			f.fact(`SELECT FROM task_cards j JOIN admissions a ON a.id=j.grant_ref WHERE j.id=$1 AND j.description=$2 AND a.scope_json->>'goal'=$2`, c.IngressID, goal)
 			if scenario != "mismatch" && !f.a.sourceTags(f.ctx, f.a.db, c.Actor.UserID).contains(f.a.sourceKey(c.Actor.UserID), value) {
 				t.Fatal("missing source protection")
@@ -338,8 +340,9 @@ func TestIngressMemoryAndSecretGrants(t *testing.T) {
 				callback(in.Token, "use_action", save, 409)
 			}
 			callback(in.Token, "use_action", export, map[bool]int{true: 200, false: 403}[canWrite])
-			if bytes.Contains(callback(in.Token, "read_memory_index", map[string]any{}, 403), []byte(`"projects"`)) {
-				t.Error("project focus leaked to ingress")
+			callback(in.Token, "read_memory_index", map[string]any{}, 403)
+			for _, action := range []string{"skills.list", "mcp_servers.list"} {
+				callback(in.Token, "use_action", map[string]any{"action": action, "input": map[string]any{}}, 403)
 			}
 			callback(in.Token, "use_action", map[string]any{"action": "projects.list", "input": map[string]any{}}, 403)
 			callback(in.Token, "save_memory", map[string]any{"note": "测试偏好为简明摘要"}, 403)

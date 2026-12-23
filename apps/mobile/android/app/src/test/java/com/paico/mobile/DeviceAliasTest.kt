@@ -64,7 +64,8 @@ class DeviceAliasTest {
         val route = repo.conversationMessages(session.id).last().execution_route!!
         assertEquals("Office Mac", route.options!!.single { it.id == mac.node_id }.name)
 
-        val cloud = state.nodes.single { it.isCloud }
+        endpoint.request("/api/v1/nodes/register-device", "POST", json("node_id" to "managed", "device_type" to "cloud"))
+        val cloud = repo.load().nodes.single { it.isCloud }
         assertEquals("Cloud alias", repo.renameNode(cloud, "Cloud alias"))
         val mobile = state.nodes.single { it.device_type == "ios" }
         assertEquals("Phone alias", repo.renameNode(mobile, "Phone alias"))

@@ -30,6 +30,14 @@ class AuditClosureTest {
         assertEquals(session, Conversation.from(session.wire()))
     }
 
+    @Test fun retiredCardDoesNotCreatePendingWork() {
+        val message = Message.from(json("id" to "old", "role" to "assistant",
+            "question_card" to json("kind" to "retired", "task_id" to "t", "activity_id" to "old")))
+        assertFalse(message.isPendingCard)
+        assertFalse(Conversation("s", "bot").pendingConfirmation(message))
+        assertTrue(runCatching { message.decisionFields("retired", json()) }.isFailure)
+    }
+
     @Test fun itemRemainsActionableAfterFollowupAndAllHistoricalCardsStayClosed() {
         val message = Message("assistant", "Decision", "item",
             QuestionCard("item-decision", "Decision", "", "", emptyList(), task_id = "i", activity_id = "item", version = 1))
@@ -46,7 +54,7 @@ class AuditClosureTest {
         assertTrue(routeSession.copy(status = "running").pendingConfirmation(current))
     }
 
-    @Test fun canceledExecutionAndRelationUseExactWireContracts() = runBlocking {
+    @Test fun canceledExecutionAndApprovalUseExactWireContracts() = runBlocking {
         val fixture = Fixture()
         val repo = Repository(fixture, "test")
         val session = repo.createConversation("bot-1")
@@ -55,11 +63,31 @@ class AuditClosureTest {
         repo.cancelExecution(session.id, route)
         assertEquals(Call("/api/v1/sessions/${session.id}/execution", "POST", json("confirm" to false, "task_id" to route.decisionTaskId, "activity_id" to route.id)), fixture.calls.last())
         assertEquals("canceled", repo.conversationMessages(session.id).first { it.execution_route != null }.card_status)
-        val relation = repo.conversationMessages("s-5").first()
-        repo.confirmProjectRelation("s-5", relation, "skip")
-        assertEquals(Call("/api/v1/sessions/s-5/project-relation", "POST",
-            json("proposal_id" to "proposal-preview", "choice" to "skip", "task_id" to relation.decisionTaskId, "activity_id" to relation.id)), fixture.calls.last())
-        assertEquals("canceled", repo.conversationMessages("s-5").first().card_status)
+        val approval = repo.conversationMessages("s-5").first()
+        repo.answerApproval("s-5", approval, "deny")
+        assertEquals(Call("/api/v1/sessions/s-5/approvals/check-files", "POST",
+            json("decision" to "deny", "task_id" to approval.decisionTaskId, "activity_id" to approval.id)), fixture.calls.last())
+        assertEquals("denied", repo.conversationMessages("s-5").first().card_status)
+    }
+
+    @Test fun projectAndGroupWritesContainOnlyProjectData() = runBlocking {
+        val fixture = Fixture()
+        val repo = Repository(fixture, "test")
+        val project = Project("", "Handbook", "Intro", context_note = "Shared")
+        val id = repo.saveProject(project)
+        val body = json("name" to "Handbook", "description" to "Intro", "context_note" to "Shared", "group_id" to null)
+        assertEquals(Call("/api/v1/projects", "POST", body), fixture.calls.last())
+        val group = repo.saveGroup(Group("", "Docs", project_ids = listOf(id)))
+        val fields = json("name" to "Docs", "description" to "", "context_note" to "")
+        assertEquals(Call("/api/v1/project-groups", "POST",
+            fields.deepCopy().apply { add("project_ids", gson.toJsonTree(listOf(id))) }), fixture.calls.last())
+        repo.saveGroup(repo.groupDetail(group).copy(context_note = "Notes"))
+        fields.addProperty("context_note", "Notes")
+        assertEquals(Call("/api/v1/project-groups/$group", "PATCH", fields), fixture.calls.last())
+        repo.saveProject(repo.projectDetail(id).copy(name = "Guide"))
+        body.addProperty("name", "Guide")
+        body.addProperty("group_id", group)
+        assertEquals(Call("/api/v1/projects/$id", "PATCH", body), fixture.calls.last())
     }
 
     @Test fun routeConflictCanSelectAnotherDeviceWithoutPostingTaskAgain() = runBlocking {
@@ -70,9 +98,9 @@ class AuditClosureTest {
         val conflict = repo.confirmExecution(session.id, repo.conversationMessages(session.id).last(), ExecutionConfirmation("demo-no-cli"))!!
         assertEquals("agent_unavailable", conflict.status)
         assertNull(conflict.engine)
-        assertTrue(conflict.options.orEmpty().any { it.id == "cloud" && it.online })
+        assertTrue(conflict.options.orEmpty().any { it.id == "demo-mac" && it.online })
         val previousSize = repo.conversationMessages(session.id).size
-        assertNull(repo.confirmExecution(session.id, repo.conversationMessages(session.id).last(), ExecutionConfirmation("cloud")))
+        assertNull(repo.confirmExecution(session.id, repo.conversationMessages(session.id).last(), ExecutionConfirmation("demo-mac")))
         val history = repo.conversationMessages(session.id)
         assertEquals(1, history.count { it.role == "user" })
         assertEquals("Stable original task", history.first().text)

@@ -85,10 +85,6 @@ final class RemoteWorkspaceRepository: WorkspaceRepository {
         return response.session
     }
 
-    func cloud(_ state: AppState) -> any CloudClient {
-        return state.repository
-    }
-
     // MARK: - Files and avatars
 
     func discardFiles(_ state: AppState, sessionID: String) {}
@@ -99,10 +95,6 @@ final class RemoteWorkspaceRepository: WorkspaceRepository {
 
     func uploadTarget(_ state: AppState, id: String) async throws -> String {
         return try await state.repository.updateUploadTarget(id)
-    }
-
-    func uploadCloudFile(_ state: AppState, bytes: Data, name: String, size: Int64, sessionID: String, botID: String, uploadID: String) async throws -> DeviceFileRef {
-        return try await state.repository.uploadCloudFile(data: bytes, filename: name, botID: botID, sessionID: sessionID, clientUploadID: uploadID)
     }
 
     func sendFile(_ state: AppState, url: URL, computer: Node, name: String, size: Int64, uploadID: String) async throws -> DeviceFileRef {
@@ -367,11 +359,6 @@ final class RemoteWorkspaceRepository: WorkspaceRepository {
         try await state.repository.answerWorkspaceAction(sessionID: sessionID, message: message, proposalID: action.proposal_id, choice: choice)
     }
 
-    func answerRelation(_ state: AppState, sessionID: String, proposal: RelationProposal, choice: String, fields: [String: Any]) async throws {
-        do { try await state.repository.change(state.sessionPath(sessionID, suffix: "/project-relation"), "POST", fields) }
-        catch { try? await state.reload(sessionIDs: [sessionID]); throw error }
-    }
-
     func cancelCollaboration(_ state: AppState, collaboration: BotCollaboration) async throws {
         try await state.repository.change(state.path("collaborations", collaboration.id) + "/cancel", "POST", [:])
         try await state.reload()
@@ -434,26 +421,23 @@ final class RemoteWorkspaceRepository: WorkspaceRepository {
         try await state.repository.deleteBotAsync(bot.id)
     }
 
-    func createProject(_ state: AppState, name: String, description: String, context: String, groupID: String?, relations: [MemberRelation]) async throws {
-        var fields: [String: Any] = ["name": name, "description": description, "context_note": context, "member_relations": relations.map(\.fields)]
+    func createProject(_ state: AppState, name: String, description: String, context: String, groupID: String?) async throws {
+        var fields: [String: Any] = ["name": name, "description": description, "context_note": context]
         if let groupID { fields["group_id"] = groupID }
         let _: Project = try await state.repository.write(state.path("projects"), "POST", fields)
     }
 
-    func createGroup(_ state: AppState, name: String, description: String, projects: [String], context: String, relations: [MemberRelation]) async throws {
-        let _: GroupRecord = try await state.repository.write(state.path("project-groups"), "POST", ["name": name, "description": description, "context_note": context, "project_ids": projects, "member_relations": relations.map(\.fields)])
+    func createGroup(_ state: AppState, name: String, description: String, projects: [String], context: String) async throws {
+        let _: GroupRecord = try await state.repository.write(state.path("project-groups"), "POST", ["name": name, "description": description, "context_note": context, "project_ids": projects])
     }
 
-    func saveGroup(_ state: AppState, group: GroupRecord, baseline: GroupRecord?, old: GroupRecord, relations: [MemberRelation]) async throws {
+    func saveGroup(_ state: AppState, group: GroupRecord, baseline: GroupRecord?, old: GroupRecord) async throws {
         let original = baseline ?? old
-        let removed = Set(original.direct_bot_ids ?? []).subtracting(relations.map(\.bot_id))
-        let changed = relations.filter { relation in
-            !((original.members ?? []).contains { $0.bot_id == relation.bot_id && $0.direct != false && $0.relation_description == relation.relation_description })
-        }
-        var fields: [String: Any] = ["member_relations": changed.map(\.fields), "unlink_bot_ids": Array(removed)]
+        var fields: [String: Any] = [:]
         if original.name != group.name { fields["name"] = group.name }
         if original.description != group.description { fields["description"] = group.description }
         if original.context_note != group.context_note { fields["context_note"] = group.context_note ?? "" }
+        guard !fields.isEmpty else { return }
         try await state.repository.change(state.path("project-groups", group.id), "PATCH", fields)
     }
 
@@ -461,17 +445,14 @@ final class RemoteWorkspaceRepository: WorkspaceRepository {
         try await state.repository.change(state.path("project-groups", group.id), "DELETE")
     }
 
-    func saveProject(_ state: AppState, project: Project, baseline: Project?, old: Project, relations: [MemberRelation]) async throws {
+    func saveProject(_ state: AppState, project: Project, baseline: Project?, old: Project) async throws {
         let original = baseline ?? old
-        let removed = Set(original.bot_ids).subtracting(relations.map(\.bot_id))
-        let changed = relations.filter { relation in
-            !((original.members ?? []).contains { $0.bot_id == relation.bot_id && $0.relation_description == relation.relation_description })
-        }
-        var fields: [String: Any] = ["member_relations": changed.map(\.fields), "unlink_bot_ids": Array(removed)]
+        var fields: [String: Any] = [:]
         if original.name != project.name { fields["name"] = project.name }
         if original.description != project.description { fields["description"] = project.description }
         if original.context_note != project.context_note { fields["context_note"] = project.context_note ?? "" }
         if original.group_id != project.group_id { fields["group_id"] = (project.group_id as Any?) ?? NSNull() }
+        guard !fields.isEmpty else { return }
         try await state.repository.change(state.path("projects", project.id), "PATCH", fields)
     }
 

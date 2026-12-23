@@ -177,13 +177,15 @@ func TestNodeTelemetryHeartbeatAndWorkspace(t *testing.T) {
 			t.Fatal(err)
 		}
 		_ = ws.SetReadDeadline(time.Now().Add(5 * time.Second))
-		err = ws.WriteJSON(protocol.Message{Type: "register", UserID: user, NodeID: nid, Name: typ, OSVersion: osVersion, Engines: engines, Capabilities: &protocol.DeviceCapabilities{DeviceType: typ, SupportsAgents: len(engines) > 0, MCPCapabilities: json.RawMessage(`[]`)}, Metrics: metrics, AgentQuotas: quotas})
-		if err != nil {
-			t.Fatal(err)
+		registration := protocol.Message{Type: "register", UserID: user, NodeID: nid, Name: typ, OSVersion: osVersion, Engines: engines, Capabilities: &protocol.DeviceCapabilities{DeviceType: typ, SupportsAgents: len(engines) > 0, MCPCapabilities: json.RawMessage(`[]`)}, Metrics: metrics, AgentQuotas: quotas}
+		if typ == "desktop" {
+			registration.HostProtocol = 1
 		}
-		var m protocol.Message
-		if err = ws.ReadJSON(&m); err != nil || m.Type != "registered" {
-			t.Fatalf("registration: %+v %v", m, err)
+		must(ws.WriteJSON(registration))
+		if typ == "desktop" {
+			readHostRegistration(t, ws)
+		} else if readAgentProbeFrame(t, ws).Type != "registered" {
+			t.Fatal("mobile registration failed")
 		}
 		return ws
 	}

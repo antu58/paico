@@ -207,7 +207,7 @@ async function run() {
           await mainEmpty("no-members");
 
           // Project/group detail sections stay compact rather than expanding the drawer.
-          await patch({projects:[{project_id:"empty-project",code:"P-001",name:"Empty project",description:"",bot_ids:[],node_ids:[]}],groups:[{group_id:"empty-group",code:"PG-001",name:"Empty group",description:"",project_ids:[],direct_bot_ids:[]}]});
+          await patch({projects:[{project_id:"empty-project",code:"P-001",name:"Empty project",description:"",node_ids:[]}],groups:[{group_id:"empty-group",code:"PG-001",name:"Empty group",description:"",project_ids:[]}]});
           await openLibrary("项目","Projects");
           for(const [name,card] of [["project-detail","Empty project"],["group-detail","Empty group"]]) {
             await loc(".project-card").filter({hasText:card}).click();

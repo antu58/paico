@@ -91,6 +91,12 @@ const server=http.createServer(async(req,res)=>{
   }
   if(path===v.memory.path){reads++;return send({...v.memory.body,content:"Private fixture 713 / "+reads});}
   if(req.method==="PATCH" && path===v.bot.path){
+    if(JSON.parse(body).avatar){
+      assert.deepEqual(Object.keys(JSON.parse(body)),["avatar"]);
+      if(mode==="photo-rejected")return send({code:"INVALID_INPUT"},400);
+      state.bots[0].avatar=JSON.parse(body).avatar;
+      return send(state.bots[0]);
+    }
     patches.push([JSON.parse(body),req.headers["x-pai-host-epoch"],req.headers["x-pai-host-revision"]]);
     state.bots[0]=structuredClone(v.choose_chat.body);
     return send(v.choose_chat.body);
@@ -126,7 +132,7 @@ async function audit(origin,electron) {
   page.on("request",request=>{
     const path=new URL(request.url()).pathname;
     if(path===v.create_first.path)attempts++;
-    if(/\/(cloud|chat-resources|token-usage|providers|cloud-storage)(\/|$)/.test(path))errors.push(path);
+    if(/\/(cloud|chat-resources|token-usage|providers|cloud-storage|cloud-providers)(\/|$)/.test(path))errors.push(path);
   });
   page.on("pageerror",e=>{console.error(e.message);errors.push(e.message);});
   await page.route("**/*",route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
@@ -140,7 +146,7 @@ async function audit(origin,electron) {
     console.log("verified",name);
   };
   await page.addInitScript(({electron})=>{
-    if(location.protocol!=="http:")return;
+    if(window!==window.top || location.protocol!=="http:")return;
     const auth={token:"synthetic",email:"test@example.test",expiresAt:Date.now()+3600000,loginId:"fixture"};
     sessionStorage.setItem("skiff.auth.session",JSON.stringify(auth));
     const dark=location.hash.includes("dark");
@@ -261,8 +267,17 @@ async function audit(origin,electron) {
       assert.equal(await page.getByText("已更新",{exact:true}).count(),0);
       await page.getByText("已启用 Codex",{exact:true}).waitFor({state:"detached"});
       await shot("electron-first");
+      await page.locator(".host-step .member-avatar-button").click();
+      const camera=page.frameLocator(".pai-avatar-modal iframe");
+      await camera.locator('[data-style="6"]').click();
+      await camera.locator("#capture").click();
+      await camera.locator("#save").click();
+      await visible(".host-step [data-avatar-mode=photo]");
+      assert.equal(posts.length,0);
+      await shot("electron-first-avatar");
       mode="success";await name();await visible(".host-chat-heading .pai-origin");
-      assert.deepEqual(posts,[v.create_first.request]);
+      assert.match(posts[0].avatar,/^jelly:1:6068DE:6:-3300:-1600:iVBOR/);
+      assert.deepEqual(posts,[{...v.create_first.request,avatar:posts[0].avatar}]);
       switchTo("managed");state.nodes.push({...desk,agent_probes:[]});
       await go(true);
       await button("Skip and use Pai remotely").waitFor();
@@ -330,6 +345,24 @@ async function audit(origin,electron) {
     await visible(".host-profile");
     assert.equal(reads,0);
     await verifyChoice();
+    await page.locator(".member-avatar-button").click();
+    const camera=page.frameLocator(".pai-avatar-modal iframe");
+    await camera.locator("#hex").fill("#BF814A");
+    await camera.locator('[data-style="4"]').click();
+    await camera.locator("#capture").click();
+    mode="photo-rejected";
+    await camera.locator("#save").click();
+    await page.getByText("头像保存失败，请重试。").waitFor();
+    assert.equal(await page.locator(".member-avatar-button [data-avatar-mode=photo]").count(),0);
+    await camera.locator("#still").waitFor();
+    await shot("web-avatar-retry");
+    mode="success";
+    await camera.locator("#save").click();
+    await visible(".member-avatar-button [data-avatar-mode=photo]");
+    assert.match(state.bots[0].avatar,/^jelly:1:BF814A:4:-3300:-1600:iVBOR/);
+    await shot("web-avatar-readback");
+    state.bots[0].avatar="mascot:design";emit("bot.updated");
+    await visible('.member-avatar-button [data-avatar-id="mascot:design"]');
     await button("长期记忆").click();await visible(".pai-memory");await shot("web-memory");
     const count=reads;
     emit("bot.memory.changed");

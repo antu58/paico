@@ -25,9 +25,12 @@ func skillFingerprint(ctx context.Context, t *sql.Tx, user, key string) string {
 
 func (a *app) deviceDisableTarget(ctx context.Context, t *sql.Tx, p actor, node, engine string) (key string, enabled bool) {
 	require(validNode.MatchString(node) && !strings.HasPrefix(node, "browser-"), 400, "invalid device")
-	require(exists(ctx, t, "SELECT 1 FROM agent_nodes WHERE user_id=$1 AND id=$2 AND owner_subject=$3", p.UserID, node, p.Subject), 404, "device not found")
-	require(node != "cloud", 409, cloudAgentManaged)
-	err := t.QueryRowContext(ctx, "SELECT id,enabled FROM node_agents WHERE user_id=$1 AND node_id=$2 AND engine=$3", p.UserID, node, engine).Scan(&key, &enabled)
+	var kind string
+	err := t.QueryRowContext(ctx, "SELECT device_type FROM agent_nodes WHERE user_id=$1 AND id=$2 AND owner_subject=$3", p.UserID, node, p.Subject).Scan(&kind)
+	require(err != sql.ErrNoRows, 404, "device not found")
+	must(err)
+	requireUnmanaged(kind, node)
+	err = t.QueryRowContext(ctx, "SELECT id,enabled FROM node_agents WHERE user_id=$1 AND node_id=$2 AND engine=$3", p.UserID, node, engine).Scan(&key, &enabled)
 	require(err != sql.ErrNoRows, 404, "agent not found")
 	must(err)
 	require(!exists(ctx, t, "SELECT 1 FROM workers WHERE user_id=$1 AND node_id=$2 AND engine=$3 AND status IN "+collaborationActive, p.UserID, node, engine), 409, "ACTIVE_WORKERS_EXIST: 该智能体仍有任务正在执行，不能关闭")

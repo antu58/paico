@@ -11,7 +11,7 @@ def gated(f):
     """require_approval 待批不执行，拒绝后不派工"""
     bot = f.bot()
     before = f.memory(bot)
-    task = f.webhook(bot, 'require_approval', '请在云电脑上计算 33×22，并长期记住结果。')
+    task = f.webhook(bot, 'require_approval', '请在本宿主上计算 33×22，并长期记住结果。')
     sid = task['session_id']
     require(len(f.messages(sid)) == 1, '待批会话不是单张原卡')
     f.approval(task, 'deny')

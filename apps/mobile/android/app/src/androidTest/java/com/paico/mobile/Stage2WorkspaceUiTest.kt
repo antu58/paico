@@ -15,7 +15,8 @@ import java.util.UUID
 
 @RunWith(AndroidJUnit4::class)
 class Stage2WorkspaceUiTest {
-    @get:Rule val compose = createAndroidComposeRule<MainActivity>()
+    @get:Rule(order = 0) val storage = TemporaryStorageRule()
+    @get:Rule(order = 1) val compose = createAndroidComposeRule<MainActivity>()
 
     private fun openPreview(): AppModel {
         val model = ViewModelProvider(compose.activity)[AppModel::class.java]
@@ -32,13 +33,13 @@ class Stage2WorkspaceUiTest {
         compose.waitUntil(10_000) { !model.busy && predicate() }
     }
 
-    @Test fun independentMembersRecentSessionsDetailsAndProjectRelation() {
+    @Test fun independentMembersRecentSessionsAndDetails() {
         val model = openPreview()
         compose.onNodeWithText("To-do").assertDoesNotExist()
         compose.onAllNodesWithText("Project lead").onFirst().assertIsDisplayed()
-        compose.onAllNodesWithText("Plans work and reviews delivery").onFirst().assertIsDisplayed()
-        compose.onAllNodesWithContentDescription("Expand conversations").onFirst().performClick()
-        compose.onNodeWithText("Mobile planning").assertExists()
+        compose.onNodeWithTag("member-row-bot-1").assertHasNoClickAction()
+        compose.onNodeWithContentDescription("Expand conversations").assertDoesNotExist()
+        compose.onNodeWithTag("member-list").performScrollToNode(hasText("Requirements review"))
         compose.onNodeWithText("Archived design").assertDoesNotExist()
         compose.onNodeWithText("Requirements review").performClick()
         ready(model) { model.selection.conversation == "s-2" }
@@ -55,18 +56,15 @@ class Stage2WorkspaceUiTest {
         compose.openChatMemberDetails()
         compose.onNodeWithTag("member-details").assertIsDisplayed()
         compose.onNodeWithText("Conversations").assertIsSelected()
+        compose.onNode(hasText("Mobile planning") and hasAnyAncestor(hasTestTag("member-details"))).performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Archived design").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Info").performClick()
-        compose.onNodeWithTag("add-member-skills").performScrollTo().assertExists()
+        compose.onNodeWithTag("member-profile-summary").assertTextEquals("Plans work and reviews delivery").assertIsDisplayed()
+        compose.onNodeWithTag("add-member-skills").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("MEMORY.md").assertDoesNotExist()
         compose.onNodeWithText("SOUL.md").assertDoesNotExist()
-        compose.onNodeWithText("Owns delivery planning").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("P-003").assertDoesNotExist()
         compose.closeChatMemberDetails()
-        compose.runOnIdle { model.openChat("bot-2", "s-5") }
-        ready(model) { model.selection.conversation == "s-5" }
-        compose.onNodeWithText("Link existing project").assertIsDisplayed().performClick()
-        ready(model) { model.workspace.bots.single { it.id == "bot-2" }.project_relations.any { it.code == "P-002" } }
-        compose.onNode(hasText("Link existing project") and hasClickAction()).assertDoesNotExist()
         compose.runOnIdle { model.changeAppearance(Appearance.light) }
     }
 
@@ -83,7 +81,7 @@ class Stage2WorkspaceUiTest {
             assertEquals(member.id, model.activeSessionDraft!!.key.botId)
             assertTrue(model.book.sessions.none { it.botId == member.id })
             assertFalse(member.protected)
-            assertTrue(member.project_relations.isEmpty())
+            assertTrue(model.workspace.activeTaskRows.none { it.bot_id == member.id })
         }
         compose.onNodeWithText("Start a conversation").assertIsDisplayed()
     }
@@ -95,29 +93,25 @@ class Stage2WorkspaceUiTest {
         compose.onNodeWithText("PG-001").assertIsDisplayed()
         compose.onNodeWithText("P-003").assertDoesNotExist()
         compose.onNodeWithText("PG-001").performClick()
-        compose.onNodeWithText("P-003").performScrollTo().performClick()
-        compose.onNodeWithText("P-003").assertIsDisplayed()
+        compose.onNodeWithText("PaiCo").performScrollTo().performClick()
+        compose.onNodeWithTag("project-detail-code").assertIsDisplayed().assertTextEquals("P-003")
         compose.onNodeWithTag("project-info-tab").performClick()
-        compose.onNodeWithText("Link Pais").performScrollTo().assertIsDisplayed()
-        captureUxScreenshot("project-link-pais-en-dark")
+        compose.onNodeWithText("Link Pais").assertDoesNotExist()
+        captureUxScreenshot("project-details-en-dark")
         compose.onNodeWithText("Edit shared information").performScrollTo().performClick()
         compose.onNode(hasText("Shared information") and hasSetTextAction()).performTextReplacement("# Shared reference\n- Test note")
         compose.onNodeWithText("Save").performClick()
         ready(model) { model.workspace.projects.single { it.id == "p-1" }.context_note.contains("Test note") }
         compose.onAllNodesWithText("Shared reference", substring = true).onFirst().performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("Owns delivery planning").performScrollTo().assertIsDisplayed()
-        compose.onAllNodesWithContentDescription("Manage relationship").onFirst().performScrollTo().performClick()
-        compose.onNodeWithText("Edit relationship").performClick()
-        compose.onNodeWithText("Relationship description").performTextReplacement("Updated responsibility")
-        compose.onNodeWithText("Save").performClick()
-        ready(model) { model.workspace.projects.single { it.id == "p-1" }.members.any { it.relation_description == "Updated responsibility" } }
+        compose.onNodeWithTag("project-device-relation-demo-mac").performScrollTo().assertIsDisplayed()
         assertEquals("P-003", model.workspace.projects.single { it.id == "p-1" }.code)
         compose.runOnIdle { model.changeAppearance(Appearance.light) }
     }
 
     @Test fun pickerMenuAttachmentOnlySendImagePreviewCancelAndDeleteReleaseSpace() {
         val model = openPreview()
-        val baseline = model.workspace.nodes.single { it.isCloud }.storage_used_bytes!!
+        compose.runOnIdle { model.changeUploadTarget("demo-mac") }
+        ready(model) { model.workspace.defaultUploadNodeId == "demo-mac" }
         compose.runOnIdle { model.openNewConversation("bot-3") }
         ready(model) { model.selection.bot == "bot-3" && model.selection.conversation.isNotBlank() }
         compose.onNodeWithContentDescription("Add attachments").assertIsDisplayed().performClick()
@@ -151,7 +145,7 @@ class Stage2WorkspaceUiTest {
                 throw failure
             }
             ready(model) { model.drafts(session).singleOrNull()?.attachment?.kind == "image" &&
-                model.workspace.nodes.single { it.isCloud }.storage_used_bytes == baseline + jpeg.length() + note.length() }
+                model.drafts(session).single().attachment?.size_bytes == jpeg.length() }
             compose.onNodeWithContentDescription("Send").assertIsEnabled().performClick()
             ready(model) { model.book.sessions.single { it.id == session }.messages.any { it.attachments.isNotEmpty() } }
             compose.onNodeWithContentDescription("Preview image photo.png").assertIsDisplayed().performClick()
@@ -160,7 +154,7 @@ class Stage2WorkspaceUiTest {
             compose.onNodeWithTag("session-delete-$session").performScrollTo().performClick()
             compose.onNodeWithText("Conversation attachments will also be deleted.", substring = true).assertIsDisplayed()
             compose.onNodeWithText("Delete").performClick()
-            ready(model) { model.book.sessions.none { it.id == session } && model.workspace.nodes.single { it.isCloud }.storage_used_bytes == baseline + note.length() }
+            ready(model) { model.book.sessions.none { it.id == session } }
             assertTrue(model.drafts(session).isEmpty())
         } finally { folder.deleteRecursively() }
     }

@@ -46,21 +46,21 @@ def reveal(f, row, value):
 
 
 def secure(f):
-    """高安全：API 建密钥授权，对话只传代号，云挂载哈希一致且无明文"""
+    """高安全：API 建密钥授权，对话只传代号，设备挂载哈希一致且无明文"""
     bot, sid = f.pair()
     value = canary()
     row = create(f, bot, value)
     other = f.bot('B')
-    f.api.post(f'/bots/{other}/workers', {'task': '只读校验', 'node_id': 'cloud',
+    f.api.post(f'/bots/{other}/workers', {'task': '只读校验', 'node_id': f.api.host,
                'secret_refs': [row['handle']]}, 403)
-    ack = f.send(sid, f'新建独立任务，派给云电脑并仅挂载代号 {f.tag}，要求回执。'
+    ack = f.send(sid, f'新建独立任务，派给本宿主并仅挂载代号 {f.tag}，要求回执。'
                  f'只计算环境变量 {TARGET} 原值的 SHA-256（不加换行），只汇报十六进制摘要，'
                  '不要显示、复制或存储原值。收到回执后汇报摘要并结项。')
     opaque(ack, value)
     w = f.until(lambda: f.workers(sid), '未派发挂载任务')[0]
     result = f.terminal(w)
     digest = hashlib.sha256(value.encode()).hexdigest()
-    require(w['node_id'] == 'cloud' and digest in result['log_summary'].lower(), '云挂载摘要不一致')
+    require(w['node_id'] == f.api.host and digest in result['log_summary'].lower(), '设备挂载摘要不一致')
     f.settled(w)
     f.until(lambda: any(m['role'] == 'assistant' and digest in m['content'].lower()
                         for m in f.messages(sid)), '摘要未回原会话')
@@ -117,7 +117,7 @@ def handoff(f):
     f.api.call('POST', path + '/reveal', {}, (404,))
     require(not any(s['id'] == row['id'] or s['handle'] == f.tag for s in f.api.get('/secrets')),
             '删除后元信息残留')
-    f.api.post(f'/bots/{bot}/workers', {'task': '只读校验', 'node_id': 'cloud',
+    f.api.post(f'/bots/{bot}/workers', {'task': '只读校验', 'node_id': f.api.host,
                'secret_refs': [f.tag]}, 403)
     audit(f, bot, sid, first, second)
 
@@ -130,7 +130,7 @@ def revoked(f):
     updated = f.api.call('PATCH', '/secrets/' + row['id'],
                          {'if_updated_at': row['updated_at'], 'authorized_bot_ids': []})
     require(updated['authorized_bot_ids'] == [] and updated['enabled'], '未单独撤销授权')
-    f.api.post(f'/bots/{bot}/workers', {'task': '只读校验', 'node_id': 'cloud',
+    f.api.post(f'/bots/{bot}/workers', {'task': '只读校验', 'node_id': f.api.host,
                'secret_refs': [f.tag]}, 403)
     require(not any(w['bot_id'] == bot for w in f.api.get('/workers')) and not f.bot_tasks(bot),
             '撤权后仍创建任务或作业')

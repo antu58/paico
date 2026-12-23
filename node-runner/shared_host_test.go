@@ -3,8 +3,6 @@ package main
 import (
 	"bufio"
 	"context"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -65,37 +63,6 @@ func TestSharedSandboxCancellationLetsSupervisorReap(t *testing.T) {
 	}
 }
 
-func TestSharedHostHealth(t *testing.T) {
-	h := &sharedHostHealth{}
-	status := func(path string) int {
-		w := httptest.NewRecorder()
-		h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
-		return w.Code
-	}
-	if got := status("/healthz"); got != http.StatusServiceUnavailable {
-		t.Fatalf("before authenticated refresh: %d", got)
-	}
-	now := time.Now()
-	h.markReady(now)
-	if got := status("/healthz"); got != http.StatusOK {
-		t.Fatalf("after refresh: %d", got)
-	}
-	if h.ready(now.Add(sharedHealthFreshness)) {
-		t.Fatal("stalled refresh must expire readiness")
-	}
-	if got := status("/"); got != http.StatusNotFound {
-		t.Fatalf("unexpected route: %d", got)
-	}
-	h.markUnavailable()
-	if got := status("/healthz"); got != http.StatusServiceUnavailable {
-		t.Fatalf("failed refresh: %d", got)
-	}
-	h.markReady(time.Now())
-	if got := status("/healthz"); got != http.StatusOK {
-		t.Fatalf("recovered refresh: %d", got)
-	}
-}
-
 func TestSharedRouterMemory(t *testing.T) {
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -136,7 +103,7 @@ func TestSharedRouterMemory(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.StateDir = filepath.Join(root, "jobs", "second", "state")
-	_, ctx, err := routerContext(c)
+	_, ctx, err := routerContextFor(c, false)
 	if err != nil || !strings.Contains(ctx, "deployment") {
 		t.Fatalf("new job lost memory: %v", err)
 	}

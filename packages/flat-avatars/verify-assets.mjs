@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-// Keep the separate Soft Agents suite, replicas and shader verified too.
+// Historical aliases and legacy PNG paths must keep working.
 import "../soft-avatars/verify-assets.mjs";
 
 const root = new URL("./", import.meta.url);
@@ -24,8 +24,25 @@ assert.equal(manifest.count, 26);
 assert.equal(avatars.length, manifest.count);
 assert.equal(exclusiveAvatar.exclusiveTo, "ella");
 assert.equal(manifest.paiScale, 1.18);
+assert.equal(manifest.headphoneScale, 1.12);
 const all = [exclusiveAvatar, ...avatars, ...retiredAvatars];
 assert.equal(new Set(all.map(a => a.id)).size, 32);
+const editor = read("../jelly-avatar/editor.html").toString();
+const presets = JSON.parse(editor.match(/^const presets=(.*);$/m)[1]);
+assert.equal(exclusiveAvatar.color, "#6068DE");
+assert.equal(new Set(all.map(a => a.color + a.ornament)).size, 32);
+assert.equal(new Set(all.map(a => files[a.png256].sha256)).size, 32);
+for (const a of all) {
+  assert(a.name && a.nameEn && /^#[0-9A-F]{6}$/.test(a.color));
+  assert(Number.isInteger(a.ornament) && a.ornament >= 0 && a.ornament <= 8);
+  assert.equal(a.color === exclusiveAvatar.color, a === exclusiveAvatar);
+  assert.deepEqual(presets["mascot:" + a.id], [a.color, a.ornament]);
+  const old = soft.avatars.find(v => v.id === a.id);
+  if (old) assert.equal(sha(read("../soft-avatars/" + old.png)), files[a.png256].sha256);
+}
+for (const [alias,id] of Object.entries(json("../soft-avatars/legacy-mapping.json").legacyToCanonical)) {
+  assert.deepEqual(presets[alias], presets[id]);
+}
 assert.deepEqual(all.filter(a => a.group === "pai").map(a => [a.index, a.id]), [
   [0,"ella"], [1,"product"], [2,"design"], [3,"development"], [4,"operations"], [5,"data"], [6,"content"], [8,"video"]
 ]);

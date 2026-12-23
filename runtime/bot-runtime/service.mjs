@@ -1,14 +1,4 @@
 import http from "node:http";
-import { LoginManager } from "./user-cli.mjs";
-import { DeviceToolManager } from "./device-tools.mjs";
-const userCLI = new LoginManager();
-const deviceTools=new DeviceToolManager(process.env,async user_id=>{
-  const res=await fetch(process.env.SKIFF_CALLBACK_URL+"/internal/v1/device-tools/updated",{
-    method:"POST",headers:{"Authorization":"Bearer "+secret,"Content-Type":"application/json"},
-    body:JSON.stringify({user_id}),signal:AbortSignal.timeout(5000),redirect:"error"
-  });
-  await res.body?.cancel();
-});
 import { mkdir, open, readdir, lstat, rm, rename, mkdtemp, cp, realpath } from "node:fs/promises";
 import { constants, unlinkSync, createReadStream, createWriteStream } from "node:fs";
 import { pipeline } from "node:stream/promises";
@@ -16,10 +6,8 @@ import { join, dirname, relative, basename } from "node:path";
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { validatedImages, promptBytes, maxMessageBody, maxChatBody } from "./attachments.mjs";
 import { readChecked, pinnedDirectory } from "./files.mjs";
-import { probeCloudAgents } from "./cloud-agents.mjs";
 import { EnvHttpProxyAgent, setGlobalDispatcher } from "undici";
 import { noProxy } from "./web/extension.mjs";
-import { testModel } from "./pi-rpc.mjs";
 import { usageReporter } from "./token-usage.mjs";
 import { chatStreamResponse } from "./chat-stream.mjs";
 import { externalChat, publishExternalHistory } from "./external-chat.mjs";
@@ -141,11 +129,6 @@ async function leaseQuota(userID,fn,signal=null){
   try{return await fn()}finally{await storageCall("release",{lease,user_id:userID})}
 }
 const sameFile=(a,b)=>a&&b&&a.dev===b.dev&&a.ino===b.ino&&b.isFile()&&b.nlink===1;
-async function fileGrowth(file,content) {
-  const info=await lstat(file).catch(err=>{if(err.code==="ENOENT")return null;throw err});
-  if(info&&(!info.isFile()||info.nlink!==1))throw new Error("Invalid runtime file");
-  return Math.max(0,Buffer.byteLength(content)-(info?.size||0));
-}
 async function runtimeRead(file,max=64*1024*1024){
   const info=await lstat(file);
   if(await realpath(file)!==file)throw new Error("Invalid runtime file path");
@@ -462,23 +445,10 @@ setInterval(()=>{
 const server=http.createServer(async(req,res)=>{
   if(req.method==="GET"&&req.url==="/healthz"){output(res,200,{ok:true,sessions:runningChats.size});return}
   if(!authorized(req)){output(res,401,{error:"unauthorized"});return}
-  if(req.url.startsWith("/internal/user-cli/")){
-    try{
-      const {body}=await readBody(req,16384,true);
-      const controller=new AbortController();
-      res.on("close",()=>{if(!res.writableEnded)controller.abort()});
-      if(req.method==="POST"&&req.url==="/internal/user-cli/test"){
-        output(res,200,await testModel(body,controller.signal));return;
-      }
-      if(req.method==="POST"&&req.url==="/internal/user-cli/device-tools")output(res,200,await deviceTools.handle(body));
-      else output(res,200,await userCLI.handle(req.method,req.url.slice("/internal/user-cli".length),body,controller.signal));
-    }catch(e){output(res,[400,404,409,429].includes(e.status)?e.status:503,{error:"Login unavailable"})}
-    return;
-  }
   const upkeep=req.url==="/memory-upkeep";
   const background=upkeep||req.url==="/scheduled-chat"||req.url==="/collaboration-chat";
   const conversation=req.url==="/chat"||background;
-  if(req.method!=="POST"||!conversation&&!["/chat/abort","/cloud-agents/probe"].includes(req.url)){output(res,404,{error:"not found"});return}
+  if(req.method!=="POST"||!conversation&&req.url!=="/chat/abort"){output(res,404,{error:"not found"});return}
   let control,staged,disconnected=false,stream=false;
   const started=Date.now();
   const chatFrames=conversation&&req.headers.accept==="application/x-ndjson"?chatStreamResponse(res):null;
@@ -502,10 +472,9 @@ const server=http.createServer(async(req,res)=>{
     const run=async()=>{
       const declaredLength=Number(req.headers["content-length"]);
       const large=req.url==="/chat"&&(!Number.isFinite(declaredLength)||declaredLength>maxMessageBody);
-      const upload=await (large?readLargeChat(req):readBody(req,maxMessageBody,req.url==="/cloud-agents/probe"));
+      const upload=await (large?readLargeChat(req):readBody(req,maxMessageBody));
       staged=upload.staged;
       const {body}=upload;
-      if(req.url==="/cloud-agents/probe")return probeCloudAgents(body?.rescan===true).catch(()=>{throw new Error("Cloud agent probe unavailable")});
       if(req.url==="/chat/abort")return abortChat(body);
       if(conversation){
         const userID=assertID(body.user_id);

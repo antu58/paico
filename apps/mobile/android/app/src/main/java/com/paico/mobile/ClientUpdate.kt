@@ -38,7 +38,7 @@ internal fun BoxScope.UpdateDot() {
 
 @Composable
 internal fun ClientUpdateSheet(model: AppModel, node: Node, close: () -> Unit) {
-    CloudSheet(model, model.t("客户端更新", "Client update"), close, closeTag = "update-close") {
+    DeviceSheet(model, model.t("客户端更新", "Client update"), close, closeTag = "update-close") {
         Row(Modifier.fillMaxWidth().background(linear.panel, LinearTokens.lg).padding(16.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Column(Modifier.weight(1f)) {

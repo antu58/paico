@@ -225,8 +225,7 @@ func (a *app) routeExecution(ctx context.Context, q querier, p actor, bot, proje
 func (a *app) executionRouteHTTP(w http.ResponseWriter, r *http.Request) {
 	p := who(r)
 	q := r.URL.Query()
-	require(!q.Has("account_id") || len(q["account_id"]) == 1 && accountID(q.Get("account_id")), 400, invalidSelection)
-	require(q.Get("account_id") == "", 400, "invalid execution account")
+	require(!q.Has("account_id"), 400, "invalid execution account")
 	jsonOut(w, 200, a.routeExecution(r.Context(), a.db, p, safeID(r.PathValue("id")), q.Get("project_id"), q.Get("node_id")))
 }
 

@@ -1,7 +1,7 @@
 ---
 type: Deployment
 title: "dev 服务器部署与统一登录"
-description: "skiff-dev Compose、云电脑宿主安全边界、HTTPS 网关路由和统一登录。"
+description: "skiff-dev Compose、宿主安全边界、HTTPS 网关路由和统一登录。"
 tags: [部署, SSO, OIDC, Docker, dev]
 status: draft
 sources:
@@ -33,11 +33,11 @@ sources:
     resource: "本仓库 deploy/dev/README.md、apps/mobile/ios/PaiCo.xcodeproj/project.pbxproj、apps/mobile/android/app/build.gradle.kts"
     title: "新包推送配置与切换窗口"
   - id: uploads
-    resource: "本仓库 server/migrations/001_initial.sql、deploy/dev/docker-compose.yml、node-runner/shared_host.go"
-    title: "上传偏好和云节点内部访问"
+    resource: "本仓库 server/migrations/001_initial.sql、deploy/dev/docker-compose.yml、server/cloud_uploads.go"
+    title: "接收设备偏好与部署边界"
 generated:
   by: "pi/gpt-6.3-astra"
-  at: "2026-12-21T16:36:47Z"
+  at: "2026-12-22T17:10:00Z"
 ---
 
 # 部署形态与路由
@@ -66,9 +66,7 @@ generated:
 
 `/account/` 跳转到工作台并打开账号中心。管理员先在工作台登录，再从账号中心进入管理后台；运维台使用独立的 OIDC 授权码 + PKCE 和 `prompt=none` 静默复用 SSO，授权失败显示中性 404，凭据仅在页面内存中使用；管理接口逐请求校验权限。默认仅提供派派协作站点，未知 Host 返回 404。运维可通过忽略的 `deploy/dev/nginx.extra.conf` 注入独立的 `server` 块；[离线测试](../../../tests/security/gateway/verify-nginx.py)验证主站、额外域名及两者的路由隔离。[^dev]
 
-新装生成独立的 `PAICO_SOURCE_SECRET`，已有来源标签的环境须受控沿用原标签密钥。`WORKSPACE_ROOT` 只为技能等业务文件保留；不挂载用户 CLI 目录、云电脑卷或 Docker Socket。
-
-云空间默认值只在首次初始化时读取。具体范围、短写租约、单用户调容限制与超额处理见[云空间管理](../services/云端大脑与调度服务.md#云空间管理)。下调全局默认值不得删除用户文件。[^dev]
+新装生成独立的 `PAICO_SOURCE_SECRET`，已有来源标签的环境须受控沿用原标签密钥。`WORKSPACE_ROOT` 只为技能等业务文件保留；不挂载用户 CLI 目录或 Docker Socket。
 
 # 离线推送
 
@@ -93,7 +91,7 @@ generated:
 
 验证设备接入、首派创建、离线拒收和重连后禁止自动补发。
 
-Web 与 Core Docker 构建以仓库根目录为 context：Web 将 `apps/web/`、`packages/flat-avatars/` 与 `packages/soft-avatars/` 保持相对目录结构，产物包含 `/flat-avatars/` 和保留的 `/soft-avatars/`；Core 使用 `server/Dockerfile` 复制 `server/` 与 `packages/`，编译时嵌入27 张可选与 5 张历史静态 PNG 与规范 ID 映射。构建前运行 `node packages/flat-avatars/verify-assets.mjs` 校验服务端和移动端资产与权威源一致。服务启动时幂等初始化可选头像并读取历史文件，不回写存量派派。[^avatars]
+Web 与 Core Docker 构建以仓库根目录为 context：Web 将 `apps/web/`、`packages/flat-avatars/`、`packages/jelly-avatar/editor.html` 与 `packages/soft-avatars/` 保持相对目录结构，产物包含 `/flat-avatars/` 和保留的 `/soft-avatars/`；Core 使用 `server/Dockerfile` 复制 `server/` 与 `packages/`，编译时嵌入27 张可选与 5 张历史静态 PNG 与规范 ID 映射。构建前运行 `node packages/flat-avatars/verify-assets.mjs` 校验服务端和移动端资产与权威源一致。服务启动时幂等初始化可选头像并读取历史文件，不回写存量派派。[^avatars]
 
 仅更新派派协作公开客户端策略时，`python3 deploy/dev/render.py --public-clients` 输出公开注册 JSON；使用临时只读挂载运行 `identity-bootstrap up`（`--no-deps`，禁用 confidential-client 与初始管理员 bootstrap），无需重启 Identity 或改写密钥文件。既有登录按原授权期限，新登录才应用新策略。[^dev]
 
@@ -103,7 +101,7 @@ Web 与 Core Docker 构建以仓库根目录为 context：Web 将 `apps/web/`、
 
 公测定向冒烟按 [tests/e2e/lifeline/README.md](../../../tests/e2e/lifeline/README.md) 使用隔离账号与专用执行设备，验证真实记忆、任务及动态生命周期和 SSE 补同步。[^beta-smoke]
 
-完整部署命令、镜像导入与开户方式见 [deploy/dev/README.md](../../../deploy/dev/README.md)。日常巡检核对 `skiff-dev` 容器健康、公开端口纠偏、相对跳转和多站点隔离、`/__gateway/readyz`、`/login/`、`/account/`、`/operations/`（含「消息推送」及派派协作「云存储」「推荐技能」「服务提供商」三页及 7 项初始化种子技能）、`/` 与 `/callback` 静默 SSO、27 张受保护 PNG 头像初始化与历史 ID 显示及系统双默认、管理员额度可见性与实际云空间配额。
+完整部署命令、镜像导入与开户见 [deploy/dev/README.md](../../../deploy/dev/README.md)。核对网关、Core、文件与通知服务健康，验证管理台鉴权、统一登录、头像、宿主接入及消息同步。
 
 [^baseline]: `server/main.go` 的迁移事务、`server/migrations/001_initial.sql` 与 `deploy/dev/docker-compose.yml` 中的服务依赖及审批配置。
 [^dev]: `deploy/dev/public_config.py`、`deploy/dev/render.py`、`deploy/dev/nginx.conf.tmpl`、`deploy/user_avatar_env.py`、`deploy/dev/docker-compose.yml`、`deploy/dev/render.py`、`deploy/dev/nginx.conf.tmpl`、`deploy/dev/up.sh`、`deploy/dev/web.Dockerfile`、`apps/web/src/operations/`、`deploy/dev/register_user.py`。
@@ -115,4 +113,4 @@ Web 与 Core Docker 构建以仓库根目录为 context：Web 将 `apps/web/`、
 
 [^beta-smoke]: [正式接口冒烟脚本](../../../tests/e2e/lifeline/README.md)及 `tests/e2e/lifeline/beta-lifeline-smoke.mjs`。
 [^push-cutover]: [dev 消息推送配置](../../../deploy/dev/README.md#消息推送配置)，iOS 工程与 Android Gradle 应用标识配置。
-[^uploads]: `server/migrations/001_initial.sql`、`deploy/dev/docker-compose.yml`、`node-runner/shared_host.go`。
+[^uploads]: `server/migrations/001_initial.sql`、`deploy/dev/docker-compose.yml`、`server/cloud_uploads.go`。

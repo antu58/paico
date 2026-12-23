@@ -76,7 +76,8 @@ test("legacy full reads owner memory only outside a project and never saves",()=
   assert.deepEqual(ops({}),["find"]);
   const description=allowedTools(owner).find(t=>t.name==="memory").description;
   assert.match(description,/explicit owner requests to save, edit or erase and stable cross-chat preferences; omit temporary progress, grant no rights/);
-  assert.match(description,/find:.*index.*projects.*query.*id.*full/);
+  assert.match(description,/find:.*index.*query.*id.*full/);
+  assert.doesNotMatch(description,/index\+projects/);
   assert.doesNotMatch(description,/add|update|forget/);
   for(const denied of [{project_id:"project"},{external:true},{background:true},{memory_mode:"direct"},{memory_audience:"external"}])
     assert.equal(ops(denied),undefined);
@@ -385,8 +386,21 @@ test("message resource discovery stays on demand and within the issued grant",()
   assert.equal(authorizeTool(complete,"use_action",{action:"resources.transfer",input:{title:"test",device:"desk",target:"cloud",paths:["/file"],operation:"move",confirmed:true}}),false);
 });
 
+test("owner skill and MCP contracts keep grants separate and credentials write-only",()=>{
+  const manage={permission:"plain_chat",allowed_tools:["mount_skill","create_mcp_server","update_mcp_server"]};
+  const use=(action,input)=>authorizeTool(manage,"use_action",{action,input});
+  assert.ok(use("skills.mount",{skill_id:"personal",pai_id:"peer"}));
+  assert.ok(!use("skills.unmount",{skill_id:"personal"}));
+  assert.ok(use("mcp_servers.create",{name:"fixture",url:"https://example.org",headers:{Authorization:"fixture"}}));
+  assert.ok(!use("mcp_servers.create",{name:"fixture",url:"https://example.org",headers:{Authorization:3}}));
+  assert.ok(use("mcp_servers.update",{id:"mcp_example",enabled:false}));
+  assert.ok(!use("mcp_servers.delete",{id:"mcp_example"}));
+  assert.ok(!use("mcp_servers.update",{id:"mcp_example",ciphertext:"private"}));
+  assert.ok(!authorizeTool(complete,"use_action",{action:"pais.create",input:{name:"A",summary:"B",persona:"C",project_code:"P-001"}}));
+});
+
 test("all registered actions are discoverable with one grant and closed input, without siblings",()=>{
-  assert.equal(Object.keys(catalog).length,31);
+  assert.equal(Object.keys(catalog).length,42);
   for(const [action,op] of Object.entries(catalog)){
     if(op.direct)continue;
     const grant={permission:op.upkeep?"memory_upkeep":"plain_chat",allowed_tools:[op.backend==="send_card"?"dispatch_worker":op.backend]};
@@ -475,7 +489,7 @@ test("MCP routes only public contracts, masks internals and never sends a discov
 });
 
 test("pais.create requires a granted action and a single review even in full_auto",async t=>{
-  const action="pais.create",input={name:"Ada",summary:"UI & UX",persona:"Document the whsec_ prefix",project_code:"P-012"};
+  const action="pais.create",input={name:"Ada",summary:"UI & UX",persona:"Document the whsec_ prefix"};
   const restricted={allowed_tools:["lookup_bots","create_project_task"]};
   for(const query of [action,"创建派派","Create Pai"]){
     assert.equal(findActions(complete,query).actions[0].action,action);
@@ -851,7 +865,7 @@ test("only workbench task, project and card echoes keep engineering paths",async
     for(const literal of [tokenA,"/private/agent/config","/internal/pai/cli"])
       for(const cmd of [use("projects.create",{name:"A",description:literal}),
         use("projects.update",{code:"P-001",context_note:literal,append_context_note:true}),
-        use("projects.update",{code:"P-001",relation_description:literal})]){
+        use("projects.update",{code:"P-001",description:literal})]){
         const {result}=(await rpc(mcp.url,writer,"tools/call",cmd)).body;
         assert.ok(result.isError&&!JSON.stringify(result).includes(literal));
       }

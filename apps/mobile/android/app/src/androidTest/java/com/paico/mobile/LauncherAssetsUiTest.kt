@@ -83,18 +83,18 @@ class LauncherAssetsUiTest {
             }
             put("drawable-$density/ic_skiff_notification.png", IconAsset(size / 2, IconRole.Notification))
         }
-        put("drawable-xxxhdpi/ic_launcher_fg_light.png", IconAsset(432, IconRole.Foreground))
+        put("drawable-nodpi/ic_launcher_fg_light.png", IconAsset(432, IconRole.Foreground))
         put("drawable-xxxhdpi/ic_launcher_bg_light.png", IconAsset(432, IconRole.Background))
         for (style in listOf("dark", "light")) {
             put("drawable-nodpi/ic_skiff_$style.png", IconAsset(1024, IconRole.Brand))
         }
-        put("drawable-xxxhdpi/ic_launcher_monochrome.png", IconAsset(432, IconRole.Monochrome))
+        put("drawable-nodpi/ic_launcher_monochrome.png", IconAsset(432, IconRole.Monochrome))
     }
 
     // Count 4-connected regions at half alpha coverage. In the source PNG
-    // each enclosed eye must also have a completely transparent pixel.
+    // the hollow bell must enclose transparent space around two solid eyes.
     private fun assertSilhouette(
-        label: String, pixels: IntArray, size: Int, bodies: Int, eyes: Int?,
+        label: String, pixels: IntArray, size: Int, bodies: Int, holesExpected: Int,
         requireTrueCutouts: Boolean = true,
         coverage: Int = 128
     ) {
@@ -136,14 +136,12 @@ class LauncherAssetsUiTest {
             return count to trueCutouts
         }
         assertEquals("$label: separate silhouettes", bodies, regions(true).first)
-        if (eyes != null) {
-            val (holes, trueCutouts) = regions(false)
-            assertEquals("$label: enclosed eyes", eyes, holes)
-            if (requireTrueCutouts) assertEquals("$label: truly transparent eyes", eyes, trueCutouts)
-        }
+        val (holes, trueCutouts) = regions(false)
+        assertEquals("$label: hollow bell", holesExpected, holes)
+        if (requireTrueCutouts) assertEquals("$label: transparent interior", holesExpected, trueCutouts)
     }
 
-    @Test fun packagedIconsMatchV3RolesAndGeometry() {
+    @Test fun packagedIconsMatchV4RolesAndGeometry() {
         val context = instrumentation.targetContext
         check(BuildConfig.UI_TEST_STORAGE && context.packageName == EXPECTED_UI_TEST_APP_ID)
         val expected = expectedAssets()
@@ -215,17 +213,17 @@ class LauncherAssetsUiTest {
                             })
                         }
                         if (role == IconRole.Foreground) {
-                            assertSilhouette(path, pixels, size, 4, 0)
-                            // Even anti-aliased edges must not bridge the four shapes.
+                            assertSilhouette(path, pixels, size, 3, 0)
+                            // Even anti-aliased edges must not bridge the three shapes.
                             val covered = pixels.map { if (Color.alpha(it) > 0) Color.BLACK else Color.TRANSPARENT }.toIntArray()
-                            assertSilhouette(path, covered, size, 4, 0)
+                            assertSilhouette(path, covered, size, 3, 0)
                         } else {
                             val monochrome = role == IconRole.Monochrome
                             val rgbColor = if (monochrome) 0 else 0xFFFFFF
                             assertTrue("$path: pure mask color", pixels.all {
                                 Color.alpha(it) == 0 || (it and 0xFFFFFF) == rgbColor
                             })
-                            assertSilhouette(path, pixels, size, if (monochrome) 4 else 1, if (monochrome) 8 else 2)
+                            assertSilhouette(path, pixels, size, 3, 1)
                         }
                     }
                 } finally {
@@ -270,7 +268,7 @@ class LauncherAssetsUiTest {
             }
         }
         val bgColor = Color.parseColor("#F8F9FD")
-        val fgColor = Color.parseColor("#5E6AD2")
+        val fgColor = Color.parseColor("#6068DE")
         render(background) { bitmap ->
             assertEquals(bgColor, bitmap.getPixel(0, 0))
             assertEquals(bgColor, bitmap.getPixel(216, 210))
@@ -279,8 +277,8 @@ class LauncherAssetsUiTest {
             assertEquals(0, Color.alpha(bitmap.getPixel(0, 0)))
             val pixels = IntArray(432 * 432)
             bitmap.getPixels(pixels, 0, 432, 0, 0, 432, 432)
-            assertSilhouette("Runtime foreground", pixels, 432, 4, 0)
-            assertTrue("Light launcher blue cloud", pixels.any { pixel ->
+            assertSilhouette("Runtime foreground", pixels, 432, 3, 0)
+            assertTrue("Light launcher blue jelly", pixels.any { pixel ->
                 Color.alpha(pixel) == 255 &&
                     kotlin.math.abs(Color.red(pixel) - Color.red(fgColor)) <= 2 &&
                     kotlin.math.abs(Color.green(pixel) - Color.green(fgColor)) <= 2 &&
@@ -294,14 +292,11 @@ class LauncherAssetsUiTest {
             render(monochrome) { bitmap ->
                 val pixels = IntArray(432 * 432)
                 bitmap.getPixels(pixels, 0, 432, 0, 0, 432, 432)
-                // The APK's eight fully transparent eyes are checked at half
-                // coverage above. Runtime density conversion can shift the
-                // antialias coverage of thin eye boundaries; require all four
-                // shapes and all eight openings at a common coverage contour.
-                assertTrue("Runtime monochrome must retain four shapes and eight distinct eyes",
+                // Allow for resampling of antialiased edges at runtime.
+                assertTrue("Expected a hollow bell and two solid eyes",
                     listOf(128, 96, 160, 64, 192).any { coverage ->
                         runCatching {
-                            assertSilhouette("Runtime monochrome", pixels, 432, 4, 8,
+                            assertSilhouette("Runtime monochrome", pixels, 432, 3, 1,
                                 requireTrueCutouts = false, coverage = coverage)
                         }.isSuccess
                     })

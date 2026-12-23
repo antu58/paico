@@ -107,20 +107,6 @@ var builtinEnglish = map[string]string{
 	"user-onboarding":    "Get started with PaiCo",
 }
 
-func templateRole(role string) string {
-	switch role {
-	case "manager":
-		return "project_manager"
-	case "development":
-		return "developer"
-	case "testing":
-		return "qa"
-	case "operations":
-		return "ops"
-	default:
-		return role
-	}
-}
 func inferRole(s string) string {
 	s = strings.ToLower(s)
 	for _, r := range []struct {

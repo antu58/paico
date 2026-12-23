@@ -10,7 +10,7 @@ import catalog from "./actions/catalog.json" with {type:"json"};
 const S={type:"string"}, B={type:"boolean"};
 const choice=(...values)=>({type:"string",enum:values});
 const object=(properties,required=[])=>({type:"object",properties,required,additionalProperties:false});
-const durableText=["save_memory","remember_fact","forget_fact","create_project","update_project","create_pai"];
+const durableText=["save_memory","remember_fact","forget_fact","create_project","update_project","create_pai","create_skill","update_skill"];
 const taskActions=["list","create","update"];
 const cardTask="T-123/32hex;omit new;not title";
 const cardTargets={
@@ -85,6 +85,7 @@ export function allowedTools(grant){
 }
 
 const domains={
+  skills:"技能 推荐 skill",mcp_servers:"MCP 服务 server",
   memory:"记忆 笔记 长期 偏好 memory facts notes",tasks:"任务 计划 task plan",admissions:"外部 请求 准入 批准 审批 external approval",
   secrets:"密钥 密码 代号 凭据 交接 secret password credential handle",devices:"设备 电脑 引擎 device agent engine",projects:"项目 project",pais:"派派 成员 pai",
   cards:"协作 委托 回复 设备 提问 主人 collaboration reply decision device",schedules:"定时 日程 提醒 schedule timer reminder cron",
@@ -92,6 +93,7 @@ const domains={
   connectors:"连接器 渠道 飞书 企微 connector channel",search:"搜索 检索 历史 search history",
 };
 const aliases={
+  mount:"挂载 绑定",unmount:"卸载 解绑",install_recommended:"安装 install",list_recommended:"推荐 recommended",
   files:"引用 下载 预览 reference download preview",artifact:"作品 图表 设计稿 原型 网页 chart html svg mockup",transfer:"传输 复制 移动 copy move",
   ask:"提问 决策 选择 decision approval",request:"申请 执行 admission",index:"索引 热层 核实 全量 MEMORY.md",
   trigger_update:"更新 升级 重启 update upgrade restart",
@@ -169,7 +171,7 @@ function invalid(s,v,path=""){
   const expected=type=>(path||"input")+": expected "+type;
   if(s.type==="object"){
     if(!record(v))return expected("object");
-    if(!s.properties)return;
+    if(!s.properties)return s.additionalProperties?.type==="string"&&!Object.values(v).every(value=>typeof value==="string")?expected("string values"):undefined;
     const keys=Object.keys(s.properties);
     if(Object.keys(v).some(k=>!Object.hasOwn(s.properties,k)))return expected("only "+keys.join(", "));
     for(const key of s.required)if(!Object.hasOwn(v,key))return path+ (path?".":"")+key+": required "+s.properties[key].type;
@@ -537,6 +539,9 @@ export async function startSkiffMCP({handoffMs=35000,callback=process.env.SKIFF_
     // Even rejected attempts may be present in native tool history.
     if(tool==="use_action"&&input.action==="secrets.save"&&typeof input.input?.value==="string"&&input.input.value)
       turn.protectSecret?.(input.input.value);
+    if(tool==="use_action"&&["mcp_servers.create","mcp_servers.update"].includes(input.action)&&record(input.input?.headers))
+      for(const value of Object.values(input.input.headers))if(typeof value==="string"&&value)
+        turn.protectSecret?.(value.replace(/^(?:Bearer|Basic)\s+/i,""));
     const call=resolveCall(scope,tool,input);
     try{
       // A rejected save never reaches the vault callback. Send only a
@@ -614,7 +619,7 @@ export async function startSkiffMCP({handoffMs=35000,callback=process.env.SKIFF_
         headers["X-Skiff-Approval"]=proof.approval_id;
         headers["X-Skiff-Item"]=proof.item_digest;
       }
-      if(["send_to_bot","dispatch_worker","create_project_task","ask_project_task","export_secret_card","create_pai","reference_files","propose_transfer","publish_artifact","trigger_update"].includes(name)){
+      if(["send_to_bot","dispatch_worker","create_project_task","ask_project_task","export_secret_card","create_pai","create_skill","create_mcp_server","reference_files","propose_transfer","publish_artifact","trigger_update"].includes(name)){
         // Core scopes this typed RPC identity to its trusted source message.
         if(!(typeof id==="string"&&id.length>0&&id.length<=256)&&!Number.isSafeInteger(id))
           return rejectTool(400,"HTTP 400: Missing tool operation ID");

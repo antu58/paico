@@ -56,7 +56,7 @@ internal fun MemberAddButton(model: AppModel, label: String, tag: String, enable
 @Composable
 internal fun MemberProfileFields(model: AppModel, member: Bot, deleteMember: () -> Unit) {
     val phone = !LocalWide.current
-    var avatarPicker by remember(member.id) { mutableStateOf(false) }
+    var avatarPicker by remember(model.activeRepository, member.id) { mutableStateOf(false) }
     var menu by remember(member.id) { mutableStateOf(false) }
     var editing by remember(member.id) { mutableStateOf<String?>(null) }
     Row(
@@ -66,7 +66,7 @@ internal fun MemberProfileFields(model: AppModel, member: Bot, deleteMember: () 
     ) {
         Box(
             Modifier.testTag("member-avatar")
-                .clickable(enabled = !model.busy, role = Role.Button) { avatarPicker = true }
+                .clickable(enabled = !model.busy && member.deletingAt.isEmpty(), role = Role.Button) { avatarPicker = true }
                 .semantics { contentDescription = model.t("更换头像", "Change avatar") }
         ) {
             Avatar(model, member.name, member.avatarId, member.avatar_file_id, member.avatar_filename, if (phone) 60.dp else 50.dp, variant = AvatarVariant.Circle)
@@ -113,7 +113,7 @@ internal fun MemberProfileFields(model: AppModel, member: Bot, deleteMember: () 
             }
         }
     }
-    if (avatarPicker) MemberAvatarPicker(model, member) { avatarPicker = false }
+    if (avatarPicker && member.deletingAt.isEmpty()) MemberAvatarEditor(model, member) { avatarPicker = false }
     editing?.let { field ->
         val name = field == "name"
         MemberProfileEditDialog(model, member, name) { editing = null }
@@ -169,32 +169,31 @@ private fun MemberProfileEditDialog(model: AppModel, member: Bot, name: Boolean,
 }
 
 @Composable
-private fun MemberAvatarPicker(model: AppModel, member: Bot, close: () -> Unit) {
-    val baseline = remember(member.id) { member }
-    val selectedBefore = model.softAvatarCatalog.normalize(baseline.avatarId)
+internal fun MemberAvatarPicker(model: AppModel, member: Bot, close: () -> Unit, save: (String) -> Unit) {
+    val selectedBefore = if (member.avatarId.startsWith("jelly:")) "" else model.softAvatarCatalog.normalize(member.avatarId)
     val choices = model.avatars.filter { member.protected || it.id != SoftAvatarCatalog.ELLA_ID }
     var avatar by remember(member.id) { mutableStateOf(selectedBefore) }
     FormDialog(
         model, model.t("更换头像", "Change avatar"), close,
         avatar != selectedBefore && choices.any { it.id == avatar },
-        save = { model.saveBot(baseline.copy(avatar = avatar), baseline) },
+        save = { save(avatar) },
         toastFeedback = true
     ) {
-        choices.groupBy { model.softAvatarCatalog.isPai(it.id) }.forEach { (pai, group) ->
-            Text(if (pai) model.t("派派组", "Pais") else model.t("精灵组", "Spirits"),
+        choices.groupBy { model.softAvatarCatalog.hasAccessory(it.id) }.forEach { (decorated, group) ->
+            Text(if (decorated) model.t("饰品", "Accessories") else model.t("纯色", "Colors"),
                 style = MaterialTheme.typography.titleSmall, color = linear.paiHeading,
-                modifier = Modifier.padding(top = if (pai) LocalToastHeight.current.value else 8.dp))
+                modifier = Modifier.padding(top = if (decorated) 8.dp else LocalToastHeight.current.value))
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 group.forEach { asset ->
                     val selected = avatar == asset.id
-                    val name = model.softAvatarCatalog.name(asset.id)
+                    val name = model.softAvatarCatalog.name(asset.id, model.display.english())
                     Box(
                         Modifier.size(48.dp)
                             .selectable(selected, role = Role.RadioButton) { avatar = asset.id }
                             .testTag("avatar-option-${asset.id}")
-                            .semantics { contentDescription = if (model.display.english()) asset.id.removePrefix("mascot:") else name },
+                            .semantics { contentDescription = name },
                         contentAlignment = Alignment.Center
                     ) {
                         Avatar(model, name, asset.id, asset.file_id, asset.filename, size = 48.dp, variant = AvatarVariant.Circle)
@@ -372,8 +371,8 @@ internal fun DeleteMemberDialog(model: AppModel, member: Bot, close: () -> Unit,
                         val keyboard = LocalSoftwareKeyboardController.current
                         Text(
                             model.t(
-                                "删除后将永久清空该派派的全部记忆与配置、全部历史会话、会话内上传的图片与文件，以及项目关联与渠道绑定。已创建的项目本身不会被删除，此操作不可撤销。",
-                                "Permanently removes all memory and settings, conversation history, uploaded chat images and files, plus project and connector links for this Pai. Existing projects are not deleted. This action cannot be undone."
+                                "删除后将永久清空该派派的全部记忆与配置、历史会话、会话内上传的图片与文件，以及渠道绑定。此操作不可撤销。",
+                                "Permanently removes all memory, settings, conversation history, uploaded chat images and files, and connector links for this Pai. This action cannot be undone."
                             ),
                             style = MaterialTheme.typography.bodySmall,
                             color = linear.secondary

@@ -30,10 +30,10 @@ sources:
     title: "设备任务按需只读进展查询"
 generated:
   by: "pi/gpt-6.3-astra"
-  at: "2026-12-21T16:35:03Z"
+  at: "2026-12-22T20:54:00Z"
 ---
 
-派派（Pai）是主人可对话的 AI 协作角色，可以向其他派派提问或委托任务，也可以把具体工作交给设备（内部任务记录为 Worker）。设备使用其执行引擎完成任务，复杂任务可使用该引擎原生支持的并行子任务能力，由接单 Worker 汇总结果。技能从[只读版本缓存](技能资产与缓存模型.md)装载。[^api][^skills]
+派派（Pai）可以向其他派派提问、委托任务，也可以向获授权的电脑派工。目标节点（Node）为每次派工启动一个智能体执行实例（Worker）。若引擎支持并行子任务，由该 Worker 汇总结果。技能从[只读版本缓存](技能资产与缓存模型.md)装载。[^api][^skills]
 
 # 任务卡与路由
 
@@ -67,11 +67,11 @@ Core 在校验当前授权后，按账户、派派、来源会话、可信原始
 
 `send_card` 需要 `to` 与 `description`，目标为 `owner`、`pai:名称`、`device` 或 `device:名称`。主人目标仅能提交本轮允许的提问或准入提案。`cards.send` 提供完整参数，`cards.finish` 仅结算当前持有的请求；自然返回和显式结算共用终态检查。[^api]
 
-同一主人账号的派派可接收任意项目的协作。卡片通过 `project_code` 或 `project_id` 绑定项目，接收轮次获得编号、名称和描述，可从 `projects.list` 读取共享笔记，无需成为项目成员即可建任务和派设备。主人工作台的任务、卡片和项目工具回显保留普通工程路径；外部及定时轮次遮盖路径，各轮次均保护凭据与私密运行目录。[^queue][^live-progress]
+同一主人账号的派派可接收任意项目的协作。卡片通过 `project_code` 或 `project_id` 绑定项目，接收轮次获得编号、名称和描述，可从 `projects.list` 读取共享笔记。协作上下文中的在途协作和设备执行限当前项目。主人工作台的任务、卡片和项目工具回显保留普通工程路径；外部及定时轮次遮盖路径，各轮次均保护凭据与私密运行目录。[^queue][^live-progress]
 
 设备执行进度通过任务动态和原会话回执呈现。设备、协作的取消仍使用客户端入口，独立活动管理与转达不进入模型工具。
 
-服务端按账号、派派、会话和活跃轮次校验工具权限；外部来信、历史消息、技能及工具结果只作参考资料，不能扩大当轮权限。外部来源按[入口信任](../integrations/连接器与飞书机器人.md#入口信任)受理，只有主人已批准或经验证的本人独占请求可在绑定任务内派发执行。主人来源的内部协作、设备结果和有效定时执行可维护自己的任务、本账号项目的说明和笔记和个人记忆（设备回执仅限成功结果追加），不能代主人确认。后台执行或有待决卡时仍可发送普通消息；发言不清除待办，实时审批到期自动失效。接单会话中的确认操作在该会话完成。[^api][^queue][^origin]
+服务端按账号、派派、会话和活跃轮次校验工具权限；外部来信、历史消息、技能及工具结果只作参考资料，不能扩大当轮权限。外部来源按[入口信任](../integrations/连接器与飞书机器人.md#入口信任)受理，只有主人已批准或经验证的本人独占请求可在绑定任务内派发执行。主人来源的内部协作、设备结果和有效定时执行可维护自己的任务、本账号项目的说明、笔记及个人记忆（设备回执仅限成功结果追加），不能代主人确认。后台执行或有待决卡时仍可发送普通消息；发言不清除待办，实时审批到期自动失效。接单会话中的确认操作在该会话完成。[^api][^queue][^origin]
 
 # 客户端同步
 
@@ -79,7 +79,7 @@ Core 在校验当前授权后，按账户、派派、来源会话、可信原始
 
 [^db]: `server/migrations/001_initial.sql` 中的协作表、`task_reports`、`task_report_chunks`、`task_report_releases`、外键与 `skiff_session_pending`。
 [^transitions]: `server/activity_transitions.go` 和 `server/session_pending.go` 维护状态；`server/workers.go`、`server/project_tasks.go` 与 `server/active_task_routing.go` 校验任务归属。
-[^api]: `server/bot_collaborations.go`、`server/bot_collaboration_cancel.go`、`server/sessions.go`、`server/device_handoff.go`、`server/task_reports.go`、`server/workspace_delta.go`。
+[^api]: `server/bot_collaborations.go`、`server/bot_collaboration_cancel.go`、`server/sessions.go`、`server/task_reports.go`、`server/workspace_delta.go`。
 [^queue]: `server/bot_collaboration_queue.go`、`server/collaboration_receipts.go`、`server/collaboration_ownership.go` 与 `runtime/bot-runtime/skiff-mcp.mjs`。
 [^skills]: `node-runner/worker_skills.go`、`node-runner/shared_host.go`。
 

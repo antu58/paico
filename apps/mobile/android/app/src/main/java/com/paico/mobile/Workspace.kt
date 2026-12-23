@@ -6,24 +6,14 @@ import com.google.gson.annotations.SerializedName
 import java.time.Instant
 import java.util.UUID
 
-data class CloudUsage(val quota_bytes:Long, val bot_used_bytes:Long, val worker_used_bytes:Long, val used_bytes:Long, val free_bytes:Long) {
-    fun widths(width:Float, minimum:Float):List<Float> {
-        val values = listOf(bot_used_bytes,worker_used_bytes,free_bytes).map { it.coerceAtLeast(0) }
-        val sum = values.sumOf { it.toDouble() }
-        if (sum == 0.0) return listOf(0f,0f,0f)
-        val count = values.count { it > 0 }
-        val floor = minOf(minimum,width / count)
-        return values.map { if (it == 0L) 0f else floor + ((width - count * floor) * it / sum).toFloat() }
-    }
-}
-data class Account(val subject: String, val user_id: String, val email: String = "", val cloud_storage: CloudUsage? = null)
+data class Account(val subject: String, val user_id: String, val email: String = "")
 data class Bot(val id: String, val name: String, val persona: String = "",
                val skills: Set<String> = emptySet(), val kind: String = "project",
                val role_type: String = "general",
                val avatar: String = "", val avatar_file_id: String = "", val avatar_filename: String = "",
                val last_engine: String? = null, val last_node_id: String? = null,
-               val summary: String = "", val project_relations: List<ProjectRelation> = emptyList(),
-               val connectors: List<Connector> = emptyList(), val chat_engine:String = "", val chat_model:String = "", val chat_thinking:String = "", val deletingAt:String = "", val chat: CloudSelection? = null) {
+               val summary: String = "",
+               val connectors: List<Connector> = emptyList(), val chat_engine:String = "", val chat_model:String = "", val chat_thinking:String = "", val deletingAt:String = "") {
     val avatarId get() = if (protected && avatar.isBlank()) SoftAvatarCatalog.ELLA_ID else avatar
     val protected get() = kind == "secretary"
     fun displayName(english: Boolean): String =
@@ -37,8 +27,8 @@ data class Bot(val id: String, val name: String, val persona: String = "",
             skills = row.strings("skill_ids").toSet(),
             avatar = row.str("avatar"), avatar_file_id = row.str("avatar_file_id"), avatar_filename = row.str("avatar_filename"),
             last_engine = row.str("last_engine").ifBlank { null }, last_node_id = row.str("last_node_id").ifBlank { null },
-            summary = row.str("summary"), project_relations = row.rows("project_relations").map(ProjectRelation::from),
-            chat_engine = row.str("chat_engine"), chat_model = row.str("chat_model"), chat_thinking = row.str("chat_thinking"), chat = row.obj("chat")?.let(CloudSelection::from),
+            summary = row.str("summary"),
+            chat_engine = row.str("chat_engine"), chat_model = row.str("chat_model"), chat_thinking = row.str("chat_thinking"),
             connectors = row.rows("connectors").map(Connector::from), deletingAt = row.str("deleting_at"))
     }
 }
@@ -101,7 +91,10 @@ data class AgentProbe(val engine: String, val found: Boolean, val runnable: Bool
     }
 }
 internal enum class AgentAvailability { Available, Unavailable, NotInstalled }
-internal val externalAgents = CloudEngine.standard.map { it.wire to it.title }
+internal val externalAgents = listOf(
+    "codex" to "Codex", "claude" to "Claude Code", "gemini" to "Gemini CLI", "agy" to "Agy",
+    "zcode" to "ZCode", "copilot" to "GitHub Copilot CLI", "cursor" to "Cursor CLI", "kimi" to "Kimi Code CLI"
+)
 internal fun Node.agentAvailability(engine: String) = agent_probes.firstOrNull { it.engine == engine }?.state ?: AgentAvailability.NotInstalled
 internal fun Node.canManageExternalAgents(): Boolean =
     !isCloud && !isTemporary && owned != false && supports_agents && device_type in setOf("desktop", "server")
@@ -128,7 +121,6 @@ data class Node(val node_id: String, val name: String, val online: Boolean, val 
                 val mcp_capabilities: List<com.google.gson.JsonElement> = emptyList(), val owned: Boolean? = null,
                 val agents: List<NodeAgent> = emptyList(),
                 val created_at: String = "",
-                val storage_used_bytes: Long? = null, val storage_quota_bytes: Long? = null,
                 val metrics: NodeMetrics? = null,
                 val kind: String = if (node_id == "cloud" || device_type == "cloud") "cloud" else "device",
                 val default_worker_engine: String? = null, val ephemeral: Boolean = false,
@@ -165,8 +157,6 @@ data class Node(val node_id: String, val name: String, val online: Boolean, val 
                 row.str("supports_remote_desktop") == "true",
                 row.get("mcp_capabilities")?.takeIf { it.isJsonArray }?.asJsonArray?.toList().orEmpty(),
                 row.str("owned").toBooleanStrictOrNull(), row.rows("agents").map(NodeAgent::from), row.str("created_at"),
-                row.str("storage_used_bytes").toLongOrNull()?.takeIf { it >= 0 },
-                row.str("storage_quota_bytes").toLongOrNull()?.takeIf { it >= 0 },
                 row.obj("metrics")?.let(NodeMetrics::from),
                 row.str("kind", if (id == "cloud" || row.str("device_type") == "cloud") "cloud" else "device"),
                 row.str("default_worker_engine").ifBlank { null }, row.str("ephemeral") == "true",
@@ -183,23 +173,6 @@ internal fun validNodeAlias(value: String) =
     value.none { it.isISOControl() || it == '\u2028' || it == '\u2029' } &&
         value.trim().let { it.codePointCount(0, it.length) <= 60 }
 
-data class ProjectRelation(val entity_id: String, val kind: String, val project_id: String? = null,
-                           val group_id: String? = null, val code: String = "", val name: String = "",
-                           val relation_description: String = "", val updated_at: String? = null) {
-    companion object {
-        fun from(row: JsonObject) = ProjectRelation(row.str("entity_id"), row.str("kind"),
-            row.str("project_id").ifBlank { null }, row.str("group_id").ifBlank { null },
-            row.str("code"), row.str("name"), row.str("relation_description"), row.str("updated_at").ifBlank { null })
-    }
-}
-data class ProjectMember(val bot_id: String, val name: String = "", val summary: String = "",
-                         val relation_description: String = "", val updated_at: String? = null, val direct: Boolean = true) {
-    fun payload() = json("bot_id" to bot_id, "relation_description" to relation_description)
-    companion object {
-        fun from(row: JsonObject) = ProjectMember(row.str("bot_id"), row.str("name"), row.str("summary"),
-            row.str("relation_description"), row.str("updated_at").ifBlank { null }, row.str("direct", "true") == "true")
-    }
-}
 data class ProjectActiveTask(val worker_id: String, val title: String, val description: String,
                              val status: String, val bot_id: String, val bot_name: String,
                              val node_name: String, val session_id: String?, val node_id: String? = null) {
@@ -327,9 +300,8 @@ internal fun visiblePastProjectTasks(history: List<ProjectTask>, active: List<Pr
 }
 
 data class Project(val id: String, val name: String, val description: String = "", val group_id: String? = null,
-                   val bot_ids: List<String> = emptyList(),
                    val code: String = "", val created_at: String = "", val context_note: String = "",
-                   val members: List<ProjectMember> = emptyList(), val active_tasks: List<ProjectActiveTask> = emptyList(),
+                   val active_tasks: List<ProjectActiveTask> = emptyList(),
                    val tasks: List<ProjectTask>? = null,
                    val node_relations: List<ProjectNodeRelation> = emptyList(), val archived_task_count: Int = 0) {
     fun hasStructuredTasks(workspace: Workspace): Boolean =
@@ -338,8 +310,8 @@ data class Project(val id: String, val name: String, val description: String = "
         workspace.activeTaskRows.filter { it.project_id == id }
     companion object {
         fun from(row: JsonObject) = Project(row.str("id"), row.str("name"), row.str("description"),
-            row.str("group_id").ifBlank { null }, row.strings("bot_ids"),
-            row.str("code"), row.str("created_at"), row.str("context_note"), row.rows("members").map(ProjectMember::from),
+            row.str("group_id").ifBlank { null },
+            row.str("code"), row.str("created_at"), row.str("context_note"),
             row.rows("active_tasks").map(ProjectActiveTask::from),
             if (row.has("tasks") && row.get("tasks").isJsonArray) row.rows("tasks").map(ProjectTask::from) else null,
             row.rows("node_relations").map(ProjectNodeRelation::from), row.str("archived_task_count").toIntOrNull() ?: 0)
@@ -347,12 +319,10 @@ data class Project(val id: String, val name: String, val description: String = "
 }
 data class Group(val id: String, val name: String, val description: String = "",
                  val project_ids: List<String> = emptyList(), val code: String = "", val created_at: String = "",
-                 val context_note: String = "", val bot_ids: List<String> = emptyList(),
-                 val direct_bot_ids: List<String> = emptyList(), val members: List<ProjectMember> = emptyList()) {
+                 val context_note: String = "") {
     companion object {
         fun from(row: JsonObject) = Group(row.str("id"), row.str("name"), row.str("description"),
-            row.strings("project_ids"), row.str("code"), row.str("created_at"), row.str("context_note"),
-            row.strings("bot_ids"), row.strings("direct_bot_ids"), row.rows("members").map(ProjectMember::from))
+            row.strings("project_ids"), row.str("code"), row.str("created_at"), row.str("context_note"))
     }
 }
 data class AvatarAsset(val id: String, val file_id: String = "", val filename: String = "", val exclusive_to: String? = null)
@@ -404,7 +374,7 @@ data class Workspace(val account: Account? = null, val bots: List<Bot> = emptyLi
                      val cursor: String? = null, val sessionChanges: Set<String>? = null,
                      val collaborations: List<BotCollaboration> = emptyList(),
                      val tasks: List<ProjectTask>? = null,
-                     val profile: UserProfile? = null, val cloudSetup: CloudSetup? = null,
+                     val profile: UserProfile? = null,
                      val defaultUploadNodeId: String = "") {
     val userSkills get() = skills.filterNot { it.builtin }
     val scheduleSnapshot get() = ScheduleSnapshot(schedules, scheduleLimits)
@@ -414,7 +384,6 @@ data class Workspace(val account: Account? = null, val bots: List<Bot> = emptyLi
     val activeTaskRows get() = (tasks.orEmpty() + projects.flatMap { it.tasks.orEmpty() }).distinctBy { it.id }.filter { it.active }
     val personalTasks get() = activeTaskRows.filter { it.project_id == null }
     val standaloneProjects get() = projects.filter { it.group_id.isNullOrBlank() }
-    fun skillReferences(id: String) = bots.filter { id in it.skills }.map { it.name }
     fun canDeleteNode(node: Node) = !node.isCloud && !node.isTemporary && node.owned == true
 }
 
@@ -422,14 +391,6 @@ data class QuestionOption(val id: String, val label: String, val recommended: Bo
                           val online: Boolean? = null, val agent_count: Int? = null)
 data class QuestionField(val id: String, val label: String, val mode: String, val options: List<QuestionOption>,
                          val default: List<String> = emptyList(), val custom_input: Boolean = false)
-data class ProjectRelationProposal(val proposal_id: String, val action: String, val code: String = "",
-    val existing_name: String = "", val name: String = "", val description: String = "",
-    val context_note: String = "", val relation_description: String = "") {
-    companion object {
-        fun from(row: JsonObject) = ProjectRelationProposal(row.str("proposal_id"), row.str("action"), row.str("code"),
-            row.str("existing_name"), row.str("name"), row.str("description"), row.str("context_note"), row.str("relation_description"))
-    }
-}
 data class WorkerDecisionOption(val id: String, val label: String, val style: String? = null,
     val description: String? = null, val recommended: Boolean = false) {
     // Match the server's cancellation contract rather than the translated label.
@@ -485,7 +446,7 @@ data class WorkspaceAction(val proposal_id: String, val action: String, val targ
     }
 }
 data class QuestionCard(val kind: String, val title: String, val name: String, val description: String,
-                        val fields: List<QuestionField>, val relation: ProjectRelationProposal? = null,
+                        val fields: List<QuestionField>,
                         val worker_decision: WorkerDecision? = null, val collaboration: BotCollaboration? = null,
                         val workspace_action: WorkspaceAction? = null,
                         val task_id: String? = null, val activity_id: String? = null, val approval_id: String? = null,
@@ -497,7 +458,7 @@ data class QuestionCard(val kind: String, val title: String, val name: String, v
             row.rows("fields").map { field ->
                 QuestionField(field.str("id"), field.str("label"), field.str("mode"), field.rows("options").map { it.decode<QuestionOption>() },
                     field.strings("default"), field.str("custom_input") == "true")
-            }, row.obj("relation")?.takeIf { row.str("kind") == "project-relation" }?.let(ProjectRelationProposal::from),
+            },
             row.obj("worker_decision")?.takeIf { row.str("kind") == "worker-decision" }?.let(WorkerDecision::from),
             row.obj("collaboration")?.takeIf { row.str("kind") == "bot-collaboration" }?.let(BotCollaboration::from),
             row.obj("workspace_action")?.takeIf { row.str("kind") == "workspace-action" && it.str("proposal_id").isNotBlank() }?.let(WorkspaceAction::from),
@@ -650,9 +611,11 @@ data class Message(val role: String, val text: String, val id: String = "", val 
     val canRetryDelivery get() = role == "user" && status == "failed" && !managedByCollaboration && retryable != false
     val canRetryReply get() = replyFailed && retryable != false && !managedByCollaboration
     val allowsRetry get() = canRetryDelivery || canRetryReply
-    val isPendingCard get() = question_card?.kind != "bot-collaboration" &&
-        (card_status == null || (card_status == "pending" && (question_card?.kind == "worker-decision" || question_card?.kind == "workspace-action"))) &&
-        (execution_route != null || question_card != null)
+    val isPendingCard get() = when (decisionKind) {
+        "worker-decision", "workspace-action" -> card_status == null || card_status == "pending"
+        "agent-approval", "execution-route", "item-decision" -> card_status == null
+        else -> false
+    }
     internal fun settleDecision(task: String, activity: String, status: String): Message {
         if (!bound || !isPendingCard || task != decisionTaskId || activity != activityId) return this
         val terminal = if (isApproval) setOf("allowed", "denied", "expired") else setOf("confirmed", "canceled", "expired")
@@ -793,7 +756,7 @@ data class Conversation(val id: String = UUID.randomUUID().toString(), val botId
                         val sourceBotId: String? = null, val collaborationId: String? = null,
                         val connectorKind: String = "", val closedAt: String = "",
                         val connectorId: String = "", val externalChatId: String = "", val deletingAt: String = "",
-                        val runtimeActivity: RuntimeActivity? = null, val chat: CloudSelection? = null,
+                        val runtimeActivity: RuntimeActivity? = null,
                         val beforeCursor: String? = null) {
     val realMessages get() = messages.filter { it.role != "system" }
     val unread get() = unreadCount > 0
@@ -802,13 +765,13 @@ data class Conversation(val id: String = UUID.randomUUID().toString(), val botId
         messages.isNotEmpty() || preview.isNotEmpty() || draft_attachments.isNotEmpty()
     val hasAttachments get() = draft_attachments.isNotEmpty() || messages.any { it.attachments.isNotEmpty() || it.attachment_count > 0 }
     fun pendingConfirmation(message: Message): Boolean = message.isPendingCard &&
-        (message.isApproval || message.execution_route != null || message.question_card?.kind in setOf("project-relation", "item-decision"))
+        (message.isApproval || message.execution_route != null || message.question_card?.kind == "item-decision")
     val priority get() = when { needsYou -> 1; unread -> 2; status == "running" -> 3; else -> 4 }
     @Transient val latest = if (lastMessageAt.isBlank()) Instant.MIN else runCatching { Instant.parse(lastMessageAt) }.getOrDefault(Instant.MIN)
     fun wire() = json("id" to id, "bot_id" to botId, "title" to title, "status" to status,
         "unread_count" to unreadCount, "needs_you" to needsYou, "last_message_at" to lastMessageAt,
         "updated_at" to updatedAt, "next_before_cursor" to beforeCursor, "last_message_preview" to preview, "messages" to messages.map { it.wire() },
-        "draft_attachments" to draft_attachments, "active_turn_id" to activeTurnId, "chat_engine" to chatEngine, "chat_model" to chat_model, "chat_thinking" to chat_thinking, "chat" to chat?.wire(),
+        "draft_attachments" to draft_attachments, "active_turn_id" to activeTurnId, "chat_engine" to chatEngine, "chat_model" to chat_model, "chat_thinking" to chat_thinking,
         "source_bot_id" to sourceBotId, "collaboration_id" to collaborationId, "connector_kind" to connectorKind, "closed_at" to closedAt,
         "connector_id" to connectorId, "external_chat_id" to externalChatId, "runtime_activity" to runtimeActivity)
     companion object {
@@ -819,7 +782,7 @@ data class Conversation(val id: String = UUID.randomUUID().toString(), val botId
             needsYou = row.str("needs_you") == "true", lastMessageAt = row.str("last_message_at"),
             updatedAt = row.str("updated_at"), preview = row.str("last_message_preview"),
             draft_attachments = row.rows("draft_attachments").map { it.decode<Attachment>() },
-            chat_model = row.str("chat_model"), chat_thinking = row.str("chat_thinking"), chat = row.obj("chat")?.let(CloudSelection::from),
+            chat_model = row.str("chat_model"), chat_thinking = row.str("chat_thinking"),
             activeTurnId = row.str("active_turn_id").ifBlank { null }, chatEngine = row.str("chat_engine").ifBlank { null },
             sourceBotId = row.str("source_bot_id").ifBlank { null }, collaborationId = row.str("collaboration_id").ifBlank { null },
             connectorKind = row.str("connector_kind"), closedAt = row.str("closed_at"),
@@ -922,8 +885,6 @@ internal fun mergeWorkspace(previous: Workspace, snapshot: JsonObject, full: Boo
             if (row.str("timezone").isBlank() && profile != null) task.copy(timezone = profile.scheduleZone) else task
         } else previous.schedules,
         scheduleLimits = if (snapshot.has("schedule_limits")) ScheduleLimits.from(snapshot.obj("schedule_limits")) else previous.scheduleLimits,
-        cloudSetup = if (snapshot.has("cloud_setup")) snapshot.obj("cloud_setup")?.let(CloudSetup::from)
-            else if (full) null else previous.cloudSetup,
         profile = profile,
         defaultUploadNodeId = projectedUploadTarget(snapshot, previous.defaultUploadNodeId, full))
 }
@@ -946,37 +907,12 @@ class Repository(
         }
     private suspend fun objectAt(part: String, method: String = "GET", body: JsonObject? = null) =
         request(part, method, body).asJsonObject
-    private suspend fun cloudObject(path: String, method: String = "GET", body: JsonObject? = null): JsonObject =
-        try { endpoint.request("/api/v1$path", method, body).asJsonObject }
-        catch (e: SessionExpired) { throw e }
-        catch (e: ApiFailure) {
-            if (e.status == 401) throw SessionExpired()
-            throw CloudFailure(CloudCode.from(e) ?: CloudCode.Unavailable)
-        }
-
     internal suspend fun deviceToolsClient(): DeviceToolsClient = when (val source = endpoint) {
         is PreviewEndpoint -> source.deviceToolsClient
         is AuthClient -> source.deviceToolsClient()
         else -> throw DeviceToolsException(DeviceToolFailure.Unavailable)
     }
 
-    internal var cloudDirectory = CloudDirectory()
-    internal suspend fun executionAgents() = ExecutionDirectory.from(cloudObject("/cloud/agents?view=execution"))
-    internal suspend fun updateExecutionAgent(action: JsonObject) {
-        cloudObject("/cloud/preferences", "PATCH", json("agent" to action))
-    }
-    internal suspend fun cloudAgents(bot: String? = null) =
-        CloudCatalog.from(cloudObject("/cloud/agents" + (bot?.let { "?bot_id=" + enc(it) } ?: "")), bot)
-    internal suspend fun cloudModels(id: String, chat: Boolean, refresh: Boolean = false): List<CloudModel> {
-        val result = cloudObject("/cloud/agents?account_id=" + enc(id) + if (refresh) "&refresh=1" else "")
-        if (result.str("id") != id) throw CloudFailure(CloudCode.InvalidSelection)
-        return result.rows("models").map { CloudModel.from(it, chat) }
-            .filter { it.id.isNotBlank() }.distinctBy { it.id }
-    }
-    internal suspend fun saveCloud(value: CloudSelection?, bot: String? = null) {
-        val path = if (bot != null) "/bots/${enc(bot)}" else "/cloud/preferences"
-        cloudObject(path, "PATCH", json((if (bot == null) "exec" else "chat") to value?.wire()))
-    }
     private suspend fun rows(part: String) = request(part).asJsonArray.map { it.asJsonObject }
     internal suspend fun search(options: SearchOptions) = SearchResponse.from(objectAt(options.path()))
     internal suspend fun searchMember(id: String): Bot {
@@ -992,7 +928,7 @@ class Repository(
     private var registered = false
     suspend fun load(previous: Workspace? = null, refreshNodes: Boolean = false,
                      sessionIds: Set<String> = emptySet(), refreshIdentity: Boolean = true,
-                     refreshProjects: Boolean = false, refreshProfile: Boolean = false, refreshCloud: Boolean = false): Workspace {
+                     refreshProjects: Boolean = false, refreshProfile: Boolean = false): Workspace {
         val identity = if (!refreshIdentity && previous?.account != null) previous.account
             else retryMobileRead("GET", false, isForeground) { endpoint.request("/api/me") }
                 .asJsonObject.decode<Account>().copy(email = email)
@@ -1007,7 +943,6 @@ class Repository(
         if (!old?.cursor.isNullOrBlank()) {
             val domains = buildList {
                 if (refreshNodes) add("nodes")
-                if (refreshCloud) add("cloud_setup")
                 if (refreshProjects) add("projects")
                 if (refreshProfile) add("profile")
             }
@@ -1098,7 +1033,6 @@ class Repository(
             throw e
         }
     }
-    internal suspend fun chatResources() = CloudCatalog.from(cloudObject("/chat-resources"))
     private fun resetCreditsPath(node: String, agent: String) = "/nodes/${enc(node)}/agents/${enc(agent)}/reset-credits"
     suspend fun resetCredits(node: String, agent: String): CodexResetCredits =
         CodexResetCredits.from(endpoint.request("/api/v1" + resetCreditsPath(node, agent)).asJsonObject)
@@ -1264,28 +1198,13 @@ class Repository(
     suspend fun saveProject(project: Project): String {
         val payload = json("name" to project.name, "description" to project.description,
             "context_note" to project.context_note, "group_id" to project.group_id)
-        if (project.id.isBlank()) payload.add("member_relations", gson.toJsonTree(project.members.map(ProjectMember::payload)))
         return save("projects", project.id, payload).str("id", project.id)
     }
     suspend fun saveGroup(group: Group): String {
         val payload = json("name" to group.name, "description" to group.description, "context_note" to group.context_note)
-        if (group.id.isBlank()) {
-            payload.add("project_ids", gson.toJsonTree(group.project_ids))
-            payload.add("member_relations", gson.toJsonTree(group.members.map(ProjectMember::payload)))
-        }
+        if (group.id.isBlank()) payload.add("project_ids", gson.toJsonTree(group.project_ids))
         return save("project-groups", group.id, payload).str("id", group.id)
     }
-    private fun projectCollection(kind: String) = if (kind == "project_group") "project-groups" else "projects"
-    suspend fun memberRels(kind: String, id: String, members: List<ProjectMember>) {
-        save(projectCollection(kind), id, json("member_relations" to members.map(ProjectMember::payload)))
-    }
-    suspend fun memberRel(kind: String, id: String, botId: String, description: String?) {
-        if (description == null) save(projectCollection(kind), id, json("unlink_bot_ids" to listOf(botId)))
-        else memberRels(kind, id, listOf(ProjectMember(botId, relation_description = description)))
-    }
-    suspend fun confirmProjectRelation(sessionId: String, message: Message, choice: String) =
-        objectAt("/sessions/${enc(sessionId)}/project-relation", "POST", message.decisionFields("project-relation",
-            json("proposal_id" to requireNotNull(message.question_card?.relation?.proposal_id), "choice" to choice)))
     suspend fun uploadAttachment(botId: String, sessionId: String, filename: String, mimeType: String, bytes: ByteArray, clientUploadId: String = UUID.randomUUID().toString()) =
         endpoint.uploadAttachment(botId, sessionId, filename, mimeType, bytes, clientUploadId).decode<Attachment>()
     internal suspend fun updateUploadTarget(nodeId: String): String {
@@ -1294,8 +1213,6 @@ class Repository(
         require(if (nodeId.isEmpty()) value.isJsonNull else value.isJsonPrimitive && value.asString == nodeId)
         return nodeId
     }
-    internal suspend fun uploadCloudFile(bot: String, session: String, file: IncomingAttachment, bytes: ByteArray, preview: Boolean) =
-        cloudFileReceipt(endpoint.uploadCloudFile(bot, session, file.filename, bytes, file.localId), session, bytes.size.toLong(), preview)
     suspend fun deleteAttachment(id: String) = delete("attachments", id)
     suspend fun attachmentContent(attachment: Attachment): ByteArray {
         require(!attachment.deleting)

@@ -6,11 +6,11 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"image"
 	"image/png"
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"reflect"
 	"strings"
 	"sync"
@@ -141,23 +141,19 @@ func TestAvatarContentPNGAndHistoricalWebP(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Confirm that valid PNGs above the former 64 KiB limit also work.
-	var largePNG []byte
-	for _, dir := range []string{"../packages/soft-avatars/avatars-512"} {
-		files, err := os.ReadDir(dir)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, file := range files {
-			content, err := os.ReadFile(dir + "/" + file.Name())
-			if err != nil {
-				t.Fatal(err)
-			}
-			if len(content) > 65536 {
-				largePNG = content
-				break
-			}
-		}
+	// The new flat catalog compresses well below 64 KiB. Keep this limit test
+	// independent of the artwork, using an RGBA noise fixture.
+	pic := image.NewNRGBA(image.Rect(0, 0, 180, 180))
+	var seed uint32 = 91
+	for i := range pic.Pix {
+		seed = seed*1664525 + 1013904223
+		pic.Pix[i] = byte(seed >> 24)
 	}
+	var buffer bytes.Buffer
+	if err := png.Encode(&buffer, pic); err != nil {
+		t.Fatal(err)
+	}
+	largePNG := buffer.Bytes()
 	if len(largePNG) <= 65536 {
 		t.Fatal("no PNG larger than the former limit")
 	}
@@ -186,11 +182,7 @@ func TestAvatarContentPNGAndHistoricalWebP(t *testing.T) {
 	a := &app{avatars: newAvatarStore()}
 	a.avatars.token, a.avatars.expires = "seed", time.Now().Add(time.Hour)
 	hash := digest(string(webp))
-	oldPNG, err := os.ReadFile("assets/bot-avatars/cloudlet.png")
-	if err != nil {
-		t.Fatal(err)
-	}
-	oldHash := digest(string(oldPNG))
+	oldHash := digest(string(largePNG))
 	a.avatars.legacyFiles = historicalAvatarFiles([]avatarFile{
 		{ID: "legacy", ItemKey: "A1", SHA256: hash, Status: "COMPLETED", OriginalName: "A1-" + hash + ".webp"},
 		{ID: "old-png", ItemKey: "cloudlet", SHA256: oldHash, Status: "COMPLETED", OriginalName: "cloudlet-" + oldHash + ".png"},

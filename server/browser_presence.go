@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/antu58/paico/packages/protocol"
 	"github.com/antu58/paico/server/eventbus"
 )
 
@@ -109,7 +110,7 @@ func (a *app) applyBrowserPresence(e eventbus.Event) {
 	if a.browserEntries == nil {
 		a.browserEntries = map[string]browserPresence{}
 	}
-	osVersion := cleanOSVersion(payload.OSVersion)
+	osVersion := protocol.CleanOSVersion(payload.OSVersion)
 	a.browserEntries[key] = browserPresence{UserID: e.UserID, Generation: payload.Generation, ID: e.ResourceID, Name: payload.Name, OSVersion: osVersion, Seen: now, Created: created}
 	a.presenceMu.Unlock()
 	if !ok || old.Name != payload.Name || old.OSVersion != osVersion {

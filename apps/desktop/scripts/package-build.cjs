@@ -34,10 +34,11 @@ function buildDesktop() {
   return config;
 }
 
-// host.mjs has only Node builtins. Run the staged entrypoint, not the source.
+// Run the staged entrypoint with its public tool contracts.
 function bundleHost(resources, windows = false) {
   const dir = join(resources, "runtime/bot-runtime");
-  mkdirSync(dir, { recursive: true });
+  mkdirSync(join(dir, "actions"), { recursive: true });
+  copyFileSync(join(root, "runtime/bot-runtime/actions/catalog.json"), join(dir, "actions/catalog.json"));
   const entry = join(dir, "host.mjs");
   copyFileSync(join(root, "runtime/bot-runtime/host.mjs"), entry);
   const node = join(resources, windows ? "node.exe" : "node");

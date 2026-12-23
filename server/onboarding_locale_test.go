@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/antu58/paico/server/internal/region"
 )
 
 func TestOnboardingLanguage(t *testing.T) {
@@ -24,7 +26,7 @@ func TestOnboardingLanguage(t *testing.T) {
 		{[]string{"en;q=1.1,ja;q=.9,en--US,zh_HK,fr;q=+1,de;q=0.1234,es;q=NaN,fi;q=1;q=1, zh-TW;q=0.1"}, true},
 		{[]string{"*;q=1,ja;q=0.5"}, false}, {[]string{"zh;q=0, *"}, false},
 	} {
-		if got := onboardingChinese(tc.fields); got != tc.zh {
+		if got := region.Negotiate(tc.fields, "") == region.Chinese; got != tc.zh {
 			t.Errorf("onboardingChinese(%q) = %t, want %t", tc.fields, got, tc.zh)
 		}
 	}

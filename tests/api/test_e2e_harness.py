@@ -56,25 +56,8 @@ class Handler(BaseHTTPRequestHandler):
                                      'trust_mode': content['trust_mode']}
         elif path == f'/secrets/{state.key}/reveal':
             status, data = 200, {'value': state.canary}
-        elif path == '/cloud/agents':
-            execution = state.changes[-1]['exec'] if state.changes else None
-            status, data = 200, {'chat': state.old, 'chat_inherited': True, 'exec': execution or state.old,
-                                 'exec_inherited': execution is None,
-                                 'accounts': [{'id': 'oauth_google', 'status': 'ready'}]}
-        elif path == '/cloud/agents?account_id=oauth_google':
-            status, data = 200, {'id': 'oauth_google', 'models': [{'id': state.new['model']}]}
-        elif path == '/bots/' + state.bot and self.command in ('GET', 'PATCH'):
-            if self.command == 'PATCH':
-                payload = json.loads(body)
-                if set(payload) != {'chat'}:
-                    self.send_error(400)
-                    return
-                state.bot_choice = payload['chat']
-            status, data = 200, {'id': state.bot, 'chat': state.bot_choice}
-        elif path == '/cloud/preferences':
-            state.changes.append(json.loads(body))
-            status, data = 204, None
         elif path == '/bots' and self.command == 'POST':
+            state.host = json.loads(body)['host_node_id']
             status, data = 201, {'id': state.bot}
         elif path.endswith('/event-subscriptions'):
             status = 404
@@ -117,7 +100,7 @@ class Handler(BaseHTTPRequestHandler):
 
 class Harness(unittest.TestCase):
     def setUp(self):
-        env = patch.dict(os.environ, {'NO_PROXY': '*'}, clear=True)
+        env = patch.dict(os.environ, {'NO_PROXY': '*', 'PAICO_E2E_HOST': 'test-host'}, clear=True)
         env.start()
         self.addCleanup(env.stop)
         s = self.server = HTTPServer(('localhost', 0), Handler)
@@ -125,8 +108,8 @@ class Harness(unittest.TestCase):
         s.bot, s.sid, s.rule, s.key, s.tag = uid(), uid(), uid(), uid(), uid()
         s.calls, s.changes, s.tasks = [], [], []
         s.hook, s.no_store = uid(), True
-        s.old = {'account_id': 'oauth_anthropic', 'model': 'old'}
-        s.new = {'account_id': 'oauth_google', 'model': 'new'}
+        s.old = {'engine':'claude','model':'old'}
+        s.new = {'engine':'agy','model':'new'}
         thread = threading.Thread(target=s.serve_forever, args=(0.01,), daemon=True)
         thread.start()
         self.addCleanup(s.server_close)
@@ -175,62 +158,6 @@ class Harness(unittest.TestCase):
         self.assertEqual(self.server.calls, [('GET', path) for path in
                                             ('/operations', '/operations/', '/operations/missing.js')])
 
-    def test_platform_pi_checks_terminal_route_and_result(self):
-        f = Mock()
-        f.api.get.return_value = {'exec': self.server.old}
-        f.bot.return_value = self.server.bot
-        ack = dict(worker_id=uid(), bot_id=self.server.bot, engine='pi', node_id='cloud', model='old')
-        f.api.post.return_value = ack
-        f.terminal.return_value = dict(ack, log_summary='13631')
-        runner.platform.pi_worker(f)
-        for fault in ({'engine': 'agy'}, {'model': 'different'}, {'log_summary': ''}):
-            with patch.dict(f.terminal.return_value, fault), self.assertRaises(Check):
-                runner.platform.pi_worker(f)
-
-    def test_platform_pool_rejects_private_fields_even_without_values(self):
-        f = Mock()
-        choice = self.server.new
-        account = dict(id=choice['account_id'], status='ready', provider='google',
-                       kind='oauth_google', display_name='Google')
-        thinking = dict(state='provider_default')
-        summary = dict(status='ready', inherited=True, account_id=account['id'], source_kind=account['kind'],
-                       source_display_name='Google', model=choice['model'], thinking=thinking)
-        view = dict(accounts=[account], chat=choice, exec=choice, chat_inherited=True, exec_inherited=True,
-                    default_exec=choice, catalog_revision='fixture', effective_chat=summary,
-                    effective_exec=summary, effective_default_exec=summary)
-        models = dict(id=account['id'], models=[dict(id=choice['model'], chat_thinking=thinking, exec_thinking=thinking)])
-        for field in ('', 'quota', 'used_percent', 'api_key'):
-            f.api.call.side_effect = [None, view, view, models]
-            if not field:
-                runner.platform.public_pool(f)
-            else:
-                with patch.dict(account, {field: None}), self.assertRaises(Check):
-                    runner.platform.public_pool(f)
-        f.api.call.side_effect = [None, dict(view, chat_inherited=False)]
-        with self.assertRaises(Check):
-            runner.platform.public_pool(f)
-        f.api.call.side_effect = None
-        f.api.call.return_value = view
-        account['quota'] = {'windows': [{'name': '5小时窗口', 'used_percent': 0}]}
-        with patch.object(runner.platform, 'credential', return_value=uid()):
-            runner.platform.admin_pool(f)
-            account['quota']['windows'][0]['used_percent'] = 101
-            with self.assertRaises(Check):
-                runner.platform.admin_pool(f)
-
-    def test_platform_usage_totals_and_missing_data(self):
-        check = runner.platform.check_usage
-        self.assertEqual(check({'bots': [], 'nodes': []}), 0)
-        with self.assertRaises(Check):
-            check({'bots': [], 'nodes': [], 'total_tokens': 0})
-        model = dict(series='GPT', model='sample', total_tokens=9)
-        group = dict(id=uid(), models=[model], total_tokens=9)
-        view = dict(bots=[group], nodes=[group], input_tokens=17, output_tokens=1, total_tokens=18)
-        self.assertEqual(check(view), 18)
-        for obj, change in ((model, {'cache': 3}), (group, {'total_tokens': 8}), (view, {'input_tokens': 16})):
-            with patch.dict(obj, change), self.assertRaises(Check):
-                check(view)
-
     def test_platform_update_requires_an_explicit_synthetic_desktop(self):
         f = Mock()
         for node in ('', 'cloud', 'desktop', 'e2e-update-../other'):
@@ -244,39 +171,6 @@ class Harness(unittest.TestCase):
         with patch.dict(os.environ, PAICO_E2E_UPDATE_FIXTURE=node):
             runner.platform.update(f)
         f.api.post.assert_called_once_with('/nodes/' + node + '/update', {}, 202)
-
-    def test_platform_exec_and_pai_are_independent(self):
-        s = self.server
-        s.old['account_id'] = s.new['account_id']
-        with patch.dict(os.environ, PAICO_E2E_ALLOW_DEFAULT='1'):
-            status, _, note = runner.run_case(self.api, runner.platform.inheritance)
-        self.assertEqual((status, note), ('PASS', ''))
-        self.assertEqual(s.changes, [{'exec': s.new}, {'exec': None}])
-        self.assertIsNone(s.bot_choice)
-
-    def test_platform_refuses_personal_chat_before_any_write(self):
-        f = Mock()
-        choice = self.server.new
-        f.api.get.return_value = dict(chat=choice, exec=choice, chat_inherited=False, exec_inherited=True,
-                                      accounts=[dict(id=choice['account_id'], status='ready')])
-        with self.assertRaises(Check):
-            runner.platform.inheritance(f)
-        f.api.call.assert_not_called()
-        f.bot.assert_not_called()
-
-    def test_platform_defaults_restored_on_failed_bot_write(self):
-        api = Mock(target=None)
-        choice = self.server.new
-        view = dict(chat=choice, exec=choice, accounts=[dict(id=choice['account_id'], status='ready')],
-                    chat_inherited=True, exec_inherited=True)
-        override = dict(account_id=choice['account_id'], model='other')
-        api.get.side_effect = [view, dict(models=[dict(id='other')]),
-                               dict(view, exec=override, exec_inherited=False), view]
-        api.call.side_effect = [None, Check('write failed'), None]
-        with patch.object(Fixture, 'bot', return_value=uid()), patch.dict(os.environ, PAICO_E2E_ALLOW_DEFAULT='1'):
-            status, _, note = runner.run_case(api, runner.platform.inheritance)
-        self.assertEqual((status, note), ('FAIL', 'write failed'))
-        api.call.assert_called_with('PATCH', '/cloud/preferences', {'exec': None}, (204,))
 
     def test_invalid_arguments_and_missing_contracts(self):
         for args in [('--suite', 'memory', '--case', 'T-1'), ('--list', '--dry-run'),
@@ -324,28 +218,10 @@ class Harness(unittest.TestCase):
 
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            result = runner.execute(self.api, None, [('test', 'A', measure), ('test', 'B', independent)])
+            result = runner.execute(self.api, [('test', 'A', measure), ('test', 'B', independent)])
         self.assertEqual(result, 4)
         self.assertIn('| BLOCKED |', out.getvalue())
         self.assertIn('| PASS |', out.getvalue())
-
-    def test_same_account_different_model_and_wrong_execution(self):
-        s = self.server
-        s.old['account_id'] = s.new['account_id']
-        os.environ['PAICO_E2E_MODEL'] = 'new'
-        with self.api.preferences('agy'):
-            f = Fixture(self.api)
-            f.bot()
-            self.assertEqual(getattr(s, 'bot_choice', None), s.new)
-            f.sessions[s.sid] = s.bot
-            mid = uid()
-            s.messages = [{'id': uid(), 'role': 'assistant', 'status': 'sent', 'reply_to_message_id': mid}]
-            with self.assertRaisesRegex(Check, '实际模型'):
-                f.reply(s.sid, mid)
-        self.assertEqual(s.changes, [])
-        os.environ['PAICO_E2E_MODEL'] = 'missing'
-        with self.assertRaises(runner.Blocked), self.api.preferences(None):
-            self.fail('未检查指定模型')
 
     def test_metered_cases_block_before_writes(self):
         for code in runner.MEASURED:
@@ -407,18 +283,15 @@ class Harness(unittest.TestCase):
         for flag, first, second in [('--case', 'I-1', 'I-2'), ('--suite', 'tasks', 'all')]:
             self.assertEqual(self.cli(flag, first, flag, second, '--list')[0], 2)
 
-    def test_real_http_exchange_markdown_and_preferences(self):
+    def test_real_http_exchange_markdown_and_host(self):
         s = self.server
-        os.environ['PAICO_E2E_ENGINE'] = 'agy'
         with patch.object(Client, 'configured', return_value=self.api):
             code, output = self.cli('--suite', 'ingress', '--case', 'I-5')
         self.assertEqual(code, 0, output)
         self.assertRegex(output, r'\| I-5 \| .* \| PASS \| \d+\.\d{3} \|')
         self.assertIn('PASS 1 · PARTIAL 0 · FAIL 0', output)
         self.assertEqual(s.calls.count(('POST', '/oauth2/token')), 1)
-        self.assertEqual(s.bot_choice, s.new)
-        self.assertEqual(s.changes, [])
-        self.assertEqual(self.api.get('/cloud/agents')['chat'], s.old)
+        self.assertEqual(s.host, 'test-host')
         self.assertIn(('DELETE', '/bots/' + s.bot), s.calls)
 
     def test_redacted_failure_partial_and_cleanup_callbacks(self):
@@ -441,8 +314,8 @@ class Harness(unittest.TestCase):
         cases = [('test', str(i), fn) for i, fn in enumerate((failed, unexpected, missing))]
         out = io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
-            self.assertEqual(runner.execute(self.api, 'agy', cases), 1)
-            self.assertEqual(runner.execute(self.api, None, cases[-1:]), 3)
+            self.assertEqual(runner.execute(self.api, cases), 1)
+            self.assertEqual(runner.execute(self.api, cases[-1:]), 3)
         for value in (s.pat, s.issued, s.canary):
             self.assertNotIn(value, out.getvalue())
         self.assertIn('HTTP 500', out.getvalue())
@@ -532,18 +405,19 @@ class Harness(unittest.TestCase):
             f = Mock()
             f.pair.return_value = (uid(), uid())
             f.memory.side_effect = [page, page, '']
-            f.chat.side_effect = [tail, '', new, '', '无。']
+            f.chat.side_effect = ['', tail, '', new, '', '无。']
+            f.api.call.return_value = {'code': 'BAD' if broken == 3 else 'MEMORY_ENTRY_NOT_FOUND'}
 
             def read(url):
                 self.assertTrue(url.endswith('?entry_id=' + key))
                 rev = f.api.get.call_count
-                body = f.api.post.call_args.args[1]['content']
+                body = f.chat.call_args_list[0].args[1].split('\n', 1)[1]
                 if rev == 2:
                     body = body[:-8] + new
                 if rev == broken:
                     body = body[:50] + body[51:]
                 row = {'entry_id': key, 'revision': rev, 'body': body}
-                return {'entries': [row] if rev < 3 or broken == 3 else []}
+                return {'entries': [row]}
 
             f.api.get.side_effect = read
             with patch.object(runner.memory, 'uid', side_effect=[tail, new]):
@@ -552,6 +426,7 @@ class Harness(unittest.TestCase):
                         runner.memory.long_entry(f)
                 else:
                     runner.memory.long_entry(f)
+                    f.api.call.assert_called_once_with('GET', f'/bots/{f.pair.return_value[0]}/memory?entry_id={key}', expected=(404,))
                     f.evidence.assert_not_called()
 
     def test_t10_rejects_leaked_title_or_hidden_403(self):
@@ -560,10 +435,9 @@ class Harness(unittest.TestCase):
         f.pair.return_value = sender, origin
         f.bot.return_value = receiver
         f.api.post.return_value = {'id': project, 'code': 'P-001'}
-        f.api.get.return_value = {'bot_ids': [sender]}
         f.until.return_value = card = {'id': uid(), 'title': mark[:8], 'request_body': '计算',
                                       'result_summary': mark[:8] + ' 2627', 'target_session_id': target, 'task_id': uid()}
-        f.workers.return_value = [{'node_id': 'cloud', 'project_id': project, 'task_id': task}]
+        f.workers.return_value = [{'node_id': f.api.host, 'project_id': project, 'task_id': task}]
         f.terminal.return_value = {'log_summary': '2627'}
         f.tasks.return_value = [{'id': task, 'project_id': project, 'bot_id': receiver}]
         sent, received = [['cards.send', 202]], [['tasks.create', 201], ['cards.send', 202], ['tasks.update', 403]]
@@ -616,7 +490,7 @@ class Harness(unittest.TestCase):
         f.bot.return_value = b
         f.api.post.return_value = {'id': project}
         f.send.return_value = {'message_id': mid}
-        f.workers.return_value = [{'id': uid(), 'node_id': 'cloud', 'task_id': source}]
+        f.workers.return_value = [{'id': uid(), 'node_id': f.api.host, 'task_id': source}]
         f.terminal.return_value = {'log_summary': '2491'}
         f.cards.return_value = [{'reply_to_card_id': f.workers.return_value[0]['id'],
                                  'created_at': '2026-01-01T00:00:01+00:00'}]
@@ -677,15 +551,6 @@ class Harness(unittest.TestCase):
             runner.secrets.reveal(f, {'id': s.key}, s.canary)
         with self.assertRaises(Check):
             runner.secrets.opaque({'nested': [s.canary]}, s.canary)
-
-    def test_interrupt_also_restores_preferences(self):
-        with self.assertRaises(KeyboardInterrupt):
-            with self.api.preferences('agy'):
-                raise KeyboardInterrupt
-        self.assertIsNone(self.api.target)
-        self.assertEqual(self.server.changes, [])
-        self.assertEqual(self.api.get('/cloud/agents')['chat'], self.server.old)
-
 
 if __name__ == '__main__':
     unittest.main()

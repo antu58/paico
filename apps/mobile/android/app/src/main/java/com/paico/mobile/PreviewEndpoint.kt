@@ -13,32 +13,15 @@ import kotlinx.coroutines.launch
 
 /** In-memory preview endpoint. It never contacts a gateway or executes a task. */
 class PreviewEndpoint(private val english: Boolean, private val storageBaseline: Long = 120L * 1024 * 1024,
-                      private val chatDelayMillis: Long = 4_000, cloudMode: CloudPreviewMode? = null,
+                      private val chatDelayMillis: Long = 4_000,
                       managedProbes: List<AgentProbe>? = null) : Endpoint {
-    internal var modelResponse: (suspend (String) -> JsonObject?)? = null
-    internal var beforeCloudSave: (suspend () -> Unit)? = null
-    private val cloud = cloudMode?.let { PreviewCloud(it) }
-    private val previewDirectory = cloud ?: PreviewCloud(CloudPreviewMode.Pool)
+    private val previewChatEngine = "codex"
     private fun t(zh: String, en: String) = if (english) en else zh
     private fun gib(value: Long) = value * 1024 * 1024 * 1024
     private fun resetIn(hours: Long, minutes: Long = 0) =
         Instant.now().plusSeconds(hours * 3600 + minutes * 60).toString()
     private val mcpServers = mutableMapOf<String, McpServer>()
     private val agents = mutableListOf(
-        Node("cloud", t("云电脑", "Cloud Computer"), true, listOf("codex", "agy"), owned = true, default_worker_engine = "codex", storage_used_bytes = storageBaseline, storage_quota_bytes = gib(5),
-            tools = listOf(DeviceTool.preview(DeviceTool.State.LoggedIn)),
-            metrics = NodeMetrics(cpu_percent = 18.0, disk_used_bytes = gib(86), disk_total_bytes = gib(117), scope = "shared"),
-            agents = listOf(NodeAgent("cloud-codex", "codex", "Codex", ready = true,
-                quota = AgentQuota(scope = "shared", windows = listOf(QuotaWindow("7天窗口", 10.0, resetIn(120))))),
-                NodeAgent("cloud-agy", "agy", "Agy", ready = true, quota = AgentQuota(scope = "shared", windows = listOf(
-                    QuotaWindow("7天窗口", 11.0, resetIn(152), "Gemini Models"),
-                    QuotaWindow("5小时窗口", 4.0, resetIn(3, 25), "Gemini Models"),
-                    QuotaWindow("7天窗口", 0.0, resetIn(150), "Claude and GPT models"),
-                    QuotaWindow("5小时窗口", 0.0, group = "Claude and GPT models"))))),
-            agent_probes = listOf(chatCodexProbe(), AgentProbe("agy", true, true, models = listOf(
-                ModelCapability("gemini-3", is_default = true, supported_thinking_levels = listOf("low", "high"), default_thinking = "high"),
-                ModelCapability("claude-sonnet-4.6", supported_thinking_levels = listOf("medium", "high"), default_thinking = "medium")),
-                default_model = "gemini-3", default_thinking = "high"))),
         Node("demo-mac", "Mac Studio", true, listOf("codex"), "desktop", true, true, true, true, owned = true, default_worker_engine = "codex",
             working_folders = listOf("/Users/demo/Projects", "/Users/demo/Documents/Research"),
             osVersion = "macOS 15.4", node_update = NodeUpdate("update_available", true, client_version = "2.4.8"), tools = listOf(DeviceTool.preview(DeviceTool.State.LoggedOut)),
@@ -60,13 +43,11 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
                     supported_thinking_levels = listOf("low", "high"), default_thinking = "high")), default_model = "gemini-3"),
                 AgentProbe("claude", true, false, status = "unavailable"),
                 AgentProbe("gemini", false, false, status = "not_installed"),
-                AgentProbe("zcode", false, false, status = "not_installed")) + CloudEngine.standard.mapNotNull { engine ->
-                engine.previewNativeModel?.let { model ->
-                    AgentProbe(engine.wire, true, true, models = listOf(ModelCapability(model, is_default = true)), default_model = model)
-                }
+                AgentProbe("zcode", false, false, status = "not_installed")) + listOf("copilot" to "auto", "cursor" to "auto", "kimi" to "default").map { (engine, model) ->
+                AgentProbe(engine, true, true, models = listOf(ModelCapability(model, is_default = true)), default_model = model)
             })),
         Node("demo-no-cli", t("备用电脑", "Spare computer"), true, emptyList(), "desktop", supports_agents = true, owned = true,
-            tools = listOf(DeviceTool.preview(DeviceTool.State.NotInstalled))),
+            tools = listOf(DeviceTool.preview(DeviceTool.State.LoggedIn))),
         Node("demo-linux", "Linux", false, listOf("codex"), "server", true, true, true, owned = true,
             osVersion = "Ubuntu 24.04 LTS", tools = listOf(DeviceTool.preview(DeviceTool.State.NotInstalled)), metrics = NodeMetrics(cpu_percent = 85.0, gpu_percent = 42.0, gpu_name = "NVIDIA GPU",
                 disk_used_bytes = gib(90), disk_total_bytes = gib(100), scope = "user"),
@@ -111,7 +92,7 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
             else -> {
                 cards = cards.map { if (it.id == selected.id) it.copy(status = "redeemed") else it }
                 resetCards[key] = cards
-                quota = AgentQuota(scope = if (n.isCloud) "shared" else "user",
+                quota = AgentQuota(scope = agent.quota?.scope ?: "user",
                     windows = (quota?.windows ?: listOf(QuotaWindow("5小时窗口", 0.0), QuotaWindow("7天窗口", 0.0))).map { it.copy(used_percent = 0.0) },
                     updated_at = Instant.now().toString())
                 agents[index] = n.copy(agents = n.agents.map { if (it.id == agentId) it.copy(quota = quota) else it })
@@ -163,8 +144,6 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
             if (!detail) remove("content")
         }
     }
-    private data class Relation(val description: String, val updatedAt: String = Instant.now().toString())
-    private val relations = mutableMapOf<String, MutableMap<String, Relation>>()
     private val projectNodes = mutableMapOf<String, MutableMap<String, String>>()
     private val projectTasks = mutableListOf<ProjectTask>()
     private var taskCodeSequence = 10
@@ -201,19 +180,6 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
     private fun group(id: String, code: String, name: String, description: String, context: String) =
         json("id" to id, "code" to code, "name" to name, "description" to description, "context_note" to context,
             "created_at" to old(12), "updated_at" to old(12))
-    private fun relationCard(proposal: String, existing: JsonObject?, action: String = "link_existing",
-                             name: String = "", description: String = "") = json(
-        "kind" to "project-relation", "title" to t("确认项目关系", "Confirm project relationship"),
-        "name" to (existing?.str("name") ?: name), "description" to description,
-        "relation" to json("proposal_id" to proposal, "action" to action, "code" to existing?.str("code"),
-            "existing_name" to existing?.str("name"), "name" to name, "relation_description" to description),
-        "fields" to listOf(json("id" to "choice", "label" to t("项目关系", "Project relationship"), "mode" to "single",
-            "options" to (when {
-                action == "unlink" -> listOf("unlink" to t("解除关联", "Unlink"))
-                existing != null -> listOf("link_existing" to t("关联已有项目", "Link existing project"),
-                    "create_and_link" to t("新建并关联", "Create and link"))
-                else -> listOf("create_and_link" to t("新建并关联", "Create and link"))
-            } + ("skip" to t("暂不关联", "Skip"))).map { (id, label) -> json("id" to id, "label" to label) })))
     private var conversations = SessionBook()
     private val explicitShells = mutableSetOf<String>()
     private val intentFingerprints = mutableMapOf<Pair<String,String>, String>()
@@ -221,8 +187,7 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
     private fun visibleSession(session: Conversation) = session.id !in explicitShells ||
         session.messages.isNotEmpty() || drafts(session.id).isNotEmpty() || session.lastMessageAt.isNotBlank()
     private fun visibleSessions() = conversations.sessions.filter(::visibleSession)
-    private var uploadTarget = CLOUD_UPLOAD_TARGET
-    private val cloudFiles = mutableMapOf<String, Long>()
+    private var uploadTarget = ""
     private val receivedFiles = mutableMapOf<String, MutableSet<String>>()
     init {
         seed("bots", member("secretary", "艾拉", t("协调工作与日程", "Coordinates work and schedules"), true),
@@ -234,11 +199,6 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
             project("p-2", "P-001", t("文档", "Docs"), "", "g-1", "", 36),
             project("p-3", "P-002", t("独立项目", "Independent"), t("研究与实验", "Research and experiments"), null, "", 1))
         seed("project-groups", group("g-1", "PG-001", t("产品研发", "Product development"), t("协同开发", "Collaborative development"), "😀 搜索 Search · 共享档案 Shared archive"))
-        relations["p-1"] = mutableMapOf("bot-1" to Relation(t("负责交付计划", "Owns delivery planning")),
-            "bot-2" to Relation(t("实现移动端功能", "Implements mobile features")))
-        relations["p-2"] = mutableMapOf("bot-1" to Relation(t("同步文档", "Maintains documentation")))
-        relations["g-1"] = mutableMapOf("bot-1" to Relation(t("协调研发进展", "Coordinates development")))
-        relations["p-3"] = mutableMapOf("bot-3" to Relation(t("研究与记录", "Research and notes")))
         seed("skills", Skill("skill-1", t("交付检查", "Review"), t("交付检查清单", "Delivery checklist")),
             Skill("skill-2", t("代码审查", "Code review"), t("审查变更边界与回归风险", "Review scope and regression risks")))
         content["skill-2"] = "# Code review\n" + t("核查改动边界、测试覆盖与潜在风险。", "Check change scope, tests, and risks.")
@@ -283,8 +243,6 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
         val png = java.util.Base64.getDecoder().decode("iVBORw0KGgoAAAANSUhEUgAAACAAAAAYCAIAAAAUMWhjAAAASElEQVR4nGNQUrejKWIYRhaYOKZgotLuO+ShUQuoZoFfVAN5aJBZcO/xL+LRqAU0sWDop6KVW58Sg0ayBUM/kqljAY3Q0LcAADOfU6HrDV2+AAAAAElFTkSuQmCC")
         val image = storeAttachment("bot-1", "s-1", "design.png", "image/png", png)
         attachments.getValue(image.str("id")).messageId = "m-1"
-        val relation = relationCard("proposal-preview", list("projects").first { it.str("id") == "p-3" }, name = t("新研究项目", "New research project"),
-            description = t("提供工程支持", "Provides engineering support"))
         val sampleWorker = SessionWorker("w-preview", "succeeded", t("已检查全部共享资料。", "Shared documents reviewed."),
             updated_at = old(1))
         val terminalWorkers = listOf(sampleWorker,
@@ -316,8 +274,10 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
                 status = "running", lastMessageAt = old(1)),
             Conversation("s-4", "bot-1", t("归档设计", "Archived design"), listOf(Message("assistant", t("设计已归档。", "Design archived."), id = "m-4")),
                 lastMessageAt = old(72), connectorKind = "webhook", connectorId = "c-2", closedAt = old(71)),
-            Conversation("s-5", "bot-2", t("项目关系", "Project relationship"),
-                listOf(Message.from(json("id" to "m-5", "role" to "assistant", "content" to t("请确认项目关联。", "Confirm project relationship."), "question_card" to relation))),
+            Conversation("s-5", "bot-2", t("交付复核", "Delivery review"),
+                listOf(Message("assistant", "", "m-5", QuestionCard("agent-approval", t("权限申请", "Permission request"),
+                    "", t("检查交付文件", "Check delivery files"), emptyList(), approval_id = "check-files",
+                    expires_at = Instant.now().plusSeconds(3600).toString(), operation = "file", target = "workspace"))),
                 needsYou = true, lastMessageAt = old(2)),
             Conversation("s-search-history", "bot-2", "😀 搜索 Search · 历史发布计划 / Archived release plan",
                 (1..4).map { n -> Message("assistant", t("第 ${n} 条计划更新。", "Plan update ${n}."), id = "m-search-before-$n") } +
@@ -524,7 +484,6 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
         conversations = conversations.copy(sessions = conversations.sessions.map { session ->
             if (session.realMessages.isNotEmpty() || session.preview.isNotBlank()) session.copy(chatEngine = previewChatEngine) else session
         })
-        refreshStorage()
     }
     private fun array(rows: Iterable<Any>) = gson.toJsonTree(rows.toList())
     private fun uploadEvent(type: String, resource: String) {
@@ -539,24 +498,7 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
         paths.add(path)
         return DeviceFileRef(current.node_id, current.displayName, final, path, size)
     }
-    override suspend fun uploadCloudFile(bot: String, session: String, filename: String, bytes: ByteArray, clientId: String): JsonObject {
-        if (conversations.sessions.none { it.id == session && it.botId == bot }) throw ApiFailure(404)
-        if (!validUploadName(filename) || bytes.isEmpty()) throw ApiFailure(400)
-        if (bytes.size > MAX_ATTACHMENT_BYTES) throw attachmentLimit("ATTACHMENT_TOO_LARGE")
-        val cloudNode = agents.first { it.isCloud }
-        if ((cloudNode.storage_used_bytes ?: 0) + bytes.size > (cloudNode.storage_quota_bytes ?: 0))
-            throw attachmentLimit("CLOUD_STORAGE_QUOTA_EXCEEDED")
-        val folder = "/uploads/$session/"
-        val final = uniqueUploadName(filename) { folder + it in cloudFiles }
-        cloudFiles[folder + final] = bytes.size.toLong()
-        refreshStorage()
-        uploadEvent("cloud_storage.updated", "workspace")
-        return gson.toJsonTree(DeviceFileRef(CLOUD_UPLOAD_TARGET, "个人云空间", final, folder + final, bytes.size.toLong())).asJsonObject
-    }
-    private fun refreshStorage() {
-        val index = agents.indexOfFirst { it.isCloud }
-        agents[index] = agents[index].copy(storage_used_bytes = storageBaseline + attachments.values.sumOf { it.bytes.size.toLong() } + cloudFiles.values.sum())
-    }
+    internal val storageUsed get() = storageBaseline + attachments.values.sumOf { it.bytes.size.toLong() }
     private fun storeAttachment(bot: String, session: String, filename: String, mimeType: String, bytes: ByteArray): JsonObject {
         val id = UUID.randomUUID().toString()
         val raster = when {
@@ -583,11 +525,10 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
         } }
         if (bytes.isEmpty()) throw ApiFailure(400)
         if (bytes.size > 20 * 1024 * 1024) throw ApiFailure(413, json("code" to "ATTACHMENT_TOO_LARGE"))
-        val used = storageBaseline + attachments.values.sumOf { it.bytes.size.toLong() }
+        val used = storageUsed
         if (used + bytes.size > gib(5)) throw ApiFailure(413, json("code" to "CLOUD_STORAGE_QUOTA_EXCEEDED", "used_bytes" to used, "quota_bytes" to gib(5)))
         return storeAttachment(botId, sessionId, filename, mimeType, bytes).also {
             uploadKeys[sessionId to clientUploadId] = it.str("id")
-            refreshStorage()
             changed(sessionId)
         }
     }
@@ -614,12 +555,6 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
     }
     private fun sessionWire(session: Conversation) = session.projectRuntime().copy(draft_attachments = drafts(session.id),
         messages = session.messages.map { it.previewBinding() }).wire()
-    private val previewChatEngine get() = "codex".takeIf { cloud == null }
-    private fun chatCodexProbe() = AgentProbe("codex", true, true, models = listOf(
-        ModelCapability("codex/standard", is_default = true,
-            supported_thinking_levels = listOf("off", "low", "medium", "high"), default_thinking = "medium"),
-        ModelCapability("codex/reasoning", supported_thinking_levels = listOf("medium", "high", "xhigh"),
-            default_thinking = "high")), default_model = "codex/standard")
     private fun pendingDecision(session: String, input: JsonObject, kind: String): Message =
         previewSession(session).messages.singleOrNull { row ->
             val card = row.previewBinding()
@@ -707,19 +642,6 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
     }
     private fun removeAttachments(predicate: (StoredAttachment) -> Boolean) {
         attachments.entries.removeAll { predicate(it.value) }
-        refreshStorage()
-    }
-    private fun memberRows(id: String, group: Boolean): List<JsonObject> {
-        val direct = relations[id].orEmpty()
-        val indirect = if (group) list("projects").filter { it.str("group_id") == id }
-            .flatMap { relations[it.str("id")].orEmpty().keys } else emptyList()
-        return (direct.keys + indirect).distinct().mapNotNull { botId ->
-            val member = list("bots").find { it.str("id") == botId } ?: return@mapNotNull null
-            val link = direct[botId]
-            json("bot_id" to botId, "name" to member.str("name"), "summary" to member.str("summary"),
-                "relation_description" to link?.description.orEmpty(), "updated_at" to link?.updatedAt,
-                "direct" to (link != null))
-        }
     }
     private fun activeTasks(project: JsonObject) = list("workers")
         .filter { it.str("project_id") == project.str("id") && SessionWorker(it.str("id"), it.str("status")).active }
@@ -773,11 +695,7 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
     }
     private fun entityRow(row: JsonObject, isGroup: Boolean): JsonObject = row.deepCopy().apply {
         val id = str("id")
-        val members = memberRows(id, isGroup)
-        add("members", array(members))
-        add("bot_ids", array(members.map { it.str("bot_id") }))
         if (isGroup) {
-            add("direct_bot_ids", array(relations[id].orEmpty().keys))
             add("project_ids", array(list("projects").filter { it.str("group_id") == id }.map { it.str("id") }))
         } else {
             addProperty("archived_task_count", projectTasks.count { it.project_id == id && !it.active })
@@ -790,23 +708,6 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
         val bot = str("id")
         add("skill_ids", array(mounts[bot].orEmpty()))
         add("connectors", array(list("connectors").filter { it.str("bot_id") == bot }))
-        add("project_relations", array(listOf("projects", "project-groups").flatMap { kind -> list(kind).mapNotNull { p ->
-            val relation = relations[p.str("id")]?.get(bot) ?: return@mapNotNull null
-            json("entity_id" to p.str("id"), "kind" to if (kind == "projects") "project" else "project_group",
-                "project_id" to p.str("id").takeIf { kind == "projects" }, "group_id" to p.str("id").takeIf { kind != "projects" },
-                "code" to p.str("code"), "name" to p.str("name"), "relation_description" to relation.description, "updated_at" to relation.updatedAt)
-        } }))
-    }
-    private fun updateRelations(id: String, input: JsonObject) {
-        val direct = relations.getOrPut(id) { mutableMapOf() }
-        val upsert = input.rows("member_relations")
-        val requested = input.strings("bot_ids") + input.strings("link_bot_ids") + upsert.map { it.str("bot_id") }
-        if (requested.any { bot -> list("bots").none { it.str("id") == bot } }) throw ApiFailure(404)
-        if (upsert.any { it.str("relation_description").length > 1000 }) throw ApiFailure(400)
-        if (input.has("bot_ids")) direct.keys.retainAll(input.strings("bot_ids").toSet())
-        requested.forEach { direct.putIfAbsent(it, Relation("")) }
-        upsert.forEach { direct[it.str("bot_id")] = Relation(it.str("relation_description")) }
-        input.strings("unlink_bot_ids").forEach { direct.remove(it) }
     }
     private fun saveEntity(type: String, id: String, input: JsonObject, create: Boolean): JsonObject {
         val grouped = type == "project-groups"
@@ -822,7 +723,6 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
         val saved = existing ?: json("id" to UUID.randomUUID().toString(), "code" to
             (if (grouped) "PG-%03d".format(java.util.Locale.ROOT, ++groupSequence) else "P-%03d".format(java.util.Locale.ROOT, ++projectSequence)),
             "created_at" to Instant.now().toString(), "description" to "", "context_note" to "", "group_id" to null)
-        updateRelations(saved.str("id"), input)
         saved.addProperty("name", name)
         listOf("description", "context_note").forEach { key -> if (input.has(key)) saved.addProperty(key, input.str(key)) }
         if (!grouped && input.has("group_id")) saved.add("group_id", input.get("group_id"))
@@ -835,20 +735,18 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
     }
     private fun previewRoute(botId: String, nodeId: String): ExecutionRoute {
         val bot = list("bots").first { it.str("id") == botId }
-        val nodes = agents.filter { (it.isCloud || it.supports_agents) && !it.isTemporary && it.device_type !in setOf("ios", "android") }
+        val nodes = agents.filter { it.supports_agents && !it.isTemporary && it.device_type !in setOf("ios", "android") }
         fun ready(n: Node) = n.detailAgents.filter { n.online && it.ready && it.engine in n.engines }
-        fun target(n: Node): String? = if (n.isCloud && cloud != null) cloud.catalog().exec?.let { if (it.account_id == "oauth_google") "agy" else "pi" } else n.readyWorkerEngine
-        val options = nodes.filter { n -> ready(n).any { it.engine == target(n) } }
+        val options = nodes.filter { n -> ready(n).any { it.engine == n.readyWorkerEngine } }
             .map { RouteOption(it.node_id, it.displayName, it.online, ready(it).map(NodeAgent::engine)) }
         val node = (if (nodeId.isNotBlank()) nodes.firstOrNull { it.node_id == nodeId }
             else nodes.singleOrNull() ?: nodes.firstOrNull { it.node_id == bot.str("last_node_id") })
             ?: return ExecutionRoute("select_node", t("请选择本次设备。", "Choose the device."),
                 options = options)
-        val target = target(node)
-        val selection = cloud?.catalog()?.exec?.takeIf { node.isCloud }
+        val target = node.readyWorkerEngine
         val configured = node.agents.find { it.engine == target }
         val route = ExecutionRoute("ready", t("已选设备", "Selected device") + " ${node.displayName}",
-            node.node_id, node.displayName, target, model = selection?.model ?: configured?.model, thinking = selection?.thinking ?: configured?.thinking)
+            node.node_id, node.displayName, target, model = configured?.model, thinking = configured?.thinking)
         if (!node.online) return route.copy(status = "node_offline", message = t("设备不在线。", "The device is offline."),
             options = options)
         if (ready(node).none { it.engine == target }) return route.copy(status = "agent_unavailable",
@@ -912,19 +810,17 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
         "sessions" to visibleSessions().map(::sessionWire),
         "notifications" to list("notifications").filter { it.str("status") == "pending" },
         "schedules" to list("schedules"), "schedule_limits" to scheduleLimits,
-        "profile" to previewProfile, "default_upload_node_id" to uploadTarget).apply {
-        cloud?.let { add("cloud_setup", it.setup().wire()) }
-    }
+        "profile" to previewProfile, "default_upload_node_id" to uploadTarget.ifEmpty { null })
     // The offline UI uses the same independent message and turn identities as
     // the gateway. Unit-only fixtures can leave the live clock disconnected.
-    private data class PreviewReply(val text: String, val card: JsonObject?, val waiter: CompletableDeferred<JsonObject>?)
+    private data class PreviewReply(val text: String, val waiter: CompletableDeferred<JsonObject>?)
     private data class PreviewTurn(val turnId: String, val userId: String, val partial: String, val job: Job)
     private var chatScope: CoroutineScope? = null
     private var chatEvent: ((WorkspaceEvent) -> Unit)? = null
     private val liveTurns = mutableMapOf<String, PreviewTurn>()
     private val queuedReplies = mutableMapOf(
-        "m-project-forward" to PreviewReply(t("引用说明已更新。", "The quote notes are updated."), null, null),
-        "m-project-collab" to PreviewReply(t("可公开引用的片段已标出。", "Publishable excerpts are marked."), null, null))
+        "m-project-forward" to PreviewReply(t("引用说明已更新。", "The quote notes are updated."), null),
+        "m-project-collab" to PreviewReply(t("可公开引用的片段已标出。", "Publishable excerpts are marked."), null))
     private var eventSeq = 0L
     internal fun enableLiveChat(scope: CoroutineScope, listener: (WorkspaceEvent) -> Unit) {
         chatScope = scope
@@ -1066,20 +962,19 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
         val session = previewSession(id)
         val delegation = session.messages.firstOrNull { it.id == live.userId }?.let { newPaiDescription(session.botId, it.text) }
         val reply = if (stopped) live.partial else delegation?.let(::createDelegatedPai) ?: descriptor.text
-        val card = if (stopped) null else descriptor.card
         val assistant = Message.from(json("id" to UUID.randomUUID().toString(), "role" to "assistant", "content" to reply,
-            "question_card" to card, "turn_id" to turnId, "interrupted" to stopped, "reply_to_message_id" to live.userId))
+            "turn_id" to turnId, "interrupted" to stopped, "reply_to_message_id" to live.userId))
         val messages = session.messages.map { if (it.id == live.userId) it.copy(status = "sent") else it } + assistant
         val background = session.workerRows(list("workers").map { it.decode<Worker>() }.associateBy { it.id }).values.any { it.active }
         updatePreviewSession(session.copy(
             activeTurnId = null, status = if (background) "running" else "idle",
             messages = messages, preview = reply, lastMessageAt = Instant.now().toString(),
-            unreadCount = session.unreadCount + 1, needsYou = session.needsYou || card != null))
+            unreadCount = session.unreadCount + 1))
         streamEvent(id, "end", turnId, 2, "status" to if (stopped) "canceled" else "completed", "message_id" to assistant.id)
         changed(id)
         if (stopped) descriptor.waiter?.completeExceptionally(ApiFailure(409, json("error" to "session was reset or deleted", "session_id" to id)))
         else descriptor.waiter?.complete(json("text" to reply, "session_id" to id, "message_id" to live.userId,
-            "messages" to messages.filter { it.id == live.userId || it.id == assistant.id }.map { it.wire() }, "question_card" to card))
+            "messages" to messages.filter { it.id == live.userId || it.id == assistant.id }.map { it.wire() }))
         return assistant.id
     }
     private fun advancePreviewQueue(id: String) {
@@ -1087,14 +982,14 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
         if (session.activeTurnId == null) session.messages.firstOrNull { it.status == "queued" }?.let { startPreviewTurn(id, it.id) }
     }
     private suspend fun enqueuePreviewChat(id: String, input: String, files: List<JsonObject>, reply: String,
-                                           card: JsonObject?, interrupt: Boolean, lazyFirst: Boolean = false, clientId: String? = null,
+                                           interrupt: Boolean, lazyFirst: Boolean = false, clientId: String? = null,
                                            refs: List<JsonObject> = emptyList()): JsonObject {
         val session = previewSession(id)
         val user = Message.from(json("id" to UUID.randomUUID().toString(), "role" to "user", "content" to input,
             "attachments" to files, "local_files" to refs, "client_message_id" to clientId, "status" to "queued", "awaiting_claim" to lazyFirst))
         val immediate = !interrupt && session.activeTurnId == null && session.messages.none { it.status == "queued" }
         val waiter = if (immediate && !lazyFirst) CompletableDeferred<JsonObject>() else null
-        queuedReplies[user.id] = PreviewReply(reply, card, waiter)
+        queuedReplies[user.id] = PreviewReply(reply, waiter)
         files.forEach { attachments.getValue(it.str("id")).messageId = user.id }
         updatePreviewSession(session.copy(messages = session.messages + user,
             title = session.title.ifBlank { input.take(32).ifBlank { files.firstOrNull()?.str("filename").orEmpty() } },
@@ -1116,13 +1011,13 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
         return waiter?.await() ?: previewReceipt(id, user.id)
     }
     private fun appendTurn(session: String, message: String, reply: String, fileRows: List<JsonObject> = emptyList(),
-                           card: JsonObject? = null, route: ExecutionRoute? = null, clientId: String? = null,
+                           route: ExecutionRoute? = null, clientId: String? = null,
                            refs: List<JsonObject> = emptyList()) {
         val userId = UUID.randomUUID().toString()
         val assistantId = UUID.randomUUID().toString()
         val user = Message.from(json("id" to userId, "role" to "user", "content" to message, "client_message_id" to clientId, "attachments" to fileRows, "local_files" to refs))
         val assistant = Message.from(json("id" to assistantId, "role" to "assistant", "content" to reply,
-            "question_card" to card, "execution_route" to route))
+            "execution_route" to route))
         fileRows.forEach { attachments.getValue(it.str("id")).messageId = userId }
         conversations = conversations.copy(sessions = conversations.sessions.map { s ->
             if (s.id != session) s else s.copy(messages = s.messages + user + assistant,
@@ -1266,9 +1161,10 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
             list(collection).mapNotNull { entity ->
                 val id = entity.str("id")
                 val bot = options.botId
-                if (bot != null && bot !in relations[id].orEmpty() &&
-                    !(if (group) list("projects").any { it.str("group_id") == id && bot in relations[it.str("id")].orEmpty() }
-                        else bot in relations[entity.str("group_id")].orEmpty())) return@mapNotNull null
+                if (bot != null && projectTasks.none { task ->
+                        task.bot_id == bot && if (group) list("projects").any { it.str("group_id") == id && it.str("id") == task.project_id }
+                        else task.project_id == id
+                    }) return@mapNotNull null
                 val taskMatch = if (group || !taskCodePattern.matches(phrase)) null else projectTasks.firstOrNull {
                     it.project_id == id && it.code.equals(phrase, true) && (bot == null || it.bot_id == bot)
                 }
@@ -1323,32 +1219,18 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
     override suspend fun request(path: String, method: String, body: JsonObject?): com.google.gson.JsonElement {
         if (path.startsWith("/api/v1/me/token-usage?")) return json("bots" to emptyList<Any>(), "nodes" to emptyList<Any>())
         if (path.startsWith("/api/v1/mcp-servers")) return previewMcp(path, method, body)
-        if (path.startsWith("/api/v1/cloud/agents?account_id=")) modelResponse?.invoke(path.substringAfter('=').substringBefore('&'))?.let { return it }
-        if (path == "/api/v1/cloud/preferences" && method == "PATCH") beforeCloudSave?.invoke()
-        if (path.startsWith("/api/v1/cloud/")) return synchronized(this) {
-            val bot = path.substringAfter("?bot_id=", "")
-            val choice = if (bot.isEmpty()) null else list("bots").first { it.str("id") == bot }.obj("chat")?.let(CloudSelection::from)
-            previewDirectory.request(path, method, body, choice)
-        }
         if (path.substringBefore('?') == "/api/v1/search" && method == "GET") return synchronized(this) { previewSearch(path) }
         if (path == "/api/v1/account/upload-target" && method == "PATCH") {
             val selected = body?.str("node_id").orEmpty()
-            if (body?.keySet() != setOf("node_id") || selected.isBlank()) throw ApiFailure(400)
-            if (selected != CLOUD_UPLOAD_TARGET && agents.none { it.node_id == selected && it.isUploadComputer }) throw ApiFailure(404)
+            if (body?.keySet() != setOf("node_id") || !body.get("node_id").isJsonNull && selected.isBlank()) throw ApiFailure(400)
+            if (selected.isNotEmpty() && agents.none { it.node_id == selected && it.isUploadComputer }) throw ApiFailure(404)
             if (selected != uploadTarget) {
                 uploadTarget = selected
                 uploadEvent("profile.updated", "profile")
             }
-            return json("default_upload_node_id" to uploadTarget)
+            return json("default_upload_node_id" to uploadTarget.ifEmpty { null })
         }
-        if (path == "/api/v1/chat-resources") return previewDirectory.request("/api/v1/cloud/agents", "GET", null)
-        if (path == "/api/me") return json("subject" to "preview", "user_id" to "preview",
-            "cloud_storage" to agents.first { it.isCloud }.let {
-                val used = it.storage_used_bytes ?: 0
-                val worker = storageBaseline / 3 + cloudFiles.values.sum()
-                val quota = it.storage_quota_bytes ?: gib(5)
-                CloudUsage(quota,used-worker,worker,used,(quota-used).coerceAtLeast(0))
-            })
+        if (path == "/api/me") return json("subject" to "preview", "user_id" to "preview")
         if (path == "/api/v1/nodes/register-device") {
             val node = Node.from((body ?: throw ApiFailure(400)).deepCopy().apply {
                 addProperty("online", true); addProperty("owned", true)
@@ -1445,11 +1327,6 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
             if (parts[0] == "nodes" && sub == "agents" && parts.getOrNull(4) == "reset-credits") {
                 return resetCredits(id, parts[3], method, parts.getOrNull(5), input)
             }
-            if (parts[0] == "bots" && sub.isBlank() && method == "PATCH" && input.has("chat")) {
-                val bot = list("bots").first { it.str("id") == id }
-                bot.add("chat", input.get("chat"))
-                return bot
-            }
             if (parts[0] == "bots" && sub == "sessions") {
                 if (method == "POST") {
                     if (list("bots").none { it.str("id") == id }) throw ApiFailure(404)
@@ -1488,7 +1365,7 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
                         if (prior.botId != id) throw ApiFailure(409)
                         return lazyReceipts[session to clientId]?.deepCopy() ?: throw ApiFailure(409)
                     }
-                    val used = storageBaseline + attachments.values.sumOf { it.bytes.size.toLong() }
+                    val used = storageUsed
                     if (used + message.toByteArray().size > gib(5)) throw ApiFailure(413, json("code" to "CLOUD_STORAGE_QUOTA_EXCEEDED"))
                 } else if (conversations.sessions.none { it.id == session && it.botId == id }) throw ApiFailure(404)
                 val intent = session to clientId
@@ -1520,24 +1397,21 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
                     return json("text" to route.message, "session_id" to session, "execution_route" to route)
                 }
                 val delegation = newPaiDescription(id, message)
-                val propose = delegation == null && (message.contains("关联项目") || message.contains("link project", true))
-                val card = if (propose) relationCard(UUID.randomUUID().toString(), list("projects").firstOrNull(),
-                    name = t("新项目", "New project"), description = t("提供协作支持", "Provides collaboration support")) else null
                 val response = if (delegation != null && chatScope == null) createDelegatedPai(delegation)
-                    else card?.str("title") ?: t("【预览】已收到：", "[Preview] Received: ") +
+                    else t("【预览】已收到：", "[Preview] Received: ") +
                     message.ifBlank { (files.map { it.metadata.str("filename") } + refs.map { it.str("name") }).joinToString(", ") }
                 if (chatScope != null) {
-                    val result = enqueuePreviewChat(session, message, files.map { it.metadata }, response, card,
+                    val result = enqueuePreviewChat(session, message, files.map { it.metadata }, response,
                         interrupt = input.str("delivery") == "interrupt" && !lazy, lazyFirst = lazy, clientId = clientId, refs = refs)
                     if (lazy) lazyReceipts[session to clientId] = result.deepCopy()
                     return result
                 }
-                appendTurn(session, message, response, files.map { it.metadata }, card = card, clientId = clientId, refs = refs)
+                appendTurn(session, message, response, files.map { it.metadata }, clientId = clientId, refs = refs)
                 if (lazy) return previewReceipt(session, previewSession(session).messages.first().id).apply {
                     addProperty("queued", true)
                     lazyReceipts[session to clientId] = deepCopy()
                 }
-                return json("text" to response, "session_id" to session, "question_card" to card,
+                return json("text" to response, "session_id" to session,
                     "attachments" to files.map { it.metadata }, "messages" to conversations.sessions.first { it.id == session }.messages.takeLast(2).map { it.wire() })
             }
             if (parts[0] == "sessions") {
@@ -1569,7 +1443,6 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
                             queuedReplies.remove(row.id)
                             row.attachments.forEach { attachments.remove(it.id) }
                         }
-                        refreshStorage()
                         val current = previewSession(id)
                         updatePreviewSession(current.copy(messages = current.messages.filterNot { it in queued },
                             activeTurnId = null, status = "idle", runtimeActivity = RuntimeActivity(false, false, 0, 0, 0, 0)))
@@ -1591,7 +1464,6 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
                     if (!message.canManageQueue) throw ApiFailure(409)
                     if (method == "DELETE") {
                         message.attachments.forEach { attachment -> attachments.remove(attachment.id) }
-                        refreshStorage()
                         queuedReplies.remove(messageId)
                         updatePreviewSession(session.copy(messages = session.messages.filterNot { it.id == messageId }))
                         changed(id)
@@ -1704,28 +1576,6 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
                     })
                     return json("session_id" to id, "card_status" to cardStatus, "text" to reply)
                 }
-                if (sub == "project-relation" && method == "POST") {
-                    val session = conversations.sessions.find { it.id == id && it.needsYou } ?: throw ApiFailure(409)
-                    val message = pendingDecision(id, input, "project-relation")
-                    val card = message.wire().obj("question_card") ?: throw ApiFailure(409)
-                    val relation = card.obj("relation") ?: throw ApiFailure(409)
-                    if (relation.str("proposal_id") != input.str("proposal_id")) throw ApiFailure(409)
-                    val choice = input.str("choice")
-                    if (card.rows("fields").first().rows("options").none { it.str("id") == choice }) throw ApiFailure(400)
-                    var entity = (list("projects") + list("project-groups")).find { it.str("code") == relation.str("code") }
-                    when (choice) {
-                        "create_and_link" -> entity = saveEntity("projects", "", json("name" to relation.str("name"),
-                            "member_relations" to listOf(json("bot_id" to session.botId, "relation_description" to relation.str("relation_description")))), true)
-                        "link_existing" -> updateRelations((entity ?: throw ApiFailure(409)).str("id"),
-                            json("member_relations" to listOf(json("bot_id" to session.botId, "relation_description" to relation.str("relation_description")))))
-                        "unlink" -> updateRelations((entity ?: throw ApiFailure(409)).str("id"), json("unlink_bot_ids" to listOf(session.botId)))
-                        "skip" -> Unit
-                    }
-                    settleCard(id, message, if (choice == "skip") "canceled" else "confirmed")
-                    val reply = t("项目关系已确认。", "Project relationship confirmed.")
-                    appendTurn(id, card.rows("fields").first().rows("options").first { it.str("id") == choice }.str("label"), reply)
-                    return json("session_id" to id, "text" to reply, "code" to entity?.str("code"), "entity_id" to entity?.str("id"))
-                }
                 if (sub == "execution") {
                     val session = conversations.sessions.find { it.id == id } ?: throw ApiFailure(404)
                     val message = pendingDecision(id, input, "execution-route")
@@ -1774,7 +1624,6 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
                 else if (sub == "state" && method == "PATCH") {
                     conversations = conversations.copy(sessions = conversations.sessions.map { s ->
                         if (s.id != id) s else s.copy(status = input.str("status", s.status),
-                            chat = if (input.has("chat")) input.obj("chat")?.let(CloudSelection::from) else s.chat,
                             needsYou = if (input.has("needs_you")) input.str("needs_you") == "true" else s.needsYou,
                             unreadCount = when (input.str("has_unread")) { "true" -> maxOf(s.unreadCount, 1); "false" -> 0; else -> s.unreadCount },
                             title = input.str("title", s.title))
@@ -2027,7 +1876,7 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
             if (agents.any { it.node_id == id && it.isTemporary }) throw ApiFailure(409)
             if (!agents.removeAll { it.node_id == id }) throw ApiFailure(404)
             if (uploadTarget == id) {
-                uploadTarget = CLOUD_UPLOAD_TARGET
+                uploadTarget = ""
                 uploadEvent("profile.updated", "profile")
             }
             list("bots").filter { it.str("last_node_id") == id }.forEach { bot ->
@@ -2121,7 +1970,6 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
                     throw ApiFailure(409, json("code" to "ACTIVE_WORKERS_EXIST"))
                 conversations = SessionBook(conversations.sessions.filterNot { it.botId == id })
                 removeAttachments { it.bot == id }
-                relations.values.forEach { it.remove(id) }
                 mounts.remove(id)
                 list("connectors").removeAll { it.str("bot_id") == id }
             }
@@ -2131,7 +1979,6 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
                 }
                 projectTasks.removeAll { it.project_id == id }
             }
-            if (type in setOf("projects", "project-groups")) relations.remove(id)
             if (type == "project-groups") list("projects").filter { it.str("group_id") == id }.forEach { it.add("group_id", com.google.gson.JsonNull.INSTANCE) }
             list(type).remove(row)
             return empty
@@ -2146,10 +1993,13 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
         val normalizedAvatar = if (type == "bots" && input.has("avatar")) {
             val catalog = SoftAvatarCatalog.preview()
             val raw = input.str("avatar")
-            if (raw == SoftAvatarCatalog.ELLA_ID) {
-                if (saved.str("kind") != "secretary") throw ApiFailure(400)
-            } else if ((catalog.legacy[raw] ?: raw) !in catalog.ids) throw ApiFailure(400)
-            catalog.normalize(raw)
+            val ella = saved.str("kind") == "secretary"
+            when {
+                jellyPhoto(raw, ella) != null -> raw
+                raw == SoftAvatarCatalog.ELLA_ID && ella -> raw
+                (catalog.legacy[raw] ?: raw) in catalog.ids -> catalog.normalize(raw)
+                else -> throw ApiFailure(400)
+            }
         } else null
         input.entrySet().forEach { (key, value) ->
             if (key != "app_secret" && !(type == "skills" && key == "recommended_skill_id") &&

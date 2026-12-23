@@ -238,7 +238,7 @@ func TestAuditDeletedSkillRetainedUntilLastWorkerTerminal(t *testing.T) {
 			time.Sleep(time.Millisecond * 10)
 		}
 	}()
-	must(ws.WriteJSON(protocol.Message{Type: "register", NodeVersion: currentTestNode, UserID: user, NodeID: "device", Name: "Device", Engines: []string{"codex"}}))
+	must(ws.WriteJSON(protocol.Message{Type: "register", HostProtocol: 1, NodeVersion: currentTestNode, UserID: user, NodeID: "device", Name: "Device", Engines: []string{"codex"}}))
 	read := func(kind string) protocol.Message {
 		t.Helper()
 		var m protocol.Message
@@ -249,7 +249,7 @@ func TestAuditDeletedSkillRetainedUntilLastWorkerTerminal(t *testing.T) {
 		}
 		return m
 	}
-	read("registered")
+	readHostRegistration(t, ws)
 	if m := read(protocol.WorkerCancel); m.WorkerID != local {
 		t.Fatal(m)
 	}

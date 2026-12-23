@@ -5,9 +5,6 @@ import (
 	"unicode/utf8"
 )
 
-func memberSummary(custom, role, persona string) string {
-	return memberSummaryIn("", custom, role, persona)
-}
 func memberSummaryIn(lang, custom, role, persona string) string {
 	if custom = strings.TrimSpace(custom); custom != "" {
 		require(len([]rune(custom)) <= 120, 400, "summary too long")

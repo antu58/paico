@@ -149,19 +149,32 @@ extension AppState {
 
     func saveBotProfile(_ bot: Bot, baseline: Bot) async -> Bool {
         let avatarChanged = bot.avatar != baseline.avatar
+        let owner = hosts?.account
         let saved = await perform(onFailure: {
+            guard self.signedIn, self.hosts?.account == owner else { return }
             self.showLocalToast(zh: avatarChanged ? "头像保存失败，请重试。" : "派派资料保存失败，请重试。",
                                 en: avatarChanged ? "Could not save the avatar. Try again." : "Could not save Pai details. Try again.",
                                 resourceType: "bot", resourceID: bot.id, error: true)
         }) {
-            guard let current = workspace.bots.first(where: { $0.id == bot.id }),
-                  bot.profileValidation == nil,
-                  !avatarChanged || SoftAvatarCatalog.shared.choices(ella: current.protected).contains(where: { $0.id == bot.avatar }) else { throw SkiffError.invalidInput }
+            guard signedIn, baseline.id == bot.id,
+                  let current = workspace.bots.first(where: { $0.id == bot.id }),
+                  current.deleting_at == nil, bot.profileValidation == nil else { throw SkiffError.invalidInput }
+            if avatarChanged {
+                guard baseline.avatar == current.avatar,
+                      JellyPhoto.image(bot.avatar, ella: current.protected) != nil ||
+                      SoftAvatarCatalog.shared.choices(ella: current.protected).contains(where: { $0.id == bot.avatar })
+                else { throw SkiffError.invalidInput }
+            }
             let fields = bot.profileChanges(from: baseline)
             guard !fields.isEmpty else { return }
             try await endpoint.saveProfile(self, bot: bot, baseline: baseline, current: current)
+            guard signedIn, hosts?.account == owner else { throw SkiffError.invalidInput }
             try await reload()
+            if avatarChanged, workspace.bots.first(where: { $0.id == bot.id })?.avatar != bot.avatar {
+                throw SkiffError.invalidResponse
+            }
         }
+        guard signedIn, hosts?.account == owner else { return false }
         if saved, !bot.profileChanges(from: baseline).isEmpty {
             showLocalToast(zh: avatarChanged ? "派派头像已更新" : "派派资料已更新",
                            en: avatarChanged ? "Pai avatar updated" : "Pai details updated",

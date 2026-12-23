@@ -1,4 +1,4 @@
-import { cleanWorkspace } from "./workspaceSync";
+import { cleanWorkspace, retiredProjectCard } from "./workspaceSync";
 import { memoryStatusPayload } from "./memorySaveStatus";
 import { previewDeviceTools } from "./deviceTools";
 import { previewSearch } from "./previewSearch";
@@ -6,10 +6,9 @@ import { nodeDisplayName, nodeNameForId, aliasValidationError } from "./nodeName
 import { RemoteRequestError } from "./remote";
 import { memberDisplayName } from "./memberNames";
 import { hasPendingCard, needsAttention } from "./attention";
-import { isUploadComputer, previewUploadName } from "./deviceFiles";
+import { isUploadComputer } from "./deviceFiles";
 import { publicWorkspace } from "./publicWorkspace";
-import { createPreviewCloud, previewCloudScenario, type PreviewCloudScenario } from "./previewCloud";
-import { type Action, type Bot, type ProjectTask, type ProjectActivity, type Collaboration, type Attachment, type AttachmentContext, type SkiffApi, type Session, type Skill, type RecommendedSkill, type Workspace, type Message, type ActiveChatStream, type SendMessage, isWorkerCancellation, type Agent, type AgentKind, type QuestionCard, type RelationProposal, type ScheduledTask, type UserProfile, maxLocalFiles, now, uid } from "./models";
+import { type Action, type Bot, type ProjectTask, type ProjectActivity, type Collaboration, type Attachment, type AttachmentContext, type SkiffApi, type Session, type Skill, type RecommendedSkill, type Workspace, type Message, type ActiveChatStream, type SendMessage, isWorkerCancellation, type Agent, type AgentKind, type ScheduledTask, type UserProfile, maxLocalFiles, now, uid } from "./models";
 import { sha256 as hashSha256 } from "@noble/hashes/sha256";
 import { bytesToHex } from "@noble/hashes/utils";
 import {
@@ -23,10 +22,9 @@ import {
   validUserAvatarId,
   validUserAvatarSha256,
 } from "./userAvatar";
-import { quotaErrorMessage, quotaExceededCode } from "./cloudStorage";
-import { adjustPreviewStorage, previewAttachmentIds, previewBlobStore, releasePreviewAttachments, type PreviewWorkspace } from "./previewAttachments";
+import { previewAttachmentIds, previewBlobStore, releasePreviewAttachments, type PreviewWorkspace } from "./previewAttachments";
 import { attachmentErrorMessage, imageMimeTypes, maxAttachmentBytes, maxMessageAttachments, maxMessageImageBytes } from "./attachments";
-import {canonicalAvatarId, ellaAvatarId, mascotAvatars, unusedAvatar} from "./avatars";
+import {canonicalAvatarId, jellyImage, ellaAvatarId, mascotAvatars, unusedAvatar} from "./avatars";
 import {previewAgentProbes, supportedAgents} from "./agentModels";
 import { previewSeed, previewRecommendedSkills, previewReferenceContent, nextPreviewRun } from "./seed";
 import { canHideEmptyChat, decisionRef, emptySession, isActiveWorker, matchesDecision, matchesWorkspaceAction, sessionWorkers } from "./sessions";
@@ -151,16 +149,22 @@ export function previewStage2(lang:"zh"|"en"):PreviewWorkspace {
   ];
   const collaborationSessions=collaborations.map(c=>({...emptySession(c.target_session_id,c.to_bot_id,c.title),collaboration_id:c.id,source_bot_id:bot_id,updated_at:at,last_message_at:at,last_message_preview:c.title}));
   const ownerWorker={worker_id:run.id,session_id,task_id:webTasks[0].id,node_id:node.node_id,bot_id,title:webTasks[0].title,agent_id:"agent-mac-codex",status:"running" as const,progress:0,progress_known:false,detail:run.summary};
-  const layoutWorker=activity("worker-web","device_run",t("梳理前端工作台结构","Review the workspace layout"),"running",{task_id:"task-preview-docs",activity_id:"worker-web",session_id:"session-launch",node_id:"node-cloud",node_name:t("云电脑","Cloud Computer")});
+  const layoutWorker=activity("worker-web","device_run",t("梳理前端工作台结构","Review the workspace layout"),"running",{task_id:"task-preview-docs",activity_id:"worker-web",session_id:"session-launch",node_id:node.node_id,node_name:node.name,node_alias:node.alias});
   webTasks[2].activities.push(layoutWorker);
   return {...s,task_code_next:11,workers:[...s.workers,ownerWorker],sessions:[...s.sessions,session,cancelSession,...collaborationSessions],collaborations,tasks:[...webTasks,...serverTasks],
     closed_project_tasks:[task(5,"task-preview-history","project-web",t("完成任务接口接入","Connect task endpoints"),t("接口和数据契约已验证。","API and data contracts verified."),"done")],
-    projects:s.projects.map(p=>({...p,archived_task_count:p.project_id==="project-web"?1:0,bot_ids:p.project_id==="project-server"?[...p.bot_ids,bot_id]:p.bot_ids,tasks:p.project_id==="project-web"?webTasks:p.project_id==="project-server"?serverTasks:[],
+    projects:s.projects.map(p=>({...p,archived_task_count:p.project_id==="project-web"?1:0,tasks:p.project_id==="project-web"?webTasks:p.project_id==="project-server"?serverTasks:[],
       active_tasks:p.project_id==="project-web"?[...(p.active_tasks||[]),{worker_id:run.id,project_id:p.project_id,project_code:p.code!,project_name:p.name,bot_id,bot_name:webTasks[0].bot_name!,node_id:node.node_id,node_name:node.alias||node.name,session_id,session_title:session.title,title:webTasks[0].title,description:run.summary,status:"running",created_at:at,updated_at:at,started_at:at}]:p.active_tasks,
       node_relations:p.project_id==="project-web"?[{project_id:p.project_id,node_id:node.node_id,node_name:node.alias||node.name,relation_description:t("界面开发与发布前视觉验收","UI development and pre-release visual review")}]:[]}))
   };
 }
 export function reduceWorkspace(s: Workspace, a: Action, lang: "zh" | "en" = "zh"): Workspace {
+  function editableDevice(id:string) {
+    const node=s.nodes.find(n=>n.node_id===id);
+    if(!node||node.type==="cloud"||node.supports_agents===false)
+      throw Error(lang==="zh"?"该设备不支持配置智能体。":"Agent configuration is unavailable on this device.");
+    return node;
+  }
   const openTasks=s.tasks??s.projects.flatMap(p=>p.tasks||[]);
   if ((a.type==="session.delete" && openTasks.some(t=>t.session_id===a.session_id)) ||
       (a.type==="bot.delete" && openTasks.some(t=>t.bot_id===a.bot_id)) ||
@@ -199,13 +203,26 @@ export function reduceWorkspace(s: Workspace, a: Action, lang: "zh" | "en" = "zh
       return {...s,created_id:bot.bot_id,bots:[...s.bots,bot]};
     }
     case "bot.profile":
-      return reduceWorkspace(s,{type:"bot.save",bot:{...s.bots.find(b=>b.bot_id===a.bot_id)!,...a.patch}},lang);
     case "bot.save": {
-      const previous = s.bots.find(b=>b.bot_id===a.bot.bot_id);
-      const avatar = canonicalAvatarId(a.bot.avatar, a.bot.kind==="secretary");
-      if (avatar === ellaAvatarId && previous?.kind !== "secretary") throw Error(lang==="zh"?"这是艾拉专属头像":"This avatar is exclusive to Ella");
-      if (previous?.avatar !== a.bot.avatar && avatar !== ellaAvatarId && !mascotAvatars.includes(avatar)) throw Error(lang==="zh"?"请选择其他头像":"Choose another avatar");
-      const bot={...a.bot,avatar,connectors:previous?.connectors};
+      const previous = s.bots.find(b=>b.bot_id===a.bot_id);
+      if (!previous) throw Error(lang==="zh"?"派派不存在":"Pai not found");
+      const patch=a.patch;
+      let bot={...previous};
+      if ("add" in patch) {
+        const ids = new Set(previous.skill_ids);
+        patch.remove.forEach(id=>ids.delete(id));
+        patch.add.forEach(id=>ids.add(id));
+        bot.skill_ids=[...ids];
+      } else if ("avatar" in patch) {
+        const photo = jellyImage(patch.avatar, previous.kind==="secretary");
+        if (!photo && patch.avatar.startsWith("jelly:")) throw Error(lang==="zh"?"头像无效":"Invalid avatar");
+        const avatar = photo ? patch.avatar : canonicalAvatarId(patch.avatar, previous.kind==="secretary");
+        if (avatar === ellaAvatarId && previous.kind !== "secretary") throw Error(lang==="zh"?"这是艾拉专属头像":"This avatar is exclusive to Ella");
+        if (!photo && previous.avatar !== patch.avatar && avatar !== ellaAvatarId && !mascotAvatars.includes(avatar)) throw Error(lang==="zh"?"请选择其他头像":"Choose another avatar");
+        const asset=s.avatar_pool.find(item=>item.id===avatar);
+        bot={...bot,avatar,avatar_file_id:asset?.file_id,avatar_filename:asset?.filename};
+      } else if ("name" in patch) bot.name=patch.name;
+      else bot.summary=patch.summary;
       return {...s,bots:upsert(s.bots,bot,"bot_id"),schedules:s.schedules.map(t=>({
         ...t,creator_bot_name:t.creator_bot_id===bot.bot_id?bot.name:t.creator_bot_name,
         executor_bot_name:t.executor_bot_id===bot.bot_id?bot.name:t.executor_bot_name,
@@ -214,7 +231,7 @@ export function reduceWorkspace(s: Workspace, a: Action, lang: "zh" | "en" = "zh
     case "bot.delete": {
       const bot=s.bots.find(b=>b.bot_id===a.bot_id);if(!bot)throw Error(lang==="zh"?"派派不存在":"Pai not found");if(bot.kind==="secretary")throw Error(lang==="zh"?`${memberDisplayName(bot,lang)}不可删除`:`${memberDisplayName(bot,lang)} cannot be deleted`);
       if(s.workers.some(w=>w.bot_id===a.bot_id&&(w.status==="running"||w.status==="queued"||w.status==="waiting_user")))throw Error("ACTIVE_WORKERS_EXIST: 仍有任务正在执行，请等待完成或停止后再删除");
-      return {...releasePreviewAttachments(s,{bot_id:a.bot_id}),bots:s.bots.filter(b=>b.bot_id!==a.bot_id),sessions:s.sessions.filter(x=>x.bot_id!==a.bot_id),workers:s.workers.filter(x=>x.bot_id!==a.bot_id),projects:s.projects.map(p=>({...p,bot_ids:p.bot_ids.filter(id=>id!==a.bot_id)})),groups:s.groups.map(g=>({...g,direct_bot_ids:g.direct_bot_ids?.filter(id=>id!==a.bot_id)})),schedules:s.schedules.filter(t=>t.executor_bot_id!==a.bot_id).map(t=>t.creator_bot_id===a.bot_id?{...t,creator_bot_id:null}:t)};
+      return {...releasePreviewAttachments(s,{bot_id:a.bot_id}),bots:s.bots.filter(b=>b.bot_id!==a.bot_id),sessions:s.sessions.filter(x=>x.bot_id!==a.bot_id),workers:s.workers.filter(x=>x.bot_id!==a.bot_id),schedules:s.schedules.filter(t=>t.executor_bot_id!==a.bot_id).map(t=>t.creator_bot_id===a.bot_id?{...t,creator_bot_id:null}:t)};
     }
     case "project.create":return previewCreateProject(s,a.data);
     case "group.create":return previewGroup(s,a.data);
@@ -370,24 +387,6 @@ export function reduceWorkspace(s: Workspace, a: Action, lang: "zh" | "en" = "zh
       return {...s,projects:upsert(s.projects,a.project,"project_id"),groups:s.groups.map(g=>({...g,project_ids:a.project.group_id===g.group_id?[...new Set([...g.project_ids,a.project.project_id])]:g.project_ids.filter(id=>id!==a.project.project_id)}))};
     case "project.delete":
       return {...s,projects:s.projects.filter(p=>p.project_id!==a.project_id),groups:s.groups.map(g=>({...g,project_ids:g.project_ids.filter(id=>id!==a.project_id)}))};
-    case "project.relation.answer": {
-      const session=s.sessions.find(x=>x.session_id===a.session_id);
-      const pending = session?.messages.find(m => matchesDecision(m,a) && m.question_card?.kind === "project-relation" && m.question_card.relation?.proposal_id === a.proposal_id);
-      const proposal = pending?.question_card?.relation;
-      if(!session?.needs_you||!proposal||proposal.proposal_id!==a.proposal_id)throw Error("项目关系确认已失效");
-      if(!relationCard(proposal).fields![0].options.some(o=>o.id===a.choice))throw Error("无效选择");
-      let next=s,code=proposal.code||"",text="已取消项目关系调整。";
-      if(a.choice==="create_and_link") {next=previewCreateProject(s,{name:proposal.name||proposal.existing_name||"新项目",description:proposal.description||"",context_note:proposal.context_note||"",member_relations:[{bot_id:session.bot_id,relation_description:proposal.relation_description}]});code=next.projects.at(-1)?.code||"";text=`已创建并关联 [${code}]。`;}
-      else if(a.choice!=="skip") {
-        const p=s.projects.find(p=>p.code===code),g=s.groups.find(g=>g.code===code),unlink=a.choice==="unlink";
-        if(!p&&!g)throw Error("项目不存在");
-        const patch=<T extends {members?:import("./models").MemberRelation[]}>(entity:T,ids:string[])=>({...entity,members:[...(entity.members||[]).filter(m=>m.bot_id!==session.bot_id),...(!unlink?[{bot_id:session.bot_id,relation_description:proposal.relation_description,direct:true}]:[])],ids:unlink?ids.filter(id=>id!==session.bot_id):[...new Set([...ids,session.bot_id])]});
-        if(p){const {ids,...fields}=patch(p,p.bot_ids);next={...s,projects:s.projects.map(x=>x===p?{...fields,bot_ids:ids}:x)};}
-        else if(g){const {ids,...fields}=patch(g,g.direct_bot_ids||[]);next={...s,groups:s.groups.map(x=>x===g?{...fields,direct_bot_ids:ids}:x)};}
-        text=`${unlink?"已解除关联":"已关联"} [${code}]。`;
-      }
-      const ts=now();return {...next,sessions:next.sessions.map(x=>x.session_id===session.session_id?{...x,needs_you:needsAttention(x.messages.filter(m => m !== pending)),unread_count:x.unread_count+1,updated_at:ts,last_message_at:ts,last_message_preview:text,messages:[...x.messages.map(m=>m===pending?{...m,card_status:a.choice==="skip"?"canceled" as const:"confirmed" as const}:m),{message_id:uid("msg"),role:"assistant",content:text,created_at:ts}]}:x)};
-    }
     case "worker.decision": {
       const session = s.sessions.find(x => x.session_id === a.session_id);
       const message = session?.messages.find(m => matchesDecision(m,a) && m.question_card?.kind === "worker-decision" &&
@@ -473,39 +472,34 @@ export function reduceWorkspace(s: Workspace, a: Action, lang: "zh" | "en" = "zh
         projects:s.projects.map(p=>({...p,active_tasks:p.active_tasks?.map(task=>task.node_id===renamed.node_id?{...task,node_name:nodeDisplayName(renamed)}:task)}))};
     }
     case "account.upload-target":
-      if(a.node_id!=="cloud"&&!s.nodes.some(n=>n.node_id===a.node_id&&isUploadComputer(n)))throw Error("Invalid upload target");
+      if(!s.nodes.some(n=>n.node_id===a.node_id&&isUploadComputer(n)))throw Error("Invalid upload target");
       return {...s,default_upload_node_id:a.node_id};
     case "node.delete": {
       const node=s.nodes.find(n=>n.node_id===a.node_id);
       if(!node||node.ephemeral||node.device_type==="browser"||node.type==="cloud")throw Error("设备不可删除");
-      return {...s,default_upload_node_id:s.default_upload_node_id===a.node_id?"cloud":s.default_upload_node_id,bots:s.bots.map(b=>({...b,...(b.last_node_id===a.node_id?{last_node_id:null,last_engine:null}:{})})),nodes:s.nodes.filter(n=>n.node_id!==a.node_id)};
+      return {...s,default_upload_node_id:s.default_upload_node_id===a.node_id?null:s.default_upload_node_id,bots:s.bots.map(b=>({...b,...(b.last_node_id===a.node_id?{last_node_id:null,last_engine:null}:{})})),nodes:s.nodes.filter(n=>n.node_id!==a.node_id)};
     }
     case "node.default-worker": {
-      const node=s.nodes.find(n=>n.node_id===a.node_id);
-      if(!node||node.type==="cloud"||node.supports_agents===false || (a.engine && !node.agents.some(agent=>agent.kind===a.engine&&agent.enabled)))
+      const node=editableDevice(a.node_id);
+      if(a.engine && !node.agents.some(agent=>agent.kind===a.engine&&agent.enabled))
         throw Error("请选择该设备已启用的 Agent");
       return {...s,nodes:s.nodes.map(n=>n===node?{...n,default_worker_engine:a.engine}:n)};
     }
     case "node.agent.enable": {
-      const node=s.nodes.find(n=>n.node_id===a.node_id);
-      if(!node||node.supports_agents===false)throw Error("该设备不支持 Agent");
-      if(node.type==="cloud")throw Error("云电脑智能体由平台管理");
+      const node=editableDevice(a.node_id);
       const existing=node.agents.find(agent=>agent.kind===a.engine);
       const agents=existing?node.agents.map(agent=>agent===existing?{...agent,enabled:a.enabled}:agent):a.enabled?[...node.agents,{agent_id:uid("agent"),kind:a.engine,enabled:true}]:node.agents;
       return {...s,nodes:s.nodes.map(n=>n===node?{...n,agents,default_worker_engine:retainDefault(n,agents)}:n)};
     }
     case "node.agent.save": {
-      const node=s.nodes.find(n=>n.node_id===a.node_id);
-      if(!node||node.supports_agents===false)throw Error("该设备不支持 Agent");
-      if(node.type==="cloud")throw Error("云电脑智能体由平台管理");
+      const node=editableDevice(a.node_id);
       if (!thinkingLevels.includes(a.agent.thinking||"")) throw Error("思考强度无效");
       const agents=upsert(node.agents,a.agent,"agent_id");
       return {...s,nodes:s.nodes.map(n=>n===node?{...n,agents,default_worker_engine:retainDefault(n,agents)}:n)};
     }
     case "node.agent.delete": {
-      const node=s.nodes.find(n=>n.node_id===a.node_id);
-      if(node?.type==="cloud")throw Error("云电脑智能体由平台管理");
-      const agents=node?.agents.filter(x=>x.agent_id!==a.agent_id)||[];
+      const node=editableDevice(a.node_id);
+      const agents=node.agents.filter(x=>x.agent_id!==a.agent_id);
       return {...s,nodes:s.nodes.map(n=>n===node?{...n,agents,default_worker_engine:retainDefault(n,agents)}:n)};
     }
     case "session.retry": {
@@ -527,25 +521,6 @@ export function reduceWorkspace(s: Workspace, a: Action, lang: "zh" | "en" = "zh
 function cancelCard(s:Workspace,id:string,messageID:string,content:string):Workspace {
  const ts=now();return {...s,sessions:s.sessions.map(x=>x.session_id===id?{...x,needs_you:needsAttention(x.messages.filter(m => m.message_id !== messageID)),updated_at:ts,last_message_at:ts,last_message_preview:content,messages:[...x.messages.map(m=>m.message_id===messageID?{...m,card_status:"canceled" as const}:m),{message_id:uid("msg"),role:"assistant",content,created_at:ts}]}:x)};
 }
-function alignProjectRelations(next:Workspace):Workspace {
-  const projects=next.projects.map(p=>({...p,members:p.bot_ids.map(bot_id=>({...p.members?.find(m=>m.bot_id===bot_id),bot_id,relation_description:p.members?.find(m=>m.bot_id===bot_id)?.relation_description||""}))}));
-  const groups=next.groups.map(g=>{const direct=g.direct_bot_ids||[],bot_ids=[...new Set([...direct,...projects.filter(p=>p.group_id===g.group_id).flatMap(p=>p.bot_ids)])];return {...g,bot_ids,members:bot_ids.map(bot_id=>({bot_id,direct:direct.includes(bot_id),relation_description:direct.includes(bot_id)?g.members?.find(m=>m.bot_id===bot_id)?.relation_description||"":""}))};});
-  return {...next,projects,groups,bots:next.bots.map(b=>{
-    return {...b,project_relations:[...projects.filter(p=>p.code&&p.bot_ids.includes(b.bot_id)).map(p=>({entity_id:p.project_id,kind:"project" as const,project_id:p.project_id,code:p.code!,name:p.name,relation_description:p.members.find(m=>m.bot_id===b.bot_id)?.relation_description||""})),...groups.filter(g=>g.code&&g.direct_bot_ids?.includes(b.bot_id)).map(g=>({entity_id:g.group_id,kind:"project_group" as const,group_id:g.group_id,code:g.code!,name:g.name,relation_description:g.members.find(m=>m.bot_id===b.bot_id)?.relation_description||""}))]};
-  })};
-}
-function relationCard(p:RelationProposal):QuestionCard {
- const options=p.action==="link_existing"?[{id:"link_existing",label:`关联到已有项目 [${p.code}] ${p.existing_name}`}]:[];
- options.push(p.action==="unlink"?{id:"unlink",label:"确认解除关联"}:{id:"create_and_link",label:"新建并关联"},{id:"skip",label:"暂不关联"});
- return {kind:"project-relation",title:"确认项目关系",name:p.existing_name||p.name||"",description:p.relation_description,relation:p,fields:[{id:"choice",label:"确认项目关系",mode:"single",options}]};
-}
-function previewProposal(state:Workspace,content:string):QuestionCard|undefined {
- if(!/负责|参与|加入|关联|退出|不再负责|开始为/.test(content))return;
- const match=[...state.projects,...state.groups].find(p=>content.toLowerCase().includes(p.name.toLowerCase())||(p.code&&content.toUpperCase().includes(p.code)));
- if(!match){const name=content.match(/(?:有个|有一个|新建|创建)([^，。；,;]{1,80}?)项目/)?.[1]?.trim();if(name&&!/退出|不再负责|解除关联/.test(content))return relationCard({proposal_id:uid("proposal"),action:"create_and_link",name,relation_description:content.split(/负责|开始为|参与/).at(-1)?.trim()||""});return;}
- const unlink=/退出|不再负责|解除关联/.test(content),relation=content.split(/负责|开始为|参与/).at(-1)?.trim()||"";
- return relationCard({proposal_id:uid("proposal"),action:unlink?"unlink":"link_existing",code:match.code,existing_name:match.name,name:match.name,relation_description:unlink?"":relation});
-}
 type PreviewIncomingMessage = {botId:string; connectorId:string; externalChatId:string; senderId:string; text:string};
 type PreviewApi = SkiffApi & {receivePreviewIM(message: PreviewIncomingMessage): Session};
 
@@ -556,12 +531,19 @@ const previewFields = new Set<keyof PreviewWorkspace | "preview_format">([
   "account","profile","offline","bots","sessions","workers","collaborations","projects","tasks",
   "has_active_workers","groups","avatar_pool","skills","nodes","schedules","schedule_limits",
   "notifications","created_id","project_code_next","task_code_next","group_code_next","default_upload_node_id",
-  "cloud_setup","cloud_upload_paths","first_chat_receipts","closed_project_tasks","attachment_drafts",
+  "first_chat_receipts","closed_project_tasks","attachment_drafts",
   "recommended_skill_installs","reset_credits","reset_attempts","preview_format",
 ]);
 function restorePreviewWorkspace(state: PreviewWorkspace) {
   const keys = Object.keys(state) as (keyof PreviewWorkspace)[];
   const known = keys.filter(k => previewFields.has(k));
+  const sessions = state.sessions.map(session => {
+    if (!session.messages.some(m => retiredProjectCard(m.question_card?.kind))) return session;
+    const messages = session.messages.map(m => retiredProjectCard(m.question_card?.kind)
+      ? {...m,question_card:undefined,card_status:"expired" as const} : m);
+    return {...session,messages,needs_you:needsAttention(messages)};
+  });
+  if (sessions.some((row,i)=>row!==state.sessions[i])) state = {...state,sessions};
   return cleanWorkspace(known.length === keys.length ? state :
     Object.fromEntries(known.map(k => [k,state[k]])) as PreviewWorkspace);
 }
@@ -569,23 +551,15 @@ function restorePreviewWorkspace(state: PreviewWorkspace) {
 export function createPreviewApi(
   storage: Pick<Storage, "getItem" | "setItem"> = localStorage,
   delay = 125,
-  scenario: PreviewCloudScenario | undefined = previewCloudScenario(),
 ): PreviewApi {
   const listeners = new Set<(event?: WorkspaceEvent) => void>();
-  const cloud = createPreviewCloud(scenario, () => {
-    const user = load().account?.user_id;
-    if (!user) return;
-    const event: WorkspaceEvent = {event_id:uid("event"),type:"node.updated",user_id:user,
-      resource_type:"node",resource_id:"cloud",payload:{},occurred_at:now()};
-    listeners.forEach(listener => listener(event));
-  },id=>load().bots.find(bot=>bot.bot_id===id)?.chat);
-  const key = "skiff.preview.v2" + (scenario ? `.${scenario}` : "");
+  const key = "skiff.preview.v2";
   const blobs = previewBlobStore(storage, typeof localStorage !== "undefined" && storage === localStorage);
   // Empty server shells exist solely to scope an upload. They never enter
   // Preview history or storage until an attachment or message commits.
   const prepared = new Map<string,{account:string;session:Session}>();
   const validChatID = (id:string)=>/^[0-9a-f]{32}$/.test(id);
-  const createShell = (id:string,bot:string):Session=>({...emptySession(id,bot),chat_engine:scenario?null:"codex",chat_model:"",chat_thinking:""});
+  const createShell = (id:string,bot:string):Session=>({...emptySession(id,bot),chat_engine:"codex",chat_model:"",chat_thinking:""});
   function reserved(state:Workspace,id:string) {
     const shell=prepared.get(id);
     return shell?.account===state.account?.user_id?shell?.session:undefined;
@@ -593,17 +567,15 @@ export function createPreviewApi(
   function conflict() {return new RemoteRequestError("SESSION_ID_CONFLICT: session ID is already in use",409,undefined,"SESSION_ID_CONFLICT");}
 
   function withDrafts(state:PreviewWorkspace):PreviewWorkspace {
-    return publicWorkspace({...state,cloud_setup:cloud.setup(),sessions:state.sessions.map(s=>{
-      const hasOldCard=s.messages.some(m=>m.question_card?.kind==="project-bootstrap");
+    return publicWorkspace({...state,sessions:state.sessions.map(s=>{
       const messages=s.messages.map(m=>{
-        if (m.question_card?.kind === "project-bootstrap") return {...m,question_card:undefined,card_status:"expired" as const};
         const card = m.question_card ?? m.execution_route;
         if (!card || card.task_id || card.activity_id || !hasPendingCard(m)) return m;
         const binding = {task_id:"task-"+m.message_id, activity_id:m.message_id};
         return m.question_card ? {...m,question_card:{...m.question_card,...binding}}
           : {...m,execution_route:{...m.execution_route!,...binding}};
       });
-      return {...s,messages,draft_attachments:(state.attachment_drafts||[]).filter(d=>d.session_id===s.session_id).map(d=>d.attachment),needs_you:hasOldCard?needsAttention(messages):s.needs_you};
+      return {...s,messages,draft_attachments:(state.attachment_drafts||[]).filter(d=>d.session_id===s.session_id).map(d=>d.attachment)};
     })});
   }
   function load(): PreviewWorkspace {
@@ -630,7 +602,6 @@ export function createPreviewApi(
         const missingScheduleSessions = state.schedules === undefined ? seed.sessions.filter(s => schedules.some(t => t.session_id === s.session_id) && !state.sessions.some(old => old.session_id === s.session_id)) : [];
         return {
           ...withDrafts({...state, sessions: [...state.sessions, ...missingScheduleSessions]}),
-          default_upload_node_id:state.default_upload_node_id??"cloud",
           profile: state.account
             ? (normalizeUserProfile(state.profile, state.account.user_id) ?? {
                 user_id: state.account.user_id,
@@ -642,30 +613,18 @@ export function createPreviewApi(
           schedules,
           schedule_limits: state.schedule_limits ?? seed.schedule_limits,
           avatar_pool:seed.avatar_pool,
-          bots:state.bots.map(b=>({...b,avatar:canonicalAvatarId(b.avatar,b.kind==="secretary"),name:({"项目管理 Bot":"项目经理","项目组管理者 Bot":"项目总监","开发 Bot":"开发","产品 Bot":"产品","设计 Bot":"设计","测试 Bot":"测试","运维 Bot":"运维","增长 Bot":"增长","自定义 Bot":"自定义派派"} as Record<string,string>)[b.name]||b.name,summary:b.summary??memberSummary(b.role_type),kind:b.kind==="secretary"?"secretary":"project"})),
+          bots:state.bots.map(b=>({...b,avatar:jellyImage(b.avatar,b.kind==="secretary")?b.avatar:canonicalAvatarId(b.avatar,b.kind==="secretary"),name:({"项目管理 Bot":"项目经理","项目组管理者 Bot":"项目总监","开发 Bot":"开发","产品 Bot":"产品","设计 Bot":"设计","测试 Bot":"测试","运维 Bot":"运维","增长 Bot":"增长","自定义 Bot":"自定义派派"} as Record<string,string>)[b.name]||b.name,summary:b.summary??memberSummary(b.role_type),kind:b.kind==="secretary"?"secretary":"project"})),
           projects:state.projects.map((p,i)=>({...p,archived_task_count:state.closed_project_tasks?.filter(t=>t.project_id===p.project_id).length,code:p.code||"P-"+String(i+1).padStart(3,"0"),created_at:p.created_at||seed.projects.find(x=>x.project_id===p.project_id)?.created_at})),
-          groups:state.groups.map((g,i)=>({...g,code:g.code||"PG-"+String(i+1).padStart(3,"0"),direct_bot_ids:g.direct_bot_ids||[]})),
+          groups:state.groups.map((g,i)=>({...g,code:g.code||"PG-"+String(i+1).padStart(3,"0")})),
           project_code_next:state.project_code_next||state.projects.length+1,group_code_next:state.group_code_next||state.groups.length+1,
           nodes: state.nodes.map((node) => {
             const example = seed.nodes.find((n) => n.node_id === node.node_id);
-            const agents = node.agents.filter(agent => supportedEngine(agent.kind));
-            // Platform-managed cloud fixtures are not user-removable; add new
-            // offerings to legacy Preview caches without losing preferences.
-            const cloudAgents=node.type==="cloud"?example?.agents.filter(a=>!node.agents.some(old=>old.kind===a.kind))||[]:[];
-            const probes=node.type==="cloud"
-              ? [...(node.agent_probes||[]),...(example?.agent_probes||[]).filter(p=>!node.agent_probes?.some(old=>old.engine===p.engine))]
-              : node.agent_probes || (node.supports_agents?previewAgentProbes:undefined);
-            let storage = node.cloud_storage ?? example?.cloud_storage;
-            if (node.type === "cloud" && !node.cloud_storage && node.storage_used_bytes !== undefined && node.storage_quota_bytes !== undefined) {
-              const used = node.storage_used_bytes, quota = node.storage_quota_bytes;
-              const bot = Math.min(used, storage?.bot_used_bytes || 0);
-              storage = {used_bytes: used, quota_bytes: quota, bot_used_bytes: bot, worker_used_bytes: used - bot, free_bytes: Math.max(0, quota - used)};
-            }
+            const agents = node.type==="cloud" ? [] : node.agents.filter(agent => supportedEngine(agent.kind));
             return {
-              ...example, ...node, cloud_storage: storage,
+              ...example, ...node,
               default_worker_engine: retainDefault(node, agents),
-              agent_probes: probes?.filter(probe => supportedEngine(probe.engine)),
-              agents: [...agents,...cloudAgents].map(agent=>{
+              agent_probes: node.type==="cloud" ? [] : (node.agent_probes ?? (node.supports_agents ? previewAgentProbes : undefined))?.filter(probe => supportedEngine(probe.engine)),
+              agents: agents.map(agent=>{
                 const quota=example?.agents.find(a=>a.agent_id===agent.agent_id&&a.kind===agent.kind)?.quota;
                 const expired=agent.quota?.windows?.some(w=>w.resets_at&&Date.parse(w.resets_at)<=Date.now());
                 return quota&&(!agent.quota||expired)?{...agent,quota}:agent;
@@ -679,12 +638,6 @@ export function createPreviewApi(
     }
     const lang = currentLanguage();
     const seed = previewStage2(lang);
-    if (scenario) {
-      const at = now();
-      seed.sessions.push({...emptySession("session-preview-welcome","bot-secretary",lang==="zh" ? "欢迎使用派派协作" : "Welcome to PaiCo"),
-        updated_at:at,last_message_at:at,unread_count:1,
-        messages:[{message_id:"preview-welcome",role:"assistant",content:lang==="zh" ? "你好，我是艾拉。今天想一起做点什么？" : "Hi, I’m Ella. What would you like to work on today?",created_at:at}]});
-    }
     return withDrafts(seed);
   }
   function save(s: PreviewWorkspace) {
@@ -716,18 +669,17 @@ export function createPreviewApi(
       node_relations:p.node_relations?.filter(r=>s.nodes.some(n=>n.node_id===r.node_id)).map(r=>({...r,node_name:nodeNameForId(s.nodes,r.node_id,r.node_name)}))})),
       tasks:s.tasks?.filter(t=>!t.project_id||projects.some(p=>p.project_id===t.project_id)).map(refreshTask),
       closed_project_tasks:s.closed_project_tasks?.filter(t=>!t.project_id||projects.some(p=>p.project_id===t.project_id)).map(refreshTask)});
-    const {cloud_setup: _cloudSetup, ...persisted} = next;
-    storage.setItem(key, JSON.stringify({...persisted, preview_format: 3}));
+    storage.setItem(key, JSON.stringify({...next, preview_format: 3}));
     return next;
   }
   function resetCardState(nodeId:string,agentId:string) {
     const state=load(), node=state.nodes.find(n=>n.node_id===nodeId);
     const agent=node?.agents.find(a=>(a.record_id||a.agent_id)===agentId&&a.kind==="codex"&&a.enabled);
-    if(!node||!agent) throw Error("CODEX_RESET_UNAVAILABLE");
+    if(!node||node.type==="cloud"||!agent) throw Error("CODEX_RESET_UNAVAILABLE");
     const cardKey=JSON.stringify([nodeId,agentId]);
     const stamp=Math.floor(Date.now()/1000);
     const credits=state.reset_credits?.[cardKey]??[1,2].map(i=>({id:"preview-card-"+i,title:null,description:null,status:"available" as const,reset_type:"codexRateLimits" as const,granted_at:stamp-86400*i,expires_at:stamp+86400*(30+i)}));
-    return {state,node,agent,cardKey,credits};
+    return {state,agent,cardKey,credits};
   }
   const finishing = new Map<string, string>();
   function schedulePreviewFinish(task: ScheduledTask) {
@@ -767,9 +719,6 @@ export function createPreviewApi(
   function checkUpload(state: PreviewWorkspace, file: File, context: AttachmentContext) {
     if (!state.account) throw Error("请先登录");
     if (!file.size || file.size > maxAttachmentBytes) throw Error("单个附件大小须在 20 MB 以内。");
-    const cloud = state.nodes.find(n => n.type === "cloud");
-    if (cloud?.storage_quota_bytes !== undefined && (cloud.storage_used_bytes || 0) + file.size > cloud.storage_quota_bytes)
-      throw new RemoteRequestError(quotaErrorMessage(quotaExceededCode)!,413,undefined,quotaExceededCode);
     if (context.bot_id && !state.bots.some(b => b.bot_id === context.bot_id)) throw Error("派派不存在");
     const session=context.session_id&&(state.sessions.find(s=>s.session_id===context.session_id)||reserved(state,context.session_id));
     if(!session || (context.bot_id&&session.bot_id!==context.bot_id))throw Error("会话不存在");
@@ -805,7 +754,7 @@ export function createPreviewApi(
   }
   function claim(state:PreviewWorkspace,session:Session,message:Message) {
     const turn=uid("turn");
-    const updated:Session={...session,chat_engine:scenario?null:"codex",chat_model:"",chat_thinking:"",active_turn_id:turn,status:"running",updated_at:now(),
+    const updated:Session={...session,chat_engine:"codex",chat_model:"",chat_thinking:"",active_turn_id:turn,status:"running",updated_at:now(),
       messages:session.messages.map(m=>m.message_id===message.message_id?{...m,status:"sending",turn_id:turn}:m)};
     const next=publishSession(state,updated);
     return {next,session:updated,turn};
@@ -845,8 +794,7 @@ export function createPreviewApi(
     const agent=s.nodes.flatMap(n=>n.agents.map(a=>({...a,node:n}))).find(a=>a.agent_id===req.agent_id);
     const pending=session.messages.some(hasPendingCard);
     const creation=!hasLocalFiles&&bot&&bot.kind==="secretary"&&parsePaiCreationMessage(content);
-    const relation=hasLocalFiles||pending||creation?undefined:previewProposal(s,content);
-    const route=!pending&&!creation&&!relation&&bot?.kind==="project"&&req.dispatch?previewRoute(s,bot,s.nodes.find(n=>content.includes(nodeDisplayName(n))||content.includes(n.name))?.node_id):undefined;
+    const route=!pending&&!creation&&bot?.kind==="project"&&req.dispatch?previewRoute(s,bot,s.nodes.find(n=>content.includes(nodeDisplayName(n))||content.includes(n.name))?.node_id):undefined;
     const zh=currentLanguage()==="zh";
     let creationReply: string | undefined;
     if(creation&&s.account){
@@ -859,7 +807,7 @@ export function createPreviewApi(
         `已为你创建 **${member.name}**。\n\n**自我介绍**\n\n${member.summary}\n\n我已将你的完整描述写入 TA 的自我认知。你现在可以在派派列表中找到 TA，直接开始对话。`:
         `I've created **${member.name}** for you.\n\n**Introduction**\n\n${member.summary}\n\nYour full description is part of this Pai’s self-identity. You can find your new Pai in the list and start a chat.`;
     }
-    const response=creationReply??(relation?"请确认项目关系。":route?route.message:
+    const response=creationReply??(route?route.message:
       zh?"收到，我会先确认目标和交付范围，再整理需要核对的内容，方便你随时跟进。\n\n**本地预览模式**：当前不会调用真实模型。\n\n"+
       (req.dispatch?"设备："+(agent?nodeDisplayName(agent.node,currentLanguage()):"未选择")+"。":"")+"连接后端后，将在这里实时呈现回复、任务状态与待确认事项。":
       "Got it. I'll review the goals and deliverables, then organize the details that need checking so you can follow along.\n\n**Local preview**: no real model is called.\n\n"+
@@ -881,9 +829,9 @@ export function createPreviewApi(
       if(!latest||latest.active_turn_id!==turn)throw new RemoteRequestError("会话已重置或删除",409,messageId);
       const timestamp=now();
       const reply:Message={message_id:uid("msg"),turn_id:turn,reply_to_message_id:messageId,role:"assistant",status:"sent",
-        content:response,question_card:relation,execution_route:route,created_at:timestamp};
+        content:response,execution_route:route,created_at:timestamp};
       const updated:Session={...latest,status:backgroundRunning(current,latest)?"running":"idle",active_turn_id:null,
-        unread_count:latest.unread_count+1,needs_you:Boolean(relation||route||needsAttention(latest.messages)),updated_at:timestamp,last_message_at:timestamp,
+        unread_count:latest.unread_count+1,needs_you:Boolean(route||needsAttention(latest.messages)),updated_at:timestamp,last_message_at:timestamp,
         last_message_preview:response.slice(0,160),messages:[...latest.messages.map(m=>m.message_id===messageId?{...m,status:"sent"}:m),reply]};
       publishSession(current,updated);
       if(streams.get(sessionId)?.turn_id===turn)streams.delete(sessionId);
@@ -908,10 +856,9 @@ export function createPreviewApi(
           queueInputs.delete(message.message_id);
           await Promise.all((message.attachments??[]).map(a=>blobs.delete(a.id)));
         }
-        const freed=queued.flatMap(m=>m.attachments??[]).reduce((sum,a)=>sum+a.size_bytes,0);
         const updated:Session={...current,status:"idle",updated_at:now(),runtime_activity:undefined,
           messages:current.messages.filter(m=>m.status!=="queued")};
-        return publishSession({...adjustPreviewStorage(stopped,-freed),
+        return publishSession({...stopped,
           workers:stopped.workers.map(w=>active.has(w.worker_id)?{...w,status:"canceled",progress_known:false,detail:""}:w),
           collaborations:stopped.collaborations?.map(c=>!["queued","running","waiting_user"].includes(c.status)?c:
             c.target_session_id===current.session_id?{...c,status:"canceled"}:c.origin_session_id===current.session_id&&c.expect_reply!==false?{...c,status:"canceled"}:c)
@@ -936,7 +883,7 @@ export function createPreviewApi(
       const updated={...latest,messages:latest.messages.filter(m=>m.message_id!==message.message_id),updated_at:now()};
       const last=updated.messages.filter(m=>m.role!=="system").at(-1);
       updated.last_message_preview=last?.content??"";updated.last_message_at=last?.created_at??updated.updated_at;
-      publishSession(adjustPreviewStorage(current,-(message.attachments??[]).reduce((n,a)=>n+a.size_bytes,0)),updated);
+      publishSession(current,updated);
       queueInputs.delete(message.message_id);cancelIntents.delete(message.message_id);
       return drain(session.session_id);
     } catch {
@@ -944,7 +891,6 @@ export function createPreviewApi(
     } finally {canceling.delete(message.message_id);}
   }
   const api:PreviewApi = {
-    ...cloud.api,
     ...previewDeviceTools(id => load().nodes.find(n=>n.node_id===id)?.tools ?? [], (id,tools) => {
       const state=load();
       save({...state,nodes:state.nodes.map(n=>n.node_id===id ? {...n,tools} : n)});
@@ -952,10 +898,8 @@ export function createPreviewApi(
         resource_type:"node",resource_id:id,payload:{},occurred_at:now()}));
     }),
     mode: "preview",
-    tokenUsage: async () => ({bots:[],nodes:[]}),
     mcp: previewMcp(),
     secrets: previewSecrets(),
-    ...(scenario ? {sync: async ({signal}: {signal?:AbortSignal} = {}) => {signal?.throwIfAborted();return api.load(signal);}} : {}),
     async search(options, signal) {
       signal?.throwIfAborted();
       return previewSearch(load(), options);
@@ -971,7 +915,7 @@ export function createPreviewApi(
       const stamp = now();
       const previous = state.sessions.find(s => s.bot_id === botId && s.connector_id === connectorId && s.external_chat_id === externalChatId && !s.closed_at);
       const expired = previous && Date.parse(stamp) - Date.parse(previous.last_message_at) >= 12*60*60*1000;
-      const session = previous && !expired ? previous : {...emptySession(uid("session"),botId,text.slice(0,48)),chat_engine:scenario?null:"codex",chat_model:"",chat_thinking:""};
+      const session = previous && !expired ? previous : {...emptySession(uid("session"),botId,text.slice(0,48)),chat_engine:"codex",chat_model:"",chat_thinking:""};
       const updated: Session = {...session, connector_id:connectorId, connector_kind:channel.kind, external_chat_id:externalChatId,
         updated_at:stamp, last_message_at:stamp, last_message_preview:text, unread_count:session.unread_count+1,
         messages:[...session.messages,{message_id:uid("msg"),role:"user",content:text,created_at:stamp}]};
@@ -1044,7 +988,6 @@ export function createPreviewApi(
       if (!project) throw new RemoteRequestError("Project not found", 404);
       return project.active_tasks ?? [];
     },
-    chatResources: cloud.api.listCloudAgents,
     async triggerNodeUpdate(nodeId) {
       const state=load(), node=state.nodes.find(n=>n.node_id===nodeId);
       if(!node?.online||node.type==="cloud"||!node.owned||!node.node_update?.self_update)throw Error("device offline or unavailable");
@@ -1075,7 +1018,7 @@ export function createPreviewApi(
       return {available_count:credits.filter(c=>c.status==="available").length,credits,quota:agent.quota};
     },
     async consumeResetCredit(nodeId,agentId,creditId,idempotencyKey) {
-      const {state,node,agent,cardKey,credits}=resetCardState(nodeId,agentId);
+      const {state,agent,cardKey,credits}=resetCardState(nodeId,agentId);
       const attemptKey=JSON.stringify([cardKey,idempotencyKey]);
       const previous=state.reset_attempts?.[attemptKey];if(previous)return previous;
       const card=creditId?credits.find(c=>c.id===creditId):credits.find(c=>c.status==="available");
@@ -1084,7 +1027,7 @@ export function createPreviewApi(
       if(!card||card.status!=="available")return {outcome:"noCredit",available_count:available,credits};
       if(agent.quota?.windows?.length&&agent.quota.windows.every(w=>w.used_percent===0))return {outcome:"nothingToReset",available_count:available,credits};
       const remaining=credits.map(c=>c.id===card.id?{...c,status:"redeemed" as const}:c);
-      const quota={scope:node.type==="cloud"?"shared" as const:"user" as const,updated_at:now(),windows:(agent.quota?.windows??[{name:"5小时窗口",used_percent:0},{name:"7天窗口",used_percent:0}]).map(w=>({...w,used_percent:0}))};
+      const quota={scope:"user" as const,updated_at:now(),windows:(agent.quota?.windows??[{name:"5小时窗口",used_percent:0},{name:"7天窗口",used_percent:0}]).map(w=>({...w,used_percent:0}))};
       const result={outcome:"reset" as const,available_count:available-1,credits:remaining,quota};
       save({...state,reset_credits:{...state.reset_credits,[cardKey]:remaining},reset_attempts:{...state.reset_attempts,[attemptKey]:result},nodes:state.nodes.map(n=>n.node_id===nodeId?{...n,agents:n.agents.map(a=>a.agent_id===agent.agent_id?{...a,quota}:a)}:n)});
       listeners.forEach(listener=>listener());
@@ -1136,7 +1079,7 @@ export function createPreviewApi(
       if(action.type==="session.stop"||action.type==="session.queue.cancel"||action.type==="session.queue.interrupt")return mutateQueue(action);
       const previous={...load(),created_id:undefined};
       let reduced:PreviewWorkspace;
-      try{reduced=alignProjectRelations(reduceWorkspace({...previous,has_active_workers:undefined},action,currentLanguage()));}
+      try{reduced=reduceWorkspace({...previous,has_active_workers:undefined},action,currentLanguage());}
       catch(e){
         if(action.type==="workspace.action.answer"&&e instanceof RemoteRequestError&&e.responseStatus==="expired"){
           save({...previous,sessions:previous.sessions.map(chat=>{
@@ -1244,21 +1187,6 @@ export function createPreviewApi(
       const session=createShell(id,botId);
       prepared.set(id,{account:state.account.user_id,session});return session;
     },
-    async uploadCloudFile(file,context) {
-      const s=load();
-      checkUpload(s,file,context);
-      if(!s.nodes.find(n=>n.type==="cloud")?.online)throw Error("Cloud unavailable");
-      const paths=new Set(s.cloud_upload_paths);
-      const prefix="/uploads/"+context.session_id+"/";
-      const name=previewUploadName(file.name,candidate=>paths.has(prefix+candidate));
-      const path=prefix+name;
-      paths.add(path);
-      save(adjustPreviewStorage({...s,cloud_upload_paths:[...paths]},file.size,"worker"));
-      const user=s.account!.user_id;
-      const event:WorkspaceEvent={event_id:uid("event"),type:"cloud_storage.updated",user_id:user,resource_type:"workspace",resource_id:user,occurred_at:now(),payload:{}};
-      listeners.forEach(listener=>listener(event));
-      return {node_id:"cloud",device_name:"个人云空间",path,name,size_bytes:file.size,is_directory:false};
-    },
     async uploadAttachment(file, context = {}) {
       const existing=context.client_upload_id&&load().attachment_drafts?.find(d=>d.session_id===context.session_id&&d.client_upload_id===context.client_upload_id);if(existing)return existing.attachment;
       checkUpload(load(),file,context);
@@ -1267,10 +1195,9 @@ export function createPreviewApi(
       const attachment: Attachment={id,filename:file.name,mime_type,size_bytes:file.size,kind:imageMimeTypes.has(mime_type)?"image":"file",content_url:`/api/v1/attachments/${id}/content`};
       await blobs.put(id,file);
       try {
-        // Recheck after the asynchronous write: two pending uploads share the quota.
         const s=load();checkUpload(s,file,context);
         const session=s.sessions.find(row=>row.session_id===context.session_id)||reserved(s,context.session_id!);
-        const updated=save(adjustPreviewStorage({...s,sessions:session?upsert(s.sessions,session,"session_id"):s.sessions,attachment_drafts:[...(s.attachment_drafts||[]),{...context,attachment}]},file.size));
+        const updated=save({...s,sessions:session?upsert(s.sessions,session,"session_id"):s.sessions,attachment_drafts:[...(s.attachment_drafts||[]),{...context,attachment}]});
         if(session)emit(updated.sessions.find(row=>row.session_id===session.session_id)!,"session.updated");
       } catch (e) { await blobs.delete(id); throw e; }
       return attachment;
@@ -1285,7 +1212,7 @@ export function createPreviewApi(
         !s.collaborations?.some(c=>c.origin_session_id===session.session_id||c.target_session_id===session.session_id)&&
         !s.tasks?.some(t=>t.session_id===session.session_id);
       if(hide&&s.account)prepared.set(session.session_id,{account:s.account.user_id,session:{...session,draft_attachments:[]}});
-      save(adjustPreviewStorage({...s,sessions:hide?s.sessions.filter(row=>row!==session):s.sessions,attachment_drafts:remaining},-draft.attachment.size_bytes));
+      save({...s,sessions:hide?s.sessions.filter(row=>row!==session):s.sessions,attachment_drafts:remaining});
       await blobs.delete(id);
       if(session)emit(session,"session.updated");
     },
@@ -1403,7 +1330,6 @@ export function createPreviewApi(
     },
     async send(req, onDelta) {
       let s = load();
-      if (s.cloud_setup?.setup_required) throw new RemoteRequestError("CLOUD_AGENT_SETUP_REQUIRED",409,undefined,"CLOUD_AGENT_SETUP_REQUIRED");
       const id=req.new_session_id??req.session_id;
       const refs=req.local_files??[];
       if(refs.length>maxLocalFiles)throw new RemoteRequestError("每条消息最多添加 10 个文件或文件夹。",400);
@@ -1447,18 +1373,11 @@ export function createPreviewApi(
       if(attachments.filter(a=>a.kind==="image").reduce((bytes,a)=>bytes+a.size_bytes,0)>maxMessageImageBytes)throw Error(attachmentErrorMessage("CHAT_IMAGE_SIZE_EXCEEDED"));
       if(req.dispatch&&(attachments.length||localFiles.length))throw Error("附件只能用于普通对话");
       if(!req.content.trim()&&!attachments.length&&!localFiles.length)throw new RemoteRequestError("请输入消息或添加附件",400);
-      if(req.new_session_id){
-        const cloud=s.nodes.find(n=>n.type==="cloud");
-        if(cloud?.storage_quota_bytes!==undefined&&(cloud.storage_used_bytes||0)+new TextEncoder().encode(req.content).length>cloud.storage_quota_bytes)
-          throw new RemoteRequestError(quotaErrorMessage(quotaExceededCode)!,413,undefined,quotaExceededCode);
-      }
       const agent = s.nodes
         .flatMap((n) => n.agents.map((a) => ({ ...a, node: n })))
         .find((a) => a.agent_id === req.agent_id && a.enabled && a.node.online);
       const bot = s.bots.find(b => b.bot_id === session.bot_id);
-      const cloud = s.nodes.find(n => n.type === "cloud" || n.node_id === "cloud");
-      const implicitAgent = cloud?.agents.some(a => a.agent_id === req.agent_id);
-      if(req.agent_id&&!agent&&!implicitAgent&&!req.dispatch&&!executionIntent(req.content)&&bot?.kind!=="secretary")throw Error("该工作 Agent 不在线，请重新选择");
+      if(req.agent_id&&!agent&&!req.dispatch&&!executionIntent(req.content)&&bot?.kind!=="secretary")throw Error("该工作 Agent 不在线，请重新选择");
       const queued=req.delivery==="enqueue"||Boolean(req.new_session_id)||req.delivery!=="interrupt"&&(Boolean(session.active_turn_id)||session.messages.some(m=>m.status==="queued"));
       const state=req.delivery==="interrupt"&&!req.new_session_id?stopTurn(s,session):s;
       const latest=state.sessions.find(x=>x.session_id===session.session_id)!;

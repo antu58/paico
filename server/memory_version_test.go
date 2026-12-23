@@ -7,23 +7,7 @@ import (
 	"testing"
 )
 
-func TestMemoryPreviewAndSensitiveWrites(t *testing.T) {
-	for _, n := range []int{95, 96, 97} {
-		v := strings.Repeat("👩🏽‍💻", n)
-		want := v
-		if n > 96 {
-			want = strings.Repeat("👩🏽‍💻", 95) + "…"
-		}
-		if memoryPreview(v, 96) != want {
-			t.Fatal("grapheme split", n)
-		}
-	}
-	for _, tail := range []string{"（不能截断）", "(不能截断)", "`code span`", "https://example.test/long"} {
-		s := strings.Repeat("例", 92)
-		if memoryPreview(s+tail, 96) != s+"…" {
-			t.Fatal("partial span", tail)
-		}
-	}
+func TestRejectSensitiveMemoryWrites(t *testing.T) {
 	f, dir, _ := personalFixture(t)
 	path := filepath.Join(dir, "MEMORY.md")
 	for _, text := range []string{"sk-" + strings.Repeat("x", 22), "-----BEGIN " + "RSA PRIVATE KEY-----", "~/.ssh/id_fixture", "/data/user-cli-homes/example", "token=" + strings.Repeat("a", 24)} {

@@ -10,35 +10,6 @@ import (
 	"time"
 )
 
-func TestModelProfileKeepsAuthoredNotes(t *testing.T) {
-	for _, zh := range []bool{true, false} {
-		seed := newAccountProfile(zh)
-		soul := botFiles(seed.name, seed.persona, "", seed.summary)["SOUL.md"]
-		if profileNotes(seed.name, seed.summary, soul) != "" {
-			t.Fatal("duplicated default persona")
-		}
-		legacy := " I keep communication concise, clear, and focused on your goals."
-		if zh {
-			legacy = "沟通时我简洁自然，以主人的目标为先。"
-		}
-		old := botFiles(seed.name, seed.persona+legacy, "", seed.summary)["SOUL.md"]
-		if profileNotes(seed.name, seed.summary, old) != "" {
-			t.Fatal("legacy default persona injected")
-		}
-		for _, client := range []string{"web", "desktop", "ios", "android"} {
-			_, welcome := welcomeCopy(zh, client)
-			if welcomeContext(welcome, "ok") == welcome || welcomeContext(welcome, "quote the welcome") != welcome || welcomeContext(welcome, "刚才那段原文") != welcome {
-				t.Fatal("prior welcome projection")
-			}
-		}
-		const authored = "\n# My notes\n" + "只核对已确认的要求。\n\n"
-		custom := profileSoul("Ada", "自定义简介", authored)
-		if got := profileNotes("Ada", "自定义简介", custom); !strings.HasSuffix(got, authored) || !strings.Contains(got, "自定义简介") || strings.Contains(got, profileStart) {
-			t.Fatal(got)
-		}
-	}
-}
-
 func TestCardInputEmptyArraysAndTypes(t *testing.T) {
 	actionInput := actionCatalog["cards.send"].actionInput
 	card := func(raw string) input { return input{"action": mustJSON("cards.send"), "input": json.RawMessage(raw)} }
@@ -130,7 +101,7 @@ func TestModelTaskStatusesAndActionBoundary(t *testing.T) {
 		use("tasks.create", data, 400)
 	}
 	use("event_subscriptions.create", map[string]any{"event_type": "device.online", "filters": map[string]any{"url": "invalid"}}, 403)
-	use("skills.install_recommended", map[string]any{"slug": "x", "recommended_skill_id": id()}, 403)
+	use("skills.install_recommended", map[string]any{"slug": "x", "recommended_skill_id": id()}, 400)
 	use("activities.cancel", map[string]any{"worker_id": id()}, 403)
 	use("tasks.update", map[string]any{"status": "done"}, 400)
 	f.tool(token, "use_action", map[string]any{"action": "tasks.list", "input": map[string]any{}, "url": "x"}, 400)
@@ -174,7 +145,7 @@ func TestModelActionUntrustedAndIdempotent(t *testing.T) {
 		for action, data := range map[string]map[string]any{
 			"memory": {"op": "find"}, "memory.index": {}, "memory.save": {"note": "untrusted"},
 			"cards.send": {"to": "pai:B", "description": "no"}, "collaborations.forward": {"target_task_id": key, "message": "no"},
-			"tasks.create": {"title": "hidden"}, "skills.mount": {"skill_id": id()}, "devices.set_defaults": {"device": "desk", "default_engine": "codex"},
+			"tasks.create": {"title": "hidden"}, "skills.mount": {"skill_id": id()}, "mcp_servers.list": {}, "mcp_servers.delete": {"id": "mcp_" + id()}, "devices.set_defaults": {"device": "desk", "default_engine": "codex"},
 		} {
 			f.tool(f.sender, "use_action", map[string]any{"action": action, "input": data}, 403)
 		}
@@ -195,14 +166,62 @@ func TestModelActionNamesAndConfirmation(t *testing.T) {
 	f.fact("SELECT FROM task_cards WHERE user_id=$1 AND to_bot_id=$2", f.p.UserID, f.bots[1])
 	exec(f.ctx, f.a.db, "UPDATE bots SET name='B' WHERE id=$1", f.bots[2])
 	use("cards.send", map[string]any{"to": "pai:B", "title": "Check", "description": "Verify this"}, 409)
-	use("skills.create", map[string]any{"name": "Custom", "content": "fixture", "scope": "pai"}, 403)
+	use("skills.create", map[string]any{"name": "Custom", "content": "fixture", "scope": "pai"}, 201)
 	use("skills.delete", map[string]any{"skill_id": id()}, 403)
+}
+
+func TestOwnerSkillActions(t *testing.T) {
+	f := newCollaborationFixture(t)
+	f.a.initRecommendedSkills(f.ctx)
+	use := func(op string, data map[string]any, code int) map[string]any {
+		t.Helper()
+		return f.tool(f.sender, "use_action", map[string]any{"action": "skills." + op, "input": data}, code)
+	}
+	recs := use("list_recommended", map[string]any{}, 200)["items"].([]any)
+	rec := map[string]any{"recommended_skill_id": recs[0].(map[string]any)["id"]}
+	installed := use("install_recommended", rec, 201)["skill_id"]
+	if installed == nil || installed != use("install_recommended", rec, 200)["skill_id"] {
+		t.Fatal("copy was not idempotent")
+	}
+	f.fact("SELECT WHERE NOT EXISTS(SELECT FROM bot_skills WHERE skill_id=$1)", installed)
+	data := map[string]any{"name": "personal-fixture", "content": "body", "scope": "pai"}
+	operation := digest(id())
+	create := func() any { return f.tool(f.sender, "create_skill", data, 201, operation)["skill_id"] }
+	key := create()
+	if key == nil || key != create() {
+		t.Fatal("replayed creation")
+	}
+	use("update", map[string]any{"skill_id": key, "content": "changed"}, 200)
+	f.fact("SELECT FROM skill_versions WHERE skill_id=$1 AND version=2 AND content='changed'", key)
+	args := map[string]any{"skill_id": key}
+	use("mount", args, 200)
+	f.fact("SELECT FROM bot_skills WHERE bot_id=$1 AND skill_id=$2", f.bots[0], key)
+	f.fact("SELECT FROM event_outbox WHERE resource_id=$1 AND type='bot.updated'", f.bots[0])
+	items := use("list", map[string]any{"query": "personal-fixture"}, 200)["items"].([]any)
+	if len(items) != 1 || items[0].(map[string]any)["mounted"] != true {
+		t.Fatal("missing mount")
+	}
+	use("unmount", args, 200)
+	args["pai_id"] = f.bots[1]
+	use("mount", args, 200)
+	f.fact("SELECT FROM bot_skills WHERE skill_id=$1 HAVING count(*)=1 AND min(bot_id)=$2", key, f.bots[1])
+	other := f.a.initUser(f.ctx, "peer")
+	peer := id()
+	seedTestHost(f.ctx, f.a.db, other)
+	exec(f.ctx, f.a.db, `INSERT INTO bots(host_node_id,user_id,id,name,avatar_file_id,avatar_filename) VALUES('fixture-host',$1,$2,'peer','seed','seed.webp')`, other, peer)
+	args["pai_id"] = peer
+	use("mount", args, 403)
+	use("list", map[string]any{"pai_id": peer}, 403)
+	use("mount", map[string]any{"skill_id": key, "bot_id": peer}, 400)
+	foreign := f.a.createSkill(f.ctx, actor{UserID: other}, id(), input{"name": jsonString("Other"), "content": jsonString("private")})
+	use("mount", map[string]any{"skill_id": foreign}, 404)
+	use("update", map[string]any{"skill_id": foreign, "content": "overwritten"}, 404)
+	f.tool(f.sender, "create_skill", map[string]any{"name": "remote", "source_ref": "https://127.0.0.1/skill"}, 422, digest(id()))
 }
 
 func TestModelScheduleTaskCancelFencesOnlyItsTurn(t *testing.T) {
 	f := newCollaborationFixture(t)
 	d := f.a.scheduler()
-	exec(f.ctx, f.a.db, "INSERT INTO project_bots(user_id,project_id,bot_id) VALUES($1,$2,$3)", f.p.UserID, f.project, f.bots[1])
 	s := f.a.createSchedule(f.ctx, f.p, f.bots[0], input{"schedule_kind": mustJSON("once"), "run_at": mustJSON(time.Now().Add(time.Hour)), "content": mustJSON("check"), "executor_bot_id": mustJSON(f.bots[1])})
 	tx(f.ctx, f.a.db, func(t *sql.Tx) { f.a.requestScheduleRun(f.ctx, t, f.p.UserID, s.ID, false) })
 	j := d.claim(f.ctx, scheduleCandidate{UserID: f.p.UserID, ID: s.ID}, true)

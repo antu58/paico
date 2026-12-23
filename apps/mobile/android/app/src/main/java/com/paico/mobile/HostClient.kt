@@ -16,6 +16,7 @@ internal class HostClient(val sync: HostSync, val endpoint: Endpoint, val extens
     var addingHost by mutableStateOf(false)
     var firstHost by mutableStateOf<String?>(null)
     var firstName by mutableStateOf("")
+    var firstAvatar by mutableStateOf("")
     var first by mutableStateOf(FirstState.Idle)
         private set
     var failed by mutableStateOf(false)
@@ -64,8 +65,7 @@ internal class HostClient(val sync: HostSync, val endpoint: Endpoint, val extens
                         if (old != null) return old
                         val empty = Workspace(account = identity)
                         val history = runCatching { mergeWorkspace(empty, reply, full = true) }.getOrDefault(empty)
-                        return history.copy(cursor = null, defaultUploadNodeId = "", nodes = emptyList(), cloudSetup = null,
-                            bots = history.bots.map { it.copy(chat = null) })
+                        return history.copy(cursor = null, defaultUploadNodeId = "", nodes = emptyList())
                     }
                     HostResult.Applied -> Unit
                 }
@@ -74,12 +74,12 @@ internal class HostClient(val sync: HostSync, val endpoint: Endpoint, val extens
                     else Workspace(account = identity, sessions = old?.sessions.orEmpty())
                 val merged = mergeWorkspace(base, reply, full = !delta)
                 if (before != null && before != HostStage.complete && snapshot.onboarding.stage == HostStage.complete) {
+                    firstAvatar = ""
                     welcome = true
                     first = FirstState.Idle
                 }
                 failed = false
-                return merged.copy(defaultUploadNodeId = snapshot.defaultUploadNodeId.orEmpty(), cloudSetup = null,
-                    bots = merged.bots.map { it.copy(chat = null) },
+                return merged.copy(defaultUploadNodeId = snapshot.defaultUploadNodeId.orEmpty(),
                     nodes = merged.nodes.map { node ->
                         val host = snapshot.nodes.getValue(node.node_id)
                         val managed = host.deviceType == "cloud"
@@ -115,7 +115,9 @@ internal class HostClient(val sync: HostSync, val endpoint: Endpoint, val extens
             hostId !in state.firstTargets || !validPaiName(name)) return
         first = FirstState.Sending
         try {
-            val result = endpoint.request("/api/v1/bots/first", "POST", json("name" to name, "host_node_id" to hostId)).asJsonObject
+            val input = json("name" to name, "host_node_id" to hostId)
+            if (firstAvatar.isNotEmpty()) input.addProperty("avatar", firstAvatar)
+            val result = endpoint.request("/api/v1/bots/first", "POST", input).asJsonObject
             require(result.obj("bot")?.hostPai()?.hostId == hostId)
         } catch (e: CancellationException) {
             throw e

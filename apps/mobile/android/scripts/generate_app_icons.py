@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
-"""Import the approved v3.0.0 M3 icon pack without redrawing or clipping its PNGs.
+"""Import the approved v4.0.0 jelly icon pack without redrawing or clipping its PNGs.
 
-Usage: generate_app_icons.py /path/to/skiff-app-icon-final [--verify-only]
-       generate_app_icons.py /path/to/skiff-app-icon-final --verify-only --apk app.apk
-No third-party packages are required.
+Usage: generate_app_icons.py /path/to/paico-icons [--verify-only]
+       generate_app_icons.py /path/to/paico-icons --verify-only --apk app.apk
+Put the Android SDK's aapt2 on PATH when verifying an optimized release APK.
 """
 import argparse
 import hashlib
 import json
 from pathlib import Path
+import re
 import struct
+import subprocess
 import zipfile
 import zlib
 
@@ -18,6 +20,7 @@ DENSITIES = {"mdpi": 48, "hdpi": 72, "xhdpi": 96, "xxhdpi": 144, "xxxhdpi": 192}
 LAUNCHER_COLOR = "#F8F9FD"
 LAUNCHER_NAMES = ("ic_launcher", "ic_launcher_round")
 OBSOLETE = (
+    "drawable-xxxhdpi/ic_launcher_fg_light.png", "drawable-xxxhdpi/ic_launcher_monochrome.png",
     "drawable/ic_launcher_bg_indigo.xml", "drawable/ic_launcher_fg_indigo.xml",
     "drawable/ic_launcher_fg_dark.xml", "drawable/ic_skiff_indigo.xml", "drawable/ic_skiff_dark.xml",
     "drawable/ic_launcher_bg_dark.xml", "drawable/ic_launcher_bg_light.xml",
@@ -103,8 +106,7 @@ def verify_rgb(data, size, color, label, *, solid=False):
 def alpha_components(rows, *, opaque):
     """Return 4-connected components of the silhouette or its transparent space.
 
-    At small notification densities, antialiasing affects the eye outlines;
-    threshold at half coverage for topology, but require actual zero-alpha eyes.
+    Threshold at half coverage. The hollow bell encloses two solid eyes.
     """
     size = len(rows)
     alpha = b"".join(row[3::4] for row in rows)
@@ -145,24 +147,24 @@ def verify_rgba(data, size, role, label):
                     for y, row in enumerate(alpha) for x, a in enumerate(row) if a),
                 f"{label}: artwork exceeds the 66dp adaptive safe circle")
     _, bodies = alpha_components(rows, opaque=True)
-    require(len(bodies) == (1 if role == "notification" else 4),
+    require(len(bodies) == 3,
             f"{label}: incorrect number of separate silhouettes: {len(bodies)}")
     if role == "foreground":
-        # Four distinct silhouettes with fully transparent separations, even
+        # Three distinct silhouettes with fully transparent separations, even
         # at their anti-aliased edges. The color eyes themselves are painted.
         strictly_opaque = [bytes(255 if i % 4 == 3 and a else a for i, a in enumerate(row)) for row in rows]
-        require(len(alpha_components(strictly_opaque, opaque=True)[1]) == 4,
-                f"{label}: four-shape separation must be truly transparent")
-    if role in ("monochrome", "notification"):
-        color = 0 if role == "monochrome" else 255
+        require(len(alpha_components(strictly_opaque, opaque=True)[1]) == 3,
+                f"{label}: three-shape separation must be truly transparent")
+    if role in ("monochrome", "notification", "template"):
+        color = 255 if role == "notification" else 0
         require(all(row[i:i + 3] == bytes([color]) * 3
                     for row in rows for i in range(0, len(row), 4) if row[i + 3]),
                 f"{label}: mask is not pure {'black' if color == 0 else 'white'}")
         flat_alpha, spaces = alpha_components(rows, opaque=False)
         holes = [component for component in spaces if 0 not in component]
-        require(len(holes) == (8 if role == "monochrome" else 2) and
+        require(len(holes) == 1 and
                 all(any(flat_alpha[i] == 0 for i in hole) for hole in holes),
-                f"{label}: expected real transparent eye cutouts, found {len(holes)}")
+                f"{label}: expected one transparent bell interior, found {len(holes)}")
 
 
 def verify_png(data, size, role, color, label):
@@ -178,7 +180,7 @@ def xml(body):
 
 def assets(pack):
     manifest = json.loads((pack / "manifest.json").read_text(encoding="utf-8"))
-    require(manifest["version"] == "3.0.0", "Expected approved icon pack version 3.0.0")
+    require(manifest["version"] == "4.0.0", "Expected approved icon pack version 4.0.0")
     files, pngs = {}, {}
 
     def import_png(source, targets, size, role, color=None):
@@ -191,8 +193,9 @@ def assets(pack):
     for density, size in DENSITIES.items():
         import_png(f"android/ic_launcher_light_{size}.png",
                    [f"mipmap-{density}/{name}.png" for name in LAUNCHER_NAMES], size, "legacy", LAUNCHER_COLOR)
+    # Let AdaptiveIconDrawable scale once. Density decoding first merges the narrow gaps on mdpi.
     import_png("android/ic_launcher_foreground_light_432.png",
-               ["drawable-xxxhdpi/ic_launcher_fg_light.png"], 432, "foreground")
+               ["drawable-nodpi/ic_launcher_fg_light.png"], 432, "foreground")
     import_png("android/ic_launcher_background_light_432.png",
                ["drawable-xxxhdpi/ic_launcher_bg_light.png"], 432, "background", LAUNCHER_COLOR)
     for name in LAUNCHER_NAMES:
@@ -206,7 +209,7 @@ def assets(pack):
                    [f"drawable-nodpi/ic_skiff_{style}.png"], 1024, "brand")
 
     import_png("android/ic_launcher_monochrome_432.png",
-               ["drawable-xxxhdpi/ic_launcher_monochrome.png"], 432, "monochrome")
+               ["drawable-nodpi/ic_launcher_monochrome.png"], 432, "monochrome")
     for density, size in DENSITIES.items():
         import_png(f"android/ic_stat_paico_{size // 2}.png",
                    [f"drawable-{density}/ic_skiff_notification.png"], size // 2, "notification")
@@ -214,24 +217,34 @@ def assets(pack):
     return files, pngs
 
 
+def apk_icons(apk, archive):
+    # Debug APKs keep the original names, possibly with implicit -v4 qualifiers.
+    named = [name for name in archive.namelist() if name.startswith("res/") and name.endswith(".png")
+             and Path(name).name.startswith(("ic_launcher", "ic_skiff_"))]
+    if named:
+        for name in named:
+            yield re.sub(r"-v\d+/", "/", name[4:]), name
+        return
+    # Release builds shorten paths. Resolve the real resource IDs and densities.
+    table = subprocess.check_output(["aapt2", "dump", "resources", str(apk)], text=True)
+    icon = None
+    for line in table.splitlines():
+        if line.strip().startswith("resource "):
+            icon = re.search(r"(drawable|mipmap)/(ic_launcher\w*|ic_skiff_\w+)$", line)
+        elif icon and (entry := re.search(r"\((\w+dpi)\) \(file\) (res/\S+\.png)", line)):
+            yield f"{icon[1]}-{entry[1]}/{icon[2]}.png", entry[2]
+
+
 def verify_apk(apk, files, pngs):
-    # AAPT may append implicit qualifiers (e.g. -v4) to the resource directory.
     with zipfile.ZipFile(apk) as archive:
-        actual = {name for name in archive.namelist()
-                  if name.startswith("res/") and name.endswith(".png")
-                  and Path(name).name.startswith(("ic_launcher", "ic_skiff_"))}
-        for relative, (size, role, color) in pngs.items():
-            folder, filename = relative.split("/")
-            matches = [name for name in actual if Path(name).name == filename
-                       and (Path(name).parent.name == folder or Path(name).parent.name.startswith(folder + "-v"))]
-            require(len(matches) == 1, f"{apk}: expected exactly one {relative}, found {matches}")
-            name = matches[0]
+        actual = list(apk_icons(apk, archive))
+        require(sorted(key for key, _ in actual) == sorted(pngs), f"{apk}: missing, duplicate or extra icons: {actual}")
+        for relative, name in actual:
+            size, role, color = pngs[relative]
             data = archive.read(name)
             verify_png(data, size, role, color, f"{apk}:{name}")
             require(digest(data) == digest(files[relative]), f"{apk}:{name}: source bytes changed")
-            actual.remove(name)
-        require(not actual, f"{apk}: unexpected icon PNGs: {actual}")
-    print(f"{apk}: {len(pngs)} PNGs match source SHA-256 and v3.0 M3 role geometry")
+    print(f"{apk}: {len(pngs)} PNGs match source SHA-256 and v4 jelly role geometry")
 
 
 def main():
@@ -256,7 +269,7 @@ def main():
     actual = {str(p.relative_to(RES)) for p in RES.glob("*/*.png")
               if p.name.startswith(("ic_launcher", "ic_skiff_"))}
     require(actual == pngs.keys(), f"Unexpected or missing icon PNGs: {actual ^ pngs.keys()}")
-    print(f"{len(pngs)} imported PNGs match manifest SHA-256 and v3.0 M3 role geometry; adaptive XML verified")
+    print(f"{len(pngs)} imported PNGs match manifest SHA-256 and v4 jelly role geometry; adaptive XML verified")
     for apk in args.apk:
         verify_apk(apk, files, pngs)
 

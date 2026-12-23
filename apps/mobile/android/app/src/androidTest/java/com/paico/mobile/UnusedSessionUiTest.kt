@@ -112,13 +112,13 @@ class UnusedSessionUiTest {
     }
 
     @Test fun optimisticSendFailureRetryAndTargetedRefresh() {
-        val preview = PreviewEndpoint(true, cloudMode = CloudPreviewMode.Managed)
+        val preview = PreviewEndpoint(true)
         val posts = mutableListOf<JsonObject>()
         val refreshes = mutableListOf<String>()
         var gate = CompletableDeferred<Unit>()
         val endpoint = object : Endpoint by preview {
             override suspend fun request(path: String, method: String, body: JsonObject?): JsonElement {
-                if (path.startsWith("/api/v1/cloud/agents?")) refreshes.add(path)
+                if ("/cloud/" in path || "chat-resources" in path || "cloud_setup" in path) refreshes.add(path)
                 if (path.endsWith("/chat")) {
                     posts.add(requireNotNull(body).deepCopy())
                     if (posts.size % 2 == 1) {
@@ -180,21 +180,7 @@ class UnusedSessionUiTest {
             assertEquals(1, model.book.sessions.single { it.id == target.conversation }.messages.count { it.role == "user" })
             shot("outbox-$theme-confirmed")
         }
-        compose.runOnIdle { model.page = Page.Nodes }
-        tag("node-row-cloud").performScrollTo().performClick()
-        ready(model) { compose.onAllNodesWithTag("cloud-edit-oauth_google").fetchSemanticsNodes().isNotEmpty() }
-        for (dark in listOf(true, false)) {
-            compose.runOnIdle {
-                model.changeAppearance(if (dark) Appearance.dark else Appearance.light)
-                model.changeLanguage(if (dark) Language.en else Language.zh)
-            }
-            tag("cloud-edit-oauth_google").performScrollTo().performClick()
-            ready(model) { compose.onAllNodesWithTag("cloud-model-oauth_google-gemini-pro").fetchSemanticsNodes().isNotEmpty() }
-            assertEquals("/api/v1/cloud/agents?account_id=oauth_google", refreshes.last())
-            shot("outbox-cloud-$dark")
-            tag("cloud-close").performClick()
-        }
-        assertEquals(2, refreshes.size)
+        assertEquals(emptyList<String>(), refreshes)
     }
 
     @Test fun draftPreviewAppearsInRowsOnly() {

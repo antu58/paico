@@ -99,21 +99,16 @@ it("drops retired agents, probes and defaults from cached preview devices",async
   expect((await api.load()).nodes.find(n=>n.node_id===device.node_id)).toMatchObject({agents:[],agent_probes:[],default_worker_engine:null});
 });
 
-it("upgrades legacy cloud previews with a platform-opened Agy without allowing cloud agent edits",async()=>{
-  const seed=previewSeed(),cloud=seed.nodes.find(n=>n.type==="cloud")!;
-  cloud.agents=cloud.agents.filter(a=>a.kind==="codex");
-  cloud.agents[0].model="preview/reasoning";
-  cloud.agents[0].thinking="high";
-  cloud.agent_probes=[];
+it("keeps a cloud summary without restoring cached CLI agents, probes or physical controls",async()=>{
+  const seed=previewSeed(), computer=seed.nodes.find(n=>n.node_id==="node-mac")!;
+  Object.assign(seed.nodes.find(n=>n.type==="cloud")!,{agents:computer.agents,agent_probes:computer.agent_probes,supports_agents:true});
   const memory=new Map([["skiff.preview.v2",JSON.stringify(seed)]]);
   const api=createPreviewApi({getItem:k=>memory.get(k)||null,setItem:(k,v)=>{memory.set(k,v);}},0);
   const state=await api.load(),node=state.nodes.find(n=>n.type==="cloud")!;
-  expect(node.agents.map(a=>a.kind)).toEqual(["codex","agy"]);
-  expect(node.agents[0]).toMatchObject({model:"preview/reasoning",thinking:"high"});
-  const agy=node.agents[1];
-  expect(agy).toMatchObject({enabled:true,ready:true,quota:{scope:"shared"}});
-  expect(agy.quota!.windows!.map(w=>[w.group,w.used_percent])).toEqual([["Gemini Models",11],["Gemini Models",4],["Claude and GPT models",0],["Claude and GPT models",0]]);
-  expect(node.agent_probes?.find(p=>p.engine==="agy")?.models?.map(m=>m.id)).toEqual(["agy/standard","agy/fast"]);
+  expect(node.agents).toEqual([]);
+  expect(node.agent_probes).toEqual([]);
+  expect(node.tools).toMatchObject([{id:"github"}]);
+  const agy=computer.agents.find(a=>a.kind==="agy")!;
   await expect(api.mutate({type:"node.default-worker",node_id:node.node_id,engine:"agy"})).rejects.toThrow();
   await expect(api.mutate({type:"node.agent.save",node_id:node.node_id,agent:{...agy,model:"agy/standard",thinking:"high"}})).rejects.toThrow();
   await expect(api.mutate({type:"node.agent.save",node_id:node.node_id,agent:{...agy,model:"preview/standard",thinking:"medium"}})).rejects.toThrow();
@@ -217,7 +212,7 @@ it("separates the six recommendations from the personal library and migrates old
   api=createPreviewApi(storage,0);
   expect(await api.getRecommendedSkill(id)).toMatchObject({installed:true,installed_skill_id:copy.skill_id,name:detail.name,content:detail.content});
   let state=await api.load();
-  await api.mutate({type:"bot.save",bot:{...state.bots[0],skill_ids:[copy.skill_id]}});
+  await api.mutate({type:"bot.save",bot_id:state.bots[0].bot_id,patch:{add:[copy.skill_id],remove:state.bots[0].skill_ids}});
   state=await api.mutate({type:"skill.delete",skill_id:copy.skill_id});
   expect(state.bots[0].skill_ids).toEqual([]);
   expect(await api.getRecommendedSkill(id)).toMatchObject({installed:false,installed_skill_id:undefined});
@@ -268,7 +263,7 @@ it("keeps router bots and their references out of the visible workspace", () => 
   const router = {...s.bots[0], bot_id:"hidden-router", role_type:"router" as const, name:"Hidden router"};
   const secretSession = {...s.sessions[0], session_id:"hidden-session", bot_id:router.bot_id};
   const hidden = {...s,bots:[...s.bots,router],sessions:[...s.sessions,secretSession],
-    projects:s.projects.map(p=>({...p,bot_ids:[...p.bot_ids,router.bot_id],members:[{bot_id:router.bot_id,relation_description:"Hidden router"}]}))};
+    workers:[...s.workers,{...s.workers[0],bot_id:router.bot_id}]};
   const result = publicWorkspace(hidden);
   expect(JSON.stringify(result)).not.toContain("hidden-router");
   expect(JSON.stringify(result)).not.toContain("hidden-session");
@@ -328,32 +323,44 @@ describe("workspace mutations", () => {
     } finally { vi.useRealTimers(); }
   });
   it("creates independently coded projects and groups without generating members",()=>{
-    const start=previewSeed();const next=reduceWorkspace(start,{type:"project.create",data:{name:"项目",description:"",bot_ids:[]}});const p=next.projects.at(-1)!;
-    expect(p.code).toBe("P-004");expect(p.bot_ids).toEqual([]);expect(next.bots).toEqual(start.bots);
+    const start=previewSeed();const next=reduceWorkspace(start,{type:"project.create",data:{name:"项目",description:""}});const p=next.projects.at(-1)!;
+    expect(p).toEqual({project_id:expect.any(String),code:"P-004",created_at:expect.any(String),name:"项目",description:""});expect(next.bots).toEqual(start.bots);
     const grouped=reduceWorkspace(next,{type:"group.create",data:{name:"合并",description:"",project_ids:[p.project_id,start.projects[0].project_id]}});
     expect(grouped.groups.at(-1)?.code).toBe("PG-002");expect(grouped.bots).toEqual(start.bots);
     const deleted=reduceWorkspace(grouped,{type:"project.delete",project_id:p.project_id});expect(deleted.bots).toEqual(start.bots);
     expect(reduceWorkspace(deleted,{type:"project.create",data:{name:"第二个",description:""}}).projects.at(-1)?.code).toBe("P-005");
   });
-  it("creates an independent member and aligns project relations without storing memory",async()=>{
-    const storage=new Map<string,string>();const api=createPreviewApi({getItem:k=>storage.get(k)||null,setItem:(k,v)=>{storage.set(k,v)}},0);
-    const member=await api.mutate({type:"bot.create",description:"帮我开发网页"});const id=member.created_id!;
-    const next=await api.mutate({type:"project.create",data:{name:"初始名称",description:"",bot_ids:[id]}});const p=next.projects.at(-1)!;
-    const updated=await api.mutate({type:"project.save",project:{...p,name:"新名称"}});
-    expect(updated.bots.find(b=>b.bot_id===id)?.project_relations?.[0].name).toBe("新名称");
-    const deleted=await api.mutate({type:"project.delete",project_id:p.project_id});expect(deleted.bots.find(b=>b.bot_id===id)?.project_relations).toEqual([]);
-  });
-  it("stores relationship descriptions and Markdown context, and confirms relation cards atomically",async()=>{
+  it("keeps Markdown context and Pai profiles independent through renaming, grouping and deletion", async()=>{
     const storage=new Map<string,string>(),api=createPreviewApi({getItem:k=>storage.get(k)||null,setItem:(k,v)=>{storage.set(k,v)}},0);
-    const member=await api.mutate({type:"bot.create",description:"帮我开发网页"});const bot=member.created_id!;
-    const created=await api.mutate({type:"project.create",data:{name:"共享项目",description:"短简介",context_note:"# 公共信息\n目录 /docs",member_relations:[{bot_id:bot,relation_description:"部署"}]}});const p=created.projects.at(-1)!;
-    expect(p.context_note).toContain("目录 /docs");expect(created.bots.find(b=>b.bot_id===bot)?.project_relations?.[0].relation_description).toBe("部署");
-    const time=new Date().toISOString(),session_id="a".repeat(32);await api.mutate({type:"session.create",session:{session_id,bot_id:bot,title:"新会话",updated_at:time,last_message_at:time,last_message_preview:"",status:"idle",unread_count:0,needs_you:false,messages:[]}});
-    const send=async(content:string)=>{const state=await api.send({session_id,content,agent_id:""},()=>{});const message=state.sessions.find(s=>s.session_id===session_id)!.messages.at(-1)!;return {...message.question_card!.relation!,ref:decisionRef(message)!};};
-    let proposal=await send("帮我负责 PaiCo Web 的接口开发");expect(proposal.action).toBe("link_existing");expect((await api.load()).projects.find(p=>p.code==="P-003")?.bot_ids).not.toContain(bot);
-    const linked=await api.mutate({...proposal.ref,type:"project.relation.answer",session_id,proposal_id:proposal.proposal_id,choice:"link_existing"});expect(linked.projects.find(p=>p.code==="P-003")?.members?.find(m=>m.bot_id===bot)?.relation_description).toContain("接口开发");
-    proposal=await send("退出 PaiCo Web");const unlinked=await api.mutate({...proposal.ref,type:"project.relation.answer",session_id,proposal_id:proposal.proposal_id,choice:"unlink"});expect(unlinked.bots.find(b=>b.bot_id===bot)?.project_relations?.some(r=>r.code==="P-003")).toBe(false);
-    proposal=await send("负责 PaiCo Server 的测试");const duplicate=await api.mutate({...proposal.ref,type:"project.relation.answer",session_id,proposal_id:proposal.proposal_id,choice:"create_and_link"});expect(duplicate.projects.at(-1)?.code).toBe("P-005");expect(duplicate.sessions.find(s=>s.session_id===session_id)?.needs_you).toBe(false);
+    const {bots}=await api.mutate({type:"bot.create",description:"帮我开发网页"});
+    const context_note="# 公共信息\n目录 /docs";
+    const created=await api.mutate({type:"project.create",data:{name:"共享项目",description:"短简介",context_note}});
+    const project=created.projects.at(-1)!;
+    const grouped=await api.mutate({type:"group.create",data:{name:"组",description:"组简介",project_ids:[project.project_id],context_note}});
+    expect(grouped.bots).toEqual(bots);
+    const group=grouped.groups.at(-1)!;
+    const updated=await api.mutate({type:"project.save",project:{...grouped.projects.at(-1)!,name:"新名称"}});
+    expect(updated.projects.at(-1)).toMatchObject({name:"新名称",context_note,group_id:group.group_id});
+    expect(updated.bots).toEqual(bots);
+    await api.mutate({type:"group.update",group:{...group,name:"改名"}});
+    expect((await api.load()).groups.at(-1)).toMatchObject({name:"改名",context_note,project_ids:[project.project_id]});
+    const deleted=await api.mutate({type:"project.delete",project_id:project.project_id});
+    expect(deleted.groups.at(-1)?.project_ids).toEqual([]);
+    expect(deleted.bots).toEqual(bots);
+  });
+  it.each(["帮我负责 PaiCo Web 的接口开发","退出 PaiCo Web","我负责创建月报项目"])("keeps project discussion in chat without proposing a change: %s",async content=>{
+    const storage=new Map<string,string>(),api=createPreviewApi({getItem:k=>storage.get(k)||null,setItem:(k,v)=>{storage.set(k,v)}},0);
+    const session_id="a".repeat(32);
+    await api.mutate({type:"project.create",data:{name:"手动创建",description:"保留已有项目"}});
+    const initial=await api.load();
+    const next=await api.send({bot_id:"bot-orange",new_session_id:session_id,client_message_id:"b".repeat(32),content,agent_id:""},()=>{});
+    const session=next.sessions.find(s=>s.session_id===session_id)!;
+    expect(session.needs_you).toBe(false);
+    expect(session.messages.at(-1)?.role).toBe("assistant");
+    expect(session.messages.at(-1)?.question_card).toBeUndefined();
+    expect(next.projects).toEqual(initial.projects);
+    expect(next.groups).toEqual(initial.groups);
+    expect(next.bots).toEqual(initial.bots);
   });
   it("does not turn a discussion about creating a project group into a pending decision",async()=>{
     const storage=new Map<string,string>(),api=createPreviewApi({getItem:k=>storage.get(k)||null,setItem:(k,v)=>{storage.set(k,v)}},0);
@@ -399,17 +406,18 @@ describe("workspace mutations", () => {
   });
   it("only lists online and enabled Agents", () => {
     const s = previewSeed();
-    expect(onlineAgents(s).map((x) => x.id)).toContain("agent-cloud-codex");
+    expect(onlineAgents(s).map((x) => x.id)).toContain("agent-mac-codex");
     expect(onlineAgents(s).map((x) => x.id)).not.toContain("agent-linux-zcode");
+    const mac=s.nodes.find(n=>n.node_id==="node-mac")!;
     const node = {
-      ...s.nodes[0],
-      agents: s.nodes[0].agents.map((a) => ({ ...a, enabled: false })),
+      ...mac,
+      agents: mac.agents.map((a) => ({ ...a, enabled: false })),
     };
     expect(
       onlineAgents(reduceWorkspace(s, { type: "node.save", node })).map(
         (x) => x.id,
       ),
-    ).not.toContain("agent-cloud-codex");
+    ).not.toContain("agent-mac-codex");
   });
   it("reading and ordinary replies preserve pending task decisions", async () => {
     const map = new Map<string, string>();
@@ -438,7 +446,7 @@ describe("workspace mutations", () => {
       needs_you: true,
     });
     const reply = await api.send(
-      { session_id: id, content: "回应", agent_id: "agent-cloud-codex" },
+      { session_id: id, content: "回应", agent_id: "agent-mac-codex" },
       () => {},
     );
     expect(reply.sessions[0]).toMatchObject({
@@ -471,7 +479,7 @@ describe("workspace mutations", () => {
     );
     const id = "session-launch";
     const pending = api.send(
-      { session_id: id, content: "尚未回复", agent_id: "agent-cloud-codex" },
+      { session_id: id, content: "尚未回复", agent_id: "agent-mac-codex" },
       () => {},
     );
     expect((await api.load()).sessions[0].status).toBe("running");
@@ -501,7 +509,7 @@ describe("workspace mutations", () => {
       {
         session_id: "session-launch",
         content: "测试消息",
-        agent_id: "agent-cloud-codex",
+        agent_id: "agent-mac-codex",
       },
       (d) => (text += d),
     );
@@ -650,7 +658,8 @@ it.each(["feishu", "wechat"] as const)("keeps %s credentials through name edits 
   expect(await api.testBotConnector(bot,row.id)).toMatchObject({ok:true,status:"connected"});
   expect(await api.getBotConnectorStatus(bot,row.id)).toMatchObject({last_test_ok:true,last_tested_at:expect.any(String)});
   const before = (await api.load()).bots.find(b=>b.bot_id===bot)!;
-  await api.mutate({type:"bot.save",bot:{...before,connectors:[],name:"Updated member"}});
+  const patch={connectors:[],name:"Updated member"};
+  await api.mutate({type:"bot.profile",bot_id:before.bot_id,patch});
   expect(await api.listBotConnectors(bot)).toHaveLength(1);
   expect(storage.get("skiff.preview.v2")).not.toContain("private-");
   await api.deleteBotConnector(bot,row.id);
@@ -662,7 +671,7 @@ it("queues attachments by durable ID, releases canceled drafts, skips the queue 
   try {
     const memory=new Map<string,string>();
     const api=createPreviewApi({getItem:k=>memory.get(k)||null,setItem:(k,v)=>{memory.set(k,v);}},20);
-    const session_id="session-launch", req=(content:string)=>({session_id,agent_id:"agent-cloud-codex",content});
+    const session_id="session-launch", req=(content:string)=>({session_id,agent_id:"agent-mac-codex",content});
     const session=async()=>(await api.load()).sessions.find(s=>s.session_id===session_id)!;
     const first=api.send(req("First"),()=>{}).catch(error=>error);
     const firstTurn=(await session()).active_turn_id!;
@@ -774,17 +783,17 @@ it("hides cached switch markers from search and sends independently of old snaps
   expect(finished.messages.at(-1)?.content).not.toMatch(/本次对话模型|Chat model/);
   expect((await api.search!({q:"切换为",scope:"messages"})).messages).toEqual([]);
 });
-it("keeps the platform preview default independent of device Worker preferences", async () => {
-  const seed = previewSeed(), bot = seed.bots[0], cloud = seed.nodes.find(n=>n.type==="cloud")!;
+it("keeps the preview session default independent of device Worker preferences", async () => {
+  const seed = previewSeed(), bot = seed.bots[0], device = seed.nodes.find(n=>n.node_id==="node-mac")!;
   bot.chat_engine = "claude";
+  device.default_worker_engine = "agy";
   const memory = new Map([["skiff.preview.v2", JSON.stringify(seed)]]);
   const api = createPreviewApi({getItem:k=>memory.get(k)||null,setItem:(k,v)=>{memory.set(k,v);}},0);
-  await api.updateCloudPreferences({exec:{account_id:"oauth_google",model:"gemini-pro"}});
   const id="b".repeat(32), shell=await api.prepareSession(bot.bot_id,id);
   expect(shell.chat_engine).toBe("codex");
   const result=await api.load();
   expect(result.sessions.some(s=>s.session_id===id)).toBe(false);
-  expect(result.nodes.find(n=>n.node_id===cloud.node_id)?.default_worker_engine).toBe(cloud.default_worker_engine);
+  expect(result.nodes.find(n=>n.node_id===device.node_id)?.default_worker_engine).toBe(device.default_worker_engine);
 });
 
 it("keeps permanent task numbers across preview history, search and project deletion",async()=>{
@@ -972,7 +981,7 @@ it("confirms dispatch with exactly one pure worker card and no synthetic Pai rep
   await api.send({session_id: session.session_id, content: "Execute the task", agent_id: "", dispatch: true}, () => {});
   const messages = (await api.load()).sessions.find(s => s.session_id === session.session_id)!.messages;
   const before = messages.length;
-  const node = seed.nodes.find(n => n.type === "cloud")!;
+  const node = seed.nodes.find(n => n.node_id === "node-mac")!;
   const next = await api.mutate({...decisionRef(messages.at(-1)!)!, type: "execution.confirm", session_id: session.session_id, node_id: node.node_id});
   const updated = next.sessions.find(s => s.session_id === session.session_id)!;
   expect(updated.messages).toHaveLength(before + 1);

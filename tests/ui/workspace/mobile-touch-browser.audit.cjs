@@ -74,7 +74,7 @@ async function audit(page, width, lang, theme) {
   await page.keyboard.press("Escape");
   await check("pai.skill",panel.locator(".member-skill-add"));
   await check("pai.remove",panel.locator(".compact-row button"));
-  await check("pai.project",panel.locator(".member-project-chips button"));
+  assert.equal(await panel.locator(".member-project-chips, .pai-projects").count(),0);
   await check("pai.connector",panel.locator(".section-heading .connector-menu-wrap button"));
   await check("pai.switch",panel.locator(".member-connector .toggle"));
   await check("pai.manage",panel.locator(".member-connector .connector-menu-wrap button"));
@@ -169,7 +169,7 @@ async function audit(page, width, lang, theme) {
   await nav(t("任务","Tasks"));
   await loc(".workspace-tasks .task-project").first().waitFor();
   await shot("tasks",bounds);
-  await check("tasks.filter",loc(".task-filters button"));
+  await check("tasks.filter",loc(".workspace-tasks .task-filter-menu, .workspace-tasks .task-filters button:visible"));
   await check("tasks.project",loc(".workspace-tasks .task-project"));
   await check("tasks.more",loc(".workspace-tasks .task-more"));
   await check("tasks.detail",loc(".workspace-tasks .structured-task-link"));

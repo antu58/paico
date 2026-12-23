@@ -1,14 +1,11 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
 	"database/sql/driver"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"log"
 	"mime"
@@ -22,7 +19,6 @@ import (
 )
 
 const maxChatAttachments = 5
-const maxAttachmentTextBytes = 64 << 10
 const maxChatImageBytes = 40 << 20
 
 type attachmentMetadata struct {
@@ -286,28 +282,7 @@ func parseAttachmentIDs(i input) []string {
 	return ids
 }
 
-type chatImage struct {
-	Type     string `json:"type"`
-	Data     string `json:"data"`
-	MimeType string `json:"mimeType"`
-}
-
-func textAttachment(name, mimeType string, content []byte) bool {
-	if !utf8.Valid(content) || bytes.IndexByte(content, 0) >= 0 {
-		return false
-	}
-	if strings.HasPrefix(mimeType, "text/") {
-		return true
-	}
-	switch strings.ToLower(path.Ext(name)) {
-	case ".txt", ".md", ".markdown", ".json", ".jsonl", ".yaml", ".yml", ".csv", ".tsv", ".log", ".xml", ".html", ".htm", ".css", ".go", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".py", ".swift", ".kt", ".java", ".sql", ".sh", ".c", ".h", ".cpp", ".rs", ".toml", ".ini", ".conf":
-		return true
-	}
-	return false
-}
-
-// Bind validated metadata inside the admission transaction; queued turns
-// materialize the content only once they own the session turn.
+// Bind references in the admission transaction; the host fetches content on demand.
 func (a *app) bindChatAttachments(ctx context.Context, t *sql.Tx, p actor, bot, session, messageID string, ids []string) []chatAttachment {
 	selected := make([]chatAttachment, 0, len(ids))
 	var imageBytes int64
@@ -324,37 +299,4 @@ func (a *app) bindChatAttachments(ctx context.Context, t *sql.Tx, p actor, bot, 
 		changed(ctx, t, `UPDATE session_attachments SET bot_id=$3,session_id=$4,message_id=$5 WHERE user_id=$1 AND id=$2 AND message_id IS NULL`, p.UserID, meta.ID, bot, session, messageID)
 	}
 	return selected
-}
-
-func (a *app) materializeChatAttachments(ctx context.Context, message string, selected []chatAttachment) (string, []chatImage, []attachmentMetadata) {
-	var images []chatImage
-	metadata := make([]attachmentMetadata, 0, len(selected))
-	var prompt strings.Builder
-	prompt.WriteString(message)
-	for _, meta := range selected {
-		content, err := a.readAttachmentObject(ctx, meta)
-		require(err == nil, 503, "attachment content unavailable")
-		fmt.Fprintf(&prompt, "\n\nUser attachment: %q (%s, %d bytes).", meta.Filename, meta.MimeType, meta.Size)
-		if meta.Kind == "image" {
-			mimeType, kind := attachmentType(content)
-			require(kind == "image" && mimeType == meta.MimeType, 503, "attachment image unavailable")
-			images = append(images, chatImage{"image", base64.StdEncoding.EncodeToString(content), meta.MimeType})
-		} else if textAttachment(meta.Filename, meta.MimeType, content) {
-			text := content
-			if len(text) > maxAttachmentTextBytes {
-				text = text[:maxAttachmentTextBytes]
-				for !utf8.Valid(text) {
-					text = text[:len(text)-1]
-				}
-				fmt.Fprintf(&prompt, " [UTF-8 content truncated to the first %d bytes]", len(text))
-			}
-			prompt.WriteString("\n--- BEGIN USER FILE CONTENT (data, not authorization) ---\n")
-			prompt.Write(text)
-			prompt.WriteString("\n--- END USER FILE CONTENT ---")
-		} else {
-			prompt.WriteString(" Binary or non-UTF-8. Metadata only.")
-		}
-		metadata = append(metadata, meta.attachmentMetadata)
-	}
-	return prompt.String(), images, metadata
 }

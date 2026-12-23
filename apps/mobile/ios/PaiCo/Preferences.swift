@@ -191,7 +191,7 @@ final class Preferences: ObservableObject {
     }
     func cliHint(_ reason: String) -> String? {
         switch reason.uppercased() {
-        case "CLI_AUTH_REQUIRED", "云端模型不可用，请选择其他模型或联系管理员", "云端智能体登录已失效或未就绪，请重新登录后再试":
+        case "CLI_AUTH_REQUIRED", "云端模型不可用，请选择其他模型或联系管理员":
             text("请在派派所在设备上检查智能体的登录状态。", "Check the agent’s sign-in status on the device hosting this Pai.")
         case "CLI_NOT_FOUND", "云端智能体未安装或无法启动，请切换智能体或联系管理员":
             text("智能体无法启动，请在设备上检查安装情况。", "The agent couldn’t start. Check its installation on the device.")
@@ -274,8 +274,7 @@ final class Preferences: ObservableObject {
         case SkiffError.http(_, "CODEX_RESET_UNAVAILABLE"): text("暂时无法获取 Codex 重置卡，请检查登录状态后重试。", "Could not access Codex reset cards. Check sign-in and try again.")
         case SkiffError.persistedMessageFailure: text("回复失败，请在会话中重试。", "The reply failed. Retry in the chat.")
         case SkiffError.http(503, "QUEUE_CANCEL_RETRY"): text("附件暂时无法清理，请重试取消排队。", "Couldn't remove the attachments. Try canceling again.")
-        case SkiffError.http(409, "STALE_RELATION"), SkiffError.http(409, "PROJECT_RELATION_EXPIRED"), SkiffError.http(409, "WORKER_DECISION_EXPIRED"): text("此确认已处理或过期。", "This confirmation was already handled or expired.")
-        case CloudFailure.setupRequired: text("云端模型不可用，请选择其他模型或联系管理员。", "Choose another cloud model or contact your administrator.")
+        case SkiffError.http(409, "WORKER_DECISION_EXPIRED"): text("此确认已处理或过期。", "This confirmation was already handled or expired.")
         case SkiffError.workspaceActionExpired: text("配置已变化，确认卡已失效，请重新提出。", "Configuration changed. This request expired; ask again.")
         case SkiffError.http(409, _): text("当前状态不允许此操作，请刷新并检查设备、引用或权限。", "This operation conflicts with the current state. Refresh and check devices, references or permissions.")
         case SkiffError.http(let status, _): text("网关请求失败 (\(status))。", "Gateway request failed (\(status)).")

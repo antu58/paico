@@ -17,6 +17,22 @@ import (
 	"github.com/gorilla/websocket"
 )
 
+// Socket tests exercise dispatch independently of build-machine contention.
+// TestWorkerLoadAdmission covers queueing under CPU and GPU pressure.
+func idleLoad(context.Context) (float64, float64) { return 0, -1 }
+
+func runJob(ctx context.Context, c config, cache *cache, conn *connection, j protocol.Job) (question *protocol.WorkerQuestionPayload) {
+	conn.liveProgress.enqueue(j.ID, j.Engine, 1)
+	defer conn.liveProgress.remove(j.ID)
+	return runJobStarted(ctx, c, cache, conn, j, false, nil)
+}
+
+func (q *workerQueue) cancel(id string, job *protocol.Job) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.cancelLocked(id, job)
+}
+
 func TestConnectTwoStageRegisterAndHeartbeat(t *testing.T) {
 	home := isolatedAgentHome(t)
 	t.Setenv("PATH", filepath.Join(home, "bin"))
@@ -67,7 +83,7 @@ esac
 	samples := &nodeTelemetry{}
 	done := make(chan error, 1)
 	start := time.Now()
-	go func() { done <- connect(ctx, c, "fixture-token", samples) }()
+	go func() { done <- connectWithTokens(ctx, c, newTokenSource("fixture-token"), samples, idleLoad) }()
 	defer func() { cancel(); <-done }()
 	var ws *websocket.Conn
 	select {
@@ -316,7 +332,7 @@ func TestExplicitTaskDirectorySafety(t *testing.T) {
 }
 func TestArgumentBoundaries(t *testing.T) {
 	j := protocol.Job{Engine: "codex", Task: "-untrusted", Skills: []protocol.Skill{{ID: "test", Version: 1}}}
-	args := arguments(j, engine{}, []string{"/tmp/SKILL.md"})
+	args := executionArguments(j, engine{}, []string{"/tmp/SKILL.md"}, nil)
 	if strings.Contains(strings.Join(args, " "), "--add-dir") || !strings.Contains(strings.Join(args, " "), "--sandbox workspace-write") {
 		t.Fatal("cache writable or sandbox missing")
 	}

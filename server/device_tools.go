@@ -25,32 +25,6 @@ func storeDeviceTools(ctx context.Context, q querier, user, node string, tools [
 		WHERE user_id=$1 AND id=$2 AND device_type IN ('desktop','server','cloud') AND metrics->'tools' IS DISTINCT FROM $3::jsonb`, user, node, string(mustJSON(protocol.PublicTools(tools, true))))
 }
 
-func jsonEqualTools(raw []byte, tools []protocol.DeviceTool) bool {
-	var snapshot []protocol.DeviceTool
-	return json.Unmarshal(raw, &snapshot) == nil && slices.Equal(snapshot, protocol.PublicTools(tools, true))
-}
-
-func (a *app) runtimeToolsUpdated(w http.ResponseWriter, r *http.Request) {
-	a.requireRuntimeCredential(r)
-	user := safeID(readInput(w, r).str("user_id"))
-	require(len(a.cloudTools(r.Context(), user, true)) > 0, 503, toolUnavailable)
-	w.WriteHeader(204)
-}
-
-func (a *app) cloudTools(ctx context.Context, user string, online bool) []protocol.DeviceTool {
-	defer a.toolLocks.lock(user)()
-	probeCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
-	defer cancel()
-	var res struct {
-		Tools []protocol.DeviceTool `json:"tools"`
-	}
-	if a.cliCall(probeCtx, user, "POST", "/device-tools", map[string]string{"action": "list"}, &res) != 200 || len(res.Tools) == 0 {
-		return []protocol.DeviceTool{}
-	}
-	storeDeviceTools(ctx, a.db, user, "cloud", res.Tools)
-	return protocol.PublicTools(res.Tools, online)
-}
-
 func (n *nodeConn) forwardToolResult(m protocol.Message) {
 	n.sessionMu.Lock()
 	defer n.sessionMu.Unlock()

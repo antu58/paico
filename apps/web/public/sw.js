@@ -1,5 +1,5 @@
 /* Offline shell only. Never cache authenticated API responses. */
-const CACHE = "skiff-shell-v19";
+const CACHE = "skiff-shell-v22";
 self.addEventListener("install", (event) =>
   event.waitUntil(
     caches
@@ -17,7 +17,7 @@ self.addEventListener("install", (event) =>
         const manifest = await fetch(new URL("./flat-avatars/manifest.json", self.registration.scope));
         if (!manifest.ok) throw Error("Avatar catalogue unavailable");
         const catalogue = await manifest.json();
-        await cache.addAll(["./flat-avatars/manifest.json",
+        await cache.addAll(["./jelly-avatar/editor.html", "./flat-avatars/manifest.json",
           ...[...catalogue.avatars, ...catalogue.retiredAvatars, catalogue.exclusiveAvatar].flatMap(avatar => ["./flat-avatars/" + avatar.png256, "./flat-avatars/" + avatar.png512])]);
       })
       .then(() => self.skipWaiting()),
@@ -42,6 +42,7 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(request.url);
   const scope = new URL(self.registration.scope).pathname;
   const path = url.pathname.slice(scope.length);
+  const editor = path === "jelly-avatar/editor.html";
   // A root worker also sees Identity, Gateway and protected documents.
   // Cache only the public shell and known static assets; never SPA-fallback
   // another navigation (including a future API route) to the workspace.
@@ -49,14 +50,14 @@ self.addEventListener("fetch", (event) => {
     request.method !== "GET" ||
     url.origin !== self.location.origin ||
     !url.pathname.startsWith(scope) ||
-    (path && !/^(?:assets\/|flat-avatars\/|soft-avatars\/|(?:theme-init\.js|manifest\.webmanifest|(?:icon|favicon|apple-touch-icon)[a-z0-9-]*\.(?:svg|png|ico))$)/.test(path)) ||
+    (path && !editor && !/^(?:assets\/|flat-avatars\/|soft-avatars\/|(?:theme-init\.js|manifest\.webmanifest|(?:icon|favicon|apple-touch-icon)[a-z0-9-]*\.(?:svg|png|ico))$)/.test(path)) ||
     url.searchParams.has("code") || url.searchParams.has("error") ||
-    !["script", "style", "image", "font", "document", "manifest"].includes(
+    !editor && !["script", "style", "image", "font", "document", "manifest"].includes(
       request.destination,
     )
   )
     return;
-  if (url.pathname.startsWith(new URL("./flat-avatars/", self.registration.scope).pathname)) {
+  if (editor || path.startsWith("flat-avatars/")) {
     event.respondWith(caches.open(CACHE).then(async cache => {
       const hit = await cache.match(request);
       if (hit) return hit;

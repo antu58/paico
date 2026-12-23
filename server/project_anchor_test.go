@@ -56,16 +56,7 @@ func TestExecutionRoutePreference(t *testing.T) {
 		t.Fatal("removed preference must ask again")
 	}
 }
-func TestNodeRecommendationsAndSkillRole(t *testing.T) {
-	yes := true
-	no := false
-	one := 1
-	zero := 0
-	nodes := []questionOption{{ID: "cloud", Label: "云节点", Online: &yes, AgentCount: &one}, {ID: "mac", Label: "MacBook", Online: &yes, AgentCount: &one}, {ID: "old", Label: "Old", Online: &no, AgentCount: &zero}}
-	options := recommendNodeOptions(nodes, "MacBook 专门用于开发", "开发文档检索工具")
-	if options[0].ID != "mac" || !options[0].Recommended || !strings.Contains(options[0].Reason, "开发") {
-		t.Fatalf("bad recommendation %+v", options)
-	}
+func TestSkillRole(t *testing.T) {
 	for _, v := range []struct{ text, role string }{{"研发工程师", "developer"}, {"视觉设计", "design"}, {"项目管理 Bot", "project_manager"}, {"项目组管理者", "group_manager"}} {
 		if inferRole(v.text) != v.role {
 			t.Fatalf("bad role for %s", v.text)
@@ -79,7 +70,7 @@ func TestAvatarSeedAssetsAndPermissions(t *testing.T) {
 			t.Fatalf("invalid avatar %s", id)
 		}
 	}
-	if roleAvatar("secretary") != ellaAvatarID || roleAvatar("developer") != "mascot:cat" || validAvatar("../unsafe") {
+	if !validAvatar(ellaAvatarID) || !validAvatar("mascot:cat") || validAvatar("../unsafe") {
 		t.Fatal("invalid avatar role mapping")
 	}
 	t.Setenv("FILE_AUTH_TOKEN", strings.Repeat("a", 64))
@@ -93,17 +84,36 @@ func TestAvatarSeedAssetsAndPermissions(t *testing.T) {
 		r.Header.Set("X-Internal-Service", "file-service")
 		r.Header.Set("X-Organization-Internal-Token", strings.Repeat("a", 64))
 		w := httptest.NewRecorder()
-		recoverHTTP(http.HandlerFunc(a.fileAuthorization)).ServeHTTP(w, r)
+		a.handler().ServeHTTP(w, r)
 		var result map[string]any
 		_ = json.Unmarshal(w.Body.Bytes(), &result)
 		if w.Code != 200 || result["allowed"] != (permission != "file.file.manage") {
 			t.Fatalf("incorrect permission %s", permission)
 		}
 	}
-	r := httptest.NewRequest(http.MethodPost, "/internal/v1/authorization/check", strings.NewReader(body("file.file.upload")))
-	w := httptest.NewRecorder()
-	recoverHTTP(http.HandlerFunc(a.fileAuthorization)).ServeHTTP(w, r)
-	if w.Code != 401 {
-		t.Fatal("internal authorization accepted unauthenticated caller")
+	const path = "/internal/v1/authorization/check"
+	for _, rt := range append(a.routes(), a.adminRoutes()...) {
+		if rt.Path == path {
+			t.Fatal("file callback exposed through gateway")
+		}
+	}
+	valid := strings.Repeat("a", 64)
+	for _, tc := range []struct{ configured, token, service, method string }{
+		{"", valid, "file-service", "POST"},
+		{"short", "short", "file-service", "POST"},
+		{valid, "", "file-service", "POST"},
+		{valid, strings.Repeat("b", 64), "file-service", "POST"},
+		{valid, valid, "gateway", "POST"},
+		{valid, valid, "file-service", "GET"},
+	} {
+		t.Setenv("FILE_AUTH_TOKEN", tc.configured)
+		r := httptest.NewRequest(tc.method, path, strings.NewReader(body("file.file.upload")))
+		r.Header.Set("X-Internal-Service", tc.service)
+		r.Header.Set("X-Organization-Internal-Token", tc.token)
+		w := httptest.NewRecorder()
+		a.handler().ServeHTTP(w, r)
+		if w.Code != http.StatusNotFound {
+			t.Fatalf("unavailable file callback returned %d", w.Code)
+		}
 	}
 }

@@ -16,17 +16,6 @@ type approvalWaiter struct {
 	answer chan string
 }
 
-// Only the runtime holds the server callback capability. Neither the CLI nor
-// MCP receives it. Keep the callback open: losing it revokes the live request.
-func (a *app) requestApproval(w http.ResponseWriter, r *http.Request) {
-	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-	require(ok && len(token) == 64, 401, "invalid callback capability")
-	a.callsMu.Lock()
-	call, ok := a.calls[token]
-	a.callsMu.Unlock()
-	require(ok && call.Until.After(time.Now()), 401, "invalid callback capability")
-	a.approveTool(w, r.Context(), call, token, readInputLimit(w, r, 2048))
-}
 func (a *app) approveTool(w http.ResponseWriter, ctx context.Context, call callContext, token string, i input) {
 	require(call.pass().execute, 403, "owner turn required")
 	scheduleFields(i, "operation", "target", "timeout_seconds", "action", "args_digest", "item_digest", "connector_id", "session_id", "name", "summary", "host_node_id")
@@ -259,7 +248,10 @@ func (a *app) answerApproval(w http.ResponseWriter, r *http.Request) {
 // On restart there are no live callbacks. A stop only revokes that turn.
 func expireApprovals(ctx context.Context, t *sql.Tx, session, turn string) {
 	rows, err := t.QueryContext(ctx, `SELECT m.user_id,m.session_id,m.id FROM decisions m
-	WHERE ($1='' OR (m.session_id=$1 AND m.turn_id=$2)) AND m.kind='agent-approval' AND m.status='pending' FOR UPDATE OF m`, session, turn)
+	WHERE m.status='pending' AND (
+	    (m.kind='agent-approval' AND ($1='' OR (m.session_id=$1 AND m.turn_id=$2)))
+	    OR ($1='' AND m.kind IN ('project-relation','project-bootstrap'))
+	) FOR UPDATE OF m`, session, turn)
 	must(err)
 	var pending [][3]string
 	for rows.Next() {

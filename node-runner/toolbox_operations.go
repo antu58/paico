@@ -58,7 +58,7 @@ func (b *toolbox) begin(ctx context.Context, name, action string) (context.Conte
 func (d *deviceOperations) manageCLI(m protocol.Message) {
 	b := d.config.toolbox
 	ctx, code := b.begin(d.ctx, m.Tool, m.Status)
-	_ = d.conn.send(protocol.Message{Type: protocol.ManageCLIResult, RequestID: m.RequestID, Error: code})
+	_ = d.conn.Send(protocol.Message{Type: protocol.ManageCLIResult, RequestID: m.RequestID, Error: code})
 	if ctx == nil {
 		return
 	}

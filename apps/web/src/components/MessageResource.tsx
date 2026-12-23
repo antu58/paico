@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { ArrowRightLeft, ChevronDown, CodeXml, Download, Eye, FileText, Files } from "lucide-react";
-import { formatStorage } from "../api/cloudStorage";
+import { formatStorage } from "../api/storage";
 import type { Node } from "../api/models";
 import type { ResourceCard, ResourceFile, TransferStatus } from "../api/messageResources";
 import { actions, previewLimit, type Action, type ResourceClient, type ResourceEntry } from "../api/resourceRequests";

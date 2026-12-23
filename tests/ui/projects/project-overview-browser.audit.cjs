@@ -28,7 +28,7 @@ async function audit(page, platform, lang, theme, width, height) {
     const summaries = lang === "zh" ? ["维护组件、图标与排版规范。","验证手机与平板布局。","","梳理首次登录流程。","收集与分析使用反馈。","同步资料并更新索引。"]
       : ["Maintain typography and components.","Test phone and tablet layouts.","","Review first login.","Collect feedback.","Refresh the index."];
     titles.forEach((name,i) => state.projects.push({...notes, project_id:"sample-"+i, code:"P-00"+(i+4),
-      created_at:"2026-12-01T09:00:00Z", name, description:summaries[i], bot_ids:i===2 ? [] : [state.bots[i%3].bot_id]}));
+      created_at:"2026-12-01T09:00:00Z", name, description:summaries[i]}));
     localStorage.setItem("skiff.preview.v2", JSON.stringify(state));
   },{lang,theme});
   await page.reload();

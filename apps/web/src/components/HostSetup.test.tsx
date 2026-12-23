@@ -60,7 +60,7 @@ it("does not offer first creation or local skip during unresolved or unavailable
   }
 });
 
-it("accepts only a name, prevents duplicate submission, and drops the old draft when the target changes", async () => {
+it("accepts a name without customization, prevents duplicate submission, and drops the old draft when the target changes", async () => {
   const create = vi.fn().mockRejectedValueOnce(Error()).mockResolvedValue(undefined);
   const draw = (scope: string) => act(() => root.render(<FirstPai {...options} scope={scope} device="NAS" create={create}/>));
   draw("a");
@@ -76,7 +76,7 @@ it("accepts only a name, prevents duplicate submission, and drops the old draft 
   enter("  星辉  ");
   await click("创建派派");
   expect(input.value).toBe("  星辉  ");
-  expect(create).toHaveBeenCalledWith("星辉");
+  expect(create).toHaveBeenCalledWith("星辉", undefined);
   await click("创建派派");
   expect(button("正在创建…").disabled).toBe(true);
   await click("正在创建…");

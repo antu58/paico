@@ -17,7 +17,7 @@ import (
 // URLs, bodies, headers or runtime diagnostics are recorded.
 type timingSample struct{ last atomic.Int64 }
 
-var workspaceTiming, cloudAgentsTiming timingSample
+var workspaceTiming timingSample
 
 func (s *timingSample) due(start time.Time) bool {
 	last := s.last.Load()
@@ -62,6 +62,7 @@ func (a *app) workspaceSnapshot(w http.ResponseWriter, r *http.Request) {
 	})
 	committed := time.Now()
 	snapshot["host_schema_version"] = 1
+	snapshot["capabilities"] = map[string]int{"canvas": 1}
 	projected := time.Now()
 	out := &sizedJSONWriter{ResponseWriter: w}
 	jsonOut(out, 200, snapshot)
@@ -89,7 +90,7 @@ func (a *app) readWorkspaceDomains(ctx context.Context, t *sql.Tx, p actor, sele
 		snapshot["onboarding"] = o
 		connectors := a.connectorsFor(ctx, t, p.UserID, "")
 		var bots []map[string]any
-		raw := many(ctx, t, `SELECT `+botColumns+`,COALESCE((SELECT json_agg(bs.skill_id ORDER BY bs.skill_id) FROM bot_skills bs JOIN skills s ON (s.user_id,s.id)=(bs.user_id,bs.skill_id) WHERE bs.user_id=x.user_id AND bs.bot_id=x.id AND (NOT s.builtin OR s.builtin_mountable) AND s.deleted_at IS NULL),'[]') AS skill_ids,`+botProjectRelations+` AS project_relations FROM bots x WHERE x.user_id=$1 AND x.deleted_at IS NULL ORDER BY x.name,x.id`, p.UserID)
+		raw := many(ctx, t, `SELECT `+botColumns+`,COALESCE((SELECT json_agg(bs.skill_id ORDER BY bs.skill_id) FROM bot_skills bs JOIN skills s ON (s.user_id,s.id)=(bs.user_id,bs.skill_id) WHERE bs.user_id=x.user_id AND bs.bot_id=x.id AND (NOT s.builtin OR s.builtin_mountable) AND s.deleted_at IS NULL),'[]') AS skill_ids FROM bots x WHERE x.user_id=$1 AND x.deleted_at IS NULL ORDER BY x.name,x.id`, p.UserID)
 		must(json.Unmarshal(raw, &bots))
 		byMember := map[string][]connectorView{}
 		for _, c := range connectors {

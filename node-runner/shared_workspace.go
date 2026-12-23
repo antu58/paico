@@ -2,23 +2,24 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
-
-	"github.com/antu58/paico/packages/storageusage"
 )
 
 // CLI output stays on the host's temporary filesystem until Core admits
 // its measured size. The same working path is reused when a native CLI resumes.
 type sharedWorkspace struct {
-	work, saved   string
-	previousBytes int64
+	work, saved, mode string
+	unmount           func() error
+	base              tree
 }
 
 func prepareSharedWorkspace(ctx context.Context, c config, id string) (sharedWorkspace, error) {
 	w := sharedWorkspace{
-		work:  filepath.Join(os.TempDir(), "skiff-worker-turns", c.UserID, id),
+		work:  filepath.Join(os.TempDir(), "skiff-worker-turns", c.UserID, id, "merged"),
 		saved: filepath.Join(sharedJobDir(c, id), "workspace"),
 	}
 	if box := c.shared.box; box != nil {
@@ -50,31 +51,75 @@ func prepareSharedWorkspace(ctx context.Context, c config, id string) (sharedWor
 	if info, err := os.Lstat(w.saved); err != nil || !info.IsDir() {
 		return w, errors.New("invalid cloud workspace")
 	}
-	if c.shared.box == nil {
-		if err := os.RemoveAll(w.work); err != nil {
-			return w, err
+	source := w.saved
+	if b, e := readPrivateState(c.StateDir, filepath.Join(c.StateDir, "baseline.json"), 128<<20); e == nil {
+		if json.Unmarshal(b, &w.base) != nil || w.base == nil {
+			return w, os.ErrInvalid
 		}
-		if err := os.MkdirAll(w.work, 0700); err != nil {
-			return w, err
-		}
+		source = filepath.Join(c.StateDir, "pending-work")
+	} else if c.StateDir != "" && !os.IsNotExist(e) {
+		return w, e
 	}
 	var err error
-	w.previousBytes, err = storageusage.FileBytes(ctx, w.saved)
-	if err == nil {
-		err = os.CopyFS(w.work, os.DirFS(w.saved))
+	if c.shared.box == nil {
+		if w.work, err = privateStatePath(os.TempDir(), w.work, true); err != nil {
+			return w, err
+		}
+		if err = os.Mkdir(w.work, 0700); err != nil {
+			return w, err
+		}
+		// A warm container already has a fixed, non-recursive bind mount.
+		// A supervisor mount would not be visible in that namespace.
+		w.mode, w.unmount = mountWorkspace(ctx, source, w.work)
+	}
+	var base tree
+	if w.unmount != nil {
+		base, _, err = scanWorkspace(ctx, w.work, "")
+	} else {
+		base, w.mode, err = scanWorkspace(ctx, source, w.work)
+	}
+	if w.base == nil {
+		w.base = base
 	}
 	if err != nil && c.shared.box == nil {
-		_ = os.RemoveAll(w.work)
+		w.close()
 	}
 	return w, err
 }
 
-func (w sharedWorkspace) check(ctx context.Context, c config, token string, growth int64) error {
-	n, err := storageusage.FileBytes(ctx, w.work)
+func (w *sharedWorkspace) close() {
+	if w.work == "" || w.unmount != nil && w.unmount() != nil {
+		return
+	}
+	_ = removeSandboxTree(filepath.Dir(w.work))
+}
+
+func (w *sharedWorkspace) suspend(ctx context.Context, c config) error {
+	pending := filepath.Join(c.StateDir, "pending-work")
+	next := filepath.Join(c.StateDir, "pending-next")
+	if err := os.Mkdir(next, 0700); err != nil {
+		return err
+	}
+	if _, _, err := scanWorkspace(ctx, w.work, next); err != nil {
+		return err
+	}
+	if w.unmount != nil {
+		if err := w.unmount(); err != nil {
+			return err
+		}
+		w.unmount = nil
+	}
+	if err := os.RemoveAll(pending); err != nil {
+		return err
+	}
+	if err := os.Rename(next, pending); err != nil {
+		return err
+	}
+	b, err := json.Marshal(w.base)
 	if err != nil {
 		return err
 	}
-	return c.shared.check(ctx, c, token, max(0, n-w.previousBytes+growth))
+	return writePrivateFile(c.StateDir, filepath.Join(c.StateDir, "baseline.json"), b)
 }
 
 func (w sharedWorkspace) publish(ctx context.Context, c config, token string) error {
@@ -85,7 +130,7 @@ func (w sharedWorkspace) publish(ctx context.Context, c config, token string) er
 		return err
 	}
 	defer os.RemoveAll(next)
-	if err := os.CopyFS(next, os.DirFS(w.work)); err != nil {
+	if _, _, err := scanWorkspace(ctx, w.work, next); err != nil {
 		return err
 	}
 	changes := []workerChange{{next, w.saved}}
@@ -98,6 +143,10 @@ func (w sharedWorkspace) publish(ctx context.Context, c config, token string) er
 		if version != c.routerBase {
 			changes = append(changes, workerChange{router, filepath.Join(c.shared.root, "router-bot")})
 		}
+	}
+	current, _, e := scanWorkspace(ctx, w.saved, "")
+	if e != nil || !maps.Equal(current, w.base) {
+		return errCloudBusy
 	}
 	return c.publishWorker(ctx, token, changes)
 }

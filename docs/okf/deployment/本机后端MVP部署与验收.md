@@ -21,11 +21,11 @@ sources:
     resource: "本仓库 tests/e2e/lifeline/beta-lifeline-smoke.mjs、tests/e2e/lifeline/beta-lifeline-smoke.test.mjs、tests/e2e/lifeline/README.md"
     title: "正式网关核心链路定向验收"
   - id: uploads
-    resource: "本仓库 server/cloud_uploads.go、node-runner/shared_host.go、deploy/local/docker-compose.yml"
+    resource: "本仓库 server/cloud_uploads.go、server/host_api.go、deploy/local/docker-compose.yml"
     title: "内部上传服务与挂载边界"
 generated:
   by: "pi/gpt-6.3-astra"
-  at: "2026-12-21T16:33:54Z"
+  at: "2026-12-22T17:10:00Z"
 ---
 
 # 本机服务栈（`skiff-local`）
@@ -40,9 +40,9 @@ generated:
 - **核心业务与实时通知**：`skiff-server` 提供业务 API 与节点 WS；`skiff-notification` 独立处理 SSE 与离线推送。
 - **存储与基础服务**：`postgres`（PostgreSQL 16）、`redis`（事件广播总线）、`file-service`（`network-base` File Platform，永久保留 26 款普通与艾拉专属共 27 张受保护静态派派 PNG 头像、历史头像文件、私有用户头像及会话附件原件，用户头像和附件按显式生命周期清理）、`push-service`（独立 PostgreSQL push 库、自建离线推送）。
 
-新装生成独立的 `PAICO_SOURCE_SECRET`，已有来源标签的环境须受控沿用原标签密钥。`WORKSPACE_ROOT` 只为技能等业务文件保留；不挂载用户 CLI 目录、云电脑卷或 Docker Socket。
+新装生成独立的 `PAICO_SOURCE_SECRET`，已有来源标签的环境须受控沿用原标签密钥。`WORKSPACE_ROOT` 只为技能等业务文件保留；不挂载用户 CLI 目录或 Docker Socket。
 
-# 账号开通与云端空间
+# 账号开通与宿主接入
 
 开源 Core 仅使用 Host v1。对话和个人记忆在本人桌面或独立 Server，执行可以派到另一台授权设备。登录后需接入就绪设备，以名称和宿主标识创建首派。文件落点初始为空。参见[本机部署说明](../../../deploy/local/README.md)。
 
@@ -60,7 +60,7 @@ go test -race ./...
 curl -fsS http://127.0.0.1:28130/__gateway/readyz
 
 # 3. 运行全链路端到端验收脚本
-python3 tests/run.py api/quota/verify_quota_registration.py # 未开通邮箱拒绝登录、管理员开户、合并计量及配额拦截（隔离测试用户）
+python3 tests/run.py api/quota/verify_quota_registration.py # 未开通邮箱拒绝登录、管理员幂等开户（隔离测试用户）
 python3 tests/run.py e2e/workspace/verify.py               # 身份隔离、建项/建组、路由、协作、Skill 与系统头像
 python3 tests/run.py api/chat/verify_sessions.py      # 会话归属、未读与待办独立性、状态复位与并发保护
 python3 tests/run.py api/devices/verify_nodes.py         # 设备注册、点对点文件、PTY 终端与 noVNC 远程桌面
@@ -68,11 +68,11 @@ python3 tests/run.py api/notifications/verify_notifications.py # 跨客户端实
 python3 tests/run.py api/notifications/verify_push.py          # 真实管理员权限与设备注册/心跳/注销
 ```
 
-API 验收可执行 `python3 tests/run.py e2e/workspace/verify_all.py` 共享本机管理员会话；对话用例需就绪的隔离测试提供商。启动 preview 与 remote 前端服务后可加 `--browser`，覆盖云节点空间、登录状态与实时渲染；实时通知协议详见 [工作台事件广播与通知服务](../services/工作台事件广播与通知服务.md)。
+API 验收可执行 `python3 tests/run.py e2e/workspace/verify_all.py` 共享本机管理员会话；对话用例需就绪的隔离测试宿主。启动 preview 与 remote 前端服务后可加 `--browser`，覆盖设备、登录状态与实时渲染；实时通知协议详见 [工作台事件广播与通知服务](../services/工作台事件广播与通知服务.md)。
 
 用户个人资料与头像的后端用例使用独立 PostgreSQL 16、Redis 7.4 及文件控制/数据面 HTTP fixture，覆盖规范化、本人鉴权、内容指纹缓存、失败补偿与 SSE；部署渲染同时校验文件及 Identity 只读目录 workload。见[头像契约](../data-models/个人工作台与项目模型.md#用户资料与自定义头像)。[^deploy]
 
-会话附件验收在独立测试栈进行。`python3 tests/run.py api/chat/verify_attachments.py` 覆盖文件保留、鉴权、配额与对象回收。CLI 附件格式和会话历史由运行时单元测试覆盖。
+会话附件验收在独立测试栈进行。`python3 tests/run.py api/chat/verify_attachments.py` 覆盖文件保留、鉴权、Host v1 文件元数据与对象回收。
 
 前台消息排队、精确停止、附件取消与重启续跑采用独立测试环境；网关契约由本机 `render.py` 生成，校验聊天、停止、取消排队及队列立即打断四个操作的 Core 上游与 `skiff.access` 鉴权。接口见 [前台会话排队与打断](../services/前台会话排队与打断.md)。[^deploy]
 
@@ -92,4 +92,4 @@ API 验收可执行 `python3 tests/run.py e2e/workspace/verify_all.py` 共享本
 [^avatars]: `server/Dockerfile`、`server/avatar_files.go`、`packages/flat-avatars/verify-assets.mjs`、`tests/e2e/workspace/verify.py`。
 
 [^beta-smoke]: [正式接口冒烟脚本](../../../tests/e2e/lifeline/README.md)及 `tests/e2e/lifeline/beta-lifeline-smoke.mjs`。
-[^uploads]: `server/cloud_uploads.go`、`node-runner/shared_host.go`、`deploy/local/docker-compose.yml`。
+[^uploads]: `server/cloud_uploads.go`、`server/host_api.go`、`deploy/local/docker-compose.yml`。

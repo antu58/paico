@@ -92,14 +92,13 @@ class Dev(unittest.TestCase):
         bot, sid, task = uid(), uid(), uid()
         api, f = Mock(), Mock(tag='fixture', sessions={})
         api.post.side_effect = [dict(id=bot, name=f.tag), dict(id=sid, title=f.tag)]
-        api.call.return_value = dict(name=f.tag, chat=api.target)
         own = dict(id=task, bot_id=bot, session_id=sid, status='needs-you', version=2)
         f.tasks.return_value = [own, dict(own, id=uid(), session_id=uid()), dict(own, id=uid(), bot_id=uid())]
         with patch.object(verify, 'Fixture', return_value=f), patch.dict(os.environ, PAICO_DEV_ALLOW='reply'), \
                 patch.object(verify, 'check_replies', side_effect=Check('failed')), \
                 contextlib.redirect_stdout(io.StringIO()), self.assertRaises(Check):
             verify.smoke(api, 'reply')
-        self.assertEqual(api.call.call_count, 2)
+        self.assertEqual(api.call.call_count, 1)
         api.call.assert_called_with('PATCH', '/tasks/' + task, {'status': 'canceled', 'expected_version': 2})
         self.assertEqual(api.delete.call_args_list, [call('/sessions/' + sid), call('/bots/' + bot)])
 
@@ -122,7 +121,7 @@ class Dev(unittest.TestCase):
             api, f = Mock(), Mock(tag='fixture', sessions={})
             bot, sid, mid, service = uid(), uid(), uid(), 'mcp_' + uid()
             api.post.side_effect = [dict(id=bot, name=f.tag), dict(id=sid, title=f.tag)]
-            api.call.side_effect = [dict(name=f.tag, chat=api.target),
+            api.call.side_effect = [
                                     dict(id=service, name=f.tag, enabled=True, version=3, tools=[dict(name='draw')]),
                                     dict(enabled=False)]
             if fault == 'cleanup':

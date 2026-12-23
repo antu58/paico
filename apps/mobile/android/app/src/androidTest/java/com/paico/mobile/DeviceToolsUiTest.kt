@@ -45,9 +45,9 @@ class DeviceToolsUiTest {
             val suffix = "tools-${lang.name}-${theme.name}"
             compose.runOnIdle { model.changeLanguage(lang); model.changeAppearance(theme) }
             compose.runOnIdle { model.page = Page.Nodes }
-            tag("node-row-cloud").performScrollTo().performClick()
+            enter("demo-no-cli")
             tag("device-tool-disconnect").performScrollTo(); assertStatus("@octo-preview")
-            captureUxScreenshot("$suffix-cloud")
+            captureUxScreenshot("$suffix-signed-in")
             disconnect()
             tag("device-tool-disconnect-confirm").assertIsDisplayed()
             captureUxScreenshot("$suffix-disconnect")

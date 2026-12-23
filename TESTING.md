@@ -9,7 +9,7 @@
 
 - 连接环境前按 [OPS.md](OPS.md) 核对目标、授权和 `.ops.local/` 清单。脚本要求仓库外文件时仍用受控外部路径，不能直接传入仓内副本。运维记录留在 `ops/.runs/`，测试另用 `tests/.runs/`。
 - 只查所选用例的版本、服务、设备、样例和授权。共享 dev 只做获准的[单条只读检查](tests/api/README.md#平台接口选测)或[专用账号定向问答](tests/api/README.md#dev-定向问答)，允许正常通知；个人账号仅按需切换只读或反馈排查。破坏性、跨号写入、真实回调与设备故障必须独占隔离，不碰生产。
-- 写入、跨号或设备操作按[隔离实跑](tests/api/README.md#隔离实跑)确认 HTTPS 网关 `/__gateway/readyz` 就绪、仓库外授权文件和双引擎可用，再设 `PAICO_E2E_ISOLATED=1`。按编号核对[整理、计量与设备条件](tests/api/README.md#怎样读成绩单)。UI 用独立存储，确认驱动、构建与截图能力。
+- 写入、跨号或设备操作按[隔离实跑](tests/api/README.md#隔离实跑)确认 HTTPS 网关 `/__gateway/readyz` 就绪、仓库外授权文件和指定宿主就绪，再设 `PAICO_E2E_ISOLATED=1`。按编号核对[记忆、计量与设备条件](tests/api/README.md#怎样读成绩单)。UI 用独立存储，确认驱动、构建与截图能力。
 - 条件不足时，**主动一次列出缺口、受阻用例和推荐补法**，只询问必要信息或授权，敏感值由用户安全注入，不索取或展示。必测项保留 `BLOCKED`，独立项继续；补齐后复检并补跑原项。
 
 ## 常用命令
@@ -29,6 +29,8 @@ python3 tests/run.py e2e/lifeline/beta-lifeline-smoke.mjs --case C1 --dry-run
 
 ## Host v1
 
+按 `node_id` 核对电脑及宿主连接，按 `worker_id` 核对每次异步执行的排队、启动和终态。宿主路由和撤权用例模拟空闲负载，启动后撤权并检查私有副本没有回写。实际采样、压力排队与熔断另跑 `go test -race -count=1 ./packages/host ./node-runner -run '^Test(WorkLoadSample|WorkerLoadAdmission|WorkerLaunchCircuit|MaxWorkLoadPercent|QuotaCPU)$'`。
+
 使用独占 PostgreSQL 16、Redis 7.4 和 Node 24。定向检查不能代替全量 race。双 WS 用隔离托管 CLI 替身，不能作为真实供应商登录证明。
 
 ```sh
@@ -40,9 +42,18 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 python3 -m unittest discover -s deploy
 ```
 
-[受信托管宿主](server/README.md#受信托管宿主可选)：隔离 PostgreSQL 16 跑 `go test -race -count=1 -v ./server -run '^Test(HostManaged.*|HostOnboardingSamples|DeviceToolsWebSocket|RemoteAgentProbeRPC|ManageNodeCLI|NullableUploadTarget)$'`。合成签发检查默认拒绝、身份与设备绑定、重放和同代续期、心跳与重连、只读门禁、设备工具登录/退出、上传目标、六个扩展位逐项隔离；双 WS 检查首建、后续建派、对话记忆、离线拒收、双向派工与任务终态。不使用真实账号或密钥。
+[受信托管宿主](server/README.md#受信托管宿主可选)：隔离 PostgreSQL 16 跑 `go test -race -count=1 -v ./server -run '^Test(HostProtocolAdmission|HostManaged.*|HostOnboardingSamples|DeviceToolsWebSocket|RemoteAgentProbeRPC|ManageNodeCLI|NullableUploadTarget)$'`。检查旧宿主注册以 WS 1008 拒绝且不写节点、Host v1 和手机文件通道正常续期。合成签发检查默认拒绝、身份与设备绑定、重放和同代续期、心跳与重连、只读门禁、设备工具登录/退出、上传目标、六个扩展位逐项隔离；双 WS 检查首建、后续建派、对话记忆、离线拒收、双向派工与任务终态。不使用真实账号或密钥。
 
-检查未知 CLI、版本变更、原生读写与命令请求被拒；宿主断线后 409、同键重放、队列失效、在线只读记忆不进工作台，以及 H1 派工到 E2 后撤销文件夹授权。`TestSessionAttachmentsPostgres` 验证本轮附件只传引用、重试复用及删除撤销；`TestFoundationAdmissionAndAgyRouting` 验证原卡授权和独立设备派工。`TestCoreWithoutCloud` 反查开户、表列、API 和内部代理；旧云专属用例由商业版承接。下方旧云客户端场景仅供迁移对照。
+检查未知 CLI、版本变更、原生读写与命令请求被拒；宿主断线后 409、同键重放、队列失效、在线只读记忆不进工作台，以及 H1 派工到 E2 后撤销文件夹授权。`TestSessionAttachmentsPostgres` 验证本轮附件只传引用、重试复用及删除撤销；`TestFoundationAdmissionAndAgyRouting` 验证原卡授权和独立设备派工。`TestCoreWithoutCloud` 反查开户、表列、API 和内部代理。
+
+**#721 并发回执**：在 APFS 临时目录、Node 24 和独占 PostgreSQL 16 下运行 `go test -race -count=1 -v ./server -run '^Test(HostConcurrentDesktopWorkers|WorkerLifecycleHeartbeat|InspectWorkerProgressRPC)$'`。同一桌面连接分别验证旧协商的 `worker_usage → worker_result` 和默认不发用量，2 / 4 个托管 Codex 替身并发写回，冲突只保留本任务副本，连接代次不变。
+
+### 本机网关与文件服务
+
+- 水母头像改动先跑 `node packages/flat-avatars/verify-assets.mjs`，再用隔离 PostgreSQL 跑 `go test -count=1 ./server -run '^Test(Jelly.*|NormalizeBotAvatarID|Avatar.*|BotAvatarWritesAndSequentialAllocation|RetiredAvatarsAreReadOnly)$'`。核对首建重试、拒绝异常图片、跨账号保护、工作台增量、旧编号和历史文件。端侧按 [Web 与桌面](apps/web/README.md)、[iOS](apps/mobile/ios/README.md) 及 Android 的 `MemberProfileUiTest`、`HostFlowUiTest` 复测实拍、重拍、失败重试、取消、保存和重开。
+- 用 `go test -count=1 ./server -run '^Test(AvatarSeedAssetsAndPermissions|AttachmentFileAuthorization)$'` 检查文件回调的私有认证和逐项权限。独立[本机栈](deploy/local/README.md)确认 27 张头像就绪、健康检查成功，网关对该回调返回 404。
+- Android 外部联调仅用干净的本机测试栈（网关 28130、收件箱 28135），需 Go 编译[回环宿主](tests/fixtures/chat/chat-queue-device-fixture.go)。在 Android 工程设置 `SKIFF_LOCAL_DEPLOY_DIR` 指向该栈的 `deploy/local`，以 `SKIFF_GATEWAY_INTEGRATION=1 ./gradlew :app:testDebugUnitTest --tests com.paico.mobile.GatewayIntegrationTest --rerun` 验证。新账号从无派派开始，按 Host v1 绑定、首建并验证同意图重放；设备请求按会话回读决策卡。
+- 在根目录另起 `sh server/test-message-resources.sh preview`，用本次回环地址设置 `RESOURCE_SNAPSHOT`，运行 `:app:testDebugUnitTest --tests com.paico.mobile.MessageResourcePreviewTest --rerun`。取消会更新资源版本，每次写验收均重建样本。两组环境条件不齐时的跳过不算通过。
 
 ## 分组索引
 
@@ -50,11 +61,11 @@ python3 -m unittest discover -s deploy
 
 | 变更与风险 | 最小选测与断言 |
 | --- | --- |
-| 云电脑个人云空间（#698） | Web `npm --prefix apps/web test -- src/App.test.tsx -t '686 cloud computer\|syncs visible devices'`，[Chrome / Electron](tests/ui/README.md#云电脑与-chatgpt-登录) 加 `CLOUD_STORAGE_ONLY=1`。Apple `testCloudComputerNavigation`、Android `NodeScreenUiTest#cloudComputerNavigation`。检查容量为静态文字、分段条和图例齐全，点击不打开弹层，事件仍触发回读。 |
+| 桌面切号与宿主隔离 | `go test -race -count=1 ./packages/host ./node-runner -run '^Test(HostAccountRoundTrip\|DesktopAccountProfile\|HostRestrictedChat\|WorkerProcessTreeCancellation)$'`；构建桌面后 `node --test apps/desktop/test/runner-config-ipc.test.cjs`。同一隔离目录 A → B → A，核对身份、停止旧进程、拒绝旧配置、工作文件夹、提示、CLI 登录目录和本地记忆恢复。 |
 | 编号接口 | [记忆 M-1](tests/api/memory/cases.py) · [任务 T-1](tests/api/tasks/cases.py) · [入站 I-1](tests/api/ingress/cases.py) · [密钥 S-1](tests/api/secrets/cases.py) · [模型 / 对话 / 联网 Q-1～4](tests/api/chat/cases.py) · [技能 SK-1](tests/api/skills/cases.py) · [MCP-1](tests/api/mcp/cases.py) |
 | 手工 API / 真实问答 | [公共步骤](tests/api/README.md#手工验收)、[Skill](tests/api/README.md#skill-加载)、[记忆](tests/api/README.md#记忆)、[MCP](tests/api/README.md#mcp) |
-| 服务提供商与登录隔离 | [P-1～3、P-6、P-7](tests/api/README.md#平台接口选测)：运维台匿名 404、普通用户无云额度与提供商写权、管理员双默认与额度、云电脑 `exec` 和单派派 `chat` 独立覆盖与恢复。回环自测：`(cd tests && python3 -B -m unittest api.test_e2e_harness.Harness.test_platform_exec_and_pai_are_independent api.test_e2e_harness.Harness.test_platform_refuses_personal_chat_before_any_write)`。 |
-| Token 与设备 | [P-4、P-5、P-8～10](tests/api/platform_checks/cases.py)：三周期分组合计与两账号隔离、`POST /api/v1/nodes/{nodeId}/update` 拒绝与合成桌面 202、云电脑 Pi 终态回读。离线派工原因另选 T-12。 |
+| 运维台与设备更新 | [P-1、P-8、P-9](tests/api/README.md#平台接口选测)：匿名 404、无效更新拒绝与合成设备接单。回环自检：`(cd tests && python3 -B -m unittest api.test_e2e_harness api.test_dev)`。 |
+| 文件目标 | 隔离 PostgreSQL：`go test -count=1 ./server -run ^TestNullableUploadTarget$`，检查空目标、离线拒绝及偏好保留。 |
 
 ### 单测与集成：服务、引擎和设备
 
@@ -73,21 +84,16 @@ go test -race -count=1 ./packages/host ./node-runner -run '^Test(Host.*|ServerEn
 | Go / Node 单测 | [服务](server) / [设备](node-runner) / [协议](packages/protocol) 按 Go 包和 `-run`；[对话运行时](runtime/bot-runtime) / [桌面](apps/desktop/test) 用 `--test-name-pattern` |
 | 客户端单测 | [Web](apps/web/src) 用文件名和 `-t`；[Apple](apps/mobile/ios/PaiCoTests) 用 `-only-testing`，[Android](apps/mobile/android/app/src/test) 用 `--tests` |
 | 设备回执与交接 | 隔离 PostgreSQL：`go test -race -count=1 ./server -run '^Test(SessionHandoffHistoryBudget\|DeviceHandoffReceiptHistory\|HandoffHistoryBoundaries\|ReceiptBindingPreservesUntrustedText\|ReceiptConsumesSiblingDevice)$'`。核对回执原请求、交错消息、私密来源、断线终态、并行设备与只读记忆授权。 |
-| 云电脑智能体（#698） | Web `npm --prefix apps/web test -- src/components/CloudAgentList.test.tsx src/components/CloudModels.test.tsx src/api/cloudAgents.test.ts src/App.test.tsx`，另跑 [cloud-agents、cloud-switch、user-cloud](tests/ui/README.md#云电脑与-chatgpt-登录) 和 `section-help.audit.cjs`。iOS/iPadOS `CloudAgentListTests`、`CloudPreferencesTests`、`testCloudComputerNavigation`、`test663SavedChoices`、`testModelPickerStates`。Android `CloudModelsTest`、`CloudAgentListUiTest`、`CloudPreferencesUiTest`、`NodeScreenUiTest#cloudComputerNavigation`。检查个人云空间无查看入口、同名与停用项、固定来源编辑、停用默认和末项确认、取消零写、全关重开、撤权和草稿、事件回读与旧响应拒绝。 |
-| 模型设置（#691） | Web `npm --prefix apps/web test -- src/components/CloudModels.test.tsx src/api/cloudAgents.test.ts`、`npm --prefix apps/web test -- src/App.test.tsx -t '686 cloud computer'`。Chrome / Electron 选 [cloud-agents、cloud-switch 和 engine](tests/ui/README.md#云电脑与-chatgpt-登录)。Apple `CloudPreferencesTests`、`test665PaiChoice`、`test663SavedChoices`、`testModelPickerStates`，Android `CloudModelsTest`、`CloudPreferencesUiTest`。核对生效来源、无清空入口、原位菜单、单选必填、显式关闭与不可调节省略、未知禁存、同名来源、缓存过期和切号、迟到响应、停用回退、冲突与失败保留草稿。 |
-| 管理台默认模型思考强度（#695） | `npm --prefix apps/web test -- src/operations/SkiffCloudAgentsPanel.test.tsx`。Chrome 跑[服务提供商布局](tests/ui/README.md#运维台服务提供商)和 [engine](tests/ui/README.md#云电脑与-chatgpt-登录)。核对自定义名称、主题入口、按角色预选、可调必填与显式 off、不可调省略、未知重试、历史空值及个人覆盖兼容。 |
-| 云电脑归位设备、两层对话模型（#685） | Web `npm --prefix apps/web test -- src/{App.test.tsx,api/{cloudAgents,remote}.test.ts,components/CloudModels.test.tsx}`；Apple `CloudPreferencesTests`、`NodeQuotaTests`、`PlatformChatDefaultsTests`、`test665PaiChoice`、`testModelPickerStates`；Android `CloudModelsTest`、`AgentConfigurationTest`、`CloudPreferencesUiTest`。验证无模型空态、同名来源、派派「信息」只写 `chat`、接口清空回退；云电脑按行只写 `agent`，保留旧 `exec` 兼容测试，不触发实体机 CLI、探测或智能体变更。 |
-| 系统时区与定时任务（#685） | 独占 PostgreSQL：`go test -count=1 ./server -run '^Test(RegionalWorkspace\|LosAngelesScheduleTransitions\|ScheduleCron\|SchedulesPostgres\|ScheduledReceiptAggregation)$'`。Web / Electron `src/api/systemZone.test.ts`、`src/api/remote.test.ts`；Apple `test686SystemZoneSync`、`testScheduleRESTManagementContract`；Android `AuthRenewalTest`、`SchedulesTest`、`TokenUsageTest`。检查仅差异上报、并发去重、换号与失败恢复、`profile.updated` 不反写、重复值不发事件、Token 自然日、已建任务时区不变与夏令时。 |
-| 云电脑原生 Pi / Agy（659） | `go test ./node-runner -run 'TestPiWorkerContainerAdmission\|TestOuterSandboxRejectsUnverifiedExec'`；检查 Google 登录走 Agy，其他 OAuth 与全部 Key 走 Pi，不落盘、不交付刷新票；[沙箱实跑](node-runner/README.md#个人云电脑执行回归)；Web `src/App.test.tsx`、Apple `CloudPreferencesTests` / `test665PaiChoice`、Android `CloudModelsTest` / `CloudPreferencesUiTest`。 |
+| 系统时区与定时任务（#685） | 独占 PostgreSQL：`go test -count=1 ./server -run '^Test(RegionalWorkspace\|LosAngelesScheduleTransitions\|ScheduleCron\|SchedulesPostgres\|ScheduledReceiptAggregation)$'`。Web / Electron `src/api/systemZone.test.ts`、`src/api/remote.test.ts`；Apple `test686SystemZoneSync`、`testScheduleRESTManagementContract`；Android `AuthRenewalTest`、`SchedulesTest`、`SystemZoneTest`。检查仅差异上报、并发去重、换号与失败恢复、`profile.updated` 不反写、重复值不发事件、Token 自然日、已建任务时区不变与夏令时。 |
 | 实体机额度（660） | `go test -race ./node-runner -run '^Test(CodexQuota.*\|CodexResetCredit.*\|ConnectTwoStageRegisterAndHeartbeat)$'`；隔离 PostgreSQL：`go test -race ./server -run '^Test(660.*\|NodeTelemetryHeartbeatAndWorkspace)$'`；`node --test --test-name-pattern=660 runtime/bot-runtime/{pi-rpc,user-cli}.test.mjs`。检查官方只读 `account/rateLimits/read` 非阻塞、缓存与换号清除。 |
-| Token 统计（662） | `node --test runtime/bot-runtime/{token-usage,external-chat,pi-rpc}.test.mjs`、`go test ./node-runner -run '^TestWorker(Usage.*\|SessionRefsForExternalAdapters)$'`。Web / 桌面 `src/App.test.tsx -t 'Token Usage'`；Apple `TokenUsageTests/testUsage`、`PaiCoUITests/testTokenUsageFromSettings`，Android `TokenUsageTest`、`TokenUsageUiTest#usage`。[云电脑 Pi 隔离实跑](node-runner/README.md#个人云电脑执行回归)。核验派派与设备分模型总量、缺报不补零、缓存不单列、续跑、乱序、跨日、注销和独立刷新。 |
+| 用量计量 | `go test ./node-runner -run '^TestWorkerUsage'`；检查实际报告、续跑和取消。 |
 | 实体电脑托管 CLI（658） | `go test -race -count=1 ./node-runner -run '^TestManagedCLI'`（未安装、需登录、就绪、有更新四态；本地模拟源、校验、取消、版本保护、登录与派工）；隔离 PostgreSQL：`go test -count=1 ./server -run '^Test(ManageNodeCLI\|ManagedProbeSanitization\|RemoteEnableDiscoveredAgentAndDispatch)$'`。Web NodeView「managed CLI」、Electron `runner-config-ipc.test.cjs`、iOS `testManagedCLITransitions`、Android `AgentConfigurationTest.managedCLITransitions` 和 `ManageAgentsUiTest#managedCLI`。 |
 | 本机工作文件夹授权（670） | `go test -race -count=1 ./node-runner -run '^Test(WorkingFolders.*\|.*NativeProject.*\|WorkerProcessTreeCancellation\|ResourceSourceIdentity)$'`；隔离 PostgreSQL：`go test -race ./server -run '^Test(WorkingFoldersReadOnly\|NodeTelemetryHeartbeatAndWorkspace\|WorkerDecisionConversationLifecycle\|MessageResourceIntegration)$'`。桌面构建后跑 `runner-config-ipc.test.cjs` 和 `chat-files.test.cjs`，Web NodeView「working folders」，Apple `testManualClientUpdate` 和 Android `NodeScreenUiTest#manualClientUpdate`。核验多选、逐项移除与跨号隔离，拦截父级 Git、多根、链接和续跑越界，检查各 CLI 沙箱参数、撤销停进程及远端只读；与 671 联跑，未授权与撤销须在回执和任务列表返回 `folder_grant_required`，不混同普通取消。 |
 | 设备派工与执行失败（671） | `go test -race -count=1 ./node-runner ./packages/protocol -run '^Test(671.*\|CloudWorkspaceErrorFrame\|SecretInjectionAndBurn\|PiWorkerContainerAdmission\|ContainerAgyUnifiedProfileAtLaunch\|FailureConclusionPreservesEvidence)$'`；独占 PostgreSQL：`go test -race -count=1 ./server -run '^Test(671.*\|AsyncDeviceReport\|ScheduledReceiptAggregation\|CollaborationRequestFailureAfterDispatch)$'`；`node --test runtime/bot-runtime/{skiff-mcp,pi-worker}.test.mjs`（Pi 需依赖和 OpenSSL）。离线设备接口 T-12。 |
 | 手动更新（674、704） | 隔离 PostgreSQL：`go test -race -count=1 ./server ./node-runner -run '^Test(NodeVersionGate\|NodeUpdateHTTP\|NodeUpdateConfirmationAndDrain\|ConnectTwoStageRegisterAndHeartbeat)$'`；`npm --prefix apps/desktop run build && node --test apps/desktop/test/app-updater.test.cjs`。核对旧 `auto_update` 读回 false、旧值为 true 时仍需确认、远程直调只发一次、检查不下载、签名校验与回滚。Web 选 NodeView「remote update」、LoginScreen、NotificationCenter、SettingsDialog 的更新用例；Apple `AppUpdateTests`、`testManualClientUpdate`；Android `AppUpdateTest`、`NodeScreenUiTest#manualClientUpdate`、`TransferSettingsUiTest#updateNotificationsAndBetaPreference` 和 `#preloginUpdateGate`（HTTPS 回环）。 |
 | ChatGPT 登录（649） | `go test ./server -run '^Test649ChatGPTCallback$'`；Pi `node --test --test-name-pattern='608-3\|649-3' runtime/bot-runtime/pi-rpc.test.mjs`；管理员设备码见上面的浏览器隔离预览。只使用合成挑战，不采集真实回调。 |
 | Pi 环境代理（650） | Node 24 + OpenSSL：`node --test runtime/bot-runtime/{proxy,web}.test.mjs`。本地 TLS 代理验证设备码、轮询与换票，Core 和回环直连；另验网页 DNS、代理隧道与重定向拦截。 |
-| 手机派派信息（682） | iPhone `PaiCoUITests/PaiCoUITests/testPhonePaiInformation`、`test665PaiChoice`、`testMemberInformationAvatarAndSkillSheetNativeControls`，Android 手机 `CloudPreferencesUiTest#phonePaiInformation`、`#paiOverride665`，本机静态 Web 构建用 `node tests/ui/skills/member-skills-browser.audit.cjs info`。隔离预览检查明暗、空配置与已添加、生效模型、添加入口、切换会话、项目跳转和窄屏重试。 |
+| 手机派派信息（682） | iPhone `PaiCoUITests/PaiCoUITests/testPhonePaiInformation`、`testMemberInformationAvatarAndSkillSheetNativeControls`，Android 手机 `PaiInformationUiTest#phonePaiInformation`，本机静态 Web 构建用 `node tests/ui/skills/member-skills-browser.audit.cjs info`。隔离预览检查明暗、空配置与已添加、添加入口、切换历史后旧响应不回挂项目、窄屏重试。 |
 | 记忆来源、撤回与并发 | `go test -race -count=1 ./packages/host ./server -run '^Test(Host.*\|SecretSourceCrossTurnProtection\|OwnerTurnSecondSecretAfterRedaction\|MemoryReadOnlyIngressBoundToActiveTurn\|WorkspaceMemoryBoundary)$'`。检查同轮密钥处理后才授权落盘、旧代与重复提交拒绝、并发版本冲突、撤回不复活、夜间游标、非 GET 405 和工作台零正文。 |
 | 定时结项与设备回执（653） | 独占 PostgreSQL：`go test -count=1 -v ./server -run '^Test(653.*\|ScheduledReceiptAggregation\|SchedulesPostgres\|DeviceHandoffReceiptHistory\|CollaborationRequestFailureAfterDispatch)$'`；Node 24：`node --test runtime/bot-runtime/{external-chat,skiff-mcp}.test.mjs`。核对同轮结项、撤权、静默与唯一完整结论。 |
 
@@ -96,10 +102,10 @@ go test -race -count=1 ./packages/host ./node-runner -run '^Test(Host.*|ServerEn
 | 变更与风险 | 最小选测与断言 |
 | --- | --- |
 | [界面](#ui) | 交互和视觉分判。Web / Electron [按业务找脚本](tests/ui)；移动端按类或方法筛选 |
-| 设置精简与账号级 MCP（#685） | [Chrome / Electron 预览](tests/ui/README.md#云电脑与-chatgpt-登录)跑 `cloud-agents`、`cloud-switch` 和 [MCP](tests/ui/mcp/mcp-browser.audit.cjs)；Apple `testCloudComputerNavigation`、`MCPServersUITests/testManagement`；Android `NodeScreenUiTest#cloudComputerNavigation`、`McpUiTest`。核对设置无派派引擎和手动时区；MCP 与技能同级（宽屏主导航、手机「我的 → 扩展」），无云节点仍可管理。云电脑仅有个人云空间、智能体及按设备授权的第三方工具；检查容量事件回读。 |
+| 设置与账号级 MCP | [Chrome / Electron](tests/ui/mcp/mcp-browser.audit.cjs)；Apple `DevicePreferencesTests`、`MCPServersUITests/testManagement`；Android `NodeScreenUiTest#deviceNavigation`、`McpUiTest`。核对账号级扩展不依赖设备。 |
 | 账号中心联系方式（681） | Apple `PhoneAuthUITests/testLinkAndChangePhoneWithCodes`，Android `PhoneAuthUiTest#linksAndChangesPhoneAfterExistingContactVerification`，Web / 桌面 `src/components/AccountCenter.test.tsx -t 'falls back to the email\|expands just one mobile contact\|verifies the old contact'`。浅深色检查已验证值前无圆点、长值单行省略、读屏保留验证状态，未绑定时仍能点入绑定。 |
 | macOS 系统权限（692） | Web `npm --prefix apps/web test -- src/components/{NodeView,SettingsDialog}.test.tsx`，桌面构建后 `node --test apps/desktop/test/folder-permissions.test.cjs`。Chrome / Electron [权限和配置本机](tests/ui/README.md#本机新手提示与智能体帮助)：刷新只列出上次结果，单项检查不改工作文件夹，批量请求被拒绝。 |
-| 桌面安装与设备帮助（697、700、705） | [隔离安装与分区帮助](tests/ui/README.md#本机新手提示与智能体帮助)跑 `desktop-installs`、`local-setup`、`section-help`。检查工具仓清单、静默核实、「＋」安装进度、失败重进、新手配置、每个标题仅一个问号和云电脑智能体与工具帮助。构建后 `node --test apps/desktop/test/{runner-config-ipc,account-agent-ipc}.test.cjs` 验证账号与节点隔离。Apple 在 iPhone、iPad 串行跑 `test667AgentHelp`；Android 手机、平板跑 `NodeScreenUiTest#agentHelp667`、`#cloudComputerNavigation`。清单、安装互斥、重试清理与外部工具保护：`go test -race -count=1 ./node-runner -run '^Test(DesktopToolboxCatalog\|ManagedCLI)'`。 |
+| 桌面安装与设备帮助（697、700、705） | [隔离安装与分区帮助](tests/ui/README.md#本机新手提示与智能体帮助)跑 `desktop-installs`、`local-setup`、`section-help`。检查工具仓清单、静默核实、「＋」安装进度、失败重进、新手配置、每个标题仅一个问号。构建后 `node --test apps/desktop/test/{runner-config-ipc,account-agent-ipc}.test.cjs` 验证账号与节点隔离。Apple 在 iPhone、iPad 串行跑 `test667AgentHelp`；Android 手机、平板跑 `NodeScreenUiTest#agentHelp667`、`#deviceNavigation`。清单、安装互斥、重试清理与外部工具保护：`go test -race -count=1 ./node-runner -run '^Test(DesktopToolboxCatalog\|ManagedCLI)'`。 |
 | 本机新手提示和智能体帮助（667） | Web `npm --prefix apps/web test -- src/components/NodeView.test.tsx -t '667\|managed CLI'`，桌面构建后 `node --test --test-name-pattern=667 apps/desktop/test/desktop-settings.test.cjs`。Chrome / Electron [隔离首屏](tests/ui/README.md#本机新手提示与智能体帮助)。Apple `test667AgentHelp`、Android `NodeScreenUiTest#agentHelp667`。 |
 | 设备详情更新与重置卡（672） | Web / 桌面 `npm --prefix apps/web test -- src/components/NodeView.test.tsx src/api/remote.test.ts -t 'remote update\|manual node update\|managed CLI\|Codex reset cards'`。本机 Vite 用 `VITE_MODE=preview`，设置 `SKIFF_QA_URL`、`NODE_PATH` 后跑 [Chrome / Electron 脚本](tests/ui/devices/update-reset.audit.cjs)。Apple `testClientUpdateReceiptAndReconnect`、`testManualClientUpdate`、`testCodexResetCardsAfterDefaultInBothThemes`，Android `NodeScreenUiTest#manualClientUpdate`、`#clientUpdateConflict`、`CodexResetCardsUiTest`。仅合成数据，核对两个「···」入口的紫蓝点、设置和详情无自动更新开关、测试版渠道、桌面通知和关于页手动更新、重连回滚、查看与取消零兑换、确认单次、自动关闭、顶部反馈和超时重查。 |
 | 桌面右栏与手机运行面板 | `npm --prefix apps/web test -- src/App.test.tsx -t 'resets desktop Pai details\|starts member details'`，切派派与重开时「信息」排第一且选中；[预览](#ui) `python3 tests/run.py ui/chat/chat-queue-browser.audit.cjs running`，Apple `testRunningBookmarkAndSendButtonInBothAppearances`、Android `RunningBookmarkUiTest#rotatePhoneSheet`；检查设备与协作分组、关闭、单项停止和阅读位置。 |
@@ -113,6 +119,7 @@ go test -race -count=1 ./packages/host ./node-runner -run '^Test(Host.*|ServerEn
 | Apple #652 键盘下翻历史后发送 | `-only-testing:PaiCoUITests/PaiCoUITests/test652SendFromHistoryWithKeyboard`：iPhone 竖屏、iPad 横屏打开软键盘，连发后拖回历史再发送，检查消息区连续截图和流尾可见性。 |
 | 长历史会话切换 | Apple `PaiCoTests/PaiCoTests/testVisibleConversationDoesNotRepublishUnchangedState`、`PaiCoUITests/PaiCoUITests/testGrowingTranscriptStaysVisibleWithKeyboardAndDoesNotPullHistoryDown`、`PaiCoUITests/GlobalSearchUITests/testJumpToMessageInMiddleOfHistory`；Web / 桌面 `npm --prefix apps/web test -- src/components/components.test.tsx -t 'chat Markdown'`；Android `ChatReplyUiTest#sessionAndAccount`。20 会话、4 标签、每会话 80 条混合消息，分列首切与往返的主线程 CPU、行构建和解析次数；另验草稿、引用、未读和吸底。 |
 | 消息引用与待答 | [契约](server/README.md#消息引用与待答) · [四端单动作](tests/ui/README.md#消息引用与待答) · 隔离 PostgreSQL `go test -count=1 -v ./server -run '^Test(Quoted.*\|WorkerDecisionConversationLifecycle\|MessageResourceIntegration)$'` · [Q-4 与授权 dev reply](tests/api/README.md#dev-定向问答) |
+| [画布 v1](packages/protocol/message-resources.md#画布-v1) | 独占 PostgreSQL 16 和 Redis：`go test -race -count=1 -v ./packages/canvas ./packages/host ./server -run '^Test(Canvas.*\|ContractMatchesHandlers)$'`。验证静态像素、越权、版本冲突、PUT 与 chat 交错、原键查证、交付水位和冻结输入。Node 24：`node --test --test-name-pattern=canvas runtime/bot-runtime/host.test.mjs`；边缘隔离：`python3 tests/security/gateway/verify-nginx.py`。 |
 | 消息资源 | [文件、传输与作品契约](packages/protocol/message-resources.md) · [隔离服务回归](server/README.md#消息资源) · [四端单动作与本机联调](tests/ui/README.md#消息资源) |
 
 ### E2E、恢复与专项
@@ -121,7 +128,7 @@ go test -race -count=1 ./packages/host ./node-runner -run '^Test(Host.*|ServerEn
 | --- | --- |
 | 跨功能 E2E | [记忆与设备](tests/e2e/lifeline/README.md)（Node 20+，M1–M4、C1–C6 不同于 API 编号）· [本机工作台](deploy/local/README.md) · [排队与打断](deploy/local/README.md#连发排队停止与打断验收) · [事件](tests/e2e/events/verify.py) |
 | 隔离恢复与稳定性 | [升级、账号隔离、重连、配额、并发与调度](tests/api/README.md#隔离与恢复选测) |
-| 专项 | [网关与钥匙串](tests/security) · [Linux 沙箱](runtime/bot-runtime/test-linux.sh) · [部署契约](deploy/test_contract_checks.py) · [平台同步](scripts/test_sync_platform_base.py) · [图标](tests/ui/branding/verify-icon-pack.py)。容器、数据库和 macOS 测试用户须隔离 |
+| 专项 | [网关与钥匙串](tests/security) · [Linux 沙箱](runtime/bot-runtime/test-linux.sh) · [部署契约](deploy/test_contract_checks.py) · [平台同步](scripts/test_sync_platform_base.py) · [图标](tests/ui/branding/README.md)。容器、数据库和 macOS 测试用户须隔离 |
 
 ## MCP 选测示例
 
@@ -130,6 +137,8 @@ go test -race -count=1 ./packages/host ./node-runner -run '^Test(Host.*|ServerEn
 ```sh
 npm --prefix apps/web test -- src/components/McpDialog.test.tsx -t 'retries list failures'
 ```
+
+**技能、远程 MCP 与项目任务**：隔离 PostgreSQL 下运行 `go test -race -count=1 ./server -run '^Test(OwnerSkillActions|MCPResourceAndActions|ToolGrantCeiling|HostLoop|FlexibleProjectsAndLookup|ProjectCollaborationContextIsolation|EllaCreatePaiInOwnerTurn)$'`。覆盖直发授权、跨账号拒绝、凭据保护、超限提示、项目共享说明和协作隔离；动作契约用 Node 24 执行 `node --test runtime/bot-runtime/{host,skiff-mcp}.test.mjs`。
 
 **改共享 `findActions` 分页**：选[运行时测试](runtime/bot-runtime/skiff-mcp.test.mjs)两条，覆盖内置动作排序与翻页、远程 MCP 混排与停用，不跑管理界面。
 

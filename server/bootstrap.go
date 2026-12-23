@@ -9,40 +9,15 @@ import (
 )
 
 type bootstrapData struct {
-	BotIDs          []string         `json:"bot_ids"`
-	MemberRelations []memberRelation `json:"member_relations,omitempty"`
-	GroupID         string           `json:"group_id,omitempty"`
-	Name            string           `json:"name"`
-	Description     string           `json:"description"`
-	ContextNote     string           `json:"context_note,omitempty"`
+	GroupID     string `json:"group_id,omitempty"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	ContextNote string `json:"context_note,omitempty"`
 }
 type questionOption struct {
 	ID           string `json:"id"`
 	Label        string `json:"label"`
 	OriginalName string `json:"original_name,omitempty"`
-	Recommended  bool   `json:"recommended,omitempty"`
-	Reason       string `json:"reason,omitempty"`
-	Online       *bool  `json:"online,omitempty"`
-	AgentCount   *int   `json:"agent_count,omitempty"`
-}
-type questionField struct {
-	ID          string           `json:"id"`
-	Label       string           `json:"label"`
-	Mode        string           `json:"mode"`
-	Options     []questionOption `json:"options,omitempty"`
-	Default     []string         `json:"default,omitempty"`
-	CustomInput bool             `json:"custom_input,omitempty"`
-}
-type questionCard struct {
-	Kind        string          `json:"kind"`
-	TaskID      string          `json:"task_id,omitempty"`
-	ActivityID  string          `json:"activity_id,omitempty"`
-	Title       string          `json:"title"`
-	Name        string          `json:"name"`
-	Description string          `json:"description"`
-	Fields      []questionField `json:"fields"`
-
-	Relation *projectRelationProposal `json:"relation,omitempty"`
 }
 
 func parseBootstrap(i input) bootstrapData {
@@ -54,8 +29,6 @@ func parseBootstrap(i input) bootstrapData {
 	data.Name = required(strings.TrimSpace(data.Name))
 	require(len([]rune(data.Name)) <= 80 && len(data.Description) <= 32<<10, 400, "invalid project name or description")
 	require(len(data.ContextNote) <= 1<<20, 400, "shared context too long")
-	data.BotIDs = idList(i, "bot_ids")
-	data.MemberRelations = memberRelations(i)
 	return data
 }
 func (a *app) insertProject(ctx context.Context, t *sql.Tx, p actor, key string, data bootstrapData) {
@@ -64,9 +37,6 @@ func (a *app) insertProject(ctx context.Context, t *sql.Tx, p actor, key string,
 	}
 	a.checkProjectText(ctx, t, p.UserID, data.Name, data.Description, data.ContextNote)
 	exec(ctx, t, "INSERT INTO projects(user_id,id,name,description,group_id,context_note) VALUES($1,$2,$3,$4,NULLIF($5,''),$6)", p.UserID, key, data.Name, data.Description, data.GroupID, data.ContextNote)
-	b, err := json.Marshal(data.BotIDs)
-	must(err)
-	a.changeProjectMembers(ctx, t, p, key, false, input{"link_bot_ids": b, "member_relations": relationPayload(data.MemberRelations)})
 }
 func jsonString(s string) json.RawMessage { b, err := json.Marshal(s); must(err); return b }
 func matchNodes(message string, nodes []questionOption) []string {

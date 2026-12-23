@@ -23,8 +23,6 @@ func localized(lang, zh, en string) string {
 // (or a correlated subquery) and the deployment locale as $1.
 const recoveryChinese = `lower(split_part(coalesce(preferred_locale,$1),'-',1))='zh'`
 
-func recoveryLocale() string { return region.DefaultLocale() }
-
 // Async work has no HTTP request. Resolve against its owner in the same transaction.
 func userLanguage(ctx context.Context, q querier, user string) string {
 	if lang, ok := ctx.Value(languageKey{}).(string); ok {

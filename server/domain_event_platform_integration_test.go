@@ -120,13 +120,8 @@ func TestEventPlatformProcesses(t *testing.T) {
 	must(err)
 	defer ws.Close()
 	probes := []protocol.AgentProbeStatus{{Engine: "codex", Found: true, Available: true}}
-	must(ws.WriteJSON(protocol.Message{Type: "register", NodeVersion: currentTestNode, NodeID: "desktop-fixture", UserID: p.UserID, Name: "桌面测试", OSVersion: "test", AgentProbes: &probes, Engines: []string{"codex"}, Capabilities: &protocol.DeviceCapabilities{DeviceType: "desktop", SupportsAgents: true, MCPCapabilities: json.RawMessage("[]")}}))
-	must(ws.SetReadDeadline(time.Now().Add(5 * time.Second)))
-	var frame protocol.Message
-	must(ws.ReadJSON(&frame))
-	if frame.Type != "registered" {
-		t.Fatal("device registration failed")
-	}
+	must(ws.WriteJSON(protocol.Message{Type: "register", HostProtocol: 1, NodeVersion: currentTestNode, NodeID: "desktop-fixture", UserID: p.UserID, Name: "桌面测试", OSVersion: "test", AgentProbes: &probes, Engines: []string{"codex"}, Capabilities: &protocol.DeviceCapabilities{DeviceType: "desktop", SupportsAgents: true, MCPCapabilities: json.RawMessage("[]")}}))
+	readHostRegistration(t, ws)
 	fact := func(name, query string, args ...any) {
 		t.Helper()
 		eventually(name, func() bool { return exists(ctx, db, query, args...) })

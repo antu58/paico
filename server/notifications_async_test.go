@@ -134,7 +134,6 @@ func TestAsyncNotificationsPostgres(t *testing.T) {
 	keep := seedBot("会话成员", "project")
 	project := id()
 	exec(ctx, db, "INSERT INTO projects(user_id,id,name) VALUES($1,$2,'共享项目')", user, project)
-	exec(ctx, db, "INSERT INTO project_bots(user_id,project_id,bot_id) VALUES($1,$2,$3),($1,$2,$4)", user, project, good, keep)
 	seedSession := func(bot, title string) string {
 		key := id()
 		exec(ctx, db, "INSERT INTO bot_sessions(id,user_id,bot_id,title) VALUES($1,$2,$3,$4)", key, user, bot, title)

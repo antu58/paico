@@ -38,6 +38,36 @@ func (c *Connection) Idle(adapterIdle func() bool) bool {
 	return len(c.active) == 0 && (adapterIdle == nil || adapterIdle())
 }
 
+func TaskKey(j protocol.Job) string {
+	if j.TaskID != "" {
+		return j.TaskID
+	}
+	return j.ID
+}
+
+// Reserve before handing off to an asynchronous adapter. A second worker ID
+// for an in-flight task needs a result; an exact replay needs no second frame.
+func (c *Connection) ReserveWorker(j protocol.Job) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.canceled[j.ID] || c.tasks[j.ID] != "" {
+		return false
+	}
+	key := TaskKey(j)
+	for _, task := range c.tasks {
+		if task == key {
+			c.outcomeLocked(protocol.Message{Type: protocol.WorkerResult, WorkerID: j.ID, Status: "failed", Log: "任务已在本机执行", Failure: protocol.ExecutionFailure("execution_failed", 0, false)})
+			return false
+		}
+	}
+	if c.tasks == nil {
+		c.tasks = map[string]string{}
+	}
+	c.tasks[j.ID] = key
+	c.active[j.ID] = true
+	return true
+}
+
 func (c *Connection) Track(id string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -48,6 +78,7 @@ func (c *Connection) Untrack(id string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	delete(c.active, id)
+	delete(c.tasks, id)
 }
 
 func (c *Connection) CancelWorker(id string) {
@@ -61,6 +92,7 @@ func (c *Connection) StartWorker(id, commandID, decisionID string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.canceled[id] {
+		delete(c.tasks, id)
 		return context.Canceled
 	}
 	if err := c.sendLocked(protocol.Message{Type: protocol.WorkerRunning, WorkerID: id, CommandID: commandID, DecisionID: decisionID}); err != nil {
@@ -92,6 +124,7 @@ func (c *Connection) outcomeLocked(m protocol.Message) {
 func (c *Connection) QuestionWorker(id string, q *protocol.WorkerQuestionPayload) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	delete(c.tasks, id)
 	c.outcomeLocked(protocol.Message{Type: protocol.WorkerQuestion, WorkerID: id, Question: q, SessionRef: q.SessionRef})
 }
 
@@ -142,10 +175,11 @@ func (c *Connection) FinishWorker(frame protocol.Message) {
 	}
 	if frame.Status == "canceled" {
 		failure := protocol.ExecutionFailure("execution_canceled", 0, false)
-		frame = protocol.Message{Type: protocol.WorkerResult, WorkerID: frame.WorkerID, Status: "canceled", Failure: failure, Log: failure.Reason}
+		frame = protocol.Message{Type: protocol.WorkerResult, WorkerID: frame.WorkerID, Status: "canceled", Failure: failure, Log: failure.Reason, Payload: frame.Payload}
 	} else if frame.Status == "failed" && frame.Failure == nil {
 		frame.Failure = protocol.LegacyFailure(frame.Log, false)
 	}
 	c.outcomeLocked(frame)
 	delete(c.active, frame.WorkerID)
+	delete(c.tasks, frame.WorkerID)
 }

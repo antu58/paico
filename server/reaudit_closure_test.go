@@ -38,42 +38,20 @@ func reauditOwner(t *testing.T, a *app) (actor, string) {
 func reauditSocket(t *testing.T, a *app, p actor, engine string, publicKey ...[]byte) (func(string) *websocket.Conn, func(*websocket.Conn, string)) {
 	t.Helper()
 	srv := httptest.NewServer(recoverHTTP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "" {
-			a.nodeAuth(a.nodeSocket, nil)(w, r)
-			return
-		}
 		a.nodeSocket(w, r.WithContext(context.WithValue(r.Context(), contextKey{}, p)))
 	})))
 	t.Cleanup(srv.Close)
-	secret := strings.Repeat("n", 32)
-	t.Setenv("CLOUD_NODE_SECRET", secret)
 	connect := func(node string) *websocket.Conn {
 		t.Helper()
-		headers := http.Header{}
-		engine := engine
-		if node == "cloud" {
-			a.loadCloudPolicy(context.Background())
-			exec(context.Background(), a.db, `UPDATE users SET cloud_preferences=cloud_preferences||jsonb_strip_nulls($2::jsonb) WHERE id=$1`, providerPool, string(mustJSON(cliPreferences{GoogleBinding: "verified", ExecBinding: digest("verified"), Exec: &platformChatDefaults{"agy", "fixture/withdrawn", "high"}})))
-			a.cloudAgentsMu.Lock()
-			engine = "agy"
-			a.cloudAgents.enabled = map[string]bool{engine: true}
-			a.cloudAgentsMu.Unlock()
-			headers.Set("Authorization", "Bearer "+tenantNodeToken(secret, p.UserID))
-		}
-		ws, _, err := websocket.DefaultDialer.Dial(strings.Replace(srv.URL, "http", "ws", 1), headers)
+		ws, _, err := websocket.DefaultDialer.Dial(strings.Replace(srv.URL, "http", "ws", 1), nil)
 		must(err)
 		var pub []byte
 		if len(publicKey) != 0 {
 			pub = publicKey[0]
 		}
-		must(ws.WriteJSON(protocol.Message{Type: "register", NodeVersion: currentTestNode, SecretPublicKey: pub, NodeID: node, UserID: p.UserID, Name: "Device", UserCLISupported: node == "cloud", AgentProbes: &[]protocol.AgentProbeStatus{{Engine: engine, Found: true, Available: true, Runnable: true}}, Engines: []string{engine},
+		must(ws.WriteJSON(protocol.Message{Type: "register", HostProtocol: 1, NodeVersion: currentTestNode, SecretPublicKey: pub, NodeID: node, UserID: p.UserID, Name: "Device", AgentProbes: &[]protocol.AgentProbeStatus{{Engine: engine, Found: true, Available: true, Runnable: true}}, Engines: []string{engine},
 			Capabilities: &protocol.DeviceCapabilities{DeviceType: "desktop", SupportsAgents: true, MCPCapabilities: json.RawMessage("[]")}}))
-		var m protocol.Message
-		_ = ws.SetReadDeadline(time.Now().Add(5 * time.Second))
-		must(ws.ReadJSON(&m))
-		if m.Type != "registered" {
-			t.Fatal(m)
-		}
+		readHostRegistration(t, ws)
 		t.Cleanup(func() { ws.Close() })
 		return ws
 	}
@@ -97,7 +75,7 @@ func readSharedDispatch(t *testing.T, ws *websocket.Conn) protocol.Message {
 		case "retire_skill":
 			continue
 		default:
-			t.Fatalf("unexpected cloud node frame %s", m.Type)
+			t.Fatalf("unexpected node frame %s", m.Type)
 		}
 	}
 }

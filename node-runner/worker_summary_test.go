@@ -270,7 +270,7 @@ printf '%s\n' 'private tool transcript' '{"event":"init","conversation_id":"fixt
 	c := config{Server: server.URL, UserID: user, NodeID: "fixture", StateDir: state, AllowedRepos: []string{repo, nonGit}, Engines: map[string]engine{"claude": {Executable: fixture}}}
 	grantFixture(t, &c, repo, nonGit)
 	done := make(chan error, 1)
-	go func() { done <- connect(ctx, c, "login-secret", &nodeTelemetry{}) }()
+	go func() { done <- connectWithTokens(ctx, c, newTokenSource("login-secret"), &nodeTelemetry{}, idleLoad) }()
 	defer func() { cancel(); <-done }()
 	var ws *websocket.Conn
 	select {

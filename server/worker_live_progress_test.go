@@ -25,14 +25,12 @@ func connectProgressFixture(t *testing.T, f *collaborationFixture, node string, 
 	ws, _, err := websocket.DefaultDialer.Dial(strings.Replace(srv.URL, "http", "ws", 1), nil)
 	must(err)
 	t.Cleanup(func() { _ = ws.Close(); <-done })
-	must(ws.SetReadDeadline(time.Now().Add(30 * time.Second)))
-	must(ws.WriteJSON(protocol.Message{Type: "register", UserID: f.p.UserID, NodeID: node, Name: node, Engines: []string{"codex"},
+	must(ws.WriteJSON(protocol.Message{Type: "register", HostProtocol: 1, UserID: f.p.UserID, NodeID: node, Name: node, Engines: []string{"codex"},
 		WorkerLiveProgressSupported: supported, Capabilities: &protocol.DeviceCapabilities{DeviceType: "server", SupportsAgents: true, MCPCapabilities: json.RawMessage("[]")}}))
-	var reply protocol.Message
-	must(ws.ReadJSON(&reply))
-	if reply.Type != "registered" || !reply.SupportsWorkerUsage {
-		t.Fatal(reply)
+	if readHostRegistration(t, ws).SupportsWorkerUsage {
+		t.Fatal("Core advertised retired Worker metering")
 	}
+	must(ws.SetReadDeadline(time.Now().Add(30 * time.Second)))
 	f.a.nodesMu.Lock()
 	n := f.a.nodes[nodeKey(f.p.UserID, node)]
 	f.a.nodesMu.Unlock()
@@ -121,7 +119,6 @@ func TestInspectWorkerProgressRPC(t *testing.T) {
 		}
 		return nil
 	}
-	lease := f.a.storageLease(f.ctx, f.p.UserID)
 	n.sessionMu.Lock()
 	n.progressSending = 16
 	n.sessionMu.Unlock()
@@ -142,7 +139,6 @@ func TestInspectWorkerProgressRPC(t *testing.T) {
 	reply(wrong, "running")
 	reply(m, "running")
 	got := read(c)
-	f.a.releaseWriter(lease)
 	if got["live_source"] != "node_live" || got["status"] != "running" || got["live_progress"].(map[string]any)["current_activity"] != "运行测试" {
 		t.Fatal(got)
 	}

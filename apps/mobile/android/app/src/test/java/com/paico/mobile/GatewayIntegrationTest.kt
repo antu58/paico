@@ -13,6 +13,7 @@ import kotlinx.coroutines.withTimeout
 import org.junit.Assert.*
 import org.junit.Assume.assumeTrue
 import org.junit.BeforeClass
+import org.junit.ClassRule
 import org.junit.Test
 import java.io.File
 import java.net.URL
@@ -41,9 +42,16 @@ class GatewayIntegrationTest {
         private val workspaceEmail = "android-e2e-${UUID.randomUUID().toString().take(8)}@skiff.test"
         private val telemetryEmail = "android-telemetry-${UUID.randomUUID().toString().take(8)}@skiff.test"
         private val agentDefaultsEmail = "android-agent-defaults-${UUID.randomUUID().toString().take(8)}@skiff.test"
+        @ClassRule @JvmField val hostFiles = org.junit.rules.TemporaryFolder()
+        private val executable get() = File(hostFiles.root, "host-fixture")
 
         @BeforeClass @JvmStatic fun provisionLocalTestAccounts() {
             if (System.getenv("SKIFF_GATEWAY_INTEGRATION") != "1") return
+            val source = "tests/fixtures/chat/chat-queue-device-fixture.go"
+            val root = generateSequence(File(System.getProperty("user.dir"))) { it.parentFile }
+                .first { File(it, source).isFile }
+            val build = ProcessBuilder("go", "build", "-o", executable.path, source).directory(root).inheritIO().start()
+            check(build.waitFor(120, TimeUnit.SECONDS) && build.exitValue() == 0)
             // Identity deliberately disables automatic signup. Provision isolated
             // test identities using the existing local administrator fixture.
             val deploy = System.getenv("SKIFF_LOCAL_DEPLOY_DIR")?.let(::File)
@@ -59,6 +67,34 @@ class GatewayIntegrationTest {
             }
             assertEquals(process.inputStream.bufferedReader().readText(), 0, process.exitValue())
         }
+    }
+
+    private var host: Process? = null
+    private lateinit var hostId: String
+
+    @org.junit.After fun stopHost() {
+        host?.let { it.outputStream.close(); if (!it.waitFor(5, TimeUnit.SECONDS)) it.destroyForcibly().waitFor() }
+    }
+
+    private suspend fun startHost(client: AuthClient, user: String) {
+        val process = ProcessBuilder(executable.path, client.gateway.transport, user).directory(hostFiles.newFolder())
+            .redirectError(ProcessBuilder.Redirect.INHERIT).start()
+        host = process
+        client.authorized { token -> process.outputStream.write((token + "\n").toByteArray()); process.outputStream.flush() }
+        hostId = requireNotNull(process.inputStream.bufferedReader().readLine())
+        withTimeout(15_000) {
+            while (!client.request("/api/v1/nodes/$hostId").asJsonObject.get("host_ready").asBoolean) delay(200)
+        }
+        client.request("/api/v1/bots/first", "POST", json("name" to "Android first Pai", "host_node_id" to hostId))
+    }
+
+    private suspend fun member(client: AuthClient, name: String) = Bot.from(client.request("/api/v1/bots", "POST",
+        json("name" to name, "host_node_id" to hostId)).asJsonObject)
+
+    private suspend fun Repository.routeCard(session: String) = withTimeout(10_000) {
+        var rows = conversationMessages(session)
+        while (rows.none { it.execution_route != null }) { delay(100); rows = conversationMessages(session) }
+        rows.last { it.execution_route != null }
     }
 
     private fun mail(path: String): com.google.gson.JsonObject {
@@ -189,9 +225,6 @@ class GatewayIntegrationTest {
         val initial = repository.load()
         assertNotNull(initial.account)
         assertTrue(initial.account!!.user_id.isNotBlank())
-        val engines = externalAgents.map { it.first }.toSet()
-        assertTrue(initial.nodes.single { it.isCloud }.agents.all { it.engine in engines })
-        assertTrue(repository.chatResources().accounts.all { it.id.isNotBlank() })
         val local = device.id(initial.account!!.subject)
         val registered = initial.nodes.single { it.node_id == local }
         assertTrue(registered.canTransfer)
@@ -199,32 +232,36 @@ class GatewayIntegrationTest {
         assertFalse(registered.supports_agents || registered.supports_terminal || registered.supports_remote_desktop)
         assertEquals(1, repository.load().nodes.count { it.node_id == local && it.online })
         checkDeviceTransfers(renewedClient, initial.account!!.user_id, local)
+        assertTrue(initial.bots.isEmpty())
+        startHost(renewedClient, initial.account!!.user_id)
+        val firstPai = renewedClient.request("/api/v1/bots/first", "POST",
+            json("name" to "Android first Pai", "host_node_id" to hostId)).asJsonObject
+        assertTrue(firstPai.get("replayed").asBoolean)
         checkDeviceSessions(renewedClient, initial.account!!.user_id, local)
-        val secretary = requireNotNull(initial.secretary)
+        val secretary = requireNotNull(repository.load().secretary)
+        assertEquals(firstPai.obj("bot")!!.str("id"), secretary.id)
         assertTrue(secretary.protected)
         assertTrue(initial.projects.isEmpty())
         assertTrue(initial.groups.isEmpty())
         try {
             repository.delete("bots", secretary.id); fail("Secretary deletion accepted")
         } catch (e: ApiFailure) { assertEquals(409, e.status) }
-        val member = repository.createMember("Organizes Android integration documentation")
+        val member = member(renewedClient, "Android documentation")
         val botId = member.id
         assertFalse(member.protected)
         repository.saveBot(member.copy(name = "Android integration assistant", summary = "Connectivity test"), member)
-        val first = repository.saveProject(Project("", "Android document archive", context_note = "# Shared notes",
-            members = listOf(ProjectMember(botId, relation_description = "Organizes docs"))))
+        val first = repository.saveProject(Project("", "Android document archive", context_note = "# Shared notes"))
         val second = repository.saveProject(Project("", "Internal design reference"))
         val workspace = repository.load()
         val p = workspace.projects.single { it.id == first }
         assertTrue(p.code.startsWith("P-"))
         assertEquals("# Shared notes", p.context_note)
-        assertEquals(listOf(botId), p.bot_ids)
-        assertEquals("Organizes docs", p.members.single().relation_description)
+        assertTrue(p.resolvedActiveTasks(workspace).isEmpty())
         val group = repository.saveGroup(Group("", "Android test group", project_ids = listOf(first, second)))
         val grouped = repository.load()
         assertTrue(grouped.groups.single { it.id == group }.code.startsWith("PG-"))
         assertEquals(2, grouped.projects.count { it.group_id == group })
-        assertTrue(grouped.groups.single { it.id == group }.members.any { it.bot_id == botId && !it.direct })
+        assertEquals(setOf(first, second), grouped.groups.single { it.id == group }.project_ids.toSet())
         repository.delete("project-groups", group)
         assertTrue(repository.load().projects.all { it.group_id == null })
         repository.saveProject(repository.load().projects.single { it.id == p.id }.copy(name = "Renamed"))
@@ -257,26 +294,26 @@ class GatewayIntegrationTest {
         val session = repository.createConversation(botId)
         assertTrue(repository.conversationMessages(session.id).isEmpty())
         repository.resetConversationState(session.id, status = "running", needsYou = true)
-        assertEquals("running", repository.load().sessions.first { it.id == session.id }.status)
+        assertTrue(repository.load().sessions.none { it.id == session.id }) // UI state cannot activate an empty draft.
         repository.resetConversationState(session.id, status = "idle", needsYou = false)
         repository.markRead(session.id)
-        assertFalse(repository.load().sessions.first { it.id == session.id }.needsYou)
         val payload = "Android integration attachment".toByteArray()
-        val beforeUpload = repository.load().nodes.single { it.isCloud }.storage_used_bytes!!
         val uploadKey = UUID.randomUUID().toString()
         val uploaded = repository.uploadAttachment(botId, session.id, "integration.txt", "text/plain", payload, uploadKey)
         assertEquals(uploaded, repository.uploadAttachment(botId, session.id, "integration.txt", "text/plain", payload, uploadKey))
         val otherClient = Repository(renewedClient, email)
+        val activated = repository.load().sessions.single { it.id == session.id }
+        assertEquals("idle", activated.status)
+        assertFalse(activated.needsYou)
         assertEquals(listOf(uploaded), otherClient.conversationHistory(session.id).drafts)
         assertEquals(listOf(uploaded), otherClient.load().sessions.single { it.id == session.id }.draft_attachments)
         assertTrue(otherClient.load().sessions.single { it.id == session.id }.needsDeleteConfirmation)
         assertArrayEquals(payload, repository.attachmentContent(uploaded))
-        assertEquals(beforeUpload + payload.size, repository.load().nodes.single { it.isCloud }.storage_used_bytes)
         repository.deleteConversation(session.id)
         assertTrue(repository.load().sessions.none { it.id == session.id })
-        assertEquals(beforeUpload, repository.load().nodes.single { it.isCloud }.storage_used_bytes)
         checkAvatarCache(renewedClient, repository, secretary)
         val kept = repository.createConversation(botId)
+        repository.uploadAttachment(botId, kept.id, "kept.txt", "text/plain", payload, UUID.randomUUID().toString())
         repository.delete("projects", p.id)
         repository.delete("projects", second)
         assertTrue(repository.load().bots.any { it.id == botId })
@@ -297,7 +334,7 @@ class GatewayIntegrationTest {
         val repo = Repository(client, agentDefaultsEmail)
         val initial = repo.load()
         val account = requireNotNull(initial.account)
-        assertNotNull(account.cloud_storage)
+        startHost(client, account.user_id)
         val nodeId = "android-agent-defaults-" + UUID.randomUUID().toString().take(12)
         val frames = LinkedBlockingQueue<com.google.gson.JsonObject>()
         val http = OkHttpClient()
@@ -307,8 +344,9 @@ class GatewayIntegrationTest {
                 object : WebSocketListener() {
                     override fun onOpen(webSocket: WebSocket, response: Response) {
                         webSocket.send(json("type" to "register", "user_id" to account.user_id, "node_id" to nodeId,
-                            "name" to "Agent defaults fixture", "engines" to listOf("codex", "agy"), "detected_engines" to listOf("codex", "agy"),
-                            "agent_probes" to listOf("codex", "agy").map { json("engine" to it, "found" to true, "runnable" to true) },
+                            "protocol_version" to 1, "host_protocol" to 1, "client_version" to "1.0.2",
+                            "name" to "Lab desktop", "engines" to listOf("codex", "agy"), "detected_engines" to listOf("codex", "agy"),
+                            "agent_probes" to listOf("codex", "agy").map { json("engine" to it, "found" to true, "runnable" to true, "available" to true) },
                             "capabilities" to json("device_type" to "desktop", "supports_agents" to true,
                                 "mcp_capabilities" to emptyList<String>())).toString())
                     }
@@ -353,7 +391,7 @@ class GatewayIntegrationTest {
         try {
             assertEquals("registered", frames.poll(10, TimeUnit.SECONDS)?.str("type"))
             awaitSnapshot { it.nodes.any { n -> n.node_id == nodeId && n.online } }
-            assertTrue(currentNode().agents.isEmpty())
+            assertEquals(setOf("codex", "agy"), currentNode().agents.filter { it.enabled && it.ready }.map { it.engine }.toSet())
             repo.saveAgent(nodeId, NodeAgent(engine = "codex", name = "Codex", model = "fixture/codex", thinking = "low"))
             repo.saveAgent(nodeId, NodeAgent(engine = "agy", name = "Agy", model = "fixture/agy", thinking = "medium"))
             awaitEvent { it.type == "node.agent.updated" && it.payload.str("node_id") == nodeId &&
@@ -365,18 +403,21 @@ class GatewayIntegrationTest {
             val withDefault = awaitSnapshot { it.nodes.any { n -> n.node_id == nodeId && n.default_worker_engine == "codex" } }
                 .nodes.single { it.node_id == nodeId }
             assertEquals("fixture/codex", withDefault.agents.single { it.engine == "codex" }.model)
+            val bot = member(client, "Android agent defaults")
+            botId = bot.id
+            val canceled = repo.createConversation(bot.id)
+            repo.chat(bot.id, "Compile examples", canceled.id, execute = true)
+            repo.cancelExecution(canceled.id, repo.routeCard(canceled.id))
+            assertEquals("canceled", repo.conversationMessages(canceled.id).single { it.execution_route != null }.card_status)
+            val session = repo.createConversation(bot.id)
+            repo.chat(bot.id, "Compile examples", session.id, execute = true)
+            val card = repo.routeCard(session.id)
+            assertEquals("select_node", card.execution_route!!.status)
             repo.setDefaultWorker(withDefault, null)
             awaitEvent { it.type == "node.updated" && it.resourceId == nodeId && it.payload.has("default_worker_engine") &&
                 it.payload.get("default_worker_engine").isJsonNull }
             awaitSnapshot { it.nodes.any { n -> n.node_id == nodeId && n.default_worker_engine == null } }
-            val bot = repo.createMember("Android agent defaults synthetic fixture")
-            botId = bot.id
-            val session = repo.createConversation(bot.id)
-            repo.chat(bot.id, "Synthetic fixture task", session.id, execute = true)
-            val select = repo.conversationMessages(session.id).last().execution_route!!
-            val conflict = if (select.status == "select_node")
-                requireNotNull(repo.confirmExecution(session.id, repo.conversationMessages(session.id).last { it.execution_route != null }, ExecutionConfirmation(nodeId)))
-            else select // A single eligible device may be selected automatically by the server.
+            val conflict = requireNotNull(repo.confirmExecution(session.id, card, ExecutionConfirmation(nodeId)))
             assertEquals("agent_unavailable", conflict.status)
             assertEquals(nodeId, conflict.node_id)
             assertTrue(conflict.engine.isNullOrEmpty())
@@ -389,15 +430,11 @@ class GatewayIntegrationTest {
             assertEquals("agy", worker.engine)
             assertEquals("fixture/agy", worker.model)
             assertEquals("medium", worker.thinking)
-        assertEquals(session.id, worker.session_id)
+            assertEquals(session.id, worker.session_id)
             val history = repo.conversationMessages(session.id)
             assertTrue(history.any { it.execution_route != null && it.card_status == "confirmed" })
-        assertTrue(history.any { it.task_card?.id == worker.id })
-        assertTrue(worker.log_summary.contains("Synthetic Android fixture"))
-            val canceled = repo.createConversation(bot.id)
-            repo.chat(bot.id, "Synthetic fixture task", canceled.id, execute = true)
-            repo.cancelExecution(canceled.id, repo.conversationMessages(canceled.id).last { it.execution_route != null })
-            assertEquals("canceled", repo.conversationMessages(canceled.id).single { it.execution_route != null }.card_status)
+            assertTrue(history.any { it.task_card?.id == worker.id })
+            assertTrue(worker.log_summary.contains("Synthetic Android fixture"))
         } finally {
             heartbeat.cancelAndJoin()
             stream.cancelAndJoin()
@@ -467,11 +504,15 @@ class GatewayIntegrationTest {
                 object : WebSocketListener() {
                     override fun onOpen(webSocket: WebSocket, response: Response) {
                         webSocket.send(json("type" to "register", "user_id" to account.user_id, "node_id" to nodeId,
+                            "protocol_version" to 1, "host_protocol" to 1, "client_version" to "1.0.2",
                             "name" to "Telemetry fixture", "engines" to listOf("codex"), "detected_engines" to listOf("codex"), "capabilities" to json("device_type" to "server",
                                 "supports_agents" to true, "mcp_capabilities" to emptyList<String>()),
                             "metrics" to metrics, "agent_quotas" to mapOf("codex" to quota)).toString())
                     }
-                    override fun onMessage(webSocket: WebSocket, text: String) { frames.offer(JsonParser.parseString(text).asJsonObject.str("type")) }
+                    override fun onMessage(webSocket: WebSocket, text: String) {
+                        val type = JsonParser.parseString(text).asJsonObject.str("type")
+                        if (type != "host.sync") frames.offer(type)
+                    }
                     override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) { frames.offer("failure") }
                 })
         }
@@ -481,10 +522,6 @@ class GatewayIntegrationTest {
             assertTrue(socket.send(json("type" to "heartbeat", "agent_quotas" to mapOf("codex" to quota)).toString()))
             assertEquals("heartbeat", frames.poll(10, TimeUnit.SECONDS))
             fun verify(nodes: List<Node>, updated: Boolean) {
-                val cloud = nodes.single { it.isCloud }
-                assertNull(hardwareLine(cloud, true))
-                assertEquals(5 * gib, cloud.storage_quota_bytes)
-                assertNotNull(cloudStorageFraction(cloud))
                 val mobile = nodes.single { it.node_id == device.id(account.subject) }
                 assertNull(mobile.metrics)
                 assertNull(hardwareLine(mobile, true))
@@ -584,7 +621,8 @@ class GatewayIntegrationTest {
             val url = client.gateway.transport + "/ws/node"
             http.newWebSocket(Request.Builder().url(url).header("Authorization", "Bearer $token").build(), object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {
-                    webSocket.send(json("type" to "register", "user_id" to user, "node_id" to desktop, "name" to "Android test fixture",
+                    webSocket.send(json("type" to "register", "user_id" to user, "node_id" to desktop,
+                        "protocol_version" to 1, "host_protocol" to 1, "client_version" to "1.0.2", "name" to "Android test fixture",
                         "engines" to emptyList<String>(), "detected_engines" to listOf("claude"), "capabilities" to json("device_type" to "desktop",
                             "supports_agents" to true, "supports_file_transfer" to true, "supports_terminal" to true,
                             "supports_remote_desktop" to true, "mcp_capabilities" to emptyList<String>())).toString())
@@ -623,13 +661,12 @@ class GatewayIntegrationTest {
             repo.saveAgent(desktop, external.copy(name = "Updated Claude", enabled = false))
             assertFalse(repo.load().nodes.single { it.node_id == desktop }.agents.single { it.engine == "claude" }.enabled)
             repo.deleteAgent(desktop, external)
-            assertTrue(repo.load().nodes.single { it.node_id == desktop }.agents.none { it.engine == "claude" })
-            val member = repo.createMember("Check node assistant availability")
-            val chat = repo.createConversation(member.id)
-            repo.chat(member.id, "Check availability", chat.id, execute = true)
-            val route = repo.confirmExecution(chat.id, repo.conversationMessages(chat.id).last { it.execution_route != null }, ExecutionConfirmation(desktop))
-            assertEquals("agent_unavailable", route?.status)
-            assertTrue(route!!.engine.isNullOrEmpty())
+            val disabled = repo.load().nodes.single { it.node_id == desktop }.agents.single { it.id == external.id }
+            assertFalse(disabled.enabled || disabled.ready)
+            val member = member(client, "Check node availability")
+            val route = client.request("/api/v1/bots/${member.id}/execution-route?node_id=$desktop").asJsonObject
+            assertEquals("agent_unavailable", route.str("status"))
+            assertTrue(route.str("engine").isEmpty())
             repo.deleteBot(member)
             val wire = LinkedBlockingQueue<ByteArray>()
             val terminalTicket = api.ticket(desktop, "terminal")

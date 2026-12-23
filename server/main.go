@@ -32,58 +32,44 @@ import (
 var migrations embed.FS
 
 type app struct {
-	extensions                                         map[string]hostExtensions
-	sourceSecret                                       string
-	workspaceCLI                                       workspaceCLICache
-	modelCatalogs                                      modelCatalogCache
-	modelTransport                                     http.RoundTripper
-	modelLeases, modelTests                            sync.Map
-	accountQuotas, quotaNotices                        sync.Map
-	db                                                 *sql.DB
-	leases                                             storageLeases
-	cloudUploadURL                                     string
-	platformSkillMu                                    sync.Mutex
-	root, issuer, gatewayIP, runtimeURL, runtimeSecret string
-	nodesMu, callsMu                                   sync.Mutex
-	fileLocks, reportLocks, toolLocks, secretLocks     accountLocks
-	cliSettingsLocks                                   accountLocks
-	measureFiles                                       func(context.Context, string) (int64, error)
-	preferences                                        preferenceQueue
-	nodes                                              map[string]*nodeConn
-	calls                                              map[string]callContext
-	runtimeRequests                                    sync.Map // *runtimeRequestHandle -> user ID
-	approvals                                          sync.Map // activity ID -> approvalWaiter
-	imOnce                                             sync.Once
-	imQueue                                            *imDispatcher
-	managerOnce                                        sync.Once
-	connectorManager                                   *connector.Manager
-	mcpTransport                                       *http.Transport
-	connectorHTTP                                      connectorHTTPOptions
-	cloudAgentsMu                                      sync.RWMutex
-	cloudAgentSyncMu                                   sync.RWMutex
-	cloudAgentRefreshMu                                sync.Mutex
-	cloudAgents                                        cloudAgentSnapshot
-	registerMu                                         sync.Mutex
-	deviceTickets                                      map[string]deviceTicket
-	avatars                                            *avatarStore
-	attachmentIdentity                                 attachmentIdentity
-	userAvatarIdentity                                 attachmentIdentity
-	userAvatarDirectoryIdentity                        attachmentIdentity
-	userAvatarCache                                    userAvatarLRU
-	transferMu                                         sync.Mutex
-	transferEntries                                    map[string]transferEntry
-	presenceMu                                         sync.Mutex
-	browserEntries                                     map[string]browserPresence
-	liveBus                                            eventbus.Bus
-	chatStreams                                        chatStreamRegistry
-	foregroundOnce                                     sync.Once
-	foregroundQueue                                    *foregroundDispatcher
-	collaborationOnce                                  sync.Once
-	collaborationQueue                                 *collaborationDispatcher
-	scheduleOnce                                       sync.Once
-	scheduleQueue                                      *scheduleDispatcher
-	webhookOnce                                        sync.Once
-	webhookQueue                                       *webhookDispatcher
+	extensions                  map[string]hostExtensions
+	sourceSecret                string
+	db                          *sql.DB
+	platformSkillMu             sync.Mutex
+	root, issuer, gatewayIP     string
+	nodesMu, callsMu            sync.Mutex
+	fileLocks, secretLocks      accountLocks
+	preferences                 preferenceQueue
+	nodes                       map[string]*nodeConn
+	calls                       map[string]callContext
+	approvals                   sync.Map // activity ID -> approvalWaiter
+	imOnce                      sync.Once
+	imQueue                     *imDispatcher
+	managerOnce                 sync.Once
+	connectorManager            *connector.Manager
+	mcpTransport                *http.Transport
+	connectorHTTP               connectorHTTPOptions
+	registerMu                  sync.Mutex
+	deviceTickets               map[string]deviceTicket
+	avatars                     *avatarStore
+	attachmentIdentity          attachmentIdentity
+	userAvatarIdentity          attachmentIdentity
+	userAvatarDirectoryIdentity attachmentIdentity
+	userAvatarCache             userAvatarLRU
+	transferMu                  sync.Mutex
+	transferEntries             map[string]transferEntry
+	presenceMu                  sync.Mutex
+	browserEntries              map[string]browserPresence
+	liveBus                     eventbus.Bus
+	chatStreams                 chatStreamRegistry
+	foregroundOnce              sync.Once
+	foregroundQueue             *foregroundDispatcher
+	collaborationOnce           sync.Once
+	collaborationQueue          *collaborationDispatcher
+	scheduleOnce                sync.Once
+	scheduleQueue               *scheduleDispatcher
+	webhookOnce                 sync.Once
+	webhookQueue                *webhookDispatcher
 }
 type contextKey struct{}
 type actor struct {
@@ -93,7 +79,6 @@ type actor struct {
 type callContext struct {
 	host                           *hostTurn
 	IngressID, TrustMode           string
-	handoff                        chan<- struct{}
 	historyAudience                string // Trusted projection chosen before this turn's first call.
 	Tools                          *toolFacts
 	Actor                          actor
@@ -110,8 +95,6 @@ type callContext struct {
 	ChatEngine                     string
 	AllowOwnerWorkerMemorySave     bool
 	MemoryTitleSessions            map[string]bool
-	UpkeepBaselineFacts            int
-	UpkeepGuard                    *upkeepMemoryGuard
 	sourceGuard                    *sourceGuard
 }
 type input map[string]json.RawMessage
@@ -185,14 +168,6 @@ func recoverHTTP(next http.Handler) http.Handler {
 				switch e := v.(type) {
 				case hostError:
 					e.write(w)
-				case quotaExceeded:
-					quotaErrorResponse(w, e)
-				case sessionEngineUnavailable:
-					if e.engine == "cli_login" {
-						jsonOut(w, 409, map[string]string{"code": "CLOUD_AGENT_SETUP_REQUIRED", "error": setupRequired})
-						return
-					}
-					jsonOut(w, 409, map[string]string{"code": "SESSION_ENGINE_UNAVAILABLE", "error": e.Error()})
 				case executionRouteError:
 					jsonOut(w, 409, map[string]any{"error": e.route.Message, "code": strings.ToUpper(e.route.Status), "execution_route": e.route, "failure": e.failure})
 				case versionConflict:
@@ -411,10 +386,6 @@ func migrate(db *sql.DB) error {
 	}
 	return t.Commit()
 }
-func (a *app) initUser(ctx context.Context, sub string, firstRequest ...http.Header) string {
-	user, _ := a.account(ctx, sub, firstRequest...)
-	return user
-}
 func (a *app) account(ctx context.Context, sub string, firstRequest ...http.Header) (string, string) {
 	var preferred, user string
 	tx(ctx, a.db, func(t *sql.Tx) {
@@ -469,13 +440,9 @@ func (a *app) projectAccess(ctx context.Context, q querier, p actor, project str
 	return exists(ctx, q, "SELECT FROM projects WHERE user_id=$1 AND id=$2", p.UserID, project)
 }
 
-const projectFocus = `(EXISTS(SELECT FROM project_bots pb WHERE (pb.user_id,pb.project_id,pb.bot_id)=(x.user_id,x.id,$3))
- OR EXISTS(SELECT FROM project_bots gb WHERE (gb.user_id,gb.group_id,gb.bot_id)=(x.user_id,x.group_id,$3)))`
-
 func (a *app) sharedProjectAccess(ctx context.Context, q querier, p actor, project, bot string) bool {
 	return exists(ctx, q, `SELECT FROM projects x JOIN bots b ON b.user_id=x.user_id
- WHERE x.user_id=$1 AND x.id=$2 AND b.id=$3 AND b.deleted_at IS NULL AND b.deleting_at IS NULL
- AND (b.kind='secretary' OR `+projectFocus+")", p.UserID, project, bot)
+ WHERE x.user_id=$1 AND x.id=$2 AND b.id=$3 AND b.deleted_at IS NULL AND b.deleting_at IS NULL`, p.UserID, project, bot)
 }
 func (a *app) botAccess(ctx context.Context, q querier, p actor, bot string) bool {
 	return exists(ctx, q, "SELECT 1 FROM bots WHERE user_id=$1 AND id=$2 AND deleted_at IS NULL", p.UserID, bot)
@@ -507,6 +474,8 @@ func (a *app) routes() []route {
 	add("GET", resource, "getMessageResource", a.messageResource)
 	add("GET", resource+"/files/{file}", "readMessageFile", a.messageResource)
 	add("GET", resource+"/versions/{version}", "readArtifactVersion", a.messageResource)
+	add("GET", resource+"/versions/{version}/canvas", "readCanvas", a.canvas)
+	add("PUT", resource+"/versions/{version}/canvas", "saveCanvas", a.canvas)
 	add("POST", resource+"/{action}", "controlMessageTransfer", a.messageResource)
 	add("GET", "/api/v1/sessions/{id}/messages", "listChatSessionMessages", a.chatSessionMessages)
 	add("POST", "/api/v1/sessions/{id}/retry", "retryChatSession", a.retryChatSession)
@@ -569,7 +538,6 @@ func (a *app) routes() []route {
 	add("GET", base+"/projects/{id}/active-tasks", "listProjectActiveTasks", a.listProjectActiveTasks)
 	add("GET", base+"/projects/{id}/nodes", "listProjectNodes", a.projectNodes)
 	add("PATCH", base+"/projects/{id}/nodes/{nodeId}", "updateProjectNodeRelation", a.projectNodes)
-	add("POST", base+"/sessions/{id}/project-relation", "answerProjectRelation", a.answerProjectRelation)
 	add("GET", base+"/bots/{id}/collaborators", "lookupBots", a.collaborators)
 	add("GET", base+"/bots/{id}/execution-route", "resolveExecutionRoute", a.executionRouteHTTP)
 	add("POST", base+"/sessions/{id}/execution", "confirmExecution", a.confirmExecution)
@@ -646,6 +614,10 @@ func (a *app) handler() http.Handler {
 		}
 		jsonOut(w, 200, map[string]bool{"ok": true})
 	})
+	if len(os.Getenv("FILE_AUTH_TOKEN")) >= 32 {
+		// File Platform calls Core directly; never publish this in either gateway contract.
+		m.HandleFunc("/internal/v1/authorization/check", a.fileAuthorization)
+	}
 	for _, rt := range a.routes() {
 		handler := a.auth(rt.Op, rt.Handler)
 		if rt.Op == "readBotAvatar" || rt.Op == "receiveBotWebhook" {
@@ -719,9 +691,6 @@ func (a *app) contract() {
 	})
 	must(json.NewEncoder(os.Stdout).Encode(map[string]any{"version": 1, "gateway_group": "skiff-local", "business_routes": routes}))
 }
-func recoverWorkerState(db *sql.DB) error {
-	return recoverWorkerStateContext(context.Background(), db)
-}
 func recoverWorkerStateContext(ctx context.Context, db *sql.DB) error {
 	t, err := db.BeginTx(ctx, nil)
 	if err != nil {
@@ -734,7 +703,7 @@ func recoverWorkerStateContext(ctx context.Context, db *sql.DB) error {
 	rows, err := t.QueryContext(ctx, `UPDATE workers w SET status='failed',updated_at=now(),
  log_summary=CASE WHEN `+recoveryChinese+` THEN '服务重启，任务中断' ELSE 'Task interrupted by a service restart.' END
  FROM users u
- WHERE w.user_id=u.id AND w.status IN ('queued','running') AND NOT EXISTS(SELECT 1 FROM worker_commands c WHERE (c.user_id,c.node_id,c.worker_id)=(w.user_id,w.node_id,w.id) AND c.command_type='worker_resume' AND c.started_at IS NULL) RETURNING w.user_id,w.id`, recoveryLocale())
+ WHERE w.user_id=u.id AND w.status IN ('queued','running') AND NOT EXISTS(SELECT 1 FROM worker_commands c WHERE (c.user_id,c.node_id,c.worker_id)=(w.user_id,w.node_id,w.id) AND c.command_type='worker_resume' AND c.started_at IS NULL) RETURNING w.user_id,w.id`, region.DefaultLocale())
 	if err != nil {
 		return err
 	}

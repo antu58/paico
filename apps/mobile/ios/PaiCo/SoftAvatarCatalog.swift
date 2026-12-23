@@ -29,38 +29,23 @@ enum SoftAvatarState: Int, CaseIterable {
     }
 }
 
-/// The bundled manifest is the source of geometry, colors and identity.
+/// Legacy IDs and filenames still resolve to the same flat portraits.
 struct SoftAvatar: Decodable, Equatable {
-    let id: String
-    let name: String
-    let shape: Int
-    let color: String
-    let shadow: String
-    let accent: String
-    let blush: String
-    let width: Float
-    let height: Float
-    let irregular: Float
-    let png: String
-    let png512: String
+    let id, png, png512: String
     var canonicalID: String { "mascot:" + id }
-
-    func colorVector(_ hex: String) -> SIMD4<Float> {
-        let rgb = UInt32(hex.dropFirst(), radix: 16) ?? 0
-        return SIMD4(Float((rgb >> 16) & 255) / 255, Float((rgb >> 8) & 255) / 255, Float(rgb & 255) / 255, 1)
-    }
 }
 
 final class SoftAvatarCatalog {
     private struct Manifest: Decodable { let avatars: [SoftAvatar] }
     private struct FlatAvatar: Decodable {
-        let id, name, group, png256, png512: String
+        let id, name, nameEn, group, png256, png512: String
+        let ornament: Int
         var canonicalID: String { "mascot:" + id }
     }
     private struct FlatManifest: Decodable {
         let avatars, retiredAvatars: [FlatAvatar]
         let exclusiveAvatar: FlatAvatar
-        let paiScale: CGFloat
+        let paiScale, headphoneScale: CGFloat
     }
     private struct Mapping: Decodable {
         let defaultId: String
@@ -77,7 +62,7 @@ final class SoftAvatarCatalog {
     private let flatRoot: URL?
     private let flatByID: [String: FlatAvatar]
     private let choiceIDs: [String]
-    private let paiScale: CGFloat
+    private let paiScale, headphoneScale: CGFloat
     private let byID: [String: SoftAvatar]
     private let images = NSCache<NSString, UIImage>()
 
@@ -92,6 +77,7 @@ final class SoftAvatarCatalog {
         choiceIDs = choices.map(\.canonicalID)
         flatByID = Dictionary(uniqueKeysWithValues: (choices + (flat?.retiredAvatars ?? [])).map { ($0.canonicalID, $0) })
         paiScale = flat?.paiScale ?? 1
+        headphoneScale = flat?.headphoneScale ?? paiScale
         let manifest = root.flatMap { try? Data(contentsOf: $0.appendingPathComponent("manifest.json")) }
             .flatMap { try? JSONDecoder().decode(Manifest.self, from: $0) }
         let mapping = root.flatMap { try? Data(contentsOf: $0.appendingPathComponent("legacy-mapping.json")) }
@@ -111,9 +97,12 @@ final class SoftAvatarCatalog {
 
     func avatar(_ id: String?) -> SoftAvatar? { byID[normalize(id)] }
 
-    func name(_ id: String) -> String {
-        flatByID[normalize(id)]?.name ?? id
+    func name(_ id: String, chinese: Bool = true) -> String {
+        guard let item = flatByID[normalize(id)] else { return id }
+        return chinese ? item.name : item.nameEn
     }
+
+    func hasOrnament(_ id: String) -> Bool { (flatByID[normalize(id)]?.ornament ?? 0) > 0 }
 
     func data(_ id: String?, highResolution: Bool = false) -> Data? {
         guard let avatar = avatar(id), let root else { return nil }
@@ -123,7 +112,10 @@ final class SoftAvatarCatalog {
     func isPai(_ id: String) -> Bool { flatByID[id]?.group == "pai" }
 
     func transparentScale(_ id: String?) -> CGFloat {
-        choiceIDs.contains(normalize(id)) ? paiScale : 1
+        if let id, id.hasPrefix("jelly:") {
+            return id.split(separator: ":", maxSplits: 4).dropFirst(3).first == "1" ? headphoneScale : paiScale
+        }
+        return flatByID[normalize(id)]?.ornament == 1 ? headphoneScale : paiScale
     }
 
     func flatData(_ id: String?, highResolution: Bool = false) -> Data? {
@@ -166,5 +158,39 @@ final class SoftAvatarCatalog {
     func choices(ella: Bool, pool: [AvatarAsset] = []) -> [AvatarAsset] {
         let remote = Dictionary(pool.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         return assets.filter { ella || $0.id != Self.ellaID }.map { remote[$0.id] ?? $0 }
+    }
+}
+
+/// Cache by the complete immutable photo, never by a reusable account or member ID.
+enum JellyPhoto {
+    private static let cache: NSCache<NSString, UIImage> = {
+        let value = NSCache<NSString, UIImage>()
+        value.countLimit = 96
+        return value
+    }()
+
+    static func clearCache() { cache.removeAllObjects() }
+
+    static func image(_ value: String?, ella: Bool) -> UIImage? {
+        guard let value, value.hasPrefix("jelly:1:"), value.utf8.count <= 49_152,
+              ella || !value.hasPrefix("jelly:1:6068DE:") else { return nil }
+        if let image = cache.object(forKey: value as NSString) { return image }
+        let fields = value.split(separator: ":", maxSplits: 6, omittingEmptySubsequences: false)
+        guard fields.count == 7, fields[2].utf8.count == 6,
+              fields[2].utf8.allSatisfy({ (48...57).contains($0) || (65...70).contains($0) }),
+              fields[3].count == 1, let ornament = Int(fields[3]), (0...8).contains(ornament),
+              let yaw = Int(fields[4]), (-18000...18000).contains(yaw),
+              let tilt = Int(fields[5]), (-9000...9000).contains(tilt),
+              let data = Data(base64Encoded: String(fields[6])),
+              data.starts(with: [137, 80, 78, 71, 13, 10, 26, 10]),
+              data.suffix(12).elementsEqual([0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130]),
+              let source = CGImageSourceCreateWithData(data as CFData, nil), CGImageSourceGetCount(source) == 1,
+              let facts = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              facts[kCGImagePropertyPixelWidth] as? Int == 128, facts[kCGImagePropertyPixelHeight] as? Int == 128,
+              let decoded = CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary),
+              CGImageSourceGetStatusAtIndex(source, 0) == .statusComplete else { return nil }
+        let image = UIImage(cgImage: decoded)
+        cache.setObject(image, forKey: value as NSString)
+        return image
     }
 }

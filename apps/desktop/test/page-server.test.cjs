@@ -1,7 +1,7 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { once } = require("node:events");
-const { mkdtempSync, rmSync, writeFileSync } = require("node:fs");
+const { mkdirSync, mkdtempSync, rmSync, writeFileSync } = require("node:fs");
 const { createServer } = require("node:http");
 const { tmpdir } = require("node:os");
 const { join, win32 } = require("node:path");
@@ -42,6 +42,15 @@ test("page server reuses its loopback origin and relays only same-origin request
   const index = await fetch(url);
   assert.match(index.headers.get("content-security-policy"), /frame-ancestors 'none'/);
   assert.equal(await index.text(), "<title>PaiCo</title>");
+
+  assert.match(index.headers.get("content-security-policy"), /script-src 'self';/);
+  mkdirSync(join(webRoot, "jelly-avatar"));
+  writeFileSync(join(webRoot, "jelly-avatar", "editor.html"), "<title>Editor</title>");
+  const editor = await fetch(url + "jelly-avatar/editor.html");
+  const policy = editor.headers.get("content-security-policy");
+  assert.match(policy, /default-src 'none';/);
+  assert.match(policy, /frame-ancestors 'self'; sandbox allow-scripts$/);
+  assert.match(policy, /script-src 'unsafe-inline';/);
 
   const api = url + "api/v1/workspace?cursor=1";
   const headers = { origin: new URL(url).origin };

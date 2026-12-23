@@ -1,5 +1,6 @@
 /*
  * 在 apps/web 运行，NODE_PATH 指向装有 Playwright 的目录，安装 Chrome。
+ * Chrome 可指定 RESOURCE_SITE="$SKIFF_QA_DIR/site" 对应 Vite 构建的 --outDir。
  * VITE_MODE=remote VITE_API_BASE=/ npm run build && (cd ../desktop && npm run build)
  * 单动作只启动一个客户端，换 RESOURCE_PLATFORM=electron 即为 Electron 真窗口。
  * RESOURCE_PLATFORM=chrome node --test --test-name-pattern='^messages/files/preview$' src/components/MessageResource.audit.cjs
@@ -34,6 +35,7 @@ const {mkdtempSync,realpathSync,readFileSync,openSync,readSync,closeSync,statSyn
 const {resolve,join,sep} = require("node:path");
 const {chromium,_electron} = require("playwright");
 const {unzipSync} = require("fflate");
+const workspace = require("../../../../packages/protocol/testdata/host-v1/http.json").complete.body;
 const desktop = process.env.RESOURCE_PLATFORM === "electron";
 assert.ok(["chrome","electron"].includes(process.env.RESOURCE_PLATFORM));
 const tests = resolve(__dirname,"../../../../tests");
@@ -81,7 +83,7 @@ function fixture(card, lang, live, scenario) {
     if (live) live.message.resource_card = next;
     for (const client of clients) {
       if (!type) { client.end(); continue; }
-      const event = {type,event_id:String(++sequence),user_id:"fixture",resource_type:"session",resource_id:"chat",payload:{}};
+      const event = {type,event_id:String(++sequence),user_id:"fixture",resource_type:"session",resource_id:workspace.onboarding.first_session_id,payload:{}};
       client.write("event: "+type+"\ndata: "+JSON.stringify(event)+"\n\n");
     }
   }
@@ -92,14 +94,12 @@ function fixture(card, lang, live, scenario) {
     const switched = req.headers.authorization === "Bearer synthetic-two";
     if (!switched && req.headers.authorization !== "Bearer synthetic") return json({},401);
     const name = lang === "en" ? "Review" : "交付检查";
-    const session = {id:"chat",title:name,status:"idle",bot_id:"pai",updated_at:now,last_message_at:now,
+    const session = {id:workspace.onboarding.first_session_id,title:name,status:"idle",bot_id:workspace.onboarding.first_bot_id,updated_at:now,last_message_at:now,
       messages:[{id:card.id,role:"assistant",created_at:now,content:lang==="zh"?"请查看这份报告。":"Here is the report.",resource_card:card}]};
     if (live) session.messages = [live.message];
     if (switched) session.messages[0].resource_card = {...card,items:[{...file,name:"second.txt"}]};
     if (path === "/api/me") return json({subject:"fixture",user_id:switched?"second":"fixture"});
-    if (path === "/api/v1/workspace") return json({cursor:"1",bots:[{id:"pai",kind:"secretary",name:"Mia",avatar:"mascot:A1",skill_ids:[]}],
-      nodes:[],projects:[],groups:[],skills:[],items:[],workers:[],connectors:[],schedules:[],notifications:[],sessions:[session]});
-    if (path === "/api/v1/workspace/delta") return json({cursor:"1",sessions:[session]});
+    if (path === "/api/v1/workspace" || path === "/api/v1/workspace/delta") return json({...workspace,cursor:"1",projects:[],groups:[],skills:[],items:[],workers:[],connectors:[],schedules:[],notifications:[],sessions:[session]});
     if (path === "/api/v1/workspace/streams") return json({streams:[]});
     if (path === "/notifications/stream") {
       clients.add(res);
@@ -169,7 +169,9 @@ function audit(name, spec, action) {
         await app.evaluate(({BrowserWindow},width)=>BrowserWindow.getAllWindows()[0].setContentSize(width,820),width);
       } else {
         process.env.VITE_GATEWAY_URL = url;
-        vite = await (await import("vite")).preview({preview:{port:0,host:"127.0.0.1"}});
+        const outDir = process.env.RESOURCE_SITE ? realpathSync(process.env.RESOURCE_SITE) : "dist";
+        assert(outDir==="dist" || outDir.startsWith(root+sep));
+        vite = await (await import("vite")).preview({build:{outDir},preview:{port:0,host:"127.0.0.1"}});
         context = await chromium.launchPersistentContext(join(dir,"profile"),{channel:"chrome",args:offlineArgs,headless:true,viewport:{width,height:820},
           serviceWorkers:"block",acceptDownloads:true,downloadsPath:dir});
         page = context.pages()[0];
@@ -198,6 +200,7 @@ function audit(name, spec, action) {
       const card = page.locator(".message-resource");
       if (width < 768 && !await card.count()) await page.getByText(lang==="zh"?"交付检查":"Review",{exact:true}).first().click();
       await card.waitFor();
+      await page.locator('.host-chat-heading .pai-origin [data-online="true"]').waitFor();
       assert.equal(await page.evaluate(()=>document.documentElement.dataset.theme),theme);
       assert.equal(await page.evaluate(()=>localStorage.getItem("skiff.language")),lang);
       if (desktop) await page.locator(".toast-close").first().click({timeout:1000}).catch(()=>{});
@@ -269,8 +272,8 @@ audit("transfer/outcomes",{kind:"transfer",operation:"move",target_node_id:"clou
   async ({card,calls,shot,lang})=>{
     assert.equal(await card.locator(".resource-name").count(),5);
     assert.equal(await card.locator("button").count(),0);
-    const rows=lang==="zh"?["已完成","已送达，源文件保留","送达未确认，请先核对接收目录","设备忙","个人云空间不足"]:
-      ["Completed","Delivered, original retained","Delivery unconfirmed. Check the receiving folder first.","Device busy","Not enough personal cloud storage"];
+    const rows=lang==="zh"?["已完成","已送达，源文件保留","送达未确认，请先核对接收目录","设备忙","存储空间不足"]:
+      ["Completed","Delivered, original retained","Delivery unconfirmed. Check the receiving folder first.","Device busy","Not enough storage"];
     for(const [i,text] of rows.entries()) assert.ok((await card.locator(".resource-row").nth(i+1).innerText()).includes(text));
     assert.deepEqual(calls,[]);
     await shot("outcomes");

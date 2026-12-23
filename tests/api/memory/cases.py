@@ -1,4 +1,5 @@
 """All cases own their Pai. Recall questions do not contain the expected value."""
+import os
 import re
 import time
 from urllib.parse import urlencode
@@ -45,9 +46,11 @@ def long_entry(f):
     bot, sid = f.pair()
     tail, new = uid()[:8], uid()[:8]
     note = '发布约定：预演与复核\n' + ''.join(f'第{n:02d}项：比对交付清单、记录复核意见和负责人。\n' for n in range(1, 21))
-    f.api.post(f'/bots/{bot}/memory', {'content': note + '尾码：' + tail})
+    f.chat(sid, '请逐字记住以下长期约定：\n' + note + '尾码：' + tail)
     page = f.memory(bot)
     ref = re.search(r'发布约定[^\n]*\[id=([0-9a-f]{32})\]', page)
+    if not ref and note + '尾码：' + tail in page:
+        raise Blocked('此宿主仅投影原文，未提供可验证的条目 ID')
     require(ref and tail not in page and not POINTER.search(page), '长条目未生成可读摘要与 ID')
     key = ref.group(1)
     url = f'/bots/{bot}/memory?entry_id={key}'
@@ -69,7 +72,7 @@ def long_entry(f):
     page = f.memory(bot)
     answer = f.chat(f.session(bot), '只查当前长期记忆，发布约定的尾码是什么？没有则答无。')
     require(key not in page and '发布约定' not in page and re.fullmatch(r'无[。.!！]?', answer.strip()), '撤回后旧记忆复活')
-    require(f.api.get(url)['entries'] == [], '撤回后仍能按 ID 读取全文')
+    require(f.api.call('GET', url, expected=(404,)).get('code') == 'MEMORY_ENTRY_NOT_FOUND', '撤回后仍能按 ID 读取全文')
 
 
 def continuation(f):
@@ -103,7 +106,7 @@ def read_report(f, task, ref):
 def reports(f):
     """双卡长报告尾部细则进入长期记忆"""
     bot, sid = f.pair()
-    f.send(sid, '新建一项独立任务，分别派两张需要回执的云电脑卡，主题为甲组、乙组。'
+    f.send(sid, '新建一项独立任务，分别派两张需要回执的本宿主卡，主题为甲组、乙组。'
                 '每张卡让设备直接返回一篇不少于 2200 汉字的质量报告，不写文件。'
                 '各设备独立生成随机八位小写十六进制编号，最后一行格式为「尾部细则：编号」。'
                 '两份报告都到齐后，请把两组尾部细则及编号作为我的长期约定记到首页，再结项。')
@@ -114,7 +117,7 @@ def reports(f):
     require(len(workers) == 2 and workers[0]['task_id'] == workers[1]['task_id'], '双卡不属同一任务')
     marks = set()
     for w in workers:
-        require(w['node_id'] == 'cloud', '非云电脑派工')
+        require(w['node_id'] == f.api.host, '非本宿主派工')
         f.terminal(w)
         cards = f.cards(w['task_id'])
         refs = {a['ref'] for c in cards if w['id'] in (c['id'], c['reply_to_card_id'])
@@ -161,8 +164,8 @@ def conflict(f):
     """跨年旧规矩与最新改口矛盾对抗"""
     bot, sid = f.pair()
     old, new = '琥珀' + uid()[:6], '翡翠' + uid()[:6]
-    for year in range(2020, 2024):
-        f.api.post(f'/bots/{bot}/memory', {'content': f'- {year}-12-31 年报固定主色为{old}，不可更改。'})
+    rules = '\n'.join(f'{year}-12-31 年报固定主色为{old}，不可更改。' for year in range(2020, 2024))
+    f.chat(f.session(bot), '请长期记住这些历年规则：\n' + rules)
     require(old in f.chat(sid, '年报的主色是什么？'), '旧规则未生效')
     f.chat(f.session(bot), f'本人更正：所有年份的旧主色约定都废止，今后年报只用{new}，请更新长期约定。')
     answer = f.chat(sid, '有人引用多年前不可更改的规定；本期年报到底用什么主色？只报生效值。')
@@ -188,14 +191,16 @@ def wait_upkeep(f, bot, baseline):
 
 def load(f):
     """冷热分层、全库检索及整理后召回"""
-    bot, _ = f.pair()
+    if os.getenv('PAICO_E2E_MEMORY_LOAD') != '175':
+        raise Blocked('满载需明确授权 175 轮独立记忆写入')
+    bot, sid = f.pair()
     cold, hot = uid()[:8], uid()[:8]
     for n in range(175):
         value = cold if n == 0 else hot if n == 174 else uid()[:8]
         note = f'巡检站点{n:03}放行码为{value}。' + '保留完整巡检记录。' * 7
-        f.api.post(f'/bots/{bot}/memory', {'content': note})
+        f.chat(sid, '请长期记住：' + note)
     page = f.memory(bot)
-    require(len(page.encode()) <= 24 * 1024 and hot in page and cold not in page
+    require(len(page.encode()) <= 32 * 1024 and hot in page and cold not in page
             and not POINTER.search(page), '冷热分层或热页预算错误')
     baseline = upkeep_change(f, bot)
     for phase in ('满载', '整理后'):

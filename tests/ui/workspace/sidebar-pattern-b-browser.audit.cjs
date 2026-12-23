@@ -303,6 +303,7 @@ async function verify(page, surface, theme, lang, touch, mobile) {
   if(!await info.isVisible()) await page.getByRole("button",{name:/展开\s*派派详情|Expand Pai Details/}).first().click();
   await info.click();
   await loc(".member-avatar-button").click();
+  await page.getByRole("button",{name:t("预设","Presets"),exact:true}).click();
   const picker=loc("dialog[open] .avatar-picker");
   await picker.waitFor();
   assert.equal(await picker.locator(".avatar").count(),26);

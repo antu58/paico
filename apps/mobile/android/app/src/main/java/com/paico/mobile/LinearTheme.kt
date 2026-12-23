@@ -685,22 +685,6 @@ internal fun LinearProgressBar(modifier: Modifier = Modifier.fillMaxWidth()) {
 }
 
 @Composable
-internal fun LinearModeChip(selected: Boolean, onClick: () -> Unit, label: String) {
-    Surface(
-        color = if (selected) linear.selected else linear.canvas, shape = LinearTokens.md,
-        border = BorderStroke(1.dp, if (selected) linear.strongBorder else linear.border), tonalElevation = 0.dp
-    ) {
-        Box(
-            Modifier.selectable(selected = selected, onClick = onClick, role = Role.Tab)
-                .heightIn(min = 40.dp).padding(horizontal = 14.dp, vertical = 6.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(label, style = MaterialTheme.typography.labelLarge, color = if (selected) linear.ink else linear.secondary)
-        }
-    }
-}
-
-@Composable
 internal fun LinearChevronDown(color: Color = linear.secondary, size: Dp = 12.dp) {
     Canvas(Modifier.size(size)) {
         val stroke = 1.5.dp.toPx()

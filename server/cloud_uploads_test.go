@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"strings"
 	"testing"
 )
 
@@ -68,7 +67,7 @@ func TestCloudFileRefs(t *testing.T) {
 	desk.NodeID = "desk"
 	asInput := func(refs ...localFileRef) input { return input{"local_files": mustJSON(refs)} }
 	refs := parseLocalFiles(asInput(cloud, desk, cloud))
-	if len(refs) != 2 || refs[0].DeviceName != "云电脑" || !strings.Contains(appendLocalFilesPrompt("", refs), `device="cloud"`) || chatIntentHash("", "queue", nil, input{}, refs) == chatIntentHash("", "queue", nil, input{}, refs[1:]) {
+	if len(refs) != 2 || refs[0].DeviceName != "云电脑" || refs[0].NodeID != "cloud" || chatIntentHash("", "queue", nil, input{}, refs) == chatIntentHash("", "queue", nil, input{}, refs[1:]) {
 		t.Fatal(refs)
 	}
 	for _, path := range []string{"/etc/passwd", "/uploads/../x.txt", "/uploads/" + id() + "/../x.txt", path + "\n", path + `\..\x.txt`, path + "/", path + "\x00"} {

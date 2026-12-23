@@ -123,6 +123,14 @@ func terminateProcessTree(root *os.Process) error {
 			signalDescendant(pid, start, syscall.SIGKILL)
 		}
 	}
+	// Keep the task reservation until every observed descendant has
+	// exited. Never signal a recycled PID or another worker's group.
+	for snapshot := processSnapshot(); tree.alive(snapshot); snapshot = processSnapshot() {
+		for _, pid := range tree.expand(snapshot) {
+			signalDescendant(pid, tree[pid], syscall.SIGKILL)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 	if errors.Is(err, syscall.ESRCH) {
 		return nil
 	}

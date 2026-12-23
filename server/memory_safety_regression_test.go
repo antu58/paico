@@ -3,23 +3,13 @@ package main
 import (
 	"database/sql"
 	"encoding/json"
-	"github.com/antu58/paico/packages/protocol"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-	"unicode/utf8"
-)
 
-func TestUnicodeExcerptOriginalOffsets(t *testing.T) {
-	for _, prefix := range []string{"İ", "Ⱥ", "K"} {
-		want := "中文e\u0301🙂Needle"
-		got := memoryExcerpt(strings.Repeat(prefix, 4000)+want+strings.Repeat("末", 600), "needle")
-		if !utf8.ValidString(got) || !strings.Contains(got, want) || len(got) > 1536 {
-			t.Fatal(prefix)
-		}
-	}
-}
+	"github.com/antu58/paico/packages/protocol"
+)
 
 func TestLocallyRejectedSecretSource(t *testing.T) {
 	f, _, mid := personalFixture(t)
@@ -69,7 +59,6 @@ func TestOwnerTurnSecondSecretAfterRedaction(t *testing.T) {
 			case "local-rejection":
 				f.tool(f.sender, "protect_secret_source", map[string]any{"tag": sourceTag([]byte(f.sender), second)}, 200)
 			}
-			f.a.finishSourceGuard(f.ctx, c, f.sender, true)
 			f.tool(f.sender, "save_memory", map[string]any{"note": second}, 403)
 			mask := f.a.sourceMask(f.ctx, f.a.db, f.p.UserID)
 			if mask.text(second) != "[redacted]" || mask.text(first) != "[redacted]" || mask.text(safe) != safe {
@@ -92,8 +81,7 @@ func TestProjectSecretSource(t *testing.T) {
 			c.SourceMessageID, c.sourceGuard = mid, &sourceGuard{}
 			f.a.calls[f.sender] = c
 			x, y := id()[:14], id()[:14]
-			user, db, ctx := f.p.UserID, f.a.db, f.ctx
-			exec(ctx, db, "INSERT INTO project_bots(user_id,project_id,bot_id) VALUES($1,$2,$3)", user, f.project, c.Bot)
+			db, ctx := f.a.db, f.ctx
 			exec(ctx, db, "UPDATE session_messages SET content=$2 WHERE id=$1", mid, x+" 与 "+y)
 			if order == "reverse" {
 				x, y = y, x
@@ -101,13 +89,12 @@ func TestProjectSecretSource(t *testing.T) {
 			attempt := func(text string, status int) {
 				t.Helper()
 				f.tool(f.sender, "use_action", map[string]any{"action": "projects.create", "input": map[string]string{"name": "新项目", "description": text}}, status)
-				for _, field := range []string{"description", "context_note", "relation_description"} {
+				for _, field := range []string{"description", "context_note"} {
 					data := map[string]any{"code": f.code, field: text}
 					if field == "context_note" {
 						data["append_context_note"] = true
 					}
 					f.tool(f.sender, "use_action", map[string]any{"action": "projects.update", "input": data}, status)
-					f.tool(f.sender, "propose_project_relation", map[string]any{"action": "link_existing", "code": f.code, field: text}, 403)
 				}
 			}
 			save := func(handle, target, value string, status int) {
@@ -126,11 +113,11 @@ func TestProjectSecretSource(t *testing.T) {
 			for _, v := range []string{x, y} {
 				attempt("核对 "+v, 400)
 			}
-			f.tool(f.sender, "use_action", map[string]any{"action": "projects.update", "input": map[string]string{"code": f.code, "description": "凭据代号 ci", "context_note": "只用 ci", "relation_description": "核对 ci"}}, 200)
+			f.tool(f.sender, "use_action", map[string]any{"action": "projects.update", "input": map[string]string{"code": f.code, "description": "凭据代号 ci", "context_note": "只用 ci"}}, 200)
 			f.fact("SELECT WHERE NOT EXISTS(SELECT FROM decisions) AND (SELECT count(*) FROM projects)=1")
 			f.send(f.sender, f.bots[1], nil, 202)
 			j, _ := f.claim()
-			view := j.Prompt + strings.Join(f.a.projectNotes(ctx, db, user, c.Bot), "") + string(f.a.lookupProjects(ctx, db, f.p, "", "", c.Bot))
+			view := j.Prompt + string(f.a.lookupProjects(ctx, db, f.p, "", ""))
 			if strings.Contains(view, x) || strings.Contains(view, y) || !strings.Contains(j.Prompt, "凭据代号 ci") {
 				t.Fatal("unsafe project context")
 			}
@@ -160,16 +147,12 @@ func TestSecretSourceCrossTurnProtection(t *testing.T) {
 	api := foregroundTestAPI{t, a, p, c.Bot, f.origin}
 	api.call(a.memory, "POST", c.Bot, string(mustJSON(map[string]string{"content": value})), "", 405)
 	f.tool(f.sender, "save_memory", note, 403)
-	a.finishSourceGuard(ctx, c, f.sender, true)
 	f.fact("SELECT FROM session_messages WHERE id=$1 AND queue_input ? 'sensitive' AND content<>$2", mid, original)
 	f.fact("SELECT FROM bot_sessions WHERE id=$1 AND title<>$2 AND last_message_preview<>$3", f.origin, textPreview(original, 24), textPreview(original, 160))
 	f.tool(f.sender, "use_action", map[string]any{"action": "secrets.export_card", "input": map[string]any{"handles": []string{"fixture"}, "note": value}}, 400)
 	tx(ctx, a.db, func(q *sql.Tx) {
 		finishPlainChatMessageTx(ctx, q, p, f.origin, f.turn, id(), chatModelReply{Text: "reply-excluded"}, true)
 	})
-	if text, _ := a.upkeepExcerpt(ctx, a.db, p.UserID, c.Bot, nil, 8192); text != "" {
-		t.Fatal("sensitive turn selected for review")
-	}
 	f.nextWorkspaceTurn()
 	exec(ctx, a.db, `INSERT INTO session_messages(id,session_id,role,content,turn_id,queue_input)
  VALUES($1,$2,'user','new turn',$3,'{"owner_workbench":true}')`, id(), f.origin, f.turn)
@@ -196,11 +179,10 @@ func TestProjectSourceAfterWrite(t *testing.T) {
 	say := func(s string) { exec(ctx, a.db, "UPDATE session_messages SET content=$2 WHERE id=$1", mid, s) }
 	say("请新建项目春游计划")
 	project := f.tool(f.sender, "use_action", map[string]any{"action": "projects.create", "input": map[string]any{"name": "春游计划"}}, 201)
-	say("项目说明改成三月出发，代号 spring，职责是行程规划")
-	f.tool(f.sender, "use_action", map[string]any{"action": "projects.update", "input": map[string]any{"code": project["code"], "description": "三月出发", "context_note": "代号 spring", "relation_description": "行程规划"}}, 200)
-	exec(ctx, a.db, "INSERT INTO project_bots(user_id,project_id,bot_id) VALUES($1,$2,$3)", user, f.project, c.Bot)
+	say("项目说明改成三月出发，代号 spring")
+	f.tool(f.sender, "use_action", map[string]any{"action": "projects.update", "input": map[string]any{"code": project["code"], "description": "三月出发", "context_note": "代号 spring"}}, 200)
 	value := id() + "中文"
-	f.tool(f.sender, "update_project", map[string]any{"code": f.code, "description": value, "context_note": "内容 " + value, "relation_description": value}, 200)
+	f.tool(f.sender, "update_project", map[string]any{"code": f.code, "description": value, "context_note": "内容 " + value}, 200)
 	f.tool(f.sender, "save_memory", map[string]any{"note": "短行 " + value}, 403)
 	f.tool(f.sender, "save_memory", map[string]any{"note": strings.Repeat("记", 89) + value + strings.Repeat("记", 400)}, 403)
 	say("保存 " + value)
@@ -215,8 +197,7 @@ func TestProjectSourceAfterWrite(t *testing.T) {
 		}
 	}
 	check(j.Prompt)
-	check(strings.Join(a.projectNotes(ctx, a.db, user, c.Bot), ""))
-	check(string(a.lookupProjects(ctx, a.db, f.p, "", "", c.Bot)))
+	check(string(a.lookupProjects(ctx, a.db, f.p, "", "")))
 	check(string(mustJSON(a.searchWorkspaceTool(ctx, c, input{"query": mustJSON(f.code), "scope": mustJSON("projects")}))))
 	check(a.sourceMask(ctx, a.db, user).text(value))
 }

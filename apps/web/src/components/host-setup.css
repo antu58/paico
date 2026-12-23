@@ -54,6 +54,11 @@
 .host-sign-out { position: absolute; inset-inline-end: 16px; top: 8px; min-height: 44px; -webkit-app-region: no-drag; }
 .host-entry .host-step { padding-top: 56px; }
 .host-entry select, .host-creation :is(input,select) { width: 100%; min-height: 44px; margin-top: 12px; }
+:is(.host-step,.host-creation) .member-avatar-button { position: relative; margin: auto; }
+:is(.host-step,.host-creation) .member-avatar-button svg {
+  position: absolute; right: -2px; bottom: -2px; border-radius: 50%; background: var(--pai-avatar-bg);
+  padding: 4px; box-sizing: content-box; box-shadow: 0 0 0 2px var(--floating-bg);
+}
 .host-creation { min-width: 0; border: 0; padding: 0; }
 .host-guide code { overflow-wrap: anywhere; }
 .acquired-refresh {

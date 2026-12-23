@@ -30,10 +30,8 @@ async function audit(page, scene, width, theme, lang) {
     bot.summary = t("你的默认派派与个人工作台总入口", "Your personal workspace assistant");
     bot.memory_change = {at: stamp, source: "chat"};
     bot.memory = "W1-private-713";
-    state.cloud_setup = {auth_mode:"platform", user_managed_models:false, setup_required:false};
     if (theme === "dark") {
       bot.skill_ids = [skill.id];
-      bot.chat = {account_id:"oauth_google", model:"gemini-pro",thinking:"high"};
       bot.connectors = [{id:"example", bot_id:bot.id, kind:"webhook", name:t("发布提醒","Release alerts"),
         status:"configured", enabled:true, configured:true, config:{}}];
     }
@@ -58,22 +56,6 @@ async function audit(page, scene, width, theme, lang) {
       case "/api/me": return send({user_id:"fixture", subject:"fixture"});
       case "/api/v1/workspace": return send(state);
       case "/api/v1/workspace/streams": return send({streams:[]});
-      case "/api/v1/chat-resources": return send({accounts:[],chat:null});
-      case "/api/v1/cloud/agents": {
-        const query=new URL(request.url()).searchParams;
-        const account=query.get("account_id");
-        if (account) return send({id:account,models:[{id:"gemini-pro",thinking:["low","medium","high"],
-          chat_thinking:{state:"auto",value:"medium"},exec_thinking:{state:"auto",value:"low"}}]});
-        assert.equal(query.get("bot_id"),bot.id);
-        const sources=[
-          ["oauth_google","google","Google"],["oauth_openai","openai-codex","OpenAI"],
-          ["api_key","google",t("设计研究团队 · 长名称的自定义来源","Studio for International Design and Research")]
-        ];
-        return send({catalog_revision:"test",accounts:sources.map(([kind,provider,display_name])=>({
-          id:kind==="api_key"?"key_studio":"oauth_"+provider,kind,provider,display_name,status:"ready"
-        })),effective_bot_chat:{status:"ready",inherited:!bot.chat,account_id:"oauth_google",model:"gemini-pro",
-          source_kind:"oauth_google",source_display_name:"Google",thinking:{state:"explicit",value:bot.chat?.thinking??"medium"}}});
-      }
       case "/api/v1/bots/member/connectors":
         if (failConnectors) {
           failConnectors = false;
@@ -100,6 +82,7 @@ async function audit(page, scene, width, theme, lang) {
     }
   });
   await page.addInitScript(({theme, lang}) => {
+    if (window.top !== window) return;
     localStorage.setItem("skiff.theme", theme);
     localStorage.setItem("skiff.language", lang);
     sessionStorage.setItem("skiff.auth.session", JSON.stringify({token:"fixture", email:"fixture@example.invalid", expiresAt:Date.now()+3600000}));
@@ -150,18 +133,15 @@ async function audit(page, scene, width, theme, lang) {
       await panel.getByText(t("暂无技能", "No skills"), {exact:true}).waitFor({state:width < 768 ? "hidden" : "visible"});
       const add = button(panel, t("添加技能", "Add skills"));
       if (scene === "info") {
-        const model = panel.locator(".cloud-choice");
         const projects = panel.locator(".pai-projects button");
-        await projects.first().waitFor();
+        await add.waitFor();
         assert.equal(await panel.locator(".memory-change").count(), 0);
         assert(!(await panel.innerText()).includes("W1-private-713"));
-        assert.equal(await projects.count(), 4);
-        assert.equal(await panel.locator(".pai-project-title small").textContent(), "4");
+        assert.equal(await projects.count(), 0);
+        assert.equal(await panel.locator(".pai-project-title, .pai-projects, .member-project-chips").count(), 0);
+        assert.doesNotMatch(await panel.innerText(), /MotoLife|负责项目统筹|Track progress and coordinate/);
         assert.equal(await panel.locator(".pai-config .section-empty").count(), 0);
         assert.equal(await panel.locator(".member-connector").count(), theme === "dark" ? 1 : 0);
-        await model.filter({hasText:"gemini-pro"}).waitFor();
-        assert.match(await model.innerText(),/Google/);
-        assert((await model.innerText()).includes(theme === "dark" ? t("高","High") : t("中","Medium")));
         assert(await panel.locator(".panel-scroll").evaluate(el=>el.scrollWidth <= el.clientWidth));
         if (theme === "dark") {
           const alert = panel.getByRole("alert");
@@ -174,20 +154,6 @@ async function audit(page, scene, width, theme, lang) {
           return el.clientHeight >= 44 && plus.right < el.getBoundingClientRect().right - 20;
         }));
         await shot("info");
-        await model.click();
-        await modal.waitFor();
-        await modal.locator(".user-model-list button").waitFor();
-        const box=await modal.boundingBox();
-        await modal.locator(".user-source").click();
-        const sources=page.locator(".user-sources");
-        await sources.getByRole("menuitemradio",{name:"Google",checked:true}).waitFor();
-        assert.deepEqual(await modal.boundingBox(),box);
-        assert(await sources.evaluate(el=>el.scrollWidth<=el.clientWidth && el.getBoundingClientRect().right<=innerWidth));
-        await shot("sources");
-        await page.keyboard.press("Escape");
-        await sources.waitFor({state:"hidden"});
-        assert(await modal.isVisible());
-        await page.keyboard.press("Escape");
         await add.click();
         await modal.locator(".skill-picker-list").waitFor();
         await page.keyboard.press("Escape");
@@ -196,11 +162,14 @@ async function audit(page, scene, width, theme, lang) {
         await shot("menu");
         await page.keyboard.press("Escape");
         await button(panel,t("历史会话","Chat history")).click();
-        await model.waitFor({state:"hidden"});
+        await add.waitFor({state:"hidden"});
+        await panel.getByText("Session",{exact:true}).waitFor();
         await button(panel,t("信息","Info")).click();
-        await projects.last().scrollIntoViewIfNeeded();
-        await projects.last().click();
-        await page.locator(".project-detail-switch").waitFor();
+        await add.waitFor();
+        assert.equal(await projects.count(), 0);
+        assert.equal(await page.locator(".project-detail-switch").count(),0);
+        assert.deepEqual(writes,[]);
+        assert.equal(await page.evaluate(()=>!!window.blank),false);
         console.log("PASS", prefix);
         return;
       }
@@ -252,6 +221,7 @@ async function audit(page, scene, width, theme, lang) {
           await modal.locator(".toast").waitFor();
           await page.keyboard.press("Escape");
           await button(panel, t("更换头像", "Change avatar")).click();
+          await button(modal, t("预设", "Presets")).click();
           await modal.locator('.avatar-picker [aria-pressed="false"]').first().click();
           await feedback(t("派派头像已更新", "Pai avatar updated"));
         }

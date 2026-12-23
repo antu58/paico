@@ -16,6 +16,7 @@ import (
 	"time"
 	_ "time/tzdata"
 
+	"github.com/antu58/paico/packages/canvas"
 	"github.com/antu58/paico/packages/protocol"
 )
 
@@ -229,7 +230,7 @@ func (k *Kernel) Handle(m protocol.Message) bool {
 			return true
 		}
 		delete(k.offers, m.RequestID)
-		if time.Now().After(r.offer.Deadline) || !k.runtime.Ready(data.TurnEngine) || data.ExpiresAt.Before(time.Now()) {
+		if time.Now().After(r.offer.Deadline) || !k.runtime.Ready(data.TurnEngine) || data.ExpiresAt.Before(time.Now()) || !validCanvasInput(data) {
 			k.reply(m, protocol.TurnFinish, protocol.TurnFinishPayload{Seq: 1, Status: "failed", Code: "HOST_TIMEOUT"})
 			return true
 		}
@@ -292,6 +293,30 @@ func (k *Kernel) changed(m protocol.Message) {
 	m.TurnID = ""
 	k.reply(m, protocol.MemoryChanged, struct{}{})
 }
+
+// Validate Core's optional reference independently of the execution grant.
+func validCanvasInput(d protocol.TurnStartPayload) bool {
+	var input struct {
+		States json.RawMessage `json:"untrusted_canvas_states"`
+	}
+	if json.Unmarshal(d.Input, &input) != nil || input.States == nil {
+		return true
+	}
+	var states []json.RawMessage
+	if d.Origin != "owner_workbench" || json.Unmarshal(input.States, &states) != nil || len(states) < 1 || len(states) > 3 {
+		return false
+	}
+	for _, raw := range states {
+		obj := canvas.Object(raw)
+		var id string
+		var version int
+		if len(obj) != 3 || json.Unmarshal(obj["message_id"], &id) != nil || !workerID.MatchString(id) || json.Unmarshal(obj["version"], &version) != nil || version < 1 || version > 50 || canvas.State(obj["state"]) == "" {
+			return false
+		}
+	}
+	return true
+}
+
 func (k *Kernel) run(ctx context.Context, t *localTurn, d protocol.TurnStartPayload, page string) {
 	m := t.frame
 	var seq int64
@@ -330,7 +355,9 @@ func (k *Kernel) run(ctx context.Context, t *localTurn, d protocol.TurnStartPayl
 				}
 			}
 		}
-		if err := k.reply(m, protocol.HostToolCall, v); err != nil {
+		if err := k.reply(m, protocol.HostToolCall, v); err == os.ErrInvalid {
+			return protocol.ToolResultPayload{Code: "TOOL_INPUT_TOO_LARGE"}, nil
+		} else if err != nil {
 			return out, err
 		}
 		select {

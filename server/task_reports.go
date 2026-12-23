@@ -152,10 +152,7 @@ func commitReport(ctx context.Context, t *sql.Tx, user, node, generation string,
 	must(err)
 	count, err := res.RowsAffected()
 	must(err)
-	if count == 0 {
-		return false
-	}
-	return true
+	return count != 0
 }
 
 func (a *app) readTaskReport(ctx context.Context, call callContext, i input) map[string]any {

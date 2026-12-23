@@ -132,18 +132,6 @@ export function hasAgyCredentials(files,env){
   return engineKeys.agy.some(key=>!!env[key]?.trim())||(files.has(agyUnified)&&files.get(agySession)==="")||
     agyCredentials.some(name=>validAgyCredential(name,files.get(name)||""));
 }
-// Offline promotion: only owned login files, never settings or environment fallbacks.
-export async function stagedAgyFiles(home){
-  const files=new Map();
-  for(const name of agyCredentials){
-    const body=await checkedFile(home,name,2<<20,true);
-    if(body===undefined)continue;
-    if(!body||!validAgyCredential(name,body))throw Error();
-    files.set(name,body);
-  }
-  if(await readUnified({home,personal:true},files,new Set())==="invalid"||!files.size)throw Error();
-  return files;
-}
 async function readUnified(location,files,secrets){
   const [body,marker]=await Promise.all([
     checkedFile(location.home,agyUnified,2<<20,true),
@@ -375,7 +363,7 @@ function discovery(clean,limit=40) {
       }
     }};
 }
-let agyCache=null, snapshotCache=null, inFlight=null;
+let agyCache=null;
 const agyCacheKey=(executable,location,files,env)=>digest(JSON.stringify([executable,location.home,...agyCredentials.map(name=>digest(files.get(name)||"")),...[...engineKeys.agy,...proxyKeys].map(name=>digest(env[name]||""))]));
 async function agyModels(executable,location,files,rescan,clean,env) {
   const key=agyCacheKey(executable,location,files,env);
@@ -488,31 +476,4 @@ export function parseAgyQuota(output,now=Date.now(),clean=redactor()) {
 export async function agyQuota(executable,location,clean,env){
   const usage=await probeCommand("agy",executable.file,location,["usage"],clean,env);
   return parseAgyQuota(usage.output,Date.now(),clean);
-}
-async function scan(rescan) {
-  const env={...process.env};
-  const location=await agentLocation(env);
-  const config=await agentConfiguration("agy",location,env);
-  const agy=await probe("agy",location,rescan,config,config.secrets,env);
-  const quotas={};
-  if(agy.p.available){
-    const value=await agyQuota(agy.executable,location,agy.clean,env);
-    if(value)quotas.agy=value;
-  }
-  return {scanned_at:new Date().toISOString(),probes:[agy.p],quotas};
-}
-export async function probeCloudAgents(rescan=false) {
-  // Serialize refreshes, including explicit rescan, to avoid spawning a
-  // storm of CLI processes when multiple requests arrive together.
-  if(rescan!==true&&snapshotCache&&Date.now()-snapshotCache.at<60000)return snapshotCache.value;
-  if(inFlight){
-    await inFlight.catch(()=>{});
-    return probeCloudAgents(rescan);
-  }
-  inFlight=scan(rescan);
-  try{
-    const value=await inFlight;
-    snapshotCache={at:Date.now(),value};
-    return value;
-  }finally{inFlight=null}
 }

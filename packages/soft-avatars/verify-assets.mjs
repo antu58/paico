@@ -27,13 +27,8 @@ const expectedLegacy = {
 };
 
 assert.equal(manifest.schemaVersion, 1);
-assert.equal(manifest.renderer, 'skiff-soft-agents-24-v1');
 assert.equal(manifest.count, 24);
 assert.equal(manifest.avatars.length, 24);
-assert.deepEqual(manifest.states.map(({ id, key }) => [id, key]), [
-  [0, 'idle'], [1, 'listening'], [2, 'thinking'],
-  [3, 'working'], [4, 'idea'], [5, 'complete'],
-]);
 assert.equal(mapping.schemaVersion, 1);
 assert.equal(mapping.defaultId, 'mascot:cloudlet');
 assert.equal(mapping.defaultId, mapping.ids[0]);
@@ -42,10 +37,8 @@ assert.equal(new Set(mapping.ids).size, 24);
 assert.deepEqual(mapping.legacyToCanonical, expectedLegacy);
 assert.equal(new Set(Object.values(mapping.legacyToCanonical)).size, 20);
 assert(Object.values(mapping.legacyToCanonical).every(id => mapping.ids.includes(id)));
-assert.equal(manifest.shader, 'avatar.frag.glsl');
-assert.match(read(manifest.shader).toString('utf8'), /uniform float time, shape, wide, tall, irr, st;/);
 const expectedPaths = [
-  'manifest.json', 'legacy-mapping.json', manifest.shader,
+  'manifest.json', 'legacy-mapping.json',
   ...manifest.avatars.flatMap(avatar => [avatar.png, avatar.png512]),
 ].sort();
 assert.deepEqual(Object.keys(checksums).sort(), expectedPaths);
@@ -84,16 +77,10 @@ function verifyPNG(bytes, size, name) {
 
 for (const [i, avatar] of manifest.avatars.entries()) {
   assert.equal(avatar.index, i + 1);
-  assert.equal(avatar.shape, i);
   assert.match(avatar.id, /^[a-z0-9]+(?:-[a-z0-9]+)*$/);
   assert.match(avatar.code, /^[AC]\d{2}$/);
   assert(avatar.name && avatar.description);
-  for (const color of ['color', 'shadow', 'accent', 'blush']) {
-    assert.match(avatar[color], /^#[0-9a-fA-F]{6}$/);
-  }
-  for (const dimension of ['width', 'height', 'irregular']) {
-    assert(Number.isFinite(avatar[dimension]) && avatar[dimension] > 0);
-  }
+  assert.match(avatar.color, /^#[0-9a-fA-F]{6}$/);
   const basename = `${String(i + 1).padStart(2, '0')}-${avatar.id}.png`;
   assert.equal(avatar.png, 'avatars/' + basename);
   assert.equal(avatar.png512, 'avatars-512/' + basename);
@@ -117,13 +104,11 @@ function exactPNGs(base) {
 exactPNGs(root);
 // The seed directory must contain only the 24 canonical PNGs (no legacy WebP).
 exactFiles(server, manifest.avatars.map(avatar => avatar.id + '.png'));
-for (const [base, includeShader] of [[ios, false], [android, true]]) {
-  exactFiles(base, ['avatars', 'avatars-512', 'manifest.json', 'legacy-mapping.json',
-    ...(includeShader ? [manifest.shader] : [])]);
+for (const base of [ios, android]) {
+  exactFiles(base, ['avatars', 'avatars-512', 'manifest.json', 'legacy-mapping.json']);
   exactPNGs(base);
   for (const path of expectedPaths) {
-    if (!includeShader && path === manifest.shader) continue;
     assert.equal(sha256(read(path, base)), checksums[path], new URL(path, base) + ': SHA-256 mismatch');
   }
 }
-console.log('Verified 24 canonical IDs, 20 unique legacy aliases, 48 RGBA PNGs, 51 authority SHA-256 checksums, 24 identical PNG-only server seeds, 50 identical iOS assets and 51 identical Android assets.');
+console.log('Verified 24 canonical IDs, 20 unique legacy aliases, 48 RGBA PNGs, 50 authority SHA-256 checksums, 24 identical PNG-only server seeds, 50 identical iOS assets and 50 identical Android assets.');

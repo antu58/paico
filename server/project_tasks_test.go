@@ -28,8 +28,6 @@ func TestDurableProjectTaskLifecycle(t *testing.T) {
 	exec(ctx, a.db, `INSERT INTO projects(user_id,id,name) VALUES($1,$2,'First'),($1,$3,'Second')`, p.UserID, projectA, projectB)
 	seedTestHost(ctx, a.db, p.UserID)
 	exec(ctx, a.db, `INSERT INTO bots(host_node_id,user_id,id,name,avatar_file_id,avatar_filename) VALUES('fixture-host',$1,$2,'Peer','seed','seed.webp')`, p.UserID, otherBot)
-	a.ensureBotFiles(p.UserID, otherBot, "Peer", "", "")
-	exec(ctx, a.db, `INSERT INTO project_bots(user_id,project_id,bot_id) VALUES($1,$2,$4),($1,$3,$4)`, p.UserID, projectA, projectB, otherBot)
 	session, turn := a.createChatSession(ctx, a.db, p, bot, "Parallel projects"), id()
 	exec(ctx, a.db, "UPDATE bot_sessions SET status='running',active_turn_id=$2 WHERE id=$1", session, turn)
 	token := f.cap(p, bot, session, turn)
@@ -126,11 +124,7 @@ func TestDurableProjectTaskLifecycle(t *testing.T) {
 	otherSession, otherTurn := a.createChatSession(ctx, a.db, p, bot, "Other conversation"), id()
 	exec(ctx, a.db, "UPDATE bot_sessions SET active_turn_id=$2,status='running' WHERE id=$1", otherSession, otherTurn)
 	forward := f.cap(p, bot, otherSession, otherTurn)
-	result := f.direct(forward, "forward_to_session", map[string]any{"target_task_id": taskA, "message": "related update"}, 202)
-	if result["session_id"] != session {
-		t.Fatal(result)
-	}
-	f.fact("SELECT 1 FROM session_messages WHERE id=$1 AND queue_input->'source'->>'target_task_id'=$2", result["message_id"], taskA)
+	f.tool(forward, "forward_to_session", map[string]any{"target_task_id": taskA, "message": "related update"}, 403)
 	// An externally rooted forwarded turn cannot gain task write capability.
 	a.callsMu.Lock()
 	call := a.calls[forward]
@@ -310,9 +304,6 @@ func TestDurableProjectTaskLifecycle(t *testing.T) {
 func TestDurableProjectTaskLifecycleReceiptPermissions(t *testing.T) {
 	f := newCollaborationFixture(t)
 	a, ctx := f.a, f.ctx
-	for _, bot := range f.bots[:2] {
-		exec(ctx, a.db, "INSERT INTO project_bots(user_id,project_id,bot_id) VALUES($1,$2,$3)", f.p.UserID, f.project, bot)
-	}
 	create := func(title string) string {
 		return f.tool(f.sender, "create_project_task", map[string]any{"project_code": f.code, "title": title}, 201)["id"].(string)
 	}
@@ -539,12 +530,12 @@ func TestDeviceDirectorySyntaxIndependentOfServerOS(t *testing.T) {
 		t.Fatal(got, ok)
 	}
 	for _, value := range []string{"/Users/alice/工程", "/home/demo/project", `D:\Projects\工程`, "C:/Projects/demo"} {
-		if !validDeviceDirectory(value) {
+		if _, ok := deviceDirectoryPath(value); !ok {
 			t.Fatalf("valid device path rejected %q", value)
 		}
 	}
 	for _, value := range []string{"", "/", "relative", `D:\`, `D:relative`, `D:\Projects\..\other`, "/a/../b", "/x\x00y"} {
-		if validDeviceDirectory(value) {
+		if _, ok := deviceDirectoryPath(value); ok {
 			t.Fatalf("invalid device path accepted %q", value)
 		}
 	}

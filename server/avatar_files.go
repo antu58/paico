@@ -343,7 +343,11 @@ func (a *app) runAvatarSeed() {
 }
 func (a *app) fileAuthorization(w http.ResponseWriter, r *http.Request) {
 	secret := os.Getenv("FILE_AUTH_TOKEN")
-	require(len(secret) >= 32 && subtle.ConstantTimeCompare([]byte(secret), []byte(r.Header.Get("X-Organization-Internal-Token"))) == 1 && r.Header.Get("X-Internal-Service") == "file-service", 401, "private file authorization required")
+	if r.Method != http.MethodPost || len(secret) < 32 || r.Header.Get("X-Internal-Service") != "file-service" ||
+		subtle.ConstantTimeCompare([]byte(secret), []byte(r.Header.Get("X-Organization-Internal-Token"))) != 1 {
+		http.NotFound(w, r)
+		return
+	}
 	var body struct {
 		Principal struct {
 			Issuer string `json:"issuer"`

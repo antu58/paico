@@ -1,41 +1,6 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-struct MemberRelationFields: View {
-    @EnvironmentObject private var state: AppState
-    @EnvironmentObject private var p: Preferences
-    @Binding var relations: [MemberRelation]
-    var body: some View {
-        SkiffGroupedCard {
-            ForEach(Array(state.workspace.orderedMembers.enumerated()), id: \.element.id) { index, bot in
-                if index > 0 { SkiffHairlineDivider() }
-                let selected = relations.contains { $0.bot_id == bot.id }
-                VStack(alignment: .leading, spacing: 8) {
-                    Toggle(isOn: Binding(get: { selected }, set: { value in
-                        if value { relations.append(.init(bot_id: bot.id, relation_description: "", direct: true)) }
-                        else { relations.removeAll { $0.bot_id == bot.id } }
-                    })) {
-                        HStack(spacing: 10) {
-                            MemberAvatar(bot: bot, size: 28)
-                            Text(bot.displayName(chinese: p.chinese))
-                                .font(.system(size: 14, weight: .medium))
-                                .foregroundStyle(SkiffTheme.ink)
-                        }
-                    }
-                    if selected {
-                        SkiffTextField(placeholder: p.text("关系描述（可选）", "Relationship (optional)"), text: Binding(
-                            get: { relations.first { $0.bot_id == bot.id }?.relation_description ?? "" },
-                            set: { value in if let i = relations.firstIndex(where: { $0.bot_id == bot.id }) { relations[i].relation_description = String(value.prefix(1000)) } }
-                        ), axis: .vertical, fill: SkiffTheme.canvas)
-                    }
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-            }
-        }
-    }
-}
-
 struct ProjectBootstrapEditor: View {
     @EnvironmentObject private var state: AppState
     @EnvironmentObject private var p: Preferences
@@ -43,38 +8,28 @@ struct ProjectBootstrapEditor: View {
     var onSaved: () -> Void
     @State private var name = ""
     @State private var description = ""
-    @State private var relations: [MemberRelation] = []
     private var canCreate: Bool {
         !state.busy && !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && name.count <= 80
     }
     var body: some View {
-        VStack(spacing: 0) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    SkiffCard {
-                        VStack(alignment: .leading, spacing: 12) {
-                            VStack(alignment: .leading, spacing: 6) {
-                                SkiffFieldLabel(p.text("名称", "Name"))
-                                SkiffTextField(placeholder: p.text("名称", "Name"), text: $name)
-                            }
-                            VStack(alignment: .leading, spacing: 6) {
-                                SkiffFieldLabel(p.text("简介（可选）", "Description (optional)"))
-                                SkiffTextField(placeholder: p.text("简介（可选）", "Description (optional)"), text: $description, axis: .vertical, lineLimit: 2...5)
-                            }
-                        }
+        ScrollView {
+            SkiffCard {
+                VStack(alignment: .leading, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        SkiffFieldLabel(p.text("名称", "Name"))
+                        SkiffTextField(placeholder: p.text("名称", "Name"), text: $name)
                     }
-
-                    VStack(alignment: .leading, spacing: 8) {
-                        SkiffSectionHeader(p.text("关联派派（可选）", "Link Pais (optional)"))
-                        MemberRelationFields(relations: $relations)
+                    VStack(alignment: .leading, spacing: 6) {
+                        SkiffFieldLabel(p.text("简介（可选）", "Description (optional)"))
+                        SkiffTextField(placeholder: p.text("简介（可选）", "Description (optional)"), text: $description, axis: .vertical, lineLimit: 2...5)
                     }
                 }
-                .padding(16)
-                .frame(maxWidth: 600)
-                .frame(maxWidth: .infinity)
             }
-            .scrollDismissesKeyboard(.interactively)
+            .padding(16)
+            .frame(maxWidth: 600)
+            .frame(maxWidth: .infinity)
         }
+        .scrollDismissesKeyboard(.interactively)
         .navigationTitle(p.text("新建项目", "New project"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -83,7 +38,7 @@ struct ProjectBootstrapEditor: View {
             }
             ToolbarItem(placement: .confirmationAction) {
                 SkiffSheetButton(.confirm(p.text("创建", "Create")), busy: state.busy) {
-                    Task { if await state.createProject(name: name, description: description, groupID: groupID, relations: relations) { onSaved() } }
+                    Task { if await state.createProject(name: name, description: description, groupID: groupID) { onSaved() } }
                 }
                 .disabled(!canCreate)
             }
@@ -177,7 +132,6 @@ struct ProjectEditor: View {
     @State var project: Project
     @State private var info = false
     @State private var baseline: Project?
-    @State private var relations: [MemberRelation] = []
     @State private var confirmDelete = false
     @State private var creatingTask = false
     @State private var upgrade = false
@@ -234,10 +188,9 @@ struct ProjectEditor: View {
             ToolbarItem(placement: .confirmationAction) {
                 if info {
                     SkiffSheetButton(.confirm(p.text("保存", "Save")), busy: state.busy) {
-                        project.members = relations
                         Task {
                             if await state.saveProject(project, baseline: baseline), let latest = state.workspace.projects.first(where: { $0.id == project.id }) {
-                                project = latest; baseline = latest; relations = latest.members ?? []
+                                project = latest; baseline = latest
                             }
                         }
                     }
@@ -247,19 +200,19 @@ struct ProjectEditor: View {
         }
         .background(SkiffTheme.canvas.ignoresSafeArea())
         .task(id: project.id) { await state.refreshProjectTasks(project.id) }
-        .onAppear { if baseline == nil { baseline = project; relations = project.members ?? [] } }
+        .onAppear { if baseline == nil { baseline = project } }
         .sheet(isPresented: $upgrade) {
             GroupBootstrapEditor(initialProjects: [project.id], onSaved: {
                 upgrade = false
                 if let updated = state.workspace.projects.first(where: { $0.id == project.id }) {
-                    project = updated; baseline = updated; relations = updated.members ?? []
+                    project = updated; baseline = updated
                 }
             })
         }
         .alert(p.text("删除项目？", "Delete project?"), isPresented: $confirmDelete) {
             Button(p.text("删除", "Delete"), role: .destructive) { Task { if await state.deleteProject(project) { dismiss() } } }
             Button(p.text("取消", "Cancel"), role: .cancel) {}
-        } message: { Text(p.text("将同步更新关联派派的记忆，不删除派派与会话。", "Related Pais' memory will be updated. Pais and conversations are kept.")) }
+        } message: { Text(p.text("删除后无法恢复此项目。", "This project cannot be restored.")) }
     }
 
     private func projectContent(locate: @escaping (String) -> Void) -> some View {
@@ -310,11 +263,6 @@ struct ProjectEditor: View {
                                     SkiffTextEditor(text: Binding(get: { project.context_note ?? "" }, set: { project.context_note = $0 }), minHeight: 110)
                                 }
                             }
-                        }
-
-                        VStack(alignment: .leading, spacing: 8) {
-                            SkiffSectionHeader(p.text("关联派派", "Link Pais"))
-                            MemberRelationFields(relations: $relations)
                         }
 
                         ProjectDevicesSectionView(project: liveProject)
@@ -591,7 +539,6 @@ struct GroupEditor: View {
     @Environment(\.dismiss) private var dismiss
     @State var group: GroupRecord
     @State private var baseline: GroupRecord?
-    @State private var relations: [MemberRelation] = []
     @State private var confirmDelete = false
     @State private var addProject = false
     @State private var showPreview = false
@@ -643,24 +590,6 @@ struct GroupEditor: View {
                                 MarkdownText(content: note, reading: true)
                             } else {
                                 SkiffTextEditor(text: Binding(get: { group.context_note ?? "" }, set: { group.context_note = $0 }), minHeight: 110)
-                            }
-                        }
-                    }
-
-                    VStack(alignment: .leading, spacing: 8) {
-                        SkiffSectionHeader(p.text("关联派派", "Link Pais"))
-                        MemberRelationFields(relations: $relations)
-                    }
-
-                    let indirect = latest?.members?.filter { candidate in candidate.direct == false && !relations.contains(where: { $0.bot_id == candidate.bot_id }) } ?? []
-                    if !indirect.isEmpty {
-                        VStack(alignment: .leading, spacing: 8) {
-                            SkiffSectionHeader(p.text("子项目派派", "Project Pais"))
-                            SkiffGroupedCard {
-                                ForEach(Array(indirect.enumerated()), id: \.element.id) { index, relation in
-                                    if index > 0 { SkiffHairlineDivider() }
-                                    SkiffSurfaceRow(title: state.workspace.bots.first(where: { $0.id == relation.bot_id })?.name ?? relation.name ?? "")
-                                }
                             }
                         }
                     }
@@ -735,10 +664,9 @@ struct GroupEditor: View {
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
                 SkiffSheetButton(.confirm(p.text("保存", "Save")), busy: state.busy) {
-                    group.members = relations
                     Task {
                         if await state.saveGroup(group, baseline: baseline), let latest = state.workspace.groups.first(where: { $0.id == group.id }) {
-                            group = latest; baseline = latest; relations = latest.members?.filter { $0.direct != false } ?? []
+                            group = latest; baseline = latest
                         }
                     }
                 }
@@ -746,18 +674,10 @@ struct GroupEditor: View {
             }
         }
         .background(SkiffTheme.canvas.ignoresSafeArea())
-        .onAppear { if baseline == nil { baseline = group; relations = group.members?.filter { $0.direct != false } ?? [] } }
+        .onAppear { if baseline == nil { baseline = group } }
         .onChange(of: latest) { _, next in
             guard let next else { dismiss(); return }
-            guard let baseline else { group = next; self.baseline = next; relations = next.members?.filter { $0.direct != false } ?? []; return }
-            let old = baseline.members?.filter { $0.direct != false } ?? []
-            let removed = Set(old.map(\.bot_id)).subtracting(relations.map(\.bot_id))
-            let changed = relations.filter { relation in
-                !old.contains { $0.bot_id == relation.bot_id && $0.relation_description == relation.relation_description }
-            }
-            var merged = next.members?.filter { $0.direct != false && !removed.contains($0.bot_id) } ?? []
-            for relation in changed { merged.upsert(relation) }
-            relations = merged
+            guard let baseline else { group = next; self.baseline = next; return }
             if group.name == baseline.name { group.name = next.name }
             if group.description == baseline.description { group.description = next.description }
             if group.context_note == baseline.context_note { group.context_note = next.context_note }
@@ -767,7 +687,7 @@ struct GroupEditor: View {
         .alert(p.text("删除项目组？", "Delete group?"), isPresented: $confirmDelete) {
             Button(p.text("删除", "Delete"), role: .destructive) { Task { if await state.dissolveGroup(group) { dismiss() } } }
             Button(p.text("取消", "Cancel"), role: .cancel) {}
-        } message: { Text(p.text("子项目恢复独立，并同步更新派派记忆；不删除项目、派派或会话。", "Projects become standalone and Pai memory is updated. Projects, Pais and conversations are kept.")) }
+        } message: { Text(p.text("子项目将恢复为独立项目。", "Projects in this group will become standalone projects.")) }
     }
 }
 

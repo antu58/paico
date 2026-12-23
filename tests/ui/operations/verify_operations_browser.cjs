@@ -70,10 +70,6 @@ async function workspace(ctx, email) {
   await page.locator("#login-verification-code").fill(await nextCode(email, prior));
   await page.getByRole("button", {name:/^(登录|Sign in)$/}).click();
   await page.locator('[data-auth-state="signed-in"]').waitFor();
-  if (await page.locator(".cloud-wizard").count()) {
-    await shot(page, label + "-setup");
-    await page.getByRole("button", {name:/进入工作台|Go to workspace/}).click();
-  }
   await page.getByRole("button", {name:"用户菜单"}).waitFor();
   await shot(page, label + "-home");
   await page.getByRole("button", {name:"用户菜单"}).click();
@@ -114,8 +110,7 @@ async function operations(ctx, link) {
   await page.getByText(ordinary, {exact:true}).first().waitFor();
   await page.locator(".ops-toast").waitFor({state:"detached"});
   for (const [id,path] of [
-    ["users","/admin/users"], ["skiff-cloud-storage","/api/v1/admin/cloud-storage"],
-    ["skiff-cloud-agents","/api/v1/admin/cloud-providers"], ["skiff-skills","/api/v1/admin/recommended-skills"],
+    ["users","/admin/users"], ["skiff-skills","/api/v1/admin/recommended-skills"],
     ["push","/push/v1/admin/apps/skiff/channels"],
   ]) {
     const loaded = () => page.waitForResponse(r => new URL(r.url()).pathname === path && r.status() === 200);

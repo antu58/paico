@@ -147,8 +147,8 @@ func TestWorkerSessionRefsForExternalAdapters(t *testing.T) {
 			if q == nil || q.SessionRef != ref {
 				t.Fatalf("session was not captured: %+v", q)
 			}
-			if saved, err := readSessionRef(c, j.ID, kind); err != nil || saved != ref {
-				t.Fatalf("session record: %s %v", saved, err)
+			if saved, err := readWorkerSession(c, j.ID, kind); err != nil || saved.Ref != ref {
+				t.Fatalf("session record: %s %v", saved.Ref, err)
 			}
 			j.ResumeHistory = []protocol.WorkerDecisionPayload{{QuestionID: "first", OptionID: "retry"}}
 			j.SessionRef = ref
@@ -267,8 +267,8 @@ func TestWorkerSkillPinSurvivesRetirementAndReconnect(t *testing.T) {
 func TestWorkerQueueFIFOReplayAndOfflineCancel(t *testing.T) {
 	c, j, agent := localFixture(t, "zcode", "exit 0")
 	dir := j.Path
-	// Every fixture waits until its own directory receives the release file.
-	if err := os.WriteFile(agent, []byte("#!/bin/sh\nwhile [ ! -f release ]; do sleep 0.05; done\nprintf '%s\\n' '{\"type\":\"worker_result\",\"summary\":\"done\"}'\n"), 0700); err != nil {
+	// Every fixture waits for a release in its own sandbox.
+	if err := os.WriteFile(agent, []byte("#!/bin/sh\ntouch ready; while [ ! -f release ]; do sleep 0.05; done\nprintf '%s\\n' '{\"type\":\"worker_result\",\"summary\":\"done\"}'\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	jobs := []protocol.Job{}
@@ -290,16 +290,26 @@ func TestWorkerQueueFIFOReplayAndOfflineCancel(t *testing.T) {
 	cache := &cache{root: filepath.Join(c.StateDir, "skill-cache")}
 	q := &workerQueue{ctx: ctx, config: c, cache: cache, conn: conn, wg: &wg, running: map[string]context.CancelCauseFunc{}, canceled: map[string]bool{}}
 	defer func() { cancel(); wg.Wait() }()
-	q.submit(jobs[0], "")
-	q.submit(jobs[1], "")
+	q.submitDispatch(jobs[0], "", nil)
+	q.submitDispatch(jobs[1], "", nil)
 	started := []string{requireFrame(t, frames, protocol.WorkerRunning, "").WorkerID, requireFrame(t, frames, protocol.WorkerRunning, "").WorkerID}
 	if !slices.Contains(started, jobs[0].ID) || !slices.Contains(started, jobs[1].ID) {
 		t.Fatal(started)
 	}
-	q.submit(jobs[2], "decision")
-	q.submit(jobs[2], "decision") // duplicate pending
-	q.submit(jobs[3], "other")
-	q.submit(jobs[4], "another")
+	q.mu.Lock()
+	var busy atomic.Bool
+	busy.Store(true)
+	q.threshold, q.sample = 90, func(context.Context) (float64, float64) {
+		if busy.Load() {
+			return 95, -1
+		}
+		return 0, -1
+	}
+	q.mu.Unlock()
+	q.submitDispatch(jobs[2], "decision", nil)
+	q.submitDispatch(jobs[2], "decision", nil) // duplicate pending
+	q.submitDispatch(jobs[3], "other", nil)
+	q.submitDispatch(jobs[4], "another", nil)
 	for i, job := range jobs[2:] {
 		if got := conn.liveProgress.snapshot(job.ID); got.Phase != "queued" || got.QueuePosition != i+1 {
 			t.Fatal(got)
@@ -320,29 +330,33 @@ func TestWorkerQueueFIFOReplayAndOfflineCancel(t *testing.T) {
 	if active == nil || !slices.Equal(*active, []string{jobs[0].ID, jobs[1].ID, jobs[2].ID}) {
 		t.Fatal(active)
 	}
-	if err := os.WriteFile(filepath.Join(jobs[0].Path, "release"), nil, 0600); err != nil {
+	waitWorkerFile(t, c, jobs[0].ID, "ready")
+	if err := os.WriteFile(filepath.Join(workspaceRoot(c, jobs[0].ID), "merged", "release"), nil, 0600); err != nil {
 		t.Fatal(err)
 	}
 	if result := requireFrame(t, frames, protocol.WorkerResult, jobs[0].ID); result.Status != "succeeded" {
 		t.Fatal(result)
 	}
+	busy.Store(false)
 	requireFrame(t, frames, protocol.WorkerRunning, jobs[2].ID)
 	if got := conn.liveProgress.snapshot(jobs[2].ID); got.Phase == "queued" || got.QueuePosition != 0 {
 		t.Fatal(got)
 	}
-	q.submit(jobs[2], "decision") // duplicate running
-	if err := os.WriteFile(filepath.Join(jobs[2].Path, "release"), nil, 0600); err != nil {
+	q.submitDispatch(jobs[2], "decision", nil) // duplicate running
+	waitWorkerFile(t, c, jobs[2].ID, "ready")
+	if err := os.WriteFile(filepath.Join(workspaceRoot(c, jobs[2].ID), "merged", "release"), nil, 0600); err != nil {
 		t.Fatal(err)
 	}
 	if result := requireFrame(t, frames, protocol.WorkerResult, jobs[2].ID); result.Status != "succeeded" {
 		t.Fatal(result)
 	}
-	if err := os.WriteFile(filepath.Join(jobs[1].Path, "release"), nil, 0600); err != nil {
+	waitWorkerFile(t, c, jobs[1].ID, "ready")
+	if err := os.WriteFile(filepath.Join(workspaceRoot(c, jobs[1].ID), "merged", "release"), nil, 0600); err != nil {
 		t.Fatal(err)
 	}
 	requireFrame(t, frames, protocol.WorkerResult, jobs[1].ID)
 	wg.Wait()
-	q.submit(jobs[2], "decision") // duplicate completed
+	q.submitDispatch(jobs[2], "decision", nil) // duplicate completed
 	q.mu.Lock()
 	if len(q.pending) != 0 || len(q.running) != 0 {
 		t.Fatalf("duplicate replay accepted: %v %v", q.pending, q.running)
@@ -405,7 +419,7 @@ func TestWorkerQueueFIFOReplayAndOfflineCancel(t *testing.T) {
 	}
 }
 
-func TestWorkerDirectGitDirectoryRetainsResults(t *testing.T) {
+func TestWorkerIsolatedGitDirectoryRetainsResults(t *testing.T) {
 	c, j, _ := localFixture(t, "zcode", "printf 'changed' > existing.txt\nmkdir -p build\nprintf 'ignored report' > build/report.txt\nprintf '%s\n' '{\"type\":\"worker_result\",\"summary\":\"done\"}'")
 	git := func(args ...string) string {
 		t.Helper()

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Headless Chrome: cloud storage and account admission in both themes/viewports."""
+"""Headless Chrome: account admission in both themes/viewports."""
 import json
 import os
 from pathlib import Path
@@ -14,7 +14,7 @@ PREVIEW = os.getenv("SKIFF_PREVIEW_WEB_URL","http://127.0.0.1:5289")
 REMOTE = os.getenv("SKIFF_WEB_URL","http://127.0.0.1:5290")
 CHECK = r"""
 async (page) => {
-  const {preview, remote, sessionScript, quota} = __OPTIONS__;
+  const {preview, remote, sessionScript} = __OPTIONS__;
   const errors = [];
   page.on("console", msg=>{if(msg.type()==="error")errors.push(msg.text())});
   page.on("pageerror", error=>errors.push(error.message));
@@ -25,13 +25,6 @@ async (page) => {
     await page.goto(preview);
     await page.evaluate(({theme,lang})=>{localStorage.setItem("skiff.theme",theme);localStorage.setItem("skiff.language",lang)},{theme,lang});
     await page.reload();
-    await page.locator(mobile?".mobile-nav":".rail").getByRole("button",{name:lang==="en"?"Devices":"设备",exact:true}).click();
-    await page.locator(".context-sidebar:visible .device-node-card").filter({hasText:/云电脑|Cloud/}).first().click();
-    const detail=page.locator(".cloud-storage:visible");
-    await detail.waitFor({state:"visible"});
-    const usage=await detail.innerText();
-    assert(["120.0 MB","860.0 MB","5.0 GB"].every(unit=>usage.includes(unit)),"preview storage breakdown missing");
-    assert(await detail.locator(".cloud-storage-track").isVisible(),"detail progress bar missing");
     assert(await page.locator("html").getAttribute("data-theme")===theme,"theme mismatch");
     assert(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),"horizontal overflow");
     await page.goto(remote);
@@ -49,13 +42,8 @@ async (page) => {
   await page.addInitScript({path:sessionScript});
   await page.reload();
   await page.locator(".rail").getByRole("button",{name:"设备",exact:true}).click();
-  await page.locator(".context-sidebar:visible .device-node-card").filter({hasText:"云电脑"}).first().click();
-  const live=page.locator(".cloud-storage:visible");
-  await live.waitFor({state:"visible"});
-  const expected=quota>=2**30?(quota/2**30).toFixed(1)+" GB":(quota/2**20).toFixed(1)+" MB";
-  assert((await live.innerText()).includes("共 "+expected),"remote quota missing");
   assert(errors.length===0,"console errors: "+errors.join(" | "));
-  return "PASS 4 theme/device combinations: cloud storage breakdown and progress bar, English/Chinese login copy, authenticated remote quota, zero console errors";
+  return "PASS 4 theme/device combinations: login copy, authenticated device navigation, zero console errors";
 }
 """
 
@@ -68,7 +56,7 @@ with tempfile.TemporaryDirectory(prefix="skiff-quota-browser-") as directory:
     with os.fdopen(fd,"w") as f:
         f.write("sessionStorage.setItem('skiff.auth.session',"+json.dumps(auth)+");")
     path=Path(directory)/"check.js"
-    path.write_text(CHECK.replace("__OPTIONS__",json.dumps({"preview":PREVIEW,"remote":REMOTE,"sessionScript":str(session),"quota":account.request("/api/me")["cloud_storage"]["quota_bytes"]})))
+    path.write_text(CHECK.replace("__OPTIONS__",json.dumps({"preview":PREVIEW,"remote":REMOTE,"sessionScript":str(session)})))
     command=[CLI,"-s=skiff-quota-"+secrets.token_hex(4)]
     try:
         subprocess.run(command+["open",PREVIEW,"--browser","chrome"],check=True,cwd=directory)

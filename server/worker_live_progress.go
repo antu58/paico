@@ -74,7 +74,7 @@ func (n *nodeConn) readWorkerProgress(ctx context.Context, worker string) (*prot
 			return
 		}
 		// Use the normal socket deadline: a short caller deadline must not
-		// cause an otherwise healthy worker connection to fail.
+		// cause an otherwise healthy node connection to fail.
 		_ = n.ws.SetWriteDeadline(time.Now().Add(workerProgressTimeout))
 		sent <- n.ws.WriteJSON(request)
 	}()

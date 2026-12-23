@@ -12,7 +12,7 @@ import (
 	"github.com/antu58/paico/packages/protocol"
 )
 
-func TestCodexDecisionConfirmedGitTargetRunsDirectly(t *testing.T) {
+func TestCodexDecisionConfirmedGitTargetRunsIsolated(t *testing.T) {
 	c, j, agent := localFixture(t, "codex", "exit 0")
 	repo := j.Path
 	git := func(args ...string) string {
@@ -47,7 +47,7 @@ case "$*" in
   printf '%%s\n' '{"type":"thread.started","thread_id":"fixture-session"}' '%s'
   ;;
 esac
-`, repo, emptyWorkspace(c, j.ID), event)
+`, filepath.Join(workspaceRoot(c, j.ID), "merged"), emptyWorkspace(c, j.ID), event)
 	if err := os.WriteFile(agent, []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}

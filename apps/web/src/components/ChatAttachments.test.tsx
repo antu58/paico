@@ -5,10 +5,12 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {fixtureHosts} from "../hostFixture";
 import {api as workspaceApi} from "../api";
+import { DraftLocalFiles, MessageLocalFiles } from "./ChatLocalFiles";
 import { BotView } from "./BotView";
 import { useChatDrafts } from "../api/chatDrafts";
 import { useAttachmentDrafts } from "../api/attachmentDrafts";
 import { createPreviewApi } from "../api/preview";
+import { quotaErrorMessage, quotaExceededCode } from "../api/storage";
 import { previewSeed } from "../api/seed";
 import type { Attachment, Workspace } from "../api/models";
 
@@ -30,7 +32,6 @@ afterEach(()=>{act(()=>root.unmount());host.remove();vi.restoreAllMocks();vi.uns
 const scope={user_id:"user-owner",bot_id:"bot-orange",session_id:"session-architecture"};
 const photo=new File(["png"],"shot.png",{type:"image/png"});
 const doc=new File(["text attachment"],"notes.txt",{type:"text/plain"});
-const storageAmount=(state:Workspace)=>state.nodes.find(n=>n.type==="cloud")!.storage_used_bytes;
 const button=(label:string)=>host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
 function paste(file:File) {
   const event=new Event("paste",{bubbles:true,cancelable:true});
@@ -62,10 +63,11 @@ it("opens a multi-file picker, pastes and drops files, cancels drafts, sends onl
   Object.defineProperty(fileInput,"files",{value:[doc]});
   await act(async()=>fileInput.dispatchEvent(new Event("change",{bubbles:true})));
   expect(host.querySelector(".draft-attachments")?.textContent).toContain("notes.txt");
-  expect(storageAmount(await api.load())).toBe(storageAmount(seed)!+doc.size);
+  const uploaded=(await api.load()).sessions.find(s=>s.session_id===scope.session_id)!.draft_attachments![0];
+  expect(await api.attachmentContent(uploaded.id)).toBe(doc);
   await act(async()=>button("移除附件 notes.txt").click());
   expect(host.querySelector(".draft-attachments")).toBeNull();
-  expect(storageAmount(await api.load())).toBe(storageAmount(seed));
+  await expect(api.attachmentContent(uploaded.id)).rejects.toThrow();
   await act(async()=>paste(photo));
   expect(host.querySelector(".draft-attachment img")?.getAttribute("src")).toMatch(/^blob:/);
   await act(async()=>drop(doc));
@@ -90,17 +92,35 @@ it("opens a multi-file picker, pastes and drops files, cancels drafts, sends onl
   const confirm=document.querySelector("dialog")!;
   expect(confirm.textContent).toContain("会话附件也将一并删除");
   await act(async()=>Array.from(confirm.querySelectorAll("button")).find(b=>b.textContent==="确认删除")!.click());
-  expect(storageAmount(await api.load())).toBe(storageAmount(seed));
+  await expect(api.attachmentContent(sendSpy.mock.calls[0][1][0].id)).rejects.toThrow();
   expect(host.querySelector(".user-message img")).toBeNull();
   expect(revokeUrl).toHaveBeenCalled();
   expect(notify).not.toHaveBeenCalled();
 });
 
+it("marks and reveals only files on this computer and keeps historical references read-only",()=>{
+  const revealLocalFile=vi.fn();
+  vi.stubGlobal("skiffDesktop",{isDesktop:true,revealLocalFile});
+  const files=["local","remote","cloud"].map(node_id=>({node_id,device_name:node_id,name:"notes.txt",path:"/desk/notes.txt",size_bytes:5,is_directory:false}));
+  const draft={files,beginUpload:vi.fn(),add:vi.fn(),remove:vi.fn(),take:vi.fn()};
+  act(()=>root.render(<>
+    <DraftLocalFiles draft={draft} lang="en" disabled={false} localNodeId="local"/>
+    <MessageLocalFiles files={files} lang="en" localNodeId="local" onError={vi.fn()}/>
+  </>));
+  expect(host.querySelectorAll(".local-file-badge")).toHaveLength(1);
+  expect(host.querySelectorAll(".local-file-card")).toHaveLength(3);
+  expect(host.querySelectorAll("button.local-file-card")).toHaveLength(1);
+  expect(host.querySelector(".local-file-card:last-child .local-file-path")).toBeNull();
+  host.querySelector<HTMLButtonElement>("button.local-file-card")!.click();
+  expect(revealLocalFile).toHaveBeenCalledExactlyOnceWith(files[0].path,"local");
+});
+
 it("does not leave a draft after quota rejection and shows the concise error",async()=>{
   vi.spyOn(navigator, "language", "get").mockReturnValue("zh-CN");
-  const seeded=previewSeed();const cloud=seeded.nodes.find(n=>n.type==="cloud")!;cloud.storage_quota_bytes=cloud.storage_used_bytes;
+  const seeded=previewSeed();
   const storage=new Map([["skiff.preview.v2",JSON.stringify(seeded)]]);
   const api=createPreviewApi({getItem:k=>storage.get(k)||null,setItem:(k,v)=>{storage.set(k,v);}},0);
+  vi.spyOn(api,"uploadAttachment").mockRejectedValueOnce(Error(quotaErrorMessage(quotaExceededCode)));
   function Harness(){
     const [notice,setNotice]=useState("");const drafts=useAttachmentDrafts(api,seeded,()=>{},setNotice);
     return <><button onClick={()=>void drafts.add([doc],scope)}>upload</button><span>{notice}</span><span>{drafts.drafts.length}</span></>;
@@ -111,7 +131,7 @@ it("does not leave a draft after quota rejection and shows the concise error",as
 
 it("cancels an in-flight upload by deleting the object once the server returns its ID",async()=>{
   const data=new Map<string,string>(),api=createPreviewApi({getItem:k=>data.get(k)||null,setItem:(k,v)=>{data.set(k,v);}},0);
-  const original=api.uploadAttachment, initial=storageAmount(await api.load());
+  const original=api.uploadAttachment;
   let release!:()=>void;const gate=new Promise<void>(resolve=>{release=resolve;});
   api.uploadAttachment=async(...args)=>{await gate;return original(...args);};
   const deleted=vi.spyOn(api,"deleteAttachment");let pending:Promise<void>|undefined;
@@ -124,7 +144,9 @@ it("cancels an in-flight upload by deleting the object once the server returns i
   expect(host.textContent).toContain("cancel");act(()=>host.querySelectorAll("button")[1].click());
   expect(host.textContent).toContain("canceling");
   await act(async()=>{release();await pending;});
-  expect(deleted).toHaveBeenCalledOnce();expect(storageAmount(await api.load())).toBe(initial);expect(host.querySelectorAll("button")).toHaveLength(1);
+  expect(deleted).toHaveBeenCalledOnce();
+  await expect(api.attachmentContent(deleted.mock.calls[0][0])).rejects.toThrow();
+  expect(host.querySelectorAll("button")).toHaveLength(1);
 });
 
 it("restores server drafts in a fresh composer without a manual execution mode",async()=>{

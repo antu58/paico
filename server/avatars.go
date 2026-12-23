@@ -6,8 +6,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/antu58/paico/packages/flat-avatars"
-	"github.com/antu58/paico/packages/soft-avatars"
+	flatavatars "github.com/antu58/paico/packages/flat-avatars"
+	softavatars "github.com/antu58/paico/packages/soft-avatars"
 )
 
 const avatarPrefix = "mascot:"
@@ -38,16 +38,6 @@ var (
 	}()
 )
 
-func roleAvatar(role string) string {
-	ids := map[string]string{
-		"secretary": ellaAvatarID, "group_manager": "mascot:lion",
-		"project_manager": "mascot:product", "developer": "mascot:cat",
-		"design": "mascot:jellyfish", "product": "mascot:starling",
-		"qa": "mascot:snowpuff", "ops": "mascot:cactus", "growth": "mascot:ember",
-	}
-	return ResolveBotAvatarID(ids[role])
-}
-
 // NormalizeBotAvatarID accepts canonical IDs and the twenty legacy aliases.
 // Unknown inputs are rejected at the write boundary.
 func NormalizeBotAvatarID(raw string) (string, bool) {
@@ -63,10 +53,23 @@ func ResolveBotAvatarID(raw string) string {
 	return defaultBotAvatarID
 }
 
-func validateAvatarChoice(raw string, ella bool) string {
+func selectableAvatar(raw string, ella bool) string {
+	if strings.HasPrefix(raw, "jelly:") {
+		if validJellyAvatar(raw, ella) {
+			return raw
+		}
+		return ""
+	}
 	canonical, _ := NormalizeBotAvatarID(raw)
-	require(validAvatar(canonical), 400, "invalid avatar")
-	require(canonical != ellaAvatarID || ella, 400, "avatar is exclusive to Ella")
+	if !validAvatar(canonical) || (canonical == ellaAvatarID && !ella) {
+		return ""
+	}
+	return canonical
+}
+
+func validateAvatarChoice(raw string, ella bool) string {
+	canonical := selectableAvatar(raw, ella)
+	require(canonical != "", 400, "invalid avatar")
 	return canonical
 }
 
@@ -78,7 +81,7 @@ func (a *app) projectAvatar(ctx context.Context, q querier, user, project, reque
 		return validateAvatarChoice(requested, false)
 	}
 	var encoded []byte
-	must(q.QueryRowContext(ctx, "SELECT COALESCE(json_agg(avatar),'[]'::json) FROM bots WHERE user_id=$1 AND deleted_at IS NULL", user).Scan(&encoded))
+	must(q.QueryRowContext(ctx, "SELECT COALESCE(json_agg(avatar),'[]'::json) FROM bots WHERE user_id=$1 AND deleted_at IS NULL AND avatar NOT LIKE 'jelly:%'", user).Scan(&encoded))
 	var rawIDs []string
 	must(json.Unmarshal(encoded, &rawIDs))
 	used := make(map[string]bool)

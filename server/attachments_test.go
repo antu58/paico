@@ -495,8 +495,8 @@ func TestSessionAttachmentsPostgres(t *testing.T) {
 	rt.aborted(blocked)
 	fixture.check(t, 3)
 	rt.release("cancelled-turn")
-	if _, err := os.Stat(a.chatRuntimePath(p, bot, cancelID)); !os.IsNotExist(err) {
-		t.Fatal("deleted conversation's in-flight runtime history survived")
+	if exists(ctx, a.db, "SELECT FROM session_messages WHERE session_id=$1", cancelID) {
+		t.Fatal("deleted conversation history survived")
 	}
 	// Model failure binds the original message, but retry never creates
 	// another attachment or user message, even if the response was lost.
@@ -531,35 +531,6 @@ func TestSessionAttachmentsPostgres(t *testing.T) {
 	textBody, _ := json.Marshal(map[string]string{"message_id": failedInfo.MessageID})
 	retry(textBody, 202)
 	checkStart(retrySession, "retry-text-only")
-	// A tool can commit a pending relationship before its model reply fails.
-	// Retrying the original turn preserves that exact actionable card.
-	proposalTurn, proposalMessage := id(), id()
-	proposal := projectRelationProposal{ProposalID: id(), Action: "create_and_link", Name: "Fixture project"}
-	exec(ctx, db, "UPDATE bot_sessions SET status='running',active_turn_id=$2 WHERE id=$1", retrySession, proposalTurn)
-	tx(ctx, db, func(t *sql.Tx) {
-		var bot string
-		must(t.QueryRowContext(ctx, "SELECT bot_id FROM bot_sessions WHERE id=$1", retrySession).Scan(&bot))
-		card := map[string]any{"kind": "project-relation", "relation": proposal}
-		task := a.decisionTask(ctx, t, callContext{Actor: p, Bot: bot, Session: retrySession}, "proposal", card)
-		insertDecision(ctx, t, p.UserID, retrySession, proposalTurn, task, id(), "", card, proposal, nil)
-	})
-	exec(ctx, db, `INSERT INTO session_messages(id,session_id,role,content,status,turn_id,queue_input) VALUES($1,$2,'user','relation fixture','sending',$3,'{"owner_workbench":true}')`, proposalMessage, retrySession, proposalTurn)
-	a.finishPlainChat(p, retrySession, proposalTurn, "", "", false)
-	if !exists(ctx, db, `SELECT 1 FROM bot_sessions WHERE id=$1 AND needs_you AND EXISTS(SELECT FROM decisions WHERE session_id=$1 AND status='pending' AND payload_json->'proposal'->>'proposal_id'=$2) AND status='idle'`, retrySession, proposal.ProposalID) || !exists(ctx, db, `SELECT 1 FROM decisions WHERE session_id=$1 AND payload_json->'card'->'relation'->>'proposal_id'=$2`, retrySession, proposal.ProposalID) {
-		t.Fatal("failed model reply lost pending relationship card")
-	}
-	retryProposal, _ := json.Marshal(map[string]string{"message_id": proposalMessage})
-	retry(retryProposal, 202)
-	checkStart(retrySession, "relation fixture")
-	if !exists(ctx, db, `SELECT 1 FROM bot_sessions WHERE id=$1 AND needs_you AND EXISTS(SELECT FROM decisions WHERE session_id=$1 AND status='pending' AND payload_json->'proposal'->>'proposal_id'=$2)
-	AND (SELECT count(*) FROM decisions WHERE session_id=$1 AND payload_json->'card'->'relation'->>'proposal_id'=$2)=1`, retrySession, proposal.ProposalID) {
-		t.Fatal("retry cleared or duplicated the pending relationship card")
-	}
-	cancelProposal, _ := json.Marshal(map[string]string{"proposal_id": proposal.ProposalID, "choice": "skip"})
-	call("POST", "/api/v1/sessions/"+retrySession+"/project-relation", "answerProjectRelation", owner, strings.NewReader(decisionInput(db, retrySession, string(cancelProposal))), "application/json", 200)
-	if exists(ctx, db, "SELECT 1 FROM bot_sessions WHERE id=$1 AND needs_you", retrySession) {
-		t.Fatal("canceled recovered relation still pending")
-	}
 	call("DELETE", "/api/v1/sessions/"+retrySession, "deleteChatSession", owner, nil, "", 204)
 	fixture.check(t, 3)
 
@@ -607,9 +578,6 @@ func TestAttachmentMediaSafety(t *testing.T) {
 	if mime, kind := attachmentType([]byte("<svg xmlns='http://www.w3.org/2000/svg'><script/></svg>")); kind != "file" || strings.HasPrefix(mime, "image/") {
 		t.Fatal("SVG must not become an inline image")
 	}
-	if textAttachment("bad.txt", "text/plain", []byte{0, 0xff}) || !textAttachment("example.go", "application/octet-stream", []byte("package main\n")) {
-		t.Fatal("text attachment detection failed")
-	}
 }
 
 func TestAttachmentFileAuthorization(t *testing.T) {
@@ -638,7 +606,7 @@ func TestAttachmentFileAuthorization(t *testing.T) {
 		r.Header.Set("X-Organization-Internal-Token", strings.Repeat("t", 32))
 		r.Header.Set("X-Internal-Service", "file-service")
 		w := httptest.NewRecorder()
-		recoverHTTP(http.HandlerFunc(a.fileAuthorization)).ServeHTTP(w, r)
+		a.handler().ServeHTTP(w, r)
 		var response struct{ Allowed bool }
 		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &response) != nil || response.Allowed != tc.allowed {
 			t.Fatalf("unexpected permission for %s / %s", tc.principal, tc.permission)

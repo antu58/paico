@@ -28,7 +28,7 @@ class MessageResourcePreviewTest {
         val path = URI(snapshot).path
         val http = OkHttpClient.Builder().proxy(Proxy.NO_PROXY).followRedirects(false).followSslRedirects(false)
             .retryOnConnectionFailure(false).build()
-        val allowed = mutableSetOf("GET $path")
+        val allowed = mutableSetOf("GET $path?message_limit=48")
         MockWebServer().use { server ->
             server.dispatcher = object : Dispatcher() {
                 override fun dispatch(request: RecordedRequest): MockResponse {

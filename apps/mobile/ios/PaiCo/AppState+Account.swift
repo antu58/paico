@@ -16,12 +16,6 @@ extension AppState {
             if session != nil { try await reload() }
         }
     }
-    func checkExpiry() async {
-        guard !preview, let session else { return }
-        do { _ = try await auth.validSession() }
-        catch SkiffError.expired { await expireSession(session) }
-        catch { /* Temporary outages retain credentials and the visible workspace. */ }
-    }
     func sendCode(_ identifier: String) async {
         await perform {
             challengeIdentifier = ""
@@ -193,7 +187,6 @@ extension AppState {
     }
     func resetWorkspace() {
         hosts?.reset(nil)
-        cloudDirectory.reset()
         deviceTools.detach()
 
         pendingPush = nil; pushNavigationRevision += 1
@@ -211,7 +204,6 @@ extension AppState {
         workspace = Workspace()
 
         zoneSync = nil
-        cloudRefresh += 1
 
         liveChatStreams = LiveChatStreams()
         for task in avatarPulseTasks.values { task.cancel() }
@@ -239,6 +231,7 @@ extension AppState {
         navigationRequest = nil
         showsGlobalSearch = false; searchMessageJump = nil
         avatarPool = []
+        JellyPhoto.clearCache()
 
         userAvatarBusy = false
         userAvatarError = nil

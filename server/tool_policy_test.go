@@ -20,7 +20,9 @@ func TestToolGrantCeiling(t *testing.T) {
 		allow, deny []string
 	}{
 		{"direct", callContext{Permission: "plain_chat", RootOrigin: originOwner, WorkspaceWriteMode: "direct", Session: id(), Turn: id()},
-			[]string{"save_memory", "create_project_task", "search_workspace", "create_pai", "trigger_update"}, []string{"remember_fact", "update_item", "forward_to_session", "list_workers", "update_collaboration_progress", "rename_device", "mount_skill"}},
+			[]string{"save_memory", "create_project_task", "search_workspace", "create_pai", "trigger_update", "mount_skill", "create_mcp_server"}, []string{"remember_fact", "update_item", "forward_to_session", "list_workers", "update_collaboration_progress", "rename_device"}},
+		{"owner continuation", callContext{Permission: "plain_chat", RootOrigin: originOwner, WorkspaceWriteMode: "continuation", Collaboration: true, Session: id(), Turn: id()}, []string{"list_mcp_actions"}, nil},
+		{"trusted IM", callContext{Permission: "plain_chat", RootOrigin: originIM, WorkspaceWriteMode: "ingress", IngressID: id(), TrustMode: fullTrust, Session: id(), Turn: id()}, nil, nil},
 		{"stateless", callContext{Permission: "plain_chat", RootOrigin: originOwner, WorkspaceWriteMode: "direct"},
 			nil, []string{"dispatch_worker", "rename_device", "mount_skill", "save_memory", "create_schedule", "trigger_update"}},
 		{"forwarded", callContext{Permission: "plain_chat", RootOrigin: originIM, Collaboration: true, Session: id(), Turn: id()},
@@ -39,6 +41,11 @@ func TestToolGrantCeiling(t *testing.T) {
 			c := tc.call
 			c.issueTools(payload)
 			names := payload["allowed_tools"].([]string)
+			for backend := range hostActions {
+				if slices.Contains(names, backend) != (tc.name == "direct") {
+					t.Errorf("unexpected extension policy: %s", backend)
+				}
+			}
 			for _, name := range tc.allow {
 				if !slices.Contains(names, name) {
 					t.Errorf("missing %s", name)

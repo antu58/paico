@@ -1,5 +1,5 @@
 import { File, Folder, FolderOpen, X } from "lucide-react";
-import { formatStorage } from "../api/cloudStorage";
+import { formatStorage } from "../api/storage";
 import type { LocalFileRef } from "../api/models";
 import type { LocalFileDraft } from "../api/chatDrafts";
 
@@ -21,11 +21,11 @@ function shortPath(path: string) {
   return (parents.length > 2 ? "…" + separator : root) + parents.slice(-2).join(separator);
 }
 
-export function DraftLocalFiles({draft, lang, disabled}: {draft: LocalFileDraft; lang: Lang; disabled: boolean}) {
+export function DraftLocalFiles({draft, lang, disabled, localNodeId}: {draft: LocalFileDraft; lang: Lang; disabled: boolean; localNodeId?: string}) {
   const zh=lang==="zh";
   return <>{draft.files.map(file=>{
     const Icon=file.is_directory?Folder:File;
-    const local=window.skiffDesktop?.isDesktop&&file.node_id!=="cloud";
+    const local=localNodeId&&file.node_id===localNodeId;
     const remove=local?(zh?"移除本机文件":"Remove local file"):(zh?"移除文件":"Remove file");
     return <div className="draft-attachment draft-local-file" key={file.node_id+":"+file.path} title={file.path}>
       <span className="draft-file-icon"><Icon size={17} aria-hidden="true"/></span>

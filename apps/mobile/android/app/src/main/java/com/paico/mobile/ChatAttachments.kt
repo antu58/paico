@@ -179,8 +179,8 @@ internal fun DraftAttachmentStrip(model: AppModel, sessionId: String, drafts: Li
                                 when {
                                     draft.error != null -> draft.error
                                     draft.attachment?.deleting == true -> model.t("删除未完成，可重试", "Deletion incomplete; retry")
-                                    draft.uploading -> model.t("上传中", "Uploading") + if (draft.sizeBytes > 0) " · " + cloudStorageBytes(draft.sizeBytes) else ""
-                                    else -> cloudStorageBytes(draft.sizeBytes)
+                                    draft.uploading -> model.t("上传中", "Uploading") + if (draft.sizeBytes > 0) " · " + fileSizeLabel(draft.sizeBytes) else ""
+                                    else -> fileSizeLabel(draft.sizeBytes)
                                 },
                                 maxLines = 2, overflow = TextOverflow.Ellipsis,
                                 style = MaterialTheme.typography.labelSmall,
@@ -203,7 +203,7 @@ internal fun DraftAttachmentStrip(model: AppModel, sessionId: String, drafts: Li
 
 @Composable
 internal fun DeviceFileChip(model: AppModel, file: DeviceFileRef, modifier: Modifier = Modifier, embedded: Boolean = false) {
-    val label = if (model.preview) file.label(model.display.english()) else model.nodeDisplayName(file.node_id, file.device_name)
+    val label = model.nodeDisplayName(file.node_id, file.device_name)
     val outline = if (embedded) modifier else modifier.clip(LinearTokens.md).background(linear.canvas)
         .then(Modifier.padding(7.dp))
     Row(outline.testTag("device-file-chip").semantics(mergeDescendants = true) {},
@@ -211,7 +211,7 @@ internal fun DeviceFileChip(model: AppModel, file: DeviceFileRef, modifier: Modi
         FileGlyph()
         Column(Modifier.weight(1f, fill = false)) {
             Text(file.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium, color = linear.ink)
-            Text("$label · ${cloudStorageBytes(file.size_bytes)}", maxLines = 1, overflow = TextOverflow.Ellipsis,
+            Text("$label · ${fileSizeLabel(file.size_bytes)}", maxLines = 1, overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.labelSmall, color = linear.secondary)
             Text(file.path, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall, color = linear.secondary)
         }
@@ -335,7 +335,7 @@ internal fun MessageAttachments(model: AppModel, sessionId: String, attachments:
                         else FileGlyph()
                         Column(Modifier.weight(1f)) {
                             Text(attachment.filename, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium, color = linear.ink)
-                            Text(cloudStorageBytes(attachment.size_bytes), Modifier.padding(start = 16.dp, bottom = 14.dp), color = linear.secondary, style = MaterialTheme.typography.labelSmall)
+                            Text(fileSizeLabel(attachment.size_bytes), Modifier.padding(start = 16.dp, bottom = 14.dp), color = linear.secondary, style = MaterialTheme.typography.labelSmall)
                         }
                         FileGlyph(download = true)
                     }

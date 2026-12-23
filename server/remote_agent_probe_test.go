@@ -68,13 +68,20 @@ func (f *agentProbeFixture) connect(node string, supported bool, engines []strin
 		_ = ws.Close()
 		<-done
 	})
-	must(ws.WriteJSON(protocol.Message{Type: "register", NodeVersion: f.version, NodeID: node, UserID: f.p.UserID, Name: node,
+	must(ws.WriteJSON(protocol.Message{Type: "register", HostProtocol: 1, NodeVersion: f.version, NodeID: node, UserID: f.p.UserID, Name: node,
 		Engines: engines, DetectedEngines: detected, AgentProbes: probes, ProbeAgentsSupported: supported, ManagedCLISupported: supported, Tools: tools,
 		Capabilities: &protocol.DeviceCapabilities{DeviceType: "desktop", SupportsAgents: true, MCPCapabilities: json.RawMessage("[]")}}))
-	if m := readAgentProbeFrame(f.t, ws); m.Type != "registered" {
-		f.t.Fatalf("register: %+v", m)
-	}
+	readHostRegistration(f.t, ws)
 	return ws
+}
+
+func readHostRegistration(t *testing.T, ws *websocket.Conn) protocol.Message {
+	t.Helper()
+	m := readAgentProbeFrame(t, ws)
+	if m.Type != "registered" || m.HostProtocol != 1 || readAgentProbeFrame(t, ws).Type != protocol.HostSync {
+		t.Fatal("expected Host v1 registration and sync")
+	}
+	return m
 }
 
 func readAgentProbeFrame(t *testing.T, ws *websocket.Conn) protocol.Message {
@@ -114,7 +121,7 @@ func (f *agentProbeFixture) enable(node, engine string, status int) map[string]a
 func TestDeviceOnlineWithoutCLI(t *testing.T) {
 	f := newAgentProbeFixture(t)
 	probes := []protocol.AgentProbeStatus{}
-	for _, name := range cloudExternalEngines {
+	for _, name := range protocol.ExternalEngines() {
 		probes = append(probes, protocol.AgentProbeStatus{Engine: name, Status: "not_installed"})
 	}
 	f.connect("bare-device", true, []string{}, &[]string{}, &probes)
@@ -150,7 +157,6 @@ func TestRemoteEnableDiscoveredAgentAndDispatch(t *testing.T) {
 	bot := id()
 	seedTestHost(ctx, f.a.db, f.p.UserID)
 	exec(ctx, f.a.db, "INSERT INTO bots(host_node_id,user_id,id,name,avatar_file_id,avatar_filename) VALUES('fixture-host',$1,$2,'Bot','file','avatar.webp')", f.p.UserID, bot)
-	f.a.ensureBotFiles(f.p.UserID, bot, "Bot", "", "")
 	w = f.call(f.p.Subject, "POST", "/bots/"+bot+"/workers", "dispatchWorker", `{"task":"test immediate dispatch","node_id":"desktop"}`)
 	assertProbeHTTP(t, w, 202, "")
 	m := readAgentProbeFrame(t, ws)
@@ -202,6 +208,7 @@ func TestManageNodeCLI(t *testing.T) {
 	} {
 		assertProbeHTTP(t, post(tc.node, tc.tool, tc.body), tc.status, "")
 	}
+	exec(ctx, f.a.db, "UPDATE agent_nodes SET default_worker_engine='codex' WHERE user_id=$1 AND id='desktop'", user)
 	for _, action := range []string{"install", "cancel", "update", "uninstall"} {
 		done := make(chan *httptest.ResponseRecorder, 1)
 		go func() { done <- post("desktop", "codex", `{"action":"`+action+`"}`) }()
@@ -222,8 +229,15 @@ func TestManageNodeCLI(t *testing.T) {
 	if !strings.Contains(res.Body.String(), `"bytes":25`) {
 		t.Fatal("missing progress")
 	}
-	exec(ctx, f.a.db, "UPDATE agent_nodes SET default_worker_engine='codex' WHERE user_id=$1 AND id='desktop'", user)
-	assertProbeHTTP(t, post("desktop", "codex", `{"action":"uninstall"}`), 409, "CLI_DEFAULT")
+	// Host v1 retains the default until a probe confirms removal.
+	if !exists(ctx, f.a.db, "SELECT FROM agent_nodes WHERE user_id=$1 AND id='desktop' AND default_worker_engine='codex'", user) {
+		t.Fatal("cleared default before removal")
+	}
+	probes[0].Progress = nil
+	must(ws.WriteJSON(protocol.Message{Type: "heartbeat", AgentProbes: &probes}))
+	if readAgentProbeFrame(t, ws).Type != "heartbeat" || !exists(ctx, f.a.db, "SELECT FROM agent_nodes WHERE user_id=$1 AND id='desktop' AND default_worker_engine IS NULL", user) {
+		t.Fatal("removed default retained")
+	}
 }
 
 func TestManagedProbeSanitization(t *testing.T) {

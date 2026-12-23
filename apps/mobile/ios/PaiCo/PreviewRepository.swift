@@ -5,9 +5,6 @@ import Foundation
 final class PreviewRepository: WorkspaceRepository {
     let isRemote = false
     #if DEBUG
-    var previewCloud: PreviewCloudClient?
-    #endif
-    #if DEBUG
     var previewDeviceTools: PreviewDeviceToolsClient?
     #endif
     var previewTaskSequence = 10
@@ -17,7 +14,6 @@ final class PreviewRepository: WorkspaceRepository {
     var previewQueueScenario = false
     var previewIdentity = PreviewAccountAPI()
     var previewAttachmentBytes: [String: Data] = [:]
-    var previewCloudFiles: [String: Int64] = [:]
     var previewComputerPaths: [String: Set<String>] = [:]
     var previewUserAvatarBytes: [String: Data] = [:]
     #if DEBUG
@@ -59,7 +55,7 @@ final class PreviewRepository: WorkspaceRepository {
 
     func refresh(_ state: AppState, refreshNodes: Bool, refreshProjects: Bool, refreshProfile: Bool, sessionIDs: Set<String>) async throws {
         state.ensureConversations()
-        syncPreviewRelations(state)
+        syncGroupProjects(state)
     }
 
     func tools(_ state: AppState) async throws -> any DeviceToolsClient {
@@ -73,13 +69,6 @@ final class PreviewRepository: WorkspaceRepository {
         return Conversation(id: sessionID, botID: botID)
     }
 
-    func cloud(_ state: AppState) -> any CloudClient {
-        #if DEBUG
-        if let previewCloud { return previewCloud }
-        #endif
-        return state.repository
-    }
-
     // MARK: - Files and avatars
 
     func discardFiles(_ state: AppState, sessionID: String) {
@@ -87,7 +76,6 @@ final class PreviewRepository: WorkspaceRepository {
         for message in state.conversations.first(where: { $0.id == sessionID })?.messages ?? [] {
             for attachment in message.attachments ?? [] { previewAttachmentBytes.removeValue(forKey: attachment.id) }
         }
-        updatePreviewStorage(state)
     }
 
     func updateRegion(_ state: AppState, change: RegionChange) async throws -> UserProfile {
@@ -103,19 +91,6 @@ final class PreviewRepository: WorkspaceRepository {
         return id
     }
 
-    func uploadCloudFile(_ state: AppState, bytes: Data, name: String, size: Int64, sessionID: String, botID: String, uploadID: String) async throws -> DeviceFileRef {
-        let node = state.workspace.nodes.first(where: \.isCloud)
-        if let used = node?.storage_used_bytes, let quota = node?.storage_quota_bytes, used + size > quota {
-            throw SkiffError.http(413, "CLOUD_STORAGE_QUOTA_EXCEEDED")
-        }
-        let dir = "/uploads/\(sessionID)/"
-        let final = DeviceFileRef.uniqueName(name) { previewCloudFiles[dir + $0] != nil }
-        let file = DeviceFileRef(node_id: DeviceFileRef.cloud, device_name: "个人云空间", name: final, path: dir + final, size_bytes: size, is_directory: false)
-        previewCloudFiles[file.path] = size
-        updatePreviewStorage(state)
-        return file
-    }
-
     func sendFile(_ state: AppState, url: URL, computer: Node, name: String, size: Int64, uploadID: String) async throws -> DeviceFileRef {
         let dir = "/Downloads/"
         let final = DeviceFileRef.uniqueName(name) { previewComputerPaths[computer.id]?.contains(dir + $0) == true }
@@ -128,13 +103,11 @@ final class PreviewRepository: WorkspaceRepository {
     func uploadAttachment(_ state: AppState, file: AppState.UploadInput, botID: String, sessionID: String, uploadID: String) async throws -> Attachment {
         let uploaded = Attachment(id: UUID().uuidString, filename: file.filename, mime_type: file.mime, size_bytes: Int64(file.bytes.count), kind: file.isImage ? "image" : "file", content_url: "")
         previewAttachmentBytes[uploaded.id] = file.bytes
-        updatePreviewStorage(state)
         return uploaded
     }
 
     func deleteAttachment(_ state: AppState, id: String) async throws {
         previewAttachmentBytes.removeValue(forKey: id)
-        updatePreviewStorage(state)
     }
 
     func finishDeletion(_ state: AppState, sessionID: String, attachment: Attachment) async throws {
@@ -467,27 +440,6 @@ final class PreviewRepository: WorkspaceRepository {
         }
     }
 
-    func answerRelation(_ state: AppState, sessionID: String, proposal: RelationProposal, choice: String, fields: [String: Any]) async throws {
-        let (i, message, task) = try pending(state, sessionID, fields, kind: "project-relation")
-        let member = state.conversations[i].bot_id
-        let relation = MemberRelation(bot_id: member, relation_description: proposal.relation_description)
-        if choice == "link_existing", let p = state.workspace.projects.firstIndex(where: { $0.code == proposal.code }) {
-            var relations = state.workspace.projects[p].members ?? []; relations.upsert(relation)
-            state.workspace.projects[p].members = relations; state.workspace.projects[p].bot_ids = relations.map(\.bot_id)
-        } else if choice == "unlink", let p = state.workspace.projects.firstIndex(where: { $0.code == proposal.code }) {
-            state.workspace.projects[p].members?.removeAll { $0.bot_id == member }; state.workspace.projects[p].bot_ids.removeAll { $0 == member }
-        } else if choice == "create_and_link" {
-            previewProjectSequence += 1
-            state.workspace.projects.append(.init(name: proposal.name ?? "", description: proposal.description ?? "", bot_ids: [member], code: String(format: "P-%03d", previewProjectSequence), context_note: proposal.context_note, created_at: Conversation.now(), members: [relation]))
-        } else if choice != "skip", let g = state.workspace.groups.firstIndex(where: { $0.code == proposal.code }) {
-            var relations = state.workspace.groups[g].members?.filter { $0.direct != false } ?? []
-            if choice == "unlink" { relations.removeAll { $0.bot_id == member } } else { relations.upsert(relation) }
-            state.workspace.groups[g].members = relations; state.workspace.groups[g].direct_bot_ids = relations.map(\.bot_id)
-        }
-        state.settleDecision(sessionID: sessionID, task: task, activity: message.id, status: choice == "skip" ? "canceled" : "confirmed")
-        state.conversations[i].receive(choice == "skip" ? state.preferences.text("已取消", "Canceled") : state.preferences.text("已确认", "Confirmed"), isVisible: state.activeConversation == sessionID)
-    }
-
     func cancelCollaboration(_ state: AppState, collaboration: BotCollaboration) async throws {
         if let index = state.workspace.collaborations.firstIndex(where: { $0.id == collaboration.id }) {
             state.workspace.collaborations[index].status = "canceled"
@@ -628,19 +580,19 @@ final class PreviewRepository: WorkspaceRepository {
         }
     }
 
-    func createProject(_ state: AppState, name: String, description: String, context: String, groupID: String?, relations: [MemberRelation]) async throws {
+    func createProject(_ state: AppState, name: String, description: String, context: String, groupID: String?) async throws {
         previewProjectSequence += 1
-        state.workspace.projects.append(.init(name: name, description: description, group_id: groupID, bot_ids: relations.map(\.bot_id), code: String(format: "P-%03d", previewProjectSequence), context_note: context, created_at: Conversation.now(), members: relations))
+        state.workspace.projects.append(.init(name: name, description: description, group_id: groupID, code: String(format: "P-%03d", previewProjectSequence), context_note: context, created_at: Conversation.now()))
     }
 
-    func createGroup(_ state: AppState, name: String, description: String, projects: [String], context: String, relations: [MemberRelation]) async throws {
+    func createGroup(_ state: AppState, name: String, description: String, projects: [String], context: String) async throws {
         previewGroupSequence += 1
-        let group = GroupRecord(name: name.isEmpty ? state.workspace.projects.filter { projects.contains($0.id) }.map(\.name).joined(separator: " / ") : name, description: description, project_ids: projects, code: String(format: "PG-%03d", previewGroupSequence), context_note: context, created_at: Conversation.now(), direct_bot_ids: relations.map(\.bot_id), members: relations)
+        let group = GroupRecord(name: name.isEmpty ? state.workspace.projects.filter { projects.contains($0.id) }.map(\.name).joined(separator: " / ") : name, description: description, project_ids: projects, code: String(format: "PG-%03d", previewGroupSequence), context_note: context, created_at: Conversation.now())
         state.workspace.groups.append(group)
         for i in state.workspace.projects.indices where projects.contains(state.workspace.projects[i].id) { state.workspace.projects[i].group_id = group.id }
     }
 
-    func saveGroup(_ state: AppState, group: GroupRecord, baseline: GroupRecord?, old: GroupRecord, relations: [MemberRelation]) async throws {
+    func saveGroup(_ state: AppState, group: GroupRecord, baseline: GroupRecord?, old: GroupRecord) async throws {
         state.workspace.groups.upsert(group)
     }
 
@@ -649,8 +601,8 @@ final class PreviewRepository: WorkspaceRepository {
         for i in state.workspace.projects.indices where state.workspace.projects[i].group_id == group.id { state.workspace.projects[i].group_id = nil }
     }
 
-    func saveProject(_ state: AppState, project: Project, baseline: Project?, old: Project, relations: [MemberRelation]) async throws {
-        var updated = project; updated.bot_ids = relations.map(\.bot_id)
+    func saveProject(_ state: AppState, project: Project, baseline: Project?, old: Project) async throws {
+        var updated = project
         updated.active_tasks = old.active_tasks
         updated.tasks = old.tasks
         updated.node_relations = old.node_relations
@@ -743,7 +695,7 @@ final class PreviewRepository: WorkspaceRepository {
             cards[index!].status = "redeemed"
             var windows = quota?.windows ?? [QuotaWindow(name: "5小时窗口"), QuotaWindow(name: "7天窗口")]
             for i in windows.indices { windows[i].used_percent = 0 }
-            quota = AgentQuota(scope: nodeID == "cloud" ? "shared" : "user", windows: windows, updated_at: ISO8601DateFormatter().string(from: Date()))
+            quota = AgentQuota(scope: "user", windows: windows, updated_at: ISO8601DateFormatter().string(from: Date()))
             state.applyResetQuota(quota, nodeID: nodeID, agentID: agentID)
             previewResetCards[key] = cards
         }
@@ -805,7 +757,7 @@ final class PreviewRepository: WorkspaceRepository {
 
     func prepareDraft(_ state: AppState, conversation: String, bot: Bot) -> Bool {
         var row = Conversation(id: conversation, botID: bot.id)
-        row.chatEngine = state.workspace.cloudSetup == nil ? "codex" : nil
+        row.chatEngine = "codex"
         state.promoteNewChat(row, admittedMessage: false)
         return true
     }
@@ -831,7 +783,7 @@ final class PreviewRepository: WorkspaceRepository {
                 state.conversations[index].needs_you = state.conversations[index].messages.contains(where: \.awaitingReply)
             }
         }
-        state.conversations[index].chatEngine = state.workspace.cloudSetup == nil ? "codex" : nil
+        state.conversations[index].chatEngine = "codex"
         state.conversations[index].chat_model = nil
         state.conversations[index].chat_thinking = nil
         state.conversations[index].last_message_at = Conversation.now()
@@ -864,7 +816,6 @@ final class PreviewRepository: WorkspaceRepository {
             state.conversations[i].messages.removeAll { $0.id == messageID }
             previewDispatches.removeValue(forKey: messageID)
             refreshRuntime(state, sessionID)
-            updatePreviewStorage(state)
         }
     }
 
@@ -895,7 +846,6 @@ final class PreviewRepository: WorkspaceRepository {
             for file in message.attachments ?? [] { previewAttachmentBytes.removeValue(forKey: file.id) }
         }
         row.messages.removeAll { $0.user && $0.status == "queued" }
-        updatePreviewStorage(state)
         state.conversations[i] = row
         for order in state.workspace.collaborations where order.affectsSession(sessionID) && order.active {
             try await cancelCollaboration(state, collaboration: order)
@@ -923,20 +873,6 @@ final class PreviewRepository: WorkspaceRepository {
         state.conversations[c].receive(state.preferences.text("重试成功", "Retry succeeded"), isVisible: state.activeConversation == sessionID)
     }
 
-    private func updatePreviewStorage(_ state: AppState) {
-        if let i = state.workspace.nodes.firstIndex(where: \.isCloud) {
-            let added = previewAttachmentBytes.values.reduce(Int64(0)) { $0 + Int64($1.count) }
-            let worker = previewCloudFiles.values.reduce(0, +)
-            state.workspace.nodes[i].storage_used_bytes = 512_000_000 + added + worker
-            if var usage = state.workspace.account?.cloud_storage {
-                usage.bot_used_bytes = 120_000_000 + added
-                usage.worker_used_bytes = 392_000_000 + worker
-                usage.used_bytes = usage.bot_used_bytes + usage.worker_used_bytes
-                usage.free_bytes = max(0, usage.quota_bytes - usage.used_bytes)
-                state.workspace.account?.cloud_storage = usage
-            }
-        }
-    }
     @discardableResult
     private func applyPreviewTaskMutation(_ state: AppState, taskID: String, newStatus: String?, title: String?, summary: String?,
                                           description: String? = nil, starting: Bool = false) throws -> Bool {
@@ -966,74 +902,32 @@ final class PreviewRepository: WorkspaceRepository {
         return hasActiveWorkers
     }
     private func completePreviewDeletion(_ state: AppState, _ bot: Bot, resolving notificationID: String?) {
-        for i in state.workspace.projects.indices {
-            state.workspace.projects[i].bot_ids.removeAll { $0 == bot.id }
-            state.workspace.projects[i].members?.removeAll { $0.bot_id == bot.id }
-        }
-        for i in state.workspace.groups.indices {
-            state.workspace.groups[i].members?.removeAll { $0.bot_id == bot.id }
-            state.workspace.groups[i].direct_bot_ids?.removeAll { $0 == bot.id }
-        }
         state.applyOperationToast(.init(kind: "bot.delete", title: "已删除「\(bot.name)」", title_en: "Deleted \(bot.name)",
                                   message: "派派及其附件已清理。", message_en: "The Pai and its attachments have been removed.",
                                   resource_type: "bot", resource_id: bot.id, resource_name: bot.name, resolved_notification_id: notificationID))
-        syncPreviewRelations(state)
     }
-    func syncPreviewRelations(_ state: AppState) {
+    func syncGroupProjects(_ state: AppState) {
         for i in state.workspace.groups.indices {
             let id = state.workspace.groups[i].id
             let children = state.workspace.projects.filter { $0.group_id == id }
-            var all = state.workspace.groups[i].members?.filter { $0.direct != false } ?? []
-            let direct = all.map(\.bot_id)
-            for child in children {
-                for var member in child.members ?? [] where !all.contains(where: { $0.id == member.id }) {
-                    member.direct = false; member.relation_description = ""; all.append(member)
-                }
-            }
-            state.workspace.groups[i].members = all; state.workspace.groups[i].direct_bot_ids = direct
-            state.workspace.groups[i].bot_ids = all.map(\.bot_id); state.workspace.groups[i].project_ids = children.map(\.id)
-        }
-        for i in state.workspace.bots.indices {
-            let id = state.workspace.bots[i].id
-            var links: [ProjectRelation] = []
-            for p in state.workspace.projects {
-                if let relation = p.members?.first(where: { $0.bot_id == id }) {
-                    links.append(.init(entity_id: p.id, kind: "project", project_id: p.id, code: p.code ?? "", name: p.name, relation_description: relation.relation_description))
-                }
-            }
-            for g in state.workspace.groups {
-                if let relation = g.members?.first(where: { $0.bot_id == id && $0.direct != false }) {
-                    links.append(.init(entity_id: g.id, kind: "project_group", group_id: g.id, code: g.code ?? "", name: g.name, relation_description: relation.relation_description))
-                }
-            }
-            state.workspace.bots[i].project_relations = links
+            state.workspace.groups[i].project_ids = children.map(\.id)
         }
     }
     private func previewRoute(_ state: AppState, bot: Bot, nodeID: String?) -> ExecutionRoute {
         let nodes = state.workspace.nodes.filter(\.supportsAgents)
-        #if DEBUG
-        let cloudSelection = previewCloud?.catalog.exec
-        #else
-        let cloudSelection: CloudSelection? = nil
-        #endif
-        func target(_ node: Node) -> String? {
-            if node.isCloud && state.workspace.cloudSetup != nil { return cloudSelection.map { $0.account_id == "oauth_google" ? "agy" : "pi" } }
-            return node.readyWorkerEngine
-        }
         func available(_ node: Node) -> [NodeAgent] {
             node.visibleAgents.filter { $0.ready && node.engines.contains($0.engine) }
         }
-        let options = nodes.filter { node in node.online && available(node).contains { $0.engine == target(node) } }
+        let options = nodes.filter { node in node.online && available(node).contains { $0.engine == node.readyWorkerEngine } }
             .map { ExecutionRoute.Option(id: $0.id, name: $0.displayName, online: $0.online, engines: available($0).map(\.engine)) }
         let selected = nodeID.flatMap { id in nodes.first { $0.id == id } }
             ?? (nodeID == nil ? (nodes.count == 1 ? nodes.first : nodes.first { $0.id == bot.last_node_id }) : nil)
         guard let node = selected else {
             return .init(status: "select_node", message: state.preferences.text("请选择本次设备。", "Select a device for this task."), options: options)
         }
-        let engine = target(node)
+        let engine = node.readyWorkerEngine
         let candidates = available(node)
         let chosen = candidates.first { $0.engine == engine }
-        let selection = node.isCloud ? cloudSelection : nil
         let status = !node.online ? "node_offline" : chosen == nil ? "agent_unavailable" : "ready"
         let message: String
         switch status {
@@ -1042,8 +936,8 @@ final class PreviewRepository: WorkspaceRepository {
         default: message = state.preferences.text("已锁定设备，请确认提交。", "Device selected. Confirm to submit.")
         }
         return .init(status: status, node_id: node.id, node_name: node.displayName, engine: engine, message: message, options: options,
-                     model: selection?.model ?? chosen?.model,
-                     thinking: selection?.thinking ?? chosen?.thinking,
+                     model: chosen?.model,
+                     thinking: chosen?.thinking,
                      candidates: status == "agent_unavailable" ? candidates.map { .init(engine: $0.engine, name: $0.name) } : nil)
     }
     private func appendPreviewRoute(_ state: AppState, _ route: ExecutionRoute, to index: Int, taskID: String = UUID().uuidString) {

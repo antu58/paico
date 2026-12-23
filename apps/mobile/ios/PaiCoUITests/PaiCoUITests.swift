@@ -28,16 +28,6 @@ import UIKit
     XCTAssertFalse(app.buttons["skiff-pai-engine"].exists)
 }
 
-@MainActor func openCloudComputer(_ app: XCUIApplication) {
-    let phone = UIDevice.current.userInterfaceIdiom == .phone
-    let devices = app.buttons[phone ? "skiff-phone-tab-nodes" : "skiff-rail-nodes"].firstMatch
-    XCTAssertTrue(devices.waitForExistence(timeout: 10))
-    devices.tap()
-    let cloud = app.buttons["skiff-node-row-cloud"].firstMatch
-    XCTAssertTrue(cloud.waitForExistence(timeout: 8))
-    cloud.tap()
-}
-
 final class PaiCoUITests: XCTestCase {
     @MainActor func testDefaultDecisionRequiresExplicitSubmission() {
         continueAfterFailure = false
@@ -237,7 +227,7 @@ final class PaiCoUITests: XCTestCase {
         }
     }
 
-    @MainActor func testCloudComputerNavigation() {
+    @MainActor func testDevicesSettingsAndMCPWithoutExtensions() {
         continueAfterFailure = false
         let app = XCUIApplication()
         let phone = UIDevice.current.userInterfaceIdiom == .phone
@@ -259,7 +249,6 @@ final class PaiCoUITests: XCTestCase {
             }
             let zh = theme == "light"
             let args = ["--preview", "--ui-testing-fresh", zh ? "--preview-zh" : "--preview-en", "--preview-" + theme,
-                        "--preview-cloud-managed", "--preview-space-10gb",
                         "-AppleLanguages", zh ? "(zh-Hans)" : "(en)", "-AppleLocale", zh ? "zh_CN" : "en_US"]
             app.launchArguments = args
             app.launch()
@@ -267,49 +256,13 @@ final class PaiCoUITests: XCTestCase {
             XCTAssertTrue(devices.waitForExistence(timeout: 12))
             devices.tap()
             XCTAssertTrue(app.buttons["skiff-node-row-preview-mac"].waitForExistence(timeout: 6))
-            let cloud = button("skiff-node-row-cloud")
-            XCTAssertTrue(cloud.label.contains(zh ? "已用" : "used"), cloud.label)
-            XCTAssertLessThan(cloud.frame.minY, button("skiff-node-row-preview-mac").frame.minY)
+            XCTAssertFalse(button("skiff-node-row-cloud").exists)
+            XCTAssertEqual(app.buttons.matching(identifier: "skiff-node-row-preview-mac").count, 1)
             XCTAssertFalse(button("skiff-node-row-preview-browser").exists)
             capture("devices")
-            cloud.tap()
-            XCTAssertTrue(app.staticTexts["skiff-storage-category-0"].waitForExistence(timeout: 8))
-            XCTAssertTrue(button("cloud-edit-oauth_google").waitForExistence(timeout: 8))
-            XCTAssertFalse(button("cloud-chat").exists)
-            XCTAssertFalse(button("skiff-mcp").exists)
-            XCTAssertTrue(app.staticTexts["device-tool-github-status"].waitForExistence(timeout: 5))
-            capture("cloud")
-            XCTAssertFalse(button("cloud-storage-view").exists)
-            let used = app.staticTexts["cloud-storage-used"]
-            XCTAssertTrue(used.label.contains(zh ? "已用" : "used"))
-            XCTAssertTrue(app.staticTexts["skiff-storage-category-2"].exists)
-            used.tap()
-            XCTAssertFalse(app.sheets.firstMatch.exists)
-            let toggle = app.switches["cloud-switch-oauth_google"].firstMatch
-            XCTAssertTrue(toggle.waitForExistence(timeout: 5))
-            toggle.tap()
-            let next = button("OpenAI")
-            XCTAssertTrue(next.waitForExistence(timeout: 5))
-            capture("replacement")
-            next.tap()
-            XCTAssertTrue(button(zh ? "切换并停用" : "Switch and disable").waitForExistence(timeout: 5))
-            capture("confirm")
-            tap(zh ? "取消" : "Cancel")
-            XCTAssertEqual(toggle.value as? String, "1")
-            capture("cancelled")
-            tap("cloud-edit-oauth_google")
-            XCTAssertFalse(button("cloud-source").exists)
-            tap("cloud-model-gemini-pro")
-            tap("cloud-thinking-high")
-            capture("picker")
-            tap("cloud-save")
-            XCTAssertTrue(button("cloud-save").waitForNonExistence(timeout: 6))
-            XCTAssertTrue(button("cloud-edit-oauth_google").label.contains("gemini-pro"))
-            capture("saved")
-            tap("cloud-edit-oauth_google")
-            XCTAssertFalse(button("cloud-follow").exists)
-            tap(zh ? "取消" : "Cancel")
-            XCTAssertTrue(button("cloud-save").waitForNonExistence(timeout: 6))
+            tap("skiff-node-row-preview-mac")
+            XCTAssertTrue(app.staticTexts["skiff-node-os-version"].waitForExistence(timeout: 8))
+            capture("device-detail")
             if phone { app.navigationBars.buttons.firstMatch.tap() }
             if !phone {
                 XCTAssertLessThan(button("skiff-rail-skills").frame.minY, button("skiff-rail-mcp").frame.minY)
@@ -676,32 +629,6 @@ final class PaiCoUITests: XCTestCase {
         }
     }
 
-    @MainActor func testModelPickerStates() {
-        continueAfterFailure = false
-        for theme in ["light", "dark"] {
-            let app = XCUIApplication()
-            app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-zh", "--preview-" + theme,
-                                   "--preview-cloud-managed", "--preview-model-retry"]
-            app.launch()
-            openCloudComputer(app)
-            func button(_ name: String) -> XCUIElement { app.buttons[name].firstMatch }
-            XCTAssertTrue(button("cloud-edit-oauth_google").waitForExistence(timeout: 10))
-            button("cloud-edit-oauth_google").tap()
-            XCTAssertTrue(button("重试").waitForExistence(timeout: 15))
-            screenshot("picker-" + theme + "-failed")
-            button("重试").tap()
-            let fast = button("cloud-model-gemini-fast")
-            XCTAssertTrue(fast.waitForExistence(timeout: 8))
-            fast.tap()
-            XCTAssertTrue(app.staticTexts["不可调节"].exists)
-            screenshot("picker-" + theme + "-unsupported")
-            button("cloud-save").tap()
-            XCTAssertTrue(fast.waitForNonExistence(timeout: 5))
-            XCTAssertTrue(button("cloud-edit-oauth_google").label.contains("gemini-fast"))
-            app.terminate()
-        }
-    }
-
     @MainActor func testSettingsOpensAccountWithoutUsageRoute() {
         let app = XCUIApplication()
         app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-zh"]
@@ -742,102 +669,6 @@ final class PaiCoUITests: XCTestCase {
         app.buttons["skiff-message-copy-summary"].tap()
         XCTAssertTrue(toast.waitForExistence(timeout: 2))
         XCTAssertEqual(toast.frame.minY, top)
-    }
-
-    @MainActor func test665PaiChoice() {
-        continueAfterFailure = false
-        let app = XCUIApplication()
-        defer { app.terminate() }
-        app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-cloud-managed", "--preview-en", "--preview-dark"]
-        app.launch()
-        func tap(_ id: String) {
-            let item = app.buttons[id].firstMatch
-            XCTAssertTrue(item.wait(for: \.isEnabled, toEqual: true, timeout: 8))
-            item.tap()
-        }
-        if UIDevice.current.userInterfaceIdiom == .phone { tap("skiff-member-row-preview-member") }
-        tap("skiff-chat-member-details")
-        tap("Information")
-        let choice = app.buttons["cloud-override"].firstMatch
-        for _ in 0..<4 where !choice.isHittable { app.scrollViews["skiff-member-info-scroll"].firstMatch.swipeUp() }
-        tap("cloud-override")
-        tap("cloud-model-gemini-pro")
-        tap("cloud-thinking-high")
-        screenshot("665-pai-model")
-        tap("cloud-save")
-        XCTAssertTrue(app.buttons["cloud-save"].waitForNonExistence(timeout: 5))
-        XCTAssertTrue(choice.label.contains("gemini-pro"))
-        screenshot("665-pai")
-        XCTAssertTrue(choice.label.contains("Google"))
-        XCTAssertTrue(choice.label.contains("High"))
-        tap("cloud-override")
-        XCTAssertFalse(app.buttons["cloud-follow"].exists)
-        tap("cloud-source")
-        XCTAssertTrue(app.buttons["OpenAI"].firstMatch.waitForExistence(timeout: 5))
-        screenshot("691-chat-menu")
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.92)).tap()
-        XCTAssertTrue(app.buttons["OpenAI"].firstMatch.waitForNonExistence(timeout: 3))
-        XCTAssertTrue(app.buttons["cloud-thinking-high"].isSelected)
-        tap("cloud-source")
-        tap("OpenAI")
-        let search = app.textFields["cloud-search"].firstMatch
-        XCTAssertTrue(search.waitForExistence(timeout: 4))
-        search.tap()
-        search.typeText("5.2\n")
-        screenshot("691-filtered")
-        tap("cloud-model-gpt-5.2")
-        XCTAssertFalse(app.buttons["cloud-save"].isEnabled)
-        tap("cloud-thinking-off")
-        tap("cloud-thinking-off")
-        XCTAssertTrue(app.buttons["cloud-save"].isEnabled)
-        screenshot("691-explicit-off")
-        tap("Cancel")
-        XCTAssertTrue(app.buttons["cloud-save"].waitForNonExistence(timeout: 5))
-        XCTAssertTrue(choice.label.contains("Google"))
-    }
-
-    @MainActor func test663SavedChoices() {
-        continueAfterFailure = false
-        let app = XCUIApplication()
-        defer { app.terminate() }
-        func button(_ id: String) -> XCUIElement { app.buttons[id].firstMatch }
-        for theme in ["light", "dark"] {
-            app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-cloud-managed", "--preview-engine-choices", "--preview-cloud-quota",
-                                   "--preview-" + theme, theme == "dark" ? "--preview-en" : "--preview-zh"]
-            if theme == "dark" { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryXXXL"] }
-            else { app.launchArguments.append("--preview-engine-shared") }
-            app.launch()
-            openCloudComputer(app)
-            let chat = button("cloud-chat"), execution = button(theme == "light" ? "cloud-edit-key_0" : "cloud-edit-key_1")
-            XCTAssertTrue(execution.waitForExistence(timeout: 6))
-            XCTAssertFalse(chat.exists)
-            let shared = theme == "light"
-            let saved = shared ? "demo-small" : "demo-large"
-            XCTAssertTrue(execution.label.contains(saved))
-            for id in ["cloud-key-edit", "cloud-key-add", "cloud-account-add", "cloud-linked-google"] {
-                XCTAssertFalse(button(id).exists)
-            }
-            XCTAssertFalse(app.staticTexts["skiff-agent-shared-quota-cloud-agy"].exists)
-            XCTAssertFalse(app.staticTexts["skiff-agent-quota-cloud-agy-0-percentage"].exists)
-            screenshot("663-engine-" + theme)
-            app.swipeUp()
-            let status = app.staticTexts["device-tool-github-status"].firstMatch
-            XCTAssertTrue(status.waitForExistence(timeout: 4))
-            XCTAssertLessThan(execution.frame.minY, status.frame.minY)
-            screenshot("663-tools-" + theme)
-            if !execution.isHittable { app.swipeDown() }
-            execution.tap()
-            let option = button(shared ? "cloud-model-demo-large" : "cloud-model-demo-small")
-            XCTAssertTrue(option.waitForExistence(timeout: 5))
-            option.tap()
-            XCTAssertFalse(button("cloud-source").exists)
-            XCTAssertFalse(button("cloud-model-gemini-pro").exists)
-            screenshot("698-fixed-source-" + theme)
-            button(theme == "dark" ? "Cancel" : "取消").tap()
-            XCTAssertTrue(option.waitForNonExistence(timeout: 4))
-            XCTAssertTrue(execution.label.contains(saved))
-            app.terminate()
-        }
     }
 
     @MainActor func testDisplaySettingsWithoutAppIconPicker() {
@@ -1461,9 +1292,9 @@ final class PaiCoUITests: XCTestCase {
             XCTAssertTrue(newProjectMenu.waitForExistence(timeout: 8))
             newProjectMenu.tap()
             app.buttons[zh ? "新建项目" : "New project"].firstMatch.tap()
-            let linkPais = app.staticTexts[zh ? "关联派派（可选）" : "Link Pais (optional)"]
-            XCTAssertTrue(linkPais.waitForExistence(timeout: 8))
-            screenshot("Project link Pais " + suffix)
+            XCTAssertTrue(app.textFields[zh ? "名称" : "Name"].firstMatch.waitForExistence(timeout: 8))
+            XCTAssertEqual(app.switches.count, 0)
+            screenshot("New project " + suffix)
             app.buttons[zh ? "取消" : "Cancel"].firstMatch.tap()
 
             if phone {
@@ -1483,6 +1314,82 @@ final class PaiCoUITests: XCTestCase {
             privacy.tap()
             XCTAssertTrue(app.staticTexts[zh ? "本政策说明派派协作客户端如何处理你的账号、工作台和设备数据。" : "This policy explains how the PaiCo client handles your account, workspace and device data."].waitForExistence(timeout: 8))
             screenshot("Brand privacy " + suffix)
+            app.terminate()
+        }
+    }
+
+    @MainActor func testProjectAndGroupFormsAndTaskOwners() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        defer { app.terminate() }
+        for zh in [true, false] {
+            let theme = zh ? "light" : "dark"
+            app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-stage2", "--preview-" + theme,
+                                   zh ? "--preview-zh" : "--preview-en", "-AppleLanguages", zh ? "(zh-Hans)" : "(en)"]
+            app.launch()
+            func tap(_ id: String) {
+                let button = app.buttons[id].firstMatch
+                XCTAssertTrue(button.waitForExistence(timeout: 8), id)
+                button.tap()
+            }
+            func card(_ name: String) -> XCUIElement {
+                app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'skiff-project-' AND label CONTAINS %@", name)).firstMatch
+            }
+            showProjects(app)
+            let create = zh ? "新建" : "Create"
+            let field = app.textFields.firstMatch
+            for group in [false, true] {
+                let name = group ? "Atlas" : "Delta"
+                tap(create)
+                let sheet = group ? (zh ? "新建项目组" : "New group") : (zh ? "新建项目" : "New project")
+                tap(sheet)
+                XCTAssertTrue(field.waitForExistence(timeout: 5))
+                // SwiftUI exposes both the Toggle row and its nested switch.
+                XCTAssertEqual(app.switches.count, group ? 4 : 0)
+                if group {
+                    for project in ["Delta QA", zh ? "客户反馈" : "Customer feedback"] {
+                        XCTAssertTrue(app.switches.matching(NSPredicate(format: "label CONTAINS %@", project)).firstMatch.exists)
+                    }
+                }
+                screenshot("create-\(name)-\(theme)")
+                field.tap()
+                field.typeText(name)
+                if UIDevice.current.userInterfaceIdiom == .pad {
+                    XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+                    screenshot("submit-with-keyboard-\(name)-\(theme)")
+                    let confirm = app.navigationBars[sheet].buttons[zh ? "创建" : "Create"].firstMatch
+                    XCTAssertTrue(confirm.isEnabled && confirm.isHittable)
+                    confirm.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+                } else { tap(zh ? "创建" : "Create") }
+                XCTAssertTrue(card(name).waitForExistence(timeout: 6))
+                card(name).tap()
+                if !group { tap("project-info-tab") }
+                XCTAssertTrue(field.waitForExistence(timeout: 5))
+                XCTAssertEqual(field.value as? String, name)
+                XCTAssertEqual(app.switches.count, 0)
+                XCTAssertTrue(app.staticTexts[zh ? "共享信息" : "Shared information"].exists)
+                screenshot("edit-\(name)-\(theme)")
+                field.tap()
+                field.clearAndEnterText(name + " QA")
+                tap(zh ? "保存" : "Save")
+                app.navigationBars.buttons.firstMatch.tap()
+                XCTAssertTrue(card(name + " QA").waitForExistence(timeout: 5))
+            }
+            screenshot("projects-" + theme)
+            tap("skiff-project-preview-independent")
+            XCTAssertTrue(app.buttons["skiff-project-task-task-preview-release"].waitForExistence(timeout: 5))
+            screenshot("project-tasks-" + theme)
+            tap("skiff-project-task-task-preview-release")
+            let review = app.buttons["task-source-activity-stage2-review"].firstMatch
+            XCTAssertTrue(review.waitForExistence(timeout: 5))
+            XCTAssertTrue(review.label.contains(zh ? "协作" : "worked with"))
+            screenshot("task-collaboration-" + theme)
+            review.tap()
+            tap("skiff-chat-member-details")
+            tap(zh ? "信息" : "Information")
+            XCTAssertTrue(app.buttons["skiff-member-add-skills"].waitForExistence(timeout: 5))
+            XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "P-00")).firstMatch.exists)
+            screenshot("pai-info-" + theme)
             app.terminate()
         }
     }
@@ -1994,8 +1901,8 @@ final class PaiCoUITests: XCTestCase {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone)
         continueAfterFailure = false
         let app = XCUIApplication()
-        for mode in ["empty", "added", "large", "unlinked"] {
-            app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-zh", mode == "unlinked" ? "--preview-empty-panels" : "--preview-pai-info",
+        for mode in ["empty", "added", "large", "minimal"] {
+            app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-zh", mode == "minimal" ? "--preview-empty-panels" : "--preview-pai-info",
                                    mode == "added" ? "--preview-dark" : "--preview-light"]
             if mode == "empty" { app.launchArguments += ["--preview-empty-skills"] }
             if mode == "large" { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryXXXL"] }
@@ -2014,8 +1921,8 @@ final class PaiCoUITests: XCTestCase {
             XCTAssertFalse(app.staticTexts["暂无技能"].exists)
             XCTAssertFalse(app.staticTexts["暂无连接器"].exists)
             screenshot("682-" + mode)
-            if mode == "unlinked" {
-                XCTAssertTrue(app.staticTexts["暂无项目"].exists)
+            if mode == "minimal" {
+                XCTAssertFalse(app.staticTexts["暂无项目"].exists)
                 XCTAssertFalse(app.buttons["cloud-override"].exists)
                 XCTAssertFalse(app.staticTexts["记忆更新"].exists)
                 app.navigationBars.buttons.firstMatch.tap()
@@ -2029,15 +1936,9 @@ final class PaiCoUITests: XCTestCase {
                 XCTAssertTrue(app.buttons["skiff-connector-create-webhook"].waitForExistence(timeout: 5))
                 screenshot("682-connector")
             } else {
-                XCTAssertTrue(app.staticTexts["4"].exists)
+                XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "P-00")).firstMatch.exists)
                 XCTAssertEqual(app.buttons["skiff-member-remove-skill-preview-skill"].exists, mode == "added")
                 XCTAssertEqual(app.buttons["skiff-connector-actions-preview-alerts"].exists, mode == "added")
-                let last = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "照片分析")).firstMatch
-                if !last.isHittable { app.scrollViews["skiff-member-info-scroll"].firstMatch.swipeUp() }
-                XCTAssertTrue(last.isHittable)
-                last.tap()
-                XCTAssertTrue(app.navigationBars["P-004 · 照片分析"].waitForExistence(timeout: 5))
-                screenshot("682-project-" + mode)
             }
         }
     }
@@ -2088,6 +1989,7 @@ final class PaiCoUITests: XCTestCase {
         XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label == %@ OR label == %@", "Save", "保存")).firstMatch.exists)
         screenshot("Compact member profile")
         avatar.tap()
+        openAvatarPresets(app)
         let avatarTitle = app.staticTexts.matching(NSPredicate(format: "label == %@ OR label == %@", "Choose avatar", "选择头像")).firstMatch
         XCTAssertTrue(avatarTitle.waitForExistence(timeout: 8))
         let first = app.buttons["skiff-avatar-option-mascot:cloudlet"]
@@ -2125,6 +2027,7 @@ final class PaiCoUITests: XCTestCase {
         let deleteButton = app.alerts.buttons.matching(NSPredicate(format: "label == %@ OR label == %@", "Delete", "删除")).firstMatch
         XCTAssertFalse(deleteButton.isEnabled)
         screenshot("Member deletion confirmation before typing")
+        input.tap()
         input.typeText("wrong")
         XCTAssertFalse(deleteButton.isEnabled)
         input.clearAndEnterText("I confirm deleting " + memberName)
@@ -2302,6 +2205,7 @@ final class PaiCoUITests: XCTestCase {
                 XCTAssertFalse(app.staticTexts[zh ? "对话模型" : "Chat model"].exists)
                 screenshot("Member info " + suffix)
                 app.buttons["skiff-member-avatar"].tap()
+                openAvatarPresets(app)
                 let avatar = app.buttons["skiff-avatar-option-mascot:design"]
                 XCTAssertTrue(avatar.waitForExistence(timeout: 8))
                 XCTAssertTrue(app.buttons["skiff-avatar-option-mascot:cloudlet"].exists)
@@ -2576,6 +2480,7 @@ final class PaiCoUITests: XCTestCase {
                 screenshot("ios-" + theme + "-" + name)
             }
             avatar.tap()
+            openAvatarPresets(app)
             let option = app.buttons["skiff-avatar-option-mascot:design"]
             XCTAssertTrue(option.waitForExistence(timeout: 5))
             let close = app.buttons["skiff-avatar-close"]
@@ -2614,6 +2519,7 @@ final class PaiCoUITests: XCTestCase {
             dismiss.tap()
             XCTAssertTrue(toast.waitForNonExistence(timeout: 2))
             avatar.tap()
+            openAvatarPresets(app)
             option.tap()
             XCTAssertFalse(option.exists)
             XCTAssertEqual(toast.label, "派派头像已更新")
@@ -2652,6 +2558,7 @@ final class PaiCoUITests: XCTestCase {
                 XCTAssertTrue(avatar.waitForExistence(timeout: 8))
                 screenshot("Soft Avatar profile " + suffix)
                 avatar.tap()
+                openAvatarPresets(app)
                 let next = app.buttons["skiff-avatar-option-mascot:design"]
                 XCTAssertTrue(next.waitForExistence(timeout: 8))
                 XCTAssertTrue(app.buttons["skiff-avatar-option-mascot:cloudlet"].exists)
@@ -2667,6 +2574,7 @@ final class PaiCoUITests: XCTestCase {
                 screenshot("Avatar success toast " + suffix)
                 app.buttons[zh ? "关闭提示" : "Dismiss toast"].firstMatch.tap()
                 avatar.tap()
+                openAvatarPresets(app)
                 XCTAssertTrue(next.waitForExistence(timeout: 8))
                 XCTAssertTrue(next.isSelected, "Avatar choice must round-trip to the member profile")
                 screenshot("Soft Avatar selected " + suffix)
@@ -2674,6 +2582,79 @@ final class PaiCoUITests: XCTestCase {
                 app.terminate()
             }
         }
+    }
+
+    @MainActor private func openAvatarPresets(_ app: XCUIApplication) {
+        let button = app.webViews.firstMatch.buttons.matching(NSPredicate(format: "label IN %@", ["Presets", "预设头像"])).firstMatch
+        XCTAssertTrue(button.waitForExistence(timeout: 12))
+        button.tap()
+    }
+
+    @MainActor func testJellyAvatarCaptureRetryAndCancel() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
+        let theme = phone ? "light" : "dark"
+        let zh = phone
+        let original = XCUIDevice.shared.orientation
+        if !phone { XCUIDevice.shared.orientation = .landscapeLeft }
+        defer { app.terminate(); if !phone { XCUIDevice.shared.orientation = original } }
+        app.launchArguments = ["--preview", "--preview-avatar-layers", "--ui-testing-fresh", "--preview-notifications",
+                               "--preview-avatar-save-failure", "--preview-session-switch", zh ? "--preview-zh" : "--preview-en", "--preview-" + theme,
+                               "-AppleLanguages", zh ? "(zh-Hans)" : "(en)", "-AppleLocale", zh ? "zh_CN" : "en_US"]
+        app.launch()
+        XCTAssertTrue(app.buttons["skiff-sidebar-session-preview-recent"].waitForExistence(timeout: 15))
+        app.buttons["skiff-sidebar-session-preview-recent"].tap()
+        let details = app.buttons["skiff-chat-member-details"]
+        XCTAssertTrue(details.waitForExistence(timeout: 8))
+        details.tap()
+        app.buttons[zh ? "信息" : "Information"].tap()
+        let avatar = app.buttons["skiff-member-avatar"]
+        XCTAssertTrue(avatar.waitForExistence(timeout: 8))
+        let before = avatar.screenshot().pngRepresentation
+        avatar.tap()
+        let web = app.webViews.firstMatch
+        let capture = web.buttons[zh ? "拍照" : "Capture"]
+        let save = web.buttons[zh ? "保存" : "Save"]
+        XCTAssertTrue(capture.waitForExistence(timeout: 15))
+        XCTAssertTrue(web.frame.contains(capture.frame))
+        screenshot("Jelly default " + theme)
+        web.descendants(matching: .any)[zh ? "薄荷冰" : "Mint"].firstMatch.tap()
+        web.descendants(matching: .any)[zh ? "蜜糖帆船" : "Sailboat"].firstMatch.tap()
+        let center = web.buttons[zh ? "恢复视角" : "Reset view"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .withOffset(CGVector(dx: 0, dy: -110))
+        center.press(forDuration: 0.15, thenDragTo: center.withOffset(CGVector(dx: 52, dy: 22)))
+        screenshot("Jelly rotated " + theme)
+        web.buttons[zh ? "恢复视角" : "Reset view"].tap()
+        capture.tap()
+        XCTAssertTrue(save.waitForExistence(timeout: 5))
+        XCTAssertFalse(capture.exists)
+        screenshot("Jelly frozen " + theme)
+        web.buttons[zh ? "重拍" : "Retake"].tap()
+        XCTAssertTrue(capture.waitForExistence(timeout: 5))
+        capture.tap()
+        save.tap()
+        let toast = app.staticTexts["skiff-operation-toast"].firstMatch
+        XCTAssertTrue(toast.waitForExistence(timeout: 6))
+        XCTAssertEqual(toast.label, zh ? "头像保存失败，请重试。" : "Could not save the avatar. Try again.")
+        XCTAssertTrue(save.isEnabled)
+        screenshot("Jelly retry " + theme)
+        save.tap()
+        XCTAssertTrue(save.waitForNonExistence(timeout: 8))
+        XCTAssertEqual(toast.label, zh ? "派派头像已更新" : "Pai avatar updated")
+        app.buttons[zh ? "关闭提示" : "Dismiss toast"].firstMatch.tap()
+        XCTAssertTrue(toast.waitForNonExistence(timeout: 3))
+        let after = avatar.screenshot().pngRepresentation
+        XCTAssertNotEqual(before, after)
+        screenshot("Jelly saved " + theme)
+        avatar.tap()
+        XCTAssertTrue(capture.waitForExistence(timeout: 15))
+        screenshot("Jelly reopened " + theme)
+        web.descendants(matching: .any)[zh ? "鸢尾紫" : "Iris"].firstMatch.tap()
+        capture.tap()
+        web.buttons[zh ? "取消" : "Cancel"].tap()
+        XCTAssertTrue(save.waitForNonExistence(timeout: 8))
+        XCTAssertEqual(avatar.screenshot().pngRepresentation, after)
     }
 
     @MainActor func testEllaExclusiveAvatarPickerBothThemes() throws {
@@ -2699,6 +2680,7 @@ final class PaiCoUITests: XCTestCase {
             let avatar = app.buttons["skiff-member-avatar"]
             XCTAssertTrue(avatar.waitForExistence(timeout: 8))
             avatar.tap()
+            openAvatarPresets(app)
             let exclusive = app.buttons["skiff-avatar-option-mascot:ella"]
             XCTAssertTrue(exclusive.waitForExistence(timeout: 8))
             XCTAssertTrue(exclusive.isSelected)
@@ -2707,6 +2689,7 @@ final class PaiCoUITests: XCTestCase {
             choice.tap()
             XCTAssertTrue(choice.waitForNonExistence(timeout: 8))
             avatar.tap()
+            openAvatarPresets(app)
             XCTAssertTrue(exclusive.waitForExistence(timeout: 8))
             XCTAssertFalse(exclusive.isSelected)
             exclusive.tap()
@@ -3401,7 +3384,7 @@ final class PaiCoUITests: XCTestCase {
             XCTAssertTrue(mac.waitForExistence(timeout: 8))
             XCTAssertTrue(mac.label.contains("Mac Studio"))
             if zh && theme == "light" {
-                XCTAssertTrue(app.buttons["skiff-node-row-cloud"].exists)
+                XCTAssertFalse(app.buttons["skiff-node-row-cloud"].exists)
                 let mobile = app.buttons["skiff-node-row-preview-android"]
                 XCTAssertTrue(mobile.waitForExistence(timeout: 5))
                 mobile.tap()
@@ -3429,7 +3412,7 @@ final class PaiCoUITests: XCTestCase {
         defer { app.terminate() }
         let phone = UIDevice.current.userInterfaceIdiom == .phone
         for zh in [true, false] {
-            app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-cloud-managed",
+            app.launchArguments = ["--preview", "--ui-testing-fresh",
                                    zh ? "--preview-zh" : "--preview-en", zh ? "--preview-light" : "--preview-dark"]
             app.launch()
             XCTAssertTrue(app.descendants(matching: .any)["skiff-auth-state-signed-in-isolated"].waitForExistence(timeout: 15))
@@ -4361,7 +4344,7 @@ final class NodeQuotaUITests: XCTestCase {
         }
     }
 
-    @MainActor func testDeviceStorageTerminologyMatrix() throws {
+    @MainActor func testDevicesAndSkillsNavigationMatrix() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
         let phone = UIDevice.current.userInterfaceIdiom == .phone
@@ -4383,15 +4366,6 @@ final class NodeQuotaUITests: XCTestCase {
                     XCTAssertTrue(app.staticTexts[zh ? "设备" : "Devices"].firstMatch.exists)
                 }
                 screenshot("Devices " + language + "-" + theme)
-                openCloudComputer(app)
-                let labels = zh ? ["派派", "任务", "闲置"] : ["Pais", "Tasks", "Free"]
-                for (index, label) in labels.enumerated() {
-                    let storage = app.staticTexts["skiff-storage-category-\(index)"]
-                    XCTAssertTrue(storage.waitForExistence(timeout: 8))
-                    XCTAssertTrue(storage.label.hasPrefix(label + " "), storage.label)
-                }
-                XCTAssertFalse(app.staticTexts["skiff-agent-default-cloud-codex"].exists)
-                screenshot("Device storage " + language + "-" + theme)
                 if !phone {
                     let global = app.buttons["skiff-global-search"]
                     XCTAssertTrue(global.isHittable)
@@ -5127,15 +5101,10 @@ final class VisualRedesignShowcaseUITests: XCTestCase {
                 snap("06_project_detail_\(language)_\(theme)")
                 app.navigationBars.buttons.firstMatch.tap()
 
-                // Devices list + cloud + mac detail + codex reset cards
+                // Devices list + mac detail + codex reset cards
                 app.buttons["skiff-phone-tab-nodes"].tap()
-                XCTAssertTrue(app.buttons["skiff-node-row-cloud"].exists)
+                XCTAssertFalse(app.buttons["skiff-node-row-cloud"].exists)
                 snap("07_devices_list_\(language)_\(theme)")
-                openCloudComputer(app)
-                XCTAssertTrue(app.staticTexts["skiff-storage-category-0"].waitForExistence(timeout: 8))
-                snap("08_device_cloud_\(language)_\(theme)")
-                app.navigationBars.buttons.firstMatch.tap()
-                app.buttons["skiff-phone-tab-nodes"].tap()
                 app.buttons["skiff-node-row-preview-mac"].tap()
                 XCTAssertTrue(app.staticTexts["skiff-node-os-version"].waitForExistence(timeout: 8))
                 snap("09_device_mac_\(language)_\(theme)")
@@ -5177,13 +5146,9 @@ final class VisualRedesignShowcaseUITests: XCTestCase {
                 XCTAssertTrue(app.buttons["skiff-project-preview-independent"].waitForExistence(timeout: 8))
                 snap("04_projects_\(language)_\(theme)")
 
-                // Devices + Cloud storage + Mac agents + Codex reset cards
+                // Devices + Mac agents + Codex reset cards
                 app.buttons["skiff-rail-nodes"].tap()
-                XCTAssertTrue(app.buttons["skiff-node-row-cloud"].exists)
-                openCloudComputer(app)
-                XCTAssertTrue(app.staticTexts["skiff-storage-category-0"].waitForExistence(timeout: 8))
-                snap("05_devices_cloud_\(language)_\(theme)")
-
+                XCTAssertFalse(app.buttons["skiff-node-row-cloud"].exists)
                 app.buttons["skiff-node-row-preview-mac"].tap()
                 XCTAssertTrue(app.staticTexts["skiff-node-os-version"].waitForExistence(timeout: 8))
                 snap("06_devices_mac_\(language)_\(theme)")
@@ -5284,7 +5249,7 @@ final class ChatDeviceFilesUITests: XCTestCase {
             app.launch()
             XCTAssertTrue(app.descendants(matching: .any)["skiff-auth-state-signed-in-isolated"].waitForExistence(timeout: 15))
             openSettings()
-            XCTAssertTrue(settings.label.contains(t("个人云空间", "Personal Cloud Space")))
+            XCTAssertTrue(settings.label.contains(t("选择设备", "Choose a device")))
             settings.tap()
             let offline = app.buttons["skiff-upload-target-preview-server"].firstMatch
             XCTAssertTrue(offline.waitForExistence(timeout: 5))
@@ -5304,6 +5269,13 @@ final class ChatDeviceFilesUITests: XCTestCase {
             app.terminate()
             app.launch()
             XCTAssertTrue(app.descendants(matching: .any)["skiff-auth-state-signed-in-isolated"].waitForExistence(timeout: 15))
+            openSettings()
+            settings.tap()
+            let online = app.buttons["skiff-upload-target-preview-mac"].firstMatch
+            XCTAssertTrue(online.waitForExistence(timeout: 5))
+            online.tap()
+            XCTAssertTrue(settings.label.contains("Studio Workspace"))
+            closeSettings()
             XCTAssertTrue(member.waitForExistence(timeout: 8)); member.tap()
             upload()
             let draft = app.descendants(matching: .any)["skiff-chat-attachment-drafts"].firstMatch
@@ -5314,7 +5286,7 @@ final class ChatDeviceFilesUITests: XCTestCase {
             XCTAssertTrue(draft.waitForNonExistence(timeout: 12))
             XCTAssertTrue(chips.firstMatch.waitForExistence(timeout: 8))
             XCTAssertTrue(chips.firstMatch.label.contains("Brief.txt"))
-            XCTAssertTrue(chips.firstMatch.label.contains(t("个人云空间", "Personal Cloud Space")))
+            XCTAssertTrue(chips.firstMatch.label.contains("Studio Workspace"))
             shot("mixed-history")
             app.terminate()
         }

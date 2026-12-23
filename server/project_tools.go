@@ -7,35 +7,23 @@ import (
 	"strings"
 )
 
-func (a *app) lookupProjects(ctx context.Context, q querier, p actor, query, code, bot string) json.RawMessage {
+func (a *app) lookupProjects(ctx context.Context, q querier, p actor, query, code string) json.RawMessage {
 	require(len(query) <= 512 && len(code) <= 64, 400, "invalid project query")
 	rows := many(ctx, q, `SELECT * FROM (
- SELECT x.id,x.code,x.name,x.description,x.context_note,g.code AS group_code,g.name AS group_name,`+projectMembers+` AS members,`+projectFocus+` AS is_member FROM projects x LEFT JOIN project_groups g ON (g.user_id,g.id)=(x.user_id,x.group_id) WHERE x.user_id=$1
- UNION ALL SELECT g.id,g.code,g.name,g.description,g.context_note,NULL,NULL,`+groupMembers+`,EXISTS(SELECT FROM project_bots gb WHERE (gb.user_id,gb.group_id,gb.bot_id)=(g.user_id,g.id,$3)) FROM project_groups g WHERE g.user_id=$1
- ) e WHERE ($2='' OR strpos(lower(e.code||' '||e.name||' '||e.description),lower($2))>0) AND ($4='' OR e.code=$4) ORDER BY e.code`, p.UserID, strings.TrimSpace(query), bot, strings.ToUpper(strings.TrimSpace(code)))
+ SELECT x.id,x.code,x.name,x.description,x.context_note,g.code AS group_code,g.name AS group_name FROM projects x LEFT JOIN project_groups g ON (g.user_id,g.id)=(x.user_id,x.group_id) WHERE x.user_id=$1
+ UNION ALL SELECT g.id,g.code,g.name,g.description,g.context_note,NULL,NULL FROM project_groups g WHERE g.user_id=$1
+ ) e WHERE ($2='' OR strpos(lower(e.code||' '||e.name||' '||e.description),lower($2))>0) AND ($3='' OR e.code=$3) ORDER BY e.code`, p.UserID, strings.TrimSpace(query), strings.ToUpper(strings.TrimSpace(code)))
 	return a.sourceMask(ctx, q, p.UserID).json(a.attachProjectTasks(ctx, q, p.UserID, rows, "", true))
 }
 
-func (a *app) createProjectTool(ctx context.Context, p actor, bot string, i input) json.RawMessage {
-	for field := range i {
-		require(field != "bot_id" && field != "current_bot_id" && field != "bot_ids" && field != "member_relations", 403, "只能修改自己的项目关系")
-		require(field == "name" || field == "description" || field == "group_code" || field == "link_self" || field == "relation_description" || field == "context_note", 400, "unsupported create project field")
-	}
+func (a *app) createProjectTool(ctx context.Context, p actor, i input) json.RawMessage {
+	scheduleFields(i, "name", "description", "group_code", "context_note")
 	data := parseBootstrap(i)
-	// No tool-provided identity or members are accepted at creation.
-	data.BotIDs = nil
-	data.GroupID = ""
-	if raw, ok := i["link_self"]; !ok || string(raw) == "true" {
-		data.BotIDs = []string{bot}
-		data.MemberRelations = []memberRelation{{BotID: bot, RelationDescription: relationDescription(i.raw("relation_description"))}}
-	} else {
-		require(i.str("relation_description") == "", 400, "relation_description requires link_self")
-	}
 	key := id()
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
 		recheckWorkspaceTurn(ctx, t)
-		require(!exists(ctx, t, "SELECT 1 FROM projects WHERE user_id=$1 AND lower(trim(name))=lower(trim($2))", p.UserID, data.Name), 409, "PROJECT_RELATION_CONFIRMATION_REQUIRED: 已有同名项目，请核实项目编号并由主人确认关联")
+		require(!exists(ctx, t, "SELECT 1 FROM projects WHERE user_id=$1 AND lower(trim(name))=lower(trim($2))", p.UserID, data.Name), 409, "已有同名项目，请核实项目编号")
 		if code := i.str("group_code"); code != "" {
 			must(t.QueryRowContext(ctx, "SELECT id FROM project_groups WHERE user_id=$1 AND code=$2", p.UserID, strings.ToUpper(code)).Scan(&data.GroupID))
 		}
@@ -44,28 +32,14 @@ func (a *app) createProjectTool(ctx context.Context, p actor, bot string, i inpu
 	return a.sourceMask(ctx, a.db, p.UserID).json(one(ctx, a.db, projectSelect+" AND x.id=$2", p.UserID, key))
 }
 
-func (a *app) updateProjectTool(ctx context.Context, p actor, bot string, i input) json.RawMessage {
-	for field := range i {
-		require(field != "bot_id" && field != "current_bot_id" && field != "member_relations", 403, "只能修改自己的项目关系")
-		require(field == "code" || field == "project_id" || field == "name" || field == "description" || field == "link_self" || field == "link_bot_ids" || field == "unlink_bot_ids" || field == "relation_description" || field == "context_note" || field == "append_context_note", 400, "unsupported project update field")
-	}
+func (a *app) updateProjectTool(ctx context.Context, p actor, i input) json.RawMessage {
+	scheduleFields(i, "code", "project_id", "name", "description", "context_note", "append_context_note")
 	code, key := strings.ToUpper(i.str("code")), i.str("project_id")
 	require(code != "" || key != "", 400, "project code required")
 	group := strings.HasPrefix(code, "PG-")
 	if key != "" {
 		safeID(key)
 	}
-	// Direct relation changes are not available to model callbacks. Ordinary
-	// chat must use the persisted confirmation card, and external connectors
-	// cannot confirm on behalf of the owner.
-	links := append(idList(i, "link_bot_ids"), idList(i, "unlink_bot_ids")...)
-	if i.yes("link_self") || len(links) > 0 {
-		for _, other := range links {
-			require(other == bot, 403, "只能修改自己的项目关系")
-		}
-		fail(409, "PROJECT_RELATION_CONFIRMATION_REQUIRED: 请由主人在工作台确认加入或离开项目。")
-	}
-
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
 		recheckWorkspaceTurn(ctx, t)
@@ -85,20 +59,34 @@ func (a *app) updateProjectTool(ctx context.Context, p actor, bot string, i inpu
 			a.appendProjectContextNote(ctx, t, p.UserID, key, i.raw("context_note"))
 			delete(i, "context_note")
 		}
-		if _, ok := i["relation_description"]; ok {
-			column := "project_id"
-			if group {
-				column = "group_id"
-			}
-			require(exists(ctx, t, "SELECT 1 FROM project_bots WHERE user_id=$1 AND "+column+"=$2 AND bot_id=$3", p.UserID, key, bot), 400, "current Pai relationship required")
-			i["member_relations"] = relationPayload([]memberRelation{{BotID: bot, RelationDescription: relationDescription(i.raw("relation_description"))}})
-		}
 		a.updateProjectEntity(ctx, t, p, key, group, i)
 	})
 	if group {
 		return a.sourceMask(ctx, a.db, p.UserID).json(one(ctx, a.db, groupSelect+" AND g.id=$2", p.UserID, key))
 	}
 	return a.sourceMask(ctx, a.db, p.UserID).json(one(ctx, a.db, projectSelect+" AND x.id=$2", p.UserID, key))
+}
+
+// The account lock serializes this read/merge with normal project edits.
+// Preserve the existing Markdown and avoid duplicate location paragraphs.
+func (a *app) appendProjectContextNote(ctx context.Context, t *sql.Tx, user, project, proposed string) {
+	note := strings.TrimSpace(proposed)
+	if note == "" {
+		return
+	}
+	a.checkProjectText(ctx, t, user, proposed)
+	var current string
+	must(t.QueryRowContext(ctx, "SELECT context_note FROM projects WHERE user_id=$1 AND id=$2", user, project).Scan(&current))
+	if strings.Contains(strings.TrimSpace(current), note) {
+		return
+	}
+	merged := proposed
+	if strings.TrimSpace(current) != "" {
+		merged = strings.TrimRight(current, "\r\n") + "\n\n" + note
+	}
+	a.checkSourceText(ctx, t, user, merged)
+	require(len(merged) <= 1<<20, 400, "shared context too long")
+	exec(ctx, t, "UPDATE projects SET context_note=$3 WHERE user_id=$1 AND id=$2", user, project, merged)
 }
 
 func (a *app) lookupBoundProject(ctx context.Context, q querier, p actor, project, query, code string) json.RawMessage {

@@ -1,7 +1,6 @@
 import { ellaAvatarId, mascotAvatars } from "./avatars";
 import { previewGithub } from "./deviceTools";
 import { previewAgentProbes } from "./agentModels";
-import { defaultCloudQuotaBytes } from "./cloudStorage";
 import type { PreviewWorkspace } from "./previewAttachments";
 import { defaultScheduleLimits, type AgentQuota, type Message, type ProjectActiveTask, type RecommendedSkill, type ScheduledTask, type Session, type WorkerDecisionCard } from "./models";
 import { sha256 } from "@noble/hashes/sha256";
@@ -9,7 +8,7 @@ import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils";
 import { emptySession } from "./sessions";
 const gib = (n:number) => n * 1024 ** 3;
 const resetIn = (hours:number) => new Date(Date.now()+hours*60*60*1000).toISOString();
-const agyQuota = (scope:"shared"|"user"):AgentQuota => ({scope,windows:[
+const agyQuota = ():AgentQuota => ({scope:"user",windows:[
   {group:"Gemini Models",name:"7天窗口",used_percent:11,resets_at:resetIn(6*24+8)},
   {group:"Gemini Models",name:"5小时窗口",used_percent:4,resets_at:resetIn(3+25/60)},
   {group:"Claude and GPT models",name:"7天窗口",used_percent:0,resets_at:resetIn(6*24+6)},
@@ -150,7 +149,7 @@ function releaseTask(lang: "zh" | "en"): ProjectActiveTask {
   const zh = lang === "zh";
   return {
     worker_id: "worker-web", project_id: "project-web", project_code: "P-003", project_name: "PaiCo Web",
-    bot_id: "bot-orange", bot_name: developerName(lang), node_id: "node-cloud", node_name: zh ? "云电脑" : "Cloud Computer",
+    bot_id: "bot-orange", bot_name: developerName(lang), node_id: "node-mac", node_name: "MacBook Pro",
     session_id: "session-launch", session_title: "派派协作 MVP 产品计划", status: "running",
     title: zh ? "梳理前端工作台结构" : "Review the workspace layout",
     description: zh ? "整理各页面的导航与交互。" : "Review navigation and interactions across pages.",
@@ -169,7 +168,7 @@ function directedMessages(lang: "zh" | "en", status: "queued" | "sent"): Message
   ];
 }
 export const previewSeed = (lang: "zh" | "en" = "zh"): PreviewWorkspace => ({
-  default_upload_node_id: "cloud",
+  default_upload_node_id: null,
   account: {
     user_id: "user-owner",
     name: developerName(lang),
@@ -245,7 +244,7 @@ export const previewSeed = (lang: "zh" | "en" = "zh"): PreviewWorkspace => ({
           message_id: "m2",
           role: "assistant",
           content:
-            "好的，我先按 **云端、设备、客户端** 三条主线拆解一期范围。\n\n### 一期交付重点\n\n- **云端大脑**：统一派派、Skill 与项目权限，云电脑可连接外部智能体。\n- **设备**：接入本机 Agent，按项目关联设备执行。\n- **多端体验**：Web 与桌面端共享界面，手机随时确认任务。\n\n请先确认一期范围，我会据此细化开发计划。",
+            "好的，我先按 **服务端、设备、客户端** 三条主线拆解一期范围。\n\n### 一期交付重点\n\n- **服务端**：统一管理派派、技能与项目权限。\n- **设备**：接入本机 Agent，按项目关联设备执行。\n- **多端体验**：Web 与桌面端共享界面，手机随时确认任务。\n\n请先确认一期范围，我会据此细化开发计划。",
           thinking:
             "先以已确认的产品边界为准，按独立模块拆解。交互设计需要负责人确认后再推进。",
           question_card:{kind:"item-decision",task_id:"item-scope",activity_id:"m2",version:1,title:"确认一期交付范围",description:"是否按此范围推进？",
@@ -308,7 +307,7 @@ export const previewSeed = (lang: "zh" | "en" = "zh"): PreviewWorkspace => ({
       worker_id: "worker-web", session_id:"session-launch",
       bot_id: "bot-orange",
       title: "梳理前端工作台结构",
-      agent_id: "agent-cloud-codex",
+      agent_id: "agent-mac-codex",
       status: "running",
       progress: 65,
       detail: "正在整理页面模块与交互骨架",
@@ -320,7 +319,7 @@ export const previewSeed = (lang: "zh" | "en" = "zh"): PreviewWorkspace => ({
     })),
   ],
   groups: [{group_id:"group-search",code:"PG-001",name:"发布项目组",description:"发布协作记录",project_ids:[],
-    created_at:"2026-12-03T10:00:00Z",updated_at:"2026-12-05T10:00:00Z",direct_bot_ids:["bot-orange"],bot_ids:["bot-orange"],
+    created_at:"2026-12-03T10:00:00Z",updated_at:"2026-12-05T10:00:00Z",
     context_note:"😀飞书 Release：发布记录与共享档案。"}],
   avatar_pool:[...mascotAvatars,ellaAvatarId].map(id=>({id,file_id:"",filename:"",protected:true,...(id===ellaAvatarId?{exclusive_to:"ella"}:{})})),
   projects: [
@@ -329,20 +328,17 @@ export const previewSeed = (lang: "zh" | "en" = "zh"): PreviewWorkspace => ({
       name: "PaiCo Web",
       active_tasks: [releaseTask(lang)],
       description: "派派协作统一 Web、PWA 与 Electron 客户端。",
-      bot_ids: ["bot-web-manager","bot-orange"],
     },
     {
       project_id: "project-server",code:"P-002",created_at:"2026-12-04T10:00:00Z",
       name: "PaiCo Server",
-      description: "Go 云端大脑与业务服务。",
-      bot_ids: ["bot-server"],
+      description: "Go 工作台与业务服务。",
     },
     {
       project_id: "project-notes",code:"P-001",created_at:"2026-12-03T10:00:00Z",
       name: "个人知识库",
       description: "日常文档与研究资料。",
       context_note: "😀飞书 Release 12小时：共享档案记录了验收清单与发布计划。",
-      bot_ids: ["bot-notes-manager","bot-research"],
     },
   ],
   skills: [
@@ -372,27 +368,17 @@ export const previewSeed = (lang: "zh" | "en" = "zh"): PreviewWorkspace => ({
     {
       node_id: "node-cloud",
       tools:[previewGithub("logged_in")],
-      cloud_storage: {bot_used_bytes:120*1024**2,worker_used_bytes:860*1024**2,free_bytes:defaultCloudQuotaBytes-980*1024**2,used_bytes:980*1024**2,quota_bytes:defaultCloudQuotaBytes},
-      storage_used_bytes: 980*1024**2,
-      storage_quota_bytes: defaultCloudQuotaBytes,
       name: "云电脑",
       alias: "",
       type: "cloud",
       device_type: "cloud",
       metrics: {scope:"shared",cpu_percent:18,disk_used_bytes:gib(86),disk_total_bytes:gib(117)},
-      supports_agents: true,
+      supports_agents: false,
       supports_file_transfer: false,
       supports_terminal: false,
       supports_remote_desktop: false,
       online: true,
-      agent_probes:previewAgentProbes.filter(p=>p.engine==="agy").map(p=>({
-        ...p, models:p.models?.map(m=>({...m,name:m.id==="agy/standard"?"Gemini 4 Neon":"Fast"})),
-      })),
-      default_worker_engine: "codex",
-      agents: [
-        { agent_id: "agent-cloud-codex", kind: "codex", enabled: true, name:"Codex", auth_status:"authenticated", ready:true, quota:{scope:"shared",windows:[{name:"7天窗口",used_percent:10,resets_at:resetIn(120)}]} },
-        { agent_id: "agent-cloud-agy", kind: "agy", name:"Agy", enabled:true, ready:true, runnable:true, auth_status:"authenticated", quota:agyQuota("shared") },
-      ],
+      agents: [],
     },
     {
       node_id: "node-mac",
@@ -414,7 +400,7 @@ export const previewSeed = (lang: "zh" | "en" = "zh"): PreviewWorkspace => ({
       default_worker_engine: "codex",
       agents: [
         { agent_id: "agent-mac-codex", kind: "codex", enabled: true, model:"gpt-6.2-sol",thinking:"xhigh",quota:{scope:"user",windows:[{name:"5小时窗口",used_percent:22,resets_at:resetIn(3+20/60)},{name:"7天窗口",used_percent:54,resets_at:resetIn(4*24+17)}]} },
-        { agent_id: "agent-mac-agy", kind: "agy", enabled: true, quota:agyQuota("user") },
+        { agent_id: "agent-mac-agy", kind: "agy", enabled: true, quota:agyQuota() },
       ],
     },
     {

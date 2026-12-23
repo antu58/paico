@@ -77,6 +77,7 @@ test('validates path scope, type, existence and node before reveal', t => {
 test('real Electron bridge inspects browser-backed Files and fences reveal and picker IPC', async () => {
   const { userData: profile, cleanup } = resolveDesktopTestUserData();
   const preview = createServer((_request, response) => {
+    if (_request.url==="/api/me")return response.end(JSON.stringify({user_id:"a".repeat(32)}));
     response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
     response.end('<!doctype html><title>Chat file bridge fixture</title>');
   });

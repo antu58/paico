@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import mapping from "../../../../packages/soft-avatars/legacy-mapping.json";
-import { avatarImage, canonicalAvatarId, isFlatAvatarFile, mascotAvatars, unusedAvatar } from "./avatars";
+import { avatarImage, canonicalAvatarId, isFlatAvatarFile, jellyImage, transparentScale, mascotAvatars, unusedAvatar } from "./avatars";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -22,7 +22,8 @@ describe("avatar filename cache", () => {
         JSON.stringify({ token: "fixture", expiresAt: Date.now() + 100000 }),
       removeItem: () => {},
     });
-    let bytes = readFileSync(new URL("../../../../packages/soft-avatars/avatars-512/07-flutter.png", import.meta.url));
+    // Exercise the large-file cache path even as the bundled artwork shrinks.
+    let bytes = Buffer.concat([readFileSync(new URL("../../../../packages/soft-avatars/avatars-512/07-flutter.png", import.meta.url)), Buffer.alloc(65536)]);
     let type = "image/png";
     let filename = "flutter-" + createHash("sha256").update(bytes).digest("hex") + ".png";
     expect(bytes.length).toBeGreaterThan(65536);
@@ -89,10 +90,28 @@ describe("local avatar catalogue", () => {
     expect(avatarImage("mascot:H1")).toContain("flat-avatars/png-256/18-cat.png");
     expect(avatarImage("mascot:H1", true)).toContain("flat-avatars/png-512/18-cat.png");
     const flatHash = createHash("sha256").update(readFileSync(new URL("../../../../packages/flat-avatars/png-256/01-cloudlet.png", import.meta.url))).digest("hex");
-    const oldHash = createHash("sha256").update(readFileSync(new URL("../../../../packages/soft-avatars/avatars/01-cloudlet.png", import.meta.url))).digest("hex");
+    const oldHash = createHash("sha256").update("previous-artwork").digest("hex");
     expect(isFlatAvatarFile("mascot:A1", "cloudlet-" + flatHash + ".png")).toBe(true);
     expect(isFlatAvatarFile("mascot:A1", "cloudlet-" + oldHash + ".png")).toBe(false);
     expect(unusedAvatar(["mascot:A1"])).toBe("mascot:product");
-    expect(unusedAvatar(mascotAvatars)).toBe("mascot:cloudlet");
+    expect(unusedAvatar(mascotAvatars)).toBe(mascotAvatars[0]);
   });
+});
+
+it("only accepts bounded 128px jelly snapshots with valid camera and reserved color", () => {
+  const png = "iVBORw0KGgoAAAANSUhEUgAAAIAAAACA" + "A".repeat(80);
+  const value = "jelly:1:6068DE:8:-3300:-1600:" + png;
+  expect(transparentScale(value)).toBe(1.18);
+  expect(transparentScale("mascot:D1")).toBe(1.18);
+  expect(transparentScale("mascot:H1")).toBe(1.12);
+  expect(transparentScale(value.replace(":8:", ":1:"))).toBe(1.12);
+  expect(jellyImage(value, true)).toBe("data:image/png;base64," + png);
+  expect(jellyImage(value)).toBeUndefined();
+  expect(jellyImage(value.replace("6068DE","F3892E"))).toBeTruthy();
+  for (const bad of [value+"A", value+"A".repeat(49152), value.replace(":8:",":9:"),
+    value.replace("-3300","18001"), value.replace("-1600","-9001"), value.replace("IAAAACA","EAAAABA"),
+    value.replace("6068DE","6068de"), "jelly:1:FFFFFF:0:0:0:https://example.invalid"]) {
+    expect(jellyImage(bad,true)).toBeUndefined();
+  }
+  expect(unusedAvatar([...mascotAvatars.filter(id=>id!=="mascot:cloudlet"),value])).toBe("mascot:cloudlet");
 });

@@ -1,157 +1,11 @@
 package main
 
 import (
-	"bufio"
-	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
-	"io"
+	"log"
 	"net/http"
-	"strings"
-	"time"
 )
-
-func (a *app) runtimeRequest(ctx context.Context, path string, payload any, streams ...*liveChatStream) (json.RawMessage, error) {
-	if a.runtimeURL == "" {
-		return nil, fmt.Errorf("runtime not configured")
-	}
-	if data, ok := payload.(map[string]any); ok && path != "/chat/abort" && a.db != nil {
-		if user, _ := data["user_id"].(string); user != "" {
-			var cancel context.CancelFunc
-			ctx, cancel = context.WithCancel(ctx)
-			handle := &runtimeRequestHandle{cancel}
-			a.runtimeRequests.Store(handle, user)
-			defer a.runtimeRequests.Delete(handle)
-			defer cancel()
-			// Register first so deletion either cancels us or is visible here.
-			var active bool
-			if err := a.db.QueryRowContext(ctx, "SELECT deleted_at IS NULL FROM users WHERE id=$1", user).Scan(&active); err != nil || !active {
-				return nil, sessionUnavailable
-			}
-		}
-	}
-	b, err := json.Marshal(payload)
-	if err != nil {
-		return nil, err
-	}
-	req, err := http.NewRequestWithContext(ctx, "POST", strings.TrimRight(a.runtimeURL, "/")+path, bytes.NewReader(b))
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Authorization", "Bearer "+a.runtimeSecret)
-	var model *modelLease
-	if data, ok := payload.(map[string]any); ok && data["engine"] == "pi" && path != "/chat/abort" {
-		model = &modelLease{User: providerPool, Account: data["account_id"].(string), Binding: data["account_binding"].(string), Model: data["model"].(string)}
-		lease := a.issueModelLease(model)
-		defer a.modelLeases.Delete(lease)
-		req.Header.Set("X-Model-Lease", lease)
-	}
-	req.Header.Set("Content-Type", "application/json")
-	var stream *liveChatStream
-	if len(streams) > 0 {
-		stream = streams[0]
-	}
-	if stream != nil {
-		req.Header.Set("Accept", "application/x-ndjson")
-	}
-	client := &http.Client{Timeout: 10 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	resp, err := client.Do(req)
-	if err != nil {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		if e, ok := err.(interface{ Timeout() bool }); ok && e.Timeout() {
-			return nil, modelTimeout
-		}
-		return nil, runtimeUnavailable
-	}
-	defer resp.Body.Close()
-	status := resp.StatusCode
-	var body []byte
-	if stream != nil && status == http.StatusOK && strings.HasPrefix(resp.Header.Get("Content-Type"), "application/x-ndjson") {
-		status, body, err = readRuntimeChatStream(resp.Body, stream)
-	} else {
-		// A runtime deployed before this feature still returns authoritative
-		// JSON. No fabricated intermediate text is emitted.
-		body, err = io.ReadAll(io.LimitReader(resp.Body, 2<<20))
-	}
-	if err != nil {
-		return nil, err
-	}
-	if status < 200 || status >= 300 {
-		if status == http.StatusRequestEntityTooLarge {
-			var detail struct {
-				Code string `json:"code"`
-				cloudStorage
-			}
-			if json.Unmarshal(body, &detail) == nil && detail.Code == quotaExceededCode {
-				return nil, quotaExceeded{detail.cloudStorage}
-			}
-		}
-		return nil, runtimeFailure(status, body)
-	}
-	if !json.Valid(body) {
-		return nil, fmt.Errorf("invalid runtime response")
-	}
-	if model != nil {
-		a.captureCodexQuota(model, body)
-	}
-	return body, nil
-}
-
-// The internal runtime may emit one NDJSON object per CLI text update.
-// A final frame is mandatory; partial content must never become a persisted
-// reply if the runtime connection ends unexpectedly.
-func readRuntimeChatStream(r io.Reader, stream *liveChatStream) (int, []byte, error) {
-	scanner := bufio.NewScanner(r)
-	scanner.Buffer(make([]byte, 16<<10), chatStreamMax+4096)
-	for scanner.Scan() {
-		var frame struct {
-			Type   string          `json:"type"`
-			Delta  string          `json:"delta"`
-			Text   string          `json:"text"`
-			Status int             `json:"status"`
-			Body   json.RawMessage `json:"body"`
-		}
-		if err := json.Unmarshal(scanner.Bytes(), &frame); err != nil {
-			return 0, nil, fmt.Errorf("invalid runtime stream record")
-		}
-		switch frame.Type {
-		case "delta":
-			stream.append(frame.Delta, false)
-		case "snapshot":
-			stream.append(frame.Text, true)
-		case "result":
-			if json.Valid(frame.Body) && len(frame.Body) <= chatStreamMax {
-				// Preflight returns plain JSON. Never replay after a stream.
-				var reply chatModelReply
-				if json.Unmarshal(frame.Body, &reply) != nil || reply.NeedFull || reply.NeedHandoff {
-					return 0, nil, fmt.Errorf("unexpected runtime stream result")
-				}
-				return http.StatusOK, frame.Body, nil
-			}
-			return 0, nil, fmt.Errorf("invalid runtime result record")
-		case "error":
-			if frame.Status >= 400 && frame.Status <= 599 && json.Valid(frame.Body) {
-				return frame.Status, frame.Body, nil
-			}
-			return 0, nil, fmt.Errorf("invalid runtime error record")
-		default:
-			return 0, nil, fmt.Errorf("unexpected runtime stream record")
-		}
-	}
-	if err := scanner.Err(); err != nil {
-		return 0, nil, err
-	}
-	return 0, nil, fmt.Errorf("runtime stream ended without a result")
-}
-func truncate(s string, n int) string {
-	if len(s) > n {
-		return strings.ToValidUTF8(s[:n], "�")
-	}
-	return s
-}
 
 // Snapshot discovery facts for the grant. Live resource checks still run on callbacks.
 func runtimeToolHints(ctx context.Context, t querier, payload map[string]any, user, bot, session, turn string) {
@@ -162,19 +16,13 @@ func runtimeToolHints(ctx context.Context, t querier, payload map[string]any, us
 	payload["has_connectors"], payload["has_received_collaborations"] = connectors, received
 }
 
-func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
-	token, hasBearer := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-	require(hasBearer && len(token) == 64, 401, "invalid callback capability")
-	a.callsMu.Lock()
-	call, ok := a.calls[token]
-	a.callsMu.Unlock()
-	require(ok && call.Until.After(time.Now()), 401, "invalid callback capability")
-	a.handleTool(w, r, call, token, readInput(w, r), r.PathValue("tool"))
-}
 func (a *app) handleTool(w http.ResponseWriter, r *http.Request, call callContext, token string, i input, tool string) {
 	require(call.RootOrigin != originWebhook || call.IngressID != "", 403, "webhook admission required")
 	p, ctx, bot := call.Actor, r.Context(), call.Bot
 	taskResult := func(status int, v any) {
+		if action := hostActions[tool]; action != "" {
+			log.Printf("event=workspace_tool turn_id=%s action=%s status=%d", call.Turn, action, status)
+		}
 		if mask := a.sourceMask(ctx, a.db, p.UserID); mask != nil {
 			v = mask.json(mustJSON(v))
 		}
@@ -207,6 +55,9 @@ func (a *app) handleTool(w http.ResponseWriter, r *http.Request, call callContex
 		a.protectSecretSource(ctx, call, "", token, hint)
 		jsonOut(w, 200, map[string]any{})
 		return
+	}
+	if action := hostActions[tool]; action != "" {
+		i, tool = input{"action": jsonString(action), "input": mustJSON(i)}, "use_action"
 	}
 	modelAction := tool == "use_action"
 	envelope := i
@@ -245,7 +96,7 @@ func (a *app) handleTool(w http.ResponseWriter, r *http.Request, call callContex
 		i["task_id"] = mustJSON(call.SourceTaskID)
 	}
 	switch tool {
-	case "send_to_bot", "dispatch_worker", "run_on_node", "create_project_task", "ask_project_task", "export_secret_card", "create_pai", "reference_files", "publish_artifact", "propose_transfer", "trigger_update":
+	case "send_to_bot", "dispatch_worker", "run_on_node", "create_project_task", "ask_project_task", "export_secret_card", "create_skill", "create_mcp_server", "create_pai", "reference_files", "publish_artifact", "propose_transfer", "trigger_update":
 		name := tool
 		if name == "run_on_node" {
 			name = "dispatch_worker"
@@ -277,6 +128,14 @@ func (a *app) handleTool(w http.ResponseWriter, r *http.Request, call callContex
 	case "create_pai":
 		require(modelAction, 403, "use_action required")
 		taskResult(201, a.createPaiTool(ctx, call, envelope, i, token, r))
+		return
+	case "list_skills", "list_recommended_skills", "install_recommended_skill", "create_skill", "update_skill", "mount_skill", "unmount_skill":
+		status, result := a.skillAction(ctx, call, tool, i)
+		taskResult(status, result)
+		return
+	case "list_mcp_servers", "create_mcp_server", "update_mcp_server", "delete_mcp_server":
+		status, result := a.mcpServerAction(ctx, call, tool, i)
+		taskResult(status, result)
 		return
 	case "list_mcp_actions":
 		jsonOut(w, 200, a.findMCPActions(ctx, p.UserID, i))
@@ -376,14 +235,14 @@ func (a *app) handleTool(w http.ResponseWriter, r *http.Request, call callContex
 	case "lookup_projects", "create_project", "update_project":
 		switch tool {
 		case "lookup_projects":
-			jsonOut(w, 200, a.lookupProjects(ctx, a.db, p, i.str("query"), i.str("code"), bot))
+			jsonOut(w, 200, a.lookupProjects(ctx, a.db, p, i.str("query"), i.str("code")))
 		case "create_project":
-			jsonOut(w, 201, a.createProjectTool(ctx, p, bot, i))
+			jsonOut(w, 201, a.createProjectTool(ctx, p, i))
 		case "update_project":
 			if pass.mode == "continuation" {
-				scheduleFields(i, "code", "project_id", "description", "context_note", "append_context_note", "relation_description")
+				scheduleFields(i, "code", "project_id", "description", "context_note", "append_context_note")
 			}
-			jsonOut(w, 200, a.updateProjectTool(ctx, p, bot, i))
+			jsonOut(w, 200, a.updateProjectTool(ctx, p, i))
 		}
 	case "lookup_bots":
 		if call.IngressID != "" {
@@ -391,7 +250,7 @@ func (a *app) handleTool(w http.ResponseWriter, r *http.Request, call callContex
     AND strpos(lower(name),lower($3))>0 AND strpos(lower(summary),lower($4))>0 ORDER BY name,id`, p.UserID, bot, i.str("query"), i.str("role"))})
 			return
 		}
-		jsonOut(w, 200, a.lookupBots(ctx, a.db, p, bot, i.str("query"), i.str("role"), i.str("scope")))
+		jsonOut(w, 200, a.lookupBots(ctx, a.db, p, bot, i.str("query"), i.str("role")))
 	case "save_secret", "export_secret_card":
 		require(modelAction, 403, "use_action required")
 		a.secretAction(ctx, w, call, tool, i)
@@ -408,7 +267,7 @@ func (a *app) handleTool(w http.ResponseWriter, r *http.Request, call callContex
 			defer modelDispatchError(w)
 		}
 		var replayed bool
-		job := a.dispatch(ctx, p, bot, i, call.Permission, call.Project, dispatchOrigin{Session: call.Session, Turn: call.Turn, historyAudience: call.historyAudience, handoff: call.handoff, replayed: &replayed})
+		job := a.dispatch(ctx, p, bot, i, call.Permission, call.Project, dispatchOrigin{Session: call.Session, Turn: call.Turn, historyAudience: call.historyAudience, replayed: &replayed})
 		if modelAction || call.IngressID != "" {
 			var state, summary string
 			var wake bool

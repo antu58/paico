@@ -43,12 +43,10 @@ func (a *app) createPaiTool(ctx context.Context, call callContext, envelope, i i
 			key = saved
 		} else {
 			a.checkPaiText(ctx, t, p.UserID, token, i.str("name"), i.str("summary"), i.raw("persona"), i.str("role_type"))
-			project := taskProjectID(ctx, t, p.UserID, i)
-
 			requireWorkspaceTurn(ctx, t, call)
 			current, code := a.prepareTarget(ctx, t, p, node)
 			require(code == "" && current == target, 409, "host changed")
-			a.insertBot(ctx, t, p, key, project, i, node)
+			a.insertBot(ctx, t, p, key, i, node)
 
 			receipt.save(ctx, t, key)
 		}

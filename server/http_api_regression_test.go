@@ -77,7 +77,7 @@ func TestDeletedAccountFencesBackgroundWork(t *testing.T) {
 	if inbound() != 202 {
 		t.Fatal("active webhook admission failed")
 	}
-	for _, path := range []string{"/internal/cloud-node/users", "/internal/v1/authorization/check", "/internal/tools/dispatch_worker"} {
+	for _, path := range []string{"/internal/cloud-node/users", "/internal/tools/dispatch_worker"} {
 		w := httptest.NewRecorder()
 		a.handler().ServeHTTP(w, httptest.NewRequest("GET", path, nil))
 		if w.Code != 404 {

@@ -88,7 +88,7 @@ func TestAgyUnifiedFastProbeAndEvents1531(t *testing.T) {
 	writeAgentFixture(t, home, "agy", "#!/bin/sh\necho 'gemini-test'\n", 0700)
 	writeAgentFixture(t, home, agyUnified, "synthetic-first", 0600)
 	writeAgentFixture(t, home, agySession, "", 0600)
-	p := probeAgent(context.Background(), nil, "agy", false, true)
+	p := probeAgentWithCache(context.Background(), nil, "agy", false, true, nil)
 	if !p.Found || !p.Available {
 		t.Fatal("cold probe missed unified pair")
 	}
@@ -98,7 +98,7 @@ func TestAgyUnifiedFastProbeAndEvents1531(t *testing.T) {
 		t.Fatal("cache survived rotation")
 	}
 	writeAgentFixture(t, home, agySession, "x", 0600)
-	if probeAgent(context.Background(), nil, "agy", false, false).Available {
+	if probeAgentWithCache(context.Background(), nil, "agy", false, false, nil).Available {
 		t.Fatal("models overrode invalid pair")
 	}
 	for _, denied := range []string{`{"command":true}`, `["command"]`} {

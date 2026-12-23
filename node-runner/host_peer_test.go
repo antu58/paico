@@ -13,10 +13,10 @@ import (
 	"time"
 )
 
-// Started only by TestHostWorkerRevoke. Use the real connection, managed
+// Started by isolated Core tests. Use the real connection, managed
 // package resolution, host process, Worker queue and local revocation hook.
 func TestHostPeer(t *testing.T) {
-	var peer struct{ URL, User, Root, Engine string }
+	var peer struct{ URL, User, Root, Engine, State string }
 	if json.Unmarshal([]byte(os.Getenv("PAICO_SYNTHETIC_HOST")), &peer) != nil {
 		t.Skip("requires isolated Core")
 	}
@@ -36,6 +36,26 @@ func TestHostPeer(t *testing.T) {
 	t.Setenv("PATH", filepath.Join(home, "bin"))
 	ctx, cancel := context.WithTimeout(t.Context(), 70*time.Second)
 	defer cancel()
+	if peer.State != "" {
+		box := newToolbox(peer.State)
+		c := config{Server: peer.URL, UserID: peer.User, NodeID: "desk", DeviceType: "desktop", Name: "desk", StateDir: peer.State, HostNode: node, HostModule: module, toolbox: box}
+		grantFixture(t, &c, peer.Root)
+		writeManagedFixture(t, box, "codex", `#!/bin/sh
+case "$1" in
+ --version) echo 0.179.0;;
+ login) echo 'Logged in using ChatGPT';;
+ exec)
+  parent=${PWD%/*}
+  echo updated > "${parent##*/}"
+  while [ ! -f ../release ]; do /bin/sleep 0.02; done
+  echo '{"type":"item.completed","item":{"type":"agent_message","text":"done"}}'
+  echo '{"type":"turn.completed","usage":{"input_tokens":30,"output_tokens":6}}';;
+ *) exit 42;;
+esac
+`)
+		_ = connectWithTokens(ctx, c, newTokenSource("synthetic"), &nodeTelemetry{}, idleLoad)
+		return
+	}
 	var wg sync.WaitGroup
 	for _, name := range []string{"H1", "E2"} {
 		state := t.TempDir()
@@ -49,9 +69,11 @@ func TestHostPeer(t *testing.T) {
 			grantFixture(t, &c, peer.Root)
 			tokens.local = c
 			tokens.maintenance = &desktopCacheMaintenance{stateDir: state}
+			// The Worker writes into a private copy. Signal revocation outside the grant.
+			marker := managedEngine("claude", filepath.Join(box.root, "claude", "v-1")).Executable + ".started"
 			wg.Go(func() {
 				for ctx.Err() == nil {
-					if _, e := os.Stat(filepath.Join(peer.Root, "started")); e == nil {
+					if _, e := os.Stat(marker); e == nil {
 						tokens.handleFolders(folderRequest{ID: strings.Repeat("e", 32), Action: "remove", Paths: []string{peer.Root}})
 						return
 					}
@@ -122,12 +144,12 @@ case "$1" in
 `+string(reply)+`
 JSON
     fi;;
-  *) echo started >started; /bin/sleep 45;;
+  *) echo started >started; : >"$0.started"; /bin/sleep 45;;
  esac;;
 esac
 `)
 		}
-		wg.Go(func() { defer cancel(); _ = connectWithTokens(ctx, c, tokens, &nodeTelemetry{}) })
+		wg.Go(func() { defer cancel(); _ = connectWithTokens(ctx, c, tokens, &nodeTelemetry{}, idleLoad) })
 	}
 	wg.Wait()
 }

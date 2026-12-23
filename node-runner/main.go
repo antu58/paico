@@ -59,6 +59,7 @@ type config struct {
 	NodeID              string            `json:"node_id"`
 	Name                string            `json:"name"`
 	StateDir            string            `json:"state_dir"`
+	MaxWorkLoadPercent  *int              `json:"max_work_load_percent,omitempty"`
 	AllowedRepos        []string          `json:"allowed_repos"`
 	Engines             map[string]engine `json:"engines"`
 	DeviceType          string            `json:"device_type,omitempty"`
@@ -110,11 +111,7 @@ func parseConfig(path string) (config, error) {
 	// Legacy allowed_repos whitelist is retired; tolerate it in old config files
 	// without blocking startup on stale or unmounted entries.
 	c.AllowedRepos = nil
-	data := c.StateDir
-	if c.DeviceType == "desktop" && filepath.Base(filepath.Dir(data)) == "node-state" {
-		data = filepath.Dir(filepath.Dir(data))
-	}
-	c.toolbox = newToolbox(data)
+	c.toolbox = newToolbox(c.desktopData())
 	for name, e := range c.Engines {
 		if !slices.Contains(externalEngines, name) {
 			return c, fmt.Errorf("unsupported engine %s", name)
@@ -140,6 +137,17 @@ func parseConfig(path string) (config, error) {
 	err = c.loadFolders()
 	return c, err
 }
+func (c config) desktopData() string {
+	if c.DeviceType != "desktop" || filepath.Base(filepath.Dir(c.StateDir)) != "node-state" {
+		return c.StateDir
+	}
+	data := filepath.Dir(filepath.Dir(c.StateDir))
+	if validHash.MatchString(filepath.Base(data)) && filepath.Base(filepath.Dir(data)) == "accounts" {
+		return filepath.Dir(filepath.Dir(data))
+	}
+	return data
+}
+
 func inside(root, path string) bool {
 	rel, err := filepath.Rel(root, path)
 	return err == nil && (rel == "." || (!strings.HasPrefix(rel, ".."+string(filepath.Separator)) && rel != ".."))
@@ -537,10 +545,6 @@ func safeEnv() []string {
 	return env
 }
 
-func arguments(j protocol.Job, e engine, skills []string, discovery ...modelDiscovery) []string {
-	return executionArguments(j, e, skills, nil, discovery...)
-}
-
 func cloudSkillBinding(index int) string { return "SKIFF_TASK_SKILL_" + strconv.Itoa(index+1) }
 
 func codexArguments(j protocol.Job, prompt string, policy ...string) []string {
@@ -669,6 +673,7 @@ func executionArguments(j protocol.Job, e engine, skills []string, paths *cloudP
 }
 
 type connection struct {
+	starts       *sync.Map
 	generation   string
 	secretKey    *ecdh.PrivateKey
 	liveProgress liveProgressStore
@@ -678,17 +683,25 @@ type connection struct {
 	*host.Connection
 }
 
-func (c *connection) send(m protocol.Message) error { return c.Send(m) }
-
-func (c *connection) startWorker(id string) error { return c.StartWorker(id, "", "") }
-
 func (c *connection) finishWorker(id, status, summary string) {
 	c.finishWorkerReport(id, status, summary, nil, nil)
 }
 
-func (c *connection) finishWorkerReport(id, status, summary string, report *reportSpool, failure *protocol.WorkerFailure) {
+func (c *connection) finishWorkerReport(id, status, summary string, report *reportSpool, failure *protocol.WorkerFailure, meta ...workspaceReceipt) {
 	frame := protocol.Message{WorkerID: id, Status: status, Log: summary, Failure: failure}
-	if report != nil && status != "canceled" {
+	if len(meta) != 0 && meta[0].Mode != "" {
+		frame.Payload, _ = json.Marshal(meta[0])
+	}
+	// Core normalizes failed summaries. Also attach the redacted conflict
+	// list as a regular report so the owner can inspect every path.
+	if status == "failed" && len(meta) != 0 && len(meta[0].Conflicts) > 0 {
+		text := meta[0].reason()
+		frame.ReportUnavailable = c.SendReport(&frame, strings.NewReader(text), int64(len(text))) != nil
+		if len(frame.Payload) > protocol.MaxReportChunkBytes {
+			meta[0].Conflicts = nil
+			frame.Payload, _ = json.Marshal(meta[0])
+		}
+	} else if report != nil && status != "canceled" {
 		if report.err == nil {
 			report.err = c.SendReport(&frame, report.section(0, report.size), report.size)
 		}
@@ -723,6 +736,7 @@ func taskDirectoryContext(c config, routerDir, approved, projectDir string) stri
 }
 
 const (
+	circuitBroken        = "执行器连续启动失败 3 次，任务已熔断 (circuit broken)"
 	retryWithCredentials = "请确认执行条件后重新提交，凭据不会保留"
 	failureModelQuestion = "model_question"
 	failurePermission    = "permission_diagnostic"
@@ -747,14 +761,26 @@ func workerFailureClass(ctx context.Context, reason string) string {
 	}
 }
 
-func runJob(ctx context.Context, c config, cache *cache, conn *connection, j protocol.Job) (question *protocol.WorkerQuestionPayload) {
-	conn.liveProgress.enqueue(j.ID, j.Engine, 1)
-	defer conn.liveProgress.remove(j.ID)
-	return runJobStarted(ctx, c, cache, conn, j, false, nil)
-}
 func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection, j protocol.Job, alreadyStarted bool, sealed *protocol.SecretBox) (question *protocol.WorkerQuestionPayload) {
 	if j.UserID != c.UserID || j.NodeID != c.NodeID || !validID.MatchString(j.ID) {
 		return
+	}
+	task := host.TaskKey(j)
+	// An interrupted runner cannot attest that its child exited. Do not
+	// reclaim that task by timeout or PID alone, even after a restart.
+	if c.shared == nil {
+		mark, err := privateStatePath(c.StateDir, filepath.Join(c.StateDir, "worker-active", hash([]byte(task))), true)
+		if err != nil {
+			conn.finishWorker(j.ID, "failed", "无法确认任务进程状态")
+			return
+		}
+		f, err := os.OpenFile(mark, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+		if err != nil {
+			conn.finishWorker(j.ID, "failed", "无法确认原任务进程已退出")
+			return
+		}
+		f.Close()
+		defer os.Remove(mark)
 	}
 	conn.liveProgress.phase(j.ID, "skills", "正在准备任务和技能")
 	started := time.Now()
@@ -775,14 +801,29 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 	var report *reportSpool
 	var failure *protocol.WorkerFailure
 	var workspace sharedWorkspace
+	var isolated *taskWorkspace
+	var receipt workspaceReceipt
+	failures := 0
+	if conn.starts != nil {
+		count, _ := conn.starts.Load(task)
+		failures, _ = count.(int)
+	}
 	paths := newCloudPathBoundary(c, workspace)
 	finish := func(status, reason string) bool {
 		terminal = true
 		// Revoking a grant stops the process, but is not a user cancellation.
 		if context.Cause(ctx) == grantRequired {
 			status, reason, report, failure = "failed", protocol.GrantRequired, nil, nil
+			receipt.Conflicts = nil
+			receipt.Evidence = ""
 		}
-		conn.finishWorkerReport(j.ID, status, protocol.BoundWorkerSummary(reason), report, failure)
+		if status == "failed" && failure != nil && (failure.Code == "agent_start_failed" || failure.Code == "agent_not_installed" || failure.Code == "agent_unhealthy") && failures < 3 && conn.starts != nil {
+			conn.starts.Store(task, failures+1)
+			if failures+1 >= 3 {
+				reason = circuitBroken
+			}
+		}
+		conn.finishWorkerReport(j.ID, status, protocol.BoundWorkerSummary(reason), report, failure, receipt)
 		return status == "succeeded"
 	}
 	failAs := func(category, reason string) {
@@ -800,6 +841,11 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 	failCode := func(code string, exit int) {
 		failure = protocol.ExecutionFailure(code, exit, false)
 		fail(failure.Reason)
+	}
+	if failures >= 3 {
+		failure = protocol.ExecutionFailure("agent_start_failed", 0, false)
+		fail(circuitBroken)
+		return
 	}
 	// A resumed native conversation could replay tool history without the
 	// one-shot matcher. Never publish or resume a credential-bearing session.
@@ -876,14 +922,14 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		return
 	}
 	if !alreadyStarted {
-		if err := conn.startWorker(j.ID); err != nil {
+		if err := conn.StartWorker(j.ID, "", ""); err != nil {
 			return
 		}
 	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Minute)
 	defer cancel()
 	if conn.progress {
-		_ = conn.send(protocol.Message{Type: "worker_progress", WorkerID: j.ID, Status: "skills"})
+		_ = conn.Send(protocol.Message{Type: "worker_progress", WorkerID: j.ID, Status: "skills"})
 	}
 	files, err := cache.holdWorkerSkills(ctx, j)
 	if err != nil {
@@ -903,8 +949,9 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		workspace, err = prepareSharedWorkspace(ctx, c, j.ID)
 		paths = newCloudPathBoundary(c, workspace, e.Executable)
 		approved = workspace.work
+		receipt.Mode = workspace.mode
 		if err == nil && box == nil {
-			defer os.RemoveAll(approved)
+			defer workspace.close()
 		}
 	} else {
 		approved, target, err = resolveTaskDir(c, routerDir, j)
@@ -1009,13 +1056,13 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		routerDir = approved
 	}
 	project := resolveNativeProject(c, routerDir, approved, j.Engine)
-	binding := ""
+	binding, generation := "", ""
 	if c.shared == nil {
 		binding = "empty"
 		if target == "" {
 			project.agyNew = j.Engine == "agy"
 		} else {
-			generation := c.grant(approved)
+			generation = c.grant(approved)
 			if generation == "" || c.grant(project.dir) != generation {
 				fail(grantRequired.Error())
 				return
@@ -1048,7 +1095,34 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 			}
 		}
 	}
-	promptJob.Task += taskDirectoryContext(c, routerDir, approved, project.dir)
+	launchDir, focus := project.dir, approved
+	if generation != "" {
+		lock := c.workspaceLock(generation)
+		if lock == nil {
+			fail(protocol.GrantRequired)
+			return
+		}
+		lock.RLock()
+		isolated, err = openTaskWorkspace(ctx, c, j.ID, project.dir, binding, resume)
+		lock.RUnlock()
+		if err != nil {
+			fail("无法创建安全的任务工作区")
+			return
+		}
+		defer func() {
+			if question == nil {
+				if e := isolated.close(); e != nil {
+					log.Printf("event=workspace_cleanup_failed worker_id=%s", j.ID)
+				}
+			}
+		}()
+		receipt.Mode = isolated.mode
+		launchDir = isolated.dir
+		rel, _ := filepath.Rel(project.dir, approved)
+		focus = filepath.Join(launchDir, rel)
+		promptJob.Task = strings.ReplaceAll(promptJob.Task, project.dir, launchDir)
+	}
+	promptJob.Task += taskDirectoryContext(c, routerDir, focus, launchDir)
 	var d modelDiscovery
 	if j.Engine == "agy" {
 		if c.shared != nil && j.AuthKind == "cli_login" {
@@ -1080,7 +1154,12 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		}
 	}
 	if j.Engine == "agy" {
-		args = project.agyArguments(args, promptJob.SessionRef)
+		launch := project
+		// A registered Agy project points back to the real directory.
+		if isolated != nil {
+			launch = nativeProject{dir: launchDir, agyNew: true}
+		}
+		args = launch.agyArguments(args, promptJob.SessionRef)
 	}
 	if box != nil && j.Engine == "agy" && promptJob.SessionRef != "" {
 		args = slices.Insert(args, len(args)-1, "--add-dir", containerWork)
@@ -1104,7 +1183,7 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 	}
 	defer clear(material)
 	if j.Engine == "agy" && c.shared == nil {
-		home, _ = os.UserHomeDir()
+		home = managedHome()
 		if _, err := readAgyProfile(home); err != nil {
 			fail("Agy 登录资料无效")
 			return
@@ -1130,7 +1209,7 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 	if box != nil {
 		cmd, err = box.command(ctx, c, promptJob, e.Executable, args, files, agentEnv, injection.items...)
 		if err != nil {
-			fail("云电脑执行环境启动失败")
+			failCode("agent_start_failed", 0)
 			return
 		}
 	} else {
@@ -1143,7 +1222,7 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 			cmd = exec.CommandContext(ctx, e.Executable, e.commandArgs(args)...)
 			configureProcess(cmd)
 		}
-		cmd.Dir = project.dir
+		cmd.Dir = launchDir
 		cmd.Env = agentEnv
 	}
 	if j.Engine == "pi" {
@@ -1158,7 +1237,7 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 	cmd.WaitDelay = 5 * time.Second
 	result.live = &progressObserver{injected: injection.matcher, store: &conn.liveProgress, id: j.ID, redact: result.redactCredentials, paths: paths}
 	if conn.progress {
-		result.firstOutput = func() { _ = conn.send(protocol.Message{Type: "worker_progress", WorkerID: j.ID, Status: "output"}) }
+		result.firstOutput = func() { _ = conn.Send(protocol.Message{Type: "worker_progress", WorkerID: j.ID, Status: "output"}) }
 	}
 	diagnostic := &workerDiagnostic{}
 	stdoutDiagnostic := &workerDiagnostic{}
@@ -1171,7 +1250,7 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		cmd.Stderr = &result.outcome
 	}
 	if conn.progress {
-		_ = conn.send(protocol.Message{Type: "worker_progress", WorkerID: j.ID, Status: "launch"})
+		_ = conn.Send(protocol.Message{Type: "worker_progress", WorkerID: j.ID, Status: "launch"})
 	}
 	conn.liveProgress.phase(j.ID, "launch", "正在启动执行器")
 	var authOut, authErr agyAuthWatch
@@ -1198,13 +1277,17 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		return
 	}
 	if c.shared == nil && target != "" {
-		generation := c.grant(approved)
-		if generation == "" || existingProjectDir(project.dir) != project.dir || existingProjectDir(target) != approved || project.binding(generation) != binding {
+		if c.grant(approved) != generation || existingProjectDir(project.dir) != project.dir || existingProjectDir(target) != approved || project.binding(generation) != binding {
 			fail(grantRequired.Error())
 			return
 		}
 	}
-	err, cleanupErr := injection.run(cmd, box, func() { conn.liveProgress.running(j.ID) })
+	err, cleanupErr := injection.run(cmd, box, func() {
+		if conn.starts != nil {
+			conn.starts.Delete(task)
+		}
+		conn.liveProgress.running(j.ID)
+	})
 	result.flush()
 	if c.shared == nil && target != "" && project.binding(c.grant(approved)) != binding {
 		fail(grantRequired.Error())
@@ -1212,7 +1295,7 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 	}
 	if conn.workerUsage {
 		if u := result.usage.snapshot(saved, len(j.ResumeHistory)); u != nil {
-			_ = conn.send(protocol.Message{Type: "worker_usage", WorkerID: j.ID, Usage: u})
+			_ = conn.Send(protocol.Message{Type: "worker_usage", WorkerID: j.ID, Usage: u})
 		}
 	}
 	if cleanupErr != nil {
@@ -1233,15 +1316,6 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		if box.uncertain || ctx.Err() != nil || box.transfer(c, true) != nil {
 			fail("云电脑任务已中断")
 			return
-		}
-	}
-	if c.shared != nil {
-		if e := workspace.publish(ctx, c, cache.bearer()); e != nil {
-			fail(storageReason(e))
-			return
-		}
-		if box != nil {
-			box.published = true
 		}
 	}
 	sessionRef := result.sessionRef
@@ -1270,10 +1344,21 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 					return nil
 				}
 			}
+			if err := workspace.suspend(ctx, c); err != nil {
+				fail(storageReason(err))
+				return nil
+			}
 			if err := c.publishWorker(ctx, cache.bearer(), []workerChange{{c.StateDir, sharedStateDir(c, j.ID)}}); err != nil {
 				fail(storageReason(err))
 				return nil
 			}
+		}
+		if isolated != nil {
+			if err := isolated.suspend(ctx, c, binding); err != nil {
+				fail("无法保留任务工作区")
+				return nil
+			}
+			*q = cleanWorkerQuestionText(*q, func(s string) string { return strings.ReplaceAll(s, launchDir, project.dir) })
 		}
 		q.SessionRef = sessionRef
 		return q
@@ -1361,6 +1446,29 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		fail("执行器未返回有效结果")
 		return
 	}
+	if isolated != nil {
+		if err = isolated.commit(ctx, c, j.ID, target, approved, generation, &receipt); err != nil {
+			if errors.Is(err, grantRequired) {
+				fail(protocol.GrantRequired)
+				return
+			}
+			for i, p := range receipt.Conflicts {
+				receipt.Conflicts[i] = result.redact(p)
+			}
+			fail(receipt.reason())
+			return
+		}
+		summary = strings.ReplaceAll(summary, launchDir, project.dir)
+	}
+	if c.shared != nil {
+		if err = workspace.publish(ctx, c, cache.bearer()); err != nil {
+			fail(storageReason(err))
+			return
+		}
+		if box != nil {
+			box.published = true
+		}
+	}
 	report = result.report
 	if finish("succeeded", summary) && c.shared == nil && target != "" {
 		rememberApprovedPath(c.StateDir, project.dir, j.Engine)
@@ -1369,6 +1477,7 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 }
 
 type tokenSource struct {
+	starts      sync.Map
 	registered  atomic.Bool
 	local       config
 	updater     atomic.Pointer[connection]
@@ -1418,7 +1527,7 @@ func (t *tokenSource) read(r io.Reader) {
 				t.handleFolders(*update.Folders)
 			}
 			if c := t.updater.Load(); c != nil && update.UpdateStatus != "" && c.generation == update.ConnectionID {
-				_ = c.send(protocol.Message{Type: "update_status", Status: update.UpdateStatus, RequestID: update.RequestID})
+				_ = c.Send(protocol.Message{Type: "update_status", Status: update.UpdateStatus, RequestID: update.RequestID})
 			}
 			if update.CacheID != "" {
 				respondCacheMaintenance(t.maintenance, update.CacheID, update.CacheAction)
@@ -1426,10 +1535,7 @@ func (t *tokenSource) read(r io.Reader) {
 		}
 	}
 }
-func connect(ctx context.Context, c config, token string, samples *nodeTelemetry) error {
-	return connectWithTokens(ctx, c, newTokenSource(token), samples)
-}
-func connectWithTokens(ctx context.Context, c config, tokens *tokenSource, samples *nodeTelemetry) error {
+func connectWithTokens(ctx context.Context, c config, tokens *tokenSource, samples *nodeTelemetry, load host.LoadSample) error {
 	if c.shared == nil {
 		if _, err := ensureRouterBotDir(c.StateDir); err != nil {
 			return err
@@ -1476,7 +1582,7 @@ func connectWithTokens(ctx context.Context, c config, tokens *tokenSource, sampl
 	if err != nil {
 		return err
 	}
-	conn := &connection{Connection: client, discovery: c.discovery, secretKey: key, progress: m.WorkerProgress, workerUsage: m.SupportsWorkerUsage}
+	conn := &connection{Connection: client, starts: &tokens.starts, discovery: c.discovery, secretKey: key, progress: m.WorkerProgress, workerUsage: m.SupportsWorkerUsage}
 	tokens.registered.Store(true)
 	log.Printf("registered device %s (%s)", c.NodeID, strings.Join(names, ", "))
 	child, cancel := context.WithCancel(ctx)
@@ -1509,7 +1615,7 @@ func connectWithTokens(ctx context.Context, c config, tokens *tokenSource, sampl
 		m.mu.Lock()
 	}
 	cache.restoreWorkerPins()
-	queue := &workerQueue{telemetry: samples, ctx: child, config: c, cache: cache, conn: conn, wg: &wg, running: map[string]context.CancelCauseFunc{}, canceled: map[string]bool{}}
+	queue := &workerQueue{sample: load, threshold: host.MaxWorkLoadPercent(c.MaxWorkLoadPercent, c.shared != nil), telemetry: samples, ctx: child, config: c, cache: cache, conn: conn, wg: &wg, running: map[string]context.CancelCauseFunc{}, canceled: map[string]bool{}}
 	if m := tokens.maintenance; m != nil {
 		m.queue = queue
 		m.mu.Unlock()
@@ -1539,7 +1645,8 @@ func connectWithTokens(ctx context.Context, c config, tokens *tokenSource, sampl
 		host.Renew(child, cache.client, c.Server, c.NodeID, generation, token, tokens.get, tokens.updates)
 	})
 	return conn.Run(child, host.Loop{
-		Initial: initial, Changes: folderChanges,
+		OwnQueue: true,
+		Initial:  initial, Changes: folderChanges,
 		Sample: func(ctx context.Context) protocol.Message { return samples.nodeSnapshot(ctx, c, false) },
 		Heartbeat: func(message protocol.Message) error {
 			c.projectFolders(&message)
@@ -1554,7 +1661,7 @@ func connectWithTokens(ctx context.Context, c config, tokens *tokenSource, sampl
 			}
 			if m.Type == "trigger_update" || m.Type == "update_idle" {
 				if !registration.SelfUpdate {
-					_ = conn.send(protocol.Message{Type: "update_status", Status: "failed", Error: "remote update unsupported"})
+					_ = conn.Send(protocol.Message{Type: "update_status", Status: "failed", Error: "remote update unsupported"})
 				} else if m.ConnectionID == conn.generation && conn.generation != "" {
 					if m.Type == "trigger_update" {
 						fmt.Println("SKIFF_UPDATE trigger", conn.generation)
@@ -1609,14 +1716,6 @@ func main() {
 		_ = json.NewEncoder(os.Stdout).Encode(probes)
 		return
 	}
-	if os.Getenv("CLOUD_NODE_SECRET") != "" {
-		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-		defer stop()
-		if err := runSharedHost(ctx); err != nil {
-			log.Fatal(err)
-		}
-		return
-	}
 	c, err := parseConfig(*file)
 	if err != nil {
 		log.Fatal(err)
@@ -1656,13 +1755,13 @@ func main() {
 	}
 	go func() {
 		tokens.read(os.Stdin)
-		// A failed desktop startup must release the device lock before rollback.
-		if c.DeviceType == "desktop" && c.SelfUpdate {
+		// Electron owns this pipe. EOF also covers crashes and Windows shutdown.
+		if c.DeviceType == "desktop" && (c.SelfUpdate || os.Getenv("PAICO_MANAGED_HOME") != "") {
 			cancel()
 		}
 	}()
 	for ctx.Err() == nil {
-		if err = connectWithTokens(ctx, c, tokens, samples); err != nil && ctx.Err() == nil {
+		if err = connectWithTokens(ctx, c, tokens, samples, host.WorkLoad); err != nil && ctx.Err() == nil {
 			log.Printf("connection lost: %v", err)
 		}
 		select {

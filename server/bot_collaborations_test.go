@@ -38,7 +38,7 @@ func newCollaborationFixture(t *testing.T) *collaborationFixture {
 	t.Helper()
 	db := connectorTestDB(t)
 	must(migrate(db))
-	f := &collaborationFixture{t: t, ctx: context.Background(), a: &app{db: db, root: t.TempDir(), calls: map[string]callContext{}, sourceSecret: strings.Repeat("z", 32), runtimeSecret: strings.Repeat("z", 32)}, p: actor{UserID: id(), Subject: id(), Expires: time.Now().Add(time.Hour)}, turn: id(), project: id()}
+	f := &collaborationFixture{t: t, ctx: context.Background(), a: &app{db: db, root: t.TempDir(), calls: map[string]callContext{}, sourceSecret: strings.Repeat("z", 32)}, p: actor{UserID: id(), Subject: id(), Expires: time.Now().Add(time.Hour)}, turn: id(), project: id()}
 
 	exec(f.ctx, db, `INSERT INTO users(id,subject) VALUES($1,$2)`, f.p.UserID, f.p.Subject)
 	exec(f.ctx, db, `INSERT INTO agent_nodes(user_id,id,owner_subject,name,device_type) VALUES($1,'desk',$2,'Desk','desktop'),($1,'worker',$2,'Worker','server')`, f.p.UserID, f.p.Subject)
@@ -79,8 +79,6 @@ func (f *collaborationFixture) direct(token, name string, args any, status int, 
 			ctx = withToolIntent(ctx, call, name, op[0], i)
 		}
 		switch name {
-		case "forward_to_session":
-			jsonOut(w, 202, f.a.routeToActiveTaskSession(ctx, call, i, token))
 		case "cancel_worker":
 			jsonOut(w, 200, f.a.cancelMemberWorker(ctx, call.Actor, i.str("worker_id"), &call))
 		default:
@@ -354,11 +352,11 @@ func TestBotCollaborationForegroundAndReceiptWhileWaiting(t *testing.T) {
 	j, _ := f.claim()
 	local := f.worker(f.origin, f.bots[0], "desk", "running")
 	waiting := f.worker(f.origin, f.bots[0], "worker", "queued")
-	qid, proposal, card := id(), id(), id()
+	qid, card := id(), id()
 	exec(f.ctx, f.a.db, `UPDATE workers SET status='waiting_user',pending_question_id=$2 WHERE id=$1`, waiting, qid)
 	exec(f.ctx, f.a.db, "UPDATE bot_sessions SET active_turn_id=NULL,status='running',needs_you=true WHERE id=$1", f.origin)
 	tx(f.ctx, f.a.db, func(t *sql.Tx) {
-		fixtureDecision(f.ctx, t, f.p.UserID, f.origin, card, map[string]any{"kind": "project-relation", "relation": map[string]string{"proposal_id": proposal}}, nil)
+		fixtureDecision(f.ctx, t, f.p.UserID, f.origin, card, map[string]any{"kind": "item-decision"}, nil)
 		fixtureDecision(f.ctx, t, f.p.UserID, f.origin, id(), map[string]any{"kind": "worker-decision", "worker_decision": map[string]string{"question_id": qid, "worker_id": waiting}}, nil)
 	})
 	api := foregroundTestAPI{t, f.a, f.p, f.bots[0], f.origin}
@@ -391,7 +389,7 @@ func TestBotCollaborationForegroundAndReceiptWhileWaiting(t *testing.T) {
 	_, _, finish := f.a.startTestCard(t, receipt)
 	finish("已收到回执")
 	f.fact("SELECT 1 FROM bot_sessions WHERE id=$1 AND active_turn_id IS NULL AND status='running' AND needs_you", f.origin)
-	f.fact(`SELECT 1 WHERE (SELECT count(*) FROM decisions WHERE session_id=$1 AND payload_json->'card'->'relation'->>'proposal_id'=$2 AND status='pending')=1`, f.origin, proposal)
+	f.fact(`SELECT 1 FROM decisions WHERE session_id=$1 AND id=$2 AND status='pending'`, f.origin, card)
 	f.fact(`SELECT 1 FROM decisions WHERE session_id=$1 AND payload_json->'card'->'worker_decision'->>'question_id'=$2 AND status='pending'`, f.origin, qid)
 	f.fact(`SELECT 1 FROM workers WHERE id=$1 AND status='running'`, local)
 	f.fact(`SELECT 1 FROM workers WHERE id=$1 AND status='waiting_user'`, waiting)

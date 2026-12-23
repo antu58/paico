@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Drive the attachment Chrome checks with an isolated registered account.
 
-Start the remote Web preview and isolated chat-cli-fixture.cjs stack first.
+Start the isolated Gateway and Web before running the loopback Host fixture.
 Test-only login tokens are written to a mode-0600 temporary file, never logged.
 """
 import json
@@ -15,6 +15,7 @@ import time
 import zlib
 
 from login import login_registered
+from api.host_fixture import device_fixture
 from api.chat.verify_attachments import PNG, NOTE, PROJECT
 
 
@@ -41,11 +42,10 @@ def illustration():
 
 
 def main():
-    assert PROJECT.startswith("skiff-item149"), "Use the isolated attachment test stack"
+    assert PROJECT.startswith("skiff-item149") or PROJECT == "paico-712", "Use the isolated attachment test stack"
     email = "attachments-chrome-" + secrets.token_hex(5) + "@skiff.test"
     owner = login_registered(email)
-    owner.request("/api/me")
-    with tempfile.TemporaryDirectory(prefix="skiff-attachment-chrome-") as tmp:
+    with device_fixture(owner), tempfile.TemporaryDirectory(prefix="skiff-attachment-chrome-") as tmp:
         directory = Path(tmp)
         session = directory / "session.json"
         fd = os.open(session, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)

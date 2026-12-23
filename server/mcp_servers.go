@@ -88,20 +88,71 @@ func (s mcpServer) headers() mcpHeaders {
 func (a *app) mcpServersHTTP(w http.ResponseWriter, r *http.Request) {
 	a.requireOwner(r)
 	w.Header().Set("Cache-Control", "no-store")
-	ctx, user, key := r.Context(), who(r).UserID, r.PathValue("id")
+	ctx, p, key := r.Context(), who(r), r.PathValue("id")
 	switch r.Method {
 	case "GET":
-		jsonOut(w, 200, many(ctx, a.db, "SELECT "+mcpFields+" FROM mcp_servers WHERE user_id=$1 ORDER BY created_at,id", user))
+		jsonOut(w, 200, many(ctx, a.db, "SELECT "+mcpFields+" FROM mcp_servers WHERE user_id=$1 ORDER BY created_at,id", p.UserID))
 		return
 	case "DELETE":
-		var deleted string
-		err := a.db.QueryRowContext(ctx, "DELETE FROM mcp_servers WHERE user_id=$1 AND id=$2 RETURNING id", user, key).Scan(&deleted)
-		require(err != sql.ErrNoRows, 404, mcpNotFound)
-		must(err)
+		a.deleteMCP(ctx, p, key)
 		w.WriteHeader(204)
 		return
 	}
-	create, refresh := key == "", key != "" && r.Method == "POST"
+	refresh := key != "" && r.Method == "POST"
+	var i input
+	if !refresh {
+		i = readInputLimit(w, r, 16<<10)
+	}
+	status, result := a.saveMCP(ctx, p, key, i, refresh)
+	jsonOut(w, status, result)
+}
+
+func (a *app) deleteMCP(ctx context.Context, p actor, key string) {
+	tx(ctx, a.db, func(t *sql.Tx) {
+		userLock(ctx, t, p.UserID)
+		recheckWorkspaceTurn(ctx, t)
+		require(a.owner(ctx, t, p), 403, "user access denied")
+		var deleted string
+		err := t.QueryRowContext(ctx, "DELETE FROM mcp_servers WHERE user_id=$1 AND id=$2 RETURNING id", p.UserID, key).Scan(&deleted)
+		require(err != sql.ErrNoRows, 404, mcpNotFound)
+		must(err)
+	})
+}
+
+func (a *app) mcpServerAction(ctx context.Context, c callContext, tool string, i input) (int, any) {
+	p := c.Actor
+	if tool == "list_mcp_servers" {
+		return 200, map[string]any{"items": many(ctx, a.db, "SELECT id,name,url,enabled,version,header_names FROM mcp_servers WHERE user_id=$1 ORDER BY created_at,id", p.UserID)}
+	}
+	key := ""
+	if tool != "create_mcp_server" {
+		key = i.str("id")
+		require(strings.HasPrefix(key, "mcp_") && validID.MatchString(key[4:]), 400, mcpInvalid)
+		delete(i, "id")
+	}
+	if tool == "delete_mcp_server" {
+		a.deleteMCP(ctx, p, key)
+		return 200, map[string]string{"id": key, "status": "deleted"}
+	}
+	require(len(mustJSON(i)) <= 16<<10, 400, mcpInvalid)
+	a.checkSourceText(ctx, a.db, p.UserID, i.str("name"), i.str("url"))
+	if raw := i["headers"]; raw != nil {
+		headers, _ := parseMCPHeaders(raw)
+		for _, value := range headers {
+			if scheme, token, ok := strings.Cut(value, " "); ok && (strings.EqualFold(scheme, "Bearer") || strings.EqualFold(scheme, "Basic")) {
+				value = token
+			}
+			a.protectSecretSource(ctx, c, value, "", secretTag{})
+		}
+	}
+	status, raw := a.saveMCP(ctx, p, key, i, false)
+	var result input
+	must(json.Unmarshal(raw, &result))
+	return status, input{"id": result["id"], "version": result["version"], "enabled": result["enabled"]}
+}
+
+func (a *app) saveMCP(ctx context.Context, p actor, key string, i input, refresh bool) (int, json.RawMessage) {
+	user, create := p.UserID, key == ""
 	var s mcpServer
 	if create {
 		key = "mcp_" + id()
@@ -109,9 +160,7 @@ func (a *app) mcpServersHTTP(w http.ResponseWriter, r *http.Request) {
 	} else {
 		s = loadMCP(ctx, a.db, user, key, "")
 	}
-	var i input
 	if !refresh {
-		i = readInputLimit(w, r, 16<<10)
 		defer clear(i["headers"])
 		require(len(i) > 0 && !(len(i) == 1 && i["expected_version"] != nil), 400, mcpInvalid)
 		for k := range i {
@@ -121,7 +170,7 @@ func (a *app) mcpServersHTTP(w http.ResponseWriter, r *http.Request) {
 		scheduleString(i, "name", &s.name)
 		s.enabled = scheduleBool(i, "enabled", s.enabled)
 	}
-	require(s.name != "" && utf8.RuneCountInString(s.name) <= 80 && !strings.ContainsFunc(s.name, unicode.IsControl) && !cloudKeyMarker.MatchString(s.name), 400, mcpInvalid)
+	require(s.name != "" && utf8.RuneCountInString(s.name) <= 80 && !strings.ContainsFunc(s.name, unicode.IsControl) && !credentialMarker.MatchString(s.name), 400, mcpInvalid)
 	var old mcpHeaders
 	if refresh || i["url"] != nil || i["name"] != nil || i["headers"] != nil {
 		old = s.headers()
@@ -140,7 +189,7 @@ func (a *app) mcpServersHTTP(w http.ResponseWriter, r *http.Request) {
 	if create || i["url"] != nil {
 		endpoint = checkedPublicBase(probe, i.str("url"), mcpBadURL)
 	}
-	require(!cloudKeyMarker.MatchString(endpoint) && !headers.contains(endpoint) && !old.contains(endpoint), 400, mcpBadURL)
+	require(!credentialMarker.MatchString(endpoint) && !headers.contains(endpoint) && !old.contains(endpoint), 400, mcpBadURL)
 	changedURL := endpoint != s.URL
 	if changedURL && len(old) > 0 {
 		require(i["headers"] != nil, 400, mcpChangeAuth)
@@ -167,7 +216,12 @@ func (a *app) mcpServersHTTP(w http.ResponseWriter, r *http.Request) {
 	var result json.RawMessage
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, user)
-		require(a.owner(ctx, t, who(r)), 403, "user access denied")
+		require(a.owner(ctx, t, p), 403, "user access denied")
+		recheckWorkspaceTurn(ctx, t)
+		if saved := toolIntent(ctx).lookup(ctx, t); saved != "" {
+			result = one(ctx, t, "SELECT "+mcpFields+" FROM mcp_servers WHERE user_id=$1 AND id=$2", user, saved)
+			return
+		}
 		if !create {
 			var current int64
 			err := t.QueryRowContext(ctx, "SELECT version FROM mcp_servers WHERE user_id=$1 AND id=$2 FOR UPDATE", user, key).Scan(&current)
@@ -184,10 +238,10 @@ func (a *app) mcpServersHTTP(w http.ResponseWriter, r *http.Request) {
 			tools=coalesce($10,mcp_servers.tools),tools_synced_at=CASE WHEN $10 IS NULL THEN mcp_servers.tools_synced_at ELSE now() END,
 			version=mcp_servers.version+1,updated_at=now()`, user, key, s.name, s.URL, s.enabled, []byte(s.headerNames), s.Ciphertext, s.Nonce, s.Wrapped, tools)
 		result = one(ctx, t, "SELECT "+mcpFields+" FROM mcp_servers WHERE user_id=$1 AND id=$2", user, key)
+		toolIntent(ctx).save(ctx, t, key)
 	})
 	if create {
-		jsonOut(w, 201, result)
-	} else {
-		jsonOut(w, 200, result)
+		return 201, result
 	}
+	return 200, result
 }

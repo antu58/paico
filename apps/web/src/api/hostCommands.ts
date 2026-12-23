@@ -48,18 +48,18 @@ export function hostCommands(base:string,current:Current) {
     return {status:response.status,data};
   }
   return {
-    async create(name:string,node:string,signal:AbortSignal) {
+    async create(name:string,node:string,signal:AbortSignal,avatar?:string) {
       const snapshot=current();
       if(!validName(name) || snapshot?.onboarding.stage!=="complete" || !snapshot.nodes.some(n=>n.node_id===node && readyForCreation(n)))throw Error("No ready host");
-      const {status,data}=await send("","POST",{name:name.trim(),host_node_id:node},signal);
+      const {status,data}=await send("","POST",{name:name.trim(),host_node_id:node,avatar},signal);
       if(status!==201 || typeof data?.id!=="string" || !/^[a-f0-9]{32}$/.test(data.id) || data.host_node_id!==node)
         throw Error("Creation unconfirmed");
       return data.id as string;
     },
-    async first(name:string,node:string,signal:AbortSignal) {
+    async first(name:string,node:string,signal:AbortSignal,avatar?:string) {
       const snapshot=current();
       if (!validName(name) || !snapshot?.onboarding.can_create_first || !snapshot.nodes.some(n=>n.node_id===node && readyForCreation(n))) return "rejected";
-      const {status,data}=await send("first","POST",{name:name.trim(),host_node_id:node},signal);
+      const {status,data}=await send("first","POST",{name:name.trim(),host_node_id:node,avatar},signal);
       // A lost ACK or another device winning must never unlock a different intent.
       if(status===409 && data?.code==="HOST_AGENT_UNAVAILABLE")return "agent_unavailable";
       if(status===400 && data?.code==="INVALID_INPUT" || status===403 ||

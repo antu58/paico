@@ -6,23 +6,19 @@ import (
 	"testing"
 )
 
-func TestUnlinkedPaiProjectHandoff(t *testing.T) {
+func TestTaskProjectHandoff(t *testing.T) {
 	f := newCollaborationFixture(t)
 	ctx, db, user := f.ctx, f.a.db, f.p.UserID
 	bot := f.bots[1]
 	exec(ctx, db, "UPDATE projects SET description='版本交接',context_note='长篇规范' WHERE id=$1", f.project)
-	exec(ctx, db, "INSERT INTO project_bots(user_id,project_id,bot_id) VALUES($1,$2,$3)", user, f.project, f.bots[0])
 	f.send(f.sender, bot, nil, 202)
 	j, _ := f.claim()
 	if j.Bot != bot || !strings.Contains(j.Prompt, "版本交接") || !strings.Contains(j.Prompt, "Project") || !strings.Contains(j.Prompt, f.code) || strings.Contains(j.Prompt, "长篇规范") {
 		t.Fatal(j.Prompt)
 	}
 	readOnlyContinuation(f, j)
-	if len(f.a.projectNotes(ctx, db, user, bot)) != 0 {
-		t.Fatal("collaboration created a subscription")
-	}
-	projects := string(f.a.lookupProjects(ctx, db, f.p, "", f.code, bot))
-	if !strings.Contains(projects, "\"is_member\":false") || !strings.Contains(projects, "长篇规范") {
+	projects := string(f.a.lookupProjects(ctx, db, f.p, "", f.code))
+	if !strings.Contains(projects, "长篇规范") {
 		t.Fatal(projects)
 	}
 	f.tool(f.sender, "update_project", map[string]any{"code": f.code, "description": "已交接"}, 200)
@@ -32,7 +28,6 @@ func TestUnlinkedPaiProjectHandoff(t *testing.T) {
 	runtimeDeviceDispatcher(t, f)
 	f.tool(f.sender, "use_action", map[string]any{"action": "cards.send", "input": map[string]any{"to": "device:My laptop", "task_id": task["id"], "project_code": f.code, "description": "核对"}}, 202)
 	f.fact("SELECT FROM workers WHERE user_id=$1 AND bot_id=$2 AND task_id=$3 AND project_id=$4", user, bot, task["id"], f.project)
-	f.fact("SELECT WHERE NOT EXISTS(SELECT FROM project_bots WHERE bot_id=$1)", bot)
 	other := id()
 	exec(ctx, db, "INSERT INTO users(id,subject) VALUES($1,$1)", other)
 	foreign := id()
@@ -42,10 +37,28 @@ func TestUnlinkedPaiProjectHandoff(t *testing.T) {
 	group := id()
 	exec(ctx, db, "INSERT INTO project_groups(user_id,id,name) VALUES($1,$2,'交付组')", user, group)
 	exec(ctx, db, "UPDATE projects SET group_id=$1 WHERE id=$2", group, f.project)
-	exec(ctx, db, "INSERT INTO project_bots(user_id,group_id,bot_id) VALUES($1,$2,$3)", user, group, bot)
-	notes := strings.Join(f.a.projectNotes(ctx, db, user, bot), "\n")
-	if !strings.Contains(notes, "已交接") || !strings.Contains(notes, "交付组") || !strings.Contains(string(f.a.lookupProjects(ctx, db, f.p, "", f.code, bot)), "\"is_member\":true") {
+	notes := string(f.a.lookupProjects(ctx, db, f.p, "", f.code))
+	if !strings.Contains(notes, "已交接") || !strings.Contains(notes, "交付组") {
 		t.Fatal(notes)
+	}
+}
+
+func TestProjectCollaborationContextIsolation(t *testing.T) {
+	f := newCollaborationFixture(t)
+	other := id()
+	exec(f.ctx, f.a.db, "INSERT INTO projects(user_id,id,name) VALUES($1,$2,'Other')", f.p.UserID, other)
+	first := f.send(f.sender, f.bots[1], nil, 202)["collaboration"].(map[string]any)
+	second := f.send(f.sender, f.bots[1], map[string]any{"project_code": "", "project_id": other, "title": "OtherWork"}, 202)
+	if len(second["in_flight"].([]any)) != 0 {
+		t.Fatal("response crossed project boundary")
+	}
+	exec(f.ctx, f.a.db, `INSERT INTO workers(user_id,id,bot_id,node_id,engine,task,project_id,status,task_id) VALUES($1,$2,$3,'desk','claude','moved',$4,'running',$5)`, f.p.UserID, id(), f.bots[1], f.project, second["collaboration"].(map[string]any)["task_id"])
+	for _, project := range []string{f.project, other} {
+		exec(f.ctx, f.a.db, `INSERT INTO workers(user_id,id,bot_id,node_id,engine,task,project_id,status) VALUES($1,$2,$3,'desk','claude',$4,$5,'running')`, f.p.UserID, id(), f.bots[1], "goal-"+project, project)
+	}
+	j, _ := f.claim()
+	if j.ID != first["id"] || !strings.Contains(j.Prompt, "goal-"+f.project) || strings.Contains(j.Prompt, "goal-"+other) || strings.Contains(j.Prompt, "OtherWork") || strings.Contains(j.Prompt, "moved") {
+		t.Fatal("work crossed project boundary")
 	}
 }
 
@@ -187,7 +200,6 @@ func TestTargetedTaskFollowupKeepsExactTask(t *testing.T) {
 	bot := f.bots[1]
 	session := f.a.createChatSession(f.ctx, f.a.db, f.p, bot, "parallel tasks")
 	a, b := id(), id()
-	exec(f.ctx, f.a.db, "INSERT INTO project_bots(user_id,project_id,bot_id) VALUES($1,$2,$3),($1,$2,$4)", f.p.UserID, f.project, f.bots[0], bot)
 	for _, key := range []string{a, b} {
 		exec(f.ctx, f.a.db, `INSERT INTO items(user_id,id,project_id,bot_id,session_id,title,status) VALUES($1,$2,$3,$4,$5,'parallel','doing')`, f.p.UserID, key, f.project, bot, session)
 	}

@@ -1,16 +1,13 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
-  
-          <!-- 冰晶雪灵：圆润六瓣冰晶雪团 -->
-          <g fill="#9FD0FA">
-            <rect x="100" y="22" width="56" height="212" rx="28"/>
-            <rect x="100" y="22" width="56" height="212" rx="28" transform="rotate(60 128 128)"/>
-            <rect x="100" y="22" width="56" height="212" rx="28" transform="rotate(120 128 128)"/>
-            <circle cx="128" cy="128" r="68"/>
-          </g>
-          <circle cx="128" cy="128" r="54" fill="#CBE5FD"/>
-        
-  
-      <rect x="99.0" y="117.5" width="14.0" height="21.0" rx="7.0" fill="#161926"/>
-      <rect x="143.0" y="117.5" width="14.0" height="21.0" rx="7.0" fill="#161926"/>
-    
+<svg xmlns="http://www.w3.org/2000/svg" width="2048" height="2048" viewBox="0 0 512 512">
+  <g id="arms" fill="#EA86AE">
+    <path d="M126 350Q130 381 121 405C112 432 152 439 160 414Q170 387 168 351Z"/>
+    <path d="M206 329Q198 382 205 441C208 470 249 468 247 439Q242 388 249 328Z"/>
+    <path d="M277 331Q282 363 273 402C267 429 306 436 313 409Q323 366 320 331Z"/>
+    <path d="M351 339Q366 376 365 416C364 444 405 444 405 415Q406 368 393 336Z"/>
+  </g>
+  <path id="bell" fill="#EA86AE" d="M51.2 279C51.2 168 141 78.5 253 78.5C365 78.5 460.8 165 460.8 270C460.8 336 419 378 371 378C328 378 299 353 248 353C201 353 169 386 127 386C79 386 51.2 340 51.2 279Z"/>
+  <g id="eyes" fill="#FFF">
+    <rect width="43" height="64" x="-21.5" y="-32" rx="21.5" transform="matrix(1 .025 .13 1 304.3 192.5)"/>
+    <rect width="29.6" height="63" x="-14.8" y="-31.5" rx="14.8" transform="matrix(1 .05 .15 1 410 210.5)"/>
+  </g>
 </svg>

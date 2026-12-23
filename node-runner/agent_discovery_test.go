@@ -90,12 +90,6 @@ func TestSharedAgentDiscoveryRemainsExplicit(t *testing.T) {
 	if e, ok := resolveExecutionEngine(c, "codex"); !ok || e.Executable != filepath.Join(home, "bin", "codex") {
 		t.Fatalf("explicit shared adapter not preserved: %+v, %v", e, ok)
 	}
-	// The real shared-host supervisor explicitly provisions the existing
-	// read-only cloud CLI mount and honors operator adapter overrides.
-	host := sharedHostEngines()
-	if host["codex"].Executable != "codex" || host["agy"].Executable != filepath.Join("/data/cloud-agents/bin", "agy") || len(host) != len(externalEngines) {
-		t.Fatalf("shared host configuration: %+v", host)
-	}
 	conn, frames := workerSocket(t)
 	operations := newDeviceOperations(context.Background(), c, "", conn)
 	id := strings.Repeat("a", 32)
@@ -180,7 +174,7 @@ func TestConnectOnDemandAgentProbeConcurrentDispatch(t *testing.T) {
 	defer server.Close()
 	c.Server = server.URL
 	done := make(chan error, 1)
-	go func() { done <- connect(ctx, c, "fixture", &nodeTelemetry{}) }()
+	go func() { done <- connectWithTokens(ctx, c, newTokenSource("fixture"), &nodeTelemetry{}, idleLoad) }()
 	defer func() { cancel(); <-done }()
 	var ws *websocket.Conn
 	select {
@@ -214,7 +208,7 @@ func TestConnectOnDemandAgentProbeConcurrentDispatch(t *testing.T) {
 	// dispatch, and concurrent requests must each get their correlation ID.
 	writeAgentFixture(t, home, "bin/zcode", `#!/bin/sh
 if [ "$1" = "--version" ]; then
-  /bin/sleep 0.6
+  until [ -f "$0.release" ]; do /bin/sleep 0.02; done
   printf 'zcode 1.2.3\n'
 else
   printf '%s\n' '{"type":"worker_result","summary":"executed during probe"}'
@@ -235,6 +229,7 @@ fi
 				t.Fatalf("dispatch: %+v", m)
 			}
 			completed = true
+			writeAgentFixture(t, home, "bin/zcode.release", "", 0600)
 		case protocol.ProbeAgentsResult:
 			if !completed {
 				t.Fatal("slow probe blocked dispatch")

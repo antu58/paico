@@ -6,16 +6,15 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/antu58/paico/packages/host"
 	"github.com/antu58/paico/packages/protocol"
 )
-
-const workerConcurrency = 2
-const workerQueueLimit = 128
 
 type queuedWorker struct {
 	sealed      *protocol.SecretBox
@@ -25,8 +24,11 @@ type queuedWorker struct {
 }
 
 // One scheduler per authenticated connection; queued IDs remain in the
-// authoritative heartbeat set, and only running jobs own execution slots.
+// authoritative heartbeat set until pressure falls or they are canceled.
 type workerQueue struct {
+	sample      host.LoadSample
+	threshold   int
+	probing     bool
 	telemetry   *nodeTelemetry
 	mu          sync.Mutex
 	ctx         context.Context
@@ -46,9 +48,6 @@ func (q *workerQueue) receipt(id, key string) string {
 	return filepath.Join(q.config.StateDir, "worker-decisions", id, hash([]byte(key)))
 }
 
-func (q *workerQueue) submit(j protocol.Job, decisionKey string) {
-	q.submitDispatch(j, decisionKey, nil)
-}
 func (q *workerQueue) submitDispatch(j protocol.Job, decisionKey string, sealed *protocol.SecretBox) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
@@ -64,62 +63,42 @@ func (q *workerQueue) submitLocked(j protocol.Job, decisionKey, commandID string
 			return
 		}
 	}
-	for _, p := range q.pending {
-		if p.job.ID == j.ID {
-			return
-		}
-	}
-	delete(q.waiting, j.ID)
-	q.conn.Track(j.ID)
-	if len(q.pending) >= workerQueueLimit && commandID == "" {
-		q.conn.liveProgress.enqueue(j.ID, j.Engine, len(q.pending)+1)
-		if sealed != nil {
-			q.conn.finishWorker(j.ID, "failed", "设备繁忙，请重新提交")
-			q.conn.liveProgress.remove(j.ID)
-			return
-		}
-		// Saturation is a retriable suspension, not an unsuccessful task.
-		question := &protocol.WorkerQuestionPayload{Kind: "decision", Title: "待执行任务过多", Summary: "本机有较多待执行任务，请稍后重试。", Options: []protocol.WorkerOption{{ID: "retry", Label: "重试", Style: "primary"}, {ID: "cancel", Label: "取消", Style: "danger"}}}
-		if q.conn.startWorker(j.ID) == nil {
-			// A first launch suspended by saturation has no native session
-			// yet. Persist that fact before asking the user to retry.
-			if len(j.ResumeHistory) == 0 && j.SessionRef == "" {
-				c := q.config
-				if c.shared != nil {
-					c.StateDir = sharedStateDir(c, j.ID)
-					if err := os.MkdirAll(c.StateDir, 0700); err != nil {
-						q.conn.finishWorker(j.ID, "failed", "任务会话准备失败")
-						return
-					}
-				}
-				if err := savePreLaunchSession(c, j.ID, j.Engine); err != nil {
-					q.conn.finishWorker(j.ID, "failed", "任务会话准备失败")
-					return
-				}
-			}
-			if decisionKey != "" {
-				if err := writePrivateFile(q.config.StateDir, q.receipt(j.ID, decisionKey), []byte("handled")); err != nil {
-					_ = q.conn.Close()
-					return
-				}
-			}
-			q.ask(j, question)
-		} else {
-			q.conn.liveProgress.remove(j.ID)
+	if !q.conn.ReserveWorker(j) {
+		if commandID != "" && q.updateCommandOutcome(j.ID, commandID, "handled", q.conn.TakeUnsent(j.ID)) != nil {
+			_ = q.conn.Close()
 		}
 		return
 	}
+	delete(q.waiting, j.ID)
 	q.pending = append(q.pending, queuedWorker{job: j, decisionKey: decisionKey, commandID: commandID, sealed: sealed})
 	q.conn.liveProgress.enqueue(j.ID, j.Engine, len(q.pending))
 }
 
 func (q *workerQueue) startLocked() {
-	limit := workerConcurrency
-	if q.config.shared != nil && q.config.shared.box != nil {
-		// One writable account workspace and one selected CLI profile at a time.
-		limit = 1
+	if len(q.pending) == 0 || q.probing || q.ctx.Err() != nil {
+		return
 	}
-	for q.ctx.Err() == nil && len(q.running) < limit && len(q.pending) > 0 {
+	if q.sample == nil {
+		q.launchLocked()
+		return
+	}
+	q.probing = true
+	q.wg.Go(func() {
+		q.sample.Wait(q.ctx, q.threshold, func(ready bool) bool {
+			q.mu.Lock()
+			defer q.mu.Unlock()
+			if !ready && len(q.pending) > 0 {
+				return false
+			}
+			q.probing = false
+			q.launchLocked()
+			return true
+		})
+	})
+}
+
+func (q *workerQueue) launchLocked() {
+	for q.ctx.Err() == nil && len(q.pending) > 0 {
 		next := q.pending[0]
 		q.pending[0] = queuedWorker{}
 		q.pending = q.pending[1:]
@@ -220,11 +199,6 @@ func (q *workerQueue) cleanup(id string) {
 	q.cache.releaseWorkerSkills(id)
 }
 
-func (q *workerQueue) cancel(id string, job *protocol.Job) {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	q.cancelLocked(id, job)
-}
 func (q *workerQueue) cancelLocked(id string, job *protocol.Job) {
 	q.canceled[id] = true
 	q.conn.liveProgress.remove(id)
@@ -232,7 +206,7 @@ func (q *workerQueue) cancelLocked(id string, job *protocol.Job) {
 	q.conn.CancelWorker(id)
 	for i, p := range q.pending {
 		if p.job.ID == id {
-			q.pending = append(q.pending[:i], q.pending[i+1:]...)
+			q.pending = slices.Delete(q.pending, i, i+1)
 			q.conn.liveProgress.queuePositions(q.pending)
 			break
 		}
@@ -241,6 +215,7 @@ func (q *workerQueue) cancelLocked(id string, job *protocol.Job) {
 		stop(nil)
 		return // wait for process exit before removing its files
 	}
+	q.conn.Untrack(id)
 	q.cleanup(id)
 	q.completeCancel(id)
 
@@ -267,7 +242,7 @@ func (q *workerQueue) accept(m protocol.Message) error {
 		if m.CommandID == "" && m.DecisionID == "" {
 			return nil
 		}
-		return q.conn.send(protocol.Message{Type: protocol.WorkerCommandAck, WorkerID: m.WorkerID, CommandID: m.CommandID, DecisionID: m.DecisionID})
+		return q.conn.Send(protocol.Message{Type: protocol.WorkerCommandAck, WorkerID: m.WorkerID, CommandID: m.CommandID, DecisionID: m.DecisionID})
 	}
 	for _, r := range state.Records {
 		if m.CommandID != "" && r.CommandID == m.CommandID {
@@ -310,9 +285,6 @@ func (q *workerQueue) accept(m protocol.Message) error {
 		return ack()
 	}
 	if m.Type == protocol.WorkerResume {
-		if len(q.pending)+len(q.reconciling) >= workerQueueLimit {
-			return errors.New("worker queue full; reconnect to retry")
-		}
 		if q.running[m.WorkerID] != nil || q.reconciling[m.WorkerID].Job != nil {
 			return errors.New("worker already executing")
 		}
@@ -450,7 +422,7 @@ func (q *workerQueue) restoreCommands() error {
 				if r.Outcome.Type == protocol.WorkerQuestion {
 					q.conn.Track(id)
 				}
-				if err := q.conn.send(*r.Outcome); err != nil {
+				if err := q.conn.Send(*r.Outcome); err != nil {
 					return err
 				}
 				if err := q.updateCommand(id, r.CommandID, "handled"); err != nil {
@@ -462,7 +434,7 @@ func (q *workerQueue) restoreCommands() error {
 				// A process crash may have left side effects. Never blindly repeat
 				// the decision; report an interrupted run instead.
 				summary := "节点执行中断，无法确认任务已完成，请检查已保留的成果"
-				if err := q.conn.send(protocol.Message{Type: protocol.WorkerResult, WorkerID: id, Status: "failed", Log: summary, Failure: protocol.ExecutionFailure("execution_interrupted", 0, false)}); err != nil {
+				if err := q.conn.Send(protocol.Message{Type: protocol.WorkerResult, WorkerID: id, Status: "failed", Log: summary, Failure: protocol.ExecutionFailure("execution_interrupted", 0, false)}); err != nil {
 					return err
 				}
 				if err := q.updateCommand(id, r.CommandID, "handled"); err != nil {
@@ -483,7 +455,7 @@ func (q *workerQueue) restoreCommands() error {
 		items = append(items, protocol.WorkerReconcileItem{WorkerID: r.WorkerID, CommandID: r.CommandID, DecisionID: r.DecisionID, Status: "accepted"})
 	}
 	if len(items) > 0 {
-		return q.conn.send(protocol.Message{Type: protocol.WorkerReconcile, Reconcile: items})
+		return q.conn.Send(protocol.Message{Type: protocol.WorkerReconcile, Reconcile: items})
 	}
 	return nil
 }

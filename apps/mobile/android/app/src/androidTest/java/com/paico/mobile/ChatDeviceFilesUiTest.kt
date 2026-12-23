@@ -76,8 +76,7 @@ class ChatDeviceFilesUiTest {
         try {
             openSettings()
             tag("upload-target-picker").performClick()
-            tag("upload-target-cloud").assertIsDisplayed()
-            compose.onNodeWithTag("upload-target-cloud").assertTextContains(t("个人云空间", "Personal Cloud Space"))
+            tag("upload-target-cloud").assertDoesNotExist()
             tag("upload-target-demo-mac").assertIsDisplayed()
             tag("upload-target-demo-linux").assertIsDisplayed()
             screenshot("choices")
@@ -101,7 +100,14 @@ class ChatDeviceFilesUiTest {
             compose.onNodeWithContentDescription(t("移除附件 Brief.txt", "Remove attachment Brief.txt")).performClick()
             assertTrue(model.drafts(draft).isEmpty())
             if (!wide) compose.runOnIdle { model.page = Page.Me }
-            openSettings(); pick("cloud"); closeSettings()
+            openSettings(); pick(""); closeSettings()
+            openDraft("bot-3")
+            add(file)
+            ready { model.uploadError(draft) != null }
+            assertTrue(model.drafts(draft).isEmpty())
+            assertEquals("", model.workspace.defaultUploadNodeId)
+            if (!wide) compose.runOnIdle { model.page = Page.Me }
+            openSettings(); pick("demo-mac"); closeSettings()
             openDraft("bot-3")
             add(file, png)
             ready { model.drafts(draft).count { it.attachment != null || it.deviceFile != null } == 2 }
@@ -109,9 +115,9 @@ class ChatDeviceFilesUiTest {
             tag("composer-send").assertIsEnabled().performClick()
             ready { model.book.sessions.any { row -> row.id == draft && row.messages.any { it.localFiles.isNotEmpty() && it.attachments.isNotEmpty() } } }
             val user = model.book.sessions.single { it.id == draft }.messages.single { it.role == "user" }
-            assertEquals("/uploads/$draft/Brief.txt", user.localFiles.single().path)
+            assertEquals("/Downloads/Brief (1).txt", user.localFiles.single().path)
             assertEquals("Sample.png", user.attachments.single().filename)
-            tag("chat-history").performScrollToKey(user.clientMessageId?.takeIf { it.isNotBlank() }?.let { "intent:$it" } ?: user.id)
+            tag("chat-history").performScrollToKey(user.clientMessageId?.takeIf { it.isNotBlank() }?.let { "intent:$it:${user.quote?.message_id.orEmpty()}" } ?: user.id)
             tag("device-file-chip").assertIsDisplayed()
             screenshot("mixed-history")
         } finally { folder.deleteRecursively() }

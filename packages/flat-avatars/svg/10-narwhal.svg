@@ -1,11 +1,18 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
-  
-          <!-- 小独角鲸：尖萌奶油小角 + 饱满海蓝圆体 -->
-          <path d="M128 28 L145 84 H111 Z" fill="#F5DFB0"/>
-          <path d="M30 156 C26 104 64 70 128 70 C192 70 230 104 226 156 C222 202 184 222 128 222 C72 222 34 202 30 156 Z" fill="#6B8DF2"/>
-        
-  
-      <rect x="96.8" y="136.5" width="14.5" height="23.0" rx="7.2" fill="#FFFFFF"/>
-      <rect x="144.8" y="136.5" width="14.5" height="23.0" rx="7.2" fill="#FFFFFF"/>
-    
+<svg xmlns="http://www.w3.org/2000/svg" width="2048" height="2048" viewBox="0 0 512 512">
+  <g id="arms" fill="#388DE4">
+    <path d="M126 350Q130 381 121 405C112 432 152 439 160 414Q170 387 168 351Z"/>
+    <path d="M206 329Q198 382 205 441C208 470 249 468 247 439Q242 388 249 328Z"/>
+    <path d="M277 331Q282 363 273 402C267 429 306 436 313 409Q323 366 320 331Z"/>
+    <path d="M351 339Q366 376 365 416C364 444 405 444 405 415Q406 368 393 336Z"/>
+  </g>
+  <path id="bell" fill="#388DE4" d="M51.2 279C51.2 168 141 78.5 253 78.5C365 78.5 460.8 165 460.8 270C460.8 336 419 378 371 378C328 378 299 353 248 353C201 353 169 386 127 386C79 386 51.2 340 51.2 279Z"/>
+  <g id="eyes" fill="#FFF">
+    <rect width="43" height="64" x="-21.5" y="-32" rx="21.5" transform="matrix(1 .025 .13 1 304.3 192.5)"/>
+    <rect width="29.6" height="63" x="-14.8" y="-31.5" rx="14.8" transform="matrix(1 .05 .15 1 410 210.5)"/>
+  </g>
+<g transform="translate(200 94) rotate(-8)">
+    <path fill="#FF8B4E" d="M-52 -9L-9 -73V-9ZM3 -58L41 -9H3Z"/>
+    <path fill="#FFD480" d="M-79 -21Q0 -10 79 -21Q62 22 31 21H-31Q-62 22 -79 -21Z"/>
+    <path d="M-75 -23Q0 -14 75 -23" stroke="#CB7439" stroke-width="8" fill="none"/>
+    <circle cx="-15" r="6" fill="#41629E"/><circle cx="12" r="6" fill="#41629E"/></g>
 </svg>

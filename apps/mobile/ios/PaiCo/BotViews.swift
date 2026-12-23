@@ -807,15 +807,10 @@ struct BotChat: View {
                                     } else if !message.replyQuestion, let card = message.question_card, card.kind == "item-decision" {
                                         PendingTaskCard(card: card, message: message, source: bot.displayName(chinese: p.chinese))
                                     } else if !message.replyQuestion, message.question_card != nil || message.execution_route != nil {
-                                        if session.pendingStandardCards.contains(where: { $0.id == message.id }) {
-                                            if message.execution_route == nil, let card = message.question_card {
-                                                SessionQuestionView(sessionID: session.id, card: card, disabled: state.busy, messageID: message.id)
-                                            }
-                                            if let route = message.execution_route {
-                                                ExecutionRouteView(sessionID: session.id, route: route, disabled: state.busy, messageID: message.id)
-                                            }
+                                        if message.pendingCard, let route = message.execution_route {
+                                            ExecutionRouteView(sessionID: session.id, route: route, disabled: state.busy, messageID: message.id)
                                         } else {
-                                            Label(p.status(message.card_status ?? "expired"),
+                                            Label(p.status(message.settledCardStatus ?? "expired"),
                                                   systemImage: message.card_status == "confirmed" ? "checkmark.circle" : message.card_status == "canceled" ? "xmark.circle" : "clock")
                                                 .font(.system(size: 12))
                                                 .foregroundStyle(SkiffTheme.muted)
@@ -1912,63 +1907,6 @@ private struct MessageActionStyle: ButtonStyle {
             .opacity(enabled ? (configuration.isPressed ? 0.68 : 1) : 0.50)
             .frame(minHeight: 44)
             .contentShape(Rectangle())
-    }
-}
-
-struct SessionQuestionView: View {
-    @EnvironmentObject private var p: Preferences
-    @EnvironmentObject private var state: AppState
-    var sessionID: String; var card: QuestionCard; var disabled: Bool
-    var messageID: String? = nil
-    var body: some View {
-        if let relation = card.relation {
-            VStack(alignment: .leading, spacing: 10) {
-                Text(p.text("确认项目关系", "Confirm project relationship"))
-                    .font(.callout.weight(.semibold))
-                    .foregroundStyle(SkiffTheme.ink)
-                if let code = relation.code {
-                    Text(code + " " + (relation.existing_name ?? ""))
-                        .font(.system(size: 13))
-                        .foregroundStyle(SkiffTheme.inkMuted)
-                }
-                if let name = relation.name, relation.action != "unlink" {
-                    HStack {
-                        Text(p.text("拟新建", "Proposed new project")).foregroundStyle(SkiffTheme.muted)
-                        Spacer()
-                        Text(name).foregroundStyle(SkiffTheme.ink)
-                    }
-                    .font(.system(size: 13))
-                }
-                if !relation.relation_description.isEmpty {
-                    Text(relation.relation_description).font(.system(size: 13)).foregroundStyle(SkiffTheme.muted)
-                }
-                MessageActions {
-                    ForEach((card.fields.first(where: { $0.id == "choice" })?.options ?? []).filter { $0.id != "skip" }) { option in
-                        Button(choiceTitle(option)) {
-                            Task { _ = await state.answerRelation(sessionID: sessionID, proposal: relation, choice: option.id, messageID: messageID) }
-                        }
-                        .buttonStyle(MessageActionStyle(.primary))
-                        .disabled(disabled || state.busy)
-                    }
-                    Button(p.text("取消", "Cancel")) {
-                        Task { _ = await state.answerRelation(sessionID: sessionID, proposal: relation, choice: "skip", messageID: messageID) }
-                    }
-                    .buttonStyle(MessageActionStyle(.ghost))
-                    .disabled(disabled || state.busy)
-                }
-            }
-            .padding(14)
-            .linearPanel(SkiffTheme.card, radius: 12)
-        }
-    }
-    private func choiceTitle(_ option: QuestionOption) -> String {
-        switch option.id {
-        case "link_existing": p.text("关联已有项目", "Link existing project")
-        case "create_and_link": p.text("新建并关联", "Create and link")
-        case "unlink": p.text("解除关联", "Unlink")
-        case "skip": p.text("暂不关联", "Skip")
-        default: option.label
-        }
     }
 }
 
@@ -3555,8 +3493,8 @@ final class MemberDeletionConfirmation: ObservableObject {
     var prompt: String { chinese ? "请在下方输入「\(phrase)」以确认删除" : "Type \"\(phrase)\" below to confirm" }
     var impact: String {
         chinese
-            ? "删除后将永久清空该派派的全部记忆与配置、全部历史会话、会话内上传的图片与文件，以及项目关联与派派连接器。已创建的项目本身不会被删除，此操作不可撤销。"
-            : "Permanently removes all memory and settings, conversation history, uploaded chat images and files, plus project and connector links for this Pai. Existing projects are not deleted. This action cannot be undone."
+            ? "删除后将永久清空该派派的全部记忆与配置、全部历史会话、会话内上传的图片与文件，以及派派连接器。此操作不可撤销。"
+            : "Permanently removes all memory and settings, conversation history, uploaded chat images and files, and connectors for this Pai. This action cannot be undone."
     }
     var canDelete: Bool { accepts(input) }
     func accepts(_ candidate: String) -> Bool {
@@ -3789,52 +3727,6 @@ struct MemberInformation: View {
         }
     }
 
-    private func projectRow(_ relation: ProjectRelation) -> some View {
-        HStack(spacing: 8) {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 9) {
-                    Text(relation.name).font(.callout.weight(.medium)).lineLimit(1)
-                    if !relation.code.isEmpty {
-                        Text(relation.code).font(.caption.monospacedDigit()).foregroundStyle(SkiffTheme.muted).fixedSize()
-                    }
-                }
-                if !relation.relation_description.isEmpty {
-                    Text(relation.relation_description).font(.footnote).foregroundStyle(SkiffTheme.muted).lineLimit(1)
-                }
-            }
-            Spacer(minLength: 0)
-            Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(SkiffTheme.weak)
-        }
-        .padding(.horizontal, 16).padding(.vertical, 12).frame(minHeight: 55).contentShape(Rectangle())
-    }
-
-    @ViewBuilder private var projectRows: some View {
-        let relations = bot.project_relations ?? []
-        if relations.isEmpty {
-            EmptySectionText(p.text("暂无项目", "No projects"))
-        } else {
-            ForEach(Array(relations.enumerated()), id: \.element.id) { index, relation in
-                if index > 0 {
-                    if phone { ProfileSeparator() } else { SkiffHairlineDivider() }
-                }
-                NavigationLink {
-                    WorkspaceDetail(area: .projects,
-                                    id: relation.kind == "project_group" ? "group:" + relation.entity_id : relation.entity_id,
-                                    showsBackButton: true)
-                } label: {
-                    if phone {
-                        projectRow(relation)
-                    } else {
-                        SkiffSurfaceRow(title: relation.code + " " + relation.name,
-                                        subtitle: relation.relation_description,
-                                        chevron: true)
-                    }
-                }
-                .buttonStyle(.plain)
-            }
-        }
-    }
-
     private var phoneInformation: some View {
         VStack(alignment: .leading, spacing: 16) {
             ProfileGroup {
@@ -3855,20 +3747,6 @@ struct MemberInformation: View {
                 skillRows
                 ProfileSeparator(inset: 50)
                 MemberConnectorSection(presentation: connectorPresentation, botID: bot.id, inline: true)
-            }
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 7) {
-                    Text(p.text("参与的项目", "Projects")).font(.subheadline.weight(.medium))
-                    if let relations = bot.project_relations {
-                        let groups = relations.filter { $0.kind == "project_group" }.count
-                        Text(String(relations.count - groups)).font(.footnote)
-                        if groups > 0 {
-                            Text(p.text("· 项目组", "· Groups") + " " + String(groups)).font(.footnote)
-                        }
-                    }
-                }
-                .foregroundStyle(SkiffTheme.muted).padding(.leading, 5).padding(.top, 6)
-                ProfileGroup { projectRows }
             }
         }
         .padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 16)
@@ -3909,10 +3787,6 @@ struct MemberInformation: View {
                         }
                         SkiffGroupedCard { skillRows }
                     }
-                    VStack(alignment: .leading, spacing: 8) {
-                        SkiffSectionHeader(p.text("参与的项目", "Projects"))
-                        SkiffGroupedCard { projectRows }
-                    }
                 }
                 .padding(14)
             }
@@ -3930,7 +3804,7 @@ struct MemberInformation: View {
                 .presentationDetents([.medium, .large])
         }
         .sheet(isPresented: $avatarSheet) {
-            MemberAvatarPicker(bot: bot)
+            MemberAvatarPicker(bot: bot, owner: state.hosts?.account)
         }
         .sheet(isPresented: $addSkill) {
             MemberSkillPicker(bot: bot, skills: state.workspace.skills, mounted: mounts)
@@ -3938,14 +3812,63 @@ struct MemberInformation: View {
     }
 }
 
-private struct MemberAvatarPicker: View {
+struct MemberAvatarPicker: View {
     @EnvironmentObject private var p: Preferences
     @EnvironmentObject private var state: AppState
     @Environment(\.dismiss) private var dismiss
     @State private var savingID: String?
-    let bot: Bot
+    @State private var presets = false
+    @State private var loading = true
+    @State private var bot: Bot
+    @State private var owner: HostWorkspace.AccountScope?
+    let select: ((String) -> Void)?
+
+    init(bot: Bot, owner: HostWorkspace.AccountScope?, select: ((String) -> Void)? = nil) {
+        _bot = State(initialValue: bot)
+        _owner = State(initialValue: owner)
+        self.select = select
+    }
 
     var body: some View {
+        Group {
+            if presets {
+                presetsBody
+            } else {
+                let photo = JellyPhoto.image(bot.avatar, ella: bot.protected)
+                JellyAvatarEditor(avatar: photo == nil ? bot.softAvatarID : bot.avatar ?? "", chinese: p.chinese,
+                                  ella: bot.protected, save: { await save($0) }, cancel: { dismiss() },
+                                  fallback: { presets = true }, ready: { loading = false })
+                    .background(SkiffTheme.canvas)
+                    .overlay { if loading { ProgressView().allowsHitTesting(false) } }
+            }
+        }
+        .presentationDetents(presets ? [.fraction(0.83)] : [.large])
+        .interactiveDismissDisabled(savingID != nil)
+        .onChange(of: state.hosts?.account) { _, _ in dismiss() }
+    }
+
+    private func save(_ avatar: String, asset: AvatarAsset? = nil) async -> Bool {
+        guard savingID == nil, !state.busy, state.signedIn, owner == state.hosts?.account else { return false }
+        savingID = asset?.id ?? "photo"
+        defer { savingID = nil }
+        if let toast = state.currentOperationToast, toast.kind == "local.failed",
+           toast.resource_type == "bot", toast.resource_id == bot.id {
+            state.dismissOperationToast()
+        }
+        if let select {
+            select(avatar)
+        } else {
+            var changed = bot
+            changed.avatar = avatar
+            changed.avatar_file_id = asset?.file_id
+            changed.avatar_filename = asset?.filename
+            guard await state.saveBotProfile(changed, baseline: bot) else { return false }
+        }
+        dismiss()
+        return true
+    }
+
+    private var presetsBody: some View {
         GeometryReader { geometry in
             let gap: CGFloat = 12
             let width = max(0, geometry.size.width - 36)
@@ -3955,10 +3878,10 @@ private struct MemberAvatarPicker: View {
             let assets = SoftAvatarCatalog.shared.choices(ella: bot.protected, pool: state.avatarPool)
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    ForEach([true, false], id: \.self) { pai in
-                        let group = assets.filter { SoftAvatarCatalog.shared.isPai($0.id) == pai }
+                    ForEach([false, true], id: \.self) { decorated in
+                        let group = assets.filter { SoftAvatarCatalog.shared.hasOrnament($0.id) == decorated }
                         VStack(alignment: .leading, spacing: gap) {
-                            Text(pai ? p.text("派派组", "Pais") : p.text("精灵组", "Spirits"))
+                            Text(decorated ? p.text("饰品", "Accessories") : p.text("纯色", "Colors"))
                                 .font(.subheadline).foregroundStyle(SkiffTheme.paiHeading)
                                 .accessibilityAddTraits(.isHeader)
                             LazyVGrid(columns: columns, spacing: gap) {
@@ -3984,27 +3907,16 @@ private struct MemberAvatarPicker: View {
             }
         }
         .skiffSheetNavigation()
-        // Keep the picker below the window's fixed toast even on a failed save.
-        .presentationDetents([.fraction(0.83)])
-        .interactiveDismissDisabled(savingID != nil)
         .task { await state.loadAvatars() }
     }
 
     private func option(_ asset: AvatarAsset, index: Int, size: CGFloat) -> some View {
-        let isCurrent = bot.softAvatarID == asset.id
+        let isCurrent = bot.avatar?.hasPrefix("jelly:") != true && bot.softAvatarID == asset.id
         let saving = savingID == asset.id
         return Button {
             guard savingID == nil, !state.busy else { return }
             guard !isCurrent else { dismiss(); return }
-            savingID = asset.id
-            Task {
-                defer { savingID = nil }
-                var changed = bot
-                changed.avatar = asset.id
-                changed.avatar_file_id = asset.file_id
-                changed.avatar_filename = asset.filename
-                if await state.saveBotProfile(changed, baseline: bot) { dismiss() }
-            }
+            Task { _ = await save(asset.id, asset: asset) }
         } label: {
             BotAvatar(avatarID: asset.id, size: size, variant: .circle)
                 .overlay(alignment: .bottomTrailing) {
@@ -4032,7 +3944,7 @@ private struct MemberAvatarPicker: View {
             }
         }
         .accessibilityLabel(p.text("头像", "Avatar") + " \(index + 1), " +
-            (p.chinese ? SoftAvatarCatalog.shared.name(asset.id) : asset.id.dropFirst(7).replacingOccurrences(of: "-", with: " ").capitalized))
+            SoftAvatarCatalog.shared.name(asset.id, chinese: p.chinese))
         .accessibilityValue(saving ? p.text("保存中", "Saving") : "")
         .accessibilityAddTraits(isCurrent ? .isSelected : [])
         .accessibilityIdentifier("skiff-avatar-option-" + asset.id)

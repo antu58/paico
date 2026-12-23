@@ -274,10 +274,6 @@ func replaceRouterIndex(file string, info os.FileInfo, content string) error {
 	return os.Rename(tmp.Name(), file)
 }
 
-func routerContext(c config) (string, string, error) {
-	return routerContextFor(c, false)
-}
-
 func routerContextFor(c config, sealed bool) (string, string, error) {
 	state, rules := routerStateDir(c), executionRules(c.shared != nil, sealed)
 	dir, err := ensureRouterBotDir(state)

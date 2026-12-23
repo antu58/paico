@@ -595,8 +595,9 @@ private struct ProjectOverview: View {
             .background(SkiffTheme.muted.opacity(0.10), in: Capsule())
     }
 
-    private var members: some View {
-        let bots = workspace.bots.filter { card.botIDs.contains($0.id) }
+    private func taskOwners(_ tasks: [ProjectTask]) -> some View {
+        let ids = Set(tasks.compactMap(\.bot_id))
+        let bots = workspace.bots.filter { ids.contains($0.id) }
         return HStack(spacing: -1) {
             ForEach(bots.prefix(4)) { bot in MemberAvatar(bot: bot, size: 26) }
             if bots.count > 4 { Text("+\(bots.count - 4)").padding(.leading, 5) }
@@ -620,9 +621,10 @@ private struct ProjectOverview: View {
                         title
                         Text(card.description).font(.system(size: 13)).frame(minHeight: 18)
                     }
-                    summary(project).frame(height: 22)
+                    let tasks = workspace.activeTasks(for: project)
+                    summary(project, tasks: tasks).frame(height: 22)
                     HStack {
-                        members
+                        taskOwners(tasks)
                         Spacer(minLength: 4)
                         let n = project.archived_task_count ?? workspace.projectTaskHistory[project.id]?.count ?? 0
                         Text(n > 0 ? p.text("历史 \(n)", "\(n) archived") : p.text("详情", "Details"))
@@ -647,8 +649,7 @@ private struct ProjectOverview: View {
         .lineLimit(1)
     }
 
-    private func summary(_ project: Project) -> some View {
-        let tasks = workspace.activeTasks(for: project)
+    private func summary(_ project: Project, tasks: [ProjectTask]) -> some View {
         let statuses = workspace.hasStructuredTasks(for: project) ? tasks.map(\.status) : (project.active_tasks ?? []).map(\.status)
         let counts = statuses.reduce(into: [String:Int]()) { $0[$1, default: 0] += 1 }
         let activityCount = tasks.reduce(0) { $0 + $1.activities.count }
@@ -718,7 +719,6 @@ struct ProjectCardData: Identifiable {
     let name: String
     let description: String
     let created: String
-    let botIDs: [String]
     var group: Bool { project == nil }
     var project: Project?
     var projectCount = 0
@@ -726,8 +726,8 @@ struct ProjectCardData: Identifiable {
     static func columns(width: CGFloat) -> Int { width >= 960 ? 3 : width >= 600 ? 2 : 1 }
 
     static func mixed(_ workspace: Workspace) -> [Self] {
-        let groups = workspace.groups.map { Self(id: "group:" + $0.id, code: $0.code ?? "", name: $0.name, description: $0.description, created: $0.created_at ?? "", botIDs: $0.bot_ids ?? [], projectCount: $0.project_ids?.count ?? 0) }
-        let projects = workspace.projects.filter { $0.group_id == nil }.map { Self(id: $0.id, code: $0.code ?? "", name: $0.name, description: $0.description, created: $0.created_at ?? "", botIDs: $0.bot_ids, project: $0) }
+        let groups = workspace.groups.map { Self(id: "group:" + $0.id, code: $0.code ?? "", name: $0.name, description: $0.description, created: $0.created_at ?? "", projectCount: $0.project_ids?.count ?? 0) }
+        let projects = workspace.projects.filter { $0.group_id == nil }.map { Self(id: $0.id, code: $0.code ?? "", name: $0.name, description: $0.description, created: $0.created_at ?? "", project: $0) }
         let formatter = ISO8601DateFormatter()
         func date(_ value: String) -> Date {
             formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
@@ -772,109 +772,6 @@ struct ProjectTaskStatusIcon: View {
         }
         .frame(width: 14, height: 14)
         .accessibilityHidden(true)
-    }
-}
-
-struct ProjectActivityListView: View {
-    @EnvironmentObject private var state: AppState
-    @EnvironmentObject private var p: Preferences
-    let activities: [ProjectActivity]
-    var clickable: Bool = false
-
-    private func iconName(_ type: String) -> String {
-        switch type {
-        case "device_run": "desktopcomputer"
-        case "collaboration": "person.2"
-        default: "questionmark.circle"
-        }
-    }
-
-    private func title(for activity: ProjectActivity) -> String {
-        switch activity.activity_type {
-        case "device_run":
-            if let nodeID = activity.node_id,
-               let node = state.deviceWorkspace.nodes.first(where: { $0.id == nodeID }) {
-                return node.localizedDisplayName(chinese: p.chinese)
-            }
-            if activity.node_id == "cloud" { return p.text("云电脑", "Cloud Computer") }
-            if let alias = activity.node_alias, !alias.isEmpty { return alias }
-            if let name = activity.node_name, !name.isEmpty { return name }
-            return p.text("设备执行", "Device run")
-        case "collaboration":
-            if let botID = activity.target_bot_id,
-               let bot = state.workspace.bots.first(where: { $0.id == botID }) {
-                return bot.displayName(chinese: p.chinese)
-            }
-            if let name = activity.target_bot_name, !name.isEmpty { return name }
-            return p.text("派派协作", "Pai collaboration")
-        default:
-            if activity.decision_kind == "agent-approval" { return activity.summary.isEmpty ? p.text("权限申请", "Permission request") : activity.summary }
-            return p.text("需要你确认", "Your confirmation")
-        }
-    }
-
-    private func statusColor(_ status: String) -> Color {
-        switch status {
-        case "running", "queued": SkiffTheme.statusRunning
-        case "waiting_user", "needs-you": SkiffTheme.statusAttention
-        case "blocked": SkiffTheme.amber
-        case "failed": SkiffTheme.danger
-        case "done", "succeeded", "completed": SkiffTheme.statusComplete
-        default: SkiffTheme.muted
-        }
-    }
-
-    var body: some View {
-        if !activities.isEmpty {
-            VStack(alignment: .leading, spacing: 5) {
-                Text(p.text("动态", "Activity"))
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(SkiffTheme.weak)
-                VStack(alignment: .leading, spacing: 4) {
-                    ForEach(activities, id: \.uniqueKey) { activity in
-                        let row = HStack(alignment: .center, spacing: 6) {
-                            Image(systemName: iconName(activity.activity_type))
-                                .font(.system(size: 11, weight: .medium))
-                                .foregroundStyle(SkiffTheme.muted)
-                                .frame(width: 14)
-                                .accessibilityHidden(true)
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(title(for: activity))
-                                    .font(.system(size: 12, weight: .medium))
-                                    .foregroundStyle(SkiffTheme.inkMuted)
-                                    .lineLimit(1)
-                                if activity.activity_type != "needs_you", !activity.summary.isEmpty {
-                                    Text(activity.summary)
-                                        .font(.system(size: 11.5))
-                                        .foregroundStyle(SkiffTheme.muted)
-                                        .lineLimit(1)
-                                }
-                            }
-                            Spacer(minLength: 6)
-                            Text(p.activityStatus(activity.status))
-                                .font(.system(size: 11, weight: .medium))
-                                .foregroundStyle(statusColor(activity.status))
-                                .lineLimit(1)
-                        }
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 5)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(SkiffTheme.sidebar.opacity(0.75), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-
-                        if clickable, let botID = activity.bot_id, !botID.isEmpty,
-                           let sessionID = activity.session_id, !sessionID.isEmpty {
-                            Button {
-                                Task { await state.openProjectActivity(activity) }
-                            } label: { row.frame(minHeight: 44).contentShape(Rectangle()) }
-                            .buttonStyle(.plain)
-                            .accessibilityIdentifier("skiff-project-activity-" + activity.id)
-                        } else {
-                            row.accessibilityIdentifier("skiff-project-activity-" + activity.id)
-                        }
-                    }
-                }
-            }
-        }
     }
 }
 
@@ -1736,7 +1633,7 @@ struct MemberAvatar: View {
     var size: CGFloat = 42
     var variant: AvatarVariant = .transparent
     var body: some View {
-        BotAvatar(avatarID: bot.protected ? bot.softAvatarID : bot.avatar, size: size, variant: variant)
+        BotAvatar(avatarID: bot.avatar, size: size, variant: variant, ella: bot.protected)
     }
 }
 
@@ -1788,11 +1685,14 @@ struct BotAvatar: View {
     var avatarID: String?
     var size: CGFloat = 42
     var variant: AvatarVariant = .transparent
+    var ella = false
     @Environment(\.displayScale) private var displayScale
 
     var body: some View {
+        let photo = JellyPhoto.image(avatarID, ella: ella)
+        let id = SoftAvatarCatalog.shared.normalize(avatarID, ella: ella)
         Group {
-            if let image = SoftAvatarCatalog.shared.flatImage(avatarID, highResolution: size * displayScale > 256) ?? SoftAvatarCatalog.shared.flatImage(SoftAvatarCatalog.defaultID) {
+            if let image = photo ?? SoftAvatarCatalog.shared.flatImage(id, highResolution: size * displayScale > 256) ?? SoftAvatarCatalog.shared.flatImage(SoftAvatarCatalog.defaultID) {
                 Image(uiImage: image).resizable().scaledToFit()
             } else {
                 // Only a missing/corrupt app bundle can reach this placeholder.
@@ -1801,7 +1701,7 @@ struct BotAvatar: View {
             }
         }
         .frame(width: size, height: size)
-        .scaleEffect(variant == .circle ? 0.86 : SoftAvatarCatalog.shared.transparentScale(avatarID))
+        .scaleEffect(variant == .circle ? 0.86 : SoftAvatarCatalog.shared.transparentScale(photo == nil ? id : avatarID))
         .background(variant == .circle ? SkiffTheme.paiAvatar : .clear, in: Circle())
         .accessibilityHidden(true)
     }
@@ -1914,28 +1814,6 @@ struct SessionLabel: View {
         .frame(minHeight: compact ? 28 : 38, alignment: .center)
         .contentShape(Rectangle())
         .accessibilityValue(conversation.unread ? p.text("未读", "Unread") : "")
-    }
-}
-
-struct SessionActions: View {
-    @EnvironmentObject private var p: Preferences
-    @EnvironmentObject private var state: AppState
-    var conversation: Conversation
-    var body: some View {
-        Menu {
-            if conversation.unread {
-                Button(p.text("标为已读", "Mark as read"), systemImage: "envelope.open") { Task { await state.markConversationRead(conversation.id) } }
-            }
-            Button(p.text("删除会话", "Delete conversation"), systemImage: "trash", role: .destructive) { Task { await state.requestConversationDeletion(conversation) } }
-        } label: {
-            Image(systemName: "ellipsis")
-                .font(.system(size: 14))
-                .foregroundStyle(SkiffTheme.muted)
-                .frame(width: 34, height: 34)
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(p.text("管理会话", "Manage conversation"))
-        .disabled(state.busy)
     }
 }
 

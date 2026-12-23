@@ -71,7 +71,7 @@ class AgentConfigurationTest {
         assertTrue(mac.copy(owned = null).canManageExternalAgents())
         assertFalse(mac.copy(owned = false).canManageExternalAgents())
         assertFalse(mac.copy(supports_agents = false).canManageExternalAgents())
-        assertFalse(node("cloud").canManageExternalAgents())
+        assertFalse(mac.copy(kind = "cloud").canManageExternalAgents())
         assertFalse(node("demo-ios").canManageExternalAgents())
         val probes = repo.probeAgents(mac)
         assertEquals(Call("/api/v1/nodes/demo-mac/probe-agents", "POST", null), endpoint.lastWrite())
@@ -188,8 +188,12 @@ class AgentConfigurationTest {
     @Test fun cloudProjectionRejectsDeviceWritesBeforeAnyRequest() = runBlocking {
         val endpoint = RecordingEndpoint()
         val repo = Repository(endpoint, "test@preview")
-        suspend fun current() = repo.load().nodes.single { it.isCloud }
-        val cloud = current()
+        val cloud = repo.load().nodes.single { it.node_id == "demo-mac" }.copy(
+            node_id = "managed", device_type = "cloud", kind = "cloud",
+            agent_probes = listOf(AgentProbe("codex", true, true, models = listOf(ModelCapability("codex/standard", is_default = true))),
+                AgentProbe("agy", true, true, models = listOf(
+                    ModelCapability("gemini-3", is_default = true, supported_thinking_levels = listOf("low", "high")),
+                    ModelCapability("claude-sonnet-4.6", supported_thinking_levels = listOf("medium", "high"))))))
         val codex = cloud.agents.single { it.engine == "codex" }
         val agy = cloud.agents.single { it.engine == "agy" }
         assertEquals(listOf("codex", "agy"), cloud.detailAgents.map { it.engine })
@@ -292,22 +296,5 @@ class AgentConfigurationTest {
         val route = repo.conversationMessages(session.id).last().execution_route!!
         assertEquals("agent_unavailable", route.status)
         assertNull(route.engine)
-    }
-
-    @Test fun cloudStorageUsageIsOptionalAndRefreshesFromAccount() = runBlocking {
-        assertNull(json("subject" to "s", "user_id" to "u").decode<Account>().cloud_storage)
-        val delegate = PreviewEndpoint(true)
-        var used: Long? = 3_000_000_000L
-        val refreshing = Repository(object : Endpoint {
-            override suspend fun request(path: String, method: String, body: JsonObject?): com.google.gson.JsonElement =
-                if (path == "/api/me") json("subject" to "s", "user_id" to "u",
-                    "cloud_storage" to used?.let { CloudUsage(6_000_000_000L, it - 1, 1, it, 6_000_000_000L - it) })
-                else delegate.request(path, method, body)
-        }, "test")
-        assertEquals(3_000_000_000L, refreshing.load().account!!.cloud_storage!!.used_bytes)
-        used = 4_000_000_000L
-        assertEquals(4_000_000_000L, refreshing.load().account!!.cloud_storage!!.used_bytes)
-        used = null
-        assertNull(refreshing.load().account!!.cloud_storage)
     }
 }

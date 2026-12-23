@@ -145,14 +145,20 @@ func skillContent(ctx context.Context, i input) (string, string, string) {
 	require(body != "" && len(body) <= maxSkill && !strings.ContainsRune(body, 0), 400, "valid skill content required")
 	return body, "manual", ""
 }
-func (a *app) createSkill(ctx context.Context, p actor, key string, i input) {
+func (a *app) createSkill(ctx context.Context, p actor, key string, i input) string {
 	body, source, ref := skillContent(ctx, i)
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
 		recheckWorkspaceTurn(ctx, t)
+		if saved := toolIntent(ctx).lookup(ctx, t); saved != "" {
+			key = saved
+			return
+		}
 		exec(ctx, t, "INSERT INTO skills(user_id,id,name,description,scope,recommended_roles,tags) VALUES($1,$2,$3,$4,$5,$6,$7)", p.UserID, key, required(i.str("name")), i.raw("description"), i.def("scope", "both"), pq.Array(metadataList(i, "recommended_roles")), pq.Array(metadataList(i, "tags")))
 		exec(ctx, t, "INSERT INTO skill_versions(user_id,skill_id,version,content_hash,source_type,source_ref,content) VALUES($1,$2,1,$3,$4,$5,$6)", p.UserID, key, digest(body), source, ref, body)
+		toolIntent(ctx).save(ctx, t, key)
 	})
+	return key
 }
 func (a *app) updateSkill(ctx context.Context, p actor, key string, i input) {
 	require(exists(ctx, a.db, "SELECT 1 FROM skills WHERE user_id=$1 AND id=$2 AND deleted_at IS NULL AND NOT builtin", p.UserID, key), 404, "skill not found")
@@ -166,6 +172,7 @@ func (a *app) updateSkill(ctx context.Context, p actor, key string, i input) {
 	var cleanup func()
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
+		recheckWorkspaceTurn(ctx, t)
 		retired, cleanup = a.updateSkillTx(ctx, t, p, key, i, body, source, ref, hasBody, hasRef)
 	})
 	a.finishSkillUpdate(p.UserID, key, retired, cleanup)
@@ -309,23 +316,66 @@ func (a *app) recoverDeletedSkills(ctx context.Context) {
 
 func (a *app) botSkills(w http.ResponseWriter, r *http.Request) {
 	p, ctx, bot := who(r), r.Context(), safeID(r.PathValue("id"))
-	require(a.botAccess(ctx, a.db, p, bot), 403, "Pai access denied")
 	if r.Method == "GET" {
+		require(a.botAccess(ctx, a.db, p, bot), 403, "Pai access denied")
 		jsonOut(w, 200, many(ctx, a.db, skillSelect+" AND EXISTS(SELECT 1 FROM bot_skills bs WHERE bs.user_id=s.user_id AND bs.skill_id=s.id AND bs.bot_id=$2)"+skillSearch("$3"), p.UserID, bot, r.URL.Query().Get("query")))
 		return
 	}
 	a.requireOwner(r)
+	skill := r.PathValue("skill")
+	if r.Method == "POST" {
+		skill = readInput(w, r).str("skill_id")
+	}
+	a.setBotSkill(ctx, p, bot, safeID(skill), r.Method == "POST")
+	w.WriteHeader(204)
+}
+
+func (a *app) setBotSkill(ctx context.Context, p actor, bot, skill string, mount bool) {
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
-		if r.Method == "POST" {
-			i := readInput(w, r)
-			skill := safeID(i.str("skill_id"))
-			require(exists(ctx, t, "SELECT 1 FROM skills WHERE user_id=$1 AND id=$2 AND deleted_at IS NULL AND (NOT builtin OR builtin_mountable)", p.UserID, skill), 404, "skill not found")
+		recheckWorkspaceTurn(ctx, t)
+		require(exists(ctx, t, "SELECT FROM bots WHERE user_id=$1 AND id=$2 AND deleted_at IS NULL AND deleting_at IS NULL", p.UserID, bot), 403, "Pai access denied")
+		require(exists(ctx, t, "SELECT FROM skills WHERE user_id=$1 AND id=$2 AND deleted_at IS NULL AND (NOT builtin OR builtin_mountable)", p.UserID, skill), 404, "skill not found")
+		if mount {
 			exec(ctx, t, "INSERT INTO bot_skills VALUES($1,$2,$3) ON CONFLICT DO NOTHING", p.UserID, bot, skill)
 		} else {
-			require(exists(ctx, t, "SELECT 1 FROM skills WHERE user_id=$1 AND id=$2 AND (NOT builtin OR builtin_mountable) AND deleted_at IS NULL", p.UserID, safeID(r.PathValue("skill"))), 404, "skill not found")
-			changed(ctx, t, "DELETE FROM bot_skills WHERE user_id=$1 AND bot_id=$2 AND skill_id=$3", p.UserID, bot, safeID(r.PathValue("skill")))
+			changed(ctx, t, "DELETE FROM bot_skills WHERE user_id=$1 AND bot_id=$2 AND skill_id=$3", p.UserID, bot, skill)
 		}
 	})
-	w.WriteHeader(204)
+}
+
+func (a *app) skillAction(ctx context.Context, c callContext, tool string, i input) (int, any) {
+	p, bot := c.Actor, safeID(i.def("bot_id", c.Bot))
+	switch tool {
+	case "list_skills":
+		require(a.botAccess(ctx, a.db, p, bot), 403, "Pai access denied")
+		return 200, map[string]any{"items": many(ctx, a.db, `SELECT s.id AS skill_id,s.name,s.description,CASE s.scope WHEN 'bot' THEN 'pai' WHEN 'worker' THEN 'device' ELSE s.scope END AS scope,s.tags,s.builtin,s.recommended_skill_id,
+          EXISTS(SELECT FROM bot_skills b WHERE (b.user_id,b.bot_id,b.skill_id)=(s.user_id,$2,s.id)) AS mounted
+          FROM skills s WHERE s.user_id=$1 AND s.deleted_at IS NULL AND (NOT s.builtin OR s.builtin_mountable)`+skillSearch("$3")+" ORDER BY s.name,s.id", p.UserID, bot, i.str("query"))}
+	case "list_recommended_skills":
+		return 200, map[string]any{"items": a.recommendedList(ctx, p.UserID, i.str("query"), "", false)}
+	case "install_recommended_skill":
+		result, status := a.copyRecommended(ctx, p, safeID(i.str("recommended_skill_id")), nil)
+		var skill input
+		must(json.Unmarshal(result, &skill))
+		return status, map[string]string{"skill_id": skill.str("skill_id")}
+	case "mount_skill", "unmount_skill":
+		key := safeID(i.str("skill_id"))
+		a.setBotSkill(ctx, p, bot, key, tool == "mount_skill")
+		return 200, map[string]any{"pai_id": bot, "skill_id": key, "mounted": tool == "mount_skill"}
+	}
+	texts := []string{i.str("name"), i.raw("description"), i.raw("content"), i.str("source_ref")}
+	for _, field := range []string{"tags", "recommended_roles"} {
+		texts = append(texts, metadataList(i, field)...)
+	}
+	for _, text := range texts {
+		a.checkMemoryContent(text)
+	}
+	a.checkSourceText(ctx, a.db, p.UserID, texts...)
+	if tool == "create_skill" {
+		return 201, map[string]string{"skill_id": a.createSkill(ctx, p, id(), i)}
+	}
+	key := safeID(i.str("skill_id"))
+	a.updateSkill(ctx, p, key, i)
+	return 200, map[string]string{"skill_id": key}
 }

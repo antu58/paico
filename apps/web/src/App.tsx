@@ -1,3 +1,4 @@
+import {unusedAvatar} from "./api/avatars";
 import {canSubmitChat,hostExtensions} from "./api/hostMode";
 import {HostRoute,CreateHostedPai,RefreshHostContext} from "./components/HostRoute";
 import {HostDeviceAccess} from "./components/HostDevices";
@@ -58,7 +59,7 @@ import { clearUserAvatarCache, prepareUserAvatarUpload } from "./api/userAvatar"
 import { p2pFailure, type Transfer } from "./api/nodeCapabilities";
 import { AuthRequestError, clearDeletedAccount, desktopAuthIdentity, getDesktopAuthState, isDesktopAuthRestoring, retryDesktopAuthRestore, startAuthRefresh, validAuth, authIdentity } from "./api/auth";
 import { cleanClientError, type RunnerNotice } from "./api/clientErrors";
-import { quotaErrorMessage } from "./api/cloudStorage";
+import { quotaErrorMessage } from "./api/storage";
 import { attachmentErrorMessage } from "./api/attachments";
 import {
   defaultSession,
@@ -826,9 +827,14 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       return true;
     } catch (e) {
       if(epoch!==authEpoch.current)return false;
-      if ((action.type.startsWith("task.") && e instanceof RemoteRequestError && e.status===409) || action.type==="approval.answer" || action.type === "workspace.action.answer" || action.type === "execution.confirm" || action.type === "worker.decision" || action.type === "project.relation.answer" || action.type === "session.retry") {
-        // A rejected route can persist a fresh choice card with actual ready alternatives.
-        try { const refreshed=await (api.sync?.(action.type==="workspace.action.answer"?{sessionIds:[action.session_id]}:undefined)??api.load());if(epoch===authEpoch.current)setState(prev=>reconcileWorkspace(prev,refreshed)); } catch { /* retain original failure */ }
+      if ((action.type.startsWith("task.") && e instanceof RemoteRequestError && e.status===409) || action.type==="bot.save" || action.type==="approval.answer" || action.type === "workspace.action.answer" || action.type === "execution.confirm" || action.type === "worker.decision" || action.type === "session.retry") {
+        // A skill batch can commit a prefix. Read it back before allowing a retry.
+        const options=action.type==="bot.save"?{domains:["bots","skills"]}
+          :action.type==="workspace.action.answer"?{sessionIds:[action.session_id]}:undefined;
+        try {
+          const refreshed=await (api.sync?.(options)??api.load());
+          if(epoch===authEpoch.current)setState(prev=>reconcileWorkspace(prev,refreshed));
+        } catch { /* retain original failure */ }
         // An explicit expired response is authoritative even if a follow-up
         // snapshot is delayed or unavailable.
         if(action.type==="workspace.action.answer"&&e instanceof RemoteRequestError&&e.responseStatus==="expired"&&epoch===authEpoch.current)
@@ -1959,13 +1965,10 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       sidebar={sidebarRows}
       draftPreviews={draftPreviews}
       session={session}
-      currentGroup={currentGroup}
-      currentProject={currentProject}
       currentSkill={currentSkill}
       currentNode={currentNode}
       nodes={nodesByName}
       select={select}
-      selectGroup={selectGroup}
       selectSession={selectSession}
       newSession={newSession}
       setCreation={setCreation}
@@ -2116,7 +2119,6 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       {creation === "project" && (
         <BootstrapDialog
           lang={lang}
-          state={state}
           close={() => {setCreation(null);setCreationGroup("")}}
           submit={async (data) => {const ok=await mutate({type:"project.create",data:{...data,group_id:creationGroup||undefined}});if(ok){setCreation(null);setCreationGroup("");select("projects",lastCreatedId.current||"")}return ok;}}
         />
@@ -2131,7 +2133,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       )}
       {creation === "skill" && <AddSkillDialog lang={lang} skills={personalSkills} close={()=>setCreation(null)}
         create={createSkill} install={installSkill}/>}
-      {creation === "bot" && <CreateHostedPai lang={lang} close={()=>setCreation(null)}
+      {creation === "bot" && <CreateHostedPai lang={lang} defaultAvatar={unusedAvatar(state.bots.map(bot=>bot.avatar))} close={()=>setCreation(null)}
         refresh={refreshHosts} created={id=>{setCreation(null);setBotId(id);setSessionId(null);switchPage("bots");}}/>}
       {accountDialog}
       {page==="bots"&&taskDetail&&<TaskDrawer wide side="right" label={taskDetail.title} close={()=>setChatTask(undefined)}>

@@ -120,14 +120,11 @@ describe("chat reply",()=>{
   });
 });
 
-it("patches the upload preference, preserves it across unrelated deltas and sends a single multipart cloud file",async()=>{
+it("patches the upload preference, preserves it across unrelated deltas without falling back to a managed node",async()=>{
   const memory=new Map([["skiff.auth.session",JSON.stringify({token:"fixture",email:"fixture@test",expiresAt:Date.now()+900_000})]]);
   vi.stubGlobal("sessionStorage",{getItem:(k:string)=>memory.get(k)||null,setItem:(k:string,v:string)=>memory.set(k,v),removeItem:(k:string)=>memory.delete(k)});
-  const file=new File(["hello"],"hello.txt");
-  const ref={node_id:"cloud",device_name:"个人云空间",name:file.name,path:"/uploads/session/hello.txt",size_bytes:5,is_directory:false};
   let patched=false;
   const projection={...host.complete.body,nodes:[{...host.complete.body.nodes[0],owned:true,supports_file_transfer:true}]};
-  let uploadIntent:FormDataEntryValue|null=null;
   vi.stubGlobal("fetch",async(path:string,init:RequestInit)=>{
     if(path==="/api/me")return Response.json({user_id:"u",subject:"s"});
     if(path==="/api/v1/bot-avatars")return Response.json([]);
@@ -138,14 +135,7 @@ it("patches the upload preference, preserves it across unrelated deltas and send
       return Response.json({default_upload_node_id:"desk-1"});
     }
     if(path.startsWith("/api/v1/workspace/delta?"))return Response.json({...projection,cursor:"next",default_upload_node_id:patched?"desk-1":undefined});
-    expect(path).toBe("/api/v1/cloud/uploads");expect(init.method).toBe("POST");
-    const form=init.body as FormData;
-    expect((form.get("file") as File).name).toBe(file.name);
-    expect(form.get("session_id")).toBe("session");expect(form.get("bot_id")).toBe("bot");
-    expect(form.get("client_upload_id")).toBeTruthy();
-    if(!uploadIntent){uploadIntent=form.get("client_upload_id");throw new TypeError("lost reply");}
-    expect(form.get("client_upload_id")).toBe(uploadIntent);
-    return Response.json(ref,{status:201});
+    throw Error("Unexpected request "+path);
   });
   const {createRemoteApi}=await import("./remote"),api=createRemoteApi("");
   expect((await api.load()).default_upload_node_id).toBe("node-mac");
@@ -155,7 +145,6 @@ it("patches the upload preference, preserves it across unrelated deltas and send
   expect((await api.sync!({domains:["nodes"]})).default_upload_node_id).toBe("node-mac");
   expect((await api.mutate({type:"account.upload-target",node_id:"desk-1"})).default_upload_node_id).toBe("desk-1");
   expect(patched).toBe(true);
-  expect(await api.uploadCloudFile(file,{session_id:"session",bot_id:"bot"})).toEqual(ref);
 });
 
 it("reads and redeems Codex reset cards through the authenticated node-agent endpoints",async()=>{
@@ -207,11 +196,10 @@ it("rescans a remote server with the user bearer, caches only public probe field
   expect((await api.sync!({domains:["nodes"]})).nodes[0].agent_probes).toEqual(result);
 });
 
-it("preserves optional chat snapshots in workspace and session mutation snapshots", async () => {
+it("keeps engine metadata and discards account overrides in workspace and session mutation snapshots", async () => {
   const mem = new Map([["skiff.auth.session", JSON.stringify({token:"fixture",email:"fixture@test",expiresAt:Date.now()+900_000})]]);
   vi.stubGlobal("sessionStorage",{getItem:(k:string)=>mem.get(k)||null,setItem:(k:string,v:string)=>mem.set(k,v),removeItem:(k:string)=>mem.delete(k)});
   const chat={account_id:"oauth_google",model:"gemini-pro"};
-  const catalog={accounts:[{id:chat.account_id,provider:"google",status:"ready"}],chat};
   const row = {id:"locked",chat,bot_id:"bot",connector_kind:"wechat",connector_id:"a",external_chat_id:"external",closed_at:null,title:"Chat",chat_engine:"agy" as unknown,chat_model:"agy/old",chat_thinking:"low",messages:[{id:"marker",role:"system",content:"old switch",engine_switch:{from_engine:"codex",to_engine:"agy",to_model:"agy/old"}}]};
   const snapshot = {bots:[{id:"bot",chat,name:"Member",kind:"project"}],projects:[],groups:[],skills:[],nodes:[],items:[],workers:[],connectors:[],sessions:[
     row, {...row,id:"legacy",chat:null,chat_engine:undefined}, {...row,id:"blank",chat_engine:""}, {...row,id:"invalid",chat_engine:42},
@@ -220,10 +208,6 @@ it("preserves optional chat snapshots in workspace and session mutation snapshot
     if(path==="/api/me")return Response.json({user_id:"u",subject:"s"});
     if(path==="/api/v1/workspace?message_limit=30")return Response.json(snapshot);
     if(path==="/api/v1/bot-avatars")return Response.json([]);
-    if(path==="/api/v1/chat-resources") {
-      expect(init.method).toBe("GET");
-      return Response.json(catalog);
-    }
     if(path==="/api/v1/bots/bot/sessions") {
       expect(JSON.parse(String(init.body))).toEqual({session_id:"a".repeat(32)});
       const fresh = {...row,id:"a".repeat(32),chat_engine:null};
@@ -238,13 +222,11 @@ it("preserves optional chat snapshots in workspace and session mutation snapshot
   });
   const {createRemoteApi} = await import("./remote"), api = createRemoteApi("");
   const load = await api.load();
-  expect(load.bots[0].chat).toEqual(chat);
-  expect(load.sessions.find(s=>s.session_id==="locked")?.chat).toEqual(chat);
-  expect(load.sessions.find(s=>s.session_id==="legacy")?.chat).toBeNull();
+  expect(load.bots[0]).not.toHaveProperty("chat");
+  expect(load.sessions.find(s=>s.session_id==="locked")).not.toHaveProperty("chat");
   expect(Object.fromEntries(load.sessions.map(s=>[s.session_id,s.chat_engine])))
     .toEqual({locked:"agy",legacy:null,blank:null,invalid:null});
   expect(load.sessions.find(s=>s.session_id==="locked")?.messages[0].engine_switch).toEqual({from_engine:"codex",to_engine:"agy",to_model:"agy/old"});
-  expect(await api.chatResources()).toEqual(catalog);
   const created = await api.prepareSession("bot","a".repeat(32));
   expect(created.session_id).toBe("a".repeat(32));
   expect(created.chat_engine).toBeNull();
@@ -488,19 +470,15 @@ describe("CLI model and Worker settings wire contract",()=>{
         writes.push([path,init.method,JSON.parse(String(init.body))]);
         return Response.json({user_id:"user",preferred_timezone:"Asia/Shanghai"});
       }
-      if(path.startsWith("/api/v1/me/token-usage?")) {
-        expect(new URL(path,"https://example.test").searchParams.get("tz")).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone);
-        return Response.json({});
-      }
       writes.push(path);
       throw Error("Unexpected request "+path);
     });
     const {createRemoteApi}=await import("./remote"),api=createRemoteApi("");
     const workspace=await api.load(),loaded=workspace.nodes[0];
     expect(workspace.schedules.map(s=>s.timezone)).toEqual(["Europe/Paris",Intl.DateTimeFormat().resolvedOptions().timeZone]);
-    expect(loaded.cloud_storage).toBeUndefined();
+    expect(loaded).not.toHaveProperty("cloud_storage");
     used=30;
-    expect((await api.sync!({domains:["nodes"]})).nodes[0].cloud_storage).toBeUndefined();
+    expect((await api.sync!({domains:["nodes"]})).nodes[0]).not.toHaveProperty("cloud_storage");
     await expect(api.mutate({type:"node.agent.save",node_id:"cloud",agent:loaded.agents[0]})).rejects.toThrow();
     await expect(api.mutate({type:"node.default-worker",node_id:"cloud",engine:"agy"})).rejects.toThrow();
     await expect(api.mutate({type:"node.agent.enable",node_id:"cloud",engine:"agy",enabled:true})).rejects.toThrow();
@@ -511,7 +489,6 @@ describe("CLI model and Worker settings wire contract",()=>{
     await expect(api.resetCredits("cloud","id")).rejects.toThrow();
     await expect(api.consumeResetCredit("cloud","id","credit","key")).rejects.toThrow();
     await api.updateRegion!({preferred_timezone:"Asia/Shanghai"});
-    await api.tokenUsage(1,new AbortController().signal);
     memory.set("skiff.auth.session",JSON.stringify({token:"second-login",email:"other@example.test",expiresAt:Date.now()+60000}));
     await expect(api.updateRegion!({preferred_timezone:"Asia/Tokyo"})).rejects.toMatchObject({name:"AbortError"});
     expect(writes).toEqual([["/api/v1/me/profile","PATCH",{preferred_timezone:"Asia/Shanghai"}]]);
@@ -1038,6 +1015,34 @@ it("uses the authoritative 202 queue receipt and precise stop/interrupt/cancel w
   ]);
 });
 
+it("sends only editable project and group fields on create and update", async () => {
+  const auth=JSON.stringify({token:"fixture",email:"fixture@test",expiresAt:Date.now()+900_000});
+  vi.stubGlobal("sessionStorage",{getItem:(k:string)=>k==="skiff.auth.session"?auth:null});
+  const fields={name:"Site",description:"Release",context_note:"# Notes"};
+  const project={...fields,group_id:"group"}, group={...fields,project_ids:["project"]};
+  const writes:unknown[]=[];
+  const snapshot={cursor:"current",projects:[{...project,id:"project"}],groups:[{...group,id:"group"}]};
+  vi.stubGlobal("fetch", async (path:string,init:RequestInit) => {
+    if(path==="/api/me") return Response.json({user_id:"u",subject:"s"});
+    if(path==="/api/v1/bot-avatars") return Response.json([]);
+    if(path.startsWith("/api/v1/workspace")) return Response.json(snapshot);
+    writes.push([path,init.method,JSON.parse(String(init.body))]);
+    return Response.json({id:"created"});
+  });
+  const api=(await import("./remote")).createRemoteApi("");
+  const initial=await api.load();
+  const createProject={...project,unrecognized:"discard"}, createGroup={...group,unrecognized:"discard"};
+  expect((await api.mutate({type:"project.create",data:createProject})).created_id).toBe("created");
+  expect((await api.mutate({type:"group.create",data:createGroup})).created_id).toBe("created");
+  await api.mutate({type:"project.save",project:{...initial.projects[0],group_id:null}});
+  await api.mutate({type:"group.update",group:{...initial.groups[0],name:"Renamed"}});
+  expect(writes).toEqual([
+    ["/api/v1/projects","POST",project], ["/api/v1/project-groups","POST",group],
+    ["/api/v1/projects/project","PATCH",{...fields,group_id:null}],
+    ["/api/v1/project-groups/group","PATCH",{...fields,name:"Renamed"}],
+  ]);
+});
+
 it("retains task and source projections across unrelated deltas and reads project details by ID", async () => {
   const memory = new Map([["skiff.auth.session",JSON.stringify({token:"fixture",email:"fixture@test",expiresAt:Date.now()+900_000})]]);
   vi.stubGlobal("sessionStorage",{getItem:(k:string)=>memory.get(k)||null,setItem:(k:string,v:string)=>memory.set(k,v),removeItem:(k:string)=>memory.delete(k)});
@@ -1278,4 +1283,147 @@ it("posts one empty object for a manual node update and preserves 409 reasons",a
   await expect(api.triggerNodeUpdate("test id")).rejects.toThrow("Invalid update response");
   await expect(api.consumeResetCredit("test id","agent",null,"one")).rejects.toMatchObject({status:401});
   expect(calls).toHaveBeenCalledTimes(5);
+});
+
+function authenticate() {
+  const memory = new Map([["skiff.auth.session",JSON.stringify({token:"fixture",email:"fixture@example.test",expiresAt:Date.now()+900_000})]]);
+  vi.stubGlobal("sessionStorage",{getItem:(key:string)=>memory.get(key)??null,setItem:(key:string,value:string)=>memory.set(key,value),removeItem:(key:string)=>memory.delete(key)});
+}
+
+it("blocks account-based chat overrides and creation without a host before any write",async()=>{
+  authenticate();
+  const fetcher=vi.fn();
+  vi.stubGlobal("fetch",fetcher);
+  const {createRemoteApi}=await import("./remote");
+  const api=createRemoteApi("");
+  for(const chat of [{account_id:"fixture",model:"other"},null]) {
+    const patch={name:"Name",title:"Title",chat};
+    await expect(api.mutate({type:"bot.profile",bot_id:"demo",patch})).rejects.toThrow();
+    await expect(api.mutate({type:"session.state",session_id:"demo",patch})).rejects.toThrow();
+  }
+  await expect(api.mutate({type:"bot.create",description:"test"})).rejects.toThrow();
+  expect(fetcher).not.toHaveBeenCalled();
+});
+
+it("ignores legacy cloud projections on full and incremental reads",async()=>{
+  authenticate();
+  const setup={setup_required:true};
+  const deltas=[{}, {cloud_setup:setup}, {cloud_setup:null}];
+  vi.stubGlobal("fetch",vi.fn(async(path:string)=>{
+    if(path==="/api/me")return Response.json({user_id:"fixture",subject:"fixture"});
+    if(path==="/api/v1/bot-avatars")return Response.json([]);
+    if(path==="/api/v1/workspace?message_limit=30")return Response.json({cursor:"first",cloud_setup:setup});
+    expect(path).not.toMatch(/cloud|token-usage|chat-resources/);
+    return Response.json({cursor:"next",...deltas.shift()});
+  }));
+  const {createRemoteApi}=await import("./remote");
+  const api=createRemoteApi("");
+  expect(await api.load()).not.toHaveProperty("cloud_setup");
+  for(let i=0;i<3;i++)expect(await api.sync!({domains:["nodes"]})).not.toHaveProperty("cloud_setup");
+  expect(api.hosts?.confirmed).toBeUndefined();
+});
+
+describe("Pai profile and skill edits",()=>{
+  async function setup(){
+    let account="owner";
+    vi.stubGlobal("sessionStorage",{getItem:(key:string)=>key==="skiff.auth.session"
+      ? JSON.stringify({loginId:account,token:"fixture",email:"fixture@example.invalid",expiresAt:Date.now()+900_000}) : null});
+    const bot={id:"pai/a",name:"Pai",summary:"Original",avatar:"first",skill_ids:["a","d"]};
+    const skills=["a","b","c","d","e"].map(id=>({id,name:id}));
+    const writes:unknown[]=[];
+    let failure="", switchAccount=false;
+    vi.stubGlobal("fetch",async(url:string,init:RequestInit)=>{
+      if(url==="/api/me")return Response.json({user_id:account,subject:account});
+      if(url==="/api/v1/bot-avatars")return Response.json([]);
+      if(url.startsWith("/api/v1/workspace"))return Response.json({cursor:"now",bots:[bot],skills});
+      const body=init.body&&JSON.parse(String(init.body));
+      writes.push([init.method,url,body]);
+      if(switchAccount)account="other";
+      if(failure && body?.skill_id===failure)return new Response(null,{status:500});
+      if(init.method==="PATCH"){Object.assign(bot,body);return Response.json({id:"other-pai"});}
+      if(init.method==="POST")bot.skill_ids.push(body.skill_id);
+      if(init.method==="DELETE")bot.skill_ids=bot.skill_ids.filter(id=>!url.endsWith("/"+id));
+      return new Response(null,{status:204});
+    });
+    const api=(await import("./remote")).createRemoteApi("");
+    await api.load();
+    const edit=(add:string[],remove:string[])=>api.mutate({type:"bot.save",bot_id:bot.id,patch:{add,remove}});
+    return {api,bot,edit,writes,fail:(id:string)=>failure=id,switchAccount:()=>switchAccount=true};
+  }
+  it("merges only the intended edits with remote additions, removals and profile changes",async()=>{
+    const {api,bot,edit,writes}=await setup();
+    Object.assign(bot,{name:"Renamed",summary:"Updated",avatar:"second",skill_ids:["b","d"]});
+    await api.sync!();
+    await edit(["b"],["a"]);
+    expect(writes).toEqual([]);
+    const result=await edit(["c"],["d"]);
+    expect(writes).toEqual([["POST","/api/v1/bots/pai%2Fa/skills",{skill_id:"c"}],["DELETE","/api/v1/bots/pai%2Fa/skills/d",undefined]]);
+    expect(result.bots[0]).toMatchObject({name:"Renamed",summary:"Updated",avatar:"second",skill_ids:["b","c"]});
+  });
+  it("patches only a changed profile field and never writes skills for avatar edits",async()=>{
+    const {api,bot,writes}=await setup();
+    const bot_id=bot.id;
+    await api.mutate({type:"bot.profile",bot_id,patch:{name:bot.name}});
+    await api.mutate({type:"bot.profile",bot_id,patch:{summary:bot.summary}});
+    await api.mutate({type:"bot.save",bot_id,patch:{avatar:bot.avatar}});
+    expect(writes).toEqual([]);
+    await api.mutate({type:"bot.save",bot_id,patch:{avatar:"next"}});
+    await api.mutate({type:"bot.profile",bot_id,patch:{summary:""}});
+    expect(writes).toEqual([["PATCH","/api/v1/bots/pai%2Fa",{avatar:"next"}],["PATCH","/api/v1/bots/pai%2Fa",{summary:""}]]);
+  });
+  it.each(["web","desktop","changed login","read error","desktop offline","other abort","stale twice","different avatar"])("730 avatar PATCH and bot.updated: %s",async mode=>{
+    const session=JSON.stringify({loginId:"owner",token:"fixture",email:"fixture@test",expiresAt:Date.now()+900_000});
+    vi.stubGlobal("sessionStorage",{getItem:(k:string)=>k==="skiff.auth.session"?session:null,removeItem:()=>{}});
+    if(mode.startsWith("desktop"))vi.stubGlobal("window",Object.assign(new EventTarget(),{skiffDesktop:{runnerStatus:async()=>null}}));
+    const api=(await import("./remote")).createRemoteApi("");
+    const {clearAuth}=await import("./auth");
+    const bot={...host.complete.body.bots[0],avatar:"first"};
+    let patches=0,reads=0;
+    vi.stubGlobal("fetch",async(url:string,init:RequestInit)=>{
+      if(url==="/api/me")return Response.json({user_id:"owner",subject:"owner"});
+      if(url==="/api/v1/bot-avatars")return Response.json([]);
+      if(url==="/api/v1/bots/"+bot.id && init.method==="PATCH"){
+        patches++;
+        bot.avatar=JSON.parse(String(init.body)).avatar;
+        return Response.json(bot);
+      }
+      if(url.startsWith("/api/v1/workspace/delta?")){
+        reads++;
+        if(mode==="read error")return new Response(null,{status:500});
+        if(mode==="desktop offline")throw new TypeError("Failed to fetch");
+        if(mode==="other abort")throw new DOMException("Canceled","AbortError");
+        if(reads===1 || mode==="stale twice")api.hosts!.event({type:"bot.updated",resource_id:bot.id});
+        if(mode==="changed login")clearAuth();
+        if(mode==="different avatar")bot.avatar="other";
+      }
+      if(url.startsWith("/api/v1/workspace"))return Response.json({...host.complete.body,bots:[bot]});
+      throw Error(url);
+    });
+    await api.load();
+    const save=api.mutate({type:"bot.save",bot_id:bot.id,patch:{avatar:"next"}});
+    if(mode==="web" || mode==="desktop")expect((await save).bots[0].avatar).toBe("next");
+    else await expect(save).rejects.toThrow();
+    expect(patches).toBe(1);
+    expect(reads).toBe(["web","desktop","stale twice","different avatar"].includes(mode)?2:1);
+  });
+  it("retries only outstanding changes after a partial failure and readback",async()=>{
+    const {api,edit,fail,writes}=await setup();
+    fail("c");
+    await expect(edit(["b","c"],["a"])).rejects.toMatchObject({status:500});
+    expect((await api.sync!({domains:["bots","skills"]})).bots[0].skill_ids).toEqual(["a","d","b"]);
+    fail("");
+    expect((await edit(["b","c"],["a"])).bots[0].skill_ids).toEqual(["d","b","c"]);
+    expect(writes).toEqual([
+      ...["b","c","c"].map(skill_id=>["POST","/api/v1/bots/pai%2Fa/skills",{skill_id}]),
+      ["DELETE","/api/v1/bots/pai%2Fa/skills/a",undefined],
+    ]);
+  });
+  it("stops a batch when the account changes and rejects unknown targets",async()=>{
+    const {api,edit,switchAccount,writes}=await setup();
+    await expect(api.mutate({type:"bot.save",bot_id:"gone",patch:{add:["b"],remove:[]}})).rejects.toThrow();
+    await expect(edit(["hidden"],[])).rejects.toThrow();
+    switchAccount();
+    await expect(edit(["b","c"],["d"])).rejects.toMatchObject({name:"AbortError"});
+    expect(writes).toEqual([["POST","/api/v1/bots/pai%2Fa/skills",{skill_id:"b"}]]);
+  });
 });

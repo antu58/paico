@@ -5,8 +5,6 @@ import { SessionChannel } from "./SessionChannel";
 import { memberDisplayName } from "../api/memberNames";
 import {
   Box,
-  Folder,
-  FolderPlus,
   Plus,
   X,
 } from "lucide-react";
@@ -16,8 +14,6 @@ import { api } from "../api";
 import type {
   Bot,
   Node,
-  Project,
-  ProjectGroup,
   Session,
   Skill,
   Workspace,
@@ -40,37 +36,15 @@ export type Page =
   | "nodes"
   | "schedules"
   | "profile";
-function GroupLabel({
-  children,
-  count,
-}: {
-  children: React.ReactNode;
-  count?: number;
-}) {
-  return (
-    <div className="group-label">
-      {children}
-      {count !== undefined && <span>{count}</span>}
-    </div>
-  );
-}
 function ListRow({
   active,
   icon,
   title,
-  subtitle,
-  metadata,
-  end,
-  extra,
   onClick,
 }: {
   active: boolean;
   icon?: React.ReactNode;
   title: string;
-  subtitle?: string;
-  metadata?: React.ReactNode;
-  end?: React.ReactNode;
-  extra?: React.ReactNode;
   onClick: () => void;
 }) {
   return (
@@ -81,11 +55,7 @@ function ListRow({
       {icon}
       <span className="list-row-text">
         <strong>{title}</strong>
-        {metadata}
-        {subtitle && <small>{subtitle}</small>}
-        {extra}
       </span>
-      {end}
     </button>
   );
 }
@@ -119,13 +89,10 @@ export function WorkspaceSidebar({
   sidebarTitle,
   sidebar,
   session,
-  currentGroup,
-  currentProject,
   currentSkill,
   currentNode,
   nodes,
   select,
-  selectGroup,
   draftPreviews,
   selectSession,
   newSession,
@@ -144,18 +111,14 @@ export function WorkspaceSidebar({
   observeRunning?: React.Ref<HTMLSpanElement>;
   sidebar: Session[];
   session?: Session;
-  currentGroup?: ProjectGroup;
-  currentProject?: Project;
   currentSkill?: Skill;
   currentNode?: Node;
   nodes: Node[];
   select: (page: Page, id: string) => void;
-  selectGroup: (id: string) => void;
   draftPreviews: DraftPreviews;
   selectSession: (id: string) => void;
   newSession: (bot: Bot) => Promise<void>;
   setCreation: (type: Creation) => void;
-  setCreationProject?: (id: string) => void;
   closeList: () => void;
   mergedHeader?:boolean;
   retryRunner?:()=>void;
@@ -248,11 +211,7 @@ export function WorkspaceSidebar({
   const add =
     state.offline ? null : page === "bots"
       ? "bot"
-      : page === "projects"
-        ? "project"
-        : page === "skills"
-          ? "skill"
-          : null;
+      : page === "skills" ? "skill" : null;
   return (
     <aside className={"context-sidebar" + (page === "bots" ? " chat-sidebar" : page === "nodes" ? " device-sidebar" : "")} aria-label={sidebarTitle + "列表"}>
       {!mergedHeader&&<header className={"sidebar-head"+(page!=="bots"?" workspace-page-header":"")}>
@@ -262,11 +221,6 @@ export function WorkspaceSidebar({
           </div>
           <h2 className={page!=="bots"?"workspace-page-title":undefined}>{sidebarTitle}</h2>
         </div>
-        {page === "projects" && (
-          <IconButton label="新建项目组" onClick={() => setCreation("group")}>
-            <FolderPlus size={18} />
-          </IconButton>
-        )}
         {page === "bots" && <button
           className="mobile-close icon-button"
           aria-label={lang === "zh" ? "关闭列表" : "Close list"}
@@ -278,9 +232,7 @@ export function WorkspaceSidebar({
           <IconButton
             className={add==="bot" ? "sidebar-new-pai" : undefined}
             label={
-              add==="bot" ? (lang==="en"?"New Pai":"新建派派") : add === "project"
-                ? "新建项目"
-                : (lang==="zh"?"添加技能":"Add skill")
+              add==="bot" ? (lang==="en"?"New Pai":"新建派派") : (lang==="zh"?"添加技能":"Add skill")
             }
             onClick={() => setCreation(add)}
           >
@@ -300,57 +252,6 @@ export function WorkspaceSidebar({
           <>
             {state.bots.filter(b=>b.kind==="secretary").map(renderBot)}
             {state.bots.filter(b=>b.kind!=="secretary").map(renderBot)}
-          </>
-        )}
-        {page === "projects" && (
-          <>
-            {state.groups.map((g) => (
-              <div key={g.group_id}>
-                <ListRow
-                  active={currentGroup?.group_id === g.group_id}
-                  icon={<Folder size={18} />}
-                  title={g.name}
-                  subtitle={g.project_ids.length + " 个项目 · 项目组管理者"}
-                  onClick={() => selectGroup(g.group_id)}
-                />
-                <div className="group-indent">
-                  {state.projects
-                    .filter((p) => p.group_id === g.group_id)
-                    .map((p) => (
-                      <ListRow
-                        key={p.project_id}
-                        active={
-                          !currentGroup &&
-                          currentProject?.project_id === p.project_id
-                        }
-                        icon={<Folder size={16} />}
-                        title={p.name}
-                        subtitle={
-                          lang === "zh" ? `${p.bot_ids.length} 个派派` : `${p.bot_ids.length} ${p.bot_ids.length===1?"Pai":"Pais"}`
-                        }
-                        onClick={() => select("projects", p.project_id)}
-                      />
-                    ))}
-                </div>
-              </div>
-            ))}
-            <GroupLabel>独立项目</GroupLabel>
-            {state.projects
-              .filter((p) => !p.group_id)
-              .map((p) => (
-                <ListRow
-                  key={p.project_id}
-                  active={
-                    !currentGroup && currentProject?.project_id === p.project_id
-                  }
-                  icon={<Folder size={18} />}
-                  title={p.name}
-                  subtitle={
-                    lang === "zh" ? `${p.bot_ids.length} 个派派` : `${p.bot_ids.length} ${p.bot_ids.length===1?"Pai":"Pais"}`
-                  }
-                  onClick={() => select("projects", p.project_id)}
-                />
-              ))}
           </>
         )}
         {page === "skills" && (

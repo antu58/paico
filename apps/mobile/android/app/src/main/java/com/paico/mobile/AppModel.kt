@@ -58,6 +58,10 @@ internal fun deviceFailureHint(reason: String): Pair<String, String>? = when (re
     "HOST_MODEL_UNAVAILABLE", "CLI_MODEL_UNAVAILABLE" ->
         "当前模型不可用，请在派派信息中重新选择对话模型。" to "This model is unavailable. Choose a chat model in Pai details."
     "CLI_QUOTA_EXHAUSTED" -> "当前模型额度不足，请检查智能体账号额度。" to "Check the model quota for your agent account."
+    "云端模型不可用，请选择其他模型或联系管理员", "云端智能体登录已失效或未就绪，请重新登录后再试",
+    "云端智能体未安装或无法启动，请切换智能体或联系管理员", "当前模型不可用，请在云端模型设置中切换模型",
+    "当前模型额度不足，请切换模型或联系管理员", "当前模型额度不足，请检查账号额度或切换模型" ->
+        "请检查设备上的智能体。" to "Check the agent on the device."
     "CLOUD_STORAGE_QUOTA_EXCEEDED" -> "存储空间不足，请释放空间后重试。" to "Storage is full. Free up space and try again."
     else -> null
 }
@@ -301,21 +305,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             }
         }))
     }
-    internal val cloudRepository get() = repository
-
-    internal fun cloudOverrideSaved(bot: String, value: CloudSelection?) {
-        workspace = workspace.copy(bots = workspace.bots.map { if (it.id == bot) it.copy(chat = value) else it })
-        refreshCloudWorkspace()
-    }
-
-    internal fun refreshCloudWorkspace() = requestWorkspaceSync(refreshCloud = true)
-
-    internal fun cloudSessionExpired(repo: Repository) {
-        if (repository === repo) {
-            resetWorkspace()
-            error = SessionExpired()
-        }
-    }
+    internal val activeRepository get() = repository
     private val installation = settings.getString("device_installation", null) ?: UUID.randomUUID().toString().also {
         settings.edit().putString("device_installation", it).apply()
     }
@@ -786,11 +776,6 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         private set
     internal var cancelingWorkers by mutableStateOf(emptySet<String>())
         private set
-    private var memberProfileDrafts by mutableStateOf<Map<String, MemberProfileDraft>>(emptyMap())
-    private var memberProfileErrors by mutableStateOf<Map<String, Throwable>>(emptyMap())
-    private val memberProfileJobs = mutableMapOf<String, Job>()
-    internal fun memberProfileDraft(id: String) = memberProfileDrafts[id] ?: MemberProfileDraft()
-    internal fun memberProfileError(id: String) = memberProfileErrors[id]
     var signedIn by mutableStateOf(false)
         private set
     var preview by mutableStateOf(false)
@@ -841,9 +826,10 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         notificationCenter = notificationCenter.event(event)
         retryingNotifications = retryingNotifications - event.resourceId - event.payload.str("resolved_notification_id")
     }
-    internal fun showOperationToast(zh: String, en: String, error: Boolean = false, isCopy: Boolean = false) {
+    internal fun showOperationToast(zh: String, en: String, error: Boolean = false, isCopy: Boolean = false,
+                                    id: String = "local:${UUID.randomUUID()}") {
         notificationCenter = notificationCenter.showToast(ToastNotice(
-            "local:${UUID.randomUUID()}", zh, en, "", "", if (error) 4800L else 3300L, error, isCopy = isCopy
+            id, zh, en, "", "", if (error) 4800L else 3300L, error, isCopy = isCopy
         ))
     }
     private fun toastFailure(zh: String, en: String): (Exception) -> Unit = {
@@ -901,7 +887,6 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     private var realtimeGeneration = 0L
     private var invalidations = SnapshotInvalidations()
     private var pendingNodes = false
-    private var pendingCloud = false
     private var pendingProjects = false
     private var pendingProfile = false
     private var pendingStreams = false
@@ -938,8 +923,6 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             }
             field = value
         }
-    internal var avatarFeedback by mutableStateOf<Map<String, AvatarTurnFeedback>>(emptyMap())
-        private set
     internal var memorySaveHints by mutableStateOf<Map<String, MemorySaveHint>>(emptyMap())
         private set
     private val memorySaveTracker = MemorySaveStatusTracker(viewModelScope) { memorySaveHints = it }
@@ -965,14 +948,6 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     internal fun completionFor(id: Long?) = id?.let { completedActions[it] }
     private var deferredInvalidation = false
     private val chatJobs = mutableStateMapOf<String, Job>()
-    private data class AvatarSend(val target: Selection, val started: Long)
-    private val avatarSends = mutableStateMapOf<String, AvatarSend>()
-    internal fun avatarSendPending(botId: String, sessionId: String?): Boolean {
-        val ended = sessionId?.let { avatarFeedback[it]?.endedAt } ?: Long.MIN_VALUE
-        return avatarSends.values.any {
-            it.target.bot == botId && it.target.conversation == sessionId.orEmpty() && it.started > ended
-        }
-    }
     private val liveChatInFlight get() = chatJobs.isNotEmpty()
     internal fun isGenerating(session: Conversation) = !session.activeTurnId.isNullOrBlank()
     internal var chatControlsInFlight by mutableStateOf(emptySet<String>())
@@ -984,7 +959,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     }
     fun t(zh: String, en: String) = if (display.english()) en else zh
     fun nodeDisplayName(node: Node): String =
-        if (node.isCloud && (preview || node.displayName == node.node_id))
+        if (node.isCloud && node.displayName == node.node_id)
             t("云电脑", "Cloud Computer") else node.displayName
     fun nodeDisplayName(id: String?, fallback: String? = null): String? =
         if (id == "cloud") t("云电脑", "Cloud Computer") else workspace.nodes.firstOrNull { it.node_id == id }?.let(::nodeDisplayName) ?: fallback
@@ -1046,13 +1021,11 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     fun errorText(e: Throwable): String = loginErrorText(e, display.english()) ?: nodeAliasErrorText(e, display.english()) ?: connectorErrorText(e) ?: when (e) {
         is EllaUnavailable -> t("暂时找不到首位派派，请刷新后重试。", "Your first Pai is unavailable. Refresh and try again.")
         is IntegrityFailure -> t("文件 SHA-256 校验失败，请重试。", "File SHA-256 verification failed. Retry.")
-        is CloudFailure -> cliHint(e.code.wire, display.english()) ?: t("请稍后重试。", "Try again later.")
         is ApiFailure -> when (val code = e.body.str("code").ifBlank { e.body.str("error") }) {
             "SECRETARY_PROTECTED", "MANAGER_PROTECTED" -> t("首位派派不可删除。", "Your first Pai cannot be deleted.")
             "ATTACHMENT_TOO_LARGE" -> t("单个附件不能超过 20 MiB。", "An attachment cannot exceed 20 MiB.")
             "CHAT_IMAGE_SIZE_EXCEEDED" -> t("每条消息的图片合计不能超过 40 MiB。", "Images cannot exceed 40 MiB per message.")
             "CHAT_ATTACHMENT_LIMIT" -> t("每条消息最多添加 5 个附件。", "Add up to 5 attachments per message.")
-            "PROJECT_RELATION_STALE", "PROJECT_RELATION_EXPIRED" -> t("该项目关系确认已处理或失效。", "This project relationship confirmation was already handled or has expired.")
             "PENDING_CONFIRMATION" -> t("请先处理当前确认卡。", "Resolve the pending confirmation first.")
             "CLI_DEFAULT" -> t("请先更改默认智能体", "Change the default agent first")
             "ACTIVE_WORKERS_EXIST" -> t("仍有任务正在执行，请等待完成或停止后再删除。", "Tasks are still running. Wait for them to finish or stop them before deleting.")
@@ -1120,7 +1093,6 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             }
             catch (e: Exception) {
                 failure = e
-                if (preview && CloudCode.from(e) == CloudCode.SetupRequired) refreshCloudWorkspace()
                 if (e is SessionExpired && (signedIn || repository != null || retryRestore)) {
                     resetWorkspace()
                 }
@@ -1284,19 +1256,17 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         notificationCenter = NotificationCenterState(); notificationOpen = false; retryingNotifications = emptySet()
         notificationRevision++
         invalidations = SnapshotInvalidations()
-        pendingNodes = false; pendingCloud = false; pendingProjects = false; pendingProfile = false; pendingStreams = false; pendingIdentity = false; pendingSessionIds = emptySet()
+        pendingNodes = false; pendingProjects = false; pendingProfile = false; pendingStreams = false; pendingIdentity = false; pendingSessionIds = emptySet()
         approvalRequests = emptySet()
         projectHistoryRevision = 0L; workspaceActionsInFlight = emptySet(); taskActionsInFlight = emptySet()
         chatJobs.values.toList().forEach { it.cancel() }
         chatJobs.clear()
-        avatarSends.clear()
         installCanvas(null)
         outbox = LocalChatTurns()
         chatControlsInFlight = emptySet()
         previewChatEndpoint?.disableLiveChat()
         previewChatEndpoint = null
         liveChatStreams = LiveChatStreams()
-        avatarFeedback = emptyMap()
         clearMemorySaveHints()
         deferredInvalidation = false
         nodeOperations?.close(); nodeOperations = null
@@ -1318,8 +1288,6 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         realTextDrafts = emptyMap(); replyDrafts.clear(); textRevisions.clear(); lastEditedHistory.clear()
         cancelingWorkers = emptySet()
         sessionShelf = SessionShelf()
-        memberProfileJobs.values.forEach { it.cancel() }; memberProfileJobs.clear()
-        memberProfileDrafts = emptyMap(); memberProfileErrors = emptyMap()
         pendingConversationView = false; viewedConversation = ""; avatarSource = null; chatNavigation = 0; composerFocusRequest = null; projectNavigation = null; taskJump = null; taskDetail = null; globalSearchOpen = false; searchMessageTarget = null
         repository = null; signedIn = false; preview = false; retryRestore = false
         challengeIdentifier = ""; resendAt = 0L; page = Page.Bots; referenceWarning = null
@@ -1352,13 +1320,12 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         if (!signedIn) return
         val repo = repository ?: return
         val generation = realtimeGeneration
-        if (preview) repo.cloudDirectory.invalidate()
         fun current() = repository === repo && realtimeGeneration == generation
         viewModelScope.launch {
             if (notifications != null) delay(450)
             if (current() && !notificationConnected) {
                 requestWorkspaceSync(refreshNodes = true, refreshProjects = true, refreshProfile = true,
-                    recoverStreams = !preview, refreshIdentity = true, refreshCloud = preview)
+                    recoverStreams = !preview, refreshIdentity = true)
                 nodeOperations?.requestSync()
             }
         }
@@ -1439,8 +1406,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     private fun requestWorkspaceSync(refreshNodes: Boolean = false, refreshProjects: Boolean = false,
                                      refreshProfile: Boolean = false,
                                      recoverStreams: Boolean = false, refreshIdentity: Boolean = false,
-                                     refreshCloud: Boolean = false, sessionIds: Set<String> = emptySet()) {
-        pendingCloud = pendingCloud || refreshCloud
+                                     sessionIds: Set<String> = emptySet()) {
         pendingNodes = pendingNodes || refreshNodes
         pendingProjects = pendingProjects || refreshProjects
         pendingProfile = pendingProfile || refreshProfile
@@ -1462,17 +1428,6 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         val updated = liveChatStreams.accept(event)
         if (updated == liveChatStreams) return
         liveChatStreams = updated
-        val entry = updated.entries[id]
-        if (entry != null && (previous?.stream?.turnId != turn || previous.stream.text.isEmpty() || entry.ended)) {
-            val now = android.os.SystemClock.elapsedRealtime()
-            var feedback = avatarFeedback[id]?.takeIf { it.turnId == turn } ?: AvatarTurnFeedback(turn)
-            if (event.type in setOf("chat.stream.delta", "chat.stream.snapshot") && entry.stream.text.isNotEmpty() &&
-                previous?.stream?.turnId == turn && previous.stream.text.isEmpty()) {
-                feedback = feedback.text(now)
-            }
-            if (event.type == "chat.stream.end") feedback = feedback.end(event.payload.str("status"), now)
-            avatarFeedback = avatarFeedback + (id to feedback)
-        }
         if (event.type == "chat.stream.end") {
             requestWorkspaceSync(refreshIdentity = true, sessionIds = setOf(id))
         } else if (!hadStream || event.type == "chat.stream.start" || updated.entries[id]?.needsRecovery == true) {
@@ -1495,13 +1450,12 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         val revision = actionRevision
         val noticeRevision = notificationRevision
         val refreshNodes = pendingNodes || forceNodes
-        val refreshCloud = pendingCloud
         val refreshProjects = pendingProjects || forceProjects
         val refreshProfile = pendingProfile
         val recoverStreams = pendingStreams
         val refreshIdentity = pendingIdentity
         var sessionIds = pendingSessionIds + requestedSessions
-        pendingNodes = false; pendingCloud = false; pendingProjects = false; pendingProfile = false; pendingStreams = false; pendingIdentity = false; pendingSessionIds = emptySet()
+        pendingNodes = false; pendingProjects = false; pendingProfile = false; pendingStreams = false; pendingIdentity = false; pendingSessionIds = emptySet()
         try {
             if (recoverStreams && workspace.cursor != null) {
                 val before = liveChatStreams.entries
@@ -1515,11 +1469,10 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             sessionIds = sessionIds + ended.keys
             val baseTools = workspace.nodes.filter { it.showsDeviceTools }.associate { it.node_id to it.tools }
             val next = repo.load(workspace.copy(sessions = book.sessions), refreshNodes, sessionIds, refreshIdentity = !background || refreshIdentity,
-                refreshProjects = refreshProjects, refreshProfile = refreshProfile, refreshCloud = refreshCloud)
+                refreshProjects = refreshProjects, refreshProfile = refreshProfile)
             if (repository !== repo) return@withLock
             if (background && (revision != actionRevision || (busy && !liveChatInFlight))) {
                 pendingNodes = pendingNodes || refreshNodes
-                pendingCloud = pendingCloud || refreshCloud
                 pendingProjects = pendingProjects || refreshProjects
                 pendingProfile = pendingProfile || refreshProfile
                 pendingIdentity = pendingIdentity || refreshIdentity
@@ -1572,7 +1525,6 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         } catch (e: Exception) {
             if (repository === repo) {
                 pendingNodes = pendingNodes || refreshNodes
-                pendingCloud = pendingCloud || refreshCloud
                 pendingProjects = pendingProjects || refreshProjects
                 pendingProfile = pendingProfile || refreshProfile
                 pendingStreams = pendingStreams || recoverStreams
@@ -1585,9 +1537,6 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     }
     private suspend fun applyWorkspace(next: Workspace, repo: Repository, baseTools: Map<String, List<DeviceTool>>) {
         val removedBots = workspace.bots.map { it.id }.toSet() - next.bots.map { it.id }.toSet()
-        removedBots.forEach { id -> memberProfileJobs.remove(id)?.cancel() }
-        memberProfileDrafts = memberProfileDrafts - removedBots
-        memberProfileErrors = memberProfileErrors - removedBots
         val sameAccount = workspace.account?.subject == next.account?.subject && workspace.account?.user_id == next.account?.user_id
         val known = if (sameAccount) book.sessions.associateBy { it.id } else emptyMap()
         val incoming = next.sessionChanges?.takeIf { sameAccount }?.let { changed ->
@@ -1607,28 +1556,6 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                 it.realMessages.isEmpty() && it.preview.isBlank() && it.connectorKind.isBlank() && it.draft_attachments.isNotEmpty()
         }.associate { Selection(it.botId, it.id) to realTextDrafts[it.id].orEmpty() }
         newSessionDrafts.entries.values.filter { it.key.botId in removedBots }.forEach(::discardDraft)
-        // A persisted reply can win the race with the SSE end frame. Only a turn
-        // we actually observed running may trigger a smile (never old history).
-        val now = android.os.SystemClock.elapsedRealtime()
-        val feedback = avatarFeedback.toMutableMap()
-        val previousTurns = book.sessions.associate { it.id to it.activeTurnId }
-        projectedSessions.forEach { session ->
-            val previous = previousTurns[session.id]
-            val prior = feedback[session.id]
-            val pulse = if (previous != null && prior?.terminal != null && prior.turnId != previous)
-                AvatarTurnFeedback(previous)
-            else prior ?: previous?.let(::AvatarTurnFeedback)
-            if (pulse != null && pulse.terminal == null) {
-                val reply = session.messages.firstOrNull { it.completes(pulse.turnId) }
-                if (reply != null) {
-                    val status = if (reply.interrupted || reply.status in setOf("failed", "canceled", "cancelled") ||
-                        reply.error.isNotBlank()) "canceled" else "completed"
-                    feedback[session.id] = pulse.end(status, now)
-                }
-            }
-        }
-        removedSessions.forEach { feedback.remove(it) }
-        avatarFeedback = feedback
         removedSessions.forEach(::clearSessionAttachments)
         removedSessions.forEach(memorySaveTracker::clearSession)
         projectedSessions.filter { it.deletingAt.isNotBlank() }.forEach { memorySaveTracker.clearSession(it.id) }
@@ -1664,8 +1591,6 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                 } else node
             })
         } else next
-        if (!sameAccount) repo.cloudDirectory = CloudDirectory()
-        else if (workspace.cloudSetup != projection.cloudSetup) repo.cloudDirectory.invalidate()
         if (workspace != projection) workspace = projection
         deviceTools.reconcile()
         if (profileChanged) {
@@ -1879,8 +1804,6 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             ?: beginDraft(id)?.selection ?: return
         selectSession(id, target.conversation)
     }
-
-    fun selectConversation(id: String) = selectSession(selection.bot, id)
 
     fun selectSession(botId: String, sessionId: String) {
         val target = Selection(botId, sessionId)
@@ -2161,7 +2084,6 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         }
     }
 
-    fun confirmProjectRelation(id: String, message: Message, choice: String) = mutate { confirmProjectRelation(id, message, choice) }
     fun submitWorkerDecision(sessionId: String, message: Message, optionId: String, customInput: String = "") {
         val session = book.sessions.firstOrNull { it.id == sessionId } ?: return
         if (!message.bound || session.messages.none { it.id == message.id && it.pendingWorkerDecision && it.question_card == message.question_card }) return
@@ -2376,56 +2298,20 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     }
     fun saveBot(bot: Bot, baseline: Bot) {
         val avatarChanged = bot.avatarId != baseline.avatarId
+        val avatarError = "local:avatar-save:${bot.id}"
+        if (avatarChanged) consumeToast(avatarError)
         mutate(onFailure = {
-            if (avatarChanged) showOperationToast("头像保存失败，请重试。", "Could not save the avatar. Try again.", error = true)
+            if (avatarChanged) showOperationToast("头像保存失败，请重试。", "Could not save the avatar. Try again.", error = true, id = avatarError)
             else showOperationToast("派派资料保存失败，请重试。", "Could not save Pai details. Try again.", error = true)
         }) {
             saveBot(bot, baseline)
-            if (avatarChanged) showOperationToast("派派头像已更新", "Pai avatar updated")
-            else showOperationToast("派派资料已更新", "Pai details updated")
-        }
-    }
-    internal fun editMemberProfile(id: String, name: String? = null, summary: String? = null) {
-        if (workspace.bots.none { it.id == id }) return
-        val draft = memberProfileDraft(id)
-        memberProfileDrafts = memberProfileDrafts + (id to draft.copy(name = name ?: draft.name, summary = summary ?: draft.summary))
-        memberProfileErrors = memberProfileErrors - id
-        scheduleMemberProfileSave(id)
-    }
-    internal fun flushMemberProfile(id: String) {
-        if (id in memberProfileDrafts && id !in memberProfileErrors) scheduleMemberProfileSave(id, immediate = true)
-    }
-    internal fun retryMemberProfile(id: String) {
-        memberProfileErrors = memberProfileErrors - id
-        scheduleMemberProfileSave(id, immediate = true)
-    }
-    private fun scheduleMemberProfileSave(id: String, immediate: Boolean = false) {
-        memberProfileJobs.remove(id)?.cancel()
-        memberProfileJobs[id] = viewModelScope.launch {
-            if (!immediate) delay(550)
-            snapshotFlow { busy }.first { !it }
-            val member = workspace.bots.find { it.id == id } ?: return@launch
-            val draft = memberProfileDraft(id)
-            if (draft.empty || !draft.valid(member)) return@launch
-            val updated = draft.applyTo(member)
-            fun clearSaved() {
-                val remaining = memberProfileDraft(id).afterSaving(draft)
-                memberProfileDrafts = if (remaining.empty) memberProfileDrafts - id else memberProfileDrafts + (id to remaining)
-            }
-            if (updated == member) { clearSaved(); return@launch }
-            launchAction(onFailure = {
-                if (workspace.bots.any { bot -> bot.id == id }) memberProfileErrors = memberProfileErrors + (id to it)
-            }, quiet = true) {
-                val repo = repository ?: return@launchAction
-                repo.saveBot(updated, member)
-                // Apply only the submitted fields; a later edit remains pending.
+            if (repository !== this) return@mutate
+            if (avatarChanged) {
                 workspace = workspace.copy(bots = workspace.bots.map {
-                    if (it.id == id) draft.applyTo(it) else it
+                    if (it.id == bot.id && it.avatar == baseline.avatar) it.copy(avatar = bot.avatar) else it
                 })
-                clearSaved()
-                memberProfileErrors = memberProfileErrors - id
-                syncAfterWrite(repo)
-            }
+                showOperationToast("派派头像已更新", "Pai avatar updated")
+            } else showOperationToast("派派资料已更新", "Pai details updated")
         }
     }
     internal fun changeBotSkills(id: String, baseline: Set<String>, chosen: Set<String>) = mutate(onFailure = {
@@ -2603,12 +2489,6 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         if (group.id.isBlank()) openProject(id, "project_group")
     }
     fun removeGroup(id: String) = mutate { delete("project-groups", id) }
-    fun memberRel(kind: String, id: String, botId: String, description: String?) = mutate {
-        memberRel(kind, id, botId, description)
-    }
-    fun memberRels(kind: String, id: String, members: List<ProjectMember>) = mutate {
-        memberRels(kind, id, members)
-    }
     fun loadRecommendedSkills() {
         if (busy) return
         val repo = repository ?: return
@@ -2724,8 +2604,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     internal fun changeUploadTarget(id: String) {
         val client = hosts
         if (client != null && client.sync.current == null) return
-        val special = if (preview) id == CLOUD_UPLOAD_TARGET else id.isEmpty()
-        if (!special && workspace.nodes.none { it.node_id == id && it.isUploadComputer }) return
+        if (id.isNotEmpty() && workspace.nodes.none { it.node_id == id && it.isUploadComputer }) return
         val repo = repository ?: return
         val account = workspace.account?.user_id
         uploadPreferenceError = null
@@ -2787,9 +2666,8 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                     fail(t("请选择 PNG、JPEG、WebP 或 GIF 图片。", "Choose a PNG, JPEG, WebP, or GIF image."))
                     continue
                 }
-                val cloud = preview && picked.nodeId == CLOUD_UPLOAD_TARGET
                 val computer = workspace.nodes.find { it.node_id == picked.nodeId && it.isUploadComputer }
-                if (!image && !cloud && computer?.online != true) {
+                if (!image && computer?.online != true) {
                     fail(if (computer == null) t("接收设备不可用，无法上传文件。", "The receiving computer is unavailable.")
                         else t("${computer.displayName} 已离线，无法上传文件。", "${computer.displayName} is offline. Could not upload the file."))
                     continue
@@ -2804,10 +2682,10 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                 if (!current()) break
                 setDrafts(session, existing + AttachmentDraft(file.localId, file.filename, file.size, sourceUri = file.uri.takeIf { image }))
                 try {
-                    val completed = if (image || cloud) {
+                    val completed = if (image) {
                         val bytes = readAttachment(context, file.uri)
-                        require(isChatImage(bytes) == image) { "The selected file changed" }
-                        if (image && existing.mapNotNull { it.attachment }.filter { it.kind == "image" }.sumOf { it.size_bytes } +
+                        require(isChatImage(bytes)) { "The selected file changed" }
+                        if (existing.mapNotNull { it.attachment }.filter { it.kind == "image" }.sumOf { it.size_bytes } +
                             bytes.size > MAX_CHAT_IMAGE_BYTES) throw attachmentLimit("CHAT_IMAGE_SIZE_EXCEEDED")
                         if (!current() || file.localId in cancelledUploads) continue
                         if (shell == null) sessionDraft(target)?.let { local ->
@@ -2816,22 +2694,17 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                             sessionDraft(target)?.let { newSessionDrafts = newSessionDrafts.put(it.copy(shellReady = true)) }
                         }
                         if (!current() || file.localId in cancelledUploads) continue
-                        if (image) {
-                            val uploaded = repo.uploadAttachment(target.bot, session, file.filename, file.mime, bytes, file.localId)
-                            if (!current() || file.localId in cancelledUploads) {
-                                runCatching { repo.deleteAttachment(uploaded.id) }
-                                continue
-                            }
-                            if (shell != null && book.sessions.none { it.id == session }) {
-                                val used = requireNotNull(shell).copy(draft_attachments = listOf(uploaded))
-                                book = book.copy(sessions = book.sessions + used)
-                                promoteDraft(used)
-                            }
-                            AttachmentDraft(file.localId, uploaded.filename, uploaded.size_bytes, uploaded, uploading = false)
-                        } else {
-                            val ref = repo.uploadCloudFile(target.bot, session, file, bytes, preview = preview)
-                            AttachmentDraft(file.localId, ref.name, ref.size_bytes, uploading = false, deviceFile = ref)
+                        val uploaded = repo.uploadAttachment(target.bot, session, file.filename, file.mime, bytes, file.localId)
+                        if (!current() || file.localId in cancelledUploads) {
+                            runCatching { repo.deleteAttachment(uploaded.id) }
+                            continue
                         }
+                        if (shell != null && book.sessions.none { it.id == session }) {
+                            val used = requireNotNull(shell).copy(draft_attachments = listOf(uploaded))
+                            book = book.copy(sessions = book.sessions + used)
+                            promoteDraft(used)
+                        }
+                        AttachmentDraft(file.localId, uploaded.filename, uploaded.size_bytes, uploaded, uploading = false)
                     } else {
                         val node = requireNotNull(computer)
                         val ref = if (preview) {
@@ -2864,7 +2737,6 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                 catch (e: Exception) {
                     fail(when {
                         image -> errorText(e)
-                        cloud -> cloudUploadError(e, display.english())
                         else -> t("上传到 ${computer?.displayName} 失败，请检查网络和磁盘空间。",
                             "Upload to ${computer?.displayName} failed. Check the connection and disk space.")
                     })
@@ -2964,9 +2836,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         val jobKey = UUID.randomUUID().toString()
         val job = viewModelScope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
             try {
-                val sessionId = target.conversation
-                avatarSends[jobKey]?.let { avatarSends[jobKey] = it.copy(target = Selection(target.bot, sessionId)) }
-                action(repo, sessionId)
+                action(repo, target.conversation)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -2975,14 +2845,10 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                     if (!suppressMobileError(e, foreground && sceneGeneration == startedInScene)) error = e
                 }
             } finally {
-                if (repository === repo) {
-                    chatJobs.remove(jobKey)
-                    avatarSends.remove(jobKey)
-                }
+                if (repository === repo) chatJobs.remove(jobKey)
             }
         }
         chatJobs[jobKey] = job
-        avatarSends[jobKey] = AvatarSend(target, android.os.SystemClock.elapsedRealtime())
         job.start()
     }
 
@@ -3186,8 +3052,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                 return@launchChat
             }
             if (turn.reply == null) rejectSend(turn) else outbox = outbox.finish(turn)
-            if (preview && code == CloudCode.SetupRequired.wire) refreshCloudWorkspace()
-            else if (failure?.status == 409) {
+            if (failure?.status == 409) {
                 val hint = deviceFailureHint(code.orEmpty())
                     ?: ("消息未发送，请核对会话和内容。" to "Message not sent. Check the conversation and content.")
                 showOperationToast(hint.first, hint.second, error = true)

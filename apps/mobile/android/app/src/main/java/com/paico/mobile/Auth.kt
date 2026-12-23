@@ -213,7 +213,7 @@ class HttpTransport(private val gateway: Gateway) : Transport {
             val contentType = headers.entries.firstOrNull { it.key.equals("Content-Type", true) }?.value?.toMediaTypeOrNull()
             val payload = when {
                 // OkHttp may replay a 503 with Retry-After: 0 even when connection retries are off.
-                body != null && (path.endsWith("/chat") || path.startsWith("/api/v1/cloud/agents") || path.startsWith("/api/v1/message-resources/")) -> object : okhttp3.RequestBody() {
+                body != null && (path.endsWith("/chat") || path.startsWith("/api/v1/message-resources/")) -> object : okhttp3.RequestBody() {
                     override fun contentType() = contentType
                     override fun contentLength() = body.toByteArray().size.toLong()
                     override fun writeTo(sink: okio.BufferedSink) { sink.writeUtf8(body) }
@@ -262,8 +262,6 @@ class HttpTransport(private val gateway: Gateway) : Transport {
                                 val retryAfter = it.header("Retry-After")?.trim()?.toIntOrNull()?.coerceAtLeast(0) ?: 0
                                 throw ApiFailure(it.code, if (value.isJsonObject) value.asJsonObject else JsonObject(), retryAfter, path)
                             }
-                            if (path == "/api/v1/cloud/preferences" && method == "PATCH" && it.code != 204)
-                                throw ApiFailure(it.code)
                             HttpReply(value)
                         }
                     }
@@ -274,8 +272,6 @@ class HttpTransport(private val gateway: Gateway) : Transport {
 }
 
 interface Endpoint {
-    suspend fun uploadCloudFile(bot: String, session: String, filename: String, bytes: ByteArray, clientId: String): JsonObject =
-        throw UnsupportedOperationException()
     suspend fun request(path: String, method: String = "GET", body: JsonObject? = null): JsonElement
     suspend fun uploadAttachment(botId: String, sessionId: String, filename: String, mimeType: String, bytes: ByteArray,
                                  clientUploadId: String = java.util.UUID.randomUUID().toString()): JsonObject =
@@ -505,23 +501,14 @@ class AuthClient(val gateway: Gateway, private val store: SessionStore, transpor
         Request.Builder().url(gateway.transport + path).header("Authorization", "Bearer $token").header("Accept-Language", acceptLanguage()).header("X-Skiff-Client", "android").apply {
             gateway.hostHeader?.let { header("Host", it) }
         }
-    private val cloudUploadHttp by lazy { attachmentHttp.newBuilder().retryOnConnectionFailure(false).build() }
+    private val resourceReadHttp by lazy { attachmentHttp.newBuilder().retryOnConnectionFailure(false).build() }
     private fun attachmentFailure(response: okhttp3.Response): ApiFailure {
         if (response.code == 426) upgradeRequired.value = true
         val body = runCatching { JsonParser.parseString(response.body?.string().orEmpty()).asJsonObject }.getOrDefault(JsonObject())
         return ApiFailure(response.code, body)
     }
     override suspend fun uploadAttachment(botId: String, sessionId: String, filename: String, mimeType: String, bytes: ByteArray,
-                                          clientUploadId: String): JsonObject =
-        uploadMultipart("/api/v1/attachments", botId, sessionId, filename, mimeType, bytes, clientUploadId)
-
-    override suspend fun uploadCloudFile(bot: String, session: String, filename: String, bytes: ByteArray, clientId: String): JsonObject {
-        require(validUploadName(filename))
-        return uploadMultipart("/api/v1/cloud/uploads", bot, session, filename, "application/octet-stream", bytes, clientId)
-    }
-
-    private suspend fun uploadMultipart(path: String, botId: String, sessionId: String, filename: String,
-                                        mimeType: String, bytes: ByteArray, clientUploadId: String): JsonObject {
+                                          clientUploadId: String): JsonObject {
         require(botId.isNotBlank() && sessionId.isNotBlank())
         require(clientUploadId.isNotBlank() && clientUploadId.length <= 128)
         require(bytes.size in 1..MAX_ATTACHMENT_BYTES)
@@ -531,10 +518,9 @@ class AuthClient(val gateway: Gateway, private val store: SessionStore, transpor
             .addFormDataPart("file", filename, bytes.toRequestBody(mimeType.toMediaTypeOrNull()))
             .build()
         return authorized { token -> withContext(Dispatchers.IO) {
-            val request = attachmentRequest(path, token).post(multipart).build()
-            val client = if (path.endsWith("/cloud/uploads")) cloudUploadHttp else attachmentHttp
-            client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful || (path.endsWith("/cloud/uploads") && response.code != 201))
+            val request = attachmentRequest("/api/v1/attachments", token).post(multipart).build()
+            attachmentHttp.newCall(request).execute().use { response ->
+                if (!response.isSuccessful)
                     throw attachmentFailure(response)
                 JsonParser.parseString(requireNotNull(response.body).string()).asJsonObject
             }
@@ -597,7 +583,7 @@ class AuthClient(val gateway: Gateway, private val store: SessionStore, transpor
             authorized<Unit>(owner = owner) { token ->
                 suspendCancellableCoroutine { continuation ->
                     val request = attachmentRequest(path, token).header("Cache-Control", "no-store").build()
-                    val call = cloudUploadHttp.newCall(request)
+                    val call = resourceReadHttp.newCall(request)
                     continuation.invokeOnCancellation { call.cancel() }
                     call.enqueue(object : Callback {
                         override fun onFailure(call: Call, e: IOException) = continuation.resumeWithException(e)
@@ -632,8 +618,7 @@ class AuthClient(val gateway: Gateway, private val store: SessionStore, transpor
         }
     }
     override suspend fun request(path: String, method: String, body: JsonObject?): JsonElement {
-        val preference = method == "PATCH" && (path == "/api/v1/cloud/preferences" ||
-            path == "/api/v1/me/profile" && body?.has("preferred_timezone") == true ||
+        val preference = method == "PATCH" && (path == "/api/v1/me/profile" && body?.has("preferred_timezone") == true ||
             path.startsWith("/api/v1/bots/") && body?.has("chat") == true)
         val memoryRead = method == "GET" && path.startsWith("/api/v1/bots/") && path.substringBefore('?').endsWith("/memory")
         val hostRequest = memoryRead || path == "/api/v1/bots/first" || path.startsWith("/api/v1/workspace")
@@ -654,8 +639,8 @@ class AuthClient(val gateway: Gateway, private val store: SessionStore, transpor
     private suspend fun apiRequest(path: String, method: String, body: JsonObject?, owner: Long?,
                                    extra: Map<String, String> = emptyMap()): JsonElement {
         require(path.startsWith("/api/") && !path.contains(".."))
-        val sensitive = owner != null || path.endsWith("/chat") || path.startsWith("/api/v1/cloud/agents") || path == "/api/v1/cloud/preferences" ||
-            path == "/api/v1/chat-resources" || (method == "PATCH" && body?.has("chat") == true)
+        val sensitive = owner != null || path.endsWith("/chat") ||
+            (method == "PATCH" && body?.has("chat") == true)
         return authorized(replay = !sensitive || method == "GET" && !path.nodeMaintenance(), owner = owner) { token ->
             val headers = mutableMapOf("Authorization" to "Bearer $token", "Content-Type" to "application/json")
             headers.putAll(extra)

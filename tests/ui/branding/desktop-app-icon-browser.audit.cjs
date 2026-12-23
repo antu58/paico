@@ -46,6 +46,7 @@ async function assertBrand(page, theme, selector = ".rail-brand .app-icon") {
 }
 async function openSettings(page, mobile = false) {
   await page.locator(mobile ? ".mobile-nav button:last-child" : ".account-button").click();
+  if (mobile) return page.getByLabel(/^(外观|Appearance)$/);
   await page.getByRole("button", { name: /^(设置|Settings)$/ }).click();
   const dialog = page.getByRole("dialog", { name: /^(设置|Settings)$/ });
   await dialog.waitFor();
@@ -53,7 +54,7 @@ async function openSettings(page, mobile = false) {
   const box = await dialog.boundingBox();
   const { w, h } = await page.evaluate(() => ({ w: innerWidth, h: innerHeight }));
   assert.ok(box.x >= 0 && box.y >= 0 && box.x + box.width <= w + 1 && box.y + box.height <= h + 1);
-  return dialog.getByLabel(/^(主题|Theme)$/);
+  return dialog.getByLabel(/^(外观|Appearance)$/);
 }
 async function screenshot(page, name) {
   if (!screenshots) return;
@@ -190,7 +191,9 @@ require(${JSON.stringify(resolve(__dirname, "../../../apps/desktop/dist/main.js"
     assert.deepEqual(await page.evaluate(() => [typeof window.skiffDesktop.appIconVariant, typeof window.skiffDesktop.setAppIconVariant]), ["undefined", "undefined"]);
     const readNative = () => electron.evaluate(() => ({
       platform: process.platform, expected: globalThis.expected,
-      ...globalThis.nativeIcons, template: globalThis.nativeIcons.template.map(image => image.isTemplateImage()),
+      ...globalThis.nativeIcons, template: globalThis.nativeIcons.template.map(image => ({
+        template: image.isTemplateImage(), size: image.getSize(), scales: image.getScaleFactors(),
+      })),
     }));
     const initialSystem = await electron.evaluate(({ nativeTheme }) => {
       if (nativeTheme.themeSource !== "system") throw Error("Expected OS theme source");
@@ -207,7 +210,7 @@ require(${JSON.stringify(resolve(__dirname, "../../../apps/desktop/dist/main.js"
       assert.equal(state.about.at(-1), expected.file);
       if (state.platform === "darwin") {
         assert.equal(state.icon.at(-1), expected.icon);
-        assert.deepEqual(state.template, [true]);
+        assert.deepEqual(state.template, [{template: true, size: {width: 18, height: 18}, scales: [1, 2]}]);
         assert.deepEqual(state.tray, []);
       } else if (!startup) {
         assert.equal(state.icon.at(-1), expected.icon);

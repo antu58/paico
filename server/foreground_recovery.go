@@ -11,46 +11,6 @@ func foregroundReplyID(session, turn string) string {
 	return digest("foreground-reply|" + session + "|" + turn)[:32]
 }
 
-// Only foreground claims set a deadline. Other kinds of turn have their
-// own durable queues and recovery protocols.
-func (a *app) renewForegroundTurn(user, session, turn string) func() {
-	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Minute)
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		tick := time.NewTicker(20 * time.Second)
-		defer tick.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-tick.C:
-				beat, stop := context.WithTimeout(ctx, 5*time.Second)
-				renewed, err := a.extendForegroundTurn(beat, user, session, turn)
-				stop()
-				if err != nil {
-					log.Printf("foreground renewal failed session=%s turn=%s", session, turn)
-					continue
-				}
-				if !renewed {
-					return
-				}
-			}
-		}
-	}()
-	return func() { cancel(); <-done }
-}
-
-func (a *app) extendForegroundTurn(ctx context.Context, user, session, turn string) (bool, error) {
-	r, err := a.db.ExecContext(ctx, `UPDATE bot_sessions SET active_turn_expires_at=clock_timestamp()+interval '90 seconds'
- WHERE user_id=$1 AND id=$2 AND active_turn_id=$3 AND active_turn_expires_at>clock_timestamp()`, user, session, turn)
-	if err != nil {
-		return false, err
-	}
-	n, err := r.RowsAffected()
-	return n == 1, err
-}
-
 func (a *app) runForegroundRecovery(ctx context.Context) {
 	tick := time.NewTicker(15 * time.Second)
 	defer tick.Stop()

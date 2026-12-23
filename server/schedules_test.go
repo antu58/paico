@@ -111,7 +111,6 @@ func TestSchedulesPostgres(t *testing.T) {
 	a.connectTestHost(t, other)
 	project := id()
 	exec(ctx, db, `INSERT INTO projects(user_id,id,name) VALUES($1,$2,'Project')`, p.UserID, project)
-	exec(ctx, db, `INSERT INTO project_bots(user_id,project_id,bot_id) VALUES($1,$2,$3)`, p.UserID, project, creator)
 	token, external, otherToken := id()+id(), id()+id(), id()+id()
 	a.calls[token] = callContext{Actor: p, Bot: creator, Permission: "plain_chat", Until: p.Expires}
 	a.calls[external] = callContext{Actor: p, Bot: creator, Permission: "read_only", Project: project, Until: p.Expires}

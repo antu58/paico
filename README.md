@@ -21,11 +21,11 @@ https://github.com/user-attachments/assets/d7915512-2bca-4181-a2a2-c8fc6f46c036
 ## Why PaiCo
 
 - **A team of specialists.** Give each Pai a distinct role and its own conversations. Equip it with recommended skills or ones you write yourself.
-- **Shared projects, lasting memory.** Pais working on the same project share its context. Each Pai also remembers your preferences and working habits across projects through its own long-term memory.
+- **Shared projects, lasting memory.** Pais get project context through the tasks they work on. Each Pai also remembers your preferences and working habits across projects through its own long-term memory.
 - **[Tasks and activities](./docs/okf/data-models/个人工作台与项目模型.md#项目任务与动态).** Start without a project and link, move, or unlink the task later. Its number (e.g. `T-001`) stays the same. Track handoffs, device runs, and decisions together. Answer each request in the original conversation.
 - **The right machine for each job.** Use a single workspace to run tasks locally on your Mac, compute-intensive jobs on a GPU workstation, and server-side tasks on Linux. Access conversation attachments across clients and send files directly to connected computers and mobile devices.
 - **Host a Pai on your own device.** Chat runs through a restricted managed CLI. Workers can run on another authorized computer.
-- **Manage remote MCP services alongside Skills.** Use the main navigation on wide screens or **Me → Extensions** on phones, even without a cloud computer. Clients sync the system time zone automatically; existing schedules keep their saved time zones.
+- **Manage remote MCP services alongside Skills.** Ask a Pai directly in your workspace, or use the main navigation on wide screens or **Me → Extensions** on phones. Clients sync the system time zone automatically; existing schedules keep their saved time zones.
 - **One workspace across platforms.** Pick up conversations, projects, and approvals on the web (including PWA), desktop (Electron), iOS/iPadOS, or Android. Connect a Pai to Feishu, WeCom, or a webhook, and schedule one-off or recurring tasks.
 
 <a name="本机快速启动"></a>
@@ -47,7 +47,9 @@ curl -fsS http://127.0.0.1:28130/__gateway/readyz
 - [Operations](http://127.0.0.1:28130/operations/) — Sign in to the workspace as the [local administrator](./deploy/local/README.md), then choose **Account Center → Operations**. Guests, non-admins and disabled accounts receive HTTP 404, not a login redirect.
 - [Local test inbox](http://127.0.0.1:28135/) — Retrieve email sign-in codes.
 
-Connect a [desktop or headless Server](./node-runner/README.md) with a chat-ready managed CLI. Create the first Pai via `POST /api/v1/bots/first` with `name` and `host_node_id`. Login alone creates no Pai or virtual computer.
+Connect a [desktop or headless Server](./node-runner/README.md) with a chat-ready managed CLI. Create the first Pai via `POST /api/v1/bots/first` with `name`, `host_node_id` and an optional [Pai avatar](./packages/jelly-avatar/README.md). Login alone creates no Pai or virtual computer.
+
+Core is the cloud state machine for authentication, permissions, messages and jobs. Each Pai has one local SQLite memory on its host. The desktop and headless Server use the same host protocol. [Six optional extension slots and trusted managed hosts](./server/README.md#受信托管宿主可选) are independent of device authorization.
 
 ### Preview the web app
 
@@ -107,7 +109,7 @@ flowchart LR
 | Question | Cloud | Your computer |
 | --- | --- | --- |
 | Who handles a request? | Core checks permissions and dispatches work. | The host runs the selected managed CLI. |
-| Where does code run? | Core checks the target and grant. | Workers execute on the authorized device. |
+| Where does code run? | Core checks the target and grant. | The target computer (node) starts a Worker for each dispatch. It can be a different computer from the Pai’s host. |
 | Is my repo uploaded? | PaiCo receives messages, referenced file paths, progress, and result summaries. | Connecting does not upload your repo. Your CLI may send code snippets to its model provider. |
 | Where do files go? | Chat images use the file service. | Choose a receiving device for other files. |
 

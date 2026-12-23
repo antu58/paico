@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Circle, CircleAlert, Contrast, CircleX, CircleCheck, CircleMinus, ChevronDown, ChevronRight, Ellipsis, Pencil, Check, X, RotateCcw, CircleDashed, Play, Plus, Search, Folder, History } from "lucide-react";
-import type { Project, ProjectActivity, ProjectTask, SkiffApi, Workspace } from "../api/models";
+import type { Project, ProjectGroup, ProjectActivity, ProjectTask, SkiffApi, Workspace } from "../api/models";
 import { nodeNameForId } from "../api/nodeNames";
 import { memberDisplayName } from "../api/memberNames";
 import type { Mutate } from "./BotView";
@@ -30,16 +30,20 @@ const activityStatuses:Record<string,[string,string]>={
 export function hasStructuredTasks(project:Project,state:Workspace){
   return project.tasks!==undefined||state.tasks!==undefined;
 }
+export function projectOwners(state: Workspace, data: Project | ProjectGroup) {
+  const projects = "project_id" in data ? [data] : state.projects.filter(p => p.group_id === data.group_id);
+  const ids = new Set(projects.flatMap(p => projectWork(p,state).rows.map(t=>t.bot_id)));
+  return state.bots.filter(bot => ids.has(bot.bot_id));
+}
 function projectWork(project: Project, state: Workspace) {
   const tasks = (project.tasks ?? state.tasks ?? []).filter(t => t.project_id === project.project_id && active(t));
   const activityCount = tasks.reduce((n,t) => n + (t.activities?.length ?? 0), 0);
-  return {tasks, activityCount};
+  return {tasks, activityCount, rows: hasStructuredTasks(project,state) ? tasks : project.active_tasks ?? []};
 }
 
 export function ProjectSummary({project, state, lang}: {project: Project; state: Workspace; lang: Lang}) {
   const zh = lang === "zh";
-  const {tasks, activityCount} = projectWork(project, state);
-  const rows = hasStructuredTasks(project,state) ? tasks : project.active_tasks ?? [];
+  const {rows, activityCount} = projectWork(project, state);
   const counts = new Map<string, number>();
   for (const {status} of rows) counts.set(status, (counts.get(status) ?? 0) + 1);
   const priority = ["blocked", "needs-you", "waiting_user", "doing", "running", "todo", "queued", "planned"] as const;

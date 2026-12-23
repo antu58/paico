@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"github.com/antu58/paico/packages/protocol"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -13,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/antu58/paico/packages/protocol"
 )
 
 // The confirmation/session lifecycle is tested against a fresh migration in
@@ -42,12 +43,9 @@ func TestAuditCoreSessionClosure(t *testing.T) {
 	}
 	avatars := newAvatarStore()
 	avatars.catalog = testAvatarCatalog(t)
-	a := &app{db: db, root: t.TempDir(), avatars: avatars, nodes: map[string]*nodeConn{}, calls: map[string]callContext{}, sourceSecret: strings.Repeat("r", 32), runtimeSecret: strings.Repeat("r", 32)}
+	a := &app{db: db, root: t.TempDir(), avatars: avatars, nodes: map[string]*nodeConn{}, calls: map[string]callContext{}, sourceSecret: strings.Repeat("r", 32)}
 
 	p := actor{Subject: "owner", UserID: a.testOwner(t, "owner"), Expires: time.Now().Add(time.Hour)}
-	connect, closeNode := reauditSocket(t, a, p, "claude")
-	ws := connect("remote")
-	defer closeNode(ws, "remote")
 	invoke := func(fn http.HandlerFunc, method, key, body string, status int) map[string]any {
 		t.Helper()
 		r := httptest.NewRequest(method, "/", strings.NewReader(body)).WithContext(context.WithValue(ctx, contextKey{}, p))
@@ -74,9 +72,12 @@ func TestAuditCoreSessionClosure(t *testing.T) {
 		return invoke(func(w http.ResponseWriter, r *http.Request) { a.update(w, r, table) }, "PATCH", key, body, status)
 	}
 	member := create("bots", `{"host_node_id":"fixture-host","name":"开发助手"}`)["id"].(string)
-	project := create("projects", `{"name":"共享项目","bot_ids":["`+member+`"]}`)["id"].(string)
+	project := create("projects", `{"name":"共享项目"}`)["id"].(string)
 	other := create("bots", `{"host_node_id":"fixture-host","name":"无关成员"}`)["id"].(string)
-	create("projects", `{"name":"无关项目","bot_ids":["`+other+`"]}`)
+	create("projects", `{"name":"无关项目"}`)
+	connect, closeNode := reauditSocket(t, a, p, "claude")
+	ws := connect("remote")
+	defer closeNode(ws, "remote")
 	// B02: unavailable/offline cards keep the online default-ready choices.
 	exec(ctx, db, "INSERT INTO agent_nodes(user_id,id,owner_subject,name,device_type,supports_agents,online) VALUES($1,'offline',$2,'Offline','desktop',true,false),($1,'not-ready',$2,'Unavailable','desktop',true,true)", p.UserID, p.Subject)
 	for _, node := range []string{"offline", "not-ready"} {
@@ -193,30 +194,13 @@ func TestAuditCoreSessionClosure(t *testing.T) {
 		must(os.WriteFile(path, []byte("private"), 0600))
 	}
 	firstBefore, secondBefore := "private", "private"
-	update("projects", project, `{"description":"`+strings.Repeat("长", 1000)+`","link_bot_ids":["`+other+`"]}`, 200)
+	update("projects", project, `{"description":"`+strings.Repeat("长", 1000)+`"}`, 200)
 	firstAfter, err := os.ReadFile(first)
 	must(err)
 	secondAfter, err := os.ReadFile(second)
 	must(err)
-	if string(firstAfter) != string(firstBefore) || string(secondAfter) != string(secondBefore) || !exists(ctx, db, "SELECT 1 FROM project_bots WHERE project_id=$1 AND bot_id=$2", project, other) {
-		t.Fatal("project edit touched memory or lost relation")
-	}
-	update("projects", project, `{"unlink_bot_ids":["`+other+`"]}`, 200)
-	// A failed membership change must not affect projection or any file.
-	func() {
-		defer func() { _ = recover() }()
-		tx(ctx, db, func(t *sql.Tx) {
-			userLock(ctx, t, p.UserID)
-			a.updateProjectEntity(ctx, t, p, project, false, input{"description": jsonString("不能落库"), "link_bot_ids": []byte(`["` + other + `"]`)})
-			panic("fixture transaction rollback")
-		})
-	}()
-	firstAfter, err = os.ReadFile(first)
-	must(err)
-	secondAfter, err = os.ReadFile(second)
-	must(err)
-	if string(firstAfter) != string(firstBefore) || string(secondAfter) != string(secondBefore) || exists(ctx, db, "SELECT 1 FROM project_bots WHERE project_id=$1 AND bot_id=$2", project, other) {
-		t.Fatal("rollback changed project memory or relation")
+	if string(firstAfter) != firstBefore || string(secondAfter) != secondBefore {
+		t.Fatal("project edit touched memory")
 	}
 	// B09: cancel execution, preserve other real pending facts.
 	send(itemBot, itemSession, "执行任务", true)
@@ -224,7 +208,6 @@ func TestAuditCoreSessionClosure(t *testing.T) {
 	if !exists(ctx, db, "SELECT 1 FROM bot_sessions WHERE id=$1 AND needs_you AND NOT EXISTS(SELECT FROM decisions WHERE session_id=$1 AND status='pending' AND payload_json->'proposal'<>'null'::jsonb)", itemSession) {
 		t.Fatal("cancel erased real item or left route pending")
 	}
-	// The item actor may be the linked member, so use a known secretary.
 	var secretary string
 	must(db.QueryRow("SELECT id FROM bots WHERE user_id=$1 AND kind='secretary'", p.UserID).Scan(&secretary))
 	groupSession := a.createChatSession(ctx, db, p, secretary, "项目组")
@@ -235,13 +218,6 @@ func TestAuditCoreSessionClosure(t *testing.T) {
 	if exists(ctx, db, "SELECT 1 FROM bot_sessions WHERE id=$1 AND (needs_you OR skiff_session_pending(id))", groupSession) {
 		t.Fatal("group keywords intercepted the chat")
 	}
-	relationSession := a.createChatSession(ctx, db, p, member, "关系")
-	turn := id()
-	exec(ctx, db, "UPDATE bot_sessions SET status='running',active_turn_id=$2 WHERE id=$1", relationSession, turn)
-	var code string
-	must(db.QueryRow("SELECT code FROM projects WHERE id=$1", project).Scan(&code))
-	proposal := a.seedProjectRelation(ctx, callContext{Actor: p, Bot: member, Permission: "plain_chat", RootOrigin: originOwner, WorkspaceWriteMode: "direct", Session: relationSession, Turn: turn}, input{"action": jsonString("unlink"), "code": jsonString(code)})
-	a.finishPlainChat(p, relationSession, turn, "请确认", "", true)
 	// Even after the worker exits, the unresolved item protects the project.
 	remove("projects", project, 409)
 	invoke(patchTask, "PATCH", item, `{"status":"done"}`, 200)
@@ -249,14 +225,10 @@ func TestAuditCoreSessionClosure(t *testing.T) {
 	if !exists(ctx, db, "SELECT 1 FROM bot_sessions s JOIN decisions m ON m.session_id=s.id WHERE s.id=$1 AND NOT s.needs_you AND m.kind='item-decision' AND m.task_id=$2 AND m.status='revoked' AND EXISTS(SELECT 1 FROM items WHERE id=$2 AND project_id IS NULL)", itemSession, item) {
 		t.Fatal("deleted project left item pending")
 	}
-	invoke(a.answerProjectRelation, "POST", relationSession, decisionInput(db, relationSession, `{"proposal_id":"`+proposal.Relation.ProposalID+`","choice":"unlink"}`), 409)
-	if exists(ctx, db, "SELECT 1 FROM bot_sessions WHERE id=$1 AND (needs_you OR skiff_session_pending(id))", relationSession) {
-		t.Fatal("stale relation not expired")
-	}
 	// B16: one device preference per member, remove it when deleting
 	// that node. Other notes must be left alone.
-	a.rememberNode(ctx, p.UserID, member, "offline", "codex")
-	a.rememberNode(ctx, p.UserID, member, "not-ready", "claude")
+	a.projectNodePreference(ctx, nodePreference{user: p.UserID, bot: member, node: "offline", engine: "codex"})
+	a.projectNodePreference(ctx, nodePreference{user: p.UserID, bot: member, node: "not-ready", engine: "claude"})
 	if !exists(ctx, db, "SELECT FROM bots WHERE id=$1 AND last_node_id='not-ready' AND last_engine='claude'", member) {
 		t.Fatal("lost device preference")
 	}

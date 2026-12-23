@@ -155,7 +155,7 @@ internal fun CodexResetCardsSheet(model: AppModel, node: Node, agent: NodeAgent,
             if (selected?.available == false) { confirm = false; selected = null }
         }
     }
-    CloudSheet(model, model.t("Codex 重置卡", "Codex reset cards"), close, using, "reset-close") {
+    DeviceSheet(model, model.t("Codex 重置卡", "Codex reset cards"), close, using, "reset-close") {
         if (value != null) Surface(Modifier.fillMaxWidth().testTag("reset-cards-dialog"), shape = LinearTokens.lg, color = linear.panel) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"database/sql"
 	"encoding/json"
 	"net/http/httptest"
 	"strings"
@@ -11,53 +12,32 @@ import (
 	webhookdriver "github.com/antu58/paico/server/internal/connector/webhook"
 )
 
-func TestRouteToProjectlessTaskSession(t *testing.T) {
-	f := newCollaborationFixture(t)
-	target := f.a.createChatSession(f.ctx, f.a.db, f.p, f.bots[0], "无项目会话")
-	task := id()
-	exec(f.ctx, f.a.db, `INSERT INTO items(user_id,id,bot_id,session_id,title,status) VALUES($1,$2,$3,$4,'核对页面','doing')`, f.p.UserID, task, f.bots[0], target)
-	worker := f.workerOnTask(target, f.bots[0], "desk", "running", task)
-	for field, key := range map[string]string{"target_worker_id": worker, "target_session_id": target} {
-		args := map[string]any{field: key, "message": "补充范围"}
-		got := f.direct(f.sender, "forward_to_session", args, 202)
-		if got["session_id"] != target || got["project_id"] != "" || got["status"] != "queued" {
-			t.Fatalf("%s: %v", field, got)
-		}
-		args["project_id"] = f.project
-		f.direct(f.sender, "forward_to_session", args, 403)
-	}
-}
-
 func TestRouteToActiveTaskSessionScope(t *testing.T) {
 	f := newCollaborationFixture(t)
 	target := f.a.createChatSession(f.ctx, f.a.db, f.p, f.bots[0], "活动会话")
-	foreign := f.a.createChatSession(f.ctx, f.a.db, f.p, f.bots[1], "其他成员")
-	exec(f.ctx, f.a.db, `INSERT INTO project_bots(user_id,project_id,bot_id) VALUES($1,$2,$3)`, f.p.UserID, f.project, f.bots[0])
 	worker := f.worker(target, f.bots[0], "desk", "running")
-	other := f.worker(foreign, f.bots[1], "desk", "running")
-	self := f.worker(f.origin, f.bots[0], "desk", "running")
-	exec(f.ctx, f.a.db, "UPDATE workers SET project_id=$1 WHERE id IN ($2,$3,$4)", f.project, worker, other, self)
-	call := func(ids map[string]any, status int) map[string]any {
-		ids["summary"] = "补充交付范围"
-		return f.direct(f.sender, "forward_to_session", ids, status)
+	for _, sel := range []input{
+		{"target_session_id": jsonString(target)},
+		{"target_worker_id": jsonString(worker)},
+	} {
+		tx(f.ctx, f.a.db, func(q *sql.Tx) {
+			session, project, id := resolveActiveTaskTarget(f.ctx, q, f.p.UserID, f.bots[0], f.origin, sel)
+			if session != target || project != "" || id != worker {
+				t.Fatal("wrong projectless routing", session, project, id)
+			}
+		})
 	}
-	call(map[string]any{"target_worker_id": other}, 403)
-	call(map[string]any{"target_session_id": f.origin}, 403)
-	call(map[string]any{"target_worker_id": worker, "target_session_id": foreign}, 403)
-	call(map[string]any{"target_worker_id": worker, "project_code": "P-999"}, 403)
-	call(map[string]any{}, 400)
-	first := call(map[string]any{"target_session_id": target, "project_code": f.code}, 202)
-	if got := call(map[string]any{"target_worker_id": worker}, 202); got["message_id"] == first["message_id"] || got["status"] != "queued" {
-		t.Fatalf("unkeyed forward should be independent: %v, original: %v", got, first)
+	for _, sel := range []input{
+		{"target_worker_id": jsonString(worker), "project_id": jsonString(f.project)},
+		{"target_worker_id": jsonString(worker), "target_session_id": jsonString(f.origin)},
+		{"target_worker_id": jsonString(worker), "project_code": jsonString("P-999")},
+	} {
+		expectMCPError(t, 403, func() {
+			tx(f.ctx, f.a.db, func(q *sql.Tx) {
+				resolveActiveTaskTarget(f.ctx, q, f.p.UserID, f.bots[0], f.origin, sel)
+			})
+		})
 	}
-	f.fact(`SELECT 1 FROM session_messages WHERE id=$1 AND queue_input->'source'->>'channel'='session' AND queue_input->'source'->>'worker_id'=$2`, first["message_id"], worker)
-	secondWorker := f.worker(target, f.bots[0], "desk", "running")
-	exec(f.ctx, f.a.db, "UPDATE workers SET project_id=$1 WHERE id=$2", f.project, secondWorker)
-	if second := call(map[string]any{"target_worker_id": secondWorker}, 202); second["message_id"] == first["message_id"] {
-		t.Fatal("distinct tasks in the same conversation shared a forwarding receipt")
-	}
-	exec(f.ctx, f.a.db, "UPDATE workers SET status='succeeded' WHERE id=$1", worker)
-	call(map[string]any{"target_worker_id": worker}, 403)
 }
 
 func TestConnectorCannotForwardToOwnerProjectTask(t *testing.T) {

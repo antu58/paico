@@ -209,7 +209,7 @@ func TestAgyNativeProjectSingleMultiAndDecodedFolders(t *testing.T) {
 			t.Fatalf("wrong Agy project for %s: %+v", tc.path, got)
 		}
 		job := protocol.Job{Engine: "agy", Task: "fixture"}
-		args := got.agyArguments(arguments(job, engine{}, nil), "")
+		args := got.agyArguments(executionArguments(job, engine{}, nil, nil), "")
 		if !slices.Equal(args[:len(args)-1], []string{"--output-format", "stream-json", "--sandbox", "--project", tc.id}) ||
 			!strings.HasPrefix(args[len(args)-1], "--print=") {
 			t.Fatalf("wrong Agy project flags: %q", args)
@@ -232,12 +232,12 @@ func TestNativeProjectFallbackAndCloudIsolation(t *testing.T) {
 			t.Fatalf("Agy new-project fallback: %+v", p)
 		}
 		job := protocol.Job{Engine: "agy", Task: "fixture"}
-		args := p.agyArguments(arguments(job, engine{}, nil), "")
+		args := p.agyArguments(executionArguments(job, engine{}, nil, nil), "")
 		if !slices.Equal(args[:len(args)-1], []string{"--output-format", "stream-json", "--sandbox", "--new-project"}) {
 			t.Fatalf("wrong Agy new project flags: %q", args)
 		}
 		job.SessionRef = "saved"
-		resume := arguments(job, engine{}, nil)
+		resume := executionArguments(job, engine{}, nil, nil)
 		if got := p.agyArguments(resume, job.SessionRef); !slices.Equal(got, resume) {
 			t.Fatalf("project flag leaked into resume: %q", got)
 		}
@@ -295,13 +295,18 @@ esac`, next, first)
 				testDir(t, filepath.Join(root, ".git"))
 			}
 			conn, frames := workerSocket(t)
+			merged := filepath.Join(workspaceRoot(c, j.ID), "merged")
 			check := func(resume bool) {
+				dir := merged
+				if resume {
+					dir = root
+				}
 				t.Helper()
-				cwd, err := os.ReadFile(filepath.Join(root, "cwd.txt"))
-				if err != nil || strings.TrimSpace(string(cwd)) != root {
+				cwd, err := os.ReadFile(filepath.Join(dir, "cwd.txt"))
+				if err != nil || strings.TrimSpace(string(cwd)) != merged {
 					t.Fatalf("wrong launch directory: %q %v", cwd, err)
 				}
-				body, err := os.ReadFile(filepath.Join(root, "args.bin"))
+				body, err := os.ReadFile(filepath.Join(dir, "args.bin"))
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -309,13 +314,11 @@ esac`, next, first)
 				want := []string{"--output-format", "stream-json", "--sandbox"}
 				if resume {
 					want = append(want, "--resume", ref)
-				} else if tc.registered {
-					want = append(want, "--project", "project-fixture")
 				} else {
 					want = append(want, "--new-project")
 				}
 				if !slices.Equal(args[:len(args)-1], want) ||
-					!strings.Contains(args[len(args)-1], "Project root: "+root+". Task directory: "+j.Path) {
+					!strings.Contains(args[len(args)-1], "Project root: "+merged+". Task directory: "+filepath.Join(merged, "apps", "mobile")) {
 					t.Fatalf("wrong Agy launch args: %q", args)
 				}
 			}
@@ -357,12 +360,13 @@ printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"c
 	if got := requireFrame(t, frames, protocol.WorkerResult, j.ID); got.Status != "succeeded" {
 		t.Fatal(got)
 	}
+	merged := filepath.Join(workspaceRoot(c, j.ID), "merged")
 	cwd, err := os.ReadFile(filepath.Join(root, "cwd.txt"))
-	if err != nil || strings.TrimSpace(string(cwd)) != root {
+	if err != nil || strings.TrimSpace(string(cwd)) != merged {
 		t.Fatalf("wrong launch directory: %q %v", cwd, err)
 	}
 	body, err := os.ReadFile(filepath.Join(root, "args.bin"))
-	if err != nil || !strings.Contains(string(body), "Project root: "+root+". Task directory: "+j.Path) {
+	if err != nil || !strings.Contains(string(body), "Project root: "+merged+". Task directory: "+filepath.Join(merged, "apps", "mobile")) {
 		t.Fatalf("Codex lost approved focus: %q %v", body, err)
 	}
 }

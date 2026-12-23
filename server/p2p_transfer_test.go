@@ -218,7 +218,11 @@ func TestP2PTransferEndToEnd(t *testing.T) {
 	}
 	received := filepath.Join(tmp, "Downloads")
 	configPath := filepath.Join(tmp, "runner.json")
-	configData, _ := json.Marshal(map[string]any{"server": server.URL, "user_id": user, "node_id": "receiver", "name": "Receiver", "device_type": "desktop", "state_dir": filepath.Join(tmp, "state"), "received_dir": received, "engines": map[string]any{}, "allowed_repos": []string{}})
+	node, err := osexec.LookPath("node")
+	must(err)
+	module, err := filepath.Abs("../runtime/bot-runtime/host.mjs")
+	must(err)
+	configData, _ := json.Marshal(map[string]any{"server": server.URL, "host_node": node, "host_module": module, "user_id": user, "node_id": "receiver", "name": "Receiver", "device_type": "desktop", "state_dir": filepath.Join(tmp, "state"), "received_dir": received, "engines": map[string]any{}, "allowed_repos": []string{}})
 	if err = os.WriteFile(configPath, configData, 0600); err != nil {
 		t.Fatal(err)
 	}

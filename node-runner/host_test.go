@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
@@ -55,9 +56,18 @@ func TestHostRunner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, kind := range []string{"server", "desktop"} {
+	for _, kind := range []string{"server", "desktop", "desktop-cancel"} {
 		t.Run(kind, func(t *testing.T) {
+			interrupt := kind == "desktop-cancel"
+			if interrupt {
+				kind = "desktop"
+			}
 			home := isolatedAgentHome(t)
+			if interrupt {
+				if err := os.WriteFile(filepath.Join(home, "interrupt"), nil, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
 			t.Setenv("PATH", filepath.Join(home, "bin"))
 			b := newToolbox(home)
 			writeManagedFixture(t, b, "claude", `#!/bin/sh
@@ -68,6 +78,7 @@ case "$1" in
  test -z "$SKIFF_TOKEN" || exit 41
  case "$*" in *"--tools  --disable-slash-commands --permission-mode dontAsk --strict-mcp-config"*"--no-session-persistence"*) ;; *) exit 42;; esac
  /bin/cat >/dev/null
+ if [ -f "$HOME/interrupt" ]; then echo $$ > "$HOME/pid"; exec /bin/sleep 20; fi
  echo '{"result":"headless reply"}';;
  *) exit 43;;
 esac
@@ -88,7 +99,10 @@ esac
 			defer srv.Close()
 			c := config{Server: srv.URL, UserID: strings.Repeat("a", 32), NodeID: "local", DeviceType: kind, StateDir: t.TempDir(), HostNode: node, HostModule: module, toolbox: b}
 			done := make(chan error, 1)
-			go func() { done <- connect(ctx, c, "fixture", &nodeTelemetry{}) }()
+			go func() {
+				done <- connectWithTokens(ctx, c, newTokenSource("fixture"), &nodeTelemetry{}, idleLoad)
+				close(done)
+			}()
 			defer func() { cancel(); <-done }()
 			var ws *websocket.Conn
 			select {
@@ -156,6 +170,29 @@ esac
 			send(protocol.TurnOffer, protocol.TurnOfferPayload{TurnEngine: e, Mode: "direct", Deadline: time.Now().Add(3 * time.Second)})
 			read(protocol.TurnReady)
 			send(protocol.TurnStart, protocol.TurnStartPayload{TurnEngine: e, AllowedTools: []string{}, Input: json.RawMessage(`{"message":"hello"}`), MemoryMode: "read_only", ExpiresAt: time.Now().Add(6 * time.Second)})
+			if interrupt {
+				var pid string
+				for until := time.Now().Add(4 * time.Second); time.Now().Before(until); {
+					b, _ := os.ReadFile(filepath.Join(home, "pid"))
+					if pid = strings.TrimSpace(string(b)); pid != "" {
+						break
+					}
+					time.Sleep(10 * time.Millisecond)
+				}
+				if pid == "" {
+					t.Fatal("no running inference")
+				}
+				cancel()
+				select {
+				case <-done:
+				case <-time.After(3 * time.Second):
+					t.Fatal("runner did not drain")
+				}
+				if exec.Command("/bin/kill", "-0", pid).Run() == nil {
+					t.Fatal("inference survived logout")
+				}
+				return
+			}
 			read(protocol.TurnStream)
 			if !strings.Contains(string(read(protocol.TurnFinish).Payload), "headless reply") {
 				t.Fatal("stdio reply")

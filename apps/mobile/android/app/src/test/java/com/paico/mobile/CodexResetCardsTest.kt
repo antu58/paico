@@ -33,6 +33,7 @@ class CodexResetCardsTest {
         assertEquals(json("credit_id" to id, "idempotency_key" to "one"), last)
         assertEquals(CodexResetOutcome.Reset, used.outcome)
         assertEquals(1, used.summary!!.available_count)
+        assertEquals(agent.quota!!.scope, used.quota?.scope)
         assertTrue(used.quota!!.windows.all { it.used_percent == 0.0 })
         assertTrue(repo.load().nodes.first { it.node_id == "demo-mac" }.agents.first { it.id == agent.id }.quota!!.windows.all { it.used_percent == 0.0 })
         assertEquals(used, repo.consumeResetCredit("demo-mac", agent.id, id, "one"))

@@ -1,5 +1,5 @@
 // Import the approved icon pack without redrawing or modifying its source.
-// Usage: npm run icons:mac -- /absolute/path/to/skiff-app-icon-final [--verify-only]
+// Usage: npm run icons:mac -- /absolute/path/to/paico-icons [--verify-only]
 const { createHash } = require("node:crypto");
 const { readFileSync, writeFileSync } = require("node:fs");
 const { resolve } = require("node:path");
@@ -9,7 +9,7 @@ const verifyOnly = process.argv[3] === "--verify-only";
 if (!pack || (process.argv.length !== 3 && !(process.argv.length === 4 && verifyOnly)))
   throw Error("Usage: npm run icons:mac -- <icon-pack-path> [--verify-only]");
 const manifest = JSON.parse(readFileSync(resolve(pack, "manifest.json"), "utf8"));
-if (manifest.version !== "3.0.0") throw Error("Expected icon pack manifest version 3.0.0");
+if (manifest.version !== "4.0.0") throw Error("Expected icon pack manifest version 4.0.0");
 const web = resolve(__dirname, "../../web/public");
 const desktop = resolve(__dirname, "../assets");
 const webAssets = {
@@ -68,6 +68,14 @@ const favicons = require("./favicon-assets.cjs").faviconAssets(bytesFor(resolve(
 for (const [name, bytes] of Object.entries(favicons)) {
   verified.push({destination:resolve(web,name),bytes,hash:sha256(bytes),source:"approved icon variants"});
 }
+// The edge serves 404.html without the Web asset routes. Keep the mark inline.
+const missing = resolve(web, "404.html");
+const mark = bytesFor(resolve(web, "icon-light.svg")).toString().trim()
+  .replace('width="256" height="256"', 'width="56" height="56" aria-hidden="true"');
+const page = readFileSync(missing, "utf8");
+if (!page.includes("<svg ")) throw Error("Missing inline 404 mark");
+const html = Buffer.from(page.replace(/<svg [\s\S]*?<\/svg>/, mark));
+verified.push({destination:missing,bytes:html,hash:sha256(html),source:"inline 404 icon"});
 for (const { destination, bytes, hash, source } of verified) {
   if (!verifyOnly) writeFileSync(destination, bytes);
   const actual = readFileSync(destination);

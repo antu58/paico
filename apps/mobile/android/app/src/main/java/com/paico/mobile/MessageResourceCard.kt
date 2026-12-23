@@ -98,7 +98,7 @@ internal fun MessageResourceCard(model: AppModel, session: String, card: Message
                     Text(if (size == 1) item.name else model.t("$size 个文件", "$size files"),
                         style = MaterialTheme.typography.titleSmall, color = linear.ink,
                         maxLines = if (open && size == 1) Int.MAX_VALUE else 1, overflow = TextOverflow.MiddleEllipsis)
-                    val source = if (size == 1) "${item.device_name} · ${cloudStorageBytes(item.size_bytes)}"
+                    val source = if (size == 1) "${item.device_name} · ${fileSizeLabel(item.size_bytes)}"
                         else devices.singleOrNull() ?: model.t("${devices.size} 台设备", "${devices.size} devices")
                     Text(if (offline) model.t("离线", "Offline") + " · " + source else source,
                         style = MaterialTheme.typography.labelMedium, color = if (offline) linear.warning else linear.muted,
@@ -133,7 +133,7 @@ internal fun MessageResourceCard(model: AppModel, session: String, card: Message
             for (item in if (artifact) listOf(active) else card.items) {
                 if (artifact || size > 1) {
                     Text(item.name, Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodyMedium, color = linear.ink)
-                    val info = listOf(item.device_name, cloudStorageBytes(item.size_bytes)).filter { it.isNotBlank() }
+                    val info = listOf(item.device_name, fileSizeLabel(item.size_bytes)).filter { it.isNotBlank() }
                     Text(info.joinToString(" · "), style = MaterialTheme.typography.labelMedium, color = linear.muted)
                 }
                 val error = errors[item] ?: item.error_code.takeIf { it.isNotBlank() }?.let(::resourceError)
@@ -219,8 +219,8 @@ private fun TransferContent(model: AppModel, session: String, card: MessageResou
             Text(item.name, color = linear.ink, style = MaterialTheme.typography.bodyMedium)
             val detail = item.error_code.takeIf { it.isNotBlank() }?.let { resourceError(it) }
                 ?.let { model.t(it.first, it.second) } ?: status(item.status)
-            val amount = if (item.status == "running") "${cloudStorageBytes(item.bytes_done)} / " else ""
-            Text("${item.device_name} · $amount${cloudStorageBytes(item.size_bytes)} · $detail",
+            val amount = if (item.status == "running") "${fileSizeLabel(item.bytes_done)} / " else ""
+            Text("${item.device_name} · $amount${fileSizeLabel(item.size_bytes)} · $detail",
                 color = when {
                     item.error_code == "SOURCE_RETAINED" -> linear.warning
                     item.status == "failed" -> linear.danger

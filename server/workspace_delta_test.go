@@ -195,8 +195,8 @@ func TestWorkspaceDeltaCommittedLocalProjections(t *testing.T) {
 	}
 	assertOnly := func(body map[string]json.RawMessage, fields ...string) {
 		t.Helper()
-		wanted := map[string]bool{"cursor": true, "resync_required": true, "host_schema_version": true}
-		if string(body["host_schema_version"]) != "1" {
+		wanted := map[string]bool{"cursor": true, "resync_required": true, "host_schema_version": true, "capabilities": true}
+		if string(body["host_schema_version"]) != "1" || string(body["capabilities"]) != `{"canvas":1}` {
 			t.Fatal("missing host schema")
 		}
 		for _, field := range fields {
@@ -282,11 +282,10 @@ func TestWorkspaceDeltaCommittedLocalProjections(t *testing.T) {
 		('worker.updated',$1,'worker',$2,'{}'),('schedule.updated',$1,'schedule',$2,'{}'),('connector.updated',$1,'connector',$2,'{}'),('notification.updated',$1,'notification',$2,'{}')`, p.UserID, id())
 	modules := delta(p, cursor(nodeChanged), "")
 	assertOnly(modules, "nodes", "onboarding", "bots", "workers", "schedules", "schedule_limits", "notifications")
-	// Projects, groups, member labels and connector binding validity share
-	// a projection dependency; a project rename must keep all four aligned.
+	// Project changes refresh task labels and the containing group.
 	exec(ctx, db, `INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload) VALUES('project.updated',$1,'project',$2,'{}')`, p.UserID, id())
 	relations := delta(p, cursor(modules), "")
-	assertOnly(relations, "nodes", "onboarding", "bots", "projects", "groups", "tasks")
+	assertOnly(relations, "projects", "groups", "tasks")
 	var projected []map[string]json.RawMessage
 	must(json.Unmarshal(relations["projects"], &projected))
 	for _, project := range projected {
@@ -316,13 +315,13 @@ func TestWorkspaceDeltaCommittedLocalProjections(t *testing.T) {
 	decoded[0] ^= 1
 	forged := base64.RawURLEncoding.EncodeToString(decoded)
 	for _, invalid := range []string{"", "bad", stale.encode(), forged} {
-		if body := delta(p, invalid, ""); len(body) != 2 || string(body["host_schema_version"]) != "1" || string(body["resync_required"]) != "true" {
+		if body := delta(p, invalid, ""); len(body) != 3 || string(body["host_schema_version"]) != "1" || string(body["resync_required"]) != "true" {
 			t.Fatalf("invalid cursor did not require resync: %v", body)
 		}
 	}
 	// Oversized catch-up returns an explicit bounded fallback rather than a partial result.
 	exec(ctx, db, `INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload) SELECT 'session.updated',$1,'session',$2,'{}'::jsonb FROM generate_series(1,$3)`, p.UserID, second, workspaceDeltaLimit+1)
-	if body := delta(p, base, ""); len(body) != 2 || string(body["host_schema_version"]) != "1" || string(body["resync_required"]) != "true" {
+	if body := delta(p, base, ""); len(body) != 3 || string(body["host_schema_version"]) != "1" || string(body["resync_required"]) != "true" {
 		t.Fatal("unbounded delta returned")
 	}
 	base = cursor(call(p, a.workspaceSnapshot, "/api/v1/workspace"))

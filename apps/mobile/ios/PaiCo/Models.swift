@@ -3,7 +3,6 @@ import Foundation
 struct Account: Codable, Equatable {
     var subject: String
     var user_id: String
-    var cloud_storage: CloudUsage? = nil
     var name: String? = nil
     var email: String? = nil
 }
@@ -29,21 +28,6 @@ struct UserProfile: Codable, Equatable {
               let url = avatar_url, UserAvatarCache.validAvatarPath(url, userID: user_id, sha256: sha)
         else { return false }
         return true
-    }
-}
-struct CloudUsage: Codable, Equatable {
-    var quota_bytes: Int64
-    var bot_used_bytes: Int64
-    var worker_used_bytes: Int64
-    var used_bytes: Int64
-    var free_bytes: Int64
-    var amounts: [Int64] { [bot_used_bytes, worker_used_bytes, free_bytes] }
-    func widths(_ width: CGFloat) -> [CGFloat] {
-        let total = amounts.reduce(0.0) { $0 + Double(max(0, $1)) }
-        let count = CGFloat(amounts.filter { $0 > 0 }.count)
-        guard count > 0, total > 0 else { return [0, 0, 0] }
-        let minimum = min(3, width / count)
-        return amounts.map { $0 > 0 ? minimum + (width - minimum * count) * CGFloat($0) / total : 0 }
     }
 }
 struct AgentModelCatalog {
@@ -104,13 +88,11 @@ struct Bot: Codable, Identifiable, Equatable {
     var last_node_id: String? = nil
     var last_engine: String? = nil
     var summary: String? = nil
-    var project_relations: [ProjectRelation]? = nil
     var deleting_at: String? = nil
     var connectors: [Connector]? = nil
     var chat_engine: String? = nil
     var chat_model: String? = nil
     var chat_thinking: String? = nil
-    var chat: CloudSelection? = nil
     var protected: Bool { kind == "secretary" }
     var host_node_id: String? = nil
     var isDefaultElla: Bool { host_node_id == nil && protected && ["艾拉", "小秘书", "Ella", "Secretary"].contains(name) }
@@ -360,8 +342,6 @@ struct Node: Codable, Identifiable, Equatable {
     var last_seen: String? = nil
     var created_at: String? = nil
     var agents: [NodeAgent]? = nil
-    var storage_used_bytes: Int64? = nil
-    var storage_quota_bytes: Int64? = nil
     var kind: String? = nil
     var metrics: NodeMetrics? = nil
     var default_worker_engine: String? = nil
@@ -373,7 +353,7 @@ struct Node: Codable, Identifiable, Equatable {
     enum CodingKeys: String, CodingKey {
         case node_id, name, alias, online, engines, device_type, supports_agents, supports_file_transfer
         case supports_terminal, supports_remote_desktop, owned, last_seen, created_at, agents
-        case storage_used_bytes, storage_quota_bytes, kind, metrics, default_worker_engine, ephemeral, agent_probes, tools
+        case kind, metrics, default_worker_engine, ephemeral, agent_probes, tools
         case osVersion = "os_version"
         case node_update, update_status, working_folders
     }
@@ -455,7 +435,33 @@ struct AgentChoice: Hashable, Identifiable {
     var id: String { node + ":" + engine }
 }
 
-extension CloudEngine {
+// Keep the wire value open: a newer server may send more engines than this build knows.
+struct DeviceEngine: RawRepresentable, Codable, Hashable {
+    let rawValue: String
+    static let codex = Self(rawValue: "codex")
+    static let claude = Self(rawValue: "claude")
+    static let gemini = Self(rawValue: "gemini")
+    static let agy = Self(rawValue: "agy")
+    static let zcode = Self(rawValue: "zcode")
+    static let copilot = Self(rawValue: "copilot")
+    static let cursor = Self(rawValue: "cursor")
+    static let kimi = Self(rawValue: "kimi")
+    static let standard: [Self] = [.codex, .claude, .gemini, .agy, .zcode, .copilot, .cursor, .kimi]
+
+    var title: String {
+        switch self {
+        case .codex: "Codex"
+        case .claude: "Claude Code"
+        case .gemini: "Gemini CLI"
+        case .agy: "Agy"
+        case .zcode: "ZCode"
+        case .copilot: "GitHub Copilot CLI"
+        case .cursor: "Cursor CLI"
+        case .kimi: "Kimi Code CLI"
+        default: rawValue
+        }
+    }
+
     var previewNativeModel: String? {
         switch self {
         case .copilot, .cursor: "auto"
@@ -501,11 +507,11 @@ struct AgentProbe: Codable, Equatable {
         return (available ?? runnable) ? .available : .unavailable
     }
     var catalog: AgentModelCatalog { .init(models: models ?? [], default_model: default_model, default_thinking: default_thinking) }
-    static let supportedEngines = CloudEngine.standard.map(\.rawValue)
-    static func label(_ engine: String) -> String { CloudEngine(rawValue: engine).title }
+    static let supportedEngines = DeviceEngine.standard.map(\.rawValue)
+    static func label(_ engine: String) -> String { DeviceEngine(rawValue: engine).title }
 
     static func preview(_ engine: String, found: Bool, available: Bool) -> Self {
-        if available, let model = CloudEngine(rawValue: engine).previewNativeModel {
+        if available, let model = DeviceEngine(rawValue: engine).previewNativeModel {
             return .init(engine: engine, found: true, runnable: true, available: true, status: "available",
                          models: [.init(id: model, is_default: true)], default_model: model)
         }
@@ -711,14 +717,7 @@ extension Node {
             parts.append(.init(text: "\(chinese ? "硬盘" : "Disk") \(occupied(used, total))", high: used / total >= 0.9))
         }
         guard !parts.isEmpty else { return nil }
-        return .init(sharedLabel: isCloud || metrics.scope == "shared" ? (chinese ? "共享" : "Shared") : nil, parts: parts)
-    }
-
-    /// Personal cloud capacity is independent of the host's partition metrics.
-    var personalStorageFraction: Double? {
-        guard isCloud, let used = storage_used_bytes, let quota = storage_quota_bytes,
-              used >= 0, quota > 0 else { return nil }
-        return min(1, Double(used) / Double(quota))
+        return .init(sharedLabel: metrics.scope == "shared" ? (chinese ? "共享" : "Shared") : nil, parts: parts)
     }
 }
 
@@ -833,37 +832,22 @@ extension AgentQuota {
         (windows ?? []).compactMap { RemainingQuotaWindow(window: $0, now: now) }
     }
 }
-struct ProjectRelation: Codable, Identifiable, Equatable {
-    var entity_id: String; var kind: String; var project_id: String?; var group_id: String?
-    var code: String; var name: String; var relation_description: String; var updated_at: String?
-    var id: String { entity_id }
-}
-struct MemberRelation: Codable, Identifiable, Equatable {
-    var bot_id: String; var name: String?; var summary: String?; var relation_description: String; var updated_at: String?; var direct: Bool?
-    var id: String { bot_id }
-    var fields: [String: String] { ["bot_id": bot_id, "relation_description": relation_description] }
-}
 struct GroupRecord: Codable, Identifiable, Equatable {
     var id = UUID().uuidString; var name = ""; var description = ""
     var project_ids: [String]? = nil
     var code: String? = nil
     var context_note: String? = nil
     var created_at: String? = nil
-    var bot_ids: [String]? = nil
-    var direct_bot_ids: [String]? = nil
     var updated_at: String? = nil
-    var members: [MemberRelation]? = nil
 }
 struct Project: Codable, Identifiable, Equatable {
     var id = UUID().uuidString
     var name = ""
     var description = ""
     var group_id: String?
-    var bot_ids: [String] = []
     var code: String? = nil
     var context_note: String? = nil
     var created_at: String? = nil
-    var members: [MemberRelation]? = nil
     var active_tasks: [ProjectActiveTask]? = nil
     var archived_task_count: Int? = nil
     var tasks: [ProjectTask]? = nil
@@ -1109,10 +1093,6 @@ private extension KeyedDecodingContainer {
         try decodeIfPresent(type, forKey: key) ?? []
     }
 }
-struct RelationProposal: Codable, Equatable {
-    var proposal_id: String; var action: String; var code: String?; var existing_name: String?
-    var name: String?; var description: String?; var context_note: String?; var relation_description: String
-}
 struct WorkerDecision: Codable, Equatable {
     struct Answer: Codable, Equatable { var option_label: String; var custom_input: String }
     var answer: Answer? = nil
@@ -1184,7 +1164,6 @@ struct QuestionCard: Codable, Equatable {
     var version: Int?
     var decision: String?
     var collaboration: BotCollaboration? = nil
-    var relation: RelationProposal? = nil
     var worker_decision: WorkerDecision? = nil
     var workspace_action: WorkspaceAction? = nil
     var task_id: String?
@@ -1200,10 +1179,10 @@ struct QuestionCard: Codable, Equatable {
     }
 
     init(kind: String, title: String, name: String, description: String, fields: [QuestionField],
-         relation: RelationProposal? = nil, worker_decision: WorkerDecision? = nil,
+         worker_decision: WorkerDecision? = nil,
          workspace_action: WorkspaceAction? = nil) {
         self.kind = kind; self.title = title; self.name = name; self.description = description
-        self.fields = fields; self.relation = relation
+        self.fields = fields
         self.worker_decision = worker_decision; self.workspace_action = workspace_action
     }
     init(from decoder: Decoder) throws {
@@ -1224,7 +1203,6 @@ struct QuestionCard: Codable, Equatable {
         fields = try c.decodeIfPresent([QuestionField].self, forKey: .fields) ?? []
         version = try? c.decode(Int.self, forKey: .version)
         decision = try c.decodeIfPresent(String.self, forKey: .decision)
-        relation = kind == "project-relation" ? try c.decodeIfPresent(RelationProposal.self, forKey: .relation) : nil
     }
 }
 struct ExecutionRoute: Codable, Equatable {
@@ -1497,7 +1475,6 @@ struct EngineSwitch: Codable, Equatable {
     }
 }
 struct DeviceFileRef: Codable, Equatable, Identifiable, Sendable {
-    static let cloud = "cloud"
     static let maximum = 10
     var node_id: String
     var device_name: String
@@ -1511,23 +1488,12 @@ struct DeviceFileRef: Codable, Equatable, Identifiable, Sendable {
          "size_bytes": size_bytes, "is_directory": is_directory]
     }
     func displayDevice(chinese: Bool) -> String {
-        node_id == Self.cloud ? (chinese ? "个人云空间" : "Personal Cloud Space") : device_name
+        node_id == "cloud" && device_name.isEmpty ? (chinese ? "云电脑" : "Cloud Computer") : device_name
     }
     static func validName(_ name: String) -> Bool {
         !name.isEmpty && name == name.trimmingCharacters(in: .whitespacesAndNewlines) &&
         name != "." && name != ".." && name.utf8.count <= 255 && !name.contains("/") && !name.contains("\\") &&
         name.rangeOfCharacter(from: .controlCharacters) == nil
-    }
-    func validatedCloud(sessionID: String, size: Int64) throws -> Self {
-        guard node_id == Self.cloud, !is_directory, validCloudDeviceName,
-              sessionID.range(of: "^[0-9a-f]{32}$", options: .regularExpression) != nil,
-              Self.validName(name), path == "/uploads/\(sessionID)/\(name)", size > 0, size_bytes == size else {
-            throw SkiffError.invalidResponse
-        }
-        return self
-    }
-    private var validCloudDeviceName: Bool {
-        !device_name.isEmpty && device_name.count <= 128 && device_name.rangeOfCharacter(from: .controlCharacters) == nil
     }
     static func received(_ row: FileTransfer, nodeID: String, deviceName: String, size: Int64) throws -> Self {
         guard row.status == "completed", row.target_node_id == nodeID, row.file_size == size, size > 0,
@@ -1693,7 +1659,10 @@ struct ChatMessage: Codable, Identifiable, Equatable {
         return online ? .pending : .offline
     }
     var settledCardStatus: String? { card_status == "pending" ? nil : card_status }
-    var pendingCard: Bool { settledCardStatus == nil && question_card?.kind != "bot-collaboration" && (question_card != nil || execution_route != nil) }
+    var pendingCard: Bool {
+        settledCardStatus == nil && (execution_route != nil || isApproval || question_card?.kind == "item-decision" ||
+                                     workerDecision != nil || workspaceAction != nil)
+    }
     var workspaceAction: WorkspaceAction? { question_card?.kind == "workspace-action" ? question_card?.workspace_action : nil }
     var workerDecision: WorkerDecision? { question_card?.kind == "worker-decision" ? question_card?.worker_decision : nil }
     func completes(_ turn: String?, owner: String? = nil, messageID: String? = nil) -> Bool {
@@ -1885,7 +1854,6 @@ struct Conversation: Codable, Identifiable, Equatable {
     var chatEngine: String? = nil
     var chat_model: String? = nil
     var chat_thinking: String? = nil
-    var chat: CloudSelection? = nil
     var created_at: String?
     var updated_at: String?
     private(set) var history = ChatHistory([])
@@ -1897,13 +1865,7 @@ struct Conversation: Codable, Identifiable, Equatable {
     var history_pending: Bool?
     var draft_attachments: [Attachment]? = nil
     var pendingStandardCards: [ChatMessage] {
-        messages.filter { message in
-            guard message.pendingCard else { return false }
-            switch message.question_card?.kind {
-            case "worker-decision", "workspace-action", "bot-collaboration": return false
-            default: return true
-            }
-        }
+        messages.filter { $0.pendingCard && $0.workerDecision == nil && $0.workspaceAction == nil }
     }
     func pendingDecision(_ messageID: String?, kind: String) -> ChatMessage? {
         let candidates = pendingStandardCards.filter {
@@ -1916,14 +1878,8 @@ struct Conversation: Codable, Identifiable, Equatable {
     var pendingStandardCard: ChatMessage? { pendingStandardCards.last }
     var pendingWorkspaceActions: [ChatMessage] { messages.filter { $0.workspaceAction != nil && $0.pendingCard } }
     var pendingWorkerDecisions: [ChatMessage] { messages.filter { $0.workerDecision != nil && $0.pendingCard } }
-    var pendingCard: ChatMessage? {
-        let standard = Set(pendingStandardCards.map(\.id))
-        return messages.last {
-            standard.contains($0.id) || ($0.workerDecision != nil && $0.pendingCard) || ($0.workspaceAction != nil && $0.pendingCard)
-        }
-    }
+    var pendingCard: ChatMessage? { messages.last(where: \.pendingCard) }
     func attentionEntries(collaborations: [BotCollaboration], chinese: Bool = true) -> [AttentionEntry] {
-        let standard = Set(pendingStandardCards.map(\.id))
         var entries: [AttentionEntry] = []
         var listed = Set<String>()
         for message in messages {
@@ -1934,7 +1890,7 @@ struct Conversation: Codable, Identifiable, Equatable {
                 }
             } else if let action = message.workspaceAction, message.pendingCard {
                 entries.append(.init(id: message.id, title: action.displayTitle(chinese: chinese)))
-            } else if standard.contains(message.id) || (message.workerDecision != nil && message.pendingCard) {
+            } else if message.pendingCard {
                 entries.append(.init(id: message.id, title: message.workerDecision?.title ?? message.question_card?.title ?? message.execution_route?.message ?? message.content))
             }
         }
@@ -1982,7 +1938,7 @@ struct Conversation: Codable, Identifiable, Equatable {
     }
     enum CodingKeys: String, CodingKey {
         case id, bot_id, title, status, connector_id, external_chat_id, connector_kind, closed_at, deleting_at, active_turn_id, runtime_activity, source_bot_id, collaboration_id, unread_count, needs_you, last_read_at, last_message_at, last_message_preview, created_at, updated_at, messages, draft_attachments, next_before_cursor, changed_message_ids, history_pending
-        case chat_model, chat_thinking, chat
+        case chat_model, chat_thinking
         case chatEngine = "chat_engine"
     }
     init(from decoder: Decoder) throws {
@@ -2006,7 +1962,6 @@ struct Conversation: Codable, Identifiable, Equatable {
         last_message_at = try c.decodeIfPresent(String.self, forKey: .last_message_at)
         last_message_preview = try c.decodeIfPresent(String.self, forKey: .last_message_preview)
         chat_model = try c.decodeIfPresent(String.self, forKey: .chat_model)
-        chat = try c.decodeIfPresent(CloudSelection.self, forKey: .chat)
         chat_thinking = try c.decodeIfPresent(String.self, forKey: .chat_thinking)
         chatEngine = try c.decodeIfPresent(String.self, forKey: .chatEngine)
         created_at = try c.decodeIfPresent(String.self, forKey: .created_at)
@@ -2180,7 +2135,6 @@ struct Workspace: Equatable {
     var defaultUploadNodeID = ""
     var account: Account?
     var profile: UserProfile?
-    var cloudSetup: CloudSetup?
     var cursor: String?
     // nil: authoritative session collection; empty: no session changes.
     var sessionChanges: Set<String>?
@@ -2219,7 +2173,6 @@ struct Workspace: Equatable {
         bots.filter { botDetails[$0.id]?.skills.contains(skill) == true }.map { .init(id: $0.id, name: $0.name) }
     }
     var projectNodes: [Node] { nodes.filter { !$0.isBrowser } }
-    func isProjectNodeAllowed(_ id: String) -> Bool { !id.hasPrefix("browser-") && !nodes.contains { $0.id == id && $0.isBrowser } }
     var listedDevices: [Node] { nodes.filter { $0.isCloud ? $0.owned != false && !$0.isBrowser : $0.isOwnedPersistentDevice } }
     var visibleNodes: [Node] { nodes.filter(\.visible) }
     func hasStructuredTasks(for project: Project) -> Bool {
@@ -2243,10 +2196,6 @@ struct Workspace: Equatable {
         }
     }
     var secretary: Bot? { bots.first { $0.protected && $0.deleting_at == nil } }
-    func bots(in project: String) -> [Bot] {
-        let ids = projects.first { $0.id == project }?.bot_ids ?? []
-        return bots.filter { ids.contains($0.id) }.sorted { $0.name < $1.name }
-    }
     func agents(for bot: Bot) -> [AgentChoice] { agentChoices }
     var orderedMembers: [Bot] {
         bots.sorted {
@@ -2265,8 +2214,6 @@ struct Workspace: Equatable {
                   Bot(id: "preview-member", name: t("开发助手", "Developer"), kind: "project", avatar: "mascot:cat", summary: t("实现需求与维护代码", "Implement features and maintain code")),
                   Bot(id: "preview-independent-manager", name: t("客户研究", "Customer research"), kind: "project", avatar: "mascot:sproutling", summary: t("整理客户反馈", "Organize customer feedback"))]
         let gib: Double = 1_073_741_824
-        w.account?.cloud_storage = CloudUsage(quota_bytes: 5 * Int64(gib), bot_used_bytes: 120_000_000,
-            worker_used_bytes: 392_000_000, used_bytes: 512_000_000, free_bytes: 5 * Int64(gib) - 512_000_000)
         let now = Date()
         let iso = ISO8601DateFormatter()
         let codexQuota = AgentQuota(scope: "user", label: "Pro",
@@ -2279,25 +2226,15 @@ struct Workspace: Equatable {
             .init(name: "7天窗口", group: "Claude and GPT models", used_percent: 0, resets_at: iso.string(from: now.addingTimeInterval(6 * 86400 + 6 * 3600))),
             .init(name: "5小时窗口", group: "Claude and GPT models", used_percent: 0)
         ], updated_at: iso.string(from: now))
-        var sharedAgyQuota = agyQuota
-        sharedAgyQuota.scope = "shared"
-        w.nodes = [.init(node_id: "cloud", name: t("云电脑", "Cloud Computer"), online: true, engines: ["codex", "agy"],
-                         device_type: "cloud", owned: true,
-                         agents: [.init(id: "cloud-codex", engine: "codex", name: "Codex", ready: true),
-                                  .init(id: "cloud-agy", engine: "agy", name: "Agy", ready: true, quota: sharedAgyQuota, model: "agy-standard", thinking: "medium")],
-                         storage_used_bytes: 512_000_000, storage_quota_bytes: 5 * Int64(gib), kind: "cloud",
-                         metrics: .init(cpu_percent: 23, disk_used_bytes: 86 * gib, disk_total_bytes: 117 * gib, scope: "shared", sampled_at: iso.string(from: now)),
-                         default_worker_engine: "codex",
-                         agent_probes: [.preview("codex", found: true, available: true), .preview("agy", found: true, available: true)], tools: [.preview(.loggedIn)]),
-                   .init(node_id: "preview-mac", name: "Mac Studio", online: true, engines: ["agy", "codex", "claude"],
+        w.nodes = [.init(node_id: "preview-mac", name: "Mac Studio", online: true, engines: ["agy", "codex", "claude"],
                          alias: "Studio Workspace", device_type: "desktop", osVersion: "macOS 15.4", node_update: .init(compatibility: "update_available", self_update: true, client_version: "2.4.0"), supports_agents: true, supports_file_transfer: true, supports_terminal: true, supports_remote_desktop: true, owned: true,
                          agents: [.init(id: "preview-agy", engine: "agy", name: "Agy", ready: true, quota: agyQuota, model: "gemini-4-neon-high", thinking: "high"),
                                   .init(id: "preview-codex", engine: "codex", name: "Codex — Long-running engineering workspace assistant", ready: true, quota: codexQuota, model: "gpt-6.2-sol", thinking: "xhigh"),
-                                  .init(id: "preview-claude", engine: "claude", name: CloudEngine.claude.title, ready: true),
-                                  .init(id: "preview-gemini", engine: "gemini", name: CloudEngine.gemini.title, auth_status: "unauthenticated")],
+                                  .init(id: "preview-claude", engine: "claude", name: DeviceEngine.claude.title, ready: true),
+                                  .init(id: "preview-gemini", engine: "gemini", name: DeviceEngine.gemini.title, auth_status: "unauthenticated")],
                          metrics: .init(cpu_percent: 87, disk_used_bytes: 186 * gib, disk_total_bytes: 256 * gib, memory_used_bytes: 18 * gib, memory_total_bytes: 32 * gib, scope: "user", sampled_at: iso.string(from: now)),
                          default_worker_engine: "codex",
-                         agent_probes: CloudEngine.standard.map { engine in
+                         agent_probes: DeviceEngine.standard.map { engine in
                              .preview(engine.rawValue, found: engine != .zcode, available: engine != .zcode && engine != .gemini)
                          }, tools: [.preview(.loggedOut)], working_folders: ["/Users/demo/Projects", "/Users/demo/Documents/Research"]),
                    .init(node_id: "preview-no-cli", name: t("备用电脑", "Spare computer"), online: true, engines: [],
@@ -2309,9 +2246,9 @@ struct Workspace: Equatable {
                          metrics: .init(cpu_percent: 18, gpu_percent: 91, gpu_name: "NVIDIA", disk_used_bytes: 470 * gib, disk_total_bytes: 512 * gib, scope: "user"),
                          agent_probes: [.preview("codex", found: true, available: true), .preview("claude", found: true, available: false)], tools: [.preview(.notInstalled)]),
                    .init(node_id: "preview-browser", name: "Safari", online: true, engines: [], device_type: "browser", osVersion: "iPadOS · Safari", ephemeral: true)]
-        w.groups = [.init(id: "preview-group", name: t("个人工作", "Personal work"), project_ids: ["preview-project"], code: "PG-001", context_note: "# Shared notes", created_at: Conversation.now(), bot_ids: ["preview-manager", "preview-member"])]
-        w.projects = [.init(id: "preview-project", name: t("产品计划", "Product roadmap"), description: t("协作推进产品计划", "Collaborate on the product roadmap"), group_id: "preview-group", bot_ids: ["preview-manager", "preview-member"], code: "P-001", context_note: "# Roadmap", created_at: Conversation.now(), members: [.init(bot_id: "preview-manager", relation_description: t("跟踪进度", "Track progress")), .init(bot_id: "preview-member", relation_description: t("实现需求", "Implement features"))])]
-        w.projects.append(.init(id: "preview-independent", name: t("客户反馈", "Customer feedback"), description: t("整理客户反馈与后续行动。", "Collect and organize customer feedback."), bot_ids: ["preview-independent-manager"], code: "P-002", created_at: Conversation.now(), members: [.init(bot_id: "preview-independent-manager", relation_description: "")]))
+        w.groups = [.init(id: "preview-group", name: t("个人工作", "Personal work"), project_ids: ["preview-project"], code: "PG-001", context_note: "# Shared notes", created_at: Conversation.now())]
+        w.projects = [.init(id: "preview-project", name: t("产品计划", "Product roadmap"), description: t("协作推进产品计划", "Collaborate on the product roadmap"), group_id: "preview-group", code: "P-001", context_note: "# Roadmap", created_at: Conversation.now())]
+        w.projects.append(.init(id: "preview-independent", name: t("客户反馈", "Customer feedback"), description: t("整理客户反馈与后续行动。", "Collect and organize customer feedback."), code: "P-002", created_at: Conversation.now()))
         w.skills = [.init(id: "preview-skill", name: t("会议纪要", "Meeting notes"), description: t("整理行动事项", "Summarize action items"), tags: ["会议", "协作"])]
         w.skillContent["preview-skill"] = "# Meeting notes\n- Decisions\n- Action items"
         w.botDetails[bot.id] = .init(skills: ["preview-skill"])

@@ -75,7 +75,7 @@ class MemberInteractionUiTest {
         compose.onNodeWithTag("new-chat-bot-1").assertDoesNotExist()
         reveal(hasText("Requirements review")).assertIsDisplayed()
         verifyHeading("bot-2")
-        reveal(hasText("Project relationship")).assertIsDisplayed()
+        reveal(hasText("Delivery review")).assertIsDisplayed()
         reveal(hasText("Requirements review")).assertIsDisplayed()
         assertEquals(initial, model.selection)
         compose.waitForIdle()
@@ -86,7 +86,7 @@ class MemberInteractionUiTest {
 
         verifyHeading("bot-1")
         verifyHeading("bot-2")
-        reveal(hasText("Project relationship")).assertIsDisplayed()
+        reveal(hasText("Delivery review")).assertIsDisplayed()
         reveal(hasText("Requirements review")).assertIsDisplayed()
         assertEquals(initial, model.selection)
 
@@ -112,11 +112,11 @@ class MemberInteractionUiTest {
         compose.closeChatMemberDetails()
 
         backToList()
-        reveal(hasText("Project relationship")).assertIsDisplayed()
+        reveal(hasText("Delivery review")).assertIsDisplayed()
 
         // Explicit new-conversation action on a member with history.
         val prior = model.book.sessions.map { it.id }.toSet()
-        reveal(hasText("Project relationship")).assertIsDisplayed()
+        reveal(hasText("Delivery review")).assertIsDisplayed()
         reveal(hasTestTag("compose-bot-2")).performClick()
         compose.onNodeWithTag("composer-input").assertIsFocused()
         ready { model.selection.bot == "bot-2" && model.selection.conversation !in prior }

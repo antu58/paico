@@ -45,7 +45,7 @@ func platformTestApp(t *testing.T) *app {
 	must(migrate(db))
 	avatars := newAvatarStore()
 	avatars.catalog = testAvatarCatalog(t)
-	a := &app{db: db, root: t.TempDir(), issuer: "https://identity.test", gatewayIP: "192.0.2.1", sourceSecret: strings.Repeat("r", 32), runtimeSecret: strings.Repeat("r", 32), avatars: avatars, nodes: map[string]*nodeConn{}, calls: map[string]callContext{}}
+	a := &app{db: db, root: t.TempDir(), issuer: "https://identity.test", gatewayIP: "192.0.2.1", sourceSecret: strings.Repeat("r", 32), avatars: avatars, nodes: map[string]*nodeConn{}, calls: map[string]callContext{}}
 	return a
 }
 
@@ -478,16 +478,17 @@ func TestPlatformSkillsIsolationAndCopy(t *testing.T) {
 		return w
 	}
 	query := fmt.Sprintf(`{"query":%q}`, remaining[0]["slug"])
-	cb("plain_chat", false, "list_recommended_skills", query, 403)
-	cb("plain_chat", false, "list_skills", "{}", 403)
-	body := fmt.Sprintf(`{"recommended_skill_id":%q,"bot_id":%q}`, otherRec, bot)
+	cb("plain_chat", false, "list_recommended_skills", query, 200)
+	if strings.Contains(cb("plain_chat", false, "list_skills", "{}", 200).Body.String(), builtin) {
+		t.Fatal("tool leaked builtin")
+	}
+	body := fmt.Sprintf(`{"recommended_skill_id":%q}`, otherRec)
 	cb("lookup_only", false, "install_recommended_skill", body, 403)
 	cb("full", true, "install_recommended_skill", body, 403)
 	cb("read_only", true, "install_recommended_skill", body, 403)
 	cb("read_only", true, "list_recommended_skills", query, 403)
-	cb("plain_chat", false, "install_recommended_skill", body, 403)
-	toolCopy := platformObject(t, call("POST", base+"/recommended-skills/"+otherRec+"/install", "installRecommendedSkill", "{}", 201))["id"].(string)
-	call("POST", base+"/bots/"+bot+"/skills", "mountSkill", fmt.Sprintf(`{"skill_id":%q}`, toolCopy), 204)
+	toolCopy := platformObject(t, cb("plain_chat", false, "install_recommended_skill", body, 201))["skill_id"].(string)
+	cb("plain_chat", false, "mount_skill", fmt.Sprintf(`{"skill_id":%q}`, toolCopy), 200)
 	if strings.Contains(call("GET", base+"/bots/"+bot+"/skills", "listBotSkills", "", 200).Body.String(), builtin) {
 		t.Fatal("tool leaked builtin")
 	}

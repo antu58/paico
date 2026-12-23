@@ -7,7 +7,7 @@ type Props = {bridge?: DesktopBridge; lang: "zh" | "en"};
 export function WindowBar({bridge, lang}: Props) {
   const chrome = bridge?.windowChrome;
   if (!chrome?.immersive) return null;
-  return <header className="cloud-window-bar" style={{height:chrome.titleBarHeight,paddingLeft:chrome.insetLeft,paddingRight:chrome.insetRight}}>
+  return <header className="window-bar" style={{height:chrome.titleBarHeight,paddingLeft:chrome.insetLeft,paddingRight:chrome.insetRight}}>
     <span>{lang === "zh" ? "派派协作" : "PaiCo"}</span><WindowControls bridge={bridge} lang={lang}/>
   </header>;
 }

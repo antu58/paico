@@ -26,13 +26,10 @@ func TestCodexResetCreditsRESTAndNodeRPC(t *testing.T) {
 	exec(ctx, db, `INSERT INTO node_agents(user_id,node_id,id,engine,name,enabled) VALUES
 		($1,'device',$2,'codex','Codex',true),($1,'device',$3,'agy','Agy',true),($1,'offline',$4,'codex','Codex',true)`, user, agent, agy, disabled)
 
-	connect := func(node string, shared bool) *websocket.Conn {
+	connect := func(node string) *websocket.Conn {
 		t.Helper()
 		srv := httptest.NewServer(recoverHTTP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			c := context.WithValue(r.Context(), contextKey{}, p)
-			if shared {
-				c = context.WithValue(c, sharedNodeKey{}, true)
-			}
 			a.nodeSocket(w, r.WithContext(c))
 		})))
 		t.Cleanup(srv.Close)
@@ -41,19 +38,16 @@ func TestCodexResetCreditsRESTAndNodeRPC(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { ws.Close() })
-		_ = ws.SetReadDeadline(time.Now().Add(15 * time.Second))
 		probes := []protocol.AgentProbeStatus{{Engine: "codex", Found: true, Runnable: true, Available: true}}
-		err = ws.WriteJSON(protocol.Message{Type: "register", UserID: user, NodeID: node, Name: node, Engines: []string{"codex"}, AgentProbes: &probes, Capabilities: &protocol.DeviceCapabilities{DeviceType: "server", SupportsAgents: true, MCPCapabilities: json.RawMessage(`[]`)}})
+		err = ws.WriteJSON(protocol.Message{Type: "register", HostProtocol: 1, UserID: user, NodeID: node, Name: node, Engines: []string{"codex"}, AgentProbes: &probes, Capabilities: &protocol.DeviceCapabilities{DeviceType: "server", SupportsAgents: true, MCPCapabilities: json.RawMessage(`[]`)}})
 		if err != nil {
 			t.Fatal(err)
 		}
-		var m protocol.Message
-		if err = ws.ReadJSON(&m); err != nil || m.Type != "registered" {
-			t.Fatalf("register: %+v %v", m, err)
-		}
+		readHostRegistration(t, ws)
+		_ = ws.SetReadDeadline(time.Now().Add(15 * time.Second))
 		return ws
 	}
-	ws := connect("device", false)
+	ws := connect("device")
 	call := func(p actor, node, agent, method, body string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(method, "/api/v1/nodes/"+node+"/agents/"+agent+"/reset-credits", strings.NewReader(body))
 		r.SetPathValue("nodeId", node)

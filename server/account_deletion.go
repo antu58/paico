@@ -90,12 +90,6 @@ func (a *app) consumeIdentityEvent(ctx context.Context, msg *nats.Msg) (err erro
 	}
 	a.nodesMu.Unlock()
 	a.registerMu.Unlock()
-	a.runtimeRequests.Range(func(k, v any) bool {
-		if v == user {
-			k.(*runtimeRequestHandle).cancel()
-		}
-		return true
-	})
 	a.callsMu.Lock()
 	for key, call := range a.calls {
 		if call.Actor.UserID == user {
@@ -113,5 +107,3 @@ func (a *app) consumeIdentityEvent(ctx context.Context, msg *nats.Msg) (err erro
 	}
 	return nil
 }
-
-type runtimeRequestHandle struct{ cancel context.CancelFunc }

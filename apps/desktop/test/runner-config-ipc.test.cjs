@@ -5,9 +5,13 @@ const { join } = require("node:path");
 const { promisify } = require("node:util");
 const { resolveDesktopTestUserData } = require("./auth-session-harness.cjs");
 
-test("runner preserves settings, starts without discovery and shares authenticated toolbox reads", async () => {
+test("runner isolates A → B → A, rejects stale configuration and shares authenticated toolbox reads", async () => {
   const { userData: profile, cleanup } = resolveDesktopTestUserData();
-  const gateway = createServer((_req, res) => res.end("<!doctype html><title>Directory fixture</title>"));
+  const gateway = createServer((req,res)=>{
+    if(req.url==="/api/me")return res.end(JSON.stringify({user_id:(req.headers.authorization==="Bearer another-account"?"b":"a").repeat(32)}));
+    if(req.url==="/oauth2/token")return res.end(JSON.stringify({access_token:"new-fixture-token",expires_in:900}));
+    res.end("<!doctype html><title>Directory fixture</title>");
+  });
   try {
     await new Promise((resolve,reject)=>{gateway.once("error",reject);gateway.listen(0,"127.0.0.1",resolve);});
     const origin = "http://127.0.0.1:" + gateway.address().port;

@@ -343,7 +343,7 @@ func TestUnusedSessionDefensivelyPreservesSystemAndUsedHistory(t *testing.T) {
 	exec(f.ctx, f.a.db, "UPDATE workers SET status='canceled' WHERE session_id=$1", worker)
 	exec(f.ctx, f.a.db, `INSERT INTO user_notifications(user_id,id,kind,title,message,resource_type,resource_id,status)
 		VALUES($1,$2,'fixture','fixture','fixture','session',$3,'resolved')`, f.p.UserID, id(), notice)
-	exec(f.ctx, f.a.db, `INSERT INTO session_messages(id,session_id,role,content,created_project_id) VALUES($1,$2,'assistant','fixture',$3)`, id(), project, f.project)
+	exec(f.ctx, f.a.db, `INSERT INTO session_messages(id,session_id,role,content) VALUES($1,$2,'assistant','fixture')`, id(), project)
 	exec(f.ctx, f.a.db, "UPDATE bot_sessions SET title='新会话（已重命名）' WHERE id=$1", renamed)
 	visible := []string{scheduled, webhook, im, collaboration, task, worker, notice, project, renamed}
 	empty := newDefault()

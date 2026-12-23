@@ -159,7 +159,7 @@ func TestReauditStartupWorkerReconcile(t *testing.T) {
 			worker := reauditInsertWorker(a, p, bot, "device", "codex", "running", "")
 			exec(ctx, a.db, `INSERT INTO worker_commands(id,user_id,node_id,worker_id,command_type,decision_id,payload,delivered_at,started_at)
 				VALUES($1,$2,'device',$3,'worker_resume',$4,'{}',CASE WHEN $5 THEN now() END,CASE WHEN $6 THEN now() END)`, id(), p.UserID, worker, id(), tc.delivered, tc.started)
-			must(recoverWorkerState(a.db))
+			must(recoverWorkerStateContext(ctx, a.db))
 			if !exists(ctx, a.db, "SELECT 1 FROM workers WHERE id=$1 AND status=$2", worker, tc.want) {
 				t.Fatalf("startup recovery did not converge to %s", tc.want)
 			}

@@ -13,8 +13,6 @@ import (
 	"github.com/antu58/paico/server/internal/region"
 )
 
-var memoryZone = region.DefaultZone()
-
 func TestBilingualSystemEvents(t *testing.T) {
 	for _, reason := range []string{"DEVICE_WRITE_FAILED", "DEVICE_SANDBOX_FAILED", "DEVICE_APPROVAL_REQUIRED", "agent execution failed", "执行器未返回有效结果", "设备实时进度暂不可用", "正在准备任务和技能", "缺少可核实的主人原话或设备终态", "已锁定长期记忆"} {
 		en, zh := deviceFailure(region.English, reason), deviceFailure(region.Chinese, reason)
@@ -36,12 +34,6 @@ func TestBilingualSystemEvents(t *testing.T) {
 		if containsHan(c.en) || !containsHan(c.zh) || code != "canceled" && transferCode(code) != code {
 			t.Errorf("invalid transfer code %s", code)
 		}
-	}
-}
-
-func TestMemoryLanguageSwitch(t *testing.T) {
-	if !skippedLocation("Unlinked project location: folder") || containsHan(localizedNodePreference("en-US", "", "desk", "codex")) {
-		t.Fatal("device memory localization")
 	}
 }
 

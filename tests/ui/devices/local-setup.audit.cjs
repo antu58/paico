@@ -29,9 +29,7 @@ async function run(platform,restart=false,audit,hasTouch=false) {
       if(/^\/(assets|flat-avatars|soft-avatars)\//.test(path)||path==="/theme-init.js"||/^\/icon-\w+.svg$/.test(path))
         return route.fulfill({path:join(dist,path)});
       const send=json=>route.fulfill({json});
-      if(path==="/api/me")return send({user_id:user,subject:user,cloud_storage:mac.cloud_storage});
-      if(path==="/api/v1/cloud/agents"&&u.searchParams.get("view")==="execution")return send({agents:[],all_disabled:false});
-      if(path==="/api/v1/cloud/agents")return send({accounts:[],chat:null,exec:null,exec_inherited:true});
+      if(path==="/api/me")return send({user_id:user,subject:user});
       if(path==="/api/v1/workspace")return send(workspace);
       if(path==="/api/v1/bot-avatars")return send([]);
       if(path==="/api/v1/nodes/register-device")return send({});
@@ -78,18 +76,15 @@ async function run(platform,restart=false,audit,hasTouch=false) {
         supports_agents:true,supports_terminal:true,agent_probes:["codex","agy","claude","gemini"].map((engine,i)=>({
           engine,managed:true,status:["not_installed","needs_login","ready","update_available"][i],
           found:i>0,runnable:i>1,available:i>1,...(i===3?{version:"1.0",latest_version:"1.1"}:{})}))};
-      if(mode==="help" || mode==="cloud-help"){
+      if(mode==="help"){
         mac.agent_probes=mac.agent_probes.slice(0,2);
         mac.tools=[{id:"github",name:"GitHub",installed:true,logged_in:false,status:"logged_out",supports_remote_login:true}];
-        if(mode==="cloud-help") Object.assign(mac,{node_id:"cloud",device_type:"cloud",name:"Cloud Computer",agent_probes:[],supports_agents:false,
-          cloud_storage:{quota_bytes:5*1024**3,free_bytes:4*1024**3,used_bytes:1024**3,bot_used_bytes:0,worker_used_bytes:1024**3}});
       }
       if(mode==="ready"){
         mac.agents=[{id:"local",engine:"claude",enabled:true,ready:true,runnable:true}];
         mac.working_folders=["/Demo/Design"];
       }
       workspace={sessions:[chat],projects:[],groups:[],tasks:[],workers:[],collaborations:[],skills:[],schedules:[],
-        cloud_setup:{user_managed_models:false,auth_mode:"platform_managed",setup_required:false,logged_in_count:1},
         bots:[{id:"ella",kind:"secretary",role_type:"secretary",name:lang==="zh"?"艾拉":"Ella",avatar:"mascot:ella"}],
         nodes:mode==="unbound"?[]:[mac]};
     }

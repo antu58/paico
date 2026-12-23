@@ -133,15 +133,16 @@ func (a *app) startHost(j *foregroundJob) {
 	ctx := context.Background()
 	l := x.n.host
 	started := false
+	var failure error = context.Canceled
 	defer func() {
 		if recover() != nil || !started {
 			l.mu.Lock()
 			delete(l.turns, j.turn)
 			l.mu.Unlock()
 			if x.card != nil {
-				a.collaborationDispatcher().saveOutcome(x.card, chatModelReply{}, context.Canceled)
+				a.collaborationDispatcher().saveOutcome(x.card, chatModelReply{}, failure)
 			} else {
-				a.finishPlainChat(p, j.session, j.turn, "", "", false)
+				a.finishPlainChat(p, j.session, j.turn, "", "", false, chatFailureReason(failure, ""))
 			}
 		}
 	}()
@@ -192,6 +193,9 @@ func (a *app) startHost(j *foregroundJob) {
    AND NOT(s.builtin AND (s.name='project-bootstrap' OR s.name='device-onboarding' AND NOT $3)) ORDER BY s.id`, p.UserID, j.bot, data.Origin == originBusinessEvent)
 		}
 		if pass.direct {
+			if states := j.options["canvas_states"]; states != nil {
+				payload["untrusted_canvas_states"] = mask.json(states)
+			}
 			raw := many(ctx, t, `SELECT role,content FROM (
  SELECT m.role,m.content,m.created_at,m.id FROM session_messages m
  JOIN session_messages origin ON origin.session_id=m.session_id AND origin.id=coalesce(m.reply_to_message_id,m.id)
@@ -234,7 +238,12 @@ func (a *app) startHost(j *foregroundJob) {
 	live := l.turns[j.turn] == x
 	l.mu.Unlock()
 	if live {
-		started = x.n.sendHost(hostEnvelope(protocol.TurnStart, x.frame, data))
+		frame := hostEnvelope(protocol.TurnStart, x.frame, data)
+		if len(mustJSON(frame)) > protocol.MaxHostFrameBytes {
+			failure = hostInputTooLarge
+			return
+		}
+		started = x.n.send(frame) == nil
 	}
 }
 func (x *hostTurn) live(ctx context.Context, q querier) bool {
@@ -353,7 +362,11 @@ func (a *app) runHostTool(x *hostTurn, v protocol.ToolCallPayload) {
 		l.mu.Lock()
 		x.busy = false
 		l.mu.Unlock()
-		x.n.sendHost(hostEnvelope(protocol.HostToolResult, x.frame, out))
+		frame := hostEnvelope(protocol.HostToolResult, x.frame, out)
+		if len(mustJSON(frame)) > protocol.MaxHostFrameBytes {
+			frame = hostEnvelope(protocol.HostToolResult, x.frame, protocol.ToolResultPayload{Code: "TOOL_RESULT_TOO_LARGE"})
+		}
+		_ = x.n.send(frame)
 	}()
 	ctx, cancel := context.WithDeadline(context.Background(), x.call.Until)
 	defer cancel()

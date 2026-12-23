@@ -36,7 +36,7 @@ python3 tests/run.py e2e/lifeline/beta-lifeline-smoke.mjs C5 --node '<fixture-no
 | C1 | 明确新项目自动创建、父任务、指定设备 device_run、终态回执、父任务完成 |
 | C2 | 子目录提示、实际设备回执中归整后的工程根及结果标记 |
 | C3 | 同会话重开保留任务编号与项目，closed_at 清空；无关事项独立编号且不重复派工 |
-| C4 | 相似项目先出关系卡或明确询问候选，项目关系不变且未派工 |
+| C4 | 相似项目明确询问候选，项目不变且未派工 |
 | C5 | 原 Worker 确认卡；主人手动 complete/cancel/reopen 幂等且不结束 Worker；原卡提交、重复拒绝、原 Worker 续跑 |
 | C6 | 设备后台 running 时真实前台排队，断开 SSE 后停止生成不取消 Worker，重连 ready 后补同步，核对任务及动态投影、每条排队输入的唯一匹配回复、原 Worker 终态与历史任务内的设备活动 |
 

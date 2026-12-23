@@ -15,6 +15,14 @@ type toolRule struct {
 	names                   []string
 }
 
+func isMemoryTool(tool string) bool {
+	switch tool {
+	case "save_memory", "remember_fact", "forget_fact", "read_memory_index":
+		return true
+	}
+	return false
+}
+
 // Names are Core operations, not the grouped MCP display names.
 func policyMatrix(c callContext, f toolFacts) []toolRule {
 	p := c.pass()
@@ -36,6 +44,8 @@ func policyMatrix(c callContext, f toolFacts) []toolRule {
 		{p.internal && f.connectors, false, []string{"list_connectors", "send_connector_message"}},
 		{p.shared && c.Permission == "read_only", false, []string{"request_external_admission"}},
 		{p.internal || p.shared && c.Permission == "read_only", false, []string{"list_schedules"}},
+		{p.direct, true, []string{"list_skills", "list_recommended_skills", "install_recommended_skill", "create_skill", "update_skill", "mount_skill", "unmount_skill",
+			"list_mcp_servers", "create_mcp_server", "update_mcp_server", "delete_mcp_server"}},
 		{p.direct, true, []string{"create_pai", "create_project", "create_schedule", "update_schedule", "delete_schedule"}},
 		{p.direct, false, []string{"search_workspace", "propose_transfer", "trigger_update"}},
 		{p.direct || p.internal && c.AllowOwnerWorkerMemorySave && c.RootOrigin == originOwner, false, []string{"reference_files", "publish_artifact"}},

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http/httptest"
@@ -72,13 +73,34 @@ func TestCardScheduleThousandOccurrences(t *testing.T) {
 	}
 }
 
+func TestRetiredProjectDecisionAttention(t *testing.T) {
+	f := newCollaborationFixture(t)
+	ctx, user := f.ctx, f.p.UserID
+	mixed := f.a.createChatSession(ctx, f.a.db, f.p, f.bots[0], "Mixed")
+	only, old, live := id(), id(), id()
+	tx(ctx, f.a.db, func(q *sql.Tx) {
+		for _, row := range [][3]string{{f.origin, only, "project-relation"}, {mixed, old, "project-bootstrap"}, {mixed, live, "item-decision"}} {
+			task := f.a.insertTask(ctx, q, user, "", f.bots[0], row[0], "doing", input{"title": jsonString(row[2])})
+			insertDecision(ctx, q, user, row[0], "", task, row[1], "", map[string]any{"kind": row[2]}, nil, nil)
+		}
+	})
+	f.fact("SELECT FROM bot_sessions WHERE id IN ($1,$2) AND needs_you HAVING count(*)=2", f.origin, mixed)
+	for range 2 {
+		tx(ctx, f.a.db, func(q *sql.Tx) { expireApprovals(ctx, q, "", "") })
+		f.fact("SELECT FROM bot_sessions WHERE id=$1 AND NOT needs_you", f.origin)
+		f.fact("SELECT FROM bot_sessions WHERE id=$1 AND needs_you", mixed)
+		f.fact("SELECT FROM decisions WHERE id IN ($1,$2) AND status='expired' AND revision=2 HAVING count(*)=2", only, old)
+		f.fact("SELECT FROM decisions WHERE id=$1 AND status='pending' AND revision=1", live)
+	}
+}
+
 func TestHistoricalDecisionDisplay(t *testing.T) {
 	f := newCollaborationFixture(t)
 	user, task := f.p.UserID, id()
 	exec(f.ctx, f.a.db, "INSERT INTO items(user_id,id,bot_id,session_id,title,status) VALUES($1,$2,$3,$4,'Task','canceled')", user, task, f.bots[0], f.origin)
 	exec(f.ctx, f.a.db, "INSERT INTO session_messages(id,session_id,role,content) SELECT k,$1,'assistant','' FROM unnest(ARRAY['cancel','deny']) k", f.origin)
 	exec(f.ctx, f.a.db, `INSERT INTO decisions(user_id,id,task_id,task_epoch,session_id,kind,target_kind,target_id,target_digest,payload_json,status,revocation_reason)
-		SELECT $1,id,$2,1,$3,'project-relation','project-relation',id,'fixture','{"card":{"title":"Title","description":"Detail"}}',
+		SELECT $1,id,$2,1,$3,'worker-decision','worker-decision',id,'fixture','{"card":{"title":"Title","description":"Detail"}}',
 		'declined',CASE WHEN id='cancel' THEN 'canceled' END FROM session_messages WHERE session_id=$3 AND id IN ('cancel','deny')`, user, task, f.origin)
 	f.fact(`SELECT FROM decisions d WHERE d.status='declined' AND ` + publicCardStatus + `=CASE d.id WHEN 'cancel' THEN 'canceled' ELSE 'denied' END HAVING count(*)=2`)
 	f.fact(`SELECT FROM (`+cardProjection+` WHERE c.user_id=$1 AND c.task_id=$2 AND c.kind=$3 AND c.id=$4) card

@@ -37,7 +37,9 @@ export function terminateChild(
       );
     }, graceMs);
     try {
-      child.kill("SIGTERM");
+      // Windows SIGTERM bypasses Go cleanup; EOF cancels the runner context.
+      if (process.platform === "win32" && child.stdin?.writable) child.stdin.end();
+      else child.kill("SIGTERM");
     } catch (error) {
       finish(error instanceof Error ? error : new Error(String(error)));
     }

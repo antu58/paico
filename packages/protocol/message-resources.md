@@ -6,7 +6,7 @@
 {"id":"a","role":"assistant","content":"报告","resource_card":{"schema":1,"id":"a","rev":1,"kind":"files","title":"报告","items":[{"id":"f","node_id":"desktop-1","device_name":"Mac","name":"report.pdf","size_bytes":1024,"mime_type":"application/pdf"}]}}
 ```
 ```json
-{"schema":1,"id":"b","rev":3,"kind":"transfer","title":"报告","operation":"copy","target_node_id":"cloud","target_name":"云电脑","status":"running","items":[{"id":"f","node_id":"desktop-1","device_name":"Mac","name":"report.pdf","size_bytes":1024,"mime_type":"application/pdf","status":"running","bytes_done":512,"retryable":false}]}
+{"schema":1,"id":"b","rev":3,"kind":"transfer","title":"报告","operation":"copy","target_node_id":"server-1","target_name":"Server","status":"running","items":[{"id":"f","node_id":"desktop-1","device_name":"Mac","name":"report.pdf","size_bytes":1024,"mime_type":"application/pdf","status":"running","bytes_done":512,"retryable":false}]}
 ```
 ```json
 {"schema":1,"id":"c","rev":2,"kind":"artifact","title":"设计稿","versions":[{"version":1,"name":"design.html","mime_type":"text/html","size_bytes":200},{"version":2,"name":"design.html","mime_type":"text/html","size_bytes":300}]}
@@ -14,6 +14,30 @@
 
 均使用现有主人登录鉴权，基址 `/api/v1/message-resources/{id}`。GET 基址返回卡对象。GET `/files/{item_id}` 或 `/versions/{version}` 返回原始字节，强制 attachment、no-store；客户端主动点击后带鉴权 fetch，不使用裸 URL / 路径 / cookie 直开。预览与下载共用，取消即中止请求；批量逐项有限并发，各自报错。源文件按需读取，非云盘副本。每批同源 1–10 项，每项 ≤20 MiB。错误 HTTP 非 2xx，`{code,error}`，识别 NODE_OFFLINE / FILE_CHANGED / NOT_FOUND / ACCESS_REVOKED / TOO_LARGE / UNSUPPORTED / CONFLICT / INTERRUPTED / CANCELED / BUSY / CLOUD_STORAGE_QUOTA_EXCEEDED，其他作通用失败；传输中断或长度不符不保留半份。
 
-传输 `operation=copy|move`，目标为指定设备接收目录，不覆盖；只由主人针对该卡 POST `/confirm` 后执行，移动须明确告知校验后删除对应源文件。POST `/cancel` 取消待确认或运行中，仅批次 failed / partial / canceled 且有 `retryable:true` 的失败或取消项时允许 POST `/retry`，缺省 false。copy 直接运行；move 先回 pending，仅展示本轮 pending 子集与目标，必须由主人再次明确 POST `/confirm` 新 rev 才运行；三者 body 均为 `{"rev":3}`，返回新卡对象，409 刷新原卡，禁止自动重发。完成位置只显示 `target_name` 与本地化“接收目录”，不推断路径或打开能力。批次状态 pending / running / completed / partial / failed / canceled，逐项同上无 partial，`bytes_done` 实际已传字节（缺省 0），可选 `error_code` 同上或 SOURCE_RETAINED（目标已保存但源保留，不重传）或 DELIVERY_UNKNOWN（结果不明，不重传）。例如 `{"status":"partial","items":[{"status":"completed","retryable":false},{"status":"failed","error_code":"NODE_OFFLINE","retryable":true}]}`；移动重试仅第二项进入 pending，第一项保持原结果。无文件卡到传输卡的隐式操作。仅支持具有资源能力的来源和目标，云电脑同等校验；老节点不可用。
+传输 `operation=copy|move`，目标为指定设备接收目录，不覆盖；只由主人针对该卡 POST `/confirm` 后执行，移动须明确告知校验后删除对应源文件。POST `/cancel` 取消待确认或运行中，仅批次 failed / partial / canceled 且有 `retryable:true` 的失败或取消项时允许 POST `/retry`，缺省 false。copy 直接运行；move 先回 pending，仅展示本轮 pending 子集与目标，必须由主人再次明确 POST `/confirm` 新 rev 才运行；三者 body 均为 `{"rev":3}`，返回新卡对象，409 刷新原卡，禁止自动重发。完成位置只显示 `target_name` 与本地化“接收目录”，不推断路径或打开能力。批次状态 pending / running / completed / partial / failed / canceled，逐项同上无 partial，`bytes_done` 实际已传字节（缺省 0），可选 `error_code` 同上或 SOURCE_RETAINED（目标已保存但源保留，不重传）或 DELIVERY_UNKNOWN（结果不明，不重传）。例如 `{"status":"partial","items":[{"status":"completed","retryable":false},{"status":"failed","error_code":"NODE_OFFLINE","retryable":true}]}`；移动重试仅第二项进入 pending，第一项保持原结果。无文件卡到传输卡的隐式操作。仅支持具有资源能力的来源和目标；老节点不可用。
 
 作品每卡最多 50 版，每版 ≤64 KiB UTF-8，支持 HTML、SVG、Markdown 和纯文本。`versions` 升序，末项当前，预览、下载均绑定版本号。HTML/SVG 均视为不可信代码：隔离、无脚本、无同源、无网络/导航、无宿主桥接/文件权限，不向宿主 DOM 注入；不具备隔离能力只展示纯文本源码。勿以 MIME 或扩展名作为信任依据。文件预览同理。
+
+## 画布 v1
+
+工作台 `capabilities.canvas=1` 与可信宿主支持的模式同时成立才可展示。仅完整、已发送、无其他业务卡或附件的派派作品，且仅最新 HTML 版本可带 `canvas`。原件下载规则不变。声明示例：
+
+```json
+{"schema":1,"kind":"html","complete":true,"mode":"isolated","assets":[]}
+```
+
+- `isolated` 支持文字、标题及以下公开控件。每段内联脚本只接受一条字面量绑定；宿主解析数据，不执行通用 JavaScript，不创建浏览上下文。按钮给出状态对象；整数滑杆按 key 更新对应值。控件只能由真实公开操作产生编辑。
+- `images` 仅静态内容，`assets` 为同会话 `reference_files` 返回的 1–4 个唯一 `item_ids`，各对应一个 `<img src="asset:ID">`。原图和重编码后均每项 ≤1 MiB，共 ≤4 MiB。只用单帧 PNG/JPEG，每边 ≤4096，总计 ≤800 万像素。拒绝脚本及事件属性，逐项复查文件授权和摘要；全部通过才交付。
+- `kind:"snapshot",mode:"snapshot"` 空清单，仅从已交付 HTML 提取静态文字，不请求网页、不导航。静态模式不写状态。未通过编译、无能力、离线、到期或撤权时显示原卡。
+
+```html
+<h2>选项</h2><button id="b">B</button><script>canvas.bind("b",{"focus":"B"})</script>
+<input type="range" id="r" aria-label="圆角" min="0" max="24" value="10">
+<script>canvas.bind("r","radius")</script>
+```
+
+令 V 为 `/api/v1/message-resources/{message_id}/versions/{version}`。登录后 GET V/canvas，无重定向、不缓存。核对 `schema:1,owner,session_id,message_id,version,mode,expires_at,size_bytes,sha256`；摘要为原件 UTF-8 的 SHA-256 小写十六进制。仅从此授权响应构建实例，绝不加载原件 HTML。按序绘制 `surface[]`：`kind=heading|text` 只显示字面 `text`，`button` 带 `text,state`，`range` 带 `text,key,min,max,value`（缺省数字为 0），`image` 带 `asset` 引用。核对 `assets[]` 的 `id,mime_type,width,height,size_bytes,sha256,data`，摘要和长度对应 base64 解码后的去元数据像素文件。原生控件无 HTML、链接、网络、系统桥、存储、私密输入或发送能力。换版、切号、离开会话、授权失效销毁实例。
+
+同一 GET 的 `state,edit_id,state_rev,saved_at,delivered_rev` 初值分别为 `{},"",0,null,0`。PUT V/canvas 发送 `{"base_rev":0,"edit_id":"e","state":{"focus":"B"}}`，返回 `{message_id,version,edit_id,state_rev}`。编辑 ID 用 1–128 位 ASCII 字母、数字、下划线或连字符。对象 ≤4096 UTF-8 字节，容器深度 ≤6、含根 ≤128 个值、字符串 ≤512 字节，数值有限且绝对值 ≤2⁵³−1。键匹配 `^[A-Za-z][A-Za-z0-9_]{0,39}$`，拒绝重复、NUL 和忽略大小写的 constructor、prototype、password、passcode、secret、token、credential。仅在 `canvas.updated`（会话、消息、版本）、重连或前台恢复按需回读。保存不代表已交付。
+
+既有会话普通文字 chat 带 `canvas_states`，至多三件最近十分钟未交付的作品，每项为 PUT 体加 `message_id,version`。冻结原发送键与载荷；PUT 和 chat 中同一编辑沿用首次修订，可用首次基线或已保存修订。受理后 `message.canvas_ack` 和原 `client_message_id` 精确查键的 `items[0].canvas_ack` 均为整批 PUT 回执。仅匹配的编辑推进交付水位；`state_rev > delivered_rev` 表示另有未随消息交付的保存。派派只收到冻结的 `input.untrusted_canvas_states` 参考数据。403/404/410 撤销授权，409 回读不覆盖，413/422 不受理，未知结果先查键，不自动重投。

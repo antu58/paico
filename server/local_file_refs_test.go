@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/json"
-	"github.com/antu58/paico/packages/protocol"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -10,7 +9,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/antu58/paico/packages/storageusage"
+	"github.com/antu58/paico/packages/protocol"
 )
 
 func TestLocalFileRefValidation(t *testing.T) {
@@ -68,8 +67,6 @@ func TestLocalFileRefsAdmissionQueueRetryAndHistory(t *testing.T) {
 	ref := localFileRef{NodeID: "desktop-0123456789abcdef01234567", DeviceName: `Work "Mac"`, Name: "huge.bin", Path: "/Users/test/huge.bin", SizeBytes: 50 << 30}
 	folder := localFileRef{Name: "docs", Path: `C:\work\docs`, IsDirectory: true}
 	refs := []localFileRef{ref, folder}
-	originalBytes, err := storageusage.MetadataBytes(f.ctx, f.a.db, f.p.UserID)
-	must(err)
 	var calls atomic.Int32
 	queuePeers.Store(f.a, func(m protocol.Message, send func(protocol.Message) error) {
 		var data protocol.TurnStartPayload
@@ -113,9 +110,7 @@ func TestLocalFileRefsAdmissionQueueRetryAndHistory(t *testing.T) {
 	send(409)
 	f.fact(`SELECT 1 FROM session_messages WHERE id=$1 AND queue_input->'local_files'=$2::jsonb AND attachment_count=0`, messageID, string(mustJSON(refs)))
 	f.fact(`SELECT 1 FROM bot_sessions WHERE id=$1 AND title='huge.bin'`, api.session)
-	if got, err := storageusage.MetadataBytes(f.ctx, f.a.db, f.p.UserID); err != nil || got != originalBytes {
-		t.Fatalf("local refs changed charged metadata: %d → %d (%v)", originalBytes, got, err)
-	}
+	f.fact(`SELECT 1 WHERE NOT EXISTS (SELECT FROM session_attachments WHERE user_id=$1)`, f.p.UserID)
 
 	job := f.a.foregroundDispatcher().claim(f.ctx)
 	if job == nil || job.messageID != messageID {

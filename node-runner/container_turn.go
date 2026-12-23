@@ -304,22 +304,14 @@ func (b *userContainer) command(ctx context.Context, c config, j protocol.Job, e
 			return nil, err
 		}
 	}
-	if ready != b.toolMount {
-		// A warm container created before the first login has an empty
-		// placeholder. Replace its mounts without touching another tenant.
-		if b.id != "" {
-			if _, err := b.manager.control(ctx, "rm", "-f", b.id); err != nil {
-				return nil, err
-			}
-			b.id = ""
-		}
-		b.toolMount = ready
+	if ready != b.toolMount || !validHash.MatchString(b.id) {
+		return nil, errors.New("sandbox identity or mounts changed")
 	}
 	if ready {
 		opts = append(opts, "--env", "GH_CONFIG_DIR=/data/user-tool-home/github/gh", "--env", "GIT_CONFIG_GLOBAL=/data/user-tool-home/github/.gitconfig", "--env", "GH_NO_UPDATE_NOTIFIER=1")
 	}
-	if err := b.start(ctx); err != nil {
-		return nil, err
+	if state, err := b.manager.control(ctx, "ps", "-a", "--filter", "id="+b.id, "--format", "{{.State}}"); err != nil || state != "running" {
+		return nil, errors.New("sandbox is not running")
 	}
 	opts = append(opts, b.id, "/usr/bin/setsid", "--wait", "--", exe)
 	if outer {

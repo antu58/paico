@@ -164,6 +164,47 @@ class HostFlowUiTest {
         assertEquals(emptyList<String>(), legacyRequests)
     }
 
+    @Test fun settingsRevokeExtensionsWithoutRedirectingFiles() {
+        val snapshot = InstrumentationRegistry.getInstrumentation().context.assets.open("http.json").reader().use {
+            JsonParser.parseReader(it).asJsonObject.obj("complete")!!.obj("body")!!
+        }
+        var grant = true
+        val preview = PreviewEndpoint(false)
+        val endpoint = object : Endpoint by preview {
+            override suspend fun request(path: String, method: String, body: JsonObject?): JsonElement {
+                if (path.substringBefore('?') !in setOf("/api/v1/workspace", "/api/v1/workspace/delta"))
+                    return preview.request(path, method, body)
+                return snapshot.deepCopy().apply {
+                    obj("onboarding")!!.add("extensions", json("account_extensions" to grant, "file_destinations" to grant))
+                }
+            }
+        }
+        val model = restoredModel(endpoint, HostExtensions(mapOf(
+            HostSlot.Account to { Text("账号示例") }, HostSlot.Destinations to { Text("目标示例") }
+        )))
+        connect()
+        compose.waitUntil(10_000) { model.hosts?.sync?.current != null }
+        val wide = InstrumentationRegistry.getArguments().getString("viewport") == "tablet"
+        render(model) { if (wide) TabletSettingsDialog(model) {} else MeScreen(model) }
+        val account = compose.onNodeWithText("账号示例")
+        val destination = compose.onNodeWithText("目标示例")
+        val target = compose.onNodeWithTag("upload-target-desk-1")
+        account.assertIsDisplayed()
+        compose.onNodeWithTag("usage-entry").assertDoesNotExist()
+        compose.onNodeWithTag("upload-target-picker").performScrollTo().performClick()
+        destination.assertIsDisplayed()
+        target.assertIsDisplayed()
+        shot("settings-enabled")
+        compose.runOnIdle { grant = false; model.refreshHosts() }
+        compose.waitUntil(10_000) { model.hosts!!.sync.current?.onboarding?.extensions?.isEmpty() == true }
+        account.assertDoesNotExist()
+        destination.assertDoesNotExist()
+        target.assertIsDisplayed()
+        assertEquals("", model.workspace.defaultUploadNodeId)
+        shot("settings-revoked")
+        assertEquals(emptyList<String>(), legacyRequests)
+    }
+
     private class AcquisitionEndpoint(initial: String) : Endpoint by PreviewEndpoint(false) {
         val cases = InstrumentationRegistry.getInstrumentation().context.assets.open("http.json").reader().use {
             JsonParser.parseReader(it).asJsonObject
@@ -199,6 +240,33 @@ class HostFlowUiTest {
                 }
             }
         }
+    }
+
+    @Test fun firstAvatarIsDraftUntilCreation() {
+        val model = restoredModel(AcquisitionEndpoint("first"))
+        render(model) { AuthStateContent(model) }
+        connect()
+        compose.waitUntil(10_000) { model.hosts?.sync?.current?.onboarding?.canCreateFirst == true }
+        val client = model.hosts!!
+        val avatar = compose.onNodeWithTag("first-avatar")
+        avatar.performScrollTo().performClick()
+        compose.onNodeWithTag("jelly-editor").assertIsDisplayed()
+        compose.waitUntil(15_000) { compose.editorScript("!!document.querySelector('#editing:not([hidden])')") == "true" }
+        assertEquals("true", compose.editorScript("state.color==='#6068DE' && state.yaw===-33 && state.tilt===-16"))
+        assertEquals("true", compose.editorScript("matchMedia('(max-height:736px)').matches === (innerHeight<=736)"))
+        shot("jelly-ella")
+        compose.editorScript("document.querySelector('[data-style=\"3\"]').click();$('capture').click()")
+        assertEquals("", client.firstAvatar)
+        compose.editorScript("$('save').click()")
+        compose.waitUntil(5_000) { client.firstAvatar.startsWith("jelly:1:6068DE:3:-3300:-1600:") }
+        val draft = client.firstAvatar
+        shot("jelly-draft")
+        avatar.performScrollTo().performClick()
+        compose.openJellyPresets()
+        compose.onNodeWithTag("avatar-option-mascot:ella").assertIsNotSelected().performClick()
+        Espresso.pressBack()
+        assertEquals(draft, client.firstAvatar)
+        compose.onNodeWithText("创建派派").assertIsNotEnabled()
     }
 
     @Test fun acquireAfterSseKeepsNameDraft() {

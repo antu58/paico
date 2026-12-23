@@ -270,8 +270,10 @@ enum PreviewWorkspaceSearch {
         }
         if request.scope == .all || request.scope == .projects {
             var rows: [(Int, String, String, SearchProject)] = []
-            func append(kind: SearchProject.Kind, id: String, code: String?, name: String, description: String, note: String?, date: String?, botIDs: Set<String>) {
-                if let bot = request.botID, members[bot] == nil || !botIDs.contains(bot) { return }
+            let matchingProjects = Set((workspace.activeTaskRows + workspace.projectTaskHistory.values.flatMap { $0 })
+                .filter { $0.bot_id == request.botID }.compactMap(\.project_id))
+            func append(kind: SearchProject.Kind, id: String, code: String?, name: String, description: String, note: String?, date: String?, projectIDs: [String]) {
+                if let bot = request.botID, members[bot] == nil || matchingProjects.isDisjoint(with: projectIDs) { return }
                 let fields = [code ?? "", name, description, note ?? ""]
                 guard matches(fields.joined(separator: "\n"), terms) else { return }
                 let exact = fields.prefix(2).firstIndex { folded($0) == folded(phrase) }
@@ -284,8 +286,6 @@ enum PreviewWorkspaceSearch {
                                    highlights: ranges, updated_at: date ?? "")))
             }
             for project in workspace.projects {
-                let group = workspace.groups.first { $0.id == project.group_id }
-                let inherited = group?.direct_bot_ids ?? group?.bot_ids ?? []
                 let tasks = workspace.activeTasks(for: project) + (workspace.projectTaskHistory[project.id] ?? [])
                 if validTaskCode(phrase), let match = tasks.first(where: {
                     $0.code.lowercased() == phrase.lowercased() && (request.botID == nil || $0.bot_id == request.botID)
@@ -298,12 +298,12 @@ enum PreviewWorkspaceSearch {
                     continue
                 }
                 append(kind: .project, id: project.id, code: project.code, name: project.name, description: project.description,
-                       note: project.context_note, date: project.created_at, botIDs: Set(project.bot_ids + inherited))
+                       note: project.context_note, date: project.created_at, projectIDs: [project.id])
             }
             for group in workspace.groups {
-                let childIDs = workspace.projects.filter { $0.group_id == group.id }.flatMap(\.bot_ids)
+                let children = workspace.projects.filter { $0.group_id == group.id }.map(\.id)
                 append(kind: .group, id: group.id, code: group.code, name: group.name, description: group.description,
-                       note: group.context_note, date: group.updated_at ?? group.created_at, botIDs: Set((group.bot_ids ?? []) + childIDs))
+                       note: group.context_note, date: group.updated_at ?? group.created_at, projectIDs: children)
             }
             out.counts["projects"] = rows.count
             out.projects = Array(sorted(rows).prefix(request.limit))

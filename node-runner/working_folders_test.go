@@ -26,6 +26,27 @@ func grantFixture(t *testing.T, c *config, paths ...string) {
 	}
 }
 
+func TestDesktopAccountProfile(t *testing.T) {
+	root := t.TempDir()
+	user := strings.Repeat("a", 32)
+	state := filepath.Join(root, "accounts", hash([]byte("one\x00"+user)), "node-state", user)
+	c := config{StateDir: state, DeviceType: "desktop"}
+	if c.desktopData() != root || !c.blockedFolder(filepath.Join(root, "accounts", hash([]byte("another")), "data")) {
+		t.Fatal("sibling profile grant")
+	}
+	for _, id := range []string{"A", "B", "A"} {
+		home := filepath.Join(root, id)
+		t.Setenv("PAICO_MANAGED_HOME", home)
+		t.Setenv("CODEX_HOME", filepath.Join(home, ".codex"))
+		for _, kind := range []string{"codex", "agy", "gemini", "claude"} {
+			env := managedEnv(engine{managed: kind})
+			if managedHome() != home || !slices.Contains(env, "HOME="+home) || !slices.Contains(env, "USERPROFILE="+home) || kind == "codex" && !slices.Contains(env, "CODEX_HOME="+filepath.Join(home, ".codex")) {
+				t.Fatal(kind, "profile mismatch")
+			}
+		}
+	}
+}
+
 func TestWorkingFoldersIsolation(t *testing.T) {
 	f := newProjectFixture(t)
 	c := f.c
@@ -73,7 +94,7 @@ func TestWorkingFoldersIsolation(t *testing.T) {
 	if err := c.loadFolders(); err != nil || !slices.Equal(c.folders.list(), want[:1]) {
 		t.Fatal(err)
 	}
-	_, prompt, err := routerContext(c)
+	_, prompt, err := routerContextFor(c, false)
 	if err != nil || strings.Contains(prompt, "Desktop:") || strings.Contains(prompt, "Volume:") || strings.Contains(prompt, "HOME:") {
 		t.Fatal("host directory disclosure", err)
 	}
@@ -230,12 +251,18 @@ func TestWorkingFoldersRevoke(t *testing.T) {
 		job := j
 		job.ID = strings.Repeat(string("abc"[i]), 32)
 		job.Path = path
-		q.submit(job, "")
+		if i == 2 {
+			q.mu.Lock()
+			q.threshold, q.sample = 90, highLoad
+			q.mu.Unlock()
+		}
+		q.submitDispatch(job, "", nil)
 	}
 	for range 2 {
 		requireFrame(t, frames, protocol.WorkerRunning, "")
 	}
-	for _, dir := range []string{j.Path, other} {
+	for _, id := range []string{strings.Repeat("a", 32), j.ID} {
+		dir := filepath.Join(workspaceRoot(c, id), "merged")
 		deadline := time.Now().Add(4 * time.Second)
 		for {
 			if _, err := os.Stat(filepath.Join(dir, "started")); err == nil {

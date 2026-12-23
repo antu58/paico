@@ -13,10 +13,10 @@ func TestCloudEgressBoundaries(t *testing.T) {
 					t.Error("accepted unsafe URL")
 				}
 			}()
-			publicBase(t.Context(), s)
+			checkedPublicBase(t.Context(), s, mcpBadURL)
 		}()
 	}
-	if publicBase(t.Context(), "https://1.1.1.1:443/v1/") != "https://1.1.1.1/v1" {
+	if checkedPublicBase(t.Context(), "https://1.1.1.1:443/v1/", mcpBadURL) != "https://1.1.1.1/v1" {
 		t.Fatal("canonicalization")
 	}
 

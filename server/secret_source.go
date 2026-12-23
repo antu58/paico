@@ -153,9 +153,7 @@ func (a *app) protectSecretSource(ctx context.Context, c callContext, value, tok
 			if value == "" {
 				if g := c.sourceGuard; g != nil {
 					g.mu.Lock()
-					g.pending = nil
 					g.original = ""
-					g.closed = true
 					g.mu.Unlock()
 				}
 				return
@@ -185,71 +183,15 @@ func (a *app) protectSecretSource(ctx context.Context, c callContext, value, tok
 	})
 }
 
-// A model can call memory before secrets.save. Delay only writes copying a
-// possible literal (the protocol minimum is six bytes) until this actual
-// runtime turn ends. Never speculate into files, revisions or the audit log.
+// Keep the original owner input available for subsequent saves in the same turn.
 type sourceGuard struct {
 	mu       sync.Mutex
 	original string
-	closed   bool
-	pending  []input
 }
 
 func (a *app) checkProjectText(ctx context.Context, t *sql.Tx, user string, texts ...string) {
 	for _, text := range texts {
-		a.safeMemoryText(text, "")
+		a.checkMemoryText(text)
 	}
 	a.checkSourceText(ctx, t, user, texts...)
-}
-
-func (g *sourceGuard) deferCopy(store revisionStore, p *memorySavePoint, i input) bool {
-	if g == nil {
-		return false
-	}
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	require(!g.closed, 409, "memory turn closed")
-	source, text := firstConfigured(g.original, p.OwnerExcerpt), p.Note
-	windows := map[string]bool{}
-	for n := 0; n+6 <= len(source); n++ {
-		windows[source[n:n+6]] = true
-	}
-	for n := 0; n+6 <= len(text); n++ {
-		if windows[text[n:n+6]] {
-			require(len(g.pending) < 32, 409, "memory queue full")
-			if p.Entry != "" {
-				store.target(p)
-			}
-			g.pending = append(g.pending, i)
-			return true
-		}
-	}
-	return false
-}
-
-func (a *app) finishSourceGuard(ctx context.Context, c callContext, token string, success bool) {
-	g := c.sourceGuard
-	if g == nil {
-		return
-	}
-	g.mu.Lock()
-	g.closed = true
-	g.original = ""
-	pending := g.pending
-	g.pending = nil
-	g.mu.Unlock()
-	if !success {
-		return
-	}
-	c.sourceGuard = nil
-	for _, i := range pending {
-		func() {
-			defer func() {
-				if recover() != nil {
-					a.publishMemorySaveStatus(ctx, memorySaveKey{c.Actor.UserID, c.Bot}, c.Session, i.str("action"), "rejected", 0)
-				}
-			}()
-			a.saveMemory(ctx, c, token, i)
-		}()
-	}
 }

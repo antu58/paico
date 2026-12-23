@@ -32,7 +32,7 @@ func lookupProcess(pid int) (processInfo, bool) {
 	line := string(data)
 	end := strings.LastIndexByte(line, ')')
 	fields := strings.Fields(line[end+1:])
-	if end < 0 || len(fields) < 20 {
+	if end < 0 || len(fields) < 20 || fields[0] == "Z" {
 		return processInfo{}, false
 	}
 	parent, e1 := strconv.Atoi(fields[1])

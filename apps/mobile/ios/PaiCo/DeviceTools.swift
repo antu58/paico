@@ -492,10 +492,14 @@ struct DeviceToolsSection: View {
         }
     }
 
+    private var githubIcon: some View {
+        Image("ServiceGitHub").foregroundStyle(SkiffTheme.ink).accessibilityHidden(true)
+    }
+
     private func row(_ tool: DeviceTool) -> some View {
         HStack(spacing: 11) {
             if tool.id == "github" {
-                ServiceIcon.github.image
+                githubIcon
             } else {
                 Image(systemName: "powerplug").font(.system(size: 17)).foregroundStyle(SkiffTheme.muted).accessibilityHidden(true)
             }
@@ -560,9 +564,15 @@ struct DeviceToolsSection: View {
                 .frame(maxWidth: 500, alignment: .leading).padding(20).frame(maxWidth: .infinity)
             }
         }
-        .serviceTitle(p.text("登录 GitHub", "Sign in to GitHub"), icon: .github)
+        .navigationTitle(p.text("登录 GitHub", "Sign in to GitHub"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            ToolbarItem(placement: .principal) {
+                HStack(spacing: 7) {
+                    githubIcon
+                    Text(p.text("登录 GitHub", "Sign in to GitHub")).font(.headline).lineLimit(1).minimumScaleFactor(0.7)
+                }.accessibilityAddTraits(.isHeader)
+            }
             ToolbarItem(placement: .topBarTrailing) {
                 SkiffSheetButton(.close) { controller.close(presentation) }
                     .disabled(controller.disconnecting).accessibilityIdentifier("device-tool-close")

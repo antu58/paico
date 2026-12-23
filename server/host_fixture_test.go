@@ -22,11 +22,37 @@ func seedTestHost(ctx context.Context, q querier, users ...string) {
 	}
 }
 
-// Exercise callback capability checks without publishing an HTTP callback in Core.
+// Routing tests must not depend on unrelated jobs on the build host.
+func idleHostLoad(context.Context) (float64, float64) { return 0, -1 }
+
+func (a *app) initUser(ctx context.Context, sub string) string {
+	user, _ := a.account(ctx, sub)
+	return user
+}
+
+// Only fixtures use callback capabilities. Core dispatches Host v1 calls directly.
+func (a *app) testCallback(r *http.Request) (callContext, string) {
+	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	require(ok && len(token) == 64, 401, "invalid callback capability")
+	a.callsMu.Lock()
+	defer a.callsMu.Unlock()
+	call, ok := a.calls[token]
+	require(ok && call.Until.After(time.Now()), 401, "invalid callback capability")
+	return call, token
+}
+
+func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
+	call, token := a.testCallback(r)
+	a.handleTool(w, r, call, token, readInput(w, r), r.PathValue("tool"))
+}
+
 func (a *app) toolTestHandler() http.Handler {
 	m := http.NewServeMux()
 	m.HandleFunc("POST /internal/tools/{tool}", a.internalTool)
-	m.HandleFunc("POST /internal/v1/approvals", a.requestApproval)
+	m.HandleFunc("POST /internal/v1/approvals", func(w http.ResponseWriter, r *http.Request) {
+		call, token := a.testCallback(r)
+		a.approveTool(w, r.Context(), call, token, readInputLimit(w, r, 2048))
+	})
 	m.Handle("/", a.handler())
 	return recoverHTTP(m)
 }

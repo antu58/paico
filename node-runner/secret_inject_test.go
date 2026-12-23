@@ -72,7 +72,8 @@ printf '%s\n' "$M4_ENV" >&2
 				}
 				script = preflight + events[mode]
 			}
-			c, j, _ := localFixture(t, engine, script)
+			marker := filepath.Join(t.TempDir(), "file-location")
+			c, j, _ := localFixture(t, engine, strings.Replace(script, "> file-location", "> '"+marker+"'", 1))
 			conn, frames := workerSocket(t)
 			key, err := ecdh.X25519().GenerateKey(rand.Reader)
 			if err != nil {
@@ -101,7 +102,7 @@ printf '%s\n' "$M4_ENV" >&2
 			done := make(chan struct{})
 			go func() { defer close(done); runJobStarted(ctx, c, &cache{}, conn, j, false, sealed) }()
 			requireFrame(t, frames, protocol.WorkerRunning, j.ID)
-			marker := filepath.Join(j.Path, "file-location")
+
 			if mode == "cancel" || mode == "timeout" {
 				var b []byte
 				for len(b) == 0 && ctx.Err() == nil {
