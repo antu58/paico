@@ -49,14 +49,14 @@ async function verify(page, platform, width, theme, lang) {
     bot.chat_engine = "codex"; bot.chat_model = ""; bot.chat_thinking = "";
     const date = new Date().toISOString();
     raw.workers = [];
-    raw.items = [];
+    raw.tasks = [];
     raw.sessions = ["Planning", "Review"].map((title,i) => ({
       session_id:"switch-audit-"+i, bot_id:bot.bot_id, title,
       chat_engine:"codex", chat_model:"", chat_thinking:"",
       updated_at:date,last_message_at:date,last_message_preview:"Ready",
       status:"idle",needs_you:false,has_unread:false,unread_count:0,
       messages:[
-        {message_id:"user-"+i,role:"user",content:lang==="zh"?"请整理项目进度。":"Please summarize the project progress.",created_at:date},
+        {message_id:"user-"+i,role:"user",content:lang==="zh"?"请整理任务进度。":"Please summarize task progress.",created_at:date},
         {message_id:"old-switch-"+i,role:"system",content:"Historical engine switch",created_at:date,engine_switch:{from_engine:"codex",to_engine:"agy",to_model:"legacy"}},
         {message_id:"assistant-"+i,role:"assistant",content:lang==="zh"?"已整理当前进度，下一步核对交付结果。":"The current progress is ready. Next, we can verify the deliverables.",created_at:date}
       ],
@@ -116,7 +116,7 @@ async function verify(page, platform, width, theme, lang) {
     await edit.waitFor({state:"hidden"});
     await more.click();
     await btn(menu,t("编辑简介","Edit summary")).click();
-    await edit.locator("textarea").fill(t("协调项目交付与验收","Coordinates delivery and acceptance."));
+    await edit.locator("textarea").fill(t("协调版本交付与验收","Coordinates delivery and acceptance."));
     await shot("summary");
     await btn(edit,t("保存","Save")).click();
     await edit.waitFor({state:"hidden"});

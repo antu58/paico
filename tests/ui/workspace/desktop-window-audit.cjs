@@ -106,12 +106,18 @@ const screenshots = process.env.SKIFF_QA_DIR;
           await assertTitlebarAxis(`${name} ${theme} ${lang} folded`);
           await titleButton(zh ? "展开左侧栏" : "Expand sidebar").click();
           const brand = await titlebar.locator(".workspace-brand").boundingBox();
-          for (const route of zh ? ["任务", "项目", "技能", "设备", "定时任务"] : ["Tasks", "Projects", "Skills", "Devices", "Schedules"]) {
-            await navButton(route).click();
+          for (const route of zh ? ["任务", "定时任务", "技能", "MCP 服务", "设备"] : ["Tasks", "Schedules", "Skills", "MCP servers", "Devices"]) {
+            if(route=== (zh?"定时任务":"Schedules")) await page.locator(".task-schedules").click();
+            else await navButton(route).click();
+            if(route===(zh?"MCP 服务":"MCP servers")){
+              await page.getByRole("dialog",{name:route}).waitFor();
+              await page.keyboard.press("Escape");
+            }
             await page.locator(".content-shell").waitFor();
             await assertTitlebarAxis(`${name} ${theme} ${lang} ${route}`);
             assert.deepEqual(await titlebar.locator(".workspace-brand").boundingBox(), brand);
             assert.equal(await titlebar.locator(".workspace-page-header, h1, h2").count(), 0);
+            if(route===(zh?"MCP 服务":"MCP servers")) continue;
             const sidebar = ["技能", "设备", "Skills", "Devices"].includes(route);
             const heading = page.locator((sidebar ? ".context-sidebar" : ".main-area") + " .workspace-page-title");
             assert.equal(await heading.innerText(), route);

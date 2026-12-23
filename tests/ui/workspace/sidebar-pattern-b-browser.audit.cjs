@@ -48,13 +48,13 @@ async function verify(page, surface, theme, lang, touch, mobile) {
     const make=(id, bot, title, fields={}, age=0)=>{
       const date=new Date(now-age*3600000).toISOString();
       return {session_id:id,bot_id:bot,title,status:"idle",has_unread:false,needs_you:false,unread_count:0,
-        updated_at:date,last_message_at:date,last_message_preview:lang==="zh"?"请同步最新的项目进度。":"Please send the latest project progress.",
-        messages:[{message_id:id+"-m",role:"user",content:lang==="zh"?"请同步最新的项目进度。":"Please send the latest project progress.",created_at:date}],...fields};
+        updated_at:date,last_message_at:date,last_message_preview:lang==="zh"?"请同步最新的任务进度。":"Please send the latest task progress.",
+        messages:[{message_id:id+"-m",role:"user",content:lang==="zh"?"请同步最新的任务进度。":"Please send the latest task progress.",created_at:date}],...fields};
     };
     seed.bots=seed.bots.map(b=>({...b,
       avatar:({"bot-secretary":"mascot:ella","bot-research":"mascot:cloudlet","bot-orange":"mascot:visual-orange","bot-server":"mascot:bellflower","bot-web-manager":"mascot:flutter","bot-notes-manager":"mascot:crescent"})[b.bot_id]||b.avatar,
-      name:({"bot-orange":lang==="zh"?"开发派派":"Dev Pai","bot-server":lang==="zh"?"项目经理":"Project lead","bot-web-manager":lang==="zh"?"视觉派":"Design Pai","bot-notes-manager":lang==="zh"?"测试助手":"Test Pai"})[b.bot_id]||b.name,
-      summary:({"bot-orange":lang==="zh"?"实现功能与交付验收":"Implementation and delivery review","bot-server":lang==="zh"?"负责项目目标与计划":"Project goals and planning","bot-research":lang==="zh"?"资料检索与调研":"Research and discovery"})[b.bot_id]||b.summary
+      name:({"bot-orange":lang==="zh"?"开发派派":"Dev Pai","bot-server":lang==="zh"?"负责人":"Lead","bot-web-manager":lang==="zh"?"视觉派":"Design Pai","bot-notes-manager":lang==="zh"?"测试助手":"Test Pai"})[b.bot_id]||b.name,
+      summary:({"bot-orange":lang==="zh"?"实现功能与交付验收":"Implementation and delivery review","bot-server":lang==="zh"?"负责任务目标与计划":"Task goals and planning","bot-research":lang==="zh"?"资料检索与调研":"Research and discovery"})[b.bot_id]||b.summary
     }));
     seed.sessions=[
       make("pattern-current","bot-secretary",lang==="zh"?"工作台日常":"Workspace notes"),
@@ -63,19 +63,19 @@ async function verify(page, surface, theme, lang, touch, mobile) {
       make("pattern-unread","bot-orange",lang==="zh"?"侧栏统一头像底色":"Sidebar avatar colors",{has_unread:true,unread_count:1}),
       make("pattern-read","bot-orange",lang==="zh"?"品牌名 PaiCo 同步":"PaiCo naming sync",{source_bot_id:"bot-secretary",connector_kind:"feishu",connector_id:"connector-feishu"},2),
       make("pattern-source","bot-orange",lang==="zh"?"整理反馈":"Review feedback",{source_bot_id:"bot-secretary",connector_kind:"feishu",connector_id:"connector-feishu"},3),
-      make("pattern-agg-att","bot-server",lang==="zh"?"项目计划确认":"Confirm plan",{needs_you:true}),
+      make("pattern-agg-att","bot-server",lang==="zh"?"任务计划确认":"Confirm plan",{needs_you:true}),
       make("pattern-agg-run","bot-web-manager",lang==="zh"?"发版清单":"Release list",{background_running:true}),
       make("pattern-agg-unread","bot-notes-manager",lang==="zh"?"测试结果":"Test results",{has_unread:true,unread_count:1}),
 
     ];
-    seed.items=[];seed.workers=[];seed.collaborations=[];seed.schedules=[];seed.activities=[];seed.notifications=[];
+    seed.tasks=[];seed.workers=[];seed.collaborations=[];seed.schedules=[];seed.activities=[];seed.notifications=[];
     localStorage.setItem("skiff.preview.v2",JSON.stringify(seed));
   },{theme,lang});
   await page.reload();await loc("[data-auth-state=signed-in]").waitFor();
   await loc(`html[data-theme="${theme}"]`).waitFor();
   await openList();
   assert.equal(await page.evaluate(()=>matchMedia("(hover: hover) and (pointer: fine)").matches),!touch);
-  const ella=t("艾拉","Ella"), orange=t("开发派派","Dev Pai"), manager=t("项目经理","Project lead"), research="研究员";
+  const ella=t("艾拉","Ella"), orange=t("开发派派","Dev Pai"), manager=t("负责人","Lead"), research="研究员";
   const mainStatus = sidebar.locator(".sidebar-member-row [data-status],.sidebar-member-row .sidebar-aggregate,.sidebar-member-row .av-badge");
   assert.equal(await mainStatus.count(),0);
   assert.equal(await sidebar.locator(".sidebar-chevron-slot,.sidebar-chevron,.sidebar-fold-count,[aria-expanded]").count(),0);
@@ -264,10 +264,10 @@ async function verify(page, surface, theme, lang, touch, mobile) {
   const draft=await selected();assert.match(draft,/^[a-f0-9]{32}$/);
   assert.ok(await input().evaluate(e=>e===document.activeElement));
   if(mobile)assert.equal(await sidebar.count(),0);
-  await input().fill(t("核对本周项目进度","Keep this draft"));
+  await input().fill(t("核对本周任务进度","Keep this draft"));
   await openList();
   assert.doesNotMatch(await main(manager).textContent(),/草稿|Draft/);
-  assert.equal(await pai(manager).locator(".draft-preview").textContent(),t("[草稿] 核对本周项目进度","[Draft] Keep this draft"));
+  assert.equal(await pai(manager).locator(".draft-preview").textContent(),t("[草稿] 核对本周任务进度","[Draft] Keep this draft"));
   assert.equal(await main(manager).getAttribute("role"),"heading");
   await main(manager).click();
   await shot("active-draft");
@@ -279,7 +279,7 @@ async function verify(page, surface, theme, lang, touch, mobile) {
     await page.keyboard.press("Enter");
   }
   assert.equal(await selected(),draft);
-  assert.equal(await input().inputValue(),t("核对本周项目进度","Keep this draft"));
+  assert.equal(await input().inputValue(),t("核对本周任务进度","Keep this draft"));
   assert.ok(await input().evaluate(e=>e===document.activeElement));
   assert.equal((await stored()).length,count);
   await openList();

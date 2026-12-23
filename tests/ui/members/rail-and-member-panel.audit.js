@@ -55,7 +55,8 @@ module.exports = async (page) => {
     await page.evaluate(theme => {
       const fixture = JSON.parse(localStorage.getItem("skiff.preview.v2"));
       const secretary = fixture.bots.find(b => b.kind === "secretary");
-      if (!secretary.skill_ids.includes("skill-docs")) secretary.skill_ids.push("skill-docs");
+      fixture.skills.push({...fixture.skills[0],skill_id:"internal",builtin:true,name:"device-onboarding"});
+      secretary.skill_ids=["internal","skill-docs"];
       const date = new Date().toISOString();
       fixture.sessions = ["项目计划", "接口联调", "方案确认", "测试报告"].map((title, index) => ({
         session_id: "rail-audit-" + index, bot_id: secretary.bot_id, title,
@@ -106,8 +107,8 @@ module.exports = async (page) => {
     assert(await panel().locator(".member-avatar-field .avatar").count() === 1, "Avatar missing");
     assert(await button(panel().locator(".member-avatar-field"), "更换头像").count() === 1, "Avatar action not aligned");
     assert(await panel().locator("input").inputValue() === "艾拉" && (await panel().locator("textarea").inputValue()).length > 0, "Name or summary missing");
-    const protectedSkill = panel().locator(".compact-row").filter({ hasText: "project-bootstrap" });
-    assert(await protectedSkill.count() === 1 && await protectedSkill.locator("button").count() === 0, "Protected removal exposed");
+    const protectedSkill = panel().locator(".compact-row").filter({ hasText: "device-onboarding" });
+    assert(await protectedSkill.count() === 0, "Protected removal exposed");
     assert(await button(panel(), "移除").count() === 1, "Ordinary skill removal missing");
     assert(await button(panel(), "保存").count() === 0 && await button(panel(), "删除派派").count() === 0, "Incorrect secretary actions");
     await page.screenshot({ path: output + "/" + theme + "-1440-info.png" });
@@ -138,7 +139,7 @@ module.exports = async (page) => {
     await button(header(), "收起左侧栏").click();
     await verifyRail(0);
     await button(header(), "展开左侧栏").click();
-    await button(rail(), "项目").click();
+    await button(rail(), "任务").click();
     await verifyRail(0);
     await button(rail(), "设备").click();
     await verifyRail(292);

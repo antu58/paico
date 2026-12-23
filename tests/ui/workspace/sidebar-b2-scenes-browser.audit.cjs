@@ -38,8 +38,8 @@ async function scene(page, theme, mobile, busy) {
     const makeBot = (id, fields) => ({ ...bots.find(b => b.bot_id === id), ...fields });
     state.bots = [
       makeBot("bot-secretary", { name: "艾拉", avatar: "mascot:ella", summary: "你的个人工作台总入口" }),
-      makeBot("bot-research", { name: "测试助手", avatar: "mascot:scallop", summary: "用于项目测试" }),
-      makeBot("bot-server", { name: "项目经理", avatar: "mascot:seraph", summary: "负责项目目标、计划、进度与风险跟踪" }),
+      makeBot("bot-research", { name: "测试助手", avatar: "mascot:scallop", summary: "用于任务测试" }),
+      makeBot("bot-server", { name: "负责人", avatar: "mascot:seraph", summary: "负责任务目标、计划、进度与风险跟踪" }),
     ];
     const make = (id, owner, title, age, fields = {}) => {
       const time = new Date(Date.now() - age * 60_000).toISOString();
@@ -52,7 +52,7 @@ async function scene(page, theme, mobile, busy) {
       make("b2-hello", "bot-secretary", "你好", 1),
       make("b2-intro", "bot-research", "介绍一下你自己", 2),
       make("b2-plan", "bot-server", "双端发版里程碑核对", 5),
-      make("b2-plan-2", "bot-server", "项目计划确认", 6),
+      make("b2-plan-2", "bot-server", "任务计划确认", 6),
       ...(busy ? [
         make("b2-running", "bot-secretary", "MacBook 本机构建与回归", 3, { status: "running" }),
         make("b2-attention", "bot-secretary", "生产发布前权限确认", 4, { needs_you: true }),
@@ -86,7 +86,7 @@ async function scene(page, theme, mobile, busy) {
     await page.bringToFront();
     await sidebar.locator('.sidebar-status-mark[data-status="complete-unread"]').waitFor();
   }
-  if (busy && !mobile) await main("项目经理").hover();
+  if (busy && !mobile) await main("负责人").hover();
   else if (!mobile) {
     await page.mouse.move(600, 65);
     await page.evaluate(() => document.activeElement?.blur());

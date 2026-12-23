@@ -56,7 +56,7 @@ async function run(){
           if(path==="/api/me")return route.fulfill({json:{user_id:"fixture-user",subject:"fixture-user"}});
           if(path==="/api/v1/workspace"){
             workspaceRequests++;
-            return route.fulfill({json:{bots:[{id:"fixture-bot",kind:"secretary",name:"Fixture assistant",avatar:""}],projects:[],groups:[],skills:[],nodes:[{node_id:"fixture-node",name:"MacBook Pro",device_type:"desktop",owned:true,online:true,supports_agents:true}],items:[],workers:[],connectors:[],sessions:[]}});
+            return route.fulfill({json:{bots:[{id:"fixture-bot",kind:"secretary",name:"Fixture assistant",avatar:""}],skills:[],nodes:[{node_id:"fixture-node",name:"MacBook Pro",device_type:"desktop",owned:true,online:true,supports_agents:true}],tasks:[],workers:[],connectors:[],sessions:[]}});
           }
           return route.fulfill({json:[]});
         });

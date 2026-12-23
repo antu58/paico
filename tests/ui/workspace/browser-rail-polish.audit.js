@@ -93,7 +93,7 @@ module.exports = async (page) => {
       await p.evaluate(()=>{
         const data=JSON.parse(localStorage.getItem("skiff.preview.v2")), stamp=new Date().toISOString();
         data.workers=[];
-        data.sessions=["项目计划","接口联调"].map((title,i)=>({
+        data.sessions=["发布计划","接口联调"].map((title,i)=>({
           session_id:"rail-polish-"+i,bot_id:"bot-secretary",title,updated_at:stamp,last_message_at:stamp,last_message_preview:"进度已同步。",
           status:"idle",has_unread:false,needs_you:false,unread_count:0,
           messages:[{message_id:"u"+i,role:"user",content:"请同步"+title+"的进度。",created_at:stamp},{message_id:"a"+i,role:"assistant",content:"进度已同步。",created_at:stamp}]
@@ -102,7 +102,7 @@ module.exports = async (page) => {
       });
       await p.reload();
       await p.locator('.session-row[title="接口联调"]').click();
-      await p.locator('.session-row[title="项目计划"]').click();
+      await p.locator('.session-row[title="发布计划"]').click();
       await p.locator(".composer").waitFor();
       async function capture(label, expanded=false) {
         const name=theme+"-"+platform+"-"+label;
@@ -115,9 +115,10 @@ module.exports = async (page) => {
       await button(p.locator(".workspace-titlebar"),"收起左侧栏").click();
       await capture("chat-folded");
       await button(p.locator(".workspace-titlebar"),"展开左侧栏").click();
-      for (const [label, nav] of [["projects","项目"],["schedules","定时任务"],
+      for (const [label, nav] of [["tasks","任务"],["schedules","定时任务"],
         ...(platform==="web"&&!baseline?[["skills","技能"],["nodes","设备"]]:[])]) {
-        await button(p.locator(".rail"),nav).click();
+        if(label==="schedules") await p.locator(".task-schedules").click();
+        else await button(p.locator(".rail"),nav).click();
         await capture(label);
       }
       if (platform==="web"&&!baseline) {

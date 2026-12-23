@@ -31,7 +31,7 @@ async function seed({theme,lang}) {
   const outgoing={...emptySession("outgoing",ella,"发布准备"),messages:[run,{...request,id:"send"},update,reply].map(row)};
   const incoming={...emptySession("incoming",dev,title),messages:[row(request)]};
   state.sessions=[outgoing,incoming];
-  state.workers=[];state.collaborations=[];state.items=[];
+  state.workers=[];state.collaborations=[];
   state.tasks=[{id:"release",code:"T-137",bot_id:dev,session_id:"incoming",title,description:"",created_at:now,updated_at:now,status:"doing",
     activities:[{id:"receive",activity_type:"collaboration",status:"running",summary,bot_id:dev,session_id:"incoming",message_id:"receive",
       task_id:"release",target_bot_id:ella,updated_at:now}]}];

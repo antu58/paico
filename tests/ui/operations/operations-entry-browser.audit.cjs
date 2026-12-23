@@ -11,7 +11,7 @@ const dist = resolve(__dirname, "../../../apps/web/dist");
 const out = process.env.SKIFF_QA_DIR;
 const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png", ".webmanifest": "application/manifest+json" };
 const account = { user_id:"fixture-admin", subject:"fixture-admin" };
-const snapshot = {bots:[],projects:[],groups:[],skills:[],nodes:[],items:[],workers:[],connectors:[],sessions:[],collaborations:[],schedules:[],notifications:[]};
+const snapshot = {bots:[],skills:[],nodes:[],tasks:[],workers:[],connectors:[],sessions:[],collaborations:[],schedules:[],notifications:[]};
 mkdirSync(out, {recursive:true});
 
 async function audit(browser, theme, lang, width, admin) {

@@ -99,7 +99,7 @@ async function auditPage(page, {width, theme, lang, out, platform = "chrome"}) {
     await card(label).locator("time").waitFor();
   }
   await add(t("自定义 Webhook","Custom Webhook"));
-  const label = t("项目动态", "Project updates");
+  const label = t("版本动态", "Version updates");
   await field(t("名称","Name")).fill(label);
   await field(t("来源适配器","Source adapter")).selectOption("github");
   const inbound = direction(t("接收外部调用","Receive incoming requests"));

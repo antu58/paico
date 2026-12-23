@@ -13,13 +13,12 @@ const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const eventually=async check=>{for(let i=0;i<100;i++){if(await check())return;await pause(50);}throw Error('Timed out waiting for fixture');};
 mkdirSync(out,{recursive:true});
 let state,seq,revision,turn,clients=new Set(),changes,reads,active,pendingReply;
-let projectDetailReads = 0;
 let lazyRequest, lazyResponse, followupRequest, shellWrites, followupKeys, receipts;
 let chatResourceReads = 0;
 const session=(id,title,age)=>({id,title,bot_id:'member',status:'idle',chat_engine:null,active_turn_id:null,last_message_at:new Date(Date.now()-age).toISOString(),updated_at:stamp(),has_unread:false,unread_count:0,needs_you:false,messages:[]});
 function reset(){
   assert.equal(clients.size,0);chatResourceReads=0;followupKeys=[];receipts=new Map();lazyRequest=undefined;lazyResponse=undefined;followupRequest=undefined;shellWrites=0;seq=0;revision=0;turn='turn-fixture';active=undefined;changes=[];reads=[];pendingReply=undefined;
-  state={bots:[{id:'member',kind:'secretary',name:'测试派派',chat_engine:'agy',chat_model:'gemini',chat_thinking:'high',avatar:'mascot:A1',persona:'Fixture',memory:'',skill_ids:[]}],projects:[],groups:[],skills:[],items:[],workers:[],connectors:[],schedules:[],notifications:[],nodes:[{node_id:'fixture-host',name:'Server',device_type:"server",owned:true,online:true,supports_agents:true,default_worker_engine:'agy',agents:[{id:'agy',engine:'agy',name:'Agy',enabled:true,ready:true,model:'worker-model',thinking:'low'}],agent_probes:[{engine:'agy',found:true,available:true,models:[{id:'gemini',name:'Worker fixture',supported_thinking_levels:['low'],default_thinking:'high'}],default_model:'gemini',default_thinking:'high'}]}],sessions:[session('chat-live','实时同步会话',1000),session('chat-other','草稿中的会话',10000)]};
+  state={bots:[{id:'member',kind:'secretary',name:'测试派派',chat_engine:'agy',chat_model:'gemini',chat_thinking:'high',avatar:'mascot:A1',persona:'Fixture',memory:'',skill_ids:[]}],skills:[],tasks:[],workers:[],connectors:[],schedules:[],notifications:[],nodes:[{node_id:'fixture-host',name:'Server',device_type:"server",owned:true,online:true,supports_agents:true,default_worker_engine:'agy',agents:[{id:'agy',engine:'agy',name:'Agy',enabled:true,ready:true,model:'worker-model',thinking:'low'}],agent_probes:[{engine:'agy',found:true,available:true,models:[{id:'gemini',name:'Worker fixture',supported_thinking_levels:['low'],default_thinking:'high'}],default_model:'gemini',default_thinking:'high'}]}],sessions:[session('chat-live','实时同步会话',1000),session('chat-other','草稿中的会话',10000)]};
 }
 function notify(kind,resource,id,payload){
   const e={event_id:String(++seq),type:kind,user_id:'owner-fixture',resource_type:resource,resource_id:id,occurred_at:stamp(),payload};
@@ -40,10 +39,7 @@ const fixture=http.createServer(async(req,res)=>{
     clients.add(res);res.write('event: ready\ndata: {"protocol_version":1,"requires_snapshot":true}\n\n');res.on('close',()=>clients.delete(res));return;
   }
   if(url.pathname==='/api/v1/workspace'){reads.push({token,kind:'full'});json(res,{...state,cursor:String(revision)});return;}
-  if(url.pathname==='/api/v1/projects/release/active-tasks'){
-    projectDetailReads++;
-    json(res,{active_tasks:state.projects[0].active_tasks});return;
-  }
+  if(url.pathname==='/api/v1/tasks'){json(res,{tasks:state.tasks});return;}
   if(url.pathname==='/api/v1/workspace/streams'){json(res,{streams:active?[active]:[]});return;}
   if(url.pathname==='/api/v1/workspace/delta'){
     const since=Number(url.searchParams.get('since')),recent=changes.filter(c=>c.rev>since),domains=url.searchParams.get('domains')?.split(',')||[],ids=new Set(url.searchParams.get('session_ids')?.split(',')||[]);
@@ -52,7 +48,8 @@ const fixture=http.createServer(async(req,res)=>{
     if(ids.size){result.session_ids=[...ids];result.sessions=state.sessions.filter(s=>ids.has(s.id));}
     if(ids.has('chat-live'))result.collaborations=state.collaborations??[];
     if(domains.includes('nodes')||recent.some(c=>c.node))result.nodes=state.nodes;
-    if(recent.some(c=>c.project))result.projects=state.projects;
+    if(domains.includes('tasks')||recent.some(c=>c.tasks))result.tasks=state.tasks;
+    if(domains.includes('workers'))result.workers=state.workers;
     reads.push({token,kind:'delta',fields:Object.keys(result)});json(res,result);return;
   }
   if(url.pathname==='/api/v1/bots/member/chat'&&req.method==='POST'){
@@ -280,51 +277,51 @@ async function auditLazyChat(browser,origin,options){
     console.log(options.name,'lazy wire IDs, zero shell writes, SSE before 202, conventional follow-up, uncertain retry retains key, deliberate same text gets new key PASS');
   }finally{await v.context.close();await eventually(()=>clients.size===0);}
 }
-async function auditProjectTasks(browser, origin) {
+async function auditTasks(browser, origin) {
   reset();
-  projectDetailReads = 0;
-  const task = {
-    worker_id: "notes", project_id: "release", project_code: "P-001", project_name: "Release",
-    bot_id: "member", bot_name: "Editor", node_id: "fixture-host", node_name: "Server",
-    session_id: "chat-live", session_title: "Release notes", title: "Draft release notes",
-    description: "Summarize the changes for Thursday.", status: "queued",
-    created_at: stamp(), started_at: null, updated_at: stamp(),
-  };
-  state.projects.push({ id: "release", code: "P-001", name: "Release", description: "",
-    created_at: stamp(), active_tasks: [task] });
+  const task = {id:"notes",code:"T-001",title:"Draft release notes",status:"todo",activities:[],
+    bot_id:"member",session_id:"chat-live",version:1,epoch:1,created_at:stamp(),updated_at:stamp()};
+  state.tasks=[task];
   const list = await pageFor(browser, origin, { width: 1280, theme: "light", lang: "en" }, "fixture-list");
   const detail = await pageFor(browser, origin, { width: 390, theme: "dark", lang: "zh" }, "fixture-detail");
   try {
     await eventually(() => clients.size === 2 && reads.filter(r => r.kind === "delta").length >= 2);
     const initial = reads.filter(r => r.kind === "full").length;
-    await list.page.getByRole("navigation").getByRole("button", { name: "Projects", exact: true }).click();
-    await detail.page.locator(".mobile-nav").getByRole("button", { name: "我的", exact: true }).click();
-    await detail.page.locator(".profile-page").getByRole("button", { name: "项目", exact: true }).click();
-    await detail.page.locator(".project-card-open").click();
-    const listCard = list.page.locator(".projects-grid .project-summary [data-status]");
-    const detailCard = detail.page.locator(".project-drawer [data-worker-id=notes]");
-    await detailCard.waitFor();
-    await eventually(() => projectDetailReads === 1);
-    for (const card of [listCard, detailCard]) assert.equal(await card.getAttribute("data-status"), "queued");
-    const change = (active, event, resource, id) => {
-      state.projects[0].active_tasks = active;
-      changes.push({ rev: ++revision, project: true });
-      notify(event, resource, id, { operation: "update", worker_id: task.worker_id });
+    await list.page.locator(".rail").getByRole("button",{name:"Tasks",exact:true}).click();
+    await detail.page.locator(".mobile-nav").getByRole("button",{name:"任务",exact:true}).click();
+    const cards = [list,detail].map(view => view.page.locator('[data-task-id="notes"]'));
+    for(const row of cards) assert.equal(await row.getAttribute("data-status"),"todo");
+    await cards[1].locator(".structured-task-link").click();
+    const opened=detail.page.locator(".task-detail");
+    await opened.waitFor();
+    const change = (tasks, event, resource) => {
+      state.tasks = tasks;
+      changes.push({rev:++revision,tasks:true});
+      notify(event,resource,task.id,{operation:"update"});
     };
-    change([{ ...task, status: "running" }], "worker.updated", "worker", task.worker_id);
-    for (const card of [listCard, detailCard]) await eventually(async () => await card.getAttribute("data-status") === "running");
-    // An unrelated delta omits projects. The active task must survive it.
-    changes.push({ rev: ++revision, node: true });
-    notify("node.updated", "node", "fixture-host", { operation: "update" });
-    await eventually(() => reads.slice(-2).every(r => r.fields?.includes("nodes")));
-    assert.equal(await detailCard.getAttribute("data-status"), "running");
-    change([], "project.updated", "project", "release");
-    for (const card of [listCard, detailCard]) await card.waitFor({ state: "detached" });
-    assert.equal(await detail.page.locator(".project-drawer .project-active-tasks").count(), 0);
-    assert.equal(await list.page.locator(".project-active-tasks").count(), 0);
-    assert.equal(reads.filter(r => r.kind === "full").length, initial);
-    assert.deepEqual([...list.errors, ...detail.errors], []);
-    console.log("project list + open detail: initial read, worker and project SSE, omitted domain, terminal removal PASS");
+    const activity={id:"run",task_id:task.id,activity_id:"run",activity_type:"device_run",node_id:"fixture-host",
+      status:"running",summary:"Generating release notes",updated_at:stamp()};
+    const running={...task,status:"doing",version:2,activities:[activity]};
+    change([running],"task.updated","task");
+    for(const row of [cards[0],opened]) await eventually(async()=>await row.getAttribute("data-status")==="doing");
+    await opened.getByText("处理中",{exact:true}).waitFor();
+    notify("worker.updated","worker",activity.id,{operation:"update"});
+    await eventually(()=>reads.slice(-2).every(r=>r.fields?.includes("workers")&&!r.fields.includes("tasks")));
+    await opened.getByText("处理中",{exact:true}).waitFor();
+    change([{...running,activities:[{...activity,status:"succeeded"}]}],"task.updated","task");
+    await opened.getByText("节点完成",{exact:true}).waitFor();
+    assert.equal(await cards[0].getAttribute("data-status"),"doing");
+    changes.push({rev:++revision,node:true});
+    notify("node.updated","node","fixture-host",{operation:"update"});
+    await eventually(()=>reads.slice(-2).every(r=>r.fields?.includes("nodes")&&!r.fields.includes("tasks")));
+    assert.equal(await opened.getAttribute("data-status"),"doing");
+    await opened.locator("header .icon-button").last().click();
+    change([],"item.updated","item");
+    for(const row of cards) await row.waitFor({state:"detached"});
+    for(const view of [list,detail]) assert.equal(await view.page.locator(".structured-task").count(),0);
+    assert.equal(reads.filter(r => r.kind === "full").length,initial);
+    assert.deepEqual([...list.errors,...detail.errors],[]);
+    console.log("PASS list and open detail, task, worker and item SSE, omitted domain, terminal removal");
   } finally {
     await Promise.all([list.context.close(), detail.context.close()]);
     await eventually(() => clients.size === 0);
@@ -347,11 +344,11 @@ async function auditProjectTasks(browser, origin) {
       ])await auditOutbox(browser,origin,variant);
       return;
     }
-    if(process.env.SKIFF_QA_PROJECT_ONLY){await auditProjectTasks(browser,origin);return;}
+    if(process.env.SKIFF_QA_TASKS_ONLY){await auditTasks(browser,origin);return;}
     if(!process.env.SKIFF_QA_DRAFT_ONLY){
     await audit(browser,origin,[{name:'web-wide-light-zh',width:1440,theme:'light',lang:'zh'},{name:'web-mobile-dark-en',width:390,theme:'dark',lang:'en'}]);
     await audit(browser,origin,[{name:'desktop-wide-dark-zh',width:1440,theme:'dark',lang:'zh',desktop:true},{name:'desktop-narrow-light-en',width:1023,theme:'light',lang:'en',desktop:true}]);
-    await auditProjectTasks(browser,origin);
+    await auditTasks(browser,origin);
     }
     await auditLazyChat(browser,origin,{name:'remote-wide-light-zh',width:1440,theme:'light',lang:'zh'});
     await auditLazyChat(browser,origin,{name:'remote-mobile-dark-en',width:390,theme:'dark',lang:'en'});

@@ -107,3 +107,12 @@ SKIFF_QA_DIR="$OUT/reopen" node tests/ui/devices/runner-reopen.audit.cjs
 工作文件夹与 macOS 系统权限（692）可单跑第二个脚本。确认进入、折叠和刷新没有目录访问请求，点击单项后只检查对应位置，系统允许访问不改变工作文件夹。Chrome 模拟 Mac 与 Windows 桌面桥，Electron 使用正式 preload 和合成 IPC 返回值。
 
 浏览器使用临时存储，拦截请求，读取本地正式构建并返回合成业务数据。Electron 测试外壳使用独立目录、真实 preload 与偏好存储函数，重启时更换端口。验收首屏、关闭跳过、直接发送、草稿、恢复前台、弹层切号、重启、旧会话、离线、从设备继续、问号键盘操作和浮层边界。工作文件夹使用正式组件，模拟多选、取消、失败重试、失效和移除返回值。不运行正式主进程、访问个人凭据或调用系统目录选择器。模拟结果不能证明真实授权、工具安装、登录或派工成功。
+
+## 任务与历史搜索
+
+用独立测试目录和真实 Chrome，`NODE_PATH` 指向安装 Playwright 的目录，`SKIFF_QA_URL` 指向回环预览，先构建桌面端。以下脚本均可通过 `python3 tests/run.py ui/目录/脚本` 单独运行。
+
+- `tasks/task-layout.audit.cjs` 核对深浅宽窄、任务分组计数、长标题、键盘和详情边界。`tasks/task-lifecycle.audit.cjs` 验编辑、结项、设备独立执行及技能确认原卡。`tasks/task-reopen-browser.audit.cjs` 验重开和动态。
+- `workspace/global-search-browser.audit.cjs` 验消息、会话、任务筛选、空态、历史编号、摘录高亮和返回。`workspace/mobile-touch-browser.audit.cjs` 验手机扩展与菜单热区。
+- `workspace/workspace-live-browser.audit.cjs` 用远程构建搭配本地模拟网关，`SKIFF_QA_TASKS_ONLY=1` 单测两个窗口对同一任务的实时更新、缺域保留和空域清除。
+- `tasks/verify_tasks_browser.py` 需要独占的完整本机栈、登录和设备夹具，`SKIFF_WEB_URL` 指向该栈的远程模式网页。`quota/verify_quota_browser.py` 单独检查账号准入。

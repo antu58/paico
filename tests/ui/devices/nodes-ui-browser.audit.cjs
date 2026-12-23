@@ -115,8 +115,9 @@ async function run() {
       await page.locator('[data-auth-state="signed-in"]').waitFor();
       const headers=[];
       if(!mobile){
-        for(const [key,label] of [["projects",t("项目","Projects")],["skills",t("技能","Skills")],["schedules",t("定时任务","Schedules")]]){
-          await nav(label);
+        for(const [key,label] of [["tasks",t("任务","Tasks")],["skills",t("技能","Skills")],["schedules",t("定时任务","Schedules")]]){
+          await nav(key==="schedules"?t("任务","Tasks"):label);
+          if(key==="schedules") await page.locator(".task-schedules").click();
           const header=page.locator(".workspace-page-header:visible").first();
           await header.waitFor();
           const result=await header.evaluate(el=>({height:el.getBoundingClientRect().height,border:getComputedStyle(el).borderBottomWidth,font:getComputedStyle(el.querySelector(".workspace-page-title")).fontSize,weight:getComputedStyle(el.querySelector(".workspace-page-title")).fontWeight,buttons:[...el.querySelectorAll("button")].map(b=>b.getBoundingClientRect().height).filter(h=>h>0)}));
