@@ -84,6 +84,11 @@ iPad 对话工作台定向回归复用空闲的既有模拟器，指定独立包
 - `-only-testing:PaiCoUITests/PaiCoUITests/testChatSidebarAndTabTargets` 验证横竖屏、明暗主题、折展与标签热区。`testCompactChatDrawer` 在隔离预览中限定 600 pt，验证浮层选取、横滚与草稿。
 - `-only-testing:PaiCoUITests/PaiCoUITests/testTabletAvatarMenuAccountAndCancelLogout` 验证头像菜单、设置进入账号中心和取消退出。
 
+原生工具栏和强调色复用上述隔离测试环境。
+
+- `-only-testing:PaiCoTests/PaiCoTests/testLinearPaletteFollowsLightAndDarkAppearance` 检查构建产物的全局强调色和深浅色值。
+- `-only-testing:PaiCoUITests/PaiCoUITests/testNativeChromeSheetsAndEdgeNavigation` 检查工具栏、通知、表单确认与取消、保存和侧滑返回。搭配下方空页面与筛选截图检查普通按钮跟随系统，筛选生效后显示强调色并更新读屏状态。
+
 搜索和空页面使用同一套串行命令和隔离包名。界面用例使用离线预览数据，分别在 iPhone 和 iPad 上选跑。
 
 - `-only-testing:PaiCoTests/GlobalSearchTests` 检查真实请求格式、分组计数、命中位置、空任务判断和插画尺寸。

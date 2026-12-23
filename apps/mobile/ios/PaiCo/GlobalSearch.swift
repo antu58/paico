@@ -418,8 +418,8 @@ struct GlobalSearchContent: View {
                     editing = true
                 } label: {
                     Image(systemName: "slider.horizontal.3")
-                        .foregroundStyle(request.filtered ? SkiffTheme.accentText : SkiffTheme.ink)
                 }
+                .tint(request.filtered ? Color.accentColor : nil)
                 .accessibilityLabel(filterLabel)
                 .accessibilityValue(request.filtered ? p.text("已筛选", "Filters applied") : p.text("未筛选", "No filters"))
                 .accessibilityIdentifier("skiff-search-filter")
