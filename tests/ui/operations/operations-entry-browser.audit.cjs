@@ -11,7 +11,7 @@ const dist = resolve(__dirname, "../../../apps/web/dist");
 const out = process.env.SKIFF_QA_DIR;
 const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png", ".webmanifest": "application/manifest+json" };
 const account = { user_id:"fixture-admin", subject:"fixture-admin" };
-const snapshot = {bots:[],skills:[],nodes:[],tasks:[],workers:[],connectors:[],sessions:[],collaborations:[],schedules:[],notifications:[]};
+const snapshot = {...require("../../../packages/protocol/testdata/host-v1/http.json").complete.body,skills:[],tasks:[],workers:[],connectors:[],sessions:[],collaborations:[],schedules:[],notifications:[]};
 mkdirSync(out, {recursive:true});
 
 async function audit(browser, theme, lang, width, admin) {
@@ -65,7 +65,7 @@ async function audit(browser, theme, lang, width, admin) {
     await page.goto(origin+"/skiff/");
     await page.locator('[data-auth-state="signed-in"]').waitFor();
     page.setDefaultTimeout(8_000);
-    if (width < 768) await page.getByRole("navigation",{name:"手机导航"}).getByRole("button",{name:lang==="zh"?"我的":"Me",exact:true}).click();
+    if (width < 768) await page.getByRole("navigation",{name:lang==="zh"?"手机导航":"Mobile navigation"}).getByRole("button",{name:lang==="zh"?"我的":"Me",exact:true}).click();
     else await page.getByRole("button",{name:"用户菜单"}).click();
     await page.getByRole("button",{name:lang==="zh"?"账号中心":"Account Center",exact:true}).click();
     const dialog = page.getByRole("dialog",{name:lang==="zh"?"账号中心":"Account Center",exact:true});
