@@ -81,7 +81,7 @@ async function run(){
           await screen.locator(".rail").getByRole("button",{name:lang==="zh"?"设备":"Devices",exact:true}).click();
           await screen.locator(".device-node-card").getByText("MacBook Pro",{exact:true}).waitFor();
           await screen.locator(".device-node-card").first().click();
-          await screen.getByRole("button",{name:lang==="zh"?"添加智能体":"Add agent"}).click();
+          await screen.getByRole("button",{name:lang==="zh"?"启用智能体":"Enable agent"}).click();
           const dialog=page.getByRole("dialog");
           await dialog.getByText(/设备离线|Reconnect the device/).waitFor();
           assert.doesNotMatch(await dialog.innerText(),/扫描|Rescan|Not scanned/);

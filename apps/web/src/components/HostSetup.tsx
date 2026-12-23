@@ -75,13 +75,14 @@ export function HostOptions({lang, refresh, extensions, download}: Options) {
           <li>{zh ? "在终端登录同一账号，固定设备 ID 和专用数据目录。" : "Sign in to the same account in the terminal. Keep the device ID and dedicated data directory stable."}</li>
           <li>{zh ? "用本机配置启动并保持运行" : "Start with your local configuration and keep it running"} <code>node-runner -config {zh ? "<配置路径>" : "<config path>"}</code></li>
           <li>{zh ? "如需工作文件夹，请在服务器本机授权。" : "Grant optional folder access on the server itself."}</li>
+          <li>{zh ? "在那台设备上安装、登录并启用支持对话的智能体，就绪后回到这里刷新状态。" : "Install, sign in and enable a chat-capable agent on that device. When it’s ready, refresh the status here."}</li>
         </> : <>
           <li>{zh ? "在派派协作官网下载并打开 Mac 或 Windows 桌面端。" : "Download and open the Mac or Windows app from the PaiCo website."}
             {download && <button className="text-button" onClick={download}>{zh ? "打开官网下载页" : "Open download page"}</button>}
           </li>
-          <li>{zh ? "登录同一个派派协作账号，在内置工具箱安装智能体。" : "Sign in to the same PaiCo account and install an agent from the built-in toolbox."}</li>
+          <li>{zh ? "登录同一个派派协作账号，打开内置工具箱。" : "Sign in to the same PaiCo account and open the built-in toolbox."}</li>
+          <li>{zh ? "启用支持对话的智能体并登录，等它就绪后回来刷新状态。" : "Enable a chat-capable agent and sign in to it. When it’s ready, return here and refresh."}</li>
         </>}
-        <li>{zh ? "在那台设备上安装、登录并启用支持对话的智能体，就绪后回到这里刷新状态。" : "Install, sign in and enable a chat-capable agent on that device. When it’s ready, refresh the status here."}</li>
       </ol>
     </Modal>}
   </>;
@@ -104,7 +105,7 @@ export function HostWaiting({theme, lang, status, refresh}: Setup & Refresh & {
     failed: zh ? "暂时无法获取设备状态" : "Device status unavailable",
     offline: zh ? "等待设备上线" : "Waiting for the device to come online",
     attached: zh ? "设备已接入，等待智能体就绪" : "Device connected. Waiting for an agent.",
-    disabled: zh ? "请在设备上启用智能体" : "Enable an agent on the device",
+    disabled: zh ? "请在设备上启用支持对话的智能体" : "Enable a chat-capable agent on the device",
   }[status];
   return <Step theme={theme} title={title}>
     {status !== "loading" && <RefreshStatus lang={lang} refresh={refresh}/>}
@@ -120,10 +121,10 @@ export function DesktopHostSetup({theme, lang, node, user, toggle, skip, refresh
   const toolbox = useToolbox(local ? node : undefined, user, !!local);
   return <Step theme={theme}
     title={skip ? (zh ? "让这台电脑也能运行派派" : "Run Pai on this computer too") : (zh ? "在这台电脑上运行派派" : "Run Pai on this computer")}
-    detail={zh ? "从内置工具箱选择支持对话的智能体，登录并启用。" : "Choose a chat-capable agent from the toolbox, sign in and enable it."}>
+    detail={zh ? "请在工具箱启用至少一个支持对话的智能体并登录。" : "Enable at least one chat-capable agent in the toolbox and sign in to it."}>
     {toolbox.waiting ? <p role="status">{zh ? "正在检查智能体…" : "Checking agents…"}</p> :
       toolbox.failed || !toolbox.rows?.length ? <>
-        <p role="status">{zh ? "暂时没有可用的智能体" : "No agents available right now"}</p>
+        <p role="status">{zh ? "暂无可启用的智能体" : "No agents to enable right now"}</p>
         <RefreshStatus lang={lang} refresh={async () => { await refresh(); await toolbox.refresh.current(); }}/>
       </> : <div className="host-options">
         {toolbox.rows.map(row => <ManagedCLI key={JSON.stringify([user,node.node_id,node.created_at,row.engine])}

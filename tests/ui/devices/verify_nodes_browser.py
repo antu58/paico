@@ -97,10 +97,10 @@ async (page) => {
   await page.reload();
   await page.locator("nav[aria-label=主导航]").getByRole("button",{name:"设备",exact:true}).click();
   await page.getByRole("button",{name:new RegExp(options.node)}).click();
-  await page.getByRole("button",{name:"添加智能体",exact:true}).click();
+  await page.getByRole("button",{name:"启用智能体",exact:true}).click();
   const dialog=page.getByRole("dialog");
   await dialog.getByText("Claude Code",{exact:true}).waitFor();
-  if(await dialog.getByRole("button",{name:"安装",exact:true}).count()!==3 || /扫描|Codex|ZCode/.test(await dialog.innerText()))throw Error("Agent catalog gating failed");
+  if(await dialog.getByRole("button",{name:"启用",exact:true}).count()!==3 || /扫描|Codex|ZCode/.test(await dialog.innerText()))throw Error("Agent catalog gating failed");
   for(const viewport of [{width:1280,height:800},{width:390,height:844}]){
     await page.setViewportSize(viewport);
     const b=await dialog.boundingBox();

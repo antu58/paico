@@ -82,7 +82,7 @@ export function useDesktopInstalls(node: Node, enabled: boolean, offline: boolea
   const [pending,setPending] = useState<AgentCapability[]>([]);
   const {rows,refresh,failed,waiting} = useToolbox(enabled?node:undefined,localUser,online);
   const previous = useRef(rows);
-  const failure = () => show(lang==="zh"?"安装失败，请从 + 重试":"Installation failed. Retry from +.",{tone:"error"});
+  const failure = () => show(lang==="zh"?"启用失败，请点 + 重试":"Couldn’t enable the agent. Select + to retry.",{tone:"error"});
 
   function finish(task: Attempt) {
     if (tasks.current.get(task.row.engine)!==task) return false;
@@ -131,7 +131,7 @@ export function useDesktopInstalls(node: Node, enabled: boolean, offline: boolea
         const fresh = await refresh.current();
         if (!finish(task)) return;
         const result=fresh?.find(p=>p.managed && p.engine===row.engine);
-        if (!result || !result.found && !absent(result) && !installing(result)) show(lang==="zh"?"暂时无法确认安装状态":"Installation status unavailable.",{tone:"error"});
+        if (!result || !result.found && !absent(result) && !installing(result)) show(lang==="zh"?"暂时无法确认启用状态":"Couldn’t confirm whether the agent is enabled.",{tone:"error"});
         else if (!result.found && !installing(result)) failure();
       },5000);
     } catch {

@@ -54,7 +54,7 @@ internal fun deviceFailureHint(reason: String): Pair<String, String>? = when (re
         "对话智能体暂不可用，请在派派所在的设备上登录并启用支持对话的智能体。" to
             "Chat is unavailable. Sign in to a chat-capable agent on this Pai’s device and enable it."
     "CLI_AUTH_REQUIRED" -> "请在设备上重新登录智能体。" to "Sign in to the agent again on the device."
-    "CLI_NOT_FOUND" -> "请在设备上检查智能体是否已安装。" to "Check that the agent is installed on the device."
+    "CLI_NOT_FOUND" -> "智能体无法启动，请在设备上检查是否已启用。" to "The agent couldn’t start. Check that it’s enabled on the device."
     "HOST_MODEL_UNAVAILABLE", "CLI_MODEL_UNAVAILABLE" ->
         "当前模型不可用，请在派派信息中重新选择对话模型。" to "This model is unavailable. Choose a chat model in Pai details."
     "CLI_QUOTA_EXHAUSTED" -> "当前模型额度不足，请检查智能体账号额度。" to "Check the model quota for your agent account."

@@ -248,7 +248,7 @@ async function audit(origin,electron) {
       await visible(".host-agent-mark svg");
       await shot("electron-required");
       await page.reload();await visible(".managed-cli");
-      await button("安装").click();
+      await button("启用").click();
       await page.evaluate(()=>{window.catalog=[{engine:"codex",managed:true,found:true,runnable:false,status:"needs_login"}];});
       desk.agent_probes=[{...v.node.body.agent_probes[0],runnable:false,status:"needs_login"}];
       emit("node.updated");
@@ -308,7 +308,7 @@ async function audit(origin,electron) {
     switchTo("offline");emit("node.updated");
     await page.getByText("Waiting for the device to come online").waitFor();await shot("phone-offline");
     switchTo("disabled");emit("node.updated");
-    await page.getByText("Enable an agent on the device").waitFor();await shot("phone-disabled");
+    await page.getByText("Enable a chat-capable agent on the device").waitFor();await shot("phone-disabled");
     switchTo("first");emit("node.updated");
     await visible(".host-step input");await shot("phone-first");
     await page.locator(".host-step input").fill("temporary name");

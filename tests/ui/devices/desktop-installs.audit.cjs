@@ -2,7 +2,31 @@
 const assert = require("node:assert/strict");
 const run = require("./local-setup.audit.cjs");
 
+async function hostFixture(page,open) {
+  const {complete:{body}}=require("../../../packages/protocol/testdata/host-v1/http.json");
+  const {events}=require("../../../packages/protocol/testdata/host-v1/sse.json");
+  await page.addInitScript(ready=>{
+    const request=window.fetch;
+    window.fetch=(url,options)=>String(url).endsWith("/notifications/stream") ?
+      Promise.resolve(new Response(new ReadableStream({start(stream){
+        const emit=(type,data)=>stream.enqueue(new TextEncoder().encode("event: "+type+"\ndata: "+JSON.stringify(data)+"\n\n"));
+        emit("ready",ready);
+        window.sessionUpdate=user_id=>emit("session.updated",{type:"session.updated",user_id,event_id:crypto.randomUUID(),payload:{}});
+      }}),{headers:{"Content-Type":"text/event-stream"}})) : request(url,options);
+  },events[0].data);
+  return (id,lang,width,theme,setup)=>open(id,"history",lang,width,theme,(node,workspace)=>{
+    setup(node,workspace);
+    const host=node.node_id;
+    Object.assign(node,{host_protocol:1,host_revision:"r1",host_attached:true,host_configured:true,host_ready:true,
+      all_agents_disabled:false,capabilities:{manage_cli:true,probe_agents:true,configure_agents:true}});
+    Object.assign(workspace,{cursor:body.cursor,host_schema_version:1,bots:[{...body.bots[0],host_node_id:host}],
+      onboarding:{...body.onboarding,setup_host_node_id:host,configured_host_node_ids:[host],ready_host_node_ids:[host]}});
+    Object.assign(workspace.sessions[0],{id:body.onboarding.first_session_id,bot_id:body.onboarding.first_bot_id});
+  });
+}
+
 async function audit({page,app,control,open,shot},platform) {
+  const start=await hostFixture(page,open);
   const scans=[];
   page.on("request",req=>{if(req.url().includes("/probe-agents"))scans.push(req.url());});
   const errors=[], calls=[];
@@ -17,7 +41,7 @@ async function audit({page,app,control,open,shot},platform) {
   async function enter(){
     await nav.getByRole("button",{name:/^(设备|Devices)$/}).click();
     await page.locator(".device-node-card:visible").first().click();
-    await add.waitFor();
+    await details.getByRole("button",{name:platform==="electron"?/^(启用智能体|Enable agent)$/:/^(管理智能体|Manage agents)$/}).waitFor();
   }
   for(const [lang,width,theme] of [["zh",1280,"light"],["en",830,"dark"]]){
     const photo=async name=>{
@@ -29,24 +53,28 @@ async function audit({page,app,control,open,shot},platform) {
       assert.deepEqual(overflow,[],name);
       await shot([lang,theme,width,name].join("-"));
     };
-    let mac;
-    await open("install-"+lang,"history",lang,width,theme,node=>{
-      mac=node;
-      node.agents=[{id:"local",engine:"codex",enabled:true,ready:true,runnable:true,model:"gpt-5.4",thinking:"high",
+    let mac,state;
+    await start("install-"+lang,lang,width,theme,(node,workspace)=>{
+      mac=node;state=workspace;
+      node.agents=[{id:"d".repeat(32),engine:"codex",enabled:true,ready:true,runnable:true,model:"gpt-5.4",thinking:"high",
         quota:{windows:[{name:"5h",used_percent:12},{name:"1w",used_percent:38}]}}];
       node.agent_probes.forEach(p=>Object.assign(p,p.engine==="codex"?
-        {found:true,status:"ready",available:true,runnable:true}:{found:false,status:"not_installed",available:false,runnable:false}));
+        {found:true,status:"ready",available:true,runnable:true,supports_chat:true}:{found:false,status:"not_installed",available:false,runnable:false}));
       if(platform==="electron"){
         node.agent_probes.push({engine:"cursor",found:true,available:true,runnable:true});
-        node.agents.push({id:"outside",engine:"cursor",enabled:true,ready:true,runnable:true});
+        node.agents.push({id:"e".repeat(32),engine:"cursor",enabled:true,ready:true,runnable:true});
       }
     });
     const row=mac.agent_probes.find(p=>p.engine==="claude");
     async function sync(change){
       Object.assign(row,change);
       await control({toolbox:mac.agent_probes.filter(p=>p.managed)});
-      await page.waitForTimeout(330);
-      await Promise.all([page.waitForResponse(r=>new URL(r.url()).pathname==="/api/v1/workspace"),page.evaluate(()=>window.dispatchEvent(new Event("focus")))]);
+      // Reconnecting on focus remounts the device. A session delta can include
+      // the same CLI result while the pending row is still mounted.
+      await Promise.all([
+        page.waitForResponse(r=>["/api/v1/workspace","/api/v1/workspace/delta"].includes(new URL(r.url()).pathname)),
+        page.evaluate(lang=>window.sessionUpdate("install-"+lang),lang)
+      ]);
     }
     await enter();
     const help=details.getByRole("button",{name:/智能体使用说明|About agents/});
@@ -58,6 +86,12 @@ async function audit({page,app,control,open,shot},platform) {
     if(platform==="chrome"){
       assert.equal(await details.locator(".managed-cli").count(),4);
       await photo("web");
+      await add.click();
+      await dialog.waitFor();
+      const buttons=dialog.getByRole("button",{name:lang==="zh"?"启用":"Enable",exact:true});
+      assert.equal(await buttons.count(),3);
+      await photo("add");
+      await page.keyboard.press("Escape");
       continue;
     }
     assert.equal(await page.evaluate(()=>typeof window.skiffDesktop.probeLocalAgents),"undefined");
@@ -72,18 +106,19 @@ async function audit({page,app,control,open,shot},platform) {
       assert.equal(await dialog.locator(".manage-agent-row").count(),0);
       assert.doesNotMatch(await dialog.innerText(),/Cursor|扫描|Rescan|Not scanned|Not found/);
       await photo("add");
-      await dialog.locator(".managed-cli").filter({hasText:"Claude Code"}).getByRole("button",{name:/^(安装|Install)$/}).click();
+      await dialog.locator(".managed-cli").filter({hasText:"Claude Code"}).getByRole("button",{name:/^(启用|Enable)$/}).click();
       await dialog.waitFor({state:"hidden"});
       await claude.waitFor();
       assert.doesNotMatch(await claude.innerText(),/%/);
     }
     await install();
     await sync({progress:{action:"install",bytes:37,total:100}});
-    await claude.getByText(/37%/).waitFor();
+    await claude.getByText(lang==="zh"?"正在启用 37%":"Enabling 37%").waitFor();
     await photo("progress");
     await sync({progress:{action:"install",error:"network"}});
     await claude.waitFor({state:"hidden"});
-    await page.locator(".toast[data-tone=error]").waitFor();
+    await page.locator(".toast[data-tone=error]").filter({hasText:lang==="zh"?"启用失败":"Couldn’t enable"}).waitFor();
+    await photo("failure");
     await nav.getByRole("button",{name:/^(对话|Chats)$/}).click();
     await details.waitFor({state:"hidden"});
     await enter();
@@ -102,7 +137,7 @@ async function audit({page,app,control,open,shot},platform) {
     assert.ok(await add.isVisible() && await help.isVisible());
     await photo("empty");
     if(lang==="zh"){
-      for(const [catalog,expected,name] of [[[row],"Claude Code","changed-catalog"],[[],"暂无可添加","empty-catalog"],[null,"暂时无法获取","unavailable"]]){
+      for(const [catalog,expected,name] of [[[row],"Claude Code","changed-catalog"],[[],"暂无可启用","empty-catalog"],[null,"暂时无法获取","unavailable"]]){
         await control({toolbox:catalog});
         await page.waitForTimeout(330);
         await page.evaluate(()=>window.dispatchEvent(new Event("focus")));
@@ -112,15 +147,17 @@ async function audit({page,app,control,open,shot},platform) {
         await photo(name);
         await page.keyboard.press("Escape");
       }
-    }
-    if(lang==="zh"){
-      mac.online=false;
-      await sync({});
       await add.click();
-      await dialog.getByText(/设备离线/).waitFor();
+      await dialog.waitFor();
+      mac.online=mac.host_ready=false;
+      state.onboarding.ready_host_node_ids=[];
+      Object.assign(state.bots[0],{host_online:false,online:false,availability:"host_offline"});
+      await sync({});
+      await details.getByText(/离线/).first().waitFor();
+      await dialog.waitFor({state:"detached"});
+      assert.equal(await add.count(),0);
       assert.equal(await dialog.locator(".managed-cli").count(),0);
       await photo("offline");
-      await page.keyboard.press("Escape");
     }
     if(lang==="en"){
       await sync({progress:{action:"install",bytes:41,total:100}});
@@ -139,7 +176,8 @@ async function audit({page,app,control,open,shot},platform) {
   // Restart with two cached installs. Only one survives the live status read.
   await run("electron",true,async({page,open,shot,control})=>{
     let fresh;
-    await open("install-en","history","en",980,"light",node=>{
+    const start=await hostFixture(page,open);
+    await start("install-en","en",980,"light",node=>{
       node.agent_probes.forEach(p=>Object.assign(p,{found:false,status:"not_installed",available:false,runnable:false}));
       for(const p of node.agent_probes.slice(1,3)) p.progress={action:"install",bytes:41,total:100};
       fresh=structuredClone(node.agent_probes);

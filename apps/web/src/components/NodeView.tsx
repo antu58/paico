@@ -99,7 +99,7 @@ function DeviceDetail({
   const canAdd = manageable && (desktopAgents || caps.probe_agents);
   const visibleAgents=desktopAgents?[]:node.agents.filter(agent=>agent.enabled&&!managed.some(p=>p.engine===agent.kind));
   const installs = useDesktopInstalls(node,desktopAgents,!!state.offline,lang,node.local||writable?state.account?.user_id:undefined);
-  const manageLabel=desktopAgents?t("添加智能体","Add agent"):t("管理智能体","Manage agents");
+  const manageLabel=desktopAgents?t("启用智能体","Enable agent"):t("管理智能体","Manage agents");
   const codex=node.agents.find(a=>a.kind==="codex");
   const codexProbe=managed.find(row=>row.engine==="codex");
   const resetDisabled=!manageable||!node.online||state.offline||update.active||!codex?.enabled||codex.ready===false||
@@ -194,7 +194,7 @@ function DeviceDetail({
                     resetCards={a.kind==="codex"?()=>setResetId(target):undefined} resetDisabled={resetDisabled}
                     setDefault={async()=>{setDefaultSaving(true);try{await mutate({type:"node.default-worker",node_id:node.node_id,engine:a.kind});}finally{setDefaultSaving(false);}}}/>;
                 })}
-                {!desktopAgents && !managed.length && !visibleAgents.length && <p className="section-empty">{canAdd?t("点击 + 查看并启用已安装的智能体","Click + to view and enable installed agents"):t("暂无智能体","No agents")}</p>}
+                {!desktopAgents && !managed.length && !visibleAgents.length && <p className="section-empty">{canAdd?t("点击 + 查看并启用智能体","Select + to view and enable agents"):t("暂无智能体","No agents")}</p>}
               </Section>}
               {!!node.tools?.length && ["server","desktop"].includes(deviceType(node)) &&
                 <DeviceToolsSection key={`${state.account?.user_id}:${node.node_id}`} client={api} node={node} lang={lang} offline={state.offline}/>}
@@ -202,9 +202,9 @@ function DeviceDetail({
           </ManagedNodeActions>
           {canAdd && probeOpen && (desktopAgents ?
             <Modal title={manageLabel} close={()=>setProbeOpen(false)} closeLabel={t("关闭","Close")} className="manage-agents-modal">
-              {!node.online || state.offline ? <p role="status">{t("设备离线，连接后可添加智能体。","Reconnect the device to add agents.")}</p> :
+              {!node.online || state.offline ? <p role="status">{t("设备离线，连接后可启用智能体。","Reconnect the device to enable agents.")}</p> :
                 installs.waiting ? null : !installs.candidates || installs.failed ? <p role="status">{t("暂时无法获取智能体状态","Agent status is unavailable")}</p> :
-                !installs.candidates.length ? <p role="status">{t("暂无可添加的智能体","No agents to add")}</p> :
+                !installs.candidates.length ? <p role="status">{t("暂无可启用的智能体","No agents to enable")}</p> :
                 <div className="manage-agent-list">{installs.candidates.map(row=>
                   <ManagedCLI key={row.engine} row={row} name={agentLabel(row.engine)} node={node} lang={lang} disabled={update.active}
                     install={candidate=>{setProbeOpen(false);void installs.install(candidate);}}/>
@@ -457,7 +457,7 @@ export function ProbeAgentsDialog({node,lang,close,scan,save,readOnly=false,devi
    const installed=available||row?.status==="unavailable"||(row?.status===undefined&&row?.found===true);
    const checked=!!enabled[engine];
    const showSwitch=installed||checked;
-   const status=available?t("可用","Available"):installed?(t("需登录","Sign in required")):row?t("未安装","Not installed"):t("未扫描","Not scanned");
+   const status=available?t("可用","Available"):installed?(t("需登录","Sign in required")):row?t("未检测到","Not detected"):t("未扫描","Not scanned");
    return <div className="manage-agent-row" key={engine}><div><strong>{name}</strong>{showSwitch&&<span className="linear-pill">{status}</span>}{available&&row?.version&&<small className="muted manage-agent-version">{row.version}</small>}{available&&!!row?.models?.length&&<small className="muted manage-agent-models" title={row.models.map(model=>model.name||model.id).join(" · ")}>{t(`${row.models.length} 个模型`,row.models.length===1?"1 model":`${row.models.length} models`)}</small>}</div>
     {showSwitch?<Toggle label={name} checked={checked} disabled={scanning||busy||readOnly||(!checked&&(!node.online||!available))} onChange={async value=>{setBusy(true);try{
       if(!await save(engine,value))throw new Error();

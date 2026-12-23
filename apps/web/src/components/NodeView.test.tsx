@@ -88,9 +88,9 @@ it("managed CLI advances from install to sign-in to toggle, reports progress and
    await draw({found:false,status:"not_installed"});
    await act(async()=>host.querySelector<HTMLButtonElement>(".node-add-agent")!.click());
    expect(document.querySelector("dialog [role=switch]")).toBeNull();
-   await click("Install");expect(manage).toHaveBeenCalledWith("node-mac","codex","install");
+   await click("Enable");expect(manage).toHaveBeenCalledWith("node-mac","codex","install");
    await draw({found:false,progress:{action:"install",bytes:32,total:100}});
-   expect(row().textContent).toContain("32%");await click("Cancel");expect(manage).toHaveBeenLastCalledWith("node-mac","codex","cancel");
+   expect(row().textContent).toContain("Enabling 32%");await click("Cancel");expect(manage).toHaveBeenLastCalledWith("node-mac","codex","cancel");
    await draw({status:"needs_login"});
    expect(row().textContent).toContain("Sign in");expect(row().querySelector('[role="switch"]')).toBeNull();
    await draw({status:"unavailable",reason:"self_test"});await more();
@@ -504,7 +504,7 @@ it("manages supported external agents as switches with no paths and opposite foo
   expect(dialog.querySelectorAll(".manage-agent-row")).toHaveLength(8);
   for(const label of ["GitHub Copilot CLI","Cursor CLI","Kimi Code CLI"])expect(dialog.textContent).toContain(label);
   expect(dialog.textContent).not.toContain("/private");
-  expect(dialog.textContent).toContain("可用");expect(dialog.textContent).toContain("需登录");expect(dialog.textContent).toContain("未安装");
+  expect(dialog.textContent).toContain("可用");expect(dialog.textContent).toContain("需登录");expect(dialog.textContent).toContain("未检测到");
   const codex=dialog.querySelector<HTMLButtonElement>('[role=switch][aria-label=Codex]')!;
   expect(codex.getAttribute("aria-checked")).toBe("true");
   await act(async()=>codex.click());expect(save).toHaveBeenCalledWith("codex",false);
@@ -523,7 +523,7 @@ it.each(["desktop","server"] as const)("manages an online %s device from a brows
     await act(async()=>host.querySelector<HTMLButtonElement>('.node-add-agent[aria-label="Manage agents"]')!.click());
     const dialog=document.querySelector("dialog")!;
     expect(dialog.querySelectorAll(".manage-agent-row")).toHaveLength(8);
-    expect(dialog.textContent).toContain("last-reported");expect(dialog.textContent).toContain("Available");expect(dialog.textContent).toContain("Sign in required");expect(dialog.textContent).toContain("Not installed");
+    expect(dialog.textContent).toContain("last-reported");expect(dialog.textContent).toContain("Available");expect(dialog.textContent).toContain("Sign in required");expect(dialog.textContent).toContain("Not detected");
     expect(scan).not.toHaveBeenCalled();
     const rescan=[...dialog.querySelectorAll<HTMLButtonElement>("button")].find(b=>b.textContent==="Rescan")!;
     await act(async()=>rescan.click());
@@ -580,7 +580,7 @@ it("667 requires current local capabilities and an accessible work folder before
  const done=()=>dialog().textContent!.includes("Done");
  await draw({progress:{action:"install",bytes:31,total:100}});
  await act(async()=>host.querySelector<HTMLButtonElement>(".setup-hint .primary")!.click());
- expect(dialog().textContent).toContain("31%");
+ expect(dialog().textContent).toContain("Enabling 31%");
  expect(done()).toBe(false);
  await draw({progress:{action:"install",error:"network"}});
  expect(dialog().textContent).toContain("Download failed");
@@ -698,7 +698,7 @@ describe("697 desktop agent installs",()=>{
     await act(async()=>{button.click();button.click();});
     expect(manage).toHaveBeenCalledExactlyOnceWith("node-mac","claude","install");
     expect(document.querySelector("dialog")).toBeNull();
-    expect(main().textContent).toContain("Requesting installation");
+    expect(main().textContent).toContain("Requesting activation");
     expect(main().querySelector(".managed-cli")?.textContent).not.toContain("%");
     await draw(missing,"b");
     expect(main().querySelector(".managed-cli")).toBeNull();
@@ -729,7 +729,7 @@ describe("697 desktop agent installs",()=>{
       expect(main().querySelector(".managed-cli")?.textContent).toContain("12%");
       for(const total of [undefined,100]){
         await draw({...missing,progress:{action:"install",bytes:100,total}});
-        expect(main().querySelector(".managed-cli")?.textContent).toContain("Installing…");
+        expect(main().querySelector(".managed-cli")?.textContent).toContain("Enabling…");
         expect(main().querySelector(".managed-cli")?.textContent).not.toContain("%");
       }
       await draw({...missing,found:true,status:"needs_login"});
@@ -743,7 +743,7 @@ describe("697 desktop agent installs",()=>{
     expect(read).toHaveBeenCalledExactlyOnceWith("a","node-mac");
     expect(main().querySelector(".managed-cli")).toBeNull();
     await add();
-    expect(document.querySelector("dialog .managed-cli button")?.textContent).toBe("Install");
+    expect(document.querySelector("dialog .managed-cli button")?.textContent).toBe("Enable");
     await draw(active,"b");
     expect(main().textContent).toContain("12%");
     await add();
