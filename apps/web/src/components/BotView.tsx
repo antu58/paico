@@ -813,7 +813,7 @@ export function BotView({
     <div className="bot-workspace" aria-label={memberDisplayName(bot,lang)} data-session-id={session?.session_id || ""}>
       <div className="chat-area">
         {mobile && <header className={"topbar compact-chat-heading" + (session?.connector_kind ? " connector-chat-heading" : composerDraft?.temporary ? " temporary-chat-heading" : "")}>
-          <div className="chat-navigation">
+          <div className="topbar-actions chat-navigation">
             <button
               className="mobile-list-button"
               aria-label={lang==="zh"?"打开 对话列表":"Open chat list"}
@@ -821,7 +821,9 @@ export function BotView({
             >
               <PanelLeftOpen size={19} />
             </button>
-            {notificationEntry}
+            <IconButton label={lang==="zh"?"新建会话":"New chat"} onClick={newSession}>
+              <Plus size={19} />
+            </IconButton>
           </div>
           <div className="chat-heading">
             <strong>{memberDisplayName(bot,lang)}</strong>
@@ -845,9 +847,7 @@ export function BotView({
           <div className="topbar-actions">
             {session&&(composerDraft?.temporary||session.connector_kind&&!session.closed_at) &&
               <IconButton label={lang==="zh"?"关闭会话":"Close chat"} onClick={() => closeSession(session.session_id)}><X size={17}/></IconButton>}
-            <IconButton label={lang==="zh"?"新建会话":"New chat"} onClick={newSession}>
-              <Plus size={19} />
-            </IconButton>
+            {notificationEntry}
             <IconButton
               label={panel ? (lang==="zh" ? "隐藏 派派详情" : "Hide Pai Details") : (lang==="zh" ? "展开 派派详情" : "Expand Pai Details")}
               onClick={() => setPanel(!panel)}
