@@ -50,7 +50,7 @@ struct JellyAvatarEditor: UIViewRepresentable {
         }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-            webView.callAsyncJavaScript("await window.ellaOpen(avatar, language, ella, true)",
+            webView.callAsyncJavaScript("await window.ellaOpen(avatar, language, ella)",
                 arguments: ["avatar": editor.avatar, "language": editor.chinese ? "zh" : "en", "ella": editor.ella],
                 in: nil, in: .page) { [weak self] result in
                     if case .failure = result { self?.editor.fallback() }
@@ -68,7 +68,7 @@ struct JellyAvatarEditor: UIViewRepresentable {
             switch event["type"] {
             case "ready": editor.ready?()
             case "cancel": editor.cancel()
-            case "presets", "error": editor.fallback()
+            case "error": editor.fallback()
             case "save":
                 guard let avatar = event["avatar"], JellyPhoto.image(avatar, ella: editor.ella) != nil else {
                     view.evaluateJavaScript("window.ellaResult(false)", completionHandler: nil)

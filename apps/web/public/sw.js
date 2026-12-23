@@ -1,5 +1,5 @@
 /* Offline shell only. Never cache authenticated API responses. */
-const CACHE = "skiff-shell-v22";
+const CACHE = "skiff-shell-v23";
 self.addEventListener("install", (event) =>
   event.waitUntil(
     caches

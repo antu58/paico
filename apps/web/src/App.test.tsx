@@ -1480,10 +1480,7 @@ describe("workspace title bar", () => {
     expect(avatarRow.querySelector(".field input")).toBeNull();
     await click(avatarButton);
     expect(document.querySelector("dialog[open] iframe")?.getAttribute("sandbox")).toBe("allow-scripts");
-    await click(document.querySelector<HTMLButtonElement>("dialog.pai-avatar-modal[open] .tabs button:last-child")!);
-    expect(document.querySelector("dialog[open] .avatar-picker")).not.toBeNull();
-    expect(Array.from(document.querySelectorAll("dialog[open] .avatar-picker section"), group => group.querySelectorAll("button").length)).toEqual([12, 15]);
-    expect(document.querySelector("dialog[open] .avatar-picker button[aria-pressed=true] .avatar")?.getAttribute("data-avatar-id")).toBe("mascot:ella");
+    expect(document.querySelector(".pai-avatar-modal :is(.tabs, .avatar-picker)")).toBeNull();
     await click(document.querySelector<HTMLButtonElement>('dialog[open] button[aria-label="关闭"]')!);
     expect(panel.querySelector(".member-profile-heading strong")?.textContent).toBe(secretary.name);
     expect(panel.querySelector(".member-profile-text p")?.textContent).toBe(secretary.summary);
@@ -2401,6 +2398,14 @@ describe("strong member deletion confirmation", () => {
   });
 });
 
+const avatarPhoto = "jelly:1:F3892E:1:-3300:-1600:iVBORw0KGgoAAAANSUhEUgAAAIAAAACA" + "A".repeat(80);
+async function confirmAvatarPhoto() {
+  const source = document.querySelector<HTMLIFrameElement>(".pai-avatar-modal iframe")!.contentWindow!;
+  for (const type of ["ready", "save"]) {
+    await act(async()=>{window.dispatchEvent(new MessageEvent("message",{data:{type, avatar:avatarPhoto}, source, origin:"null"}));});
+  }
+}
+
 it("only accepts the active sandbox and releases a failed photo save for retry", async () => {
   await render();
   await click(member("开发派派"));
@@ -2413,8 +2418,7 @@ it("only accepts the active sandbox and releases a failed photo save for retry",
   const frame = document.querySelector<HTMLIFrameElement>(".pai-avatar-modal iframe")!.contentWindow!;
   const result = vi.spyOn(frame,"postMessage");
   const send = (data: object, source: Window = frame) => window.dispatchEvent(new MessageEvent("message",{data,source,origin:"null"}));
-  const png = "iVBORw0KGgoAAAANSUhEUgAAAIAAAACA" + "A".repeat(80);
-  const save = {type:"save",avatar:"jelly:1:F3892E:1:-3300:-1600:" + png};
+  const save = {type:"save",avatar:avatarPhoto};
   await act(async()=>{send({type:"ready"});});
   await act(async()=>{send(save,window);});
   expect(write).not.toHaveBeenCalled();
@@ -2424,13 +2428,18 @@ it("only accepts the active sandbox and releases a failed photo save for retry",
   expect(change.querySelector("img")!.src).toBe(before);
   await act(async()=>{send(save);});
   expect(document.querySelector(".pai-avatar-modal")).toBeNull();
-  expect(change.querySelector("img")!.src).toBe("data:image/png;base64,"+png);
+  expect(change.querySelector("img")!.src).toBe("data:image/png;base64,"+avatarPhoto.split(":").at(-1));
   expect((await api.load()).bots.find(bot=>bot.bot_id==="bot-orange")?.avatar).toBe(save.avatar);
   await click(change);
   const reopened = document.querySelector<HTMLIFrameElement>(".pai-avatar-modal iframe")!.contentWindow!;
   await act(async()=>{send({type:"error"},reopened);});
-  expect(document.querySelector(".pai-avatar-modal .avatar-picker")).not.toBeNull();
-  expect(document.querySelector(".avatar-picker [aria-pressed=true]")).toBeNull();
+  expect(document.querySelector(".pai-avatar-modal [role=alert]")?.textContent).toContain("暂时无法拍照");
+  expect(document.querySelector(".pai-avatar-modal :is(iframe, .avatar-picker)")).toBeNull();
+  await click(document.querySelector<HTMLButtonElement>(".pai-avatar-modal [role=alert] button")!);
+  const retry = document.querySelector<HTMLIFrameElement>(".pai-avatar-modal iframe")!.contentWindow!;
+  await act(async()=>{send({type:"cancel"},retry);});
+  expect(document.querySelector(".pai-avatar-modal")).toBeNull();
+  expect((await api.load()).bots.find(bot=>bot.bot_id==="bot-orange")?.avatar).toBe(avatarPhoto);
   expect(write).toHaveBeenCalledTimes(2);
 });
 
@@ -2446,10 +2455,8 @@ it("reports avatar save failures and successes without changing the Pai profile 
   const failingSave = vi.spyOn(api, "mutate").mockRejectedValueOnce(new Error("fixture backend detail"));
 
   await click(panel.querySelector<HTMLButtonElement>(".member-avatar-button")!);
-  await click(document.querySelector<HTMLButtonElement>("dialog.pai-avatar-modal[open] .tabs button:last-child")!);
-  const picker = document.querySelector<HTMLDialogElement>("dialog:has(.avatar-picker)")!;
-  const choice = picker.querySelector<HTMLButtonElement>('.avatar-picker button[aria-pressed="false"]')!;
-  await click(choice);
+  const picker = document.querySelector<HTMLDialogElement>("dialog.pai-avatar-modal")!;
+  await confirmAvatarPhoto();
   expect(failingSave.mock.calls[0][0].type).toBe("bot.save");
   expect(picker.querySelector(".toast [role=alert]")?.textContent).toBe("头像保存失败，请重试。");
   expect(panel.querySelector(".member-save-error")).toBeNull();
@@ -2457,8 +2464,8 @@ it("reports avatar save failures and successes without changing the Pai profile 
   expect((await api.load()).bots.find(bot => bot.bot_id === botId)?.avatar).toBe(before);
 
   await click(picker.querySelector<HTMLButtonElement>(".toast-close")!);
-  await click(choice);
-  expect(document.querySelector("dialog:has(.avatar-picker)")).toBeNull();
+  await confirmAvatarPhoto();
+  expect(document.querySelector("dialog.pai-avatar-modal")).toBeNull();
   expect(document.querySelector(".toast [role=status]")?.textContent).toBe("派派头像已更新");
   expect(profileHeader.textContent).toBe(content);
   expect((await api.load()).bots.find(bot => bot.bot_id === botId)?.avatar).not.toBe(before);
@@ -4790,12 +4797,11 @@ describe("unused chat drafts",()=>{
    let avatar: string | undefined;
    if (desktop) {
      await click(dialog.querySelector<HTMLButtonElement>(".member-avatar-button")!);
-     await click(document.querySelector<HTMLButtonElement>(".pai-avatar-modal .tabs button:last-child")!);
-     const choice=document.querySelector<HTMLButtonElement>('.avatar-picker button[aria-pressed=false]')!;
-     avatar=choice.querySelector<HTMLElement>(".avatar")!.dataset.avatarId;
-     await click(choice);
+     expect(document.querySelector(".pai-avatar-modal .tabs")).toBeNull();
+     await confirmAvatarPhoto();
+     avatar=avatarPhoto;
      expect(create).not.toHaveBeenCalled();
-     expect(dialog.querySelector<HTMLElement>(".avatar")!.dataset.avatarId).toBe(avatar);
+     expect(dialog.querySelector<HTMLElement>(".avatar")!.dataset.avatarMode).toBe("photo");
    }
    await typeText(dialog.querySelector("input")!,"  Designer  ");
    state.bots.push({...state.bots[0],bot_id:"designer",name:"Designer"});

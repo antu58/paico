@@ -372,7 +372,7 @@ module.exports = async (page, options = {}) => {
       },
     ],
     [
-      "3D 拍照 预设",
+      "调整头像",
       async () => {
         await botSetup();
         await click(btn("更换头像", panel()));
