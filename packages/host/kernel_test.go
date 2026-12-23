@@ -14,6 +14,24 @@ import (
 	"github.com/antu58/paico/packages/protocol"
 )
 
+func TestCanvasInput(t *testing.T) {
+	row := fmt.Sprintf(`{"message_id":"%s","version":1,"state":{"focus":"B"}}`, nonce())
+	turn := protocol.TurnStartPayload{Origin: "owner_workbench"}
+	check := func(rows string, want bool) {
+		t.Helper()
+		turn.Input = json.RawMessage(`{"message":"go","untrusted_canvas_states":[` + rows + `]}`)
+		if validCanvasInput(turn) != want {
+			t.Fatal("unexpected canvas admission")
+		}
+	}
+	check(row, true)
+	check(strings.Replace(row, "focus", "secret", 1), false)
+	check(strings.Replace(row, "focus", "focus\":1,\"focus", 1), false)
+	check(strings.Repeat(row+",", 3)+row, false)
+	turn.Origin = "webhook"
+	check(row, false)
+}
+
 func TestHostAccountRoundTrip(t *testing.T) {
 	state, bot, a, b := t.TempDir(), nonce(), nonce(), nonce()
 	open := func(service, user string) *Kernel {

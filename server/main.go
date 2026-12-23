@@ -474,6 +474,8 @@ func (a *app) routes() []route {
 	add("GET", resource, "getMessageResource", a.messageResource)
 	add("GET", resource+"/files/{file}", "readMessageFile", a.messageResource)
 	add("GET", resource+"/versions/{version}", "readArtifactVersion", a.messageResource)
+	add("GET", resource+"/versions/{version}/canvas", "readCanvas", a.canvas)
+	add("PUT", resource+"/versions/{version}/canvas", "saveCanvas", a.canvas)
 	add("POST", resource+"/{action}", "controlMessageTransfer", a.messageResource)
 	add("GET", "/api/v1/sessions/{id}/messages", "listChatSessionMessages", a.chatSessionMessages)
 	add("POST", "/api/v1/sessions/{id}/retry", "retryChatSession", a.retryChatSession)

@@ -159,6 +159,8 @@ func (s workspaceSelection) sortedSessionIDs() []string {
 
 func (s *workspaceSelection) apply(kind, resource, id, session string) bool {
 	switch resource {
+	case "canvas":
+		return true // Saved state is never a workspace projection.
 	case "profile":
 		s.add("profile")
 	case "node", "node_agent":
@@ -282,6 +284,7 @@ func (a *app) workspaceDelta(w http.ResponseWriter, r *http.Request) {
 		a.readWorkspaceDomains(ctx, t, p, selection, response)
 	})
 	response["host_schema_version"] = 1
+	response["capabilities"] = map[string]int{"canvas": 1}
 	jsonOut(w, http.StatusOK, response)
 }
 

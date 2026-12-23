@@ -62,6 +62,7 @@ func (a *app) workspaceSnapshot(w http.ResponseWriter, r *http.Request) {
 	})
 	committed := time.Now()
 	snapshot["host_schema_version"] = 1
+	snapshot["capabilities"] = map[string]int{"canvas": 1}
 	projected := time.Now()
 	out := &sizedJSONWriter{ResponseWriter: w}
 	jsonOut(out, 200, snapshot)

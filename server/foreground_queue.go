@@ -67,7 +67,7 @@ func (a *app) chatAccepted(ctx context.Context, q querier, j *foregroundJob) map
 
 func (a *app) plainChat(w http.ResponseWriter, r *http.Request) {
 	p, ctx, bot := who(r), r.Context(), safeID(r.PathValue("id"))
-	i := readInput(w, r)
+	i := chatBody(w, r)
 	var message, delivery string
 	if raw, ok := i["message"]; ok {
 		require(json.Unmarshal(raw, &message) == nil, 400, "invalid message")
@@ -105,6 +105,12 @@ func (a *app) plainChat(w http.ResponseWriter, r *http.Request) {
 	if explicitQueue {
 		require(delivery == "queue" && clientMessageID != "", 400, "invalid queue intent")
 		intent = "enqueue"
+	}
+	var edits []canvasEdit
+	if raw := i["canvas_states"]; raw != nil {
+		require(j.session != "" && newSessionID == "" && clientMessageID != "" && !i.yes("execute") && i["quoted_message_id"] == nil && strings.TrimSpace(message) != "", 422, "ordinary chat required")
+		edits = parseCanvasBatch(raw)
+		j.options["canvas_states"] = mustJSON(edits)
 	}
 	receipt := intentReceipt{user: p.UserID, bot: bot, scope: "chat", key: clientMessageID, fingerprint: chatIntentHash(message, intent, attachmentIDs, j.options, localFiles)}
 	if len(localFiles) > 0 {
@@ -197,6 +203,17 @@ func (a *app) plainChat(w http.ResponseWriter, r *http.Request) {
 			j.options["owner_workbench"] = mustJSON(true)
 		} else {
 			require(!i.yes("execute"), 403, "owner workbench conversation required")
+		}
+		if len(edits) != 0 {
+			require(workbench, 403, "owner workbench conversation required")
+			acks := make([]canvasAck, len(edits))
+			states := make([]input, len(edits))
+			for n, edit := range edits {
+				acks[n] = a.applyCanvas(ctx, t, p, j.session, edit)
+				states[n] = input{"message_id": jsonString(edit.Message), "version": mustJSON(edit.Version), "state": edit.State}
+			}
+			j.options["canvas_ack"] = mustJSON(acks)
+			j.options["canvas_states"] = mustJSON(states)
 		}
 		queued = delivery == "queue" && (active || explicitQueue || exists(ctx, t, "SELECT FROM session_messages m WHERE session_id=$1 AND "+foregroundRunnable, j.session))
 		selected := a.bindChatAttachments(ctx, t, p, bot, j.session, j.messageID, attachmentIDs)

@@ -34,7 +34,8 @@ type resourceFile struct {
 	MIME string `json:"mime_type"`
 }
 type artifactVersion struct {
-	Version int `json:"version"`
+	Version int         `json:"version"`
+	Canvas  *canvasSpec `json:"canvas,omitempty"`
 	resourceFile
 }
 type resourceItem struct {
@@ -104,7 +105,17 @@ func (a *app) createResource(ctx context.Context, c callContext, tool string, i 
 		}
 		return false
 	}
-	result := func() map[string]any { return map[string]any{"message_id": rec.Card.ID, "rev": rec.Card.Rev} }
+	result := func() map[string]any {
+		out := map[string]any{"message_id": rec.Card.ID, "rev": rec.Card.Rev}
+		if rec.Card.Kind == "files" {
+			ids := make([]string, len(rec.Card.Items))
+			for i, item := range rec.Card.Items {
+				ids[i] = item.ID
+			}
+			out["item_ids"] = ids
+		}
+		return out
+	}
 	if tool == "publish_artifact" {
 		rec.Card.Kind = "artifact"
 	} else {
@@ -136,7 +147,14 @@ func (a *app) createResource(ctx context.Context, c callContext, tool string, i 
 			require(protocol.ValidUploadName(name) && !strings.HasPrefix(name, ".") && !strings.Contains(name, ":") && types[ext] == i.str("mime_type") && !strings.ContainsRune(body, 0), 400, "invalid artifact")
 			require(len(body) <= 64<<10 && len(rec.Card.Versions) < 50, 413, "TOO_LARGE: artifact limit")
 
-			rec.Card.Versions = append(rec.Card.Versions, artifactVersion{len(rec.Card.Versions) + 1, resourceFile{name, int64(len(body)), i.str("mime_type")}})
+			if update {
+				rec.Card.Versions[len(rec.Card.Versions)-1].Canvas = nil
+			}
+			v := artifactVersion{Version: len(rec.Card.Versions) + 1, resourceFile: resourceFile{name, int64(len(body)), i.str("mime_type")}}
+			if v.MIME == "text/html" && i["canvas"] != nil {
+				v.Canvas = canvasDeclaration(ctx, t, c.Actor, rec.Session, body, i["canvas"])
+			}
+			rec.Card.Versions = append(rec.Card.Versions, v)
 		} else {
 			for n, item := range rec.Card.Items {
 				a.checkSourceText(ctx, t, user, item.Name)
@@ -288,14 +306,20 @@ func (a *app) messageResource(w http.ResponseWriter, r *http.Request) {
 }
 
 func resourceHeaders(w http.ResponseWriter, file resourceFile) {
+	resourceSecurity(w.Header())
 	h := w.Header()
-	h.Set("Cache-Control", "private, no-store")
-	h.Set("X-Content-Type-Options", "nosniff")
-	h.Set("Content-Security-Policy", "default-src 'none'; sandbox; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 	h.Set("Content-Type", "application/octet-stream")
 	h.Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": file.Name}))
 	h.Set("Content-Length", strconv.FormatInt(file.Size, 10))
 	w.WriteHeader(200)
+}
+
+func resourceSecurity(h http.Header) {
+	h.Set("Cache-Control", "private, no-store")
+	h.Set("Cross-Origin-Resource-Policy", "same-origin")
+	h.Set("Referrer-Policy", "no-referrer")
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Content-Security-Policy", "default-src 'none'; sandbox; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 }
 
 func (a *app) checkResource(ctx context.Context, p actor, rec *resourceRecord, idx int) *nodeConn {

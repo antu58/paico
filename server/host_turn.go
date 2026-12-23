@@ -193,6 +193,9 @@ func (a *app) startHost(j *foregroundJob) {
    AND NOT(s.builtin AND (s.name='project-bootstrap' OR s.name='device-onboarding' AND NOT $3)) ORDER BY s.id`, p.UserID, j.bot, data.Origin == originBusinessEvent)
 		}
 		if pass.direct {
+			if states := j.options["canvas_states"]; states != nil {
+				payload["untrusted_canvas_states"] = mask.json(states)
+			}
 			raw := many(ctx, t, `SELECT role,content FROM (
  SELECT m.role,m.content,m.created_at,m.id FROM session_messages m
  JOIN session_messages origin ON origin.session_id=m.session_id AND origin.id=coalesce(m.reply_to_message_id,m.id)

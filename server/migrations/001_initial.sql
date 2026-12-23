@@ -335,6 +335,23 @@ CREATE TABLE artifact_versions (
     PRIMARY KEY (user_id,message_id,version)
 );
 
+CREATE TABLE canvas_edits (
+    user_id text NOT NULL,
+    session_id text NOT NULL,
+    message_id text NOT NULL,
+    version integer NOT NULL,
+    edit_id text NOT NULL CHECK (octet_length(edit_id) BETWEEN 1 AND 128),
+    state_rev bigint NOT NULL CHECK (state_rev > 0),
+    state text NOT NULL CHECK (octet_length(state) BETWEEN 2 AND 4096),
+    saved_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    delivered boolean NOT NULL DEFAULT false,
+    PRIMARY KEY (user_id,message_id,version,state_rev),
+    UNIQUE (user_id,message_id,version,edit_id),
+    FOREIGN KEY (user_id,message_id,version) REFERENCES artifact_versions ON DELETE CASCADE,
+    FOREIGN KEY (session_id,message_id) REFERENCES session_messages(session_id,id) ON DELETE CASCADE
+);
+CREATE INDEX canvas_delivered ON canvas_edits(user_id,message_id,version,state_rev) WHERE delivered;
+
 -- One durable handoff. Protocol-specific state flows INTO cards only.
 CREATE TABLE task_cards (
     user_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,

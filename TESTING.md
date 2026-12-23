@@ -119,6 +119,7 @@ go test -race -count=1 ./packages/host ./node-runner -run '^Test(Host.*|ServerEn
 | Apple #652 键盘下翻历史后发送 | `-only-testing:PaiCoUITests/PaiCoUITests/test652SendFromHistoryWithKeyboard`：iPhone 竖屏、iPad 横屏打开软键盘，连发后拖回历史再发送，检查消息区连续截图和流尾可见性。 |
 | 长历史会话切换 | Apple `PaiCoTests/PaiCoTests/testVisibleConversationDoesNotRepublishUnchangedState`、`PaiCoUITests/PaiCoUITests/testGrowingTranscriptStaysVisibleWithKeyboardAndDoesNotPullHistoryDown`、`PaiCoUITests/GlobalSearchUITests/testJumpToMessageInMiddleOfHistory`；Web / 桌面 `npm --prefix apps/web test -- src/components/components.test.tsx -t 'chat Markdown'`；Android `ChatReplyUiTest#sessionAndAccount`。20 会话、4 标签、每会话 80 条混合消息，分列首切与往返的主线程 CPU、行构建和解析次数；另验草稿、引用、未读和吸底。 |
 | 消息引用与待答 | [契约](server/README.md#消息引用与待答) · [四端单动作](tests/ui/README.md#消息引用与待答) · 隔离 PostgreSQL `go test -count=1 -v ./server -run '^Test(Quoted.*\|WorkerDecisionConversationLifecycle\|MessageResourceIntegration)$'` · [Q-4 与授权 dev reply](tests/api/README.md#dev-定向问答) |
+| [画布 v1](packages/protocol/message-resources.md#画布-v1) | 独占 PostgreSQL 16 和 Redis：`go test -race -count=1 -v ./packages/canvas ./packages/host ./server -run '^Test(Canvas.*\|ContractMatchesHandlers)$'`。验证静态像素、越权、版本冲突、PUT 与 chat 交错、原键查证、交付水位和冻结输入。Node 24：`node --test --test-name-pattern=canvas runtime/bot-runtime/host.test.mjs`；边缘隔离：`python3 tests/security/gateway/verify-nginx.py`。 |
 | 消息资源 | [文件、传输与作品契约](packages/protocol/message-resources.md) · [隔离服务回归](server/README.md#消息资源) · [四端单动作与本机联调](tests/ui/README.md#消息资源) |
 
 ### E2E、恢复与专项

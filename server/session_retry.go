@@ -24,7 +24,7 @@ func (a *app) retryChatSession(w http.ResponseWriter, r *http.Request) {
 	messageID := safeID(readInput(w, r).str("message_id"))
 	turn := id()
 	var bot, message, replyID, reply, thinking string
-	var source, localFiles []byte
+	var source, localFiles, canvasStates []byte
 	metadata := make([]attachmentMetadata, 0)
 	bot = a.chatSessionBot(ctx, a.db, p, key)
 	j := &foregroundJob{p: p, session: key, bot: bot, turn: turn}
@@ -45,10 +45,10 @@ func (a *app) retryChatSession(w http.ResponseWriter, r *http.Request) {
 		// Keep the last consumed attempt key for replay, but never start the
 		// next attempt in response to a delayed click on an older failure.
 		requested := messageID
-		must(t.QueryRowContext(ctx, `SELECT id,content,status,turn_id,attachment_count,webhook_origin,queue_input->'source',queue_input->'local_files',NOT (`+foregroundOwned+`)
+		must(t.QueryRowContext(ctx, `SELECT id,content,status,turn_id,attachment_count,webhook_origin,queue_input->'source',queue_input->'local_files',queue_input->'canvas_states',NOT (`+foregroundOwned+`)
             FROM session_messages m WHERE session_id=$1 AND role='user'
  AND (`+retrySource+`) FOR UPDATE`, key, requested).
-			Scan(&messageID, &message, &messageStatus, &oldTurn, &expectedAttachments, &webhookOrigin, &source, &localFiles, &collaborationOrigin))
+			Scan(&messageID, &message, &messageStatus, &oldTurn, &expectedAttachments, &webhookOrigin, &source, &localFiles, &canvasStates, &collaborationOrigin))
 		require(!exists(ctx, t, "SELECT 1 FROM task_cards WHERE user_id=$1 AND target_session_id=$2 AND id=$3", p.UserID, key, messageID), 409, "回执正在排队重试")
 		require(!webhookOrigin, 409, "入站 Webhook 请从接入入口测试或由外部系统重发；如需执行任务，请在会话中明确提出")
 		rows, err := t.QueryContext(ctx, `SELECT `+attachmentColumns+` FROM session_attachments WHERE user_id=$1 AND session_id=$2 AND bot_id=$3 AND message_id=$4 ORDER BY created_at,id`, p.UserID, key, bot, messageID)
@@ -88,7 +88,7 @@ func (a *app) retryChatSession(w http.ResponseWriter, r *http.Request) {
 		}
 		j.message = message
 		j.expectedAttachments = expectedAttachments
-		j.options = input{"local_files": localFiles}
+		j.options = input{"local_files": localFiles, "canvas_states": canvasStates}
 		a.activateHost(ctx, t, j)
 		exec(ctx, t, `DELETE FROM session_messages WHERE session_id=$1 AND queue_input->>'failed_source'=$2 AND role='assistant' AND status='failed'`, key, messageID)
 		changed(ctx, t, `UPDATE session_messages SET status='sent',turn_id=$2,error='',queue_input=queue_input||jsonb_build_object('host_connection_id',$4::text,'host_epoch',$5::bigint,'retried_anchor',$6::text) WHERE id=$1 AND session_id=$3 AND status IN ('sent','failed')`, messageID, turn, key, j.host.frame.ConnectionID, j.host.frame.HostEpoch, requested)
