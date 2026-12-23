@@ -2206,7 +2206,7 @@ struct Workspace: Equatable {
         var w = Workspace()
         w.account = .init(subject: "preview", user_id: "preview", name: t("离线预览", "Offline preview"), email: "preview@example.test")
         w.profile = UserProfile(user_id: "preview")
-        let bot = Bot(id: "preview-bot", name: "艾拉", kind: .secretary, avatar: SoftAvatarCatalog.ellaID, summary: t("整理日程与行动事项", "Organize schedules and action items"))
+        let bot = Bot(id: "preview-bot", name: t("艾拉", "Ella"), kind: .secretary, avatar: SoftAvatarCatalog.ellaID, summary: t("整理日程与行动事项", "Organize schedules and action items"))
         w.bots = [bot,
                   Bot(id: "preview-manager", name: t("交付助手", "Delivery assistant"), kind: .member, avatar: "mascot:starling", summary: t("协调交付与进度", "Coordinate delivery and progress")),
                   Bot(id: "preview-member", name: t("开发助手", "Developer"), kind: .member, avatar: "mascot:cat", summary: t("实现需求与维护代码", "Implement features and maintain code")),
