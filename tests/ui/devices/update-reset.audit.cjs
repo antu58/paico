@@ -53,6 +53,8 @@ async function prepare({lang,desktop,managed,countOnly}) {
   const probe = node.agent_probes.find(p=>p.engine==="codex");
   probe.version = "2.7.4";
   if (managed) Object.assign(probe,{managed:true,status:"update_available",latest_version:"2.8.0"});
+  const {fixtureHosts} = await import("/src/hostFixture.ts");
+  api.hosts = fixtureHosts(state);
   localStorage.setItem(key,JSON.stringify(state));
 
   const {subscribe,resetCredits,consumeResetCredit,triggerNodeUpdate} = api;
