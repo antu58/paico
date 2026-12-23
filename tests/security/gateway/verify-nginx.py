@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Exercise real Nginx path and port behavior with isolated loopback fixtures.
 
-Only uses an existing local nginx:1.27.2-alpine image, no deployments or
+Builds the Web image and uses a local nginx:1.27.2-alpine edge; no deployments or
 external upstreams. Verifies both edge configurations and the static server.
 """
 import http.client
@@ -16,6 +16,7 @@ import uuid
 DEPLOY = Path(__file__).resolve().parents[3] / "deploy"
 sys.path.insert(0, str(DEPLOY / "dev"))
 from public_config import render_edge
+from web_image import FIRST, PNG, extract_site
 
 NOT_FOUND = (DEPLOY.parent / "apps/web/public/404.html").read_bytes()
 RIVER = {p.name: p.read_bytes() for p in (DEPLOY.parent / "apps/web/public/river").glob("*.svg")}
@@ -53,6 +54,8 @@ def request(port_number, host, path, method="GET", tls=False, role="guest", acce
         response = conn.getresponse()
         assert "/" not in response.getheader("Server", "")
         body = response.read()
+        if path == FIRST:
+            assert response.getheader("Content-Type") == "image/png"
         if body == b"canvas":
             assert not response.getheader("Set-Cookie")
             assert response.getheader("Content-Security-Policy") == "default-src 'none'; sandbox"
@@ -66,17 +69,18 @@ def request(port_number, host, path, method="GET", tls=False, role="guest", acce
         conn.close()
 
 
-def check_paths(port_number, host, tls):
+def check_paths(port_number, host, tls, index):
     for path in ("/", "/callback", "/skiff/callback"):
-        assert request(port_number, host, path, tls=tls)[:3] == (200, None, b"workbench fixture")
+        assert request(port_number, host, path, tls=tls)[:3] == (200, None, index)
     for path in ("/skiff", "/skiff/"):
         assert request(port_number, host, path + "?x=1", tls=tls)[:2] == (308, "/?x=1")
     assert request(port_number, host, "/jelly-avatar/editor.html", tls=tls)[:3] == (200, None, EDITOR)
+    assert request(port_number, host, FIRST, tls=tls)[:3] == (200, None, PNG)
     assert len(RIVER) == 10
     for name, svg in RIVER.items():
         assert request(port_number, host, "/river/" + name, tls=tls)[:3] == (200, None, svg), name
     for path in ("/nonexistent", "/404.html", "/assets/missing.js", "/_internal/ops-auth",
-                 "/download", "/internal/", "/river/other.svg", "/river/call-light.svg/", "/jelly-avatar/", "/jelly-avatar/other.html", "/jelly-avatar/editor.html/"):
+                 "/download", "/internal/", "/river/other.svg", "/river/call-light.svg/", "/jelly-avatar/", "/jelly-avatar/other.html", "/jelly-avatar/other.png", "/jelly-avatar/editor.html/"):
         assert request(port_number, host, path, tls=tls) == MISSING, path
     for path in ("/nonexistent", "/operations"):
         assert request(port_number, host, path, method="HEAD", tls=tls) == (404, None, b"", "no-store")
@@ -100,31 +104,20 @@ def check_paths(port_number, host, tls):
         assert request(port_number, host, prefix + "/missing.js", tls=tls, role="admin")[0] == 404
     for path in ("/_internal/ops-auth", "/internal/admin-session", "/identity-api/internal/admin-session"):
         assert request(port_number, host, path, tls=tls, role="admin")[0] == 404
-    assert request(port_number, host, "/operations/", tls=tls, role="admin")[:3] == (200, None, b"workbench fixture")
+    assert request(port_number, host, "/operations/", tls=tls, role="admin")[:3] == (200, None, index)
     assert request(port_number, host, "/assets/a.js", tls=tls)[2:] == (
         b"export {};", "public, max-age=31536000, immutable")
-    assert request(port_number, host, "/login/?login_challenge=fixture", tls=tls)[2:] == (b"workbench fixture", "no-store")
+    assert request(port_number, host, "/login/?login_challenge=fixture", tls=tls)[2:] == (index, "no-store")
     assert request(port_number, host, "/account/", tls=tls)[:2] == (302, "/#account")
     for api in ("/login", "/login/codes", "/admin/users", "/push/v1/admin/apps", "/api/me",
                 "/ws/", "/file/", "/v1/", "/identity-api/api/me", "/__gateway/readyz"):
         assert request(port_number, host, api, method="POST", tls=tls)[2] == b"identity fixture"
 
 
-def verify(directory, dev, extra=False):
+def verify(directory, dev, site, extra=False):
     public_host = HOST + ":8443" if extra else HOST
     directory.mkdir()
-    static = directory / "html"
-    (static / "assets").mkdir(parents=True)
-    (static / "404.html").write_bytes(NOT_FOUND)
-    (static / "index.html").write_text("workbench fixture")
-    (static / "assets/a.js").write_text("export {};")
-    (static / "jelly-avatar").mkdir()
-    (static / "jelly-avatar/editor.html").write_bytes(EDITOR)
-    (static / "jelly-avatar/other.html").write_text("not public")
-    (static / "river").mkdir()
-    for name, svg in RIVER.items():
-        (static / "river" / name).write_bytes(svg)
-    (static / "river/other.svg").write_text("not public")
+    index = (site / "index.html").read_bytes()
     tls = directory / "tls"
     tls.mkdir()
     subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
@@ -141,11 +134,11 @@ def verify(directory, dev, extra=False):
     }.items():
         config = config.replace(upstream, fixture)
     identity = (DEPLOY / "dev/web-nginx.conf").read_text().split("\n", 1)[1]
-    identity = identity.replace("listen 80;", "listen 8180;")
+    identity = identity.replace("listen 80;", "listen 8180; include /etc/nginx/mime.types;")
     config = config.rstrip().rsplit("}", 1)[0] + f"""
     {identity}
     server {{ listen 8181; access_log off;
-        location ~ ^/(?:nonexistent|api/missing|extra-demo/|download$|river/|jelly-avatar/|(?:identity-api/)?internal/) {{
+        location ~ ^/(?:nonexistent|api/missing|extra-demo/|download$|river/|(?:identity-api/)?internal/) {{
             default_type application/json;
             return 404 "{{}}";
         }}
@@ -175,7 +168,7 @@ def verify(directory, dev, extra=False):
         run += ["-p", f"127.0.0.1::{inner}"]
     run += ["-v", str(directory / "nginx.conf") + ":/etc/nginx/nginx.conf:ro",
             "-v", str(tls) + ":/etc/nginx/tls:ro",
-            "-v", str(directory / "html") + ":/usr/share/nginx/html:ro", IMAGE]
+            "-v", str(site) + ":/usr/share/nginx/html:ro", IMAGE]
     try:
         command(*run)
         command("docker", "exec", container, "nginx", "-t")
@@ -188,14 +181,14 @@ def verify(directory, dev, extra=False):
                 if attempt == 49:
                     raise
                 time.sleep(.1)
-        assert request(port(container, 8180), public_host, "/operations/")[2] == b"workbench fixture"
+        assert request(port(container, 8180), public_host, "/operations/")[2] == index
         for inner in inner_ports[:-1]:
             edge_port = port(container, inner)
             host = public_host if dev else "127.0.0.1:28130"
-            check_paths(edge_port, host, dev)
+            check_paths(edge_port, host, dev, index)
             assert request(edge_port, host, "/oauth2/browser-session", method="POST", tls=dev)[2] == b"identity fixture"
             if dev:
-                assert request(edge_port, host, "/", tls=True)[2] == b"workbench fixture"
+                assert request(edge_port, host, "/", tls=True)[2] == index
                 assert request(edge_port, "unknown.example.com", "/skiff/", tls=True) == MISSING
                 assert request(edge_port, host, "/extra-demo/", tls=True)[0] == 404
                 if extra:
@@ -214,13 +207,19 @@ def verify(directory, dev, extra=False):
                     assert request(edge_port, "extra.example.com", "/extra-demo/", tls=True)[0] == 404
         logs = subprocess.check_output(["docker", "logs", container], stderr=subprocess.STDOUT)
         assert b"private-session-fixture" not in logs and b"private-directory-fixture" not in logs
-        print("PASS:", public_host if dev else "local edge", "+ static server")
+        print("PASS:", public_host if dev else "local edge", "+ static server, first-pai.png 200 image/png, sibling 404")
     finally:
         subprocess.run(["docker", "rm", "-f", container], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="skiff-operations-nginx-") as temp:
-        verify(Path(temp) / "dev", True)
-        verify(Path(temp) / "extra", True, extra=True)
-        verify(Path(temp) / "local", False)
+        site = Path(temp) / "site"
+        extract_site(site, "deploy/dev/web.Dockerfile")
+        (site / "assets/a.js").write_text("export {};")
+        (site / "jelly-avatar/other.png").write_text("not public")
+        (site / "jelly-avatar/other.html").write_text("not public")
+        (site / "river/other.svg").write_text("not public")
+        verify(Path(temp) / "dev", True, site)
+        verify(Path(temp) / "extra", True, site, extra=True)
+        verify(Path(temp) / "local", False, site)
