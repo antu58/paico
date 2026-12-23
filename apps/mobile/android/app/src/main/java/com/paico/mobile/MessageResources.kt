@@ -11,7 +11,7 @@ data class ResourceItem(
     val name: String, val size_bytes: Long, val mime_type: String,
     val id: String = "", val node_id: String = "", val device_name: String = "",
     val status: String = "", val bytes_done: Long = 0, val error_code: String = "",
-    val retryable: Boolean = false, val version: Long = 0
+    val retryable: Boolean = false, val version: Long = 0, val canvas: JsonObject? = null
 ) {
     val mayRetry get() = retryable && status in setOf("failed", "canceled") &&
         error_code !in setOf("SOURCE_RETAINED", "DELIVERY_UNKNOWN")
@@ -51,7 +51,10 @@ data class MessageResource(
     }
 
     fun wire() = gson.toJsonTree(this).asJsonObject.apply {
-        rows("items").forEach { it.remove(if (kind == "artifact") "id" else "version") }
+        rows("items").forEach {
+            it.remove(if (kind == "artifact") "id" else "version")
+            if (it.get("canvas")?.isJsonNull == true) it.remove("canvas")
+        }
         if (kind == "artifact") add("versions", remove("items"))
     }
 
@@ -86,7 +89,8 @@ data class MessageResource(
                 val size = it.number("size_bytes")
                 require(!it.has(if (artifact) "id" else "version") && it.getAsJsonPrimitive("mime_type").isString)
                 val mime = it.string("mime_type")
-                if (artifact) ResourceItem(name, size, mime, version = it.number("version").also { v -> require(v > 0) })
+                if (artifact) ResourceItem(name, size, mime, version = it.number("version").also { v -> require(v > 0) },
+                    canvas = it.obj("canvas")?.takeIf { marker -> canvasMode(marker) != null })
                 else {
                     val node = it.string("node_id")
                     val source = it.string("device_name")

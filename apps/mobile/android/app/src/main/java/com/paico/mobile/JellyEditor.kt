@@ -37,7 +37,6 @@ internal fun FirstAvatar(model: AppModel, client: HostClient, enabled: Boolean) 
 internal fun MemberAvatarEditor(model: AppModel, member: Bot, onDraft: ((String) -> Unit)? = null, close: () -> Unit) {
     val owner = remember { model.activeRepository }
     val baseline = remember { member }
-    var presets by remember { mutableStateOf(false) }
     var submitted by remember { mutableStateOf<Long?>(null) }
 
     fun save(avatar: String) {
@@ -47,24 +46,20 @@ internal fun MemberAvatarEditor(model: AppModel, member: Bot, onDraft: ((String)
             model.saveBot(baseline.copy(avatar = avatar), baseline)
         }
     }
-    if (presets) {
-        MemberAvatarPicker(model, baseline, close, ::save)
-        return
-    }
 
     val context = LocalContext.current
     val web = remember { runCatching { WebView(context) }.getOrNull() }
     var ready by remember { mutableStateOf(false) }
-    fun fallback() {
-        if (submitted == null && !presets && owner === model.activeRepository) {
-            presets = true
-            model.showOperationToast("无法加载 3D 编辑器，请选择内置头像。", "3D editor unavailable. Choose a preset.", error = true)
+    fun unavailable() {
+        if (submitted == null && owner === model.activeRepository) {
+            close()
+            model.showOperationToast("暂时无法拍照，请重试。", "Camera unavailable. Try again.", error = true)
         }
     }
     LaunchedEffect(ready) {
         if (!ready) {
             if (web != null) delay(15000)
-            fallback()
+            unavailable()
         }
     }
     val completion = model.completionFor(submitted)
@@ -94,11 +89,10 @@ internal fun MemberAvatarEditor(model: AppModel, member: Bot, onDraft: ((String)
                         web.layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
                         web.setBackgroundColor(background)
                         web.loadEditor(initial, model.t("zh", "en"), baseline.protected, theme) { type, avatar ->
-                            if (submitted != null || presets || owner !== model.activeRepository) return@loadEditor
+                            if (submitted != null || owner !== model.activeRepository) return@loadEditor
                             when (type) {
                                 "ready" -> ready = true
                                 "cancel" -> close()
-                                "presets" -> presets = true
                                 "save" -> {
                                     if (!ready || model.busy || jellyPhoto(avatar, baseline.protected) == null) {
                                         web.evaluateJavascript("window.ellaResult(false)", null)
@@ -109,7 +103,7 @@ internal fun MemberAvatarEditor(model: AppModel, member: Bot, onDraft: ((String)
                                     save(avatar)
                                     if (model.actionId != prior) submitted = model.actionId else close()
                                 }
-                                "error" -> fallback()
+                                "error" -> unavailable()
                             }
                         }
                         web
@@ -151,7 +145,7 @@ private fun WebView.loadEditor(avatar: String, lang: String, ella: Boolean, them
         }
         override fun onPageFinished(view: WebView, url: String) {
             if (url == EDITOR_URL && view.isAttachedToWindow) {
-                view.evaluateJavascript("document.documentElement.dataset.theme='$theme';window.ellaOpen(${gson.toJson(avatar)},'$lang',$ella,true)", null)
+                view.evaluateJavascript("document.documentElement.dataset.theme='$theme';window.ellaOpen(${gson.toJson(avatar)},'$lang',$ella)", null)
             }
         }
         override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {

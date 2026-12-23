@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { cleanClientError } from "./clientErrors";
 
+it("explains agent startup failures for both the code and legacy message", () => {
+  for (const error of [{code:"CLI_NOT_FOUND"}, "智能体未安装或无法启动，请检查设备"]) {
+    expect(cleanClientError(error, "zh")).toBe("智能体无法启动，请在设备上检查是否已启用。");
+    expect(cleanClientError(error, "en")).toBe("The agent couldn’t start. Check that it’s enabled on the device.");
+  }
+});
+
 describe("device rename errors", () => {
   it("explains invalid aliases in both languages", () => {
     const error = new Error("invalid device alias: maximum 60 characters");

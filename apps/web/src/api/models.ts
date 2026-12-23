@@ -141,6 +141,8 @@ export type HandoffCard = {
 export type Quote = {message_id:string; role?:"user"|"assistant"; content?:string};
 export type ReplyTarget = {id:string; kind:"message"|"question"; version?:number | null};
 export type Message = {
+  canvas_ack?: unknown;
+  attachment_count?: number;
   reply_kind?: ReplyTarget["kind"] | null;
   quote?: Quote | null;
   resource_card?: import("./messageResources").ResourceCard;
@@ -462,6 +464,7 @@ export type SendMessage = ({
 } | {
   session_id?: never; bot_id: string; new_session_id: string; client_message_id: string;
 }) & {
+  canvas?: import("./canvasState").FrozenCanvas;
   reply?: ReplyTarget;
   content: string;
   agent_id: string;
@@ -473,8 +476,10 @@ export type SendMessage = ({
   delivery?: "queue" | "interrupt" | "enqueue";
   onAccepted?: (message: Message, session: Session) => void;
 };
-export type WorkspaceSyncOptions = { admission?: { session: Session; key: string; quote?: string }; signal?: AbortSignal; domains?: string[]; sessionIds?: string[]; history?: { id: string; before?: string; through?: string } };
+export type WorkspaceSyncOptions = { admission?: { session: Session; key: string; quote?: string; onCanvasReceipt?: (message:Message)=>void }; signal?: AbortSignal; domains?: string[]; sessionIds?: string[]; history?: { id: string; before?: string; through?: string } };
 export type ActiveChatStream = { session_id: string; bot_id: string; turn_id: string; seq: number; text: string };
+export type RunnerStartup = "pending" | "ready" | "failed";
+
 export interface SkiffApi extends MemberConnectorApi, DeviceToolsApi {
   readHostMemory?: import("./hostMemory").ReadHostMemory;
   hostCommands?: ReturnType<typeof import("./hostCommands").hostCommands>;
@@ -499,7 +504,9 @@ export interface SkiffApi extends MemberConnectorApi, DeviceToolsApi {
   reopenProjectTask(taskId:string, summary?:string, version?:number):Promise<Workspace>;
   listProjectActiveTasks(id: string, signal?: AbortSignal): Promise<ProjectActiveTask[]>;
   activeStreams?(signal?: AbortSignal): Promise<ActiveChatStream[]>;
-  retryLocalRunner?(): Promise<void>;
+  localRunnerStatus?(): RunnerStartup | undefined;
+  observeLocalRunner?(notify:()=>void): ()=>void;
+  retryLocalRunner?(): Promise<boolean>;
   listRecommendedSkills(): Promise<RecommendedSkill[]>;
   getRecommendedSkill(id: string): Promise<RecommendedSkill>;
   installRecommendedSkill(id: string): Promise<Skill>;
@@ -522,6 +529,7 @@ export interface SkiffApi extends MemberConnectorApi, DeviceToolsApi {
   uploadAttachment(file: File, context?: AttachmentContext): Promise<Attachment>;
   deleteAttachment(id: string): Promise<void>;
   attachmentContent(id: string, signal?: AbortSignal): Promise<Blob>;
+  canvas?(owner:string,session:string): import("./canvasHost").CanvasClient | undefined;
   resourceClient?(userId: string): import("./resourceRequests").ResourceClient;
   getProfile?(signal?: AbortSignal): Promise<UserProfile>;
   updateRegion?(patch: RegionPatch): Promise<UserProfile>;

@@ -32,7 +32,7 @@ it("keeps the guide on refresh failure, without leaking diagnostics or adding a 
   act(() => root.render(<HostGuide {...options} refresh={refresh} download={download}/>));
   const choices = document.querySelectorAll<HTMLButtonElement>(".host-options button");
   expect(choices).toHaveLength(2);
-  for (const [i, detail] of ["内置工具箱", "终端"].entries()) {
+  for (const [i, detail] of ["打开内置工具箱", "终端"].entries()) {
     act(() => choices[i].click());
     const modal = document.querySelector("dialog")!;
     expect(modal.textContent).toContain(detail);
@@ -109,7 +109,9 @@ it("uses the managed local catalog, resumes on sign-in and only offers an explic
   await draw(false);
   expect(document.body.textContent).not.toMatch(/跳过|工作文件夹|custom/);
   expect(document.querySelector(".host-agent-mark [data-mark=chatgpt]")).not.toBeNull();
-  await click("安装");
+  expect(document.body.textContent).toContain("启用至少一个支持对话的智能体");
+  expect(button("启用").title).toBe("启用 Codex");
+  await click("启用");
   expect(install).toHaveBeenCalledWith("test","codex","install");
   act(() => root.render(null));
   await draw(true);
@@ -123,7 +125,7 @@ it("keeps a neutral visual slot for a managed engine without a local mark",async
   const node:Node={node_id:"test",name:"Mac",agents:[],type:"device",device_type:"desktop",online:true,local:true,owned:true,supports_agents:true};
   await act(async()=>root.render(<DesktopHostSetup {...options} node={node} user="test" toggle={vi.fn()} refresh={vi.fn()}/>));
   expect(document.querySelector(".host-agent-mark[aria-hidden=true] svg")).not.toBeNull();
-  expect(button("安装").disabled).toBe(false);
+  expect(button("启用").disabled).toBe(false);
 });
 
 let sequence = 0;

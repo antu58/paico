@@ -1,3 +1,5 @@
+import { sha256 } from "@noble/hashes/sha256";
+import { bytesToHex } from "@noble/hashes/utils";
 import { authorizedFetch } from "./auth";
 import { validResourceId, parseResourceCard, type ResourceCard, type ResourceFile, type ResourceVersion } from "./messageResources";
 
@@ -20,7 +22,7 @@ function segment(id: string) {
   return encodeURIComponent(id);
 }
 
-async function read(response: Response, limit: number, signal: AbortSignal) {
+export async function readResourceBytes(response: Response, limit: number, signal: AbortSignal) {
   const reader = response.body?.getReader();
   const chunks: Uint8Array[] = [];
   let size = 0;
@@ -44,7 +46,7 @@ async function read(response: Response, limit: number, signal: AbortSignal) {
   return bytes;
 }
 
-export function createResourceClient(base: string, current: () => boolean) {
+export function createResourceClient(base: string, current: () => boolean, digests?:ReadonlyMap<string,string>) {
   const check = (signal: AbortSignal) => {
     signal.throwIfAborted();
     if (!current()) throw new DOMException("Account changed", "AbortError");
@@ -62,7 +64,7 @@ export function createResourceClient(base: string, current: () => boolean) {
     return response;
   }
   async function json(response: Response, signal: AbortSignal, refreshConflict = false) {
-    const bytes = await read(response, response.ok ? 4 * previewLimit : 65536, signal);
+    const bytes = await readResourceBytes(response, response.ok ? 4 * previewLimit : 65536, signal);
     check(signal);
     let body;
     try { body = JSON.parse(new TextDecoder().decode(bytes)); }
@@ -87,6 +89,7 @@ export function createResourceClient(base: string, current: () => boolean) {
     },
     async bytes(id: string, file: ResourceEntry, signal: AbortSignal) {
       const path = "id" in file ? "/files/" + segment(file.id) : "/versions/" + segment(String(file.version));
+      const hash = "version" in file && digests?.get(id+"/"+file.version);
       const response = await request(id, path, signal);
       if (!response.ok) await json(response, signal);
       const length = response.headers.get("Content-Length");
@@ -94,9 +97,9 @@ export function createResourceClient(base: string, current: () => boolean) {
         await response.body?.cancel();
         throw Error("INTERRUPTED");
       }
-      const bytes = await read(response, file.size_bytes, signal);
+      const bytes = await readResourceBytes(response, file.size_bytes, signal);
       check(signal);
-      if (bytes.length !== file.size_bytes) throw Error("INTERRUPTED");
+      if (bytes.length !== file.size_bytes || hash && bytesToHex(sha256(bytes))!==hash) throw Error("INTERRUPTED");
       return bytes;
     },
   };

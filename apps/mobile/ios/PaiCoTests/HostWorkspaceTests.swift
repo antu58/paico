@@ -524,7 +524,7 @@ extension HostWorkspaceTests {
     @MainActor func testHostErrorMessages() throws {
         let preferences = Preferences(defaults: SkiffStorage(mode: .isolatedFresh).defaults)
         preferences.language = .zh
-        XCTAssertEqual(preferences.cliHint("CLI_NOT_FOUND"), "智能体无法启动，请在设备上检查安装情况。")
+        XCTAssertEqual(preferences.cliHint("CLI_NOT_FOUND"), "智能体无法启动，请在设备上检查是否已启用。")
         XCTAssertEqual(preferences.message(SkiffError.http(413, "CLOUD_STORAGE_QUOTA_EXCEEDED")),
                        "存储空间不足，请腾出空间后重试。")
     }

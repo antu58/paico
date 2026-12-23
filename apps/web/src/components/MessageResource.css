@@ -37,11 +37,9 @@
 .transfer-resource progress { display: block; width: 100%; height: 4px; margin-top: 4px; accent-color: var(--accent); }
 .resource-actions:not(:empty) { padding: 6px 0 4px; flex-wrap: wrap; }
 .resource-review { overflow-wrap: anywhere; margin-top: 12px; }
-.resource-full, .resource-compact { overflow: auto; background: var(--surface); border-radius: 7px; }
-.resource-compact { max-height: 160px; }
-.resource-full { max-height: 65vh; }
+.resource-compact .preview-surface:not([open]) .preview-body:has(pre) { max-height: 160px; }
+.resource-preview .preview-surface[open] button[aria-expanded] { display: none; }
 .resource-preview pre { padding: 10px; white-space: pre-wrap; font-size: 12px; }
-.resource-preview img { max-width: 100%; margin: auto; }
 @container (max-width: 300px) {
   .resource-row { flex-wrap: wrap; }
   .resource-row > .resource-meta { flex-basis: 100%; }

@@ -20,7 +20,7 @@
  * 单独选 messages/artifact/reconnect 检查断线补同步与乱序旧版，
  * messages/files/switch 检查读取期间切换账号后无旧预览、无错位或重复卡。
  * messages/artifact/download 检查选中的旧版原字节下载，没有自动打开。
- * messages/files/image 检查 PNG 签名解码后只显示静态像素，截图核对预览边界。
+ * messages/files/image 检查 PNG 签名解码、缩放和全屏返回后草稿、焦点与锚点。
  * messages/live/partial 检查本机服务实际部分失败和可重试状态。
  * messages/transfer/outcomes 逐行核对送达、源文件保留、结果未明、设备忙和配额，不可误重发。
  * messages/transfer/copyRetry 检查复制重试直接运行，messages/transfer/conflict 检查 409 后刷新原卡、设备忙提示且不重发。
@@ -153,6 +153,7 @@ function audit(name, spec, action) {
     server.listen(0,"127.0.0.1"); await once(server,"listening");
     const url = "http://127.0.0.1:"+server.address().port;
     let app,context,page,vite,profile;
+    const offlineArgs=["--disable-background-networking","--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost"];
     const tmpdir = process.env.TMPDIR;
     const unexpected = [];
     try {
@@ -160,7 +161,7 @@ function audit(name, spec, action) {
         process.env.TMPDIR=dir;
         profile = resolveDesktopTestUserData();
         app = await _electron.launch({executablePath:require(join(base,"node_modules/electron")),
-          args:[base,"--user-data-dir="+profile.userData,"--use-mock-keychain"],
+          args:[base,...offlineArgs,"--user-data-dir="+profile.userData,"--use-mock-keychain"],
           env:{...process.env,SKIFF_WEB_URL:"",SKIFF_GATEWAY_URL:url,SKIFF_RUNNER_BINARY:join(dir,"no-runner"),TMPDIR:dir}});
         await assertDesktopUserData(app,profile.userData);
         page = await app.firstWindow();
@@ -171,7 +172,7 @@ function audit(name, spec, action) {
         const outDir = process.env.RESOURCE_SITE ? realpathSync(process.env.RESOURCE_SITE) : "dist";
         assert(outDir==="dist" || outDir.startsWith(root+sep));
         vite = await (await import("vite")).preview({build:{outDir},preview:{port:0,host:"127.0.0.1"}});
-        context = await chromium.launchPersistentContext(join(dir,"profile"),{channel:"chrome",headless:true,viewport:{width,height:820},
+        context = await chromium.launchPersistentContext(join(dir,"profile"),{channel:"chrome",args:offlineArgs,headless:true,viewport:{width,height:820},
           serviceWorkers:"block",acceptDownloads:true,downloadsPath:dir});
         page = context.pages()[0];
       }
@@ -358,6 +359,12 @@ audit("artifact/version",artifact,
     assert.equal(await card.locator("pre").innerText(),hostile);
     assert.equal(await card.locator("iframe,script,image,img,object,a").count(),0);
     assert.equal(await page.evaluate(()=>window.escaped),undefined);
+    await card.getByRole("button",{name:/^(全屏|Full screen)$/}).click();
+    const full = card.locator("dialog:modal");
+    assert.equal(await full.locator("pre").innerText(),hostile);
+    assert.equal(await full.locator("iframe,script,image,img,object,a").count(),0);
+    await shot("source-full");
+    await full.getByRole("button",{name:/^(退出全屏|Exit full screen)$/}).click();
     await shot("source");
     await card.locator("select").selectOption("1");
     await card.getByText("old",{exact:true}).waitFor();
@@ -377,13 +384,36 @@ audit("artifact/download",artifact,async ({page,card,app,calls,dir,shot})=>{
 });
 
 audit("files/image",{kind:"files",items:[{...file,id:"png",name:"pixel.png",size_bytes:pixel.length}]},
-  async ({card,shot})=>{
+  async ({page,card,shot,calls})=>{
     await card.locator(".resource-summary").click();
     await card.locator("button:has(.lucide-eye)").click();
     const image = card.locator(".resource-preview img");
     await image.waitFor();
     assert.equal(await image.evaluate(img=>img.naturalWidth),160);
     assert.match(await image.getAttribute("src"),/^data:image\/png;base64,/);
+    const draft = page.locator(".composer textarea");
+    await draft.fill("A draft");
+    await card.locator("button:has(.lucide-plus)").click();
+    const expand = card.getByRole("button",{name:/^(全屏|Full screen)$/});
+    await expand.focus();
+    const chat = page.locator(".chat-scroll");
+    const anchor = await chat.evaluate(e=>e.scrollTop);
+    const node = await image.elementHandle();
+    await expand.press("Enter");
+    const full = card.locator("dialog:modal");
+    await full.waitFor();
+    assert.ok(await full.evaluate(e=>e.clientWidth===innerWidth && e.clientHeight===innerHeight));
+    assert.equal(await image.evaluate(img=>img.style.width),"200%");
+    await full.locator("button:has(.lucide-minus)").click();
+    await shot("image-full");
+    await page.keyboard.press("Escape");
+    await full.waitFor({state:"detached"});
+    assert.ok(await image.evaluate((img,original)=>img===original,node));
+    assert.equal(await image.evaluate(img=>img.style.width),"");
+    assert.ok(await expand.evaluate(e=>e===document.activeElement));
+    assert.equal(await chat.evaluate(e=>e.scrollTop),anchor);
+    assert.equal(await draft.inputValue(),"A draft");
+    assert.deepEqual(calls,[["GET","files/png",""]]);
     await shot("image");
   });
 

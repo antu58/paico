@@ -7,6 +7,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -22,7 +23,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.*
 
 @Composable
-internal fun MessageResourceCard(model: AppModel, session: String, card: MessageResource, body: String?) {
+internal fun MessageResourceCard(model: AppModel, session: String, card: MessageResource, body: String?, message: Message? = null) {
     val context = LocalContext.current
     val request = model.resourceJobs[session to card.id]
     val busy = request != null
@@ -39,7 +40,6 @@ internal fun MessageResourceCard(model: AppModel, session: String, card: Message
         var active by remember(card.rev) { mutableStateOf(card.items.last()) }
         var preview by remember(card.rev) { mutableStateOf<ResourceItem?>(null) }
         var content by remember(card.rev) { mutableStateOf(ResourcePreview()) }
-        var expanded by remember { mutableStateOf(false) }
         val errors = remember(card.rev) { mutableStateMapOf<ResourceItem, Pair<String, String>>() }
         fun inspect(item: ResourceItem) {
             if (preview == item) {
@@ -53,7 +53,6 @@ internal fun MessageResourceCard(model: AppModel, session: String, card: Message
                 try {
                     content = withContext(Dispatchers.IO) { client.preview(card, item) }
                     preview = item
-                    expanded = false
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -139,35 +138,55 @@ internal fun MessageResourceCard(model: AppModel, session: String, card: Message
                 }
                 val error = errors[item] ?: item.error_code.takeIf { it.isNotBlank() }?.let(::resourceError)
                 error?.let { Text(model.t(it.first, it.second), color = linear.danger, style = MaterialTheme.typography.labelMedium) }
+                val host = model.canvasFor(session)
+                var original by remember(host, item) { mutableStateOf(false) }
+                val surface = if (host != null && item == card.items.last() && item.canvas != null &&
+                    message?.canvasEligible == true && !original && preview == null) {
+                    host.mountedSurface(message, item)
+                } else null
                 FlowRow {
-                    LinearTextButton({ inspect(item) }, tap.testTag("preview-${item.id}"), !busy) {
+                    if (surface != null) LinearTextButton({ original = true }, tap) {
+                        Text(model.t("原件", "Original"))
+                    }
+                    if (original && preview == null) LinearTextButton({ original = false }, tap) {
+                        Text(model.t("返回预览", "Back to preview"))
+                    }
+                    if (surface == null) LinearTextButton({ inspect(item) }, tap.testTag("preview-${item.id}"), !busy) {
                         Text(if (preview == item) model.t("关闭预览", "Close preview") else model.t("预览", "Preview"))
                     }
                     LinearTextButton({ download(listOf(item)) }, tap.testTag("download-${item.id}"), !busy) {
                         Text(model.t("下载", "Download"))
                     }
                 }
-                if (preview == item) {
-                    val image = content.bitmap
-                    if (image != null) {
-                        Image(image.asImageBitmap(), item.name, Modifier.fillMaxWidth()
-                            .height(if (expanded) 360.dp else 128.dp).testTag("resource-bitmap"))
-                    } else {
-                        val source = content.text.ifEmpty { model.t("空文件", "Empty file") }
-                        Text(model.t("纯文本预览", "Plain text preview"), color = linear.muted, style = MaterialTheme.typography.labelMedium)
-                        key(item) {
-                            val blocks = remember(source) { resourceTextBlocks(source) }
-                            LazyColumn(Modifier.fillMaxWidth().heightIn(max = if (expanded) 400.dp else 128.dp)
-                                .background(linear.canvas, LinearTokens.md).testTag("resource-source"), contentPadding = PaddingValues(8.dp)) {
-                                items(blocks) { block ->
-                                    Text(block, style = LinearTokens.mono, color = linear.ink,
-                                        fontSize = if (expanded) MaterialTheme.typography.bodyLarge.fontSize else LinearTokens.mono.fontSize)
-                                }
-                            }
+                if (surface != null) CanvasPanel(model, surface, item)
+                if (preview == item) key(item) {
+                    var full by remember { mutableStateOf(false) }
+                    val viewport = rememberImageViewport(session, card.id, item)
+                    val image = content.bitmap?.asImageBitmap()
+                    val source = content.text.ifEmpty { model.t("空文件", "Empty file") }
+                    val blocks = remember(source) { resourceTextBlocks(source) }
+                    val compact = rememberLazyListState()
+                    val expanded = rememberLazyListState()
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(if (image == null) model.t("纯文本预览", "Plain text preview") else model.t("图片", "Image"),
+                            Modifier.weight(1f), color = linear.muted, style = MaterialTheme.typography.labelMedium)
+                        LinearTextButton({ full = true }, tap.testTag("resource-expand")) {
+                            Text(model.t("全屏", "Full screen"))
                         }
                     }
-                    LinearTextButton({ expanded = !expanded }, tap) {
-                        Text(if (expanded) model.t("收起预览", "Collapse preview") else model.t("展开预览", "Expand preview"))
+                    @Composable fun Source(fullscreen: Boolean) {
+                        LazyColumn((if (fullscreen) Modifier.fillMaxSize() else Modifier.fillMaxWidth().heightIn(max = 160.dp)
+                            .background(linear.canvas, LinearTokens.md)).testTag(if (fullscreen) "resource-full-source" else "resource-source"),
+                            state = if (fullscreen) expanded else compact, contentPadding = PaddingValues(8.dp)) {
+                            items(blocks) { block -> Text(block, style = LinearTokens.mono, color = linear.ink) }
+                        }
+                    }
+                    if (image == null) Source(false)
+                    else Image(image, item.name, Modifier.fillMaxWidth().heightIn(min = 48.dp, max = 240.dp)
+                        .testTag("resource-bitmap")
+                        .clickable { full = true })
+                    if (full) ResourceFullscreen(item.filename, model.t("退出全屏", "Exit full screen"), { full = false }) {
+                        if (image == null) Source(true) else ZoomableImage(image, item.name, viewport)
                     }
                 }
             }

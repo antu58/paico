@@ -1,0 +1,325 @@
+package com.paico.mobile
+
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import com.google.gson.JsonObject
+import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import java.util.UUID
+import kotlin.math.roundToInt
+
+// Only presentation metadata crosses activity recreation. The replacement surface needs its own GET.
+internal class CanvasWindow(val key: CanvasKey, val hash: String, val viewport: ImageViewport)
+
+// A host is tied to one authenticated repository, owner and conversation. It never accepts document bytes.
+internal class CanvasHost(parent: CoroutineScope, private val client: CanvasClient,
+                          private val owner: String, val state: CanvasSession,
+                          private val validateWindow: (CanvasKey, String?) -> Unit, val current: () -> Boolean) {
+    private val scope = CoroutineScope(parent.coroutineContext + SupervisorJob(parent.coroutineContext[Job]))
+    private val surfaces = mutableMapOf<String, Surface>()
+    private val slots = Semaphore(2)
+
+    fun acquire(message: Message, item: ResourceItem): Surface {
+        val key = CanvasKey(state.account, state.session, message.id, item.version)
+        val existing = surfaces[message.id]
+        if (existing != null && existing.matches(message, item)) {
+            existing.references++
+            return existing
+        }
+        val surface = Surface(key, message, item)
+        surfaces.put(message.id, surface)?.stop()
+        surface.load()
+        return surface
+    }
+
+    fun detach(surface: Surface) {
+        if (--surface.references == 0 && surfaces[surface.key.message] === surface) {
+            surface.flush()
+            // Keep only the small ledger and its lease while a lazy row is off screen.
+            // An SSE invalidation must still refresh an undelivered edit before the next chat.
+            if (surface.detach()) return
+            surfaces.remove(surface.key.message)
+        }
+    }
+
+    fun invalidate(event: WorkspaceEvent? = null) {
+        if (event == null) surfaces.values.toList().forEach { it.load() }
+        else if (event.payload.str("session_id") == state.session) {
+            val surface = surfaces[event.payload.str("message_id")]
+            if (surface != null && event.payload.str("version").toLongOrNull() == surface.key.version) surface.load()
+        }
+    }
+
+    fun reconcile(messages: List<Message>) {
+        state.keys().forEach { key ->
+            val message = messages.find { it.id == key.message }
+            if (message?.canvasEligible != true || message.resource?.items?.lastOrNull()?.version != key.version) {
+                surfaces[key.message]?.takeIf { it.key == key }?.let { surfaces.remove(key.message)?.stop() }
+                state.revoke(key.message)
+            }
+        }
+    }
+
+    fun close() {
+        scope.cancel()
+        delayed.clear()
+        surfaces.values.forEach { it.stop() }
+        surfaces.clear()
+        state.close()
+    }
+
+    private val delayed = mutableMapOf<CanvasKey, Job>()
+    private fun schedule(key: CanvasKey) {
+        delayed.remove(key)?.cancel()
+        delayed[key] = scope.launch {
+            delay(310)
+            delayed.remove(key)
+            if (!current()) return@launch
+            val edit = state.due(key) ?: return@launch
+            val body = edit.wire().apply { remove("message_id"); remove("version") }
+            try {
+                val ack = client.request(key, body).canvasReceipt(edit)
+                state.saved(edit, ack)
+                if (state.needsSave(key)) schedule(key)
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                if (!state.writing(edit)) return@launch
+                state.saved(edit, null)
+                val surface = surfaces[key.message]
+                when ((e as? ApiFailure)?.status) {
+                    401, 403, 404, 410 -> { state.revoke(key.message); surface?.stop(); validateWindow(key, null) }
+                    409 -> { state.conflict(key); surface?.load() }
+                    else -> surface?.unsaved = true
+                }
+            }
+        }
+    }
+
+    fun drain() {
+        check(current())
+        surfaces.values.forEach { check(it.flush()) }
+    }
+
+    inner class Surface(val key: CanvasKey, private val message: Message, private val item: ResourceItem) {
+        private val mode = requireNotNull(canvasMode(item.canvas))
+        private val row = message.wire().apply { addProperty("session_id", key.session) }
+        private var grant: CanvasGrant? = null
+        private var reading: Job? = null
+        private var expiry: Job? = null
+        private var coalesce: Job? = null
+        private var sequence = 0L
+        var doc by mutableStateOf<CanvasDocument?>(null)
+            private set
+        var selection by mutableStateOf(JsonObject())
+            private set
+        var unsaved by mutableStateOf(false)
+        var conflict by mutableStateOf(false)
+            private set
+
+        var references = 1
+        private val mounted get() = references > 0
+        fun matches(row: Message, resource: ResourceItem) = mounted && row == message && item == resource
+
+        fun detach(): Boolean {
+            if (grant != null && current()) {
+                grant = null
+                doc = null
+                coalesce?.cancel()
+                return true
+            }
+            stop()
+            return false
+        }
+
+        fun stop() {
+            reading?.cancel()
+            expiry?.cancel()
+            coalesce?.cancel()
+            doc = null
+            grant = null
+        }
+
+        fun reload() {
+            state.revoke(key.message)
+            selection = JsonObject()
+            conflict = false
+            unsaved = false
+            load()
+        }
+
+        fun load() {
+            reading?.cancel()
+            if (!current() || surfaces[key.message] !== this || !message.canvasEligible ||
+                message.resource?.items?.last() != item || !key.candidate(row, mode)) return
+            reading = scope.launch {
+                try {
+                    val data = slots.withPermit {
+                        withTimeout(5000) {
+                            val raw = client.request(key)
+                            withContext(Dispatchers.Default) {
+                                raw.canvasDocument(key, owner, item, System.currentTimeMillis(), client.expires)
+                            }
+                        }
+                    }
+                    ensureActive()
+                    if (!current() || surfaces[key.message] !== this@Surface) return@launch
+                    check(data.expires > System.currentTimeMillis() && (doc == null || doc?.hash == data.hash))
+                    val fresh = CanvasGrant(key, this@Surface, UUID.randomUUID().toString(), "core", mode, data.expires)
+                    if (mode == "isolated") {
+                        flush()
+                        val opened = state.open(fresh, 1, row, data.revision, data.state, data.edit)
+                        conflict = state.conflicted(key)
+                        check(opened || conflict)
+                        if (mounted) grant = fresh
+                        state.watermarks(key, data.revision, data.delivered, data.edit, data.at)
+                        selection = checkNotNull(canvasState(checkNotNull(state.restore(key))))
+                        if (!state.needsSave(key)) unsaved = false
+                    } else state.revoke(key.message)
+                    validateWindow(key, data.hash)
+                    if (mounted) doc = data
+                    expiry?.cancel()
+                    expiry = scope.launch {
+                        delay(data.expires - System.currentTimeMillis())
+                        state.revoke(key.message)
+                        validateWindow(key, null)
+                        grant = null
+                        doc = null
+                        if (!mounted) surfaces.remove(key.message, this@Surface)
+                    }
+                } catch (e: CancellationException) {
+                    if (e !is TimeoutCancellationException || !isActive) throw e
+                    validateWindow(key, null)
+                    grant = null
+                    doc = null
+                } catch (e: Exception) {
+                    if (e !is java.io.IOException) state.revoke(key.message)
+                    validateWindow(key, null)
+                    grant = null
+                    doc = null
+                }
+            }
+        }
+
+        // Native input only. Keep the last frame locally even during a fast drag.
+        fun change(block: CanvasBlock, value: Int? = null) {
+            val lease = grant ?: return
+            if (!mounted || conflict || !current() || lease.expires <= System.currentTimeMillis() ||
+                doc?.blocks?.any { it === block } != true || surfaces[key.message] !== this) return
+            val next = when {
+                block.kind == "button" -> block.state ?: return
+                block.kind == "range" && value != null && value in block.min..block.max ->
+                    selection.deepCopy().apply { addProperty(block.key, value) }
+                else -> return
+            }
+            if (next == selection || canvasState(next.toString()) == null) return
+            selection = next
+            if (coalesce?.isActive != true) coalesce = scope.launch { delay(36); flush() }
+        }
+
+        fun flush(): Boolean {
+            val lease = grant ?: return true
+            if (!current() || surfaces[key.message] !== this || lease.expires <= System.currentTimeMillis()) return false
+            if (state.restore(key)?.let(::canvasState) == selection) return true
+            if (!state.change(key, this, lease.instance, lease.origin, ++sequence, true, true, selection.toString())) return false
+            unsaved = false
+            schedule(key)
+            return true
+        }
+    }
+}
+
+// Inline and fullscreen share one verified instance. A short landscape viewport can unmount the row.
+@Composable
+internal fun CanvasHost.mountedSurface(message: Message, item: ResourceItem): CanvasHost.Surface? {
+    var surface by remember(this, message, item) { mutableStateOf<CanvasHost.Surface?>(null) }
+    DisposableEffect(this, message, item) {
+        val held = acquire(message, item)
+        surface = held
+        onDispose { detach(held) }
+    }
+    return surface?.takeIf { it.doc != null }
+}
+
+@Composable
+internal fun CanvasOverlay(model: AppModel, chat: Conversation) {
+    val window = model.canvasWindow?.takeIf { it.key.session == chat.id && it.key.account == model.draftAccountScope } ?: return
+    val host = model.canvasFor(chat.id) ?: return
+    val message = chat.messages.firstOrNull { it.id == window.key.message && it.canvasEligible } ?: return
+    val item = message.resource?.items?.lastOrNull()?.takeIf { it.version == window.key.version && it.canvas != null } ?: return
+    val held = host.mountedSurface(message, item) ?: return
+    val doc = held.doc?.takeIf { it.hash == window.hash } ?: return
+    ResourceFullscreen(item.filename, model.t("退出全屏", "Exit full screen"), { model.canvasWindow = null }) {
+        val single = doc.blocks.singleOrNull()
+        if (single?.bitmap != null) ZoomableImage(single.bitmap.asImageBitmap(), single.text, window.viewport)
+        else CanvasContent(held, Modifier.fillMaxSize())
+    }
+}
+
+// Closed display list. The only events originate in native Button and Slider controls.
+@Composable
+internal fun CanvasPanel(model: AppModel, surface: CanvasHost.Surface, item: ResourceItem) {
+    val doc = surface.doc ?: return
+    val viewport = rememberImageViewport(surface.key, doc.hash)
+    val max = (LocalConfiguration.current.screenHeightDp * .55f).coerceIn(104f, 460f).dp
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(when {
+            surface.conflict -> model.t("作品已在别处修改", "Changed on another device")
+            surface.unsaved -> model.t("更改未保存", "Changes not saved")
+            canvasMode(item.canvas) == "snapshot" -> model.t("网页快照", "Page snapshot")
+            else -> ""
+        }, Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, color = linear.secondary)
+        if (surface.conflict) LinearTextButton(surface::reload) { Text(model.t("载入新版", "Reload")) }
+        LinearTextButton({ model.canvasWindow = CanvasWindow(surface.key, doc.hash, viewport) }, Modifier.heightIn(min = 48.dp).testTag("canvas-expand")) {
+            Text(model.t("全屏", "Full screen"))
+        }
+    }
+    CanvasContent(surface, Modifier.fillMaxWidth().heightIn(max = max))
+}
+
+@Composable
+private fun CanvasContent(surface: CanvasHost.Surface, modifier: Modifier) {
+    val doc = surface.doc ?: return
+    val view = LocalView.current
+    var visible by remember { mutableStateOf(false) }
+    Column(modifier.testTag("canvas-view").onGloballyPositioned { visible = !it.boundsInWindow().isEmpty }
+        .verticalScroll(rememberScrollState()).padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        doc.blocks.forEachIndexed { index, block ->
+            val tag = Modifier.testTag("canvas-block-$index")
+            when (block.kind) {
+                "text", "heading" -> resourceTextBlocks(block.text).forEach {
+                    Text(it, tag, color = linear.ink, style = if (block.kind == "heading")
+                        MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyMedium)
+                }
+                "image" -> Image(block.bitmap!!.asImageBitmap(), block.text, tag.fillMaxWidth().heightIn(max = 1024.dp).aspectRatio(
+                    block.bitmap.width.toFloat() / block.bitmap.height))
+                "button" -> LinearSecondaryButton({
+                    if (visible && view.isShown && view.hasWindowFocus()) surface.change(block)
+                }, tag.heightIn(min = 48.dp), !surface.conflict) {
+                    Text((if (surface.selection == block.state) "✓ " else "") + block.text)
+                }
+                "range" -> {
+                    val position = surface.selection.get(block.key)?.toString()?.toDoubleOrNull()
+                        ?.takeIf { it >= block.min && it <= block.max }?.roundToInt() ?: block.value
+                    Text(block.text + "  " + position, color = linear.ink)
+                    Slider(position.toFloat(), {
+                        if (visible && view.isShown && view.hasWindowFocus()) surface.change(block, it.roundToInt())
+                    }, tag, enabled = !surface.conflict, valueRange = block.min.toFloat()..block.max.toFloat())
+                }
+            }
+        }
+    }
+}

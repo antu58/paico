@@ -300,8 +300,8 @@ class NodeScreenUiTest {
             compose.runOnIdle { model.changeLanguage(lang); model.changeAppearance(theme); model.page = Page.Nodes }
             compose.onNodeWithTag("node-row-demo-no-cli").performScrollTo().performClick()
             compose.onNodeWithTag("device-agents-empty").performScrollTo().assertIsDisplayed()
-            compose.onNodeWithText(if (en) "No agents installed" else "未安装智能体").assertIsDisplayed()
-            compose.onNodeWithText(if (en) "Tap + to view supported CLI tools" else "点按 + 查看可用的命令行工具").assertIsDisplayed()
+            compose.onNodeWithText(if (en) "No agents detected" else "未检测到智能体").assertIsDisplayed()
+            compose.onNodeWithText(if (en) "Tap + to see supported agents" else "点按 + 查看支持的智能体").assertIsDisplayed()
             captureUxScreenshot("desktop-no-cli-${lang.name}-${theme.name}")
             compose.onNodeWithTag("manage-agents").performScrollTo().performClick()
             for ((engine, title) in externalAgents) {

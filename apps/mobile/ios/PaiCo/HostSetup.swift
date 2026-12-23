@@ -82,11 +82,11 @@ struct HostGuide: View {
                         Link(p.text("打开官网下载页", "Open download page"), destination: downloadPage)
                             .frame(minHeight: 44).padding(.leading, 40)
                     }
-                    step(2, p.text("登录同一个派派协作账号，在内置工具箱安装智能体。",
-                                   "Sign in to the same PaiCo account and install an agent from the built-in toolbox."))
+                    step(2, p.text("登录同一个派派协作账号，打开内置工具箱。",
+                                   "Sign in to the same PaiCo account and open the built-in toolbox."))
                 }
-                step(3, p.text("在主机上启用并登录支持对话的智能体，就绪后回来刷新状态。",
-                               "Enable a chat agent and sign in on that computer. When it’s ready, come back here and refresh."))
+                step(3, p.text("启用支持对话的智能体并登录，等它就绪后回来刷新状态。",
+                               "Enable a chat-capable agent and sign in to it. When it’s ready, come back here and refresh."))
                 RefreshHostStatus(refresh: refresh).frame(maxWidth: .infinity)
             }
             .frame(maxWidth: 460).padding(20)

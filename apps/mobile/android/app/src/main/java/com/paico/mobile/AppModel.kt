@@ -54,7 +54,7 @@ internal fun deviceFailureHint(reason: String): Pair<String, String>? = when (re
         "对话智能体暂不可用，请在派派所在的设备上登录并启用支持对话的智能体。" to
             "Chat is unavailable. Sign in to a chat-capable agent on this Pai’s device and enable it."
     "CLI_AUTH_REQUIRED" -> "请在设备上重新登录智能体。" to "Sign in to the agent again on the device."
-    "CLI_NOT_FOUND" -> "请在设备上检查智能体是否已安装。" to "Check that the agent is installed on the device."
+    "CLI_NOT_FOUND" -> "智能体无法启动，请在设备上检查是否已启用。" to "The agent couldn’t start. Check that it’s enabled on the device."
     "HOST_MODEL_UNAVAILABLE", "CLI_MODEL_UNAVAILABLE" ->
         "当前模型不可用，请在派派信息中重新选择对话模型。" to "This model is unavailable. Choose a chat model in Pai details."
     "CLI_QUOTA_EXHAUSTED" -> "当前模型额度不足，请检查智能体账号额度。" to "Check the model quota for your agent account."
@@ -409,7 +409,45 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     internal var sessionShelf by mutableStateOf(SessionShelf())
         private set
     private var newSessionDrafts by mutableStateOf(NewSessionDrafts())
-    private val draftAccountScope get() = "${gateway.canonical}|${workspace.account?.subject.orEmpty()}"
+    private val canvases = mutableStateMapOf<String, CanvasHost>()
+    internal var canvasWindow by mutableStateOf<CanvasWindow?>(null)
+    private fun clearCanvases() {
+        canvasWindow = null
+        canvases.values.forEach { it.close() }
+        canvases.clear()
+    }
+
+    internal fun canvasFor(id: String) = canvases[id]?.takeIf { it.current() }
+
+    private fun prepareCanvas() {
+        val id = viewedConversation
+        val repo = repository ?: return
+        val client = repo.canvas ?: return
+        val account = workspace.account ?: return
+        if (!workspace.canvasEnabled || account.user_id.isBlank() || account.subject.isBlank()) {
+            clearCanvases()
+            return
+        }
+        canvases.keys.toList().filter { it != id && !outbox.has(it) }.forEach { canvases.remove(it)?.close() }
+        canvasWindow?.let { window ->
+            val message = book.sessions.find { it.id == window.key.session }?.messages?.find { it.id == window.key.message }
+            val item = message?.resource?.items?.lastOrNull()
+            if ((id.isNotEmpty() && id != window.key.session) || message?.canvasEligible != true ||
+                item?.version != window.key.version || item.canvas == null) canvasWindow = null
+        }
+        if (id.isBlank() || book.sessions.none { it.id == id }) return
+        if (id !in canvases) {
+            val state = CanvasSession(draftAccountScope, id, System::currentTimeMillis)
+            canvases[id] = CanvasHost(viewModelScope, client, account.user_id, state, { key, hash ->
+                if (canvasWindow?.key == key && canvasWindow?.hash != hash) canvasWindow = null
+            }) {
+                repository === repo && workspace.canvasEnabled && workspace.account?.user_id == account.user_id &&
+                    draftAccountScope == state.account && viewedConversation == id && foreground && toolNetworkAvailable &&
+                    client.expires > System.currentTimeMillis()
+            }
+        }
+    }
+    internal val draftAccountScope get() = "${gateway.canonical}|${workspace.account?.subject.orEmpty()}"
     internal val activeSessionDraft get() = newSessionDrafts.find(selection)
     internal fun sessionDraft(target: Selection) = newSessionDrafts.find(target)
     internal data class UploadSelection(val selection: Selection, val account: String?, val epoch: Long, val nodeId: String)
@@ -426,6 +464,8 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         private set
     internal fun localSends(row: Conversation) = outbox.visible(draftAccountScope, row)
     private fun forgetSends(id: String) {
+        canvases.remove(id)?.close()
+        if (canvasWindow?.key?.session == id) canvasWindow = null
         replyDrafts.remove(id)
         outbox = LocalChatTurns(outbox.rows.filterNot { it.id == id })
     }
@@ -1252,6 +1292,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         projectHistoryRevision = 0L; workspaceActionsInFlight = emptySet(); taskActionsInFlight = emptySet()
         chatJobs.values.toList().forEach { it.cancel() }
         chatJobs.clear()
+        clearCanvases()
         outbox = LocalChatTurns()
         chatControlsInFlight = emptySet()
         previewChatEndpoint?.disableLiveChat()
@@ -1348,6 +1389,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                 onConnection = { connected ->
                     if (current()) {
                         hosts?.sync?.connectionReady(connected && toolNetworkAvailable)
+                        if (connected) canvasFor(viewedConversation)?.invalidate()
                         if (!connected || !notificationConnected) clearMemorySaveHints()
                         notificationConnected = connected
                         renewView()
@@ -1359,6 +1401,10 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                             val confirmed = sync.current != null
                             sync.event(event)
                             if (confirmed && sync.current == null) requestWorkspaceSync(refreshNodes = true)
+                        }
+                        if (event?.type == "canvas.updated") {
+                            canvasFor(viewedConversation)?.invalidate(event)
+                            return@subscribe
                         }
                         if (event?.type == "cloud_storage.updated" || event?.type == "token_usage.updated") return@subscribe
                         if (event == null) clearMemorySaveHints()
@@ -1559,6 +1605,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             attachmentPickerTarget = null
             newSessionDrafts = NewSessionDrafts()
             realTextDrafts = emptyMap(); replyDrafts.clear()
+            clearCanvases()
             textRevisions.clear(); outbox = LocalChatTurns()
             lastEditedHistory.clear()
             attachmentShellByBot.clear()
@@ -1595,6 +1642,8 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             if (liveChatStreams.entries[session.id]?.ended == false) session.copy(status = "running") else session
         })
         if (book != nextBook) book = nextBook
+        prepareCanvas()
+        for (session in projectedSessions) canvases[session.id]?.reconcile(session.messages)
         updateSessionShelf(sessionShelf.reconcile(book.sessions))
         newSessionDrafts = newSessionDrafts.retain(draftAccountScope, next.bots.map { it.id }.toSet())
         projectedSessions.filter { it.deletingAt.isNotEmpty() }.forEach { forgetSends(it.id) }
@@ -1838,7 +1887,9 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             memorySaveTracker.clearSession(viewedConversation)
             invalidateChatUpload()
         }
+        if (foreground && id.isEmpty()) canvasWindow = null
         viewedConversation = id
+        prepareCanvas()
         renewView()
         pendingConversationView = id.isNotBlank()
         loadViewedConversation()
@@ -2854,9 +2905,11 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         val message = reply.obj("message")?.let(Message::from)
         val projection = reply.obj("session")?.let(Conversation::from)
         check(reply.str("session_id") == id)
+        if (turn.canvas != null) check(reply.obj("message")?.str("session_id", id) == id)
         check(projection == null || projection.id == id && projection.botId == turn.target.bot)
         val current = book.sessions.firstOrNull { it.id == id && it.botId == turn.target.bot }
         if (message == null) {
+            check(turn.canvas == null)
             // Legacy synchronous responses require a history read for real IDs.
             check(current != null && (reply.has("text") || reply.has("messages") || reply.str("message_id").isNotBlank()))
             outbox = outbox.finish(turn)
@@ -2867,6 +2920,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             (message.clientMessageId == null || message.clientMessageId == turn.key) &&
             reply.str("message_id").let { it.isEmpty() || it == message.id })
         val base = current ?: checkNotNull(sessionDraft(turn.target)?.let { projection ?: it.render() })
+        check(turn.admit(message))
         val liveTurn = liveChatStreams.entries[id]?.takeUnless { it.ended }?.stream?.turnId
         val summary = projection?.takeUnless { current != null && current.updatedAt > it.updatedAt } ?: base
         val known = base.messages.any { it.id == message.id || it.role == "user" && it.clientMessageId == turn.key }
@@ -2927,8 +2981,14 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         if (first == null && book.sessions.none { it.id == id && it.botId == target.bot && it.closedAt.isEmpty() && it.deletingAt.isEmpty() }) return
         if (!canSendAttachments(id) || target.bot.isBlank() || execute && slots.isNotEmpty() ||
             input.isBlank() && slots.isEmpty()) return
-        val turn = LocalSend(draftAccountScope, target, input, slots, execute, agent, interrupt && reply?.question != true,
+        val plain = LocalSend(draftAccountScope, target, input, slots, execute, agent, interrupt && reply?.question != true,
             first, textRevisions[id], reply = reply, explicitQueue = queue && reply?.question != true)
+        val turn = try {
+            canvasFor(id)?.let { it.state.prepare(plain, it::drain) } ?: plain
+        } catch (_: Exception) {
+            showOperationToast("作品状态未确认，请重试。", "Could not confirm the artifact state. Try again.", error = true)
+            return
+        }
         outbox = outbox.begin(turn)
         if (reply != null) {
             deliver(turn)
@@ -2959,6 +3019,10 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             showOperationToast("网络未连接，请联网后重发。", "You’re offline. Reconnect before resending.", error = true)
             return
         }
+        if (turn.canvas != null && (canvasFor(turn.id)?.state !== turn.canvas || turn.canvas.retry(turn) == null)) {
+            showOperationToast("作品已失效，请核对后重新发送。", "Check the updated artifact before sending.", error = true)
+            return
+        }
         if (turn.reply != null && !currentReply(turn.id, turn.reply)) return
         outbox = next
         sessionDraft(turn.target)?.let { newSessionDrafts = newSessionDrafts.put(it.copy(submitting = true)) }
@@ -2966,6 +3030,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     }
 
     private fun rejectSend(turn: LocalSend) {
+        turn.canvas?.discard(turn)
         outbox = outbox.finish(turn)
         val draft = sessionDraft(turn.target)
         val text = draft?.text?.ifEmpty { turn.text }.orEmpty()
@@ -2995,11 +3060,11 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             val code = failure?.chatCode
             val saved = failure?.body?.takeIf { it.str("session_id") == id }?.str("message_id").orEmpty()
             val hostOffline = failure?.status == 409 && code == "PAI_HOST_OFFLINE"
-            val uncertain = uncertainAdmission(e)
+            val uncertain = uncertainAdmission(e) || turn.canvas != null && saved.isNotBlank()
             if (uncertain || saved.isNotBlank() || failure?.status == 409 && !hostOffline) {
                 try {
                     kotlinx.coroutines.withTimeout(5_000) {
-                        val hit = if (uncertain && saved.isBlank()) try {
+                        val hit = if (uncertain && (saved.isBlank() || turn.canvas != null)) try {
                             repo.findAdmission(turn)
                         } catch (_: Exception) { currentCoroutineContext().ensureActive(); null } else null
                         if (repository !== repo || !outbox.owns(turn)) return@withTimeout
@@ -3012,7 +3077,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                 } catch (_: Exception) { currentCoroutineContext().ensureActive() }
                 if (repository !== repo || !outbox.owns(turn)) return@launchChat
             }
-            if (saved.isNotBlank()) {
+            if (saved.isNotBlank() && turn.canvas == null) {
                 // A persisted input belongs to the assistant retry path even if the read failed.
                 val base = book.sessions.firstOrNull { it.id == id && it.botId == turn.target.bot } ?: sessionDraft(turn.target)?.render()
                 if (base != null && base.messages.none { it.id == saved }) {
@@ -3030,6 +3095,12 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                 outbox = outbox.fail(turn, if (hostOffline) LocalSend.Failure.HostOffline else LocalSend.Failure.Unconfirmed)
                 sessionDraft(turn.target)?.let { newSessionDrafts = newSessionDrafts.put(it.copy(submitting = false)) }
                 return@launchChat
+            }
+            if (turn.canvas != null && failure?.status in setOf(403, 404, 409, 410)) {
+                turn.canvas.retry(turn)?.forEach { edit ->
+                    if (failure?.status == 409) turn.canvas.conflict(edit.key) else turn.canvas.revoke(edit.key.message)
+                }
+                canvasFor(turn.id)?.invalidate()
             }
             if (turn.reply == null) rejectSend(turn) else outbox = outbox.finish(turn)
             if (failure?.status == 409) {
@@ -3124,6 +3195,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             repo.retryMessage(sessionId, messageId)
     }
     override fun onCleared() {
+        clearCanvases()
         hosts?.sync?.close()
         deviceTools.detach()
         nodeOperations?.close()

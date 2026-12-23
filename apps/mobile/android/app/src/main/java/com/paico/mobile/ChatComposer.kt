@@ -401,7 +401,8 @@ private fun Modifier.activitySurface(tab: Color? = null): Modifier {
 
 @Composable
 private fun ActivityBar(model: AppModel, chat: Conversation, work: ConversationBackgroundWork, mentioning: Boolean) {
-    val queue = remember(chat.messages) { chat.waitingQueue }
+    val reserved = model.localSends(chat).filter { it.failed && it.canvas != null }.map { it.key }
+    val queue = remember(chat.messages, reserved) { chat.waitingQueue.filterNot { it.clientMessageId in reserved } }
     val questions = remember(chat.messages) { chat.messages.filter { it.pendingAnswer } }
     if (queue.isEmpty() && work.isEmpty() && questions.isEmpty()) return
     val ids = queue.mapTo(mutableSetOf()) { it.id }

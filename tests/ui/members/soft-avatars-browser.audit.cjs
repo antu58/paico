@@ -38,6 +38,8 @@ async function takePhoto(page, name, touch = false) {
   const open = async () => {
     await page.locator(".member-avatar-button").click();
     await model.waitFor();
+    assert.equal(await dialog.locator(".tabs, .avatar-picker").count(),0);
+    assert.equal(await camera.locator("#presets").count(),0);
     assert.equal(await model.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
     assert.equal(await model.evaluate(() => document.documentElement.dataset.theme),name.split("-")[1]);
   };
@@ -207,23 +209,6 @@ async function run() {
         await page.getByRole("button",{name:"信息",exact:true}).click();
         await checkAvatarFrames(page,".member-avatar-field .avatar",theme,true);
         await shot(page,theme+"-member-info");
-        await page.getByRole("button",{name:"更换头像",exact:true}).click();
-        await page.getByRole("button",{name:"预设",exact:true}).click();
-        const picker=page.locator("dialog[open] .avatar-picker");
-        assert.equal(await picker.locator("button").count(),27);
-        assert.equal(await picker.locator('[data-avatar-id="mascot:ella"]').count(),1);
-        await checkAvatarFrames(page,".avatar-picker .avatar",theme,true);
-        assert.equal(await picker.locator("button[aria-pressed=true] .avatar-choice-check").count(),1);
-        assert.equal(await picker.locator("button[aria-pressed=true]").evaluate(el=>getComputedStyle(el).borderWidth),"0px");
-        await shot(page,theme+"-ella-picker-27");
-        await picker.locator("button").filter({has:page.locator('[data-avatar-id="mascot:design"]')}).click();
-        await picker.waitFor({state:"detached"});
-        assert.equal(await page.locator(".member-avatar-field .avatar").getAttribute("data-avatar-id"),"mascot:design");
-        await page.getByRole("button",{name:"更换头像",exact:true}).click();
-        await page.getByRole("button",{name:"预设",exact:true}).click();
-        await picker.locator("button").filter({has:page.locator('[data-avatar-id="mascot:ella"]')}).click();
-        await picker.waitFor({state:"detached"});
-        assert.equal(await page.locator(".member-avatar-field .avatar").getAttribute("data-avatar-id"),"mascot:ella");
         await page.evaluate(async()=>{await navigator.serviceWorker.ready;});
         await c.setOffline(true);
         await takePhoto(page,"chrome-"+theme);
@@ -239,13 +224,16 @@ async function run() {
         await page.getByRole("button",{name:"展开派派详情",exact:true}).click();
         await page.getByRole("button",{name:"信息",exact:true}).click();
         await page.getByRole("button",{name:"更换头像",exact:true}).click();
-        await page.getByRole("button",{name:"预设",exact:true}).click();
-        assert.deepEqual(await picker.locator("section").evaluateAll(groups => groups.map(g=>g.querySelectorAll("button").length)),[11,15]);
-        assert.equal(await picker.locator('[data-avatar-id="mascot:scallop"]').count(),0);
-        assert.equal(await picker.locator('[data-avatar-id="mascot:ella"]').count(),0);
-        await checkAvatarFrames(page,".avatar-picker .avatar",theme,true);
-        await shot(page,theme+"-ordinary-picker-26");
-        await page.locator("dialog[open]").last().getByRole("button",{name:"关闭",exact:true}).click();
+        const editor=page.frameLocator(".pai-avatar-modal iframe");
+        await editor.locator("#capture").waitFor();
+        await shot(page,theme+"-ordinary-editor");
+        await editor.locator("#model").evaluate(()=>send("error"));
+        await page.locator(".pai-avatar-modal [role=alert]").waitFor();
+        await shot(page,theme+"-editor-error");
+        await page.locator(".pai-avatar-modal").getByRole("button",{name:"重试",exact:true}).click();
+        await editor.locator("#capture").waitFor();
+        await page.locator(".pai-avatar-modal .modal-title .icon-button").click();
+        assert.equal(await page.locator(".member-avatar-field .avatar").getAttribute("data-avatar-id"),"mascot:cloudlet");
         await page.locator("dialog.web-member-drawer[open]").getByRole("button",{name:"折叠派派详情",exact:true}).click();
         await page.locator(".rail-button").filter({has:page.locator("svg.lucide-folder")}).click();
         await checkAvatarFrames(page,'.project-avatars .avatar[data-avatar-mode="flat"]',theme);
@@ -259,7 +247,7 @@ async function run() {
         await page.evaluate(async()=>{const img=new Image();img.src=new URL("flat-avatars/png-512/24-panda.png",location.href).href;await img.decode();});
         await c.setOffline(false);
         assert.equal(await glCalls(page),0);
-        results.push({theme,contextCalls:0,ellaPickerCount:27,ordinaryPickerCount:26,cached});
+        results.push({theme,contextCalls:0,cached});
       } finally {await c.close();}
       if (process.argv.includes("--with-download-preview")) {
         const download=await browser.newContext({viewport:{width:1440,height:1000}, colorScheme:theme, locale:"zh-CN"});
@@ -320,26 +308,29 @@ async function electronFlow(){
       await p.evaluate(theme => localStorage.setItem("skiff.theme",theme),theme);
       await p.reload();
       await p.locator("[data-auth-state=signed-in]").waitFor();
-      await p.waitForFunction(() => [...document.querySelectorAll(".sidebar-member-row .avatar img")].every(img=>img.complete&&img.naturalWidth===256));
-      await checkAvatarFrames(p,".sidebar-member-row .avatar",theme);
+      await p.waitForFunction(() => [...document.querySelectorAll(".sidebar-member-row .avatar img")].every(img=>
+        img.complete && img.naturalWidth === (img.parentElement.dataset.avatarMode==="photo" ? 128 : 256)));
+      await checkAvatarFrames(p,'.sidebar-member-row .avatar[data-avatar-mode="flat"]',theme);
       await p.screenshot({animations:"disabled",path:join(out,"electron-"+theme+"-member-list.png")});
       const info=p.locator(".bot-panel").getByRole("button",{name:"信息",exact:true});
       if(!await info.isVisible())await p.getByRole("button",{name:"展开派派详情",exact:true}).click();
       await info.click();
-      await p.getByRole("button",{name:"更换头像",exact:true}).click();
-      await p.getByRole("button",{name:"预设",exact:true}).click();
-      await p.waitForFunction(()=>[...document.querySelectorAll(".avatar-picker img")].length===27&&[...document.querySelectorAll(".avatar-picker img")].every(img=>img.complete&&img.naturalWidth>0&&img.src.includes("/flat-avatars/")));
-      await checkAvatarFrames(p,".avatar-picker .avatar",theme,true);
-      await p.screenshot({animations:"disabled",path:join(out,"electron-"+theme+"-picker.png")});
-      await p.locator("dialog[open] .avatar-picker").locator("..").locator("..").getByRole("button",{name:"关闭",exact:true}).click();
       await takePhoto(p,"electron-"+theme);
+      await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setSize(780,560));
+      await p.waitForFunction(()=>innerWidth===780);
+      await p.locator(".toast").first().waitFor({state:"hidden"});
       await p.locator(".member-avatar-button").click();
-      await p.getByRole("button",{name:"预设",exact:true}).click();
-      await p.locator('.avatar-picker [data-avatar-id="mascot:ella"]').click();
-      await p.locator(".pai-avatar-modal").waitFor({state:"detached"});
+      const camera=p.frameLocator(".pai-avatar-modal iframe");
+      await camera.locator("#capture").waitFor();
+      await p.screenshot({animations:"disabled",path:join(out,"electron-"+theme+"-narrow.png")});
+      const capture=await camera.locator("#capture").boundingBox();
+      const body=await p.locator(".pai-avatar-modal .modal-body").boundingBox();
+      assert.ok(capture && capture.y+capture.height<=body.y+body.height);
+      await p.locator(".pai-avatar-modal .modal-title .icon-button").click();
+      await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setSize(1440,900));
     }
     assert.deepEqual(errors,[]);
-    console.log("Electron isolated loopback root: 26 ordinary static Pai avatars and Ella exclusive avatar, all picker images decoded, no page errors");
+    console.log("Electron isolated loopback root: static avatars, direct photo editing, cancellation and save, no page errors");
   }finally{await app?.close();profile.cleanup();}
 }
 (process.env.SKIFF_QA_SURFACE==="electron"?electronFlow():run()).catch(e=>{console.error(e);process.exitCode=1;});

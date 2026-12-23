@@ -573,6 +573,12 @@ final class RemoteWorkspaceRepository: WorkspaceRepository {
         let attachments = userMessage.attachments ?? []
         var fields: [String: Any] = ["message": message, (lazySession ? "new_session_id" : "session_id"): conversation, "client_message_id": key, "execute": dispatch,
                                       "attachment_ids": attachments.map(\.id), "delivery": interrupt ? "interrupt" : "queue"]
+        if let send = state.localSends.first(where: { $0.id == key }), let canvas = send.canvas {
+            guard state.canvasHost?.state === canvas, send.sessionID == conversation, send.bot.id == bot.id,
+                  send.account == state.workspace.account?.user_id, send.message == userMessage,
+                  reply == nil, !dispatch, !lazySession, agent == nil else { throw SkiffError.invalidResponse }
+            fields["canvas_states"] = try canvas.retry(key, in: send.scope).map { try $0.fields() }
+        }
         if explicitQueue { fields["explicit_queue"] = true }
         if let reply {
             fields["quoted_message_id"] = reply.id

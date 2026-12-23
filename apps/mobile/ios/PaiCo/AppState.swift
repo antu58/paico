@@ -51,6 +51,7 @@ final class AppState: ObservableObject {
                 objectWillChange.send()
             }
             feed.value = newValue
+            if old.canvasAvailable != newValue.canvasAvailable || old.account?.user_id != newValue.account?.user_id { reconcileCanvas() }
             if old.nodes != newValue.nodes { feed.deviceRevision += 1 }
         }
     }
@@ -72,6 +73,7 @@ final class AppState: ObservableObject {
     @Published var loginRetryAfter: Int?
     @Published var conversations: [Conversation] = [] {
         didSet {
+            (canvasHost as? CoreCanvasHost)?.prune()
             reconcileCollapsedConversations()
             reconcileAvatarTurnPulses(previous: oldValue)
         }
@@ -184,6 +186,15 @@ final class AppState: ObservableObject {
     @Published var attachmentDrafts: [String: [PendingAttachment]] = [:]
     @Published var unsentMessages: [String: DraftText] = [:]
     @Published var replyDrafts: [String: ReplyTarget] = [:]
+    @Published var canvasHost: CanvasHost? {
+        didSet {
+            guard oldValue !== canvasHost else { return }
+            if let prior = oldValue as? CoreCanvasHost, localSends.contains(where: { $0.pendingHost === prior }),
+               workspace.canvasAvailable, workspace.account?.user_id == prior.scope.account {
+                prior.suspendViews()
+            } else { oldValue?.state.close() }
+        }
+    }
     @Published var localSends: [LocalSend] = []
     var draftWrite: Task<Void, Never>?
     var draftScope: String? {
@@ -197,6 +208,7 @@ final class AppState: ObservableObject {
     @Published var activeConversation: String? {
         didSet {
             if let oldValue, oldValue != activeConversation { flushDrafts(); clearMemorySaveHint(for: oldValue) }
+            reconcileCanvas()
             renewViewLease()
         }
     }

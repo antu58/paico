@@ -96,6 +96,7 @@ extension AppState {
         let recovered = networkAvailable == false && available
         if !available { hosts?.disconnect() }
         networkAvailable = available
+        if !available { (canvasHost as? CoreCanvasHost)?.suspendViews() }
         deviceTools.reconcile()
         if recovered && sceneActive { await recoverConnectedWorkspace(restartNode: true) }
     }
@@ -167,6 +168,7 @@ extension AppState {
         case .ready:
             clearMemorySaveHints()
             notificationReady = true
+            (canvasHost as? CoreCanvasHost)?.refresh()
             requestSync(workspace: true, transfers: true, refreshNodes: true, refreshProjects: true, refreshProfile: true, recoverStreams: true, refreshIdentity: true,
                         sessionIDs: Set([activeConversation].compactMap { $0 }))
         case .resyncRequired:
@@ -244,6 +246,15 @@ extension AppState {
 
     func receiveWorkspaceEvent(_ event: WorkspaceEvent) async {
         if event.type == "token_usage.updated" || event.type == "cloud_storage.updated" { return }
+        if event.type == "canvas.updated" {
+            guard let host = canvasHost as? CoreCanvasHost, event.user_id == host.scope.account,
+                  event.resource_type == "canvas", event.payload.session_id == host.scope.session,
+                  event.resource_id == event.payload.message_id, let version = event.payload.version,
+                  host.row(event.resource_id)?.canvasCandidate?.version == version else { return }
+            lastNotificationEventID = event.event_id
+            host.refresh(event.resource_id)
+            return
+        }
         if event.type == "question.updated", event.resource_type == "session" {
             if let task = event.payload.task_id, let activity = event.payload.activity_id, let status = event.payload.status {
                 settleDecision(sessionID: event.resource_id, task: task, activity: activity, status: status)
@@ -605,6 +616,7 @@ extension AppState {
         }
         if conversations != next {
             let removed = Set(conversations.map(\.id)).subtracting(next.map(\.id))
+            if let id = canvasHost?.state.scope.session, removed.contains(id) || deletingSessionIDs.contains(id) { canvasHost = nil }
             localSends.removeAll { removed.contains($0.sessionID) || deletingSessionIDs.contains($0.sessionID) || deletingBotIDs.contains($0.bot.id) }
             for id in removed.union(deletingSessionIDs) { clearMemorySaveHint(for: id) }
             conversations = next

@@ -1,23 +1,22 @@
 import { useCopyText } from "./useCopyText";
 import { memo, type ReactNode, useMemo, useEffect, useRef, useState } from "react";
-import { Check, ChevronDown, Copy } from "lucide-react";
+import { ChevronDown, Copy } from "lucide-react";
 import type { Root, Element } from "hast";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { Parser, Plugin } from "unified";
-import type { AvatarAsset, Bot } from "../api/models";
-import { avatarImage, transparentScale, canonicalAvatarId, defaultAvatarId, ellaAvatarId, flatAvatar, isFlatAvatarFile, loadAvatar, mascotAvatars, jellyImage } from "../api/avatars";
+import type { Bot } from "../api/models";
+import { avatarImage, transparentScale, canonicalAvatarId, defaultAvatarId, isFlatAvatarFile, loadAvatar, jellyImage } from "../api/avatars";
 
 export function Avatar({
-  bot, size = 34, variant = "transparent", highResolution = false,
+  bot, size = 34, variant = "transparent",
 }: {
   bot: Pick<Bot, "avatar" | "color" | "avatar_file_id" | "avatar_filename"> & {name?: string; kind?: Bot["kind"]};
   size?: 16 | 18 | 19 | 20 | 24 | 28 | 30 | 32 | 34 | 46 | 54 | 62;
   variant?: "transparent" | "circle";
-  highResolution?: boolean;
 }) {
   const id = canonicalAvatarId(bot.avatar, bot.kind === "secretary");
-  const large = highResolution || size >= 46;
+  const large = size >= 46;
   const photo = useMemo(() => jellyImage(bot.avatar, bot.kind === "secretary"), [bot.avatar, bot.kind]);
   const source = photo ?? avatarImage(id, large);
   const [failed, setFailed] = useState<{source: string; stage: number}>();
@@ -43,37 +42,6 @@ export function Avatar({
         if (stage < 2 || remoteUrl) setFailed({source, stage: stage + 1});
       }}/>
   </span>;
-}
-export function AvatarPicker({
-  value, pool, onChange, lang = "zh", ella = false,
-}: {
-  value: string;
-  pool: AvatarAsset[];
-  onChange: (avatar: string) => void;
-  lang?: "zh" | "en";
-  ella?: boolean;
-}) {
-  const selected = jellyImage(value, ella) ? undefined : canonicalAvatarId(value, ella);
-  return (
-    <div className="avatar-picker" role="group" aria-label={lang === "zh" ? "派派头像" : "Pai avatar"}>
-      {[false, true].map(ornament => <section key={String(ornament)}>
-        <h3>{ornament ? (lang === "zh" ? "饰品" : "Accessories") : (lang === "zh" ? "纯色" : "Solid colors")}</h3>
-        {(ella ? [ellaAvatarId, ...mascotAvatars] : mascotAvatars).filter(id => Boolean(flatAvatar(id).ornament) === ornament).map(id => {
-          const avatar = flatAvatar(id);
-          const asset = pool.find(a => a.id === id);
-          const name = lang === "zh" ? avatar.name : avatar.nameEn;
-          return <button type="button" key={id}
-            aria-label={(lang === "zh" ? "头像 " : "Avatar ") + name} title={name}
-            aria-pressed={selected === id} className={selected === id ? "selected" : ""}
-            onClick={() => onChange(id)}>
-            <Avatar bot={{avatar: id, avatar_file_id: asset?.file_id, avatar_filename: asset?.filename, color: "teal"}}
-              size={32} variant="circle" highResolution/>
-            {selected === id && <span className="avatar-choice-check" aria-hidden="true"><Check size={12}/></span>}
-          </button>;
-        })}
-      </section>)}
-    </div>
-  );
 }
 export function Dot({ online = true }: { online?: boolean }) {
   return <span className={"status-dot " + (online ? "online" : "offline")} />;

@@ -781,6 +781,50 @@ final class ChatReplyTests: XCTestCase {
         state.beginSend(bot: bot, conversation: "s", message: "Noon", dispatch: false, agent: nil, interrupt: true)
     }
 
+    func test718CanvasRetryThroughChat() async throws {
+        let state = try await fixture()
+        state.selectReply(nil, in: "s")
+        let host = FixtureCanvasHost(account: "test")
+        state.canvasHost = host
+        _ = try host.state.open(host.lease, rev: 0, editID: nil, state: host.initial)
+        host.pending = {
+            try host.state.report(host.lease, sequence: 1, visible: true, change: .user, state: Data(#"{"focus":"B"}"#.utf8))
+        }
+        let send = try XCTUnwrap(begin(state))
+        var posts = [NSDictionary]()
+        MockProtocol.respond = { request in
+            guard request.url?.path.hasSuffix("/chat") == true else {
+                return (200, MockProtocol.json(["items":[], "cursor":"c", "sessions":[]]))
+            }
+            let payload = try XCTUnwrap(JSONSerialization.jsonObject(with: body(request)) as? NSDictionary)
+            posts.append(payload)
+            let edits = try XCTUnwrap(payload["canvas_states"] as? [[String: Any]])
+            XCTAssertEqual(edits.first?["state"] as? [String:String], ["focus":"B"])
+            var row: [String: Any] = ["id":"u", "role":"user", "client_message_id":send.id, "content":"Noon"]
+            if posts.count == 2 {
+                row["canvas_ack"] = [["message_id":"c", "version":2, "edit_id":try XCTUnwrap(edits.first?["edit_id"]), "state_rev":1]]
+            }
+            return (202, MockProtocol.json(["session_id":"s", "message":row]))
+        }
+        let first = await state.deliver(send)
+        XCTAssertFalse(first)
+        XCTAssertEqual(posts.count, 1)
+        let edit = try XCTUnwrap(host.state.retry(send.id, in: send.scope).first)
+        var projected = send.message
+        projected.id = "u"
+        projected.canvas_ack = [.init(message_id: edit.message_id, version: edit.version, edit_id: edit.edit_id, state_rev: 1)]
+        state.conversations[0].messages.append(projected)
+        state.observeAdmissions(state.conversations)
+        XCTAssertEqual(state.outbox(for: state.conversations[0]).first?.failure, .unconfirmed)
+        try host.state.report(host.lease, sequence: 2, visible: true, change: .user, state: Data(#"{"focus":"C"}"#.utf8))
+        let second = await state.retrySend(send.id)
+        XCTAssertTrue(second)
+        XCTAssertEqual(posts.count, 2)
+        XCTAssertEqual(posts.first, posts.last)
+        XCTAssertTrue(state.localSends.isEmpty)
+        XCTAssertEqual(try host.state.reserve("next", in: host.state.scope) {}.first?.state, Data(#"{"focus":"C"}"#.utf8))
+    }
+
     func testReplyWithoutChatGrantKeepsDraft() async throws {
         let state = try await fixture()
         let hosts = try XCTUnwrap(state.hosts)
@@ -1535,7 +1579,7 @@ final class PaiCoTests: XCTestCase {
     }
 
     @MainActor func testJellyWebKitRendererFailureFallsBackWithoutSaving() async {
-        let failed = expectation(description: "Missing renderer returns to static presets")
+        let failed = expectation(description: "Missing renderer reports an error without saving")
         let editor = JellyAvatarEditor(avatar: "", chinese: true, ella: true, save: { _ in
             XCTFail("Must not write on renderer error")
             return false

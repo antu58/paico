@@ -145,14 +145,14 @@ private struct ManagedCLIRow: View {
     private var status: String? {
         if let op = probe.progress, probe.running {
             if op.action == "uninstall" { return p.text("卸载中", "Uninstalling") }
-            let title = op.action == "update" ? p.text("更新中", "Updating") : p.text("安装中", "Installing")
+            let title = op.action == "update" ? p.text("更新中", "Updating") : p.text("正在启用", "Enabling")
             if let total = op.total, total > 0 { return title + " \((op.bytes ?? 0) * 100 / total)%" }
             return title + (op.bytes.map { " \($0 / 1048576) MB" } ?? "…")
         }
         switch probe.progress?.error ?? probe.reason {
         case "checking": return p.text("检查中…", "Checking…")
         case "network": return p.text("下载失败，请检查网络", "Download failed. Check your connection.")
-        case "integrity": return p.text("安装包校验失败", "Package verification failed")
+        case "integrity": return p.text("文件校验失败", "File verification failed")
         case "unsupported": return p.text("不支持此系统", "Unsupported platform")
         case "auth_check": return p.text("登录检查失败", "Sign-in check failed")
         case "busy": return p.text("正在使用", "In use")
@@ -162,7 +162,7 @@ private struct ManagedCLIRow: View {
         }
         if probe.status == "update_required" { return p.text("需更新", "Update required") }
         if probe.ready { return nil }
-        return probe.found ? p.text("需登录", "Sign-in required") : p.text("未安装", "Not installed")
+        return probe.found ? p.text("需登录", "Sign-in required") : p.text("未启用", "Not enabled")
     }
 
     private func act(_ action: String) {
@@ -187,7 +187,7 @@ private struct ManagedCLIRow: View {
                     Task { _ = await state.setAgentEnabled(nodeID: node.id, engine: probe.engine, enabled: enabled) }
                 })).labelsHidden().accessibilityIdentifier("skiff-agent-toggle-" + probe.engine)
             case "login": Button(p.text("登录", "Sign in")) { login = true }.disabled(!node.canTerminal)
-            case "install" where !probe.found: Button(p.text("安装", "Install")) { act("install") }
+            case "install" where !probe.found: Button(p.text("启用", "Enable")) { act("install") }
             default: EmptyView()
             }
             if probe.found && !probe.running {
@@ -655,10 +655,10 @@ struct NodeDetail: View {
                                     AgentProbe.supportedEngines.allSatisfy { node.availability($0) == .notInstalled }
                                 SkiffCard {
                                     VStack(spacing: 5) {
-                                        Text(noCLI ? p.text("未安装智能体", "No agents installed") : p.text("暂无智能体", "No agents"))
+                                        Text(noCLI ? p.text("未检测到智能体", "No agents detected") : p.text("暂无智能体", "No agents"))
                                             .font(.system(size: 14, weight: .medium))
                                         if node.canManageExternalAgents {
-                                            Text(p.text("点按 + 查看可用的命令行工具", "Tap + to view supported CLI tools"))
+                                            Text(p.text("点按 + 查看支持的智能体", "Tap + to see supported agents"))
                                                 .font(.system(size: 12))
                                                 .foregroundStyle(SkiffTheme.muted)
                                         }
@@ -1343,9 +1343,9 @@ struct ManageAgentsView: View {
 
     private func status(_ engine: String) -> String {
         switch node?.availability(engine) ?? .notInstalled {
-        case .available: p.text("已安装 · 可用", "Installed · Available")
+        case .available: p.text("可用", "Available")
         case .unavailable: p.text("请先在本机登录", "Sign in on this device first")
-        case .notInstalled: p.text("未安装", "Not installed")
+        case .notInstalled: p.text("未检测到", "Not detected")
         }
     }
 

@@ -344,7 +344,7 @@ module.exports = async (page, options = {}) => {
       "添加 Agent",
       async () => {
         await section("设备", /MacBook Pro/);
-        await click(btn("添加智能体", detail()));
+        await click(btn("启用智能体", detail()));
       },
     ],
     [
@@ -372,7 +372,7 @@ module.exports = async (page, options = {}) => {
       },
     ],
     [
-      "3D 拍照 预设",
+      "调整头像",
       async () => {
         await botSetup();
         await click(btn("更换头像", panel()));

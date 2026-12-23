@@ -30,7 +30,7 @@ async function run(platform,restart=false,audit,hasTouch=false) {
         return route.fulfill({path:join(dist,path)});
       const send=json=>route.fulfill({json});
       if(path==="/api/me")return send({user_id:user,subject:user});
-      if(path==="/api/v1/workspace")return send(workspace);
+      if(path==="/api/v1/workspace" || path==="/api/v1/workspace/delta")return send(workspace);
       if(path==="/api/v1/bot-avatars")return send([]);
       if(path==="/api/v1/nodes/register-device")return send({});
       const chat=workspace.sessions[0];
@@ -100,7 +100,7 @@ async function run(platform,restart=false,audit,hasTouch=false) {
       },{lang,theme});
       if(electron)await control({user,pick:"cancel"});
       setWorkspace(user,mode,lang);
-      configure?.(mac);
+      configure?.(mac,workspace);
       if(electron)await control({toolbox:mac.agent_probes.filter(p=>p.managed)});
       await page.goto(origin+"/");
       await field.waitFor();
@@ -185,14 +185,14 @@ async function run(platform,restart=false,audit,hasTouch=false) {
       await sync;
     }
     await probe({progress:{action:"install",bytes:31,total:100}});
-    await panel.getByText(/31%/).waitFor();
+    await panel.getByText("正在启用 31%").waitFor();
     await shot("progress");
     await probe({progress:{action:"install",error:"network"}});
     await panel.getByText(/下载失败/).waitFor();
     await shot("download-error");
     await probe({progress:null});
     await panel.getByText(/下载失败/).waitFor({state:"hidden"});
-    await Promise.all([page.waitForResponse(r=>r.url().endsWith("/cli/codex")),panel.getByText("安装",{exact:true}).click()]);
+    await Promise.all([page.waitForResponse(r=>r.url().endsWith("/cli/codex")),panel.getByText("启用",{exact:true}).click()]);
     assert.deepEqual(calls,["install"]);
     await probe({found:true,status:"needs_login"});
     await panel.locator(".managed-cli").first().getByText("登录",{exact:true}).waitFor();

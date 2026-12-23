@@ -250,10 +250,11 @@ class HostFlowUiTest {
         val client = model.hosts!!
         val avatar = compose.onNodeWithTag("first-avatar")
         avatar.performScrollTo().performClick()
-        compose.onNodeWithTag("jelly-editor").assertIsDisplayed()
-        compose.waitUntil(15_000) { compose.editorScript("!!document.querySelector('#editing:not([hidden])')") == "true" }
+        compose.awaitJellyEditor()
         assertEquals("true", compose.editorScript("state.color==='#6068DE' && state.yaw===-33 && state.tilt===-16"))
         assertEquals("true", compose.editorScript("matchMedia('(max-height:736px)').matches === (innerHeight<=736)"))
+        // The WebView posts its first frame after the DOM is ready.
+        Thread.sleep(350)
         shot("jelly-ella")
         compose.editorScript("document.querySelector('[data-style=\"3\"]').click();$('capture').click()")
         assertEquals("", client.firstAvatar)
@@ -262,8 +263,8 @@ class HostFlowUiTest {
         val draft = client.firstAvatar
         shot("jelly-draft")
         avatar.performScrollTo().performClick()
-        compose.openJellyPresets()
-        compose.onNodeWithTag("avatar-option-mascot:ella").assertIsNotSelected().performClick()
+        compose.awaitJellyEditor()
+        assertEquals("true", compose.editorScript("state.acc===3"))
         Espresso.pressBack()
         assertEquals(draft, client.firstAvatar)
         compose.onNodeWithText("创建派派").assertIsNotEnabled()

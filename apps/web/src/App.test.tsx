@@ -3,8 +3,12 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
+import fixture718 from "../../../tests/fixtures/canvas/v1.json";
+import type { CanvasClient } from "./api/canvasHost";
+import { CanvasState } from "./api/canvasState";
 import { AllSessions } from "./components/SessionList";
 import * as hostRegistry from "./api/hostMode";
+import onboarding from "../../../packages/protocol/testdata/host-v1/http.json";
 import {fixtureHosts} from "./hostFixture";
 import { api, nodeApi } from "./api";
 import { createPreviewApi, previewStage2 } from "./api/preview";
@@ -536,7 +540,7 @@ describe("desktop cold boot",()=>{
     const runner={running:false,configured:true,node_id:"local-device",name:"Local"};
     const retryAuthRestore=vi.fn(async()=>restored);
     const clearAuthSession=vi.fn(async()=>publish({status:"signed_out",session:null}));
-    const startRunner=vi.fn(async()=>({...runner,running:true}));
+    const startRunner=vi.fn(async()=>{runner.running=true;return {...runner};});
     bridge.desktop={
       isDesktop:true,hostname:"Local",
       serverSettings:async()=>({baseUrl:"http://127.0.0.1:28130",clientId:"desktop",proxyMode:"system",proxyUrl:""}),
@@ -637,6 +641,79 @@ describe("desktop cold boot",()=>{
     expect(host.querySelector('[data-connection-state="online"]')).not.toBeNull();
     expect(subscribe).toHaveBeenCalledTimes(2);
   });
+  it("keeps two rejected registrations distinct from workspace success, then waits for the actual host",async()=>{
+    const {fetcher,startRunner,subscribe}=await fixture("authenticated");
+    subscribe.mockImplementation(async()=>api.hosts!.connection(true));
+    const normal=fetcher.getMockImplementation()!;
+    let posts=0,online=false;
+    const desk={...onboarding.node.body,...onboarding.attached.body.nodes[0],node_id:"local-device",host_bot_ids:[],agents:[],agent_probes:[]};
+    fetcher.mockImplementation(async path=>{
+      if(path.startsWith("/api/v1/workspace?"))return Response.json({...onboarding.attached.body,nodes:[{...desk,online}]});
+      if(path.endsWith("/register-device") && ++posts<=2)return Response.json({code:"HOST_CHANGED"},{status:409});
+      return normal(path);
+    });
+    bridge.desktop!.toolboxStatus=vi.fn(async()=>[{engine:"codex" as const,managed:true,found:false,runnable:false,status:"not_installed" as const}]);
+    await render();
+    const retry=()=>[...host.querySelectorAll("button")].find(b=>b.textContent==="重试启动")!;
+    expect(posts).toBe(1);
+    expect(retry()).toBeTruthy();
+    await act(async()=>{const button=retry();button.click();button.click();});
+    expect(posts).toBe(2);
+    expect(startRunner).not.toHaveBeenCalled();
+    expect(fetcher.mock.calls.filter(([url])=>url.startsWith("/api/v1/workspace?"))).toHaveLength(2);
+    expect(host.textContent).toContain("本机设备启动失败");
+    expect(document.body.textContent).not.toMatch(/再次刷新|在设备中重试|HOST_CHANGED/);
+    await click(retry());
+    expect(posts).toBe(3);
+    expect(startRunner).toHaveBeenCalledOnce();
+    expect(host.textContent).toContain("等待连接");
+    expect(host.querySelector(".managed-cli")).toBeNull();
+    online=true;
+    await click(host.querySelector(".host-refresh button")!);
+    expect(posts).toBe(3);
+    expect(host.querySelector(".managed-cli button")?.textContent).toBe("启用");
+    expect(document.body.textContent).not.toContain("启动失败");
+  });
+  it("reconnects a failed workspace read after a successful retry without starting again",async()=>{
+    const {fetcher,startRunner,subscribe}=await fixture("authenticated");
+    const normal=fetcher.getMockImplementation()!;
+    let posts=0,offline=false;
+    fetcher.mockImplementation(async path=>{
+      if(path.endsWith("/register-device") && ++posts===1)return Response.json({code:"HOST_CHANGED"},{status:409});
+      if(path.startsWith("/api/v1/workspace"))return offline ? Response.json({},{status:503}) : Response.json(onboarding.zero.body);
+      return normal(path);
+    });
+    await render();
+    offline=true;
+    await click(host.querySelector(".host-step .primary")!);
+    expect(startRunner).toHaveBeenCalledOnce();
+    expect(host.textContent).toContain("网络暂不可用");
+    expect(host.textContent).not.toMatch(/启动失败|再次刷新/);
+    offline=false;
+    await click(host.querySelector(".offline-connection button")!);
+    expect(subscribe).toHaveBeenCalledTimes(2);
+    expect(startRunner).toHaveBeenCalledOnce();
+    expect(posts).toBe(2);
+  });
+  it("keeps a granted acquisition slot and follows a ready host even after an early local failure",async()=>{
+    const {fetcher,subscribe}=await fixture("authenticated");
+    bridge.desktop!.runnerStatus=async()=>{throw Error("private");};
+    const normal=fetcher.getMockImplementation()!;
+    fetcher.mockImplementation(async path=>path.startsWith("/api/v1/workspace?") ? Response.json(onboarding.zero.body) : normal(path));
+    subscribe.mockImplementation(async()=>api.hosts!.connection(true));
+    const Entry=()=> <button>Test acquisition</button>;
+    vi.spyOn(hostRegistry,"hostExtensions").mockImplementation(sync=>({sync,registered:{"host.acquire":Entry}}));
+    await render();
+    expect(host.textContent).toContain("重试启动");
+    expect(host.textContent).not.toContain("Test acquisition");
+    const sync=api.hosts!,base=sync.snapshot!;
+    act(()=>sync.begin().publish({...base,onboarding:{...base.onboarding,extensions:{...base.onboarding.extensions,host_acquisition:true}}}));
+    expect(host.textContent).toContain("Test acquisition");
+    expect(host.querySelector(".host-step input")).toBeNull();
+    act(()=>{const batch=sync.begin();batch.publish(batch.decode(onboarding.first.body,false));});
+    expect(host.querySelector(".host-step input")).not.toBeNull();
+    expect(host.textContent).not.toMatch(/Test acquisition|重试启动/);
+  });
   it("loads the main workspace before runner startup completes and displays a friendly failure",async()=>{
     const {startRunner}=await fixture("authenticated");
     let reject!:(reason:Error)=>void;
@@ -649,7 +726,8 @@ describe("desktop cold boot",()=>{
     expect(document.body.textContent).not.toContain("Error invoking remote method");
     expect(document.body.textContent).toContain("本机设备启动失败");
     expect(document.body.textContent).not.toContain("扫描本机");
-    expect(host.querySelector(".host-entry")?.textContent).toContain("刷新状态");
+    expect(host.querySelector(".host-entry")?.textContent).toContain("重试启动");
+    expect(document.querySelector(".toast")).toBeNull();
     expect(host.querySelector(".host-entry")?.textContent).not.toContain("跳过");
   });
 });
@@ -1480,10 +1558,7 @@ describe("workspace title bar", () => {
     expect(avatarRow.querySelector(".field input")).toBeNull();
     await click(avatarButton);
     expect(document.querySelector("dialog[open] iframe")?.getAttribute("sandbox")).toBe("allow-scripts");
-    await click(document.querySelector<HTMLButtonElement>("dialog.pai-avatar-modal[open] .tabs button:last-child")!);
-    expect(document.querySelector("dialog[open] .avatar-picker")).not.toBeNull();
-    expect(Array.from(document.querySelectorAll("dialog[open] .avatar-picker section"), group => group.querySelectorAll("button").length)).toEqual([12, 15]);
-    expect(document.querySelector("dialog[open] .avatar-picker button[aria-pressed=true] .avatar")?.getAttribute("data-avatar-id")).toBe("mascot:ella");
+    expect(document.querySelector(".pai-avatar-modal :is(.tabs, .avatar-picker)")).toBeNull();
     await click(document.querySelector<HTMLButtonElement>('dialog[open] button[aria-label="关闭"]')!);
     expect(panel.querySelector(".member-profile-heading strong")?.textContent).toBe(secretary.name);
     expect(panel.querySelector(".member-profile-text p")?.textContent).toBe(secretary.summary);
@@ -2401,6 +2476,14 @@ describe("strong member deletion confirmation", () => {
   });
 });
 
+const avatarPhoto = "jelly:1:F3892E:1:-3300:-1600:iVBORw0KGgoAAAANSUhEUgAAAIAAAACA" + "A".repeat(80);
+async function confirmAvatarPhoto() {
+  const source = document.querySelector<HTMLIFrameElement>(".pai-avatar-modal iframe")!.contentWindow!;
+  for (const type of ["ready", "save"]) {
+    await act(async()=>{window.dispatchEvent(new MessageEvent("message",{data:{type, avatar:avatarPhoto}, source, origin:"null"}));});
+  }
+}
+
 it("only accepts the active sandbox and releases a failed photo save for retry", async () => {
   await render();
   await click(member("开发派派"));
@@ -2413,8 +2496,7 @@ it("only accepts the active sandbox and releases a failed photo save for retry",
   const frame = document.querySelector<HTMLIFrameElement>(".pai-avatar-modal iframe")!.contentWindow!;
   const result = vi.spyOn(frame,"postMessage");
   const send = (data: object, source: Window = frame) => window.dispatchEvent(new MessageEvent("message",{data,source,origin:"null"}));
-  const png = "iVBORw0KGgoAAAANSUhEUgAAAIAAAACA" + "A".repeat(80);
-  const save = {type:"save",avatar:"jelly:1:F3892E:1:-3300:-1600:" + png};
+  const save = {type:"save",avatar:avatarPhoto};
   await act(async()=>{send({type:"ready"});});
   await act(async()=>{send(save,window);});
   expect(write).not.toHaveBeenCalled();
@@ -2424,13 +2506,18 @@ it("only accepts the active sandbox and releases a failed photo save for retry",
   expect(change.querySelector("img")!.src).toBe(before);
   await act(async()=>{send(save);});
   expect(document.querySelector(".pai-avatar-modal")).toBeNull();
-  expect(change.querySelector("img")!.src).toBe("data:image/png;base64,"+png);
+  expect(change.querySelector("img")!.src).toBe("data:image/png;base64,"+avatarPhoto.split(":").at(-1));
   expect((await api.load()).bots.find(bot=>bot.bot_id==="bot-orange")?.avatar).toBe(save.avatar);
   await click(change);
   const reopened = document.querySelector<HTMLIFrameElement>(".pai-avatar-modal iframe")!.contentWindow!;
   await act(async()=>{send({type:"error"},reopened);});
-  expect(document.querySelector(".pai-avatar-modal .avatar-picker")).not.toBeNull();
-  expect(document.querySelector(".avatar-picker [aria-pressed=true]")).toBeNull();
+  expect(document.querySelector(".pai-avatar-modal [role=alert]")?.textContent).toContain("暂时无法拍照");
+  expect(document.querySelector(".pai-avatar-modal :is(iframe, .avatar-picker)")).toBeNull();
+  await click(document.querySelector<HTMLButtonElement>(".pai-avatar-modal [role=alert] button")!);
+  const retry = document.querySelector<HTMLIFrameElement>(".pai-avatar-modal iframe")!.contentWindow!;
+  await act(async()=>{send({type:"cancel"},retry);});
+  expect(document.querySelector(".pai-avatar-modal")).toBeNull();
+  expect((await api.load()).bots.find(bot=>bot.bot_id==="bot-orange")?.avatar).toBe(avatarPhoto);
   expect(write).toHaveBeenCalledTimes(2);
 });
 
@@ -2446,10 +2533,8 @@ it("reports avatar save failures and successes without changing the Pai profile 
   const failingSave = vi.spyOn(api, "mutate").mockRejectedValueOnce(new Error("fixture backend detail"));
 
   await click(panel.querySelector<HTMLButtonElement>(".member-avatar-button")!);
-  await click(document.querySelector<HTMLButtonElement>("dialog.pai-avatar-modal[open] .tabs button:last-child")!);
-  const picker = document.querySelector<HTMLDialogElement>("dialog:has(.avatar-picker)")!;
-  const choice = picker.querySelector<HTMLButtonElement>('.avatar-picker button[aria-pressed="false"]')!;
-  await click(choice);
+  const picker = document.querySelector<HTMLDialogElement>("dialog.pai-avatar-modal")!;
+  await confirmAvatarPhoto();
   expect(failingSave.mock.calls[0][0].type).toBe("bot.save");
   expect(picker.querySelector(".toast [role=alert]")?.textContent).toBe("头像保存失败，请重试。");
   expect(panel.querySelector(".member-save-error")).toBeNull();
@@ -2457,8 +2542,8 @@ it("reports avatar save failures and successes without changing the Pai profile 
   expect((await api.load()).bots.find(bot => bot.bot_id === botId)?.avatar).toBe(before);
 
   await click(picker.querySelector<HTMLButtonElement>(".toast-close")!);
-  await click(choice);
-  expect(document.querySelector("dialog:has(.avatar-picker)")).toBeNull();
+  await confirmAvatarPhoto();
+  expect(document.querySelector("dialog.pai-avatar-modal")).toBeNull();
   expect(document.querySelector(".toast [role=status]")?.textContent).toBe("派派头像已更新");
   expect(profileHeader.textContent).toBe(content);
   expect((await api.load()).bots.find(bot => bot.bot_id === botId)?.avatar).not.toBe(before);
@@ -3612,6 +3697,108 @@ it.each([false,true])("keeps failed sends, retrying the immutable intent or reco
   expect(host.querySelector("[data-local-send]")).toBeNull();
   expect(host.querySelectorAll("#message-confirmed")).toHaveLength(1);
   expect(host.querySelector("#message-confirmed")).toBe(local);
+});
+it.each(["isolated","snapshot","denied"])("718 hosts %s in the real conversation",async mode=>{
+  const workspace=await api.load(), owner=workspace.account!.user_id;
+  const session=workspace.sessions.find(s=>s.session_id==="Secretary chat")!, id=session.session_id;
+  const message=structuredClone(fixture718);
+  if (mode==="snapshot") Object.assign(message.resource_card.versions[1].canvas!,{mode,kind:"snapshot"});
+  session.messages=[message as Session["messages"][number]];
+  const state=new CanvasState(owner,id,()=>true,vi.fn(),vi.fn());
+  const flush=vi.fn(async()=>{}), restore=vi.fn(), source={}, close=vi.fn();
+  const authorize=vi.fn<CanvasClient["authorize"]>(async(spec,instance)=>{
+    let seq=0;
+    return {
+      grant:{...spec,owner:mode==="denied"?"other":owner,session:id,instance,schema:1,verified:true,assets:[]},
+      source,origin:"test",saved:{...spec,state_rev:2,edit_id:"old",state:'{"focus":"A"}'},
+      theme:vi.fn(),restore,flush,close,
+      present(node,receive){
+        Object.defineProperty(node,"getClientRects",{value:()=>[{}],configurable:true});
+        node.getBoundingClientRect=()=>({top:0,bottom:100}) as DOMRect;
+        const button=document.createElement("button");
+        button.textContent="B";
+        button.className="fixture-718";
+        button.onclick=()=>receive({source,origin:"test",instance,version:spec.version,seq:++seq,change:"public-user",
+          data:JSON.stringify({type:"state",json:'{"focus":"B"}'})});
+        node.replaceChildren(button);
+      }
+    };
+  });
+  const client={state,authorize}, resources={current:()=>true,bytes:vi.fn(),transfer:vi.fn()};
+  const delivered=vi.fn();
+  const send=vi.fn<SkiffApi["send"]>(async req=>{
+    const edits=req.canvas?.payload(owner,id,req.client_message_id!);
+    delivered(edits);
+    const receipt={message_id:"reply",role:"user" as const,content:req.content,created_at:new Date().toISOString(),
+      client_message_id:req.client_message_id,canvas_ack:edits?.map(e=>({...e,state_rev:3}))};
+    session.messages=[...session.messages,receipt];
+    req.onAccepted!(receipt,session);
+    return {...workspace};
+  });
+  bridge.apiOverride={...api,canvas:()=>client,resourceClient:()=>resources,load:async()=>workspace,sync:async()=>workspace,send};
+  await render();
+  expect(authorize).toHaveBeenCalledOnce();
+  const button=host.querySelector<HTMLButtonElement>(".fixture-718");
+  if(mode==="denied"){
+    expect(button).toBeNull();
+    expect(close).toHaveBeenCalledOnce();
+    expect(host.textContent).toContain("style.html");
+    return;
+  }
+  const dialog=button!.closest("dialog")!;
+  await click(dialog.querySelector<HTMLButtonElement>(".preview-toolbar button[aria-label]")!);
+  expect(dialog.open).toBe(true);
+  await click(button!);
+  await act(async()=>{dialog.dispatchEvent(new Event("cancel",{cancelable:true}));});
+  expect(dialog.open).toBe(false);
+  expect(host.querySelector(".fixture-718")).toBe(button);
+  await typeText(host.querySelector<HTMLTextAreaElement>(".composer textarea")!,"就按我调好的继续");
+  await click(host.querySelector<HTMLButtonElement>(".send-button")!);
+  expect(send).toHaveBeenCalledOnce();
+  expect(host.querySelector(".send-failure")).toBeNull();
+  if(mode==="snapshot"){
+    expect(restore).not.toHaveBeenCalled();
+    expect(flush).not.toHaveBeenCalled();
+    expect(delivered).toHaveBeenCalledWith(undefined);
+  }else{
+    expect(restore).toHaveBeenCalledWith('{"focus":"A"}');
+    expect(flush).toHaveBeenCalledOnce();
+    expect(delivered).toHaveBeenCalledWith([expect.objectContaining({message_id:"m",version:2,state:{focus:"B"}})]);
+  }
+  expect(resources.bytes).not.toHaveBeenCalled();
+});
+it.each(["missing ACK","snapshot only"])("718 preserves the frozen canvas after %s",async scenario=>{
+  const workspace=await api.load(), owner=workspace.account!.user_id;
+  const session=workspace.sessions.find(s=>s.session_id==="Secretary chat")!, id=session.session_id;
+  const state=new CanvasState(owner,id,()=>true,vi.fn(),vi.fn());
+  const work={message_id:"work",version:1};
+  const entry=state.open(work,{...work,state_rev:0,edit_id:"",state:"{}"},async()=>{},vi.fn());
+  entry.edit('{"focus":"B"}');
+  const send=vi.fn<SkiffApi["send"]>(async req=>{
+    const snapshots=req.canvas!.payload(owner,id,req.client_message_id!);
+    const row={message_id:"confirmed",role:"user" as const,client_message_id:req.client_message_id,
+      content:req.content,created_at:new Date().toISOString(),canvas_ack:scenario==="missing ACK" && send.mock.calls.length===1?[]:
+        snapshots.map(s=>({...s,state_rev:1}))};
+    session.messages=[row];
+    if (scenario==="snapshot only" && send.mock.calls.length===1) throw Error("Lost receipt");
+    req.onAccepted!(row,session);
+    return {...workspace};
+  });
+  bridge.apiOverride={...api,canvas:()=>({state,authorize:vi.fn()}),load:async()=>workspace,sync:async()=>workspace,send};
+  await render();
+  const input=host.querySelector<HTMLTextAreaElement>(".composer textarea")!;
+  await typeText(input,"就按我调好的继续");
+  await click(host.querySelector<HTMLButtonElement>(".send-button")!);
+  expect(send).toHaveBeenCalledOnce();
+  expect(host.querySelectorAll(".user-bubble")).toHaveLength(1);
+  entry.edit('{"focus":"C"}');
+  await click(host.querySelector<HTMLButtonElement>(".send-failure")!);
+  await confirmResend();
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(send.mock.calls[1][0].canvas).toBe(send.mock.calls[0][0].canvas);
+  expect(send.mock.calls[1][0].client_message_id).toBe(send.mock.calls[0][0].client_message_id);
+  expect(host.querySelector(".send-failure")).toBeNull();
+  expect((await state.freeze("later"))!.payload(owner,id,"later")[0].state).toEqual({focus:"C"});
 });
 it("710 blocks offline resend, waits for confirmation after reconnect and single-flights a second failure",async()=>{
   const state=await api.load();
@@ -4790,12 +4977,11 @@ describe("unused chat drafts",()=>{
    let avatar: string | undefined;
    if (desktop) {
      await click(dialog.querySelector<HTMLButtonElement>(".member-avatar-button")!);
-     await click(document.querySelector<HTMLButtonElement>(".pai-avatar-modal .tabs button:last-child")!);
-     const choice=document.querySelector<HTMLButtonElement>('.avatar-picker button[aria-pressed=false]')!;
-     avatar=choice.querySelector<HTMLElement>(".avatar")!.dataset.avatarId;
-     await click(choice);
+     expect(document.querySelector(".pai-avatar-modal .tabs")).toBeNull();
+     await confirmAvatarPhoto();
+     avatar=avatarPhoto;
      expect(create).not.toHaveBeenCalled();
-     expect(dialog.querySelector<HTMLElement>(".avatar")!.dataset.avatarId).toBe(avatar);
+     expect(dialog.querySelector<HTMLElement>(".avatar")!.dataset.avatarMode).toBe("photo");
    }
    await typeText(dialog.querySelector("input")!,"  Designer  ");
    state.bots.push({...state.bots[0],bot_id:"designer",name:"Designer"});

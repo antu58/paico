@@ -3,7 +3,27 @@ import UniformTypeIdentifiers
 
 @MainActor @Observable final class MessageResourceControls {
     var expanded = false
-    var large = false
+    var fullScreen = false { didSet { mount() } }
+    var surface: CanvasSurface?
+    @ObservationIgnored weak var inlineSlot: UIView?
+    @ObservationIgnored weak var overlaySlot: UIView?
+
+    // SwiftUI may update the disappearing overlay after the inline view has returned.
+    // Only the selected slot can ever acquire the native controls.
+    func mount() {
+        guard let view = surface?.view, let slot = fullScreen ? overlaySlot : inlineSlot,
+              view.superview !== slot else { return }
+        view.removeFromSuperview()
+        view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.frame = slot.bounds
+        slot.addSubview(view)
+    }
+
+    var readCanvas: Task<Void, Never>?
+    var original = false
+    var conflict = false
+    var panelHeight: CGFloat = 176
+    var zoom = PreviewZoom()
     var version: Int?
     var errors = [String: String]()
     var preview: ResourcePreview?
@@ -12,14 +32,24 @@ import UniformTypeIdentifiers
     var confirming: MessageResource?
     var work: Task<Void, Never>?
 
+    func stopCanvas() {
+        readCanvas?.cancel()
+        readCanvas = nil
+        if surface != nil { fullScreen = false }
+        surface?.close()
+        surface = nil
+    }
+
     func stop() {
+        stopCanvas()
         work?.cancel()
         work = nil
         confirming = nil
         downloads = []
         preview = nil
         previewKey = nil
-        large = false
+        fullScreen = false
+        zoom = PreviewZoom()
     }
 
     func read(_ items: [MessageResource.Item], card: MessageResource, state: AppState,
@@ -40,6 +70,11 @@ import UniformTypeIdentifiers
                     if folder == nil && item.size_bytes > 1_048_576 { throw SkiffError.http(413, "TOO_LARGE") }
                     let data = try await state.auth.resource(card, item: item, active: active)
                     guard active() else { return }
+                    if let host = state.canvasHost as? CoreCanvasHost, let digest = host.digests[card.id],
+                       item.version == card.versions?.last?.version, CanvasDocument.sha(data) != digest {
+                        host.revoke(card.id)
+                        throw SkiffError.invalidResponse
+                    }
                     if let folder {
                         try item.save(data, in: folder)
                     } else {
@@ -144,12 +179,21 @@ struct MessageResourceView: View {
         .padding(.horizontal, 12).padding(.vertical, 6)
         .frame(maxWidth: 620, alignment: .leading)
         .background(LinearStyle.card, in: RoundedRectangle(cornerRadius: 12))
-        .onDisappear { controls.stop() }
+        .onAppear { attach() }
+        .onDisappear {
+            (state.canvasHost as? CoreCanvasHost)?.detach(card.id, controls)
+            controls.stop()
+        }
+        .onChange(of: state.canvasHost.map(ObjectIdentifier.init)) {
+            if card.kind == .artifact { controls.stopCanvas(); attach() }
+        }
         .onChange(of: state.draftGeneration) { controls.stop() }
         .onChange(of: card.rev) {
             controls.stop()
             controls.errors = [:]
             controls.version = nil
+            controls.original = false
+            attach()
         }
         .fileImporter(isPresented: Binding(get: { !controls.downloads.isEmpty }, set: { _ in }),
                       allowedContentTypes: [.folder], allowsMultipleSelection: false) { result in
@@ -175,6 +219,18 @@ struct MessageResourceView: View {
             Text(p.text("将 \(count) 项移到 \(name) 的接收目录，逐项校验成功后删除对应源文件。",
                         "Move \(count) to the receiving folder on \(name)? Each source file will be deleted after verification."))
         }
+    }
+
+    private func attach() {
+        guard card.kind == .artifact, controls.surface == nil, controls.version == nil, controls.preview == nil,
+              let host = state.canvasHost, state.draftGeneration == owner,
+              let account = state.workspace.account?.user_id,
+              host.state.scope == .init(account: account, session: sessionID),
+              let row = state.conversations.first(where: { $0.id == sessionID })?.messages.first(where: { $0.id == card.id }),
+              row.resource == card else { return }
+        if let core = host as? CoreCanvasHost {
+            if !controls.original { core.load(card.id, controls) }
+        } else { controls.surface = host.attach(row) }
     }
 
     private func offline(_ item: MessageResource.Item) -> Bool {
@@ -228,8 +284,15 @@ struct MessageResourceView: View {
                     Menu {
                         ForEach(versions.reversed(), id: \.key) { item in
                             Button("v" + item.key) {
-                                controls.version = item.version
-                                preview(item)
+                                if item == versions.last, item.canvas != nil, state.canvasHost != nil {
+                                    controls.stop()
+                                    controls.original = false
+                                    controls.version = nil
+                                    attach()
+                                } else {
+                                    controls.version = item.version
+                                    preview(item)
+                                }
                             }
                         }
                     } label: {
@@ -237,7 +300,39 @@ struct MessageResourceView: View {
                             .frame(minWidth: 44, minHeight: 44)
                     }.disabled(versions.count == 1)
                 }
-                file(selected)
+                if let surface = controls.surface, surface.lease.version == selected.version {
+                    HStack {
+                        if surface.mode == "snapshot" { caption(p.text("网页快照", "Page snapshot")) }
+                        Spacer()
+                        actionButton(p.text("原件", "Original")) { controls.original = true; controls.stop() }
+                        actionButton(p.text("全屏", "Full screen")) { pause(); controls.fullScreen = true }
+                    }
+                    CanvasMount(controls: controls, overlay: false).id(ObjectIdentifier(surface.view))
+                        .frame(height: controls.panelHeight)
+                        .background {
+                            if controls.fullScreen {
+                                ResourceViewer(title: selected.name, preview: nil, hosted: controls, zoom: $controls.zoom) {
+                                    controls.fullScreen = false
+                                }
+                            }
+                        }
+                } else {
+                    if controls.conflict {
+                        actionButton(p.text("载入其他设备的修改", "Load changes from other device")) {
+                            (state.canvasHost as? CoreCanvasHost)?.revoke(card.id)
+                            controls.conflict = false
+                            attach()
+                        }
+                    }
+                    if controls.original {
+                        actionButton(p.text("返回预览", "Back to preview")) {
+                            controls.stop()
+                            controls.original = false
+                            attach()
+                        }
+                    }
+                    file(selected)
+                }
             }
         }
     }
@@ -266,23 +361,29 @@ struct MessageResourceView: View {
                 HStack {
                     if case .source = preview { caption(p.text("只读源码", "Read-only source")) }
                     Spacer()
-                    icon(controls.large ? p.text("收起", "Collapse") : p.text("展开", "Expand"),
-                         controls.large ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right", item) {
+                    icon(p.text("全屏", "Full screen"), "arrow.up.left.and.arrow.down.right", item) {
                         pause()
-                        controls.large.toggle()
+                        controls.fullScreen = true
                     }
                     icon(p.text("关闭", "Close"), "xmark", item) { controls.stop() }
                 }
-                let height: CGFloat = controls.large ? 420 : 144
+                .background {
+                    if controls.fullScreen {
+                        ResourceViewer(title: item.name, preview: preview, zoom: $controls.zoom) {
+                            controls.fullScreen = false
+                        }
+                    }
+                }
                 switch preview {
                 case .source(let text):
                     ScrollView {
                         Text(verbatim: text).font(.caption.monospaced())
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { sourceHeight = $0 }
-                    }.frame(height: min(height, sourceHeight))
+                    }.frame(height: min(264, sourceHeight))
                 case .image(let image):
-                    Image(decorative: image, scale: 1).resizable().scaledToFit().frame(maxHeight: height)
+                    Image(decorative: image, scale: 1).resizable().scaledToFit().frame(maxHeight: 264)
+                        .onTapGesture { pause(); controls.fullScreen = true }
                 }
             }
         }
@@ -397,5 +498,76 @@ private func resourceError(_ code: String) -> (zh: String, en: String) {
     case "SOURCE_RETAINED": ("已送达，源文件保留", "Delivered. Source retained.")
     case "DELIVERY_UNKNOWN": ("送达未确认，请先核对接收目录", "Delivery unconfirmed. Check the receiving folder first.")
     default: ("操作失败", "Operation failed")
+    }
+}
+
+// Host-supplied, preverified native content only. No URL, script or HTML entry point.
+@MainActor protocol CanvasSurface: AnyObject {
+    var view: UIView { get }
+    var mode: String { get }
+    var lease: CanvasState.Lease { get }
+    var revision: Int { get }
+    var initial: Data { get }
+    var savedEditID: String? { get }
+    func bind(_ restored: Data, report: @escaping (Int, CanvasState.Change, Data) throws -> Void)
+    func close()
+}
+
+@MainActor protocol CanvasHost: AnyObject {
+    var state: CanvasState { get }
+    func authorize(message: String, item: MessageResource.Item) -> CanvasSurface?
+    func drain() throws
+}
+
+extension CanvasHost {
+    func attach(_ message: ChatMessage) -> CanvasSurface? {
+        guard let item = message.canvasCandidate, let mode = item.canvas?.mode,
+              let surface = authorize(message: message.id, item: item) else { return nil }
+        let lease = surface.lease, view = surface.view
+        guard surface.mode == mode, lease.message == message.id, lease.version == item.version,
+              !lease.origin.isEmpty, lease.source == ObjectIdentifier(view) else { surface.close(); return nil }
+        if mode != "isolated" { state.revoke(message.id) }
+        if mode == "isolated" {
+            let panel = surface as? CanvasPanel
+            guard let data = try? state.open(lease, rev: surface.revision, editID: surface.savedEditID, state: surface.initial,
+                                            delivered: panel?.delivered ?? 0, savedAt: panel?.savedAt, expires: panel?.expires ?? .distantFuture)
+            else { surface.close(); return nil }
+            surface.bind(data) { [weak view, weak state] sequence, change, json in
+                guard let view, let window = view.window, window.isKeyWindow, !view.isHidden,
+                      view.convert(view.bounds, to: window).intersects(window.bounds) else { throw CanvasState.Issue.revoked }
+                try state?.report(lease, sequence: sequence, visible: true, change: change, state: json)
+            }
+        }
+        return surface
+    }
+}
+
+struct CanvasMount: UIViewRepresentable {
+    let controls: MessageResourceControls
+    let overlay: Bool
+
+    // UIKit finishes wrapping text after SwiftUI proposes a new width.
+    // Observe the measured content instead of reading the preceding layout pass.
+    func makeCoordinator() -> NSKeyValueObservation? {
+        guard !overlay, let panel = controls.surface as? CanvasPanel else { return nil }
+        return panel.scroll.observe(\.contentSize, options: [.initial, .new]) { [weak panel, weak controls] _, _ in
+            Task { @MainActor in
+                guard let panel, let controls, controls.surface === panel, !controls.fullScreen,
+                      panel.scroll.contentSize.height > 0, controls.panelHeight != panel.height else { return }
+                controls.panelHeight = panel.height
+            }
+        }
+    }
+
+    func makeUIView(context: Context) -> UIView {
+        let slot = UIView()
+        slot.clipsToBounds = true
+        return slot
+    }
+
+    func updateUIView(_ slot: UIView, context: Context) {
+        if overlay { controls.overlaySlot = slot }
+        else { controls.inlineSlot = slot }
+        controls.mount()
     }
 }

@@ -1,3 +1,5 @@
+import { canvasSpec } from "./canvasHost";
+import { coreCanvas } from "./canvasSurface";
 import {hostCommands} from "./hostCommands";
 import {systemZone} from "./systemZone";
 import { authGeneration } from "./auth";
@@ -42,6 +44,7 @@ import {
   type TaskProjection,
   type SendMessage,
   type SkiffApi,
+  type RunnerStartup,
   type Workspace,
   type WorkspaceSyncOptions,
   type ActiveChatStream,
@@ -60,7 +63,6 @@ import {
   defaultScheduleLimits,
 } from "./models";
 import { desktop, type RunnerState } from "../desktop";
-import type { RunnerNotice } from "./clientErrors";
 import { recentSessions } from "./sessions";
 import { retiredProjectCard, mergeChatReceipt, mergeSessionDelta, mergeMessageChanges } from "./workspaceSync";
 import { parseResourceCard, reconcileResources } from "./messageResources";
@@ -74,6 +76,7 @@ export class RemoteRequestError extends Error {
 }
 type Row = { id: string; [key: string]: any }; // API wire rows are normalized at this boundary.
 type WorkspaceSnapshot = {
+  capabilities?:{canvas?:unknown};
   host_schema_version?: unknown;
   default_upload_node_id?: string | null;
   profile?: UserProfile;
@@ -85,7 +88,7 @@ type WorkspaceSnapshot = {
   cursor?: string; session_ids?: string[]; resync_required?: boolean;
 };
 const mapMessage = (m: Row): Message => ({awaiting_claim:m.awaiting_claim,client_message_id:m.client_message_id??undefined,message_id:m.id,
-  reply_kind:m.reply_kind,quote:m.quote,
+  reply_kind:m.reply_kind,quote:m.quote,attachment_count:m.attachment_count,canvas_ack:m.role==="user"?m.canvas_ack:undefined,
   resource_card:m.role==="assistant"?parseResourceCard(m.resource_card,m.id):undefined,
   task_card:m.task_card??undefined,secret_export_card:m.secret_export_card??undefined,role:m.role,engine_switch:m.engine_switch??null,source:m.source??null,turn_id:m.turn_id,interrupted:m.interrupted,reply_to_message_id:m.reply_to_message_id,retryable:m.retryable,activity_turn_id:m.activity_turn_id,content:typeof m.content==="string"?m.content:"",attachments:m.attachments||undefined,local_files:m.local_files?.length?m.local_files:undefined,status:m.status,error:m.error,card_status:m.card_status,thinking:m.thinking,question_card:retiredProjectCard(m.question_card?.kind)?undefined:m.question_card||undefined,execution_route:m.execution_route||undefined,created_project_id:m.created_project_id||undefined,created_group_id:m.created_group_id||undefined,created_at:m.created_at});
 const mapSession = (row: Row): Session => ({session_id:row.id,history_pending:row.history_pending,next_before_cursor:row.next_before_cursor,connector_id:row.connector_id,connector_kind:row.connector_kind,external_chat_id:row.external_chat_id,closed_at:row.closed_at,...(row.deleting_at?{deleting_at:row.deleting_at}:{}),chat_model:row.chat_model,chat_thinking:row.chat_thinking,source_bot_id:row.source_bot_id,collaboration_id:row.collaboration_id,chat_engine:typeof row.chat_engine==="string"&&row.chat_engine?row.chat_engine:null,bot_id:row.bot_id,title:row.title,updated_at:row.updated_at,last_message_at:row.last_message_at,last_message_preview:row.last_message_preview,last_read_at:row.last_read_at,status:row.runtime_activity?(row.runtime_activity.running?"running":"idle"):row.status,runtime_activity:row.runtime_activity,active_turn_id:row.active_turn_id,unread_count:row.unread_count,needs_you:row.needs_you??false,draft_attachments:row.draft_attachments||[],messages:(row.messages||[]).map(mapMessage)});
@@ -118,16 +121,45 @@ const blank = (): Workspace => ({
   schedule_limits: defaultScheduleLimits,
   notifications: [],
 });
-export function createRemoteApi(base: string): SkiffApi {
+export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]): SkiffApi {
   const copy = (zh: string, en: string) => currentLanguage() === "zh" ? zh : en;
   const auth = new RemoteAuth(base);
   let cache = blank(),
     userId = "",
     subject = "";
-  type RunnerAttempt = {identity:string;userId:string;status:"pending"|"ready"|"failed";removed?:boolean;nodeId?:string};
+  type RunnerAttempt = {identity:string;userId:string;status:RunnerStartup;interrupted?:boolean;removed?:boolean;nodeId?:string};
   let runnerAttempt:RunnerAttempt|undefined;
-  let runnerQueue:Promise<unknown>=Promise.resolve();
+  let runnerQueue=Promise.resolve();
+  const runnerListeners=new Set<()=>void>();
   let cacheIdentity="", cursor="";
+  const canvases=new Map<string,ReturnType<typeof coreCanvas>>();
+  const canvasDigests=new Map<string,string>();
+  let capable=false;
+  function resetCanvases() {
+    capable=false;
+    for(const client of canvases.values())client.dispose?.();
+    canvases.clear();
+    canvasDigests.clear();
+  }
+  const canvas:NonNullable<SkiffApi["canvas"]>=injectedCanvas??((owner,id)=>{
+    const identity=cacheIdentity, generation=accountGeneration;
+    const botId=cache.sessions.find(s=>s.session_id===id)?.bot_id;
+    const bot=hosts.snapshot?.bots.find(b=>b.id===botId);
+    const current=()=>capable && !!identity && !!bot && generation===authGeneration() && identity===authIdentity() &&
+      (getAuth()?.expiresAt??0)>Date.now() && cache.account?.user_id===owner &&
+      cache.sessions.some(s=>s.session_id===id && !s.closed_at && !s.deleting_at &&
+        hosts.snapshot?.bots.some(b=>b.id===s.bot_id && b.id===bot.id && b.host_epoch===bot.host_epoch && b.host_node_id===bot.host_node_id && b.host_online && b.online));
+    if (!current())return;
+    let client=canvases.get(id);
+    if(!client?.state.active(owner,id)){
+      client=coreCanvas(base,owner,id,current,work=>{
+        const m=cache.sessions.find(s=>s.session_id===id)?.messages.find(m=>m.message_id===work.message_id);
+        return !!m && canvasSpec(m)?.version===work.version;
+      },canvasDigests);
+      canvases.set(id,client);
+    }
+    return client;
+  });
   let hosts = new HostSync(), accountGeneration = authGeneration();
   let unfilteredCache=blank();
   let offlineSinceLastLoad=false;
@@ -177,6 +209,7 @@ export function createRemoteApi(base: string): SkiffApi {
         throw new RemoteRequestError(copy("审批已超时，请重新发起。", "Approval timed out. Please request again."),r.status,response.message_id,response.code);
       throw new RemoteRequestError(quotaErrorMessage(response.code) || attachmentErrorMessage(response.code) || response.message || response.error || copy("服务请求失败 (", "Request failed (") + r.status + ")",r.status,response.message_id,response.code,response.status);
     }
+    if(path.endsWith("/chat") && (body as Row)?.canvas_states && r.status!==202)throw Error("Unconfirmed canvas admission");
     if(nodeAction&&path.endsWith("/update")&&r.status!==202)throw new RemoteRequestError("Invalid update response",r.status);
     return r.status === 204 ? (undefined as T) : ((await r.json()) as T);
   }
@@ -195,30 +228,45 @@ export function createRemoteApi(base: string): SkiffApi {
     runnerQueue=settled;
     return settled;
   }
-  function notifyRunner(detail:RunnerNotice) {
-    globalThis.window?.dispatchEvent?.(new CustomEvent("skiff:runner-notice",{detail}));
+  function currentRunner() {
+    return runnerAttempt && !runnerAttempt.interrupted && accountGeneration===authGeneration() && runnerAttempt.identity===authIdentity() &&
+      runnerAttempt.userId===userId ? runnerAttempt : undefined;
+  }
+  const notifyRunner=()=>runnerListeners.forEach(notify=>notify());
+  // An unanswered IPC must not block retries or a subsequent account's queue.
+  async function runnerIPC(call:()=>Promise<RunnerState>,ms=8000) {
+    let timeout:ReturnType<typeof setTimeout>|undefined;
+    try {
+      return await Promise.race([
+        call(),new Promise<never>((_,reject)=>{timeout=setTimeout(()=>reject(Error("Local device timeout")),ms);}),
+      ]);
+    } finally {clearTimeout(timeout);}
   }
   async function readRunnerStatus() {
-    if(!desktop)return null;
-    let timeout:ReturnType<typeof setTimeout>|undefined;
-    try{
-      return await Promise.race([
-        Promise.resolve().then(()=>desktop?.runnerStatus()).then(value=>value??null).catch(()=>null),
-        new Promise<null>(resolve=>{timeout=setTimeout(()=>resolve(null),5000);}),
-      ]);
-    }finally{clearTimeout(timeout);}
+    const bridge=desktop;
+    if(!bridge)return null;
+    // Only a probe begun after startup can report a subsequent process exit.
+    const attempt=currentRunner();
+    const started=attempt?.status==="ready";
+    const local=await runnerIPC(()=>bridge.runnerStatus(),5000).catch(()=>null);
+    if(started && !attempt.removed && currentRunner()===attempt && local?.running===false && local.node_id===attempt.nodeId){
+      attempt.status="failed";
+      notifyRunner();
+    }
+    return local;
   }
-  function initializeRunner(identity:string,uid:string,status:Promise<RunnerState|null>,retry=false) {
+  function initializeRunner(identity:string,uid:string,status?:Promise<RunnerState|null>,retry=false) {
     const bridge=desktop;
     if(!bridge||!identity||!uid)return Promise.resolve();
-    if(runnerAttempt?.identity===identity&&runnerAttempt.userId===uid&&(!retry||runnerAttempt.status!=="failed"))return Promise.resolve();
+    const previous=currentRunner();
+    if(previous && (!retry||previous.status!=="failed"))return runnerQueue;
     const attempt:RunnerAttempt={identity,userId:uid,status:"pending"};
     runnerAttempt=attempt;
-    const current=()=>runnerAttempt===attempt&&authIdentity()===identity;
-    return queueRunner(async()=>{
+    const current=()=>currentRunner()===attempt;
+    const work=queueRunner(async()=>{
       try {
         if(!current())return;
-        const local=await status;
+        const local=await (status??readRunnerStatus());
         if(!current())return;
         if(!local?.node_id)throw Error("Local device unavailable");
         attempt.nodeId=local.node_id;
@@ -237,36 +285,36 @@ export function createRemoteApi(base: string): SkiffApi {
         const agents=await request<Row[]>(path("/nodes/"+encodeURIComponent(local.node_id)+"/agents"),"GET",undefined,AbortSignal.timeout(8000));
         if(!current())return;
         const session=getAuth();
-        if(!session)return;
-        await bridge.configureRunner({
+        if(!session)throw Error("Login changed");
+        const configured=await runnerIPC(()=>bridge.configureRunner({
           server:gateway,user_id:uid,token:session.token,agents:agents.filter(a=>Object.hasOwn(deviceEngineNames,a.engine)).map(a=>({kind:a.engine,enabled:a.enabled})),
-        });
+        }));
         if(!current())return;
-        const started=await bridge.startRunner();
+        if(!configured?.configured)throw Error("Local device unavailable");
+        const started=await runnerIPC(()=>bridge.startRunner());
         if(!current())return;
-        if(!started.running)throw Error("Local device unavailable");
+        if(!started?.running)throw Error("Local device unavailable");
         attempt.status="ready";
-        globalThis.window?.dispatchEvent?.(new Event("paico:local-host-ready"));
-        if(retry)notifyRunner({zh:"本机设备已启用",en:"Local device started",failed:false});
+        // Manual retries have their own awaited workspace read.
+        if(!retry)globalThis.window?.dispatchEvent?.(new Event("paico:local-host-ready"));
       } catch {
         if(!current())return;
         attempt.status="failed";
-        notifyRunner({
-          zh:"本机设备启动失败，可在设备中重试。",
-          en:"Could not start the local device. Retry in Devices.",
-          failed:true,
-        });
       }
+      notifyRunner();
     });
+    notifyRunner();
+    return work;
   }
   function stopLocalRunner() {
     const bridge=desktop;
     if(!bridge)return;
-    void queueRunner(async()=>{try{await bridge.stopRunner();}catch{/* Local stop must not block sign-out or workspace rendering. */}});
+    void queueRunner(async()=>{try{await runnerIPC(()=>bridge.stopRunner());}catch{/* Local stop must not block sign-out or workspace rendering. */}});
   }
   function resetLocalRunner() {
     if(runnerAttempt)stopLocalRunner();
     runnerAttempt=undefined;
+    notifyRunner();
   }
   let loading: Promise<unknown> = Promise.resolve();
   function queueLoad(signal?: AbortSignal, options?: WorkspaceSyncOptions): Promise<Workspace> {
@@ -309,7 +357,7 @@ export function createRemoteApi(base: string): SkiffApi {
     // If registration was interrupted by the outage, permit a fresh attempt
     // on the next successful snapshot. The native queue still serializes it
     // with any outstanding attempt, and the identity guard drops old results.
-    if(runnerAttempt?.status==="pending")runnerAttempt.status="failed";
+    if(runnerAttempt?.status==="pending"){runnerAttempt.interrupted=true;notifyRunner();}
     const identity=authIdentity()||desktopAuthIdentity(),authState=getDesktopAuthState(),session=getAuth();
     const email=authState.email||session?.email||"";
     const account=identity&&cacheIdentity===identity?cache.account:null;
@@ -338,7 +386,7 @@ export function createRemoteApi(base: string): SkiffApi {
       nodes,
     };
   }
-  async function findAdmission({session,key,quote}:NonNullable<WorkspaceSyncOptions["admission"]>, signal?:AbortSignal) {
+  async function findAdmission({session,key,quote,onCanvasReceipt}:NonNullable<WorkspaceSyncOptions["admission"]>, signal?:AbortSignal) {
     const identity=authIdentity(), id=session.session_id;
     let params=new URLSearchParams({client_message_id:key});
     const seen=new Set<string>();
@@ -346,14 +394,19 @@ export function createRemoteApi(base: string): SkiffApi {
     for(let i=0;i<3;i++){
       const page=await request<Row>(path("/sessions/"+encodeURIComponent(id)+"/messages?"+params),"GET",undefined,signal);
       if(identity!==authIdentity()||identity!==cacheIdentity)return;
+      if(onCanvasReceipt && (page.items?.length!==1 || page.items[0].session_id!==id ||
+          typeof page.items[0].id!=="string" || page.next_before_cursor))return;
       const hit=page.items.find((m:Row)=>(m.session_id??id)===id&&m.id&&m.role==="user"&&m.client_message_id===key&&m.quote?.message_id===quote);
       if(hit){
         const current=unfilteredCache.sessions.find(s=>s.session_id===id)??session;
         if(current.bot_id!==session.bot_id)return;
-        unfilteredCache=mergeChatReceipt(unfilteredCache,current,mapMessage(hit));
+        const row=mapMessage(hit);
+        unfilteredCache=mergeChatReceipt(unfilteredCache,current,row);
+        if(!signal?.aborted)onCanvasReceipt?.(row);
         cache=publicWorkspace(unfilteredCache);
         return cache;
       }
+      if(onCanvasReceipt)return;
       const cursor=page.next_before_cursor;
       if(!cursor||seen.has(cursor))break;
       seen.add(cursor);
@@ -391,10 +444,11 @@ export function createRemoteApi(base: string): SkiffApi {
       hosts.connection(false);
       hosts=new HostSync();
       accountGeneration=generation;
-      resetLocalRunner();void clearUserAvatarCache();cache=blank();unfilteredCache=blank();cursor="";cacheIdentity=identity;
+      resetCanvases();resetLocalRunner();void clearUserAvatarCache();cache=blank();unfilteredCache=blank();cursor="";cacheIdentity=identity;
     }
     const user = await validAuth();
     if (!user) {
+      resetCanvases();
       if(desktop&&isDesktopAuthRestoring())return offlineWorkspace();
       hosts.connection(false);
       void clearUserAvatarCache();
@@ -575,10 +629,17 @@ export function createRemoteApi(base: string): SkiffApi {
     if (hostState) batch.publish(hostState);
     unfilteredCache=next;
     cache=publicWorkspace(next);
+    if(snapshot.capabilities?.canvas!==1)resetCanvases();
+    else {
+      capable=true;
+      for(const [id,client] of canvases)if(!client.state.active(userId,id)){
+        client.dispose?.();canvases.delete(id);
+      }
+    }
     cursor=typeof snapshot.cursor==="string"?snapshot.cursor:"";
     const recovering=offlineSinceLastLoad;
     offlineSinceLastLoad=false;
-    if(!partial||recovering)void initializeRunner(identity,userId,localStatus??readRunnerStatus(),recovering);
+    if(!partial||recovering)void initializeRunner(identity,userId,localStatus??readRunnerStatus());
     return cache;
   }
   async function reopenProjectTask(taskId:string,summary?:string,version?:number):Promise<Workspace> {
@@ -861,7 +922,7 @@ export function createRemoteApi(base: string): SkiffApi {
     await desktop.configureRunner({server:gateway,user_id:userId,token:getAuth()!.token,agents:agents.filter(a=>Object.hasOwn(deviceEngineNames,a.engine)).map(a=>({kind:a.engine,enabled:a.enabled}))});
   }
   return {
-    mode: "remote",
+    mode: "remote", canvas,
     get hosts() { return hosts; },
     hostCommands:hostCommands(base,()=>accountGeneration===authGeneration() && cacheIdentity===authIdentity()
       ? hosts.confirmed : undefined),
@@ -913,11 +974,23 @@ export function createRemoteApi(base: string): SkiffApi {
       if(identity!==authIdentity())throw new DOMException("登录身份已切换","AbortError");
       return result.streams||[];
     },
-    retryLocalRunner:()=>initializeRunner(authIdentity(),userId,readRunnerStatus(),true),
+    localRunnerStatus:()=>runnerAttempt?.removed ? undefined : currentRunner()?.status,
+    observeLocalRunner(notify) {
+      runnerListeners.add(notify);
+      return ()=>runnerListeners.delete(notify);
+    },
+    async retryLocalRunner(){
+      const previous=currentRunner();
+      if(!previous)return false;
+      const work=initializeRunner(previous.identity,previous.userId,undefined,true);
+      const attempt=runnerAttempt;
+      await work;
+      return currentRunner()===attempt && attempt?.status==="ready";
+    },
     resourceClient(owner) {
       const identity = cacheIdentity;
       return createResourceClient(base, () => !!identity && identity === authIdentity() &&
-        identity === cacheIdentity && owner === cache.account?.user_id);
+        identity === cacheIdentity && owner === cache.account?.user_id,canvasDigests);
     },
     listBotConnectors: async botId => await request<MemberConnector[] | null>(connectorPath(botId)) ?? [],
     createBotConnector: (botId, input) => request<MemberConnectorResult>(connectorPath(botId), "POST", input),
@@ -1016,9 +1089,16 @@ export function createRemoteApi(base: string): SkiffApi {
       const disconnected = () => session.connection(false);
       session.watchLifecycle(signal);
       return subscribeWorkspace(base,user,signal,event => {
+        if (event?.type==="canvas.updated" && event.user_id===user){
+          const {session_id,message_id,version}=event.payload??{};
+          if(typeof session_id==="string" && typeof message_id==="string" && typeof version==="number")
+            canvases.get(session_id)?.refresh?.(message_id,version);
+          return;
+        }
         if (event) session.event(event);
         onChange(event);
       }, () => { disconnected(); onDisconnect?.(); }, ready => {
+        if(ready && !signal.aborted) for(const client of canvases.values()) client.refresh?.();
         session.connection(ready && !signal.aborted && accountGeneration === authGeneration());
         onReady?.();
       }, () => session.invalidate(true)).finally(() => signal.removeEventListener("abort",disconnected));
@@ -1176,8 +1256,18 @@ export function createRemoteApi(base: string): SkiffApi {
         answering && (!req.content.trim() || req.attachment_ids?.length || req.local_files?.length)))
         throw new RemoteRequestError(copy("引用不可用","Reply unavailable"),409);
       const identity=authIdentity();
+      const owner=cache.account?.user_id;
+      let states;
+      if (req.canvas) {
+        if (!owner || !id || !req.client_message_id || req.dispatch || req.agent_id || !req.content.trim() || reply || req.new_session_id ||
+            !identity || cacheIdentity!==identity || !canvas?.(owner,id)?.state.active(owner,id))
+          throw new RemoteRequestError(copy("作品已失效","Artifact unavailable"),409);
+        try { states=req.canvas.payload(owner,id,req.client_message_id); }
+        catch { throw new RemoteRequestError(copy("作品已失效","Artifact unavailable"),409); }
+      }
       const result=await request<{text?:string;queued?:boolean;session?:Row;message?:Row;session_id?:string;message_id?:string}>(path("/bots/"+encodeURIComponent(botId)+"/chat"),"POST",{
         message:req.content,
+        ...(states?{canvas_states:states}:{}),
         client_message_id:req.client_message_id??=chatID(),
         ...(req.new_session_id?{new_session_id:req.new_session_id}:{session_id:id,execute:reply?undefined:req.dispatch||false}),
         ...(reply?{quoted_message_id:reply.id,expected_version:reply.version}:{}),
@@ -1188,9 +1278,11 @@ export function createRemoteApi(base: string): SkiffApi {
       if(typeof result.queued==="boolean") {
         if(!result.message || !result.session)throw new Error("Missing chat receipt");
         const message=mapMessage(result.message),session=mapSession(result.session);
+        if(req.canvas && (result.session_id!==id || result.message.session_id!==id || typeof result.message_id!=="string" || result.message_id!==message.message_id))
+          throw Error("Invalid canvas receipt");
         if(session.session_id!==id || session.bot_id!==botId || message.role!=="user" || !message.message_id ||
           (result.message_id && result.message_id!==message.message_id) ||
-          (message.client_message_id!=null && message.client_message_id!==req.client_message_id) ||
+          ((req.canvas || message.client_message_id!=null) && message.client_message_id!==req.client_message_id) ||
           message.quote?.message_id!==reply?.id)throw new Error("Invalid chat receipt");
         // Accept before the next snapshot. The caller can immediately send a
         // follow-up with the real ID even if the refresh has not finished.

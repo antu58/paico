@@ -4,7 +4,7 @@ import {HostRoute,CreateHostedPai,RefreshHostContext} from "./components/HostRou
 import {HostDeviceAccess} from "./components/HostDevices";
 import {HostExtension} from "./components/HostExtensions";
 import { watchSystemZone } from "./api/systemZone";
-import { createRef, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { createRef, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import {
   MessageSquare,
   Box,
@@ -39,6 +39,7 @@ import {
   type Action,
   type Bot,
   type Session,
+  type Message,
   type Attachment,
   type LocalFileRef,
   maxLocalFiles,
@@ -58,7 +59,7 @@ import { UserAvatar, useUserAvatar } from "./components/UserAvatar";
 import { clearUserAvatarCache, prepareUserAvatarUpload } from "./api/userAvatar";
 import { p2pFailure, type Transfer } from "./api/nodeCapabilities";
 import { AuthRequestError, clearDeletedAccount, desktopAuthIdentity, getDesktopAuthState, isDesktopAuthRestoring, retryDesktopAuthRestore, startAuthRefresh, validAuth, authIdentity } from "./api/auth";
-import { cleanClientError, type RunnerNotice } from "./api/clientErrors";
+import { cleanClientError } from "./api/clientErrors";
 import { quotaErrorMessage } from "./api/storage";
 import { attachmentErrorMessage } from "./api/attachments";
 import {
@@ -130,6 +131,7 @@ function App() {
   return <ToastProvider lang={language[2]}><UpdateGate zh={language[2] === "zh"}><WorkspaceApp languagePreference={language}/></UpdateGate></ToastProvider>;
 }
 
+const noRunner=()=>()=>{};
 function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<typeof useLanguagePreference>}) {
   const [language, setLanguage, lang] = languagePreference;
   const {show: showToast, clear: clearToasts} = useToast();
@@ -143,8 +145,8 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   const [desktopAuthState,setDesktopAuthState]=useState(getDesktopAuthState);
   const [retryingAuth,setRetryingAuth]=useState(false);
   const reconnectFlight=useRef(false);
-  const [runnerFailed,setRunnerFailed]=useState(false);
-  const [retryingRunner,setRetryingRunner]=useState(false);
+  const runner=useSyncExternalStore(api.observeLocalRunner??noRunner,()=>api.localRunnerStatus?.());
+  const [runnerRetryEpoch,setRunnerRetryEpoch]=useState<number>();
   const [error, setError] = useState("");
   const [callbackError, setCallbackError] = useState<unknown>(null);
   const [connectorSyncVersion, setConnectorSyncVersion] = useState(0);
@@ -398,7 +400,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   }, [lang]);
   useEffect(() => {
     const stop=startAuthRefresh();
-    const clear=()=>{if(api.mode!=="remote")return;authEpoch.current++;revision.current++;clearDrafts();localTurns.abort();nodeApi.clear();updateLiveChats(new Map());memorySaveStore.clear();void clearUserAvatarCache();setState(null);setSearchOpen(false);setMessageJump(undefined);setBotId("");setSessionId(null);setOpenedTabs([]);setPendingCloseId(undefined);setPendingDeleteMember(undefined);setCollapsedState([]);setSelected({});setGroupId("");setCreation(null);setPage("bots");clearToasts();setRunnerFailed(false);setRetryingRunner(false);transferToasts.current.clear();completedBotOperations.current.clear();notificationLocks.current.clear();setDrawer(false);if(!desktop)setPanel(false);setAccountCenterOpen(false);setSettingsTab(undefined);setAccountProfile(undefined);void load();};
+    const clear=()=>{if(api.mode!=="remote")return;authEpoch.current++;revision.current++;clearDrafts();localTurns.abort();nodeApi.clear();updateLiveChats(new Map());memorySaveStore.clear();void clearUserAvatarCache();setState(null);setSearchOpen(false);setMessageJump(undefined);setBotId("");setSessionId(null);setOpenedTabs([]);setPendingCloseId(undefined);setPendingDeleteMember(undefined);setCollapsedState([]);setSelected({});setGroupId("");setCreation(null);setPage("bots");clearToasts();transferToasts.current.clear();completedBotOperations.current.clear();notificationLocks.current.clear();setDrawer(false);if(!desktop)setPanel(false);setAccountCenterOpen(false);setSettingsTab(undefined);setAccountProfile(undefined);void load();};
     let previousAuth=getDesktopAuthState(),recoveringSameAccount=false,sameAccount=false;
     const authChanged=()=>{
       const current=getDesktopAuthState();
@@ -474,21 +476,6 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     schedule();
     return()=>{closed=true;clearTimeout(timer);};
   },[state?.offline,desktopAuthState.status]);
-  useEffect(()=>{
-    const runnerNotice=(event:Event)=>{
-      const detail=(event as CustomEvent<RunnerNotice>).detail;
-      setRunnerFailed(detail.failed);
-      showToast(lang==="zh"?detail.zh:detail.en,{tone:detail.failed?"error":"success"});
-    };
-    window.addEventListener("skiff:runner-notice",runnerNotice);
-    return()=>window.removeEventListener("skiff:runner-notice",runnerNotice);
-  },[lang]);
-  async function retryRunner() {
-    const epoch=authEpoch.current;
-    setRetryingRunner(true);
-    try{await api.retryLocalRunner?.();}
-    finally{if(epoch===authEpoch.current)setRetryingRunner(false);}
-  }
   useEffect(() => {
     if (!api.subscribe || !state?.account || state.offline) return;
     const controller = new AbortController(),scopeEpoch=authEpoch.current;
@@ -1455,6 +1442,14 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     const epoch = authEpoch.current;
     let receiptRevision=++revision.current,lateFirstReceipt=false;
     try {
+      if (!retry && !draft && !dispatch && !agent_id && !reply && content.trim() && api.canvas && state?.account) {
+        try { turn.canvas=await api.canvas(state.account.user_id,id)?.state.freeze(clientMessageId); }
+        catch {
+          noticeError(lang==="zh"?"作品状态未确认，请检查后再发。":"Check the artifact state before sending.");
+          return false;
+        }
+        if (controller.signal.aborted || epoch!==authEpoch.current) { turn.canvas?.release(); return false; }
+      }
       if(navigator.onLine===false){
         localTurns.fail(turn,"offline");
         return true;
@@ -1466,14 +1461,15 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       const sent = await api.send(
         {
           ...(lazySession?{new_session_id:id,bot_id:bot.bot_id}:{session_id:id,bot_id:bot.bot_id}),client_message_id:clientMessageId,
-          content, agent_id, dispatch, project_id, delivery, reply,
+          content, agent_id, dispatch, project_id, delivery, reply, canvas:turn.canvas,
           signal:controller.signal, attachment_ids:attachments.map(a=>a.id),
           ...(localFiles.length?{local_files:localFiles}:{}),
           onAccepted(message, authoritative) {
             if(controller.signal.aborted||epoch!==authEpoch.current||authoritative.session_id!==id||authoritative.bot_id!==bot.bot_id||
                 workspaceRef.current?.account?.user_id!==state?.account?.user_id||!workspaceRef.current?.bots.some(b=>b.bot_id===bot.bot_id&&!b.deleting_at))return;
             lateFirstReceipt=Boolean(draft&&turn.accepted);
-            localTurns.accepted(turn,message.message_id);
+            localTurns.accepted(turn,message);
+            if (turn.canvas && !turn.accepted) throw Error("Invalid canvas acknowledgement");
             attachmentDrafts.consume(attachments);
             // A snapshot that began before the receipt must not undo it.
             receiptRevision=++revision.current;
@@ -1499,6 +1495,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       );
       if (!controller.signal.aborted&&epoch===authEpoch.current&&workspaceRef.current?.account?.user_id===state?.account?.user_id&&workspaceRef.current?.bots.some(b=>b.bot_id===bot.bot_id&&!b.deleting_at)) {
         localTurns.observe(sent.sessions);
+        if (turn.canvas && !turn.accepted) throw Error("Missing canvas receipt");
         // A late first receipt cannot replace a newer SSE snapshot or the
         // user's selected chat. Its own authoritative row was merged above.
         if(!draft||(!lateFirstReceipt&&receiptRevision===revision.current)||!turn.accepted){
@@ -1531,7 +1528,16 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       const rejected=e instanceof RemoteRequestError&&e.status>=400&&e.status<500&&![408,429,499].includes(e.status);
       try {
         const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(5000)]);
-        const admission=rejected?undefined:{session,key:clientMessageId,quote:reply?.id};
+        if (turn.canvas && rejected && state?.account) {
+          const client=api.canvas?.(state.account.user_id,id);
+          if ([403,404,410].includes(e.status)) client?.dispose?.();
+          else if (e.status===409) client?.refresh?.();
+        }
+        const admission=rejected?undefined:{session,key:clientMessageId,quote:reply?.id,...(turn.canvas?{
+          onCanvasReceipt:(row:Message)=>{
+            if(!controller.signal.aborted && epoch===authEpoch.current)localTurns.accepted(turn,row);
+          }
+        }:{})};
         const refreshed=await (api.sync?.({sessionIds:[id],domains:reply?["projects"]:undefined,signal,admission})??api.load(signal));
         if(turn.accepted||controller.signal.aborted||epoch!==authEpoch.current||workspaceRef.current?.account?.user_id!==state?.account?.user_id)return true;
         localTurns.observe(refreshed.sessions);
@@ -1539,7 +1545,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
         updateLiveChats(settleLiveChats(liveChatsRef.current,new Map(),refreshed));
       } catch { /* preserve last known authoritative state */ }
       if(controller.signal.aborted||epoch!==authEpoch.current)return true;
-      if(turn.accepted||(e instanceof RemoteRequestError&&e.message_id)){
+      if(turn.accepted||(!turn.canvas&&e instanceof RemoteRequestError&&e.message_id)){
         if(draft&&turn.accepted)promoteDraft(id);
         attachmentDrafts.consume(attachments);return true;
       }
@@ -1742,10 +1748,23 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   const refreshHosts=async (ids?:string[])=>{
     if(currentEpoch!==authEpoch.current)throw Error("Account changed");
     const data=await (ids && api.sync ? api.sync({sessionIds:ids}) : api.load());
-    if(currentEpoch!==authEpoch.current || data.account?.user_id!==state.account?.user_id || data.offline)
+    if(currentEpoch!==authEpoch.current || data.account?.user_id!==state.account?.user_id)
       throw Error("Account unavailable");
     revision.current++;
     setState(prev=>reconcileWorkspace(prev,data));
+    // Offline snapshots disconnect HostSync. Restore its subscription via the offline screen.
+    if(data.offline)throw Error("Workspace offline");
+  };
+  const retryingRunner=runnerRetryEpoch===currentEpoch;
+  const retryRunner=async()=>{
+    if(retryingRunner || currentEpoch!==authEpoch.current || api.localRunnerStatus?.()!=="failed")return;
+    setRunnerRetryEpoch(currentEpoch);
+    try {
+      await api.retryLocalRunner?.();
+      await refreshHosts();
+    } finally {
+      if(currentEpoch===authEpoch.current)setRunnerRetryEpoch(undefined);
+    }
   };
   const profileProps = {
     lang, preview: api.mode === "preview", language, theme, setTheme, regionBusy,
@@ -1965,7 +1984,9 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       setCreation={setCreation}
       closeList={() => setDrawer(false)}
       mergedHeader={compactDevices || (!desktop&&!mobile&&page==="bots")}
-      retryRunner={runnerFailed&&api.retryLocalRunner?retryRunner:undefined}
+      retryRunner={!state.offline && (runner==="failed" || retryingRunner) ? ()=>void retryRunner().catch(()=>{
+        if(currentEpoch===authEpoch.current)noticeError(lang==="zh"?"刷新设备失败，请重试。":"Couldn’t refresh devices. Try again.");
+      }) : undefined}
       retryingRunner={retryingRunner}
     />
   );
@@ -2137,7 +2158,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     </div>
   );
   return <RefreshHostContext.Provider value={refreshHosts}>
-    <HostRoute key={JSON.stringify([owner,resourceEpoch])} state={state} theme={resolvedTheme} lang={lang}
+    <HostRoute key={JSON.stringify([owner,resourceEpoch])} state={state} runner={runner} retryRunner={retryRunner} retryingRunner={retryingRunner} theme={resolvedTheme} lang={lang}
       navigation={hostNavigation} requestDevices={()=>requestDeviceSync.current?.(true)} openDevice={id=>select("nodes",id)}
       offlineNotice={offlineNotice} mutate={mutate} refresh={refreshHosts} open={(id,session)=>{
         if(session)selectSession(session,id);

@@ -305,7 +305,7 @@ export function WorkspaceSidebar({
       </div>
       {page === "nodes" && retryRunner && (
         <button className="secondary" disabled={retryingRunner} onClick={retryRunner}>
-          {lang === "zh" ? "重试启动本机设备" : "Retry local device startup"}
+          {retryingRunner ? (lang === "zh" ? "正在重试…" : "Retrying…") : (lang === "zh" ? "重试启动本机设备" : "Retry local device startup")}
         </button>
       )}
       {api.mode === "preview" && <footer className="sidebar-foot">{lang==="zh"?"本地预览":"Local preview"}</footer>}

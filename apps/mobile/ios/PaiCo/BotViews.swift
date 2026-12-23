@@ -695,8 +695,11 @@ struct BotChat: View {
         let outbox = state.outbox(for: session)
         let waiting = live == nil ? state.liveChatStreams.waitingRow(in: session) : nil
         let queued = Set(session.waitingQueue.map(\.id))
-        let messages = session.messagesWithLiveReply(live ?? waiting).filter { !queued.contains($0.id) } +
-            outbox.filter { $0.failed || !$0.explicitQueue }.map(\.message)
+        let local = outbox.filter { $0.failed || !$0.explicitQueue }
+        let reserved = Set(local.filter { $0.canvas != nil }.map(\.id))
+        let messages = session.messagesWithLiveReply(live ?? waiting).filter {
+            !queued.contains($0.id) && !($0.user && reserved.contains($0.client_message_id ?? ""))
+        } + local.map(\.message)
         let jump = state.searchMessageJump
         let handedOff = messages.compactMap { $0.task_card?.to_kind == "device" ? $0.task_card?.id : nil }
         let standalone = runningWork.workers.filter { !handedOff.contains($0.id) }
@@ -1713,11 +1716,11 @@ struct AttachmentThumbnail: View {
     @EnvironmentObject private var state: AppState
     var attachment: Attachment
     var size: CGFloat = 190
-    @State private var image: UIImage?
+    @State private var image: CGImage?
     var body: some View {
         Group {
             if let image {
-                Image(uiImage: image).resizable().scaledToFit().frame(maxWidth: size, maxHeight: size)
+                Image(decorative: image, scale: 1).resizable().scaledToFit().frame(maxWidth: size, maxHeight: size)
                     .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             } else {
                 Image(systemName: "photo")
@@ -1726,8 +1729,11 @@ struct AttachmentThumbnail: View {
                     .background(SkiffTheme.card, in: RoundedRectangle(cornerRadius: 8))
             }
         }
-        .task(id: attachment.id) {
-            if let data = try? await state.attachmentData(attachment), !Task.isCancelled { image = UIImage(data: data) }
+        .task(id: [state.draftGeneration.uuidString, attachment.id]) {
+            image = nil
+            guard attachment.size_bytes <= 20 * 1024 * 1024,
+                  let data = try? await state.attachmentData(attachment), !Task.isCancelled else { return }
+            image = try? attachmentRaster(data, for: attachment, edge: Int(size * 3))
         }
     }
 }
@@ -1737,18 +1743,20 @@ struct AttachmentRow: View {
     @EnvironmentObject private var state: AppState
     var attachment: Attachment
     @State private var preview = false
-    @State private var image: UIImage?
+    @State private var image: CGImage?
+    @State private var zoom = PreviewZoom()
     @State private var file: URL?
     @State private var loading = false
     var body: some View {
         Button {
+            let owner = state.draftGeneration
             Task {
                 loading = true; defer { loading = false }
                 do {
                     let bytes = try await state.attachmentData(attachment)
-                    if attachment.isImage {
-                        guard let decoded = UIImage(data: bytes) else { throw SkiffError.invalidResponse }
-                        image = decoded; preview = true
+                    guard owner == state.draftGeneration else { return }
+                    if attachment.isImage, let raster = try? attachmentRaster(bytes, for: attachment, edge: 3072) {
+                        image = raster
                     } else {
                         let path = state.storage.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
                         try FileManager.default.createDirectory(at: path, withIntermediateDirectories: true)
@@ -1783,23 +1791,21 @@ struct AttachmentRow: View {
         }
         .buttonStyle(.plain)
         .disabled(loading)
-        .sheet(isPresented: $preview, onDismiss: clear) {
-            VStack(spacing: 0) {
-                Group {
-                    if let image {
-                        ScrollView([.horizontal, .vertical]) {
-                            Image(uiImage: image).resizable().scaledToFit().frame(maxWidth: 1000)
-                        }
-                    } else if let file {
-                        CenteredPanel {
-                            ShareLink(item: file) {
-                                Label(p.text("共享文件", "Share file"), systemImage: "square.and.arrow.up")
-                            }
-                            .buttonStyle(SkiffPrimaryButtonStyle())
-                        }
-                    }
+        .background {
+            if let image {
+                ResourceViewer(title: attachment.filename, preview: .image(image), zoom: $zoom) {
+                    self.image = nil
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .sheet(isPresented: $preview, onDismiss: clear) {
+            CenteredPanel {
+                if let file {
+                    ShareLink(item: file) {
+                        Label(p.text("共享文件", "Share file"), systemImage: "square.and.arrow.up")
+                    }
+                    .buttonStyle(SkiffPrimaryButtonStyle())
+                }
             }
             .navigationTitle(attachment.filename)
             .navigationBarTitleDisplayMode(.inline)
@@ -1810,9 +1816,13 @@ struct AttachmentRow: View {
             }
             .skiffSheetNavigation()
         }
+        .onChange(of: state.draftGeneration) { clear() }
+        .onChange(of: attachment.id) { clear() }
         .onDisappear { clear() }
     }
     private func clear() {
+        zoom = PreviewZoom()
+        preview = false
         image = nil
         if let file { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
         file = nil
@@ -3806,8 +3816,7 @@ struct MemberAvatarPicker: View {
     @EnvironmentObject private var p: Preferences
     @EnvironmentObject private var state: AppState
     @Environment(\.dismiss) private var dismiss
-    @State private var savingID: String?
-    @State private var presets = false
+    @State private var saving = false
     @State private var loading = true
     @State private var bot: Bot
     @State private var owner: HostWorkspace.AccountScope?
@@ -3820,27 +3829,23 @@ struct MemberAvatarPicker: View {
     }
 
     var body: some View {
-        Group {
-            if presets {
-                presetsBody
-            } else {
-                let photo = JellyPhoto.image(bot.avatar, ella: bot.protected)
-                JellyAvatarEditor(avatar: photo == nil ? bot.softAvatarID : bot.avatar ?? "", chinese: p.chinese,
-                                  ella: bot.protected, save: { await save($0) }, cancel: { dismiss() },
-                                  fallback: { presets = true }, ready: { loading = false })
-                    .background(SkiffTheme.canvas)
-                    .overlay { if loading { ProgressView().allowsHitTesting(false) } }
-            }
-        }
-        .presentationDetents(presets ? [.fraction(0.83)] : [.large])
-        .interactiveDismissDisabled(savingID != nil)
+        let photo = JellyPhoto.image(bot.avatar, ella: bot.protected)
+        JellyAvatarEditor(avatar: photo == nil ? bot.softAvatarID : bot.avatar ?? "", chinese: p.chinese,
+                          ella: bot.protected, save: save, cancel: { dismiss() }, fallback: {
+            dismiss()
+            state.showLocalToast(zh: "暂时无法拍照，请重试。", en: "Camera unavailable. Try again.",
+                                 resourceType: "bot", resourceID: bot.id, error: true)
+        }, ready: { loading = false })
+        .background(SkiffTheme.canvas)
+        .overlay { if loading { ProgressView().allowsHitTesting(false) } }
+        .interactiveDismissDisabled(saving)
         .onChange(of: state.hosts?.account) { _, _ in dismiss() }
     }
 
-    private func save(_ avatar: String, asset: AvatarAsset? = nil) async -> Bool {
-        guard savingID == nil, !state.busy, state.signedIn, owner == state.hosts?.account else { return false }
-        savingID = asset?.id ?? "photo"
-        defer { savingID = nil }
+    private func save(_ avatar: String) async -> Bool {
+        guard !saving, !state.busy, state.signedIn, owner == state.hosts?.account else { return false }
+        saving = true
+        defer { saving = false }
         if let toast = state.currentOperationToast, toast.kind == "local.failed",
            toast.resource_type == "bot", toast.resource_id == bot.id {
             state.dismissOperationToast()
@@ -3850,94 +3855,12 @@ struct MemberAvatarPicker: View {
         } else {
             var changed = bot
             changed.avatar = avatar
-            changed.avatar_file_id = asset?.file_id
-            changed.avatar_filename = asset?.filename
+            changed.avatar_file_id = nil
+            changed.avatar_filename = nil
             guard await state.saveBotProfile(changed, baseline: bot) else { return false }
         }
         dismiss()
         return true
-    }
-
-    private var presetsBody: some View {
-        GeometryReader { geometry in
-            let gap: CGFloat = 12
-            let width = max(0, geometry.size.width - 36)
-            let count = max(1, Int((width + gap) / (72 + gap)))
-            let size = max(0, (width + gap) / CGFloat(count) - gap)
-            let columns = Array(repeating: GridItem(.fixed(size), spacing: gap), count: count)
-            let assets = SoftAvatarCatalog.shared.choices(ella: bot.protected, pool: state.avatarPool)
-            ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    ForEach([false, true], id: \.self) { decorated in
-                        let group = assets.filter { SoftAvatarCatalog.shared.hasOrnament($0.id) == decorated }
-                        VStack(alignment: .leading, spacing: gap) {
-                            Text(decorated ? p.text("饰品", "Accessories") : p.text("纯色", "Colors"))
-                                .font(.subheadline).foregroundStyle(SkiffTheme.paiHeading)
-                                .accessibilityAddTraits(.isHeader)
-                            LazyVGrid(columns: columns, spacing: gap) {
-                                ForEach(Array(group.enumerated()), id: \.element.id) { index, asset in
-                                    option(asset, index: index, size: size)
-                                }
-                            }
-                        }
-                    }
-                }
-                .padding(18)
-                .disabled(state.busy || savingID != nil)
-            }
-            .accessibilityIdentifier("skiff-avatar-grid")
-        }
-        .navigationTitle(p.text("选择头像", "Choose avatar"))
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                SkiffSheetButton(.close) { dismiss() }
-                    .disabled(savingID != nil)
-                    .accessibilityIdentifier("skiff-avatar-close")
-            }
-        }
-        .skiffSheetNavigation()
-        .task { await state.loadAvatars() }
-    }
-
-    private func option(_ asset: AvatarAsset, index: Int, size: CGFloat) -> some View {
-        let isCurrent = bot.avatar?.hasPrefix("jelly:") != true && bot.softAvatarID == asset.id
-        let saving = savingID == asset.id
-        return Button {
-            guard savingID == nil, !state.busy else { return }
-            guard !isCurrent else { dismiss(); return }
-            Task { _ = await save(asset.id, asset: asset) }
-        } label: {
-            BotAvatar(avatarID: asset.id, size: size, variant: .circle)
-                .overlay(alignment: .bottomTrailing) {
-                    if isCurrent {
-                        Image(systemName: "checkmark")
-                            .font(.system(size: 10, weight: .bold))
-                            .foregroundStyle(.white)
-                            .frame(width: 18, height: 18)
-                            .background(SkiffTheme.accent, in: Circle())
-                            .padding(2)
-                            .background(SkiffTheme.canvas, in: Circle())
-                            .offset(x: 4, y: 4)
-                            .accessibilityHidden(true)
-                    }
-                }
-        }
-        .buttonStyle(.plain)
-        .overlay {
-            if saving {
-                ProgressView().tint(.white)
-                    .frame(width: 32, height: 32)
-                    .background(.black.opacity(0.64), in: Circle())
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-            }
-        }
-        .accessibilityLabel(p.text("头像", "Avatar") + " \(index + 1), " +
-            SoftAvatarCatalog.shared.name(asset.id, chinese: p.chinese))
-        .accessibilityValue(saving ? p.text("保存中", "Saving") : "")
-        .accessibilityAddTraits(isCurrent ? .isSelected : [])
-        .accessibilityIdentifier("skiff-avatar-option-" + asset.id)
     }
 }
 

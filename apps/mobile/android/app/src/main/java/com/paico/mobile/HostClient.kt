@@ -62,10 +62,10 @@ internal class HostClient(val sync: HostSync, val endpoint: Endpoint, val extens
                     HostResult.Failed -> {
                         // Legacy history is readable, but never a source of onboarding or capabilities.
                         failed = true
-                        if (old != null) return old
+                        if (old != null) return old.copy(canvasEnabled = false)
                         val empty = Workspace(account = identity)
                         val history = runCatching { mergeWorkspace(empty, reply, full = true) }.getOrDefault(empty)
-                        return history.copy(cursor = null, defaultUploadNodeId = "", nodes = emptyList())
+                        return history.copy(canvasEnabled = false, cursor = null, defaultUploadNodeId = "", nodes = emptyList())
                     }
                     HostResult.Applied -> Unit
                 }

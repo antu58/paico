@@ -1989,20 +1989,9 @@ final class PaiCoUITests: XCTestCase {
         XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label == %@ OR label == %@", "Save", "保存")).firstMatch.exists)
         screenshot("Compact member profile")
         avatar.tap()
-        openAvatarPresets(app)
-        let avatarTitle = app.staticTexts.matching(NSPredicate(format: "label == %@ OR label == %@", "Choose avatar", "选择头像")).firstMatch
-        XCTAssertTrue(avatarTitle.waitForExistence(timeout: 8))
-        let first = app.buttons["skiff-avatar-option-mascot:cloudlet"]
-        XCTAssertTrue(first.exists)
-        XCTAssertFalse(app.buttons["skiff-avatar-option-mascot:ella"].exists)
-        let before = first.screenshot().pngRepresentation
-        Thread.sleep(forTimeInterval: 0.5)
-        XCTAssertEqual(before, first.screenshot().pngRepresentation, "Flat picker avatars remain static")
-        let last = app.buttons["skiff-avatar-option-mascot:panda"]
-        if !last.isHittable { app.swipeUp() }
-        XCTAssertTrue(last.waitForExistence(timeout: 5))
-        screenshot("26 static Pai avatar picker")
-        app.buttons["skiff-avatar-close"].tap()
+        avatarEditorButton(app, "拍照", "Capture")
+        screenshot("Pai avatar editor")
+        avatarEditorButton(app, "取消", "Cancel").tap()
         let skills = app.buttons["skiff-member-add-skills"]
         XCTAssertTrue(skills.waitForExistence(timeout: 8))
         skills.tap()
@@ -2205,15 +2194,10 @@ final class PaiCoUITests: XCTestCase {
                 XCTAssertFalse(app.staticTexts[zh ? "对话模型" : "Chat model"].exists)
                 screenshot("Member info " + suffix)
                 app.buttons["skiff-member-avatar"].tap()
-                openAvatarPresets(app)
-                let avatar = app.buttons["skiff-avatar-option-mascot:design"]
-                XCTAssertTrue(avatar.waitForExistence(timeout: 8))
-                XCTAssertTrue(app.buttons["skiff-avatar-option-mascot:cloudlet"].exists)
-                XCTAssertFalse(app.buttons["skiff-avatar-option-mascot:scallop"].exists)
-                XCTAssertTrue(app.buttons["skiff-avatar-option-mascot:ella"].exists)
-                screenshot("Switch avatar picker " + suffix)
-                avatar.tap()
-                XCTAssertTrue(avatar.waitForNonExistence(timeout: 8))
+                avatarEditorButton(app, "拍照", "Capture").tap()
+                screenshot("Switch avatar photo " + suffix)
+                avatarEditorButton(app, "保存", "Save").tap()
+                XCTAssertTrue(app.webViews.firstMatch.waitForNonExistence(timeout: 8))
                 more.tap()
                 screenshot("Switch profile menu " + suffix)
                 XCTAssertFalse(app.buttons[zh ? "删除" : "Delete"].exists)
@@ -2480,33 +2464,12 @@ final class PaiCoUITests: XCTestCase {
                 screenshot("ios-" + theme + "-" + name)
             }
             avatar.tap()
-            openAvatarPresets(app)
-            let option = app.buttons["skiff-avatar-option-mascot:design"]
-            XCTAssertTrue(option.waitForExistence(timeout: 5))
-            let close = app.buttons["skiff-avatar-close"]
-            let current = app.buttons["skiff-avatar-option-mascot:ella"]
-            let grid = app.scrollViews["skiff-avatar-grid"]
-            XCTAssertTrue(current.isSelected)
-            let initialTop = current.frame.minY
-            screenshot("ios-" + theme + "-picker")
-            if phone {
-                grid.swipeUp()
-                XCTAssertLessThan(current.frame.minY, initialTop)
-                screenshot("ios-" + theme + "-picker-scroll")
-                grid.swipeDown()
-            }
-            XCTAssertEqual(current.frame.minY, initialTop, accuracy: 1)
-            option.tap()
-            XCTAssertFalse(close.isEnabled)
-            XCTAssertFalse(option.isEnabled)
-            XCTAssertEqual(option.value as? String, "保存中")
-            screenshot("ios-" + theme + "-picker-saving")
+            avatarEditorButton(app, "拍照", "Capture").tap()
+            let save = avatarEditorButton(app, "保存", "Save")
+            save.tap()
             XCTAssertTrue(toast.waitForExistence(timeout: 6))
-            XCTAssertTrue(current.isSelected)
-            XCTAssertTrue(option.isEnabled && close.isEnabled)
-            XCTAssertEqual(current.frame.minY, initialTop)
-            XCTAssertLessThanOrEqual(dismiss.frame.maxY, close.frame.minY)
-            XCTAssertLessThanOrEqual(dismiss.frame.maxY, current.frame.minY)
+            XCTAssertTrue(save.isEnabled)
+            XCTAssertLessThanOrEqual(dismiss.frame.maxY, save.frame.minY)
             XCTAssertEqual(toast.label, "头像保存失败，请重试。")
             if !phone {
                 screenshot("ios-" + theme + "-picker-error")
@@ -2514,14 +2477,14 @@ final class PaiCoUITests: XCTestCase {
                 continue
             }
             verify("picker-error")
-            app.buttons["skiff-avatar-close"].tap()
+            avatarEditorButton(app, "取消", "Cancel").tap()
             verify("profile-error")
             dismiss.tap()
             XCTAssertTrue(toast.waitForNonExistence(timeout: 2))
             avatar.tap()
-            openAvatarPresets(app)
-            option.tap()
-            XCTAssertFalse(option.exists)
+            avatarEditorButton(app, "拍照", "Capture").tap()
+            avatarEditorButton(app, "保存", "Save").tap()
+            XCTAssertTrue(save.waitForNonExistence(timeout: 8))
             XCTAssertEqual(toast.label, "派派头像已更新")
             verify("profile-success")
             back.tap()
@@ -2558,36 +2521,32 @@ final class PaiCoUITests: XCTestCase {
                 XCTAssertTrue(avatar.waitForExistence(timeout: 8))
                 screenshot("Soft Avatar profile " + suffix)
                 avatar.tap()
-                openAvatarPresets(app)
-                let next = app.buttons["skiff-avatar-option-mascot:design"]
-                XCTAssertTrue(next.waitForExistence(timeout: 8))
-                XCTAssertTrue(app.buttons["skiff-avatar-option-mascot:cloudlet"].exists)
-                XCTAssertFalse(app.buttons["skiff-avatar-option-mascot:scallop"].exists)
-                XCTAssertTrue(app.buttons["skiff-avatar-option-mascot:ella"].exists)
-                screenshot("Soft Avatar picker " + suffix)
-                next.tap()
-                // Avoid two full XCTest polling intervals inside the toast's 3.3s lifetime.
-                if next.exists { XCTAssertTrue(next.waitForNonExistence(timeout: 8)) }
+                avatarEditorButton(app, "拍照", "Capture").tap()
+                screenshot("Avatar photo " + suffix)
+                let save = avatarEditorButton(app, "保存", "Save")
+                save.tap()
+                XCTAssertTrue(save.waitForNonExistence(timeout: 8))
                 let toast = app.staticTexts["skiff-operation-toast"].firstMatch
                 XCTAssertTrue(toast.exists || toast.waitForExistence(timeout: 3))
                 XCTAssertEqual(toast.label, zh ? "派派头像已更新" : "Pai avatar updated")
                 screenshot("Avatar success toast " + suffix)
                 app.buttons[zh ? "关闭提示" : "Dismiss toast"].firstMatch.tap()
                 avatar.tap()
-                openAvatarPresets(app)
-                XCTAssertTrue(next.waitForExistence(timeout: 8))
-                XCTAssertTrue(next.isSelected, "Avatar choice must round-trip to the member profile")
-                screenshot("Soft Avatar selected " + suffix)
-                app.buttons["skiff-avatar-close"].tap()
+                avatarEditorButton(app, "拍照", "Capture")
+                screenshot("Avatar reopened " + suffix)
+                avatarEditorButton(app, "取消", "Cancel").tap()
                 app.terminate()
             }
         }
     }
 
-    @MainActor private func openAvatarPresets(_ app: XCUIApplication) {
-        let button = app.webViews.firstMatch.buttons.matching(NSPredicate(format: "label IN %@", ["Presets", "预设头像"])).firstMatch
-        XCTAssertTrue(button.waitForExistence(timeout: 12))
-        button.tap()
+    @discardableResult
+    @MainActor private func avatarEditorButton(_ app: XCUIApplication, _ zh: String, _ en: String) -> XCUIElement {
+        let buttons = app.webViews.firstMatch.buttons
+        let button = buttons.matching(NSPredicate(format: "label IN %@", [zh, en])).firstMatch
+        XCTAssertTrue(button.waitForExistence(timeout: 15))
+        XCTAssertFalse(buttons.matching(NSPredicate(format: "label IN %@", ["Presets", "预设头像"])).firstMatch.exists)
+        return button
     }
 
     @MainActor func testJellyAvatarCaptureRetryAndCancel() throws {
@@ -2614,9 +2573,8 @@ final class PaiCoUITests: XCTestCase {
         let before = avatar.screenshot().pngRepresentation
         avatar.tap()
         let web = app.webViews.firstMatch
-        let capture = web.buttons[zh ? "拍照" : "Capture"]
+        let capture = avatarEditorButton(app, "拍照", "Capture")
         let save = web.buttons[zh ? "保存" : "Save"]
-        XCTAssertTrue(capture.waitForExistence(timeout: 15))
         XCTAssertTrue(web.frame.contains(capture.frame))
         screenshot("Jelly default " + theme)
         web.descendants(matching: .any)[zh ? "薄荷冰" : "Mint"].firstMatch.tap()
@@ -2660,7 +2618,10 @@ final class PaiCoUITests: XCTestCase {
     @MainActor func testEllaExclusiveAvatarPickerBothThemes() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
-        defer { app.terminate() }
+        let original = XCUIDevice.shared.orientation
+        let tablet = UIDevice.current.userInterfaceIdiom == .pad
+        if tablet { XCUIDevice.shared.orientation = .landscapeLeft }
+        defer { app.terminate(); if tablet { XCUIDevice.shared.orientation = original } }
         for theme in ["light", "dark"] {
             app.launchArguments = ["--preview", "--preview-avatar-layers", "--ui-testing-fresh", "--preview-notifications", "--preview-session-switch", "--preview-en", "--preview-" + theme,
                                    "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
@@ -2679,21 +2640,13 @@ final class PaiCoUITests: XCTestCase {
             app.buttons["Information"].tap()
             let avatar = app.buttons["skiff-member-avatar"]
             XCTAssertTrue(avatar.waitForExistence(timeout: 8))
+            let before = avatar.screenshot().pngRepresentation
             avatar.tap()
-            openAvatarPresets(app)
-            let exclusive = app.buttons["skiff-avatar-option-mascot:ella"]
-            XCTAssertTrue(exclusive.waitForExistence(timeout: 8))
-            XCTAssertTrue(exclusive.isSelected)
-            screenshot("Ella exclusive picker " + theme)
-            let choice = app.buttons["skiff-avatar-option-mascot:cloudlet"]
-            choice.tap()
-            XCTAssertTrue(choice.waitForNonExistence(timeout: 8))
-            avatar.tap()
-            openAvatarPresets(app)
-            XCTAssertTrue(exclusive.waitForExistence(timeout: 8))
-            XCTAssertFalse(exclusive.isSelected)
-            exclusive.tap()
-            XCTAssertTrue(exclusive.waitForNonExistence(timeout: 8))
+            avatarEditorButton(app, "拍照", "Capture").tap()
+            screenshot("Ella photo " + theme)
+            avatarEditorButton(app, "取消", "Cancel").tap()
+            XCTAssertTrue(app.webViews.firstMatch.waitForNonExistence(timeout: 8))
+            XCTAssertEqual(avatar.screenshot().pngRepresentation, before)
             app.terminate()
         }
     }
@@ -4305,7 +4258,7 @@ final class NodeQuotaUITests: XCTestCase {
             spare.tap()
             let empty = app.descendants(matching: .any)["skiff-device-agents-empty"].firstMatch
             XCTAssertTrue(empty.waitForExistence(timeout: 8))
-            XCTAssertTrue(empty.label.contains(zh ? "未安装智能体" : "No agents installed"))
+            XCTAssertTrue(empty.label.contains(zh ? "未检测到智能体" : "No agents detected"))
             XCTAssertTrue(empty.label.contains("+"))
             screenshot("Desktop no CLI " + language + "-" + theme)
             app.buttons["skiff-manage-agents"].tap()

@@ -1,6 +1,7 @@
 package com.paico.mobile
 
 import com.google.gson.JsonObject
+import com.google.gson.JsonArray
 import com.google.gson.annotations.SerializedName
 import java.time.Instant
 import java.util.UUID
@@ -374,7 +375,7 @@ data class Workspace(val account: Account? = null, val bots: List<Bot> = emptyLi
                      val collaborations: List<BotCollaboration> = emptyList(),
                      val tasks: List<ProjectTask>? = null,
                      val profile: UserProfile? = null,
-                     val defaultUploadNodeId: String = "") {
+                     val defaultUploadNodeId: String = "", val canvasEnabled: Boolean = false) {
     val userSkills get() = skills.filterNot { it.builtin }
     val scheduleSnapshot get() = ScheduleSnapshot(schedules, scheduleLimits)
     val workNodes get() = nodes.filterNot { it.isTemporary }
@@ -567,7 +568,8 @@ data class Message(val role: String, val text: String, val id: String = "", val 
                    val interrupted: Boolean = false, val source: MessageSource? = null, val engineSwitch: EngineSwitch? = null, val clientMessageId: String? = null,
                    val localFiles: List<DeviceFileRef> = emptyList(), val createdAt: String = "", val activityTurnId: String? = null, val retryable: Boolean? = null, val task_card: HandoffCard? = null,
                    val secret_export_card: SecretExportCard? = null, val resource: MessageResource? = null,
-                   val replyKind: String? = null, val quote: MessageQuote? = null, val awaitingClaim: Boolean? = null) {
+                   val replyKind: String? = null, val quote: MessageQuote? = null, val awaitingClaim: Boolean? = null,
+                   val canvasAck: JsonArray? = null, val canvasEligible: Boolean = false) {
     fun completes(turn: String, owner: String? = null, messageId: String? = null) =
         role == "assistant" && task_card == null && !isApproval && question_card?.kind != "bot-collaboration" && activityTurnId == null &&
             (turnId == turn || (owner != null && replyToMessageId == owner) || id == messageId)
@@ -640,7 +642,9 @@ data class Message(val role: String, val text: String, val id: String = "", val 
             if (row.str("role") == "assistant") row.obj("resource_card")?.let { MessageResource.parse(it, row.str("id")) } else null,
             row.str("reply_kind").ifBlank { null }, row.obj("quote")?.let {
                 MessageQuote(it.str("message_id"), it.str("role").ifBlank { null }, it.str("content").ifBlank { null })
-            }, row.str("awaiting_claim").toBooleanStrictOrNull())
+            }, row.str("awaiting_claim").toBooleanStrictOrNull(),
+            row.get("canvas_ack")?.takeIf { it.isJsonArray && it.asJsonArray.size() in 1..3 }?.asJsonArray,
+            row.has("resource_card") && row.str("status") == "sent" && canvasRow(row))
     }
 }
 
@@ -866,6 +870,7 @@ internal fun mergeWorkspace(previous: Workspace, snapshot: JsonObject, full: Boo
     }
     val profile = if (snapshot.has("profile")) snapshot.obj("profile")?.let(UserProfile::from) else if (full) null else previous.profile
     return previous.copy(cursor = snapshot.str("cursor").ifBlank { null },
+        canvasEnabled = snapshot.obj("capabilities")?.get("canvas")?.toString() == "1",
         sessionChanges = if (full) null else if (!has("sessions")) emptySet() else if (has("session_ids"))
             snapshot.strings("session_ids").toSet() + snapshot.rows("sessions").map { it.str("id") } else null,
         bots = bots, skills = skills, sessions = sessions,
@@ -896,6 +901,7 @@ class Repository(
     internal suspend fun tokenUsage(days: Int, zone: String? = systemZone()) =
         objectAt("/me/token-usage?days=$days" + (zone?.let { "&tz=${enc(it)}" } ?: "")).decode<TokenUsage>()
     internal val mcp = McpApi(endpoint)
+    internal val canvas = (endpoint as? AuthClient)?.canvasClient()
     internal val resources = (endpoint as? AuthClient)?.resourceClient() ?: endpoint as? ResourceClient
     private suspend fun request(part: String, method: String = "GET", body: JsonObject? = null) =
         retryMobileRead(method, part.startsWith("/sessions/") && part.endsWith("/read"), isForeground) {
@@ -1258,11 +1264,14 @@ class Repository(
         val seen = mutableSetOf<String>()
         repeat(3) {
             val page = objectAt(path + query)
-            page.rows("items").firstOrNull {
+            val items = page.rows("items")
+            if (turn.canvas != null && (items.size != 1 || page.has("session_id") && page.str("session_id") != turn.id)) return null
+            items.firstOrNull {
                 it.str("session_id", turn.id) == turn.id && it.str("id").isNotBlank() &&
                     it.str("role") == "user" && it.str("client_message_id") == turn.key &&
                     it.obj("quote")?.str("message_id") == turn.reply?.id
             }?.let { return it }
+            if (turn.canvas != null) return null
             val cursor = page.str("next_before_cursor")
             if (cursor.isBlank() || !seen.add(cursor)) return null
             query = "message_limit=30&before_cursor=${enc(cursor)}"
@@ -1305,13 +1314,18 @@ class Repository(
                                       agent: Agent? = null, attachmentIds: List<String> = emptyList(),
                                       interrupt: Boolean = false, newSessionId: String? = null,
                                       clientMessageId: String? = newDraftSessionId(),
-                                      localFiles: List<DeviceFileRef> = emptyList(), reply: ReplyTarget? = null, explicitQueue: Boolean = false): JsonObject {
+                                      localFiles: List<DeviceFileRef> = emptyList(), reply: ReplyTarget? = null, explicitQueue: Boolean = false,
+                                      canvas: List<CanvasEdit> = emptyList()): JsonObject {
         require(!execute || (attachmentIds.isEmpty() && localFiles.isEmpty()))
         require(localFiles.size <= MAX_CHAT_DEVICE_FILES)
         require(newSessionId == null || (conversation.isBlank() && attachmentIds.isEmpty() &&
             newSessionId.matches(Regex("[0-9a-f]{32}")) && !clientMessageId.isNullOrBlank() &&
             clientMessageId.toByteArray(Charsets.UTF_8).size <= 128))
         val payload = json("message" to message, "delivery" to if (interrupt) "interrupt" else "queue")
+        if (canvas.isNotEmpty()) {
+            require(!execute && agent == null && reply == null && newSessionId == null && canvas.all { it.key.session == conversation })
+            payload.add("canvas_states", gson.toJsonTree(canvas.map { it.wire() }))
+        }
         if (explicitQueue) payload.addProperty("explicit_queue", true)
         if (reply != null) {
             require(!execute && conversation.isNotBlank() && !clientMessageId.isNullOrBlank() && reply.valid)
