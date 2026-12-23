@@ -14,7 +14,8 @@ type Props={id:string;lang:Lang};
 type Pai=HostSnapshot["bots"][number];
 
 // Only scoped summary metadata is allowed. The existing memory endpoint includes the full text.
-export const MemorySummary=createContext<((bot:Pai)=>{updated_at:string|null}|undefined)|undefined>(undefined);
+export const MemorySummary=createContext<((bot:Pai)=>{updated_at:string|null}|undefined)>(bot=>
+  bot.memory_updated_at===undefined ? undefined : {updated_at:bot.memory_updated_at});
 
 export function HostOrigin({id,lang}:Props) {
   const bot=useHostDevices()?.bots.find(b=>b.id===id);

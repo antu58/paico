@@ -1,5 +1,5 @@
 import { useToast } from "./Toast";
-import { useEffect, useRef, useState } from "react";
+import { useId, useEffect, useRef, useState } from "react";
 import { CircleCheck, LoaderCircle } from "lucide-react";
 import { Field, Modal } from "./ui";
 
@@ -13,7 +13,8 @@ export function DeleteMemberDialog({ name, lang, close, remove }: {
   const phrase = zh ? `我确认删除${name}` : `I confirm deleting ${name}`;
   const [input, setInput] = useState("");
   const [phase, setPhase] = useState<"confirm" | "deleting" | "done">("confirm");
-  const {show} = useToast();
+  const {show, clear} = useToast();
+  const scope = useId();
   const [closing, setClosing] = useState(false);
   const closeRef = useRef(close);
   closeRef.current = close;
@@ -35,12 +36,13 @@ export function DeleteMemberDialog({ name, lang, close, remove }: {
     let reason = "";
     try {
       if (await remove(message => { reason = message; })) {
+        clear(scope);
         setPhase("done");
         return;
       }
     } catch { /* Leave the confirmation open for another attempt. */ }
     finally { submitting.current = false; }
-    show(reason || (zh ? "删除失败，请重试。" : "Could not delete. Try again."), {tone:"error"});
+    show(reason || (zh ? "删除失败，请重试。" : "Could not delete. Try again."), {tone:"error", scope});
     setPhase("confirm");
   }
   const requestClose = () => { if (phase === "done") setClosing(true); else if (phase === "confirm") close(); };

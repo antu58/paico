@@ -80,7 +80,8 @@ func TestPaiBootstrapAndCleanup(t *testing.T) {
 	}
 	for _, key := range []string{"default_chat_model", "default_worker_model"} {
 		v := node[key].(map[string]any)
-		if v["model"] != "sonnet" || v["provider"] != "anthropic" || v["speed"] != "standard" || v["reasoning"] != "medium" {
+		effective := node[strings.Replace(key, "default_", "effective_", 1)].(map[string]any)
+		if effective["inherited"] != false || effective["reasoning_effort"] != "medium" || v["model"] != "sonnet" || v["provider"] != "anthropic" || v["speed"] != "standard" || v["reasoning"] != "medium" {
 			t.Fatal(v)
 		}
 	}
@@ -115,7 +116,8 @@ func TestPaiBootstrapAndCleanup(t *testing.T) {
 		t.Fatal("recommended skill not installed and attached")
 	}
 	row := call("GET", "/bots/"+bot, "get_bots", "", 200)
-	if row["description_zh"] != "翻译" || row["description_en"] != "Translate" || row["inherited"] != true || len(row["mcp_server_ids"].([]any)) != 1 || calls.Load() != 2 || !exists(ctx, a.db, "SELECT FROM bot_skills WHERE bot_id=$1 AND skill_id=$2", bot, skill) || !exists(ctx, a.db, "SELECT FROM event_outbox WHERE resource_id=$1 AND type='bot.updated'", bot) {
+	model := row["effective_chat_model"].(map[string]any)
+	if model["inherited"] != true || model["inherited_from"] != "device" || row["description_zh"] != "翻译" || row["description_en"] != "Translate" || row["inherited"] != true || len(row["mcp_server_ids"].([]any)) != 1 || calls.Load() != 2 || !exists(ctx, a.db, "SELECT FROM bot_skills WHERE bot_id=$1 AND skill_id=$2", bot, skill) || !exists(ctx, a.db, "SELECT FROM event_outbox WHERE resource_id=$1 AND type='bot.updated'", bot) {
 		t.Fatal("setup result incomplete")
 	}
 	files, _ := filepath.Glob(filepath.Join(root, "hosts", "*", bot, "SOUL.md"))

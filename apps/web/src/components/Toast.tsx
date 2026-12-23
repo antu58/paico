@@ -13,7 +13,7 @@ const sameSource = (a: ToastEntry, b: ToastEntry) =>
   a.scope === b.scope && (a.scope === "clipboard" || a.message === b.message && a.detail === b.detail && a.tone === b.tone);
 const ToastContext = createContext({
   show: (_message: string, _options?: ToastOptions) => {},
-  clear: () => {},
+  clear: (_scope?: string) => {},
 });
 
 export function useToast() {
@@ -29,7 +29,7 @@ export function ToastProvider({ lang, children }: { lang: Lang; children: ReactN
     const entry = { ...options, message, tone: options?.tone ?? "info", id: ++sequence.current } satisfies ToastEntry;
     setEntries(current => [entry, ...current.filter(row => !sameSource(row, entry))].slice(0, 3));
   }, []);
-  const clear = useCallback(() => setEntries([]), []);
+  const clear = useCallback((scope?: string) => setEntries(rows => scope ? rows.filter(row => row.scope !== scope) : []), []);
   const dismiss = useCallback((id: number) => setEntries(current => current.filter(entry => entry.id !== id)), []);
   const actions = useMemo(() => ({show, clear}), [show, clear]);
 

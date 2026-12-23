@@ -8,7 +8,7 @@ export async function readHostMemory(base: string, lease: MemoryLease, cancel: A
   const generation = authGeneration();
   signal.throwIfAborted();
   const hex = /^[a-f0-9]{32}$/;
-  if (!hex.test(lease.bot) || (entry !== undefined && !hex.test(entry))) throw Error("Invalid memory ID");
+  if (!hex.test(lease.bot) || (entry !== undefined && !hex.test(entry) && !/^m_[a-f0-9]{6,16}$/.test(entry))) throw Error("Invalid memory ID");
   const path = "/api/v1/bots/" + lease.bot + "/memory" + (entry ? "?entry_id=" + entry : "");
   const response = await authorizedFetch(base.replace(/\/$/,"") + path, {
     cache:"no-store", redirect:"error", signal, headers:{Accept:"application/json"},

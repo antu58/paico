@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DesktopHostSetup, HostGuide, HostWaiting } from "./HostSetup";
-import { HostProfile,MemorySummary } from "./HostProfile";
+import { HostProfile } from "./HostProfile";
 import { HostSync } from "../api/hostSync";
 import { decodeHosts } from "../api/hostSnapshot";
 import vectors from "../../../../packages/protocol/testdata/host-v1/http.json";
@@ -124,10 +124,12 @@ it("renders only a scoped summary date or explicit null, clearing it on disconne
   const state=decodeHosts(vectors.complete.body);
   sync.connection(true);
   sync.begin().publish(state);
-  const draw=(updated_at?:string|null)=>act(()=>root.render(
-    <MemorySummary.Provider value={()=>updated_at===undefined ? undefined : {updated_at}}>
-      <HostProfile id={state.bots[0].id} lang="zh"/>
-    </MemorySummary.Provider>));
+  const draw=(memory_updated_at?:string|null)=>act(()=>{
+    const body=structuredClone(vectors.complete.body);
+    Object.assign(body.bots[0],{memory_updated_at});
+    sync.begin().publish(decodeHosts(body));
+    root.render(<HostProfile id={state.bots[0].id} lang="zh"/>);
+  });
   draw();
   const text=()=>document.querySelector(".host-origin:nth-child(2)")!.textContent;
   expect(text()).toContain("暂不可用");

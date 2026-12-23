@@ -181,6 +181,28 @@ func sameModel(x, y *protocol.ModelSelection) bool { return x == y || x != nil &
 
 // The wire format makes non-configurable dimensions explicit without passing
 // unsupported flags to a native CLI.
+// Only resolved models carry inheritance. Keep these display fields out of saved selections.
+func effectiveModel(c *protocol.ModelSelection, source string) any {
+	if c == nil || c.Provider == "" || c.Model == "" {
+		return nil
+	}
+	v := *c
+	v.Thinking = firstConfigured(v.Thinking, "off")
+	v.Speed = firstConfigured(v.Speed, "standard")
+	if source == "host_default" {
+		source = "device"
+	} else if source == "bot" {
+		source = ""
+	}
+	return struct {
+		protocol.ModelSelection
+		Reasoning string `json:"reasoning"`
+		Effort    string `json:"reasoning_effort"`
+		Inherited bool   `json:"inherited"`
+		Source    string `json:"inherited_from,omitempty"`
+	}{v, v.Thinking, v.Thinking, source != "", source}
+}
+
 func publicModel(c *protocol.ModelSelection) any {
 	if c == nil {
 		return nil

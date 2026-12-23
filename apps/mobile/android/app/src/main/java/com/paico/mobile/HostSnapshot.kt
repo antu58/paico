@@ -84,7 +84,7 @@ internal data class HostPai(
     val online: Boolean, val availability: PaiAvailability, val chat: HostChat?, val effectiveChat: HostChat?,
     val chatModel: ModelSelection? = null, val hasChatModel: Boolean = false,
     val effectiveChatModel: EffectiveModel? = null, val setupStatus: String? = null,
-    val setupError: String? = null
+    val setupError: String? = null, val memorySummary: JsonObject? = null
 )
 
 internal data class HostSnapshot(
@@ -242,7 +242,8 @@ internal fun JsonObject.hostPai(): HostPai {
         if (hasModel && !has("chat")) null else chat("chat"),
         if (hasModel && !has("effective_chat")) null else chat("effective_chat"),
         selection("chat_model"), hasModel, effectiveModel("effective_chat_model"),
-        optional("setup_status"), optional("setup_error"))
+        optional("setup_status"), optional("setup_error"),
+        get("memory_updated_at")?.let { JsonObject().apply { add("updated_at", it) } })
 }
 
 internal fun JsonObject.hostSnapshot(previous: HostSnapshot?, forceDomains: Boolean, delta: Boolean): HostSnapshot {
@@ -288,7 +289,7 @@ internal fun JsonObject.hostSnapshot(previous: HostSnapshot?, forceDomains: Bool
 
 internal data class MemoryLease(
     val account: HostAccount, val paiId: String, val hostId: String, val epoch: Long, val revision: String,
-    val connection: Long, val generation: Long, val invalidation: Long, val entryId: String?
+    val connection: Long, val generation: Long, val invalidation: Long, val entryId: String?, val summary: JsonObject? = null
 ) {
     val path get() = "/api/v1/bots/$paiId/memory" + (entryId?.let { "?entry_id=$it" } ?: "")
 

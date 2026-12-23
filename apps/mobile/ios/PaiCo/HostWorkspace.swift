@@ -112,6 +112,7 @@ struct HostDevice: Decodable {
 }
 
 struct HostPai: Decodable {
+    let memorySummary: PaiMemorySummary?
     let effective_chat_model: EffectiveModel?
     let setup_status, setup_error: String?
     var needsSetup: Bool { setup_status != nil && setup_status != "ready" }
@@ -138,7 +139,7 @@ struct HostPai: Decodable {
     fileprivate(set) var effective_chat: Chat?
 
     private enum CodingKeys: CodingKey {
-        case effective_chat_model, setup_status, setup_error
+        case effective_chat_model, setup_status, setup_error, memory_updated_at
         case id, name, host_node_id, host_epoch, host_online, online, availability, chat_model, chat, effective_chat
     }
 
@@ -148,6 +149,7 @@ struct HostPai: Decodable {
         name = try c.decode(String.self, forKey: .name)
         host_node_id = try c.decode(String.self, forKey: .host_node_id)
         effective_chat_model = try c.decodeIfPresent(EffectiveModel.self, forKey: .effective_chat_model)
+        memorySummary = c.contains(.memory_updated_at) ? PaiMemorySummary(updated_at: try c.decodeIfPresent(String.self, forKey: .memory_updated_at)) : nil
         setup_status = try c.decodeIfPresent(String.self, forKey: .setup_status)
         setup_error = try c.decodeIfPresent(String.self, forKey: .setup_error)
         host_epoch = try c.decode(Int64.self, forKey: .host_epoch)
@@ -356,7 +358,10 @@ struct HostPage: Decodable {
     var submission: UUID?
     var pendingPai: String?
     var offeredCreation = false
-    var memorySummary: ((MemoryScope) -> PaiMemorySummary?)?
+    func memorySummary(_ scope: MemoryScope) -> PaiMemorySummary? {
+        guard scope == memoryScope(botID: scope.botID) else { return nil }
+        return current?.bots[scope.botID]?.memorySummary
+    }
     var checking = false
     var hasConfiguredHost: Bool { baseline?.onboarding.ever_configured == true }
     var current: HostSnapshot? { connection != nil && !forceDomains ? baseline : nil }
@@ -374,7 +379,6 @@ struct HostPage: Decodable {
         self.account = account
         modelWriter = nil
         offeredCreation = false
-        memorySummary = nil
         checking = false
         syncing = nil
         readingProjection = false
@@ -583,7 +587,7 @@ struct HostPage: Decodable {
               pai.host_online, pai.availability.memoryAvailable,
               let node = current.nodes[pai.host_node_id], node.owned == true,
               node.capabilities?.memory_read == true, let revision = node.host_revision,
-              entryID.map(HostSnapshot.validID) ?? true else { return nil }
+              entryID.map({ HostSnapshot.validID($0) || $0.wholeMatch(of: /m_[a-f0-9]{6,16}/) != nil }) ?? true else { return nil }
         return MemoryScope(account: account, botID: botID, nodeID: pai.host_node_id, revision: revision,
                            epoch: pai.host_epoch, connection: connection,
                            generation: generation, invalidation: memoryGeneration[botID], entryID: entryID)

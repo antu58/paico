@@ -1,7 +1,7 @@
 import SwiftUI
 
-struct PaiMemorySummary: Decodable {
-    @RequiredField var updated_at: String?
+struct PaiMemorySummary {
+    let updated_at: String?
 }
 
 extension HostWorkspace {
@@ -65,7 +65,7 @@ struct HostInformation: View {
             return hosts.readFailed ? unavailable : p.text("确认中", "Checking")
         }
         guard pai.host_online else { return p.text("设备离线", "Device offline") }
-        guard let scope = hosts.memoryScope(botID: id), let summary = hosts.memorySummary?(scope) else { return unavailable }
+        guard let scope = hosts.memoryScope(botID: id), let summary = hosts.memorySummary(scope) else { return unavailable }
         guard let raw = summary.updated_at else { return p.text("暂无长期记忆", "No memory yet") }
         let date = Conversation.parseDate(raw)
         guard date != .distantPast else { return unavailable }

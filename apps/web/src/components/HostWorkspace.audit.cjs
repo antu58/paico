@@ -474,7 +474,7 @@ async function audit(origin,electron) {
     mode="success";await card.locator(".danger").click();
     await button("暂不").waitFor();assert.equal(deletes,2);
     await page.getByText("现在创建一个派派吗？",{exact:true}).waitFor();
-    await page.locator(".toast [role=alert]").waitFor({state:"hidden"});
+    assert.equal(await page.locator(".toast [role=alert]").count(),0);
     await shot("web-invite-after-delete");
     await button("暂不").click();
     await shot("web-empty-last");

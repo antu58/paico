@@ -120,6 +120,7 @@ function bot(value: unknown) {
   const online = flag(b.online), host_online = flag(b.host_online);
   check(online === (availability === "ready") && (!online || host_online));
   return {id:id(b.id), host_node_id:nodeId(b.host_node_id), host_epoch:epoch, host_online, online, availability,
+    memory_updated_at:b.memory_updated_at===null || typeof b.memory_updated_at==="string" ? b.memory_updated_at : undefined,
     setup_status:b.setup_status===undefined ? undefined : setupStatus(b.setup_status),
     effective_chat_model:effectiveModel(b.effective_chat_model),
     chat_model, chat:legacy(b.chat), effective_chat:effective && {...effective,source:oneOf(row(b.effective_chat).source,["host_default","bot"] as const)}};

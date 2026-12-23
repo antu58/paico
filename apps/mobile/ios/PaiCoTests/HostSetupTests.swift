@@ -262,13 +262,13 @@ extension HostSetupTests {
             row["name"] = p.text("展览策划与博物馆公共教育项目资料整理助手", "Exhibition planning and museum education research assistant")
             row["summary"] = draft.purpose
             row["setup_status"] = "ready"
+            row["memory_updated_at"] = p.chinese ? "2026-05-08T07:30:00Z" as Any : NSNull()
             page["bots"] = [row]
             app.workspace = try await HostExample.install(page, on: hosts)
             let bot = try XCTUnwrap(app.workspace.bots.first)
             let scope = try XCTUnwrap(hosts.memoryScope(botID: bot.id))
-            let timestamp: Any = p.chinese ? "2026-05-08T07:30:00Z" as Any : NSNull()
-            let summary = try JSONDecoder().decode(PaiMemorySummary.self, from: MockProtocol.json(["updated_at": timestamp]))
-            hosts.memorySummary = { $0 == scope ? summary : nil }
+            let summary = try XCTUnwrap(hosts.memorySummary(scope))
+            XCTAssertEqual(summary.updated_at, p.chinese ? "2026-05-08T07:30:00Z" : nil)
             let device = try XCTUnwrap(app.workspace.nodes.first)
             try await render("device", NavigationStack { NodeDetail(node: device) })
 

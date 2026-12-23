@@ -165,6 +165,8 @@ func (r hostRoster) node(row map[string]json.RawMessage) {
 	}
 	row["default_chat_model"] = mustJSON(publicModel(h.DefaultChatModel))
 	row["default_worker_model"] = mustJSON(publicModel(h.DefaultWorkerModel))
+	row["effective_chat_model"] = mustJSON(effectiveModel(h.DefaultChatModel, ""))
+	row["effective_worker_model"] = mustJSON(effectiveModel(h.DefaultWorkerModel, ""))
 	row["model_catalog"] = mustJSON(h.catalog())
 	if h.ManagedModels {
 		row["managed_models"] = mustJSON(true)
@@ -282,7 +284,7 @@ func (r hostRoster) decorate(b map[string]any) {
 	b["effective_chat"] = nil
 	if h != nil && !h.ManagedModels && h.DefaultChatModel != nil && (c.Provider == "" && c.Engine == "" || c.Provider != "" && !h.supports(c.ModelSelection, true)) {
 		b["inherited"] = true
-		b["effective_chat_model"] = publicModel(h.DefaultChatModel)
+		b["effective_chat_model"] = effectiveModel(h.DefaultChatModel, "device")
 	}
 	if s == "ready" {
 		var effective hostChat
@@ -291,7 +293,7 @@ func (r hostRoster) decorate(b map[string]any) {
 		if s == "ready" && !h.ManagedModels {
 			b["effective_chat"] = effective
 			b["inherited"] = effective.Source == "host_default"
-			b["effective_chat_model"] = publicModel(&effective.ModelSelection)
+			b["effective_chat_model"] = effectiveModel(&effective.ModelSelection, effective.Source)
 		}
 	}
 	if status, _ := b["setup_status"].(string); s == "ready" && status != "" && status != "ready" {

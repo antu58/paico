@@ -190,8 +190,8 @@ internal class HostSync(val account: HostAccount, private val now: () -> Long = 
         val host = snapshot.nodes[pai.hostId] ?: return null
         if (!host.owned || !pai.hostOnline || !host.capabilities.memoryRead ||
             pai.availability !in setOf(PaiAvailability.ready, PaiAvailability.agent_unavailable, PaiAvailability.model_unavailable) ||
-            (entryId != null && !entryId.matches(hostRecordId))) return null
+            (entryId != null && !entryId.matches(hostRecordId) && !entryId.matches(Regex("m_[a-f0-9]{6,16}")))) return null
         return MemoryLease(account, paiId, host.id, pai.epoch, host.revision, connection,
-            generation, invalidations[paiId] ?: 0L, entryId)
+            generation, invalidations[paiId] ?: 0L, entryId, pai.memorySummary)
     }
 }
