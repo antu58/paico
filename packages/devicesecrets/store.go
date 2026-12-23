@@ -161,7 +161,7 @@ func (s *Store) Reply(msg protocol.Message) protocol.Message {
 		}
 		botID := r.BotID
 		if old, ok := m[r.Name]; ok {
-			if r.BotID != "" {
+			if r.CreateOnly || r.BotID != "" {
 				out.Error = "exists"
 				return out
 			}

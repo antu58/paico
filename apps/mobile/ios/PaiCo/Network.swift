@@ -365,9 +365,9 @@ struct HTTPClient {
             guard http.url == url else { throw SkiffError.invalidResponse }
             if [409, 503].contains(http.statusCode) {
                 struct Failure: Decodable { let code: String }
-                if (try? JSONDecoder().decode(Failure.self, from: data))?.code == "node_offline" {
-                    throw DeviceSecrets.Failure.offline
-                }
+                let code = (try? JSONDecoder().decode(Failure.self, from: data))?.code
+                if code == "node_offline" { throw DeviceSecrets.Failure.offline }
+                if http.statusCode == 409, method == "PUT", code == "secret_exists" { throw DeviceSecrets.Failure.duplicate }
             }
             if [401, 403].contains(http.statusCode) { throw DeviceSecrets.Failure.denied }
             guard http.statusCode == 200 || (method == "DELETE" && http.statusCode == 204) else { throw SkiffError.invalidResponse }

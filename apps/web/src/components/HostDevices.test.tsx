@@ -327,17 +327,42 @@ it("keeps device secrets stable over lease gaps and retires the editor on actual
   expect(list).toHaveBeenCalledOnce();
 });
 
+it("keeps managed secrets mounted across grant gaps but drops them on node.detail revocation",async()=>{
+  const list=vi.spyOn(api.nodeSecrets!,"list").mockResolvedValue([secret]);
+  const page=http.managed.body;
+  const node={...page.nodes[0],owned:true,managed_models:true};
+  const send=(node_detail:boolean)=>publish({...page,nodes:[node],onboarding:{...page.onboarding,extensions:{node_detail}}});
+  send(true);
+  await renderDevice({node_id:node.node_id,device_type:"cloud",type:"cloud"});
+  const row=document.querySelector(".device-secret-row");
+  expect(row?.textContent).toContain(secret.name);
+  act(()=>sync.connection(false));
+  expect(document.querySelector(".device-secret-row")).toBe(row);
+  expect(byLabel("Add secret")?.disabled).toBe(true);
+  act(()=>sync.connection(true));
+  send(true);
+  expect(list).toHaveBeenCalledOnce();
+  expect(byLabel("Add secret")?.disabled).toBe(false);
+  send(false);
+  expect(document.querySelector(".device-secrets")).toBeNull();
+});
+
 it("prevents silent overwrite after another client adds the variable during editing",async()=>{
-  const list=vi.spyOn(api.nodeSecrets!,"list").mockResolvedValueOnce([]).mockResolvedValue([secret]);
+  vi.spyOn(api.nodeSecrets!,"list").mockResolvedValue([]);
+  const {SecretError}=await import("../api/nodeSecrets");
+  const client=api.nodeSecrets!;
+  const original=client.put;
+  let conditional=false;
+  client.put=async (...args)=>{conditional=args[5]===true;throw new SecretError("duplicate");};
   publish(http.complete.body);
   await renderDevice({});
   await act(async()=>byLabel("Add secret")!.click());
   await enter(document.querySelector<HTMLInputElement>('[placeholder="MY_API_KEY"]')!,secret.name);
   await enter(editorValue(),"invalid-"+crypto.randomUUID());
-  await click("Confirm addition");
-  expect(list).toHaveBeenCalledTimes(2);
-  expect(document.querySelector(".device-secret-row")?.textContent).toContain(secret.description);
-  expect(editorValue()).toBeNull();
+  try { await click("Confirm addition"); } finally { client.put=original; }
+  expect(conditional).toBe(true);
+  expect(document.querySelector(".device-secret-dialog [role=alert]")?.textContent).toContain("secret name already exists");
+  expect(!!editorValue()?.value).toBe(true);
 });
 
 it("cancels a late device secrets read across a same-user login and node deletion",async()=>{

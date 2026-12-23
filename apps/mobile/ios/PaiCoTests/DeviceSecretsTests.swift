@@ -44,8 +44,10 @@ import XCTest
         let payload = try DeviceSecret.payload(sample, description: "Reports")
         let fields = try JSONDecoder().decode([String: String].self, from: payload)
         XCTAssertTrue(fields == ["value": sample, "description": "Reports"])
+        let create = try DeviceSecret.payload(sample, description: "Reports", createOnly: true)
+        XCTAssertTrue((try JSONSerialization.jsonObject(with: create) as? [String: Any])?["create_only"] as? Bool == true)
         let (_, model) = try await fixture()
-        let empty = page([]), full = page([row]), receipt = MockProtocol.json(row)
+        let empty = page([]), receipt = MockProtocol.json(row)
         var methods = [String]()
         var taken = false
         MockProtocol.respond = { req in
@@ -56,7 +58,8 @@ import XCTest
             XCTAssertFalse(req.httpShouldHandleCookies)
             XCTAssertEqual(req.value(forHTTPHeaderField: "Cache-Control"), "no-store")
             XCTAssertTrue((req.httpBody != nil || req.httpBodyStream != nil) == (method == "PUT"))
-            if method == "GET" { return (200, taken ? full : empty) }
+            if method == "GET" { return (200, empty) }
+            if taken { return (409, MockProtocol.json(["code": "secret_exists"])) }
             return method == "DELETE" ? (204, Data()) : (200, receipt)
         }
         model.update()
@@ -76,7 +79,7 @@ import XCTest
         await submit(nil, sample)
         await submit(first, "")
         await submit(first, sample)
-        XCTAssertEqual(methods, ["GET", "GET", "PUT", "PUT"])
+        XCTAssertEqual(methods, ["GET", "PUT", "PUT"])
         model.edit = .init(row: first)
         model.edit = nil
         XCTAssertEqual(model.rows, [first])
@@ -85,8 +88,9 @@ import XCTest
         taken = true
         await submit(nil, sample)
         XCTAssertEqual(model.failure, .duplicate)
-        XCTAssertEqual(model.rows, [first])
-        XCTAssertEqual(methods, ["GET", "GET", "PUT", "PUT", "DELETE", "GET"])
+        XCTAssertNotNil(model.edit)
+        XCTAssertEqual(model.rows, [])
+        XCTAssertEqual(methods, ["GET", "PUT", "PUT", "DELETE", "PUT"])
     }
 
     func testTransientDisconnectAndRevocation() async throws {

@@ -23,6 +23,7 @@ import { api } from "../api";
 import type { Mutate } from "./BotView";
 import { Field, Modal, Section, Toggle } from "./ui";
 import { deviceType, NodeActions } from "./NodeActions";
+import { hostExtensions } from "../api/hostMode";
 import { DeviceSecretsSection } from "./DeviceSecretsSection";
 import { DeviceToolsSection } from "./DeviceToolsSection";
 import { AgentQuotaLine, DeviceRuntime } from "./NodeTelemetry";
@@ -35,7 +36,12 @@ import { AgentSummary, canManageDevice, DeviceExtension, DeviceSummary, deviceAv
 export function NodeView(props:Omit<React.ComponentProps<typeof DeviceDetail>,"device">) {
   const {node,state,lang,mobile,openList,notificationEntry} = props;
   const device = useHostDevices()?.nodes.find(d => d.node_id === node.node_id);
-  const baseline = useHostBaseline()?.nodes.find(d => d.node_id === node.node_id);
+  const snapshot = useHostBaseline();
+  const baseline = snapshot?.nodes.find(d => d.node_id === node.node_id);
+  // The snapshot only keeps the mounted section in place. Requests require a live grant.
+  const cloud = node.device_type==="cloud" && baseline?.device_type==="cloud" && baseline.owned &&
+    baseline.host_attached && baseline.managed_models && snapshot?.onboarding.extensions.node_detail &&
+    api.hosts && hostExtensions(api.hosts).registered?.["node.detail"]?.({slot:"node.detail",nodeId:node.node_id,deviceType:"cloud",lang});
   const managed = !state.offline && canManageDevice(node,device);
   const computer = node.type==="device" && !node.ephemeral && ["desktop","server"].includes(node.device_type ?? "");
   const pending = !device && baseline?.owned && !state.offline;
@@ -44,12 +50,12 @@ export function NodeView(props:Omit<React.ComponentProps<typeof DeviceDetail>,"d
   const details = useRef<HTMLDivElement>(null);
   const height = useRef(0);
   useLayoutEffect(()=>{
-    if (!computer || !managed || !window.ResizeObserver) return;
+    if (!(computer && managed || cloud && device) || !window.ResizeObserver) return;
     const element = details.current!;
     const observer = new ResizeObserver(()=>{height.current=element.offsetHeight;});
     observer.observe(element);
     return ()=>observer.disconnect();
-  },[computer,managed,node.node_id]);
+  },[computer,managed,!!cloud,device,node.node_id]);
   return <div className="detail-view">
     {mobile && <DetailHeader title={title} openList={openList} notificationEntry={notificationEntry}/>}
     <div className="detail-scroll node-detail-scroll"><div className="detail-inner">
@@ -57,7 +63,7 @@ export function NodeView(props:Omit<React.ComponentProps<typeof DeviceDetail>,"d
         {managed ? <DeviceDetail key={JSON.stringify([state.account?.user_id,node.node_id,node.created_at,device.host_revision])}
           {...props} device={device}/> : <DeviceSummary {...props} device={state.offline ? undefined : device}/>}
       </div>
-      {computer && <DeviceSecretsSection node={node} lang={lang} offline={state.offline} userId={state.account?.user_id}/>}
+      {(computer || cloud) && <DeviceSecretsSection node={node} lang={lang} offline={state.offline} userId={state.account?.user_id}/>}
     </div></div>
   </div>;
 }

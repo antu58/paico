@@ -6,8 +6,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"log"
+	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -16,9 +18,38 @@ import (
 	"github.com/antu58/paico/server/secrets"
 )
 
+func assertSecretCreateRace(t *testing.T, f *agentProbeFixture, path string, store *devicesecrets.Store) {
+	t.Helper()
+	values := []string{id(), id()}
+	var wg sync.WaitGroup
+	var results [2]*httptest.ResponseRecorder
+	for i, value := range values {
+		wg.Go(func() {
+			body := string(mustJSON(map[string]any{"value": value, "create_only": true}))
+			results[i] = f.call(f.p.Subject, "PUT", path, "putNodeSecret", body)
+		})
+	}
+	wg.Wait()
+	win := 0
+	if results[0].Code != 200 {
+		win = 1
+	}
+	lose := results[1-win]
+	if results[win].Code != 200 || lose.Code != 409 || platformObject(t, lose)["code"] != "secret_exists" {
+		t.Fatalf("unexpected conditional create statuses: %d, %d", results[0].Code, results[1].Code)
+	}
+	items, err := store.Resolve("", []string{path[strings.LastIndexByte(path, '/')+1:]})
+	must(err)
+	defer protocol.ClearCredentials(items)
+	if string(items[0].Value) != values[win] {
+		t.Fatal("losing create changed saved value")
+	}
+}
+
 func TestDeviceSecrets(t *testing.T) {
 	t.Setenv("PAICO_SECRET_MASTER_KEY", "")
 	a := platformTestApp(t)
+	a.gatewayIP = "127.0.0.1"
 	p, bot := reauditOwner(t, a)
 	a.testOwner(t, "unrelated-owner")
 	store, err := devicesecrets.New(t.TempDir(), "test", p.UserID, "device")
@@ -32,7 +63,7 @@ func TestDeviceSecrets(t *testing.T) {
 	log.SetOutput(&logs)
 	unsafe := func(b string) bool { return strings.Contains(b, first) || strings.Contains(b, second) }
 	jobs := make(chan protocol.Job, 1)
-	writes := make(chan []byte, 2)
+	writes := make(chan []byte, 4)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -83,6 +114,8 @@ func TestDeviceSecrets(t *testing.T) {
 	for _, name := range []string{"PATH", "NODE_OPTIONS", "lower", "A-B", strings.Repeat("A", 65)} {
 		callPlatform(t, a, "PUT", path+"/"+name, "putNodeSecret", `{"value":"fixture"}`, false, 400)
 	}
+	callPlatform(t, a, "PUT", path+"/CI_KEY", "putNodeSecret", `{"value":"fixture","create_only":"true"}`, false, 400)
+	assertSecretCreateRace(t, &agentProbeFixture{a: a, p: p, h: a.handler()}, "/nodes/device/secrets/CI_KEY", store)
 	for _, v := range []string{first, second} {
 		var meta protocol.SecretMeta
 		must(json.Unmarshal([]byte(call(p.Subject, "PUT", v, 200)), &meta))
@@ -103,11 +136,11 @@ func TestDeviceSecrets(t *testing.T) {
 	// removed. No probe includes a value or ciphertext in SQL or diagnostics.
 	var tables []struct{ Name string }
 	must(json.Unmarshal(many(t.Context(), a.db, "SELECT quote_ident(tablename) AS name FROM pg_tables WHERE schemaname=current_schema()"), &tables))
-	if len(writes) != 2 || len(tables) == 0 {
+	if len(writes) != 4 || len(tables) == 0 {
 		t.Fatal("missing encrypted writes or schema")
 	}
 	needles := []string{first, second, "build fixture"}
-	for range 2 {
+	for range 4 {
 		b := <-writes
 		if len(b) == 0 {
 			t.Fatal("empty ciphertext")

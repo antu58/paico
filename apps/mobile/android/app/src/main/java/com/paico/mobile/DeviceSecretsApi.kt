@@ -30,9 +30,11 @@ internal class DeviceSecretsApi(
         return rows
     }
 
-    suspend fun save(name: String, value: String, description: String): DeviceSecret {
+    suspend fun save(name: String, value: String, description: String, createOnly: Boolean = false): DeviceSecret {
         require(variableName.matches(name) && value.isNotBlank())
-        val reply = send("$path/${enc(name)}", "PUT", json("value" to value, "description" to description))
+        val body = json("value" to value, "description" to description)
+        if (createOnly) body.addProperty("create_only", true)
+        val reply = send("$path/${enc(name)}", "PUT", body)
         require(reply.status == 200)
         return reply.value.asJsonObject.metadata().also { require(it.name == name) }
     }

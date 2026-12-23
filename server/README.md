@@ -426,7 +426,7 @@ DataChannel 名称 `skiff-file`，有序可靠传输。发送首条 JSON `{type:
 
 ### 设备密钥（环境变量）
 
-`GET /nodes/{nodeId}/secrets` 透传在线设备的 `{node_id,online,secrets:[{name,description,updated_at}]}`。同路径加 `/{name}`：PUT 接收 `{value,description?}`，只返回元数据；DELETE 成功返回 204。跨账号 403，离线 409 `node_offline`。名称为 `^[A-Z][A-Z0-9_]{0,63}$`，不允许运行时控制变量。详见[密钥存储、派工和脱敏](../docs/okf/services/密钥库与设备注入.md)。
+`GET /nodes/{nodeId}/secrets` 透传在线设备的 `{node_id,online,secrets:[{name,description,updated_at}]}`。同路径加 `/{name}`：PUT 接收 `{value,description?,create_only?}`，只返回元数据。新增时传 `create_only:true`，目标设备原子拒绝同名写入（409 `secret_exists`）；省略或为 false 时可更新；DELETE 成功返回 204。跨账号 403，离线 409 `node_offline`。名称为 `^[A-Z][A-Z0-9_]{0,63}$`，不允许运行时控制变量。详见[密钥存储、派工和脱敏](../docs/okf/services/密钥库与设备注入.md)。
 
 ### 第三方工具
 

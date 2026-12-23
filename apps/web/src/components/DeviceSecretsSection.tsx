@@ -12,7 +12,7 @@ import "./device-secrets.css";
 
 type Props = {node:Node; lang:Lang; offline?:boolean; userId?:string};
 type View = SecretInfo[] | "loading" | SecretError["reason"];
-type Action = {kind:"add"} | {kind:"update"|"delete"; row:SecretInfo};
+type Action = {kind:"add"; conflict?:string} | {kind:"update"|"delete"; row:SecretInfo};
 const failure = (error:unknown) => error instanceof SecretError ? error.reason : "failed";
 
 export function DeviceSecretsSection({node,lang,offline,userId}:Props) {
@@ -54,7 +54,8 @@ function Secrets({node,lang,initial,client,live}:Props & {initial:View; client:N
     const stop = sync?.observe(()=>{
       if (!sync.confirmed && sync.snapshot && !active.current) return;
       const host = sync.confirmed?.nodes.find(n=>n.node_id===id);
-      if (!host?.owned || !host.online || host.ephemeral) close();
+      if (!host?.owned || !host.online || host.ephemeral ||
+          host.device_type==="cloud" && !sync.confirmed?.onboarding.extensions.node_detail) close();
     });
     return ()=>{
       stop?.();
@@ -80,7 +81,7 @@ function Secrets({node,lang,initial,client,live}:Props & {initial:View; client:N
     const control = active.current = new AbortController();
     const {signal} = control;
     setSubmission("busy");
-    let uncertain = false;
+    let uncertain = false, duplicate = false;
     try {
       let next = rows;
       if (action.kind==="delete") {
@@ -88,17 +89,8 @@ function Secrets({node,lang,initial,client,live}:Props & {initial:View; client:N
         next=rows.filter(row=>row.name!==name);
       } else {
         if (!input?.value.trim()) return;
-        if (action.kind==="add") {
-          next=await client.list(id,signal);
-          if (signal.aborted) return;
-          if (next.some(row=>row.name===name)) {
-            setView(next);
-            show(t("变量已存在，请选择更新。","Variable already exists. Choose Update."),{tone:"error"});
-            return;
-          }
-        }
-        const request=client.put(id,name,input.value,description,signal);
-        input.value="";
+        const request=client.put(id,name,input.value,description,signal,action.kind==="add");
+        if (action.kind==="update") input.value="";
         const saved=await request;
         next=action.kind==="add" ? [...next,saved] : rows.map(row=>row.name===name ? saved : row);
       }
@@ -108,12 +100,13 @@ function Secrets({node,lang,initial,client,live}:Props & {initial:View; client:N
     } catch (error) {
       if (signal.aborted) return;
       const reason = failure(error);
-      if (reason!=="failed") setView(reason);
+      if (reason==="duplicate") duplicate=true;
+      else if (reason!=="failed") setView(reason);
       else uncertain=true;
     } finally {
       if (!signal.aborted) {
         active.current=null;
-        setAction(undefined);
+        setAction(duplicate ? {kind:"add",conflict:name} : undefined);
         setSubmission(uncertain ? "uncertain" : undefined);
       }
     }
@@ -168,7 +161,7 @@ function Editor({action,computer,rows,t,close,submit,busy,enabled}:{
       if(field) field.value="";
     };
   },[]);
-  const duplicate = add && rows.some(row=>row.name===name);
+  const duplicate = add && (action.conflict===name || rows.some(row=>row.name===name));
   const valid = variableName.test(name) && !duplicate && (remove || filled);
   return <Modal className="device-secret-dialog" close={close} closeLabel={t("关闭","Close")}
     title={add ? t("添加密钥","Add secret") : remove ? t("删除密钥","Delete secret") : t("更新密钥","Update secret")}>
@@ -178,7 +171,7 @@ function Editor({action,computer,rows,t,close,submit,busy,enabled}:{
       {add ? <Field label={t("变量名","Variable name")}>
         <input placeholder="MY_API_KEY" autoComplete="off" spellCheck={false} autoCapitalize="characters"
           disabled={!enabled} value={name} onChange={e=>setName(e.currentTarget.value)}/>
-        {duplicate ? <small role="alert">{t("变量已存在，请选择更新。","Variable already exists. Choose Update.")}</small>
+        {duplicate ? <small role="alert">{t("该密钥名已存在","This secret name already exists.")}</small>
           : <small>{t("仅限大写字母、数字和下划线，不能以数字开头。","Use uppercase letters, numbers and underscores. Don’t start with a number.")}</small>}
       </Field> : <p>{t("变量名","Variable name")} · <strong>{name}</strong></p>}
       <Field label={add ? t("密钥值","Value") : t("新密钥值","New value")}>

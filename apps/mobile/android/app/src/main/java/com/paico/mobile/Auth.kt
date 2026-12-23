@@ -262,8 +262,8 @@ class HttpTransport(private val gateway: Gateway) : Transport {
                             if (!it.isSuccessful) {
                                 if (it.code == 426) throw ApiFailure(426)
                                 if (nodeSecrets) {
-                                    val offline = value.isJsonObject && value.asJsonObject.str("code") == "node_offline"
-                                    throw ApiFailure(it.code, if (offline) json("code" to "node_offline") else JsonObject())
+                                    val code = if (value.isJsonObject) value.asJsonObject.str("code") else ""
+                                    throw ApiFailure(it.code, if (code == "node_offline" || code == "secret_exists") json("code" to code) else JsonObject())
                                 }
                                 if (toolRequest && it.code != 401) {
                                     val error = value.takeIf { json -> json.isJsonObject }?.asJsonObject

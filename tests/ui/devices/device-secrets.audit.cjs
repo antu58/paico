@@ -29,7 +29,8 @@ function install(ready) {
       return new Response(null, { status:204 });
     }
     const body = JSON.parse(options.body);
-    qa.valid &&= method === "PUT" && Object.keys(body).sort().join() === "description,value" &&
+    qa.valid &&= method === "PUT" && Object.keys(body).sort().join() === (row ? "description,value" : "create_only,description,value") &&
+      body.create_only === (row ? undefined : true) &&
       /^  invalid-[a-f0-9-]{36}  $/.test(body.value);
     if (qa.fail) return Response.json({message:"upstream-private"}, {status:503});
     row = {name:"MY_API_KEY", description:body.description, updated_at:new Date().toISOString()};
@@ -126,7 +127,7 @@ async function audit({ page, open, shot }, platform, theme) {
   await confirm.dblclick();
   await key.waitFor();
   await section.getByText(description).waitFor();
-  assert.deepEqual(await calls(),["GET","GET","PUT"]);
+  assert.deepEqual(await calls(),["GET","PUT"]);
   await photo("list");
   // Pending host confirmation keeps metadata visible, but grants no live access.
   const y = (await key.boundingBox()).y;
@@ -145,7 +146,7 @@ async function audit({ page, open, shot }, platform, theme) {
   await section.locator("button:enabled").first().waitFor();
   assert(await confirm.isEnabled());
   await page.keyboard.press("Escape");
-  assert.deepEqual(await calls(),["GET","GET","PUT"]);
+  assert.deepEqual(await calls(),["GET","PUT"]);
   await add.click();
   await variable.fill("MY_API_KEY");
   await fill();
@@ -174,11 +175,11 @@ async function audit({ page, open, shot }, platform, theme) {
   assert((await dialog.innerText()).includes(mac.name) && (await dialog.innerText()).includes("MY_API_KEY"));
   await photo("delete");
   await page.keyboard.press("Escape");
-  assert.deepEqual(await calls(),["GET","GET","PUT","PUT","PUT"]);
+  assert.deepEqual(await calls(),["GET","PUT","PUT","PUT"]);
   await remove.click();
   await confirm.click();
   await key.waitFor({state:"hidden"});
-  assert.deepEqual(await calls(),["GET","GET","PUT","PUT","PUT","DELETE"]);
+  assert.deepEqual(await calls(),["GET","PUT","PUT","PUT","DELETE"]);
   await add.click();
   await fill();
   Object.assign(mac,{online:false,host_ready:false});

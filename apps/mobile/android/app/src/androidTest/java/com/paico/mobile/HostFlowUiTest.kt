@@ -119,6 +119,9 @@ class HostFlowUiTest {
                 }
                 path == "$route/$variable" && method == "PUT" -> {
                     check(body?.get("value")?.asString == dummy)
+                    if (body?.get("create_only")?.asBoolean == true) {
+                        if (rows.isNotEmpty()) throw ApiFailure(409, json("code" to "secret_exists"))
+                    } else check(rows.isNotEmpty() && !body!!.has("create_only"))
                     if (++writes == 2) throw ApiFailure(500, json("message" to "internal diagnostic"))
                     rows = listOf(meta)
                     meta
@@ -183,6 +186,11 @@ class HostFlowUiTest {
         edit("add")
         compose.runOnIdle { rows = listOf(meta) }
         confirm()
+        compose.onNodeWithText("This secret name already exists.").assertExists()
+        tag("next").assertIsNotEnabled()
+        tag("cancel").performClick()
+        compose.runOnIdle { client.selectedNode.value = "" }
+        compose.runOnIdle { client.selectedNode.value = "desk-1" }
         tag("update-$variable").assertExists()
         assertEquals(0, writes)
         edit("update-$variable")

@@ -4,6 +4,7 @@ import {decodeHosts, type HostSnapshot} from "./hostSnapshot";
 import {nodeSecrets} from "./nodeSecrets";
 
 // Inspect in place. Never retain request arguments in a spy or assertion report.
+let creating = false;
 let generation = 0, count = 0;
 let reply: () => Response;
 let snapshot: HostSnapshot | undefined;
@@ -19,7 +20,8 @@ vi.mock("./auth",()=>({
     expect(!retry && init.cache==="no-store" && init.redirect==="error").toBe(true);
     if(init.method==="PUT"){
       const body=JSON.parse(String(init.body));
-      expect(Object.keys(body).sort().join()==="description,value" &&
+      expect(Object.keys(body).sort().join()===(creating?"create_only,description,value":"description,value") &&
+        body.create_only===(creating || undefined) &&
         body.value===sample() && body.description===row.description).toBe(true);
     } else expect(init.body===undefined).toBe(true);
     return reply();
@@ -31,6 +33,7 @@ const save = () => client.put(id,row.name,sample(),row.description,signal);
 const page = {node_id:id,online:true,secrets:[row]};
 beforeEach(()=>{
   count=0;
+  creating=false;
   snapshot=decodeHosts(http.complete.body);
   reply=()=>Response.json(page);
 });
@@ -44,6 +47,13 @@ it("keeps values write-only, preserves whitespace and accepts both delete receip
     await client.remove(id,row.name,signal);
   }
   expect(count).toBe(4);
+});
+
+it("creates conditionally and distinguishes conflicts from offline",async()=>{
+  creating=true;
+  reply=()=>Response.json({code:"secret_exists"},{status:409});
+  await expect(client.put(id,row.name,sample(),row.description,signal,true)).rejects.toThrow("duplicate");
+  expect(count).toBe(1);
 });
 
 it("refuses unconfirmed hosts, unsafe names and blank values before transport",async()=>{

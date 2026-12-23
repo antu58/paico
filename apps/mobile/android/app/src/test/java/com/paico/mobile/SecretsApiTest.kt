@@ -76,6 +76,10 @@ class SecretsApiTest {
             assertEquals(1, server.requestCount)
             repeat(2) { api.delete("A") }
             assertEquals(3, server.requestCount)
+            server.enqueue(MockResponse().setResponseCode(409).setBody("""{"code":"secret_exists","message":"private"}"""))
+            val conflict = runCatching { api.save("A", UUID.randomUUID().toString(), "", createOnly = true) }.exceptionOrNull() as ApiFailure
+            assertEquals(409, conflict.status)
+            assertEquals(json("code" to "secret_exists"), conflict.body)
         }
     }
 

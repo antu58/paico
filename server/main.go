@@ -186,10 +186,14 @@ func recoverHTTP(next http.Handler) http.Handler {
 				case apiError:
 					body := map[string]string{"error": e.message}
 					if code, _, ok := strings.Cut(e.message, ":"); ok && strings.ToUpper(code) == code && !strings.Contains(code, " ") {
-						if code == "DEVICE_SECRET_OFFLINE" {
+						switch code {
+						case "DEVICE_SECRET_EXISTS":
+							body["code"] = "secret_exists"
+							body["error"] = "该密钥名已存在"
+						case "DEVICE_SECRET_OFFLINE":
 							body["code"] = "node_offline"
 							body["error"] = "设备离线，暂时无法查看或修改本机密钥"
-						} else {
+						default:
 							body["code"] = code
 						}
 					}

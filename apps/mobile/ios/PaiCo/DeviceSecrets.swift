@@ -9,9 +9,13 @@ struct DeviceSecret: Decodable, Equatable {
         name.wholeMatch(of: #/[A-Z_][A-Z0-9_]*/#) != nil
     }
 
-    static func payload(_ value: String, description: String) throws -> Data {
+    static func payload(_ value: String, description: String, createOnly: Bool = false) throws -> Data {
         guard value.contains(where: { !$0.isWhitespace }) else { throw SkiffError.invalidInput }
-        return try JSONEncoder().encode(["value": value, "description": description])
+        struct Write: Encodable {
+            let value, description: String
+            let create_only: Bool?
+        }
+        return try JSONEncoder().encode(Write(value: value, description: description, create_only: createOnly ? true : nil))
     }
 }
 
@@ -31,7 +35,13 @@ struct DeviceSecret: Decodable, Equatable {
     private(set) var rows: [DeviceSecret]?
     private(set) var failure: Failure?
     private(set) var task: Task<Void, Never>?
-    var edit: Edit?
+    var edit: Edit? {
+        didSet { clearDuplicate() }
+    }
+
+    func clearDuplicate() {
+        if failure == .duplicate { failure = nil }
+    }
 
     init(state: AppState, node: Node) {
         self.state = state
@@ -87,6 +97,7 @@ struct DeviceSecret: Decodable, Equatable {
                 if error is CancellationError, rows == nil, access == .pending { return }
                 let reason = error as? Failure ?? (rows == nil ? .load : .write)
                 if reason == .offline || reason == .denied { clear() }
+                if reason != .duplicate { edit = nil }
                 failure = reason
             }
         }
@@ -123,17 +134,13 @@ struct DeviceSecret: Decodable, Equatable {
         guard enabled, edit?.id == target.id, DeviceSecret.validName(name),
               target.row?.name == name || (target.row == nil && !delete),
               rows?.first(where: { $0.name == name }) == target.row else { return }
-        let payload = delete ? nil : try? DeviceSecret.payload(value, description: description)
+        let payload = delete ? nil : try? DeviceSecret.payload(value, description: description, createOnly: target.row == nil)
         guard delete || payload != nil else { return }
-        edit = nil
+        if target.row != nil { edit = nil }
         start { [self] in
-            if target.row == nil {
-                // PUT can replace a key created elsewhere while this sheet was open.
-                rows = try await list()
-                if rows?.contains(where: { $0.name == name }) == true { throw Failure.duplicate }
-            }
             guard access == .live else { throw CancellationError() }
             let response = preview ? Data() : try await request(name, body: payload)
+            edit = nil
             if delete {
                 rows?.removeAll { $0.name == name }
             } else {
@@ -198,9 +205,7 @@ struct DeviceSecretsContent: View {
             Text(p.text("设备离线，暂无法查看或修改本机密钥", "Device offline. You can’t view or change secrets on this device right now."))
         } else if let rows = model.rows {
             VStack(alignment: .leading, spacing: 10) {
-                if model.failure == .duplicate {
-                    Text(p.text("变量名已存在", "This variable already exists.")).foregroundStyle(ProfileStyle.danger)
-                } else if model.failure == .write {
+                if model.failure == .write {
                     Text(p.text("未能确认操作结果，请重新打开设备详情核对。", "Couldn’t confirm the change. Reopen device details to check."))
                         .foregroundStyle(ProfileStyle.danger)
                 }
@@ -248,7 +253,7 @@ private struct DeviceSecretEditor: View {
     @State private var deleting = false
     @State private var confirming = false
 
-    private var duplicate: Bool { target.row == nil && model.rows?.contains { $0.name == name } == true }
+    private var duplicate: Bool { target.row == nil && (model.failure == .duplicate || model.rows?.contains { $0.name == name } == true) }
     private var valid: Bool { DeviceSecret.validName(name) && !duplicate && value.contains { !$0.isWhitespace } }
 
     var body: some View {
@@ -262,8 +267,9 @@ private struct DeviceSecretEditor: View {
                     TextField("MY_API_KEY", text: $name)
                         .accessibilityLabel(p.text("变量名", "Variable name"))
                         .accessibilityIdentifier("node-secret-name")
+                        .onChange(of: name) { _, _ in model.clearDuplicate() }
                     if duplicate {
-                        Text(p.text("变量名已存在", "This variable already exists.")).foregroundStyle(ProfileStyle.danger)
+                        Text(p.text("该密钥名已存在", "This secret name already exists.")).foregroundStyle(ProfileStyle.danger)
                     } else if !name.isEmpty && !DeviceSecret.validName(name) {
                         Text(p.text("仅限大写字母、数字和下划线，首字符不能是数字。", "Use uppercase letters, digits and underscores. Don’t start with a digit."))
                             .foregroundStyle(ProfileStyle.danger)
@@ -306,7 +312,6 @@ private struct DeviceSecretEditor: View {
             Button(p.text("取消", "Cancel"), role: .cancel) {}
             Button(deleting ? p.text("删除", "Delete") : p.text("保存", "Save"), role: deleting ? .destructive : nil) {
                 model.submit(target, name: name, value: value, description: info, delete: deleting)
-                value = ""
             }.disabled(!model.enabled || (!deleting && !valid))
         } message: {
             let subject = computer + "\n" + name

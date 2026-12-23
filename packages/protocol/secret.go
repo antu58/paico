@@ -34,6 +34,7 @@ type SecretRequest struct {
 	Name        string `json:"name,omitempty"`
 	Description string `json:"description,omitempty"`
 	BotID       string `json:"bot_id,omitempty"`
+	CreateOnly  bool   `json:"create_only,omitempty"`
 	PublicKey   []byte `json:"public_key,omitempty"`
 	Ciphertext  []byte `json:"ciphertext,omitempty"`
 }
@@ -101,7 +102,11 @@ func deliveryCipher(priv *ecdh.PrivateKey, peer []byte) (cipher.AEAD, error) {
 }
 
 func (r SecretRequest) aad() []byte {
-	b, _ := json.Marshal([]string{r.Method, r.Name, r.Description, r.BotID})
+	fields := []string{r.Method, r.Name, r.Description, r.BotID}
+	if r.CreateOnly {
+		fields = append(fields, "create_only")
+	}
+	b, _ := json.Marshal(fields)
 	return b
 }
 

@@ -30,7 +30,9 @@ import java.time.format.DateTimeFormatter
 
 private enum class SecretState { Loading, Ready, Saving, Offline, Denied, Failed }
 
-private class SecretEdit(val row: DeviceSecret? = null, val delete: Boolean = false)
+private class SecretEdit(val row: DeviceSecret? = null, val delete: Boolean = false) {
+    var conflict by mutableStateOf<String?>(null)
+}
 
 @Composable
 internal fun DeviceSecretsSection(model: AppModel, node: Node) {
@@ -78,6 +80,7 @@ private fun SecretList(model: AppModel, node: Node, sync: HostSync, auth: AuthCl
     // Reconnection may keep the previous rows on screen, never a live operation.
     val scope = key(lease) { rememberCoroutineScope() }
     fun failed(error: Exception? = null) {
+        editor = null
         state = when {
             error is ApiFailure && error.status in listOf(409, 503) && error.body.str("code") == "node_offline" -> SecretState.Offline
             error is ApiFailure && error.status in listOf(401, 403) -> SecretState.Denied
@@ -136,36 +139,33 @@ private fun SecretList(model: AppModel, node: Node, sync: HostSync, auth: AuthCl
         SecretDialog(model, node, rows, edit, enabled, { editor = null }) { name, value, description ->
             if (!current() || state != SecretState.Ready || editor !== edit) return@SecretDialog
             state = SecretState.Saving
-            editor = null
+            if (edit.row != null) editor = null
             scope.launch {
                 try {
-                    if (edit.row == null) {
-                        val fresh = api.list()
-                        ensureActive()
-                        if (!current()) return@launch
-                        rows = fresh
-                        if (fresh.any { it.name == name }) {
-                            state = SecretState.Ready
-                            model.showOperationToast("变量名已存在，请选择更新", "Variable already exists. Choose Update.", error = true)
-                            return@launch
-                        }
-                    }
                     val updated = if (edit.delete) {
                         api.delete(name)
                         rows.filterNot { it.name == name }
                     } else {
-                        val saved = api.save(name, value, description)
+                        val saved = api.save(name, value, description, createOnly = edit.row == null)
                         if (edit.row == null) rows + saved else rows.map { if (it.name == name) saved else it }
                     }
                     ensureActive()
                     if (current()) {
+                        editor = null
                         rows = updated
                         state = SecretState.Ready
                         if (edit.delete) model.showOperationToast("密钥已删除", "Secret deleted")
                         else model.showOperationToast("密钥已保存", "Secret saved")
                     }
                 } catch (e: CancellationException) { throw e }
-                catch (e: Exception) { ensureActive(); if (current()) failed(e) }
+                catch (e: Exception) {
+                    ensureActive()
+                    if (!current()) return@launch
+                    if (edit.row == null && e is ApiFailure && e.status == 409 && e.body.str("code") == "secret_exists") {
+                        edit.conflict = name
+                        state = SecretState.Ready
+                    } else failed(e)
+                }
             }
         }
     }
@@ -181,7 +181,7 @@ private fun SecretDialog(
     val value = remember { TextFieldState() }
     DisposableEffect(value) { onDispose { value.clearText() } }
     var confirm by remember { mutableStateOf(edit.delete) }
-    val duplicate = edit.row == null && rows.any { it.name == name }
+    val duplicate = edit.row == null && (edit.conflict == name || rows.any { it.name == name })
     val valid = enabled && !duplicate && variableName.matches(name) && (edit.delete || value.text.isNotBlank())
     val action = when {
         edit.delete -> model.t("删除密钥", "Delete secret")
@@ -204,7 +204,7 @@ private fun SecretDialog(
                         LinearInput(name, { name = it }, Modifier.fillMaxWidth().testTag("secret-name"), enabled,
                             label = { Text(model.t("变量名", "Variable name")) }, singleLine = true,
                             placeholder = { Text("MY_API_KEY") })
-                        Text(if (duplicate) model.t("变量名已存在，请选择更新", "Variable already exists. Choose Update.")
+                        Text(if (duplicate) model.t("该密钥名已存在", "This secret name already exists.")
                             else model.t("仅限大写字母、数字和下划线，不能以数字开头", "Use uppercase letters, digits and underscores. Don’t start with a digit."),
                             color = if (duplicate || name.isNotEmpty() && !variableName.matches(name)) linear.danger else linear.secondary,
                             style = MaterialTheme.typography.bodySmall)
@@ -225,7 +225,10 @@ private fun SecretDialog(
         confirmButton = {
             if (edit.delete) LinearDangerButton({ submit(name, "", "") }, Modifier.testTag("secret-confirm"), valid) { Text(action) }
             else LinearPrimaryButton({
-                if (confirm) submit(name, value.text.toString(), description) else confirm = true
+                if (confirm) {
+                    confirm = false
+                    submit(name, value.text.toString(), description)
+                } else confirm = true
             }, Modifier.testTag(if (confirm) "secret-confirm" else "secret-next"), valid) {
                 Text(if (confirm) action else model.t("继续", "Continue"))
             }

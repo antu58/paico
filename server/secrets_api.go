@@ -37,7 +37,7 @@ func (a *app) deviceSecrets(ctx context.Context, p actor, node string, req proto
 		require(req.Seal(n.secretPublicKey, value) == nil, 409, "device encryption unavailable")
 	}
 	m := n.deviceRPC(ctx, protocol.Message{Type: protocol.DeviceSecrets, SecretRequest: &req}, 10*time.Second, "DEVICE_SECRET")
-	require(m.Error != "exists", 409, "secret already exists")
+	require(m.Error != "exists", 409, "DEVICE_SECRET_EXISTS: secret already exists")
 	require(m.Error == "", 503, "device secret storage unavailable")
 	require(req.Method != "PUT" || len(m.Secrets) == 1 && m.Secrets[0].Name == req.Name && m.Secrets[0].Description == req.Description, 502, "invalid device response")
 	if m.Secrets == nil {
@@ -53,10 +53,10 @@ func (a *app) secretsHTTP(w http.ResponseWriter, r *http.Request) {
 	var i input
 	if r.Method == "PUT" {
 		i = readInputLimit(w, r, 256<<10)
-		scheduleFields(i, "value", "description")
+		scheduleFields(i, "value", "description", "create_only")
 	}
 	node := r.PathValue("nodeId")
-	req := protocol.SecretRequest{Method: r.Method, Name: r.PathValue("name")}
+	req := protocol.SecretRequest{Method: r.Method, Name: r.PathValue("name"), CreateOnly: scheduleBool(i, "create_only", false)}
 	items := a.deviceSecrets(r.Context(), who(r), node, req, i)
 	switch r.Method {
 	case "GET":
