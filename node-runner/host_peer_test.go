@@ -42,9 +42,11 @@ func TestHostPeer(t *testing.T) {
 		grantFixture(t, &c, peer.Root)
 		writeManagedFixture(t, box, "codex", `#!/bin/sh
 case "$1" in
- --version) echo 0.179.0;;
+ --version) echo 0.180.0;;
  login) echo 'Logged in using ChatGPT';;
+ features) echo '`+codexFeaturesFixture()+`';;
  exec)
+  if test "$2" = --help; then echo '`+chatHelpFixture("codex")+`'; exit; fi
   parent=${PWD%/*}
   echo updated > "${parent##*/}"
   while [ ! -f ../release ]; do /bin/sleep 0.02; done
@@ -94,9 +96,11 @@ esac
 			command, _ := json.Marshal(map[string]any{"type": "item.completed", "item": map[string]string{"type": "agent_message", "text": string(task)}})
 			writeManagedFixture(t, box, "codex", `#!/bin/sh
 case "$1" in
- --version) echo 0.179.0;;
+ --version) echo 0.180.0;;
  login) echo 'Logged in using ChatGPT';;
+ features) echo '`+codexFeaturesFixture()+`';;
  exec)
+  if test "$2" = --help; then echo '`+chatHelpFixture("codex")+`'; exit; fi
   case "$*" in
    *"--ignore-user-config --ignore-rules --strict-config --ephemeral"*"--sandbox read-only"*"approval_policy="*"--disable shell_tool"*"--disable view_image"*"--disable hooks"*"--disable plugins"*) ;;
    *) exit 41;;
@@ -119,6 +123,7 @@ esac
 			writeManagedFixture(t, box, "gemini", `#!/bin/sh
 case "$1" in */bundle/gemini.js) ;; *) exit 42;; esac
 if test "$2" = --version; then echo 0.74.1; exit; fi
+if test "$2" = --help; then echo '`+chatHelpFixture("gemini")+`'; exit; fi
 test "$2" = --skip-trust && test "$3" = --admin-policy || exit 43
 /usr/bin/grep -q 'decision = "deny"' "$4" || exit 44
 /usr/bin/grep -q '"core":\["paico_no_native_tools"\]' "$HOME/.gemini/settings.json" || exit 45
@@ -134,6 +139,7 @@ fi
 			writeManagedFixture(t, box, "claude", `#!/bin/sh
 case "$1" in
  --version) echo 2.1.9;;
+ --help) echo '`+chatHelpFixture("claude")+`';;
  auth) echo '{"loggedIn":true}';;
  --print) case "$*" in
   *"--tools  --disable-slash-commands --permission-mode dontAsk --strict-mcp-config"*"--setting-sources  --no-session-persistence"*)

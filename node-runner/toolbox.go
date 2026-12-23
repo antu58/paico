@@ -551,7 +551,9 @@ func (b *toolbox) probe(ctx context.Context, name string, localOnly bool, cache 
 	switch name {
 	case "codex":
 		out, err := managedCommand(ctx, e, "login", "status")
-		ready = err == nil && strings.Contains(strings.ToLower(out), "logged in") && !loginError(out)
+		// New Codex releases distinguish configured API keys from ChatGPT
+		// sessions. Trust only a successful CLI status, not an auth file.
+		ready = err == nil && !loginError(out) && (strings.Contains(strings.ToLower(out), "logged in") || strings.Contains("\n"+out, "\nAPI key configured - "))
 		if !ready && !loginError(out) {
 			p.Reason = "auth_check"
 			return p

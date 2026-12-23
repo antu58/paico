@@ -27,10 +27,10 @@ function invocation(executable,script,turn) {
     // native handlers, not just their confirmation UI.
     const off=['shell_tool','shell_snapshot','unified_exec','view_image','image_generation','goals','hooks','plugins','apps','memories','multi_agent','multi_agent_v2','js_repl'];
     const args=['exec','--json','--ignore-user-config','--ignore-rules','--strict-config','--ephemeral','--skip-git-repo-check',
-      '--sandbox','read-only','-c','approval_policy="never"','-c','web_search="disabled"',...off.flatMap(k=>['--disable',k]),...model];
+      '--sandbox','read-only','--config','approval_policy="never"','--web-search','disabled',...off.flatMap(k=>['--disable',k]),...model];
     if(turn.thinking) {
       const effort=turn.thinking==='off'?'none':turn.thinking==='max'?'xhigh':turn.thinking;
-      args.push('-c','model_reasoning_effort='+JSON.stringify(effort));
+      args.push('--config','model_reasoning_effort='+JSON.stringify(effort));
     }
     return {args:[...args,'-']};
   }

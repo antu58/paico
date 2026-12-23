@@ -410,6 +410,13 @@ esac
 			t.Fatal(p)
 		}
 	}
+	writeManagedFixture(t, b, "codex", `#!/bin/sh
+case "$1" in
+ --version) echo 0.180.0;;
+ login) echo 'API key configured - ***'; exit 1;;
+esac
+`)
+	check("codex", "unavailable")
 	writeAgentFixture(t, home, ".claude.json", `{"oauthAccount":{"accountUuid":"stale"}}`, 0600)
 	writeAgentFixture(t, home, "auth-response", `{"loggedIn":false}`, 0600)
 	check("claude", "needs_login")

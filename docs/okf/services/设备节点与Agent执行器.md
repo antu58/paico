@@ -9,7 +9,7 @@ sources:
     resource: "本仓库 server/managed_host.go、server/workers.go、server/host_projection.go、server/device_tools.go、server/devices.go、server/routing.go、server/cloud_uploads.go、server/workspace.go、server/managed_host_test.go"
     title: "托管授权、只读投影、节点派工与扩展隔离测试"
   - id: host
-    resource: "本仓库 packages/host、packages/protocol/host.go、packages/protocol/testdata/host-v1、server/host_state.go、server/host_link.go、server/host_turn.go、server/host_projection.go、server/host_api.go、node-runner/host.go、runtime/bot-runtime/host.mjs"
+    resource: "本仓库 packages/host、packages/protocol/host.go、packages/protocol/testdata/host-v1、server/host_state.go、server/host_link.go、server/host_turn.go、server/host_projection.go、server/host_api.go、node-runner/host.go、runtime/bot-runtime/host.mjs、node-runner/host_chat_test.go、tests/fixtures/chat/restricted-cli.mjs"
     title: "节点连接、宿主协议样本与独立判定"
   - id: maintenance
     resource: "本仓库 node-runner/toolbox.go、node-runner/working_folders.go、node-runner/project_root.go、node-runner/main.go、node-runner/codex_reset_credits.go、server/node_update.go、server/workspace_config.go、server/devices.go、server/telemetry.go、apps/desktop/src/node-update.ts、packages/protocol/worker_failure.go"
@@ -46,7 +46,7 @@ sources:
     title: "Agy 家族模型探测、Worker 参数还原及设备配置规范化"
 generated:
   by: "pi/gpt-6.3-astra"
-  at: "2026-12-23T05:39:33Z"
+  at: "2026-12-23T06:03:22Z"
 ---
 
 # 节点体系与生命周期
@@ -59,7 +59,7 @@ generated:
 
 登记、曾经配置、全部停用与当前就绪相互独立；浏览器、手机和未声明 Host v1 的节点不能托管派派。Core 按同代连接、有效登录、运行时与对话 Agent 判定就绪，派派另验主本状态。工作台与节点详情共用能力投影，节点或派派变化同步失效 nodes、bots、onboarding。[^host]
 
-`turn.offer` 只预留三秒，不带正文；提交后才发 `turn.start`。Go 管理进程组，Node 24 通过私有 stdio 调用托管 Claude Code、Codex 0.179.0、Gemini CLI 0.74.1 或 Pi Agent（1.11.0 起）。对话资格不限制下载版本。Pi 在体检和启动对话时检查当前可执行文件的 `--help`，缺少 `--no-tools` 等必要选项或探测失败时降级为仅执行任务。Pi 只读静态认证和模型配置，禁用扩展、项目上下文与原生工具，拒绝命令式凭据。聊天中关闭命令、文件和原生 MCP 工具。Agy、OpenCode、Qwen Code、Kimi Code CLI 不能证明已禁用原生文件访问，仅作 Worker。跨节点执行必须经 Core 核验 `tool.call`，再交目标设备复核目录授权。断线使原代授权和未执行队列失效，收据可查但不自动重发。[^host]
+`turn.offer` 只预留三秒，不带正文；提交后才发 `turn.start`。Go 管理进程组，Node 24 通过私有 stdio 调用托管 CLI。受限对话的最低版本是 Codex 0.179.0、Claude Code 2.1.0、Gemini CLI 0.74.1 和 Pi Agent 1.11.0，不限制下载目标。体检和启动对话时，节点均检查当前可执行文件的必需参数，Codex 还核对禁用功能的实际状态。缺少能力或探测失败时不提供对话，保留符合条件的任务执行。Pi 只读静态认证和模型配置，禁用扩展、项目上下文与原生工具，拒绝命令式凭据。聊天中关闭命令、文件和原生 MCP 工具。Agy、OpenCode、Qwen Code、Kimi Code CLI 不能证明已禁用原生文件访问，仅作 Worker。跨节点执行必须经 Core 核验 `tool.call`，再交目标设备复核目录授权。断线使原代授权和未执行队列失效，收据可查但不自动重发。[^host]
 
 对话记忆由宿主暂存，Core 持久化回复后复核来源。只有当前连接、归属、会话、轮次和请求全部匹配，且 `turn.committed` 成功、带消息 ID 和 `memory_write:true` 时，宿主才按原消息证据提交。该字段缺失、撤权、取消或超时均不写。设备回执只读，不能将设备输出用作主人证据。[^host]
 

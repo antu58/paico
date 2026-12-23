@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -30,41 +31,98 @@ func (c config) checkRuntime(ctx context.Context) bool {
 	return cmd.Run() == nil
 }
 
-// Chat admission is independent of the download target. Codex and Gemini
-// require reviewed native-tool denial behavior, not just flag recognition.
-func restrictedChat(name, version string) bool {
-	switch name {
-	case "claude", "pi-agent":
-		return stableVersion.MatchString(version) && !older(version, managedTools[name].minimum)
-	case "codex":
-		return version == "0.179.0"
-	case "gemini":
-		return version == "0.74.1"
-	}
-	return false
+// Chat floors are independent of Worker compatibility. Agy's terminal
+// sandbox does not deny native file reads, so it has no chat adapter.
+var chatRequirements = map[string]struct {
+	minimum string
+	options []string
+}{
+	"codex":    {"0.179.0", strings.Fields("--json --ignore-user-config --ignore-rules --strict-config --ephemeral --skip-git-repo-check --sandbox --config --disable --web-search")},
+	"gemini":   {"0.74.1", strings.Fields("--skip-trust --admin-policy --output-format --prompt")},
+	"claude":   {managedTools["claude"].minimum, strings.Fields("--print --output-format --verbose --include-partial-messages --tools --disable-slash-commands --permission-mode --strict-mcp-config --mcp-config --setting-sources --no-session-persistence")},
+	"pi-agent": {managedTools["pi-agent"].minimum, append(piFlags, "--offline", "--no-session", "--no-tools", "--mode", "--print")},
 }
+
+func restrictedChat(name, version string) bool {
+	req, ok := chatRequirements[name]
+	return ok && stableVersion.MatchString(version) && !older(version, req.minimum)
+}
+
+// Only option declarations count, not examples, wrapped descriptions or
+// similarly named switches. CLIs print either "-p, --print" or "--print, -p".
+var chatOption = regexp.MustCompile(`(?m)^[ \t]{0,8}(?:-[a-zA-Z], +)?(--[a-zA-Z0-9-]+)(?:[, \t\r]|$)`)
 
 func (e engine) supportsChat(ctx context.Context, version string) bool {
 	if !restrictedChat(e.managed, version) {
 		return false
 	}
-	if e.managed != "pi-agent" {
-		return true
+	args := []string{"--help"}
+	switch e.managed {
+	case "codex":
+		args = []string{"exec", "--help"}
+	case "pi-agent":
+		args = append(args, piFlags...)
+		args = append(args, "--offline", "--no-session", "--no-tools")
 	}
-	// Match option declarations only, not examples or similarly named flags.
-	guard := append(piFlags, "--offline", "--no-session", "--no-tools")
-	help, err := managedCommand(ctx, e, append([]string{"--help"}, guard...)...)
+	// Help and feature discovery need neither credentials nor user settings.
+	dir, err := os.MkdirTemp("", "paico-chat-probe-")
 	if err != nil {
 		return false
 	}
-	flags := make(map[string]bool)
-	for line := range strings.SplitSeq(help, "\n") {
-		if fields := strings.Fields(line); len(fields) > 0 {
-			flags[strings.TrimSuffix(fields[0], ",")] = true
+	defer os.RemoveAll(dir)
+	probe := engine{Executable: e.Executable, script: e.script, home: dir}
+	help, err := managedCommand(ctx, probe, args...)
+	if err != nil {
+		return false
+	}
+	declared := make(map[string]string)
+	options := chatOption.FindAllStringSubmatchIndex(help, -1)
+	for i, m := range options {
+		end := len(help)
+		if i+1 < len(options) {
+			end = options[i+1][0]
+		}
+		declared[help[m[2]:m[3]]] = help[m[0]:end]
+	}
+	for _, option := range chatRequirements[e.managed].options {
+		if declared[option] == "" {
+			return false
 		}
 	}
-	for _, flag := range append(guard, "--mode", "--print") {
-		if !flags[flag] {
+	switch e.managed {
+	case "codex":
+		return strings.Contains(declared["--sandbox"], "read-only") && strings.Contains(declared["--web-search"], "disabled") && probe.codexChatFeatures(ctx)
+	case "claude":
+		return strings.Contains(declared["--permission-mode"], "dontAsk")
+	}
+	return true
+}
+
+var codexChatDisabled = strings.Fields("shell_tool shell_snapshot unified_exec view_image image_generation goals hooks plugins apps memories multi_agent multi_agent_v2 js_repl")
+
+func (e engine) codexChatFeatures(ctx context.Context) bool {
+	// exec --help alone cannot tell whether --disable still recognizes each
+	// required feature. Inspect the effective set outside the user's config.
+	args := []string{"features", "list"}
+	for _, feature := range codexChatDisabled {
+		args = append(args, "--disable", feature)
+	}
+	out, err := managedCommand(ctx, e, args...)
+	if err != nil {
+		return false
+	}
+	disabled := make(map[string]bool)
+	for line := range strings.SplitSeq(out, "\n") {
+		f := strings.Fields(line)
+		if len(f) >= 3 {
+			// unified_exec selects a backend even when the shell_tool gate
+			// is shut. Require recognition and a disabled shell_tool.
+			state := f[len(f)-1]
+			disabled[f[0]] = state == "false" || f[0] == "unified_exec" && state == "true"
+		}
+	}
+	for _, feature := range codexChatDisabled {
+		if !disabled[feature] {
 			return false
 		}
 	}
