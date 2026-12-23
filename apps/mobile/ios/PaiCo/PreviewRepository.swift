@@ -900,11 +900,7 @@ final class PreviewRepository: WorkspaceRepository {
         }
         #endif
         let request = String(state.conversations[i].messages[m].content.prefix(40))
-        let delegation = state.workspace.secretary?.id == state.conversations[i].botID &&
-            NewPaiDelegation.description(in: state.conversations[i].messages[m].content) != nil
-        let text = delegation
-            ? state.preferences.text("我来为这位新派派整理自我介绍。", "I’ll prepare an introduction for your new Pai.")
-            : request.isEmpty
+        let text = request.isEmpty
                 ? state.preferences.text("正在查看附件。", "I'm reviewing the attachments.")
                 : state.preferences.text("正在处理：**\(request)**。", "Working on **\(request)**.")
         let activeStreams = state.liveChatStreams.entries.filter { $0.key != sessionID && !$0.value.ended }.map { $0.value.stream }
@@ -935,17 +931,7 @@ final class PreviewRepository: WorkspaceRepository {
                let bot = state.workspace.bots.first(where: { $0.id == state.conversations[i].botID }) {
                 self.appendPreviewRoute(state, self.previewRoute(state, bot: bot, nodeID: dispatch.agent?.node), to: i)
             } else {
-                var reply = state.preferences.text("**离线预览**：这是本地演示回复。", "**Offline preview:** This is a local demo response.")
-                if let ella = state.workspace.secretary, ella.id == state.conversations[i].botID,
-                   let message = state.conversations[i].messages.first(where: { $0.id == messageID }),
-                   let description = NewPaiDelegation.description(in: message.content) {
-                    let member = Bot(name: String(description.prefix(16)), persona: description, kind: .member,
-                                     summary: String(description.prefix(120)))
-                    state.workspace.bots.append(member)
-                    reply = state.preferences.text(
-                        "已为你新建派派「\(member.name)」，并根据你的说明写好了自我介绍。你现在可以在派派列表中找到 TA。",
-                        "I've created the Pai “\(member.name)” and written an introduction based on your description. You can now find them in your Pai list.")
-                }
+                let reply = state.preferences.text("**离线预览**：这是本地演示回复。", "**Offline preview:** This is a local demo response.")
                 state.conversations[i].receive(reply, isVisible: state.activeConversation == sessionID)
             }
             let last = state.conversations[i].messages.count - 1

@@ -93,14 +93,12 @@ internal fun MemberProfileFields(model: AppModel, member: Bot, deleteMember: () 
                     LinearDropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                         LinearDropdownItem(text = model.t("修改名称", "Rename"), onClick = { menu = false; editing = "name" })
                         LinearDropdownItem(text = model.t("编辑简介", "Edit summary"), onClick = { menu = false; editing = "summary" })
-                        if (!member.protected) {
-                            HorizontalDivider(Modifier.padding(vertical = 4.dp), color = linear.floatingDivider)
-                            LinearDropdownItem(
-                                text = model.t("删除", "Delete"),
-                                danger = true,
-                                onClick = { menu = false; deleteMember() }
-                            )
-                        }
+                        HorizontalDivider(Modifier.padding(vertical = 4.dp), color = linear.floatingDivider)
+                        LinearDropdownItem(
+                            text = model.t("删除", "Delete"),
+                            danger = true,
+                            onClick = { menu = false; deleteMember() }
+                        )
                     }
                 }
             }
@@ -268,7 +266,6 @@ internal fun AddMemberSkillsDialog(model: AppModel, member: Bot, close: () -> Un
 
 @Composable
 internal fun DeleteMemberDialog(model: AppModel, member: Bot, close: () -> Unit, deleted: () -> Unit) {
-    if (member.protected) return
     var input by rememberSaveable(member.id) { mutableStateOf("") }
     var submitted by remember { mutableStateOf<Long?>(null) }
     var failure by remember { mutableStateOf<Throwable?>(null) }
@@ -277,6 +274,7 @@ internal fun DeleteMemberDialog(model: AppModel, member: Bot, close: () -> Unit,
     val completion = model.completionFor(submitted)
     val english = model.display.english()
     val phrase = memberDeletionPhrase(member.name, english)
+    val allowed = model.preview || model.hosts?.sync?.current?.bots?.get(member.id)?.name == member.name
     val deleting = submitted != null
     val phase = memberDeletionPhase(deleting, succeeded, failure != null)
     LaunchedEffect(submitted, completion) {
@@ -330,8 +328,8 @@ internal fun DeleteMemberDialog(model: AppModel, member: Bot, close: () -> Unit,
                         val keyboard = LocalSoftwareKeyboardController.current
                         Text(
                             model.t(
-                                "删除后将永久清空该派派的全部记忆与配置、历史会话、会话内上传的图片与文件，以及渠道绑定。此操作不可撤销。",
-                                "Permanently removes all memory, settings, conversation history, uploaded chat images and files, and connector links for this Pai. This action cannot be undone."
+                                "该派派的会话、上传的附件、配置、连接器和定时任务将一并删除，无法恢复。",
+                                "This permanently deletes the Pai’s conversations, uploaded attachments, settings, connectors and scheduled tasks."
                             ),
                             style = MaterialTheme.typography.bodySmall,
                             color = linear.secondary
@@ -359,7 +357,7 @@ internal fun DeleteMemberDialog(model: AppModel, member: Bot, close: () -> Unit,
             else if (deleting) Spacer(Modifier.height(40.dp))
             else LinearDangerButton(
                 onClick = {
-                    if (!model.busy && submitted == null && memberDeletionConfirmed(input, member.name, english)) {
+                    if (allowed && !model.busy && submitted == null && memberDeletionConfirmed(input, member.name, english)) {
                         failure = null
                         startedAt = android.os.SystemClock.elapsedRealtime()
                         val prior = model.actionId
@@ -367,7 +365,7 @@ internal fun DeleteMemberDialog(model: AppModel, member: Bot, close: () -> Unit,
                         if (model.actionId != prior) submitted = model.actionId
                     }
                 },
-                enabled = !deleting && !model.busy && memberDeletionConfirmed(input, member.name, english),
+                enabled = allowed && !deleting && !model.busy && memberDeletionConfirmed(input, member.name, english),
                 modifier = Modifier.testTag("confirm-delete-member")
             ) { Text(model.t("删除", "Delete")) }
         },

@@ -1,6 +1,3 @@
-import {NewPaiAvatar} from "./PaiAvatarDialog";
-import {ellaAvatarId} from "../api/avatars";
-import {validName} from "../api/hostCommands";
 import { HostActionGroup, HostActionRow, HostExtension, type HostExtensions } from "./HostExtensions";
 import { useState, type ReactNode } from "react";
 import { ServiceMark, serviceMark } from "./ServiceMark";
@@ -140,50 +137,4 @@ export function DesktopHostSetup({theme, lang, node, user, toggle, skip, refresh
     <DesktopChoices extensions={extensions} lang={lang}/>
     {skip && <button className="secondary ghost" onClick={skip}>{zh ? "跳过，先远程使用" : "Skip and use Pai remotely"}</button>}
   </Step>;
-}
-
-type NameDraft = {initialName?:string; initialAvatar?:string; remember?:(value:string,avatar?:string)=>void; locked?:boolean};
-
-export function FirstPai({theme, lang, device, scope, create, change, ...draft}: Setup & NameDraft & {
-  device: string; scope: string; change?:()=>void; create: (name: string, avatar?: string) => Promise<void>;
-}) {
-  return <Step theme={theme} title={lang === "zh" ? "给你的第一个派派取名" : "Name your first Pai"}
-    detail={device + (lang === "zh" ? " · 全能助理" : " · General assistant")}>
-    {change && <button className="text-button" onClick={change}>{lang==="zh"?"更换设备":"Change device"}</button>}
-    <NameForm key={scope} lang={lang} create={create} {...draft}/>
-  </Step>;
-}
-
-function NameForm({lang, create, initialName, initialAvatar, remember, locked}: NameDraft & {lang: Lang; create: (name: string, avatar?: string) => Promise<void>}) {
-  const [avatar, setAvatar] = useState(initialAvatar);
-  const [name, setName] = useState(initialName ?? "");
-  const [pending, setBusy] = useState(false);
-  const busy = pending || locked;
-  const [failure, setFailure] = useState("");
-  const zh = lang === "zh";
-  return <form onSubmit={async event => {
-    event.preventDefault();
-    if (busy || !validName(name)) return;
-    setBusy(true);
-    setFailure("");
-    // Success (including a concurrent first creation) leaves this step.
-    try { await create(name.trim(), avatar); }
-    catch (error) {
-      setFailure(error instanceof Error && error.message==="agent_unavailable"
-        ? (zh ? "请在设备上登录并启用支持对话的智能体。" : "Sign in and enable a chat-capable agent on the device.")
-        : (zh ? "创建失败，请重试。" : "Couldn’t create Pai. Try again."));
-      setBusy(false);
-    }
-  }}>
-    <NewPaiAvatar value={avatar??ellaAvatarId} lang={lang} ella disabled={busy}
-      change={value=>{setAvatar(value);remember?.(name,value);}}/>
-    <label>{zh ? "派派名称" : "Pai name"}
-      <input autoComplete="off" disabled={busy} value={name} placeholder={zh ? "输入名字" : "Enter a name"}
-        onChange={event => { setName(event.target.value); remember?.(event.target.value,avatar); setFailure(""); }}/>
-    </label>
-    {failure && <p role="alert">{failure}</p>}
-    <button className="primary" disabled={busy || !validName(name)}>
-      {busy ? (zh ? "正在创建…" : "Creating…") : (zh ? "创建派派" : "Create Pai")}
-    </button>
-  </form>;
 }

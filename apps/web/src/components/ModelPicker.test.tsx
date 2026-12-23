@@ -140,3 +140,21 @@ it("keeps confirmed values on rejection and requires a new choice on conflict",a
   expect(save().disabled).toBe(true);
   expect(fields()[2].value).toBe("high");
 });
+
+it("shows effective values and inheritance without changing the editor selection",async()=>{
+  const sample=http.complete.body;
+  const effective={provider:"Two",model:"B",reasoning_effort:"high",speed:"fast",inherited:true,inherited_from:"platform"};
+  const state=decodeHosts({...sample,nodes:[{...sample.nodes[0],...props,effective_chat_model:effective,
+    effective_worker_model:{provider:"Worker",model:"C",inherited:false}}],
+    bots:[{...sample.bots[0],chat_model:null,effective_chat_model:{...effective,inherited_from:"device"}}]});
+  act(()=>root.render(<>
+    <DeviceModels {...state.nodes[0]} scope="example" lang="en" onSave={vi.fn()}/>
+    <HostModels node={state.nodes[0]} bot={state.bots[0]} lang="en"/>
+  </>));
+  expect(rows()[0].textContent).toContain("Platform default · Two · B · High · Fast");
+  expect(rows()[1].textContent).toContain("Worker · C");
+  expect(rows()[2].textContent).toContain("Device default · Two · B · High · Fast");
+  await click(rows()[0]);
+  expect(fields()[1].value).toBe(base.model);
+  expect(save().disabled).toBe(true);
+});

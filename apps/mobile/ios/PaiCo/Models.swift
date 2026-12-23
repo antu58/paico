@@ -59,21 +59,6 @@ struct AgentModelCatalog {
         return updated
     }
 }
-enum NewPaiDelegation {
-    static let chinesePrefix = "请帮我新建一位派派，根据以下说明为 TA 建立清晰的自我认知和自我介绍：\n\n"
-    static let englishPrefix = "Please create a new Pai for me and write a clear self-identity and introduction based on this description:\n\n"
-
-    static func message(_ description: String, chinese: Bool) -> String {
-        (chinese ? chinesePrefix : englishPrefix) + description.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    static func description(in message: String) -> String? {
-        guard let prefix = [chinesePrefix, englishPrefix].first(where: { message.hasPrefix($0) }) else { return nil }
-        let value = String(message.dropFirst(prefix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
-        return value.isEmpty ? nil : value
-    }
-}
-
 struct Bot: Codable, Identifiable, Equatable {
     var id = UUID().uuidString
     var name = ""

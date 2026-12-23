@@ -1,7 +1,7 @@
-import {unusedAvatar} from "./api/avatars";
+import {CreateHostedPai,PaiSetup} from "./components/PaiSetup";
 import {canSubmitChat,hostExtensions} from "./api/hostMode";
 import {ModelWriters,modelWriters} from "./components/ModelPicker";
-import {HostRoute,CreateHostedPai,RefreshHostContext} from "./components/HostRoute";
+import {HostRoute,RefreshHostContext} from "./components/HostRoute";
 import {RiverEmpty} from "./components/RiverEmpty";
 import {EmptyDevices} from "./components/HostDevices";
 import { watchSystemZone } from "./api/systemZone";
@@ -298,7 +298,6 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   const [selected, setSelected] = useState<Partial<Record<Page, string>>>({});
   const [drawer, setDrawer] = useState(false);
   const hostNavigation=useMemo(()=>({}),[page,selected,drawer,searchOpen,settingsTab,accountCenterOpen]);
-  const [historyTarget, setHistoryTarget] = useState<string>();
   const [panel, setPanel] = useState(() => Boolean(desktop) && window.innerWidth >= 1200);
   const [creation, setCreation] = useState<Creation | null>(null);
   const pendingTaskChat = useRef<AbortController | null>(null);
@@ -799,6 +798,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
         setOpenedTabs([]);
         setPendingCloseId(undefined);
         setPendingDeleteMember(undefined);
+        setCreation(null);
         if (!desktop) setPanel(false);
         setCollapsedState([]);
         clearToasts();
@@ -881,7 +881,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
         const taskGuard=e instanceof Error&&e.message.includes("请先完成或取消仍在推进的任务")
           ? (lang==="zh"?"请先完成或取消未完成的任务。":"Complete or cancel open tasks first."):undefined;
         const safeMessage = workspaceError || taskGuard || taskError || stage2Fallback || (action.type.startsWith("schedule.") ? cleanClientError(scheduleErrorMessage(e, lang, state?.schedule_limits.max_active ?? 20),lang)
-          : raw.includes("ACTIVE_WORKERS_EXIST") ? (lang === "zh" ? "仍有任务正在执行，请等待完成或停止后再删除。" : "Tasks are still running. Wait for them to finish or stop them before deleting.") : skillError);
+          : (raw.includes("ACTIVE_WORKERS_EXIST") || e instanceof RemoteRequestError && e.code==="ACTIVE_WORKERS_EXIST") ? (lang === "zh" ? "仍有任务正在执行，请等待完成或停止后再删除。" : "Tasks are still running. Wait for them to finish or stop them before deleting.") : skillError);
         if (onError) onError(safeMessage || (action.type === "bot.delete"
           ? (lang==="zh"?"无法删除派派，请重试。":"Could not delete the Pai. Try again.")
           : raw));
@@ -928,25 +928,6 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     revision.current++;
     setState(prev => prev ? {...prev, bots: prev.bots.map(b => b.bot_id === id ? {...b, deleting_at: b.deleting_at || new Date().toISOString()} : b)} : prev);
   }
-  async function submitMemberDeletion(id: string, onError: (message: string) => void) {
-    if (!api.deleteBotAsync) return mutate({type: "bot.delete", bot_id: id}, onError);
-    const epoch = authEpoch.current;
-    const before = completedBotOperations.current.get(id) || 0;
-    try {
-      await api.deleteBotAsync(id);
-      if (epoch !== authEpoch.current) return false;
-      markBotDeleting(id, before);
-      return true;
-    } catch (e) {
-      if (epoch === authEpoch.current) {
-        const inProgress = e instanceof Error && (e.message === "DELETION_IN_PROGRESS" || (e as RemoteRequestError).code === "DELETION_IN_PROGRESS");
-        onError(inProgress
-          ? (lang==="zh"?"删除已在进行中。":"Deletion is already in progress.")
-          : (lang==="zh"?"无法删除派派，请重试。":"Could not delete the Pai. Try again."));
-      }
-      return false;
-    }
-  }
   async function notificationAction(notification: UserNotification, action: "retry" | "dismiss") {
     if (notificationLocks.current.has(notification.id)) return;
     notificationLocks.current.add(notification.id);
@@ -975,7 +956,6 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     state?.bots[0];
   useEffect(() => {
     if (!desktop) setPanel(false);
-    if(!bot)setHistoryTarget(undefined);
   }, [bot?.bot_id]);
   const waitingCollaborations = new Set<string>();
   const backgroundSessions = new Set<string>();
@@ -1047,7 +1027,8 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   const activeDraft=bot&&sessionId?drafts.byId(sessionId):undefined;
   const draftSession=activeDraft&&activeDraft.botId===bot?.bot_id?(selectedSession??activeDraft.session):undefined;
   const visibleMemberSessions = sessionsByBot.get(bot?.bot_id ?? "") ?? [];
-  const session = sessionId === null ? defaultSession(visibleMemberSessions) : selectedSession??draftSession;
+  const settingUp=!!bot?.setup_status && bot.setup_status!=="ready";
+  const session = settingUp ? undefined : sessionId === null ? defaultSession(visibleMemberSessions) : selectedSession??draftSession;
   const loadHistory = async (id:string, before?:string, through?:string) => {
     if(!api.sync)return;
     const epoch=authEpoch.current;
@@ -1094,7 +1075,13 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   useEffect(() => {
     if (!state?.account) return;
     const valid = openedTabs.filter(id => allSessions.some(s => s.session_id === id));
-    if (sessionId === null && bot) {
+    if(botId && !state.bots.some(b=>b.bot_id===botId)) {
+      setBotId("");
+      setSessionId(null);
+      setPanel(false);
+      setChatTask(undefined);
+      setMessageJump(undefined);
+    } else if (sessionId === null && bot && !settingUp) {
       if (previewMemoryMode && !session && sidebar[0]) {
         setBotId(sidebar[0].bot_id);
         setSessionId(sidebar[0].session_id);
@@ -1357,6 +1344,9 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   }
   async function newSession(forBot = bot) {
     if(!forBot||forBot.deleting_at)return;
+    if(forBot.setup_status && forBot.setup_status!=="ready"){
+      setBotId(forBot.bot_id);setSessionId(null);switchPage("bots");return;
+    }
     activateDraft(forBot.bot_id);
   }
   async function prepareAttachmentSession(draft:ChatDraft) {
@@ -1803,11 +1793,12 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   const showList = page !== "profile" && page!=="tasks" && page !== "schedules";
   const mobileNotification = mobile ? notificationCenter() : undefined;
   const compactDevices = mobile && page === "nodes" && (drawer || !currentNode);
-  const mobileEmptyHeader = mobile && ((page === "bots" && !bot) || (page === "skills" && !currentSkill) || compactDevices);
+  const mobileEmptyHeader = mobile && ((page === "bots" && (!bot || settingUp)) || (page === "skills" && !currentSkill) || compactDevices);
   const resourceEpoch = authEpoch.current, owner = state.account.user_id;
   const detail =
     page === "bots" ? (
-      bot ? (
+      bot && settingUp ? <PaiSetup key={bot.bot_id} bot={bot} lang={lang} refresh={refreshHosts}
+        remove={()=>setPendingDeleteMember({id:bot.bot_id,name:bot.name})}/> : bot ? (
         <BotView
           resources={api.resourceClient?.(owner)}
           updateResource={card => {
@@ -1868,8 +1859,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
           }}
           finishMessageJump={jump => setMessageJump(current => current === jump ? undefined : current)}
           openNode={(id) => select("nodes", id)}
-          panel={panel || historyTarget===bot.bot_id}
-          historyOpened={historyTarget===bot.bot_id ? ()=>{setPanel(true);setHistoryTarget(undefined);} : undefined}
+          panel={panel}
           panelLayout={!desktop ? "web-drawer" : narrowPanel ? "drawer" : "inline"}
           notificationEntry={mobileNotification}
           requestDeleteMember={member => { if (!member.deleting_at) setPendingDeleteMember({id: member.bot_id, name: member.name}); }}
@@ -2020,7 +2010,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
           toggleSidebar={!mobile && page==="bots" ? ()=>setSidebarOpen(v=>!v) : undefined}
           openChats={() => switchPage("bots")} tabs={titleTabs} temporarySessionIds={draftIds}
           bots={state.bots} activeSessionId={session?.session_id}
-          bot={!mobile && page === "bots" ? bot : undefined} panelOpen={panel}
+          bot={!mobile && !settingUp && page === "bots" ? bot : undefined} panelOpen={panel}
           newSession={() => void newSession()} togglePanel={() => setPanel(v => !v)}
           selectSession={selectSession} closeSession={closeSessionTab} />}
       <nav className="rail" aria-label="主导航">
@@ -2082,9 +2072,9 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
         {offlineNotice}
         {mobileEmptyHeader && <header className="topbar mobile-empty-header">{page !== "nodes" && <IconButton label={lang==="zh"?"展开列表":"Open list"} onClick={()=>setDrawer(true)}><PanelLeftOpen size={19}/></IconButton>}<strong>{sidebarTitle}</strong>{mobileNotification}</header>}{compactDevices ? listSidebar : detail}
       </main>
-      {pendingDeleteMember && <DeleteMemberDialog name={pendingDeleteMember.name} lang={lang} asyncAccepted={Boolean(api.deleteBotAsync)} close={() => setPendingDeleteMember(undefined)} remove={async onError => {
-        const ok = await submitMemberDeletion(pendingDeleteMember.id, onError);
-        if (ok && !api.deleteBotAsync) setPanel(false);
+      {pendingDeleteMember && <DeleteMemberDialog name={pendingDeleteMember.name} lang={lang} close={() => setPendingDeleteMember(undefined)} remove={async onError => {
+        const ok = await mutate({type:"bot.delete",bot_id:pendingDeleteMember.id}, onError);
+        if (ok) setPanel(false);
         return ok;
       }} />}
       {pendingClose && <Modal title={lang === "zh" ? "确认关闭会话" : "Close chat?"} close={() => setPendingCloseId(undefined)} footer={<>
@@ -2139,7 +2129,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       </nav>
       {creation === "skill" && <AddSkillDialog lang={lang} skills={personalSkills} close={()=>setCreation(null)}
         create={createSkill} install={installSkill}/>}
-      {creation === "bot" && <CreateHostedPai lang={lang} defaultAvatar={unusedAvatar(state.bots.map(bot=>bot.avatar))} close={()=>setCreation(null)}
+      {creation === "bot" && <CreateHostedPai lang={lang} bots={state.bots} close={()=>setCreation(null)}
         refresh={refreshHosts} created={id=>{setCreation(null);setBotId(id);setSessionId(null);switchPage("bots");}}/>}
       {accountDialog}
       {page==="bots"&&taskDetail&&<TaskDrawer wide side="right" label={taskDetail.title} close={()=>setChatTask(undefined)}>
@@ -2157,10 +2147,8 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     <ModelWriters.Provider value={modelWriters(userId ?? "",refreshHosts)}>
     <HostRoute key={JSON.stringify([owner,resourceEpoch])} state={state} runner={runner} retryRunner={retryRunner} retryingRunner={retryingRunner} theme={resolvedTheme} lang={lang}
       navigation={hostNavigation} requestDevices={()=>requestDeviceSync.current?.(true)} openDevice={id=>select("nodes",id)}
-      offlineNotice={offlineNotice} mutate={mutate} refresh={refreshHosts} open={(id,session)=>{
-        if(session)selectSession(session,id);
-        else {setBotId(id);setSessionId(null);switchPage("bots");setHistoryTarget(id);}
-      }}>{shell}</HostRoute>
+      offlineNotice={offlineNotice} mutate={mutate} refresh={refreshHosts} create={()=>setCreation("bot")}
+      offerCreation={page==="bots" && !creation && !pendingDeleteMember && !drawer && !searchOpen && !settingsTab}>{shell}</HostRoute>
     </ModelWriters.Provider>
   </RefreshHostContext.Provider>;
 }

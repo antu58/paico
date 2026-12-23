@@ -522,6 +522,28 @@ extension HostWorkspaceTests {
         }
     }
 
+    func testEffectiveModelsDoNotReplaceLegacySettingsOrReadiness() async throws {
+        let hosts = Sample.connected()
+        var page = try XCTUnwrap(HostVectors.http()["complete"]?["body"] as? [String:Any])
+        var nodes = try XCTUnwrap(page["nodes"] as? [[String:Any]])
+        let effective: [String:Any] = ["provider":"Example", "model":"Studio", "inherited":true, "inherited_from":"platform"]
+        nodes[0]["effective_chat_model"] = effective
+        nodes[0]["effective_worker_model"] = effective
+        page["nodes"] = nodes
+        try await hosts.refresh { _ in MockProtocol.json(page) }
+        let node = try XCTUnwrap(hosts.current?.nodes["desk-1"])
+        XCTAssertFalse(node.hasModelSettings)
+        XCTAssertNotNil(hosts.configuration(Sample.bot))
+        XCTAssertTrue(node.canHostPai)
+        for key in ["has_configured_agent", "ready_for_bots", "owned"] {
+            var changed = nodes
+            changed[0][key] = false
+            page["nodes"] = changed
+            try await hosts.refresh { _ in MockProtocol.json(page) }
+            XCTAssertFalse(try XCTUnwrap(hosts.current?.nodes["desk-1"]).canHostPai)
+        }
+    }
+
     func testHostChoiceRequiresExplicitSupportedEffort() throws {
         let examples = try HostVectors.http()
         let node = try JSONDecoder().decode(HostDevice.self, from: MockProtocol.json(try XCTUnwrap(examples["node"]?["body"])))
@@ -635,25 +657,63 @@ extension HostWorkspaceTests {
         }
     }
 
-    func testFirstPaiHostRejectionWithoutAccepted() async throws {
+    func testPaiHostRejectionWithoutAccepted() async throws {
         for code in ["HOST_AGENT_UNAVAILABLE", "PAI_HOST_OFFLINE"] {
             try await exerciseRemoteHost(firstStatus: 409, rejection: code)
         }
     }
 
     func testRemoteHostSessionAndCreation() async throws {
-        try await exerciseRemoteHost(firstStatus: 409)
+        try await exerciseRemoteHost(firstStatus: 200)
     }
 
-    func testMissingFirstReceiptChecksWithoutRepeating() async throws {
+    func testMissingReceiptReusesKeyOnExplicitRetry() async throws {
         try await exerciseRemoteHost(firstStatus: 503)
     }
 
-    func testFirstReceiptAndSession() async throws {
+    func testCreationReceiptAndSession() async throws {
         try await exerciseRemoteHost(firstStatus: 201)
     }
 
-    private func exerciseRemoteHost(firstStatus: Int, rejection: String? = nil) async throws {
+    func testPaiSetupRecoveryAndAccountBoundary() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let app = AppState(preferences: Preferences(defaults: storage.defaults), gateway: try Gateway(Gateway.local),
+                           transport: MockProtocol.session(), storage: storage)
+        let hosts = try XCTUnwrap(app.hosts)
+        hosts.reset(Sample.account)
+        _ = hosts.receive(.ready, from: Sample.account)
+        func apply(_ status: String) async throws {
+            var page = Sample.page()
+            var bots = try XCTUnwrap(page["bots"] as? [[String: Any]])
+            bots[0]["setup_status"] = status
+            page["bots"] = bots
+            app.workspace = try await Sample.install(page, on: hosts)
+            app.resolvePaiSetup()
+        }
+        try await apply("initializing")
+        XCTAssertNil(app.navigationRequest)
+        hosts.pendingPai = Sample.bot
+        hosts.disconnect()
+        app.resolvePaiSetup()
+        XCTAssertNil(app.navigationRequest)
+        XCTAssertEqual(hosts.pendingPai, Sample.bot)
+        _ = hosts.receive(.ready, from: Sample.account)
+        try await apply("ready")
+        XCTAssertEqual(app.navigationRequest?.id, Sample.bot)
+        app.navigationRequest = nil
+        try await apply("ready")
+        XCTAssertNil(app.navigationRequest)
+        hosts.pendingPai = Sample.bot
+        hosts.reset(.init(origin: Gateway.local, userID: "different", authEpoch: UUID()))
+        XCTAssertNil(hosts.pendingPai)
+        XCTAssertNil(hosts.current)
+    }
+
+    func testFailedSetupRetriesOnlyExistingPaiAndDeletesLast() async throws {
+        try await exerciseRemoteHost(firstStatus: 201, failedSetup: true)
+    }
+
+    private func exerciseRemoteHost(firstStatus: Int, rejection: String? = nil, failedSetup: Bool = false) async throws {
         let storage = SkiffStorage(mode: .isolatedFresh)
         let prefs = Preferences(defaults: storage.defaults)
         let store = storage.makeSessionStore()
@@ -663,7 +723,8 @@ extension HostWorkspaceTests {
         let hosts = try XCTUnwrap(state.hosts)
         let examples = try HostVectors.http()
         let lock = NSLock()
-        var stage = "first", sent = 0, memoryReads = 0, edits = 0
+        var stage = "first", sent = 0, memoryReads = 0, edits = 0, keys = [String]()
+        var setup = failedSetup ? "failed" : "ready", retries = 0, deletes = 0
         var offline = false, allowed = true, attempts = 0, lookups = [String]()
         let sid = String(repeating: "c", count: 32)
         let uid = String(repeating: "a", count: 32)
@@ -684,7 +745,19 @@ extension HostWorkspaceTests {
                 case "/api/v1/workspace/streams": return (200, MockProtocol.json(["streams":[]]))
                 case "/api/v1/workspace", "/api/v1/workspace/delta":
                     var result = try XCTUnwrap(examples[stage]?["body"] as? [String:Any])
+                    if stage == "first" {
+                        var nodes = try XCTUnwrap(result["nodes"] as? [[String:Any]])
+                        nodes[0]["owned"] = true
+                        nodes[0]["host_protocol"] = 1
+                        nodes[0]["capabilities"] = ["chat":true]
+                        nodes[0]["ready_for_bots"] = true
+                        nodes[0]["has_configured_agent"] = true
+                        result["nodes"] = nodes
+                    }
                     if stage == "complete" {
+                        var rows = try XCTUnwrap(result["bots"] as? [[String:Any]])
+                        rows[0]["setup_status"] = setup
+                        result["bots"] = rows
                         if offline {
                             var nodes = try XCTUnwrap(result["nodes"] as? [[String:Any]])
                             var grants = try XCTUnwrap(nodes[0]["capabilities"] as? [String:Any])
@@ -707,17 +780,24 @@ extension HostWorkspaceTests {
                         result["sessions"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode([chat]))
                     }
                     return (200, MockProtocol.json(result))
-                case "/api/v1/bots/first":
+                case "/api/v1/bots":
                     XCTAssertEqual(request.httpMethod, "POST")
                     sent += 1
                     XCTAssertEqual(request.value(forHTTPHeaderField: "Cache-Control"), "no-store")
+                    let fields = try JSONDecoder().decode([String:String].self, from: body(request))
+                    XCTAssertEqual(Set(fields.keys), ["name", "purpose", "host_node_id", "idempotency_key"])
+                    keys.append(try XCTUnwrap(fields["idempotency_key"]))
                     if let rejection { return (409, MockProtocol.json(["code": rejection])) }
-                    if firstStatus == 503 { return (503, Data()) }
+                    if firstStatus == 503 && sent == 1 { return (503, Data()) }
                     stage = "complete"
-                    if firstStatus == 201 {
-                        return (201, MockProtocol.json(try XCTUnwrap(examples["create_first"]?["body"])))
-                    }
-                    return (409, MockProtocol.json(["code":"FIRST_PAI_EXISTS","first_bot_id":Sample.bot]))
+                    return (firstStatus == 201 ? 201 : 200, MockProtocol.json(["id": Sample.bot, "host_node_id": "desk-1",
+                                                                             "setup_status": firstStatus == 201 ? setup : "initializing"]))
+                case "/api/v1/bots/" + Sample.bot + "/retry-setup":
+                    XCTAssertEqual(request.httpMethod, "POST")
+                    XCTAssertTrue(body(request).isEmpty)
+                    retries += 1
+                    setup = "initializing"
+                    return (204, Data())
                 case "/api/v1/bots/" + Sample.bot + "/chat":
                     XCTAssertEqual(request.httpMethod, "POST")
                     attempts += 1
@@ -736,6 +816,13 @@ extension HostWorkspaceTests {
                     memoryReads += 1
                     return (200, MockProtocol.json(try XCTUnwrap(examples["memory"]?["body"])))
                 case "/api/v1/bots/" + Sample.bot:
+                    if request.httpMethod == "DELETE" {
+                        XCTAssertNil(request.url?.query)
+                        deletes += 1
+                        if deletes == 1 { return (409, MockProtocol.json(["code": "ACTIVE_WORKERS_EXIST"])) }
+                        stage = "first"
+                        return (204, Data())
+                    }
                     edits += 1
                     XCTAssertEqual(request.httpMethod, "PATCH")
                     XCTAssertEqual(request.value(forHTTPHeaderField: "X-Pai-Host-Epoch"),"1")
@@ -752,31 +839,54 @@ extension HostWorkspaceTests {
         }
         await state.restore()
         try await waitFor { hosts.current?.onboarding.can_create_first == true && state.syncTask == nil }
-        let draft = hosts.firstDraft
+        let draft = PaiDraft()
         draft.name = "小禾"
-        draft.submit { _ in }
-        await state.createFirstPai(name: draft.trimmed, target: "desk-1", draft: draft)
-        if let rejection {
-            XCTAssertTrue(draft.rejected)
-            XCTAssertFalse(draft.pending)
-            XCTAssertEqual(draft.agentUnavailable, rejection == "HOST_AGENT_UNAVAILABLE")
-            XCTAssertEqual(draft.name, "小禾")
+        draft.purpose = "Review"
+        do {
+            try await state.createPai(draft, target: "desk-1")
+            XCTAssertNil(rejection)
+        } catch {
+            XCTAssertNil(hosts.submission)
             XCTAssertNil(state.navigationRequest)
             XCTAssertEqual(lock.withLock { sent }, 1)
-            return
+            if rejection != nil { return }
+            XCTAssertEqual(firstStatus, 503)
+            try await state.createPai(draft, target: "desk-1")
+            XCTAssertEqual(lock.withLock { Set(keys).count }, 1)
         }
-        if firstStatus == 503 {
-            XCTAssertTrue(draft.pending)
-            draft.submit { _ in XCTFail("Duplicated uncertain creation") }
-            await state.createFirstPai(name: draft.trimmed, target: "desk-1", draft: draft)
+        if failedSetup {
+            try await waitFor { hosts.current?.bots[Sample.bot]?.setup_status == "failed" }
             XCTAssertNil(state.navigationRequest)
-            lock.withLock { stage = "complete" }
+            XCTAssertFalse(hosts.canChat(Sample.bot))
+            await state.retryPai(Sample.bot)
+            try await waitFor { hosts.current?.bots[Sample.bot]?.setup_status == "initializing" }
+            XCTAssertNil(state.navigationRequest)
+            XCTAssertFalse(hosts.canChat(Sample.bot))
+            XCTAssertEqual(lock.withLock { retries }, 1)
+            lock.withLock { setup = "ready" }
             try await state.refreshHosts()
         }
         try await waitFor { state.navigationRequest?.conversation == sid }
-        XCTAssertEqual(lock.withLock { sent }, 1)
+        XCTAssertEqual(lock.withLock { sent }, firstStatus == 503 ? 2 : 1)
+        state.navigationRequest = nil
+        state.resolvePaiSetup()
+        XCTAssertNil(state.navigationRequest)
         XCTAssertEqual(lock.withLock { memoryReads }, 0)
         XCTAssertEqual(state.workspace.bots.first?.name, "小禾")
+        if failedSetup {
+            let bot = try XCTUnwrap(state.workspace.bots.first)
+            let rejected = await state.deleteBot(bot)
+            XCTAssertFalse(rejected)
+            XCTAssertEqual(state.workspace.bots.first?.id, bot.id)
+            let deleted = await state.deleteBot(bot)
+            XCTAssertTrue(deleted)
+            try await waitFor { hosts.current?.bots.isEmpty == true }
+            XCTAssertTrue(state.workspace.bots.isEmpty)
+            XCTAssertTrue(state.conversations.isEmpty)
+            XCTAssertNil(state.navigationRequest)
+            XCTAssertEqual(lock.withLock { deletes }, 2)
+            return
+        }
         if firstStatus == 201 {
             let bot = try XCTUnwrap(state.workspace.bots.first)
             lock.withLock { offline = true }
@@ -805,7 +915,7 @@ extension HostWorkspaceTests {
             XCTAssertTrue(state.localSends.isEmpty)
             return
         }
-        guard firstStatus == 409 else { return }
+        guard firstStatus == 200 else { return }
         XCTAssertTrue(hosts.canChat(Sample.bot))
         let scope = try XCTUnwrap(hosts.memoryScope(botID: Sample.bot))
         let content = try await hosts.readMemory(scope, using: state.readHostMemory)
@@ -888,8 +998,6 @@ extension HostWorkspaceTests {
                 XCTAssertNil(HostExtensions(workspace: hosts).view(slot))
                 XCTAssertNotNil(entries.view(slot))
                 let action = try XCTUnwrap(captured).onHostAcquired
-                let draft = hosts.firstDraft
-                draft.name = "Keep this draft"
                 let value = Sample.acquisition(created: created)
                 let before = try await Sample.install(value, on: hosts)
                 XCTAssertNil(entries.view(slot))
@@ -900,10 +1008,8 @@ extension HostWorkspaceTests {
                 XCTAssertEqual(reads, 1)
                 XCTAssertNil(hosts.takeArrival(in: before), "The callback is not a read receipt")
                 let fresh = try await Sample.install(value, on: hosts)
-                XCTAssertEqual(hosts.takeArrival(in: fresh), created ? .detail("studio-2") : .naming("desk"))
+                XCTAssertEqual(hosts.takeArrival(in: fresh), created ? .detail("studio-2") : .workspace)
                 XCTAssertNil(hosts.takeArrival(in: fresh))
-                XCTAssertTrue(hosts.firstDraft === draft)
-                XCTAssertEqual(draft.name, "Keep this draft")
                 XCTAssertEqual(hosts.current?.onboarding.setup_host_node_id, "desk")
                 action("studio-2")
                 XCTAssertEqual(reads, 1)

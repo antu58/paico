@@ -2,8 +2,11 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { DesktopHostSetup, FirstPai, HostGuide, HostWaiting } from "./HostSetup";
-import { PaiMemoryDialog } from "./PaiHost";
+import { DesktopHostSetup, HostGuide, HostWaiting } from "./HostSetup";
+import { HostProfile,MemorySummary } from "./HostProfile";
+import { HostSync } from "../api/hostSync";
+import { decodeHosts } from "../api/hostSnapshot";
+import vectors from "../../../../packages/protocol/testdata/host-v1/http.json";
 import { Server } from "lucide-react";
 import { HostActionRow } from "./HostExtensions";
 import { fixtureHosts } from "../hostFixture";
@@ -82,51 +85,6 @@ it("does not offer first creation or local skip during unresolved or unavailable
   }
 });
 
-it("accepts a name without customization, prevents duplicate submission, and drops the old draft when the target changes", async () => {
-  const create = vi.fn().mockRejectedValueOnce(Error()).mockResolvedValue(undefined);
-  const draw = (scope: string) => act(() => root.render(<FirstPai {...options} scope={scope} device="NAS" create={create}/>));
-  draw("a");
-  const preview=()=>document.querySelector<HTMLImageElement>(".member-avatar-button img")!.src;
-  expect(preview()).toMatch(/jelly-avatar\/first-pai\.png$/);
-  act(()=>document.querySelector<HTMLButtonElement>(".member-avatar-button")!.click());
-  expect(document.querySelector("iframe")?.src).toMatch(/jelly-avatar\/editor\.html$/);
-  act(()=>document.querySelector<HTMLButtonElement>("dialog header button")!.click());
-  expect(preview()).toMatch(/jelly-avatar\/first-pai\.png$/);
-  expect(document.querySelectorAll("input")).toHaveLength(1);
-  const input = document.querySelector("input")!;
-  expect(input.value).toBe("");
-  const enter = (value: string) => act(() => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value")!.set!.call(input,value);
-    input.dispatchEvent(new Event("input", {bubbles: true}));
-  });
-  enter("  ");
-  expect(button("创建派派").disabled).toBe(true);
-  enter("  星辉  ");
-  await click("创建派派");
-  expect(input.value).toBe("  星辉  ");
-  expect(create).toHaveBeenCalledWith("星辉", undefined);
-  await click("创建派派");
-  expect(button("正在创建…").disabled).toBe(true);
-  await click("正在创建…");
-  expect(create).toHaveBeenCalledTimes(2);
-  draw("b");
-  expect(document.querySelector("input")!.value).toBe("");
-  expect(document.body.textContent).not.toMatch(/艾拉|Ella/);
-});
-
-it("keeps a restored name locked until the outstanding creation settles", async () => {
-  const create=vi.fn();
-  const png="iVBORw0KGgoAAAANSUhEUgAAAIAAAACA" + "A".repeat(80);
-  act(()=>root.render(<FirstPai {...options} scope="a" device="NAS" locked initialName="小禾"
-    initialAvatar={"jelly:1:6068DE:8:-3300:-1600:"+png} create={create}/>));
-  expect(document.querySelector<HTMLImageElement>(".member-avatar-button img")?.src).toBe("data:image/png;base64,"+png);
-  const input=document.querySelector("input")!;
-  expect(input.value).toBe("小禾");
-  expect(input.disabled).toBe(true);
-  await click("正在创建…");
-  expect(create).not.toHaveBeenCalled();
-});
-
 it("uses the managed local catalog, resumes on sign-in and only offers an explicitly supplied skip", async () => {
   const node: Node = {node_id:"test", name:"Mac", agents:[], type:"device", online:true, local:true, owned:true,
     device_type:"desktop", supports_agents:true, supports_terminal:true};
@@ -159,67 +117,29 @@ it("keeps a neutral visual slot for a managed engine without a local mark",async
   expect(button("启用").disabled).toBe(false);
 });
 
-let sequence = 0;
-function grant() {
-  const controller = new AbortController();
-  return {controller, lease:{bot:"b".repeat(32), node:"desk", revision:"r1", epoch:1,
-    generation:++sequence, signal:controller.signal}};
-}
-
-it("unmounts memory on disconnect, invalidates old reads across moves and discards plaintext on close", async () => {
-  const write = vi.fn();
-  vi.stubGlobal("localStorage", {setItem: write});
-  vi.stubGlobal("sessionStorage", {setItem: write});
-  let finish!: (text: string) => void;
-  let old!: AbortSignal;
-  const read = vi.fn((_,signal: AbortSignal) => new Promise<string>(resolve => { old = signal; finish = resolve; }));
-  const draw = (scope: string, online: boolean | undefined) => act(async () => root.render(
-    <PaiMemoryDialog lease={scope ? grant().lease : undefined} lang="en" online={online} read={read} close={vi.fn()}/>
-  ));
-  const body = () => document.body.textContent;
-  await draw("", true);
-  await draw("target", undefined);
+it("renders only a scoped summary date or explicit null, clearing it on disconnect and revocation",()=>{
+  const sync=new HostSync();
+  vi.spyOn(api,"hosts","get").mockImplementation(()=>sync);
+  const read=vi.spyOn(api,"readHostMemory");
+  const state=decodeHosts(vectors.complete.body);
+  sync.connection(true);
+  sync.begin().publish(state);
+  const draw=(updated_at?:string|null)=>act(()=>root.render(
+    <MemorySummary.Provider value={()=>updated_at===undefined ? undefined : {updated_at}}>
+      <HostProfile id={state.bots[0].id} lang="zh"/>
+    </MemorySummary.Provider>));
+  draw();
+  const text=()=>document.querySelector(".host-origin:nth-child(2)")!.textContent;
+  expect(text()).toContain("暂不可用");
+  draw(null);
+  expect(text()).toContain("暂无长期记忆");
+  draw("2026-12-20T00:00:00Z");
+  expect(text()).toContain("2026");
+  expect(document.querySelector(".host-origin button, .host-origin svg, dialog")).toBeNull();
+  act(()=>sync.connection(false));
+  expect(text()).toContain("确认中");
+  state.nodes[0].capabilities.memory_read=false;
+  act(()=>{sync.connection(true);sync.begin().publish({...state});});
+  expect(text()).toContain("暂不可用");
   expect(read).not.toHaveBeenCalled();
-  await draw("target", true);
-  const late = finish, previous = old;
-  await draw("new owner", true);
-  expect(previous.aborted).toBe(true);
-  await act(async () => finish("Only here"));
-  await act(async () => late("stale text"));
-  expect(body()).toContain("Only here");
-  expect(body()).not.toContain("stale text");
-  await draw("new owner", false);
-  expect(body()).not.toContain("Only here");
-  expect(body()).toContain("The computer is offline.");
-  expect(document.querySelector(".pai-origin")).toBeNull();
-  await draw("new owner", true);
-  expect(body()).not.toContain("Only here");
-  await act(async () => finish("new memory"));
-  await draw("different account", true);
-  expect(body()).not.toContain("new memory");
-  act(() => root.render(null));
-  expect(old.aborted).toBe(true);
-  await act(async () => finish("after close"));
-  expect(body()).not.toContain("after close");
-  expect(write).not.toHaveBeenCalled();
-});
-
-it("handles a failed live read and an empty retry without exposing error details", async () => {
-  const read = vi.fn().mockRejectedValueOnce(Error("private")).mockResolvedValue("");
-  await act(async () => root.render(<PaiMemoryDialog lease={grant().lease} lang="zh" online read={read} close={vi.fn()}/>));
-  expect(document.body.textContent).not.toContain("private");
-  await click("重试");
-  expect(document.body.textContent).toContain("还没有长期记忆");
-});
-
-it("clears visible text and errors on revocation, without waiting for a parent refresh", async () => {
-  for (const fail of [false,true]) {
-    const {controller,lease}=grant();
-    const read=vi.fn(async () => { if (fail) throw Error(); return "only until revoked"; });
-    await act(async () => root.render(<PaiMemoryDialog lease={lease} lang="en" online read={read} close={vi.fn()}/>));
-    expect(document.body.textContent).toContain(fail ? "Retry" : "only until revoked");
-    act(() => controller.abort());
-    expect(document.body.textContent).toContain("currently unavailable");
-    expect(document.body.textContent).not.toMatch(/Retry|only until revoked/);
-  }
 });

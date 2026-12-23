@@ -1,7 +1,7 @@
 import {createContext, useContext, useLayoutEffect, useRef, useState} from "react";
 import {ChevronRight} from "lucide-react";
 import {deviceEngineNames,isThinkingLevel,thinkingLabel} from "../api/agentModels";
-import {matchesOption,type HostSnapshot,type ModelOption,type ModelSelection} from "../api/hostSnapshot";
+import {matchesOption,type HostSnapshot,type ModelOption,type ModelSelection,type EffectiveModel} from "../api/hostSnapshot";
 import {api} from "../api";
 import {authGeneration} from "../api/auth";
 import {RefreshHostContext} from "./HostRoute";
@@ -24,7 +24,7 @@ export const ModelWriters = createContext<{
 } | null>(null);
 
 type Common = Pick<Device,"default_chat_model"|"model_catalog"|"online"> & {lang:Lang; scope:string; pending?:boolean};
-type DeviceProps = Common & Pick<Device,"default_worker_model"> & {onSave?:DeviceSave};
+type DeviceProps = Common & {effective_chat_model?:EffectiveModel; effective_worker_model?:EffectiveModel} & Pick<Device,"default_worker_model"> & {onSave?:DeviceSave};
 
 export function modelWriters(scope:string,refresh:()=>Promise<unknown>) {
   const commands=api.hostCommands;
@@ -57,7 +57,7 @@ export function HostModels({node,bot,lang,pending}:{node:Device;bot?:Pai;lang:La
           if(!signal.aborted)await refresh();
         }
       } : undefined;
-    return <ModelRow {...node} scope={scope} lang={lang} target="pai" value={bot.chat_model}
+    return <ModelRow {...node} scope={scope} lang={lang} target="pai" value={bot.chat_model} effective={bot.effective_chat_model}
       onSave={canEdit && bot.availability!=="moving" ? save : undefined}/>;
   }
   return <DeviceModels {...node} scope={scope} lang={lang} pending={pending} onSave={canEdit ? writers?.device?.(node) : undefined}/>;
@@ -66,12 +66,13 @@ export function HostModels({node,bot,lang,pending}:{node:Device;bot?:Pai;lang:La
 export function DeviceModels({onSave,default_worker_model,...props}:DeviceProps) {
   return <div className="device-models">
     {(["chat","worker"] as const).map(target=><ModelRow key={target} {...props} target={target}
+      effective={target==="chat" ? props.effective_chat_model : props.effective_worker_model}
       value={target==="chat" ? props.default_chat_model : default_worker_model}
       onSave={onSave && ((value,signal)=>onSave(target,value!,signal))}/>)}
   </div>;
 }
 
-type RowProps = Common & {target:Target|"pai";value?:ModelSelection|null;onSave?:PaiSave};
+type RowProps = Common & {target:Target|"pai";effective?:EffectiveModel;value?:ModelSelection|null;onSave?:PaiSave};
 const source=(m:ModelSelection)=>JSON.stringify([m.provider,m.engine]);
 function provider(m:ModelSelection,option?:ModelOption) {
   const engine=m.engine && (Object.hasOwn(deviceEngineNames,m.engine) ?
@@ -95,13 +96,22 @@ function summary(value:ModelSelection,options:ModelOption[],lang:Lang) {
     value.speed && label(value.speed,lang,true)].filter(Boolean).join(" · ");
 }
 
+export function effectiveSummary(effective:EffectiveModel,lang:Lang,options:ModelOption[]=[]) {
+  const zh=lang==="zh";
+  const inherited=effective.inherited && (effective.inherited_from==="platform" ? (zh?"跟随平台默认":"Platform default")
+    : effective.inherited_from==="device" ? (zh?"跟随设备默认":"Device default") : (zh?"继承默认设置":"Inherited"));
+  return [inherited,summary(effective,options,lang)].filter(Boolean).join(" · ");
+}
+
 function ModelRow(props:RowProps) {
   const {scope,target,value,model_catalog,lang,default_chat_model}=props;
   const zh=lang==="zh",pai=target==="pai";
   const title=pai ? (zh?"对话模型":"Chat model") : target==="chat" ? (zh?"默认对话":"Default chat") : (zh?"默认执行":"Default execution");
   const options=model_catalog?.filter(m=>target==="worker" ? m.supports_worker : m.supports_chat) ?? [];
   const follow=zh?"跟随电脑默认":"Use computer default";
-  const shown=pai && value===null ? [follow,default_chat_model && summary(default_chat_model,options,lang)].filter(Boolean).join(" · ")
+  const effective=props.effective;
+  const shown=effective ? effectiveSummary(effective,lang,options)
+    : pai && value===null ? [follow,default_chat_model && summary(default_chat_model,options,lang)].filter(Boolean).join(" · ")
     : value ? summary(value,options,lang) : zh?"未设置":"Not set";
   const [open,setOpen]=useState<string>();
   const key=JSON.stringify([scope,value,model_catalog]);

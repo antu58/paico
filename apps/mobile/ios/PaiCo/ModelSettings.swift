@@ -176,6 +176,19 @@ struct DeviceModelDefaults: View {
     }
 }
 
+extension EffectiveModel {
+    @MainActor func label(_ p: Preferences) -> String? {
+        guard !provider.isEmpty, !model.isEmpty else { return nil }
+        let source: String? = switch inherited_from {
+        case "platform": p.text("跟随平台默认", "Platform default")
+        case "device": p.text("跟随设备默认", "Device default")
+        default: nil
+        }
+        return [inherited ? source : nil, provider, model, reasoning_effort.map { levelLabel($0, p) },
+                speed.map { levelLabel($0, p) }].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+}
+
 struct ModelSettingRow: View {
     @EnvironmentObject private var p: Preferences
     @EnvironmentObject private var state: AppState
@@ -206,6 +219,12 @@ struct ModelSettingRow: View {
     }
 
     private func summary(_ context: ModelContext) -> String {
+        let effective = switch target {
+        case .chat: host.effective_chat_model
+        case .worker: host.effective_worker_model
+        case .pai(let id): state.hosts?.baseline?.bots[id]?.effective_chat_model
+        }
+        if let label = effective?.label(p) { return label }
         if case .legacy(let name) = context.saved { return name }
         let follow = p.text("跟随电脑默认", "Use computer default")
         let inherits = target.canInherit && context.saved == nil

@@ -303,7 +303,7 @@ struct HTTPClient {
         let release = url.path == "/release/v1/public/apps/paico/check"
         let mcp = pathParts.prefix(3) == ["api", "v1", "mcp-servers"]
         let memory = url.path.hasPrefix("/api/v1/bots/") && url.path.hasSuffix("/memory")
-        let protected = secretAccess != nil || canvasChat || ChatRecovery.canvasLookup || memory || url.path == "/api/v1/bots/first" || deviceTools || models || release || mcp || resourceLimit != nil
+        let protected = secretAccess != nil || canvasChat || ChatRecovery.canvasLookup || memory || url.path == "/api/v1/bots" || url.path.hasSuffix("/retry-setup") || deviceTools || models || release || mcp || resourceLimit != nil
         if protected {
             if deviceTools && (url.query != nil || url.fragment != nil) { throw SkiffError.invalidResponse }
             req.cachePolicy = .reloadIgnoringLocalCacheData
@@ -817,10 +817,11 @@ actor AuthService {
         }
         // Don't discard a late start receipt here: the controller uses its ID to cancel.
     }
-    func hostWrite(_ path: String, method: String, fields: [String: Any], headers: [String: String] = [:]) async throws -> Data {
-        let body = try JSONSerialization.data(withJSONObject: fields)
+    func hostWrite(_ path: String, method: String, fields: [String: Any]?, headers: [String: String] = [:]) async throws -> Data {
+        let body = try fields.map { try JSONSerialization.data(withJSONObject: $0) }
         return try await authorized(replay: false) { token in
             let (data, response) = try await http.response(path, method: method, body: body, token: token, headers: headers)
+            if path.hasSuffix("/retry-setup") { return data }
             guard response.statusCode == 200 || (method == "POST" && response.statusCode == 201) else {
                 throw SkiffError.invalidResponse
             }
@@ -1146,10 +1147,9 @@ struct Repository {
         }
         return data
     }
-    func deleteBotAsync(_ id: String) async throws {
-        let response = try await auth.request(Self.base + "/bots/" + HTTPClient.segment(id) + "?async=1", method: "DELETE")
-        let accepted = try JSONDecoder().decode(AcceptedOperation.self, from: response)
-        guard accepted.status == "accepted", accepted.bot_id == id else { throw SkiffError.invalidResponse }
+    func deleteBot(_ id: String) async throws {
+        let (_, response) = try await auth.binary(Self.base + "/bots/" + HTTPClient.segment(id), method: "DELETE")
+        guard response.statusCode == 204 || response.statusCode == 200 else { throw SkiffError.invalidResponse }
     }
     func uploadAttachment(data: Data, filename: String, mime: String, botID: String, sessionID: String, hostID: String, clientUploadID: String = UUID().uuidString) async throws -> Attachment {
         guard !sessionID.isEmpty, !clientUploadID.isEmpty, clientUploadID.utf8.count <= 128 else { throw SkiffError.invalidInput }

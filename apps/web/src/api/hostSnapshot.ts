@@ -95,6 +95,20 @@ function catalog(value: unknown): ModelOption[] | null | undefined {
     return null;
   }
 }
+export type EffectiveModel = ModelSelection & {inherited:boolean; inherited_from?:"platform"|"device"};
+function effectiveModel(raw:unknown):EffectiveModel|undefined {
+  if (raw == null) return;
+  const m=row(raw);
+  return {provider:required(m.provider),model:required(m.model),inherited:flag(m.inherited),
+    inherited_from:m.inherited_from==null ? undefined : oneOf(m.inherited_from,["platform","device"] as const),
+    thinking:m.reasoning_effort ? required(m.reasoning_effort) : undefined,
+    speed:m.speed ? required(m.speed) : undefined};
+}
+
+export function setupStatus(value:unknown) {
+  return oneOf(value,["initializing","ready","failed"] as const);
+}
+
 function bot(value: unknown) {
   const b = row(value);
   const epoch = b.host_epoch;
@@ -106,6 +120,8 @@ function bot(value: unknown) {
   const online = flag(b.online), host_online = flag(b.host_online);
   check(online === (availability === "ready") && (!online || host_online));
   return {id:id(b.id), host_node_id:nodeId(b.host_node_id), host_epoch:epoch, host_online, online, availability,
+    setup_status:b.setup_status===undefined ? undefined : setupStatus(b.setup_status),
+    effective_chat_model:effectiveModel(b.effective_chat_model),
     chat_model, chat:legacy(b.chat), effective_chat:effective && {...effective,source:oneOf(row(b.effective_chat).source,["host_default","bot"] as const)}};
 }
 function model(value: unknown) {
@@ -154,10 +170,14 @@ function node(value: unknown) {
   unique(agents.map(a => a.id)); unique(agents.map(a => a.engine)); unique(probes.map(p => p.engine));
   const models = attached && n.owned === true ? catalog(n.model_catalog) : undefined;
   const defaults = attached && n.owned === true ? {
+    effective_chat_model:effectiveModel(n.effective_chat_model), effective_worker_model:effectiveModel(n.effective_worker_model),
     default_chat_model:selection(n.default_chat_model), default_worker_model:selection(n.default_worker_model)
   } : {};
   if (cloud) check(!models?.some(m=>m.engine) && !defaults.default_chat_model?.engine && !defaults.default_worker_model?.engine);
-  return {managed_models, model_catalog:models, ...defaults,
+  return {is_cloud_pc:n.is_cloud_pc===undefined ? cloud : flag(n.is_cloud_pc),
+    ready_for_bots:n.ready_for_bots===undefined ? undefined : flag(n.ready_for_bots),
+    has_configured_agent:n.has_configured_agent===undefined ? undefined : flag(n.has_configured_agent),
+    managed_models, model_catalog:models, ...defaults,
     node_id:key, device_type:type, host_protocol:n.host_protocol === 1 ? 1 : undefined, owned:n.owned === true,
     ownershipKnown:typeof n.owned === "boolean", ephemeral:n.ephemeral === true,
     host_bot_ids:n.host_bot_ids === undefined ? undefined : unique(list(n.host_bot_ids,id)),
@@ -230,7 +250,8 @@ export function decodeHosts(raw: unknown, previous?: HostSnapshot, delta = false
   check(o.setup_host_node_id === (o.configured_host_node_ids[0] ?? null));
   check(!configured.size || o.ever_configured);
   check(o.first_bot_id ? bots.some(b=>b.id === o.first_bot_id) : !o.first_session_id && !bots.length);
-  check(o.stage === "complete" && !o.can_create_first || o.stage === (o.first_bot_id ? "complete" : configured.size ? "first_pai_required" : "host_required"));
+  if(o.stage==="complete")check(o.ever_configured && !o.can_create_first);
+  else check(!o.first_bot_id && o.stage===(configured.size ? "first_pai_required" : "host_required"));
   check(!o.can_create_first || (!o.first_bot_id && ready.size));
   return {cursor,onboarding:o,nodes,bots};
 }

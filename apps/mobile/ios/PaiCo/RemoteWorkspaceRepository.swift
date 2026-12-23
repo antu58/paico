@@ -392,7 +392,7 @@ final class RemoteWorkspaceRepository: WorkspaceRepository {
     }
 
     func deleteBot(_ state: AppState, bot: Bot) async throws {
-        try await state.repository.deleteBotAsync(bot.id)
+        try await state.repository.deleteBot(bot.id)
     }
 
     // MARK: - Devices

@@ -130,6 +130,7 @@ export function WorkspaceSidebar({
     const first = ownSidebarSessions.find(s => !s.deleting_at);
     const name = memberDisplayName(b, lang);
     const zh = lang === "zh";
+    const setup=b.setup_status && b.setup_status!=="ready";
     const composeLabel = zh ? `与${name}开启新会话` : `New chat with ${name}`;
     const title = b.summary ? `${name} — ${b.summary}` : name;
     const identity = <>
@@ -137,6 +138,7 @@ export function WorkspaceSidebar({
       <span className="list-row-text"><strong>{name}</strong>
         <HostOrigin id={b.bot_id} lang={lang}/>
       </span>
+      {setup && <span className="member-deleting-label">{b.setup_status==="failed" ? (zh?"配置失败":"Setup failed") : (zh?"配置中":"Setting up")}</span>}
       {b.deleting_at && <span className="member-deleting-label">{zh ? "删除中…" : "Deleting…"}</span>}
     </>;
     return (
@@ -145,17 +147,17 @@ export function WorkspaceSidebar({
           <button
             type="button"
             className="sidebar-pai-main"
-            aria-description={empty ? (zh ? "新建会话" : "New chat") : (zh ? "打开首个会话" : "Open first conversation")}
+            aria-description={setup ? undefined : empty ? (zh ? "新建会话" : "New chat") : (zh ? "打开首个会话" : "Open first conversation")}
             title={title}
             onMouseDown={e => e.preventDefault()}
             onClick={() => {
-              if (!first) return void newSession(b);
+              if (setup || !first) return void newSession(b);
               if (first.session_id === session?.session_id) closeList();
               else selectSession(first.session_id);
             }}
             disabled={Boolean(b.deleting_at) || (!first && !empty)}
           >{identity}</button>
-          <button
+          {!setup && <button
             type="button"
             className="sidebar-compose"
             aria-label={composeLabel}
@@ -179,9 +181,9 @@ export function WorkspaceSidebar({
               <path d="M12.2 2.3a1.3 1.3 0 0 1 1.8 1.8L8.2 9.9l-2.4.6.6-2.4 5.8-5.8Z" />
             </svg>
             {empty && <span className="sidebar-compose-hint">{zh ? "新会话" : "New chat"}</span>}
-          </button>
+          </button>}
         </div>
-        {!empty && (
+        {!setup && !empty && (
           <div className="session-list sidebar-shortcuts">
             {ownSidebarSessions.map(s => {
               const status = sidebarSessionStatus(s);

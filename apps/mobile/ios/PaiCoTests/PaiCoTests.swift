@@ -810,7 +810,7 @@ private func query(_ value: String) -> [String: String] {
     var c = URLComponents(); c.percentEncodedQuery = value
     return Dictionary(uniqueKeysWithValues: (c.queryItems ?? []).map { ($0.name, $0.value ?? "") })
 }
-private func body(_ request: URLRequest) -> Data {
+func body(_ request: URLRequest) -> Data {
     if let data = request.httpBody { return data }
     guard let stream = request.httpBodyStream else { return Data() }
     stream.open(); defer { stream.close() }
@@ -1568,11 +1568,11 @@ final class PaiCoTests: XCTestCase {
                     photo + String(repeating: "A", count: 49152), "mascot:ella"] {
             XCTAssertNil(JellyPhoto.image(bad, ella: true))
         }
-        let draft = FirstPaiDraft()
+        let draft = PaiDraft()
         draft.name = " Ella "
-        XCTAssertEqual(draft.fields(target: "host") as? [String: String], ["name": "Ella", "host_node_id": "host"])
+        XCTAssertNil(draft.fields(target: "host")["avatar"])
         draft.avatar = ella
-        XCTAssertEqual(draft.fields(target: "host")["avatar"] as? String, ella)
+        XCTAssertEqual(draft.fields(target: "host")["avatar"], ella)
 
         let storage = SkiffStorage(mode: .isolatedFresh)
         let app = AppState(preferences: Preferences(defaults: storage.defaults), store: MemoryStore(), storage: storage)
@@ -4087,7 +4087,7 @@ final class PaiCoTests: XCTestCase {
         XCTAssertEqual(app.chatConversation(secondID)?.backgroundWork(workspaceWorkers: app.workspace.workers, collaborations: app.workspace.collaborations).count, 0)
     }
 
-    @MainActor func testNotificationSnapshotEventsActionsAndAsyncDeleteContract() async throws {
+    @MainActor func testNotificationSnapshotEventsActionsAndDeleteContract() async throws {
         let storage = SkiffStorage(mode: .isolatedFresh)
         let p = Preferences(defaults: storage.defaults)
         let vault = MemoryStore()
@@ -4124,9 +4124,9 @@ final class PaiCoTests: XCTestCase {
                 requested.append("dismiss")
                 return (200, try JSONEncoder().encode(dismissed))
             case ("DELETE", "/api/v1/bots/\(HostExample.bot)"):
-                XCTAssertEqual(request.url?.query, "async=1")
+                XCTAssertNil(request.url?.query)
                 requested.append("delete")
-                return (202, MockProtocol.json(["status": "accepted", "bot_id": HostExample.bot, "bot_name": "Member"]))
+                return (409, MockProtocol.json(["code": "ACTIVE_WORKERS_EXIST"]))
             default: XCTFail("Unexpected request: \(method) \(path)"); return (500, Data())
             }
         }
@@ -4155,10 +4155,14 @@ final class PaiCoTests: XCTestCase {
         await app.dismissNotification(failed)
         XCTAssertFalse(app.hasPendingNotifications)
         let bot = try XCTUnwrap(app.workspace.bots.first)
+        let offlineDelete = await app.deleteBot(bot)
+        XCTAssertFalse(offlineDelete)
+        XCTAssertFalse(requested.contains("delete"))
+        try await HostExample.connect(app)
         let accepted = await app.deleteBot(bot)
-        XCTAssertTrue(accepted)
-        XCTAssertTrue(app.deletingBotIDs.contains(HostExample.bot))
-        XCTAssertTrue(app.workspace.bots.contains(bot), "Acceptance is not completion")
+        XCTAssertFalse(accepted)
+        XCTAssertFalse(app.deletingBotIDs.contains(HostExample.bot))
+        XCTAssertTrue(app.workspace.bots.contains(bot), "A rejected deletion preserves the Pai")
         app.applyNotificationEvent(try event("notification.created", notice))
         XCTAssertTrue(app.hasPendingNotifications)
         XCTAssertTrue(app.deletingBotIDs.isEmpty)
@@ -4795,10 +4799,10 @@ final class PaiCoTests: XCTestCase {
         XCTAssertEqual(chinese.title, "删除派派「\(member.name)」")
         XCTAssertEqual(chinese.phrase, "我确认删除\(member.name)")
         XCTAssertTrue(chinese.impact.contains("该派派"))
-        XCTAssertTrue(chinese.impact.contains("派派连接器"))
+        XCTAssertTrue(chinese.impact.contains("连接器"))
         XCTAssertEqual(english.title, "Delete Pai \"\(member.name)\"")
         XCTAssertEqual(english.phrase, "I confirm deleting \(member.name)")
-        XCTAssertTrue(english.impact.contains("for this Pai"))
+        XCTAssertTrue(english.impact.contains("scheduled tasks"))
         for confirmation in [chinese, english] {
             XCTAssertFalse(confirmation.canDelete)
             confirmation.input = confirmation.phrase + "!"
@@ -4811,7 +4815,7 @@ final class PaiCoTests: XCTestCase {
         }
         let secretary = MemberDeletionConfirmation(bot: protected, chinese: true)
         secretary.input = secretary.phrase
-        XCTAssertFalse(secretary.canDelete)
+        XCTAssertTrue(secretary.canDelete)
 
         let created = await app.newConversation(member.id)
         let session = try XCTUnwrap(created)
@@ -6565,96 +6569,28 @@ final class PaiCoTests: XCTestCase {
         do { try await Repository(auth: auth).change("/api/v1/skills/skill", "DELETE"); XCTFail("409 not surfaced") }
         catch { XCTAssertEqual(error as? SkiffError, .skillReferenced([.init(id: "b", name: "Bot")])) }
     }
-    @MainActor func testNewPaiDelegationPreservesEllaDraftAndLocalizedMessage() async throws {
+    @MainActor func testCreateWithoutAnyPaiPreservesOtherDrafts() async throws {
         let storage = SkiffStorage(mode: .isolatedFresh)
-        let prefs = Preferences(defaults: storage.defaults)
-        let app = AppState(preferences: prefs, store: MemoryStore(), storage: storage)
-        prefs.language = .zh
-        let missing = await app.createMember(description: "Design")
-        XCTAssertFalse(missing)
-        XCTAssertEqual(app.error as? SkiffError, .ellaUnavailable)
+        let app = AppState(preferences: Preferences(defaults: storage.defaults), store: MemoryStore(), storage: storage)
         await app.startPreview()
-        let ella = try XCTUnwrap(app.workspace.secretary)
-        let old = try XCTUnwrap(app.newChat(ella.id))
-        app.setDraftText("Keep this draft", sessionID: old)
-        let ids = Set(app.conversations.map(\.id))
-        let bots = Set(app.workspace.bots.map(\.id))
-        let sent = await app.createMember(description: "  设计助手\n研究可访问性  ")
-        XCTAssertTrue(sent)
-        let destination = try XCTUnwrap(app.navigationRequest)
-        XCTAssertEqual(destination.id, ella.id)
-        let id = try XCTUnwrap(destination.conversation)
-        XCTAssertNotEqual(id, old)
-        XCTAssertFalse(ids.contains(id))
-        XCTAssertEqual(app.draftText(for: old), "Keep this draft")
-        let chat = try XCTUnwrap(app.conversations.first { $0.id == id })
-        XCTAssertEqual(chat.messages.first?.content, "请帮我新建一位派派，根据以下说明为 TA 建立清晰的自我认知和自我介绍：\n\n设计助手\n研究可访问性")
-        let new = try XCTUnwrap(app.workspace.bots.first { !bots.contains($0.id) })
-        XCTAssertEqual(new.persona, "设计助手\n研究可访问性")
-        XCTAssertTrue(chat.messages.last?.content.contains("已为你新建派派") == true)
-        XCTAssertEqual(NewPaiDelegation.message("  Design assistant  ", chinese: false),
-                       "Please create a new Pai for me and write a clear self-identity and introduction based on this description:\n\nDesign assistant")
-        var workspace = Workspace()
-        workspace.bots = [Bot(id: "ella", name: "Ella", kind: .secretary)]
-        XCTAssertEqual(workspace.secretary?.id, "ella")
+        let first = try XCTUnwrap(app.workspace.secretary)
+        let session = try XCTUnwrap(app.newChat(first.id))
+        app.setDraftText("Keep this draft", sessionID: session)
+        let draft = PaiDraft()
+        draft.name = "Review"
+        draft.purpose = "Review designs"
+        try await app.createPai(draft, target: "preview-mac")
+        XCTAssertEqual(app.draftText(for: session), "Keep this draft")
+        app.removeBots(Set(app.workspace.bots.map(\.id)).subtracting([first.id]))
+        let deleted = await app.deleteBot(first)
+        XCTAssertTrue(deleted)
+        XCTAssertTrue(app.workspace.bots.isEmpty)
+        XCTAssertNil(app.newChatDraft(for: session))
+        try await app.createPai(draft, target: "preview-mac")
+        XCTAssertEqual(app.workspace.bots.count, 1)
+        XCTAssertEqual(app.navigationRequest?.id, app.workspace.bots.first?.id)
     }
-    @MainActor func testNewPaiDelegationUsesEllaChatAdmissionNotBotPost() async throws {
-        let storage = SkiffStorage(mode: .isolatedFresh)
-        let prefs = Preferences(defaults: storage.defaults)
-        prefs.language = .en
-        let vault = MemoryStore()
-        let account = "delegation-account"
-        vault.session = .init(token: "fixture", email: "fixture@example.test", expiresAt: .distantFuture, origin: Gateway.local)
-        let localID = DeviceIdentity.id(installation: prefs.installationID, origin: Gateway.local, subject: account)
-        let lock = NSLock()
-        var sent: [String: Any] = [:]
-        var row: [String: Any] = [:]
-        let ella = Bot(id: HostExample.bot, name: "Ella", kind: .secretary)
-        MockProtocol.respond = { request in
-            switch request.url?.path {
-            case "/api/me": return (200, MockProtocol.json(["subject": account, "user_id": account]))
-            case "/api/v1/nodes/register-device": return (201, Data())
-            case "/api/v1/transfers": return (200, MockProtocol.json([]))
-            case "/api/v1/workspace":
-                let bots = try JSONSerialization.jsonObject(with: JSONEncoder().encode([ella]))
-                return (200, HostExample.workspace(["cursor": "c1", "bots": bots, "tasks": [], "skills": [], "workers": [], "sessions": [], "nodes": [["node_id": localID, "name": "Device", "online": true, "engines": []]]]))
-            case "/api/v1/workspace/delta":
-                return lock.withLock {
-                    (200, MockProtocol.json(["host_schema_version": 1, "cursor": "c2", "session_ids": [row["id"]].compactMap { $0 }, "sessions": row.isEmpty ? [] : [row]]))
-                }
-            case "/api/v1/bots/\(HostExample.bot)/chat":
-                XCTAssertEqual(request.httpMethod, "POST")
-                let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: body(request)) as? [String: Any])
-                let id = try XCTUnwrap(fields["new_session_id"] as? String)
-                XCTAssertNil(fields["session_id"])
-                XCTAssertNotNil(fields["client_message_id"] as? String)
-                XCTAssertEqual(fields["execute"] as? Bool, false)
-                let message: [String: Any] = ["id": "m", "role": "user", "content": fields["message"]!, "status": "queued"]
-                let session: [String: Any] = ["id": id, "bot_id": ella.id, "status": "running", "messages": [message]]
-                lock.withLock { sent = fields; row = session }
-                return (202, MockProtocol.json(["session_id": id, "message_id": "m", "queued": true, "session": session, "message": message]))
-            default: XCTFail("Unexpected request \(request.url?.path ?? "")"); return (500, Data())
-            }
-        }
-        defer { MockProtocol.respond = nil }
-        let app = AppState(preferences: prefs, gateway: try Gateway(Gateway.local, clientID: Gateway.localClientID),
-                           store: vault, transport: MockProtocol.session(), storage: storage)
-        await app.setSceneActive(false)
-        await app.restore()
-        try await HostExample.connect(app)
-        let old = try XCTUnwrap(app.newChat(ella.id))
-        app.setDraftText("Existing draft", sessionID: old)
-        let result = await app.createMember(description: "  Review designs  ")
-        XCTAssertTrue(result, String(describing: app.error))
-        let id = try XCTUnwrap(app.navigationRequest?.conversation)
-        XCTAssertNotEqual(id, old)
-        XCTAssertEqual(app.navigationRequest?.id, ella.id)
-        XCTAssertEqual(app.draftText(for: old), "Existing draft")
-        XCTAssertEqual(lock.withLock { sent["new_session_id"] as? String }, id)
-        XCTAssertEqual(lock.withLock { sent["message"] as? String }, NewPaiDelegation.message("Review designs", chinese: false))
-        XCTAssertEqual(app.conversations.first { $0.id == id }?.botID, ella.id)
-        XCTAssertEqual(app.workspace.bots.map(\.id), [ella.id])
-    }
+
     @MainActor func testIndependentMemberAndTaskLifecycle() async throws {
         let key = "skiff.shared.tests." + UUID().uuidString
         let defaults = UserDefaults(suiteName: key)!
@@ -6663,13 +6599,12 @@ final class PaiCoTests: XCTestCase {
         await app.startPreview()
         let secretary = try XCTUnwrap(app.workspace.secretary)
         XCTAssertTrue(secretary.protected)
-        let protected = await app.deleteBot(secretary); XCTAssertFalse(protected)
-        let created = await app.createMember(description: "Review customer reports")
-        XCTAssertTrue(created)
-        let member = try XCTUnwrap(app.workspace.bots.first(where: { $0.persona == "Review customer reports" }))
-        XCTAssertEqual(app.navigationRequest?.id, secretary.id)
-        let delegation = try XCTUnwrap(app.navigationRequest?.conversation)
-        XCTAssertEqual(app.conversations.first(where: { $0.id == delegation })?.botID, secretary.id)
+        let draft = PaiDraft()
+        draft.name = "Reviewer"
+        draft.purpose = "Review customer reports"
+        try await app.createPai(draft, target: "preview-mac")
+        let member = try XCTUnwrap(app.workspace.bots.first(where: { $0.persona == draft.purpose }))
+        XCTAssertEqual(app.navigationRequest?.id, member.id)
         let session = try XCTUnwrap(app.newChat(member.id))
         XCTAssertFalse(member.protected)
         XCTAssertEqual(app.newChatDraft(for: session)?.botID, member.id)
@@ -6700,20 +6635,20 @@ final class PaiCoTests: XCTestCase {
             window.rootViewController = host; window.makeKeyAndVisible()
             try await Task.sleep(for: .milliseconds(300))
             let description = language == .zh ? "设计助手" : "Review releases"
-            let created = await app.createMember(description: description)
-            XCTAssertTrue(created)
+            let draft = PaiDraft()
+            draft.name = description
+            draft.purpose = description
+            try await app.createPai(draft, target: "preview-mac")
             for _ in 0..<20 where app.navigationRequest != nil { try await Task.sleep(for: .milliseconds(100)) }
             XCTAssertNil(app.navigationRequest)
             try await Task.sleep(for: .milliseconds(900))
             let active = try XCTUnwrap(app.activeConversation)
-            let chat = try XCTUnwrap(app.conversations.first { $0.id == active })
-            XCTAssertEqual(chat.botID, app.workspace.secretary?.id)
-            XCTAssertEqual(chat.messages.first(where: \.user)?.content, NewPaiDelegation.message(description, chinese: language == .zh))
-            XCTAssertTrue(chat.messages.last?.content.contains(description) == true)
+            let chat = try XCTUnwrap(app.newChatDraft(for: active))
+            XCTAssertEqual(chat.botID, app.workspace.bots.first { $0.name == description }?.id)
             XCTAssertTrue(app.workspace.bots.contains { $0.name == description })
             window.layoutIfNeeded()
             let image = UIGraphicsImageRenderer(bounds: host.view.bounds).image { _ in host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true) }
-            let attachment = XCTAttachment(image: image); attachment.name = "New-Pai-Ella-\(scheme)"; attachment.lifetime = .keepAlways; add(attachment)
+            let attachment = XCTAttachment(image: image); attachment.name = "New-Pai-\(scheme)"; attachment.lifetime = .keepAlways; add(attachment)
         }
     }
     @MainActor func testWorkbenchMemberNavigationAndNativeScreens() async throws {

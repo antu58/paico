@@ -57,10 +57,11 @@
 
 宿主定向测试用独立包名 `SKIFF_BUNDLE_ID=com.paico.app.uitest.host713`，在空闲的 iPhone 和 iPad 模拟器上串行运行，使用合成数据，不连接真实宿主。
 
-- `-only-testing:PaiCoTests/HostSetupTests` 检查首建静态预览资源、未选头像不提交图片和防重复提交，实拍接入引导同级选项、空列表和已有设备时的列表尾操作、撤权、等待状态、离线遮挡和作用域切换后的迟到读取。截图随测试结果保存。
+- `-only-testing:PaiCoTests/HostSetupTests` 检查新建静态预览资源、输入校验和同请求复用幂等键。单跑 `testPaiLifecycleAppearance` 实拍空态、创建、配置、详情、会话记录和生效模型，按像素检查两页卡片左右各 16 pt，包括 iPad 分栏。截图随测试结果保存。
 - `-only-testing:PaiCoTests/MemorySaveHintTests` 验证工作台、派派资料与通知不保留记忆正文和摘要，技能、会话与草稿不受影响。
 - `-only-testing:PaiCoTests/ModelSettingsTests` 验证按来源和用途筛选目录、两项默认值互不覆盖、可选档位校验、恢复继承与派派请求版本。
-- `-only-testing:PaiCoTests/HostWorkspaceTests` 读取共享 `host-v1` HTTP、SSE 和错误向量，以 URLProtocol 隔离回环检查会话恢复、断流重连、首建成功、并发和回执丢失、草稿隔离、过期配置、只读记忆和扩展授权。宿主 WebSocket 帧由节点端验证。
+- `-only-testing:PaiCoTests/HostWorkspaceTests` 读取共享 `host-v1` HTTP、SSE 和错误向量，以 URLProtocol 隔离回环检查会话恢复、断流重连、新建、配置重试、删除最后一位和回执丢失、草稿隔离、过期配置、只读记忆和扩展授权。宿主 WebSocket 帧由节点端验证。
+- `-only-testing:PaiCoUITests/PaiCoUITests/testPaiLifecycle` 使用独立预览数据，交互验证新建、进入会话、切换原生分段控件、取消删除、错误口令和确认删除。
 - 在 Debug 构建中同时传入 `--ui-testing-fresh --host-v1` 可使用隔离存储和当前网关的真实宿主请求。请只配置本地隔离网关与测试账号。正式存储和发行入口均不开启此路径。
 
 作品和网页快照按[画布 v1](../../../packages/protocol/message-resources.md#画布-v1)处理。`CoreCanvasHost` 只用已认证的结构化响应搭建原生控件，不加载作品 HTML 或网页。每个会话最多并发读取两份授权，单份回应最多 6 MiB，内联高度为 48–360 点，超出可滚动。全屏临时移动同一个视图，退出后放回原卡。状态仅在内存中保留，停止操作 300 毫秒后保存，已保存的修改由服务器交付水位决定是否随普通文字消息发送。进程退出会丢失未保存编辑及本地重试记录。
@@ -70,7 +71,7 @@
 
 派派头像沿用上述串行命令和隔离包名。Xcode 直接打包仓库的 `packages/jelly-avatar/editor.html`，无需额外复制或联网。列表只显示本地预设或保存的静态照片。
 
-- `-only-testing:PaiCoTests/PaiCoTests/testJellyWebKitCaptureAndProfileReadback` 实拍并通过模拟接口检查保存、工作台回读和其他端改回预设。`testJellyWebKitRendererFailureFallsBackWithoutSaving` 检查渲染失败，`testJellyAvatarPhotoSaveAndCompatibility` 检查首建字段、专属色、损坏照片和过期编辑。
+- `-only-testing:PaiCoTests/PaiCoTests/testJellyWebKitCaptureAndProfileReadback` 实拍并通过模拟接口检查保存、工作台回读和其他端改回预设。`testJellyWebKitRendererFailureFallsBackWithoutSaving` 检查渲染失败，`testJellyAvatarPhotoSaveAndCompatibility` 检查新建字段、专属色、损坏照片和过期编辑。
 - `-only-testing:PaiCoTests/SoftAvatarTests/testBundleCatalogAndLegacyNormalization` 检查历史映射。`testJellyPortraitsAtListAndProfileSizes` 生成两套底色的 22、24、48 像素截图。
 - `-only-testing:PaiCoUITests/PaiCoUITests/testJellyAvatarCaptureRetryAndCancel` 在 iPhone 浅色和 iPad 深色检查拖动、复位、拍照、重拍、失败重试、重开和取消。`testSoftAvatarPickerThemeMatrix` 检查中英文深浅色、原生取消、拍照键位置与 iPad 横竖屏。iPhone 开启软件键盘时同时检查色值输入与拍照键是否被遮挡。
 

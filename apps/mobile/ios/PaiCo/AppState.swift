@@ -219,6 +219,7 @@ final class AppState: ObservableObject {
     var loadingHistory = Set<String>()
     var conversationOwner: UUID?
     @Published var conversationToDelete: Conversation?
+    @Published var newRecord: NewRecord?
     @Published var memberDeletionRequest: Bot?
     @Published var navigationRequest: Destination?
     @Published var showsGlobalSearch = false

@@ -726,8 +726,10 @@ describe("desktop cold boot",()=>{
     act(()=>sync.begin().publish({...base,onboarding:{...base.onboarding,extensions:{...base.onboarding.extensions,host_acquisition:true}}}));
     expect(host.textContent).toContain("Test acquisition");
     expect(host.querySelector(".host-step input")).toBeNull();
-    act(()=>{const batch=sync.begin();batch.publish(batch.decode(onboarding.first.body,false));});
-    expect(host.querySelector(".host-step input")).not.toBeNull();
+    act(()=>{const batch=sync.begin();batch.publish(batch.decode({...onboarding.first.body,nodes:[{...onboarding.node.body,host_bot_ids:[]}]},false));});
+    expect(host.querySelector(".host-step input")).toBeNull();
+    expect(host.querySelector(".rail")).not.toBeNull();
+    expect(document.querySelector("dialog")?.textContent).toContain("暂不");
     expect(host.textContent).not.toMatch(/Test acquisition|重试启动/);
   });
   it("loads the main workspace before runner startup completes and displays a friendly failure",async()=>{
@@ -2019,7 +2021,7 @@ describe("member profile autosave and skill picker", () => {
     const dialog = () => [...document.querySelectorAll<HTMLDialogElement>(".modal[open]")].at(-1)!;
     const open = async (title: string) => {
       await click(more());
-      expect(document.querySelector(".agent-menu button.danger")).toBeNull();
+      expect(document.querySelector(".agent-menu button.danger")).not.toBeNull();
       await click([...document.querySelectorAll<HTMLButtonElement>(".agent-menu button")].find(b=>b.textContent===title)!);
     };
     expect(panel.querySelector("input,textarea")).toBeNull();
@@ -2706,36 +2708,17 @@ describe("global notifications and async member deletion", () => {
     expect(bell().querySelector(".notification-dot")).not.toBeNull();await click(bell());
     expect(action("重试")).toBeUndefined();expect(action("忽略")).toBeTruthy();
   });
-  it("retains input on immediate failure, marks accepted work, and refreshes members on success", async () => {
+  it("removes a Pai from active navigation when another client deletes it",async()=>{
     events();
-    const deletion = vi.fn(async () => ({status:"accepted" as const,bot_id:"bot-orange",bot_name:"开发派派"}));
-    deletion.mockRejectedValueOnce(Error("DELETION_IN_PROGRESS"));
-    api.deleteBotAsync = deletion;
-    try {
-      await render();
-      await click(member("开发派派"));
-      await click(findSession("开发派派","Dev recent"));
-      const panel = await openDetails();
-      await click(panel.querySelector<HTMLButtonElement>("[aria-haspopup=menu]")!);
-      await click(document.querySelector<HTMLButtonElement>(".agent-menu button.danger")!);
-      const card = document.querySelector<HTMLDialogElement>(".member-delete-modal")!;
-      await typeText(card.querySelector("input")!, "我确认删除开发派派");
-      await click(card.querySelector<HTMLButtonElement>(".danger")!);
-      expect(card.querySelector(".toast [role=alert]")?.textContent).toBe("删除已在进行中。");
-      expect(card.querySelector("input")?.value).toBe("我确认删除开发派派");
-      await click(card.querySelector<HTMLButtonElement>(".danger")!);
-      expect(deletion).toHaveBeenCalledWith("bot-orange");
-      expect(card.querySelector("[role=status]")?.textContent).toBe("删除请求已受理");
-      expect(compose("开发派派").disabled).toBe(true);
-      expect(panel.querySelector(".member-profile-heading [aria-haspopup=menu]")).toBeNull();
-      expect(panel.querySelector(".member-profile-heading")?.textContent).toContain("删除中…");
-      snapshot = {...snapshot, bots:snapshot.bots.filter(b=>b.bot_id!=="bot-orange"),sessions:snapshot.sessions.filter(s=>s.bot_id!=="bot-orange")};
-      await event("toast", toast);
-      await act(async () => vi.advanceTimersByTimeAsync(100));
-      expect([...host.querySelectorAll(".sidebar-member-row strong")].some(b=>b.textContent==="开发派派")).toBe(false);
-      expect(heading()).toBe("艾拉");
-      expect(status()).not.toBeNull();
-    } finally { delete api.deleteBotAsync; }
+    await render();
+    await click(findSession("开发派派","Dev recent"));
+    await openDetails();
+    snapshot = {...snapshot, bots:snapshot.bots.filter(b=>b.bot_id!=="bot-orange"),sessions:snapshot.sessions.filter(s=>s.bot_id!=="bot-orange")};
+    await event("toast", toast);
+    await act(async () => vi.advanceTimersByTimeAsync(100));
+    expect([...host.querySelectorAll(".sidebar-member-row strong")].some(b=>b.textContent==="开发派派")).toBe(false);
+    expect(heading()).toBe("艾拉");
+    expect(document.querySelector(".bot-panel")).toBeNull();
   });
   it("opens an old history row locally and keeps the trash button inside the selected row without selecting on delete", async () => {
     bridge.desktop = {isDesktop:true, hostname:"Mock desktop", runnerStatus:async()=>({running:false,configured:false})} as DesktopBridge;
@@ -5133,7 +5116,7 @@ describe("unused chat drafts",()=>{
    const zh=lang==="zh",label=zh?"新建派派":"New Pai";
    localStorage.setItem("skiff.language",lang);
    if(desktop)bridge.desktop={isDesktop:true,hostname:"Local",runnerStatus:async()=>({running:false,configured:false})} as DesktopBridge;
-   const create=vi.fn().mockResolvedValue("designer"),send=vi.spyOn(api,"send");
+   const create=vi.fn().mockResolvedValue({id:"designer",status:"ready"}),send=vi.spyOn(api,"send");
    const state=await api.load();
    const load=vi.fn(async()=>state);
    bridge.apiOverride={...api,load,hostCommands:{create} as unknown as SkiffApi["hostCommands"]};
@@ -5158,9 +5141,13 @@ describe("unused chat drafts",()=>{
      expect(dialog.querySelector<HTMLElement>(".avatar")!.dataset.avatarMode).toBe("photo");
    }
    await typeText(dialog.querySelector("input")!,"  Designer  ");
-   state.bots.push({...state.bots[0],bot_id:"designer",name:"Designer"});
+   expect(submit.disabled).toBe(true);
+   await typeText(dialog.querySelector("textarea")!,"  Design icons  ");
+   const hosts=api.hosts!,current=hosts.confirmed!;
+   state.bots.push({...state.bots[0],bot_id:"designer",name:"Designer",setup_status:"ready"});
+   act(()=>hosts.begin().publish({...current,bots:[...current.bots,{...current.bots[0],id:"designer",setup_status:"ready"}]}));
    await click(submit);
-   expect(create).toHaveBeenCalledExactlyOnceWith("Designer","node-mac",expect.any(AbortSignal),avatar);
+   expect(create).toHaveBeenCalledExactlyOnceWith({name:"Designer",purpose:"Design icons",host_node_id:"node-mac",avatar,idempotency_key:expect.any(String)},expect.any(AbortSignal));
    expect(send).not.toHaveBeenCalled();
    expect(heading()).toBe("Designer");
    if(width<768)await openDrawer();
@@ -5173,10 +5160,32 @@ describe("unused chat drafts",()=>{
    await render();await click(titleButton("新建派派"));
    const dialog=document.querySelector("dialog[open]")!;
    await typeText(dialog.querySelector("input")!,"设计派派");
+   await typeText(dialog.querySelector("textarea")!,"Design icons");
    await click(dialog.querySelector<HTMLButtonElement>("button.primary")!);
    expect(dialog.querySelector("input")!.matches(":disabled")).toBe(true);
    expect(dialog.querySelector("[role=alert]")!.textContent).toContain("确认");
    expect(create).toHaveBeenCalledOnce();
+ });
+ it("keeps setup out of chat and does not jump back on a late ready event",async()=>{
+   let state=await api.load();
+   let emit!:(event:WorkspaceEvent)=>void;
+   const pending={...state.bots[0],bot_id:"pending",name:"Designer",setup_status:"initializing" as const};
+   state={...state,bots:[...state.bots,pending]};
+   bridge.apiOverride={...api,load:async()=>state,sync:async()=>state,subscribe:async(_user,_signal,listener)=>{emit=listener;}};
+   await render();
+   await click(member("Designer"));
+   expect(host.querySelector(".pai-setup [role=status]")).toBeTruthy();
+   expect(host.querySelector(".chat-area")).toBeNull();
+   await click(findSession("开发派派","Dev recent"));
+   expect(heading()).toBe("开发派派");
+   state={...state,bots:state.bots.map(b=>b.bot_id==="pending"?{...b,setup_status:"ready"}:b)};
+   await act(async()=>{
+     emit({event_id:"bot-ready",type:"bot.updated",user_id:state.account!.user_id,resource_type:"bot",resource_id:"pending",occurred_at:new Date().toISOString(),payload:{}});
+     await vi.advanceTimersByTimeAsync(150);
+   });
+   expect(heading()).toBe("开发派派");
+   await click(member("Designer"));
+   expect(heading()).toBe("Designer");
  });
  it("refreshes a newly created Pai without switching the active chat",async()=>{
    let state=await api.load();const sync=vi.fn(async()=>state);

@@ -436,7 +436,9 @@ internal fun AppShell(model: AppModel, fold: WorkspaceFold? = workspaceFold()) {
                             CompositionLocalProvider(LocalWide provides wide, LocalDetailVisibility provides { detail = it }) {
                                 holder.SaveableStateProvider(current.name) {
                                     when (current) {
-                                        Page.Bots -> BotScreen(model, wide, dual)
+                                        Page.Bots -> CompositionLocalProvider(LocalDialogPane provides singlePane.takeIf { hinge != null }) {
+                                            BotScreen(model, wide, dual)
+                                        }
                                         Page.Tasks -> AllTasksScreen(model)
                                         Page.Skills -> SkillScreen(model, wide)
                                         Page.Mcp -> McpScreen(model, back = if (wide) null else ({ model.page = Page.Me }))
@@ -1034,7 +1036,7 @@ internal fun LinearFormPage(
         onDismissRequest = onDismissRequest,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
-        Surface(Modifier.widthIn(max = 600.dp).fillMaxSize(), color = linear.canvas) {
+        Surface(Modifier.padding(LocalDialogPane.current ?: PaddingValues()).widthIn(max = 600.dp).fillMaxSize(), color = linear.canvas) {
             Column(Modifier.imePadding()) {
                 LinearTopBar(
                     tag = "form-top-bar",

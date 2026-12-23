@@ -226,6 +226,7 @@ extension AppState {
         conversationOwner = nil
         pendingConversationActivation = nil
         conversationToDelete = nil
+        newRecord = nil
         memberDeletionRequest = nil
         navigationRequest = nil
         showsGlobalSearch = false; searchMessageJump = nil

@@ -54,6 +54,70 @@ class HostSyncTest {
     private fun event(type: String) = sync.event(WorkspaceEvent("1", type, bot, json("online" to true)))
     private fun lease() = sync.memoryLease(bot, null)
 
+    @Test fun setupNeedsLiveOwnedDeviceAndReadyStatus() {
+        val page = snapshot()
+        val row = page.rows("nodes").single()
+        val pai = page.rows("bots").single()
+        pai.addProperty("setup_status", "initializing")
+        row.addProperty("has_configured_agent", false)
+        row.addProperty("ready_for_bots", true)
+        apply(page)
+        assertFalse(sync.current!!.nodes.getValue("desk").canCreate)
+        assertFalse(sync.current!!.canChat(bot))
+        row.addProperty("has_configured_agent", true)
+        row.addProperty("ready_for_bots", false)
+        apply(page)
+        assertFalse(sync.current!!.nodes.getValue("desk").canCreate)
+        val cloud = snapshot(type = "cloud").apply {
+            rows("nodes").single().apply {
+                remove("agents")
+                addProperty("has_configured_agent", false)
+                addProperty("is_cloud_pc", true)
+            }
+        }
+        apply(cloud)
+        assertTrue(sync.current!!.nodes.getValue("desk").canCreate)
+        cloud.rows("nodes").single().addProperty("is_cloud_pc", false)
+        apply(cloud)
+        assertFalse(sync.current!!.nodes.getValue("desk").canCreate)
+        val stale = sync.begin()!!
+        event("bot.updated")
+        assertEquals(HostResult.Stale, sync.finish(stale, page))
+        assertNull(sync.current)
+        pai.addProperty("setup_status", "failed")
+        apply(page)
+        assertFalse(sync.current!!.canChat(bot))
+        sync.connectionReady(false)
+        sync.connectionReady(true)
+        pai.addProperty("setup_status", "ready")
+        apply(page)
+        assertTrue(sync.current!!.canChat(bot))
+        val empty = snapshot(complete = false)
+        empty.obj("onboarding")!!.addProperty("stage", "complete")
+        apply(empty)
+        assertTrue(sync.current!!.bots.isEmpty())
+        sync.close()
+        assertNull(sync.current)
+        assertNull(sync.begin())
+    }
+
+    @Test fun effectiveModelIsReadOnlyAndMemoryNeverUsesPaiUpdateTime() {
+        val page = snapshot()
+        val effective = json("provider" to "Example", "model" to "A", "reasoning_effort" to "high",
+            "speed" to "fast", "inherited" to true, "inherited_from" to "platform")
+        page.rows("nodes").single().add("effective_worker_model", effective)
+        page.rows("bots").single().add("effective_chat_model", effective)
+        apply(page)
+        val pai = sync.current!!.bots.getValue(bot)
+        assertNull(pai.chatModel)
+        assertEquals("Platform default · Example · A · High · Fast", pai.effectiveChatModel!!.summary(true))
+        assertEquals(pai.effectiveChatModel, sync.current!!.nodes.getValue("desk").effectiveWorkerModel)
+        assertEquals("暂无", memorySummaryText(false, json("updated_at" to null)))
+        assertEquals("暂不可用", memorySummaryText(false, null))
+        assertEquals("Unavailable", memorySummaryText(true, json("updated_at" to "bad")))
+        assertTrue(memorySummaryText(true, json("updated_at" to "2026-05-01T12:00:00Z")).startsWith("2026-05"))
+    }
+
     @Test fun deviceSecretsRequireCurrentOwnership() {
         val node = Node("desk", "Computer", true, emptyList(), "desktop", owned = true)
         apply(snapshot(disabled = true))
@@ -319,7 +383,7 @@ class HostSyncTest {
                 "owned" to true, "ephemeral" to true, "online" to true))
             apply(data)
             val live = sync.current!!
-            assertEquals(supportsChat, "desk" in live.firstTargets)
+            assertEquals(supportsChat, live.nodes.getValue("desk").canCreate)
             val desk = live.nodes.getValue("desk")
             assertTrue(desk.canWork)
             assertFalse(desk.copy(online = false).canWork)
@@ -371,13 +435,13 @@ class HostSyncTest {
         operation.onHostAcquired("other")
         assertTrue(sync.awaitingAcquisition)
         assertEquals(HostResult.Applied, sync.finish(ticket, snapshot(complete = false)))
-        assertEquals(HostSync.Arrival.Name("desk"), sync.takeAcquisition(acquiredWorkspace()))
+        assertEquals(HostSync.Arrival.Workspace, sync.takeAcquisition(acquiredWorkspace()))
         assertNull(sync.takeAcquisition(acquiredWorkspace()))
         operation.onHostAcquired("desk")
         assertFalse(sync.awaitingAcquisition)
     }
 
-    @Test fun bannerAwaitsExactNodeAndFreshOnboardingAndUsesOnlySetupForNaming() {
+    @Test fun bannerAwaitsExactNodeAndFreshOnboardingThenReturnsToWorkspace() {
         fun page(extra: Boolean, complete: Boolean) = snapshot(complete = complete).apply {
             val setup = obj("onboarding")!!
             setup.add("extensions", json("node.list.banner" to true))
@@ -399,7 +463,7 @@ class HostSyncTest {
             assertNull(sync.takeAcquisition(acquiredWorkspace()))
             assertTrue(sync.awaitingAcquisition)
             apply(page(true, complete).apply { obj("onboarding")!!.remove("extensions") })
-            val expected = if (complete) HostSync.Arrival.Detail("target") else HostSync.Arrival.Name("desk")
+            val expected = if (complete) HostSync.Arrival.Detail("target") else HostSync.Arrival.Workspace
             assertEquals(expected, sync.takeAcquisition(acquiredWorkspace()))
             assertFalse(sync.awaitingAcquisition)
         }

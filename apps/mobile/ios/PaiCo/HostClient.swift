@@ -46,71 +46,72 @@ extension AppState {
         guard session == self.session, hosts.current != nil else { throw SkiffError.invalidResponse }
     }
 
-    func createFirstPai(name: String, target: String, draft: FirstPaiDraft) async {
-        guard let hosts, let owner = hosts.account, hosts.firstDraft === draft,
-              let session, !hosts.submitting, draft.begin(name) else { return }
-        guard let snapshot = hosts.current, snapshot.onboarding.can_create_first,
-              snapshot.onboarding.ready_host_node_ids.contains(target), hosts.selectedHost == target else {
-            draft.creationRejected()
+    func createPai(_ draft: PaiDraft, target: String) async throws {
+        guard draft.valid, paiDevices.contains(where: { $0.id == target && $0.available }) else {
+            throw SkiffError.invalidInput
+        }
+        if preview {
+            let bot = Bot(name: draft.trimmed, persona: draft.task, avatar: draft.avatar, summary: draft.task, host_node_id: target)
+            workspace.bots.append(bot)
+            navigationRequest = Destination(id: bot.id)
             return
         }
-        hosts.submitting = true
-        defer { if hosts.account == owner { hosts.submitting = false } }
-        do {
-            let data = try await auth.hostWrite(Repository.base + "/bots/first", method: "POST",
-                                                fields: draft.fields(target: target))
-            struct Receipt: Decodable {
-                let bot: HostPai
-                @RequiredField var session_id: String?
-                let replayed: Bool
-            }
-            let receipt = try JSONDecoder().decode(Receipt.self, from: data)
-            guard HostSnapshot.validID(receipt.bot.id), receipt.session_id.map(HostSnapshot.validID) ?? true,
-                  receipt.bot.host_node_id == target || receipt.replayed else { throw SkiffError.invalidResponse }
-            guard self.session == session, hosts.account == owner, hosts.firstDraft === draft else { return }
-            hosts.pendingWelcome = receipt.session_id
-        } catch SkiffError.http(let status, let code) where status == 400 ||
-            (status == 409 && ["PAI_HOST_OFFLINE","HOST_AGENT_UNAVAILABLE","HOST_UNSUPPORTED","HOST_STORAGE_UNAVAILABLE","HOST_CHANGED"].contains(code)) ||
-            (status == 404 && code == "HOST_NOT_FOUND") {
-            guard self.session == session, hosts.account == owner, hosts.firstDraft === draft else { return }
-            draft.creationRejected(agentUnavailable: code == "HOST_AGENT_UNAVAILABLE")
-        } catch {
-            // A concurrent winner, lost receipt and transport failure all resolve
-            // from the current account's first Pai. Never replay a write here.
-        }
-        guard self.session == session, hosts.account == owner, hosts.firstDraft === draft else { return }
-        try? await refreshHosts()
+        guard hosts?.current?.nodes[target]?.canHostPai == true else { throw SkiffError.invalidInput }
+        try await submitPai(target: target, fields: draft.fields(target: target))
     }
 
-    func resolveFirstPai() async {
-        guard let hosts, let owner = hosts.account, let first = hosts.current?.onboarding,
-              let id = first.first_bot_id, workspace.bots.contains(where: { $0.id == id }) else { return }
-        if let pending = hosts.pendingWelcome, first.first_session_id == pending,
-           conversations.contains(where: { $0.id == pending && $0.botID == id }) {
-            hosts.pendingWelcome = nil
-            if !hosts.awaitingFirst { navigationRequest = Destination(id: id, conversation: pending) }
-        }
-        guard hosts.awaitingFirst else { return }
-        hosts.awaitingFirst = false
-        hosts.firstDraft = FirstPaiDraft()
-        hosts.selectedHost = nil
-        if let sessionID = first.first_session_id {
-            if conversations.contains(where: { $0.id == sessionID && $0.botID == id }) {
-                navigationRequest = Destination(id: id, conversation: sessionID)
+    func retryPai(_ id: String) async {
+        guard let hosts, let pai = hosts.current?.bots[id], pai.setup_status == "failed",
+              hosts.current?.nodes[pai.host_node_id]?.canHostPai == true else { return }
+        do { try await submitPai(target: pai.host_node_id, retry: id, fields: [:]) }
+        catch is CancellationError {}
+        catch { reportActionError(error) }
+    }
+
+    private func submitPai(target: String, retry: String? = nil, fields: [String: String]) async throws {
+        guard let hosts, let owner = hosts.account, workspace.account?.user_id == owner.userID,
+              let session, hosts.submission == nil else { throw SkiffError.invalidInput }
+        let ticket = UUID()
+        hosts.submission = ticket
+        hosts.pendingPai = nil
+        defer { if hosts.submission == ticket { hosts.submission = nil } }
+        let path = Repository.base + "/bots" + (retry.map { "/" + $0 + "/retry-setup" } ?? "")
+        do {
+            let data = try await auth.hostWrite(path, method: "POST", fields: retry == nil ? fields : nil)
+            guard self.session == session, hosts.account == owner, hosts.submission == ticket else { throw CancellationError() }
+            let id: String
+            if let retry {
+                id = retry
             } else {
-                requestSync(workspace: true, transfers: false, sessionIDs: [sessionID])
-                hosts.pendingWelcome = sessionID
+                struct Receipt: Decodable { let id, host_node_id, setup_status: String }
+                let receipt = try JSONDecoder().decode(Receipt.self, from: data)
+                guard HostSnapshot.validID(receipt.id), receipt.host_node_id == target,
+                      ["initializing", "ready", "failed"].contains(receipt.setup_status) else { throw SkiffError.invalidResponse }
+                id = receipt.id
             }
-        } else {
-            // The initial welcome conversation may have been deleted elsewhere.
-            // Reload the list once, without creating a replacement conversation.
-            struct ListPage: Decodable {
-                struct Item: Decodable { let id: String }
-                let items: [Item]
-            }
-            guard let page: ListPage = try? await repository.get(botSessionsPath(id)), hosts.account == owner else { return }
-            let ids = Set(page.items.map(\.id).filter(HostSnapshot.validID))
-            if !ids.isEmpty { requestSync(workspace: true, transfers: false, sessionIDs: ids) }
+            guard !deletedBotIDs.contains(id) else { return }
+            hosts.pendingPai = id
+            // A newer SSE projection may already have arrived. Never install the write receipt over it.
+            if hosts.current?.bots[id]?.setup_status == "ready" { resolvePaiSetup() }
+            hosts.requireFull()
+            requestSync(workspace: true, transfers: false, immediate: true, refreshNodes: true)
+        } catch {
+            guard self.session == session, hosts.account == owner, hosts.submission == ticket else { throw CancellationError() }
+            throw error
+        }
+    }
+
+    func resolvePaiSetup() {
+        guard let hosts, let id = hosts.pendingPai, let page = hosts.current, workspace.cursor == hosts.cursor else { return }
+        guard let pai = page.bots[id], workspace.bots.contains(where: { $0.id == id && $0.deleting_at == nil }),
+              !deletedBotIDs.contains(id), !deletingBotIDs.contains(id) else {
+            hosts.pendingPai = nil
+            return
+        }
+        guard pai.setup_status != "initializing" else { return }
+        hosts.pendingPai = nil
+        if pai.setup_status == "ready" {
+            navigationRequest = Destination(id: id, conversation: conversations.first { $0.botID == id && $0.deleting_at == nil }?.id)
         }
     }
 }
@@ -191,7 +192,11 @@ extension HostDevice {
     }
 
     var chatProbes: [AgentProbe] {
-        guard canConfigureChat, host_ready, !all_agents_disabled, capabilities?.chat == true else { return [] }
+        canConfigureChat ? readyChatProbes : []
+    }
+
+    var readyChatProbes: [AgentProbe] {
+        guard host_ready, !all_agents_disabled, capabilities?.chat == true else { return [] }
         return (agent_probes ?? []).filter { probe in
             probe.managed == true && probe.found && probe.runnable && probe.supports_chat == true &&
             probe.ready && !probe.running && probe.available == true && agents?.contains {

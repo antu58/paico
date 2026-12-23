@@ -1838,7 +1838,6 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
                 content.remove(id)
             }
             if (type == "bots") {
-                if (row?.str("kind") == "secretary") throw ApiFailure(409, json("code" to "SECRETARY_PROTECTED"))
                 if (row == null) throw ApiFailure(404)
                 if (list("workers").any { it.str("bot_id") == id && it.decode<Worker>().active })
                     throw ApiFailure(409, json("code" to "ACTIVE_WORKERS_EXIST"))
@@ -1851,10 +1850,11 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
             return empty
         }
         if (type == "bots" && method == "POST") {
-            val description = input.str("description").trim()
-            if (description.isBlank()) throw ApiFailure(400)
+            val description = input.str("purpose").trim()
+            if (description.isBlank() || input.str("name").isBlank()) throw ApiFailure(400)
             val created = createPreviewPai(description)
-            return memberRow(created)
+            for (key in listOf("name", "avatar", "host_node_id")) if (input.has(key)) created.add(key, input.get(key))
+            return memberRow(created).apply { addProperty("setup_status", "ready") }
         }
         val saved = if (method == "POST") json("id" to UUID.randomUUID().toString()) else row ?: throw ApiFailure(404)
         val normalizedAvatar = if (type == "bots" && input.has("avatar")) {

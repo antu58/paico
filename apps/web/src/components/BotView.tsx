@@ -214,13 +214,11 @@ export function SessionWorkerCard({worker,lang="zh",openTask}:{worker:WorkerSumm
     {detail || (lang==="zh"?"暂无执行说明":"No execution details")}
   </ActivityDisclosure>;
 }
-export function BotPanel({historyOpened,lang="zh",phone=false,bot,state,mutate,close,showClose=false,sessions,selectedSession,selectSession,requestDeleteMember,draftSessionIds=[],draftPreviews,localRows,connectorApi,connectorSyncVersion=0,openConnectorSession}: {
-  historyOpened?:()=>void;
+export function BotPanel({lang="zh",phone=false,bot,state,mutate,close,showClose=false,sessions,selectedSession,selectSession,requestDeleteMember,draftSessionIds=[],draftPreviews,localRows,connectorApi,connectorSyncVersion=0,openConnectorSession}: {
   phone?:boolean;bot:Bot;state:Workspace;mutate:Mutate;close:()=>void;showClose?:boolean;lang?:"zh"|"en";sessions:Session[];selectedSession?:string;selectSession:(id:string)=>void;requestDeleteMember:(bot:Bot)=>void;draftSessionIds?:string[];draftPreviews?:DraftPreviews;localRows?:Session[];
   connectorApi?: MemberConnectorApi; connectorSyncVersion?: number; openConnectorSession?: (id: string) => Promise<boolean>;
 }) {
   const zh=lang==="zh",[tab,setTab]=useState<"info"|"sessions">("info"),[avatarOpen,setAvatarOpen]=useState(false),[skillsOpen,setSkillsOpen]=useState(false);
-  useEffect(()=>{if(historyOpened){setTab("sessions");historyOpened();}},[historyOpened]);
   const [menuOpen,setMenuOpen]=useState(false), menuAnchor=useRef<HTMLButtonElement>(null);
   const initialValue=useRef("");
   const [editing,setEditing]=useState<"name"|"summary">(),[value,setValue]=useState(""),[editError,setEditError]=useState(""),[saving,setSaving]=useState(false);
@@ -296,7 +294,7 @@ export function BotPanel({historyOpened,lang="zh",phone=false,bot,state,mutate,c
           {menuOpen&&!bot.deleting_at&&<Popover className="agent-menu" label={zh?"派派更多操作":"More Pai actions"} anchor={menuAnchor} placement="below" close={()=>setMenuOpen(false)}>
             <button onClick={()=>edit("name")}>{zh?"修改名称":"Rename"}</button>
             <button onClick={()=>edit("summary")}>{zh?"编辑简介":"Edit summary"}</button>
-            {bot.kind!=="secretary"&&<button className="danger" onClick={()=>{setMenuOpen(false);requestDeleteMember(bot);}}>{zh?"删除":"Delete"} </button>}
+            <button className="danger" onClick={()=>{setMenuOpen(false);requestDeleteMember(bot);}}>{zh?"删除":"Delete"} </button>
           </Popover>}
         </div>
       </div>
@@ -401,7 +399,6 @@ export function BotView({
   finishMessageJump,
   openNode,
   panel,
-  historyOpened,
   panelLayout,
   requestDeleteMember,
   notificationEntry,
@@ -460,7 +457,6 @@ export function BotView({
   finishMessageJump?: (jump: {sessionId:string; messageId:string}) => void;
   openNode: (id: string) => void;
   panel: boolean;
-  historyOpened?:()=>void;
   panelLayout: "inline" | "drawer" | "web-drawer";
   requestDeleteMember: (bot: Bot) => void;
   notificationEntry?: React.ReactNode;
@@ -785,7 +781,6 @@ export function BotView({
   );
   const botPanel = (
     <BotPanel
-      historyOpened={historyOpened}
       lang={lang}
       key={JSON.stringify([state.account?.user_id,bot.bot_id])}
       bot={bot}

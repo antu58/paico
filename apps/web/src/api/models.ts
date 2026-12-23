@@ -59,6 +59,8 @@ export type Node = {
 };
 export type SkillChanges = {add:string[]; remove:string[]};
 export type Bot = ChatDefaults & {
+  setup_status?: ReturnType<typeof import("./hostSnapshot").setupStatus>;
+  setup_error?: string;
   host_node_id?: string;
   bot_id: string;
   kind: "secretary" | "member";
@@ -468,7 +470,6 @@ export interface SkiffApi extends MemberConnectorApi, DeviceToolsApi {
   mutate(action: Action): Promise<Workspace>;
   cancelWorker(workerId: string): Promise<void>;
   cancelCollaboration(id: string): Promise<void>;
-  deleteBotAsync?(id: string): Promise<{status: "accepted"; bot_id: string; bot_name: string}>;
   retryNotification?(id: string): Promise<{status: "accepted"; notification_id: string}>;
   dismissNotification?(id: string): Promise<UserNotification>;
   /** Reserve an upload scope without adding an unused shell to history. */

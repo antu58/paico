@@ -26,6 +26,7 @@ internal class HostAcquisitionContext(private val now: () -> Long, accept: (Stri
 internal class HostExtensions(
     private val registered: Map<HostSlot, @Composable () -> Unit> = emptyMap(),
     private val acquisition: Map<HostSlot, @Composable (HostAcquisitionContext) -> Unit> = emptyMap(),
+    val memorySummary: (MemoryLease) -> com.google.gson.JsonObject? = { null },
     private val managedAgents: ((HostNode) -> (@Composable () -> Unit)?)? = null
 ) {
     fun acquisitionSlot(slot: HostSlot, sync: HostSync) = acquisition[slot]?.takeIf { sync.canAcquire(slot) }

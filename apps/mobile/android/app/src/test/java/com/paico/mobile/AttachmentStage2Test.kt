@@ -18,7 +18,11 @@ class AttachmentStage2Test {
         val r = Repository(endpoint, "test")
         fun used() = endpoint.storageUsed
         val baseline = used()
-        val bot = r.createMember("Research member")
+        val bot = run {
+            r.paiDraft.apply { name = "Archive"; purpose = "Organize documents" }
+            val created = r.createMember("demo-mac")
+            r.load().bots.single { it.id == created }
+        }
         val session = r.createConversation(bot.id)
         val fileBytes = "test document".toByteArray()
         val image = r.uploadAttachment(bot.id, session.id, "demo-mac", "photo.png", "application/octet-stream", png)

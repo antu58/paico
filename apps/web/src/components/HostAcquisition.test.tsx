@@ -33,12 +33,14 @@ function draw(first=false) {
   state.sessions=[];
   state.nodes=[desk,other].map(n=>({...state.nodes[0],node_id:n.node_id,device_type:"desktop",type:"device",owned:true}));
   act(()=>root.render(<HostRoute state={state} lang="en" theme="light" mutate={vi.fn()} refresh={vi.fn()}
-    open={chat} openDevice={openDevice} navigation={navigation} requestDevices={requestDevices} offlineNotice={null}>
+    create={chat} offerCreation openDevice={openDevice} navigation={navigation} requestDevices={requestDevices} offlineNotice={null}>
     <HostExtension slot="node.list.banner" extensions={registry.hostExtensions(sync)} lang="en"/>
   </HostRoute>));
 }
 beforeEach(()=>{
   vi.useFakeTimers();
+  HTMLDialogElement.prototype.showModal=function(){this.open=true;};
+  HTMLDialogElement.prototype.close=function(){this.open=false;};
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT",true);
   view=document.body.appendChild(document.createElement("div"));
   root=createRoot(view);
@@ -46,7 +48,7 @@ beforeEach(()=>{
   sync=new HostSync();
   sync.connection(true);
   vi.spyOn(api,"hosts","get").mockImplementation(()=>sync);
-  vi.spyOn(api.hostCommands!,"first").mockImplementation(create);
+  vi.spyOn(api.hostCommands!,"create").mockImplementation(create);
   const Entry=({onHostAcquired}:{onHostAcquired:(id:string)=>void})=>{
     callback=onHostAcquired;
     return <span>Test option</span>;
@@ -64,7 +66,7 @@ afterEach(()=>{
   vi.useRealTimers();
 });
 
-it("uses the authoritative first host after acquisition without posting or replacing a typed name",()=>{
+it("returns to the empty workspace with a single dismissible invitation after acquisition",()=>{
   const zero=decodeHosts(vectors.zero.body);
   zero.onboarding.extensions.host_acquisition=true;
   publish(zero);
@@ -75,16 +77,13 @@ it("uses the authoritative first host after acquisition without posting or repla
   first.bots=[];
   first.onboarding={...first.onboarding,stage:"first_pai_required",first_bot_id:null,first_session_id:null,can_create_first:true};
   publish(first);
-  expect(view.textContent).toContain(desk.name);
-  expect(view.textContent).not.toContain("Other");
-  const input=view.querySelector("input")!;
-  act(()=>{
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value")!.set!.call(input,"Keep");
-    input.dispatchEvent(new Event("input",{bubbles:true}));
-    fromGuide("other");
-  });
+  expect(view.querySelector("input")).toBeNull();
+  expect(document.querySelector("dialog")!.textContent).toContain("Create a Pai now?");
+  act(()=>document.querySelector<HTMLButtonElement>("dialog .ghost")!.click());
+  act(()=>sync.connection(false));
+  act(()=>sync.connection(true));
   publish({...first});
-  expect(view.querySelector("input")!.value).toBe("Keep");
+  expect(document.querySelector("dialog")).toBeNull();
   expect(requestDevices).toHaveBeenCalledOnce();
   expect(create).not.toHaveBeenCalled();
   expect(openDevice).not.toHaveBeenCalled();

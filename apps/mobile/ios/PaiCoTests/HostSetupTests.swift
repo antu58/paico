@@ -3,36 +3,56 @@ import XCTest
 @testable import PaiCo
 
 final class HostSetupTests: XCTestCase {
-    func testFirstPaiSubmission() {
-        let draft = FirstPaiDraft()
+    @MainActor func testPaiSubmission() throws {
+        let draft = PaiDraft()
         XCTAssertNotNil(UIImage(named: "first-pai"))
-        XCTAssertNil(draft.fields(target: "desk")["avatar"])
-        XCTAssertEqual(draft.name, "")
-        draft.name = " \t\n"
-        draft.submit { _ in XCTFail() }
-        XCTAssertFalse(draft.pending)
         draft.name = "  小林  "
-        var names: [String] = []
-        draft.submit { names.append($0) }
-        draft.submit { names.append($0) }
-        XCTAssertEqual(names, ["小林"])
-        XCTAssertTrue(draft.pending)
-        draft.creationRejected()
-        XCTAssertTrue(draft.rejected)
-        draft.submit { names.append($0) }
-        XCTAssertEqual(names, ["小林", "小林"])
-        XCTAssertFalse(draft.rejected)
-        XCTAssertEqual(FirstPaiDraft().name, "")
+        draft.purpose = "  \n"
+        XCTAssertFalse(draft.valid)
+        draft.purpose = "  整理会议记录  "
+        draft.name = "  "
+        XCTAssertFalse(draft.valid)
+        draft.name = "  小林  "
+        XCTAssertTrue(draft.valid)
+        let fields = draft.fields(target: "desk")
+        XCTAssertEqual(Set(fields.keys), ["name", "purpose", "host_node_id", "idempotency_key"])
+        XCTAssertEqual(fields["name"], "小林")
+        XCTAssertEqual(fields["purpose"], "整理会议记录")
+        XCTAssertEqual(fields["host_node_id"], "desk")
+        let key = try XCTUnwrap(fields["idempotency_key"])
+        XCTAssertFalse(key.isEmpty)
+        XCTAssertEqual(draft.fields(target: "desk")["idempotency_key"], key)
+        draft.avatar = "mascot:starling"
+        let changed = draft.fields(target: "desk")
+        XCTAssertEqual(changed["avatar"], draft.avatar)
+        XCTAssertNotEqual(changed["idempotency_key"], key)
+    }
+
+    @MainActor private func activeScene() async throws -> UIWindowScene {
+        if !UIApplication.shared.connectedScenes.contains(where: { $0.activationState == .foregroundActive }) {
+            let active = expectation(forNotification: UIScene.didActivateNotification, object: nil)
+            await fulfillment(of: [active], timeout: 15)
+        }
+        return try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+    }
+
+    @MainActor @discardableResult
+    private func screenshot(_ window: UIWindow, _ name: String) async throws -> UIImage {
+        try await Task.sleep(for: .milliseconds(400))
+        let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+            XCTAssertTrue(window.drawHierarchy(in: window.bounds, afterScreenUpdates: true))
+        }
+        let shot = XCTAttachment(image: image)
+        shot.name = name
+        shot.lifetime = .keepAlways
+        add(shot)
+        return image
     }
 
     @MainActor func testHostViews() async throws {
         XCTAssertTrue(SkiffStorage.current.isIsolated)
         let p = Preferences(defaults: SkiffStorage(mode: .isolatedFresh).defaults)
-        if !UIApplication.shared.connectedScenes.contains(where: { $0.activationState == .foregroundActive }) {
-            let active = expectation(forNotification: UIScene.didActivateNotification, object: nil)
-            await fulfillment(of: [active], timeout: 15)
-        }
-        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let scene = try await activeScene()
         let previous = scene.windows.first { $0.isKeyWindow }
         let window = UIWindow(windowScene: scene)
         defer { window.isHidden = true; previous?.makeKeyAndVisible() }
@@ -44,14 +64,7 @@ final class HostSetupTests: XCTestCase {
         }
 
         func capture(_ title: String) async throws {
-            try await Task.sleep(for: .milliseconds(300))
-            let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
-                XCTAssertTrue(window.drawHierarchy(in: window.bounds, afterScreenUpdates: true))
-            }
-            let shot = XCTAttachment(image: image)
-            shot.name = "713-\(p.language.rawValue)-\(title)"
-            shot.lifetime = .keepAlways
-            add(shot)
+            try await screenshot(window, "713-\(p.language.rawValue)-\(title)")
         }
 
         let storage = SkiffStorage(mode: .isolatedFresh)
@@ -99,15 +112,10 @@ final class HostSetupTests: XCTestCase {
             try await capture("checking")
             show(HostWaitingView(reason: p.chinese ? .offline("Home Studio") : .needsAgent("Home Studio"), refresh: { XCTFail() }))
             try await capture("waiting")
-            let draft = FirstPaiDraft()
-            if !p.chinese {
-                draft.name = "Robin"
-                draft.creationRejected()
-            }
-            show(FirstPaiForm(draft: draft, host: "Home Studio", create: { _ in XCTFail() }))
-            try await capture("first")
             try await install("first")
-            show(HostLanding(hosts: hosts).environmentObject(state))
+            show(MemberCreateView(onSaved: {}).environmentObject(state))
+            try await capture("first")
+            show(NavigationStack { PaiEmptyView() }.environmentObject(state))
             try await capture("landing")
             try await install("complete")
             show(NavigationStack { WorkspaceList(area: .bots) }.environmentObject(state))
@@ -181,66 +189,142 @@ final class HostSetupTests: XCTestCase {
                 try await Task.sleep(for: .milliseconds(500))
                 XCTAssertNil(hosts.arrival)
                 XCTAssertFalse(hosts.waitingForAcquisition)
-                try await capture(created ? "acquired-detail" : "acquired-name")
+                try await capture(created ? "acquired-detail" : "acquired-empty")
             }
             state.hostExtensions = state.makeHostExtensions()
         }
-
-        let probe = MemoryProbe()
-        let workspace = HostExample.connected()
-        func update(_ revision: String, online: Bool = true) async throws {
-            try await workspace.refresh { _ in
-                MockProtocol.json(HostExample.page(revision: revision, online: online))
-            }
-        }
-        try await update("0", online: false)
-        show(PaiMemorySheet(workspace: workspace, botID: HostExample.bot, fetch: probe.read)
-            .environment(\.scenePhase, .active))
-        try await capture("offline")
-        XCTAssertEqual(probe.loads, 0)
-        try await update("0")
-        try await capture("loading")
-        let pending = try XCTUnwrap(probe.pending)
-        try await update("1")
-        try await capture("current")
-        pending.resume(returning: "Stale content")
-        try await capture("late-return")
-        XCTAssertTrue(probe.cancelled)
-        workspace.disconnect()
-        try await capture("disconnected")
-        p.language = .zh
-        window.overrideUserInterfaceStyle = UIDevice.current.userInterfaceIdiom == .pad ? .dark : .light
-        XCTAssertTrue(workspace.receive(.ready, from: HostExample.account))
-        try await update("2")
-        try await capture("empty")
-        try await update("3")
-        try await capture("failed")
-        XCTAssertEqual(probe.loads, 4)
-    }
-}
-
-@MainActor private final class MemoryProbe {
-    var pending: CheckedContinuation<String, Never>?
-    var loads = 0
-    var cancelled = false
-
-    func read(_ path: String) async throws -> Data {
-        let index = loads
-        loads += 1
-        let text: String
-        switch index {
-        case 0:
-            text = await withCheckedContinuation { pending = $0 }
-            cancelled = Task.isCancelled
-        case 1: text = "Keep weekly updates brief."
-        case 2: text = "  "
-        default: throw URLError(.timedOut)
-        }
-        return MockProtocol.json(["host_node_id": "desk", "host_epoch": 1, "host_revision": String(index), "content": text])
     }
 }
 
 extension HostSetupTests {
+    @MainActor func testPaiLifecycleAppearance() async throws {
+        XCTAssertTrue(SkiffStorage.current.isIsolated)
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let p = Preferences(defaults: storage.defaults)
+        let app = AppState(preferences: p, gateway: try Gateway(Gateway.local), transport: MockProtocol.session(), storage: storage)
+        app.loading = false
+        let hosts = try XCTUnwrap(app.hosts)
+        let scene = try await activeScene()
+        let previous = scene.windows.first { $0.isKeyWindow }
+        let window = UIWindow(windowScene: scene)
+        defer { window.isHidden = true; previous?.makeKeyAndVisible() }
+        let tablet = UIDevice.current.userInterfaceIdiom == .pad
+
+        @discardableResult
+        func render<V: View>(_ name: String, _ view: V) async throws -> UIImage {
+            window.rootViewController = UIHostingController(rootView: view.environmentObject(p)
+                .environmentObject(app).environment(\.locale, p.locale))
+            window.makeKeyAndVisible()
+            let theme = window.overrideUserInterfaceStyle == .dark ? "dark" : "light"
+            return try await screenshot(window, "778-\(p.language.rawValue)-\(theme)-\(name)")
+        }
+
+        for language in [Language.zh, .en] {
+            p.language = language
+            window.overrideUserInterfaceStyle = p.chinese == tablet ? .dark : .light
+            hosts.reset(HostExample.account)
+            _ = hosts.receive(.ready, from: HostExample.account)
+            app.conversations = []
+            var empty = HostExample.acquisition(created: false)
+            var devices = try XCTUnwrap(empty["nodes"] as? [[String: Any]])
+            for index in devices.indices {
+                devices[index]["capabilities"] = ["chat": true]
+                devices[index]["ready_for_bots"] = true
+            }
+            devices[1]["name"] = p.text("云电脑", "Cloud computer")
+            devices[1]["agents"] = []
+            devices[2]["name"] = p.text("影音工作室备用电脑", "Media studio backup computer")
+            devices[2]["device_type"] = "desktop"
+            devices[2]["has_configured_agent"] = false
+            devices[2]["ready_for_bots"] = false
+            empty["nodes"] = devices
+            app.workspace = try await HostExample.install(empty, on: hosts)
+            XCTAssertEqual(app.paiDevices.map(\.id), ["other", "desk", "studio-2"])
+            XCTAssertEqual(app.paiDevices.map(\.available), [true, true, false])
+            try await render("offer", NavigationStack { PaiEmptyView() })
+            window.rootViewController?.dismiss(animated: false)
+            XCTAssertTrue(hosts.offeredCreation)
+            try await render("empty", NavigationStack { PaiEmptyView() })
+            let draft = PaiDraft()
+            draft.name = p.text("展览策划", "Exhibition planner")
+            draft.purpose = p.text("收集各地展览资料，按举办时间归纳。", "Collect regional exhibition schedules and organize them by date.")
+            try await render("create", MemberCreateView(onSaved: {}, draft: draft))
+
+            var page = HostExample.page()
+            var host = try XCTUnwrap((page["nodes"] as? [[String: Any]])?.first)
+            let model: [String: Any] = ["provider": "Studio", "model": "Research Pro", "reasoning_effort": "high",
+                                       "speed": "fast", "inherited": true, "inherited_from": "platform"]
+            host["effective_chat_model"] = model
+            host["effective_worker_model"] = ["provider": "Studio", "model": "Build", "inherited": false]
+            page["nodes"] = [host]
+            var row = try XCTUnwrap((page["bots"] as? [[String: Any]])?.first)
+            row["effective_chat_model"] = model.merging(["inherited_from": "device"]) { _, new in new }
+            row["name"] = p.text("展览策划与博物馆公共教育项目资料整理助手", "Exhibition planning and museum education research assistant")
+            row["summary"] = draft.purpose
+            row["setup_status"] = "ready"
+            page["bots"] = [row]
+            app.workspace = try await HostExample.install(page, on: hosts)
+            let bot = try XCTUnwrap(app.workspace.bots.first)
+            let scope = try XCTUnwrap(hosts.memoryScope(botID: bot.id))
+            let timestamp: Any = p.chinese ? "2026-05-08T07:30:00Z" as Any : NSNull()
+            let summary = try JSONDecoder().decode(PaiMemorySummary.self, from: MockProtocol.json(["updated_at": timestamp]))
+            hosts.memorySummary = { $0 == scope ? summary : nil }
+            let device = try XCTUnwrap(app.workspace.nodes.first)
+            try await render("device", NavigationStack { NodeDetail(node: device) })
+
+            var chat = Conversation(id: "tour", botID: bot.id, title: p.text("下季度各城市展览巡回和场地排期计划", "Tour dates and gallery reservations for the next quarter"))
+            chat.last_message_at = "2026-05-10T09:00:00Z"
+            chat.last_message_preview = draft.purpose
+            app.conversations = [chat, Conversation(id: "ideas", botID: bot.id, title: p.text("选题", "Ideas"))]
+            for width in tablet ? [window.bounds.width, 336] : [window.bounds.width] {
+                for information in [true, false] {
+                    let panel = NavigationStack {
+                        BotPanel(bot: bot, selectedSession: chat.id, choose: { _ in }, initialInformation: information,
+                                 requestDeletion: { _ in XCTFail() })
+                            .navigationTitle(p.text("派派详情", "Pai Details"))
+                            .navigationBarTitleDisplayMode(.inline)
+                            .background(ProfileStyle.canvas.ignoresSafeArea())
+                    }
+                    let name = (information ? "info" : "history") + "-\(Int(width))"
+                    let image = try await render(name, HStack(spacing: 0) {
+                        if width < window.bounds.width { NavigationStack { WorkspaceList(area: .bots) } }
+                        panel.frame(width: width)
+                    })
+                    try checkCardInsets(image, width: width, top: window.safeAreaInsets.top, label: name)
+                }
+            }
+
+            var failed = row
+            row["setup_status"] = "initializing"
+            row["online"] = false
+            row["availability"] = "host_initializing"
+            failed["id"] = HostExample.other
+            failed["name"] = p.text("翻译助手", "Translation assistant")
+            failed["setup_status"] = "failed"
+            failed["online"] = false
+            failed["availability"] = "agent_unavailable"
+            failed["setup_error"] = p.text("智能体暂不可用", "The agent is unavailable.")
+            page["bots"] = [row, failed]
+            app.conversations = []
+            app.workspace = try await HostExample.install(page, on: hosts)
+            try await render("setup", NavigationStack { WorkspaceList(area: .bots) })
+        }
+    }
+
+    // Sample the first card below the inline navigation bar and segmented picker.
+    @MainActor private func checkCardInsets(_ image: UIImage, width: CGFloat, top: CGFloat, label: String) throws {
+        let line = CGRect(x: image.size.width - width, y: top + 130, width: width, height: 1)
+        let pixels = try XCTUnwrap(image.cgImage?.cropping(to: line.applying(.init(scaleX: image.scale, y: image.scale))))
+        let context = try XCTUnwrap(CGContext(data: nil, width: Int(width), height: 1, bitsPerComponent: 8,
+                                             bytesPerRow: 0, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0))
+        context.draw(pixels, in: CGRect(x: 0, y: 0, width: width, height: 1))
+        let row = Data(bytes: try XCTUnwrap(context.data), count: Int(width))
+        let canvas = Int(row[0])
+        let surface: (UInt8) -> Bool = { abs(Int($0) - canvas) > 4 }
+        XCTAssertEqual(try XCTUnwrap(row.firstIndex(where: surface)), 16, accuracy: 1, label)
+        XCTAssertEqual(row.count - 1 - (try XCTUnwrap(row.lastIndex(where: surface))), 16, accuracy: 1, label)
+    }
+
     @MainActor func testChatIdentity() async throws {
         XCTAssertTrue(SkiffStorage.current.isIsolated)
         let storage = SkiffStorage(mode: .isolatedFresh)
@@ -248,11 +332,7 @@ extension HostSetupTests {
         let app = AppState(preferences: p, gateway: try Gateway(Gateway.local), transport: MockProtocol.session(), storage: storage)
         app.loading = false
         let hosts = try XCTUnwrap(app.hosts)
-        if !UIApplication.shared.connectedScenes.contains(where: { $0.activationState == .foregroundActive }) {
-            let active = expectation(forNotification: UIScene.didActivateNotification, object: nil)
-            await fulfillment(of: [active], timeout: 15)
-        }
-        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let scene = try await activeScene()
         let previous = scene.windows.first { $0.isKeyWindow }
         let window = UIWindow(windowScene: scene)
         defer { window.isHidden = true; previous?.makeKeyAndVisible() }
@@ -262,14 +342,7 @@ extension HostSetupTests {
             window.makeKeyAndVisible()
         }
         func capture(_ name: String) async throws {
-            try await Task.sleep(for: .milliseconds(480))
-            let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
-                XCTAssertTrue(window.drawHierarchy(in: window.bounds, afterScreenUpdates: true))
-            }
-            let shot = XCTAttachment(image: image)
-            shot.name = "identity-\(p.language.rawValue)-\(name)"
-            shot.lifetime = .keepAlways
-            add(shot)
+            try await screenshot(window, "identity-\(p.language.rawValue)-\(name)")
         }
         let image = try XCTUnwrap(UIImage(named: "first-pai"))
         let format = UIGraphicsImageRendererFormat()

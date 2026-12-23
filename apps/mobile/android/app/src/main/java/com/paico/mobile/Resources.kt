@@ -675,7 +675,8 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
                                             }
                                         }
                                     }
-                                    if (client != null && details?.hasModels == true)
+                                    if (client != null && details != null && (details.hasModels ||
+                                            details.effectiveChatModel != null || details.effectiveWorkerModel != null))
                                         HostModels(model, client, details)
                                     if (if (client == null) n.isPhysical && n.device_type == "desktop" else host?.capabilities?.workingFolders == true) Panel {
                                         DeviceHelpHeading(model, n, model.t("工作文件夹授权", "Working folders"),

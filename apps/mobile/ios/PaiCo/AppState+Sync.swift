@@ -630,7 +630,7 @@ extension AppState {
         }
         if let hosts {
             hosts.reconcileAcquisition(in: workspace)
-            if hosts.arrival == nil { await resolveFirstPai() }
+            resolvePaiSetup()
         }
     }
 }

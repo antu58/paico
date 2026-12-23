@@ -1,18 +1,20 @@
-import {useContext,useEffect,useRef,useState} from "react";
-import {ChevronRight} from "lucide-react";
+import {createContext,useContext,useEffect,useRef,useState} from "react";
+import "./pai-host.css";
 import {api} from "../api";
 import {isThinkingLevel,supportedLevels,thinkingLabel} from "../api/agentModels";
 import {choices,validHostChoice,type HostNode,type ChatChoice} from "../api/hostCommands";
 import type {HostSnapshot} from "../api/hostSnapshot";
 import type {Lang} from "../preferences";
-import {PaiMemoryDialog} from "./PaiHost";
 import {RefreshHostContext,deviceName} from "./HostRoute";
 import {useHostBaseline,useHostDevices} from "./HostDevices";
-import {HostModels} from "./ModelPicker";
+import {HostModels,effectiveSummary} from "./ModelPicker";
 import {Modal} from "./overlays";
 
 type Props={id:string;lang:Lang};
 type Pai=HostSnapshot["bots"][number];
+
+// Only scoped summary metadata is allowed. The existing memory endpoint includes the full text.
+export const MemorySummary=createContext<((bot:Pai)=>{updated_at:string|null}|undefined)|undefined>(undefined);
 
 export function HostOrigin({id,lang}:Props) {
   const bot=useHostDevices()?.bots.find(b=>b.id===id);
@@ -46,25 +48,27 @@ export function HostIssue({id,lang}:Props) {
 export function HostProfile({id,lang}:Props) {
   const state=useHostBaseline();
   const live=useHostDevices();
-  const [reading,read]=useState(false);
+  const summary=useContext(MemorySummary);
   const bot=state?.bots.find(b=>b.id===id);
   const node=state?.nodes.find(n=>n.node_id===bot?.host_node_id);
   const zh=lang==="zh";
-  const lease=reading ? api.hosts?.memory(id) : undefined;
-  const canRead=live && node?.capabilities.memory_read && api.readHostMemory;
+  const updated=bot && live && api.hosts?.memory(id) ? summary?.(bot)?.updated_at : undefined;
+  const memory=!live ? (zh?"确认中":"Checking") : node?.online===false ? (zh?"设备离线":"Device offline")
+    : updated===null ? (zh?"暂无长期记忆":"No long-term memory yet")
+    : updated && Number.isFinite(Date.parse(updated)) ? new Date(updated).toLocaleString(zh?"zh-CN":"en",{dateStyle:"medium",timeStyle:"short"})
+    : zh?"暂不可用":"Unavailable";
   return <div className="host-profile">
     {node && <div className="host-origin">
-      <span>{zh?"工作电脑":"Computer"}</span>
+      <span>{zh?"所属设备":"Device"}</span>
       <span>{deviceName(node,lang)}</span>
     </div>}
-    {canRead && <button className="host-memory" onClick={()=>read(true)}>{zh?"长期记忆":"Long-term memory"}<ChevronRight size={16} aria-hidden/></button>}
-    {reading && api.readHostMemory && <PaiMemoryDialog lang={lang}
-      online={live && node?.online} lease={lease} read={api.readHostMemory} close={()=>read(false)}/>}
-    {live && (bot && node?.owned && (node.model_catalog!==undefined || node.default_chat_model!==undefined || bot.chat_model!==undefined) ?
-      <HostModels node={node} bot={bot} lang={lang}/> :
+    {bot && <div className="host-origin"><span>{zh?"长期记忆":"Long-term memory"}</span><span>{memory}</span></div>}
+    {bot && node?.owned && (node.model_catalog!==undefined || node.default_chat_model!==undefined || bot.chat_model!==undefined || bot.effective_chat_model && !choices(node).length) ?
+      <HostModels node={node} bot={bot} lang={lang} pending={!live}/> :
+      live &&
       bot && node?.online && node.host_revision && node.capabilities.configure_chat &&
       bot.availability!=="moving" && <HostChoice key={JSON.stringify([id,node.node_id,bot.host_epoch,node.host_revision])}
-      bot={bot} node={node} lang={lang}/>)}
+      bot={bot} node={node} lang={lang}/>}
   </div>;
 }
 
@@ -95,7 +99,7 @@ function HostChoice({bot,node,lang}:{bot:Pai;node:HostNode;lang:Lang}) {
   return <>
     <button className="host-choice" onClick={()=>{select(bot.chat);fail(false);show(true);}}>
       <span>{title}</span>
-      <span>{effective ? [label(effective.engine),currentModel?.name || effective.model,effort].filter(Boolean).join(" · ") : zh?"重新选择":"Choose again"}</span>
+      <span>{bot.effective_chat_model ? effectiveSummary(bot.effective_chat_model,lang) : effective ? [label(effective.engine),currentModel?.name || effective.model,effort].filter(Boolean).join(" · ") : zh?"重新选择":"Choose again"}</span>
     </button>
     {open && <Modal title={title} close={()=>show(false)} closeLabel={zh?"关闭":"Close"} dismissible={!busy}
       onSubmit={async event=>{

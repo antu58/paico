@@ -192,7 +192,7 @@ function DeviceDetail({
               </Section>
             </>}
           </ManagedNodeActions>}
-          {modelDefaults && <HostModels node={device} lang={lang} pending={pending}/>}
+          {(modelDefaults || device.effective_chat_model || device.effective_worker_model) && <HostModels node={device} lang={lang} pending={pending}/>}
           {!pending && <>
               <DeviceExtension device={device} lang={lang}/>
               {folders && ["desktop","server"].includes(deviceType(node)) &&

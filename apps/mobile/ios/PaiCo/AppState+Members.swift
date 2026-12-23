@@ -129,24 +129,6 @@ extension AppState {
             throw SkiffError.expired
         }
     }
-    func createMember(description: String) async -> Bool {
-        let value = description.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !value.isEmpty else { error = SkiffError.invalidInput; return false }
-        guard let ella = workspace.secretary, let account = workspace.account?.user_id,
-              signedIn, !deletingBotIDs.contains(ella.id) else {
-            error = SkiffError.ellaUnavailable
-            return false
-        }
-        // The delegation must never reuse or overwrite Ella's existing draft.
-        let id = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
-        let draft = NewChatDraft(accountID: account, botID: ella.id, draftSessionId: id, isDelegation: true)
-        newChatDrafts[draft.storageKey] = draft
-        navigationRequest = Destination(id: ella.id, conversation: id)
-        return await send(bot: ella, conversation: id,
-                          message: NewPaiDelegation.message(value, chinese: preferences.chinese),
-                          dispatch: false, agent: nil)
-    }
-
     func saveBotProfile(_ bot: Bot, baseline: Bot) async -> Bool {
         let avatarChanged = bot.avatar != baseline.avatar
         let owner = hosts?.account
@@ -206,24 +188,36 @@ extension AppState {
         return saved
     }
     func deleteBot(_ bot: Bot) async -> Bool {
-        guard !deletingBotIDs.contains(bot.id) else { return false }
-        let accepted = await perform {
-            guard let current = workspace.bots.first(where: { $0.id == bot.id }) else { throw SkiffError.invalidInput }
-            guard !current.protected else { throw SkiffError.http(403, "SECRETARY_PROTECTED") }
+        guard !deletingBotIDs.contains(bot.id), let account = workspace.account?.user_id,
+              preview || hosts?.current?.bots[bot.id] != nil else { return false }
+        let owner = hosts?.account
+        return await perform {
+            guard workspace.bots.contains(where: { $0.id == bot.id && $0.name == bot.name && $0.deleting_at == nil })
+            else { throw SkiffError.invalidInput }
             deletingBotIDs.insert(bot.id)
-            try await endpoint.deleteBot(self, bot: bot)
+            defer {
+                if hosts?.account == owner && workspace.account?.user_id == account { deletingBotIDs.remove(bot.id) }
+            }
+            do { try await endpoint.deleteBot(self, bot: bot) }
+            catch {
+                guard hosts?.account == owner, workspace.account?.user_id == account else { throw CancellationError() }
+                throw error
+            }
+            guard hosts?.account == owner, workspace.account?.user_id == account else { throw CancellationError() }
+            if !preview {
+                removeBots([bot.id])
+                hosts?.requireFull()
+                requestSync(workspace: true, transfers: false, immediate: true, refreshNodes: true)
+            }
         }
-        if !accepted { deletingBotIDs.remove(bot.id) }
-        else {
-            for draft in newChatDrafts.values.filter({ $0.botID == bot.id }) { discardNewChat(draft.draftSessionId) }
-        }
-        return accepted
     }
 
     func removeBots(_ ids: Set<String>) {
         for draft in newChatDrafts.values.filter({ ids.contains($0.botID) }) {
             discardNewChat(draft.draftSessionId)
         }
+        if let id = hosts?.pendingPai, ids.contains(id) { hosts?.pendingPai = nil }
+        if let id = navigationRequest?.id, ids.contains(id) { navigationRequest = nil }
         deletedBotIDs.formUnion(ids)
         workspace.bots.removeAll { ids.contains($0.id) }
         for id in ids { workspace.botDetails.removeValue(forKey: id) }

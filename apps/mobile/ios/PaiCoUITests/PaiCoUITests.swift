@@ -1143,7 +1143,7 @@ final class PaiCoUITests: XCTestCase {
 
             if !phone {
                 plus.tap()
-                let form = app.textViews["skiff-member-description"]
+                let form = app.descendants(matching: .any)["skiff-member-description"].firstMatch
                 XCTAssertTrue(form.waitForExistence(timeout: 5))
                 app.buttons[zh ? "取消" : "Cancel"].tap()
                 XCTAssertTrue(form.waitForNonExistence(timeout: 5))
@@ -1216,6 +1216,82 @@ final class PaiCoUITests: XCTestCase {
         }
     }
 
+    @MainActor func testPaiLifecycle() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
+        let original = XCUIDevice.shared.orientation
+        if !phone { XCUIDevice.shared.orientation = .landscapeLeft }
+        defer { app.terminate(); if !phone { XCUIDevice.shared.orientation = original } }
+        for (language, theme) in [("zh", "light"), ("en", "dark")] {
+            let zh = language == "zh"
+            let suffix = language + "-" + theme
+            app.launchArguments = ["--preview", "--ui-testing", "--ui-testing-fresh", "--preview-" + language, "--preview-" + theme,
+                                   "-AppleLanguages", zh ? "(zh-Hans)" : "(en)", "-AppleLocale", zh ? "zh_CN" : "en_US"]
+            app.launch()
+            XCTAssertTrue(app.descendants(matching: .any)["skiff-auth-state-signed-in-isolated"].waitForExistence(timeout: 15))
+            let addPai = app.buttons["skiff-add-member"]
+            XCTAssertTrue(addPai.waitForExistence(timeout: 8))
+            XCTAssertEqual(addPai.label, zh ? "新建派派" : "New Pai")
+            addPai.tap()
+            let description = app.descendants(matching: .any)["skiff-member-description"].firstMatch
+            XCTAssertTrue(description.waitForExistence(timeout: 8))
+            XCTAssertTrue(app.staticTexts[zh ? "新建派派" : "New Pai"].exists)
+            screenshot("New Pai " + suffix)
+            let nameField = app.textFields["skiff-member-name-input"]
+            nameField.tap()
+            nameField.typeText("QA Pai")
+            description.tap()
+            description.typeText("Review changes")
+            let createLabel = zh ? "创建" : "Create"
+            let createButtons = app.buttons.matching(NSPredicate(format: "label == %@", createLabel))
+            let create = phone ? app.buttons[createLabel].firstMatch : try XCTUnwrap(createButtons.allElementsBoundByIndex.last)
+            XCTAssertTrue(create.isEnabled)
+            create.tap()
+            XCTAssertTrue(description.waitForNonExistence(timeout: 8))
+            let details = app.buttons["skiff-chat-member-details"]
+            XCTAssertTrue(details.waitForExistence(timeout: 8))
+            XCTAssertEqual(details.label, zh ? "派派详情" : "Pai Details")
+            screenshot("Pai chat " + suffix)
+
+            let expectedName = "QA Pai"
+            details.tap()
+            let history = app.buttons[zh ? "会话记录" : "Chat history"].firstMatch
+            XCTAssertTrue(history.waitForExistence(timeout: 8))
+            history.tap()
+            app.buttons[zh ? "信息" : "Information"].firstMatch.tap()
+            let more = app.buttons["skiff-member-more"]
+            XCTAssertTrue(more.waitForExistence(timeout: 8))
+            let name = app.staticTexts["skiff-member-name"]
+            XCTAssertEqual(name.label, expectedName)
+            XCTAssertEqual(more.label, zh ? "派派更多操作" : "More Pai actions")
+            screenshot("Pai details " + suffix)
+            more.tap()
+            app.buttons["skiff-member-delete"].tap()
+            let phrase = app.alerts.textFields.firstMatch
+            XCTAssertTrue(phrase.waitForExistence(timeout: 8))
+            XCTAssertTrue(app.staticTexts[zh ? "删除派派「\(expectedName)」" : "Delete Pai \"\(expectedName)\""].exists)
+            XCTAssertEqual(phrase.placeholderValue, zh ? "我确认删除\(expectedName)" : "I confirm deleting \(expectedName)")
+            let confirm = app.alerts.buttons.matching(NSPredicate(format: "label == %@ OR label == %@", "Delete", "删除")).firstMatch
+            XCTAssertFalse(confirm.isEnabled)
+            screenshot("Delete Pai confirmation " + suffix)
+            phrase.tap()
+            phrase.typeText("wrong")
+            XCTAssertFalse(confirm.isEnabled)
+            if zh {
+                // The hosted test covers the exact Chinese phrase and completed deletion.
+                // XCUI keyboard entry is not deterministic for CJK text.
+                app.buttons["取消"].firstMatch.tap()
+            } else {
+                phrase.clearAndEnterText("I confirm deleting " + expectedName)
+                XCTAssertTrue(confirm.isEnabled)
+                app.alerts.staticTexts.firstMatch.tap()
+                confirm.tap()
+                XCTAssertTrue(phrase.waitForNonExistence(timeout: 8))
+            }
+        }
+    }
+
     @MainActor func testPaiTerminologyInChatsCreationDeletionAndSettings() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -1245,94 +1321,20 @@ final class PaiCoUITests: XCTestCase {
             app.buttons["skiff-search-filter"].tap()
             let filter = app.buttons["skiff-search-member"]
             XCTAssertTrue(filter.waitForExistence(timeout: 8))
-            XCTAssertEqual(filter.label, zh ? "派派" : "Pai")
-            XCTAssertEqual(filter.value as? String, zh ? "全部派派" : "All Pais")
+            let label = zh ? "派派" : "Pai"
+            let value = zh ? "全部派派" : "All Pais"
+            let title = filter.label.replacingOccurrences(of: "、", with: ", ")
+            if title == label {
+                XCTAssertEqual(filter.value as? String, value)
+            } else {
+                XCTAssertEqual(title, label + ", " + value)
+            }
             screenshot("Pai search filter " + suffix)
             app.buttons["skiff-search-apply"].tap()
             if phone {
                 app.buttons["skiff-phone-tab-bots"].tap()
             } else {
                 app.buttons["skiff-search-close"].tap()
-            }
-
-            addPai.tap()
-            let description = app.textViews["skiff-member-description"]
-            XCTAssertTrue(description.waitForExistence(timeout: 8))
-            XCTAssertTrue(app.staticTexts[zh ? "新建派派" : "New Pai"].exists)
-            screenshot("New Pai " + suffix)
-            description.tap()
-            description.typeText("QA Pai")
-            let createLabel = zh ? "创建" : "Create"
-            let createButtons = app.buttons.matching(NSPredicate(format: "label == %@", createLabel))
-            let create = phone ? app.buttons[createLabel].firstMatch : try XCTUnwrap(createButtons.allElementsBoundByIndex.last)
-            XCTAssertTrue(create.isEnabled)
-            create.tap()
-            // Do not mistake toolbar controls behind the tablet sheet for
-            // evidence that creation has already finished.
-            if !phone {
-                if !description.waitForNonExistence(timeout: 5) {
-                    let primary = try XCTUnwrap(createButtons.allElementsBoundByIndex.last)
-                    XCTAssertTrue(primary.isEnabled)
-                    primary.tap()
-                }
-                XCTAssertTrue(description.waitForNonExistence(timeout: 12))
-            }
-            let details = app.buttons["skiff-chat-member-details"]
-            XCTAssertTrue(details.waitForExistence(timeout: 8))
-            XCTAssertEqual(details.label, zh ? "派派详情" : "Pai Details")
-            screenshot("Pai chat " + suffix)
-
-            let reply = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", zh ? "已为你新建派派" : "I've created the Pai")).firstMatch
-            XCTAssertTrue(reply.waitForExistence(timeout: 12))
-            screenshot("Ella delegation " + suffix)
-            if phone { app.navigationBars.buttons.firstMatch.tap() }
-            let newPai = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label CONTAINS %@",
-                                                           "skiff-member-row-", "QA Pai")).firstMatch
-            XCTAssertTrue(newPai.waitForExistence(timeout: 8))
-            // Keep the unrelated deletion check independent of iPad's split-view
-            // transition, which can leave XCUI waiting on continuous animations.
-            let expectedName = phone ? "QA Pai" : (zh ? "开发助手" : "Developer")
-            if phone {
-                newPai.tap()
-            } else {
-                app.terminate()
-                app.launch()
-                XCTAssertTrue(app.descendants(matching: .any)["skiff-auth-state-signed-in-isolated"].waitForExistence(timeout: 15))
-                let previewPai = app.buttons["skiff-member-row-preview-member"]
-                XCTAssertTrue(previewPai.waitForExistence(timeout: 8))
-                previewPai.tap()
-            }
-            XCTAssertTrue(details.waitForExistence(timeout: 8))
-            XCTAssertEqual(details.label, zh ? "派派详情" : "Pai Details")
-            details.tap()
-            app.buttons[zh ? "信息" : "Information"].firstMatch.tap()
-            let more = app.buttons["skiff-member-more"]
-            XCTAssertTrue(more.waitForExistence(timeout: 8))
-            let name = app.staticTexts["skiff-member-name"]
-            XCTAssertEqual(name.label, expectedName)
-            XCTAssertEqual(more.label, zh ? "派派更多操作" : "More Pai actions")
-            screenshot("Pai details " + suffix)
-            more.tap()
-            app.buttons["skiff-member-delete"].tap()
-            let phrase = app.alerts.textFields.firstMatch
-            XCTAssertTrue(phrase.waitForExistence(timeout: 8))
-            XCTAssertTrue(app.staticTexts[zh ? "删除派派「\(expectedName)」" : "Delete Pai \"\(expectedName)\""].exists)
-            XCTAssertEqual(phrase.placeholderValue, zh ? "我确认删除\(expectedName)" : "I confirm deleting \(expectedName)")
-            let confirm = app.alerts.buttons.matching(NSPredicate(format: "label == %@ OR label == %@", "Delete", "删除")).firstMatch
-            XCTAssertFalse(confirm.isEnabled)
-            screenshot("Delete Pai confirmation " + suffix)
-            phrase.typeText("wrong")
-            XCTAssertFalse(confirm.isEnabled)
-            if zh {
-                // The hosted test covers the exact Chinese phrase and completed deletion.
-                // XCUI keyboard entry is not deterministic for CJK text.
-                app.buttons["取消"].firstMatch.tap()
-            } else {
-                phrase.clearAndEnterText("I confirm deleting " + expectedName)
-                XCTAssertTrue(confirm.isEnabled)
-                app.alerts.staticTexts.firstMatch.tap()
-                confirm.tap()
-                XCTAssertTrue(phrase.waitForNonExistence(timeout: 8))
             }
 
             // Start a fresh isolated fixture for the task and settings checks.

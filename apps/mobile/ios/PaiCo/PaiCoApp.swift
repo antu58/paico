@@ -748,7 +748,6 @@ struct Workbench: View {
     @State private var pinnedSidebar = true
     @State private var sidebarDrawer = false
     @State private var visibleRunningSession: String?
-    @State private var tabletNewRecord: NewRecord?
     @State private var pendingSearchTarget: SearchTarget?
     @State private var search = WorkspaceSearchState()
     @State private var phoneHit: SearchTarget?
@@ -841,13 +840,22 @@ struct Workbench: View {
         }
         .onChange(of: state.workspace.bots.map(\.id)) { _, ids in
             botPath.removeAll { !ids.contains($0.id) }
+            if let pendingPhoneRoute, !ids.contains(pendingPhoneRoute.id) { self.pendingPhoneRoute = nil }
+            if let id = tabs.lastBotID, !ids.contains(id) { tabs = SessionTabs(); memberInspector = false }
             if let deleting = state.memberDeletionRequest, !ids.contains(deleting.id) { memberInspector = false }
         }
     }
 
-    var body: some View {
+    private var presentedShell: some View {
         shell
-        .onChange(of: state.workspace.account?.user_id) { _, _ in
+        .onChange(of: state.workspace.account?.user_id) { old, _ in
+            if old != nil {
+                botPath = []
+                tabs = SessionTabs()
+                pendingPhoneRoute = nil
+                memberInspector = false
+                state.newRecord = nil
+            }
             taskPath = []
             search = WorkspaceSearchState()
             state.showsGlobalSearch = false
@@ -861,10 +869,10 @@ struct Workbench: View {
         }
         .sheet(isPresented: $state.showsNotificationCenter) { NotificationCenterSheet() }
         .modifier(MemberDeletionPrompt())
-        .sheet(item: $tabletNewRecord) { type in
+        .sheet(item: $state.newRecord) { type in
             switch type {
-            case .member: MemberCreateView { tabletNewRecord = nil }
-            case .skill: AddSkillSheet(onClose: { tabletNewRecord = nil })
+            case .member: MemberCreateView(onSaved: { state.newRecord = nil })
+            case .skill: AddSkillSheet(onClose: { state.newRecord = nil })
             }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
@@ -900,12 +908,29 @@ struct Workbench: View {
         } message: { c in
             Text(state.deleteConfirmationMessage(c))
         }
-        .onChange(of: area) { _, _ in state.hosts?.cancelAcquisition() }
+    }
+
+    var body: some View {
+        presentedShell
+        .onChange(of: area) { _, _ in
+            state.hosts?.cancelAcquisition()
+            state.hosts?.pendingPai = nil
+        }
+        .onChange(of: botPath) { state.hosts?.pendingPai = nil }
+        .onChange(of: tabs.active) { state.hosts?.pendingPai = nil }
+        .task(id: state.hosts?.pendingPai) {
+            guard let hosts = state.hosts, let id = hosts.pendingPai else { return }
+            do { try await Task.sleep(for: .seconds(45)) } catch { return }
+            guard hosts.pendingPai == id else { return }
+            hosts.pendingPai = nil
+            state.showLocalToast(zh: "配置时间较长，可稍后在对话列表查看", en: "Setup is taking longer. Check Chats later.",
+                                 resourceType: "bot", resourceID: id, informational: true)
+        }
         .onChange(of: nodePath) { _, _ in state.hosts?.cancelAcquisition() }
         .onChange(of: state.hosts?.arrival, initial: true) { _, arrival in
             guard arrival != nil, let route = state.hosts?.takeArrival(in: state.workspace) else { return }
             switch route {
-            case .naming:
+            case .workspace:
                 botPath = []
                 area = .bots
             case .detail(let id):
@@ -921,7 +946,7 @@ struct Workbench: View {
             state.showsNotificationCenter = false
             state.showsGlobalSearch = false
             memberInspector = false
-            tabletNewRecord = nil
+            state.newRecord = nil
             area = .bots
             profilePath = NavigationPath()
             pendingPhoneRoute = nil
@@ -1002,6 +1027,7 @@ struct Workbench: View {
     private var tabletBotsArea: some View {
         let activeBot = state.workspace.bots.first { $0.id == (tabs.active?.botID ?? tabs.lastBotID) }
             ?? state.workspace.orderedMembers.first
+        let settingUp = activeBot.flatMap { state.hosts?.baseline?.bots[$0.id] }?.needsSetup == true
         let drawer = layout == .compact && sidebarOpen
         let listWidth: CGFloat = 280
         return VStack(spacing: 0) {
@@ -1031,7 +1057,7 @@ struct Workbench: View {
                     TabletBarButton(symbol: "plus", label: p.text("新建会话", "New conversation")) {
                         if let bot = activeBot { createTabletSession(for: bot.id) }
                     }
-                    .disabled(activeBot == nil || state.busy)
+                    .disabled(activeBot == nil || settingUp || state.busy)
                     .accessibilityIdentifier("skiff-chat-new-conversation")
 
                     TabletBarButton(symbol: "ellipsis", label: p.text("派派详情", "Pai Details")) {
@@ -1040,7 +1066,7 @@ struct Workbench: View {
                     .accessibilityAddTraits(memberInspector ? .isSelected : [])
                     .accessibilityValue(memberInspector ? p.text("已展开", "Expanded") : p.text("已收起", "Collapsed"))
                     .accessibilityIdentifier("skiff-chat-member-details")
-                    .disabled(activeBot == nil)
+                    .disabled(activeBot == nil || settingUp)
                 }
             }
             .padding(.horizontal, 6)
@@ -1063,9 +1089,9 @@ struct Workbench: View {
                             .lineLimit(1)
                             .accessibilityIdentifier("skiff-workspace-title")
                         Spacer(minLength: 4)
-                        if state.hosts == nil || activeBot != nil {
+                        if !state.isHydratingWorkspace {
                             TabletBarButton(symbol: "plus", label: p.text("新建派派", "New Pai")) {
-                                tabletNewRecord = .member
+                                state.newRecord = .member
                             }
                             .disabled(state.busy)
                             .accessibilityIdentifier("skiff-add-member")
@@ -1145,7 +1171,7 @@ struct Workbench: View {
                         .foregroundStyle(SkiffTheme.ink)
                 }, trailing: {
                     TabletBarButton(symbol: "plus", label: p.text("添加技能", "Add skill")) {
-                        tabletNewRecord = .skill
+                        state.newRecord = .skill
                     }
                     .disabled(state.busy)
                     .accessibilityIdentifier("skiff-add-skill")
@@ -1412,8 +1438,10 @@ struct TabletChatWorkspace: View {
                 Group {
                     if state.isHydratingWorkspace {
                         SkiffTheme.canvas
-                    } else if let hosts = state.hosts, state.workspace.bots.isEmpty {
-                        HostLanding(hosts: hosts)
+                    } else if state.workspace.bots.isEmpty {
+                        PaiEmptyView()
+                    } else if let bot = activeBot, let pai = state.hosts?.baseline?.bots[bot.id], pai.needsSetup {
+                        PaiSetupStatus(bot: bot, pai: pai).padding()
                     } else if activeBot == nil {
                         RiverEmptyState(scene: .call, title: p.text("还没有派派", "No Pais yet"))
                     } else if let active = tabs.active, let bot = activeBot {

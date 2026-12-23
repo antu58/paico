@@ -178,71 +178,79 @@ struct RefreshHostStatus: View {
     }
 }
 
-/// The owner keeps this draft while reconciling a pending creation and discards it on account or device change.
-@Observable final class FirstPaiDraft {
+@Observable final class PaiDraft {
+    var name = ""
+    var purpose = ""
     var avatar: String?
-
-    func fields(target: String) -> [String: Any] {
-        var fields: [String: Any] = ["name": trimmed, "host_node_id": target]
-        if let avatar { fields["avatar"] = avatar }
-        return fields
-    }
-
-    var name = "" { didSet { rejected = false } }
-    private(set) var pending = false
-    private var started = false
-
-    func begin(_ value: String) -> Bool {
-        guard pending, !started, value == trimmed else { return false }
-        started = true
-        return true
-    }
-
-    private(set) var rejected = false
+    var selected: String?
     var trimmed: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
-
-    func submit(_ create: (String) -> Void) {
-        guard !pending, !trimmed.isEmpty else { return }
-        guard trimmed.unicodeScalars.count <= 60, trimmed.rangeOfCharacter(from: .controlCharacters) == nil else {
-            rejected = true
-            return
-        }
-        rejected = false
-        pending = true
-        create(trimmed)
+    var task: String { purpose.trimmingCharacters(in: .whitespacesAndNewlines) }
+    var valid: Bool {
+        !trimmed.isEmpty && trimmed.unicodeScalars.count <= 60 &&
+            trimmed.rangeOfCharacter(from: .controlCharacters) == nil && !task.isEmpty
     }
 
-    private(set) var agentUnavailable = false
+    private var previous: [String: String] = [:]
+    private var key = ""
 
-    func creationRejected(agentUnavailable: Bool = false) {
-        self.agentUnavailable = agentUnavailable
-        started = false
-        pending = false
-        rejected = true
+    func fields(target: String) -> [String: String] {
+        var fields = ["name": trimmed, "purpose": task, "host_node_id": target]
+        fields["avatar"] = avatar
+        if fields != previous {
+            previous = fields
+            key = UUID().uuidString
+        }
+        fields["idempotency_key"] = key
+        return fields
     }
 }
 
-struct FirstPaiForm: View {
+struct PaiDevice: Identifiable {
+    let id, name: String
+    let cloud, configured, available: Bool
+    var priority: Int { cloud ? 0 : available ? 1 : configured ? 2 : 3 }
+}
+
+extension AppState {
+    var paiDevices: [PaiDevice] {
+        if preview {
+            return workspace.listedDevices.filter(\.supportsAgents).map {
+                PaiDevice(id: $0.id, name: $0.displayName, cloud: $0.isCloud,
+                          configured: !$0.engines.isEmpty, available: $0.online && !$0.engines.isEmpty)
+            }
+        }
+        return (hosts?.baseline?.nodes.values.compactMap { node -> PaiDevice? in
+            guard node.host_attached, node.host_protocol == 1, node.owned == true else { return nil }
+            return PaiDevice(id: node.node_id, name: node.displayName, cloud: node.cloud,
+                             configured: node.cloud || node.configuredAgent, available: node.canHostPai)
+        } ?? []).sorted { ($0.priority, $0.name, $0.id) < ($1.priority, $1.name, $1.id) }
+    }
+}
+
+struct MemberCreateView: View {
     @EnvironmentObject private var p: Preferences
-    @FocusState private var focused: Bool
     @EnvironmentObject private var state: AppState
+    let onSaved: () -> Void
+    @State var draft = PaiDraft()
     @State private var editingAvatar = false
-    @Bindable var draft: FirstPaiDraft
-    let host: String
-    let create: (String) -> Void
-    var enabled = true
+    @State private var submitting = false
+    @State private var failure: String?
+    @State private var warning = false
 
     var body: some View {
-        CenteredPanel {
+        let devices = state.paiDevices
+        let target = devices.first { $0.available && $0.id == draft.selected } ?? devices.first(where: \.available)
+        let live = state.preview || state.hosts?.current != nil
+        ScrollView {
             VStack(spacing: 18) {
-                Button { focused = false; editingAvatar = true } label: {
+                Button { editingAvatar = true } label: {
                     Group {
                         if draft.avatar == nil, let image = UIImage(named: "first-pai") {
                             Image(uiImage: image).resizable().scaledToFit()
                                 .frame(width: 72, height: 72).scaleEffect(0.86)
                                 .background(SkiffTheme.paiAvatar, in: Circle())
                         } else {
-                            BotAvatar(avatarID: draft.avatar, size: 72, variant: .circle, ella: true)
+                            BotAvatar(avatarID: draft.avatar, size: 72, variant: .circle, ella: false)
                         }
                     }
                     .overlay(alignment: .bottomTrailing) {
@@ -252,39 +260,126 @@ struct FirstPaiForm: View {
                     }
                 }
                 .buttonStyle(.plain)
-                .disabled(draft.pending)
+                .disabled(submitting)
                 .accessibilityLabel(p.text("更换头像", "Change avatar"))
                 .accessibilityIdentifier("skiff-first-pai-avatar")
                 .sheet(isPresented: $editingAvatar) {
-                    MemberAvatarPicker(bot: Bot(kind: .secretary, avatar: draft.avatar),
+                    MemberAvatarPicker(bot: Bot(avatar: draft.avatar),
                                        owner: state.hosts?.account) { draft.avatar = $0 }
                 }
-                Text(p.text("给你的第一个派派取名", "Name your first Pai"))
-                    .font(.title2.bold()).accessibilityAddTraits(.isHeader)
-                Text(p.text("来自 \(host) · 全能助理", "From \(host) · General assistant"))
-                    .font(.subheadline).foregroundStyle(SkiffTheme.muted)
-                SkiffTextField(placeholder: p.text("输入名字", "Enter a name"), text: $draft.name, isFocused: focused)
-                    .focused($focused).disabled(draft.pending).multilineTextAlignment(.leading)
-                    .accessibilityLabel(p.text("派派名称", "Pai name"))
-                    .submitLabel(.done).onSubmit { if enabled { draft.submit(create) } }
-                if draft.rejected {
-                    Text(draft.agentUnavailable
-                         ? p.text("请在设备上启用并登录支持对话的智能体。", "Enable a chat agent and sign in on the device.")
-                         : p.text("未能创建派派，请重试。", "Couldn’t create your Pai. Try again."))
-                        .font(.footnote).foregroundStyle(SkiffTheme.danger)
+                ProfileGroup {
+                    TextField(p.text("派派名称", "Pai name"), text: $draft.name)
+                        .accessibilityIdentifier("skiff-member-name-input")
+                        .padding(.horizontal, 16).frame(minHeight: 52)
+                    ProfileSeparator(inset: 16)
+                    TextField(p.text("你需要它做什么", "What do you need it to do?"), text: $draft.purpose, axis: .vertical)
+                        .lineLimit(3...8).padding(16)
+                        .accessibilityIdentifier("skiff-member-description")
                 }
-                if draft.pending {
-                    Text(p.text("正在确认创建结果…", "Checking creation status…")).font(.subheadline)
-                } else {
-                    SkiffPrimaryButton(title: p.text("创建派派", "Create Pai"), busy: draft.pending, fullWidth: true) {
-                        draft.submit(create)
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(p.text("所属设备", "Device")).font(.subheadline).foregroundStyle(SkiffTheme.muted)
+                    ProfileGroup {
+                        ForEach(devices) { device in
+                            if device.id != devices.first?.id { ProfileSeparator(inset: 16) }
+                            Button {
+                                if !device.configured { warning = true }
+                                else if device.available { draft.selected = device.id }
+                            } label: {
+                                HStack {
+                                    Text(device.name).multilineTextAlignment(.leading)
+                                    Spacer()
+                                    if !device.configured {
+                                        Image(systemName: "exclamationmark.triangle").foregroundStyle(SkiffTheme.amber)
+                                            .accessibilityLabel(p.text("未配置智能体", "Agent not configured"))
+                                    } else if !device.available {
+                                        Text(p.text("暂不可用", "Unavailable")).font(.footnote).foregroundStyle(SkiffTheme.muted)
+                                    } else if target?.id == device.id {
+                                        Image(systemName: "checkmark").foregroundStyle(Color.accentColor)
+                                    }
+                                }
+                                .padding(.horizontal, 16).padding(.vertical, 10).frame(minHeight: 52).contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(!live || (device.configured && !device.available))
+                            .accessibilityAddTraits(target?.id == device.id ? .isSelected : [])
+                        }
                     }
-                    .disabled(!enabled || draft.pending || draft.trimmed.isEmpty)
+                    if !live || devices.isEmpty {
+                        Text(!live ? p.text("正在确认设备…", "Checking devices…") : p.text("暂无可用设备", "No devices available"))
+                            .font(.footnote).foregroundStyle(SkiffTheme.muted)
+                    }
+                }
+                if let failure { Text(failure).foregroundStyle(SkiffTheme.danger).font(.footnote) }
+            }
+            .disabled(submitting).padding(16).frame(maxWidth: 560).frame(maxWidth: .infinity)
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .navigationTitle(p.text("新建派派", "New Pai"))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                SkiffSheetButton(.cancel, action: onSaved).disabled(submitting)
+            }
+            ToolbarItem(placement: .confirmationAction) {
+                SkiffSheetButton(.confirm(p.text("创建", "Create")), busy: submitting) {
+                    guard let target, !submitting else { return }
+                    submitting = true
+                    failure = nil
+                    Task {
+                        defer { submitting = false }
+                        do {
+                            try await state.createPai(draft, target: target.id)
+                            onSaved()
+                        } catch is CancellationError {
+                        } catch { failure = p.message(error) }
+                    }
+                }
+                .disabled(!live || target == nil || !draft.valid || submitting || state.hosts?.submission != nil)
+            }
+        }
+        .alert(p.text("该设备尚未配置可用智能体，请先前往设备页启用后再选择", "Enable an agent on the Devices page before selecting this device."), isPresented: $warning) {
+            Button(p.text("知道了", "OK"), role: .cancel) {}
+        }
+        .skiffSheetNavigation(background: ProfileStyle.canvas)
+        .interactiveDismissDisabled(submitting)
+        .onChange(of: state.hosts?.account) { onSaved() }
+    }
+}
+
+struct PaiEmptyView: View {
+    @EnvironmentObject private var p: Preferences
+    @EnvironmentObject private var state: AppState
+    @State private var offer = false
+
+    var body: some View {
+        let hosts = state.hosts
+        let empty = hosts?.current?.bots.isEmpty == true && state.workspace.bots.isEmpty &&
+            hosts?.submission == nil && hosts?.pendingPai == nil && !state.isHydratingWorkspace
+        CenteredPanel {
+            VStack(spacing: 14) {
+                if hosts?.pendingPai != nil || hosts?.submission != nil {
+                    ProgressView(p.text("正在配置派派…", "Setting up your Pai…"))
+                } else if empty || state.preview {
+                    Text(p.text("还没有派派", "No Pais yet")).font(.headline)
+                    Button(p.text("新建派派", "New Pai")) { state.newRecord = .member }
+                        .frame(minHeight: 44)
+                } else {
+                    Text(p.text("正在确认派派状态…", "Checking Pai status…")).foregroundStyle(SkiffTheme.muted)
                 }
             }
-            .frame(maxWidth: 420)
         }
-        .skiffCanvasBackground()
+        .task(id: empty) {
+            guard empty else { offer = false; return }
+            await Task.yield()
+            if !Task.isCancelled, let hosts, !hosts.offeredCreation {
+                hosts.offeredCreation = true
+                offer = true
+            }
+        }
+        .alert(p.text("现在创建一个派派吗？", "Create a Pai now?"), isPresented: $offer) {
+            Button(p.text("暂不", "Not now"), role: .cancel) {}
+            Button(p.text("新建派派", "New Pai")) { state.newRecord = .member }
+        }
     }
 }
 
@@ -297,12 +392,8 @@ struct HostLanding: View {
     var body: some View {
         NavigationStack {
             Group {
-                if let snapshot = hosts.baseline {
-                    if snapshot.onboarding.stage == .host_required {
-                        HostSetup(downloadPage: state.gateway.downloadPage, extensions: state.hostExtensions)
-                    } else {
-                        first(snapshot)
-                    }
+                if hosts.baseline != nil {
+                    HostSetup(downloadPage: state.gateway.downloadPage, extensions: state.hostExtensions)
                 } else {
                     HostWaitingView(reason: hosts.readFailed && !hosts.checking ? .failed : .loading,
                                     refresh: state.refreshHosts)
@@ -327,49 +418,50 @@ struct HostLanding: View {
         }
         .id(hosts.account)
     }
+}
 
-    @ViewBuilder private func first(_ snapshot: HostSnapshot) -> some View {
-        let setup = snapshot.onboarding
-        let targets = setup.ready_host_node_ids.compactMap { snapshot.nodes[$0] }
-        let selected = hosts.selectedHost.flatMap { target in targets.first { $0.node_id == target } }
-        if hosts.firstDraft.pending, let id = hosts.selectedHost {
-            form(id, snapshot.nodes[id]?.displayName ?? id)
-        } else if setup.can_create_first, let node = selected ?? (targets.count == 1 ? targets.first : nil) {
-            form(node.node_id, node.displayName)
-                .toolbar {
-                    if targets.count > 1 {
-                        ToolbarItem(placement: .topBarLeading) {
-                            Button(p.text("更换设备", "Change device")) {
-                                hosts.cancelAcquisition()
-                                hosts.selectedHost = nil
-                                hosts.firstDraft = FirstPaiDraft()
-                            }
-                        }
+struct PaiSetupStatus: View {
+    @EnvironmentObject private var p: Preferences
+    @EnvironmentObject private var state: AppState
+    let bot: Bot
+    let pai: HostPai
+
+    var body: some View {
+        let hosts = state.hosts
+        let failed = pai.setup_status == "failed"
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                MemberAvatar(bot: bot, size: SidebarGeometry.avatarSize)
+                Text(bot.name).lineLimit(1)
+                Spacer()
+                Menu {
+                    Button(p.text("删除", "Delete"), systemImage: "trash", role: .destructive) {
+                        state.memberDeletionRequest = bot
                     }
+                } label: {
+                    Image(systemName: "ellipsis").frame(width: 44, height: 44)
                 }
-        } else if setup.can_create_first {
-            List(targets, id: \.node_id) { device in
-                Button(device.displayName) {
-                    hosts.firstDraft = FirstPaiDraft()
-                    hosts.cancelAcquisition()
-                    hosts.selectedHost = device.node_id
-                }
+                .disabled(hosts?.current == nil || hosts?.submission != nil)
+                .accessibilityLabel(p.text("派派更多操作", "More Pai actions"))
             }
-            .navigationTitle(p.text("选择设备", "Choose a device"))
-        } else if let device = setup.setup_host_node_id.flatMap({ snapshot.nodes[$0] }) {
-            HostWaitingView(reason: device.online ? .needsAgent(device.displayName) : .offline(device.displayName),
-                            refresh: state.refreshHosts)
-        } else {
-            HostWaitingView(reason: .failed, refresh: state.refreshHosts)
+            if failed {
+                Text(p.text("配置失败", "Setup failed")).foregroundStyle(SkiffTheme.danger)
+                let reason = pai.setup_error?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                Text(reason.range(of: "^[A-Z0-9_]*$", options: .regularExpression) != nil
+                     ? p.text("请检查所属设备和智能体是否可用。", "Check that the device and agent are available.")
+                     : reason)
+                    .font(.footnote).foregroundStyle(SkiffTheme.muted)
+                Button(p.text("重试配置", "Retry setup")) { Task { await state.retryPai(bot.id) } }
+                    .frame(minHeight: 44)
+                    .disabled(hosts?.submission != nil || hosts?.current?.nodes[pai.host_node_id]?.canHostPai != true)
+            } else {
+                HStack {
+                    ProgressView().controlSize(.small)
+                    Text(p.text("正在配置派派…", "Setting up your Pai…"))
+                }.foregroundStyle(SkiffTheme.muted)
+            }
         }
-    }
-
-    private func form(_ id: String, _ name: String) -> some View {
-        let draft = hosts.firstDraft
-        return FirstPaiForm(draft: draft, host: name, create: { entered in
-            hosts.selectedHost = id
-            Task { await state.createFirstPai(name: entered, target: id, draft: draft) }
-        }, enabled: hosts.current != nil)
-        .id(id)
+        .font(.subheadline)
+        .frame(maxWidth: 480)
     }
 }

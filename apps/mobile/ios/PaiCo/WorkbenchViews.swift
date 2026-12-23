@@ -198,7 +198,7 @@ struct SidebarSessionStatusMark: View {
 }
 
 // Keep the trailing column exactly as wide as the pen and header add action.
-private enum SidebarGeometry {
+enum SidebarGeometry {
     static let controlWidth: CGFloat = 44
     static let gap: CGFloat = 7
     static let avatarSize: CGFloat = 24
@@ -218,7 +218,6 @@ struct WorkspaceList: View {
     var select: ((String, String?) -> Void)?
     var chooseArea: ((Area) -> Void)?
     @Binding var botPath: [Destination]
-    @State private var newRecord: NewRecord?
     @State private var localSearch = ""
     @State private var showsSearchBar = false
     var isRoot = true
@@ -271,12 +270,6 @@ struct WorkspaceList: View {
             WorkspaceDetail(area: area, id: dest.id, requestedSession: dest.conversation,
                             startNewSession: dest.startNewSession, showsBackButton: true).id(dest)
         }
-        .sheet(item: $newRecord) { type in
-            switch type {
-            case .member: MemberCreateView { newRecord = nil }
-            case .skill: AddSkillSheet(onClose: { newRecord = nil })
-            }
-        }
     }
 
     @ToolbarContentBuilder private var workspaceActions: some ToolbarContent {
@@ -293,7 +286,7 @@ struct WorkspaceList: View {
         if isRoot && select == nil && !tabletRoot {
             ToolbarItem(placement: .topBarTrailing) { NotificationBell() }
         }
-        if area == .bots, state.hosts == nil || !w.bots.isEmpty {
+        if area == .bots, !state.isHydratingWorkspace {
             ToolbarItem(placement: .topBarTrailing) { add(.member, title: p.text("新建派派", "New Pai")) }
         }
         if area == .skills {
@@ -337,8 +330,8 @@ struct WorkspaceList: View {
                     Button(p.text("重试", "Retry")) { Task { await state.refresh() } }
                 }
             }
-        } else if area == .bots, w.bots.isEmpty, let hosts = state.hosts {
-            if embeddedSidebar { Color.clear } else { HostLanding(hosts: hosts) }
+        } else if area == .bots, w.bots.isEmpty {
+            if embeddedSidebar { Color.clear } else { PaiEmptyView() }
         } else if area == .bots && w.orderedMembers.isEmpty {
             if embeddedSidebar { Color.clear }
             else { RiverEmptyState(scene: .call, title: p.text("还没有派派", "No Pais yet")) }
@@ -352,7 +345,11 @@ struct WorkspaceList: View {
                     switch area {
                     case .bots:
                         ForEach(w.orderedMembers.filter { includes($0.displayName(chinese: p.chinese) + " " + ($0.summary ?? "")) }) { bot in
-                            memberSection(bot)
+                            if let pai = state.hosts?.baseline?.bots[bot.id], pai.needsSetup {
+                                PaiSetupStatus(bot: bot, pai: pai)
+                            } else {
+                                memberSection(bot)
+                            }
                         }
                     case .skills:
                         ForEach(w.skills.filter { $0.matches(search) }) { skill in
@@ -493,7 +490,7 @@ struct WorkspaceList: View {
     private func includes(_ value: String) -> Bool { search.isEmpty || value.localizedCaseInsensitiveContains(search) }
     private func add(_ type: NewRecord, title: String) -> some View {
         Button(title, systemImage: "plus") {
-            newRecord = type
+            state.newRecord = type
         }
         .disabled(state.busy)
         .accessibilityIdentifier("skiff-add-" + type.rawValue)
@@ -1441,8 +1438,12 @@ struct WorkspaceDetail: View {
             switch area {
             case .bots:
                 if let bot = state.workspace.bots.first(where: { $0.id == id }) {
-                    BotChat(bot: bot, requestedSession: requestedSession, startNewSession: startNewSession,
-                            showsConversationToolbar: true, showsBackButton: showsBackButton)
+                    if let pai = state.hosts?.baseline?.bots[id], pai.needsSetup {
+                        PaiSetupStatus(bot: bot, pai: pai).padding()
+                    } else {
+                        BotChat(bot: bot, requestedSession: requestedSession, startNewSession: startNewSession,
+                                showsConversationToolbar: true, showsBackButton: showsBackButton)
+                    }
                 } else { unavailable }
             case .skills:
                 if let skill = state.workspace.skills.first(where: { $0.id == id }) {
