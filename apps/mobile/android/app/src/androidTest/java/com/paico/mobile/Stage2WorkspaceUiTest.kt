@@ -99,8 +99,6 @@ class Stage2WorkspaceUiTest {
 
     @Test fun pickerMenuAttachmentOnlySendImagePreviewCancelAndDeleteReleaseSpace() {
         val model = openPreview()
-        compose.runOnIdle { model.changeUploadTarget("demo-mac") }
-        ready(model) { model.workspace.defaultUploadNodeId == "demo-mac" }
         compose.runOnIdle { model.openNewConversation("bot-3") }
         ready(model) { model.selection.bot == "bot-3" && model.selection.conversation.isNotBlank() }
         compose.onNodeWithContentDescription("Add attachments").assertIsDisplayed().performClick()

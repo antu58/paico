@@ -16,9 +16,8 @@ protocol WorkspaceRepository: AnyObject {
     // MARK: - Files and avatars
     func discardFiles(_ state: AppState, sessionID: String)
     func updateRegion(_ state: AppState, change: RegionChange) async throws -> UserProfile
-    func uploadTarget(_ state: AppState, id: String) async throws -> String
-    func sendFile(_ state: AppState, url: URL, computer: Node, name: String, size: Int64, uploadID: String) async throws -> DeviceFileRef
-    func uploadAttachment(_ state: AppState, file: AppState.UploadInput, botID: String, sessionID: String, uploadID: String) async throws -> Attachment
+    func sendFile(_ state: AppState, url: URL, computer: Node, name: String, size: Int64, uploadID: String, botID: String, sessionID: String) async throws -> DeviceFileRef
+    func uploadAttachment(_ state: AppState, file: AppState.UploadInput, botID: String, sessionID: String, hostID: String, uploadID: String) async throws -> Attachment
     func deleteAttachment(_ state: AppState, id: String) async throws
     func finishDeletion(_ state: AppState, sessionID: String, attachment: Attachment) async throws
     func attachmentData(_ state: AppState, attachment: Attachment) async throws -> Data

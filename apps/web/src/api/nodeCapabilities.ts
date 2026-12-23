@@ -24,6 +24,7 @@ export type Transfer = {
 };
 type Signal = {type:"offer"|"answer"|"ice_candidate";sdp?:string;candidate?:RTCIceCandidateInit};
 type SignalRecord = {seq:number;signal:Signal};
+type ChatScope = {bot_id:string;session_id:string};
 type CreateTransfer = Pick<Transfer,"target_node_id"|"file_name"|"file_size"|"sha256"> & {source_node_id?:string};
 export type SessionKind = "terminal" | "desktop";
 export const p2pFailure = "点对点连接失败，请检查双方网络后重试。";
@@ -87,18 +88,18 @@ export function createNodeCapabilitiesApi(mode:"preview"|"remote",base:string) {
     const record:Transfer={...data,id:crypto.randomUUID(),source_node_id:data.source_node_id||null,status:"connecting",saved_path:"",error_message:"",created_at:new Date().toISOString()};
     records.set(record.id,record);return record;
   }
-  async function send(file:File,target:string,source:string|undefined,abort:AbortSignal,update:(r:Transfer,bytes?:number)=>void):Promise<Transfer>{
+  async function send(file:File,target:string,source:string|undefined,abort:AbortSignal,update:(r:Transfer,bytes?:number)=>void,chat?:ChatScope):Promise<Transfer>{
     const local=new AbortController();sends.add(local);const started=epoch;abort=AbortSignal.any([local.signal,abort]);
     try {
-      const result=await sendActive(file,target,source,abort,(r,bytes)=>{if(epoch===started)update(r,bytes);},started);
+      const result=await sendActive(file,target,source,abort,(r,bytes)=>{if(epoch===started)update(r,bytes);},started,chat);
       if(epoch!==started)throw new CanceledTransferError();
       return result;
     }catch(error){if(abort.aborted)throw new CanceledTransferError();throw error;}finally{sends.delete(local);}
   }
-  async function sendActive(file:File,target:string,source:string|undefined,abort:AbortSignal,update:(r:Transfer,bytes?:number)=>void,started:number):Promise<Transfer>{
+  async function sendActive(file:File,target:string,source:string|undefined,abort:AbortSignal,update:(r:Transfer,bytes?:number)=>void,started:number,chat?:ChatScope):Promise<Transfer>{
     const hash=await fileHash(file,abort);
     abort.throwIfAborted();
-    let record=await create({target_node_id:target,source_node_id:source,file_name:file.name,file_size:file.size,sha256:hash},abort);
+    let record=await create({...chat,target_node_id:target,source_node_id:source,file_name:file.name,file_size:file.size,sha256:hash},abort);
     function report(r:Transfer,bytes?:number){if(epoch!==started)return;const next={...r,bytes_transferred:bytes??r.bytes_transferred};remember(next);if(!active(next)){recentSends.set(target,next);changed();}update(next,bytes);}
     report(record,0);
     if(!remote) {

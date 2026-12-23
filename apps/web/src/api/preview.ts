@@ -6,7 +6,6 @@ import { nodeDisplayName, aliasValidationError } from "./nodeNames";
 import { RemoteRequestError } from "./remote";
 import { memberDisplayName } from "./memberNames";
 import { hasPendingCard, needsAttention } from "./attention";
-import { isUploadComputer } from "./deviceFiles";
 import { publicWorkspace } from "./publicWorkspace";
 import { type Action, type Bot, type Task, type TaskActivity, type Collaboration, type Attachment, type AttachmentContext, type SkiffApi, type Session, type Skill, type RecommendedSkill, type Workspace, type Message, type ActiveChatStream, type SendMessage, isWorkerCancellation, type Agent, type AgentKind, type ScheduledTask, type UserProfile, maxLocalFiles, now, uid } from "./models";
 import { sha256 as hashSha256 } from "@noble/hashes/sha256";
@@ -78,7 +77,7 @@ function previewPai(state: Workspace, description: string, lang: "zh" | "en"): B
     `I’m ${name}. I help with ${focus} and ${style?`work ${style[2]}.`:"keep you informed."}`;
   const soul=zh?`# 自我认知\n\n${summary}\n\n## 职责与协作风格\n\n${description}`:
     `# Self-identity\n\n${summary}\n\n## Responsibilities and collaboration style\n\n${description}`;
-  return {bot_id:uid("bot"),kind:"member",name,summary,soul,
+  return {bot_id:uid("bot"),host_node_id:"node-mac",kind:"member",name,summary,soul,
     avatar:unusedAvatar(state.bots.map(b=>b.avatar)),color:"teal",skill_ids:[]};
 }
 const taskCode = (n:number) => "T-"+String(n).padStart(3,"0");
@@ -420,13 +419,10 @@ export function reduceWorkspace(s: Workspace, a: Action, lang: "zh" | "en" = "zh
       const renamed={...node,alias:a.alias.trim()};
       return {...s,nodes:s.nodes.map(n=>n===node?renamed:n)};
     }
-    case "account.upload-target":
-      if(!s.nodes.some(n=>n.node_id===a.node_id&&isUploadComputer(n)))throw Error("Invalid upload target");
-      return {...s,default_upload_node_id:a.node_id};
     case "node.delete": {
       const node=s.nodes.find(n=>n.node_id===a.node_id);
       if(!node||node.ephemeral||node.device_type==="browser"||node.type==="cloud")throw Error("设备不可删除");
-      return {...s,default_upload_node_id:s.default_upload_node_id===a.node_id?null:s.default_upload_node_id,bots:s.bots.map(b=>({...b,...(b.last_node_id===a.node_id?{last_node_id:null,last_engine:null}:{})})),nodes:s.nodes.filter(n=>n.node_id!==a.node_id)};
+      return {...s,bots:s.bots.map(b=>({...b,...(b.last_node_id===a.node_id?{last_node_id:null,last_engine:null}:{})})),nodes:s.nodes.filter(n=>n.node_id!==a.node_id)};
     }
     case "node.default-worker": {
       const node=editableDevice(a.node_id);
@@ -479,7 +475,7 @@ import { previewSecrets } from "./secrets";
 const previewFields = new Set<keyof PreviewWorkspace | "preview_format">([
   "account","profile","offline","bots","sessions","workers","collaborations","tasks",
   "has_active_workers","avatar_pool","skills","nodes","schedules","schedule_limits",
-  "notifications","created_id","task_code_next","default_upload_node_id",
+  "notifications","created_id","task_code_next",
   "first_chat_receipts","task_receipts","task_history","attachment_drafts",
   "recommended_skill_installs","reset_credits","reset_attempts","preview_format",
 ]);
@@ -1019,11 +1015,6 @@ export function createPreviewApi(
       }
       const {has_active_workers,...durable}=reduced;
       const updated=save(durable);
-      if(updated.account&&previous.default_upload_node_id!==updated.default_upload_node_id){
-        const user=updated.account.user_id;
-        const event:WorkspaceEvent={event_id:uid("event"),type:"profile.updated",user_id:user,resource_type:"profile",resource_id:user,occurred_at:now(),payload:{operation:"update"}};
-        listeners.forEach(listener=>listener(event));
-      }
       if(updated.account&&(action.type.startsWith("task.")||action.type==="workspace.action.answer")){
         const task=action.type==="task.create"?updated.tasks?.[0]:"task_id" in action?
           (updated.tasks?.find(t=>t.id===action.task_id)??updated.task_history?.find(t=>t.id===action.task_id)):undefined;

@@ -392,7 +392,7 @@ class NodeOperations internal constructor(
         }
     }
     /** Same direct peer as device management, but return a verified server receipt to chat. */
-    internal suspend fun sendChatFile(target: Node, input: IncomingAttachment): DeviceFileRef {
+    internal suspend fun sendChatFile(target: Node, input: IncomingAttachment, chat: Selection): DeviceFileRef {
         val api = remote ?: throw TransferException(TransferProblem.NodeDisconnected)
         check(!closed && connected && target.node_id != localNode)
         val staged = File.createTempFile("outgoing-", ".part", root)
@@ -417,7 +417,7 @@ class NodeOperations internal constructor(
             val size = staged.length()
             sentSize = size
             val created = withContext(NonCancellable) {
-                api.create(localNode, target.node_id, input.filename, size, digest).also { row = it }
+                api.create(localNode, target.node_id, input.filename, size, digest, chat).also { row = it }
             }
             val completion = CompletableDeferred<Unit>()
             chatCompletions[created.id] = completion

@@ -113,9 +113,6 @@ func (a *app) plainChat(w http.ResponseWriter, r *http.Request) {
 		j.options["canvas_states"] = mustJSON(edits)
 	}
 	receipt := intentReceipt{user: p.UserID, bot: bot, scope: "chat", key: clientMessageID, fingerprint: chatIntentHash(message, intent, attachmentIDs, j.options, localFiles)}
-	if len(localFiles) > 0 {
-		j.options["local_files"] = mustJSON(localFiles)
-	}
 	if newSessionID != "" {
 		var existing string
 		raw, ok := i["session_id"]
@@ -189,6 +186,22 @@ func (a *app) plainChat(w http.ResponseWriter, r *http.Request) {
 		}
 		if e := a.recheckHost(ctx, t, j); e.code != "" {
 			panic(e)
+		}
+		for idx, file := range localFiles {
+			require(file.NodeID == j.host.n.host.node && !j.host.n.TrustedCloud, 409, "HOST_CHANGED: file does not belong to this computer")
+			var same bool
+			err := t.QueryRowContext(ctx, `SELECT session_id=$4 AND size_bytes=$5 AND filename=$6 AND NOT deleting FROM chat_uploads
+				WHERE user_id=$1 AND node_id=$2 AND saved_path=$3`, p.UserID, file.NodeID, file.Path, j.session, file.SizeBytes, file.Name).Scan(&same)
+			mustUnlessNoRows(err)
+			if err == sql.ErrNoRows {
+				localFiles[idx].Source = "reference"
+			} else {
+				require(same && !file.IsDirectory, 409, "attachment belongs to another conversation")
+				localFiles[idx].Source = "transferred"
+			}
+		}
+		if len(localFiles) > 0 {
+			j.options["local_files"] = mustJSON(localFiles)
 		}
 		j.options["host_connection_id"] = jsonString(j.host.frame.ConnectionID)
 		j.options["host_epoch"] = mustJSON(j.host.frame.HostEpoch)

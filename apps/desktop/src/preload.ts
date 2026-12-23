@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils } from "electron";
-import type { ChatFileSelection, PickedImage } from "./chat-files";
+import type { ChatFileSelection } from "./chat-files";
 import type { AccountToken,DesktopAuthState,PublicSession,Session } from "./auth-session";
 import type { UpdateState } from "../../web/src/update-state";
 import type { PowerSaveState } from "./power-save";
@@ -18,12 +18,12 @@ const windowChrome: WindowChrome | undefined = chromeArgument
 // Context-isolated narrow IPC surface: no filesystem or generic command execution.
 contextBridge.exposeInMainWorld("skiffDesktop", {
   isDesktop: true,
-  pickChatFiles: (): Promise<ChatFileSelection<PickedImage>> => ipcRenderer.invoke("skiff:pick-chat-files"),
-  inspectLocalPaths: (files: File[]): Promise<ChatFileSelection<number>> => {
+  pickChatFiles: (): Promise<ChatFileSelection> => ipcRenderer.invoke("skiff:pick-chat-files"),
+  inspectLocalPaths: (files: File[]): Promise<ChatFileSelection> => {
     if (!Array.isArray(files)) throw Error("Invalid file selection");
     // Only Chromium-backed File objects can yield native paths. The renderer
     // cannot invoke this method with raw paths or ask it to read file bytes.
-    return ipcRenderer.invoke("skiff:inspect-local-paths", files.slice(0, 16).map(file => webUtils.getPathForFile(file)));
+    return ipcRenderer.invoke("skiff:inspect-local-paths", files.slice(0, 11).map(file => webUtils.getPathForFile(file)));
   },
   revealLocalFile: (path: string, nodeId: string): Promise<void> => ipcRenderer.invoke("skiff:reveal-local-file", path, nodeId),
   appBuild: Number(process.argv.find(arg => arg.startsWith("--skiff-app-build="))?.slice("--skiff-app-build=".length)),

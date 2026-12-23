@@ -93,19 +93,15 @@ final class RemoteWorkspaceRepository: WorkspaceRepository {
         try await state.repository.updateRegion(change)
     }
 
-    func uploadTarget(_ state: AppState, id: String) async throws -> String {
-        return try await state.repository.updateUploadTarget(id)
-    }
-
-    func sendFile(_ state: AppState, url: URL, computer: Node, name: String, size: Int64, uploadID: String) async throws -> DeviceFileRef {
-        let task = Task { try await state.transfers.sendChatFile(url, filename: name, target: computer) }
+    func sendFile(_ state: AppState, url: URL, computer: Node, name: String, size: Int64, uploadID: String, botID: String, sessionID: String) async throws -> DeviceFileRef {
+        let task = Task { try await state.transfers.sendChatFile(url, filename: name, target: computer, botID: botID, sessionID: sessionID) }
         state.outgoingChatTransfers[uploadID] = task
         defer { state.outgoingChatTransfers.removeValue(forKey: uploadID) }
         return try await task.value
     }
 
-    func uploadAttachment(_ state: AppState, file: AppState.UploadInput, botID: String, sessionID: String, uploadID: String) async throws -> Attachment {
-        return try await state.repository.uploadAttachment(data: file.bytes, filename: file.filename, mime: file.mime, botID: botID, sessionID: sessionID, clientUploadID: uploadID)
+    func uploadAttachment(_ state: AppState, file: AppState.UploadInput, botID: String, sessionID: String, hostID: String, uploadID: String) async throws -> Attachment {
+        return try await state.repository.uploadAttachment(data: file.bytes, filename: file.filename, mime: file.mime, botID: botID, sessionID: sessionID, hostID: hostID, clientUploadID: uploadID)
     }
 
     func deleteAttachment(_ state: AppState, id: String) async throws {

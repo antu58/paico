@@ -160,17 +160,3 @@ func TestLegacySourceTags(t *testing.T) {
 		t.Fatal("legacy source tag scope changed")
 	}
 }
-
-func TestNullableUploadTarget(t *testing.T) {
-	f := newCollaborationFixture(t)
-	exec(f.ctx, f.a.db, "UPDATE agent_nodes SET supports_file_transfer=true WHERE user_id=$1 AND id='desk'", f.p.UserID)
-	api := foregroundTestAPI{t, f.a, f.p, f.bots[0], f.origin}
-	if v, ok := api.call(f.a.workspaceSnapshot, "GET", "", "", "", 200)["default_upload_node_id"]; !ok || v != nil {
-		t.Error("unset preference must be null")
-	}
-	for range 2 {
-		api.call(f.a.updateUploadTarget, "PATCH", "", `{"node_id":"desk"}`, "", 200)
-	}
-	f.fact(`SELECT FROM users WHERE id=$1 AND default_upload_node_id='desk'`, f.p.UserID)
-	f.fact(`SELECT 1 FROM event_outbox WHERE user_id=$1 AND type='profile.updated' HAVING count(*)=1`, f.p.UserID)
-}

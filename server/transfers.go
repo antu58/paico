@@ -86,6 +86,12 @@ func (a *app) transfers(w http.ResponseWriter, r *http.Request) {
 	tx(ctx, a.db, func(q *sql.Tx) {
 		userLock(ctx, q, p.UserID)
 		requireNotDraining(ctx, q, p.UserID, source, target)
+		if i["session_id"] != nil || i["bot_id"] != nil {
+			t.ChatSessionID = safeID(i.str("session_id"))
+			host := a.uploadHost(ctx, q, p, safeID(i.str("bot_id")), t.ChatSessionID, target)
+			require(!host.TrustedCloud && size > 0, 400, "invalid chat transfer")
+			trackUpload(ctx, q, p.UserID, target, t.Transfer)
+		}
 		err := q.QueryRowContext(ctx, "SELECT COALESCE(NULLIF(alias, ''), name) FROM agent_nodes WHERE user_id=$1 AND id=$2 AND owner_subject=$3 AND online AND supports_file_transfer AND (device_type IN ('desktop','server','ios','android') OR device_type='cloud' AND host_protocol=1)", p.UserID, target, p.Subject).Scan(&t.TargetName)
 		require(err != sql.ErrNoRows, 409, "NODE_OFFLINE: 目标设备当前离线，无法点对点传输")
 		must(err)
@@ -195,6 +201,13 @@ func (a *app) transferSignals(w http.ResponseWriter, r *http.Request) {
 	n := a.nodes[nodeKey(p.UserID, t.TargetNodeID)]
 	a.nodesMu.Unlock()
 	if s.Type == "offer" {
+		if t.ChatSessionID != "" {
+			// Order the offer before cleanup, or reject it after retirement.
+			defer a.fileLocks.lock("offer/" + key)()
+			require(n != nil && n.chatUploads && exists(ctx, a.db, `SELECT FROM chat_uploads u JOIN bot_sessions s ON (s.user_id,s.id)=(u.user_id,u.session_id)
+				JOIN bots b ON (b.user_id,b.id)=(s.user_id,s.bot_id)
+				WHERE u.user_id=$1 AND u.id=$2 AND u.node_id=b.host_node_id AND NOT u.deleting AND u.saved_path IS NULL AND s.deleting_at IS NULL AND b.deleting_at IS NULL`, p.UserID, key), 409, "HOST_CHANGED")
+		}
 		t = t.withICE()
 	}
 	t.Transfer.SourceName = t.SourceName
@@ -359,6 +372,20 @@ func (a *app) nodeTransferMessage(ctx context.Context, user, node string, m prot
 		return
 	}
 	key := m.Transfer.ID
+	// Persist the node receipt before making completion observable. Never wait
+	// for a database connection while holding the global transfer mutex.
+	if m.Type == "transfer_status" && m.Transfer.Status == "completed" {
+		a.transferMu.Lock()
+		entry := a.transferEntries[key]
+		a.transferMu.Unlock()
+		if entry.ChatSessionID != "" && entry.UserID == user && entry.TargetNodeID == node && entry.Status == "transferring" {
+			saved := m.Transfer.SavedPath
+			if !absoluteDevicePath(saved) || !localFileText(saved, 2048) {
+				return
+			}
+			exec(ctx, a.db, `UPDATE chat_uploads SET saved_path=$4 WHERE id=$1 AND user_id=$2 AND node_id=$3 AND saved_path IS NULL AND NOT deleting`, key, user, node, saved)
+		}
+	}
 	var changed bool
 	var t transferEntry
 	func() {

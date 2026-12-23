@@ -290,15 +290,7 @@ final class ChatCardSummaryTests: XCTestCase {
 }
 
 final class ChatDeviceFilesTests: XCTestCase {
-    @MainActor func testTopLevelPreferenceAndComputerEligibility() throws {
-        let decoder = JSONDecoder()
-        func apply(_ json: String, to previous: Workspace = Workspace()) throws -> Workspace {
-            try decoder.decode(Repository.Snapshot.self, from: Data(json.utf8)).applying(to: previous)
-        }
-        XCTAssertEqual(try apply("{}").defaultUploadNodeID, "")
-        let unavailable = try apply(#"{"default_upload_node_id":"missing"}"#)
-        XCTAssertEqual(try apply(#"{"cursor":"c-2"}"#, to: unavailable).defaultUploadNodeID, "missing")
-        XCTAssertEqual(try apply(#"{"default_upload_node_id":"cloud"}"#, to: unavailable).defaultUploadNodeID, "cloud")
+    @MainActor func testComputerEligibility() throws {
         let nodes = Workspace.preview(chinese: false).nodes
         XCTAssertFalse(nodes.contains(where: \.isCloud))
         XCTAssertEqual(Set(nodes.filter(\.isUploadComputer).map(\.id)), ["preview-mac", "preview-server"])
@@ -359,7 +351,7 @@ final class ChatDeviceFilesTests: XCTestCase {
         }
         XCTAssertTrue(controller.handleSocket(MockProtocol.json(["type": "registered", "connection_id": "fixture",
                                                                   "node_id": "phone", "user_id": ""])))
-        let send = Task { try await controller.sendChatFile(file, filename: row.file_name, target: target) }
+        let send = Task { try await controller.sendChatFile(file, filename: row.file_name, target: target, botID: "bot", sessionID: "chat") }
         defer { send.cancel() }
         for _ in 0..<100 where controller.records.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
         XCTAssertEqual(controller.records.first?.id, row.id)
@@ -374,7 +366,7 @@ final class ChatDeviceFilesTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: file), Data("data".utf8))
     }
 
-    func testGatewayUploadTargetAndMultipartStatus() async throws {
+    func testGatewayAttachmentHostAndMultipartStatus() async throws {
         let gateway = try Gateway(Gateway.local, clientID: Gateway.localClientID)
         let store = MemoryStore()
         store.session = .init(token: "fixture", email: "fixture@example.test", expiresAt: .distantFuture,
@@ -385,14 +377,10 @@ final class ChatDeviceFilesTests: XCTestCase {
         MockProtocol.respond = { request in
             XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer fixture")
             switch request.url?.path {
-            case "/api/v1/account/upload-target":
-                XCTAssertEqual(request.httpMethod, "PATCH")
-                XCTAssertEqual(try JSONSerialization.jsonObject(with: body(request)) as? [String: String], ["node_id": "desk"])
-                return (200, MockProtocol.json(["default_upload_node_id": "desk"]))
             case "/api/v1/attachments":
                 XCTAssertEqual(request.httpMethod, "POST")
                 let multipart = String(decoding: body(request), as: UTF8.self)
-                for part in [#"name="file""#, #"filename="Brief.txt""#, #"name="session_id""#, sid, #"name="bot_id""#, "fixture"] {
+                for part in [#"name="file""#, #"filename="Brief.txt""#, #"name="session_id""#, sid, #"name="bot_id""#, #"name="target_node_id""#, "desk", "fixture"] {
                     XCTAssertTrue(multipart.contains(part))
                 }
                 if status != 201 { return (status, MockProtocol.json(["code": "CLOUD_STORAGE_QUOTA_EXCEEDED"])) }
@@ -404,13 +392,11 @@ final class ChatDeviceFilesTests: XCTestCase {
         let auth = AuthService(gateway: gateway, store: store, transport: MockProtocol.session())
         _ = try await auth.restore()
         let repo = Repository(auth: auth)
-        let pref = try await repo.updateUploadTarget("desk")
-        XCTAssertEqual(pref, "desk")
-        let ref = try await repo.uploadAttachment(data: bytes, filename: "Brief.txt", mime: "text/plain", botID: "bot", sessionID: sid, clientUploadID: "one")
+        let ref = try await repo.uploadAttachment(data: bytes, filename: "Brief.txt", mime: "text/plain", botID: "bot", sessionID: sid, hostID: "desk", clientUploadID: "one")
         XCTAssertEqual(ref.filename, "Brief.txt")
         status = 413
         do {
-            _ = try await repo.uploadAttachment(data: bytes, filename: "Brief.txt", mime: "text/plain", botID: "bot", sessionID: sid, clientUploadID: "two")
+            _ = try await repo.uploadAttachment(data: bytes, filename: "Brief.txt", mime: "text/plain", botID: "bot", sessionID: sid, hostID: "desk", clientUploadID: "two")
             XCTFail("Expected a typed quota error")
         } catch { XCTAssertEqual(error as? SkiffError, .http(413, "CLOUD_STORAGE_QUOTA_EXCEEDED")) }
     }
@@ -425,39 +411,23 @@ final class ChatDeviceFilesTests: XCTestCase {
         let file = storage.temporaryDirectory.appendingPathComponent("Brief.txt")
         try Data("fixture".utf8).write(to: file)
         defer { try? FileManager.default.removeItem(at: file) }
-        app.workspace.defaultUploadNodeID = "missing"
-        let missing = try XCTUnwrap(app.captureUpload(botID: bot.id, sessionID: sid))
-        await app.uploadPickedFiles([file], picked: missing)
-        XCTAssertEqual(app.workspace.defaultUploadNodeID, "missing")
-        XCTAssertTrue(app.drafts(for: sid).isEmpty)
-        XCTAssertNotNil(app.fileUploadError(sid))
-
-        await app.changeUploadTarget("preview-server")
-        let offline = try XCTUnwrap(app.captureUpload(botID: bot.id, sessionID: sid))
-        await app.changeUploadTarget("cloud")
-        await app.uploadPickedFiles([file], picked: offline)
-        XCTAssertNotNil(app.fileUploadError(sid))
-        XCTAssertTrue(app.drafts(for: sid).isEmpty)
-        XCTAssertNil(app.newChatDraft(for: sid)?.shell)
-
-        XCTAssertEqual(app.workspace.defaultUploadNodeID, "preview-server")
-        await app.changeUploadTarget("")
-        let empty = try XCTUnwrap(app.captureUpload(botID: bot.id, sessionID: sid))
-        await app.changeUploadTarget("preview-mac")
-        await app.uploadPickedFiles([file], picked: empty)
-        XCTAssertTrue(app.drafts(for: sid).isEmpty)
-        XCTAssertNotNil(app.fileUploadError(sid))
+        let idx = try XCTUnwrap(app.workspace.bots.firstIndex { $0.id == bot.id })
+        for id in ["missing", "preview-server"] {
+            app.workspace.bots[idx].host_node_id = id
+            let picked = try XCTUnwrap(app.captureUpload(botID: bot.id, sessionID: sid))
+            await app.uploadPickedFiles([file], picked: picked)
+            XCTAssertTrue(app.drafts(for: sid).isEmpty)
+            XCTAssertNotNil(app.fileUploadError(sid))
+            XCTAssertNil(app.newChatDraft(for: sid)?.shell)
+        }
+        app.workspace.bots[idx].host_node_id = "preview-mac"
         let online = try XCTUnwrap(app.captureUpload(botID: bot.id, sessionID: sid))
         await app.uploadPickedFiles([file, file, file], picked: online)
         XCTAssertEqual(app.drafts(for: sid).compactMap(\.deviceFile).map(\.name), ["Brief.txt", "Brief (1).txt", "Brief (2).txt"])
-        XCTAssertNil(app.newChatDraft(for: sid)?.shell)
+        XCTAssertNotNil(app.newChatDraft(for: sid)?.shell)
         XCTAssertEqual(app.drafts(for: sid).last?.deviceFile?.path, "/Downloads/Brief (2).txt")
         XCTAssertTrue(app.drafts(for: sid).allSatisfy { $0.deviceFile?.node_id == "preview-mac" })
 
-        let desktop = try XCTUnwrap(app.workspace.nodes.first { $0.id == "preview-mac" })
-        let deleted = await app.deleteNode(desktop)
-        XCTAssertTrue(deleted)
-        XCTAssertEqual(app.workspace.defaultUploadNodeID, "")
         let sent = await app.send(bot: bot, conversation: sid, message: "", dispatch: false, agent: nil)
         XCTAssertTrue(sent)
         XCTAssertTrue(app.drafts(for: sid).isEmpty)
@@ -7830,6 +7800,7 @@ final class PaiCoTests: XCTestCase {
         }
         var first: AppState? = AppState(preferences: p, gateway: try Gateway(Gateway.local, clientID: Gateway.localClientID), store: store, transport: MockProtocol.session())
         await first?.setSceneActive(false); await first?.restore()
+        try await HostExample.connect(XCTUnwrap(first))
         let input = AppState.UploadInput(bytes: Data("test".utf8), filename: "draft.txt", mime: "text/plain")
         await first?.uploadAttachments([input], botID: HostExample.bot, sessionID: "session")
         first?.setDraftText("unfinished", sessionID: "session")
@@ -7900,7 +7871,7 @@ final class PaiCoTests: XCTestCase {
         let auth = AuthService(gateway: gateway, store: store, transport: MockProtocol.session())
         _ = try await auth.restore()
         let repo = Repository(auth: auth)
-        let sent = try await repo.uploadAttachment(data: bytes, filename: attachment.filename, mime: attachment.mime_type, botID: "member", sessionID: "session")
+        let sent = try await repo.uploadAttachment(data: bytes, filename: attachment.filename, mime: attachment.mime_type, botID: "member", sessionID: "session", hostID: "desk")
         XCTAssertEqual(sent, attachment)
         let loaded = try await repo.attachmentBytes(attachment); XCTAssertEqual(loaded, bytes)
         XCTAssertEqual(reads, 2); XCTAssertEqual(refreshes, 1)
@@ -7909,7 +7880,7 @@ final class PaiCoTests: XCTestCase {
         try await repo.deleteAttachment(attachment.id)
         for code in ["CLOUD_STORAGE_QUOTA_EXCEEDED", "ATTACHMENT_TOO_LARGE", "CHAT_IMAGE_SIZE_EXCEEDED"] {
             MockProtocol.respond = { _ in (413, MockProtocol.json(["error": "quota", "code": code])) }
-            do { _ = try await repo.uploadAttachment(data: bytes, filename: "x", mime: "text/plain", botID: "member", sessionID: "session"); XCTFail("413 accepted") }
+            do { _ = try await repo.uploadAttachment(data: bytes, filename: "x", mime: "text/plain", botID: "member", sessionID: "session", hostID: "desk"); XCTFail("413 accepted") }
             catch { XCTAssertEqual(error as? SkiffError, .http(413, code)) }
         }
     }
@@ -8723,8 +8694,8 @@ final class LiveGatewayTests: XCTestCase {
         let conversation: Conversation = try await other.write(Repository.base + "/bots/" + secretary.id + "/sessions", "POST", ["title": "Realtime"])
         try await waitFor { app.conversations.contains { $0.id == conversation.id } }
         let uploadID = UUID().uuidString
-        let item = try await other.uploadAttachment(data: Data("notification attachment".utf8), filename: "event.txt", mime: "text/plain", botID: secretary.id, sessionID: conversation.id, clientUploadID: uploadID)
-        let duplicate = try await other.uploadAttachment(data: Data("notification attachment".utf8), filename: "event.txt", mime: "text/plain", botID: secretary.id, sessionID: conversation.id, clientUploadID: uploadID)
+        let item = try await other.uploadAttachment(data: Data("notification attachment".utf8), filename: "event.txt", mime: "text/plain", botID: secretary.id, sessionID: conversation.id, hostID: try XCTUnwrap(secretary.host_node_id), clientUploadID: uploadID)
+        let duplicate = try await other.uploadAttachment(data: Data("notification attachment".utf8), filename: "event.txt", mime: "text/plain", botID: secretary.id, sessionID: conversation.id, hostID: try XCTUnwrap(secretary.host_node_id), clientUploadID: uploadID)
         XCTAssertEqual(duplicate.id, item.id)
         try await waitFor {
             events.contains { $0.type == "attachment.updated" && $0.resource_id == item.id } &&

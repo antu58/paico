@@ -77,8 +77,8 @@ class ChatQueueUiTest {
         // Remove one through the real composer, send the other with the queue item.
         compose.runOnIdle {
             runBlocking {
-                preview.uploadAttachment("bot-1", "s-3", "brief.txt", "text/plain", "Brief".toByteArray(), "brief")
-                preview.uploadAttachment("bot-1", "s-3", "discard.txt", "text/plain", "Discard".toByteArray(), "discard")
+                preview.uploadAttachment("bot-1", "s-3", "demo-mac", "brief.txt", "text/plain", "Brief".toByteArray(), "brief")
+                preview.uploadAttachment("bot-1", "s-3", "demo-mac", "discard.txt", "text/plain", "Discard".toByteArray(), "discard")
             }
             model.refresh()
         }

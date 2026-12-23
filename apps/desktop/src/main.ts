@@ -145,12 +145,12 @@ async function pickChatFiles(parent: BrowserWindow) {
         { label: zh ? "选择文件夹…" : "Choose folder…", click: () => { chosen = "folder"; } },
       ]).popup({ window: parent, callback: () => resolve(chosen) });
     });
-    if (!mode || parent.isDestroyed()) return selectChatPaths([], chatFileDevice(), true);
+    if (!mode || parent.isDestroyed()) return selectChatPaths([], chatFileDevice());
     properties = mode === "folder" ? ["openDirectory"] : ["openFile", "multiSelections"];
   }
   const choice = await dialog.showOpenDialog(parent, {properties});
   if (active !== runner || owner !== profile) throw Error("Login changed");
-  return recordSelection(selectChatPaths(choice.canceled ? [] : choice.filePaths.slice(0, maxChatFileSelection + 1), chatFileDevice(), true));
+  return recordSelection(selectChatPaths(choice.canceled ? [] : choice.filePaths.slice(0, maxChatFileSelection + 1), chatFileDevice()));
 }
 
 const systemTitleBarTheme = (): TitleBarTheme => nativeTheme.shouldUseDarkColors ? "dark" : "light";
@@ -483,7 +483,7 @@ function installIpc() {
   handle("skiff:window-is-maximized", () => Boolean(window?.isMaximized()));
   handle("skiff:server-settings", () => connection);
   handle("skiff:pick-chat-files", () => pickChatFiles(window!), false, true);
-  handle("skiff:inspect-local-paths", (paths: unknown) => recordSelection(selectChatPaths(paths, chatFileDevice(), false)), false, true);
+  handle("skiff:inspect-local-paths", (paths: unknown) => recordSelection(selectChatPaths(paths, chatFileDevice())), false, true);
   handle("skiff:reveal-local-file", async (path: unknown, nodeId: unknown) => {
     const local = chatFileDevice().node_id;
     if (!local || local !== nodeId) throw Error("Not on this device");

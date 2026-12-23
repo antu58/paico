@@ -21,8 +21,8 @@ class AttachmentStage2Test {
         val bot = r.createMember("Research member")
         val session = r.createConversation(bot.id)
         val fileBytes = "test document".toByteArray()
-        val image = r.uploadAttachment(bot.id, session.id, "photo.png", "application/octet-stream", png)
-        val file = r.uploadAttachment(bot.id, session.id, "document.txt", "text/plain", fileBytes)
+        val image = r.uploadAttachment(bot.id, session.id, "demo-mac", "photo.png", "application/octet-stream", png)
+        val file = r.uploadAttachment(bot.id, session.id, "demo-mac", "document.txt", "text/plain", fileBytes)
         assertEquals("image", image.kind)
         assertEquals("image/png", image.mime_type)
         assertEquals("file", file.kind)
@@ -44,7 +44,7 @@ class AttachmentStage2Test {
         assertEquals(409, (runCatching { r.chat(bot.id, "", session.id, attachmentIds = listOf(image.id)) }.exceptionOrNull() as ApiFailure).status)
         r.deleteConversation(session.id)
         assertEquals(baseline, used())
-        val draft = r.uploadAttachment(bot.id, other.id, "draft.txt", "text/plain", fileBytes)
+        val draft = r.uploadAttachment(bot.id, other.id, "demo-mac", "draft.txt", "text/plain", fileBytes)
         assertNotNull(r.attachmentContent(draft))
         r.deleteBot(bot)
         assertEquals(baseline, used())
@@ -54,19 +54,19 @@ class AttachmentStage2Test {
     @Test fun attachmentLimitsUseAuthoritativeErrorsAndDoNotBindRejectedDrafts() = runBlocking {
         val r = Repository(PreviewEndpoint(false), "test")
         val session = r.createConversation("bot-1")
-        val tooLarge = runCatching { r.uploadAttachment(session.botId, session.id, "large", "application/octet-stream",
+        val tooLarge = runCatching { r.uploadAttachment(session.botId, session.id, "demo-mac", "large", "application/octet-stream",
             ByteArray(20 * 1024 * 1024 + 1)) }.exceptionOrNull() as ApiFailure
         assertEquals(413, tooLarge.status)
         assertEquals("ATTACHMENT_TOO_LARGE", tooLarge.body.str("code"))
         val largeImage = ByteArray(14 * 1024 * 1024).also { png.copyInto(it) }
-        val drafts = List(3) { i -> r.uploadAttachment(session.botId, session.id, "$i.png", "image/png", largeImage) }
+        val drafts = List(3) { i -> r.uploadAttachment(session.botId, session.id, "demo-mac", "$i.png", "image/png", largeImage) }
         val rejected = runCatching { r.chat(session.botId, "", session.id, attachmentIds = drafts.map { it.id }) }.exceptionOrNull() as ApiFailure
         assertEquals("CHAT_IMAGE_SIZE_EXCEEDED", rejected.body.str("code"))
         assertTrue(r.conversationMessages(session.id).isEmpty())
         drafts.forEach { r.deleteAttachment(it.id) }
         val full = Repository(PreviewEndpoint(false, 5L * 1024 * 1024 * 1024), "test")
         val fullSession = full.createConversation("bot-1")
-        val quota = runCatching { full.uploadAttachment(fullSession.botId, fullSession.id, "photo.png", "image/png", png) }.exceptionOrNull() as ApiFailure
+        val quota = runCatching { full.uploadAttachment(fullSession.botId, fullSession.id, "demo-mac", "photo.png", "image/png", png) }.exceptionOrNull() as ApiFailure
         assertEquals(413, quota.status)
         assertEquals("CLOUD_STORAGE_QUOTA_EXCEEDED", quota.body.str("code"))
         assertEquals(5L * 1024 * 1024 * 1024, quota.body.str("quota_bytes").toLong())
@@ -140,7 +140,7 @@ class AttachmentStage2Test {
             assertEquals("rotated", store.value?.refresh)
             assertTrue(headers.contains("Bearer expired-on-server"))
             assertTrue(headers.count { it == "Bearer fresh" } >= 2)
-            val file = repo.uploadAttachment("bot-id", "session-id", "fixture.txt", "text/plain", "file data".toByteArray())
+            val file = repo.uploadAttachment("bot-id", "session-id", "demo-mac", "fixture.txt", "text/plain", "file data".toByteArray())
             assertEquals("uploaded", file.id)
             assertTrue(multipart.first().startsWith("multipart/form-data; boundary="))
             assertTrue(multipart.last().contains("name=\"bot_id\""))
@@ -166,7 +166,7 @@ class AttachmentStage2Test {
         assertEquals(id, repo.createConversation("secretary", id).id)
         assertFalse(repo.load().sessions.any { it.id == id })
         assertFalse(repo.memberSessions("secretary").any { it.id == id })
-        val draft = repo.uploadAttachment("secretary", id, "notes.txt", "text/plain", "notes".toByteArray())
+        val draft = repo.uploadAttachment("secretary", id, "demo-mac", "notes.txt", "text/plain", "notes".toByteArray())
         assertEquals(id, repo.load().sessions.single { it.id == id }.id)
         assertEquals(409, (runCatching { repo.createConversation("secretary", id) }.exceptionOrNull() as ApiFailure).status)
         repo.deleteAttachment(draft.id)

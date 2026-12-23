@@ -137,6 +137,7 @@ func TestAsyncNotificationsPostgres(t *testing.T) {
 		exec(ctx, db, "INSERT INTO bot_sessions(id,user_id,bot_id,title) VALUES($1,$2,$3,$4)", key, user, bot, title)
 		return key
 	}
+	a.connectTestHost(t, actor{UserID: user, Subject: owner, Expires: time.Now().Add(time.Hour)})
 	goodSession := seedSession(good, "成功会话")
 	activeSession := seedSession(active, "运行会话")
 	filesSession := seedSession(files, "附件会话")
@@ -191,6 +192,7 @@ func TestAsyncNotificationsPostgres(t *testing.T) {
 		_, err = part.Write([]byte("retained original attachment"))
 		must(err)
 		must(form.WriteField("bot_id", bot))
+		must(form.WriteField("target_node_id", "fixture-host"))
 		must(form.WriteField("session_id", session))
 		must(form.Close())
 		var meta attachmentMetadata

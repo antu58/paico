@@ -5087,7 +5087,7 @@ final class ChatDeviceFilesUITests: XCTestCase {
                 attachment.lifetime = .keepAlways
                 add(attachment)
             }
-            let settings = app.buttons["skiff-upload-target-picker"].firstMatch
+            let settings = app.switches[t("接收测试版更新", "Receive beta updates")].firstMatch
             let plus = app.buttons["skiff-composer-attachments"].firstMatch
             let send = app.buttons["skiff-send-message"].firstMatch
             let member = app.buttons["skiff-member-row-preview-member"].firstMatch
@@ -5118,32 +5118,7 @@ final class ChatDeviceFilesUITests: XCTestCase {
             app.launch()
             XCTAssertTrue(app.descendants(matching: .any)["skiff-auth-state-signed-in-isolated"].waitForExistence(timeout: 15))
             openSettings()
-            XCTAssertTrue(settings.label.contains(t("选择设备", "Choose a device")))
-            settings.tap()
-            let offline = app.buttons["skiff-upload-target-preview-server"].firstMatch
-            XCTAssertTrue(offline.waitForExistence(timeout: 5))
-            XCTAssertFalse(app.buttons["skiff-upload-target-preview-ios"].exists)
-            shot("choices")
-            offline.tap()
-            XCTAssertTrue(settings.label.contains(t("离线", "Offline")))
-            closeSettings()
-            XCTAssertTrue(member.waitForExistence(timeout: 8)); member.tap()
-            upload()
-            let error = app.staticTexts["skiff-chat-file-upload-error"]
-            XCTAssertTrue(error.waitForExistence(timeout: 8))
-            XCTAssertTrue(error.label.contains(t("已离线", "is offline")))
-            XCTAssertFalse(chips.firstMatch.exists)
-            XCTAssertFalse(app.alerts.firstMatch.exists)
-            shot("offline")
-            app.terminate()
-            app.launch()
-            XCTAssertTrue(app.descendants(matching: .any)["skiff-auth-state-signed-in-isolated"].waitForExistence(timeout: 15))
-            openSettings()
-            settings.tap()
-            let online = app.buttons["skiff-upload-target-preview-mac"].firstMatch
-            XCTAssertTrue(online.waitForExistence(timeout: 5))
-            online.tap()
-            XCTAssertTrue(settings.label.contains("Studio Workspace"))
+            shot("settings")
             closeSettings()
             XCTAssertTrue(member.waitForExistence(timeout: 8)); member.tap()
             upload()

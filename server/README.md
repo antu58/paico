@@ -26,7 +26,7 @@ Gateway 统一对接 network-base OIDC 邮箱验证码登录。Identity 设置 `
 - 续期用本人票和全新授权调用 `POST /nodes/{nodeId}/renew-connection`，声明和请求体均带当代 `connection_id`，其他绑定不变。成功 204，仅延长未过期的同代连接。重连必须重新签发建连授权。
 - Core 只维护一条只读「平台智能体」；可用时默认对话引擎为 `managed`，否则为 null。按能力开放对话、只读记忆、Worker、文件传输与设备工具；可与本人实体节点双向派工。CLI 读写、探测、Agent 增删改、默认引擎和派派 chat 写入（含 null）均返回 409 `HOST_MANAGED`。可另按既有协议在注册时声明 `tools` 并在心跳更新公开状态，工具登录与退出只走本人的同代 WS。文件接收另需 `capabilities.supports_file_transfer:true`。
 
-工作台的 `onboarding.extensions` 由 Core 启动时读取的 `PAICO_ONBOARDING_EXTENSIONS` 配置，格式为按 Core user_id 索引的 JSON 对象，例如 `{"<user_id>":{"node_detail":true,"node.list.banner":true}}`。独立键为 `host_acquisition`、`node_detail`、`account_extensions`、`file_destinations`、`operations_panels`、`node.list.banner`（最后一项是带点的单个键）。未配置账号或缺失项均为 false。仅声明入口，不授予任何资源权限。
+工作台的 `onboarding.extensions` 由 Core 启动时读取的 `PAICO_ONBOARDING_EXTENSIONS` 配置，格式为按 Core user_id 索引的 JSON 对象，例如 `{"<user_id>":{"node_detail":true,"node.list.banner":true}}`。独立键为 `host_acquisition`、`node_detail`、`account_extensions`、`operations_panels`、`node.list.banner`（最后一项是带点的单个键）。未配置账号或缺失项均为 false。仅声明入口，不授予任何资源权限。
 
 ## Core 接单与恢复
 
@@ -333,12 +333,13 @@ BotSession: `id,user_id,bot_id,title,status,runtime_activity,active_turn_id,unre
 
 | 方法/路径（均以 /api/v1 开头） | 请求和响应 |
 | --- | --- |
-| PATCH /account/upload-target | 主人提交 `{node_id}`，值为支持传输的本人桌面、服务器或已登记的受信托管宿主 ID，或 `null`。离线不改投，删除所选设备时恢复 `null`，变更发 `profile.updated`。 |
-| POST /attachments | multipart/form-data `file`（单文件 ≤20 MiB）、必填真实 `session_id`、可选匹配该会话的 `bot_id`、可选 `client_upload_id`（同会话幂等上传，同键不同文件 409）；201 Attachment；文件超限 413。 |
+| POST /attachments | multipart/form-data `file`（单文件 ≤20 MiB）、必填 `session_id`、`bot_id`、`target_node_id`、可选 `client_upload_id`（同会话幂等上传，同键不同文件 409）；201 Attachment；文件超限 413。 |
 | GET /attachments/{id}/content | 200 真实字节，跨用户 404；`X-Content-Type-Options: nosniff`、`Cache-Control: private, max-age=3600`、`Vary: Authorization`，非图片 `Content-Disposition: attachment`。 |
 | DELETE /attachments/{id} | 204 取消未发草稿并立即释放空间；已绑定消息 409。 |
 
-`attachment_ids` 最多 5 个，图片总量 ≤40 MiB；文字、附件或设备文件引用至少有一项。草稿可跨端恢复或撤销，必须匹配本人、会话和派派。与用户消息同事务绑定，重试复用原件。`turn.start.resources` 仅含本轮绑定的附件 ID 和文件名，不内联文件字节或文件服务凭据。
+会话直传在 `/transfers` 提交 `bot_id` 和 `session_id`，Core 校验目标为本人当前派派在线宿主机。`chat_uploads` 只记录托管副本。节点声明 `chat_uploads` 后可接收会话上传和 `delete_upload`；会话删除后由原节点按身份清理，离线重连补清。本机 `reference` 不进入账本。
+
+`attachment_ids` 最多 5 个，图片总量 ≤40 MiB；文字、附件或设备文件引用至少有一项。草稿可跨端恢复或撤销，必须匹配本人、会话和派派。与用户消息同事务绑定，重试复用原件。`turn.start.resources` 仅含本轮绑定的附件 ID、文件名和宿主机落盘路径，不内联文件字节或文件服务凭据。
 
 **设备文件引用** `LocalFileRef = {node_id?, device_name, name, path, size_bytes, is_directory}`：`local_files` 最多 10 条，按设备 ID 和路径联合去重。桌面本机或 P2P 接收文件使用设备绝对路径。移除引用不删除设备原件。引用存入用户消息的 `queue_input`，与文字和附件 ID 一起参与幂等检查，接单回执与历史均返回 `local_files`（无引用为 `[]`）。派派收到带设备和路径的元数据，按用户请求委派到对应设备原地处理；文件信息不代表授权。
 

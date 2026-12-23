@@ -203,7 +203,6 @@ final class AppState: ObservableObject {
     var outgoingChatTransfers: [String: Task<DeviceFileRef, Error>] = [:]
     @Published var uploadErrors: [String: String] = [:]
     @Published var attachmentBatch: UUID?
-    @Published var uploadPreferenceError: String?
     @Published var activeConversation: String? {
         didSet {
             if let oldValue, oldValue != activeConversation { flushDrafts(); clearMemorySaveHint(for: oldValue) }

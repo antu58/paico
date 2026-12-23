@@ -104,6 +104,23 @@ func routerVersion(dir string) (string, error) {
 
 type workerChange struct{ staged, dest string }
 
+func (c config) storageLease(ctx context.Context, token string) (func(), error) {
+	started := time.Now()
+	url := c.Server + "/internal/cloud-node/storage/"
+	var grant struct{ Lease string }
+	if err := hostCall(ctx, "POST", url+"lease", token, struct{}{}, &grant); err != nil {
+		return nil, err
+	}
+	if grant.Lease == "" {
+		return nil, errCloudUnavailable
+	}
+	return func() {
+		if hostCall(context.Background(), "POST", url+"release", token, map[string]string{"lease": grant.Lease}, &struct{}{}) != nil {
+			log.Printf("event=worker_storage class=release_failed worker_id=%s elapsed_ms=%d attempt=1", c.workerID, time.Since(started).Milliseconds())
+		}
+	}, nil
+}
+
 // Serialize only the final measured replacement. Keep displaced directories
 // outside the account until the report is acknowledged; roll back on failure.
 func (c config) publishWorker(ctx context.Context, token string, changes []workerChange) (err error) {
@@ -117,19 +134,12 @@ func (c config) publishWorker(ctx context.Context, token string, changes []worke
 		incoming += n
 	}
 	started := time.Now()
-	url := c.Server + "/internal/cloud-node/storage/"
-	var grant struct{ Lease string }
-	if err = hostCall(ctx, "POST", url+"lease", token, struct{}{}, &grant); err != nil {
+	release, err := c.storageLease(ctx, token)
+	if err != nil {
 		return err
 	}
-	if grant.Lease == "" {
-		return errCloudUnavailable
-	}
-	defer func() {
-		if hostCall(context.Background(), "POST", url+"release", token, map[string]string{"lease": grant.Lease}, &struct{}{}) != nil {
-			log.Printf("event=worker_storage class=release_failed worker_id=%s elapsed_ms=%d attempt=1", c.workerID, time.Since(started).Milliseconds())
-		}
-	}()
+	defer release()
+	url := c.Server + "/internal/cloud-node/storage/"
 	s.reportMu.Lock()
 	defer s.reportMu.Unlock()
 	for _, change := range changes {

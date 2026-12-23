@@ -40,7 +40,7 @@ class HostSyncTest {
             "host_online" to online, "online" to (availability == "ready"), "availability" to availability, "chat" to null,
             "memory" to marker, "memory_change" to json("at" to marker),
             "effective_chat" to json("engine" to engine, "model" to "", "source" to "host_default").takeIf { availability == "ready" })
-        return json("cursor" to cursor, "host_schema_version" to 1, "default_upload_node_id" to null, "onboarding" to json(
+        return json("cursor" to cursor, "host_schema_version" to 1, "onboarding" to json(
             "stage" to if (complete) "complete" else if (configured) "first_pai_required" else "host_required",
             "ever_configured" to configured, "setup_host_node_id" to host.takeIf { configured },
             "configured_host_node_ids" to listOfNotNull(host.takeIf { configured }),
@@ -78,7 +78,6 @@ class HostSyncTest {
         assertFalse(sync.current!!.bots.getValue(bot).online)
         assertNotNull(lease())
         assertTrue(sync.current!!.nodes.getValue("desk").chatChoices.isEmpty())
-        assertNull(sync.current!!.defaultUploadNodeId)
         assertFalse(sync.current.toString().contains(marker))
     }
 

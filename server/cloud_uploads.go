@@ -2,35 +2,76 @@ package main
 
 import (
 	"context"
-	"database/sql"
-	"net/http"
-	"strings"
+	"encoding/json"
+	"time"
+
+	"github.com/antu58/paico/packages/protocol"
 )
 
-// Both writers hold userLock. A disconnect is not a deletion: only reset a
-// preference that still names the removed registration. Invalidate the profile
-// projection in the same transaction, including for other signed-in clients.
-func setUploadTarget(ctx context.Context, t *sql.Tx, user, target, removed string) {
-	exec(ctx, t, `WITH updated AS (
-		UPDATE users SET default_upload_node_id=nullif($2,'') WHERE id=$1 AND default_upload_node_id IS DISTINCT FROM nullif($2,'')
-		AND ($3='' OR default_upload_node_id=$3) RETURNING id
-	) INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload)
-	SELECT 'profile.updated',id,'profile',id,'{"operation":"update"}' FROM updated`, user, target, removed)
+// A chat upload is bound to one live owner connection. A regular device-to-
+// device transfer has no chat scope and never enters the cleanup ledger.
+func (a *app) uploadHost(ctx context.Context, q querier, p actor, bot, session, target string) *nodeConn {
+	require(a.requireWritableChat(ctx, q, p, session) == bot, 404, "session not found")
+	require(exists(ctx, q, `SELECT FROM bots WHERE user_id=$1 AND id=$2 AND host_node_id=$3`, p.UserID, bot, target), 409, "HOST_CHANGED: attachment target changed")
+	h := a.hosts(ctx, q, p)[target]
+	require(h != nil && h.Owned, 403, "attachment host unavailable")
+	require(h.Online, 409, "PAI_HOST_OFFLINE: 派派所在电脑已离线，无法发送附件")
+	require(h.conn.chatUploads, 409, "UNSUPPORTED: update the receiving computer")
+	return h.conn
 }
 
-func (a *app) updateUploadTarget(w http.ResponseWriter, r *http.Request) {
-	a.requireOwner(r)
-	p, ctx := who(r), r.Context()
-	i := readInput(w, r)
-	node := i.raw("node_id")
-	require(len(i) == 1 && (string(i["node_id"]) == "null" || validNode.MatchString(node) && !strings.HasPrefix(node, "browser-")), 400, "invalid upload target")
-	tx(ctx, a.db, func(t *sql.Tx) {
-		userLock(ctx, t, p.UserID)
-		if node != "" {
-			require(exists(ctx, t, `SELECT 1 FROM agent_nodes WHERE user_id=$1 AND id=$2 AND owner_subject=$3
-				AND supports_file_transfer AND (device_type IN ('desktop','server') OR device_type='cloud' AND host_protocol=1) FOR SHARE`, p.UserID, node, p.Subject), 404, "upload target not found")
+func trackUpload(ctx context.Context, q querier, user, node string, t protocol.Transfer) {
+	exec(ctx, q, `INSERT INTO chat_uploads(id,user_id,node_id,session_id,filename,size_bytes,sha256) VALUES($1,$2,$3,$4,$5,$6,$7)`, t.ID, user, node, t.ChatSessionID, t.FileName, t.FileSize, t.SHA256)
+}
+
+// Private previews and cloud files already arrive over authenticated multipart.
+// Stream those bytes once to the same managed receiver, never to a fallback.
+func sendAttachment(ctx context.Context, n *nodeConn, t protocol.Transfer, content []byte) string {
+	var offset int64
+	call := func(op string, data []byte) protocol.Message {
+		return resourceRPC(ctx, n, protocol.Message{SessionID: t.ChatSessionID, Transfer: &t, Resource: &protocol.ResourceRPC{Op: op, Offset: offset}, Data: data})
+	}
+	call("begin", nil)
+	committed := false
+	defer func() {
+		if !committed {
+			defer func() { _ = recover() }()
+			call("abort", nil)
 		}
-		setUploadTarget(ctx, t, p.UserID, node, "")
-	})
-	jsonOut(w, 200, map[string]any{"default_upload_node_id": i.nullable("node_id")})
+	}()
+	for len(content) > 0 {
+		count := min(len(content), protocol.ResourceChunk)
+		ack := call("write", content[:count]).Resource
+		offset += int64(count)
+		require(ack != nil && ack.Offset == offset, 409, "INTERRUPTED: invalid offset")
+		content = content[count:]
+	}
+	ack := call("commit", nil).Transfer
+	require(ack != nil && ack.ID == t.ID && ack.FileSize == t.FileSize && ack.SHA256 == t.SHA256 && ack.FileName == t.FileName && absoluteDevicePath(ack.SavedPath) && localFileText(ack.SavedPath, 2048), 409, "DELIVERY_UNKNOWN: missing attachment receipt")
+	committed = true
+	return ack.SavedPath
+}
+
+// Only server-issued identities cross the deletion boundary, never a path
+// from a message, a local reference, or even the host's saved_path receipt.
+func (a *app) cleanupUploads(ctx context.Context, user, node string) {
+	defer func() { _ = recover() }() // A lost RPC leaves its durable work for reconnect.
+	var pending []protocol.Transfer
+	must(json.Unmarshal(many(ctx, a.db, `SELECT id,node_id AS target_node_id,session_id AS chat_session_id,filename AS file_name,size_bytes AS file_size,sha256 FROM chat_uploads WHERE user_id=$1 AND deleting AND ($2='' OR node_id=$2)`, user, node), &pending))
+	for _, t := range pending {
+		a.nodesMu.Lock()
+		n := a.nodes[nodeKey(user, t.TargetNodeID)]
+		a.nodesMu.Unlock()
+		if n == nil || !n.chatUploads {
+			continue
+		}
+		func() {
+			defer func() { _ = recover() }()
+			defer a.fileLocks.lock("offer/" + t.ID)()
+			ack := n.deviceRPC(ctx, protocol.Message{Type: protocol.ResourceRequest, UserID: user, SessionID: t.ChatSessionID, Transfer: &t, Resource: &protocol.ResourceRPC{Op: "delete_upload"}}, 30*time.Second, "NODE")
+			if ack.Error == "" && ack.Transfer != nil && ack.Transfer.ID == t.ID {
+				exec(ctx, a.db, `DELETE FROM chat_uploads WHERE user_id=$1 AND id=$2 AND deleting`, user, t.ID)
+			}
+		}()
+	}
 }

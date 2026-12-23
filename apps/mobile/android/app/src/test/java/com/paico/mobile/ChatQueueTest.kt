@@ -124,7 +124,7 @@ class ChatQueueTest {
                 runCatching { repo.chatDelivery("bot-1", "First", "s-3") }
             }
             val firstTurn = requireNotNull(session().activeTurnId)
-            val attachment = repo.uploadAttachment("bot-1", "s-3", "notes.txt", "text/plain", "notes".toByteArray())
+            val attachment = repo.uploadAttachment("bot-1", "s-3", "demo-mac", "notes.txt", "text/plain", "notes".toByteArray())
             val canceled = repo.chatDelivery("bot-1", "Cancel this", "s-3", attachmentIds = listOf(attachment.id))
             assertEquals("true", canceled.str("queued"))
             val canceledId = canceled.str("message_id")

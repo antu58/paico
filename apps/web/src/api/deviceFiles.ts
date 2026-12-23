@@ -23,26 +23,26 @@ export function previewUploadName(name:string, exists:(candidate:string)=>boolea
 
 type Upload = {
   state: Workspace;
+  bot_id: string;
+  session_id: string;
+  prepare?:()=>Promise<unknown>;
   lang: Lang;
   transfers: Pick<ReturnType<typeof createNodeCapabilitiesApi>, "send">;
 };
 
-// Capture the selected device at selection time. Neither a failed send nor an
-// incomplete workspace projection authorizes trying a different destination.
-export async function uploadDeviceFile(file: File, upload: Pick<Upload,"state"|"lang"|"transfers">): Promise<LocalFileRef> {
-  const {state,lang,transfers}=upload;
+export async function uploadDeviceFile(file: File, {state,lang,transfers,bot_id,session_id,prepare}:Upload): Promise<LocalFileRef> {
   const zh=lang==="zh";
-  if(!state.default_upload_node_id)throw Error(zh?"请先选择上传设备。":"Choose an upload device first.");
-  const target=state.default_upload_node_id;
+  const target=state.bots.find(bot=>bot.bot_id===bot_id)?.host_node_id;
   if(!file.size)throw Error(zh?"无法上传空文件。":"Cannot upload an empty file.");
   if(!file.name || file.name.trim()!==file.name || file.name==="." || file.name===".." || /[\\/\p{Cc}]/u.test(file.name) || new TextEncoder().encode(file.name).length>255)
     throw Error(zh?"请缩短文件名或移除特殊字符。":"Shorten the file name or remove special characters.");
   const node=state.nodes.find(n=>n.node_id===target&&isUploadComputer(n));
-  if(!node)throw Error(zh?"接收设备不可用，无法上传文件。":"The receiving computer is unavailable.");
+  if(!node||!target)throw Error(zh?"接收设备不可用，无法上传文件。":"The receiving computer is unavailable.");
   const device_name=nodeDisplayName(node,lang);
   if(!node.online)throw Error(zh?`${device_name} 已离线，无法上传文件。`:`${device_name} is offline. Could not upload the file.`);
+  await prepare?.();
   try {
-    const receipt=await transfers.send(file,target,undefined,new AbortController().signal,()=>{});
+    const receipt=await transfers.send(file,target,undefined,new AbortController().signal,()=>{},{bot_id,session_id});
     const path=receipt.saved_path;
     if(receipt.status!=="completed" || receipt.target_node_id!==target || receipt.file_size!==file.size ||
        !/^(?:\/|[a-z]:[\\/])/i.test(path) || /\p{Cc}/u.test(path) || [...path].length>2048)

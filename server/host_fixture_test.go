@@ -87,7 +87,7 @@ func (a *app) connectTestHost(t *testing.T, p actor) {
 	must(err)
 	t.Cleanup(func() { ws.Close(); <-done })
 	probes := []protocol.AgentProbeStatus{{Engine: "claude", Managed: true, Found: true, Runnable: true, Available: true, SupportsChat: true, Status: "ready", Version: "2.1.1"}}
-	must(ws.WriteJSON(protocol.Message{Type: "register", UserID: p.UserID, NodeID: "fixture-host", Name: "Test host", HostProtocol: 1, NodeVersion: currentTestNode, AgentProbes: &probes, Capabilities: &protocol.DeviceCapabilities{DeviceType: "server", SupportsAgents: true, MCPCapabilities: json.RawMessage(`[]`)}}))
+	must(ws.WriteJSON(protocol.Message{Type: "register", UserID: p.UserID, NodeID: "fixture-host", Name: "Test host", ChatUploads: true, HostProtocol: 1, NodeVersion: currentTestNode, AgentProbes: &probes, Capabilities: &protocol.DeviceCapabilities{DeviceType: "server", SupportsAgents: true, MCPCapabilities: json.RawMessage(`[]`)}}))
 	if readAgentProbeFrame(t, ws).Type != "registered" {
 		t.Fatal("host registration failed")
 	}
@@ -119,6 +119,9 @@ func (a *app) connectTestHost(t *testing.T, p actor) {
 			}
 			var reply protocol.Message
 			switch m.Type {
+			case protocol.ResourceRequest:
+				m.Transfer.SavedPath = "/managed/" + m.Transfer.FileName
+				reply = protocol.Message{Type: protocol.ResourceResult, RequestID: m.RequestID, Transfer: m.Transfer, Resource: &protocol.ResourceRPC{Offset: m.Resource.Offset + int64(len(m.Data))}}
 			case protocol.HostSync:
 				var sync protocol.HostSyncPayload
 				if json.Unmarshal(m.Payload, &sync) != nil {

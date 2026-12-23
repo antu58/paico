@@ -1091,7 +1091,6 @@ private fun ProfilePreferences(model: AppModel, title: String) {
             Appearance.dark to model.t("深色", "Dark")
         ), model::changeAppearance) { AppearanceGlyph() }
         ProfileDivider(icon = true)
-        UploadTargetSetting(model)
         ProfileDivider(icon = true)
         Row(Modifier.fillMaxWidth().padding(horizontal = 15.dp), verticalAlignment = Alignment.CenterVertically) {
             val label = model.t("接收测试版更新", "Receive beta updates")
@@ -1282,48 +1281,6 @@ private fun AppVersionRow(model: AppModel) {
         Spacer(Modifier.width(12.dp))
         Text(model.t("版本", "Version"), Modifier.weight(1f), color = linear.ink, style = MaterialTheme.typography.bodyMedium)
         Text("${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})", color = linear.secondary, style = LinearTokens.mono)
-    }
-}
-
-@Composable
-internal fun UploadTargetSetting(model: AppModel) {
-    var expanded by remember { mutableStateOf(false) }
-    val id = model.workspace.defaultUploadNodeId
-    val nodes = model.workspace.nodes.filter { it.isUploadComputer }.distinctBy { it.node_id }
-    val client = model.hosts
-    val destinations = client?.extensions?.resolve(HostSlot.Destinations, client.sync)
-    if (client != null && nodes.isEmpty() && destinations == null && id.isBlank()) return
-    fun label(node: Node) = "${node.displayName} · " + if (node.online) model.t("在线", "Online") else model.t("离线", "Offline")
-    val selected = if (id.isBlank()) model.t("选择设备", "Choose")
-        else nodes.find { it.node_id == id }?.let(::label)
-        ?: model.t("设备不可用", "Device unavailable")
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Box {
-            ProfileOption(model.t("文件默认保存位置", "Default Save Location"), selected,
-                Modifier.clickable(enabled = !model.busy && (client == null || client.sync.current != null)) { expanded = true }.testTag("upload-target-picker")) {
-                val tint = linear.secondary
-                Canvas(Modifier.size(18.dp)) {
-                    val u = size.width / 18
-                    fun line(x: Int, y: Int, endX: Int, endY: Int) =
-                        drawLine(tint, Offset(x*u, y*u), Offset(endX*u, endY*u), 1.5f*u, StrokeCap.Round)
-                    line(2, 11, 2, 16); line(2, 16, 16, 16); line(16, 16, 16, 11)
-                    line(9, 2, 9, 12); line(5, 6, 9, 2); line(9, 2, 13, 6)
-                }
-            }
-            LinearDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-                destinations?.invoke()
-                val defaults = when {
-                    id.isNotEmpty() -> listOf("" to model.t("清除默认位置", "Clear default"))
-                    else -> emptyList()
-                }
-                (defaults + nodes.map { it.node_id to label(it) }).forEach { (target, name) ->
-                    LinearDropdownItem(text = name, selected = target == id,
-                        modifier = Modifier.testTag("upload-target-$target"),
-                        onClick = { expanded = false; model.changeUploadTarget(target) })
-                }
-            }
-        }
-        model.uploadPreferenceError?.let { Text(it, color = linear.danger, style = MaterialTheme.typography.bodySmall) }
     }
 }
 

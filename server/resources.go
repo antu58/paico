@@ -144,29 +144,29 @@ func (a *app) deleteMember(ctx context.Context, p actor, key string, op *asyncOp
 		UNION ALL SELECT 1 FROM task_cards WHERE user_id=$1 AND (from_bot_id=$2 OR to_bot_id=$2) AND status IN ('pending','running')`
 	require(!exists(ctx, a.db, activeMemberTasks, p.UserID, key), 409, activeWorkersError)
 	require(!exists(ctx, a.db, "SELECT 1 FROM items WHERE user_id=$1 AND bot_id=$2 AND status IN "+taskActive, p.UserID, key), 409, activeTaskError)
-	conn, release := a.attachmentDeletionConn(ctx, p.UserID)
-	defer release()
-	validate := func(q querier) {
-		var kind string
-		var deleting bool
-		must(q.QueryRowContext(ctx, `SELECT kind,deleting_at IS NOT NULL FROM bots WHERE user_id=$1 AND id=$2 AND deleted_at IS NULL`, p.UserID, key).Scan(&kind, &deleting))
-		require(kind != "secretary", 409, "SECRETARY_PROTECTED: 默认派派无法删除")
-		require(op != nil || !deleting, 409, deletionInProgress)
-		require(!exists(ctx, q, "SELECT 1 FROM bot_sessions WHERE user_id=$1 AND bot_id=$2 AND deleting_at IS NOT NULL", p.UserID, key), 409, deletionInProgress)
-		require(!exists(ctx, q, activeMemberTasks, p.UserID, key), 409, activeWorkersError)
-		require(!exists(ctx, q, "SELECT 1 FROM items WHERE user_id=$1 AND bot_id=$2 AND status IN "+taskActive, p.UserID, key), 409, activeTaskError)
-	}
-	validate(conn)
-	a.deleteAttachmentFiles(ctx, conn, p.UserID, key, true)
-	tx(ctx, conn, func(t *sql.Tx) {
-		userLock(ctx, t, p.UserID)
-		notificationLock(ctx, t, p.UserID)
-		validate(t)
-		a.deleteBotRows(ctx, t, p.UserID, key)
-		if op != nil {
-			op.complete(ctx, t, p.UserID)
+	a.withChatDeletion(ctx, p.UserID, func(conn *sql.Conn) {
+		validate := func(q querier) {
+			var kind string
+			var deleting bool
+			must(q.QueryRowContext(ctx, `SELECT kind,deleting_at IS NOT NULL FROM bots WHERE user_id=$1 AND id=$2 AND deleted_at IS NULL`, p.UserID, key).Scan(&kind, &deleting))
+			require(kind != "secretary", 409, "SECRETARY_PROTECTED: 默认派派无法删除")
+			require(op != nil || !deleting, 409, deletionInProgress)
+			require(!exists(ctx, q, "SELECT 1 FROM bot_sessions WHERE user_id=$1 AND bot_id=$2 AND deleting_at IS NOT NULL", p.UserID, key), 409, deletionInProgress)
+			require(!exists(ctx, q, activeMemberTasks, p.UserID, key), 409, activeWorkersError)
+			require(!exists(ctx, q, "SELECT 1 FROM items WHERE user_id=$1 AND bot_id=$2 AND status IN "+taskActive, p.UserID, key), 409, activeTaskError)
 		}
+		validate(conn)
+		a.deleteAttachmentFiles(ctx, conn, p.UserID, key, true)
+		tx(ctx, conn, func(t *sql.Tx) {
+			userLock(ctx, t, p.UserID)
+			notificationLock(ctx, t, p.UserID)
+			validate(t)
+			a.deleteBotRows(ctx, t, p.UserID, key)
+			if op != nil {
+				op.complete(ctx, t, p.UserID)
+			}
 
+		})
 	})
 	a.imManager().Wake()
 	a.chatStreams.cancelBot(p.UserID, key)

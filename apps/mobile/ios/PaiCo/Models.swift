@@ -2086,7 +2086,6 @@ struct ScheduledTask: Codable, Equatable, Identifiable {
 
 struct Workspace: Equatable {
     var canvasAvailable = false
-    var defaultUploadNodeID = ""
     var account: Account?
     var profile: UserProfile?
     var cursor: String?

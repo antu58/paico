@@ -14,9 +14,6 @@ func TestCoreWithoutCloud(t *testing.T) {
 			t.Errorf("created %s", table)
 		}
 	}
-	if !exists(t.Context(), a.db, "SELECT FROM users WHERE id=$1 AND default_upload_node_id IS NULL", user) {
-		t.Fatal("unexpected upload target")
-	}
 	// These relations and fields each used to be a production dependency.
 	for _, name := range strings.Fields("platform_cloud_agents cloud_model_accounts cloud_storage_reports token_usage memory_revisions memory_upkeep_state memory_tombstones bot_memory_events bot_memory_save_requests") {
 		if exists(t.Context(), a.db, "SELECT FROM pg_class WHERE relnamespace=current_schema()::regnamespace AND relname=$1", name) {

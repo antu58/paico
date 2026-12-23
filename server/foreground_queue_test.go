@@ -55,6 +55,7 @@ func (f foregroundTestAPI) upload(name, body string) string {
 	must(err)
 	must(m.WriteField("session_id", f.session))
 	must(m.WriteField("bot_id", f.bot))
+	must(m.WriteField("target_node_id", "fixture-host"))
 	must(m.Close())
 	r := httptest.NewRequest("POST", "/", &b).WithContext(context.WithValue(context.Background(), contextKey{}, f.p))
 	r.Header.Set("Content-Type", m.FormDataContentType())
@@ -269,7 +270,7 @@ func TestForegroundQueueFIFOAttachmentsAndRecovery(t *testing.T) {
 	f.fact(`SELECT 1 FROM session_attachments WHERE id=$1 AND message_id=$2`, attachment, two)
 	api.call(f.a.cancelQueuedMessage, "DELETE", f.origin, "", drop, 204)
 	files.check(t, 1)
-	f.fact(`SELECT 1 WHERE NOT EXISTS(SELECT 1 FROM session_messages WHERE id=$1) AND NOT EXISTS(SELECT 1 FROM session_attachments WHERE id=$2)`, drop, toDelete)
+	f.fact(`SELECT 1 WHERE NOT EXISTS(SELECT 1 FROM session_messages WHERE id=$1) AND NOT EXISTS(SELECT 1 FROM session_attachments WHERE id=$2 UNION ALL SELECT 1 FROM chat_uploads WHERE id=$2)`, drop, toDelete)
 	f.fact(`SELECT 1 FROM bot_sessions WHERE id=$1 AND last_message_preview='q3'`, f.origin)
 	if f.a.foregroundDispatcher().claim(f.ctx) != nil {
 		t.Fatal("claimed while model active")

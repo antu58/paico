@@ -175,32 +175,24 @@ class HostFlowUiTest {
                 if (path.substringBefore('?') !in setOf("/api/v1/workspace", "/api/v1/workspace/delta"))
                     return preview.request(path, method, body)
                 return snapshot.deepCopy().apply {
-                    obj("onboarding")!!.add("extensions", json("account_extensions" to grant, "file_destinations" to grant))
+                    obj("onboarding")!!.add("extensions", json("account_extensions" to grant))
                 }
             }
         }
         val model = restoredModel(endpoint, HostExtensions(mapOf(
-            HostSlot.Account to { Text("账号示例") }, HostSlot.Destinations to { Text("目标示例") }
+            HostSlot.Account to { Text("账号示例") }
         )))
         connect()
         compose.waitUntil(10_000) { model.hosts?.sync?.current != null }
         val wide = InstrumentationRegistry.getArguments().getString("viewport") == "tablet"
         render(model) { if (wide) TabletSettingsDialog(model) {} else MeScreen(model) }
         val account = compose.onNodeWithText("账号示例")
-        val destination = compose.onNodeWithText("目标示例")
-        val target = compose.onNodeWithTag("upload-target-desk-1")
         account.assertIsDisplayed()
         compose.onNodeWithTag("usage-entry").assertDoesNotExist()
-        compose.onNodeWithTag("upload-target-picker").performScrollTo().performClick()
-        destination.assertIsDisplayed()
-        target.assertIsDisplayed()
         shot("settings-enabled")
         compose.runOnIdle { grant = false; model.refreshHosts() }
         compose.waitUntil(10_000) { model.hosts!!.sync.current?.onboarding?.extensions?.isEmpty() == true }
         account.assertDoesNotExist()
-        destination.assertDoesNotExist()
-        target.assertIsDisplayed()
-        assertEquals("", model.workspace.defaultUploadNodeId)
         shot("settings-revoked")
         assertEquals(emptyList<String>(), legacyRequests)
     }
@@ -510,7 +502,6 @@ class HostFlowUiTest {
         compose.onNodeWithTag("node-row-desk-1").assertIsDisplayed()
         compose.onNodeWithText("Personal Cloud Space").assertDoesNotExist()
         compose.onNodeWithText("Token Usage").assertDoesNotExist()
-        assertEquals("", model.workspace.defaultUploadNodeId)
         shot("devices")
         compose.onNodeWithTag("host-add").performClick()
         compose.onNodeWithText("Your own server").performClick()

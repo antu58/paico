@@ -90,6 +90,12 @@ type localSession struct {
 	input  chan protocol.Message
 }
 
+type incomingTransfer struct {
+	signals chan protocol.Signal
+	cancel  context.CancelFunc
+	done    chan struct{}
+}
+
 type deviceOperations struct {
 	resources       resourceReceivers
 	resourceToken   string
@@ -98,7 +104,7 @@ type deviceOperations struct {
 	config          config
 	mu              sync.Mutex
 	sessions        map[string]*localSession
-	transfers       map[string]chan protocol.Signal
+	transfers       map[string]*incomingTransfer
 	wg              sync.WaitGroup
 	telemetry       *nodeTelemetry
 	github          *githubSession
@@ -117,7 +123,7 @@ func newDeviceOperations(ctx context.Context, c config, token string, conn *conn
 		config:          c,
 		progressReaders: make(chan struct{}, 16),
 		probeReaders:    make(chan struct{}, 4),
-		sessions:        map[string]*localSession{}, transfers: map[string]chan protocol.Signal{},
+		sessions:        map[string]*localSession{}, transfers: map[string]*incomingTransfer{},
 	}
 }
 
@@ -188,7 +194,7 @@ func (d *deviceOperations) handle(m protocol.Message) bool {
 			d.mu.Unlock()
 			if queue != nil {
 				select {
-				case queue <- *m.Signal:
+				case queue.signals <- *m.Signal:
 				default:
 				}
 			} else if m.Signal.Type == "offer" && validTransfer(*m.Transfer) {
@@ -313,10 +319,13 @@ func (d *deviceOperations) startTransfer(t protocol.Transfer, offer protocol.Sig
 		_ = d.conn.Send(protocol.Message{Type: "transfer_status", Transfer: &protocol.Transfer{ID: t.ID, Status: "failed"}, Error: protocol.TransferBusy})
 		return
 	}
-	queue := make(chan protocol.Signal, 128)
+	ctx, cancel := context.WithCancel(d.ctx)
+	queue := &incomingTransfer{make(chan protocol.Signal, 128), cancel, make(chan struct{})}
 	d.transfers[t.ID] = queue
 	d.mu.Unlock()
 	d.wg.Go(func() {
+		defer close(queue.done)
+		defer cancel()
 		defer func() { d.mu.Lock(); delete(d.transfers, t.ID); d.mu.Unlock() }()
 		notify := func(state, path, reason string) {
 			raw, _ := json.Marshal(map[string]any{"id": t.ID, "file_name": t.FileName, "file_size": t.FileSize, "sha256": t.SHA256, "source_node_id": t.SourceNodeID, "source_name": t.SourceName, "status": state, "saved_path": path, "error_message": reason})
@@ -329,7 +338,7 @@ func (d *deviceOperations) startTransfer(t protocol.Transfer, offer protocol.Sig
 			}
 			return err
 		}
-		if err := receiveP2P(d.ctx, d.config.ReceivedDir, t, offer, queue, send); err != nil {
+		if err := receiveP2P(ctx, d.config, t, offer, queue.signals, send); err != nil {
 			log.Printf("file transfer %s interrupted: %v", t.ID, err)
 			reason := transferFailureReason(err)
 			notify("failed", "", reason)

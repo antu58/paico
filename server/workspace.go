@@ -78,9 +78,6 @@ func (a *app) workspaceSnapshot(w http.ResponseWriter, r *http.Request) {
 func (a *app) readWorkspaceDomains(ctx context.Context, t *sql.Tx, p actor, selection workspaceSelection, snapshot map[string]any) {
 	if selection.domains["profile"] {
 		snapshot["profile"] = readUserProfile(ctx, t, p.UserID).profile
-		var target *string
-		must(t.QueryRowContext(ctx, "SELECT default_upload_node_id FROM users WHERE id=$1", p.UserID).Scan(&target))
-		snapshot["default_upload_node_id"] = target
 	}
 	if selection.domains["bots"] || selection.domains["nodes"] || selection.domains["onboarding"] {
 		hosts := a.hosts(ctx, t, p)

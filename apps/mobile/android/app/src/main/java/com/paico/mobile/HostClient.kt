@@ -68,7 +68,7 @@ internal class HostClient(val sync: HostSync, val endpoint: Endpoint, val extens
                         if (old != null) return old.copy(canvasEnabled = false)
                         val empty = Workspace(account = identity)
                         val history = decoded.getOrDefault(empty)
-                        return history.copy(canvasEnabled = false, cursor = null, defaultUploadNodeId = "", nodes = emptyList())
+                        return history.copy(canvasEnabled = false, cursor = null, nodes = emptyList())
                     }
                     HostResult.Applied -> Unit
                 }
@@ -80,7 +80,7 @@ internal class HostClient(val sync: HostSync, val endpoint: Endpoint, val extens
                     first = FirstState.Idle
                 }
                 failed = false
-                return merged.copy(defaultUploadNodeId = snapshot.defaultUploadNodeId.orEmpty(),
+                return merged.copy(
                     nodes = merged.nodes.map { node ->
                         val host = snapshot.nodes.getValue(node.node_id)
                         val managed = host.deviceType == "cloud"

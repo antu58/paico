@@ -86,11 +86,7 @@ final class PreviewRepository: WorkspaceRepository {
         return profile
     }
 
-    func uploadTarget(_ state: AppState, id: String) async throws -> String {
-        return id
-    }
-
-    func sendFile(_ state: AppState, url: URL, computer: Node, name: String, size: Int64, uploadID: String) async throws -> DeviceFileRef {
+    func sendFile(_ state: AppState, url: URL, computer: Node, name: String, size: Int64, uploadID: String, botID: String, sessionID: String) async throws -> DeviceFileRef {
         let dir = "/Downloads/"
         let final = DeviceFileRef.uniqueName(name) { previewComputerPaths[computer.id]?.contains(dir + $0) == true }
         let file = DeviceFileRef(node_id: computer.id, device_name: computer.displayName, name: final,
@@ -99,7 +95,7 @@ final class PreviewRepository: WorkspaceRepository {
         return file
     }
 
-    func uploadAttachment(_ state: AppState, file: AppState.UploadInput, botID: String, sessionID: String, uploadID: String) async throws -> Attachment {
+    func uploadAttachment(_ state: AppState, file: AppState.UploadInput, botID: String, sessionID: String, hostID: String, uploadID: String) async throws -> Attachment {
         let uploaded = Attachment(id: UUID().uuidString, filename: file.filename, mime_type: file.mime, size_bytes: Int64(file.bytes.count), kind: file.isImage ? "image" : "file", content_url: "")
         previewAttachmentBytes[uploaded.id] = file.bytes
         return uploaded
@@ -550,7 +546,6 @@ final class PreviewRepository: WorkspaceRepository {
     func deleteNode(_ state: AppState, node: Node) async throws {
         state.workspace.nodes.removeAll { $0.id == node.id }
         state.workspace.workers.removeAll { $0.node_id == node.id }
-        if state.workspace.defaultUploadNodeID == node.id { state.workspace.defaultUploadNodeID = "" }
     }
 
     func checkClientUpdate(_ state: AppState, nodeID: String) async throws {}

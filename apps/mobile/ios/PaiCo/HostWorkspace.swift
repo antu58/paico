@@ -13,15 +13,14 @@ enum HostSlot: String {
     case nodeDetail = "node.detail"
     case nodeListBanner = "node.list.banner"
     case accountExtensions = "account.extensions"
-    case fileDestinations = "file.destinations"
 }
 
 struct HostOnboarding: Decodable {
     enum Stage: String, Decodable { case host_required, first_pai_required, complete }
     struct Grants: Decodable {
-        let host_acquisition, node_detail, account_extensions, file_destinations, nodeListBanner: Bool?
+        let host_acquisition, node_detail, account_extensions, nodeListBanner: Bool?
         enum CodingKeys: String, CodingKey {
-            case host_acquisition, node_detail, account_extensions, file_destinations
+            case host_acquisition, node_detail, account_extensions
             case nodeListBanner = "node.list.banner"
         }
 
@@ -30,7 +29,6 @@ struct HostOnboarding: Decodable {
             host_acquisition = try keys.decodeIfPresent(Bool.self, forKey: .host_acquisition)
             node_detail = try keys.decodeIfPresent(Bool.self, forKey: .node_detail)
             account_extensions = try keys.decodeIfPresent(Bool.self, forKey: .account_extensions)
-            file_destinations = try keys.decodeIfPresent(Bool.self, forKey: .file_destinations)
             nodeListBanner = try? keys.decode(Bool.self, forKey: .nodeListBanner)
         }
 
@@ -40,7 +38,6 @@ struct HostOnboarding: Decodable {
             case .nodeDetail: node_detail == true
             case .nodeListBanner: nodeListBanner == true
             case .accountExtensions: account_extensions == true
-            case .fileDestinations: file_destinations == true
             }
         }
     }
@@ -211,7 +208,7 @@ struct HostSnapshot {
 }
 
 struct HostPage: Decodable {
-    enum CodingKeys: CodingKey { case host_schema_version, cursor, resync_required, onboarding, nodes, bots, default_upload_node_id }
+    enum CodingKeys: CodingKey { case host_schema_version, cursor, resync_required, onboarding, nodes, bots }
     // Core appends ephemeral browser presence after projecting persistent nodes.
     private struct Row: Decodable {
         enum Keys: CodingKey { case device_type, node_id, ephemeral }
@@ -230,7 +227,6 @@ struct HostPage: Decodable {
 
     let cursor: String
     let snapshot: HostSnapshot?
-    let uploadTarget: String??
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -239,8 +235,6 @@ struct HostPage: Decodable {
               try c.decode(Int.self, forKey: .host_schema_version) == 1 else { throw SkiffError.invalidResponse }
         cursor = try c.decode(String.self, forKey: .cursor)
         guard !cursor.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw SkiffError.invalidResponse }
-        uploadTarget = try c.domain(.default_upload_node_id)
-        if let target = uploadTarget ?? nil, !HostSnapshot.validNodeID(target) { throw SkiffError.invalidResponse }
         let onboarding: HostOnboarding? = try c.domain(.onboarding)
         let nodes: [Row]? = try c.domain(.nodes)
         let bots: [HostPai]? = try c.domain(.bots)
@@ -273,7 +267,6 @@ struct HostPage: Decodable {
 
     private(set) var account: AccountScope?
     private(set) var cursor: String?
-    private(set) var uploadTarget: String?
     private var baseline: HostSnapshot?
     private var projection = UUID()
     private(set) var acquisitionID = UUID()
@@ -317,7 +310,6 @@ struct HostPage: Decodable {
         readingProjection = false
         baseline = nil
         cursor = nil
-        uploadTarget = nil
         disconnect()
     }
 
@@ -519,8 +511,6 @@ struct HostPage: Decodable {
                 } else {
                     try validate(data, page, false)
                 }
-                if let target = page.uploadTarget { uploadTarget = target }
-                else if since == nil { uploadTarget = nil }
                 cursor = page.cursor
                 forceDomains = false
             } catch {

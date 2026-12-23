@@ -282,7 +282,7 @@ class HttpTransport(private val gateway: Gateway) : Transport {
 
 interface Endpoint {
     suspend fun request(path: String, method: String = "GET", body: JsonObject? = null): JsonElement
-    suspend fun uploadAttachment(botId: String, sessionId: String, filename: String, mimeType: String, bytes: ByteArray,
+    suspend fun uploadAttachment(botId: String, sessionId: String, hostId: String, filename: String, mimeType: String, bytes: ByteArray,
                                  clientUploadId: String = java.util.UUID.randomUUID().toString()): JsonObject =
         throw UnsupportedOperationException("Attachment upload unavailable")
     suspend fun attachmentContent(path: String): ByteArray =
@@ -516,14 +516,14 @@ class AuthClient(val gateway: Gateway, private val store: SessionStore, transpor
         val body = runCatching { JsonParser.parseString(response.body?.string().orEmpty()).asJsonObject }.getOrDefault(JsonObject())
         return ApiFailure(response.code, body)
     }
-    override suspend fun uploadAttachment(botId: String, sessionId: String, filename: String, mimeType: String, bytes: ByteArray,
+    override suspend fun uploadAttachment(botId: String, sessionId: String, hostId: String, filename: String, mimeType: String, bytes: ByteArray,
                                           clientUploadId: String): JsonObject {
         require(botId.isNotBlank() && sessionId.isNotBlank())
         require(clientUploadId.isNotBlank() && clientUploadId.length <= 128)
         require(bytes.size in 1..MAX_ATTACHMENT_BYTES)
         val multipart = MultipartBody.Builder().setType(MultipartBody.FORM)
             .addFormDataPart("bot_id", botId).addFormDataPart("session_id", sessionId)
-            .addFormDataPart("client_upload_id", clientUploadId)
+            .addFormDataPart("client_upload_id", clientUploadId).addFormDataPart("target_node_id", hostId)
             .addFormDataPart("file", filename, bytes.toRequestBody(mimeType.toMediaTypeOrNull()))
             .build()
         return authorized { token -> withContext(Dispatchers.IO) {

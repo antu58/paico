@@ -29,7 +29,7 @@ beforeEach(()=>{
 });
 afterEach(()=>{act(()=>root.unmount());host.remove();vi.restoreAllMocks();vi.unstubAllGlobals();expect(document.querySelector("dialog")).toBeNull();});
 
-const scope={user_id:"user-owner",bot_id:"bot-orange",session_id:"session-architecture"};
+const scope={target_node_id:"node-mac",user_id:"user-owner",bot_id:"bot-orange",session_id:"session-architecture"};
 const photo=new File(["png"],"shot.png",{type:"image/png"});
 const doc=new File(["text attachment"],"notes.txt",{type:"text/plain"});
 const button=(label:string)=>host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;

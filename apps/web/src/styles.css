@@ -1710,7 +1710,7 @@ code {
 }
 .attachment-file-details small { display: flex; gap: 3px; align-items: center; color: var(--muted); font-size: 11px; }
 .composer-file-status { display: flex; gap: 8px; align-items: center; justify-content: space-between; padding-bottom: 6px; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
-.composer-file-status[role="alert"], .upload-target-note[role="alert"] { color: var(--danger); }
+.composer-file-status[role="alert"] { color: var(--danger); }
 .composer-file-status .icon-button { flex: none; font-size: 16px; }
 .draft-attachment.draft-local-file { width: min(242px, 100%); gap: 6px; }
 .draft-local-file .draft-file-icon { width: 30px; height: 32px; flex-basis: 30px; }
@@ -3981,7 +3981,6 @@ button.runtime-title:hover { color:var(--text); }
   to { transform: rotate(360deg); }
 }
 /* Settings shares the account center frame and responsive navigation. */
-.upload-target-note { margin: 6px 0; font-size: 12px; line-height: 1.5; color: var(--muted); }
 .settings-content .power-setting { border-top: 0; border-bottom: 1px solid var(--line); padding: 12px 0; margin: 0; }
 .settings-block { padding: 10px 0; border-bottom: 1px solid var(--line); }
 .settings-block:last-child { border-bottom: 0; }
@@ -5091,7 +5090,6 @@ button.timeline-row:is(:hover,:focus-visible) strong { color:var(--accent-text);
   .profile-dialog .account-center-content { padding: 0 15px 20px; }
   .profile-dialog > .modal-title { padding: 6px 15px; }
   .profile-canvas .profile-item select { max-width: 45%; }
-  .profile-canvas .upload-target select { flex-shrink: 0; }
 }
 
 .setup-hint {

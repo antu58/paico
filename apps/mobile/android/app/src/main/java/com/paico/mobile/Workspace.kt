@@ -14,7 +14,7 @@ data class Bot(val id: String, val name: String, val persona: String = "",
                val avatar: String = "", val avatar_file_id: String = "", val avatar_filename: String = "",
                val last_engine: String? = null, val last_node_id: String? = null,
                val summary: String = "",
-               val connectors: List<Connector> = emptyList(), val chat_engine:String = "", val chat_model:String = "", val chat_thinking:String = "", val deletingAt:String = "") {
+               val connectors: List<Connector> = emptyList(), val chat_engine:String = "", val chat_model:String = "", val chat_thinking:String = "", val deletingAt:String = "", val host_node_id: String = "") {
     val avatarId get() = if (protected && avatar.isBlank()) SoftAvatarCatalog.ELLA_ID else avatar
     val protected get() = kind == "secretary"
     fun displayName(english: Boolean): String =
@@ -30,7 +30,7 @@ data class Bot(val id: String, val name: String, val persona: String = "",
             last_engine = row.str("last_engine").ifBlank { null }, last_node_id = row.str("last_node_id").ifBlank { null },
             summary = row.str("summary"),
             chat_engine = row.str("chat_engine"), chat_model = row.str("chat_model"), chat_thinking = row.str("chat_thinking"),
-            connectors = row.rows("connectors").map(Connector::from), deletingAt = row.str("deleting_at"))
+            connectors = row.rows("connectors").map(Connector::from), deletingAt = row.str("deleting_at"), host_node_id = row.str("host_node_id"))
     }
 }
 data class NodeAgent(val id: String = "", val engine: String = "", val name: String = "", val command: String = "",
@@ -318,7 +318,7 @@ data class Workspace(val account: Account? = null, val bots: List<Bot> = emptyLi
                      val collaborations: List<BotCollaboration> = emptyList(),
                      val tasks: List<Task> = emptyList(),
                      val profile: UserProfile? = null,
-                     val defaultUploadNodeId: String = "", val canvasEnabled: Boolean = false) {
+                     val canvasEnabled: Boolean = false) {
     val userSkills get() = skills.filterNot { it.builtin }
     val scheduleSnapshot get() = ScheduleSnapshot(schedules, scheduleLimits)
     val workNodes get() = nodes.filterNot { it.isTemporary }
@@ -826,8 +826,7 @@ internal fun mergeWorkspace(previous: Workspace, snapshot: JsonObject, full: Boo
             if (row.str("timezone").isBlank() && profile != null) task.copy(timezone = profile.scheduleZone) else task
         } else previous.schedules,
         scheduleLimits = if (snapshot.has("schedule_limits")) ScheduleLimits.from(snapshot.obj("schedule_limits")) else previous.scheduleLimits,
-        profile = profile,
-        defaultUploadNodeId = projectedUploadTarget(snapshot, previous.defaultUploadNodeId, full))
+        profile = profile)
 }
 
 internal fun systemZone(): String? = runCatching {
@@ -1118,14 +1117,8 @@ class Repository(
         }
         return TaskMutationResult.from(objectAt("/tasks/${enc(taskId)}", "PATCH", fields))
     }
-    suspend fun uploadAttachment(botId: String, sessionId: String, filename: String, mimeType: String, bytes: ByteArray, clientUploadId: String = UUID.randomUUID().toString()) =
-        endpoint.uploadAttachment(botId, sessionId, filename, mimeType, bytes, clientUploadId).decode<Attachment>()
-    internal suspend fun updateUploadTarget(nodeId: String): String {
-        val reply = objectAt("/account/upload-target", "PATCH", json("node_id" to nodeId.ifEmpty { null }))
-        val value = requireNotNull(reply.get("default_upload_node_id"))
-        require(if (nodeId.isEmpty()) value.isJsonNull else value.isJsonPrimitive && value.asString == nodeId)
-        return nodeId
-    }
+    suspend fun uploadAttachment(botId: String, sessionId: String, hostId: String, filename: String, mimeType: String, bytes: ByteArray, clientUploadId: String = UUID.randomUUID().toString()) =
+        endpoint.uploadAttachment(botId, sessionId, hostId, filename, mimeType, bytes, clientUploadId).decode<Attachment>()
     suspend fun deleteAttachment(id: String) = delete("attachments", id)
     suspend fun attachmentContent(attachment: Attachment): ByteArray {
         require(!attachment.deleting)

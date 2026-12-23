@@ -671,6 +671,7 @@ export function BotView({
   const queueKey=appleKeys?"⌥⏎":"Ctrl+Enter";
   const breakKey=appleKeys?"⇧⏎":"Shift+Enter";
   const localNode=desktop?state.nodes.find(node=>node.local):undefined;
+  const sameHost=localNode && localNode.node_id===bot.host_node_id && localNode.owned ? localNode : undefined;
   const localFiles=localFileDraft?.files??[];
   const selecting=Boolean(uploadingSelections[session?.session_id||""]);
   const hasDraft=hasDraftContent(composerDraft?.read() ?? "",attachmentDrafts,localFiles);
@@ -723,30 +724,26 @@ export function BotView({
       catch{showToast(lang==="zh"?"上传失败，请重试。":"Upload failed. Try again.", {tone:"error"});}
     });
   }
-  async function addNativeFiles<T>(select:()=>Promise<ChatFileSelection<T>>, images:(result:T[])=>File[]) {
+  async function addNativeFiles(select:()=>Promise<ChatFileSelection>) {
+    if(!sameHost?.online){attachmentError(zh?"派派所在电脑已离线，无法发送附件。":"This Pai’s computer is offline. Cannot send attachments.");return;}
     await runSelection(async()=>{
       try {
         const result=await select();
-        const overflow=localFileDraft?.add(result.local_files.map(file=>{
-          const node=file.node_id?state.nodes.find(n=>n.local&&n.node_id===file.node_id):localNode;
-          return node?{...file,node_id:node.node_id,device_name:nodeDisplayName(node,lang)}:file;
-        }));
+        if(result.local_files.some(file=>file.node_id && file.node_id!==sameHost.node_id))throw Error();
+        const overflow=localFileDraft?.add(result.local_files.map(file=>({...file,node_id:sameHost.node_id,device_name:nodeDisplayName(sameHost,lang)})));
         if(overflow===undefined)return; // The session or account changed during the native selection.
         if(overflow)attachmentError(lang==="zh"?"每条消息最多添加 10 个本机文件或文件夹。":"Add up to 10 local files or folders per message.");
-        else if(result.image_limit)attachmentError(lang==="zh"?"部分图片超出附件数量或大小限制。":"Some images exceeded the attachment count or size limits.");
         else if(result.skipped)attachmentError(lang==="zh"?"部分文件或文件夹未能添加。":"Some files or folders couldn’t be added.");
-        const files=images(result.images);
-        if(files.length)await uploadFiles(files);
       } catch {attachmentError(lang==="zh"?"无法添加所选文件。":"Couldn’t add the selected files.");}
     });
   }
   function pickFiles() {
-    if(!desktop){fileInput.current?.click();return;}
-    if(bridge?.pickChatFiles)void addNativeFiles(()=>bridge.pickChatFiles!(),images=>images.map(image=>new File([image.bytes],image.name,{type:image.mime_type})));
+    if(!sameHost){fileInput.current?.click();return;}
+    if(bridge?.pickChatFiles)void addNativeFiles(bridge.pickChatFiles);
   }
   function dropFiles(files:File[]) {
-    if(!desktop){void addFiles(files);return;}
-    if(bridge?.inspectLocalPaths)void addNativeFiles(()=>bridge.inspectLocalPaths!(files),indices=>indices.map(index=>files[index]).filter(Boolean));
+    if(!sameHost){void addFiles(files);return;}
+    if(bridge?.inspectLocalPaths)void addNativeFiles(()=>bridge.inspectLocalPaths!(files));
   }
   async function submit(delivery:"queue"|"interrupt"|"enqueue"=turn ? "interrupt" : "queue") {
     if (!canSend) return;
@@ -1045,7 +1042,7 @@ export function BotView({
               void submit();
             }}
           >
-            {!desktop&&selecting&&<div role="status" className="composer-file-status">{lang==="zh"?"正在上传…":"Uploading…"}</div>}
+            {!sameHost&&selecting&&<div role="status" className="composer-file-status">{lang==="zh"?"正在上传…":"Uploading…"}</div>}
 
             {reply && <div className="composer-quote">
               {quoteLink(original?{message_id:original.message_id,role:original.role==="user"?"user":"assistant",content:replyText(original)}:{message_id:reply.id})}
@@ -1069,7 +1066,7 @@ export function BotView({
               onPaste={e=>{
                 const files=Array.from(e.clipboardData.items||[]).filter(item=>item.kind==="file"&&imageMimeTypes.has(item.type)).flatMap(item=>{const file=item.getAsFile();return file?[file]:[]});
                 if(!files.length)files.push(...Array.from(e.clipboardData.files||[]).filter(isChatImage));
-                if(files.length){e.preventDefault();void addFiles(files);}
+                if(files.length){e.preventDefault();dropFiles(files);}
               }}
               onKeyDown={(e) => {
                 if (mentions.handleKey(e)) return;
@@ -1087,8 +1084,8 @@ export function BotView({
               }}
             />
             <div className="composer-bar">
-              {!desktop&&<input ref={fileInput} type="file" multiple hidden aria-label={lang==="zh"?"选择附件":"Choose attachments"} onChange={e=>{const files=Array.from(e.target.files||[]);e.target.value="";void addFiles(files);}}/>}
-              <button type="button" className="icon-button composer-attach" aria-label={lang==="zh"?"添加附件":"Add attachment"} title={lang==="zh"?"添加图片或文件":"Add image or file"} disabled={composerDisabled||selecting||Boolean(desktop&&!bridge?.pickChatFiles)||localFiles.length>=maxLocalFiles&&attachmentDrafts.length>=maxMessageAttachments} onClick={pickFiles}><Plus size={20}/></button>
+              {!sameHost&&<input ref={fileInput} type="file" multiple hidden aria-label={lang==="zh"?"选择附件":"Choose attachments"} onChange={e=>{const files=Array.from(e.target.files||[]);e.target.value="";void addFiles(files);}}/>}
+              <button type="button" className="icon-button composer-attach" aria-label={lang==="zh"?"添加附件":"Add attachment"} title={lang==="zh"?"添加图片或文件":"Add image or file"} disabled={composerDisabled||selecting||Boolean(sameHost&&!bridge?.pickChatFiles)||localFiles.length>=maxLocalFiles&&attachmentDrafts.length>=maxMessageAttachments} onClick={pickFiles}><Plus size={20}/></button>
               <div className="composer-actions">
                 {turn && !answering && hasDraft && <button type="button" className="composer-queue"
                   title={mobile?undefined:zh?`Tab / ${queueKey} 排队，${breakKey} 换行`:`Tab / ${queueKey} to queue, ${breakKey} for a new line`}

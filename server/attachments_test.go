@@ -300,6 +300,7 @@ func TestSessionAttachmentsPostgres(t *testing.T) {
 		return w
 	}
 	owner := "attachment-owner"
+	target := "fixture-host"
 	upload := func(name string, content []byte, sess string, status int, clientID ...string) (attachmentMetadata, *httptest.ResponseRecorder) {
 		t.Helper()
 		var b bytes.Buffer
@@ -312,6 +313,7 @@ func TestSessionAttachmentsPostgres(t *testing.T) {
 		if sess != "" {
 			_ = form.WriteField("session_id", sess)
 			_ = form.WriteField("bot_id", bot)
+			_ = form.WriteField("target_node_id", target)
 		}
 		if len(clientID) > 0 {
 			_ = form.WriteField("client_upload_id", clientID[0])
@@ -320,7 +322,7 @@ func TestSessionAttachmentsPostgres(t *testing.T) {
 		w := call("POST", "/api/v1/attachments", "uploadAttachment", owner, &b, form.FormDataContentType(), status)
 		var meta attachmentMetadata
 		if status == 201 {
-			if json.Unmarshal(w.Body.Bytes(), &meta) != nil || meta.ID == "" || meta.Size != int64(len(content)) || meta.Filename != name || meta.ContentURL != "/api/v1/attachments/"+meta.ID+"/content" {
+			if json.Unmarshal(w.Body.Bytes(), &meta) != nil || meta.Source != "transferred" || meta.ID == "" || meta.Size != int64(len(content)) || meta.Filename != name || meta.ContentURL != "/api/v1/attachments/"+meta.ID+"/content" {
 				t.Fatal("invalid attachment metadata")
 			}
 		}
@@ -348,6 +350,18 @@ func TestSessionAttachmentsPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	upload("unscoped.png", png, "", 400)
+	target = "wrong-host"
+	upload("wrong.png", png, session, 409)
+	target = "fixture-host"
+	owner = "attachment-other"
+	upload("foreign.png", png, session, 404)
+	owner = p.Subject
+	exec(ctx, db, "UPDATE agent_nodes SET online=false WHERE user_id=$1 AND id=$2", user, target)
+	_, off := upload("offline.png", png, session, 409)
+	if !strings.Contains(off.Body.String(), "PAI_HOST_OFFLINE") || exists(ctx, db, "SELECT FROM chat_uploads") {
+		t.Fatal("offline host routed an upload")
+	}
+	exec(ctx, db, "UPDATE agent_nodes SET online=true WHERE user_id=$1 AND id=$2", user, target)
 	fixture.check(t, 0)
 	draft, _ := upload("pixel.png", png, session, 201, "retransmission-fixture")
 	duplicate, _ := upload("pixel.png", png, session, 201, "retransmission-fixture")
@@ -455,7 +469,7 @@ func TestSessionAttachmentsPostgres(t *testing.T) {
 	messages := call("GET", "/api/v1/sessions/"+second+"/messages", "listChatSessionMessages", owner, nil, "", 200)
 	workspace := call("GET", "/api/v1/workspace", "workspaceSnapshot", owner, nil, "", 200)
 	for _, v := range []*httptest.ResponseRecorder{messages, workspace} {
-		if !strings.Contains(v.Body.String(), file.ID) || !strings.Contains(v.Body.String(), image2.ID) || strings.Contains(v.Body.String(), "file_object_id") {
+		if !strings.Contains(v.Body.String(), `"transferred"`) || !strings.Contains(v.Body.String(), file.ID) || !strings.Contains(v.Body.String(), image2.ID) || strings.Contains(v.Body.String(), "file_object_id") {
 			t.Fatal("attachment message serialization missing or leaked storage identity")
 		}
 	}
@@ -566,10 +580,16 @@ func TestSessionAttachmentsPostgres(t *testing.T) {
 	db.SetMaxOpenConns(0)
 	unsent, _ := upload("unsent.txt", []byte("retain until explicit removal"), second, 201)
 	fixture.check(t, 4)
+	batch := id()
+	exec(ctx, db, `INSERT INTO bot_sessions(id,user_id,bot_id) VALUES($1,$2,$3)`, batch, user, bot)
+	upload("another.png", png, batch, 201)
+	fixture.check(t, 5)
+	db.SetMaxOpenConns(1)
 	call("DELETE", "/api/v1/bots/"+bot, "delete_bots", owner, nil, "", 204)
+	db.SetMaxOpenConns(0)
 	fixture.check(t, 0)
 	get(unsent, owner, 404)
-	if usage() != 0 || exists(ctx, db, "SELECT 1 FROM session_attachments WHERE user_id=$1", user) {
+	if usage() != 0 || exists(ctx, db, "SELECT 1 FROM session_attachments WHERE user_id=$1 UNION ALL SELECT 1 FROM chat_uploads WHERE user_id=$1", user) {
 		t.Fatal("member deletion did not release every attachment and runtime file")
 	}
 }

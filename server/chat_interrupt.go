@@ -142,6 +142,9 @@ func (a *app) stopChatSession(w http.ResponseWriter, r *http.Request) {
 			a.cleanupDeletedSkills(context.WithoutCancel(ctx), p.UserID)
 		}
 	}()
+	if all || cancelQueued {
+		defer a.cleanupUploads(ctx, p.UserID, "")
+	}
 	conn, release := a.attachmentDeletionConn(ctx, p.UserID)
 	defer release()
 	var stopped stoppedChatTurn
@@ -236,14 +239,14 @@ func (a *app) removeQueuedMessage(ctx context.Context, conn *sql.Conn, p actor, 
 func (a *app) cancelQueuedMessage(w http.ResponseWriter, r *http.Request) {
 	p, ctx, session, message := who(r), r.Context(), safeID(r.PathValue("id")), safeID(r.PathValue("messageId"))
 	defer a.foregroundDispatcher().signal()
-	conn, release := a.attachmentDeletionConn(ctx, p.UserID)
-	defer release()
-	tx(ctx, conn, func(t *sql.Tx) {
-		userLock(ctx, t, p.UserID)
-		a.requireWritableChat(ctx, t, p, session)
-		markQueuedCancellation(ctx, t, session, message)
+	a.withChatDeletion(ctx, p.UserID, func(conn *sql.Conn) {
+		tx(ctx, conn, func(t *sql.Tx) {
+			userLock(ctx, t, p.UserID)
+			a.requireWritableChat(ctx, t, p, session)
+			markQueuedCancellation(ctx, t, session, message)
+		})
+		a.removeQueuedMessage(ctx, conn, p, session, message)
 	})
-	a.removeQueuedMessage(ctx, conn, p, session, message)
 	w.WriteHeader(204)
 }
 

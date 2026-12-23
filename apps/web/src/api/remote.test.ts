@@ -120,33 +120,6 @@ describe("chat reply",()=>{
   });
 });
 
-it("patches the upload preference, preserves it across unrelated deltas without falling back to a managed node",async()=>{
-  const memory=new Map([["skiff.auth.session",JSON.stringify({token:"fixture",email:"fixture@test",expiresAt:Date.now()+900_000})]]);
-  vi.stubGlobal("sessionStorage",{getItem:(k:string)=>memory.get(k)||null,setItem:(k:string,v:string)=>memory.set(k,v),removeItem:(k:string)=>memory.delete(k)});
-  let patched=false;
-  const projection={...host.complete.body,nodes:[{...host.complete.body.nodes[0],owned:true,supports_file_transfer:true}]};
-  vi.stubGlobal("fetch",async(path:string,init:RequestInit)=>{
-    if(path==="/api/me")return Response.json({user_id:"u",subject:"s"});
-    if(path==="/api/v1/bot-avatars")return Response.json([]);
-    if(path==="/api/v1/workspace?message_limit=30")return Response.json({...projection,cursor:"initial",default_upload_node_id:"node-mac"});
-    if(path==="/api/v1/account/upload-target"){
-      expect(init.method).toBe("PATCH");expect(JSON.parse(String(init.body))).toEqual({node_id:"desk-1"});
-      patched=true;
-      return Response.json({default_upload_node_id:"desk-1"});
-    }
-    if(path.startsWith("/api/v1/workspace/delta?"))return Response.json({...projection,cursor:"next",default_upload_node_id:patched?"desk-1":undefined});
-    throw Error("Unexpected request "+path);
-  });
-  const {createRemoteApi}=await import("./remote"),api=createRemoteApi("");
-  expect((await api.load()).default_upload_node_id).toBe("node-mac");
-  api.hosts!.connection(true);
-  await expect(api.mutate({type:"account.upload-target",node_id:"cloud"})).rejects.toThrow();
-  expect(patched).toBe(false);
-  expect((await api.sync!({domains:["nodes"]})).default_upload_node_id).toBe("node-mac");
-  expect((await api.mutate({type:"account.upload-target",node_id:"desk-1"})).default_upload_node_id).toBe("desk-1");
-  expect(patched).toBe(true);
-});
-
 it("reads and redeems Codex reset cards through the authenticated node-agent endpoints",async()=>{
   const memory=new Map([["skiff.auth.session",JSON.stringify({token:"fixture",email:"fixture@test",expiresAt:Date.now()+900_000})]]);
   vi.stubGlobal("sessionStorage",{getItem:(k:string)=>memory.get(k)||null,setItem:(k:string,v:string)=>memory.set(k,v),removeItem:(k:string)=>memory.delete(k)});
@@ -557,7 +530,7 @@ describe("chat attachment wire contract",()=>{
       if(path==="/api/v1/bot-avatars")return Response.json([]);
       if(path==="/api/v1/attachments"&&init.method==="POST"){
         expect(init.body).toBeInstanceOf(FormData);
-        const form=init.body as FormData;expect(form.get("bot_id")).toBe("bot");expect(form.get("session_id")).toBe("session");
+        const form=init.body as FormData;expect(form.get("bot_id")).toBe("bot");expect(form.get("session_id")).toBe("session");expect(form.get("target_node_id")).toBe("host");
         expect((form.get("file") as File).name).toBe("photo.png");
         expect((init.headers as Record<string,string>)["Content-Type"]).toBeUndefined();
         return form.get("file") instanceof File&&(form.get("file") as File).size===8?Response.json(attachment):Response.json({code:"CLOUD_STORAGE_QUOTA_EXCEEDED"},{status:413});
@@ -579,10 +552,10 @@ describe("chat attachment wire contract",()=>{
     });
     vi.stubGlobal("fetch",fetcher);
     const {createRemoteApi}=await import("./remote");const api=createRemoteApi("");
-    await api.load();const image=await api.uploadAttachment(new File([bytes],"photo.png",{type:"image/png"}),{bot_id:"bot",session_id:"session"});
+    await api.load();const image=await api.uploadAttachment(new File([bytes],"photo.png",{type:"image/png"}),{bot_id:"bot",session_id:"session",target_node_id:"host"});
     expect(image).toEqual(attachment);
     expect(new Uint8Array(await (await api.attachmentContent(image.id)).arrayBuffer())).toEqual(bytes);
-    await expect(api.uploadAttachment(new File(["large"],"photo.png"),{bot_id:"bot",session_id:"session"})).rejects.toThrow("存储空间不足");
+    await expect(api.uploadAttachment(new File(["large"],"photo.png"),{bot_id:"bot",session_id:"session",target_node_id:"host"})).rejects.toThrow("存储空间不足");
     const state=await api.send({session_id:"session",content:"",agent_id:"",attachment_ids:[image.id]},()=>{});
     expect(state.sessions[0].messages[0].attachments).toEqual([image]);
     const onAccepted=vi.fn();

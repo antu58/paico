@@ -11,13 +11,10 @@ extension AppState {
         let original = workspace.cursor
         if previous.cursor != hosts.cursor { hosts.requireFull() }
         var result: Workspace?
-        try await hosts.refresh(allowDisconnected: true, forceNodes: refreshNodes, validate: { data, page, full in
+        try await hosts.refresh(allowDisconnected: true, forceNodes: refreshNodes, validate: { data, page, _ in
             guard self.session == session, self.workspace.cursor == original else { throw CancellationError() }
             let projection = try page.projection(data)
-            var value = projection.applying(to: previous)
-            if let target = page.uploadTarget { value.defaultUploadNodeID = target ?? "" }
-            else if full { value.defaultUploadNodeID = "" }
-            result = value
+            result = projection.applying(to: previous)
         }) { path in
             var request = path
             if path.contains("/delta?") {

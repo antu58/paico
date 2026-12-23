@@ -71,9 +71,11 @@ class DeviceApi(internal val auth: AuthClient) {
     }
     suspend fun list(node: String) = auth.request("/api/v1/transfers?node_id=" + enc(node)).asJsonArray.map { it.asJsonObject.decode<TransferRecord>() }
     suspend fun get(id: String) = auth.request(path(id)).asJsonObject.decode<TransferRecord>()
-    suspend fun create(source: String, target: String, name: String, length: Long, digest: String) =
+    suspend fun create(source: String, target: String, name: String, length: Long, digest: String, chat: Selection? = null) =
         auth.request("/api/v1/transfers", "POST", json("source_node_id" to source, "target_node_id" to target, "file_name" to name,
-            "file_size" to length, "sha256" to digest)).asJsonObject.decode<TransferRecord>()
+            "file_size" to length, "sha256" to digest).apply {
+            if (chat != null) { addProperty("bot_id", chat.bot); addProperty("session_id", chat.conversation) }
+        }).asJsonObject.decode<TransferRecord>()
     suspend fun signal(id: String, signal: JsonObject) { auth.request(path(id) + "/signals", "POST", signal) }
     suspend fun signals(id: String, after: Int) = auth.request(path(id) + "/signals?after=$after").asJsonArray
         .map { it.asJsonObject.decode<TransferSignal>() }.sortedBy { it.seq }

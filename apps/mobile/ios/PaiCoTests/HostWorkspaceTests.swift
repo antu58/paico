@@ -26,7 +26,7 @@ enum HostExample {
         let host: [String: Any] = [
             "node_id": node, "name": "Home Studio", "device_type": kind, "online": online, "host_protocol": 1,
             "host_attached": true, "host_configured": true, "all_agents_disabled": disabled, "host_ready": ready,
-            "host_revision": revision, "owned": true, "capabilities": ["memory_read": canRead, "configure_chat": true],
+            "host_revision": revision, "owned": true, "supports_file_transfer": true, "capabilities": ["memory_read": canRead, "configure_chat": true],
             "agents": [["id": String(repeating: "c", count: 32), "engine": engine, "name": engine, "enabled": !disabled,
                         "ready": ready, "auth_status": "authenticated"] as [String: Any]]
         ]
@@ -322,7 +322,7 @@ extension HostWorkspaceTests {
     func testFrozenHostVectors() async throws {
         let examples = try HostVectors.http()
         let decoder = JSONDecoder()
-        XCTAssertEqual(try decoder.decode([String:HostVectors.HTTP].self, from: HostVectors.data("http")).count, 52)
+        XCTAssertEqual(try decoder.decode([String:HostVectors.HTTP].self, from: HostVectors.data("http")).count, 50)
         let workspace = Sample.connected()
         for key in ["zero","attached","first","offline","disabled","managed","unknown_extension","zero_agents","complete","removed","unchanged"] {
             let data = MockProtocol.json(try XCTUnwrap(examples[key]?["body"]))
@@ -473,10 +473,10 @@ extension HostWorkspaceTests {
         try await apply(Sample.first, ["host_acquisition": true, "node_list_banner": true])
         XCTAssertNil(provider.view(.nodeListBanner))
         try await apply(Sample.first, ["node.list.banner": "true", "host_acquisition": true,
-                                       "node_detail": true, "account_extensions": true, "file_destinations": true])
+                                       "node_detail": true, "account_extensions": true])
         let confirmed = try XCTUnwrap(workspace.current?.onboarding.extensions)
         XCTAssertFalse(confirmed.permits(.nodeListBanner))
-        XCTAssertTrue([HostSlot.acquire, .nodeDetail, .accountExtensions, .fileDestinations].allSatisfy(confirmed.permits))
+        XCTAssertTrue([HostSlot.acquire, .nodeDetail, .accountExtensions].allSatisfy(confirmed.permits))
         XCTAssertNil(provider.view(.nodeListBanner))
         try await apply(Sample.first, grants)
         XCTAssertNil(HostExtensions(workspace: workspace).view(.nodeListBanner))
@@ -620,9 +620,6 @@ extension HostWorkspaceTests {
                         result["sessions"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode([chat]))
                     }
                     return (200, MockProtocol.json(result))
-                case "/api/v1/account/upload-target":
-                    XCTAssertEqual(request.httpMethod, "PATCH")
-                    return (200, MockProtocol.json(try XCTUnwrap(examples["clear_upload"]?["body"])))
                 case "/api/v1/bots/first":
                     XCTAssertEqual(request.httpMethod, "POST")
                     sent += 1
@@ -732,9 +729,6 @@ extension HostWorkspaceTests {
         try await state.saveHostChoice(choice, scope: configuration)
         try await waitFor { hosts.current != nil }
         XCTAssertEqual(lock.withLock { edits }, 1)
-        await state.changeUploadTarget("")
-        XCTAssertNil(state.uploadPreferenceError)
-        XCTAssertEqual(state.workspace.defaultUploadNodeID, "")
         state.setDraftText("Unsent fixture", sessionID: sid)
         let beforeEvent = try XCTUnwrap(hosts.memoryScope(botID: Sample.bot))
         HostStream.send("id: 7\nevent: node.updated\ndata: {\"event_id\":\"7\",\"type\":\"node.updated\",\"user_id\":\"\(uid)\",\"resource_type\":\"node\",\"resource_id\":\"desk-1\",\"occurred_at\":\"2026-12-22T03:00:00Z\",\"payload\":{}}\n\n")

@@ -10,7 +10,6 @@ const permissions = {
   "node.detail":"node_detail",
   "node.list.banner":"node.list.banner",
   "account.extensions":"account_extensions",
-  "file.destinations":"file_destinations",
   "operations.panels":"operations_panels",
 } as const satisfies Record<string,ExtensionKey>;
 type Slot = keyof typeof permissions;

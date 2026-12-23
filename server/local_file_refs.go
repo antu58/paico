@@ -14,6 +14,7 @@ const maxLocalFiles = 10
 // local_files is the historical wire name for device references. The chat
 // message never carries file contents, regardless of the source client.
 type localFileRef struct {
+	Source      string `json:"source,omitempty"`
 	NodeID      string `json:"node_id,omitempty"`
 	DeviceName  string `json:"device_name"`
 	Name        string `json:"name"`
@@ -31,6 +32,7 @@ func parseLocalFiles(i input) []localFileRef {
 	seen := make(map[[2]string]bool, len(refs))
 	out := refs[:0]
 	for _, ref := range refs {
+		ref.Source = "" // Provenance comes only from Core receipts.
 		// Device IDs use the device registration namespace, which also includes
 		// existing desktop-* IDs and is not limited to hex-only resource IDs.
 		require(ref.NodeID == "" || validNode.MatchString(ref.NodeID) && !strings.HasPrefix(ref.NodeID, "browser-"), 400, "invalid local file device ID")

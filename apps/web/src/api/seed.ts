@@ -157,7 +157,6 @@ function directedMessages(lang: "zh" | "en", status: "queued" | "sent"): Message
   ];
 }
 export const previewSeed = (lang: "zh" | "en" = "zh"): PreviewWorkspace => ({
-  default_upload_node_id: null,
   account: {
     user_id: "user-owner",
     name: developerName(lang),
@@ -175,7 +174,7 @@ export const previewSeed = (lang: "zh" | "en" = "zh"): PreviewWorkspace => ({
   schedule_limits: defaultScheduleLimits,
   bots: [
     {
-      bot_id: "bot-orange",
+      bot_id: "bot-orange", host_node_id:"node-mac",
       kind: "member",role_type:"developer",
       name: developerName(lang),
       summary:"负责技术方案、功能开发与代码质量",
@@ -196,7 +195,7 @@ export const previewSeed = (lang: "zh" | "en" = "zh"): PreviewWorkspace => ({
       ],
     },
     {
-      bot_id: "bot-research",
+      bot_id: "bot-research", host_node_id:"node-mac",
       kind: "member",role_type:"general",
       name: "研究员",summary:"收集研究资料，分析并总结重要发现",
       avatar: "mascot:data",
@@ -204,9 +203,9 @@ export const previewSeed = (lang: "zh" | "en" = "zh"): PreviewWorkspace => ({
       soul: "# 研究员\n\n严谨地收集资料，清晰总结。",
       skill_ids: ["skill-docs"],
     },
-    {bot_id:"bot-secretary",kind:"secretary",role_type:"secretary",name:"艾拉",summary:"协助安排个人事务、协调派派之间的协作",avatar:ellaAvatarId,color:"teal",soul:"你的个人工作台总入口",skill_ids:[]},
-    {bot_id:"bot-server",kind:"member",role_type:"general",name:"负责人",summary:"负责任务目标、计划、进度与派派协作",avatar:"mascot:product",color:"teal",soul:"协调服务端开发",skill_ids:[]},
-    ...["web","notes"].map(area=>({bot_id:"bot-"+area+"-manager",kind:"member" as const,role_type:"general",name:"负责人",summary:"负责任务目标、计划、进度与派派协作",avatar:"mascot:product",color:"teal",soul:"协调进度",skill_ids:[]})),
+    {bot_id:"bot-secretary",host_node_id:"node-mac",kind:"secretary",role_type:"secretary",name:"艾拉",summary:"协助安排个人事务、协调派派之间的协作",avatar:ellaAvatarId,color:"teal",soul:"你的个人工作台总入口",skill_ids:[]},
+    {bot_id:"bot-server",host_node_id:"node-mac",kind:"member",role_type:"general",name:"负责人",summary:"负责任务目标、计划、进度与派派协作",avatar:"mascot:product",color:"teal",soul:"协调服务端开发",skill_ids:[]},
+    ...["web","notes"].map(area=>({bot_id:"bot-"+area+"-manager",host_node_id:"node-mac",kind:"member" as const,role_type:"general",name:"负责人",summary:"负责任务目标、计划、进度与派派协作",avatar:"mascot:product",color:"teal",soul:"协调进度",skill_ids:[]})),
   ],
   sessions: [
     {

@@ -1,4 +1,4 @@
-const slots = ["host_acquisition","node_detail","node.list.banner","account_extensions","file_destinations","operations_panels"] as const;
+const slots = ["host_acquisition","node_detail","node.list.banner","account_extensions","operations_panels"] as const;
 const capabilities = ["chat","memory_read","worker","manage_cli","probe_agents","configure_agents","configure_chat","working_folders","move"] as const;
 const states = ["ready","host_offline","host_initializing","storage_unavailable","agent_unavailable","model_unavailable","moving"] as const;
 const stages = ["host_required","first_pai_required","complete"] as const;
@@ -139,7 +139,6 @@ export type HostSnapshot = {
   onboarding: ReturnType<typeof onboarding>;
   nodes: ReturnType<typeof node>[];
   bots: ReturnType<typeof bot>[];
-  default_upload_node_id: string | null;
 };
 
 // Only the serial workspace reader may publish a result. A rejected batch
@@ -148,12 +147,9 @@ export function decodeHosts(raw: unknown, previous?: HostSnapshot, delta = false
   const r = row(raw);
   check(r.host_schema_version === 1 && (r.resync_required === undefined || r.resync_required === false));
   const cursor = required(r.cursor);
-  const target = r.default_upload_node_id;
-  const default_upload_node_id = target === undefined && delta ? previous?.default_upload_node_id ?? null :
-    target == null ? null : nodeId(target);
   if (delta) {
     check(previous);
-    if (!forced && !hostDomains.some(k=>Object.hasOwn(r,k))) return {...previous,cursor,default_upload_node_id};
+    if (!forced && !hostDomains.some(k=>Object.hasOwn(r,k))) return {...previous,cursor};
   }
   const nodes = list(r.nodes,node), bots = list(r.bots,bot), o = onboarding(r.onboarding);
   unique(nodes.map(n=>n.node_id)); unique(bots.map(b=>b.id));
@@ -187,5 +183,5 @@ export function decodeHosts(raw: unknown, previous?: HostSnapshot, delta = false
   check(o.first_bot_id ? bots.some(b=>b.id === o.first_bot_id) : !o.first_session_id && !bots.length);
   check(o.stage === (o.first_bot_id ? "complete" : configured.size ? "first_pai_required" : "host_required"));
   check(!o.can_create_first || (!o.first_bot_id && ready.size));
-  return {cursor,onboarding:o,nodes,bots,default_upload_node_id};
+  return {cursor,onboarding:o,nodes,bots};
 }

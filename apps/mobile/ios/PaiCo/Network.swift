@@ -848,7 +848,6 @@ struct Repository {
         var schedules: [ScheduledTask]?
         var schedule_limits: ScheduleLimits?
         var profile: UserProfile?
-        var default_upload_node_id: String?
 
         var isFull: Bool {
             bots != nil && tasks != nil && skills != nil &&
@@ -901,7 +900,6 @@ struct Repository {
             }
             if let schedule_limits { w.scheduleLimits = schedule_limits }
             if let profile { w.profile = profile }
-            if let target = default_upload_node_id, !target.isEmpty { w.defaultUploadNodeID = target }
             w.hideSystemSkills()
             return w
         }
@@ -1097,15 +1095,7 @@ struct Repository {
         let accepted = try JSONDecoder().decode(AcceptedOperation.self, from: response)
         guard accepted.status == "accepted", accepted.bot_id == id else { throw SkiffError.invalidResponse }
     }
-    func updateUploadTarget(_ id: String) async throws -> String {
-        struct Receipt: Decodable { @RequiredField var default_upload_node_id: String? }
-        let target: String? = id.isEmpty ? nil : id
-        let result: Receipt = try await write(Self.base + "/account/upload-target", "PATCH",
-                                              ["node_id": target as Any? ?? NSNull()])
-        guard result.default_upload_node_id == target else { throw SkiffError.invalidResponse }
-        return id
-    }
-    func uploadAttachment(data: Data, filename: String, mime: String, botID: String, sessionID: String, clientUploadID: String = UUID().uuidString) async throws -> Attachment {
+    func uploadAttachment(data: Data, filename: String, mime: String, botID: String, sessionID: String, hostID: String, clientUploadID: String = UUID().uuidString) async throws -> Attachment {
         guard !sessionID.isEmpty, !clientUploadID.isEmpty, clientUploadID.utf8.count <= 128 else { throw SkiffError.invalidInput }
         guard !data.isEmpty, data.count <= 20 * 1024 * 1024 else { throw SkiffError.http(413, "ATTACHMENT_TOO_LARGE") }
         let boundary = "Skiff-" + UUID().uuidString
@@ -1113,7 +1103,7 @@ struct Repository {
             .replacingOccurrences(of: "\"", with: "\\\"")
         var body = Data()
         func append(_ value: String) { body.append(Data(value.utf8)) }
-        for (key, value) in [("bot_id", botID), ("session_id", sessionID), ("client_upload_id", clientUploadID)] {
+        for (key, value) in [("bot_id", botID), ("session_id", sessionID), ("target_node_id", hostID), ("client_upload_id", clientUploadID)] {
             append("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(key)\"\r\n\r\n\(value)\r\n")
         }
         append("--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"\(cleanName)\"\r\nContent-Type: \(mime)\r\n\r\n")

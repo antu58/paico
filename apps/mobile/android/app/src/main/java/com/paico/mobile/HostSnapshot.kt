@@ -76,7 +76,7 @@ internal data class HostPai(
 
 internal data class HostSnapshot(
     val cursor: String, val onboarding: HostOnboarding, val nodes: Map<String, HostNode>,
-    val bots: Map<String, HostPai>, val defaultUploadNodeId: String?
+    val bots: Map<String, HostPai>
 ) {
     val firstTargets get() = onboarding.readyHostNodeIds.filter { nodes[it]?.firstReady == true }
 
@@ -191,11 +191,8 @@ internal fun JsonObject.hostPai(): HostPai {
 internal fun JsonObject.hostSnapshot(previous: HostSnapshot?, forceDomains: Boolean, delta: Boolean): HostSnapshot {
     require(number("host_schema_version") == 1L && (!has("resync_required") || !flag("resync_required")))
     val cursor = text("cursor")
-    val target = if (has("default_upload_node_id")) nullable("default_upload_node_id")
-        else previous?.defaultUploadNodeId.takeIf { delta }
-    require(target == null || validHostNodeId(target))
     if (delta && !forceDomains && !has("nodes") && !has("bots") && !has("onboarding"))
-        return requireNotNull(previous).copy(cursor = cursor, defaultUploadNodeId = target)
+        return requireNotNull(previous).copy(cursor = cursor)
     val setup = requireNotNull(obj("onboarding")).onboarding()
     val nodes = array("nodes").map { it.asJsonObject.hostNode() }.unique { it.id }
     val bots = array("bots").map {
@@ -229,7 +226,7 @@ internal fun JsonObject.hostSnapshot(previous: HostSnapshot?, forceDomains: Bool
         previous?.bots?.get(bot.id)?.let { require(bot.epoch > it.epoch || bot.epoch == it.epoch && bot.hostId == it.hostId) }
     }
     nodes.values.forEach { node -> node.botIds?.forEach { require(bots[it]?.hostId == node.id) } }
-    return HostSnapshot(cursor, setup, nodes, bots, target)
+    return HostSnapshot(cursor, setup, nodes, bots)
 }
 
 internal data class MemoryLease(
