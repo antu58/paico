@@ -84,6 +84,7 @@ export interface DesktopBridge {
   folderPermissionCheck?(id: string): Promise<FolderPermissionsResult>;
   folderPermissionsAuthorizeAll?(): Promise<FolderPermissionsResult>;
   openSystemPrivacySettings?(target: SystemPrivacyTarget): Promise<void>;
+  updateUI?(locale?: "zh" | "en", release?: string): Promise<void>;
   updateState?(): Promise<UpdateState>;
   setBetaUpdates?(enabled: boolean): Promise<void>;
   installUpdate?(id: string): Promise<void>;

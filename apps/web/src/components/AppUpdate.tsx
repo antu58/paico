@@ -5,6 +5,12 @@ import { desktop } from "../desktop";
 import { useToast } from "./Toast";
 import { WindowBar } from "./WindowControls";
 
+function useUpdateUI(locale?: "zh" | "en", release?: string) {
+  useEffect(() => {
+    if (locale || release) void desktop?.updateUI?.(locale, release).catch(() => {});
+  }, [locale, release]);
+}
+
 export function useAppUpdate(open?: (value: boolean) => void) {
   const [state, setState] = useState<UpdateState>();
   useEffect(() => {
@@ -18,6 +24,7 @@ export function useAppUpdate(open?: (value: boolean) => void) {
     void desktop.updateState().then(value => { if (initial) setState(value); }).catch(() => {});
     return () => { initial = false; unsubscribe(); };
   }, [open]);
+  useUpdateUI(undefined, open ? state?.release?.id : undefined);
   return state;
 }
 
@@ -25,6 +32,7 @@ const UpdateContext = createContext<UpdateState | undefined>(undefined);
 
 export function UpdateGate({zh, children}: {zh: boolean; children: ReactNode}) {
   const state = useAppUpdate();
+  useUpdateUI(zh ? "zh" : "en");
   if (state?.required || state?.release?.forced) return <main className="login-screen" style={{padding:0}}>
     <WindowBar bridge={desktop} lang={zh ? "zh" : "en"}/>
     <div className="login-main" style={{paddingInline:16}}>
@@ -58,6 +66,7 @@ export function BetaUpdatesSetting({zh}: {zh: boolean}) {
 
 export function UpdateCard({state, zh}: {state: UpdateState; zh: boolean}) {
   const {release, beta, status, progress, error} = state;
+  useUpdateUI(undefined, release?.id);
   const {show} = useToast();
   const required = state.required || release?.forced;
   const origin = state.origin;

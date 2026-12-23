@@ -1,6 +1,6 @@
 // Real main + sandboxed preload, a local HTTP token endpoint and synthetic
 // account data. Never use the regular profile or real credentials.
-const { app, net, powerMonitor } = require("electron");
+const { app, dialog, net, powerMonitor, shell } = require("electron");
 const assert = require("node:assert/strict");
 const { writeFileSync } = require("node:fs");
 const { join } = require("node:path");
@@ -23,8 +23,14 @@ async function check(window) {
   const invoke = (method, ...args) => execute(`window.skiffDesktop.${method}(${args.map(arg => JSON.stringify(arg)).join(",")})`);
   if (["darwin", "win32"].includes(process.platform)) {
     assert.equal(checks, 1, "checks before login without a renderer subscription");
+    const fallback = Promise.withResolvers();
+    let prompt;
+    dialog.showMessageBox = async options => { prompt = options; return {response:1}; };
+    shell.openExternal = async url => fallback.resolve(url);
     assert.equal(await execute('fetch("/api/obsolete").then(r => r.status)'), 426);
     assert.equal((await invoke("updateState")).required, true);
+    assert.equal(await fallback.promise, process.env.SKIFF_GATEWAY_URL + "/download");
+    assert.equal(prompt.buttons.length, 2, "minimum-version gate has no Later button");
   }
   assert.equal(await invoke("accountAuthToken"), null);
   assert.deepEqual(await invoke("authState"),{status:"signed_out",session:null});

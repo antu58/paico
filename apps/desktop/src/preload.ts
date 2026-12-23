@@ -59,6 +59,7 @@ contextBridge.exposeInMainWorld("skiffDesktop", {
   folderPermissionCheck: (id: string): Promise<FolderPermissionsResult> => ipcRenderer.invoke("skiff:folder-permission-check", id),
   folderPermissionsAuthorizeAll: (): Promise<FolderPermissionsResult> => ipcRenderer.invoke("skiff:folder-permissions-authorize-all"),
   openSystemPrivacySettings: (target: SystemPrivacyTarget): Promise<void> => ipcRenderer.invoke("skiff:open-system-privacy-settings", target),
+  updateUI: (locale?: string, release?: string) => ipcRenderer.invoke("skiff:update-ui", locale, release),
   updateState: (): Promise<UpdateState> => ipcRenderer.invoke("skiff:update-state"),
   setBetaUpdates: (enabled: boolean) => ipcRenderer.invoke("skiff:update-beta", enabled),
   installUpdate: (id: string) => ipcRenderer.invoke("skiff:update-install", id),

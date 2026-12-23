@@ -1,5 +1,6 @@
 import { runnerProfile } from "./runner-profile";
 import { AppUpdater } from "./app-updater";
+import { NativeUpdates } from "./native-updates";
 import { updateHealthy } from "./app-install";
 import { NodeUpdate } from "./node-update";
 import type { UpdateState } from "../../web/src/update-state";
@@ -9,6 +10,7 @@ import {
   BrowserWindow,
   Tray,
   Menu,
+  MenuItem,
   dialog,
   ipcMain,
   nativeImage,
@@ -84,6 +86,8 @@ function createTrayIcon(theme: TitleBarTheme) {
 }
 let connection: ServerSettings;
 let powerSave: PowerSaveManager | undefined;
+let nativeUpdates: NativeUpdates | undefined;
+let menuLocale: string | undefined;
 let authWindow: BrowserWindow | null = null;
 let authStore:AuthSessionStore;
 let wakeRecoveryPending=false;
@@ -673,10 +677,18 @@ function installIpc() {
   handle("skiff:view-idle",()=>!locked&&!suspended&&window&&!window.isDestroyed()&&window.isVisible()&&window.isFocused()&&!window.isMinimized()
     ?powerMonitor.getSystemIdleTime()*1000:60000);
   if (process.platform === "darwin" || process.platform === "win32") {
-    const publish = (state: UpdateState, open = false) => {
+    const publish = (state: UpdateState) => {
+      nodeUpdate.publish(state);
+      native.sync();
+      const label = native.menuItem().label;
+      if (label !== menuLabel) {
+        menuLabel = label;
+        refreshMenus();
+      }
       if (state.required) authWindow?.close();
-      if (window && !window.isDestroyed() && new URL(window.webContents.getURL() || "about:blank").origin === trustedOrigin)
-        window.webContents.send("skiff:update-state", state, open);
+      const page = window?.webContents;
+      if (page && !page.isDestroyed() && !page.isCrashed() && new URL(page.getURL() || "about:blank").origin === trustedOrigin)
+        page.send("skiff:update-state", state);
     };
     let activeUpdateNotice: Notification | undefined;
     app.once("quit", () => {
@@ -690,28 +702,35 @@ function installIpc() {
       arch: process.arch, current: desktopBuild,
       target: { packaged: app.isPackaged, exe: process.execPath, userData: app.getPath("userData"), bundleId: loadBuildConfig(app.isPackaged).apple_bundle_id },
       request: (url, options) => desktopSession().fetch(url, options),
-      publish: state => { nodeUpdate.publish(state); publish(state); },
-      notify: (release, beta) => {
-        if (!Notification.isSupported()) return false;
-        const zh = /^zh(?:[-_]|$)/i.test(systemLocale());
-        const title = (zh ? "发现新版本 " + release.label : "Version " + release.label + " available")
-          + (beta ? zh ? " · 测试版" : " · Beta" : "");
+      publish,
+      notify: release => {
+        if (updater.state.required || !Notification.isSupported()) return false;
+        const title = native.releaseTitle(release.label);
         activeUpdateNotice?.close();
-        const note = new Notification({ title, body: release.notes || localizedAppName(systemLocale()) });
+        const note = new Notification({ title, body: release.notes || localizedAppName(nativeLocale()) });
         activeUpdateNotice = note;
         const clear = () => { if (activeUpdateNotice === note) activeUpdateNotice = undefined; };
         note.once("close", clear);
         note.once("failed", clear);
         note.once("click", () => {
           clear();
-          showWindow();
-          publish(updater.state, true);
+          void native.show(updater.state.release?.id !== release.id);
         });
         note.show();
         return true;
       },
       quit: () => app.quit(),
     });
+    const native = nativeUpdates = new NativeUpdates(updater, nativeLocale, desktopBuild.version, { dialog, shell });
+    let menuLabel = native.menuItem().label;
+    handle("skiff:update-ui", (locale, release) => {
+      if ((locale === "zh" || locale === "en") && locale !== menuLocale) {
+        menuLocale = locale;
+        refreshMenus();
+      }
+      if (typeof release === "string" && release === updater.state.release?.id)
+        native.rendererPresented(release);
+    }, false, true);
     for (const client of [desktopSession(), session.fromPartition(storagePolicy.ssoPartition)]) {
       client.webRequest.onResponseStarted(({ statusCode, url }) => {
         if (statusCode !== 426) return;
@@ -811,7 +830,16 @@ async function createWindow() {
       created.hide();
     }
   });
+  const unavailable = () => {
+    if (!quitting && window === created) nativeUpdates?.rendererPresented();
+  };
+  created.webContents.on("did-start-navigation", details => {
+    if (details.isMainFrame && !details.isSameDocument) unavailable();
+  });
+  created.webContents.on("render-process-gone", unavailable);
+  created.on("unresponsive", unavailable);
   created.once("closed", () => {
+    unavailable();
     if (window === created) window = null;
   });
   await created.loadURL(url);
@@ -834,6 +862,7 @@ function ensureWindow() {
 }
 let quitReady = false;
 const systemLocale = () => app.getPreferredSystemLanguages()[0] || app.getLocale();
+const nativeLocale = () => menuLocale || systemLocale();
 function localizeMenu(menu: Menu, locale: string) {
   for (const item of menu.items) {
     item.label = nativeMenuLabel(locale, item.role, item.label);
@@ -841,9 +870,28 @@ function localizeMenu(menu: Menu, locale: string) {
   }
   return menu;
 }
+function refreshMenus() {
+  const locale = nativeLocale();
+  const name = localizedAppName(locale);
+  if (process.platform === "darwin" && nativeUpdates) {
+    // Keep Electron's native roles and shortcuts, including About and Services.
+    app.setName(name);
+    const menu = Menu.buildFromTemplate([
+      { role: "appMenu", label: name },
+      { role: "fileMenu" },
+      { role: "editMenu" },
+      { role: "viewMenu" },
+      { role: "windowMenu" },
+    ]);
+    menu.items[0].submenu!.insert(1, new MenuItem(nativeUpdates.menuItem()));
+    Menu.setApplicationMenu(localizeMenu(menu, locale));
+  }
+  tray?.setToolTip(name);
+  refreshTrayMenu();
+}
 function refreshTrayMenu() {
   if (!tray || tray.isDestroyed() || !powerSave) return;
-  const locale = systemLocale();
+  const locale = nativeLocale();
   const labels = trayLabels(locale);
   tray.setContextMenu(
     Menu.buildFromTemplate(trayMenuTemplate(locale,
@@ -853,6 +901,7 @@ function refreshTrayMenu() {
       }),
       showWindow,
       () => app.quit(),
+      nativeUpdates?.menuItem(),
     )),
   );
 }
@@ -908,17 +957,10 @@ if (!primaryInstance) {
         if (authWindow && !authWindow.isDestroyed())
           authWindow.setBackgroundColor(windowBackgroundColor(systemTheme === "dark"));
       });
-      if (process.platform === "darwin") {
-        // Electron's default menu was created with the pre-ready storage name.
-        const menu = Menu.buildFromTemplate([
-          { role: "appMenu", label: name },
-          { role: "fileMenu" },
-          { role: "editMenu" },
-          { role: "viewMenu" },
-          { role: "windowMenu" },
-        ]);
-        Menu.setApplicationMenu(localizeMenu(menu, locale));
-      } else {
+      if (process.platform === "win32") {
+        app.setAppUserModelId("com.paico.app");
+        Menu.setApplicationMenu(null);
+      } else if (process.platform !== "darwin") {
         const menu = Menu.getApplicationMenu();
         if (menu) Menu.setApplicationMenu(localizeMenu(menu, locale));
       }
@@ -962,13 +1004,18 @@ if (!primaryInstance) {
       });
       powerMonitor.on("resume",recoverAuthOnWake);
       powerMonitor.on("unlock-screen",recoverAuthOnWake);
-      installIpc();
-      await ensureWindow();
       tray = new Tray(createTrayIcon(appIcon.getTheme()));
-      tray.setToolTip(name);
-      refreshTrayMenu();
       tray.on("click", showWindow);
-      updateHealthy(false);
+      installIpc();
+      refreshMenus();
+      // A broken page must not tear down the native recovery path or acknowledge a bad install.
+      try {
+        await ensureWindow();
+        updateHealthy(false);
+      } catch (error) {
+        if (!nativeUpdates) throw error;
+        console.error("Could not load PaiCo", error);
+      }
     })
     .catch((error) => {
       dialog.showErrorBox(/^zh(?:[-_]|$)/i.test(systemLocale()) ? "派派协作启动失败" : "Could not start PaiCo", String(error));

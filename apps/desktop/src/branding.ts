@@ -18,7 +18,7 @@ export function desktopProfile(appData: string, override?: string) {
   return { path, storageName: path === skiff ? "Skiff" : legacyName };
 }
 
-const isChinese = (locale: string) => /^zh(?:[-_]|$)/i.test(locale);
+export const isChinese = (locale: string) => /^zh(?:[-_]|$)/i.test(locale);
 
 export function localizedAppName(locale: string) {
   return isChinese(locale) ? "派派协作" : "PaiCo";
@@ -34,11 +34,12 @@ export function trayLabels(locale: string) {
   };
 }
 
-export function trayMenuTemplate(locale: string, power: MenuItemConstructorOptions, open: () => void, quit: () => void): MenuItemConstructorOptions[] {
+export function trayMenuTemplate(locale: string, power: MenuItemConstructorOptions, open: () => void, quit: () => void, update?: MenuItemConstructorOptions): MenuItemConstructorOptions[] {
   const labels = trayLabels(locale);
   return [
     { label: labels.open, click: open },
     power,
+    ...(update ? [update] : []),
     { type: "separator" },
     { label: labels.quit, click: quit },
   ];

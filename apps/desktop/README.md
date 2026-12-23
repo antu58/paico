@@ -27,7 +27,8 @@
 
 - 本地和远程更新均只从签名应用内置的 HTTPS 源站取包，检查 SHA-256、版本和签名。主人可从其他设备手动发起，派派发起时须逐次在原卡确认。等待任务与传输空闲后，保留旧版并原位重启。90 秒内未通过启动自检（运行中的节点还须重新注册），自动恢复旧版。
 - macOS 更新包须与已安装应用同团队且签名证书一致。Windows 正式更新包须先用同一发布证书签名 PaiCo.exe 和 resources/node-runner.exe，再对整个程序目录生成 SHA-256 文件目录（`New-FileCatalog -CatalogVersion 2.0`），将同证书签名的目录文件放入 `resources/paico.cat` 后压缩。未签名的便携构建不接受原位替换。
-- 启动时和每隔 4 小时匿名检查版本，不下载更新包。「接收测试版更新」只选择渠道。登录页、通知中心和「设置 → 关于」可点「更新并重启」或忽略普通更新。必须更新或安装失败时，可[打开官网下载页](../../docs/okf/services/多端客户端形态.md#登录前更新)。
+- 启动时和每隔 4 小时匿名检查版本，不下载更新包。「接收测试版更新」只选择渠道。登录页、通知中心和「设置 → 关于」可点「更新并重启」或忽略普通更新。
+- 页面无法打开时，从 macOS 应用菜单或 macOS / Windows 托盘选择「检查更新…」。点击系统更新通知也会打开原生更新框。强制更新仍须手动确认；检查或安装失败可重试或[前往官网下载](../../docs/okf/services/多端客户端形态.md#登录前更新)。
 
 - 新手首聊可选「配置本机」，也可稍后从「设备」继续。安装、更新与登录使用[本机托管工具箱](../../node-runner/README.md#本机托管工具箱)，没有可用智能体时电脑仍可上线。
 - 在实体电脑详情点「智能体」旁的「＋」安装新工具。进度显示在智能体列表，失败后可从「＋」重试。工作文件夹、智能体与第三方工具旁的问号只显示使用说明。
@@ -47,6 +48,8 @@
 
 ```sh
 npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
+# 仅测更新：匿名检查、菜单与原生兜底、HTTP 426、校验和替换回滚
+npm --prefix apps/desktop run build && node --test apps/desktop/test/{app-updater,native-updates,account-agent-ipc}.test.cjs
 # macOS，需 Xcode 26 或更新版本
 npm --prefix apps/desktop run package:mac
 open "apps/desktop/dist-app/派派协作.app"
