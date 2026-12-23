@@ -134,8 +134,8 @@ it("uses the local authenticated toolbox to complete setup without enabling agen
   expect(toolboxStatus).toHaveBeenCalledWith(expect.any(String),desk.node_id);
   expect(list).toHaveBeenCalledOnce();
   expect(button("Add folders")).toBeDefined();
-  await act(async()=>byLabel("Add agent")!.click());
-  await click("Install");
+  await act(async()=>byLabel("Enable agent")!.click());
+  await click("Enable");
   expect(install).toHaveBeenCalledWith(desk.node_id,"codex","install");
   expect(mutate).not.toHaveBeenCalled();
   act(()=>sync.connection(false));
@@ -156,7 +156,7 @@ it("rejects an old scan after revocation and keeps partial capability grants ind
   expect(byLabel("Manage agents")).toBeNull();
   expect(document.querySelector(".working-folders")).toBeNull();
   expect(document.querySelector(".managed-cli")).toBeNull();
-  expect(button("Install")).toBeUndefined();
+  expect(button("Enable")).toBeUndefined();
   expect(byLabel("Codex")).not.toBeNull();
   expect(document.body.textContent).not.toContain("Claude");
 });

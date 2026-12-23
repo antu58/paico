@@ -44,6 +44,7 @@ import {
   type TaskProjection,
   type SendMessage,
   type SkiffApi,
+  type RunnerStartup,
   type Workspace,
   type WorkspaceSyncOptions,
   type ActiveChatStream,
@@ -62,7 +63,6 @@ import {
   defaultScheduleLimits,
 } from "./models";
 import { desktop, type RunnerState } from "../desktop";
-import type { RunnerNotice } from "./clientErrors";
 import { recentSessions } from "./sessions";
 import { retiredProjectCard, mergeChatReceipt, mergeSessionDelta, mergeMessageChanges } from "./workspaceSync";
 import { parseResourceCard, reconcileResources } from "./messageResources";
@@ -127,9 +127,10 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
   let cache = blank(),
     userId = "",
     subject = "";
-  type RunnerAttempt = {identity:string;userId:string;status:"pending"|"ready"|"failed";removed?:boolean;nodeId?:string};
+  type RunnerAttempt = {identity:string;userId:string;status:RunnerStartup;interrupted?:boolean;removed?:boolean;nodeId?:string};
   let runnerAttempt:RunnerAttempt|undefined;
-  let runnerQueue:Promise<unknown>=Promise.resolve();
+  let runnerQueue=Promise.resolve();
+  const runnerListeners=new Set<()=>void>();
   let cacheIdentity="", cursor="";
   const canvases=new Map<string,ReturnType<typeof coreCanvas>>();
   const canvasDigests=new Map<string,string>();
@@ -227,30 +228,45 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
     runnerQueue=settled;
     return settled;
   }
-  function notifyRunner(detail:RunnerNotice) {
-    globalThis.window?.dispatchEvent?.(new CustomEvent("skiff:runner-notice",{detail}));
+  function currentRunner() {
+    return runnerAttempt && !runnerAttempt.interrupted && accountGeneration===authGeneration() && runnerAttempt.identity===authIdentity() &&
+      runnerAttempt.userId===userId ? runnerAttempt : undefined;
+  }
+  const notifyRunner=()=>runnerListeners.forEach(notify=>notify());
+  // An unanswered IPC must not block retries or a subsequent account's queue.
+  async function runnerIPC(call:()=>Promise<RunnerState>,ms=8000) {
+    let timeout:ReturnType<typeof setTimeout>|undefined;
+    try {
+      return await Promise.race([
+        call(),new Promise<never>((_,reject)=>{timeout=setTimeout(()=>reject(Error("Local device timeout")),ms);}),
+      ]);
+    } finally {clearTimeout(timeout);}
   }
   async function readRunnerStatus() {
-    if(!desktop)return null;
-    let timeout:ReturnType<typeof setTimeout>|undefined;
-    try{
-      return await Promise.race([
-        Promise.resolve().then(()=>desktop?.runnerStatus()).then(value=>value??null).catch(()=>null),
-        new Promise<null>(resolve=>{timeout=setTimeout(()=>resolve(null),5000);}),
-      ]);
-    }finally{clearTimeout(timeout);}
+    const bridge=desktop;
+    if(!bridge)return null;
+    // Only a probe begun after startup can report a subsequent process exit.
+    const attempt=currentRunner();
+    const started=attempt?.status==="ready";
+    const local=await runnerIPC(()=>bridge.runnerStatus(),5000).catch(()=>null);
+    if(started && !attempt.removed && currentRunner()===attempt && local?.running===false && local.node_id===attempt.nodeId){
+      attempt.status="failed";
+      notifyRunner();
+    }
+    return local;
   }
-  function initializeRunner(identity:string,uid:string,status:Promise<RunnerState|null>,retry=false) {
+  function initializeRunner(identity:string,uid:string,status?:Promise<RunnerState|null>,retry=false) {
     const bridge=desktop;
     if(!bridge||!identity||!uid)return Promise.resolve();
-    if(runnerAttempt?.identity===identity&&runnerAttempt.userId===uid&&(!retry||runnerAttempt.status!=="failed"))return Promise.resolve();
+    const previous=currentRunner();
+    if(previous && (!retry||previous.status!=="failed"))return runnerQueue;
     const attempt:RunnerAttempt={identity,userId:uid,status:"pending"};
     runnerAttempt=attempt;
-    const current=()=>runnerAttempt===attempt&&authIdentity()===identity;
-    return queueRunner(async()=>{
+    const current=()=>currentRunner()===attempt;
+    const work=queueRunner(async()=>{
       try {
         if(!current())return;
-        const local=await status;
+        const local=await (status??readRunnerStatus());
         if(!current())return;
         if(!local?.node_id)throw Error("Local device unavailable");
         attempt.nodeId=local.node_id;
@@ -269,36 +285,36 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
         const agents=await request<Row[]>(path("/nodes/"+encodeURIComponent(local.node_id)+"/agents"),"GET",undefined,AbortSignal.timeout(8000));
         if(!current())return;
         const session=getAuth();
-        if(!session)return;
-        await bridge.configureRunner({
+        if(!session)throw Error("Login changed");
+        const configured=await runnerIPC(()=>bridge.configureRunner({
           server:gateway,user_id:uid,token:session.token,agents:agents.filter(a=>Object.hasOwn(deviceEngineNames,a.engine)).map(a=>({kind:a.engine,enabled:a.enabled})),
-        });
+        }));
         if(!current())return;
-        const started=await bridge.startRunner();
+        if(!configured?.configured)throw Error("Local device unavailable");
+        const started=await runnerIPC(()=>bridge.startRunner());
         if(!current())return;
-        if(!started.running)throw Error("Local device unavailable");
+        if(!started?.running)throw Error("Local device unavailable");
         attempt.status="ready";
-        globalThis.window?.dispatchEvent?.(new Event("paico:local-host-ready"));
-        if(retry)notifyRunner({zh:"本机设备已启用",en:"Local device started",failed:false});
+        // Manual retries have their own awaited workspace read.
+        if(!retry)globalThis.window?.dispatchEvent?.(new Event("paico:local-host-ready"));
       } catch {
         if(!current())return;
         attempt.status="failed";
-        notifyRunner({
-          zh:"本机设备启动失败，可在设备中重试。",
-          en:"Could not start the local device. Retry in Devices.",
-          failed:true,
-        });
       }
+      notifyRunner();
     });
+    notifyRunner();
+    return work;
   }
   function stopLocalRunner() {
     const bridge=desktop;
     if(!bridge)return;
-    void queueRunner(async()=>{try{await bridge.stopRunner();}catch{/* Local stop must not block sign-out or workspace rendering. */}});
+    void queueRunner(async()=>{try{await runnerIPC(()=>bridge.stopRunner());}catch{/* Local stop must not block sign-out or workspace rendering. */}});
   }
   function resetLocalRunner() {
     if(runnerAttempt)stopLocalRunner();
     runnerAttempt=undefined;
+    notifyRunner();
   }
   let loading: Promise<unknown> = Promise.resolve();
   function queueLoad(signal?: AbortSignal, options?: WorkspaceSyncOptions): Promise<Workspace> {
@@ -341,7 +357,7 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
     // If registration was interrupted by the outage, permit a fresh attempt
     // on the next successful snapshot. The native queue still serializes it
     // with any outstanding attempt, and the identity guard drops old results.
-    if(runnerAttempt?.status==="pending")runnerAttempt.status="failed";
+    if(runnerAttempt?.status==="pending"){runnerAttempt.interrupted=true;notifyRunner();}
     const identity=authIdentity()||desktopAuthIdentity(),authState=getDesktopAuthState(),session=getAuth();
     const email=authState.email||session?.email||"";
     const account=identity&&cacheIdentity===identity?cache.account:null;
@@ -623,7 +639,7 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
     cursor=typeof snapshot.cursor==="string"?snapshot.cursor:"";
     const recovering=offlineSinceLastLoad;
     offlineSinceLastLoad=false;
-    if(!partial||recovering)void initializeRunner(identity,userId,localStatus??readRunnerStatus(),recovering);
+    if(!partial||recovering)void initializeRunner(identity,userId,localStatus??readRunnerStatus());
     return cache;
   }
   async function reopenProjectTask(taskId:string,summary?:string,version?:number):Promise<Workspace> {
@@ -958,7 +974,19 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
       if(identity!==authIdentity())throw new DOMException("登录身份已切换","AbortError");
       return result.streams||[];
     },
-    retryLocalRunner:()=>initializeRunner(authIdentity(),userId,readRunnerStatus(),true),
+    localRunnerStatus:()=>runnerAttempt?.removed ? undefined : currentRunner()?.status,
+    observeLocalRunner(notify) {
+      runnerListeners.add(notify);
+      return ()=>runnerListeners.delete(notify);
+    },
+    async retryLocalRunner(){
+      const previous=currentRunner();
+      if(!previous)return false;
+      const work=initializeRunner(previous.identity,previous.userId,undefined,true);
+      const attempt=runnerAttempt;
+      await work;
+      return currentRunner()===attempt && attempt?.status==="ready";
+    },
     resourceClient(owner) {
       const identity = cacheIdentity;
       return createResourceClient(base, () => !!identity && identity === authIdentity() &&

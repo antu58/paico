@@ -4258,7 +4258,7 @@ final class NodeQuotaUITests: XCTestCase {
             spare.tap()
             let empty = app.descendants(matching: .any)["skiff-device-agents-empty"].firstMatch
             XCTAssertTrue(empty.waitForExistence(timeout: 8))
-            XCTAssertTrue(empty.label.contains(zh ? "未安装智能体" : "No agents installed"))
+            XCTAssertTrue(empty.label.contains(zh ? "未检测到智能体" : "No agents detected"))
             XCTAssertTrue(empty.label.contains("+"))
             screenshot("Desktop no CLI " + language + "-" + theme)
             app.buttons["skiff-manage-agents"].tap()

@@ -344,7 +344,7 @@ module.exports = async (page, options = {}) => {
       "添加 Agent",
       async () => {
         await section("设备", /MacBook Pro/);
-        await click(btn("添加智能体", detail()));
+        await click(btn("启用智能体", detail()));
       },
     ],
     [

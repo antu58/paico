@@ -33,13 +33,17 @@ async function audit(electron, origin) {
         })));
       await page.screenshot({path:join(output, name+".png"),animations:"disabled",scale:"css"});
     };
+    for (const skip of [false,true]) {
+      await page.setViewportSize({width:skip ? 360 : 960,height:720});
+      await page.goto(origin+"/?scene=desktop"+(skip?"&skip&dark&en":""));
+      await page.getByText("Codex").waitFor();
+      assert.equal(await page.getByText(/跳过|Skip/).count(), Number(skip));
+      await page.getByRole("button",{name:skip?"Enable":"启用",exact:true}).waitFor();
+      assert.doesNotMatch(await page.locator(".host-step").innerText(), /安装|install/i);
+      await shot((electron?"":"chrome-")+(skip ? "optional" : "required"));
+    }
     if (electron) {
-      for (const skip of [false,true]) {
-        await page.goto(origin+"/?scene=desktop"+(skip?"&skip&dark&en":""));
-        await page.getByText("Codex").waitFor();
-        assert.equal(await page.getByText(/跳过|Skip/).count(), Number(skip));
-        await shot(skip ? "optional" : "required");
-      }
+      await page.setViewportSize({width:960,height:720});
       await page.goto(origin+"/?scene=memory&en&dark");
       await page.locator(".pai-memory").waitFor();
       await shot("desktop-memory");
@@ -57,6 +61,12 @@ async function audit(electron, origin) {
       const choices = page.locator(".host-options button");
       await choices.first().waitFor();
       await shot(size+"-guide");
+      if (!wide) {
+        await choices.first().click();
+        await page.getByText(/Enable a chat-capable agent/).waitFor();
+        await shot("phone-computer");
+        await page.keyboard.press("Escape");
+      }
       await choices.nth(wide ? 0 : 1).click();
       await page.locator("dialog footer button").click();
       await page.getByRole("alert").waitFor();

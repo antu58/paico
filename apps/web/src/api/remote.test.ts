@@ -705,13 +705,12 @@ describe("desktop runner boot",()=>{
       onAuthSession:(listener:typeof authSession)=>{authSession=listener;return()=>{};},
       runnerStatus:vi.fn(async()=>runner),
       configureRunner:vi.fn(async()=>runner),
-      startRunner:vi.fn(async()=>({...runner,running:true})),
+      startRunner:vi.fn(async()=>{runner.running=true;return {...runner};}),
       stopRunner:vi.fn(async()=>runner),
     };
     const events=Object.assign(new EventTarget(),{skiffDesktop:bridge});
     vi.stubGlobal("window",events);
     const notices:unknown[]=[];
-    events.addEventListener("skiff:runner-notice",event=>notices.push((event as CustomEvent).detail));
     const mem=new Map<string,string>();
     vi.stubGlobal("sessionStorage",{getItem:(k:string)=>mem.get(k)||null,setItem:(k:string,v:string)=>mem.set(k,v),removeItem:(k:string)=>mem.delete(k)});
     const snapshot={bots:[{id:"bot",name:"Fixture"}],projects:[],groups:[],skills:[],nodes:[{node_id:"desktop",name:"Local",device_type:"desktop",owned:true,online:false}],items:[],workers:[],connectors:[],sessions:[]};
@@ -727,7 +726,9 @@ describe("desktop runner boot",()=>{
     const {initializeDesktopAuth}=await import("./auth");
     await initializeDesktopAuth();
     const {createRemoteApi}=await import("./remote");
-    return {api:createRemoteApi(""),bridge,notices,fetcher,authSession:(value:typeof session|null)=>authSession(value),session,runner};
+    const api=createRemoteApi("");
+    api.observeLocalRunner!(()=>notices.push(api.localRunnerStatus!()));
+    return {api,bridge,notices,fetcher,authSession:(value:typeof session|null)=>authSession(value),session,runner};
   }
   it("returns the workspace while startup is pending, deduplicates loads and sanitizes a rejected IPC",async()=>{
     const {api,bridge,notices,fetcher,runner}=await fixture();
@@ -743,13 +744,13 @@ describe("desktop runner boot",()=>{
     expect(fetcher.mock.calls.filter(([path])=>path==="/api/v1/nodes/register-device")).toHaveLength(1);
     expect(bridge.startRunner).toHaveBeenCalledOnce();
     reject(Error("Error invoking remote method 'skiff:runner-start': Error: 无法扫描本机 Agent"));
-    await vi.waitFor(()=>expect(notices).toEqual([{zh:"本机设备启动失败，可在设备中重试。",en:"Could not start the local device. Retry in Devices.",failed:true}]));
+    await vi.waitFor(()=>expect(notices.slice(-2)).toEqual(["pending","failed"]));
     await api.load();
     expect(bridge.startRunner).toHaveBeenCalledOnce();
     bridge.startRunner.mockResolvedValue({...runner,running:true});
-    await api.retryLocalRunner!();
+    expect(await api.retryLocalRunner!()).toBe(true);
     expect(bridge.startRunner).toHaveBeenCalledTimes(2);
-    expect(notices.at(-1)).toMatchObject({failed:false});
+    expect(notices.slice(-2)).toEqual(["pending","ready"]);
   });
   it("isolates unavailable runner status from a complete workspace",async()=>{
     const {api,bridge,notices}=await fixture();
@@ -757,8 +758,29 @@ describe("desktop runner boot",()=>{
     const loaded=await api.load();
     expect(loaded.account?.user_id).toBe("user");
     expect(loaded.nodes[0].local).toBe(false);
-    await vi.waitFor(()=>expect(notices).toEqual([{zh:"本机设备启动失败，可在设备中重试。",en:"Could not start the local device. Retry in Devices.",failed:true}]));
+    await vi.waitFor(()=>expect(notices.slice(-2)).toEqual(["pending","failed"]));
     expect(bridge.configureRunner).not.toHaveBeenCalled();
+  });
+  it.each(["runnerStatus","configureRunner","startRunner"] as const)("bounds %s and joins retries without replaying a late IPC",async method=>{
+    const {api,bridge,runner,fetcher}=await fixture();
+    let finish!:(value:typeof runner)=>void;
+    bridge[method].mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve;}));
+    vi.useFakeTimers();
+    try {
+      await api.load();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(api.localRunnerStatus!()).toBe("pending");
+      const joined=api.retryLocalRunner!();
+      await vi.advanceTimersByTimeAsync(8001);
+      expect(await joined).toBe(false);
+      expect(api.localRunnerStatus!()).toBe("failed");
+      expect(await Promise.all([api.retryLocalRunner!(),api.retryLocalRunner!()])).toEqual([true,true]);
+      finish({...runner,running:true});
+      await vi.advanceTimersByTimeAsync(0);
+      expect(api.localRunnerStatus!()).toBe("ready");
+      expect(bridge.startRunner).toHaveBeenCalledTimes(method==="startRunner"?2:1);
+      expect(fetcher.mock.calls.filter(([url])=>url.endsWith("register-device"))).toHaveLength(method==="runnerStatus"?1:2);
+    }finally{vi.useRealTimers();}
   });
   it("syncs a local agent toggle to the runner without explicitly starting or stopping it, unlike remote toggles",async()=>{
     const {api,bridge,fetcher}=await fixture();
@@ -818,7 +840,18 @@ describe("desktop runner boot",()=>{
     reject(new TypeError("Failed to fetch"));
     await vi.waitFor(()=>expect(bridge.startRunner).toHaveBeenCalledOnce());
     expect(fetcher.mock.calls.filter(([path])=>path==="/api/v1/nodes/register-device")).toHaveLength(2);
-    expect(notices).toEqual([{zh:"本机设备已启用",en:"Local device started",failed:false}]);
+    expect(notices.filter(Boolean)).toEqual(["pending","pending","ready"]);
+  });
+  it("offers manual recovery if the process exits before it connects",async()=>{
+    const {api,bridge,runner}=await fixture();
+    await api.load();
+    await vi.waitFor(()=>expect(api.localRunnerStatus!()).toBe("ready"));
+    bridge.runnerStatus.mockResolvedValueOnce({...runner,running:false});
+    await api.load();
+    expect(api.localRunnerStatus!()).toBe("failed");
+    expect(bridge.startRunner).toHaveBeenCalledOnce();
+    expect(await api.retryLocalRunner!()).toBe(true);
+    expect(bridge.startRunner).toHaveBeenCalledTimes(2);
   });
   it("stops the registered local runner when a node-only delta removes it, even with slow runner IPC",async()=>{
     const {api,bridge,fetcher}=await fixture();
@@ -859,7 +892,8 @@ describe("desktop runner boot",()=>{
     expect((await api.load()).account).toBeNull();
     reject(Error("Error invoking remote method 'skiff:runner-start': Error: unavailable"));
     await vi.waitFor(()=>expect(bridge.stopRunner).toHaveBeenCalledOnce());
-    expect(notices).toEqual([]);
+    expect(notices.filter(Boolean)).toEqual(["pending"]);
+    expect(api.localRunnerStatus!()).toBeUndefined();
   });
 });
 

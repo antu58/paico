@@ -729,10 +729,10 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
                                                 verticalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterVertically),
                                                 horizontalAlignment = Alignment.CenterHorizontally
                                             ) {
-                                                Text(if (noCLI) model.t("未安装智能体", "No agents installed") else model.t("暂无智能体", "No agents"),
+                                                Text(if (noCLI) model.t("未检测到智能体", "No agents detected") else model.t("暂无智能体", "No agents"),
                                                     style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
                                                 if (n.canManageExternalAgents()) Text(
-                                                    model.t("点按 + 查看可用的命令行工具", "Tap + to view supported CLI tools"),
+                                                    model.t("点按 + 查看支持的智能体", "Tap + to see supported agents"),
                                                     style = MaterialTheme.typography.bodySmall, color = linear.secondary, textAlign = TextAlign.Center
                                                 )
                                             }
@@ -836,9 +836,9 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
                                         Text(label,
                                             style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium), color = linear.ink)
                                         Text(when (state) {
-                                            AgentAvailability.Available -> model.t("已安装 · 可用", "Installed · Available")
+                                            AgentAvailability.Available -> model.t("可用", "Available")
                                             AgentAvailability.Unavailable -> model.t("请先在本机登录", "Sign in on this device first")
-                                            AgentAvailability.NotInstalled -> model.t("未安装", "Not installed")
+                                            AgentAvailability.NotInstalled -> model.t("未检测到", "Not detected")
                                         }, style = MaterialTheme.typography.bodySmall, color = linear.secondary)
                                     }
                                     LinearSwitch(

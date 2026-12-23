@@ -100,7 +100,7 @@ internal fun HostAccessGuide(
                 ) else listOf(
                     t("在电脑上前往派派协作官网下载 Mac 或 Windows 桌面端。", "Download the Mac or Windows desktop app from the PaiCo website."),
                     t("登录同一个派派协作账号。", "Sign in to the same PaiCo account."),
-                    t("从内置工具箱安装支持对话的智能体，并登录你的智能体账号。", "Install a chat-capable agent from the built-in toolbox and sign in to your agent account.")
+                    t("在内置工具箱启用支持对话的智能体，并登录智能体账号。", "Enable a chat-capable agent in the built-in toolbox and sign in to it.")
                 )
                 ProfileCard {
                     steps.forEachIndexed { index, step ->

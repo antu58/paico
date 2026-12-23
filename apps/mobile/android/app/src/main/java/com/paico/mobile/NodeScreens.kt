@@ -387,7 +387,7 @@ internal fun ManagedCLIRow(model: AppModel, node: Node, probe: AgentProbe, login
         "checking" -> model.t("检查中…", "Checking…")
         "unsupported" -> model.t("不支持此系统", "Unsupported platform")
         "network" -> model.t("下载失败，请检查网络", "Download failed. Check your connection.")
-        "integrity" -> model.t("安装包校验失败", "Package verification failed")
+        "integrity" -> model.t("文件校验失败", "File verification failed")
         "auth_check" -> model.t("登录检查失败", "Sign-in check failed")
         "busy" -> model.t("正在使用", "In use")
         "storage" -> model.t("请检查磁盘空间和权限", "Check disk space and permissions")
@@ -395,7 +395,7 @@ internal fun ManagedCLIRow(model: AppModel, node: Node, probe: AgentProbe, login
             probe.status == "update_required" -> model.t("需更新", "Update required")
             probe.ready -> ""
             probe.found -> model.t("需登录", "Sign-in required")
-            else -> model.t("未安装", "Not installed")
+            else -> model.t("未启用", "Not enabled")
         }
         else -> model.t("工具自检失败", "Self-test failed")
     }
@@ -403,7 +403,7 @@ internal fun ManagedCLIRow(model: AppModel, node: Node, probe: AgentProbe, login
         val title = when (progress.action) {
             "uninstall" -> model.t("卸载中", "Uninstalling")
             "update" -> model.t("更新中", "Updating")
-            else -> model.t("安装中", "Installing")
+            else -> model.t("正在启用", "Enabling")
         }
         title + when {
             progress.total > 0 -> " ${progress.bytes * 100 / progress.total}%"
@@ -430,7 +430,7 @@ internal fun ManagedCLIRow(model: AppModel, node: Node, probe: AgentProbe, login
                     modifier = Modifier.testTag("agent-switch-$engine").semantics { contentDescription = name })
                 "login" -> LinearTextButton(login, enabled = enabled && node.canTerminal) { Text(model.t("登录", "Sign in")) }
                 "install" -> if (!probe.found) LinearTextButton({ model.manageCLI(node, engine, "install") }, enabled = enabled) {
-                    Text(model.t("安装", "Install"))
+                    Text(model.t("启用", "Enable"))
                 }
             }
             if (probe.found && !probe.running) Box {

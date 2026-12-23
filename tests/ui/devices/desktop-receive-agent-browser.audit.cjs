@@ -42,7 +42,7 @@ async function launch(){
  assert.equal(await page.evaluate(()=>typeof window.skiffDesktop.probeLocalAgents),"undefined");
  await page.locator("nav[aria-label=主导航]").getByRole("button",{name:"设备",exact:true}).click();
  await page.getByRole("button",{name:/本机.*Desktop/}).click();
- await page.getByRole("button",{name:"添加智能体",exact:true}).click();
+ await page.getByRole("button",{name:"启用智能体",exact:true}).click();
  const dialog=page.getByRole("dialog");
  await dialog.waitFor();
  assert.doesNotMatch(await dialog.innerText(),/扫描|未找到|ZCode|Cursor|Copilot|Kimi/);

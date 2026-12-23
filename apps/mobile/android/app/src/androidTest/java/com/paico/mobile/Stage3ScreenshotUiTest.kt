@@ -107,7 +107,7 @@ class Stage3ScreenshotUiTest {
             compose.onAllNodesWithText("Mac Studio").onFirst().performClick()
             compose.onNodeWithContentDescription(t("管理智能体", "Manage agents")).performScrollTo().performClick()
             compose.onNodeWithText(t("请先在本机登录", "Sign in on this device first")).assertIsDisplayed()
-            compose.onAllNodes(hasText(t("未安装", "Not installed")) and hasAnyAncestor(isDialog()))
+            compose.onAllNodes(hasText(t("未检测到", "Not detected")) and hasAnyAncestor(isDialog()))
                 .onFirst().assertIsDisplayed()
             compose.onNodeWithTag("agent-switch-codex").assertIsEnabled()
             compose.onNodeWithTag("agent-switch-claude").assertIsNotEnabled()

@@ -8,6 +8,7 @@ import type { CanvasClient } from "./api/canvasHost";
 import { CanvasState } from "./api/canvasState";
 import { AllSessions } from "./components/SessionList";
 import * as hostRegistry from "./api/hostMode";
+import onboarding from "../../../packages/protocol/testdata/host-v1/http.json";
 import {fixtureHosts} from "./hostFixture";
 import { api, nodeApi } from "./api";
 import { createPreviewApi, previewStage2 } from "./api/preview";
@@ -539,7 +540,7 @@ describe("desktop cold boot",()=>{
     const runner={running:false,configured:true,node_id:"local-device",name:"Local"};
     const retryAuthRestore=vi.fn(async()=>restored);
     const clearAuthSession=vi.fn(async()=>publish({status:"signed_out",session:null}));
-    const startRunner=vi.fn(async()=>({...runner,running:true}));
+    const startRunner=vi.fn(async()=>{runner.running=true;return {...runner};});
     bridge.desktop={
       isDesktop:true,hostname:"Local",
       serverSettings:async()=>({baseUrl:"http://127.0.0.1:28130",clientId:"desktop",proxyMode:"system",proxyUrl:""}),
@@ -640,6 +641,79 @@ describe("desktop cold boot",()=>{
     expect(host.querySelector('[data-connection-state="online"]')).not.toBeNull();
     expect(subscribe).toHaveBeenCalledTimes(2);
   });
+  it("keeps two rejected registrations distinct from workspace success, then waits for the actual host",async()=>{
+    const {fetcher,startRunner,subscribe}=await fixture("authenticated");
+    subscribe.mockImplementation(async()=>api.hosts!.connection(true));
+    const normal=fetcher.getMockImplementation()!;
+    let posts=0,online=false;
+    const desk={...onboarding.node.body,...onboarding.attached.body.nodes[0],node_id:"local-device",host_bot_ids:[],agents:[],agent_probes:[]};
+    fetcher.mockImplementation(async path=>{
+      if(path.startsWith("/api/v1/workspace?"))return Response.json({...onboarding.attached.body,nodes:[{...desk,online}]});
+      if(path.endsWith("/register-device") && ++posts<=2)return Response.json({code:"HOST_CHANGED"},{status:409});
+      return normal(path);
+    });
+    bridge.desktop!.toolboxStatus=vi.fn(async()=>[{engine:"codex" as const,managed:true,found:false,runnable:false,status:"not_installed" as const}]);
+    await render();
+    const retry=()=>[...host.querySelectorAll("button")].find(b=>b.textContent==="重试启动")!;
+    expect(posts).toBe(1);
+    expect(retry()).toBeTruthy();
+    await act(async()=>{const button=retry();button.click();button.click();});
+    expect(posts).toBe(2);
+    expect(startRunner).not.toHaveBeenCalled();
+    expect(fetcher.mock.calls.filter(([url])=>url.startsWith("/api/v1/workspace?"))).toHaveLength(2);
+    expect(host.textContent).toContain("本机设备启动失败");
+    expect(document.body.textContent).not.toMatch(/再次刷新|在设备中重试|HOST_CHANGED/);
+    await click(retry());
+    expect(posts).toBe(3);
+    expect(startRunner).toHaveBeenCalledOnce();
+    expect(host.textContent).toContain("等待连接");
+    expect(host.querySelector(".managed-cli")).toBeNull();
+    online=true;
+    await click(host.querySelector(".host-refresh button")!);
+    expect(posts).toBe(3);
+    expect(host.querySelector(".managed-cli button")?.textContent).toBe("启用");
+    expect(document.body.textContent).not.toContain("启动失败");
+  });
+  it("reconnects a failed workspace read after a successful retry without starting again",async()=>{
+    const {fetcher,startRunner,subscribe}=await fixture("authenticated");
+    const normal=fetcher.getMockImplementation()!;
+    let posts=0,offline=false;
+    fetcher.mockImplementation(async path=>{
+      if(path.endsWith("/register-device") && ++posts===1)return Response.json({code:"HOST_CHANGED"},{status:409});
+      if(path.startsWith("/api/v1/workspace"))return offline ? Response.json({},{status:503}) : Response.json(onboarding.zero.body);
+      return normal(path);
+    });
+    await render();
+    offline=true;
+    await click(host.querySelector(".host-step .primary")!);
+    expect(startRunner).toHaveBeenCalledOnce();
+    expect(host.textContent).toContain("网络暂不可用");
+    expect(host.textContent).not.toMatch(/启动失败|再次刷新/);
+    offline=false;
+    await click(host.querySelector(".offline-connection button")!);
+    expect(subscribe).toHaveBeenCalledTimes(2);
+    expect(startRunner).toHaveBeenCalledOnce();
+    expect(posts).toBe(2);
+  });
+  it("keeps a granted acquisition slot and follows a ready host even after an early local failure",async()=>{
+    const {fetcher,subscribe}=await fixture("authenticated");
+    bridge.desktop!.runnerStatus=async()=>{throw Error("private");};
+    const normal=fetcher.getMockImplementation()!;
+    fetcher.mockImplementation(async path=>path.startsWith("/api/v1/workspace?") ? Response.json(onboarding.zero.body) : normal(path));
+    subscribe.mockImplementation(async()=>api.hosts!.connection(true));
+    const Entry=()=> <button>Test acquisition</button>;
+    vi.spyOn(hostRegistry,"hostExtensions").mockImplementation(sync=>({sync,registered:{"host.acquire":Entry}}));
+    await render();
+    expect(host.textContent).toContain("重试启动");
+    expect(host.textContent).not.toContain("Test acquisition");
+    const sync=api.hosts!,base=sync.snapshot!;
+    act(()=>sync.begin().publish({...base,onboarding:{...base.onboarding,extensions:{...base.onboarding.extensions,host_acquisition:true}}}));
+    expect(host.textContent).toContain("Test acquisition");
+    expect(host.querySelector(".host-step input")).toBeNull();
+    act(()=>{const batch=sync.begin();batch.publish(batch.decode(onboarding.first.body,false));});
+    expect(host.querySelector(".host-step input")).not.toBeNull();
+    expect(host.textContent).not.toMatch(/Test acquisition|重试启动/);
+  });
   it("loads the main workspace before runner startup completes and displays a friendly failure",async()=>{
     const {startRunner}=await fixture("authenticated");
     let reject!:(reason:Error)=>void;
@@ -652,7 +726,8 @@ describe("desktop cold boot",()=>{
     expect(document.body.textContent).not.toContain("Error invoking remote method");
     expect(document.body.textContent).toContain("本机设备启动失败");
     expect(document.body.textContent).not.toContain("扫描本机");
-    expect(host.querySelector(".host-entry")?.textContent).toContain("刷新状态");
+    expect(host.querySelector(".host-entry")?.textContent).toContain("重试启动");
+    expect(document.querySelector(".toast")).toBeNull();
     expect(host.querySelector(".host-entry")?.textContent).not.toContain("跳过");
   });
 });

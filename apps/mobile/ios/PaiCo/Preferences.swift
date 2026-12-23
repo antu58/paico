@@ -194,7 +194,7 @@ final class Preferences: ObservableObject {
         case "CLI_AUTH_REQUIRED", "云端模型不可用，请选择其他模型或联系管理员":
             text("请在派派所在设备上检查智能体的登录状态。", "Check the agent’s sign-in status on the device hosting this Pai.")
         case "CLI_NOT_FOUND", "云端智能体未安装或无法启动，请切换智能体或联系管理员":
-            text("智能体无法启动，请在设备上检查安装情况。", "The agent couldn’t start. Check its installation on the device.")
+            text("智能体无法启动，请在设备上检查是否已启用。", "The agent couldn’t start. Check that it’s enabled on the device.")
         case "CLI_MODEL_UNAVAILABLE", "当前模型不可用，请在云端模型设置中切换模型":
             text("当前模型不可用，请在派派信息中切换模型。", "This model is unavailable. Choose another model in Pai info.")
         case "CLI_QUOTA_EXHAUSTED", "当前模型额度不足，请切换模型或联系管理员", "当前模型额度不足，请检查账号额度或切换模型":

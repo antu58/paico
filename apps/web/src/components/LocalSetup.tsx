@@ -51,12 +51,12 @@ export function LocalSetup({state, lang, mutate, close}: {
       close={dismiss} closeLabel={t("关闭，稍后再配置","Close setup")}>
       <Section title={t("智能体","Agents")} action={<>
         <AgentHelp lang={lang} local/>
-        {node?.online && rows?.length ? <span className="small muted">{enabled ? t(`已启用 ${enabled} 个`,`${enabled} enabled`) : t("任选一个启用","Enable any one")}</span> : null}
+        {node?.online && rows?.length ? <span className="small muted">{enabled ? t(`已启用 ${enabled} 个`,`${enabled} enabled`) : t("请先启用至少一个智能体","Enable at least one agent")}</span> : null}
       </>}>
         {!node ? <p role="status">{t("本机尚未连接","This computer is not connected yet")}</p> :
           !node.online || state.offline ? <p role="status">{t("本机离线，请在设备中检查连接","This computer is offline. Check its connection in Devices.")}</p> :
           waiting && !rows?.length ? null : !rows || failed && !rows.length ? <p role="status">{t("暂未获取智能体状态","Agent status is unavailable")}</p> :
-          !rows.length ? <p role="status">{t("暂无可用的智能体","No agents available")}</p> :
+          !rows.length ? <p role="status">{t("暂无可启用的智能体","No agents to enable")}</p> :
           rows.map(row => <ManagedCLI key={node.node_id + row.engine} node={node} row={row} lang={lang} disabled={!!state.offline}
             name={row.engine==="custom"?row.engine:deviceEngineNames[row.engine] || row.engine}
             toggle={enabled => mutate({type:"node.agent.enable",node_id:node.node_id,engine:row.engine,enabled})}/>)}

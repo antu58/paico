@@ -4,7 +4,7 @@ import {api} from "../api";
 import {HostAcquisition,useHostAcquisition} from "./useHostAcquisition";
 import {hostExtensions} from "../api/hostMode";
 import type {HostNode} from "../api/hostCommands";
-import type {Workspace} from "../api/models";
+import type {RunnerStartup,Workspace} from "../api/models";
 import type {Lang,ResolvedTheme} from "../preferences";
 import {desktop} from "../desktop";
 import type {Mutate} from "./BotView";
@@ -29,12 +29,14 @@ function Target({nodes,selected,select,lang}:{nodes:HostNode[];selected:string;s
 }
 
 type Props={
+  runner?:RunnerStartup; retryRunner?:()=>Promise<void>; retryingRunner?:boolean;
   state:Workspace; theme:ResolvedTheme;lang:Lang;mutate:Mutate;refresh:RefreshHost;
   navigation:object;requestDevices:()=>void;openDevice:(id:string)=>void;
   open:(bot:string,session:string|null)=>void; children:ReactNode; offlineNotice:ReactNode;
 };
 
-export function HostRoute({state,theme,lang,mutate,refresh,open,children,offlineNotice,navigation,requestDevices,openDevice}:Props) {
+export function HostRoute({state,theme,lang,mutate,refresh,open,children,offlineNotice,navigation,requestDevices,openDevice,
+  runner,retryRunner,retryingRunner}:Props) {
   const hosts=useHostDevices(), sync=api.hosts;
   const setup=hosts?.onboarding;
   const local=desktop && state.nodes.find(n=>n.local && n.owned && n.device_type==="desktop");
@@ -60,10 +62,7 @@ export function HostRoute({state,theme,lang,mutate,refresh,open,children,offline
     {acquisition.waiting && (hasHistory || initial?.stage==="complete") && <button className="secondary acquired-refresh"
       onClick={requestDevices}>{zh?"刷新设备状态":"Refresh device status"}</button>}
   </HostAcquisition.Provider>;
-  const common={theme,lang,refresh:async()=>{
-    if(desktop && !local)await api.retryLocalRunner?.();
-    await refresh();
-  }};
+  const common={theme,lang,refresh};
   useEffect(()=>{
     post(undefined);
     check(false);
@@ -97,7 +96,7 @@ export function HostRoute({state,theme,lang,mutate,refresh,open,children,offline
   const initial=sync?.snapshot?.onboarding;
   const hasHistory=state.bots.length>0 || state.sessions.length>0;
   const optional=here && !here.host_configured && !skipped && setup?.configured_host_node_ids.length;
-  const canSetUp=local && here?.online && here.capabilities.manage_cli && here.capabilities.configure_agents;
+  const canSetUp=local && (!runner || runner==="ready") && here?.online && here.capabilities.manage_cli && here.capabilities.configure_agents;
   const firstLocal=here && setup?.setup_host_node_id===here.node_id;
   const toolbox=canSetUp && (setup?.stage==="host_required" || optional ||
     setup?.stage==="first_pai_required" && firstLocal && !here.host_ready);
@@ -107,6 +106,7 @@ export function HostRoute({state,theme,lang,mutate,refresh,open,children,offline
   useEffect(()=>{
     if(setup && draft && (scope!==draft.scope || setup.stage==="complete"))setDraft(undefined);
   },[setup,scope]);
+  const extensions=sync && hostExtensions(sync);
   const wait=(status:"offline"|"disabled"|"failed"|"attached")=><HostWaiting {...common} status={status}/>;
   let page:ReactNode;
   if (initial?.stage!=="complete" && (checking || posting && (!setup?.can_create_first || posting!==target?.node_id))) {
@@ -115,16 +115,20 @@ export function HostRoute({state,theme,lang,mutate,refresh,open,children,offline
       {!posting && <button className="secondary" onClick={()=>void refresh().catch(()=>{})}>{zh?"刷新状态":"Refresh status"}</button>}
     </section>;
   } else if (toolbox && (!hasHistory || optional)) {
-    page=<DesktopHostSetup {...common} user={account} node={local}
+    page=<DesktopHostSetup {...common} extensions={setup?.stage==="host_required"?extensions:undefined} user={account} node={local}
       skip={optional ? ()=>skip(true) : undefined}
       toggle={async(engine,enabled)=>!!sync?.confirmed && mutate({type:"node.agent.enable",node_id:local.node_id,engine,enabled})}/>;
   } else if (hasHistory || initial?.stage==="complete") {
     return wrap(children);
   } else if (state.offline) page=offlineNotice;
-  else if (!setup) page=wait("failed");
+  else if (desktop && !initial?.can_create_first && (runner==="pending" || runner==="failed" || retryingRunner)) {
+    page=<HostWaiting {...common} status={retryingRunner?"retrying":runner==="failed"?"start_failed":"starting"}
+      retry={retryRunner} extensions={extensions}/>;
+  } else if (!setup) page=wait("failed");
   else if(setup.stage==="host_required") {
-    page=desktop ? wait(local?.online ? "attached":"failed") :
-      <HostGuide {...common} extensions={sync && hostExtensions(sync)}/>;
+    page=desktop ? <HostWaiting {...common} extensions={extensions}
+      status={here?.online?"attached":runner==="ready"?"connecting":"failed"}/> :
+      <HostGuide {...common} extensions={extensions}/>;
   } else if(!setup.can_create_first || !ready.length) {
     const configured=hosts!.nodes.filter(n=>n.host_configured && (!firstLocal || n===here));
     page=wait(!configured.some(n=>n.online)?"offline":configured.some(n=>n.online && n.all_agents_disabled)?"disabled":"attached");
