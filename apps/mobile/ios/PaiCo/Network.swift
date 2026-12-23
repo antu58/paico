@@ -5,6 +5,7 @@ import UIKit
 
 enum ChatRecovery {
     @TaskLocal static var deadline: Date?
+    @TaskLocal static var canvasLookup = false
 }
 
 enum SkiffError: Error, Equatable {
@@ -284,7 +285,7 @@ struct HTTPClient {
     }
     func response(_ path: String, method: String = "GET", body: Data? = nil,
                   contentType: String = "application/json", token: String? = nil,
-                  headers: [String: String] = [:], resourceLimit: Int64? = nil) async throws -> (Data, HTTPURLResponse) {
+                  headers: [String: String] = [:], resourceLimit: Int64? = nil, canvasChat: Bool = false) async throws -> (Data, HTTPURLResponse) {
         guard path.hasPrefix("/"), !path.hasPrefix("//"),
               let url = URL(string: gateway.origin + path) else { throw SkiffError.invalidResponse }
         let models = method == "PATCH" && (url.path.hasPrefix("/api/v1/bots/") || url.path.hasSuffix("/state"))
@@ -294,7 +295,7 @@ struct HTTPClient {
         let release = url.path == "/release/v1/public/apps/paico/check"
         let mcp = pathParts.prefix(3) == ["api", "v1", "mcp-servers"]
         let memory = url.path.hasPrefix("/api/v1/bots/") && url.path.hasSuffix("/memory")
-        let protected = memory || url.path == "/api/v1/bots/first" || deviceTools || models || release || mcp || resourceLimit != nil
+        let protected = canvasChat || ChatRecovery.canvasLookup || memory || url.path == "/api/v1/bots/first" || deviceTools || models || release || mcp || resourceLimit != nil
         if protected {
             if deviceTools && (url.query != nil || url.fragment != nil) { throw SkiffError.invalidResponse }
             req.cachePolicy = .reloadIgnoringLocalCacheData
@@ -348,6 +349,7 @@ struct HTTPClient {
             (data, response) = try await transport.data(for: req)
         }
         guard let http = response as? HTTPURLResponse else { throw SkiffError.invalidResponse }
+        if canvasChat, (200..<300).contains(http.statusCode), http.statusCode != 202 { throw SkiffError.invalidResponse }
         if http.statusCode == 426 { await upgrade.requireUpdate() }
         guard (200..<300).contains(http.statusCode) else {
             struct Failure: Decodable { var error: String?; var error_description: String?; var code: String?; var status: String?; var bots: [NamedRef]?; var execution_route: ExecutionRoute?; var session_id: String?; var message_id: String? }
@@ -401,7 +403,9 @@ struct HTTPClient {
         return (data, http)
     }
     func json(_ path: String, method: String = "POST", fields: [String: Any], token: String? = nil) async throws -> Data {
-        try await request(path, method: method, body: JSONSerialization.data(withJSONObject: fields), token: token)
+        let canvas = path.hasSuffix("/chat") && fields["canvas_states"] != nil
+        let body = try JSONSerialization.data(withJSONObject: fields, options: canvas ? [.withoutEscapingSlashes] : [])
+        return try await response(path, method: method, body: body, token: token, canvasChat: canvas).0
     }
 }
 
@@ -690,6 +694,28 @@ actor AuthService {
         }
     }
 
+    func canvas(_ card: MessageResource, version: Int, edit: CanvasState.Snapshot? = nil) async throws -> Data {
+        guard card.valid(for: card.id), card.versions?.last?.version == version,
+              let item = card.versions?.last, item.canvas != nil else { throw SkiffError.invalidInput }
+        let body = try edit.map { edit -> Data in
+            guard edit.version == version, edit.message_id == card.id, item.canvas?.mode == "isolated" else {
+                throw SkiffError.invalidInput
+            }
+            var fields = try edit.fields()
+            fields.removeValue(forKey: "message_id")
+            fields.removeValue(forKey: "version")
+            return try JSONSerialization.data(withJSONObject: fields, options: [.withoutEscapingSlashes])
+        }
+        return try await authorized(replay: body == nil) { token in
+            try Task.checkCancellation()
+            let (data, reply) = try await http.response(card.path + item.suffix + "/canvas",
+                method: body == nil ? "GET" : "PUT", body: body, token: token,
+                resourceLimit: body == nil ? 6_291_456 : 4096)
+            guard reply.statusCode == 200 else { throw SkiffError.invalidResponse }
+            return data
+        }
+    }
+
     func mcpClient() -> MCPClient {
         let owner = generation
         return { request in
@@ -810,6 +836,7 @@ struct Repository {
         return try JSONDecoder().decode(CodexResetResult.self, from: data)
     }
     struct Snapshot: Decodable {
+        var capabilities: CanvasCapabilities?
         var cursor: String?
         var resync_required: Bool?
         var bots: [Bot]?; var projects: [Project]?; var groups: [GroupRecord]?
@@ -831,6 +858,7 @@ struct Repository {
         func applying(to previous: Workspace) -> Workspace {
             var w = previous
             w.cursor = cursor
+            w.canvasAvailable = capabilities?.canvas == 1
             w.sessionChanges = session_ids.map(Set.init) ?? (sessions == nil ? [] : nil)
             if let bots {
                 w.bots = bots

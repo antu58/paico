@@ -39,6 +39,7 @@ import {
   type Action,
   type Bot,
   type Session,
+  type Message,
   type Attachment,
   type LocalFileRef,
   maxLocalFiles,
@@ -1482,6 +1483,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
                 workspaceRef.current?.account?.user_id!==state?.account?.user_id||!workspaceRef.current?.bots.some(b=>b.bot_id===bot.bot_id&&!b.deleting_at))return;
             lateFirstReceipt=Boolean(draft&&turn.accepted);
             localTurns.accepted(turn,message);
+            if (turn.canvas && !turn.accepted) throw Error("Invalid canvas acknowledgement");
             attachmentDrafts.consume(attachments);
             // A snapshot that began before the receipt must not undo it.
             receiptRevision=++revision.current;
@@ -1540,7 +1542,16 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       const rejected=e instanceof RemoteRequestError&&e.status>=400&&e.status<500&&![408,429,499].includes(e.status);
       try {
         const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(5000)]);
-        const admission=rejected?undefined:{session,key:clientMessageId,quote:reply?.id};
+        if (turn.canvas && rejected && state?.account) {
+          const client=api.canvas?.(state.account.user_id,id);
+          if ([403,404,410].includes(e.status)) client?.dispose?.();
+          else if (e.status===409) client?.refresh?.();
+        }
+        const admission=rejected?undefined:{session,key:clientMessageId,quote:reply?.id,...(turn.canvas?{
+          onCanvasReceipt:(row:Message)=>{
+            if(!controller.signal.aborted && epoch===authEpoch.current)localTurns.accepted(turn,row);
+          }
+        }:{})};
         const refreshed=await (api.sync?.({sessionIds:[id],domains:reply?["projects"]:undefined,signal,admission})??api.load(signal));
         if(turn.accepted||controller.signal.aborted||epoch!==authEpoch.current||workspaceRef.current?.account?.user_id!==state?.account?.user_id)return true;
         localTurns.observe(refreshed.sessions);

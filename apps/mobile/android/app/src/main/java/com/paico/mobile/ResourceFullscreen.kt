@@ -7,6 +7,8 @@ import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
@@ -63,6 +65,13 @@ internal class ImageViewport {
     var scale by mutableFloatStateOf(1f)
     var pan by mutableStateOf(Offset.Zero)
 }
+
+@Composable
+internal fun rememberImageViewport(vararg identity: Any?) = rememberSaveable(*identity,
+    saver = listSaver<ImageViewport, Float>(
+        save = { listOf(it.scale, it.pan.x, it.pan.y) },
+        restore = { ImageViewport().apply { scale = it[0]; pan = Offset(it[1], it[2]) } }
+    )) { ImageViewport() }
 
 @Composable
 internal fun ZoomableImage(image: ImageBitmap, title: String, viewport: ImageViewport) {

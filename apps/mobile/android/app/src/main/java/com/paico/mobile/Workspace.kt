@@ -375,7 +375,7 @@ data class Workspace(val account: Account? = null, val bots: List<Bot> = emptyLi
                      val collaborations: List<BotCollaboration> = emptyList(),
                      val tasks: List<ProjectTask>? = null,
                      val profile: UserProfile? = null,
-                     val defaultUploadNodeId: String = "") {
+                     val defaultUploadNodeId: String = "", val canvasEnabled: Boolean = false) {
     val userSkills get() = skills.filterNot { it.builtin }
     val scheduleSnapshot get() = ScheduleSnapshot(schedules, scheduleLimits)
     val workNodes get() = nodes.filterNot { it.isTemporary }
@@ -870,6 +870,7 @@ internal fun mergeWorkspace(previous: Workspace, snapshot: JsonObject, full: Boo
     }
     val profile = if (snapshot.has("profile")) snapshot.obj("profile")?.let(UserProfile::from) else if (full) null else previous.profile
     return previous.copy(cursor = snapshot.str("cursor").ifBlank { null },
+        canvasEnabled = snapshot.obj("capabilities")?.get("canvas")?.toString() == "1",
         sessionChanges = if (full) null else if (!has("sessions")) emptySet() else if (has("session_ids"))
             snapshot.strings("session_ids").toSet() + snapshot.rows("sessions").map { it.str("id") } else null,
         bots = bots, skills = skills, sessions = sessions,
@@ -900,6 +901,7 @@ class Repository(
     internal suspend fun tokenUsage(days: Int, zone: String? = systemZone()) =
         objectAt("/me/token-usage?days=$days" + (zone?.let { "&tz=${enc(it)}" } ?: "")).decode<TokenUsage>()
     internal val mcp = McpApi(endpoint)
+    internal val canvas = (endpoint as? AuthClient)?.canvasClient()
     internal val resources = (endpoint as? AuthClient)?.resourceClient() ?: endpoint as? ResourceClient
     private suspend fun request(part: String, method: String = "GET", body: JsonObject? = null) =
         retryMobileRead(method, part.startsWith("/sessions/") && part.endsWith("/read"), isForeground) {
@@ -1262,11 +1264,14 @@ class Repository(
         val seen = mutableSetOf<String>()
         repeat(3) {
             val page = objectAt(path + query)
-            page.rows("items").firstOrNull {
+            val items = page.rows("items")
+            if (turn.canvas != null && (items.size != 1 || page.has("session_id") && page.str("session_id") != turn.id)) return null
+            items.firstOrNull {
                 it.str("session_id", turn.id) == turn.id && it.str("id").isNotBlank() &&
                     it.str("role") == "user" && it.str("client_message_id") == turn.key &&
                     it.obj("quote")?.str("message_id") == turn.reply?.id
             }?.let { return it }
+            if (turn.canvas != null) return null
             val cursor = page.str("next_before_cursor")
             if (cursor.isBlank() || !seen.add(cursor)) return null
             query = "message_limit=30&before_cursor=${enc(cursor)}"

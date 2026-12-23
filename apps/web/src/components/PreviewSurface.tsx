@@ -60,6 +60,13 @@ export function PreviewSurface({children, ...props}: SurfaceProps) {
   </div>;
 }
 
+export function ZoomControls({zoom,setZoom,zh}:{zoom:number;setZoom:(n:number)=>void;zh:boolean}) {
+  return <>
+    <button type="button" aria-label={zh ? "缩小" : "Zoom out"} disabled={zoom===1} onClick={()=>setZoom(zoom/2)}><Minus size={16}/></button>
+    <button type="button" aria-label={zh ? "放大" : "Zoom in"} disabled={zoom===8} onClick={()=>setZoom(zoom*2)}><Plus size={16}/></button>
+  </>;
+}
+
 // Chat thumbnails open directly in the same full-window viewer. Keep the
 // scale with the owning thumbnail so reopening does not discard user zoom.
 export function ImagePreview({src, title, zh, close, thumbnailOpen}: {
@@ -67,10 +74,7 @@ export function ImagePreview({src, title, zh, close, thumbnailOpen}: {
 }) {
   const [zoom, setZoom] = useState(1);
   if (thumbnailOpen === false) return null;
-  const actions = <>
-    <button type="button" aria-label={zh ? "缩小" : "Zoom out"} disabled={zoom===1} onClick={()=>setZoom(zoom/2)}><Minus size={16}/></button>
-    <button type="button" aria-label={zh ? "放大" : "Zoom in"} disabled={zoom===8} onClick={()=>setZoom(zoom*2)}><Plus size={16}/></button>
-  </>;
+  const actions=<ZoomControls zoom={zoom} setZoom={setZoom} zh={zh}/>;
   const image = <img className="preview-raster" src={src} alt={title} draggable={false}
     style={zoom===1 ? undefined : {width:zoom*100+"%",height:zoom*100+"%"}}
     onDoubleClick={()=>setZoom(zoom===1 ? 2 : 1)}/>;

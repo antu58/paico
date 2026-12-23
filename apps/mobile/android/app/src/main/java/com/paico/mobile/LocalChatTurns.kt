@@ -48,9 +48,9 @@ internal data class LocalSend(
     val bubble = Message("user", text, "local-$key", clientMessageId = key, attachments = attachments,
         localFiles = files, createdAt = createdAt)
 
-    fun matches(row: Conversation) = row.id == id && row.botId == target.bot &&
-        row.messages.any { it.role == "user" && it.clientMessageId == key && it.quote?.message_id == reply?.id &&
-            (canvas == null || canvas.receipts(this, it) != null) }
+    // A broad SSE projection must never settle a frozen edit. Only a 202 or exact lookup may admit it.
+    fun matches(row: Conversation) = canvas == null && row.id == id && row.botId == target.bot &&
+        row.messages.any { it.role == "user" && it.clientMessageId == key && it.quote?.message_id == reply?.id }
 
     fun admit(message: Message?): Boolean {
         val state = canvas ?: return true
@@ -76,9 +76,7 @@ internal data class LocalChatTurns(val rows: List<LocalSend> = emptyList()) {
     }
     fun observe(account: String, sessions: List<Conversation>) =
         copy(rows = rows.filterNot { turn ->
-            turn.account != account || sessions.any { row ->
-                turn.matches(row) && (turn.canvas == null || row.messages.any(turn::admit))
-            }
+            turn.account != account || sessions.any(turn::matches)
         })
     fun begin(turn: LocalSend) = copy(rows = rows + turn)
     fun finish(turn: LocalSend) = copy(rows = rows.filterNot { it === turn })

@@ -73,3 +73,21 @@ dialog.preview-desktop[open] { padding-top: var(--titlebar-height, 42px); }
   object-fit: contain;
 }
 .preview-surface:not([open]) .preview-body:has(.preview-raster) { height: min(40dvh, 280px); }
+.canvas-panel {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-inline: auto;
+  max-width: 720px;
+  padding: 16px;
+  overflow-wrap: anywhere;
+}
+[data-zoomed] > .canvas-panel { max-width: none; }
+.canvas-panel :is(strong, p, label, canvas) { width: 100%; margin: 0; white-space: pre-wrap; }
+.canvas-panel label { display: flex; align-items: center; gap: 10px; min-height: 44px; }
+.canvas-panel input { flex: 1; min-width: 56px; accent-color: var(--composer-send-bg); }
+.canvas-panel output { font-variant-numeric: tabular-nums; min-width: 3ch; }
+.canvas-panel button { min-height: 44px; min-width: 44px; max-width: 100%; padding: 6px 15px; background: var(--bg); border-radius: 8px; }
+.canvas-panel button[aria-pressed=true] { background: var(--composer-send-bg); color: var(--composer-send-fg); }
+.canvas-panel [role=status] { color: var(--danger); font-size: 12px; }

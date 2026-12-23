@@ -124,7 +124,7 @@ internal class HostSync(val account: HostAccount, private val now: () -> Long = 
             }
             "bot.created", "bot.updated", "bot.deleted", "profile.updated", "node.registered",
             "node.updated", "node.deleted", "node.agent.updated" -> invalidate()
-            "session.updated", "message.created", "task.updated", "worker.updated", "question.updated",
+            "canvas.updated", "session.updated", "message.created", "task.updated", "worker.updated", "question.updated",
             "notice.ready", "notice.closed", "notification.created", "notification.updated", "toast",
             "chat.stream.start", "chat.stream.delta", "chat.stream.snapshot", "chat.stream.end",
             "transfer.updated", "transfer.completed", "transfer.failed", "transfer.signal",

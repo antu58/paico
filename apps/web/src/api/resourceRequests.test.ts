@@ -88,3 +88,11 @@ it("discarding a session cancels the result even after the response starts",asyn
   await expect(client.bytes("m",file,AbortSignal.abort())).rejects.toMatchObject({name:"AbortError"});
   expect(request).toHaveBeenCalledTimes(1);
 });
+
+it("checks a canvas original against its authenticated digest even when the length matches",async()=>{
+  const file={version:2,name:"a.html",size_bytes:3,mime_type:"text/html"};
+  const resources=createResourceClient("",()=>true,new Map([["m/2","ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"]]));
+  request.mockResolvedValueOnce(new Response("abc")).mockResolvedValueOnce(new Response("def"));
+  expect(await resources.bytes("m",file,signal)).toEqual(new TextEncoder().encode("abc"));
+  await expect(resources.bytes("m",file,signal)).rejects.toThrow("INTERRUPTED");
+});

@@ -804,11 +804,18 @@ final class ChatReplyTests: XCTestCase {
             if posts.count == 2 {
                 row["canvas_ack"] = [["message_id":"c", "version":2, "edit_id":try XCTUnwrap(edits.first?["edit_id"]), "state_rev":1]]
             }
-            return (200, MockProtocol.json(["session_id":"s", "message":row]))
+            return (202, MockProtocol.json(["session_id":"s", "message":row]))
         }
         let first = await state.deliver(send)
         XCTAssertFalse(first)
         XCTAssertEqual(posts.count, 1)
+        let edit = try XCTUnwrap(host.state.retry(send.id, in: send.scope).first)
+        var projected = send.message
+        projected.id = "u"
+        projected.canvas_ack = [.init(message_id: edit.message_id, version: edit.version, edit_id: edit.edit_id, state_rev: 1)]
+        state.conversations[0].messages.append(projected)
+        state.observeAdmissions(state.conversations)
+        XCTAssertEqual(state.outbox(for: state.conversations[0]).first?.failure, .unconfirmed)
         try host.state.report(host.lease, sequence: 2, visible: true, change: .user, state: Data(#"{"focus":"C"}"#.utf8))
         let second = await state.retrySend(send.id)
         XCTAssertTrue(second)

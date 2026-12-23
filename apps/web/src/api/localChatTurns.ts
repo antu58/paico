@@ -59,7 +59,7 @@ export function useLocalChatTurns(account?:string) {
       if (!turns.size) return;
       for (const session of sessions) for (const m of session.messages) {
         const turn = m.role === "user" && m.client_message_id && turns.get(m.client_message_id);
-        if (turn && turn.bot_id === session.bot_id && turn.session_id === session.session_id && turn.reply?.id===m.quote?.message_id) accepted(turn, m);
+        if (turn && !turn.canvas && turn.bot_id === session.bot_id && turn.session_id === session.session_id && turn.reply?.id===m.quote?.message_id) accepted(turn, m);
       }
     },
     visible(session:Session) {

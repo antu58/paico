@@ -2,9 +2,7 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { canvasSpec, channel, permits, type CanvasClient, type Lease } from "../api/canvasHost";
 import type { Message } from "../api/models";
 import { topDialog } from "./overlays";
-import { PreviewSurface } from "./PreviewSurface";
-
-const active=new Set<string>();
+import { PreviewSurface, ZoomControls } from "./PreviewSurface";
 
 // Keep the original resource as the only fallback. No srcdoc, HTML insertion,
 // ambient window listener or native bridge is exposed to untrusted content.
@@ -13,16 +11,20 @@ export function CanvasResource({message,client,owner,session,zh,children}:{
 }) {
   const spec=client && canvasSpec(message);
   const target=useRef<HTMLDivElement>(null);
+  const [zoom,setZoom]=useState(1);
   const [ready,setReady]=useState(false);
   const [original,setOriginal]=useState(false);
+  const [attempt,retry]=useState(0);
+  const [failed,setFailed]=useState(false);
+  const reload=()=>{setFailed(false);retry(n=>n+1);};
   const identity=JSON.stringify(spec);
   useLayoutEffect(()=>{
     setReady(false);
     const node=target.current;
-    if (!node || !spec || !client?.state.active(owner,session) || original || active.size>=2) return;
+    if (!node || !spec || !client?.state.active(owner,session) || original) return;
     const instance=crypto.randomUUID(), controller=new AbortController();
     const {signal}=controller;
-    active.add(instance);
+
     let lease:Lease|undefined, detach:(()=>void)|undefined;
     const theme=()=>{
       const css=getComputedStyle(document.documentElement);
@@ -33,7 +35,6 @@ export function CanvasResource({message,client,owner,session,zh,children}:{
     const stop=()=>{
       if (signal.aborted) return;
       clearTimeout(timeout);
-      active.delete(instance);
       observer.disconnect();
       controller.abort();
       detach?.();
@@ -41,12 +42,14 @@ export function CanvasResource({message,client,owner,session,zh,children}:{
     };
     const revoke=()=>{
       if (signal.aborted) return;
+      node.closest<HTMLDialogElement>("dialog[open]")?.close();
       client.state.revoke(spec.message_id);
       stop();
       setReady(false);
+      setFailed(true);
     };
     const timeout=setTimeout(revoke,5000);
-    void Promise.resolve().then(()=>client.authorize(spec,instance,signal,revoke)).then(frame=>{
+    const opening=Promise.resolve().then(()=>client.authorize(spec,instance,signal,revoke,reload)).then(frame=>{
       if (signal.aborted) return frame.close();
       lease=frame;
       clearTimeout(timeout);
@@ -67,8 +70,23 @@ export function CanvasResource({message,client,owner,session,zh,children}:{
       frame.present(node,event=>{try { receive(event); } catch { revoke(); }});
       if (!signal.aborted) setReady(true);
     }).catch(revoke);
-    return stop;
-  },[client,owner,session,identity,original]);
+    if (spec.mode==="isolated")client.state.waitForGrant(opening,signal);
+    const offline=()=>revoke();
+    const refresh=()=>{
+      if(document.hidden || !client.state.active(owner,session))return;
+      if(signal.aborted)reload();
+      else client.refresh?.(spec.message_id,spec.version);
+    };
+    window.addEventListener("online",refresh);
+    window.addEventListener("offline",offline);
+    document.addEventListener("visibilitychange",refresh);
+    return ()=>{
+      window.removeEventListener("offline",offline);
+      window.removeEventListener("online",refresh);
+      document.removeEventListener("visibilitychange",refresh);
+      stop();
+    };
+  },[client,owner,session,identity,original,attempt]);
   if (!spec || !client) return children;
   if (original) return <>{children}<button type="button" className="secondary" onClick={()=>setOriginal(false)}>
     {zh?"返回预览":"Back to preview"}
@@ -76,10 +94,16 @@ export function CanvasResource({message,client,owner,session,zh,children}:{
   const title=spec.mode==="snapshot" ? (zh?"网页快照":"Page snapshot") : (zh?"作品":"Artifact");
   return <>
     {!ready && children}
-    <section hidden={!ready} className="message-resource">
-      <PreviewSurface title={title+" · v"+spec.version} zh={zh} actions={
-        <button type="button" onClick={()=>setOriginal(true)}>{zh?"原件":"Original"}</button>}>
-        <div ref={target} style={{minHeight:96,overflow:"auto"}}/>
+    {failed && !ready && <button type="button" className="secondary" onClick={reload}>
+      {zh?"重新载入预览":"Reload preview"}
+    </button>}
+    <section key={identity+attempt+String(failed)} hidden={!ready} className="message-resource">
+      <PreviewSurface title={title+" · v"+spec.version} zh={zh} actions={<>
+        <button type="button" onClick={()=>setOriginal(true)}>{zh?"原件":"Original"}</button>
+        {spec.mode==="images" && <ZoomControls zoom={zoom} setZoom={setZoom} zh={zh}/>}
+      </>}>
+        <div ref={target} data-zoomed={zoom>1||undefined} style={{minHeight:96,overflow:"auto",
+          ...(zoom>1?{width:"min("+720*zoom+"px, "+100*zoom+"%)"}:{})}}/>
       </PreviewSurface>
     </section>
   </>;

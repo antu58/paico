@@ -409,13 +409,43 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     internal var sessionShelf by mutableStateOf(SessionShelf())
         private set
     private var newSessionDrafts by mutableStateOf(NewSessionDrafts())
-    private var installedCanvas by mutableStateOf<CanvasHost?>(null)
-    internal fun installCanvas(host: CanvasHost?) {
-        if (installedCanvas !== host) installedCanvas?.state?.close()
-        installedCanvas = host
+    private val canvases = mutableStateMapOf<String, CanvasHost>()
+    internal var canvasWindow by mutableStateOf<CanvasWindow?>(null)
+    private fun clearCanvases() {
+        canvasWindow = null
+        canvases.values.forEach { it.close() }
+        canvases.clear()
     }
-    internal fun canvasFor(id: String) = installedCanvas?.takeIf {
-        workspace.account?.subject?.isNotBlank() == true && it.state.account == draftAccountScope && it.state.session == id
+
+    internal fun canvasFor(id: String) = canvases[id]?.takeIf { it.current() }
+
+    private fun prepareCanvas() {
+        val id = viewedConversation
+        val repo = repository ?: return
+        val client = repo.canvas ?: return
+        val account = workspace.account ?: return
+        if (!workspace.canvasEnabled || account.user_id.isBlank() || account.subject.isBlank()) {
+            clearCanvases()
+            return
+        }
+        canvases.keys.toList().filter { it != id && !outbox.has(it) }.forEach { canvases.remove(it)?.close() }
+        canvasWindow?.let { window ->
+            val message = book.sessions.find { it.id == window.key.session }?.messages?.find { it.id == window.key.message }
+            val item = message?.resource?.items?.lastOrNull()
+            if ((id.isNotEmpty() && id != window.key.session) || message?.canvasEligible != true ||
+                item?.version != window.key.version || item.canvas == null) canvasWindow = null
+        }
+        if (id.isBlank() || book.sessions.none { it.id == id }) return
+        if (id !in canvases) {
+            val state = CanvasSession(draftAccountScope, id, System::currentTimeMillis)
+            canvases[id] = CanvasHost(viewModelScope, client, account.user_id, state, { key, hash ->
+                if (canvasWindow?.key == key && canvasWindow?.hash != hash) canvasWindow = null
+            }) {
+                repository === repo && workspace.canvasEnabled && workspace.account?.user_id == account.user_id &&
+                    draftAccountScope == state.account && viewedConversation == id && foreground && toolNetworkAvailable &&
+                    client.expires > System.currentTimeMillis()
+            }
+        }
     }
     internal val draftAccountScope get() = "${gateway.canonical}|${workspace.account?.subject.orEmpty()}"
     internal val activeSessionDraft get() = newSessionDrafts.find(selection)
@@ -434,7 +464,8 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         private set
     internal fun localSends(row: Conversation) = outbox.visible(draftAccountScope, row)
     private fun forgetSends(id: String) {
-        if (installedCanvas?.state?.session == id) installCanvas(null)
+        canvases.remove(id)?.close()
+        if (canvasWindow?.key?.session == id) canvasWindow = null
         replyDrafts.remove(id)
         outbox = LocalChatTurns(outbox.rows.filterNot { it.id == id })
     }
@@ -1261,7 +1292,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         projectHistoryRevision = 0L; workspaceActionsInFlight = emptySet(); taskActionsInFlight = emptySet()
         chatJobs.values.toList().forEach { it.cancel() }
         chatJobs.clear()
-        installCanvas(null)
+        clearCanvases()
         outbox = LocalChatTurns()
         chatControlsInFlight = emptySet()
         previewChatEndpoint?.disableLiveChat()
@@ -1358,6 +1389,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                 onConnection = { connected ->
                     if (current()) {
                         hosts?.sync?.connectionReady(connected && toolNetworkAvailable)
+                        if (connected) canvasFor(viewedConversation)?.invalidate()
                         if (!connected || !notificationConnected) clearMemorySaveHints()
                         notificationConnected = connected
                         renewView()
@@ -1369,6 +1401,10 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                             val confirmed = sync.current != null
                             sync.event(event)
                             if (confirmed && sync.current == null) requestWorkspaceSync(refreshNodes = true)
+                        }
+                        if (event?.type == "canvas.updated") {
+                            canvasFor(viewedConversation)?.invalidate(event)
+                            return@subscribe
                         }
                         if (event?.type == "cloud_storage.updated" || event?.type == "token_usage.updated") return@subscribe
                         if (event == null) clearMemorySaveHints()
@@ -1569,7 +1605,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             attachmentPickerTarget = null
             newSessionDrafts = NewSessionDrafts()
             realTextDrafts = emptyMap(); replyDrafts.clear()
-            installCanvas(null)
+            clearCanvases()
             textRevisions.clear(); outbox = LocalChatTurns()
             lastEditedHistory.clear()
             attachmentShellByBot.clear()
@@ -1606,6 +1642,8 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             if (liveChatStreams.entries[session.id]?.ended == false) session.copy(status = "running") else session
         })
         if (book != nextBook) book = nextBook
+        prepareCanvas()
+        for (session in projectedSessions) canvases[session.id]?.reconcile(session.messages)
         updateSessionShelf(sessionShelf.reconcile(book.sessions))
         newSessionDrafts = newSessionDrafts.retain(draftAccountScope, next.bots.map { it.id }.toSet())
         projectedSessions.filter { it.deletingAt.isNotEmpty() }.forEach { forgetSends(it.id) }
@@ -1849,7 +1887,9 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             memorySaveTracker.clearSession(viewedConversation)
             invalidateChatUpload()
         }
+        if (foreground && id.isEmpty()) canvasWindow = null
         viewedConversation = id
+        prepareCanvas()
         renewView()
         pendingConversationView = id.isNotBlank()
         loadViewedConversation()
@@ -2865,6 +2905,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         val message = reply.obj("message")?.let(Message::from)
         val projection = reply.obj("session")?.let(Conversation::from)
         check(reply.str("session_id") == id)
+        if (turn.canvas != null) check(reply.obj("message")?.str("session_id", id) == id)
         check(projection == null || projection.id == id && projection.botId == turn.target.bot)
         val current = book.sessions.firstOrNull { it.id == id && it.botId == turn.target.bot }
         if (message == null) {
@@ -2978,6 +3019,10 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             showOperationToast("网络未连接，请联网后重发。", "You’re offline. Reconnect before resending.", error = true)
             return
         }
+        if (turn.canvas != null && (canvasFor(turn.id)?.state !== turn.canvas || turn.canvas.retry(turn) == null)) {
+            showOperationToast("作品已失效，请核对后重新发送。", "Check the updated artifact before sending.", error = true)
+            return
+        }
         if (turn.reply != null && !currentReply(turn.id, turn.reply)) return
         outbox = next
         sessionDraft(turn.target)?.let { newSessionDrafts = newSessionDrafts.put(it.copy(submitting = true)) }
@@ -3019,7 +3064,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             if (uncertain || saved.isNotBlank() || failure?.status == 409 && !hostOffline) {
                 try {
                     kotlinx.coroutines.withTimeout(5_000) {
-                        val hit = if (uncertain && saved.isBlank()) try {
+                        val hit = if (uncertain && (saved.isBlank() || turn.canvas != null)) try {
                             repo.findAdmission(turn)
                         } catch (_: Exception) { currentCoroutineContext().ensureActive(); null } else null
                         if (repository !== repo || !outbox.owns(turn)) return@withTimeout
@@ -3050,6 +3095,12 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                 outbox = outbox.fail(turn, if (hostOffline) LocalSend.Failure.HostOffline else LocalSend.Failure.Unconfirmed)
                 sessionDraft(turn.target)?.let { newSessionDrafts = newSessionDrafts.put(it.copy(submitting = false)) }
                 return@launchChat
+            }
+            if (turn.canvas != null && failure?.status in setOf(403, 404, 409, 410)) {
+                turn.canvas.retry(turn)?.forEach { edit ->
+                    if (failure?.status == 409) turn.canvas.conflict(edit.key) else turn.canvas.revoke(edit.key.message)
+                }
+                canvasFor(turn.id)?.invalidate()
             }
             if (turn.reply == null) rejectSend(turn) else outbox = outbox.finish(turn)
             if (failure?.status == 409) {
@@ -3144,6 +3195,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             repo.retryMessage(sessionId, messageId)
     }
     override fun onCleared() {
+        clearCanvases()
         hosts?.sync?.close()
         deviceTools.detach()
         nodeOperations?.close()

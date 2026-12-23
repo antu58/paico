@@ -29,7 +29,7 @@ struct PreviewZoom {
 struct ResourceViewer: UIViewRepresentable {
     let title: String
     let preview: ResourcePreview?
-    var hosted: UIView? = nil
+    var hosted: MessageResourceControls? = nil
     @Binding var zoom: PreviewZoom
     let close: () -> Void
     @EnvironmentObject private var p: Preferences
@@ -55,6 +55,7 @@ struct ResourceViewer: UIViewRepresentable {
             guard let overlay else { return }
             if overlay.isKeyWindow { previous?.makeKey() }
             overlay.isHidden = true
+            overlay.rootViewController = nil
             self.overlay = nil
         }
     }
@@ -80,7 +81,7 @@ struct ResourceViewer: UIViewRepresentable {
             Group {
                 switch preview {
                 case nil:
-                    if let hosted { CanvasMount(surface: hosted) }
+                    if let hosted { CanvasMount(controls: hosted, overlay: true).padding() }
                 case .image(let image):
                     ZoomedRaster(image: image, zoom: $zoom)
                         .accessibilityLabel(title)

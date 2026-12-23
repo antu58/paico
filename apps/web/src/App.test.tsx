@@ -3685,7 +3685,7 @@ it.each(["isolated","snapshot","denied"])("718 hosts %s in the real conversation
   }
   expect(resources.bytes).not.toHaveBeenCalled();
 });
-it("718 preserves the frozen canvas when a chat receipt lacks its state ACK",async()=>{
+it.each(["missing ACK","snapshot only"])("718 preserves the frozen canvas after %s",async scenario=>{
   const workspace=await api.load(), owner=workspace.account!.user_id;
   const session=workspace.sessions.find(s=>s.session_id==="Secretary chat")!, id=session.session_id;
   const state=new CanvasState(owner,id,()=>true,vi.fn(),vi.fn());
@@ -3695,9 +3695,10 @@ it("718 preserves the frozen canvas when a chat receipt lacks its state ACK",asy
   const send=vi.fn<SkiffApi["send"]>(async req=>{
     const snapshots=req.canvas!.payload(owner,id,req.client_message_id!);
     const row={message_id:"confirmed",role:"user" as const,client_message_id:req.client_message_id,
-      content:req.content,created_at:new Date().toISOString(),canvas_ack:send.mock.calls.length===1?[]:
+      content:req.content,created_at:new Date().toISOString(),canvas_ack:scenario==="missing ACK" && send.mock.calls.length===1?[]:
         snapshots.map(s=>({...s,state_rev:1}))};
     session.messages=[row];
+    if (scenario==="snapshot only" && send.mock.calls.length===1) throw Error("Lost receipt");
     req.onAccepted!(row,session);
     return {...workspace};
   });

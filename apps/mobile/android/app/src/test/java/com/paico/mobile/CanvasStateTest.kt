@@ -30,8 +30,13 @@ class CanvasStateTest {
         turn.post(repo)
         assertFalse(posts.single().has("canvas_states"))
         assertTrue(state.open(grant, 1, row(), 3, "{}"))
-        val sent = state.prepare(turn) { assertTrue(change()) }
+        val file = DeviceFileRef("computer", "Computer", "file", "/file", 12)
+        val slots = listOf(AttachmentDraft("a", "a", 1, Attachment("a", "a", "text/plain", 1, "file", ""), false),
+            AttachmentDraft("ref", "file", 12, uploading = false, deviceFile = file))
+        val sent = state.prepare(turn.copy(slots = slots)) { assertTrue(change()) }
         sent.post(repo)
+        assertEquals(listOf("a"), posts.last().strings("attachment_ids"))
+        assertEquals(file, DeviceFileRef.from(posts.last().rows("local_files").single()))
         val edit = posts.last().rows("canvas_states").single()
         assertEquals("A", edit.obj("state")!!.str("focus"))
         val retry = LocalChatTurns().begin(sent).fail(sent).retry(sent.key)!!.second
@@ -45,6 +50,8 @@ class CanvasStateTest {
             add("canvas_ack", gson.toJsonTree(listOf(json("message_id" to "m", "version" to 1,
                 "edit_id" to edit.str("edit_id"), "state_rev" to rev))))
         })
+        val sse = Conversation("session", "bot", messages = listOf(receipt(4)))
+        assertEquals(retry, LocalChatTurns().begin(retry).observe("account", listOf(sse)).rows.single())
         assertFalse(retry.admit(receipt(3)))
         assertTrue(retry.admit(receipt(4)))
         assertFalse(retry.admit(receipt(4)))
@@ -73,6 +80,24 @@ class CanvasStateTest {
         assertFalse(state.accepted(next, listOf(CanvasAck(key, newer.id, 8))))
         assertTrue(state.accepted(next, listOf(CanvasAck(key, newer.id, 7))))
         assertTrue(state.freeze(turn) {}.isEmpty())
+    }
+
+    @Test fun expiredGrantAndLatePutFailureCannotAlterDelivery() {
+        val short = CanvasGrant(key, grant.window, grant.instance, grant.origin, expires = 500)
+        assertTrue(state.open(short, 1, row(), 0, "{}"))
+        assertTrue(change())
+        clock = 301
+        val put = state.due(key)!!
+        assertTrue(state.writing(put))
+        assertEquals(put, state.freeze(turn) {}.single())
+        assertTrue(state.accepted(turn, listOf(CanvasAck(key, put.id, 1))))
+        assertFalse(state.writing(put))
+        assertTrue(change("""{"focus":"B"}"""))
+        state.saved(put, null)
+        clock = 501
+        assertFalse(change())
+        assertTrue(state.freeze(turn) {}.isEmpty())
+        assertNull(state.due(key))
     }
 
     @Test fun staticHasNoState() {
@@ -106,6 +131,7 @@ class CanvasStateTest {
         for (field in listOf("question_card", "task_card", "secret_export_card", "execution_route", "source", "card_status")) {
             assertFalse(field, grant.eligible(1, row().apply { add(field, json()) }))
         }
+        assertFalse(grant.eligible(1, row().apply { addProperty("attachment_count", 1) }))
         for (field in listOf("attachments", "local_files")) {
             assertFalse(field, grant.eligible(1, row().apply { add(field, gson.toJsonTree(listOf(json("name" to "ordinary.html")))) }))
         }
@@ -133,6 +159,28 @@ class CanvasStateTest {
         assertFalse(state.change(key, grant.window, grant.instance, grant.origin, ++seq, true, false, payload))
         assertFalse(state.change(key.copy(account = "other"), grant.window, grant.instance, grant.origin, ++seq, true, true, payload))
         assertFalse(state.change(key, grant.window, grant.instance, grant.origin, 1, true, true, payload))
+        assertTrue(state.freeze(turn) {}.isEmpty())
+    }
+
+    @Test fun onlyThreeRecentEditsOnAnOrdinaryExistingChat() {
+        repeat(5) { index ->
+            val id = "m$index"
+            val scope = key.copy(message = id)
+            val frame = CanvasGrant(scope, Any(), "instance", "isolated")
+            val source = row().apply {
+                addProperty("id", id)
+                obj("resource_card")!!.addProperty("id", id)
+            }
+            assertTrue(state.open(frame, 1, source, 0, "{}"))
+            assertTrue(state.change(scope, frame.window, frame.instance, frame.origin, 1, true, true, """{"x":$index}"""))
+            clock++
+        }
+        for (other in listOf(turn.copy(execute = true), turn.copy(text = ""), turn.copy(reply = ReplyTarget("m", false, false, null)))) {
+            assertTrue(state.freeze(other) { fail() }.isEmpty())
+        }
+        assertEquals(listOf("m4", "m3", "m2"), state.freeze(turn) {}.map { it.key.message })
+        state.discard(turn)
+        clock += 600_000
         assertTrue(state.freeze(turn) {}.isEmpty())
     }
 
@@ -186,9 +234,10 @@ class CanvasStateTest {
         val put = state.due(key)!!
         state.saved(put, CanvasAck(key, put.id, 4))
         assertNull(state.due(key))
+        assertTrue(change("""{"focus":"C"}"""))
         assertFalse(state.receive(key, 5, "{}"))
         assertTrue(state.freeze(turn) {}.isEmpty())
-        assertEquals("""{"focus":"B"}""", state.restore(key))
+        assertEquals("""{"focus":"C"}""", state.restore(key))
         val newer = key.copy(version = 2)
         assertTrue(state.open(CanvasGrant(newer, grant.window, "v2", "isolated"), 1, row(2), 0, "{}"))
         assertNull(state.restore(key))

@@ -21,7 +21,8 @@ afterEach(()=>{vi.useRealTimers();vi.unstubAllGlobals();vi.resetModules();});
 it("only a completed, explicitly marked assistant artifact can request a lease",()=>{
   expect(spec).toEqual({...work,size_bytes:128,mode:"isolated",assets:[]});
   for (const patch of [{status:"streaming"},{interrupted:true},{status:"failed"},{role:"user"},{message_id:"other"},
-    {question_card:{}},{task_card:{}},{secret_export_card:{}},{card_status:"allowed"},{attachments:[{}]},
+    {question_card:{}},{task_card:{}},{secret_export_card:{}},{card_status:"allowed"},{attachments:[{}]},{attachment_count:1},
+    {engine_switch:{}},{created_project_id:"p"},{created_group_id:"g"},{reply_kind:"question"},
     {resource_card:{kind:"transfer"}},{resource_card:{kind:"files"}},{resource_card:null,content:"<html>"}])
     expect(canvasSpec({...message,...patch} as Message)).toBeUndefined();
   const card=fixture.resource_card, last=card.versions[1];
@@ -117,7 +118,7 @@ it("debounces, deduplicates, reopens and detects concurrent edits instead of ove
   const f=(await state.freeze("k"))!;
   expect(f.payload("u","s","k")[0].base_rev).toBe(2);
   state.receive({...saved,state_rev:3,edit_id:"other"});
-  expect(issue).toHaveBeenCalledWith("conflict");
+  expect(issue).toHaveBeenCalledWith("conflict","m");
   expect(()=>f.payload("u","s","k")).toThrow();
 });
 
@@ -193,8 +194,8 @@ it("loses a chat ACK without replay, then posts exactly the original intent on m
     if(url.endsWith("/chat")){
       posts.push(String(init.body));
       if(posts.length===1)throw Error("offline");
-      return Response.json({queued:true,session,message:{id:"answer",role:"user",client_message_id:"stable",
-        canvas_ack:JSON.parse(posts[0]).canvas_states.map(ack)}});
+      return Response.json({queued:true,session,session_id:"s",message_id:"answer",message:{id:"answer",session_id:"s",role:"user",client_message_id:"stable",
+        canvas_ack:JSON.parse(posts[0]).canvas_states.map(ack)}},{status:202});
     }
     throw Error(url);
   });
@@ -232,4 +233,68 @@ it("718 distinguishes PUT from delivery and absorbs a delayed chat echo",async()
   expect(b.accept("b",[ack(second)])).toBe(false);
   expect(issue).not.toHaveBeenCalled();
   expect((await state.freeze("c"))!.payload("u","s","c")[0]).toMatchObject({base_rev:3,state:{focus:"C"}});
+});
+
+it("relays only recent, undelivered saves, once, without creating edits on restore",async()=>{
+  vi.useFakeTimers();
+  const {state,put,restore}=setup();
+  const pending={...saved,edit_id:"remote1",state_rev:2,delivered_rev:1,state:'{"radius":23}',saved_at:Date.now()};
+  state.receive(pending);
+  state.receive({...pending,state_rev:3,edit_id:"remote2",state:'{"radius":17}'});
+  expect(restore).toHaveBeenLastCalledWith('{"radius":17}');
+  await vi.advanceTimersByTimeAsync(500);
+  expect(put).not.toHaveBeenCalled();
+  const batch=(await state.freeze("send"))!;
+  const [edit]=batch.payload("u","s","send");
+  expect(edit).toMatchObject({base_rev:3,edit_id:"remote2",state:{radius:17}});
+  state.receive({...pending,state_rev:3,delivered_rev:3,edit_id:"remote2",state:'{"radius":17}'});
+  expect(batch.accept("send",[{...ack(edit),state_rev:3}])).toBe(true);
+  expect(await state.freeze("again")).toBeUndefined();
+  state.receive({...pending,state_rev:4,edit_id:"remote3",saved_at:Date.now()-600001});
+  expect(await state.freeze("old")).toBeUndefined();
+});
+
+it("caps the batch at three and blocks detached, expired or stale-version retries",async()=>{
+  vi.useFakeTimers();
+  const latest=vi.fn(()=>true);
+  const state=new CanvasState("u","s",()=>true,async s=>ack(s),vi.fn(),latest);
+  const open=(id:string)=>state.open({...work,message_id:id},{...saved,message_id:id,
+    delivered_rev:0,saved_at:Date.now()-Number(id),expires_at:Date.now()+50},async()=>{},vi.fn());
+  open("4");open("1");open("3");const entry=open("2");
+  const f=(await state.freeze("k"))!;
+  expect(f.payload("u","s","k").map(e=>e.message_id)).toEqual(["1","2","3"]);
+  entry.detach();
+  expect(()=>f.payload("u","s","k")).toThrow();
+  open("2");
+  latest.mockReturnValueOnce(false);
+  expect(()=>f.payload("u","s","k")).toThrow();
+  await vi.advanceTimersByTimeAsync(51);
+  expect(()=>f.payload("u","s","k")).toThrow();
+  expect(await state.freeze("new")).toBeUndefined();
+});
+
+it("waits for pending grants before carrying over a saved edit",async()=>{
+  const {state}=setup();
+  const reading=Promise.resolve().then(()=>{
+    state.receive({...saved,edit_id:"another",state_rev:2,delivered_rev:1,state:'{"x":42}',saved_at:Date.now()});
+  });
+  state.waitForGrant(reading,new AbortController().signal);
+  const f=(await state.freeze("relay"))!;
+  expect(f.payload("u","s","relay")[0]).toMatchObject({base_rev:2,edit_id:"another",state:{x:42}});
+});
+
+it("does not send an edit undone before the first save or misclassify a lost PUT echo",async()=>{
+  vi.useFakeTimers();
+  const {state,entry,put,issue}=setup();
+  state.receive({...saved,delivered_rev:1});
+  entry.edit('{"radius":5}');
+  entry.edit(saved.state);
+  expect(await state.freeze("undone")).toBeUndefined();
+  put.mockRejectedValueOnce(Error("OFFLINE"));
+  entry.edit('{"radius":6}');
+  await vi.advanceTimersByTimeAsync(310);
+  const [s]=put.mock.calls[0];
+  state.receive({...ack(s),state:'{"radius":6}',delivered_rev:1,saved_at:Date.now()});
+  expect(issue).not.toHaveBeenCalledWith("conflict","m");
+  expect((await state.freeze("recovered"))!.payload("u","s","recovered")[0]).toMatchObject({edit_id:s.edit_id,base_rev:2});
 });

@@ -292,8 +292,8 @@ internal fun MessageAttachments(model: AppModel, sessionId: String, attachments:
         attachments.forEach { attachment ->
             if (attachment.kind == "image" && attachment.mime_type in setOf("image/png", "image/jpeg", "image/webp", "image/gif")) {
                 val owner = model.workspace.account?.user_id
-                var selected by remember(owner, sessionId, attachment.id) { mutableStateOf(false) }
-                val viewport = remember(owner, sessionId, attachment.id) { ImageViewport() }
+                var selected by rememberSaveable(owner, sessionId, attachment.id) { mutableStateOf(false) }
+                val viewport = rememberImageViewport(owner, sessionId, attachment.id)
                 Surface(
                     shape = LinearTokens.md, color = linear.canvas, tonalElevation = 0.dp,
                     modifier = Modifier.widthIn(max = 220.dp).fillMaxWidth().height(152.dp)

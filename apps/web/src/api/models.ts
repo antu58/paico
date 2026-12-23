@@ -142,6 +142,7 @@ export type Quote = {message_id:string; role?:"user"|"assistant"; content?:strin
 export type ReplyTarget = {id:string; kind:"message"|"question"; version?:number | null};
 export type Message = {
   canvas_ack?: unknown;
+  attachment_count?: number;
   reply_kind?: ReplyTarget["kind"] | null;
   quote?: Quote | null;
   resource_card?: import("./messageResources").ResourceCard;
@@ -475,7 +476,7 @@ export type SendMessage = ({
   delivery?: "queue" | "interrupt" | "enqueue";
   onAccepted?: (message: Message, session: Session) => void;
 };
-export type WorkspaceSyncOptions = { admission?: { session: Session; key: string; quote?: string }; signal?: AbortSignal; domains?: string[]; sessionIds?: string[]; history?: { id: string; before?: string; through?: string } };
+export type WorkspaceSyncOptions = { admission?: { session: Session; key: string; quote?: string; onCanvasReceipt?: (message:Message)=>void }; signal?: AbortSignal; domains?: string[]; sessionIds?: string[]; history?: { id: string; before?: string; through?: string } };
 export type ActiveChatStream = { session_id: string; bot_id: string; turn_id: string; seq: number; text: string };
 export interface SkiffApi extends MemberConnectorApi, DeviceToolsApi {
   readHostMemory?: import("./hostMemory").ReadHostMemory;

@@ -188,7 +188,7 @@ internal suspend fun <T> retryMobileRead(
     }
 }
 
-data class HttpReply(val value: JsonElement)
+data class HttpReply(val value: JsonElement, val status: Int = 200)
 fun interface Transport {
     suspend fun send(path: String, method: String, body: String?, headers: Map<String, String>): HttpReply
 }
@@ -247,6 +247,15 @@ class HttpTransport(private val gateway: Gateway) : Transport {
                 override fun onResponse(call: Call, response: Response) {
                     val result = runCatching {
                         response.use {
+                            if (it.isSuccessful && path.startsWith("/api/v1/message-resources/") && path.endsWith("/canvas")) {
+                                require(it.code == 200)
+                                val source = requireNotNull(it.body).source()
+                                require(!source.request(6L * 1024 * 1024 + 1))
+                                val data = canvasEnvelope(source.readByteArray().decodeToString(throwOnInvalidSequence = true))
+                                if (method == "GET") data.boundCanvasTimes(it.headers.values("Date").singleOrNull(),
+                                    it.sentRequestAtMillis, it.receivedResponseAtMillis)
+                                return@use HttpReply(data)
+                            }
                             val raw = it.body?.string().orEmpty()
                             val value = if (raw.isBlank()) JsonObject() else runCatching { JsonParser.parseString(raw) }.getOrDefault(JsonObject())
                             if (!it.isSuccessful) {
@@ -262,7 +271,7 @@ class HttpTransport(private val gateway: Gateway) : Transport {
                                 val retryAfter = it.header("Retry-After")?.trim()?.toIntOrNull()?.coerceAtLeast(0) ?: 0
                                 throw ApiFailure(it.code, if (value.isJsonObject) value.asJsonObject else JsonObject(), retryAfter, path)
                             }
-                            HttpReply(value)
+                            HttpReply(value, it.code)
                         }
                     }
                     if (continuation.isActive) continuation.resumeWith(result)
@@ -567,6 +576,17 @@ class AuthClient(val gateway: Gateway, private val store: SessionStore, transpor
             }
         } }
     }
+    internal fun canvasClient(): CanvasClient = object : CanvasClient {
+        private val owner = ownerGeneration
+        override val expires get() = if (owner == ownerGeneration) sessions.value?.expiresAt ?: 0L else 0L
+        override suspend fun request(key: CanvasKey, body: JsonObject?): JsonObject {
+            val path = "/api/v1/message-resources/${enc(key.message)}/versions/${key.version}/canvas"
+            val data = apiRequest(path, if (body == null) "GET" else "PUT", body, owner)
+            if (owner != ownerGeneration) throw SessionExpired()
+            return data.asJsonObject
+        }
+    }
+
     internal fun resourceClient(): ResourceClient = object : ResourceClient {
         private val owner = ownerGeneration
 
@@ -645,7 +665,9 @@ class AuthClient(val gateway: Gateway, private val store: SessionStore, transpor
             val headers = mutableMapOf("Authorization" to "Bearer $token", "Content-Type" to "application/json")
             headers.putAll(extra)
             if (sensitive) headers["Cache-Control"] = "no-store"
-            http.send(path, method, body?.toString(), headers).value
+            val reply = http.send(path, method, body?.toString(), headers)
+            if (path.endsWith("/chat") && body?.has("canvas_states") == true) check(reply.status == 202)
+            reply.value
         }
     }
 }

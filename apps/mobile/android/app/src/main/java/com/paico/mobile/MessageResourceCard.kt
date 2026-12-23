@@ -142,7 +142,7 @@ internal fun MessageResourceCard(model: AppModel, session: String, card: Message
                 var original by remember(host, item) { mutableStateOf(false) }
                 val surface = if (host != null && item == card.items.last() && item.canvas != null &&
                     message?.canvasEligible == true && !original && preview == null) {
-                    remember(host, message, item) { host.attach(message, item) }
+                    host.mountedSurface(message, item)
                 } else null
                 FlowRow {
                     if (surface != null) LinearTextButton({ original = true }, tap) {
@@ -161,7 +161,7 @@ internal fun MessageResourceCard(model: AppModel, session: String, card: Message
                 if (surface != null) CanvasPanel(model, surface, item)
                 if (preview == item) key(item) {
                     var full by remember { mutableStateOf(false) }
-                    val viewport = remember { ImageViewport() }
+                    val viewport = rememberImageViewport(session, card.id, item)
                     val image = content.bitmap?.asImageBitmap()
                     val source = content.text.ifEmpty { model.t("空文件", "Empty file") }
                     val blocks = remember(source) { resourceTextBlocks(source) }

@@ -8,7 +8,7 @@ export function canvasJSON(raw: string) {
   function validate(value: unknown, depth: number): boolean {
     if (++nodes > 128) return false;
     if (value === null || typeof value === "boolean") return true;
-    if (typeof value === "string") return bytes(value) <= 512;
+    if (typeof value === "string") return !value.includes("\0") && bytes(value) <= 512;
     if (typeof value === "number") return Math.abs(value) <= Number.MAX_SAFE_INTEGER;
     if (typeof value !== "object" || depth > 6) return false;
     if (Array.isArray(value)) return value.every(item => validate(item, depth+1));
@@ -30,13 +30,14 @@ export function canvasJSON(raw: string) {
 
 export type Work = {message_id:string; version:number};
 export type Snapshot = Work & {base_rev:number; edit_id:string; state:unknown};
-export type Saved = Work & {state_rev:number; edit_id:string; state:string};
+export type Saved = Work & {state_rev:number; edit_id:string; state:string; delivered_rev?:number; saved_at?:number; expires_at?:number};
 type Ack = Omit<Saved,"state">;
 type Edit = {json:string; id:string; at:number; reserved?:string};
 type Entry = {
   work:Work; rev:number; json:string; dirty?:Edit; conflict?:boolean;
   timer?:ReturnType<typeof setTimeout>; saving?:Promise<void>; flush?:()=>Promise<void>;
   restore?:(json:string)=>void;
+  expires?:number; delivered?:number;
   savedId?:string; held?:Map<string,Edit>;
   writing?:Edit; request?:AbortController;
 };
@@ -54,16 +55,25 @@ const matches = (s:Snapshot,a:Ack) => a && same(s,a) && s.edit_id === a.edit_id 
 export class CanvasState {
   private entries = new Map<string,Entry>();
   private closed = false;
+  private opening = new Set<Promise<void>>();
+  waitForGrant(grant:Promise<void>,signal:AbortSignal) {
+    if(signal.aborted || this.closed)return;
+    this.opening.add(grant);
+    const done=()=>{this.opening.delete(grant);signal.removeEventListener("abort",done);};
+    signal.addEventListener("abort",done,{once:true});
+    void grant.then(done,done);
+  }
   constructor(readonly owner:string, readonly session:string,
     private current:()=>boolean,
     private put:(snapshot:Snapshot,signal:AbortSignal)=>Promise<Ack>,
-    private issue:(reason:"conflict"|"offline"|"expired")=>void) {}
+    private issue:(reason:"conflict"|"offline"|"expired",id?:string)=>void,
+    private latest:(work:Work)=>boolean=()=>true) {}
 
   active(owner:string,session:string) {
     return !!owner && !!session && !this.closed && owner===this.owner && session===this.session && this.current();
   }
   private live(e:Entry) {
-    return this.active(this.owner,this.session) && this.entries.get(e.work.message_id) === e;
+    return this.active(this.owner,this.session) && this.entries.get(e.work.message_id) === e && this.latest(e.work) && (!e.expires || Date.now()<e.expires);
   }
   revoke(id:string) {
     const e=this.entries.get(id);
@@ -73,6 +83,7 @@ export class CanvasState {
   }
   close() {
     this.closed=true;
+    this.opening.clear();
     for (const id of this.entries.keys()) this.revoke(id);
   }
   open(work:Work, saved:Saved, flush:()=>Promise<void>, restore:(json:string)=>void) {
@@ -86,6 +97,7 @@ export class CanvasState {
       work:{message_id:work.message_id,version:work.version},rev:saved.state_rev,json,savedId:saved.edit_id
     };
     this.entries.set(work.message_id,entry);
+    entry.expires=saved.expires_at;
     entry.flush=flush;
     entry.restore=undefined;
     this.receive(saved);
@@ -96,36 +108,60 @@ export class CanvasState {
         if (!this.live(entry) || entry.flush!==flush || entry.conflict) return;
         const next=canvasJSON(raw);
         if (next===(entry.dirty?.json ?? entry.json)) return;
-        entry.dirty={json:next,id:crypto.randomUUID(),at:Date.now()};
         clearTimeout(entry.timer);
+        if(next===entry.json && !entry.writing && !entry.held?.size && (entry.delivered??0)===entry.rev) {
+          delete entry.dirty;
+          return;
+        }
+        entry.dirty={json:next,id:crypto.randomUUID(),at:Date.now()};
         entry.timer=setTimeout(()=>void this.save(entry),300);
       },
       detach:()=>{
-        if(entry.flush===flush) { entry.flush=undefined; entry.restore=undefined; }
+        if(entry.flush===flush) {
+          clearTimeout(entry.timer);
+          entry.flush=undefined; entry.restore=undefined;
+          entry.request?.abort();
+        }
       }
     };
   }
   // Called after an authenticated invalidation read, never directly from author messages.
   receive(saved:Saved) {
     const e=this.entries.get(saved.message_id);
-    if (!e || !this.live(e) || !same(e.work,saved) || !revision(saved.state_rev) || saved.state_rev<=e.rev) return;
+    if (!e || !this.live(e) || !same(e.work,saved) || !revision(saved.state_rev) || saved.state_rev<e.rev) return;
+    const json=canvasJSON(saved.state), rev=saved.state_rev;
+    if (saved.expires_at) e.expires=saved.expires_at;
+    const delivered=Math.max(e.delivered??0,saved.delivered_rev??0);
+    if(delivered>rev || (rev===e.rev && (json!==e.json || e.savedId!==saved.edit_id))) return;
+    e.delivered=delivered;
+    if(rev===e.rev) {
+      if (e.dirty?.id===saved.edit_id && delivered===rev && !e.dirty.reserved) delete e.dirty;
+      if (!e.dirty && saved.saved_at && delivered<rev && Date.now()-saved.saved_at<=lifetime)
+        e.dirty={id:saved.edit_id,json,at:saved.saved_at};
+      return;
+    }
     if (saved.edit_id && e.savedId===saved.edit_id) return;
-    const json=canvasJSON(saved.state);
-    const echo=e.writing?.id===saved.edit_id ? e.writing : e.held?.get(saved.edit_id);
-    if (e.dirty && (!echo || echo.json!==json || saved.state_rev!==e.rev+1)) {
+    const echo=e.writing?.id===saved.edit_id ? e.writing :
+      e.dirty?.id===saved.edit_id ? e.dirty : e.held?.get(saved.edit_id);
+    if (e.dirty && e.dirty.id===e.savedId && !e.dirty.reserved) delete e.dirty;
+    if (e.dirty && (!echo || echo.json!==json || rev!==e.rev+1)) {
       e.conflict=true;
       clearTimeout(e.timer);
-      this.issue("conflict");
+      this.issue("conflict",e.work.message_id);
       return;
     }
     e.json=json;
     e.rev=saved.state_rev;
     e.savedId=saved.edit_id;
-    if (!e.dirty) e.restore?.(json);
+    if (!e.dirty) {
+      e.restore?.(json);
+      if (saved.saved_at && delivered<rev && Date.now()-saved.saved_at<=lifetime)
+        e.dirty={id:saved.edit_id,json,at:saved.saved_at};
+    }
   }
   private async save(e:Entry):Promise<void> {
     while (e.saving) await e.saving;
-    if (!this.live(e) || !e.dirty || e.conflict || e.dirty.reserved || e.dirty.json===e.json) return;
+    if (!this.live(e) || !e.flush || !e.dirty || e.conflict || e.dirty.reserved || e.dirty.id===e.savedId) return;
     const s=snapshot(e), json=e.dirty.json;
     e.writing=e.dirty;
     const request=e.request=new AbortController();
@@ -141,30 +177,35 @@ export class CanvasState {
       e.savedId=ack.edit_id;
       e.json=json; // A saved edit still hasn't been included in a conversation.
     }).catch(error=>{
-      if (!this.live(e)) return;
+      if (!this.live(e) || request.signal.aborted) return;
       if (["ACCESS_REVOKED","NOT_FOUND"].includes(error?.message)) return this.revoke(s.message_id);
       if (e.rev>s.base_rev) return;
       if (error?.message==="CONFLICT") e.conflict=true;
-      this.issue(e.conflict?"conflict":"offline");
+      this.issue(e.conflict?"conflict":"offline",e.work.message_id);
     }).finally(()=>{ e.saving=undefined; e.writing=undefined; e.request=undefined; });
     await e.saving;
   }
   async freeze(key:string):Promise<FrozenCanvas|undefined> {
     if (!key || !this.active(this.owner,this.session)) throw Error("INVALID_SCOPE");
-    const entries=[...this.entries.values()];
+    let entries:Entry[]=[];
+    const drain=async()=>{
+      if(this.opening.size)await Promise.all(this.opening);
+      entries=[...this.entries.values()].filter(e=>e.flush && this.live(e));
+      await Promise.all(entries.map(async e=>{await e.flush?.();await e.saving;}));
+    };
     let timer:ReturnType<typeof setTimeout>|undefined;
     try {
       await Promise.race([
-        Promise.all(entries.map(async e=>{ await e.flush?.(); await e.saving; })),
+        drain(),
         new Promise<never>((_,reject)=>{timer=setTimeout(()=>reject(Error("INTERRUPTED")),1500);})
       ]);
     } finally { clearTimeout(timer); }
     if (!this.active(this.owner,this.session)) throw Error("ACCESS_REVOKED");
     if (entries.some(e=>!this.live(e) && e.dirty)) throw Error("ACCESS_REVOKED");
-    const chosen=entries.filter(e=>e.dirty && !e.dirty.reserved)
+    const chosen=entries.filter(e=>e.dirty && !e.dirty.reserved && Date.now()-e.dirty.at<=lifetime)
       .sort((a,b)=>b.dirty!.at-a.dirty!.at).slice(0,3);
     if (!chosen.length) return;
-    const fresh=(e:Entry,at:number)=>this.live(e) && !e.conflict && Date.now()>=at && Date.now()-at<=lifetime;
+    const fresh=(e:Entry,at:number)=>this.live(e) && !!e.flush && !e.conflict && Date.now()>=at && Date.now()-at<=lifetime;
     const edits=chosen.map(e=>e.dirty!);
     if (chosen.some((e,i)=>!fresh(e,edits[i].at))) {
       this.issue(chosen.some(e=>e.conflict)?"conflict":"expired");
@@ -195,6 +236,7 @@ export class CanvasState {
         chosen.forEach((e,i)=>{
           const a=ack.find(a=>matches(frozen[i],a));
           if (e.rev<a.state_rev) { e.rev=a.state_rev; e.json=edits[i].json; e.savedId=a.edit_id; }
+          e.delivered=Math.max(e.delivered??0,a.state_rev);
           if (e.dirty===edits[i]) delete e.dirty;
         });
         release();

@@ -1,5 +1,7 @@
 import Foundation
 
+struct CanvasCapabilities: Decodable { let canvas: Int? }
+
 struct CanvasMarker: Codable, Equatable {
     let schema: Int
     let kind, mode: String
@@ -8,6 +10,10 @@ struct CanvasMarker: Codable, Equatable {
 }
 
 extension KeyedDecodingContainer {
+    func decodeIfPresent(_ type: CanvasCapabilities.Type, forKey key: Key) -> CanvasCapabilities? {
+        try? decode(type, forKey: key)
+    }
+
     func decodeIfPresent(_ type: [CanvasState.Ack].Type, forKey key: Key) -> [CanvasState.Ack]? {
         guard let acks = try? decode(type, forKey: key), (1...3).contains(acks.count) else { return nil }
         return acks
@@ -23,8 +29,10 @@ extension ChatMessage {
     var canvasCandidate: MessageResource.Item? {
         guard status == "sent", interrupted != true, task_card == nil, secret_export_card == nil,
               question_card == nil, execution_route == nil, source == nil, card_status == nil,
-              attachments?.isEmpty != false, local_files?.isEmpty != false,
-              let card = resource, card.kind == .artifact, let item = card.versions?.last,
+              engine_switch == nil, !replyQuestion, created_project_id == nil, created_group_id == nil,
+              (attachment_count ?? 0) == 0, attachments?.isEmpty != false, local_files?.isEmpty != false,
+              let card = resource, card.kind == .artifact, let versions = card.versions, versions.count <= 50,
+              let item = versions.last, let version = item.version, (1...50).contains(version),
               item.mime_type == "text/html", item.name.wholeMatch(of: #/(?i).+\.html?/#) != nil,
               (1...65536).contains(item.size_bytes), let marker = item.canvas, marker.schema == 1, marker.complete,
               marker.assets.count <= 4, Set(marker.assets).count == marker.assets.count,
@@ -75,7 +83,7 @@ extension ChatMessage {
     }
     enum Change { case user, restore, sensitive }
     private struct Edit {
-        let id = UUID().uuidString
+        var id = UUID().uuidString
         let at: Date
         let state: Data
         var held: String?
@@ -85,6 +93,8 @@ extension ChatMessage {
         var rev: Int
         var saved: Data
         var savedID: String?
+        var delivered = 0
+        var expires = Date.distantFuture
         var writing: Snapshot?
         var dirty: Edit?
         var sequence = 0
@@ -119,14 +129,14 @@ extension ChatMessage {
         self.issue = issue
     }
 
-    static func json(_ bytes: Data) throws -> Data {
-        guard bytes.count <= 4096, String(data: bytes, encoding: .utf8) != nil,
+    nonisolated static func json(_ bytes: Data) throws -> Data {
+        guard bytes.count <= 4096, CanvasDocument.uniqueKeys(bytes), String(data: bytes, encoding: .utf8) != nil,
               let root = try JSONSerialization.jsonObject(with: bytes) as? [String: Any] else { throw Issue.invalid }
         var nodes = 0
         func valid(_ value: Any, _ depth: Int) -> Bool {
             nodes += 1
             guard nodes <= 128 else { return false }
-            if let s = value as? String { return s.utf8.count <= 512 }
+            if let s = value as? String { return s.utf8.count <= 512 && !s.utf8.contains(0) }
             if let n = value as? NSNumber { return abs(n.doubleValue) <= Double(maxSafe) }
             if value is NSNull { return true }
             guard depth <= 6 else { return false }
@@ -144,6 +154,12 @@ extension ChatMessage {
         return canonical
     }
 
+    var pendingLeases: [String: Lease] {
+        entries.compactMapValues { $0.dirty == nil ? nil : $0.lease }
+    }
+
+    func conflicted(_ message: String) -> Bool { entries[message]?.conflict == true }
+
     func revoke(_ message: String) {
         let entry = entries.removeValue(forKey: message)
         entry?.timer?.cancel()
@@ -157,9 +173,10 @@ extension ChatMessage {
     }
 
     // GET after authorization or SSE invalidation. Returned data is for passive restoration.
-    func open(_ lease: Lease, rev: Int, editID: String?, state: Data) throws -> Data {
+    func open(_ lease: Lease, rev: Int, editID: String?, state: Data, delivered: Int = 0,
+              savedAt: Date? = nil, expires: Date = .distantFuture) throws -> Data {
         guard current(), !scope.account.isEmpty, !scope.session.isEmpty, !lease.origin.isEmpty, !lease.message.isEmpty, lease.version > 0,
-              (0...Self.maxSafe).contains(rev) else { throw Issue.revoked }
+              (0...Self.maxSafe).contains(rev), (0...rev).contains(delivered), expires > .now else { throw Issue.revoked }
         let saved = try Self.json(state)
         if let prior = entries[lease.message] {
             guard prior.lease.version <= lease.version else { throw Issue.conflict }
@@ -174,15 +191,27 @@ extension ChatMessage {
                 $0.message_id == lease.message && $0.version == lease.version && $0.edit_id == editID &&
                     $0.state == saved && $0.base_rev + 1 == rev && !$0.alreadySaved
             }
-            if e.dirty != nil, e.writing.map(ours) != true,
+            if let dirty = e.dirty, dirty.id != e.savedID, !(dirty.id == editID && dirty.state == saved),
+               e.writing.map(ours) != true,
                !frozen.values.contains(where: { $0.contains { ours($0.0) } }) {
                 e.conflict = true
                 e.timer?.cancel()
                 throw Issue.conflict
             }
+            // A frozen request keeps its own bytes. A newer remote save supersedes its preview.
+            if e.dirty?.id == e.savedID { e.dirty = nil }
             e.rev = rev
             e.savedID = editID
             e.saved = saved
+        }
+        e.expires = expires
+        if e.rev == rev, e.savedID == editID {
+            e.delivered = max(e.delivered, delivered)
+            if e.delivered >= rev {
+                if e.dirty?.id == editID && e.dirty?.held == nil { e.dirty = nil }
+            } else if let savedAt, let editID, e.dirty == nil, (-600...0).contains(savedAt.timeIntervalSinceNow) {
+                e.dirty = Edit(id: editID, at: savedAt, state: saved)
+            }
         }
         entries[lease.message] = e
         return e.dirty?.state ?? e.saved
@@ -190,7 +219,7 @@ extension ChatMessage {
 
     // Source, visibility and gesture provenance come from the host, never from author JSON.
     func report(_ lease: Lease, sequence: Int, visible: Bool, change: Change, state: Data) throws {
-        guard current(), visible, let e = entries[lease.message], e.lease == lease,
+        guard current(), visible, let e = entries[lease.message], e.lease == lease, e.expires > .now,
               sequence > e.sequence, !e.conflict else { throw Issue.revoked }
         e.sequence = sequence
         if e.started.timeIntervalSinceNow <= -1 { e.started = Date(); e.count = 0 }
@@ -244,7 +273,10 @@ extension ChatMessage {
         guard current(), owner == scope, !key.isEmpty, frozen[key] == nil else { throw Issue.revoked }
         try drain()
         guard current(), frozen[key] == nil else { throw Issue.revoked }
-        let chosen = entries.values.filter { $0.dirty != nil && $0.dirty?.held == nil }
+        let chosen = entries.values.filter { e in
+            guard let edit = e.dirty else { return false }
+            return edit.held == nil && e.expires > .now && (-600...0).contains(edit.at.timeIntervalSinceNow)
+        }
             .sorted { $0.dirty!.at > $1.dirty!.at }.prefix(3)
         let batch = try chosen.map { e in
             guard !e.conflict else { throw Issue.conflict }
@@ -259,14 +291,18 @@ extension ChatMessage {
 
     func retry(_ key: String, in owner: Scope) throws -> [Snapshot] {
         guard current(), owner == scope, let batch = frozen[key],
-              batch.allSatisfy({ entries[$0.0.message_id]?.conflict == false && (-600...0).contains($0.1.timeIntervalSinceNow) })
+              batch.allSatisfy({ entries[$0.0.message_id]?.conflict == false &&
+                  (entries[$0.0.message_id]?.expires ?? .distantPast) > .now && (-600...0).contains($0.1.timeIntervalSinceNow) })
         else { throw Issue.expired }
         return batch.map(\.0)
     }
 
     func release(_ key: String) {
         frozen[key] = nil
-        for e in entries.values where e.dirty?.held == key { e.dirty?.held = nil }
+        for e in entries.values where e.dirty?.held == key {
+            if e.dirty?.id == e.savedID, e.delivered >= e.rev { e.dirty = nil }
+            else { e.dirty?.held = nil }
+        }
     }
 
     func matches(_ key: String, in owner: Scope, receipts: [Ack]) -> Bool {
@@ -279,6 +315,7 @@ extension ChatMessage {
         for (snap, _) in batch {
             guard let e = entries[snap.message_id], let ack = receipts.first(where: snap.matches) else { continue }
             if ack.state_rev > e.rev { e.rev = ack.state_rev; e.savedID = ack.edit_id; e.saved = snap.state }
+            e.delivered = max(e.delivered, ack.state_rev)
             if e.dirty?.id == snap.edit_id { e.dirty = nil }
         }
         release(key)

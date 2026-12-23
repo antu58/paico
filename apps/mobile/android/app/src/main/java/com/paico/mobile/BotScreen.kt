@@ -890,6 +890,7 @@ private fun Chat(
                 }
             }
         }
+        CanvasOverlay(model, conversation)
         CompositionLocalProvider(LocalMessageDay provides messageDay(model.foreground)) {
             ChatComposer(model, conversation, drafts, history) {
                 searchTarget?.let(model::consumeSearchMessageTarget)

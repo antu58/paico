@@ -41,7 +41,7 @@ import org.junit.Test
  * fullArtifact (wide) — verify the last text at 64 KiB in full.png.
  * retryMove (phone) — retry excludes success, new rev needs confirmation, partial.png, confirm.png, running.png.
  * switchVersion (phone) — v2 then v1, fullscreen plain text and return in version-full.png, version.png.
- * canvasArtifact / canvasSnapshot — verify the same hosted native view survives fullscreen and Back.
+ * CanvasCoreUiTest — use the isolated live Core to exercise native surface and Back.
  * fullscreenRoundTrip (wide) — double tap, Back, retained zoom and no second read, zoom.png, zoom-closed.png.
  * For the two actions below, use a fresh TestMessageResourcePreview and its RESOURCE_SNAPSHOT.
  * Set PORT to that local fixture port. No user tokens or cookies are forwarded.
@@ -116,58 +116,6 @@ class MessageResourceUiTest {
         compose.runOnIdle { app.openChat("bot-1", "s-1") }
         compose.waitUntil(10_000) { app.viewedConversation == "s-1" && !app.busy }
         assertTrue(reads.isEmpty())
-    }
-
-    @Test fun canvasArtifact() = hosted("isolated")
-    @Test fun canvasSnapshot() = hosted("snapshot")
-
-    private fun hosted(mode: String) {
-        val marker = json("schema" to 1, "kind" to if (mode == "snapshot") mode else "html",
-            "mode" to mode, "complete" to true, "assets" to emptyList<String>())
-        open("artifact", listOf(ResourceItem("demo.html", 128, "text/html", version = 1, canvas = marker)))
-        lateinit var widget: android.widget.Button
-        lateinit var ledger: CanvasSession
-        var presentations = 0
-        var bound = false
-        compose.runOnIdle {
-            ledger = CanvasSession(model.draftAccountScope, "s-1") { 1L }
-            model.installCanvas(object : CanvasHost {
-                override val state = ledger
-                override fun drain() {}
-                override fun authorize(key: CanvasKey, mode: String, bytes: Long): CanvasSurface {
-                    presentations++
-                    widget = android.widget.Button(compose.activity).apply { text = "A · B"; isEnabled = mode == "isolated" }
-                    return object : CanvasSurface {
-                        override val view = widget
-                        override val grant = CanvasGrant(key, widget, "fixture", "test", mode)
-                        override val revision = 0L
-                        override val initial = """{"focus":"A"}"""
-                        override fun bind(restored: String, report: (Long, Boolean, String) -> Boolean) {
-                            bound = true
-                            widget.text = restored
-                            widget.setOnClickListener { if (report(1, true, """{"focus":"B"}""")) widget.text = "B" }
-                        }
-                        override fun close() { widget.setOnClickListener(null) }
-                    }
-                }
-            })
-        }
-        tag("canvas-expand").performScrollTo().performClick()
-        tag("resource-fullscreen").assertIsDisplayed()
-        compose.runOnIdle {
-            assertTrue(widget.isShown)
-            if (bound) widget.performClick()
-        }
-        androidx.test.espresso.Espresso.pressBack()
-        tag("resource-fullscreen").assertDoesNotExist()
-        compose.runOnIdle {
-            assertTrue(widget.isShown)
-            assertEquals(1, presentations)
-            assertEquals(mode == "isolated", bound)
-            val restored = ledger.restore(CanvasKey(model.draftAccountScope, "s-1", "res", 1))
-            assertEquals(if (bound) """{"focus":"B"}""" else null, restored)
-            assertTrue(reads.isEmpty())
-        }
     }
 
     @Test fun offlineCollapsed() {

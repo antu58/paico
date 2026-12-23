@@ -1621,6 +1621,7 @@ struct ChatMessage: Codable, Identifiable, Equatable {
     var execution_route: ExecutionRoute? = nil
     var created_project_id: String? = nil
     var created_group_id: String? = nil
+    var attachment_count: Int? = nil
     var attachments: [Attachment]? = nil
     var local_files: [DeviceFileRef]? = nil
     var card_status: String? = nil
@@ -2132,6 +2133,7 @@ struct ScheduledTask: Codable, Equatable, Identifiable {
 }
 
 struct Workspace: Equatable {
+    var canvasAvailable = false
     var defaultUploadNodeID = ""
     var account: Account?
     var profile: UserProfile?

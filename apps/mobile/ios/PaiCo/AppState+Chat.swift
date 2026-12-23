@@ -85,6 +85,7 @@ extension AppState {
         var failed: Bool { failure != nil }
 
         var canvas: CanvasState?
+        var pendingHost: CoreCanvasHost?
         var scope: CanvasState.Scope { .init(account: account, session: sessionID) }
 
         @MainActor func matches(_ user: ChatMessage) -> Bool {
@@ -93,7 +94,8 @@ extension AppState {
         }
 
         @MainActor func matches(_ row: Conversation) -> Bool {
-            row.id == sessionID && row.botID == bot.id &&
+            // A workspace projection can contain a canvas ACK, but is not the keyed response.
+            canvas == nil && row.id == sessionID && row.botID == bot.id &&
                 row.messages.contains(where: matches)
         }
     }
@@ -161,7 +163,10 @@ extension AppState {
         if let host = canvasHost, host.state.scope == send.scope, draft == nil, reply == nil,
            !dispatch, agent == nil, hasDraftText(message) {
             do {
-                if try !host.state.reserve(key, in: send.scope, drain: host.drain).isEmpty { send.canvas = host.state }
+                if try !host.state.reserve(key, in: send.scope, drain: host.drain).isEmpty {
+                    send.canvas = host.state
+                    send.pendingHost = host as? CoreCanvasHost
+                }
             } catch {
                 showLocalToast(zh: "作品状态未确认，请重试。", en: "Could not confirm the artifact state. Try again.",
                                resourceType: "session", resourceID: id, error: true)
@@ -223,10 +228,15 @@ extension AppState {
         var seen = Set<String>()
         // Older servers may ignore the key and return a history page.
         for _ in 0..<3 {
-            let page: ItemsPage<RecoveryMessage> = try await repository.get(path + query)
+            let page: ItemsPage<RecoveryMessage> = try await ChatRecovery.$canvasLookup.withValue(send.canvas != nil) {
+                try await repository.get(path + query)
+            }
             guard current(send) else { return nil }
             let matches = page.items.filter {
                 ($0.sessionID ?? send.sessionID) == send.sessionID && !$0.message.id.isEmpty && send.matches($0.message)
+            }
+            if send.canvas != nil {
+                return page.items.count == 1 && matches.count == 1 ? matches[0].message : nil
             }
             if !matches.isEmpty { return matches.count == 1 ? matches[0].message : nil }
             guard let cursor = page.next_before_cursor, !cursor.isEmpty, seen.insert(cursor).inserted else { break }
@@ -239,7 +249,7 @@ extension AppState {
     private func recover(_ send: LocalSend, messageID: String? = nil, uncertain: Bool = false) async {
         let id = send.sessionID
         let result = await ChatRecovery.$deadline.withValue(Date().addingTimeInterval(5)) { () -> (Conversation, ChatMessage)? in
-            if uncertain {
+            if uncertain || send.canvas != nil {
                 do {
                     if let user = try await lookup(send), let row = chatConversation(id) { return (row, user) }
                 } catch { return nil }
@@ -344,6 +354,11 @@ extension AppState {
                     }
                     admitted(send)
                     return
+                }
+                if let host = send.pendingHost, case SkiffError.http(let status, _) = error {
+                    if [403, 404, 410].contains(status) {
+                        for edit in (try? host.state.retry(send.id, in: send.scope)) ?? [] { host.revoke(edit.message_id) }
+                    } else if status == 409 { host.refresh() }
                 }
                 if case SkiffError.http(409, _) = error {
                     await recover(send)

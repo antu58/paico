@@ -160,11 +160,12 @@ struct WorkspaceEvent: Decodable, Equatable {
         var text: String?
         var status: String?
         var message_id: String?
+        var version: Int?
         var changed: Bool?
         var count: Int?
         var runtime_activity: RuntimeActivity?
 
-        enum CodingKeys: String, CodingKey { case task_id, activity_id, operation, source_node_id, target_node_id, status, kind, session_id, bot_id, turn_id, seq, delta, text, message_id, changed, count, node_id, runtime_activity }
+        enum CodingKeys: String, CodingKey { case task_id, activity_id, operation, source_node_id, target_node_id, status, kind, session_id, bot_id, turn_id, seq, delta, text, message_id, version, changed, count, node_id, runtime_activity }
         init(from decoder: Decoder, event: String) throws {
             guard event != "bot.memory.changed" else { return }
             let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -188,6 +189,7 @@ struct WorkspaceEvent: Decodable, Equatable {
             seq = try? c.decodeIfPresent(Int.self, forKey: .seq)
             delta = try? c.decodeIfPresent(String.self, forKey: .delta)
             text = try? c.decodeIfPresent(String.self, forKey: .text)
+            version = try? c.decodeIfPresent(Int.self, forKey: .version)
             message_id = try? c.decodeIfPresent(String.self, forKey: .message_id)
             runtime_activity = try? c.decodeIfPresent(RuntimeActivity.self, forKey: .runtime_activity)
             if c.contains(.kind) {
