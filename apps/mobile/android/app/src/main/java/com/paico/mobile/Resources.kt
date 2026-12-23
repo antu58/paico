@@ -35,12 +35,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/**
- * Master-detail split matching Skiff Web `.browser-shell.content-shell`:
- * - On tablet (`wide`), removes the redundant full-width top bar so both the left sidebar
- *   and the right detail pane reach the very top of the viewport cleanly.
- * - On phone (`!wide`), uses a crisp single-tier `PageTopBar` and hides bottom nav on detail.
- */
 @Composable
 private fun Split(
     model: AppModel, wide: Boolean, selected: Boolean, clear: () -> Unit,

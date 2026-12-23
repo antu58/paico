@@ -1,5 +1,7 @@
 package com.paico.mobile
 
+import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.view.inspector.WindowInspector
 import android.webkit.WebView
 import androidx.compose.ui.geometry.Offset
@@ -169,6 +171,32 @@ class MemberProfileUiTest {
         compose.onNodeWithText("Camera unavailable. Try again.").assertIsDisplayed()
         assertEquals(photo, current())
         assertEquals(2, writes)
+    }
+
+    @Test fun rotateAvatarEditor() {
+        org.junit.Assume.assumeTrue(compose.activity.resources.configuration.smallestScreenWidthDp < 600)
+        val model = init()
+        openInfo(model, "bot-1", "s-1")
+        compose.onNodeWithTag("member-avatar").performScrollTo().performClick()
+        compose.awaitJellyEditor()
+        compose.editorScript("""document.querySelector('[data-style="7"]').click();canvas.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowLeft'}))""")
+        assertEquals("true", compose.editorScript("state.acc===7 && state.yaw!==-33"))
+        val pose = compose.editorScript("JSON.stringify(state)")
+        fun rotate(request: Int, orientation: Int, wide: Boolean) {
+            compose.activity.requestedOrientation = request
+            compose.waitUntil(10_000) { compose.activity.resources.configuration.orientation == orientation }
+            compose.waitUntil(5_000) { compose.editorScript("innerWidth > 560") == wide.toString() }
+            compose.awaitJellyEditor()
+            assertEquals(pose, compose.editorScript("JSON.stringify(state)"))
+        }
+        val original = compose.activity.requestedOrientation
+        try {
+            rotate(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE, Configuration.ORIENTATION_LANDSCAPE, true)
+            shot("jelly-landscape")
+            rotate(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, Configuration.ORIENTATION_PORTRAIT, false)
+        } finally {
+            compose.activity.requestedOrientation = original
+        }
     }
 
     @Test fun replacingTheSessionClosesTheEditorWithoutApplyingItsDraft() {

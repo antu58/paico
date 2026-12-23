@@ -1,7 +1,6 @@
 import SwiftUI
 import UIKit
 
-/// Skiff's unified Linear-inspired design tokens, mapped 1:1 to apps/web/src/styles.css.
 /// Dynamic UIKit colors automatically follow SwiftUI's preferredColorScheme and runtime changes.
 enum LinearStyle {
     private static func rgb(_ hex: UInt32, alpha: CGFloat = 1) -> UIColor {
@@ -751,7 +750,6 @@ struct LinearBadge: View {
 
 typealias SkiffBadge = LinearBadge
 
-/// Subtle search bar styled for Skiff's unified surface ladder.
 struct SkiffSearchField: View {
     let placeholder: String
     @Binding var text: String

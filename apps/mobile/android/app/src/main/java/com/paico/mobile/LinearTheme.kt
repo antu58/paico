@@ -50,7 +50,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
 
-/** Linear product surfaces aligned 1:1 with Skiff Web (`apps/web/src/styles.css`). */
 internal object LinearTokens {
     val accent = Color(0xFF5E6AD2)
     val accentPressed = Color(0xFF5E69D1)
@@ -206,7 +205,6 @@ private fun type(size: Float, weight: FontWeight = FontWeight.Normal, line: Floa
         lineHeight = (size * line).sp, letterSpacing = tracking.sp
     )
 
-// Compact Linear / Skiff Web type scale: crisp hierarchy without oversized Material defaults.
 private val linearTypography = Typography(
     displayLarge = type(56f, FontWeight.SemiBold, 1.08f, -1.8f),
     displayMedium = type(40f, FontWeight.SemiBold, 1.12f, -1.0f),
@@ -341,12 +339,7 @@ internal fun LinearTextButton(
     }
 }
 
-/**
- * Clean Skiff Web style hairline input without Material 3 notched floating labels.
- * The optional label sits cleanly above the hairline field inside BasicTextField's
- * decorationBox so Compose accessibility & UI tests targeting label text still resolve
- * directly onto the editable TextField semantics node.
- */
+// Keep the label in decorationBox so accessibility resolves it to the editable field.
 @Composable
 internal fun LinearInput(
     value: String, onValueChange: (String) -> Unit, modifier: Modifier = Modifier,
@@ -554,7 +547,6 @@ internal fun LinearTopBar(
     )
 }
 
-/** Skiff Web style underline tabs replacing chunky Material 3 SegmentedButton / TabRow. */
 @Composable
 internal fun LinearUnderlineTabs(
     tabs: List<String>, selectedIndex: Int, onSelect: (Int) -> Unit,
@@ -600,7 +592,6 @@ internal fun LinearUnderlineTabs(
     }
 }
 
-/** Crisp 36x20dp toggle matching Skiff Web's `.toggle` instead of bulky Material 3 Switch. */
 @Composable
 internal fun LinearSwitch(
     checked: Boolean, onCheckedChange: (Boolean) -> Unit,

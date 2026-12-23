@@ -562,7 +562,6 @@ private fun SkiffWebRail(
     }
 }
 
-/** Clean Skiff mobile bottom bar (no bulky Material 3 pill indicators). */
 @Composable
 private fun SkiffMobileBottomNav(model: AppModel, current: Page, onSelect: (Page) -> Unit) {
     val unreadChats = model.book.sessions.count { it.unread || it.needsYou }

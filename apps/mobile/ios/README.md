@@ -18,8 +18,8 @@
 
 - 搜索消息、会话和任务，支持范围和派派筛选。渠道仅筛选消息与会话。输入完整任务编号（如 t-001）可以直达已完成或已取消的任务，返回时保留筛选和阅读位置。
 - 新建任务后可以暂不分派。在任务详情中查看动态，回到原会话逐卡确认。重新打开任务保留原编号。
-- 在「设备 → 云电脑」查看个人云空间、启停智能体、设置默认项或管理 GitHub 等第三方授权。轻点智能体名称调整模型与思考强度。
-- 在派派详情「信息」查看或更改当前生效的对话来源、模型与思考强度。可调模型须选定档位后保存。
+- 开通云电脑后，可在设备详情查看个人云空间、设置默认对话和执行模型、管理设备密钥与 GitHub 授权。
+- 派派「信息」中的对话模型默认跟随电脑，也可单独选择供应商和模型。思考强度和速度只在模型提供相应档位时显示。
 - 在手机「我的 → 扩展」或 iPad 主导航的「技能」下方管理账号级 MCP 服务，无需云节点。时区自动跟随系统，已指定时区的定时任务保持原设置。
 - 查看在线电脑的可用工具。
 - 发送图片、选择收文件的电脑，或在「文件」App 中打开收到的文件。
@@ -66,7 +66,7 @@
 作品和网页快照按[画布 v1](../../../packages/protocol/message-resources.md#画布-v1)处理。`CoreCanvasHost` 只用已认证的结构化响应搭建原生控件，不加载作品 HTML 或网页。每个会话最多并发读取两份授权，单份回应最多 6 MiB，内联高度为 48–360 点，超出可滚动。全屏临时移动同一个视图，退出后放回原卡。状态仅在内存中保留，停止操作 300 毫秒后保存，已保存的修改由服务器交付水位决定是否随普通文字消息发送。进程退出会丢失未保存编辑及本地重试记录。
 
 - 选测 `PaiCoTests/MessageResourceTests/testCanvasGrantAndHandoffWatermark`、`testCanvasImages`、`testCanvasBoundary`、`testCanvasHandoff`、`testCanvasDebounce` 和 `PaiCoTests/ChatReplyTests/test718CanvasRetryThroughChat`，分别检查授权与交付、图片、标记、状态、合并和同键重试。`testCanvasViewer` 覆盖普通图片和原件全屏。
-- `-only-testing:PaiCoTests/MessageResourceTests/testCanvasCore` 只连本机隔离网关。使用独立包名，测试前设置前缀 `TEST_RUNNER_CANVAS_` 的环境变量 `PORT`、`TOKEN`、`OWNER`、`SUBJECT`、`SESSION`、`ACTION`，缺少环境时跳过。用合成身份准备一份只含文字的网页快照、一份图片作品和一份含 `radius` 滑杆（0–24）的交互作品。`read` 只读，`write` 调节滑杆并核对 PUT，`receive` 发送此前另一端已保存的编辑，`retry` 用隔离故障代理截断首次 chat 202 和首次成功查键响应，再手动重发并核对原键。截图保存在 xcresult 附件。写入模式只对接测试宿主，不使用个人账号。
+- `-only-testing:PaiCoTests/MessageResourceTests/testCanvasCore` 只连本机隔离网关。使用独立包名，测试前设置前缀 `TEST_RUNNER_CANVAS_` 的环境变量 `PORT`、`TOKEN`、`OWNER`、`SUBJECT`、`SESSION`、`ACTION`，缺少环境时跳过。用合成身份准备一份只含文字的网页快照、一份图片作品和一份含 `radius` 滑杆（0–24）的交互作品。`read` 只读，`write` 调节滑杆并核对 PUT，`receive` 发送另一端已保存的编辑，`retry` 用隔离故障代理截断首次 chat 202 和首次成功查键响应，再手动重发并核对原键。截图保存在 xcresult 附件。写入模式只对接测试宿主，不使用个人账号。
 
 派派头像沿用上述串行命令和隔离包名。Xcode 直接打包仓库的 `packages/jelly-avatar/editor.html`，无需额外复制或联网。列表只显示本地预设或保存的静态照片。
 
@@ -74,13 +74,10 @@
 - `-only-testing:PaiCoTests/SoftAvatarTests/testBundleCatalogAndLegacyNormalization` 检查历史映射。`testJellyPortraitsAtListAndProfileSizes` 生成两套底色的 22、24、48 像素截图。
 - `-only-testing:PaiCoUITests/PaiCoUITests/testJellyAvatarCaptureRetryAndCancel` 在 iPhone 浅色和 iPad 深色检查拖动、复位、拍照、重拍、失败重试、重开和取消。`testSoftAvatarPickerThemeMatrix` 检查中英文深浅色、原生取消、拍照键位置与 iPad 横竖屏。iPhone 开启软件键盘时同时检查色值输入与拍照键是否被遮挡。
 
-云电脑和单派派模型回归使用独立包名、离线预览和空闲的既有模拟器，按上面的串行命令选测：
+其他隔离回归：
 
-- `-only-testing:PaiCoUITests/PaiCoUITests/testCloudComputerNavigation` 检查云电脑置顶、静态容量、选择接替项与取消停用、单项模型与思考强度、精简设置和独立 MCP 入口。
 - `-only-testing:PaiCoUITests/MCPServersUITests/testManagement` 验证无云节点时仍可管理账号级 MCP。
-- `-only-testing:PaiCoTests/CloudAgentListTests` 检查智能体列表；`-only-testing:PaiCoTests/NodeQuotaTests` 检查云电脑禁止实体机操作。`-only-testing:PaiCoTests/CloudPreferencesTests/test686SystemZoneSync` 检查时区同步去重和请求正文。
-- `-only-testing:PaiCoUITests/PaiCoUITests/test663SavedChoices` 检查跨账号同名模型、取消、底部工具和无账号管理入口。
-- `-only-testing:PaiCoUITests/PaiCoUITests/test665PaiChoice` 检查派派生效摘要、来源菜单、搜索、必选强度、保存与取消。`-only-testing:PaiCoTests/CloudPreferencesTests` 检查用途隔离、档位省略边界、目录缓存、事件失效、失败与乱序回包。
+- `-only-testing:PaiCoTests/NodeQuotaTests` 检查云电脑禁止实体机操作。`-only-testing:PaiCoTests/DevicePreferencesTests/test686SystemZoneSync` 检查时区同步去重和请求正文。
 - `-only-testing:PaiCoTests/PaiCoTests/test664RepeatCopy` 和 `-only-testing:PaiCoUITests/PaiCoUITests/test664MessageCopy` 验证消息复制。
 
 iPad 对话工作台定向回归复用空闲的既有模拟器，指定独立包名（如 `SKIFF_BUNDLE_ID=com.paico.app.uitest`），按需替换上面的 `-only-testing:PaiCoTests`。

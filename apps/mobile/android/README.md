@@ -18,7 +18,7 @@
 
 - 搜索消息、会话和任务。用完整编号（如 `t-001`）可查到已完成或已取消的任务。返回后保留筛选和阅读位置。
 - 在任务页新建任务、跟进同一会话里的多条任务，查看派派协作与设备动态，回原会话逐卡确认。重新打开任务后编号不变，设备执行可单独停止。
-- 在「设备 → 云电脑」查看个人云空间、启停智能体、设置默认项或管理 GitHub 授权。点智能体名称调整模型与思考强度。
+- 开通云电脑后，可在设备详情查看个人云空间、设置默认对话和执行模型、管理设备密钥与 GitHub 授权。
 - 点派派头像或名称，打开列表中的第一条会话。没有会话时直接新建，行尾写信按钮可单独新建。
 - 派派详情默认打开「信息」，显示工作电脑。在有权限且设备在线时，可点「长期记忆」查看。切到「会话记录」可打开指定会话。
 - 在设备详情查看默认对话和默认执行。派派详情「信息」中的对话模型可以跟随电脑默认，也可以单独选择供应商和模型。思考强度和速度只在模型提供相应档位时显示。
@@ -34,8 +34,8 @@
 ```sh
 ./gradlew testDebugUnitTest testUiTestUnitTest
 ./gradlew connectedDebugAndroidTest   # 需要模拟器或测试设备，使用独立测试包
-./gradlew :app:testDebugUnitTest --tests com.paico.mobile.CloudModelsTest
-./gradlew :app:connectedUiTestAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.paico.mobile.CloudPreferencesUiTest
+./gradlew :app:testDebugUnitTest --tests com.paico.mobile.ModelPickerTest
+./gradlew :app:connectedUiTestAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.paico.mobile.ModelPickerUiTest
 ```
 
 联调[本机服务栈](../../../deploy/local/README.md)时可运行 `SKIFF_GATEWAY_INTEGRATION=1 ./gradlew testDebugUnitTest assembleDebug --rerun-tasks`。若服务栈在另一工作树，设置 `SKIFF_LOCAL_DEPLOY_DIR` 指向它的 `deploy/local`。
@@ -50,7 +50,7 @@
 
 构建时 Gradle 自动把 [共享编辑器](../../../packages/jelly-avatar/editor.html) 打入 APK。编辑器使用系统 WebView 离线渲染，加载失败时关闭编辑器并提示重试，保留原头像。列表和消息只显示本地静态图或已保存的照片。
 
-用 `./gradlew :app:testDebugUnitTest --tests com.paico.mobile.JellyPhotoTest --tests com.paico.mobile.SoftAvatarCatalogTest --tests com.paico.mobile.HostClientTest` 检查照片边界、旧 ID 与首建请求。按下面的截图步骤，选 `MemberProfileUiTest#jellyPhotoRequiresConfirmationAndCanRetryOrRestore` 验证实拍、重试、取消、重开和渲染失败回退；选 `HostFlowUiTest#firstAvatarIsDraftUntilCreation` 验证首次创建前仅保存草稿。两项均使用隔离测试数据。
+用 `./gradlew :app:testDebugUnitTest --tests com.paico.mobile.JellyPhotoTest --tests com.paico.mobile.SoftAvatarCatalogTest --tests com.paico.mobile.HostClientTest` 检查照片边界、旧 ID 与首建请求。按下面的截图步骤，选 `MemberProfileUiTest#jellyPhotoRequiresConfirmationAndCanRetryOrRestore` 验证实拍、重试、取消、重开和渲染失败回退；手机竖屏选 `MemberProfileUiTest#rotateAvatarEditor` 检查横竖屏切换时的布局、视角和饰品；选 `HostFlowUiTest#firstAvatarIsDraftUntilCreation` 验证首次创建前仅保存草稿。两项均使用隔离测试数据。
 
 ### 定向截图
 
@@ -98,11 +98,9 @@ adb pull "/sdcard/Download/paico-tests/${OUT##*/}" "$OUT/android"
 
 用 `./gradlew :app:testDebugUnitTest --tests com.paico.mobile.ModelPickerTest --tests com.paico.mobile.HostClientTest.onlyModelOrExplicitNullIsPatchedOnCurrentHost` 验证目录与用途过滤、同名来源、旧值失效、版本头和显式恢复继承。沿用定向截图的独立包运行 `ModelPickerUiTest`，按 `phone`、`phone-en`、`tablet`、`tablet-en` 验证四种档位组合、分开保存、取消与冲突。设备默认写入使用合成回调。
 
-### 云电脑、派派模型与 MCP（#685、#691）
+### MCP 和设备工具
 
-按上面的定向截图步骤使用独立包、只读模拟器和唯一的 `runId`，切换宽度后恢复原值。选 `NodeScreenUiTest#cloudComputerNavigation` 验证手机和平板导航、容量、精简设置、无实体机及无云节点；`CloudAgentListUiTest` 验证同名来源、默认交接与全关确认；`CloudPreferencesUiTest` 验证单项执行模型、派派对话来源菜单、取消、失效和重试；`McpUiTest#lightChinese` 验证独立管理；`DeviceToolsUiTest#offlineDeviceToolsMatrix` 验证模拟 GitHub 授权。JVM 选 `CloudModelsTest`、`AgentConfigurationTest`、`TokenUsageTest` 和 `SchedulesTest`，覆盖请求、云节点写保护、时区同步和已有任务时区保留。无需修改系统时区。
-
-模型设置可单跑 `CloudPreferencesUiTest#paiOverride665` 和 `#separateSavedAccountAndModel`。分别核对同源真实档位、返回只关菜单、搜索、必选、关闭档位及取消不写。用 `#cachedSummaryRequiresVerificationAndProtectsDraft` 核对重开复用、事件后禁止提交未核实结果和草稿重确认。截图名为 `<viewport>-691-pai-source.png`、`<viewport>-698-exec.png`。JVM 单测 `CloudModelsTest` 覆盖请求用途、脱敏名、缺档或失效不猜测、不可调时省略档位、缓存隔离和乱序。
+沿用定向截图步骤，选 `McpUiTest#lightChinese` 验证独立管理，`DeviceToolsUiTest#offlineDeviceToolsMatrix` 验证模拟 GitHub 授权。JVM 选 `AgentConfigurationTest`、`TokenUsageTest` 和 `SchedulesTest`，验证设备配置、用量和已有任务时区保留。
 
 ### 连续复制与顶部提示（664）
 

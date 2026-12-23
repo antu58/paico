@@ -2001,8 +2001,7 @@ final class PaiCoUITests: XCTestCase {
             XCTAssertTrue(member.waitForExistence(timeout: 15))
             member.tap()
             app.buttons["skiff-chat-member-details"].tap()
-            app.buttons[en ? "Information" : "信息"].firstMatch.tap()
-            XCTAssertTrue(app.buttons["skiff-member-avatar"].waitForExistence(timeout: 5))
+            _ = memberAvatar(app)
             XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label ENDSWITH %@", en ? "Auto-organized" : "自动整理")).firstMatch.exists)
             screenshot(en ? "Memory en dark" : "Memory zh light")
         }
@@ -2021,11 +2020,7 @@ final class PaiCoUITests: XCTestCase {
         let details = app.buttons["skiff-chat-member-details"]
         XCTAssertTrue(details.waitForExistence(timeout: 8))
         details.tap()
-        let information = app.buttons.matching(NSPredicate(format: "label == %@ OR label == %@", "Information", "信息")).firstMatch
-        XCTAssertTrue(information.waitForExistence(timeout: 8))
-        information.tap()
-        let avatar = app.buttons["skiff-member-avatar"]
-        XCTAssertTrue(avatar.waitForExistence(timeout: 8))
+        let avatar = memberAvatar(app)
         XCTAssertTrue(app.descendants(matching: .any)["skiff-member-name"].exists)
         XCTAssertTrue(app.descendants(matching: .any)["skiff-member-summary"].exists)
         XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label == %@ OR label == %@", "Save", "保存")).firstMatch.exists)
@@ -2508,9 +2503,7 @@ final class PaiCoUITests: XCTestCase {
             XCTAssertTrue(details.waitForExistence(timeout: 8))
             let chatBarBottom = phone ? app.navigationBars.firstMatch.frame.maxY : 0
             details.tap()
-            app.buttons["信息"].tap()
-            let avatar = app.buttons["skiff-member-avatar"]
-            XCTAssertTrue(avatar.waitForExistence(timeout: 8))
+            let avatar = memberAvatar(app)
             let back = app.navigationBars.buttons.firstMatch
             if phone { XCTAssertEqual(chatBarBottom, app.navigationBars.firstMatch.frame.maxY, accuracy: 0.5) }
             let dismiss = app.buttons["关闭提示"].firstMatch
@@ -2578,9 +2571,7 @@ final class PaiCoUITests: XCTestCase {
                 XCTAssertTrue(details.waitForExistence(timeout: 8))
                 screenshot("Soft Avatar chat " + suffix)
                 details.tap()
-                XCTAssertTrue(app.buttons[zh ? "信息" : "Information"].waitForExistence(timeout: 8))
-                let avatar = app.buttons["skiff-member-avatar"]
-                XCTAssertTrue(avatar.waitForExistence(timeout: 8))
+                let avatar = memberAvatar(app)
                 screenshot("Soft Avatar profile " + suffix)
                 avatar.tap()
                 let capture = avatarEditorButton(app, "拍照", "Capture")
@@ -2642,6 +2633,15 @@ final class PaiCoUITests: XCTestCase {
         }
     }
 
+    @MainActor private func memberAvatar(_ app: XCUIApplication) -> XCUIElement {
+        let avatar = app.buttons["skiff-member-avatar"]
+        if !avatar.waitForExistence(timeout: 5) {
+            app.buttons.matching(NSPredicate(format: "label == %@ OR label == %@", "Information", "信息")).firstMatch.tap()
+            XCTAssertTrue(avatar.waitForExistence(timeout: 8))
+        }
+        return avatar
+    }
+
     @discardableResult
     @MainActor private func avatarEditorButton(_ app: XCUIApplication, _ zh: String, _ en: String) -> XCUIElement {
         let buttons = app.webViews.firstMatch.buttons
@@ -2675,9 +2675,7 @@ final class PaiCoUITests: XCTestCase {
         let details = app.buttons["skiff-chat-member-details"]
         XCTAssertTrue(details.waitForExistence(timeout: 8))
         details.tap()
-        app.buttons[zh ? "信息" : "Information"].tap()
-        let avatar = app.buttons["skiff-member-avatar"]
-        XCTAssertTrue(avatar.waitForExistence(timeout: 8))
+        let avatar = memberAvatar(app)
         let before = avatar.screenshot().pngRepresentation
         avatar.tap()
         let web = app.webViews.firstMatch
@@ -2747,9 +2745,7 @@ final class PaiCoUITests: XCTestCase {
             XCTAssertTrue(details.waitForExistence(timeout: 8))
             screenshot("Ella chat " + theme)
             details.tap()
-            app.buttons["Information"].tap()
-            let avatar = app.buttons["skiff-member-avatar"]
-            XCTAssertTrue(avatar.waitForExistence(timeout: 8))
+            let avatar = memberAvatar(app)
             let before = avatar.screenshot().pngRepresentation
             avatar.tap()
             avatarEditorButton(app, "拍照", "Capture").tap()

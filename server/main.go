@@ -114,12 +114,6 @@ func (i input) def(k, d string) string {
 	}
 	return d
 }
-func (i input) nullable(k string) any {
-	if x := i.str(k); x != "" {
-		return x
-	}
-	return nil
-}
 func strictQuery(r *http.Request, allowed ...string) url.Values {
 	q, err := url.ParseQuery(r.URL.RawQuery)
 	require(err == nil, 400, "invalid query string")
@@ -678,8 +672,7 @@ func (a *app) contract() {
 		"operations":                    []operation{{"GET", "/notifications/stream", "streamWorkspaceEvents", sec}},
 		"allowed_upstream_dns_suffixes": []string{"skiff-notification"},
 	})
-	// Device requests carry the existing Skiff resource token. The precise
-	// operations allow the gateway to verify audience/scope and issuer.
+	// The gateway verifies the resource token audience, scope and issuer for each operation.
 	routes = append(routes, map[string]any{
 		"service": "skiff-push-devices", "hosts": []string{env("GATEWAY_HOST", "127.0.0.1")}, "path_prefix": "/push", "strip_prefix": true,
 		"upstreams": []string{"http://push-service:18311"}, "resource_uri": env("IDENTITY_ISSUER", "http://127.0.0.1:28130") + "/api/skiff",

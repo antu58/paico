@@ -93,6 +93,7 @@ class ChatReplyUiTest {
                     addProperty("subject", account)
                 }
                 if (path.substringBefore('?') == "/api/v1/workspace") {
+                    response.asJsonObject.getAsJsonObject("profile").addProperty("user_id", account)
                     reads++
                     if (timestamps) response.asJsonObject.rows("sessions").forEach {
                         when (it.str("id")) {

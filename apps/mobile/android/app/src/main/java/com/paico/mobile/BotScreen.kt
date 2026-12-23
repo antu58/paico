@@ -661,7 +661,11 @@ private fun Chat(
     }
     val latestContent by rememberUpdatedState(local)
     LaunchedEffect(list, conversation?.id) {
-        fun layout() = Triple(list.layoutInfo.totalItemsCount, latestContent, list.layoutInfo.viewportSize to list.layoutInfo.visibleItemsInfo.lastOrNull()?.size)
+        fun layout() = with(list.layoutInfo) {
+            // Track a growing row pushing chat-bottom out of view, not an arbitrary row reached by scrolling.
+            val tail = visibleItemsInfo.lastOrNull()?.takeIf { it.index == totalItemsCount - 2 }
+            Triple(totalItemsCount, latestContent, viewportSize to tail?.size)
+        }
         var previous = layout()
         // A scroll away from the bottom without a layout change also covers wheel and accessibility scrolling.
         snapshotFlow { layout() to list.canScrollForward }.conflate().collect { (current, canScroll) ->
