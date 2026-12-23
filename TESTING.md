@@ -151,6 +151,8 @@ node --test --test-name-pattern='discover live account MCP|discovery pages bound
 
 ## UI
 
+- 独立任务与搜索（744）见[客户端选测](tests/ui/README.md#任务与历史搜索)。本地真实栈按[隔离要求](#预检与补齐)跑 `python3 tests/run.py e2e/workspace/verify.py` 和 `python3 tests/run.py ui/tasks/verify_tasks_browser.py`。夹具另用 `node --test tests/e2e/lifeline/beta-lifeline-smoke.test.mjs`。
+
 按 [DESIGN.md](DESIGN.md) 用真实 Chrome、模拟器或真机看深浅色、宽窄屏和浮层边界。交互另验操作前后、失败重试与重开。拦截或预览样例不证明后端生效。
 
 - Web / Electron：按脚本开头准备本机预览、`SKIFF_QA_URL` 和能解析 Playwright 的 `NODE_PATH`。入口：[技能挂载](tests/ui/skills/member-skills-browser.audit.cjs) · [任务编号](tests/ui/tasks/task-codes-browser.audit.cjs) · [入站](tests/ui/ingress/member-connectors-browser.audit.cjs) · [会话与模型](tests/ui/chat/session-switch-browser.audit.cjs)。
