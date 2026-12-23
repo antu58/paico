@@ -2578,7 +2578,7 @@ final class PaiCoUITests: XCTestCase {
                 XCTAssertTrue(details.waitForExistence(timeout: 8))
                 screenshot("Soft Avatar chat " + suffix)
                 details.tap()
-                app.buttons[zh ? "信息" : "Information"].tap()
+                XCTAssertTrue(app.buttons[zh ? "信息" : "Information"].waitForExistence(timeout: 8))
                 let avatar = app.buttons["skiff-member-avatar"]
                 XCTAssertTrue(avatar.waitForExistence(timeout: 8))
                 screenshot("Soft Avatar profile " + suffix)
