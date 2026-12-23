@@ -4100,6 +4100,30 @@ describe("global workspace search", () => {
     await click(dialog().querySelector<HTMLButtonElement>(".search-input-row button")!);
     expect(dialog().querySelector('[data-scene="lookout"]')).not.toBeNull();
   });
+  it("drops the saved search and a pending restore response when the account changes",async()=>{
+    let state=previewSeed(),emit!: (event?:WorkspaceEvent)=>void;
+    localStorage.setItem("skiff.preview.v2",JSON.stringify(state));
+    const search=vi.fn(api.search);
+    bridge.apiOverride={...api,search,load:async()=>state,sync:async()=>state,
+      subscribe:async(_uid,_signal,listener)=>{emit=listener;}};
+    await render();await shortcut();await submit("飞书 release");
+    await click(result("session-search-history-user"));
+    expect(dialog()).toBeNull();
+    let respond!: (value:Awaited<ReturnType<SkiffApi["search"]>>)=>void;
+    search.mockImplementationOnce(()=>new Promise(resolve=>{respond=resolve;}));
+    await shortcut();await act(async()=>vi.advanceTimersByTimeAsync(225));
+    expect(searchInput().value).toBe("飞书 release");
+    const signal=search.mock.calls.at(-1)?.[1];
+    state={...state,account:{...state.account!,user_id:"account-b"}};
+    await act(async()=>{emit();await vi.advanceTimersByTimeAsync(150);});
+    expect(dialog()).toBeNull();
+    expect(signal?.aborted).toBe(true);
+    await shortcut();
+    await act(async()=>respond(await search.mock.results[0].value));
+    expect(searchInput().value).toBe("");
+    expect(dialog().querySelector("[data-search-hit]")).toBeNull();
+    expect(dialog().querySelector('[data-scene="lookout"]')).not.toBeNull();
+  });
   it("refreshes the source transcript even when absent, navigates closed chats, and jumps to both project kinds",async()=>{
     const full=previewSeed(), cached={...full,sessions:full.sessions.filter(s=>s.session_id!=="session-search-closed")};
     localStorage.setItem("skiff.preview.v2",JSON.stringify(cached));
