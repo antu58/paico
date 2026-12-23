@@ -492,6 +492,110 @@ class HostFlowUiTest {
         shot("acquired-detail")
     }
 
+    @Test fun chatIdentity() {
+        val cases = InstrumentationRegistry.getInstrumentation().context.assets.open("http.json").reader().use {
+            JsonParser.parseReader(it).asJsonObject
+        }
+        val snapshot = cases.obj("complete")!!.obj("body")!!
+        val memory = cases.obj("memory")!!.obj("body")!!
+        val session = snapshot.obj("onboarding")!!.str("first_session_id")
+        val pai = snapshot.rows("bots").single().apply { addProperty("name", "艾拉") }.str("id")
+        val messages = listOf(Message("assistant", """你好，我是艾拉，你的全能助理。很高兴认识你！
+
+我可以帮你梳理想法、安排计划，也可以一起处理具体的工作。比如整理会议记录，提取待办，或者把一份长文档变成清晰的摘要。
+
+如果你有需要持续跟进的事，可以直接告诉我目标和时间。我会把进展放在这里，遇到需要你决定的地方再请你确认。
+
+今天想先从哪件事开始？""", id = "welcome"))
+        val other = "a".repeat(32)
+        val now = java.time.Instant.now()
+        val rows = listOf(
+            Conversation(session, pai, "你好", messages, lastMessageAt = now.toString()),
+            Conversation(other, pai, "整理本周项目会议记录和需要跟进的事项", listOf(Message("assistant", "会议纪要已经整理好。", id = "minutes")), lastMessageAt = now.minusSeconds(3600).toString()),
+            Conversation("f".repeat(32), pai, "周末行程", preview = "周六下午去公园散步。", lastMessageAt = now.minusSeconds(86400).toString())
+        )
+        val preview = PreviewEndpoint(false)
+        val endpoint = object : Endpoint by preview {
+            override suspend fun request(path: String, method: String, body: JsonObject?): JsonElement = when (path.substringBefore('?')) {
+                "/api/v1/workspace", "/api/v1/workspace/delta" -> snapshot.deepCopy().apply {
+                    add("sessions", gson.toJsonTree(rows.map { it.wire() }))
+                }
+                "/api/v1/bots/$pai/memory" -> memory
+                "/api/v1/bots/$pai/connectors" -> com.google.gson.JsonArray()
+                "/api/v1/sessions/$session/messages", "/api/v1/sessions/$other/messages" -> {
+                    val row = rows.single { path.startsWith("/api/v1/sessions/${it.id}/") }
+                    json("items" to row.messages.map { it.wire() })
+                }
+                else -> preview.request(path, method, body)
+            }
+        }
+        val model = restoredModel(endpoint)
+        render(model) { AuthStateContent(model) }
+        connect()
+        compose.waitUntil(10_000) { model.hosts?.sync?.current != null && !model.busy && !model.loading }
+        fun capture(name: String) {
+            compose.waitForIdle()
+            android.os.SystemClock.sleep(600)
+            shot(name)
+        }
+        compose.onAllNodesWithContentDescription("在线", useUnmergedTree = true).onFirst().assertIsDisplayed()
+        compose.onNodeWithText("在线", useUnmergedTree = true).assertDoesNotExist()
+        capture("list")
+        compose.onNodeWithTag("member-row-$pai").assertHasClickAction().performClick()
+        compose.onNodeWithTag("message-welcome", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithText("书房电脑", substring = true, useUnmergedTree = true).assertDoesNotExist()
+        capture("welcome")
+        compose.openChatMemberDetails("详情")
+        val info = compose.onNodeWithText("信息")
+        val history = compose.onNodeWithText("会话记录")
+        info.assertIsSelected().assertHeightIsAtLeast(48.dp)
+        compose.onNodeWithText("工作电脑").assertIsDisplayed()
+        compose.onNodeWithText("书房电脑").assertIsDisplayed()
+        compose.onNode(hasContentDescription("在线") and hasAnyAncestor(hasTestTag("member-profile")), useUnmergedTree = true).assertIsDisplayed()
+        capture("info")
+        val entry = compose.onNodeWithTag("host-memory").assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(220.dp)
+        entry.performTouchInput { click(percentOffset(.85f, .5f)) }
+        compose.onNodeWithText(memory.str("content")).assertIsDisplayed()
+        compose.onNodeWithText("书房电脑", substring = true, useUnmergedTree = true).assertDoesNotExist()
+        capture("memory")
+        compose.onNodeWithContentDescription("返回").performClick()
+        info.assertIsSelected()
+        history.assertHeightIsAtLeast(48.dp).performTouchInput { click() }
+        history.assertIsSelected()
+        capture("history")
+        val detail = hasAnyAncestor(hasTestTag("member-details"))
+        compose.onNode(hasTestTag("session-actions-$other") and detail).performClick()
+        capture("actions")
+        compose.onNodeWithTag("session-delete-$other").performClick()
+        compose.onNodeWithText("取消").performClick()
+        assertEquals(session, model.selection.conversation)
+        compose.onNode(hasTestTag("conversation-row-$other") and detail).assertHeightIsAtLeast(48.dp).performTouchInput { click() }
+        compose.waitUntil(5_000) { model.selection.conversation == other }
+        compose.onNodeWithTag("message-minutes", useUnmergedTree = true).assertIsDisplayed()
+        capture("second")
+        if (InstrumentationRegistry.getArguments().getString("viewport") == "tablet") compose.closeChatMemberDetails("收起")
+        compose.openChatMemberDetails("详情")
+        info.assertIsSelected()
+        compose.runOnIdle { model.changeLanguage(Language.en); model.changeAppearance(Appearance.dark) }
+        compose.onNodeWithText("Computer").assertIsDisplayed()
+        compose.onNodeWithText("书房电脑").assertIsDisplayed()
+        capture("info-dark")
+        compose.onNodeWithText("Chat history").performClick().assertIsSelected()
+        capture("history-dark")
+        compose.onNode(hasTestTag("conversation-row-$session") and detail).performClick()
+        if (InstrumentationRegistry.getArguments().getString("viewport") == "tablet") compose.closeChatMemberDetails()
+        compose.onAllNodesWithContentDescription("Online", useUnmergedTree = true).onFirst().assertIsDisplayed()
+        capture("welcome-dark")
+        val longName = "Ella · Product design and engineering research team"
+        compose.runOnIdle { snapshot.rows("bots").single().addProperty("name", longName); model.refreshHosts() }
+        compose.waitUntil(5_000) { model.workspace.bots.singleOrNull()?.name == longName }
+        compose.onAllNodesWithContentDescription("Online", useUnmergedTree = true).onFirst().assertIsDisplayed()
+        capture("long-name")
+        stream?.close()
+        compose.waitUntil(10_000) { model.hosts!!.sync.current == null }
+        compose.onAllNodesWithContentDescription("Checking…", useUnmergedTree = true).onFirst().assertIsDisplayed()
+    }
+
     @OptIn(ExperimentalTestApi::class)
     @Test fun firstPaiThenMemoryAndDevices() {
         val cases = InstrumentationRegistry.getInstrumentation().context.assets.open("http.json").reader().use {
@@ -582,13 +686,14 @@ class HostFlowUiTest {
         compose.onNodeWithText("创建派派").performScrollTo().performClick()
         compose.waitUntil(10_000) { model.selection.conversation == session }
         assertEquals(1, submissions)
-        compose.onAllNodesWithText("来自 书房电脑 · 在线").onFirst().assertIsDisplayed()
+        compose.onAllNodesWithContentDescription("在线", useUnmergedTree = true).onFirst().assertIsDisplayed()
         shot("chat")
         val input = compose.onNodeWithTag("composer-input")
         val send = compose.onNodeWithTag("composer-send")
         assertEquals(bot, model.selection.bot)
         compose.runOnIdle { offline = true; model.refreshHosts() }
         compose.waitUntil(10_000) { model.hosts!!.sync.current?.bots?.get(bot)?.hostOnline == false }
+        compose.onAllNodesWithContentDescription("离线", useUnmergedTree = true).onFirst().assertIsDisplayed()
         input.performTextInput("整理本周的笔记")
         Espresso.closeSoftKeyboard()
         send.assertIsEnabled().performClick()

@@ -174,7 +174,7 @@ it("unmounts memory on disconnect, invalidates old reads across moves and discar
   let old!: AbortSignal;
   const read = vi.fn((_,signal: AbortSignal) => new Promise<string>(resolve => { old = signal; finish = resolve; }));
   const draw = (scope: string, online: boolean | undefined) => act(async () => root.render(
-    <PaiMemoryDialog lease={scope ? grant().lease : undefined} lang="en" device="Studio" online={online} read={read} close={vi.fn()}/>
+    <PaiMemoryDialog lease={scope ? grant().lease : undefined} lang="en" online={online} read={read} close={vi.fn()}/>
   ));
   const body = () => document.body.textContent;
   await draw("", true);
@@ -190,7 +190,8 @@ it("unmounts memory on disconnect, invalidates old reads across moves and discar
   expect(body()).not.toContain("stale text");
   await draw("new owner", false);
   expect(body()).not.toContain("Only here");
-  expect(body()).toContain("offline");
+  expect(body()).toContain("The computer is offline.");
+  expect(document.querySelector(".pai-origin")).toBeNull();
   await draw("new owner", true);
   expect(body()).not.toContain("Only here");
   await act(async () => finish("new memory"));
@@ -205,7 +206,7 @@ it("unmounts memory on disconnect, invalidates old reads across moves and discar
 
 it("handles a failed live read and an empty retry without exposing error details", async () => {
   const read = vi.fn().mockRejectedValueOnce(Error("private")).mockResolvedValue("");
-  await act(async () => root.render(<PaiMemoryDialog lease={grant().lease} lang="zh" device="NAS" online read={read} close={vi.fn()}/>));
+  await act(async () => root.render(<PaiMemoryDialog lease={grant().lease} lang="zh" online read={read} close={vi.fn()}/>));
   expect(document.body.textContent).not.toContain("private");
   await click("重试");
   expect(document.body.textContent).toContain("还没有长期记忆");
@@ -215,7 +216,7 @@ it("clears visible text and errors on revocation, without waiting for a parent r
   for (const fail of [false,true]) {
     const {controller,lease}=grant();
     const read=vi.fn(async () => { if (fail) throw Error(); return "only until revoked"; });
-    await act(async () => root.render(<PaiMemoryDialog lease={lease} lang="en" device="Office" online read={read} close={vi.fn()}/>));
+    await act(async () => root.render(<PaiMemoryDialog lease={lease} lang="en" online read={read} close={vi.fn()}/>));
     expect(document.body.textContent).toContain(fail ? "Retry" : "only until revoked");
     act(() => controller.abort());
     expect(document.body.textContent).toContain("currently unavailable");

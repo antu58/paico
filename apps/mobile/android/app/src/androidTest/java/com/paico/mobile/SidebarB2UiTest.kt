@@ -1,6 +1,8 @@
 package com.paico.mobile
 
 import androidx.compose.ui.test.*
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.unit.dp
@@ -25,6 +27,7 @@ class SidebarB2UiTest {
     @Test fun sparseLightAndDark() = verifyScene(false)
     @Test fun busyLightAndDark() = verifyScene(true)
 
+    @OptIn(ExperimentalTestApi::class)
     private fun verifyScene(busy: Boolean) {
         val model = ViewModelProvider(compose.activity)[AppModel::class.java]
         val preview = PreviewEndpoint(false)
@@ -75,8 +78,8 @@ class SidebarB2UiTest {
         // Select the normal read row (not the completion still awaiting the user's attention).
         compose.runOnIdle { model.selectSession("secretary", "b2-read") }
         compose.waitUntil(10_000) { !model.busy && model.selection.conversation == "b2-read" }
-        tag("member-row-secretary").assertHasNoClickAction().performTouchInput { click() }
-        tag("member-row-bot-1").assertHasNoClickAction()
+        tag("member-row-secretary").assertHasClickAction()
+        tag("member-row-bot-1").assertHasClickAction()
         tag("member-row-bot-2").assertHasClickAction()
         val avatarSize = 24.dp
         val title = compose.onNode(hasText("对话") and hasAnyAncestor(hasTestTag("page-top-bar")), useUnmergedTree = true)
@@ -141,5 +144,35 @@ class SidebarB2UiTest {
                 if (!wide) compose.onNodeWithContentDescription("返回列表").performClick()
             }
         }
+        if (!busy) return
+        fun expect(bot: String, session: String) {
+            compose.waitUntil(5_000) { model.selection == Selection(bot, session) }
+            tag("composer-input").assertIsDisplayed()
+            if (!wide) compose.onNodeWithContentDescription("返回列表").performClick()
+        }
+        // The second visible row is unread. The first is pending, not the first fixture entry.
+        tag("conversation-row-b2-unread").performClick()
+        expect("secretary", "b2-unread")
+        tag("pai-avatar-secretary").performTouchInput { click() }
+        expect("secretary", "b2-attention")
+        tag("member-row-secretary").performTouchInput { click(centerRight - androidx.compose.ui.geometry.Offset(6f, 0f)) }
+        expect("secretary", "b2-attention")
+        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_TAB)
+        tag("member-row-bot-1").performSemanticsAction(SemanticsActions.RequestFocus)
+        tag("member-row-bot-1").assertIsFocused().performKeyInput { pressKey(Key.Enter) }
+        expect("bot-1", "b2-intro")
+        tag("compose-bot-1").performClick()
+        compose.waitUntil(5_000) { model.activeSessionDraft?.key?.botId == "bot-1" }
+        val draft = model.selection
+        compose.runOnIdle {
+            model.updateComposerText(draft, "本地草稿")
+            compose.activity.window.insetsController?.hide(android.view.WindowInsets.Type.ime())
+        }
+        if (!wide) compose.onNodeWithContentDescription("返回列表").performClick()
+        tag("conversation-row-b2-intro").performClick()
+        expect("bot-1", "b2-intro")
+        tag("member-row-bot-1").performClick()
+        expect("bot-1", draft.conversation)
+        assertEquals("本地草稿", model.composerText(draft))
     }
 }

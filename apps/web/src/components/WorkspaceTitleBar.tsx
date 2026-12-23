@@ -1,3 +1,5 @@
+import { HostOrigin } from "./HostProfile";
+import { api } from "../api";
 import { sessionDisplayTitle } from "../api/sessions";
 import { memberDisplayName } from "../api/memberNames";
 import { useEffect, useRef, type CSSProperties } from "react";
@@ -62,6 +64,10 @@ export function WorkspaceTitleBar({ lang, bridge, theme, openChats, tabs, bots, 
       </div>
       <div className="workspace-titlebar-center">
         {bot && <>
+          {(!tabs.length || api.hosts) && <span className="titlebar-current-member">
+            <span>{memberDisplayName(bot,lang)}</span>
+            <HostOrigin id={bot.bot_id} lang={lang}/>
+          </span>}
           <div className="session-tabs" role="tablist" aria-label={zh ? "已打开会话" : "Open chats"}>
             {tabs.filter(session => session.bot_id === bot.bot_id).map(session => {
               const owner = bots.find(b => b.bot_id === session.bot_id);
@@ -78,7 +84,6 @@ export function WorkspaceTitleBar({ lang, bridge, theme, openChats, tabs, bots, 
                 <button type="button" className="session-tab-close" aria-label={`${zh ? "关闭会话" : "Close chat"} ${title}`} title={zh ? "关闭会话" : "Close chat"} onClick={() => closeSession(session.session_id)}><X size={14} strokeWidth={1.6} /></button>
               </div>;
             })}
-            {!tabs.length && <span className="titlebar-current-member">{memberDisplayName(bot,lang)}</span>}
           </div>
           <div className="workspace-titlebar-actions">
             <IconButton label={zh ? "新建会话" : "New chat"} onClick={newSession}><Plus size={18} strokeWidth={1.6} /></IconButton>

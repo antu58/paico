@@ -154,9 +154,10 @@ class MemberConnectorsUiTest {
 
     @Test fun closeChannelConversationAndReadHistory() {
         begin(info = false)
-        show("close-session-s-1")
+        compose.onNodeWithText(t("会话记录", "Chat history")).performClick()
+        show("session-actions-s-1").performClick()
         shot("history")
-        show("close-session-s-1").performClick()
+        tag("close-session-s-1").performClick()
         ready { model.book.sessions.single { it.id == "s-1" }.closedAt.isNotBlank() }
         val historyRow = compose.onNode(hasTestTag("conversation-row-s-1") and hasAnyAncestor(hasTestTag("member-details")))
         historyRow.performScrollTo().performClick()

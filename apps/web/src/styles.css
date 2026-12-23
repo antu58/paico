@@ -929,6 +929,7 @@ code {
 .avatar-size-30 { --avatar-size: 30px; }
 .avatar-size-32 { --avatar-size: 32px; }
 .avatar-size-34 { --avatar-size: 34px; }
+.avatar-size-36 { --avatar-size: 36px; }
 .avatar-size-46 { --avatar-size: 46px; }
 .avatar-size-54 { --avatar-size: 54px; }
 .avatar-size-62 { --avatar-size: 62px; }
@@ -1174,6 +1175,7 @@ code {
   height: 28px;
   font-size: 12px;
 }
+.assistant-message > .avatar img { width: 100%; height: 100%; }
 .assistant-message {
   display: flex;
   align-items: flex-start;
@@ -1977,6 +1979,7 @@ button.local-file-card:focus-visible { outline: 2px solid var(--accent); outline
   gap: 20px;
 }
 .tabs > button:not(.panel-close) {
+  min-width: 44px;
   font-size: 13px;
   padding: 10px 3px 11px;
   color: var(--muted);
@@ -2797,10 +2800,6 @@ button.local-file-card:focus-visible { outline: 2px solid var(--accent); outline
     padding: 0 8px;
     gap: 4px;
   }
-  .chat-heading { flex: none; max-width: 28%; }
-  .chat-heading strong {
-    font-size: 13px;
-  }
   .session-select {
     font-size: 12px !important;
     padding-left: 2px !important;
@@ -2816,7 +2815,7 @@ button.local-file-card:focus-visible { outline: 2px solid var(--accent); outline
   .chat-inner {
     padding: 17px 13px 48px;
   }
-  .assistant-message { gap: 9px; }
+  .assistant-message { gap: 6px; }
   .user-message {
     gap: 8px;
     margin-bottom: 19px;
@@ -2933,12 +2932,14 @@ button.local-file-card:focus-visible { outline: 2px solid var(--accent); outline
 @keyframes session-ring-spin { to { transform: rotate(360deg); } }
 .session-row.unread .session-name, .session-row.unread .all-session-text strong { color: var(--text); font-weight: 650; }
 .session-tab.unread:not(.active) .session-tab-title { color: var(--text); font-weight: 500; }
-.all-sessions {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  padding-top: 8px;
-}
+.all-sessions { display: flex; flex-direction: column; padding-top: 8px; }
+.all-session-entry + .all-session-entry::before { content: ""; display: block; margin-inline: 10px; border-top: 1px solid var(--line); }
+.history-title { display: flex; gap: 6px; align-items: baseline; }
+.history-title strong { font-size: 14px; color: var(--text); font-weight: 500; }
+.history-title time { flex: none; margin-left: auto; color: var(--muted); font-size: 11px; font-weight: 400; }
+.phone-pai .all-sessions:not(:has(.sessions-empty)) { background: var(--profile-card); border-radius: 16px; padding: 4px; }
+.phone-pai .history-title strong { font-size: 15px; }
+.phone-pai .history-title time, .phone-pai .all-session-text small { font-size: 12px; }
 .panel-scroll:has(> .all-sessions > .sessions-empty) { padding-block: 0; }
 .all-sessions:has(> .sessions-empty) {
   min-height: 100%;
@@ -2948,6 +2949,7 @@ button.local-file-card:focus-visible { outline: 2px solid var(--accent); outline
 }
 .sessions-empty { text-align: center; padding: 12px 0; }
 .all-session-row {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 3px;
@@ -2956,18 +2958,21 @@ button.local-file-card:focus-visible { outline: 2px solid var(--accent); outline
   border-radius: 8px;
 }
 .all-session-row:hover, .all-session-row:focus-within { background: var(--hover); }
-.all-session-row.selected { background: var(--selection-bg); }
+.all-session-row.selected { background: color-mix(in srgb, var(--selection-bg) 55%, transparent); }
 .all-session-row.selected .session-row { color: var(--text); font-weight: 600; }
 .all-session-row .session-row:hover { background: transparent; }
 .all-session-row > .session-row {
+  min-height: 44px;
   padding: 8px 6px 8px 10px;
   gap: 10px;
 }
+.all-session-row > .session-row::after { content: ""; position: absolute; inset: 0; }
 .all-session-row > button:first-child {
   flex: 1;
   min-width: 0;
 }
 .all-session-text {
+  align-self: flex-start;
   display: flex;
   flex: 1;
   min-width: 0;
@@ -2987,11 +2992,13 @@ button.local-file-card:focus-visible { outline: 2px solid var(--accent); outline
   font-size: 11px;
 }
 .session-delete {
+  position: relative;
   flex-shrink: 0;
   color: var(--muted);
 }
-@media (hover: hover) {
-  .icon-button.session-delete:hover {
+@media (hover: hover) and (pointer: fine) and (min-width: 768px) {
+  .all-session-row:not(:hover, :focus-within) .session-delete { opacity: 0; pointer-events: none; }
+  .icon-button.session-delete:not([aria-expanded]):hover {
     color: var(--danger);
     background: color-mix(in srgb, var(--danger) 9%, transparent);
   }
@@ -3191,7 +3198,6 @@ button.local-file-card:focus-visible { outline: 2px solid var(--accent); outline
   .mobile-list-button { width: 44px; height: 44px; }
   .topbar-actions .icon-button { width: 44px; height: 44px; }
   .compact-chat-heading .session-select { min-height: 44px; }
-  .compact-chat-heading .chat-heading { margin-right: 4px; }
   .login-screen { padding: max(12px, env(safe-area-inset-top)) 16px 12px; }
   .login-language > .secondary { min-height: 44px; }
   .login-language-menu button, .language-options button { min-height: 44px; }
@@ -3545,7 +3551,8 @@ dialog.device-terminal-dialog { width:min(860px,calc(100vw - 28px)); }
 .session-tab-select { display: flex; align-items: center; gap: 6px; min-width: 0; flex: auto; height: 100%; text-align: left; }
 
 /* Keep the completed state available to screen readers without marking every read tab. */
-.session-tab-select .session-status-ring.complete-read {
+.session-tab-select .session-status-ring.complete-read,
+.all-session-row .session-status-ring.complete-read {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -3557,7 +3564,8 @@ dialog.device-terminal-dialog { width:min(860px,calc(100vw - 28px)); }
   .session-tab:not(.active, :hover, :focus-within) .session-tab-close { opacity: 0; }
 }
 .session-tab-close:hover { color: var(--text); background: var(--session-tab-close-hover); }
-.titlebar-current-member { color: var(--text); font-size: 13px; font-weight: 550; padding: 0 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.titlebar-current-member { display: flex; align-items: center; gap: 5px; max-width: 25%; min-width: 0; color: var(--text); font-size: 13px; font-weight: 550; padding-inline: 6px; }
+.titlebar-current-member > :first-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 @media (min-width: 768px) {
   .app-shell { --titlebar-leading-width: calc(var(--rail-width) + var(--sidebar-width)); }
   .app-shell:is(.profile-shell,.content-shell) { --titlebar-leading-width: auto; }
@@ -4204,27 +4212,27 @@ button.runtime-title:hover { color:var(--text); }
   vertical-align: middle;
 }
 
-@media (max-width: 520px) {
-  /* The title and subtitle share one full-height switcher hit area. */
+@media (max-width: 767px) {
+  /* The name and presence dot share the session switcher's hit area. */
   .compact-chat-heading {
     display: grid;
-    grid-template-columns: 44px minmax(0, 1fr) auto;
+    grid-template-columns: auto minmax(0, 1fr) auto;
     grid-template-rows: 44px;
     align-content: center;
     column-gap: 4px;
   }
-  .compact-chat-heading .mobile-list-button { grid-area: 1 / 1; }
+  .compact-chat-heading .chat-navigation { grid-area: 1 / 1; }
   .compact-chat-heading .chat-heading {
     grid-area: 1 / 2;
-    padding-right: 16px;
-    max-width: none;
+    padding-inline: 20px;
+    justify-content: center;
     flex-direction: row;
     align-items: center;
     gap: 5px;
     pointer-events: none;
     z-index: 1;
   }
-  .compact-chat-heading .chat-heading strong { min-width: 0; font-size: 14px; }
+  .compact-chat-heading .chat-heading strong { min-width: 0; }
   .compact-chat-heading .session-channel { max-width: 60%; align-self: center; }
   .compact-chat-heading .session-select {
     color: transparent;
@@ -4236,7 +4244,7 @@ button.runtime-title:hover { color:var(--text); }
     background-position: right 4px center;
   }
   .compact-chat-heading .session-select option { color: var(--text); }
-  .compact-chat-heading .topbar-actions { grid-area: 1 / 3; }
+  .compact-chat-heading .topbar-actions:last-child { grid-area: 1 / 3; }
   .compact-chat-heading:is(.temporary-chat-heading,.connector-chat-heading) {
     padding-inline: 3px;
     column-gap: 0;
@@ -4404,8 +4412,8 @@ button.runtime-title:hover { color:var(--text); }
 .memory-change { display: block; margin-bottom: 12px; font-size: 12px; color: var(--muted); }
 .member-profile-text { flex: 1; min-width: 0; }
 .member-profile-heading { display: flex; align-items: center; gap: 6px; }
-.member-profile-heading strong { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.member-profile-heading .icon-button { flex: none; }
+.member-profile-heading strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.member-profile-heading .icon-button { flex: none; margin-inline-start: auto; }
 .member-profile-text p { margin: 3px 0 0; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; white-space: pre-wrap; }
 .member-summary-count { display:block; text-align:right; color:var(--muted); }
 
@@ -4591,9 +4599,9 @@ button.structured-task-link:hover { background:var(--hover); }
   border-radius: 9px;
   transition: background 0.12s;
 }
-.chat-sidebar .sidebar-member-row.sidebar-empty:hover { background: var(--hover); }
-.chat-sidebar .sidebar-member-row.sidebar-empty button:not(:disabled) { cursor: pointer; }
-.chat-sidebar .sidebar-empty .sidebar-pai-main::after {
+.chat-sidebar .sidebar-member-row:hover { background: var(--hover); }
+.chat-sidebar .sidebar-member-row button:not(:disabled) { cursor: pointer; }
+.chat-sidebar .sidebar-pai-main::after {
   content: "";
   position: absolute;
   inset: 0;
@@ -5145,7 +5153,7 @@ button.timeline-row:is(:hover,:focus-visible) strong { color:var(--accent-text);
 .phone-pai .panel-scroll { padding-top: 16px; }
 .phone-pai :is(.member-profile, .pai-config) { background: var(--profile-card); border-radius: 16px; padding: 0 16px; border: 0; }
 .phone-pai .member-avatar-field { margin: 0; padding: 14px 0; }
-.phone-pai .member-profile-heading strong { white-space: normal; overflow-wrap: anywhere; font-size: 20px; }
+.phone-pai .member-profile-heading strong { font-size: 20px; }
 .phone-pai .member-profile-text p { font-size: 14px; line-height: 1.45; margin: 0; }
 .phone-pai .memory-change { display: flex; align-items: center; gap: 6px; margin: 0; min-height: 45px; font-size: 13px; border-top: 1px solid var(--profile-separator); }
 .phone-pai .memory-change span { margin-left: auto; text-align: right; }

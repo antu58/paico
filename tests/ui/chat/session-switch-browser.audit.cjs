@@ -77,7 +77,7 @@ async function verify(page, platform, width, theme, lang) {
   if (scene !== "device-model") {
     if (mobile && !(await loc(".context-sidebar:visible").count())) await loc(".mobile-list-button").click();
     const owner = loc(".context-sidebar:visible .sidebar-pai-main").filter({hasText:t("开发派派","Dev Pai")});
-    assert.equal(await owner.getAttribute("role"),"heading");
+    assert.equal(await owner.evaluate(el=>el.tagName),"BUTTON");
     await loc(".context-sidebar:visible .session-row").filter({hasText:"Planning"}).click();
     assert.equal(await loc(".bot-workspace").getAttribute("data-session-id"),"switch-audit-0");
     await loc(".composer textarea").waitFor();

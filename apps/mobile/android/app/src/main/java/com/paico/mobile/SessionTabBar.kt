@@ -150,16 +150,20 @@ internal fun SessionTabBar(
         },
         title = {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                if (tabs.entries.isEmpty()) {
-                    Text(
-                        model.memberName(member),
-                        Modifier.weight(1f).padding(horizontal = 8.dp),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = linear.ink,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                } else {
+                if (tabs.entries.isEmpty() || model.hosts != null) {
+                    Row(
+                        (if (tabs.entries.isEmpty()) Modifier.fillMaxWidth() else Modifier.widthIn(max = 144.dp))
+                            .padding(horizontal = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally)
+                    ) {
+                        Text(model.memberName(member), Modifier.weight(1f, fill = false),
+                            style = MaterialTheme.typography.titleMedium, color = linear.ink,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        HostLabel(model, member.id)
+                    }
+                }
+                if (tabs.entries.isNotEmpty()) {
                     val edge = linear.canvas
                     val tabLimit = with(LocalDensity.current) {
                         viewportWidth.toDp().coerceIn(104.dp, 188.dp)

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, useEffect } from "react";
-import { HostOrigin } from "./HostProfile";
+import { HostOrigin, HostProfile } from "./HostProfile";
 import { HostExtension } from "./HostExtensions";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -63,10 +63,13 @@ it("keeps the origin and account read mounted without retaining live access",()=
   page(false);
   act(()=>root.render(<>
     <HostOrigin id={id} lang="en"/>
+    <HostProfile id={id} lang="en"/>
     <HostExtension slot="account.extensions" extensions={{sync,registered}} lang="en"/>
     <HostExtension slot="node.list.banner" extensions={{sync,registered}} lang="en"/>
   </>));
   const row=document.querySelector(".pai-origin"), account=document.querySelector("output");
+  const computer=document.querySelector(".host-origin");
+  expect(computer).not.toBeNull();
   expect(row).not.toBeNull();
   expect(account).not.toBeNull();
   const stale=()=>{
@@ -74,8 +77,10 @@ it("keeps the origin and account read mounted without retaining live access",()=
     expect(sync.memory(id)).toBeUndefined();
     expect(document.querySelector("select")).toBeNull();
     expect(document.querySelector(".pai-origin")).toBe(row);
-    expect(row?.textContent).not.toContain("Checking");
-    expect(row?.querySelector("[data-online=true]")).toBeNull();
+    expect(row?.getAttribute("aria-label")).toBe("Checking");
+    expect(row?.hasAttribute("data-online")).toBe(false);
+    expect(document.querySelector(".host-origin")).toBe(computer);
+    expect(document.querySelector(".host-memory, .host-choice")).toBeNull();
     expect(document.querySelector("output")).toBe(account);
   };
   for(const online of [false,true]){

@@ -36,7 +36,7 @@ class MemberInteractionUiTest {
     @get:Rule(order = 0) val storage = TemporaryStorageRule()
     @get:Rule(order = 1) val compose = createAndroidComposeRule<MainActivity>()
 
-    @Test fun staticHeadingsDetailsAndExplicitNewConversations() {
+    @Test fun headingDetailsAndExplicitNewConversations() {
         val model = ViewModelProvider(compose.activity)[AppModel::class.java]
         compose.waitUntil(10_000) { !model.loading && !model.busy }
         compose.runOnIdle {
@@ -52,7 +52,7 @@ class MemberInteractionUiTest {
         }
         fun member(id: String) = reveal(hasTestTag("member-row-$id"))
         fun verifyHeading(id: String) {
-            member(id).assertHasNoClickAction()
+            member(id).assertHasClickAction()
             compose.onNodeWithTag("member-fold-count-$id", useUnmergedTree = true).assertDoesNotExist()
             compose.onNodeWithTag("member-tree-$id", useUnmergedTree = true).assertDoesNotExist()
         }
@@ -97,9 +97,9 @@ class MemberInteractionUiTest {
         ready { model.selection == Selection("bot-1", "s-2") }
         compose.onNodeWithTag("composer-input").assertIsNotFocused()
         assertNull(model.composerFocusRequest)
-        compose.openChatMemberDetails()
+        compose.openChatHistory()
         compose.onNodeWithTag("member-details").assertIsDisplayed()
-        compose.onNodeWithText("Conversations").assertIsSelected()
+        compose.onNodeWithText("Chat history").assertIsSelected()
         compose.onNodeWithText("Archived design").performScrollTo().assertIsDisplayed()
         assertEquals(Selection("bot-1", "s-2"), model.selection)
         compose.onNodeWithText("Info").performClick()
@@ -154,9 +154,9 @@ class MemberInteractionUiTest {
         compose.onNodeWithTag("composer-input").assertIsFocused()
         assertTrue(model.book.sessions.none { it.botId == "secretary" })
         val first = model.selection.conversation
-        compose.openChatMemberDetails()
+        compose.openChatHistory()
         compose.onNodeWithTag("member-details").assertIsDisplayed()
-        compose.onNodeWithText("Conversations").assertIsSelected()
+        compose.onNodeWithText("Chat history").assertIsSelected()
         assertEquals(first, model.selection.conversation)
         compose.closeChatMemberDetails()
         if (wide) compose.onNodeWithTag("tablet-new-chat").performClick()
@@ -183,7 +183,7 @@ class MemberInteractionUiTest {
         ready { model.selection.bot == "bot-1" && model.activeSessionDraft != null }
         assertNull(model.pendingNewChat("bot-1"))
         assertTrue(model.book.sessions.any { it.id == "s-4" })
-        compose.openChatMemberDetails()
+        compose.openChatHistory()
         compose.onNodeWithText("Archived design").performScrollTo().assertIsDisplayed()
     }
 }

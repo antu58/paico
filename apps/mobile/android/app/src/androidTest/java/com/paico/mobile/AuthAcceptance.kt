@@ -49,3 +49,8 @@ internal fun ComposeTestRule.openChatMemberDetails(phoneLabel: String = "Details
 internal fun ComposeTestRule.closeChatMemberDetails(phoneLabel: String = "Close") =
     onNode(hasTestTag("tablet-member-details") or (hasContentDescription(if (phoneLabel == "收起") "返回" else "Back") and hasAnyAncestor(hasTestTag("page-top-bar"))))
         .assertIsDisplayed().performClick()
+
+internal fun ComposeTestRule.openChatHistory(phoneLabel: String = "Details") {
+    openChatMemberDetails(phoneLabel)
+    onNodeWithText(if (phoneLabel == "详情") "会话记录" else "Chat history").performClick()
+}

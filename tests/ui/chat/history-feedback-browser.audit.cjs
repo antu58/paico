@@ -44,7 +44,7 @@ async function audit(page, {url, width, theme, lang, path, stacked, retry = fals
   }
   if (mobile) await page.locator(".mobile-list-button").click();
   const member = page.locator(".sidebar-pai-main:visible").filter({hasText:t("开发派派","Dev Pai")});
-  assert.equal(await member.getAttribute("role"),"heading");
+  assert.equal(await member.evaluate(el=>el.tagName),"BUTTON");
   await member.locator("xpath=../..").locator(".session-row").filter({has:page.locator(".session-channel").filter({hasText:t("飞书","Feishu")})}).first().click();
   await page.locator('.bot-workspace[data-session-id="session-launch"]').waitFor();
   if (!await panel.count()) {
@@ -52,27 +52,31 @@ async function audit(page, {url, width, theme, lang, path, stacked, retry = fals
     else await button(page, t("展开派派详情","Expand Pai Details")).click();
   }
   if (path === "history") {
-    await button(panel,t("历史会话","Chat history")).click();
-    const trash = title => button(panel, t("删除会话 ","Delete chat ") + title);
+    await button(panel,t("会话记录","Chat history")).click();
+    const trash = title => button(panel, (mobile ? t("会话操作 ","Chat actions ") : t("删除会话 ","Delete chat ")) + title);
+    const remove = async target => {
+      await target.click();
+      if(mobile)await button(page,t("删除会话","Delete chat")).click();
+    };
     const read = trash("Release notes");
-    await read.locator(".lucide-trash2").waitFor();
+    await read.locator(mobile ? "svg" : ".lucide-trash2").waitFor();
     const box = await read.boundingBox();
     if (mobile) assert(box.width >= 44 && box.height >= 44);
     await button(panel,t("标为已读","Mark as read")).first().waitFor();
     await button(panel,t("标为已处理","Mark as resolved")).first().waitFor();
     if (!mobile) await read.hover();
     await shot("history");
-    await read.click();
+    await remove(read);
     await modal.getByText(t("确认删除会话","Delete chat?"),{exact:true}).waitFor();
     const text = await modal.innerText();
     assert(text.includes("Release notes") && text.includes(t("无法恢复","can’t be recovered")));
     if (lang === "en") assert(!/\p{Script=Han}/u.test(text));
     await shot("confirm");
     await button(modal,t("取消","Cancel")).click();
-    await read.click();
+    await remove(read);
     await button(modal,t("确认删除","Delete")).click();
     await read.waitFor({state:"detached"});
-    await trash("Empty").click();
+    await remove(trash("Empty"));
     await trash("Empty").waitFor({state:"detached"});
     assert.equal(await modal.count(),0);
   } else {

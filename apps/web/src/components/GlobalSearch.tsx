@@ -7,7 +7,7 @@ import { RemoteRequestError } from "../api/remote";
 import { highlightParts, searchGroups, trimSearch, validSearchQuery, type SearchConnector, type SearchGroup, type SearchHit, type SearchRange, type SearchResult, type SearchScope } from "../api/search";
 import { DialogSurface } from "./overlays";
 import { RiverEmpty } from "./RiverEmpty";
-import { Avatar, IconButton, Modal } from "./ui";
+import { Avatar, CompactTime, IconButton, Modal } from "./ui";
 
 type Lang = "zh" | "en";
 const label = (lang: Lang, zh: string, en: string) => lang === "zh" ? zh : en;
@@ -21,17 +21,6 @@ const MAX_RESULTS = 20;
 export function HighlightedText({text, ranges}: {text: string; ranges?: readonly SearchRange[] | null}) {
   return <>{highlightParts(text, ranges).map(({text, marked}, i) => marked ? <mark key={i}>{text}</mark> : <span key={i}>{text}</span>)}</>;
 }
-function SearchTime({value, lang}: {value: string; lang: Lang}) {
-  if (!value || !Number.isFinite(Date.parse(value))) return null;
-  const date = new Date(value);
-  const locale = lang === "zh" ? "zh-CN" : "en-US";
-  const now = new Date();
-  const short = now.toDateString() === date.toDateString()
-    ? date.toLocaleTimeString(locale, {hour:"2-digit", minute:"2-digit"})
-    : date.toLocaleDateString(locale, {month:"short", day:"numeric", ...(date.getFullYear() === now.getFullYear() ? {} : {year:"numeric"})});
-  return <time dateTime={value} title={date.toLocaleString(locale)}>{short}</time>;
-}
-
 function SearchHitContent({hit, lang, bot}: {hit: SearchHit; lang: Lang; bot?: Bot}) {
   if (hit.group !== "tasks") {
     const item = hit.item;
@@ -42,7 +31,7 @@ function SearchHitContent({hit, lang, bot}: {hit: SearchHit; lang: Lang; bot?: B
       <div className="search-hit-head">
         <strong className="search-hit-title">{message ? item.session_title :
           <HighlightedText text={item.title} ranges={item.highlights}/>}</strong>
-        <SearchTime value={message ? item.created_at : item.last_message_at} lang={lang}/>
+        <CompactTime value={message ? item.created_at : item.last_message_at} lang={lang}/>
       </div>
       {message ? <div className="search-hit-snippet"><span className="search-role">{item.role === "user" ? label(lang,"你","You") : label(lang,"派派","Pai")}: </span>
         <HighlightedText text={item.snippet} ranges={item.highlights}/></div> :
@@ -55,7 +44,7 @@ function SearchHitContent({hit, lang, bot}: {hit: SearchHit; lang: Lang; bot?: B
   return <>
     <div className="search-hit-head">
       <span className="search-code">{item.code}</span><strong className="search-hit-title">{item.title}</strong>
-      <SearchTime value={item.updated_at} lang={lang}/>
+      <CompactTime value={item.updated_at} lang={lang}/>
     </div>
     <div className="search-hit-snippet"><HighlightedText text={item.snippet} ranges={item.highlights}/></div>
     <div className="search-meta">{localized(lang, fieldLabels[item.matched_field])}</div>

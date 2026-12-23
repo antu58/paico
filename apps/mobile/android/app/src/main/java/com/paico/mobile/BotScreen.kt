@@ -20,6 +20,9 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.ui.semantics.selected
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.BorderStroke
@@ -131,7 +134,7 @@ internal fun BotScreen(model: AppModel, wide: Boolean, dual: WorkspaceFold? = nu
     val conversation = realConversation ?: model.draftRow(model.selection)
     fun open(id: String, session: String) {
         drawer = false
-        model.selectSession(id, session)
+        if (model.selection != Selection(id, session)) model.selectSession(id, session)
         if (!wide) detailsMemberId = ""
         phoneChat = true
     }
@@ -378,27 +381,28 @@ private fun MemberList(
                             Modifier.fillMaxWidth().heightIn(min = SidebarSlot).clip(LinearTokens.md),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            val heading = if (sessions.isEmpty()) {
-                                Modifier.clickable(enabled = !deleting, role = Role.Button,
-                                    onClickLabel = model.t("开启新会话", "New conversation")) {
-                                    model.openNewConversation(member.id)
-                                }
-                            } else Modifier.semantics(mergeDescendants = true) { heading() }
+                            val first = sessions.firstOrNull { it.id.isNotBlank() && it.deletingAt.isEmpty() }
                             Row(
                                 Modifier.weight(1f).heightIn(min = SidebarSlot)
-                                    .testTag("member-row-${member.id}").then(heading)
+                                    .testTag("member-row-${member.id}").semantics { heading() }
+                                    .clickable(
+                                        enabled = !deleting && (first != null || sessions.isEmpty() && !model.loading),
+                                        role = Role.Button,
+                                        onClickLabel = if (first != null) model.t("打开首个会话", "Open first conversation")
+                                            else model.t("开启新会话", "New conversation")
+                                    ) {
+                                        if (first != null) open(member.id, first.id) else model.openNewConversation(member.id)
+                                    }
                                     .padding(start = SidebarLeadingInset, top = 4.dp, bottom = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Avatar(model, member.name, member.avatarId, member.avatar_file_id, member.avatar_filename,
                                     size = 24.dp, modifier = Modifier.testTag("pai-avatar-${member.id}"))
                                 Spacer(Modifier.width(7.dp))
-                                Column(Modifier.weight(1f)) {
-                                    Text(model.memberName(member),
-                                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp, fontWeight = FontWeight.Normal),
-                                        color = linear.paiHeading, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    HostLabel(model, member.id)
-                                }
+                                Text(model.memberName(member), Modifier.weight(1f, fill = false),
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp, fontWeight = FontWeight.Normal),
+                                    color = linear.paiHeading, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                HostLabel(model, member.id, Modifier.padding(start = 5.dp))
                             }
                             val penTint = if (deleting) linear.weak.copy(alpha = 0.45f) else linear.secondary
                             Box(
@@ -498,91 +502,70 @@ private fun SidebarConversationRow(model: AppModel, session: Conversation, selec
 @Composable
 private fun ConversationRow(
     model: AppModel, session: Conversation, selected: Boolean, open: () -> Unit,
-    read: (() -> Unit)?, delete: (() -> Unit)?, manage: Boolean = false, compact: Boolean = false
+    delete: (() -> Unit)?
 ) {
-    Column(
-        Modifier.fillMaxWidth()
+    val reveal = remember { BringIntoViewRequester() }
+    LaunchedEffect(session.id, selected) { if (selected) reveal.bringIntoView() }
+    Row(
+        Modifier.fillMaxWidth().bringIntoViewRequester(reveal)
+            .semantics { this.selected = selected }
             .clip(LinearTokens.sm)
-            .background(if (selected) linear.selectionBg else Color.Transparent)
+            .background(if (selected) linear.selectionBg.copy(alpha = .55f) else Color.Transparent)
             .testTag("conversation-row-${session.id}")
-            .clickable(onClick = open)
-            .padding(
-                start = 10.dp,
-                end = if (delete != null) 2.dp else 10.dp,
-                top = if (compact) 4.dp else 6.dp,
-                bottom = if (compact) 4.dp else 6.dp
-            )
+            .clickable(role = Role.Button, onClick = open)
+            .padding(start = 10.dp, end = if (delete != null) 0.dp else 48.dp, top = 4.dp, bottom = 4.dp)
+            .heightIn(min = 48.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Row(
-            Modifier.heightIn(min = if (compact) 30.dp else 38.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            SessionStatusRing(model, session)
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Text(
-                        sessionTitle(model, session), Modifier.weight(1f, fill = false),
-                        maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.bodyMedium.copy(
-                            fontWeight = when {
-                                session.unread -> FontWeight.SemiBold
-                                selected -> FontWeight.Medium
-                                else -> FontWeight.Normal
-                            }
-                        ),
-                        color = if (selected || session.unread) linear.ink else linear.muted
-                    )
-                    ConnectorSource(model, session)
-                }
-                val summary = session.preview.ifBlank { session.realMessages.lastOrNull()?.text.orEmpty() }.trim()
-                val source = model.workspace.bots.firstOrNull { it.id == session.sourceBotId }?.let(model::memberName)
-                if (session.id in model.textDraftIds) {
-                    DraftPreview(model, session, compact = false)
-                } else if (source != null) {
-                    Text(
-                        model.t("来自 $source", "From $source"),
-                        maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.labelSmall, color = linear.secondary
-                    )
-                } else if (summary.isNotBlank()) {
-                    Text(
-                        summary,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.labelSmall, color = linear.secondary
-                    )
+        val title = sessionTitle(model, session)
+        Column(Modifier.weight(1f).heightIn(min = 40.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                Text(
+                    title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.bodyMedium, color = linear.ink,
+                    fontWeight = if (session.unread || selected) FontWeight.SemiBold else FontWeight.Normal
+                )
+                ConnectorSource(model, session)
+                if (session.unread || session.needsYou || session.status == "running") SessionStatusRing(model, session)
+                messageTime(session.lastMessageAt, today = LocalDate.now(), compact = true)?.let {
+                    Text(it.substringBefore(' '), style = MaterialTheme.typography.labelSmall, color = linear.muted)
                 }
             }
-            if (delete != null) {
-                IconButton(
-                    onClick = delete, enabled = !model.busy,
-                    modifier = Modifier.size(48.dp).testTag("session-delete-${session.id}").semantics {
-                        contentDescription = model.t("删除会话", "Delete conversation") + " · " + sessionTitle(model, session)
-                    }
-                ) {
-                    Icon(painterResource(R.drawable.ic_delete_conversation), contentDescription = null, tint = linear.secondary)
-                }
+            val summary = session.preview.ifBlank { session.realMessages.lastOrNull()?.text.orEmpty() }.trim()
+            val source = model.workspace.bots.firstOrNull { it.id == session.sourceBotId }?.let(model::memberName)
+            if (session.id in model.textDraftIds) {
+                DraftPreview(model, session, compact = false)
+            } else if (source != null) {
+                Text(
+                    model.t("来自 $source", "From $source"),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.labelSmall, color = linear.secondary
+                )
+            } else if (summary.isNotBlank() && summary != title) {
+                Text(
+                    summary,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.labelSmall, color = linear.secondary
+                )
             }
         }
-        if (read != null || manage) FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            val actionPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
-            if (read != null && session.unread) {
-                LinearTextButton(read, enabled = !model.busy, contentPadding = actionPadding) {
-                    Text(model.t("已读", "Mark read"), style = MaterialTheme.typography.labelSmall)
+        if (delete != null) Box {
+            var menu by remember(session.id) { mutableStateOf(false) }
+            LinearIconAction("⋯", model.t("会话操作", "Conversation actions") + " · " + title,
+                Modifier.testTag("session-actions-${session.id}"), enabled = !model.busy, tint = linear.muted) { menu = true }
+            LinearDropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                if (session.unread) LinearDropdownItem(model.t("标记已读", "Mark read"),
+                    { menu = false; model.markRead(session.id) }, enabled = !model.busy)
+                if (session.connectorKind.isNotEmpty() && session.closedAt.isEmpty()) {
+                    LinearDropdownItem(model.t("关闭会话", "Close conversation"),
+                        { menu = false; model.closeSessionTab(Selection(session.botId, session.id)) },
+                        Modifier.testTag("close-session-${session.id}"), enabled = !model.busy)
                 }
-            }
-            if (manage && session.connectorKind.isNotEmpty() && session.closedAt.isEmpty()) {
-                LinearTextButton(
-                    onClick = { model.closeSessionTab(Selection(session.botId, session.id)) },
-                    enabled = !model.busy, contentPadding = actionPadding,
-                    modifier = Modifier.testTag("close-session-${session.id}")
-                ) { Text(model.t("关闭会话", "Close conversation"), style = MaterialTheme.typography.labelSmall) }
-            }
-            if (manage && session.needsYou) {
-                LinearTextButton(
-                    onClick = { model.resetConversation(session.id, clearNeeds = true) },
-                    enabled = !model.busy, contentPadding = actionPadding
-                ) { Text(model.t("标记已处理", "Mark handled"), style = MaterialTheme.typography.labelSmall) }
+                if (session.needsYou) LinearDropdownItem(model.t("标记已处理", "Mark handled"),
+                    { menu = false; model.resetConversation(session.id, clearNeeds = true) }, enabled = !model.busy)
+                LinearDropdownItem(model.t("删除会话", "Delete conversation"), { menu = false; delete() },
+                    Modifier.testTag("session-delete-${session.id}"), enabled = !model.busy, danger = true)
             }
         }
     }
@@ -694,15 +677,20 @@ private fun Chat(
         }
     }
     Column(Modifier.fillMaxSize().background(linear.canvas)) {
-        if (!wide) LinearTopBar(
+        if (!wide) CenterAlignedTopAppBar(
+            modifier = Modifier.testTag("page-top-bar"),
+            windowInsets = WindowInsets(0, 0, 0, 0),
+            colors = TopAppBarDefaults.topAppBarColors(
+                containerColor = linear.canvas, scrolledContainerColor = linear.canvas,
+                titleContentColor = linear.ink, navigationIconContentColor = linear.secondary,
+                actionIconContentColor = linear.secondary
+            ),
             title = {
                 val source = conversation?.let { sourceLabel(model, it) }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Text(
-                        model.memberName(member),
-                        Modifier.weight(1f, fill = false),
-                        maxLines = 1, overflow = TextOverflow.Ellipsis
-                    )
+                    Text(model.memberName(member), Modifier.weight(1f, fill = false),
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    HostLabel(model, member.id)
                     source?.let { LinearStatus(it) }
                 }
             },
@@ -724,7 +712,11 @@ private fun Chat(
                 NotificationBell(model)
             }
         )
-        HostLabel(model, member.id, Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+        val pai = model.hosts?.sync?.current?.bots?.get(member.id)
+        if (pai?.hostOnline == true && !pai.online) {
+            Text(model.t("暂不可用", "Unavailable"), Modifier.align(Alignment.CenterHorizontally),
+                style = MaterialTheme.typography.bodySmall, color = linear.muted)
+        }
         if (conversation == null) {
             CenteredEmptyContent(Modifier.weight(1f).testTag("chat-empty-guide"), contentTag = "chat-empty-guide-content") {
                 val name = model.memberName(member)
@@ -798,10 +790,10 @@ private fun Chat(
                                             else Modifier
                                         )
                                         .testTag(messageTag),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     verticalAlignment = Alignment.Top
                                 ) {
-                                    Avatar(model, member.name, member.avatarId, member.avatar_file_id, member.avatar_filename, size = 28.dp, variant = AvatarVariant.Circle)
+                                    Avatar(model, member.name, member.avatarId, member.avatar_file_id, member.avatar_filename, size = 36.dp, variant = AvatarVariant.Message)
                                     val text = message.transcriptText
                                     AssistantMessageContent(model, message, Modifier.weight(1f),
                                         copyText = text.takeIf { message.id != live?.id && message.id != waiting?.id && message.isSettled }) {
@@ -877,8 +869,8 @@ private fun Chat(
                     items(unlinkedWorkers, key = { "worker-${it.id}" }) { worker ->
                         Row(Modifier.widthIn(max = 756.dp).fillMaxWidth()
                             .then(if (highlighted == worker.id) Modifier.border(1.dp, linear.link.copy(alpha = highlightPulse.value), LinearTokens.md) else Modifier),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Avatar(model, member.name, member.avatarId, member.avatar_file_id, member.avatar_filename, size = 28.dp, variant = AvatarVariant.Circle)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Avatar(model, member.name, member.avatarId, member.avatar_file_id, member.avatar_filename, size = 36.dp, variant = AvatarVariant.Message)
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(7.dp)) {
                                 Text(model.memberName(member), style = MaterialTheme.typography.labelMedium, color = linear.muted)
                                 WorkerProgressCard(model, worker)
@@ -1171,7 +1163,7 @@ private fun MemberDetails(
     showHeader: Boolean = true, onInfoVisibility: (Boolean) -> Unit = {}
 ) {
     val phone = !LocalWide.current
-    var info by rememberSaveable(member.id) { mutableStateOf(false) }
+    var info by rememberSaveable(member.id) { mutableStateOf(true) }
     DisposableEffect(info, member.id) {
         onInfoVisibility(info)
         onDispose { onInfoVisibility(false) }
@@ -1190,44 +1182,37 @@ private fun MemberDetails(
     ) {
         if (showHeader) PageTopBar(model, if (phone) model.t("派派详情", "Pai Details") else model.memberName(member),
             back = close, containerColor = if (phone) ProfileStyle.canvas else linear.canvas)
-        val tabs = listOf(model.t("会话", "Conversations"), model.t("信息", "Info"))
-        if (phone) {
-            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp).testTag("member-details-top-bar")) {
-                tabs.forEachIndexed { index, title ->
-                    SegmentedButton(selected = info == (index == 1), onClick = { info = index == 1 },
-                        shape = SegmentedButtonDefaults.itemShape(index, tabs.size), icon = {},
-                        border = BorderStroke(0.dp, Color.Transparent),
-                        colors = SegmentedButtonDefaults.colors(activeContainerColor = ProfileStyle.card,
-                            inactiveContainerColor = ProfileStyle.subtle, activeContentColor = linear.ink,
-                            inactiveContentColor = linear.secondary)) { Text(title) }
-                }
-            }
-        } else LinearUnderlineTabs(
-            tabs = tabs,
-            selectedIndex = if (info) 1 else 0,
-            onSelect = { info = it == 1 },
+        val tabs = listOf(model.t("信息", "Info"), model.t("会话记录", "Chat history"))
+        PrimaryTabRow(
+            selectedTabIndex = if (info) 0 else 1,
             modifier = Modifier.testTag("member-details-top-bar"),
-            height = 48.dp
-        )
-        val sessions = model.conversationRows(member.id)
+            containerColor = Color.Transparent, contentColor = linear.ink,
+            divider = { HorizontalDivider(color = linear.hairline) }
+        ) {
+            tabs.forEachIndexed { index, title ->
+                Tab(selected = info == (index == 0), onClick = { info = index == 0 },
+                    selectedContentColor = linear.ink, unselectedContentColor = linear.muted,
+                    text = { Text(title) })
+            }
+        }
+        val sessions = if (info) emptyList() else model.conversationRows(member.id)
         if (!info && sessions.isEmpty()) {
             EmptyState(model.t("暂无会话", "No conversations"), Modifier.weight(1f).testTag("member-history-empty"))
         } else {
             Column(
                 Modifier.fillMaxWidth().weight(1f)
                     .verticalScroll(if (info) infoScroll else conversationScroll)
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(if (info) 14.dp else 4.dp)
+                    .padding(if (info) 14.dp else 8.dp),
+                verticalArrangement = Arrangement.spacedBy(if (info) 14.dp else 0.dp)
             ) {
                 if (!info) {
-                    sessions.forEach { session ->
+                    sessions.forEachIndexed { index, session ->
+                        if (index > 0) HorizontalDivider(Modifier.padding(horizontal = 10.dp), color = linear.hairline)
                         val local = model.draftRow(Selection(member.id, session.id)) != null
                         ConversationRow(
                             model, session, session.id == model.selection.conversation,
                             { select(session.id) },
-                            if (local) null else ({ model.markRead(session.id) }),
-                            if (local) null else ({ removeSession(session) }),
-                            manage = !local
+                            if (local) null else ({ removeSession(session) })
                         )
                     }
                 } else if (phone) {

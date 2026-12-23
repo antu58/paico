@@ -75,7 +75,7 @@ class WebStyleRedesignScreenshotUiTest {
             shot(theme, "03-chat-window")
 
             // 3. Member details & connectors
-            compose.openChatMemberDetails("详情")
+            compose.openChatHistory("详情")
             compose.onNodeWithTag("member-details").assertIsDisplayed()
             shot(theme, "04-member-sessions")
             compose.onNodeWithText("信息").performClick()

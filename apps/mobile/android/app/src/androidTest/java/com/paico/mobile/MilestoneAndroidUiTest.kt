@@ -62,7 +62,7 @@ class MilestoneAndroidUiTest {
         tag("member-row-secretary").assertTextContains("Ella")
         compose.onNodeWithTag("member-indicator-secretary", useUnmergedTree = true).assertDoesNotExist()
         tag("new-chat-secretary").assertDoesNotExist()
-        tag("member-row-bot-1").assertIsDisplayed().assertHasNoClickAction()
+        tag("member-row-bot-1").assertIsDisplayed().assertHasClickAction()
         tag("conversation-row-s-1").assertIsDisplayed()
         tag("new-chat-bot-1").assertDoesNotExist()
         tag("compose-bot-1").assertIsDisplayed()

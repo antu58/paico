@@ -288,7 +288,6 @@ struct BotChat: View {
     @EnvironmentObject private var p: Preferences
     @EnvironmentObject private var state: AppState
     @Environment(\.scenePhase) private var phase
-    @Environment(\.dismiss) private var dismiss
     var bot: Bot
     var requestedSession: String?
     var startNewSession = false
@@ -343,7 +342,9 @@ struct BotChat: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if let hosts = state.hosts { HostOrigin(hosts: hosts, id: bot.id).padding(.vertical, 4) }
+            if let pai = state.hosts?.current?.bots[bot.id], pai.host_online && !pai.online {
+                Text(p.text("暂不可用", "Unavailable")).font(.caption).foregroundStyle(SkiffTheme.muted)
+            }
             Group {
                 if let current {
                     if !state.outbox(for: current).isEmpty || current.messages.contains(where: { !$0.system }) || !runningWork.workers.isEmpty || replying || state.liveChatStreams.message(for: current.id) != nil {
@@ -399,6 +400,19 @@ struct BotChat: View {
         .navigationTitle(showsConversationToolbar ? headerTitle : "")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            if showsConversationToolbar, let hosts = state.hosts {
+                ToolbarItem(placement: .principal) {
+                    HStack(spacing: 5) {
+                        Text(bot.displayName(chinese: p.chinese)).font(.headline)
+                        PaiStatus(hosts: hosts, id: bot.id)
+                        if let source = current?.channelLabel(p) {
+                            Text(source).font(.caption).foregroundStyle(SkiffTheme.muted)
+                        }
+                    }
+                    .lineLimit(1)
+                    .accessibilityElement(children: .combine)
+                }
+            }
             ToolbarItemGroup(placement: .topBarTrailing) {
                 if showsConversationToolbar {
                     if let current, state.isPendingNewChat(current.id) {
@@ -734,9 +748,9 @@ struct BotChat: View {
                         } else {
                             let local = outbox.first { $0.message.id == message.id }
                             let text = message.transcriptText
-                            HStack(alignment: .top, spacing: 10) {
+                            HStack(alignment: .top, spacing: message.user ? 10 : 8) {
                                 if message.user { Spacer(minLength: 28) }
-                                else { MemberAvatar(bot: bot, size: 28, variant: .circle) }
+                                else { MemberAvatar(bot: bot, size: 36, variant: .message) }
                                 VStack(alignment: .leading, spacing: 7) {
                                     if !message.user || message.source?.label(p) != nil || message.interrupted == true {
                                         HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -863,8 +877,8 @@ struct BotChat: View {
                         }
                     }
                     ForEach(standalone) { worker in
-                        HStack(alignment: .top, spacing: 10) {
-                            MemberAvatar(bot: bot, size: 28, variant: .circle)
+                        HStack(alignment: .top, spacing: 8) {
+                            MemberAvatar(bot: bot, size: 36, variant: .message)
                             VStack(alignment: .leading, spacing: 7) {
                                 Text(bot.displayName(chinese: p.chinese)).font(.caption.weight(.medium))
                                     .foregroundStyle(SkiffTheme.muted).padding(.top, 4)
@@ -3319,34 +3333,23 @@ struct BotPanel: View {
     var choose: (String) -> Void
     var requestDeletion: ((Bot) -> Void)?
     @State private var information: Bool
-    init(bot: Bot, selectedSession: String?, choose: @escaping (String) -> Void, initialInformation: Bool = false, requestDeletion: ((Bot) -> Void)? = nil) {
+    init(bot: Bot, selectedSession: String?, choose: @escaping (String) -> Void, initialInformation: Bool = true, requestDeletion: ((Bot) -> Void)? = nil) {
         self.bot = bot; self.selectedSession = selectedSession; self.choose = choose; self.requestDeletion = requestDeletion
         _information = State(initialValue: initialInformation)
+        _topSession = State(initialValue: selectedSession)
     }
     @State private var deleting: Conversation?
     var current: Bot { state.workspace.bots.first(where: { $0.id == bot.id }) ?? bot }
 
     var body: some View {
         VStack(spacing: 0) {
-            let rows = state.conversationRows(for: bot.id)
-            Group {
-                if UIDevice.current.userInterfaceIdiom == .phone {
-                    Picker(p.text("派派详情", "Pai Details"), selection: $information) {
-                        Text(p.text("会话", "Conversations")).tag(false)
-                        Text(p.text("信息", "Information")).tag(true)
-                    }
-                    .pickerStyle(.segmented)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 6)
-                } else {
-                    SkiffSegmentedControl(options: [
-                        (false, p.text("会话", "Conversations")),
-                        (true, p.text("信息", "Information"))
-                    ], selection: $information)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                }
-            }
+            SkiffSegmentedControl(options: [
+                (true, p.text("信息", "Information")),
+                (false, p.text("会话记录", "Chat history"))
+            ], selection: $information)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 4)
+            .accessibilityElement(children: .contain)
             .accessibilityIdentifier("skiff-member-details-tabs")
 
             if information {
@@ -3354,53 +3357,12 @@ struct BotPanel: View {
                     choose(id)
                     information = false
                 }).id(bot.id)
-            } else if rows.isEmpty {
-                SkiffEmptyState(title: p.text("暂无会话", "No conversations"), symbol: "bubble.left.and.bubble.right")
             } else {
-                ScrollView {
-                    LazyVStack(spacing: 4) {
-                        ForEach(rows) { session in
-                            let local = state.newChatDraft(for: session.id) != nil
-                            let isSelected = selectedSession == session.id
-                            HStack(spacing: 4) {
-                                Button { state.revealConversation(session.id); choose(session.id) } label: {
-                                    SessionLabel(conversation: session, selected: isSelected, compact: true)
-                                        .padding(.leading, 10)
-                                        .padding(.vertical, 8)
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityIdentifier("skiff-history-session-" + session.id)
-
-                                if !local {
-                                    Button { requestDelete(session) } label: {
-                                        Image(systemName: "trash")
-                                            .font(.system(size: 16, weight: .medium))
-                                            .foregroundStyle(SkiffTheme.muted)
-                                            .frame(width: 44, height: 44)
-                                            .contentShape(Rectangle())
-                                    }
-                                    .buttonStyle(.plain)
-                                    .accessibilityLabel(p.text("删除会话", "Delete conversation") + " · " + session.displayTitle(chinese: p.chinese))
-                                    .accessibilityIdentifier("skiff-history-delete-" + session.id)
-                                }
-                            }
-                            .background(isSelected ? SkiffTheme.selectionBg : Color.clear,
-                                        in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                            .contextMenu {
-                                if session.connector_kind != nil, session.closed_at == nil {
-                                    Button(p.text("关闭会话", "Close conversation"), systemImage: "archivebox") {
-                                        Task { _ = await state.closeConnectorConversation(session) }
-                                    }
-                                }
-                                if !local {
-                                    recoveryActions(session)
-                                    Button(p.text("删除会话", "Delete conversation"), systemImage: "trash", role: .destructive) { requestDelete(session) }
-                                }
-                            }
-                        }
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.bottom, 16)
+                let rows = state.conversationRows(for: bot.id)
+                if rows.isEmpty {
+                    SkiffEmptyState(title: p.text("暂无会话", "No conversations"), symbol: "bubble.left.and.bubble.right")
+                } else {
+                    history(rows)
                 }
             }
         }
@@ -3412,10 +3374,57 @@ struct BotPanel: View {
         }
     }
 
+    @State private var topSession: String?
+    private func history(_ rows: [Conversation]) -> some View {
+        ScrollView {
+            LazyVStack(spacing: 0) {
+                ForEach(rows) { session in
+                    let isSelected = selectedSession == session.id
+                    Button { state.revealConversation(session.id); choose(session.id) } label: {
+                        SessionLabel(conversation: session, selected: isSelected)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 10)
+                            .frame(minHeight: 48)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
+                    .accessibilityIdentifier("skiff-history-session-" + session.id)
+                    .background(isSelected ? SkiffTheme.selectionBg.opacity(0.55) : Color.clear,
+                                in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(alignment: .bottom) {
+                        if session.id != rows.last?.id { SkiffHairlineDivider().padding(.horizontal, 10) }
+                    }
+                    .contextMenu { historyActions(session) }
+                    .accessibilityActions { historyActions(session) }
+                }
+            }
+            .scrollTargetLayout()
+            .padding(4)
+            .background(ProfileStyle.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+        }
+        .scrollPosition(id: $topSession)
+    }
+
     private func requestDelete(_ session: Conversation) {
         if state.requiresDeleteConfirmation(session) { deleting = session }
         else { Task { await state.deleteConversation(session) } }
     }
+    @ViewBuilder private func historyActions(_ session: Conversation) -> some View {
+        if session.connector_kind != nil, session.closed_at == nil {
+            Button(p.text("关闭会话", "Close conversation"), systemImage: "archivebox") {
+                Task { _ = await state.closeConnectorConversation(session) }
+            }
+        }
+        if state.newChatDraft(for: session.id) == nil {
+            recoveryActions(session)
+            Button(p.text("删除会话", "Delete conversation"), systemImage: "trash", role: .destructive) { requestDelete(session) }
+                .accessibilityIdentifier("skiff-history-delete-" + session.id)
+        }
+    }
+
     @ViewBuilder private func recoveryActions(_ session: Conversation) -> some View {
         if session.unread {
             Button(p.text("标为已读", "Mark as read"), systemImage: "envelope.open") { Task { await state.markConversationRead(session.id) } }
@@ -3709,8 +3718,9 @@ struct MemberInformation: View {
                     Text(bot.displayName(chinese: p.chinese))
                         .font(phone ? .title3.weight(.semibold) : .system(size: 15.5, weight: .semibold))
                         .foregroundStyle(SkiffTheme.ink)
-                        .fixedSize(horizontal: false, vertical: true)
+                        .lineLimit(1)
                         .accessibilityIdentifier("skiff-member-name")
+                    if let hosts = state.hosts { PaiStatus(hosts: hosts, id: bot.id) }
                     Spacer(minLength: 4)
                     if bot.deleting_at != nil {
                         Text(p.text("删除中…", "Deleting…"))

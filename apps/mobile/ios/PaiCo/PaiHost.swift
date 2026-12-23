@@ -1,24 +1,5 @@
 import SwiftUI
 
-struct PaiHostLabel: View {
-    @EnvironmentObject private var p: Preferences
-    let host: String
-    let online: Bool
-    var stale = false
-
-    var body: some View {
-        HStack(spacing: 5) {
-            Text(p.text("来自 \(host)", "From \(host)")).lineLimit(1)
-            Circle().fill(online && !stale ? ProfileStyle.verified : SkiffTheme.muted)
-                .frame(width: 7, height: 7).accessibilityHidden(true)
-            Text(online && stale ? p.text("上次在线", "Last seen online") :
-                 online ? p.text("在线", "Online") : p.text("离线", "Offline")).layoutPriority(1)
-        }
-        .font(.caption).foregroundStyle(SkiffTheme.muted)
-        .accessibilityElement(children: .combine)
-    }
-}
-
 struct PaiMemorySheet: View {
     @EnvironmentObject private var p: Preferences
     @Environment(\.dismiss) private var dismiss
@@ -31,11 +12,13 @@ struct PaiMemorySheet: View {
     var body: some View {
         VStack(spacing: 8) {
             if let snapshot = workspace.current, let pai = snapshot.bots[botID],
-               let node = snapshot.nodes[pai.host_node_id] {
-                Text(pai.name).font(.headline).multilineTextAlignment(.center)
-                PaiHostLabel(host: node.displayName, online: pai.host_online)
+               snapshot.nodes[pai.host_node_id] != nil {
+                HStack(spacing: 5) {
+                    Text(pai.name).font(.headline).lineLimit(1)
+                    PaiStatus(hosts: workspace, id: botID)
+                }
                 if !pai.host_online {
-                    SkiffEmptyState(title: p.text("宿主机离线，暂不可查看", "The host is offline. Its memory is unavailable."),
+                    SkiffEmptyState(title: p.text("工作电脑离线，暂时无法查看记忆", "The computer is offline. Memory is unavailable."),
                                     symbol: "wifi.slash")
                 } else if phase == .active, let scope = workspace.memoryScope(botID: botID, entryID: entryID) {
                     MemoryReader { try await workspace.readMemory(scope, using: fetch) }.id(scope)
@@ -149,22 +132,22 @@ extension HostWorkspace {
     }
 }
 
-struct HostOrigin: View {
+struct PaiStatus: View {
     @EnvironmentObject private var p: Preferences
     let hosts: HostWorkspace
     let id: String
 
     var body: some View {
-        if let snapshot = hosts.baseline, let pai = snapshot.bots[id], let host = snapshot.nodes[pai.host_node_id] {
-            HStack(spacing: 6) {
-                PaiHostLabel(host: host.displayName, online: pai.host_online, stale: hosts.current == nil)
-                if pai.host_online, !pai.online {
-                    Text(p.text("暂不可用", "Unavailable")).font(.caption).foregroundStyle(SkiffTheme.muted)
-                }
-            }.lineLimit(1)
-        } else {
-            Text(p.text("正在确认设备状态…", "Checking device…")).font(.caption).foregroundStyle(SkiffTheme.muted)
-        }
+        let pai = hosts.current?.bots[id]
+        let status = if let pai {
+            pai.online ? p.text("在线", "Online") : pai.host_online ? p.text("暂不可用", "Unavailable") : p.text("离线", "Offline")
+        } else { p.text("确认中", "Checking") }
+        Circle()
+            .fill(pai == nil ? Color.clear : pai?.online == true ? ProfileStyle.verified : SkiffTheme.muted)
+            .overlay { if pai == nil { Circle().strokeBorder(SkiffTheme.muted, lineWidth: 1) } }
+            .frame(width: 7, height: 7)
+            .accessibilityElement()
+            .accessibilityLabel(status)
     }
 }
 
@@ -178,12 +161,25 @@ struct HostInformation: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HostOrigin(hosts: hosts, id: id)
+            if let snapshot = hosts.baseline, let pai = snapshot.bots[id], let node = snapshot.nodes[pai.host_node_id] {
+                HStack(spacing: 8) {
+                    Text(p.text("工作电脑", "Computer")).layoutPriority(1)
+                    Spacer(minLength: 0)
+                    Text(node.displayName).foregroundStyle(SkiffTheme.muted)
+                        .multilineTextAlignment(.trailing)
+                }
+                .font(.subheadline)
+            }
             if let snapshot = hosts.current, let pai = snapshot.bots[id], let node = snapshot.nodes[pai.host_node_id] {
                 if node.capabilities?.memory_read == true {
                     Button { memory = true } label: {
-                        Label(p.text("长期记忆", "Long-term memory"), systemImage: "brain")
-                            .frame(minHeight: 44)
+                        HStack {
+                            Text(p.text("长期记忆", "Long-term memory"))
+                            Spacer()
+                            Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(SkiffTheme.weak)
+                        }
+                        .font(.subheadline)
+                        .frame(minHeight: 44).contentShape(Rectangle())
                     }.buttonStyle(.plain)
                 }
                 let scope = hosts.configuration(id)

@@ -112,8 +112,11 @@ async function main() {
 
       const panel=page.locator('.bot-panel');
       if(!(await panel.isVisible()))await page.getByRole('button',{name:/展开\s*派派详情/}).click();
-      await panel.waitFor(); await panel.getByRole('button',{name:'历史会话',exact:true}).click();
-      await panel.getByRole('button',{name:'删除会话 '+title,exact:true}).click();
+      await panel.waitFor(); await panel.getByRole('button',{name:'会话记录',exact:true}).click();
+      if(width<768) {
+        await panel.getByRole('button',{name:'会话操作 '+title,exact:true}).click();
+        await page.getByRole('button',{name:'删除会话',exact:true}).click();
+      } else await panel.getByRole('button',{name:'删除会话 '+title,exact:true}).click();
       const confirmation=page.getByRole('dialog',{name:'确认删除会话'});
       await confirmation.waitFor();
       await shot('delete');

@@ -45,7 +45,7 @@ fs.mkdirSync(screenshots, { recursive: true });
       if(width>=768)await list.locator('.sidebar-pai-main').filter({hasText:'开发派派'}).hover();
       await button('与开发派派开启新会话').click();
       if(!await panel.count())await button(width<768?'展开 派派详情':'展开派派详情').click();
-      await button('历史会话',panel).click();
+      await button('会话记录',panel).click();
       await button('信息',panel).click();
       await panel.locator('.member-profile').waitFor();
       assert.equal(await panel.locator('.pai-projects,.member-project-chips').count(),0);

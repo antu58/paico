@@ -105,7 +105,7 @@ module.exports = async (page) => {
           assert(await p.locator("html").getAttribute("data-modal-open")===null, "Stale scroll lock");
         };
         const g = await open();
-        await button(panel(p),"历史会话").click();
+        await button(panel(p),"会话记录").click();
         await shot(p,name+"-sessions");
         assert(await panel(p).locator(".all-session-row").count()===4,"Missing history rows");
         assert(await panel(p).locator(".session-delete svg.lucide-trash2").count()===4,"Missing row delete controls");
@@ -156,7 +156,7 @@ module.exports = async (page) => {
         assert(bounds.y===header.y+header.height&&bounds.x+bounds.width===width&&bounds.y+bounds.height===height,"Desktop inline bounds");
         assert(await p.locator("dialog[open]").count()===0&&await inline.locator(".panel-close").count()===0,"Desktop has a modal or drawer close control");
         await shot(p,name+"-info");
-        await button(inline,"历史会话").click(); await shot(p,name+"-sessions");
+        await button(inline,"会话记录").click(); await shot(p,name+"-sessions");
         await button(titlebar(p),"收起派派详情").click();
         assert(await panel(p).count()===0,"Desktop collapse failed");
         const collapsed = await chatGeometry(p);

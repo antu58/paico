@@ -200,7 +200,7 @@ function audit(name, spec, action) {
       const card = page.locator(".message-resource");
       if (width < 768 && !await card.count()) await page.getByText(lang==="zh"?"交付检查":"Review",{exact:true}).first().click();
       await card.waitFor();
-      await page.locator('.host-chat-heading .pai-origin [data-online="true"]').waitFor();
+      await page.locator(':is(.chat-heading,.titlebar-current-member) [data-online="true"]').waitFor();
       assert.equal(await page.evaluate(()=>document.documentElement.dataset.theme),theme);
       assert.equal(await page.evaluate(()=>localStorage.getItem("skiff.language")),lang);
       if (desktop) await page.locator(".toast-close").first().click({timeout:1000}).catch(()=>{});

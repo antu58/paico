@@ -18,7 +18,7 @@ async function checkAvatarFrames(page, selector, theme, circle = false) {
     const s = getComputedStyle(el), r = el.getBoundingClientRect(), image = el.querySelector("img");
     const color = circle ? (theme === "light" ? "rgb(241, 242, 246)" : "rgb(30, 33, 42)") : "rgba(0, 0, 0, 0)";
     const headphones = ["mascot:cat","mascot:dino","mascot:panda"].includes(el.dataset.avatarId);
-    const scale = circle ? 0.86 : headphones ? 1.12 : 1.18;
+    const scale = el.closest(".assistant-message") ? 1 : circle ? 0.86 : headphones ? 1.12 : 1.18;
     const inner = image.getBoundingClientRect();
     return Math.abs(r.width-r.height)<1 && s.padding==="0px" && s.borderWidth==="0px" &&
       s.backgroundColor===color && s.borderRadius===(circle ? "50%" : "0px") && s.overflow==="visible" &&
@@ -201,7 +201,7 @@ async function run() {
         assert.equal(await page.locator(".sidebar-member-row .avatar[data-avatar-id=\"mascot:ella\"]").count(),1);
         const secretary = page.locator(".sidebar-pai-main").first();
         await secretary.click();
-        assert.equal(await secretary.getAttribute("role"),"heading");
+        assert.equal(await secretary.evaluate(el=>el.tagName),"BUTTON");
         assert.equal(await page.locator(".sidebar-session-row.selected").count(),1);
         await checkAvatarFrames(page,".assistant-message > .avatar",theme,true);
         await shot(page,theme+"-member-list");

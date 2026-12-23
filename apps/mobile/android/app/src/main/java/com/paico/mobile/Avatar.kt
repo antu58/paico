@@ -24,7 +24,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-internal enum class AvatarVariant { Transparent, Circle }
+internal enum class AvatarVariant { Transparent, Circle, Message }
 
 /** Static only, including active conversations. Custom photos never start a renderer. */
 @Composable
@@ -50,13 +50,18 @@ internal fun Avatar(
         (local ?: catalogue.flatBitmap(context.assets, catalogue.defaultId, false))?.asImageBitmap()
     }
     val bitmap = if (local != null) fallback else remote ?: fallback
-    val circle = variant == AvatarVariant.Circle
+    val circle = variant != AvatarVariant.Transparent
     Box(
         modifier.size(size).then(if (circle) Modifier.background(linear.paiAvatar, CircleShape) else Modifier),
         contentAlignment = Alignment.Center
     ) {
         if (bitmap != null) {
-            Image(bitmap, null, Modifier.fillMaxSize().scale(if (circle) 0.86f else catalogue.transparentScale(if (photo != null) avatarId else id)), contentScale = ContentScale.Fit)
+            val scale = when (variant) {
+                AvatarVariant.Transparent -> catalogue.transparentScale(if (photo != null) avatarId else id)
+                AvatarVariant.Circle -> 0.86f
+                AvatarVariant.Message -> 1f
+            }
+            Image(bitmap, null, Modifier.fillMaxSize().scale(scale), contentScale = ContentScale.Fit)
         } else {
             Text(name.take(1).uppercase().ifBlank { "?" }, fontWeight = FontWeight.SemiBold,
                 color = linear.muted, style = MaterialTheme.typography.labelSmall)

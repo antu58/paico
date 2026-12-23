@@ -25,6 +25,10 @@ module.exports = async (page) => {
   const ring = (entry) => entry.locator(".session-status-ring");
   const verify = async (entry, state, color) => {
     const svg = ring(entry);
+    if (state === "complete-read") {
+      assert(await svg.evaluate(el=>el.classList.contains("complete-read") && getComputedStyle(el).clipPath==="inset(50%)"),"read ring must be visually hidden");
+      return;
+    }
     await svg.waitFor({ state: "visible" });
     assert(await svg.getAttribute("data-status") === state, "ring state mismatch: " + state);
     assert(await svg.evaluate(el => getComputedStyle(el).color) === color, "ring color mismatch: " + state);
@@ -90,7 +94,7 @@ module.exports = async (page) => {
     await page.bringToFront();
     await page.waitForFunction(() => document.querySelector(".session-tabs .complete-unread"));
     await button(header(), "展开派派详情").click();
-    await button(panel(), "历史会话").click();
+    await button(panel(), "会话记录").click();
     for (const [i, [title, state]] of states.entries()) {
       await verifyShortcut(row(title), state, colors[theme][i]);
       await verify(header().getByRole("tab", { name: "艾拉 · " + title }), state, colors[theme][i]);
@@ -108,7 +112,7 @@ module.exports = async (page) => {
     await screenshot(theme + "-390-sidebar");
     await page.keyboard.press("Escape");
     await page.getByRole("button", { name: "展开 派派详情", exact: true }).click();
-    await button(panel(), "历史会话").click();
+    await button(panel(), "会话记录").click();
     for (const [i, [title, state]] of states.entries()) await verify(button(panel(), "打开会话 " + title), state, colors[theme][i]);
     await screenshot(theme + "-390-details");
     await page.keyboard.press("Escape");

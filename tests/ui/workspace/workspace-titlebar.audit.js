@@ -164,7 +164,7 @@ module.exports = async (page, {output=process.env.SKIFF_QA_DIR, native=false}={}
       const hints=[...document.querySelectorAll(".chat-sidebar .sidebar-empty .sidebar-compose")];
       const aligned=get(".browser-shell.chat-shell:not(.sidebar-folded) .workspace-titlebar-leading > .icon-button:last-child")||add;
       const attach=get(".composer-attach"),send=get(".send-button");
-      const histRow=get(".bot-panel .all-session-row"), histRing=histRow?.querySelector(".session-status-ring"), histText=histRow?.querySelector(".all-session-text");
+      const histRow=get(".bot-panel .all-session-row"), histRing=histRow?.querySelector(".session-status-ring:not(.complete-read)"), histText=histRow?.querySelector(".all-session-text");
       const histSpacing=histRow&&histRing&&histText?{left:histRing.getBoundingClientRect().left-histRow.getBoundingClientRect().left,right:histText.getBoundingClientRect().left-histRing.getBoundingClientRect().right}:null;
       return {w:innerWidth,header:rect(get(".workspace-titlebar")),leading:rect(get(".workspace-titlebar-leading")),center:rect(get(".workspace-titlebar-center")),
         sidebar:rect(get(".chat-sidebar")),brand:rect(get(".workspace-brand")),toggle:rect(toggleEl),
@@ -282,7 +282,7 @@ module.exports = async (page, {output=process.env.SKIFF_QA_DIR, native=false}={}
       await button(header(p),"关闭会话 接口联调").click();await button(confirm,"确认关闭").click();
       await row(p,"接口联调").waitFor({state:"detached"});
       await button(header(p),"展开派派详情").click();
-      await button(panel(p),"历史会话").click();
+      await button(panel(p),"会话记录").click();
       await button(panel(p),"打开会话 接口联调").click();
       await panel(p).waitFor({state:"detached"});
       await row(p,"接口联调").waitFor();

@@ -212,7 +212,6 @@ enum NewRecord: String, Identifiable {
 struct WorkspaceList: View {
     @EnvironmentObject private var p: Preferences
     @EnvironmentObject private var state: AppState
-    @Environment(\.dismiss) private var dismiss
     let area: Area
     var selected: String?
     var selectedSession: String?
@@ -404,17 +403,18 @@ struct WorkspaceList: View {
 
     private func memberSection(_ bot: Bot) -> some View {
         let short = state.conversationRows(for: bot.id, sidebar: true)
+        let first = short.first { $0.deleting_at == nil }
         let deleting = state.deletingBotIDs.contains(bot.id)
         let destination = Destination(id: bot.id, conversation: nil, startNewSession: true)
         let name = bot.displayName(chinese: p.chinese)
         let heading = HStack(spacing: SidebarGeometry.gap) {
             MemberAvatar(bot: bot, size: SidebarGeometry.avatarSize)
-            VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 5) {
                 Text(name)
                     .font(.subheadline)
                     .foregroundStyle(SkiffTheme.paiHeading)
                     .lineLimit(1)
-                if let hosts = state.hosts { HostOrigin(hosts: hosts, id: bot.id) }
+                if let hosts = state.hosts { PaiStatus(hosts: hosts, id: bot.id) }
             }
             Spacer(minLength: 0)
         }
@@ -423,18 +423,18 @@ struct WorkspaceList: View {
 
         return VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 0) {
-                if short.isEmpty {
-                    Button { open(destination) } label: { heading }
-                        .buttonStyle(.plain)
-                        .accessibilityValue(p.text("新建会话", "New conversation"))
-                        .accessibilityIdentifier("skiff-member-row-" + bot.id)
-                        .disabled(deleting)
-                } else {
-                    heading
-                        .accessibilityElement(children: .combine)
-                        .accessibilityAddTraits(.isHeader)
-                        .accessibilityIdentifier("skiff-member-row-" + bot.id)
+                Group {
+                    if let first {
+                        target(bot.id, conversation: first.id) { heading }
+                    } else {
+                        Button { open(destination) } label: { heading }
+                    }
                 }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityValue(first?.displayTitle(chinese: p.chinese) ?? p.text("新建会话", "New conversation"))
+                .accessibilityIdentifier("skiff-member-row-" + bot.id)
+                .disabled(deleting || (first == nil && (!short.isEmpty || state.loading || state.busy)))
 
                 Button { open(destination) } label: {
                     Group {
@@ -1235,7 +1235,7 @@ struct TaskListView: View {
     }
 }
 
-enum AvatarVariant { case transparent, circle }
+enum AvatarVariant { case transparent, circle, message }
 
 struct MemberAvatar: View {
     let bot: Bot
@@ -1300,6 +1300,11 @@ struct BotAvatar: View {
     var body: some View {
         let photo = JellyPhoto.image(avatarID, ella: ella)
         let id = SoftAvatarCatalog.shared.normalize(avatarID, ella: ella)
+        let scale: CGFloat = switch variant {
+        case .transparent: SoftAvatarCatalog.shared.transparentScale(photo == nil ? id : avatarID)
+        case .circle: 0.86
+        case .message: 1
+        }
         Group {
             if let image = photo ?? SoftAvatarCatalog.shared.flatImage(id, highResolution: size * displayScale > 256) ?? SoftAvatarCatalog.shared.flatImage(SoftAvatarCatalog.defaultID) {
                 Image(uiImage: image).resizable().scaledToFit()
@@ -1310,8 +1315,8 @@ struct BotAvatar: View {
             }
         }
         .frame(width: size, height: size)
-        .scaleEffect(variant == .circle ? 0.86 : SoftAvatarCatalog.shared.transparentScale(photo == nil ? id : avatarID))
-        .background(variant == .circle ? SkiffTheme.paiAvatar : .clear, in: Circle())
+        .scaleEffect(scale)
+        .background(variant == .transparent ? .clear : SkiffTheme.paiAvatar, in: Circle())
         .accessibilityHidden(true)
     }
 }
@@ -1320,6 +1325,7 @@ private struct ConversationPreview: View {
     @EnvironmentObject private var state: AppState
     @EnvironmentObject private var p: Preferences
     let conversation: Conversation
+    var history = false
 
     var body: some View {
         if let input = state.draftInput(for: conversation.id), state.hasDraftText(input.value) {
@@ -1328,6 +1334,13 @@ private struct ConversationPreview: View {
                     .fontWeight(.regular)
                     .foregroundStyle(SkiffTheme.muted)
                     .lineLimit(1)
+            }
+        } else if history {
+            if let source = state.workspace.bots.first(where: { $0.id == conversation.source_bot_id }) {
+                Text(p.text("来自 ", "From ") + source.displayName(chinese: p.chinese))
+            } else if let preview = conversation.last_message_preview?.trimmingCharacters(in: .whitespacesAndNewlines),
+                      !preview.isEmpty, preview != conversation.displayTitle(chinese: p.chinese) {
+                Text(preview)
             }
         } else {
             Text(conversation.displayTitle(chinese: p.chinese))
@@ -1386,43 +1399,30 @@ struct SessionLabel: View {
     @EnvironmentObject private var p: Preferences
     var conversation: Conversation
     var selected = false
-    var compact = false
     var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            SessionStatusRing(conversation: conversation).padding(.top, compact ? 2 : 3)
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 5) {
-                    ConversationPreview(conversation: conversation)
-                        .font(.system(size: compact ? 13 : 14, weight: conversation.unread || selected ? .semibold : .regular))
-                        .foregroundStyle(selected || conversation.unread ? SkiffTheme.ink : SkiffTheme.inkMuted)
-                        .lineLimit(1)
-                    if let channel = conversation.channelLabel(p) {
-                        Text(channel)
-                            .font(.system(size: 10.5, weight: .medium))
-                            .foregroundStyle(SkiffTheme.muted)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 1.5)
-                            .background(SkiffTheme.hover, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
-                            .fixedSize()
-                    }
+        let title = conversation.displayTitle(chinese: p.chinese)
+        let date = conversation.lastMessageDate
+        let status = SidebarSessionStatus.resolve(conversation, collaborations: state.workspace.collaborations)
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                if status != .completedRead { SessionStatusRing(status: status) }
+                Text(title)
+                    .font(.subheadline.weight(conversation.unread || selected ? .semibold : .medium))
+                    .foregroundStyle(SkiffTheme.ink)
+                if let channel = conversation.channelLabel(p) {
+                    Text(channel).font(.caption2).foregroundStyle(SkiffTheme.muted)
                 }
-                if let source = state.workspace.bots.first(where: { $0.id == conversation.source_bot_id }) {
-                    Text(p.text("来自 ", "From ") + source.displayName(chinese: p.chinese))
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(SkiffTheme.muted)
-                        .lineLimit(1)
-                } else if !compact, let preview = conversation.last_message_preview, !preview.isEmpty {
-                    Text(preview)
-                        .font(.system(size: 12))
-                        .foregroundStyle(SkiffTheme.muted)
-                        .lineLimit(1)
+                Spacer(minLength: 0)
+                if date != .distantPast {
+                    Text(date, format: messageTimeStyle(date, today: .now, locale: p.locale))
+                        .font(.caption).foregroundStyle(SkiffTheme.muted)
+                        .layoutPriority(1)
                 }
             }
-            Spacer(minLength: 0)
+            ConversationPreview(conversation: conversation, history: true)
+                .font(.footnote).foregroundStyle(SkiffTheme.muted)
         }
-        .frame(minHeight: compact ? 28 : 38, alignment: .center)
-        .contentShape(Rectangle())
-        .accessibilityValue(conversation.unread ? p.text("未读", "Unread") : "")
+        .lineLimit(1)
     }
 }
 

@@ -1007,17 +1007,22 @@ struct Workbench: View {
         return VStack(spacing: 0) {
             HStack(spacing: 4) {
                 if !sidebarOpen { sidebarToggle }
+                if let bot = activeBot, tabs.entries.isEmpty || state.hosts != nil {
+                    HStack(spacing: 5) {
+                        Text(bot.displayName(chinese: p.chinese))
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(SkiffTheme.muted)
+                            .lineLimit(1)
+                        if let hosts = state.hosts { PaiStatus(hosts: hosts, id: bot.id) }
+                    }
+                    .padding(.horizontal, 6)
+                    .frame(maxWidth: tabs.entries.isEmpty ? .infinity : 144)
+                    .accessibilityElement(children: .combine)
+                }
                 if !tabs.entries.isEmpty {
                     SessionTabBar(tabs: $tabs, visibleRunningSession: sidebarOpen ? visibleRunningSession : nil)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                } else if let bot = activeBot {
-                    Text(bot.displayName(chinese: p.chinese))
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(SkiffTheme.muted)
-                        .lineLimit(1)
-                        .padding(.leading, 6)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                } else {
+                } else if activeBot == nil {
                     Spacer(minLength: 0)
                 }
 
@@ -1265,6 +1270,7 @@ struct Workbench: View {
         let tab = SessionTab(botID: botID, sessionID: sessionID)
         guard validTabs.contains(tab) else { return }
         sidebarDrawer = false
+        guard tabs.active != tab else { return }
         state.revealConversation(sessionID)
         tabs.open(tab, temporary: state.newChatDraft(for: sessionID) != nil)
     }
@@ -1450,6 +1456,7 @@ struct TabletChatWorkspace: View {
                         BotPanel(bot: bot, selectedSession: tabs.active?.sessionID, choose: { id in
                             state.revealConversation(id)
                             tabs.open(SessionTab(botID: bot.id, sessionID: id))
+                            memberInspector = false
                         })
                         .id(bot.id)
                     }

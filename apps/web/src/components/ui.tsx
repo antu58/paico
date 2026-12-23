@@ -8,11 +8,22 @@ import type { Parser, Plugin } from "unified";
 import type { Bot } from "../api/models";
 import { avatarImage, transparentScale, canonicalAvatarId, defaultAvatarId, isFlatAvatarFile, loadAvatar, jellyImage } from "../api/avatars";
 
+export function CompactTime({value, lang}: {value: string; lang: "zh" | "en"}) {
+  if (!value || !Number.isFinite(Date.parse(value))) return null;
+  const date = new Date(value);
+  const locale = lang === "zh" ? "zh-CN" : "en-US";
+  const now = new Date();
+  const short = now.toDateString() === date.toDateString()
+    ? date.toLocaleTimeString(locale, {hour:"2-digit", minute:"2-digit"})
+    : date.toLocaleDateString(locale, {month:"short", day:"numeric", ...(date.getFullYear() === now.getFullYear() ? {} : {year:"numeric"})});
+  return <time dateTime={value} title={date.toLocaleString(locale)}>{short}</time>;
+}
+
 export function Avatar({
   bot, size = 34, variant = "transparent",
 }: {
   bot: Pick<Bot, "avatar" | "color" | "avatar_file_id" | "avatar_filename"> & {name?: string; kind?: Bot["kind"]};
-  size?: 16 | 18 | 19 | 20 | 24 | 28 | 30 | 32 | 34 | 46 | 54 | 62;
+  size?: 16 | 18 | 19 | 20 | 24 | 28 | 30 | 32 | 34 | 36 | 46 | 54 | 62;
   variant?: "transparent" | "circle";
 }) {
   const id = canonicalAvatarId(bot.avatar, bot.kind === "secretary");

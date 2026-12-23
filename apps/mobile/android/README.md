@@ -19,6 +19,8 @@
 - 搜索消息、会话和任务。用完整编号（如 `t-001`）可查到已完成或已取消的任务。返回后保留筛选和阅读位置。
 - 在任务页新建任务、跟进同一会话里的多条任务，查看派派协作与设备动态，回原会话逐卡确认。重新打开任务后编号不变，设备执行可单独停止。
 - 在「设备 → 云电脑」查看个人云空间、启停智能体、设置默认项或管理 GitHub 授权。点智能体名称调整模型与思考强度。
+- 点派派头像或名称，打开列表中的第一条会话。没有会话时直接新建，行尾写信按钮可单独新建。
+- 派派详情默认打开「信息」，显示工作电脑。在有权限且设备在线时，可点「长期记忆」查看。切到「会话记录」可打开指定会话。
 - 在设备详情查看默认对话和默认执行。派派详情「信息」中的对话模型可以跟随电脑默认，也可以单独选择供应商和模型。思考强度和速度只在模型提供相应档位时显示。
 - 账号级 MCP 服务与技能并列，无需云节点。手机从「我的 → 扩展」进入，平板宽屏从主导航进入。
 - 自动同步系统时区，已建定时任务保留原时区。
@@ -67,6 +69,10 @@ adb pull "/sdcard/Download/paico-tests/${OUT##*/}" "$OUT/android"
 ### 退出登录和注销账号
 
 手机、平板分别按上方隔离截图步骤选 `AccountSafetyUiTest`，传入 `viewport=phone` 或 `viewport=tablet`。仅使用临时存储、预览身份和模拟请求。核对设置根页、各账号入口、退出确认与取消、引导兜底、注销两步取消、口令严格匹配、验证码失败和防重复提交。截图为 `skiff-android-ux/<viewport>-account-*.png`。用 `./gradlew :app:testUiTestUnitTest --tests 'com.paico.mobile.Stage3Test.*ccount*'` 检查切换登录后旧请求不能用新账号重试。
+
+### 派派分组与详情
+
+按上面的隔离截图步骤在手机和平板分别运行 `SidebarB2UiTest#busyLightAndDark` 和 `HostFlowUiTest#chatIdentity`，平板传 `viewport=tablet`。前者核对从第二条跳回首条、空分组、行尾写信、键盘与草稿。后者用回环连接核对欢迎消息、在线状态、工作电脑、记忆入口和会话记录切换，截图在 `skiff-android-ux/`。断线撤权和离线拒收分别选 `HostAccessUiTest#privateRead`、`HostFlowUiTest#firstPaiThenMemoryAndDevices`。
 
 ### 搜索与空列表
 

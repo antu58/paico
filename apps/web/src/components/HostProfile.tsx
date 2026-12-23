@@ -1,10 +1,11 @@
 import {useContext,useEffect,useRef,useState} from "react";
+import {ChevronRight} from "lucide-react";
 import {api} from "../api";
 import {isThinkingLevel,supportedLevels,thinkingLabel} from "../api/agentModels";
 import {choices,validHostChoice,type HostNode,type ChatChoice} from "../api/hostCommands";
 import type {HostSnapshot} from "../api/hostSnapshot";
 import type {Lang} from "../preferences";
-import {PaiOrigin,PaiMemoryDialog} from "./PaiHost";
+import {PaiMemoryDialog} from "./PaiHost";
 import {RefreshHostContext,deviceName} from "./HostRoute";
 import {useHostBaseline,useHostDevices} from "./HostDevices";
 import {HostModels} from "./ModelPicker";
@@ -13,51 +14,57 @@ import {Modal} from "./overlays";
 type Props={id:string;lang:Lang};
 type Pai=HostSnapshot["bots"][number];
 
-export function HostOrigin({id,lang,retry}:Props & {retry?:boolean}) {
+export function HostOrigin({id,lang}:Props) {
+  const bot=useHostDevices()?.bots.find(b=>b.id===id);
+  if(!useHostBaseline()?.bots.some(b=>b.id===id))return null;
+  const zh=lang==="zh";
+  const label=!bot ? (zh?"确认中":"Checking") : bot.online ? (zh?"在线":"Online")
+    : bot.host_online ? (zh?"暂不可用":"Unavailable") : (zh?"离线":"Offline");
+  return <span className="pai-origin" role="img" aria-label={label} data-online={bot?.online}/>;
+}
+
+export function HostIssue({id,lang}:Props) {
   const refresh=useContext(RefreshHostContext);
   const [busy,setBusy]=useState(false);
-  const state=useHostBaseline();
-  const live=useHostDevices();
-  const bot=state?.bots.find(b=>b.id===id);
-  const host=state?.nodes.find(n=>n.node_id===bot?.host_node_id);
+  const bot=useHostDevices()?.bots.find(b=>b.id===id);
   const zh=lang==="zh";
-  if(!bot || !host)return <span className="host-origin">
-    <small className="muted">{zh?"正在确认设备…":"Checking device…"}</small>
-    {retry && refresh && <button className="text-button" disabled={busy} onClick={async()=>{
+  if(!bot)return refresh && api.hosts ? <div className="host-issue">
+    <button className="text-button" disabled={busy} onClick={async()=>{
       setBusy(true);
       try { await refresh(); } catch { /* Keep history and the retry action. */ }
       finally { setBusy(false); }
-    }}>{zh?"重试":"Retry"}</button>}
-  </span>;
+    }}>{zh?"重试":"Retry"}</button>
+  </div> : null;
   const unavailable={
     ready:"",host_offline:"",agent_unavailable:zh?"智能体不可用":"Agent unavailable",
     model_unavailable:zh?"模型不可用":"Model unavailable",moving:zh?"迁移中":"Moving",
     storage_unavailable:zh?"存储不可用":"Storage unavailable",host_initializing:zh?"准备中":"Preparing",
   }[bot.availability];
-  return <span className="host-origin">
-    <PaiOrigin lang={lang} device={deviceName(host,lang)} online={bot.host_online} stale={!live}/>
-    {unavailable && <small>{unavailable}</small>}
-  </span>;
+  return unavailable ? <small className="host-issue">{unavailable}</small> : null;
 }
 
 export function HostProfile({id,lang}:Props) {
-  const state=useHostDevices();
+  const state=useHostBaseline();
+  const live=useHostDevices();
   const [reading,read]=useState(false);
   const bot=state?.bots.find(b=>b.id===id);
   const node=state?.nodes.find(n=>n.node_id===bot?.host_node_id);
   const zh=lang==="zh";
   const lease=reading ? api.hosts?.memory(id) : undefined;
-  const canRead=node?.capabilities.memory_read;
+  const canRead=live && node?.capabilities.memory_read && api.readHostMemory;
   return <div className="host-profile">
-    <HostOrigin id={id} lang={lang}/>
-    {canRead && <button className="text-button" onClick={()=>read(true)}>{zh?"长期记忆":"Long-term memory"}</button>}
-    {reading && api.readHostMemory && <PaiMemoryDialog lang={lang} device={node ? deviceName(node,lang) : zh?"设备":"Device"}
-      online={node?.online} lease={lease} read={api.readHostMemory} close={()=>read(false)}/>}
-    {bot && node?.owned && (node.model_catalog!==undefined || node.default_chat_model!==undefined || bot.chat_model!==undefined) ?
+    {node && <div className="host-origin">
+      <span>{zh?"工作电脑":"Computer"}</span>
+      <span>{deviceName(node,lang)}</span>
+    </div>}
+    {canRead && <button className="host-memory" onClick={()=>read(true)}>{zh?"长期记忆":"Long-term memory"}<ChevronRight size={16} aria-hidden/></button>}
+    {reading && api.readHostMemory && <PaiMemoryDialog lang={lang}
+      online={live && node?.online} lease={lease} read={api.readHostMemory} close={()=>read(false)}/>}
+    {live && (bot && node?.owned && (node.model_catalog!==undefined || node.default_chat_model!==undefined || bot.chat_model!==undefined) ?
       <HostModels node={node} bot={bot} lang={lang}/> :
       bot && node?.online && node.host_revision && node.capabilities.configure_chat &&
       bot.availability!=="moving" && <HostChoice key={JSON.stringify([id,node.node_id,bot.host_epoch,node.host_revision])}
-      bot={bot} node={node} lang={lang}/>}
+      bot={bot} node={node} lang={lang}/>)}
   </div>;
 }
 

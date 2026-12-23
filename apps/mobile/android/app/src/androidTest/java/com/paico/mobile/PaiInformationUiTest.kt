@@ -33,7 +33,7 @@ class PaiInformationUiTest {
         compose.onNodeWithText("此派派").assertDoesNotExist()
         compose.onNodeWithText("暂无技能").assertDoesNotExist()
         captureUxScreenshot("682-empty")
-        compose.onNodeWithText("会话").performClick()
+        compose.onNodeWithText("会话记录").performClick()
         compose.onNodeWithTag("cloud-override").assertDoesNotExist()
         compose.onNodeWithText("信息").performClick()
         compose.onNodeWithTag("add-connector").performClick()

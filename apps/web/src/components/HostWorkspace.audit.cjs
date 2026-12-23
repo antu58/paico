@@ -200,7 +200,7 @@ async function audit(origin,electron) {
     state.onboarding.ready_host_node_ids=[];
     Object.assign(state.bots[0],{online:false,host_online:false,availability:"host_offline",effective_chat:null});
     emit("node.updated");
-    await visible(".host-chat-heading [data-online=false]");
+    await visible(":is(.chat-heading,.titlebar-current-member) [data-online=false]");
     const text=electron?"Summarize this week’s notes":"整理本周的笔记";
     await input.fill(text);
     assert(await send.isEnabled());
@@ -218,7 +218,7 @@ async function audit(origin,electron) {
     assert.equal(await input.inputValue(),"draft 713");
     switchTo("complete");
     for(const stream of streams)stream.end();
-    await visible(".host-chat-heading [data-online=true]");
+    await visible(":is(.chat-heading,.titlebar-current-member) [data-online=true]");
     assert.equal(chats.length,1);
     assert.equal(chats[0].message,text);
     assert(chats[0].client_message_id);
@@ -277,7 +277,7 @@ async function audit(origin,electron) {
       await visible(".host-step [data-avatar-mode=photo]");
       assert.equal(posts.length,0);
       await shot("electron-first-avatar");
-      mode="success";await name();await visible(".host-chat-heading .pai-origin");
+      mode="success";await name();await visible(":is(.chat-heading,.titlebar-current-member) .pai-origin[data-online]");
       assert.match(posts[0].avatar,/^jelly:1:6068DE:6:-3300:-1600:iVBOR/);
       assert.deepEqual(posts,[{...v.create_first.request,avatar:posts[0].avatar}]);
       switchTo("managed");state.nodes.push({...desk,agent_probes:[]});
@@ -288,7 +288,7 @@ async function audit(origin,electron) {
       await visible(".host-step input");
       await shot("electron-remote");
       switchTo("complete");emit("bot.created");
-      await visible(".host-chat-heading .pai-origin");
+      await visible(":is(.chat-heading,.titlebar-current-member) .pai-origin[data-online]");
       await verifyResend("electron");
       if(!await page.locator(".host-profile").count())await page.locator('button[aria-label*="Pai Details"]').first().click();
       await verifyChoice();
@@ -323,21 +323,29 @@ async function audit(origin,electron) {
     assert.equal(attempts,1);
     assert.equal(posts.length,1);
     switchTo("complete");emit("bot.created");
-    await visible(".host-chat-heading .pai-origin");await shot("phone-winner");
+    for(const width of [390,600]){
+      await page.setViewportSize({width,height:844});
+      assert(await page.locator(".chat-heading .pai-origin[data-online]").evaluate(dot=>{
+        const d=dot.getBoundingClientRect(),name=dot.previousElementSibling.getBoundingClientRect();
+        return d.left>name.right && d.left-name.right<=6 && Math.abs(d.top+d.height/2-name.top-name.height/2)<1
+          && Math.abs(name.left+d.right-innerWidth)<2;
+      }));
+      await shot(width===390?"phone-winner":"compact-winner");
+    }
     await page.setViewportSize({width:1250,height:840});
     switchTo("complete");state.host_schema_version=99;await go(false);
     const historyDraft=page.locator(".chat-area textarea").last();
     await historyDraft.fill("keep this draft");
-    const retryDevice=page.locator(".host-chat-heading button");
+    const retryDevice=page.locator(".host-issue button");
     await retryDevice.waitFor();
     assert(await retryDevice.evaluate(b=>b.offsetWidth>=44 && b.offsetHeight>=44));
     await shot("web-unknown");
     switchTo("complete");await retryDevice.click();
-    await visible(".host-chat-heading .pai-origin");
+    await visible(":is(.chat-heading,.titlebar-current-member) .pai-origin[data-online]");
     assert.equal(await historyDraft.inputValue(),"keep this draft");
     switchTo("first");await go(false);
     mode="conflict";await name();
-    await visible(".host-chat-heading .pai-origin");
+    await visible(":is(.chat-heading,.titlebar-current-member) .pai-origin[data-online]");
     assert.deepEqual(posts,[v.create_first.request,v.create_first.request]);
     const composer=page.locator(".chat-area textarea").last();
     await composer.fill("draft 713");
@@ -376,17 +384,22 @@ async function audit(origin,electron) {
     state.nodes[0].capabilities.memory_read=false;state.nodes[0].capabilities.configure_chat=false;emit("node.updated");
     await page.locator(".pai-memory").waitFor({state:"detached"});
     await page.keyboard.press("Escape");
-    await visible(".host-profile .pai-origin");
+    await visible(".member-profile-heading .pai-origin[data-online]");
     assert.equal(await page.locator(".host-choice").count(),0);
     assert.equal(await composer.inputValue(),"draft 713");
     await shot("web-revoked");
     await page.keyboard.press("Escape");
+    await page.locator(".host-profile").waitFor({state:"detached"});
     switchTo("managed");state.nodes[0].owned=true;state.nodes.push({...v.node.body,node_id:"srv-2",name:"Home Server",device_type:"server",host_bot_ids:[bot]});
     state.onboarding.configured_host_node_ids.push("srv-2");state.onboarding.ready_host_node_ids.push("srv-2");
     state.onboarding.stage="complete";state.onboarding.can_create_first=false;
     state.onboarding.first_bot_id=bot;state.bots=[{...v.bot.body,host_node_id:"srv-2",host_epoch:2}];
     emit("node.updated");
-    await page.locator(".host-chat-heading").getByText(/Home Server/).waitFor();
+    await page.locator('button[aria-label*="派派详情"]').first().click();
+    await page.locator(".host-profile").getByText("Home Server").waitFor();
+    await page.locator(".host-profile").getByText("工作电脑").waitFor();
+    assert.equal(await page.locator(".chat-heading,.titlebar-current-member,.sidebar-pai-main").getByText(/Home Server/).count(),0);
+    await page.keyboard.press("Escape");
     await page.locator('.rail button[aria-label="设备"]').click();
     await visible(".device-node-card");
     assert.equal(await page.locator(".device-sidebar .host-action-row").count(),0);
@@ -408,12 +421,12 @@ async function audit(origin,electron) {
     await shot("web-history");
     switchTo("first");await go(false);
     mode="success";await name();
-    await visible(".host-chat-heading .pai-origin");
+    await visible(":is(.chat-heading,.titlebar-current-member) .pai-origin[data-online]");
     assert.equal(posts.length,5);
     assert.equal(attempts,5);
     switchTo("first");await go(false);
     mode="cut";await name();
-    await visible(".host-chat-heading .pai-origin");
+    await visible(":is(.chat-heading,.titlebar-current-member) .pai-origin[data-online]");
     assert.equal(attempts,6);
     assert(beforeHeaders.length>0);
     for(const request of beforeHeaders)assert.deepEqual(request,v.create_first.request);

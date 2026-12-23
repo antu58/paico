@@ -1,13 +1,22 @@
 package com.paico.mobile
 
+import androidx.compose.foundation.border
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
@@ -86,27 +95,38 @@ internal fun HostFirst(model: AppModel, client: HostClient) {
 @Composable
 internal fun HostLabel(model: AppModel, id: String, modifier: Modifier = Modifier) {
     val sync = model.hosts?.sync ?: return
-    val known = sync.baseline ?: return
-    val pai = known.bots[id] ?: return
-    val device = known.nodes.getValue(pai.hostId).label(model)
+    if (sync.baseline?.bots?.containsKey(id) != true) return
+    val live = sync.current?.bots?.get(id)
     val status = when {
-        !pai.hostOnline -> model.t("离线", "Offline")
-        sync.current == null -> model.t("上次在线", "Last seen online")
-        !pai.online -> model.t("在线，暂不可用", "Online, unavailable")
+        live == null -> model.t("确认中…", "Checking…")
+        !live.hostOnline -> model.t("离线", "Offline")
+        !live.online -> model.t("暂不可用", "Unavailable")
         else -> model.t("在线", "Online")
     }
-    Text(model.t("来自 $device · $status", "From $device · $status"), modifier, color = linear.secondary,
-        style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    Box(modifier.size(7.dp)
+        .then(if (live == null) Modifier.border(1.dp, linear.muted, CircleShape)
+              else Modifier.background(if (live.online) linear.success else linear.muted, CircleShape))
+        .semantics { contentDescription = status })
 }
 
 @Composable
 internal fun HostInfo(model: AppModel, client: HostClient, botId: String, memory: () -> Unit) {
-    val snapshot = client.sync.current ?: return
+    val snapshot = client.sync.baseline ?: return
     val pai = snapshot.bots[botId] ?: return
     val host = snapshot.nodes.getValue(pai.hostId)
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(model.t("工作电脑", "Computer"))
+        Text(host.label(model), Modifier.weight(1f), color = linear.secondary, textAlign = TextAlign.End)
+    }
+    if (client.sync.current == null) return
+    ProfileDivider()
     if (client.sync.memoryLease(botId, null) != null) {
-        LinearTextButton(memory, Modifier.heightIn(min = 48.dp).testTag("host-memory")) {
-            Text(model.t("长期记忆", "Long-term memory"))
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("host-memory")
+            .clickable(role = Role.Button, onClick = memory).padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Text(model.t("长期记忆", "Long-term memory"), Modifier.weight(1f))
+            LinearChevronRight()
         }
         ProfileDivider()
     }

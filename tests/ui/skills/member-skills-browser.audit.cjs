@@ -155,7 +155,7 @@ async function audit(page, scene, width, theme, lang) {
         await panel.getByRole("menuitem").first().waitFor();
         await shot("menu");
         await page.keyboard.press("Escape");
-        await button(panel,t("历史会话","Chat history")).click();
+        await button(panel,t("会话记录","Chat history")).click();
         await add.waitFor({state:"hidden"});
         await panel.getByText("Session",{exact:true}).waitFor();
         await button(panel,t("信息","Info")).click();

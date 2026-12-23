@@ -75,7 +75,7 @@ async function verify(page,width,theme,lang){
  await shot("draft");
  const detail=btn(mobile?t("展开 派派详情","Expand Pai Details"):t("展开派派详情","Expand Pai Details"));
  await detail.click();await loc(".bot-panel").waitFor();
- await loc(".bot-panel").getByRole("button",{name:t("历史会话","Chat history"),exact:true}).click();
+ await loc(".bot-panel").getByRole("button",{name:t("会话记录","Chat history"),exact:true}).click();
  const previews=loc(".bot-panel .draft-preview");
  assert.deepEqual(await previews.allTextContents(),[t("[草稿] 未发送的草稿","[Draft] Unsent draft"),t("[草稿] History unsent","[Draft] History unsent")]);
  assert.equal(await loc(".all-session-row").first().locator(".session-delete").count(),0);
@@ -96,7 +96,7 @@ async function verify(page,width,theme,lang){
  assert.match(await resume.textContent(),/草稿|Draft/);await shot("resume-draft");await resume.click();
  assert.equal(await selected(),id);
  assert.equal(await input().inputValue(),t("未发送的草稿","Unsent draft"));
- await openDrawer();assert.equal(await research.getAttribute("role"),"heading");await research.locator("xpath=../..").locator(".draft-preview").click();
+ await openDrawer();assert.equal(await research.evaluate(el=>el.tagName),"BUTTON");await research.locator("xpath=../..").locator(".draft-preview").click();
  assert.equal(await selected(),other);assert.equal(await input().inputValue(),"research unsent");
  await btn(mobile?t("关闭会话","Close chat"):t("关闭会话 新会话","Close chat New chat")).click();
  assert.equal(await selected(),"");assert.equal(await input().count(),0);await shot("guide");

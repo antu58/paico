@@ -1,12 +1,12 @@
-import { DialogActions } from "./overlays";
-import { useState, useSyncExternalStore } from "react";
+import { DialogActions, Popover } from "./overlays";
+import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { DraftText, DraftPreviews } from "../api/chatDrafts";
-import { Trash2 } from "lucide-react";
+import { MoreHorizontal, Trash2 } from "lucide-react";
 import { SessionChannel } from "./SessionChannel";
 import { SessionSource } from "./CollaborationCard";
 import { type Bot, type Session } from "../api/models";
 import { needsDeleteConfirmation, recentSessions, sessionAttentionLabels, sessionDisplayTitle } from "../api/sessions";
-import { Modal } from "./ui";
+import { CompactTime, Modal } from "./ui";
 import type { Mutate } from "./BotView";
 
 import { SessionStatusRing } from "./SessionStatusRing";
@@ -17,6 +17,7 @@ export function DraftPreview({text, lang}: {text: DraftText; lang: "zh" | "en"})
 }
 
 export function AllSessions({
+  phone = false,
   draftPreviews,
   localRows = [],
   sessions,
@@ -27,6 +28,7 @@ export function AllSessions({
   draftSessionIds = [],
   lang = "zh",
 }: {
+  phone?: boolean;
   draftPreviews?: DraftPreviews;
   localRows?: Session[];
   sessions: Session[];
@@ -38,6 +40,13 @@ export function AllSessions({
   lang?: "zh" | "en";
 }) {
   const zh = lang === "zh";
+  const [menuId, setMenuId] = useState<string>();
+  const anchor = useRef<HTMLButtonElement>(null);
+  const current = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => { current.current?.scrollIntoView?.({block: "nearest"}); }, [selected]);
+  const menu = sessions.find(s=>s.session_id===menuId);
+  const actions = zh ? "会话操作" : "Chat actions";
+  const deleteLabel = zh ? "删除会话" : "Delete chat";
   const [pendingId, setPendingId] = useState<string>();
   const pending=sessions.find(s=>s.session_id===pendingId);
   const labels = pending ? sessionAttentionLabels(pending, lang) : [];
@@ -49,7 +58,8 @@ export function AllSessions({
     const text = draftPreviews?.get(session.session_id);
     if (text) return <small><DraftPreview text={text} lang={lang}/></small>;
     if (session.source_bot_id) return <SessionSource sourceId={session.source_bot_id} bots={bots} lang={lang}/>;
-    return <small>{session.last_message_preview || (lang === "zh" ? "暂无消息" : "No messages")}</small>;
+    const summary = session.last_message_preview?.trim();
+    return summary && summary !== sessionDisplayTitle(session,lang).trim() ? <small>{summary}</small> : null;
   }
   async function remove(session: Session, confirmed = false) {
     const hasLocalDraft = draftPreviews?.has(session.session_id) || draftSessionIds.includes(session.session_id);
@@ -80,23 +90,35 @@ export function AllSessions({
                   "session-row " + (s.unread_count > 0 ? "unread" : "")
                 }
                 onClick={() => select(s.session_id)}
+                ref={s.session_id === selected ? current : undefined}
+                aria-current={s.session_id === selected || undefined}
                 aria-label={`${lang === "zh" ? "打开会话" : "Open chat"} ${sessionDisplayTitle(s,lang)}`}
               >
                 <SessionStatusRing session={s} lang={lang} />
                 <span className="all-session-text">
-                  <strong>{sessionDisplayTitle(s,lang)} <SessionChannel session={s} lang={lang}/></strong>
+                  <span className="history-title">
+                    <strong>{sessionDisplayTitle(s,lang)}</strong>
+                    <SessionChannel session={s} lang={lang}/>
+                    {!localIds.has(s.session_id) && <CompactTime value={s.last_message_at} lang={lang}/>}
+                  </span>
                   {preview(s)}
                 </span>
               </button>
               {!localIds.has(s.session_id) && <button
                 type="button"
                 className="icon-button session-delete"
-                aria-label={`${lang === "zh" ? "删除会话" : "Delete chat"} ${sessionDisplayTitle(s,lang)}`}
-                title={lang === "zh" ? "删除会话" : "Delete chat"}
+                aria-label={`${phone ? actions : deleteLabel} ${sessionDisplayTitle(s,lang)}`}
+                aria-expanded={phone ? menuId === s.session_id : undefined}
+                title={phone ? actions : deleteLabel}
                 disabled={busy}
-                onClick={event => { event.stopPropagation(); void remove(s); }}
+                onClick={event => {
+                  event.stopPropagation();
+                  if (!phone) return void remove(s);
+                  anchor.current = event.currentTarget;
+                  setMenuId(menuId === s.session_id ? undefined : s.session_id);
+                }}
               >
-                <Trash2 size={16} strokeWidth={1.6} aria-hidden="true" />
+                {phone ? <MoreHorizontal size={18} aria-hidden/> : <Trash2 size={16} strokeWidth={1.6} aria-hidden/>}
               </button>}
             </div>
             {(s.unread_count > 0 || s.needs_you) && (
@@ -134,6 +156,13 @@ export function AllSessions({
           </div>
         ))}
       </div>
+      {phone && menu && <Popover anchor={anchor} label={actions} close={()=>setMenuId(undefined)} className="agent-menu" placement="below">
+        <button className="danger" disabled={busy} onClick={()=>{
+          anchor.current?.focus({preventScroll:true});
+          setMenuId(undefined);
+          void remove(menu);
+        }}>{deleteLabel}</button>
+      </Popover>}
       {pending && (
         <Modal
           title={zh ? "确认删除会话" : "Delete chat?"}

@@ -79,16 +79,16 @@ async function verify(page, surface, theme, lang, touch, mobile) {
   const mainStatus = sidebar.locator(".sidebar-member-row [data-status],.sidebar-member-row .sidebar-aggregate,.sidebar-member-row .av-badge");
   assert.equal(await mainStatus.count(),0);
   assert.equal(await sidebar.locator(".sidebar-chevron-slot,.sidebar-chevron,.sidebar-fold-count,[aria-expanded]").count(),0);
-  assert.equal(await main(orange).getAttribute("role"),"heading");
+  assert.equal(await main(orange).evaluate(el=>el.tagName),"BUTTON");
   assert.equal(await main(research).evaluate(el=>el.tagName),"BUTTON");
-  const original=await selected();
   for(const name of [ella,orange]) {
     const rows=pai(name).locator(".sidebar-session-row");
     const before=await rows.count();
     assert.ok(before>0);
     await main(name).click();
+    assert.equal(await selected(),name===ella?"pattern-current":"pattern-attention");
+    await openList();
     assert.equal(await rows.count(),before);
-    assert.equal(await selected(),original);
   }
   await page.mouse.move(1,1);
   if(!touch)await page.evaluate(()=>document.activeElement?.blur());
@@ -268,8 +268,10 @@ async function verify(page, surface, theme, lang, touch, mobile) {
   await openList();
   assert.doesNotMatch(await main(manager).textContent(),/草稿|Draft/);
   assert.equal(await pai(manager).locator(".draft-preview").textContent(),t("[草稿] 核对本周任务进度","[Draft] Keep this draft"));
-  assert.equal(await main(manager).getAttribute("role"),"heading");
+  assert.equal(await main(manager).evaluate(el=>el.tagName),"BUTTON");
   await main(manager).click();
+  assert.equal(await selected(),draft);
+  await openList();
   await shot("active-draft");
   assert.equal(await pai(manager).locator(".sidebar-shortcuts").count(),1);
   assert.equal(await mainStatus.count(),0);
