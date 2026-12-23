@@ -78,7 +78,7 @@ fun ProjectScreen(model: AppModel, wide: Boolean, windowWidth: Dp) {
             selected = ""
             backGroup = ""
             origin = null
-            model.page = it
+            if (wide && it == Page.Search) model.globalSearchOpen = true else model.page = it
             return
         }
         selected = backGroup.takeIf { selected.startsWith("p:") && model.workspace.groups.any { g -> g.id == it } }

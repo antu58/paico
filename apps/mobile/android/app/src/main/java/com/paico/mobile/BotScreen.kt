@@ -147,6 +147,11 @@ internal fun BotScreen(model: AppModel, wide: Boolean, dual: WorkspaceFold? = nu
     fun backToList() {
         model.leaveComposer()
         phoneChat = false
+        if (model.searchConversation == model.selection) model.page = Page.Search
+    }
+    BackHandler(wide && !details && model.searchConversation == model.selection && !drawer) {
+        model.globalSearchOpen = true
+        model.searchConversation = null
     }
     BackHandler(!wide && phoneChat) { if (details) detailsMemberId = "" else backToList() }
     val membersState = rememberLazyListState()
@@ -227,7 +232,8 @@ internal fun BotScreen(model: AppModel, wide: Boolean, dual: WorkspaceFold? = nu
                     }
                 }
             } else if ((wide || phoneChat) && !details) {
-                EmptyState(model.t("选择或新建派派", "Choose or create a Pai"), Modifier.weight(1f))
+                if (wide && model.workspace.bots.isEmpty()) EmptyPais(model, Modifier.weight(1f))
+                else EmptyState(model.t("选择或新建派派", "Choose or create a Pai"), Modifier.weight(1f))
             }
         }
         if (overlay) {
@@ -328,6 +334,11 @@ private val SidebarSlot = 48.dp
 private val SidebarLeadingInset = 8.dp
 
 @Composable
+private fun EmptyPais(model: AppModel, modifier: Modifier) {
+    RiverEmpty(model, River.Call, model.t("还没有派派", "No Pais yet"), modifier.testTag("member-list-empty"))
+}
+
+@Composable
 private fun MemberList(
     model: AppModel, wide: Boolean,
     open: (String, String) -> Unit, create: () -> Unit, listState: LazyListState,
@@ -351,7 +362,7 @@ private fun MemberList(
             if (collapse != null) ConversationListToggle(model, true, collapse)
         })
         if (model.workspace.bots.isEmpty()) {
-            EmptyState(model.t("暂无派派", "No Pais"), Modifier.weight(1f).testTag("member-list-empty"))
+            if (!wide) EmptyPais(model, Modifier.weight(1f))
         } else {
             LazyColumn(
                 Modifier.weight(1f).fillMaxWidth().testTag("member-list"),

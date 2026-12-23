@@ -465,17 +465,11 @@ internal fun NodeListCard(
 
 @Composable
 private fun PhysicalDevicesEmptyState(model: AppModel) {
-    Box(Modifier.fillMaxSize().testTag("node-list-empty").padding(24.dp), contentAlignment = Alignment.Center) {
-        Column(Modifier.widthIn(max = 300.dp).testTag("node-empty-content"),
-            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            PageGlyph(Page.Nodes, size = 32.dp, tint = linear.secondary)
-            Text(model.t("还没有绑定的实体设备", "No physical devices linked"),
-                style = MaterialTheme.typography.titleMedium, color = linear.ink)
-            Text(model.t("安装派派协作桌面端并登录，即可让派派直接使用你的电脑",
-                "Install PaiCo on your computer and sign in so Pai can use it directly."),
-                style = MaterialTheme.typography.bodyMedium, color = linear.secondary,
-                textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-        }
+    val client = model.hosts
+    if (client != null && (client.sync.current == null || client.refreshing || client.failed || client.sync.awaitingAcquisition)) return
+    Box(Modifier.fillMaxSize().testTag("node-list-empty")) {
+        RiverEmpty(model, River.Crossing, model.t("暂无设备", "No devices yet"), Modifier.testTag("node-empty-content"),
+            model.t("在电脑上用同一账号登录派派协作", "Sign in to PaiCo on your computer with this account."))
     }
 }
 
@@ -598,20 +592,20 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
             fun label(node: Node) = model.nodeDisplayName(node)
             model.workspace.nodes.filter(::visible).sortedWith(compareBy(order) { node: Node -> label(node) }.thenBy { it.node_id })
         }
-        if (nodes.isEmpty() && client == null) {
-            if (!wide) PhysicalDevicesEmptyState(model)
-        }
-        else Column(
-            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = if (wide) 8.dp else 14.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(if (wide) 2.dp else 10.dp)
-        ) {
-            if (client != null) LinearTextButton({ client.sync.cancelAcquisition(); client.addingHost = true }, Modifier.heightIn(min = 48.dp).testTag("host-add")) {
-                Text(model.t("添加设备", "Add device"))
+        Column(Modifier.fillMaxSize()) {
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+                .padding(horizontal = if (wide) 8.dp else 14.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(if (wide) 2.dp else 10.dp)
+            ) {
+                if (client != null) LinearTextButton({ client.sync.cancelAcquisition(); client.addingHost = true }, Modifier.heightIn(min = 48.dp).testTag("host-add")) {
+                    Text(model.t("添加设备", "Add device"))
+                }
+                if (client != null) client.extensions.Acquisition(HostSlot.NodeListBanner, client.sync, model::refreshHosts)
+                nodes.forEach { n -> key(n.node_id, n.created_at) {
+                    NodeListCard(model, n, node?.node_id == n.node_id, wide, { selectAction(n, it) }) { client?.sync?.cancelAcquisition(); selected = n.node_id }
+                } }
             }
-            if (client != null) client.extensions.Acquisition(HostSlot.NodeListBanner, client.sync, model::refreshHosts)
-            nodes.forEach { n -> key(n.node_id, n.created_at) {
-                NodeListCard(model, n, node?.node_id == n.node_id, wide, { selectAction(n, it) }) { client?.sync?.cancelAcquisition(); selected = n.node_id }
-            } }
+            if (nodes.isEmpty() && !wide) PhysicalDevicesEmptyState(model)
         }
     }, {
         node?.let { n ->
@@ -879,7 +873,7 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
     }, detailTitle = node?.let(model::nodeDisplayName).orEmpty(), page = Page.Nodes, actions = {
         if (!wide && node != null && !node.isCloud) NodeMoreMenu(model, node, ops, Modifier.padding(end = 24.dp)) { selectAction(node, it) }
     }, groupedDetail = node?.isCloud == true, emptyDetail = {
-        if (client == null && model.workspace.nodes.none { it.isPhysical }) PhysicalDevicesEmptyState(model)
+        if (model.workspace.nodes.none(::visible)) PhysicalDevicesEmptyState(model)
         else EmptyState(model.t("选择一项", "Select an item"), Modifier.testTag("resource-detail-empty"))
     })
 

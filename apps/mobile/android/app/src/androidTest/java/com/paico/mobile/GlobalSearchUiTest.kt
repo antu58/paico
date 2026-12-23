@@ -1,5 +1,12 @@
 package com.paico.mobile
 
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.lifecycle.ViewModelProvider
@@ -51,14 +58,6 @@ class GlobalSearchUiTest {
         tag("global-search-query").performTextReplacement(value)
         tag("global-search-query").performImeAction()
     }
-    private fun resetFilters() {
-        tag("search-scope-all").performScrollTo().performClick()
-        tag("search-filter-member").performScrollTo().assertTouchTarget().performClick()
-        tag("search-member-all").performClick()
-        tag("search-filter-channel").performScrollTo().assertTouchTarget().performClick()
-        tag("search-channel-all").performClick()
-    }
-
     @Test fun lightChinese() = verify(Language.zh, Appearance.light)
     @Test fun darkChinese() = verify(Language.zh, Appearance.dark)
     @Test fun lightEnglish() = verify(Language.en, Appearance.light)
@@ -75,6 +74,7 @@ class GlobalSearchUiTest {
         compose.waitUntil(10_000) { m.preview && !m.busy }
         val initialIds = m.book.sessions.map { it.id }.toSet()
         val phone = isPhone()
+        val showIme = phone && InstrumentationRegistry.getArguments().getString("ime") == "true"
         if (phone) {
             awaitTag("primary-bottom-nav")
             val expectedOrder = listOf(Page.Bots, Page.Tasks, Page.Nodes, Page.Search, Page.Me)
@@ -102,10 +102,31 @@ class GlobalSearchUiTest {
             compose.waitForIdle()
         }
         openSearch()
+        tag("search-filter-row").assertDoesNotExist()
+        tag("search-scope-all").assertDoesNotExist()
         captureUxScreenshot("global-search-$suffix-tab-empty")
         val emptyHeight = tag("global-search-query").fetchSemanticsNode().boundsInRoot.height
-        tag("global-search-query").performClick().assertIsFocused()
+        tag("global-search-query").performTouchInput { click() }.assertIsFocused()
+        if (showIme) {
+            val window = compose.activity.window
+            val ime = android.view.WindowInsets.Type.ime()
+            compose.runOnIdle { window.insetsController?.show(ime) }
+            compose.waitUntil(5_000) { window.decorView.rootWindowInsets.getInsets(ime).bottom > 120 * compose.density.density }
+            compose.waitUntil(5_000) { tag("search-empty").fetchSemanticsNode().boundsInRoot.bottom <=
+                window.decorView.height - window.decorView.rootWindowInsets.getInsets(ime).bottom + 1 }
+            compose.waitForIdle()
+        }
         captureUxScreenshot("global-search-$suffix-focused")
+        if (showIme) {
+            tag("global-search-query").performTextReplacement("搜索 Search")
+            awaitTag("search-results")
+            captureUxScreenshot("global-search-$suffix-typing")
+        }
+        query("river-no-match")
+        awaitTag("search-no-results")
+        captureUxScreenshot("global-search-$suffix-no-match")
+        tag("global-search-clear").performClick()
+        tag("search-empty").assertIsDisplayed()
         query("搜索 Search")
         awaitTag("search-results")
         tag("search-hit-message-m-search-recent").assertIsDisplayed()
@@ -118,11 +139,13 @@ class GlobalSearchUiTest {
         tag("search-scope-messages").performClick()
         awaitTag("search-hit-message-m-search-history")
         compose.onNodeWithTag("search-scope-messages").assertTextContains(if (english) "Messages 3" else "消息 3")
-        compose.onNodeWithTag("search-filter-member").assertTextContains(if (english) "All Pais" else "全部派派")
-        tag("search-filter-member").performScrollTo().assertTouchTarget().performClick()
-        tag("search-member-bot-2").performClick()
-        tag("search-filter-channel").performScrollTo().assertTouchTarget().performClick()
-        tag("search-channel-manual").performClick()
+        tag("search-filters").assertTouchTarget().performClick()
+        tag("search-member-bot-2").performScrollTo().performClick()
+        tag("search-channel-manual").performScrollTo().performClick()
+        tag("search-member-bot-2").assertIsSelected()
+        tag("search-channel-manual").assertIsSelected()
+        captureUxScreenshot("global-search-$suffix-filters")
+        tag("search-apply").performScrollTo().performClick()
         awaitTag("search-hit-message-m-search-history")
         tag("search-hit-message-m-search-recent").assertDoesNotExist()
         tag("search-hit-message-m-search-feishu").assertDoesNotExist()
@@ -136,8 +159,14 @@ class GlobalSearchUiTest {
         captureUxScreenshot("global-search-$suffix-history-jump")
         compose.waitUntil(10_000) { m.searchMessageTarget == null && !m.busy }
         openSearch()
-        if (phone) resetFilters()
-        query("搜索 Search")
+        awaitTag("search-hit-message-m-search-history")
+        tag("search-clear-member").performScrollTo().performClick()
+        tag("search-clear-member").assertDoesNotExist()
+        tag("search-clear-filters").performClick()
+        tag("search-filter-row").assertDoesNotExist()
+        awaitTag("search-results")
+        compose.onNodeWithTag("search-scope-all").assertTextContains(if (english) "All 7" else "全部 7")
+        captureUxScreenshot("global-search-$suffix-returned")
         tag("search-scope-sessions").performScrollTo().performClick()
         awaitTag("search-hit-session-s-search-feishu")
         tag("search-hit-session-s-search-feishu").performClick()
@@ -148,7 +177,7 @@ class GlobalSearchUiTest {
         captureUxScreenshot("global-search-$suffix-closed-chat")
         assertEquals(initialIds, m.book.sessions.map { it.id }.toSet())
         openSearch()
-        query("搜索 Search") // project hits include shared notes and group context
+        awaitTag("search-results") // project hits include shared notes and group context
         tag("search-scope-projects").performScrollTo().performClick()
         awaitTag("search-hit-project-p-1")
         captureUxScreenshot("global-search-$suffix-project-result")
@@ -161,11 +190,119 @@ class GlobalSearchUiTest {
         captureUxScreenshot("global-search-$suffix-project-detail")
     }
 
+    @Test fun foldResizeKeepsSearchAndPosition() {
+        val m = model
+        compose.waitUntil(10_000) { !m.loading && !m.busy }
+        compose.enterPreviewIfSignedOut(m)
+        compose.waitUntil(10_000) { m.preview && !m.busy }
+        val available = compose.activity.windowManager.currentWindowMetrics.bounds.width() / compose.density.density
+        org.junit.Assume.assumeTrue(exists("rail-Bots") && available >= 660)
+        val pane = (available - 12).dp / 2
+        val width = mutableStateOf(344.dp)
+        val fold = mutableStateOf<WorkspaceFold?>(null)
+        compose.runOnIdle {
+            compose.activity.setContent {
+                LinearTheme(dark = false) {
+                    Box(Modifier.wrapContentWidth().width(width.value)) { AppShell(m, fold.value) }
+                }
+            }
+        }
+        openSearch()
+        query("搜索 Search")
+        awaitTag("search-results")
+        tag("search-results").performScrollToKey("project-p-1")
+        val project = tag("search-hit-project-p-1")
+        val y = project.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top
+        project.performClick()
+        awaitTag("project-detail-p-1")
+        compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        awaitTag("search-results")
+        assertEquals(y, project.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top, 2f)
+        captureUxScreenshot("search-outer-return")
+        for (size in listOf(599, 600, 344)) {
+            compose.runOnIdle { width.value = size.dp }
+            awaitTag(if (size < 600) "global-search-screen" else "global-search-dialog")
+            awaitTag("search-results")
+            tag("global-search-query").assertTextContains("搜索 Search")
+            captureUxScreenshot("search-resize-$size")
+        }
+        compose.runOnIdle {
+            width.value = available.dp
+            fold.value = WorkspaceFold(true, pane, pane + 12.dp)
+        }
+        awaitTag("search-results")
+        tag("global-search-screen").assertWidthIsEqualTo(pane)
+        tag("nav-Bots").performClick()
+        awaitTag("rail-Bots")
+        openSearch()
+        awaitTag("search-results")
+        tag("global-search-dialog").assertWidthIsEqualTo(pane)
+        captureUxScreenshot("search-inner")
+        tag("search-filters").performClick()
+        tag("search-apply").performScrollTo().assertIsDisplayed()
+        captureUxScreenshot("search-fold-filters")
+        tag("search-apply").performClick()
+        compose.runOnIdle { fold.value = null; width.value = 344.dp }
+        awaitTag("global-search-screen")
+        awaitTag("search-results")
+        tag("global-search-query").assertTextContains("搜索 Search")
+    }
+
+    @Test fun emptyWorkspace() {
+        val m = model
+        val preview = PreviewEndpoint(false)
+        var completed = false
+        val endpoint = object : Endpoint by preview {
+            override suspend fun request(path: String, method: String, body: JsonObject?): JsonElement {
+                if (path == "/api/v1/tasks?status=all") return json("tasks" to
+                    if (completed) listOf(json("id" to "done", "status" to "done")) else emptyList())
+                val result = preview.request(path, method, body)
+                if (path.substringBefore('?') == "/api/v1/workspace") {
+                    listOf("bots", "projects", "groups", "nodes", "sessions", "tasks", "connectors").forEach {
+                        result.asJsonObject.add(it, com.google.gson.JsonArray())
+                    }
+                }
+                return result
+            }
+        }
+        compose.waitUntil(10_000) { !m.loading && !m.busy }
+        compose.runOnIdle { m.enterPreview(endpoint) }
+        compose.waitUntil(10_000) { m.preview && !m.busy }
+        listOf(Language.zh to Appearance.light, Language.en to Appearance.dark).forEach { (language, theme) ->
+            compose.runOnIdle { m.changeLanguage(language); m.changeAppearance(theme) }
+            for ((page, scene) in listOf(Page.Bots to River.Call, Page.Nodes to River.Crossing, Page.Tasks to River.Summit)) {
+                compose.runOnIdle { m.page = page }
+                awaitTag("river-$scene")
+                val panel = when (page) {
+                    Page.Bots -> "member-list-empty"
+                    Page.Nodes -> "node-list-empty"
+                    else -> "tasks-empty"
+                }
+                val area = tag(panel).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+                val art = tag("river-$scene").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+                assertEquals(area.center.x, art.center.x, 2f)
+                assertTrue(art.top > area.top && art.bottom < area.bottom)
+                assertTrue(art.width / compose.density.density in 113f..260f)
+                captureUxScreenshot("river-$scene-$theme")
+            }
+            compose.onNodeWithText(if (language == Language.en) "No tasks yet" else "暂无任务").assertIsDisplayed()
+            tag("tasks-query").performTextReplacement("xyz")
+            tag("tasks-clear").performClick()
+            awaitTag("tasks-empty")
+        }
+        completed = true
+        compose.runOnIdle { m.page = Page.Nodes }
+        compose.runOnIdle { m.page = Page.Tasks }
+        awaitTag("tasks-empty")
+        compose.onNodeWithText("No open tasks").assertIsDisplayed()
+    }
+
     @Test fun staleAndMissingCachedHistoryAndCancellation() {
         val m = model
         val preview = PreviewEndpoint(true)
         val requests = mutableListOf<String>()
         var slowCanceled = false
+        var failOnce = true
         var deleteOnOpen = false
         val endpoint = object : Endpoint by preview {
             override suspend fun request(path: String, method: String, body: JsonObject?): JsonElement {
@@ -174,6 +311,10 @@ class GlobalSearchUiTest {
                     val snapshot = preview.request(path, method, body).asJsonObject
                     snapshot.add("sessions", gson.toJsonTree(snapshot.rows("sessions").filterNot { it.str("id") == "s-search-history" }))
                     return snapshot
+                }
+                if (path.startsWith("/api/v1/search?q=retry") && failOnce) {
+                    failOnce = false
+                    throw java.io.IOException()
                 }
                 if (path.startsWith("/api/v1/search?q=slow")) {
                     try { delay(5_000) } catch (e: CancellationException) { slowCanceled = true; throw e }
@@ -192,6 +333,11 @@ class GlobalSearchUiTest {
         openSearch()
         query("😀".repeat(201))
         tag("search-length-error").assertIsDisplayed()
+        query("retry-no-match-737")
+        awaitTag("search-retry")
+        tag("search-no-results").assertDoesNotExist()
+        tag("search-retry").performClick()
+        awaitTag("search-no-results")
         query("slow")
         compose.waitUntil(10_000) { requests.any { it.startsWith("GET /api/v1/search?q=slow") } }
         query("搜索 Search")
@@ -200,7 +346,7 @@ class GlobalSearchUiTest {
         tag("search-hit-message-m-search-history").performClick()
         compose.waitUntil(10_000) { m.page == Page.Bots && m.selection.conversation == "s-search-history" && !m.busy }
         assertTrue(requests.any { it == "GET /api/v1/bots/bot-2/sessions" })
-        assertTrue(requests.any { it == "GET /api/v1/sessions/s-search-history/messages" })
+        assertTrue(requests.any { it == "GET /api/v1/sessions/s-search-history/messages?message_limit=48" })
         assertFalse(requests.any { it == "POST /api/v1/bots/bot-2/sessions" })
         compose.waitUntil(10_000) { m.searchMessageTarget == null }
         openSearch()
