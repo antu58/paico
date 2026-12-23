@@ -184,7 +184,7 @@ internal fun JsonObject.hostPai(): HostPai {
     val availability = PaiAvailability.valueOf(text("availability"))
     val online = flag("online")
     require(id.matches(hostRecordId) && epoch > 0 && online == (availability == PaiAvailability.ready))
-    return HostPai(id, str("name"), str("kind"), text("host_node_id"), epoch, flag("host_online"),
+    return HostPai(id, str("name"), paiKind(), text("host_node_id"), epoch, flag("host_online"),
         online, availability, chat("chat"), chat("effective_chat"))
 }
 

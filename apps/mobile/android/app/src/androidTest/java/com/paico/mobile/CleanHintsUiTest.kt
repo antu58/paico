@@ -85,9 +85,9 @@ class CleanHintsUiTest {
             compose.enterPreviewIfSignedOut(model)
             compose.waitUntil(10_000) { model.signedIn && model.preview && !model.busy }
             capture(theme, "members")
-            compose.runOnIdle { model.page = Page.Projects }
-            compose.onNodeWithText("P-002").assertIsDisplayed()
-            capture(theme, "projects")
+            compose.runOnIdle { model.page = Page.Tasks }
+            compose.onNodeWithText("T-001").assertIsDisplayed()
+            capture(theme, "tasks")
             compose.runOnIdle { model.page = Page.Skills }
             compose.onNodeWithText("交付检查").assertIsDisplayed()
             capture(theme, "skills")

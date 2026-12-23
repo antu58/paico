@@ -170,18 +170,10 @@ func TestWorkerDecisionConversationLifecycle(t *testing.T) {
 		body := string(mustJSON(map[string]string{"worker_id": worker, "question_id": qid, "option_id": option, "custom_input": note}))
 		invoke(a.answerWorkerDecision, session, "", decisionInput(db, session, body), "", status)
 	}
-	// Both read-only flavors remain forbidden, including an actual
-	// project-scoped external channel belonging to the owner.
-	project := id()
-	exec(ctx, db, "INSERT INTO projects(user_id,id,name) VALUES($1,$2,'外部共享项目')", user, project)
 	for _, permission := range []string{"read_only", "lookup_only"} {
 		token := id() + id()
 		a.callsMu.Lock()
-		scope := ""
-		if permission == "read_only" {
-			scope = project
-		}
-		a.calls[token] = callContext{Actor: p, Bot: bot, Permission: permission, Project: scope, Until: p.Expires}
+		a.calls[token] = callContext{Actor: p, Bot: bot, Permission: permission, Until: p.Expires}
 		a.callsMu.Unlock()
 		invoke(a.internalTool, "", "dispatch_worker", `{"task":"forbidden","node_id":"device"}`, token, 403)
 	}

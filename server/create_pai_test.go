@@ -227,7 +227,7 @@ func TestEllaCreatePaiInOwnerTurn(t *testing.T) {
 	}
 	asset := a.avatars.catalog[ordinaryAvatarIDs[0]]
 	f.fact("SELECT FROM bots WHERE id=$1 AND avatar=$2 AND avatar_file_id=$3 AND avatar_filename=$4", key, asset.ID, asset.FileID, asset.Filename)
-	f.fact("SELECT 1 FROM bots WHERE user_id=$1 AND id=$2 AND name=$3 AND summary=$4 AND persona=$5 AND role_type='design' AND kind='project'", f.p.UserID, key, args["name"], args["summary"], args["persona"])
+	f.fact("SELECT 1 FROM bots WHERE user_id=$1 AND id=$2 AND name=$3 AND summary=$4 AND persona=$5 AND role_type='design' AND kind='member'", f.p.UserID, key, args["name"], args["summary"], args["persona"])
 	f.fact("SELECT 1 FROM bot_skills WHERE user_id=$1 AND bot_id=$2 AND skill_id=$3", f.p.UserID, key, digest(f.p.UserID + ":design")[:32])
 	dir := filepath.Join(a.root, f.p.UserID, "bots", key)
 	if _, err := os.Stat(dir); !os.IsNotExist(err) {
@@ -262,7 +262,7 @@ func TestEllaCreatePaiInOwnerTurn(t *testing.T) {
 		t.Fatal("missing bot.created SSE", scan.Err())
 	}
 	delta := read("/api/v1/workspace/delta?since="+url.QueryEscape(cursor), a.workspaceDelta)
-	if string(delta["resync_required"]) != "false" || !strings.Contains(string(delta["bots"]), key) || strings.Contains(string(delta["projects"]), key) {
+	if string(delta["resync_required"]) != "false" || !strings.Contains(string(delta["bots"]), key) || delta["tasks"] == nil || delta["projects"] != nil {
 		t.Fatal("missing created Pai in delta", delta)
 	}
 }
@@ -284,7 +284,7 @@ func TestCreatePaiAuthorizationAndValidation(t *testing.T) {
 			c.WorkspaceWriteMode = "ingress"
 			c.TrustMode = fullTrust
 		}},
-		{"shared", func(c *callContext) { c.Project = f.project; c.Permission = "read_only" }},
+		{"shared", func(c *callContext) { c.Permission = "read_only" }},
 		{"webhook", func(c *callContext) { c.RootOrigin = originWebhook }},
 		{"scheduled", func(c *callContext) {
 			c.Scheduled = true
@@ -292,7 +292,6 @@ func TestCreatePaiAuthorizationAndValidation(t *testing.T) {
 			c.WorkspaceWriteMode = "continuation"
 		}},
 		{"collaboration", func(c *callContext) { c.Collaboration = true; c.WorkspaceWriteMode = "continuation" }},
-		{"project", func(c *callContext) { c.Project = f.project }},
 		{"memory upkeep", func(c *callContext) { c.Permission = "memory_upkeep" }},
 		{"read only", func(c *callContext) { c.Permission = "read_only" }},
 		{"lookup only", func(c *callContext) { c.Permission = "lookup_only" }},
@@ -328,7 +327,7 @@ func TestCreatePaiAuthorizationAndValidation(t *testing.T) {
 		value any
 	}{
 		{"name", ""}, {"name", strings.Repeat("字", 61)}, {"summary", ""}, {"summary", strings.Repeat("字", 121)}, {"persona", " "}, {"persona", nil},
-		{"persona", 12}, {"role_type", "secretary"}, {"kind", "secretary"}, {"project_id", f.project}, {"project_code", f.code},
+		{"persona", 12}, {"role_type", "secretary"}, {"kind", "secretary"}, {"project_id", id()}, {"project_code", "P-001"},
 	} {
 		t.Run(tc.field+" invalid", func(t *testing.T) {
 			args := createPaiArgs()

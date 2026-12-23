@@ -8,38 +8,24 @@ import org.junit.Test
 import java.time.Instant
 
 class ApprovalContractTest {
-    @Test fun nullableProjectionMoveAndUnlinkKeepGlobalNumber() = runBlocking {
+    @Test fun unassignedTaskPreservesGlobalNumber() = runBlocking {
         val fixture = PreviewEndpoint(true)
         var sent: JsonObject? = null
         val repo = Repository(object : Endpoint by fixture {
             override suspend fun request(path: String, method: String, body: JsonObject?): JsonElement {
-                if (method == "PATCH") sent = body
+                if (method == "POST") sent = body
                 return fixture.request(path, method, body)
             }
         }, "preview")
-        val task = repo.createProjectTask(null, "Review")
-        assertNull(task.project_id)
-        assertNull(task.project_code)
-        assertNull(task.project_name)
-        var snapshot = repo.load()
-        assertEquals(listOf(task), snapshot.personalTasks)
-        val one = repo.linkTask(task.code, "p-1").task
-        snapshot = snapshot.withProjectTask(one)
-        assertTrue(snapshot.personalTasks.isEmpty())
-        assertEquals(1, snapshot.activeTaskRows.count { it.id == task.id })
-        val two = repo.linkTask(task.id, "p-3").task
-        snapshot = snapshot.withProjectTask(two)
-        assertTrue(snapshot.projects.single { it.id == "p-1" }.resolvedActiveTasks(snapshot).none { it.id == task.id })
-        assertEquals(two, snapshot.projects.single { it.id == "p-3" }.resolvedActiveTasks(snapshot).single { it.id == task.id })
-        val unlinked = repo.linkTask(task.code, null).task
-        assertTrue(sent!!.get("project_id").isJsonNull)
-        assertNull(unlinked.project_id)
-        assertEquals(task.code, unlinked.code)
-        assertEquals(task.id, unlinked.id)
+        val task = repo.createTask("Review")
+        assertEquals(setOf("title", "client_request_id", "status"), sent!!.keySet())
+        assertNull(task.bot_id)
+        assertNull(task.session_id)
+        assertEquals(task, repo.load().tasks.single { it.id == task.id })
         assertEquals("doing", repo.startTask(task.code).task.status)
         assertEquals("done", repo.completeTask(task.code).task.status)
-        assertTrue(repo.load().personalTasks.isEmpty())
-        assertEquals(task.code, repo.reopenProjectTask(task.id).task.code)
+        assertTrue(repo.load().tasks.none { it.id == task.id })
+        assertEquals(task.code, repo.reopenTask(task.id).task.code)
         assertEquals("canceled", repo.cancelTask(task.code).task.status)
     }
 
@@ -58,7 +44,7 @@ class ApprovalContractTest {
             }
         }, "preview")
         val workspace = repo.load()
-        val task = workspace.personalTasks.single()
+        val task = workspace.tasks.single { it.id == "personal" }
         val session = workspace.sessions.single { it.id == task.session_id }
         val first = session.messages.first()
         val second = session.messages.last()

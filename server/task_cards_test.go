@@ -73,14 +73,14 @@ func TestCardScheduleThousandOccurrences(t *testing.T) {
 	}
 }
 
-func TestRetiredProjectDecisionAttention(t *testing.T) {
+func TestExpiredApprovalAttention(t *testing.T) {
 	f := newCollaborationFixture(t)
 	ctx, user := f.ctx, f.p.UserID
 	mixed := f.a.createChatSession(ctx, f.a.db, f.p, f.bots[0], "Mixed")
 	only, old, live := id(), id(), id()
 	tx(ctx, f.a.db, func(q *sql.Tx) {
-		for _, row := range [][3]string{{f.origin, only, "project-relation"}, {mixed, old, "project-bootstrap"}, {mixed, live, "item-decision"}} {
-			task := f.a.insertTask(ctx, q, user, "", f.bots[0], row[0], "doing", input{"title": jsonString(row[2])})
+		for _, row := range [][3]string{{f.origin, only, "agent-approval"}, {mixed, old, "agent-approval"}, {mixed, live, "item-decision"}} {
+			task := f.a.insertTask(ctx, q, user, f.bots[0], row[0], "doing", input{"title": jsonString(row[2])})
 			insertDecision(ctx, q, user, row[0], "", task, row[1], "", map[string]any{"kind": row[2]}, nil, nil)
 		}
 	})

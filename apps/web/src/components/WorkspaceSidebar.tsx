@@ -31,7 +31,6 @@ import { HostDeviceAccess, deviceAvailability, hostDeviceName, useHostDevices } 
 export type Page =
   | "bots"
   | "tasks"
-  | "projects"
   | "skills"
   | "nodes"
   | "schedules"

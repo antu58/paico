@@ -1,43 +1,17 @@
 package main
 
 import (
-	"context"
-	"database/sql"
 	"encoding/json"
 	"regexp"
 	"strings"
 )
 
-type bootstrapData struct {
-	GroupID     string `json:"group_id,omitempty"`
-	Name        string `json:"name"`
-	Description string `json:"description"`
-	ContextNote string `json:"context_note,omitempty"`
-}
 type questionOption struct {
 	ID           string `json:"id"`
 	Label        string `json:"label"`
 	OriginalName string `json:"original_name,omitempty"`
 }
 
-func parseBootstrap(i input) bootstrapData {
-	b, err := json.Marshal(i)
-	must(err)
-	var data bootstrapData
-	require(json.Unmarshal(b, &data) == nil, 400, "invalid bootstrap data")
-	data.Description = strings.TrimSpace(data.Description)
-	data.Name = required(strings.TrimSpace(data.Name))
-	require(len([]rune(data.Name)) <= 80 && len(data.Description) <= 32<<10, 400, "invalid project name or description")
-	require(len(data.ContextNote) <= 1<<20, 400, "shared context too long")
-	return data
-}
-func (a *app) insertProject(ctx context.Context, t *sql.Tx, p actor, key string, data bootstrapData) {
-	if data.GroupID != "" {
-		require(exists(ctx, t, "SELECT 1 FROM project_groups WHERE user_id=$1 AND id=$2", p.UserID, safeID(data.GroupID)), 404, "group not found")
-	}
-	a.checkProjectText(ctx, t, p.UserID, data.Name, data.Description, data.ContextNote)
-	exec(ctx, t, "INSERT INTO projects(user_id,id,name,description,group_id,context_note) VALUES($1,$2,$3,$4,NULLIF($5,''),$6)", p.UserID, key, data.Name, data.Description, data.GroupID, data.ContextNote)
-}
 func jsonString(s string) json.RawMessage { b, err := json.Marshal(s); must(err); return b }
 func matchNodes(message string, nodes []questionOption) []string {
 	normalized := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(message), " ", ""))

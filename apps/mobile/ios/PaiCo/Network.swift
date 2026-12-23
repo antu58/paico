@@ -839,8 +839,8 @@ struct Repository {
         var capabilities: CanvasCapabilities?
         var cursor: String?
         var resync_required: Bool?
-        var bots: [Bot]?; var projects: [Project]?; var groups: [GroupRecord]?
-        var tasks: [ProjectTask]?
+        var bots: [Bot]?
+        var tasks: [WorkspaceTask]?
         var skills: [Skill]?; var nodes: [Node]?; var workers: [Worker]?; var sessions: [Conversation]?
         var collaborations: [BotCollaboration]?
         var session_ids: [String]?
@@ -851,7 +851,7 @@ struct Repository {
         var default_upload_node_id: String?
 
         var isFull: Bool {
-            bots != nil && tasks != nil && projects != nil && groups != nil && skills != nil &&
+            bots != nil && tasks != nil && skills != nil &&
             nodes != nil && workers != nil && sessions != nil
         }
 
@@ -870,9 +870,7 @@ struct Repository {
                 w.skills = skills
                 w.skillContent = Dictionary(uniqueKeysWithValues: skills.map { ($0.id, $0.content ?? "") })
             }
-            if let projects { w.projects = projects }
-            if let tasks { w.tasks = tasks }
-            if let groups { w.groups = groups }
+            if let tasks { w.tasks = tasks.filter(\.isActive) }
             if let nodes { w.nodes = nodes }
             if let workers { w.workers = workers }
             if let collaborations { w.collaborations = collaborations }
@@ -915,14 +913,14 @@ struct Repository {
         guard snapshot.isFull else { throw SkiffError.invalidResponse }
         return snapshot.applying(to: Workspace(account: account))
     }
-    func loadChanges(from previous: Workspace, refreshNodes: Bool = false, refreshProjects: Bool = false, refreshProfile: Bool = false, sessionIDs: Set<String> = []) async throws -> Workspace {
+    func loadChanges(from previous: Workspace, refreshNodes: Bool = false, refreshTasks: Bool = false, refreshProfile: Bool = false, sessionIDs: Set<String> = []) async throws -> Workspace {
         guard let account = previous.account, let cursor = previous.cursor, !cursor.isEmpty else {
             return try await load(account: previous.account)
         }
         var path = Self.base + "/workspace/delta?since=" + HTTPClient.segment(cursor) + "&message_limit=48"
         var domains: [String] = []
         if refreshNodes { domains.append("nodes") }
-        if refreshProjects { domains.append("projects") }
+        if refreshTasks { domains.append("tasks") }
         if refreshProfile { domains.append("profile") }
         if !domains.isEmpty { path += "&domains=" + domains.joined(separator: ",") }
         if !sessionIDs.isEmpty { path += "&session_ids=" + sessionIDs.sorted().map(HTTPClient.segment).joined(separator: ",") }
@@ -937,11 +935,6 @@ struct Repository {
         guard let cursor = delta.cursor, !cursor.isEmpty else { throw SkiffError.invalidResponse }
         return delta.applying(to: previous)
     }
-    func projectActiveTasks(_ id: String) async throws -> [ProjectActiveTask] {
-        struct Result: Decodable { let active_tasks: [ProjectActiveTask] }
-        let result: Result = try await get(Self.base + "/projects/" + HTTPClient.segment(id) + "/active-tasks")
-        return result.active_tasks
-    }
     func taskCards(_ task: String, before: Int64, cardID: String? = nil) async throws -> HandoffPage {
         var query = ["task_id": task, "before_card": String(before)]
         query["card_id"] = cardID
@@ -950,28 +943,18 @@ struct Repository {
     func taskReport(_ task: String, report: String, offset: Int) async throws -> ReportPage {
         try await get(Self.base + "/tasks?" + HTTPClient.form(["task_id": task, "report_id": report, "offset": String(offset)]))
     }
-    func tasks(projectID: String? = nil, status: String = "active", taskCode: String? = nil,
+    func tasks(status: String = "active", taskCode: String? = nil,
                taskID: String? = nil) async throws -> TaskProjection {
         var query = ["status": status]
-        query["project_id"] = projectID
         query["task_code"] = taskCode
         query["task_id"] = taskID
         return try await get(Self.base + "/tasks?" + HTTPClient.form(query))
     }
-    func projectTasks(_ id: String, status: String = "all") async throws -> TaskProjection {
-        try await tasks(projectID: id, status: status)
-    }
-    func createProjectTask(_ projectID: String?, title: String, description: String = "",
-                           status: String = "planned", requestID: String = UUID().uuidString) async throws -> ProjectTask {
+    func createTask(title: String, description: String = "",
+                           status: String = "planned", requestID: String = UUID().uuidString) async throws -> WorkspaceTask {
         var fields = ["title": title, "status": status, "client_request_id": requestID]
         if !description.isEmpty { fields["description"] = description }
-        fields["project_id"] = projectID
         return try await write(Self.base + "/tasks", "POST", fields)
-    }
-    func linkTask(_ id: String, projectID: String?, version: Int? = nil) async throws -> TaskMutationResult {
-        guard projectID != "" else { throw SkiffError.invalidInput }
-        return try await write(Self.base + "/tasks/" + HTTPClient.segment(id), "PATCH",
-                               taskFields(["project_id": projectID.map { $0 as Any } ?? NSNull()], version))
     }
     private func taskFields(_ fields: [String: Any], _ version: Int?) -> [String: Any] {
         var body = fields
@@ -987,7 +970,7 @@ struct Repository {
     func cancelTask(_ id: String, version: Int? = nil) async throws -> TaskMutationResult {
         try await write(Self.base + "/tasks/" + HTTPClient.segment(id), "PATCH", taskFields(["status": "canceled"], version))
     }
-    func reopenProjectTask(id: String, summary: String? = nil, version: Int? = nil) async throws -> TaskReopenResult {
+    func reopenTask(id: String, summary: String? = nil, version: Int? = nil) async throws -> TaskReopenResult {
         let fields: [String: Any] = summary.map { ["summary": $0] } ?? [:]
         return try await write(Self.base + "/tasks/" + HTTPClient.segment(id) + "/reopen", "POST", taskFields(fields, version))
     }
@@ -999,16 +982,6 @@ struct Repository {
         fields["description"] = description?.trimmingCharacters(in: .whitespacesAndNewlines)
         fields["status"] = status
         return try await write(Self.base + "/tasks/" + HTTPClient.segment(id), "PATCH", taskFields(fields, version))
-    }
-    func projectNodeRelations(_ projectID: String) async throws -> [ProjectNodeRelation] {
-        try await get(Self.base + "/projects/" + HTTPClient.segment(projectID) + "/nodes")
-    }
-    func saveProjectNodeRelation(projectID: String, nodeID: String, description: String) async throws -> ProjectNodeRelation {
-        guard !projectID.isEmpty, !nodeID.isEmpty, ProjectNodeRelation.isValidPurpose(description) else {
-            throw SkiffError.invalidInput
-        }
-        return try await write(Self.base + "/projects/" + HTTPClient.segment(projectID) + "/nodes/" + HTTPClient.segment(nodeID),
-                               "PATCH", ["relation_description": description.trimmingCharacters(in: .whitespacesAndNewlines)])
     }
     func answerWorkspaceAction(sessionID: String, message: ChatMessage, proposalID: String, choice: String) async throws {
         guard !sessionID.isEmpty, !proposalID.isEmpty, ["confirm", "cancel"].contains(choice) else {

@@ -50,8 +50,9 @@ async function run() {
           await page.locator(".workspace-titlebar").getByRole("button",{name:t("展开派派详情","Expand Pai Details"),exact:true}).click();await page.locator("dialog[open] .bot-panel").waitFor();await screenshot("05-chat-drawer");await page.keyboard.press("Escape");
         }
         const metrics=[];
-        for(const [key,label] of [["projects",t("项目","Projects")],["skills",t("技能","Skills")],["nodes",t("设备","Devices")],["schedules",t("定时任务","Schedules")]]){
-          await nav(label);
+        for(const [key,label] of [["tasks",t("任务","Tasks")],["skills",t("技能","Skills")],["nodes",t("设备","Devices")],["schedules",t("定时任务","Schedules")]]){
+          await nav(key==="schedules"?t("任务","Tasks"):label);
+          if(key==="schedules") await page.locator(".task-schedules").click();
           if(["skills","nodes"].includes(key)) await page.locator(".context-sidebar .list-row").first().click();
           const row=page.locator(".workspace-page-header").first();await row.waitFor();
           const headers=await page.locator(".workspace-page-header:visible").evaluateAll(elements=>elements.map(element=>{

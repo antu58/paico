@@ -86,14 +86,22 @@ async function run() {
             assert.ok(Math.abs(center(await child.boundingBox()).x-centerX)<=2,prefix+"-"+name+" guide not on one axis");
           }
         };
-        const mainEmpty=async name=>{
+        const mainEmpty=async (name,scene)=>{
           const main=await loc(".main-area").boundingBox();
-          const guide=await loc(".main-area > .empty").boundingBox();
+          const selector=`.main-area .river-empty[data-scene="${scene}"]`;
+          const guide=await loc(selector).boundingBox();
           const header=loc(".mobile-empty-header");
           const inset=await header.count()?(await header.boundingBox()).height:0;
+          if(mobile && scene==="crossing") {
+            const [left,top,right,bottom]=await loc(".device-sidebar .sidebar-scroll").evaluate(el=>{
+              const s=getComputedStyle(el);
+              return [s.paddingLeft,s.paddingTop,s.paddingRight,s.paddingBottom].map(parseFloat);
+            });
+            main.x+=left; main.y+=top; main.width-=left+right; main.height-=top+bottom;
+          }
           assert.ok(Math.abs(guide.x-main.x)<=1&&Math.abs(guide.y-main.y-inset)<=1&&Math.abs(guide.width-main.width)<=1&&Math.abs(guide.height-main.height+inset)<=1,
             "Guide does not fill available main pane: "+JSON.stringify({main,guide,inset}));
-          await check(name,".main-area > .empty",".main-area > .empty",true);
+          await check(name,selector,selector+" .river-content");
         };
         const patch=async (changes)=>{
           await page.evaluate(changes=>{
@@ -108,7 +116,7 @@ async function run() {
             const {previewSeed}=await import("/src/api/seed.ts");
             const state=previewSeed(lang);
             state.bots=state.bots.filter(b=>b.kind==="secretary").map(b=>({...b,skill_ids:[],connectors:[]}));
-            Object.assign(state,{sessions:[],workers:[],items:[],skills:[],projects:[],groups:[],nodes:[],schedules:[],notifications:[]});
+            Object.assign(state,{sessions:[],workers:[],tasks:[],task_history:[],skills:[],nodes:[],schedules:[],notifications:[]});
             localStorage.setItem("skiff.preview.v2",JSON.stringify(state));
           },lang);
           await page.reload(); await signedIn();
@@ -120,7 +128,11 @@ async function run() {
           await loc(".bot-panel").getByRole("button",{name:t("历史会话","Chat history"),exact:true}).click();
           await check("history",".bot-panel .panel-scroll",".sessions-empty");
           await loc(".bot-panel").getByRole("button",{name:t("信息","Info"),exact:true}).click();
-          await loc(".bot-panel .section-empty").filter({hasText:t("暂无连接器","No connectors")}).waitFor();
+          if(mobile) {
+            await loc(".bot-panel").getByRole("button",{name:t("添加连接器","Add connector")}).waitFor();
+            assert.equal(await loc(".bot-panel .member-connectors > *").count(),0);
+            assert.equal(await loc(".bot-panel .section-empty").count(),0);
+          } else await loc(".bot-panel .section-empty").filter({hasText:t("暂无连接器","No connectors")}).waitFor();
           for(const section of await loc(".bot-panel .section-empty").all()) {
             const row=await section.boundingBox(), text=await textBox(section);
             assert.ok(Math.abs(center(row).x-center(text).x)<=2 && Math.abs(center(row).y-center(text).y)<=2);
@@ -183,9 +195,9 @@ async function run() {
           await dialog.locator(".modal-title .icon-button").click();
           if(mobile) await closeList();
 
-          await openLibrary("项目","Projects");
-          await check("projects",".projects-scroll",".projects-empty");
-          await openLibrary("定时任务","Schedules");
+          await nav(t("任务","Tasks"));
+          await check("tasks",".workspace-tasks .river-empty",".workspace-tasks .river-content");
+          await loc(".task-schedules").click();
           await check("schedules",".schedules-scroll",".schedules-empty",true);
 
           // Desktop preview seeds a synthetic local device on first load. Apply
@@ -198,31 +210,16 @@ async function run() {
           });
           await nav(t("设备","Devices"));
           assert.equal(await loc(".context-sidebar .sidebar-empty").count(),0);
-          if(mobile) assert.equal(await loc(".context-sidebar:visible").count(),0);
-          await mainEmpty("nodes");
-          assert.equal(await page.getByText(t("还没有绑定的实体设备","No physical devices linked"),{exact:true}).count(),1);
-          assert.equal(await loc(".main-area > .empty, .context-sidebar .sidebar-head").getByRole("button",{name:/刷新|筛选|搜索|Refresh|Filter|Search/}).count(),0);
+          if(mobile) assert.equal(await loc(".main-area .device-sidebar:visible").count(),1);
+          await mainEmpty("nodes","crossing");
+          assert.equal(await page.getByText(t("暂无设备","No devices yet"),{exact:true}).count(),1);
+          assert.equal(await loc(".main-area .river-empty, .context-sidebar .sidebar-head").getByRole("button",{name:/刷新|筛选|搜索|Refresh|Filter|Search/}).count(),0);
           // An empty member selection with the mobile header above it must also center.
-          await patch({bots:[],sessions:[]});
-          await mainEmpty("no-members");
+          // Keep a historical session so first-time Host setup does not replace the workspace.
+          const previous=await page.evaluate(async()=> (await import("/src/api/seed.ts")).previewSeed().sessions[0]);
+          await patch({bots:[],sessions:[previous]});
+          await mainEmpty("no-members","call");
 
-          // Project/group detail sections stay compact rather than expanding the drawer.
-          await patch({projects:[{project_id:"empty-project",code:"P-001",name:"Empty project",description:"",node_ids:[]}],groups:[{group_id:"empty-group",code:"PG-001",name:"Empty group",description:"",project_ids:[]}]});
-          await openLibrary("项目","Projects");
-          for(const [name,card] of [["project-detail","Empty project"],["group-detail","Empty group"]]) {
-            await loc(".project-card").filter({hasText:card}).click();
-            const drawer=loc(".project-drawer");
-            await drawer.waitFor();
-            if(name==="project-detail") await drawer.getByRole("button",{name:t("资料","Details"),exact:true}).click();
-            const items=await drawer.locator(".section-empty").all();
-            assert.ok(items.length >= 2);
-            for(const item of items) {
-              const row=await item.boundingBox(),text=await textBox(item);
-              assert.ok(Math.abs(center(row).x-center(text).x)<=2&&Math.abs(center(row).y-center(text).y)<=2);
-            }
-            await shot(name);
-            await drawer.locator(".project-drawer-meta .icon-button").last().click();
-          }
           // Remove only the synthetic preview token, in this memory-only fixture.
           await page.evaluate(async()=>{
             const {previewAccount}=await import("/src/api/account.ts");

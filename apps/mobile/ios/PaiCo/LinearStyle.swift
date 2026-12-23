@@ -32,7 +32,7 @@ enum LinearStyle {
     static let selected = adaptive(dark: 0x1F2023, light: 0xE9EBEF)
     static let selectionBg = adaptive(dark: 0x242630, light: 0xDFE3EC)
     static let userBubble = adaptive(dark: 0x17181C, light: 0xF2F3F6)
-    static let railActiveFg = adaptive(dark: 0xA4AAFF, light: 0x5E6AD2)
+    static let railActiveFg = Color("AccentColor")
     static let paiHeading = adaptive(dark: 0x969DAC, light: 0x5E6575)
     static let floatingBg = adaptive(dark: 0x1B1C1E, light: 0xFFFFFF)
     static let floatingHover = adaptive(dark: 0xFFFFFF, light: 0x0F172A, darkAlpha: 0.07, lightAlpha: 0.045)

@@ -18,7 +18,7 @@ async function verify(page,width,theme,lang){
    state.sessions=["History","Review"].map((title,i)=>({session_id:"audit-draft-"+i,bot_id:i?"bot-orange":"bot-secretary",title,
      status:i?"idle":"running",has_unread:false,unread_count:0,needs_you:false,updated_at:time,last_message_at:time,last_message_preview:"Saved",
      messages:[{message_id:"audit-msg-"+i,role:"user",content:"Saved",created_at:time}]}));
-   state.workers=[];state.items=[];state.collaborations=[];state.schedules=[];
+   state.workers=[];state.tasks=[];state.collaborations=[];state.schedules=[];
    localStorage.setItem("skiff.preview.v2",JSON.stringify(state));
  });
  await page.reload();await page.locator('[data-auth-state=signed-in]').waitFor();
@@ -49,7 +49,7 @@ async function verify(page,width,theme,lang){
  };
  // Durable chat text is private to this tab and survives unmounting the chat view.
  const nav=loc(mobile?".mobile-nav":".rail");
- const roundTrip=async()=>{await btn(t("项目","Projects"),nav).click();await btn(t("对话","Chats"),nav).click();};
+ const roundTrip=async()=>{await btn(t("任务","Tasks"),nav).click();await btn(t("对话","Chats"),nav).click();};
  await openHistory();await input().fill("History unsent");await roundTrip();
  assert.equal(await input().inputValue(),"History unsent");
  await create().click();const empty=await selected();assert.match(empty,/^[0-9a-f]{32}$/);

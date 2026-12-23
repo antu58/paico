@@ -12,7 +12,7 @@ export function visiblePersonalSkills(skills: Skill[]) {
 export function publicWorkspace<T extends Workspace>(state: T): T {
   state = cleanWorkspace(state);
   const hidden = new Set(state.bots.filter(b =>
-    [b.kind, b.role_type].some(value => ["router", "routing", "implicit_router", "system_router", "router_bot"].includes(value || ""))
+    (b.kind!=="member" && b.kind!=="secretary") || ["router","routing","implicit_router","system_router","router_bot"].includes(b.role_type||"")
   ).map(b => b.bot_id));
   // Old snapshots can contain internal skills or only their binding IDs.
   // Only IDs belonging to the visible personal library are public.
@@ -31,6 +31,7 @@ export function publicWorkspace<T extends Workspace>(state: T): T {
   const visible = (id: string | null | undefined) => !id || !hidden.has(id);
   return {...state,
     bots, skills,
+    tasks: state.tasks.filter(t => visible(t.bot_id)),
     sessions: state.sessions.filter(s => visible(s.bot_id)),
     collaborations: state.collaborations?.filter(c => visible(c.from_bot_id) && visible(c.to_bot_id)),
     workers: state.workers.filter(w => visible(w.bot_id)),

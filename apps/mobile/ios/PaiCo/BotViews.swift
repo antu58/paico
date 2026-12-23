@@ -297,7 +297,7 @@ struct BotChat: View {
     @State private var selected: String?
     @State private var detailsSheet = false
     @State private var closingChannel: Conversation?
-    @State private var runningTask: ProjectTask?
+    @State private var runningTask: WorkspaceTask?
     @State private var questionCursor: String?
     @State private var searchHighlight: SearchMessageJump?
     @State private var showPhotos = false
@@ -387,7 +387,7 @@ struct BotChat: View {
             // The chat already lives inside the selected tab's navigation stack.
             // Keep this detail independent of changes to that tab's selection.
             NavigationStack {
-                ProjectTaskDetail(initial: task, source: selected)
+                TaskDetail(initial: task, source: selected)
                     .toolbar {
                         ToolbarItem(placement: .topBarTrailing) {
                             SkiffSheetButton(.close) { runningTask = nil }
@@ -1296,7 +1296,7 @@ struct BotChat: View {
         guard let current else { return }
         if let source = current.realMessages.last(where: { $0.question_card?.collaboration?.id == id }) {
             state.searchMessageJump = .init(sessionID: current.id, messageID: source.id)
-        } else if let task = state.workspace.activeTaskRows.first(where: { task in
+        } else if let task = state.workspace.tasks.first(where: { task in
             taskID.map { task.id == $0 } ?? task.activities.contains { $0.id == id }
         }) {
             runningTask = task
@@ -2373,7 +2373,7 @@ private struct ActivityDisclosure<Detail: View>: View {
     var device = false
     var peer: Bot?
     var taskID: String?
-    var openTask: ((ProjectTask) -> Void)?
+    var openTask: ((WorkspaceTask) -> Void)?
     @ViewBuilder let detail: () -> Detail
 
     var body: some View {
@@ -2398,7 +2398,7 @@ private struct ActivityDisclosure<Detail: View>: View {
             if expanded {
                 VStack(alignment: .leading, spacing: 7) {
                     detail()
-                    if let openTask, let task = ((state.workspace.tasks ?? []) + state.workspace.projects.flatMap { $0.tasks ?? [] })
+                    if let openTask, let task = state.workspace.tasks
                         .first(where: { task in taskID.map { task.id == $0 } ?? task.activities.contains { $0.id == id } }) {
                         Button(p.text("查看任务详情", "View task details")) { openTask(task) }
                             .frame(minHeight: 44).accessibilityIdentifier("activity-task-" + id)
@@ -2416,7 +2416,7 @@ private struct CollaborationCard: View {
     @EnvironmentObject private var state: AppState
     @EnvironmentObject private var p: Preferences
     let collaboration: BotCollaboration
-    let openTask: (ProjectTask) -> Void
+    let openTask: (WorkspaceTask) -> Void
     var body: some View {
         let target = state.workspace.bots.first { $0.id == collaboration.to_bot_id }
         let name = target?.displayName(chinese: p.chinese) ?? p.text("派派", "Pai")
@@ -2437,7 +2437,7 @@ struct HandoffRow: View {
     @EnvironmentObject private var state: AppState
     let card: HandoffCard
     var current: Bot?
-    var openTask: ((ProjectTask) -> Void)?
+    var openTask: ((WorkspaceTask) -> Void)?
     var jump: ((String) -> Void)?
 
     var body: some View {
@@ -2768,7 +2768,7 @@ struct SessionWorkerCard: View {
     @EnvironmentObject private var p: Preferences
     @EnvironmentObject private var state: AppState
     let worker: SessionWorker
-    var openTask: ((ProjectTask) -> Void)?
+    var openTask: ((WorkspaceTask) -> Void)?
     var body: some View {
         let task = state.workspace.workers.first { $0.id == worker.id }
         let node = state.deviceWorkspace.nodes.first { $0.id == task?.node_id }

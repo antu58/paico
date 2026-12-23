@@ -67,14 +67,14 @@ func TestTaskDetailDoesNotBindEvidenceOrAcknowledgeResult(t *testing.T) {
 		t.Run(ref, func(t *testing.T) {
 			f := newCollaborationFixture(t)
 			deviceTurnInput(f.ctx, f.a.db, f.origin, f.turn, id())
-			task := f.tool(f.sender, "create_project_task", map[string]any{"title": "verify"}, 201)
+			task := f.tool(f.sender, "create_task", map[string]any{"title": "verify"}, 201)
 			worker := f.workerOnTask(f.origin, f.bots[0], "desk", "running", task["id"].(string))
 			other := f.worker(f.origin, f.bots[0], "desk", "running")
 			args := map[string]any{"status": "all", "task_code": task["code"]}
-			f.tool(f.sender, "list_project_tasks", args, 200) // Still running.
+			f.tool(f.sender, "list_tasks", args, 200) // Still running.
 			exec(f.ctx, f.a.db, `UPDATE workers SET status='succeeded',log_summary='verified' WHERE id IN ($1,$2)`, worker, other)
-			f.tool(f.sender, "list_project_tasks", map[string]any{"status": "all"}, 200)
-			f.tool(f.sender, "list_project_tasks", map[string]any{"task_id": task["id"], "status": "planned"}, 200)
+			f.tool(f.sender, "list_tasks", map[string]any{"status": "all"}, 200)
+			f.tool(f.sender, "list_tasks", map[string]any{"task_id": task["id"], "status": "planned"}, 200)
 			f.fact("SELECT FROM task_cards WHERE reply_to_card_id=$1 AND status='pending'", worker)
 			if ref == "task_id" {
 				drainDomainEvents(f.ctx, f.a)

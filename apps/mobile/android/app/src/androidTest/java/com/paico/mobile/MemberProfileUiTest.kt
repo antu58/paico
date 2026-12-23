@@ -210,14 +210,14 @@ class MemberProfileUiTest {
         capture("chat")
     }
 
-    @Test fun staticMemberAndProjectAvatarsAcrossThemes() {
+    @Test fun staticMemberAndTaskAvatarsAcrossThemes() {
         val model = init()
         shot("soft-avatar-member-list-dark")
-        compose.runOnIdle { model.page = Page.Projects }
-        compose.onNodeWithTag("project-tile-g-1").assertIsDisplayed()
-        shot("soft-avatar-project-stack-dark")
+        compose.runOnIdle { model.page = Page.Tasks }
+        compose.onNodeWithTag("structured-task-task-preview-release").assertIsDisplayed()
+        shot("soft-avatar-task-list-dark")
         compose.runOnIdle { model.changeAppearance(Appearance.light) }
-        shot("soft-avatar-project-stack-light")
+        shot("soft-avatar-task-list-light")
         compose.runOnIdle { model.page = Page.Bots }
         shot("soft-avatar-member-list-light")
     }
@@ -368,7 +368,7 @@ class MemberProfileUiTest {
         nameEdit.performTextReplacement("")
         compose.onNodeWithText("Name must contain 1–60 characters").assertIsDisplayed()
         compose.onNodeWithText("Save").assertIsNotEnabled()
-        assertEquals("Project lead", model.workspace.bots.single { it.id == "bot-1" }.name)
+        assertEquals("Coordinator", model.workspace.bots.single { it.id == "bot-1" }.name)
         nameEdit.performTextReplacement("Delivery lead")
         compose.onNodeWithText("Save").performClick()
         ready(model) { model.workspace.bots.single { it.id == "bot-1" }.name == "Delivery lead" }
@@ -402,7 +402,7 @@ class MemberProfileUiTest {
         search.performTextReplacement("QA checklist")
         compose.onNodeWithTag("mount-skill-$added").assertIsDisplayed().assertIsOff().performClick()
         compose.onNodeWithTag("mount-skill-skill-1").assertDoesNotExist()
-        search.performTextReplacement("project-bootstrap")
+        search.performTextReplacement("sample-bootstrap")
         compose.onNodeWithTag("mount-skill-bootstrap").assertDoesNotExist()
         compose.onNodeWithText("No matching skills").assertIsDisplayed()
         search.performTextReplacement("not found")
@@ -477,13 +477,13 @@ class MemberProfileUiTest {
         openInfo(model, "bot-1", "s-1")
         compose.onNodeWithTag("member-more").performClick()
         compose.onNodeWithText("Delete").performClick()
-        compose.onNodeWithText("Delete Pai \"Project lead\"").assertIsDisplayed()
+        compose.onNodeWithText("Delete Pai \"Coordinator\"").assertIsDisplayed()
         val input = compose.onNodeWithTag("delete-member-phrase")
         val confirm = compose.onNodeWithTag("confirm-delete-member")
         confirm.assertIsNotEnabled()
         input.performTextReplacement("I confirm deleting Developer")
         confirm.assertIsNotEnabled()
-        input.performTextReplacement("  I confirm deleting Project lead  ")
+        input.performTextReplacement("  I confirm deleting Coordinator  ")
         input.performImeAction()
         confirm.assertIsEnabled()
         shot("delete-member-dark")

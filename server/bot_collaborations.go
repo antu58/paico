@@ -13,14 +13,13 @@ const cardActive = "('pending','running')"
 const collaborationActive = "('queued','running','waiting_user')"
 
 const collaborationSelect = `SELECT c.id,c.purpose AS kind,c.from_bot_id,f.name AS from_bot_name,c.origin_session_id,c.origin_message_id,
-	c.to_bot_id,b.name AS to_bot_name,c.target_session_id,c.project_id,p.code AS project_code,c.depends_on_id,c.parent_id,c.root_id,c.depth,c.origin AS root_origin,
+	c.to_bot_id,b.name AS to_bot_name,c.target_session_id,c.depends_on_id,c.parent_id,c.root_id,c.depth,c.origin AS root_origin,
 	CASE c.status WHEN 'pending' THEN 'queued' WHEN 'done' THEN 'completed' ELSE c.status END AS status,c.title,c.description AS request_body,c.progress_note,left(c.result_summary,1200) AS result_summary,CASE WHEN c.status='failed' THEN left(c.result_summary,1200) ELSE '' END AS error_message,c.created_at,c.started_at,c.updated_at,c.completed_at,c.task_id,c.need_callback AS expect_reply,
 	greatest(0, floor(extract(epoch from coalesce(c.completed_at,clock_timestamp())-coalesce(c.started_at,c.created_at))))::bigint AS elapsed_seconds,
 	CASE WHEN c.status='pending' AND d.status IN ` + cardActive + ` THEN 'dependency'
 	     WHEN skiff_session_pending(c.target_session_id) THEN 'waiting_user' ELSE '' END AS blocked_reason
 	FROM task_cards c JOIN bots f ON (f.user_id,f.id)=(c.user_id,c.from_bot_id)
 	JOIN bots b ON (b.user_id,b.id)=(c.user_id,c.to_bot_id)
-	LEFT JOIN projects p ON (p.user_id,p.id)=(c.user_id,c.project_id)
 	LEFT JOIN task_cards d ON (d.user_id,d.id)=(c.user_id,c.depends_on_id)
 	WHERE c.user_id=$1 AND c.kind='request' AND c.from_kind='pai' AND c.to_kind='pai'`
 
@@ -41,7 +40,7 @@ func collaborationRow(ctx context.Context, q querier, user, key string) json.Raw
 	return one(ctx, q, collaborationSelect+" AND c.id=$2", user, key)
 }
 
-func collaborationList(ctx context.Context, q querier, user, bot, direction, project, key string, active bool) json.RawMessage {
+func collaborationList(ctx context.Context, q querier, user, bot, direction, key string, active bool) json.RawMessage {
 	require(direction == "" || direction == "sent" || direction == "received" || direction == "all", 400, "invalid direction")
 	require(bot != "" || direction == "" || direction == "all", 400, "bot_id required for direction")
 	if key != "" {
@@ -50,14 +49,14 @@ func collaborationList(ctx context.Context, q querier, user, bot, direction, pro
 	}
 	return many(ctx, q, collaborationSelect+`
 		AND ($2='' OR ($3<>'received' AND c.from_bot_id=$2) OR ($3<>'sent' AND c.to_bot_id=$2))
-		AND ($4='' OR p.code=$4) AND ($5='' OR c.id=$5) AND (NOT $6 OR c.status IN `+cardActive+`)
-		ORDER BY c.created_at DESC,c.id`, user, bot, direction, strings.ToUpper(project), key, active)
+		AND ($4='' OR c.id=$4) AND (NOT $5 OR c.status IN `+cardActive+`)
+		ORDER BY c.created_at DESC,c.id`, user, bot, direction, key, active)
 }
 
 func (a *app) listCollaborations(w http.ResponseWriter, r *http.Request) {
 	a.requireOwner(r)
-	q := r.URL.Query()
-	jsonOut(w, 200, map[string]any{"items": collaborationList(r.Context(), a.db, who(r).UserID, q.Get("bot_id"), q.Get("direction"), q.Get("project_code"), q.Get("collaboration_id"), q.Get("active_only") == "true")})
+	q := strictQuery(r, "bot_id", "direction", "collaboration_id", "active_only")
+	jsonOut(w, 200, map[string]any{"items": collaborationList(r.Context(), a.db, who(r).UserID, q.Get("bot_id"), q.Get("direction"), q.Get("collaboration_id"), q.Get("active_only") == "true")})
 }
 
 func (a *app) cancelCollaborationHTTP(w http.ResponseWriter, r *http.Request) {
@@ -98,7 +97,7 @@ func (a *app) collaborationTool(w http.ResponseWriter, ctx context.Context, tool
 		}
 		jsonOut(w, 200, map[string]any{"items": observed})
 	case "list_collaborations":
-		jsonOut(w, 200, map[string]any{"items": collaborationList(ctx, a.db, user, call.Bot, i.str("direction"), i.str("project_code"), i.str("collaboration_id"), i.yes("active_only"))})
+		jsonOut(w, 200, map[string]any{"items": collaborationList(ctx, a.db, user, call.Bot, i.str("direction"), i.str("collaboration_id"), i.yes("active_only"))})
 	case "cancel_collaboration":
 		jsonOut(w, 200, a.cancelCollaboration(ctx, call.Actor, &call, safeID(i.str("collaboration_id"))))
 	case "reply_collaboration", "update_collaboration_progress":
@@ -162,23 +161,19 @@ func (a *app) sendCollaboration(ctx context.Context, call callContext, i input) 
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, user)
 		requireWorkspaceTurn(ctx, t, call)
-		projectResult := func(key, project string) {
+		setResult := func(key string) {
 			if !pass.internal {
 				result = map[string]any{"collaboration": one(ctx, t, `SELECT id,task_id,description AS request_body,status FROM task_cards
- WHERE user_id=$1 AND id=$2 AND grant_ref=$3 AND task_id=$4 AND project_id IS NULL`, user, key, call.IngressID, call.SourceTaskID)}
+ WHERE user_id=$1 AND id=$2 AND grant_ref=$3 AND task_id=$4`, user, key, call.IngressID, call.SourceTaskID)}
 				return
 			}
 			result = map[string]any{"collaboration": collaborationRow(ctx, t, user, key)}
-			result["in_flight"] = many(ctx, t, collaborationSelect+` AND c.id<>$2 AND c.status IN `+cardActive+` AND c.project_id=$3 AND EXISTS(SELECT FROM items i WHERE (i.user_id,i.id,i.project_id)=(c.user_id,c.task_id,$3)) ORDER BY c.created_at,c.id`, user, key, project)
 		}
 		receipt := toolIntent(ctx)
 		if saved := receipt.lookup(ctx, t); saved != "" {
-			var project string
-			err := t.QueryRowContext(ctx, `SELECT coalesce(c.project_id,'') FROM task_cards c JOIN bots b ON (b.user_id,b.id)=(c.user_id,c.to_bot_id)
-              WHERE c.user_id=$1 AND c.id=$2 AND c.from_bot_id=$3 AND c.origin_session_id=$4 AND b.deleted_at IS NULL AND b.deleting_at IS NULL`, user, saved, call.Bot, call.Session).Scan(&project)
-			require(err != sql.ErrNoRows, 403, "collaboration access denied")
-			must(err)
-			projectResult(saved, project)
+			require(exists(ctx, t, `SELECT FROM task_cards c JOIN bots b ON (b.user_id,b.id)=(c.user_id,c.to_bot_id)
+              WHERE c.user_id=$1 AND c.id=$2 AND c.from_bot_id=$3 AND c.origin_session_id=$4 AND b.deleted_at IS NULL AND b.deleting_at IS NULL`, user, saved, call.Bot, call.Session), 403, "collaboration access denied")
+			setResult(saved)
 			return
 		}
 		to = resolvePaiTarget(ctx, t, user, to)
@@ -210,41 +205,29 @@ func (a *app) sendCollaboration(ctx context.Context, call callContext, i input) 
 		safeID(to)
 		require(to != call.Bot, 409, "cannot send a collaboration to yourself")
 		require(exists(ctx, t, "SELECT 1 FROM bots WHERE user_id=$1 AND id=$2 AND deleted_at IS NULL AND deleting_at IS NULL", user, to), 403, "target Pai access denied")
-		project, depends, target := i.str("project_id"), i.str("depends_on_id"), ""
-		if code := i.str("project_code"); code != "" {
-			var resolved string
-			err := t.QueryRowContext(ctx, "SELECT id FROM projects WHERE user_id=$1 AND code=$2", user, strings.ToUpper(code)).Scan(&resolved)
-			require(err != sql.ErrNoRows, 403, "project access denied")
-			must(err)
-			require(project == "" || project == resolved, 400, "project identity mismatch")
-			project = resolved
-		} else if project != "" {
-			require(a.projectAccess(ctx, t, call.Actor, safeID(project)), 403, "project access denied")
-		}
+		depends, target := i.str("depends_on_id"), ""
 		directed := i["target_session_id"] != nil || i["target_worker_id"] != nil || i["target_task_id"] != nil
 		selected, worker := "", ""
 		if directed {
-			selected, project, worker = resolveActiveTaskTarget(ctx, t, user, to, call.Session, i)
+			selected, worker = resolveActiveTaskTarget(ctx, t, user, to, call.Session, i)
 			if targetTaskID != "" && worker != "" {
 				require(exists(ctx, t, "SELECT 1 FROM workers WHERE user_id=$1 AND id=$2 AND task_id=$3", user, worker, targetTaskID), 409, "follow-up worker must match original target task")
 			}
 		}
-		var task string
-		task, project = resolveTaskAttachment(ctx, t, user, call.Bot, project, i)
-		call.checkIngressTarget(task, project)
+		task := resolveTaskAttachment(ctx, t, user, call.Bot, i)
+		call.checkIngressTarget(task)
 		if depends != "" {
 			require(exists(ctx, t, "SELECT 1 FROM task_cards WHERE user_id=$1 AND id=$2", user, safeID(depends)), 403, "dependency access denied")
 		}
 		if key != "" {
-			var priorProject, priorDepends, priorKind, priorOrigin, priorTask string
+			var priorDepends, priorKind, priorOrigin, priorTask string
 			var callback bool
-			err := t.QueryRowContext(ctx, `SELECT target_session_id,coalesce(project_id,''),coalesce(depends_on_id,''),purpose,need_callback,origin,coalesce(task_id,'') FROM task_cards
-				WHERE user_id=$1 AND id=$2 AND from_bot_id=$3 AND origin_session_id=$4 AND to_bot_id=$5 FOR UPDATE`, user, safeID(key), call.Bot, call.Session, to).Scan(&target, &priorProject, &priorDepends, &priorKind, &callback, &priorOrigin, &priorTask)
+			err := t.QueryRowContext(ctx, `SELECT target_session_id,coalesce(depends_on_id,''),purpose,need_callback,origin,coalesce(task_id,'') FROM task_cards
+				WHERE user_id=$1 AND id=$2 AND from_bot_id=$3 AND origin_session_id=$4 AND to_bot_id=$5 FOR UPDATE`, user, safeID(key), call.Bot, call.Session, to).Scan(&target, &priorDepends, &priorKind, &callback, &priorOrigin, &priorTask)
 			require(err != sql.ErrNoRows, 403, "collaboration access denied")
 			must(err)
 			require(priorOrigin == call.origin(), 403, "不同来源的来信请新建协作，不得提升原始授权")
-			require((!directed || target == selected) && kind == priorKind && (project == "" || project == priorProject) && (depends == "" || depends == priorDepends), 409, "follow-up must keep original collaboration route")
-			project = priorProject
+			require((!directed || target == selected) && kind == priorKind && (depends == "" || depends == priorDepends), 409, "follow-up must keep original collaboration route")
 			require(task == "" || task == priorTask, 409, "follow-up must keep original task")
 			task = priorTask
 			if expectReply == nil {
@@ -283,16 +266,16 @@ func (a *app) sendCollaboration(ctx context.Context, call callContext, i input) 
 				checkCollaborationParent(ctx, t, user, task)
 			}
 			if task == "" {
-				task = a.insertTask(ctx, t, user, project, call.Bot, call.Session, "doing", input{"title": mustJSON(textPreview(title, 120))})
+				task = a.insertTask(ctx, t, user, call.Bot, call.Session, "doing", input{"title": mustJSON(textPreview(title, 120))})
 			}
 			message := id()
 			exec(ctx, t, `INSERT INTO session_messages(id,session_id,role,content,queue_input,created_at) VALUES($1,$2,'assistant','',jsonb_build_object('activity_turn_id',$3::text),clock_timestamp())`, message, call.Session, call.Turn)
-			exec(ctx, t, `INSERT INTO task_cards(id,user_id,purpose,from_bot_id,origin_session_id,origin_message_id,to_bot_id,target_session_id,project_id,depends_on_id,root_id,parent_id,depth,title,description,origin,task_id,need_callback,target_task_id,target_worker_id,attachments,grant_ref)
-				VALUES($1,$2,$3,$4,$5,$6,$7,$8,nullif($9,''),nullif($10,''),$11,nullif($12,''),$13,$14,$15,$16,nullif($17,''),coalesce($18,true),nullif($19,''),nullif($20,''),$21,nullif($22,''))`, key, user, kind, call.Bot, call.Session, message, to, target, project, depends, root, parent, depth, title, body, origin, task, expectReply, targetTaskID, worker, cardAttachments(ctx, t, call, i), call.IngressID)
+			exec(ctx, t, `INSERT INTO task_cards(id,user_id,purpose,from_bot_id,origin_session_id,origin_message_id,to_bot_id,target_session_id,depends_on_id,root_id,parent_id,depth,title,description,origin,task_id,need_callback,target_task_id,target_worker_id,attachments,grant_ref)
+				VALUES($1,$2,$3,$4,$5,$6,$7,$8,nullif($9,''),$10,nullif($11,''),$12,$13,$14,$15,nullif($16,''),coalesce($17,true),nullif($18,''),nullif($19,''),$20,nullif($21,''))`, key, user, kind, call.Bot, call.Session, message, to, target, depends, root, parent, depth, title, body, origin, task, expectReply, targetTaskID, worker, cardAttachments(ctx, t, call, i), call.IngressID)
 			exec(ctx, t, `INSERT INTO session_messages(id,session_id,role,content,created_at,queue_input) VALUES($1,$2,'assistant','',clock_timestamp(),jsonb_build_object('card_id',$1::text))`, key, target)
 		}
 		touchTask(ctx, t, user, task, call.Session)
-		projectResult(key, project)
+		setResult(key)
 		receipt.save(ctx, t, key)
 	})
 	a.collaborationDispatcher().signal()

@@ -205,7 +205,7 @@ private enum SidebarGeometry {
 }
 
 enum NewRecord: String, Identifiable {
-    case member, project, group, skill
+    case member, skill
     var id: String { rawValue }
 }
 
@@ -302,32 +302,20 @@ struct WorkspaceList: View {
         .sheet(item: $newRecord) { type in
             switch type {
             case .member: MemberCreateView { newRecord = nil }
-            case .project: ProjectBootstrapEditor(onSaved: { newRecord = nil })
-            case .group: GroupBootstrapEditor(onSaved: { newRecord = nil })
             case .skill: AddSkillSheet(onClose: { newRecord = nil })
             }
         }
     }
 
     @ToolbarContentBuilder private var workspaceActions: some ToolbarContent {
-        if area == .projects || area == .skills {
+        if area == .skills {
             ToolbarItem(placement: .topBarTrailing) {
-                Button(area == .projects ? p.text("筛选", "Filter") : p.text("搜索", "Search"),
-                       systemImage: area == .projects ? "line.3.horizontal.decrease" : "magnifyingglass") {
+                Button(p.text("搜索", "Search"), systemImage: "magnifyingglass") {
                     withAnimation(.easeInOut(duration: 0.16)) {
                         showsSearchBar.toggle()
                         if !showsSearchBar { localSearch = "" }
                     }
                 }
-            }
-        }
-        if area == .projects {
-            ToolbarItem(placement: .topBarTrailing) {
-                Menu(p.text("新建", "Create"), systemImage: "plus") {
-                    Button(p.text("新建项目", "New project"), systemImage: "folder.badge.plus") { newRecord = .project }
-                    Button(p.text("新建项目组", "New group"), systemImage: "rectangle.3.group") { newRecord = .group }
-                }
-                .disabled(state.busy)
             }
         }
         if isRoot && select == nil && !tabletRoot {
@@ -342,9 +330,7 @@ struct WorkspaceList: View {
     }
 
     @ViewBuilder private var listContent: some View {
-        if area == .projects {
-            projectGrid
-        } else if area == .skills && w.skills.isEmpty {
+        if area == .skills && w.skills.isEmpty {
             if select != nil {
                 SkiffEmptyState(title: p.text("暂无技能", "No skills"), symbol: "sparkles")
             } else if state.recommendedSkillsLoaded && state.recommendedSkills.isEmpty {
@@ -404,7 +390,7 @@ struct WorkspaceList: View {
                         ForEach(w.nodesByName(p)) { node in
                             nodeTarget(node)
                         }
-                    case .tasks, .projects, .me, .search, .schedules, .mcp: EmptyView()
+                    case .tasks, .me, .search, .schedules, .mcp: EmptyView()
                     }
                 }
                 .padding(.leading, area == .bots ? (embeddedSidebar ? 14 : 16) : (embeddedSidebar ? 8 : 12))
@@ -546,141 +532,6 @@ struct WorkspaceList: View {
         }
     }
 
-    @ViewBuilder private var projectGrid: some View {
-        let cards = ProjectCardData.mixed(w).filter { includes($0.name + " " + $0.code + " " + $0.description) }
-        if cards.isEmpty {
-            SkiffEmptyState(title: search.isEmpty ? p.text("暂无项目", "No projects") : p.text("未找到匹配项目", "No matching projects"),
-                            subtitle: search.isEmpty ? nil : search,
-                            symbol: search.isEmpty ? "folder" : "magnifyingglass")
-        } else {
-            GeometryReader { bounds in
-                let gap: CGFloat = tabletRoot ? 16 : 12
-                let count = UIDevice.current.userInterfaceIdiom == .phone ? 1 : ProjectCardData.columns(width: bounds.size.width)
-                ScrollView {
-                    LazyVStack(spacing: gap) {
-                        ForEach(cards.filter(\.group)) { card in projectLink(card) }
-                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: gap), count: count), spacing: gap) {
-                            ForEach(cards.filter { !$0.group }) { card in projectLink(card) }
-                        }
-                    }
-                    .padding(tabletRoot ? 24 : 16)
-                }
-                .refreshable { await state.refresh() }
-            }
-        }
-    }
-
-    private func projectLink(_ card: ProjectCardData) -> some View {
-        target(card.id) {
-            ProjectOverview(card: card, workspace: w)
-                .padding(.horizontal, 14)
-                .padding(.vertical, card.group ? 10 : 14)
-                .linearPanel(SkiffTheme.sidebar, radius: 12)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("skiff-project-" + card.id)
-    }
-}
-
-private struct ProjectOverview: View {
-    @EnvironmentObject private var p: Preferences
-    let card: ProjectCardData
-    let workspace: Workspace
-
-    private var code: some View {
-        Text(card.code)
-            .font(.system(size: 11.5, weight: .medium, design: .monospaced))
-            .foregroundStyle(SkiffTheme.inkMuted)
-            .padding(.horizontal, 8).frame(height: 22)
-            .background(SkiffTheme.muted.opacity(0.10), in: Capsule())
-    }
-
-    private func taskOwners(_ tasks: [ProjectTask]) -> some View {
-        let ids = Set(tasks.compactMap(\.bot_id))
-        let bots = workspace.bots.filter { ids.contains($0.id) }
-        return HStack(spacing: -1) {
-            ForEach(bots.prefix(4)) { bot in MemberAvatar(bot: bot, size: 26) }
-            if bots.count > 4 { Text("+\(bots.count - 4)").padding(.leading, 5) }
-        }
-    }
-
-    private var title: some View {
-        Text(card.name).font(.system(size: 16, weight: .semibold)).foregroundStyle(SkiffTheme.ink)
-    }
-
-    var body: some View {
-        Group {
-            if let project = card.project {
-                VStack(alignment: .leading, spacing: 9) {
-                    HStack {
-                        code
-                        Spacer()
-                        Text(String(card.created.prefix(10))).monospacedDigit()
-                    }
-                    VStack(alignment: .leading, spacing: 4) {
-                        title
-                        Text(card.description).font(.system(size: 13)).frame(minHeight: 18)
-                    }
-                    let tasks = workspace.activeTasks(for: project)
-                    summary(project, tasks: tasks).frame(height: 22)
-                    HStack {
-                        taskOwners(tasks)
-                        Spacer(minLength: 4)
-                        let n = project.archived_task_count ?? workspace.projectTaskHistory[project.id]?.count ?? 0
-                        Text(n > 0 ? p.text("历史 \(n)", "\(n) archived") : p.text("详情", "Details"))
-                        Image(systemName: "chevron.right").font(.caption2)
-                    }
-                    .frame(height: 26)
-                }
-            } else {
-                HStack(spacing: 10) {
-                    code
-                    title
-                    Spacer(minLength: 0)
-                    let n = card.projectCount
-                    Text(p.text("\(n) 个项目", n == 1 ? "1 project" : "\(n) projects")).fixedSize()
-                    Image(systemName: "chevron.right")
-                }
-                .frame(minHeight: 30)
-            }
-        }
-        .font(.system(size: 12))
-        .foregroundStyle(SkiffTheme.muted)
-        .lineLimit(1)
-    }
-
-    private func summary(_ project: Project, tasks: [ProjectTask]) -> some View {
-        let statuses = workspace.hasStructuredTasks(for: project) ? tasks.map(\.status) : (project.active_tasks ?? []).map(\.status)
-        let counts = statuses.reduce(into: [String:Int]()) { $0[$1, default: 0] += 1 }
-        let activityCount = tasks.reduce(0) { $0 + $1.activities.count }
-        var badges: [(String, Color)] = []
-        if statuses.isEmpty { badges.append((p.text("无进行中任务", "No active tasks"), SkiffTheme.muted)) }
-        for status in ["blocked", "needs-you", "waiting_user", "doing", "running", "todo", "queued", "planned"] {
-            guard let count = counts[status] else { continue }
-            let legacy = ["waiting_user", "running", "queued"].contains(status)
-            let label = legacy ? p.activityStatus(status) : p.taskStatus(status)
-            let color = status == "blocked" ? SkiffTheme.danger :
-                (["needs-you", "waiting_user"].contains(status) ? SkiffTheme.amber : SkiffTheme.inkMuted)
-            badges.append(("\(count) \(label)", color))
-        }
-        if activityCount > 0 {
-            badges.append((p.text("\(activityCount) 条动态", activityCount == 1 ? "1 activity" : "\(activityCount) activities"), SkiffTheme.muted))
-        }
-        return ViewThatFits(in: .horizontal) {
-            ForEach((1...max(1, badges.count)).reversed(), id: \.self) { limit in
-                HStack(spacing: 5) {
-                    ForEach(badges.prefix(limit).indices, id: \.self) { index in
-                        let badge = badges[index]
-                        Text(badge.0).font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(badge.1).padding(.horizontal, 7).frame(height: 22)
-                            .background(badge.1.opacity(0.09), in: Capsule())
-                    }
-                }
-                .fixedSize()
-            }
-        }
-    }
 }
 
 struct LibraryEmptyState: View {
@@ -714,33 +565,7 @@ struct LibraryEmptyState: View {
     }
 }
 
-struct ProjectCardData: Identifiable {
-    let id: String
-    let code: String
-    let name: String
-    let description: String
-    let created: String
-    var group: Bool { project == nil }
-    var project: Project?
-    var projectCount = 0
-
-    static func columns(width: CGFloat) -> Int { width >= 960 ? 3 : width >= 600 ? 2 : 1 }
-
-    static func mixed(_ workspace: Workspace) -> [Self] {
-        let groups = workspace.groups.map { Self(id: "group:" + $0.id, code: $0.code ?? "", name: $0.name, description: $0.description, created: $0.created_at ?? "", projectCount: $0.project_ids?.count ?? 0) }
-        let projects = workspace.projects.filter { $0.group_id == nil }.map { Self(id: $0.id, code: $0.code ?? "", name: $0.name, description: $0.description, created: $0.created_at ?? "", project: $0) }
-        let formatter = ISO8601DateFormatter()
-        func date(_ value: String) -> Date {
-            formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-            if let parsed = formatter.date(from: value) { return parsed }
-            formatter.formatOptions = [.withInternetDateTime]
-            return formatter.date(from: value) ?? .distantPast
-        }
-        return (groups + projects).sorted { (date($0.created), $0.id) > (date($1.created), $1.id) }
-    }
-}
-
-struct ProjectTaskStatusIcon: View {
+struct TaskStatusIcon: View {
     let status: String
     var body: some View {
         Group {
@@ -776,12 +601,12 @@ struct ProjectTaskStatusIcon: View {
     }
 }
 
-struct ProjectTaskEditSheet: View {
+struct TaskEditSheet: View {
     @EnvironmentObject private var state: AppState
     @EnvironmentObject private var p: Preferences
     @Environment(\.dismiss) private var dismiss
     // Keep the initial version paired with the draft across workspace refreshes.
-    @State private var task: ProjectTask
+    @State private var task: WorkspaceTask
     @State private var title: String
     @State private var summary: String
     @State private var description: String
@@ -789,7 +614,7 @@ struct ProjectTaskEditSheet: View {
     @State private var saving = false
     @State private var errorText = ""
 
-    init(task: ProjectTask) {
+    init(task: WorkspaceTask) {
         _task = State(initialValue: task)
         _title = State(initialValue: task.title)
         _summary = State(initialValue: task.summary)
@@ -807,7 +632,7 @@ struct ProjectTaskEditSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     VStack(alignment: .leading, spacing: 6) {
-                        TaskStatusMenu(status: $status, choices: ProjectTaskFilter.active)
+                        TaskStatusMenu(status: $status, choices: TaskFilter.active)
                         SkiffFieldLabel(p.text("标题", "Title"))
                         SkiffTextField(placeholder: p.text("任务标题", "Task title"), text: $title)
                             .accessibilityIdentifier("skiff-task-edit-title")
@@ -843,7 +668,7 @@ struct ProjectTaskEditSheet: View {
                     saving = true
                     errorText = ""
                     Task {
-                        let err = await state.editProjectTask(task.id, version: task.version, title: title, summary: summary, description: description, status: status == task.status ? nil : status)
+                        let err = await state.editTask(task.id, version: task.version, title: title, summary: summary, description: description, status: status == task.status ? nil : status)
                         saving = false
                         if let err { errorText = err } else { dismiss() }
                     }
@@ -868,24 +693,26 @@ struct ProjectTaskEditSheet: View {
     return String(format: "%02d-%02d", parts.month ?? 0, parts.day ?? 0)
 }
 
-struct ProjectTaskDetail: View {
+struct TaskDetail: View {
     @EnvironmentObject private var state: AppState
     @EnvironmentObject private var p: Preferences
     @Environment(\.dismiss) private var dismiss
-    let initial: ProjectTask
+    let initial: WorkspaceTask
     var source: String? = nil
-    private var task: ProjectTask {
-        state.workspace.activeTaskRows.first { $0.id == initial.id } ?? initial
+    private var task: WorkspaceTask {
+        guard let current = state.workspace.tasks.first(where: { $0.id == initial.id }),
+              (current.version ?? 0) >= (initial.version ?? 0) else { return initial }
+        return current
     }
     var body: some View {
         ScrollView {
-            ProjectTaskCardView(task: task, detail: true, source: source)
+            TaskCardView(task: task, source: source)
                 .padding(10).frame(maxWidth: 740)
         }
         .background(SkiffTheme.canvas)
         .navigationTitle(task.code)
         .navigationBarTitleDisplayMode(.inline)
-        .onChange(of: state.workspace.activeTaskRows.contains { $0.id == initial.id }) { _, active in
+        .onChange(of: state.workspace.tasks.contains { $0.id == initial.id }) { _, active in
             if initial.isActive != active { dismiss() }
         }
     }
@@ -893,7 +720,7 @@ struct ProjectTaskDetail: View {
 
 private struct TimelineEntry<Header: View>: View {
     @EnvironmentObject private var p: Preferences
-    let item: ProjectActivity?
+    let item: TaskActivity?
     let jump: (() -> Void)?
     @ViewBuilder let header: () -> Header
     @State private var expanded = false
@@ -938,11 +765,11 @@ private struct TaskTimeline: View {
     @EnvironmentObject private var state: AppState
     @EnvironmentObject private var p: Preferences
     @Environment(\.dismiss) private var dismiss
-    let task: ProjectTask
+    let task: WorkspaceTask
     let name: String
     let source: String?
 
-    private func action(_ item: ProjectActivity) -> String {
+    private func action(_ item: TaskActivity) -> String {
         switch item.activity_type {
         case "device_run":
             let node = state.deviceWorkspace.nodes.first { $0.id == item.node_id }
@@ -958,7 +785,7 @@ private struct TaskTimeline: View {
     }
 
     @ViewBuilder
-    private func entry(_ item: ProjectActivity?, last: Bool) -> some View {
+    private func entry(_ item: TaskActivity?, last: Bool) -> some View {
         let status = item?.status ?? ""
         let done = ["done","completed","succeeded","allowed","confirmed","delivered"].contains(status)
         let waiting = ["waiting_user","needs-you"].contains(status)
@@ -974,7 +801,7 @@ private struct TaskTimeline: View {
                   activity.activity_type != "needs_you" || activity.id != task.id else { return nil }
             return {
                 if source != nil { dismiss() }
-                Task { await state.openProjectActivity(activity, returningTo: source) }
+                Task { await state.openTaskActivity(activity, returningTo: source) }
             }
         }
         TimelineEntry(item: item, jump: jump) {
@@ -1018,14 +845,12 @@ private struct TaskTimeline: View {
     }
 }
 
-struct ProjectTaskCardView: View {
+struct TaskCardView: View {
     @EnvironmentObject private var state: AppState
     @EnvironmentObject private var p: Preferences
-    let task: ProjectTask
-    var compact: Bool = false
-    var highlighted = false
-    var showProject = false
-    var detail = false
+    let task: WorkspaceTask
+    var open: (() -> Void)?
+    private var detail: Bool { open == nil }
     var source: String? = nil
 
     @State private var editing = false
@@ -1040,21 +865,12 @@ struct ProjectTaskCardView: View {
         return task.bot_name ?? ""
     }
 
-    private func move(to project: String?) {
-        Task { errorText = await state.linkTask(task, projectID: project) ?? "" }
-    }
-
     private var canOpenSource: Bool {
         !(task.bot_id ?? "").isEmpty && !(task.session_id ?? "").isEmpty
     }
 
     private var inFlight: Bool {
         state.taskActionsInFlight.contains(task.id)
-    }
-
-    private var projectCode: String? {
-        guard let id = task.project_id else { return nil }
-        return state.workspace.projects.first { $0.id == id }?.code ?? task.project_code ?? task.project_name
     }
 
     private func code(_ text: String) -> some View {
@@ -1065,10 +881,6 @@ struct ProjectTaskCardView: View {
     private var meta: some View {
         HStack(spacing: 6) {
             if !detail { code(task.code) }
-            if let projectCode {
-                if !detail { Text("·") }
-                code(projectCode).foregroundStyle(SkiffTheme.inkMuted)
-            }
             if let bot = state.workspace.bots.first(where: { $0.id == task.bot_id }) {
                 MemberAvatar(bot: bot, size: 14)
             }
@@ -1087,7 +899,7 @@ struct ProjectTaskCardView: View {
                 if detail {
                     Button { editing = true } label: {
                         HStack(spacing: 6) {
-                            ProjectTaskStatusIcon(status: task.status)
+                            TaskStatusIcon(status: task.status)
                             Text(p.taskStatus(task.status))
                             if task.isActive { Image(systemName: "chevron.down").font(.caption2) }
                         }.font(.subheadline).frame(minHeight: 44)
@@ -1095,16 +907,14 @@ struct ProjectTaskCardView: View {
                     Spacer()
                     if task.isPlanned {
                         Button(p.text("开始执行", "Start task")) {
-                            Task { errorText = await state.startProjectTask(task.id, version: task.version) ?? "" }
+                            Task { errorText = await state.startTask(task.id, version: task.version) ?? "" }
                         }.frame(minHeight: 44).disabled(inFlight)
-                        .accessibilityIdentifier("skiff-project-task-start-" + task.id)
+                        .accessibilityIdentifier("skiff-task-start-" + task.id)
                     }
                 } else {
-                    NavigationLink {
-                        ProjectTaskDetail(initial: task)
-                    } label: {
+                    Button { open?() } label: {
                         HStack(alignment: .top, spacing: 8) {
-                            ProjectTaskStatusIcon(status: task.status).padding(.top, 2)
+                            TaskStatusIcon(status: task.status).padding(.top, 2)
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(task.title).font(.subheadline.weight(.semibold)).lineLimit(2)
                                     .multilineTextAlignment(.leading)
@@ -1112,30 +922,19 @@ struct ProjectTaskCardView: View {
                             }
                         }.frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
                     }.buttonStyle(.plain).accessibilityLabel([task.title, task.code, p.taskStatus(task.status), memberName].joined(separator: " · "))
-                    .accessibilityIdentifier("skiff-project-task-" + task.id)
+                    .accessibilityIdentifier("skiff-task-" + task.id)
                 }
                 Menu {
                     if canOpenSource {
                         Button(p.text("查看对话", "Open chat"), systemImage: "bubble.left") {
-                            Task { await state.openProjectTask(task) }
+                            Task { await state.openTask(task) }
                         }
                     }
                     if task.isActive {
-                        let alternatives = state.workspace.projects.filter { $0.id != task.project_id }
-                        if !alternatives.isEmpty {
-                            Menu(task.project_id == nil ? p.text("关联项目", "Link to project") : p.text("更换项目", "Move to project")) {
-                                ForEach(alternatives) { project in
-                                    Button(project.name) { move(to: project.id) }
-                                }
-                            }
-                        }
-                        if task.project_id != nil {
-                            Button(p.text("解除关联", "Unlink project")) { move(to: nil) }
-                        }
                         Button {
                             errorText = ""
                             Task {
-                                if let err = await state.completeProjectTask(task.id, version: task.version) { errorText = err }
+                                if let err = await state.completeTask(task.id, version: task.version) { errorText = err }
                             }
                         } label: {
                             Label(p.text("标记完成", "Mark complete"), systemImage: "checkmark.circle")
@@ -1157,12 +956,12 @@ struct ProjectTaskCardView: View {
                         Button {
                             errorText = ""
                             Task {
-                                if let err = await state.reopenProjectTask(task.id, version: task.version) { errorText = err }
+                                if let err = await state.reopenTask(task.id, version: task.version) { errorText = err }
                             }
                         } label: {
                             Label(p.text("重新打开", "Reopen"), systemImage: "arrow.counterclockwise")
                         }
-                        .accessibilityIdentifier("skiff-project-task-reopen-" + task.id)
+                        .accessibilityIdentifier("skiff-task-reopen-" + task.id)
                     }
                 } label: {
                     Image(systemName: "ellipsis")
@@ -1174,16 +973,12 @@ struct ProjectTaskCardView: View {
                 .buttonStyle(.plain)
                 .disabled(inFlight)
                 .accessibilityLabel(p.text("任务操作", "Task actions") + " · " + task.title)
-                .accessibilityIdentifier("skiff-project-task-menu-" + task.id)
+                .accessibilityIdentifier("skiff-task-menu-" + task.id)
             }
 
             if detail {
                 Text(task.title).font(.title2.bold()).padding(.top, 8)
-                if let id = task.project_id {
-                    NavigationLink { WorkspaceDetail(area: .projects, id: id) } label: {
-                        meta.frame(minHeight: 44).contentShape(Rectangle())
-                    }.buttonStyle(.plain).accessibilityIdentifier("task-project-" + task.id)
-                } else { meta }
+                meta
                 if !task.description.isEmpty { Text(task.description).font(.body).lineSpacing(4) }
                 if !task.summary.isEmpty && task.description != task.summary {
                     Text(task.summary).font(.subheadline).foregroundStyle(SkiffTheme.muted)
@@ -1199,19 +994,18 @@ struct ProjectTaskCardView: View {
                     .padding(.leading, 22)
             }
         }
-        .padding(.horizontal, showProject ? 0 : 10)
-        .padding(.vertical, showProject ? 9 : 10)
+        .padding(.horizontal, detail ? 10 : 0)
+        .padding(.vertical, detail ? 10 : 9)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .linearPanel(SkiffTheme.canvas, radius: 9, border: detail || showProject ? .clear : highlighted ? SkiffTheme.accentText : SkiffTheme.line)
         .sheet(isPresented: $editing) {
-            ProjectTaskEditSheet(task: task)
+            TaskEditSheet(task: task)
         }
         .alert(p.text("取消任务？", "Cancel task?"), isPresented: $confirmingCancel) {
             Button(p.text("返回", "Go back"), role: .cancel) {}
             Button(p.text("取消任务", "Cancel task"), role: .destructive) {
                 errorText = ""
                 Task {
-                    if let err = await state.cancelProjectTask(task.id, version: cancelVersion) { errorText = err }
+                    if let err = await state.cancelTask(task.id, version: cancelVersion) { errorText = err }
                 }
             }
         } message: {
@@ -1221,159 +1015,10 @@ struct ProjectTaskCardView: View {
     }
 }
 
-struct ProjectTasksSectionView: View {
-    @EnvironmentObject private var state: AppState
-    @EnvironmentObject private var p: Preferences
-    let project: Project
-    var compact: Bool = false
-    var openAll: (() -> Void)? = nil
-    var locate: ((String) -> Void)? = nil
-
-    @State private var highlightedTaskID: String?
-    @State private var historyExpanded = false
-    @State private var historyFailed = false
-    @State private var historyRetryCount = 0
-
-    private var activeTasks: [ProjectTask] { state.workspace.activeTasks(for: project) }
-    private var historyTasks: [ProjectTask]? { state.workspace.projectTaskHistory[project.id] }
-    private var planned: [ProjectTask] { activeTasks.planQueue }
-    private var pending: [ProjectTask] { activeTasks.filter { !$0.isPlanned } }
-    private var visibleTasks: [ProjectTask] { compact ? Array((pending + planned).prefix(2)) : pending }
-    private var jump: ProjectTaskJump? {
-        guard !compact, state.projectTaskJump?.projectID == project.id else { return nil }
-        return state.projectTaskJump
-    }
-    private var focusID: String? {
-        guard let jump else { return nil }
-        return activeTasks.first(where: jump.matches)?.id ??
-            (historyExpanded ? historyTasks?.first(where: jump.matches)?.id : nil)
-    }
-    private var historyReloadKey: String {
-        "\(historyExpanded)-\(project.id)-\(state.projectHistoryRevision)-\(activeTasks.map(\.id).joined(separator: ","))-\(historyRetryCount)"
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if compact && !activeTasks.isEmpty {
-                Text(p.text("任务", "Tasks"))
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(SkiffTheme.muted)
-            }
-
-            if compact {
-                ForEach(visibleTasks) { task in card(task) }
-            } else {
-                ForEach(ProjectTaskFilter.active) { group in
-                    let rows = group == .planned ? planned : pending.filter(group.includes)
-                    if !rows.isEmpty {
-                        SkiffSectionHeader(group.label(p))
-                        ForEach(rows) { task in card(task) }
-                    }
-                }
-            }
-
-            if compact && visibleTasks.count < activeTasks.count {
-                let moreTitle = p.text("还有 \(activeTasks.count - visibleTasks.count) 项任务",
-                                       "\(activeTasks.count - visibleTasks.count) more")
-                if let openAll {
-                    Button(action: openAll) {
-                        Text(moreTitle)
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(SkiffTheme.accentText)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("skiff-project-tasks-more-" + project.id)
-                } else {
-                    NavigationLink { ProjectEditor(project: project) } label: {
-                        Text(moreTitle)
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(SkiffTheme.accentText)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("skiff-project-tasks-more-" + project.id)
-                }
-            }
-
-            Button {
-                historyExpanded.toggle()
-            } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: historyExpanded ? "chevron.down" : "chevron.right")
-                        .font(.system(size: 11, weight: .semibold))
-                    Text(p.text("历史任务", "Past tasks"))
-                        .font(.system(size: 12, weight: .medium))
-                }
-                .foregroundStyle(SkiffTheme.muted)
-                .frame(minHeight: 44)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("skiff-project-history-toggle-" + project.id)
-
-            if historyExpanded {
-                if let historyTasks {
-                    if historyTasks.isEmpty {
-                        Text(p.text("暂无历史任务", "No past tasks"))
-                            .font(.system(size: 12.5))
-                            .foregroundStyle(SkiffTheme.muted)
-                    } else {
-                        VStack(alignment: .leading, spacing: 8) {
-                            ForEach(historyTasks) { task in card(task) }
-                        }
-                    }
-                }
-                if historyFailed {
-                    Button {
-                        historyRetryCount += 1
-                    } label: {
-                        Text(p.text("无法加载历史任务，请重试。", "Could not load past tasks. Try again."))
-                            .font(.system(size: 12))
-                            .foregroundStyle(SkiffTheme.danger)
-                    }
-                    .buttonStyle(.plain)
-                } else if historyTasks == nil {
-                    HStack(spacing: 6) {
-                        ProgressView().controlSize(.mini).tint(SkiffTheme.muted)
-                        Text(p.text("加载中…", "Loading…"))
-                            .font(.system(size: 12))
-                            .foregroundStyle(SkiffTheme.muted)
-                    }
-                }
-            }
-        }
-        .task(id: jump) {
-            if let jump, !activeTasks.contains(where: jump.matches) { historyExpanded = true }
-        }
-        .task(id: focusID) {
-            guard let id = focusID, let jump else { return }
-            await Task.yield()
-            guard !Task.isCancelled, state.projectTaskJump == jump else { return }
-            highlightedTaskID = id
-            locate?(id)
-            state.projectTaskJump = nil
-        }
-        .task(id: historyReloadKey) {
-            guard historyExpanded else { return }
-            historyFailed = false
-            do {
-                _ = try await state.loadProjectTasksHistory(project.id)
-            } catch {
-                guard !Task.isCancelled else { return }
-                historyFailed = true
-            }
-        }
-    }
-
-    private func card(_ task: ProjectTask) -> some View {
-        ProjectTaskCardView(task: task, compact: compact, highlighted: highlightedTaskID == task.id)
-            .id(task.id)
-    }
-}
-
 private struct TaskStatusMenu: View {
     @EnvironmentObject private var p: Preferences
     @Binding var status: String
-    let choices: [ProjectTaskFilter]
+    let choices: [TaskFilter]
     var body: some View {
         Menu {
             ForEach(choices) { choice in
@@ -1383,7 +1028,7 @@ private struct TaskStatusMenu: View {
             }
         } label: {
             HStack {
-                ProjectTaskStatusIcon(status: status)
+                TaskStatusIcon(status: status)
                 Text(p.taskStatus(status))
                 Image(systemName: "chevron.down").font(.caption)
             }.foregroundStyle(SkiffTheme.ink).frame(minHeight: 44)
@@ -1391,7 +1036,7 @@ private struct TaskStatusMenu: View {
     }
 }
 
-extension ProjectTaskFilter {
+extension TaskFilter {
     var symbol: String {
         switch self {
         case .open: "line.3.horizontal.decrease"
@@ -1405,12 +1050,10 @@ extension ProjectTaskFilter {
     }
 }
 
-struct NewProjectPlanView: View {
+struct NewTaskView: View {
     @EnvironmentObject private var state: AppState
     @EnvironmentObject private var p: Preferences
     @Environment(\.dismiss) private var dismiss
-    let projectID: String?
-    @State private var selectedProject: String?
     @State private var status = "planned"
     @State private var requestID = UUID().uuidString
     @State private var title = ""
@@ -1428,14 +1071,8 @@ struct NewProjectPlanView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     HStack {
-                        TaskStatusMenu(status: $status, choices: [.planned, .todo])
+                        TaskStatusMenu(status: $status, choices: [.planned, .todo, .doing])
                         Spacer()
-                        if projectID == nil {
-                            Picker(p.text("项目", "Project"), selection: $selectedProject) {
-                                Text(p.text("个人任务", "Personal task")).tag(String?.none)
-                                ForEach(state.workspace.projects) { project in Text(project.name).tag(Optional(project.id)) }
-                            }
-                        }
                     }
                     SkiffTextField(placeholder: p.text("任务标题", "Task title"), text: $title)
                         .accessibilityIdentifier("skiff-new-plan-title")
@@ -1455,7 +1092,6 @@ struct NewProjectPlanView: View {
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
                 SkiffSheetButton(.cancel) { dismiss() }
-
                     .disabled(saving)
             }
             ToolbarItem(placement: .confirmationAction) {
@@ -1463,7 +1099,7 @@ struct NewProjectPlanView: View {
                     guard canSave else { return }
                     saving = true
                     Task {
-                        errorText = await state.createProjectTask(projectID ?? selectedProject, title: title, description: description, status: status, requestID: requestID)
+                        errorText = await state.createTask(title: title, description: description, status: status, requestID: requestID)
                         saving = false
                         if errorText == nil { dismiss() }
                     }
@@ -1472,62 +1108,62 @@ struct NewProjectPlanView: View {
                 .accessibilityIdentifier("skiff-new-plan-save")
             }
         }
-        .onChange(of: [title, description, status, selectedProject ?? ""]) { requestID = UUID().uuidString }
+        .onChange(of: [title, description, status]) { requestID = UUID().uuidString }
         .skiffSheetNavigation()
         .presentationDetents([.medium, .large])
         .interactiveDismissDisabled(saving)
     }
 }
 
-extension ProjectTaskFilter {
-    func rows(active: [ProjectTask], fetched: [ProjectTask], query: String) -> [ProjectTask] {
-        let source: [ProjectTask]
+extension TaskFilter {
+    func rows(active: [WorkspaceTask], fetched: [WorkspaceTask], query: String) -> [WorkspaceTask] {
+        let source: [WorkspaceTask]
         if isHistory {
             let openIDs = Set(active.map(\.id))
             source = fetched.filter { !openIDs.contains($0.id) }
         } else {
-            // A status=all reply can include new work before the next workspace event.
-            source = self == .open && active.isEmpty ? fetched : active
+            source = active
         }
         let matches = source.filter { includes($0) && $0.matches(query) }
         return self == .planned ? matches.planQueue : matches
     }
 }
 
-struct AllProjectTasksView: View {
+struct TaskListView: View {
     @EnvironmentObject private var state: AppState
     @EnvironmentObject private var p: Preferences
     @State private var creating = false
-    @State private var filter: ProjectTaskFilter = .open
+    @State private var filter: TaskFilter = .open
     @State private var query = ""
-    @State private var remote: [ProjectTask]?
+    @State private var selection: WorkspaceTask?
+    @State private var remote: [WorkspaceTask]?
     @State private var completed: Fetch?
     @State private var retry = 0
     @FocusState private var focused: Bool
 
     private struct Fetch: Equatable {
         let owner: String?
-        let filter: ProjectTaskFilter?
+        let filter: TaskFilter?
         let revision: Int
         let retry: Int
     }
 
     private var unavailable: Bool {
-        state.isHydratingWorkspace || (state.workspace.activeTaskRows.isEmpty && state.networkAvailable == false && !state.preview)
+        state.isHydratingWorkspace || (state.workspace.tasks.isEmpty && state.networkAvailable == false && !state.preview)
     }
     private var fetch: Fetch? {
-        guard !unavailable, filter.isHistory || (filter == .open && state.workspace.activeTaskRows.isEmpty) else { return nil }
+        guard !unavailable, filter.isHistory || (filter == .open && state.workspace.tasks.isEmpty) else { return nil }
         return Fetch(owner: state.workspace.account?.user_id, filter: filter.isHistory ? filter : nil,
-                     revision: state.projectHistoryRevision, retry: retry)
+                     revision: state.taskRevision, retry: retry)
     }
 
     var body: some View {
         let request = fetch
         let fetched = request != nil && completed == request ? remote : nil
-        let rows = filter.rows(active: state.workspace.activeTaskRows, fetched: fetched ?? [], query: query)
+        let rows = filter.rows(active: state.workspace.tasks, fetched: fetched ?? [], query: query)
         VStack(alignment: .leading, spacing: 0) {
             WorkspaceSearchField(placeholder: p.text("搜索编号或标题", "Search code or title"),
-                                 query: $query, focused: $focused, identifier: "skiff-project-task-query")
+                                 query: $query, focused: $focused, identifier: "skiff-task-query")
             if unavailable {
                 WorkspaceUnavailable()
             } else if request != nil && completed != request {
@@ -1552,17 +1188,22 @@ struct AllProjectTasksView: View {
                 }
             } else {
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 0) {
-                        ForEach(filter == .open ? ProjectTaskFilter.active : [filter]) { group in
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(filter == .open ? TaskFilter.active : [filter]) { group in
                             let items = rows.filter(group.includes)
                             if !items.isEmpty {
                                 HStack(spacing: 7) {
                                     Text(group.label(p)).font(.footnote.weight(.semibold)).foregroundStyle(SkiffTheme.inkMuted)
                                     Text(items.count.formatted()).font(.caption.monospacedDigit()).foregroundStyle(SkiffTheme.muted)
                                 }.padding(.top, 14).padding(.bottom, 2)
-                                ForEach(items) { task in
-                                    ProjectTaskCardView(task: task, showProject: true)
-                                    if task.id != items.last?.id { Divider().padding(.leading, 24) }
+                                // Each section owns its lazy rows so moved tasks cannot reuse a stale status.
+                                LazyVStack(spacing: 0) {
+                                    ForEach(items) { task in
+                                        TaskCardView(task: task, open: { selection = task })
+                                            .overlay(alignment: .bottom) {
+                                                if task.id != items.last?.id { Divider().padding(.leading, 24) }
+                                            }
+                                    }
                                 }
                             }
                         }
@@ -1583,7 +1224,7 @@ struct AllProjectTasksView: View {
             }
             ToolbarItem(placement: .topBarLeading) {
                 Menu {
-                    ForEach(ProjectTaskFilter.allCases) { selection in
+                    ForEach(TaskFilter.allCases) { selection in
                         Button {
                             filter = selection
                         } label: {
@@ -1598,10 +1239,13 @@ struct AllProjectTasksView: View {
                 } label: {
                     Label(filter.label(p), systemImage: filter.symbol)
                 }
-                .accessibilityIdentifier("skiff-project-task-filter")
+                .accessibilityIdentifier("skiff-task-filter")
             }
         }
-        .sheet(isPresented: $creating) { NewProjectPlanView(projectID: nil) }
+        .navigationDestination(isPresented: Binding(get: { selection != nil }, set: { if !$0 { selection = nil } })) {
+            if let selection { TaskDetail(initial: selection) }
+        }
+        .sheet(isPresented: $creating) { NewTaskView() }
         .task(id: request) {
             guard let request else { completed = nil; remote = nil; return }
             let rows = try? await state.loadTaskList(request.filter)
@@ -1609,58 +1253,6 @@ struct AllProjectTasksView: View {
             remote = rows
             completed = request
         }
-    }
-}
-
-struct ProjectActiveTaskRow: View {
-    @EnvironmentObject private var state: AppState
-    @EnvironmentObject private var p: Preferences
-    let task: ProjectActiveTask
-    var body: some View {
-        if let id = task.session_id, !id.isEmpty {
-            Button {
-                Task { await state.openProjectTask(task) }
-            } label: { label }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("skiff-project-task-" + task.id)
-        } else { label }
-    }
-
-    private var label: some View {
-        let nodeID = task.node_id ?? state.workspace.workers.first(where: { $0.id == task.worker_id })?.node_id
-        let nodeName = state.deviceWorkspace.nodes.first { $0.id == nodeID }?.localizedDisplayName(chinese: p.chinese) ?? task.node_name
-        return HStack(alignment: .top, spacing: 8) {
-            Group {
-                switch task.status {
-                case "running": SessionStatusRing(status: .running)
-                case "waiting_user": SessionStatusRing(status: .needsYou)
-                default: Image(systemName: "clock").font(.caption).foregroundStyle(SkiffTheme.muted)
-                }
-            }
-            .padding(.top, 2)
-            .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 5) {
-                Text(task.title)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(SkiffTheme.ink)
-                    .lineLimit(2)
-                if !task.description.isEmpty {
-                    Text(task.description)
-                        .font(.footnote)
-                        .foregroundStyle(SkiffTheme.muted)
-                        .lineLimit(2)
-                }
-                Text([p.status(task.status), task.bot_name, nodeName].filter { !$0.isEmpty }.joined(separator: " · "))
-                    .font(.caption)
-                    .foregroundStyle(SkiffTheme.weak)
-                    .lineLimit(2)
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(.vertical, 5)
-        .multilineTextAlignment(.leading)
-        .contentShape(Rectangle())
-        .accessibilityElement(children: .combine)
     }
 }
 
@@ -1872,12 +1464,6 @@ struct WorkspaceDetail: View {
                 if let bot = state.workspace.bots.first(where: { $0.id == id }) {
                     BotChat(bot: bot, requestedSession: requestedSession, startNewSession: startNewSession,
                             showsConversationToolbar: true, showsBackButton: showsBackButton)
-                } else { unavailable }
-            case .projects:
-                if id.hasPrefix("group:"), let group = state.workspace.groups.first(where: { $0.id == String(id.dropFirst(6)) }) {
-                    GroupEditor(group: group)
-                } else if let project = state.workspace.projects.first(where: { $0.id == id }) {
-                    ProjectEditor(project: project)
                 } else { unavailable }
             case .skills:
                 if let skill = state.workspace.skills.first(where: { $0.id == id }) {

@@ -867,16 +867,6 @@ private fun Chat(
                                         message.execution_route?.let { route ->
                                             ConversationExecutionCard(model, conversation.id, message, route, active, message.card_status)
                                         }
-                                        message.created_project_id?.takeIf { id -> model.workspace.projects.any { it.id == id } }?.let { id ->
-                                            LinearSecondaryButton(onClick = { model.openProject(id, "project") }) {
-                                                Text(model.t("打开项目", "Open project"))
-                                            }
-                                        }
-                                        message.created_group_id?.takeIf { id -> model.workspace.groups.any { it.id == id } }?.let { id ->
-                                            LinearSecondaryButton(onClick = { model.openProject(id, "project_group") }) {
-                                                Text(model.t("打开项目组", "Open project group"))
-                                            }
-                                        }
                                     }
                                 }
                             }
@@ -1146,9 +1136,12 @@ private fun SendFailureIndicator(model: AppModel, turn: LocalSend) {
 
 @Composable
 private fun MessageStatusFooter(model: AppModel, conversation: Conversation, message: Message, user: Boolean) {
-    if (message.replyFailed) {
+    if (message.replyFailed || (message.source != null && message.canRetryDelivery)) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            val reason = message.error.ifBlank { message.text }.ifBlank { model.t("回复失败，请重试", "The reply failed. Try again.") }
+            val reason = message.error.ifBlank {
+                if (user) model.t("发送失败，请重试", "Delivery failed. Try again.")
+                else message.text.ifBlank { model.t("回复失败，请重试", "The reply failed. Try again.") }
+            }
             val hint = deviceFailureHint(reason)?.let { model.t(it.first, it.second) } ?: reason
             Text(hint, color = linear.danger, style = MaterialTheme.typography.labelMedium)
             if (message.allowsRetry) {
@@ -1723,7 +1716,7 @@ private fun ActivityDisclosure(
                     CompositionLocalProvider(LocalContentColor provides linear.secondary) {
                         ProvideTextStyle(MaterialTheme.typography.bodySmall) { detail() }
                     }
-                    val linked = (model.workspace.tasks.orEmpty() + model.workspace.projects.flatMap { it.tasks.orEmpty() })
+                    val linked = model.workspace.tasks
                         .find { task -> if (taskId != null) task.id == taskId else task.activities.any { it.id == id } }
                     if (linked != null) TextButton(onClick = { model.taskDetail = linked }, modifier = Modifier.testTag("activity-task-$id")) {
                         Text(model.t("查看任务详情", "View task details"))
@@ -1925,8 +1918,8 @@ internal fun WorkerProgressCard(model: AppModel, worker: SessionWorker) {
 }
 
 fun statusText(model: AppModel, status: String) = when (status) {
-    "planned", "todo", "doing", "needs-you", "blocked", "done", "canceled" -> projectTaskStatusLabel(model, status)
-    "waiting_user" -> projectTaskStatusLabel(model, "needs-you")
+    "planned", "todo", "doing", "needs-you", "blocked", "done", "canceled" -> taskStatusLabel(model, status)
+    "waiting_user" -> taskStatusLabel(model, "needs-you")
     "running" -> model.t("进行中", "In Progress")
     "succeeded", "completed" -> model.t("已完成", "Completed")
     "queued" -> model.t("排队中", "Queued")

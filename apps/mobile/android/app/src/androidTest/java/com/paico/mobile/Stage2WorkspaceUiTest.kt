@@ -36,7 +36,7 @@ class Stage2WorkspaceUiTest {
     @Test fun independentMembersRecentSessionsAndDetails() {
         val model = openPreview()
         compose.onNodeWithText("To-do").assertDoesNotExist()
-        compose.onAllNodesWithText("Project lead").onFirst().assertIsDisplayed()
+        compose.onAllNodesWithText("Coordinator").onFirst().assertIsDisplayed()
         compose.onNodeWithTag("member-row-bot-1").assertHasNoClickAction()
         compose.onNodeWithContentDescription("Expand conversations").assertDoesNotExist()
         compose.onNodeWithTag("member-list").performScrollToNode(hasText("Requirements review"))
@@ -63,7 +63,6 @@ class Stage2WorkspaceUiTest {
         compose.onNodeWithTag("add-member-skills").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("MEMORY.md").assertDoesNotExist()
         compose.onNodeWithText("SOUL.md").assertDoesNotExist()
-        compose.onNodeWithText("P-003").assertDoesNotExist()
         compose.closeChatMemberDetails()
         compose.runOnIdle { model.changeAppearance(Appearance.light) }
     }
@@ -81,31 +80,21 @@ class Stage2WorkspaceUiTest {
             assertEquals(member.id, model.activeSessionDraft!!.key.botId)
             assertTrue(model.book.sessions.none { it.botId == member.id })
             assertFalse(member.protected)
-            assertTrue(model.workspace.activeTaskRows.none { it.bot_id == member.id })
+            assertTrue(model.workspace.tasks.none { it.bot_id == member.id })
         }
         compose.onNodeWithText("Start a conversation").assertIsDisplayed()
     }
 
-    @Test fun mixedGridGroupDrilldownAndEditableSharedInformation() {
+    @Test fun detailsShowOnlyTheSelectedTaskInASharedConversation() {
         val model = openPreview()
-        compose.runOnIdle { model.page = Page.Projects }
-        compose.onNodeWithText("P-002").assertIsDisplayed()
-        compose.onNodeWithText("PG-001").assertIsDisplayed()
-        compose.onNodeWithText("P-003").assertDoesNotExist()
-        compose.onNodeWithText("PG-001").performClick()
-        compose.onNodeWithText("PaiCo").performScrollTo().performClick()
-        compose.onNodeWithTag("project-detail-code").assertIsDisplayed().assertTextEquals("P-003")
-        compose.onNodeWithTag("project-info-tab").performClick()
-        compose.onNodeWithText("Link Pais").assertDoesNotExist()
-        captureUxScreenshot("project-details-en-dark")
-        compose.onNodeWithText("Edit shared information").performScrollTo().performClick()
-        compose.onNode(hasText("Shared information") and hasSetTextAction()).performTextReplacement("# Shared reference\n- Test note")
-        compose.onNodeWithText("Save").performClick()
-        ready(model) { model.workspace.projects.single { it.id == "p-1" }.context_note.contains("Test note") }
-        compose.onAllNodesWithText("Shared reference", substring = true).onFirst().performScrollTo().assertIsDisplayed()
-        compose.onNodeWithTag("project-device-relation-demo-mac").performScrollTo().assertIsDisplayed()
-        assertEquals("P-003", model.workspace.projects.single { it.id == "p-1" }.code)
-        compose.runOnIdle { model.changeAppearance(Appearance.light) }
+        compose.runOnIdle { model.page = Page.Tasks }
+        compose.onNodeWithTag("structured-task-link-task-preview-release").performClick()
+        compose.onNodeWithTag("task-detail").assertIsDisplayed()
+        compose.onNodeWithTag("task-timeline").assertIsDisplayed()
+        assertEquals("T-001", model.taskDetail?.code)
+        assertEquals("session-workspace-stage2", model.taskDetail?.session_id)
+        assertTrue(model.workspace.tasks.count { it.session_id == model.taskDetail?.session_id } > 1)
+        captureUxScreenshot("task-details-en-dark")
     }
 
     @Test fun pickerMenuAttachmentOnlySendImagePreviewCancelAndDeleteReleaseSpace() {

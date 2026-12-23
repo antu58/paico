@@ -103,9 +103,9 @@ func TestQuotedMessageScopeAndReplay(t *testing.T) {
 func TestQuotedQuestionsAtomicContinuation(t *testing.T) {
 	f := newCollaborationFixture(t)
 	api := foregroundTestAPI{t, f.a, f.p, f.bots[0], f.origin}
-	task := f.tool(f.sender, "create_project_task", map[string]any{"title": "parallel"}, 201)["id"].(string)
+	task := f.tool(f.sender, "create_task", map[string]any{"title": "parallel"}, 201)["id"].(string)
 	ask := func(question string) string {
-		f.tool(f.sender, "ask_project_task", map[string]any{"task_id": task, "question": question}, 200)
+		f.tool(f.sender, "ask_task", map[string]any{"task_id": task, "question": question}, 200)
 		var mid string
 		must(f.a.db.QueryRow(`SELECT id FROM decisions WHERE task_id=$1 AND payload_json#>>'{card,description}'=$2`, task, question).Scan(&mid))
 		return mid
@@ -143,7 +143,7 @@ func TestQuotedQuestionsAtomicContinuation(t *testing.T) {
 		t.Fatal("wrong question or duplicate rendering")
 	}
 	f.fact(`SELECT FROM items i JOIN bot_sessions s ON s.id=i.session_id WHERE i.id=$1 AND i.status='needs-you' AND s.needs_you`, task)
-	f.tool(f.sender, "update_project_task", map[string]any{"task_id": task, "status": "done"}, 409)
+	f.tool(f.sender, "update_task", map[string]any{"task_id": task, "status": "done"}, 409)
 	long := strings.Repeat("蓝", 1800) + "tail"
 	api.replyTo(first, id(), long, 202)
 	f.fact(`SELECT FROM items i JOIN bot_sessions s ON s.id=i.session_id WHERE i.id=$1 AND i.status='doing' AND NOT s.needs_you`, task)
@@ -179,7 +179,7 @@ func TestQuotedQuestionsAtomicContinuation(t *testing.T) {
 func TestQuotedQuestionRaceAndApprovalFence(t *testing.T) {
 	f := newCollaborationFixture(t)
 	api := foregroundTestAPI{t, f.a, f.p, f.bots[0], f.origin}
-	f.tool(f.sender, "ask_project_task", map[string]any{"question": "Which format?"}, 200)
+	f.tool(f.sender, "ask_task", map[string]any{"question": "Which format?"}, 200)
 	var question, task string
 	must(f.a.db.QueryRow("SELECT id,task_id FROM decisions WHERE session_id=$1", api.session).Scan(&question, &task))
 	for _, kind := range []string{"agent-approval", "workspace-action", "execution-route", "worker-decision"} {
@@ -218,7 +218,7 @@ func TestQuotedQuestionRaceAndApprovalFence(t *testing.T) {
 func TestQuotedExpiredQuestion(t *testing.T) {
 	f := newCollaborationFixture(t)
 	api := foregroundTestAPI{t, f.a, f.p, f.bots[0], f.origin}
-	task := f.tool(f.sender, "ask_project_task", map[string]any{"question": "old?"}, 200)["id"].(string)
+	task := f.tool(f.sender, "ask_task", map[string]any{"question": "old?"}, 200)["id"].(string)
 	var stale string
 	must(f.a.db.QueryRow("SELECT id FROM decisions WHERE task_id=$1", task).Scan(&stale))
 	tx(f.ctx, f.a.db, func(q *sql.Tx) {

@@ -14,28 +14,27 @@ class TaskCodesTest {
             }
         }
         val repo = Repository(endpoint, "preview")
-        val task = repo.createProjectTask(null, "Review", requestId = "draft-one")
+        val task = repo.createTask("Review", requestId = "draft-one")
         assertEquals("draft-one", writes.first().str("client_request_id"))
         repo.patchTask(task.id, title = "Revised", version = task.version)
-        repo.linkTask(task.id, null, task.version)
         repo.startTask(task.id, task.version)
         repo.completeTask(task.id, task.version)
-        repo.reopenProjectTask(task.id, version = task.version)
+        repo.reopenTask(task.id, version = task.version)
         repo.cancelTask(task.id, task.version)
-        assertEquals(7, writes.size)
+        assertEquals(6, writes.size)
         writes.drop(1).forEach { assertEquals(7L, it["expected_version"].asLong) }
     }
 
     @Test fun activityMessageAnchorsAreOptional() {
         val record = json("id" to "w", "activity_type" to "device_run", "session_id" to "s")
-        assertNull(ProjectActivity.from(record).message_id)
+        assertNull(TaskActivity.from(record).message_id)
         record.addProperty("message_id", "m")
-        assertEquals("m", ProjectActivity.from(record).message_id)
+        assertEquals("m", TaskActivity.from(record).message_id)
     }
 
     @Test fun decodesSevenStatesAndKeepsOldRows() {
         val rows = listOf("planned", "todo", "doing", "needs-you", "blocked", "done", "canceled").map { state ->
-            ProjectTask.from(json("id" to "stable", "project_id" to "p", "status" to state,
+            Task.from(json("id" to "stable", "status" to state,
                 "code" to "T-001", "title" to "Deploy preview"))
         }
         assertEquals(listOf("needs-you", "doing", "todo", "planned"), TaskFilter.activeGroups.map { it.wire })
@@ -46,7 +45,7 @@ class TaskCodesTest {
         assertTrue(rows.first().matches(" t-001 "))
         assertTrue(rows.first().matches("PREVIEW"))
         assertFalse(rows.first().matches("t-1"))
-        val old = ProjectTask.from(json("id" to "legacy", "project_id" to "p", "title" to "Old", "status" to "future"))
+        val old = Task.from(json("id" to "legacy", "title" to "Old", "status" to "future"))
         assertEquals("legacy", old.id)
         assertEquals("", old.code)
         assertTrue(old.active)
@@ -60,32 +59,30 @@ class TaskCodesTest {
         ).planQueue().map { it.id })
     }
 
-    @Test fun projectTaskOwnerAndCollaborationFollowMovesAndUnlink() = runBlocking {
+    @Test fun taskOwnerAndCollaborationSurviveEdits() = runBlocking {
         val repo = Repository(PreviewEndpoint(true), "preview")
         val original = repo.tasks(taskCode = "T-001").tasks.single()
         assertEquals("bot-2", original.activities.single { it.activity_type == "collaboration" }.target_bot_id)
-        for (project in listOf("p-2", null, "p-1")) {
-            val task = repo.linkTask(original.id, project).task
-            assertEquals(original.code, task.code)
-            assertEquals(original.bot_id, task.bot_id)
-            assertEquals(original.activities, task.activities)
-            val workspace = repo.load()
-            val containers = workspace.projects.filter { it.resolvedActiveTasks(workspace).contains(task) }
-            assertEquals(listOfNotNull(project), containers.map { it.id })
-            assertEquals(project == null, workspace.personalTasks.contains(task))
-            assertEquals(listOfNotNull(project),
-                repo.search(SearchOptions(task.code, SearchScope.Projects, task.bot_id)).projects.map { it.id })
-        }
+        val task = repo.patchTask(original.id, title = "Review UI", version = original.version).task
+        assertEquals(original.code, task.code)
+        assertEquals(original.bot_id, task.bot_id)
+        assertEquals(original.activities, task.activities)
+        assertEquals(task, repo.load().tasks.single { it.id == task.id })
+        assertEquals(task.id, repo.search(SearchOptions(task.code, SearchScope.Tasks, task.bot_id)).tasks.single().id)
     }
 
-    @Test fun personalTodoKeepsCodeWhenLinked() = runBlocking {
+    @Test fun personalTodoKeepsRequestKeyAndVersion() = runBlocking {
         val repo = Repository(PreviewEndpoint(true), "preview")
-        val task = repo.createProjectTask(null, "Review", status = "todo")
-        assertNull(task.project_id)
+        val task = repo.createTask("Review", status = "todo", requestId = "intent")
+        assertNull(task.bot_id)
         assertEquals("todo", task.status)
-        val linked = repo.linkTask(task.id, "p-1").task
-        assertEquals(task.code, linked.code)
-        assertEquals("p-1", linked.project_id)
+        assertEquals(task, repo.createTask("Review", status = "todo", requestId = "intent"))
+        val duplicate = runCatching { repo.createTask("Other", status = "todo", requestId = "intent") }.exceptionOrNull()
+        assertEquals(409, (duplicate as ApiFailure).status)
+        val changed = repo.patchTask(task.id, title = "Updated", version = task.version).task
+        val stale = runCatching { repo.completeTask(task.id, task.version) }.exceptionOrNull()
+        assertEquals(409, (stale as ApiFailure).status)
+        assertEquals(changed, repo.tasks(taskId = task.id).tasks.single())
     }
 
     @Test fun previewTaskLifecycleSearchAndIndependentActivities() = runBlocking {
@@ -98,6 +95,9 @@ class TaskCodesTest {
             assertEquals(listOf(state), repo.tasks(status = state).tasks.map { it.status })
         }
         assertEquals(listOf("T-007", "T-006"), repo.tasks(status = "planned").tasks.planQueue().map { it.code })
+        val blocked = open.tasks.single { it.status == "blocked" }
+        assertEquals(409, (runCatching { repo.patchTask(blocked.id, title = "Changed") }.exceptionOrNull() as ApiFailure).status)
+        assertEquals(blocked, repo.tasks(taskId = blocked.id).tasks.single())
         assertTrue(open.tasks.any { it.activities.isNotEmpty() })
         val started = repo.startTask("t-006")
         assertEquals("doing", started.task.status)
@@ -113,24 +113,23 @@ class TaskCodesTest {
         assertEquals("canceled", canceled.task.status)
         assertNotNull(canceled.task.closed_at)
         assertFalse(canceled.hasActiveWorkers)
-        val hit = repo.search(SearchOptions("t-007", SearchScope.Projects)).projects.single()
-        assertEquals("task_code", hit.matchedField)
-        assertEquals("T-007", hit.taskCode)
-        val exact = repo.tasks(hit.id, "all", taskCode = hit.taskCode)
+        val hit = repo.search(SearchOptions("t-007", SearchScope.Tasks)).tasks.single()
+        assertEquals("code", hit.matchedField)
+        assertEquals("T-007", hit.code)
+        val exact = repo.tasks("all", taskCode = hit.code, taskId = hit.id)
         assertEquals(listOf(canceled.task), exact.tasks)
         assertEquals(canceled.task, repo.tasks(status = "all", taskId = canceled.task.id).tasks.single())
 
-        val created = repo.createProjectTask("p-2", "  Validate launch  ", "Optional context")
+        val created = repo.createTask("  Validate launch  ", "Optional context")
         assertEquals("T-011", created.code)
         assertEquals("Validate launch", created.title)
         assertTrue(created.planned)
         assertTrue(created.bot_id.isNullOrEmpty() && created.session_id.isNullOrEmpty())
         assertEquals("T-011", repo.patchTask(created.id, description = "Updated").task.code)
         assertFalse(repo.cancelTask(created.id).hasActiveWorkers)
-        repo.delete("projects", "p-2")
-        assertTrue(repo.tasks(status = "all", taskCode = created.code).tasks.isEmpty())
-        assertEquals("T-012", repo.createProjectTask("p-3", "Second", status = "doing").code)
-        val reopened = repo.reopenProjectTask("t-005")
+        assertEquals(created.id, repo.tasks(status = "all", taskCode = created.code).tasks.single().id)
+        assertEquals("T-012", repo.createTask("Second", status = "doing").code)
+        val reopened = repo.reopenTask("t-005")
         assertEquals("T-005", reopened.task.code)
         assertEquals("doing", reopened.task.status)
         assertNull(reopened.task.closed_at)
@@ -140,9 +139,8 @@ class TaskCodesTest {
         assertTrue(taskCanceledNotice(release.hasActiveWorkers).str("title").contains("设备仍在执行"))
         assertEquals("5000", taskCanceledNotice(release.hasActiveWorkers).str("duration_ms"))
         assertEquals("Task canceled", taskCanceledNotice(canceled.hasActiveWorkers).str("title_en"))
-        val after = initial.withProjectTask(release.task)
+        val after = initial.withTask(release.task)
         assertFalse(after.tasks.orEmpty().any { it.id == release.task.id })
-        assertFalse(after.projects.single { it.id == release.task.project_id }.resolvedActiveTasks(after).any { it.id == release.task.id })
         assertEquals("running", repo.load().workers.single { it.id == "w-stage2-run" }.status)
     }
 }

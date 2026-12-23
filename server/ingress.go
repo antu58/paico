@@ -51,7 +51,7 @@ func (a *app) intake(ctx context.Context, t *sql.Tx, user, bot, channel, key, so
 		origin = originWebhook
 	}
 	session := a.createChatSession(ctx, t, p, bot, title)
-	task := a.insertTask(ctx, t, user, "", bot, session, "doing", input{"title": mustJSON(title)})
+	task := a.insertTask(ctx, t, user, bot, session, "doing", input{"title": mustJSON(title)})
 	root := id()
 	scope := map[string]string{"action": "task.execute", "goal": goal, "mode": mode, "revision": revision, "thread": thread, "principal": principal, "request": request, "target": target}
 	expires := time.Now().UTC().Add(24 * time.Hour)
@@ -96,10 +96,10 @@ const ingressTurn = ` FROM ` + executableIngress + ` a
  OR EXISTS(SELECT FROM session_messages m WHERE (m.session_id,m.turn_id,m.id)=($3,$4,$7)
      AND m.role='user' AND m.queue_input#>>'{source,grant}'=$6))`
 
-// External admissions are minted for exactly one projectless task. The
+// External admissions are minted for exactly one task. The
 // binding view checks its current state; also fence resolved/replayed objects.
-func (c callContext) checkIngressTarget(task, project string) {
-	require(c.IngressID == "" || task == c.SourceTaskID && project == "", 403, "request target mismatch")
+func (c callContext) checkIngressTarget(task string) {
+	require(c.IngressID == "" || task == c.SourceTaskID, 403, "request target mismatch")
 }
 
 func ingressLive(ctx context.Context, q querier, c callContext) bool {
@@ -194,7 +194,7 @@ func (a *app) settleIngress(ctx context.Context) {
 			}
 			exec(ctx, t, `UPDATE items i SET status=CASE WHEN $3 THEN 'canceled' ELSE 'done' END FROM admissions g
  WHERE g.user_id=$1 AND g.id=$2 AND g.status<>'revoked' AND (i.user_id,i.id,i.epoch)=(g.user_id,g.task_id,g.task_epoch)
- AND i.project_id IS NULL AND i.status IN ('doing','needs-you')`, r.User, grant, stop || failed)
+ AND i.status IN ('doing','needs-you')`, r.User, grant, stop || failed)
 			exec(ctx, t, `UPDATE admissions SET finalized_at=now(),status=CASE WHEN $3 AND status IN ('active','pending') THEN 'revoked' ELSE status END,
     revoked_at=CASE WHEN $3 THEN now() END WHERE user_id=$1 AND (id=$2 OR parent_admission_id=$2)`, r.User, r.ID, stop)
 			if channel == "im" {

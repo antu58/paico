@@ -47,14 +47,20 @@ class Stream:
             self.events.put(error)
 
     def wait(self, kind, resource=None, timeout=8):
+        return self.wait_all({kind: resource}, timeout)
+
+    def wait_all(self, pending, timeout=8):
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             event = self.events.get(timeout=max(.01, deadline - time.monotonic()))
             if isinstance(event, Exception):
                 raise event
-            if event[0] == kind and (resource is None or event[1]["resource_id"] == resource):
-                return event
-        raise AssertionError("missing event " + kind)
+            kind = event[0]
+            if kind in pending and pending[kind] in (None, event[1].get("resource_id")):
+                del pending[kind]
+                if not pending:
+                    return event
+        raise AssertionError("missing events " + str(pending))
 
     def close(self):
         try:
@@ -104,12 +110,13 @@ def main():
     a.wait("node.updated", node)
     rejected=req("/nodes/"+node+"/agents","POST",{"engine":"codex","name":"Codex"},409)
     assert rejected["code"]=="AGENT_NOT_INSTALLED"
-    p = req("/projects", "POST", {"name":"Notify A","description":"开发文档管理系统"}, 201)["id"]
-    a.wait("project.created", p)
+    task = req("/tasks", "POST", {"title":"Notify A"}, 201)
+    p = task["id"]
+    a.wait("task.updated", p)
     req("/nodes/" + node, "DELETE", expected=204)
     a.wait("node.deleted", node)
     assert all(n["node_id"] != node for n in req("/nodes"))
-    assert req("/projects/" + p)["id"] == p
+    assert req("/tasks?task_id=" + p)["tasks"] == [task]
     again = req("/nodes/register-device", "POST", register)
     a.wait("node.registered", node)
     assert again["created_at"] > first["created_at"]
@@ -119,18 +126,16 @@ def main():
     rejected=req("/transfers","POST",{"target_node_id":node,"file_name":"event.txt","file_size":0,"sha256":hashlib.sha256(b"").hexdigest()},409)
     assert rejected["code"]=="NODE_OFFLINE"
     print("PASS: hard deletion, same-device re-registration with fresh created_at and no unprobed engines", flush=True)
-    req("/projects/" + p, "PATCH", {"name":"Notify A updated"})
-    a.wait("project.updated", p)
-    q = req("/projects", "POST", {"name":"Notify B","description":"建立反馈管理系统"}, 201)["id"]
-    a.wait("project.created", q)
-    group = req("/project-groups", "POST", {"name":"Notify group","project_ids":[p,q]}, 201)["id"]
-    a.wait("project_group.created", group)
-    req("/project-groups/" + group, "PATCH", {"name":"Notify group updated"})
-    a.wait("project_group.updated", group)
-    req("/project-groups/" + group, "DELETE", expected=204)
-    a.wait("project_group.deleted", group)
+    for patch in ({"title":"Notify A updated"}, {"status":"doing"}, {"status":"done"}):
+        task = req("/tasks/" + p, "PATCH", {**patch, "expected_version": task["version"]})
+        a.wait("task.updated", p)
+    assert not req("/tasks?task_id=" + p)["tasks"]
+    epoch = task["epoch"]
+    task = req("/tasks/" + p + "/reopen", "POST", {"expected_version":task["version"]})
+    a.wait("task.updated", p)
+    assert task["epoch"] == epoch + 1 and task["status"] == "doing"
     with device_fixture(owner) as host:
-        bot = req("/bots", "POST", {"host_node_id":host,"project_id":p,"name":"Notify Pai"}, 201)["id"]
+        bot = req("/bots", "POST", {"host_node_id":host,"name":"Notify Pai"}, 201)["id"]
     a.wait("bot.created", bot)
     req("/bots/" + bot, "PATCH", {"avatar":"mascot:video"})
     a.wait("bot.updated", bot)
@@ -143,20 +148,23 @@ def main():
     a.wait("session.updated", session)
     req("/bots/" + bot, "DELETE", expected=204)
     a.wait("bot.deleted", bot)
-    req("/projects/" + p, "DELETE", expected=204)
-    a.wait("project.deleted", p)
-    # An actual card, not an arbitrary state flag, triggers question.updated.
+    req("/tasks/" + p, "PATCH", {"status":"canceled", "expected_version":task["version"]})
+    a.wait("task.updated", p)
+    # Only the original decision card can resolve the question.
     task = req("/tasks", "POST", {"title":"Review"}, 201)
     path = "/tasks/" + task["id"]
-    req(path, "PATCH", {"status":"needs-you"})
-    a.wait("message.created")
-    a.wait("question.updated")
-    req(path, "PATCH", {"status":"canceled"})
+    a.wait("task.updated", task["id"])
+    updated = req(path, "PATCH", {"status":"needs-you", "expected_version":task["version"]})
+    card, = [row for row in updated["activities"] if row["activity_type"] == "needs_you"]
+    a.wait_all({"task.updated": task["id"], "item.updated": task["id"],
+                "message.created": card["message_id"], "question.updated": card["session_id"]})
+    req(path, "PATCH", {"status":"canceled", "expected_version":updated["version"]})
+    a.wait("task.updated", task["id"])
     # Positive delivery for C, plus no A events anywhere on C's own stream.
     mobile = "notify-other-" + suffix
     other.request(base + "/nodes/register-device", "POST", {"node_id":mobile,"name":"Other phone","device_type":"ios","supports_agents":False})
     c.wait("node.registered", mobile)
-    print("PASS: project/group/Pai/session/message/question/transfer events and strict bidirectional user isolation", flush=True)
+    print("PASS: task/Pai/session/message/question/transfer events and strict bidirectional user isolation", flush=True)
     a.close()
     c.close()
 

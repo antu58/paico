@@ -14,9 +14,11 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -82,7 +84,7 @@ type callContext struct {
 	historyAudience                string // Trusted projection chosen before this turn's first call.
 	Tools                          *toolFacts
 	Actor                          actor
-	Bot, Permission, Project       string
+	Bot, Permission                string
 	Session, Turn, SourceMessageID string
 	TaskID                         string
 	SourceTaskID                   string // Immutable task attached to a trusted continuation.
@@ -118,6 +120,15 @@ func (i input) nullable(k string) any {
 	}
 	return nil
 }
+func strictQuery(r *http.Request, allowed ...string) url.Values {
+	q, err := url.ParseQuery(r.URL.RawQuery)
+	require(err == nil, 400, "invalid query string")
+	for k, values := range q {
+		require(len(values) == 1 && slices.Contains(allowed, k), 400, "unsupported or duplicate query parameter")
+	}
+	return q
+}
+
 func readInput(w http.ResponseWriter, r *http.Request) input {
 	return readInputLimit(w, r, 2<<20)
 }
@@ -436,14 +447,6 @@ func (a *app) owner(ctx context.Context, q querier, p actor) bool {
 func (a *app) requireOwner(r *http.Request) {
 	require(a.owner(r.Context(), a.db, who(r)), 403, "user access denied")
 }
-func (a *app) projectAccess(ctx context.Context, q querier, p actor, project string) bool {
-	return exists(ctx, q, "SELECT FROM projects WHERE user_id=$1 AND id=$2", p.UserID, project)
-}
-
-func (a *app) sharedProjectAccess(ctx context.Context, q querier, p actor, project, bot string) bool {
-	return exists(ctx, q, `SELECT FROM projects x JOIN bots b ON b.user_id=x.user_id
- WHERE x.user_id=$1 AND x.id=$2 AND b.id=$3 AND b.deleted_at IS NULL AND b.deleting_at IS NULL`, p.UserID, project, bot)
-}
 func (a *app) botAccess(ctx context.Context, q querier, p actor, bot string) bool {
 	return exists(ctx, q, "SELECT 1 FROM bots WHERE user_id=$1 AND id=$2 AND deleted_at IS NULL", p.UserID, bot)
 }
@@ -521,7 +524,7 @@ func (a *app) routes() []route {
 	add("GET", base+"/recommended-skills", "listRecommendedSkills", a.listRecommendedSkills)
 	add("GET", base+"/recommended-skills/{id}", "getRecommendedSkill", a.getRecommendedSkill)
 	add("POST", base+"/recommended-skills/{id}/install", "installRecommendedSkill", a.installRecommendedSkill)
-	for _, t := range []string{"projects", "bots", "skills"} {
+	for _, t := range []string{"bots", "skills"} {
 		path := base + "/" + t
 		add("GET", path, "list_"+t, func(w http.ResponseWriter, r *http.Request) { a.list(w, r, t) })
 		add("GET", path+"/{id}", "get_"+t, func(w http.ResponseWriter, r *http.Request) { a.get(w, r, t) })
@@ -535,19 +538,11 @@ func (a *app) routes() []route {
 	add("POST", base+"/tasks/{id}/start", "startTask", func(w http.ResponseWriter, r *http.Request) { a.taskHTTP(w, r, "start") })
 	add("PATCH", base+"/tasks/{id}", "updateTask", func(w http.ResponseWriter, r *http.Request) { a.taskHTTP(w, r, "") })
 	add("POST", base+"/tasks/{id}/reopen", "reopenTask", func(w http.ResponseWriter, r *http.Request) { a.taskHTTP(w, r, "reopen") })
-	add("GET", base+"/projects/{id}/active-tasks", "listProjectActiveTasks", a.listProjectActiveTasks)
-	add("GET", base+"/projects/{id}/nodes", "listProjectNodes", a.projectNodes)
-	add("PATCH", base+"/projects/{id}/nodes/{nodeId}", "updateProjectNodeRelation", a.projectNodes)
 	add("GET", base+"/bots/{id}/collaborators", "lookupBots", a.collaborators)
 	add("GET", base+"/bots/{id}/execution-route", "resolveExecutionRoute", a.executionRouteHTTP)
 	add("POST", base+"/sessions/{id}/execution", "confirmExecution", a.confirmExecution)
 	add("POST", base+"/sessions/{id}/worker-decision", "answerWorkerDecision", a.answerWorkerDecision)
 	add("POST", base+"/sessions/{id}/workspace-action", "answerWorkspaceAction", a.answerWorkspaceActionHTTP)
-	add("GET", base+"/project-groups", "listProjectGroups", a.projectGroups)
-	add("POST", base+"/project-groups", "createProjectGroup", a.projectGroups)
-	add("GET", base+"/project-groups/{id}", "getProjectGroup", a.projectGroups)
-	add("PATCH", base+"/project-groups/{id}", "updateProjectGroup", a.projectGroups)
-	add("DELETE", base+"/project-groups/{id}", "deleteProjectGroup", a.projectGroups)
 	add("GET", base+"/bot-avatars", "listBotAvatars", a.avatarPool)
 	add("POST", base+"/bot-avatar-files/{id}/download", "downloadBotAvatar", a.avatarDownload)
 	add("GET", base+"/bot-avatar-content/{id}", "readBotAvatar", a.avatarContent)

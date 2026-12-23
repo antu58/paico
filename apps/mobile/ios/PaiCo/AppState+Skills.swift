@@ -3,47 +3,6 @@ import NetworkBasePush
 import CryptoKit
 
 extension AppState {
-    func createProject(name: String, description: String, context: String = "", groupID: String? = nil) async -> Bool {
-        await perform {
-            guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw SkiffError.invalidInput }
-            try await endpoint.createProject(self, name: name, description: description, context: context, groupID: groupID)
-            try await reload()
-        }
-    }
-    func createGroup(name: String, description: String, projects: [String], context: String = "") async -> Bool {
-        await perform {
-            guard !projects.isEmpty || !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw SkiffError.invalidInput }
-            guard projects.allSatisfy({ id in workspace.projects.contains { $0.id == id && $0.group_id == nil } }) else { throw SkiffError.invalidInput }
-            try await endpoint.createGroup(self, name: name, description: description, projects: projects, context: context)
-            try await reload()
-        }
-    }
-    func saveGroup(_ group: GroupRecord, baseline: GroupRecord? = nil) async -> Bool {
-        await perform {
-            guard let old = workspace.groups.first(where: { $0.id == group.id }) else { throw SkiffError.invalidInput }
-            try await endpoint.saveGroup(self, group: group, baseline: baseline, old: old)
-            try await reload()
-        }
-    }
-    func dissolveGroup(_ group: GroupRecord) async -> Bool {
-        await perform {
-            try await endpoint.dissolveGroup(self, group: group)
-            try await reload()
-        }
-    }
-    func saveProject(_ project: Project, baseline: Project? = nil) async -> Bool {
-        await perform {
-            guard let old = workspace.projects.first(where: { $0.id == project.id }) else { throw SkiffError.invalidInput }
-            try await endpoint.saveProject(self, project: project, baseline: baseline, old: old)
-            try await reload()
-        }
-    }
-    func deleteProject(_ project: Project) async -> Bool {
-        await perform {
-            try await endpoint.deleteProject(self, project: project)
-            try await reload()
-        }
-    }
     // Load the catalog on demand, separately from the workspace so an unavailable
     // recommendation service never prevents access to the personal skill library.
     @discardableResult

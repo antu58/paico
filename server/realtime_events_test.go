@@ -19,17 +19,6 @@ import (
 
 // Uses an isolated temporary schema, never the running workspace's data.
 // Run with SKIFF_TEST_DATABASE_URL pointing to a disposable test PostgreSQL DB.
-func TestDeleteGroupedProjectEvents(t *testing.T) {
-	f := newCollaborationFixture(t)
-	user, group := f.p.UserID, id()
-	exec(f.ctx, f.a.db, "INSERT INTO project_groups(user_id,id,name) VALUES($1,$2,'Group')", user, group)
-	exec(f.ctx, f.a.db, "UPDATE projects SET group_id=$3 WHERE user_id=$1 AND id=$2", user, f.project, group)
-	exec(f.ctx, f.a.db, "DELETE FROM projects WHERE user_id=$1 AND id=$2", user, f.project)
-	f.fact(`SELECT FROM event_outbox p JOIN event_outbox g USING(user_id,transaction_id)
-		WHERE p.user_id=$1 AND p.type='project.deleted' AND p.resource_id=$2
-		AND g.type='project_group.updated' AND g.resource_id=$3 HAVING count(*)=1`, user, f.project, group)
-}
-
 func TestCommittedWorkspaceEvents(t *testing.T) {
 	dsn := os.Getenv("SKIFF_TEST_DATABASE_URL")
 	if dsn == "" {
@@ -62,7 +51,7 @@ func TestCommittedWorkspaceEvents(t *testing.T) {
 	if err = migrate(db); err != nil {
 		t.Fatal(err)
 	}
-	user, subject, project, bot, group, manager, session, msg := id(), "test-subject", id(), id(), id(), id(), id(), id()
+	user, subject, bot, manager, session, msg := id(), "test-subject", id(), id(), id(), id()
 	exec(ctx, db, "INSERT INTO users(id,subject) VALUES($1,$2)", user, subject)
 	app := &app{db: db, root: t.TempDir(), nodes: map[string]*nodeConn{}}
 
@@ -211,8 +200,6 @@ func TestCommittedWorkspaceEvents(t *testing.T) {
 	checkNode("macOS 26.3")
 	heartbeat(&[]string{}, strings.Repeat("界", 50))
 	checkNode(strings.Repeat("界", 42))
-	exec(ctx, db, "INSERT INTO projects(user_id,id,name) VALUES($1,$2,'Project')", user, project)
-	exec(ctx, db, "INSERT INTO project_nodes VALUES($1,$2,'device')", user, project)
 	call(app.deleteNode, "DELETE", "", "device", 204)
 	if err := socket.ReadJSON(&registered); err == nil {
 		t.Fatal("deleted node WS still open")
@@ -239,13 +226,10 @@ func TestCommittedWorkspaceEvents(t *testing.T) {
 	}
 	exec(ctx, db, "INSERT INTO node_agents(user_id,node_id,id,engine,name) VALUES($1,'device',$2,'codex','Codex')", user, id())
 	exec(ctx, db, "UPDATE node_agents SET auth_status='authenticated' WHERE user_id=$1 AND node_id='device'", user)
-	exec(ctx, db, "UPDATE projects SET name='Updated' WHERE user_id=$1 AND id=$2", user, project)
 	tx(ctx, db, func(tx *sql.Tx) {
-		exec(ctx, tx, "INSERT INTO project_groups(user_id,id,name) VALUES($1,$2,'Group')", user, group)
 		seedTestHost(ctx, tx, user)
 		exec(ctx, tx, "INSERT INTO bots(host_node_id,user_id,id,name,avatar_file_id,avatar_filename) VALUES('fixture-host',$1,$2,'Manager','file','avatar.webp')", user, manager)
 	})
-	exec(ctx, db, "UPDATE project_groups SET name='Updated group' WHERE user_id=$1 AND id=$2", user, group)
 	seedTestHost(ctx, db, user)
 	exec(ctx, db, "INSERT INTO bots(host_node_id,user_id,id,name,avatar_file_id,avatar_filename) VALUES('fixture-host',$1,$2,'Bot','file','avatar.webp')", user, bot)
 	exec(ctx, db, "UPDATE bots SET avatar='mascot:scallop' WHERE user_id=$1 AND id=$2", user, bot)
@@ -257,8 +241,6 @@ func TestCommittedWorkspaceEvents(t *testing.T) {
 		settleDecision(ctx, t, user, session, msg, "confirmed", nil)
 	})
 	exec(ctx, db, "DELETE FROM bots WHERE user_id=$1 AND id=$2", user, bot)
-	exec(ctx, db, "DELETE FROM project_groups WHERE user_id=$1 AND id=$2", user, group)
-	exec(ctx, db, "DELETE FROM projects WHERE user_id=$1 AND id=$2", user, project)
 	rollback, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -282,7 +264,6 @@ func TestCommittedWorkspaceEvents(t *testing.T) {
 		seen[e.Type]++
 	}
 	for _, kind := range []string{"node.registered", "node.updated", "node.deleted", "node.agent.updated",
-		"project.created", "project.updated", "project.deleted", "project_group.created", "project_group.updated", "project_group.deleted",
 		"bot.created", "bot.updated", "bot.deleted", "session.updated", "message.created", "question.updated"} {
 		if seen[kind] == 0 {
 			t.Errorf("missing committed event %s", kind)

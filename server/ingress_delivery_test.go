@@ -16,7 +16,7 @@ func finishIngressFixture(t *testing.T, a *app, ctx context.Context, p actor, so
 	if decision != "" {
 		tx(ctx, a.db, func(q *sql.Tx) {
 			userLock(ctx, q, p.UserID)
-			decideAdmission(ctx, q, p, session, task, decision, approval, "allowed", nil)
+			decideAdmission(ctx, q, p, session, task, decision, approval, "allowed")
 		})
 	}
 	d := a.collaborationDispatcher()

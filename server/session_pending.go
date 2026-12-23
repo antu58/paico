@@ -17,7 +17,7 @@ func (a *app) decisionTask(ctx context.Context, t *sql.Tx, call callContext, tit
 		return call.TaskID
 	}
 	card["decision_only"] = true
-	return a.insertTask(ctx, t, call.Actor.UserID, "", call.Bot, call.Session, "doing", input{"title": mustJSON(title)})
+	return a.insertTask(ctx, t, call.Actor.UserID, call.Bot, call.Session, "doing", input{"title": mustJSON(title)})
 }
 
 const publicCardStatus = `CASE d.status

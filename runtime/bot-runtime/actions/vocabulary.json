@@ -17,7 +17,6 @@
   "bot": "pai",
   "target_bot_id": "target_pai_id",
   "target_bot_name": "target_pai_name",
-  "project_tasks": "tasks",
   "worker-decision": "device-decision",
   "ACTIVE_WORKERS_EXIST": "ACTIVE_DEVICE_RUNS_EXIST",
   "has_active_workers": "has_active_device_runs",

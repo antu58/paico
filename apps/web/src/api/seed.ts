@@ -2,7 +2,7 @@ import { ellaAvatarId, mascotAvatars } from "./avatars";
 import { previewGithub } from "./deviceTools";
 import { previewAgentProbes } from "./agentModels";
 import type { PreviewWorkspace } from "./previewAttachments";
-import { defaultScheduleLimits, type AgentQuota, type Message, type ProjectActiveTask, type RecommendedSkill, type ScheduledTask, type Session, type WorkerDecisionCard } from "./models";
+import { defaultScheduleLimits, type AgentQuota, type Message, type RecommendedSkill, type ScheduledTask, type Session, type WorkerDecisionCard } from "./models";
 import { sha256 } from "@noble/hashes/sha256";
 import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils";
 import { emptySession } from "./sessions";
@@ -27,10 +27,10 @@ const developerName = (lang: "zh" | "en") => lang === "zh" ? "开发派派" : "D
 function previewSchedules(lang: "zh" | "en"): ScheduledTask[] {
   const base: ScheduledTask = {
     id: "schedule-daily", user_id: "user-owner", creator_bot_id: "bot-secretary",
-    creator_bot_name: "艾拉", executor_bot_id: "bot-server", executor_bot_name: "项目经理",
+    creator_bot_name: "艾拉", executor_bot_id: "bot-server", executor_bot_name: "负责人",
     session_id: "session-schedule-daily", schedule_kind: "cron", cron_expr: "0 9 * * *",
     interval_seconds: 0, timezone: "Asia/Shanghai", run_at: null,
-    content: "汇总项目进度与待办事项，发送每日简报",
+    content: "汇总任务进度与待办事项，发送每日简报",
     enabled: true, status: "active", next_run_at: null, last_run_at: "2026-12-06T01:00:00Z",
     last_run_status: "succeeded", last_error: "", consecutive_failures: 0,
     running_at: null, created_at: "2026-12-04T01:00:00Z", updated_at: "2026-12-06T01:00:00Z",
@@ -53,7 +53,7 @@ function previewDecisionSessions(lang: "zh" | "en"): Session[] {
   const permission: WorkerDecisionCard = {
     worker_id: "worker-preview-permission", question_id: "preview-permission",
     kind: "permission", node_id: "node-mac", node_name: "MacBook Pro",
-    title: t("无法读取项目文档", "Cannot read project documents"),
+    title: t("无法读取文档", "Cannot read documents"),
     summary: t("本机系统尚未授予派派协作访问该文件夹的权限，任务已暂停。", "PaiCo does not have system permission to access this folder. The task is paused."),
     blocked_path: "/Users/demo/Documents/Skiff/Project Notes",
     guide: t("在 Mac 的系统设置 → 隐私与安全性 → 文件与文件夹中检查派派协作的「文稿」访问权限，然后重试。", "On your Mac, check PaiCo’s Documents access in System Settings → Privacy & Security → Files and Folders, then retry."),
@@ -77,7 +77,7 @@ function previewDecisionSessions(lang: "zh" | "en"): Session[] {
   const timestamp = "2026-12-04T08:00:00Z";
   return [permission, decision].map(card => {
     const title = card.kind === "permission" ? t("文档访问权限", "Document access") : t("文档整理方案", "Document organization");
-    const request = card.kind === "permission" ? t("请读取项目笔记并整理摘要。", "Read the project notes and prepare a summary.") : t("请整理项目中的笔记。", "Organize the project notes.");
+    const request = card.kind === "permission" ? t("请读取笔记并整理摘要。", "Read the notes and prepare a summary.") : t("请整理文档中的笔记。", "Organize the notes in the document.");
     return {
       ...emptySession("session-" + card.question_id, "bot-orange", title),
       chat_engine: "codex",
@@ -117,9 +117,9 @@ export function previewRecommendedSkills(lang: "zh" | "en" = "zh"): RecommendedS
   const t = (zh: string, en: string) => lang === "zh" ? zh : en;
   const hash = (value: string) => bytesToHex(sha256(utf8ToBytes(value)));
   const specs = [
-    {slug:"paico-design", name:t("PaiCo设计风格","PaiCo Design Style"), description:t("统一界面风格，打磨深浅主题、布局和交互细节。","Design consistent interfaces with polished themes, layouts, and interactions."), tags:["设计","UI","通用"], roles:["design","developer"], refs:["layout.md","themes.md"], body:t("沿用项目的设计规范，使用克制的配色与细描边。验证深浅主题和不同屏幕尺寸。","Follow the project design system. Use restrained colors and subtle borders; verify both themes and viewport sizes.")},
-    {slug:"okf-generate", description:t("用结构化格式维护清晰、可追溯的项目文档。","Maintain structured, traceable project documentation."), tags:["文档","开发","通用"], roles:["developer","product"], refs:["format.md"], body:t("记录来源、状态与验证依据，维护概念索引。","Record sources, status, and verification evidence; maintain the concept index.")},
-    {slug:"okf-consume", description:t("从项目知识库查找信息，并核对来源与可信度。","Find information in project knowledge bases and check its provenance."), tags:["文档","通用"], roles:["general"], refs:["reading.md"], body:t("根据问题查找相关概念，引用来源并标明时效与可信度。","Find relevant concepts, cite sources, and report freshness and confidence.")},
+    {slug:"paico-design", name:t("PaiCo设计风格","PaiCo Design Style"), description:t("统一界面风格，打磨深浅主题、布局和交互细节。","Design consistent interfaces with polished themes, layouts, and interactions."), tags:["设计","UI","通用"], roles:["design","developer"], refs:["layout.md","themes.md"], body:t("沿用现有设计规范，使用克制的配色与细描边。验证深浅主题和不同屏幕尺寸。","Follow the design system. Use restrained colors and subtle borders; verify both themes and viewport sizes.")},
+    {slug:"okf-generate", description:t("用结构化格式维护清晰、可追溯的技术文档。","Maintain structured, traceable technical documentation."), tags:["文档","开发","通用"], roles:["developer","product"], refs:["format.md"], body:t("记录来源、状态与验证依据，维护概念索引。","Record sources, status, and verification evidence; maintain the concept index.")},
+    {slug:"okf-consume", description:t("从知识库查找信息，并核对来源与可信度。","Find information in knowledge bases and check its provenance."), tags:["文档","通用"], roles:["general"], refs:["reading.md"], body:t("根据问题查找相关概念，引用来源并标明时效与可信度。","Find relevant concepts, cite sources, and report freshness and confidence.")},
     {slug:"okf-audit", description:t("检查文档与实际实现的一致性，清理过时内容。","Check documentation against the implementation and remove stale information."), tags:["文档","审查","开发"], roles:["developer","qa"], refs:[], body:t("对照实现核对文档描述，记录实际差异，保留重要约束。","Compare documentation with implementation, record discrepancies, and preserve important constraints.")},
     {slug:"ui-auto-test", description:t("自动验证关键界面交互，并通过真实截图复核。","Automate key UI interactions and review real screenshots."), tags:["测试","自动化","UI"], roles:["qa","developer"], refs:["web.md","checklist.md"], body:t("隔离测试数据，覆盖关键交互和主题，逐张检查截图。","Isolate test data, cover key interactions and themes, and inspect each screenshot.")},
     {slug:"flow-closure-audit", description:t("逐页核对业务流程，定位遗漏状态与反馈断点。","Review business flows page by page to find missing states and feedback gaps."), tags:["测试","审查","通用"], roles:["qa","product"], refs:["checklist.md"], body:t("从实际操作出发核对流程，记录可复现的问题与验证依据。","Verify flows through real interactions and record reproducible problems and evidence.")},
@@ -145,24 +145,13 @@ export function previewReferenceContent(reference: {path: string; content_hash: 
     }
   }
 }
-function releaseTask(lang: "zh" | "en"): ProjectActiveTask {
-  const zh = lang === "zh";
-  return {
-    worker_id: "worker-web", project_id: "project-web", project_code: "P-003", project_name: "PaiCo Web",
-    bot_id: "bot-orange", bot_name: developerName(lang), node_id: "node-mac", node_name: "MacBook Pro",
-    session_id: "session-launch", session_title: "派派协作 MVP 产品计划", status: "running",
-    title: zh ? "梳理前端工作台结构" : "Review the workspace layout",
-    description: zh ? "整理各页面的导航与交互。" : "Review navigation and interactions across pages.",
-    created_at: "2026-12-05T13:25:00Z", updated_at: "2026-12-05T13:26:00Z", started_at: "2026-12-05T13:25:00Z",
-  };
-}
 function directedMessages(lang: "zh" | "en", status: "queued" | "sent"): Message[] {
   const zh = lang === "zh";
-  const reference = {project_id:"project-web", worker_id:"worker-web"};
+  const reference = {worker_id:"worker-web"};
   return [
     {message_id:"release-collaboration", role:"user", status, content:zh ? "请把键盘导航也纳入检查。" : "Please check keyboard navigation as well.",
       source:{kind:"collaboration", channel:"session", session_id:"session-schedule-daily", bot_id:"bot-server",
-        bot_name:zh ? "项目经理" : "Project lead", collaboration_id:"release-review", ...reference}, created_at:"2026-12-05T13:28:00Z"},
+        bot_name:zh ? "负责人" : "Lead", collaboration_id:"release-review", ...reference}, created_at:"2026-12-05T13:28:00Z"},
     {message_id:"release-forward", role:"user", status, content:zh ? "设计评审补充了窄屏布局，请一起核对。" : "Design review added a narrow layout. Please check it too.",
       source:{kind:"forward", channel:"feishu", session_id:"session-launch", bot_id:"bot-orange", ...reference}, created_at:"2026-12-05T13:29:00Z"},
   ];
@@ -181,13 +170,13 @@ export const previewSeed = (lang: "zh" | "en" = "zh"): PreviewWorkspace => ({
     avatar_updated_at: null,
   },
   attachment_drafts: [],
-  project_code_next:4,group_code_next:2,
+  tasks:[],
   schedules: previewSchedules(lang),
   schedule_limits: defaultScheduleLimits,
   bots: [
     {
       bot_id: "bot-orange",
-      kind: "project",role_type:"developer",
+      kind: "member",role_type:"developer",
       name: developerName(lang),
       summary:"负责技术方案、功能开发与代码质量",
       avatar: "mascot:cat",
@@ -199,27 +188,26 @@ export const previewSeed = (lang: "zh" | "en" = "zh"): PreviewWorkspace => ({
           config:{app_id:"cli_preview", has_app_secret:true, allowed_senders:[]}},
         {id:"connector-wecom", bot_id:"bot-orange", name:lang === "zh" ? "客户服务" : "Customer support", kind:"wechat", enabled:false, configured:true, status:"disabled",
           config:{bot_id:"support-preview", has_secret:true, allowed_senders:[]}},
-        {id:"connector-hook", bot_id:"bot-orange", name:lang === "zh" ? "项目事件" : "Project events", kind:"webhook", enabled:true, configured:true, status:"configured",
+        {id:"connector-hook", bot_id:"bot-orange", name:lang === "zh" ? "发布事件" : "Release events", kind:"webhook", enabled:true, configured:true, status:"configured",
           trust_mode:"require_approval", config:{inbound_enabled:true, outbound_enabled:false, adapter:"github", session_mode:"reuse", rate_limit_per_hour:60,
-            inbound_url:"https://preview.invalid/api/v1/webhooks/inbound/wh_project", public_id:"wh_project", inbound_secret_hint:"••••demo"},
+            inbound_url:"https://preview.invalid/api/v1/webhooks/inbound/wh_release", public_id:"wh_release", inbound_secret_hint:"••••demo"},
           deliveries:[{id:"delivery-preview", event_key:"issue-18", session_id:"session-architecture", status:"succeeded", signature_valid:true, is_sample:false,
             payload_preview:"Issue #18", error_message:"", created_at:"2026-12-04T09:00:00Z"}]},
       ],
     },
     {
       bot_id: "bot-research",
-      kind: "project",role_type:"general",
+      kind: "member",role_type:"general",
       name: "研究员",summary:"收集研究资料，分析并总结重要发现",
       avatar: "mascot:data",
       color: "purple",
       soul: "# 研究员\n\n严谨地收集资料，清晰总结。",
       skill_ids: ["skill-docs"],
     },
-    {bot_id:"bot-secretary",kind:"secretary",role_type:"secretary",name:"艾拉",summary:"协助安排个人事务、创建项目并协调派派之间的协作",avatar:ellaAvatarId,color:"teal",soul:"你的个人工作台总入口",skill_ids:[]},
-    {bot_id:"bot-server",kind:"project",role_type:"project_manager",name:"项目经理",summary:"负责项目目标、计划、进度与派派协作",avatar:"mascot:product",color:"teal",soul:"管理服务端项目",skill_ids:[]},
-    ...["web","notes"].map(project=>({bot_id:"bot-"+project+"-manager",kind:"project" as const,role_type:"project_manager",name:"项目经理",summary:"负责项目目标、计划、进度与派派协作",avatar:"mascot:product",color:"teal",soul:"管理项目",skill_ids:[]})),
+    {bot_id:"bot-secretary",kind:"secretary",role_type:"secretary",name:"艾拉",summary:"协助安排个人事务、协调派派之间的协作",avatar:ellaAvatarId,color:"teal",soul:"你的个人工作台总入口",skill_ids:[]},
+    {bot_id:"bot-server",kind:"member",role_type:"general",name:"负责人",summary:"负责任务目标、计划、进度与派派协作",avatar:"mascot:product",color:"teal",soul:"协调服务端开发",skill_ids:[]},
+    ...["web","notes"].map(area=>({bot_id:"bot-"+area+"-manager",kind:"member" as const,role_type:"general",name:"负责人",summary:"负责任务目标、计划、进度与派派协作",avatar:"mascot:product",color:"teal",soul:"协调进度",skill_ids:[]})),
   ],
-  // The secretary is always pinned above project groups.
   sessions: [
     {
       session_id: "session-launch",
@@ -244,7 +232,7 @@ export const previewSeed = (lang: "zh" | "en" = "zh"): PreviewWorkspace => ({
           message_id: "m2",
           role: "assistant",
           content:
-            "好的，我先按 **服务端、设备、客户端** 三条主线拆解一期范围。\n\n### 一期交付重点\n\n- **服务端**：统一管理派派、技能与项目权限。\n- **设备**：接入本机 Agent，按项目关联设备执行。\n- **多端体验**：Web 与桌面端共享界面，手机随时确认任务。\n\n请先确认一期范围，我会据此细化开发计划。",
+            "好的，我先按 **服务端、设备、客户端** 三条主线拆解一期范围。\n\n### 一期交付重点\n\n- **服务端**：统一管理派派、技能与设备权限。\n- **设备**：接入本机 Agent，按任务选择设备执行。\n- **多端体验**：Web 与桌面端共享界面，手机随时确认任务。\n\n请先确认一期范围，我会据此细化开发计划。",
           thinking:
             "先以已确认的产品边界为准，按独立模块拆解。交互设计需要负责人确认后再推进。",
           question_card:{kind:"item-decision",task_id:"item-scope",activity_id:"m2",version:1,title:"确认一期交付范围",description:"是否按此范围推进？",
@@ -284,16 +272,16 @@ export const previewSeed = (lang: "zh" | "en" = "zh"): PreviewWorkspace => ({
       session_id: "session-schedule-daily",
       chat_engine: "codex",
       bot_id: "bot-server",
-      title: "每日项目简报",
+      title: "每日任务简报",
       updated_at: "2026-12-06T01:00:00Z",
       last_message_at: "2026-12-06T01:00:00Z",
-      last_message_preview: "今日项目进度已整理。",
+      last_message_preview: "今日任务进度已整理。",
       status: "idle",
       unread_count: 0,
       needs_you: false,
       messages: [
-        {message_id:"schedule-daily-user",role:"user",content:"汇总项目进度与待办事项，发送每日简报",created_at:"2026-12-06T01:00:00Z"},
-        {message_id:"schedule-daily-reply",role:"assistant",content:"今日项目进度已整理。请关注迭代交付和待确认事项。",created_at:"2026-12-06T01:00:00Z"},
+        {message_id:"schedule-daily-user",role:"user",content:"汇总任务进度与待办事项，发送每日简报",created_at:"2026-12-06T01:00:00Z"},
+        {message_id:"schedule-daily-reply",role:"assistant",content:"今日任务进度已整理。请关注迭代交付和待确认事项。",created_at:"2026-12-06T01:00:00Z"},
       ],
     },
     {...emptySession("session-release-notes", "bot-orange", lang === "zh" ? "发布前检查" : "Release checks"),
@@ -304,7 +292,7 @@ export const previewSeed = (lang: "zh" | "en" = "zh"): PreviewWorkspace => ({
   ],
   workers: [
     {
-      worker_id: "worker-web", session_id:"session-launch",
+      worker_id: "worker-web", node_id:"node-mac", session_id:"session-launch",
       bot_id: "bot-orange",
       title: "梳理前端工作台结构",
       agent_id: "agent-mac-codex",
@@ -314,38 +302,16 @@ export const previewSeed = (lang: "zh" | "en" = "zh"): PreviewWorkspace => ({
     },
     ...previewDecisionSessions(lang).map(session => ({
       worker_id: session.messages[1].question_card!.worker_decision!.worker_id,
-      session_id:session.session_id, bot_id: session.bot_id, agent_id: "agent-mac-codex", title: session.title,
+      session_id:session.session_id, node_id:"node-mac", bot_id: session.bot_id, agent_id: "agent-mac-codex", title: session.title,
       status: "waiting_user" as const, progress: 0, detail: "", progress_known: false,
     })),
   ],
-  groups: [{group_id:"group-search",code:"PG-001",name:"发布项目组",description:"发布协作记录",project_ids:[],
-    created_at:"2026-12-03T10:00:00Z",updated_at:"2026-12-05T10:00:00Z",
-    context_note:"😀飞书 Release：发布记录与共享档案。"}],
   avatar_pool:[...mascotAvatars,ellaAvatarId].map(id=>({id,file_id:"",filename:"",protected:true,...(id===ellaAvatarId?{exclusive_to:"ella"}:{})})),
-  projects: [
-    {
-      project_id: "project-web",code:"P-003",created_at:"2026-12-05T10:00:00Z",
-      name: "PaiCo Web",
-      active_tasks: [releaseTask(lang)],
-      description: "派派协作统一 Web、PWA 与 Electron 客户端。",
-    },
-    {
-      project_id: "project-server",code:"P-002",created_at:"2026-12-04T10:00:00Z",
-      name: "PaiCo Server",
-      description: "Go 工作台与业务服务。",
-    },
-    {
-      project_id: "project-notes",code:"P-001",created_at:"2026-12-03T10:00:00Z",
-      name: "个人知识库",
-      description: "日常文档与研究资料。",
-      context_note: "😀飞书 Release 12小时：共享档案记录了验收清单与发布计划。",
-    },
-  ],
   skills: [
     {
       skill_id: "skill-review",
       name: "代码审查",
-      description: "检查代码质量，与项目约定保持一致。",
+      description: "检查代码质量，与代码规范保持一致。",
       tags: ["开发", "审查"],
       version: "1.0.0",
       source_type: "manual",
@@ -453,21 +419,21 @@ export const previewSeed = (lang: "zh" | "en" = "zh"): PreviewWorkspace => ({
 
 });
 
-/** Isolated examples for the project list, source chat and composer activity. */
-export function previewProjectTasks(lang: "zh" | "en", pills: "single" | "dual"): PreviewWorkspace {
+/** Isolated examples for source chat and composer activity. */
+export function previewWorkerActivity(lang: "zh" | "en", pills: "single" | "dual"): PreviewWorkspace {
   const state = previewSeed(lang);
   const zh = lang === "zh";
-  const run = {...releaseTask(lang), session_id:"session-project-release", session_title:zh ? "发布前检查" : "Release checks",
+  const run = {worker_id:"worker-web",bot_id:"bot-orange",status:"running" as const,session_id:"session-release", session_title:zh ? "发布前检查" : "Release checks",
     bot_name:developerName(lang), node_id:"node-mac", node_name:"MacBook Pro",
     title:zh ? "检查工作台布局" : "Check the workspace layout",
-    description:zh ? "核对项目页在手机与桌面的布局。" : "Review the project page on mobile and desktop."};
-  const queued: ProjectActiveTask = {...run, worker_id:"worker-release-notes", session_id:null, session_title:null,
+    description:zh ? "核对任务页在手机与桌面的布局。" : "Review the task page on mobile and desktop."};
+  const queued = {...run, worker_id:"worker-release-notes", session_id:null, session_title:null,
     title:zh ? "整理更新说明" : "Draft release notes", description:zh ? "汇总本次更新的界面改动。" : "Summarize the interface changes in this release.",
-    status:"queued", started_at:null, created_at:"2026-12-05T13:23:00Z"};
+    status:"queued" as const};
   const decisionSession = state.sessions.find(s => s.session_id === "session-preview-decision")!;
   const decision = decisionSession.messages[1].question_card!.worker_decision!;
-  const waiting: ProjectActiveTask = {...run, worker_id:decision.worker_id, session_id:decisionSession.session_id,
-    session_title:decisionSession.title, title:decision.title, description:decision.summary, status:"waiting_user", created_at:"2026-12-05T13:24:00Z"};
+  const waiting = {...run, worker_id:decision.worker_id, session_id:decisionSession.session_id,
+    session_title:decisionSession.title, title:decision.title, description:decision.summary, status:"waiting_user" as const};
   const tasks = pills === "dual" ? [run, waiting, queued] : [run, queued];
   const messages = directedMessages(lang, "queued");
   const release: Session = {...emptySession(run.session_id, run.bot_id, run.session_title), chat_engine:"codex", status:"running",
@@ -478,7 +444,5 @@ export function previewProjectTasks(lang: "zh" | "en", pills: "single" | "dual")
     sessions:pills === "dual" ? [release, decisionSession] : [release], collaborations:[], schedules:[], notifications:[],
     workers:tasks.map(task => ({worker_id:task.worker_id, session_id:task.session_id, bot_id:task.bot_id, node_id:task.node_id,
       title:task.title, detail:task.description, status:task.status, progress:0, progress_known:false, agent_id:"agent-mac-codex"})),
-    projects:state.projects.map(project => project.project_id === run.project_id ? {...project, active_tasks:tasks,
-      description:zh ? "派派协作的网页与桌面客户端。" : "PaiCo’s web and desktop clients."} : project),
   };
 }

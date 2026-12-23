@@ -38,23 +38,17 @@ async function audit(page, platform, theme, app) {
     localStorage.setItem("skiff.theme", theme);
     localStorage.setItem("skiff.language","zh");
     const state = JSON.parse(localStorage.getItem("skiff.preview.v2"));
-    const personal = {id:"personal",code:"T-011",project_id:null,title:"确认本周会议安排",description:"",summary:"",status:"needs-you",
+    const personal = {id:"personal",code:"T-011",bot_id:"",session_id:"",version:1,epoch:1,title:"确认本周会议安排",description:"",summary:"",status:"needs-you",
       created_at:new Date().toISOString(),updated_at:new Date().toISOString(),activities:[]};
     state.tasks.unshift(personal);
     const chat=state.sessions.find(s=>s.session_id==="session-workspace-stage2");
     const task=state.tasks.find(t=>t.id==="task-preview-release");
-    const msg={role:"assistant",message_id:"review-run",created_at:task.created_at,content:"正在核对导航布局和深浅主题。",worker_ids:["worker-stage2"],workers:[{id:"worker-stage2",status:"running"}]};
+    const msg={role:"assistant",message_id:"review-run",created_at:task.created_at,content:"正在核对导航布局和深浅主题。"};
     chat.messages.splice(1,0,msg);
-    chat.workers=msg.workers;
     task.activities[0].message_id=msg.message_id;
     task.activities.unshift({...task.activities[0],id:"first-pass",status:"succeeded",summary:"桌面端已完成检查，导航和分组显示正常。",action_title:"首轮布局检查"});
-    state.projects.find(p=>p.project_id===task.project_id).tasks=state.tasks.filter(t=>t.project_id===task.project_id);
-    state.closed_project_tasks.push({...personal,id:"canceled",code:"T-012",title:"整理旧版发布说明",status:"canceled",closed_at:personal.created_at});
+    state.task_history.push({...personal,id:"canceled",code:"T-012",title:"整理旧版发布说明",status:"canceled",closed_at:personal.created_at});
     state.task_code_next = 13;
-    const base = state.projects.find(p=>p.project_id==="project-notes");
-    ["设计规范","发布日志","移动端体验","新手引导","用户研究"].forEach((name,i)=>{
-      state.projects.push({...base,project_id:"sample-"+i,code:"P-00"+(4+i),name,description:["维护配色和组件规范。","记录各版本的主要变化。","跟进手机和平板的适配。","优化首次使用体验。","整理访谈记录。"][i],created_at:"2025-12-01T00:00:00Z"});
-    });
     localStorage.setItem("skiff.preview.v2",JSON.stringify(state));
   },theme);
   await page.reload();
@@ -62,21 +56,21 @@ async function audit(page, platform, theme, app) {
   const nav = page.locator(phone?".mobile-nav":".rail");
   const labels = phone ? await nav.locator("button").allTextContents()
     : await nav.locator(".rail-button:not(.search-rail-button)").evaluateAll(nodes=>nodes.map(n=>n.getAttribute("aria-label")));
-  assert.deepEqual(labels,phone?["对话","任务","设备","搜索","我的"]:["对话","任务","项目","技能","设备"]);
+  assert.deepEqual(labels,phone?["对话","任务","设备","搜索","我的"]:["对话","任务","技能","MCP 服务","设备"]);
   const button = (scope,name) => scope.getByRole("button",{name,exact:true});
   await button(nav,"任务").click();
   const list = page.locator(".workspace-tasks");
   await list.locator('[data-task-id="personal"]').waitFor();
-  const groups = list.locator(".task-group > .project-task-label");
+  const groups = list.locator(".task-group > .task-label");
   assert.deepEqual(await groups.evaluateAll(labels=>labels.map(el=>el.firstChild.textContent)),["待你处理","进行中","待办","待规划"]);
   assert.ok(await groups.evaluateAll(labels=>labels.every(el=>Number(el.querySelector("small").textContent)===el.nextElementSibling.children.length)));
   assert.equal(await list.locator('[data-status="blocked"].structured-task').count(),1);
   await shot("tasks");
-  await list.locator(".task-project").first().click();
-  await page.locator(".project-drawer").waitFor();
-  await page.keyboard.press("Escape");
+  await list.locator('[data-task-id="personal"] .structured-task-link').click();
+  await page.locator(".task-detail").waitFor();
+  await button(page.locator(".task-detail"),"关闭").click();
   const row=list.locator('[data-task-id="task-preview-release"]');
-  assert.equal(await row.locator(".project-activity-list,.project-task-description").count(),0);
+  assert.equal(await row.locator(".task-timeline,p").count(),0);
   await row.locator(".structured-task-link").click();
   const timeline=page.locator(".task-timeline");
   await timeline.getByText("节点完成").waitFor();
@@ -117,25 +111,23 @@ async function audit(page, platform, theme, app) {
     await list.locator(".structured-task").first().waitFor();
     if (!app) await shot(scene);
   }
-  await button(page.locator(".projects-top"),"新建任务").click();
+  await button(page.locator(".tasks-top"),"新建任务").click();
   const form = page.locator("dialog.modal");
   await form.locator("input").fill("核对周报");
   await form.locator("select").first().selectOption("todo");
-  await form.locator("select").last().selectOption("project-web");
+  assert.equal(await form.locator("select").count(),1);
   if (!app) await shot("create");
   await button(form,"创建").click();
   await filter("待办");
-  await list.locator(".structured-task").filter({hasText:"核对周报"}).locator(".task-project").waitFor();
+  await list.locator(".structured-task").filter({hasText:"核对周报"}).locator(".task-code").waitFor();
   if(phone) {
     await button(nav,"我的").click();
-    assert.deepEqual(await page.locator(".profile-link").allTextContents(),["项目","技能","密钥"]);
+    assert.deepEqual(await page.locator(".profile-link").allTextContents(),["技能","MCP 服务","密钥"]);
     await shot("me");
-    await button(page.locator(".profile-page"),"项目").click();
-  } else await button(nav,"项目").click();
-  await page.locator(".projects-grid").waitFor();
+  } else await button(nav,"技能").click();
   assert.equal(await page.locator(".structured-task,.task-view-switch").count(),0);
   await page.waitForFunction(()=>!document.querySelector('[role="status"]')?.textContent?.includes("已新建任务"));
-  await shot("projects");
+  await shot("skills");
   assert.deepEqual(errors,[]);
   console.log("PASS",platform,theme);
 }

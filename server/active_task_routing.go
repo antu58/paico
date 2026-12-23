@@ -3,52 +3,44 @@ package main
 import (
 	"context"
 	"database/sql"
-	"strings"
 )
 
 // Resolve the session from the actual worker. When callers supply multiple
-// selectors they must all match the same row, including its project.
-func resolveActiveTaskTarget(ctx context.Context, t *sql.Tx, user, bot, sourceSession string, i input) (session, projectID, workerID string) {
-	var target, worker, project, code, task string
+// selectors they must all match the same row.
+func resolveActiveTaskTarget(ctx context.Context, t *sql.Tx, user, bot, sourceSession string, i input) (session, workerID string) {
+	var target, worker, task string
 	scheduleString(i, "target_session_id", &target)
 	scheduleString(i, "target_worker_id", &worker)
-	scheduleString(i, "project_id", &project)
-	scheduleString(i, "project_code", &code)
 	scheduleString(i, "target_task_id", &task)
 	require(target != "" || worker != "" || task != "", 400, "target task, session or worker required")
-	for _, key := range []string{target, worker, project, task} {
+	for _, key := range []string{target, worker, task} {
 		if key != "" {
 			safeID(key)
 		}
 	}
 	if task != "" {
 		var active bool
-		err := t.QueryRowContext(ctx, `SELECT s.id,coalesce(p.id,''),i.status IN `+taskActive+` FROM items i
+		err := t.QueryRowContext(ctx, `SELECT s.id,i.status IN `+taskActive+` FROM items i
 		 JOIN bot_sessions s ON (s.user_id,s.bot_id,s.id)=(i.user_id,i.bot_id,i.session_id)
 		 JOIN bots b ON (b.user_id,b.id)=(i.user_id,i.bot_id)
-		 LEFT JOIN projects p ON (p.user_id,p.id)=(i.user_id,i.project_id)
 		 WHERE i.user_id=$1 AND i.id=$2 AND i.bot_id=$3 AND ($4='' OR s.id=$4)
-		 AND ($5='' OR p.id=$5) AND ($6='' OR p.code=$6)
 		 AND s.deleting_at IS NULL AND b.deleted_at IS NULL AND b.deleting_at IS NULL
-		 AND ($7='' OR EXISTS(SELECT 1 FROM workers w WHERE w.user_id=i.user_id AND w.task_id=i.id AND w.id=$7 AND w.session_id=s.id))
-		 FOR SHARE OF i,s`, user, task, bot, target, project, strings.ToUpper(code), worker).Scan(&session, &projectID, &active)
+		 AND ($5='' OR EXISTS(SELECT 1 FROM workers w WHERE w.user_id=i.user_id AND w.task_id=i.id AND w.id=$5 AND w.session_id=s.id))
+		 FOR SHARE OF i,s`, user, task, bot, target, worker).Scan(&session, &active)
 		require(err != sql.ErrNoRows, 403, "target task session unavailable")
 		must(err)
 		require(session != sourceSession, 403, "cannot route to the current session")
 		require(active, 409, "target task already closed")
-		return session, projectID, worker
+		return session, worker
 	}
-	err := t.QueryRowContext(ctx, `SELECT s.id,coalesce(p.id,''),w.id FROM workers w
+	err := t.QueryRowContext(ctx, `SELECT s.id,w.id FROM workers w
 		JOIN bot_sessions s ON (s.user_id,s.bot_id,s.id)=(w.user_id,w.bot_id,w.session_id)
 		JOIN bots b ON (b.user_id,b.id)=(s.user_id,s.bot_id)
-		LEFT JOIN items i ON (i.user_id,i.id)=(w.user_id,w.task_id)
-		LEFT JOIN projects p ON p.user_id=w.user_id AND p.id=CASE WHEN i.id IS NULL THEN w.project_id ELSE i.project_id END
 		WHERE w.user_id=$1 AND w.bot_id=$2 AND ($3='' OR s.id=$3) AND ($4='' OR w.id=$4)
-		  AND ($5='' OR p.id=$5) AND ($6='' OR p.code=$6)
 		  AND s.deleting_at IS NULL
 		  AND b.deleted_at IS NULL AND b.deleting_at IS NULL
 		ORDER BY (w.status IN `+collaborationActive+`) DESC,w.created_at DESC,w.id LIMIT 1 FOR SHARE OF w,s`,
-		user, bot, target, worker, project, strings.ToUpper(code)).Scan(&session, &projectID, &workerID)
+		user, bot, target, worker).Scan(&session, &workerID)
 	require(err != sql.ErrNoRows, 403, "target task session unavailable")
 	must(err)
 	require(session != sourceSession, 403, "cannot route to the current session")

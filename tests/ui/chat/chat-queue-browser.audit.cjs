@@ -21,7 +21,7 @@ async function prepare(page, theme, lang) {
       updated_at:stamp,last_message_at:stamp,last_message_preview:"",has_unread:false,unread_count:0,needs_you:false,
       messages:[],worker_ids:["worker-web"]}];
     state.workers=state.workers.filter(w=>w.worker_id==="worker-web").map(w=>({...w,session_id:"qa-queue",bot_id:"bot-secretary",title:zh?"准备发布资料":"Prepare release materials",detail:zh?"正在整理交付物":"Organizing deliverables"}));
-    state.collaborations=[];state.items=[];state.schedules=[];state.notifications=[];
+    state.collaborations=[];state.tasks=[];state.schedules=[];state.notifications=[];
     localStorage.setItem("skiff.preview.v2",JSON.stringify(state));
     localStorage.setItem("skiff.theme",theme);localStorage.setItem("skiff.language",lang);
   },{theme,lang});
@@ -117,7 +117,7 @@ async function review(page,lang,prefix) {
       const reply=scene==="reply"||scene==="multi", device=scene==="device"||scene==="multi", collab=scene==="collab"||scene==="multi";
       const order={id:"review",kind:"delegate",status:"running",origin_session_id:"qa-queue",target_session_id:"receiver",
         title:zh?"复核发布说明":"Review release notes",from_bot_id:"bot-secretary",to_bot_id:"bot-orange",progress_note:"正在核对更新清单",expect_reply:true};
-      const messages=[{message_id:"ask",role:"user",content:({idle:"请核对发布清单。",reply:"帮我梳理一下本周的工作重点。",device:"请帮我整理发布资料。",collab:"请帮我复核发布说明。",multi:"请帮我准备本周的发布。",decision:"请帮我整理项目报告。"})[scene],created_at:stamp,turn_id:reply?"turn":null}];
+      const messages=[{message_id:"ask",role:"user",content:({idle:"请核对发布清单。",reply:"帮我梳理一下本周的工作重点。",device:"请帮我整理发布资料。",collab:"请帮我复核发布说明。",multi:"请帮我准备本周的发布。",decision:"请帮我整理工作报告。"})[scene],created_at:stamp,turn_id:reply?"turn":null}];
       if(runningOnly) {
         messages[0].reply_kind="message";
         messages.unshift(...Array.from({length:16},(_,i)=>({message_id:"history-"+i,role:"assistant",
@@ -129,7 +129,7 @@ async function review(page,lang,prefix) {
       if(collab)messages.push({message_id:"order",role:"assistant",content:"",question_card:{kind:"bot-collaboration",collaboration:order},created_at:stamp});
       if(scene==="decision"){
         Object.assign(decision.question_card.worker_decision.options[0],{
-          label:"合并为一份完整的项目报告，按优先级列出本周进展、需要团队确认的风险和下周计划",
+          label:"合并为一份完整的工作报告，按优先级列出本周进展、需要团队确认的风险和下周计划",
           recommended:true,description:"保留每项工作的负责人和时间安排。"
         });
         messages.push({...decision,created_at:stamp});
@@ -139,7 +139,7 @@ async function review(page,lang,prefix) {
       s.collaborations=collab?[order]:[];
       Object.assign(w,{session_id:"qa-queue",bot_id:"bot-secretary",title:zh?"整理发布资料":"Prepare release materials",detail:"正在生成任务结果",agent_id:"agent-mac-codex"});
       s.workers=s.workers.filter(row=>row.status==="waiting_user"||device&&row===w);
-      s.items=[];s.tasks=[];s.notifications=[];s.schedules=[];
+      s.tasks=[];s.notifications=[];s.schedules=[];
       localStorage.setItem("skiff.preview.v2",JSON.stringify(s));
     },{scene,lang,runningOnly});
     await page.reload();
@@ -315,7 +315,7 @@ async function flow(page,theme,lang,prefix) {
         return send(req,delta);
       };
     });
-    await sendText(t("整理本周的周报，列出已完成的事项和仍需跟进的项目，按时间排序。",
+    await sendText(t("整理本周的周报，列出已完成的事项和仍需跟进的任务，按时间排序。",
       "Summarize the week’s progress, including completed work and remaining tasks in chronological order."));
     const icon=page.getByRole("button",{name:t("发送失败","Send failed"),exact:true});
     await icon.waitFor();

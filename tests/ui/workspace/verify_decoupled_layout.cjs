@@ -9,7 +9,7 @@ fs.mkdirSync(screenshots, { recursive: true });
 (async () => {
   const browser = await chromium.launch({ channel:'chrome', headless:true });
   try {
-    for (const theme of ['dark','light']) for (const [width,height,columns] of [[1440,920,3],[810,1080,2],[390,844,1]]) {
+    for (const theme of ['dark','light']) for (const [width,height] of [[1440,920],[810,1080],[390,844]]) {
       const context = await browser.newContext({ viewport:{width,height} });
       const page = await context.newPage(); page.setDefaultTimeout(8000);
       const errors=[]; page.on('pageerror',e=>errors.push(e.message)); page.on('console',e=>{if(e.type()==='error')errors.push(e.text());});
@@ -17,7 +17,7 @@ fs.mkdirSync(screenshots, { recursive: true });
       await page.goto(url); await page.locator('.app-shell').waitFor();
       const shot=name=>page.screenshot({path:path.join(screenshots,`${theme}-${width}-${name}.png`)});
       const button=(name,scope=page)=>scope.getByRole('button',{name,exact:true});
-      const modal=page.locator('dialog.modal[open]').last(), drawer=page.locator('.project-drawer');
+      const modal=page.locator('dialog.modal[open]').last();
       const boundary=async el=>{
         await el.evaluate(async el=>{
           await new Promise(requestAnimationFrame);
@@ -52,44 +52,22 @@ fs.mkdirSync(screenshots, { recursive: true });
       assert.doesNotMatch(await panel.innerText(),/MEMORY\.md|SOUL\.md|Worker|思考强度|挂载 Skills/);
       await shot('member-info');
       await panel.locator('.panel-close:visible').click();
-      if(width<768)await button('我的',page.locator('.mobile-nav')).click();
-      await button('项目',page.locator(width<768?'.profile-page':'.rail')).click();
-      const grid=page.locator('.projects-grid');
-      await grid.locator('.project-card').first().waitFor();
-      assert.equal(await grid.evaluate(el=>getComputedStyle(el).gridTemplateColumns.split(' ').length),columns);
-      const title='共享验收项目';
-      await button('新建项目',page.locator('.projects-top')).click();
-      await modal.locator('input').fill(title);
-      assert.doesNotMatch(await modal.innerText(),/工作节点|必带|关联派派/);
-      await boundary(modal);await shot('new-project');
+      await button('任务',page.locator(width<768?'.mobile-nav':'.rail')).click();
+      const title='核对交付内容';
+      await button('新建任务',page.locator('.tasks-top')).click();
+      await modal.locator("input").fill(title);
+      await boundary(modal);await shot('new-task');
       await button('创建',modal).click();
-      await drawer.locator('h2').getByText(title,{exact:true}).waitFor();
-      const code=await drawer.locator('.project-pill').innerText();
-      assert.match(code,/^P-\d+$/);
-      await button('资料',drawer).click();
-      assert.equal(await button('关联派派',drawer).count(),0);
-      await button('编辑',drawer).nth(1).click();
-      await modal.locator('textarea').fill('# 测试环境\n- 文件目录：/docs');
-      await button('保存',modal).click();
-      await drawer.locator('.shared-context').getByText('测试环境',{exact:true}).waitFor();
-      await boundary(drawer);await shot('project-drawer');
-      await button('关闭',drawer).click();
-      await button('新建项目组',page.locator('.projects-top')).click();
-      for(const name of [title,'PaiCo Web']) await modal.getByRole('checkbox',{name:new RegExp(name)}).check();
-      await button('创建',modal).click();
-      const child=drawer.locator('.project-child').filter({hasText:title});
-      await child.waitFor();await boundary(drawer);await shot('group-drawer');
-      await child.click();
-      await drawer.getByText(code,{exact:true}).waitFor();
-      await drawer.locator('.project-more').click();
-      await button('删除项目').click();
-      await button('删除',modal).click();
-      await drawer.waitFor({state:'hidden'});await shot('project-grid');
+      const task=page.locator(".structured-task").filter({hasText:title});
+      await task.waitFor();
+      assert.match(await task.locator(".task-code").innerText(),/^T-\d+$/);
+      await task.locator(".structured-task-link").click();
+      await boundary(page.locator(".task-detail"));await shot("task-detail");
       const stored=await page.evaluate(()=>JSON.parse(localStorage.getItem('skiff.preview.v2')));
       assert.equal(stored.bots.length,initial);assert.ok(stored.bots.some(b=>b.name==='开发派派'));
-      assert.ok(!stored.projects.some(p=>p.code===code));
+      assert.ok(stored.tasks.some(t=>t.title===title&&!t.bot_id&&t.status==="planned"));
       assert.equal(await page.evaluate(()=>document.documentElement.dataset.theme),theme);
-      assert.deepEqual(errors,[]);console.log(`PASS ${theme} ${width}×${height}; host admission/history/info, project code/context/merge/delete/group, zero console errors`);await context.close();
+      assert.deepEqual(errors,[]);console.log(`PASS ${theme} ${width}×${height}; host admission/history/info, independent task creation, zero console errors`);await context.close();
     }
   } finally { await browser.close(); }
 })().catch(e=>{console.error(e);process.exitCode=1;});

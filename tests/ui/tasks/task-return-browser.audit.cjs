@@ -37,13 +37,13 @@ async function verify(browser, width, height, theme) {
     await menu.selectOption("active");
     await shot("tasks");
     const first = find('[data-task-code="T-002"]');
-    for (const target of [first.locator(".task-project"), first.locator(".task-more")]) {
+    for (const target of [first.locator(".structured-task-link"), first.locator(".task-more")]) {
       assert.ok(await target.evaluate(el=>{
         const {width,height,x,y}=el.getBoundingClientRect();
         return width>=44 && height>=44 && el.contains(document.elementFromPoint(x+width/2,y+height/2));
       }));
     }
-    const scroll = find(".projects-scroll");
+    const scroll = find(".tasks-scroll");
     await scroll.evaluate(el=>{el.scrollTop = 64;});
     await first.locator(".structured-task-link").tap();
     for (const button of await find(".task-detail header .icon-button").all()) {
@@ -133,7 +133,7 @@ async function verify(browser, width, height, theme) {
         const key="skiff.preview.v2", state=JSON.parse(localStorage.getItem(key));
         const chat=state.sessions.find(s=>s.session_id==="session-workspace-stage2");
         chat.messages.push({message_id:"next",role:"user",status:"queued",created_at:chat.updated_at,content:"再整理一份核对清单。"});
-        for (const task of [...state.tasks,...state.projects.flatMap(p=>p.tasks||[])]) {
+        for (const task of state.tasks) {
           if (task.code==="T-002") task.title="核对跨设备共享文档的发布范围和回滚方案，保留完整的原始操作记录与版本说明";
         }
         localStorage.setItem(key,JSON.stringify(state));
@@ -143,8 +143,8 @@ async function verify(browser, width, height, theme) {
       await first.waitFor();
       assert.ok(await first.evaluate(el=>{
         const title=el.querySelector("strong").getBoundingClientRect();
-        const project=el.querySelector(".task-project").getBoundingClientRect();
-        return el.scrollWidth<=el.clientWidth && title.height===44 && title.bottom<=project.top && project.bottom<=el.getBoundingClientRect().bottom;
+        const code=el.querySelector(".task-code").getBoundingClientRect();
+        return el.scrollWidth<=el.clientWidth && title.height===44 && title.bottom<=code.top && code.bottom<=el.getBoundingClientRect().bottom;
       }));
       await shot("long");
       await first.locator(".structured-task-link").tap();

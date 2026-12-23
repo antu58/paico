@@ -437,7 +437,7 @@ func TestBotAvatarWritesAndSequentialAllocation(t *testing.T) {
 	exec(ctx, a.db, "INSERT INTO bots(host_node_id,user_id,id,name,avatar,avatar_file_id,avatar_filename) VALUES('fixture-host',$1,$2,'old','mascot:A1','','')", newUser, id())
 	seedTestHost(ctx, a.db, newUser)
 	exec(ctx, a.db, "INSERT INTO bots(host_node_id,user_id,id,name,avatar,avatar_file_id,avatar_filename,deleted_at) VALUES('fixture-host',$1,$2,'deleted','mascot:D1','','',now())", newUser, id())
-	if got := a.projectAvatar(ctx, a.db, newUser, "", ""); got != "mascot:product" {
+	if got := a.memberAvatar(ctx, a.db, newUser, ""); got != "mascot:product" {
 		t.Fatalf("alias and deleted allocation: %s", got)
 	}
 	row := platformObject(t, callPlatform(t, a, "POST", "/api/v1/bots", "create_bots", `{"host_node_id":"fixture-host","name":"Alias","avatar":"mascot:H1"}`, false, 201))

@@ -78,60 +78,42 @@ class Stage2TasksWorkspaceTest {
         assertTrue(workspaceActionErrorText(expiredFailure, true).contains("expired"))
     }
 
-    @Test fun projectNodeRelationAddEditClearValidationAndLiveAliasMerge() = runBlocking {
-        val preview = PreviewEndpoint(true)
-        val repo = Repository(preview, "preview@test")
-        val initial = repo.load()
-        val p1 = initial.projects.single { it.id == "p-1" }
-        assertEquals(1, p1.node_relations.size)
-        assertEquals("demo-mac", p1.node_relations.single().node_id)
-        assertEquals(p1.node_relations, repo.projectNodeRelations("p-1"))
+    @Test fun switchingAccountsDiscardsTasksAndDoesNotSendThePreviousCursor() = runBlocking {
+        val old = Workspace(account = Account("old", "a"), tasks = listOf(Task("old", title = "private")), cursor = "old")
+        val repo = Repository(object : Endpoint {
+            override suspend fun request(path: String, method: String, body: JsonObject?) = when (path) {
+                "/api/me" -> json("user_id" to "b", "subject" to "new")
+                "/api/v1/workspace?message_limit=48" -> json("cursor" to "new")
+                else -> error(path)
+            }
+        }, "test")
+        assertTrue(repo.load(old).tasks.isEmpty())
+        assertTrue(runCatching { mergeWorkspace(old, json("profile" to json("user_id" to "b"))) }.isFailure)
+    }
 
-        // Rename node -> project relation node_name reflects live alias
-        val mac = initial.nodes.single { it.node_id == "demo-mac" }
+    @Test fun activityAliasReflectsRename() = runBlocking {
+        val repo = Repository(PreviewEndpoint(true), "preview@test")
+        val mac = repo.load().nodes.single { it.node_id == "demo-mac" }
         repo.renameNode(mac, "Dev Mac")
-        assertEquals("Dev Mac", repo.projectNodeRelations("p-1").single { it.node_id == "demo-mac" }.node_name)
-
-        // Add purpose for another persistent node, edit, and clear with empty string
-        repo.saveProjectNodeRelation("p-1", "demo-linux", "  CI build runner  ")
-        val withLinux = repo.projectNodeRelations("p-1")
-        assertEquals("CI build runner", withLinux.single { it.node_id == "demo-linux" }.relation_description)
-        repo.saveProjectNodeRelation("p-1", "demo-linux", "")
-        assertEquals("", repo.projectNodeRelations("p-1").single { it.node_id == "demo-linux" }.relation_description)
-
-        // Validation: <=200 Unicode code points, single line, no control chars
-        assertTrue(validNodePurpose("😀".repeat(200)))
-        assertFalse(validNodePurpose("😀".repeat(201)))
-        assertFalse(validNodePurpose("line1\nline2"))
-        assertFalse(validNodePurpose("line1\u2028line2"))
-        assertEquals(400, (runCatching { repo.saveProjectNodeRelation("p-1", "demo-mac", "Bearer secret-token") }.exceptionOrNull() as ApiFailure).status)
-        assertEquals(404, (runCatching { repo.saveProjectNodeRelation("missing", "demo-mac", "note") }.exceptionOrNull() as ApiFailure).status)
-        // Deprecated POST/DELETE endpoints return 410
-        assertEquals(410, (runCatching { preview.request("/api/v1/projects/p-1/nodes", "POST", json("node_id" to "demo-mac")) }.exceptionOrNull() as ApiFailure).status)
-        assertEquals(410, (runCatching { preview.request("/api/v1/projects/p-1/nodes/demo-mac", "DELETE", null) }.exceptionOrNull() as ApiFailure).status)
-        assertTrue(projectNodeRelationErrorText(ApiFailure(400), false).contains("200"))
-        assertTrue(projectNodeRelationErrorText(ApiFailure(404), true).contains("no longer exists"))
+        val run = repo.load().tasks.single { it.code == "T-001" }.activities.single { it.node_id == mac.node_id }
+        assertEquals("Dev Mac", run.node_alias)
     }
 
     @Test fun structuredTasksActivitiesHistoryManualActionsAndDeltaSync() = runBlocking {
         val preview = PreviewEndpoint(true)
         val repo = Repository(preview, "preview@test")
         val initial = repo.load()
-        val p1 = initial.projects.single { it.id == "p-1" }
-        val p3 = initial.projects.single { it.id == "p-3" }
-        assertTrue(p1.hasStructuredTasks(initial))
-        // Same session hosts parallel tasks across two different projects
-        val releaseTask = p1.resolvedActiveTasks(initial).single { it.id == "task-preview-release" }
-        val apiTask = p3.resolvedActiveTasks(initial).single { it.id == "task-preview-api" }
+        val releaseTask = initial.tasks.single { it.id == "task-preview-release" }
+        val apiTask = initial.tasks.single { it.id == "task-preview-api" }
         assertEquals(releaseTask.session_id, apiTask.session_id)
         assertEquals(listOf("device_run", "collaboration"), releaseTask.activities.map { it.activity_type })
 
         // On-demand history query returns closed tasks
-        val allP1 = repo.projectTasks("p-1", "all")
-        assertTrue(allP1.tasks.any { it.id == "task-preview-history" && it.status == "done" })
+        val all = repo.tasks("all")
+        assertTrue(all.tasks.any { it.id == "task-preview-history" && it.status == "done" })
 
         // Edit task title & summary
-        val edited = repo.updateTask("task-preview-docs", "  Updated checklist  ", "  Synced final items  ")
+        val edited = repo.patchTask("task-preview-docs", "  Updated checklist  ", "  Synced final items  ").task
         assertEquals("Updated checklist", edited.title)
         assertEquals("Synced final items", edited.summary)
 
@@ -147,25 +129,23 @@ class Stage2TasksWorkspaceTest {
         assertTrue(canceled.hasActiveWorkers)
         val afterCancel = repo.load()
         assertEquals("running", afterCancel.workers.single { it.id == "w-stage2-run" }.status)
-        assertTrue(afterCancel.projects.single { it.id == "p-1" }.resolvedActiveTasks(afterCancel).none { it.id == "task-preview-release" })
-        assertTrue(repo.projectTasks("p-1", "all").tasks.any { it.id == "task-preview-release" && it.status == "canceled" })
+        assertTrue(afterCancel.tasks.none { it.id == "task-preview-release" })
+        assertTrue(repo.tasks("all").tasks.any { it.id == "task-preview-release" && it.status == "canceled" })
 
-        // Top-level projection fallback and legacy server compatibility
-        val topLevelOnly = Workspace(
-            projects = listOf(Project("p-top", "Top")),
-            tasks = listOf(ProjectTask("t1", "p-top", title = "Top task", status = "doing")),
-        )
-        assertTrue(topLevelOnly.projects.single().hasStructuredTasks(topLevelOnly))
-        assertEquals(listOf("t1"), topLevelOnly.projects.single().resolvedActiveTasks(topLevelOnly).map { it.id })
-
-        val legacyWorkspace = Workspace(projects = listOf(Project("p-legacy", "Legacy")))
-        assertFalse(legacyWorkspace.projects.single().hasStructuredTasks(legacyWorkspace))
+        val replacement = mergeWorkspace(initial, json("cursor" to "new", "tasks" to listOf(releaseTask)))
+        assertEquals(listOf(releaseTask), replacement.tasks)
+        assertEquals(replacement.tasks, mergeWorkspace(replacement, json("cursor" to "later")).tasks)
+        assertTrue(mergeWorkspace(replacement, json("cursor" to "last", "tasks" to emptyList<Task>())).tasks.isEmpty())
 
         // SSE events & delta domain query
         assertTrue(WorkspaceEvent("1", "task.updated", "t-1", json(), "task").invalidatesWorkspace())
-        assertTrue(WorkspaceEvent("1", "task.updated", "t-1", json(), "task").refreshesProjects())
-        assertTrue(WorkspaceEvent("2", "project.updated", "p-1", json(), "project").refreshesProjects())
-        assertFalse(WorkspaceEvent("3", "node.updated", "n-1", json(), "node").refreshesProjects())
+        fun domains(event: String) = WorkspaceEvent("1", event, "id", json()).workspaceDomains()
+        assertEquals(setOf("tasks"), domains("task.updated"))
+        assertEquals(setOf("tasks"), domains("item.updated"))
+        assertEquals(setOf("bots", "tasks"), domains("bot.updated"))
+        assertEquals(setOf("workers"), domains("worker.updated"))
+        assertEquals(setOf("collaborations"), domains("collaboration.updated"))
+        assertTrue(domains("node.updated").isEmpty())
 
         val calls = mutableListOf<String>()
         val deltaRepo = Repository(object : Endpoint {
@@ -173,21 +153,22 @@ class Stage2TasksWorkspaceTest {
                 calls += path
                 return when {
                     path == "/api/me" -> json("subject" to "sub", "user_id" to "u1")
-                    path.substringBefore('?') == "/api/v1/workspace" -> json("cursor" to "c1", "projects" to emptyList<Any>())
-                    path == "/api/v1/workspace/delta?since=c1&message_limit=48&domains=projects" -> json("cursor" to "c2",
-                        "tasks" to listOf(json("id" to "t-delta", "project_id" to "p-1", "title" to "Delta task", "status" to "doing")),
-                        "activities" to emptyList<Any>())
+                    path.substringBefore('?') == "/api/v1/workspace" -> json("cursor" to "c1", "tasks" to emptyList<Any>())
+                    path == "/api/v1/workspace/delta?since=c1&message_limit=48&domains=tasks" -> json("cursor" to "c2",
+                        "tasks" to listOf(json("id" to "t-delta", "title" to "Delta task", "status" to "doing")),
+                        "bots" to listOf(json("id" to "b", "kind" to "member")))
                     else -> error("Unexpected: $path")
                 }
             }
         }, "test@example.test")
         val base = deltaRepo.load()
-        val synced = deltaRepo.load(base, refreshProjects = true, refreshIdentity = false)
-        assertEquals(listOf("t-delta"), synced.tasks?.map { it.id })
-        assertTrue(calls.contains("/api/v1/workspace/delta?since=c1&message_limit=48&domains=projects"))
+        val synced = deltaRepo.load(base, forcedDomains = setOf("tasks"), refreshIdentity = false)
+        assertEquals(listOf("t-delta"), synced.tasks.map { it.id })
+        assertEquals("b", synced.bots.single().id)
+        assertTrue(calls.contains("/api/v1/workspace/delta?since=c1&message_limit=48&domains=tasks"))
 
-        assertTrue(projectTaskErrorText(ApiFailure(409), false).contains("已结项"))
-        assertTrue(projectTaskErrorText(ApiFailure(404), true).contains("no longer exists"))
-        assertTrue(projectTaskErrorText(ApiFailure(400), false).contains("标题和摘要"))
+        assertTrue(taskErrorText(ApiFailure(409), false).contains("已变化"))
+        assertTrue(taskErrorText(ApiFailure(404), true).contains("no longer exists"))
+        assertTrue(taskErrorText(ApiFailure(400), false).contains("标题和摘要"))
     }
 }

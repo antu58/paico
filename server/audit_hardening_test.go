@@ -115,9 +115,8 @@ func TestAuditRecommendedInstallConcurrencyAndPublicCatalogue(t *testing.T) {
 	if !found {
 		t.Fatal("workspace did not return immutable ID")
 	}
-	project, token := id(), id()+id()
-	exec(ctx, a.db, "INSERT INTO projects(user_id,id,name) VALUES($1,$2,'Shared')", user, project)
-	a.calls[token] = callContext{Actor: p, Bot: bot, Permission: "read_only", External: true, Project: project, Until: p.Expires}
+	token := id() + id()
+	a.calls[token] = callContext{Actor: p, Bot: bot, Permission: "read_only", External: true, Until: p.Expires}
 	tool := func(name string, status int) string {
 		r := httptest.NewRequest("POST", "/internal/tools/"+name, strings.NewReader("{}"))
 		r.Header.Set("Authorization", "Bearer "+token)

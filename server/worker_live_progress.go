@@ -109,8 +109,6 @@ func (n *nodeConn) readWorkerProgress(ctx context.Context, worker string) (*prot
 type workerProgressRow struct {
 	WorkerID        string                       `json:"worker_id"`
 	TaskID          *string                      `json:"task_id"`
-	ProjectID       *string                      `json:"project_id"`
-	ProjectCode     *string                      `json:"project_code"`
 	SessionID       *string                      `json:"session_id"`
 	NodeID          string                       `json:"node_id"`
 	NodeName        string                       `json:"node_name"`
@@ -135,15 +133,14 @@ const pendingWorkerDecision = `(d.user_id,d.session_id,d.task_id,d.task_epoch,d.
 func (a *app) workerProgressRow(ctx context.Context, call callContext, worker string) (row workerProgressRow) {
 	// Identical account and Pai ownership to list_workers (including the
 	// receiving Pai in an authorized collaboration turn).
-	err := a.db.QueryRowContext(ctx, `SELECT w.id,w.task_id,w.project_id,p.code,w.session_id,w.node_id,COALESCE(NULLIF(n.alias,''),n.name),w.engine,w.status,left(w.task,240),
+	err := a.db.QueryRowContext(ctx, `SELECT w.id,w.task_id,w.session_id,w.node_id,COALESCE(NULLIF(n.alias,''),n.name),w.engine,w.status,left(w.task,240),
 		w.log_summary,COALESCE((d.payload_json#>'{card,worker_decision}')-'worker_id','null'::jsonb),w.started_at,
 		greatest(0,floor(extract(epoch from (CASE WHEN w.status IN ('queued','running','waiting_user') THEN clock_timestamp() ELSE w.updated_at END)-w.created_at)))::bigint,
 		n.online,COALESCE(n.connection_id,'')
 		FROM workers w JOIN agent_nodes n ON (n.user_id,n.id)=(w.user_id,w.node_id)
-		LEFT JOIN projects p ON (p.user_id,p.id)=(w.user_id,w.project_id)
 		LEFT JOIN decisions d ON `+pendingWorkerDecision+`
 		WHERE w.user_id=$1 AND w.bot_id=$2 AND w.id=$3`, call.Actor.UserID, call.Bot, worker).
-		Scan(&row.WorkerID, &row.TaskID, &row.ProjectID, &row.ProjectCode, &row.SessionID, &row.NodeID, &row.NodeName, &row.Engine, &row.Status, &row.TaskSummary, &row.LogSummary, &row.PendingQuestion, &row.StartedAt, &row.ElapsedSeconds, &row.online, &row.generation)
+		Scan(&row.WorkerID, &row.TaskID, &row.SessionID, &row.NodeID, &row.NodeName, &row.Engine, &row.Status, &row.TaskSummary, &row.LogSummary, &row.PendingQuestion, &row.StartedAt, &row.ElapsedSeconds, &row.online, &row.generation)
 	require(!errors.Is(err, sql.ErrNoRows), 403, "task access denied")
 	must(err)
 	row.LiveSource = "database"

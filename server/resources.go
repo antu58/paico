@@ -5,8 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"net/http"
-	"os"
-	"path/filepath"
 	"strings"
 )
 
@@ -14,9 +12,6 @@ func (a *app) me(w http.ResponseWriter, r *http.Request) {
 	p := who(r)
 	jsonOut(w, 200, map[string]any{"subject": p.Subject, "user_id": p.UserID})
 }
-
-const projectNodeRelationProjection = `COALESCE((SELECT json_agg(json_build_object('project_id',pn.project_id,'node_id',pn.node_id,'node_name',coalesce(nullif(n.alias,''),n.name),'relation_description',pn.relation_description) ORDER BY pn.node_id) FROM project_nodes pn JOIN agent_nodes n ON (n.user_id,n.id)=(pn.user_id,pn.node_id) WHERE pn.user_id=x.user_id AND pn.project_id=x.id),'[]')`
-const projectSelect = `SELECT x.*,` + projectNodeRelationProjection + ` AS node_relations FROM projects x WHERE x.user_id=$1`
 
 const botColumns = `x.host_node_id,x.host_epoch,NULL AS chat,x.chat_engine,x.chat_model,x.chat_thinking,x.user_id,x.id,x.kind,x.role_type,x.name,x.persona,x.avatar,x.avatar_file_id,x.avatar_filename,
  x.last_node_id,x.deleted_at,x.last_engine,x.summary,x.deleting_at`
@@ -32,8 +27,6 @@ func (a *app) listQuery(r *http.Request, t, onlyID string) (string, []any) {
 	var query string
 	alias := "x"
 	switch t {
-	case "projects":
-		query = projectSelect
 	case "bots":
 		query = botSelect + " AND x.deleted_at IS NULL"
 	case "skills":
@@ -62,9 +55,6 @@ func (a *app) list(w http.ResponseWriter, r *http.Request, t string) {
 		jsonOut(w, 200, bots)
 		return
 	}
-	if t == "projects" {
-		rows = a.attachProjectTasks(r.Context(), a.db, who(r).UserID, rows, "", false)
-	}
 	jsonOut(w, 200, rows)
 }
 func (a *app) get(w http.ResponseWriter, r *http.Request, t string) {
@@ -74,13 +64,6 @@ func (a *app) get(w http.ResponseWriter, r *http.Request, t string) {
 	}
 	q, args := a.listQuery(r, t, safeID(r.PathValue("id")))
 	row := one(r.Context(), a.db, q, args...)
-	if t == "projects" {
-		var projects []json.RawMessage
-		must(json.Unmarshal(a.attachProjectTasks(r.Context(), a.db, who(r).UserID, mustJSON([]json.RawMessage{row}), "", false), &projects))
-		if len(projects) == 1 {
-			row = projects[0]
-		}
-	}
 	jsonOut(w, 200, row)
 }
 func (a *app) insertBot(ctx context.Context, t *sql.Tx, p actor, key string, i input, node string) {
@@ -91,7 +74,7 @@ func (a *app) insertBot(ctx context.Context, t *sql.Tx, p actor, key string, i i
 	lang := userLanguage(ctx, t, p.UserID)
 	roleType := i.def("role_type", inferRole(name+" "+persona))
 	if name == "" {
-		name = map[string]string{"developer": localized(lang, "开发派派", "Developer Pai"), "project_manager": localized(lang, "项目派派", "Project Pai"), "group_manager": localized(lang, "协调派派", "Coordinator Pai"), "design": localized(lang, "设计派派", "Design Pai"), "product": localized(lang, "产品派派", "Product Pai"), "qa": localized(lang, "测试派派", "QA Pai"), "ops": localized(lang, "运维派派", "Operations Pai"), "growth": localized(lang, "增长派派", "Growth Pai")}[roleType]
+		name = map[string]string{"developer": localized(lang, "开发派派", "Developer Pai"), "design": localized(lang, "设计派派", "Design Pai"), "product": localized(lang, "产品派派", "Product Pai"), "qa": localized(lang, "测试派派", "QA Pai"), "ops": localized(lang, "运维派派", "Operations Pai"), "growth": localized(lang, "增长派派", "Growth Pai")}[roleType]
 		if name == "" {
 			name = textPreview(strings.TrimSpace(persona), 16)
 		}
@@ -105,7 +88,7 @@ func (a *app) insertBot(ctx context.Context, t *sql.Tx, p actor, key string, i i
 	if _, supplied := i["avatar"]; supplied {
 		require(requestedAvatar != "", 400, "invalid avatar")
 	}
-	avatar := a.projectAvatar(ctx, t, p.UserID, "", requestedAvatar)
+	avatar := a.memberAvatar(ctx, t, p.UserID, requestedAvatar)
 	asset := a.paiAvatarAsset(avatar, false)
 	exec(ctx, t, `INSERT INTO bots(user_id,id,name,persona,role_type,avatar,avatar_file_id,avatar_filename,summary,host_node_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, p.UserID, key, name, persona, roleType, asset.ID, asset.FileID, asset.Filename, summary, node)
 	a.mountRecommended(ctx, t, p.UserID, key, roleType, name+" "+persona)
@@ -118,18 +101,7 @@ func (a *app) create(w http.ResponseWriter, r *http.Request, t string) {
 		return
 	}
 	key := id()
-	name := i.str("name")
-	switch t {
-	case "projects":
-		data := parseBootstrap(i)
-		if name != "" {
-			data.Name = name
-		}
-		tx(ctx, a.db, func(t *sql.Tx) { userLock(ctx, t, p.UserID); a.insertProject(ctx, t, p, key, data) })
-
-	case "skills":
-		a.createSkill(ctx, p, key, i)
-	}
+	a.createSkill(ctx, p, key, i)
 	q, args := a.listQuery(r, t, key)
 	row := one(ctx, a.db, q, args...)
 	jsonOut(w, 201, row)
@@ -146,12 +118,7 @@ func (a *app) update(w http.ResponseWriter, r *http.Request, t string) {
 		a.patchHost(w, r, p, key, i)
 		return
 	}
-	if t == "projects" {
-		tx(ctx, a.db, func(t *sql.Tx) { userLock(ctx, t, p.UserID); a.updateProjectEntity(ctx, t, p, key, false, i) })
-	} else if t == "skills" {
-		a.updateSkill(ctx, p, key, i)
-
-	}
+	a.updateSkill(ctx, p, key, i)
 	q, args := a.listQuery(r, t, key)
 	row := one(ctx, a.db, q, args...)
 	jsonOut(w, 200, row)
@@ -176,7 +143,7 @@ func (a *app) deleteMember(ctx context.Context, p actor, key string, op *asyncOp
 	const activeMemberTasks = `SELECT 1 FROM workers WHERE user_id=$1 AND bot_id=$2 AND status IN ` + collaborationActive + `
 		UNION ALL SELECT 1 FROM task_cards WHERE user_id=$1 AND (from_bot_id=$2 OR to_bot_id=$2) AND status IN ('pending','running')`
 	require(!exists(ctx, a.db, activeMemberTasks, p.UserID, key), 409, activeWorkersError)
-	require(!exists(ctx, a.db, "SELECT 1 FROM items WHERE user_id=$1 AND bot_id=$2 AND status IN "+taskActive, p.UserID, key), 409, activeProjectTaskError)
+	require(!exists(ctx, a.db, "SELECT 1 FROM items WHERE user_id=$1 AND bot_id=$2 AND status IN "+taskActive, p.UserID, key), 409, activeTaskError)
 	conn, release := a.attachmentDeletionConn(ctx, p.UserID)
 	defer release()
 	validate := func(q querier) {
@@ -187,7 +154,7 @@ func (a *app) deleteMember(ctx context.Context, p actor, key string, op *asyncOp
 		require(op != nil || !deleting, 409, deletionInProgress)
 		require(!exists(ctx, q, "SELECT 1 FROM bot_sessions WHERE user_id=$1 AND bot_id=$2 AND deleting_at IS NOT NULL", p.UserID, key), 409, deletionInProgress)
 		require(!exists(ctx, q, activeMemberTasks, p.UserID, key), 409, activeWorkersError)
-		require(!exists(ctx, q, "SELECT 1 FROM items WHERE user_id=$1 AND bot_id=$2 AND status IN "+taskActive, p.UserID, key), 409, activeProjectTaskError)
+		require(!exists(ctx, q, "SELECT 1 FROM items WHERE user_id=$1 AND bot_id=$2 AND status IN "+taskActive, p.UserID, key), 409, activeTaskError)
 	}
 	validate(conn)
 	a.deleteAttachmentFiles(ctx, conn, p.UserID, key, true)
@@ -212,50 +179,13 @@ func (a *app) remove(w http.ResponseWriter, r *http.Request, t string) {
 		a.removeSkill(w, r, key)
 		return
 	}
-	if t == "bots" {
-		if asyncRequested(r) {
-			a.acceptDeletion(w, r, "bot", key)
-			return
-		}
-		a.deleteMember(ctx, p, key, nil)
-		w.WriteHeader(204)
+	if asyncRequested(r) {
+		a.acceptDeletion(w, r, "bot", key)
 		return
 	}
-	tx(ctx, a.db, func(tx *sql.Tx) {
-		userLock(ctx, tx, p.UserID)
-		require(a.projectAccess(ctx, tx, p, key), 404, "project not found")
-		require(!exists(ctx, tx, "SELECT 1 FROM workers WHERE user_id=$1 AND project_id=$2 AND status IN ('queued','running','waiting_user')", p.UserID, key), 409, activeWorkersError)
-		require(!exists(ctx, tx, "SELECT 1 FROM items WHERE user_id=$1 AND project_id=$2 AND status IN "+taskActive, p.UserID, key), 409, activeProjectTaskError)
-		exec(ctx, tx, "UPDATE workers SET project_id=NULL WHERE user_id=$1 AND project_id=$2", p.UserID, key)
-		exec(ctx, tx, "UPDATE items SET project_id=NULL WHERE user_id=$1 AND project_id=$2", p.UserID, key)
-		changed(ctx, tx, "DELETE FROM projects WHERE user_id=$1 AND id=$2", p.UserID, key)
-	})
-	func() {
-		defer a.fileLocks.lock(p.UserID)()
-		must(os.RemoveAll(filepath.Join(a.root, p.UserID, "projects", key)))
-	}()
-
+	a.deleteMember(ctx, p, key, nil)
 	w.WriteHeader(204)
 }
-func (a *app) projectNodes(w http.ResponseWriter, r *http.Request) {
-	p, ctx, project := who(r), r.Context(), safeID(r.PathValue("id"))
-	require(a.projectAccess(ctx, a.db, p, project), 404, "project not found")
-	if r.Method == "GET" {
-		jsonOut(w, 200, many(ctx, a.db, projectNodeRelations+" ORDER BY pn.node_id", p.UserID, project))
-		return
-	}
-	a.requireOwner(r)
-	i := readInput(w, r)
-	scheduleFields(i, "relation_description")
-	description := a.deviceRelationDescription(i["relation_description"])
-	node := r.PathValue("nodeId")
-	tx(ctx, a.db, func(t *sql.Tx) {
-		userLock(ctx, t, p.UserID)
-		a.setProjectNodeRelation(ctx, t, p, project, node, description)
-	})
-	jsonOut(w, 200, one(ctx, a.db, projectNodeRelations+" AND pn.node_id=$3", p.UserID, project, node))
-}
-
 func (a *app) memory(w http.ResponseWriter, r *http.Request) {
 	a.requireOwner(r)
 	p, ctx, bot := who(r), r.Context(), safeID(r.PathValue("id"))

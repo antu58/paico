@@ -70,24 +70,14 @@ class AuditClosureTest {
         assertEquals("denied", repo.conversationMessages("s-5").first().card_status)
     }
 
-    @Test fun projectAndGroupWritesContainOnlyProjectData() = runBlocking {
+    @Test fun taskWritesContainOnlyTaskData() = runBlocking {
         val fixture = Fixture()
         val repo = Repository(fixture, "test")
-        val project = Project("", "Handbook", "Intro", context_note = "Shared")
-        val id = repo.saveProject(project)
-        val body = json("name" to "Handbook", "description" to "Intro", "context_note" to "Shared", "group_id" to null)
-        assertEquals(Call("/api/v1/projects", "POST", body), fixture.calls.last())
-        val group = repo.saveGroup(Group("", "Docs", project_ids = listOf(id)))
-        val fields = json("name" to "Docs", "description" to "", "context_note" to "")
-        assertEquals(Call("/api/v1/project-groups", "POST",
-            fields.deepCopy().apply { add("project_ids", gson.toJsonTree(listOf(id))) }), fixture.calls.last())
-        repo.saveGroup(repo.groupDetail(group).copy(context_note = "Notes"))
-        fields.addProperty("context_note", "Notes")
-        assertEquals(Call("/api/v1/project-groups/$group", "PATCH", fields), fixture.calls.last())
-        repo.saveProject(repo.projectDetail(id).copy(name = "Guide"))
-        body.addProperty("name", "Guide")
-        body.addProperty("group_id", group)
-        assertEquals(Call("/api/v1/projects/$id", "PATCH", body), fixture.calls.last())
+        val first = repo.createTask("Handbook", "Intro", requestId = "first")
+        assertEquals(Call("/api/v1/tasks", "POST", json("title" to "Handbook", "description" to "Intro",
+            "status" to "planned", "client_request_id" to "first")), fixture.calls.last())
+        repo.patchTask(first.id, title = "Guide", version = first.version)
+        assertEquals(Call("/api/v1/tasks/${first.id}", "PATCH", json("title" to "Guide", "expected_version" to first.version)), fixture.calls.last())
     }
 
     @Test fun routeConflictCanSelectAnotherDeviceWithoutPostingTaskAgain() = runBlocking {
@@ -127,7 +117,7 @@ class AuditClosureTest {
         repo.addBotSkill(saved.id, "skill-1")
         assertEquals(Call("/api/v1/bots/bot-1/skills", "POST", json("skill_id" to "skill-1")), fixture.calls.last())
         assertTrue(repo.load().skills.none { it.builtin })
-        val personal = repo.saveSkill(Skill("", "project-bootstrap", content = "# Personal"), null)
+        val personal = repo.saveSkill(Skill("", "sample-bootstrap", content = "# Personal"), null)
         val secretary = repo.load().secretary!!
         repo.addBotSkill(secretary.id, personal)
         assertTrue(personal in repo.load().secretary!!.skills)

@@ -76,7 +76,7 @@ func validateAvatarChoice(raw string, ella bool) string {
 func validAvatar(avatar string) bool {
 	return slices.Contains(canonicalAvatarIDs, avatar)
 }
-func (a *app) projectAvatar(ctx context.Context, q querier, user, project, requested string) string {
+func (a *app) memberAvatar(ctx context.Context, q querier, user, requested string) string {
 	if requested != "" {
 		return validateAvatarChoice(requested, false)
 	}

@@ -128,7 +128,7 @@ internal class HostSync(val account: HostAccount, private val now: () -> Long = 
             "notice.ready", "notice.closed", "notification.created", "notification.updated", "toast",
             "chat.stream.start", "chat.stream.delta", "chat.stream.snapshot", "chat.stream.end",
             "transfer.updated", "transfer.completed", "transfer.failed", "transfer.signal",
-            "attachment.updated", "schedule.updated", "connector.updated", "project.updated", "token_usage.updated", "cloud_storage.updated",
+            "attachment.updated", "schedule.updated", "connector.updated", "item.updated", "collaboration.updated", "token_usage.updated", "cloud_storage.updated",
             MEMORY_SAVE_EVENT_TYPE -> Unit
             else -> {
                 forceFull = true

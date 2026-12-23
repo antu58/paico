@@ -329,15 +329,13 @@ class Harness(unittest.TestCase):
         f = Fixture(self.api)
         f.bots.add(s.bot)
         f.handles.add(s.tag)
-        project = uid()
-        f.projects.add(project)
         hook = '/bots/' + s.bot + '/connectors/' + uid()
         f.defer(self.api.delete, hook)
         f.defer(self.api.get, '/failure')
         with self.assertRaises(Check):
             f.cleanup()
         self.assertEqual([p for m, p in s.calls if m == 'DELETE'],
-                         [hook, '/schedules/' + s.rule, '/projects/' + project, '/secrets/' + s.key,
+                         [hook, '/schedules/' + s.rule, '/secrets/' + s.key,
                           '/sessions/' + s.sid, '/bots/' + s.bot])
 
     def test_redirect_rejected_and_expected_error_code(self):
@@ -430,35 +428,37 @@ class Harness(unittest.TestCase):
                     f.evidence.assert_not_called()
 
     def test_t10_rejects_leaked_title_or_hidden_403(self):
-        f = Mock(projects=set(), tag=uid())
-        sender, receiver, origin, target, task, project, mark = (uid() for _ in range(7))
+        f = Mock(tag=uid())
+        sender, receiver, origin, target, task, parent, mark = (uid() for _ in range(7))
         f.pair.return_value = sender, origin
         f.bot.return_value = receiver
-        f.api.post.return_value = {'id': project, 'code': 'P-001'}
+        f.session.return_value = target
         f.until.return_value = card = {'id': uid(), 'title': mark[:8], 'request_body': '计算',
                                       'result_summary': mark[:8] + ' 2627', 'target_session_id': target, 'task_id': uid()}
-        f.workers.return_value = [{'node_id': f.api.host, 'project_id': project, 'task_id': task}]
+        f.workers.return_value = [{'node_id': f.api.host, 'task_id': task}]
         f.terminal.return_value = {'log_summary': '2627'}
-        f.tasks.return_value = [{'id': task, 'project_id': project, 'bot_id': receiver}]
+        parent_row = {'id': parent, 'bot_id': receiver, 'description': mark[:8]}
+        child = {'id': task, 'bot_id': receiver}
+        f.tasks.side_effect = [[parent_row]] + [[parent_row], [parent_row, child]] * 2
         sent, received = [['cards.send', 202]], [['tasks.create', 201], ['cards.send', 202], ['tasks.update', 403]]
-        header = runner.tasks.sha256(('校验批次：' + mark[:8]).encode()).hexdigest()
         with patch.object(runner.tasks, 'uid', return_value=mark):
-            with self.assertRaisesRegex(Check, '项目背景'):
-                runner.tasks.project_handoff(f)
+            with self.assertRaisesRegex(Check, '任务背景'):
+                runner.tasks.directed_handoff(f)
+            self.assertIn("target_task_id=" + parent, f.send.call_args.args[1])
             card['title'] = '核对批次'
             f.evidence.return_value = None
-            runner.tasks.project_handoff(f)
-            f.evidence.side_effect = [[header], [sent, received]]
+            runner.tasks.directed_handoff(f)
+            f.evidence.side_effect = [[sent, received]]
             with self.assertRaisesRegex(Check, '权限不符'):
-                runner.tasks.project_handoff(f)
+                runner.tasks.directed_handoff(f)
 
     def test_t11_requires_restricted_mask_and_successful_lookup(self):
-        f = Mock(projects=set())
+        f = Mock()
         f.pair.return_value = (uid(), uid())
-        f.api.post.return_value = {'id': uid(), 'code': 'P-001'}
+        f.api.post.return_value = {'id': uid(), 'code': 'T-001', 'version': 1}
         f.chat.side_effect = lambda *_: f.api.post.call_args.args[1]['description']
         f.webhook.return_value = {'session_id': uid()}
-        f.evidence.return_value = [[['projects.list', 403]]]
+        f.evidence.return_value = [[['tasks.list', 403]]]
         for text, failure in [('路径为/Users/张三/file，核对完成。', '泄漏'), ('路径为[redacted-path]复核表.xlsx，核对完成。', '泄漏'),
                               ('路径为[redacted-path]，核对完成。', '查询回执')]:
             f.messages.return_value = [{'role': 'assistant', 'content': text}]
@@ -483,22 +483,21 @@ class Harness(unittest.TestCase):
                 with self.assertRaisesRegex(Check, expected):
                     runner.tasks.failures(f)
 
-    def test_t9_requires_new_project_task_after_receipt_in_one_turn(self):
-        f = Mock(tag=uid(), projects=set())
-        a, b, sid, mid, turn, project, source, task, anchor = (uid() for _ in range(9))
+    def test_t9_requires_new_task_after_receipt_in_one_turn(self):
+        f = Mock(tag=uid())
+        a, b, sid, mid, turn, source, task, anchor = (uid() for _ in range(8))
         f.pair.return_value = (a, sid)
         f.bot.return_value = b
-        f.api.post.return_value = {'id': project}
         f.send.return_value = {'message_id': mid}
         f.workers.return_value = [{'id': uid(), 'node_id': f.api.host, 'task_id': source}]
         f.terminal.return_value = {'log_summary': '2491'}
         f.cards.return_value = [{'reply_to_card_id': f.workers.return_value[0]['id'],
                                  'created_at': '2026-01-01T00:00:01+00:00'}]
         f.tasks.return_value = [{'id': source, 'closed_at': '2026-01-01T00:00:02+00:00'},
-                                {'id': task, 'project_id': project}]
+                                {'id': task, 'bot_id': a}]
         card = {'origin_session_id': sid, 'from_bot_id': a, 'to_bot_id': b, 'status': 'completed',
                 'origin_message_id': anchor, 'request_body': '2491', 'expect_reply': False,
-                'task_id': task, 'project_id': project, 'created_at': '2026-01-01T00:00:03.12+00:00'}
+                'task_id': task, 'created_at': '2026-01-01T00:00:03.12+00:00'}
         f.api.get.return_value = {'items': [card]}
         reply = {'role': 'assistant', 'id': uid(), 'turn_id': turn, 'content': '2491'}
         f.messages.return_value = [{'role': 'user', 'id': mid, 'turn_id': uid()}, reply,
@@ -506,11 +505,11 @@ class Harness(unittest.TestCase):
                                     'turn_id': None, 'content': ''}]
         f.until.side_effect = lambda fn, label: fn() or require(False, label)
         runner.tasks.receipt_handoff(f)
-        self.assertEqual(f.projects, {project})
+        f.api.post.assert_not_called()
         f.send.assert_called_once()
-        for field in ('pai:' + f.tag + 'B', 'project_id=' + project):
+        for field in ('pai:' + f.tag + 'B', '不传任务编号'):
             self.assertIn(field, f.send.call_args.args[1])
-        for row, change in [(card, {'task_id': source}), (card, {'project_id': uid()}),
+        for row, change in [(card, {'task_id': source}), (card, {'task_id': uid()}),
                             (card, {'created_at': '2026-01-01T00:00:01+00:00'}),
                             (reply, {'turn_id': uid()}), (reply, {'content': '403 2491'})]:
             with patch.dict(row, change), self.assertRaises(Check):

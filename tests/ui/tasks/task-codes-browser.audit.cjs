@@ -22,26 +22,18 @@ async function audit(browser, width, height, theme, lang) {
     },{theme,lang});
     const button=(scope,name)=>scope.getByRole("button",{name,exact:true});
     const shot=async name=>{
-      const clipped=await page.locator(".task-code, .task-toolbar, .projects-top, .structured-task-head").evaluateAll(nodes=>nodes.filter(el=>el.scrollWidth>el.clientWidth+1).map(el=>el.className));
+      const clipped=await page.locator(".task-code, .task-toolbar, .tasks-top, .macro-row").evaluateAll(nodes=>nodes.filter(el=>el.scrollWidth>el.clientWidth+1).map(el=>el.className));
       assert.deepEqual(clipped,[],prefix);
       await page.screenshot({path:join(out,`${prefix}-${name}.png`),animations:"disabled"});
     };
     await page.goto(url);
     await page.locator(`html[data-theme=${theme}] [data-auth-state=signed-in]`).waitFor();
-    if(width<768) await button(page.locator(".mobile-nav"),zh?"我的":"Me").click();
-    await button(page.locator(width<768?".profile-page":".rail"),zh?"项目":"Projects").click();
-    const drawer=page.locator(".project-drawer"), global=page.locator(".workspace-tasks");
+    await button(page.locator(width<768?".mobile-nav":".rail"),zh?"任务":"Tasks").click();
+    const drawer=page.locator("dialog.drawer-wide .task-detail"), global=page.locator(".workspace-tasks");
     const card=(scope,n)=>scope.locator(`[data-task-code="T-00${n}"]`);
     const start=zh?"开始执行":"Start task", cancel=zh?"取消任务":"Cancel task";
-    assert.equal(await page.locator(".projects-grid .task-code").count(),0);
-    await button(page.locator(".projects-grid"),"PaiCo Web").click();
-    await card(drawer,6).scrollIntoViewIfNeeded();
-    await shot("project");
-    await card(drawer,6).locator(".task-more").click();
+    await card(global,6).locator(".task-more").click();
     await button(page.locator(".task-action-menu"),start).click();
-    await drawer.locator('[data-task-code="T-006"][data-status="doing"]').waitFor();
-    await button(drawer,zh?"关闭":"Close").click();
-    await button(page.locator(width<768?".mobile-nav":".rail"),zh?"任务":"Tasks").click();
     await global.locator('[data-task-code="T-006"][data-status="doing"]').waitFor();
     await shot("open");
     const filter = async (key,label) => {
@@ -62,7 +54,7 @@ async function audit(browser, width, height, theme, lang) {
     await button(menu,cancel).click();
     await button(page.locator("dialog.modal[open]"),cancel).click();
     await card(global,7).waitFor({state:"hidden"});
-    await page.waitForFunction(()=>JSON.parse(localStorage.getItem("skiff.preview.v2"))?.closed_project_tasks.some(t=>t.code==="T-007"&&t.status==="canceled"));
+    await page.waitForFunction(()=>JSON.parse(localStorage.getItem("skiff.preview.v2"))?.task_history.some(t=>t.code==="T-007"&&t.status==="canceled"));
     await filter("canceled",zh?"已取消":"Canceled");
     await card(global,7).waitFor();
     await shot("history");
@@ -70,12 +62,21 @@ async function audit(browser, width, height, theme, lang) {
     const dialog=page.getByRole("dialog",{name:zh?"全局搜索":"Global search",exact:true});
     await dialog.getByRole("combobox",{name:zh?"搜索工作台":"Search workspace"}).fill("t-007");
     await dialog.locator("[data-search-hit]").filter({hasText:"T-007"}).first().click();
-    await drawer.locator('[data-task-code="T-007"][data-status="canceled"]').waitFor();
-    await button(drawer,zh?"新建任务":"New task").click();
+    await drawer.waitFor();
+    assert.equal(await drawer.getAttribute("data-status"),"canceled");
+    assert.equal(await drawer.locator(".task-code").innerText(),"T-007");
+    await shot("history-detail");
+    await button(drawer,zh?"关闭":"Close").click();
+    await dialog.waitFor();
+    assert.equal(await dialog.getByRole("combobox").inputValue(),"t-007");
+    await page.keyboard.press("Escape");
+    await search.clear();
+    await filter("active",zh?"未完成":"Open");
+    await button(page.locator(".tasks-top"),zh?"新建任务":"New task").click();
     const modal=page.locator("dialog.modal[open]");
     await modal.locator("input").fill(zh?"检查历史记录":"Review history");
     await button(modal,zh?"创建":"Create").click();
-    await drawer.locator('[data-task-code="T-011"][data-status="planned"]').waitFor();
+    await global.locator('[data-task-code="T-011"][data-status="planned"]').waitFor();
     assert.deepEqual(errors,[]);
     console.log("PASS",prefix);
   } finally { await context.close(); }

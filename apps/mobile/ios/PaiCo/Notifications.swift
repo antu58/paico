@@ -218,8 +218,9 @@ struct WorkspaceEvent: Decodable, Equatable {
         payload = try Payload(from: c.superDecoder(forKey: .payload), event: type)
     }
 
-    var refreshesProjects: Bool {
-        resource_type == "project" || resource_type == "task" || ["worker.updated", "project.updated", "task.updated", "question.updated"].contains(type)
+    var refreshesTasks: Bool {
+        ["task", "item", "bot"].contains(resource_type) || type.hasPrefix("bot.") ||
+            ["task.updated", "item.updated", "question.updated"].contains(type)
     }
     var refreshesProfile: Bool {
         resource_type == "profile" || type == "profile.updated"
@@ -525,11 +526,18 @@ struct NotificationStream {
 struct NotificationBell: View {
     @EnvironmentObject private var p: Preferences
     @EnvironmentObject private var state: AppState
-    var railStyle: Bool = false
+    enum Placement { case toolbar, header, rail }
+    var placement: Placement = .toolbar
 
     var body: some View {
         Button { state.showsNotificationCenter = true } label: {
-            if railStyle {
+            let bell = Image(systemName: state.hasPendingNotifications ? "bell.badge" : "bell")
+            switch placement {
+            case .toolbar:
+                bell
+            case .header:
+                bell.frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+            case .rail:
                 NavigationIcon.notifications.image(size: 20)
                     .foregroundStyle(SkiffTheme.muted)
                     .overlay(alignment: .topTrailing) {
@@ -539,8 +547,6 @@ struct NotificationBell: View {
                     }
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
-            } else {
-                Image(systemName: state.hasPendingNotifications ? "bell.badge" : "bell")
             }
         }
         .accessibilityLabel(p.text("通知中心", "Notifications"))

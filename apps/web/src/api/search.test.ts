@@ -26,46 +26,50 @@ describe("workspace search contract", () => {
     ]) expect(highlightParts("😀飞书",ranges)).toEqual([{text:"😀飞书",marked:false}]);
   });
   it("uses server-compatible AND, phrase/title ranking, and all-group counts/limits", () => {
-    const state = previewSeed();
+    const state = previewStage2("zh");
     const result = previewSearch(state,{q:"飞书 rElEaSe"});
     expect(result.messages.map(m=>m.message_id)).toEqual(["session-search-recent-user","session-search-history-user","session-search-closed-user"]);
     expect(result.sessions.map(s=>s.session_id)).toEqual(["session-search-history","session-search-closed"]);
-    expect(result.projects.map(p=>p.code)).toEqual(["PG-001","P-001"]);
-    expect(result.projects.every(p=>p.matched_field==="context_note")).toBe(true);
+    expect(result.tasks.map(p=>p.code)).toEqual(["T-005","T-001"]);
+    expect(result.tasks.every(p=>p.matched_field==="description")).toBe(true);
     expect(result.messages[0].highlights).toEqual([{start:1,end:3},{start:4,end:11}]);
     const limited = previewSearch(state,{q:"飞书 release",limit:1});
-    expect(limited.counts).toEqual({messages:3,sessions:2,projects:2});
-    expect(limited.has_more).toEqual({messages:true,sessions:true,projects:true});
+    expect(limited.counts).toEqual({messages:3,sessions:2,tasks:2});
+    expect(limited.has_more).toEqual({messages:true,sessions:true,tasks:true});
     expect(limited.messages).toHaveLength(1);
     const scoped = previewSearch(state,{q:"飞书 release",scope:"sessions"});
-    expect(scoped.counts).toEqual({messages:0,sessions:2,projects:0});
+    expect(scoped.counts).toEqual({messages:0,sessions:2,tasks:0});
     expect(scoped.messages).toEqual([]);
-    expect(previewSearch(state,{q:"release 不存在"}).counts).toEqual({messages:0,sessions:0,projects:0});
+    expect(previewSearch(state,{q:"release 不存在"}).counts).toEqual({messages:0,sessions:0,tasks:0});
   });
-  it("filters historical, closed and manual chats by member/channel without filtering projects by channel", () => {
-    const state=previewSeed();
+  it("filters historical, closed and manual chats by member/channel without filtering tasks by channel", () => {
+    const state=previewStage2("zh");
     const r=previewSearch(state,{q:"飞书 release",bot_id:"bot-orange",connector_kind:"feishu"});
     expect(r.messages[0]).toMatchObject({session_id:"session-search-closed",connector_kind:"feishu"});
     expect(r.messages[0].closed_at).not.toBeNull();
-    expect(r.projects).toEqual([]);
+    expect(r.tasks).toHaveLength(2);
     expect(previewSearch(state,{q:"飞书 release",bot_id:"bot-research",connector_kind:"manual"}).messages).toHaveLength(2);
-    expect(previewSearch(state,{q:"飞书 release",connector_kind:"wechat"}).counts).toEqual({messages:0,sessions:0,projects:2});
+    expect(previewSearch(state,{q:"飞书 release",connector_kind:"wechat"}).counts).toEqual({messages:0,sessions:0,tasks:2});
     state.bots.find(b=>b.bot_id==="bot-orange")!.deleting_at=new Date().toISOString();
-    expect(previewSearch(state,{q:"飞书 release",bot_id:"bot-orange"}).counts).toEqual({messages:0,sessions:0,projects:0});
+    expect(previewSearch(state,{q:"飞书 release",bot_id:"bot-orange"}).counts).toEqual({messages:0,sessions:0,tasks:0});
   });
-  it("filters projects and their groups by task owner, including after moving a task", () => {
+  it("matches across task fields, including owner filters and exact historical codes", () => {
     const state=previewStage2("zh");
-    const task=state.tasks![0];
-    task.project_id="project-notes";
+    const task=state.tasks[0];
     task.bot_id="bot-research";
-    state.projects.find(p=>p.code==="P-001")!.group_id="group-search";
-    state.groups[0].project_ids=["project-notes"];
-    const both=previewSearch(state,{q:"P-001 飞书",bot_id:"bot-research",scope:"projects"});
-    expect(both.projects[0]).toMatchObject({code:"P-001",matched_field:"code",snippet:"P-001",highlights:[{start:0,end:5}]});
-    const search=()=>previewSearch(state,{q:"飞书 release",bot_id:"bot-research",scope:"projects"}).projects.map(p=>p.code);
-    expect(search()).toEqual(["PG-001","P-001"]);
-    task.project_id="project-web";
-    expect(search()).toEqual([]);
+    const both=previewSearch(state,{q:"T-001 飞书",bot_id:"bot-research",scope:"tasks"});
+    expect(both.tasks).toMatchObject([{code:"T-001",matched_field:"code",snippet:"T-001",highlights:[{start:0,end:5}]}]);
+    task.bot_id="bot-orange";
+    expect(previewSearch(state,{q:"T-001 飞书",bot_id:"bot-research"}).tasks).toEqual([]);
+    const done=state.task_history![0];
+    const canceled={...done,id:"canceled",status:"canceled" as const,code:"T-12345678901234567890"};
+    state.task_history!.push(canceled);
+    task.title=canceled.code+" and "+done.code;
+    for (const row of [done,canceled]) {
+      expect(previewSearch(state,{q:row.code.toLowerCase()}).tasks).toMatchObject([{id:row.id,status:row.status,matched_field:"code"}]);
+    }
+    expect(previewSearch(state,{q:"T-5"}).tasks).toEqual([]);
+    expect(previewSearch(state,{q:"T-0005"}).tasks).toEqual([]);
   });
   it("keeps excerpts bounded, merges overlapping ranges, and treats symbols and redactions literally", () => {
     const s=previewSnippet("a".repeat(80)+"😀飞书12小时"+"b".repeat(200),["飞书","书12","12小时"]);

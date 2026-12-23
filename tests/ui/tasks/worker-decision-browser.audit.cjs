@@ -70,11 +70,16 @@ async function run() {
         await screenshot("settings");
         await page.keyboard.press("Escape");
       }
+      await page.evaluate(async()=>{
+        const {api}=await import("/src/api/index.ts");
+        const {fixtureHosts}=await import("/src/hostFixture.ts");
+        api.hosts=fixtureHosts(JSON.parse(localStorage.getItem("skiff.preview.v2")));
+      });
       await nav(t("设备","Devices"));
       await page.locator(".context-sidebar:visible .device-node-card").filter({hasText:t("研发 Mac","Dev Mac")}).click();
       const sections=page.locator(".detail-inner .section-heading h3");
-      assert.deepEqual(await sections.allTextContents(),[t("设备信息","Device Info"),t("智能体","Agents"),t("第三方工具","Third-Party Tools")]);
-      assert.equal(await page.locator(".work-directory-list").count(),0);
+      assert.deepEqual(await sections.allTextContents(),[t("设备信息","Device Info"),t("工作文件夹","Working folders"),t("智能体","Agents"),t("第三方工具","Third-Party Tools")]);
+      assert.deepEqual(await page.locator(".working-folder strong").allInnerTexts(),["Projects","Research"]);
       assert.equal(await page.getByRole("button",{name:t("在设置中管理","Manage in Settings")}).count(),0);
       await checkBounds(page.locator(".detail-inner"));
       await screenshot("node");

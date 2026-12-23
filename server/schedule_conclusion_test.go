@@ -99,11 +99,11 @@ func Test653ScheduleCommitFences(t *testing.T) {
 			case "owner":
 				change("done")
 			case "other-turn":
-				f.tool(owner, "update_project_task", map[string]any{"task_id": j.Task, "status": "done"}, 200)
+				f.tool(owner, "update_task", map[string]any{"task_id": j.Task, "status": "done"}, 200)
 			case "canceled":
-				f.tool(f.sender, "update_project_task", map[string]any{"task_id": j.Task, "status": "canceled"}, 200)
+				f.tool(f.sender, "update_task", map[string]any{"task_id": j.Task, "status": "canceled"}, 200)
 			default:
-				f.tool(f.sender, "update_project_task", map[string]any{"task_id": j.Task, "status": "done"}, 200)
+				f.tool(f.sender, "update_task", map[string]any{"task_id": j.Task, "status": "done"}, 200)
 				c := f.a.calls[f.sender]
 				switch mode {
 				case "epoch":

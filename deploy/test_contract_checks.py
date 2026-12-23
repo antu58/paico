@@ -7,6 +7,8 @@ class HostContractTest(unittest.TestCase):
     def test_no_legacy_routes_or_memory_writer(self):
         for method, path in (
             ("POST", "/internal/tools/dispatch_worker"),
+            ("GET", "/api/v1/projects/{id}/active-tasks"),
+            ("PATCH", "/api/v1/project-groups/{id}"),
             ("GET", "/api/v1/cloud/agents"),
             ("GET", "/api/v1/admin/cloud-providers"),
             ("GET", "/api/v1/me/token-usage"),

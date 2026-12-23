@@ -146,7 +146,7 @@ func TestAsyncDeviceReport(t *testing.T) {
 			page(f.cap(f.p, f.bots[0], other, turn), meta.Task, 0, 404)
 			// Explicit handoff only: the other Pai cannot borrow another
 			// session's access, and loses the read when this claim ends.
-			f.send(token, f.bots[1], map[string]any{"project_code": "", "attachments": []string{meta.ID}, "expect_reply": false}, 202)
+			f.send(token, f.bots[1], map[string]any{"attachments": []string{meta.ID}, "expect_reply": false}, 202)
 			receiving, reader := f.claim()
 			page(reader, meta.Task, 0, 200)
 			page(reader, "T-9999999", 0, 404)
@@ -199,7 +199,7 @@ func TestAsyncDeviceReport(t *testing.T) {
 func TestReportRedactionMarkers(t *testing.T) {
 	f := newCollaborationFixture(t)
 	a, ctx, user := f.a, f.ctx, f.p.UserID
-	task := f.tool(f.sender, "create_project_task", map[string]any{"title": "Report markers"}, 201)["id"].(string)
+	task := f.tool(f.sender, "create_task", map[string]any{"title": "Report markers"}, 201)["id"].(string)
 	generation := id()
 	exec(ctx, a.db, "UPDATE agent_nodes SET connection_id=$2 WHERE user_id=$1 AND id='desk'", user, generation)
 	const mask = "[REDACTED_SECRET:e2e-demo-token]"
@@ -245,7 +245,7 @@ func TestReportRedactionMarkers(t *testing.T) {
 func TestReportFencingAndReservation(t *testing.T) {
 	f := newCollaborationFixture(t)
 	a, ctx, user := f.a, f.ctx, f.p.UserID
-	task := f.tool(f.sender, "create_project_task", map[string]any{"title": "Report checks"}, 201)["id"].(string)
+	task := f.tool(f.sender, "create_task", map[string]any{"title": "Report checks"}, 201)["id"].(string)
 	worker := f.workerOnTask(f.origin, f.bots[0], "desk", "running", task)
 	generation := id()
 	exec(ctx, a.db, "UPDATE agent_nodes SET connection_id=$2 WHERE user_id=$1 AND id='desk'", user, generation)

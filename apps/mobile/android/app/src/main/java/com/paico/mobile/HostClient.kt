@@ -27,7 +27,7 @@ internal class HostClient(val sync: HostSync, val endpoint: Endpoint, val extens
         private set
 
     suspend fun load(identity: Account, old: Workspace?, nodes: Boolean, profile: Boolean,
-                     projects: Boolean, sessions: Set<String>): Workspace {
+                     forcedDomains: Set<String>, sessions: Set<String>): Workspace {
         require(identity.user_id == sync.account.userId)
         if (sync.baseline?.cursor != old?.cursor) sync.resync()
         refreshing = true
@@ -35,10 +35,10 @@ internal class HostClient(val sync: HostSync, val endpoint: Endpoint, val extens
             while (true) {
                 val ticket = sync.begin(workspace = true, force = nodes) ?: throw IOException()
                 val delta = ticket.cursor != null
-                val domains = buildList {
+                val domains = buildSet {
                     if (ticket.force) addAll(listOf("onboarding", "nodes", "bots"))
                     if (profile) add("profile")
-                    if (projects) add("projects")
+                    addAll(forcedDomains)
                 }
                 val path = if (!delta) ticket.path else buildString {
                     append("/api/v1/workspace/delta?since=").append(enc(ticket.cursor!!)).append("&message_limit=30")
@@ -55,8 +55,11 @@ internal class HostClient(val sync: HostSync, val endpoint: Endpoint, val extens
                     }
                     throw e
                 }
+                val base = if (delta) requireNotNull(old).copy(account = identity)
+                    else Workspace(account = identity, sessions = old?.sessions.orEmpty(), tasks = old?.tasks.orEmpty())
+                val decoded = runCatching { mergeWorkspace(base, reply, full = !delta) }
                 val before = sync.baseline?.onboarding?.stage
-                when (sync.finish(ticket, reply)) {
+                when (sync.finish(ticket, reply.takeIf { decoded.isSuccess })) {
                     HostResult.Resync -> continue
                     HostResult.Stale -> throw StaleHostRead()
                     HostResult.Failed -> {
@@ -64,15 +67,13 @@ internal class HostClient(val sync: HostSync, val endpoint: Endpoint, val extens
                         failed = true
                         if (old != null) return old.copy(canvasEnabled = false)
                         val empty = Workspace(account = identity)
-                        val history = runCatching { mergeWorkspace(empty, reply, full = true) }.getOrDefault(empty)
+                        val history = decoded.getOrDefault(empty)
                         return history.copy(canvasEnabled = false, cursor = null, defaultUploadNodeId = "", nodes = emptyList())
                     }
                     HostResult.Applied -> Unit
                 }
                 val snapshot = requireNotNull(sync.baseline)
-                val base = if (delta) requireNotNull(old).copy(account = identity)
-                    else Workspace(account = identity, sessions = old?.sessions.orEmpty())
-                val merged = mergeWorkspace(base, reply, full = !delta)
+                val merged = decoded.getOrThrow()
                 if (before != null && before != HostStage.complete && snapshot.onboarding.stage == HostStage.complete) {
                     firstAvatar = ""
                     welcome = true

@@ -6,7 +6,7 @@ export function canvasSpec(message:Message):Spec|undefined {
   const card=message.resource_card;
   if (message.role!=="assistant" || message.status!=="sent" || message.interrupted ||
       message.task_card || message.secret_export_card || message.question_card || message.card_status ||
-      message.engine_switch || message.created_project_id || message.created_group_id || message.reply_kind==="question" ||
+      message.engine_switch || message.reply_kind==="question" ||
       message.execution_route || message.source || (message.attachment_count??0)!==0 || message.attachments?.length || message.local_files?.length ||
       card?.kind!=="artifact" || card.id!==message.message_id) return;
   const last=card.versions.at(-1);

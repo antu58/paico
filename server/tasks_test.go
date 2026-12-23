@@ -19,34 +19,53 @@ import (
 	"github.com/antu58/paico/server/notification"
 )
 
-func TestDurableProjectTaskLifecycle(t *testing.T) {
+func TestRetiredTaskFiltersRejected(t *testing.T) {
+	f := newAgentProbeFixture(t)
+	for _, c := range []struct{ path, op, body string }{
+		{"/tasks?project_id=x", "listTasks", ""},
+		{"/collaborations?project_code=P-001", "listCollaborations", ""},
+		{"/bots/" + id() + "/execution-route?project_id=x", "resolveExecutionRoute", ""},
+		{"/bots/" + id() + "/workers", "dispatchWorker", `{"task":"test","project_id":"x"}`},
+		{"/tasks", "createTask", `{"title":"test","project_id":"x"}`},
+		{"/search?q=test&scope=projects", "searchWorkspace", ""},
+	} {
+		method := "GET"
+		if c.body != "" {
+			method = "POST"
+		}
+		if w := f.call(f.p.Subject, method, c.path, c.op, c.body); w.Code != 400 {
+			t.Errorf("%s: got %d", c.path, w.Code)
+		}
+	}
+}
+
+func TestDurableTaskLifecycle(t *testing.T) {
 	a := platformTestApp(t)
 	p, bot := reauditOwner(t, a)
 	ctx := context.Background()
 	f := collaborationFixture{t: t, a: a, p: p, ctx: ctx}
-	projectA, projectB, otherBot := id(), id(), id()
-	exec(ctx, a.db, `INSERT INTO projects(user_id,id,name) VALUES($1,$2,'First'),($1,$3,'Second')`, p.UserID, projectA, projectB)
+	otherBot := id()
 	seedTestHost(ctx, a.db, p.UserID)
 	exec(ctx, a.db, `INSERT INTO bots(host_node_id,user_id,id,name,avatar_file_id,avatar_filename) VALUES('fixture-host',$1,$2,'Peer','seed','seed.webp')`, p.UserID, otherBot)
-	session, turn := a.createChatSession(ctx, a.db, p, bot, "Parallel projects"), id()
+	session, turn := a.createChatSession(ctx, a.db, p, bot, "Parallel tasks"), id()
 	exec(ctx, a.db, "UPDATE bot_sessions SET status='running',active_turn_id=$2 WHERE id=$1", session, turn)
 	token := f.cap(p, bot, session, turn)
 	deviceTurnInput(ctx, a.db, session, turn, id())
-	create := func(code, title string) string {
-		result := f.tool(token, "create_project_task", map[string]any{"project_code": code, "title": title, "description": "goal"}, 201)
+	create := func(title string) string {
+		result := f.tool(token, "create_task", map[string]any{"title": title, "description": "goal"}, 201)
 		if result["session_id"] != session || result["bot_id"] != bot || result["status"] != "doing" {
 			t.Fatal(result)
 		}
 		return result["id"].(string)
 	}
-	taskA, taskB := create("P-001", "A"), create("P-002", "B")
+	taskA, taskB := create("A"), create("B")
 	connect, disconnect := reauditSocket(t, a, p, "codex")
 	ws := connect("task-device")
 	defer disconnect(ws, "task-device")
 	f.fact("SELECT FROM node_agents WHERE user_id=$1 AND node_id='task-device' AND engine='codex' AND enabled AND ready", p.UserID)
 	exec(ctx, a.db, "UPDATE agent_nodes SET default_worker_engine='codex' WHERE user_id=$1 AND id='task-device'", p.UserID)
 	dispatch := func(code, task string) string {
-		args := map[string]any{"project_code": code, "node_id": "task-device", "task": "execute " + code}
+		args := map[string]any{"node_id": "task-device", "task": "execute " + code}
 		if task != "" {
 			args["task_id"] = task
 		}
@@ -58,16 +77,16 @@ func TestDurableProjectTaskLifecycle(t *testing.T) {
 		}
 		return worker
 	}
-	workerA, workerB := dispatch("P-001", taskA), dispatch("P-002", taskB)
-	f.fact("SELECT 1 FROM workers WHERE user_id=$1 AND id=$2 AND task_id=$3 AND project_id=$4", p.UserID, workerA, taskA, projectA)
-	f.fact("SELECT 1 FROM workers WHERE user_id=$1 AND id=$2 AND task_id=$3 AND project_id=$4", p.UserID, workerB, taskB, projectB)
-	for _, pair := range [][2]string{{"P-001", taskA}, {"P-002", taskB}} {
-		f.send(token, otherBot, map[string]any{"project_code": pair[0], "task_id": pair[1]}, 202)
+	workerA, workerB := dispatch("T-001", taskA), dispatch("T-002", taskB)
+	f.fact("SELECT 1 FROM workers WHERE user_id=$1 AND id=$2 AND task_id=$3", p.UserID, workerA, taskA)
+	f.fact("SELECT 1 FROM workers WHERE user_id=$1 AND id=$2 AND task_id=$3", p.UserID, workerB, taskB)
+	for _, task := range []string{taskA, taskB} {
+		f.send(token, otherBot, map[string]any{"task_id": task}, 202)
 	}
 	list := func(code string) map[string]any {
-		return f.tool(token, "list_project_tasks", map[string]any{"project_code": code}, 200)
+		return f.tool(token, "list_tasks", map[string]any{"task_code": code}, 200)
 	}
-	for _, pair := range [][3]string{{"P-001", taskA, workerA}, {"P-002", taskB, workerB}} {
+	for _, pair := range [][3]string{{"T-001", taskA, workerA}, {"T-002", taskB, workerB}} {
 		res := list(pair[0])
 		tasks := res["tasks"].([]any)
 		if len(tasks) != 1 {
@@ -88,12 +107,12 @@ func TestDurableProjectTaskLifecycle(t *testing.T) {
 	}
 	// Session-level attention must not be projected onto both concurrent
 	// tasks. An explicit task-level status identifies the one awaiting help.
-	f.tool(token, "update_project_task", map[string]any{"task_id": taskA, "status": "needs-you", "summary": "awaiting decision"}, 200)
+	f.tool(token, "update_task", map[string]any{"task_id": taskA, "status": "needs-you", "summary": "awaiting decision"}, 200)
 	exec(ctx, a.db, "UPDATE bot_sessions SET needs_you=true WHERE id=$1", session)
 	for _, pair := range []struct {
 		code string
 		want bool
-	}{{"P-001", true}, {"P-002", false}} {
+	}{{"T-001", true}, {"T-002", false}} {
 		found := false
 		for _, activity := range list(pair.code)["tasks"].([]any)[0].(map[string]any)["activities"].([]any) {
 			found = found || activity.(map[string]any)["activity_type"] == "needs_you"
@@ -102,7 +121,7 @@ func TestDurableProjectTaskLifecycle(t *testing.T) {
 			t.Fatalf("attention leaked between tasks: %s %v", pair.code, found)
 		}
 	}
-	f.tool(token, "update_project_task", map[string]any{"task_id": taskA, "status": "doing", "summary": "decision handled"}, 409)
+	f.tool(token, "update_task", map[string]any{"task_id": taskA, "status": "doing", "summary": "decision handled"}, 409)
 	var question string
 	must(a.db.QueryRow("SELECT id FROM decisions WHERE task_id=$1 AND kind='task-question' AND status='pending'", taskA).Scan(&question))
 	foregroundTestAPI{t, a, p, bot, session}.replyTo(question, id(), "continue", 202)
@@ -116,7 +135,7 @@ func TestDurableProjectTaskLifecycle(t *testing.T) {
 	peerSession, peerTurn := a.createChatSession(ctx, a.db, p, otherBot, "Peer"), id()
 	exec(ctx, a.db, "UPDATE bot_sessions SET active_turn_id=$2,status='running' WHERE id=$1", peerSession, peerTurn)
 	peer := f.cap(p, otherBot, peerSession, peerTurn)
-	f.tool(peer, "update_project_task", map[string]any{"task_id": taskA, "status": "done"}, 403)
+	f.tool(peer, "update_task", map[string]any{"task_id": taskA, "status": "done"}, 403)
 	routed := f.tool(peer, "send_to_bot", map[string]any{"kind": "ask", "title": "follow-up", "body": "more information", "target_task_id": taskA}, 202)["collaboration"].(map[string]any)
 	if routed["target_session_id"] != session || routed["to_bot_id"] != bot {
 		t.Fatal(routed)
@@ -131,40 +150,31 @@ func TestDurableProjectTaskLifecycle(t *testing.T) {
 	call.RootOrigin = originIM
 	a.calls[forward] = call
 	a.callsMu.Unlock()
-	f.tool(forward, "create_project_task", map[string]any{"project_code": "P-001", "title": "unauthorized"}, 403)
-	f.tool(forward, "update_project_task", map[string]any{"task_id": taskA, "status": "done"}, 403)
-	f.tool(forward, "list_project_tasks", map[string]any{"project_code": "P-001", "bot_id": otherBot}, 403)
+	f.tool(forward, "create_task", map[string]any{"title": "unauthorized"}, 403)
+	f.tool(forward, "update_task", map[string]any{"task_id": taskA, "status": "done"}, 403)
+	f.tool(forward, "list_tasks", map[string]any{"bot_id": otherBot}, 403)
 	a.callsMu.Lock()
 	boundCall := a.calls[peer]
 	boundCall.Permission = "read_only"
-	boundCall.Project = projectA
 	boundCall.External = true
 	a.calls[peer] = boundCall
 	a.callsMu.Unlock()
-	if rows := f.tool(peer, "list_project_tasks", map[string]any{}, 200)["tasks"].([]any); len(rows) != 1 || rows[0].(map[string]any)["id"] != taskA {
-		t.Fatal(rows)
-	}
-	f.tool(peer, "list_project_tasks", map[string]any{"project_code": "P-002"}, 403)
-	// Two active tasks in one project make auto-attachment ambiguous.
-	extra := create("P-001", "Concurrent same project")
-	standalone := dispatch("P-001", "")
+	f.tool(peer, "list_tasks", map[string]any{}, 403)
+	// Two active tasks in one session make auto-attachment ambiguous.
+	extra := create("Concurrent task")
+	standalone := dispatch("T-001", "")
 	var separate string
 	must(a.db.QueryRow("SELECT task_id FROM workers WHERE id=$1", standalone).Scan(&separate))
 	if separate == taskA || separate == extra || separate == "" {
 		t.Fatal("ambiguous task reuse")
 	}
 	callPlatform(t, a, "PATCH", "/api/v1/tasks/"+separate, "updateTask", `{"status":"done"}`, false, 200)
-	f.tool(token, "run_on_node", map[string]any{"project_code": "P-001", "task_id": taskB, "node_id": "task-device", "task": "mismatch"}, 400)
 	get := func(path, op string) map[string]any {
 		return platformObject(t, callPlatform(t, a, "GET", path, op, "", false, 200))
 	}
 	snap := get("/api/v1/workspace", "workspaceSnapshot")
 	if len(snap["tasks"].([]any)) != 3 {
 		t.Fatal(snap["tasks"])
-	}
-	legacy := get("/api/v1/projects/"+projectA+"/active-tasks", "listProjectActiveTasks")
-	if len(legacy["active_tasks"].([]any)) != 1 {
-		t.Fatal(legacy)
 	}
 	patched := platformObject(t, callPlatform(t, a, "PATCH", "/api/v1/tasks/"+extra, "updateTask", `{"title":"Renamed","description":"Updated details","summary":"Owner edited"}`, false, 200))
 	if patched["title"] != "Renamed" || patched["description"] != "Updated details" || patched["summary"] != "Owner edited" {
@@ -181,18 +191,11 @@ func TestDurableProjectTaskLifecycle(t *testing.T) {
 			t.Fatal(response)
 		}
 		f.fact("SELECT 1 FROM event_outbox WHERE user_id=$1 AND resource_id=$2 AND type='task.updated' AND event_id>$3", p.UserID, pair[0], prior)
-		f.fact("SELECT 1 FROM event_outbox e JOIN items i ON (i.user_id,i.project_id)=(e.user_id,e.resource_id) WHERE i.user_id=$1 AND i.id=$2 AND e.type='project.updated' AND e.event_id>$3", p.UserID, pair[0], prior)
 	}
 	f.fact("SELECT 1 FROM workers WHERE id=$1 AND status='queued'", workerB)
 	delta := get("/api/v1/workspace/delta?since="+url.QueryEscape(snap["cursor"].(string)), "workspaceDelta")
 	if len(delta["tasks"].([]any)) != 1 || delta["tasks"].([]any)[0].(map[string]any)["id"] != extra {
 		t.Fatal(delta["tasks"])
-	}
-	for _, row := range delta["projects"].([]any) {
-		project := row.(map[string]any)
-		if (project["id"] == projectA || project["id"] == projectB) && project["archived_task_count"] != map[any]float64{projectA: 2, projectB: 1}[project["id"]] {
-			t.Fatal("missing completed or canceled task count", project)
-		}
 	}
 	all := get("/api/v1/tasks?status=all&session_id="+session, "listTasks")
 	if len(all["tasks"].([]any)) != 4 {
@@ -205,10 +208,10 @@ func TestDurableProjectTaskLifecycle(t *testing.T) {
 	// Continued owner conversations can look up both active and recently
 	// closed tasks, without confusing a different session's work for their own.
 	otherToken := f.cap(p, bot, otherSession, otherTurn)
-	otherTask := f.tool(otherToken, "create_project_task", map[string]any{"project_code": "P-001", "title": "Different conversation"}, 201)["id"].(string)
+	otherTask := f.tool(otherToken, "create_task", map[string]any{"title": "Different conversation"}, 201)["id"].(string)
 	assertTasks := func(args map[string]any, want ...string) map[string]any {
 		t.Helper()
-		res := f.tool(token, "list_project_tasks", args, 200)
+		res := f.tool(token, "list_tasks", args, 200)
 		var ids []string
 		for _, row := range res["tasks"].([]any) {
 			ids = append(ids, row.(map[string]any)["id"].(string))
@@ -234,16 +237,16 @@ func TestDurableProjectTaskLifecycle(t *testing.T) {
 	if otherRows["activities"] != nil {
 		t.Fatal("independent activities leaked across sessions", otherRows)
 	}
-	f.tool(token, "list_project_tasks", map[string]any{"session_id": otherSession, "current_session_only": true}, 400)
-	f.tool(token, "list_project_tasks", map[string]any{"session_id": "invalid/path"}, 400)
-	f.tool(token, "list_project_tasks", map[string]any{"status": "bogus"}, 400)
-	f.tool(token, "list_project_tasks", map[string]any{"current_session_only": "true"}, 400)
+	f.tool(token, "list_tasks", map[string]any{"session_id": otherSession, "current_session_only": true}, 400)
+	f.tool(token, "list_tasks", map[string]any{"session_id": "invalid/path"}, 400)
+	f.tool(token, "list_tasks", map[string]any{"status": "bogus"}, 400)
+	f.tool(token, "list_tasks", map[string]any{"current_session_only": "true"}, 400)
 
 	// Reopen still uses the same owner-origin task-write capability and
 	// responsible bot check, even for a terminal task.
 	peer = f.cap(p, otherBot, peerSession, peerTurn)
-	f.tool(peer, "update_project_task", map[string]any{"task_id": taskA, "status": "doing"}, 403)
-	f.tool(forward, "update_project_task", map[string]any{"task_id": taskA, "status": "doing"}, 403)
+	f.tool(peer, "update_task", map[string]any{"task_id": taskA, "status": "doing"}, 403)
+	f.tool(forward, "update_task", map[string]any{"task_id": taskA, "status": "doing"}, 403)
 	assertReopened := func(key, status string, reopen func() map[string]any) map[string]any {
 		t.Helper()
 		var before time.Time
@@ -262,7 +265,7 @@ func TestDurableProjectTaskLifecycle(t *testing.T) {
 	// The task retains its session and activity history. Closing or reopening
 	// it never cancels an outstanding device run.
 	reopened := assertReopened(taskA, "doing", func() map[string]any {
-		f.tool(token, "update_project_task", map[string]any{"task_id": taskA, "status": "doing"}, 409)
+		f.tool(token, "update_task", map[string]any{"task_id": taskA, "status": "doing"}, 409)
 		return platformObject(t, callPlatform(t, a, "POST", "/api/v1/tasks/"+taskA+"/reopen", "reopenTask", `{"summary":"owner follow-up"}`, false, 200))
 	})
 	if len(reopened["activities"].([]any)) != 4 || reopened["summary"] != "owner follow-up" {
@@ -281,10 +284,10 @@ func TestDurableProjectTaskLifecycle(t *testing.T) {
 		t.Fatal("non-idempotent reopen", again)
 	}
 	f.fact("SELECT 1 FROM workers WHERE id=$1 AND status='queued'", workerB)
-	newWorker := dispatch("P-001", taskA)
-	newCollaboration := f.send(token, otherBot, map[string]any{"project_code": "P-001", "task_id": taskA}, 202)["collaboration"].(map[string]any)["id"]
-	f.fact("SELECT 1 FROM workers WHERE user_id=$1 AND id=$2 AND task_id=$3 AND project_id=$4", p.UserID, newWorker, taskA, projectA)
-	f.fact("SELECT 1 FROM task_cards WHERE user_id=$1 AND id=$2 AND task_id=$3 AND project_id=$4", p.UserID, newCollaboration, taskA, projectA)
+	newWorker := dispatch("T-001", taskA)
+	newCollaboration := f.send(token, otherBot, map[string]any{"task_id": taskA}, 202)["collaboration"].(map[string]any)["id"]
+	f.fact("SELECT 1 FROM workers WHERE user_id=$1 AND id=$2 AND task_id=$3", p.UserID, newWorker, taskA)
+	f.fact("SELECT 1 FROM task_cards WHERE user_id=$1 AND id=$2 AND task_id=$3", p.UserID, newCollaboration, taskA)
 	for _, row := range assertTasks(map[string]any{"current_session_only": true, "status": "active"}, taskA, taskB, extra)["tasks"].([]any) {
 		task := row.(map[string]any)
 		if task["id"] == taskA && len(task["activities"].([]any)) != 6 {
@@ -293,19 +296,19 @@ func TestDurableProjectTaskLifecycle(t *testing.T) {
 	}
 	// No ordinary status update can revive a terminal generation.
 	for _, closed := range []string{"done", "canceled"} {
-		f.tool(token, "update_project_task", map[string]any{"task_id": taskA, "status": closed}, 200)
+		f.tool(token, "update_task", map[string]any{"task_id": taskA, "status": closed}, 200)
 		for _, active := range []string{"planned", "todo", "doing", "needs-you"} {
-			f.tool(token, "update_project_task", map[string]any{"task_id": taskA, "status": active}, 409)
+			f.tool(token, "update_task", map[string]any{"task_id": taskA, "status": active}, 409)
 		}
 		assertReopened(taskA, "doing", func() map[string]any { return ownerReopen(taskA, "") })
 	}
 }
 
-func TestDurableProjectTaskLifecycleReceiptPermissions(t *testing.T) {
+func TestDurableTaskLifecycleReceiptPermissions(t *testing.T) {
 	f := newCollaborationFixture(t)
 	a, ctx := f.a, f.ctx
 	create := func(title string) string {
-		return f.tool(f.sender, "create_project_task", map[string]any{"project_code": f.code, "title": title}, 201)["id"].(string)
+		return f.tool(f.sender, "create_task", map[string]any{"title": title}, 201)["id"].(string)
 	}
 	callback := func(t *testing.T, token, name string, args map[string]any, status int) {
 		t.Helper()
@@ -322,7 +325,7 @@ func TestDurableProjectTaskLifecycleReceiptPermissions(t *testing.T) {
 			exec(ctx, a.db, "UPDATE bot_sessions SET status='running',active_turn_id=$2 WHERE id=$1", f.origin, f.turn)
 			task := create("Receipt " + origin)
 			worker := id()
-			exec(ctx, a.db, "INSERT INTO workers(user_id,id,bot_id,node_id,engine,task,session_id,status,root_origin,task_id,project_id) VALUES($1,$2,$3,'desk','claude','fixture',$4,'running',$5,$6,$7)", f.p.UserID, worker, f.bots[0], f.origin, origin, task, f.project)
+			exec(ctx, a.db, "INSERT INTO workers(user_id,id,bot_id,node_id,engine,task,session_id,status,root_origin,task_id) VALUES($1,$2,$3,'desk','claude','fixture',$4,'running',$5,$6)", f.p.UserID, worker, f.bots[0], f.origin, origin, task)
 			exec(ctx, a.db, "UPDATE workers SET status='succeeded',log_summary='fixture success' WHERE id=$1", worker)
 			exec(ctx, a.db, "UPDATE bot_sessions SET status='idle',active_turn_id=NULL WHERE id=$1", f.origin)
 			f.fact("SELECT 1 FROM items WHERE id=$1 AND status='doing' AND closed_at IS NULL", task)
@@ -359,9 +362,9 @@ func TestDurableProjectTaskLifecycleReceiptPermissions(t *testing.T) {
 			if allowed {
 				status = 200
 			}
-			callback(t, token, "update_project_task", map[string]any{"task_id": task, "status": "done"}, status)
+			callback(t, token, "update_task", map[string]any{"task_id": task, "status": "done"}, status)
 			if !allowed {
-				callback(t, token, "create_project_task", map[string]any{"project_code": f.code, "title": "unauthorized"}, 403)
+				callback(t, token, "create_task", map[string]any{"title": "unauthorized"}, 403)
 			}
 			finish("receipt handled")
 			if allowed {
@@ -383,10 +386,10 @@ func TestDurableProjectTaskLifecycleReceiptPermissions(t *testing.T) {
 	if card.hostJob.host.call.origin() != originSchedule || card.hostJob.host.call.Collaboration || card.Bot != f.bots[0] {
 		t.Fatal("wrong schedule origin")
 	}
-	f.tool(f.sender, "update_project_task", map[string]any{"task_id": task, "status": "done"}, 403)
+	f.tool(f.sender, "update_task", map[string]any{"task_id": task, "status": "done"}, 403)
 	var taskCode string
 	must(a.db.QueryRow("SELECT code FROM items WHERE id=$1", task).Scan(&taskCode))
-	f.tool(f.sender, "update_project_task", map[string]any{"task_code": taskCode, "status": "canceled"}, 403)
+	f.tool(f.sender, "update_task", map[string]any{"task_code": taskCode, "status": "canceled"}, 403)
 	if !a.collaborationDispatcher().saveOutcome(card, chatModelReply{Text: "scheduled"}, nil) {
 		t.Fatal("failed scheduled outcome")
 	}
@@ -410,10 +413,10 @@ func TestDurableProjectTaskLifecycleReceiptPermissions(t *testing.T) {
 			t.Fatal("wrong collaboration grant")
 		}
 		if call.Bot == f.bots[1] {
-			callback(t, token, "update_project_task", map[string]any{"task_id": task, "status": "done"}, 403)
-			callback(t, token, "create_project_task", map[string]any{"project_code": f.code, "title": "Collaborator task"}, 201)
+			callback(t, token, "update_task", map[string]any{"task_id": task, "status": "done"}, 403)
+			callback(t, token, "create_task", map[string]any{"title": "Collaborator task"}, 201)
 		} else {
-			callback(t, token, "update_project_task", map[string]any{"task_id": task, "status": "done"}, 200)
+			callback(t, token, "update_task", map[string]any{"task_id": task, "status": "done"}, 200)
 		}
 		finish("collaboration handled")
 	}
@@ -421,17 +424,15 @@ func TestDurableProjectTaskLifecycleReceiptPermissions(t *testing.T) {
 	f.fact("SELECT 1 FROM items WHERE id=$1 AND status='done' AND closed_at IS NOT NULL", task)
 }
 
-func TestProjectTaskReopenSSE(t *testing.T) {
+func TestTaskReopenSSE(t *testing.T) {
 	a := platformTestApp(t)
 	p, bot := reauditOwner(t, a)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	project := id()
-	exec(ctx, a.db, `INSERT INTO projects(user_id,id,name) VALUES($1,$2,'Reopen project')`, p.UserID, project)
 	session := a.createChatSession(ctx, a.db, p, bot, "Original conversation")
 	tasks := map[string]string{"done": id(), "canceled": id()}
 	for status, key := range tasks {
-		exec(ctx, a.db, `INSERT INTO items(user_id,id,project_id,bot_id,session_id,title,status) VALUES($1,$2,$3,$4,$5,'Closed task',$6)`, p.UserID, key, project, bot, session, status)
+		exec(ctx, a.db, `INSERT INTO items(user_id,id,bot_id,session_id,title,status) VALUES($1,$2,$3,$4,'Closed task',$5)`, p.UserID, key, bot, session, status)
 	}
 	// Subscribe after fixture setup so only reopen events can satisfy the test.
 	exec(ctx, a.db, "DELETE FROM event_outbox")
@@ -475,8 +476,7 @@ func TestProjectTaskReopenSSE(t *testing.T) {
 	must(err)
 	for _, reader := range readers {
 		seen := map[string]bool{}
-		projectChanged := false
-		for (len(seen) < len(tasks) || !projectChanged) && reader.Scan() {
+		for (len(seen) < len(tasks)) && reader.Scan() {
 			line := reader.Text()
 			if !strings.HasPrefix(line, "data: ") {
 				continue
@@ -488,12 +488,10 @@ func TestProjectTaskReopenSSE(t *testing.T) {
 					t.Fatal(e)
 				}
 				seen[e.ResourceID] = true
-			} else if e.Type == "project.updated" && e.UserID == p.UserID && e.ResourceID == project {
-				projectChanged = true
 			}
 		}
-		if len(seen) != len(tasks) || !projectChanged {
-			t.Fatal("missing task reopen SSE broadcasts", seen, projectChanged, reader.Err())
+		if len(seen) != len(tasks) {
+			t.Fatal("missing task reopen SSE broadcasts", seen, reader.Err())
 		}
 	}
 }
@@ -502,7 +500,7 @@ func TestActiveTaskProtectsSourceFromDeletion(t *testing.T) {
 	f := newCollaborationFixture(t)
 	session := f.a.createChatSession(f.ctx, f.a.db, f.p, f.bots[1], "fixture")
 	key := id()
-	exec(f.ctx, f.a.db, `INSERT INTO items(user_id,id,project_id,bot_id,session_id,title,status) VALUES($1,$2,$3,$4,$5,'fixture','doing')`, f.p.UserID, key, f.project, f.bots[1], session)
+	exec(f.ctx, f.a.db, `INSERT INTO items(user_id,id,bot_id,session_id,title,status) VALUES($1,$2,$3,$4,'fixture','doing')`, f.p.UserID, key, f.bots[1], session)
 	call := func(method, path, key string, handler http.HandlerFunc, want int) {
 		t.Helper()
 		r := httptest.NewRequest(method, path, nil).WithContext(context.WithValue(f.ctx, contextKey{}, f.p))

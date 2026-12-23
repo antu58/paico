@@ -289,15 +289,14 @@ extension AppState {
     // Resolve the exact server object before leaving the search sheet. A
     // result can be stale, even when the current workspace still has its row.
     // Never use the create-chat path or the sidebar shortlist for navigation.
-    func prepareSearchTarget(_ target: SearchTarget) async throws {
-
+    @discardableResult func prepareSearchTarget(_ target: SearchTarget) async throws -> WorkspaceTask? {
         guard signedIn else { throw SkiffError.expired }
-        try await endpoint.resolveSearch(self, target: target)
+        return try await endpoint.resolveSearch(self, target: target)
     }
 
-        func resolveRemoteTarget(_ target: SearchTarget) async throws {
-            let missing = SkiffError.http(404, "search result not found")
-            guard !busy, let account = workspace.account, let expectedSession = session else { throw SkiffError.invalidInput }
+    func resolveRemoteTarget(_ target: SearchTarget) async throws -> WorkspaceTask? {
+        let missing = SkiffError.http(404, "search result not found")
+        guard !busy, let account = workspace.account, let expectedSession = session else { throw SkiffError.invalidInput }
         busy = true; revision += 1
         defer {
             busy = false; revision += 1
@@ -331,29 +330,13 @@ extension AppState {
                 observeAdmissions([found])
                 reconcileDrafts(sessionID: sessionID, attachments: history.draft_attachments)
                 revealConversation(sessionID)
-            case .project(.group, let id):
-                let found: GroupRecord = try await repository.get(try path("project-groups", id))
+                return nil
+            case .task(let id):
+                guard !id.isEmpty else { throw missing }
+                let tasks = try await repository.tasks(status: "all", taskID: id).tasks
                 try checkAccount()
-                guard found.id == id else { throw missing }
-                workspace.groups.upsert(found)
-            case .project(.project, let id), .projectTask(let id, _):
-                var found: Project = try await repository.get(try path("projects", id))
-                try checkAccount()
-                guard found.id == id else { throw missing }
-                var match: ProjectTask?
-                if case .projectTask(_, let code) = target {
-                    let projection = try await repository.tasks(projectID: id, status: "all", taskCode: code)
-                    try checkAccount()
-                    match = projection.tasks.first { $0.project_id == id && $0.code.lowercased() == code.lowercased() }
-                    guard match != nil else { throw missing }
-                }
-                let existing = workspace.projects.first(where: { $0.id == id })
-                found.active_tasks = found.active_tasks ?? existing?.active_tasks
-                found.archived_task_count = found.archived_task_count ?? existing?.archived_task_count
-                found.tasks = found.tasks ?? existing?.tasks
-                found.node_relations = found.node_relations ?? existing?.node_relations
-                workspace.projects.upsert(found)
-                if let match { applyProjectTaskMutation(match) }
+                guard let task = tasks.first(where: { $0.id == id }) else { throw missing }
+                return task
             }
         } catch SkiffError.expired {
             if !Task.isCancelled { await expireSession(expectedSession) }

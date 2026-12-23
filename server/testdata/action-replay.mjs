@@ -4,10 +4,10 @@ import assert from "node:assert/strict";
 import catalog from "../../runtime/bot-runtime/actions/catalog.json" with {type:"json"};
 import { startSkiffMCP } from "../../runtime/bot-runtime/skiff-mcp.mjs";
 
-const {callback,token,project}=JSON.parse(readFileSync(0));
+const {callback,token}=JSON.parse(readFileSync(0));
 const bridge=await startSkiffMCP({callback,log(){}});
 const grant=bridge.issueGrant({permission:"plain_chat",workspace_write_mode:"direct",root_origin:"owner_workbench",
-  token,allowed_tools:[...Object.values(catalog).map(c=>c.backend),"save_memory","send_to_bot","ask_project_task","dispatch_worker"]});
+  token,allowed_tools:[...Object.values(catalog).map(c=>c.backend),"save_memory","send_to_bot","ask_task","dispatch_worker"]});
 bridge.turnContext(grant).requireReviews({mode:"full_auto",seconds:3});
 let seq=0;
 const seen=new Set(),failures=[],missing="0".repeat(32);
@@ -56,9 +56,6 @@ try {
   await invoke("mcp_servers.create",{name:"Invalid",url:"https://127.0.0.1"},400);
   await invoke("mcp_servers.update",{id:"mcp_"+missing,enabled:false},404);
   await invoke("mcp_servers.delete",{id:"mcp_"+missing},404);
-  await invoke("projects.list");
-  await invoke("projects.create",{name:"Bridge project"},201);
-  await invoke("projects.update",{code:project,context_note:"note"});
   await invoke("tasks.list");
   await invoke("tasks.read_report",{task_id:missing,report_id:missing},404);
   const task=await invoke("tasks.create",{title:"Bridge task",status:"todo"},201);

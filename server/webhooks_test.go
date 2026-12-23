@@ -187,7 +187,7 @@ func TestBotWebhooksPostgres(t *testing.T) {
 	seedBot := func() string {
 		bot := id()
 		seedTestHost(ctx, db, p.UserID)
-		exec(ctx, db, "INSERT INTO bots(host_node_id,user_id,id,kind,name,avatar_file_id,avatar_filename) VALUES('fixture-host',$1,$2,'project','Fixture','file','avatar.webp')", p.UserID, bot)
+		exec(ctx, db, "INSERT INTO bots(host_node_id,user_id,id,kind,name,avatar_file_id,avatar_filename) VALUES('fixture-host',$1,$2,'member','Fixture','file','avatar.webp')", p.UserID, bot)
 		return bot
 	}
 	bot := seedBot()

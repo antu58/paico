@@ -112,13 +112,12 @@ final class AppState: ObservableObject {
     var pendingWorkspace = false
     var pendingTransfers = false
     var pendingNodes = false
-    var pendingProjects = false
+    var pendingTasks = false
     var pendingProfile = false
     var pendingStreams = false
     var pendingIdentity = false
     var pendingSessions = Set<String>()
-    @Published var projectHistoryRevision = 0
-    @Published var projectTaskJump: ProjectTaskJump?
+    @Published var taskRevision = 0
 
     @Published var workspaceActionsInFlight = Set<String>()
     @Published var taskActionsInFlight = Set<String>()
@@ -345,7 +344,7 @@ final class AppState: ObservableObject {
         } catch {
             if automatic && (!sceneActive || MobileConnectionFailure.isTransient(error) || Task.isCancelled) {
                 requestSync(workspace: true, transfers: false, refreshNodes: retrySessionIDs.isEmpty,
-                            refreshProjects: retrySessionIDs.isEmpty, refreshIdentity: retrySessionIDs.isEmpty,
+                            refreshTasks: retrySessionIDs.isEmpty, refreshIdentity: retrySessionIDs.isEmpty,
                             sessionIDs: retrySessionIDs)
             } else if startedInScene == sceneGeneration || !MobileConnectionFailure.isTransient(error) {
                 if let onFailure { onFailure() } else { reportActionError(error) }

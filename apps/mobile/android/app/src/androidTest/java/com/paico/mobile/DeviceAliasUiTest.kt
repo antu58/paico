@@ -102,9 +102,9 @@ class DeviceAliasUiTest {
         back(true)
         tag("node-name-${local.node_id}").assertTextEquals("Android test phone")
         tag("node-row-browser-preview").assertDoesNotExist()
-        compose.runOnIdle { model.openProject("p-1", "project") }
-        compose.onNodeWithTag("project-info-tab").performClick()
+        compose.runOnIdle { model.page = Page.Tasks }
+        tag("structured-task-link-task-preview-release").performClick()
         compose.onAllNodesWithText("Studio Desk", substring = true).onFirst().performScrollTo().assertIsDisplayed()
-        shot("device-alias-en-dark-project")
+        shot("device-alias-en-dark-task")
     }
 }

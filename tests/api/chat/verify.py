@@ -87,7 +87,7 @@ def smoke(api, case):
     try:
         if not api.host:
             raise Blocked('请指定专用 PAICO_E2E_HOST')
-        bot = created('/bots', {'host_node_id': api.host, 'name': f.tag, 'persona': '仅回答本轮合成问题，不操作设备、项目或外发。'})
+        bot = created('/bots', {'host_node_id': api.host, 'name': f.tag, 'persona': '仅回答本轮合成问题，不操作设备或外发。'})
         path = '/bots/' + bot
         cleanup.append(path)
         question = '只回复 ' + marker

@@ -190,7 +190,7 @@ async function run() {
       status:"idle",active_turn_id:null,needs_you:false,has_unread:false,unread_count:0,chat_engine:"codex",
       messages:[{message_id:"qa-user",role:"user",content:"请梳理一下需求。",created_at:stamp},
         {message_id:"qa-reply",role:"assistant",content:"已经整理好，接下来逐项核对。",created_at:stamp}]};
-    const state={...initial,sessions:[session],workers:[],items:[],collaborations:[],schedules:[],notifications:[],activities:[]};
+    const state={...initial,sessions:[session],workers:[],tasks:[],collaborations:[],schedules:[],notifications:[],activities:[]};
     const ids = {"bot-secretary":"ella", "bot-orange":"cloudlet", "bot-research":"scallop", "bot-server":"wisp", "bot-web-manager":"crescent", "bot-notes-manager":"snowpuff"};
     state.bots=state.bots.map(b=>ids[b.bot_id]?{...b,avatar:"mascot:"+ids[b.bot_id]}:b);
     for(const theme of ["dark","light"]){
@@ -235,9 +235,9 @@ async function run() {
         await page.locator(".pai-avatar-modal .modal-title .icon-button").click();
         assert.equal(await page.locator(".member-avatar-field .avatar").getAttribute("data-avatar-id"),"mascot:cloudlet");
         await page.locator("dialog.web-member-drawer[open]").getByRole("button",{name:"折叠派派详情",exact:true}).click();
-        await page.locator(".rail-button").filter({has:page.locator("svg.lucide-folder")}).click();
-        await checkAvatarFrames(page,'.project-avatars .avatar[data-avatar-mode="flat"]',theme);
-        await shot(page,theme+"-project-stacks");
+        await page.locator(".rail").getByRole("button",{name:"任务",exact:true}).click();
+        await checkAvatarFrames(page,'.task-meta .avatar[data-avatar-mode="flat"]',theme);
+        await shot(page,theme+"-task-avatars");
         await page.evaluate(async()=>{await navigator.serviceWorker.ready;});
         const cached=await page.evaluate(async()=>{
           const cache=await caches.open((await caches.keys()).find(key=>key.startsWith("skiff-shell-v")));return (await cache.keys()).filter(r=>r.url.includes("/flat-avatars/")&&/\.(png|svg)$/.test(r.url)).length;

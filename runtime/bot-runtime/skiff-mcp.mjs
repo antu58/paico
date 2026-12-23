@@ -2,7 +2,7 @@ import http from "node:http";
 import { once } from "node:events";
 import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import { redactor } from "./cloud-agents.mjs";
-import { conversationScope, privateMemory, preserveOwnerProjectPaths } from "./bot-context.mjs";
+import { conversationScope, invalidAudience, privateMemory, preserveOwnerProjectPaths } from "./bot-context.mjs";
 
 import vocabulary from "./actions/vocabulary.json" with {type:"json"};
 import catalog from "./actions/catalog.json" with {type:"json"};
@@ -10,19 +10,20 @@ import catalog from "./actions/catalog.json" with {type:"json"};
 const S={type:"string"}, B={type:"boolean"};
 const choice=(...values)=>({type:"string",enum:values});
 const object=(properties,required=[])=>({type:"object",properties,required,additionalProperties:false});
-const durableText=["save_memory","remember_fact","forget_fact","create_project","update_project","create_pai","create_skill","update_skill"];
+const durableText=["save_memory","remember_fact","forget_fact","create_pai","create_skill","update_skill"];
 const taskActions=["list","create","update"];
 const cardTask="T-123/32hex;omit new;not title";
 const cardTargets={
   owner:["task_id","task_code","expected_version","options","need_callback"],
-  pai:["task_id","task_code","project_id","project_code","title","target_task_id","target_activity","target_session_id","depends_on_id","need_callback","attachments"],
-  device:["task_id","task_code","project_id","project_code","title","local_path","attachments","need_callback","secret_refs"],
+  pai:["task_id","task_code","title","target_task_id","target_activity","target_session_id","depends_on_id","need_callback","attachments"],
+  device:["task_id","task_code","title","local_path","attachments","need_callback","secret_refs"],
 };
 const taskGuide={list:"no title",create:"title required,no task",update:"task required"};
 
 // Only Core issues grants. Neither user text nor discovery confers authority.
-function grantedNames({allowed_tools}){
-  return new Set(Array.isArray(allowed_tools)&&allowed_tools.every(name=>typeof name==="string")?allowed_tools:[]);
+function grantedNames(grant){
+  const {allowed_tools}=grant;
+  return new Set(!invalidAudience(grant)&&Array.isArray(allowed_tools)&&allowed_tools.every(name=>typeof name==="string")?allowed_tools:[]);
 }
 function memoryOps(grant,names){
   const scope=grant.workspaceWriteMode===undefined?conversationScope(grant):grant;
@@ -32,7 +33,7 @@ function memoryOps(grant,names){
   return ops;
 }
 function cardBackend(names,to){
-  const target=to==="owner"?(names.has("ask_project_task")?"ask_project_task":"request_external_admission"):
+  const target=to==="owner"?"ask_task":
     to?.startsWith("pai:")?"send_to_bot":/^device(?::.+)?$/.test(to)?"dispatch_worker":"";
   return names.has(target)?target:null;
 }
@@ -56,13 +57,12 @@ export function allowedTools(grant){
     if(only!=="create")fields.task=S;
     if(only!=="list")fields.title=S;
     fields.status=choice(...new Set(actions.flatMap(statuses)));
-    fields.project=S;
     add("tasks",[guide,reports?"read_report: source task+report_id,offset=0/next_offset":""].filter(Boolean).join(" "),fields,["action",...(only==="create"?["title"]:only==="update"?["task"]:[])]);
   }
   if(availableAction(grant,names,catalog["cards.send"])){
     const fields={to:S,description:S,task:{...S,description:cardTask},need_callback:B};
     const hints=[];
-    if(cardBackend(names,"owner"))hints.push(names.has("ask_project_task")?"owner(free-text question)":"owner(approval)");
+    if(cardBackend(names,"owner"))hints.push("owner(free-text question)");
     if(names.has("send_to_bot"))hints.push("pai:name(files)");
     if(names.has("dispatch_worker")){
       fields.local_path=S;
@@ -71,7 +71,6 @@ export function allowedTools(grant){
     }
     if(fields.local_path||names.has("send_to_bot")){
       fields.attachments={type:"array",items:S};
-      fields.project_id=S;fields.project_code=S;
     }
     add("send_card","to="+hints.join("|"),fields,["to","description"]);
   }
@@ -87,7 +86,7 @@ export function allowedTools(grant){
 const domains={
   skills:"技能 推荐 skill",mcp_servers:"MCP 服务 server",
   memory:"记忆 笔记 长期 偏好 memory facts notes",tasks:"任务 计划 task plan",admissions:"外部 请求 准入 批准 审批 external approval",
-  secrets:"密钥 密码 代号 凭据 交接 secret password credential handle",devices:"设备 电脑 引擎 device agent engine",projects:"项目 project",pais:"派派 成员 pai",
+  secrets:"密钥 密码 代号 凭据 交接 secret password credential handle",devices:"设备 电脑 引擎 device agent engine",pais:"派派 成员 pai",
   cards:"协作 委托 回复 设备 提问 主人 collaboration reply decision device",schedules:"定时 日程 提醒 schedule timer reminder cron",
   sessions:"会话 聊天 session chat",resources:"文件 作品 传输 附件 预览 下载 file artifact transfer preview download",
   connectors:"连接器 渠道 飞书 企微 connector channel",search:"搜索 检索 历史 search history",
@@ -112,10 +111,7 @@ function schema(grant,op){
     for(const k of Object.keys(properties))if(!allowed.has(k))delete properties[k];
     properties.to={...properties.to,pattern:"^("+targets.map(k=>({owner:"owner",pai:"pai:.+",device:"device(:.+)?"})[k]).join("|")+")$"};
     description+=" "+
-      targets.map(k=>k+": "+cardTargets[k].filter(f=>allowed.has(f)&&!["task_id","task_code"].includes(f)).join(", ")+(k==="owner"?(names.has("ask_project_task")?" (free-text answer; no authorization)":" (approval)"):"")).join("; ");
-  }
-  if(grant.continuation&&op.backend==="update_project"){
-    delete properties.name;
+      targets.map(k=>k+": "+cardTargets[k].filter(f=>allowed.has(f)&&!["task_id","task_code"].includes(f)).join(", ")+(k==="owner"?" (free-text answer; no authorization)":"")).join("; ");
   }
   const schema=object(properties,op.required);
   if(description)schema.description=description;
@@ -224,7 +220,7 @@ function resolveCall(grant,name,args){
   const report=name==="tasks"&&args?.action==="read_report";
   if((report||name==="send_card")&&record(args)){
     args=report?{...args}:cardInput(args);
-    if(report)for(const key of ["offset","query","title","status","project","task","task_code"]){
+    if(report)for(const key of ["offset","query","title","status","task","task_code"]){
       if(args[key]==null||typeof args[key]==="string"&&!args[key].trim())delete args[key];
     }
     if(Object.hasOwn(args,"task_code")){
@@ -259,7 +255,6 @@ function resolveCall(grant,name,args){
     case "tasks":
       action="tasks."+action;
       input={...task};
-      if(args.project!==undefined)input.project_code=args.project;
       for(const k of ["title","status","report_id","offset","query"])if(k in args)input[k]=args[k];
       break;
     case "send_card":
@@ -334,12 +329,12 @@ function approvalBinding({action,args}){
   return binding;
 }
 
-const execSafe=new Set(["lookup_bots","lookup_projects","list_project_tasks",
-  "lookup_nodes","list_secrets","list_schedules","read_memory_index","request_external_admission"]);
+const execSafe=new Set(["lookup_bots","list_tasks",
+  "lookup_nodes","list_secrets","list_schedules","read_memory_index"]);
 // Preserve user documents. Translate protocol keys, enum values and errors
 // only at the model boundary; client HTTP and persisted records stay intact.
 function modelTerm(value){
-  return value.replace(/\b[A-Z][A-Z_]+\b|(?<![\w/.])(?:target_worker_id|default_worker_engine|dispatch_worker|worker_receipt|worker_status|worker_ids?|workers?|project_tasks)(?![\w/.])/g,
+  return value.replace(/\b[A-Z][A-Z_]+\b|(?<![\w/.])(?:target_worker_id|default_worker_engine|dispatch_worker|worker_receipt|worker_status|worker_ids?|workers?)(?![\w/.])/g,
     k=>Object.hasOwn(vocabulary,k)?vocabulary[k]:k);
 }
 function project(value){
@@ -391,7 +386,7 @@ async function responseText(response,clean,preserveTaskPaths,searchResponse,pres
     }
     // The runtime may additionally redact its own secrets or paths from
     // server-sanitized fields. Never leave stale offsets on altered strings.
-    if(searchResponse)for(const [group,field] of [["messages","snippet"],["sessions","title"],["projects","snippet"]]){
+    if(searchResponse)for(const [group,field] of [["messages","snippet"],["sessions","title"],["tasks","snippet"]]){
       for(const item of parsed?.[group]??[])if(typeof item[field]==="string"&&clean(item[field],{preserveProjectPaths:true})!==item[field])item.highlights=[];
     }
     remoteError=remote&&parsed?.isError===true;
@@ -590,7 +585,7 @@ export async function startSkiffMCP({handoffMs=35000,callback=process.env.SKIFF_
         return rejectTool(400,"Invalid note");
       // A grant may outlive a turn. Never throttle another turn or older work.
       const fresh=turn.dispatched;
-      if(fresh&&["list_workers","inspect_worker_progress","list_project_tasks"].includes(name)&&action!=="tasks.read_report"){
+      if(fresh&&["list_workers","inspect_worker_progress","list_tasks"].includes(name)&&action!=="tasks.read_report"){
         const target=args.activity??args.task_id??args.task_code;
         const match=target?fresh.find(d=>d.refs.includes(target)):fresh.at(-1);
         if(match&&match.queries++>0){
@@ -619,7 +614,7 @@ export async function startSkiffMCP({handoffMs=35000,callback=process.env.SKIFF_
         headers["X-Skiff-Approval"]=proof.approval_id;
         headers["X-Skiff-Item"]=proof.item_digest;
       }
-      if(["send_to_bot","dispatch_worker","create_project_task","ask_project_task","export_secret_card","create_pai","create_skill","create_mcp_server","reference_files","propose_transfer","publish_artifact","trigger_update"].includes(name)){
+      if(["send_to_bot","dispatch_worker","create_task","ask_task","export_secret_card","create_pai","create_skill","create_mcp_server","reference_files","propose_transfer","publish_artifact","trigger_update"].includes(name)){
         // Core scopes this typed RPC identity to its trusted source message.
         if(!(typeof id==="string"&&id.length>0&&id.length<=256)&&!Number.isSafeInteger(id))
           return rejectTool(400,"HTTP 400: Missing tool operation ID");
@@ -633,11 +628,11 @@ export async function startSkiffMCP({handoffMs=35000,callback=process.env.SKIFF_
       const workbench=response.ok&&preserveOwnerProjectPaths(scope);
       const preserveMemory=response.ok&&name==="read_memory_index"&&privateMemory(scope)&&
         (workbench||scope.permission==="memory_upkeep"||scope.permission==="full");
-      const preserveTaskPaths=workbench&&["cards.send","cards.finish","projects.list","projects.create","projects.update",
+      const preserveTaskPaths=workbench&&["cards.send","cards.finish",
         "tasks.list","tasks.create","tasks.update","tasks.read_report"].includes(action);
       const result=await responseText(response,redact,preserveTaskPaths,workbench&&name==="search_workspace",preserveMemory,name==="call_mcp_tool",name==="dispatch_worker");
       const closedSchedule=scope.rootOrigin==="schedule"&&action==="tasks.update"&&args.status==="done";
-      if(response.ok&&!result.isError&&(closedSchedule||["ask_project_task","send_to_bot","dispatch_worker","reply_collaboration","export_secret_card","reference_files","propose_transfer","publish_artifact","trigger_update"].includes(name)))turn.committedCard=true;
+      if(response.ok&&!result.isError&&(closedSchedule||["ask_task","send_to_bot","dispatch_worker","reply_collaboration","export_secret_card","reference_files","propose_transfer","publish_artifact","trigger_update"].includes(name)))turn.committedCard=true;
       if(name==="dispatch_worker"&&response.status===202&&!result.isError){
         const data=JSON.parse(result.content[0].text.replace(/^HTTP 202: /,""));
         if(data.accepted===true && data.activity){
@@ -660,7 +655,7 @@ export async function startSkiffMCP({handoffMs=35000,callback=process.env.SKIFF_
           else if(name==="save_memory")result.content[0].text=JSON.stringify({status:data.status,id:data.id,rev:data.rev,reason:data.status==="rejected"?data.summary:undefined});
           else {
             const rows=data.entries;
-            result.content[0].text=JSON.stringify(rows?{entries:rows.map(r=>({id:r.entry_id,rev:r.revision,text:r.body,locked:r.owner_locked||undefined})),next_offset:data.next_offset,projects:data.projects}:data);
+            result.content[0].text=JSON.stringify(rows?{entries:rows.map(r=>({id:r.entry_id,rev:r.revision,text:r.body,locked:r.owner_locked||undefined})),next_offset:data.next_offset}:data);
           }
         }catch{/* Preserve transport errors. */}
       }

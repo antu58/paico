@@ -94,7 +94,7 @@ export function NewPaiAvatar({value, lang, ella, disabled, change}: Pick<Props, 
   return <>
     <button type="button" className="member-avatar-button" disabled={disabled} onClick={()=>setOpen(true)}
       aria-label={lang==="zh"?"更换头像":"Change avatar"}>
-      <Avatar bot={{avatar:value,kind:ella?"secretary":"project",color:"teal"}} variant="circle" size={54}/>
+      <Avatar bot={{avatar:value,kind:ella?"secretary":"member",color:"teal"}} variant="circle" size={54}/>
       <Camera size={13} aria-hidden="true"/>
     </button>
     {open && <PaiAvatarDialog value={value} lang={lang} ella={ella} close={()=>setOpen(false)}

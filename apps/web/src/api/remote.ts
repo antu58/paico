@@ -38,10 +38,8 @@ import {
   type DecisionRef,
   type DeviceType,
   type Node,
-  type Project,
-  type ProjectActiveTask,
-  type ProjectTask,
-  type TaskProjection,
+  type Task,
+  type TaskList,
   type SendMessage,
   type SkiffApi,
   type RunnerStartup,
@@ -64,7 +62,7 @@ import {
 } from "./models";
 import { desktop, type RunnerState } from "../desktop";
 import { recentSessions } from "./sessions";
-import { retiredProjectCard, mergeChatReceipt, mergeSessionDelta, mergeMessageChanges } from "./workspaceSync";
+import { mergeChatReceipt, mergeSessionDelta, mergeMessageChanges } from "./workspaceSync";
 import { parseResourceCard, reconcileResources } from "./messageResources";
 import { subscribeWorkspace } from "./notifications";
 import { deviceEngineNames } from "./agentModels";
@@ -80,8 +78,8 @@ type WorkspaceSnapshot = {
   host_schema_version?: unknown;
   default_upload_node_id?: string | null;
   profile?: UserProfile;
-  tasks?: TaskProjection["tasks"];
-  bots?: Row[]; projects?: Row[]; groups?: Row[]; skills?: Row[]; nodes?: Row[];
+  tasks?: TaskList["tasks"];
+  bots?: Row[]; skills?: Row[]; nodes?: Row[];
   collaborations?: Collaboration[];
   workers?: Row[]; sessions?: Row[]; notifications?: UserNotification[];
   schedules?: ScheduledTask[]; schedule_limits?: ScheduleLimits;
@@ -90,7 +88,7 @@ type WorkspaceSnapshot = {
 const mapMessage = (m: Row): Message => ({awaiting_claim:m.awaiting_claim,client_message_id:m.client_message_id??undefined,message_id:m.id,
   reply_kind:m.reply_kind,quote:m.quote,attachment_count:m.attachment_count,canvas_ack:m.role==="user"?m.canvas_ack:undefined,
   resource_card:m.role==="assistant"?parseResourceCard(m.resource_card,m.id):undefined,
-  task_card:m.task_card??undefined,secret_export_card:m.secret_export_card??undefined,role:m.role,engine_switch:m.engine_switch??null,source:m.source??null,turn_id:m.turn_id,interrupted:m.interrupted,reply_to_message_id:m.reply_to_message_id,retryable:m.retryable,activity_turn_id:m.activity_turn_id,content:typeof m.content==="string"?m.content:"",attachments:m.attachments||undefined,local_files:m.local_files?.length?m.local_files:undefined,status:m.status,error:m.error,card_status:m.card_status,thinking:m.thinking,question_card:retiredProjectCard(m.question_card?.kind)?undefined:m.question_card||undefined,execution_route:m.execution_route||undefined,created_project_id:m.created_project_id||undefined,created_group_id:m.created_group_id||undefined,created_at:m.created_at});
+  task_card:m.task_card??undefined,secret_export_card:m.secret_export_card??undefined,role:m.role,engine_switch:m.engine_switch??null,source:m.source??null,turn_id:m.turn_id,interrupted:m.interrupted,reply_to_message_id:m.reply_to_message_id,retryable:m.retryable,activity_turn_id:m.activity_turn_id,content:typeof m.content==="string"?m.content:"",attachments:m.attachments||undefined,local_files:m.local_files?.length?m.local_files:undefined,status:m.status,error:m.error,card_status:m.card_status,thinking:m.thinking,question_card:m.question_card||undefined,execution_route:m.execution_route||undefined,created_at:m.created_at});
 const mapSession = (row: Row): Session => ({session_id:row.id,history_pending:row.history_pending,next_before_cursor:row.next_before_cursor,connector_id:row.connector_id,connector_kind:row.connector_kind,external_chat_id:row.external_chat_id,closed_at:row.closed_at,...(row.deleting_at?{deleting_at:row.deleting_at}:{}),chat_model:row.chat_model,chat_thinking:row.chat_thinking,source_bot_id:row.source_bot_id,collaboration_id:row.collaboration_id,chat_engine:typeof row.chat_engine==="string"&&row.chat_engine?row.chat_engine:null,bot_id:row.bot_id,title:row.title,updated_at:row.updated_at,last_message_at:row.last_message_at,last_message_preview:row.last_message_preview,last_read_at:row.last_read_at,status:row.runtime_activity?(row.runtime_activity.running?"running":"idle"):row.status,runtime_activity:row.runtime_activity,active_turn_id:row.active_turn_id,unread_count:row.unread_count,needs_you:row.needs_you??false,draft_attachments:row.draft_attachments||[],messages:(row.messages||[]).map(mapMessage)});
 const publicModels = (rows: unknown): AgentModel[] => (Array.isArray(rows)?rows:[]).filter(m=>typeof m?.id==="string"&&m.id.length>0).map(m=>({id:m.id,owned_by:typeof m.owned_by==="string"?m.owned_by:undefined,...(typeof m.name==="string"?{name:m.name}:{}),...(typeof m.is_default==="boolean"?{is_default:m.is_default}:{}),...(Array.isArray(m.supported_thinking_levels)?{supported_thinking_levels:m.supported_thinking_levels.filter((v:unknown)=>typeof v==="string")}:{}),...(typeof m.default_thinking==="string"?{default_thinking:m.default_thinking}:{})}));
 const publicAgentProbes = (rows: unknown): AgentCapability[] => (Array.isArray(rows)?rows:[]).filter(p=>typeof p?.engine==="string").map(p=>({engine:p.engine,supports_chat:p.supports_chat===true,...(typeof p.interactive_approval==="boolean"?{interactive_approval:p.interactive_approval}:{}),found:p.found===true,runnable:p.runnable===true,available:typeof p.available==="boolean"?p.available:undefined,...(p.managed===true?{managed:true,latest_version:p.latest_version,reason:p.reason,progress:p.progress}:{}),status:["available","unavailable","not_installed","ready","needs_login","update_available","update_required"].includes(p.status)?p.status:undefined,version:typeof p.version==="string"?p.version:undefined,default_model:typeof p.default_model==="string"?p.default_model:undefined,default_thinking:typeof p.default_thinking==="string"?p.default_thinking:undefined,models:publicModels(p.models)}));
@@ -112,8 +110,7 @@ const blank = (): Workspace => ({
   sessions: [],
   workers: [],
   collaborations: [],
-  projects: [],
-  groups:[],
+  tasks:[],
   avatar_pool:[],
   skills: [],
   nodes: [],
@@ -508,7 +505,7 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
       }
     }
     const previous=partial?unfilteredCache:blank();
-    const {bots,projects,groups,skills,nodes,workers}=snapshot;
+    const {bots,skills,nodes,workers}=snapshot;
     const account = {user_id:userId,name:user.name||user.email.split("@")[0],email:user.email};
     const profile = snapshot.profile !== undefined
       ? normalizeUserProfile(snapshot.profile, userId)
@@ -562,20 +559,6 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
       bot_id:b.id,chat_engine:b.chat_engine,chat_model:b.chat_model,chat_thinking:b.chat_thinking,kind:b.kind,last_node_id:b.last_node_id,last_engine:b.last_engine||null,role_type:b.role_type,deleting_at:b.deleting_at??null,
       name:b.name,summary:b.summary||"",avatar:b.avatar,avatar_file_id:b.avatar_file_id,avatar_filename:b.avatar_filename,color:"teal",soul:b.persona,skill_ids:b.skill_ids||[],
     })):previous.bots;
-    const mappedProjects: Project[] = projects?await Promise.all(
-      projects.map(async (p) => ({
-        project_id: p.id,
-        archived_task_count: p.archived_task_count,
-        active_tasks: p.active_tasks ?? [],
-        tasks:p.tasks, node_relations:p.node_relations,
-        code:p.code,
-        context_note:p.context_note||"",
-        created_at:p.created_at,
-        name: p.name,
-        description: p.description,
-        group_id:p.group_id,
-      })),
-    ):previous.projects;
     const mappedSkills=Array.isArray(skills)?skills.filter(s=>s && s.builtin!==true).map(mapSkill):previous.skills;
     const known=new Map(previous.sessions.map(s=>[s.session_id,s]));
     const ordinary=reconcileResources(unfilteredCache.account?.user_id===userId?unfilteredCache.sessions:[],
@@ -593,9 +576,7 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
       bots: mappedBots,
       collaborations: snapshot.collaborations ?? previous.collaborations,
       sessions,
-      projects: mappedProjects,
       tasks:snapshot.tasks ?? previous.tasks,
-      groups:groups?groups.map(g=>({group_id:g.id,name:g.name,description:g.description,code:g.code,context_note:g.context_note||"",project_ids:g.project_ids,created_at:g.created_at,updated_at:g.updated_at})):previous.groups,
       skills: mappedSkills,
       nodes: mappedNodes,
       schedules: snapshot.schedules?.map(task => task.timezone ? task : {
@@ -642,26 +623,21 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
     if(!partial||recovering)void initializeRunner(identity,userId,localStatus??readRunnerStatus());
     return cache;
   }
-  async function reopenProjectTask(taskId:string,summary?:string,version?:number):Promise<Workspace> {
-    const identity=authIdentity();
+  async function reopenTask(taskId:string,summary?:string,version?:number):Promise<Workspace> {
+    const identity=authIdentity(),generation=authGeneration();
+    const changed=()=>identity!==authIdentity()||generation!==authGeneration();
     // Serialize the write with snapshot reads so an in-flight older snapshot
     // cannot overwrite the authoritative task response. Later deltas still win.
     const operation=loading.then(async()=>{
-      if(identity!==authIdentity())throw new DOMException("登录身份已切换","AbortError");
-      const {has_active_workers,...task}=await request<ProjectTask & {has_active_workers:boolean}>(
+      if(changed())throw new DOMException("登录身份已切换","AbortError");
+      const {has_active_workers,...task}=await request<Task & {has_active_workers:boolean}>(
         path("/tasks/"+encodeURIComponent(taskId)+"/reopen"),"POST",{summary,expected_version:version});
-      if(identity!==authIdentity())throw new DOMException("登录身份已切换","AbortError");
-      if(cacheIdentity===identity&&(!task.project_id||unfilteredCache.projects.some(p=>p.project_id===task.project_id))){
-        const insert=(rows:ProjectTask[])=>
-          [task,...rows.filter(t=>t.id!==task.id)].sort((a,b)=>Date.parse(b.updated_at)-Date.parse(a.updated_at));
+      if(changed())throw new DOMException("登录身份已切换","AbortError");
+      if(cacheIdentity===identity && accountGeneration===generation){
+        const insert=(rows:Task[])=>
+          [task,...rows.filter(t=>t.id!==task.id)].sort((a,b)=>Date.parse(b.updated_at)-Date.parse(a.updated_at)||a.id.localeCompare(b.id));
         unfilteredCache={...unfilteredCache,
-          tasks:insert(unfilteredCache.tasks??unfilteredCache.projects.flatMap(p=>p.tasks||[])),
-          projects:unfilteredCache.projects.map(p=>p.project_id===task.project_id?{
-            ...p,
-            archived_task_count: p.archived_task_count && !p.tasks?.some(t => t.id === task.id)
-              ? p.archived_task_count - 1 : p.archived_task_count,
-            tasks:insert(p.tasks??unfilteredCache.tasks?.filter(t=>t.project_id===p.project_id)??[])
-          }:p)};
+          tasks:insert(unfilteredCache.tasks)};
         cache=publicWorkspace(unfilteredCache);
       }
       return has_active_workers;
@@ -669,14 +645,14 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
     loading=operation.catch(()=>{});
     const has_active_workers=await operation;
     let state:Workspace;
-    try{state=await sync({domains:["projects"]});}
+    try{state=await sync({domains:["tasks"]});}
     catch(e){
-      if(identity!==authIdentity()||!cache.account)throw e;
+      if(changed()||!cache.account)throw e;
       // The write succeeded; the next SSE/foreground sync will reconcile any
       // newer changes. Do not tell the user the committed operation failed.
       state=cache;
     }
-    if(identity!==authIdentity())throw new DOMException("登录身份已切换","AbortError");
+    if(changed())throw new DOMException("登录身份已切换","AbortError");
     return {...state,has_active_workers};
   }
   function decisionFields({task_id, activity_id}: DecisionRef) {
@@ -713,16 +689,6 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
         await signOut();
         return load();
       case "bot.create": throw Error(copy("请先选择设备","Choose a device first"));
-      case "project.create": {
-        const {name,description,context_note,group_id}=a.data;
-        created_id=(await write("/projects","POST",{name,description,context_note,group_id})).id;
-        break;
-      }
-      case "group.create": {
-        const {name,description,context_note,project_ids}=a.data;
-        created_id=(await write("/project-groups","POST",{name,description,context_note,project_ids})).id;
-        break;
-      }
       case "bot.profile":
       case "bot.save": {
         const identity=authIdentity(), generation=authGeneration();
@@ -752,7 +718,7 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
           if (value===(bot[field]??"")) return cache;
           await write(url,"PATCH",{[field]:value});
         }
-        const read=()=>{ current(); return sync({domains:["bots","skills"]}); };
+        const read=()=>{ current(); return sync({domains:["bots","skills","tasks"]}); };
         const refreshed=await read().catch(error=>{
           if ("avatar" in patch && staleHost(error)) return read();
           throw error;
@@ -790,23 +756,13 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
         break;
       case "task.answer":
         await write("/tasks/"+encodeURIComponent(a.task_id),"PATCH",{...decisionFields(a),expected_version:a.expected_version,status:a.cancel?"canceled":"done",decision:a.decision});break;
-      case "project.save": {
-        const {project_id,name,description,group_id,context_note}=a.project;
-        if (!cache.projects.some(x=>x.project_id===project_id)) throw Error(copy("项目不存在", "Project not found."));
-        await write("/projects/"+project_id,"PATCH",{name,description,group_id:group_id||null,context_note});
-        break;
-      }
-      case "project.delete":
-        await write("/projects/"+a.project_id,"DELETE");break;
       case "approval.answer":
         await write("/sessions/"+encodeURIComponent(a.session_id)+"/approvals/"+encodeURIComponent(a.approval_id),"POST",{...decisionFields(a),decision:a.decision});break;
       case "workspace.action.answer":
         await write("/sessions/"+encodeURIComponent(a.session_id)+"/workspace-action","POST",{...decisionFields(a),proposal_id:a.proposal_id,choice:a.choice});break;
-      case "project.node.relation":
-        await write("/projects/"+encodeURIComponent(a.project_id)+"/nodes/"+encodeURIComponent(a.node_id),"PATCH",{relation_description:a.relation_description});break;
       case "task.create":
-        await write("/tasks","POST",{project_id:a.project_id,title:a.title,description:a.description,status:a.status??"planned",client_request_id:a.client_request_id??crypto.randomUUID()});break;
-      case "task.reopen": return reopenProjectTask(a.task_id,a.summary,a.expected_version);
+        await write("/tasks","POST",{title:a.title,description:a.description,status:a.status??"planned",client_request_id:a.client_request_id??crypto.randomUUID()});break;
+      case "task.reopen": return reopenTask(a.task_id,a.summary,a.expected_version);
       case "task.start":
       case "task.complete":
       case "task.cancel": {
@@ -819,13 +775,6 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
         await write("/tasks/"+encodeURIComponent(a.task_id),"PATCH",{...a.patch,expected_version:a.expected_version});break;
       case "worker.decision":
         await write("/sessions/"+a.session_id+"/worker-decision","POST",{...decisionFields(a),worker_id:a.worker_id,question_id:a.question_id,option_id:a.option_id,...(a.custom_input?{custom_input:a.custom_input}:{})});break;
-      case "group.update": {
-        const {group_id,name,description,context_note}=a.group;
-        if (!cache.groups.some(g=>g.group_id===group_id)) throw Error(copy("项目组不存在", "Project group not found."));
-        await write("/project-groups/"+group_id,"PATCH",{name,description,context_note});
-        break;
-      }
-      case "group.delete":await write("/project-groups/"+a.group_id,"DELETE");break;
       case "execution.confirm":
         await write("/sessions/"+a.session_id+"/execution","POST",{...decisionFields(a),confirm:a.confirm!==false,node_id:a.node_id,local_path:a.local_path});break;
       case "session.stop":
@@ -910,7 +859,7 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
       case "schedule.delete":
         await write("/schedules/"+encodeURIComponent(a.schedule_id),"DELETE");break;
     }
-    const state = await sync({domains:a.type.startsWith("node.")?["nodes"]:a.type.startsWith("task.")||a.type==="project.node.relation"?["projects"]:undefined, sessionIds:"session_id" in a && a.session_id && ["session.close","session.stop","session.queue.cancel","session.queue.interrupt","workspace.action.answer"].includes(a.type)?[a.session_id]:undefined});
+    const state = await sync({domains:a.type.startsWith("node.")?["nodes"]:a.type.startsWith("task.")?["tasks"]:undefined, sessionIds:"session_id" in a && a.session_id && ["session.close","session.stop","session.queue.cancel","session.queue.interrupt","workspace.action.answer"].includes(a.type)?[a.session_id]:undefined});
     return { ...state, created_id, has_active_workers };
   }
   async function syncLocalAgents(nodeId: string) {
@@ -944,13 +893,12 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
     sync,
     async search(options, signal) {
       signal?.throwIfAborted();
-      const identity = authIdentity();
+      const identity = authIdentity(), generation = authGeneration();
       const result = await request<SearchResult>(path("/search?" + searchParams(options)), "GET", undefined, signal);
       signal?.throwIfAborted();
-      if (identity !== authIdentity()) throw new DOMException("登录身份已切换", "AbortError");
+      if (identity !== authIdentity() || generation !== authGeneration()) throw new DOMException("登录身份已切换", "AbortError");
       return result;
     },
-    reopenProjectTask,
     async taskCards(id,before,signal,cardId) {
       const query:Record<string,string> = cardId ? {task_id:id,card_id:cardId} : {task_id:id,before_card:String(before)};
       return request(path("/tasks?"+new URLSearchParams(query)),"GET",undefined,signal);
@@ -958,15 +906,14 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
     async taskReport(task_id,report_id,offset) {
       return request(path("/tasks?"+new URLSearchParams({task_id,report_id,offset:String(offset)})),"GET");
     },
-    async listWorkspaceTasks(signal) {
-      return request<TaskProjection>(path("/tasks?status=all"),"GET",undefined,signal);
-    },
-    async listProjectTasks(id, signal) {
-      return request<TaskProjection>(path("/tasks?status=all&project_id="+encodeURIComponent(id)),"GET",undefined,signal);
-    },
-    async listProjectActiveTasks(id, signal) {
-      const result = await request<{active_tasks: ProjectActiveTask[]}>(path("/projects/" + encodeURIComponent(id) + "/active-tasks"), "GET", undefined, signal);
-      return result.active_tasks;
+    async listWorkspaceTasks(signal, taskId) {
+      const query = new URLSearchParams({status:"all"});
+      if (taskId) query.set("task_id", taskId);
+      const identity = authIdentity(), generation = authGeneration();
+      const result = await request<TaskList>(path("/tasks?"+query),"GET",undefined,signal);
+      signal?.throwIfAborted();
+      if (identity !== authIdentity() || generation !== authGeneration()) throw new DOMException("Account changed","AbortError");
+      return result;
     },
     async activeStreams(signal) {
       const identity=authIdentity();
@@ -1296,7 +1243,7 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
       }
       if(typeof result.text==="string")onDelta(result.text);
       else if(typeof result.queued!=="boolean" && !result.message_id)throw new Error("Missing chat receipt");
-      return sync({sessionIds:[id!],domains:reply?["projects"]:undefined});
+      return sync({sessionIds:[id!],domains:reply?["tasks"]:undefined});
     },
   };
 }

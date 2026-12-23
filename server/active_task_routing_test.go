@@ -21,16 +21,14 @@ func TestRouteToActiveTaskSessionScope(t *testing.T) {
 		{"target_worker_id": jsonString(worker)},
 	} {
 		tx(f.ctx, f.a.db, func(q *sql.Tx) {
-			session, project, id := resolveActiveTaskTarget(f.ctx, q, f.p.UserID, f.bots[0], f.origin, sel)
-			if session != target || project != "" || id != worker {
-				t.Fatal("wrong projectless routing", session, project, id)
+			session, id := resolveActiveTaskTarget(f.ctx, q, f.p.UserID, f.bots[0], f.origin, sel)
+			if session != target || id != worker {
+				t.Fatal("wrong task routing", session, id)
 			}
 		})
 	}
 	for _, sel := range []input{
-		{"target_worker_id": jsonString(worker), "project_id": jsonString(f.project)},
 		{"target_worker_id": jsonString(worker), "target_session_id": jsonString(f.origin)},
-		{"target_worker_id": jsonString(worker), "project_code": jsonString("P-999")},
 	} {
 		expectMCPError(t, 403, func() {
 			tx(f.ctx, f.a.db, func(q *sql.Tx) {
@@ -40,18 +38,17 @@ func TestRouteToActiveTaskSessionScope(t *testing.T) {
 	}
 }
 
-func TestConnectorCannotForwardToOwnerProjectTask(t *testing.T) {
+func TestConnectorCannotForwardToOwnerTask(t *testing.T) {
 	for _, channel := range []string{"feishu", "wechat", "webhook"} {
 		t.Run(channel, func(t *testing.T) {
 			f := newIMFixture(t)
-			target := f.a.createChatSession(f.ctx, f.a.db, f.p, f.bot, "项目会话")
-			project, busyTurn := id(), id()
-			exec(f.ctx, f.a.db, `INSERT INTO projects(user_id,id,name) VALUES($1,$2,'客户门户')`, f.p.UserID, project)
+			target := f.a.createChatSession(f.ctx, f.a.db, f.p, f.bot, "任务会话")
+			busyTurn := id()
 			cf := collaborationFixture{t: t, ctx: f.ctx, a: f.a, p: f.p}
 			task := id()
-			exec(f.ctx, f.a.db, `INSERT INTO items(user_id,id,project_id,bot_id,session_id,title,description,status) VALUES($1,$2,$3,$4,$5,'核对页面','检查登录页面','doing')`, f.p.UserID, task, project, f.bot, target)
+			exec(f.ctx, f.a.db, `INSERT INTO items(user_id,id,bot_id,session_id,title,description,status) VALUES($1,$2,$3,$4,'核对页面','检查登录页面','doing')`, f.p.UserID, task, f.bot, target)
 			worker := cf.worker(target, f.bot, "fixture-host", "succeeded")
-			exec(f.ctx, f.a.db, `UPDATE workers SET project_id=$1,task_title='核对页面',task_description='检查登录页面',task_id=$3 WHERE id=$2`, project, worker, task)
+			exec(f.ctx, f.a.db, `UPDATE workers SET task_title='核对页面',task_description='检查登录页面',task_id=$1 WHERE id=$2`, task, worker)
 			drainDomainEvents(f.ctx, f.a)
 			exec(f.ctx, f.a.db, "UPDATE task_cards SET status='done' WHERE reply_to_card_id=$1", worker) // receipt already handled in this fixture
 			exec(f.ctx, f.a.db, "UPDATE bot_sessions SET active_turn_id=$2 WHERE id=$1", target, busyTurn)
@@ -94,20 +91,20 @@ func TestConnectorCannotForwardToOwnerProjectTask(t *testing.T) {
 				t.Fatal("unrelated input queued another forward")
 			}
 			// Each approval must produce its own real answer, not turn the
-			// original channel or the owner's busy project into a new grant.
+			// original channel or the owner's busy task into a new grant.
 			execute := func(job *collaborationJob) {
 				data, token, finish := f.a.startTestCard(t, job)
 				prompt := string(data.Input)
-				for _, field := range []string{target, task, "P-001", "检查登录页面", "核对页面", worker} {
+				for _, field := range []string{target, task, "检查登录页面", "核对页面", worker} {
 					if strings.Contains(prompt, field) {
-						t.Error("private project leaked into admitted turn")
+						t.Error("private task leaked into admitted turn")
 					}
 				}
 				if len(data.History) != 0 || data.MemoryMode != "read_only" {
 					t.Fatal("admitted turn gained owner context")
 				}
-				cf.tool(token, "create_project_task", map[string]any{"project_code": "P-001", "title": "Unauthorized"}, 403)
-				cf.tool(token, "update_project_task", map[string]any{"task_id": task, "status": "done"}, 403)
+				cf.tool(token, "create_task", map[string]any{"title": "Unauthorized"}, 403)
+				cf.tool(token, "update_task", map[string]any{"task_id": task, "status": "done"}, 403)
 				cf.tool(token, "forward_to_session", map[string]any{"target_task_id": task, "message": "transfer"}, 403)
 				reply := "在当前会话答复"
 				if strings.Contains(prompt, "修改验收范围") {

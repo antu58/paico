@@ -32,7 +32,6 @@ class PaiInformationUiTest {
         tag("cloud-override").assertDoesNotExist()
         compose.onNodeWithText("此派派").assertDoesNotExist()
         compose.onNodeWithText("暂无技能").assertDoesNotExist()
-        compose.onNodeWithText("参与的项目", substring = true).assertDoesNotExist()
         captureUxScreenshot("682-empty")
         compose.onNodeWithText("会话").performClick()
         compose.onNodeWithTag("cloud-override").assertDoesNotExist()
@@ -47,7 +46,6 @@ class PaiInformationUiTest {
         captureUxScreenshot("pai-skills")
         compose.onNodeWithContentDescription("关闭").performClick()
         tag("add-member-skills").assertIsDisplayed()
-        compose.onNodeWithText("P-003").assertDoesNotExist()
     }
 
 }

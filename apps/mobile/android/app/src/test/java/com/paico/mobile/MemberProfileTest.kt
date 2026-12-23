@@ -4,9 +4,9 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class MemberProfileTest {
-    private val member = Bot("member", "Project lead", summary = "Plans delivery", skills = setOf("review"))
+    private val member = Bot("member", "Coordinator", summary = "Plans delivery", skills = setOf("review"))
     private val skills = listOf(Skill("review", "Review", "Delivery checklist"),
-        Skill("bootstrap", "project-bootstrap", "Create projects", builtin = true),
+        Skill("bootstrap", "sample-bootstrap", "Sample skill", builtin = true),
         Skill("qa", "Quality", "Release checks"))
 
     @Test fun skillsSearchAndDeltaExcludeBuiltinAndAllowEveryUserSkill() {
@@ -18,15 +18,15 @@ class MemberProfileTest {
         val secretary = member.copy(kind = "secretary", skills = setOf("bootstrap", "review"))
         assertEquals(MemberSkillChanges(setOf("qa"), setOf("review")),
             memberSkillChanges(skills, secretary.skills, setOf("qa", "invalid")))
-        val personal = skills + Skill("personal-bootstrap", "project-bootstrap")
+        val personal = skills + Skill("personal-bootstrap", "sample-bootstrap")
         assertEquals(listOf("personal-bootstrap"), searchMemberSkills(personal, "bootstrap").map { it.id })
         assertEquals(MemberSkillChanges(emptySet(), setOf("personal-bootstrap")),
             memberSkillChanges(personal, setOf("personal-bootstrap", "bootstrap"), emptySet()))
     }
 
     @Test fun deletionPhraseMustMatchExactlyExceptForOuterWhitespace() {
-        assertEquals("我确认删除项目负责人", memberDeletionPhrase("项目负责人", false))
-        assertEquals("I confirm deleting Project lead", memberDeletionPhrase("Project lead", true))
+        assertEquals("我确认删除协调员", memberDeletionPhrase("协调员", false))
+        assertEquals("I confirm deleting Coordinator", memberDeletionPhrase("Coordinator", true))
         for (english in listOf(false, true)) {
             val phrase = memberDeletionPhrase(member.name, english)
             assertFalse(memberDeletionConfirmed("", member.name, english))

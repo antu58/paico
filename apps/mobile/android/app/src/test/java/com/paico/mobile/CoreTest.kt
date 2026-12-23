@@ -149,9 +149,9 @@ class CoreTest {
         assertTrue(DisplaySettings().dark(true)); assertFalse(DisplaySettings(appearance = Appearance.light).dark(true))
         assertTrue(DisplaySettings(appearance = Appearance.dark).dark(false))
     }
-    @Test fun apiWireAndNullableGroup() {
-        val p = json("name" to "P", "group_id" to null)
-        assertTrue(p.has("group_id")); assertTrue(p.get("group_id").isJsonNull)
+    @Test fun apiWireAndNullableSession() {
+        val p = json("name" to "P", "session_id" to null)
+        assertTrue(p.has("session_id")); assertTrue(p.get("session_id").isJsonNull)
         val wire = json("id" to "s", "bot_id" to "b", "title" to "t", "status" to "running", "unread_count" to 2,
             "has_unread" to false, "needs_you" to true, "last_message_at" to "2026-12-05T12:00:00Z")
         val s = Conversation.from(wire)
@@ -173,10 +173,6 @@ class CoreTest {
         assertFalse(member.protected)
         r.saveBot(member.copy(name = "Archive", summary = "Organizes documents"), member)
         assertEquals("Organizes documents", r.load().bots.single { it.id == member.id }.summary)
-        val id = r.saveProject(Project("", "Document archive"))
-        val project = r.load().projects.single { it.id == id }
-        assertEquals("Document archive", project.name)
-        assertTrue(project.resolvedActiveTasks(r.load()).isEmpty())
         Unit
     }
     @Test fun previewSessionEndpointsReadDeleteAndChat() = runBlocking {
@@ -207,7 +203,7 @@ class CoreTest {
         r.deleteConversation(new.id)
         assertFalse(SessionBook(r.load().sessions).sessions.any { it.id == new.id })
     }
-    @Test fun personalWorkspaceIndependentMembersAndProjectLifecycle() = runBlocking {
+    @Test fun personalWorkspaceIndependentMembersAndTaskLifecycle() = runBlocking {
         val r = Repository(PreviewEndpoint(true), "preview@test")
         var w = r.load()
         assertTrue(requireNotNull(w.secretary).protected)
@@ -216,34 +212,21 @@ class CoreTest {
         val initialIds = w.bots.map { it.id }.toSet()
         val member = w.bots.single { it.id == "bot-2" }
         val session = r.createConversation(member.id)
-        val projectId = r.saveProject(Project("", "Reference", context_note = "# Shared\n- Markdown"))
+        val task = r.createTask("Reference")
         w = r.load()
-        val project = w.projects.single { it.id == projectId }
-        assertTrue(project.code.startsWith("P-"))
-        assertEquals("# Shared\n- Markdown", project.context_note)
-        assertTrue(project.resolvedActiveTasks(w).isEmpty())
         assertEquals(initialIds, w.bots.map { it.id }.toSet())
-        r.saveProject(project.copy(name = "Renamed", context_note = "New notes"))
-        assertEquals(project.code, r.load().projects.single { it.id == project.id }.code)
-        assertEquals("New notes", r.projectDetail(project.id).context_note)
-        val groupId = r.saveGroup(Group("", "", project_ids = listOf(project.id)))
-        w = r.load()
-        val group = w.groups.single { it.id == groupId }
-        assertTrue(group.code.startsWith("PG-"))
-        assertEquals(listOf(project.id), group.project_ids)
-        r.saveGroup(group.copy(context_note = "Shared group notes"))
-        assertEquals("Shared group notes", r.groupDetail(groupId).context_note)
-        r.delete("project-groups", groupId)
-        assertTrue(r.load().standaloneProjects.any { it.id == project.id })
-        r.delete("projects", project.id)
+        val edited = r.patchTask(task.id, title = "Renamed", version = task.version).task
+        assertNull(edited.bot_id)
+        assertEquals(task.code, edited.code)
+        assertEquals(task.id, r.completeTask(task.id, edited.version).task.id)
         assertFalse(r.load().sessions.any { it.id == session.id })
         assertEquals(initialIds, r.load().bots.map { it.id }.toSet())
-        val replacement = r.saveProject(Project("", "Replacement"))
-        assertNotEquals(project.code, r.load().projects.single { it.id == replacement }.code)
         r.deleteBot(member)
         assertFalse(r.load().bots.any { it.id == member.id })
         assertFalse(r.load().sessions.any { it.botId == member.id })
-        assertTrue(r.load().projects.any { it.id == "p-1" })
+        assertEquals("done", r.tasks("all", taskId = task.id).tasks.single().status)
+        assertFalse(Bot.from(json("kind" to "member", "name" to "Ella", "role_type" to "secretary")).protected)
+        assertTrue(runCatching { Bot.from(json("kind" to "unknown")) }.isFailure)
     }
 
     @Test fun itemDecisionAndApprovalAreSessionScoped() = runBlocking {

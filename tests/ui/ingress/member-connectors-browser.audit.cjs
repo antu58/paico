@@ -99,7 +99,7 @@ async function auditPage(page, {width, theme, lang, out, platform = "chrome"}) {
     await card(label).locator("time").waitFor();
   }
   await add(t("自定义 Webhook","Custom Webhook"));
-  const label = t("项目动态", "Project updates");
+  const label = t("版本动态", "Version updates");
   await field(t("名称","Name")).fill(label);
   await field(t("来源适配器","Source adapter")).selectOption("github");
   const inbound = direction(t("接收外部调用","Receive incoming requests"));
@@ -133,7 +133,7 @@ async function auditPage(page, {width, theme, lang, out, platform = "chrome"}) {
   await action(label,t("编辑","Edit"));
   assert(await modal.getByText(t("接收 URL","Receiving URL"),{exact:true}).isVisible());
   await button(modal,t("取消","Cancel")).click();
-  await action(t("项目事件","Project events"), t("最近投递记录","Recent deliveries"));
+  await action(t("发布事件","Release events"), t("最近投递记录","Recent deliveries"));
   await button(modal,t("查看会话","View conversation")).click();
   await page.locator('.bot-workspace[data-session-id="session-architecture"]').waitFor();
   async function closeActive() {

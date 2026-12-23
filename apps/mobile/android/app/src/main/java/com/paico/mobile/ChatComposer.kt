@@ -419,11 +419,11 @@ private fun ActivityBar(model: AppModel, chat: Conversation, work: ConversationB
             val record = model.workspace.workers.find { it.id == worker.id }
             val node = model.workspace.nodes.find { it.node_id == record?.node_id }
             val device = node?.let(model::nodeDisplayName) ?: model.t("设备", "Device")
-            val task = model.workspace.activeTaskRows.find { it.id == worker.task_id || it.activities.any { a -> a.id == worker.id } }
+            val task = model.workspace.tasks.find { it.id == worker.task_id || it.activities.any { a -> a.id == worker.id } }
             val title = task?.title ?: record?.task ?: markdownSummary(worker.summary).ifBlank { model.t("设备任务", "Device task") }
             add(ActivityControl(worker.id, "device", device, title, worker.status, node = node, pending = worker.id in model.cancelingWorkers, open = {
                 if (task != null) model.taskDetail = task
-                else model.openActivity(ProjectActivity(worker.id, "device_run", worker.status, bot_id = chat.botId, session_id = chat.id))
+                else model.openActivity(TaskActivity(worker.id, "device_run", worker.status, bot_id = chat.botId, session_id = chat.id))
             }) { model.cancelWorker(worker.id) })
         }
         work.collaborations.forEach { order ->
@@ -431,7 +431,7 @@ private fun ActivityBar(model: AppModel, chat: Conversation, work: ConversationB
             val name = peer?.let(model::memberName) ?: model.t("派派", "Pai")
             add(ActivityControl(order.id, "collaboration", name, order.title, order.status, peer = peer, open = {
                 if (chat.messages.any { it.question_card?.collaboration?.id == order.id })
-                    model.openActivity(ProjectActivity(order.id, "collaboration", order.status, bot_id = chat.botId, session_id = chat.id))
+                    model.openActivity(TaskActivity(order.id, "collaboration", order.status, bot_id = chat.botId, session_id = chat.id))
                 else model.openChat(order.to_bot_id, order.target_session_id)
             }) { model.cancelCollaboration(order.id) })
         }
@@ -602,7 +602,7 @@ private fun ControlRow(model: AppModel, item: ActivityControl, close: (() -> Uni
                 else Avatar(model, item.name, item.peer?.avatarId.orEmpty(), item.peer?.avatar_file_id.orEmpty(),
                     item.peer?.avatar_filename.orEmpty(), size = 26.dp)
                 val status = if (!device && item.status == "running") model.t("协作中", "Collaborating")
-                    else projectActivityStatusLabel(model, item.status)
+                    else taskActivityStatusLabel(model, item.status)
                 Column(Modifier.weight(1f).padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(item.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, color = linear.ink)
                     Text("${item.name} · $status", style = MaterialTheme.typography.bodySmall, color = linear.muted)

@@ -26,7 +26,7 @@ metadata:
 - [视觉基础](references/DESIGN.md)　浅深令牌、两种画布、字阶、头像与边界。
 - [视觉细节](references/visual-craft.md)　嵌套圆角、胶囊、分层阴影和顶部 Toast。
 - [跨端交互](references/cross-platform-craft.md)　窗口与原生外壳、导航、热区、表单和反馈。
-- [工作台](references/workspace-patterns.md)　会话、草稿、输入、异步协作、任务动态、项目、设备与个人菜单。
+- [工作台](references/workspace-patterns.md)　会话、草稿、输入、异步协作、任务动态、设备与个人菜单。
 - [宿主与设备授权](references/workspace-patterns.md#宿主与设备授权)和 [MCP 服务](references/workspace-patterns.md#mcp-服务)。
 
 ## 实现与评审

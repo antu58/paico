@@ -84,7 +84,7 @@ async function run(platform,restart=false,audit,hasTouch=false) {
         mac.agents=[{id:"local",engine:"claude",enabled:true,ready:true,runnable:true}];
         mac.working_folders=["/Demo/Design"];
       }
-      workspace={sessions:[chat],projects:[],groups:[],tasks:[],workers:[],collaborations:[],skills:[],schedules:[],
+      workspace={sessions:[chat],tasks:[],workers:[],collaborations:[],skills:[],schedules:[],
         bots:[{id:"ella",kind:"secretary",role_type:"secretary",name:lang==="zh"?"艾拉":"Ella",avatar:"mascot:ella"}],
         nodes:mode==="unbound"?[]:[mac]};
     }

@@ -62,7 +62,7 @@ func (a *app) workerQuestion(ctx context.Context, user, node, generation, worker
 		}
 		localizeDeviceQuestion(userLanguage(ctx, t, user), &q)
 		if task == "" {
-			task = a.insertTask(ctx, t, user, "", bot, session.String, "doing", input{"title": mustJSON(textPreview(q.Title, 120))})
+			task = a.insertTask(ctx, t, user, bot, session.String, "doing", input{"title": mustJSON(textPreview(q.Title, 120))})
 			changed(ctx, t, "UPDATE workers SET task_id=$3 WHERE user_id=$1 AND id=$2 AND task_id IS NULL", user, worker, task)
 		}
 		card := map[string]any{
@@ -159,8 +159,8 @@ func (a *app) applyWorkerDecision(ctx context.Context, t *sql.Tx, p actor, sessi
 	var status, questionID string
 	var question, history []byte
 	job.ID, job.UserID, job.TaskID = worker, p.UserID, task
-	err := t.QueryRowContext(ctx, `SELECT w.bot_id,COALESCE(project_id,''),node_id,engine,local_path,task,model,thinking,w.status,COALESCE(pending_question_id,''),(d.payload_json#>'{card,worker_decision}')-'worker_id',resume_history,session_ref
-			FROM workers w JOIN decisions d ON `+pendingWorkerDecision+` WHERE w.user_id=$1 AND w.id=$2 AND w.session_id=$3 AND w.task_id=$4 AND d.id=$5 FOR UPDATE OF w,d`, p.UserID, worker, session, job.TaskID, activity).Scan(&job.BotID, &job.ProjectID, &job.NodeID, &job.Engine, &job.Path, &job.Task, &job.Model, &job.Thinking, &status, &questionID, &question, &history, &job.SessionRef)
+	err := t.QueryRowContext(ctx, `SELECT w.bot_id,node_id,engine,local_path,task,model,thinking,w.status,COALESCE(pending_question_id,''),(d.payload_json#>'{card,worker_decision}')-'worker_id',resume_history,session_ref
+			FROM workers w JOIN decisions d ON `+pendingWorkerDecision+` WHERE w.user_id=$1 AND w.id=$2 AND w.session_id=$3 AND w.task_id=$4 AND d.id=$5 FOR UPDATE OF w,d`, p.UserID, worker, session, job.TaskID, activity).Scan(&job.BotID, &job.NodeID, &job.Engine, &job.Path, &job.Task, &job.Model, &job.Thinking, &status, &questionID, &question, &history, &job.SessionRef)
 	require(err != sql.ErrNoRows, 409, "task does not belong to this conversation")
 	must(err)
 	require(status == "waiting_user" && questionID == qid, 409, "question is no longer pending")

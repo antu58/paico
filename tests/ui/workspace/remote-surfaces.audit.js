@@ -28,37 +28,6 @@ module.exports = async (page) => {
         skill_ids: [],
       },
     ],
-    projects: [
-      {
-        id: "independent",
-        name: "独立测试项目",
-        description: "test",
-        node_ids: ["fixture-host"],
-      },
-      {
-        id: "grouped1",
-        name: "组内项目一",
-        description: "test",
-        group_id: "group",
-        node_ids: ["fixture-host"],
-      },
-      {
-        id: "grouped2",
-        name: "组内项目二",
-        description: "test",
-        group_id: "group",
-        node_ids: ["fixture-host"],
-      },
-    ],
-    groups: [
-      {
-        id: "group",
-        name: "测试项目组",
-        description: "test",
-        manager_bot_id: "secretary",
-        project_ids: ["grouped1", "grouped2"],
-      },
-    ],
     nodes: [
       {
         node_id: "fixture-host",
@@ -85,7 +54,7 @@ module.exports = async (page) => {
       },
     ],
     skills: [],
-    items: [],
+    tasks: [],
     workers: [],
     sessions: [],
   };
@@ -190,7 +159,7 @@ module.exports = async (page) => {
   async function openPage(name, item) {
     await closeAll();
     if (mobile) {
-      if (name === "项目" || name === "Pai")
+      if (name === "任务" || name === "Pai")
         await click(btn(name, page.locator(".mobile-nav")));
       else {
         await click(btn("我的", page.locator(".mobile-nav")));
@@ -278,9 +247,9 @@ module.exports = async (page) => {
       );
       await page.reload();
       await page.locator(".app-shell").waitFor();
-      await run("目标派派 / 共享项目", async () => {
+      await run("目标派派", async () => {
         await openPage("连接器", /测试连接器/);
-        for (const name of ["目标派派", "共享项目（只读必填）"]) {
+        for (const name of ["目标派派"]) {
           const l = detail().getByLabel(name);
           await rect(l, name);
           assert(
@@ -288,23 +257,6 @@ module.exports = async (page) => {
             "missing fixture options",
           );
         }
-      });
-      await run("设备 / 所属项目组", async () => {
-        await openPage("项目", /独立测试项目/);
-        for (const name of ["选择设备", "所属项目组"]) {
-          const l = detail().getByLabel(name);
-          await rect(l, name);
-          assert((await l.locator("option").count()) > 0, "missing options");
-        }
-      });
-      await run("选择独立项目", async () => {
-        await openPage("项目", /测试项目组/);
-        const l = detail().getByLabel("选择独立项目");
-        await rect(l, "选择独立项目");
-        assert(
-          (await l.locator("option").count()) >= 2,
-          "missing independent project",
-        );
       });
       await run("会话 / 思考强度 / 默认 Agent / 只读记忆", async () => {
         await openPage("Pai", /测试小秘书/);

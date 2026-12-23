@@ -70,81 +70,12 @@ async function audit(page,platform,theme,lang,width,height) {
   await page.evaluate(lang=>{
     const state=JSON.parse(localStorage.getItem("skiff.preview.v2"));
     const t=(zh,en)=>lang==="zh"?zh:en;
-    if(lang==="en"){
-      Object.assign(state.groups[0],{name:"Release group",description:"Coordinate releases",context_note:"Release notes and shared archives."});
-      state.projects[0].description="Web, PWA and Electron clients for PaiCo.";
-      state.projects[1].description="Cloud services and application backend.";
-    }
-    const notes=state.projects.find(p=>p.project_id==="project-notes");
-    notes.description=t("日常文档与研究资料。","Personal documents and research materials.");
-    notes.name=t("个人知识库与跨端文档检索体验优化及多语言内容质量跟踪项目","Personal knowledge library and cross-platform multilingual documentation search");
-    for(const [index,[name,description]] of [
-      [t("设计规范","Design system"),t("维护组件、图标与排版规范。","Maintain components, icons and typography.")],
-      [t("移动端体验","Mobile experience"),t("跟进手机和平板体验。","Review phone and tablet usability.")],
-      [t("发布日志","Release notes"),t("记录每个版本的重要变化。","Document updates in each release.")],
-    ].entries()){
-      state.projects.push({...notes,project_id:"sample-"+index,code:"P-00"+(4+index),name,description,
-        created_at:"2026-12-01T09:00:00Z"});
-    }
+    state.tasks[0].title=t("个人知识库与跨端文档检索体验优化及多语言内容质量跟踪","Personal knowledge library and cross-platform multilingual documentation search");
     localStorage.setItem("skiff.preview.v2",JSON.stringify(state));
   },lang);
   await page.reload();
   await loc("html[data-theme="+theme+"] .rail").waitFor();
   assert.deepEqual(await page.evaluate(()=>[innerWidth,innerHeight]),[width,height]);
-  await nav(t("项目","Projects"));
-  await header("projects");
-  result.grid=await loc(".projects-scroll").evaluate(el=>{
-    const group=el.querySelector(".group-card");
-    const cards=[...el.querySelectorAll(".projects-grid .project-card")];
-    const first=cards[0].getBoundingClientRect();
-    const next=cards.find(c=>c.getBoundingClientRect().top>first.top).getBoundingClientRect();
-    const long=cards[2].querySelector("h2 button");
-    return {group:group.offsetHeight,card:first.height,secondTop:next.top,secondBottom:next.bottom,
-      truncated:long.scrollWidth>long.clientWidth,overflow:el.scrollWidth-el.clientWidth,
-      columns:cards.filter(c=>c.getBoundingClientRect().top===first.top).length,
-      heights:cards.map(c=>c.getBoundingClientRect().height),
-      tasks:el.querySelectorAll(".structured-task,.project-activity-list,.project-task-history").length};
-  });
-  const grid=result.grid;
-  assert.ok(grid.group<100 && grid.card<400 && grid.secondTop<height && grid.truncated && !grid.overflow && grid.tasks===0,JSON.stringify(grid));
-  assert.equal(grid.columns,width>=1100?3:2);
-  assert.equal(new Set(grid.heights).size,1);
-  await shot("projects");
-  const drawer=loc(".project-drawer");
-  for(const kind of ["project","group"]){
-    if(kind==="project"){
-      await loc(".projects-grid .project-card").first().click();
-      await drawer.locator(".structured-task").first().waitFor();
-      assert.equal(await drawer.locator(".structured-task").count(),4);
-      await shot("project-tasks");
-      await button(drawer,t("资料","Details")).click();
-      await drawer.locator(".project-device-row").first().waitFor();
-      result.detailsBottom = await drawer.locator(".project-add-row").evaluate(el => el.getBoundingClientRect().bottom);
-      assert.ok(result.detailsBottom <= height, String(result.detailsBottom));
-      await shot("project-details");
-    }else{
-      await loc(".group-card .project-card-open").click();
-      await drawer.waitFor();
-      assert.equal(await drawer.locator("select").count(),0);
-      await shot("group-empty");
-    }
-    assert.equal(await drawer.locator(".danger").count(),0);
-    await drawer.locator(".project-more").click();
-    const danger=loc(".project-menu .danger");
-    await danger.waitFor();
-    await shot(kind+"-menu");
-    await danger.click();
-    const modal=loc("dialog.modal[open]");
-    await modal.locator("button.danger").waitFor();
-    await shot(kind+"-confirm");
-    await button(modal,t("取消","Cancel")).click();
-    assert.ok(await drawer.locator(".project-more").evaluate(el=>el===document.activeElement));
-    if(kind==="group"){
-      await button(drawer,t("关联项目","Link project")).click();
-      await drawer.locator("select").waitFor();
-    }
-    await drawer.locator(".project-drawer-meta > button:last-child").click();
-  }
   await nav(t("任务","Tasks"));
   await header("tasks");
   await loc(".task-search input").focus();
@@ -189,7 +120,7 @@ async function audit(page,platform,theme,lang,width,height) {
   await selected(".search-scopes [aria-pressed=true]");
   await shot("search");
   assert.deepEqual(result.errors,[]);
-  console.log("PASS",prefix,result.grid);
+  console.log("PASS",prefix);
 }
 
 module.exports = {audit,metrics};

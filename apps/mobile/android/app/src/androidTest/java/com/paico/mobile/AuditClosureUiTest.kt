@@ -102,7 +102,7 @@ class AuditClosureUiTest {
         chat(model, "secretary", "")
         compose.openChatMemberDetails()
         compose.onNodeWithText("Info").performClick()
-        compose.onNodeWithText("project-bootstrap").assertDoesNotExist()
+        compose.onNodeWithText("sample-bootstrap").assertDoesNotExist()
         compose.onNodeWithText("Remove").assertDoesNotExist()
 
         chat(model, "bot-1", "s-1")

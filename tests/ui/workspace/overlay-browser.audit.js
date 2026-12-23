@@ -112,7 +112,7 @@ module.exports = async (page, options = {}) => {
   }
   async function ensureList() {
     if (mobile && !(await sidebar().count())) {
-      const detailButton = page.getByRole("button", { name: /^打开.*列表$/ });
+      const detailButton = page.locator(".mobile-list-button:visible,button[aria-label='展开列表']:visible");
       await click(detailButton.first());
     }
     await sidebar().waitFor({ state: "visible", timeout: 2200 });
@@ -121,14 +121,14 @@ module.exports = async (page, options = {}) => {
     await cleanup();
     if (mobile) {
       const nav = page.locator(".mobile-nav");
-      if (["项目", "Items", "Pai"].includes(name)) await click(btn(name, nav));
+      if (["任务", "对话", "设备"].includes(name)) await click(btn(name, nav));
       else {
         await click(btn("我的", nav));
         await click(btn(name, detail()));
       }
     } else
       await click(
-        btn(name === "Items" ? "待办 / 事项" : name, page.locator(".rail")),
+        btn(name, page.locator(".rail")),
       );
     if (match) {
       await ensureList();
@@ -141,8 +141,11 @@ module.exports = async (page, options = {}) => {
     else await click(btn("用户菜单"));
   }
   async function botSetup() {
-    await section("Pai", /开发派派/);
-    if (!(await panel().count())) await click(btn("展开 派派详情"));
+    await section("对话");
+    await ensureList();
+    if (!mobile) await sidebar().locator(".sidebar-pai-main").filter({hasText:"开发派派"}).hover();
+    await click(btn("与开发派派开启新会话", sidebar()));
+    if (!(await panel().count())) await click(btn(mobile ? "展开 派派详情" : "展开派派详情"));
   }
   async function inspectDialog(title, closeLabel = "关闭") {
     const dl = top();
@@ -208,7 +211,7 @@ module.exports = async (page, options = {}) => {
         const before = await opened().count();
         assert(before > 0, "no dialog after opening " + title);
         const box = await inspectDialog(title, closeLabel);
-        if (title === "新建项目" && method === "close") {
+        if (title === "新建任务" && method === "close") {
           const header = await top().locator(".modal-title h2").boundingBox();
           await page.mouse.move(header.x + 3, header.y + header.height / 2);
           await page.mouse.down();
@@ -255,27 +258,18 @@ module.exports = async (page, options = {}) => {
   }
   const cases = [
     [
-      "新建项目",
+      "新建任务",
       async () => {
-        await section("项目");
-        await ensureList();
-        await click(btn("新建项目", sidebar()).first());
-      },
-    ],
-    [
-      "新建项目组",
-      async () => {
-        await section("项目");
-        await ensureList();
-        await click(btn("新建项目组", sidebar()).first());
+        await section("任务");
+        await click(btn("新建任务", page.locator(".tasks-top")));
       },
     ],
     [
       "新建派派",
       async () => {
-        await section("Pai");
+        await section("对话");
         await ensureList();
-        await click(btn("添加派派", sidebar()).first());
+        await click(btn("新建派派", sidebar()).first());
       },
     ],
     [
@@ -295,42 +289,19 @@ module.exports = async (page, options = {}) => {
       },
     ],
     [
-      "取消事项",
+      "取消任务？",
       async () => {
-        await section("Items", /确认一期交付范围/);
-        await click(btn("取消事项", detail()));
+        await section("任务");
+        await click(page.locator(".workspace-tasks .task-more").first());
+        await click(btn("取消任务", page.locator(".task-action-menu")));
       },
     ],
     [
-      "确认删除项目",
+      "编辑任务",
       async () => {
-        await section("项目", /PaiCo Web/);
-        await click(btn("删除项目", detail()));
-      },
-    ],
-    [
-      "确认删除派派",
-      async () => {
-        await section("项目", /PaiCo Web/);
-        await click(
-          detail()
-            .getByRole("button", { name: "删除派派", exact: true })
-            .last(),
-        );
-      },
-    ],
-    [
-      "编辑项目派派",
-      async () => {
-        await section("项目", /PaiCo Web/);
-        await click(btn("编辑", detail()).last());
-      },
-    ],
-    [
-      "确认解散项目组",
-      async () => {
-        await section("项目", /测试项目组/);
-        await click(btn("解散项目组", detail()));
+        await section("任务");
+        await click(page.locator(".workspace-tasks .task-more").first());
+        await click(btn("编辑标题/摘要", page.locator(".task-action-menu")));
       },
     ],
     [
@@ -369,6 +340,15 @@ module.exports = async (page, options = {}) => {
         await section("设备", /MacBook Pro/);
         await click(detail().locator(".agent-more").first());
         await click(btn("模型设置",page.locator(".agent-menu")));
+      },
+    ],
+    [
+      "删除派派「开发派派」",
+      async () => {
+        await botSetup();
+        await click(btn("信息", panel()));
+        await click(btn("删除派派", panel()));
+        assert(await btn("删除", top()).isDisabled(), "member deletion must require confirmation");
       },
     ],
     [
@@ -413,13 +393,8 @@ module.exports = async (page, options = {}) => {
       await page.goto(url);
       await page.locator(".app-shell").waitFor();
       await page.evaluate(async (theme) => {
-        const { previewSeed } = await import("/src/api/seed.ts");
-        const { previewGroup } = await import("/src/api/bootstrap.ts");
-        const state = previewGroup(previewSeed(), {
-          name: "测试项目组",
-          description: "audit",
-          project_ids: ["project-server", "project-notes"],
-        });
+        const { previewStage2 } = await import("/src/api/preview.ts");
+        const state = previewStage2("zh");
         state.nodes.find((n) => n.node_id === "node-mac").local = true;
         state.sessions.find(
           (s) => s.session_id === "session-launch",
@@ -434,7 +409,7 @@ module.exports = async (page, options = {}) => {
         await testDialog(
           "派派列表",
           async () => {
-            await section("Pai");
+            await section("对话");
             await ensureList();
           },
           "关闭列表",
@@ -533,9 +508,9 @@ module.exports = async (page, options = {}) => {
         await cleanup().catch(()=>{});
       }
       try {
-        await section("Pai");
+        await section("对话");
         await ensureList();
-        await click(btn("添加派派", sidebar()).first());
+        await click(btn("新建派派", sidebar()).first());
         await top().getByLabel("名称").fill("审计测试派派");
         await click(btn("创建", top()));
         await page

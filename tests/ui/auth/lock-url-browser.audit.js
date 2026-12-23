@@ -21,7 +21,7 @@ module.exports = async (page) => {
     await context.route("**/api/**", route => {
       const path = new URL(route.request().url()).pathname;
       if (path === "/api/me") return route.fulfill({json: {subject: "fixture", user_id: "fixture"}});
-      if (path === "/api/v1/workspace") return route.fulfill({json: {bots: [], projects: [], groups: [], skills: [], nodes: [], items: [], workers: [], connectors: [], sessions: []}});
+      if (path === "/api/v1/workspace") return route.fulfill({json: {bots: [], skills: [], nodes: [], tasks: [], workers: [], connectors: [], sessions: []}});
       return route.fulfill({json: []});
     });
     await context.route("**/notifications/stream", route => route.fulfill({contentType: "text/event-stream", body: "event: ready\ndata: {}\n\n"}));

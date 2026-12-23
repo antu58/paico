@@ -696,8 +696,8 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
                                     DeviceHelpHeading(model, n, model.t("智能体", "Agents"),
                                         model.t("智能体使用说明", "About agents"),
                                         model.t("智能体有什么用？", "What do agents do?"),
-                                        model.t("启用智能体后，派派就能使用这台电脑工作，比如运行项目、整理文件。要处理电脑上的文件，请先在这台电脑上添加对应的工作文件夹。",
-                                            "Enable an agent so Pai can run projects or organize files on this computer. To work with its files, add the relevant work folder on that computer first.")
+                                        model.t("启用智能体后，派派就能使用这台电脑工作，比如运行程序、整理文件。要处理电脑上的文件，请先在这台电脑上添加对应的工作文件夹。",
+                                            "Enable an agent so Pai can run programs or organize files on this computer. To work with its files, add the relevant work folder on that computer first.")
                                     ) {
                                         if (n.canManageExternalAgents()) ManageAgentsAction(model.display.english()) { manageAgents = true }
                                     }

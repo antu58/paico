@@ -63,7 +63,7 @@ async function run() {
         // but no personal skills. Never touch an actual desktop profile.
         await page.evaluate(()=>{
           const state=JSON.parse(localStorage.getItem("skiff.preview.v2"));
-          const internal=["project-bootstrap","project-management","group-management","development","design","product","quality-assurance","operations","growth"];
+          const internal=["development","design","product","quality-assurance","operations","growth"];
           state.skills=internal.map(name=>({skill_id:"legacy-"+name,name,description:"Internal",content:"# Internal",version:"1",source_type:"manual",source_ref:"",builtin:true}));
           state.bots.forEach(b=>b.skill_ids=state.skills.map(s=>s.skill_id));
           state.recommended_skill_installs={};

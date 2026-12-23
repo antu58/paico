@@ -221,7 +221,7 @@ def collaboration(f):
     b = f.bot('B')
     seed, prior, saved, transient, final = (uid()[:8] for _ in range(5))
     f.send(origin, f'委派给派派 {f.tag}B（ID {b}），让对方把我的协作代号 {seed} '
-                   '写入它的长期记忆首页，完成后回执。不要建项目。')
+                   '写入它的长期记忆首页，完成后回执。')
 
     def delegated():
         for row in f.api.get('/collaborations?bot_id=' + a)['items']:

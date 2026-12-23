@@ -49,7 +49,7 @@ class Stage2ScreenshotUiTest {
                 compose.onNodeWithContentDescription("返回列表").performClick()
             }
             compose.onAllNodesWithText("艾拉").onFirst().assertIsDisplayed()
-            compose.onAllNodesWithText("项目协调员").onFirst().assertIsDisplayed()
+            compose.onAllNodesWithText("协调员").onFirst().assertIsDisplayed()
             compose.onNodeWithTag("member-list").performScrollToNode(hasTestTag("conversation-row-s-2"))
             compose.onAllNodesWithText("需求确认").onFirst().assertExists()
             compose.onNodeWithText("归档设计").assertDoesNotExist()
@@ -80,16 +80,12 @@ class Stage2ScreenshotUiTest {
             capture(theme, "attachment-menu")
             androidx.test.espresso.Espresso.pressBack()
 
-            compose.runOnIdle { model.page = Page.Projects }
-            compose.onNodeWithText("P-002").assertIsDisplayed()
-            compose.onNodeWithText("PG-001").assertIsDisplayed()
-            compose.onNodeWithText("P-003").assertDoesNotExist()
-            capture(theme, "project-grid")
-            compose.runOnIdle { model.openProject("p-1", "project") }
-            compose.onNodeWithTag("project-detail-code").assertTextEquals("P-003")
-            compose.onNodeWithTag("project-info-tab").performClick()
-            compose.onNodeWithText("共享信息").assertIsDisplayed()
-            capture(theme, "project-detail")
+            compose.runOnIdle { model.page = Page.Tasks }
+            compose.onNodeWithTag("all-tasks").assertIsDisplayed()
+            capture(theme, "tasks")
+            compose.onNodeWithTag("structured-task-link-task-preview-release").performClick()
+            compose.onNodeWithTag("task-timeline").assertIsDisplayed()
+            capture(theme, "task-detail")
             compose.onNodeWithContentDescription("返回").performClick()
         }
     }

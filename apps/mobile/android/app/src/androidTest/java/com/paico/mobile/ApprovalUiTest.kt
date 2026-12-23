@@ -35,15 +35,9 @@ class ApprovalUiTest {
         await("structured-task-personal")
         tag("structured-task-personal").assertIsDisplayed()
         shot("tasks")
-        tag("task-more-personal").performClick()
-        tag("task-link-personal").performClick()
-        await("task-target-p-1")
-        shot("picker")
-        tag("task-target-p-1").performClick()
-        compose.waitUntil(10_000) { model.workspace.personalTasks.isEmpty() }
-        tag("tasks-result-personal").assertExists()
-        val task = model.workspace.activeTaskRows.single { it.id == "personal" }
-        assertEquals("p-1", task.project_id)
+        tag("structured-task-link-personal").assertHasClickAction()
+        val task = model.workspace.tasks.single { it.id == "personal" }
+        assertEquals("approval-session", task.session_id)
         assertEquals("T-010", task.code)
         compose.waitUntil(8_000) { model.notificationCenter.toasts.isEmpty() }
         compose.runOnIdle { model.openSourceConversation("bot-1", "approval-session") }

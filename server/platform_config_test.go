@@ -94,70 +94,6 @@ func platformArray(t *testing.T, w *httptest.ResponseRecorder) []map[string]any 
 	return v
 }
 
-func TestRefreshProjectBootstrapForExistingUsers(t *testing.T) {
-	a := platformTestApp(t)
-	ctx := context.Background()
-	root, err := filepath.Abs("../skills")
-	must(err)
-	packaged, err := os.ReadFile(filepath.Join(root, "project-bootstrap", "SKILL.md"))
-	must(err)
-	current := string(packaged)
-	for _, phrase := range []string{"永久编号", "归属", "已确认", "对应设备"} {
-		if !strings.Contains(current, phrase) {
-			t.Fatalf("packaged project skill missing %q", phrase)
-		}
-	}
-	const old = "# Previous project-bootstrap rules\n"
-	oldRoot := t.TempDir()
-	for _, spec := range builtinSkills {
-		content, err := os.ReadFile(filepath.Join(root, spec.name, "SKILL.md"))
-		must(err)
-		if spec.name == "project-bootstrap" {
-			content = []byte(old)
-		}
-		dir := filepath.Join(oldRoot, spec.name)
-		must(os.MkdirAll(dir, 0700))
-		must(os.WriteFile(filepath.Join(dir, "SKILL.md"), content, 0600))
-	}
-	t.Setenv("SKIFF_SKILLS_DIR", oldRoot)
-	users := []string{a.testOwner(t, "existing-owner-a"), a.testOwner(t, "existing-owner-b")}
-	for _, user := range users {
-		key := digest(user + ":project-bootstrap")[:32]
-		if user == users[0] {
-			exec(ctx, a.db, "INSERT INTO bot_skills SELECT user_id,id,$2 FROM bots WHERE user_id=$1 AND kind='secretary'", user, key)
-		}
-	}
-	// This is the same startup refresh called by main before serving turns.
-	t.Setenv("SKIFF_SKILLS_DIR", root)
-	a.refreshBuiltinSkills(ctx)
-	a.refreshBuiltinSkills(ctx)
-	for _, user := range users {
-		key := digest(user + ":project-bootstrap")[:32]
-		var count int
-		must(a.db.QueryRow("SELECT count(*) FROM skill_versions WHERE user_id=$1 AND skill_id=$2", user, key).Scan(&count))
-		if count != 2 || !exists(ctx, a.db, "SELECT 1 FROM skill_versions WHERE user_id=$1 AND skill_id=$2 AND version=1 AND content=$3 AND content_hash=$4", user, key, old, digest(old)) {
-			t.Fatal("refresh must preserve old version and publish exactly one new version")
-		}
-		if exists(ctx, a.db, "SELECT FROM bot_skills WHERE user_id=$1 AND skill_id=$2", user, key) != (user == users[0]) {
-			t.Fatal("refresh changed explicit selection")
-		}
-		if user != users[0] {
-			continue
-		}
-		// Same latest-version selection as the member runtime payload.
-		var version int
-		var content, hash string
-		must(a.db.QueryRow(`SELECT v.version,v.content,v.content_hash FROM bots b
-			JOIN bot_skills bs ON (b.user_id,b.id)=(bs.user_id,bs.bot_id)
-			JOIN skills s ON (s.user_id,s.id)=(bs.user_id,bs.skill_id)
-			JOIN LATERAL (SELECT version,content,content_hash FROM skill_versions WHERE user_id=s.user_id AND skill_id=s.id ORDER BY version DESC LIMIT 1) v ON true
-			WHERE b.user_id=$1 AND b.kind='secretary' AND s.id=$2 AND s.builtin AND s.deleted_at IS NULL AND s.scope='bot'`, user, key).Scan(&version, &content, &hash))
-		if version != 2 || content != current || hash != digest(current) {
-			t.Fatal("existing member does not receive current packaged skill")
-		}
-	}
-}
-
 func TestVideoShotcraftRecommendedPackage(t *testing.T) {
 	const slug = "video-shotcraft"
 	pkg := os.DirFS(filepath.Join("..", "skills", "recommended-seeds", slug))
@@ -344,7 +280,7 @@ func TestPlatformSkillsIsolationAndCopy(t *testing.T) {
 	for _, item := range library {
 		names[item["name"]] = true
 	}
-	if len(library) != 3 || !names["project-bootstrap"] || !names["device-onboarding"] || !names["user-onboarding"] {
+	if len(library) != 2 || !names["device-onboarding"] || !names["user-onboarding"] {
 		t.Fatal(library)
 	}
 	if got := platformArray(t, call("GET", base+"/bots/"+bot+"/skills", "listBotSkills", "", 200)); len(got) != 1 || got[0]["name"] != "device-onboarding" {
@@ -362,7 +298,7 @@ func TestPlatformSkillsIsolationAndCopy(t *testing.T) {
 		call(check.method, base+check.path, check.op, check.body, 404)
 	}
 	snapshot := call("GET", base+"/workspace", "workspaceSnapshot", "", 200)
-	if strings.Contains(snapshot.Body.String(), builtin) || len(platformObject(t, snapshot)["skills"].([]any)) != 3 {
+	if strings.Contains(snapshot.Body.String(), builtin) || len(platformObject(t, snapshot)["skills"].([]any)) != len(library) {
 		t.Fatal("builtin leaked in snapshot")
 	}
 	if exists(ctx, a.db, "SELECT 1 FROM event_outbox WHERE resource_type='skill' AND resource_id=$1", builtin) {
@@ -453,20 +389,11 @@ func TestPlatformSkillsIsolationAndCopy(t *testing.T) {
 	remaining := platformArray(t, call("GET", base+"/recommended-skills", "listRecommendedSkills", "", 200))
 	otherRec := remaining[0]["id"].(string)
 	token := id() + id()
-	project := id()
-	exec(ctx, a.db, "INSERT INTO projects(user_id,id,name,code) VALUES($1,$2,'Test','P-001')", user, project)
 	ownerCall := testOwnerToolTurn(ctx, a, p, bot)
 	cb := func(permission string, external bool, tool, body string, status int) *httptest.ResponseRecorder {
 		a.calls[token] = callContext{Actor: p, Bot: bot, Permission: permission, External: external, Until: p.Expires}
 		if permission == "plain_chat" && !external {
 			a.calls[token] = ownerCall
-		}
-		if permission == "read_only" {
-			// For an external project, the tool still checks the existing
-			// project capability before any catalogue access.
-			call := a.calls[token]
-			call.Project = project
-			a.calls[token] = call
 		}
 		r := httptest.NewRequest("POST", "/internal/tools/"+tool, strings.NewReader(body))
 		r.Header.Set("Authorization", "Bearer "+token)
@@ -506,7 +433,7 @@ func TestPlatformSkillsIsolationAndCopy(t *testing.T) {
 	connect, closeNode := reauditSocket(t, a, p, "claude")
 	ws := connect("remote")
 	defer closeNode(ws, "remote")
-	job := a.dispatch(ctx, p, bot, input{"task": mustJSON("test"), "node_id": mustJSON("remote")}, "full", "")
+	job := a.dispatch(ctx, p, bot, input{"task": mustJSON("test"), "node_id": mustJSON("remote")}, "full")
 	if len(job.Skills) != 1 || job.Skills[0].ID != toolCopy || len(job.Skills[0].References) == 0 {
 		t.Fatal(job.Skills)
 	}

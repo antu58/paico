@@ -15,10 +15,10 @@ enum DeviceRefresh {
 
 extension AppState {
     func refresh(automatic: Bool = false) async {
-        await perform(automatic: automatic) { try await reload(refreshNodes: true, refreshProjects: true) }
+        await perform(automatic: automatic) { try await reload(refreshNodes: true, refreshTasks: true) }
     }
-    func reload(refreshNodes: Bool = false, refreshProjects: Bool = false, refreshProfile: Bool = false, sessionIDs: Set<String> = []) async throws {
-        try await endpoint.refresh(self, refreshNodes: refreshNodes, refreshProjects: refreshProjects, refreshProfile: refreshProfile, sessionIDs: sessionIDs)
+    func reload(refreshNodes: Bool = false, refreshTasks: Bool = false, refreshProfile: Bool = false, sessionIDs: Set<String> = []) async throws {
+        try await endpoint.refresh(self, refreshNodes: refreshNodes, refreshTasks: refreshTasks, refreshProfile: refreshProfile, sessionIDs: sessionIDs)
     }
     func registerDevice(_ account: Account) async throws {
         guard let session else { throw SkiffError.expired }
@@ -119,7 +119,7 @@ extension AppState {
                 try? await Task.sleep(for: .milliseconds(450))
                 guard let self, self.streamGeneration == generation, !self.notificationReady else { return }
                 self.requestSync(workspace: true, transfers: true, immediate: true, refreshNodes: true,
-                                 refreshProjects: true, refreshProfile: true, recoverStreams: true, refreshIdentity: true)
+                                 refreshTasks: true, refreshProfile: true, recoverStreams: true, refreshIdentity: true)
             }
             try? await registerDevice(account)
         } else {
@@ -169,7 +169,7 @@ extension AppState {
             clearMemorySaveHints()
             notificationReady = true
             (canvasHost as? CoreCanvasHost)?.refresh()
-            requestSync(workspace: true, transfers: true, refreshNodes: true, refreshProjects: true, refreshProfile: true, recoverStreams: true, refreshIdentity: true,
+            requestSync(workspace: true, transfers: true, refreshNodes: true, refreshTasks: true, refreshProfile: true, recoverStreams: true, refreshIdentity: true,
                         sessionIDs: Set([activeConversation].compactMap { $0 }))
         case .resyncRequired:
             revision += 1
@@ -324,12 +324,12 @@ extension AppState {
         // so explicitly include the node domain when they arrive.
         if event.type == "transfer.signal" { await transfers.signalAvailable(event.resource_id) }
         else {
-            let nodes = event.resource_type == "node" || event.resource_type == "node_agent" || event.type.hasPrefix("node.")
-            let projects = event.refreshesProjects
+            let nodes = ["node", "node_agent", "bot"].contains(event.resource_type) || event.type.hasPrefix("node.") || event.type.hasPrefix("bot.")
+            let tasks = event.refreshesTasks
             let profile = event.refreshesProfile
             let changedSession = event.resource_type == "session" ? event.resource_id : event.payload.session_id
             requestSync(workspace: event.type != "transfer.updated", transfers: event.type == "transfer.updated", refreshNodes: nodes,
-                        refreshProjects: projects, refreshProfile: profile,
+                        refreshTasks: tasks, refreshProfile: profile,
                         refreshIdentity: event.type == "attachment.updated",
                         sessionIDs: Set(changedSession.map { [$0] } ?? []))
         }
@@ -364,15 +364,15 @@ extension AppState {
         syncTask?.cancel(); syncTask = nil
         notificationReady = false
         clearMemorySaveHints()
-        pendingWorkspace = false; pendingTransfers = false; pendingNodes = false; pendingProjects = false; pendingProfile = false; pendingStreams = false; pendingIdentity = false; pendingSessions.removeAll()
+        pendingWorkspace = false; pendingTransfers = false; pendingNodes = false; pendingTasks = false; pendingProfile = false; pendingStreams = false; pendingIdentity = false; pendingSessions.removeAll()
     }
     func requestSync(workspace: Bool, transfers: Bool, immediate: Bool = false,
-                             refreshNodes: Bool = false, refreshProjects: Bool = false, refreshProfile: Bool = false, recoverStreams: Bool = false, refreshIdentity: Bool = false, sessionIDs: Set<String> = []) {
+                             refreshNodes: Bool = false, refreshTasks: Bool = false, refreshProfile: Bool = false, recoverStreams: Bool = false, refreshIdentity: Bool = false, sessionIDs: Set<String> = []) {
         guard !preview, let session, transportAccount != nil else { return }
         pendingWorkspace = pendingWorkspace || workspace
         pendingTransfers = pendingTransfers || transfers
         pendingNodes = pendingNodes || refreshNodes
-        pendingProjects = pendingProjects || refreshProjects
+        pendingTasks = pendingTasks || refreshTasks
         pendingProfile = pendingProfile || refreshProfile
         pendingStreams = pendingStreams || recoverStreams
         pendingIdentity = pendingIdentity || refreshIdentity
@@ -394,13 +394,13 @@ extension AppState {
                 let refreshWorkspace = self.pendingWorkspace
                 let refreshTransfers = self.pendingTransfers
                 let refreshNodes = self.pendingNodes
-                let refreshProjects = self.pendingProjects
+                let refreshTasks = self.pendingTasks
                 let refreshProfile = self.pendingProfile
                 let recoverStreams = self.pendingStreams
                 let refreshIdentity = self.pendingIdentity
                 var sessionIDs = self.pendingSessions
                 self.pendingWorkspace = false; self.pendingTransfers = false
-                self.pendingNodes = false; self.pendingProjects = false; self.pendingProfile = false; self.pendingStreams = false; self.pendingIdentity = false; self.pendingSessions.removeAll()
+                self.pendingNodes = false; self.pendingTasks = false; self.pendingProfile = false; self.pendingStreams = false; self.pendingIdentity = false; self.pendingSessions.removeAll()
                 let revision = self.revision
                 do {
                     if recoverStreams && self.workspace.cursor != nil {
@@ -418,7 +418,7 @@ extension AppState {
                         let checkedTurns = self.liveChatStreams.activeTurns
                         sessionIDs.formUnion(ended.keys)
                         let baseTools = AppState.deviceToolSnapshots(self.workspace.nodes)
-                        var fresh = try await self.loadWorkspace(from: self.syncBase, refreshNodes: refreshNodes, refreshProjects: refreshProjects, refreshProfile: refreshProfile, sessionIDs: sessionIDs)
+                        var fresh = try await self.loadWorkspace(from: self.syncBase, refreshNodes: refreshNodes, refreshTasks: refreshTasks, refreshProfile: refreshProfile, sessionIDs: sessionIDs)
                         if refreshIdentity {
                             let account: Account = try await self.repository.get("/api/me")
                             guard account.user_id == fresh.account?.user_id else { throw SkiffError.expired }
@@ -426,11 +426,11 @@ extension AppState {
                         }
                         guard !Task.isCancelled, self.streamGeneration == generation, self.session == session else { return }
                         if revision == self.revision && !self.busy {
-                            try await self.applySnapshot(fresh, endedBeforeRequest: ended, checkedTurns: checkedTurns, refreshedProjects: refreshProjects, baseTools: baseTools)
+                            try await self.applySnapshot(fresh, endedBeforeRequest: ended, checkedTurns: checkedTurns, refreshedTasks: refreshTasks, baseTools: baseTools)
                         } else {
                             self.pendingWorkspace = true
                             self.pendingNodes = self.pendingNodes || refreshNodes
-                            self.pendingProjects = self.pendingProjects || refreshProjects
+                            self.pendingTasks = self.pendingTasks || refreshTasks
                             self.pendingProfile = self.pendingProfile || refreshProfile
                             self.pendingIdentity = self.pendingIdentity || refreshIdentity
                             self.pendingSessions.formUnion(sessionIDs)
@@ -459,7 +459,7 @@ extension AppState {
                     self.pendingWorkspace = self.pendingWorkspace || refreshWorkspace
                     self.pendingTransfers = self.pendingTransfers || refreshTransfers
                     self.pendingNodes = self.pendingNodes || refreshNodes
-                    self.pendingProjects = self.pendingProjects || refreshProjects
+                    self.pendingTasks = self.pendingTasks || refreshTasks
                     self.pendingProfile = self.pendingProfile || refreshProfile
                     self.pendingStreams = self.pendingStreams || recoverStreams
                     self.pendingIdentity = self.pendingIdentity || refreshIdentity
@@ -475,22 +475,10 @@ extension AppState {
         Dictionary(nodes.filter(\.showsDeviceTools).map { ($0.id, $0.tools ?? []) }, uniquingKeysWith: { first, _ in first })
     }
 
-    func applySnapshot(_ snapshot: Workspace, endedBeforeRequest: [String: String] = [:], checkedTurns: [String: String] = [:], refreshedProjects: Bool = false, baseTools: [String: [DeviceTool]] = [:]) async throws {
+    func applySnapshot(_ snapshot: Workspace, endedBeforeRequest: [String: String] = [:], checkedTurns: [String: String] = [:], refreshedTasks: Bool = false, baseTools: [String: [DeviceTool]] = [:]) async throws {
         var fresh = snapshot
         fresh.hideSystemSkills()
-        let projectsChanged = refreshedProjects || fresh.projects != workspace.projects || fresh.tasks != workspace.tasks
-        // History is loaded separately from workspace snapshots. Preserve the
-        // current cache (not the copy captured before an in-flight request),
-        // and drop rows which the new authoritative projection marks active.
-        if fresh.account?.user_id == workspace.account?.user_id {
-            fresh.projectTaskHistory = workspace.projectTaskHistory.filter { id, _ in
-                fresh.projects.contains { $0.id == id }
-            }
-            for project in fresh.projects {
-                let activeIDs = Set(fresh.activeTasks(for: project).map(\.id))
-                fresh.projectTaskHistory[project.id]?.removeAll { activeIDs.contains($0.id) }
-            }
-        }
+        let tasksChanged = refreshedTasks || fresh.tasks != workspace.tasks
         let skillsChanged = fresh.skills != workspace.skills
         let skillIDsChanged = Set(fresh.skills.map(\.id)) != Set(workspace.skills.map(\.id))
         // A completion event can precede the response to another in-flight mutation.
@@ -544,7 +532,7 @@ extension AppState {
             guard currentSession == session else { return }
             userAvatarVersion += 1
         }
-        if projectsChanged { projectHistoryRevision += 1 }
+        if tasksChanged { taskRevision += 1 }
         if skillsChanged { reconcileRecommendedSkills() }
         let deleting = Set(fresh.bots.filter { $0.deleting_at != nil }.map(\.id))
         if deletingBotIDs != deleting { deletingBotIDs = deleting }

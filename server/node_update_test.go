@@ -126,7 +126,7 @@ func TestNodeUpdateConfirmationAndDrain(t *testing.T) {
 	defer ws.Close()
 	// A stored opt-in from an old server must not authorize even an idle restart.
 	exec(f.ctx, f.a.db, `UPDATE agent_nodes SET metrics=metrics || '{"auto_update":true}' WHERE user_id=$1 AND id='desk'`, f.p.UserID)
-	if got := f.a.resolveExecution(f.ctx, f.a.db, f.p, f.bots[0], "", "desk"); got.Status != "update_required" {
+	if got := f.a.routeExecution(f.ctx, f.a.db, f.p, f.bots[0], "desk"); got.Status != "update_required" {
 		t.Fatal(got)
 	}
 	if nodes := string(f.a.lookupNodes(f.ctx, f.a.db, f.p, false)); !strings.Contains(nodes, "update_required") || !strings.Contains(nodes, `"auto_update":false`) {

@@ -6,81 +6,59 @@ import (
 	"testing"
 )
 
-func TestTaskProjectHandoff(t *testing.T) {
+func TestTaskHandoff(t *testing.T) {
 	f := newCollaborationFixture(t)
 	ctx, db, user := f.ctx, f.a.db, f.p.UserID
 	bot := f.bots[1]
-	exec(ctx, db, "UPDATE projects SET description='版本交接',context_note='长篇规范' WHERE id=$1", f.project)
-	f.send(f.sender, bot, nil, 202)
+	f.send(f.sender, bot, map[string]any{"title": "版本交接"}, 202)
 	j, _ := f.claim()
-	if j.Bot != bot || !strings.Contains(j.Prompt, "版本交接") || !strings.Contains(j.Prompt, "Project") || !strings.Contains(j.Prompt, f.code) || strings.Contains(j.Prompt, "长篇规范") {
+	if j.Bot != bot || !strings.Contains(j.Prompt, "版本交接") || !strings.Contains(j.Prompt, j.Task) {
 		t.Fatal(j.Prompt)
 	}
 	readOnlyContinuation(f, j)
-	projects := string(f.a.lookupProjects(ctx, db, f.p, "", f.code))
-	if !strings.Contains(projects, "长篇规范") {
-		t.Fatal(projects)
-	}
-	f.tool(f.sender, "update_project", map[string]any{"code": f.code, "description": "已交接"}, 200)
-	task := f.tool(f.sender, "create_project_task", map[string]any{"project_code": f.code, "title": "交接验证"}, 201)
-	f.tool(f.sender, "update_project_task", map[string]any{"task_id": task["id"], "summary": "开始核对"}, 200)
+	task := f.tool(f.sender, "create_task", map[string]any{"title": "交接验证"}, 201)
+	f.tool(f.sender, "update_task", map[string]any{"task_id": task["id"], "summary": "开始核对"}, 200)
 	f.send(f.sender, f.bots[2], map[string]any{"task_id": task["id"]}, 202)
 	runtimeDeviceDispatcher(t, f)
-	f.tool(f.sender, "use_action", map[string]any{"action": "cards.send", "input": map[string]any{"to": "device:My laptop", "task_id": task["id"], "project_code": f.code, "description": "核对"}}, 202)
-	f.fact("SELECT FROM workers WHERE user_id=$1 AND bot_id=$2 AND task_id=$3 AND project_id=$4", user, bot, task["id"], f.project)
+	f.tool(f.sender, "use_action", map[string]any{"action": "cards.send", "input": map[string]any{"to": "device:My laptop", "task_id": task["id"], "description": "核对"}}, 202)
+	f.fact("SELECT FROM workers WHERE user_id=$1 AND bot_id=$2 AND task_id=$3", user, bot, task["id"])
 	other := id()
 	exec(ctx, db, "INSERT INTO users(id,subject) VALUES($1,$1)", other)
 	foreign := id()
-	exec(ctx, db, "INSERT INTO projects(user_id,id,name) VALUES($1,$2,'other')", other, foreign)
-	f.tool(f.sender, "update_project", map[string]any{"project_id": foreign, "description": "拒绝"}, 404)
-	f.send(f.sender, f.bots[2], map[string]any{"project_code": "", "project_id": foreign}, 403)
-	group := id()
-	exec(ctx, db, "INSERT INTO project_groups(user_id,id,name) VALUES($1,$2,'交付组')", user, group)
-	exec(ctx, db, "UPDATE projects SET group_id=$1 WHERE id=$2", group, f.project)
-	notes := string(f.a.lookupProjects(ctx, db, f.p, "", f.code))
-	if !strings.Contains(notes, "已交接") || !strings.Contains(notes, "交付组") {
-		t.Fatal(notes)
-	}
+	exec(ctx, db, "INSERT INTO items(user_id,id,title,status) VALUES($1,$2,'other','doing')", other, foreign)
+	f.tool(f.sender, "update_task", map[string]any{"task_id": foreign, "description": "拒绝"}, 403)
+	f.send(f.sender, f.bots[2], map[string]any{"task_id": foreign}, 403)
 }
 
-func TestProjectCollaborationContextIsolation(t *testing.T) {
+func TestTaskCollaborationContextIsolation(t *testing.T) {
 	f := newCollaborationFixture(t)
-	other := id()
-	exec(f.ctx, f.a.db, "INSERT INTO projects(user_id,id,name) VALUES($1,$2,'Other')", f.p.UserID, other)
 	first := f.send(f.sender, f.bots[1], nil, 202)["collaboration"].(map[string]any)
-	second := f.send(f.sender, f.bots[1], map[string]any{"project_code": "", "project_id": other, "title": "OtherWork"}, 202)
-	if len(second["in_flight"].([]any)) != 0 {
-		t.Fatal("response crossed project boundary")
+	second := f.send(f.sender, f.bots[1], map[string]any{"title": "OtherWork"}, 202)
+	if second["in_flight"] != nil {
+		t.Fatal("response crossed task boundary")
 	}
-	exec(f.ctx, f.a.db, `INSERT INTO workers(user_id,id,bot_id,node_id,engine,task,project_id,status,task_id) VALUES($1,$2,$3,'desk','claude','moved',$4,'running',$5)`, f.p.UserID, id(), f.bots[1], f.project, second["collaboration"].(map[string]any)["task_id"])
-	for _, project := range []string{f.project, other} {
-		exec(f.ctx, f.a.db, `INSERT INTO workers(user_id,id,bot_id,node_id,engine,task,project_id,status) VALUES($1,$2,$3,'desk','claude',$4,$5,'running')`, f.p.UserID, id(), f.bots[1], "goal-"+project, project)
-	}
+	exec(f.ctx, f.a.db, `INSERT INTO workers(user_id,id,bot_id,node_id,engine,task,status,task_id) VALUES($1,$2,$3,'desk','claude','moved','running',$4)`, f.p.UserID, id(), f.bots[1], second["collaboration"].(map[string]any)["task_id"])
 	j, _ := f.claim()
-	if j.ID != first["id"] || !strings.Contains(j.Prompt, "goal-"+f.project) || strings.Contains(j.Prompt, "goal-"+other) || strings.Contains(j.Prompt, "OtherWork") || strings.Contains(j.Prompt, "moved") {
-		t.Fatal("work crossed project boundary")
+	if j.ID != first["id"] || strings.Contains(j.Prompt, "OtherWork") || strings.Contains(j.Prompt, "moved") {
+		t.Fatal("work crossed task boundary")
 	}
 }
 
 func TestTargetedCollaborationRouteAndReceipt(t *testing.T) {
 	f := newCollaborationFixture(t)
 	targetBot := f.bots[1]
-	session := f.a.createChatSession(f.ctx, f.a.db, f.p, targetBot, "项目现场")
+	session := f.a.createChatSession(f.ctx, f.a.db, f.p, targetBot, "任务现场")
 	original := f.worker(session, targetBot, "desk", "running")
-	exec(f.ctx, f.a.db, `UPDATE workers SET project_id=$2,task_title='核对定价' WHERE id=$1`, original, f.project)
+	exec(f.ctx, f.a.db, `UPDATE workers SET task_title='核对定价' WHERE id=$1`, original)
 	busy := id()
 	exec(f.ctx, f.a.db, `UPDATE bot_sessions SET active_turn_id=$2 WHERE id=$1`, session, busy)
 
 	f.send(f.sender, targetBot, map[string]any{"target_session_id": 17}, 400)
 	f.send(f.sender, f.bots[2], map[string]any{"target_worker_id": original}, 403)
 	f.send(f.sender, targetBot, map[string]any{"target_worker_id": original, "target_session_id": f.origin}, 403)
-	f.send(f.sender, targetBot, map[string]any{"target_worker_id": original, "project_code": "P-999999"}, 403)
-
-	active := f.tool(f.sender, "list_project_active_tasks", map[string]any{"project_code": f.code, "bot_id": targetBot}, 200)["active_tasks"].([]any)
-	card := active[0].(map[string]any)
-	x := f.send(f.sender, targetBot, map[string]any{"target_worker_id": card["worker_id"]}, 202)["collaboration"].(map[string]any)
+	x := f.send(f.sender, targetBot, map[string]any{"target_worker_id": original}, 202)["collaboration"].(map[string]any)
 	key := x["id"].(string)
-	if x["target_session_id"] != session || x["project_id"] != f.project {
+	if x["target_session_id"] != session {
 		t.Fatal(x)
 	}
 	f.fact(`SELECT 1 WHERE (SELECT count(*) FROM bot_sessions WHERE user_id=$1)=2`, f.p.UserID)
@@ -98,7 +76,7 @@ func TestTargetedCollaborationRouteAndReceipt(t *testing.T) {
 		t.Fatal("later input overtook targeted request")
 	}
 	j, receiver := f.claim()
-	if j.Session != session || j.Collaboration != key || j.ID != message || !strings.Contains(j.Prompt, "Project collaboration") || !strings.Contains(j.Prompt, "核对定价") {
+	if j.Session != session || j.Collaboration != key || j.ID != message || !strings.Contains(j.Prompt, j.Task) || strings.Contains(j.Prompt, "核对定价") {
 		t.Fatal(j.Prompt)
 	}
 	f.direct(receiver, "list_workers", map[string]any{"session_id": session, "worker_id": original}, 200)
@@ -124,7 +102,6 @@ func TestTargetedCollaborationCancelPreservesSessionAndOtherOrders(t *testing.T)
 	f := newCollaborationFixture(t)
 	session := f.a.createChatSession(f.ctx, f.a.db, f.p, f.bots[1], "现场")
 	original := f.worker(session, f.bots[1], "desk", "running")
-	exec(f.ctx, f.a.db, `UPDATE workers SET project_id=$2 WHERE id=$1`, original, f.project)
 	send := func() string {
 		return f.send(f.sender, f.bots[1], map[string]any{"target_session_id": session}, 202)["collaboration"].(map[string]any)["id"].(string)
 	}
@@ -169,7 +146,6 @@ func TestTargetedCollaborationRecoveryAndStopKeepSource(t *testing.T) {
 	f := newCollaborationFixture(t)
 	session := f.a.createChatSession(f.ctx, f.a.db, f.p, f.bots[1], "现场")
 	original := f.worker(session, f.bots[1], "desk", "running")
-	exec(f.ctx, f.a.db, `UPDATE workers SET project_id=$2 WHERE id=$1`, original, f.project)
 	key := f.send(f.sender, f.bots[1], map[string]any{"target_worker_id": original}, 202)["collaboration"].(map[string]any)["id"].(string)
 	j, _ := f.claim()
 	f.a.recoverChatTurns(f.ctx)
@@ -201,7 +177,7 @@ func TestTargetedTaskFollowupKeepsExactTask(t *testing.T) {
 	session := f.a.createChatSession(f.ctx, f.a.db, f.p, bot, "parallel tasks")
 	a, b := id(), id()
 	for _, key := range []string{a, b} {
-		exec(f.ctx, f.a.db, `INSERT INTO items(user_id,id,project_id,bot_id,session_id,title,status) VALUES($1,$2,$3,$4,$5,'parallel','doing')`, f.p.UserID, key, f.project, bot, session)
+		exec(f.ctx, f.a.db, `INSERT INTO items(user_id,id,bot_id,session_id,title,status) VALUES($1,$2,$3,$4,'parallel','doing')`, f.p.UserID, key, bot, session)
 	}
 	row := f.send(f.sender, bot, map[string]any{"target_task_id": a}, 202)["collaboration"].(map[string]any)
 	key := row["id"].(string)

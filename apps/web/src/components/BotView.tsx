@@ -399,8 +399,6 @@ export function BotView({
   streamStore,
   finishMessageJump,
   openNode,
-  openProject,
-  openGroup,
   panel,
   historyOpened,
   panelLayout,
@@ -435,7 +433,6 @@ export function BotView({
     content: string,
     agent: string,
     dispatch?: boolean,
-    project_id?: string,
     attachments?: Attachment[],
     delivery?: "queue" | "interrupt" | "enqueue",
     localFiles?: LocalFileRef[],
@@ -455,14 +452,12 @@ export function BotView({
   removeAttachment: (draft: AttachmentDraft) => void;
   attachmentError: (message:string)=>void;
   openList: () => void;
-  openRunning?: (id:string,task?:import("../api/models").ProjectTask)=>void;
+  openRunning?: (id:string,task?:import("../api/models").Task)=>void;
   messageJump?: {sessionId: string; messageId: string};
   jumpToMessage?: (id:string)=>void;
   earlier?: (id:string,before:string)=>Promise<void>;
   finishMessageJump?: (jump: {sessionId:string; messageId:string}) => void;
   openNode: (id: string) => void;
-  openProject: (id: string) => void;
-  openGroup: (id: string) => void;
   panel: boolean;
   historyOpened?:()=>void;
   panelLayout: "inline" | "drawer" | "web-drawer";
@@ -507,7 +502,7 @@ export function BotView({
   const activeWorkers = linkedWorkers.filter(w => isActiveWorker(w.status));
   const activeCollaborations = session ? activeOutgoingCollaborations(session.session_id, state.collaborations) : [];
   const zh = lang === "zh";
-  const tasks = [...state.tasks ?? [], ...state.projects.flatMap(p => p.tasks ?? [])];
+  const tasks = state.tasks;
   const linkedTask = (id: string, taskId?: string | null) =>
     tasks.find(task => taskId ? task.id === taskId : task.activities.some(activity => activity.id === id));
   const openWorker = (id: string, taskId?: string) => {
@@ -770,8 +765,8 @@ export function BotView({
     const settleFiles=localFileDraft?.take();
     let ok=false;
     try {ok=localFiles.length
-      ? await send(content, "", false, undefined, attachments, delivery, localFiles)
-      : await send(content, "", false, undefined, attachments, delivery);}
+      ? await send(content, "", false, attachments, delivery, localFiles)
+      : await send(content, "", false, attachments, delivery);}
     finally {settle?.(ok);settleFiles?.(ok);}
   }
   const liveBody=useMemo(()=>activeTurn&&session ? streamStore?.body(session.session_id,activeTurn) : undefined,
@@ -985,28 +980,6 @@ export function BotView({
                     {!question && m.question_card?.kind==="item-decision" && ref && <TaskQuestion lang={lang} card={m.question_card}
                       source={memberDisplayName(bot,lang)} status={m.card_status}
                       submit={(decision,cancel,expected_version)=>mutate({...ref,type:"task.answer",expected_version,decision,cancel})}/>}
-                    {m.created_project_id &&
-                      state.projects.some(
-                        (p) => p.project_id === m.created_project_id,
-                      ) && (
-                        <button
-                          className="secondary"
-                          onClick={() => openProject(m.created_project_id!)}
-                        >
-                          {lang==="zh"?"打开项目":"Open project"}
-                        </button>
-                      )}
-                    {m.created_group_id &&
-                      state.groups.some(
-                        (g) => g.group_id === m.created_group_id,
-                      ) && (
-                        <button
-                          className="secondary"
-                          onClick={() => openGroup(m.created_group_id!)}
-                        >
-                          {lang==="zh"?"打开项目组":"Open group"}
-                        </button>
-                      )}
                     {m.execution_route && !m.card_status && (
                       <ExecutionQuestion
                         route={m.execution_route}

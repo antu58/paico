@@ -23,7 +23,7 @@ def main():
     if args.browser or args.browser_only:
         if args.browser_only:
             scripts.append("api/devices/verify_nodes.py")
-        scripts += ["ui/projects/verify_quota_browser.py", "ui/projects/verify_projects_browser.py",
+        scripts += ["ui/quota/verify_quota_browser.py", "ui/tasks/verify_tasks_browser.py",
                     "ui/notifications/verify_notifications_browser.py"]
     for script in scripts:
         print("=== "+script,flush=True)

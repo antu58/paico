@@ -77,7 +77,7 @@ async function audit(page, {url, width, theme, lang, path, stacked, retry = fals
     assert.equal(await modal.count(),0);
   } else {
     await button(panel,t("信息","Info")).click();
-    const names = {feishu:t("研发群","Engineering"),wecom:t("客户服务","Customer support"),hook:t("项目事件","Project events")};
+    const names = {feishu:t("研发群","Engineering"),wecom:t("客户服务","Customer support"),hook:t("发布事件","Release events")};
     const card = name => panel.locator(".member-connector").filter({has:page.getByText(name,{exact:true})});
     async function action(name, label) {
       await card(name).locator("[aria-haspopup=menu]").click();

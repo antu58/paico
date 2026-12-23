@@ -1,6 +1,6 @@
 # 派派协作 · Android
 
-这是用 Kotlin 和 Jetpack Compose 编写的手机和平板客户端，支持 Android 11（API 30）及以上。你可以继续电脑上的会话，跟进个人或项目任务，或在收到提醒后直接确认下一步操作。
+这是用 Kotlin 和 Jetpack Compose 编写的手机和平板客户端，支持 Android 11（API 30）及以上。你可以继续电脑上的会话，跟进任务，或在收到提醒后直接确认下一步操作。
 
 ## 三步运行
 
@@ -16,8 +16,8 @@
 
 - 启动时匿名检查更新。登录前可直接前往商店或下载页，登录后可在通知中心查看。必须更新时，可从升级页打开[官网下载页](../../../docs/okf/services/多端客户端形态.md#登录前更新)。
 
-- 搜索历史消息，切换会话时保留输入中的草稿。
-- 从任务页新建个人任务或项目任务，关联、更换或解除项目；查看派派协作与设备动态，在原会话逐卡确认。
+- 搜索消息、会话和任务。用完整编号（如 `t-001`）可查到已完成或已取消的任务。返回后保留筛选和阅读位置。
+- 在任务页新建任务、跟进同一会话里的多条任务，查看派派协作与设备动态，回原会话逐卡确认。重新打开任务后编号不变，设备执行可单独停止。
 - 在「设备 → 云电脑」查看个人云空间、启停智能体、设置默认项或管理 GitHub 授权。点智能体名称调整模型与思考强度。
 - 在派派详情「信息」查看和设置此派派的对话模型。点来源行可切换来源，模型支持调节时须选择一个思考档位再保存。
 - 账号级 MCP 服务与技能并列，无需云节点。手机从「我的 → 扩展」进入，平板宽屏从主导航进入。
@@ -62,7 +62,13 @@ adb pull "/sdcard/Download/paico-tests/${OUT##*/}" "$OUT/android"
 
 ### 搜索与空列表
 
-按上面的隔离截图步骤选 [GlobalSearchUiTest](app/src/androidTest/java/com/paico/mobile/GlobalSearchUiTest.kt) 的单条用例。手机或平板选 `lightChinese`、`darkEnglish` 验证筛选、清除、分类计数和打开历史消息、会话、项目。需要实测软键盘时，先确认模拟器已开启硬件键盘下显示输入法，再传 `-e ime true`。用 `emptyWorkspace` 核对空对话、设备、任务和已全部完成的任务，用 `staleAndMissingCachedHistoryAndCancellation` 验证旧请求取消和结果失效。宽屏选 `foldResizeKeepsSearchAndPosition` 检查项目返回位置、599/600 dp 切换和模拟铰链。接口、分页计数及高亮用 `./gradlew :app:testUiTestUnitTest --tests com.paico.mobile.GlobalSearchTest`。
+按上面的隔离截图步骤选 [GlobalSearchUiTest](app/src/androidTest/java/com/paico/mobile/GlobalSearchUiTest.kt) 的单条用例。手机或平板选 `lightChinese`、`darkEnglish` 验证筛选、清除、分类计数和打开历史消息、会话、任务。需要实测软键盘时，先确认模拟器已开启硬件键盘下显示输入法，再传 `-e ime true`。用 `emptyWorkspace` 核对空对话、设备、任务和已全部完成的任务，用 `staleAndMissingCachedHistoryAndCancellation` 验证旧请求取消和结果失效。宽屏选 `foldResizeKeepsSearchAndPosition` 检查从任务详情返回的位置、599/600 dp 切换和模拟铰链。接口、分页计数及高亮用 `./gradlew :app:testUiTestUnitTest --tests com.paico.mobile.GlobalSearchTest`。
+
+### 任务与动态
+
+`./gradlew :app:testUiTestUnitTest --tests com.paico.mobile.Stage2TasksWorkspaceTest --tests com.paico.mobile.TaskCodesTest --tests com.paico.mobile.TaskReopenTest --tests com.paico.mobile.WorkerTasksTest` 覆盖任务域替换、同会话多任务、创建去重、版本冲突、重开和设备独立停止。检查游标与切号另选 `SyncDeltaTest`、`HostSyncTest` 和 `HostClientTest`。
+
+沿用上面的独立测试包，单独运行 `TaskCodesUiTest#chineseLight`、`#englishDark` 检查新建、筛选、取消、编号直达与返回。用 `TaskReopenUiTest#lightChinese` 验证重开失败后重试，`Stage2TasksWorkspaceUiTest#verifyStage2LightAndDarkWithScreenshots` 验证原卡决定与设备执行，`WorkerTasksUiTest#missingSourceSessionLoadsById` 检查回到未缓存的会话。上述为离线合成数据。真实网关联调另选 `GatewayIntegrationTest`，仅使用独立本机测试栈和合成身份。
 
 ### 设备更新与重置卡（672）
 

@@ -6,7 +6,7 @@ const ordinary = new Set(["session.updated","message.created","task.updated","wo
   "notice.ready","notice.closed","notification.created","notification.updated","toast","memory.save.status",
   "chat.stream.start","chat.stream.delta","chat.stream.snapshot","chat.stream.end",
   "transfer.completed","transfer.failed","transfer.updated","schedule.updated","attachment.updated",
-  "connector.updated","project.updated","token_usage.updated","cloud_storage.updated"]);
+  "connector.updated","item.updated","collaboration.updated","token_usage.updated","cloud_storage.updated"]);
 const hostEvents = new Set(["node.registered","node.updated","node.deleted","node.agent.updated",
   "bot.created","bot.updated","bot.deleted","profile.updated"]);
 

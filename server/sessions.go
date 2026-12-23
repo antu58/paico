@@ -229,7 +229,7 @@ func (a *app) deleteSession(ctx context.Context, p actor, key string, op *asyncO
 		defer release()
 		bot = a.chatSessionBot(ctx, conn, p, key)
 		validate := func(q querier) {
-			require(!exists(ctx, q, "SELECT 1 FROM items WHERE user_id=$1 AND session_id=$2 AND status IN "+taskActive, p.UserID, key), 409, activeProjectTaskError)
+			require(!exists(ctx, q, "SELECT 1 FROM items WHERE user_id=$1 AND session_id=$2 AND status IN "+taskActive, p.UserID, key), 409, activeTaskError)
 			require(!exists(ctx, q, `SELECT 1 FROM workers WHERE user_id=$1 AND session_id=$2 AND status IN `+collaborationActive+`
 				UNION ALL SELECT 1 FROM task_cards WHERE user_id=$1 AND (origin_session_id=$2 OR target_session_id=$2) AND status IN ('pending','running')`, p.UserID, key), 409, activeWorkersError)
 			require(!exists(ctx, q, "SELECT 1 FROM bots WHERE user_id=$1 AND id=$2 AND deleting_at IS NOT NULL", p.UserID, bot), 409, deletionInProgress)

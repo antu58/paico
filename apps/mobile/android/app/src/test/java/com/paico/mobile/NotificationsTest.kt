@@ -207,7 +207,7 @@ class NotificationsTest {
         assertEquals("CLOUD_NODE_PROTECTED", blocked.body.str("code"))
         repo.deleteNode("demo-mac")
         assertTrue(repo.load().nodes.none { it.node_id == "demo-mac" })
-        assertTrue(repo.load().projects.any { it.id == "p-1" })
+        assertTrue(repo.load().tasks.any { it.code == "T-001" })
         repo.deleteNode("demo-ios")
         assertTrue(repo.load().nodes.none { it.node_id == "demo-ios" })
     }

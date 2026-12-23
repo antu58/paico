@@ -15,7 +15,7 @@ import { redactor } from "./cloud-agents.mjs";
 const listen=async server=>{server.listen(0,"127.0.0.1");await once(server,"listening");return "http://127.0.0.1:"+server.address().port};
 const close=server=>new Promise(resolve=>{server.close(resolve);server.closeAllConnections()});
 const userA="a".repeat(32),userB="b".repeat(32),bot="c".repeat(32),tokenA="1".repeat(64),tokenB="2".repeat(64);
-const body=(user=userA,token=tokenA,extra={})=>({user_id:user,bot_id:bot,session_key:"d".repeat(64),turn_id:"e".repeat(32),permission:"plain_chat",root_origin:"owner_workbench",workspace_write_mode:"direct",memory_audience:"owner_workbench",token,allowed_tools:["lookup_bots","lookup_projects","lookup_nodes","dispatch_worker","search_workspace","send_to_bot","forward_to_session","list_collaborations","cancel_collaboration"],...extra});
+const body=(user=userA,token=tokenA,extra={})=>({user_id:user,bot_id:bot,session_key:"d".repeat(64),turn_id:"e".repeat(32),permission:"plain_chat",root_origin:"owner_workbench",workspace_write_mode:"direct",memory_audience:"owner_workbench",token,allowed_tools:["lookup_bots","lookup_nodes","dispatch_worker","search_workspace","send_to_bot","forward_to_session","list_collaborations","cancel_collaboration"],...extra});
 
 const json=(res,status,value)=>{res.writeHead(status,{"Content-Type":"application/json"});res.end(JSON.stringify(value))};
 const readBody=async req=>{const chunks=[];for await(const chunk of req)chunks.push(chunk);return chunks.length?JSON.parse(Buffer.concat(chunks)):{}};
@@ -69,11 +69,13 @@ test("remote device update requires a grant and accepts only a device id",()=>{
   assert.ok(!authorizeTool(complete,"use_action",{action,input:{...input,url:"https://example.org"}}));
 });
 
-test("legacy full reads owner memory only outside a project and never saves",()=>{
+test("full reads only owner memory and never saves",()=>{
   const owner={permission:"full",workspace_write_mode:"none",root_origin:"owner_workbench",memory_mode:"read_only",
     memory_audience:"owner_workbench",allowed_tools:["read_memory_index","save_memory"]};
   const ops=extra=>allowedTools({...owner,...extra}).find(t=>t.name==="memory")?.inputSchema.properties.op.enum;
   assert.deepEqual(ops({}),["find"]);
+  for(const scope of [{project_id:"bound"},{project:"bound"}])
+    assert.deepEqual(allowedTools({...owner,...scope,allowed_tools:["list_tasks","lookup_bots","read_memory_index"]}),[]);
   const description=allowedTools(owner).find(t=>t.name==="memory").description;
   assert.match(description,/explicit owner requests to save, edit or erase and stable cross-chat preferences; omit temporary progress, grant no rights/);
   assert.match(description,/find:.*index.*query.*id.*full/);
@@ -81,14 +83,7 @@ test("legacy full reads owner memory only outside a project and never saves",()=
   assert.doesNotMatch(description,/add|update|forget/);
   for(const denied of [{project_id:"project"},{external:true},{background:true},{memory_mode:"direct"},{memory_audience:"external"}])
     assert.equal(ops(denied),undefined);
-  const project={...owner,project_id:"project",allowed_tools:["lookup_projects","lookup_bots","list_project_tasks"]};
-  assert.ok(authorizeTool(project,"tasks",{action:"list"}));
-  const shared={...project,permission:"read_only"};
-  assert.ok(!findActions(shared,"tasks.read_report").actions?.some(a=>a.action==="tasks.read_report"));
-  assert.ok(!authorizeTool(shared,"use_action",{action:"tasks.read_report",input:{task_code:"T-001",report_id:"report"}}));
   assert.ok(!authorizeTool({allowed_tools:["lookup_nodes"]},"use_action",{action:"devices.list",input:{project_id:"project"}}));
-  assert.ok(!authorizeTool(project,"tasks",{action:"create",title:"test"}));
-  assert.ok(!authorizeTool(project,"use_action",{action:"admissions.request",input:{task:"test"}}));
 });
 
 test("ingress memory projection is read-only unless an exclusive personal source is verified",()=>{
@@ -102,7 +97,7 @@ test("ingress memory projection is read-only unless an exclusive personal source
   assert.equal(ops({ingress_mode:"unknown"}),undefined);
   assert.equal(ops({ingress_mode:"bot_judged",external:true}),undefined);
 });
-const complete={permission:"plain_chat",root_origin:"owner_workbench",workspace_write_mode:"direct",allowed_tools:[...Object.values(catalog).map(op=>op.backend),"dispatch_worker","send_to_bot","ask_project_task","save_memory"]};
+const complete={permission:"plain_chat",root_origin:"owner_workbench",workspace_write_mode:"direct",allowed_tools:[...Object.values(catalog).map(op=>op.backend),"dispatch_worker","send_to_bot","ask_task","save_memory"]};
 const use=(action,input={})=>({name:"use_action",arguments:{action,input}});
 test("Pi and Agy discover live account MCP actions without expanding tools/list or rewriting remote fields",async()=>{
   const action="mcp.mcp_"+"e".repeat(32)+".weather.read";
@@ -211,8 +206,6 @@ test("card contracts normalize empty slots and report paths, not argument values
     const invoke=async(input,full=false)=>(await rpc(mcp.url,token,"tools/call",full?use("cards.send",input):{name:"send_card",arguments:input})).body.result;
     const owner={to:"owner",description:"question"};
     assert.match(findActions(complete,"cards.send").actions[0].inputSchema.description,/free-text answer; no authorization/);
-    const admission={...complete,allowed_tools:["request_external_admission"]};
-    assert.match(findActions(admission,"cards.send").actions[0].inputSchema.description,/owner:.*approval/);
     for(const extra of [{task:null},{task:""},{task_code:"T-321"},{task:"T-321",task_code:"T-321"}]){
       assert.equal((await invoke({...owner,...extra,attachments:[],secret_refs:[]})).isError,false);
       assert.deepEqual(calls.at(-1).input,extra.task_code?{...owner,task_code:"T-321"}:owner);
@@ -239,12 +232,12 @@ test("card contracts normalize empty slots and report paths, not argument values
     assert.equal((await invoke({to:"pai:A",description:"hi",need_callback:false,task:userA})).isError,false);
     assert.equal(calls.at(-1).input.need_callback,false);
     assert.equal(calls.at(-1).input.task_id,userA);
-    const card={to:"pai:开发派派",description:"check",project_id:userA};
+    const card={to:"pai:开发派派",description:"check"};
     for(const full of [true,false]){
       assert.equal((await invoke(card,full)).isError,false);
       assert.deepEqual(calls.at(-1).input,card);
     }
-    const restricted=mcp.issueGrant(body(userA,tokenA,{allowed_tools:["ask_project_task"],ingress_mode:"bot_judged"}));
+    const restricted=mcp.issueGrant(body(userA,tokenA,{allowed_tools:["ask_task"],ingress_mode:"bot_judged"}));
     const blocked=await rpc(mcp.url,restricted,"tools/call",use("cards.send",{to:"device",description:"check"}));
     assert.match(blocked.body.result.content[0].text,/403.*cards\.send.*owner/);
     assert.ok(!authorizeTool(complete,"use_action",{action:"secrets.export_card",input:{handles:["a","a"]}}));
@@ -311,7 +304,7 @@ test("minimal default prompt and full id=1 MCP response fit audited budget",()=>
   assert.deepEqual(tools[1].inputSchema.required,["to","description"]);
   assert.equal(authorizeTool(complete,"send_card",{to:"device",description:"inspect"}),true);
   assert.equal(authorizeTool(complete,"send_card",{device:"Mac"}),false);
-  const [writes]=allowedTools({allowed_tools:["create_project_task","update_project_task"]});
+  const [writes]=allowedTools({allowed_tools:["create_task","update_task"]});
   assert.deepEqual(writes.inputSchema.properties.status,catalog["tasks.update"].properties.status);
   for(const [action,required] of [["list",[]],["create",["title"]],["update",["task"]]]){
     const spec=catalog["tasks."+action];
@@ -400,7 +393,7 @@ test("owner skill and MCP contracts keep grants separate and credentials write-o
 });
 
 test("all registered actions are discoverable with one grant and closed input, without siblings",()=>{
-  assert.equal(Object.keys(catalog).length,42);
+  assert.equal(Object.keys(catalog).length,39);
   for(const [action,op] of Object.entries(catalog)){
     if(op.direct)continue;
     const grant={permission:op.upkeep?"memory_upkeep":"plain_chat",allowed_tools:[op.backend==="send_card"?"dispatch_worker":op.backend]};
@@ -420,7 +413,7 @@ test("all registered actions are discoverable with one grant and closed input, w
     if(op.timing)input.cron_expr="0 0 * * *";
     assert.equal(authorizeTool(grant,"use_action",{action,input}),true,action);
   }
-  for(const [q,action] of [["cards.send","cards.send"],["提交结果","cards.finish"],["项目笔记","projects.update"],["定时","schedules.create"]])
+  for(const [q,action] of [["cards.send","cards.send"],["提交结果","cards.finish"],["定时","schedules.create"]])
     assert.ok(findActions(complete,q).actions.some(r=>r.action===action),q);
   assert.deepEqual(allowedTools(complete).find(t=>t.name==="memory").inputSchema.properties.op.enum,["find","add","update","forget"]);
   assert.deepEqual(allowedTools({...complete,owner_worker_receipt:true}).find(t=>t.name==="memory").inputSchema.properties.op.enum,["find","add"]);
@@ -432,7 +425,7 @@ test("all registered actions are discoverable with one grant and closed input, w
   }
   assert.deepEqual(findActions({allowed_tools:["lookup_nodes"]},"无匹配"),{domains:["devices"]});
   for(const allowed_tools of [undefined,"lookup_nodes",[null],[]])assert.deepEqual(allowedTools({allowed_tools}),[]);
-  const readonly={allowed_tools:["list_project_tasks"]};
+  const readonly={allowed_tools:["list_tasks"]};
   assert.deepEqual(allowedTools(readonly)[0].inputSchema.properties.action.enum,["list"]);
   assert.equal(authorizeTool(readonly,"tasks",{action:"create",title:"x"}),false);
   for(const [action,input] of [["memory.save",{note:""}],["memory.save",{note:"ok",previous:null}],
@@ -467,7 +460,6 @@ test("MCP routes only public contracts, masks internals and never sends a discov
       ["tasks",{action:"update",task:"T-064",status:"done"},"tasks.update"],
       ["send_card",{to:"device:Mac",description:"核对手册",task:"T-064",local_path:"/work"},"cards.send"],
       ["send_card",{to:"pai:Ada",description:"hi",need_callback:false},"cards.send"],
-      ["use_action",{action:"projects.update",input:{code:"P-001",context_note:"note"}},"projects.update"],
     ]){
       const result=await call({name,arguments:args});
       assert.equal(result.isError,false);
@@ -490,7 +482,7 @@ test("MCP routes only public contracts, masks internals and never sends a discov
 
 test("pais.create requires a granted action and a single review even in full_auto",async t=>{
   const action="pais.create",input={name:"Ada",summary:"UI & UX",persona:"Document the whsec_ prefix"};
-  const restricted={allowed_tools:["lookup_bots","create_project_task"]};
+  const restricted={allowed_tools:["lookup_bots","create_task"]};
   for(const query of [action,"创建派派","Create Pai"]){
     assert.equal(findActions(complete,query).actions[0].action,action);
     assert.ok(!findActions(restricted,query).actions?.some(x=>x.action===action));
@@ -546,7 +538,7 @@ test("653: only a successful schedule closure can replace a text reply to tasks.
   const mcp=await startSkiffMCP({callback:await listen(core),log(){}});
   try{
     for(const background of [false,true]){
-      const input=body(userA,tokenA,{allowed_tools:["update_project_task"],
+      const input=body(userA,tokenA,{allowed_tools:["update_task"],
         ...background&&{background,root_origin:"schedule",workspace_write_mode:"continuation"}});
       assert.equal(botTurnRules(input).includes("an empty reply stays silent"),background);
       const grant=mcp.issueGrant(input);
@@ -575,7 +567,7 @@ test("internal task operations skip generic review; outbound always requires rev
   const mcp=await startSkiffMCP({callback:await listen(core),log(){}});
   try{
     for(const mode of ["prompt","full_auto"]){
-      const grant=mcp.issueGrant(body(userA,tokenA,{allowed_tools:["list_project_tasks","update_project_task","send_connector_message","dispatch_worker","lookup_nodes","save_memory","ask_project_task"]}));
+      const grant=mcp.issueGrant(body(userA,tokenA,{allowed_tools:["list_tasks","update_task","send_connector_message","dispatch_worker","lookup_nodes","save_memory","ask_task"]}));
       mcp.turnContext(grant).requireReviews({mode,seconds:3});
       const run=async(action,args)=> (await rpc(mcp.url,grant,"tools/call",action==="memory"?{name:action,arguments:args}:use(action,args))).body.result;
       assert.ok(!(await run("tasks.list",{})).isError);
@@ -600,7 +592,7 @@ test("oversized model result is a complete JSON error, never a partial document"
   const mcp=await startSkiffMCP({callback:await listen(core),log(){}});
   try{
     const grant=mcp.issueGrant(body());
-    const result=await rpc(mcp.url,grant,"tools/call",use("projects.list"));
+    const result=await rpc(mcp.url,grant,"tools/call",use("pais.list"));
     assert.equal(result.body.result.isError,true);
     assert.deepEqual(JSON.parse(result.body.result.content[0].text.slice(10)),{error:"result_too_large",truncated:true});
   }finally{await mcp.close();await close(core)}
@@ -612,8 +604,8 @@ test("closed defaults, event filters and forwarding preserve their constraints",
   assert.ok(!ok("devices.set_defaults",{device:"desk",engine:"codex"}));
   assert.ok(!ok("event_subscriptions.create",{event_type:"device.online"}));
   for(const to of ["owner","pai:Ada","device:Mac"]){
-    const target=to==="owner"?"ask_project_task":to.startsWith("pai")?"send_to_bot":"dispatch_worker";
-    for(const name of ["ask_project_task","send_to_bot","dispatch_worker"])
+    const target=to==="owner"?"ask_task":to.startsWith("pai")?"send_to_bot":"dispatch_worker";
+    for(const name of ["ask_task","send_to_bot","dispatch_worker"])
       assert.equal(authorizeTool({allowed_tools:[name]},"send_card",{to,description:"verify"}),target===name);
   }
   assert.ok(!ok("collaborations.forward",{target_task_id:"a"}));
@@ -628,7 +620,7 @@ test("decision metadata and business codes are projected without editing documen
     code:"ACTIVE_WORKERS_EXIST",error:"ACTIVE_WORKERS_EXIST: busy",content:"/src/worker.ts",message:"worker /src/worker.ts"}));
   const mcp=await startSkiffMCP({callback:await listen(core),log(){}});
   try{
-    const grant=mcp.issueGrant(body(userA,tokenA,{allowed_tools:["list_project_tasks"],memory_audience:"owner_workbench"}));
+    const grant=mcp.issueGrant(body(userA,tokenA,{allowed_tools:["list_tasks"],memory_audience:"owner_workbench"}));
     const reply=await rpc(mcp.url,grant,"tools/call",use("tasks.list"));
     const row=JSON.parse(reply.body.result.content[0].text.slice(10));
     assert.equal(row.tasks[0].activities[0].decision_kind,"device-decision");
@@ -734,14 +726,14 @@ test("session and turn leases isolate users and custom authorization cannot elev
   }finally{await mcp.close();await close(cb)}
 });
 
-test("only owner project Markdown retains device paths while runtime paths and credentials remain redacted",async()=>{
+test("only owner task descriptions retain device paths while runtime paths and credentials remain redacted",async()=>{
   const callback=http.createServer(async(req,res)=>{
     await readBody(req);
-    json(res,200,{context_note:"Mac: /work/source\nWindows: C:\\Projects\\design\nruntime: /private/runtime/file\nagent: /private/agent/auth.json\nToken=untracked-token",description:"/private/other"});
+    json(res,200,{summary:"Mac: /work/source\nWindows: C:\\Projects\\design\nruntime: /private/runtime/file\nagent: /private/agent/auth.json\nToken=untracked-token",description:"/private/other"});
   });
   const mcp=await startSkiffMCP({callback:await listen(callback),paths:["/private/runtime"]});
   try{
-    const owner=mcp.issueGrant(body());
+    const owner=mcp.issueGrant(body(userA,tokenA,complete));
     // External CLI turns attach their own credential and private-path
     // redactor in addition to the MCP-wide sanitizer.
     mcp.setRedactor(owner,redactor([],["/private/agent"]));
@@ -750,16 +742,16 @@ test("only owner project Markdown retains device paths while runtime paths and c
       assert.equal(response.body.result.isError,false);
       return JSON.parse(response.body.result.content[0].text.slice("HTTP 200: ".length));
     };
-    const note=await get(owner,"projects");
-    assert.ok(note.context_note.includes("/work/source"));
-    assert.ok(note.context_note.includes("C:\\Projects\\design"));
+    const note=await get(owner,"tasks");
+    assert.ok(note.summary.includes("/work/source"));
+    assert.ok(note.summary.includes("C:\\Projects\\design"));
     for(const secret of ["/private/runtime","/private/agent","untracked-token"])
-      assert.ok(!note.context_note.includes(secret),secret);
+      assert.ok(!note.summary.includes(secret),secret);
     assert.equal(note.description,"/private/other");
     const unrelated=await get(owner,"pais");
-    assert.ok(!unrelated.context_note.includes("/work/source"));
-    const readOnly=mcp.issueGrant(body(userA,tokenA,{permission:"read_only",external:true,project:"project"}));
-    assert.ok(!(await get(readOnly,"projects")).context_note.includes("/work/source"));
+    assert.ok(!unrelated.summary.includes("/work/source"));
+    const readOnly=mcp.issueGrant(body(userA,tokenA,{...complete,permission:"read_only",external:true}));
+    assert.ok(!(await get(readOnly,"tasks")).summary.includes("/work/source"));
   }finally{await mcp.close();await close(callback)}
 });
 
@@ -773,7 +765,7 @@ test("workspace search advertises and forwards only direct owner turns, and pres
         {snippet:"😀飞书 /Users/alice/work",highlights:[{start:1,end:3}]},
         {snippet:"飞书 Token=fixture-credential",highlights:[{start:0,end:2}]},
       ],
-      sessions:[],projects:[],counts:{messages:2,sessions:0,projects:0},
+      sessions:[],tasks:[],counts:{messages:2,sessions:0,tasks:0},
     });
   });
   const mcp=await startSkiffMCP({callback:await listen(callback)});
@@ -853,19 +845,17 @@ test("trusted memory tool read and upkeep writes preserve engineering notes, not
   }finally{await mcp.close();await close(callback)}
 });
 
-test("only workbench task, project and card echoes keep engineering paths",async()=>{
+test("only workbench task and card echoes keep engineering paths",async()=>{
   const text="`skiff`/轻舟、Macbook /work/source，继续检查 /internal/pai/cli，**/etc/passwd**、**/root/.ssh/id_rsa**，/Users/张三/abc工资表.xlsx，/sandbox/runtime/abc机密文件.txt，/sandbox/runtime/sub (copy)/work/list.txt，C:\\Users\\张三\\My Documents\\Private File.xlsx，/work/src后检查/etc/passwd，/sandbox/runtime/config.json-backup，/sandbox/runtime/archived/2026-12-18.bak-财务，/root/.ssh/id_rsa.pub-new，/work/app后端/资料.txt，项目为 /work/src 如有问题见 docs.md。"+
     "路径/sandbox/runtime/app/[team]/page.tsx，/sandbox/runtime/pages/[id]/finance/report.xlsx，/sandbox/runtime/reports/复核表[1].xlsx核对完成，"+
     "[说明](/sandbox/runtime/app/[team]/page.tsx)继续，[/sandbox/runtime/reports/复核表[1].xlsx](docs.md)";
-  const core=http.createServer(async(req,res)=>{await readBody(req);json(res,200,{description:text,context_note:text})});
+  const core=http.createServer(async(req,res)=>{await readBody(req);json(res,200,{description:text,summary:text})});
   const mcp=await startSkiffMCP({callback:await listen(core),paths:["/internal/pai","/sandbox/runtime"],log:()=>{}});
   try{
     const writer=mcp.issueGrant(body(userA,tokenA,complete));
     mcp.setRedactor(writer,redactor([],["/private/agent"]));
     for(const literal of [tokenA,"/private/agent/config","/internal/pai/cli"])
-      for(const cmd of [use("projects.create",{name:"A",description:literal}),
-        use("projects.update",{code:"P-001",context_note:literal,append_context_note:true}),
-        use("projects.update",{code:"P-001",description:literal})]){
+      for(const cmd of [use("pais.create",{name:"A",summary:"Safe",persona:literal})]){
         const {result}=(await rpc(mcp.url,writer,"tools/call",cmd)).body;
         assert.ok(result.isError&&!JSON.stringify(result).includes(literal));
       }
@@ -873,11 +863,11 @@ test("only workbench task, project and card echoes keep engineering paths",async
       [{workspace_write_mode:"none",memory_audience:"external"},false],[{workspace_write_mode:undefined},false],
       [{memory_mode:"read_only"},false],[{memory_audience:undefined},false],[{memory_audience:"external"},false],
       [{root_origin:"schedule",background:true},false],[{im_connector:true},false],[{external:true},false],
-      [{ingress_mode:"require_approval"},false],[{project_id:"shared"},false]]){
+      [{ingress_mode:"require_approval"},false],[{root_origin:"restricted"},false]]){
       const grant=mcp.issueGrant(body(userA,tokenA,{...complete,...scope}));
       for(const cmd of [use("cards.send",{to:"pai:Ada",description:text}),use("cards.send",{to:"device",description:text}),
         use("tasks.create",{title:"检查"}),use("tasks.update",{task_code:"T-001",status:"doing"}),
-        use("cards.finish",{card_id:"abc",status:"done",summary:"已核对"}),use("projects.update",{code:"P-001",description:"检查"})]){
+        use("cards.finish",{card_id:"abc",status:"done",summary:"已核对"})]){
         const {result}= (await rpc(mcp.url,grant,"tools/call",cmd)).body;
         const out=result.content[0].text;
         assert.ok(!result.isError,out);

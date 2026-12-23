@@ -120,9 +120,6 @@ func (a *app) authorizeAction(ctx context.Context, call callContext, i input) (c
 	}
 	tool, data := op.actionInput(i)
 	if dynamic {
-		if tool == "ask_project_task" && call.pass().mode == "none" {
-			tool, data = "request_external_admission", input{"task": data["question"]}
-		}
 		ctx = a.authorizeTool(ctx, call, tool)
 	}
 	return ctx, tool, data
@@ -184,9 +181,9 @@ func (op actionContract) actionInput(i input) (string, input) {
 			require(scheduleBool(data, "need_callback", true), 400, "need_callback: owner requires true")
 			delete(data, "need_callback")
 			data["question"] = mustJSON(body)
-			return "ask_project_task", data
+			return "ask_task", data
 		case strings.HasPrefix(target, "pai:"):
-			scheduleFields(data, "task_id", "task_code", "project_id", "project_code", "title", "target_task_id", "target_activity", "target_session_id", "depends_on_id", "need_callback", "attachments")
+			scheduleFields(data, "task_id", "task_code", "title", "target_task_id", "target_activity", "target_session_id", "depends_on_id", "need_callback", "attachments")
 			data["pai"] = mustJSON(required(strings.TrimPrefix(target, "pai:")))
 			data["body"], data["kind"] = mustJSON(body), mustJSON("delegate")
 			if data["title"] == nil {
@@ -199,7 +196,7 @@ func (op actionContract) actionInput(i input) (string, input) {
 			op.Backend = "send_to_bot"
 		case target == "device" || strings.HasPrefix(target, "device:"):
 			require(len(body) <= 32768, 400, "description: expected at most 32768 UTF-8 bytes")
-			scheduleFields(data, "task_id", "task_code", "project_id", "project_code", "title", "local_path", "attachments", "need_callback", "secret_refs")
+			scheduleFields(data, "task_id", "task_code", "title", "local_path", "attachments", "need_callback", "secret_refs")
 			if target != "device" {
 				data["device"] = mustJSON(required(strings.TrimPrefix(target, "device:")))
 			}
@@ -290,23 +287,6 @@ func projectModelEvent(event any) {
 			}
 		}
 	}
-}
-
-func taskProjectID(ctx context.Context, q querier, user string, i input) string {
-	project := i.str("project_id")
-	if project != "" {
-		safeID(project)
-	}
-	var code string
-	scheduleString(i, "project_code", &code)
-	if code = strings.ToUpper(code); code != "" {
-		require(len(code) <= 64 && !strings.HasPrefix(code, "PG-"), 400, "a project code is required")
-		var resolved string
-		must(q.QueryRowContext(ctx, "SELECT id FROM projects WHERE user_id=$1 AND code=$2", user, code).Scan(&resolved))
-		require(project == "" || project == resolved, 400, "project identity mismatch")
-		return resolved
-	}
-	return project
 }
 
 // Names are conveniences, not authority. Resolve within the admitted account;

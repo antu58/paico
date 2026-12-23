@@ -743,15 +743,26 @@ type dispatchOrigin struct {
 	replayed                *bool
 }
 
-func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permission, projectScope string, origins ...dispatchOrigin) protocol.Job {
+func (a *app) taskCardText(title, description, task string) (string, string) {
+	description = a.connectorText(firstConfigured(strings.TrimSpace(description), task), "")
+	description = a.collaborationSummary(description, 360)
+	if strings.TrimSpace(title) == "" {
+		title = description
+	} else {
+		title = a.connectorText(title, "")
+	}
+	title = a.collaborationSummary(firstConfigured(title, description), 72)
+	return title, description
+}
+
+func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permission string, origins ...dispatchOrigin) protocol.Job {
 	call, issued := ctx.Value(workspaceCallContextKey{}).(callContext)
-	legacy, approved := ctx.Value(admissionCommand{}).(admissionCommand)
 	pass := call.pass()
 	if issued {
 		require(pass.execute && call.Actor.UserID == p.UserID && call.Actor.Subject == p.Subject && call.Bot == bot &&
 			len(origins) == 1 && call.Session == origins[0].Session && call.Turn == origins[0].Turn, 403, "active owner conversation required")
 	}
-	require(permission == "full" || permission == "plain_chat" && projectScope == "" && (issued || approved && len(origins) == 1), 403, "read-only context cannot submit tasks")
+	require(permission == "full" || permission == "plain_chat" && issued, 403, "read-only context cannot submit tasks")
 	require(p.Expires.After(time.Now()), 401, "expired initiating user")
 	started := time.Now()
 	job := protocol.Job{ID: id(), UserID: p.UserID, BotID: safeID(bot), Skills: []protocol.Skill{}}
@@ -764,7 +775,7 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 	if len(refs) > 0 {
 		trusted := permission == "full" || pass.internal && call.RootOrigin == originOwner ||
 			call.IngressID != "" && call.SourceTaskID == i.str("task_id")
-		require(projectScope == "" && trusted, 403, "owner approval required to use secrets")
+		require(trusted, 403, "owner approval required to use secrets")
 		defer a.secretLocks.lock(p.UserID)()
 	}
 	var keys []secrets.Ref
@@ -781,25 +792,19 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 		}
 		keys = authorizedCredentials(ctx, t, job, refs)
 		if saved := receipt.lookup(ctx, t); saved != "" {
-			must(t.QueryRowContext(ctx, `SELECT id,coalesce(project_id,''),coalesce(task_id,''),node_id,engine,local_path,model,thinking FROM workers WHERE user_id=$1 AND id=$2 AND bot_id=$3 AND session_id IS NOT DISTINCT FROM nullif($4,'')`, p.UserID, saved, bot, receipt.session).Scan(&job.ID, &job.ProjectID, &job.TaskID, &job.NodeID, &job.Engine, &job.Path, &job.Model, &job.Thinking))
-			call.checkIngressTarget(job.TaskID, job.ProjectID)
-			require((projectScope == "" || job.ProjectID == projectScope) && (job.ProjectID == "" || a.projectAccess(ctx, t, p, job.ProjectID)), 403, "project access denied")
+			must(t.QueryRowContext(ctx, `SELECT id,coalesce(task_id,''),node_id,engine,local_path,model,thinking FROM workers WHERE user_id=$1 AND id=$2 AND bot_id=$3 AND session_id IS NOT DISTINCT FROM nullif($4,'')`, p.UserID, saved, bot, receipt.session).Scan(&job.ID, &job.TaskID, &job.NodeID, &job.Engine, &job.Path, &job.Model, &job.Thinking))
+			call.checkIngressTarget(job.TaskID)
 			must(json.Unmarshal(many(ctx, t, `SELECT ws.skill_id,ws.version,sv.content_hash,s.name,s.description,sv.references_manifest AS "references" FROM worker_skills ws JOIN skill_versions sv ON (sv.user_id,sv.skill_id,sv.version)=(ws.user_id,ws.skill_id,ws.version) JOIN skills s ON (s.user_id,s.id)=(ws.user_id,ws.skill_id) WHERE ws.user_id=$1 AND ws.worker_id=$2 ORDER BY ws.skill_id,ws.version`, p.UserID, saved), &job.Skills))
 			replayed = true
 			return
 		}
-		job.ProjectID = taskProjectID(ctx, t, p.UserID, i)
 		sourceSession := ""
 		if len(origins) > 0 {
 			sourceSession = origins[0].Session
 		}
-		job.TaskID, job.ProjectID = resolveTaskAttachment(ctx, t, p.UserID, bot, job.ProjectID, i)
-		call.checkIngressTarget(job.TaskID, job.ProjectID)
-		if len(origins) > 0 {
-			consumeAdmission(ctx, t, p.UserID, bot, job.TaskID, job.Task, job.ID, origins[0])
-		}
-		require(projectScope == "" || job.ProjectID == projectScope, 403, "project scope mismatch")
-		route := a.routeExecution(ctx, t, p, bot, job.ProjectID, i.str("node_id"))
+		job.TaskID = resolveTaskAttachment(ctx, t, p.UserID, bot, i)
+		call.checkIngressTarget(job.TaskID)
+		route := a.routeExecution(ctx, t, p, bot, i.str("node_id"))
 		if route.Status != "ready" {
 			panic(executionRouteError{route, dispatchFailure(ctx, t, p.UserID, route)})
 		}
@@ -820,12 +825,8 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 			require(node != nil, 409, "device offline")
 			require(exists(ctx, t, "SELECT 1 FROM agent_nodes WHERE user_id=$1 AND id=$2 AND connection_id=$3 AND online", p.UserID, job.NodeID, node.generation), 409, "device reconnecting")
 		}
-		var project any
-		if job.ProjectID != "" {
-			project = job.ProjectID
-		}
 		if job.TaskID == "" {
-			job.TaskID = a.insertTask(ctx, t, p.UserID, job.ProjectID, bot, sourceSession, "doing", input{"title": mustJSON(title), "description": mustJSON(description)})
+			job.TaskID = a.insertTask(ctx, t, p.UserID, bot, sourceSession, "doing", input{"title": mustJSON(title), "description": mustJSON(description)})
 		}
 		var sessionID, messageID any
 		if len(origins) > 0 {
@@ -860,9 +861,7 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 				must(t.QueryRowContext(ctx, "SELECT root_id FROM task_cards WHERE user_id=$1 AND id=$2", p.UserID, parent).Scan(&root))
 				requireCardBudget(ctx, t, p.UserID, root)
 			}
-			if approved {
-				source = legacy.Origin
-			} else if issued {
+			if issued {
 				source, grant = call.origin(), call.IngressID
 				attachments = cardAttachments(ctx, t, call, i)
 			}
@@ -871,7 +870,7 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 			refs = []string{}
 		}
 		exec(ctx, t, "SELECT set_config('paico.grant',$1,true),set_config('paico.callback',$2,true),set_config('paico.refs',$3,true),set_config('paico.attachments',$4,true)", grant, fmt.Sprint(callback), string(mustJSON(refs)), attachments)
-		exec(ctx, t, "INSERT INTO workers(user_id,id,bot_id,project_id,node_id,engine,task,local_path,model,thinking,session_id,message_id,task_title,task_description,task_id,collaboration_id,root_origin) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,nullif($15,''),nullif($16,''),$17)", p.UserID, job.ID, bot, project, job.NodeID, job.Engine, job.Task, job.Path, job.Model, job.Thinking, sessionID, messageID, title, description, job.TaskID, parent, source)
+		exec(ctx, t, "INSERT INTO workers(user_id,id,bot_id,node_id,engine,task,local_path,model,thinking,session_id,message_id,task_title,task_description,task_id,collaboration_id,root_origin) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,nullif($14,''),nullif($15,''),$16)", p.UserID, job.ID, bot, job.NodeID, job.Engine, job.Task, job.Path, job.Model, job.Thinking, sessionID, messageID, title, description, job.TaskID, parent, source)
 		touchTask(ctx, t, p.UserID, job.TaskID, sourceSession)
 		syncWorker(ctx, t, p.UserID, job.ID)
 		rows, err := t.QueryContext(ctx, `SELECT s.id,s.name,s.description,v.version,v.content_hash,v.references_manifest FROM skills s JOIN bot_skills bs ON (s.user_id,s.id)=(bs.user_id,bs.skill_id) JOIN LATERAL(SELECT version,content_hash,references_manifest FROM skill_versions WHERE user_id=s.user_id AND skill_id=s.id ORDER BY version DESC LIMIT 1)v ON true WHERE s.user_id=$1 AND bs.bot_id=$2 AND s.deleted_at IS NULL AND NOT s.builtin AND s.scope IN ('worker','both') ORDER BY s.id,v.version`, p.UserID, bot)
@@ -949,8 +948,10 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 func (a *app) dispatchHTTP(w http.ResponseWriter, r *http.Request) {
 	p := who(r)
 	a.requireOwner(r)
-	job := a.dispatch(r.Context(), p, safeID(r.PathValue("id")), readInput(w, r), "full", "")
-	jsonOut(w, 202, map[string]any{"worker_id": job.ID, "user_id": p.UserID, "bot_id": job.BotID, "project_id": job.ProjectID, "task_id": job.TaskID, "node_id": job.NodeID, "engine": job.Engine, "model": job.Model, "thinking": job.Thinking})
+	i := readInput(w, r)
+	scheduleFields(i, "task", "task_id", "task_code", "title", "task_title", "task_description", "node_id", "account_id", "engine", "model", "thinking", "local_path", "secret_refs")
+	job := a.dispatch(r.Context(), p, safeID(r.PathValue("id")), i, "full")
+	jsonOut(w, 202, map[string]any{"worker_id": job.ID, "user_id": p.UserID, "bot_id": job.BotID, "task_id": job.TaskID, "node_id": job.NodeID, "engine": job.Engine, "model": job.Model, "thinking": job.Thinking})
 }
 
 // The path belongs to the device, not to Core's operating system.
@@ -970,7 +971,7 @@ func deviceDirectoryPath(value string) (string, bool) {
 	return value, strings.HasPrefix(value, "/") && value != "/" && path.Clean(value) == value
 }
 
-const workerSelect = `SELECT x.user_id,x.id,x.bot_id,x.project_id,x.node_id,x.engine,x.task,x.local_path,x.status,x.log_summary,
+const workerSelect = `SELECT x.user_id,x.id,x.bot_id,x.node_id,x.engine,x.task,x.local_path,x.status,x.log_summary,
  x.created_at,x.updated_at,x.model,x.thinking,x.session_id,x.message_id,x.collaboration_id,x.task_id,x.started_at,
  COALESCE((SELECT json_agg(ws.skill_id||'@'||ws.version::text ORDER BY ws.skill_id,ws.version) FROM worker_skills ws JOIN skills s ON (s.user_id,s.id)=(ws.user_id,ws.skill_id) WHERE ws.user_id=x.user_id AND ws.worker_id=x.id AND NOT s.builtin),'[]') AS skills FROM workers x WHERE x.user_id=$1`
 

@@ -628,8 +628,8 @@ struct NodeDetail: View {
                                 DeviceHelpHeading(title: p.text("智能体", "Agents"),
                                     label: p.text("智能体使用说明", "About agents"),
                                     question: p.text("智能体有什么用？", "What do agents do?"),
-                                    message: p.text("启用智能体后，派派就能使用这台电脑工作，比如运行项目、整理文件。要处理电脑上的文件，请先在这台电脑上添加对应的工作文件夹。",
-                                                "Enable an agent so Pai can run projects or organize files on this computer. To work with its files, add the relevant work folder on that computer first."))
+                                    message: p.text("启用智能体后，派派就能使用这台电脑工作，比如运行程序、整理文件。要处理电脑上的文件，请先在这台电脑上添加对应的工作文件夹。",
+                                                "Enable an agent so Pai can run programs or organize files on this computer. To work with its files, add the relevant work folder on that computer first."))
                                 Spacer(minLength: 8)
                                 if node.canManageExternalAgents {
                                     Button { managingAgents = true } label: {

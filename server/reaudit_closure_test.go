@@ -293,7 +293,7 @@ func TestReauditResumeModelAndSkillOrder(t *testing.T) {
 	session := id()
 	turn := id()
 	exec(ctx, a.db, "INSERT INTO bot_sessions(id,user_id,bot_id,status,active_turn_id) VALUES($1,$2,$3,'running',$4)", session, p.UserID, bot, turn)
-	job := a.dispatch(ctx, p, bot, input{"task": mustJSON("ordered task"), "node_id": mustJSON("device"), "model": mustJSON("fixture/withdrawn"), "thinking": mustJSON("high")}, "full", "", dispatchOrigin{Session: session, Turn: turn})
+	job := a.dispatch(ctx, p, bot, input{"task": mustJSON("ordered task"), "node_id": mustJSON("device"), "model": mustJSON("fixture/withdrawn"), "thinking": mustJSON("high")}, "full", dispatchOrigin{Session: session, Turn: turn})
 	var frame protocol.Message
 	must(ws.ReadJSON(&frame))
 	if frame.Type != "dispatch" || frame.Job == nil || len(frame.Job.Skills) != 2 || frame.Job.Skills[0].ID != skillIDs[0] || frame.Job.Skills[1].ID != skillIDs[1] {

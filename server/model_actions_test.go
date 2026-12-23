@@ -14,7 +14,7 @@ func TestCardInputEmptyArraysAndTypes(t *testing.T) {
 	actionInput := actionCatalog["cards.send"].actionInput
 	card := func(raw string) input { return input{"action": mustJSON("cards.send"), "input": json.RawMessage(raw)} }
 	backend, data := actionInput(card(`{"to":"owner","description":"ok?","task_code":"T-001","secret_refs":[],"attachments":[],"options":[]}`))
-	if backend != "ask_project_task" || len(data) != 2 || data.str("question") != "ok?" {
+	if backend != "ask_task" || len(data) != 2 || data.str("question") != "ok?" {
 		t.Fatal("untrimmed card")
 	}
 	for _, tc := range []struct{ raw, path string }{
@@ -239,9 +239,6 @@ func TestModelScheduleTaskCancelFencesOnlyItsTurn(t *testing.T) {
 		f.a.callsMu.Lock()
 		f.a.calls[token] = c
 		f.a.callsMu.Unlock()
-		f.tool(token, "use_action", map[string]any{"action": "projects.update", "input": map[string]any{"code": f.code, "context_note": "verified", "append_context_note": true}}, 200)
-		f.fact("SELECT FROM projects WHERE id=$1 AND context_note='verified'", f.project)
-		f.tool(token, "use_action", map[string]any{"action": "projects.update", "input": map[string]any{"code": f.code, "name": "forbidden"}}, 400)
 		f.tool(token, "use_action", map[string]any{"action": "memory", "input": map[string]any{"op": "find"}}, 403)
 		r := httptest.NewRequest("PATCH", "/api/v1/tasks/"+c.TaskID, strings.NewReader(`{"status":"canceled"}`))
 		r.SetPathValue("id", c.TaskID)

@@ -146,7 +146,7 @@ func TestDeviceAliasLifecycle(t *testing.T) {
 			t.Fatal(message, matched)
 		}
 	}
-	route := a.resolveExecution(ctx, a.db, p, bot, "", node)
+	route := a.routeExecution(ctx, a.db, p, bot, node)
 	if route.NodeName != "工作电脑" {
 		t.Fatal(route)
 	}
@@ -154,15 +154,15 @@ func TestDeviceAliasLifecycle(t *testing.T) {
 	patch("cloud", map[string]any{"alias": ""}, 404)
 }
 
-func TestDeviceAliasProjectSSE(t *testing.T) {
+func TestDeviceAliasTaskSSE(t *testing.T) {
 	a := platformTestApp(t)
 	p, bot := reauditOwner(t, a)
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 	defer cancel()
-	project, worker := id(), id()
-	exec(ctx, a.db, "INSERT INTO projects(user_id,id,name) VALUES($1,$2,'Alias project')", p.UserID, project)
+	task, worker := id(), id()
+	exec(ctx, a.db, "INSERT INTO items(user_id,id,title,status) VALUES($1,$2,'Alias task','doing')", p.UserID, task)
 	exec(ctx, a.db, "INSERT INTO agent_nodes(user_id,id,owner_subject,name,device_type) VALUES($1,'desk',$2,'Original','desktop')", p.UserID, p.Subject)
-	exec(ctx, a.db, "INSERT INTO workers(user_id,id,bot_id,project_id,node_id,engine,task) VALUES($1,$2,$3,$4,'desk','claude','task')", p.UserID, worker, bot, project)
+	exec(ctx, a.db, "INSERT INTO workers(user_id,id,bot_id,task_id,node_id,engine,task) VALUES($1,$2,$3,$4,'desk','claude','task')", p.UserID, worker, bot, task)
 	// Discard fixture setup events before the live subscribers connect.
 	exec(ctx, a.db, "DELETE FROM event_outbox")
 	get := func(path, op string) map[string]any {
@@ -216,8 +216,8 @@ func TestDeviceAliasProjectSSE(t *testing.T) {
 					t.Fatal(e)
 				}
 				seen[e.Type] = true
-			case "project.updated":
-				if e.UserID != p.UserID || e.ResourceID != project {
+			case "task.updated":
+				if e.UserID != p.UserID || e.ResourceID != task {
 					t.Fatal(e)
 				}
 				seen[e.Type] = true
@@ -232,15 +232,14 @@ func TestDeviceAliasProjectSSE(t *testing.T) {
 			callPlatform(t, a, "PATCH", "/api/v1/nodes/desk", "updateNode", `{"alias":""}`, false, 200)
 		}
 		want := firstConfigured(alias, "Original")
-		cards := get("/api/v1/projects/"+project+"/active-tasks", "listProjectActiveTasks")["active_tasks"].([]any)
 		workspace := get("/api/v1/workspace", "workspaceSnapshot")
-		projects := workspace["projects"].([]any)
 		delta := get("/api/v1/workspace/delta?since="+url.QueryEscape(cursor), "workspaceDelta")
 		cursor = delta["cursor"].(string)
-		deltaProjects := delta["projects"].([]any)
-		for _, projection := range [][]any{cards, projects[0].(map[string]any)["active_tasks"].([]any), deltaProjects[0].(map[string]any)["active_tasks"].([]any)} {
-			if len(projection) != 1 || projection[0].(map[string]any)["node_name"] != want {
-				t.Fatal("stale project label", projection)
+		for _, data := range []map[string]any{workspace, delta} {
+			projection := data["tasks"].([]any)[0].(map[string]any)["activities"].([]any)
+			row := projection[0].(map[string]any)
+			if len(projection) != 1 || firstConfigured(row["node_alias"].(string), row["node_name"].(string)) != want {
+				t.Fatal("stale task label", projection)
 			}
 		}
 	}

@@ -95,7 +95,7 @@ func ownerFollowUp(t *testing.T, explicit bool) {
 		if start.MemoryMode != "read_write" || start.Origin != originOwner {
 			t.Fatal("owner follow-up lost authority")
 		}
-		for _, tool := range []string{"save_memory", "read_memory_index", "search_workspace", "create_project_task", "send_to_bot", "dispatch_worker", "save_secret", "export_secret_card"} {
+		for _, tool := range []string{"save_memory", "read_memory_index", "search_workspace", "create_task", "send_to_bot", "dispatch_worker", "save_secret", "export_secret_card"} {
 			if !slices.Contains(start.AllowedTools, tool) {
 				t.Errorf("direct turn missing %s", tool)
 			}

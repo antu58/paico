@@ -19,7 +19,7 @@ extension AppState {
     func refreshApproval(sessionID: String, message: ChatMessage) async {
         guard !preview, let account = session, let task = message.decisionTaskID else { return }
         defer {
-            if session == account { requestSync(workspace: true, transfers: false, refreshProjects: true, sessionIDs: [sessionID]) }
+            if session == account { requestSync(workspace: true, transfers: false, refreshTasks: true, sessionIDs: [sessionID]) }
         }
         guard let page: ItemsPage<ChatMessage> = try? await repository.get(sessionPath(sessionID, suffix: "/messages")),
               account == session, let row = page.items.first(where: {
@@ -42,7 +42,7 @@ extension AppState {
             let status = try await endpoint.approve(self, sessionID: sessionID, current: current, approval: approval, task: task, decision: decision)
             guard session == account else { return }
             settleDecision(sessionID: sessionID, task: task, activity: message.id, status: status)
-            requestSync(workspace: true, transfers: false, refreshProjects: true, sessionIDs: [sessionID])
+            requestSync(workspace: true, transfers: false, refreshTasks: true, sessionIDs: [sessionID])
         } catch SkiffError.expired {
             if let account { await expireSession(account) }
         } catch {
@@ -71,14 +71,14 @@ extension AppState {
             try await endpoint.answerWorkspace(self, sessionID: sessionID, message: message, action: action, choice: choice)
             guard session == expectedSession else { return nil }
             settleDecision(sessionID: sessionID, task: task, activity: messageID, status: choice == "confirm" ? "confirmed" : "canceled")
-            try? await reload(refreshNodes: action.action == "disable_device_agent", refreshProjects: true, sessionIDs: [sessionID])
+            try? await reload(refreshNodes: action.action == "disable_device_agent", refreshTasks: true, sessionIDs: [sessionID])
             return nil
         } catch SkiffError.expired {
             if let expectedSession { await expireSession(expectedSession) }
             return preferences.message(SkiffError.expired)
         } catch {
             guard session == expectedSession else { return nil }
-            try? await reload(refreshNodes: action.action == "disable_device_agent", refreshProjects: true, sessionIDs: [sessionID])
+            try? await reload(refreshNodes: action.action == "disable_device_agent", refreshTasks: true, sessionIDs: [sessionID])
             if case SkiffError.workspaceActionExpired = error, session == expectedSession {
                 settleDecision(sessionID: sessionID, task: task, activity: messageID, status: "expired")
             }

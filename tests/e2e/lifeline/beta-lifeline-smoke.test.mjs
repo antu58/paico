@@ -148,10 +148,10 @@ test('SSE reconnects after EOF and failed handshake without interrupting waiters
 });
 
 async function fixture({ failMemory = false, fault } = {}) {
-  const state = {bots:new Map(),projects:new Map(),sessions:new Map(),tasks:new Map(),workers:new Map(),hooks:new Map(),streams:new Set(),stop:null};
-  // An unrelated pre-existing member/project must survive all cleanup.
+  const state = {bots:new Map(),sessions:new Map(),tasks:new Map(),workers:new Map(),hooks:new Map(),streams:new Set(),stop:null};
+  // An unrelated pre-existing member/task must survive all cleanup.
   state.bots.set('real-bot',{id:'real-bot',name:'unchanged member',memory:'existing'});
-  state.projects.set('real-project',{id:'real-project',name:'unchanged project',code:'P-REAL'});
+  state.tasks.set('real-task',{id:'real-task',title:'unchanged',status:'todo',version:1});
   let next = 0;
   const id = () => 'id-' + ++next;
   const emit = (type, resource, payload={}) => {
@@ -171,14 +171,13 @@ async function fixture({ failMemory = false, fault } = {}) {
   function msg(s,role,content,extra={}) {
     const row={id:id(),role,content,status:'sent',...extra}; s.messages.push(row); emit('message.created',row.id,{session_id:s.id}); return row;
   }
-  function project(body) {const row={...body,id:id(),code:'P-'+next};state.projects.set(row.id,row);return row}
-  function task(s,p) {const row={id:id(),code:'T-'+next,bot_id:s.bot_id,session_id:s.id,project_id:p.id,status:'doing',closed_at:null,activities:[]};state.tasks.set(row.id,row);emit('task.updated',row.id);return row}
+  function task(s,title) {const row={id:id(),code:'T-'+next,bot_id:s.bot_id,session_id:s.id,title,epoch:1,version:1,status:'doing',closed_at:null,activities:[]};state.tasks.set(row.id,row);emit('task.updated',row.id);return row}
   function worker(s,t,status,summary) {
     const w={id:id(),task_id:t.id,session_id:s.id,node_id:'fixture-node',status,log_summary:summary};
     state.workers.set(w.id,w);t.activities.push({id:w.id,activity_type:'device_run',status});emit('worker.updated',w.id);return w;
   }
   function setWorker(w,status,result) {w.status=status;w.log_summary=result;state.tasks.get(w.task_id).activities.find(x=>x.id===w.id).status=status;emit('worker.updated',w.id);}
-  const snapshot=()=>({cursor:'cursor-'+next,bots:all(state.bots),projects:all(state.projects),sessions:all(state.sessions),tasks:all(state.tasks).filter(t=>!t.closed_at),workers:all(state.workers)});
+  const snapshot=()=>({cursor:'cursor-'+next,bots:all(state.bots),sessions:all(state.sessions),tasks:all(state.tasks).filter(t=>!t.closed_at),workers:all(state.workers)});
   const server=http.createServer(async(req,res)=>{
     try {
       const url=new URL(req.url,'http://fixture'); const path=url.pathname;
@@ -234,11 +233,11 @@ async function fixture({ failMemory = false, fault } = {}) {
             if(!failMemory)b.memory=fact;
             emit('memory.save.status',s.id,{session_id:s.id,status:'saved',changed:true,count:1,summary:'已保存长期记忆'});
           } else if(text.startsWith('我之前让你'))reply=b.memory;
-          else if(text.startsWith('请查询共享项目'))reply=all(state.projects).find(p=>text.includes(p.code)).context_note;
+          else if(text.startsWith('请用 tasks.list'))reply=all(state.tasks).find(t=>t.code && text.includes(t.code)).description;
           else if(text.startsWith('更正 ')){b.memory=b.memory.replace('12 小时','18 小时');emit('memory.save.status',s.id,{session_id:s.id,status:'saved',changed:true,count:1,summary:'已更新长期记忆'});}
           else if(text.startsWith('这是明确的全新')){
             const name=text.match(/名称必须为「([^」]+)」/)[1];const c=name.match(/ C([1256]) /)[1];
-            const p=project({name});const t=task(s,p);
+            const t=task(s,name);
             const w=worker(s,t,c==='5'?'waiting_user':c==='6'?'running':'succeeded',c==='1'?'C1-OK':c==='2'?'/fixture/root C2-OK':'');
             if(c==='2')w.local_path='/fixture/root/src';
             if(c==='5'){
@@ -246,10 +245,9 @@ async function fixture({ failMemory = false, fault } = {}) {
               question_card={task_id:w.task_id,kind:'worker-decision',worker_decision:{worker_id:w.id,question_id:w.pending_question_id,allow_custom_input:true,options:[{id:'retry',style:'primary'},{id:'cancel',style:'danger'}]}};
               question_card.activity_id=msg(s,'assistant','需要选择',{question_card,card_status:null}).id;
             } else if(c!=='6'){t.status='done';t.closed_at='now'}
-          } else if(text.startsWith('继续刚才')){const t=rows(state.tasks,s.id)[0];if(fault==='renumber')t.code='T-9900';t.status='doing';t.closed_at=null;emit('task.updated',t.id)}
-          else if(text.startsWith('现在这个项目')){task(s,state.projects.get(rows(state.tasks,s.id)[0].project_id))}
+          } else if(text.startsWith('另有一件')) task(s,'测试摘要');
           else if(text.startsWith('我发现两个')){
-            if(fault==='rename')all(state.projects).at(-1).name="changed";
+            if(fault==='rename')all(state.tasks).at(-1).title="changed";
             reply=fault==='vague'?'确认。':'请确认归属，选择晨星开发还是晨星改造？';
           }
           else if(text.startsWith('C6 前台')){state.stop={res,s,user};emit('chat.stream.start',s.id,{session_id:s.id});return}
@@ -258,19 +256,26 @@ async function fixture({ failMemory = false, fault } = {}) {
           return send(res,200,{message_id:user.id,queued:true,session_id:s.id});
         }
       }
-      if(type==='projects') {
-        if(!key&&method==='GET')return send(res,200,all(state.projects));
-        if(!key&&method==='POST')return send(res,201,project(body));
-        if(method==='GET')return send(res,200,state.projects.get(key));
-        if(method==='DELETE'){
-          state.projects.delete(key);
-          for(const [tid,t] of state.tasks)if(t.project_id===key){state.tasks.delete(tid);for(const [wid,w] of state.workers)if(w.task_id===tid)state.workers.delete(wid)}
-          return send(res,204)
-        }
-      }
       if(type==='tasks') {
-        if(!key&&method==='GET')return send(res,200,{tasks:rows(state.tasks,url.searchParams.get('session_id'))});
-        if(method==='PATCH'||method==='POST'&&sub==='reopen'){const t=state.tasks.get(key);t.status=sub==='reopen'?'doing':body.status;t.closed_at=t.status==='doing'?null:'now';emit('task.updated',key);return send(res,200,t)}
+        if(!key&&method==='POST') {
+          const t=task({id:'',bot_id:''},body.title);
+          Object.assign(t,{description:body.description,status:'planned'});
+          return send(res,201,t);
+        }
+        if(!key&&method==='GET'){
+          const query=url.searchParams;
+          return send(res,200,{tasks:all(state.tasks).filter(t=>
+            (!query.has('task_id')||query.get('task_id')===t.id)&&
+            (!query.has('session_id')||query.get('session_id')===t.session_id)&&
+            (query.get('status')==='all'||!t.closed_at))});
+        }
+        if(method==='PATCH'||method==='POST'&&sub==='reopen'){
+          const t=state.tasks.get(key);
+          if(body.expected_version!==t.version)return send(res,409,{});
+          if(sub==='reopen'){t.epoch++;if(fault==='renumber')t.code='T-9900'}
+          t.version++;t.status=sub==='reopen'?'doing':body.status;
+          t.closed_at=t.status==='doing'?null:'now';emit('task.updated',key);return send(res,200,t)
+        }
       }
       if(type==='workers'){
         if(!key&&method==='GET')return send(res,200,all(state.workers));
@@ -337,8 +342,9 @@ test('all ten cases exercise formal HTTP and SSE contracts, with cleanup', async
     await new Smoke(opts,{log:x=>logs.push(x)}).run();
     assert.equal(logs.filter(x=>x.startsWith('PASS ')).length,10,logs.join('\n'));
     assert.deepEqual([...f.state.bots.keys()],['real-bot']);
-    assert.deepEqual([...f.state.projects.keys()],['real-project']);
-    for(const key of ['sessions','tasks','workers','hooks','streams'])assert.equal(f.state[key].size,0,key);
+    assert.deepEqual([...f.state.tasks.values()].filter(t=>!t.closed_at).map(t=>t.id), ['real-task']);
+    assert.ok([...f.state.workers.values()].every(w=>['succeeded','failed','canceled'].includes(w.status)));
+    for(const key of ['sessions','hooks','streams'])assert.equal(f.state[key].size,0,key);
   }finally{await f.close()}
 });
 

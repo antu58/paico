@@ -9,7 +9,7 @@ protocol WorkspaceRepository: AnyObject {
 
     // MARK: - Account and sync
     func identity(_ state: AppState, path: String, method: String, fields: [String: Any]?) async throws -> Data
-    func refresh(_ state: AppState, refreshNodes: Bool, refreshProjects: Bool, refreshProfile: Bool, sessionIDs: Set<String>) async throws
+    func refresh(_ state: AppState, refreshNodes: Bool, refreshTasks: Bool, refreshProfile: Bool, sessionIDs: Set<String>) async throws
     func tools(_ state: AppState) async throws -> any DeviceToolsClient
     func createShell(_ state: AppState, botID: String, sessionID: String) async throws -> Conversation
 
@@ -44,19 +44,16 @@ protocol WorkspaceRepository: AnyObject {
     func deleteConnector(_ state: AppState, row: Connector) async throws
     func closeConversation(_ state: AppState, conversation: Conversation) async throws -> String
     func search(_ state: AppState, request: SearchRequest) async throws -> SearchResponse
-    func resolveSearch(_ state: AppState, target: SearchTarget) async throws
+    func resolveSearch(_ state: AppState, target: SearchTarget) async throws -> WorkspaceTask?
 
-    // MARK: - Project tasks
-    func taskHistory(_ state: AppState, projectID: String) async throws -> [ProjectTask]
-    func taskList(_ state: AppState, filter: ProjectTaskFilter?) async throws -> [ProjectTask]
-    func createTask(_ state: AppState, projectID: String?, cleanTitle: String, cleanDescription: String, status: String, requestID: String) async throws -> ProjectTask
-    func linkTask(_ state: AppState, task: ProjectTask, projectID: String?) async throws
+    // MARK: - Tasks
+    func taskList(_ state: AppState, filter: TaskFilter?) async throws -> [WorkspaceTask]
+    func createTask(_ state: AppState, cleanTitle: String, cleanDescription: String, status: String, requestID: String) async throws -> WorkspaceTask
     func startTask(_ state: AppState, taskID: String, version: Int?) async throws
     func completeTask(_ state: AppState, taskID: String, version: Int?) async throws
     func cancelTask(_ state: AppState, taskID: String, version: Int?) async throws -> Bool
     func reopenTask(_ state: AppState, taskID: String, version: Int?, summary: String?) async throws
     func editTask(_ state: AppState, taskID: String, version: Int?, cleanTitle: String, cleanSummary: String, description: String?, status: String?) async throws
-    func saveNodeRelation(_ state: AppState, projectID: String, nodeID: String, trimmed: String) async throws
 
     // MARK: - Decisions
     func didSettle(_ state: AppState, sessionID: String, task: String, activity: String, status: String)
@@ -68,19 +65,13 @@ protocol WorkspaceRepository: AnyObject {
     func answerWorker(_ state: AppState, sessionID: String, fields: [String: Any], canceled: Bool, input: String) async throws
     func execute(_ state: AppState, sessionID: String, fields: [String: Any], nodeID: String?, confirm: Bool) async throws
 
-    // MARK: - Members and projects
+    // MARK: - Members
     func saveProfile(_ state: AppState, bot: Bot, baseline: Bot, current: Bot) async throws
     func saveSkills(_ state: AppState, botID: String, current: Set<String>, additions: Set<String>, removals: Set<String>) async throws
     func answerTask(_ state: AppState, task: String, fields: [String: Any]) async throws
     func retryNotification(_ state: AppState, notice: UserNotification) async throws
     func dismissNotification(_ state: AppState, notice: UserNotification) async throws
     func deleteBot(_ state: AppState, bot: Bot) async throws
-    func createProject(_ state: AppState, name: String, description: String, context: String, groupID: String?) async throws
-    func createGroup(_ state: AppState, name: String, description: String, projects: [String], context: String) async throws
-    func saveGroup(_ state: AppState, group: GroupRecord, baseline: GroupRecord?, old: GroupRecord) async throws
-    func dissolveGroup(_ state: AppState, group: GroupRecord) async throws
-    func saveProject(_ state: AppState, project: Project, baseline: Project?, old: Project) async throws
-    func deleteProject(_ state: AppState, project: Project) async throws
 
     // MARK: - Devices
     func deleteNode(_ state: AppState, node: Node) async throws

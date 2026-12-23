@@ -60,7 +60,7 @@ export type Node = {
 export type SkillChanges = {add:string[]; remove:string[]};
 export type Bot = ChatDefaults & {
   bot_id: string;
-  kind: "secretary" | "project" | "group_manager";
+  kind: "secretary" | "member";
   role_type?: string;
   deleting_at?: string | null;
   last_node_id?: string | null;
@@ -158,7 +158,6 @@ export type Message = {
     bot_id?: string;
     bot_name?: string;
     session_id?: string;
-    project_id?: string;
     worker_id?: string;
     collaboration_id?: string;
   } | null;
@@ -178,8 +177,6 @@ export type Message = {
   secret_export_card?: import("./secrets").SecretExportCard;
   question_card?: QuestionCard;
   execution_route?: ExecutionRoute;
-  created_project_id?: string;
-  created_group_id?: string;
 };
 export const maxLocalFiles = 10;
 export type LocalFileRef = {
@@ -232,10 +229,7 @@ export type WorkerDecisionCard = {
 export type WorkspaceAction = {proposal_id:string; action:"update_skill"|"delete_skill"|"disable_device_agent"|"trigger_update"; target_id:string; affected_members?:string[]|null};
 export type DecisionRef = { task_id?:string; activity_id?:string };
 export type QuestionCard = DecisionRef & { version?:number; decision?:string; approval_id?:string; expires_at?:string; action_label?:string; action_label_en?:string; engine_name?:string; operation?:string; target?:string; workspace_action?:WorkspaceAction; kind: string; collaboration?: Collaboration; title?: string; description?: string; fields?: QuestionField[]; worker_decision?:WorkerDecisionCard };
-export type ProjectInput = {name:string;description:string;context_note?:string;group_id?:string};
-export type GroupInput = {name:string;description:string;project_ids:string[];context_note?:string};
-export type ProjectGroup = GroupInput & {group_id:string;code?:string;created_at?:string;updated_at?:string};
-export type ExecutionRoute = DecisionRef & {status:"ready"|"select_node"|"agent_unavailable"|"node_offline"|"update_required"|"updating";node_id?:string;node_name?:string;engine?:string;model?:string;thinking?:string;message:string;can_associate?:boolean;candidates?: {engine: string; name: string}[];options?:{id:string;name:string;online:boolean;engines:string[];recommended?:boolean}[]};
+export type ExecutionRoute = DecisionRef & {status:"ready"|"select_node"|"agent_unavailable"|"node_offline"|"update_required"|"updating";node_id?:string;node_name?:string;engine?:string;model?:string;thinking?:string;message:string;candidates?: {engine: string; name: string}[];options?:{id:string;name:string;online:boolean;engines:string[];recommended?:boolean}[]};
 export type WorkerSummary = DecisionRef & {id:string;status:"queued"|"running"|"waiting_user"|"succeeded"|"failed"|"canceled"|"cancelled";summary?:string;error?:string;updated_at?:string};
 export type Worker = {
   session_id?: string | null;
@@ -253,52 +247,20 @@ export type Worker = {
   model?: string | null;
   thinking?: string | null;
 };
-export type ProjectActiveTask = {
-  worker_id: string;
-  project_id: string;
-  project_code: string;
-  project_name: string;
-  bot_id: string;
-  bot_name: string;
-  node_id: string;
-  node_name: string;
-  session_id: string | null;
-  session_title: string | null;
-  title: string;
-  description: string;
-  status: "queued" | "running" | "waiting_user";
-  created_at: string;
-  updated_at: string;
-  started_at: string | null;
-};
 export type TaskStatus = "planned"|"todo"|"doing"|"needs-you"|"blocked"|"done"|"canceled";
-export type ProjectActivity = {
+export type TaskActivity = {
   id:string; message_id?:string|null; action_title?:string|null; activity_type:"device_run"|"collaboration"|"needs_you"; status:string; summary:string;
-  project_id?:string|null; task_id?:string|null; activity_id?:string; approval_id?:string|null; expires_at?:string|null; decision_kind?:string|null; bot_id?:string|null; session_id?:string|null;
+  task_id?:string|null; activity_id?:string; approval_id?:string|null; expires_at?:string|null; decision_kind?:string|null; revision?:number|null; decision_id?:string|null; bot_id?:string|null; session_id?:string|null;
   node_id?:string|null; node_name?:string|null; node_alias?:string|null;
   target_bot_id?:string|null; target_bot_name?:string|null; updated_at:string;
 };
-export type ProjectTask = {
-  version?:number;
-  id:string; code:string; project_id:string|null; project_code?:string|null; project_name?:string|null; bot_id?:string|null; bot_name?:string;
+export type Task = {
+  version?:number; epoch?:number; schedule_id?:string|null; done_means?:string; completion_note?:string; cancel_reason?:string; last_activity_at?:string;
+  id:string; code:string; bot_id?:string|null; bot_name?:string;
   session_id?:string|null; session_title?:string; title:string; description:string; summary:string;
-  status:TaskStatus; created_at:string; updated_at:string; closed_at?:string|null; activities:ProjectActivity[];
+  status:TaskStatus; created_at:string; updated_at:string; closed_at?:string|null; activities:TaskActivity[];
 };
-export type ProjectNodeRelation = {project_id:string; node_id:string; node_name:string; relation_description:string};
-export type TaskProjection = {tasks:ProjectTask[]};
-export type Project = {
-  archived_task_count?: number;
-  tasks?:ProjectTask[];
-  node_relations?:ProjectNodeRelation[];
-  project_id: string;
-  active_tasks?: ProjectActiveTask[];
-  code?:string;
-  context_note?:string;
-  created_at?: string;
-  name: string;
-  description: string;
-  group_id?:string|null;
-};
+export type TaskList = {tasks:Task[]};
 export type SkillReference = { path: string; size: number; content_hash: string };
 export type RecommendedSkill = {
   id: string; slug: string; name: string; description: string;
@@ -396,10 +358,8 @@ export type Workspace = {
   sessions: Session[];
   workers: Worker[];
   collaborations?: Collaboration[];
-  projects: Project[];
-  tasks?:ProjectTask[];
+  tasks:Task[];
   has_active_workers?:boolean;
-  groups:ProjectGroup[];
   avatar_pool:AvatarAsset[];
   skills: Skill[];
   nodes: Node[];
@@ -407,9 +367,7 @@ export type Workspace = {
   schedule_limits: ScheduleLimits;
   notifications?: UserNotification[];
   created_id?: string;
-  project_code_next?:number;
   task_code_next?:number;
-  group_code_next?:number;
 };
 export type AvatarAsset={id:string;file_id:string;filename:string;protected:boolean;exclusive_to?:string};
 export type SessionPatch = Partial<
@@ -418,8 +376,6 @@ export type SessionPatch = Partial<
 export type Action =
   | { type: "account.upload-target"; node_id: string }
   | {type:"bot.create";description:string}
-  | {type:"project.create";data:ProjectInput}
-  | {type:"group.create";data:GroupInput}
   | { type: "bot.profile"; bot_id:string; patch: {name:string} | {summary:string} }
   | { type: "bot.save"; bot_id:string; patch: SkillChanges | {avatar:string} }
   | { type: "bot.delete"; bot_id: string }
@@ -429,18 +385,13 @@ export type Action =
   | { type: "session.delete"; session_id: string }
   | { type: "session.state"; session_id: string; patch: SessionPatch }
   | Required<DecisionRef> & {type:"task.answer";expected_version:number;decision:string;cancel:boolean}
-  | { type: "project.save"; project: Project }
   | { type:"approval.answer"; session_id:string; task_id:string; activity_id:string; approval_id:string; decision:"allow"|"deny" }
   | Required<DecisionRef> & { type:"workspace.action.answer"; session_id:string; proposal_id:string; choice:"confirm"|"cancel" }
-  | { type:"project.node.relation"; project_id:string; node_id:string; relation_description:string }
-  | { type:"task.create"; client_request_id?:string; project_id:string|null; status?:"todo"|"planned"; title:string; description:string }
+  | { type:"task.create"; client_request_id?:string; status?:"todo"|"planned"|"doing"; title:string; description:string }
   | { type:"task.start"|"task.complete"|"task.cancel"; expected_version?:number; task_id:string }
   | { type:"task.reopen"; expected_version?:number; task_id:string; summary?:string }
-  | { type:"task.edit"; expected_version?:number; task_id:string; patch:{title:string;description?:string;summary:string;status?:TaskStatus} | {project_id:string|null} }
-  | { type: "project.delete"; project_id: string }
+  | { type:"task.edit"; expected_version?:number; task_id:string; patch:{title:string;description?:string;summary:string;status?:TaskStatus} }
   | Required<DecisionRef> & {type:"worker.decision";session_id:string;worker_id:string;question_id:string;option_id:string;custom_input?:string}
-  | {type:"group.update";group:ProjectGroup}
-  | {type:"group.delete";group_id:string}
   | Required<DecisionRef> & { type:"execution.confirm"; session_id:string; node_id?:string;local_path?:string;confirm?:boolean }
   | { type: "skill.save"; skill: Skill }
   | { type: "skill.delete"; skill_id: string }
@@ -469,7 +420,6 @@ export type SendMessage = ({
   content: string;
   agent_id: string;
   dispatch?: boolean;
-  project_id?: string;
   signal?: AbortSignal;
   attachment_ids?: string[];
   local_files?: LocalFileRef[];
@@ -499,10 +449,7 @@ export interface SkiffApi extends MemberConnectorApi, DeviceToolsApi {
   sync?(options?: WorkspaceSyncOptions): Promise<Workspace>;
   taskCards?(id:string,before:number,signal?:AbortSignal,cardId?:string):Promise<{cards:HandoffCard[]}>;
   taskReport?(task:string,id:string,offset:number):Promise<{text:string;next_offset:number;report_chars:number}>;
-  listWorkspaceTasks(signal?:AbortSignal):Promise<TaskProjection>;
-  listProjectTasks(id:string, signal?:AbortSignal):Promise<TaskProjection>;
-  reopenProjectTask(taskId:string, summary?:string, version?:number):Promise<Workspace>;
-  listProjectActiveTasks(id: string, signal?: AbortSignal): Promise<ProjectActiveTask[]>;
+  listWorkspaceTasks(signal?:AbortSignal, taskId?:string):Promise<TaskList>;
   activeStreams?(signal?: AbortSignal): Promise<ActiveChatStream[]>;
   localRunnerStatus?(): RunnerStartup | undefined;
   observeLocalRunner?(notify:()=>void): ()=>void;

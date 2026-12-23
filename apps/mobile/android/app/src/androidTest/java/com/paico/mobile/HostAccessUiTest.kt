@@ -137,7 +137,7 @@ class HostAccessUiTest {
             "host_configured" to true, "host_ready" to false, "host_revision" to host, "online" to online,
             "all_agents_disabled" to true, "capabilities" to json("memory_read" to true))
         val bots = listOf(first, second).map {
-            json("id" to it, "name" to "Orbit", "kind" to if (it == first) "secretary" else "project",
+            json("id" to it, "name" to "Orbit", "kind" to if (it == first) "secretary" else "member",
                 "host_node_id" to host, "host_epoch" to if (moved) 2 else 1, "host_online" to online,
                 "availability" to if (online) "agent_unavailable" else "host_offline", "online" to false,
                 "chat" to null, "effective_chat" to null)

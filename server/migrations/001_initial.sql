@@ -102,42 +102,7 @@ CREATE TABLE device_session_audit (
     CONSTRAINT device_session_audit_pkey PRIMARY KEY (id)
 );
 
--- Projects, independent members and relationships
-
-CREATE TABLE project_code_counters (
-    user_id text NOT NULL,
-    prefix text NOT NULL,
-    last_number bigint NOT NULL,
-    CONSTRAINT project_code_counters_last_number_check CHECK ((last_number > 0)),
-    CONSTRAINT project_code_counters_prefix_check CHECK (prefix IN ('P','PG')),
-    CONSTRAINT project_code_counters_pkey PRIMARY KEY (user_id, prefix)
-);
-
-CREATE TABLE project_groups (
-    user_id text NOT NULL,
-    id text NOT NULL,
-    name text NOT NULL,
-    description text DEFAULT ''::text NOT NULL,
-    created_at timestamptz DEFAULT now() NOT NULL,
-    updated_at timestamptz DEFAULT now() NOT NULL,
-    code text NOT NULL,
-    context_note text DEFAULT ''::text NOT NULL,
-    CONSTRAINT project_groups_pkey PRIMARY KEY (user_id, id),
-    CONSTRAINT project_groups_user_id_code_key UNIQUE (user_id, code)
-);
-
-CREATE TABLE projects (
-    user_id text NOT NULL,
-    id text NOT NULL,
-    group_id text,
-    name text NOT NULL,
-    description text DEFAULT ''::text NOT NULL,
-    created_at timestamptz DEFAULT clock_timestamp() NOT NULL,
-    code text NOT NULL,
-    context_note text DEFAULT ''::text NOT NULL,
-    CONSTRAINT projects_pkey PRIMARY KEY (user_id, id),
-    CONSTRAINT projects_user_id_code_key UNIQUE (user_id, code)
-);
+-- Independent members
 
 CREATE TABLE bots (
     host_node_id text NOT NULL,
@@ -148,7 +113,7 @@ CREATE TABLE bots (
     chat_thinking text NOT NULL DEFAULT '',
     user_id text NOT NULL,
     id text NOT NULL,
-    kind text DEFAULT 'project'::text NOT NULL,
+    kind text DEFAULT 'member'::text NOT NULL,
     role_type text DEFAULT 'general'::text NOT NULL,
     name text NOT NULL,
     persona text DEFAULT ''::text NOT NULL,
@@ -162,21 +127,8 @@ CREATE TABLE bots (
     deleting_at timestamptz,
 
     profile_seq bigint NOT NULL DEFAULT 0 CHECK (profile_seq>=0),
-    CONSTRAINT bots_kind_check CHECK (kind IN ('secretary','project')),
+    CONSTRAINT bots_kind_check CHECK (kind IN ('secretary','member')),
     CONSTRAINT bots_pkey PRIMARY KEY (user_id, id)
-);
-
-CREATE TABLE project_nodes (
-    user_id text NOT NULL,
-    project_id text NOT NULL,
-    node_id text NOT NULL,
-    relation_description text NOT NULL DEFAULT ''::text,
-    CONSTRAINT project_nodes_relation_description_check
-    CHECK (char_length(relation_description)<=200 AND relation_description !~ '[[:cntrl:]]'
-        AND relation_description !~ '[  ]'
-        AND relation_description !~* '(password|passwd|api[ _-]?key|access[ _-]?token|refresh[ _-]?token|client[ _-]?secret|authorization|cookie|token|secret|密码|密钥|令牌)[[:space:]]*[:=：][[:space:]]*[^[:space:]]+'
-        AND relation_description !~* '(sk-[a-z0-9_-]+|github_pat_[a-z0-9_]+|gh[pousr]_[a-z0-9_]+|eyJ[a-z0-9_.-]{8,}|(bearer|basic)[[:space:]]+[a-z0-9+/=.~-]+|-----BEGIN [^-]*PRIVATE KEY|[a-z][a-z0-9+.-]*://[^/[:space:]]+@|[?&](key|token|secret|signature)=)'),
-    CONSTRAINT project_nodes_pkey PRIMARY KEY (user_id, project_id, node_id)
 );
 
 -- Skills, immutable versions and recommended catalogue
@@ -371,7 +323,6 @@ CREATE TABLE task_cards (
     target_task_id text,
     target_worker_id text,
     node_id text,
-    project_id text,
     depends_on_id text,
     root_id text NOT NULL,
     parent_id text,
@@ -411,7 +362,6 @@ CREATE TABLE task_cards (
     CHECK (depends_on_id IS DISTINCT FROM id AND parent_id IS DISTINCT FROM id),
     FOREIGN KEY (user_id,from_bot_id,origin_session_id) REFERENCES bot_sessions(user_id,bot_id,id) ON DELETE CASCADE,
     FOREIGN KEY (user_id,to_bot_id,target_session_id) REFERENCES bot_sessions(user_id,bot_id,id) ON DELETE CASCADE,
-    FOREIGN KEY (user_id,project_id) REFERENCES projects(user_id,id) ON DELETE SET NULL (project_id),
     FOREIGN KEY (user_id,depends_on_id) REFERENCES task_cards(user_id,id) ON DELETE SET NULL (depends_on_id),
     FOREIGN KEY (user_id,parent_id) REFERENCES task_cards(user_id,id) ON DELETE CASCADE,
     FOREIGN KEY (user_id,root_id) REFERENCES task_cards(user_id,id) ON DELETE CASCADE,
@@ -460,7 +410,6 @@ CREATE TABLE session_attachments (
 CREATE TABLE items (
     user_id text NOT NULL,
     id text NOT NULL,
-    project_id text,
     title text NOT NULL,
     description text DEFAULT ''::text NOT NULL,
     status text DEFAULT 'todo'::text NOT NULL,
@@ -630,7 +579,7 @@ CREATE TABLE admissions (
     task_epoch bigint NOT NULL CHECK (task_epoch>0),
     decision_id text,
     scope_json jsonb NOT NULL CHECK (jsonb_typeof(scope_json)='object'),
-    policy_version integer NOT NULL DEFAULT 1,
+    policy_version integer NOT NULL,
     status text NOT NULL CHECK (status IN ('pending','active','declined','expired','revoked','approved')),
     expires_at timestamptz,
     revoked_at timestamptz,
@@ -673,7 +622,6 @@ CREATE TABLE workers (
     user_id text NOT NULL,
     id text NOT NULL,
     bot_id text NOT NULL,
-    project_id text,
     node_id text NOT NULL,
     engine text NOT NULL,
     task text NOT NULL,
@@ -967,7 +915,6 @@ CREATE TABLE event_outbox (
     payload jsonb,
     transaction_id xid8,
     delta_session_id text,
-    task_projection boolean NOT NULL DEFAULT false,
     CONSTRAINT event_outbox_durable_chat CHECK ((type !~~ 'chat.stream.%'::text)),
     CONSTRAINT event_outbox_pkey PRIMARY KEY (event_id)
 );
@@ -1027,31 +974,9 @@ ALTER TABLE ONLY device_session_audit
 ALTER TABLE ONLY items
     ADD CONSTRAINT items_user_id_fkey FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE;
 
-ALTER TABLE ONLY items
-    ADD CONSTRAINT items_user_id_project_id_fkey FOREIGN KEY (user_id, project_id) REFERENCES projects(user_id, id) ON DELETE SET NULL (project_id);
-
 ALTER TABLE ONLY node_agents
     ADD CONSTRAINT node_agents_user_id_node_id_fkey FOREIGN KEY (user_id, node_id) REFERENCES agent_nodes(user_id, id) ON DELETE CASCADE;
 
-
-ALTER TABLE ONLY project_code_counters
-    ADD CONSTRAINT project_code_counters_user_id_fkey FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE;
-
-
-ALTER TABLE ONLY project_groups
-    ADD CONSTRAINT project_groups_user_id_fkey FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE;
-
-ALTER TABLE ONLY project_nodes
-    ADD CONSTRAINT project_nodes_user_id_node_id_fkey FOREIGN KEY (user_id, node_id) REFERENCES agent_nodes(user_id, id) ON DELETE CASCADE;
-
-ALTER TABLE ONLY project_nodes
-    ADD CONSTRAINT project_nodes_user_id_project_id_fkey FOREIGN KEY (user_id, project_id) REFERENCES projects(user_id, id) ON DELETE CASCADE;
-
-ALTER TABLE ONLY projects
-    ADD CONSTRAINT projects_user_id_fkey FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE;
-
-ALTER TABLE ONLY projects
-    ADD CONSTRAINT projects_user_id_group_id_fkey FOREIGN KEY (user_id, group_id) REFERENCES project_groups(user_id, id);
 
 ALTER TABLE ONLY scheduled_tasks
     ADD CONSTRAINT scheduled_tasks_session_id_fkey FOREIGN KEY (session_id) REFERENCES bot_sessions(id) ON DELETE SET NULL;
@@ -1107,9 +1032,6 @@ ALTER TABLE ONLY workers
 ALTER TABLE ONLY workers
     ADD CONSTRAINT workers_user_id_node_id_fkey FOREIGN KEY (user_id, node_id) REFERENCES agent_nodes(user_id, id);
 
-ALTER TABLE ONLY workers
-    ADD CONSTRAINT workers_user_id_project_id_fkey FOREIGN KEY (user_id, project_id) REFERENCES projects(user_id, id) ON DELETE CASCADE;
-
 -- Query and partial unique indexes.
 
 CREATE INDEX bot_webhook_admissions_entry ON bot_webhook_admissions USING btree (webhook_id, called_at);
@@ -1138,24 +1060,9 @@ CREATE INDEX user_notifications_status_updated ON user_notifications USING btree
 CREATE INDEX worker_commands_pending ON worker_commands USING btree (user_id, node_id, created_at, id) WHERE (delivered_at IS NULL);
 CREATE INDEX worker_commands_worker_idx ON worker_commands USING btree (user_id, worker_id);
 CREATE INDEX workers_node_status ON workers USING btree (user_id, node_id, status);
-CREATE INDEX workers_project_active ON workers (user_id, project_id, created_at DESC, id)
-    WHERE project_id IS NOT NULL AND status IN ('queued','running','waiting_user');
 CREATE INDEX workers_session_status ON workers USING btree (user_id, session_id, status) WHERE (session_id IS NOT NULL);
 
 -- Business invariants and transactionally committed events.
-
-CREATE FUNCTION assign_project_code() RETURNS trigger LANGUAGE plpgsql AS $$
-DECLARE n bigint; prefix_value text := TG_ARGV[0];
-BEGIN
-    IF TG_OP='UPDATE' THEN
-        IF NEW.code IS DISTINCT FROM OLD.code THEN RAISE EXCEPTION 'project code is immutable' USING ERRCODE='23514'; END IF;
-        RETURN NEW;
-    END IF;
-    INSERT INTO project_code_counters(user_id,prefix,last_number) VALUES(NEW.user_id,prefix_value,1)
-      ON CONFLICT(user_id,prefix) DO UPDATE SET last_number=project_code_counters.last_number+1 RETURNING last_number INTO n;
-    NEW.code := prefix_value||'-'||lpad(n::text,greatest(3,length(n::text)),'0');
-    RETURN NEW;
-END $$;
 
 CREATE FUNCTION clear_node_default_worker() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
@@ -1194,7 +1101,7 @@ BEGIN
         IF NEW.root_origin IN ('external_im','external_webhook') THEN RETURN NEW; END IF;
         member := NEW.bot_id;
         event_name := CASE WHEN NEW.status='failed' THEN 'worker.failed' ELSE 'worker.completed' END;
-        data := jsonb_build_object('worker_id',NEW.id,'bot_id',member,'project_id',NEW.project_id,'status',NEW.status);
+        data := jsonb_build_object('worker_id',NEW.id,'bot_id',member,'status',NEW.status);
     ELSE
         IF NEW.kind<>'schedule.failed' OR NEW.status<>'pending' THEN RETURN NEW; END IF;
         IF TG_OP='UPDATE' AND OLD.status='pending' AND OLD.attempts=NEW.attempts THEN RETURN NEW; END IF;
@@ -1243,22 +1150,18 @@ BEGIN
     recipient := row_data->>'user_id';
     resource_key := row_data->>'id';
     summary := jsonb_build_object('operation', operation);
-    -- Activity follows the task's current project as well as its dispatch scope.
     IF TG_TABLE_NAME='items' THEN
         INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload)
         VALUES('task.updated',recipient,'task',resource_key,jsonb_build_object('operation',operation,'code',row_data->>'code'));
-        INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload)
-            SELECT DISTINCT 'project.updated',recipient,'project',project_id,jsonb_build_object('operation','update','task_projection',true)
-            FROM (VALUES (row_data->>'project_id'),(before_row->>'project_id')) AS ids(project_id) WHERE project_id IS NOT NULL;
     ELSIF TG_TABLE_NAME='bot_sessions' AND (TG_OP='DELETE' OR (TG_OP='UPDATE' AND
         (row_data->'needs_you',row_data->'title') IS DISTINCT FROM (before_row->'needs_you',before_row->'title'))) THEN
         INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload)
-            SELECT DISTINCT 'project.updated',recipient,'project',i.project_id,jsonb_build_object('operation','update','task_projection',true)
-            FROM items i WHERE i.user_id=recipient AND i.session_id=resource_key AND i.project_id IS NOT NULL;
+            SELECT 'task.updated',recipient,'task',i.id,jsonb_build_object('operation','update','code',i.code)
+            FROM items i WHERE i.user_id=recipient AND i.session_id=resource_key;
     ELSIF TG_TABLE_NAME='agent_nodes' AND TG_OP='UPDATE' AND
         (row_data->'name',row_data->'alias') IS DISTINCT FROM (before_row->'name',before_row->'alias') THEN
         INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload)
-            SELECT DISTINCT 'task.updated',recipient,'task',i.id,jsonb_build_object('operation','update','task_projection',true,'code',i.code)
+            SELECT DISTINCT 'task.updated',recipient,'task',i.id,jsonb_build_object('operation','update','code',i.code)
             FROM workers w JOIN items i ON (i.user_id,i.id)=(w.user_id,w.task_id)
             WHERE w.user_id=recipient AND w.node_id=resource_key;
     ELSIF TG_TABLE_NAME IN ('workers','task_cards') THEN
@@ -1267,14 +1170,10 @@ BEGIN
             VALUES('collaboration.updated',recipient,'collaboration',resource_key,jsonb_build_object(
                 'operation',operation,'session_id',row_data->>'origin_session_id','expect_reply',row_data->'need_callback'));
         END IF;
-        -- Activity events follow the task's current project, not its original execution scope.
         IF row_data->>'task_id' IS NOT NULL OR before_row->>'task_id' IS NOT NULL THEN
             INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload)
-            SELECT 'task.updated',recipient,'task',i.id,jsonb_build_object('operation','update','task_projection',true,'code',i.code)
+            SELECT 'task.updated',recipient,'task',i.id,jsonb_build_object('operation','update','code',i.code)
             FROM items i WHERE i.user_id=recipient AND i.id IN (row_data->>'task_id',before_row->>'task_id');
-            INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload)
-            SELECT DISTINCT 'project.updated',recipient,'project',i.project_id,jsonb_build_object('operation','update','task_projection',true)
-            FROM items i WHERE i.user_id=recipient AND i.project_id IS NOT NULL AND i.id IN (row_data->>'task_id',before_row->>'task_id');
         END IF;
         IF TG_TABLE_NAME='task_cards' THEN RETURN NULL; END IF;
     END IF;
@@ -1287,14 +1186,6 @@ BEGIN
       WHEN 'node_agents' THEN
         resource := 'node_agent'; event_type := 'node.agent.updated';
         summary := summary || jsonb_build_object('node_id',row_data->'node_id','engine',row_data->'engine','auth_status',row_data->'auth_status','ready',row_data->'ready','model',row_data->'model','thinking',row_data->'thinking');
-      WHEN 'projects' THEN
-        resource := 'project';
-        INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload)
-            SELECT DISTINCT 'project_group.updated',recipient,'project_group',gid,'{}'::jsonb
-            FROM (VALUES (before_row->>'group_id'),(row_data->>'group_id')) g(gid)
-            WHERE gid IS NOT NULL AND (TG_OP='DELETE' OR before_row->>'group_id' IS DISTINCT FROM row_data->>'group_id');
-      WHEN 'project_nodes' THEN resource := 'project'; event_type := 'project.updated'; resource_key := row_data->>'project_id';
-      WHEN 'project_groups' THEN resource := 'project_group';
       WHEN 'bots' THEN
         resource := 'bot';
         IF TG_OP='UPDATE' AND NEW.name IS DISTINCT FROM OLD.name THEN
@@ -1312,16 +1203,6 @@ BEGIN
         summary := summary || jsonb_build_object('session_id',row_data->'session_id','role',row_data->'role');
       WHEN 'workers' THEN
         resource := 'worker'; event_type := 'worker.updated';
-        IF TG_OP <> 'UPDATE' OR (NEW.project_id,NEW.status,NEW.task_title,NEW.task_description,NEW.session_id,NEW.updated_at,NEW.started_at)
-            IS DISTINCT FROM (OLD.project_id,OLD.status,OLD.task_title,OLD.task_description,OLD.session_id,OLD.updated_at,OLD.started_at) THEN
-            INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload)
-                SELECT 'project.updated',recipient,'project',task.project_id,
-                    jsonb_build_object('operation','update','worker_id',resource_key)
-                FROM (VALUES (row_data->>'project_id',row_data->>'status'),
-                             (before_row->>'project_id',before_row->>'status')) AS task(project_id,status)
-                WHERE task.project_id IS NOT NULL AND task.status IN ('queued','running','waiting_user')
-                GROUP BY task.project_id;
-        END IF;
       WHEN 'items' THEN
         resource := 'item'; event_type := 'item.updated';
         IF (TG_OP = 'INSERT' AND row_data->>'question_card' IS NOT NULL)
@@ -1337,19 +1218,6 @@ BEGIN
         resource := 'connector'; event_type := 'connector.updated';
       ELSE RAISE EXCEPTION 'unknown event source %', TG_TABLE_NAME;
     END CASE;
-    -- Card labels follow the live session and device names. A member rename
-    -- already refreshes projects through the ordinary bot change projection.
-    IF TG_OP = 'UPDATE' AND (
-            (TG_TABLE_NAME='agent_nodes' AND (row_data->'name' IS DISTINCT FROM before_row->'name'
-                OR row_data->'alias' IS DISTINCT FROM before_row->'alias')) OR
-            (TG_TABLE_NAME='bot_sessions' AND row_data->'title' IS DISTINCT FROM before_row->'title')) THEN
-        INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload)
-            SELECT DISTINCT 'project.updated',recipient,'project',w.project_id,jsonb_build_object('operation','update')
-            FROM workers w WHERE w.user_id=recipient AND w.project_id IS NOT NULL
-              AND w.status IN ('queued','running','waiting_user')
-              AND ((TG_TABLE_NAME='agent_nodes' AND w.node_id=resource_key)
-                   OR (TG_TABLE_NAME='bot_sessions' AND w.session_id=resource_key));
-    END IF;
     IF event_type IS NULL THEN event_type := resource || CASE TG_OP WHEN 'INSERT' THEN '.created' WHEN 'DELETE' THEN '.deleted' ELSE '.updated' END; END IF;
     IF recipient IS NOT NULL THEN
         INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload)
@@ -1364,13 +1232,10 @@ BEGIN
     IF NEW.type <> 'toast' AND NEW.resource_type <> 'transfer' THEN
         NEW.transaction_id := pg_current_xact_id();
         NEW.delta_session_id := NEW.payload->>'session_id';
-        NEW.task_projection := NEW.type='project.updated' AND coalesce(NEW.payload->>'task_projection'='true',false);
     END IF;
     -- Multiple writes can invalidate the same projection within a transaction.
-    -- Never fold individual questions, notifications or broad project changes.
     IF (NEW.type='task.updated'
-        OR (NEW.type IN ('message.created','worker.updated') AND NEW.payload->>'operation'='update')
-        OR NEW.task_projection)
+        OR (NEW.type IN ('message.created','worker.updated') AND NEW.payload->>'operation'='update'))
         AND EXISTS (SELECT FROM event_outbox
             WHERE user_id=NEW.user_id AND transaction_id=NEW.transaction_id
               AND type=NEW.type AND resource_id=NEW.resource_id) THEN
@@ -1421,8 +1286,6 @@ CREATE TRIGGER clear_node_default_worker AFTER DELETE OR UPDATE OF engine, enabl
 CREATE TRIGGER connector_schedule_webhook AFTER INSERT OR UPDATE ON user_notifications FOR EACH ROW EXECUTE FUNCTION enqueue_connector_webhook();
 CREATE TRIGGER connector_worker_webhook AFTER INSERT OR UPDATE OF status ON workers FOR EACH ROW EXECUTE FUNCTION enqueue_connector_webhook();
 CREATE TRIGGER filter_workspace_event BEFORE INSERT ON event_outbox FOR EACH ROW EXECUTE FUNCTION filter_workspace_event();
-CREATE TRIGGER immutable_group_code BEFORE INSERT OR UPDATE ON project_groups FOR EACH ROW EXECUTE FUNCTION assign_project_code('PG');
-CREATE TRIGGER immutable_project_code BEFORE INSERT OR UPDATE ON projects FOR EACH ROW EXECUTE FUNCTION assign_project_code('P');
 CREATE TRIGGER immutable_skill_version BEFORE UPDATE ON skill_versions FOR EACH ROW EXECUTE FUNCTION prevent_skill_version_mutation();
 
 CREATE TRIGGER detach_deleted_bot BEFORE DELETE OR UPDATE OF deleted_at ON bots FOR EACH ROW EXECUTE FUNCTION detach_deleted_bot();
@@ -1436,9 +1299,6 @@ CREATE TRIGGER workspace_event AFTER INSERT OR DELETE OR UPDATE ON bots FOR EACH
 CREATE TRIGGER workspace_event AFTER INSERT OR DELETE OR UPDATE ON connectors FOR EACH ROW EXECUTE FUNCTION enqueue_workspace_event();
 CREATE TRIGGER workspace_event AFTER INSERT OR DELETE OR UPDATE ON items FOR EACH ROW EXECUTE FUNCTION enqueue_workspace_event();
 CREATE TRIGGER workspace_event AFTER INSERT OR DELETE OR UPDATE ON node_agents FOR EACH ROW EXECUTE FUNCTION enqueue_workspace_event();
-CREATE TRIGGER workspace_event AFTER INSERT OR DELETE OR UPDATE ON project_groups FOR EACH ROW EXECUTE FUNCTION enqueue_workspace_event();
-CREATE TRIGGER workspace_event AFTER INSERT OR DELETE OR UPDATE ON project_nodes FOR EACH ROW EXECUTE FUNCTION enqueue_workspace_event();
-CREATE TRIGGER workspace_event AFTER INSERT OR DELETE OR UPDATE ON projects FOR EACH ROW EXECUTE FUNCTION enqueue_workspace_event();
 CREATE TRIGGER workspace_event AFTER INSERT OR DELETE OR UPDATE ON skill_versions FOR EACH ROW EXECUTE FUNCTION enqueue_workspace_event();
 CREATE TRIGGER workspace_event AFTER INSERT OR DELETE OR UPDATE ON skills FOR EACH ROW EXECUTE FUNCTION enqueue_workspace_event();
 CREATE TRIGGER workspace_event AFTER INSERT OR DELETE OR UPDATE ON workers FOR EACH ROW EXECUTE FUNCTION enqueue_workspace_event();
@@ -1498,7 +1358,7 @@ CREATE TRIGGER connector_policy BEFORE UPDATE ON connectors FOR EACH ROW EXECUTE
 CREATE VIEW bound_ingress AS
 SELECT a.*,c.policy_revision
 FROM admissions a JOIN connectors c ON (c.user_id,c.bot_id,c.id)=(a.user_id,a.bot_id,a.actor)
-JOIN items i ON (i.user_id,i.id,i.epoch)=(a.user_id,a.task_id,a.task_epoch) AND i.project_id IS NULL
+JOIN items i ON (i.user_id,i.id,i.epoch)=(a.user_id,a.task_id,a.task_epoch)
 JOIN bot_sessions s ON (s.user_id,s.bot_id,s.id)=(a.user_id,a.bot_id,a.session_id)
 JOIN bot_sessions orig ON (orig.user_id,orig.bot_id,orig.id)=(a.user_id,a.bot_id,a.scope_json->>'thread')
 JOIN users u ON u.id=a.user_id
@@ -1571,9 +1431,8 @@ END $$;
 CREATE TRIGGER initialize_profile_seen_seq BEFORE INSERT ON bot_sessions
     FOR EACH ROW EXECUTE FUNCTION initialize_profile_seen_seq();
 
--- Durable project tasks and their live activities.
+-- Durable tasks and their live activities.
 CREATE SEQUENCE task_number AS bigint;
-CREATE INDEX items_project_status ON items(user_id,project_id,status,updated_at DESC);
 CREATE INDEX items_session_status ON items(user_id,session_id,status);
 CREATE INDEX items_bot_status ON items(user_id,bot_id,status);
 
@@ -1608,10 +1467,10 @@ BEGIN
         NEW.updated_at := clock_timestamp();
         NEW.last_activity_at := NEW.updated_at;
         NEW.version := OLD.version;
-        IF (NEW.title,NEW.description,NEW.done_means,NEW.status,NEW.project_id,NEW.bot_id,NEW.session_id,
+        IF (NEW.title,NEW.description,NEW.done_means,NEW.status,NEW.bot_id,NEW.session_id,
             NEW.epoch,NEW.completion_note,NEW.cancel_reason,NEW.decision)
             IS DISTINCT FROM
-           (OLD.title,OLD.description,OLD.done_means,OLD.status,OLD.project_id,OLD.bot_id,OLD.session_id,
+           (OLD.title,OLD.description,OLD.done_means,OLD.status,OLD.bot_id,OLD.session_id,
             OLD.epoch,OLD.completion_note,OLD.cancel_reason,OLD.decision) THEN
             NEW.version := OLD.version+1;
         END IF;
@@ -2027,9 +1886,9 @@ BEGIN
         state:=CASE NEW.status WHEN 'queued' THEN 'pending' WHEN 'succeeded' THEN 'done' WHEN 'waiting_user' THEN 'running' ELSE NEW.status END;
         IF TG_OP='INSERT' THEN
             INSERT INTO task_cards(user_id,id,task_id,task_epoch,root_id,parent_id,purpose,origin,from_bot_id,origin_session_id,origin_message_id,
-                 to_kind,node_id,project_id,status,title,description,created_at,need_callback,grant_ref,secret_refs,attachments)
+                 to_kind,node_id,status,title,description,created_at,need_callback,grant_ref,secret_refs,attachments)
             VALUES(NEW.user_id,NEW.id,NEW.task_id,NEW.task_epoch,NEW.id,NEW.collaboration_id,'execution',NEW.root_origin,NEW.bot_id,NEW.session_id,NEW.message_id,
-                 'device',NEW.node_id,NEW.project_id,state,NEW.task_title,NEW.task,NEW.created_at,
+                 'device',NEW.node_id,state,NEW.task_title,NEW.task,NEW.created_at,
                  NEW.session_id IS NOT NULL AND coalesce(nullif(current_setting('paico.callback',true),'')::boolean,true)
                  AND NOT EXISTS(SELECT FROM bot_webhook_deliveries WHERE session_id=NEW.session_id),
                  nullif(current_setting('paico.grant',true),''),coalesce(nullif(current_setting('paico.refs',true),'')::jsonb,'[]'),

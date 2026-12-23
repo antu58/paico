@@ -18,7 +18,7 @@ test("Core approval conflict revokes only an expired turn and never executes the
   const mcp=await startSkiffMCP({callback,log(){}});
   t.after(async()=>{await mcp.close();core.closeAllConnections();core.close()});
   for(const [engine,mode] of reviewModes)for(expired of [false,true]){
-    const grant={engine,turn_id:"turn",allowed_tools:["send_connector_message","update_project_task"]};
+    const grant={engine,turn_id:"turn",allowed_tools:["send_connector_message","update_task"]};
     const token=mcp.issueGrant(grant),ctx=mcp.turnContext(token);
     let stopped=false,revoked=false;
     ctx.requireReviews({mode,seconds:2},()=>{revoked=true;stopped=true});

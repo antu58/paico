@@ -142,7 +142,7 @@
 		"3650E0C2E0073F3FE8B660C0" = { isa = PBXBuildFile; fileRef = "16FB642E1AF0C5F82BB295F6"; };
 		"30C0810201694DDA7286E8DD" = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AppState+Members.swift"; sourceTree = "<group>"; };
 		"AF0803179F7DBC9BD64A1F2E" = { isa = PBXBuildFile; fileRef = "30C0810201694DDA7286E8DD"; };
-		"5A15D12B4E1E221ABF2AC8A7" = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AppState+ProjectsAndSkills.swift"; sourceTree = "<group>"; };
+		"5A15D12B4E1E221ABF2AC8A7" = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AppState+Skills.swift"; sourceTree = "<group>"; };
 		"70E4F28CCE1E3770B64AA914" = { isa = PBXBuildFile; fileRef = "5A15D12B4E1E221ABF2AC8A7"; };
 		"58ABC7FAF594BFC60FFDBDAE" = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AppState+Notifications.swift"; sourceTree = "<group>"; };
 		"8FEC5107243A92F9EECE08CA" = { isa = PBXBuildFile; fileRef = "58ABC7FAF594BFC60FFDBDAE"; };
@@ -415,6 +415,7 @@
                 CODE_SIGN_ENTITLEMENTS = PaiCo/PaiCo.entitlements;
                 APS_ENVIRONMENT = development;
 				"ASSETCATALOG_COMPILER_APPICON_NAME" = "AppIcon";
+				"ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME" = "AccentColor";
 				"GENERATE_INFOPLIST_FILE" = "NO";
 				"MARKETING_VERSION" = "1.0.2";
 				"CURRENT_PROJECT_VERSION" = "1";
@@ -445,6 +446,7 @@
                 CODE_SIGN_ENTITLEMENTS = PaiCo/PaiCo.entitlements;
                 APS_ENVIRONMENT = production;
 				"ASSETCATALOG_COMPILER_APPICON_NAME" = "AppIcon";
+				"ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME" = "AccentColor";
 				"GENERATE_INFOPLIST_FILE" = "NO";
 				"MARKETING_VERSION" = "1.0.2";
 				"CURRENT_PROJECT_VERSION" = "1";

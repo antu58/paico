@@ -105,7 +105,7 @@ module.exports = async (page, {output=process.env.SKIFF_QA_DIR, native=false}={}
     assert(await selectedFill(rail) === palette.rail &&
       await rail.evaluate(el => getComputedStyle(el).color) === palette.railInk,
     name+": rail must use its own subtle fill and brand icon");
-    for (const target of [row(p,"项目计划"), p.locator(".chat-sidebar .sidebar-member-row.sidebar-empty").first()]) {
+    for (const target of [row(p,"发布计划"), p.locator(".chat-sidebar .sidebar-member-row.sidebar-empty").first()]) {
       await target.hover();
       await target.evaluate(el => Promise.all(el.getAnimations().map(animation => animation.finished)));
       assert(await selectedFill(target) === hover.fill, name+": sidebar hover must use the tab hover gray");
@@ -211,12 +211,12 @@ module.exports = async (page, {output=process.env.SKIFF_QA_DIR, native=false}={}
     await p.evaluate(()=>{
       const data=JSON.parse(localStorage.getItem("skiff.preview.v2")),stamp=new Date().toISOString();
       const secretary=data.bots.find(b=>b.kind==="secretary");
-      data.workers=[];data.items=[];data.collaborations=[];data.schedules=[];
-      data.sessions=["项目计划","接口联调","测试报告","主聊天"].map((title,i)=>({session_id:`titlebar-${i}`,bot_id:secretary.bot_id,title,updated_at:stamp,last_message_at:stamp,last_message_preview:"进度已同步。",status:i===1?"running":"idle",has_unread:false,needs_you:i===1,unread_count:0,messages:[{message_id:`u${i}`,role:"user",content:`请同步${title}的进度。`,created_at:stamp}]}));
+      data.workers=[];data.tasks=[];data.collaborations=[];data.schedules=[];
+      data.sessions=["发布计划","接口联调","测试报告","主聊天"].map((title,i)=>({session_id:`titlebar-${i}`,bot_id:secretary.bot_id,title,updated_at:stamp,last_message_at:stamp,last_message_preview:"进度已同步。",status:i===1?"running":"idle",has_unread:false,needs_you:i===1,unread_count:0,messages:[{message_id:`u${i}`,role:"user",content:`请同步${title}的进度。`,created_at:stamp}]}));
       localStorage.setItem("skiff.preview.v2",JSON.stringify(data));
     });
     await p.reload();
-    for (const title of ["项目计划", "接口联调", "测试报告", "主聊天"]) await row(p,title).click();
+    for (const title of ["发布计划", "接口联调", "测试报告", "主聊天"]) await row(p,title).click();
   }
   if (native) {
     page.on("pageerror", e => errors.push(e.message));
@@ -304,10 +304,12 @@ module.exports = async (page, {output=process.env.SKIFF_QA_DIR, native=false}={}
         await button(header(p),"展开左侧栏").click();
       }
       if(side!=="none"){
-        for(const route of ["任务","项目","技能","设备","定时任务"]){
-          await button(p.locator(".rail"),route).click();
+        for(const route of ["任务","定时任务","技能","MCP 服务","设备"]){
+          if(route==="定时任务") await p.locator(".task-schedules").click();
+          else await button(p.locator(".rail"),route).click();
           await p.locator(".content-shell").waitFor();
           await checkAxis(p,prefix+"-"+route);
+          if(route==="MCP 服务"){await p.getByRole("dialog",{name:route}).waitFor();await p.keyboard.press("Escape");continue;}
           const owner=["技能","设备"].includes(route)?".context-sidebar":".main-area";
           const heading=p.locator(owner+" .workspace-page-title");
           assert(await heading.innerText()===route && (await heading.boundingBox()).y>=42,"Wrong page heading placement: "+route);

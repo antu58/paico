@@ -8,6 +8,7 @@ final class PreviewRepository: WorkspaceRepository {
     var previewDeviceTools: PreviewDeviceToolsClient?
     #endif
     var previewTaskSequence = 10
+    private var previewRequests: [String: WorkspaceTask] = [:]
     var previewChatTasks: [String: Task<Void, Never>] = [:]
     struct PreviewDispatch { var agent: AgentChoice? }
     var previewDispatches: [String: PreviewDispatch] = [:]
@@ -20,8 +21,7 @@ final class PreviewRepository: WorkspaceRepository {
     var failNextPreviewSend = ProcessInfo.processInfo.arguments.contains("--preview-send-failure")
     var failNextPreviewAvatarSave = ProcessInfo.processInfo.arguments.contains("--preview-avatar-save-failure")
     #endif
-    var previewProjectSequence = 2
-    var previewGroupSequence = 1
+    var history: [WorkspaceTask] = []
     var previewResetCards: [String: [CodexResetCredit]] = [:]
     var previewResetAttempts: [String: CodexResetResult] = [:]
 
@@ -53,9 +53,8 @@ final class PreviewRepository: WorkspaceRepository {
         return try previewIdentity.request(path, method: method, fields: fields ?? [:])
     }
 
-    func refresh(_ state: AppState, refreshNodes: Bool, refreshProjects: Bool, refreshProfile: Bool, sessionIDs: Set<String>) async throws {
+    func refresh(_ state: AppState, refreshNodes: Bool, refreshTasks: Bool, refreshProfile: Bool, sessionIDs: Set<String>) async throws {
         state.ensureConversations()
-        syncGroupProjects(state)
     }
 
     func tools(_ state: AppState) async throws -> any DeviceToolsClient {
@@ -288,10 +287,10 @@ final class PreviewRepository: WorkspaceRepository {
     }
 
     func search(_ state: AppState, request: SearchRequest) async throws -> SearchResponse {
-        return PreviewWorkspaceSearch.search(request, workspace: state.workspace, sessions: state.conversations, chinese: state.preferences.chinese)
+        return PreviewWorkspaceSearch.search(request, workspace: state.workspace, sessions: state.conversations, history: history, chinese: state.preferences.chinese)
     }
 
-    func resolveSearch(_ state: AppState, target: SearchTarget) async throws {
+    func resolveSearch(_ state: AppState, target: SearchTarget) async throws -> WorkspaceTask? {
         let missing = SkiffError.http(404, "search result not found")
         switch target {
         case .conversation(let botID, let sessionID, let messageID):
@@ -299,98 +298,64 @@ final class PreviewRepository: WorkspaceRepository {
                   let c = state.conversations.first(where: { $0.id == sessionID && $0.botID == botID && $0.deleting_at == nil }),
                   messageID == nil || c.messages.contains(where: { $0.id == messageID }) else { throw missing }
             state.revealConversation(sessionID)
-        case .project(let kind, let id):
-            guard kind == .group ? state.workspace.groups.contains(where: { $0.id == id }) : state.workspace.projects.contains(where: { $0.id == id }) else { throw missing }
-        case .projectTask(let id, let code):
-            guard let project = state.workspace.projects.first(where: { $0.id == id }),
-                  (state.workspace.activeTasks(for: project) + (state.workspace.projectTaskHistory[id] ?? []))
-                    .contains(where: { $0.code.lowercased() == code.lowercased() }) else { throw missing }
+            return nil
+        case .task(let id):
+            guard let task = (state.workspace.tasks + history).first(where: { $0.id == id }) else { throw missing }
+            return task
         }
     }
 
-    // MARK: - Project tasks
+    // MARK: - Tasks
 
-    func taskHistory(_ state: AppState, projectID: String) async throws -> [ProjectTask] {
-        let rows = state.workspace.projectTaskHistory[projectID] ?? []
-        if state.workspace.projectTaskHistory[projectID] == nil { state.workspace.projectTaskHistory[projectID] = rows }
-        return rows
+    func taskList(_ state: AppState, filter: TaskFilter?) async throws -> [WorkspaceTask] {
+        let open = state.workspace.tasks
+        return (open + history).filter { filter?.includes($0) ?? true }
     }
 
-    func taskList(_ state: AppState, filter: ProjectTaskFilter?) async throws -> [ProjectTask] {
-        let open = state.workspace.activeTaskRows
-        return (open + state.workspace.projectTaskHistory.values.flatMap { $0 }).filter { filter?.includes($0) ?? true }
-    }
-
-    func createTask(_ state: AppState, projectID: String?, cleanTitle: String, cleanDescription: String, status: String, requestID: String) async throws -> ProjectTask {
-        let project = state.workspace.projects.first { $0.id == projectID }
-        if projectID != nil && project == nil {
-            throw SkiffError.http(404, "project not found")
+    func createTask(_ state: AppState, cleanTitle: String, cleanDescription: String, status: String, requestID: String) async throws -> WorkspaceTask {
+        if let old = previewRequests[requestID] {
+            guard old.title == cleanTitle, old.description == cleanDescription, old.status == status else {
+                throw SkiffError.http(409, "request conflict")
+            }
+            return old
         }
         previewTaskSequence += 1
         let now = Conversation.now()
-        let task = ProjectTask(id: UUID().uuidString, project_id: projectID, project_code: project?.code,
-                               project_name: project?.name, title: cleanTitle, description: cleanDescription,
+        let task = WorkspaceTask(id: UUID().uuidString, title: cleanTitle, description: cleanDescription,
                                status: status, created_at: now, updated_at: now,
                                code: String(format: "T-%03d", previewTaskSequence))
-        state.applyProjectTaskMutation(task)
+        previewRequests[requestID] = task
+        state.applyTaskMutation(task)
         return task
     }
 
-    func linkTask(_ state: AppState, task: ProjectTask, projectID: String?) async throws {
-        var row = task
-        let project = state.workspace.projects.first { $0.id == projectID }
-        row.project_id = projectID
-        row.project_code = project?.code
-        row.project_name = project?.name
-        state.applyProjectTaskMutation(row)
-    }
-
     func startTask(_ state: AppState, taskID: String, version: Int?) async throws {
-        try applyPreviewTaskMutation(state, taskID: taskID, newStatus: "doing", title: nil, summary: nil, starting: true)
+        try applyPreviewTaskMutation(state, taskID: taskID, version: version, newStatus: "doing", title: nil, summary: nil, starting: true)
     }
 
     func completeTask(_ state: AppState, taskID: String, version: Int?) async throws {
-        try applyPreviewTaskMutation(state, taskID: taskID, newStatus: "done", title: nil, summary: nil)
+        try applyPreviewTaskMutation(state, taskID: taskID, version: version, newStatus: "done", title: nil, summary: nil)
     }
 
     func cancelTask(_ state: AppState, taskID: String, version: Int?) async throws -> Bool {
-        return try applyPreviewTaskMutation(state, taskID: taskID, newStatus: "canceled", title: nil, summary: nil)
+        return try applyPreviewTaskMutation(state, taskID: taskID, version: version, newStatus: "canceled", title: nil, summary: nil)
     }
 
     func reopenTask(_ state: AppState, taskID: String, version: Int?, summary: String?) async throws {
-        try applyPreviewTaskMutation(state, taskID: taskID, newStatus: "doing", title: nil, summary: summary)
+        try applyPreviewTaskMutation(state, taskID: taskID, version: version, newStatus: "doing", title: nil, summary: summary)
     }
 
     func editTask(_ state: AppState, taskID: String, version: Int?, cleanTitle: String, cleanSummary: String, description: String?, status: String?) async throws {
-        try applyPreviewTaskMutation(state, taskID: taskID, newStatus: status, title: cleanTitle, summary: cleanSummary, description: description)
-    }
-
-    func saveNodeRelation(_ state: AppState, projectID: String, nodeID: String, trimmed: String) async throws {
-        guard let projectIdx = state.workspace.projects.firstIndex(where: { $0.id == projectID }),
-              let node = state.workspace.nodes.first(where: { $0.id == nodeID && $0.isOwnedPersistentDevice }) else {
-            throw SkiffError.http(404, "not found")
-        }
-        if ["sk-", "Bearer ", "ghp_", "-----BEGIN"].contains(where: { trimmed.contains($0) }) {
-            throw SkiffError.http(400, "invalid relation_description")
-        }
-        let relation = ProjectNodeRelation(
-            project_id: projectID, node_id: nodeID,
-            node_name: node.localizedDisplayName(chinese: state.preferences.chinese),
-            relation_description: trimmed
-        )
-        var rows = state.workspace.projects[projectIdx].node_relations ?? []
-        rows.upsert(relation)
-        state.workspace.projects[projectIdx].node_relations = rows
-        state.revision += 1
+        try applyPreviewTaskMutation(state, taskID: taskID, version: version, newStatus: status, title: cleanTitle, summary: cleanSummary, description: description)
     }
 
     // MARK: - Decisions
 
     func didSettle(_ state: AppState, sessionID: String, task: String, activity: String, status: String) {
-        if var row = state.workspace.activeTaskRows.first(where: { $0.id == task }),
+        if var row = state.workspace.tasks.first(where: { $0.id == task }),
            let index = row.activities.firstIndex(where: { $0.task_id == task && $0.activity_id == activity && $0.session_id == sessionID }) {
             row.activities[index].status = status
-            state.applyProjectTaskMutation(row)
+            state.applyTaskMutation(row)
         }
         refreshAttention(state, sessionID)
     }
@@ -522,7 +487,7 @@ final class PreviewRepository: WorkspaceRepository {
         }
     }
 
-    // MARK: - Members and projects
+    // MARK: - Members
 
     func saveProfile(_ state: AppState, bot: Bot, baseline: Bot, current: Bot) async throws {
         #if DEBUG
@@ -578,47 +543,6 @@ final class PreviewRepository: WorkspaceRepository {
         } else {
             completePreviewDeletion(state, bot, resolving: state.pendingNotifications.first(where: { $0.resource_id == bot.id })?.id)
         }
-    }
-
-    func createProject(_ state: AppState, name: String, description: String, context: String, groupID: String?) async throws {
-        previewProjectSequence += 1
-        state.workspace.projects.append(.init(name: name, description: description, group_id: groupID, code: String(format: "P-%03d", previewProjectSequence), context_note: context, created_at: Conversation.now()))
-    }
-
-    func createGroup(_ state: AppState, name: String, description: String, projects: [String], context: String) async throws {
-        previewGroupSequence += 1
-        let group = GroupRecord(name: name.isEmpty ? state.workspace.projects.filter { projects.contains($0.id) }.map(\.name).joined(separator: " / ") : name, description: description, project_ids: projects, code: String(format: "PG-%03d", previewGroupSequence), context_note: context, created_at: Conversation.now())
-        state.workspace.groups.append(group)
-        for i in state.workspace.projects.indices where projects.contains(state.workspace.projects[i].id) { state.workspace.projects[i].group_id = group.id }
-    }
-
-    func saveGroup(_ state: AppState, group: GroupRecord, baseline: GroupRecord?, old: GroupRecord) async throws {
-        state.workspace.groups.upsert(group)
-    }
-
-    func dissolveGroup(_ state: AppState, group: GroupRecord) async throws {
-        state.workspace.groups.removeAll { $0.id == group.id }
-        for i in state.workspace.projects.indices where state.workspace.projects[i].group_id == group.id { state.workspace.projects[i].group_id = nil }
-    }
-
-    func saveProject(_ state: AppState, project: Project, baseline: Project?, old: Project) async throws {
-        var updated = project
-        updated.active_tasks = old.active_tasks
-        updated.tasks = old.tasks
-        updated.node_relations = old.node_relations
-        state.workspace.projects.upsert(updated)
-    }
-
-    func deleteProject(_ state: AppState, project: Project) async throws {
-        guard state.workspace.activeTasks(for: state.workspace.projects.first { $0.id == project.id } ?? project).isEmpty else {
-            throw SkiffError.http(409, "PROJECT_HAS_ACTIVE_TASKS")
-        }
-        var next = state.workspace
-        next.projects.removeAll { $0.id == project.id }
-        next.tasks?.removeAll { $0.project_id == project.id }
-        next.projectTaskHistory.removeValue(forKey: project.id)
-        state.workspace = next
-        state.projectHistoryRevision += 1
     }
 
     // MARK: - Devices
@@ -874,13 +798,14 @@ final class PreviewRepository: WorkspaceRepository {
     }
 
     @discardableResult
-    private func applyPreviewTaskMutation(_ state: AppState, taskID: String, newStatus: String?, title: String?, summary: String?,
+    private func applyPreviewTaskMutation(_ state: AppState, taskID: String, version: Int?, newStatus: String?, title: String?, summary: String?,
                                           description: String? = nil, starting: Bool = false) throws -> Bool {
-        let existing = state.workspace.projects.flatMap { $0.tasks ?? [] }.first(where: { $0.id == taskID })
-            ?? state.workspace.tasks?.first(where: { $0.id == taskID })
-            ?? state.workspace.projectTaskHistory.values.lazy.flatMap { $0 }.first(where: { $0.id == taskID })
+        let existing = (state.workspace.tasks + history).first { $0.id == taskID }
         guard var task = existing else { throw SkiffError.http(404, "task not found") }
+        guard version == nil || task.version == version else { throw SkiffError.http(409, "version conflict") }
         if starting, !task.isPlanned, task.status != "doing" { throw SkiffError.http(409, "task cannot start") }
+        if !task.isActive && newStatus == "doing" { task.epoch += 1 }
+        task.version = (task.version ?? 0) + 1
         guard task.isActive || newStatus == "doing" || newStatus == task.status else {
             throw SkiffError.http(409, "task already closed")
         }
@@ -898,20 +823,13 @@ final class PreviewRepository: WorkspaceRepository {
             if let worker = state.workspace.workers.first(where: { $0.id == act.id }) { return worker.active }
             return ["running", "queued", "waiting_user"].contains(act.status)
         }
-        state.applyProjectTaskMutation(task)
+        state.applyTaskMutation(task)
         return hasActiveWorkers
     }
     private func completePreviewDeletion(_ state: AppState, _ bot: Bot, resolving notificationID: String?) {
         state.applyOperationToast(.init(kind: "bot.delete", title: "已删除「\(bot.name)」", title_en: "Deleted \(bot.name)",
                                   message: "派派及其附件已清理。", message_en: "The Pai and its attachments have been removed.",
                                   resource_type: "bot", resource_id: bot.id, resource_name: bot.name, resolved_notification_id: notificationID))
-    }
-    func syncGroupProjects(_ state: AppState) {
-        for i in state.workspace.groups.indices {
-            let id = state.workspace.groups[i].id
-            let children = state.workspace.projects.filter { $0.group_id == id }
-            state.workspace.groups[i].project_ids = children.map(\.id)
-        }
     }
     private func previewRoute(_ state: AppState, bot: Bot, nodeID: String?) -> ExecutionRoute {
         let nodes = state.workspace.nodes.filter(\.supportsAgents)
@@ -1026,7 +944,7 @@ final class PreviewRepository: WorkspaceRepository {
                 if let ella = state.workspace.secretary, ella.id == state.conversations[i].botID,
                    let message = state.conversations[i].messages.first(where: { $0.id == messageID }),
                    let description = NewPaiDelegation.description(in: message.content) {
-                    let member = Bot(name: String(description.prefix(16)), persona: description, kind: "project",
+                    let member = Bot(name: String(description.prefix(16)), persona: description, kind: .member,
                                      summary: String(description.prefix(120)))
                     state.workspace.bots.append(member)
                     reply = state.preferences.text(

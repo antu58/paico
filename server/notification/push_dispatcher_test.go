@@ -41,7 +41,6 @@ func TestPushCandidateAllowlist(t *testing.T) {
 		{"worker.updated", "worker", `{"operation":"delete"}`, false},
 		{"collaboration.updated", "collaboration", `{"operation":"update"}`, false},
 		{"task.updated", "task", `{"operation":"update"}`, false},
-		{"project.updated", "project", `{"operation":"update","task_projection":true}`, false},
 		{"notification.created", "notification", `{"status":"pending"}`, false},
 		{"notification.updated", "notification", `{"status":"pending"}`, false},
 		{"toast", "schedule", `{"kind":"schedule.failed"}`, false},

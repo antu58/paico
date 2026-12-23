@@ -19,7 +19,7 @@ async function verify(browser, lang, theme) {
       const state = previewSeed(lang);
       const chat = state.sessions.find(s => s.session_id === "session-search-recent");
       chat.bot_id = state.bots.find(b => b.kind === "secretary").bot_id;
-      chat.title = "Release · 项目发布验收记录 / Cross-platform acceptance and accessibility";
+      chat.title = "Release · 版本发布验收记录 / Cross-platform acceptance and accessibility";
       state.sessions = [chat];
       state.workers = [];
       localStorage.setItem("skiff.preview.v2", JSON.stringify(state));
@@ -73,8 +73,8 @@ async function verify(browser, lang, theme) {
     assert.equal(await scroll.evaluate(el=>el.scrollTop),0);
     await resize(320,568);
     await page.locator(".mobile-nav button").nth(1).click();
-    for(const button of await page.locator(".projects-top button").all()) await inside(button);
-    await page.locator(".projects-top .new-group").click();
+    for(const button of await page.locator(".tasks-top button").all()) await inside(button);
+    await page.locator(".tasks-top .primary").click();
     await inside(page.locator("dialog[open]").last());
     console.log("PASS", lang, theme);
   } finally {

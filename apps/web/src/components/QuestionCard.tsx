@@ -2,15 +2,10 @@ import { Check, GitBranch } from "lucide-react";
 import { DecisionOption } from "./WorkerDecisionQuestion";
 import { useState } from "react";
 import {
-  type ProjectInput,
-  type GroupInput,
   type QuestionCard as Card,
   type QuestionField,
   type Message,
-  type Workspace,
 } from "../api/models";
-import { DialogActions } from "./overlays";
-import { Field, Modal } from "./ui";
 
 export function QuestionOptions({field,selected,setSelected,custom,setCustom,lang="zh",disabled=false}:{field:QuestionField;selected:string[];setSelected:(value:string[])=>void;custom:string;setCustom:(value:string)=>void;lang?:"zh"|"en";disabled?:boolean}) {
   return <fieldset className="question-field" disabled={disabled}>
@@ -22,23 +17,6 @@ export function QuestionOptions({field,selected,setSelected,custom,setCustom,lan
     </label>)}</div>
     {field.custom_input&&<textarea aria-label={field.label+(lang==="zh"?" 补充说明":" Additional notes")} rows={2} value={custom} onChange={e=>setCustom(e.target.value)} placeholder={lang==="zh"?"补充说明（选填）":"Additional notes (optional)"}/>}
   </fieldset>;
-}
-export function BootstrapDialog({lang="zh",close,submit}: {lang?:"zh"|"en";close:()=>void;submit:(data:ProjectInput)=>Promise<boolean>}) {
- const zh=lang==="zh",[name,setName]=useState(""),[description,setDescription]=useState(""),[busy,setBusy]=useState(false);
- return <Modal title={zh?"新建项目":"New project"} close={close} dismissible={!busy} onSubmit={async e=>{e.preventDefault();setBusy(true);try{await submit({name:name.trim(),description});}finally{setBusy(false);}}}>
- <Field label={zh?"名称":"Name"}><input autoFocus required maxLength={80} value={name} onChange={e=>setName(e.target.value)}/></Field>
- <Field label={zh?"描述（可选）":"Description (optional)"}><textarea rows={3} value={description} onChange={e=>setDescription(e.target.value)}/></Field>
- <DialogActions><button type="button" className="secondary ghost" onClick={close}>{zh?"取消":"Cancel"}</button><button className="primary" disabled={busy||!name.trim()}>{zh?"创建":"Create"}</button></DialogActions></Modal>;
-}
-export function GroupDialog({lang="zh",state,close,submit}: {lang?:"zh"|"en";state:Workspace;close:()=>void;submit:(data:GroupInput)=>Promise<boolean>}) {
- const zh=lang==="zh",[mode,setMode]=useState<"merge"|"empty">("merge"),[name,setName]=useState(""),[description,setDescription]=useState(""),[query,setQuery]=useState(""),[ids,setIds]=useState<string[]>([]),[busy,setBusy]=useState(false);
- const available=state.projects.filter(p=>!p.group_id&&(p.name+" "+p.code+" "+p.description).toLowerCase().includes(query.toLowerCase()));
- return <Modal title={zh?"新建项目组":"New group"} close={close} dismissible={!busy} onSubmit={async e=>{e.preventDefault();setBusy(true);try{await submit({name:name.trim(),description,project_ids:mode==="merge"?ids:[]});}finally{setBusy(false);}}}>
- <div className="group-modes"><button type="button" className={mode==="merge"?"active":""} onClick={()=>setMode("merge")}>{zh?"合并已有项目":"Merge existing projects"}</button><button type="button" className={mode==="empty"?"active":""} onClick={()=>setMode("empty")}>{zh?"从零新建项目组":"Create from scratch"}</button></div>
- {mode==="merge"&&<><input placeholder={zh?"搜索项目":"Search projects"} aria-label={zh?"搜索项目":"Search projects"} value={query} onChange={e=>setQuery(e.target.value)}/><div className="group-project-picker">{available.map(p=><label key={p.project_id} className="question-option"><input type="checkbox" checked={ids.includes(p.project_id)} onChange={e=>setIds(old=>e.target.checked?[...old,p.project_id]:old.filter(id=>id!==p.project_id))}/><span><code>{p.code}</code> {p.name}</span></label>)}{!available.length&&<p className="section-empty">{zh?"暂无匹配项目":"No matching projects"}</p>}</div></>}
- <Field label={mode==="merge"?(zh?"名称（可选）":"Name (optional)"):(zh?"名称":"Name")}><input required={mode==="empty"} maxLength={80} value={name} onChange={e=>setName(e.target.value)}/></Field>
- <Field label={zh?"描述（可选）":"Description (optional)"}><textarea rows={3} value={description} onChange={e=>setDescription(e.target.value)}/></Field>
- <DialogActions><button type="button" className="secondary ghost" onClick={close}>{zh?"取消":"Cancel"}</button><button className="primary" disabled={busy||(mode==="merge"?!ids.length:!name.trim())}>{zh?"创建":"Create"}</button></DialogActions></Modal>;
 }
 export function TaskQuestion({card, status, source, lang, submit}: {
   card:Card; status:Message["card_status"]; source:string; lang:"zh"|"en";

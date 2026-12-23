@@ -212,7 +212,7 @@ func scheduleFields(i input, allowed ...string) {
 		for _, key := range allowed {
 			ok = ok || k == key
 		}
-		require(ok, 400, "unsupported schedule field: "+k)
+		require(ok, 400, "unsupported field: "+k)
 	}
 }
 
@@ -258,7 +258,7 @@ func (a *app) createSchedule(ctx context.Context, p actor, creator string, i inp
 			session := a.createBackgroundChatSession(ctx, t, p, s.ExecutorBotID, textPreview(s.Content, 60))
 			s.SessionID = &session
 		}
-		s.TaskID = a.insertTask(ctx, t, p.UserID, "", s.ExecutorBotID, *s.SessionID, "doing", input{"title": mustJSON(textPreview(s.Content, 120))})
+		s.TaskID = a.insertTask(ctx, t, p.UserID, s.ExecutorBotID, *s.SessionID, "doing", input{"title": mustJSON(textPreview(s.Content, 120))})
 		exec(ctx, t, `INSERT INTO scheduled_tasks(task_id,user_id,id,creator_bot_id,executor_bot_id,schedule_kind,cron_expr,interval_seconds,timezone,run_at,content,next_run_at,session_id)
 			VALUES($13,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`, p.UserID, s.ID, creator, s.ExecutorBotID, s.Kind, s.Cron, s.Interval, s.Timezone, s.RunAt, s.Content, s.NextRunAt, s.SessionID, s.TaskID)
 		s = scheduleFor(ctx, t, p.UserID, s.ID)

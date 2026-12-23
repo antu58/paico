@@ -69,12 +69,12 @@ class RecommendedSkillsUiTest {
         val model = ViewModelProvider(compose.activity)[AppModel::class.java]
         compose.waitUntil(10_000) { !model.loading && !model.busy }
         val preview = PreviewEndpoint(true)
-        // Exercise an empty personal library even if an older gateway sends all nine legacy rows.
+        // Exercise an empty personal library even if an older gateway sends internal skills.
         runBlocking {
             val repo = Repository(preview, "test")
             repo.load().userSkills.forEach { repo.deleteSkill(it.id, true) }
         }
-        val legacy = listOf("project-bootstrap", "project-management", "group-management", "development",
+        val legacy = listOf("sample-bootstrap", "development",
             "design", "product", "quality-assurance", "operations", "growth")
         val fixture = object : Endpoint by preview {
             override suspend fun request(path: String, method: String, body: JsonObject?): JsonElement {
@@ -171,7 +171,7 @@ class RecommendedSkillsUiTest {
         tag("skill-tab-1").performClick()
         tag("custom-skill-form").assertIsDisplayed()
         shot("custom-en-dark")
-        compose.onNodeWithText("Name").performTextInput("project-bootstrap")
+        compose.onNodeWithText("Name").performTextInput("sample-bootstrap")
         compose.onNodeWithText("Import method: Manual / file").performScrollTo().performClick()
         compose.onNodeWithText("Link").performClick()
         compose.onNodeWithText("Link URL").performTextInput("not-https")
@@ -179,12 +179,12 @@ class RecommendedSkillsUiTest {
         Espresso.closeSoftKeyboard()
         compose.onNodeWithText("Import method: Link").performClick()
         compose.onNodeWithText("Manual / file").performClick()
-        compose.onNodeWithText("Skill content").performScrollTo().performTextInput("# Personal project helper")
+        compose.onNodeWithText("Skill content").performScrollTo().performTextInput("# Personal helper")
         Espresso.closeSoftKeyboard()
         tag("create-custom-skill").assertIsEnabled().performClick()
-        ready { model.workspace.skills.any { it.name == "project-bootstrap" } }
+        ready { model.workspace.skills.any { it.name == "sample-bootstrap" } }
         tag("add-skill-dialog").assertDoesNotExist()
-        val personal = model.workspace.skills.single { it.name == "project-bootstrap" }
+        val personal = model.workspace.skills.single { it.name == "sample-bootstrap" }
         compose.runOnIdle { model.page = Page.Bots; model.openChat("secretary", "") }
         ready { model.selection.bot == "secretary" }
         compose.openChatMemberDetails()

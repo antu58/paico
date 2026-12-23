@@ -107,17 +107,10 @@ func selectExecutionNode(nodes []executionNode, explicit, remembered string) (ex
 	}
 	return executionNode{}, "select_node"
 }
-func (a *app) resolveExecution(ctx context.Context, q querier, p actor, bot, project, explicit string) executionRoute {
-	return a.routeExecution(ctx, q, p, bot, project, explicit)
-}
-
-func (a *app) routeExecution(ctx context.Context, q querier, p actor, bot, project, explicit string) executionRoute {
+func (a *app) routeExecution(ctx context.Context, q querier, p actor, bot, explicit string) executionRoute {
 	lang := userLanguage(ctx, q, p.UserID)
 	var last sql.NullString
 	must(q.QueryRowContext(ctx, "SELECT last_node_id FROM bots WHERE user_id=$1 AND id=$2 AND deleted_at IS NULL", p.UserID, bot).Scan(&last))
-	if project != "" {
-		require(a.projectAccess(ctx, q, p, project), 403, "project access denied")
-	}
 	var nodes []executionNode
 	must(json.Unmarshal(many(ctx, q, `SELECT n.id,COALESCE(NULLIF(n.alias, ''), n.name) AS name,n.device_type,n.default_worker_engine,n.online,n.metrics#>>'{node_update,compatibility}'='update_required' AS update_required,n.metrics->>'update_status' IN ('draining','installing') AS draining,COALESCE((SELECT json_agg(a.engine ORDER BY a.engine) FROM node_agents a WHERE a.user_id=n.user_id AND a.node_id=n.id AND a.enabled AND a.ready AND n.supports_agents),'[]') AS engines FROM agent_nodes n WHERE n.user_id=$1 AND n.supports_agents AND n.device_type IN ('cloud','desktop','server') ORDER BY n.name,n.id`, p.UserID), &nodes))
 	// The live connection is authoritative; an enabled registration alone
@@ -224,9 +217,8 @@ func (a *app) routeExecution(ctx context.Context, q querier, p actor, bot, proje
 
 func (a *app) executionRouteHTTP(w http.ResponseWriter, r *http.Request) {
 	p := who(r)
-	q := r.URL.Query()
-	require(!q.Has("account_id"), 400, "invalid execution account")
-	jsonOut(w, 200, a.routeExecution(r.Context(), a.db, p, safeID(r.PathValue("id")), q.Get("project_id"), q.Get("node_id")))
+	q := strictQuery(r, "node_id", "engine", "model", "thinking")
+	jsonOut(w, 200, a.routeExecution(r.Context(), a.db, p, safeID(r.PathValue("id")), q.Get("node_id")))
 }
 
 type executionState struct {
@@ -253,14 +245,14 @@ func (a *app) executionTurn(ctx context.Context, p actor, bot, key, turn, messag
 			explicit = matched[0]
 		}
 	}
-	route := a.routeExecution(ctx, a.db, p, bot, "", explicit)
+	route := a.routeExecution(ctx, a.db, p, bot, explicit)
 	content := route.Message
 	if route.Status == "ready" {
 		args := input{"task": mustJSON(message), "node_id": mustJSON(route.NodeID)}
 		if i["account_id"] != nil {
 			args["account_id"] = i["account_id"]
 		}
-		job := a.dispatch(ctx, p, bot, args, "full", "", dispatchOrigin{Session: key, Turn: turn})
+		job := a.dispatch(ctx, p, bot, args, "full", dispatchOrigin{Session: key, Turn: turn})
 		return true, map[string]any{"session_id": key, "worker_id": job.ID, "worker_ids": []string{job.ID}, "text": localized(lang, "已提交任务，设备：", "Submitted to ") + route.NodeName + localized(lang, "。", ".")}
 	}
 	if route.Status != "select_node" || len(route.Options) == 0 {
@@ -305,7 +297,7 @@ func (a *app) confirmExecution(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 	explicit := i.def("node_id", state.Route.NodeID)
-	route := a.routeExecution(ctx, a.db, p, bot, "", explicit)
+	route := a.routeExecution(ctx, a.db, p, bot, explicit)
 	var job protocol.Job
 	if route.Status == "ready" {
 		func() {
@@ -323,7 +315,7 @@ func (a *app) confirmExecution(w http.ResponseWriter, r *http.Request) {
 			if i["account_id"] != nil {
 				args["account_id"] = i["account_id"]
 			}
-			job = a.dispatch(ctx, p, bot, args, "full", "", dispatchOrigin{Session: key, Turn: turn, Activity: i.str("activity_id")})
+			job = a.dispatch(ctx, p, bot, args, "full", dispatchOrigin{Session: key, Turn: turn, Activity: i.str("activity_id")})
 		}()
 	}
 	if route.Status != "ready" {

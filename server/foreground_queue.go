@@ -261,9 +261,6 @@ func (a *app) plainChat(w http.ResponseWriter, r *http.Request) {
 
 func (a *app) runBackgroundForeground(ctx context.Context, j *foregroundJob) {
 	j.p.Expires = time.Now().Add(11 * time.Minute)
-	if j.options["source"] != nil && a.runLegacyDeviceAdmission(ctx, j) {
-		return
-	}
 	a.startHost(j)
 }
 

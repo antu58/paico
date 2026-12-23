@@ -66,7 +66,7 @@ generated:
 派派协作将可执行或协同的终端统一呈现为**「设备 / Devices」**（内部节点模型），设备登录即自动加入账户列表，并经 [工作台事件广播与通知服务](工作台事件广播与通知服务.md) 同步给同账号其他在线端：[^devices][^notify]
 
 - **设备节点（`desktop` / `server` / `ios` / `android`）**：桌面端与独立服务器通过出站 WebSocket（`node-runner`）维持在线态；iOS / Android 登录或回前台自动注册为移动设备节点；原生客户端通过同一节点 WS 信令契约实现 P2P 收发。桌面/服务器与移动设备断线保留登记。
-- **在线浏览器（`device_type=browser, ephemeral=true`）**：纯 Web 的 SSE 会话附浏览器 ID 与展示名，由通知服务与内存 presence 维护；15 秒服务端保活，断连 3 秒宽限，45 秒超时自动删除。远程能力均为 false，不能删除、关联项目或作为传输目标，PostgreSQL 不保存记录，也不支持修改设备名称。
+- **在线浏览器（`device_type=browser, ephemeral=true`）**：纯 Web 的 SSE 会话附浏览器 ID 与展示名，由通知服务与内存 presence 维护；15 秒服务端保活，断连 3 秒宽限，45 秒超时自动删除。远程能力均为 false，不能删除或作为传输目标，PostgreSQL 不保存记录，也不支持修改设备名称。
 - **移除设备**：个人设备若未承载派派，且无活动 Worker 或未完成传输，均可随时硬删除（同步清理节点 Agent）；若该设备后续重新登录，则按全新节点记录重新注册并生成新的 `created_at`，其他在线端实时可见。
 
 ## 受信托管宿主
@@ -97,7 +97,7 @@ Core 默认拒绝托管注册。受信签发服务与 Core 单独配置 `PAICO_T
 
 所有持久节点（电脑、服务器和移动设备）保存账户自己的 `agent_nodes.alias`，字符串默认空；`name` 始终保留设备上报的原名。注册、重连和心跳仅更新上报信息，不覆盖别名。REST 节点投影同时返回 `name` 和 `alias`，有效名为 `alias.trim() || name`。[^devices]
 
-`PATCH /api/v1/nodes/{nodeId}` 支持可选字符串 `alias`，去除首尾空白后长度为 0–60 个 Unicode 字符，禁止控制字符及换行；空字符串清除别名。允许与 `default_worker_engine` 独立或在同一事务写入。浏览器临时节点及其他账户节点不可修改。保存后提交 `node.updated`，若该设备有活动项目任务同时提交相关 `project.updated`。执行路由、决策与确认卡、文件传输显示名及项目活动任务均采用有效名；`devices.list` 使用有效名 `name`、设备原名 `original_name` 和 `alias` 辅助派派识别及称呼。[^devices][^notify]
+`PATCH /api/v1/nodes/{nodeId}` 支持可选字符串 `alias`，去除首尾空白后长度为 0–60 个 Unicode 字符，禁止控制字符及换行；空字符串清除别名。允许与 `default_worker_engine` 独立或在同一事务写入。浏览器临时节点及其他账户节点不可修改。保存后提交 `node.updated`，设备显示名变化同时为关联任务提交 `task.updated`。执行路由、决策与确认卡、文件传输显示名及任务动态均采用有效名；`devices.list` 使用有效名 `name`、设备原名 `original_name` 和 `alias` 辅助派派识别及称呼。[^devices][^notify]
 
 # 节点 Agent 与执行环境
 

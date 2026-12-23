@@ -128,12 +128,10 @@ func TestAsyncNotificationsPostgres(t *testing.T) {
 		return key
 	}
 	secretary := seedBot("艾拉", "secretary")
-	good := seedBot("成功成员", "project")
-	active := seedBot("项目经理", "project")
-	files := seedBot("附件成员", "project")
-	keep := seedBot("会话成员", "project")
-	project := id()
-	exec(ctx, db, "INSERT INTO projects(user_id,id,name) VALUES($1,$2,'共享项目')", user, project)
+	good := seedBot("成功成员", "member")
+	active := seedBot("执行成员", "member")
+	files := seedBot("附件成员", "member")
+	keep := seedBot("会话成员", "member")
 	seedSession := func(bot, title string) string {
 		key := id()
 		exec(ctx, db, "INSERT INTO bot_sessions(id,user_id,bot_id,title) VALUES($1,$2,$3,$4)", key, user, bot, title)
@@ -371,9 +369,8 @@ func TestAsyncNotificationsPostgres(t *testing.T) {
 	if exists(ctx, db, "SELECT 1 FROM bots WHERE user_id=$1 AND id=$2", user, good) ||
 		exists(ctx, db, "SELECT 1 FROM session_attachments WHERE user_id=$1 AND bot_id=$2", user, good) ||
 		exists(ctx, db, "SELECT 1 FROM bot_sessions WHERE id=$1", goodSession) ||
-		!exists(ctx, db, "SELECT 1 FROM projects WHERE user_id=$1 AND id=$2", user, project) ||
 		usage() >= before {
-		t.Fatal("member, attachments, project or attachment size did not converge")
+		t.Fatal("member, attachments or attachment size did not converge")
 	}
 	if _, err := os.Stat(filepath.Join(a.root, user, "bots", good)); !os.IsNotExist(err) {
 		t.Fatal("member directory was not cleaned")
@@ -386,7 +383,7 @@ func TestAsyncNotificationsPostgres(t *testing.T) {
 	deleteBot(active, owner, "", 202)
 	n := waitNotice("notification.created", "", active, "ACTIVE_WORKERS_EXIST", 1, "pending")
 	if n.Kind != "bot.delete" || n.RetryAction != "bot.delete" || n.ResourceType != "bot" ||
-		n.ResourceName != "项目经理" || n.RetryPayload["bot_id"] != active || n.RetryPayload["bot_name"] != "项目经理" {
+		n.ResourceName != "执行成员" || n.RetryPayload["bot_id"] != active || n.RetryPayload["bot_name"] != "执行成员" {
 		t.Fatal(n)
 	}
 	assertRestored(active)
@@ -426,7 +423,7 @@ func TestAsyncNotificationsPostgres(t *testing.T) {
 	fixture.mu.Unlock()
 	retry(n.ID, owner, 202)
 	waitNotice("notification.updated", n.ID, active, "ATTACHMENT_CLEANUP_FAILED", 3, "resolved")
-	waitToast("bot.delete", active, "项目经理", n.ID)
+	waitToast("bot.delete", active, "执行成员", n.ID)
 	if list(owner, "").PendingCount != 0 || exists(ctx, db, "SELECT 1 FROM bots WHERE user_id=$1 AND id=$2", user, active) {
 		t.Fatal("retry did not resolve the original failure and delete the member")
 	}
@@ -492,7 +489,7 @@ func TestAsyncNotificationsPostgres(t *testing.T) {
 	fixture.check(t, 0)
 
 	// Core never opens or recursively deletes a host's private directory.
-	diskBot := seedBot("磁盘成员", "project")
+	diskBot := seedBot("磁盘成员", "member")
 	dir := filepath.Join(a.root, user, "bots", diskBot)
 	must(os.MkdirAll(dir, 0700))
 	marker := filepath.Join(dir, "MEMORY.md")
@@ -504,7 +501,7 @@ func TestAsyncNotificationsPostgres(t *testing.T) {
 	}
 	// A restart after accepting but before completing an operation converts
 	// its marker to a retryable failure once and does not replay deletion.
-	restartBot := seedBot("中断成员", "project")
+	restartBot := seedBot("中断成员", "member")
 	tx(ctx, db, func(t *sql.Tx) {
 		notificationLock(ctx, t, user)
 		a.claimDeletion(ctx, t, actor{Subject: owner, UserID: user}, "bot", restartBot)
@@ -522,7 +519,7 @@ func TestAsyncNotificationsPostgres(t *testing.T) {
 
 	// Preserve synchronous deletion, including when it satisfies a previous
 	// async failure. Retrying that now-absent target resolves the old notice.
-	staleBot := seedBot("已另行删除", "project")
+	staleBot := seedBot("已另行删除", "member")
 	staleSession := seedSession(staleBot, "历史会话")
 	staleWorker := seedWorker(staleBot, staleSession)
 	deleteBot(staleBot, owner, "", 202)
@@ -536,15 +533,16 @@ func TestAsyncNotificationsPostgres(t *testing.T) {
 
 	// The generic failure hook can store a non-retryable operation without
 	// introducing a successful record or a new endpoint.
-	op := asyncOperation{kind: "project.memory_sync", resourceType: "project", resourceID: project, resourceName: "共享项目"}
+	failureID := id()
+	op := asyncOperation{kind: "fixture.failed", resourceType: "fixture", resourceID: failureID, resourceName: "测试"}
 	a.finishAsyncFailure(user, op, operationFailure(os.ErrPermission))
-	pn := waitNotice("notification.created", "", project, "INTERNAL_ERROR", 1, "pending")
-	if pn.RetryAction != "" || pn.Kind != "project.memory_sync" {
+	pn := waitNotice("notification.created", "", failureID, "INTERNAL_ERROR", 1, "pending")
+	if pn.RetryAction != "" || pn.Kind != "fixture.failed" {
 		t.Fatal(pn)
 	}
 	retry(pn.ID, owner, 400)
 	dismiss(pn.ID, owner, 200)
-	waitNotice("notification.updated", pn.ID, project, "INTERNAL_ERROR", 1, "dismissed")
+	waitNotice("notification.updated", pn.ID, failureID, "INTERNAL_ERROR", 1, "dismissed")
 	if got := list(owner, ""); got.PendingCount != 0 || len(got.Notifications) != 0 {
 		t.Fatal(got)
 	}

@@ -1,6 +1,6 @@
 # 派派协作 · iOS / iPadOS
 
-这是用 SwiftUI 编写的 iPhone 和 iPad 客户端，支持 iOS / iPadOS 17 及以上。你可以在手机上确认电脑发来的操作请求，也可以在 iPad 上查看项目、会话和设备。
+这是用 SwiftUI 编写的 iPhone 和 iPad 客户端，支持 iOS / iPadOS 17 及以上。你可以在手机上确认电脑发来的操作请求，也可以在 iPad 上查看任务、会话和设备。
 
 ## 三步运行
 
@@ -16,8 +16,8 @@
 
 - 启动时匿名检查更新。登录前可直接前往商店或下载页，登录后可在通知中心查看。必须更新时，可从升级页打开[官网下载页](../../../docs/okf/services/多端客户端形态.md#登录前更新)。
 
-- 搜索消息、会话和项目，在右上角按范围、派派和渠道筛选。iPhone 从结果详情返回，iPad 重新打开搜索，都能接着查看之前的结果。
-- 在任务页新建个人任务或项目任务，关联、更换或解除项目；查看动态并在原会话逐卡确认。
+- 搜索消息、会话和任务，支持范围和派派筛选。渠道仅筛选消息与会话。输入完整任务编号（如 t-001）可以直达已完成或已取消的任务，返回时保留筛选和阅读位置。
+- 新建任务后可以暂不分派。在任务详情中查看动态，回到原会话逐卡确认。重新打开任务保留原编号。
 - 在「设备 → 云电脑」查看个人云空间、启停智能体、设置默认项或管理 GitHub 等第三方授权。轻点智能体名称调整模型与思考强度。
 - 在派派详情「信息」查看或更改当前生效的对话来源、模型与思考强度。可调模型须选定档位后保存。
 - 在手机「我的 → 扩展」或 iPad 主导航的「技能」下方管理账号级 MCP 服务，无需云节点。时区自动跟随系统，已指定时区的定时任务保持原设置。
@@ -84,15 +84,24 @@ iPad 对话工作台定向回归复用空闲的既有模拟器，指定独立包
 - `-only-testing:PaiCoUITests/PaiCoUITests/testChatSidebarAndTabTargets` 验证横竖屏、明暗主题、折展与标签热区。`testCompactChatDrawer` 在隔离预览中限定 600 pt，验证浮层选取、横滚与草稿。
 - `-only-testing:PaiCoUITests/PaiCoUITests/testTabletAvatarMenuAccountAndCancelLogout` 验证头像菜单、设置进入账号中心和取消退出。
 
+原生工具栏和强调色复用上述隔离测试环境。
+
+- `-only-testing:PaiCoTests/PaiCoTests/testLinearPaletteFollowsLightAndDarkAppearance` 检查构建产物的全局强调色和深浅色值。
+- `-only-testing:PaiCoUITests/PaiCoUITests/testNativeChromeSheetsAndEdgeNavigation` 检查工具栏、通知、表单确认与取消、保存和侧滑返回。搭配下方空页面与筛选截图检查普通按钮跟随系统，筛选生效后显示强调色并更新读屏状态。
+
 搜索和空页面使用同一套串行命令和隔离包名。界面用例使用离线预览数据，分别在 iPhone 和 iPad 上选跑。
 
 - `-only-testing:PaiCoTests/GlobalSearchTests` 检查真实请求格式、分组计数、命中位置、空任务判断和插画尺寸。
 - `-only-testing:PaiCoUITests/GlobalSearchUITests/testRiverEmptyAndNoMatches` 检查对话、任务、设备、搜索初始和无结果，包含软键盘与清空恢复。
 - `-only-testing:PaiCoUITests/GlobalSearchUITests/testSearchFiltersChineseLight` 检查筛选热区、计数、逐项移除和保留关键词。按需将末尾换成 `ChineseDark`、`EnglishLight` 或 `EnglishDark`。
-- `-only-testing:PaiCoUITests/GlobalSearchUITests/testJumpToMessageInMiddleOfHistory` 检查历史定位、项目打开、返回后的搜索条件和滚动位置。
+- `-only-testing:PaiCoUITests/GlobalSearchUITests/testJumpToMessageInMiddleOfHistory` 检查历史消息定位、任务打开、返回后的搜索条件和滚动位置。
 
 设备详情维护使用上面的隔离包名和串行模拟器命令，按影响选择以下测试，全部使用模拟请求或离线预览。
 
 - `-only-testing:PaiCoTests/PaiCoTests/testClientUpdateReceiptAndReconnect` 检查空请求体、登录失效、冲突、重入、断线和回滚。
 - `-only-testing:PaiCoTests/PaiCoTests/testCodexResetCardsWireAndPreviewRefresh` 检查卡片选择、仅张数、失效卡和账号切换。`-only-testing:PaiCoTests/PaiCoTests/testManagedCLITransitions` 检查托管智能体状态。
 - `-only-testing:PaiCoUITests/PaiCoUITests/testManualClientUpdate` 和 `-only-testing:PaiCoUITests/PaiCoUITests/testCodexResetCardsAfterDefaultInBothThemes` 检查中英文菜单、仅手动更新与进度、普通和托管 Codex 的查看、取消、确认与顶部提示。
+
+- `-only-testing:PaiCoTests/TaskCodesTests` 和 `-only-testing:PaiCoTests/TaskReopenTests` 检查编号、版本、重开和设备执行独立性。
+- `-only-testing:PaiCoTests/WorkspaceDeltaStreamTests/testTaskDeltaReplacementAndOmission` 检查顶层 `tasks` 出现即替换、空数组清空、缺失保留。历史查询不写入活动列表。
+- `-only-testing:PaiCoUITests/TaskCodesUITests/testEnglishDark` 检查任务筛选、取消、历史编号直达、重开和手建任务。`-only-testing:PaiCoUITests/Stage2TasksWorkspaceUITests` 检查回到原卡、独立设备执行与冲突。

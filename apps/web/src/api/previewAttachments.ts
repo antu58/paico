@@ -1,7 +1,7 @@
 import type { Attachment, AttachmentContext, Workspace } from "./models";
 
 export type PreviewDraft = AttachmentContext & { attachment: Attachment };
-export type PreviewWorkspace = Workspace & { first_chat_receipts?:Record<string,{account:string;bot:string;client:string;messageId:string}>; closed_project_tasks?:import("./models").ProjectTask[]; attachment_drafts?: PreviewDraft[]; recommended_skill_installs?: Record<string, string>; reset_credits?:Record<string,import("./models").ResetCredit[]>; reset_attempts?:Record<string,import("./models").ResetCreditResult> };
+export type PreviewWorkspace = Workspace & { first_chat_receipts?:Record<string,{account:string;bot:string;client:string;messageId:string}>; task_receipts?:Record<string,string>; task_history?:import("./models").Task[]; attachment_drafts?: PreviewDraft[]; recommended_skill_installs?: Record<string, string>; reset_credits?:Record<string,import("./models").ResetCredit[]>; reset_attempts?:Record<string,import("./models").ResetCreditResult> };
 
 export function previewAttachmentIds(state: PreviewWorkspace): Set<string> {
   return new Set([
