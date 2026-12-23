@@ -1,5 +1,12 @@
 import SwiftUI
 import UIKit
+import SafariServices
+
+private struct GitHubBrowser: UIViewControllerRepresentable {
+    let url: URL
+    func makeUIViewController(context: Context) -> SFSafariViewController { SFSafariViewController(url: url) }
+    func updateUIViewController(_ controller: SFSafariViewController, context: Context) {}
+}
 
 struct DeviceTool: Codable, Equatable {
     enum State: String { case loggedIn = "logged_in", loggedOut = "logged_out", notInstalled = "not_installed", unknown }
@@ -248,6 +255,9 @@ struct RemoteDeviceToolsClient: DeviceToolsClient {
     }
     func detach(_ id: UUID? = nil) {
         guard id == nil || presentation == id else { return }
+        // A cloud detail subtree can be rebuilt during SSE grant reconciliation.
+        // Only an explicit close or account teardown cancels its remote login.
+        if id != nil, context?.read()?.isCloud == true { attempt?.session = nil }
         close()
         bootstrap?.cancel(); bootstrap = nil
         context = nil; presentation = nil
@@ -255,18 +265,38 @@ struct RemoteDeviceToolsClient: DeviceToolsClient {
     func reconcile() {
         guard let context, let id = presentation else { return }
         guard let node = context.read(), node.showsDeviceTools else { detach(); return }
-        guard context.online() else { bootstrap?.cancel(); bootstrap = nil; close(); return }
+        guard context.online() else {
+            bootstrap?.cancel(); bootstrap = nil; didBootstrap = false
+            poll?.cancel(); poll = nil; code = nil
+            return
+        }
         if let attempt, attempt.session != nil, node.tools?.contains(where: { $0.id == attempt.tool && $0.state == .loggedIn }) == true {
             attempt.session = nil
             close()
             return
         }
-        guard node.tools?.isEmpty != false, !didBootstrap, foreground else { return }
+        if foreground, let attempt, attempt.session != nil, poll == nil, check(attempt) {
+            schedule(attempt, after: .zero)
+        }
+        let restore = node.isCloud && node.tools?.first?.state != .loggedIn
+        guard attempt == nil, node.tools?.isEmpty != false || restore, !didBootstrap, foreground else { return }
         didBootstrap = true
         bootstrap = Task { [weak self] in
             do {
                 let client = try await context.client()
                 try Task.checkCancellation()
+                if restore, let response: DeviceToolLogin = try? await Self.read(client, .status("current"), node.id),
+                   !Task.isCancelled, let self, self.presentation == id, self.attempt == nil, context.online(),
+                   response.tool == "github", response.node_id == node.id, response.validSessionID,
+                   response.status == "pending" || response.status == "completed" {
+                    let a = Attempt(context: context, tool: response.tool, now: self.now(), monotonic: self.monotonic())
+                    a.client = client
+                    self.attempt = a
+                    self.dialog = .login
+                    self.accept(response, a)
+                    return
+                }
+                guard node.tools?.isEmpty != false else { return }
                 let receipt: DeviceToolsReceipt = try await Self.read(client, .list, node.id)
                 guard !Task.isCancelled, self?.presentation == id, context.online(), receipt.node_id == node.id else { return }
                 context.apply(receipt.tools, true)
@@ -280,7 +310,6 @@ struct RemoteDeviceToolsClient: DeviceToolsClient {
             poll?.cancel(); poll = nil; code = nil
         } else {
             reconcile()
-            if let attempt, check(attempt), attempt.session != nil { schedule(attempt, after: .zero) }
         }
     }
     func begin(_ id: UUID, _ tool: DeviceTool) {
@@ -343,7 +372,7 @@ struct RemoteDeviceToolsClient: DeviceToolsClient {
     }
     private func check(_ a: Attempt) -> Bool {
         guard attempt === a else { return false }
-        guard a.context.online() else { close(); return false }
+        guard a.context.online() else { poll = nil; code = nil; return false }
         guard now() < a.deadline, monotonic() < a.monotonicLimit else { fail(.expired); return false }
         return true
     }
@@ -357,7 +386,11 @@ struct RemoteDeviceToolsClient: DeviceToolsClient {
                 guard !Task.isCancelled else { return }
                 self?.accept(response, a)
             } catch {
-                if !Task.isCancelled, self?.attempt === a { self?.fail(Self.failure(error)) }
+                guard !Task.isCancelled, let self, self.attempt === a else { return }
+                let reason = Self.failure(error)
+                if [.offline, .timeout, .unavailable].contains(reason) || error is URLError {
+                    self.schedule(a, after: .seconds(2))
+                } else { self.fail(reason) }
             }
         }
     }
@@ -437,6 +470,7 @@ struct DeviceToolsSection: View {
     @ObservedObject var controller: DeviceToolsController
     @Environment(\.scenePhase) private var scenePhase
     @State private var presentation = UUID()
+    @State private var authorizationURL: URL?
     let node: Node
 
     var body: some View {
@@ -464,6 +498,7 @@ struct DeviceToolsSection: View {
         .sheet(isPresented: Binding(get: { controller.presentation == presentation && controller.dialog == .login },
                                     set: { if !$0 { controller.close(presentation) } })) {
             modal.presentationDetents([.height(300), .large])
+                .onChange(of: controller.dialog) { _, value in if value == nil { authorizationURL = nil } }
                 .presentationDragIndicator(.visible)
         }
         .alert(p.text("断开 GitHub？", "Disconnect GitHub?"), isPresented: Binding(
@@ -552,7 +587,7 @@ struct DeviceToolsSection: View {
                             VStack(alignment: .leading, spacing: 8) { codeLabel(code); copyButton }
                         }
                         Button(p.text("前往 GitHub 授权", "Continue to GitHub")) {
-                            controller.openAuthorization(presentation, preview: state.preview) { url in UIApplication.shared.open(url) }
+                            controller.openAuthorization(presentation, preview: state.preview) { authorizationURL = $0 }
                         }
                         .buttonStyle(SkiffPrimaryButtonStyle()).accessibilityIdentifier("device-tool-authorize")
                         progress(p.text("等待授权…", "Waiting for authorization…"))
@@ -579,7 +614,9 @@ struct DeviceToolsSection: View {
             }
         }
         .skiffSheetNavigation(background: SkiffTheme.floatingBg)
-        .onDisappear { controller.close(presentation) }
+        .sheet(isPresented: Binding(get: { authorizationURL != nil }, set: { if !$0 { authorizationURL = nil } })) {
+            if let authorizationURL { GitHubBrowser(url: authorizationURL) }
+        }
     }
     private func codeLabel(_ code: String) -> some View {
         Text(code).font(.system(size: 20, weight: .semibold, design: .monospaced)).privacySensitive()

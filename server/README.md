@@ -11,7 +11,7 @@ Gateway 统一对接 network-base OIDC 邮箱验证码登录。Identity 设置 `
 开源 Core 只使用 Host v1。电脑以节点（Node）身份接入，可作为派派的宿主（Host）。`workers` 的每条记录对应一次异步派工的执行实例，不代表设备。隔离新库以唯一 `migrations/001_initial.sql` 初始化；`bots.host_node_id` 必填，必须引用同账号设备。新装时由渲染器生成独立的 `PAICO_SOURCE_SECRET`，只交给 Core 做来源脱敏。存量环境须受控沿用原来源标签密钥；缺失时停止切换，不能随机重置或回退到空密钥。`WORKSPACE_ROOT` 保留技能等业务文件，不是记忆盘。
 
 - 本人设备在 `/ws/node` 注册 `host_protocol:1`，接收 `host.sync` 后回 `host.state`。当前连接、票、主本、探测与显式启用状态共同决定可用性。`GET /workspace` 和 `/workspace/delta?since=…&domains=nodes,bots,onboarding` 同组返回 `host_schema_version:1`、节点、派派、引导四态。`GET /nodes?hosts_only=true` 和 `GET /nodes/{nodeId}` 复用含 owned、host_revision、capabilities 的节点投影。
-- `POST /bots/first` 必填 name、host_node_id，可选 avatar。预留成功后一个事务写入首派、欢迎会话、消息和原意图收据。初建 201；同意图 200、replayed 为真；异意图 409 FIRST_PAI_EXISTS，按 first_bot_id 回读。后续 `POST /bots` 指定宿主。`PATCH /bots/{id}` 的 `chat_model` 覆盖或 null 需带 `X-Pai-Host-Epoch` 和 `X-Pai-Host-Revision`，过期 409 HOST_CHANGED，不允许 PATCH 改主。
+- `POST /bots/first` 必填 name、host_node_id，可选 avatar。预留成功后一个事务写入首派、欢迎会话、消息和原意图收据。初建 201；同意图 200、replayed 为真；异意图 409 FIRST_PAI_EXISTS，按 first_bot_id 回读。`POST /bots` 也可从空工作台创建。`PATCH /bots/{id}` 的 `chat_model` 覆盖或 null 需带 `X-Pai-Host-Epoch` 和 `X-Pai-Host-Revision`，过期 409 HOST_CHANGED，不允许 PATCH 改主。
 - `POST /bots/{id}/chat` 先验原收据，后做 3 秒接手预检；离线 409 PAI_HOST_OFFLINE，超时 504 HOST_TIMEOUT，均为 accepted:false。事务提交才接收，回 202 后才执行。丢 ACK 以原 client_message_id 和相同正文重查；掉线后已提交的排队项转失败，不跨代开工。仅用户显式调用 `POST /sessions/{id}/retry` 重试可重试项。工具按 Core 发放的本轮 grant 复核；创建派派的原卡含目标节点。
 - `GET /bots/{id}/memory` 可带 entry_id，仅在线本人请求、5 秒超时，回包复核归属与权限，private, no-store。写入返回 405；停用最后一个 Agent 不删除历史，在线仍可读记忆。SSE `bot.memory.changed` 仅带空对象，撤下旧页后按需重读；node 与 bot 事件合并刷新三域。个人记忆与夜间游标只在[宿主](../node-runner/README.md#独立运行)。
 - 对话记忆先暂存，Core 在持久回复后复核来源。只有当前轮 `turn.committed` 成功、带消息 ID 和 `memory_write:true` 时，宿主才提交有原文依据的修改。设备回执只带原请求对应的历史，不能把设备输出当作主人记忆写入。
@@ -20,7 +20,7 @@ Gateway 统一对接 network-base OIDC 邮箱验证码登录。Identity 设置 `
 
 `GET /nodes/{nodeId}`、节点列表和工作台的 `model_catalog` 按 `engine + provider + model` 区分来源。按 `supports_chat` 或 `supports_worker` 过滤，显示 `provider_label`、`model_label`。`thinking_levels`、`speed_levels` 只列可选值，空数组隐藏该维度。提交 `{engine,provider,model,thinking?,speed?}`，不提交名称、路径或凭据。
 
-桌面与无头 Server 支持同一请求保存两个独立默认项。未传不改，`null` 清除。派派的 `chat_model` 为 null 时跟随宿主的 `default_chat_model`，否则整项覆盖。设备执行使用目标设备的 `default_worker_model`。无四段设置时沿用既有就绪引擎策略。保存及使用时复核目录，失效选择不切换账号。会话快照按轮次更新，已派发任务续跑保留原选择。
+桌面与无头 Server 支持同一请求保存两个独立默认项。未传不改，`null` 清除。派派的 `chat_model` 为 null 时跟随宿主的 `default_chat_model`，否则整项覆盖。设备执行使用目标设备的 `default_worker_model`。首次启用与目录变化时分别补齐并持久化默认。无效覆盖回退本机可用默认，读 `inherited`、`effective_chat_model`。`reasoning` 与 `thinking` 同义，固定档位回显 `off`、`standard`。会话快照按轮次更新，已派发任务续跑保留原选择。
 
 ### 受信托管宿主（可选）
 
@@ -129,14 +129,15 @@ Core 用 [tool_policy.go](tool_policy.go) 的唯一策略表 `policyMatrix` 生�
 
 | 方法/路径（均以 /api/v1 开头） | 请求和响应 |
 | --- | --- |
-| GET /bots；GET /bots/{id} | 独立派派：`id,user_id,host_node_id,host_epoch,kind,role_type,name,summary,persona,avatar,avatar_file_id,avatar_filename,deleted_at`；`kind=secretary` 表示受保护 |
-| POST /bots | 已有首派后提交 `{name,host_node_id,summary?,persona?,avatar?,role_type?}`；201 `Bot` |
+| GET /bots；GET /bots/{id} | 独立派派：`id,user_id,host_node_id,host_epoch,kind,role_type,name,summary,persona,avatar,avatar_file_id,avatar_filename,deleted_at`；`kind=secretary` 标识首派 |
+| POST /bots | 提交 `{name,purpose,host_node_id,idempotency_key,avatar?}`；201 Bot（setup_status=initializing），同键同内容 200；冲突、node_offline、host_not_ready 为 409 |
+| POST /bots/{id}/retry-setup | 仅 failed 原地重试，202 Bot。通过 bot.updated 回读 setup_status、setup_error、description、description_zh、description_en、mcp_server_ids |
 | PATCH /bots/{id} | `{name?,summary?,persona?,avatar?,chat?}`；200 `Bot` |
-| DELETE /bots/{id} | 204；首派受保护；存在活动 Worker 返回 409 ACTIVE_WORKERS_EXIST；未完成的任务须先完成或取消，否则 409；清理派派会话 |
+| DELETE /bots/{id} | 204；含首派和最后一位，宿主离线则重连补清目录；存在活动 Worker 返回 409 ACTIVE_WORKERS_EXIST；未完成的任务须先完成或取消，否则 409；清理派派会话 |
 | GET /bots/{id}/memory | 本人在线只读，返回主本页和哈希；按 `?entry_id=…` 读单条。未命中返回 `MEMORY_ENTRY_NOT_FOUND`；不支持写入。 |
 | GET /bots/{id}/collaborators?query=&role= | `{resolved_scope,items:[{bot_id,name,summary,kind}]}` |
 
-`bots.kind` 仅有 `secretary`（不可删除的首派）和 `member`（普通派派）。
+`bots.kind` 仅有 `secretary`（首派）和 `member`（普通派派）。
 协作按 `target_task_id` 定向，只附目标或当前任务的必要输入。外部准入限定原任务、代次和来源。
 
 ## 任务（Task）与动态（Activity）
@@ -258,7 +259,7 @@ Core 按登录用户托管个人资料，不改动 Identity 账号资料以及�
 
 派派的 `avatar` 接受静态预设或 [水母拍照结果](../packages/jelly-avatar/README.md)。后者将参数和单帧透明 PNG 原子写在同一资料字段内，随 `bot.updated` 事件触发工作台增量同步。服务端校验版本、颜色、饰品、角度、48 KiB 总长及 128×128 RGBA PNG 内容。艾拉蓝紫色仅限首派。照片不进入公共头像目录，`avatar_file_id` 和 `avatar_filename` 保留对应的通用或艾拉预设作为旧版回退。首次创建携带头像时一并计入重试指纹，未携带时兼容原有两字段请求。
 
-预设的 `avatar` 为逻辑 ID `mascot:<id>`，26 个普通静态派派头像及顺序以 [权威资产清单](../packages/flat-avatars/manifest.json) 为准，艾拉专属 `mascot:ella` 单列，显式首建时分配。目录返回 27 款，专属项标记 `exclusive_to: "ella"`；仅受保护默认派派可选择该 ID，普通派派提交该 ID 返回 400。新派派优先使用当前账号首个未用头像，用尽后按未删除且未使用照片的派派数对 26 取模轮询。POST/PATCH 接受可选规范 ID 和映射到可选项的[旧别名](../packages/soft-avatars/legacy-mapping.json)，写入时统一为规范 ID。退役头像及其别名只读，新选或提交非法值返回 400。派派同时保存 `avatar_file_id`（File Platform UUID）与 `avatar_filename`（`<id>-<64位小写sha256>.png`，如 `cloudlet-<sha256>.png`），不保存真实磁盘路径或签名 URL。
+预设的 `avatar` 为逻辑 ID `mascot:<id>`，26 个普通静态派派头像及顺序以 [权威资产清单](../packages/flat-avatars/manifest.json) 为准，艾拉专属 `mascot:ella` 单列，显式首建时分配。目录返回 27 款，专属项标记 `exclusive_to: "ella"`；仅首派可选择该 ID，普通派派提交该 ID 返回 400。新派派优先使用当前账号首个未用头像，用尽后按未删除且未使用照片的派派数对 26 取模轮询。POST/PATCH 接受可选规范 ID 和映射到可选项的[旧别名](../packages/soft-avatars/legacy-mapping.json)，写入时统一为规范 ID。退役头像及其别名只读，新选或提交非法值返回 400。派派同时保存 `avatar_file_id`（File Platform UUID）与 `avatar_filename`（`<id>-<64位小写sha256>.png`，如 `cloudlet-<sha256>.png`），不保存真实磁盘路径或签名 URL。
 
 | 方法/路径 | 契约 |
 | --- | --- |
@@ -390,7 +391,7 @@ ExecutionRoute：`status` 为 ready/select_node/agent_unavailable/node_offline/u
 
 | 方法/路径 | 契约 |
 | --- | --- |
-| GET /nodes | Node[]：`user_id,node_id,name,alias,kind:"device",online,last_seen,created_at,device_type,supports_agents,supports_file_transfer,supports_terminal,supports_remote_desktop,mcp_capabilities,owned,engines:string[],agents:NodeAgent[],agent_probes?,tools?:DeviceTool[],default_worker_engine?,default_chat_model,default_worker_model,model_catalog,metrics?`；受信托管宿主为 `kind:"cloud"`，在线浏览器带 `ephemeral:true,device_type:"browser"`，四项远程能力均 false |
+| GET /nodes | Node[]：`is_cloud_pc,ready_for_bots,has_configured_agent,user_id,node_id,name,alias,kind:"device",online,last_seen,created_at,device_type,supports_agents,supports_file_transfer,supports_terminal,supports_remote_desktop,mcp_capabilities,owned,engines:string[],agents:NodeAgent[],agent_probes?,tools?:DeviceTool[],default_worker_engine?,default_chat_model,default_worker_model,model_catalog,metrics?`；受信托管宿主为 `kind:"cloud"`，在线浏览器带 `ephemeral:true,device_type:"browser"`，四项远程能力均 false |
 | POST /nodes/register-device | `{node_id,name,device_type:"desktop"|"server"|"ios"|"android",supports_agents,supports_file_transfer,supports_terminal,supports_remote_desktop,mcp_capabilities?}`；200 Node，不含 engines/agents/owned；同主同 ID 同类型刷新上报名称且保留别名；已接入 Host v1 的桌面重复登记只返回原记录，在线与能力由 WS 更新，其他宿主拒绝 REST 重登记；移动 90s 未刷新显示离线 |
 | PATCH /nodes/{nodeId} | `{alias?: string,default_chat_model?: ModelSelection|null,default_worker_model?: ModelSelection|null,default_worker_engine?: string|null,auto_update?: boolean}`；200 Node，各字段独立可选。旧客户端仍可为本人支持 `self_update` 的桌面提交 `auto_update`，服务端只校验，不保存或触发更新。别名 trim 后 0–60 Unicode 字，禁止控制字符及换行，空字符串清除；当前账户持久节点均可修改，临时浏览器不可修改。默认引擎 null/空字符串清空默认项，指定引擎必须是节点已登记且启用的 Agent，禁用或删除时重置。配置变更后发 `node.updated`，设备名或别名变更同时为关联任务发 `task.updated`。 |
 | DELETE /nodes/{nodeId} | 204；承载派派时返回 409 HOST_IN_USE，禁止删除有活动任务/传输的节点；允许在线硬删 |
@@ -440,6 +441,8 @@ DataChannel 名称 `skiff-file`，有序可靠传输。发送首条 JSON `{type:
 | POST `/login/{session_id}/callback` | 保留给回调型工具；GitHub 返回 409 `DEVICE_TOOL_CALLBACK_UNSUPPORTED`，不接收回调。 |
 | POST `/login/{session_id}/cancel` | 无请求体，取消并返回会话状态。 |
 | DELETE `/{tool}` | 退出该设备上的工具，返回最新工具列表。 |
+
+GET `/nodes/{nodeId}/tools/login/current` 按本人设备查尚未过期的会话，404 表示没有可恢复会话。持久化仅保存标识和到期时间，挑战来自在线设备。
 
 会话为 `{session_id,node_id,tool,status,flow,expires_at,auth_url?,user_code?,tools?}`。状态为 `pending/completed/failed/expired/canceled`，有效期 5 分钟；GitHub 使用 `device_code`。起始响应可能尚无挑战。仅接受完整的 GitHub 官方设备页和一次性设备码，完成后读取 `tools`。离线或忙返回 409，会话不存在返回 404，节点异常返回 502/504，运行时不可用返回 503。
 

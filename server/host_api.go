@@ -43,19 +43,17 @@ func (a *app) preparePai(ctx context.Context, p actor, node, bot string) (*nodeC
 	return n, code
 }
 func (a *app) firstPai(w http.ResponseWriter, r *http.Request) {
-	a.createHosted(w, r, readInputLimit(w, r, 2048+maxJellyAvatar), true)
-}
-func (a *app) createHosted(w http.ResponseWriter, r *http.Request, i input, first bool) {
+	i := readInputLimit(w, r, 2048+maxJellyAvatar)
 	a.requireOwner(r)
 	ctx, p := r.Context(), who(r)
 	name, node := i.str("name"), i.raw("host_node_id")
 	identity := []string{name, node}
 	firstAvatar := ellaAvatarID
-	if _, ok := i["avatar"]; first && ok {
+	if _, ok := i["avatar"]; ok {
 		firstAvatar = selectableAvatar(i.str("avatar"), true)
 		identity = append(identity, firstAvatar)
 	}
-	if first && (len(i) != len(identity) || firstAvatar == "" || name == "" || len([]rune(name)) > 60 || strings.IndexFunc(i.raw("name"), unicode.IsControl) >= 0 || r.URL.RawQuery != "") {
+	if len(i) != len(identity) || firstAvatar == "" || name == "" || len([]rune(name)) > 60 || strings.IndexFunc(i.raw("name"), unicode.IsControl) >= 0 || r.URL.RawQuery != "" {
 		panic(hostError{"INVALID_INPUT", node, false})
 	}
 	bot := id()
@@ -66,12 +64,6 @@ func (a *app) createHosted(w http.ResponseWriter, r *http.Request, i input, firs
 		userLock(ctx, t, p.UserID)
 		require(a.owner(ctx, t, p), 403, "user access revoked")
 		o := a.hosts(ctx, t, p).onboarding(ctx, t, p)
-		if !first {
-			if o.FirstBotID == nil {
-				panic(hostError{"FIRST_PAI_REQUIRED", node, false})
-			}
-			return
-		}
 		if o.FirstBotID == nil {
 			return
 		}
@@ -109,11 +101,6 @@ func (a *app) createHosted(w http.ResponseWriter, r *http.Request, i input, firs
 			panic(hostError{"HOST_CHANGED", node, false})
 		}
 		status = 201
-		if !first {
-			a.insertBot(ctx, t, p, bot, i, node)
-			result = a.hostBot(ctx, t, p, bot)
-			return
-		}
 		zh := userLanguage(ctx, t, p.UserID) == region.Chinese
 		profile := newAccountProfile(zh)
 		avatar := a.paiAvatarAsset(firstAvatar, true)
@@ -130,9 +117,7 @@ func (a *app) createHosted(w http.ResponseWriter, r *http.Request, i input, firs
 	})
 	if status == 201 {
 		a.syncHosts(p)
-		if first {
-			result["bot"] = a.hostBot(ctx, a.db, p, bot)
-		}
+		result["bot"] = a.hostBot(ctx, a.db, p, bot)
 	}
 	jsonOut(w, status, result)
 }

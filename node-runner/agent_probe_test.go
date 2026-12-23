@@ -116,7 +116,7 @@ func TestProbeAgentThreeStatesAndCapabilities(t *testing.T) {
 			case "claude":
 				switch m.ID {
 				case "sonnet":
-					levels, effort = []string{"low", "medium", "high"}, ""
+					levels, effort = []string{"low", "medium", "high"}, "medium"
 				case "opus":
 					levels = []string{"low", "medium", "high", "max"}
 				case "haiku":

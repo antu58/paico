@@ -13,7 +13,8 @@ func (a *app) me(w http.ResponseWriter, r *http.Request) {
 	jsonOut(w, 200, map[string]any{"subject": p.Subject, "user_id": p.UserID})
 }
 
-const botColumns = `x.host_node_id,x.host_epoch,NULL AS chat,x.chat_engine,x.chat_provider,x.chat_model,x.chat_thinking,x.chat_speed,x.user_id,x.id,x.kind,x.role_type,x.name,x.persona,x.avatar,x.avatar_file_id,x.avatar_filename,
+const botMCP = `COALESCE((SELECT json_agg(m.id ORDER BY m.id) FROM bot_mcp_servers bm JOIN mcp_servers m ON (m.user_id,m.id)=(bm.user_id,bm.server_id) WHERE bm.user_id=x.user_id AND bm.bot_id=x.id AND m.enabled),'[]') AS mcp_server_ids`
+const botColumns = botMCP + `,x.setup_status,x.setup_error,x.summary AS description,x.description_zh,x.description_en,x.host_node_id,x.host_epoch,NULL AS chat,x.chat_engine,x.chat_provider,x.chat_model,x.chat_thinking,x.chat_speed,x.user_id,x.id,x.kind,x.role_type,x.name,x.persona,x.avatar,x.avatar_file_id,x.avatar_filename,
  x.last_node_id,x.deleted_at,x.last_engine,x.summary,x.deleting_at`
 const botSelect = "SELECT " + botColumns + " FROM bots x WHERE x.user_id=$1"
 const skillSelect = `SELECT s.user_id,s.id AS skill_id,s.id,s.name,s.description,s.scope,s.builtin,s.builtin_mountable,s.recommended_roles,s.tags,s.recommended_skill_id,v.version,v.content_hash,v.source_type,v.source_ref,v.references_manifest AS references,jsonb_array_length(v.references_manifest) AS reference_count,v.created_at FROM skills s JOIN LATERAL (SELECT * FROM skill_versions WHERE user_id=s.user_id AND skill_id=s.id ORDER BY version DESC LIMIT 1) v ON true WHERE s.user_id=$1 AND s.deleted_at IS NULL AND (NOT s.builtin OR s.builtin_mountable)`
@@ -59,7 +60,12 @@ func (a *app) list(w http.ResponseWriter, r *http.Request, t string) {
 }
 func (a *app) get(w http.ResponseWriter, r *http.Request, t string) {
 	if t == "bots" {
-		jsonOut(w, 200, a.hostBot(r.Context(), a.db, who(r), safeID(r.PathValue("id"))))
+		row := a.hostBot(r.Context(), a.db, who(r), safeID(r.PathValue("id")))
+		if resolved := a.managedResolution(r.Context(), who(r), row["host_node_id"].(string), "chat", row["chat_model"]); resolved != nil {
+			row["inherited"] = resolved.Source != "bot"
+			row["effective_chat_model"] = publicModel(&resolved.ModelSelection)
+		}
+		jsonOut(w, 200, row)
 		return
 	}
 	q, args := a.listQuery(r, t, safeID(r.PathValue("id")))
@@ -97,7 +103,7 @@ func (a *app) insertBot(ctx context.Context, t *sql.Tx, p actor, key string, i i
 func (a *app) create(w http.ResponseWriter, r *http.Request, t string) {
 	p, i, ctx := who(r), readInput(w, r), r.Context()
 	if t == "bots" {
-		a.createHosted(w, r, i, false)
+		a.startSetup(w, r, i, "")
 		return
 	}
 	key := id()
@@ -131,6 +137,8 @@ func (a *app) deleteBotRows(ctx context.Context, t *sql.Tx, user, bot string) {
 	}
 	exec(ctx, t, `DELETE FROM scheduled_tasks WHERE user_id=$1 AND executor_bot_id=$2`, user, bot)
 	exec(ctx, t, "DELETE FROM workers WHERE user_id=$1 AND bot_id=$2", user, bot)
+	exec(ctx, t, "INSERT INTO host_bot_cleanup SELECT user_id,host_node_id,id FROM bots WHERE user_id=$1 AND id=$2", user, bot)
+	exec(ctx, t, "UPDATE users SET onboarding_complete=true WHERE id=$1 AND NOT onboarding_complete", user)
 	changed(ctx, t, "DELETE FROM bots WHERE user_id=$1 AND id=$2", user, bot)
 }
 
@@ -146,10 +154,8 @@ func (a *app) deleteMember(ctx context.Context, p actor, key string, op *asyncOp
 	require(!exists(ctx, a.db, "SELECT 1 FROM items WHERE user_id=$1 AND bot_id=$2 AND status IN "+taskActive, p.UserID, key), 409, activeTaskError)
 	a.withChatDeletion(ctx, p.UserID, func(conn *sql.Conn) {
 		validate := func(q querier) {
-			var kind string
 			var deleting bool
-			must(q.QueryRowContext(ctx, `SELECT kind,deleting_at IS NOT NULL FROM bots WHERE user_id=$1 AND id=$2 AND deleted_at IS NULL`, p.UserID, key).Scan(&kind, &deleting))
-			require(kind != "secretary", 409, "SECRETARY_PROTECTED: 默认派派无法删除")
+			must(q.QueryRowContext(ctx, `SELECT deleting_at IS NOT NULL FROM bots WHERE user_id=$1 AND id=$2 AND deleted_at IS NULL`, p.UserID, key).Scan(&deleting))
 			require(op != nil || !deleting, 409, deletionInProgress)
 			require(!exists(ctx, q, "SELECT 1 FROM bot_sessions WHERE user_id=$1 AND bot_id=$2 AND deleting_at IS NOT NULL", p.UserID, key), 409, deletionInProgress)
 			require(!exists(ctx, q, activeMemberTasks, p.UserID, key), 409, activeWorkersError)
@@ -179,6 +185,7 @@ func (a *app) remove(w http.ResponseWriter, r *http.Request, t string) {
 		a.removeSkill(w, r, key)
 		return
 	}
+	a.requireOwner(r)
 	if asyncRequested(r) {
 		a.acceptDeletion(w, r, "bot", key)
 		return

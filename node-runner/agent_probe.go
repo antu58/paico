@@ -815,6 +815,11 @@ func probeResolvedAgent(ctx context.Context, e engine, name string, versions, lo
 		}
 		if !slices.Contains(supported, effort) {
 			effort = ""
+			if slices.Contains(supported, "medium") {
+				effort = "medium"
+			} else if len(supported) > 0 {
+				effort = supported[0]
+			}
 		}
 		if id == d.defaultModel {
 			p.DefaultThinking = effort

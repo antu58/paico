@@ -150,6 +150,9 @@ func (d *deviceOperations) handleGithub(request protocol.Message) {
 	s := d.github
 	switch request.Type {
 	case protocol.ToolLoginStart, protocol.ToolLogout:
+		if request.Type == protocol.ToolLoginStart && s != nil && s.view.Status == "pending" && time.Now().Before(s.view.ExpiresAt) {
+			break
+		}
 		if d.toolBusy {
 			reply.Error = "busy"
 			break

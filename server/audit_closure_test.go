@@ -68,8 +68,8 @@ func TestAuditCoreSessionClosure(t *testing.T) {
 	remove := func(table, key string, status int) map[string]any {
 		return invoke(func(w http.ResponseWriter, r *http.Request) { a.remove(w, r, table) }, "DELETE", key, "", status)
 	}
-	member := create("bots", `{"host_node_id":"fixture-host","name":"开发助手"}`)["id"].(string)
-	other := create("bots", `{"host_node_id":"fixture-host","name":"无关成员"}`)["id"].(string)
+	member := create("bots", `{"host_node_id":"fixture-host","name":"开发助手","purpose":"开发","idempotency_key":"developer"}`)["id"].(string)
+	other := create("bots", `{"host_node_id":"fixture-host","name":"无关成员","purpose":"其他","idempotency_key":"other"}`)["id"].(string)
 	connect, closeNode := reauditSocket(t, a, p, "claude")
 	ws := connect("remote")
 	defer closeNode(ws, "remote")

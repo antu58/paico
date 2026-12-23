@@ -350,7 +350,9 @@ func managedLoop(t *testing.T, independent bool) {
 			m.Capabilities.DeviceType = "desktop"
 			m.Engines = []string{engine}
 			m.NodeVersion = currentTestNode
-			m.AgentProbes = &[]protocol.AgentProbeStatus{{Engine: engine, Found: true, Available: true, Runnable: true, Managed: true, SupportsChat: true, Status: "ready", Version: "2.1.1"}}
+			probe := protocol.AgentProbeStatus{Engine: engine, Found: true, Available: true, Runnable: true, Managed: true, SupportsChat: true, Status: "ready", Version: "2.1.1", Models: []protocol.AgentModelCapability{{ID: "sonnet", IsDefault: true}}}
+			probe.PopulateModels()
+			m.AgentProbes = &[]protocol.AgentProbeStatus{probe}
 		}
 		ws, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http")+"/ws/node", h)
 		must(err)
@@ -359,6 +361,9 @@ func managedLoop(t *testing.T, independent bool) {
 		r := readAgentProbeFrame(t, ws)
 		child, cancel := context.WithCancel(ctx)
 		rt := host.Runtime{Ready: func(e protocol.TurnEngine) bool { return e.Engine == "" || e.Engine == engine }, Run: func(ctx context.Context, d protocol.TurnStartPayload, page string, stream func(string), tool func(protocol.ToolCallPayload) (protocol.ToolResultPayload, error)) (string, []host.Change, error) {
+			if d.Origin == "pai_setup" {
+				return `{"soul":"profile","description_zh":"翻译","description_en":"Translate"}`, nil, nil
+			}
 			if independent && engine == "managed" && (d.Provider != "pool-a" || d.Model != "same" || d.Thinking != "medium" || d.Speed != "fast") {
 				return "", nil, errors.New("wrong managed model")
 			}
@@ -405,7 +410,7 @@ func managedLoop(t *testing.T, independent bool) {
 	first := call("POST", "/bots/first", "createFirstPai", `{"name":"禾","host_node_id":"pool"}`, 201)
 	bot, session := first["bot"].(map[string]any)["id"].(string), first["session_id"].(string)
 	add := func(node string) string {
-		return call("POST", "/bots", "create_bots", `{"name":"派`+node+`","summary":"翻译","persona":"双语","host_node_id":"`+node+`"}`, 201)["id"].(string)
+		return call("POST", "/bots", "create_bots", `{"name":"派`+node+`","purpose":"翻译","idempotency_key":"`+id()+`","host_node_id":"`+node+`"}`, 201)["id"].(string)
 	}
 	add("pool")
 	desk := add("desk")

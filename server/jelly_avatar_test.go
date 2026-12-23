@@ -40,7 +40,7 @@ func TestJellyProfile(t *testing.T) {
 	a := platformTestApp(t)
 	a.testOwner(t, "platform-owner")
 	v := jellyFixture(t, 128)
-	created := platformObject(t, callPlatform(t, a, "POST", "/api/v1/bots", "create_bots", `{"host_node_id":"fixture-host","name":"Jelly","avatar":"`+v+`"}`, false, 201))
+	created := platformObject(t, callPlatform(t, a, "POST", "/api/v1/bots", "create_bots", `{"host_node_id":"fixture-host","name":"Jelly","purpose":"Help","idempotency_key":"jelly","avatar":"`+v+`"}`, false, 201))
 	if created["avatar"] != v || created["avatar_file_id"] != a.avatars.catalog[defaultBotAvatarID].FileID {
 		t.Fatal("photo or legacy fallback missing")
 	}

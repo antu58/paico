@@ -160,6 +160,44 @@ final class DeviceToolsTests: XCTestCase {
         controller.detach()
     }
 
+    @MainActor func testCloudLoginRestoresAfterHostRefreshAndForeground() async {
+        var current = node()
+        current.device_type = "cloud"
+        var done = false
+        var requests: [String] = []
+        let client = Client { route in
+            guard case .status(let sid) = route else {
+                XCTFail("Unintended login mutation")
+                return self.login(status: "failed")
+            }
+            requests.append(sid)
+            return done ? self.login(status: "completed", tools: [.preview(.loggedIn)]) :
+                self.login(code: "TEST-1234", url: DeviceToolLogin.authorizationPage)
+        }
+        let controller = DeviceToolsController()
+        let context = DeviceToolsController.Context(node: current.id, read: { current }, online: { current.online },
+            client: { client }, apply: { tools, _ in current.tools = tools })
+        let first = UUID()
+        controller.attach(first, context: context)
+        await eventually { controller.code != nil }
+        controller.setForeground(false)
+        current.online = false
+        controller.reconcile()
+        XCTAssertEqual(controller.dialog, .login)
+        controller.detach(first)
+        current.online = true
+        controller.attach(UUID(), context: context)
+        controller.setForeground(true)
+        await eventually { controller.code != nil }
+        controller.setForeground(false)
+        done = true
+        controller.setForeground(true)
+        await eventually { current.tools?.first?.account_label == "octo-preview" }
+        XCTAssertEqual(requests, ["current", "current", session])
+        XCTAssertNil(controller.dialog)
+        controller.detach()
+    }
+
     @MainActor func testBlankSnapshotReadsOnceAndDisconnectUsesReturnedAccount() async {
         var current = node()
         current.online = false; current.tools = []

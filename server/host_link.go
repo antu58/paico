@@ -93,7 +93,16 @@ func (a *app) syncHost(ctx context.Context, n *nodeConn) {
 	s := protocol.HostSyncPayload{Timezone: userZone(ctx, a.db, p.UserID).String(), NightlyHour: upkeep.hour}
 	must(a.db.QueryRowContext(ctx, `SELECT memory_upkeep_enabled FROM users WHERE id=$1 AND subject=$2 AND deleted_at IS NULL`, p.UserID, p.Subject).Scan(&s.UpkeepEnabled))
 	s.UpkeepEnabled = s.UpkeepEnabled && upkeep.enabled
-	must(json.Unmarshal(many(ctx, a.db, `SELECT id,host_epoch,profile_seq FROM bots WHERE user_id=$1 AND host_node_id=$2 AND deleted_at IS NULL AND deleting_at IS NULL ORDER BY id`, p.UserID, l.node), &s.Bots))
+	must(json.Unmarshal(many(ctx, a.db, `SELECT id,host_epoch,profile_seq,CASE WHEN setup_status='initializing' THEN setup_attempt END AS setup_attempt FROM bots WHERE user_id=$1 AND host_node_id=$2 AND deleted_at IS NULL AND deleting_at IS NULL ORDER BY id`, p.UserID, l.node), &s.Bots))
+	rows, err := a.db.QueryContext(ctx, "SELECT bot_id FROM host_bot_cleanup WHERE user_id=$1 AND node_id=$2 ORDER BY bot_id", p.UserID, l.node)
+	must(err)
+	defer rows.Close()
+	for rows.Next() {
+		var bot string
+		must(rows.Scan(&bot))
+		s.Cleanup = append(s.Cleanup, bot)
+	}
+	must(rows.Err())
 	req := id()
 	l.mu.Lock()
 	l.syncID = req
@@ -108,7 +117,7 @@ func (a *app) syncHost(ctx context.Context, n *nodeConn) {
 }
 func (a *app) hostFrame(ctx context.Context, n *nodeConn, m protocol.Message) bool {
 	switch m.Type {
-	case protocol.HostState, protocol.PaiPrepared, protocol.TurnReady, protocol.MemoryResult, protocol.MemoryChanged, protocol.UpkeepContext, protocol.TurnStream, protocol.TurnFinish, protocol.HostToolCall:
+	case protocol.HostState, protocol.ModelResolved, protocol.PaiSetupResult, protocol.PaiPrepared, protocol.TurnReady, protocol.MemoryResult, protocol.MemoryChanged, protocol.UpkeepContext, protocol.TurnStream, protocol.TurnFinish, protocol.HostToolCall:
 	default:
 		return false
 	}
@@ -139,6 +148,10 @@ func (a *app) hostFrame(ctx context.Context, n *nodeConn, m protocol.Message) bo
 			if !current || !exists(ctx, t, `SELECT FROM agent_nodes WHERE user_id=$1 AND id=$2 AND connection_id=$3 AND online`, p.UserID, l.node, n.generation) {
 				return
 			}
+			if len(s.Cleaned) > 0 {
+				exec(ctx, t, "DELETE FROM host_bot_cleanup WHERE user_id=$1 AND node_id=$2 AND bot_id IN (SELECT jsonb_array_elements_text($3::jsonb))", p.UserID, l.node, string(mustJSON(s.Cleaned)))
+				s.Cleaned = nil
+			}
 			if reflect.DeepEqual(l.state.Load(), &s) {
 				return
 			}
@@ -147,7 +160,7 @@ func (a *app) hostFrame(ctx context.Context, n *nodeConn, m protocol.Message) bo
 			a.markHostReady(ctx, t, p, l.node)
 			exec(ctx, t, `INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload) VALUES('node.updated',$1,'node',$2,'{}')`, p.UserID, l.node)
 		})
-	case protocol.PaiPrepared, protocol.TurnReady, protocol.MemoryResult:
+	case protocol.ModelResolved, protocol.PaiSetupResult, protocol.PaiPrepared, protocol.TurnReady, protocol.MemoryResult:
 		l.mu.Lock()
 		w := l.pending[m.RequestID]
 		l.mu.Unlock()

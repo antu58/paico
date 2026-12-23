@@ -77,6 +77,8 @@ python3 -m unittest discover -s deploy
 
 ### 单测与集成：服务、引擎和设备
 
+建派、双默认与 GitHub 登录恢复：`go test -race -count=1 ./server ./node-runner -run '^Test(PaiBootstrapAndCleanup|HostModelSelection|NodeAgentWorkerDefaults|DeviceToolsWebSocket|GitHubDeviceFlow)$'`（隔离 PostgreSQL）。删除最后一位后核对空工作台及重连清理；生成失败同 ID 重试，检查技能、MCP、双语简介和 SSE。iOS 单测 `DeviceToolsTests/testCloudLoginRestoresAfterHostRefreshAndForeground` 验证回前台续查。
+
 宿主 v1：仅在一次性回环 PostgreSQL 16 设置 `SKIFF_TEST_DATABASE_URL`，Node 24 在 PATH，使用已缓存的 Go 模块。单项可直接按名称选跑：
 
 ```bash

@@ -28,18 +28,20 @@ type executionCandidate struct {
 	Name   string `json:"name"`
 }
 type executionRoute struct {
-	Provider     string               `json:"provider,omitempty"`
-	Speed        string               `json:"speed,omitempty"`
-	Status       string               `json:"status"`
-	NodeID       string               `json:"node_id,omitempty"`
-	NodeName     string               `json:"node_name,omitempty"`
-	Engine       string               `json:"engine,omitempty"`
-	Model        string               `json:"model,omitempty"`
-	Thinking     string               `json:"thinking,omitempty"`
-	Message      string               `json:"message"`
-	Options      []executionNode      `json:"options"`
-	Candidates   []executionCandidate `json:"candidates,omitempty"`
-	CanAssociate bool                 `json:"can_associate,omitempty"`
+	Reasoning     string               `json:"reasoning,omitempty"`
+	InheritedFrom string               `json:"inherited_from,omitempty"`
+	Provider      string               `json:"provider,omitempty"`
+	Speed         string               `json:"speed,omitempty"`
+	Status        string               `json:"status"`
+	NodeID        string               `json:"node_id,omitempty"`
+	NodeName      string               `json:"node_name,omitempty"`
+	Engine        string               `json:"engine,omitempty"`
+	Model         string               `json:"model,omitempty"`
+	Thinking      string               `json:"thinking,omitempty"`
+	Message       string               `json:"message"`
+	Options       []executionNode      `json:"options"`
+	Candidates    []executionCandidate `json:"candidates,omitempty"`
+	CanAssociate  bool                 `json:"can_associate,omitempty"`
 }
 
 type executionRouteError struct {
@@ -213,6 +215,9 @@ func (a *app) routeExecution(ctx context.Context, q querier, p actor, bot, expli
 	}
 	if c := selected.DefaultWorkerModel; c != nil {
 		h := a.hosts(ctx, q, p)[selected.ID]
+		if h != nil {
+			h.nativeModel(c)
+		}
 		if h == nil || !h.supports(*c, false) {
 			return executionRoute{Status: "agent_unavailable", NodeID: selected.ID, Message: localized(lang, "默认执行模型不可用。", "Default execution model unavailable.")}
 		}
@@ -231,7 +236,19 @@ func (a *app) routeExecution(ctx context.Context, q querier, p actor, bot, expli
 func (a *app) executionRouteHTTP(w http.ResponseWriter, r *http.Request) {
 	p := who(r)
 	q := strictQuery(r, "node_id", "engine", "model", "thinking")
-	jsonOut(w, 200, a.routeExecution(r.Context(), a.db, p, safeID(r.PathValue("id")), q.Get("node_id")))
+	route := a.routeExecution(r.Context(), a.db, p, safeID(r.PathValue("id")), q.Get("node_id"))
+	if route.Status == "ready" {
+		if route.Engine == protocol.ManagedEngine {
+			if v := a.managedResolution(r.Context(), p, route.NodeID, "worker", nil); v != nil {
+				route.Provider, route.Model, route.Thinking, route.Speed, route.InheritedFrom = v.Provider, v.Model, v.Thinking, v.Speed, v.Source
+			}
+		}
+		if route.Provider != "" {
+			route.Reasoning = firstConfigured(route.Thinking, "off")
+			route.Speed = firstConfigured(route.Speed, "standard")
+		}
+	}
+	jsonOut(w, 200, route)
 }
 
 type executionState struct {
