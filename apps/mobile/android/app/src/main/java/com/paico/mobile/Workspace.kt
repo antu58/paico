@@ -377,11 +377,29 @@ data class BotCollaboration(val id: String, val title: String, val status: Strin
             row.get("expect_reply")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isBoolean }?.asBoolean ?: true, row.str("task_id").ifBlank { null })
     }
 }
+private fun JsonObject.plain(key: String) = get(key)?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString.orEmpty()
+private val invisible = Regex("""[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]""")
+private fun String.visible() = isNotBlank() && !invisible.containsMatchIn(this)
+private fun grantPath(path: String): Boolean {
+    if (!path.visible() || path != path.trim() || path.toByteArray().size > 2048) return false
+    val drive = path.length > 2 && path[0].lowercaseChar() in 'a'..'z' && path[1] == ':'
+    val root = if (drive) path.drop(2).replace('\\', '/') else path
+    return root.startsWith('/') && '\\' !in root && ':' !in root && root.drop(1).split('/').all {
+        it.isNotEmpty() && it != ".." && it != "." && (!drive || it.trimEnd(' ', '.') == it)
+    }
+}
+
 data class WorkspaceAction(val proposal_id: String, val action: String, val target_id: String,
-                           val affected_members: List<String> = emptyList()) {
+                           val affected_members: List<String> = emptyList(), val node_name: String = "",
+                           val paths: List<String> = emptyList(), val reason: String = "") {
+    val grantsFolders get() = action == "grant_working_folders"
     companion object {
         fun from(row: JsonObject) = WorkspaceAction(
-            row.str("proposal_id"), row.str("action"), row.str("target_id"), row.strings("affected_members")
+            row.plain("proposal_id"), row.plain("action"), row.plain("target_id"), row.strings("affected_members"),
+            row.plain("node_name"), row["paths"]?.takeIf { it.isJsonArray }?.asJsonArray?.map {
+                // Never drop an invalid element and leave an apparently complete request.
+                if (it.isJsonPrimitive && it.asJsonPrimitive.isString) it.asString else ""
+            }.orEmpty(), row.plain("reason")
         )
     }
 }
@@ -391,20 +409,42 @@ data class QuestionCard(val kind: String, val title: String, val name: String, v
                         val workspace_action: WorkspaceAction? = null,
                         val task_id: String? = null, val activity_id: String? = null, val approval_id: String? = null,
                         val expires_at: String? = null, val operation: String? = null, val target: String? = null,
-                        val version: Long? = null, val decision: String = "") {
-    val deadline get() = expires_at?.let { runCatching { Instant.parse(it) }.getOrNull() }
+                        val version: Long? = null, val decision: String = "",
+                        val target_kind: String = "", val target_id: String = "", val revision: Long? = null,
+                        val decision_id: String? = null) {
+    val validAction: Boolean get() {
+        val a = workspace_action ?: return false
+        if (kind != "workspace-action" || !a.proposal_id.visible() || !a.target_id.visible()) return false
+        if (!a.grantsFolders) return a.action in setOf("trigger_update", "disable_device_agent", "update_skill", "delete_skill") &&
+            target_kind.isEmpty() && (target_id.isEmpty() || target_id == a.target_id) &&
+            a.paths.isEmpty() && a.node_name.isEmpty() && a.reason.isEmpty()
+        return target_kind == "working-folder-grant" && target_id == a.target_id && target_id != "cloud" &&
+            validHostNodeId(target_id) && a.node_name.visible() && revision != null && revision > 0 && deadline != null &&
+            task_id?.visible() == true && activity_id?.visible() == true && (decision_id == null || decision_id == activity_id) &&
+            a.reason.visible() && a.reason.codePointCount(0, a.reason.length) <= 300 &&
+            a.paths.size in 1..20 && a.paths.distinct().size == a.paths.size && a.paths.all(::grantPath)
+    }
+    val deadline get() = expires_at?.let { runCatching { Instant.parse(it).also { date -> date.toEpochMilli() } }.getOrNull() }
     companion object {
-        fun from(row: JsonObject) = QuestionCard(row.str("kind"), row.str("title"), row.str("name"), row.str("description"),
-            row.rows("fields").map { field ->
-                QuestionField(field.str("id"), field.str("label"), field.str("mode"), field.rows("options").map { it.decode<QuestionOption>() },
-                    field.strings("default"), field.str("custom_input") == "true")
-            },
-            row.obj("worker_decision")?.takeIf { row.str("kind") == "worker-decision" }?.let(WorkerDecision::from),
-            row.obj("collaboration")?.takeIf { row.str("kind") == "bot-collaboration" }?.let(BotCollaboration::from),
-            row.obj("workspace_action")?.takeIf { row.str("kind") == "workspace-action" && it.str("proposal_id").isNotBlank() }?.let(WorkspaceAction::from),
-            row.str("task_id").ifBlank { null }, row.str("activity_id").ifBlank { null }, row.str("approval_id").ifBlank { null },
-            row.str("expires_at").ifBlank { null }, row.str("operation").ifBlank { null }, row.str("target").ifBlank { null },
-            row["version"]?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asString?.toLongOrNull(), row.str("decision"))
+        fun from(row: JsonObject): QuestionCard {
+            if (row.str("kind") != "workspace-action" &&
+                (row.str("target_kind") == "working-folder-grant" || row["workspace_action"]?.isJsonNull == false))
+                return QuestionCard("workspace-action", "", "", "", emptyList())
+            return QuestionCard(row.str("kind"), row.str("title"), row.str("name"), row.str("description"),
+                row.rows("fields").map { field ->
+                    QuestionField(field.str("id"), field.str("label"), field.str("mode"), field.rows("options").map { it.decode<QuestionOption>() },
+                        field.strings("default"), field.str("custom_input") == "true")
+                },
+                row.obj("worker_decision")?.takeIf { row.str("kind") == "worker-decision" }?.let(WorkerDecision::from),
+                row.obj("collaboration")?.takeIf { row.str("kind") == "bot-collaboration" }?.let(BotCollaboration::from),
+                row.obj("workspace_action")?.takeIf { row.str("kind") == "workspace-action" && it.str("proposal_id").isNotBlank() }?.let(WorkspaceAction::from),
+                row.plain("task_id").ifBlank { null }, row.plain("activity_id").ifBlank { null }, row.str("approval_id").ifBlank { null },
+                row.str("expires_at").ifBlank { null }, row.str("operation").ifBlank { null }, row.str("target").ifBlank { null },
+                row["version"]?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asString?.toLongOrNull(), row.str("decision"),
+                row.plain("target_kind"), row.plain("target_id"),
+                row["revision"]?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asString?.toLongOrNull(),
+                row["decision_id"]?.takeUnless { it.isJsonNull }?.let { row.plain("decision_id") })
+        }
     }
 }
 data class RouteOption(val id: String, val name: String, val online: Boolean, val engines: List<String>, val recommended: Boolean = false)
@@ -518,6 +558,7 @@ data class Message(val role: String, val text: String, val id: String = "", val 
     val activityId get() = question_card?.activity_id ?: execution_route?.activity_id
     val bound get() = !decisionTaskId.isNullOrBlank() && id.isNotBlank() && activityId == id
     val decisionKind get() = when {
+        question_card?.kind == "workspace-action" -> "workspace-action"
         execution_route != null -> "execution-route"
         else -> question_card?.kind
     }
@@ -558,10 +599,13 @@ data class Message(val role: String, val text: String, val id: String = "", val 
     }
     internal fun settleDecision(task: String, activity: String, status: String): Message {
         if (!bound || !isPendingCard || task != decisionTaskId || activity != activityId) return this
-        val terminal = if (isApproval) setOf("allowed", "denied", "expired") else setOf("confirmed", "canceled", "expired")
+        val terminal = if (question_card?.workspace_action?.grantsFolders == true) setOf("confirmed", "denied", "expired")
+            else if (isApproval) setOf("allowed", "denied", "expired") else setOf("confirmed", "canceled", "expired")
         return if (status in terminal) copy(card_status = status) else this
     }
-    val pendingWorkspaceAction get() = isPendingCard && question_card?.kind == "workspace-action" && question_card.workspace_action != null
+    val pendingWorkspaceAction get() = isPendingCard && bound && role == "assistant" && execution_route == null &&
+        question_card?.validAction == true && (question_card.workspace_action?.grantsFolders != true ||
+            card_status == null && question_card.deadline?.isAfter(Instant.now()) == true)
     val pendingWorkerDecision get() = isPendingCard && question_card?.kind == "worker-decision" && question_card.worker_decision?.actionable == true
     fun wire() = json("id" to id, "role" to role, "content" to text, "reply_kind" to replyKind, "quote" to quote, "created_at" to createdAt, "question_card" to question_card, "task_card" to task_card, "secret_export_card" to secret_export_card, "resource_card" to resource?.wire(),
         "execution_route" to execution_route, "attachments" to attachments,
@@ -572,7 +616,7 @@ data class Message(val role: String, val text: String, val id: String = "", val 
         fun from(row: JsonObject) = Message(row.str("role"), row.str("content"), row.str("id"),
             row.obj("question_card")?.let(QuestionCard::from), row.obj("execution_route")?.decode<ExecutionRoute>(),
             row.rows("attachments").map { it.decode<Attachment>() },
-            row.str("card_status").ifBlank { null }, row.str("status", "sent"), row.str("error"),
+            row["card_status"]?.takeUnless { it.isJsonNull }?.let { row.str("card_status", "invalid").ifEmpty { null } }, row.str("status", "sent"), row.str("error"),
             row.str("attachment_count").toIntOrNull() ?: row.rows("attachments").size,
             row.str("turn_id").ifBlank { null }, row.str("reply_to_message_id").ifBlank { null },
             row.str("interrupted") == "true", row.obj("source")?.let(MessageSource::from), row.obj("engine_switch")?.decode<EngineSwitch>(),row.str("client_message_id").ifBlank { null }, row.rows("local_files").map(DeviceFileRef::from),
@@ -955,9 +999,14 @@ class Repository(
     }
     suspend fun answerWorkspaceAction(sessionId: String, message: Message, choice: String): JsonObject {
         val proposalId = requireNotNull(message.question_card?.workspace_action?.proposal_id)
-        require(message.pendingWorkspaceAction && proposalId.isNotBlank() && choice in setOf("confirm", "cancel"))
-        return objectAt("/sessions/${enc(sessionId)}/workspace-action", "POST",
-            message.decisionFields("workspace-action", json("proposal_id" to proposalId, "choice" to choice)))
+        require(sessionId.isNotBlank() && message.pendingWorkspaceAction && choice in setOf("confirm", "cancel"))
+        val fields = message.decisionFields("workspace-action", json("proposal_id" to proposalId, "choice" to choice))
+        val grant = message.question_card.workspace_action.grantsFolders
+        if (grant) fields.addProperty("expected_version", message.question_card.revision)
+        val response = objectAt("/sessions/${enc(sessionId)}/workspace-action", "POST", fields)
+        if (grant) require(response.plain("session_id") == sessionId && response.plain("proposal_id") == proposalId &&
+            response.str("status") == if (choice == "confirm") "confirmed" else "denied")
+        return response
     }
     suspend fun cancelCollaboration(id: String) { request("/collaborations/${enc(id)}/cancel", "POST", json()) }
     suspend fun cancelWorker(workerId: String) {

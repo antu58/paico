@@ -848,6 +848,8 @@ private fun Chat(
                                         message.secret_export_card?.let { SecretHandoff(model, it) }
                                         message.question_card?.takeUnless { message.isQuestion }?.let { card ->
                                             when {
+                                                card.kind == "workspace-action" && (!card.validAction || !message.bound || message.execution_route != null) ->
+                                                    Text(model.t("申请无效，请重新发起", "Invalid request. Request again."), color = linear.secondary)
                                                 message.isApproval -> ApprovalCard(model, conversation.id, message, card)
                                                 card.kind == "workspace-action" && card.workspace_action != null -> WorkspaceActionCard(
                                                     model = model,
@@ -864,7 +866,7 @@ private fun Chat(
                                                 card.kind == "item-decision" -> DecisionCard(model, card, message, conversation.botId, active, message.card_status)
                                             }
                                         }
-                                        message.execution_route?.let { route ->
+                                        message.execution_route?.takeUnless { message.question_card?.kind == "workspace-action" }?.let { route ->
                                             ConversationExecutionCard(model, conversation.id, message, route, active, message.card_status)
                                         }
                                     }
@@ -1002,7 +1004,8 @@ internal fun messageTime(value: String, zone: ZoneId = ZoneId.systemDefault(), t
 }
 
 internal val Message.transcriptText: String?
-    get() = if (isQuestion) listOf(text, question_card?.description, question_card?.worker_decision?.summary,
+    get() = if (question_card?.kind == "workspace-action") null
+    else if (isQuestion) listOf(text, question_card?.description, question_card?.worker_decision?.summary,
         question_card?.title).firstOrNull { !it.isNullOrBlank() }
     else text.takeIf { it.isNotBlank() && (role == "user" ||
         (task_card == null && question_card?.collaboration == null && !isApproval && it != question_card?.worker_decision?.summary)) }
@@ -1307,7 +1310,8 @@ internal fun workspaceActionHeading(model: AppModel, card: QuestionCard, action:
     val verb = when (action.action) {
         "update_skill" -> model.t("修改技能", "Update skill")
         "delete_skill" -> model.t("删除技能", "Delete skill")
-        else -> model.t("关停设备智能体", "Disable device agent")
+        "disable_device_agent" -> model.t("关停设备智能体", "Disable device agent")
+        else -> return model.t("无法识别此申请", "Unrecognized request")
     }
     return if (target.isNotBlank()) "$verb · $target" else verb
 }
@@ -1371,26 +1375,22 @@ private fun WorkspaceActionCard(
     model: AppModel, sessionId: String, message: Message, card: QuestionCard, action: WorkspaceAction,
     canSubmit: Boolean, status: String?
 ) {
-    val settledStatus = status?.takeUnless { it == "pending" }
-    val scope = rememberCoroutineScope()
-    var pending by remember(action.proposal_id) { mutableStateOf<String?>(null) }
-    var error by remember(action.proposal_id) { mutableStateOf("") }
-    val inFlight = pending != null || message.id in model.workspaceActionsInFlight
-    val heading = workspaceActionHeading(model, card, action)
-    val answer: (String) -> Unit = { choice ->
-        if (!inFlight && settledStatus == null && canSubmit && !model.busy) {
-            pending = choice
-            error = ""
-            scope.launch {
-                try {
-                    val failure = model.answerWorkspaceAction(sessionId, message, choice)
-                    if (!failure.isNullOrBlank()) error = failure
-                } finally {
-                    pending = null
-                }
-            }
+    val grant = action.grantsFolders
+    val deadline = if (grant) card.deadline else null
+    var overflow by remember(card, LocalDensity.current) { mutableStateOf(false) }
+    var expired by remember(deadline) { mutableStateOf(deadline != null && deadline <= Instant.now()) }
+    LaunchedEffect(deadline, status) {
+        if (deadline != null && status == null && !expired) {
+            delay((deadline.toEpochMilli() - System.currentTimeMillis()).coerceAtLeast(0) + 1)
+            expired = true
         }
     }
+    val settledStatus = status?.takeUnless { !grant && it == "pending" } ?: if (expired) "expired" else null
+    val owner = model.activeRepository
+    val error = model.workspaceActionErrors[action.proposal_id to card.revision]
+    val inFlight = message.id in model.workspaceActionsInFlight
+    val heading = if (grant) model.t("授权工作文件夹", "Allow access to working folders") else workspaceActionHeading(model, card, action)
+    val answer: (String) -> Unit = { choice -> model.answerWorkspaceAction(owner, sessionId, message, choice) }
     Surface(shape = LinearTokens.lg, color = linear.panel) {
         Column(Modifier.fillMaxWidth().testTag("workspace-action-${action.proposal_id}").padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1401,9 +1401,32 @@ private fun WorkspaceActionCard(
                     itemVerticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(heading, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    settledStatus?.let { LinearStatus(cardStatusText(model, it)) }
+                    if (!grant && settledStatus != null) LinearStatus(cardStatusText(model, settledStatus))
                 }
-                if (action.affected_members.isNotEmpty()) {
+                if (grant) {
+                    Text(model.t("后续任务仍可访问这些文件夹，可在「设备」中撤销。不会额外授予 macOS 系统权限。",
+                        "Future tasks can still access these folders. Revoke access in Devices. No extra macOS permissions are granted."),
+                        style = MaterialTheme.typography.bodyMedium, color = linear.secondary)
+                    Text(model.t("设备", "Device"), style = MaterialTheme.typography.labelMedium, color = linear.muted, modifier = Modifier.padding(top = 6.dp))
+                    Text(action.node_name)
+                    Text("ID  ${action.target_id}", style = MaterialTheme.typography.bodySmall, color = linear.secondary)
+                    Text(model.t("用途", "Purpose"), style = MaterialTheme.typography.labelMedium, color = linear.muted, modifier = Modifier.padding(top = 6.dp))
+                    Text(action.reason, style = MaterialTheme.typography.bodyMedium)
+                    Text(model.t("工作文件夹（${action.paths.size}）", "Working folders (${action.paths.size})"),
+                        style = MaterialTheme.typography.labelMedium, color = linear.muted, modifier = Modifier.padding(top = 6.dp))
+                    action.paths.forEachIndexed { index, path ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("${index + 1}.", color = linear.muted, style = MaterialTheme.typography.bodyMedium)
+                            Text(path, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f),
+                                onTextLayout = { if (it.hasVisualOverflow) overflow = true })
+                        }
+                    }
+                    if (settledStatus != null) Text(when (settledStatus) {
+                        "confirmed" -> model.t("已同意，授权结果见设备回执", "Approved. See the device receipt for the result.")
+                        "denied" -> model.t("已拒绝", "Declined")
+                        else -> model.t("已失效", "Expired")
+                    }, color = linear.secondary, style = MaterialTheme.typography.bodyMedium)
+                } else if (action.affected_members.isNotEmpty()) {
                     Text(
                         model.t("涉及的派派：", "Affected Pais: ") + action.affected_members.joinToString(model.t("、", ", ")),
                         style = MaterialTheme.typography.bodySmall,
@@ -1428,38 +1451,24 @@ private fun WorkspaceActionCard(
                     )
                 }
             }
-            if (settledStatus == null) {
-                val buttonsEnabled = canSubmit && !model.busy && !inFlight
+            if (overflow) Text(model.t("无法完整显示目录，暂不能授权。", "Cannot show every path in full. Access cannot be granted."), color = linear.danger)
+            else if (settledStatus == null && (!grant || error == null)) {
+                val enabled = canSubmit && !model.busy && !inFlight
                 FlowRow(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    LinearSecondaryButton(style = SecondaryStyle.Ghost,
+                        onClick = { answer("cancel") }, enabled = enabled,
+                        modifier = Modifier.sizeIn(minWidth = 78.dp, minHeight = 48.dp).testTag("workspace-action-cancel-${action.proposal_id}")
+                    ) { Text(if (grant) model.t("拒绝全部", "Decline all") else model.t("取消", "Cancel")) }
                     LinearPrimaryButton(
-                        onClick = { answer("confirm") },
-                        enabled = buttonsEnabled,
+                        onClick = { answer("confirm") }, enabled = enabled,
                         modifier = Modifier.sizeIn(minWidth = 78.dp, minHeight = 48.dp).testTag("workspace-action-confirm-${action.proposal_id}")
-                    ) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                            if (pending == "confirm") CircularProgressIndicator(Modifier.size(13.dp), strokeWidth = 1.6.dp, color = Color.White)
-                            Text(model.t("确认", "Confirm"))
-                        }
-                    }
-                    LinearSecondaryButton(style = SecondaryStyle.Subtle,
-                        onClick = { answer("cancel") },
-                        enabled = buttonsEnabled,
-                        modifier = Modifier.widthIn(min = 78.dp).testTag("workspace-action-cancel-${action.proposal_id}")
-                    ) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                            if (pending == "cancel") CircularProgressIndicator(Modifier.size(13.dp), strokeWidth = 1.6.dp, color = linear.secondary)
-                            Text(model.t("取消", "Cancel"))
-                        }
-                    }
+                    ) { Text(if (grant) model.t("同意全部", "Allow all") else model.t("确认", "Confirm")) }
+                    if (inFlight) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 1.6.dp, color = linear.secondary)
                 }
-                if (error.isNotBlank()) {
-                    Text(
-                        error,
-                        color = linear.danger,
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.testTag("workspace-action-error-${action.proposal_id}")
-                    )
-                }
+            }
+            if (error != null && (settledStatus == null || settledStatus == "confirmed")) {
+                Text(error, color = linear.danger, style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.testTag("workspace-action-error-${action.proposal_id}"))
             }
         }
     }

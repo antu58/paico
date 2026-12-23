@@ -1,7 +1,8 @@
+import { isWorkspaceCard } from "./workspaceAction";
 import type { Message, ReplyTarget, Session } from "./models";
 
 export function isQuestion(m: Message) {
-  return m.reply_kind==="question" && m.role==="assistant";
+  return !isWorkspaceCard(m.question_card) && m.reply_kind==="question" && m.role==="assistant";
 }
 
 export function replyText(m: Message) {
@@ -12,7 +13,7 @@ export function replyText(m: Message) {
 
 // Keep only identity and the version seen at selection. Never cache a quotation.
 export function replyTarget(m: Message): ReplyTarget | undefined {
-  if (!m.message_id || m.interrupted || m.role==="system" || (m.status && !["sent","completed"].includes(m.status))) return;
+  if (isWorkspaceCard(m.question_card) || !m.message_id || m.interrupted || m.role==="system" || (m.status && !["sent","completed"].includes(m.status))) return;
   if (m.reply_kind==="message")return {id:m.message_id,kind:"message"};
   if (!isQuestion(m) || m.card_status) return;
   const card=m.question_card;

@@ -1130,7 +1130,11 @@ it("uses dedicated workspace configuration, and durable task endpoints and prese
   conflict="active";await expect(api.mutate(answer)).rejects.toMatchObject({status:409,message:"ACTIVE_WORKERS_EXIST"});
   conflict="expired";await expect(api.mutate(answer)).rejects.toMatchObject({status:409,responseStatus:"expired"});
   expect((await api.sync!({sessionIds:[chat.session_id]})).sessions[0].messages[1].card_status).toBe("expired");
-  conflict=undefined;row.messages[1].card_status=undefined;expect((await api.mutate({...answer,choice:"cancel"})).sessions[0].messages[1].card_status).toBe("canceled");
+  await expect(api.mutate({...answer,choice:"cancel"})).rejects.toMatchObject({status:409});
+  expect(writes).toHaveLength(2);
+  conflict=undefined;row.messages[1].card_status=undefined;
+  await api.sync!({sessionIds:[chat.session_id]});
+  expect((await api.mutate({...answer,choice:"cancel"})).sessions[0].messages[1].card_status).toBe("canceled");
   expect(writes.slice(0,3).map(w=>(w as unknown[])[1])).toEqual(Array(3).fill("/api/v1/sessions/"+chat.session_id+"/workspace-action"));
   expect(writes[2]).toEqual(["POST","/api/v1/sessions/"+chat.session_id+"/workspace-action",{task_id:answer.task_id,activity_id:answer.activity_id,proposal_id:answer.proposal_id,choice:"cancel"}]);
   const updated=await api.mutate({type:"task.edit",task_id:task.id,expected_version:7,patch:{title:"Edited",summary:"New summary"}});

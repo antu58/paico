@@ -93,6 +93,23 @@ internal suspend fun ResourceClient.submitTransfer(
     update(card, null)
 }
 
+internal fun folderGrantErrorText(error: Throwable, english: Boolean): String {
+    fun t(zh: String, en: String) = if (english) en else zh
+    if (error is ApiFailure && error.status == 409) {
+        val body = error.body
+        if (body.str("status") == "failed") return body.str("text").ifBlank {
+            t("未能确认授权结果，请在设备中核对。", "Access unconfirmed. Check the device details.")
+        }
+        return when (body.str("code").ifBlank { body.str("error").substringBefore(':') }) {
+            "FOLDER_GRANT_CLIENT_UPDATE" -> t("请更新派派协作后再核对申请。", "Update PaiCo to review this request.")
+            "FOLDER_GRANT_OFFLINE" -> t("设备离线，未授权。请在设备上线后重新申请。", "Device offline. No access granted. Request again when online.")
+            "FOLDER_GRANT_CHANGED" -> t("设备已重新连接，请重新申请。", "Device reconnected. Request access again.")
+            else -> t("申请已变更或失效，请查看最新消息。", "The request changed or expired. Check the latest message.")
+        }
+    }
+    return t("未能确认决定，请核对最新消息和设备详情。", "Decision unconfirmed. Check the latest message and device details.")
+}
+
 internal fun workspaceActionErrorText(e: Throwable, english: Boolean): String {
     fun t(zh: String, en: String) = if (english) en else zh
     if (e is ApiFailure && e.status == 409) {
@@ -893,6 +910,8 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     private var sceneGeneration = 0
     internal var taskHistoryRevision by mutableStateOf(0L)
         private set
+    internal var workspaceActionErrors by mutableStateOf(emptyMap<Pair<String, Long?>, String>())
+        private set
     internal var workspaceActionsInFlight by mutableStateOf(emptySet<String>())
         private set
     internal var taskActionsInFlight by mutableStateOf(emptySet<String>())
@@ -1255,6 +1274,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         invalidations = SnapshotInvalidations()
         pendingNodes = false; pendingDomains = emptySet(); pendingProfile = false; pendingStreams = false; pendingIdentity = false; pendingSessionIds = emptySet()
         approvalRequests = emptySet()
+        workspaceActionErrors = emptyMap()
         taskHistoryRevision = 0L; workspaceActionsInFlight = emptySet(); taskActionsInFlight = emptySet()
         chatJobs.values.toList().forEach { it.cancel() }
         chatJobs.clear()
@@ -2085,38 +2105,45 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         if (!message.bound || session.messages.none { it.id == message.id && it.pendingWorkerDecision && it.question_card == message.question_card }) return
         mutate { submitWorkerDecision(sessionId, message, optionId, customInput) }
     }
-    internal suspend fun answerWorkspaceAction(sessionId: String, message: Message, choice: String): String? {
-        val repo = repository ?: return workspaceActionErrorText(ApiFailure(401), display.english())
-        if (!message.bound || message.id in workspaceActionsInFlight) return null
-        val pending = book.sessions.firstOrNull { it.id == sessionId }?.messages?.singleOrNull {
-            it.id == message.id && it.pendingWorkspaceAction && it.question_card == message.question_card
-        } ?: return null
-        val proposalId = pending.question_card?.workspace_action?.proposal_id ?: return null
-        workspaceActionsInFlight = workspaceActionsInFlight + message.id
-        return try {
-            repo.answerWorkspaceAction(sessionId, pending, choice)
-            if (repository === repo) {
-                settleDecision(sessionId, pending.decisionTaskId.orEmpty(), pending.id, if (choice == "confirm") "confirmed" else "canceled")
-                syncWorkspace(repo, forceNodes = true, forceTasks = true, requestedSessions = setOf(sessionId))
-                receiveNotification(WorkspaceEvent(UUID.randomUUID().toString(), "toast", proposalId,
+    internal fun answerWorkspaceAction(repo: Repository?, sessionId: String, message: Message, choice: String) {
+        if (repo == null || repository !== repo || sessionId != viewedConversation ||
+            !message.pendingWorkspaceAction || message.id in workspaceActionsInFlight) return
+        val session = book.sessions.singleOrNull { it.id == sessionId } ?: return
+        if (isGenerating(session) || session.messages.singleOrNull { it.id == message.id } != message) return
+        val card = message.question_card ?: return
+        val action = card.workspace_action ?: return
+        val key = action.proposal_id to card.revision
+        val grant = action.grantsFolders
+        if (grant && key in workspaceActionErrors) return
+        workspaceActionsInFlight += message.id
+        workspaceActionErrors -= key
+        // Keep the readback alive if the card scrolls off screen while the request is pending.
+        viewModelScope.launch {
+            fun settle(status: String) = settleDecision(sessionId, card.task_id.orEmpty(), message.id, status)
+            try {
+                val result = repo.answerWorkspaceAction(sessionId, message, choice)
+                if (repository !== repo) return@launch
+                settle(if (grant) result.str("status") else if (choice == "confirm") "confirmed" else "canceled")
+                if (!grant) receiveNotification(WorkspaceEvent(UUID.randomUUID().toString(), "toast", action.proposal_id,
                     json("title" to "已更新", "title_en" to "Updated")))
+            } catch (e: CancellationException) { throw e }
+            catch (e: SessionExpired) { if (repository === repo) resetWorkspace() }
+            catch (e: Exception) {
+                if (repository !== repo) return@launch
+                if (e is ApiFailure && e.status == 409) {
+                    if (e.body.str("status") == "expired") settle("expired")
+                    // Core commits the decision before it asks the device to write.
+                    if (grant && e.body.str("status") == "failed" && e.body.str("session_id") == sessionId &&
+                        e.body.str("proposal_id") == action.proposal_id) settle("confirmed")
+                }
+                val error = if (grant) folderGrantErrorText(e, display.english()) else workspaceActionErrorText(e, display.english())
+                workspaceActionErrors += key to error
+            } finally {
+                if (repository === repo) {
+                    workspaceActionsInFlight -= message.id
+                    requestWorkspaceSync(refreshNodes = true, forcedDomains = setOf("tasks"), sessionIds = setOf(sessionId))
+                }
             }
-            null
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            if (repository !== repo) return null
-            if (e is SessionExpired) {
-                resetWorkspace()
-                return errorText(e)
-            }
-            runCatching { syncWorkspace(repo, requestedSessions = setOf(sessionId)) }
-            if (e is ApiFailure && e.status == 409 && e.body.str("status") == "expired" && repository === repo) {
-                settleDecision(sessionId, pending.decisionTaskId.orEmpty(), pending.id, "expired")
-            }
-            workspaceActionErrorText(e, display.english())
-        } finally {
-            if (repository === repo) workspaceActionsInFlight = workspaceActionsInFlight - message.id
         }
     }
     fun cancelCollaboration(id: String) = mutate { cancelCollaboration(id) }

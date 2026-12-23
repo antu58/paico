@@ -51,6 +51,8 @@
 
 将测试目标替换为 `-only-testing:PaiCoUITests` 可运行 UI 测试。测试存储、推送和接口见[客户端契约](../../../docs/okf/services/多端客户端形态.md)与[服务接口](../../../server/README.md)。
 
+工作文件夹原卡测试使用隔离包名 `SKIFF_BUNDLE_ID=com.paico.app.uitest.grant766`，选 `-only-testing:PaiCoTests/WorkingFolderGrantTests`。在已有且空闲的 iPhone 和 iPad 上串行运行。`testInvalidAndStaleDoNotSubmit` 检查无效卡片、过期、版本变化、重入与切号，`testWireAndReadback` 拦截确认和拒绝的请求原文，核对冲突、节点失败、断网回读及跨端拒绝，`testConflictReadbackSupersedesLocalError` 核对 409 后只显示回读到的终态，`testCardAppearance` 用合成数据在真实 SwiftUI 会话中截取中英深浅、长路径与终态，图片保存在 xcresult。全程不写入设备授权。
+
 宿主定向测试用独立包名 `SKIFF_BUNDLE_ID=com.paico.app.uitest.host713`，在空闲的 iPhone 和 iPad 模拟器上串行运行，使用合成数据，不连接真实宿主。
 
 - `-only-testing:PaiCoTests/HostSetupTests` 检查首建静态预览资源、未选头像不提交图片和防重复提交，实拍接入引导同级选项、空列表和已有设备时的列表尾操作、撤权、等待状态、离线遮挡和作用域切换后的迟到读取。截图随测试结果保存。

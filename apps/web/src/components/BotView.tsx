@@ -9,6 +9,7 @@ import { Handoff } from "./Handoff";
 import { SecretHandoff } from "./SecretHandoff";
 import { composerKey, composerPlatform } from "./composerKeys";
 import { useToast } from "./Toast";
+import { isWorkspaceCard } from "../api/workspaceAction";
 import { WorkspaceActionQuestion } from "./WorkspaceActionQuestion";
 import { UserAvatar } from "./UserAvatar";
 import { memberDisplayName } from "../api/memberNames";
@@ -893,17 +894,18 @@ export function BotView({
             )}
             {session&&timeline.map((m) => {
               if (m === liveRow) return <Fragment key={m.message_id}>{liveBubble}</Fragment>;
-              const approval = m.question_card?.kind === "agent-approval";
+              const workspace = isWorkspaceCard(m.question_card);
+              const approval = !workspace && m.question_card?.kind === "agent-approval";
               const collaboration = m.question_card?.kind === "bot-collaboration" && m.question_card.collaboration;
               const question=isQuestion(m);
               const answer=question && m.card_status==="confirmed" && answers.get(m.message_id);
               const body = question ? replyText(m) : m.role === "user" ? m.content : executionCardContent(m,state.nodes,lang);
               const trimmed = body.trim();
-              const cardOnly = m.role === "assistant" && (m.task_card || approval || collaboration ||
+              const cardOnly = m.role === "assistant" && (workspace || m.task_card || approval || collaboration ||
                 !question && trimmed === m.question_card?.worker_decision?.summary);
               const text = trimmed && !cardOnly ? body : undefined;
               const markdown = text && <Markdown lang={lang} content={text} cache={markdownCache} />;
-              const ref = decisionRef(m);
+              const ref = workspace && m.execution_route ? undefined : decisionRef(m);
               const local=localRows.get(m.message_id);
               const settled = !local && !m.interrupted && (!m.status || m.status === "sent" || m.status === "completed");
               const timestamp = <MessageTimestamp value={m.created_at} lang={lang} text={settled ? text : undefined}
@@ -968,19 +970,20 @@ export function BotView({
                       client={!state.offline && !approval && !collaboration && settled ? attachmentApi.canvas?.(state.account?.user_id ?? "",session.session_id) : undefined}>
                       <MessageResource card={m.resource_card} body={trimmed} client={resources} update={updateResource} zh={zh} nodes={state.nodes}/>
                     </CanvasResource>}
-                    {m.card_status&&m.card_status!=="allowed"&&m.card_status!=="denied"&&!approval&&m.question_card?.kind!=="item-decision"&&m.question_card?.kind!=="worker-decision"&&m.question_card?.kind!=="workspace-action"&&(m.question_card||m.execution_route)&&<small className="card-status">{{confirmed:lang==="zh"?"已确认":"Confirmed",canceled:lang==="zh"?"已取消":"Canceled",expired:lang==="zh"?"已失效":"Expired"}[m.card_status]}</small>}
-                    {m.question_card?.kind==="workspace-action"&&m.question_card.workspace_action&&<WorkspaceActionQuestion key={m.question_card.workspace_action.proposal_id}
-                      card={m.question_card} status={m.card_status} state={state} lang={lang} disabled={!ref||disabled||Boolean(running)||!session.needs_you}
-                      submit={(choice,onError)=>mutate({...ref!,type:"workspace.action.answer",session_id:session.session_id,proposal_id:m.question_card!.workspace_action!.proposal_id,choice},onError)}/>}
-                    {!question && m.question_card?.kind==="worker-decision" && m.question_card.worker_decision &&
+                    {m.card_status&&m.card_status!=="allowed"&&m.card_status!=="denied"&&!workspace&&!approval&&m.question_card?.kind!=="item-decision"&&m.question_card?.kind!=="worker-decision"&&(m.question_card||m.execution_route)&&<small className="card-status">{{confirmed:lang==="zh"?"已确认":"Confirmed",canceled:lang==="zh"?"已取消":"Canceled",expired:lang==="zh"?"已失效":"Expired"}[m.card_status]}</small>}
+                    {workspace&&m.question_card&&<WorkspaceActionQuestion key={JSON.stringify([state.account?.user_id,session.session_id,m.question_card.workspace_action?.proposal_id,m.question_card.revision])}
+                      card={m.question_card} status={m.card_status} blocked={m.grant_blocked} state={state} lang={lang} disabled={!ref||disabled||Boolean(running)||!session.needs_you}
+                      submit={(choice,onError)=>mutate({...ref!,type:"workspace.action.answer",session_id:session.session_id,proposal_id:m.question_card!.workspace_action!.proposal_id,
+                        expected_version:m.question_card!.workspace_action!.action==="grant_working_folders"?m.question_card!.revision:undefined,choice},onError)}/>}
+                    {!workspace && !question && m.question_card?.kind==="worker-decision" && m.question_card.worker_decision &&
                       <WorkerDecisionQuestion status={m.card_status} key={m.question_card.worker_decision.question_id}
                         card={{...m.question_card.worker_decision,node_name:nodeNameForId(state.nodes,m.question_card.worker_decision.node_id,m.question_card.worker_decision.node_name||"",lang)}}
                         lang={lang} disabled={!ref || disabled || Boolean(running)}
                         submit={(option_id,custom_input)=>mutate({...ref!,type:"worker.decision",session_id:session.session_id,worker_id:m.question_card!.worker_decision!.worker_id,question_id:m.question_card!.worker_decision!.question_id,option_id,custom_input},()=>{})}/>}
-                    {!question && m.question_card?.kind==="item-decision" && ref && <TaskQuestion lang={lang} card={m.question_card}
+                    {!workspace && !question && m.question_card?.kind==="item-decision" && ref && <TaskQuestion lang={lang} card={m.question_card}
                       source={memberDisplayName(bot,lang)} status={m.card_status}
                       submit={(decision,cancel,expected_version)=>mutate({...ref,type:"task.answer",expected_version,decision,cancel})}/>}
-                    {m.execution_route && !m.card_status && (
+                    {!workspace && m.execution_route && !m.card_status && (
                       <ExecutionQuestion
                         route={m.execution_route}
                         nodes={state.nodes}

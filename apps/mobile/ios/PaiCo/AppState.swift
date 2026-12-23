@@ -120,6 +120,7 @@ final class AppState: ObservableObject {
     @Published var taskRevision = 0
 
     @Published var workspaceActionsInFlight = Set<String>()
+    @Published var folderGrantIssues: [String: FolderGrantIssue] = [:]
     @Published var taskActionsInFlight = Set<String>()
     var liveChatStreams = LiveChatStreams() {
         didSet {

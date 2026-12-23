@@ -8,6 +8,7 @@ import { HostSync } from "./hostSync";
 import { InvalidHostSnapshot, type HostSnapshot } from "./hostSnapshot";
 import { currentLanguage } from "../preferences";
 import { chatID } from "./chatDrafts";
+import { grantBlock, validWorkspaceAction } from "./workspaceAction";
 import { replySource } from "./chatReply";
 import { searchParams, type SearchResult } from "./search";
 import { publicWorkspace } from "./publicWorkspace";
@@ -61,7 +62,7 @@ import {
   defaultScheduleLimits,
 } from "./models";
 import { desktop, type RunnerState } from "../desktop";
-import { recentSessions } from "./sessions";
+import { matchesWorkspaceAction, recentSessions } from "./sessions";
 import { mergeChatReceipt, mergeSessionDelta, mergeMessageChanges } from "./workspaceSync";
 import { parseResourceCard, reconcileResources } from "./messageResources";
 import { subscribeWorkspace } from "./notifications";
@@ -69,6 +70,7 @@ import { deviceEngineNames } from "./agentModels";
 import type { MemberConnector, MemberConnectorResult, MemberConnectorStatus, ConnectorTestResult, ProbeNodeAgentsResult } from "./types";
 import { mcpClient, mcpPath } from "./mcp";
 import { secretClient } from "./secrets";
+export const staleHost = (e:unknown) => e instanceof DOMException && e.name==="AbortError" && e.message==="Stale host response";
 export class RemoteRequestError extends Error {
   constructor(message:string,readonly status:number,readonly message_id?:string,readonly code?:string,readonly responseStatus?:string){super(message);}
 }
@@ -160,6 +162,23 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
   let hosts = new HostSync(), accountGeneration = authGeneration();
   let unfilteredCache=blank();
   let offlineSinceLastLoad=false;
+  // A receipt can precede the session delta. Do not reopen a decided card.
+  const grantResults = new Map<string, Pick<Message,"card_status"|"grant_blocked">>();
+  function withGrantResults(sessions: Session[]) {
+    if (!grantResults.size) return sessions;
+    return sessions.map(s=>{
+      let messages:Message[]|undefined;
+      s.messages.forEach((m,i)=>{
+        const card=m.question_card;
+        if (card?.workspace_action?.action!=="grant_working_folders") return;
+        const key=JSON.stringify([s.session_id,m.message_id,card.workspace_action.proposal_id,card.revision]);
+        if (m.card_status) grantResults.delete(key);
+        const result=grantResults.get(key);
+        if (result) (messages??=s.messages.slice())[i]={...m,...result};
+      });
+      return messages?{...s,messages}:s;
+    });
+  }
   async function request<T = Row>(
     path: string,
     method = "GET",
@@ -167,13 +186,14 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
     signal?: AbortSignal,
   ): Promise<T> {
     const nodeAction = /^\/api\/v1\/nodes\/[^/]+\/(?:update|agents\/[^/]+\/reset-credits(?:\/consume)?)$/.test(path);
-    if(nodeAction)signal=AbortSignal.any([...(signal?[signal]:[]),AbortSignal.timeout(30_000)]);
+    const grant = path.endsWith("/workspace-action") && (body as Row)?.expected_version !== undefined;
+    if(nodeAction || grant)signal=AbortSignal.any([...(signal?[signal]:[]),AbortSignal.timeout(30_000)]);
     const protectedRequest = path.startsWith(mcpPath);
     const sensitive = protectedRequest || path.startsWith("/api/v1/secrets") || /^\/api\/v1\/nodes\/[^/]+\/tools(?:\/|$)/.test(path);
     const r = await authorizedFetch(base.replace(/\/$/, "") + path, {
       method,
       signal,
-      ...(nodeAction || path.endsWith("/chat") || path.includes("/messages?client_message_id=") ? {cache:"no-store",redirect:"error"} as const : {}),
+      ...(nodeAction || grant || path.endsWith("/chat") || path.includes("/messages?client_message_id=") ? {cache:"no-store",redirect:"error"} as const : {}),
       ...(sensitive ? {cache:"no-store",redirect:"error",keepalive:path.endsWith("/cancel")} as const : {}),
       ...((path.startsWith("/api/v1/workspace")||path.startsWith("/api/v1/bots")||path.startsWith("/api/v1/search?")||path==="/api/v1/me/profile"||path==="/api/me")?{cache:"no-store" as const}:{}),
       headers: {
@@ -181,7 +201,7 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
         ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
       },
       body: body === undefined ? undefined : JSON.stringify(body),
-    }, method==="GET" || (!nodeAction && !protectedRequest && !path.endsWith("/chat")));
+    }, method==="GET" || (!grant && !nodeAction && !protectedRequest && !path.endsWith("/chat")));
     if (r.status === 401) {
       throw new RemoteRequestError(copy("登录已过期，请重新登录", "Your session expired. Sign in again."),401);
     }
@@ -201,6 +221,11 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
         const message=code==="APPROVAL_EXPIRED" ? copy("审批已超时，请重新发起。", "Approval timed out. Please request again.") :
           copy("消息请求失败","Message request failed");
         throw new RemoteRequestError(message,r.status,saved?response.message_id:undefined,code);
+      }
+      if (grant && response?.status==="failed") {
+        if (r.status!==409 || response.proposal_id!==(body as Row).proposal_id ||
+            path!=="/api/v1/sessions/"+encodeURIComponent(response.session_id)+"/workspace-action") throw Error("Unconfirmed receipt");
+        throw new RemoteRequestError(typeof response.text==="string"?response.text:"",r.status,undefined,undefined,"failed");
       }
       if (response?.code === "APPROVAL_EXPIRED")
         throw new RemoteRequestError(copy("审批已超时，请重新发起。", "Approval timed out. Please request again."),r.status,response.message_id,response.code);
@@ -344,7 +369,7 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
       return {...s,history_pending:undefined,next_before_cursor:cursor,
         messages:[...older.filter(m=>!ids.has(m.message_id)),...keep]};
     });
-    unfilteredCache={...unfilteredCache,sessions:reconcileResources(unfilteredCache.sessions,sessions)};
+    unfilteredCache={...unfilteredCache,sessions:withGrantResults(reconcileResources(unfilteredCache.sessions,sessions))};
     cache=publicWorkspace(unfilteredCache);
     return cache;
   }
@@ -411,7 +436,6 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
     }
   }
 
-  const staleHost = (e:unknown) => e instanceof DOMException && e.name==="AbortError" && e.message==="Stale host response";
   async function loadSnapshot(signal?:AbortSignal, options?: WorkspaceSyncOptions): Promise<Workspace> {
     signal?.throwIfAborted();
     if(desktop&&(isDesktopAuthRestoring()||(getAuth()&&globalThis.navigator?.onLine===false)))return offlineWorkspace();
@@ -440,6 +464,7 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
     if(cacheIdentity!==identity || generation!==accountGeneration){
       hosts.connection(false);
       hosts=new HostSync();
+      grantResults.clear();
       accountGeneration=generation;
       resetCanvases();resetLocalRunner();void clearUserAvatarCache();cache=blank();unfilteredCache=blank();cursor="";cacheIdentity=identity;
     }
@@ -608,8 +633,8 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
       })) : previous.workers,
     };
     if (hostState) batch.publish(hostState);
-    unfilteredCache=next;
-    cache=publicWorkspace(next);
+    unfilteredCache={...next,sessions:withGrantResults(next.sessions)};
+    cache=publicWorkspace(unfilteredCache);
     if(snapshot.capabilities?.canvas!==1)resetCanvases();
     else {
       capable=true;
@@ -758,8 +783,50 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
         await write("/tasks/"+encodeURIComponent(a.task_id),"PATCH",{...decisionFields(a),expected_version:a.expected_version,status:a.cancel?"canceled":"done",decision:a.decision});break;
       case "approval.answer":
         await write("/sessions/"+encodeURIComponent(a.session_id)+"/approvals/"+encodeURIComponent(a.approval_id),"POST",{...decisionFields(a),decision:a.decision});break;
-      case "workspace.action.answer":
-        await write("/sessions/"+encodeURIComponent(a.session_id)+"/workspace-action","POST",{...decisionFields(a),proposal_id:a.proposal_id,choice:a.choice});break;
+      case "workspace.action.answer": {
+        const key=JSON.stringify([a.session_id,a.activity_id,a.proposal_id,a.expected_version]);
+        const generation=accountGeneration;
+        if (a.expected_version!==undefined) await validAuth();
+        const session=cache.sessions.find(s=>s.session_id===a.session_id);
+        const message=session?.messages.find(m=>matchesWorkspaceAction(m,a));
+        const card=message?.question_card;
+        const grant=card?.workspace_action?.action==="grant_working_folders";
+        const current=()=>generation===accountGeneration && generation===authGeneration() && cacheIdentity===authIdentity();
+        if (!current() || !card || !validWorkspaceAction(card) || message?.role!=="assistant" || message.execution_route ||
+            !["confirm","cancel"].includes(a.choice) || (grant ?
+              !session?.needs_you || session.deleting_at || session.closed_at || grantResults.has(key) ||
+              message.card_status!=null && typeof message.card_status!=="string" ||
+              a.expected_version!==card.revision || Date.parse(card.expires_at!)<=Date.now() : a.expected_version!==undefined))
+          throw new RemoteRequestError("Invalid workspace action",409);
+        try {
+          const result=await write("/sessions/"+encodeURIComponent(a.session_id)+"/workspace-action","POST",
+            {...decisionFields(a),proposal_id:a.proposal_id,expected_version:a.expected_version,choice:a.choice});
+          if (!current()) throw new DOMException("Account changed","AbortError");
+          if (grant) {
+            const status=a.choice==="confirm"?"confirmed":"denied";
+            if (result?.status!==status || result.session_id!==a.session_id || result.proposal_id!==a.proposal_id)
+              throw Error("Unconfirmed decision");
+            grantResults.set(key,{card_status:status});
+            // node.updated can invalidate a concurrent read after the decision committed.
+            try { return await sync({sessionIds:[a.session_id]}); }
+            catch (error) {
+              if (!current()) throw error;
+              return {...cache,sessions:withGrantResults(cache.sessions)};
+            }
+          }
+        } catch (error) {
+          if (grant && current() && error instanceof RemoteRequestError && error.status===409) {
+            if (error.responseStatus==="failed") grantResults.set(key,{card_status:"confirmed"});
+            else if (error.responseStatus==="expired") grantResults.set(key,{card_status:"expired"});
+            else {
+              const blocked=grantBlock(error.code+" "+error.message);
+              if (blocked) grantResults.set(key,{grant_blocked:blocked});
+            }
+          }
+          throw error;
+        }
+        break;
+      }
       case "task.create":
         await write("/tasks","POST",{title:a.title,description:a.description,status:a.status??"planned",client_request_id:a.client_request_id??crypto.randomUUID()});break;
       case "task.reopen": return reopenTask(a.task_id,a.summary,a.expected_version);

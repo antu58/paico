@@ -1019,9 +1019,46 @@ struct WorkspaceAction: Codable, Equatable {
     var action: String
     var target_id: String
     var affected_members: [String]? = nil
+    var node_name: String?
+    var paths: [String]?
+    var reason: String?
+
+    var folderGrant: Bool { action == "grant_working_folders" }
+
+    private static func readable(_ value: String) -> Bool {
+        !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+        !value.unicodeScalars.contains { [.control, .format, .lineSeparator, .paragraphSeparator].contains($0.properties.generalCategory) }
+    }
+
+    private static func absolutePath(_ path: String) -> Bool {
+        guard path.utf8.count <= 2048, readable(path), path == path.trimmingCharacters(in: .whitespaces) else { return false }
+        let windows = path.first?.isASCII == true && path.first?.isLetter == true && path.dropFirst().hasPrefix(":\\")
+        let root = windows ? String(path.dropFirst(2)).replacingOccurrences(of: "\\", with: "/") : path
+        return root.hasPrefix("/") && !root.contains("\\") && !root.contains(":") &&
+            root.dropFirst().split(separator: "/", omittingEmptySubsequences: false).allSatisfy { !$0.isEmpty && $0 != "." && $0 != ".." }
+    }
+
+    func valid(for card: QuestionCard, messageID: String) -> Bool {
+        guard Self.readable(proposal_id), Self.readable(target_id) else { return false }
+        guard folderGrant else {
+            return ["update_skill", "delete_skill", "disable_device_agent", "trigger_update"].contains(action)
+                && (card.target_kind ?? "").isEmpty && (card.target_id == nil || card.target_id == target_id)
+                && paths == nil && node_name == nil && reason == nil
+        }
+        guard card.target_kind == "working-folder-grant", HostSnapshot.validNodeID(target_id), target_id != "cloud",
+              card.target_id == target_id,
+              let name = node_name, Self.readable(name), let reason, Self.readable(reason), reason.unicodeScalars.count <= 300,
+              let paths, (1...20).contains(paths.count), paths.allSatisfy(Self.absolutePath),
+              Set(paths.map { Data($0.utf8) }).count == paths.count,
+              let task = card.task_id, Self.readable(task), Self.readable(messageID), card.activity_id == messageID,
+              card.decision_id == nil || card.decision_id == messageID, let revision = card.revision, revision > 0,
+              card.deadline != nil else { return false }
+        return true
+    }
 
     func displayTitle(chinese: Bool) -> String {
         switch action {
+        case "grant_working_folders": chinese ? "授权工作文件夹" : "Allow access to working folders"
         case "update_skill": chinese ? "修改技能" : "Update skill"
         case "delete_skill": chinese ? "删除技能" : "Delete skill"
         case "trigger_update": chinese ? "更新并重启设备" : "Update and restart device"
@@ -1120,6 +1157,15 @@ struct QuestionCard: Codable, Equatable {
     var collaboration: BotCollaboration? = nil
     var worker_decision: WorkerDecision? = nil
     var workspace_action: WorkspaceAction? = nil
+    var target_kind: String?
+    var target_id: String?
+    var decision_id: String?
+    var revision: Int?
+    var grantKey: String? {
+        guard let action = workspace_action, action.folderGrant, let revision else { return nil }
+        return "\(action.proposal_id):\(revision)"
+    }
+    var workspaceRequest: Bool { kind == "workspace-action" || workspace_action != nil || target_kind == "working-folder-grant" }
     var task_id: String?
     var activity_id: String?
     var approval_id: String?
@@ -1141,8 +1187,17 @@ struct QuestionCard: Codable, Equatable {
     }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        kind = try c.decode(String.self, forKey: .kind)
-        workspace_action = kind == "workspace-action" ? try c.decodeIfPresent(WorkspaceAction.self, forKey: .workspace_action) : nil
+        kind = (try? c.decode(String.self, forKey: .kind)) ?? ""
+        target_kind = try? c.decode(String.self, forKey: .target_kind)
+        target_id = try? c.decode(String.self, forKey: .target_id)
+        decision_id = try c.decodeIfPresent(String.self, forKey: .decision_id)
+        revision = try? c.decode(Int.self, forKey: .revision)
+        // Never route malformed workspace requests through a different card handler.
+        if kind == "workspace-action" {
+            workspace_action = try? c.decode(WorkspaceAction.self, forKey: .workspace_action)
+        } else if target_kind == "working-folder-grant" || (c.contains(.workspace_action) && (try? c.decodeNil(forKey: .workspace_action)) != true) {
+            kind = "workspace-action"
+        }
         worker_decision = kind == "worker-decision" ? try c.decodeIfPresent(WorkerDecision.self, forKey: .worker_decision) : nil
         collaboration = kind == "bot-collaboration" ? try c.decodeIfPresent(BotCollaboration.self, forKey: .collaboration) : nil
         task_id = try c.decodeIfPresent(String.self, forKey: .task_id)
@@ -1549,10 +1604,10 @@ struct ReplyTarget: Codable, Equatable {
 struct ChatMessage: Codable, Identifiable, Equatable {
     var reply_kind: String?
     var quote: MessageQuote?
-    var replyQuestion: Bool { reply_kind == "question" && role == "assistant" }
+    var replyQuestion: Bool { reply_kind == "question" && role == "assistant" && question_card?.workspaceRequest != true }
     var awaitingReply: Bool { replyQuestion && (card_status ?? "").isEmpty }
     var replyTarget: ReplyTarget? {
-        guard !id.isEmpty, isSettled, !system, awaitingReply || reply_kind == "message" else { return nil }
+        guard question_card?.workspaceRequest != true, !id.isEmpty, isSettled, !system, awaitingReply || reply_kind == "message" else { return nil }
         let item = awaitingReply && question_card?.kind == "item-decision"
         return ReplyTarget(id: id, question: awaitingReply, itemDecision: item, version: item ? question_card?.version : nil)
     }
@@ -1611,12 +1666,22 @@ struct ChatMessage: Codable, Identifiable, Equatable {
         if submitting { return .submitting }
         return online ? .pending : .offline
     }
-    var settledCardStatus: String? { card_status == "pending" ? nil : card_status }
-    var pendingCard: Bool {
-        settledCardStatus == nil && (execution_route != nil || isApproval || question_card?.kind == "item-decision" ||
-                                     workerDecision != nil || workspaceAction != nil)
+    var settledCardStatus: String? {
+        card_status == "" || (card_status == "pending" && question_card?.workspace_action?.folderGrant != true) ? nil : card_status
     }
-    var workspaceAction: WorkspaceAction? { question_card?.kind == "workspace-action" ? question_card?.workspace_action : nil }
+    var pendingCard: Bool {
+        if question_card?.workspaceRequest == true {
+            guard let action = workspaceAction, settledCardStatus == nil else { return false }
+            return !action.folderGrant || (question_card?.deadline ?? .distantPast) > Date()
+        }
+        return settledCardStatus == nil && (execution_route != nil || isApproval || question_card?.kind == "item-decision" ||
+                                     workerDecision != nil)
+    }
+    var workspaceAction: WorkspaceAction? {
+        guard let card = question_card, card.kind == "workspace-action", let action = card.workspace_action,
+              role == "assistant", execution_route == nil, action.valid(for: card, messageID: id) else { return nil }
+        return action
+    }
     var workerDecision: WorkerDecision? { question_card?.kind == "worker-decision" ? question_card?.worker_decision : nil }
     func completes(_ turn: String?, owner: String? = nil, messageID: String? = nil) -> Bool {
         guard role == "assistant", task_card == nil, !isApproval, question_card?.kind != "bot-collaboration",

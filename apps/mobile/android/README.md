@@ -70,6 +70,12 @@ adb pull "/sdcard/Download/paico-tests/${OUT##*/}" "$OUT/android"
 
 沿用上面的独立测试包，单独运行 `TaskCodesUiTest#chineseLight`、`#englishDark` 检查新建、筛选、取消、编号直达与返回。用 `TaskReopenUiTest#lightChinese` 验证重开失败后重试，`Stage2TasksWorkspaceUiTest#verifyStage2LightAndDarkWithScreenshots` 验证原卡决定与设备执行，`WorkerTasksUiTest#missingSourceSessionLoadsById` 检查回到未缓存的会话。上述为离线合成数据。真实网关联调另选 `GatewayIntegrationTest`，仅使用独立本机测试栈和合成身份。
 
+### 工作文件夹授权卡（766）
+
+只在对话原卡核对设备、用途和全部目录。整批同意后，后续任务也可访问这些文件夹，可在对应电脑的「设备」中撤销。授权结果请看设备回执。
+
+运行 `./gradlew :app:testUiTestUnitTest --tests com.paico.mobile.FolderGrantTest --tests com.paico.mobile.Stage2TasksWorkspaceTest` 检查确认与拒绝的原始请求、过期与缺项禁批、不可重发及旧动作。按定向截图步骤运行 `FolderGrantUiTest#chineseLight` 和 `#englishDark`，宽屏传 `-e viewport tablet`。检查单根、三根、20 根含 2048 字节路径、拒绝、同意、过期、冲突与设备写入失败。用例使用合成数据和模拟回执，不写入真实目录。
+
 ### 设备更新与重置卡（672）
 
 沿用上面的独立包与只读模拟器。用合成设备运行 `NodeScreenUiTest#manualClientUpdate` 和 `#clientUpdateConflict`，核对仅点击后提交、断线和回滚。`TransferSettingsUiTest#updateNotificationsAndBetaPreference` 与 `#preloginUpdateGate` 使用 HTTPS 回环网关，检查测试版渠道、更新提醒与强制门禁。用 `ManageAgentsUiTest#managedCLI` 和 `CodexResetCardsUiTest` 验证菜单、查看和取消零兑换、确认单次、切号关闭、超时仅重查。手机窄屏放大字体，平板指定 `-e viewport tablet`，完成后恢复设置。JVM 选 `NodeTelemetryTest.manualClientUpdateEligibility` 和 `CodexResetCardsTest`。

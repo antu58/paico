@@ -9,7 +9,7 @@ internal data class ReplyTarget(val id: String, val question: Boolean, val item:
     fun source(row: Conversation) = row.messages.firstOrNull { it.id == id && it.replyTarget == this }
 }
 
-internal val Message.isQuestion get() = replyKind == "question"
+internal val Message.isQuestion get() = replyKind == "question" && question_card?.kind != "workspace-action"
 internal val Message.pendingAnswer get() = isQuestion && card_status == null
 internal val Message.draftQuoteText: String?
     get() = transcriptText ?: attachments.firstOrNull { !it.deleting && validUploadName(it.filename) }?.filename
@@ -17,7 +17,7 @@ internal val Message.draftQuoteText: String?
 
 internal val Message.replyTarget: ReplyTarget?
     get() {
-        if (id.isBlank() || !isSettled || (!pendingAnswer && replyKind != "message")) return null
+        if (question_card?.kind == "workspace-action" || id.isBlank() || !isSettled || (!pendingAnswer && replyKind != "message")) return null
         val item = pendingAnswer && question_card?.kind == "item-decision"
         return ReplyTarget(id, pendingAnswer, item, if (item) question_card?.version else null)
     }
