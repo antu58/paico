@@ -141,14 +141,16 @@ actor UserAvatarCache {
         let dir = userDirectory(for: userID)
         let task = Task<Data, Error> {
             let bytes = try await download()
+            try Task.checkCancellation()
             guard Self.validImage(bytes, expectedSHA256: sha256) else { throw SkiffError.invalidResponse }
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             try bytes.write(to: file, options: .atomic)
             return bytes
         }
         pending[key] = task
-        defer { pending[key] = nil }
+        defer { if pending[key] == task { pending[key] = nil } }
         let bytes = try await task.value
+        guard !task.isCancelled else { throw CancellationError() }
         pruneUser(userID, keeping: sha256)
         storeMemory(bytes, forKey: key)
         return bytes

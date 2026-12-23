@@ -181,11 +181,11 @@ extension AppState {
             deviceTools.detach()
             await unregisterPush()
             try await auth.logout()
-            await userAvatarCache.clearAll()
-            resetWorkspace()
+            await resetWorkspace().value
         }
     }
-    func resetWorkspace() {
+    @discardableResult
+    func resetWorkspace() -> Task<Void, Never> {
         hosts?.reset(nil)
         deviceTools.detach()
 
@@ -235,12 +235,11 @@ extension AppState {
         userAvatarBusy = false
         userAvatarError = nil
         userAvatarVersion += 1
-        let avatarCacheToClear = userAvatarCache
-        Task { await avatarCacheToClear.clearAll() }
         deleteRequest = nil
         localNodeID = ""; authRefreshTask?.cancel(); authRefreshTask = nil
         deviceRemoved = false; explicitLogin = false; sendingConversationIDs.removeAll()
         transfers.reset()
+        return Task { [userAvatarCache] in await userAvatarCache.clearAll() }
     }
     func loadAvatars() async {
         guard signedIn, avatarPool.isEmpty else { return }

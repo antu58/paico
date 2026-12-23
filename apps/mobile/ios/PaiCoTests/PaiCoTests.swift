@@ -12150,6 +12150,16 @@ final class UserAvatarTests: XCTestCase {
         await cache.clearAll()
         XCTAssertFalse(FileManager.default.fileExists(atPath: dir.path))
 
+        // A late response from a downloader that ignores cancellation must not recreate the cache.
+        do {
+            _ = try await cache.data(userID: "u-1", sha256: hashB, url: urlB) {
+                await cache.clearAll()
+                return pngB
+            }
+            XCTFail("A signed-out download must not be cached")
+        } catch is CancellationError {}
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dir.path))
+
         // Path traversal is rejected.
         do {
             _ = try await cache.data(userID: "../escape", sha256: hashB, url: "/api/v1/users/../escape/avatar/\(hashB)") { pngB }

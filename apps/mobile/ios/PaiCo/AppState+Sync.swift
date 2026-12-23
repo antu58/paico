@@ -123,8 +123,7 @@ extension AppState {
         guard session == expected else { return }
         try? await auth.clear()
         guard session == expected else { return }
-        await userAvatarCache.clearAll()
-        resetWorkspace()
+        await resetWorkspace().value
         error = SkiffError.expired
     }
     func startNotifications() {
