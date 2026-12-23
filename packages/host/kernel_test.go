@@ -90,7 +90,7 @@ func TestHostAccountRoundTrip(t *testing.T) {
 			if ok, err := p.commit(t.Context(), "turn", []Change{{Body: step.body, Evidence: nonce()}}, nil); err != nil || !ok {
 				t.Fatal(err)
 			}
-		} else if body, err := os.ReadFile(filepath.Join(p.dir, "MEMORY.md")); err != nil || string(body) != "- A private\n" {
+		} else if body, err := os.ReadFile(filepath.Join(p.dir, "MEMORY.md")); err != nil || !strings.HasSuffix(string(body), " A private\n") {
 			t.Fatal("missing or mixed memory", err)
 		}
 		k.Close()
@@ -120,7 +120,7 @@ func TestHostPrimary(t *testing.T) {
 			t.Fatal("idempotent save", ok, e)
 		}
 	}
-	c.Entry = checksum("turn:0")[:32]
+	c.Entry = "m_" + checksum("turn:0")[:12]
 	c.Revision = 1
 	c.Body = "新偏好"
 	if _, e := p.commit(ctx, "night", []Change{c}, &checkpoint{"2026-12-20", marshal(struct{}{})}); e == nil {
@@ -135,7 +135,7 @@ func TestHostPrimary(t *testing.T) {
 	}
 	p.close()
 	path := filepath.Join(root, bot, "MEMORY.md")
-	if err = os.WriteFile(path, []byte("stale"), 0600); err != nil {
+	if err = os.WriteFile(path, []byte("- ["+c.Entry+"] 2026-12-20 新偏好\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	p, err = openPrimary(root, bot, 1, false)
@@ -143,18 +143,19 @@ func TestHostPrimary(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer p.close()
-	if b, e := os.ReadFile(path); e != nil || string(b) != "- 新偏好\n" {
-		t.Fatal("projection not repaired")
+	if b, e := os.ReadFile(path); e != nil || !strings.HasSuffix(string(b), " 新偏好\n") {
+		t.Fatal("plaintext edit lost")
 	}
 	c.Revision = 2
 	c.Forget = true
+	c.Body = ""
 	if _, err = p.commit(ctx, "forget", []Change{c}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if r, e = p.read(c.Entry); e != nil || r.Code != protocol.CodeMemoryEntryNotFound {
 		t.Fatal("forgotten entry returned")
 	}
-	if ok, e := p.commit(ctx, "night", []Change{{Evidence: mid, Body: "中文周报"}}, &checkpoint{"2026-12-20", marshal(struct{}{})}); e != nil || ok {
+	if ok, e := p.commit(ctx, "night", []Change{{Evidence: mid, Body: "中文周报"}}, &checkpoint{"2026-12-20", marshal(struct{}{})}); e != errForgotten || ok {
 		t.Fatal("resurrection")
 	}
 	canceled, cancel := context.WithCancel(ctx)
@@ -162,7 +163,7 @@ func TestHostPrimary(t *testing.T) {
 	if ok, e := p.commit(canceled, "late", []Change{{Body: "late", Evidence: mid}}, nil); e == nil || ok {
 		t.Fatal("late write")
 	}
-	if err := os.Rename(filepath.Join(p.dir, "memory.sqlite"), filepath.Join(p.dir, "absent")); err == nil {
+	if err := os.Rename(filepath.Join(p.dir, hot), filepath.Join(p.dir, "absent")); err == nil {
 		if _, err = p.read(""); err == nil {
 			t.Fatal("read detached primary")
 		}
@@ -172,56 +173,89 @@ func TestHostPrimary(t *testing.T) {
 	}
 }
 func TestHostNight(t *testing.T) {
-	var frames []protocol.Message
 	gen, bot := nonce(), nonce()
-	k, err := NewKernel(t.Context(), t.TempDir(), "service", nonce(), "H1", gen, Runtime{Ready: func(protocol.TurnEngine) bool { return true }}, func(m protocol.Message) error { frames = append(frames, m); return nil })
+	frames := make(chan protocol.Message, 16)
+	runtime := Runtime{Ready: func(protocol.TurnEngine) bool { return true }, Run: func(ctx context.Context, d protocol.TurnStartPayload, page string, _ func(string), tool func(protocol.ToolCallPayload) (protocol.ToolResultPayload, error)) (string, []Change, error) {
+		if d.Engine != "claude" || d.Model != "default" || !strings.Contains(string(d.Input), "周五") || !strings.Contains(string(d.Input), "T-123") {
+			t.Error("night evidence or model")
+		}
+		if _, e := tool(protocol.ToolCallPayload{Tool: "dispatch_worker"}); e == nil {
+			t.Error("upkeep escaped")
+		}
+		save := func(args any, want bool) {
+			r, e := tool(protocol.ToolCallPayload{Tool: "save_memory", Args: marshal(args)})
+			if e != nil || r.OK != want {
+				t.Error("night change", r.Code, e)
+			}
+		}
+		save(map[string]string{"body": "已经遗忘"}, false)
+		save(map[string]string{"body": "每周五中文周报"}, true)
+		save(map[string]string{"body": "每周五中文周报"}, true)
+		save(map[string]string{"op": "append", "path": "memory/journal/2026-12.md", "body": "2026-12-13 | T-123 | 完成发布"}, true)
+		return "整理完成", nil, nil
+	}}
+	k, err := NewKernel(t.Context(), t.TempDir(), "service", nonce(), "H1", gen, runtime, func(m protocol.Message) error { frames <- m; return nil })
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer k.Close()
 	send := func(kind string, payload any) {
-		m := protocol.Message{Type: kind, RequestID: nonce(), ConnectionID: gen, Payload: marshal(payload)}
-		if kind != protocol.HostSync {
-			m.BotID = bot
-			m.HostEpoch = 1
-		}
-		k.Handle(m)
+		k.Handle(protocol.Message{Type: kind, RequestID: nonce(), ConnectionID: gen, BotID: bot, HostEpoch: 1, Payload: marshal(payload)})
 	}
 	send(protocol.PaiPrepare, struct{}{})
-	cfg := protocol.HostSyncPayload{Timezone: "Asia/Shanghai", NightlyHour: 3, UpkeepEnabled: true, Bots: []protocol.HostAssignment{{ID: bot, HostEpoch: 1}}}
+	<-frames
+	cfg := protocol.HostSyncPayload{Timezone: "Asia/Shanghai", NightlyHour: 3, UpkeepEnabled: false, Bots: []protocol.HostAssignment{{ID: bot, HostEpoch: 1}}}
 	send(protocol.HostSync, cfg)
-	now := time.Date(2026, 12, 12, 19, 0, 0, 0, time.UTC)
-	k.night(now.Add(-time.Hour))
-	if len(frames) != 2 {
-		t.Fatal("wrong zone")
+	<-frames
+	p := k.stores[bot]
+	if _, e := p.commit(t.Context(), "old", []Change{{Body: "已经遗忘", Evidence: nonce()}}, nil); e != nil {
+		t.Fatal(e)
 	}
-	k.night(now)
-	req := frames[len(frames)-1]
+	if _, e := p.commit(t.Context(), "forget", []Change{{Entry: "m_" + checksum("old:0")[:12], Revision: 1, Forget: true, Evidence: nonce()}}, nil); e != nil {
+		t.Fatal(e)
+	}
+	k.config.UpkeepEnabled = true
+	now := time.Date(2026, 12, 13, 1, 0, 0, 0, time.UTC)
+	k.night(now.Add(-7 * time.Hour))
+	if len(frames) != 0 {
+		t.Fatal("before 03:00")
+	}
+	k.night(now.Add(-6 * time.Hour))
+	req := <-frames
 	if req.Type != protocol.UpkeepContext {
 		t.Fatal("missing request")
 	}
-	result := protocol.UpkeepResultPayload{Enabled: true, Timezone: cfg.Timezone, Next: marshal(protocol.UpkeepContextPayload{AfterMessage: nonce()}), Messages: []json.RawMessage{marshal(map[string]string{"id": nonce(), "content": "记住：中文周报"}), marshal(map[string]string{"id": nonce(), "content": "记住：密码不应保留"})}}
+	result := protocol.UpkeepResultPayload{Chat: &protocol.TurnEngine{Engine: "claude", Model: "default"}, Enabled: true, Timezone: cfg.Timezone, Next: marshal(protocol.UpkeepContextPayload{AfterMessage: nonce()}), Messages: []json.RawMessage{marshal(map[string]string{"id": nonce(), "content": "周五收到中文报告就行"})}, Closures: []json.RawMessage{marshal([]string{"T-123", "done", "发布", "完成"})}}
 	req.Type = protocol.UpkeepResult
 	req.Payload = marshal(result)
 	cfg.UpkeepEnabled = false
 	send(protocol.HostSync, cfg)
+	<-frames
 	k.Handle(req)
-	p := k.stores[bot]
 	if page, _ := p.read(""); *page.Content != "" {
 		t.Fatal("late upkeep after disable")
 	}
-	cfg.UpkeepEnabled = true
-	send(protocol.HostSync, cfg)
+	k.config.UpkeepEnabled = true
 	k.night(now)
-	req.RequestID = frames[len(frames)-1].RequestID
+	req.RequestID = (<-frames).RequestID
 	k.Handle(req)
-	if page, e := p.read(""); e != nil || *page.Content != "- 中文周报\n" || page.MemoryChange.Source != "upkeep" {
-		t.Fatal("night evidence")
+	select {
+	case m := <-frames:
+		if m.Type != protocol.MemoryChanged || strings.Contains(string(m.Payload), "周报") {
+			t.Fatal("disclosure")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("missing catch-up")
 	}
-	count := len(frames)
-	k.night(now)
-	if count != len(frames) || frames[count-1].Type != protocol.MemoryChanged || strings.Contains(string(marshal(frames)), "中文周报") {
-		t.Fatal("repeated or disclosed")
+	if page, e := p.read(""); e != nil || strings.Count(*page.Content, "每周五中文周报") != 1 || strings.Contains(*page.Content, "T-123") || page.MemoryChange.Source != "upkeep" {
+		t.Fatal("night commit")
+	}
+	if j, e := p.load("memory/journal/2026-12.md"); e != nil || !strings.Contains(j, "T-123") {
+		t.Fatal("missing journal")
+	}
+	k.night(now.Add(time.Hour))
+	if len(frames) != 0 {
+		t.Fatal("daily repeat")
 	}
 }
 
@@ -248,11 +282,11 @@ func TestHostConcurrentMemoryAndWithdrawal(t *testing.T) {
 		})
 	}
 	wg.Wait()
-	var total int
-	if err := p.db.QueryRow("SELECT count(*) FROM revisions").Scan(&total); err != nil || total != 128 {
-		t.Fatal(total, err)
+	meta, e := p.meta()
+	if e != nil || len(meta.Entries) != 65 {
+		t.Fatal("duplicate save", e)
 	}
-	entry := checksum("turn-0:1")[:32]
+	entry := "m_" + checksum("turn-0:0")[:12]
 	wins := make(chan bool, 8)
 	for i := range 8 {
 		wg.Go(func() {
@@ -282,7 +316,7 @@ func TestHostConcurrentMemoryAndWithdrawal(t *testing.T) {
 		t.Fatal("stale edit allowed")
 	}
 	page, err := p.read("")
-	if err != nil || strings.Count(*page.Content, "\n") != 48 || strings.Contains(*page.Content, "修改-") || strings.Contains(*page.Content, "must roll back") {
+	if err != nil || strings.Count(*page.Content, "\n") != 64 || strings.Contains(*page.Content, "修改-") || strings.Contains(*page.Content, "must roll back") {
 		t.Fatal("stale or unbounded page")
 	}
 	file, err := os.ReadFile(filepath.Join(p.dir, "MEMORY.md"))
@@ -304,7 +338,7 @@ func TestHostMemoryCommitFence(t *testing.T) {
 				}
 			}
 		}
-		return "done", []Change{{Body: "周报偏好", Evidence: nonce()}, {Body: "伪造的无依据内容"}}, nil
+		return "done", []Change{{Body: "周报偏好", Evidence: nonce()}, {Body: "密钥放设备本地"}}, nil
 	}}
 	k, err := NewKernel(t.Context(), t.TempDir(), "service", nonce(), "host", gen, rt, func(m protocol.Message) error { frames <- m; return nil })
 	if err != nil {
@@ -338,14 +372,14 @@ func TestHostMemoryCommitFence(t *testing.T) {
 		m.Payload = marshal(protocol.TurnOfferPayload{Mode: "direct", TurnEngine: e, Deadline: time.Now().Add(time.Second)})
 		k.Handle(m)
 		want(protocol.TurnReady)
-		d := protocol.TurnStartPayload{TurnEngine: e, MemoryMode: "read_write", AllowedTools: []string{"dispatch_worker", "save_memory"}, Input: marshal(map[string]string{"message": "记住周报偏好"}), ExpiresAt: time.Now().Add(time.Minute)}
+		d := protocol.TurnStartPayload{TurnEngine: e, MemoryMode: "read_write", AllowedTools: []string{"dispatch_worker", "save_memory"}, Input: marshal(map[string]string{"message": "我需要每周收到简报，敏感信息只保留在本机"}), ExpiresAt: time.Now().Add(time.Minute)}
 		switch mode {
 		case "none", "read_only":
 			d.MemoryMode = mode
 		case "not_granted":
 			d.AllowedTools = d.AllowedTools[:1]
 		case "sensitive":
-			d.Input = marshal(map[string]string{"message": "密码是周报偏好"})
+			d.Input = marshal(map[string]string{"message": "Bearer " + nonce()})
 		}
 		m.Type = protocol.TurnStart
 		m.Payload = marshal(d)
@@ -368,19 +402,15 @@ func TestHostMemoryCommitFence(t *testing.T) {
 		k.Handle(m)
 		k.Handle(m)
 		if mode == "committed" {
-			expected++
+			expected = 2
 			want(protocol.MemoryChanged)
-			var evidence string
-			if err := p.db.QueryRow("SELECT evidence FROM revisions").Scan(&evidence); err != nil || evidence != e.MessageID {
-				t.Fatal("forged evidence accepted")
-			}
 		}
-		var total int
-		if err := p.db.QueryRow("SELECT count(*) FROM revisions").Scan(&total); err != nil || total != expected {
-			t.Fatal(mode, total, err)
+		meta, err := p.meta()
+		if err != nil || len(meta.Entries) != expected {
+			t.Fatal(mode, len(meta.Entries), err)
 		}
 	}
-	for _, text := range []string{"~/.ssh/id_fixture", "/data/user-cli-homes/example", "token=fixture", "-----BEGIN " + "RSA PRIVATE KEY-----", "[redacted]", "sk-example", "line\n- injection"} {
+	for _, text := range []string{"~/.ssh/id_fixture", "/data/user-cli-homes/example", "token=" + nonce(), "-----BEGIN " + "RSA PRIVATE KEY-----", "[redacted]", "sk-" + nonce()} {
 		if safeEvidence(text) {
 			t.Fatal("sensitive evidence accepted")
 		}

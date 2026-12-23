@@ -14,7 +14,7 @@ Gateway 统一对接 network-base OIDC 邮箱验证码登录。Identity 设置 `
 - `POST /bots/first` 必填 name、host_node_id，可选 avatar。预留成功后一个事务写入首派、欢迎会话、消息和原意图收据。初建 201；同意图 200、replayed 为真；异意图 409 FIRST_PAI_EXISTS，按 first_bot_id 回读。后续 `POST /bots` 指定宿主。`PATCH /bots/{id}` 的 `chat_model` 覆盖或 null 需带 `X-Pai-Host-Epoch` 和 `X-Pai-Host-Revision`，过期 409 HOST_CHANGED，不允许 PATCH 改主。
 - `POST /bots/{id}/chat` 先验原收据，后做 3 秒接手预检；离线 409 PAI_HOST_OFFLINE，超时 504 HOST_TIMEOUT，均为 accepted:false。事务提交才接收，回 202 后才执行。丢 ACK 以原 client_message_id 和相同正文重查；掉线后已提交的排队项转失败，不跨代开工。仅用户显式调用 `POST /sessions/{id}/retry` 重试可重试项。工具按 Core 发放的本轮 grant 复核；创建派派的原卡含目标节点。
 - `GET /bots/{id}/memory` 可带 entry_id，仅在线本人请求、5 秒超时，回包复核归属与权限，private, no-store。写入返回 405；停用最后一个 Agent 不删除历史，在线仍可读记忆。SSE `bot.memory.changed` 仅带空对象，撤下旧页后按需重读；node 与 bot 事件合并刷新三域。个人记忆与夜间游标只在[宿主](../node-runner/README.md#独立运行)。
-- 对话记忆先暂存，Core 在持久回复后复核来源。只有当前轮 `turn.committed` 成功、带消息 ID 和 `memory_write:true` 时，宿主才提交有原文依据的修改。设备回执只带原请求对应的历史，不能把设备输出当作主人记忆写入。
+- 对话记忆先暂存，Core 在持久回复后复核来源。只有当前轮 `turn.committed` 成功、带消息 ID 和 `memory_write:true` 时，宿主才提交基于主人消息归纳的修改和显式遗忘。设备回执只带原请求对应的历史，不能把设备输出当作主人记忆写入。
 
 ### 设备与派派选模
 
@@ -111,7 +111,7 @@ Core 用 [tool_policy.go](tool_policy.go) 的唯一策略表 `policyMatrix` 生�
 
 ## 派派个人记忆
 
-主本在本人宿主，由 `packages/host` 管理独占锁、修订与投影。Core 只保存整理偏好、提供获准的增量上下文并中转本人在线读请求。`bot.memory.changed` 只失效视图。模型选择来自宿主的已授权 Agent，Core 不持有推理账号，未启用时不回退到平台模型。
+每个派派的明文目录由 `packages/host` 管理。授权工作台、派派列表和详情的 `memory_updated_at` 为 RFC3339 时间或 `null`，通过 `bot.updated` 同步；展示更新时间无需拉取正文。在线本人读取返回 `memory_change`（时间与来源）和 `last_upkeep_date`，热页另带 `content_hash`，按 `entry_id` 可读热页或归档中的一条事实。Core 只保存整理偏好、提供获准的增量上下文并中转本人在线读请求。`bot.memory.changed` 只失效视图。模型选择来自宿主的已授权 Agent，Core 不持有推理账号，未启用时不回退到平台模型。
 
 ## 定时任务
 

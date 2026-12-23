@@ -194,6 +194,23 @@ func (s *Store) Reply(msg protocol.Message) protocol.Message {
 	return out
 }
 
+// ContainsValue checks device-local literals without exporting the store.
+func (s *Store) ContainsValue(text string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m, _, err := s.load(false)
+	if err != nil {
+		return true
+	}
+	defer m.clear()
+	for _, r := range m {
+		if len(r.Value) > 0 && strings.Contains(text, string(r.Value)) {
+			return true
+		}
+	}
+	return false
+}
+
 // Resolve the entire selection at launch, not when queued. A Pai-created entry
 // belongs only to that Pai; an owner PUT explicitly configures the device.
 func (s *Store) Resolve(bot string, refs []string) ([]protocol.Credential, error) {

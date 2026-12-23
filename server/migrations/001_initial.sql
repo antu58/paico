@@ -109,6 +109,7 @@ CREATE TABLE device_session_audit (
 CREATE TABLE bots (
     host_node_id text NOT NULL,
     host_epoch bigint NOT NULL DEFAULT 1 CHECK (host_epoch>0),
+    memory_updated_at timestamptz,
     FOREIGN KEY (user_id,host_node_id) REFERENCES agent_nodes(user_id,id) ON DELETE NO ACTION,
     chat_provider text NOT NULL DEFAULT '',
     chat_speed text NOT NULL DEFAULT '',

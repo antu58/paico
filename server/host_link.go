@@ -93,7 +93,7 @@ func (a *app) syncHost(ctx context.Context, n *nodeConn) {
 	s := protocol.HostSyncPayload{Timezone: userZone(ctx, a.db, p.UserID).String(), NightlyHour: upkeep.hour}
 	must(a.db.QueryRowContext(ctx, `SELECT memory_upkeep_enabled FROM users WHERE id=$1 AND subject=$2 AND deleted_at IS NULL`, p.UserID, p.Subject).Scan(&s.UpkeepEnabled))
 	s.UpkeepEnabled = s.UpkeepEnabled && upkeep.enabled
-	must(json.Unmarshal(many(ctx, a.db, `SELECT id,host_epoch,profile_seq FROM bots WHERE user_id=$1 AND host_node_id=$2 AND deleted_at IS NULL AND deleting_at IS NULL ORDER BY id`, p.UserID, l.node), &s.Bots))
+	must(json.Unmarshal(many(ctx, a.db, `SELECT id,host_epoch,profile_seq,concat_ws(E'\n', '# '||name,summary,persona) AS soul FROM bots WHERE user_id=$1 AND host_node_id=$2 AND deleted_at IS NULL AND deleting_at IS NULL ORDER BY id`, p.UserID, l.node), &s.Bots))
 	req := id()
 	l.mu.Lock()
 	l.syncID = req
@@ -142,6 +142,14 @@ func (a *app) hostFrame(ctx context.Context, n *nodeConn, m protocol.Message) bo
 			if reflect.DeepEqual(l.state.Load(), &s) {
 				return
 			}
+			// Recover the watermark after migration or a lost memory.changed frame.
+			for _, b := range s.Bots {
+				if b.State == "ready" && b.MemoryUpdatedAt != nil {
+					exec(ctx, t, `UPDATE bots SET memory_updated_at=least($5,clock_timestamp())
+ WHERE user_id=$1 AND host_node_id=$2 AND id=$3 AND host_epoch=$4 AND deleted_at IS NULL AND deleting_at IS NULL
+ AND (memory_updated_at IS NULL OR memory_updated_at<$5)`, p.UserID, l.node, b.ID, b.HostEpoch, *b.MemoryUpdatedAt)
+				}
+			}
 			old := l.state.Swap(&s)
 			onTransactionRollback(t, func() { l.state.Store(old) })
 			a.markHostReady(ctx, t, p, l.node)
@@ -157,15 +165,22 @@ func (a *app) hostFrame(ctx context.Context, n *nodeConn, m protocol.Message) bo
 			default:
 			}
 		}
-	case protocol.MemoryChanged, protocol.UpkeepContext:
-		if !a.hostOwns(ctx, a.db, n, m) {
-			return true
-		}
-		if m.Type == protocol.MemoryChanged {
-			if a.liveBus != nil {
-				_ = a.liveBus.Publish(ctx, eventbus.Event{ID: nextLiveEventID(), Type: "bot.memory.changed", UserID: p.UserID, ResourceType: "bot", ResourceID: m.BotID, OccurredAt: time.Now().UTC(), Payload: json.RawMessage(`{}`)})
+	case protocol.MemoryChanged:
+		var changed bool
+		tx(ctx, a.db, func(t *sql.Tx) {
+			userLock(ctx, t, p.UserID)
+			if !a.hostOwns(ctx, t, n, m) {
+				return
 			}
-		} else {
+			// The bots trigger invalidates the workspace. Never persist the frame.
+			exec(ctx, t, "UPDATE bots SET memory_updated_at=clock_timestamp() WHERE user_id=$1 AND id=$2", p.UserID, m.BotID)
+			changed = true
+		})
+		if changed && a.liveBus != nil {
+			_ = a.liveBus.Publish(ctx, eventbus.Event{ID: nextLiveEventID(), Type: "bot.memory.changed", UserID: p.UserID, ResourceType: "bot", ResourceID: m.BotID, OccurredAt: time.Now().UTC(), Payload: json.RawMessage(`{}`)})
+		}
+	case protocol.UpkeepContext:
+		if a.hostOwns(ctx, a.db, n, m) {
 			a.hostUpkeep(ctx, n, m)
 		}
 	default:
@@ -189,18 +204,27 @@ func (a *app) hostUpkeep(ctx context.Context, n *nodeConn, m protocol.Message) {
 		if !memoryUpkeepConfig().enabled || !a.hostOwns(ctx, t, n, m) || !exists(ctx, t, `SELECT FROM users WHERE id=$1 AND memory_upkeep_enabled AND NOT EXISTS(SELECT FROM bot_sessions WHERE user_id=$1 AND bot_id=$2 AND active_turn_id IS NOT NULL)`, user, m.BotID) {
 			return
 		}
+		h := a.hosts(ctx, t, n.host.actor)[n.host.node]
+		if h == nil {
+			return
+		}
+		chat, status := h.choose(hostChat{})
+		if status != "ready" {
+			return
+		}
+		out.Chat = &protocol.TurnEngine{Engine: chat.Engine, Provider: chat.Provider, Model: chat.Model, Thinking: chat.Thinking, Speed: chat.Speed, MessageID: m.RequestID}
 		out.Enabled = true
 		mask := a.sourceMask(ctx, t, user)
-		rows, err := t.QueryContext(ctx, `SELECT origin.id,origin.content FROM session_messages origin JOIN bot_sessions s ON s.id=origin.session_id WHERE s.user_id=$1 AND s.bot_id=$2 AND s.deleting_at IS NULL AND `+workbenchSession+` AND `+ownerInput+` AND origin.status='sent' AND `+ownerExchangeComplete+` AND origin.history_audience='' AND NOT (origin.queue_input ?| array['sensitive','failed_source']) AND (origin.created_at,origin.id)>(coalesce((SELECT x.created_at FROM session_messages x JOIN bot_sessions bs ON bs.id=x.session_id WHERE bs.user_id=$1 AND bs.bot_id=$2 AND x.id=$3),'-infinity'),$3) ORDER BY origin.created_at,origin.id LIMIT $4`, user, m.BotID, req.AfterMessage, req.Limit)
+		rows, err := t.QueryContext(ctx, `SELECT origin.id,origin.content,to_char(origin.created_at AT TIME ZONE $5,'YYYY-MM-DD') FROM session_messages origin JOIN bot_sessions s ON s.id=origin.session_id WHERE s.user_id=$1 AND s.bot_id=$2 AND s.deleting_at IS NULL AND `+workbenchSession+` AND `+ownerInput+` AND origin.status='sent' AND `+ownerExchangeComplete+` AND origin.history_audience='' AND NOT (origin.queue_input ?| array['sensitive','failed_source']) AND (origin.created_at,origin.id)>(coalesce((SELECT x.created_at FROM session_messages x JOIN bot_sessions bs ON bs.id=x.session_id WHERE bs.user_id=$1 AND bs.bot_id=$2 AND x.id=$3),'-infinity'),$3) ORDER BY origin.created_at,origin.id LIMIT $4`, user, m.BotID, req.AfterMessage, req.Limit, out.Timezone)
 		must(err)
 		defer rows.Close()
 		for rows.Next() {
-			var body string
-			must(rows.Scan(&req.AfterMessage, &body))
+			var body, day string
+			must(rows.Scan(&req.AfterMessage, &body, &day))
 			body = a.upkeepText(a.receiptSafeText(mask.text(body)))
 			// Never turn a truncated instruction into durable evidence.
 			if body != "" && len(body) <= 2048 {
-				out.Messages = append(out.Messages, mustJSON(map[string]string{"id": req.AfterMessage, "content": body}))
+				out.Messages = append(out.Messages, mustJSON(map[string]string{"id": req.AfterMessage, "content": body, "date": day}))
 			}
 		}
 		must(rows.Err())

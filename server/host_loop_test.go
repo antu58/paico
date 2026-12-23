@@ -3,7 +3,6 @@ package main
 import (
 	"bufio"
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -283,6 +282,23 @@ func hostLoop(t *testing.T, drop bool) {
 		t.Fatal("Core created a primary")
 	}
 	checkHostProjection(t, f)
+	memoryDate := func() any {
+		for _, v := range snapshot()["bots"].([]any) {
+			row := v.(map[string]any)
+			if row["id"] == bot {
+				at, ok := row["memory_updated_at"]
+				if !ok {
+					t.Fatal("missing memory_updated_at")
+				}
+				return at
+			}
+		}
+		t.Fatal("missing Pai")
+		return nil
+	}
+	if memoryDate() != nil {
+		t.Fatal("new Pai reported memory")
+	}
 	patch := func(body, epoch, rev string, status int, code string) {
 		req := httptest.NewRequest("PATCH", "/", strings.NewReader(body)).WithContext(context.WithValue(ctx, contextKey{}, p))
 		req.SetPathValue("id", bot)
@@ -370,6 +386,13 @@ func hostLoop(t *testing.T, drop bool) {
 		}
 	}
 	response.Body.Close()
+	at, _ := memoryDate().(string)
+	if _, e := time.Parse(time.RFC3339Nano, at); e != nil || a.hostBot(ctx, a.db, p, bot)["memory_updated_at"] != at {
+		t.Fatal("memory timestamp unavailable")
+	}
+	if !exists(ctx, a.db, `SELECT FROM event_outbox WHERE user_id=$1 AND resource_id=$2 AND type='bot.updated' AND occurred_at>=$3`, p.UserID, bot, at) {
+		t.Fatal("memory timestamp not invalidated")
+	}
 	if !seen["ready"] || !seen["bot.memory.changed"] || !seen["chat.stream.start"] || !seen["chat.stream.end"] {
 		t.Fatalf("missing SSE: %v", seen)
 	}
@@ -480,12 +503,13 @@ func hostLoop(t *testing.T, drop bool) {
 	}
 	// Seed a note only on the disconnected device. It has never been a chat message.
 	dir := filepath.Join(root, "hosts", digest(srv.URL+"\x00"+p.UserID+"\x00H1"), bot)
-	primary, err := sql.Open("sqlite", filepath.Join(dir, "memory.sqlite"))
-	must(err)
 	marker := "private-" + id()
-	entry := id()
-	exec(ctx, primary, `INSERT INTO revisions(entry,revision,body,locked,tombstone,evidence,operation,source,at) VALUES(?,1,?,1,0,?,?,'chat',?)`, entry, marker, id(), id(), time.Now().UTC().Format(time.RFC3339Nano))
-	must(primary.Close())
+	entry := "m_" + id()[:12]
+	fpage, err := os.OpenFile(filepath.Join(dir, "MEMORY.md"), os.O_APPEND|os.O_WRONLY, 0600)
+	must(err)
+	_, err = fpage.WriteString("- [" + entry + "] 2026-12-24 " + marker + "\n")
+	must(err)
+	must(fpage.Close())
 	disconnectAgain := connect("H1")
 	queueEventually(t, func() bool { return a.hostBot(ctx, a.db, p, bot)["online"] == true })
 	page := f.call(p.Subject, "GET", "/bots/"+bot+"/memory?entry_id="+entry, "getMemory", "")

@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 const adapter = fileURLToPath(new URL('host.mjs', import.meta.url));
 const skip = process.platform === 'win32' || !process.version.startsWith('v24.');
 
-test('host stdio: only granted tools, exact owner evidence, private context stays local', {skip}, t => {
+test('host stdio: only granted tools, host-staged summaries, private context stays local', {skip}, t => {
   const cwd = mkdtempSync(join(tmpdir(), 'paico-stdio-'));
   t.after(() => rmSync(cwd, {recursive:true, force:true}));
   const executable = join(cwd, 'managed');
@@ -39,14 +39,17 @@ fi
     assert.equal(result.status,0);
     assert.equal(JSON.parse(result.stdout.split('\n')[0]).tool,tool);
   }
-  const save = {tool:'save_memory',args:{body:'weekly'}};
-  const ok = run(save);
+  const save = {tool:'save_memory',args:{body:'Weekly digest in Chinese'}};
+  const ok = run(save,{},'{"ok":true,"result":{"staged":true}}\n');
   assert.equal(ok.status, 0);
-  assert.deepEqual(ok.stdout.trim().split('\n').map(JSON.parse), [
-    {type:'stream',text:'do'}, {type:'stream',text:'done'}, {type:'finish',text:'done',changes:[{body:'weekly'}]},
+  const [local,...frames]=ok.stdout.trim().split('\n').map(JSON.parse);
+  assert.equal(local.tool,'save_memory');
+  assert.deepEqual(local.args,save.args);
+  assert.deepEqual(frames, [
+    {type:'stream',text:'do'}, {type:'stream',text:'done'}, {type:'finish',text:'done',changes:[]},
   ]);
   for (const blocked of [run(save,{memory_mode:'read_only'}), run(save,{allowed_tools:[]}),
-    run({...save,args:{body:'no evidence'}}), run(save,{model:'--invalid'}),
+    run(save,{model:'--invalid'}),
     run({tool:'dispatch_worker',args:{task:'copy private example'}}),
     run({tool:'shell',args:{}},{allowed_tools:['shell']})]) {
     assert.equal(blocked.status, 1);

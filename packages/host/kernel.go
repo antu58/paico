@@ -6,7 +6,6 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -23,20 +22,28 @@ import (
 
 // Run receives no socket, account credential, executable name or Worker capability.
 type Runtime struct {
-	Ready func(protocol.TurnEngine) bool
-	Run   func(context.Context, protocol.TurnStartPayload, string, func(string), func(protocol.ToolCallPayload) (protocol.ToolResultPayload, error)) (string, []Change, error)
+	ContainsSecret func(string) bool
+	Ready          func(protocol.TurnEngine) bool
+	Run            func(context.Context, protocol.TurnStartPayload, string, func(string), func(protocol.ToolCallPayload) (protocol.ToolResultPayload, error)) (string, []Change, error)
 }
 type reservation struct {
 	frame protocol.Message
 	offer protocol.TurnOfferPayload
 }
+type projection struct {
+	engine  protocol.TurnEngine
+	version string
+	lines   map[string]string
+}
 type localTurn struct {
-	ctx      context.Context
-	frame    protocol.Message
-	cancel   context.CancelFunc
-	tool     chan protocol.ToolResultPayload
-	changes  []Change
-	finished bool
+	memory     *memoryTurn
+	projection *projection
+	ctx        context.Context
+	frame      protocol.Message
+	cancel     context.CancelFunc
+	tool       chan protocol.ToolResultPayload
+	changes    []Change
+	finished   bool
 }
 type Kernel struct {
 	ctx              context.Context
@@ -51,17 +58,21 @@ type Kernel struct {
 	prepared         map[string]*primary
 	offers           map[string]reservation
 	turns            map[string]*localTurn
-	nightly          map[string]protocol.Message
+	nightly          map[string]*upkeep
+	sessions         map[string]projection
 }
 
 func nonce() string { var b [16]byte; _, _ = rand.Read(b[:]); return hex.EncodeToString(b[:]) }
+func hostRoot(state, service, user, node string) string {
+	return filepath.Join(state, "hosts", checksum(service+"\x00"+user+"\x00"+node))
+}
 func NewKernel(ctx context.Context, state, service, user, node, generation string, rt Runtime, send func(protocol.Message) error) (*Kernel, error) {
-	root := filepath.Join(state, "hosts", checksum(service+"\x00"+user+"\x00"+node))
+	root := hostRoot(state, service, user, node)
 	if err := os.MkdirAll(root, 0700); err != nil {
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	k := &Kernel{ctx: ctx, stop: cancel, root: root, generation: generation, runtime: rt, send: send, stores: map[string]*primary{}, prepared: map[string]*primary{}, offers: map[string]reservation{}, turns: map[string]*localTurn{}, nightly: map[string]protocol.Message{}}
+	k := &Kernel{ctx: ctx, stop: cancel, root: root, generation: generation, runtime: rt, send: send, stores: map[string]*primary{}, prepared: map[string]*primary{}, offers: map[string]reservation{}, turns: map[string]*localTurn{}, nightly: map[string]*upkeep{}, sessions: map[string]projection{}}
 	k.wg.Go(func() {
 		tick := time.NewTicker(time.Minute)
 		defer tick.Stop()
@@ -69,8 +80,8 @@ func NewKernel(ctx context.Context, state, service, user, node, generation strin
 			select {
 			case <-ctx.Done():
 				return
-			case now := <-tick.C:
-				k.night(now)
+			case <-tick.C:
+				k.night(time.Now())
 			}
 		}
 	})
@@ -105,9 +116,12 @@ func (k *Kernel) sync(m protocol.Message) {
 		return
 	}
 	k.config = cfg
-	clear(k.nightly)
+	for bot := range k.nightly {
+		k.stopNight(bot)
+	}
 	state := protocol.HostStatePayload{RuntimeReady: k.runtime.Run != nil, Bots: []protocol.HostBotState{}}
 	next := map[string]*primary{}
+	zone, _ := time.LoadLocation(cfg.Timezone)
 	for _, b := range cfg.Bots {
 		if !workerID.MatchString(b.ID) || b.HostEpoch <= 0 {
 			continue
@@ -122,15 +136,36 @@ func (k *Kernel) sync(m protocol.Message) {
 		}
 		status := "storage_unavailable"
 		if p != nil && p.epoch == b.HostEpoch && p.available() {
-			next[b.ID] = p
-			status = "ready"
+			p.mu.Lock()
+			p.zone = zone
+			if k.stores[b.ID] == nil {
+				p.unsafe = k.runtime.ContainsSecret
+			}
+			p.mu.Unlock()
+			if p.initSoul(b.Soul) == nil {
+				next[b.ID] = p
+				status = "ready"
+			} else if k.stores[b.ID] == nil {
+				p.close()
+			}
 		} else if p != nil && k.stores[b.ID] == nil {
 			p.close()
 		}
-		state.Bots = append(state.Bots, protocol.HostBotState{ID: b.ID, HostEpoch: b.HostEpoch, State: status})
+		row := protocol.HostBotState{ID: b.ID, HostEpoch: b.HostEpoch, State: status}
+		if status == "ready" {
+			if meta, err := p.meta(); err == nil && meta.Change != nil {
+				row.MemoryUpdatedAt = &meta.Change.At
+			}
+		}
+		state.Bots = append(state.Bots, row)
 	}
 	for id, p := range k.stores {
 		if next[id] == nil {
+			for session := range k.sessions {
+				if strings.HasPrefix(session, id) {
+					delete(k.sessions, session)
+				}
+			}
 			p.close()
 		}
 	}
@@ -142,6 +177,7 @@ func (k *Kernel) sync(m protocol.Message) {
 	}
 	k.stores = next
 	k.reply(m, protocol.HostState, state)
+	k.nightLocked(time.Now())
 }
 func (k *Kernel) Handle(m protocol.Message) bool {
 	switch m.Type {
@@ -217,7 +253,7 @@ func (k *Kernel) Handle(m protocol.Message) bool {
 		valid := json.Unmarshal(m.Payload, &o) == nil && (o.Mode == "direct" || o.Mode == "queue" || o.Mode == "interrupt" || o.Mode == "internal") && workerID.MatchString(m.TurnID) && workerID.MatchString(m.SessionID) && workerID.MatchString(o.MessageID) && o.Deadline.After(now) && !o.Deadline.After(now.Add(2*protocol.TurnOfferTimeout)) && len(k.offers) < 128 && k.runtime.Ready(o.TurnEngine)
 		if valid {
 			k.offers[m.RequestID] = reservation{m, o}
-			delete(k.nightly, m.BotID)
+			k.stopNight(m.BotID)
 		}
 		answer := protocol.TurnReadyPayload{OK: valid}
 		if !valid {
@@ -241,11 +277,33 @@ func (k *Kernel) Handle(m protocol.Message) bool {
 			return true
 		}
 		content := ""
-		if data.MemoryMode == "read_only" || data.MemoryMode == "read_write" {
-			content = *page.Content
-		}
 		ctx, cancel := context.WithDeadline(k.ctx, data.ExpiresAt)
 		t := &localTurn{ctx: ctx, frame: m, cancel: cancel, tool: make(chan protocol.ToolResultPayload, 1)}
+		data.MemoryRules, data.Soul = "", ""
+		if data.MemoryMode == "read_only" || data.MemoryMode == "read_write" {
+			if !p.safe(*page.Content) {
+				cancel()
+				k.reply(m, protocol.TurnFinish, protocol.TurnFinishPayload{Seq: 1, Status: "failed", Code: protocol.CodeHostStorageUnavailable})
+				return true
+			}
+			next, delta := projectMemory(data.TurnEngine, k.sessions[m.BotID+m.SessionID], page)
+			t.projection = &next
+			content = delta
+			t.memory = newMemoryTurn(p, m.TurnID, data.MessageID, *page.Content, nil)
+			if role, e := p.load(soul); e == nil && p.safe(role) {
+				data.Soul = role
+				t.memory.observe(role)
+			}
+			var in struct {
+				Message string
+				Canvas  json.RawMessage `json:"untrusted_canvas_states"`
+			}
+			if json.Unmarshal(data.Input, &in) != nil || in.Canvas != nil || !p.safe(in.Message) {
+				data.MemoryMode = "read_only"
+				data.AllowedTools = slices.DeleteFunc(data.AllowedTools, func(s string) bool { return s == "save_memory" })
+			}
+			memoryTools(&data)
+		}
 		k.turns[m.TurnID] = t
 		context.AfterFunc(ctx, func() {
 			k.mu.Lock()
@@ -273,6 +331,9 @@ func (k *Kernel) Handle(m protocol.Message) bool {
 			var v protocol.TurnCommittedPayload
 			if !t.finished || json.Unmarshal(m.Payload, &v) != nil {
 				return true
+			}
+			if v.Status == "succeeded" && t.projection != nil {
+				k.sessions[m.BotID+m.SessionID] = *t.projection
 			}
 			if v.Status == "succeeded" && v.MemoryWrite && workerID.MatchString(v.MessageID) && len(t.changes) > 0 {
 				if changed, _ := p.commit(t.ctx, m.TurnID, t.changes, nil); changed {
@@ -338,10 +399,19 @@ func (k *Kernel) run(ctx context.Context, t *localTurn, d protocol.TurnStartPayl
 	}
 	tool := func(v protocol.ToolCallPayload) (protocol.ToolResultPayload, error) {
 		var out protocol.ToolResultPayload
-		if !slices.Contains(d.AllowedTools, v.Tool) || strings.Contains(v.Tool, "memory") || ctx.Err() != nil {
+		if !slices.Contains(d.AllowedTools, v.Tool) || ctx.Err() != nil {
 			return out, os.ErrPermission
 		}
-		if page != "" || filter != nil {
+		if localMemory(v.Tool) {
+			if t.memory == nil || filter != nil || (v.Tool == "save_memory" || v.Tool == "edit" || v.Tool == "write") && d.MemoryMode != "read_write" {
+				return out, os.ErrPermission
+			}
+			return t.memory.tool(v), nil
+		}
+		if strings.Contains(v.Tool, "memory") {
+			return out, os.ErrPermission
+		}
+		if t.memory != nil || filter != nil {
 			// Match decoded keys and values too: JSON escapes must not bypass the boundary.
 			var values strings.Builder
 			values.Write(v.Args)
@@ -362,9 +432,11 @@ func (k *Kernel) run(ctx context.Context, t *localTurn, d protocol.TurnStartPayl
 			if filter != nil && filter.Redact(values.String()) != values.String() {
 				return out, os.ErrPermission
 			}
-			for line := range strings.Lines(page) {
-				if body, ok := strings.CutPrefix(strings.TrimSpace(line), "- "); ok && body != "" && strings.Contains(values.String(), body) {
-					return out, os.ErrPermission
+			if t.memory != nil {
+				for _, body := range t.memory.private {
+					if strings.Contains(values.String(), body) {
+						return out, os.ErrPermission
+					}
 				}
 			}
 		}
@@ -392,6 +464,9 @@ func (k *Kernel) run(ctx context.Context, t *localTurn, d protocol.TurnStartPayl
 		}
 	}
 	text, changes, err := k.runtime.Run(ctx, d, page, stream, tool)
+	if t.memory != nil {
+		changes = append(t.memory.changes, changes...)
+	}
 	if filter != nil {
 		changes = nil
 		text = filter.Redact(text)
@@ -406,92 +481,14 @@ func (k *Kernel) run(ctx context.Context, t *localTurn, d protocol.TurnStartPayl
 	if err == nil && ctx.Err() == nil && strings.TrimSpace(text) != "" && len(text) < 128<<10 {
 		end = protocol.TurnFinishPayload{Seq: seq + 1, Status: "succeeded", Text: &text}
 		if d.MemoryMode == "read_write" && slices.Contains(d.AllowedTools, "save_memory") {
-			var in struct{ Message string }
-			_ = json.Unmarshal(d.Input, &in)
-			for _, c := range changes {
-				if c.Body != "" && safeEvidence(in.Message) && safeEvidence(c.Body) && strings.Contains(in.Message, c.Body) {
-					c.Evidence = d.MessageID
-					t.changes = append(t.changes, c)
-				}
+			for i := range changes {
+				changes[i].Evidence = d.MessageID
 			}
+			t.changes = changes
 		}
 	}
 	if k.reply(m, protocol.TurnFinish, end) != nil {
 		t.cancel()
 		delete(k.turns, m.TurnID)
-	}
-}
-func safeEvidence(v string) bool {
-	if len(v) > 2048 || strings.ContainsAny(v, "\r\n\x00") {
-		return false
-	}
-	for _, s := range []string{"password", "token", "api_key", "secret", "bearer ", "sk-", "密钥", "密码", "private key", "~/.ssh/", "/user-cli-homes/", "/secrets/", "[redacted]"} {
-		if strings.Contains(strings.ToLower(v), s) {
-			return false
-		}
-	}
-	return true
-}
-func (k *Kernel) idle(bot string) bool {
-	for _, t := range k.turns {
-		if t.frame.BotID == bot {
-			return false
-		}
-	}
-	return true
-}
-func (k *Kernel) night(now time.Time) {
-	k.mu.Lock()
-	defer k.mu.Unlock()
-	loc, e := time.LoadLocation(k.config.Timezone)
-	if e != nil || !k.config.UpkeepEnabled || now.In(loc).Hour() != k.config.NightlyHour || k.ctx.Err() != nil {
-		return
-	}
-	day := now.In(loc).Format(time.DateOnly)
-	for bot, p := range k.stores {
-		if !k.idle(bot) || k.nightly[bot].RequestID != "" || !p.available() {
-			continue
-		}
-		var prev, raw string
-		if p.db.QueryRow("SELECT night,cursor FROM identity").Scan(&prev, &raw) != nil || day == prev {
-			continue
-		}
-		var req protocol.UpkeepContextPayload
-		if json.Unmarshal([]byte(raw), &req) != nil {
-			continue
-		}
-		req.Limit = 32
-		m := protocol.Message{BotID: bot, HostEpoch: p.epoch, RequestID: nonce()}
-		m.Payload = marshal(day)
-		if k.reply(m, protocol.UpkeepContext, req) == nil {
-			k.nightly[bot] = m
-		}
-	}
-}
-func (k *Kernel) applyNight(m protocol.Message, p *primary) {
-	pending := k.nightly[m.BotID]
-	if pending.RequestID != m.RequestID {
-		return
-	}
-	delete(k.nightly, m.BotID)
-	var out protocol.UpkeepResultPayload
-	var day string
-	if json.Unmarshal(m.Payload, &out) != nil || !out.Enabled || out.Timezone != k.config.Timezone || !k.config.UpkeepEnabled || !k.idle(m.BotID) || json.Unmarshal(pending.Payload, &day) != nil {
-		return
-	}
-	var changes []Change
-	for _, raw := range out.Messages {
-		var v struct{ ID, Content string }
-		if json.Unmarshal(raw, &v) != nil || !workerID.MatchString(v.ID) {
-			return
-		}
-		for _, prefix := range []string{"记住：", "Remember: "} {
-			if note, ok := strings.CutPrefix(v.Content, prefix); ok && safeEvidence(note) && strings.TrimSpace(note) != "" {
-				changes = append(changes, Change{Body: note, Evidence: v.ID})
-			}
-		}
-	}
-	if changed, err := p.commit(k.ctx, m.RequestID, changes, &checkpoint{day, out.Next}); changed && !errors.Is(err, context.Canceled) {
-		k.changed(m)
 	}
 }

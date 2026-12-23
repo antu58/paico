@@ -49,7 +49,7 @@ curl -fsS http://127.0.0.1:28130/__gateway/readyz
 
 Connect a [desktop or headless Server](./node-runner/README.md) with a chat-ready managed CLI. Create the first Pai via `POST /api/v1/bots/first` with `name`, `host_node_id` and an optional [Pai avatar](./packages/jelly-avatar/README.md). Login alone creates no Pai or virtual computer.
 
-Core is the cloud state machine for authentication, permissions, messages and jobs. Each Pai has one local SQLite memory on its host. The desktop and headless Server use the same host protocol. [Optional extension slots and trusted managed hosts](./server/README.md#受信托管宿主可选) are independent of device authorization.
+Core is the cloud state machine for authentication, permissions, messages and jobs. Each Pai has a private, plain-text memory directory on its host. The desktop and headless Server use the same host protocol. [Optional extension slots and trusted managed hosts](./server/README.md#受信托管宿主可选) are independent of device authorization.
 
 ### Preview the web app
 

@@ -78,7 +78,15 @@ case "$1" in
  --print)
  test -z "$SKIFF_TOKEN" || exit 41
  case "$*" in *"--tools  --disable-slash-commands --permission-mode dontAsk --strict-mcp-config"*"--no-session-persistence"*) ;; *) exit 42;; esac
- /bin/cat >/dev/null
+ input=$(/bin/cat)
+ case "$input" in
+ *memory_upkeep*friday*T-123*|*memory_upkeep*T-123*friday*)
+ case "$input" in
+ *'"staged":true'*) echo '{"result":"done"}';;
+ *) echo '{"result":"{\"tool\":\"save_memory\",\"args\":{\"op\":\"add\",\"body\":\"Friday digest\"}}"}';;
+ esac
+ exit 0;;
+ esac
  if [ -f "$HOME/interrupt" ]; then echo $$ > "$HOME/pid"; exec /bin/sleep 20; fi
  echo '{"result":"headless reply"}';;
  *) exit 43;;
@@ -161,8 +169,24 @@ esac
 			}
 			frame.BotID = ""
 			frame.HostEpoch = 0
-			send(protocol.HostSync, protocol.HostSyncPayload{Bots: []protocol.HostAssignment{{ID: bot, HostEpoch: 1}}})
+			send(protocol.HostSync, protocol.HostSyncPayload{Bots: []protocol.HostAssignment{{ID: bot, HostEpoch: 1}}, Timezone: "UTC", UpkeepEnabled: !interrupt})
 			read(protocol.HostState)
+			if !interrupt {
+				req := read(protocol.UpkeepContext)
+				req.Type = protocol.UpkeepResult
+				req.Payload, _ = json.Marshal(protocol.UpkeepResultPayload{Chat: &protocol.TurnEngine{Engine: "claude", MessageID: req.RequestID}, Timezone: "UTC", Enabled: true, Next: json.RawMessage(`{}`), Messages: []json.RawMessage{json.RawMessage(`{"id":"11111111111111111111111111111111","content":"friday updates preferred"}`)}, Closures: []json.RawMessage{json.RawMessage(`["T-123","done","release","complete"]`)}})
+				if err := ws.WriteJSON(req); err != nil {
+					t.Fatal(err)
+				}
+				read(protocol.MemoryChanged)
+				files, _ := filepath.Glob(filepath.Join(c.StateDir, "hosts", "*", bot, "MEMORY.md"))
+				if len(files) != 1 {
+					t.Fatal("missing primary")
+				}
+				if data, e := os.ReadFile(files[0]); e != nil || !strings.Contains(string(data), "Friday digest") {
+					t.Fatal("missing model summary")
+				}
+			}
 			frame.BotID = bot
 			frame.HostEpoch = 1
 			frame.SessionID = strings.Repeat("e", 32)

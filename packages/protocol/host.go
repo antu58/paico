@@ -63,6 +63,7 @@ type HostAssignment struct {
 	ID         string `json:"id"`
 	HostEpoch  int64  `json:"host_epoch"`
 	ProfileSeq int64  `json:"profile_seq"`
+	Soul       string `json:"soul,omitempty"`
 }
 
 type HostSyncPayload struct {
@@ -73,9 +74,10 @@ type HostSyncPayload struct {
 }
 
 type HostBotState struct {
-	ID        string `json:"id"`
-	HostEpoch int64  `json:"host_epoch"`
-	State     string `json:"state"` // ready, initializing, storage_unavailable
+	MemoryUpdatedAt *time.Time `json:"memory_updated_at,omitempty"`
+	ID              string     `json:"id"`
+	HostEpoch       int64      `json:"host_epoch"`
+	State           string     `json:"state"` // ready, initializing, storage_unavailable
 }
 
 type HostStatePayload struct {
@@ -117,6 +119,8 @@ type TurnStartPayload struct {
 	Input        json.RawMessage   `json:"input"`
 	Resources    []json.RawMessage `json:"resources"`
 	AllowedTools []string          `json:"allowed_tools"`
+	MemoryRules  string            `json:"memory_rules,omitempty"`
+	Soul         string            `json:"soul,omitempty"`
 	MemoryMode   string            `json:"memory_mode"`
 	ExpiresAt    time.Time         `json:"expires_at"`
 }
@@ -174,11 +178,12 @@ type MemoryChange struct {
 
 // Core adds host_node_id, host_epoch and host_revision after rechecking ownership.
 type MemoryResultPayload struct {
-	Content      *string       `json:"content,omitempty"`
-	ContentHash  string        `json:"content_hash,omitempty"`
-	Entries      []MemoryEntry `json:"entries,omitzero"`
-	MemoryChange *MemoryChange `json:"memory_change"`
-	Code         string        `json:"code,omitempty"`
+	LastUpkeepDate string        `json:"last_upkeep_date,omitempty"`
+	Content        *string       `json:"content,omitempty"`
+	ContentHash    string        `json:"content_hash,omitempty"`
+	Entries        []MemoryEntry `json:"entries,omitzero"`
+	MemoryChange   *MemoryChange `json:"memory_change"`
+	Code           string        `json:"code,omitempty"`
 }
 
 type MemoryChangedPayload struct{}
@@ -190,6 +195,7 @@ type UpkeepContextPayload struct {
 }
 
 type UpkeepResultPayload struct {
+	Chat     *TurnEngine       `json:"chat,omitempty"`
 	Messages []json.RawMessage `json:"messages"`
 	Closures []json.RawMessage `json:"closures"`
 	Next     json.RawMessage   `json:"next"`

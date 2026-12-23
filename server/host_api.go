@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"unicode"
 
@@ -136,6 +137,9 @@ func (a *app) createHosted(w http.ResponseWriter, r *http.Request, i input, firs
 	}
 	jsonOut(w, status, result)
 }
+
+var memoryEntryID = regexp.MustCompile(`^(?:m_[a-f0-9]{6,16}|[a-f0-9]{32})$`)
+
 func (a *app) readHostMemory(w http.ResponseWriter, r *http.Request, p actor, bot string) {
 	if r.Method != "GET" {
 		w.Header().Set("Allow", "GET")
@@ -145,7 +149,7 @@ func (a *app) readHostMemory(w http.ResponseWriter, r *http.Request, p actor, bo
 	ctx := r.Context()
 	query, err := url.ParseQuery(r.URL.RawQuery)
 	entry := query.Get("entry_id")
-	if r.URL.RawQuery != "" && (err != nil || len(query) != 1 || len(query["entry_id"]) != 1 || !validID.MatchString(entry)) {
+	if r.URL.RawQuery != "" && (err != nil || len(query) != 1 || len(query["entry_id"]) != 1 || !memoryEntryID.MatchString(entry)) {
 		panic(hostError{"INVALID_INPUT", "", false})
 	}
 	var node, revision string
@@ -180,7 +184,7 @@ func (a *app) readHostMemory(w http.ResponseWriter, r *http.Request, p actor, bo
 	if body.Code != "" || entry == "" && (body.Content == nil || body.ContentHash != digest(*body.Content)) || entry != "" && (len(body.Entries) != 1 || body.Entries[0].EntryID != entry || body.Entries[0].Revision < 1) {
 		panic(hostError{"HOST_STORAGE_UNAVAILABLE", node, false})
 	}
-	res := map[string]any{"host_node_id": node, "host_epoch": epoch, "host_revision": revision, "memory_change": body.MemoryChange}
+	res := map[string]any{"host_node_id": node, "host_epoch": epoch, "host_revision": revision, "memory_change": body.MemoryChange, "last_upkeep_date": body.LastUpkeepDate}
 	if entry == "" {
 		res["content"], res["content_hash"] = body.Content, body.ContentHash
 	} else {

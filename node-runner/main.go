@@ -1649,7 +1649,7 @@ func connectWithTokens(ctx context.Context, c config, tokens *tokenSource, sampl
 	generation := m.ConnectionID
 	var kernel *host.Kernel
 	if m.HostProtocol == protocol.HostProtocol {
-		kernel, err = host.NewKernel(child, c.StateDir, c.Server, c.UserID, c.NodeID, generation, host.Runtime{Ready: c.chatReady, Run: c.runChat}, client.Send)
+		kernel, err = host.NewKernel(child, c.StateDir, c.Server, c.UserID, c.NodeID, generation, host.Runtime{Ready: c.chatReady, Run: c.runChat, ContainsSecret: store.ContainsValue}, client.Send)
 		if err != nil {
 			return err
 		}

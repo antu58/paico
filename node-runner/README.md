@@ -57,7 +57,11 @@ Codex 忽略用户配置与规则，使用只读沙箱、禁审批和禁搜索�
 
 工作文件夹不是聊天前提。限本机受保护的守护进程 stdin 每行一个 JSON，例如 `{"folders":{"id":"11111111111111111111111111111111","action":"add","paths":["/absolute/project"]}}`；list 查询，remove 撤销单根。读取对应的 `SKIFF_FOLDERS` 回执；绝不把该输入代理给远端。撤销会重验队列并停止关联执行，不能依靠协议上报的目录授权。
 
-桌面与 Server 同用 `packages/host`。Go 只在收到当代预留对应的 start 后启动单轮 stdio 进程，不给对话原生文件、命令或 MCP 权限。记忆保存在 `state_dir/hosts/<服务账号节点摘要>/<派派ID>/memory.sqlite`，独占写入，`MEMORY.md` 可再生。缺盘或代次不符时停止接手，勿用新空目录重建。账号时区默认 03:00 在线空闲整理明确的记忆证据，不外发、不派工。
+桌面与 Server 共用 `packages/host`。受限对话进程没有任意文件、命令或 MCP 权限；文件工具只能访问 `state_dir/hosts/<服务账号节点摘要>/<派派ID>/` 内的 `SOUL.md`、`MEMORY.md`、`memory/archive.md`、笔记和月度流水。用户工作文件夹仍需单独授权。
+
+每个目录独占写锁，提交时校验修订或内容哈希，临时文件同步后原子替换。旧主本只读导出后保留 `memory.sqlite.migrated.bak`。缺盘或代次不符时停止接手，不重建空目录。恢复误写可在宿主停止后用 `.snapshots/` 中核对过的热页替换 `MEMORY.md`，保留 `.tombstones` 和 `.state.json`。
+
+账号时区默认 03:00 后空闲且有素材时，宿主调用设备默认对话模型整理；休眠后重连或唤醒补跑，当日成功后不重复，不外发、不派工。
 
 ## 本机托管工具箱
 

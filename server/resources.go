@@ -13,7 +13,7 @@ func (a *app) me(w http.ResponseWriter, r *http.Request) {
 	jsonOut(w, 200, map[string]any{"subject": p.Subject, "user_id": p.UserID})
 }
 
-const botColumns = `x.host_node_id,x.host_epoch,NULL AS chat,x.chat_engine,x.chat_provider,x.chat_model,x.chat_thinking,x.chat_speed,x.user_id,x.id,x.kind,x.role_type,x.name,x.persona,x.avatar,x.avatar_file_id,x.avatar_filename,
+const botColumns = `x.host_node_id,x.host_epoch,x.memory_updated_at,NULL AS chat,x.chat_engine,x.chat_provider,x.chat_model,x.chat_thinking,x.chat_speed,x.user_id,x.id,x.kind,x.role_type,x.name,x.persona,x.avatar,x.avatar_file_id,x.avatar_filename,
  x.last_node_id,x.deleted_at,x.last_engine,x.summary,x.deleting_at`
 const botSelect = "SELECT " + botColumns + " FROM bots x WHERE x.user_id=$1"
 const skillSelect = `SELECT s.user_id,s.id AS skill_id,s.id,s.name,s.description,s.scope,s.builtin,s.builtin_mountable,s.recommended_roles,s.tags,s.recommended_skill_id,v.version,v.content_hash,v.source_type,v.source_ref,v.references_manifest AS references,jsonb_array_length(v.references_manifest) AS reference_count,v.created_at FROM skills s JOIN LATERAL (SELECT * FROM skill_versions WHERE user_id=s.user_id AND skill_id=s.id ORDER BY version DESC LIMIT 1) v ON true WHERE s.user_id=$1 AND s.deleted_at IS NULL AND (NOT s.builtin OR s.builtin_mountable)`
