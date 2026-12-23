@@ -218,7 +218,6 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             Language.system -> Locale.getDefault().toLanguageTag()
         }
     }
-    internal val secrets = SecretsApi(auth)
     internal var usageRefresh by mutableLongStateOf(0)
         private set
     internal suspend fun tokenUsage(days: Int) = repository?.tokenUsage(days) ?: throw ApiFailure(401)
@@ -1259,6 +1258,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         startRealtime()
     }
     fun logout() = launchAction {
+        hosts?.sync?.close()
         zoneJob?.cancel()
         cancelResourceJobs()
         deviceTools.detach()

@@ -271,3 +271,148 @@ it("only illustrates an empty device projection after host confirmation",()=>{
   publish(http.attached.body);
   expect(scene()).toBeNull();
 });
+
+const secret = {name:"MY_API_KEY",description:"Sample",updated_at:"2026-01-01T10:00:00Z"};
+const editorValue = () => document.querySelector<HTMLInputElement>("dialog input[type=password]")!;
+async function enter(field:HTMLInputElement,value:string) {
+  await act(async()=>{
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value")!.set!.call(field,value);
+    field.dispatchEvent(new Event("input",{bubbles:true}));
+  });
+}
+
+it("keeps an initial metadata read alive on pagehide but clears an open editor",async()=>{
+  let release!:(rows:(typeof secret)[])=>void;
+  const list=vi.spyOn(api.nodeSecrets!,"list").mockImplementationOnce(()=>new Promise(done=>{release=done;}));
+  publish(http.complete.body);
+  await renderDevice({});
+  act(()=>{ window.dispatchEvent(new Event("pagehide")); });
+  await act(async()=>release([secret]));
+  expect(list).toHaveBeenCalledOnce();
+  expect(document.querySelector(".device-secret-row")?.textContent).toContain(secret.name);
+  await click("Update");
+  const input=editorValue();
+  await enter(input,"invalid-"+crypto.randomUUID());
+  act(()=>{ window.dispatchEvent(new Event("pagehide")); });
+  expect(!input.value && !editorValue()).toBe(true);
+});
+
+it("keeps device secrets stable over lease gaps and retires the editor on actual revocation",async()=>{
+  const list=vi.spyOn(api.nodeSecrets!,"list").mockResolvedValue([secret]);
+  const snapshot=http.complete.body;
+  publish(snapshot);
+  await renderDevice({});
+  const row=document.querySelector(".device-secret-row");
+  expect(row?.textContent).toContain(secret.name);
+  for(let i=0;i<3;i++){
+    act(()=>sync.connection(false));
+    expect(button("Update")!.disabled).toBe(true);
+    act(()=>sync.connection(true));
+    expect(button("Update")!.disabled).toBe(true);
+    publish(snapshot);
+    expect(document.querySelector(".device-secret-row")).toBe(row);
+    expect(button("Update")!.disabled).toBe(false);
+  }
+  expect(list).toHaveBeenCalledOnce();
+  await click("Update");
+  const input=editorValue();
+  await enter(input,"invalid-"+crypto.randomUUID());
+  act(()=>sync.event({type:"node.updated",resource_id:desk.node_id}));
+  expect(editorValue()===input && input.disabled).toBe(true);
+  expect(button("Confirm update")!.disabled).toBe(true);
+  publish({...snapshot,nodes:[{...desk,owned:false}]});
+  expect(!input.value && !editorValue()).toBe(true);
+  expect(document.querySelector(".device-secrets")?.textContent).toContain("permission");
+  expect(document.querySelector(".device-secret-row")).toBeNull();
+  expect(list).toHaveBeenCalledOnce();
+});
+
+it("prevents silent overwrite after another client adds the variable during editing",async()=>{
+  const list=vi.spyOn(api.nodeSecrets!,"list").mockResolvedValueOnce([]).mockResolvedValue([secret]);
+  publish(http.complete.body);
+  await renderDevice({});
+  await act(async()=>byLabel("Add secret")!.click());
+  await enter(document.querySelector<HTMLInputElement>('[placeholder="MY_API_KEY"]')!,secret.name);
+  await enter(editorValue(),"invalid-"+crypto.randomUUID());
+  await click("Confirm addition");
+  expect(list).toHaveBeenCalledTimes(2);
+  expect(document.querySelector(".device-secret-row")?.textContent).toContain(secret.description);
+  expect(editorValue()).toBeNull();
+});
+
+it("cancels a late device secrets read across a same-user login and node deletion",async()=>{
+  let release!:(rows:(typeof secret)[])=>void;
+  const list=vi.spyOn(api.nodeSecrets!,"list").mockImplementationOnce(()=>new Promise(done=>{release=done;}))
+    .mockResolvedValue([{...secret,name:"NEW"}]);
+  publish(http.complete.body);
+  await renderDevice({});
+  const first=list.mock.calls[0][1];
+  act(()=>sync.reset());
+  expect(first.aborted).toBe(true);
+  sync=new HostSync();
+  sync.connection(true);
+  vi.spyOn(api,"hosts","get").mockReturnValue(sync);
+  publish(http.complete.body);
+  await renderDevice({});
+  await act(async()=>release([secret]));
+  expect(document.querySelector(".device-secret-row strong")?.textContent).toBe("NEW");
+  act(()=>sync.event({type:"node.deleted",resource_id:desk.node_id}));
+  expect(document.querySelector(".device-secret-row")).toBeNull();
+});
+
+it("keeps the last list without replaying an interrupted write or rereading on reconnect",async()=>{
+  const previous=api.nodeSecrets!;
+  let release!:(row:typeof secret)=>void;
+  let reads=0, writes=0;
+  api.nodeSecrets={
+    ...previous,
+    list:async ()=>{ reads++; return [secret]; },
+    put:async ()=>{ writes++; return new Promise(done=>{release=done;}); },
+  };
+  try {
+    publish(http.complete.body);
+    await renderDevice({});
+    const row=document.querySelector(".device-secret-row");
+    await click("Update");
+    await enter(editorValue(),"invalid-"+crypto.randomUUID());
+    await click("Confirm update");
+    act(()=>sync.connection(false));
+    expect(document.querySelector(".device-secret-row")).toBe(row);
+    expect(button("Update")!.disabled).toBe(true);
+    act(()=>sync.connection(true));
+    publish(http.complete.body);
+    await act(async()=>release({...secret,description:"late"}));
+    expect(row?.textContent).toContain(secret.description);
+    expect(document.querySelector(".device-secrets")?.textContent).toContain("unconfirmed");
+    expect([reads,writes]).toEqual([1,1]);
+  } finally { api.nodeSecrets=previous; }
+});
+
+it("drops a late write when the selected computer changes",async()=>{
+  const previous=api.nodeSecrets!;
+  let release!:(row:typeof secret)=>void;
+  let signal:AbortSignal|undefined;
+  api.nodeSecrets={
+    ...previous,
+    list:async id=>id===desk.node_id ? [secret] : [],
+    put:async (_id,_name,_value,_description,cancel)=>{
+      signal=cancel;
+      return new Promise(done=>{release=done;});
+    },
+  };
+  try {
+    const second={...desk,node_id:"other",host_configured:false,host_ready:false,host_bot_ids:[]};
+    publish({...http.complete.body,nodes:[desk,second]});
+    await renderDevice({});
+    await click("Update");
+    const input=editorValue();
+    await enter(input,"invalid-"+crypto.randomUUID());
+    await click("Confirm update");
+    expect(!input.value).toBe(true);
+    await renderDevice({node_id:second.node_id});
+    expect(signal?.aborted).toBe(true);
+    await act(async()=>release(secret));
+    expect(document.querySelector(".device-secret-row, .device-secret-dialog")).toBeNull();
+    expect(document.querySelector(".device-secrets")?.textContent).toContain("No secrets yet");
+  } finally { api.nodeSecrets=previous; }
+});

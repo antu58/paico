@@ -130,3 +130,9 @@ adb pull "/sdcard/Download/paico-tests/${OUT##*/}" "$OUT/android"
 设备接入界面改动时，手机和宽屏分别选 `HostAccessUiTest#guideAndRefresh`、`HostAccessUiTest#extensionRequiresLiveGrant`、`HostFlowUiTest#nodeListBanner`。校验引导原生行与内缩分隔、空态、末台设备后的唯一操作行、撤权和空实现无占位。接入回调另选 `HostFlowUiTest#acquireAfterSseKeepsNameDraft` 和 `HostFlowUiTest#bannerWaitsForExactNodeAndHonorsNavigation`，检查切页失效与迟到回调去重。用 `HostFlowUiTest#firstAvatarIsDraftUntilCreation` 比对 `first-preview`、`jelly-ella` 与 `jelly-draft` 三张截图，首建静态图来自共享资源 `packages/jelly-avatar/first-pai.png`，未拍照时不向创建请求写入头像字段。
 
 账号用量选 `./gradlew :app:testUiTestUnitTest --tests com.paico.mobile.AccountUsageTest`。按定向截图步骤在隔离包选 `HostFlowUiTest#accountUsage`，分别传 `-e viewport phone` 和 `-e viewport tablet`。以合成登录和测试注册核对空槽、同宽与行高、按需分段、迟到结果、显示身份更换和实际撤权。断流仅切换组件的实时授权输入，宿主槽跨重连的持续挂载须与宿主同步改动合验。
+
+### 设备密钥（环境变量）
+
+在电脑详情查看变量名、说明和更新时间。添加前核对是否同名，更新时输入新值，删除时确认电脑和变量名。当前权限待确认时暂停操作，设备离线后隐藏旧列表。
+
+运行 `./gradlew :app:testDebugUnitTest --tests com.paico.mobile.SecretsApiTest --tests com.paico.mobile.HostSyncTest.deviceSecretsRequireCurrentOwnership` 核对来源、路径、空白字符、失效登录、撤权和写入不重试。按定向截图步骤使用独立测试包和回环网关，选 `HostFlowUiTest#deviceSecrets`、`NodeScreenUiTest#deviceNavigation`，分别传入手机和平板视口，验证添加、更新、删除、瞬断、离线及 MCP 导航。只使用合成样本，禁止留存输入、请求体或输入过程截图。

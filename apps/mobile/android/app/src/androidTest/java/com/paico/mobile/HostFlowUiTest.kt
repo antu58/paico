@@ -15,6 +15,7 @@ import androidx.compose.material3.Text
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -91,6 +92,134 @@ class HostFlowUiTest {
                 initializer { AppModel(app, gateway, transport, extensions) }
             })[AppModel::class.java]
         }
+    }
+
+    @Test fun deviceSecrets() {
+        val page = InstrumentationRegistry.getInstrumentation().context.assets.open("http.json").reader().use {
+            JsonParser.parseReader(it).asJsonObject.obj("complete")!!.obj("body")!!
+        }
+        val desk = page.rows("nodes").single()
+        desk.addProperty("name", "Mac Studio")
+        val preview = PreviewEndpoint(false)
+        val route = "/api/v1/nodes/desk-1/secrets"
+        val dummy = " " + java.util.UUID.randomUUID() + " "
+        val variable = "MY_API_KEY"
+        val meta = json("name" to variable, "description" to "Build", "updated_at" to "2026-01-02T03:04:05Z")
+        var rows = emptyList<JsonObject>()
+        var reads = 0
+        var writes = 0
+        var offline = false
+        val endpoint = object : Endpoint by preview {
+            override suspend fun request(path: String, method: String, body: JsonObject?): JsonElement = when {
+                path.substringBefore('?') in setOf("/api/v1/workspace", "/api/v1/workspace/delta") -> page.deepCopy()
+                path == route && method == "GET" -> {
+                    reads++
+                    if (offline) throw ApiFailure(503, json("code" to "node_offline"))
+                    json("node_id" to "desk-1", "online" to true, "secrets" to rows)
+                }
+                path == "$route/$variable" && method == "PUT" -> {
+                    check(body?.get("value")?.asString == dummy)
+                    if (++writes == 2) throw ApiFailure(500, json("message" to "internal diagnostic"))
+                    rows = listOf(meta)
+                    meta
+                }
+                path == "$route/$variable" && method == "DELETE" -> {
+                    writes++
+                    rows = emptyList()
+                    json()
+                }
+                else -> preview.request(path, method, body)
+            }
+        }
+        val model = restoredModel(endpoint)
+        connect()
+        compose.waitUntil(12_000) { model.signedIn && model.hosts?.sync?.current != null }
+        val client = model.hosts!!
+        compose.runOnIdle { model.page = Page.Nodes; client.selectedNode.value = "desk-1" }
+        render(model) { AppShell(model) }
+        fun tag(key: String) = compose.onNodeWithTag("secret-$key", useUnmergedTree = true)
+        fun tap(key: String) { tag(key).performScrollTo().performClick() }
+        fun confirm() {
+            tag("next").performClick()
+            compose.onNode(hasAnyAncestor(isDialog()) and hasText(variable)).assertExists()
+            compose.onNode(hasAnyAncestor(isDialog()) and hasText("Mac Studio")).assertExists()
+            tag("confirm").performClick()
+        }
+        fun edit(key: String) {
+            tap(key)
+            if (key == "add") tag("name").performTextInput(variable) else tag("name").assertDoesNotExist()
+            val field = tag("value")
+            val semantics = field.fetchSemanticsNode().config
+            check(SemanticsProperties.Password in semantics && SemanticsActions.CopyText !in semantics)
+            tag("next").assertIsNotEnabled()
+            field.performTextInput(dummy)
+            tag("next").assertIsEnabled()
+        }
+        compose.onNodeWithText("暂无密钥").performScrollTo()
+        shot("secrets-empty")
+        // Capture metadata before opening any secure dialog, including the empty editor.
+        compose.runOnIdle {
+            rows = listOf(meta) + json("name" to "DATA_PIPELINE_RELEASE_AUTOMATION_KEY",
+                "description" to "Automated tests · build and release", "updated_at" to "2026-01-01T00:00:00Z")
+            client.selectedNode.value = ""
+        }
+        compose.runOnIdle { client.selectedNode.value = "desk-1" }
+        for (language in listOf(Language.zh, Language.en)) for (theme in listOf(Appearance.light, Appearance.dark)) {
+            compose.runOnIdle { model.changeLanguage(language); model.changeAppearance(theme) }
+            tag("delete-DATA_PIPELINE_RELEASE_AUTOMATION_KEY").performScrollTo()
+            shot("secrets-${language.name}-${theme.name}")
+        }
+        compose.runOnIdle { client.selectedNode.value = ""; offline = true }
+        compose.runOnIdle { client.selectedNode.value = "desk-1" }
+        compose.onNodeWithText("Device offline. You can’t view or change secrets on this device right now.").performScrollTo()
+        tag("add").assertDoesNotExist()
+        shot("secrets-offline")
+        compose.runOnIdle { model.changeLanguage(Language.zh); model.changeAppearance(Appearance.light) }
+        compose.onNodeWithText("设备离线，暂无法查看或修改本机密钥").performScrollTo()
+        shot("secrets-offline-zh")
+        compose.runOnIdle { model.changeLanguage(Language.en) }
+        compose.runOnIdle { client.selectedNode.value = ""; rows = emptyList(); offline = false }
+        compose.runOnIdle { client.selectedNode.value = "desk-1" }
+        edit("add")
+        compose.runOnIdle { rows = listOf(meta) }
+        confirm()
+        tag("update-$variable").assertExists()
+        assertEquals(0, writes)
+        edit("update-$variable")
+        confirm()
+        assertEquals(1, writes)
+        edit("update-$variable")
+        confirm()
+        compose.onNodeWithText("internal diagnostic").assertDoesNotExist()
+        assertEquals(2, writes)
+        tap("add")
+        tag("name").performTextInput(variable)
+        tag("next").assertIsNotEnabled()
+        tag("cancel").performClick()
+        tap("delete-$variable")
+        tag("cancel").performClick()
+        assertEquals(2, writes)
+        tap("delete-$variable")
+        tag("confirm").performClick()
+        compose.onNodeWithText("No secrets yet").assertExists()
+        assertEquals(3, writes)
+        edit("add")
+        confirm()
+        tag("update-$variable").assertExists()
+        assertEquals(4, writes)
+        val count = reads
+        compose.runOnIdle { client.sync.connectionReady(false) }
+        tag("update-$variable").assertIsNotEnabled()
+        compose.onNodeWithText(variable).assertExists()
+        compose.runOnIdle { client.sync.connectionReady(true); check(client.sync.finish(client.sync.begin()!!, page) == HostResult.Applied) }
+        tag("add").assertIsEnabled()
+        assertEquals(count, reads)
+        edit("update-$variable")
+        compose.runOnIdle { client.sync.finish(client.sync.begin()!!, null, denied = true) }
+        tag("value").assertDoesNotExist()
+        compose.onNodeWithText(variable).assertDoesNotExist()
+        compose.onNodeWithText("You don’t have permission to manage secrets on this device.").assertExists()
+        assertEquals(4, writes)
     }
 
     /** Exercise the list itself even when an empty account normally opens the connection guide. */

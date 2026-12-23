@@ -694,6 +694,7 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
                                     }
                                     if (!n.isCloud && ops != null) TransferPanel(model, transfers, transferIssues, ops.localNode, ops::cancel, ops::dismissIssue)
                                 }
+                                NodeDetailSection.Secrets -> DeviceSecretsSection(model, n)
                                 NodeDetailSection.ThirdPartyTools -> if (client == null || host?.owned == true) DeviceToolsSection(model, n)
                                 NodeDetailSection.Agents -> if (client != null && (n.isCloud || !canConfigure)) {
                                     val section = client.extensions.managedAgentSection(n.node_id, client.sync)

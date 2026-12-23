@@ -11,7 +11,6 @@ import {
   MessageSquare,
   Box,
   ChevronRight,
-  KeyRound,
   Server,
   LogOut,
   Monitor,
@@ -53,7 +52,6 @@ import {
 import { desktop } from "./desktop";
 import { AddSkillDialog, RecommendedSkills } from "./components/AddSkillDialog";
 import { McpDialog } from "./components/McpDialog";
-import { SecretsDialog } from "./components/SecretsDialog";
 import { AccountCenter } from "./components/AccountCenter";
 import { SettingsDialog, ProfileHero, ProfilePreferences, ProfileAbout, type SettingsTab } from "./components/SettingsDialog";
 import { UserAvatar, useUserAvatar } from "./components/UserAvatar";
@@ -178,9 +176,8 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   const searchPosition = useMemo(() => createRef<SearchPosition>(), [state?.account?.user_id]);
   const taskPosition = useMemo(() => createRef<TaskListPosition>(), [state?.account?.user_id]);
   const [mcpOpen,setMcpOpen] = useState(false);
-  const [secretsOpen,setSecretsOpen] = useState(false);
   const userId = state?.account?.user_id;
-  useEffect(()=>{setMcpOpen(false);setSecretsOpen(false);},[userId]);
+  useEffect(()=>{setMcpOpen(false);},[userId]);
   const [botId, setBotId] = useState("");
   // null means no default selection has been made; empty string is the session guide.
   const [sessionId, setSessionId] = useState<string | null>(null);
@@ -1702,12 +1699,6 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       {lang === "zh" ? "退出登录" : "Sign out"}
     </button>
   );
-  const extensionEntries = (
-    <button type="button" className="profile-link profile-item" onClick={()=>{setAccountPinned(false);setSecretsOpen(true);}}>
-      <KeyRound size={20} aria-hidden="true"/>{lang==="zh"?"密钥":"Secrets"}
-      <ChevronRight size={17} aria-hidden="true"/>
-    </button>
-  );
   const accountOptions = (
     <>
       <div className="account-identity">
@@ -1726,7 +1717,6 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
           <UserRound size={16} strokeWidth={1.5}/>
           {lang==="zh"?"账号中心":"Account Center"}<ChevronRight size={14}/>
         </button>
-        {extensionEntries}
         <button onClick={()=>openSettings()}>
           <Settings2 size={16} strokeWidth={1.5}/>
           {lang==="zh"?"设置":"Settings"}<ChevronRight size={14}/>
@@ -1919,7 +1909,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     ) : page === "nodes" ? (
       currentNode ? (
         <NodeView
-          key={currentNode.type==="cloud"?JSON.stringify([owner,resourceEpoch,currentNode.node_id]):currentNode.node_id}
+          key={JSON.stringify([owner,resourceEpoch,currentNode.node_id])}
           mobile={mobile}
           notificationEntry={mobileNotification}
           node={currentNode}
@@ -1970,7 +1960,6 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
                 <ChevronRight size={17} />
               </button>
             ))}
-          {extensionEntries}
         </div>
         <h2 className="profile-label">{lang==="zh"?"偏好设置":"Preferences"}</h2>
         <ProfilePreferences {...profileProps}/>
@@ -2160,8 +2149,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
         <TaskCard task={searchDetail} state={state} lang={lang} mutate={mutate} close={backToSearch} openTask={openTaskChat}/>
       </TaskDrawer>}
       {mcpOpen && <McpDialog key={userId} client={api.mcp} lang={lang} close={()=>setMcpOpen(false)}/>}
-      {secretsOpen && <SecretsDialog client={api.secrets} bots={state.bots} lang={lang} close={()=>setSecretsOpen(false)}/>}
-      {settingsTab && !mcpOpen && !secretsOpen && !accountCenterOpen && <SettingsDialog {...profileProps} extensionEntries={extensionEntries} key={settingsTab} initialTab={settingsTab}/>}
+      {settingsTab && !mcpOpen && !accountCenterOpen && <SettingsDialog {...profileProps} key={settingsTab} initialTab={settingsTab}/>}
       {searchOpen && <GlobalSearch key={state.account.user_id} position={searchPosition} lang={lang} bots={state.bots} search={api.search} close={()=>setSearchOpen(false)} navigate={navigateSearchHit}/>}
     </div>
   );

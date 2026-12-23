@@ -211,9 +211,10 @@ class HttpTransport(private val gateway: Gateway) : Transport {
         suspendCancellableCoroutine { continuation ->
             require(path.startsWith("/") && !path.startsWith("//"))
             val contentType = headers.entries.firstOrNull { it.key.equals("Content-Type", true) }?.value?.toMediaTypeOrNull()
+            val nodeSecrets = path.matches(Regex("/api/v1/nodes/[^/]+/secrets(?:/[^/]+)?"))
             val payload = when {
                 // OkHttp may replay a 503 with Retry-After: 0 even when connection retries are off.
-                body != null && (path.endsWith("/chat") || path.endsWith("/workspace-action") || path.startsWith("/api/v1/message-resources/")) -> object : okhttp3.RequestBody() {
+                body != null && (nodeSecrets || path.endsWith("/chat") || path.endsWith("/workspace-action") || path.startsWith("/api/v1/message-resources/")) -> object : okhttp3.RequestBody() {
                     override fun contentType() = contentType
                     override fun contentLength() = body.toByteArray().size.toLong()
                     override fun writeTo(sink: okio.BufferedSink) { sink.writeUtf8(body) }
@@ -229,7 +230,7 @@ class HttpTransport(private val gateway: Gateway) : Transport {
             }.method(method, payload).build()
             val toolRequest = path.matches(Regex("/api/v1/nodes/[^/]+/tools(?:/.*)?"))
             val client = when {
-                path == "/api/v1/bots/first" || path.nodeMaintenance() || method == "PATCH" && headers["Cache-Control"] == "no-store" -> noReplayHttp
+                nodeSecrets || path == "/api/v1/bots/first" || path.nodeMaintenance() || method == "PATCH" && headers["Cache-Control"] == "no-store" -> noReplayHttp
                 method in setOf("POST", "PATCH", "DELETE") &&
                     (path == "/api/v1/mcp-servers" || path.startsWith("/api/v1/mcp-servers/")) -> noReplayHttp
                 toolRequest -> toolsHttp
@@ -260,6 +261,10 @@ class HttpTransport(private val gateway: Gateway) : Transport {
                             val value = if (raw.isBlank()) JsonObject() else runCatching { JsonParser.parseString(raw) }.getOrDefault(JsonObject())
                             if (!it.isSuccessful) {
                                 if (it.code == 426) throw ApiFailure(426)
+                                if (nodeSecrets) {
+                                    val offline = value.isJsonObject && value.asJsonObject.str("code") == "node_offline"
+                                    throw ApiFailure(it.code, if (offline) json("code" to "node_offline") else JsonObject())
+                                }
                                 if (toolRequest && it.code != 401) {
                                     val error = value.takeIf { json -> json.isJsonObject }?.asJsonObject
                                     val code = listOf("code", "error").firstNotNullOfOrNull { field ->
@@ -625,6 +630,19 @@ class AuthClient(val gateway: Gateway, private val store: SessionStore, transpor
                         }
                     })
                 }
+            }
+        }
+    }
+
+    internal fun deviceSecrets(node: String, current: () -> Boolean): DeviceSecretsApi {
+        val owner = ownerGeneration
+        return DeviceSecretsApi(node) { path, method, body ->
+            authorized(replay = false, owner = owner) { token ->
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                check(owner == ownerGeneration && current())
+                http.send(path, method, body?.toString(), headers() + mapOf(
+                    "Authorization" to "Bearer $token", "Cache-Control" to "no-store"
+                )).also { check(owner == ownerGeneration && current()) }
             }
         }
     }

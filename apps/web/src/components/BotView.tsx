@@ -6,7 +6,6 @@ import { useCopyText } from "./useCopyText";
 import type { LiveChatStore } from "../api/chatStreams";
 import { useComposerMentions } from "./ComposerMentions";
 import { Handoff } from "./Handoff";
-import { SecretHandoff } from "./SecretHandoff";
 import { composerKey, composerPlatform } from "./composerKeys";
 import { useToast } from "./Toast";
 import { isWorkspaceCard } from "../api/workspaceAction";
@@ -442,7 +441,7 @@ export function BotView({
   outbox: LocalTurn[];
   retryLocal: (turn:LocalTurn)=>void;
   chatOperation: (action: Extract<Action,{type:"session.stop"|"session.queue.cancel"|"session.queue.interrupt"}>) => Promise<boolean>;
-  attachmentApi: Pick<SkiffApi,"canvas"|"attachmentContent"|"taskReport"|"taskCards"|"secrets">;
+  attachmentApi: Pick<SkiffApi,"canvas"|"attachmentContent"|"taskReport"|"taskCards">;
   resources?: ResourceClient;
   updateResource?: (card: ResourceCard) => void;
   connectorApi?: MemberConnectorApi;
@@ -946,7 +945,6 @@ export function BotView({
                     <MessageAttachments attachments={m.attachments} api={attachmentApi} onError={attachmentError}/>
                     <MessageLocalFiles files={m.local_files} lang={lang} localNodeId={localNode?.node_id} onError={attachmentError}/>
                     {m.thinking?.trim() && <Thinking lang={lang} content={m.thinking} />}
-                    {m.secret_export_card && <SecretHandoff card={m.secret_export_card} client={attachmentApi.secrets} lang={lang}/>}
                     {m.task_card ? <Handoff card={m.task_card} lang={lang} api={attachmentApi}
                       current={bot} bots={state.bots} openTask={openWorker(m.task_card.id,m.task_card.task_id)}
                       stop={id=>m.task_card?.to_kind==="device"?cancelWorker(id):cancelCollaboration(id)}/>

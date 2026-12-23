@@ -472,7 +472,6 @@ type PreviewIncomingMessage = {botId:string; connectorId:string; externalChatId:
 type PreviewApi = SkiffApi & {receivePreviewIM(message: PreviewIncomingMessage): Session};
 
 import { previewMcp } from "./previewMcp";
-import { previewSecrets } from "./secrets";
 // No cursor or arbitrary raw response belongs to the synthetic disk format.
 const previewFields = new Set<keyof PreviewWorkspace | "preview_format">([
   "account","profile","offline","bots","sessions","workers","collaborations","tasks",
@@ -825,7 +824,6 @@ export function createPreviewApi(
     }),
     mode: "preview",
     mcp: previewMcp(),
-    secrets: previewSecrets(),
     async search(options, signal) {
       signal?.throwIfAborted();
       return previewSearch(load(), options);

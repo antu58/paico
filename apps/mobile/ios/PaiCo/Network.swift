@@ -292,7 +292,8 @@ struct HTTPClient {
     }
     func response(_ path: String, method: String = "GET", body: Data? = nil,
                   contentType: String = "application/json", token: String? = nil,
-                  headers: [String: String] = [:], resourceLimit: Int64? = nil, canvasChat: Bool = false) async throws -> (Data, HTTPURLResponse) {
+                  headers: [String: String] = [:], resourceLimit: Int64? = nil, canvasChat: Bool = false,
+                  secretAccess: (@MainActor () -> Bool)? = nil) async throws -> (Data, HTTPURLResponse) {
         guard path.hasPrefix("/"), !path.hasPrefix("//"),
               let url = URL(string: gateway.origin + path) else { throw SkiffError.invalidResponse }
         let models = method == "PATCH" && (url.path.hasPrefix("/api/v1/bots/") || url.path.hasSuffix("/state"))
@@ -302,7 +303,7 @@ struct HTTPClient {
         let release = url.path == "/release/v1/public/apps/paico/check"
         let mcp = pathParts.prefix(3) == ["api", "v1", "mcp-servers"]
         let memory = url.path.hasPrefix("/api/v1/bots/") && url.path.hasSuffix("/memory")
-        let protected = canvasChat || ChatRecovery.canvasLookup || memory || url.path == "/api/v1/bots/first" || deviceTools || models || release || mcp || resourceLimit != nil
+        let protected = secretAccess != nil || canvasChat || ChatRecovery.canvasLookup || memory || url.path == "/api/v1/bots/first" || deviceTools || models || release || mcp || resourceLimit != nil
         if protected {
             if deviceTools && (url.query != nil || url.fragment != nil) { throw SkiffError.invalidResponse }
             req.cachePolicy = .reloadIgnoringLocalCacheData
@@ -344,6 +345,10 @@ struct HTTPClient {
                 data = content
                 response = reply
             } else {
+                if let secretAccess {
+                    guard await secretAccess() else { throw CancellationError() }
+                    try Task.checkCancellation()
+                }
                 (data, response) = try await transport.data(for: req, delegate: protected ? NoRedirect() : nil)
             }
         } catch {
@@ -356,6 +361,18 @@ struct HTTPClient {
             (data, response) = try await transport.data(for: req)
         }
         guard let http = response as? HTTPURLResponse else { throw SkiffError.invalidResponse }
+        if secretAccess != nil {
+            guard http.url == url else { throw SkiffError.invalidResponse }
+            if [409, 503].contains(http.statusCode) {
+                struct Failure: Decodable { let code: String }
+                if (try? JSONDecoder().decode(Failure.self, from: data))?.code == "node_offline" {
+                    throw DeviceSecrets.Failure.offline
+                }
+            }
+            if [401, 403].contains(http.statusCode) { throw DeviceSecrets.Failure.denied }
+            guard http.statusCode == 200 || (method == "DELETE" && http.statusCode == 204) else { throw SkiffError.invalidResponse }
+            return (data, http)
+        }
         if canvasChat, (200..<300).contains(http.statusCode), http.statusCode != 202 { throw SkiffError.invalidResponse }
         // A release response must first pass the active channel check.
         if http.statusCode == 426 && !release { await upgrade.requireUpdate() }
@@ -734,6 +751,18 @@ actor AuthService {
                 resourceLimit: body == nil ? 6_291_456 : 4096)
             guard reply.statusCode == 200 else { throw SkiffError.invalidResponse }
             return data
+        }
+    }
+
+    func deviceSecrets(_ node: String, name: String? = nil, body: Data? = nil,
+                       active: @escaping @MainActor () -> Bool) async throws -> Data {
+        guard HostSnapshot.validNodeID(node), name.map(DeviceSecret.validName) ?? (body == nil) else { throw SkiffError.invalidInput }
+        let path = Repository.base + "/nodes/" + HTTPClient.segment(node) + "/secrets" + (name.map { "/" + HTTPClient.segment($0) } ?? "")
+        let method = name == nil ? "GET" : body == nil ? "DELETE" : "PUT"
+        let owner = generation
+        return try await authorized(replay: false) { token in
+            guard owner == generation else { throw SkiffError.expired }
+            return try await http.response(path, method: method, body: body, token: token, secretAccess: active).0
         }
     }
 

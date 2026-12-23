@@ -112,6 +112,7 @@ go test -race -count=1 ./packages/host ./node-runner -run '^Test(Host.*|ServerEn
 | 变更与风险 | 最小选测与断言 |
 | --- | --- |
 | [界面](#ui) | 交互和视觉分判。Web / Electron [按业务找脚本](tests/ui)；移动端按类或方法筛选 |
+| 设备密钥（768） | Web 选 `nodeSecrets.test.ts`、`HostDevices.test.tsx` 和[浏览器及桌面实拍](tests/ui/README.md#设备密钥)，Apple 选 `DeviceSecretsTests`、`DeviceSecretsUITests/testDeviceSecrets`，Android 选 `SecretsApiTest`、`HostFlowUiTest#deviceSecrets`。仅用隔离合成数据，验证同名、空白、掩码、取消删除、拒绝重放、瞬断、离线、撤权、切号和迟到回执。禁采输入值、请求体或调试跟踪。 |
 | 设置与账号级 MCP | [Chrome / Electron](tests/ui/mcp/mcp-browser.audit.cjs)；Apple `DevicePreferencesTests`、`MCPServersUITests/testManagement`；Android `NodeScreenUiTest#deviceNavigation`、`McpUiTest`。核对账号级扩展不依赖设备。 |
 | 退出登录与注销账号（761） | Web `src/components/AccountCenter.test.tsx`、`App.test.tsx -t 'keeps five mobile nav\|stays signed out\|clears on sign-out'`，Chrome 与桌面用 [本机预览](tests/ui/account/account-safety.audit.cjs)（`VITE_MODE=preview`、本机 `SKIFF_QA_URL`、`SKIFF_QA_DIR`）。[Apple](apps/mobile/ios/README.md) 选 `testAccountSignOutAndDeletionSafety`、`testAccountDeletionPhrase`， [Android](apps/mobile/android/README.md#退出登录和注销账号) 选 `AccountSafetyUiTest`。仅用隔离合成身份，核对退出与注销分离、严格双语确认、验证失败和切号。 |
 | 账号中心联系方式（681） | Apple `PhoneAuthUITests/testLinkAndChangePhoneWithCodes`，Android `PhoneAuthUiTest#linksAndChangesPhoneAfterExistingContactVerification`，Web / 桌面 `src/components/AccountCenter.test.tsx -t 'falls back to the email\|expands just one mobile contact\|verifies the old contact'`。浅深色检查已验证值前无圆点、长值单行省略、读屏保留验证状态，未绑定时仍能点入绑定。 |
@@ -171,7 +172,7 @@ node --test --test-name-pattern='discover live account MCP|discovery pages bound
 - Web / Electron：按脚本开头准备本机预览、`SKIFF_QA_URL` 和能解析 Playwright 的 `NODE_PATH`。入口：[技能挂载](tests/ui/skills/member-skills-browser.audit.cjs) · [任务编号](tests/ui/tasks/task-codes-browser.audit.cjs) · [入站](tests/ui/ingress/member-connectors-browser.audit.cjs) · [会话与模型](tests/ui/chat/session-switch-browser.audit.cjs)。
 - [单动作与定点截图](tests/ui/README.md)：`python3 tests/run.py ui/mcp/mcp-browser.audit.cjs chrome dark refresh`。按业务 → 页面 → 动作在启动前选定，只跑受影响端、主题和视口；共用组件再补代表调用方。
 - [iOS / iPadOS](apps/mobile/ios/README.md#签名与测试)：把单测参数替换为 `-only-testing:PaiCoUITests/MCPServersUITests/testAddFormDarkEnglish`。
-- [Android 定向截图](apps/mobile/android/README.md#定向截图)：选 `McpUiTest#retryEmptyLightChinese`、`MemorySaveHintUiTest#captureAndVerifyMemorySaveHintsInLightAndDark` 或 `SecretsUiTest`。
+- [Android 定向截图](apps/mobile/android/README.md#定向截图)：选 `McpUiTest#retryEmptyLightChinese`、`MemorySaveHintUiTest#captureAndVerifyMemorySaveHintsInLightAndDark` 或 `HostFlowUiTest#deviceSecrets`。
 
 ## 记录与验收
 

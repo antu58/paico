@@ -6,7 +6,6 @@ import type { HostSnapshot } from "../api/hostSnapshot";
 import type { Node } from "../api/models";
 import type { Lang } from "../preferences";
 import { HostExtension } from "./HostExtensions";
-import { DetailHeader } from "./DetailHeader";
 import { deviceName } from "./NodeActions";
 import { Section } from "./ui";
 
@@ -68,21 +67,18 @@ export function AgentSummary({device,lang}: {device: Device; lang: Lang}) {
 }
 
 // Read-only projections never mount physical command handlers.
-export function DeviceSummary({node,device,lang,mobile,notificationEntry,openList}: {
-  node: Node; device?: Device; lang: Lang; mobile?: boolean; notificationEntry?: React.ReactNode; openList: () => void;
+export function DeviceSummary({node,device,lang,mobile}: {
+  node: Node; device?: Device; lang: Lang; mobile?: boolean;
 }) {
   const title = hostDeviceName(node,lang);
   const type = device?.host_attached ? deviceName(node,lang) : title;
-  return <div className="detail-view">
-    {mobile && <DetailHeader title={title} openList={openList} notificationEntry={notificationEntry}/>}
-    <div className="detail-scroll node-detail-scroll"><div className="detail-inner"><div className="node-detail-main">
+  return <>
       {!mobile && <div className="detail-title-row node-title-row"><h1>{title}</h1></div>}
       <Section title={lang === "zh" ? "设备信息" : "Device Info"}>
         <span role="status">{title === type ? "" : type+" · "}{deviceAvailability(device,lang)}</span>
       </Section>
       {device && <>{device.device_type!=="cloud" && <AgentSummary device={device} lang={lang}/>}<DeviceExtension device={device} lang={lang}/></>}
-    </div></div></div>
-  </div>;
+  </>;
 }
 
 export function EmptyDevices({lang}: {lang: Lang}) {

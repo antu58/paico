@@ -534,10 +534,6 @@ data class HandoffCard(
     }
 }
 
-data class SecretExportCard(val items: List<Item>, val note: String? = null) {
-    data class Item(val id: String, val handle: String)
-}
-
 data class MessageQuote(val message_id: String, val role: String? = null, val content: String? = null)
 
 data class Message(val role: String, val text: String, val id: String = "", val question_card: QuestionCard? = null,
@@ -547,7 +543,7 @@ data class Message(val role: String, val text: String, val id: String = "", val 
                    val attachment_count: Int = attachments.size, val turnId: String? = null, val replyToMessageId: String? = null,
                    val interrupted: Boolean = false, val source: MessageSource? = null, val engineSwitch: EngineSwitch? = null, val clientMessageId: String? = null,
                    val localFiles: List<DeviceFileRef> = emptyList(), val createdAt: String = "", val activityTurnId: String? = null, val retryable: Boolean? = null, val task_card: HandoffCard? = null,
-                   val secret_export_card: SecretExportCard? = null, val resource: MessageResource? = null,
+                   val resource: MessageResource? = null,
                    val replyKind: String? = null, val quote: MessageQuote? = null, val awaitingClaim: Boolean? = null,
                    val canvasAck: JsonArray? = null, val canvasEligible: Boolean = false) {
     fun completes(turn: String, owner: String? = null, messageId: String? = null) =
@@ -607,7 +603,7 @@ data class Message(val role: String, val text: String, val id: String = "", val 
         question_card?.validAction == true && (question_card.workspace_action?.grantsFolders != true ||
             card_status == null && question_card.deadline?.isAfter(Instant.now()) == true)
     val pendingWorkerDecision get() = isPendingCard && question_card?.kind == "worker-decision" && question_card.worker_decision?.actionable == true
-    fun wire() = json("id" to id, "role" to role, "content" to text, "reply_kind" to replyKind, "quote" to quote, "created_at" to createdAt, "question_card" to question_card, "task_card" to task_card, "secret_export_card" to secret_export_card, "resource_card" to resource?.wire(),
+    fun wire() = json("id" to id, "role" to role, "content" to text, "reply_kind" to replyKind, "quote" to quote, "created_at" to createdAt, "question_card" to question_card, "task_card" to task_card, "resource_card" to resource?.wire(),
         "execution_route" to execution_route, "attachments" to attachments,
         "card_status" to card_status, "status" to status, "error" to error,
         "attachment_count" to attachment_count,
@@ -621,7 +617,6 @@ data class Message(val role: String, val text: String, val id: String = "", val 
             row.str("turn_id").ifBlank { null }, row.str("reply_to_message_id").ifBlank { null },
             row.str("interrupted") == "true", row.obj("source")?.let(MessageSource::from), row.obj("engine_switch")?.decode<EngineSwitch>(),row.str("client_message_id").ifBlank { null }, row.rows("local_files").map(DeviceFileRef::from),
             row.str("created_at"), row.str("activity_turn_id").ifBlank { null }, row.str("retryable").toBooleanStrictOrNull(), row.obj("task_card")?.decode<HandoffCard>(),
-            row.obj("secret_export_card")?.decode<SecretExportCard>(),
             if (row.str("role") == "assistant") row.obj("resource_card")?.let { MessageResource.parse(it, row.str("id")) } else null,
             row.str("reply_kind").ifBlank { null }, row.obj("quote")?.let {
                 MessageQuote(it.str("message_id"), it.str("role").ifBlank { null }, it.str("content").ifBlank { null })

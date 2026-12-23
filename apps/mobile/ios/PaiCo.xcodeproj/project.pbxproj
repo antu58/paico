@@ -48,12 +48,14 @@
         DC7130000000000000000005 = {isa = PBXFileReference; lastKnownFileType = folder; path = "../../../packages/protocol/testdata/host-v1"; sourceTree = SOURCE_ROOT; };
         DC7130000000000000000006 = {isa = PBXBuildFile; fileRef = DC7130000000000000000005; };
         DC7130000000000000000003 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostWorkspaceTests.swift; sourceTree = "<group>"; };
+        DC7680000000000000000003 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceSecretsTests.swift; sourceTree = "<group>"; };
         DD3900000000000000000004 = {isa = PBXBuildFile; fileRef = DD3900000000000000000003; };
         DA6110000000000000000004 = {isa = PBXBuildFile; fileRef = DA6110000000000000000003; };
         DA6620000000000000000004 = {isa = PBXBuildFile; fileRef = DA6620000000000000000003; };
         DA7650000000000000000004 = {isa = PBXBuildFile; fileRef = DA7650000000000000000003; };
         DA7130000000000000000004 = {isa = PBXBuildFile; fileRef = DA7130000000000000000003; };
         DC7130000000000000000004 = {isa = PBXBuildFile; fileRef = DC7130000000000000000003; };
+        DC7680000000000000000004 = {isa = PBXBuildFile; fileRef = DC7680000000000000000003; };
         DD3900000000000000000005 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceToolsUITests.swift; sourceTree = "<group>"; };
         DA6110000000000000000005 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MCPServersUITests.swift; sourceTree = "<group>"; };
         DD3900000000000000000006 = {isa = PBXBuildFile; fileRef = DD3900000000000000000005; };
@@ -74,7 +76,7 @@
         CC0000000000000000000001 = { isa = XCRemoteSwiftPackageReference; repositoryURL = "https://github.com/stasel/WebRTC.git"; requirement = { kind = exactVersion; version = 158.0.0; }; };
         CC0000000000000000000002 = { isa = XCSwiftPackageProductDependency; package = CC0000000000000000000001; productName = WebRTC; };
         CC0000000000000000000003 = { isa = PBXBuildFile; productRef = CC0000000000000000000002; };
-        "F55300000000000000000001" = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SecretsView.swift; sourceTree = "<group>"; };
+        "F55300000000000000000001" = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceSecrets.swift; sourceTree = "<group>"; };
         "F55300000000000000000002" = { isa = PBXBuildFile; fileRef = "F55300000000000000000001"; };
         "BB0000000000000000000023" = { "isa" = "PBXFileReference"; "lastKnownFileType" = "sourcecode.swift"; "path" = "PhoneNumberField.swift"; "sourceTree" = "<group>"; };
         "BB0000000000000000000024" = { "isa" = "PBXBuildFile"; "fileRef" = "BB0000000000000000000023"; };
@@ -332,6 +334,7 @@
 				DA7650000000000000000003,
 				DA7130000000000000000003,
 				DC7130000000000000000003,
+				DC7680000000000000000003,
                 DC7130000000000000000005,
 				E50300000000000000000001,
                 F20000000000000000000001,
@@ -664,6 +667,7 @@
 				DA7650000000000000000004,
 				DA7130000000000000000004,
 				DC7130000000000000000004,
+				DC7680000000000000000004,
 				E50300000000000000000002,
 			);
 			"runOnlyForDeploymentPostprocessing" = 0;

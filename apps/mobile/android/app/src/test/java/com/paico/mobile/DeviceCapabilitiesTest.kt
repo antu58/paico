@@ -55,7 +55,7 @@ class DeviceCapabilitiesTest {
             assertEquals(Node.from(base), Node.from(legacy))
         }
         assertFalse(gson.toJsonTree(listNode).asJsonObject.has("allowed_repos"))
-        assertEquals(listOf(NodeDetailSection.DeviceInfo, NodeDetailSection.ThirdPartyTools, NodeDetailSection.Agents), nodeDetailSections(listNode))
+        assertEquals(listOf(NodeDetailSection.DeviceInfo, NodeDetailSection.Secrets, NodeDetailSection.ThirdPartyTools, NodeDetailSection.Agents), nodeDetailSections(listNode))
     }
 
     @Test fun directTransferMetadataThenBoundedFramesAndVerifiedEnd() {

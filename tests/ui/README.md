@@ -34,6 +34,10 @@ python3 tests/run.py ui/chat/session-switch-browser.audit.cjs mobile light tempo
 
 仅需整个模块时，省略后三项。例如 `SKIFF_QA_TARGET=electron python3 tests/run.py ui/mcp/mcp-browser.audit.cjs`；同时省略目标平台才是该脚本原完整矩阵。旧[空态布局](workspace/empty-center-browser.audit.cjs)按 `SKIFF_QA_CASE=web-light-zh-390` 筛视口，仍覆盖多个空态，不是单动作。无精确入口时先拆目标或定点手测，不传猜测参数。`python3 -B -m unittest discover -s tests/ui -p test_selection.py` 检查空选、错选和零命中。
 
+## 设备密钥
+
+构建 Web 和桌面端，设置 `NODE_PATH` 解析 Playwright，`ELECTRON_PATH` 指向桌面依赖的 Electron 可执行文件。运行 `DEVICE_CASE=phone-dark python3 tests/run.py ui/devices/device-secrets.audit.cjs`。可选 `chrome|phone|tablet|electron` 配 `light|dark`，省略则跑全部八组。可用 `DEVICE_LANG=zh` 或 `DEVICE_LANG=en` 单独选语言。使用正式渲染代码、模拟工作台、桌面隔离预加载与合成样本，验证账号菜单、MCP 认证头、设备变量的确认与掩码、同名和空白拦截、失败、待确认及离线。禁止开启请求记录和调试追踪。
+
 ## 连续复制与顶部提示
 
 先用 `VITE_MODE=preview npm --prefix apps/web run dev -- --host 127.0.0.1 --port 4664 --strictPort` 启动预览。按上文准备 Playwright，桌面先跑 `npm --prefix apps/desktop run build`。每次选 `chrome|electron` 和 `light|dark` 各一项。
