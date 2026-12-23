@@ -572,8 +572,10 @@ private fun DeletionDialog(model: AppModel, profile: JsonObject, request: Accoun
     }
     LinearDialog(
         onDismissRequest = ::dismiss,
-        decorFitsSystemWindows = false,
-        modifier = Modifier.safeDrawingPadding(),
+        // Measure the whole window so a split keyboard also moves the action row.
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+        modifier = Modifier.fillMaxHeight().safeDrawingPadding()
+            .padding(horizontal = 20.dp, vertical = 8.dp).wrapContentHeight(),
         title = { Text(model.t("注销账号", "Delete Account")) },
         text = {
             Column(Modifier.verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(10.dp)) {

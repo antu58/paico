@@ -74,7 +74,8 @@ class AccountSafetyUiTest {
             cancel.performClick()
             assertTrue(model.signedIn)
             tag("account-delete").performClick()
-            compose.onNodeWithText(t("你电脑上的本地项目文件不受影响。", "Local project files on your computer won’t be affected."), substring = true).assertIsDisplayed()
+            val warning = compose.onNodeWithText(t("你电脑上的本地项目文件不受影响。", "Local project files on your computer won’t be affected."), substring = true)
+            warning.assertIsDisplayed()
             capture("warning")
             val input = tag("delete-phrase")
             val send = text(t("发送验证码", "Send code"))
@@ -109,7 +110,16 @@ class AccountSafetyUiTest {
             confirm.assertIsNotEnabled()
             input.performTextReplacement(phrase)
             input.performScrollTo().performClick()
-            if (appearance == Appearance.dark) capture("keyboard")
+            if (appearance == Appearance.dark) {
+                capture("keyboard")
+                warning.performScrollTo().assertIsDisplayed()
+                identifier.performScrollTo().assertIsDisplayed()
+                input.performScrollTo().assertIsDisplayed()
+                code.performScrollTo().assertIsDisplayed()
+                cancel.assertIsDisplayed()
+                confirm.assertIsDisplayed()
+                capture("keyboard-code")
+            }
             input.performImeAction()
             input.performClick().performKeyInput { pressKey(Key.Enter) }
             cancel.performClick()
