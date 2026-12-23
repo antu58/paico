@@ -176,7 +176,7 @@ export type Message = {
   error?: string;
   grant_blocked?: "changed" | "update" | "conflict";
   card_status?:"confirmed"|"canceled"|"expired"|"allowed"|"denied"|null;
-  secret_export_card?: import("./secrets").SecretExportCard;
+  secret_export_card?: boolean; // Legacy mixed cards must still block canvas execution.
   question_card?: QuestionCard;
   execution_route?: ExecutionRoute;
 };
@@ -435,7 +435,7 @@ export interface SkiffApi extends MemberConnectorApi, DeviceToolsApi {
   hostCommands?: ReturnType<typeof import("./hostCommands").hostCommands>;
   readonly hosts?: import("./hostSync").HostSync;
   mcp: import("./mcp").McpClient;
-  secrets: import("./secrets").SecretClient;
+  nodeSecrets?: import("./nodeSecrets").NodeSecrets;
   mode: "preview" | "remote";
   auth?: {
     beginLogin(): Promise<void>;

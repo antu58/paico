@@ -54,6 +54,31 @@ class HostSyncTest {
     private fun event(type: String) = sync.event(WorkspaceEvent("1", type, bot, json("online" to true)))
     private fun lease() = sync.memoryLease(bot, null)
 
+    @Test fun deviceSecretsRequireCurrentOwnership() {
+        val node = Node("desk", "Computer", true, emptyList(), "desktop", owned = true)
+        apply(snapshot(disabled = true))
+        val first = requireNotNull(sync.secretLease(node))
+        for (invalid in listOf(node.copy(online = false), node.copy(owned = false), node.copy(owned = null),
+            node.copy(node_id = "other"), node.copy(device_type = "server"), node.copy(ephemeral = true))) {
+            assertNull(sync.secretLease(invalid))
+        }
+        sync.connectionReady(false)
+        assertNotNull(sync.baseline)
+        assertNull(sync.secretLease(node))
+        sync.connectionReady(true)
+        assertNull(sync.secretLease(node))
+        apply(snapshot())
+        assertNotEquals(first, sync.secretLease(node))
+        apply(snapshot(online = false))
+        assertNull(sync.secretLease(node))
+        apply(snapshot().apply { rows("nodes").single().addProperty("owned", false) })
+        assertNull(sync.secretLease(node))
+        apply(snapshot())
+        assertNotNull(sync.secretLease(node))
+        sync.close()
+        assertNull(sync.secretLease(node))
+    }
+
     @Test fun stableDisplayDuringReconnect() {
         val registry = HostExtensions(mapOf(HostSlot.Account to {}, HostSlot.NodeListBanner to {}))
         fun page(online: Boolean) = snapshot(type = "cloud", online = online).apply {

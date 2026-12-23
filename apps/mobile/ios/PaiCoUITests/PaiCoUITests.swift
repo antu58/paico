@@ -295,7 +295,7 @@ final class PaiCoUITests: XCTestCase {
             }
             showPaiSettings(app)
             XCTAssertFalse(button(zh ? "时区" : "Time zone").exists)
-            XCTAssertTrue(button("skiff-secrets").exists)
+            XCTAssertFalse(button("skiff-secrets").exists)
             XCTAssertEqual(button("skiff-mcp").exists, phone)
             capture("settings")
             if phone {
@@ -3304,7 +3304,7 @@ final class PaiCoUITests: XCTestCase {
             app.buttons[phone ? "skiff-phone-tab-nodes" : "skiff-rail-nodes"].firstMatch.tap()
             app.buttons["skiff-node-row-preview-mac"].tap()
             let toggle = app.switches.matching(NSPredicate(format: "identifier == %@ OR label IN %@", "node-auto-update", ["自动更新", "Automatic updates"])).firstMatch
-            XCTAssertTrue(app.staticTexts["/Users/demo/Tasks"].waitForExistence(timeout: 6))
+            XCTAssertTrue(app.staticTexts["/Users/demo/Projects"].waitForExistence(timeout: 6))
             XCTAssertFalse(toggle.exists)
             app.buttons["skiff-node-more"].tap()
             let item = app.buttons[zh ? "客户端更新" : "Client update"]
@@ -5674,6 +5674,74 @@ final class MemorySaveHintUITests: XCTestCase {
             XCTAssertFalse(app.descendants(matching: .any)["skiff-memory-save-hint-saving"].firstMatch.exists)
             XCTAssertFalse(app.descendants(matching: .any)["skiff-memory-save-hint-saved"].firstMatch.exists)
 
+            app.terminate()
+        }
+    }
+}
+
+final class DeviceSecretsUITests: XCTestCase {
+    @MainActor func testDeviceSecrets() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
+        let original = XCUIDevice.shared.orientation
+        if !phone { XCUIDevice.shared.orientation = .landscapeLeft }
+        defer { app.terminate(); if !phone { XCUIDevice.shared.orientation = original } }
+        for (lang, theme) in [("zh", "light"), ("en", "dark"), ("zh", "dark"), ("en", "light")] {
+            let zh = lang == "zh"
+            func capture(_ page: String) {
+                let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+                shot.name = [phone ? "phone" : "pad", lang, theme, page].joined(separator: "-")
+                shot.lifetime = .keepAlways
+                add(shot)
+            }
+            app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-" + lang, "--preview-" + theme,
+                                   "-AppleLanguages", zh ? "(zh-Hans)" : "(en)", "-AppleLocale", zh ? "zh_CN" : "en_US"]
+            app.launch()
+            XCTAssertTrue(app.descendants(matching: .any)["skiff-auth-state-signed-in-isolated"].waitForExistence(timeout: 15))
+            app.buttons[phone ? "skiff-phone-tab-nodes" : "skiff-rail-nodes"].firstMatch.tap()
+            app.buttons["skiff-node-row-preview-mac"].firstMatch.tap()
+            let addButton = app.buttons["node-secret-add"]
+            let row = app.buttons["node-secret-row"].firstMatch
+            XCTAssertTrue(row.waitForExistence(timeout: 5))
+            capture("list")
+            let cancel = app.buttons[zh ? "取消" : "Cancel"].firstMatch
+            let secure = app.secureTextFields["node-secret-value"]
+            let field = app.textFields["node-secret-name"]
+            addButton.tap()
+            XCTAssertTrue(secure.waitForExistence(timeout: 5))
+            XCTAssertTrue(field.exists)
+            XCTAssertFalse(app.buttons[zh ? "保存" : "Save"].firstMatch.isEnabled)
+            capture("add")
+            cancel.tap()
+            XCTAssertTrue(row.waitForExistence(timeout: 5))
+            if zh == (theme == "light") {
+                row.tap()
+                XCTAssertTrue(secure.waitForExistence(timeout: 5))
+                XCTAssertFalse(field.exists)
+                XCTAssertFalse(app.buttons[zh ? "保存" : "Save"].firstMatch.isEnabled)
+                capture("update")
+                let remove = app.buttons[zh ? "删除密钥" : "Delete secret"]
+                remove.tap()
+                let alert = app.alerts.firstMatch
+                XCTAssertTrue(alert.waitForExistence(timeout: 5))
+                for fragment in ["Studio Workspace", "MY_API_KEY"] {
+                    XCTAssertTrue(alert.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", fragment)).firstMatch.exists)
+                }
+                capture("confirm")
+                alert.buttons[zh ? "取消" : "Cancel"].tap()
+                XCTAssertTrue(remove.waitForExistence(timeout: 5))
+                remove.tap()
+                alert.buttons[zh ? "删除" : "Delete"].tap()
+                XCTAssertTrue(app.staticTexts[zh ? "暂无密钥" : "No secrets yet"].waitForExistence(timeout: 5))
+                capture("empty")
+                if phone { app.navigationBars.buttons.firstMatch.tap() }
+                app.buttons["skiff-node-row-preview-server"].firstMatch.tap()
+                let offline = zh ? "设备离线，暂无法查看或修改本机密钥" : "Device offline. You can’t view or change secrets on this device right now."
+                XCTAssertTrue(app.staticTexts[offline].waitForExistence(timeout: 5))
+                XCTAssertFalse(row.exists || addButton.exists)
+                capture("offline")
+            }
             app.terminate()
         }
     }

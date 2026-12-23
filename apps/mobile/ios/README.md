@@ -104,6 +104,8 @@ iPad 对话工作台定向回归复用空闲的既有模拟器，指定独立包
 
 设备详情维护使用上面的隔离包名和串行模拟器命令，按影响选择以下测试，全部使用模拟请求或离线预览。
 
+- 设备密钥（768）使用独立包名 `SKIFF_BUNDLE_ID=com.paico.app.uitest.secrets768`。选 `-only-testing:PaiCoTests/DeviceSecretsTests`，用本机 URLProtocol 模拟检查读写、拒绝同名、断线保留、撤权清空和迟到响应。选 `-only-testing:PaiCoUITests/DeviceSecretsUITests` 在 iPhone 和 iPad 检查中英明暗、只写表单、删除确认和离线提示。界面录制不输入密钥。入口与远程 MCP 回归选 `-only-testing:PaiCoUITests/PaiCoUITests/testDevicesSettingsAndMCPWithoutExtensions` 和 `-only-testing:PaiCoTests/MCPServersTests/testProtectedTransportAndAccountChange`。
+
 - `-only-testing:PaiCoTests/PaiCoTests/testClientUpdateReceiptAndReconnect` 检查空请求体、登录失效、冲突、重入、断线和回滚。
 - `-only-testing:PaiCoTests/PaiCoTests/testCodexResetCardsWireAndPreviewRefresh` 检查卡片选择、仅张数、失效卡和账号切换。`-only-testing:PaiCoTests/PaiCoTests/testManagedCLITransitions` 检查托管智能体状态。
 - `-only-testing:PaiCoUITests/PaiCoUITests/testManualClientUpdate` 和 `-only-testing:PaiCoUITests/PaiCoUITests/testCodexResetCardsAfterDefaultInBothThemes` 检查中英文菜单、仅手动更新与进度、普通和托管 Codex 的查看、取消、确认与顶部提示。

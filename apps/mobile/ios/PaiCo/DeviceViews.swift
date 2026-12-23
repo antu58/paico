@@ -634,6 +634,10 @@ struct NodeDetail: View {
                         }
                     }
 
+                    if !node.isBrowser, ["desktop", "server"].contains(node.type) {
+                        DeviceSecretsSection(node: node)
+                    }
+
                     if let host, host.device_type == "cloud" {
                         if let detail = state.hostExtensions.view(.nodeDetail, nodeID: node.id) {
                             detail

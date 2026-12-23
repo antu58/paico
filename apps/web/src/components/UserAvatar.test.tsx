@@ -11,7 +11,6 @@ import type { SkiffApi, UserProfile, Workspace } from "../api/models";
 import type { WorkspaceEvent } from "../api/notifications";
 import { previewSeed } from "../api/seed";
 import { previewMcp } from "../api/previewMcp";
-import { previewSecrets } from "../api/secrets";
 import { previewDeviceTools } from "../api/deviceTools";
 
 const harness = vi.hoisted(() => ({
@@ -249,7 +248,6 @@ describe("App end-to-end user avatar synchronization", () => {
     harness.apiOverride = {
       ...previewDeviceTools(()=>[],()=>{}),
       mcp: previewMcp(),
-      secrets: previewSecrets(),
       mode: "remote",
       load: vi.fn(async () => currentState),
       sync: syncSpy,

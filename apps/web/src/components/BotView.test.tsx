@@ -59,7 +59,6 @@ it("attributes pure worker cards to the current Pai, renders mixed historical me
         id: "review", kind: "ask", title: "Review", status: "completed", from_bot_id: bot.bot_id,
         to_bot_id: state.bots[1].bot_id, origin_session_id: "worker-card-test", target_session_id: "target",
       }}}),
-      message("handoff", "", {secret_export_card: {items: [{id: "one", handle: "ci"}]}}),
       message("pure", "", {task_card:device("first")}),
       message("whitespace", " \\n ", {task_card:device("second")}),
       message("reply", "I will follow up."),
@@ -95,8 +94,6 @@ it("attributes pure worker cards to the current Pai, renders mixed historical me
   for (const id of ["missing", "invalid"]) expect(row(id).querySelector("time")).toBeNull();
   expect(row("file").querySelector(".user-bubble .message-attachments")).not.toBeNull();
   expect(row("attached").querySelector(".message-attachments + .message-time > time")).not.toBeNull();
-  expect(row("handoff").querySelector(".secret-handoff + .message-time > time")).not.toBeNull();
-  expect(row("handoff").querySelectorAll(".secret-handoff button")).toHaveLength(2);
   expect(row("question").querySelector(".question-card + .message-time > time")).not.toBeNull();
   expect(row("collaboration").querySelector(".collaboration-card + .message-time > time")).not.toBeNull();
   expect(doc.querySelectorAll(".assistant-message:not([data-message-id]) > .avatar + .message-content .worker-card + .message-time > time")).toHaveLength(1);

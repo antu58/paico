@@ -180,6 +180,12 @@ internal class HostSync(val account: HostAccount, private val now: () -> Long = 
         return HostResult.Applied
     }
 
+    fun secretLease(node: Node): Long? {
+        val host = current?.nodes?.get(node.node_id) ?: return null
+        return generation.takeIf { host.owned && host.online && host.deviceType == node.device_type &&
+            node.owned == true && node.online && !node.isTemporary }
+    }
+
     fun memoryLease(paiId: String, entryId: String?): MemoryLease? {
         val snapshot = current ?: return null
         val pai = snapshot.bots[paiId] ?: return null

@@ -91,7 +91,7 @@ async function audit(page, width, lang, theme) {
   await nav(t("我的","Me"));
   const rows = loc(".profile-link");
   await check("me",rows);
-  assert.deepEqual(await rows.allInnerTexts(),lang==="zh"?["技能","MCP 服务","密钥"]:["Skills","MCP servers","Secrets"]);
+  assert.deepEqual(await rows.allInnerTexts(),lang==="zh"?["技能","MCP 服务"]:["Skills","MCP servers"]);
   assert(result.targets.me.every(box => box.h===48));
   assert.equal(await loc(".profile-page .user-avatar-trigger").count(),0);
   await check("me.preferences",loc(".profile-page select"));

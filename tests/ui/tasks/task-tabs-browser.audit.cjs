@@ -122,7 +122,7 @@ async function audit(page, platform, theme, app) {
   await list.locator(".structured-task").filter({hasText:"核对周报"}).locator(".task-code").waitFor();
   if(phone) {
     await button(nav,"我的").click();
-    assert.deepEqual(await page.locator(".profile-link").allTextContents(),["技能","MCP 服务","密钥"]);
+    assert.deepEqual(await page.locator(".profile-link").allTextContents(),["技能","MCP 服务"]);
     await shot("me");
   } else await button(nav,"技能").click();
   assert.equal(await page.locator(".structured-task,.task-view-switch").count(),0);

@@ -1195,7 +1195,6 @@ internal fun TabletSettingsDialog(model: AppModel, close: () -> Unit) {
     var page by rememberSaveable { mutableStateOf(TabletSettingsPage.General) }
     var updatesOpen by rememberSaveable { mutableStateOf(false) }
     var usageOpen by remember { mutableStateOf(false) }
-    var secretsOpen by remember { mutableStateOf(false) }
     var accountOpen by rememberSaveable { mutableStateOf(false) }
     if (accountOpen) {
         AccountCenter(model, true) { accountOpen = false }
@@ -1205,7 +1204,6 @@ internal fun TabletSettingsDialog(model: AppModel, close: () -> Unit) {
     fun back() {
         if (updatesOpen) { updatesOpen = false; return }
         if (usageOpen) { usageOpen = false; return }
-        if (secretsOpen) { secretsOpen = false; return }
         val previous = page.back()
         if (previous == null) close() else page = previous
     }
@@ -1221,7 +1219,6 @@ internal fun TabletSettingsDialog(model: AppModel, close: () -> Unit) {
         ) {
             if (updatesOpen) UpdatesScreen(model, ::back)
             else if (usageOpen) TokenUsageScreen(model, ::back)
-            else if (secretsOpen) SecretsScreen(model, ::back)
             else Column(Modifier.fillMaxWidth().background(if (privacy) linear.floating else ProfileStyle.canvas)) {
                 LinearTopBar(
                     title = { Text(if (privacy) pageTitle(model, Page.Privacy) else model.t("设置", "Settings")) },
@@ -1240,9 +1237,6 @@ internal fun TabletSettingsDialog(model: AppModel, close: () -> Unit) {
                         ProfileHero(model) { accountOpen = true }
                         if (model.preview) TokenUsageEntry(model) { usageOpen = true }
                         model.hosts?.slot(HostSlot.Account)
-                        ProfileCard(model.t("扩展", "Extensions")) {
-                            SecretsEntry(model) { secretsOpen = true }
-                        }
                         ProfilePreferences(model, model.t("通用", "General")) { updatesOpen = true }
                         ProfileCard(model.t("关于", "About")) {
                             Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { page = TabletSettingsPage.Privacy }
@@ -1275,12 +1269,6 @@ fun MeScreen(model: AppModel, wide: Boolean = false) {
         TokenUsageScreen(model) { usageOpen = false }
         return
     }
-    var secretsOpen by remember { mutableStateOf(false) }
-    if (secretsOpen) {
-        ReportDetailVisibility(true)
-        SecretsScreen(model) { secretsOpen = false }
-        return
-    }
     var accountOpen by rememberSaveable { mutableStateOf(false) }
     ReportDetailVisibility(accountOpen && !wide)
     if (accountOpen && !wide) {
@@ -1300,14 +1288,10 @@ fun MeScreen(model: AppModel, wide: Boolean = false) {
                 ProfileHero(model) { accountOpen = true }
                 if (model.preview) TokenUsageEntry(model) { usageOpen = true }
                 model.hosts?.slot(HostSlot.Account)
-                ProfileCard(model.t("扩展", "Extensions")) {
-                    if (!wide) {
-                        MeEntry(model, pageTitle(model, Page.Skills), Page.Skills)
-                        ProfileDivider(icon = true)
-                        MeEntry(model, pageTitle(model, Page.Mcp), Page.Mcp)
-                        ProfileDivider(icon = true)
-                    }
-                    SecretsEntry(model) { secretsOpen = true }
+                if (!wide) ProfileCard(model.t("扩展", "Extensions")) {
+                    MeEntry(model, pageTitle(model, Page.Skills), Page.Skills)
+                    ProfileDivider(icon = true)
+                    MeEntry(model, pageTitle(model, Page.Mcp), Page.Mcp)
                 }
                 if (!wide) ProfilePreferences(model, model.t("偏好设置", "Preferences")) { updatesOpen = true }
                 ProfileCard(model.t("关于", "About")) {

@@ -58,10 +58,11 @@ import java.util.Base64
 
 internal enum class NodeAction { Terminal, Desktop }
 
-internal enum class NodeDetailSection { DeviceInfo, ThirdPartyTools, Agents }
+internal enum class NodeDetailSection { DeviceInfo, Secrets, ThirdPartyTools, Agents }
 
 internal fun nodeDetailSections(node: Node): List<NodeDetailSection> = buildList {
     add(NodeDetailSection.DeviceInfo)
+    if (node.isPhysical && node.device_type in setOf("desktop", "server")) add(NodeDetailSection.Secrets)
     if (!node.isCloud && node.showsDeviceTools) add(NodeDetailSection.ThirdPartyTools)
     if (node.isCloud || !node.isTemporary && node.supports_agents) add(NodeDetailSection.Agents)
 }

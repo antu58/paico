@@ -837,7 +837,6 @@ private fun Chat(
                                         MessageAttachments(model, conversation.id, message.attachments)
                                         message.localFiles.forEach { DeviceFileChip(model, it) }
                                         MessageStatusFooter(model, conversation, message, user = false)
-                                        message.secret_export_card?.let { SecretHandoff(model, it) }
                                         message.question_card?.takeUnless { message.isQuestion }?.let { card ->
                                             when {
                                                 card.kind == "workspace-action" && (!card.validAction || !message.bound || message.execution_route != null) ->

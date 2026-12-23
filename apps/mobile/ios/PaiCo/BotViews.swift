@@ -797,9 +797,7 @@ struct BotChat: View {
                                         }
                                         .id([state.draftGeneration.uuidString, session.id, card.id])
                                     }
-                                    if let card = message.secret_export_card {
-                                        SecretHandoffView(card: card)
-                                    } else if let card = message.task_card {
+                                    if let card = message.task_card {
                                         HandoffRow(card: card, current: bot, openTask: { runningTask = $0 }) { id in
                                             withAnimation { proxy.scrollTo(messages.first { $0.id == id }?.timelineKey ?? id, anchor: .center) }
                                         }

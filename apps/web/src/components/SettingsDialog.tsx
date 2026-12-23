@@ -30,7 +30,6 @@ type Props = {
   openAccount?: () => void;
   avatarUrl?: string | null;
   hostSlots?:HostExtensions;
-  extensionEntries?: React.ReactNode;
   offline?: boolean;
 };
 
@@ -87,10 +86,6 @@ export function SettingsDialog(props: Props) {
         {tab === "device" && <h3>{tabs.find(item=>item.id===tab)?.title}</h3>}
         {tab === "general" && <>
           {account && <ProfileHero {...props}/>}
-          {props.extensionEntries && <>
-            <h3 className="profile-label">{t("扩展", "Extensions")}</h3>
-            <div className="profile-card">{props.extensionEntries}</div>
-          </>}
           <h3 className="profile-label">{t("偏好设置", "Preferences")}</h3>
           <ProfilePreferences {...props}/>
         </>}

@@ -7,7 +7,7 @@ import { ManagedCLI } from "./ManagedCLI";
 import { useToast } from "./Toast";
 import { aliasValidationError, nodeDisplayName } from "../api/nodeNames";
 import { DialogActions, Popover } from "./overlays";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Plus, Ellipsis } from "lucide-react";
 import {
   type Agent,
@@ -23,21 +23,43 @@ import { api } from "../api";
 import type { Mutate } from "./BotView";
 import { Field, Modal, Section, Toggle } from "./ui";
 import { deviceType, NodeActions } from "./NodeActions";
+import { DeviceSecretsSection } from "./DeviceSecretsSection";
 import { DeviceToolsSection } from "./DeviceToolsSection";
 import { AgentQuotaLine, DeviceRuntime } from "./NodeTelemetry";
 import { DetailHeader } from "./DetailHeader";
 import { useClientUpdate } from "./ClientUpdate";
 import { ResetCardsDialog } from "./ResetCardsDialog";
 import { AgentSummary, canManageDevice, DeviceExtension, DeviceSummary, deviceAvailability, hostDeviceName,
-  useHostDevices, type Device } from "./HostDevices";
+  useHostBaseline, useHostDevices, type Device } from "./HostDevices";
 
 export function NodeView(props:Omit<React.ComponentProps<typeof DeviceDetail>,"device">) {
-  const {node,state} = props;
+  const {node,state,lang,mobile,openList,notificationEntry} = props;
   const device = useHostDevices()?.nodes.find(d => d.node_id === node.node_id);
-  if (state.offline || !canManageDevice(node,device))
-    return <DeviceSummary {...props} device={state.offline ? undefined : device}/>;
-  return <DeviceDetail key={JSON.stringify([state.account?.user_id,node.node_id,node.created_at,device.host_revision])}
-    {...props} device={device}/>;
+  const baseline = useHostBaseline()?.nodes.find(d => d.node_id === node.node_id);
+  const managed = !state.offline && canManageDevice(node,device);
+  const computer = node.type==="device" && !node.ephemeral && ["desktop","server"].includes(node.device_type ?? "");
+  const pending = !device && baseline?.owned && !state.offline;
+  const title = managed || (computer && pending) ? (lang==="zh" ? "设备" : "Devices") : hostDeviceName(node,lang);
+  // Keep the section below the controls in place while a fresh host grant is pending.
+  const details = useRef<HTMLDivElement>(null);
+  const height = useRef(0);
+  useLayoutEffect(()=>{
+    if (!computer || !managed || !window.ResizeObserver) return;
+    const element = details.current!;
+    const observer = new ResizeObserver(()=>{height.current=element.offsetHeight;});
+    observer.observe(element);
+    return ()=>observer.disconnect();
+  },[computer,managed,node.node_id]);
+  return <div className="detail-view">
+    {mobile && <DetailHeader title={title} openList={openList} notificationEntry={notificationEntry}/>}
+    <div className="detail-scroll node-detail-scroll"><div className="detail-inner">
+      <div className="node-detail-main" ref={details} style={{minHeight:pending ? height.current : undefined}}>
+        {managed ? <DeviceDetail key={JSON.stringify([state.account?.user_id,node.node_id,node.created_at,device.host_revision])}
+          {...props} device={device}/> : <DeviceSummary {...props} device={state.offline ? undefined : device}/>}
+      </div>
+      {computer && <DeviceSecretsSection node={node} lang={lang} offline={state.offline} userId={state.account?.user_id}/>}
+    </div></div>
+  </div>;
 }
 
 function DeviceDetail({
@@ -46,10 +68,7 @@ function DeviceDetail({
   state,
   lang,
   mutate,
-  openList,
   transferRevision = 0,
-  notificationEntry,
-  mobile = false,
   onUpdateAccepted,
 }: {
   node: Node;
@@ -143,12 +162,9 @@ function DeviceDetail({
     }
   }
   return (
-    <div className="detail-view">
-      {mobile&&<DetailHeader title={t("设备","Devices")} openList={openList} notificationEntry={notificationEntry}/>}
-      <div className="detail-scroll node-detail-scroll">
-        <div className="detail-inner">
+    <>
           <ManagedNodeActions key={node.node_id} node={node} lang={lang} transferRevision={transferRevision} mutate={mutate} onUpdate={update.onUpdate} updateAvailable={update.updateAvailable}>
-            {menu=><div className="node-detail-main">
+            {menu=><>
               <div className="detail-title-row node-title-row">
                 <h1>{hostDeviceName(node,lang)}</h1>
                 {(writable||menu)&&<div className="node-title-actions">
@@ -201,7 +217,7 @@ function DeviceDetail({
               </Section>}
               {!!node.tools?.length && ["server","desktop"].includes(deviceType(node)) &&
                 <DeviceToolsSection key={`${state.account?.user_id}:${node.node_id}`} client={api} node={node} lang={lang} offline={state.offline}/>}
-            </div>}
+            </>}
           </ManagedNodeActions>
           {canAdd && probeOpen && (desktopAgents ?
             <Modal title={manageLabel} close={()=>setProbeOpen(false)} closeLabel={t("关闭","Close")} className="manage-agents-modal">
@@ -257,9 +273,7 @@ function DeviceDetail({
             </Modal>
           )}
 
-        </div>
-      </div>
-    </div>
+    </>
   );
 }
 

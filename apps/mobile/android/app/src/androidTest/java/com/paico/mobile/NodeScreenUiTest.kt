@@ -109,7 +109,7 @@ class NodeScreenUiTest {
             }
             tag("pai-engine").assertDoesNotExist()
             compose.onNodeWithText(if (en) "Time zone" else "时区").assertDoesNotExist()
-            tag("secrets-entry").assertIsDisplayed()
+            tag("secrets-entry").assertDoesNotExist()
             shot(theme, "me")
             if (wide) compose.onNodeWithContentDescription(if (en) "Close settings" else "关闭设置").performClick()
             tag(if (wide) "rail-Mcp" else "me-entry-Mcp").performClick()

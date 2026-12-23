@@ -28,7 +28,7 @@ class DeviceToolsTest {
             "device_type" to "desktop", "supports_agents" to false, "tools" to list))
         assertEquals(DeviceTool.State.entries, decoded.tools.map { it.state })
         assertTrue(decoded.showsDeviceTools)
-        assertEquals(listOf(NodeDetailSection.DeviceInfo, NodeDetailSection.ThirdPartyTools), nodeDetailSections(decoded))
+        assertEquals(listOf(NodeDetailSection.DeviceInfo, NodeDetailSection.Secrets, NodeDetailSection.ThirdPartyTools), nodeDetailSections(decoded))
         assertTrue(decoded.copy(online = false).showsDeviceTools)
         for (type in listOf("ios", "android", "browser", "future")) assertFalse(decoded.copy(device_type = type).showsDeviceTools)
         assertFalse(decoded.copy(owned = false).showsDeviceTools)
