@@ -15,7 +15,7 @@ sources:
     resource: "本仓库 packages/host、packages/protocol/host.go、packages/protocol/testdata/host-v1、server/host_state.go、server/host_link.go、server/host_turn.go、server/host_projection.go、server/host_api.go、node-runner/host.go、runtime/bot-runtime/host.mjs、node-runner/host_chat_test.go、tests/fixtures/chat/restricted-cli.mjs"
     title: "节点连接、宿主协议样本与独立判定"
   - id: maintenance
-    resource: "本仓库 node-runner/toolbox.go、node-runner/working_folders.go、packages/protocol/working_folders.go、server/working_folders.go、server/workers.go、server/node_lookup.go、server/tool_policy.go、server/bot_collaboration_queue.go、server/migrations/001_initial.sql、node-runner/project_root.go、node-runner/main.go、node-runner/codex_reset_credits.go、server/node_update.go、server/workspace_config.go、server/devices.go、server/telemetry.go、apps/desktop/src/node-update.ts、packages/protocol/worker_failure.go"
+    resource: "本仓库 runtime/bot-runtime/actions/catalog.json、runtime/bot-runtime/skiff-mcp.mjs、server/working_folders_mcp_test.go、node-runner/toolbox.go、node-runner/working_folders.go、packages/protocol/working_folders.go、server/working_folders.go、server/workers.go、server/node_lookup.go、server/tool_policy.go、server/bot_collaboration_queue.go、server/migrations/001_initial.sql、node-runner/project_root.go、node-runner/main.go、node-runner/codex_reset_credits.go、server/node_update.go、server/workspace_config.go、server/devices.go、server/telemetry.go、apps/desktop/src/node-update.ts、packages/protocol/worker_failure.go"
     title: "本机托管、工作目录授权、额度、更新与失败协议"
   - id: foundation
     resource: "本仓库 node-runner/agy_profile.go"
@@ -47,7 +47,7 @@ sources:
   - id: agy-models
     resource: "本仓库 node-runner/agent_probe.go、node-runner/main.go、packages/protocol/agy.go、server/agy_preferences.go、server/devices.go、server/routing.go"
     title: "Agy 家族模型探测、Worker 参数还原及设备配置规范化"
-generated: { by: "openai-codex/gpt-6.3-astra", at: "2026-12-24T10:45:21.791Z" }
+generated: { by: "openai-codex/gpt-6.3-astra", at: "2026-12-24T20:47:40+08:00" }
 ---
 
 # 节点体系与生命周期
@@ -145,7 +145,9 @@ Core 默认拒绝托管注册。受信签发服务与 Core 单独配置 `PAICO_T
 
 主人直发轮次按设备提供 `user_home` 与 `working_folders`。`~` 由目标设备的用户主目录展开，不指向托管工具私有的 `cli-home/`。执行时把已授权项目映射到任务副本，工具配置和凭据保持隔离。[^host][^maintenance]
 
-`working_folders.request_grant` 每次只为一台本人在线电脑或自建服务器申请 1–20 个绝对目录。外部 IM、Webhook、定时任务和回执不能申请。主人在原卡确认后，原连接上的节点核实真实路径，跳过已授权目录，其余一次写入；任一目录不合规则整批不添加。拒绝不写入。授权结果经原会话回执送回派派，设备列表由 `node.updated` 触发同步。[^maintenance][^notify]
+主人直发时，skiff MCP 的 `find_actions` 可按「桌面」「添加目录」等词发现 `working_folders.request_grant`，由 `use_action` 调用。Host v1 直接提供 `request_folder_grant`。每次只为一台本人在线电脑或自建服务器申请 1–20 个已有目录，接受绝对路径和 `~/` 路径。外部 IM、Webhook、定时任务和回执不能申请。[^host][^maintenance]
+
+主人在原卡确认后，原连接上的节点核实真实路径，跳过已授权目录，其余一次写入；拒绝或任一目录不合规时整批不添加。节点先上报授权列表，再回应成功。原会话回执唤醒派派，`node.updated` 触发设备列表同步。[^maintenance][^notify]
 
 实体机采用三层轻护栏，限制工作范围，不承诺隔离同一系统用户下的所有读取。[^maintenance]
 

@@ -398,7 +398,14 @@ test("owner skill and MCP contracts keep grants separate and credentials write-o
 test("working folders: one owner card request, bounded batch, no write or approval fields",()=>{
   const action="working_folders.request_grant";
   const use=(paths,extra={})=>authorizeTool(complete,"use_action",{action,input:{reason:"编译",paths,...extra}});
-  assert.equal(findActions(complete,"申请工作文件夹授权").actions[0].action,action);
+  for(const q of ["申请工作文件夹授权","工作文件夹","工作目录","目录授权","桌面","添加目录","folder","workspace","access","workspace access","~/Desktop","你看一下我桌面上的文件","往我桌面 Project 写个测试文件"]){
+    const hit=findActions(complete,q).actions?.[0];
+    assert.equal(hit?.action,action,q);
+    assert.match(hit.inputSchema.description,/~\/.*user_home/);
+    assert.ok(!findActions(body(),q).actions?.some(h=>h.action===action));
+  }
+  assert.equal(findActions(complete,"search workspace").actions[0].action,"search.workspace");
+  assert.ok(use(["~/Desktop/Project","~/Documents"]));
   assert.ok(use(["/src/a"]));
   assert.ok(use(["/src/a","/src/b","/src/c"],{node_id:"desk"}));
   for(const paths of [[],[""],[1],Array(21).fill("/src")])assert.ok(!use(paths));

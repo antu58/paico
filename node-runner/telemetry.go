@@ -48,13 +48,9 @@ type nodeTelemetry struct {
 
 // File metadata fences a local account switch. No credential or session reads.
 func codexAuthTime() time.Time {
-	dir := os.Getenv("CODEX_HOME")
+	dir := codexHome()
 	if dir == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return time.Time{}
-		}
-		dir = filepath.Join(home, ".codex")
+		return time.Time{}
 	}
 	if info, err := os.Stat(filepath.Join(dir, "auth.json")); err == nil {
 		return info.ModTime()

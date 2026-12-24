@@ -230,7 +230,7 @@ Core 签发 `root_origin` 和 `workspace_write_mode`（`direct/continuation/ingr
 
 主人工作台直发的 `device_workspaces` 和 `lookup_nodes` 按本人设备提供 `user_home`、`working_folders`。`~` 按目标设备的用户主目录展开，申请卡和实际派工使用绝对路径。未授权的目录在派工前拒绝，返回 `folder_grant_required`，主人直发回执含目标 `local_path`、`node_id` 和可用的申请动作。
 
-仅主人工作台直发轮次可用 `working_folders.request_grant`（Host v1：`request_folder_grant`）。`node_id` 是本人在线实体电脑或自建服务器的精确 ID，缺省为当前宿主；不支持云电脑。必填 `paths`（1–20 个绝对目录，每个不超过 2048 字节，规范化后去重）和 `reason`（1–300 字）。调用只生成一张 15 分钟有效的确认卡，返回 202 与 `{status:"needs-you",node_id,task_id,activity_id}`。外部 IM、Webhook、定时任务和回执轮次无权申请。
+仅主人工作台直发轮次可申请。skiff MCP 的 `find_actions` 可按「工作文件夹」「添加目录」「桌面」或 `folder` 发现 `working_folders.request_grant`，由 `use_action` 调用；Host v1 直接使用 `request_folder_grant`。`node_id` 是本人在线实体电脑或自建服务器的精确 ID，缺省为当前宿主；不支持云电脑。必填 `paths`（1–20 个已有目录，绝对路径或 `~/` 开头，展开后每个不超过 2048 字节，规范化后去重）和 `reason`（1–300 字）。调用只生成一张 15 分钟有效的确认卡，返回 202 与 `{status:"needs-you",node_id,task_id,activity_id}`。外部 IM、Webhook、定时任务和回执轮次无权申请。
 
 原卡 `kind="workspace-action"`、`target_kind="working-folder-grant"`，`workspace_action={proposal_id,action:"grant_working_folders",target_id,node_name,paths,reason}`。沿用上述确认接口，同意时须带 `expected_version=revision`（初版 1），防止不展示目录的旧端误批。不接收客户端回传的路径。拒绝为 `denied`；离线、换代、过期或重复决定返回 409，不下发指令。
 

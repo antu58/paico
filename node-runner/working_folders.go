@@ -30,12 +30,12 @@ type workingFolders struct {
 	file     string
 	entries  []folderGrant
 	selected map[string]os.FileInfo
-	changed  chan struct{}
+	changed  chan chan struct{}
 }
 
 func (c *config) loadFolders() error {
 	key := hash([]byte(c.Server + "\x00" + c.UserID + "\x00" + c.NodeID))
-	f := &workingFolders{file: filepath.Join(c.StateDir, "working-folders", key+".json"), changed: make(chan struct{}, 1), selected: map[string]os.FileInfo{}}
+	f := &workingFolders{file: filepath.Join(c.StateDir, "working-folders", key+".json"), changed: make(chan chan struct{}, 1), selected: map[string]os.FileInfo{}}
 	b, err := readPrivateState(c.StateDir, f.file, 1<<20)
 	if err == nil {
 		err = json.Unmarshal(b, &f.entries)
@@ -200,9 +200,11 @@ func (c config) applyFolders(add []string, remove string, remote *protocol.Folde
 		return errors.New("persist")
 	}
 	f.entries = entries
-	select {
-	case f.changed <- struct{}{}:
-	default:
+	if remote == nil {
+		select {
+		case f.changed <- nil:
+		default:
+		}
 	}
 	return nil
 }
@@ -242,6 +244,19 @@ func (d *deviceOperations) grantFolders(m protocol.Message) {
 			result.Added = nil
 			reply.Error = err.Error()
 		} else {
+			// Core processes frames in order. Publish the authoritative list
+			// before a successful receipt can wake a new dispatch.
+			sent := make(chan struct{})
+			select {
+			case c.folders.changed <- sent:
+			case <-d.ctx.Done():
+				return
+			}
+			select {
+			case <-sent:
+			case <-d.ctx.Done():
+				return
+			}
 			reply.Status = "granted"
 		}
 		reply.Payload, _ = json.Marshal(result)

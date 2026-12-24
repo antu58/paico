@@ -11,11 +11,8 @@ import (
 	"time"
 )
 
-// Use the real loopback bridge and a disposable PG-backed Core, not a mock
-// accepting any action. The child receives only the test lease on stdin.
-func TestActionBridgeReplay(t *testing.T) {
-	f := newCollaborationFixture(t)
-	frame, next := f.startOwnerTurn("Bridge")
+func (f *collaborationFixture) startOwnerBridge(message string) (hostPacket, func(string) hostPacket) {
+	frame, next := f.startOwnerTurn(message)
 	n := f.a.hosts(f.ctx, f.a.db, f.p)["fixture-host"].conn
 	n.host.mu.Lock()
 	c := n.host.turns[frame.TurnID].call
@@ -23,6 +20,14 @@ func TestActionBridgeReplay(t *testing.T) {
 	f.a.callsMu.Lock()
 	f.a.calls[f.sender] = c
 	f.a.callsMu.Unlock()
+	return frame, next
+}
+
+// Use the real loopback bridge and a disposable PG-backed Core, not a mock
+// accepting any action. The child receives only the test lease on stdin.
+func TestActionBridgeReplay(t *testing.T) {
+	f := newCollaborationFixture(t)
+	frame, next := f.startOwnerBridge("Bridge")
 	server := httptest.NewServer(f.a.toolTestHandler())
 	defer server.Close()
 	node, err := osExec.LookPath("node")

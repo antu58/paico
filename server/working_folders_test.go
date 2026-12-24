@@ -132,7 +132,11 @@ func TestWorkingFolderGrantDecision(t *testing.T) {
 	workspaceCapability(f, f.sender, originOwner, "direct", false)
 	use("fixture-host", []string{"/src/a"}, 403) // no actual owner input
 	exec(ctx, a.db, `INSERT INTO session_messages(id,session_id,turn_id,role,content,queue_input) VALUES($1,$2,$3,'user','build','{"owner_workbench":true}')`, id(), f.origin, f.turn)
-	for _, path := range []string{"", "relative", "/etc/keys", "/home/me/.ssh", "/src/../src/a", "/"} {
+	guest := f.p
+	guest.Subject = id()
+	f.tool(f.cap(guest, f.bots[0], f.origin, f.turn), "use_action", map[string]any{"action": "working_folders.request_grant", "input": map[string]any{"paths": []string{"/src/a"}, "reason": "build"}}, 403)
+	exec(ctx, a.db, `UPDATE agent_nodes SET metrics=coalesce(metrics,'{}')||'{"user_home":"/data/people/me"}'::jsonb WHERE id='fixture-host'`)
+	for _, path := range []string{"", "relative", "/etc/keys", "/home/me/.ssh", "/src/../src/a", "/", "~", "~/.", "/data/people", "~/.codex", "~/Desktop/../.ssh"} {
 		use("fixture-host", []string{"/src/a", path}, 400)
 	}
 	for _, node := range []string{"cloud", "unknown"} {

@@ -37,6 +37,11 @@ func TestHostPeer(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 70*time.Second)
 	defer cancel()
 	if peer.State != "" {
+		if peer.Root != "" {
+			t.Setenv("HOME", peer.Root)
+		}
+		private := testDir(t, filepath.Join(peer.State, "cli-home"))
+		t.Setenv("PAICO_MANAGED_HOME", private)
 		box := newToolbox(peer.State)
 		c := config{Server: peer.URL, UserID: peer.User, NodeID: "desk", DeviceType: "desktop", Name: "desk", StateDir: peer.State, HostNode: node, HostModule: module, toolbox: box}
 		if err := c.loadFolders(); err != nil {
@@ -49,9 +54,14 @@ case "$1" in
  features) echo '`+codexFeaturesFixture()+`';;
  exec)
   if test "$2" = --help; then echo '`+chatHelpFixture("codex")+`'; exit; fi
+  test "$HOME" = "`+private+`" && test "$CODEX_HOME" = "$HOME/.codex" || exit 43
   parent=${PWD%/*}
-  echo updated > "${parent##*/}"
-  while [ ! -f ../release ]; do /bin/sleep 0.02; done
+  if test -f seed; then
+    /bin/cat seed > test.txt
+  else
+    echo updated > "${parent##*/}"
+    while [ ! -f ../release ]; do /bin/sleep 0.02; done
+  fi
   echo '{"type":"item.completed","item":{"type":"agent_message","text":"done"}}'
   echo '{"type":"turn.completed","usage":{"input_tokens":30,"output_tokens":6}}';;
  *) exit 42;;

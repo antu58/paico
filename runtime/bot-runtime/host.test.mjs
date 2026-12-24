@@ -32,8 +32,11 @@ fi
     return spawnSync(process.execPath, [adapter], {cwd, encoding:'utf8', timeout:5000, env:{},
       input:JSON.stringify({executable,turn,memory:'- private example\n'})+'\n'+response});
   }
-  for(const tool of ['mount_skill','create_mcp_server']){
-    const call={tool,args:tool==='mount_skill'?{skill_id:'personal'}:{name:'example',url:'https://example.org'}};
+  for(const [tool,args] of Object.entries({
+    mount_skill:{skill_id:'personal'},create_mcp_server:{name:'example',url:'https://example.org'},
+    request_folder_grant:{node_id:'desk',paths:['~/Desktop/Project'],reason:'Build'},
+  })){
+    const call={tool,args};
     assert.equal(run(call).status,1);
     const result=run(call,{allowed_tools:[tool]},'{"ok":true}\n');
     assert.equal(result.status,0);

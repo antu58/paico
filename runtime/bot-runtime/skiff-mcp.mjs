@@ -77,14 +77,14 @@ export function allowedTools(grant){
   const ops=memoryOps(grant,names);
   if(ops.length)add("memory","For explicit owner requests to save, edit or erase and stable cross-chat preferences; omit temporary progress, grant no rights. "+ops.map(op=>op+": "+catalog.memory.operations[op]).join(". "),{...catalog.memory.properties,op:choice(...ops)},["op"]);
   if(names.has("call_mcp_tool")||Object.values(catalog).some(op=>availableAction(grant,names,op))){
-    add("find_actions","",{query:S},["query"]);
+    add("find_actions",names.has("request_folder_grant")?"Find actions including "+vocabulary.request_folder_grant+" for device folders":"",{query:S},["query"]);
     add("use_action","",{action:S,input:{type:"object"}},["action","input"]);
   }
   return tools;
 }
 
 const domains={
-  working_folders:"工作文件夹 工作目录 文件夹授权 working_folder folder directory",
+  working_folders:"文件夹 目录 桌面 folder directory desktop ~/",
   skills:"技能 推荐 skill",mcp_servers:"MCP 服务 server",
   memory:"记忆 笔记 长期 偏好 memory facts notes",tasks:"任务 计划 task plan",admissions:"外部 请求 准入 批准 审批 external approval",
   secrets:"密钥 密码 代号 凭据 环境变量 secret password credential environment",devices:"设备 电脑 引擎 device agent engine",pais:"派派 成员 pai",
@@ -134,7 +134,9 @@ export function findActions(grant,query,lookup){
     if(!availableAction(grant,names,op))continue;
     const [domain,verb]=action.split(".");
     available.add(domain);
+    // A folder intent is more specific than a file match (文件夹 contains 文件).
     const score=action===q?100:q===op.label||q===op.label_en.toLowerCase()?8:
+      domain==="working_folders"&&(match(domains[domain])||q==="workspace"||q==="access"||q.includes("workspace access"))?7:
       (match(domain+" "+domains[domain])?4:0)+
       (match(verb+" "+(aliases[verb]??""))?2:0);
     if(score)hits.push({score,action,inputSchema:schema(grant,op)});

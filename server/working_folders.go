@@ -52,7 +52,7 @@ func executionDirectory(ctx context.Context, t *sql.Tx, p actor, node *nodeConn,
 		require(direct, 403, "FOLDER_GRANT_REQUIRED")
 		lang := userLanguage(ctx, t, p.UserID)
 		e := folderAccessError{WorkerFailure: protocol.ExecutionFailure("folder_grant_required", 0, lang == region.English), NodeID: job.NodeID, Path: target}
-		if node.folderGrantSupported && target != home && protocol.GrantPaths([]string{target}) != nil {
+		if node.folderGrantSupported && !deviceContains(target, home) && protocol.GrantPaths([]string{target}) != nil {
 			e.Action = "request_folder_grant"
 			e.SuggestedAction = localized(lang, "请申请所需工作文件夹的授权。", "Request access to the required working folder.")
 		}
@@ -111,7 +111,9 @@ func (a *app) requestFolderGrant(ctx context.Context, call callContext, i input)
 			paths[i] = protocol.ExpandDeviceHome(path, home)
 		}
 		paths = protocol.GrantPaths(paths)
-		require(len(paths) > 0 && reason != "", 400, "invalid working folders or reason")
+		require(len(paths) > 0 && reason != "" && !slices.ContainsFunc(paths, func(root string) bool {
+			return deviceContains(root, home)
+		}), 400, "invalid working folders or reason")
 		receipt := toolIntent(ctx)
 		activity := receipt.lookup(ctx, t)
 		if activity == "" {

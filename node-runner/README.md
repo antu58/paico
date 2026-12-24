@@ -102,7 +102,7 @@ Skill 缓存目录为 `state_dir/skill-cache/<skill_id>/<version>/SKILL.md`，�
 
 实体电脑与自建服务器上报运行用户的 `user_home` 与已授权绝对路径 `working_folders`。目录参数中的 `~` 以该用户主目录为准。桌面托管 CLI 仍用私有 `HOME` 和配置目录；Worker 通过任务副本的绝对路径访问授权项目，不直接在用户目录执行。
 
-实体电脑与自建服务器在注册时声明 `folder_grant_supported`。节点只从当前认证连接接收 `grant_working_folders`，核对账号、节点、连接代次、决策 ID、有效期和路径。申请路径须与真实目录一致，不跟随符号链接改授其他目标。整批复用本机授权锁与原子写入；同一目录不换代，任一路径无效、重叠或超出 64 根上限则不添加。节点以 `grant_working_folders_result` 回应并通过心跳同步列表，不开放远程撤销或通用 stdin 转发。
+实体电脑与自建服务器在注册时声明 `folder_grant_supported`。节点只从当前认证连接接收 `grant_working_folders`，核对账号、节点、连接代次、决策 ID、有效期和路径。申请路径须与真实目录一致，不跟随符号链接改授其他目标。整批复用本机授权锁与原子写入；同一目录不换代，任一路径无效、重叠或超出 64 根上限则不添加。节点先通过心跳同步授权列表，再以 `grant_working_folders_result` 回应成功，不开放远程撤销或通用 stdin 转发。
 
 本机新建与续跑使用 Codex `workspace-write`、Agy `--sandbox`（不支持则提示升级）、Claude Code 内置沙箱配置和 macOS 上的 Gemini CLI Seatbelt。Gemini 其他平台仅用应用层目录检查，不自动启动容器。工具、系统和依赖决定实际写入限制，不提供同用户进程间的读取隔离。
 

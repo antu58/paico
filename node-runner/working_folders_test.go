@@ -56,6 +56,12 @@ func TestWorkingFoldersDeviceHome(t *testing.T) {
 	t.Setenv("PAICO_MANAGED_HOME", private)
 	t.Setenv("CODEX_HOME", filepath.Join(f.home, ".codex"))
 	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(f.home, ".claude"))
+	writeAgentFixture(t, f.home, ".codex/auth.json", `{"fixture":true}`, 0600)
+	writeAgentFixture(t, f.home, ".codex/config.toml", `model="personal"`, 0600)
+	probe := probeResolvedAgent(t.Context(), engine{Executable: "fixture"}, "codex", false, true, nil)
+	if !codexAuthTime().IsZero() || probe.DefaultModel == "personal" {
+		t.Fatal("personal profile leaked into managed probes")
+	}
 	for kind, dir := range map[string]string{"codex": "CODEX_HOME=.codex", "claude": "CLAUDE_CONFIG_DIR=.claude", "opencode": "XDG_CONFIG_HOME=.config"} {
 		key, path, _ := strings.Cut(dir, "=")
 		env := managedEnv(engine{managed: kind})
@@ -249,6 +255,19 @@ func TestWorkingFolderGrantRPC(t *testing.T) {
 	send := func(r protocol.Message, want string) protocol.FolderGrantResult {
 		t.Helper()
 		d.handle(r)
+		if want == "" {
+			select {
+			case <-frames:
+				t.Fatal("success overtook working folder heartbeat")
+			case sent := <-c.folders.changed:
+				if sent == nil {
+					t.Fatal("missing heartbeat fence")
+				}
+				close(sent)
+			case <-time.After(3 * time.Second):
+				t.Fatal("missing working folder heartbeat")
+			}
+		}
 		d.wg.Wait()
 		select {
 		case reply := <-frames:

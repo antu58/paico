@@ -130,6 +130,18 @@ func managedHome() string {
 	return home
 }
 
+// Probes must use the same private profile as the managed process, even
+// when a parent shell exported a personal CODEX_HOME.
+func codexHome() string {
+	if dir := os.Getenv("CODEX_HOME"); dir != "" && !filepath.IsAbs(os.Getenv("PAICO_MANAGED_HOME")) {
+		return dir
+	}
+	if home := managedHome(); home != "" {
+		return filepath.Join(home, ".codex")
+	}
+	return ""
+}
+
 func managedEnv(e engine) []string {
 	env := localProcessEnv(safeEnv())
 	home := e.home

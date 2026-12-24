@@ -617,9 +617,9 @@ func probeResolvedAgent(ctx context.Context, e engine, name string, versions, lo
 	ready := false
 	switch name {
 	case "codex":
-		dir := os.Getenv("CODEX_HOME")
+		dir := codexHome()
 		if dir == "" {
-			dir = root(".codex")
+			return p
 		}
 		ready = len(probeJSONFile(filepath.Join(dir, "auth.json"))) > 0 || hasEnv("OPENAI_API_KEY")
 		cfg := probeTOML(filepath.Join(dir, "config.toml"))

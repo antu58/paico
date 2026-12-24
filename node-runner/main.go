@@ -1646,7 +1646,7 @@ func connectWithTokens(ctx context.Context, c config, tokens *tokenSource, sampl
 		Metrics:         registration.Metrics,
 		AgentQuotas:     registration.AgentQuotas,
 	}
-	var folderChanges <-chan struct{}
+	var folderChanges <-chan chan struct{}
 	if c.folders != nil {
 		folderChanges = c.folders.changed
 	}

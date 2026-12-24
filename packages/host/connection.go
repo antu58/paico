@@ -120,7 +120,7 @@ type Loop struct {
 	Initial   protocol.Message
 	Sample    func(context.Context) protocol.Message
 	Heartbeat func(protocol.Message) error
-	Changes   <-chan struct{}
+	Changes   <-chan chan struct{} // non-nil acknowledgements close after a successful heartbeat
 	Handle    func(protocol.Message) bool
 	Reconcile func([]protocol.WorkerReconcileItem) error
 	Accept    func(protocol.Message) error
@@ -194,15 +194,19 @@ func (c *Connection) Run(ctx context.Context, l Loop) error {
 		defer ticker.Stop()
 		defer c.Close()
 		for {
+			var sent chan struct{}
 			select {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
 			case <-enriched:
-			case <-l.Changes:
+			case sent = <-l.Changes:
 			}
 			if l.Heartbeat(*latest.Load()) != nil {
 				return
+			}
+			if sent != nil {
+				close(sent)
 			}
 		}
 	})
