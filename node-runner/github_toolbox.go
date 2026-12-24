@@ -22,12 +22,13 @@ func (d *agentDiscovery) githubPath() string {
 
 // Adopt existing installations. Removing one must never delete a system
 // binary or let its next PATH discovery silently re-enable the integration.
-func (d *agentDiscovery) githubVisible(_ protocol.DeviceTool) bool {
-	if d.box == nil {
-		return true
+func (d *agentDiscovery) discoverGithub(ctx context.Context, localOnly bool) protocol.DeviceTool {
+	if d.box != nil {
+		if _, err := os.Lstat(filepath.Join(d.box.root, "github.disabled")); !os.IsNotExist(err) {
+			return protocol.DeviceTool{ID: "github", Manageable: d.canManageGithub()}
+		}
 	}
-	_, err := os.Lstat(filepath.Join(d.box.root, "github.disabled"))
-	return os.IsNotExist(err)
+	return d.scanGithub(ctx, localOnly)
 }
 
 func (d *agentDiscovery) setGithub(ctx context.Context, enable bool) error {

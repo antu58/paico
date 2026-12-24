@@ -185,8 +185,13 @@ it("allows only confirmed physical capabilities and immediately closes the menu 
   expect(button("Check and update")!.disabled).toBe(false);
   act(()=>sync.event({type:"node.updated",resource_id:desk.node_id}));
   expect(button("Check and update")!.disabled).toBe(true);
-  expect(byLabel("Manage agents")!.disabled).toBe(true);
-  expect(byLabel("More device actions")!.disabled).toBe(true);
+  for (const label of ["Manage agents","More device actions"]) {
+    const trigger=byLabel(label)!;
+    expect(trigger.disabled).toBe(false);
+    await act(async()=>trigger.click());
+    expect(document.querySelector(".manage-agents-modal, .node-menu")).toBeNull();
+    expect(trigger.getAttribute("aria-expanded")).not.toBe("true");
+  }
   publish({...http.complete.body,nodes:[{...desk,owned:undefined}]});
   expect(byLabel("More device actions")).toBeNull();
   expect(document.querySelector(".working-folders")).toBeNull();
@@ -250,7 +255,8 @@ it("updates ten download frames in place, even when every host revision changes"
     act(()=>sync.event({type:"node.updated",resource_id:desk.node_id}));
     expect(sync.deviceDisplay).toBe(before);
     expect(sync.confirmed?.nodes).toEqual([]);
-    expect(button("Cancel")!.disabled).toBe(true);
+    expect(button("Cancel")!.disabled).toBe(false);
+    expect(byLabel("Add environment variable")!.disabled).toBe(false);
     expect(deviceAvailability(sync.deviceDisplay?.nodes[0],"zh")).not.toContain("确认中");
     expect(nodes.every(n=>n.isConnected)).toBe(true);
     await step(i);

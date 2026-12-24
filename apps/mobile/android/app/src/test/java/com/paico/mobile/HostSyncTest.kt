@@ -196,18 +196,21 @@ class HostSyncTest {
 
     @Test fun nodeProgressKeepsDisplayWithoutReusingGrants() {
         apply(snapshot(revision = "0"))
-        repeat(10) { step ->
+        repeat(20) { step ->
             sync.event(WorkspaceEvent("$step", "node.updated", "desk", json()))
-            assertEquals("$step", sync.baseline?.nodes?.get("desk")?.revision)
+            assertEquals("$step", sync.deviceDisplay?.nodes?.get("desk")?.revision)
+            assertNull(sync.current?.nodes?.get("desk"))
             assertNull(lease())
             val ticket = sync.begin()!!
             assertTrue(ticket.force)
             assertEquals(HostResult.Applied, sync.finish(ticket, snapshot(revision = "${step + 1}")))
-            assertEquals("${step + 1}", sync.baseline?.nodes?.get("desk")?.revision)
+            assertEquals("${step + 1}", sync.deviceDisplay?.nodes?.get("desk")?.revision)
+            assertNotNull(sync.current?.nodes?.get("desk"))
         }
         sync.connectionReady(false)
         assertNull(sync.current)
-        assertEquals("10", sync.baseline?.nodes?.get("desk")?.revision)
+        assertNull(sync.deviceDisplay)
+        assertEquals("20", sync.baseline?.nodes?.get("desk")?.revision)
     }
 
     @Test fun stableDisplayDuringReconnect() {

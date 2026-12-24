@@ -47,7 +47,7 @@ sources:
   - id: agy-models
     resource: "本仓库 node-runner/agent_probe.go、node-runner/main.go、packages/protocol/agy.go、server/agy_preferences.go、server/devices.go、server/routing.go"
     title: "Agy 家族模型探测、Worker 参数还原及设备配置规范化"
-generated: { by: "openai-codex/gpt-6.3-astra", at: "2026-12-24T09:21:19.391Z" }
+generated: { by: "openai-codex/gpt-6.3-astra", at: "2026-12-24T10:17:49.620Z" }
 ---
 
 # 节点体系与生命周期
@@ -80,7 +80,7 @@ Core 默认拒绝托管注册。受信签发服务与 Core 单独配置 `PAICO_T
 
 ## 第三方工具登录
 
-主人在四端的桌面电脑或服务器详情查看 `nodes[].tools`。「第三方工具 → ＋」添加 GitHub；只显示已添加项，已有安装和连接自动识别。支持管理的设备接受 `POST /github/install` 或 `POST /github/uninstall`（相对下述入口）。移除先断开登录，只删除托管副本，不删除系统程序。实体电脑以 `gh auth status` 为准，Git 全局用户名只补充已验证的登录；扫描不读取凭据文件。工具不作为派派、Webhook 或 IM 操作开放。[^device-tools]
+主人在四端的桌面电脑或服务器详情查看 `nodes[].tools`。「第三方工具 → ＋」添加 GitHub；只显示已添加项，已有安装和连接自动识别。支持管理的设备接受 `POST /github/install` 或 `POST /github/uninstall`（相对下述入口）。实体电脑移除 GitHub 时删除托管副本和受管 Git 配置引用，停止探测，保留系统程序与个人登录；重新添加才恢复识别。实体电脑以 `gh auth status` 为准，Git 全局用户名只补充已验证的登录；扫描不读取凭据文件。工具不作为派派、Webhook 或 IM 操作开放。[^device-tools]
 
 统一入口 `/api/v1/nodes/{node_id}/tools`。登录从 `POST /github/login/start` 开始，同一挑战内重复开始复用原会话，短时查询 `GET /login/{session_id}`。云电脑详情可用 `GET /login/current` 恢复。客户端只在弹窗中接收官方授权链接和设备码，浏览器授权返回前台后补查原会话，确认成功自动关闭弹窗并刷新工具状态；主动取消时 `POST /login/{session_id}/cancel`，会话 5 分钟超时。GitHub 不接收回调输入。确认退出调用 `DELETE /github`。工作台以 `node.updated` 补同步，数据库只存公开工具快照、会话标识和过期时间，不保留挑战。[^device-tools][^notify]
 

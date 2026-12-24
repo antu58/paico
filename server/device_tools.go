@@ -104,7 +104,7 @@ func (a *app) deviceToolsAPI(w http.ResponseWriter, r *http.Request) {
 	require(n.toolSupported && (kind != "cloud" || n.TrustedCloud), 409, toolUnavailable)
 	m := n.deviceRPC(ctx, protocol.Message{Type: frame, Tool: tool, SessionID: sid, Status: r.PathValue("operation")}, 20*time.Second, "DEVICE_TOOL")
 	require(m.Error != "not_found", 404, missing)
-	require(m.Error != "busy", 409, "DEVICE_TOOL_BUSY: 请稍后重试")
+	require(m.Error != "busy", 409, "DEVICE_TOOL_BUSY: 该工具正在操作中，请稍后重试")
 	require(m.Error == "" && m.Tool == tool, 502, toolUnavailable)
 	if frame == protocol.ToolManage || frame == protocol.ToolLogout {
 		require(len(m.Tools) > 0, 502, toolUnavailable)

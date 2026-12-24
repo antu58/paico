@@ -209,8 +209,10 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
     if (!r.ok) {
       const response = await r.json().catch(() => ({}));
       // Do not carry arbitrary CLI/provider diagnostics into client errors.
-      if (sensitive)
-        throw new RemoteRequestError(copy("请求失败", "Request failed"),r.status,undefined,typeof response?.code === "string" ? response.code : undefined);
+      if (sensitive) {
+        const code = response?.code ?? (!protectedRequest && typeof response?.error === "string" ? response.error.match(/^(DEVICE_TOOL_[A-Z_]+)(?::|$)/)?.[1] : undefined);
+        throw new RemoteRequestError(copy("请求失败", "Request failed"),r.status,undefined,typeof code === "string" ? code : undefined);
+      }
       if (path.endsWith("/chat")) {
         const gatewayCodes=["bad_gateway","identity_unavailable","protection_state_unavailable","rate_limit_exceeded",
           "concurrency_limit_exceeded","duplicate_request_limit_exceeded","request_body_too_large","insufficient_scope",

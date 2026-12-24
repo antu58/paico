@@ -53,7 +53,9 @@ export function NodeView(props:Omit<React.ComponentProps<typeof DeviceDetail>,"d
   return <div className="detail-view">
     {mobile && <DetailHeader title={title} openList={openList} notificationEntry={notificationEntry}/>}
     <div className="detail-scroll node-detail-scroll"><div className="detail-inner">
-      <div className="node-detail-main" inert={pending}>
+      {/* A targeted SSE refresh suspends commands (including portalled menus), not the controls' appearance. */}
+      <div className="node-detail-main" inert={pending && !api.hosts?.live}
+        onClickCapture={pending ? e=>{e.preventDefault();e.stopPropagation();} : undefined}>
         {physical ? <DeviceDetail key={JSON.stringify([state.account?.user_id,node.node_id,node.created_at,authGeneration()])}
           {...props} node={node} device={physical} pending={!managed}/> :
           <DeviceSummary {...props} device={state.offline ? undefined : device}>{cloud}</DeviceSummary>}
@@ -87,6 +89,7 @@ function DeviceDetail({
 }) {
   const {show} = useToast();
   const connected=!!useDeviceDisplay();
+  const unavailable = pending && !api.hosts?.live;
   const [probeOpen,setProbeOpen]=useState(false);
   const [runnerState,setRunnerState]=useState<RunnerState>();
   const [busy, setBusy] = useState(false);
@@ -173,7 +176,7 @@ function DeviceDetail({
               <div className="detail-title-row node-title-row">
                 <h1>{hostDeviceName(node,lang)}</h1>
                 {(writable||menu)&&<div className="node-title-actions">
-                  {writable&&<div title={runnerLabel}><Toggle label={runnerLabel} checked={runnerState!.running} disabled={pending||busy||state.offline} onChange={value=>void runner(value)}/></div>}
+                  {writable&&<div title={runnerLabel}><Toggle label={runnerLabel} checked={runnerState!.running} disabled={unavailable||busy||state.offline} onChange={value=>void runner(value)}/></div>}
                   {menu}
                 </div>}
               </div>
@@ -189,11 +192,11 @@ function DeviceDetail({
               <DeviceExtension device={device} lang={lang}/>
               {folders && ["desktop","server"].includes(deviceType(node)) &&
                 <WorkingFoldersPanel key={node.node_id+":"+runnerState?.running} lang={lang} userId={state.account?.user_id ?? ""}
-                  local={writable} disabled={pending} folders={node.working_folders}/>}
+                  local={writable} disabled={unavailable} folders={node.working_folders}/>}
               {folders && writable && <FolderPermissionsSetting lang={lang}/>}
               {!manageable ? <AgentSummary device={device} lang={lang}/> : node.supports_agents !== false && <Section title={t("智能体", "Agents")} action={<>
                 <AgentHelp key={node.node_id} local={writable} lang={lang}/>
-                {canAdd && <button disabled={pending} type="button" className="icon-button node-add-agent" title={manageLabel}
+                {canAdd && <button disabled={unavailable} type="button" className="icon-button node-add-agent" title={manageLabel}
                   aria-label={manageLabel} onClick={()=>setProbeOpen(true)}><Plus size={15}/></button>}
               </>}>
                 {detailCLIs.map(row=>{
@@ -201,9 +204,9 @@ function DeviceDetail({
                   const name=agentLabel(row.engine);
                   const current=!modelDefaults && node.default_worker_engine===row.engine;
                   if (restrictedAgent(device,row,writable))
-                    return <HostAgentRow key={row.engine} row={row} node={node} lang={lang} disabled={pending||update.active}
+                    return <HostAgentRow key={row.engine} row={row} node={node} lang={lang} disabled={unavailable||update.active}
                       save={enabled=>mutate({type:"node.agent.enable",node_id:node.node_id,engine:row.engine,enabled})}/>;
-                  return <ManagedCLI key={row.engine} row={row} name={name} node={node} lang={lang} disabled={pending||!!state.offline||update.active} loginAllowed={connected && device.supports_terminal}
+                  return <ManagedCLI key={row.engine} row={row} name={name} node={node} lang={lang} disabled={unavailable||!!state.offline||update.active} loginAllowed={connected && device.supports_terminal}
                     installPhase={desktopAgents&&!row.found ? installs.pending.includes(row)?"requesting":"installing" : undefined}
                     toggle={enabled=>mutate({type:"node.agent.enable",node_id:node.node_id,engine:row.engine,enabled})}
                     menu={close=>a&&<>
@@ -223,7 +226,7 @@ function DeviceDetail({
                 {!detailCLIs.length && !visibleAgents.length && <p className="section-empty">{canAdd?t("暂无智能体，点击右上角 + 添加","No agents. Select + at the top right to add one."):t("暂无智能体","No agents")}</p>}
               </Section>}
               {!!node.tools?.length && ["server","desktop"].includes(deviceType(node)) &&
-                <DeviceToolsSection key={`${state.account?.user_id}:${node.node_id}`} client={api} node={node} lang={lang} offline={!connected||state.offline} pending={pending}/>}
+                <DeviceToolsSection key={`${state.account?.user_id}:${node.node_id}`} client={api} node={node} lang={lang} offline={!connected||state.offline} pending={unavailable}/>}
           {canAdd && probeOpen && (desktopAgents ?
             <Modal title={manageLabel} close={()=>setProbeOpen(false)} closeLabel={t("关闭","Close")} className="manage-agents-modal">
               {!node.online || state.offline ? <p role="status">{t("设备离线，连接后可启用智能体。","Reconnect the device to enable agents.")}</p> :

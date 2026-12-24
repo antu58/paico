@@ -38,8 +38,9 @@ internal class HostSync(val account: HostAccount, private val now: () -> Long = 
     private var pending by mutableStateOf(emptyMap<String, Long>())
     private var leases by mutableStateOf(emptyMap<String, Long>())
     // Keep the last confirmed device display, never its command or memory lease.
+    val deviceDisplay get() = baseline?.takeIf { confirmed }
     val current by derivedStateOf {
-        val page = baseline?.takeIf { confirmed } ?: return@derivedStateOf null
+        val page = deviceDisplay ?: return@derivedStateOf null
         if (pending.isEmpty()) page else page.copy(
             nodes = page.nodes.filterKeys { "n:$it" !in pending },
             bots = page.bots.filterValues { "b:${it.id}" !in pending && "n:${it.hostId}" !in pending })

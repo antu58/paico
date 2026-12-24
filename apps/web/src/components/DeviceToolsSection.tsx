@@ -4,6 +4,7 @@ import {ArrowUpRight, Copy, Ellipsis, Plug, Plus} from "lucide-react";
 import {ServiceMark} from "./ServiceMark";
 import {deviceChallenge, githubAuthorizationPage, type DeviceTool, type DeviceToolsApi, type ToolLogin} from "../api/deviceTools";
 import type {Node} from "../api/models";
+import {RemoteRequestError} from "../api/remote";
 import {loginPoll} from "./loginPoll";
 import type {Lang} from "../preferences";
 import {DialogActions, Modal, Popover} from "./overlays";
@@ -14,6 +15,19 @@ import "./device-tools.css";
 type Props = {client: DeviceToolsApi & {mode:"preview" | "remote"}; node:Pick<Node,"node_id"|"online"|"tools">; lang:Lang; offline?:boolean; pending?:boolean; resume?:boolean};
 export function DeviceToolsSection({client,node,lang,offline,pending,resume}:Props) {
   const t = (zh:string,en:string) => lang==="zh" ? zh : en;
+  function failure(error:unknown, fallback:string) {
+    if (!(error instanceof RemoteRequestError)) return fallback;
+    if (error.status===401 || error.status===403) return t("无法操作此设备，请检查当前账号。","You can’t manage this device. Check which account is signed in.");
+    switch (error.code) {
+      case "DEVICE_TOOL_BUSY": return t("工具正在处理另一项操作，请稍后重试。","The tool is busy. Try again in a moment.");
+      case "DEVICE_TOOL_OFFLINE": return t("设备已离线，请在重新上线后重试。","The device is offline. Try again when it’s online.");
+      case "DEVICE_TOOL_LOGIN_NOT_FOUND": return t("此次登录已结束，请重新登录。","This sign-in session has ended. Start again.");
+      case "DEVICE_TOOL_NOT_FOUND": return t("未找到设备或工具。","The device or tool is no longer available.");
+      case "DEVICE_TOOL_TIMEOUT": return t("设备响应超时，请重试。","The device took too long to respond. Try again.");
+      case "DEVICE_TOOL_UNAVAILABLE": return t("此设备暂时无法操作该工具。","This tool isn’t available on the device right now.");
+      default: return fallback;
+    }
+  }
   const [result,setResult] = useState<{base:Node["tools"]; tools:DeviceTool[]}>();
   const tools = result && result.base===node.tools ? result.tools : node.tools;
   const added = tools?.filter(tool=>tool.installed || tool.status==="installing" || tool.status==="install_failed") ?? [];
@@ -98,12 +112,12 @@ export function DeviceToolsSection({client,node,lang,offline,pending,resume}:Pro
       try {
         const result = await client.getDeviceToolLogin(id,attempt.session,read);
         if (!read.aborted) accept(result);
-      } catch { if (!read.aborted) fail(); }
+      } catch (error) { if (!read.aborted) fail(false,error); }
     });
-    const fail = (expired=false) => {
+    const fail = (expired=false,error?:unknown) => {
       if(signal.aborted) return;
       invalidate(); setCode("");
-      setError(expired?t("设备码已过期，请重新登录。","The code expired. Sign in again."):t("登录未完成，请重试。","Could not sign in. Try again."));
+      setError(expired?t("设备码已过期，请重新登录。","The code expired. Sign in again."):failure(error,t("登录未完成，请重试。","Could not sign in. Try again.")));
     };
     // Only the short-lived challenge is queried; workspace refresh stays on SSE.
     const accept = (value:ToolLogin) => {
@@ -128,7 +142,7 @@ export function DeviceToolsSection({client,node,lang,offline,pending,resume}:Pro
       // A delayed start must not orphan a session after navigation.
       if (signal.aborted && value.status==="pending") cancel(value.session_id);
       else accept(value);
-    },()=>fail());
+    },error=>fail(false,error));
   }
   async function logout(tool:DeviceTool) {
     const base=current.current;
@@ -138,7 +152,7 @@ export function DeviceToolsSection({client,node,lang,offline,pending,resume}:Pro
       if(value.node_id!==id) throw Error("Invalid device");
       if(current.current===base) setResult({base,tools:value.tools});
       close();
-    } catch { setError(t("断开失败，请重试。","Could not disconnect. Try again.")); setBusy(false); }
+    } catch (error) { setError(failure(error,t("断开失败，请重试。","Could not disconnect. Try again."))); setBusy(false); }
   }
   async function manage(tool:DeviceTool,action:"install"|"uninstall") {
     const base=current.current;
@@ -148,7 +162,7 @@ export function DeviceToolsSection({client,node,lang,offline,pending,resume}:Pro
       if(value.node_id!==id) throw Error("Invalid device");
       if(current.current===base) setResult({base,tools:value.tools});
       close();
-    } catch { setError(t("操作失败，请重试。","Could not complete the action. Try again.")); setBusy(false); }
+    } catch (error) { setError(failure(error,t("操作失败，请重试。","Could not complete the action. Try again."))); setBusy(false); }
   }
   return <Section title={t("第三方工具","Third-Party Tools")} action={<>
     <DeviceSectionHelp lang={lang} label={t("第三方工具使用说明", "About third-party tools")}

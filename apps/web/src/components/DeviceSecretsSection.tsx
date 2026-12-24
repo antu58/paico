@@ -40,6 +40,7 @@ function Secrets({node,lang,initial,client,live}:Props & {initial:View; client:N
   const {show} = useToast();
   const rows = Array.isArray(view) ? view : undefined;
   const enabled = live && !!rows && !busy;
+  const disabled = busy || (!live && !api.hosts?.live);
 
   function close() {
     setAction(undefined);
@@ -123,7 +124,7 @@ function Secrets({node,lang,initial,client,live}:Props & {initial:View; client:N
           : t("可添加 API Key、令牌等。值仅在这台设备上加密保存，执行任务时安全注入，不在云端存储。", "Add API keys or tokens. Values are encrypted on this device, injected securely when tasks run, and never stored in the cloud.")}</p>
       </DeviceSectionHelp>
       {rows && <button type="button" className="icon-button node-add-agent" aria-label={t("添加环境变量","Add environment variable")}
-        disabled={!enabled} onClick={()=>setAction({kind:"add"})}><Plus size={15}/></button>}
+        disabled={disabled} onClick={()=>live && setAction({kind:"add"})}><Plus size={15}/></button>}
     </div>
     {!rows?.length && <p className="section-empty" role="status">
       {view==="offline" ? t("设备离线，暂无法查看或修改本机环境变量","Device offline. You can’t view or change environment variables on this device right now.")
@@ -137,8 +138,8 @@ function Secrets({node,lang,initial,client,live}:Props & {initial:View; client:N
         {row.description && <span>{row.description}</span>}
         <time dateTime={row.updated_at}>{t("更新于 ","Updated ")}{new Date(row.updated_at).toLocaleString(lang==="zh"?"zh-CN":"en",{dateStyle:"medium",timeStyle:"short"})}</time>
       </div>
-      <button disabled={!enabled} onClick={()=>setAction({kind:"update",row})}>{t("更新","Update")}</button>
-      <button disabled={!enabled} className="danger-text" onClick={()=>setAction({kind:"delete",row})}>{t("删除","Delete")}</button>
+      <button disabled={disabled} onClick={()=>live && setAction({kind:"update",row})}>{t("更新","Update")}</button>
+      <button disabled={disabled} className="danger-text" onClick={()=>live && setAction({kind:"delete",row})}>{t("删除","Delete")}</button>
     </div>)}
     {submission==="uncertain" && rows && <p role="alert">
       {t("操作未确认，请重新打开设备详情核对。","Change unconfirmed. Reopen device details to check.")}

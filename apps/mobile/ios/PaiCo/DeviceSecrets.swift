@@ -67,6 +67,7 @@ struct DeviceSecret: Decodable, Equatable {
     }
 
     var enabled: Bool { access == .live && task == nil && rows != nil }
+    var showsActions: Bool { enabled || (access == .pending && task == nil && rows != nil && state.hosts?.deviceDisplay != nil) }
 
     func clear() {
         task?.cancel()
@@ -192,7 +193,8 @@ struct DeviceSecretsContent: View {
                         .buttonStyle(.plain).padding(.trailing, 12)
                         .accessibilityLabel(p.text("添加环境变量", "Add environment variable"))
                         .accessibilityIdentifier("node-secret-add")
-                        .disabled(!model.enabled)
+                        .disabled(!model.showsActions)
+                        .allowsHitTesting(model.enabled)
                     }
                 }
             }
@@ -240,7 +242,8 @@ struct DeviceSecretsContent: View {
                         }
                         .frame(minHeight: 44).contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain).disabled(!model.enabled)
+                    .buttonStyle(.plain).disabled(!model.showsActions)
+                    .allowsHitTesting(model.enabled)
                     .accessibilityIdentifier("node-secret-row")
                 }
             }

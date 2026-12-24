@@ -407,8 +407,10 @@ struct HostPage: Decodable {
     private var pendingTargets: [String: UUID] = [:]
     private var nodeGeneration: [String: UUID] = [:]
     func lease(_ id: String) -> UUID { nodeGeneration[id] ?? generation }
+    // Presentation only. A targeted refresh suspends actions, not the button appearance.
+    var deviceDisplay: HostSnapshot? { connection != nil && !forceDomains ? baseline : nil }
     var current: HostSnapshot? {
-        guard connection != nil, !forceDomains, var page = baseline else { return nil }
+        guard var page = deviceDisplay else { return nil }
         for key in pendingTargets.keys { page.exclude(key) }
         return page
     }

@@ -136,7 +136,7 @@ Skill 缓存目录为 `state_dir/skill-cache/<skill_id>/<version>/SKILL.md`，�
 
 ## 第三方工具
 
-实体电脑需安装 Git。第三方工具箱自动识别 PATH 中的 GitHub CLI（`gh`）；未安装时从官方 `cli/cli` Release 下载对应平台资产并校验 SHA-256。移除只删除托管副本，系统安装保留但不再自动添加。注册只检查安装情况，后台心跳及远程扫描再用 `gh auth status` 检查 github.com；只在确认已登录但缺少公开用户名时读取 Git 全局用户名。Git 身份本身不代表登录。探测器不读取凭据文件、SSH 私钥，不要求 CLI 显示令牌。
+实体电脑需安装 Git。第三方工具箱自动识别 PATH 中的 GitHub CLI（`gh`）；未安装时从官方 `cli/cli` Release 下载对应平台资产并校验 SHA-256。移除只清理托管副本和受管 Git 引用，不执行 `gh auth logout`。保留系统安装和个人登录，重新添加前停止探测。注册只检查安装情况，后台心跳及远程扫描再用 `gh auth status` 检查 github.com；只在确认已登录但缺少公开用户名时读取 Git 全局用户名。Git 身份本身不代表登录。探测器不读取凭据文件、SSH 私钥，不要求 CLI 显示令牌。
 
 主人发起时只运行固定的 `gh auth login --hostname github.com --git-protocol https --web`，5 分钟超时，取消或断线终止进程组。成功后用 `gh auth setup-git` 生成独立 Git include，仅补缺失的提交身份。退出执行 `gh auth logout` 并移除受管 include，保留原有 Git 身份。工具操作不依赖远程终端。
 

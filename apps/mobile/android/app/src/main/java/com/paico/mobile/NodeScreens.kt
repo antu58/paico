@@ -117,7 +117,8 @@ internal fun NodeMoreMenu(
         LinearIconAction(
             glyph = "⋯",
             description = moreDescription(model, hasUpdate),
-            onClick = { expanded = true }, enabled = authorized,
+            onClick = { if (authorized) expanded = true },
+            enabled = client == null || client.sync.deviceDisplay?.nodes?.containsKey(node.node_id) == true,
             modifier = Modifier.testTag(if (quick) "node-quick-" + node.node_id else "node-more-menu")
         )
         if (hasUpdate) UpdateDot()
@@ -386,9 +387,10 @@ internal fun ManagedCLIRow(model: AppModel, node: Node, probe: AgentProbe, login
     val agent = node.externalAgent(engine)
     val legacy = model.hosts?.sync?.baseline?.nodes?.get(node.node_id)?.hasModels != true
     val current = legacy && node.default_worker_engine == engine
-    val enabled = node.online && node.owned == true && !model.busy && !node.updating &&
-        model.authorized(node)
-    val canUpdate = enabled && node.node_update?.compatibility != "update_required" && !probe.running
+    val available = node.online && node.owned == true && !model.busy && !node.updating &&
+        (model.hosts == null || model.hosts?.sync?.deviceDisplay?.nodes?.get(node.node_id)?.owned == true)
+    val enabled = available && model.authorized(node)
+    val canUpdate = available && node.node_update?.compatibility != "update_required" && !probe.running
     val hasUpdate = canUpdate && probe.updatable && probe.latest_version.isNotBlank() && probe.latest_version != probe.version
     var menu by remember(engine) { mutableStateOf(false) }
     var confirm by remember(engine) { mutableStateOf(false) }
@@ -435,12 +437,12 @@ internal fun ManagedCLIRow(model: AppModel, node: Node, probe: AgentProbe, login
                 }
             }
             when (probe.primaryAction) {
-                "cancel" -> LinearTextButton({ model.manageCLI(node, engine, "cancel") }, enabled = enabled) { Text(model.t("取消", "Cancel")) }
-                "toggle" -> LinearSwitch(checked = agent?.enabled == true, enabled = enabled,
-                    onCheckedChange = { model.toggleAgent(node, engine, it) },
+                "cancel" -> LinearTextButton({ if (enabled) model.manageCLI(node, engine, "cancel") }, enabled = available) { Text(model.t("取消", "Cancel")) }
+                "toggle" -> LinearSwitch(checked = agent?.enabled == true, enabled = available,
+                    onCheckedChange = { if (enabled) model.toggleAgent(node, engine, it) },
                     modifier = Modifier.testTag("agent-switch-$engine").semantics { contentDescription = name })
-                "login" -> LinearTextButton(login, enabled = enabled && node.canTerminal, modifier = Modifier.testTag("agent-login-$engine")) { Text(model.t("登录", "Sign in")) }
-                "install" -> if (!probe.found) LinearTextButton({ model.manageCLI(node, engine, "install") }, enabled = enabled) {
+                "login" -> LinearTextButton({ if (enabled) login() }, enabled = available && node.canTerminal, modifier = Modifier.testTag("agent-login-$engine")) { Text(model.t("登录", "Sign in")) }
+                "install" -> if (!probe.found) LinearTextButton({ if (enabled) model.manageCLI(node, engine, "install") }, enabled = available) {
                     Text(model.t("启用", "Enable"))
                 }
             }
@@ -452,7 +454,7 @@ internal fun ManagedCLIRow(model: AppModel, node: Node, probe: AgentProbe, login
                     if (probe.version.isNotBlank()) VersionLabel(name, probe.version)
                     if (probe.primaryAction == "install") LinearDropdownItem(text = model.t("重装", "Reinstall"), enabled = enabled,
                         onClick = { menu = false; model.manageCLI(node, engine, "install") })
-                    if (probe.updatable) LinearDropdownItem(text = model.t("更新 $name", "Update $name"), enabled = hasUpdate,
+                    if (probe.updatable) LinearDropdownItem(text = model.t("更新 $name", "Update $name"), enabled = enabled && hasUpdate,
                         subtitle = when {
                             !node.online -> model.t("电脑上线后可更新", "Reconnect to update")
                             node.node_update?.compatibility == "update_required" -> model.t("请先更新客户端", "Update the client first")

@@ -35,7 +35,7 @@
 
 ### 设备工具箱与登录
 
-隔离 PostgreSQL 运行 `go test -race -count=1 ./packages/protocol ./node-runner ./server -run '^Test(GitHub.*|PublicDeviceTools|DeviceToolsWebSocket|ManagedCLI.*|ManageNodeCLI|HostModel.*|HostDefaultAndRevision)$'`。可选 `PAICO_TEST_CODEX_BIN` 指向隔离安装的官方 0.180.0，登录由夹具替代，验证空缓存目录、隐藏项过滤及对话能力。检查登录、退出、回退与重新登录，不读取个人配置。Web 和 Electron 运行 `HostWorkspace.audit.cjs --toolbox`，移动端选 `DeviceToolsTests` / `DeviceToolsUITests`、`DeviceToolsTest` / `DeviceToolsUiTest`。检查授权层不因遮罩、Esc、下滑、返回或进度更新而退出，取消和完成各自收口。
+隔离 PostgreSQL 运行 `go test -race -count=1 ./packages/protocol ./node-runner ./server -run '^Test(GitHub.*|PublicDeviceTools|DeviceToolsWebSocket|ManagedCLI.*|ManageNodeCLI|HostModel.*|HostDefaultAndRevision)$'`。可选 `PAICO_TEST_CODEX_BIN` 指向隔离安装的官方 0.180.0，登录由夹具替代，验证空缓存目录、隐藏项过滤及对话能力。检查登录、退出、回退与重新登录，不读取个人配置。Web 和 Electron 运行 `HostWorkspace.audit.cjs --toolbox`，移动端选 `DeviceToolsTests` / `DeviceToolsUITests`、`DeviceToolsTest` / `DeviceToolsUiTest`。检查授权层不因遮罩、Esc、下滑、返回或进度更新而退出，取消和完成各自收口。移除已连接 GitHub 后重新添加；`TestManagedCLI` 覆盖另一包下载中移除，`TestGitHubDeviceFlow` 覆盖系统登录保留和同包冲突。进度刷新检查 Web/Electron 按钮引用、禁用属性与逐帧样式，原生选 `HostWorkspaceTests/testNodeProgressKeepsDisplayWithoutReusingGrants` 和 `HostSyncTest.nodeProgressKeepsDisplayWithoutReusingGrants`，同时验证显示稳定、待确认节点不可写。
 
 ### K0 离线索引和接口契约
 

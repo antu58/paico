@@ -16,6 +16,7 @@ const offline=require("../../../../packages/protocol/testdata/host-v1/errors.jso
 const chats=[],lookups=[];
 const streams=new Set();
 let state,posts,patches,reads,mode,seq=200,online=true,retryCount=0,deletes=0;
+let busyTool=false;
 let account=v.identity.body, dismissals=0, registrations=0, holdSnapshot, holdInstall, failSnapshot=false, failDismiss=false;
 const toolbox=process.argv.includes("--toolbox");
 const guideOnly=process.argv.includes("--guide");
@@ -59,6 +60,11 @@ const server=http.createServer(async(req,res)=>{
   if(toolbox && path.includes("/tools/")){
     const node=state.nodes[0],tool=node.tools[0];
     const action=path.split("/").at(-1);
+    if(action==="uninstall" || action==="install"){
+      assert.equal(req.method,"POST");
+      assert.equal(path,"/api/v1/nodes/"+node.node_id+"/tools/github/"+action);
+      if(busyTool){busyTool=false;return send({error:"DEVICE_TOOL_BUSY: private-diagnostic"},409);}
+    }
     if(action==="start")return send({node_id:node.node_id,tool:"github",session_id:"f".repeat(32),status:"pending",flow:"device_code",user_code:"DEMO-1234",auth_url:"https://github.com/login/device",expires_at:new Date(Date.now()+300000).toISOString()});
     if(action==="cancel")return send({node_id:node.node_id,tool:"github",session_id:"f".repeat(32),status:"canceled"});
     const connected=action==="f".repeat(32);
@@ -613,7 +619,7 @@ async function audit(origin,electron) {
       state.nodes.push(cloud);
       state.onboarding.ready_host_node_ids.push(cloud.node_id);
       state.onboarding.configured_host_node_ids.push(cloud.node_id);
-      const install={engine:"claude",managed:true,found:false,runnable:false,status:"not_installed",progress:{action:"install",bytes:0,total:20}};
+      const install={engine:"agy",managed:true,found:false,runnable:false,status:"not_installed",progress:{action:"install",bytes:0,total:20}};
       Object.assign(desk,{name:"Studio",supports_terminal:true,model_catalog:[],tools:[{id:"github",name:"GitHub",manageable:true,installed:true,logged_in:true,status:"logged_in",account_label:"demo"}],
         agent_probes:[{engine:"codex",managed:true,found:true,runnable:false,status:"needs_login"},install]});
       await page.addInitScript(rows=>{
@@ -660,7 +666,7 @@ async function audit(origin,electron) {
         assert.deepEqual(home,{detached:0,issue:0});
         assert.equal(await input.inputValue(),"state-795");
         console.log({home,transferReadback:true});
-        install.progress.bytes=0;
+        Object.assign(install.progress,{bytes:0,total:20});
         await page.locator('.rail button[aria-label="'+(dark?"Devices":"设备")+'"]').click();
         await page.locator(".device-node-card").filter({hasText:"Studio"}).click();
         await visible(".working-folder");
@@ -741,6 +747,58 @@ async function audit(origin,electron) {
           await page.keyboard.press("Escape");
         }
         const codex=page.locator(".managed-cli").filter({hasText:"Codex"});
+        await page.mouse.move(1,1);
+        await page.evaluate(async()=>{
+          await new Promise(resolve=>setTimeout(resolve,250));
+          const selectors=[".managed-cli [role=switch]",".managed-cli .agent-more",".node-add-tool",".device-tool .secondary",".tool-more",".device-secrets .node-add-agent",".node-detail-main .node-add-agent",".node-more"];
+          const controls=selectors.map(s=>document.querySelector(s));
+          if(controls.some(b=>!b || b.disabled))throw Error("Missing control: "+selectors.filter((_,i)=>!controls[i] || controls[i].disabled));
+          const changes={replaced:0,disabled:0,aria:0,opacity:0,background:0,checked:0,classes:0};
+          const style=el=>{const css=getComputedStyle(el);return [css.opacity,css.backgroundColor];};
+          const baseline=controls.map(style);
+          const observer=new MutationObserver(records=>{
+            for(const r of records){
+              if(r.type==="childList"){
+                for(const n of r.removedNodes)if(controls.some(b=>n.contains(b)))changes.replaced++;
+              }else if(controls.includes(r.target))changes[({disabled:"disabled","aria-disabled":"aria","aria-checked":"checked",class:"classes"})[r.attributeName]]++;
+            }
+          });
+          observer.observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:["disabled","aria-disabled","aria-checked","class"]});
+          let id,frames=0;
+          const sample=()=>{
+            frames++;
+            controls.forEach((b,i)=>{
+              if(document.querySelector(selectors[i])!==b)changes.replaced++;
+              const [opacity,bg]=style(b);
+              if(opacity!==baseline[i][0])changes.opacity++;
+              if(bg!==baseline[i][1])changes.background++;
+            });
+            id=requestAnimationFrame(sample);
+          };
+          sample();
+          window.stopSampling=()=>{cancelAnimationFrame(id);observer.disconnect();return {frames,changes};};
+        });
+        for(let step=1;step<=20;step++){
+          const pct=step===1?1:step*5;
+          Object.assign(install.progress,{bytes:pct,total:100});
+          await page.evaluate(rows=>{window.catalog=rows;},desk.agent_probes);
+          desk.host_revision="agy-"+pct;
+          let release;
+          holdSnapshot=new Promise(done=>{release=done;});
+          const started=page.waitForRequest(r=>r.url().includes("/workspace/delta"));
+          await afterSync(async()=>{
+            emit("node.updated");
+            await started;
+            await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))));
+            release();holdSnapshot=undefined;
+          });
+          if(pct<100)await page.locator(".managed-cli [role=status]").filter({hasText:pct+"%"}).waitFor();
+          if(pct===20)await shot(prefix+"-agy-20");
+        }
+        const sampled=await page.evaluate(()=>window.stopSampling());
+        console.log(prefix,"Agy progress",sampled);
+        assert(sampled.frames>=40);
+        assert(Object.values(sampled.changes).every(n=>n===0));
         await page.evaluate(()=>{window.fixedPanels=[".device-secrets",".working-folders",".device-tool",".managed-cli"].map(s=>document.querySelector(s));});
         await codex.locator(".agent-more").click();
         await shot(prefix+"-logout");
@@ -763,14 +821,23 @@ async function audit(origin,electron) {
         await closed;
         await shot((electron?"electron-":"web-")+"toolbox-progress-"+dark);
         const row=page.locator(".device-tool").first();
-        const remove=async()=>{
+        const remove=async(checkBusy=false)=>{
           await row.locator(".tool-more").click();
           await page.locator(".agent-menu .danger").click();
+          if(checkBusy){
+            busyTool=true;
+            await page.locator("dialog .danger").click();
+            const alert=page.locator("dialog [role=alert]");
+            assert.equal(await alert.innerText(),dark?"The tool is busy. Try again in a moment.":"工具正在处理另一项操作，请稍后重试。");
+            await shot(prefix+"-busy");
+          }
           await page.locator("dialog .danger").click();
           await page.locator(".device-tool").waitFor({state:"detached"});
         };
         assert((await row.innerText()).includes("@demo"));
-        await remove();
+        await afterSync(()=>{Object.assign(install.progress,{bytes:20,total:100});emit("node.updated");});
+        await page.locator(".managed-cli [role=status]").filter({hasText:"20%"}).waitFor();
+        await remove(true);
         await shot(prefix+"-empty");
         await page.locator(".node-add-tool").click();
         await shot(prefix+"-picker");

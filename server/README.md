@@ -437,7 +437,7 @@ DataChannel 名称 `skiff-file`，有序可靠传输。发送首条 JSON `{type:
 | 方法及相对路径 | 结果 |
 | --- | --- |
 | GET 根路径 | `{node_id,tools:DeviceTool[]}` |
-| POST `/{tool}/install`、`/{tool}/uninstall` | 仅限 `manageable` 工具，无请求体，返回工具列表。安装可能仍在进行，完成或失败由设备回报；移除先断开。 |
+| POST `/{tool}/install`、`/{tool}/uninstall` | 仅限 `manageable` 工具，无请求体，返回工具列表。安装可能仍在进行，完成或失败由设备回报；实体设备移除仅停用本工具并清理托管副本，保留个人登录。 |
 | POST `/{tool}/login/start` | 无请求体，返回登录会话。首批 `tool=github`。 |
 | GET `/login/{session_id}` | 查询本次会话；只有 pending 可能返回授权链接和设备码。 |
 | POST `/login/{session_id}/callback` | 保留给回调型工具；GitHub 返回 409 `DEVICE_TOOL_CALLBACK_UNSUPPORTED`，不接收回调。 |

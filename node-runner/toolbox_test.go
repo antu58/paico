@@ -223,6 +223,16 @@ esac
 	if _, code = b.begin(ctx, "codex", "install"); code != "busy" {
 		t.Fatal(code)
 	}
+	writeAgentFixture(t, home, "bin/gh", `#!/bin/sh
+case "$*" in
+ --version) echo "gh version 2.81.0";;
+ "auth status"*) echo "fixture-user";;
+ *) exit 1;;
+esac
+`, 0700)
+	if !c.discovery.scanTools(ctx, false)[0].LoggedIn {
+		t.Fatal("missing PATH account")
+	}
 	slow.Store(true)
 	done := make(chan error)
 	version.Store(4)
@@ -232,7 +242,14 @@ esac
 	case <-time.After(5 * time.Second):
 		t.Fatal("download not started")
 	}
+	// Removal must complete while the other package is still downloading.
+	ops.handle(protocol.Message{Type: protocol.ToolManage, RequestID: strings.Repeat("b", 32), Tool: "github", Status: "uninstall"})
+	requireFrame(t, frames, "heartbeat", "")
+	removed := requireFrame(t, frames, protocol.ToolResult, "")
 	b.begin(ctx, "codex", "cancel")
+	if removed.Error != "" || len(removed.Tools) != 1 || removed.Tools[0].Status != "not_installed" {
+		t.Fatal("parallel GitHub removal failed", removed.Error)
+	}
 	if <-done == nil {
 		t.Fatal("cancel ignored")
 	}

@@ -305,19 +305,22 @@ enum HostExample {
     func testNodeProgressKeepsDisplayWithoutReusingGrants() async throws {
         let hosts = Sample.connected()
         try await hosts.refresh { _ in MockProtocol.json(Sample.page(revision: "0")) }
-        for step in 1...10 {
+        for step in 1...20 {
             XCTAssertTrue(hosts.receive(try Sample.event("node.updated", id: "desk"), from: Sample.account))
-            XCTAssertEqual(hosts.baseline?.nodes["desk"]?.host_revision, String(step - 1))
+            XCTAssertEqual(hosts.deviceDisplay?.nodes["desk"]?.host_revision, String(step - 1))
+            XCTAssertNil(hosts.current?.nodes["desk"])
             XCTAssertNil(hosts.memoryScope(botID: Sample.bot))
             try await hosts.refresh { path in
                 XCTAssertTrue(path.contains("domains=onboarding,nodes,bots"))
                 return MockProtocol.json(Sample.page(revision: String(step)))
             }
-            XCTAssertEqual(hosts.baseline?.nodes["desk"]?.host_revision, String(step))
+            XCTAssertEqual(hosts.deviceDisplay?.nodes["desk"]?.host_revision, String(step))
+            XCTAssertNotNil(hosts.current?.nodes["desk"])
         }
         hosts.disconnect()
         XCTAssertNil(hosts.current)
-        XCTAssertEqual(hosts.baseline?.nodes["desk"]?.host_revision, "10")
+        XCTAssertNil(hosts.deviceDisplay)
+        XCTAssertEqual(hosts.baseline?.nodes["desk"]?.host_revision, "20")
     }
 
     func testLandingKeepsLastPageButNotPermissionsDuringReconnect() async throws {

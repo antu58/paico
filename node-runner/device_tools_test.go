@@ -32,6 +32,7 @@ func TestGitHubDeviceFlow(t *testing.T) {
 	writeAgentFixture(t, home, "gh", `#!/bin/sh
 set -eu
 [ -z "${GH_TOKEN:-}" ] || exit 4
+if [ -f "$HOME/disabled-check" ]; then touch "$HOME/probed"; exit 1; fi
 case "$*" in
  --version) echo 'gh version 2.81.0';;
  'auth status --hostname github.com'*) test -f "$HOME/ready" && echo 'fixture-user';;
@@ -42,7 +43,7 @@ case "$*" in
    while [ ! -f "$HOME/ok" ]; do sleep .02; done
    touch "$HOME/ready";;
  'auth setup-git --hostname github.com') touch "$HOME/setup";;
- 'auth logout --hostname github.com --user fixture-user') rm "$HOME/ready";;
+ 'auth logout --hostname github.com --user fixture-user') test ! -f "$HOME/personal" && rm "$HOME/ready";;
  *) exit 3;;
 esac
 `, 0700)
@@ -129,24 +130,42 @@ esac
 	if _, err := os.Stat(filepath.Join(home, "github-identity.gitconfig")); !os.IsNotExist(err) {
 		t.Fatal("stale identity")
 	}
+	writeAgentFixture(t, home, "personal", "", 0600)
 	writeAgentFixture(t, home, "ready", "", 0600)
 	if got := d.config.discovery.scanTools(ctx, false)[0]; !got.LoggedIn || !got.Manageable {
 		t.Fatal("legacy login not adopted")
 	}
+	lock, err := d.config.toolbox.lockPackage("github")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := call(protocol.ToolManage, "uninstall")
+	lock.Close()
+	d.wg.Wait()
+	if m.Error != "busy" || !m.Tools[0].LoggedIn {
+		t.Fatal("same-package conflict lost", m.Error)
+	}
+	writeAgentFixture(t, home, "disabled-check", "", 0600)
 	if m := call(protocol.ToolManage, "uninstall"); m.Error != "" || m.Tools[0].Installed {
-		t.Fatal("remove failed")
+		t.Fatalf("remove failed: %s", m.Error)
 	}
 	d.wg.Wait()
 	restarted := &agentDiscovery{box: newToolbox(home)}
-	if restarted.scanTools(ctx, false)[0].Installed || restarted.scanGithub(ctx, false).LoggedIn {
-		t.Fatal("removal did not survive restart or account not cleared")
+	if got := restarted.scanTools(ctx, false)[0]; got.Installed || got.LoggedIn || got.AccountLabel != "" || !got.Manageable {
+		t.Fatal("removal did not survive restart")
+	}
+	if _, err := os.Stat(filepath.Join(home, "probed")); !os.IsNotExist(err) {
+		t.Fatal("removal or disabled scan ran personal gh")
+	}
+	if err := os.Remove(filepath.Join(home, "disabled-check")); err != nil {
+		t.Fatal(err)
 	}
 	if m := call(protocol.ToolManage, "install"); m.Tools[0].Status != "installing" {
 		t.Fatal("missing install transition")
 	}
 	d.wg.Wait()
-	if got := restarted.scanTools(ctx, false)[0]; !got.Installed || got.LoggedIn {
-		t.Fatal("system CLI deleted or stale login")
+	if got := restarted.scanTools(ctx, false)[0]; !got.Installed || !got.LoggedIn || got.AccountLabel != "fixture-user" {
+		t.Fatal("system CLI or personal session lost")
 	}
 }
 

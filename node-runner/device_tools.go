@@ -127,10 +127,7 @@ func (d *agentDiscovery) scanTools(ctx context.Context, localOnly bool) []protoc
 	d.mu.Unlock()
 	ctx, cancel := context.WithTimeout(ctx, 6*time.Second)
 	defer cancel()
-	t := d.scanGithub(ctx, localOnly)
-	if !d.githubVisible(t) {
-		t.Installed = false
-	}
+	t := d.discoverGithub(ctx, localOnly)
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if seq > d.toolPublished && ctx.Err() == nil {
@@ -296,6 +293,18 @@ func (d *deviceOperations) gitIdentity(ctx context.Context, label string) bool {
 	return true
 }
 
+func (d *agentDiscovery) logoutGithub(ctx context.Context) error {
+	tool := d.discoverGithub(ctx, false)
+	if !tool.LoggedIn {
+		return nil
+	}
+	args := []string{"auth", "logout", "--hostname", "github.com"}
+	if tool.AccountSource == "gh" && ghAtLeast(tool.Version, 40) {
+		args = append(args, "--user", tool.AccountLabel)
+	}
+	return toolCommand(ctx, d.githubPath(), args...).Run()
+}
+
 func (d *deviceOperations) changeGithub(action, frame string, reply protocol.Message) {
 	discovery := d.config.discovery
 	defer func() {
@@ -334,25 +343,25 @@ func (d *deviceOperations) changeGithub(action, frame string, reply protocol.Mes
 	}
 	ctx, cancel := context.WithTimeout(d.ctx, 15*time.Second)
 	defer cancel()
-	tool := discovery.scanGithub(ctx, false)
-	args := []string{"auth", "logout", "--hostname", "github.com"}
-	if tool.LoggedIn && tool.AccountSource == "gh" && ghAtLeast(tool.Version, 40) {
-		args = append(args, "--user", tool.AccountLabel)
-	}
-	if tool.LoggedIn && toolCommand(ctx, discovery.githubPath(), args...).Run() != nil {
-		reply.Error = "unavailable"
+	var err error
+	if frame == protocol.ToolLogout {
+		err = discovery.logoutGithub(ctx)
 	} else {
-		path := filepath.Join(d.config.StateDir, "github-identity.gitconfig")
-		if filepath.IsAbs(path) && toolCommand(ctx, "git", "config", "--global", "--fixed-value", "--unset-all", "include.path", filepath.ToSlash(path)).Run() == nil {
-			_ = os.Remove(path)
-		}
-		if frame == protocol.ToolManage {
-			if discovery.setGithub(ctx, false) != nil {
-				reply.Error = "unavailable"
-			}
+		err = discovery.setGithub(ctx, false)
+		if err == nil {
 			discovery.mu.Lock()
 			discovery.toolStatus = ""
 			discovery.mu.Unlock()
+		}
+	}
+	if err != nil {
+		reply.Error = "unavailable"
+		if err.Error() == "busy" {
+			reply.Error = "busy"
+		}
+	} else if path := filepath.Join(d.config.StateDir, "github-identity.gitconfig"); filepath.IsAbs(path) {
+		if os.Remove(path) == nil {
+			_ = toolCommand(ctx, "git", "config", "--global", "--fixed-value", "--unset-all", "include.path", filepath.ToSlash(path)).Run()
 		}
 	}
 	reply.Tools = discovery.scanTools(ctx, false)

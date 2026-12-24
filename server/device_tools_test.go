@@ -32,6 +32,7 @@ func checkDeviceTools(t *testing.T, f *agentProbeFixture, ws *websocket.Conn, no
 	check(f.call("other-subject", "POST", base+"/github/login/start", "startDeviceToolLogin", ""), 404)
 	sid := id()
 	view := protocol.DeviceToolLogin{SessionID: sid, Tool: "github", Status: "pending", Flow: "device_code", AuthURL: protocol.GitHubDeviceURL, UserCode: "ABCD-1234", ExpiresAt: time.Now().Add(5 * time.Minute)}
+	var toolError string
 	rpc := func(method, path, op, kind string, code int) string {
 		t.Helper()
 		ch := make(chan *httptest.ResponseRecorder, 1)
@@ -41,7 +42,7 @@ func checkDeviceTools(t *testing.T, f *agentProbeFixture, ws *websocket.Conn, no
 			t.Fatal("unexpected command")
 		}
 		must(ws.WriteJSON(protocol.Message{Type: protocol.ToolResult, RequestID: id(), Error: "private-diagnostic"}))
-		must(ws.WriteJSON(protocol.Message{Type: protocol.ToolResult, RequestID: m.RequestID, Tool: m.Tool, ToolLogin: &view, Tools: []protocol.DeviceTool{tool}}))
+		must(ws.WriteJSON(protocol.Message{Type: protocol.ToolResult, RequestID: m.RequestID, Tool: m.Tool, Error: toolError, ToolLogin: &view, Tools: []protocol.DeviceTool{tool}}))
 		w := <-ch
 		check(w, code)
 		return w.Body.String()
@@ -49,6 +50,15 @@ func checkDeviceTools(t *testing.T, f *agentProbeFixture, ws *websocket.Conn, no
 	check(f.call(owner, "POST", base+"/github/update", "manageDeviceTool", ""), 400)
 	check(f.call("other-subject", "POST", base+"/github/install", "manageDeviceTool", ""), 404)
 	if tool.Manageable {
+		toolError = "busy"
+		if !strings.Contains(rpc("POST", "/github/uninstall", "manageDeviceTool", protocol.ToolManage, 409), "DEVICE_TOOL_BUSY") {
+			t.Fatal("missing busy code")
+		}
+		toolError = "unavailable"
+		if !strings.Contains(rpc("POST", "/github/uninstall", "manageDeviceTool", protocol.ToolManage, 502), "DEVICE_TOOL_UNAVAILABLE") {
+			t.Fatal("missing failure code")
+		}
+		toolError = ""
 		for _, op := range []string{"install", "uninstall"} {
 			rpc("POST", "/github/"+op, "manageDeviceTool", protocol.ToolManage, 200)
 		}

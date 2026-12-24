@@ -574,6 +574,8 @@ struct NodeDetail: View {
     private func detail(_ node: Node) -> some View {
         let host = state.hosts?.baseline?.nodes[node.id]
         let preview = state.preview
+        let interactive = preview || state.hosts?.current?.nodes[node.id] != nil
+        let unavailable = !preview && state.hosts?.deviceDisplay?.nodes[node.id] == nil
         return VStack(spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
@@ -753,7 +755,8 @@ struct NodeDetail: View {
                 .frame(maxWidth: .infinity)
             }
         }
-        .disabled(!preview && state.hosts?.current?.nodes[node.id] == nil)
+        .disabled(unavailable)
+        .allowsHitTesting(interactive)
         .navigationTitle(node.localizedDisplayName(chinese: p.chinese))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -763,7 +766,8 @@ struct NodeDetail: View {
                                    importFile: { importing = true }, openTerminal: { terminal = true },
                                    openDesktop: { desktop = true }, openUpdate: { maintenance = DeviceMaintenance(state, node) },
                                    rename: { renaming = true }, confirmDeletion: { confirmDeletion = true })
-                        .disabled(!preview && state.hosts?.current?.nodes[node.id] == nil)
+                        .disabled(unavailable)
+                        .allowsHitTesting(interactive)
                 }
             }
         }

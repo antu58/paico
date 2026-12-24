@@ -118,9 +118,9 @@ private fun SecretList(model: AppModel, node: Node, sync: HostSync, auth: AuthCl
         SecretStatus(model, node, state)
         return
     }
-    val enabled = state == SecretState.Ready && current()
+    val enabled = state == SecretState.Ready && sync.deviceDisplay?.nodes?.get(node.node_id)?.owned == true
     SecretHeading(model, node) {
-        DeviceAddAction(model.t("添加环境变量", "Add environment variable"), "secret-add", enabled) { editor = SecretEdit() }
+        DeviceAddAction(model.t("添加环境变量", "Add environment variable"), "secret-add", enabled) { if (current()) editor = SecretEdit() }
     }
     if (state == SecretState.Saving) LinearProgressBar()
     if (rows.isEmpty()) Text(model.t("暂无环境变量", "No environment variables yet"), style = MaterialTheme.typography.bodySmall, color = linear.secondary)
@@ -134,16 +134,16 @@ private fun SecretList(model: AppModel, node: Node, sync: HostSync, auth: AuthCl
                 }.getOrDefault(row.updatedAt) }
                 Text(time, style = MaterialTheme.typography.bodySmall, color = linear.secondary)
             }
-            LinearTextButton({ editor = SecretEdit(row) }, Modifier.heightIn(min = 48.dp).testTag("secret-update-${row.name}"), enabled) {
+            LinearTextButton({ if (current()) editor = SecretEdit(row) }, Modifier.heightIn(min = 48.dp).testTag("secret-update-${row.name}"), enabled) {
                 Text(model.t("更新", "Update"))
             }
-            LinearTextButton({ editor = SecretEdit(row, true) }, Modifier.heightIn(min = 48.dp).testTag("secret-delete-${row.name}"), enabled) {
+            LinearTextButton({ if (current()) editor = SecretEdit(row, true) }, Modifier.heightIn(min = 48.dp).testTag("secret-delete-${row.name}"), enabled) {
                 Text(model.t("删除", "Delete"), color = if (enabled) linear.danger else linear.weak)
             }
         }
     }
     editor?.let { edit ->
-        SecretDialog(model, node, rows, edit, enabled, { editor = null }) { name, value, description ->
+        SecretDialog(model, node, rows, edit, enabled && current(), { editor = null }) { name, value, description ->
             if (!current() || state != SecretState.Ready || editor !== edit) return@SecretDialog
             state = SecretState.Saving
             if (edit.row != null) editor = null
