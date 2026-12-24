@@ -19,8 +19,27 @@ import (
 	"github.com/gorilla/websocket"
 )
 
+// Transport carries ordered JSON frames for one authenticated generation.
+// Implementations must bound I/O and unblock pending reads on Close.
+type Transport interface {
+	ReadJSON(any) error
+	WriteJSON(any) error
+	Close() error
+}
+
+type Socket struct{ *websocket.Conn }
+
+func (s Socket) ReadJSON(v any) error {
+	_ = s.SetReadDeadline(time.Now().Add(45 * time.Second))
+	return s.Conn.ReadJSON(v)
+}
+func (s Socket) WriteJSON(v any) error {
+	_ = s.SetWriteDeadline(time.Now().Add(10 * time.Second))
+	return s.Conn.WriteJSON(v)
+}
+
 type Connection struct {
-	ws               *websocket.Conn
+	ws               Transport
 	userID, nodeID   string
 	mu               sync.Mutex
 	active, canceled map[string]bool
@@ -31,13 +50,16 @@ type Connection struct {
 
 // NewConnection wraps an already authenticated socket with its immutable identity.
 func NewConnection(ws *websocket.Conn, userID, nodeID string) *Connection {
+	return NewTransport(Socket{ws}, userID, nodeID)
+}
+
+func NewTransport(ws Transport, userID, nodeID string) *Connection {
 	return &Connection{ws: ws, userID: userID, nodeID: nodeID, active: map[string]bool{}, canceled: map[string]bool{}, unsent: map[string]protocol.Message{}}
 }
 
 func (c *Connection) Close() error { return c.ws.Close() }
 
 func (c *Connection) sendLocked(m protocol.Message) error {
-	_ = c.ws.SetWriteDeadline(time.Now().Add(10 * time.Second))
 	return c.ws.WriteJSON(m)
 }
 
@@ -185,7 +207,6 @@ func (c *Connection) Run(ctx context.Context, l Loop) error {
 		}
 	})
 	for {
-		_ = c.ws.SetReadDeadline(time.Now().Add(45 * time.Second))
 		var m protocol.Message
 		if err := c.ws.ReadJSON(&m); err != nil {
 			return err

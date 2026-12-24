@@ -47,7 +47,7 @@ sources:
   - id: agy-models
     resource: "本仓库 node-runner/agent_probe.go、node-runner/main.go、packages/protocol/agy.go、server/agy_preferences.go、server/devices.go、server/routing.go"
     title: "Agy 家族模型探测、Worker 参数还原及设备配置规范化"
-generated: { by: "openai-codex/gpt-6.3-astra", at: "2026-12-23T18:38:35.815Z" }
+generated: { by: "openai-codex/gpt-6.3-astra", at: "2026-12-24T06:34:31.058Z" }
 ---
 
 # 节点体系与生命周期
@@ -72,7 +72,7 @@ generated: { by: "openai-codex/gpt-6.3-astra", at: "2026-12-23T18:38:35.815Z" }
 
 ## 受信托管宿主
 
-Core 默认拒绝托管注册。受信签发服务与 Core 单独配置 `PAICO_TRUSTED_MANAGED_HOST_SECRET`。除本人网关身份外，`/ws/node` 还须提供一次性 `X-Pai-Managed-Host`，绑定账号、主体、设备、类型和过期时间，续期再绑定连接代次。详见[签发格式](../../../server/README.md#受信托管宿主可选)。节点名或固定 ID 不构成授权。[^managed-host]
+Core 默认拒绝托管注册。受信签发服务与 Core 单独配置 `PAICO_TRUSTED_MANAGED_HOST_SECRET`。仅 `/internal/v1/managed-host` 接受一次性 `X-Pai-Managed-Host`，绑定有效账号、主体、设备、类型和最长 15 分钟的签发窗口，续期再绑定连接代次。账号注销立即断开；普通设备与用户接口仍要求网关身份。详见[签发格式](../../../server/README.md#受信托管宿主可选)。节点名或固定 ID 不构成授权。[^managed-host]
 
 `cloud` 宿主只用 `engines:["managed"]` 或空数组上报可用性。心跳省略不改，重连重验。受信注册可用 `managed_models:true` 声明独立选模；该模式不创建 `node_agents`，由受信服务提供目录、解析双默认并复核每次派派覆盖。未声明时派派使用只读默认项。CLI、探测、Agent 和引擎管理受 `409 HOST_MANAGED` 保护。对话、记忆读取和双向跨节点 Worker 复用 Host v1 权限与任务绑定。本人可使用同代设备工具，会话附件绑定当前派派的宿主机，离线不改投。[^managed-host]
 

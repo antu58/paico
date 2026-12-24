@@ -67,19 +67,21 @@ func (n *nodeConn) send(m any) error {
 // The generation nonce never authorizes a different device or account.
 func (a *app) renewNodeConnection(w http.ResponseWriter, r *http.Request) {
 	a.requireOwner(r)
-	p, ctx, node := who(r), r.Context(), r.PathValue("nodeId")
+	node := r.PathValue("nodeId")
 	i := readInput(w, r)
 	gen := safeID(i.str("connection_id"))
 	require(validNode.MatchString(node), 400, "invalid device")
+	a.extendConnection(w, r.Context(), who(r), node, gen, false)
+}
+
+func (a *app) extendConnection(w http.ResponseWriter, ctx context.Context, p actor, node, gen string, managed bool) {
 	a.registerMu.Lock()
 	defer a.registerMu.Unlock()
 	a.nodesMu.Lock()
 	n := a.nodes[nodeKey(p.UserID, node)]
 	a.nodesMu.Unlock()
 	require(n != nil && n.generation == gen, 409, "connection no longer active")
-	if n.TrustedCloud {
-		require(a.managedLease(r, &p, gen) == node, 403, "managed host mismatch")
-	}
+	require(n.TrustedCloud == managed, 403, "managed host mismatch")
 	require(time.Unix(0, n.expiresAt.Load()).After(time.Now()), 409, "connection expired")
 	if p.Expires.After(time.Unix(0, n.expiresAt.Load())) {
 		res, err := a.db.ExecContext(ctx, "UPDATE agent_nodes SET connection_expires_at=$4 WHERE user_id=$1 AND id=$2 AND connection_id=$3 AND owner_subject=$5 AND online", p.UserID, node, gen, p.Expires, p.Subject)
@@ -103,11 +105,10 @@ var allowedEngine = func() map[string]bool {
 
 func (a *app) nodeSocket(w http.ResponseWriter, r *http.Request) {
 	a.requireOwner(r)
-	p := who(r)
-	var managedNode string
-	if len(r.Header.Values(managedHeader)) != 0 {
-		managedNode = a.managedLease(r, &p, "")
-	}
+	a.serveNode(w, r, who(r), "")
+}
+
+func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managedNode string) {
 	up := websocket.Upgrader{CheckOrigin: func(r *http.Request) bool { return r.Header.Get("Origin") == "" }}
 	ws, err := up.Upgrade(w, r, nil)
 	if err != nil {

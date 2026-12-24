@@ -615,6 +615,8 @@ func (a *app) handler() http.Handler {
 		// File Platform calls Core directly; never publish this in either gateway contract.
 		m.HandleFunc("/internal/v1/authorization/check", a.fileAuthorization)
 	}
+	m.HandleFunc("GET /internal/v1/managed-host", a.managedHost)
+	m.HandleFunc("POST /internal/v1/managed-host", a.managedHost)
 	for _, rt := range a.routes() {
 		handler := a.auth(rt.Op, rt.Handler)
 		if rt.Op == "readBotAvatar" || rt.Op == "receiveBotWebhook" {

@@ -17,7 +17,7 @@
 | □ F2 身份 | K3 | 候选真实 SSO：访客、普通用户、退出后后台直返 404，无跳转、不缓存；管理员可进。一次性账号注销错短语零提交，成功一次、旧会话失效。 |
 | □ F3 接入与终端 | K4、K5 | 干净 Mac、Windows、自建 Server 接入到首聊；旧设备重开、同号另端免刷新。手机/平板首建与编辑头像、取消、保存、转屏重开无丢稿。 |
 | □ F4 同步 | K4、K5 | 同号第二节点两轮上下线，四次增量齐；选模行和浮层不闪、不重建、草稿保留，权限未恢复零写，撤权即清。 |
-| □ F5 模型与计量 | K4 | 对话/执行双默认、单派覆盖与清除路由正确；适用时实核云电脑领取、长期授权跨期、撤销、重授权及独立账本，缺计量不算零。 |
+| □ F5 模型与计量 | K4 | 对话/执行双默认、单派覆盖与清除路由正确；适用时实核托管宿主接入、同代保活、注销断连及独立账本，缺计量不算零。 |
 | □ F6 核心业务 | K6 | 真问答、跨会话记忆与整理、技能换版、MCP 和联网有独立回执；同一任务重开保号、画布跨端保存只交付一次。 |
 | □ F7 数据与执行 | K7 | 两设备断线重连清副本不删原件；合成秘密不泄漏，外部入口不提权，原卡授权竞答只生效一次，撤销阻断排队和在跑。 |
 | □ F8 升级 | K2、K5、K8 | 真实旧签名包匿名冷启、断网、强更、菜单兜底、坏包拒绝、确认安装或商店跳转，升级后旧数据可用。 |
@@ -68,7 +68,7 @@ python3 tests/run.py ui/account/account-safety.audit.cjs
 ### K4 接入、选模与同步
 
 ```sh
-go test -race -count=1 -v ./server ./node-runner -run '^Test(HostProtocolAdmission|HostDesktopReregistration|HostModelSelection|HostManagedModelSelection|PaiBootstrapAndCleanup|NodeAgentWorkerDefaults|DeviceToolsWebSocket|GitHubDeviceFlow|PiDualProviderLoopback)$'
+go test -race -count=1 -v ./server ./node-runner -run '^Test(HostProtocolAdmission|HostDesktopReregistration|HostManagedAdmission|HostModelSelection|HostManagedModelSelection|PaiBootstrapAndCleanup|NodeAgentWorkerDefaults|DeviceToolsWebSocket|GitHubDeviceFlow|PiDualProviderLoopback)$'
 npm --prefix apps/web test -- src/components/HostDevices.test.tsx src/components/HostSetup.test.tsx src/components/ModelPicker.test.tsx src/api/hostCommands.test.ts src/api/hostSnapshot.test.ts
 ```
 

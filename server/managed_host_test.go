@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
@@ -20,7 +21,7 @@ import (
 
 func signedHost(key string, p actor, node, gen string, exp int64) string {
 	enc := base64.RawURLEncoding.EncodeToString
-	body := enc(mustJSON(map[string]any{"subject": p.Subject, "user_id": p.UserID, "node_id": node, "device_type": "cloud", "jti": id(), "exp": exp, "connection_id": gen}))
+	body := enc(mustJSON(map[string]any{"subject": p.Subject, "user_id": p.UserID, "node_id": node, "device_type": "cloud", "jti": id(), "iat": time.Now().Unix(), "exp": exp, "connection_id": gen}))
 	mac := hmac.New(sha256.New, []byte(key))
 	mac.Write([]byte("paico/managed-host/v1." + body))
 	return body + "." + enc(mac.Sum(nil))
@@ -48,11 +49,14 @@ func TestHostProtocolAdmission(t *testing.T) {
 				h := f.headers(p.Subject, "nodeSocket")
 				exp := time.Now().Add(time.Minute)
 				h.Set("X-User-Token-Expires-At", exp.Format(time.RFC3339))
+				path := "/ws/node"
 				if kind == "cloud" {
+					path = "/internal/v1/managed-host"
+					h = http.Header{}
 					frame["engines"] = []string{"managed"}
 					h.Set(managedHeader, signedHost(key, p, node, "", exp.Unix()))
 				}
-				ws, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http")+"/ws/node", h)
+				ws, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http")+path, h)
 				must(err)
 				t.Cleanup(func() { ws.Close() })
 				must(ws.SetReadDeadline(time.Now().Add(2 * time.Second)))
@@ -163,11 +167,13 @@ func TestHostManagedAdmission(t *testing.T) {
 	defer srv.Close()
 	dial := func(token string, status int) *websocket.Conn {
 		t.Helper()
+		path := "/ws/node"
 		h := f.headers(p.Subject, "nodeSocket")
 		if token != "" {
-			h.Set("X-Pai-Managed-Host", token)
+			path = "/internal/v1/managed-host"
+			h = http.Header{managedHeader: {token}}
 		}
-		ws, resp, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http")+"/ws/node", h)
+		ws, resp, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http")+path, h)
 		if resp == nil || resp.StatusCode != status || (err == nil) != (status == 101) {
 			t.Fatalf("want %d, got %v", status, err)
 		}
@@ -193,6 +199,18 @@ func TestHostManagedAdmission(t *testing.T) {
 	t.Setenv("PAICO_TRUSTED_MANAGED_HOST_SECRET", key)
 	reject("", register)
 	dial(signedHost(id(), p, node, "", exp), 403)
+	dial(token+"x", 403)
+	deleted := actor{Subject: id(), UserID: id()}
+	exec(t.Context(), f.a.db, "INSERT INTO users(id,subject,deleted_at) VALUES($1,$2,now())", deleted.UserID, deleted.Subject)
+	dial(signedHost(key, deleted, node, "", exp), 403)
+	for _, path := range []string{"/api/me", "/api/v1/workspace", "/ws/node"} {
+		req := httptest.NewRequest("GET", path, nil)
+		req.Header.Set(managedHeader, token)
+		w := httptest.NewRecorder()
+		f.h.ServeHTTP(w, req)
+		assertProbeHTTP(t, w, 401, "")
+	}
+	dial(signedHost(key, p, node, "", exp+900), 403)
 	dial(signedHost(key, p, node, "", time.Now().Unix()), 403)
 	dial(signedHost(key, actor{UserID: id(), Subject: p.Subject}, node, "", exp), 403)
 	dial(signedHost(key, actor{UserID: p.UserID, Subject: "other"}, node, "", exp), 403)
@@ -223,9 +241,7 @@ func TestHostManagedAdmission(t *testing.T) {
 	must(ws.WriteJSON(hostEnvelope(protocol.HostState, syncFrame, protocol.HostStatePayload{RuntimeReady: true, Bots: []protocol.HostBotState{}})))
 	renew := func(grant string, status int) {
 		t.Helper()
-		req := httptest.NewRequest("POST", "/api/v1/nodes/"+node+"/renew-connection", strings.NewReader(`{"connection_id":"`+r.ConnectionID+`"}`))
-		req.RemoteAddr = "127.0.0.1:1234"
-		req.Header = f.headers(p.Subject, "renewNodeConnection")
+		req := httptest.NewRequest("POST", "/internal/v1/managed-host", nil)
 		if grant != "" {
 			req.Header.Set(managedHeader, grant)
 		}
@@ -233,6 +249,7 @@ func TestHostManagedAdmission(t *testing.T) {
 		f.h.ServeHTTP(w, req)
 		assertProbeHTTP(t, w, status, "")
 	}
+	assertProbeHTTP(t, f.call(p.Subject, "POST", "/nodes/"+node+"/renew-connection", "renewNodeConnection", `{"connection_id":"`+r.ConnectionID+`"}`), 403, "")
 	renew("", 403)
 	renew(signedHost(key, p, node, "", exp+30), 403)
 	grant := signedHost(key, p, node, r.ConnectionID, exp+30)
@@ -345,6 +362,7 @@ func managedLoop(t *testing.T, independent bool) {
 		m := managedRegister(p.UserID, node)
 		if engine == "managed" {
 			m.ManagedModels = independent
+			h = http.Header{}
 			h.Set(managedHeader, signedHost(key, p, node, "", time.Now().Add(time.Minute).Unix()))
 		} else {
 			m.Capabilities.DeviceType = "desktop"
@@ -354,7 +372,11 @@ func managedLoop(t *testing.T, independent bool) {
 			probe.PopulateModels()
 			m.AgentProbes = &[]protocol.AgentProbeStatus{probe}
 		}
-		ws, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http")+"/ws/node", h)
+		path := "/ws/node"
+		if engine == "managed" {
+			path = "/internal/v1/managed-host"
+		}
+		ws, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http")+path, h)
 		must(err)
 		c := host.NewConnection(ws, p.UserID, node)
 		must(c.Send(m))
