@@ -55,6 +55,12 @@
 
 工作文件夹原卡测试使用隔离包名 `SKIFF_BUNDLE_ID=com.paico.app.uitest.grant766`，选 `-only-testing:PaiCoTests/WorkingFolderGrantTests`。在已有且空闲的 iPhone 和 iPad 上串行运行。`testInvalidAndStaleDoNotSubmit` 检查无效卡片、过期、版本变化、重入与切号，`testWireAndReadback` 拦截确认和拒绝的请求原文，核对冲突、节点失败、断网回读及跨端拒绝，`testConflictReadbackSupersedesLocalError` 核对 409 后只显示回读到的终态，`testCardAppearance` 用合成数据在真实 SwiftUI 会话中截取中英深浅、长路径与终态，图片保存在 xcresult。全程不写入设备授权。
 
+首次使用教学选测用独立包名 `SKIFF_BUNDLE_ID=com.paico.app.uitest.guide785`。按上面的串行命令运行，使用隔离存储、模拟 HTTP 与通知事件，不连接真实设备或账号。
+
+- `PaiCoTests/HostSetupTests/testGuideWorkspaceShell` 在 iPhone 和 iPad 实拍工作台先显示、空列表、添加设备、就绪后邀请、确认后新建、桌面建派后移动端收起教学。截图附在 xcresult，覆盖中英文和深浅主题。
+- `PaiCoTests/HostWorkspaceTests/testGuideRequiresExplicitTrueAndClosesOnRemoteDismissal` 检查全量与增量的顶层 `show_onboarding_guide`、未知值、断流、离线、迟到和换号。`testGuidePatchAndLateCreation` 拦截 `PATCH /api/v1/workspace/onboarding`，检查关闭失败重试、同账号回读、主动退出后迟到的建派回执，以及成功时只进一次会话。
+- `PaiCoUITests/PaiCoUITests/testManualDeviceGuideFromEmptyWorkspace` 通过空工作台手动添加设备，核对电脑和 Server 子页、原生返回、关闭与设备列表再次进入。iPhone 还从设备页下滑收起弹层，切回对话并再次手动打开。
+
 宿主定向测试用独立包名 `SKIFF_BUNDLE_ID=com.paico.app.uitest.host713`，在空闲的 iPhone 和 iPad 模拟器上串行运行，使用合成数据，不连接真实宿主。
 
 - `-only-testing:PaiCoTests/HostSetupTests` 检查新建静态预览资源、输入校验和同请求复用幂等键。单跑 `testPaiLifecycleAppearance` 实拍空态、创建、配置、详情、会话记录和生效模型，按像素检查两页卡片左右各 16 pt，包括 iPad 分栏。截图随测试结果保存。

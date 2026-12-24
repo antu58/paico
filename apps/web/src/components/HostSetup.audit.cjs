@@ -33,14 +33,14 @@ async function audit(electron, origin) {
         })));
       await page.screenshot({path:join(output, name+".png"),animations:"disabled",scale:"css"});
     };
-    for (const skip of [false,true]) {
-      await page.setViewportSize({width:skip ? 360 : 960,height:720});
-      await page.goto(origin+"/?scene=desktop"+(skip?"&skip&dark&en":""));
+    for (const narrow of [false,true]) {
+      await page.setViewportSize({width:narrow ? 360 : 960,height:720});
+      await page.goto(origin+"/?scene=desktop"+(narrow?"&dark&en":""));
       await page.getByText("Codex").waitFor();
-      assert.equal(await page.getByText(/跳过|Skip/).count(), Number(skip));
-      await page.getByRole("button",{name:skip?"Enable":"启用",exact:true}).waitFor();
+      assert.equal(await page.getByText(/暂不|Not now/).count(), 1);
+      await page.getByRole("button",{name:narrow?"Enable":"启用",exact:true}).waitFor();
       assert.doesNotMatch(await page.locator(".host-step").innerText(), /安装|install/i);
-      await shot((electron?"":"chrome-")+(skip ? "optional" : "required"));
+      await shot((electron?"":"chrome-")+(narrow ? "compact" : "wide"));
     }
     if (electron) return;
     for (const wide of [true,false]) {
@@ -61,6 +61,8 @@ async function audit(electron, origin) {
       await page.getByRole("dialog").waitFor();
       assert.equal(await page.getByRole("button", {name:/刷新状态|Refresh status/}).count(), 0);
       await shot(size+"-instructions");
+      await page.keyboard.press("Escape");
+      await choices.first().waitFor();
       await page.keyboard.press("Escape");
       await page.getByRole("dialog").waitFor({state:"detached"});
       await page.goto(origin+"/?scene=destination"+suffix);

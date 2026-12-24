@@ -38,7 +38,7 @@ class HostAccessUiTest {
             Theme(dark = english) {
                 val sync = remember(english) { host(if (english) "B" else "A") }
                 HostAccessGuide(english, sync, refreshing, failed,
-                    refresh = { refreshing = true })
+                    refresh = { refreshing = true }) {}
             }
         }
         text("自己的电脑").assertHeightIsAtLeast(48.dp)
@@ -58,28 +58,6 @@ class HostAccessUiTest {
         text("Your own server").performClick()
         text("Connect a server").assertIsDisplayed()
         shot("server")
-    }
-
-    @Test fun waiting() {
-        var state by mutableStateOf(HostWait.Loading)
-        var checks = 0
-        compose.setContent {
-            Theme(dark = false) {
-                HostWaitPage(false, state, refreshing = false) { checks++ }
-            }
-        }
-        text("正在确认设备状态…").assertIsDisplayed()
-        text("刷新状态").assertDoesNotExist()
-        for ((reason, label) in listOf(HostWait.Failed to "无法获取设备状态", HostWait.Offline to "等待设备上线",
-            HostWait.Configuring to "设备已接入，等待智能体就绪", HostWait.Disabled to "所有智能体都已停用")) {
-            compose.runOnIdle { state = reason }
-            text(label).assertIsDisplayed()
-            text("创建派派").assertDoesNotExist()
-            text("刷新状态").assertDoesNotExist()
-            if (reason == HostWait.Failed) text("重试").performClick() else text("重试").assertDoesNotExist()
-        }
-        compose.runOnIdle { assertEquals(1, checks) }
-        shot("disabled")
     }
 
     private fun host(owner: String) = HostSync(HostAccount("test", owner, 1)).apply {
@@ -116,7 +94,7 @@ class HostAccessUiTest {
             HostOption("Sample", "Details", { DeviceIcon("desktop") }) {}
         }))
         compose.setContent {
-            Theme(dark = false) { HostAccessGuide(false, sync, false, false, {}, extensions = extensions) }
+            Theme(dark = false) { HostAccessGuide(false, sync, false, false, {}, extensions = extensions) {} }
         }
         text("Sample").assertDoesNotExist()
         compose.runOnIdle { sync.update(true, grant = true) }

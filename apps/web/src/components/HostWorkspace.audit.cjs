@@ -1,5 +1,5 @@
 // From apps/web: npx vite build --outDir "$SKIFF_QA_DIR/site"
-// Then with Playwright on NODE_PATH: node src/components/HostWorkspace.audit.cjs
+// Then with Playwright on NODE_PATH: node src/components/HostWorkspace.audit.cjs [--guide]
 const {chromium,_electron}=require("playwright");
 const assert=require("node:assert/strict");
 const {join,sep,extname}=require("node:path");
@@ -16,10 +16,12 @@ const offline=require("../../../../packages/protocol/testdata/host-v1/errors.jso
 const chats=[],lookups=[];
 const streams=new Set();
 let state,posts,patches,reads,mode,seq=200,online=true,retryCount=0,deletes=0;
-let account=v.identity.body;
+let account=v.identity.body, dismissals=0, registrations=0, holdSnapshot, holdInstall, failSnapshot=false, failDismiss=false;
+const guideOnly=process.argv.includes("--guide");
 const actions=[];
-function switchTo(key){
+function switchTo(key,guide=false){
   state=structuredClone(v[key].body);
+  state.show_onboarding_guide=guide;
   if(key==="first")state.nodes=[{...v.node.body,host_bot_ids:[]}];
   if(key==="managed")state.nodes[0].owned=true;
   if(state.onboarding.first_bot_id)state.sessions=[{id:session,bot_id:bot,title:"Weekly notes",status:"idle",
@@ -49,7 +51,19 @@ const server=http.createServer(async(req,res)=>{
   }
   let body="";for await(const chunk of req)body+=chunk;
   if(path==="/api/me")return send(account);
-  if(path==="/api/v1/workspace"||path==="/api/v1/workspace/delta")return send(state);
+  if(path==="/api/v1/workspace"||path==="/api/v1/workspace/delta"){
+    if(holdSnapshot)await holdSnapshot;
+    return failSnapshot ? send({},503) : send(state);
+  }
+  if(path==="/api/v1/workspace/onboarding"){
+    assert.equal(req.method,"PATCH");
+    assert.deepEqual(JSON.parse(body),{dismissed:true});
+    dismissals++;
+    if(failDismiss)return send({},503);
+    state.show_onboarding_guide=false;
+    return send({show_onboarding_guide:false});
+  }
+  if(path==="/api/v1/nodes/register-device"){registrations++;return send({});}
   if(path==="/api/v1/workspace/streams")return send({streams:[]});
   if(path==="/api/v1/bots/"+bot+"/chat"&&req.method==="POST"){
     const intent=JSON.parse(body);
@@ -109,15 +123,17 @@ const server=http.createServer(async(req,res)=>{
     return send(v.choose_chat.body);
   }
   if(req.method==="POST" && path===v.install.path){
-    actions.push(JSON.parse(body));return send(v.install.body,v.install.status);
+    actions.push(JSON.parse(body));
+    await holdInstall;
+    return send(v.install.body,v.install.status);
   }
   if(req.method==="POST" && path===v.enable.path){
     actions.push(JSON.parse(body));
-    switchTo("first");
+    switchTo("first",true);
     state.nodes=[{...v.node.body,host_bot_ids:[]}];
     return send(v.enable.body,v.enable.status);
   }
-  if(path===v.agents.path)return send(state.nodes[0].agents||[]);
+  if(path===v.agents.path)return send(state.nodes[0]?.agents||[]);
   if(path==="/api/v1/bot-avatars")return send([]);
   if(path.endsWith("/connectors"))return send([]);
   return send({});
@@ -128,11 +144,11 @@ async function audit(origin,electron) {
   if(electron)fs.writeFileSync(entry,`
     const {app,BrowserWindow}=require("electron");
     app.setPath("userData",__dirname);
-    app.whenReady().then(()=>{global.win=new BrowserWindow({width:1024,height:760});global.win.loadURL("about:blank");});
+    app.whenReady().then(()=>{global.win=new BrowserWindow({width:1024,height:760,frame:false,enableLargerThanScreen:true});global.win.loadURL("about:blank");});
   `);
   const app=electron?await _electron.launch({executablePath:require("../../../desktop/node_modules/electron"),
     args:["--user-data-dir="+profile,entry]}):await chromium.launchPersistentContext(profile,{channel:"chrome",serviceWorkers:"block"});
-  const page=electron?await app.firstWindow():app.pages()[0];
+  const page=electron?await app.firstWindow({timeout:10000}):app.pages()[0];
   const errors=[];
   page.on("request",request=>{
     const path=new URL(request.url()).pathname;
@@ -154,20 +170,46 @@ async function audit(origin,electron) {
     if(window!==window.top || location.protocol!=="http:")return;
     const auth={token:"synthetic",email:"test@example.test",expiresAt:Date.now()+3600000,loginId:"fixture"};
     sessionStorage.setItem("skiff.auth.session",JSON.stringify(auth));
-    const dark=location.hash.includes("dark");
-    localStorage.setItem("skiff.language",dark?"en":"zh");
+    const params=new URLSearchParams(location.hash.slice(1));
+    const dark=params.has("dark"),win=params.has("win32");
+    localStorage.setItem("skiff.language",params.has("en")?"en":"zh");
     localStorage.setItem("skiff.theme",dark?"dark":"light");
     const powerListeners=new Set();
+    if(electron && params.has("slow"))window.runnerGate=new Promise(resolve=>{window.releaseRunner=resolve;});
+    if(params.has("failed"))window.runnerFailed=window.toolboxFailed=true;
+    if(electron && params.has("catalog"))window.catalog=["codex","claude","agy","gemini","kimi","pi-agent","opencode","qwen"].map(engine=>({
+      engine,managed:true,found:false,runnable:false,status:"not_installed",reason:engine==="codex"?"self_test":undefined
+    }));
+    // Watch transient wrong renders as well as the final DOM.
+    window.guideErrors=[];
+    new MutationObserver(records=>{
+      for(const record of records)for(const el of record.addedNodes){
+        if(!(el instanceof Element))continue;
+        if(el.matches(".host-entry") || electron&&(el.matches(".host-action-row")||el.querySelector(".host-action-row")))
+          window.guideErrors.push("host selector");
+        if((el.matches(".host-onboarding")||el.querySelector(".host-onboarding")) && !document.querySelector(".app-shell"))
+          window.guideErrors.push("guide without workspace");
+      }
+    }).observe(document,{childList:true,subtree:true});
     window.power=awake=>[...powerListeners].forEach(listener=>listener(awake));
-    if(electron)window.skiffDesktop={isDesktop:true,hostname:"Studio",serverSettings:async()=>({baseUrl:location.origin,clientId:"test"}),
+    if(electron)window.skiffDesktop={isDesktop:true,
+      windowChrome:{platform:win?"win32":"darwin",immersive:true,titleBarHeight:42,controlsSide:win?"right":"left",
+        customWindowControls:win,insetLeft:win?0:80,insetRight:0},
+      hostname:"Studio",serverSettings:async()=>({baseUrl:location.origin,clientId:"test"}),
       onViewChange:listener=>{powerListeners.add(listener);return ()=>powerListeners.delete(listener);},
-      authSession:async()=>auth,runnerStatus:async()=>({running:true,configured:true,node_id:"desk-1"}),
+      authSession:async()=>auth,runnerStatus:async()=>{
+        await window.runnerGate;
+        if(window.runnerFailed)throw Error("Runner unavailable");
+        return {running:true,configured:true,node_id:"desk-1"};
+      },
       configureRunner:async()=>({configured:true,running:false}),startRunner:async()=>({running:true}),stopRunner:async()=>({running:false}),
-      readAvatarCache:async()=>null,writeAvatarCache:async()=>false,toolboxStatus:async()=>window.catalog || [
+      readAvatarCache:async()=>null,writeAvatarCache:async()=>false,toolboxStatus:async()=>window.toolboxFailed?Promise.reject(Error("Toolbox unavailable")):window.catalog || [
         {engine:"codex",managed:true,found:false,runnable:false,status:"not_installed"},
         {engine:"claude",managed:true,found:true,runnable:false,status:"needs_login"}]};
   },{electron});
-  const go=async dark=>{await page.goto("about:blank");await page.goto(origin+(dark?"/#dark":"/"));};
+  const go=async (dark,flags="")=>{
+    await page.goto("about:blank");await page.goto(origin+"/#"+(dark?"dark&en&":"")+flags);
+  };
   const visible=selector=>page.locator(selector).first().waitFor();
   const button=name=>page.getByRole("button",{name,exact:true}).first();
   const form=page.locator(".pai-create");
@@ -246,12 +288,179 @@ async function audit(origin,electron) {
     assert.equal(await input.inputValue(),"draft 713");
     await shot(prefix+"-reconciled");
   };
+  const guide=page.locator(".host-onboarding");
+  const shell=page.locator('.app-shell[data-auth-state="signed-in"]');
+  const empty=page.locator(".main-area").getByRole("button",{name:/^(新建派派|New Pai)$/});
+  const assertStable=async()=>{
+    assert.deepEqual(await page.evaluate(()=>window.guideErrors),[]);
+    assert(await page.evaluate(()=>window.workspace===document.querySelector(".app-shell")));
+  };
+  const afterSync=async action=>{
+    const updated=page.waitForResponse(r=>r.url().includes("/api/v1/workspace/delta"));
+    await action();
+    await updated;
+    await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))));
+  };
+  const attach=()=>{
+    switchTo("attached",true);
+    state.nodes=[{...v.node.body,...state.nodes[0],supports_terminal:true,agents:[],agent_probes:[],host_bot_ids:[]}];
+    state.onboarding.extensions.host_acquisition=true;
+    return state.nodes[0];
+  };
+  const verifyGuide=async()=>{
+    // Authentication, not the first host response, mounts the shell.
+    let release;
+    holdSnapshot=new Promise(done=>{release=done;});
+    switchTo("zero");
+    await go(false);
+    await shell.waitFor();
+    assert.equal(await guide.count(),0);
+    await shell.evaluate(el=>{window.workspace=el;});
+    release();holdSnapshot=undefined;
+    await empty.waitFor();
+    await assertStable();
+    for(const value of [undefined,"true",false]){
+      state.show_onboarding_guide=value;
+      await go(false);
+      await empty.waitFor();
+      assert.equal(await page.locator("dialog,.host-entry").count(),0);
+    }
+    const dismissed=dismissals;
+    await page.locator('.rail button[aria-label="设备"]').click();
+    await button("添加设备").click();
+    await guide.waitFor();
+    await page.keyboard.press("Escape");
+    await guide.waitFor({state:"detached"});
+    assert.equal(dismissals,dismissed);
+    assert(await page.locator(".nodes-shell").count());
+    await shot(electron?"desktop-empty-devices":"web-empty-devices");
+    switchTo("managed");
+    Object.assign(state.nodes[0],{online:false,host_ready:false,is_cloud_pc:true,ready_for_bots:false});
+    state.onboarding.ready_host_node_ids=[];state.onboarding.can_create_first=false;
+    await go(false);
+    await empty.waitFor();
+    assert.equal(await guide.count(),0);
+    failSnapshot=true;
+    await go(false);
+    await visible('.app-shell[data-connection-state="offline"]');
+    await shot(electron?"desktop-snapshot-error":"web-snapshot-error");
+    failSnapshot=false;
+    failDismiss=true;
+    switchTo("zero",true);
+    await go(false);
+    await guide.getByRole("button",{name:"暂不"}).click();
+    await page.getByText(/未能同步教学状态/).waitFor();
+    await afterSync(()=>emit("profile.updated"));
+    assert.equal(dismissals,dismissed+1);
+    assert.equal(await guide.count(),0);
+    failDismiss=false;
+    const resumed=page.waitForResponse(r=>r.url().endsWith("/workspace/onboarding"));
+    for(const stream of streams)stream.end();
+    await resumed;
+    assert.equal(dismissals,dismissed+2);
+    assert.equal(await guide.count(),0);
+    for(const platform of electron?["win32","darwin"]:["chrome"]){
+      for(const width of [780,1440])for(const lang of ["zh","en"])for(const theme of ["dark","light"]){
+        const label=[platform,width,lang,theme].join("-");
+        const height=width===780?560:920;
+        if(electron)await app.evaluate(({BrowserWindow},size)=>BrowserWindow.getAllWindows()[0].setContentSize(...size),[width,height]);
+        await page.setViewportSize({width,height});
+        const before=dismissals, registered=registrations;
+        if(electron)attach();else switchTo("zero",true);
+        await go(false,[platform,lang,theme,"slow","catalog"].join("&"));
+        await guide.waitFor();
+        assert.equal(await page.locator("dialog[open]").count(),1);
+        assert.deepEqual(await page.evaluate(()=>[innerWidth,innerHeight]),[width,height]);
+        await shell.evaluate(el=>{window.workspace=el;});
+        if(electron){
+          assert.equal(registrations,registered);
+          const waiting=await guide.elementHandle();
+          await page.evaluate(()=>window.releaseRunner());
+          await visible(".managed-cli");
+          assert(await waiting.evaluate(el=>el===document.querySelector(".host-onboarding")));
+          await guide.getByText(lang==="zh"?"工具自检失败":"Self-test failed").waitFor();
+          assert.equal(await guide.locator(".managed-cli").count(),8);
+          assert.equal(registrations,registered+1);
+        }else assert.equal(await guide.locator(".host-action-row").count(),2);
+        const later=guide.getByRole("button",{name:lang==="zh"?"暂不":"Not now",exact:true});
+        await later.click({trial:true});
+        await shot(label);
+        if(electron&&width===780){
+          await guide.locator(".managed-cli").last().scrollIntoViewIfNeeded();
+          const scroll=await guide.evaluate(el=>[el,el.querySelector(".modal-body")].map(node=>node.scrollTop));
+          await afterSync(()=>{emit("node.agent.updated");emit("node.updated");emit("node.registered");});
+          assert.deepEqual(await guide.evaluate(el=>[el,el.querySelector(".modal-body")].map(node=>node.scrollTop)),scroll);
+          await page.evaluate(()=>window.power(false));
+          assert.equal(await guide.locator(".managed-cli button:enabled").count(),0);
+          for(const stream of streams)stream.end();
+          await afterSync(()=>page.evaluate(()=>window.power(true)));
+          await visible(".managed-cli button:enabled");
+          assert.equal(registrations,registered+1);
+          if(label==="win32-780-zh-dark")await shot("win32-scrolled");
+        }
+        await assertStable();
+        const saved=page.waitForResponse(r=>r.url().endsWith("/workspace/onboarding"));
+        if(lang==="zh")await later.click();else await page.keyboard.press("Escape");
+        await saved;
+        await guide.waitFor({state:"detached"});
+        await assertStable();
+        assert.equal(dismissals,before+1);
+        await page.reload();await empty.waitFor();
+        assert.equal(await page.locator("dialog,.host-entry").count(),0);
+      }
+    }
+    if(electron){
+      attach();
+      await go(false,"failed&win32");
+      const before=registrations;
+      await guide.getByText("重试启动").waitFor();
+      await shot("win32-failed");
+      await afterSync(()=>emit("node.updated"));
+      assert.equal(registrations,before);
+      await page.evaluate(()=>{window.runnerFailed=false;});
+      await guide.getByText("重试启动").click();
+      await guide.getByText("暂未获取智能体状态").waitFor();
+      await shot("win32-toolbox-failed");
+      await page.evaluate(()=>{window.toolboxFailed=false;});
+      await guide.getByText("重试",{exact:true}).click();
+      await visible(".managed-cli");
+      assert.equal(registrations,before+1);
+    }else{
+      switchTo("zero",true);await go(false);
+      await guide.waitFor();
+    }
+    const before=dismissals;
+    state.show_onboarding_guide=false;
+    emit("profile.updated");
+    await guide.waitFor({state:"detached"});
+    assert.equal(dismissals,before);
+    assert.deepEqual(await page.evaluate(()=>window.guideErrors),[]);
+    console.log("verified",electron?"desktop":"browser","remote dismissal");
+    if(electron){
+      attach();
+      await go(false,"slow&win32");
+      await guide.waitFor();
+      const saved=page.waitForResponse(r=>r.url().endsWith("/workspace/onboarding"));
+      await guide.getByRole("button",{name:"关闭"}).click();
+      await saved;
+      await afterSync(()=>page.evaluate(()=>window.releaseRunner()));
+      assert.equal(await page.locator("dialog").count(),0);
+      assert.equal(dismissals,before+1);
+    }else{
+      switchTo("first",true);await go(false);
+      await guide.getByText("新建派派",{exact:true}).click();
+      await form.waitFor();
+      switchTo("complete");emit("bot.created");
+      await form.waitFor({state:"detached"});
+      assert.equal(posts.length,0);
+      assert.equal(dismissals,before);
+    }
+  };
   posts=[];patches=[];reads=0;
   try {
+    await verifyGuide();
     if(electron){
-      switchTo("attached");
-      const desk={...v.node.body,...state.nodes[0],supports_terminal:true,agents:[],agent_probes:[],host_bot_ids:[]};
-      state.nodes=[desk];
+      const desk=attach();
       await go(false);
       await visible(".managed-cli");
       assert.equal(await button("跳过，先远程使用").count(),0);
@@ -260,7 +469,12 @@ async function audit(origin,electron) {
       await visible(".host-agent-mark svg");
       await shot("electron-required");
       await page.reload();await visible(".managed-cli");
-      await button("启用").click();
+      let release;
+      holdInstall=new Promise(done=>{release=done;});
+      const install=page.waitForResponse(r=>r.url().endsWith(v.install.path));
+      await button("启用").dblclick();
+      assert(await button("启用").isDisabled());
+      release();await install;
       await page.evaluate(()=>{window.catalog=[{engine:"codex",managed:true,found:true,runnable:false,status:"needs_login"}];});
       desk.agent_probes=[{...v.node.body.agent_probes[0],runnable:false,status:"needs_login"}];
       emit("node.updated");
@@ -273,6 +487,9 @@ async function audit(origin,electron) {
       await page.evaluate(probes=>{window.catalog=probes;},desk.agent_probes);
       emit("node.agent.updated");
       await page.getByRole("switch",{name:"Codex"}).click();
+      await guide.getByText("新建派派",{exact:true}).waitFor();
+      assert.equal(await form.count(),0);
+      await shot("electron-invitation");
       await newPai.click();await form.waitFor();
       assert.deepEqual(actions,[v.install.request,v.enable.request]);
       await page.getByText("已启用 Codex",{exact:true}).waitFor();
@@ -291,14 +508,17 @@ async function audit(origin,electron) {
       await shot("electron-first-avatar");
       mode="immediate";await name();await visible(":is(.chat-heading,.titlebar-current-member) .pai-origin[data-online]");
       await visible("textarea:visible");
+      const draft=page.locator(".chat-area textarea").last();
+      await draft.fill("draft before sync");
+      await afterSync(()=>{emit("bot.updated");emit("node.updated");});
+      assert.equal(await draft.inputValue(),"draft before sync");
+      await shot("electron-ready");
       assert.match(posts[0].avatar,/^jelly:1:6068DE:6:-3300:-1600:iVBOR/);
       assert.equal(posts.length,1);assert(posts[0].purpose && posts[0].idempotency_key);
-      switchTo("managed");state.nodes.push({...desk,agent_probes:[]});
+      if(guideOnly)return;
+      switchTo("managed");Object.assign(state.nodes[0],{is_cloud_pc:true,ready_for_bots:true});state.nodes.push({...desk,agent_probes:[]});
       await go(true);
-      await button("Skip and use Pai remotely").waitFor();
-      await shot("electron-optional");
-      await button("Skip and use Pai remotely").click();
-      await newPai.click();await form.waitFor();
+      await empty.click();await form.waitFor();
       await shot("electron-remote");
       const select=form.locator("select");
       assert.equal(await select.inputValue(),state.nodes[0].node_id);
@@ -322,20 +542,22 @@ async function audit(origin,electron) {
       return;
     }
     await page.setViewportSize({width:390,height:844});
-    switchTo("zero");await go(true);await visible(".host-options");
+    switchTo("zero",true);await go(true);await visible(".host-options");
     assert.equal(await page.locator(".host-options button").count(),2);
     await shot("phone-access");
     await page.locator(".host-options button").last().click();
     await visible("dialog code");await shot("phone-server");
-    switchTo("offline");emit("node.updated");
-    await page.getByText("Waiting for the device to come online").waitFor();await shot("phone-offline");
-    switchTo("disabled");emit("node.updated");
-    await page.getByText("Enable a chat-capable agent on the device").waitFor();await shot("phone-disabled");
-    switchTo("first");emit("node.updated");
-    await button("Not now").waitFor();await shot("phone-invite");
-    await button("Not now").click();await shot("phone-empty");
-    emit("node.updated");
-    await button("New Pai").click();await form.waitFor();
+    const before=dismissals;
+    await page.keyboard.press("Escape");
+    await visible(".host-options");
+    assert.equal(dismissals,before);
+    await afterSync(()=>{switchTo("offline",true);emit("node.updated");});
+    assert.equal(await guide.count(),1);
+    await shot("phone-offline");
+    switchTo("first",true);emit("node.updated");
+    await guide.getByText("New Pai",{exact:true}).waitFor();await shot("phone-invite");
+    assert.equal(await form.count(),0);
+    await newPai.click();await form.waitFor();
     await form.locator("input").fill("Temporary long name for an assistant");
     state.nodes[0].name="Example device with a very long name for a small viewport";
     const updated=page.waitForResponse(r=>r.url().includes("/api/v1/workspace/delta"));
@@ -383,6 +605,7 @@ async function audit(origin,electron) {
       }));
       await shot(width===390?"phone-winner":"compact-winner");
     }
+    if(guideOnly)return;
     await page.setViewportSize({width:1250,height:840});
     switchTo("complete");state.host_schema_version=99;await go(false);
     const historyDraft=page.locator(".chat-area textarea").last();
@@ -395,7 +618,7 @@ async function audit(origin,electron) {
     switchTo("complete");await retryDevice.click();
     await visible(":is(.chat-heading,.titlebar-current-member) .pai-origin[data-online]");
     assert.equal(await historyDraft.inputValue(),"keep this draft");
-    switchTo("first");await go(false);
+    switchTo("first",true);await go(false);
     mode="early";await newPai.click();await name();await form.waitFor({state:"detached"});
     await visible(":is(.chat-heading,.titlebar-current-member) .pai-origin[data-online]");
     assert.equal(posts.length,4);
@@ -458,7 +681,7 @@ async function audit(origin,electron) {
     assert.equal(await page.locator(".node-detail-main .agent-compact-row").count(),1);
     await shot("web-managed");
     await page.locator(".device-node-card").filter({hasText:"Home Server"}).click();await shot("web-server");
-    switchTo("first");await go(false);
+    switchTo("first",true);await go(false);
     await button("暂不").waitFor();await shot("web-guide");await newPai.click();
     await form.waitFor();await shot("web-first");
     mode="immediate";await name();
@@ -477,15 +700,14 @@ async function audit(origin,electron) {
     mode="blocked";await card.locator(".danger").click();
     await card.locator("[role=alert]").waitFor();
     mode="success";await card.locator(".danger").click();
-    await button("暂不").waitFor();assert.equal(deletes,2);
-    await page.getByText("现在创建一个派派吗？",{exact:true}).waitFor();
-    assert.equal(await page.locator(".toast [role=alert]").count(),0);
-    await shot("web-invite-after-delete");
-    await button("暂不").click();
+    await card.getByRole("button",{name:"完成"}).click();
+    await card.waitFor({state:"detached"});
+    await empty.waitFor();assert.equal(deletes,2);
+    assert.equal(await page.locator("dialog,.toast [role=alert]").count(),0);
     await shot("web-empty-last");
     await page.locator(".main-area").getByText("新建派派").click();
     await form.locator("input").fill("Draft before switching");
-    switchTo("zero");
+    switchTo("zero",true);
     account={subject:"second",user_id:"2".repeat(32)};
     await page.evaluate(()=>{
       const key="skiff.auth.session",oldValue=sessionStorage.getItem(key);
@@ -504,7 +726,7 @@ async function audit(origin,electron) {
     console.error((await page.locator("body").innerText()).slice(0,400));
     throw error;
   } finally {
-    await app.close();
+    try{await app.close();}finally{fs.rmSync(profile,{recursive:true,force:true});}
     assert.deepEqual(errors,[]);
   }
 }
@@ -512,7 +734,7 @@ server.listen(0,"127.0.0.1",async()=>{
   try {
     const origin="http://127.0.0.1:"+server.address().port;
     console.log(origin);
-    for(const electron of [true,false])await audit(origin,electron);
+    for(const electron of [false,true])await audit(origin,electron);
   } catch(e) {console.error(e);process.exitCode=1;}
   finally {server.close();server.closeAllConnections();}
 });

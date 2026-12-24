@@ -6,6 +6,8 @@ import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CancellationException
 import java.io.IOException
 
+internal enum class GuideStep { Pending, Device, Invite, Create, Closed, Exited }
+
 internal class StaleHostRead : IOException()
 
 /** One per login. Uses the repository's serialized read, never a second workspace stream. */
@@ -25,18 +27,69 @@ internal class HostClient(val sync: HostSync, val endpoint: Endpoint, val extens
     }
     var authorizeManagedModel: ((HostNode, HostPai) -> Boolean)? = null
     val selectedNode = mutableStateOf("")
-    var prompted by mutableStateOf(false)
+    var guide by mutableStateOf(GuideStep.Pending)
+        private set
+    private var pendingDismissal = false
+    private var saving = false
+
+    // A missing delta field preserves an existing guide. Only the server may start one.
+    fun updateGuide(canPresent: Boolean) {
+        val snapshot = sync.baseline ?: return
+        if (snapshot.showGuide == false) pendingDismissal = false
+        if (guide == GuideStep.Closed || guide == GuideStep.Exited) return
+        if (snapshot.showGuide == false || snapshot.bots.isNotEmpty() || !canPresent) {
+            if (guide != GuideStep.Pending) sync.cancelAcquisition()
+            guide = GuideStep.Closed
+            return
+        }
+        if (guide == GuideStep.Pending && snapshot.showGuide == true) guide = GuideStep.Device
+        if (guide == GuideStep.Device && sync.current?.creationDevices?.any { it.canCreate } == true)
+            guide = GuideStep.Invite
+    }
+
+    fun startCreation() {
+        when (guide) {
+            GuideStep.Pending -> guide = GuideStep.Closed
+            GuideStep.Invite -> guide = GuideStep.Create
+            else -> Unit
+        }
+    }
+
+    fun closeGuide(created: String? = null) {
+        if (guide == GuideStep.Pending || guide == GuideStep.Exited) return
+        // A server close can precede our create response. Only a user exit abandons that response.
+        if (created != null) waitingFor = created
+        if (guide == GuideStep.Closed) return
+        guide = if (created == null) GuideStep.Exited else GuideStep.Closed
+        sync.cancelAcquisition()
+        pendingDismissal = true
+    }
+
+    suspend fun saveDismissal() {
+        if (!pendingDismissal || saving || sync.retired) return
+        saving = true
+        try {
+            val result = endpoint.request("/api/v1/workspace/onboarding", "PATCH", json("dismissed" to true))
+            check(result.asJsonObject.showGuide == false)
+            pendingDismissal = false
+        } finally {
+            saving = false
+        }
+    }
+
+    private var hasSnapshot = false
     var waitingFor by mutableStateOf<String?>(null)
     var failed by mutableStateOf(false)
         private set
     var refreshing by mutableStateOf(false)
         private set
     suspend fun load(identity: Account, old: Workspace?, nodes: Boolean, profile: Boolean,
-                     forcedDomains: Set<String>, sessions: Set<String>): Workspace {
+                     forcedDomains: Set<String>, sessions: Set<String>, register: suspend () -> Unit): Workspace {
         require(identity.user_id == sync.account.userId)
         if (sync.baseline?.cursor != old?.cursor) sync.resync()
         refreshing = true
         try {
+            register()
             while (true) {
                 val ticket = sync.begin(workspace = true, force = nodes) ?: throw IOException()
                 val delta = ticket.cursor != null
@@ -69,16 +122,17 @@ internal class HostClient(val sync: HostSync, val endpoint: Endpoint, val extens
                     HostResult.Failed -> {
                         // Legacy history is readable, but never a source of onboarding or capabilities.
                         failed = true
-                        if (old != null) return old.copy(canvasEnabled = false)
+                        if (hasSnapshot && old != null) return old.copy(canvasEnabled = false)
+                        hasSnapshot = decoded.isSuccess
                         val empty = Workspace(account = identity)
                         val history = decoded.getOrDefault(empty)
                         return history.copy(canvasEnabled = false, cursor = null, nodes = emptyList())
                     }
                     HostResult.Applied -> Unit
                 }
+                hasSnapshot = true
                 val snapshot = requireNotNull(sync.baseline)
                 val merged = decoded.getOrThrow()
-                if (snapshot.bots.isNotEmpty()) prompted = false
                 failed = false
                 return merged.copy(
                     sessions = merged.sessions.filter { it.botId in snapshot.bots },

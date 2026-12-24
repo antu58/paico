@@ -259,6 +259,24 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         private set
     private var hostLogin = 0L
 
+    internal fun finishGuide(client: HostClient, created: String? = null) {
+        if (hosts !== client) return
+        client.closeGuide(created)
+        saveDismissal(client)
+    }
+
+    private fun saveDismissal(client: HostClient) {
+        viewModelScope.launch {
+            try { client.saveDismissal() }
+            catch (e: CancellationException) { throw e }
+            catch (e: SessionExpired) { if (hosts === client) resetWorkspace() }
+            catch (_: Exception) {
+                if (hosts === client) showOperationToast("暂未保存引导设置，将在重新连接时重试",
+                    "Couldn’t save your choice. We’ll retry on reconnect.", error = true)
+            }
+        }
+    }
+
     internal fun refreshHosts() {
         if (!notificationConnected && !preview) reconnectRealtime()
         else requestWorkspaceSync(refreshNodes = true)
@@ -1185,19 +1203,6 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         zoneJob?.cancel()
         hosts?.sync?.close()
         hosts = null
-        if (!demo) repo.hostClient = { identity ->
-            if (repository !== repo) throw StaleHostRead()
-            hosts?.also {
-                if (it.sync.account.userId != identity.user_id) {
-                    it.sync.close()
-                    throw SessionExpired()
-                }
-            } ?: run {
-                val sync = HostSync(HostAccount(gateway.canonical, identity.user_id, ++hostLogin))
-                sync.foreground(foreground)
-                HostClient(sync, endpoint, hostExtensions).also { hosts = it }
-            }
-        }
         repository = repo
         preview = demo
         previewChatEndpoint = (endpoint as? PreviewEndpoint)?.also { fixture ->
@@ -1219,22 +1224,24 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             }
         }
         avatarSource = (endpoint as? AuthClient)?.let(::GatewayAvatarSource)
-        syncWorkspace(repo)
-        val subject = requireNotNull(workspace.account).subject
-        val local = device.id(subject)
-        nodeOperations?.close()
-        nodeOperations = NodeOperations(getApplication(), viewModelScope, local, device,
-            subject, requireNotNull(workspace.account).user_id, if (demo) null else DeviceApi(auth), demo,
-            workspace.nodes.firstOrNull { it.node_id == local }?.created_at.orEmpty(), storage,
-            onCompleted = { row ->
-                receiveNotification(transferCompletedEvent(row, local))
-            }, isForeground = { foreground }).also {
-            it.reconcileRegistration(workspace.nodes)
+        if (demo) syncWorkspace(repo) else {
+            // Authentication ends at identity verification. Registration and workspace reads run via realtime sync.
+            val identity = repo.identity()
+            if (repository !== repo) return
+            val sync = HostSync(HostAccount(gateway.canonical, identity.user_id, ++hostLogin))
+            sync.foreground(foreground)
+            val client = HostClient(sync, endpoint, hostExtensions)
+            repo.hostClient = { account ->
+                if (repository !== repo) throw StaleHostRead()
+                if (identity.user_id != account.user_id || identity.subject != account.subject) throw SessionExpired()
+                client
+            }
+            workspace = Workspace(account = identity)
+            hosts = client
         }
         notifications = (endpoint as? AuthClient)?.let { WorkspaceNotifications(it, requireNotNull(workspace.account).user_id).also { stream ->
             stream.installation = installation.replace("-", "").lowercase()
         } }
-        nodeOperations?.start()
         signedIn = true
         syncSystemZone()
         if (!demo) runCatching { push.login(requireNotNull(workspace.account).user_id, false) }
@@ -1378,7 +1385,10 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                 onConnection = { connected ->
                     if (current()) {
                         hosts?.sync?.connectionReady(connected && toolNetworkAvailable)
-                        if (connected) canvasFor(viewedConversation)?.invalidate()
+                        if (connected) {
+                            canvasFor(viewedConversation)?.invalidate()
+                            hosts?.let(::saveDismissal)
+                        }
                         if (!connected || !notificationConnected) clearMemorySaveHints()
                         notificationConnected = connected
                         renewView()
@@ -1605,7 +1615,20 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             userAvatarVersion++
         }
         recommendedSkills = recommendedSkills?.map { it.reconcile(next.userSkills, removedSkills) }
-        nodeOperations?.reconcileRegistration(next.nodes)
+        if (nodeOperations == null && (preview || next.cursor != null)) {
+            val identity = requireNotNull(next.account)
+            val device = device(preview)
+            val local = device.id(identity.subject)
+            nodeOperations = NodeOperations(getApplication(), viewModelScope, local, device,
+                identity.subject, identity.user_id, if (preview) null else DeviceApi(auth), preview,
+                next.nodes.firstOrNull { it.node_id == local }?.created_at.orEmpty(), storage,
+                onCompleted = { row -> receiveNotification(transferCompletedEvent(row, local)) },
+                isForeground = { foreground }).also {
+                it.reconcileRegistration(next.nodes)
+                it.start()
+            }
+        } else nodeOperations?.reconcileRegistration(next.nodes)
+        hosts?.updateGuide(page == Page.Bots && !globalSearchOpen && !notificationOpen && taskDetail == null)
         val nextBook = SessionBook(projectedSessions.map { session ->
             if (liveChatStreams.entries[session.id]?.ended == false) session.copy(status = "running") else session
         })
@@ -1968,10 +1991,11 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         chatNavigation++
     }
     fun consumeChatNavigation() { chatNavigation = 0 }
-    internal fun createMember(host: String) = launchAction(quiet = true) {
+    internal fun createMember(host: String, guided: Boolean = false) = launchAction(quiet = true) {
         val repo = repository ?: return@launchAction
         val client = hosts
         val navigation = pushNavigationVersion
+        if (guided && client?.guide != GuideStep.Create) return@launchAction
         if (!preview && client?.sync?.current?.nodes?.get(host)?.canCreate != true) throw ApiFailure(409)
         client?.sync?.cancelAcquisition()
         val id = try { repo.createMember(host) } finally {
@@ -1981,8 +2005,9 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             }
         }
         if (repository !== repo || page != Page.Bots || pushNavigationVersion != navigation) return@launchAction
-        if (client != null) client.waitingFor = id
-        else if (preview) {
+        if (client != null) {
+            if (guided) finishGuide(client, id) else client.waitingFor = id
+        } else if (preview) {
             syncWorkspace(repo)
             if (repository === repo && page == Page.Bots) openChat(id)
         }
@@ -1995,11 +2020,11 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         val bot = current.bots[id] ?: throw ApiFailure(404)
         if (bot.setupStatus != "failed" || current.nodes[bot.hostId]?.canCreate != true) throw ApiFailure(409)
         val navigation = pushNavigationVersion
-        val selected = selection
+        val selected = selection.takeUnless { client.waitingFor == id }
         try {
             repo.retrySetup(id)
             if (repository === repo && page == Page.Bots && navigation == pushNavigationVersion &&
-                (client.waitingFor == id || selected == selection && selected.bot == id)) client.waitingFor = id
+                selected == selection && selected.bot == id) client.waitingFor = id
         } finally {
             if (repository === repo) {
                 client.sync.resync()

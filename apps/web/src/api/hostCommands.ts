@@ -56,6 +56,10 @@ export function hostCommands(base:string,current:Current) {
     return {status:response.status,data};
   }
   return {
+    async dismissGuide(signal:AbortSignal) {
+      const {status,data}=await send("workspace/onboarding","PATCH",{dismissed:true},signal);
+      if(status!==200 || data?.show_onboarding_guide!==false)throw Error("Guide dismissal unconfirmed");
+    },
     async create({name,purpose,host_node_id,avatar,idempotency_key}:CreatePai,signal:AbortSignal) {
       if(!validName(name) || !purpose.trim() || !idempotency_key ||
          !current()?.nodes.some(n=>n.node_id===host_node_id && readyForCreation(n)))throw new PaiRejected("No ready device");

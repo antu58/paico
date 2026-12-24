@@ -4,6 +4,7 @@ struct HostSetup: View {
     @EnvironmentObject private var p: Preferences
     let downloadPage: URL?
     var extensions: HostExtensions? = nil
+    var close: (() -> Void)?
 
     var body: some View {
         CenteredPanel {
@@ -27,17 +28,18 @@ struct HostSetup: View {
             .frame(maxWidth: 460)
         }
         .background(ProfileStyle.canvas)
-        .navigationTitle("")
+        .navigationTitle(p.text("添加设备", "Add device"))
         .navigationBarTitleDisplayMode(.inline)
     }
 
     private func choice(_ kind: HostGuide.Kind, _ symbol: String, _ name: String, _ detail: String) -> some View {
         NavigationLink {
-            HostGuide(kind: kind, downloadPage: downloadPage)
+            HostGuide(kind: kind, downloadPage: downloadPage, close: close)
         } label: {
             HostChoiceLabel(symbol: symbol, name: name, detail: detail)
         }
         .buttonStyle(.plain)
+        .accessibilityIdentifier(kind == .computer ? "skiff-guide-computer" : "skiff-guide-server")
     }
 }
 
@@ -68,6 +70,7 @@ struct HostGuide: View {
     let kind: Kind
     let downloadPage: URL?
 
+    var close: (() -> Void)?
     private var server: Bool { kind == .server }
 
     var body: some View {
@@ -100,6 +103,14 @@ struct HostGuide: View {
         .skiffCanvasBackground()
         .navigationTitle(server ? p.text("接入自建 Server", "Connect your server") : p.text("接入自己的电脑", "Connect your computer"))
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if let close {
+                ToolbarItem(placement: .topBarTrailing) {
+                    SkiffSheetButton(.close, action: close)
+                        .accessibilityIdentifier("skiff-guide-close")
+                }
+            }
+        }
     }
 
     private func step(_ number: Int, _ title: String) -> some View {
@@ -109,40 +120,6 @@ struct HostGuide: View {
             Text(title).frame(minHeight: 28)
         }
         .accessibilityElement(children: .combine)
-    }
-}
-
-struct HostWaitingView: View {
-    enum Reason {
-        case loading, failed
-        case offline(String), needsAgent(String)
-    }
-    @EnvironmentObject private var p: Preferences
-    let reason: Reason
-    let refresh: () async throws -> Void
-
-    var body: some View {
-        Group {
-            switch reason {
-            case .loading:
-                ProgressView(p.text("正在检查设备状态…", "Checking device status…"))
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            case .failed:
-                SkiffEmptyState(title: p.text("无法获取设备状态", "Couldn’t check device status"),
-                                symbol: "exclamationmark.circle") { RefreshHostStatus(refresh: refresh) }
-            case .offline(let host):
-                SkiffEmptyState(title: p.text("等待设备上线", "Waiting for your device"),
-                                subtitle: p.text("\(host) 离线，恢复在线后再创建派派。",
-                                                 "You can create a Pai once \(host) is back online."),
-                                symbol: "wifi.slash")
-            case .needsAgent(let host):
-                SkiffEmptyState(title: p.text("等待智能体就绪", "Waiting for an agent"),
-                                subtitle: p.text("请在 \(host) 上启用并登录支持对话的智能体。",
-                                                 "Enable a chat agent on \(host) and sign in to it."),
-                                symbol: "desktopcomputer")
-            }
-        }
-        .skiffCanvasBackground()
     }
 }
 
@@ -231,6 +208,7 @@ struct MemberCreateView: View {
     @EnvironmentObject private var p: Preferences
     @EnvironmentObject private var state: AppState
     let onSaved: () -> Void
+    var onCancel: (() -> Void)?
     @State var draft = PaiDraft()
     @State private var editingAvatar = false
     @State private var submitting = false
@@ -304,9 +282,15 @@ struct MemberCreateView: View {
                             .accessibilityAddTraits(target?.id == device.id ? .isSelected : [])
                         }
                     }
-                    if !live || devices.isEmpty {
-                        Text(!live ? p.text("正在确认设备…", "Checking devices…") : p.text("暂无可用设备", "No devices available"))
+                    if !live {
+                        Text(p.text("设备连接恢复后即可创建。", "You can create a Pai when the connection returns."))
                             .font(.footnote).foregroundStyle(SkiffTheme.muted)
+                    }
+                    if target == nil && onCancel == nil {
+                        NavigationLink(p.text("添加设备", "Add device")) {
+                            HostSetup(downloadPage: state.gateway.downloadPage, extensions: state.hostExtensions)
+                        }
+                        .frame(minHeight: 44)
                     }
                 }
                 if let failure { Text(failure).foregroundStyle(SkiffTheme.danger).font(.footnote) }
@@ -318,15 +302,21 @@ struct MemberCreateView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
-                SkiffSheetButton(.cancel, action: onSaved).disabled(submitting)
+                if let onCancel {
+                    SkiffSheetButton(.close, action: onCancel).accessibilityIdentifier("skiff-guide-close")
+                } else {
+                    SkiffSheetButton(.cancel, action: onSaved).disabled(submitting)
+                }
             }
             ToolbarItem(placement: .confirmationAction) {
                 SkiffSheetButton(.confirm(p.text("创建", "Create")), busy: submitting) {
                     guard let target, !submitting else { return }
+                    let owner = state.hosts?.account
                     submitting = true
                     failure = nil
                     Task {
                         defer { submitting = false }
+                        guard owner == state.hosts?.account, onCancel == nil || state.newRecord == .guide else { return }
                         do {
                             try await state.createPai(draft, target: target.id)
                             onSaved()
@@ -341,7 +331,7 @@ struct MemberCreateView: View {
             Button(p.text("知道了", "OK"), role: .cancel) {}
         }
         .skiffSheetNavigation(background: ProfileStyle.canvas)
-        .interactiveDismissDisabled(submitting)
+        .interactiveDismissDisabled(submitting && onCancel == nil)
         .onChange(of: state.hosts?.account) { onSaved() }
     }
 }
@@ -349,36 +339,16 @@ struct MemberCreateView: View {
 struct PaiEmptyView: View {
     @EnvironmentObject private var p: Preferences
     @EnvironmentObject private var state: AppState
-    @State private var offer = false
-
     var body: some View {
-        let hosts = state.hosts
-        let empty = hosts?.current?.bots.isEmpty == true && state.workspace.bots.isEmpty &&
-            hosts?.submission == nil && hosts?.pendingPai == nil && !state.isHydratingWorkspace
-        CenteredPanel {
-            VStack(spacing: 14) {
-                if hosts?.pendingPai != nil || hosts?.submission != nil {
-                    ProgressView(p.text("正在配置派派…", "Setting up your Pai…"))
-                } else if empty || state.preview {
-                    Text(p.text("还没有派派", "No Pais yet")).font(.headline)
-                    Button(p.text("新建派派", "New Pai")) { state.newRecord = .member }
-                        .frame(minHeight: 44)
-                } else {
-                    Text(p.text("正在确认派派状态…", "Checking Pai status…")).foregroundStyle(SkiffTheme.muted)
-                }
+        if state.hosts?.pendingPai != nil || state.hosts?.submission != nil {
+            ProgressView(p.text("正在配置派派…", "Setting up your Pai…"))
+        } else {
+            let needsDevice = !state.paiDevices.contains(where: \.available)
+            RiverEmptyState(scene: .call, title: p.text("还没有派派", "No Pais yet"),
+                            subtitle: needsDevice ? p.text("接入设备后即可创建派派。", "Connect a device to create a Pai.") : nil,
+                            actionTitle: needsDevice ? p.text("添加设备", "Add device") : p.text("新建派派", "New Pai")) {
+                state.newRecord = needsDevice ? .device : .member
             }
-        }
-        .task(id: empty) {
-            guard empty else { offer = false; return }
-            await Task.yield()
-            if !Task.isCancelled, let hosts, !hosts.offeredCreation {
-                hosts.offeredCreation = true
-                offer = true
-            }
-        }
-        .alert(p.text("现在创建一个派派吗？", "Create a Pai now?"), isPresented: $offer) {
-            Button(p.text("暂不", "Not now"), role: .cancel) {}
-            Button(p.text("新建派派", "New Pai")) { state.newRecord = .member }
         }
     }
 }
@@ -386,37 +356,69 @@ struct PaiEmptyView: View {
 struct HostLanding: View {
     @EnvironmentObject private var p: Preferences
     @EnvironmentObject private var state: AppState
-    let hosts: HostWorkspace
-    @State private var logout = false
+    let guided: Bool
+    let close: () -> Void
 
     var body: some View {
-        NavigationStack {
-            Group {
-                if hosts.baseline != nil {
-                    HostSetup(downloadPage: state.gateway.downloadPage, extensions: state.hostExtensions)
-                } else {
-                    HostWaitingView(reason: hosts.readFailed && !hosts.checking ? .failed : .loading,
-                                    refresh: state.refreshHosts)
+        let step = guided ? state.hosts?.guideStep : .devices
+        if step == .create {
+            MemberCreateView(onSaved: {}, onCancel: close)
+        } else {
+            NavigationStack {
+                Group {
+                    if step == .invitation {
+                        invitation
+                    } else {
+                        HostSetup(downloadPage: state.gateway.downloadPage, extensions: state.hostExtensions, close: close)
+                    }
+                }
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button(p.text("暂不", "Not now"), action: close)
+                            .accessibilityIdentifier("skiff-guide-skip")
+                    }
                 }
             }
+            .id(step)
             .safeAreaInset(edge: .bottom) {
-                if hosts.baseline != nil && hosts.readFailed {
-                    RefreshHostStatus(refresh: state.refreshHosts)
-                }
-            }
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Menu {
-                        Button(p.text("退出登录", "Sign out")) { logout = true }
-                    } label: { Image(systemName: "ellipsis") }
-                    .accessibilityLabel(p.text("账号", "Account"))
-                }
-            }
-            .confirmationDialog(p.text("退出登录？", "Sign out?"), isPresented: $logout) {
-                Button(p.text("退出登录", "Sign out"), role: .destructive) { Task { await state.signOut() } }
+                status.font(.footnote).foregroundStyle(SkiffTheme.muted)
+                    .multilineTextAlignment(.center).padding(.horizontal, 16).padding(.bottom, 8)
             }
         }
-        .id(hosts.account)
+    }
+
+    private var invitation: some View {
+        CenteredPanel {
+            VStack(spacing: 18) {
+                if let image = UIImage(named: "first-pai") {
+                    Image(uiImage: image).resizable().scaledToFit().frame(width: 84, height: 84).scaleEffect(0.86)
+                        .background(SkiffTheme.paiAvatar, in: Circle()).accessibilityHidden(true)
+                }
+                Text(p.text("创建你的第一位派派", "Create your first Pai"))
+                    .font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                Text(p.text("给派派取个名字，告诉它你想做什么。", "Give your Pai a name and tell it what you need."))
+                    .foregroundStyle(SkiffTheme.muted)
+                SkiffPrimaryButton(title: p.text("新建派派", "New Pai")) { state.hosts?.acceptInvitation() }
+                    .accessibilityIdentifier("skiff-guide-create")
+            }
+            .multilineTextAlignment(.center)
+        }
+        .background(ProfileStyle.canvas)
+        .navigationTitle(p.text("使用教学", "Getting started"))
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    @ViewBuilder private var status: some View {
+        if let hosts = state.hosts {
+            if hosts.readFailed || state.networkAvailable == false {
+                Text(p.text("连接恢复后将继续。", "Setup will continue when you reconnect."))
+            } else if hosts.waitingForAcquisition {
+                ProgressView(p.text("正在连接设备…", "Connecting device…"))
+            } else if guided, hosts.guideStep == .devices, let device = state.paiDevices.first {
+                Text(p.text("请确认「\(device.name)」在线，并启用支持对话的智能体后登录。",
+                            "Check that \(device.name) is online. Enable a chat agent and sign in to it."))
+            }
+        }
     }
 }
 

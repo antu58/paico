@@ -7,7 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import http from "../../../../packages/protocol/testdata/host-v1/http.json";
 import { HostSync } from "../api/hostSync";
 import { api } from "../api";
-import { EmptyDevices, deviceAvailability } from "./HostDevices";
+import { AddDevice, EmptyDevices, deviceAvailability } from "./HostDevices";
 import { NodeView } from "./NodeView";
 import type { Node } from "../api/models";
 import { previewSeed } from "../api/seed";
@@ -259,14 +259,16 @@ it("keeps authoritative offline, disabled, attached and unavailable states disti
   expect(deviceAvailability(sync.confirmed?.nodes[0],"en")).toBe("Checking…");
 });
 
-it("only illustrates an empty device projection after host confirmation",()=>{
-  act(()=>root.render(<EmptyDevices lang="en"/>));
+it("distinguishes unknown devices from a confirmed empty projection",()=>{
+  const add=vi.fn();
+  act(()=>root.render(<AddDevice.Provider value={add}><EmptyDevices lang="en"/></AddDevice.Provider>));
   const scene=()=>document.querySelector('[data-scene="crossing"]');
-  expect(scene()).toBeNull();
+  expect(scene()?.textContent).toContain("Devices unavailable");
+  expect(scene()?.textContent).not.toContain("No devices yet");
   publish(http.zero.body);
-  expect(scene()?.textContent).toContain("connect automatically");
-  expect(scene()?.textContent).toContain("self-hosted Server");
-  expect(document.querySelector("button")).toBeNull();
+  expect(scene()?.textContent).toContain("Add device");
+  scene()!.querySelector("button")!.click();
+  expect(add).toHaveBeenCalledOnce();
   publish({...http.zero.body,nodes:[{node_id:"browser-test",device_type:"browser",online:true,owned:true,ephemeral:true}]});
   expect(scene()).not.toBeNull();
   publish({...http.complete.body,nodes:[{...desk,ephemeral:true}]});

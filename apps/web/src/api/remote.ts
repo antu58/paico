@@ -76,6 +76,7 @@ export class RemoteRequestError extends Error {
 }
 type Row = { id: string; [key: string]: any }; // API wire rows are normalized at this boundary.
 type WorkspaceSnapshot = {
+  show_onboarding_guide?:unknown;
   capabilities?:{canvas?:unknown};
   host_schema_version?: unknown;
   profile?: UserProfile;
@@ -125,7 +126,7 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
   let cache = blank(),
     userId = "",
     subject = "";
-  type RunnerAttempt = {identity:string;userId:string;status:RunnerStartup;interrupted?:boolean;removed?:boolean;nodeId?:string};
+  type RunnerAttempt = {identity:string;userId:string;status:RunnerStartup;removed?:boolean;nodeId?:string};
   let runnerAttempt:RunnerAttempt|undefined;
   let runnerQueue=Promise.resolve();
   const runnerListeners=new Set<()=>void>();
@@ -250,7 +251,7 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
     return settled;
   }
   function currentRunner() {
-    return runnerAttempt && !runnerAttempt.interrupted && accountGeneration===authGeneration() && runnerAttempt.identity===authIdentity() &&
+    return runnerAttempt && accountGeneration===authGeneration() && runnerAttempt.identity===authIdentity() &&
       runnerAttempt.userId===userId ? runnerAttempt : undefined;
   }
   const notifyRunner=()=>runnerListeners.forEach(notify=>notify());
@@ -338,13 +339,13 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
     notifyRunner();
   }
   let loading: Promise<unknown> = Promise.resolve();
-  function queueLoad(signal?: AbortSignal, options?: WorkspaceSyncOptions): Promise<Workspace> {
+  function queueLoad(signal?: AbortSignal, options?: WorkspaceSyncOptions, authenticated?:(shell:Workspace)=>void): Promise<Workspace> {
     const history = options?.history;
-    const next = loading.then(()=>history ? loadHistory(history, signal) : loadSnapshot(signal, options));
+    const next = loading.then(()=>history ? loadHistory(history, signal) : loadSnapshot(signal, options, authenticated));
     loading = next.catch(() => {});
     return next;
   }
-  function load(signal?:AbortSignal): Promise<Workspace> { return queueLoad(signal); }
+  function load(signal?:AbortSignal, authenticated?:(shell:Workspace)=>void): Promise<Workspace> { return queueLoad(signal,undefined,authenticated); }
   function sync(options: WorkspaceSyncOptions = {}): Promise<Workspace> { return queueLoad(options.signal, options); }
   async function loadHistory({id,before,through}:NonNullable<WorkspaceSyncOptions["history"]>, signal?:AbortSignal) {
     const identity=authIdentity();
@@ -375,10 +376,6 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
   async function offlineWorkspace():Promise<Workspace> {
     hosts.connection(false);
     offlineSinceLastLoad=true;
-    // If registration was interrupted by the outage, permit a fresh attempt
-    // on the next successful snapshot. The native queue still serializes it
-    // with any outstanding attempt, and the identity guard drops old results.
-    if(runnerAttempt?.status==="pending"){runnerAttempt.interrupted=true;notifyRunner();}
     const identity=authIdentity()||desktopAuthIdentity(),authState=getDesktopAuthState(),session=getAuth();
     const email=authState.email||session?.email||"";
     const account=identity&&cacheIdentity===identity?cache.account:null;
@@ -435,7 +432,7 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
     }
   }
 
-  async function loadSnapshot(signal?:AbortSignal, options?: WorkspaceSyncOptions): Promise<Workspace> {
+  async function loadSnapshot(signal?:AbortSignal, options?: WorkspaceSyncOptions, authenticated?:(shell:Workspace)=>void): Promise<Workspace> {
     signal?.throwIfAborted();
     if(desktop&&(isDesktopAuthRestoring()||(getAuth()&&globalThis.navigator?.onLine===false)))return offlineWorkspace();
     const identity=authIdentity(), generation=authGeneration();
@@ -446,8 +443,8 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
         signal?.throwIfAborted();
         if(identity!==authIdentity())throw new DOMException("Account changed","AbortError");
       }
-      const timeout=desktop?AbortSignal.timeout(8000):undefined;
-      return await loadOnlineSnapshot(signal&&timeout?AbortSignal.any([signal,timeout]):signal||timeout, options);
+      const timeout=desktop || authenticated ? AbortSignal.timeout(8000):undefined;
+      return await loadOnlineSnapshot(signal&&timeout?AbortSignal.any([signal,timeout]):signal||timeout, options, authenticated);
     }catch(error){
       signal?.throwIfAborted();
       if(staleHost(error) || authIdentity()!==identity&&!isDesktopAuthRestoring())throw error;
@@ -458,7 +455,7 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
       throw error;
     }
   }
-  async function loadOnlineSnapshot(signal?:AbortSignal, options?: WorkspaceSyncOptions): Promise<Workspace> {
+  async function loadOnlineSnapshot(signal?:AbortSignal, options?: WorkspaceSyncOptions, authenticated?:(shell:Workspace)=>void): Promise<Workspace> {
     signal?.throwIfAborted();
     const identity=authIdentity();
     const generation = authGeneration();
@@ -482,6 +479,7 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
     }
     let snapshot:WorkspaceSnapshot|undefined, partial=false;
     let hostState:HostSnapshot|undefined;
+    const readyAttempt=currentRunner()?.status==="ready"?runnerAttempt:undefined;
     let batch=hosts.begin(options?.domains);
     // Node refreshes can read local runner state alongside the network. On
     // unrelated deltas no native IPC is needed.
@@ -519,7 +517,9 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
       }
       userId=me.user_id;subject=me.subject;
     }
+    const account = {user_id:userId,name:user.name||user.email.split("@")[0],email:user.email};
     if(!snapshot){
+      if(userId && subject && generation===authGeneration())authenticated?.({...blank(),account,loading:true});
       snapshot=await request<WorkspaceSnapshot>("/api/v1/workspace?message_limit=30","GET",undefined,signal);
       if (hosts.snapshot || snapshot.host_schema_version !== undefined) {
         try { hostState=batch.decode(snapshot,false); }
@@ -532,13 +532,11 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
     }
     const previous=partial?unfilteredCache:blank();
     const {bots,skills,nodes,workers}=snapshot;
-    const account = {user_id:userId,name:user.name||user.email.split("@")[0],email:user.email};
     const profile = snapshot.profile !== undefined
       ? normalizeUserProfile(snapshot.profile, userId)
       : previous.profile ?? { user_id: userId, avatar_url: null, avatar_sha256: null, avatar_updated_at: null };
     const avatar_pool=partial||cache.account?.user_id===userId&&cache.avatar_pool.length?cache.avatar_pool:await request<AvatarAsset[]>("/api/v1/bot-avatars","GET",undefined,signal);
     const local=await Promise.race([localStatus??Promise.resolve(null),Promise.resolve(null)]);
-    const readyAttempt=runnerAttempt?.status==="ready"?runnerAttempt:undefined;
     const localNodeId=readyAttempt?.identity===identity && readyAttempt.userId===userId ? readyAttempt.nodeId : undefined;
     const mappedNodes: Node[] = nodes ? nodes.map((n) => ({
       node_id: n.node_id as string,
@@ -598,6 +596,8 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
     signal?.throwIfAborted();
     const next:Workspace = {
       account,
+      show_onboarding_guide:cache.show_onboarding_guide===false ? false :
+        typeof snapshot.show_onboarding_guide==="boolean" ? snapshot.show_onboarding_guide : previous.show_onboarding_guide,
       profile,
       avatar_pool,
       bots: mappedBots,

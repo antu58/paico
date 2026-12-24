@@ -23,6 +23,86 @@ class HostClientTest {
         return HostClient(HostSync(HostAccount(origin.canonical, owner, 1)).apply { foreground(true) }, auth, HostExtensions())
     }
 
+    @Test fun guideRequiresExplicitBooleanAndNeverReopensFromOlderReads() = runBlocking {
+        val client = client()
+        val sync = client.sync
+        sync.connectionReady(true)
+        fun apply(page: com.google.gson.JsonObject, step: GuideStep) {
+            assertEquals(HostResult.Applied, sync.finish(sync.begin()!!, page))
+            client.updateGuide(true)
+            assertEquals(step, client.guide)
+        }
+        apply(hostBody("zero"), GuideStep.Pending)
+        apply(hostBody("zero").apply { addProperty("show_onboarding_guide", "true") }, GuideStep.Pending)
+        apply(hostBody("zero").apply { addProperty("show_onboarding_guide", true) }, GuideStep.Device)
+        apply(hostBody("unchanged"), GuideStep.Device)
+        val stale = sync.begin()!!
+        sync.connectionReady(false)
+        assertNull(sync.current)
+        assertEquals(HostResult.Stale, sync.finish(stale, hostBody("zero").apply { addProperty("show_onboarding_guide", false) }))
+        assertEquals(GuideStep.Device, client.guide)
+        sync.connectionReady(true)
+        val cloud = hostBody("managed").apply { rows("nodes").single().addProperty("owned", true) }
+        apply(cloud.deepCopy().apply {
+            addProperty("show_onboarding_guide", true)
+            rows("nodes").single().apply { addProperty("online", false); addProperty("host_ready", false) }
+            obj("onboarding")!!.apply {
+                add("ready_host_node_ids", com.google.gson.JsonArray())
+                addProperty("can_create_first", false)
+            }
+        }, GuideStep.Device)
+        apply(cloud, GuideStep.Invite)
+        client.startCreation()
+        apply(hostBody("unchanged"), GuideStep.Create)
+        apply(hostBody("unchanged").apply { addProperty("show_onboarding_guide", false) }, GuideStep.Closed)
+        client.closeGuide(bot)
+        assertEquals(bot, client.waitingFor)
+        apply(hostBody("zero").apply { addProperty("show_onboarding_guide", true) }, GuideStep.Closed)
+    }
+
+    @Test fun guideDismissalIsSingleFlightAndScopedToItsLogin() = runBlocking {
+        var writes = 0
+        var show = true
+        val release = CompletableDeferred<Unit>()
+        val transport = Transport { path, method, body, headers ->
+            if (path == "/api/me") return@Transport HttpReply(identity)
+            if (method == "PATCH") {
+                assertEquals("/api/v1/workspace/onboarding", path)
+                assertEquals("no-store", headers["Cache-Control"])
+                assertEquals(json("dismissed" to true), JsonParser.parseString(body))
+                if (++writes == 1) throw IOException()
+                release.await()
+                show = false
+                HttpReply(json("show_onboarding_guide" to false))
+            } else HttpReply(hostBody("zero").apply { addProperty("show_onboarding_guide", show) })
+        }
+        suspend fun login(): HostClient = client(transport = transport).also {
+            Repository(it.endpoint, "test").apply { hostClient = { _ -> it } }.load()
+            it.updateGuide(true)
+        }
+        val original = login()
+        original.closeGuide()
+        assertTrue(runCatching { original.saveDismissal() }.isFailure)
+        original.closeGuide(bot)
+        assertNull(original.waitingFor)
+        assertEquals(GuideStep.Exited, original.guide)
+        val retry = async(start = CoroutineStart.UNDISPATCHED) { runCatching { original.saveDismissal() } }
+        original.saveDismissal()
+        original.sync.close()
+        (original.endpoint as AuthClient).clearSession()
+        val sync = HostSync(HostAccount("test", "another", 2))
+        val other = HostClient(sync, PreviewEndpoint(false), HostExtensions())
+        sync.finish(sync.begin(workspace = true)!!, hostBody("zero").apply { addProperty("show_onboarding_guide", true) })
+        other.updateGuide(true)
+        assertEquals(GuideStep.Device, other.guide)
+        release.complete(Unit)
+        assertTrue(retry.await().exceptionOrNull() is SessionExpired)
+        original.saveDismissal()
+        assertEquals(2, writes)
+        assertEquals(GuideStep.Device, other.guide)
+        assertEquals(GuideStep.Closed, login().guide)
+    }
+
     @Test fun creationAndRetryUseExactRoutesAndReuseOnlyIdenticalRequests() = runBlocking {
         val posts = mutableListOf<com.google.gson.JsonObject>()
         val routes = mutableListOf<String>()
@@ -293,14 +373,14 @@ class HostClientTest {
         })
         val repo = Repository(client.endpoint,"test").apply { hostClient = { client } }
         client.sync.connectionReady(true)
-        var state: Workspace? = null
+        var state = Workspace(account = repo.identity())
         repeat(3) {
             state = repo.load(state)
-            assertEquals(owner, state!!.account!!.user_id)
-            assertEquals("old", state!!.sessions.single().id)
-            assertEquals("Orbit", state!!.bots.single().name)
-            assertTrue(state!!.nodes.isEmpty())
-            assertNull(state!!.cursor)
+            assertEquals(owner, state.account!!.user_id)
+            assertEquals("old", state.sessions.single().id)
+            assertEquals("Orbit", state.bots.single().name)
+            assertTrue(state.nodes.isEmpty())
+            assertNull(state.cursor)
             assertTrue(client.failed)
             assertNull(client.sync.current)
         }

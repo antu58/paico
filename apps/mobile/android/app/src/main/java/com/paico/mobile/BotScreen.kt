@@ -99,7 +99,7 @@ internal fun BotScreen(model: AppModel, wide: Boolean, dual: WorkspaceFold? = nu
     var wideProfileVisible by remember(pushNavigation) { mutableStateOf(false) }
     var createMember by remember(hosts, pushNavigation) { mutableStateOf(false) }
     fun startCreation() {
-        hosts?.prompted = true
+        hosts?.startCreation()
         createMember = true
     }
     var pendingDelete by remember(pushNavigation) { mutableStateOf<Conversation?>(null) }
@@ -262,17 +262,19 @@ internal fun BotScreen(model: AppModel, wide: Boolean, dual: WorkspaceFold? = nu
     when {
         createMember -> PaiForm(model) { createMember = false }
         hosts != null && waiting != null -> PaiSetupDialog(model, hosts, waiting)
-        hosts != null && !hosts.prompted && deleteMember == null && !model.busy &&
-            model.workspace.bots.isEmpty() && hosts.sync.current?.bots?.isEmpty() == true -> {
-            fun skip() { hosts.prompted = true }
+        hosts?.guide == GuideStep.Device -> HostAccessGuide(model.display.english(), hosts.sync, hosts.refreshing,
+            hosts.failed, model::refreshHosts, hosts.extensions) { model.finishGuide(hosts) }
+        hosts?.guide == GuideStep.Invite -> {
+            fun skip() = model.finishGuide(hosts)
             LinearDialog(onDismissRequest = ::skip,
-                title = { Text(model.t("新建一位派派？", "Create a Pai?")) },
-                text = { Text(model.t("告诉派派你需要它做什么，随时开始对话。", "Tell your Pai what you need and start a conversation.")) },
-                confirmButton = { LinearPrimaryButton(::startCreation, Modifier.testTag("pai-guide-create")) {
+                title = { Text(model.t("使用教学", "Getting started")) },
+                text = { Text(model.t("要创建第一位派派吗？", "Create your first Pai?")) },
+                confirmButton = { LinearPrimaryButton(hosts::startCreation, Modifier.testTag("pai-guide-create")) {
                     Text(model.t("新建派派", "New Pai"))
                 } },
                 dismissButton = { LinearTextButton(::skip) { Text(model.t("暂不", "Not now")) } })
         }
+        hosts?.guide == GuideStep.Create -> PaiForm(model, guided = true) { model.finishGuide(hosts) }
     }
     pendingCloseTab?.let { tab ->
         model.book.sessions.find { it.id == tab.conversation }?.let { session ->
@@ -341,7 +343,8 @@ private val SidebarLeadingInset = 8.dp
 
 @Composable
 private fun EmptyPais(model: AppModel, modifier: Modifier, create: () -> Unit) {
-    RiverEmpty(model, River.Call, model.t("还没有派派", "No Pais yet"), modifier.testTag("member-list-empty")) {
+    val title = model.workspaceEmptyTitle(model.t("还没有派派", "No Pais yet"))
+    RiverEmpty(model, River.Call, title, modifier.testTag("member-list-empty")) {
         LinearTextButton(create, Modifier.testTag("empty-new-pai"), enabled = !model.busy) {
             Text(model.t("新建派派", "New Pai"))
         }

@@ -272,7 +272,7 @@ struct HostSnapshot {
 }
 
 struct HostPage: Decodable {
-    enum CodingKeys: CodingKey { case host_schema_version, cursor, resync_required, onboarding, nodes, bots }
+    enum CodingKeys: CodingKey { case host_schema_version, cursor, resync_required, onboarding, nodes, bots, show_onboarding_guide }
     // Core appends ephemeral browser presence after projecting persistent nodes.
     private struct Row: Decodable {
         enum Keys: CodingKey { case device_type, node_id, ephemeral }
@@ -291,9 +291,11 @@ struct HostPage: Decodable {
 
     let cursor: String
     let snapshot: HostSnapshot?
+    let showGuide: Bool?
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        showGuide = try? c.decode(Bool.self, forKey: .show_onboarding_guide)
         let resync: Bool? = try c.domain(.resync_required)
         guard resync != true,
               try c.decode(Int.self, forKey: .host_schema_version) == 1 else { throw SkiffError.invalidResponse }
@@ -357,17 +359,41 @@ struct HostPage: Decodable {
 
     var submission: UUID?
     var pendingPai: String?
-    var offeredCreation = false
+    var abandonedSubmission: UUID?
+    enum Guide { case unknown, visible, saving, retry, closed }
+    enum GuideStep { case devices, invitation, create }
+    var guide = Guide.unknown
+    private(set) var guideStep = GuideStep.devices
+
+    func acceptInvitation() {
+        if guide == .visible && guideStep == .invitation { guideStep = .create }
+    }
+
+    private func reconcileGuide(_ show: Bool?) {
+        // A missing delta field cannot change eligibility. Once consumed, a
+        // delayed true must not reopen the guide in this sign-in.
+        if show == false || baseline?.bots.isEmpty == false {
+            if guide == .visible { cancelAcquisition() }
+            guide = .closed
+        } else if show == true && guide == .unknown {
+            guide = .visible
+        }
+        if guide == .visible, guideStep == .devices,
+           baseline?.nodes.values.contains(where: \.canHostPai) == true {
+            guideStep = .invitation
+        }
+    }
+
     func memorySummary(_ scope: MemoryScope) -> PaiMemorySummary? {
         guard scope == memoryScope(botID: scope.botID) else { return nil }
         return current?.bots[scope.botID]?.memorySummary
     }
     var checking = false
-    var hasConfiguredHost: Bool { baseline?.onboarding.ever_configured == true }
     var current: HostSnapshot? { connection != nil && !forceDomains ? baseline : nil }
 
     private func clearProjection() {
         submission = nil
+        abandonedSubmission = nil
         pendingPai = nil
         cancelAcquisition()
         baseline = nil
@@ -378,7 +404,8 @@ struct HostPage: Decodable {
         clearProjection()
         self.account = account
         modelWriter = nil
-        offeredCreation = false
+        guide = .unknown
+        guideStep = .devices
         checking = false
         syncing = nil
         readingProjection = false
@@ -560,7 +587,6 @@ struct HostPage: Decodable {
                         else { throw SkiffError.invalidResponse }
                     }
                     try validate(data, page, since == nil)
-                    if !next.bots.isEmpty { offeredCreation = false }
                     baseline = next
                     projection = UUID()
                     updateEntries(next.onboarding)
@@ -572,6 +598,7 @@ struct HostPage: Decodable {
                 }
                 cursor = page.cursor
                 forceDomains = false
+                reconcileGuide(page.showGuide)
                 readFailed = false
             } catch {
                 cursor = nil

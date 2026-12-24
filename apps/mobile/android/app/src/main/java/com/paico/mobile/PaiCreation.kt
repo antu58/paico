@@ -49,9 +49,21 @@ internal class PaiDraft {
 private data class DeviceChoice(val id: String, val name: String, val available: Boolean, val hasAgent: Boolean)
 
 @Composable
-internal fun PaiForm(model: AppModel, close: () -> Unit) {
+internal fun PaiForm(model: AppModel, guided: Boolean = false, close: () -> Unit) {
     val draft = model.activeRepository?.paiDraft ?: return
     val client = model.hosts
+    var adding by remember { mutableStateOf(false) }
+    if (adding && client != null) {
+        HostAccessGuide(model.display.english(), client.sync, client.refreshing, client.failed, model::refreshHosts,
+            client.extensions, guided = false) {
+            client.sync.cancelAcquisition()
+            adding = false
+        }
+        LaunchedEffect(client.sync.current) {
+            if (client.sync.current?.creationDevices?.any { it.canCreate } == true) adding = false
+        }
+        return
+    }
     val devices = if (model.preview) model.workspace.nodes.filter { it.showsDeviceTools }
         .sortedByDescending { it.isCloud }.map {
             val configured = it.isCloud || it.engines.isNotEmpty()
@@ -64,7 +76,8 @@ internal fun PaiForm(model: AppModel, close: () -> Unit) {
     var warning by remember { mutableStateOf(false) }
     val valid = validPaiName(draft.name) && draft.purpose.isNotBlank() && selected != null && live
     FormDialog(model, model.t("新建派派", "New Pai"), close, valid,
-        saveLabel = model.t("创建", "Create"), save = { model.createMember(requireNotNull(selected).id) }) {
+        saveLabel = model.t("创建", "Create"), save = { model.createMember(requireNotNull(selected).id, guided) },
+        allowDismissWhileSaving = guided) {
         Box(Modifier.align(Alignment.CenterHorizontally)) { FirstAvatar(model, draft, !model.busy) }
         LinearInput(draft.name, { draft.name = it }, Modifier.fillMaxWidth().testTag("pai-name"),
             enabled = !model.busy, singleLine = true, label = { Text(model.t("派派名称", "Pai name")) })
@@ -78,7 +91,7 @@ internal fun PaiForm(model: AppModel, close: () -> Unit) {
             devices.forEachIndexed { index, device ->
                 if (index > 0) ProfileDivider()
                 Row(Modifier.fillMaxWidth().testTag("pai-device-${device.id}")
-                    .selectable(device == selected, enabled = !model.busy && live && (!device.hasAgent || device.available),
+                    .selectable(device == selected, enabled = !model.busy && live && (device.available || !guided && !device.hasAgent),
                         role = Role.RadioButton) {
                         if (device.available) draft.device = device.id else warning = true
                     }.heightIn(min = 52.dp).padding(horizontal = 14.dp, vertical = 8.dp),
@@ -92,8 +105,16 @@ internal fun PaiForm(model: AppModel, close: () -> Unit) {
                 }
             }
         }
-        if (!live || selected == null) Text(if (!live) model.t("正在确认设备状态…", "Checking device status…")
-            else model.t("暂无可用设备", "No available devices"), color = linear.secondary)
+        if (!live || selected == null) {
+            Text(when {
+                client?.failed == true -> model.t("无法获取设备状态", "Couldn’t check device status")
+                !live -> model.t("正在确认设备状态…", "Checking device status…")
+                else -> model.t("暂无可用设备", "No available devices")
+            }, color = linear.secondary)
+            if (client != null && !guided) LinearTextButton({ adding = true }, enabled = !model.busy) {
+                Text(model.t("添加设备", "Add device"))
+            }
+        }
     }
     if (warning) LinearDialog(onDismissRequest = { warning = false },
         title = { Text(model.t("请先启用智能体", "Enable an agent first")) },

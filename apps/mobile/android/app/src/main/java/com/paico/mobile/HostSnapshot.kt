@@ -89,7 +89,7 @@ internal data class HostPai(
 
 internal data class HostSnapshot(
     val cursor: String, val onboarding: HostOnboarding, val nodes: Map<String, HostNode>,
-    val bots: Map<String, HostPai>
+    val bots: Map<String, HostPai>, val showGuide: Boolean? = null
 ) {
     val creationDevices get() = nodes.values.filter { it.owned && it.deviceType in setOf("cloud", "desktop", "server") }
         .sortedBy { when {
@@ -246,11 +246,14 @@ internal fun JsonObject.hostPai(): HostPai {
         get("memory_updated_at")?.let { JsonObject().apply { add("updated_at", it) } })
 }
 
+internal val JsonObject.showGuide: Boolean?
+    get() = get("show_onboarding_guide")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isBoolean }?.asBoolean
+
 internal fun JsonObject.hostSnapshot(previous: HostSnapshot?, forceDomains: Boolean, delta: Boolean): HostSnapshot {
     require(number("host_schema_version") == 1L && (!has("resync_required") || !flag("resync_required")))
     val cursor = text("cursor")
     if (delta && !forceDomains && !has("nodes") && !has("bots") && !has("onboarding"))
-        return requireNotNull(previous).copy(cursor = cursor)
+        return requireNotNull(previous).copy(cursor = cursor, showGuide = showGuide)
     val setup = requireNotNull(obj("onboarding")).onboarding()
     val nodes = array("nodes").map { it.asJsonObject.hostNode() }.unique { it.id }
     val bots = array("bots").map {
@@ -284,7 +287,7 @@ internal fun JsonObject.hostSnapshot(previous: HostSnapshot?, forceDomains: Bool
         previous?.bots?.get(bot.id)?.let { require(bot.epoch > it.epoch || bot.epoch == it.epoch && bot.hostId == it.hostId) }
     }
     nodes.values.forEach { node -> node.botIds?.forEach { require(bots[it]?.hostId == node.id) } }
-    return HostSnapshot(cursor, setup, nodes, bots)
+    return HostSnapshot(cursor, setup, nodes, bots, showGuide)
 }
 
 internal data class MemoryLease(

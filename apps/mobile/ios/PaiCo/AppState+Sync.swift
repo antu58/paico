@@ -148,6 +148,7 @@ extension AppState {
     func handleNotificationSignal(_ signal: NotificationSignal, session: AuthSession) async {
         if let hosts, let account = hosts.account, self.session == session,
            account.userID == transportAccount?.user_id, sceneActive, networkAvailable != false {
+            if case .ready = signal { saveGuideDismissal() }
             if hosts.receive(signal, from: account), case .changed = signal {
                 requestSync(workspace: true, transfers: false, refreshNodes: true)
             }

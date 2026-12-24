@@ -32,6 +32,10 @@ node src/components/Updates.audit.cjs
 
 在 `apps/web` 验证 Host v1 解析、记忆摘要、空工作台、新建派派、初始化、删除和设备权限。
 
+认证后工作台先挂载，首份工作台快照返回前也能切页。仅顶层 `show_onboarding_guide: true` 可打开教学，设备接入不结束教学。浏览器支持添加设备，桌面端仅展示本机工具箱。设备就绪后点「新建派派」进入统一表单。子页返回不写入，主动关闭或完成调用 `PATCH /api/v1/workspace/onboarding`。跨端 `false` 立即收起，已提交的新建请求按回执独立跟踪。
+
+启动和重连选测 `npm test -- src/App.test.tsx src/api/remote.test.ts -t 'desktop cold boot|desktop runner boot|remote browser silent SSO'`。执行下方界面回环时加 `--guide` 可只验教学和创建。真实预加载脚本另用 `node ../../tests/ui/devices/runner-reopen.audit.cjs`，先分别构建 Web 和桌面端，并将 `ELECTRON_PATH` 指向 Electron 可执行文件，沿用隔离截图目录。
+
 派派生命周期选测 `npm test -- src/api/hostCommands.test.ts src/components/{HostSetup,HostAcquisition,ModelPicker}.test.tsx` 和 `npm test -- src/App.test.tsx -t 'hosted Pai|ambiguous creation|strong member deletion|granted acquisition|removes a Pai'`。下方界面回环覆盖可跳过引导、未配置设备拦截、同键重试、初始化失败恢复、先于回执的事件、最后一位派派删除和切号。详情仅显示授权范围内的记忆更新时间，摘要缺失时显示暂不可用。
 
 ```sh
@@ -40,7 +44,7 @@ npx vitest run src/api/host*.test.ts src/components/Host*.test.tsx src/api/{work
 
 账号用量卡选测 `npm test -- src/components/AccountUsage.test.tsx src/components/HostExtensions.test.tsx`。检查未注册或未授权时没有占位，断流期间已挂载卡片保留显示并暂停新读取，切换周期、撤权和重新登录不会串用结果。
 
-只改设备入口或首建预览时，选测 `npm test -- src/components/{HostSetup,HostAcquisition,HostDevices,HostExtensions}.test.tsx src/api/serviceWorker.test.ts` 和 `npm test -- src/App.test.tsx -t 'empty device list|authorized list banner|routes the list action|granted acquisition'`。检查引导第三行仅在注册并授权后显示，设备操作随列表滚动至末尾，撤权后无占位。确认首建只展示本地静态图，取消拍照不提交头像。
+只改设备入口或首建预览时，选测 `npm test -- src/components/{HostSetup,HostAcquisition,HostDevices,HostExtensions}.test.tsx src/api/serviceWorker.test.ts` 和 `npm test -- src/App.test.tsx -t 'empty device list|authorized list banner|routes the list action|granted acquisition'`。检查浏览器引导第三行仅在注册并授权后显示，Electron 即使获权也不展示设备选择卡，设备操作随列表滚动至末尾，撤权后无占位。确认首建只展示本地静态图，取消拍照不提交头像。
 
 设备默认和派派对话模型选测 `npm test -- ModelPicker.test hostCommands.test hostSnapshot.test`。核对两个默认值分别保存、同名模型按来源区分、档位独立显隐，以及单派派覆盖与恢复继承的请求正文和版本头。
 

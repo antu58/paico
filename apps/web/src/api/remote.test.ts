@@ -520,7 +520,7 @@ describe("chat attachment wire contract",()=>{
     const attachment={id:"attachment-id",filename:"photo.png",mime_type:"image/png",size_bytes:8,kind:"image",content_url:"/api/v1/attachments/attachment-id/content"};
     const localFile={node_id:"desktop-local-node",device_name:"Desk",name:"archive.bin",path:"/work/archive.bin",size_bytes:1_000_000_000_000,is_directory:false};
     const session={id:"session",bot_id:"bot",title:"新会话",status:"idle",last_message_at:new Date().toISOString(),messages:[] as any[]};
-    const snapshot={bots:[],skills:[],nodes:[],tasks:[],workers:[],connectors:[],sessions:[session]};
+    const snapshot={bots:[{id:session.bot_id,kind:"member"}],skills:[],nodes:[],tasks:[],workers:[],connectors:[],sessions:[session]};
     const bytes=new Uint8Array([137,80,78,71,13,10,26,10]);
     const fetcher=vi.fn(async(path:string,init:RequestInit)=>{
       expect((init.headers as Record<string,string>).Authorization).toBe("Bearer fixture-login");
@@ -599,7 +599,7 @@ it("normalizes Worker cards, failed turns and server drafts before retry and can
   vi.stubGlobal("sessionStorage",{getItem:(k:string)=>mem.get(k)||null,setItem:(k:string,v:string)=>mem.set(k,v),removeItem:(k:string)=>mem.delete(k)});
   const workers=[{id:"job",status:"failed",summary:"任务结束",error:"失败原因"}];
   const draft={id:"draft",kind:"file",filename:"test.txt",size_bytes:12};
-  const snapshot={bots:[],skills:[],nodes:[],tasks:[],workers:workers.map(w=>({...w,session_id:"session"})),sessions:[{id:"session",bot_id:"bot",status:"idle",needs_you:true,draft_attachments:[draft],messages:[{id:"turn",role:"user",content:"原消息",status:"failed",error:"云模型不可用"},{id:"card",role:"assistant",content:"确认",card_status:"canceled"}]}]};
+  const snapshot={bots:[{id:"bot",kind:"member"}],skills:[],nodes:[],tasks:[],workers:workers.map(w=>({...w,session_id:"session"})),sessions:[{id:"session",bot_id:"bot",status:"idle",needs_you:true,draft_attachments:[draft],messages:[{id:"turn",role:"user",content:"原消息",status:"failed",error:"云模型不可用"},{id:"card",role:"assistant",content:"确认",card_status:"canceled"}]}]};
   const writes:unknown[]=[];
   vi.stubGlobal("fetch",async(path:string,init:RequestInit)=>{
     if(path==="/api/me")return Response.json({user_id:"u",subject:"s"});
@@ -701,6 +701,29 @@ describe("desktop runner boot",()=>{
     api.observeLocalRunner!(()=>notices.push(api.localRunnerStatus!()));
     return {api,bridge,notices,fetcher,authSession:(value:typeof session|null)=>authSession(value),session,runner};
   }
+  it("tracks explicit guide decisions through partial reads and isolates a later login",async()=>{
+    const {api,fetcher,authSession,session}=await fixture();
+    const normal=fetcher.getMockImplementation()!;
+    let field:unknown;
+    let sequence=0;
+    fetcher.mockImplementation(async(path,init)=>path.startsWith("/api/v1/workspace") ?
+      Response.json({cursor:String(++sequence),show_onboarding_guide:field,
+        ...(field===false && {bots:[],sessions:[{id:"stale",bot_id:"deleted",messages:[]}]})}) : normal(path,init));
+    expect((await api.load()).show_onboarding_guide).toBeUndefined();
+    field="true";
+    expect((await api.sync!()).show_onboarding_guide).toBeUndefined();
+    field=true;
+    expect((await api.sync!()).show_onboarding_guide).toBe(true);
+    field=undefined;
+    expect((await api.sync!()).show_onboarding_guide).toBe(true);
+    field=false;
+    expect(await api.sync!()).toMatchObject({show_onboarding_guide:false,bots:[],sessions:[]});
+    field=true;
+    expect((await api.load()).show_onboarding_guide).toBe(false);
+    authSession({...session,loginId:"other-login",email:"other@example.test"});
+    expect((await api.load()).show_onboarding_guide).toBe(true);
+  });
+
   it("returns the workspace while startup is pending, deduplicates loads and sanitizes a rejected IPC",async()=>{
     const {api,bridge,notices,fetcher,runner}=await fixture();
     let reject!:(error:Error)=>void;
@@ -796,7 +819,7 @@ describe("desktop runner boot",()=>{
     expect(online.bots[0].name).toBe("Fixture");
     await vi.waitFor(()=>expect(bridge.startRunner).toHaveBeenCalledOnce());
   });
-  it("restarts registration after an outage interrupts a pending attempt",async()=>{
+  it("does not replay a pending registration across an outage",async()=>{
     const {api,bridge,fetcher,notices}=await fixture();
     const normal=fetcher.getMockImplementation()!;
     let reject!:(error:Error)=>void;
@@ -809,9 +832,10 @@ describe("desktop runner boot",()=>{
     fetcher.mockImplementation(normal);
     expect((await api.load()).offline).toBeUndefined();
     reject(new TypeError("Failed to fetch"));
-    await vi.waitFor(()=>expect(bridge.startRunner).toHaveBeenCalledOnce());
-    expect(fetcher.mock.calls.filter(([path])=>path==="/api/v1/nodes/register-device")).toHaveLength(2);
-    expect(notices.filter(Boolean)).toEqual(["pending","pending","ready"]);
+    await vi.waitFor(()=>expect(api.localRunnerStatus!()).toBe("failed"));
+    expect(bridge.startRunner).not.toHaveBeenCalled();
+    expect(fetcher.mock.calls.filter(([path])=>path==="/api/v1/nodes/register-device")).toHaveLength(1);
+    expect(notices.filter(Boolean)).toEqual(["pending","failed"]);
   });
   it("offers manual recovery if the process exits before it connects",async()=>{
     const {api,bridge,runner}=await fixture();

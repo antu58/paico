@@ -26,7 +26,8 @@ internal class HostSync(val account: HostAccount, private val now: () -> Long = 
     private var request: HostRequest? = null
     private var generation by mutableLongStateOf(0L)
     private var forceFull = true
-    private var retired = false
+    var retired = false
+        private set
     private var connected = false
     private var foreground = false
     private var connection = 0L

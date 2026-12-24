@@ -2,7 +2,7 @@ import { useRef, useState, type ReactNode } from "react";
 import { Ellipsis } from "lucide-react";
 import { api } from "../api";
 import { desktop } from "../desktop";
-import type { AgentCapability, CLIAction, Node } from "../api/models";
+import type { AgentCapability, AgentKind, CLIAction, Node } from "../api/models";
 import { TerminalSession } from "./NodeActions";
 import { Modal, Toggle } from "./ui";
 import { DialogActions, Popover } from "./overlays";
@@ -12,10 +12,10 @@ function revealInstall(element: HTMLDivElement | null) {
   element?.scrollIntoView?.({block:"center"});
 }
 
-export function ManagedCLI({row, name, node, lang, disabled, toggle, menu, children, install, installPhase, leading}: {
+export function ManagedCLI({row, name, node, lang, disabled, toggle, menu, children, install, installPhase, leading, signIn}: {
   row: AgentCapability; name: string; node: Node; lang: "zh"|"en"; disabled: boolean;
   install?: (row:AgentCapability)=>void; installPhase?: "requesting"|"installing";
-  leading?: ReactNode;
+  leading?: ReactNode; signIn?:(engine:AgentKind)=>void;
   toggle?: (value: boolean) => Promise<boolean>; menu?: (close:()=>void)=>ReactNode; children?: ReactNode;
 }) {
   const t = (zh:string,en:string) => lang === "zh" ? zh : en;
@@ -63,9 +63,11 @@ export function ManagedCLI({row, name, node, lang, disabled, toggle, menu, child
       </div>
       {starting ? null : active ? progress.action !== "uninstall" && <button className="secondary ghost" disabled={blocked} onClick={()=>act("cancel")}>{t("取消","Cancel")}</button> : <>
         {ready ? <Toggle label={name} disabled={blocked} checked={!!node.agents.find(a=>a.kind===engine)?.enabled} onChange={act}/> :
-          status === "needs_login" ? <button className="secondary" disabled={blocked || !node.supports_terminal} title={!node.supports_terminal?t("请在电脑端开启终端","Enable terminal on this computer"):undefined} onClick={()=>setLogin(true)}>{t("登录","Sign in")}</button> :
+          status === "needs_login" ? <button className="secondary" disabled={blocked || !node.supports_terminal} title={!node.supports_terminal?t("请在电脑端开启终端","Enable terminal on this computer"):undefined} onClick={()=>signIn ? signIn(engine) : setLogin(true)}>{t("登录","Sign in")}</button> :
           !unknown && !row.found && !update && error !== "checking" && error !== "unsupported" && <button className="secondary" disabled={blocked} title={t(`启用 ${name}`,`Enable ${name}`)} onClick={()=>install ? install(row) : act("install")}>{t("启用","Enable")}</button>}
-        {row.found && <button ref={anchor} className="icon-button agent-more" aria-label={`${name} · ${t("更多","More")}`} aria-expanded={open} onClick={()=>setOpen(!open)}><Ellipsis size={18}/>{update&&canUpdate&&<span className="update-dot" title={t("有更新","Update available")}/>}</button>}
+        {row.found && signIn && (reinstall || update && !ready) && <button className="secondary" disabled={blocked || (update && !canUpdate)}
+          onClick={()=>act(update?"update":"install")}>{update?t("更新","Update"):t("重装","Reinstall")}</button>}
+        {row.found && !signIn && <button ref={anchor} className="icon-button agent-more" aria-label={`${name} · ${t("更多","More")}`} aria-expanded={open} onClick={()=>setOpen(!open)}><Ellipsis size={18}/>{update&&canUpdate&&<span className="update-dot" title={t("有更新","Update available")}/>}</button>}
       </>}
     </div>
     {ready && children}

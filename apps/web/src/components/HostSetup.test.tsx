@@ -2,7 +2,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { DesktopHostSetup, HostGuide, HostWaiting } from "./HostSetup";
+import { DesktopHostSetup, HostGuide } from "./HostSetup";
 import { HostProfile } from "./HostProfile";
 import { HostSync } from "../api/hostSync";
 import { decodeHosts } from "../api/hostSnapshot";
@@ -16,7 +16,7 @@ import type { Node } from "../api/models";
 const toolboxStatus = vi.hoisted(() => vi.fn());
 vi.mock("../desktop", () => ({ desktop: {isDesktop: true, toolboxStatus} }));
 let root: Root;
-const options = {theme: "light", lang: "zh"} as const;
+const options = {close: vi.fn(), lang: "zh"} as const;
 const button = (text: string) => [...document.querySelectorAll("button")].find(b => b.textContent === text)!;
 const click = (text: string) => act(async () => button(text).click());
 beforeEach(() => {
@@ -33,21 +33,20 @@ afterEach(() => {
 });
 
 it("offers setup instructions and downloads without a manual refresh", async () => {
-  const download = vi.fn();
-  act(() => root.render(<HostGuide {...options} download={download}/>));
-  const choices = document.querySelectorAll<HTMLButtonElement>(".host-options button");
-  expect(choices).toHaveLength(2);
+  act(() => root.render(<HostGuide {...options}/>));
+  const choices = ()=>document.querySelectorAll<HTMLButtonElement>(".host-options button");
+  expect(choices()).toHaveLength(2);
   for (const [i, detail] of ["打开内置工具箱", "终端"].entries()) {
-    act(() => choices[i].click());
+    act(() => choices()[i].click());
+    expect(document.querySelectorAll("dialog")).toHaveLength(1);
     const modal = document.querySelector("dialog")!;
     expect(modal.textContent).toContain(detail);
-    if (!i) await click("打开官网下载页");
+    if (!i) expect(modal.querySelector("a")?.getAttribute("href")).toBe("/download");
     else expect(modal.textContent).not.toContain("打开官网下载页");
     expect(modal.textContent).not.toMatch(/刷新状态|再次刷新/);
     act(() => modal.querySelector<HTMLButtonElement>("header button")!.click());
   }
   expect(document.querySelector(".host-refresh")).toBeNull();
-  expect(download).toHaveBeenCalledOnce();
 });
 
 it.each([true,false])("groups a granted third choice without leaving a gap on revocation, desktop=%s",desktop=>{
@@ -56,7 +55,7 @@ it.each([true,false])("groups a granted third choice without leaving a gap on re
   const Entry=()=> <HostActionRow icon={Server} title="Test" subtitle="Details" onClick={action}/>;
   const draw=(entry?:()=>React.ReactElement|null)=>{
     const props={...options,refresh:vi.fn(),extensions:{sync,registered:{"host.acquire":entry}}};
-    act(()=>root.render(desktop ? <HostWaiting {...props} status="connecting"/> : <HostGuide {...props}/>));
+    act(()=>root.render(desktop ? <DesktopHostSetup {...props} status="connecting"/> : <HostGuide {...props}/>));
   };
   const rows=()=>[...document.querySelectorAll<HTMLButtonElement>(".host-options > .host-action-row")];
   const initial=desktop ? 0 : 2;
@@ -64,6 +63,7 @@ it.each([true,false])("groups a granted third choice without leaving a gap on re
   expect(rows()).toHaveLength(initial);
   const base=sync.confirmed!;
   act(()=>sync.begin().publish({...base,onboarding:{...base.onboarding,extensions:{...base.onboarding.extensions,host_acquisition:true}}}));
+  if(desktop){expect(rows()).toHaveLength(0);return;}
   expect(rows()).toHaveLength(3);
   expect(rows()[2].querySelector("small")?.textContent).toBe("Details");
   act(()=>rows()[2].click());
@@ -77,15 +77,15 @@ it.each([true,false])("groups a granted third choice without leaving a gap on re
   expect(rows()).toHaveLength(initial);
 });
 
-it("does not offer first creation or local skip during unresolved or unavailable states", () => {
-  for (const status of ["loading","failed","offline","disabled","attached"] as const) {
-    act(() => root.render(<HostWaiting {...options} status={status} refresh={vi.fn()}/>));
-    expect(document.querySelector("input")).toBeNull();
-    expect(document.querySelectorAll("button").length).toBe(status === "failed" ? 1 : 0);
+it("keeps exit available during startup and retries", () => {
+  for (const status of ["starting","connecting","retrying","start_failed"] as const) {
+    act(() => root.render(<DesktopHostSetup {...options} status={status}/>));
+    expect(document.querySelector("input,.host-action-row")).toBeNull();
+    expect(button("暂不").disabled).toBe(false);
   }
 });
 
-it("uses the managed local catalog, resumes on sign-in and only offers an explicitly supplied skip", async () => {
+it("uses the managed local catalog, resumes on sign-in and always allows dismissal", async () => {
   const node: Node = {node_id:"test", name:"Mac", agents:[], type:"device", online:true, local:true, owned:true,
     device_type:"desktop", supports_agents:true, supports_terminal:true};
   const row = {managed:true, engine:"codex", runnable:false, found:false, status:"not_installed"};
@@ -93,9 +93,12 @@ it("uses the managed local catalog, resumes on sign-in and only offers an explic
     .mockResolvedValueOnce([{...row,found:true,status:"needs_login"}]);
   const install = vi.spyOn(api, "manageNodeCLI").mockResolvedValue(undefined);
   const skip = vi.fn();
-  const draw = (optional: boolean) => act(async () => root.render(<DesktopHostSetup {...options} node={node}
-    user="test" toggle={vi.fn()} refresh={vi.fn()} skip={optional ? skip : undefined}/>));
-  await draw(false);
+  const draw = () => act(async () => root.render(<DesktopHostSetup {...options} node={node}
+    user="test" toggle={vi.fn()} enabled close={skip}/>));
+  act(()=>root.render(<DesktopHostSetup {...options} status="starting"/>));
+  const dialog=document.querySelector("dialog");
+  await draw();
+  expect(document.querySelector("dialog")).toBe(dialog);
   expect(document.body.textContent).not.toMatch(/跳过|工作文件夹|custom/);
   expect(document.querySelector(".host-agent-mark [data-mark=chatgpt]")).not.toBeNull();
   expect(document.body.textContent).toContain("启用至少一个支持对话的智能体");
@@ -103,16 +106,16 @@ it("uses the managed local catalog, resumes on sign-in and only offers an explic
   await click("启用");
   expect(install).toHaveBeenCalledWith("test","codex","install");
   act(() => root.render(null));
-  await draw(true);
+  await draw();
   expect(button("登录").disabled).toBe(false);
-  await click("跳过，先远程使用");
+  await click("暂不");
   expect(skip).toHaveBeenCalledOnce();
 });
 
 it("keeps a neutral visual slot for a managed engine without a local mark",async()=>{
   toolboxStatus.mockResolvedValueOnce([{engine:"custom",managed:true,status:"not_installed"}]);
   const node:Node={node_id:"test",name:"Mac",agents:[],type:"device",device_type:"desktop",online:true,local:true,owned:true,supports_agents:true};
-  await act(async()=>root.render(<DesktopHostSetup {...options} node={node} user="test" toggle={vi.fn()} refresh={vi.fn()}/>));
+  await act(async()=>root.render(<DesktopHostSetup {...options} node={node} user="test" toggle={vi.fn()} enabled/>));
   expect(document.querySelector(".host-agent-mark[aria-hidden=true] svg")).not.toBeNull();
   expect(button("启用").disabled).toBe(false);
 });

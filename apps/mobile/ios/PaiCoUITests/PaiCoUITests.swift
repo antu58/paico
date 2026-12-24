@@ -1216,6 +1216,58 @@ final class PaiCoUITests: XCTestCase {
         }
     }
 
+    @MainActor func testManualDeviceGuideFromEmptyWorkspace() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        defer { app.terminate() }
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
+        app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-empty-workspace",
+                               phone ? "--preview-zh" : "--preview-en", phone ? "--preview-light" : "--preview-dark"]
+        app.launch()
+        let add = app.buttons[phone ? "添加设备" : "Add device"].firstMatch
+        XCTAssertTrue(add.waitForExistence(timeout: 8))
+        let skip = app.buttons["skiff-guide-skip"].firstMatch
+        XCTAssertFalse(skip.exists)
+        add.tap()
+        let computer = app.buttons["skiff-guide-computer"].firstMatch
+        XCTAssertTrue(computer.waitForExistence(timeout: 4))
+        computer.tap()
+        let close = app.buttons["skiff-guide-close"].firstMatch
+        XCTAssertTrue(close.waitForExistence(timeout: 4))
+        screenshot("785-computer")
+        app.navigationBars[phone ? "接入自己的电脑" : "Connect your computer"].buttons.firstMatch.tap()
+        XCTAssertTrue(skip.waitForExistence(timeout: 4))
+        app.buttons["skiff-guide-server"].firstMatch.tap()
+        XCTAssertTrue(close.waitForExistence(timeout: 4))
+        screenshot("785-server")
+        close.tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 4))
+        XCTAssertTrue(add.waitForExistence(timeout: 4))
+        app.buttons[phone ? "skiff-phone-tab-nodes" : "skiff-rail-nodes"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts[phone ? "暂无设备" : "No devices yet"].firstMatch.waitForExistence(timeout: 4))
+        screenshot("785-devices-empty")
+        add.tap()
+        XCTAssertTrue(skip.waitForExistence(timeout: 4))
+        if phone {
+            let bar = app.navigationBars["添加设备"]
+            XCTAssertTrue(bar.waitForExistence(timeout: 4))
+            screenshot("785-swipe-start")
+            bar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                .press(forDuration: 0.08, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85)))
+            XCTAssertTrue(skip.waitForNonExistence(timeout: 4))
+            XCTAssertTrue(app.staticTexts["暂无设备"].firstMatch.isHittable)
+            screenshot("785-swipe-restored")
+            app.buttons["skiff-phone-tab-bots"].firstMatch.tap()
+            XCTAssertTrue(app.staticTexts["还没有派派"].firstMatch.waitForExistence(timeout: 4))
+            XCTAssertFalse(skip.exists)
+            add.tap()
+            XCTAssertTrue(skip.waitForExistence(timeout: 4))
+        }
+        skip.tap()
+        XCTAssertTrue(skip.waitForNonExistence(timeout: 4))
+        XCTAssertTrue(add.isHittable)
+    }
+
     @MainActor func testPaiLifecycle() throws {
         continueAfterFailure = false
         let app = XCUIApplication()

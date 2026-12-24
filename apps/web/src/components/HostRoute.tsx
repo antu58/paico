@@ -1,14 +1,16 @@
-import {createContext, useEffect, useState, type ReactNode} from "react";
+import {createContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode} from "react";
 import {api} from "../api";
 import {HostAcquisition,useHostAcquisition} from "./useHostAcquisition";
 import {hostExtensions} from "../api/hostMode";
 import type {HostNode} from "../api/hostCommands";
 import type {RunnerStartup,Workspace} from "../api/models";
-import type {Lang,ResolvedTheme} from "../preferences";
+import type {Lang} from "../preferences";
 import {desktop} from "../desktop";
 import type {Mutate} from "./BotView";
-import {DesktopHostSetup, HostGuide, HostWaiting} from "./HostSetup";
-import {useHostDevices} from "./HostDevices";
+import {DesktopHostSetup, HostGuide} from "./HostSetup";
+import {CreateHostedPai} from "./PaiSetup";
+import {useToast} from "./Toast";
+import {AddDevice,useHostBaseline,useHostDevices} from "./HostDevices";
 import {Modal} from "./overlays";
 import {readyForCreation} from "../api/hostCommands";
 
@@ -22,76 +24,91 @@ export function deviceName(node:HostNode,lang:Lang) {
 
 type Props={
   runner?:RunnerStartup; retryRunner?:()=>Promise<void>; retryingRunner?:boolean;
-  state:Workspace; theme:ResolvedTheme;lang:Lang;mutate:Mutate;refresh:RefreshHost;
+  state:Workspace;lang:Lang;mutate:Mutate;refresh:RefreshHost;
   navigation:object;requestDevices:()=>void;openDevice:(id:string)=>void;
-  offerCreation:boolean; create:()=>void; children:ReactNode; offlineNotice:ReactNode;
+  connected?:boolean; canPresent:boolean; created:(id:string)=>void; children:ReactNode;
 };
 
-export function HostRoute({state,theme,lang,mutate,refresh,create,offerCreation,children,offlineNotice,navigation,requestDevices,openDevice,
+// The authenticated shell owns the guide. Losing a live grant disables
+// actions, but never replaces the workspace or rewinds a teaching step.
+export function HostRoute({state,lang,mutate,refresh,created,canPresent,connected,children,navigation,requestDevices,openDevice,
   runner,retryRunner,retryingRunner}:Props) {
-  const live=useHostDevices(), sync=api.hosts;
-  // Keep the last page while SSE catches up. Only a live grant permits actions.
-  const hosts=live ?? sync?.snapshot;
-  const setup=hosts?.onboarding;
-  const local=desktop && state.nodes.find(n=>n.local && n.owned && n.device_type==="desktop");
-  const here=local && hosts?.nodes.find(n=>n.node_id===local.node_id && n.owned && n.host_attached);
-  const [skipped,skip]=useState(false);
-  const [dismissed,dismiss]=useState(false);
-  const [entered,enter]=useState(false);
+  const live=useHostDevices(), baseline=useHostBaseline(), sync=api.hosts;
+  const [step,setStep]=useState<"initial"|"setup"|"invite"|"create"|"closed"|"manual">("initial");
   const zh=lang==="zh";
-  const account=state.account!.user_id;
-  const localID=local?.node_id;
-  const acquisition=useHostAcquisition(sync,navigation,state,live,requestDevices,openDevice);
-  const wrap=(body:ReactNode)=><HostAcquisition.Provider value={acquisition.accept}>
-    {body}
-  </HostAcquisition.Provider>;
-  const common={theme,lang,refresh};
-  useEffect(()=>skip(false),[localID]);
-  useEffect(()=>{if(live?.bots.length && state.bots.length)dismiss(false);},[live,state.bots.length]);
-  const hasHistory=state.bots.length>0 || state.sessions.length>0;
-  const optional=here && !here.host_configured && !skipped && setup?.configured_host_node_ids.length;
-  const canSetUp=local && (!runner || runner==="ready") && here?.online && here.capabilities.manage_cli && here.capabilities.configure_agents;
-  const firstLocal=here && setup?.setup_host_node_id===here.node_id;
-  const toolbox=canSetUp && (setup?.stage==="host_required" || optional ||
-    setup?.stage==="first_pai_required" && firstLocal && !here.host_ready);
-  const ready=hosts?.nodes.some(readyForCreation);
-  const workspace=entered || hasHistory || setup?.stage==="complete" || ready;
-  useEffect(()=>{
-    if(live && workspace && !toolbox)enter(true);
-  },[live,workspace,toolbox]);
-  const extensions=sync && hostExtensions(sync);
-  const wait=(status:"offline"|"disabled"|"failed"|"attached")=><HostWaiting {...common} status={status}/>;
-  let page:ReactNode;
-  if (toolbox && (optional || !entered && !hasHistory)) {
-    page=<DesktopHostSetup {...common} extensions={setup?.stage==="host_required"?extensions:undefined} user={account} node={local}
-      skip={optional ? ()=>skip(true) : undefined}
-      toggle={async(engine,enabled)=>!!sync?.confirmed && mutate({type:"node.agent.enable",node_id:local.node_id,engine,enabled})}/>;
-  } else if (workspace) {
-    const invite=offerCreation && !dismissed && !state.offline && live && ready &&
-      !live.bots.length && !state.bots.length && !acquisition.waiting;
-    return wrap(<>{children}
-      {invite && <Modal title={zh?"现在创建一个派派吗？":"Create a Pai now?"}
-        closeLabel={zh?"关闭":"Close"} close={()=>dismiss(true)} footer={<>
-          <button className="secondary ghost" onClick={()=>dismiss(true)}>{zh?"暂不":"Not now"}</button>
-          <button className="primary" onClick={()=>{dismiss(true);create();}}>{zh?"新建派派":"New Pai"}</button>
-        </>}>
-        <p>{zh?"给派派取个名字，告诉它你需要什么帮助。":"Give your Pai a name and tell it how it can help."}</p>
-      </Modal>}
-    </>);
-  } else if (state.offline) page=offlineNotice;
-  else if (desktop && (runner==="pending" || runner==="failed" || retryingRunner)) {
-    page=<HostWaiting {...common} status={retryingRunner?"retrying":runner==="failed"?"start_failed":"starting"}
-      retry={retryRunner} extensions={extensions}/>;
-  } else if (!setup) page=wait("failed");
-  else if(setup.stage==="host_required") {
-    page=desktop ? <HostWaiting {...common} extensions={extensions}
-      status={here?.online?"attached":runner==="ready"?"connecting":"failed"}/> :
-      <HostGuide {...common} extensions={extensions}/>;
-  } else {
-    const configured=hosts!.nodes.filter(n=>n.host_configured && (!firstLocal || n===here));
-    page=wait(!configured.some(n=>n.online)?"offline":configured.some(n=>n.online && n.all_agents_disabled)?"disabled":"attached");
+  const localOnly=!!desktop || /\bElectron\//.test(navigator.userAgent);
+  const local=state.nodes.find(n=>n.local && n.owned && !n.ephemeral && n.device_type==="desktop");
+  const here=local && baseline?.nodes.find(n=>n.node_id===local.node_id && n.owned && n.host_attached && n.device_type==="desktop");
+  const ready=localOnly ? here && readyForCreation(here) : baseline?.nodes.some(readyForCreation);
+  const show=state.show_onboarding_guide;
+  const ended=show===false || state.bots.length>0;
+  const {show:notify}=useToast();
+  const dismissal=useRef<AbortController>(undefined);
+  const pending=useRef(false);
+  useLayoutEffect(()=>()=>dismissal.current?.abort(),[]);
+  function saveDismissal(){
+    if(!api.hostCommands || dismissal.current)return;
+    const request=dismissal.current=new AbortController();
+    pending.current=false;
+    void api.hostCommands.dismissGuide(request.signal).catch(()=>{
+      if(request.signal.aborted)return;
+      dismissal.current=undefined;
+      pending.current=true;
+      notify(zh?"未能同步教学状态，下次登录时可能再次显示。":"Couldn’t save this choice. The guide may appear next time.",{tone:"error"});
+    });
   }
-  return wrap(<main className="host-entry" data-auth-state="signed-in" data-connection-state={state.offline?"offline":"online"}>{page}
-    <button className="text-button host-sign-out" onClick={()=>void mutate({type:"account.logout"})}>{zh?"退出登录":"Sign out"}</button>
-  </main>);
+  useEffect(()=>{
+    if(connected && pending.current && !ended)saveDismissal();
+  },[connected]);
+  useEffect(()=>{
+    if(step==="manual" || step==="closed")return;
+    if(!canPresent)return setStep("closed");
+    if(step==="create")return;
+    if(ended)return setStep("closed");
+    if(step==="initial"){
+      if(show!==true || state.offline)return;
+      if(document.querySelector("dialog[open]"))return setStep("closed");
+      setStep(ready?"invite":"setup");
+    }else if(step==="setup" && ready)setStep("invite");
+  },[step,show,ended,state.offline,canPresent,ready]);
+  function close(){
+    setStep("closed");
+    if(step!=="manual")saveDismissal();
+  }
+  // Retire acquisition callbacks with the originating guide. The daily
+  // device banner still navigates to its exact confirmed destination.
+  const scope=useMemo(()=>({}),[navigation,step]);
+  const acquisition=useHostAcquisition(sync,scope,state,live,requestDevices,id=>{
+    if(step==="setup")return;
+    if(step==="manual")setStep("closed");
+    openDevice(id);
+  });
+  const common={lang,close};
+  let guide:ReactNode;
+  if(step==="create"){
+    guide=<CreateHostedPai lang={lang} bots={state.bots} refresh={refresh} close={close}
+      guide={{ended,retire:()=>setStep("closed"),preferred:localOnly?local?.node_id:undefined}}
+      created={id=>{close();if(canPresent)created(id);}}/>;
+  }else if(!ended && step==="invite"){
+    guide=<Modal className="host-onboarding" title={zh?"使用教学":"Getting started"}
+      closeLabel={zh?"关闭":"Close"} close={close} footer={<>
+        <button className="secondary ghost" onClick={close}>{zh?"暂不":"Not now"}</button>
+        <button className="primary" onClick={()=>setStep("create")}>{zh?"新建派派":"New Pai"}</button>
+      </>}>
+      <p>{zh?"现在创建一个派派吗？给它取个名字，告诉它你需要什么帮助。":"Create your first Pai? Give it a name and tell it how it can help."}</p>
+    </Modal>;
+  }else if(step==="manual" || (!ended && step==="setup")){
+    if(!localOnly)guide=<HostGuide {...common} extensions={sync && hostExtensions(sync)}/>;
+    else if(local && here && runner!=="failed" && !retryingRunner){
+      const enabled=!state.offline && here.online && live===baseline && here.capabilities.manage_cli && here.capabilities.configure_agents;
+      guide=<DesktopHostSetup {...common} node={local} user={state.account!.user_id} enabled={enabled}
+        toggle={async(engine,value)=>enabled && sync?.confirmed===live &&
+          mutate({type:"node.agent.enable",node_id:local.node_id,engine,enabled:value})}/>;
+    }else guide=<DesktopHostSetup {...common} retry={retryRunner}
+      status={retryingRunner?"retrying":runner==="failed"?"start_failed":runner==="ready"?"connecting":"starting"}/>;
+  }
+  return <HostAcquisition.Provider value={acquisition.accept}>
+    <AddDevice.Provider value={()=>setStep("manual")}>{children}</AddDevice.Provider>
+    {guide}
+  </HostAcquisition.Provider>;
 }
