@@ -114,7 +114,8 @@ struct NodeListRow: View {
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("skiff-node-row-" + node.id)
-            if !node.isCloud, state.hosts == nil || state.hosts?.baseline?.nodes[node.id]?.owned == true { NodeRowMenu(node: node).disabled(state.hosts != nil && state.hosts?.current?.nodes[node.id] == nil).padding(.trailing, compact ? 0 : 6) }
+            if !node.isCloud, state.hosts == nil || state.hosts?.baseline?.nodes[node.id]?.owned == true { NodeRowMenu(node: node).disabled(state.hosts != nil && state.hosts?.deviceDisplay?.nodes[node.id] == nil)
+                .allowsHitTesting(state.hosts == nil || state.hosts?.current?.nodes[node.id] != nil).padding(.trailing, compact ? 0 : 6) }
         }
         .background(compact ? (selected ? SkiffTheme.selectionBg : Color.clear) : ProfileStyle.card,
                     in: RoundedRectangle(cornerRadius: compact ? 8 : 16, style: .continuous))

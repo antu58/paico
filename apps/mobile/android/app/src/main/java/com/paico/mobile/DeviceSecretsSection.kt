@@ -78,7 +78,7 @@ private fun SecretStatus(model: AppModel, node: Node, state: SecretState) {
 private fun SecretList(model: AppModel, node: Node, sync: HostSync, auth: AuthClient) {
     var rows by remember { mutableStateOf(emptyList<DeviceSecret>()) }
     var state by remember { mutableStateOf(SecretState.Loading) }
-    var editor by remember(model.foreground, model.deletingAccount) { mutableStateOf<SecretEdit?>(null) }
+    var editor by remember(model.deletingAccount) { mutableStateOf<SecretEdit?>(null) }
     val lease = sync.secretLease(node)
     fun current() = lease != null && model.foreground && !model.deletingAccount && model.hosts?.sync === sync &&
         model.hosts?.selectedNode?.value == node.node_id &&
@@ -144,7 +144,7 @@ private fun SecretList(model: AppModel, node: Node, sync: HostSync, auth: AuthCl
         }
     }
     editor?.let { edit ->
-        SecretDialog(model, node, rows, edit, enabled && current(), { editor = null }) { name, value, description ->
+        SecretDialog(model, node, rows, edit, enabled, { editor = null }) { name, value, description ->
             if (!current() || state != SecretState.Ready || editor !== edit) return@SecretDialog
             state = SecretState.Saving
             if (edit.row != null) editor = null
@@ -189,6 +189,9 @@ private fun SecretDialog(
     val value = remember { TextFieldState() }
     DisposableEffect(value) { onDispose { value.clearText() } }
     var confirm by remember { mutableStateOf(edit.delete) }
+    LaunchedEffect(model.foreground) {
+        if (!model.foreground) { value.clearText(); confirm = edit.delete }
+    }
     val duplicate = edit.row == null && (edit.conflict == name || rows.any { it.name == name })
     val valid = enabled && !duplicate && variableName.matches(name) && (edit.delete || value.text.isNotBlank())
     val action = when {

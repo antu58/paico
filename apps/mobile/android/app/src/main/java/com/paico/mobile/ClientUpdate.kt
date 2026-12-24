@@ -59,8 +59,8 @@ internal fun ClientUpdateSheet(model: AppModel, node: Node, close: () -> Unit) {
         }
         if (status != null && !node.updating) Text(status, color = linear.ink)
         if (note != null) Text(note, style = MaterialTheme.typography.bodySmall, color = linear.secondary)
-        if (node.supportsUpdate) LinearPrimaryButton({ model.updateClient(node) }, Modifier.fillMaxWidth().testTag("check-update"),
-            enabled = model.authorized(node) && !model.busy && node.canUpdateClient) {
+        if (node.supportsUpdate) LinearPrimaryButton({ if (model.authorized(node)) model.updateClient(node) }, Modifier.fillMaxWidth().testTag("check-update"),
+            enabled = model.displaysOwned(node) && !model.busy && node.canUpdateClient) {
             Text(if (node.updating && status != null) status else model.t("检查并更新", "Check and update"))
         }
     }

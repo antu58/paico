@@ -45,9 +45,10 @@ export function HostProfile({id,lang}:Props) {
   const bot=state?.bots.find(b=>b.id===id);
   const node=state?.nodes.find(n=>n.node_id===bot?.host_node_id);
   const zh=lang==="zh";
-  const updated=bot && live && api.hosts?.memory(id) ? summary?.(bot)?.updated_at : undefined;
+  const readable=useHostValue(()=>api.hosts?.displaysMemory(id));
+  const updated=bot && readable ? summary?.(bot)?.updated_at : undefined;
   const memory=node?.online===false ? (zh?"设备离线":"Device offline")
-    : !live ? (zh?"暂不可用":"Unavailable") : updated===null ? (zh?"暂无长期记忆":"No long-term memory yet")
+    : updated===null ? (zh?"暂无长期记忆":"No long-term memory yet")
     : updated && Number.isFinite(Date.parse(updated)) ? new Date(updated).toLocaleString(zh?"zh-CN":"en",{dateStyle:"medium",timeStyle:"short"})
     : zh?"暂不可用":"Unavailable";
   return <div className="host-profile">
@@ -87,7 +88,7 @@ function HostChoice({bot,node,lang,pending}:{bot:Pai;node:HostNode;lang:Lang;pen
   const title=zh?"对话智能体":"Chat agent";
   const initial=effective ? {engine:effective.engine,model:effective.model,thinking:effective.thinking} : bot.chat;
   const revision=useRef(node.host_revision);
-  const valid=!pending && revision.current===node.host_revision && draft && validHostChoice(engines,draft) && (draft.engine!==initial?.engine || draft.model!==initial.model || draft.thinking!==initial.thinking);
+  const valid=revision.current===node.host_revision && draft && validHostChoice(engines,draft) && (draft.engine!==initial?.engine || draft.model!==initial.model || draft.thinking!==initial.thinking);
   if(!engines.length)return null;
   const value=bot.effective_chat_model;
   const summary=value ? effectiveSummary(value,lang) : effective ? [label(effective.engine),currentModel?.name || effective.model,effort].filter(Boolean).join(" · ") : zh?"重新选择":"Choose again";
@@ -100,7 +101,7 @@ function HostChoice({bot,node,lang,pending}:{bot:Pai;node:HostNode;lang:Lang;pen
     {open && <Modal title={title} close={()=>show(false)} closeLabel={zh?"关闭":"Close"} dismissible={!busy}
       onSubmit={async event=>{
         event.preventDefault();
-        if(busy || !valid || !refresh || !api.hostCommands)return;
+        if(busy || pending || !valid || !refresh || !api.hostCommands)return;
         const controller=new AbortController();
         request.current=controller;
         save(true);

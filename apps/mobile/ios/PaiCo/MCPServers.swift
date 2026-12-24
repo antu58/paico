@@ -1,8 +1,8 @@
 import SwiftUI
 import Network
 
-struct MCPServer: Codable, Identifiable {
-    struct Tool: Codable {
+struct MCPServer: Codable, Identifiable, Equatable {
+    struct Tool: Codable, Equatable {
         let name, description: String
     }
     let id, name, url: String
@@ -208,17 +208,23 @@ final class MCPDirectory {
     var selected: String?
     var editing: MCPDraft?
 
+    private var revision = 0
+
     @discardableResult
     func perform(_ request: MCPRequest) async -> MCPServer? {
         guard !busy, let client else { return nil }
-        busy = true
-        defer { busy = false }
+        revision += 1
+        let ticket = revision
+        let silent = request.method == "GET" && rows != nil && failure == nil
+        if !silent { busy = true }
+        defer { if !silent { busy = false } }
         failure = nil
         do {
             let data = try await client(request)
             try Task.checkCancellation()
             if request.method == "GET" {
                 let fresh = try JSONDecoder().decode([MCPServer].self, from: data)
+                guard ticket == revision, editing == nil, rows != fresh else { return nil }
                 stale = stale.filter { id in
                     fresh.first { $0.id == id }?.tools_synced_at == rows?.first { $0.id == id }?.tools_synced_at
                 }
@@ -240,7 +246,7 @@ final class MCPDirectory {
                 return row
             }
         } catch {
-            guard !Task.isCancelled else { return nil }
+            guard !Task.isCancelled && !silent else { return nil }
             failure = MCPFailure(error)
             if request.refresh, let id = request.id { stale.insert(id) }
         }

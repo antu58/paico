@@ -33,7 +33,7 @@ internal class HostExtensions(
 
     @Composable
     fun Acquisition(slot: HostSlot, sync: HostSync, refresh: () -> Unit) {
-        val render = acquisitionSlot(slot, sync) ?: return
+        val render = acquisition[slot]?.takeIf { sync.showsEntry(slot) } ?: return
         val operation = sync.acquisitionId
         val context = remember(sync, slot, operation) { sync.acquisitionContext(slot, refresh) } ?: return
         DisposableEffect(context) { onDispose { context.detach() } }
@@ -44,7 +44,7 @@ internal class HostExtensions(
         val page = sync.baseline ?: return null
         if (HostSlot.NodeDetail !in page.onboarding.extensions) return null
         val node = page.nodes[nodeId]?.takeIf { it.attached && it.owned && it.deviceType == "cloud" } ?: return null
-        if (!node.managedModels && sync.current?.nodes?.get(nodeId) == null) return null
+        if (!node.managedModels && sync.deviceDisplay?.nodes?.get(nodeId) == null) return null
         return managedAgents?.invoke(node)
     }
 

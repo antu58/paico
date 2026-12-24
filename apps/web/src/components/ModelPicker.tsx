@@ -47,7 +47,7 @@ export function HostModels({node,bot,lang,pending}:{node:Device;bot?:Pai;lang:La
   const writers=useContext(ModelWriters);
   const refresh=useContext(RefreshHostContext);
   const scope=JSON.stringify([authGeneration(),writers?.scope,node.node_id,bot?.id,bot?.host_epoch]);
-  const canEdit=!pending && node.owned && node.host_revision && node.online;
+  const canEdit=node.owned && node.host_revision && node.online;
   if (bot) {
     const commands=api.hostCommands;
     const save:PaiSave | undefined=node.device_type==="cloud" ? writers?.pai?.(node,bot) :
@@ -178,7 +178,7 @@ function ModelEditor({lang,online,conflict,pending:checking,title,options,model_
   return <Modal title={title} close={close} closeLabel={zh?"关闭":"Close"} dismissible={!busy}
     onSubmit={async event=>{
       event.preventDefault();
-      if(disabled || !onSave || !draft || pending.current)return;
+      if(disabled || checking || !onSave || !draft || pending.current)return;
       const controller=new AbortController();
       pending.current=controller;
       save(true);

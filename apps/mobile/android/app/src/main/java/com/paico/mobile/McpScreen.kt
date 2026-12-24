@@ -51,8 +51,10 @@ internal fun McpScreen(model: AppModel, wide: Boolean) {
         var error by remember { mutableStateOf("") }
         var stale by remember { mutableStateOf(setOf<String>()) }
         var reload by remember { mutableStateOf(false) }
+        var revision by remember { mutableIntStateOf(0) }
         fun run(refresh: Boolean = false, work: suspend () -> Unit) {
             if (busy || model.mcp !== api || model.workspace.account?.user_id != owner) return
+            revision++
             busy = true
             error = ""
             scope.launch {
@@ -69,8 +71,7 @@ internal fun McpScreen(model: AppModel, wide: Boolean) {
                 } finally { busy = false }
             }
         }
-        fun load() = run {
-            val next = api.list()
+        fun publish(next: List<McpServer>) {
             stale = stale.filterTo(mutableSetOf()) { id ->
                 val lastSync = rows?.find { it.id == id }?.tools_synced_at
                 next.any { it.id == id && it.tools_synced_at == lastSync }
@@ -79,13 +80,24 @@ internal fun McpScreen(model: AppModel, wide: Boolean) {
             selected = next.find { it.id == selected?.id }
             reload = false
         }
+        fun load() = run { publish(api.list()) }
         fun update(row: McpServer) {
             val old = rows.orEmpty()
             rows = if (old.any { it.id == row.id }) old.map { if (it.id == row.id) row else it } else old + row
             if (selected?.id == row.id || editing) selected = row
             closeEditor()
         }
-        LaunchedEffect(model.foreground) { if (model.foreground && !editing && !deleting) load() }
+        LaunchedEffect(model.foreground) {
+            if (!model.foreground || editing || deleting || busy) return@LaunchedEffect
+            if (rows == null) return@LaunchedEffect load()
+            val ticket = revision
+            try {
+                val next = api.list()
+                ensureActive()
+                if (ticket == revision && !editing && !deleting && model.mcp === api && rows != next) publish(next)
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { /* Keep the last directory on a transient read failure. */ }
+        }
         val detail = selected
         val idle = !busy && !reload
         val menu: @Composable RowScope.() -> Unit = {

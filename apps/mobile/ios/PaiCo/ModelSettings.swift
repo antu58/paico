@@ -329,7 +329,7 @@ struct ModelPicker: View {
         }
     }
 
-    private var readOnly: Bool { hosts.revalidated(context).flatMap { hosts.modelWriter?($0) } == nil }
+    private var readOnly: Bool { hosts.revalidated(context, display: true).flatMap { hosts.modelWriter?($0) } == nil }
 
     private var status: String? {
         if hosts.revalidated(context, display: true) == nil || failure == .invalidInput {

@@ -90,10 +90,19 @@ export function McpPage({client,lang,mobile,close,offlineNotice}:Props) {
   },[client]);
   useEffect(()=>{
     if (editing || deleting || failure) return;
-    const sync=()=>void load();
+    const sync=async()=>{
+      if(locked.current || !rows || document.hidden)return;
+      const id=++revision.current;
+      try {
+        const list=await client.list();
+        if(id!==revision.current)return;
+        setRows(list);
+        if(!list.some(r=>r.id===selected))select(undefined);
+      } catch { /* A foreground probe cannot replace an existing directory. */ }
+    };
     window.addEventListener("focus",sync);
     return ()=>window.removeEventListener("focus",sync);
-  },[editing,deleting,failure,selected,client]);
+  },[editing,deleting,failure,selected,client,rows]);
 
   function back() {
     if (!conflict) fail(undefined);

@@ -3,6 +3,9 @@ package com.paico.mobile
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -24,9 +27,12 @@ internal fun memorySummaryText(english: Boolean, summary: JsonObject?): String {
 @Composable
 internal fun MemorySummaryRow(english: Boolean, client: HostClient, pai: HostPai) {
     val lease = client.sync.memoryLease(pai.id, null)
+    val last = remember(client, pai, client.sync.deviceDisplay?.nodes?.get(pai.hostId)?.capabilities) { mutableStateOf<JsonObject?>(null) }
+    val summary = if (lease != null) client.extensions.memorySummary(lease) else last.value
+    SideEffect { last.value = summary }
     val value = when {
         !pai.hostOnline -> if (english) "Device offline" else "设备离线"
-        else -> memorySummaryText(english, lease?.let(client.extensions.memorySummary))
+        else -> memorySummaryText(english, summary)
     }
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("host-memory")
         .padding(horizontal = 16.dp, vertical = 8.dp),

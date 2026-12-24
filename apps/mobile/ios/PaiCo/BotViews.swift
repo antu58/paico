@@ -259,7 +259,7 @@ struct BotChat: View {
                        text: state.draftText(for: selected), hasAttachments: !drafts.isEmpty)
     }
     var canSend: Bool {
-        if let hosts = state.hosts, !hosts.canChat(bot.id) { return false }
+        if let hosts = state.hosts, !hosts.canChat(bot.id, display: true) { return false }
         guard let current, current.closed_at == nil, current.deleting_at == nil else { return false }
         return !preparing && !state.sending(selected) && !state.blocksFirstSend(selected) &&
         !drafts.contains { $0.pending || $0.attachment?.deleting == true } && composerAction == .send
@@ -1177,7 +1177,7 @@ struct BotChat: View {
     }
 
     private func submit(queue: Bool = false) {
-        guard canSend, let id = current?.id else { return }
+        guard canSend, state.hosts?.canChat(bot.id) != false, let id = current?.id else { return }
         let member = bot, text = state.draftText(for: id)
         let attachments = drafts.compactMap { $0.attachment?.id }
         guard let send = state.beginSend(bot: member, conversation: id, message: text, dispatch: false,
@@ -1857,7 +1857,7 @@ struct ApprovalCard: View {
     @State private var now = Date()
 
     private var phase: ApprovalState {
-        message.approvalState(online: state.approvalsOnline && !sessionID.isEmpty,
+        message.approvalState(online: (state.approvalsOnline || state.hosts?.deviceDisplay != nil) && !sessionID.isEmpty,
                               submitting: state.approvalRequests.contains(message.id), now: max(now, Date()))
     }
 
@@ -2839,7 +2839,7 @@ private struct SendFailureIndicator: ViewModifier {
                             await state.retrySend(send.id)
                         }
                     }
-                    .disabled(state.hosts?.canChat(send.bot.id) == false)
+                    .disabled(state.hosts?.canChat(send.bot.id, display: true) == false)
                 } message: {
                     if state.networkAvailable == false {
                         Text(p.text("网络未连接，请联网后重发。", "You’re offline. Reconnect before resending."))
@@ -3668,7 +3668,7 @@ struct MemberInformation: View {
             Button(p.text("删除", "Delete"), systemImage: "trash", role: .destructive) {
                 if let requestDeletion { requestDeletion(bot) } else { state.memberDeletionRequest = bot }
             }
-            .disabled(state.hosts != nil && state.hosts?.current?.bots[bot.id] == nil)
+            .disabled(state.hosts != nil && state.hosts?.deviceDisplay?.bots[bot.id] == nil)
             .accessibilityIdentifier("skiff-member-delete")
         } label: {
             Image(systemName: "ellipsis")

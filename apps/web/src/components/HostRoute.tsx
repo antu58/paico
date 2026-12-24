@@ -101,7 +101,7 @@ export function HostRoute({state,lang,mutate,refresh,created,canPresent,connecte
   }else if(step==="manual" || (!ended && step==="setup")){
     if(!localOnly)guide=<HostGuide {...common} extensions={sync && hostExtensions(sync)}/>;
     else if(local && here && runner!=="failed" && !retryingRunner){
-      const enabled=!state.offline && here.online && live?.nodes.includes(here)===true && here.capabilities.manage_cli && here.capabilities.configure_agents;
+      const enabled=!state.offline && here.online && sync?.deviceDisplay?.nodes.includes(here)===true && here.capabilities.manage_cli && here.capabilities.configure_agents;
       guide=<DesktopHostSetup {...common} node={local} user={state.account!.user_id} enabled={enabled}
         loginAllowed={!state.offline && here.online && here.supports_terminal && here.capabilities.manage_cli && here.capabilities.configure_agents}
         toggle={async(engine,value)=>enabled && sync?.confirmed?.nodes.includes(here)===true &&

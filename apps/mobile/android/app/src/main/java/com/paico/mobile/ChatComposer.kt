@@ -161,6 +161,7 @@ internal fun ColumnScope.ChatComposer(
     val target = Selection(conversation.botId, conversation.id)
     val input = model.composerText(target)
     fun send(interrupt: Boolean, queue: Boolean = false) {
+        if (!model.canSubmitChat(conversation.botId)) return
         onSubmit()
         model.submitComposerText(target, input, interrupt, queue)
     }
@@ -181,7 +182,7 @@ internal fun ColumnScope.ChatComposer(
     val action = composerAction(replying, input, drafts.isNotEmpty())
     val canSend = action == ComposerAction.Send && !sending && conversation.closedAt.isEmpty() && conversation.deletingAt.isEmpty() &&
         !submitting && !preparing && model.canSendAttachments(conversation.id) &&
-        model.canSubmitChat(conversation.botId)
+        (model.preview || model.hosts?.sync?.deviceDisplay?.canChat(conversation.botId) == true)
     val focusRequester = remember(target) { FocusRequester() }
     val editorInteraction = remember(target) { MutableInteractionSource() }
     val editorFocused by editorInteraction.collectIsFocusedAsState()

@@ -158,7 +158,6 @@ extension AppState {
         }
         switch signal {
         case .ready:
-            clearMemorySaveHints()
             notificationReady = true
             (canvasHost as? CoreCanvasHost)?.refresh()
             requestSync(workspace: true, transfers: true, refreshNodes: true, refreshTasks: true, refreshProfile: true, recoverStreams: true, refreshIdentity: true,
@@ -171,7 +170,6 @@ extension AppState {
         case .disconnected:
             viewGeneration = ""
             viewLeaseTask?.cancel()
-            clearMemorySaveHints()
             notificationReady = false
         case .expired:
             clearMemorySaveHints()
@@ -355,7 +353,6 @@ extension AppState {
         notificationTask?.cancel(); notificationTask = nil
         syncTask?.cancel(); syncTask = nil
         notificationReady = false
-        clearMemorySaveHints()
         pendingWorkspace = false; pendingTransfers = false; pendingNodes = false; pendingTasks = false; pendingProfile = false; pendingStreams = false; pendingIdentity = false; pendingSessions.removeAll()
     }
     func requestSync(workspace: Bool, transfers: Bool, immediate: Bool = false,

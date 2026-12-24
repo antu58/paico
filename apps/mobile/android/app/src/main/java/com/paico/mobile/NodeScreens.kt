@@ -155,9 +155,9 @@ internal fun NodeMoreMenu(
                     text = label,
                     subtitle = subtitle,
                     danger = action == NodeDetailAction.Delete,
-                    enabled = authorized && enabled,
+                    enabled = enabled,
                     modifier = Modifier.testTag(if (action == NodeDetailAction.Delete) "delete-device" else "node-action-${action.name}"),
-                    onClick = { expanded = false; onAction(action) }
+                    onClick = { if (authorized) { expanded = false; onAction(action) } }
                 )
             }
         }
@@ -390,7 +390,7 @@ internal fun ManagedCLIRow(model: AppModel, node: Node, probe: AgentProbe, login
     val legacy = model.hosts?.sync?.baseline?.nodes?.get(node.node_id)?.hasModels != true
     val current = legacy && node.default_worker_engine == engine
     val available = node.online && node.owned == true && !model.busy && !node.updating &&
-        (model.hosts == null || model.hosts?.sync?.deviceDisplay?.nodes?.get(node.node_id)?.owned == true)
+        model.displaysOwned(node)
     val enabled = available && model.authorized(node)
     val canUpdate = available && node.node_update?.compatibility != "update_required" && !probe.running
     val hasUpdate = canUpdate && probe.updatable && probe.latest_version.isNotBlank() && probe.latest_version != probe.version
@@ -454,40 +454,40 @@ internal fun ManagedCLIRow(model: AppModel, node: Node, probe: AgentProbe, login
                     if (probe.primaryAction == "toggle") {
                         val activate = agent?.enabled != true
                         LinearDropdownItem(text = if (activate) model.t("启用", "Enable") else model.t("禁用", "Disable"),
-                            enabled = enabled && node.canSetExternalAgent(engine, activate),
-                            onClick = { menu = false; model.toggleAgent(node, engine, activate) })
+                            enabled = available && node.canSetExternalAgent(engine, activate),
+                            onClick = { if (!enabled) return@LinearDropdownItem; menu = false; model.toggleAgent(node, engine, activate) })
                     }
-                    if (probe.primaryAction == "install") LinearDropdownItem(text = model.t("重装", "Reinstall"), enabled = enabled,
-                        onClick = { menu = false; model.manageCLI(node, engine, "install") })
-                    if (probe.updatable) LinearDropdownItem(text = model.t("更新 $name", "Update $name"), enabled = enabled && hasUpdate,
+                    if (probe.primaryAction == "install") LinearDropdownItem(text = model.t("重装", "Reinstall"), enabled = available,
+                        onClick = { if (!enabled) return@LinearDropdownItem; menu = false; model.manageCLI(node, engine, "install") })
+                    if (probe.updatable) LinearDropdownItem(text = model.t("更新 $name", "Update $name"), enabled = available && hasUpdate,
                         subtitle = when {
                             !node.online -> model.t("电脑上线后可更新", "Reconnect to update")
                             node.node_update?.compatibility == "update_required" -> model.t("请先更新客户端", "Update the client first")
                             hasUpdate -> model.t("可更新至 ${probe.latest_version}", "Available · ${probe.latest_version}")
                             else -> null
-                        }, onClick = { menu = false; model.manageCLI(node, engine, "update") })
+                        }, onClick = { if (!enabled) return@LinearDropdownItem; menu = false; model.manageCLI(node, engine, "update") })
 
                     if (probe.ready && agent != null && edit != null) {
-                        LinearDropdownItem(text = model.t("模型设置", "Model"), enabled = enabled, onClick = { menu = false; edit(agent) })
+                        LinearDropdownItem(text = model.t("模型设置", "Model"), enabled = available, onClick = { if (!enabled) return@LinearDropdownItem; menu = false; edit(agent) })
                     }
                     if (engine == "codex") LinearDropdownItem(text = model.t("查看重置卡", "View reset cards"),
-                        enabled = enabled && probe.ready && agent != null && node.canViewCards(agent),
-                        onClick = { menu = false; agent?.let(reset) })
+                        enabled = available && probe.ready && agent != null && node.canViewCards(agent),
+                        onClick = { if (!enabled) return@LinearDropdownItem; menu = false; agent?.let(reset) })
                     if (legacy && (current || probe.ready && agent?.enabled == true)) LinearDropdownItem(
-                        enabled = enabled, text = if (current) model.t("取消默认", "Clear default") else model.t("设为默认", "Set as default"),
-                        onClick = { menu = false; model.setDefaultWorker(node, if (current) null else engine) })
+                        enabled = available, text = if (current) model.t("取消默认", "Clear default") else model.t("设为默认", "Set as default"),
+                        onClick = { if (!enabled) return@LinearDropdownItem; menu = false; model.setDefaultWorker(node, if (current) null else engine) })
                     HorizontalDivider(Modifier.padding(vertical = 4.dp), color = linear.floatingDivider)
-                    if (probe.ready) LinearDropdownItem(text = model.t("退出登录", "Sign out"), enabled = enabled,
-                        onClick = { menu = false; model.manageCLI(node, engine, "logout") })
-                    LinearDropdownItem(text = model.t("卸载", "Uninstall"), enabled = enabled, danger = true, onClick = { menu = false; confirm = true })
+                    if (probe.ready) LinearDropdownItem(text = model.t("退出登录", "Sign out"), enabled = available,
+                        onClick = { if (!enabled) return@LinearDropdownItem; menu = false; model.manageCLI(node, engine, "logout") })
+                    LinearDropdownItem(text = model.t("卸载", "Uninstall"), enabled = available, danger = true, onClick = { if (!enabled) return@LinearDropdownItem; menu = false; confirm = true })
                 }
             }
         }
         if (probe.ready && agent?.enabled == true && edit != null) AgentQuotaLine(agent, model.display.english())
     }
-    if (confirm && enabled) Confirm(model, model.t("卸载 $name？", "Uninstall $name?"),
+    if (confirm && available) Confirm(model, model.t("卸载 $name？", "Uninstall $name?"),
         model.t("只移除托管程序，保留登录信息。", "Only the managed program will be removed. Your sign-in data will be kept."),
-        { confirm = false }, { model.manageCLI(node, engine, "uninstall") })
+        { confirm = false }, { if (enabled) model.manageCLI(node, engine, "uninstall") })
 }
 
 @Composable

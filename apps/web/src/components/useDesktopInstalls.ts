@@ -34,11 +34,8 @@ export function useToolbox(node: Node|undefined, user: string|undefined, local: 
       pending=desktop!.toolboxStatus!(user,node.node_id).catch(()=>undefined).then(rows=>{
         pending=undefined;
         if (!live) return;
-        setCheck(previous=>({
-          scope,source:start,failed:!rows,
-          rows:rows ?? (previous?.scope===scope && previous.source===start
-            ? previous.rows?.filter(row=>row.found || installing(row)) : undefined),
-        }));
+        setCheck(previous=>!rows && previous?.scope===scope && previous.source===start
+          ? previous : {scope,source:start,failed:!rows,rows});
         if (start===current.current) return rows;
       });
       return pending;

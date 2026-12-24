@@ -45,8 +45,9 @@ export type HostExtensions = {
 export function HostExtension({extensions,children=null,...context}: Context & {extensions: HostExtensions;children?:ReactElement|null}) {
   const {sync,registered} = extensions;
   const key = context.slot;
-  // Only the read-only account surface survives a lease gap.
-  const state = useSyncExternalStore(sync.observe, () => key==="account.extensions" ? sync.snapshot : sync.confirmed);
+  // Keep mounted customer views, never an operations grant, across a transport gap.
+  const state = useSyncExternalStore(sync.observe, () => key==="account.extensions" ? sync.snapshot :
+    key==="operations.panels" ? sync.confirmed : sync.deviceDisplay);
   const accept=useContext(HostAcquisition);
   const granted=state?.onboarding.extensions[permissions[key]]===true;
   const lease=useMemo(()=>({until:Infinity,used:false}),[key,accept,granted]);

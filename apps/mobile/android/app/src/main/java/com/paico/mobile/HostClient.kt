@@ -81,7 +81,7 @@ internal class HostClient(val sync: HostSync, val endpoint: Endpoint, val extens
     var waitingFor by mutableStateOf<String?>(null)
     var retryingSetup by mutableStateOf<String?>(null)
     fun preparing(id: String) = sync.baseline?.bots?.get(id)?.setupStatus?.let { it != "ready" } == true
-    fun failedSetup(id: String) = sync.current?.bots?.get(id)?.takeIf {
+    fun failedSetup(id: String) = sync.deviceDisplay?.bots?.get(id)?.takeIf {
         it.setupStatus == "failed" && retryingSetup != id
     }
     var failed by mutableStateOf(false)

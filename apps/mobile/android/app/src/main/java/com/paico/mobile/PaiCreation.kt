@@ -70,11 +70,11 @@ internal fun PaiForm(model: AppModel, guided: Boolean = false, close: () -> Unit
         } else client?.sync?.baseline?.creationDevices.orEmpty().map {
             DeviceChoice(it.id, it.label(model), it.canCreate, it.hasAgent)
         }
-    val live = model.preview || client?.sync?.current != null
+    val live = model.preview || client?.sync?.deviceDisplay != null
     val selected = devices.find { it.id == draft.device && it.available } ?: devices.firstOrNull { it.available }
     var warning by remember { mutableStateOf(false) }
     val valid = validPaiName(draft.name) && draft.purpose.isNotBlank() && selected != null &&
-        (model.preview || client?.sync?.current?.nodes?.get(selected.id)?.canCreate == true)
+        (model.preview || client?.sync?.deviceDisplay?.nodes?.get(selected.id)?.canCreate == true)
     FormDialog(model, model.t("新建派派", "New Pai"), close, valid,
         saveLabel = model.t("创建", "Create"), save = { model.createMember(requireNotNull(selected).id, guided) },
         allowDismissWhileSaving = guided) {
@@ -144,8 +144,8 @@ internal fun PaiSetup(model: AppModel, client: HostClient, id: String) {
                     message.any { it.isLowerCase() || it.code > 127 } } ?:
                     model.t("请检查设备和智能体是否可用，然后重试。", "Check the device and agent, then try again.")
             }, Modifier.widthIn(max = 420.dp), textAlign = TextAlign.Center, color = linear.secondary)
-            LinearSecondaryButton({ model.retrySetup(pai.id) }, enabled = !model.busy &&
-                client.sync.current?.nodes?.get(pai.hostId)?.canCreate == true) {
+            LinearSecondaryButton({ if (client.sync.current?.bots?.get(id) == pai) model.retrySetup(pai.id) }, enabled = !model.busy &&
+                client.sync.deviceDisplay?.nodes?.get(pai.hostId)?.canCreate == true) {
                 Text(model.t("重试初始化", "Retry setup"))
             }
             LinearTextButton({ confirm = true }, enabled = !model.busy,
@@ -155,7 +155,7 @@ internal fun PaiSetup(model: AppModel, client: HostClient, id: String) {
             if (confirm) DeleteMemberDialog(model, member, close = { confirm = false }, deleted = { confirm = false })
         } else {
             CircularProgressIndicator(Modifier.size(26.dp), strokeWidth = 2.dp)
-            Text(if (client.sync.current?.bots?.get(id) == null) model.t("正在确认配置状态…", "Checking setup…")
+            Text(if (client.sync.deviceDisplay?.bots?.get(id) == null) model.t("正在确认配置状态…", "Checking setup…")
                 else model.t("正在配置派派…", "Setting up your Pai…"), textAlign = TextAlign.Center, color = linear.secondary)
         }
     }

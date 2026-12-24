@@ -58,7 +58,7 @@ export function NodeView(props:Omit<React.ComponentProps<typeof DeviceDetail>,"d
     {mobile && <DetailHeader title={title} openList={openList} notificationEntry={notificationEntry}/>}
     <div className="detail-scroll node-detail-scroll"><div className="detail-inner">
       {/* A targeted SSE refresh suspends commands (including portalled menus), not the controls' appearance. */}
-      <div className="node-detail-main" inert={pending && !api.hosts?.live}
+      <div className="node-detail-main" onSubmitCapture={pending ? e=>{e.preventDefault();e.stopPropagation();} : undefined}
         onClickCapture={pending ? e=>{e.preventDefault();e.stopPropagation();} : undefined}>
         {physical ? <DeviceDetail key={JSON.stringify([state.account?.user_id,node.node_id,node.created_at,authGeneration()])}
           {...props} node={node} device={physical} pending={!managed} interrupted={!!connection}/> :
@@ -95,7 +95,7 @@ function DeviceDetail({
 }) {
   const {show} = useToast();
   const connected=!!useDeviceDisplay();
-  const unavailable = pending && !api.hosts?.live;
+  const unavailable = pending && !connected;
   const [probeOpen,setProbeOpen]=useState(false);
   const [runnerState,setRunnerState]=useState<RunnerState>();
   const [busy, setBusy] = useState(false);
@@ -223,7 +223,7 @@ function DeviceDetail({
                     toggle={enabled=>mutate({type:"node.agent.enable",node_id:node.node_id,engine:row.engine,enabled})}
                     menu={close=>a&&<>
                       {row.available&&<button onClick={()=>{close();setAgentDraft(a);}}>{t("模型设置","Model")}</button>}
-                      {a.kind==="codex"&&<button disabled={pending||resetDisabled} onClick={()=>{close();setResetId(target);}}>{t("查看重置卡","View reset cards")}</button>}
+                      {a.kind==="codex"&&<button disabled={unavailable||resetDisabled} onClick={()=>{close();setResetId(target);}}>{t("查看重置卡","View reset cards")}</button>}
                       {!modelDefaults&&(current||a.enabled&&row.available)&&<button disabled={state.offline} onClick={()=>{close();void mutate({type:"node.default-worker",node_id:node.node_id,engine:current?null:a.kind});}}>{current?t("取消默认","Clear default"):t("设为默认","Set as default")}</button>}
                     </>}>
                     {a?.enabled&&<>{(a.model||current)&&<small className="muted">{[a.model,a.thinking&&thinkingLabel(a.thinking,lang),current&&t("默认执行","Default")].filter(Boolean).join(" · ")}</small>}<AgentQuotaLine agent={withQuota(a)} lang={lang}/></>}
@@ -238,26 +238,26 @@ function DeviceDetail({
                 {!detailCLIs.length && !visibleAgents.length && <p className="section-empty">{canAdd?t("暂无智能体，点击右上角 + 添加","No agents. Select + at the top right to add one."):t("暂无智能体","No agents")}</p>}
               </Section>}
               {!!node.tools?.length && ["server","desktop"].includes(deviceType(node)) &&
-                <DeviceToolsSection key={`${state.account?.user_id}:${node.node_id}`} client={api} node={node} lang={lang} offline={!connected||state.offline} pending={unavailable}/>}
+                <DeviceToolsSection key={`${state.account?.user_id}:${node.node_id}`} client={api} node={node} lang={lang} offline={!connected||state.offline} pending={unavailable} paused={pending}/>}
           {canAdd && probeOpen && (desktopAgents ?
             <Modal title={manageLabel} close={()=>setProbeOpen(false)} closeLabel={t("关闭","Close")} className="manage-agents-modal">
               {!node.online || state.offline ? <p role="status">{t("设备离线，连接后可启用智能体。","Reconnect the device to enable agents.")}</p> :
                 installs.waiting ? null : !installs.candidates || installs.failed ? <p role="status">{t("暂时无法获取智能体状态","Agent status is unavailable")}</p> :
                 !installs.candidates.length ? <p role="status">{t("暂无可启用的智能体","No agents to enable")}</p> :
                 <div className="manage-agent-list">{installs.candidates.map(row=>
-                  <ManagedCLI key={row.engine} row={row} name={agentLabel(row.engine)} node={node} lang={lang} disabled={pending||update.active}
+                  <ManagedCLI key={row.engine} row={row} name={agentLabel(row.engine)} node={node} lang={lang} disabled={unavailable||update.active}
                     signIn={signIn}
                     toggle={enabled=>mutate({type:"node.agent.enable",node_id:node.node_id,engine:row.engine,enabled})}
                     install={row.found?undefined:candidate=>{setProbeOpen(false);void installs.install(candidate);}}/>
                 )}</div>}
             </Modal> :
-            <ProbeAgentsDialog signIn={signIn} node={node} lang={lang} readOnly={pending||state.offline} device={device} local={writable} close={()=>setProbeOpen(false)}
+            <ProbeAgentsDialog signIn={signIn} node={node} lang={lang} readOnly={unavailable||state.offline} device={device} local={writable} close={()=>setProbeOpen(false)}
               scan={()=>api.probeNodeAgents(node.node_id)}
               save={(engine,enabled)=>mutate({type:"node.agent.enable",node_id:node.node_id,engine,enabled})}/>)}
           {dialog}
           {manageable && agentDraft && (
             <AgentConfigDialog
-              key={agentDraft.agent_id} pending={pending}
+              key={agentDraft.agent_id} pending={unavailable}
               agent={agentDraft}
               lang={lang}
               close={() => setAgentDraft(null)}
@@ -278,7 +278,7 @@ function DeviceDetail({
                   {t("取消", "Cancel")}
                 </button>
                 <button
-                  className="danger" disabled={pending}
+                  className="danger" disabled={unavailable}
                   onClick={async () => {
                     if (
                       await mutate({
@@ -334,8 +334,9 @@ function DeviceActions({mutate, ...props}: ActionProps) {
             {t("取消","Cancel")}
           </button>
           <button
-            className="danger" disabled={props.pending}
+            className="danger" disabled={props.pending && !api.hosts?.deviceDisplay}
             onClick={async () => {
+              if (props.pending) return;
               if (
                 await mutate({
                   type: "node.delete",
@@ -382,7 +383,7 @@ function RenameDeviceDialog({node,lang,close,save,pending}:{
     {error&&<p className="danger-text small" role="alert">{error}</p>}
     <DialogActions>
       <button className="secondary ghost" type="button" disabled={saving} onClick={close}>{t("取消","Cancel")}</button>
-      <button className="primary" disabled={pending||saving}>{t("保存","Save")}</button>
+      <button className="primary" disabled={pending&&!api.hosts?.deviceDisplay||saving}>{t("保存","Save")}</button>
     </DialogActions>
   </Modal>;
 }

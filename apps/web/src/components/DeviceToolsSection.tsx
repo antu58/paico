@@ -14,8 +14,8 @@ import {Section} from "./ui";
 import "./device-tools.css";
 
 const signedIn = (tool:DeviceTool) => tool.installed===true && tool.logged_in===true && tool.status==="logged_in";
-type Props = {client: DeviceToolsApi & {mode:"preview" | "remote"}; node:Pick<Node,"node_id"|"online"|"tools">; lang:Lang; offline?:boolean; pending?:boolean; resume?:boolean};
-export function DeviceToolsSection({client,node,lang,offline,pending,resume}:Props) {
+type Props = {client: DeviceToolsApi & {mode:"preview" | "remote"}; node:Pick<Node,"node_id"|"online"|"tools">; lang:Lang; offline?:boolean; pending?:boolean; resume?:boolean; paused?:boolean};
+export function DeviceToolsSection({client,node,lang,offline,pending,resume,paused}:Props) {
   const t = (zh:string,en:string) => lang==="zh" ? zh : en;
   function failure(error:unknown, fallback:string) {
     if (!(error instanceof RemoteRequestError)) return fallback;
@@ -43,7 +43,7 @@ export function DeviceToolsSection({client,node,lang,offline,pending,resume}:Pro
   const anchor=useRef<HTMLButtonElement>(null);
   const id = node.node_id;
   const available = node.online && !offline;
-  const canQuery = available && (!resume || !pending);
+  const canQuery = available && !paused && (!resume || !pending);
   const online = useRef(canQuery);
   const {show} = useToast();
   const [progress,setProgress] = useState<"fetching"|"confirming"|"reconnecting">("fetching");
@@ -87,18 +87,20 @@ export function DeviceToolsSection({client,node,lang,offline,pending,resume}:Pro
   // A new device can be visible before the first tool snapshot.
   // Fetch once for that gap only; later changes come through node.updated.
   useEffect(()=>{
-    if (!available || node.tools?.length !== 0) return;
+    if (!canQuery || node.tools?.length !== 0) return;
     const control = new AbortController();
     const base=current.current;
     void client.listDeviceTools(id,control.signal).then(value=>{
       if (!control.signal.aborted && value.node_id===id && current.current===base) setResult({base,tools:value.tools});
     }).catch(()=>{});
     return ()=>control.abort();
-  },[id,client,available,node.tools?.length]);
+  },[id,client,canQuery,node.tools?.length]);
 
   useLayoutEffect(()=>{
     const changed = online.current!==canQuery;
     online.current = canQuery;
+    if (!available && active.current) { setCode(""); setProgress("reconnecting"); }
+    else if (canQuery && active.current) setProgress(p=>p==="reconnecting"?"confirming":p);
     if (active.current && dialog && tools?.some(tool=>tool.id===dialog.id && signedIn(tool))) succeed(dialog.name);
     else if (changed) {
       if (active.current) active.current.resume?.();
@@ -120,6 +122,7 @@ export function DeviceToolsSection({client,node,lang,offline,pending,resume}:Pro
   },[client,id,!!recover]);
 
   function open(tool:DeviceTool, restored?:ToolLogin) {
+    if(paused)return;
     close();
     setDialog(tool);
     if (tool.logged_in) return;
@@ -144,8 +147,6 @@ export function DeviceToolsSection({client,node,lang,offline,pending,resume}:Pro
         } else fail(false,error);
       }
     },()=>{
-      setCode("");
-      setProgress(!online.current?"reconnecting":attempt.session?"confirming":"fetching");
       return online.current && !!attempt.session;
     });
     attempt.resume=resume;
@@ -185,6 +186,7 @@ export function DeviceToolsSection({client,node,lang,offline,pending,resume}:Pro
     },error=>fail(false,error));
   }
   async function logout(tool:DeviceTool) {
+    if(paused)return;
     const base=current.current;
     setBusy(true); setError("");
     try {
@@ -195,6 +197,7 @@ export function DeviceToolsSection({client,node,lang,offline,pending,resume}:Pro
     } catch (error) { setError(failure(error,t("断开失败，请重试。","Could not disconnect. Try again."))); setBusy(false); }
   }
   async function manage(tool:DeviceTool,action:"install"|"uninstall") {
+    if(paused)return;
     const base=current.current;
     setBusy(true); setError("");
     try {

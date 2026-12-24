@@ -285,7 +285,7 @@ extension AppState {
 
 extension AppState {
     func hostModelWriter(_ context: ModelContext) -> ModelWriter? {
-        guard let hosts, let current = hosts.current, let node = current.nodes[context.nodeID],
+        guard let hosts, let current = hosts.deviceDisplay, let node = current.nodes[context.nodeID],
               node.online, node.owned == true, node.host_attached else { return nil }
         switch context.target {
         case .pai(let id):

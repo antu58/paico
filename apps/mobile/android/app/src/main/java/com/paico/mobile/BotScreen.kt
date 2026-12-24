@@ -1166,7 +1166,7 @@ private fun SendFailureIndicator(model: AppModel, turn: LocalSend) {
             TextButton({ confirming = false }, Modifier.testTag("local-cancel")) { Text(model.t("取消", "Cancel")) }
         },
         confirmButton = {
-            TextButton({ confirming = false; model.retrySend(turn.key) }, Modifier.testTag("local-retry"), enabled = model.canSubmitChat(turn.target.bot)) {
+            TextButton({ confirming = false; model.retrySend(turn.key) }, Modifier.testTag("local-retry"), enabled = model.preview || model.hosts?.sync?.deviceDisplay?.canChat(turn.target.bot) == true) {
                 Text(model.t("重新发送", "Resend"))
             }
         }
@@ -1352,7 +1352,7 @@ private fun ApprovalCard(model: AppModel, sessionId: String, message: Message, c
         now = Instant.now()
         model.refreshApproval(sessionId, message)
     }
-    val phase = message.approvalState(model.approvalsOnline && sessionId.isNotBlank(),
+    val phase = message.approvalState((model.approvalsOnline || model.hosts?.sync?.deviceDisplay != null) && sessionId.isNotBlank(),
         message.id in model.approvalRequests, maxOf(now, Instant.now()))
     val operation = when (card.operation) {
         "command" -> model.t("执行命令", "Run command")
@@ -1617,7 +1617,7 @@ private fun WorkerDecisionCard(model: AppModel, sessionId: String, message: Mess
 private fun ConversationExecutionCard(model: AppModel, sessionId: String, message: Message, route: ExecutionRoute, active: Boolean, status: String?) {
     var nodeId by remember(route) { mutableStateOf(route.node_id.orEmpty()) }
     var path by remember(route) { mutableStateOf("") }
-    val snapshot = model.hosts?.sync?.current
+    val snapshot = model.hosts?.sync?.deviceDisplay
     fun available(id: String) = model.preview || snapshot?.nodes?.get(id)?.canWork == true
     val nodes = route.options.orEmpty().filter { it.online && available(it.id) }.map { option ->
         option.id to (model.nodeDisplayName(option.id, option.name).orEmpty() + if (option.recommended) model.t("（推荐）", " (recommended)") else "")

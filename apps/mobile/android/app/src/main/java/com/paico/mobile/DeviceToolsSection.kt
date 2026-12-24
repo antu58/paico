@@ -26,7 +26,8 @@ internal fun DeviceToolsSection(model: AppModel, node: Node) {
     val controller = model.deviceTools
     val online = model.deviceToolsOnline(node)
     LaunchedEffect(presentation, online) { controller.reconcile() }
-    val enabled = online && !controller.disconnecting
+    val displayed = online || node.online && model.displaysOwned(node)
+    val enabled = displayed && !controller.disconnecting
     val addLabel = model.t("添加第三方工具", "Add third-party tool")
     val candidates = node.tools.filter { it.manageable && !it.added }
     val added = node.tools.filter { it.added }
@@ -75,7 +76,7 @@ internal fun DeviceToolsSection(model: AppModel, node: Node) {
                             maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
                 }
-                if (model.deviceToolsOnline(node) && (tool.canDisconnect || tool.canSignIn)) {
+                if (displayed && (tool.canDisconnect || tool.canSignIn)) {
                     LinearSecondaryButton(style = if (tool.canDisconnect) SecondaryStyle.Ghost else SecondaryStyle.Subtle,
                         onClick = { controller.begin(presentation, tool) },
                         modifier = Modifier.testTag(if (tool.canDisconnect) "device-tool-disconnect" else "device-tool-sign-in")) {
@@ -85,7 +86,7 @@ internal fun DeviceToolsSection(model: AppModel, node: Node) {
                 if (tool.status == "install_failed") TextButton({ controller.manage(presentation, tool, true) }, enabled = enabled) {
                     Text(model.t("重试", "Retry"))
                 }
-                if (model.deviceToolsOnline(node) && tool.manageable && tool.status != "installing") Box {
+                if (displayed && tool.manageable && tool.status != "installing") Box {
                     var open by remember(presentation, tool.id) { mutableStateOf(false) }
                     LinearIconAction("⋯", model.t("更多", "More"), onClick = { open = true }, enabled = enabled,
                         modifier = Modifier.testTag("device-tool-more"))

@@ -35,13 +35,13 @@ export function useClientUpdate(node:Node, offline:boolean, lang:"zh"|"en", onUp
   const stage=online?reported:undefined;
   const active=!!stage&&["checking","downloading","verifying","draining","installing"].includes(stage);
   const managing=node.agent_probes?.some(p=>p.managed&&p.progress&&!p.progress.error);
-  const blocked=pending||!online||!supported||active||sending||managing;
+  const blocked=!online||!supported||active||sending||managing;
   const manual=t("此设备不支持远程更新，请在电脑上手动更新。","Remote updates are unavailable. Update manually on the computer.");
   const unavailable=t("设备连接已断开，请重新连接。","Device disconnected. Reconnect and try again.");
   const status=(stage&&stages[stage]?.[lang==="zh"?0:1])||
     (update?.compatibility==="update_required"?t("客户端版本过低，更新后才能接收新任务。","Update the client to receive new tasks."):"");
   async function submit() {
-    if(blocked||busy.current||!visible)return;
+    if(pending||blocked||busy.current||!visible)return;
     if(api.mode==="remote"&&identity.current!==authIdentity()){setOpen(false);return;}
     busy.current=true;
     setSending(true);

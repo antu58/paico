@@ -11680,7 +11680,7 @@ final class MemorySaveHintTests: XCTestCase {
         app.clearMemorySaveHints()
     }
 
-    @MainActor func testMemorySaveClearedOnSSEReconnectDisconnectExpireAndSignOut() async throws {
+    @MainActor func testMemorySaveSurvivesSSEReconnectUntilExpireOrSignOut() async throws {
         let storage = SkiffStorage(mode: .isolatedFresh)
         let prefs = Preferences(defaults: storage.defaults)
         let store = MemoryStore()
@@ -11736,27 +11736,25 @@ final class MemorySaveHintTests: XCTestCase {
         defer { sub.cancel() }
 
         await app.restore()
-        for _ in 0..<80 where !observedClearedAfterSaving {
+        for _ in 0..<80 where !observedSaving || app.notificationReady {
             try await Task.sleep(for: .milliseconds(25))
         }
         XCTAssertTrue(observedSaving, "SSE stream should populate transient saving hint")
-        XCTAssertTrue(observedClearedAfterSaving, "SSE disconnect should clear transient saving hint")
+        XCTAssertFalse(observedClearedAfterSaving)
 
-        // Explicit .ready signal clears any prior transient hint
         await app.receiveWorkspaceEvent(try makeEvent(id: "5002", resourceID: "session-ready", payload: [
             "bot_id": "bot-1", "session_id": "session-ready", "status": "saving", "changed": false
         ]))
         XCTAssertEqual(app.memorySaveHint(for: "session-ready"), .saving)
         await app.handleNotificationSignal(.ready, session: session)
-        XCTAssertNil(app.memorySaveHint(for: "session-ready"))
+        XCTAssertEqual(app.memorySaveHint(for: "session-ready"), .saving)
 
-        // Explicit .disconnected signal clears any prior transient hint
         await app.receiveWorkspaceEvent(try makeEvent(id: "5003", resourceID: "session-disc", payload: [
             "bot_id": "bot-1", "session_id": "session-disc", "status": "saving", "changed": false
         ]))
         XCTAssertEqual(app.memorySaveHint(for: "session-disc"), .saving)
         await app.handleNotificationSignal(.disconnected, session: session)
-        XCTAssertNil(app.memorySaveHint(for: "session-disc"))
+        XCTAssertEqual(app.memorySaveHint(for: "session-disc"), .saving)
 
         // Explicit .expired signal clears hints and signs out
         await app.receiveWorkspaceEvent(try makeEvent(id: "5004", resourceID: "session-exp", payload: [

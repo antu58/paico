@@ -7,8 +7,7 @@ struct DeviceStorage: View {
 
     // A node update suspends actions until refresh, but keeps its confirmed display snapshot.
     static func canDisplay(_ node: Node, hosts: HostWorkspace, userID: String?) -> Bool {
-        guard let owner = hosts.account, owner.userID == userID, hosts.current != nil,
-              let host = hosts.baseline?.nodes[node.id] else { return false }
+        guard let owner = hosts.account, owner.userID == userID, let host = hosts.deviceDisplay?.nodes[node.id] else { return false }
         return host.owned == true && host.online && host.device_type == node.type
     }
 

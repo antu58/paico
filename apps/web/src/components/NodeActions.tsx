@@ -532,8 +532,8 @@ export function NodeActions({
   const [uploading, setUploading] = useState(false);
   const allowed = node.owned !== false;
   useLayoutEffect(()=>{
-    if (!allowed || pending) { setMenuOpen(false); setSession(null); }
-  },[allowed,pending]);
+    if (!allowed) { setMenuOpen(false); setSession(null); }
+  },[allowed]);
   const online = allowed && node.type!=="cloud" && node.online;
   const canSend = online && node.supports_file_transfer && !(quick && node.local);
   const canTerminal = online && node.supports_terminal;
@@ -546,8 +546,9 @@ export function NodeActions({
     closeMenu();sessionOpened.current=true;setSession(value);
   }
   const menu=(hasCapabilities||canDelete)?<>
-    <button type="button" ref={anchor} disabled={pending && (quick || !api.hosts?.live)} className={quick?"icon-button node-quick":"icon-button node-more"} aria-label={quick?nodeDisplayName(node,lang)+" · "+t("更多","More"):t("设备更多操作","More device actions")} title={t("更多","More")} aria-expanded={menuOpen} aria-haspopup="true" onClick={event=>{event.stopPropagation();setMenuOpen(v=>!v);}}><Ellipsis size={18}/>{updateAvailable&&<span className="update-dot" title={t("有更新","Update available")}/>}</button>
+    <button type="button" ref={anchor} disabled={pending && !api.hosts?.deviceDisplay} className={quick?"icon-button node-quick":"icon-button node-more"} aria-label={quick?nodeDisplayName(node,lang)+" · "+t("更多","More"):t("设备更多操作","More device actions")} title={t("更多","More")} aria-expanded={menuOpen} aria-haspopup="true" onClick={event=>{event.stopPropagation();if(!pending)setMenuOpen(v=>!v);}}><Ellipsis size={18}/>{updateAvailable&&<span className="update-dot" title={t("有更新","Update available")}/>}</button>
     {menuOpen&&<Popover anchor={anchor} label={t("设备操作","Device actions")} close={closeMenu} className="agent-menu node-menu" placement="below">
+      <div style={{display:"contents"}} onClickCapture={pending ? e=>{e.preventDefault();e.stopPropagation();} : undefined}>
       {onUpdate&&<><button type="button" onClick={()=>{closeMenu();anchor.current?.focus();onUpdate();}}><ArrowDownCircle size={16}/>{t("客户端更新","Client update")}</button><div className="node-menu-divider"/></>}
       {canSend&&<button type="button" disabled={uploading} onClick={()=>{closeMenu();anchor.current?.focus();picker.current?.click();}}><FileUp size={16}/>{quick?t("发文件","Send file"):t("发送文件","Send file")}</button>}
       {canTerminal&&<button type="button" onClick={()=>openSession("terminal")}><TerminalSquare size={16}/>{quick?t("打开 SSH","Open SSH"):t("开启终端","Open terminal")}</button>}
@@ -555,6 +556,7 @@ export function NodeActions({
       {quick&&(canSend||canTerminal)&&(canRename||canDelete)&&<div className="node-menu-divider"/>}
       {canRename&&<button type="button" onClick={()=>{closeMenu();anchor.current?.focus();onRename?.();}}><Pencil size={16}/>{quick?t("重命名","Rename"):t("修改设备名称","Rename device")}</button>}
       {canDelete&&<>{!quick&&hasCapabilities&&<div className="node-menu-divider"/>}<button type="button" disabled={protectedNode} className="danger device-delete" onClick={()=>{closeMenu();anchor.current?.focus();onDelete?.();}}><Trash2 size={16}/>{quick?t("移除设备","Remove device"):t("删除设备","Delete device")}</button></>}
+      </div>
     </Popover>}
   </>:null;
   return (

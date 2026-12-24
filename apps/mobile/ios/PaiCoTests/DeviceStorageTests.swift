@@ -51,7 +51,10 @@ import XCTest
         try await hosts.refresh { _ in MockProtocol.json(HostExample.page()) }
         XCTAssertTrue(visible())
         hosts.disconnect()
-        XCTAssertFalse(visible())
+        XCTAssertTrue(visible())
+        XCTAssertNil(hosts.current)
+        _ = hosts.receive(.ready, from: owner)
+        XCTAssertTrue(visible())
         hosts.reset(nil)
         XCTAssertFalse(visible())
     }

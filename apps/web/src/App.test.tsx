@@ -4829,7 +4829,8 @@ it("enables remote approvals only after SSE ready and invalidates a stale stream
       operation:"command",expires_at:new Date(Date.now()+60_000).toISOString()}}];
   state.sessions=[session];
   const streams:{ready:()=>void;disconnect:()=>void}[]=[];
-  bridge.apiOverride={...api,mode:"remote",load:async()=>state,sync:async()=>state,
+  const mutate=vi.fn(async()=>state);
+  bridge.apiOverride={...api,mutate,mode:"remote",load:async()=>state,sync:async()=>state,
     subscribe:async(_user,_signal,_change,disconnect,ready)=>{streams.push({ready:ready!,disconnect:disconnect!})}};
   vi.spyOn(document,"hidden","get").mockReturnValue(false);
   await render();
@@ -4838,15 +4839,23 @@ it("enables remote approvals only after SSE ready and invalidates a stale stream
   const first=streams.at(-1)!;
   await act(async()=>first.ready());
   expect(disabled()).toBe(false);
+  const button=host.querySelector<HTMLButtonElement>(".agent-approval button")!;
+  const blocked=async()=>{
+    expect(disabled()).toBe(false);
+    expect(button.isConnected).toBe(true);
+    mutate.mockClear();
+    await click(button);
+    expect(mutate).not.toHaveBeenCalled();
+  };
   await act(async()=>first.disconnect());
-  expect(disabled()).toBe(true);
+  await blocked();
   await act(async()=>first.ready());
   expect(disabled()).toBe(false);
   await act(async()=>{window.dispatchEvent(new Event("offline"))});
-  expect(disabled()).toBe(true);
+  await blocked();
   await act(async()=>{window.dispatchEvent(new Event("online"))});
   await act(async()=>first.ready());
-  expect(disabled()).toBe(true);
+  await blocked();
   await act(async()=>streams.at(-1)!.ready());
   expect(disabled()).toBe(false);
 });
@@ -4986,20 +4995,16 @@ describe("memory save status hint", () => {
     });
     expect(hint()).toBeNull();
 
-    // SSE reconnect (ready) and disconnect both clear stale state
+    // A lease change is not a terminal memory event.
     await act(async () => {
       emit(memoryEvent(state.account!.user_id, "session-alpha", { status: "saving", changed: false }));
     });
-    expect(hint()).not.toBeNull();
+    const saving=hint();
+    expect(saving).not.toBeNull();
     await act(async () => { disconnect(); });
-    expect(hint()).toBeNull();
-
-    await act(async () => {
-      emit(memoryEvent(state.account!.user_id, "session-alpha", { status: "saving", changed: false }));
-    });
-    expect(hint()).not.toBeNull();
+    expect(hint()).toBe(saving);
     await act(async () => { emit(undefined); });
-    expect(hint()).toBeNull();
+    expect(hint()).toBe(saving);
 
     vi.useRealTimers();
   });
@@ -5321,8 +5326,10 @@ describe("unused chat drafts",()=>{
    expect(host.querySelector(".pai-setup [role=alert]")?.textContent).toContain(pai.setup_error);
    await click(host.querySelector(".pai-setup .text-button")!);
    expect(document.querySelector(".member-delete-modal .danger:disabled")).toBeTruthy();
+   const modal=document.querySelector(".member-delete-modal");
    act(()=>hosts.connection(false));
-   progress();
+   expect(document.querySelector(".member-delete-modal")).toBe(modal);
+   expect(host.querySelector(".pai-setup [role=alert]")).toBeTruthy();
    act(()=>hosts.connection(true));
    publish();
    progress();
@@ -5828,7 +5835,11 @@ it.each([[390,true],[390,false],[1440,true],[1440,false]] as const)("mounts one 
   act(()=>sync.begin().publish(snapshot));
   expect(banner()).toHaveLength(0);
   act(()=>sync.begin().publish(granted));
+  const mounted=banner()[0];
   act(()=>sync.connection(false));
+  expect(banner()[0]).toBe(mounted);
+  expect(mounted.disabled).toBe(false);
+  act(()=>sync.reset());
   expect(banner()).toHaveLength(0);
 });
 

@@ -1345,7 +1345,6 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         notificationJob?.cancel(); notificationJob = null
         refreshJob?.cancel(); refreshJob = null
         notificationConnected = false
-        clearMemorySaveHints()
     }
     private fun startRealtime() {
         if (!signedIn) return
@@ -1393,7 +1392,6 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                             canvasFor(viewedConversation)?.invalidate()
                             hosts?.let(::saveDismissal)
                         }
-                        if (!connected || !notificationConnected) clearMemorySaveHints()
                         notificationConnected = connected
                         renewView()
                     }
@@ -1410,7 +1408,6 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                             return@subscribe
                         }
                         if (event?.type == "cloud_storage.updated" || event?.type == "token_usage.updated") return@subscribe
-                        if (event == null) clearMemorySaveHints()
                         if (event?.type != MEMORY_SAVE_EVENT_TYPE) event?.let(::receiveNotification)
                         event?.let(::receiveRuntimeActivity)
                         when {

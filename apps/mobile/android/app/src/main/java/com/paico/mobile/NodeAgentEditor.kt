@@ -17,8 +17,8 @@ internal fun NodeAgentEditor(model: AppModel, node: Node, initial: NodeAgent, cl
     var thinking by remember(catalog, initial.id) { mutableStateOf(effectiveThinking(catalog, modelName, initial.thinking)) }
     FormDialog(
         model, model.t("模型设置", "Model"), close,
-        model.authorized(node) && validAgentSelection(catalog, modelName, thinking),
-        save = { model.configureAgent(node, initial, modelName, thinking) }
+        model.displaysOwned(node) && validAgentSelection(catalog, modelName, thinking),
+        save = { if (model.authorized(node)) model.configureAgent(node, initial, modelName, thinking) }
     ) {
         if (catalog == null || catalog.ids.isEmpty()) {
             LinearTextButton(onClick = { model.refresh() }, enabled = !model.busy) {

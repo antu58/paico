@@ -407,16 +407,17 @@ struct HostPage: Decodable {
     private var pendingTargets: [String: UUID] = [:]
     private var nodeGeneration: [String: UUID] = [:]
     func lease(_ id: String) -> UUID { nodeGeneration[id] ?? generation }
-    // Presentation only. A targeted refresh suspends actions, not the button appearance.
-    var deviceDisplay: HostSnapshot? { connection != nil && !forceDomains ? baseline : nil }
+    // Transport invalidation retires grants, not this login's last confirmed presentation.
+    private var presented = false
+    var deviceDisplay: HostSnapshot? { presented ? baseline : nil }
     var current: HostSnapshot? {
-        guard var page = deviceDisplay else { return nil }
+        guard connection != nil, !forceDomains, var page = baseline else { return nil }
         for key in pendingTargets.keys { page.exclude(key) }
         return page
     }
 
     func setupFailure(_ id: String) -> HostPai? {
-        guard submission == nil, let pai = current?.bots[id], pai.setup_status == "failed" else { return nil }
+        guard submission == nil, let pai = deviceDisplay?.bots[id], pai.setup_status == "failed" else { return nil }
         return pai
     }
 
@@ -425,6 +426,8 @@ struct HostPage: Decodable {
         abandonedSubmission = nil
         pendingPai = nil
         cancelAcquisition()
+        presented = false
+        updateEntries(nil)
         baseline = nil
         paiPresence = [:]
         cursor = nil
@@ -510,7 +513,6 @@ struct HostPage: Decodable {
     }
 
     func disconnect() {
-        updateEntries(nil)
         connection = nil
         pending = false
         invalidate()
@@ -634,6 +636,7 @@ struct HostPage: Decodable {
                     try validate(data, page, since == nil)
                     // A disconnected read may replace baseline but cannot confirm presence.
                     if connection != nil {
+                        presented = true
                         let presence = next.bots.mapValues(PaiPresence.init)
                         if paiPresence != presence { paiPresence = presence }
                     } else {
@@ -702,7 +705,7 @@ struct HostPage: Decodable {
     func view(_ slot: HostSlot, nodeID: String? = nil) -> AnyView? {
         let display = slot == .accountExtensions || (slot == .nodeDetail && nodeID.flatMap { workspace.baseline?.nodes[$0]?.managed_models } == true)
         guard let build = registered[slot], let account = workspace.account,
-              let page = display ? workspace.baseline : workspace.current,
+              let page = display ? workspace.baseline : workspace.deviceDisplay,
               page.onboarding.extensions?.permits(slot) == true else { return nil }
         let node = nodeID.flatMap { page.nodes[$0] }
         if slot == .nodeDetail {
@@ -727,9 +730,9 @@ extension HostWorkspace {
         let generation: UUID
     }
 
-    func canChat(_ id: String) -> Bool {
+    func canChat(_ id: String, display: Bool = false) -> Bool {
         // The current grant controls submission. Core decides whether the host can accept it.
-        guard let current, let bot = current.bots[id], !bot.needsSetup else { return false }
+        guard let current = display ? deviceDisplay : current, let bot = current.bots[id], !bot.needsSetup else { return false }
         return current.nodes[bot.host_node_id]?.capabilities?.chat == true
     }
 

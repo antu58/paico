@@ -289,7 +289,7 @@ internal fun DeleteMemberDialog(model: AppModel, member: Bot, close: () -> Unit,
     val completion = model.completionFor(submitted)
     val english = model.display.english()
     val phrase = memberDeletionPhrase(member.name, english)
-    val allowed = model.preview || model.hosts?.sync?.current?.bots?.get(member.id)?.name == member.name
+    val allowed = model.preview || model.hosts?.sync?.deviceDisplay?.bots?.get(member.id)?.name == member.name
     val deleting = submitted != null
     val phase = memberDeletionPhase(deleting, succeeded, failure != null)
     LaunchedEffect(submitted, completion) {

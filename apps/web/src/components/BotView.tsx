@@ -1,5 +1,6 @@
 import { PaiStatus } from "./PaiPresence";
 import {PaiAvatarDialog} from "./PaiAvatarDialog";
+import {api} from "../api";
 import {canSubmitChat} from "../api/hostMode";
 import {HostIssue,HostProfile} from "./HostProfile";
 import {useHostValue} from "./HostDevices";
@@ -172,7 +173,7 @@ export function ExecutionQuestion({route,disabled,openNode,submit,cancel,lang="z
   const [custom,setCustom]=useState("");const [path,setPath]=useState("");const [busy,setBusy]=useState(false);
   const options=route.options||[];
   const node=route.status==="ready"?route.node_id:selected.find(id=>options.some(n=>n.id===id&&n.online))||route.node_id;
-  const folderHost=useHostValue(s=>s?.nodes.find(n=>n.node_id===node && n.online && n.capabilities.working_folders));
+  const folderHost=useHostValue(()=>api.hosts?.deviceDisplay?.nodes.find(n=>n.node_id===node && n.online && n.capabilities.working_folders));
   useEffect(()=>setPath(""),[node]);
   useEffect(()=>{setSelected(route.status==="ready"&&route.node_id?[route.node_id]:[]);setPath("");},[route.status,route.node_id]);
   const t=(zh:string,en:string)=>lang==="en"?en:zh;
@@ -183,7 +184,7 @@ export function ExecutionQuestion({route,disabled,openNode,submit,cancel,lang="z
     <div className="actions">
       {(node||route.node_id)&&<button className="secondary" onClick={()=>openNode(node||route.node_id!)}>{t("查看设备","View device")}</button>}
       {!disabled&&<button className="secondary ghost" disabled={busy} onClick={()=>void run(cancel)}>{t("取消","Cancel")}</button>}
-      <button className="primary" disabled={disabled||busy||!node} onClick={()=>void run(()=>submit(node,folderHost && path || undefined))}>{disabled?t("已处理","Handled"):route.status!=="ready"&&!selected[0]&&route.node_id?t("重新检查并提交","Recheck and submit"):t("确认提交任务","Confirm task")}</button>
+      <button className="primary" disabled={disabled||busy||!node} onClick={()=>void run(()=>folderHost && !api.hosts?.confirmed?.nodes.includes(folderHost) ? Promise.resolve(false) : submit(node,folderHost && path || undefined))}>{disabled?t("已处理","Handled"):route.status!=="ready"&&!selected[0]&&route.node_id?t("重新检查并提交","Recheck and submit"):t("确认提交任务","Confirm task")}</button>
     </div>
   </div>;
 }
@@ -687,7 +688,7 @@ export function BotView({
   const original=reply && replySource(session,reply);
   const answering=reply?.kind==="question";
   const replying=outbox.some(t=>!t.failed);
-  const available=useHostValue(s=>canSubmitChat(s,bot.bot_id));
+  const available=useHostValue(()=>canSubmitChat(api.hosts?.deviceDisplay,bot.bot_id));
   const canSend=available&&!composerDisabled&&!session?.closed_at&&!session?.deleting_at&&!bot.deleting_at&&!replying&&!(composerDraft?.temporary&&outbox.length)&&!selecting&&!attachmentDrafts.some(d=>!d.attachment||d.removing||d.attachment.deleting)&&hasDraft;
   const cursor=useRef<{session?:string;id:string}>(undefined);
   function selectReply(m:Message, focus=true) {

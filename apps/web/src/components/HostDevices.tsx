@@ -49,7 +49,9 @@ export function useDeviceConnection(offline?:boolean, enabled=true) {
   const sync=enabled ? api.hosts : undefined;
   const disconnected=useSyncExternalStore(enabled ? watchNetwork : idle,()=>navigator.onLine===false,()=>false);
   const status=useSyncExternalStore(sync?.observe ?? idle,()=>sync?.deviceIssue,()=>undefined);
+  const cached = useDeviceDisplay(enabled);
   if (status==="denied") return status;
+  if (cached && !offline) return;
   return disconnected ? "network" : offline ? "interrupted" : status;
 }
 

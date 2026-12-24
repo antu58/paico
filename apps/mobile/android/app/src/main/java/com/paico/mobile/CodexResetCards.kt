@@ -202,7 +202,7 @@ internal fun CodexResetCardsSheet(model: AppModel, node: Node, agent: NodeAgent,
             Text(message, Modifier.testTag("reset-cards-notice"), color = linear.secondary, style = MaterialTheme.typography.bodySmall)
             if (issue != null) LinearPrimaryButton({ revision++ }, Modifier.fillMaxWidth()) { Text(model.t("重新查看", "Check again")) }
             else LinearPrimaryButton({ confirm = true }, Modifier.fillMaxWidth().testTag("use-card"),
-                enabled = model.authorized(node) && !using && !confirm && value?.canUse(selected) == true) {
+                enabled = model.displaysOwned(node) && !using && !confirm && value?.canUse(selected) == true) {
                 Text(if (using) model.t("正在使用", "Using card") else model.t("使用重置卡", "Use reset card"))
             }
         }

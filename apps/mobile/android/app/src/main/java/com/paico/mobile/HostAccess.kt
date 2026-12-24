@@ -59,11 +59,11 @@ internal fun HostAccessGuide(
                         verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         val attached = sync.baseline?.nodes?.values.orEmpty().filter { it.attached && it.owned }
                         val hint = when {
-                            refreshFailed -> t("无法获取设备状态", "Couldn’t check device status")
+                            refreshFailed && sync.deviceDisplay == null -> t("无法获取设备状态", "Couldn’t check device status")
                             sync.awaitingAcquisition -> t("正在接入设备…", "Connecting your device…")
                             !guided -> null
                             attached.isEmpty() -> t("接入一台设备后，就能创建第一位派派。", "Connect a device to create your first Pai.")
-                            sync.current == null -> t("正在确认设备状态…", "Checking device status…")
+                            sync.deviceDisplay == null -> t("正在确认设备状态…", "Checking device status…")
                             attached.none { it.online } -> t("设备已接入，等待上线。", "Device connected. Waiting for it to come online.")
                             else -> t("设备已接入，请在设备上登录并启用支持对话的智能体。", "Device connected. Sign in to a chat-capable agent there and enable it.")
                         }
@@ -80,7 +80,7 @@ internal fun HostAccessGuide(
                         } else {
                             HostSteps(english, server == true)
                         }
-                        if (refreshFailed) LinearSecondaryButton(refresh, enabled = !refreshing) { Text(t("重试", "Retry")) }
+                        if (refreshFailed && sync.deviceDisplay == null) LinearSecondaryButton(refresh, enabled = !refreshing) { Text(t("重试", "Retry")) }
                     }
                 }
             }

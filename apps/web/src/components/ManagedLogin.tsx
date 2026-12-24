@@ -51,7 +51,7 @@ export function ManagedLogin({engine,challenge,ended,online,lang,children}:{
   challenge?:Challenge; ended:boolean; online:boolean; lang:Lang; children:ReactNode;
 }) {
   const sync=api.hosts;
-  const live=useSyncExternalStore(sync?.observe ?? (()=>()=>{}),()=>!sync || sync.live) && online;
+  const live=useSyncExternalStore(sync?.observe ?? (()=>()=>{}),()=>!sync || !!sync.deviceDisplay) && online;
   const [confirming,setConfirming]=useState(false);
   useEffect(()=>{
     const resume=()=>{if(!document.hidden && challenge)setConfirming(true);};

@@ -305,7 +305,7 @@ private struct DeviceSecretEditor: View {
                     .listRowBackground(ProfileStyle.card)
             }
         }
-        .disabled(!model.enabled)
+        .disabled(!model.showsActions)
         .textInputAutocapitalization(.never).autocorrectionDisabled()
         .scrollContentBackground(.hidden)
         .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
@@ -315,7 +315,7 @@ private struct DeviceSecretEditor: View {
             }
             ToolbarItem(placement: .confirmationAction) {
                 SkiffSheetButton(.confirm(p.text("保存", "Save"))) { deleting = false; confirming = true }
-                    .disabled(!valid || !model.enabled)
+                    .disabled(!valid || !model.showsActions)
             }
         }
         .onAppear { name = target.row?.name ?? ""; info = target.row?.description ?? "" }
@@ -326,7 +326,7 @@ private struct DeviceSecretEditor: View {
             Button(p.text("取消", "Cancel"), role: .cancel) {}
             Button(deleting ? p.text("删除", "Delete") : p.text("保存", "Save"), role: deleting ? .destructive : nil) {
                 model.submit(target, name: name, value: value, description: info, delete: deleting)
-            }.disabled(!model.enabled || (!deleting && !valid))
+            }.disabled(!model.showsActions || (!deleting && !valid))
         } message: {
             let subject = computer + "\n" + name
             Text(verbatim: deleting ? subject + "\n" + p.text("删除后无法恢复。", "This can’t be undone.") : subject)

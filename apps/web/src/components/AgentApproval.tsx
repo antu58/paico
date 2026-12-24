@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef } from "react";
 import type { Message, Workspace } from "../api/models";
 import type { Mutate } from "./BotView";
 
@@ -18,9 +18,11 @@ export function AgentApproval({message,sessionId,state,lang,mutate,notifications
   },[deadline,expired,message.card_status]);
   const task=state.tasks?.find(t=>t.id===task_id);
   const status=message.card_status||(expired?"expired":null);
-  const disabled=busy||!notificationsReady||Boolean(state.offline||!sessionId||status||!task_id||!approval_id||activity_id!==message.message_id);
+  const ready=useRef(notificationsReady);
+  useEffect(()=>{if(notificationsReady)ready.current=true;},[notificationsReady]);
+  const disabled=busy||(!ready.current&&!notificationsReady)||Boolean(state.offline||!sessionId||status||!task_id||!approval_id||activity_id!==message.message_id);
   const submit=async(decision:"allow"|"deny")=>{
-    if(disabled||!task_id||!activity_id||!approval_id||Date.now()>=deadline)return;
+    if(disabled||!notificationsReady||!task_id||!activity_id||!approval_id||Date.now()>=deadline)return;
     setBusy(true);
     try{await mutate({type:"approval.answer",session_id:sessionId,task_id,activity_id,approval_id,decision})}
     finally{setBusy(false)}

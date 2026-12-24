@@ -54,7 +54,7 @@ export function CreateHostedPai({lang,close,created,refresh,bots,guide}:{
   const locked=busy || failed==="unknown";
   const target=locked ? chosen : chosen && readyForCreation(chosen) ? chosen : nodes.find(readyForCreation);
   const zh=lang==="zh";
-  const disabled=busy || !validName(name) || !purpose.trim() || !target || !readyForCreation(target) || !live?.nodes.includes(target) || warning;
+  const disabled=busy || !validName(name) || !purpose.trim() || !target || !readyForCreation(target) || !api.hosts?.deviceDisplay?.nodes.includes(target) || warning;
   // A bot.created broadcast can beat this form’s POST. Retire an untouched
   // guide on remote completion, but reconcile a submitted receipt by ID.
   const delivered=useRef(false);
@@ -74,7 +74,7 @@ export function CreateHostedPai({lang,close,created,refresh,bots,guide}:{
   return <Modal title={zh?"新建派派":"New Pai"} close={close} dismissible={!!guide || !busy || !!receipt}
     closeLabel={zh?"关闭":"Close"} onSubmit={event=>{
       event.preventDefault();
-      if(disabled || !target || receipt)return;
+      if(disabled || !target || !live?.nodes.includes(target) || receipt)return;
       void run(async signal=>{
         const fields={name:name.trim(),purpose:purpose.trim(),host_node_id:target.node_id,avatar};
         select(target.node_id);
@@ -99,7 +99,7 @@ export function CreateHostedPai({lang,close,created,refresh,bots,guide}:{
           <textarea rows={3} required value={purpose} onChange={e=>describe(e.target.value)}/>
         </label>
         <label>{zh?"所属设备":"Device"}
-          <select disabled={!live} value={warning?"":target?.node_id??""} onChange={e=>{
+          <select disabled={!api.hosts?.deviceDisplay} value={warning?"":target?.node_id??""} onChange={e=>{
             const node=nodes.find(n=>n.node_id===e.target.value);
             if(!node)return;
             warn(!configuredForPai(node));
@@ -122,7 +122,7 @@ export function CreateHostedPai({lang,close,created,refresh,bots,guide}:{
 export function PaiSetup({lang,bot,refresh,remove,onFailure}:{
   lang:Lang;bot:Bot;refresh:RefreshHost;remove:()=>void;onFailure:(id?:string)=>void;
 }) {
-  const zh=lang==="zh",live=useHostDevices();
+  const zh=lang==="zh",live=useHostBaseline();
   const {busy,failed,run}=useRequest();
   const [slow,setSlow]=useState(false);
   const current=live?.bots.find(b=>b.id===bot.bot_id && b.host_node_id===bot.host_node_id);
@@ -157,6 +157,7 @@ export function PaiSetup({lang,bot,refresh,remove,onFailure}:{
         {(!ready || !reason || /^[A-Z0-9_]+$/.test(reason)) && <p>{zh?"请检查所属设备和智能体是否可用。":"Check that the device and agent are available."}</p>}
         {failed && <p role="alert">{zh?"未能确认重试结果。":"Could not confirm the retry."}</p>}
         <button className="secondary" disabled={!ready || !!bot.deleting_at} onClick={()=>void run(async signal=>{
+          if (!api.hosts?.confirmed?.bots.includes(current)) return;
           // A lost retry response can still mean setup has started.
           try {await api.hostCommands!.retrySetup(bot.bot_id,signal);}
           finally {if(!signal.aborted)await refresh().catch(()=>setUnconfirmed(current));}

@@ -68,9 +68,10 @@ struct HostInformation: View {
     let id: String
     private var memoryStatus: String {
         let unavailable = p.text("暂不可用", "Unavailable")
-        guard let pai = hosts.current?.bots[id] else { return unavailable }
+        guard let page = hosts.deviceDisplay, let pai = page.bots[id] else { return unavailable }
         guard pai.host_online else { return p.text("设备离线", "Device offline") }
-        guard let scope = hosts.memoryScope(botID: id), let summary = hosts.memorySummary(scope) else { return unavailable }
+        guard pai.availability.memoryAvailable, let node = page.nodes[pai.host_node_id], node.owned == true,
+              node.capabilities?.memory_read == true, node.host_revision != nil, let summary = pai.memorySummary else { return unavailable }
         guard let raw = summary.updated_at else { return p.text("暂无长期记忆", "No memory yet") }
         let date = Conversation.parseDate(raw)
         guard date != .distantPast else { return unavailable }
@@ -113,12 +114,12 @@ struct HostInformation: View {
                         .font(.subheadline)
                         .frame(minHeight: 44).contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain).disabled(hosts.configuration(id) == nil)
+                    .buttonStyle(.plain).disabled(hosts.deviceDisplay == nil)
                     .accessibilityIdentifier("host-chat-model")
                 }
             } else if hosts.readFailed {
                 Button(p.text("重试", "Retry")) { Task { try? await state.refreshHosts() } }
-                    .frame(minHeight: 44).disabled(hosts.checking)
+                    .frame(minHeight: 44).disabled(hosts.checking && hosts.deviceDisplay == nil)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -224,7 +225,7 @@ struct HostChatPicker: View {
                         }
                     }
                 }
-                .disabled(hosts.configuration(scope.bot) != current || !initialized || choice == saved || choice?.valid(in: node) == false)
+                .disabled(hosts.deviceDisplay == nil || !initialized || choice == saved || choice?.valid(in: node) == false)
             }
         }
     }

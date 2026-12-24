@@ -38,9 +38,10 @@ internal class HostSync(val account: HostAccount, private val now: () -> Long = 
     private var pending by mutableStateOf(emptyMap<String, Long>())
     private var leases by mutableStateOf(emptyMap<String, Long>())
     // Keep the last confirmed device display, never its command or memory lease.
-    val deviceDisplay get() = baseline?.takeIf { confirmed }
+    private var presented by mutableStateOf(false)
+    val deviceDisplay by derivedStateOf { baseline?.takeIf { presented } }
     val current by derivedStateOf {
-        val page = deviceDisplay ?: return@derivedStateOf null
+        val page = baseline?.takeIf { confirmed } ?: return@derivedStateOf null
         if (pending.isEmpty()) page else page.copy(
             nodes = page.nodes.filterKeys { "n:$it" !in pending },
             bots = page.bots.filterValues { "b:${it.id}" !in pending && "n:${it.hostId}" !in pending })
@@ -63,6 +64,8 @@ internal class HostSync(val account: HostAccount, private val now: () -> Long = 
         acquisitionId++
         acquisition = null
     }
+
+    fun showsEntry(slot: HostSlot) = slot in deviceDisplay?.onboarding?.extensions.orEmpty()
 
     fun canAcquire(slot: HostSlot) = (slot == HostSlot.Acquire || slot == HostSlot.NodeListBanner) &&
         current?.onboarding?.extensions?.contains(slot) == true
@@ -111,6 +114,7 @@ internal class HostSync(val account: HostAccount, private val now: () -> Long = 
 
     private fun clearProjection() {
         cancelAcquisition()
+        presented = false
         baseline = null
         offlineHosts = emptyMap()
         forceFull = true
@@ -213,6 +217,7 @@ internal class HostSync(val account: HostAccount, private val now: () -> Long = 
         pending = pending.filterValues { it > ticket.change }
         leases = leases.filterKeys { it in snapshot.nodes }
         confirmed = foreground && connected
+        if (confirmed) presented = true
         offlineHosts = if (confirmed) snapshot.bots.filterValues { !it.hostOnline }.mapValues { it.value.hostId }
             else offlineHosts.filterKeys { snapshot.bots[it]?.epoch == previous?.bots?.get(it)?.epoch }
         return HostResult.Applied

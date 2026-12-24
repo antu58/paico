@@ -65,7 +65,7 @@ internal fun TokenUsageScreen(model: AppModel, back: () -> Unit) {
             coroutineContext.ensureActive()
             data = result
         } catch (e: CancellationException) { throw e }
-        catch (_: Exception) { failed = true }
+        catch (_: Exception) { failed = data == null }
     }
     Column(Modifier.fillMaxSize().background(ProfileStyle.canvas), horizontalAlignment = Alignment.CenterHorizontally) {
         PageTopBar(model, t("Token 统计", "Token Usage"), back, containerColor = ProfileStyle.canvas)

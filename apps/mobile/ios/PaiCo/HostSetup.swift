@@ -218,7 +218,7 @@ struct MemberCreateView: View {
     var body: some View {
         let devices = state.paiDevices
         let target = devices.first { $0.available && $0.id == draft.selected } ?? devices.first(where: \.available)
-        let current = state.hosts?.current
+        let current = state.hosts?.deviceDisplay
         let live = state.preview || current != nil
         let authorized = state.preview || target.map { current?.nodes[$0.id]?.canHostPai == true } == true
         ScrollView {
@@ -312,7 +312,7 @@ struct MemberCreateView: View {
             }
             ToolbarItem(placement: .confirmationAction) {
                 SkiffSheetButton(.confirm(p.text("创建", "Create")), busy: submitting) {
-                    guard let target, !submitting else { return }
+                    guard let target, !submitting, state.preview || state.hosts?.current?.nodes[target.id]?.canHostPai == true else { return }
                     let owner = state.hosts?.account
                     submitting = true
                     failure = nil
@@ -412,7 +412,7 @@ struct HostLanding: View {
 
     @ViewBuilder private var status: some View {
         if let hosts = state.hosts {
-            if hosts.readFailed || state.networkAvailable == false {
+            if hosts.deviceDisplay == nil && (hosts.readFailed || state.networkAvailable == false) {
                 Text(p.text("连接恢复后将继续。", "Setup will continue when you reconnect."))
             } else if hosts.waitingForAcquisition {
                 ProgressView(p.text("正在连接设备…", "Connecting device…"))
@@ -444,7 +444,7 @@ struct PaiSetupStatus: View {
                         .font(.footnote).foregroundStyle(SkiffTheme.muted)
                     Button(p.text("重试配置", "Retry setup")) { Task { await state.retryPai(bot.id) } }
                         .buttonStyle(SkiffSecondaryButtonStyle())
-                        .disabled(hosts?.current?.nodes[pai.host_node_id]?.canHostPai != true)
+                        .disabled(hosts?.deviceDisplay?.nodes[pai.host_node_id]?.canHostPai != true)
                     Button(p.text("删除派派", "Delete Pai"), role: .destructive) {
                         state.memberDeletionRequest = bot
                     }

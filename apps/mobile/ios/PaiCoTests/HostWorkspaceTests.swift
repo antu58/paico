@@ -237,7 +237,7 @@ enum HostExample {
                     try await Task.sleep(for: .milliseconds(60))
                     XCTAssertEqual(app.paiStatusLabel(bot), expected)
                     XCTAssertNotNil(registry.view(.accountExtensions))
-                    XCTAssertEqual(registry.view(.nodeListBanner) != nil, hosts.current != nil)
+                    XCTAssertNotNil(registry.view(.nodeListBanner))
                     XCTAssertNil(hosts.current?.nodes["desk"])
                     XCTAssertNil(hosts.memoryScope(botID: Sample.bot))
                     XCTAssertFalse(hosts.canChat(Sample.bot))
@@ -319,8 +319,47 @@ enum HostExample {
         }
         hosts.disconnect()
         XCTAssertNil(hosts.current)
-        XCTAssertNil(hosts.deviceDisplay)
+        XCTAssertEqual(hosts.deviceDisplay, hosts.baseline)
         XCTAssertEqual(hosts.baseline?.nodes["desk"]?.host_revision, "20")
+    }
+
+    func testForegroundResumeCache() async throws {
+        let hosts = Sample.connected()
+        let page = MockProtocol.json(Sample.chat("phone"))
+        try await hosts.refresh { _ in page }
+        let cached = try XCTUnwrap(hosts.deviceDisplay)
+        let node = Node(node_id: "desk", name: "Home Studio", online: true, engines: [], device_type: "desktop", owned: true)
+        for _ in 0..<12 {
+            let previous = hosts.lease("desk")
+            for signal in [NotificationSignal.disconnected, .ready] {
+                _ = hosts.receive(signal, from: Sample.account)
+                XCTAssertEqual(hosts.deviceDisplay, cached)
+                XCTAssertTrue(DeviceStorage.canDisplay(node, hosts: hosts, userID: Sample.account.userID))
+                XCTAssertTrue(hosts.canChat(Sample.bot, display: true))
+                XCTAssertFalse(hosts.readFailed)
+                XCTAssertFalse(hosts.canChat(Sample.bot))
+                XCTAssertNil(hosts.memoryScope(botID: Sample.bot))
+            }
+            try await hosts.refresh { path in
+                XCTAssertTrue(path.contains("/delta?"))
+                XCTAssertEqual(hosts.deviceDisplay, cached)
+                return page
+            }
+            XCTAssertNotEqual(previous, hosts.lease("desk"))
+            XCTAssertEqual(hosts.deviceDisplay, cached)
+            XCTAssertTrue(hosts.canChat(Sample.bot))
+        }
+        try await hosts.refresh { _ in MockProtocol.json(Sample.page(revision: "new", online: false)) }
+        XCTAssertEqual(hosts.deviceDisplay?.nodes["desk"]?.online, false)
+        do {
+            try await hosts.refresh { _ in throw SkiffError.http(401, "") }
+            XCTFail("Accepted expired login")
+        } catch SkiffError.http(401, _) {}
+        XCTAssertNil(hosts.deviceDisplay)
+        try await hosts.refresh { _ in page }
+        hosts.reset(.init(origin: Gateway.local, userID: "other", authEpoch: UUID()))
+        XCTAssertNil(hosts.deviceDisplay)
+        XCTAssertNil(hosts.baseline)
     }
 
     func testLandingKeepsLastPageButNotPermissionsDuringReconnect() async throws {
@@ -680,15 +719,16 @@ extension HostWorkspaceTests {
         XCTAssertNil(provider.view(.nodeListBanner))
         try await apply(Sample.page(kind: "cloud", created: false), grants)
         workspace.disconnect()
-        XCTAssertNil(provider.view(.nodeDetail, nodeID: "desk"))
-        XCTAssertNil(provider.view(.nodeListBanner))
+        XCTAssertNotNil(provider.view(.nodeDetail, nodeID: "desk"))
+        XCTAssertNotNil(provider.view(.nodeListBanner))
+        XCTAssertNil(workspace.current)
         _ = workspace.receive(.ready, from: Sample.account)
         try await apply(Sample.page(kind: "cloud", created: false), grants)
         workspace.reset(.init(origin: Gateway.local, userID: "other", authEpoch: UUID()))
         XCTAssertNil(provider.view(.nodeDetail, nodeID: "desk"))
         XCTAssertNil(provider.view(.nodeListBanner))
-        XCTAssertEqual(detailCalls, 2)
-        XCTAssertEqual(bannerCalls, 1)
+        XCTAssertEqual(detailCalls, 3)
+        XCTAssertEqual(bannerCalls, 2)
     }
 
     func testBrowserPresenceDoesNotRequireHostFields() throws {

@@ -209,8 +209,52 @@ class HostSyncTest {
         }
         sync.connectionReady(false)
         assertNull(sync.current)
-        assertNull(sync.deviceDisplay)
+        assertSame(sync.baseline, sync.deviceDisplay)
         assertEquals("20", sync.baseline?.nodes?.get("desk")?.revision)
+    }
+
+    @Test fun foregroundResumeCache() {
+        val row = snapshot()
+        row.obj("onboarding")!!.obj("extensions")!!.addProperty("node.list.banner", true)
+        apply(row)
+        val cached = sync.deviceDisplay!!
+        repeat(12) {
+            val previous = sync.lease("desk")
+            fun checkDisplay() {
+                assertEquals(cached, sync.deviceDisplay)
+                assertTrue(sync.showsEntry(HostSlot.NodeListBanner))
+                assertTrue(sync.deviceDisplay!!.canChat(bot))
+                assertTrue(sync.deviceDisplay!!.nodes.getValue("desk").online)
+                assertNull(sync.current)
+                assertNull(sync.lease("desk"))
+                assertNull(lease())
+                assertFalse(sync.canAcquire(HostSlot.NodeListBanner))
+            }
+            sync.foreground(false)
+            sync.connectionReady(false)
+            checkDisplay()
+            sync.foreground(true)
+            checkDisplay()
+            sync.connectionReady(true)
+            checkDisplay()
+            val ticket = sync.begin()!!
+            assertTrue(ticket.path.contains("/delta?"))
+            checkDisplay()
+            assertEquals(HostResult.Applied, sync.finish(ticket, row))
+            assertEquals(cached, sync.deviceDisplay)
+            assertNotEquals(previous, sync.lease("desk"))
+        }
+        assertEquals(HostResult.Failed, sync.finish(sync.begin()!!, null))
+        assertEquals(cached, sync.deviceDisplay)
+        apply(snapshot(online = false, revision = "new"))
+        assertFalse(sync.deviceDisplay!!.nodes.getValue("desk").online)
+        assertFalse(sync.showsEntry(HostSlot.NodeListBanner))
+        sync.finish(sync.begin()!!, null, denied = true)
+        assertNull(sync.deviceDisplay)
+        apply(row)
+        sync.close()
+        assertNull(sync.deviceDisplay)
+        assertNull(HostSync(account.copy(authEpoch = 2)).deviceDisplay)
     }
 
     @Test fun stableDisplayDuringReconnect() {

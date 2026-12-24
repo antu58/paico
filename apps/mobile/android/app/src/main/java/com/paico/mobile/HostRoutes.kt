@@ -41,7 +41,7 @@ internal fun Modifier.paiStatus(model: AppModel, member: Bot): Modifier {
     if (pai.hostId != member.host_node_id) return this
     val status = when {
         sync.isOffline(member) -> model.t("离线", "Offline")
-        sync.current == null -> model.t("暂不可用", "Unavailable")
+        sync.deviceDisplay == null -> model.t("暂不可用", "Unavailable")
         !pai.online -> model.t("暂不可用", "Unavailable")
         else -> model.t("在线", "Online")
     }
@@ -77,7 +77,7 @@ internal fun HostInfo(model: AppModel, client: HostClient, botId: String) {
         if (active == null || effective == null) model.t("重新选择", "Choose again")
         else effective.summary(host, model.display.english())
     LinearTextButton({ editing = true }, Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("host-chat"),
-        enabled = client.sync.current?.bots?.get(pai.id) == pai) {
+        enabled = client.sync.deviceDisplay?.bots?.get(pai.id) == pai) {
         Text(model.t("对话模型", "Chat model"), color = linear.ink)
         ModelValue(pai.effectiveChatModel?.value, null, model.display.english(), value)
         LinearChevronRight()
@@ -110,9 +110,11 @@ internal fun HostInfo(model: AppModel, client: HostClient, botId: String) {
                 }
             }, confirmButton = {
                 LinearPrimaryButton({
+                    val current = client.sync.current ?: return@LinearPrimaryButton
+                    if (current.bots[pai.id] != pai) return@LinearPrimaryButton
                     editing = false
-                    model.saveHostChat(snapshot, botId, chosen)
-                }, enabled = client.sync.current?.bots?.get(pai.id) == pai && version == host.revision && valid && chosen != initial) { Text(model.t("保存", "Save")) }
+                    model.saveHostChat(current, botId, chosen)
+                }, enabled = client.sync.deviceDisplay?.bots?.get(pai.id) == pai && version == host.revision && valid && chosen != initial) { Text(model.t("保存", "Save")) }
             }, dismissButton = {
                 LinearTextButton({ editing = false }) { Text(model.t("取消", "Cancel")) }
             })

@@ -596,6 +596,7 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
     }
     val host = attached[node?.node_id]
     val authorized = node != null && model.authorized(node)
+    val displayed = node != null && model.displaysOwned(node)
     val canConfigure = client == null || host?.online == true && host.capabilities.configureAgents
     val canManageCli = client == null || canConfigure && host?.capabilities?.manageCli == true
     LaunchedEffect(client, node?.node_id, node?.created_at, host?.owned, host?.online) {
@@ -715,7 +716,7 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
                                         }
                                     }
                                     if (n.hasDeviceStorage && (client == null || host?.owned == true)) {
-                                        DeviceDisks(n, model.display.english(), authorized && host?.online != false)
+                                        DeviceDisks(n, model.display.english(), displayed && host?.online != false)
                                     }
                                     if (client != null && details != null && (details.hasModels ||
                                             details.effectiveChatModel != null || details.effectiveWorkerModel != null))
@@ -794,7 +795,7 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
                                         NodeAgentCard(
                                             agent, agent.name.ifBlank { externalAgents.firstOrNull { it.first == agent.engine }?.second ?: agent.engine },
                                             effective.ifBlank { "—" }, thinking,
-                                            badges, model.display.english(), authorized
+                                            badges, model.display.english(), displayed
                                         ) { close ->
                                             n.agent_probes.firstOrNull { it.engine == agent.engine && it.version.isNotBlank() }
                                                 ?.let { VersionLabel(agent.name.ifBlank { agent.engine }, it.version) }
@@ -809,7 +810,7 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
                                             )
                                             if (details?.hasModels != true && n.owned == true && detailAgents.size > 1 && !current && agent.enabled) LinearDropdownItem(
                                                 text = model.t("设为默认", "Set as default"), enabled = !model.busy,
-                                                onClick = { close(); model.setDefaultWorker(n, agent.engine) }
+                                                onClick = { if (authorized) { close(); model.setDefaultWorker(n, agent.engine) } }
                                             )
                                             if (n.owned == true && !n.isCloud) {
                                                 HorizontalDivider(Modifier.padding(vertical = 4.dp), color = linear.floatingDivider)
@@ -840,7 +841,7 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
                     }
                 }
                 fun submit(scan: Boolean = false, action: () -> Unit) {
-                    if (submitted != null || model.busy) return
+                    if (!authorized || submitted != null || model.busy) return
                     failure = null
                     val prior = model.actionId
                     action()
@@ -887,7 +888,7 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
                                     LinearSwitch(
                                         checked = enabled,
                                         onCheckedChange = { value -> submit { model.toggleAgent(n, engine, value) } },
-                                        enabled = authorized && n.canSetExternalAgent(engine, !enabled) && !model.busy && submitted == null,
+                                        enabled = displayed && n.canSetExternalAgent(engine, !enabled) && !model.busy && submitted == null,
                                         modifier = Modifier.testTag("agent-switch-$engine").semantics { contentDescription = label }
                                     )
                                 }
@@ -897,7 +898,7 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
                     },
                     dismissButton = {
                         if (client == null || host?.capabilities?.probeAgents == true) LinearTextButton(onClick = { submit(scan = true) { model.probeAgents(n) } },
-                            enabled = authorized && n.online && !model.busy && submitted == null) {
+                            enabled = displayed && n.online && !model.busy && submitted == null) {
                             Text(if (scanning) model.t("扫描中…", "Scanning…") else model.t("重新扫描", "Rescan"))
                         }
                     },
@@ -955,15 +956,16 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
     }
 }
 
+internal fun AppModel.displaysOwned(node: Node) = hosts == null || hosts?.sync?.deviceDisplay?.nodes?.get(node.node_id)?.owned == true
 internal fun AppModel.authorized(node: Node) = hosts == null || hosts?.sync?.current?.nodes?.get(node.node_id)?.owned == true
 
 @Composable
 private fun RenameNodeDialog(model: AppModel, node: Node, close: () -> Unit) {
     var alias by rememberSaveable(node.node_id) { mutableStateOf(node.alias) }
-    val valid = model.authorized(node) && validNodeAlias(alias)
+    val valid = model.displaysOwned(node) && validNodeAlias(alias)
     FormDialog(
         model, model.t("修改设备名称", "Rename device"), close, valid = valid,
-        save = { model.renameNode(node, alias) }
+        save = { if (model.authorized(node)) model.renameNode(node, alias) }
     ) {
         LinearInput(
             alias, { alias = it },

@@ -469,7 +469,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     const reconnect=()=>{if(isDesktopAuthRestoring()||workspaceRef.current?.offline)void retryAuth();};
     const foreground=()=>{if(!document.hidden)reconnect();};
     const offline=()=>{
-      if(!desktop || getDesktopAuthState().status==="signed_out")return;
+      if(!desktop || getDesktopAuthState().status==="signed_out" || api.hosts?.deviceDisplay)return;
       revision.current++;
       setState(previous=>previous?.account?{...previous,offline:true}:previous);
       void load();
@@ -609,7 +609,6 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       });
     };
     const resync = () => {
-      memorySaveStore.clear();
       domains.add("nodes");
       domains.add("profile");
       domains.add("tasks");
@@ -626,7 +625,6 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     const disconnectStream=()=>{
       setReadyAccount(undefined);
       streamController?.abort();
-      memorySaveStore.clear();
     };
     const restartStream=()=>{
       disconnectStream();
@@ -637,7 +635,6 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       },()=>{
         if(attempt.signal.aborted||!isCurrent())return;
         setReadyAccount(undefined);
-        memorySaveStore.clear();
       },()=>{
         if(!attempt.signal.aborted&&isCurrent()&&navigator.onLine!==false)setReadyAccount(state.account!.user_id);
       });

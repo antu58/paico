@@ -25,6 +25,7 @@ export class HostSync {
   constructor(readonly device?: (id:string)=>Node|undefined) {}
   projection = 0;
   private reconnecting = false;
+  private presented = false;
   private denied = false;
   private leases = new Map<string,number>();
   private epoch = 0;
@@ -50,10 +51,10 @@ export class HostSync {
   };
 
   // Display only. Never derive command or memory permissions from this getter.
-  get deviceIssue() { return this.denied ? "denied" : this.reconnecting ? "interrupted" : undefined; }
+  get deviceIssue() { return this.denied ? "denied" : this.reconnecting && !this.presented ? "interrupted" : undefined; }
   get snapshot() { return this.current; }
   get requiresFull() { return this.full; }
-  get deviceDisplay() { return this.reconnecting || this.connected && !this.dirty ? this.current : undefined; }
+  get deviceDisplay() { return this.presented ? this.current : undefined; }
   get live() { return this.connected && !this.dirty; }
   // A grant is a view, not a second editable snapshot. Never expose a blocked
   // device or a Pai whose host is being revalidated to command handlers.
@@ -99,6 +100,7 @@ export class HostSync {
   revoke(denied = true) {
     this.denied = denied;
     this.current = undefined;
+    this.presented = false;
     this.reconnecting = false;
     this.presence.clear();
     this.changes.clear();
@@ -197,7 +199,10 @@ export class HostSync {
         this.grant = undefined;
         for (const [id,version] of this.changes) if(version<=change)this.changes.delete(id);
         this.dirty = this.full = this.denied = false;
-        if (this.connected) this.reconnecting = false;
+        if (this.connected) {
+          this.presented = true;
+          this.reconnecting = false;
+        }
         for (const id of this.leases.keys()) if(!result.nodes.some(n=>n.node_id===id))this.leases.delete(id);
         for (const id of this.reads.keys()) {
           const a = before && readable(before,id), b = readable(result,id);
@@ -214,6 +219,10 @@ export class HostSync {
         this.listeners.forEach(notify => notify());
       },
     };
+  }
+
+  displaysMemory(bot:string) {
+    return !!this.deviceDisplay && !!readable(this.deviceDisplay,bot);
   }
 
   memory(bot: string): MemoryLease | undefined {

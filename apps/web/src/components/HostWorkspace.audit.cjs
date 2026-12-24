@@ -20,6 +20,7 @@ let busyTool=false,missingOperation=false;
 let account=v.identity.body, dismissals=0, registrations=0, holdSnapshot, holdInstall, failSnapshot=false, failDismiss=false;
 const agentLogin=process.argv.includes("--agent-login");
 const toolbox=agentLogin || process.argv.includes("--toolbox");
+const resume=process.argv.includes("--resume");
 const storage=process.argv.includes("--storage");
 const notice=process.argv.includes("--notice");
 let noticeTarget, heldRead;
@@ -78,7 +79,7 @@ const server=http.createServer(async(req,res)=>{
     return send({node_id:node.node_id,tools:node.tools,...(connected?{tool:"github",status:"completed",session_id:action}:{})});
   }
   if(toolbox && path.endsWith("/session-ticket"))return send({ticket:"fixture"});
-  if((toolbox || storage) && path.endsWith("/secrets"))return send({node_id:"desk-1",online:true,secrets:[]});
+  if((toolbox || storage || resume) && path.endsWith("/secrets"))return send({node_id:"desk-1",online:true,secrets:[]});
   if(path==="/api/me")return send(account);
   if(/^\/api\/v1\/(?:pc\/)?workspace(?:\/delta)?$/.test(path)){
     if(holdSnapshot)await holdSnapshot;
@@ -751,6 +752,108 @@ async function audit(origin,electron) {
     } finally {await close();}
   }
   try {
+    if(resume){
+      const managed=process.argv.includes("--managed");
+      const stress=async(label,selectors)=>{
+        for(const selector of selectors)await visible(selector);
+        await page.waitForTimeout(450);
+        await page.evaluate(selectors=>{
+          const nodes=selectors.map(s=>document.querySelector(s));
+          const controls=[...document.querySelectorAll(".app-shell button,dialog button")];
+          const style=b=>[b.disabled,getComputedStyle(b).opacity].join(":");
+          const initial=controls.map(style);
+          const counts={removed:0,disabled:0,opacity:0,notice:0,frames:0};
+          const observer=new MutationObserver(records=>{
+            for(const r of records){
+              if(r.attributeName==="disabled")counts.disabled++;
+              for(const n of r.removedNodes)if(nodes.some(el=>n===el||n.contains(el)))counts.removed++;
+              for(const n of r.addedNodes)if(n instanceof Element && (n.matches(".device-notice,.offline-connection,.loading,.skeleton")||
+                n.querySelector(".device-notice,.offline-connection,.loading,.skeleton")))counts.notice++;
+            }
+          });
+          observer.observe(document.body,{attributes:true,attributeFilter:["disabled"],childList:true,subtree:true});
+          let id;
+          const frame=()=>{
+            counts.frames++;
+            if(nodes.some(el=>!el.isConnected||!el.getClientRects().length))counts.removed++;
+            if(controls.some((el,i)=>!el.isConnected||style(el)!==initial[i]))counts.opacity++;
+            if(/确认中…|正在载入|正在重连|Loading…|Checking…|Reconnecting…|Retry now/.test(document.body.innerText))counts.notice++;
+            id=requestAnimationFrame(frame);
+          };
+          frame();
+          window.finishResume=()=>{cancelAnimationFrame(id);observer.disconnect();return counts;};
+        },selectors);
+        for(let i=0;i<6;i++){
+          let release;
+          holdSnapshot=new Promise(done=>{release=done;});
+          const started=page.waitForRequest(r=>r.url().includes("/workspace/delta"));
+          const connected=page.waitForRequest(r=>r.url().includes("/notifications/stream"));
+          const updated=page.waitForResponse(r=>r.url().includes("/workspace/delta"));
+          online=false;
+          try {
+            if(i%3===2)for(const stream of streams)stream.end();
+            await page.evaluate(i=>{
+              window.dispatchEvent(new Event("blur"));
+              if(i%3!==1){
+                Object.defineProperty(document,"hidden",{value:true,configurable:true});
+                document.dispatchEvent(new Event("visibilitychange"));
+                window.power(false);
+                delete document.hidden;
+                document.dispatchEvent(new Event("visibilitychange"));
+                window.power(true);
+              }
+              window.dispatchEvent(new Event("focus"));
+            },i);
+            await Promise.all([connected,started]);
+            await page.waitForTimeout(80);
+            if(!i)await shot(label+"-pending");
+            online=true;
+            for(const stream of streams)stream.write("event: ready\\ndata: "+JSON.stringify(sse.events[0].data)+"\\n\\n");
+          } finally {release();holdSnapshot=undefined;online=true;}
+          await updated;
+          await page.waitForTimeout(340);
+        }
+        const result=await page.evaluate(()=>window.finishResume());
+        console.log(label,result);
+        assert(result.frames>10);
+        assert.deepEqual(result,{removed:0,disabled:0,opacity:0,notice:0,frames:result.frames});
+      };
+      for(const en of [false,true]){
+        const width=en?(electron?940:390):1280;
+        if(electron)await app.evaluate(({BrowserWindow},w)=>BrowserWindow.getAllWindows()[0].setSize(w,900),width);
+        else await page.setViewportSize({width,height:900});
+        const label=[managed?"managed":"public",electron?"electron":"web",width,en?"dark":"light"].join("-");
+        switchTo("complete");
+        const desk=state.nodes[0],gib=1024**3;
+        state.onboarding.extensions["node.list.banner"]=managed;
+        desk.metrics={cpu_percent:34,memory_used_bytes:6*gib,memory_total_bytes:16*gib,disks:["Studio HD","Media"].map(name=>({name,id:name,total_bytes:128*gib,used_bytes:64*gib,free_bytes:64*gib}))};
+        desk.tools=[{id:"github",name:"GitHub",manageable:true,installed:true,logged_in:true,status:"logged_in",account_label:"demo"}];
+        desk.model_catalog=[];
+        desk.agents[0].quota={windows:[{name:"5h",used_percent:32}]};
+        state.sessions[0].messages=[{id:"2".repeat(32),role:"assistant",content:en?"Ready to review":"请查阅本周笔记",created_at:new Date().toISOString()}];
+        await go(en);
+        const draft=page.locator(".chat-area textarea").last();
+        await draft.fill("draft 844");
+        await stress(label+"-chat",[".app-shell",".assistant-message",".chat-area textarea",".send-button:enabled"]);
+        assert.equal(await draft.inputValue(),"draft 844");
+        if(width<768)await page.locator(".chat-area .mobile-back,.chat-heading .mobile-back,.chat-heading button").first().click();
+        await button(en?"Devices":"设备").click();
+        if(managed)await visible(".cloud-banner");
+        if(width<768 && managed)await stress(label+"-banner",[".device-row",".cloud-banner"]);
+        await page.locator(".device-node-card").first().click();
+        await visible(".device-secrets");
+        await visible(".agent-quota-line");
+        await page.locator(".device-models .model-row").first().click();
+        await stress(label+"-device",[".app-shell",".node-detail-main",".device-runtime",".storage-bar",".agent-quota-line",".device-tool",".device-secrets","dialog[open]",...(width>=768&&managed?[".cloud-banner"]:[])]);
+        await page.keyboard.press("Escape");
+        desk.metrics.cpu_percent=73;
+        await afterSync(()=>emit("node.updated"));
+        await page.locator(".device-runtime").getByText("CPU 73%").waitFor();
+        assert.equal(await page.locator(".device-disks .storage-bar").count(),2);
+        await shot(label+"-changed");
+      }
+      return;
+    }
     if(process.argv.includes("--models")){
       const managed=process.argv.includes("--managed");
       for(const en of [false,true]){

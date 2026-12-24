@@ -61,7 +61,7 @@ export function ResetCardsDialog({nodeId,agentId,device,lang,quota,close,onQuota
   },[nodeId,agentId,revision]);
   const cards=data?.credits??[];
   const chosen=cards.find(c=>c.id===selected);
-  const allowed=!pending&&!!data&&data.available_count>0&&(data.credits===null||!!chosen&&usable(chosen));
+  const allowed=!!data&&data.available_count>0&&(data.credits===null||!!chosen&&usable(chosen));
   useEffect(()=>{
     const next=Math.min(...cards.map(c=>(c.expires_at??0)*1000).filter(expires=>expires>now));
     if(!Number.isFinite(next))return;
@@ -69,7 +69,7 @@ export function ResetCardsDialog({nodeId,agentId,device,lang,quota,close,onQuota
     return()=>clearTimeout(timer);
   },[data,now]);
   async function consume(){
-    if(!confirm||!current()||busy.current||!allowed||chosen&&!usable(chosen))return;
+    if(pending||!confirm||!current()||busy.current||!allowed||chosen&&!usable(chosen))return;
     const key=attempts.current.get(selected)??crypto.randomUUID();
     attempts.current.set(selected,key);
     busy.current=true;setConfirm(false);setUsing(true);

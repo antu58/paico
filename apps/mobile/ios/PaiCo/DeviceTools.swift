@@ -539,7 +539,7 @@ struct DeviceToolsSection: View {
                     Button { picker = true } label: { DeviceAddIcon() }
                         .buttonStyle(.plain).accessibilityLabel(addLabel)
                         .accessibilityIdentifier("device-tool-add")
-                        .disabled(!state.deviceToolsOnline(node) || controller.disconnecting)
+                        .disabled(!node.online || controller.disconnecting)
                 }
             }
             .padding(.horizontal, 2)
@@ -560,7 +560,7 @@ struct DeviceToolsSection: View {
                                 }
                             }
                             .accessibilityIdentifier("device-tool-install")
-                            .disabled(!state.deviceToolsOnline(node))
+                            .disabled(!node.online)
                         }
                     }
                     .navigationTitle(addLabel).navigationBarTitleDisplayMode(.inline)
@@ -639,10 +639,10 @@ struct DeviceToolsSection: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            if state.deviceToolsOnline(node), tool.status == "install_failed" {
+            if node.online, tool.status == "install_failed" {
                 Button(p.text("重试", "Retry")) { controller.manage(presentation, tool, install: true) }
             }
-            if state.deviceToolsOnline(node), tool.canDisconnect || tool.canSignIn {
+            if node.online, tool.canDisconnect || tool.canSignIn {
                 Button(tool.canDisconnect ? p.text("断开", "Disconnect") : p.text("远程登录", "Remote sign in")) {
                     controller.begin(presentation, tool)
                 }
@@ -650,7 +650,7 @@ struct DeviceToolsSection: View {
                 .fixedSize(horizontal: true, vertical: false)
                 .accessibilityIdentifier(tool.canDisconnect ? "device-tool-disconnect" : "device-tool-sign-in")
             }
-            if state.deviceToolsOnline(node), tool.manageable == true, tool.status != "installing" {
+            if node.online, tool.manageable == true, tool.status != "installing" {
                 Menu {
                     Button(p.text("移除", "Remove"), role: .destructive) { removal = tool }
                         .accessibilityIdentifier("device-tool-remove")

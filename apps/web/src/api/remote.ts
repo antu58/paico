@@ -437,7 +437,10 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
 
   async function loadSnapshot(signal?:AbortSignal, options?: WorkspaceSyncOptions, authenticated?:(shell:Workspace)=>void): Promise<Workspace> {
     signal?.throwIfAborted();
-    if(desktop&&(isDesktopAuthRestoring()||(getAuth()&&globalThis.navigator?.onLine===false)))return offlineWorkspace();
+    if(desktop&&(isDesktopAuthRestoring()||(getAuth()&&globalThis.navigator?.onLine===false))){
+      if(options?.canCommit && hosts.deviceDisplay)throw new TypeError("Offline");
+      return offlineWorkspace();
+    }
     const identity=authIdentity(), generation=authGeneration();
     try{
       if(options?.admission){
@@ -461,7 +464,7 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
       if(staleHost(error) || authIdentity()!==identity&&!isDesktopAuthRestoring())throw error;
       if(error instanceof RemoteRequestError && [401,403].includes(error.status) && generation===authGeneration() && identity===authIdentity())
         hosts.revoke();
-      if(desktop&&(isDesktopAuthRestoring()||getAuth())&&
+      if(desktop&&!(options?.canCommit && hosts.deviceDisplay)&&(isDesktopAuthRestoring()||getAuth())&&
           !(error instanceof RemoteRequestError&&error.status>=400&&error.status<500&&![408,429].includes(error.status)))return offlineWorkspace();
       throw error;
     }

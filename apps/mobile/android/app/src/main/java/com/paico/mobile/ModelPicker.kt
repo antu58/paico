@@ -147,14 +147,14 @@ internal fun RowScope.ModelValue(value: ModelSelection?, item: ModelOption?, en:
 @Composable
 internal fun HostModels(model: AppModel, client: HostClient, host: HostNode, pai: HostPai? = null) {
     val english = model.display.english()
-    val live = client.sync.current?.nodes?.get(host.id) == host && host.owned && host.attached &&
-        (pai == null || client.sync.current?.bots?.get(pai.id) == pai)
+    val live = client.sync.deviceDisplay?.nodes?.get(host.id) == host && host.owned && host.attached &&
+        (pai == null || client.sync.deviceDisplay?.bots?.get(pai.id) == pai)
     key(client, host.id, pai?.id, pai?.epoch) {
         if (pai != null) {
             ModelRow(english, host.modelCatalog?.forUse(false), pai.chatModel, host.online, false,
                 pai = true, default = host.effectiveChatModel?.value ?: host.defaultChatModel,
                 effective = pai.effectiveChatModel, revision = host.revision, loading = !live,
-                failed = client.failed, allowed = live && client.canEditModel(host, pai)) { value ->
+                failed = client.failed && !live, allowed = live && client.canEditModel(host, pai)) { value ->
                 try {
                     client.saveModel(host, pai, value)
                 } finally {
@@ -164,7 +164,7 @@ internal fun HostModels(model: AppModel, client: HostClient, host: HostNode, pai
         } else {
             val writer = client.writeDefault
             ModelDefaults(english, host.modelCatalog, host.defaultChatModel, host.defaultWorkerModel, host.online,
-                revision = host.revision, loading = !live, failed = client.failed,
+                revision = host.revision, loading = !live, failed = client.failed && !live,
                 effectiveChat = host.effectiveChatModel, effectiveWorker = host.effectiveWorkerModel,
                 allowChat = live && host.capabilities.configureChat, allowWorker = live && host.capabilities.configureAgents,
                 save = if (writer == null) null else { worker, choice ->

@@ -1,11 +1,11 @@
 import SwiftUI
 
-struct TokenUsage: Decodable {
-    struct Model: Decodable {
+struct TokenUsage: Decodable, Equatable {
+    struct Model: Decodable, Equatable {
         let model, series: String
         let total_tokens: Int64
     }
-    struct Group: Decodable, Identifiable {
+    struct Group: Decodable, Identifiable, Equatable {
         let id, name: String
         let total_tokens: Int64
         let models: [Model]
@@ -59,11 +59,12 @@ struct TokenUsageView: View {
         .navigationTitle(p.text("Token 统计", "Token Usage"))
         .navigationBarTitleDisplayMode(.inline)
         .task(id: [days, retry, state.usageRefresh, phase == .active ? 1 : 0]) {
+            guard phase == .active else { return }
             failed = false
             do {
                 let value = try await load(days)
-                if !Task.isCancelled { data = value }
-            } catch { if !Task.isCancelled { failed = true } }
+                if !Task.isCancelled && data != value { data = value }
+            } catch { if !Task.isCancelled && data == nil { failed = true } }
         }
     }
 

@@ -42,7 +42,7 @@ function Secrets({node,lang,initial,client,live,offline}:Props & {initial:View; 
   const rows = Array.isArray(view) ? view : undefined;
   const enabled = live && !!rows && !busy;
   // A progress refresh blocks new actions without flashing the idle toolbar.
-  const disabled = busy || (!live && (!!action || !api.hosts?.live));
+  const disabled = busy || (!live && !api.hosts?.deviceDisplay);
 
   function close() {
     setAction(undefined);
@@ -122,8 +122,7 @@ function Secrets({node,lang,initial,client,live,offline}:Props & {initial:View; 
   }
 
   if (!live && (view==="loading" || rows && offline)) return null;
-  return <section className="section device-secrets" inert={!live && !!rows && !action}
-    hidden={rows?.length===0 && !!api.hosts?.deviceIssue}>
+  return <section className="section device-secrets" hidden={rows?.length===0 && !!api.hosts?.deviceIssue}>
     <div className="section-heading">
       <h3>{t("环境变量","Environment Variables")}</h3>
       <DeviceSectionHelp lang={lang} label={t("环境变量使用说明","About environment variables")}
@@ -154,7 +153,7 @@ function Secrets({node,lang,initial,client,live,offline}:Props & {initial:View; 
       {t("操作未确认，请重新打开设备详情核对。","Change unconfirmed. Reopen device details to check.")}
     </p>}
     {action && rows && <Editor action={action} computer={hostDeviceName(node,lang)} rows={rows}
-      t={t} close={close} submit={submit} busy={busy} enabled={enabled}/>}
+      t={t} close={close} submit={submit} busy={busy} enabled={!disabled}/>}
   </section>;
 }
 
@@ -169,7 +168,7 @@ function Editor({action,computer,rows,t,close,submit,busy,enabled}:{
   const input = useRef<HTMLInputElement>(null);
   useLayoutEffect(()=>{
     const field=input.current;
-    const hide = ()=>{if(document.hidden) close();};
+    const hide = ()=>{if(document.hidden && field){field.value="";setFilled(false);}};
     window.addEventListener("pagehide",close);
     document.addEventListener("visibilitychange",hide);
     return ()=>{

@@ -16,7 +16,7 @@
 | □ F1 构建与边缘 | K1、K2 | 最终镜像首建 PNG 可解码、编辑器可用、相邻未知资源 404；逐平台回读下载包、签名和摘要。 |
 | □ F2 身份 | K3 | 候选真实 SSO：访客、普通用户、退出后后台直返 404，无跳转、不缓存；管理员可进。一次性账号注销错短语零提交，成功一次、旧会话失效。 |
 | □ F3 接入与终端 | K4、K5 | 干净 Mac、Windows、自建 Server 接入到首聊；旧设备重开、同号另端免刷新。手机/平板首建与编辑头像、取消、保存、转屏重开无丢稿。 |
-| □ F4 同步 | K4、K5 | 同号第二节点两轮上下线，四次增量齐；选模行和浮层不闪、不重建、草稿保留，权限未恢复零写，撤权即清。 |
+| □ F4 同步 | K4、K5 | 前后台往返、聚焦和 SSE 重连期间缓存画面零闪烁，等值不重建、差量原位合入；同号第二节点两轮上下线，四次增量齐；选模行和浮层不闪、不重建、草稿保留，权限未恢复零写，撤权即清。 |
 | □ F5 模型与计量 | K4 | 对话/执行双默认、单派覆盖与清除路由正确；适用时实核托管宿主接入、同代保活、注销断连及独立账本，缺计量不算零。 |
 | □ F6 核心业务 | K6 | 真问答、跨会话记忆与整理、技能换版、MCP 和联网有独立回执；同一任务重开保号、画布跨端保存只交付一次。 |
 | □ F7 数据与执行 | K7 | 两设备断线重连清副本不删原件；合成秘密不泄漏，外部入口不提权，原卡授权竞答只生效一次，撤销阻断排队和在跑。 |
@@ -41,6 +41,7 @@
 | --- | --- | --- |
 | F0 / K0 接口 | `deploy/test_contract_checks.py`、`deploy/verify_gateway_contract.py` | 运行中 Core 全部操作与 Gateway **容器内实际挂载**逐项相符，移除 `manageDeviceTool` 的反例必须失败。 |
 | F3 / K4 登录与下载 | 下方工具箱、登录矩阵 | 切前台、短断流、取消后旧回包不能重开或误关；GitHub、Codex 成功由稳定父视图仅提示一次；下载进度不重挂按钮、不切换禁用态或逐帧闪色。 |
+| F4 / K4、K5 前台恢复 | `HostWorkspace.audit.cjs --resume`、`HostDevices.test.tsx`、`HostWorkspaceTests/testForegroundResumeCache`、`DeviceStorageTests/testConfirmedReadingDuringUpdates`、`HostSyncTest.foregroundResumeCache` | 下方恢复矩阵逐项通过；首载、撤权与换号反例独立核。 |
 | F4 / K4 设备 | `HostDevices.test.tsx`、`DEVICE_CASE=phone-dark node tests/ui/devices/device-secrets.audit.cjs` | 断网与设备离线分开；无缓存单提示，同身份仅保留安全数据，重连不闪。授权待定时编辑与提交禁用，撤权或切号清场。 |
 | F4 / K5 智能体 | `desktop-installs.audit.cjs --agent-menu`、`DeviceToolsUITests/testManagedAgentMenu`、`ManageAgentsUiTest#managedCLI` | 更多菜单禁用，＋中重新启用，不重装、不退出，第三方工具独立。 |
 | F5 / K4 速度 | `HostWorkspace.audit.cjs --models`、`ModelPicker.test.tsx`、`ModelSettingsTests/testFastIcon`、`HostSetupTests/testConcreteChatModel`、`ModelPickerTest#fastIcon`、`HostFlowUiTest#concreteChatModel` | 标准 / Standard、快速 / Fast；仅支持的 `fast` 显黄闪电，标准无占位。 |
@@ -95,6 +96,8 @@ python3 tests/run.py ui/account/account-safety.audit.cjs
 ```
 
 ### K4 接入、选模与同步
+
+**前台恢复矩阵**：按 `HostWorkspace.audit.cjs` 文件头构建隔离站点，运行 `node src/components/HostWorkspace.audit.cjs --resume`；手机、平板按 K5 复核。已登录且已加载时，依次隐藏/显示、失焦/聚焦、断流，延迟握手和 delta，重复等值、短失败、真实变化。逐帧及 DOM 变更记录检查会话、卡片、输入草稿、设备、CPU/内存、多盘、Codex 用量、工具箱、环境变量、模型浮层、MCP 及授权扩展入口：清态/加载、离线/重试、disabled/opacity 跳变、主视图及弹层卸载均为 0；仅目标实体改变。未确认零写，敏感字段不缓存。首载失败可重试，真实离线按快照显示，401、退出、切号、撤权即清，旧回包不能复活。
 
 ```sh
 go test -race -count=1 -v ./server ./node-runner -run '^Test(HostProtocolAdmission|HostDesktopReregistration|HostManagedAdmission|HostModelSelection|HostManagedModelSelection|PaiBootstrapAndCleanup|NodeAgentWorkerDefaults|DeviceToolsWebSocket|GitHubDeviceFlow|PiDualProviderLoopback)$'

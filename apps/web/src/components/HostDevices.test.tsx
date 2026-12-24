@@ -80,7 +80,7 @@ it("keeps the origin and account read mounted without retaining live access",()=
   const stale=(online:boolean)=>{
     expect(sync.confirmed?.nodes.find(n=>n.node_id===desk.node_id)).toBeUndefined();
     expect(sync.memory(id)).toBeUndefined();
-    expect(!!document.querySelector("select")).toBe(!!sync.confirmed);
+    expect(document.querySelector("select")).not.toBeNull();
     expect(badge()?.textContent).toBe(online ? undefined : "Offline");
     expect(document.querySelector(".host-origin")).toBe(computer);
     expect(document.querySelector(".host-memory")).toBeNull();
@@ -169,9 +169,9 @@ it("mounts only a read-only managed node, with no old storage, catalog, CLI or w
   expect(fetcher).not.toHaveBeenCalled();
   expect(tools).not.toHaveBeenCalled();
   act(()=>sync.connection(false));
-  expect(text()).toContain("Checking…");
+  expect(text()).not.toContain("Checking…");
   expect(text()).not.toContain("Test details");
-  expect(text()).not.toContain(node.agents[0].name);
+  expect(text()).toContain(node.agents[0].name);
 });
 
 it("allows only confirmed physical capabilities and immediately closes the menu on revocation",async()=>{
@@ -188,7 +188,7 @@ it("allows only confirmed physical capabilities and immediately closes the menu 
   expect(button("Check and update")!.disabled).toBe(false);
   act(()=>sync.event({type:"node.updated",resource_id:desk.node_id}));
   expect(document.querySelector(".storage-meter")).toBe(meter);
-  expect(button("Check and update")!.disabled).toBe(true);
+  expect(button("Check and update")!.disabled).toBe(false);
   for (const label of ["Manage agents","More device actions"]) {
     const trigger=byLabel(label)!;
     expect(trigger.disabled).toBe(false);
@@ -236,7 +236,8 @@ it("uses the local authenticated toolbox to complete setup without enabling agen
   expect(install).toHaveBeenCalledWith(desk.node_id,"codex","install");
   expect(mutate).not.toHaveBeenCalled();
   act(()=>sync.connection(false));
-  expect(button("Add folders")!.disabled).toBe(true);
+  expect(button("Add folders")!.disabled).toBe(false);
+  expect(sync.confirmed).toBeUndefined();
 });
 
 it("updates ten download frames in place, even when every host revision changes",async()=>{
@@ -270,12 +271,12 @@ it("updates ten download frames in place, even when every host revision changes"
     expect(nodes[1].textContent).toContain(i*5+"%");
   }
   act(()=>sync.connection(false));
-  expect(sync.deviceDisplay).toBeUndefined();
+  expect(sync.deviceDisplay).toBe(sync.snapshot);
   expect(dialog.isConnected).toBe(true);
   expect(nodes.every(n=>n.isConnected)).toBe(true);
-  expect(button("Cancel")!.disabled).toBe(true);
+  expect(button("Cancel")!.disabled).toBe(false);
   act(()=>sync.connection(true));
-  expect(sync.deviceDisplay).toBeUndefined();
+  expect(sync.deviceDisplay).toBe(sync.snapshot);
   await step(11);
   expect(nodes.every(n=>n.isConnected)).toBe(true);
   publish({...http.complete.body,nodes:[{...desk,supports_terminal:false,agent_probes:[login]}]});
@@ -389,11 +390,13 @@ it("keeps the same computer readable through a stream interruption and drops sta
   const input=editorValue();
   await enter(input,"invalid-"+crypto.randomUUID());
   act(()=>sync.connection(false,true));
-  expect(!input.value && !editorValue()).toBe(true);
-  expect(document.querySelector(".node-detail-main[inert]")).not.toBeNull();
-  expect(document.querySelector(".device-notice")?.textContent).toContain("Connection lost");
+  expect(editorValue()).toBe(input);
+  expect(document.querySelector(".node-detail-main[inert],.device-notice")).toBeNull();
   expect(document.querySelector(".storage-meter")).toBe(meter);
-  expect(button("Update")?.disabled).toBe(true);
+  expect(button("Update")?.disabled).toBe(false);
+  const write=vi.spyOn(api.nodeSecrets!,"put");
+  await click("Confirm update");
+  expect(write).not.toHaveBeenCalled();
   act(()=>sync.connection(true));
   publish(http.complete.body);
   expect(document.querySelector(".device-notice")).toBeNull();
@@ -415,7 +418,7 @@ it("does not cover a local permission error during stream recovery",async()=>{
   await renderDevice({});
   act(()=>sync.connection(false,true));
   expect(document.body.textContent).toContain("permission");
-  expect(document.body.textContent).toContain("Connection lost");
+  expect(document.body.textContent).not.toContain("Connection lost");
   await renderDevice({},undefined,true);
   expect(document.body.textContent).toContain("permission");
 });
@@ -445,9 +448,11 @@ it("keeps device secrets stable over lease gaps and retires the editor on actual
   expect(row?.textContent).toContain(secret.name);
   for(let i=0;i<3;i++){
     act(()=>sync.connection(false));
-    expect(button("Update")!.disabled).toBe(true);
+    expect(button("Update")!.disabled).toBe(false);
+    await click("Update");
+    expect(document.querySelector("dialog")).toBeNull();
     act(()=>sync.connection(true));
-    expect(button("Update")!.disabled).toBe(true);
+    expect(button("Update")!.disabled).toBe(false);
     publish(snapshot);
     expect(document.querySelector(".device-secret-row")).toBe(row);
     expect(button("Update")!.disabled).toBe(false);
@@ -457,9 +462,9 @@ it("keeps device secrets stable over lease gaps and retires the editor on actual
   const input=editorValue();
   await enter(input,"invalid-"+crypto.randomUUID());
   act(()=>sync.event({type:"node.updated",resource_id:desk.node_id}));
-  expect(button("Update")!.disabled).toBe(true);
-  expect(editorValue()===input && input.disabled).toBe(true);
-  expect(button("Confirm update")!.disabled).toBe(true);
+  expect(button("Update")!.disabled).toBe(false);
+  expect(editorValue()===input && !input.disabled).toBe(true);
+  expect(button("Confirm update")!.disabled).toBe(false);
   publish({...snapshot,nodes:[{...desk,owned:false}]});
   expect(!input.value && !editorValue()).toBe(true);
   expect(document.querySelector(".device-secrets")?.textContent).toContain("permission");
@@ -501,7 +506,7 @@ it("keeps managed secrets mounted across grant gaps but drops them on node.detai
   expect(details.isConnected).toBe(true);
   act(()=>sync.connection(false));
   expect(document.querySelector(".device-secret-row")).toBe(row);
-  expect(byLabel("Add environment variable")?.disabled).toBe(true);
+  expect(byLabel("Add environment variable")?.disabled).toBe(false);
   act(()=>sync.connection(true));
   send(true);
   expect(list).toHaveBeenCalledOnce();
@@ -566,7 +571,7 @@ it("keeps the last list without replaying an interrupted write or rereading on r
     await click("Confirm update");
     act(()=>sync.connection(false));
     expect(document.querySelector(".device-secret-row")).toBe(row);
-    expect(button("Update")!.disabled).toBe(true);
+    expect(button("Update")!.disabled).toBe(false);
     act(()=>sync.connection(true));
     publish(http.complete.body);
     await act(async()=>release({...secret,description:"late"}));
