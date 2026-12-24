@@ -107,7 +107,7 @@ iPad 对话工作台定向回归复用空闲的既有模拟器，指定独立包
 - `-only-testing:PaiCoTests/GlobalSearchTests` 检查真实请求格式、分组计数、命中位置、空任务判断和插画尺寸。
 - `-only-testing:PaiCoUITests/GlobalSearchUITests/testRiverEmptyAndNoMatches` 检查对话、任务、设备、搜索初始和无结果，包含软键盘与清空恢复。
 - `-only-testing:PaiCoUITests/GlobalSearchUITests/testSearchFiltersChineseLight` 检查筛选热区、计数、逐项移除和保留关键词。按需将末尾换成 `ChineseDark`、`EnglishLight` 或 `EnglishDark`。
-- `-only-testing:PaiCoUITests/GlobalSearchUITests/testJumpToMessageInMiddleOfHistory` 检查历史消息定位、任务打开、返回后的搜索条件和滚动位置。
+- `-only-testing:PaiCoUITests/GlobalSearchUITests/testJumpToMessageInMiddleOfHistory` 检查历史消息定位、任务打开、返回后的搜索条件和滚动位置。iPhone 另验重复点击、切换后返回与任务详情隐藏底栏。选 `PaiCoUITests/NavigationIconUITests/testNavigationIconMatrix` 核对单条系统底栏、中英文顺序和选中项。
 
 设备详情维护使用上面的隔离包名和串行模拟器命令，按影响选择以下测试，全部使用模拟请求或离线预览。
 

@@ -399,7 +399,7 @@ struct GlobalSearchContent: View {
             }
         }
         .navigationDestination(isPresented: Binding(get: { selectedTask != nil }, set: { if !$0 { selectedTask = nil } })) {
-            if let task = selectedTask { TaskDetail(initial: task) }
+            if let task = selectedTask { TaskDetail(initial: task).toolbar(.hidden, for: .tabBar) }
         }
         .sheet(isPresented: $editing) { filterSheet }
         .alert(p.text("无法打开", "Couldn't open"), isPresented: Binding(
@@ -618,7 +618,13 @@ struct GlobalSearchContent: View {
         .scrollDismissesKeyboard(.interactively)
         .accessibilityIdentifier("skiff-search-results")
         if embedded {
-            list.scrollPosition(id: $search.anchor, anchor: .top)
+            let results = list.scrollPosition(id: $search.anchor, anchor: .top)
+            if #available(iOS 18, *), UIDevice.current.userInterfaceIdiom == .phone {
+                // Keep the end visible while the system tab bar changes the viewport during a push.
+                results.defaultScrollAnchor(reading.ratio >= 1 ? .bottom : nil, for: .sizeChanges)
+            } else {
+                results
+            }
         } else {
             list.defaultScrollAnchor(UnitPoint(x: 0.5, y: search.sheetPosition))
         }

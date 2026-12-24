@@ -1903,7 +1903,7 @@ final class PaiCoUITests: XCTestCase {
                 screenshot("Tablet settings " + theme)
                 app.buttons["Close"].tap()
             } else {
-                let tabBar = app.descendants(matching: .any)["skiff-phone-tab-bar"].firstMatch
+                let tabBar = app.tabBars.firstMatch
                 XCTAssertTrue(tabBar.exists)
                 XCTAssertEqual(["bots", "tasks", "nodes", "search", "me"].map { app.buttons["skiff-phone-tab-" + $0].label }, ["Chats", "Tasks", "Devices", "Search", "Me"])
             }
@@ -2216,11 +2216,11 @@ final class PaiCoUITests: XCTestCase {
             if UIDevice.current.userInterfaceIdiom == .phone {
                 let tabIDs = ["bots", "tasks", "nodes", "search", "me"]
                 XCTAssertEqual(tabIDs.map { app.buttons["skiff-phone-tab-" + $0].label }, ["Chats", "Tasks", "Devices", "Search", "Me"])
-                XCTAssertTrue(app.descendants(matching: .any)["skiff-phone-tab-bar"].firstMatch.exists)
+                XCTAssertTrue(app.tabBars.firstMatch.exists)
                 screenshot("Stage2 iPhone tabs " + theme)
                 app.buttons["skiff-sidebar-session-preview-recent"].tap()
                 XCTAssertTrue(app.descendants(matching: .any)["skiff-chat-composer"].waitForExistence(timeout: 8))
-                XCTAssertFalse(app.descendants(matching: .any)["skiff-phone-tab-bar"].firstMatch.exists)
+                XCTAssertFalse(app.tabBars.firstMatch.exists)
                 screenshot("Stage2 iPhone chat " + theme)
                 app.navigationBars.buttons.firstMatch.tap()
                 XCTAssertTrue(app.buttons["skiff-phone-tab-me"].waitForExistence(timeout: 8))
@@ -2236,7 +2236,7 @@ final class PaiCoUITests: XCTestCase {
                 if !privacy.isHittable { app.swipeUp() }
                 privacy.tap()
                 XCTAssertTrue(app.staticTexts["Privacy Policy"].waitForExistence(timeout: 8))
-                XCTAssertFalse(app.descendants(matching: .any)["skiff-phone-tab-bar"].firstMatch.exists)
+                XCTAssertFalse(app.tabBars.firstMatch.exists)
                 screenshot("Stage2 iPhone privacy " + theme)
                 app.swipeUp()
                 screenshot("Stage2 iPhone privacy end " + theme)
@@ -3265,7 +3265,7 @@ final class PaiCoUITests: XCTestCase {
             XCTAssertTrue(app.staticTexts[centerTitle].firstMatch.waitForExistence(timeout: 8))
             let create = app.buttons["skiff-create-pat"]
             XCTAssertTrue(create.waitForExistence(timeout: 10))
-            if UIDevice.current.userInterfaceIdiom == .phone { XCTAssertFalse(app.descendants(matching: .any)["skiff-phone-tab-bar"].firstMatch.exists) }
+            if UIDevice.current.userInterfaceIdiom == .phone { XCTAssertFalse(app.tabBars.firstMatch.exists) }
             XCTAssertFalse(storage.exists)
             screenshot("Stage3 account native " + suffix)
             let email = app.buttons["skiff-account-email"]
@@ -4752,6 +4752,7 @@ final class NavigationIconUITests: XCTestCase {
                                        "-AppleLanguages", zh ? "(zh-Hans)" : "(en)", "-AppleLocale", zh ? "zh_CN" : "en_US"]
                 app.launch()
                 XCTAssertTrue(app.descendants(matching: .any)["skiff-auth-state-signed-in-isolated"].waitForExistence(timeout: 15))
+                if phone { XCTAssertEqual(app.tabBars.count, 1) }
                 let tabs = ids.map { app.buttons[prefix + $0] }
                 XCTAssertTrue(tabs.allSatisfy { $0.isHittable && app.frame.contains($0.frame) })
                 if phone {
@@ -4831,7 +4832,7 @@ final class GlobalSearchUITests: XCTestCase {
             capture("Phone chats 5-tab " + suffix)
             app.buttons["skiff-phone-tab-search"].tap()
             XCTAssertFalse(app.buttons["skiff-search-close"].exists)
-            XCTAssertTrue(app.descendants(matching: .any)["skiff-phone-tab-bar"].firstMatch.exists)
+            XCTAssertTrue(app.tabBars.firstMatch.exists)
             capture("Search tab empty " + suffix)
         } else {
             let search = app.buttons.matching(identifier: "skiff-global-search").allElementsBoundByIndex.first(where: { $0.isHittable })
@@ -4915,8 +4916,11 @@ final class GlobalSearchUITests: XCTestCase {
         attachment.name = "Middle history jump " + (phone ? "iPhone-en-dark" : "iPad-en-dark")
         attachment.lifetime = .keepAlways
         add(attachment)
-        if phone { app.navigationBars.buttons.firstMatch.tap() }
-        else { app.buttons["skiff-global-search"].firstMatch.tap() }
+        if phone {
+            XCTAssertFalse(app.tabBars.firstMatch.exists)
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.001, dy: 0.5))
+                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.88, dy: 0.5)))
+        } else { app.buttons["skiff-global-search"].firstMatch.tap() }
         XCTAssertTrue(hit.waitForExistence(timeout: 8))
         XCTAssertEqual(field.value as? String, "Feishu release")
         XCTAssertTrue(messages.isSelected)
@@ -4928,8 +4932,17 @@ final class GlobalSearchUITests: XCTestCase {
         let task = app.buttons["skiff-search-task-preview-search-task"]
         XCTAssertTrue(task.isHittable)
         let y = task.frame.midY
+        if phone {
+            app.buttons["skiff-phone-tab-search"].tap()
+            XCTAssertEqual(task.frame.midY, y, accuracy: 2)
+            app.buttons["skiff-phone-tab-me"].tap()
+            app.buttons["skiff-phone-tab-search"].tap()
+            XCTAssertEqual(field.value as? String, "Feishu release")
+            XCTAssertEqual(task.frame.midY, y, accuracy: 2)
+        }
         task.tap()
         XCTAssertTrue(app.navigationBars["T-009"].waitForExistence(timeout: 8))
+        if phone { XCTAssertTrue(app.tabBars.firstMatch.waitForNonExistence(timeout: 3)) }
         app.navigationBars.buttons.firstMatch.tap()
         XCTAssertTrue(task.waitForExistence(timeout: 8))
         let visible = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: task)
@@ -5281,7 +5294,7 @@ final class VisualRedesignShowcaseUITests: XCTestCase {
 
             if phone {
                 // Chats root list with bottom tab bar
-                XCTAssertTrue(app.descendants(matching: .any)["skiff-phone-tab-bar"].firstMatch.waitForExistence(timeout: 8))
+                XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 8))
                 snap("02_chats_list_\(language)_\(theme)")
 
                 // Chat detail (no bottom tab bar)
@@ -5289,7 +5302,7 @@ final class VisualRedesignShowcaseUITests: XCTestCase {
                 XCTAssertTrue(recent.waitForExistence(timeout: 8))
                 recent.tap()
                 XCTAssertTrue(app.descendants(matching: .any)["skiff-chat-composer"].waitForExistence(timeout: 8))
-                XCTAssertFalse(app.descendants(matching: .any)["skiff-phone-tab-bar"].firstMatch.exists)
+                XCTAssertFalse(app.tabBars.firstMatch.exists)
                 snap("03_chat_detail_\(language)_\(theme)")
 
                 // Member info & connectors

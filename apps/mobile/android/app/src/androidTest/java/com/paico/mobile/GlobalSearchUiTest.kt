@@ -80,7 +80,7 @@ class GlobalSearchUiTest {
             val expectedOrder = listOf(Page.Bots, Page.Tasks, Page.Nodes, Page.Search, Page.Me)
             assertEquals(expectedOrder, primaryPages)
             val bounds = expectedOrder.map {
-                compose.onNodeWithTag("nav-${it.name}").assertIsDisplayed().fetchSemanticsNode().boundsInRoot.left
+                compose.onNodeWithTag("nav-${it.name}").assertTouchTarget().fetchSemanticsNode().boundsInRoot.left
             }
             assertEquals(bounds.sorted(), bounds)
             val expectedLabels = if (english) listOf("Chats", "Tasks", "Devices", "Search", "Me")
@@ -192,6 +192,16 @@ class GlobalSearchUiTest {
         awaitTag(history)
         tag(history).assertIsSelected().assertIsDisplayed()
         tag("search-scope-tasks").assertIsSelected()
+        if (phone) {
+            val top = tag(history).fetchSemanticsNode().boundsInRoot.top
+            tag("nav-Search").assertIsSelected().performClick()
+            tag("nav-Me").performClick()
+            tag("nav-Me").assertIsSelected()
+            tag("nav-Search").performClick()
+            awaitTag(history)
+            tag("search-scope-tasks").assertIsSelected()
+            assertEquals(top, tag(history).assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top, 1f)
+        }
         tag("global-search-query").assertTextContains("搜索 Search")
     }
 

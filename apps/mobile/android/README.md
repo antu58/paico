@@ -78,7 +78,7 @@ adb pull "/sdcard/Download/paico-tests/${OUT##*/}" "$OUT/android"
 
 ### 搜索与空列表
 
-按上面的隔离截图步骤选 [GlobalSearchUiTest](app/src/androidTest/java/com/paico/mobile/GlobalSearchUiTest.kt) 的单条用例。手机或平板选 `lightChinese`、`darkEnglish` 验证筛选、清除、分类计数和打开历史消息、会话、任务。需要实测软键盘时，先确认模拟器已开启硬件键盘下显示输入法，再传 `-e ime true`。用 `emptyWorkspace` 核对空对话、设备、任务和已全部完成的任务，用 `staleAndMissingCachedHistoryAndCancellation` 验证旧请求取消和结果失效。宽屏选 `foldResizeKeepsSearchAndPosition` 检查从任务详情返回的位置、599/600 dp 切换和模拟铰链。接口、分页计数及高亮用 `./gradlew :app:testUiTestUnitTest --tests com.paico.mobile.GlobalSearchTest`。
+按上面的隔离截图步骤选 [GlobalSearchUiTest](app/src/androidTest/java/com/paico/mobile/GlobalSearchUiTest.kt) 的单条用例。手机或平板选 `lightChinese`、`darkEnglish` 验证筛选、清除、分类计数和打开历史消息、会话、任务。手机另验五个底栏入口的顺序与触区、重复点击与切页返回后的搜索状态。需要实测软键盘时，先确认模拟器已开启硬件键盘下显示输入法，再传 `-e ime true`。用 `emptyWorkspace` 核对空对话、设备、任务和已全部完成的任务，用 `staleAndMissingCachedHistoryAndCancellation` 验证旧请求取消和结果失效。宽屏选 `foldResizeKeepsSearchAndPosition` 检查从任务详情返回的位置、599/600 dp 切换和模拟铰链。接口、分页计数及高亮用 `./gradlew :app:testUiTestUnitTest --tests com.paico.mobile.GlobalSearchTest`。
 
 ### 任务与动态
 

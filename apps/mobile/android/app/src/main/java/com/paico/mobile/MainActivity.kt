@@ -566,52 +566,20 @@ private fun SkiffWebRail(
 
 @Composable
 private fun SkiffMobileBottomNav(model: AppModel, current: Page, onSelect: (Page) -> Unit) {
-    val unreadChats = model.book.sessions.count { it.unread || it.needsYou }
-    Column(
-        Modifier.fillMaxWidth().background(linear.navigation)
-            .windowInsetsPadding(WindowInsets.navigationBars)
-            .testTag("primary-bottom-nav")
-    ) {
-        HorizontalDivider(color = linear.border)
-        Row(
-            Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(horizontal = 4.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            primaryPages.forEach { page ->
-                val selected = current == page
-                val tint = if (selected) linear.link else linear.secondary
-                Column(
-                    Modifier.weight(1f).heightIn(min = 60.dp)
-                        .clip(LinearTokens.md)
-                        .testTag("nav-${page.name}")
-                        .selectable(selected = selected, role = Role.Tab, onClick = { onSelect(page) })
-                        .padding(vertical = 6.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        PageGlyph(page, size = 22.dp, tint = tint)
-                        if (page == Page.Bots && unreadChats > 0) {
-                            Box(
-                                Modifier.align(Alignment.TopEnd).offset(x = 5.dp, y = (-2).dp)
-                                    .size(7.dp).clip(CircleShape)
-                                    .background(linear.unreadDot)
-                                    .border(1.dp, linear.navigation, CircleShape)
-                            )
-                        }
+    val unreadChats = model.book.sessions.any { it.unread || it.needsYou }
+    NavigationBar(Modifier.testTag("primary-bottom-nav")) {
+        primaryPages.forEach { page ->
+            NavigationBarItem(
+                selected = current == page,
+                onClick = { onSelect(page) },
+                modifier = Modifier.testTag("nav-${page.name}"),
+                icon = {
+                    BadgedBox(badge = { if (page == Page.Bots && unreadChats) Badge() }) {
+                        PageGlyph(page, size = 24.dp)
                     }
-                    Text(
-                        pageTitle(model, page),
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
-                        ),
-                        color = tint
-                    )
-                }
-            }
+                },
+                label = { Text(pageTitle(model, page)) }
+            )
         }
     }
 }

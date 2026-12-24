@@ -1213,55 +1213,38 @@ struct Workbench: View {
 
     // MARK: - iPhone Minimal Shell
 
-    private var phoneTabs: some View {
-        PhoneTabBar(selection: Binding(get: { activePhoneTab }, set: { area = $0 }))
-    }
-
     private var phoneShell: some View {
-        VStack(spacing: 0) {
-            Group {
-                switch activePhoneTab {
-                case .bots:
-                    NavigationStack(path: $botPath) {
-                        WorkspaceList(area: .bots, botPath: $botPath)
-                    }
-                case .tasks:
-                    NavigationStack(path: $taskPath) {
-                        TaskListView().id(state.workspace.account?.user_id)
-                    }
-                    .id(area)
-                case .nodes:
-                    NavigationStack(path: $nodePath) {
-                        WorkspaceList(area: .nodes, botPath: $nodePath)
-                    }
-                case .search:
-                    NavigationStack {
-                        // Push the tab bar with the search page. Resizing its list mid-push loses the bottom offset.
-                        VStack(spacing: 0) {
-                            GlobalSearchContent(search: $search, embedded: true, onOpen: openSearchTarget)
-                                .accessibilityElement(children: .contain)
-                                .accessibilityIdentifier("skiff-search-tab")
-                            phoneTabs
-                        }
-                        .navigationDestination(item: $phoneHit) { target in
-                            if case .conversation(let bot, let session, _) = target {
-                                WorkspaceDetail(area: .bots, id: bot, requestedSession: session)
+        let selection = Binding(get: { activePhoneTab }, set: { area = $0 })
+        return Group {
+            if UIDevice.current.userInterfaceIdiom == .phone {
+                TabView(selection: selection) {
+                    ForEach(Area.phoneTabs) { tab in
+                        Group {
+                            // Search pushes both chats and tasks. Each destination hides the bar.
+                            if tab == .search {
+                                phoneStack(tab)
+                            } else {
+                                phoneStack(tab)
+                                    .toolbar(showsPhoneTabBar ? .visible : .hidden, for: .tabBar)
                             }
                         }
+                        .tabItem {
+                            Label(tab.label(p), image: tab.icon.rawValue)
+                                .accessibilityIdentifier("skiff-phone-tab-" + tab.rawValue)
+                        }
+                        .tag(tab)
                     }
-                case .me:
-                    NavigationStack(path: $profilePath) {
-                        ProfileView(secondaryNavigation: true)
-                    }
-                default:
-                    NavigationStack(path: $botPath) {
-                        WorkspaceList(area: .bots, botPath: $botPath)
+                }
+            } else {
+                // Narrow iPad windows keep their existing bottom navigation.
+                VStack(spacing: 0) {
+                    phoneStack(activePhoneTab)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    if showsPhoneTabBar && activePhoneTab != .search {
+                        NarrowPadTabBar(selection: selection)
                     }
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-            if showsPhoneTabBar && activePhoneTab != .search { phoneTabs }
         }
         .background(SkiffTheme.canvas.ignoresSafeArea())
         .background {
@@ -1271,6 +1254,44 @@ struct Workbench: View {
             } label: { EmptyView() }
             .keyboardShortcut("k", modifiers: .command)
             .accessibilityHidden(true)
+        }
+    }
+
+    @ViewBuilder private func phoneStack(_ tab: Area) -> some View {
+        switch tab {
+        case .tasks:
+            NavigationStack(path: $taskPath) {
+                TaskListView().id(state.workspace.account?.user_id)
+            }
+        case .nodes:
+            NavigationStack(path: $nodePath) {
+                WorkspaceList(area: .nodes, botPath: $nodePath)
+            }
+        case .search:
+            NavigationStack {
+                VStack(spacing: 0) {
+                    GlobalSearchContent(search: $search, embedded: true, onOpen: openSearchTarget)
+                        .accessibilityElement(children: .contain)
+                        .accessibilityIdentifier("skiff-search-tab")
+                    if UIDevice.current.userInterfaceIdiom != .phone {
+                        NarrowPadTabBar(selection: $area)
+                    }
+                }
+                .navigationDestination(item: $phoneHit) { target in
+                    if case .conversation(let bot, let session, _) = target {
+                        WorkspaceDetail(area: .bots, id: bot, requestedSession: session)
+                            .toolbar(.hidden, for: .tabBar)
+                    }
+                }
+            }
+        case .me:
+            NavigationStack(path: $profilePath) {
+                ProfileView(secondaryNavigation: true)
+            }
+        default:
+            NavigationStack(path: $botPath) {
+                WorkspaceList(area: .bots, botPath: $botPath)
+            }
         }
     }
 
@@ -1379,9 +1400,9 @@ private struct TabletIconRail: View {
     }
 }
 
-// MARK: - iPhone Minimal Bottom Tab Bar
+// MARK: - Narrow iPad Bottom Tab Bar
 
-private struct PhoneTabBar: View {
+private struct NarrowPadTabBar: View {
     @EnvironmentObject private var p: Preferences
     @Binding var selection: Area
 
