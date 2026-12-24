@@ -8,6 +8,20 @@ class ModelPickerTest {
     private val option = ModelOption("org", "Vendor", "m", "Model", listOf("high"), listOf("fast"), true, false, "codex")
     private val choice = ModelSelection("org", "m", "high", "fast", "codex")
 
+    @Test fun localizedLevelsAndEffectiveEngine() {
+        val keys = "off minimal low medium high xhigh max none auto priority fast normal standard default flex batch turbo unknown".split(" ")
+        assertEquals("关闭 极低 低 中 高 极高 最大 无 自动 优先 快速 普通 标准 标准 弹性 批量 极速 其他", keys.joinToString(" ") { levelLabel(it, false) })
+        assertEquals("Off Minimal Low Medium High Extra High Max None Auto Priority Fast Normal Standard Standard Flex Batch Turbo Other",
+            keys.joinToString(" ") { levelLabel(it, true) })
+        val page = hostBody("complete")
+        page.rows("bots").single().add("effective_chat_model", choice.wire().apply {
+            addProperty("reasoning_effort", "high")
+            addProperty("inherited", true)
+            addProperty("inherited_from", "device")
+        })
+        assertEquals(choice, page.hostSnapshot(null, true, false).bots.values.single().effectiveChatModel?.value)
+    }
+
     @Test fun exactSourceAndIndependentLevels() {
         for (thinking in listOf(null, "high")) for (speed in listOf(null, "fast")) {
             val model = option.copy(thinking_levels = listOfNotNull(thinking), speed_levels = listOfNotNull(speed))

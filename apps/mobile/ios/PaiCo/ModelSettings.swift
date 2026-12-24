@@ -92,6 +92,20 @@ struct ModelContext: Equatable {
     let online: Bool
     let options: [ModelOption]?
     let saved: BotModel?
+    let effective, fallback: ModelSelection?
+
+    var initial: ModelSelection? {
+        if target.canInherit && options?.isEmpty == true { return nil }
+        var value = effective ?? saved?.selection
+        if target.canInherit && effective == nil && (value == nil || (options != nil && option(value) == nil)) {
+            value = fallback
+        }
+        if let item = option(value) {
+            if item.thinking_levels.isEmpty { value?.thinking = nil }
+            if item.speed_levels.isEmpty { value?.speed = nil }
+        }
+        return value
+    }
 
     func option(_ choice: ModelSelection?) -> ModelOption? {
         guard let choice else { return nil }
@@ -111,14 +125,20 @@ extension HostWorkspace {
         guard let account, let host = page?.nodes[nodeID], host.owned == true, host.host_attached,
               host.host_protocol == 1, let revision = host.host_revision else { return nil }
         let saved: BotModel?
+        let effective: EffectiveModel?
         var epoch: Int64?
         switch target {
-        case .chat: saved = host.default_chat_model.map(BotModel.selected)
-        case .worker: saved = host.default_worker_model.map(BotModel.selected)
+        case .chat:
+            saved = host.default_chat_model.map(BotModel.selected)
+            effective = host.effective_chat_model
+        case .worker:
+            saved = host.default_worker_model.map(BotModel.selected)
+            effective = host.effective_worker_model
         case .pai(let id):
             guard let bot = page?.bots[id], bot.host_node_id == nodeID else { return nil }
             epoch = bot.host_epoch
             saved = bot.chat_model
+            effective = bot.effective_chat_model
         }
         if case .selected(let value) = saved, host.device_type == "cloud", value.engine != nil { return nil }
         let options = host.model_catalog?.filter {
@@ -128,7 +148,8 @@ extension HostWorkspace {
         }
         let unique = options.map { Set($0.map(\.value)).count == $0.count } == true
         return ModelContext(owner: account, nodeID: nodeID, revision: revision, generation: lease(nodeID),
-                            target: target, epoch: epoch, online: host.online, options: unique ? options : nil, saved: saved)
+                            target: target, epoch: epoch, online: host.online, options: unique ? options : nil, saved: saved,
+                            effective: effective?.selection, fallback: target.canInherit ? host.effective_chat_model?.selection ?? host.default_chat_model : nil)
     }
 
     // Rebind a draft only if the new grant describes exactly the same setting.
@@ -154,13 +175,18 @@ extension HostWorkspace {
     }
 }
 
-@MainActor private func levelLabel(_ key: String, _ p: Preferences) -> String {
+@MainActor func levelLabel(_ key: String, _ p: Preferences) -> String {
     switch key {
     case "fast": p.text("快速", "Fast")
-    case "standard": p.text("标准", "Standard")
+    case "standard", "default": p.text("标准", "Standard")
+    case "priority": p.text("优先", "Priority")
+    case "flex": p.text("弹性", "Flex")
+    case "batch": p.text("批量", "Batch")
+    case "turbo": p.text("极速", "Turbo")
+    case "none": p.text("无", "None")
+    case "auto": p.text("自动", "Auto")
     case "normal": p.text("普通", "Normal")
-    case "default": p.text("默认", "Default")
-    default: NodeAgent.thinkingLevels.contains(key) ? NodeAgent.thinkingLabel(key, chinese: p.chinese) : key
+    default: NodeAgent.thinkingLevels.contains(key) ? NodeAgent.thinkingLabel(key, chinese: p.chinese) : p.text("其他", "Other")
     }
 }
 
@@ -177,15 +203,20 @@ struct DeviceModelDefaults: View {
 }
 
 extension EffectiveModel {
+    var selection: ModelSelection {
+        ModelSelection(provider: provider, model: model, thinking: reasoning_effort, speed: speed, engine: engine)
+    }
+
     @MainActor func label(_ p: Preferences) -> String? {
         guard !provider.isEmpty, !model.isEmpty else { return nil }
-        let source: String? = switch inherited_from {
-        case "platform": p.text("跟随平台默认", "Platform default")
-        case "device": p.text("跟随设备默认", "Device default")
-        default: nil
-        }
-        return [inherited ? source : nil, provider, model, reasoning_effort.map { levelLabel($0, p) },
-                speed.map { levelLabel($0, p) }].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+        return selection.summary(nil, p)
+    }
+}
+
+extension ModelSelection {
+    @MainActor func summary(_ option: ModelOption?, _ p: Preferences) -> String {
+        [option?.sourceLabel ?? provider, option?.name ?? model, thinking.map { levelLabel($0, p) },
+         speed.map { levelLabel($0, p) }].compactMap { $0 }.joined(separator: " · ")
     }
 }
 
@@ -219,26 +250,14 @@ struct ModelSettingRow: View {
     }
 
     private func summary(_ context: ModelContext) -> String {
-        let effective = switch target {
-        case .chat: host.effective_chat_model
-        case .worker: host.effective_worker_model
-        case .pai(let id): state.hosts?.baseline?.bots[id]?.effective_chat_model
-        }
-        if let label = effective?.label(p) { return label }
+        if let value = context.initial { return value.summary(context.option(value), p) }
+        if target.canInherit && context.options?.isEmpty == true { return p.text("没有可用模型", "No models available") }
         if case .legacy(let name) = context.saved { return name }
-        let follow = p.text("跟随电脑默认", "Use computer default")
-        let inherits = target.canInherit && context.saved == nil
-        guard let value = inherits ? host.default_chat_model : context.saved?.selection else {
-            return inherits ? follow : p.text("未设置", "Not set")
-        }
-        let option = context.option(value)
-        return [inherits ? follow : nil, option?.sourceLabel ?? value.provider, option?.name ?? value.model,
-                value.thinking.map { levelLabel($0, p) }, value.speed.map { levelLabel($0, p) }]
-            .compactMap { $0 }.joined(separator: " · ")
+        return p.text("未设置", "Not set")
     }
 }
 
-private struct ModelPicker: View {
+struct ModelPicker: View {
     @EnvironmentObject private var p: Preferences
     @Environment(\.dismiss) private var dismiss
     let hosts: HostWorkspace
@@ -250,10 +269,10 @@ private struct ModelPicker: View {
     init(hosts: HostWorkspace, context: ModelContext) {
         self.hosts = hosts
         self.context = context
-        if case .legacy(let id) = context.saved {
+        if case .legacy(let id) = context.saved, context.initial == nil {
             _draft = State(initialValue: ModelSelection(provider: "", model: id))
         } else {
-            _draft = State(initialValue: context.saved?.selection)
+            _draft = State(initialValue: context.initial)
         }
     }
 
@@ -265,7 +284,7 @@ private struct ModelPicker: View {
         }
         if !context.online { return p.text("设备离线", "Device offline") }
         guard let options = context.options else { return p.text("模型列表暂不可用", "Model list unavailable") }
-        if options.isEmpty && !context.accepts(nil) { return p.text("没有可用模型", "No models available") }
+        if options.isEmpty { return p.text("没有可用模型", "No models available") }
         if failure == .expired { return p.text("当前无法修改", "Editing unavailable") }
         return nil
     }
@@ -290,7 +309,7 @@ private struct ModelPicker: View {
             ToolbarItem(placement: .cancellationAction) { SkiffSheetButton(.cancel) { dismiss() }.disabled(saving) }
             ToolbarItem(placement: .confirmationAction) {
                 SkiffSheetButton(.confirm(p.text("保存", "Save")), busy: saving, action: save)
-                    .disabled(status != nil || readOnly || !context.accepts(draft))
+                    .disabled(status != nil || readOnly || draft == context.initial || !context.accepts(draft))
                     .accessibilityIdentifier("model-save")
             }
         }
@@ -303,39 +322,26 @@ private struct ModelPicker: View {
         let models = options.filter { $0.provider == draft?.provider && $0.engine == draft?.engine }
         var seen = Set<ModelSelection>()
         let providers = options.filter { seen.insert($0.source).inserted }
-        if context.target.canInherit {
-            Button { draft = nil } label: {
-                HStack {
-                    Text(p.text("跟随电脑默认", "Use computer default")).foregroundStyle(SkiffTheme.ink)
-                    Spacer()
-                    if draft == nil { Image(systemName: "checkmark") }
-                }.frame(minHeight: 44)
-            }.accessibilityIdentifier("model-inherit").accessibilityAddTraits(draft == nil ? .isSelected : [])
-        }
-        if options.isEmpty {
-            Text(p.text("没有可用模型", "No models available")).foregroundStyle(SkiffTheme.muted)
-        } else {
-            Section {
-                menu("provider", p.text("供应商", "Provider"), models.first?.sourceLabel ?? draft?.provider) {
-                    ForEach(providers, id: \.source) { item in
-                        Button(item.sourceLabel) { if models.first?.source != item.source { draft = item.source } }
+        Section {
+            menu("provider", p.text("供应商", "Provider"), models.first?.sourceLabel ?? draft?.provider) {
+                ForEach(providers, id: \.source) { item in
+                    Button(item.sourceLabel) { if models.first?.source != item.source { draft = item.source } }
+                }
+            }
+            menu("model", p.text("模型", "Model"), selected?.name ?? draft?.model) {
+                ForEach(models, id: \.model) { item in
+                    Button(item.name) {
+                        if selected != item || draft.map(item.accepts) != true { draft = item.value }
                     }
                 }
-                menu("model", p.text("模型", "Model"), selected?.name ?? draft?.model) {
-                    ForEach(models, id: \.model) { item in
-                        Button(item.name) {
-                            if selected != item || draft.map(item.accepts) != true { draft = item.value }
-                        }
-                    }
-                }.disabled(models.isEmpty)
-                if let selected {
-                    levels("thinking", p.text("思考强度", "Thinking"), selected.thinking_levels, \.thinking)
-                    levels("speed", p.text("速度", "Speed"), selected.speed_levels, \.speed)
-                }
-            } footer: {
-                if let draft, !draft.model.isEmpty, selected == nil || (context.saved?.selection == draft && selected?.accepts(draft) != true) {
-                    Text(p.text("原设置不可用，请重新选择。", "Previous selection unavailable. Choose again."))
-                }
+            }.disabled(models.isEmpty)
+            if let selected {
+                levels("thinking", p.text("思考强度", "Thinking"), selected.thinking_levels, \.thinking)
+                levels("speed", p.text("速度", "Speed"), selected.speed_levels, \.speed)
+            }
+        } footer: {
+            if let draft, !draft.model.isEmpty, selected == nil || (context.initial == draft && selected?.accepts(draft) != true) {
+                Text(p.text("原设置不可用，请重新选择。", "Previous selection unavailable. Choose again."))
             }
         }
     }

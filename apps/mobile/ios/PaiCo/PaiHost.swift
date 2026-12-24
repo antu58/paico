@@ -168,7 +168,7 @@ struct HostChatPicker: View {
     }
 
     private func form(_ node: HostDevice, _ pai: HostPai, _ current: HostWorkspace.Configuration) -> some View {
-        let saved = pai.chat.map { HostChoice(engine: $0.engine, model: $0.model ?? "", thinking: $0.thinking ?? "") }
+        let saved = (pai.effective_chat ?? pai.chat).map { HostChoice(engine: $0.engine, model: $0.model ?? "", thinking: $0.thinking ?? "") }
         let probe = node.chatProbes.first { $0.engine == choice?.engine }
         let models = probe?.models ?? []
         let levels = models.first { $0.id == choice?.model }?.levels ?? []
@@ -176,7 +176,7 @@ struct HostChatPicker: View {
             Picker(p.text("智能体", "Agent"), selection: Binding(get: { choice?.engine ?? "" }, set: { value in
                 choice = value.isEmpty ? nil : HostChoice(engine: value)
             })) {
-                Text(p.text("跟随设备", "Device default")).tag("")
+                if choice == nil { Text(p.text("选择", "Choose")).tag("").disabled(true) }
                 if let choice, probe == nil { Text(p.text("不可用", "Unavailable")).tag(choice.engine).disabled(true) }
                 ForEach(node.chatProbes, id: \.engine) { Text(node.chatAgentName($0.engine)).tag($0.engine) }
             }

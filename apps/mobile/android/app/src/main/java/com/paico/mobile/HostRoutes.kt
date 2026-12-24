@@ -87,18 +87,18 @@ internal fun HostInfo(model: AppModel, client: HostClient, botId: String) {
     ProfileDivider()
     if (editing) {
         val version = remember { host.revision }
-        var draft by remember { mutableStateOf(pai.chat) }
+        val initial = effective?.copy(source = null) ?: pai.chat
+        var draft by remember { mutableStateOf(initial) }
         val chosen = draft
         val models = host.probes.singleOrNull { it.engine == chosen?.engine }?.models.orEmpty()
         val levels = models.singleOrNull { it.id == chosen?.model }?.supported_thinking_levels.orEmpty()
-        val follow = model.t("跟随设备", "Device default")
         val inherit = model.t("跟随智能体", "Agent default")
-        val valid = chosen == null || chosen.validIn(host)
+        val valid = chosen?.validIn(host) == true
         LinearDialog(onDismissRequest = { editing = false }, title = { Text(model.t("对话模型", "Chat model")) },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Choice(model.t("智能体", "Agent"), chosen?.engine.orEmpty(),
-                        listOf("" to follow) + choices.map { it.engine to it.name.ifBlank { it.engine } },
+                        choices.map { it.engine to it.name.ifBlank { it.engine } },
                         { engine -> draft = if (engine.isBlank()) null else HostChat(engine, "", "", null) })
                     if (chosen != null && choices.any { it.engine == chosen.engine }) {
                         Choice(model.t("模型", "Model"), chosen.model,
@@ -114,7 +114,7 @@ internal fun HostInfo(model: AppModel, client: HostClient, botId: String) {
                 LinearPrimaryButton({
                     editing = false
                     model.saveHostChat(snapshot, botId, chosen)
-                }, enabled = client.sync.current?.bots?.get(pai.id) == pai && version == host.revision && valid && chosen != pai.chat) { Text(model.t("保存", "Save")) }
+                }, enabled = client.sync.current?.bots?.get(pai.id) == pai && version == host.revision && valid && chosen != initial) { Text(model.t("保存", "Save")) }
             }, dismissButton = {
                 LinearTextButton({ editing = false }) { Text(model.t("取消", "Cancel")) }
             })

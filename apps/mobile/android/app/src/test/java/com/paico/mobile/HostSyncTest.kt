@@ -118,7 +118,7 @@ class HostSyncTest {
         apply(page)
         val pai = sync.current!!.bots.getValue(bot)
         assertNull(pai.chatModel)
-        assertEquals("Platform default · Example · A · High · Fast", pai.effectiveChatModel!!.summary(true))
+        assertEquals("Example · A · High · Fast", pai.effectiveChatModel!!.summary(true))
         assertEquals(pai.effectiveChatModel, sync.current!!.nodes.getValue("desk").effectiveWorkerModel)
         assertEquals("暂无", memorySummaryText(false, json("updated_at" to null)))
         assertEquals("暂不可用", memorySummaryText(false, null))

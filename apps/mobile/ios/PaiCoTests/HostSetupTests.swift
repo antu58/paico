@@ -193,6 +193,74 @@ final class HostSetupTests: XCTestCase {
 }
 
 extension HostSetupTests {
+    @MainActor func testConcreteChatModel() async throws {
+        XCTAssertTrue(SkiffStorage.current.isIsolated)
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let p = Preferences(defaults: storage.defaults)
+        let app = AppState(preferences: p, gateway: try Gateway(Gateway.local), transport: MockProtocol.session(), storage: storage)
+        let hosts = try XCTUnwrap(app.hosts)
+        let scene = try await activeScene()
+        let previous = scene.windows.first { $0.isKeyWindow }
+        let window = UIWindow(windowScene: scene)
+        defer { window.isHidden = true; previous?.makeKeyAndVisible() }
+        var page = HostExample.page()
+        var host = try XCTUnwrap((page["nodes"] as? [[String: Any]])?.first)
+        var row = try XCTUnwrap((page["bots"] as? [[String: Any]])?.first)
+        let model = ModelSelection(provider: "openai", model: "gpt-6.3-astra", thinking: "medium", speed: "priority", engine: "codex")
+        let directory: [String: Any] = ["engine":"codex", "provider":"openai", "provider_label":"OpenAI",
+            "model": model.model, "model_label":model.model, "thinking_levels":["medium","high"], "speed_levels":["priority","fast"],
+            "supports_chat":true, "supports_worker":true]
+        let effective: [String: Any] = ["provider":"openai", "model":model.model, "engine":"codex", "reasoning_effort":"medium",
+                                        "speed":"priority", "inherited":true, "inherited_from":"device"]
+        host["model_catalog"] = [directory]
+        page["nodes"] = [host]
+        row["chat_model"] = NSNull()
+        row["effective_chat_model"] = effective
+        let keys = "off minimal low medium high xhigh max none auto priority fast normal standard default flex batch turbo unknown".components(separatedBy: " ")
+        for language in [Language.zh, .en] {
+            p.language = language
+            XCTAssertEqual(keys.map { levelLabel($0, p) }.joined(separator: ","), p.text(
+                "关闭,极低,低,中,高,极高,最大,无,自动,优先,快速,普通,标准,标准,弹性,批量,极速,其他",
+                "Off,Minimal,Low,Medium,High,Extra High,Max,None,Auto,Priority,Fast,Normal,Standard,Standard,Flex,Batch,Turbo,Other"))
+            window.overrideUserInterfaceStyle = p.chinese == (UIDevice.current.userInterfaceIdiom == .pad) ? .dark : .light
+            hosts.reset(HostExample.account)
+            _ = hosts.receive(.ready, from: HostExample.account)
+            row["chat_model"] = NSNull()
+            page["bots"] = [row]
+            app.workspace = try await HostExample.install(page, on: hosts)
+            let bot = try XCTUnwrap(app.workspace.bots.first)
+            let target = ModelTarget.pai(bot.id)
+            let context = try XCTUnwrap(hosts.modelContext("desk", target))
+            let value = try XCTUnwrap(context.initial)
+            XCTAssertEqual(value, model)
+            XCTAssertEqual(value.summary(context.option(value), p), "OpenAI · Codex · gpt-6.3-astra · " + p.text("中 · 优先", "Medium · Priority"))
+            var writes = [ModelSelection?]()
+            hosts.modelWriter = { _ in { writes.append($0) } }
+            func render(_ editing: Bool) async throws {
+                let view = NavigationStack {
+                    BotPanel(bot: bot, selectedSession: nil, choose: { _ in }, initialInformation: true, requestDeletion: { _ in XCTFail() })
+                        .navigationTitle(p.text("派派详情", "Pai Details")).navigationBarTitleDisplayMode(.inline)
+                        .background(ProfileStyle.canvas.ignoresSafeArea())
+                }.sheet(isPresented: .constant(editing)) { ModelPicker(hosts: hosts, context: context) }
+                window.rootViewController = UIHostingController(rootView: view.environmentObject(p).environmentObject(app).environment(\.locale, p.locale))
+                window.makeKeyAndVisible()
+                try await screenshot(window, "model-\(language.rawValue)-\(editing ? "picker" : "info")")
+            }
+            try await render(false)
+            try await render(true)
+            XCTAssertTrue(writes.isEmpty)
+            var changed = value
+            changed.speed = "fast"
+            try await hosts.saveModel(changed, in: context)
+            XCTAssertEqual(writes, [changed])
+            row["chat_model"] = ["engine":"pi-agent", "provider":"old", "model":"retired"]
+            page["bots"] = [row]
+            _ = try await HostExample.install(page, on: hosts)
+            XCTAssertEqual(hosts.modelContext("desk", target)?.initial, model)
+            XCTAssertNil(hosts.revalidated(context))
+        }
+    }
+
     @MainActor func testPaiLifecycleAppearance() async throws {
         XCTAssertTrue(SkiffStorage.current.isIsolated)
         let storage = SkiffStorage(mode: .isolatedFresh)

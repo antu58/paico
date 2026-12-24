@@ -1,7 +1,6 @@
 package com.paico.mobile
 
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -50,31 +49,27 @@ internal fun List<ModelOption>.forUse(worker: Boolean) = filter { if (worker) it
 private fun List<ModelOption>.option(value: ModelSelection?) =
     singleOrNull { it.source == value?.source && it.model == value.model }
 
-private fun effort(value: String, en: Boolean) = thinkingLabel(value, en).takeUnless { it == "—" } ?: value
-
-private fun speed(value: String, en: Boolean) = when (value) {
+internal fun levelLabel(value: String, en: Boolean) = when (value) {
     "fast" -> if (en) "Fast" else "快速"
+    "priority" -> if (en) "Priority" else "优先"
     "normal" -> if (en) "Normal" else "普通"
-    "standard" -> if (en) "Standard" else "标准"
-    "default" -> if (en) "Default" else "默认"
-    else -> value
+    "standard", "default" -> if (en) "Standard" else "标准"
+    "flex" -> if (en) "Flex" else "弹性"
+    "batch" -> if (en) "Batch" else "批量"
+    "turbo" -> if (en) "Turbo" else "极速"
+    "none" -> if (en) "None" else "无"
+    "auto" -> if (en) "Auto" else "自动"
+    else -> thinkingLabel(value, en).takeUnless { it == "—" } ?: if (en) "Other" else "其他"
 }
 
 internal data class EffectiveModel(val value: ModelSelection, val inheritedFrom: String?) {
-    fun summary(en: Boolean): String {
-        val source = when (inheritedFrom) {
-            "device" -> if (en) "Device default" else "跟随设备默认"
-            "platform" -> if (en) "Platform default" else "跟随平台默认"
-            else -> null
-        }
-        return listOfNotNull(source, value.summary(emptyList(), en)).joinToString(" · ")
-    }
+    fun summary(en: Boolean) = value.summary(emptyList(), en)
 }
 
 private fun ModelSelection.summary(options: List<ModelOption>, en: Boolean): String {
     val selected = options.option(this)
     return listOfNotNull(selected?.vendor ?: provider, selected?.tool ?: engine,
-        selected?.title ?: model, thinking?.let { effort(it, en) }, speed?.let { speed(it, en) }).joinToString(" · ")
+        selected?.title ?: model, thinking?.let { levelLabel(it, en) }, speed?.let { levelLabel(it, en) }).joinToString(" · ")
 }
 
 @Composable
@@ -85,8 +80,8 @@ internal fun HostModels(model: AppModel, client: HostClient, host: HostNode, pai
     key(client, host.id, pai?.id, pai?.epoch) {
         if (pai != null) {
             ModelRow(english, host.modelCatalog?.forUse(false), pai.chatModel, host.online, false,
-                inherit = true, default = host.defaultChatModel, effective = pai.effectiveChatModel
-                    ?: host.effectiveChatModel.takeIf { pai.chatModel == null }, revision = host.revision, loading = !live,
+                pai = true, default = host.effectiveChatModel?.value ?: host.defaultChatModel,
+                effective = pai.effectiveChatModel, revision = host.revision, loading = !live,
                 failed = client.failed, allowed = live && client.canEditModel(host, pai)) { value ->
                 try {
                     client.saveModel(host, pai, value)
@@ -133,22 +128,26 @@ internal fun ModelDefaults(
 @Composable
 private fun ModelRow(
     en: Boolean, catalog: List<ModelOption>?, value: ModelSelection?, online: Boolean, worker: Boolean,
-    effective: EffectiveModel? = null, inherit: Boolean = false, default: ModelSelection? = null, revision: String = "",
+    effective: EffectiveModel? = null, pai: Boolean = false, default: ModelSelection? = null, revision: String = "",
     loading: Boolean = false, failed: Boolean = false, allowed: Boolean = true,
     save: (suspend (ModelSelection?) -> Unit)?
 ) {
     fun t(zh: String, english: String) = if (en) english else zh
     val options = catalog.orEmpty()
     val title = when {
-        inherit -> t("对话模型", "Chat model")
+        pai -> t("对话模型", "Chat model")
         worker -> t("默认执行", "Default execution")
         else -> t("默认对话", "Default chat")
     }
-    val follow = t("跟随电脑默认", "Use computer default")
-    val summary = effective?.summary(en) ?: value?.summary(options, en) ?: if (inherit)
-        listOfNotNull(follow, default?.summary(options, en)).joinToString(" · ") else t("未设置", "Not set")
+    val current = effective?.value ?: if (pai && catalog != null && options.option(value) == null) default else value ?: default
+    val item = options.option(current)
+    val initial = if (pai && catalog?.isEmpty() == true) null else current?.copy(
+        thinking = current.thinking.takeUnless { item?.thinking_levels?.isEmpty() == true },
+        speed = current.speed.takeUnless { item?.speed_levels?.isEmpty() == true })
+    val empty = t("没有可用模型", "No models available")
+    val summary = initial?.summary(options, en) ?: if (pai && catalog?.isEmpty() == true) empty else t("未设置", "Not set")
     var open by remember { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth().testTag(if (inherit) "host-chat" else if (worker) "model-worker" else "model-chat")
+    Row(Modifier.fillMaxWidth().testTag(if (pai) "host-chat" else if (worker) "model-worker" else "model-chat")
         .clickable(role = Role.Button) { open = true }.heightIn(min = 48.dp).padding(horizontal = 15.dp, vertical = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -158,25 +157,26 @@ private fun ModelRow(
         LinearChevronRight()
     }
     if (!open) return
-    val original = remember { value }
+    val original = remember { initial }
+    val saved = remember { value }
     val version = remember { revision }
     val initialOptions = remember { catalog }
-    var draft by remember { mutableStateOf(value) }
+    var draft by remember { mutableStateOf(initial) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<Int?>(null) }
     val scope = rememberCoroutineScope()
     val selected = draft
     val active = options.option(selected)
-    val valid = if (selected == null) inherit else active?.accepts(selected) == true
+    val valid = selected != null && active?.accepts(selected) == true
     val blocked = when {
         loading -> if (catalog == null) t("正在加载…", "Loading…") else null
         failed -> t("无法加载模型", "Couldn’t load models")
         !online -> t("电脑已离线", "Computer offline")
+        catalog?.isEmpty() == true -> empty
         !allowed || error == 403 -> t("没有修改权限", "You can’t edit this setting")
-        version != revision || value != original || initialOptions != catalog || error in listOf(409, 412) ->
+        version != revision || value != saved || initial != original || initialOptions != catalog || error in listOf(409, 412) ->
             t("设置已变化，请重新打开", "Settings changed. Reopen to continue.")
         catalog == null -> t("无法加载模型", "Couldn’t load models")
-        options.isEmpty() && !(inherit && original != null) -> t("暂无可用模型", "No models available")
         save == null -> t("暂时无法保存", "Saving unavailable")
         else -> null
     }
@@ -189,14 +189,6 @@ private fun ModelRow(
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(title, color = linear.ink, style = MaterialTheme.typography.titleLarge)
             Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
-                if (inherit) {
-                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("model-inherit")
-                        .selectable(selected == null, enabled = !busy, role = Role.RadioButton) { draft = null },
-                        verticalAlignment = Alignment.CenterVertically) {
-                        Text(follow, Modifier.weight(1f), color = linear.ink, style = MaterialTheme.typography.bodyMedium)
-                        RadioButton(selected == null, onClick = null)
-                    }
-                }
                 if (options.isNotEmpty() || selected != null) {
                     val providers = options.distinctBy { it.source }
                     val models = options.filter { it.source == selected?.source }
@@ -210,11 +202,11 @@ private fun ModelRow(
                     }
                     if (active != null && selected != null) {
                         if (active.thinking_levels.isNotEmpty()) ModelField(t("思考强度", "Thinking"), "thinking",
-                            selected.thinking, active.thinking_levels, selected.thinking, !busy, { effort(it, en) to null }) {
+                            selected.thinking, active.thinking_levels, selected.thinking?.let { levelLabel(it, en) }, !busy, { levelLabel(it, en) to null }) {
                             draft = selected.copy(thinking = it)
                         }
                         if (active.speed_levels.isNotEmpty()) ModelField(t("速度", "Speed"), "speed",
-                            selected.speed, active.speed_levels, selected.speed, !busy, { speed(it, en) to null }) {
+                            selected.speed, active.speed_levels, selected.speed?.let { levelLabel(it, en) }, !busy, { levelLabel(it, en) to null }) {
                             draft = selected.copy(speed = it)
                         }
                     }

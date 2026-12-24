@@ -7,8 +7,14 @@ import {decodeHosts,type ModelOption} from "../api/hostSnapshot";
 import {RefreshHostContext} from "./HostRoute";
 import {api} from "../api";
 import {DeviceModels,HostModels} from "./ModelPicker";
+import {levelLabel} from "../api/agentModels";
 
 vi.mock("../api",()=>({api:{hostCommands:{chooseModel:vi.fn()}}}));
+it("localizes every model level, including future unknowns",()=>{
+  const keys="off minimal low medium high xhigh max none auto priority fast normal standard default flex batch turbo unknown".split(" ");
+  expect(keys.map(k=>levelLabel(k,"zh"))).toEqual("关闭 极低 低 中 高 极高 最大 无 自动 优先 快速 普通 标准 标准 弹性 批量 极速 其他".split(" "));
+  expect(keys.map(k=>levelLabel(k,"en")).join(",")).toBe("Off,Minimal,Low,Medium,High,Extra High,Max,None,Auto,Priority,Fast,Normal,Standard,Standard,Flex,Batch,Turbo,Other");
+});
 const base={provider:"one",engine:"codex",model:"a"};
 const option:ModelOption={...base,provider_label:"Example",model_label:"A",thinking_levels:["high","low"],speed_levels:["fast"],
   supports_chat:true,supports_worker:true};
@@ -89,29 +95,41 @@ it("does not silently replace stale choices, drops pending requests when scope c
   expect(document.querySelector("dialog")).toBeNull();
 });
 
-it("maps the host catalog, saves an override and explicitly restores inheritance with null",async()=>{
+it("preselects the concrete default, saves only changed fields and follows the next effective model",async()=>{
   const sample=http.complete.body;
   const write=vi.fn(async()=>{});
   vi.spyOn(api.hostCommands!,"chooseModel").mockImplementation(write);
-  const draw=(chat_model:unknown,model_catalog=options)=>{
-    const state=decodeHosts({...sample,nodes:[{...sample.nodes[0],...props,model_catalog}],bots:[{...sample.bots[0],chat_model}]});
+  const model={...option,speed_levels:["priority","fast","default","flex","normal","standard","batch","turbo"]};
+  const draw=(chat_model:unknown,model_catalog:ModelOption[],effective_chat_model?:unknown)=>{
+    const state=decodeHosts({...sample,nodes:[{...sample.nodes[0],...props,model_catalog}],bots:[{...sample.bots[0],chat_model,effective_chat_model}]});
     act(()=>root.render(<RefreshHostContext.Provider value={async()=>{}}>
-      <HostModels node={state.nodes[0]} bot={state.bots[0]} lang="en"/>
+      <HostModels node={state.nodes[0]} bot={state.bots[0]} lang="zh"/>
     </RefreshHostContext.Provider>));
   };
-  draw(null);
-  expect(rows()[0].textContent).toContain("Use computer default · Example");
+  draw(null,[model]);
+  expect(rows()[0].textContent).toBe("对话模型Example · Codex · A · 高 · 快速");
   await click(rows()[0]);
-  pick(0,1);pick(1,1);pick(2,1);pick(3,1);
+  expect([...fields()].map(s=>s.selectedOptions[0].text)).toEqual(["Example · Codex","A","高","快速"]);
+  expect(fields()[0].textContent).not.toMatch(/跟随/);
+  expect([...fields()[3].options].slice(1).map(o=>o.text)).toEqual(["优先","快速","标准","弹性","普通","标准","批量","极速"]);
+  expect(save().disabled).toBe(true);
+  pick(3,1);
   await click(save());
-  expect(write).toHaveBeenCalledWith(expect.objectContaining({id:sample.bots[0].id}),"r1",props.default_chat_model,expect.any(AbortSignal));
-  draw({...base,model:"retired"},[]);
+  const changed={...props.default_chat_model,speed:"priority"};
+  expect(write).toHaveBeenCalledWith(expect.objectContaining({id:sample.bots[0].id}),"r1",changed,expect.any(AbortSignal));
+  draw(changed,[options[2]],{...base,model:"b",reasoning_effort:"low",speed:"standard",inherited:true,inherited_from:"device"});
+  expect(rows()[0].textContent).toBe("对话模型Example · Codex · B · 低");
   await click(rows()[0]);
-  expect(fields()[1].textContent).toContain("retired");
-  pick(0,0);
-  expect(fields()).toHaveLength(1);
+  expect([...fields()].map(s=>s.selectedOptions[0].text)).toEqual(["Example · Codex","B","低"]);
+  expect(save().disabled).toBe(true);
+  pick(2,1);
   await click(save());
-  expect(write).toHaveBeenLastCalledWith(expect.anything(),"r1",null,expect.any(AbortSignal));
+  expect(write).toHaveBeenLastCalledWith(expect.anything(),"r1",{...base,model:"b",thinking:"high"},expect.any(AbortSignal));
+  draw(changed,[]);
+  expect(rows()[0].textContent).toContain("没有可用模型");
+  await click(rows()[0]);
+  expect(fields()).toHaveLength(0);
+  expect(save().disabled).toBe(true);
 });
 
 it("blocks malformed, empty, loading, offline and unauthorized directories, cancellation never writes",async()=>{
@@ -141,7 +159,7 @@ it("keeps confirmed values on rejection and requires a new choice on conflict",a
   expect(fields()[2].value).toBe("high");
 });
 
-it("shows effective values and inheritance without changing the editor selection",async()=>{
+it("shows concrete effective values without inheritance labels",async()=>{
   const sample=http.complete.body;
   const effective={provider:"Two",model:"B",reasoning_effort:"high",speed:"fast",inherited:true,inherited_from:"platform"};
   const state=decodeHosts({...sample,nodes:[{...sample.nodes[0],...props,effective_chat_model:effective,
@@ -151,10 +169,10 @@ it("shows effective values and inheritance without changing the editor selection
     <DeviceModels {...state.nodes[0]} scope="example" lang="en" onSave={vi.fn()}/>
     <HostModels node={state.nodes[0]} bot={state.bots[0]} lang="en"/>
   </>));
-  expect(rows()[0].textContent).toContain("Platform default · Two · B · High · Fast");
+  expect(rows()[0].textContent).toContain("Two · B · High · Fast");
   expect(rows()[1].textContent).toContain("Worker · C");
-  expect(rows()[2].textContent).toContain("Device default · Two · B · High · Fast");
+  expect(rows()[2].textContent).toContain("Two · B · High · Fast");
   await click(rows()[0]);
-  expect(fields()[1].value).toBe(base.model);
+  expect(fields()[1].value).toBe("B");
   expect(save().disabled).toBe(true);
 });

@@ -56,7 +56,7 @@ struct HostOnboarding: Decodable, Equatable {
 
 struct EffectiveModel: Decodable, Equatable {
     let provider, model: String
-    let reasoning_effort, speed, inherited_from: String?
+    let reasoning_effort, speed, inherited_from, engine: String?
     let inherited: Bool
 }
 

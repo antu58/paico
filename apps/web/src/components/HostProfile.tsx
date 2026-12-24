@@ -84,12 +84,12 @@ function HostChoice({bot,node,lang,pending}:{bot:Pai;node:HostNode;lang:Lang;pen
   useEffect(()=>{if(open)firstField.current?.focus();},[open]);
   useEffect(()=>{show(false);request.current?.abort();save(false);},[bot.chat?.engine,bot.chat?.model,bot.chat?.thinking]);
   const title=zh?"对话智能体":"Chat agent";
-  const follow=zh?"跟随设备默认":"Use device default";
+  const initial=effective ? {engine:effective.engine,model:effective.model,thinking:effective.thinking} : bot.chat;
   const revision=useRef(node.host_revision);
-  const valid=!pending && revision.current===node.host_revision && (!draft || validHostChoice(engines,draft));
+  const valid=!pending && revision.current===node.host_revision && draft && validHostChoice(engines,draft) && (draft.engine!==initial?.engine || draft.model!==initial.model || draft.thinking!==initial.thinking);
   if(!engines.length)return null;
   return <>
-    <button className="host-choice" onClick={()=>{revision.current=node.host_revision;select(bot.chat);fail(false);show(true);}}>
+    <button className="host-choice" onClick={()=>{revision.current=node.host_revision;select(initial);fail(false);show(true);}}>
       <span>{title}</span>
       <span>{bot.effective_chat_model ? effectiveSummary(bot.effective_chat_model,lang) : effective ? [label(effective.engine),currentModel?.name || effective.model,effort].filter(Boolean).join(" · ") : zh?"重新选择":"Choose again"}</span>
     </button>
@@ -109,13 +109,13 @@ function HostChoice({bot,node,lang,pending}:{bot:Pai;node:HostNode;lang:Lang;pen
         try { await refresh(); } catch { success=false; }
         if(controller.signal.aborted)return;
         if(success)show(false);
-        else {select(bot.chat);fail(true);}
+        else {select(initial);fail(true);}
         save(false);
       }} footer={<button type="submit" className="primary" disabled={!valid || busy}>{zh?"保存":"Save"}</button>}>
       <fieldset disabled={busy} className="host-creation">
         <label>{zh?"智能体":"Agent"}
           <select ref={firstField} value={draft?.engine??""} onChange={e=>select(e.target.value ? {engine:e.target.value,model:"",thinking:""} : null)}>
-            <option value="">{follow}</option>
+            {!draft && <option value="" disabled>{zh?"请选择":"Choose"}</option>}
             {draft && !engine && <option disabled value={draft.engine}>{zh?"不可用":"Unavailable"}</option>}
             {engines.map(e=><option key={e.engine} value={e.engine}>{label(e.engine)}</option>)}
           </select>

@@ -156,7 +156,7 @@ private fun JsonObject.effectiveModel(key: String): EffectiveModel? {
     val provider = row.str("provider").trim().ifEmpty { return null }
     val model = row.str("model").trim().ifEmpty { return null }
     return EffectiveModel(ModelSelection(provider, model, row.str("reasoning_effort").ifBlank { null },
-        row.str("speed").ifBlank { null }), row.str("inherited_from").ifBlank { null }.takeIf { row.allows("inherited") })
+        row.str("speed").ifBlank { null }, row.optional("engine")), row.str("inherited_from").ifBlank { null }.takeIf { row.allows("inherited") })
 }
 
 internal fun JsonObject.catalog(): List<ModelOption>? =

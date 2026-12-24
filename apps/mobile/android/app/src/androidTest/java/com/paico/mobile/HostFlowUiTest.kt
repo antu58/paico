@@ -1096,7 +1096,7 @@ class HostFlowUiTest {
         compose.openChatMemberDetails("Details")
         text("Device").assertIsDisplayed()
         tag("host-memory").assertHasNoClickAction()
-        text("Device default · Example · Orbit 1 · High · Fast").assertExists()
+        text("Example · Orbit 1 · High · Fast").assertExists()
         shot("effective-model")
         fun delete() {
             tag("member-more").performClick()
@@ -1127,6 +1127,101 @@ class HostFlowUiTest {
         text("Enable an agent first").assertIsDisplayed()
         shot("device-warning")
         text("OK").performClick()
+    }
+
+    @Test fun concreteChatModel() {
+        val snapshot = InstrumentationRegistry.getInstrumentation().context.assets.open("http.json").reader().use {
+            JsonParser.parseReader(it).asJsonObject.obj("complete")!!.obj("body")!!
+        }
+        val bot = snapshot.rows("bots").single()
+        val id = bot.str("id")
+        val session = snapshot.obj("onboarding")!!.str("first_session_id")
+        val node = snapshot.rows("nodes").single()
+        val initial = ModelSelection("openai", "gpt-6.3-astra", "medium", "priority", "codex")
+        val option = ModelOption("openai", "OpenAI", initial.model, initial.model, listOf("medium","high"),
+            listOf("priority","fast"), true, true, "codex")
+        val choices = listOf(option, ModelOption("google", "Google", "neon", "Neon", listOf("high"), emptyList(), true, true, "agy"))
+        node.add("model_catalog", gson.toJsonTree(choices))
+        node.add("default_chat_model", initial.wire())
+        bot.add("chat_model", com.google.gson.JsonNull.INSTANCE)
+        fun resolve(choice: ModelSelection, inherited: Boolean) {
+            bot.add("effective_chat_model", choice.wire().apply {
+                addProperty("reasoning_effort", choice.thinking)
+                addProperty("inherited", inherited)
+                if (inherited) addProperty("inherited_from", "device")
+            })
+        }
+        resolve(initial, true)
+        snapshot.add("sessions", gson.toJsonTree(listOf(Conversation(session, id, "Notes").wire())))
+        val preview = PreviewEndpoint(false)
+        val writes = mutableListOf<ModelSelection>()
+        val endpoint = object : Endpoint by preview {
+            override suspend fun request(path: String, method: String, body: JsonObject?): JsonElement = when (path.substringBefore('?')) {
+                "/api/v1/workspace", "/api/v1/workspace/delta" -> snapshot.deepCopy()
+                "/api/v1/bots/$id" -> {
+                    check(method == "PATCH")
+                    val choice = requireNotNull(body?.selection("chat_model"))
+                    writes += choice
+                    bot.add("chat_model", choice.wire())
+                    resolve(choice, false)
+                    bot.deepCopy()
+                }
+                "/api/v1/bots/$id/connectors" -> com.google.gson.JsonArray()
+                "/api/v1/sessions/$session/messages" -> json("items" to emptyList<String>())
+                else -> preview.request(path, method, body)
+            }
+        }
+        val model = restoredModel(endpoint)
+        render(model) { AuthStateContent(model) }
+        connect()
+        compose.waitUntil(10_000) { model.hosts?.sync?.current != null && !model.busy && !model.loading }
+        compose.onNodeWithTag("member-row-$id").performClick()
+        compose.openChatMemberDetails("详情")
+        fun tag(name: String) = compose.onNodeWithTag(name)
+        fun verify(en: Boolean) {
+            val phase = if (en) "fallback-en" else "initial-zh"
+            tag("host-chat").performScrollTo().assertTextContains("OpenAI · Codex · ${initial.model} · " +
+                if (en) "Medium · Priority" else "中 · 优先")
+            shot("model-info-$phase")
+            tag("host-chat").performClick()
+            tag("model-inherit").assertDoesNotExist()
+            tag("model-provider").assertTextContains("OpenAI · Codex")
+            tag("model-name").assertTextContains(initial.model)
+            tag("model-thinking").assertTextContains(if (en) "Medium" else "中")
+            tag("model-speed").assertTextContains(if (en) "Priority" else "优先")
+            tag("model-save").assertIsNotEnabled()
+            shot("model-picker-$phase")
+        }
+        verify(false)
+        tag("model-speed").performClick()
+        tag("speed-0").assertTextContains("优先")
+        tag("speed-1").assertTextContains("快速").performClick()
+        tag("model-save").assertIsEnabled().performClick()
+        val changed = initial.copy(speed = "fast")
+        compose.waitUntil(10_000) { model.hosts?.sync?.current?.bots?.get(id)?.chatModel == changed }
+        assertEquals(listOf(changed), writes)
+        tag("host-chat").assertTextContains("OpenAI · Codex · ${initial.model} · 中 · 快速")
+        compose.runOnIdle {
+            node.add("model_catalog", gson.toJsonTree(listOf(option.copy(speed_levels = listOf("priority")))))
+            resolve(initial, true)
+            model.changeLanguage(Language.en)
+            model.changeAppearance(Appearance.dark)
+            model.refreshHosts()
+        }
+        compose.waitUntil(10_000) { model.hosts?.sync?.current?.bots?.get(id)?.effectiveChatModel?.value == initial && model.display.english() }
+        verify(true)
+        compose.onNodeWithText("Cancel").performClick()
+        compose.runOnIdle {
+            node.add("model_catalog", com.google.gson.JsonArray())
+            node.add("default_chat_model", com.google.gson.JsonNull.INSTANCE)
+            bot.remove("effective_chat_model")
+            model.refreshHosts()
+        }
+        compose.waitUntil(10_000) { model.hosts?.sync?.current?.nodes?.values?.single()?.modelCatalog?.isEmpty() == true }
+        tag("host-chat").performClick()
+        tag("model-provider").assertDoesNotExist()
+        tag("model-save").assertIsNotEnabled()
+        assertEquals(1, writes.size)
     }
 
     @Test fun chatIdentity() {
@@ -1436,10 +1531,7 @@ class HostFlowUiTest {
         compose.openChatMemberDetails("详情")
         compose.onNodeWithText("信息").performClick()
         compose.onNodeWithTag("host-chat").performScrollTo().performClick()
-        compose.onNodeWithText("跟随设备", substring = true).assertIsDisplayed().performClick()
-        compose.onNodeWithText("Codex").performClick()
-        compose.onNodeWithText("跟随智能体", substring = true).performClick()
-        compose.onNodeWithText("A").performClick()
+        compose.onNodeWithText("跟随设备", substring = true).assertDoesNotExist()
         compose.onNodeWithText("保存").assertIsNotEnabled()
         val modelPicker = compose.onNodeWithText("模型: A")
         // Start keyboard navigation before requesting focus on a touch-mode device.
