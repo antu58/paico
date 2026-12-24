@@ -442,7 +442,15 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
     try{
       if(options?.admission){
         const confirmed=await findAdmission(options.admission,signal).catch(()=>undefined);
-        if(confirmed)return confirmed;
+        if(confirmed){
+          // Exact lookup proves admission but doesn't refresh needs_you or the task.
+          if(!options.admission.quote || !options.domains?.includes("tasks"))return confirmed;
+          try { return await loadOnlineSnapshot(signal,options,authenticated); }
+          catch(error){
+            if(identity!==authIdentity() || generation!==authGeneration() || error instanceof RemoteRequestError && error.status<500)throw error;
+            return confirmed;
+          }
+        }
         signal?.throwIfAborted();
         if(identity!==authIdentity())throw new DOMException("Account changed","AbortError");
       }

@@ -186,6 +186,7 @@ final class AppState: ObservableObject {
     @Published var attachmentDrafts: [String: [PendingAttachment]] = [:]
     @Published var unsentMessages: [String: DraftText] = [:]
     @Published var replyDrafts: [String: ReplyTarget] = [:]
+    var submittedDrafts: [String: String] = [:]
     @Published var canvasHost: CanvasHost? {
         didSet {
             guard oldValue !== canvasHost else { return }

@@ -87,8 +87,10 @@ export function mergeChatReceipt(state:Workspace, authoritative:Session, message
  if(existing&&(existing.messages.some(m=>m.message_id===message?.message_id||
    message?.role==="user"&&message.client_message_id&&m.role==="user"&&m.client_message_id===message.client_message_id)||
    Date.parse(existing.updated_at)>Date.parse(authoritative.updated_at)))return state;
- const row={...existing,...authoritative,
-   messages:message?[...(existing?.messages??authoritative.messages).filter(m=>m.message_id!==message.message_id),message]:
-    existing?.messages??authoritative.messages};
+ const messages=existing?.messages??authoritative.messages.filter(m=>m.message_id!==message?.message_id);
+ const answered=message?.role==="user" && message.quote?.answered && message.quote.message_id;
+ const history=answered ? messages.map(m=>m.message_id===answered && m.reply_kind==="question" && !m.card_status
+   ? {...m,card_status:"confirmed" as const} : m) : messages;
+ const row={...existing,...authoritative,messages:message?[...history,message]:history};
  return {...state,sessions:[...state.sessions.filter(s=>s.session_id!==row.session_id),row]};
 }

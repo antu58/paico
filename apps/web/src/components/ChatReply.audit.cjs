@@ -1,7 +1,8 @@
 /*
  * 在 apps/web 中设置 NODE_PATH 指向 Playwright，先构建：
  * VITE_MODE=remote VITE_API_BASE=/ npm run build && npm --prefix ../desktop run build
- * node src/components/ChatReply.audit.cjs chrome light 390 zh question
+ * node src/components/ChatReply.audit.cjs chrome light 390 zh race  # SSE before HTTP
+ * node src/components/ChatReply.audit.cjs electron dark 1152 en receipt  # lost POST + offline delta
  * node src/components/ChatReply.audit.cjs electron dark 1152 en retry
  * 用 mine / pai 核对双方的复制、回复、时间顺序与对齐，用 legacy 核对不可回复的旧消息。
  * 末项从下方 actions 选一项。真实客户端 + 本地合成 HTTP 与 SSE，不能证明服务端落库。
@@ -51,6 +52,8 @@ if (action==="attachment") chat.draft_attachments=[{kind:"file",id:"f",filename:
 const other = {...chat,id:"other",title:"Notes",needs_you:false,messages:[row("other","assistant","Notes")]};
 const calls = [], unexpected = [], clients = new Set();
 let reread = 0;
+const gated = ["race","receipt"].includes(action);
+const release = Promise.withResolvers();
 const server = createServer(async (req,res)=>{
   const path = new URL(req.url,"http://localhost").pathname;
   const json = (data,status=200)=>res.writeHead(status,{"Content-Type":"application/json","Cache-Control":"no-store"}).end(JSON.stringify(data));
@@ -68,23 +71,30 @@ const server = createServer(async (req,res)=>{
   if (path==="/api/v1/workspace/streams") return json({streams:[]});
   if (path==="/api/v1/workspace" || path==="/api/v1/workspace/delta") {
     reread=calls.length;
+    if(action==="receipt" && calls.length)return json({},503);
     const sessions = account==="two"?[{...chat,messages:[row("fresh","assistant","Welcome")]}]:action==="session"?[chat,other]:[chat];
     return json({...workspace,cursor:"1",bots:[{...workspace.bots[0],name:"Mia",avatar:"mascot:A1",skill_ids:[]}],
       tasks:[],skills:[],workers:[],connectors:[],schedules:[],notifications:[],sessions});
   }
+  if(action==="receipt" && path==="/api/v1/sessions/chat/messages"){
+    const key=new URL(req.url,"http://localhost").searchParams.get("client_message_id");
+    return json({items:messages.filter(m=>m.client_message_id===key)});
+  }
   if (req.method==="POST" && path==="/api/v1/bots/"+chat.bot_id+"/chat") {
     const request=await new Response(req).json();
     calls.push(request);
+    if(gated)await release.promise;
+    if(action==="race")return json({},502);
     if (action==="late" || action==="retry" && calls.length===1) return json({},502);
     const source=messages.find(m=>m.id===request.quoted_message_id);
     const conflict=(action==="conflict" || action==="change") && calls.length===1;
     const answer=row(calls.length===2 && action==="change"?"changed":"sent","user",conflict?t("西馆。","West Gallery."):request.message,{
       client_message_id:conflict?"other-client":request.client_message_id,
-      quote:source?{message_id:source.id,role:source.role,content:source.content}:null});
+      quote:source?{message_id:source.id,role:source.role,content:source.content,answered:source.reply_kind==="question"}:null});
     if (source?.reply_kind==="question") source.card_status="confirmed";
     messages.push(answer);
     if (conflict) return json({},409);
-    if (action==="lost") return json({},502);
+    if (action==="lost" || gated) return json({},502);
     return json({queued:false,message:answer,session:chat},action==="question"?202:200);
   }
   if (req.method!=="GET" && /\/(approvals|worker-decision|execution|tasks|message-resources|workspace-action)\b/.test(path))
@@ -271,7 +281,7 @@ async function verify(page,shot) {
     await shot("reconnected");
     return;
   }
-  const source=({mine,pai,long:pai,question:first,body:first,late:first,lost:first,conflict:first,change:first,retry:second})[action];
+  const source=({mine,pai,long:pai,question:first,race:first,receipt:first,body:first,late:first,lost:first,conflict:first,change:first,retry:second})[action];
   if (action==="body") {
     await msg(first.id).getByRole("button",{name:first.content,exact:true}).click();
     await quote.filter({hasText:first.content}).waitFor();
@@ -289,7 +299,33 @@ async function verify(page,shot) {
   if (["mine","pai","question","long"].includes(action)) await shot("selected");
   async function post(number,target=source) {
     const read=page.waitForResponse(r=>r.url().includes("/workspace") && reread===number);
-    await send.click();
+    if(gated){
+      void read.catch(()=>{});
+      const color=target=>page.waitForFunction(c=>getComputedStyle(document.querySelector(".composer .send-button")).backgroundColor===c,target);
+      assert.ok(await send.isEnabled());
+      await color(theme==="light"?"rgb(94, 106, 210)":"rgb(99, 111, 224)");
+      await shot("ready");
+      const posted=page.waitForRequest(r=>r.url().endsWith("/chat")&&r.method()==="POST");
+      await send.evaluate(el=>{for(let i=0;i<5;i++)el.click();});
+      await posted;
+      await loc('[data-local-send="sending"]').waitFor();
+      assert.equal(await input.inputValue(),"");
+      assert.equal(await quote.count(),0);
+      assert.ok(await send.isDisabled());
+      assert.equal(await loc(".toast").filter({hasText:t("只能发送文字","Questions take text only")}).count(),0);
+      await color(theme==="light"?"rgb(230, 232, 236)":"rgb(35, 37, 42)");
+      await shot("locked");
+      if(action==="race"){
+        assert.ok(clients.size);
+        first.card_status="confirmed";
+        messages.push(row("sent","user",draft,{client_message_id:calls[0].client_message_id,
+          quote:{message_id:first.id,role:first.role,content:first.content,answered:true}}));
+        clients.forEach(res=>res.end());
+        await msg("sent").waitFor();
+        await count(1);
+      }
+      release.resolve();
+    }else await send.click();
     await read;
     assert.equal(calls.length,number);
     const req=calls.at(-1);
@@ -307,7 +343,7 @@ async function verify(page,shot) {
   }
   await post(1);
   if (action==="late") {
-    await loc(".toast").filter({hasText:t("未能确认","unconfirmed")}).waitFor();
+    await loc(".send-failure").waitFor();
     await count(2);
     assert.equal(await input.inputValue(),draft);
     assert.ok((await quote.innerText()).includes(first.content));
@@ -364,7 +400,7 @@ async function verify(page,shot) {
   assert.equal(calls.length,action==="retry" || action==="change"?2:1);
 }
 
-const actions = ["mine","pai","plain","question","cycle","attachment","retry","lost","conflict","change","boundary","session","account","reconnect","legacy","long","body","late"];
+const actions = ["race","receipt","mine","pai","plain","question","cycle","attachment","retry","lost","conflict","change","boundary","session","account","reconnect","legacy","long","body","late"];
 assert.ok(process.argv.length===7 && actions.includes(action) && ["chrome","electron"].includes(platform) &&
   ["light","dark"].includes(theme) && ["zh","en"].includes(lang) && Number.isInteger(width) && width>=(desktop?780:320) && width<=1920);
 test([platform,theme,size,lang,action].join("/"),{timeout:45000},async t=>{
@@ -433,6 +469,7 @@ test([platform,theme,size,lang,action].join("/"),{timeout:45000},async t=>{
     await page?.screenshot({path:join(dir,"failed.png"),timeout:2000}).catch(()=>{});
     throw error;
   } finally {
+    release.resolve();
     clients.forEach(res=>res.end());
     server.closeAllConnections();
     server.close();

@@ -3945,11 +3945,17 @@ final class PaiCoUITests: XCTestCase {
         XCTAssertTrue(draft.label.contains(target))
         XCTAssertEqual(editor.value as? String, "Art")
         XCTAssertTrue(next.label.contains("2"))
-        app.buttons["skiff-send-message"].tap()
+        let send = app.buttons["skiff-send-message"]
+        XCTAssertTrue(send.isEnabled)
+        screenshot("send-ready-" + style)
+        send.tap()
         let quote = app.buttons["skiff-quote-place"]
         XCTAssertTrue(quote.waitForExistence(timeout: 6))
         XCTAssertTrue(next.label.contains("1"))
         XCTAssertTrue(draft.waitForNonExistence(timeout: 5))
+        XCTAssertFalse(send.isEnabled)
+        XCTAssertNotEqual(editor.value as? String, "Art")
+        XCTAssertFalse(pending.exists)
         XCTAssertEqual(app.buttons["skiff-reply-status-place"].label, dark ? "Replied" : "已回复")
         quote.tap()
         replyDestination(app.buttons["skiff-reply-status-place"], above: next, capture: "original-" + style)

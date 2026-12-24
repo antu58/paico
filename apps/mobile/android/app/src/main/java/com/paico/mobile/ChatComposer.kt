@@ -170,6 +170,7 @@ internal fun ColumnScope.ChatComposer(
     }
     val memoryHint = model.memorySaveHintFor(conversation.id)
     val draft = model.sessionDraft(target)
+    val sending = model.outbox.sending(conversation.id)
     val submitting = draft != null && model.outbox.has(conversation.id)
     val preparing = draft?.preparingAttachments == true || model.uploadingFiles(conversation.id)
     val turn = remember(conversation.id, conversation.messages, conversation.activeTurnId, model.streamRow(conversation.id), draft == null) {
@@ -178,7 +179,8 @@ internal fun ColumnScope.ChatComposer(
     val reply = model.replyDraft(conversation.id)
     val replying = turn != null && reply?.question != true
     val action = composerAction(replying, input, drafts.isNotEmpty())
-    val canSend = action == ComposerAction.Send && !submitting && !preparing && model.canSendAttachments(conversation.id) &&
+    val canSend = action == ComposerAction.Send && !sending && conversation.closedAt.isEmpty() && conversation.deletingAt.isEmpty() &&
+        !submitting && !preparing && model.canSendAttachments(conversation.id) &&
         model.canSubmitChat(conversation.botId)
     val focusRequester = remember(target) { FocusRequester() }
     val editorInteraction = remember(target) { MutableInteractionSource() }
@@ -329,7 +331,7 @@ internal fun ColumnScope.ChatComposer(
                             modifier = Modifier.testTag("composer-queue"), contentPadding = PaddingValues(4.dp)) {
                             Text(model.t("排队", "Queue"), color = linear.secondary, style = MaterialTheme.typography.labelMedium)
                         }
-                        if (turn != null && action == ComposerAction.Stop) {
+                        if (!sending && turn != null && action == ComposerAction.Stop) {
                             val label = model.t("停止回复", "Stop response")
                             TooltipBox(
                                 positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),

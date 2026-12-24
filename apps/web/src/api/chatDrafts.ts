@@ -142,15 +142,20 @@ export function useChatDrafts(accountScope: string | undefined) {
           if(reply.attempt?.key!==key)reply.attempt={key,clientMessageId:chatID(),text:typeof current==="string"?current:undefined};
           return reply.attempt.clientMessageId;
         },
-        takeText() {
+        takeText(retryKey?:string) {
           const original=entries.get(id);
+          if(retryKey && (reply?.attempt?.clientMessageId!==retryKey || reply.attempt.text!==original))return;
+          replies.current.delete(id);
           // This marker belongs only to this submission; editing (including deleting
           // all newly typed text) removes it, so a late failure cannot undo edits.
           const marker=Symbol();
           entries.set(id,marker);changed();
           return (ok:boolean)=>{
             if(entries!==texts.current||entries.get(id)!==marker)return;
-            if(!ok&&typeof original==="string")entries.set(id,original);else entries.delete(id);
+            if(!ok && !replies.current.has(id)){
+              if(reply)replies.current.set(id,reply);
+              if(typeof original==="string")entries.set(id,original);else entries.delete(id);
+            }else entries.delete(id);
             changed();
           };
         },

@@ -3763,7 +3763,12 @@ it("chat reply keeps a question open until the service confirms it",async()=>{
   const input=host.querySelector<HTMLTextAreaElement>(".composer textarea")!;
   await click(host.querySelector<HTMLButtonElement>(".reply-bookmark")!);
   await typeText(input,"Monday");
-  await click(host.querySelector<HTMLButtonElement>(".send-button")!);
+  const button=host.querySelector<HTMLButtonElement>(".send-button")!;
+  await act(async()=>{for(let i=0;i<5;i++)button.click();});
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(input.value).toBe("");
+  expect(host.querySelector(".composer .quote-link")).toBeNull();
+  expect(button.disabled).toBe(true);
   expect(host.querySelector(".message-reply .pending")?.textContent).toBe("回复");
   await typeText(input,"Different draft");
   await act(async()=>admit());
@@ -3994,31 +3999,26 @@ it("710 blocks offline resend, waits for confirmation after reconnect and single
   online.mockRestore();
 });
 
-it("keeps identical in-flight messages separate behind a live reply and settles only the matching key",async()=>{
+it("locks one admission per conversation even on repeated clicks and preserves later edits",async()=>{
   const state=await api.load();
-  const jobs:Array<(e:Error)=>void>=[];
-  const send=vi.fn<SkiffApi["send"]>(()=>new Promise((_resolve,reject)=>jobs.push(reject)));
+  let reject!:(e:Error)=>void;
+  const send=vi.fn<SkiffApi["send"]>(()=>new Promise((_resolve,no)=>{reject=no;}));
   bridge.apiOverride={...api,load:async()=>state,sync:async()=>state,send};
   const session=state.sessions.find(s=>s.session_id==="Secretary chat")!;
   session.active_turn_id="current";
   await render();
-  const text="same question";
-  for(let i=0;i<2;i++){
-    await typeText(host.querySelector(".composer textarea")!,text);
-    await click(host.querySelector<HTMLButtonElement>(".send-button")!);
-  }
-  const [first,second]=send.mock.calls.map(([req])=>req.client_message_id);
-  expect(first).not.toBe(second);
-  expect(host.querySelectorAll('[data-local-send="sending"]')).toHaveLength(2);
-  await act(async()=>jobs[0](new DOMException("cancelled","AbortError")));
-  expect(host.querySelectorAll('[data-local-send="failed"]')).toHaveLength(1);
-  expect(host.querySelectorAll('[data-local-send="sending"]')).toHaveLength(1);
-  await act(async()=>jobs[1](new TypeError("offline")));
-  expect(host.querySelectorAll('[data-local-send="failed"]')).toHaveLength(2);
-  await click(host.querySelector<HTMLButtonElement>(".send-failure")!);
-  await click(document.querySelector<HTMLButtonElement>(".resend-dialog .ghost")!);
-  expect(host.querySelectorAll('[data-local-send="failed"]')).toHaveLength(2);
-  expect(send).toHaveBeenCalledTimes(2);
+  const input=host.querySelector<HTMLTextAreaElement>(".composer textarea")!;
+  const button=()=>host.querySelector<HTMLButtonElement>(".send-button")!;
+  await typeText(input,"same question");
+  await act(async()=>{for(let i=0;i<5;i++)button().click();});
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(input.value).toBe("");
+  expect(button().disabled).toBe(true);
+  await typeText(input,"next question");
+  expect(button().disabled).toBe(true);
+  await act(async()=>reject(new RemoteRequestError("rejected",400)));
+  expect(input.value).toBe("next question");
+  expect(button().disabled).toBe(false);
 });
 it("allows independent foreground turns in different conversations and keeps each in its original transcript", async () => {
   let state: Workspace = JSON.parse(localStorage.getItem("skiff.preview.v2")!);
@@ -4030,7 +4030,7 @@ it("allows independent foreground turns in different conversations and keeps eac
   const button = () => host.querySelector<HTMLButtonElement>(".send-button")!;
   await click(findSession("开发派派","Dev recent"));
   await typeText(composer(), "first");await click(button());
-  await typeText(composer(), "pending draft");expect(button().disabled).toBe(false);
+  await typeText(composer(), "pending draft");expect(button().disabled).toBe(true);
   await openHistory();
   await click(document.querySelector<HTMLButtonElement>('[aria-label="打开会话 Dev previous"]')!);
   await typeText(composer(), "second");expect(button().disabled).toBe(false);await click(button());

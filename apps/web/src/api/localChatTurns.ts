@@ -42,6 +42,7 @@ export function useLocalChatTurns(account?:string) {
   }
   return {
     begin(intent:Intent, retry?:LocalTurn, replyKey?:string) {
+      if (outstanding(intent.session_id).some(t => !t.failed)) return;
       if (replyKey) retry = turns.get(replyKey);
       if (retry && (!retry.failed || turns.get(retry.clientMessageId) !== retry)) return;
       const turn:LocalTurn = {...intent, canvas:retry?.canvas, clientMessageId:retry?.clientMessageId ?? replyKey ?? chatID(),

@@ -535,7 +535,7 @@ data class HandoffCard(
     }
 }
 
-data class MessageQuote(val message_id: String, val role: String? = null, val content: String? = null)
+data class MessageQuote(val message_id: String, val role: String? = null, val content: String? = null, val answered: Boolean = false)
 
 data class Message(val role: String, val text: String, val id: String = "", val question_card: QuestionCard? = null,
                    val execution_route: ExecutionRoute? = null,
@@ -620,7 +620,7 @@ data class Message(val role: String, val text: String, val id: String = "", val 
             row.str("created_at"), row.str("activity_turn_id").ifBlank { null }, row.str("retryable").toBooleanStrictOrNull(), row.obj("task_card")?.decode<HandoffCard>(),
             if (row.str("role") == "assistant") row.obj("resource_card")?.let { MessageResource.parse(it, row.str("id")) } else null,
             row.str("reply_kind").ifBlank { null }, row.obj("quote")?.let {
-                MessageQuote(it.str("message_id"), it.str("role").ifBlank { null }, it.str("content").ifBlank { null })
+                MessageQuote(it.str("message_id"), it.str("role").ifBlank { null }, it.str("content").ifBlank { null }, it.str("answered") == "true")
             }, row.str("awaiting_claim").toBooleanStrictOrNull(),
             row.get("canvas_ack")?.takeIf { it.isJsonArray && it.asJsonArray.size() in 1..3 }?.asJsonArray,
             row.obj("resource_card") != null && row.str("status") == "sent" && canvasRow(row))

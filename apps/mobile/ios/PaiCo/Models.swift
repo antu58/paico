@@ -1582,6 +1582,7 @@ struct LegacyHandoffMarker: Codable, Equatable {}
 
 struct MessageQuote: Codable, Equatable {
     let message_id: String
+    var answered: Bool?
     var role: String?
     var content: String?
     var available: Bool { (role == "user" || role == "assistant") && content != nil }

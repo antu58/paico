@@ -294,7 +294,7 @@ extension AppState {
     }
     func reconcileDrafts(sessionID: String, attachments: [Attachment]?) {
         guard let attachments else { return }
-        let inFlight = Set(localSends.filter { $0.sessionID == sessionID && $0.reply == nil }.flatMap { $0.slots.compactMap { $0.attachment?.id } })
+        let inFlight = Set(localSends.filter { $0.sessionID == sessionID && (!$0.failed || $0.reply == nil) }.flatMap { $0.slots.compactMap { $0.attachment?.id } })
         let existing = drafts(for: sessionID)
         let available = attachments.filter { !inFlight.contains($0.id) }
         var remaining = Set(available.map(\.id))
@@ -316,6 +316,7 @@ extension AppState {
         attachmentDrafts.removeValue(forKey: sessionID)
         if canvasHost?.state.scope.session == sessionID { canvasHost = nil }
         localSends.removeAll { $0.sessionID == sessionID }
+        submittedDrafts[sessionID] = nil
         unsentMessages.removeValue(forKey: sessionID)
         if replyDrafts.removeValue(forKey: sessionID) != nil { persistReplies() }
         persistDrafts()
@@ -326,6 +327,7 @@ extension AppState {
             for suffix in ["", ".text", ".intents", ".replies"] { preferences.defaults.removeObject(forKey: draftScope + suffix) }
         }
         replyDrafts = [:]
+        submittedDrafts = [:]
         canvasHost = nil
         localSends = []
         draftScope = nil
@@ -338,6 +340,7 @@ extension AppState {
         for transfer in pendingTransfers { transfer.cancel() }
     }
     func setDraftText(_ value: String, sessionID: String) {
+        submittedDrafts[sessionID] = nil
         let present = hasDraftText(value)
         func update(_ text: DraftText) {
             if hasDraftText(text.value) != present { objectWillChange.send() }

@@ -64,6 +64,7 @@ python3 tests/run.py ui/chat/reply.audit.cjs chrome light 390 zh question
 python3 tests/run.py ui/chat/reply.audit.cjs electron dark 1152 en retry
 ```
 
+- `race` 核对连点五次只有一次 POST、即时清稿、灰态锁定和 SSE 先于 HTTP；`receipt` 核对丢回执、按键查到回答但增量仍中断时原问题消退。Android `ChatReplyUiTest#pendingLight` / `#pendingDark` 加验 `files/ready.png`、`files/locked.png`；Apple `ChatReplyTests/testEarlyAdmissionKeepsNewDraft` 保证同文新稿不被迟到回执清除。
 - `question` 核对「需要你」胶囊显示待答状态、问题底部「回复 / Reply」替换箭头、点击引用、桌面键盘与取消保稿、确认后回跳。原生选 Apple `testReplyDraftLight` / `testReplyDraftDark` 和 Android `ChatReplyUiTest#pendingLight` / `#pendingDark`，Android 查看 `files/pending.png`、`files/answered.png`。
 - 换末项：`plain` 普通发送不消待答，`cycle` 逐问定位，`lost` 丢回执，`conflict` 抢答保稿，`boundary` 不代授权或资源操作，`legacy` 旧卡。
 - [iOS 隔离命令](../../apps/mobile/ios/PaiCoTests/PaiCoTests.swift)单选 `PaiCoUITests/PaiCoUITests/testReplyDraftLight`（草稿、点击区、双向回跳）或 `testReplyHistory`；[Android](../../apps/mobile/android/app/src/androidTest/java/com/paico/mobile/ChatReplyUiTest.kt) 单选 `ChatReplyUiTest#cycleAndLocate` 或 `#retrySameIntent`，核对各 1 项。

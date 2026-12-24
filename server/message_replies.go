@@ -21,13 +21,14 @@ const replyTargets = `SELECT m.id,m.session_id,m.role,
  coalesce(nullif(m.content,''),(SELECT a.filename FROM session_attachments a WHERE a.user_id=$1
    AND a.session_id=m.session_id AND a.message_id=m.id AND NOT a.deleting ORDER BY a.created_at,a.id LIMIT 1),
    m.queue_input#>>'{local_files,0,name}','') AS content,m.history_audience,` + replyKind + ` AS reply_kind,
- d.kind,d.task_id,d.target_id,d.payload_json#>>'{card,worker_decision,question_id}' AS question_id
+ d.kind,d.status,d.task_id,d.target_id,d.payload_json#>>'{card,worker_decision,question_id}' AS question_id
  FROM session_messages m` + messageDecision + ` WHERE d.id IS NULL OR d.status IN ('pending','accepted')`
 
 // Resolve previews on read, never from supplied prose or a durable copy. Keep
 // the link without any text if the source is no longer available.
 const publicQuote = `CASE WHEN m.queue_input ? 'quoted_message_id' THEN coalesce(
- (SELECT json_build_object('message_id',src.id,'role',src.role,'content',left(src.content,160))
+ (SELECT json_build_object('message_id',src.id,'role',src.role,'content',left(src.content,160),
+   'answered',src.reply_kind='question' AND src.status='accepted')
  FROM (` + replyTargets + `) src WHERE src.session_id=m.session_id AND src.id=m.queue_input->>'quoted_message_id'
  AND src.reply_kind IS NOT NULL),json_build_object('message_id',m.queue_input->>'quoted_message_id')) END`
 

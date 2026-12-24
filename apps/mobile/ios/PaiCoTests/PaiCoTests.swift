@@ -1023,10 +1023,14 @@ final class ChatReplyTests: XCTestCase {
             for field in ["execute", "attachment_ids", "local_files", "reply_to_message_id"] { XCTAssertNil(f[field]) }
             if keys.count == 1 { throw URLError(.timedOut) }
             if keys.count == 2 { return (409, MockProtocol.json(["code":"PAI_HOST_OFFLINE", "error":"VERSION_CONFLICT"])) }
-            let row: [String: Any] = ["id":"u", "client_message_id": key, "role":"user", "content":"Noon", "quote":["message_id":"q"]]
+            let row: [String: Any] = ["id":"u", "client_message_id": key, "role":"user", "content":"Noon", "quote":["message_id":"q", "answered":true]]
             return (202, MockProtocol.json(["session_id":"s", "message_id":"u", "message":row]))
         }
         let initial = try XCTUnwrap(begin(state))
+        XCTAssertTrue(state.sending("s"))
+        XCTAssertNil(state.replyDrafts["s"])
+        XCTAssertEqual(state.draftText(for: "s"), "")
+        for _ in 0..<4 { XCTAssertNil(begin(state)) }
         let first = await state.deliver(initial)
         XCTAssertFalse(first)
         XCTAssertEqual(keys, [initial.id])
@@ -1048,7 +1052,7 @@ final class ChatReplyTests: XCTestCase {
         XCTAssertEqual(keys, [initial.id, initial.id, initial.id])
         XCTAssertTrue(state.draftText(for: "s").isEmpty)
         XCTAssertNil(state.replyDrafts["s"])
-        XCTAssertTrue(state.conversations[0].messages[0].awaitingReply)
+        XCTAssertEqual(state.conversations[0].messages[0].card_status, "confirmed")
         XCTAssertEqual(state.conversations[0].messages.filter(\.user).count, 1)
         XCTAssertTrue(state.pendingTasks && state.pendingSessions.contains("s"))
     }
@@ -1122,6 +1126,19 @@ final class ChatReplyTests: XCTestCase {
         state.clearAttachmentReferences()
         XCTAssertTrue(state.replyDrafts.isEmpty)
         XCTAssertTrue(state.draftText(for: "s").isEmpty)
+    }
+
+    func testEarlyAdmissionKeepsNewDraft() async throws {
+        let state = try await fixture()
+        let send = try XCTUnwrap(begin(state))
+        state.setDraftText("Noon", sessionID: "s")
+        var row = state.conversations[0], user = send.message
+        user.quote = .init(message_id: "q")
+        row.messages.append(user)
+        state.observeAdmissions([row])
+        XCTAssertFalse(state.sending("s"))
+        XCTAssertEqual(state.draftText(for: "s"), "Noon")
+        XCTAssertNil(state.replyDrafts["s"])
     }
 
     func testReconnectAndUnavailableQuote() async throws {
@@ -2043,9 +2060,8 @@ final class PaiCoTests: XCTestCase {
         let ref = DeviceFileRef(node_id: "desktop", device_name: "Desktop", name: "notes", path: "/notes", size_bytes: 3, is_directory: false)
         app.attachmentDrafts[id] = slots + [.init(filename: "notes", size: 3, image: false, deviceFile: ref)]
         let first = try XCTUnwrap(app.beginSend(bot: bot, conversation: id, message: "same", dispatch: false, agent: nil, interrupt: true))
-        let second = try XCTUnwrap(app.beginSend(bot: bot, conversation: id, message: "same", dispatch: false, agent: nil))
-        XCTAssertNotEqual(first.id, second.id)
-        XCTAssertEqual(app.localSends.count, 2)
+        XCTAssertNil(app.beginSend(bot: bot, conversation: id, message: "same", dispatch: false, agent: nil))
+        XCTAssertEqual(app.localSends.count, 1)
         await app.deliver(first)
         app.reconcileDrafts(sessionID: id, attachments: slots.compactMap(\.attachment))
         XCTAssertTrue(app.drafts(for: id).isEmpty)
@@ -2053,7 +2069,9 @@ final class PaiCoTests: XCTestCase {
         XCTAssertEqual(requests.last?["attachment_ids"] as? [String], ["b", "a"])
         XCTAssertEqual(requests.last?["delivery"] as? String, "interrupt")
         XCTAssertEqual((requests.last! as NSDictionary), (requests[requests.count - 2] as NSDictionary))
-        XCTAssertEqual(app.localSends.map(\.id), [second.id])
+        XCTAssertTrue(app.localSends.isEmpty)
+        let second = try XCTUnwrap(app.beginSend(bot: bot, conversation: id, message: "same", dispatch: false, agent: nil))
+        XCTAssertNotEqual(first.id, second.id)
         await app.deliver(second)
         let count = requests.count
         app.discardSend(second.id)

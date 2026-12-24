@@ -57,6 +57,18 @@ it("merges an absent targeted row as a deletion, without dropping other conversa
  expect(mergeSessionDelta(state.sessions,undefined,undefined)).toBe(state.sessions);
 });
 
+it("applies explicit answer receipts without dismissing another decision or duplicating the answer",()=>{
+ const state=previewSeed(),session=emptySession("answer",state.bots[0].bot_id);
+ const question={message_id:"q",role:"assistant" as const,reply_kind:"question" as const,content:"When?",created_at:session.updated_at};
+ const answer={message_id:"a",role:"user" as const,content:"Monday",created_at:session.updated_at,quote:{message_id:"q",answered:true}};
+ session.messages=[question,{...question,message_id:"other"},answer];
+ session.needs_you=true;
+ const merged=mergeChatReceipt(state,session,answer).sessions.at(-1)!;
+ expect(merged.messages.map(m=>m.card_status)).toEqual(["confirmed",undefined,undefined]);
+ expect(merged.needs_you).toBe(true);
+ expect(mergeChatReceipt(state,session,{...answer,quote:{message_id:"q"}}).sessions.at(-1)!.messages[0].card_status).toBeUndefined();
+});
+
 it("promotes a first receipt once and never overwrites a later durable snapshot",()=>{
  const state=previewSeed(),session=emptySession("a".repeat(32),state.bots[0].bot_id);
  const message={message_id:"first",role:"user" as const,content:"Hello",created_at:session.updated_at};

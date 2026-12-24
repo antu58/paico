@@ -523,6 +523,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             replyDrafts[id] = message.replyTarget ?: return
             if (focus) composerFocusRequest = ComposerFocusRequest(selection, ++focusToken)
         }
+        textRevisions[id] = (textRevisions[id] ?: 0) + 1
     }
     internal fun locateMessage(id: String) {
         searchMessageTarget = SearchMessageTarget(selection.conversation, id, ++searchTargetSequence)
@@ -558,7 +559,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         }
     }
     internal fun submitComposerText(target: Selection, text: String, interrupt: Boolean, queue: Boolean = false) {
-        if (selection != target) return
+        if (selection != target || composerText(target) != text) return
         send(text, execute = false, interrupt = interrupt, queue = queue)
     }
     // Lists observe membership, not the text or client message ID of each edit.
@@ -2575,7 +2576,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         removed.forEach(::clearSessionAttachments)
         attachmentDrafts = (attachmentDrafts.filterKeys { it in localIds } + sessions.associate { session ->
             val local = drafts(session.id)
-            val reserved = outbox.rows.filter { it.id == session.id && it.reply == null }.flatMap { it.attachments }.map { it.id }.toSet()
+            val reserved = outbox.rows.filter { it.id == session.id && (!it.failed || it.reply == null) }.flatMap { it.attachments }.map { it.id }.toSet()
             val authoritative = session.draft_attachments.filterNot { it.id in reserved }
                 .associateBy { it.id }.toMutableMap()
             fun slot(attachment: Attachment, key: String) =
@@ -2867,7 +2868,8 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         val stale = projection != null && base.updatedAt > projection.updatedAt
         val used = if (known || stale && message.status == "queued") base else base.copy(
             runtimeActivity = summary.runtimeActivity,
-            messages = base.messages + message,
+            needsYou = summary.needsYou,
+            messages = base.messages.withReceipt(message),
             activeTurnId = liveTurn ?: summary.activeTurnId,
             status = if (liveTurn != null) "running" else summary.status,
             title = summary.title.ifBlank { base.title },
@@ -2899,6 +2901,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         if (repository == null || !canSubmitChat(selection.bot)) return
         val target = selection
         val id = target.conversation
+        if (outbox.sending(id)) return
         val first = sessionDraft(target)
         val slots = drafts(id).toList()
         val reply = replyDrafts[id]
@@ -2930,10 +2933,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             return
         }
         outbox = outbox.begin(turn)
-        if (reply != null) {
-            deliver(turn)
-            return
-        }
+        replyDrafts.remove(id)
         if (first != null) {
             newSessionDrafts = newSessionDrafts.put(first.copy(submitting = true, clientMessageId = newDraftSessionId(),
                 text = first.text.takeUnless { it == input }.orEmpty()))
@@ -2965,18 +2965,20 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         }
         if (turn.reply != null && !currentReply(turn.id, turn.reply)) return
         outbox = next
+        if (turn.reply != null) acceptReply(turn)
         sessionDraft(turn.target)?.let { newSessionDrafts = newSessionDrafts.put(it.copy(submitting = true)) }
         deliver(turn)
     }
 
-    private fun rejectSend(turn: LocalSend) {
-        turn.canvas?.discard(turn)
-        outbox = outbox.finish(turn)
+    private fun restoreSend(turn: LocalSend) {
         val draft = sessionDraft(turn.target)
         val text = draft?.text?.ifEmpty { turn.text }.orEmpty()
         val slots = (drafts(turn.id) + turn.slots).distinctBy { it.attachment?.id ?: it.deviceFile?.key ?: it.localId }
         if (draft != null) newSessionDrafts = newSessionDrafts.put(draft.copy(text = text, submitting = false))
-        else realTextDrafts = turn.submission.restore(realTextDrafts, textRevisions[turn.id])
+        else if (textRevisions[turn.id] == turn.revision) {
+            realTextDrafts = turn.submission.restore(realTextDrafts, textRevisions[turn.id])
+            turn.reply?.let { replyDrafts[turn.id] = it }
+        }
         setDrafts(turn.id, slots)
     }
 
@@ -2984,6 +2986,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         if (!outbox.owns(turn)) return@launchChat
         if (!toolNetworkAvailable) {
             outbox = outbox.fail(turn, LocalSend.Failure.Offline)
+            if (turn.reply != null) restoreSend(turn)
             sessionDraft(turn.target)?.let { newSessionDrafts = newSessionDrafts.put(it.copy(submitting = false)) }
             return@launchChat
         }
@@ -3033,6 +3036,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             }
             if (hostOffline || uncertain) {
                 outbox = outbox.fail(turn, if (hostOffline) LocalSend.Failure.HostOffline else LocalSend.Failure.Unconfirmed)
+                if (turn.reply != null) restoreSend(turn)
                 sessionDraft(turn.target)?.let { newSessionDrafts = newSessionDrafts.put(it.copy(submitting = false)) }
                 return@launchChat
             }
@@ -3042,7 +3046,9 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                 }
                 canvasFor(turn.id)?.invalidate()
             }
-            if (turn.reply == null) rejectSend(turn) else outbox = outbox.finish(turn)
+            turn.canvas?.discard(turn)
+            outbox = outbox.finish(turn)
+            restoreSend(turn)
             if (failure?.status == 409) {
                 val hint = deviceFailureHint(code.orEmpty())
                     ?: ("消息未发送，请核对会话和内容。" to "Message not sent. Check the conversation and content.")

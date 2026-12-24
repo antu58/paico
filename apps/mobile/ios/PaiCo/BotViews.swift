@@ -256,12 +256,12 @@ struct BotChat: View {
     }
     private var composerAction: ComposerAction {
         ComposerAction(turn: current.flatMap { state.activeReply(in: $0) },
-                       text: draft.wrappedValue, hasAttachments: !drafts.isEmpty)
+                       text: state.draftText(for: selected), hasAttachments: !drafts.isEmpty)
     }
     var canSend: Bool {
         if let hosts = state.hosts, !hosts.canChat(bot.id) { return false }
-        guard current != nil else { return false }
-        return !preparing && !state.blocksFirstSend(selected) &&
+        guard let current, current.closed_at == nil, current.deleting_at == nil else { return false }
+        return !preparing && !state.sending(selected) && !state.blocksFirstSend(selected) &&
         !drafts.contains { $0.pending || $0.attachment?.deleting == true } && composerAction == .send
     }
     private var headerTitle: String {
@@ -1038,7 +1038,8 @@ struct BotChat: View {
     }
 
     private var composer: some View {
-        VStack(spacing: 0) {
+        let enabled = canSend
+        return VStack(spacing: 0) {
             if let current, let reply = state.replyDrafts[current.id] {
                 quoteLine(reply.quote(in: current), session: current, editing: true)
             }
@@ -1092,10 +1093,10 @@ struct BotChat: View {
                         Text(p.text("排队", "Queue")).font(.system(size: 12)).foregroundStyle(SkiffTheme.muted)
                             .frame(width: 54, height: 44).contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain).disabled(!canSend)
+                    .buttonStyle(.plain).disabled(!enabled)
                     .accessibilityIdentifier("skiff-queue-message")
                 }
-                if let session = current, case .stop(let turn) = composerAction {
+                if let session = current, !state.sending(selected), case .stop(let turn) = composerAction {
                     let label = p.text("停止回复", "Stop response")
                     Button {
                         Task { await state.stopChat(sessionID: session.id, turnID: turn) }
@@ -1111,18 +1112,18 @@ struct BotChat: View {
                     Button { submit() } label: {
                         Image(systemName: "arrow.up")
                             .font(.system(size: 14.5, weight: .semibold))
-                            .foregroundStyle(canSend ? SkiffTheme.composerSendFg : SkiffTheme.composerSendDisabledFg)
+                            .foregroundStyle(enabled ? SkiffTheme.composerSendFg : SkiffTheme.composerSendDisabledFg)
                             .frame(width: 33, height: 33)
                             .background {
                                 Circle()
-                                    .fill(canSend ? SkiffTheme.composerSendBg : SkiffTheme.composerSendDisabledBg)
-                                    .shadow(color: canSend ? SkiffTheme.composerSendShadow : .clear, radius: 3, y: 2)
+                                    .fill(enabled ? SkiffTheme.composerSendBg : SkiffTheme.composerSendDisabledBg)
+                                    .shadow(color: enabled ? SkiffTheme.composerSendShadow : .clear, radius: 3, y: 2)
                             }
                             .frame(width: 44, height: 44)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .disabled(!canSend)
+                    .disabled(!enabled)
                     .accessibilityLabel(replying && !answering ? p.text("引导发送", "Steer reply") : p.text("发送", "Send"))
                     .accessibilityIdentifier("skiff-send-message")
                 }
@@ -1177,10 +1178,11 @@ struct BotChat: View {
 
     private func submit(queue: Bool = false) {
         guard canSend, let id = current?.id else { return }
-        let member = bot, text = draft.wrappedValue
+        let member = bot, text = state.draftText(for: id)
         let attachments = drafts.compactMap { $0.attachment?.id }
         guard let send = state.beginSend(bot: member, conversation: id, message: text, dispatch: false,
                                          agent: nil, attachmentIDs: attachments, interrupt: replying && !queue, explicitQueue: queue) else { return }
+        composerRef.editor?.unmarkText()
         mention = nil
         revealLatestReply()
         Task {

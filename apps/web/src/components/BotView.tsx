@@ -431,7 +431,7 @@ export function BotView({
   finishComposerFocus?: (request: {targetSessionID: string; requestSeq: number}) => void;
   newDrafts?: Session[];
   draftPreviews?: DraftPreviews;
-  composerDraft?: DraftText & {setText:(text:string)=>void;takeText?:()=>((ok:boolean)=>void);temporary?:boolean;submitting?:boolean;
+  composerDraft?: DraftText & {setText:(text:string)=>void;temporary?:boolean;submitting?:boolean;
     reply?:ReplyTarget;setReply?:(target?:ReplyTarget)=>void};
   localFileDraft?: LocalFileDraft;
   sessions: Session[];
@@ -689,9 +689,9 @@ export function BotView({
   const reply=composerDraft?.reply;
   const original=reply && replySource(session,reply);
   const answering=reply?.kind==="question";
-  const replying=outbox.some(t=>t.reply&&!t.failed);
+  const replying=outbox.some(t=>!t.failed);
   const available=useHostValue(s=>canSubmitChat(s,bot.bot_id));
-  const canSend=available&&!composerDisabled&&!replying&&!(composerDraft?.temporary&&outbox.length)&&!selecting&&!attachmentDrafts.some(d=>!d.attachment||d.removing||d.attachment.deleting)&&hasDraft;
+  const canSend=available&&!composerDisabled&&!session?.closed_at&&!session?.deleting_at&&!bot.deleting_at&&!replying&&!(composerDraft?.temporary&&outbox.length)&&!selecting&&!attachmentDrafts.some(d=>!d.attachment||d.removing||d.attachment.deleting)&&hasDraft;
   const cursor=useRef<{session?:string;id:string}>(undefined);
   function selectReply(m:Message, focus=true) {
     const target=replyTarget(m);
@@ -760,7 +760,8 @@ export function BotView({
     if (!canSend) return;
     const content = composerDraft?.read().trim() ?? "";
     const attachments=attachmentDrafts.flatMap(d=>d.attachment?[d.attachment]:[]);
-    if(answering && (attachmentDrafts.length || localFiles.length || !content)){
+    if(!content && !attachmentDrafts.length && !localFiles.length)return;
+    if(answering && (attachmentDrafts.length || localFiles.length)){
       showToast(zh?"回复问题只能发送文字，请移除附件或取消引用。":"Questions take text only. Remove attachments or cancel the quote.",{tone:"error"});
       return;
     }
@@ -768,14 +769,12 @@ export function BotView({
     if(attachments.filter(a=>a.kind==="image").reduce((bytes,a)=>bytes+a.size_bytes,0)>maxMessageImageBytes) {
       attachmentError(attachmentErrorMessage("CHAT_IMAGE_SIZE_EXCEEDED",lang)!);return;
     }
-    // The draft registry owns unsent text until the first durable receipt.
-    const settle=reply?undefined:composerDraft?.takeText?.();
     const settleFiles=localFileDraft?.take();
     let ok=false;
     try {ok=localFiles.length
       ? await send(content, "", false, attachments, delivery, localFiles)
       : await send(content, "", false, attachments, delivery);}
-    finally {settle?.(ok);settleFiles?.(ok);}
+    finally {settleFiles?.(ok);}
   }
   const liveBody=useMemo(()=>activeTurn&&session ? streamStore?.body(session.session_id,activeTurn) : undefined,
     [streamStore,session?.session_id,activeTurn]);
@@ -1106,7 +1105,7 @@ export function BotView({
                   disabled={!canSend} onClick={()=>void submit("enqueue")}>
                   {zh?"排队":"Queue"}{!mobile && " "+queueKey}
                 </button>}
-                {turn && !hasDraft ? <button type="button" className="send-button stop-response" title={stopLabel}
+                {turn && !hasDraft && !replying ? <button type="button" className="send-button stop-response" title={stopLabel}
                   aria-label={stopLabel} disabled={composerDisabled || chatPending.has(turn)}
                   onClick={()=>void runChatAction(turn,{type:"session.stop",session_id:session.session_id,turn_id:turn})}>
                   <span aria-hidden/>

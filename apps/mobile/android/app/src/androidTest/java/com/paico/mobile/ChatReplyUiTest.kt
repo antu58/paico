@@ -20,6 +20,7 @@ class ChatReplyUiTest {
     private val posts = mutableListOf<JsonObject>()
     private var account = "first"
     private var rows = listOf<Message>()
+    private var admission: kotlinx.coroutines.CompletableDeferred<Unit>? = null
     private var fail = 0
     private var reads = 0
     private val lookups = mutableListOf<String>()
@@ -67,6 +68,7 @@ class ChatReplyUiTest {
                 if (path == "/api/v1/bots/bot-1/chat") {
                     val post = requireNotNull(body)
                     posts.add(post)
+                    admission?.await()
                     if (fail == 409) {
                         rows = rows.map { if (it.id == "q1") it.copy(card_status = "confirmed") else it }
                         throw ApiFailure(409)
@@ -76,7 +78,7 @@ class ChatReplyUiTest {
                     val target = rows.find { it.id == post.str("quoted_message_id") }
                     val sent = Message("user", post.str("message"), "sent${posts.size}", createdAt = if (timestamps) java.time.Instant.now().toString() else time,
                         clientMessageId = post.str("client_message_id"), replyKind = "message",
-                        quote = target?.let { MessageQuote(it.id, it.role, it.text) })
+                        quote = target?.let { MessageQuote(it.id, it.role, it.text, it.pendingAnswer) })
                     rows = rows.map { if (it == target && it.pendingAnswer) it.copy(card_status = "confirmed") else it } + sent
                     if (fail == 504) throw IOException()
                     return json("session_id" to "s-1", "message_id" to sent.id, "message" to sent.wire())
@@ -255,7 +257,19 @@ class ChatReplyUiTest {
         assertNull(model.replyDraft("s-1"))
         assertTrue(posts.isEmpty())
         click("message-reply-q2")
-        click("composer-send")
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        admission = gate
+        val send = tag("composer-send").assertIsEnabled()
+        shot("ready")
+        try {
+            send.performTouchInput { repeat(5) { click() } }
+            waitFor { posts.isNotEmpty() }
+            assertEquals(1, posts.size)
+            send.assertIsNotEnabled()
+            assertTrue(model.composerText(model.selection).isEmpty())
+            assertNull(model.replyDraft("s-1"))
+            shot("locked")
+        } finally { gate.complete(Unit) }
         accepted()
         assertEquals("q2", posts.single().str("quoted_message_id"))
         assertEquals("q1", rows.single { it.pendingAnswer }.id)

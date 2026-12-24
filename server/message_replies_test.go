@@ -40,7 +40,7 @@ func TestQuotedMessageScopeAndReplay(t *testing.T) {
 	ack := api.call(f.a.plainChat, "POST", api.bot, string(mustJSON(body)), "", 202)
 	mid := ack["message_id"].(string)
 	quote := ack["message"].(map[string]any)["quote"].(map[string]any)
-	if quote["message_id"] != assistant || quote["role"] != "assistant" || quote["content"] != "original" {
+	if quote["message_id"] != assistant || quote["role"] != "assistant" || quote["content"] != "original" || quote["answered"] == true {
 		t.Fatal(quote)
 	}
 	if api.replyTo(assistant, key, "why?", 202)["message_id"] != mid {
@@ -129,7 +129,29 @@ func TestQuotedQuestionsAtomicContinuation(t *testing.T) {
 	api.replyTo(second, key, "large", 500)
 	f.fact(`SELECT FROM decisions WHERE id=$1 AND status='pending' AND NOT EXISTS(SELECT FROM task_cards WHERE reply_to_card_id=$1) AND NOT EXISTS(SELECT FROM session_messages WHERE queue_input->>'client_message_id'=$2)`, second, key)
 	exec(f.ctx, f.a.db, "DROP TRIGGER reject_reply ON session_intent_receipts")
+	cursor := workspaceCursorAt(f.ctx, f.a.db, f.p.UserID).encode()
 	ack := api.replyTo(second, key, "large", 202)
+	r := httptest.NewRequest("GET", "/workspace/delta?message_limit=30&since="+cursor, nil).
+		WithContext(context.WithValue(f.ctx, contextKey{}, f.p))
+	w := httptest.NewRecorder()
+	f.a.workspaceDelta(w, r)
+	var delta struct {
+		Sessions []struct {
+			Messages []map[string]any
+		}
+	}
+	must(json.Unmarshal(w.Body.Bytes(), &delta))
+	confirmed := false
+	for _, session := range delta.Sessions {
+		for _, m := range session.Messages {
+			if m["id"] == second && m["card_status"] == "confirmed" {
+				confirmed = true
+			}
+		}
+	}
+	if !confirmed || ack["message"].(map[string]any)["quote"].(map[string]any)["answered"] != true {
+		t.Fatal("receipt or paged SSE delta omitted the answered question")
+	}
 	mid := ack["message_id"]
 	if mid != api.replyTo(second, key, "large", 202)["message_id"] {
 		t.Fatal("lost response created another answer")
@@ -265,7 +287,7 @@ func TestQuotedLegacyItemVersion(t *testing.T) {
 	if mid != send(202) {
 		t.Fatal("item answer not replayable")
 	}
-	delta := platformObject(t, callPlatform(t, a, "GET", "/api/v1/workspace/delta?since="+cursor, "workspaceDelta", "", false, 200))
+	delta := platformObject(t, callPlatform(t, a, "GET", "/api/v1/workspace/delta?message_limit=30&since="+cursor, "workspaceDelta", "", false, 200))
 	row := delta["sessions"].([]any)[0].(map[string]any)
 	msgs := row["messages"].([]any)
 	if row["id"] != session || row["needs_you"] != false || len(msgs) != 2 || msgs[0].(map[string]any)["card_status"] != "confirmed" || msgs[1].(map[string]any)["id"] != mid || msgs[1].(map[string]any)["quote"].(map[string]any)["message_id"] != question {

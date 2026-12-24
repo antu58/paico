@@ -11,6 +11,11 @@ internal data class ReplyTarget(val id: String, val question: Boolean, val item:
 
 internal val Message.isQuestion get() = replyKind == "question" && question_card?.kind != "workspace-action"
 internal val Message.pendingAnswer get() = isQuestion && card_status == null
+internal fun List<Message>.withReceipt(message: Message): List<Message> {
+    val answered = message.quote?.takeIf { it.answered && message.role == "user" } ?: return this + message
+    return map { if (it.id == answered.message_id && it.pendingAnswer) it.copy(card_status = "confirmed") else it } + message
+}
+
 internal val Message.draftQuoteText: String?
     get() = transcriptText ?: attachments.firstOrNull { !it.deleting && validUploadName(it.filename) }?.filename
         ?: localFiles.firstOrNull { validUploadName(it.name) }?.name
@@ -71,6 +76,7 @@ internal data class LocalSend(
 internal data class LocalChatTurns(val rows: List<LocalSend> = emptyList()) {
     fun owns(turn: LocalSend) = rows.any { it === turn }
     fun has(id: String) = rows.any { it.id == id }
+    fun sending(id: String) = rows.any { it.id == id && !it.failed }
     fun visible(account: String, row: Conversation) = rows.filter {
         it.account == account && it.id == row.id && it.target.bot == row.botId && !it.matches(row)
     }
@@ -87,6 +93,7 @@ internal data class LocalChatTurns(val rows: List<LocalSend> = emptyList()) {
     })
     fun retry(key: String): Pair<LocalChatTurns, LocalSend>? {
         val failed = rows.find { it.key == key && it.failed } ?: return null
+        if (sending(failed.id)) return null
         val retry = failed.copy(failure = null)
         return copy(rows = rows.map { if (it === failed) retry else it }) to retry
     }

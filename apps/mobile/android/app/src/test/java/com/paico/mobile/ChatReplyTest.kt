@@ -22,6 +22,24 @@ class ChatReplyTest {
     private fun turn(message: Message) = LocalSend("account", Selection("bot", "session"), "text",
         emptyList(), false, null, false, null, 1L, reply = requireNotNull(message.replyTarget))
 
+    @Test fun admissionLocksOnlyThisSessionAndSettlesOnlyConfirmedSource() {
+        val send = turn(question)
+        val outbox = LocalChatTurns().begin(send)
+        assertTrue(outbox.sending(send.id))
+        assertFalse(outbox.sending("other"))
+        val failed = outbox.fail(send)
+        assertFalse(failed.sending(send.id))
+        assertNull(failed.begin(turn(question)).retry(send.key))
+        val answer = send.bubble.copy(id = "answer", quote = MessageQuote(question.id, answered = true))
+        val rows = listOf(question, question.copy(id = "other"))
+        assertTrue(rows.withReceipt(answer.copy(quote = MessageQuote(question.id))).first().pendingAnswer)
+        val accepted = rows.withReceipt(Message.from(answer.wire()))
+        assertEquals("confirmed", accepted.first().card_status)
+        assertTrue(accepted[1].pendingAnswer)
+        val row = Conversation(send.id, "bot", messages = accepted)
+        assertFalse(outbox.observe("account", listOf(row)).sending(send.id))
+    }
+
     @Test fun retryOriginalVersion() = runBlocking {
         val send = turn(Message.from(question.wire()))
         send.post(repo)

@@ -1456,7 +1456,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   ) {
     const id = session.session_id;
     if(!canSubmitChat(api.hosts?.confirmed,bot.bot_id))return false;
-    if(draft?.submitting||draft?.preparing||draft&&!retry&&localTurns.has(id))return false;
+    if(session.closed_at||session.deleting_at||bot.deleting_at||draft?.submitting||draft?.preparing||draft&&!retry&&localTurns.has(id))return false;
     const composer=drafts.composer(id);
     const reply=retry ? retry.reply : draft ? undefined : composer.reply;
     if(reply && !replySource(session,reply)){
@@ -1470,13 +1470,15 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     if(!turn)return false;
     const {controller,clientMessageId} = turn;
     const originalText = draft?.text;
+    const settle=draft?undefined:composer.takeText(retry?.clientMessageId);
     if(draft)drafts.update(draft,{submitting:true,clientMessageId,...(!retry?{text:""}:{})});
     const epoch = authEpoch.current;
-    let receiptRevision=++revision.current,lateFirstReceipt=false;
+    let receiptRevision=++revision.current,observedBeforeReceipt=false;
     try {
       if (!retry && !draft && !dispatch && !agent_id && !reply && content.trim() && api.canvas && state?.account) {
         try { turn.canvas=await api.canvas(state.account.user_id,id)?.state.freeze(clientMessageId); }
         catch {
+          settle?.(false);
           noticeError(lang==="zh"?"作品状态未确认，请检查后再发。":"Check the artifact state before sending.");
           return false;
         }
@@ -1499,7 +1501,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
           onAccepted(message, authoritative) {
             if(controller.signal.aborted||epoch!==authEpoch.current||authoritative.session_id!==id||authoritative.bot_id!==bot.bot_id||
                 workspaceRef.current?.account?.user_id!==state?.account?.user_id||!workspaceRef.current?.bots.some(b=>b.bot_id===bot.bot_id&&!b.deleting_at))return;
-            lateFirstReceipt=Boolean(draft&&turn.accepted);
+            observedBeforeReceipt=!!turn.accepted;
             localTurns.accepted(turn,message);
             if (turn.canvas && !turn.accepted) throw Error("Invalid canvas acknowledgement");
             attachmentDrafts.consume(attachments);
@@ -1530,7 +1532,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
         if (turn.canvas && !turn.accepted) throw Error("Missing canvas receipt");
         // A late first receipt cannot replace a newer SSE snapshot or the
         // user's selected chat. Its own authoritative row was merged above.
-        if(!draft||(!lateFirstReceipt&&receiptRevision===revision.current)||!turn.accepted){
+        if((!observedBeforeReceipt&&receiptRevision===revision.current)||!turn.accepted){
           setState(prev => reconcileWorkspace(prev,sent.offline&&turn.accepted&&prev?{...prev,offline:true}:sent));
           updateLiveChats(settleLiveChats(liveChatsRef.current,new Map(),sent));
         }
@@ -1543,6 +1545,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
         !workspaceRef.current?.bots.some(b=>b.bot_id===bot.bot_id&&!b.deleting_at)) return true;
       const restore=()=>{
         if(epoch!==authEpoch.current||controller.signal.aborted)return false;
+        settle?.(false);
         if(draft)drafts.update(draft,{clientMessageId:undefined,text:draft.text||originalText||content});
         if(retry){
           if(!draft&&!reply&&!drafts.composer(id).read())drafts.composer(id).setText(content);
@@ -1594,6 +1597,8 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
         : (lang === "zh" ? "消息未发送，请检查内容和附件后重试。" : "Check the message and attachments, then try again.")));
       return false;
     } finally {
+      // Ambiguous replies retain their original key for manual retry or a late SSE.
+      settle?.(!reply||!turn.failed||!!turn.accepted);
       if(draft)drafts.update(draft,{submitting:false});
       if(!turn.failed)localTurns.finish(turn);
     }

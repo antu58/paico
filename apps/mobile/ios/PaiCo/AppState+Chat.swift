@@ -44,6 +44,7 @@ extension AppState {
 
     func selectReply(_ target: ReplyTarget?, in sessionID: String) {
         guard replyDrafts[sessionID] != target else { return }
+        submittedDrafts[sessionID] = nil
         replyDrafts[sessionID] = target
         persistReplies()
     }
@@ -59,11 +60,23 @@ extension AppState {
             guard let user, send.matches(user), canvas.accept(send.id, in: send.scope, receipts: user.canvas_ack ?? []) else { return }
         }
         localSends.removeAll { $0.id == send.id }
-        guard let reply = send.reply, replyDrafts[send.sessionID] == reply,
-              workspace.account?.user_id == send.account else { return }
-        if draftText(for: send.sessionID) == send.message.content { selectReply(nil, in: send.sessionID) }
+        guard submittedDrafts[send.sessionID] == send.id else { return }
+        if send.reply != nil { takeDraft(send) } // A late SSE may settle a restored reply.
+        submittedDrafts[send.sessionID] = nil
+    }
+
+    private func takeDraft(_ send: LocalSend) {
+        selectReply(nil, in: send.sessionID)
         consumeDraft(sessionID: send.sessionID, message: send.message.content,
                      attachments: send.message.attachments ?? [], localFiles: send.message.local_files ?? [])
+        submittedDrafts[send.sessionID] = send.id
+    }
+
+    private func restoreDraft(_ send: LocalSend) {
+        guard submittedDrafts[send.sessionID] == send.id else { return }
+        restoreDraftIfEmpty(sessionID: send.sessionID, text: send.message.content, attachments: send.slots)
+        selectReply(send.reply, in: send.sessionID)
+        submittedDrafts[send.sessionID] = send.id
     }
 
     // Outbox entries never enter the authoritative workspace or assistant streams.
@@ -112,6 +125,10 @@ extension AppState {
             $0.account == workspace.account?.user_id && !$0.matches(row) }
     }
 
+    func sending(_ id: String?) -> Bool {
+        localSends.contains { $0.sessionID == id && !$0.failed }
+    }
+
     func blocksFirstSend(_ id: String?) -> Bool {
         newChatDraft(for: id) != nil && localSends.contains { $0.sessionID == id }
     }
@@ -122,7 +139,7 @@ extension AppState {
         let files = slots.compactMap(\.deviceFile), attachments = slots.compactMap(\.attachment)
         guard hosts?.canChat(bot.id) != false, let account = workspace.account?.user_id,
               let row = chatConversation(id), row.botID == bot.id,
-              row.closed_at == nil, row.deleting_at == nil, !blocksFirstSend(id),
+              row.closed_at == nil, row.deleting_at == nil, !sending(id), !blocksFirstSend(id),
               !slots.contains(where: { $0.pending || $0.attachment?.deleting == true }),
               hasDraftText(message) || !slots.isEmpty, files.count <= DeviceFileRef.maximum,
               !dispatch || slots.isEmpty, attachmentIDs == nil || attachmentIDs == attachments.map(\.id) else { return nil }
@@ -141,6 +158,7 @@ extension AppState {
             }) {
                 guard localSends[index].failed else { return nil }
                 localSends[index].failure = nil
+                takeDraft(localSends[index])
                 return localSends[index]
             }
         }
@@ -175,7 +193,7 @@ extension AppState {
         }
         localSends.append(send)
         if let draft { newChatDrafts[draft.storageKey]?.submitting = true }
-        if reply == nil { consumeDraft(sessionID: id, message: message, attachments: attachments, localFiles: files) }
+        takeDraft(send)
         return send
     }
 
@@ -186,16 +204,22 @@ extension AppState {
         return await deliver(send)
     }
 
+    private func discardRejected(_ send: LocalSend) {
+        send.canvas?.release(send.id)
+        localSends.removeAll { $0.id == send.id }
+        if submittedDrafts[send.sessionID] == send.id { submittedDrafts[send.sessionID] = nil }
+    }
+
     func discardSend(_ key: String) {
-        localSends.first { $0.failed && $0.id == key }?.canvas?.release(key)
-        localSends.removeAll { $0.failed && $0.id == key }
+        guard let send = localSends.first(where: { $0.failed && $0.id == key }) else { return }
+        discardRejected(send)
     }
 
     @discardableResult
     func retrySend(_ key: String) async -> Bool {
         guard let index = localSends.firstIndex(where: { $0.id == key && $0.failed }) else { return false }
         let send = localSends[index]
-        guard hosts?.canChat(send.bot.id) != false, current(send), let row = chatConversation(send.sessionID), row.closed_at == nil,
+        guard !sending(send.sessionID), hosts?.canChat(send.bot.id) != false, current(send), let row = chatConversation(send.sessionID), row.closed_at == nil,
               row.deleting_at == nil, !send.matches(row) else { return false }
         guard networkAvailable != false else {
             showLocalToast(zh: "网络未连接，请联网后重发。", en: "You’re offline. Reconnect before resending.",
@@ -203,6 +227,7 @@ extension AppState {
             return false
         }
         localSends[index].failure = nil
+        if submittedDrafts[send.sessionID] == key { takeDraft(send) }
         if let draft = newChatDraft(for: send.sessionID) { newChatDrafts[draft.storageKey]?.submitting = true }
         return await deliver(send)
     }
@@ -273,7 +298,8 @@ extension AppState {
         let id = send.sessionID
         guard current(send), let previous = chatConversation(id) else { return false }
         if let reply = send.reply, reply.source(in: previous) == nil {
-            localSends.removeAll { $0.id == send.id }
+            restoreDraft(send)
+            discardRejected(send)
             replyUnavailable(id)
             return false
         }
@@ -282,6 +308,7 @@ extension AppState {
             @MainActor func fail(_ reason: LocalSend.Failure) {
                 guard let index = localSends.firstIndex(where: { $0.id == send.id }) else { return }
                 localSends[index].failure = reason
+                if send.reply != nil { restoreDraft(send) }
                 if let draft = newChatDraft(for: id) { newChatDrafts[draft.storageKey]?.submitting = false }
                 accepted = false
             }
@@ -378,12 +405,9 @@ extension AppState {
                     fail(.unconfirmed)
                     return
                 }
-                send.canvas?.release(send.id)
-                localSends.removeAll { $0.id == send.id }
+                restoreDraft(send)
+                discardRejected(send)
                 if let draft = newChatDraft(for: id) { newChatDrafts[draft.storageKey]?.submitting = false }
-                if send.reply == nil {
-                    restoreDraftIfEmpty(sessionID: id, text: send.message.content, attachments: send.slots)
-                }
                 if case SkiffError.http(409, "HOST_AGENT_UNAVAILABLE") = error {
                     showLocalToast(zh: "请在派派所在设备上启用并登录支持对话的智能体。", en: "Enable a chat agent and sign in on this Pai’s device.",
                                    resourceType: "session", resourceID: id, error: true)
@@ -437,6 +461,10 @@ extension AppState {
     func mergeAdmission(_ result: ChatResponse, sessionID: String, observedTurn: String?) {
         guard result.session_id == sessionID, let message = result.message,
               let i = conversations.firstIndex(where: { $0.id == sessionID }) else { return }
+        if message.user, let quote = message.quote, quote.answered == true,
+           let source = conversations[i].messages.firstIndex(where: { $0.id == quote.message_id && $0.awaitingReply }) {
+            conversations[i].messages[source].card_status = "confirmed"
+        }
         if let summary = result.session {
             if message.status == "queued", Conversation.parseDate(conversations[i].updated_at) > Conversation.parseDate(summary.updated_at) { return }
             mergeSessionSummary(summary, sessionID: sessionID, observedTurn: observedTurn) }
