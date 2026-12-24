@@ -126,7 +126,7 @@ async function audit(page, scene, width, theme, lang) {
         else await button(page, t("展开派派详情", "Expand Pai Details")).click();
       }
       await button(panel, t("信息", "Info")).click();
-      await panel.getByText(t("暂无技能", "No skills"), {exact:true}).waitFor({state:width < 768 ? "hidden" : "visible"});
+      assert.equal(await panel.locator(".section-empty").count(), 0);
       const add = button(panel, t("添加技能", "Add skills"));
       if (scene === "info") {
         await add.waitFor();
@@ -134,7 +134,6 @@ async function audit(page, scene, width, theme, lang) {
         assert(!(await panel.innerText()).includes("W1-private-713"));
         assert.equal(await panel.locator(".pai-project-title, .pai-projects, .member-project-chips").count(), 0);
         assert.doesNotMatch(await panel.innerText(), /项目|Projects/);
-        assert.equal(await panel.locator(".pai-config .section-empty").count(), 0);
         assert.equal(await panel.locator(".member-connector").count(), theme === "dark" ? 1 : 0);
         assert(await panel.locator(".panel-scroll").evaluate(el=>el.scrollWidth <= el.clientWidth));
         if (theme === "dark") {
@@ -143,15 +142,22 @@ async function audit(page, scene, width, theme, lang) {
           await button(panel,t("重试","Retry")).click();
           await alert.waitFor({state:"hidden"});
         }
-        assert(await add.evaluate(el=>{
-          const plus = el.querySelector("svg").getBoundingClientRect();
-          return el.clientHeight >= 44 && plus.right < el.getBoundingClientRect().right - 20;
-        }));
+        const connector = button(panel, t("添加连接器", "Add connector"));
+        await connector.waitFor();
+        if (theme === "light" || width < 768) for (const action of [add, connector]) {
+          assert.equal(await action.innerText(), t("添加","Add"));
+          assert(await action.evaluate(el=>{
+            const plus = el.querySelector("svg").getBoundingClientRect();
+            const row = el.closest(".section");
+            return el.clientHeight >= 44 && el.clientWidth >= 44 && plus.right < el.getBoundingClientRect().right - 20
+              && (row.querySelector(".compact-row, .member-connector") !== null || row.offsetHeight <= 56);
+          }));
+        }
         await shot("info");
         await add.click();
         await modal.locator(".skill-picker-list").waitFor();
         await page.keyboard.press("Escape");
-        await button(panel, t("添加连接器", "Add connector")).click();
+        await connector.click();
         await panel.getByRole("menuitem").first().waitFor();
         await shot("menu");
         await page.keyboard.press("Escape");
@@ -236,9 +242,9 @@ async function audit(page, scene, width, theme, lang) {
   console.log("Chrome", browser.version());
   try {
     const info = process.argv[2] === "info";
-    for (const [width, theme, lang] of info ? [[390,"light","zh"], [320,"dark","en"]] : [[1440,"light","zh"], [1440,"dark","en"], [390,"dark","zh"], [390,"light","en"]]) {
+    for (const [width, theme, lang] of info ? [[1440,"light","zh"], [1024,"dark","en"], [390,"light","zh"], [320,"dark","en"]] : [[1440,"light","zh"], [1440,"dark","en"], [390,"dark","zh"], [390,"light","en"]]) {
       const scenes = info ? ["info"] : ["save", "retry", "empty", "unchanged", "malformed"];
-      if (width >= 768) scenes.push("manual", "link");
+      if (!info && width >= 768) scenes.push("manual", "link");
       for (const scene of scenes) {
         const page = await browser.newPage({viewport:{width, height:width < 768 ? 844 : 900}, locale:lang === "zh" ? "zh-CN" : "en-US",
           colorScheme:theme, reducedMotion:"reduce", hasTouch:width < 768, serviceWorkers:"block"});

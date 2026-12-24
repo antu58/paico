@@ -2,6 +2,7 @@ package com.paico.mobile
 
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Rule
@@ -17,7 +18,6 @@ class PaiInformationUiTest {
     private fun tag(id: String) = compose.onNodeWithTag(id)
 
     @Test fun phonePaiInformation() {
-        org.junit.Assume.assumeTrue(compose.activity.resources.configuration.screenWidthDp < 600)
         val state = model
         compose.waitUntil(10_000) { !state.loading && !state.busy }
         compose.runOnIdle {
@@ -32,11 +32,28 @@ class PaiInformationUiTest {
         tag("cloud-override").assertDoesNotExist()
         compose.onNodeWithText("此派派").assertDoesNotExist()
         compose.onNodeWithText("暂无技能").assertDoesNotExist()
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag("add-connector").fetchSemanticsNodes().isNotEmpty() }
+        for (id in listOf("add-member-skills", "add-connector")) {
+            tag(id).assertTextEquals("＋ 添加").assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
+        }
         captureUxScreenshot("682-empty")
+        compose.runOnIdle {
+            state.changeLanguage(Language.en)
+            state.changeAppearance(Appearance.dark)
+        }
+        compose.waitForIdle()
+        tag("add-member-skills").assertTextEquals("＋ Add")
+        tag("add-connector").assertTextEquals("＋ Add")
+        captureUxScreenshot("bindings-en-dark")
+        compose.runOnIdle {
+            state.changeLanguage(Language.zh)
+            state.changeAppearance(Appearance.light)
+        }
         compose.onNodeWithText("会话记录").performClick()
         compose.onNodeWithTag("cloud-override").assertDoesNotExist()
         compose.onNodeWithText("信息").performClick()
-        compose.onNodeWithTag("add-connector").performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag("add-connector").fetchSemanticsNodes().isNotEmpty() }
+        tag("add-connector").performClick()
         tag("add-webhook").assertIsDisplayed().performClick()
         tag("connector-name").assertIsDisplayed()
         captureUxScreenshot("pai-connector")
@@ -45,7 +62,13 @@ class PaiInformationUiTest {
         tag("member-skill-picker").assertIsDisplayed()
         captureUxScreenshot("pai-skills")
         compose.onNodeWithContentDescription("关闭").performClick()
-        tag("add-member-skills").assertIsDisplayed()
+        tag("add-member-skills").assertIsDisplayed().performClick()
+        tag("mount-skill-skill-1").performClick()
+        compose.onNodeWithText("保存").performClick()
+        compose.waitUntil(5_000) { !state.busy && "skill-1" in state.workspace.bots.single { it.id == "bot-2" }.skills }
+        tag("unmount-skill-skill-1").performScrollTo().performClick()
+        compose.waitUntil(5_000) { !state.busy && state.workspace.bots.single { it.id == "bot-2" }.skills.isEmpty() }
+        tag("add-member-skills").assertTextEquals("＋ 添加")
     }
 
 }

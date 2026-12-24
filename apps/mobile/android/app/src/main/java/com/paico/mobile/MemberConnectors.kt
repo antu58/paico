@@ -47,21 +47,32 @@ internal fun MemberConnectors(model: AppModel, member: Bot) = key(member.id) {
         val secret = row.str("inbound_secret")
         if (secret.isNotBlank()) credential = row.obj("config")?.str("inbound_url").orEmpty() to secret
     }
-    LaunchedEffect(member.id) {
+    var load by remember { mutableStateOf<ActionCompletion?>(null) }
+    LaunchedEffect(model.toolNetworkAvailable) {
+        if (!model.preview && !model.toolNetworkAvailable) return@LaunchedEffect
+        load = null
         snapshotFlow { model.busy }.first { !it }
         model.loadMemberConnectors(member.id)
+        val id = model.actionId
+        load = snapshotFlow { model.completionFor(id) }.first { it != null }
     }
     val phone = !LocalWide.current
+    val empty = member.connectors.isEmpty()
+    val status = if (!empty) null else model.bindingStatus(member) ?: when {
+        load == null -> model.t("加载中…", "Loading…")
+        load?.failure != null -> model.t("暂不可用", "Unavailable")
+        else -> null
+    }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(if (phone) 0.dp else 8.dp)) {
         val addMenuAction: @Composable () -> Unit = {
             Box {
-                if (phone) {
-                    MemberAddButton(model, model.t("添加连接器", "Add connector"), "add-connector") { addMenu = true }
+                if (phone || empty) {
+                    MemberAddButton(model, model.t("添加连接器", "Add connector"), "add-connector", status) { addMenu = true }
                 } else {
                     LinearIconAction(glyph = "+", description = model.t("添加连接器", "Add connector"),
                         onClick = { addMenu = true }, modifier = Modifier.size(48.dp).testTag("add-connector"))
                 }
-                LinearDropdownMenu(addMenu, { addMenu = false }) {
+                LinearDropdownMenu(addMenu && status == null, { addMenu = false }) {
                     connectorKinds.forEach { kind ->
                         LinearDropdownItem(
                             text = connectorKindLabel(model, kind),
@@ -74,7 +85,7 @@ internal fun MemberConnectors(model: AppModel, member: Bot) = key(member.id) {
             }
         }
         val title = model.t("连接器", "Connectors")
-        if (phone) {
+        if (phone || empty) {
             MemberAddRow(title, { Icon(painterResource(R.drawable.ic_engine_link), null, tint = linear.ink) }, addMenuAction)
         } else Heading(title, action = addMenuAction)
         member.connectors.forEach { row ->

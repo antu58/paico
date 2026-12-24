@@ -3584,6 +3584,7 @@ struct MemberDeletionPrompt: ViewModifier {
 struct MemberSettingRow<Content: View>: View {
     let symbol: String
     let title: String
+    let status: String?
     @ViewBuilder var content: () -> Content
 
     var body: some View {
@@ -3591,7 +3592,11 @@ struct MemberSettingRow<Content: View>: View {
             Image(systemName: symbol).frame(width: 22)
             Text(title).layoutPriority(1)
             Spacer(minLength: 0)
-            content()
+            if let status {
+                Text(status).font(.subheadline).foregroundStyle(SkiffTheme.muted)
+            } else {
+                content()
+            }
         }
         .font(.callout).foregroundStyle(SkiffTheme.ink)
         .padding(.horizontal, 16).frame(minHeight: 55).contentShape(Rectangle())
@@ -3704,11 +3709,24 @@ struct MemberInformation: View {
         }
     }
 
-    @ViewBuilder private var skillRows: some View {
+    private var bindingStatus: String? {
+        if bot.deleting_at != nil { return p.text("删除中…", "Deleting…") }
+        if !state.preview && state.networkAvailable == false { return p.text("离线", "Offline") }
+        if state.isHydratingWorkspace { return p.text("加载中…", "Loading…") }
+        if !state.signedIn || latest == nil { return p.text("暂不可用", "Unavailable") }
+        return nil
+    }
+
+    private var skillRows: some View {
         let selectedSkills = state.workspace.skills.filter { mounts.contains($0.id) }
-        if selectedSkills.isEmpty {
-            if !phone { EmptySectionText(p.text("暂无技能", "No skills")) }
-        } else {
+        return Group {
+            MemberSettingRow(symbol: "sparkles", title: p.text("技能", "Skills"), status: selectedSkills.isEmpty ? bindingStatus : nil) {
+                Button { addSkill = true } label: { MemberAddLabel() }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(p.text("添加技能", "Add skills"))
+                    .accessibilityIdentifier("skiff-member-add-skills")
+                    .disabled(state.busy)
+            }
             ForEach(Array(selectedSkills.enumerated()), id: \.element.id) { index, skill in
                 if phone { ProfileSeparator(inset: 50) } else if index > 0 { SkiffHairlineDivider() }
                 HStack(spacing: 10) {
@@ -3752,16 +3770,9 @@ struct MemberInformation: View {
                     HostInformation(hosts: hosts, id: bot.id).id(bot.id).padding(14)
                     ProfileSeparator(inset: 50)
                 }
-                MemberSettingRow(symbol: "sparkles", title: p.text("技能", "Skills")) {
-                    Button { addSkill = true } label: { MemberAddLabel() }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(p.text("添加技能", "Add skills"))
-                        .accessibilityIdentifier("skiff-member-add-skills")
-                        .disabled(state.busy)
-                }
                 skillRows
                 ProfileSeparator(inset: 50)
-                MemberConnectorSection(presentation: connectorPresentation, botID: bot.id, inline: true)
+                MemberConnectorSection(presentation: connectorPresentation, botID: bot.id, inline: true, status: bindingStatus)
             }
         }
         .padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 16)

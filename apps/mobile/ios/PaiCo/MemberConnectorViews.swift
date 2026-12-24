@@ -69,6 +69,8 @@ private extension WebhookSessionMode {
     @Published var deletion: Connector?
     @Published var confirmationName = ""
     @Published var failure: String?
+    enum Load { case loading, ready, failed }
+    @Published var load = Load.loading
     var session: String?
     func perform(_ p: Preferences, action: () async throws -> Void) async {
         do { try await action() }
@@ -84,7 +86,18 @@ struct MemberConnectorManagement: ViewModifier {
     let choose: (String) -> Void
     func body(content: Content) -> some View {
         content
-            .task(id: botID) { await presentation.perform(p) { try await state.loadConnectors(botID) } }
+            .task(id: state.networkAvailable) {
+                guard state.preview || state.networkAvailable != false else { return }
+                presentation.load = .loading
+                do {
+                    try await state.loadConnectors(botID)
+                    if !Task.isCancelled { presentation.load = .ready }
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    presentation.load = .failed
+                    if !state.memberConnectors(botID).isEmpty { presentation.failure = p.message(error) }
+                }
+            }
             .sheet(item: $presentation.sheet, onDismiss: {
                 if let id = presentation.session { presentation.session = nil; choose(id) }
             }) { sheet in
@@ -143,10 +156,21 @@ struct MemberConnectorSection: View {
     @ObservedObject var presentation: MemberConnectorPresentation
     let botID: String
     var inline = false
+    let status: String?
+
+    private var emptyStatus: String? {
+        guard state.memberConnectors(botID).isEmpty else { return nil }
+        if let status { return status }
+        switch presentation.load {
+        case .loading: return p.text("加载中…", "Loading…")
+        case .failed: return p.text("暂不可用", "Unavailable")
+        case .ready: return nil
+        }
+    }
 
     var body: some View {
         if inline {
-            MemberSettingRow(symbol: "link", title: p.text("连接器", "Connectors")) { addMenu }
+            MemberSettingRow(symbol: "link", title: p.text("连接器", "Connectors"), status: emptyStatus) { addMenu }
             connectorRows
         } else {
             VStack(alignment: .leading, spacing: 8) {

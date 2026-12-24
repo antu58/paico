@@ -2161,13 +2161,38 @@ describe("member profile autosave and skill picker", () => {
     expect(currentMember().skill_ids).toEqual([]);
     expect(document.querySelector(".toast-stack")?.textContent??"").not.toContain("派派技能");
   });
+  it("only offers connector binding after an empty list is confirmed, including retry", async () => {
+    let fail!: () => void;
+    vi.spyOn(api, "listBotConnectors").mockImplementationOnce(() => new Promise((_, reject) => {
+      fail = () => reject(new RemoteRequestError("Forbidden", 403));
+    })).mockResolvedValueOnce([]);
+    const panel = await info();
+    const add = () => panel.querySelector('[aria-label="添加连接器"]');
+    expect(panel.textContent).toContain("加载中…");
+    expect(add()).toBeNull();
+    await act(async () => fail());
+    expect(panel.querySelector('[role="alert"]')?.textContent).toBe("暂不可用");
+    expect(add()).toBeNull();
+    await click(panel.querySelector<HTMLButtonElement>(".webhook-load-error button")!);
+    expect(add()?.textContent).toBe("添加");
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    await act(async () => window.dispatchEvent(new Event("offline")));
+    expect([...panel.querySelectorAll(".section-heading")].map(row => row.textContent)).toEqual(["技能离线","连接器离线"]);
+    expect(panel.querySelector(".section-heading button")).toBeNull();
+    online.mockReturnValue(true);
+    await act(async () => window.dispatchEvent(new Event("online")));
+    expect(add()?.textContent).toBe("添加");
+  });
+
   it("opens an empty skill picker without bindings and skips unchanged saves", async () => {
     const data = JSON.parse(localStorage.getItem("skiff.preview.v2")!);
     delete data.bots.find((bot: {kind: string}) => bot.kind === "secretary").skill_ids;
     localStorage.setItem("skiff.preview.v2", JSON.stringify({...data, skills: []}));
     const panel = await info();
     const mutate = vi.spyOn(api, "mutate");
-    expect(panel.textContent).toContain("暂无技能");
+    expect(panel.querySelector(".section-empty")).toBeNull();
+    expect(panel.querySelector('[aria-label="添加技能"]')?.textContent).toBe("添加");
+    expect(panel.querySelector('[aria-label="添加连接器"]')?.textContent).toBe("添加");
     await click(panel.querySelector<HTMLButtonElement>('[aria-label="添加技能"]')!);
     const picker = document.querySelector<HTMLDialogElement>("dialog.skill-picker-modal[open]")!;
     expect(picker.textContent).toContain("未找到匹配的技能");

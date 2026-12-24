@@ -215,6 +215,15 @@ export function SessionWorkerCard({worker,lang="zh",openTask}:{worker:WorkerSumm
     {detail || (lang==="zh"?"暂无执行说明":"No execution details")}
   </ActivityDisclosure>;
 }
+function watchNetwork(change: () => void) {
+  window.addEventListener("offline", change);
+  window.addEventListener("online", change);
+  return () => {
+    window.removeEventListener("offline", change);
+    window.removeEventListener("online", change);
+  };
+}
+
 export function BotPanel({lang="zh",phone=false,bot,state,mutate,close,showClose=false,sessions,selectedSession,selectSession,requestDeleteMember,draftSessionIds=[],draftPreviews,localRows,connectorApi,connectorSyncVersion=0,openConnectorSession}: {
   phone?:boolean;bot:Bot;state:Workspace;mutate:Mutate;close:()=>void;showClose?:boolean;lang?:"zh"|"en";sessions:Session[];selectedSession?:string;selectSession:(id:string)=>void;requestDeleteMember:(bot:Bot)=>void;draftSessionIds?:string[];draftPreviews?:DraftPreviews;localRows?:Session[];
   connectorApi?: MemberConnectorApi; connectorSyncVersion?: number; openConnectorSession?: (id: string) => Promise<boolean>;
@@ -266,12 +275,14 @@ export function BotPanel({lang="zh",phone=false,bot,state,mutate,close,showClose
   }
   const choice = <HostProfile key={"profile-"+bot.bot_id} id={bot.bot_id} lang={lang}/>;
   const mounted = state.skills.filter(s=>s.builtin!==true&&bot.skill_ids.includes(s.skill_id));
-  const skills = <Section title={zh?"技能":"Skills"} action={<IconButton className="member-skill-add" label={zh?"添加技能":"Add skills"} onClick={()=>setSkillsOpen(true)}><Plus size={16}/>{phone && (zh?"添加":"Add")}</IconButton>}>
-        {!phone && !mounted.length&&<p className="section-empty">{zh?"暂无技能":"No skills"}</p>}
+  const offline = useSyncExternalStore(watchNetwork, () => navigator.onLine === false, () => false);
+  const unavailable = bot.deleting_at ? (zh?"删除中…":"Deleting…") : state.offline || offline ? (zh?"离线":"Offline") : state.loading ? (zh?"加载中…":"Loading…") : "";
+  const skills = <Section title={zh?"技能":"Skills"} action={!mounted.length && unavailable ? <span className="muted">{unavailable}</span> :
+        <IconButton className="member-skill-add" label={zh?"添加技能":"Add skills"} onClick={()=>setSkillsOpen(true)}><Plus size={16}/>{(phone || !mounted.length) && (zh?"添加":"Add")}</IconButton>}>
         {mounted.map(s=><div className="compact-row" key={s.skill_id}><span>{s.name}</span><button type="button" className="text-button" onClick={()=>void saveBot({add:[],remove:[s.skill_id]})}>{zh?"移除":"Remove"}</button></div>)}
       </Section>;
   const connectors = connectorApi && openConnectorSession && <MemberConnectors phone={phone} key={bot.bot_id} botId={bot.bot_id} snapshot={bot.connectors} api={connectorApi} lang={lang}
-        syncVersion={connectorSyncVersion} disabled={Boolean(bot.deleting_at)} openSession={openConnectorSession}/>;
+        syncVersion={connectorSyncVersion} unavailable={unavailable} openSession={openConnectorSession}/>;
   return <aside className={phone?"bot-panel phone-pai":"bot-panel"} aria-label={zh?"派派详情":"Pai Details"}>
     {phone&&<header><strong>{zh?"派派详情":"Pai Details"}</strong>
       <IconButton className="panel-close" label={zh?"折叠派派详情":"Close Pai Details"} onClick={close}><X size={19}/></IconButton>

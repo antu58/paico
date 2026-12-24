@@ -3208,6 +3208,23 @@ button.local-file-card:focus-visible { outline: 2px solid var(--accent); outline
 .session-select { text-overflow: ellipsis; }
 .primary, .secondary, .danger { max-width: 100%; }
 .panel-scroll .section:last-child { border-bottom: 1px solid var(--line); }
+.bot-panel .panel-scroll > .section:has(> .section-heading:only-child) {
+  padding: 0;
+  border: 0;
+  .section-heading { min-height: 44px; margin: 0; }
+  h3 { font-size: 14px; font-weight: 400; letter-spacing: normal; }
+  .icon-button {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    width: auto;
+    height: 44px;
+    margin-inline-end: -6px;
+    padding-inline: 6px;
+    font-size: 14px;
+    color: var(--rail-active-fg);
+  }
+}
 
 @media (max-width: 767px) {
   .mobile-nav { background: var(--sidebar); }

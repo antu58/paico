@@ -2031,6 +2031,42 @@ final class PaiCoUITests: XCTestCase {
         XCTAssertTrue(app.buttons["skiff-sidebar-session-" + suffix].exists)
     }
 
+    @MainActor func testEmptyPaiBindings() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        for en in [false, true] {
+            app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-pai-info", "--preview-empty-skills",
+                                   en ? "--preview-en" : "--preview-zh", en ? "--preview-dark" : "--preview-light"]
+            app.launch()
+            defer { app.terminate() }
+            let compose = app.buttons["skiff-compose-preview-bot"]
+            if !compose.waitForExistence(timeout: 5), UIDevice.current.userInterfaceIdiom == .pad {
+                app.buttons["skiff-toggle-sidebar"].tap()
+            }
+            compose.tap()
+            app.buttons["skiff-chat-member-details"].tap()
+            let skills = app.buttons["skiff-member-add-skills"]
+            let connectors = app.buttons["skiff-add-connector"]
+            XCTAssertTrue(skills.waitForExistence(timeout: 5))
+            screenshot(en ? "bindings-en-dark" : "bindings-zh-light")
+            for button in [skills, connectors] {
+                XCTAssertTrue(button.isHittable)
+                XCTAssertGreaterThanOrEqual(button.frame.height, 44)
+                XCTAssertGreaterThanOrEqual(button.frame.width, 44)
+            }
+            XCTAssertEqual(skills.frame.maxX, connectors.frame.maxX, accuracy: 1)
+            XCTAssertEqual(connectors.frame.midY - skills.frame.midY, 55, accuracy: 1)
+            XCTAssertFalse(app.staticTexts[en ? "No skills" : "暂无技能"].exists)
+            skills.tap()
+            XCTAssertTrue(app.textFields["skiff-member-skill-search"].waitForExistence(timeout: 5))
+            screenshot(en ? "bindings-picker-en" : "bindings-picker-zh")
+            app.buttons[en ? "Cancel" : "取消"].firstMatch.tap()
+            connectors.tap()
+            XCTAssertTrue(app.buttons["skiff-connector-create-webhook"].waitForExistence(timeout: 5))
+            screenshot(en ? "bindings-menu-en" : "bindings-menu-zh")
+        }
+    }
+
     @MainActor func testPhonePaiInformation() throws {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone)
         continueAfterFailure = false

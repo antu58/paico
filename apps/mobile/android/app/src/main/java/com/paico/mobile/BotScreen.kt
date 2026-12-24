@@ -1250,10 +1250,7 @@ private fun MemberDetails(
                         if (client != null) {
                             HostInfo(model, client, member.id)
                         }
-                        MemberAddRow(model.t("技能", "Skills"), { PageGlyph(Page.Skills, 20.dp, linear.ink) }) {
-                            MemberAddButton(model, model.t("添加技能", "Add skills"), "add-member-skills", !model.busy) { addSkill = true }
-                        }
-                        MemberSkillRows(model, member)
+                        MemberSkillRows(model, member) { addSkill = true }
                         ProfileDivider(icon = true)
                         MemberConnectors(model, member)
                     }
@@ -1261,19 +1258,16 @@ private fun MemberDetails(
                     MemberProfileFields(model, member, deleteMember)
                     HorizontalDivider(color = linear.border)
                     if (client != null) HostInfo(model, client, member.id)
-                    MemberConnectors(model, member)
-                    HorizontalDivider(color = linear.border)
-                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Heading(model.t("技能", "Skills")) {
-                            LinearIconAction(
-                                glyph = "+",
-                                description = model.t("添加技能", "Add skills"),
-                                onClick = { addSkill = true },
-                                enabled = !model.busy,
-                                modifier = Modifier.testTag("add-member-skills")
-                            )
+                    val compact = member.connectors.isEmpty() && member.skills.isEmpty()
+                    Column(verticalArrangement = Arrangement.spacedBy(if (compact) 0.dp else 14.dp)) {
+                        if (compact) MemberSkillRows(model, member) { addSkill = true }
+                        MemberConnectors(model, member)
+                        if (!compact) {
+                            HorizontalDivider(color = linear.border)
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                MemberSkillRows(model, member) { addSkill = true }
+                            }
                         }
-                        MemberSkillRows(model, member)
                     }
                 }
             }
@@ -1283,10 +1277,18 @@ private fun MemberDetails(
 }
 
 @Composable
-private fun MemberSkillRows(model: AppModel, member: Bot) {
+private fun MemberSkillRows(model: AppModel, member: Bot, add: () -> Unit) {
     val phone = !LocalWide.current
     val rows = model.workspace.userSkills.filter { it.id in member.skills }
-    if (!phone && rows.isEmpty()) SectionEmptyState(model.t("暂无技能", "No skills"))
+    val title = model.t("技能", "Skills")
+    val label = model.t("添加技能", "Add skills")
+    if (phone || rows.isEmpty()) {
+        MemberAddRow(title, { PageGlyph(Page.Skills, 20.dp, linear.ink) }) {
+            MemberAddButton(model, label, "add-member-skills", if (rows.isEmpty()) model.bindingStatus(member) else null, !model.busy, add)
+        }
+    } else Heading(title) {
+        LinearIconAction(glyph = "+", description = label, onClick = add, enabled = !model.busy, modifier = Modifier.testTag("add-member-skills"))
+    }
     rows.forEach { skill ->
         if (phone) ProfileDivider(icon = true)
         Row(

@@ -156,13 +156,14 @@ function ConnectorMenu({label, children, items, disabled}: {label: string; child
 type Dialog = {kind: "create"; channel: ConnectorKind} | {kind: "edit" | "rotate" | "history" | "delete"; id: string}
   | {kind: "credentials"; url: string; secret: string};
 
-export function MemberConnectors({phone, botId, snapshot, api, lang, syncVersion, disabled, openSession}: {
+export function MemberConnectors({phone, botId, snapshot, api, lang, syncVersion, unavailable, openSession}: {
   phone?:boolean; botId: string; snapshot?: MemberConnector[]; api: MemberConnectorApi; lang: Lang; syncVersion: number;
-  disabled?: boolean; openSession: (id: string) => Promise<boolean>;
+  unavailable: string; openSession: (id: string) => Promise<boolean>;
 }) {
   const t = translate(lang);
   const {show: toast} = useToast();
   const [rows, setRows] = useState(snapshot || []);
+  const [loading, setLoading] = useState(!snapshot?.length);
   const [dialog, setDialog] = useState<Dialog>();
   const [busy, setBusy] = useState(false);
   const [loadError, setLoadError] = useState("");
@@ -170,17 +171,20 @@ export function MemberConnectors({phone, botId, snapshot, api, lang, syncVersion
   useEffect(() => {mounted.current = true; return () => {mounted.current = false;};}, []);
   async function reload() {
     const version = ++revision.current;
+    if (loadError && !rows.length) setLoading(true);
     try {
       const list = await api.listBotConnectors(botId);
       if (mounted.current && version === revision.current) {setRows(list); setLoadError("");}
     } catch (e) {
       if (mounted.current && version === revision.current) setLoadError(failure(e, lang));
+    } finally {
+      if (mounted.current && version === revision.current) setLoading(false);
     }
   }
   useEffect(() => {
-    if (!locked.current) void reload();
+    if (!locked.current && !unavailable) void reload();
     return () => {revision.current++;};
-  }, [api, botId, syncVersion, lang]);
+  }, [api, botId, syncVersion, lang, unavailable]);
   // The trigger may still be disabled when a save closes the form. Remember
   // the original menu across the one-time result and restore it after unlock.
   const opener = useRef<HTMLElement | null>(null);
@@ -194,7 +198,7 @@ export function MemberConnectors({phone, botId, snapshot, api, lang, syncVersion
     opener.current = null;
   }, [dialog, busy]);
   async function run(action: () => Promise<void>) {
-    if (locked.current || disabled) return;
+    if (locked.current || unavailable) return;
     locked.current = true; revision.current++; setBusy(true);
     try {await action();}
     catch (e) {if (mounted.current) toast(failure(e, lang), {tone:"error"});}
@@ -223,16 +227,22 @@ export function MemberConnectors({phone, botId, snapshot, api, lang, syncVersion
     toast(t("暂时无法打开会话，请稍后重试。", "Could not open the conversation. Try again."), {tone:"error"});
   }
   const row = dialog && "id" in dialog ? rows.find(c => c.id === dialog.id) : undefined;
-  const saving = busy || Boolean(disabled);
-  const section = <Section title={t("连接器", "Connectors")} action={<ConnectorMenu label={t("添加连接器", "Add connector")} disabled={saving}
+  const saving = busy || Boolean(unavailable);
+  const status = unavailable || (loading ? t("加载中…", "Loading…") : "");
+  const error = loadError && <div className="webhook-load-error">
+    <small role="alert">{rows.length ? loadError : t("暂不可用", "Unavailable")}</small>
+    <button className="text-button" onClick={() => void reload()}>{t("重试", "Retry")}</button>
+  </div>;
+  const add = <ConnectorMenu label={t("添加连接器", "Add connector")} disabled={saving}
     items={Object.entries(channels).map(([id, Icon]) => {
       const channel = id as ConnectorKind;
       return {label: channel === "webhook" ? t("自定义 Webhook", "Custom Webhook") : connectorName(channel, lang),
         icon: <Icon size={16}/>, action: () => show({kind: "create", channel})};
-    })}><Plus size={16}/>{phone && t("添加","Add")}</ConnectorMenu>}>
-    {loadError && <div className="webhook-load-error"><small role="alert">{loadError}</small><button className="text-button" onClick={() => void reload()}>{t("重试", "Retry")}</button></div>}
-    {!phone && !rows.length && !loadError && <p className="section-empty">{t("暂无连接器", "No connectors")}</p>}
-    <div className="member-connectors">{rows.map(c => {
+    })}><Plus size={16}/>{(phone || !rows.length) && t("添加","Add")}</ConnectorMenu>;
+  const section = <Section title={t("连接器", "Connectors")} action={rows.length ? add :
+    status ? <span className="muted">{status}</span> : error || add}>
+    {!!rows.length && error}
+    {!!rows.length && <div className="member-connectors">{rows.map(c => {
       const status = states[c.enabled ? c.status : "disabled"] || states.disconnected;
       const items: MenuItem[] = [
         {label: t("测试连接", "Test connection"), icon: <Zap size={15}/>, disabled: !c.configured || saving, action: () => void run(() => test(c))},
@@ -258,7 +268,7 @@ export function MemberConnectors({phone, botId, snapshot, api, lang, syncVersion
           {" · "}<time dateTime={c.last_tested_at}>{new Date(c.last_tested_at).toLocaleString(lang, {dateStyle: "short", timeStyle: "short"})}</time>
         </div>}
       </article>;
-    })}</div>
+    })}</div>}
     {(dialog?.kind === "create" || (row && dialog?.kind === "edit")) &&
       <ConnectorForm kind={dialog.kind === "create" ? dialog.channel : row!.kind} row={row} lang={lang} busy={saving} close={() => show()}
         save={(input, patch) => void run(async () => {

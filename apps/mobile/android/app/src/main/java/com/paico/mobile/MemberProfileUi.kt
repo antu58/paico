@@ -38,17 +38,29 @@ import kotlinx.coroutines.delay
 internal fun MemberAddRow(title: String, icon: @Composable () -> Unit, action: @Composable () -> Unit) {
     Row(Modifier.fillMaxWidth().heightIn(min = 55.dp).padding(start = 16.dp, end = 8.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(11.dp)) {
-        icon()
+        if (!LocalWide.current) icon()
         Text(title, Modifier.weight(1f), color = linear.ink, fontSize = 16.sp)
         action()
     }
 }
 
 @Composable
-internal fun MemberAddButton(model: AppModel, label: String, tag: String, enabled: Boolean = true, onClick: () -> Unit) {
-    TextButton(onClick, Modifier.testTag(tag).semantics { contentDescription = label }, enabled = enabled) {
+internal fun MemberAddButton(model: AppModel, label: String, tag: String, status: String?, enabled: Boolean = true, onClick: () -> Unit) {
+    if (status != null) {
+        Text(status, Modifier.padding(end = 8.dp), style = MaterialTheme.typography.bodyMedium, color = linear.secondary)
+        return
+    }
+    TextButton(onClick, Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).testTag(tag).semantics { contentDescription = label }, enabled = enabled) {
         Text(model.t("＋ 添加", "＋ Add"), color = if (enabled) linear.railActiveFg else linear.weak)
     }
+}
+
+internal fun AppModel.bindingStatus(member: Bot): String? = when {
+    member.deletingAt.isNotEmpty() -> t("删除中…", "Deleting…")
+    !preview && !toolNetworkAvailable -> t("离线", "Offline")
+    loading -> t("加载中…", "Loading…")
+    !signedIn -> t("暂不可用", "Unavailable")
+    else -> null
 }
 
 @Composable
