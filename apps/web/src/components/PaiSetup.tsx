@@ -126,12 +126,14 @@ export function PaiSetup({lang,bot,refresh,remove,onFailure}:{
   const {busy,failed,run}=useRequest();
   const [slow,setSlow]=useState(false);
   const current=live?.bots.find(b=>b.id===bot.bot_id && b.host_node_id===bot.host_node_id);
-  const [unconfirmed,setUnconfirmed]=useState<typeof current>();
-  const checking=!current || unconfirmed===current;
-  const configuring=busy || checking || bot.setup_status!=="failed" || current.setup_status!=="failed";
+  const [unconfirmed,setUnconfirmed]=useState(false);
+  const checking=!current || unconfirmed;
   useEffect(()=>{
-    if(unconfirmed && unconfirmed!==current)setUnconfirmed(undefined);
-  },[current,unconfirmed]);
+    if(unconfirmed)return api.hosts?.observe(()=>{
+      if(api.hosts?.confirmed?.bots.some(b=>b.id===bot.bot_id))setUnconfirmed(false);
+    });
+  },[unconfirmed,bot.bot_id]);
+  const configuring=busy || checking || bot.setup_status!=="failed" || current.setup_status!=="failed";
   useLayoutEffect(()=>{
     if(configuring)return;
     onFailure(bot.bot_id);
@@ -156,11 +158,10 @@ export function PaiSetup({lang,bot,refresh,remove,onFailure}:{
         <p role="alert">{zh?"配置失败":"Setup failed"}{reason && !/^[A-Z0-9_]+$/.test(reason) && " · "+reason}</p>
         {(!ready || !reason || /^[A-Z0-9_]+$/.test(reason)) && <p>{zh?"请检查所属设备和智能体是否可用。":"Check that the device and agent are available."}</p>}
         {failed && <p role="alert">{zh?"未能确认重试结果。":"Could not confirm the retry."}</p>}
-        <button className="secondary" disabled={!ready || !!bot.deleting_at} onClick={()=>void run(async signal=>{
-          if (!api.hosts?.confirmed?.bots.includes(current)) return;
+        <button className="secondary" disabled={!ready || !!bot.deleting_at} onClick={()=>api.hosts?.confirmed?.bots.includes(current) && void run(async signal=>{
           // A lost retry response can still mean setup has started.
           try {await api.hostCommands!.retrySetup(bot.bot_id,signal);}
-          finally {if(!signal.aborted)await refresh().catch(()=>setUnconfirmed(current));}
+          finally {if(!signal.aborted)await refresh().catch(()=>setUnconfirmed(true));}
         })}>{zh?"重试初始化":"Retry setup"}</button>
         <button className="text-button" disabled={!!bot.deleting_at} onClick={remove}>{zh?"删除派派":"Delete Pai"}</button>
       </>}

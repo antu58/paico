@@ -5936,6 +5936,13 @@ final class DeviceSecretsUITests: XCTestCase {
             XCTAssertTrue(field.exists)
             XCTAssertFalse(app.buttons[zh ? "保存" : "Save"].firstMatch.isEnabled)
             capture("add")
+            if zh && theme == "light" {
+                XCUIDevice.shared.press(.home)
+                app.activate()
+                XCTAssertTrue(secure.waitForExistence(timeout: 5))
+                XCTAssertTrue(field.exists)
+                capture("resumed")
+            }
             cancel.tap()
             XCTAssertTrue(row.waitForExistence(timeout: 5))
             if zh == (theme == "light") {
@@ -5956,8 +5963,21 @@ final class DeviceSecretsUITests: XCTestCase {
                 XCTAssertTrue(remove.waitForExistence(timeout: 5))
                 remove.tap()
                 alert.buttons[zh ? "删除" : "Delete"].tap()
-                XCTAssertTrue(app.staticTexts[zh ? "暂无环境变量" : "No environment variables yet"].waitForExistence(timeout: 5))
+                XCTAssertTrue(row.waitForNonExistence(timeout: 5))
+                XCTAssertTrue(addButton.waitForExistence(timeout: 5))
+                XCTAssertFalse(app.staticTexts[zh ? "暂无环境变量" : "No environment variables yet"].exists)
+                let help = app.buttons[zh ? "环境变量使用说明" : "About environment variables"]
+                XCTAssertGreaterThanOrEqual(addButton.frame.height, 44)
+                XCTAssertGreaterThanOrEqual(help.frame.width, 44)
+                XCTAssertEqual(help.frame.midY, addButton.frame.midY, accuracy: 1)
                 capture("empty")
+                help.tap()
+                XCTAssertTrue(protection.waitForExistence(timeout: 3))
+                XCTAssertFalse(field.exists)
+                app.alerts.buttons.firstMatch.tap()
+                addButton.tap()
+                XCTAssertTrue(field.waitForExistence(timeout: 5))
+                cancel.tap()
                 if phone { app.navigationBars.buttons.firstMatch.tap() }
                 app.buttons["skiff-node-row-preview-server"].firstMatch.tap()
                 let offline = zh ? "设备离线，暂无法查看或修改本机环境变量" : "Device offline. You can’t view or change environment variables on this device right now."

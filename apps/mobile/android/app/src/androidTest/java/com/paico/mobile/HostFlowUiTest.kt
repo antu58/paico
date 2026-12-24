@@ -162,12 +162,28 @@ class HostFlowUiTest {
             field.performTextInput(dummy)
             tag("next").assertIsEnabled()
         }
-        compose.onNodeWithText("暂无环境变量").performScrollTo()
+        tag("add").performScrollTo().assertIsEnabled().assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
+        compose.onNodeWithText("＋ 添加").assertExists()
+        compose.onNodeWithText("暂无环境变量").assertDoesNotExist()
         compose.onNodeWithText("环境变量").assertExists()
+        repeat(6) {
+            compose.runOnIdle { client.sync.connectionReady(false) }
+            compose.onNodeWithText("＋ 添加").assertIsEnabled()
+            tap("add")
+            tag("value").assertDoesNotExist()
+            compose.runOnIdle {
+                client.sync.connectionReady(true)
+                check(client.sync.finish(client.sync.begin()!!, page) == HostResult.Applied)
+            }
+            compose.onNodeWithText("＋ 添加").assertIsEnabled()
+        }
+        assertEquals(1, reads)
+        assertEquals(0, writes)
         val help = compose.onNodeWithText("可添加 API Key、令牌等。值仅在这台设备上加密保存，执行任务时安全注入，不在云端存储。")
         help.assertDoesNotExist()
         compose.onNodeWithContentDescription("环境变量使用说明").performClick()
         help.assertExists()
+        tag("value").assertDoesNotExist()
         shot("secrets-help")
         compose.onNodeWithText("关闭").performClick()
         shot("secrets-empty")
@@ -236,15 +252,18 @@ class HostFlowUiTest {
         assertEquals(2, writes)
         tap("delete-$variable")
         tag("confirm").performClick()
-        compose.onNodeWithText("No environment variables yet").assertExists()
+        compose.onNodeWithText("No environment variables yet").assertDoesNotExist()
+        compose.onNodeWithText("＋ Add").assertIsEnabled()
         assertEquals(3, writes)
         edit("add")
         confirm()
         tag("update-$variable").assertExists()
+        compose.onNodeWithText("＋ Add").assertDoesNotExist()
         assertEquals(4, writes)
         val count = reads
         compose.runOnIdle { client.sync.connectionReady(false) }
-        tag("update-$variable").assertIsNotEnabled()
+        tag("update-$variable").assertIsEnabled().performClick()
+        tag("value").assertDoesNotExist()
         compose.onNodeWithText(variable).assertExists()
         compose.runOnIdle { client.sync.connectionReady(true); check(client.sync.finish(client.sync.begin()!!, page) == HostResult.Applied) }
         tag("add").assertIsEnabled()

@@ -120,10 +120,12 @@ private fun SecretList(model: AppModel, node: Node, sync: HostSync, auth: AuthCl
     }
     val enabled = state == SecretState.Ready && sync.deviceDisplay?.nodes?.get(node.node_id)?.owned == true
     SecretHeading(model, node) {
-        DeviceAddAction(model.t("添加环境变量", "Add environment variable"), "secret-add", enabled) { if (current()) editor = SecretEdit() }
+        val label = model.t("添加环境变量", "Add environment variable")
+        val add = { if (current()) editor = SecretEdit() }
+        if (rows.isEmpty() && enabled) MemberAddButton(model, label, "secret-add", status = null, onClick = add)
+        else DeviceAddAction(label, "secret-add", enabled, add)
     }
     if (state == SecretState.Saving) LinearProgressBar()
-    if (rows.isEmpty()) DeviceEmptyRow(model.t("暂无环境变量", "No environment variables yet"))
     rows.forEach { row ->
         HorizontalDivider(Modifier.padding(end = 14.dp), color = linear.hairline)
         Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {

@@ -43,6 +43,7 @@ function Secrets({node,lang,initial,client,live,offline}:Props & {initial:View; 
   const enabled = live && !!rows && !busy;
   // A progress refresh blocks new actions without flashing the idle toolbar.
   const disabled = busy || (!live && !api.hosts?.deviceDisplay);
+  const showAddLabel = !disabled && rows?.length===0 && !submission;
 
   function close() {
     setAction(undefined);
@@ -122,7 +123,7 @@ function Secrets({node,lang,initial,client,live,offline}:Props & {initial:View; 
   }
 
   if (!live && (view==="loading" || rows && offline)) return null;
-  return <section className="section device-secrets" hidden={rows?.length===0 && !!api.hosts?.deviceIssue}>
+  return <section className="section device-secrets">
     <div className="section-heading">
       <h3>{t("环境变量","Environment Variables")}</h3>
       <DeviceSectionHelp lang={lang} label={t("环境变量使用说明","About environment variables")}
@@ -132,13 +133,15 @@ function Secrets({node,lang,initial,client,live,offline}:Props & {initial:View; 
           : t("可添加 API Key、令牌等。值仅在这台设备上加密保存，执行任务时安全注入，不在云端存储。", "Add API keys or tokens. Values are encrypted on this device, injected securely when tasks run, and never stored in the cloud.")}</p>
       </DeviceSectionHelp>
       {rows && <button type="button" className="icon-button node-add-agent" aria-label={t("添加环境变量","Add environment variable")}
-        disabled={disabled} onClick={()=>live && setAction({kind:"add"})}><Plus size={15}/></button>}
+        disabled={disabled} onClick={()=>live && setAction({kind:"add"})}>
+        <Plus size={15}/>{showAddLabel && t("添加","Add")}
+      </button>}
     </div>
-    {!rows?.length && <p className="section-empty" role="status">
+    {!rows && <p className="section-empty" role="status">
       {view==="offline" ? t("设备离线，暂无法查看或修改本机环境变量","Device offline. You can’t view or change environment variables on this device right now.")
        : view==="denied" ? t("无权管理这台电脑的环境变量","You don’t have permission to manage environment variables on this device.")
        : view==="failed" ? t("无法加载环境变量，请重新打开设备详情。","Couldn’t load environment variables. Reopen device details to try again.")
-       : view==="loading" ? t("正在加载环境变量…","Loading environment variables…") : t("暂无环境变量","No environment variables yet")}
+       : t("正在加载环境变量…","Loading environment variables…")}
     </p>}
     {rows?.map(row=><div key={row.name} className="device-secret-row" role="group" aria-label={row.name}>
       <div>

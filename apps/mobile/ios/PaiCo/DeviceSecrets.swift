@@ -67,6 +67,7 @@ struct DeviceSecret: Decodable, Equatable {
     }
 
     var enabled: Bool { access == .live && task == nil && rows != nil }
+    var showsAddLabel: Bool { rows?.isEmpty == true && showsActions && failure == nil }
     var showsActions: Bool { enabled || (access == .pending && task == nil && rows != nil && state.hosts?.deviceDisplay != nil) }
 
     func clear() {
@@ -187,8 +188,9 @@ struct DeviceSecretsContent: View {
                 if model.rows != nil {
                     if model.task != nil { ProgressView().controlSize(.small) }
                     else {
-                        Button { model.edit = .init(row: nil) } label: {
-                            DeviceAddIcon()
+                        Button { if model.enabled { model.edit = .init(row: nil) } } label: {
+                            if model.showsAddLabel { MemberAddLabel() }
+                            else { DeviceAddIcon() }
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel(p.text("添加环境变量", "Add environment variable"))
@@ -199,9 +201,11 @@ struct DeviceSecretsContent: View {
                 }
             }
             .padding(.horizontal, 2)
-            content.font(.subheadline).foregroundStyle(SkiffTheme.muted)
-                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                .padding(.horizontal, 14).padding(.vertical, 6).linearPanel(width: 0)
+            if model.rows?.isEmpty != true || model.failure == .write {
+                content.font(.subheadline).foregroundStyle(SkiffTheme.muted)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .padding(.horizontal, 14).padding(.vertical, 6).linearPanel(width: 0)
+            }
         }
         .onChange(of: model.access, initial: true) { _, _ in model.update() }
         .onDisappear { model.clear() }
@@ -222,7 +226,6 @@ struct DeviceSecretsContent: View {
                     Text(p.text("未能确认操作结果，请重新打开设备详情核对。", "Couldn’t confirm the change. Reopen device details to check."))
                         .foregroundStyle(ProfileStyle.danger)
                 }
-                if rows.isEmpty { Text(p.text("暂无环境变量", "No environment variables yet")) }
                 ForEach(rows, id: \.name) { row in
                     if row.name != rows.first?.name { SkiffHairlineDivider() }
                     Button { model.edit = .init(row: row) } label: {

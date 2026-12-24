@@ -1,5 +1,5 @@
 // From apps/web: npx vite build --outDir "$SKIFF_QA_DIR/site"
-// Then with Playwright on NODE_PATH: node src/components/HostWorkspace.audit.cjs [--guide|--toolbox|--setup|--agent-login|--storage|--notice]
+// Then with Playwright on NODE_PATH: node src/components/HostWorkspace.audit.cjs [--guide|--toolbox|--setup|--agent-login|--storage|--notice|--resume [--managed]]
 const {chromium,_electron}=require("playwright");
 const assert=require("node:assert/strict");
 const {join,sep,extname}=require("node:path");
@@ -808,7 +808,7 @@ async function audit(origin,electron) {
             await page.waitForTimeout(80);
             if(!i)await shot(label+"-pending");
             online=true;
-            for(const stream of streams)stream.write("event: ready\\ndata: "+JSON.stringify(sse.events[0].data)+"\\n\\n");
+            for(const stream of streams)stream.write("event: ready\ndata: "+JSON.stringify(sse.events[0].data)+"\n\n");
           } finally {release();holdSnapshot=undefined;online=true;}
           await updated;
           await page.waitForTimeout(340);
@@ -836,10 +836,9 @@ async function audit(origin,electron) {
         await draft.fill("draft 844");
         await stress(label+"-chat",[".app-shell",".assistant-message",".chat-area textarea",".send-button:enabled"]);
         assert.equal(await draft.inputValue(),"draft 844");
-        if(width<768)await page.locator(".chat-area .mobile-back,.chat-heading .mobile-back,.chat-heading button").first().click();
         await button(en?"Devices":"设备").click();
         if(managed)await visible(".cloud-banner");
-        if(width<768 && managed)await stress(label+"-banner",[".device-row",".cloud-banner"]);
+        if(width<768 && managed)await stress(label+"-banner",[".device-node-card",".cloud-banner"]);
         await page.locator(".device-node-card").first().click();
         await visible(".device-secrets");
         await visible(".agent-quota-line");

@@ -66,6 +66,8 @@ async function audit({ page, open, shot }, platform, theme) {
       await page.locator(".device-secrets").scrollIntoViewIfNeeded();
     await page.mouse.move(1,1);
     await page.locator(".toast-close").evaluateAll(items=>items.forEach(el=>el.click()));
+    await page.evaluate(()=>Promise.all(document.getAnimations().filter(a=>a.effect?.getComputedTiming().endTime<1000)
+      .map(a=>a.finished.catch(()=>{}))));
     assert(await page.evaluate(()=> !/invalid-|upstream-private/.test([document.body.innerHTML,location.href,
       JSON.stringify(localStorage),JSON.stringify(sessionStorage)].join()) &&
       [...document.querySelectorAll("dialog[open],.device-secrets")].every(el=>{
@@ -84,8 +86,6 @@ async function audit({ page, open, shot }, platform, theme) {
     await page.locator(".account-button").click();
     assert.deepEqual(await page.locator(".account-options button").allTextContents(),
       t(["账号中心","设置","退出登录"],["Account Center","Settings","Sign out"]));
-    await page.evaluate(()=>Promise.all(document.getAnimations().filter(a=>a.effect?.getComputedTiming().endTime<1000)
-      .map(a=>a.finished.catch(()=>{}))));
     await photo("account");
     await page.keyboard.press("Escape");
   }
@@ -102,6 +102,7 @@ async function audit({ page, open, shot }, platform, theme) {
   await page.locator(".device-node-card:visible").first().click();
   const section = page.locator(".device-secrets");
   const add = button(section,t("添加环境变量","Add environment variable"));
+  const help = button(section,t("环境变量使用说明","About environment variables"));
   const dialog = page.locator("dialog[open]");
   const confirm = button(dialog,/^(确认|Confirm)/);
   const password = dialog.locator("input[type=password]");
@@ -111,15 +112,58 @@ async function audit({ page, open, shot }, platform, theme) {
   });
   const variable = dialog.getByPlaceholder("MY_API_KEY");
   const key = section.getByText("MY_API_KEY",{exact:true});
-  await add.waitFor();
+  async function compact() {
+    await add.waitFor();
+    assert(await add.isEnabled());
+    assert.equal(await add.innerText(),t("添加","Add"));
+    assert.equal(await add.locator("svg").count(),1);
+    assert.equal(await section.getByRole("button").count(),2);
+    assert.equal(await section.locator(":scope > :not(.section-heading)").count(),0);
+    const [group,info,action]=await Promise.all([section,help,add].map(el=>el.boundingBox()));
+    assert(group.height<=46 && action.width>=44 && action.height>=44);
+    assert(info.x+info.width<=action.x && Math.abs(info.y+info.height/2-action.y-action.height/2)<1);
+    if (mobile || platform==="tablet") assert(info.width>=44 && info.height>=44);
+    assert(await section.evaluate(el=>getComputedStyle(el).borderBottomWidth==="0px" && getComputedStyle(el).borderTopWidth==="1px"));
+    console.log("compact",platform,label,group);
+  }
+  async function holdGrant() {
+    let release;
+    const held = new Promise(done=>{release=done;});
+    await page.route("**/workspace/delta?*",async route=>{await held;await route.fallback();},{times:1});
+    const response=page.waitForResponse(r=>r.url().includes("/workspace/delta"));
+    await Promise.all([page.waitForRequest(r=>r.url().includes("/workspace/delta")),page.evaluate(()=>window.qa.update())]);
+    return async()=>{release();await response;await page.waitForTimeout(120);};
+  }
+  await compact();
+  if (mobile) {
+    const release=await holdGrant();
+    await compact();
+    const box=await add.boundingBox();
+    await page.touchscreen.tap(box.x+box.width/2,box.y+box.height/2);
+    assert.equal(await dialog.count(),0);
+    await photo("pending-empty");
+    await release();
+    await compact();
+  }
   assert.equal(await section.locator("h3").innerText(),t("环境变量","Environment Variables"));
   assert.doesNotMatch(await section.innerText(),/API Key|API keys/);
-  await section.getByRole("button",{name:t("环境变量使用说明","About environment variables")}).click();
+  await help.click();
   await page.getByText(t("可添加 API Key、令牌等。值仅在这台设备上加密保存，执行任务时安全注入，不在云端存储。",
     "Add API keys or tokens. Values are encrypted on this device, injected securely when tasks run, and never stored in the cloud."),{exact:true}).waitFor();
+  assert.equal(await password.count(),0);
+  const popup=await page.locator(".agent-help-popup").boundingBox();
+  assert(popup.x>=0 && popup.y>=0 && popup.x+popup.width<=width && popup.y+popup.height<=page.viewportSize().height);
   await photo("help");
   await page.keyboard.press("Escape");
+  await page.locator(".agent-help-popup").waitFor({state:"hidden"});
   await photo("empty");
+  await add.press("Enter");
+  await variable.waitFor();
+  assert.equal(await page.locator(".agent-help-popup").count(),0);
+  await photo("add");
+  await button(dialog,t("取消","Cancel")).click();
+  await dialog.waitFor({state:"hidden"});
+  assert.deepEqual(await calls(),["GET"]);
   await add.click();
   await variable.fill("1BAD");
   await fill();
@@ -132,6 +176,7 @@ async function audit({ page, open, shot }, platform, theme) {
   await photo("masked");
   await confirm.dblclick();
   await key.waitFor();
+  assert.equal(await add.innerText(),"");
   await section.getByText(description).waitFor();
   assert.deepEqual(await calls(),["GET","PUT"]);
   await photo("list");
@@ -140,16 +185,13 @@ async function audit({ page, open, shot }, platform, theme) {
   await add.click();
   await variable.fill("STAGED");
   await fill();
-  let resume;
-  const held = new Promise(resolve=>{resume=resolve;});
-  await page.route("**/workspace/delta?*",async route=>{await held;await route.fallback();},{times:1});
-  await page.evaluate(()=>window.qa.update());
-  await section.locator("button:disabled").first().waitFor();
-  assert.equal(await section.locator("button:enabled:not(.agent-help)").count(),0);
+  const resume=await holdGrant();
+  assert.equal(await section.locator("button:disabled").count(),0);
   assert(Math.abs((await key.boundingBox()).y-y)<=1,"metadata moved during confirmation");
-  assert(await confirm.isDisabled());
-  resume();
-  await section.locator("button:enabled:not(.agent-help)").first().waitFor();
+  assert(await confirm.isEnabled());
+  await confirm.click();
+  assert.deepEqual(await calls(),["GET","PUT"]);
+  await resume();
   assert(await confirm.isEnabled());
   await page.keyboard.press("Escape");
   assert.deepEqual(await calls(),["GET","PUT"]);
@@ -186,6 +228,8 @@ async function audit({ page, open, shot }, platform, theme) {
   await confirm.click();
   await key.waitFor({state:"hidden"});
   assert.deepEqual(await calls(),["GET","PUT","PUT","PUT","DELETE"]);
+  await compact();
+  await photo("deleted");
   await add.click();
   await fill();
   Object.assign(mac,{online:false,host_ready:false});

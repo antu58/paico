@@ -128,8 +128,9 @@ it("keeps legacy chat settings editable when only effective model metadata arriv
   expect(document.querySelector("select")).not.toBeNull();
 });
 
-function renderDevice(node: Partial<Node>, mutate = vi.fn(async()=>true), offline = false) {
+function renderDevice(node: Partial<Node>, mutate = vi.fn(async()=>true), offline = false, userId?:string) {
   const state = previewSeed();
+  if (userId) state.account!.user_id=userId;
   const view: Node = {node_id:desk.node_id,device_type:"desktop",type:"device",name:desk.name,owned:true,
     online:true,supports_agents:true,supports_terminal:false,agents:[{kind:"codex",name:"Codex",agent_id:"a",enabled:true}],
     agent_probes:[{engine:"codex",managed:true,status:"ready",runnable:true,available:true,found:true}],...node};
@@ -423,6 +424,59 @@ it("does not cover a local permission error during stream recovery",async()=>{
   expect(document.body.textContent).toContain("permission");
 });
 
+it("drops the inline Add and draft when another account opens the same device",async()=>{
+  const {SecretError}=await import("../api/nodeSecrets");
+  vi.spyOn(api.nodeSecrets!,"list").mockResolvedValueOnce([]).mockRejectedValueOnce(new SecretError("denied"));
+  publish(http.complete.body);
+  await renderDevice({});
+  const add=byLabel("Add environment variable")!;
+  expect(add.textContent).toBe("Add");
+  await act(async()=>add.click());
+  const input=editorValue();
+  await enter(input,"invalid-"+crypto.randomUUID());
+  await renderDevice({},undefined,false,"other-owner");
+  expect(!input.value && !editorValue()).toBe(true);
+  expect(byLabel("Add environment variable")).toBeNull();
+  expect(document.querySelector(".device-secrets [role=status]")?.textContent).toContain("permission");
+});
+
+it("shows the inline Add only for a confirmed empty managed space",async()=>{
+  const page=http.managed.body;
+  const node={...page.nodes[0],owned:true,managed_models:true};
+  const send=(node_detail=true)=>publish({...page,nodes:[node],onboarding:{...page.onboarding,extensions:{node_detail}}});
+  const add=()=>byLabel("Add environment variable");
+  let finish!:(rows:[])=>void;
+  vi.spyOn(api.nodeSecrets!,"list").mockImplementationOnce(()=>new Promise(done=>{finish=done;}))
+    .mockRejectedValueOnce(new Error());
+  send();
+  const cloud={node_id:node.node_id,device_type:"cloud",type:"cloud"} as const;
+  await renderDevice(cloud);
+  expect(document.querySelector(".device-secrets [role=status]")?.textContent).toMatch(/Loading/);
+  expect(add()).toBeNull();
+  await act(async()=>finish([]));
+  expect(add()?.textContent).toBe("Add");
+  expect(document.querySelector(".device-secrets .section-empty")).toBeNull();
+  act(()=>sync.event({type:"node.updated",resource_id:node.node_id}));
+  expect(add()?.textContent).toBe("Add");
+  act(()=>add()?.click());
+  expect(editorValue()).toBeNull();
+  send();
+  expect(add()?.textContent).toBe("Add");
+  act(()=>sync.connection(false,true));
+  expect(add()?.disabled).toBe(false);
+  expect(add()?.textContent).toBe("Add");
+  act(()=>add()?.click());
+  expect(editorValue()).toBeNull();
+  act(()=>sync.connection(true));
+  send();
+  send(false);
+  expect(add()).toBeNull();
+  send();
+  await renderDevice(cloud);
+  expect(document.querySelector(".device-secrets [role=status]")?.textContent).toMatch(/Couldn’t load/);
+  expect(add()).toBeNull();
+});
+
 it("keeps an initial metadata read alive on pagehide but clears an open editor",async()=>{
   let release!:(rows:(typeof secret)[])=>void;
   const list=vi.spyOn(api.nodeSecrets!,"list").mockImplementationOnce(()=>new Promise(done=>{release=done;}));
@@ -606,6 +660,6 @@ it("drops a late write when the selected computer changes",async()=>{
     expect(signal?.aborted).toBe(true);
     await act(async()=>release(secret));
     expect(document.querySelector(".device-secret-row, .device-secret-dialog")).toBeNull();
-    expect(document.querySelector(".device-secrets")?.textContent).toContain("No environment variables yet");
+    expect(byLabel("Add environment variable")?.textContent).toBe("Add");
   } finally { api.nodeSecrets=previous; }
 });

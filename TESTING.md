@@ -42,7 +42,7 @@
 | F0 / K0 接口 | `deploy/test_contract_checks.py`、`deploy/verify_gateway_contract.py` | 运行中 Core 全部操作与 Gateway **容器内实际挂载**逐项相符，移除 `manageDeviceTool` 的反例必须失败。 |
 | F3 / K4 登录与下载 | 下方工具箱、登录矩阵 | 切前台、短断流、取消后旧回包不能重开或误关；GitHub、Codex 成功由稳定父视图仅提示一次；下载进度不重挂按钮、不切换禁用态或逐帧闪色。 |
 | F4 / K4、K5 前台恢复 | `HostWorkspace.audit.cjs --resume`、`HostDevices.test.tsx`、`HostWorkspaceTests/testForegroundResumeCache`、`DeviceStorageTests/testConfirmedReadingDuringUpdates`、`HostSyncTest.foregroundResumeCache` | 下方恢复矩阵逐项通过；首载、撤权与换号反例独立核。 |
-| F4 / K4 设备 | `HostDevices.test.tsx`、`DEVICE_CASE=phone-dark node tests/ui/devices/device-secrets.audit.cjs` | 断网与设备离线分开；无缓存单提示，同身份仅保留安全数据，重连不闪。授权待定时编辑与提交禁用，撤权或切号清场。 |
+| F4 / K4 设备 | `HostDevices.test.tsx`、`DEVICE_CASE=phone-dark node tests/ui/devices/device-secrets.audit.cjs` | 断网与设备离线分开；无缓存单提示，同身份仅保留安全数据，重连不闪。未确认首载无添加；已确认空列表为单行「环境变量、独立问号、＋ 添加」，非空只留加号及原操作，删空恢复单行。断流保留布局与按钮样式，点击不执行；离线、撤权或切号清场。Apple 选 `DeviceSecretsTests`、`DeviceSecretsUITests/testDeviceSecrets`，Android 选 `HostFlowUiTest#deviceSecrets`，手机和平板各核一次。 |
 | F4 / K5 智能体 | `desktop-installs.audit.cjs --agent-menu`、`DeviceToolsUITests/testManagedAgentMenu`、`ManageAgentsUiTest#managedCLI` | 更多菜单禁用，＋中重新启用，不重装、不退出，第三方工具独立。 |
 | F5 / K4 速度 | `HostWorkspace.audit.cjs --models`、`ModelPicker.test.tsx`、`ModelSettingsTests/testFastIcon`、`HostSetupTests/testConcreteChatModel`、`ModelPickerTest#fastIcon`、`HostFlowUiTest#concreteChatModel` | 标准 / Standard、快速 / Fast；仅支持的 `fast` 显黄闪电，标准无占位。 |
 | F6 / K5 输入 | `ChatReplyUiTest#pendingLight`、`#pendingDark`、`PaiCoUITests/testReplyDraftLight`、`testReplyDraftDark` | 主色像素与启用态一致，五击只发一次；引用即刻清稿、失败可恢复，权威确认只收起目标待答。 |

@@ -676,7 +676,8 @@ class HostSyncTest {
         assertNull(registry.managedAgentSection("another", sync))
         assertNotNull(registry.managedAgentSection("host-3", sync))
         event("node.updated")
-        assertNull(registry.managedAgentSection("host-3", sync))
+        assertNotNull(registry.managedAgentSection("host-3", sync))
+        assertNull(sync.current?.nodes?.get("host-3"))
         apply(snapshot(type = "desktop", host = "host-3").apply {
             obj("onboarding")!!.obj("extensions")!!.addProperty("node_detail", true)
         })

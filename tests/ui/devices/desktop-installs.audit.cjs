@@ -54,7 +54,7 @@ async function agentMenu({page,open,shot},platform) {
     await page.locator(".rail:visible,.mobile-nav:visible").getByRole("button",{name:/^(设备|Devices)$/}).click();
     await page.locator(".device-node-card:visible").first().click();
     await more(details).waitFor();
-    await page.getByText(zh?"暂无环境变量":"No environment variables yet",{exact:true}).waitFor();
+    await page.locator(".device-secrets").getByRole("button",{name:zh?"添加环境变量":"Add environment variable"}).waitFor();
     assert.equal(await details.locator(".managed-cli [role=switch]").count(),0);
     await shot(id+"-card");
     for(const active of [true,false]){
