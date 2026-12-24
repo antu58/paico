@@ -220,8 +220,8 @@ extension HostSetupTests {
         for language in [Language.zh, .en] {
             p.language = language
             XCTAssertEqual(keys.map { levelLabel($0, p) }.joined(separator: ","), p.text(
-                "关闭,极低,低,中,高,极高,最大,无,自动,优先,快速,普通,标准,标准,弹性,批量,极速,其他",
-                "Off,Minimal,Low,Medium,High,Extra High,Max,None,Auto,Priority,Fast,Normal,Standard,Standard,Flex,Batch,Turbo,Other"))
+                "关闭,极低,低,中,高,极高,最大,无,自动,标准,快速,标准,标准,标准,弹性,批量,极速,其他",
+                "Off,Minimal,Low,Medium,High,Extra High,Max,None,Auto,Standard,Fast,Standard,Standard,Standard,Flex,Batch,Turbo,Other"))
             window.overrideUserInterfaceStyle = p.chinese == (UIDevice.current.userInterfaceIdiom == .pad) ? .dark : .light
             hosts.reset(HostExample.account)
             _ = hosts.receive(.ready, from: HostExample.account)
@@ -233,7 +233,7 @@ extension HostSetupTests {
             let context = try XCTUnwrap(hosts.modelContext("desk", target))
             let value = try XCTUnwrap(context.initial)
             XCTAssertEqual(value, model)
-            XCTAssertEqual(value.summary(context.option(value), p), "OpenAI · Codex · gpt-6.3-astra · " + p.text("中 · 优先", "Medium · Priority"))
+            XCTAssertEqual(value.summary(context.option(value), p), "OpenAI · Codex · gpt-6.3-astra · " + p.text("中 · 标准", "Medium · Standard"))
             var writes = [ModelSelection?]()
             hosts.modelWriter = { _ in { writes.append($0) } }
             func render(_ editing: Bool, _ name: String) async throws {

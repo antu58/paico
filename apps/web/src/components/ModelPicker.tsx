@@ -101,7 +101,7 @@ export function ModelValue({value,lang,item}:{value:ModelSelection;lang:Lang;ite
     <Box size={15} aria-hidden/>
     <span className="model-name">{item?.model_label || value.model}</span>
     {value.thinking && <span>{levelLabel(value.thinking,lang)}</span>}
-    {["priority","fast","turbo"].includes(value.speed ?? "") && <Zap className="model-fast" size={14} fill="currentColor" aria-hidden/>}
+    {value.speed==="fast" && item?.speed_levels.includes("fast")!==false && <Zap className="model-fast" size={14} fill="currentColor" aria-hidden/>}
   </span>;
 }
 

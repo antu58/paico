@@ -10,8 +10,8 @@ class ModelPickerTest {
 
     @Test fun localizedLevelsAndEffectiveEngine() {
         val keys = "off minimal low medium high xhigh max none auto priority fast normal standard default flex batch turbo unknown".split(" ")
-        assertEquals("关闭 极低 低 中 高 极高 最大 无 自动 优先 快速 普通 标准 标准 弹性 批量 极速 其他", keys.joinToString(" ") { levelLabel(it, false) })
-        assertEquals("Off Minimal Low Medium High Extra High Max None Auto Priority Fast Normal Standard Standard Flex Batch Turbo Other",
+        assertEquals("关闭 极低 低 中 高 极高 最大 无 自动 标准 快速 标准 标准 标准 弹性 批量 极速 其他", keys.joinToString(" ") { levelLabel(it, false) })
+        assertEquals("Off Minimal Low Medium High Extra High Max None Auto Standard Fast Standard Standard Standard Flex Batch Turbo Other",
             keys.joinToString(" ") { levelLabel(it, true) })
         val page = hostBody("complete")
         page.rows("bots").single().add("effective_chat_model", choice.wire().apply {
@@ -20,6 +20,15 @@ class ModelPickerTest {
             addProperty("inherited_from", "device")
         })
         assertEquals(choice, page.hostSnapshot(null, true, false).bots.values.single().effectiveChatModel?.value)
+    }
+
+    @Test fun fastIcon() {
+        assertTrue(choice.showsFastIcon(null))
+        assertTrue(choice.showsFastIcon(listOf("priority", "fast")))
+        assertFalse(choice.showsFastIcon(emptyList()))
+        assertFalse(choice.showsFastIcon(listOf("priority")))
+        for (speed in listOf(null, "priority", "standard", "default", "normal", "turbo", "unknown"))
+            assertFalse(choice.copy(speed = speed).showsFastIcon(null))
     }
 
     @Test fun exactSourceAndIndependentLevels() {

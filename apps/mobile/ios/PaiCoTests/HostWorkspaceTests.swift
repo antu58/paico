@@ -1254,6 +1254,18 @@ extension HostWorkspaceTests {
         return MockProtocol.json(page)
     }
 
+    func testFastIcon() {
+        var value = ModelSelection(provider: "openai", model: "m", speed: "fast")
+        XCTAssertTrue(value.showsFastIcon(in: nil))
+        XCTAssertTrue(value.showsFastIcon(in: ["priority", "fast"]))
+        XCTAssertFalse(value.showsFastIcon(in: []))
+        XCTAssertFalse(value.showsFastIcon(in: ["priority"]))
+        for speed in [nil, "priority", "standard", "default", "normal", "turbo", "unknown"] {
+            value.speed = speed
+            XCTAssertFalse(value.showsFastIcon(in: nil))
+        }
+    }
+
     func testIndependentDefaultsAndNullOverride() async throws {
         let hosts = HostExample.connected()
         let data = page()

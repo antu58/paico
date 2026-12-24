@@ -2,9 +2,10 @@ import type { Agent, AgentCapability, AgentModel, AgentModelList } from "./model
 const labels:Record<string,[string,string]>={off:["关闭","Off"],minimal:["极低","Minimal"],low:["低","Low"],medium:["中","Medium"],high:["高","High"],xhigh:["极高","Extra High"],max:["最大","Max"]};
 export const thinkingLabel=(level:string,lang:"zh"|"en")=>labels[level]?.[lang==="zh"?0:1]||labels.off[lang==="zh"?0:1];
 export const isThinkingLevel=(level:string)=>Object.hasOwn(labels,level);
+const defaultSpeed:[string,string]=["标准","Standard"];
 const levels:Record<string,[string,string]>={
-  priority:["优先","Priority"],fast:["快速","Fast"],standard:["标准","Standard"],default:["标准","Standard"],
-  normal:["普通","Normal"],flex:["弹性","Flex"],batch:["批量","Batch"],turbo:["极速","Turbo"],
+  priority:defaultSpeed,standard:defaultSpeed,default:defaultSpeed,normal:defaultSpeed,fast:["快速","Fast"],
+  flex:["弹性","Flex"],batch:["批量","Batch"],turbo:["极速","Turbo"],
   none:["无","None"],auto:["自动","Auto"],
 };
 export function levelLabel(key:string,lang:"zh"|"en") {

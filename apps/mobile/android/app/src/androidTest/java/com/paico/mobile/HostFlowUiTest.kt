@@ -1181,20 +1181,20 @@ class HostFlowUiTest {
         fun verify(en: Boolean) {
             val phase = if (en) "fallback-en" else "initial-zh"
             tag("host-chat").performScrollTo().assertContentDescriptionEquals("OpenAI · Codex · ${initial.model} · " +
-                if (en) "Medium · Priority" else "中 · 优先")
+                if (en) "Medium · Standard" else "中 · 标准")
             shot("model-info-$phase")
             tag("host-chat").performClick()
             tag("model-inherit").assertDoesNotExist()
             tag("model-provider").assertTextContains("OpenAI · Codex")
             tag("model-name").assertTextContains(initial.model)
             tag("model-thinking").assertTextContains(if (en) "Medium" else "中")
-            tag("model-speed").assertTextContains(if (en) "Priority" else "优先")
+            tag("model-speed").assertTextContains(if (en) "Standard" else "标准")
             tag("model-save").assertIsNotEnabled()
             shot("model-picker-$phase")
         }
         verify(false)
         tag("model-speed").performClick()
-        tag("speed-0").assertTextContains("优先")
+        tag("speed-0").assertTextContains("标准")
         tag("speed-1").assertTextContains("快速").performClick()
         tag("model-save").assertIsEnabled().performClick()
         val changed = initial.copy(speed = "fast")

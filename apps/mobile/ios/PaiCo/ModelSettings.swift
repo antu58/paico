@@ -3,6 +3,10 @@ import SwiftUI
 struct ModelSelection: Codable, Hashable {
     let provider, model: String
     var thinking, speed, engine: String?
+
+    func showsFastIcon(in speeds: [String]?) -> Bool {
+        speed == "fast" && speeds?.contains("fast") != false
+    }
 }
 
 extension ModelSelection {
@@ -178,14 +182,12 @@ extension HostWorkspace {
 @MainActor func levelLabel(_ key: String, _ p: Preferences) -> String {
     switch key {
     case "fast": p.text("快速", "Fast")
-    case "standard", "default": p.text("标准", "Standard")
-    case "priority": p.text("优先", "Priority")
+    case "priority", "standard", "default", "normal": p.text("标准", "Standard")
     case "flex": p.text("弹性", "Flex")
     case "batch": p.text("批量", "Batch")
     case "turbo": p.text("极速", "Turbo")
     case "none": p.text("无", "None")
     case "auto": p.text("自动", "Auto")
-    case "normal": p.text("普通", "Normal")
     default: NodeAgent.thinkingLevels.contains(key) ? NodeAgent.thinkingLabel(key, chinese: p.chinese) : p.text("其他", "Other")
     }
 }
@@ -232,7 +234,7 @@ struct CompactModelValue: View {
                 Image(systemName: "cube").font(.subheadline).padding(.trailing, 3)
                 Text(option?.name ?? value.model).foregroundStyle(SkiffTheme.ink).layoutPriority(-1)
                 if let level = value.thinking { Text(levelLabel(level, p)).fixedSize() }
-                if let speed = value.speed, ["fast", "priority", "turbo"].contains(speed) {
+                if value.showsFastIcon(in: option?.speed_levels) {
                     Image(systemName: "bolt.fill").font(.footnote).foregroundStyle(Color(red: 0.91, green: 0.65, blue: 0.1))
                 }
             }

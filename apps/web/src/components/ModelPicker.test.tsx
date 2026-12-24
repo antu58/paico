@@ -12,8 +12,8 @@ import {levelLabel} from "../api/agentModels";
 vi.mock("../api",()=>({api:{hostCommands:{chooseModel:vi.fn()}}}));
 it("localizes every model level, including future unknowns",()=>{
   const keys="off minimal low medium high xhigh max none auto priority fast normal standard default flex batch turbo unknown".split(" ");
-  expect(keys.map(k=>levelLabel(k,"zh"))).toEqual("关闭 极低 低 中 高 极高 最大 无 自动 优先 快速 普通 标准 标准 弹性 批量 极速 其他".split(" "));
-  expect(keys.map(k=>levelLabel(k,"en")).join(",")).toBe("Off,Minimal,Low,Medium,High,Extra High,Max,None,Auto,Priority,Fast,Normal,Standard,Standard,Flex,Batch,Turbo,Other");
+  expect(keys.map(k=>levelLabel(k,"zh"))).toEqual("关闭 极低 低 中 高 极高 最大 无 自动 标准 快速 标准 标准 标准 弹性 批量 极速 其他".split(" "));
+  expect(keys.map(k=>levelLabel(k,"en")).join(",")).toBe("Off,Minimal,Low,Medium,High,Extra High,Max,None,Auto,Standard,Fast,Standard,Standard,Standard,Flex,Batch,Turbo,Other");
 });
 const base={provider:"one",engine:"codex",model:"a"};
 const option:ModelOption={...base,provider_label:"Example",model_label:"A",thinking_levels:["high","low"],speed_levels:["fast"],
@@ -39,6 +39,26 @@ function pick(i:number,index:number) {
   const field=fields()[i];
   act(()=>{field.selectedIndex=index;field.dispatchEvent(new Event("change",{bubbles:true}));});
 }
+
+it("shows a bolt only for supported fast mode in both device defaults",()=>{
+  const speeds=["priority","standard","normal","default","turbo","flex","batch","unknown","fast"];
+  for(const speed of [...speeds,undefined]){
+    const value={...base,speed};
+    act(()=>root.render(<DeviceModels {...props} model_catalog={[{...option,speed_levels:speeds}]}
+      default_chat_model={value} default_worker_model={value}/>));
+    expect(document.querySelectorAll(".model-fast")).toHaveLength(speed==="fast"?2:0);
+  }
+});
+
+it.each([["google","agy"],["anthropic","claude"]])("keeps %s models without speed controls unchanged",async(provider,engine)=>{
+  const model={...option,provider,engine,speed_levels:[]};
+  act(()=>root.render(<DeviceModels {...props} model_catalog={[model]}
+    default_chat_model={{provider,engine,model:model.model,thinking:"high"}} onSave={vi.fn()}/>));
+  expect(rows()[0].querySelector(".model-fast")).toBeNull();
+  await click(rows()[0]);
+  expect(fields()).toHaveLength(3);
+  expect(fields()[2].value).toBe("high");
+});
 
 it("distinguishes sources, filters roles and removes hidden settings before independent writes",async()=>{
   const write=vi.fn(async()=>{});
@@ -113,13 +133,17 @@ it("preselects the concrete default, saves only changed fields and follows the n
   await click(rows()[0]);
   expect([...fields()].map(s=>s.selectedOptions[0].text)).toEqual(["Example · Codex","A","高","快速"]);
   expect(fields()[0].textContent).not.toMatch(/跟随/);
-  expect([...fields()[3].options].slice(1).map(o=>o.text)).toEqual(["优先","快速","标准","弹性","普通","标准","批量","极速"]);
+  expect([...fields()[3].options].slice(1).map(o=>o.text)).toEqual(["标准","快速","标准","弹性","标准","标准","批量","极速"]);
   expect(save().disabled).toBe(true);
   pick(3,1);
   await click(save());
   const changed={...props.default_chat_model,speed:"priority"};
   expect(write).toHaveBeenCalledWith(expect.objectContaining({id:sample.bots[0].id}),"r1",changed,expect.any(AbortSignal));
-  draw(changed,[options[2]],{...base,model:"b",reasoning_effort:"low",speed:"standard",inherited:true,inherited_from:"device"});
+  draw(props.default_chat_model,[{...model,speed_levels:["priority"]}]);
+  expect(rows()[0].querySelector(".model-fast")).toBeNull();
+  draw(changed,[model]);
+  expect(rows()[0].querySelector(".model-fast")).toBeNull();
+  draw(changed,[options[2]],{...base,model:"b",reasoning_effort:"low",speed:"fast",inherited:true,inherited_from:"device"});
   expect(rows()[0].title).toBe("Example · Codex · B · 低");
   expect(rows()[0].querySelector(".model-fast")).toBeNull();
   await click(rows()[0]);

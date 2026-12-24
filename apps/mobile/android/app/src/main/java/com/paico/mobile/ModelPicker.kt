@@ -28,6 +28,7 @@ internal data class ModelSelection(
     val provider: String, val model: String, val thinking: String? = null, val speed: String? = null, val engine: String? = null
 ) {
     val source get() = provider to engine
+    fun showsFastIcon(speeds: List<String>?) = speed == "fast" && speeds?.contains("fast") != false
     fun wire() = json("provider" to provider, "model" to model).apply {
         engine?.let { addProperty("engine", it) }
         thinking?.let { addProperty("thinking", it) }
@@ -59,9 +60,7 @@ private fun List<ModelOption>.option(value: ModelSelection?) =
 
 internal fun levelLabel(value: String, en: Boolean) = when (value) {
     "fast" -> if (en) "Fast" else "快速"
-    "priority" -> if (en) "Priority" else "优先"
-    "normal" -> if (en) "Normal" else "普通"
-    "standard", "default" -> if (en) "Standard" else "标准"
+    "priority", "standard", "default", "normal" -> if (en) "Standard" else "标准"
     "flex" -> if (en) "Flex" else "弹性"
     "batch" -> if (en) "Batch" else "批量"
     "turbo" -> if (en) "Turbo" else "极速"
@@ -103,7 +102,7 @@ internal fun RowScope.ModelValue(value: ModelSelection?, item: ModelOption?, en:
         Text(item?.title ?: value.model, Modifier.weight(1f, fill = false), color = linear.ink,
             maxLines = 1, overflow = TextOverflow.Ellipsis)
         value.thinking?.let { Text(levelLabel(it, en), Modifier.padding(start = 5.dp), color = muted, maxLines = 1) }
-        if (value.speed in listOf("fast", "priority", "turbo")) {
+        if (value.showsFastIcon(item?.speed_levels)) {
             Spacer(Modifier.width(5.dp))
             Canvas(Modifier.size(15.dp).testTag("model-fast")) {
                 scale(size.width / 24f, pivot = Offset.Zero) {
