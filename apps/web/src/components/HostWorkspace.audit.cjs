@@ -783,7 +783,7 @@ async function audit(origin,electron) {
       state.nodes.push(cloud);
       state.onboarding.ready_host_node_ids.push(cloud.node_id);
       state.onboarding.configured_host_node_ids.push(cloud.node_id);
-      const install={engine:"agy",managed:true,found:false,runnable:false,status:"not_installed",progress:{action:"install",bytes:0,total:20}};
+      const install={engine:agentLogin?"claude":"agy",managed:true,found:false,runnable:false,status:"not_installed",progress:{action:"install",bytes:0,total:20}};
       Object.assign(desk,{name:"Studio",supports_terminal:true,model_catalog:[],tools:[{id:"github",name:"GitHub",manageable:true,installed:true,logged_in:true,status:"logged_in",account_label:"demo"}],
         agent_probes:[{engine:"codex",managed:true,found:true,runnable:false,status:"needs_login"},install]});
       await page.addInitScript(rows=>{

@@ -208,7 +208,7 @@ function DeviceDetail({
                   if (restrictedAgent(device,row,writable))
                     return <HostAgentRow key={row.engine} row={row} node={node} lang={lang} disabled={unavailable||update.active}
                       save={enabled=>mutate({type:"node.agent.enable",node_id:node.node_id,engine:row.engine,enabled})}/>;
-                  return <ManagedCLI key={row.engine} row={row} name={name} node={node} lang={lang} disabled={unavailable||!!state.offline||update.active} loginAllowed={connected && device.supports_terminal}
+                  return <ManagedCLI key={row.engine} row={row} name={name} node={node} lang={lang} disabled={unavailable||!!state.offline||update.active} loginAllowed={device.supports_terminal}
                     installPhase={desktopAgents&&!row.found ? installs.pending.includes(row)?"requesting":"installing" : undefined}
                     toggle={enabled=>mutate({type:"node.agent.enable",node_id:node.node_id,engine:row.engine,enabled})}
                     menu={close=>a&&<>
