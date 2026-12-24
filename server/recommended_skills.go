@@ -74,20 +74,20 @@ func (a *app) upgradeDesignSeed(ctx context.Context, t *sql.Tx, description stri
 }
 
 type builtinSpec struct {
-	name, description    string
-	roles                []string
-	mountable, autoMount bool
+	name, description string
+	roles             []string
+	mountable         bool
 }
 
 var builtinSkills = []builtinSpec{
-	{"device-onboarding", "新设备发现与接入引导", []string{"secretary"}, true, true},
-	{"development", "研发需求、设计与验证", []string{"developer"}, false, true},
-	{"design", "设计需求与可用性检查", []string{"design"}, false, true},
-	{"product", "产品目标与需求拆解", []string{"product"}, false, true},
-	{"quality-assurance", "测试计划与验收", []string{"qa"}, false, true},
-	{"operations", "运行维护与变更记录", []string{"ops"}, false, true},
-	{"growth", "增长目标与实验复盘", []string{"growth"}, false, true},
-	{"user-onboarding", "新用户上手引导", []string{"secretary"}, true, false},
+	{"device-onboarding", "新设备发现与接入引导", []string{"secretary"}, true},
+	{"development", "研发需求、设计与验证", []string{"developer"}, false},
+	{"design", "设计需求与可用性检查", []string{"design"}, false},
+	{"product", "产品目标与需求拆解", []string{"product"}, false},
+	{"quality-assurance", "测试计划与验收", []string{"qa"}, false},
+	{"operations", "运行维护与变更记录", []string{"ops"}, false},
+	{"growth", "增长目标与实验复盘", []string{"growth"}, false},
+	{"user-onboarding", "新用户上手引导", []string{"secretary"}, true},
 }
 
 var builtinEnglish = map[string]string{
@@ -153,14 +153,11 @@ func metadataList(i input, key string) []string {
 	}
 	return out
 }
-func (a *app) mountRecommended(ctx context.Context, t *sql.Tx, user, bot, role, description string) {
-	onDemand := []string{}
-	for _, spec := range builtinSkills {
-		if !spec.autoMount {
-			onDemand = append(onDemand, digest(user + ":" + spec.name)[:32])
-		}
-	}
-	exec(ctx, t, `INSERT INTO bot_skills(user_id,bot_id,skill_id) SELECT user_id,$2,id FROM skills s WHERE s.user_id=$1 AND s.id <> ALL($5) AND s.deleted_at IS NULL AND s.scope IN ('bot','both') AND ($3=ANY(s.recommended_roles) OR 'general'=ANY(s.recommended_roles) OR EXISTS(SELECT 1 FROM unnest(s.tags) tag WHERE strpos(lower($4),lower(tag))>0)) ON CONFLICT DO NOTHING`, user, bot, role, description, pq.Array(onDemand))
+
+const personalPaiSkills = `user_id=$1 AND NOT builtin AND deleted_at IS NULL AND scope IN ('bot','both')`
+
+func mountPersonalSkills(ctx context.Context, t *sql.Tx, user, bot, role, description string) {
+	exec(ctx, t, `INSERT INTO bot_skills(user_id,bot_id,skill_id) SELECT user_id,$2,id FROM skills WHERE `+personalPaiSkills+` AND ($3=ANY(recommended_roles) OR 'general'=ANY(recommended_roles) OR EXISTS(SELECT 1 FROM unnest(tags) tag WHERE strpos(lower($4),lower(tag))>0)) ON CONFLICT DO NOTHING`, user, bot, role, description)
 }
 func (a *app) initBuiltin(ctx context.Context, t *sql.Tx, user string) {
 	a.syncBuiltinTemplates(ctx, t, user, userLanguage(ctx, t, user), false)
@@ -192,19 +189,11 @@ func (a *app) syncBuiltinTemplates(ctx context.Context, t *sql.Tx, user, lang st
 			if languageOnly {
 				continue
 			}
-			// Earlier clients could unmount internal skills. Restore the
-			// system role assignments on upgrade without adding user skills.
 			exec(ctx, t, "UPDATE skills SET builtin=true,scope='bot',deleted_at=NULL,builtin_mountable=$3 WHERE user_id=$1 AND id=$2 AND (NOT builtin OR scope<>'bot' OR deleted_at IS NOT NULL OR builtin_mountable IS DISTINCT FROM $3)", user, key, spec.mountable)
-			if spec.autoMount && !spec.mountable {
-				exec(ctx, t, "INSERT INTO bot_skills SELECT user_id,id,$2 FROM bots WHERE user_id=$1 AND (role_type=ANY($3) OR (kind='secretary' AND 'secretary'=ANY($3))) AND deleted_at IS NULL ON CONFLICT DO NOTHING", user, key, pq.Array(spec.roles))
-			}
 			continue
 		}
 		exec(ctx, t, "INSERT INTO skills(user_id,id,name,description,scope,builtin,recommended_roles,builtin_mountable) VALUES($1,$2,$3,$4,'bot',true,$5,$6)", user, key, spec.name, localized(lang, spec.description, builtinEnglish[spec.name]), pq.Array(spec.roles), spec.mountable)
 		exec(ctx, t, "INSERT INTO skill_versions(user_id,skill_id,version,content_hash,source_type,content) VALUES($1,$2,1,$3,'manual',$4)", user, key, digest(string(body)), string(body))
-		if spec.autoMount {
-			exec(ctx, t, "INSERT INTO bot_skills SELECT user_id,id,$2 FROM bots WHERE user_id=$1 AND (role_type=ANY($3) OR (kind='secretary' AND 'secretary'=ANY($3))) AND deleted_at IS NULL ON CONFLICT DO NOTHING", user, key, pq.Array(spec.roles))
-		}
 	}
 }
 

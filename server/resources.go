@@ -98,7 +98,7 @@ func (a *app) insertBot(ctx context.Context, t *sql.Tx, p actor, key string, i i
 	asset := a.paiAvatarAsset(avatar, false)
 	exec(ctx, t, `INSERT INTO bots(user_id,id,name,persona,role_type,avatar,avatar_file_id,avatar_filename,summary,host_node_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, p.UserID, key, name, persona, roleType, asset.ID, asset.FileID, asset.Filename, summary, node)
 	finishPaiOnboarding(ctx, t, p.UserID)
-	a.mountRecommended(ctx, t, p.UserID, key, roleType, name+" "+persona)
+	mountPersonalSkills(ctx, t, p.UserID, key, roleType, name+" "+persona)
 }
 
 func (a *app) create(w http.ResponseWriter, r *http.Request, t string) {

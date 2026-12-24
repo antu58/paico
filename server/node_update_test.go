@@ -129,7 +129,7 @@ func TestNodeUpdateConfirmationAndDrain(t *testing.T) {
 	if got := f.a.routeExecution(f.ctx, f.a.db, f.p, f.bots[0], "desk"); got.Status != "update_required" {
 		t.Fatal(got)
 	}
-	if nodes := string(f.a.lookupNodes(f.ctx, f.a.db, f.p, false)); !strings.Contains(nodes, "update_required") || !strings.Contains(nodes, `"auto_update":false`) {
+	if nodes := string(f.a.lookupNodes(f.ctx, f.a.db, f.p, false, false)); !strings.Contains(nodes, "update_required") || !strings.Contains(nodes, `"auto_update":false`) {
 		t.Fatal("missing tool status")
 	}
 	use := func(status int, extra map[string]any) map[string]any {

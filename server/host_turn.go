@@ -197,6 +197,9 @@ func (a *app) startHost(j *foregroundJob) {
    AND NOT(s.builtin AND s.name='device-onboarding' AND NOT $3) ORDER BY s.id`, p.UserID, j.bot, data.Origin == originBusinessEvent)
 		}
 		if pass.direct {
+			payload["device_workspaces"] = many(ctx, t, `SELECT id AS node_id,coalesce(nullif(alias,''),name) AS name,
+			  metrics->'user_home' AS user_home,coalesce(metrics->'working_folders','[]') AS working_folders
+			  FROM agent_nodes WHERE user_id=$1 AND owner_subject=$2 AND online AND supports_agents AND device_type IN ('desktop','server') ORDER BY id`, p.UserID, p.Subject)
 			if states := j.options["canvas_states"]; states != nil {
 				payload["untrusted_canvas_states"] = mask.json(states)
 			}
@@ -370,7 +373,14 @@ func (a *app) runHostTool(x *hostTurn, v protocol.ToolCallPayload) {
 	l := x.n.host
 	out := protocol.ToolResultPayload{Code: "TOOL_DENIED"}
 	defer func() {
-		_ = recover()
+		switch e := recover().(type) {
+		case folderAccessError:
+			out = protocol.ToolResultPayload{Code: e.Code, Result: mustJSON(e)}
+		case apiError:
+			if e.message == "absolute execution directory required" {
+				out = protocol.ToolResultPayload{Code: "invalid_directory", Result: mustJSON(map[string]string{"suggested_action": "Set local_path to the absolute authorized task directory."})}
+			}
+		}
 		l.mu.Lock()
 		x.busy = false
 		l.mu.Unlock()

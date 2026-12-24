@@ -228,6 +228,8 @@ Core 签发 `root_origin` 和 `workspace_write_mode`（`direct/continuation/ingr
 
 #### 工作文件夹申请
 
+主人工作台直发的 `device_workspaces` 和 `lookup_nodes` 按本人设备提供 `user_home`、`working_folders`。`~` 按目标设备的用户主目录展开，申请卡和实际派工使用绝对路径。未授权的目录在派工前拒绝，返回 `folder_grant_required`，主人直发回执含目标 `local_path`、`node_id` 和可用的申请动作。
+
 仅主人工作台直发轮次可用 `working_folders.request_grant`（Host v1：`request_folder_grant`）。`node_id` 是本人在线实体电脑或自建服务器的精确 ID，缺省为当前宿主；不支持云电脑。必填 `paths`（1–20 个绝对目录，每个不超过 2048 字节，规范化后去重）和 `reason`（1–300 字）。调用只生成一张 15 分钟有效的确认卡，返回 202 与 `{status:"needs-you",node_id,task_id,activity_id}`。外部 IM、Webhook、定时任务和回执轮次无权申请。
 
 原卡 `kind="workspace-action"`、`target_kind="working-folder-grant"`，`workspace_action={proposal_id,action:"grant_working_folders",target_id,node_name,paths,reason}`。沿用上述确认接口，同意时须带 `expected_version=revision`（初版 1），防止不展示目录的旧端误批。不接收客户端回传的路径。拒绝为 `denied`；离线、换代、过期或重复决定返回 409，不下发指令。
@@ -363,7 +365,7 @@ BotSession: `id,user_id,bot_id,title,status,runtime_activity,active_turn_id,unre
 
 QuestionCard 支持 `kind,title,name,description,fields`；字段 `mode` 为 single 或 multiple，`options` 可选 `reason/online/agent_count`，`custom_input` 可补充输入。事项与明确执行在对应会话确认。
 
-ExecutionRoute：`status` 为 ready/select_node/agent_unavailable/node_offline/update_required/updating，含目标设备、引擎、模型、强度与提示。根据显式指定、唯一设备或最近成功设备选择；无匹配时请求确认。物理节点优先使用 `default_worker_model`，未设置时使用 `default_worker_engine` 和节点 Agent 配置。不读取派派或请求的遗留配置；不可用或离线时 options 返回可在线执行的目标设备，卡内改选后重新确认。`local_path` 是本次任务的设备目录提示，Core 按 POSIX 或 Windows 绝对路径语法核验，设备独立校验存在性与原生权限，并按原生项目主目录执行。
+ExecutionRoute：`status` 为 ready/select_node/agent_unavailable/node_offline/update_required/updating，含目标设备、引擎、模型、强度与提示。根据显式指定、唯一设备或最近成功设备选择；无匹配时请求确认。物理节点优先使用 `default_worker_model`，未设置时使用 `default_worker_engine` 和节点 Agent 配置。不读取派派或请求的遗留配置；不可用或离线时 options 返回可在线执行的目标设备，卡内改选后重新确认。`local_path` 是本次任务的设备目录提示，Core 按 POSIX 或 Windows 绝对路径语法及实体机工作文件夹快照核验，设备独立校验存在性、授权代次与原生权限，并按原生项目主目录执行。
 
 ## Skills、Items、连接器
 
@@ -382,7 +384,7 @@ ExecutionRoute：`status` 为 ready/select_node/agent_unavailable/node_offline/u
 | POST /webhooks/inbound/{publicId} | 按来源协议验签、限流并受理外部事件 |
 | POST /sessions/{id}/close | 关闭会话，保留历史，解除 IM 活跃窗口映射 |
 
-角色 Skill 池：推荐元数据 recommended_roles 和 tags 为字符串数组，角色 developer/design/product/qa/ops/growth/general 等。新派派依据角色、职责文本匹配自动挂载（内置与用户自有）；后续可手工调整。内置不可改删。Skill 内容版本不可变，Worker 按版本/hash 快照缓存。
+角色 Skill 池：推荐元数据 recommended_roles 和 tags 为字符串数组，角色 developer/design/product/qa/ops/growth/general 等。新派派仅自动挂载账号已添加且适用于派派的非内置技能。首派及对话代建按角色和职责匹配；异步初始化和重试仅向宿主提供个人候选，提交时再次核验。不会安装推荐模板，空库不挂载。内置不可改删。Skill 内容版本不可变，Worker 按版本/hash 快照缓存。
 
 接入字段、会话切换和主动推送契约见[派派连接器](../docs/okf/integrations/连接器与飞书机器人.md)。
 

@@ -220,7 +220,7 @@ func (a *app) handleTool(w http.ResponseWriter, r *http.Request, call callContex
 		jsonOut(w, 202, a.triggerUpdate(ctx, call, i.str("node_id")))
 	case "lookup_nodes":
 		scheduleFields(i, "online_only")
-		jsonOut(w, 200, a.lookupNodes(ctx, a.db, p, i.yes("online_only")))
+		jsonOut(w, 200, a.lookupNodes(ctx, a.db, p, i.yes("online_only"), pass.direct))
 	case "dispatch_worker":
 		if modelAction {
 			defer modelDispatchError(w)

@@ -48,6 +48,63 @@ func TestDesktopAccountProfile(t *testing.T) {
 	}
 }
 
+func TestWorkingFoldersDeviceHome(t *testing.T) {
+	f := newProjectFixture(t)
+	c := f.c
+	c.DeviceType = "desktop"
+	private := testDir(t, filepath.Join(c.StateDir, "cli-home"))
+	t.Setenv("PAICO_MANAGED_HOME", private)
+	t.Setenv("CODEX_HOME", filepath.Join(f.home, ".codex"))
+	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(f.home, ".claude"))
+	for kind, dir := range map[string]string{"codex": "CODEX_HOME=.codex", "claude": "CLAUDE_CONFIG_DIR=.claude", "opencode": "XDG_CONFIG_HOME=.config"} {
+		key, path, _ := strings.Cut(dir, "=")
+		env := managedEnv(engine{managed: kind})
+		if !slices.Contains(env, "HOME="+private) || !slices.Contains(env, key+"="+filepath.Join(private, path)) || slices.Contains(env, key+"="+filepath.Join(f.home, path)) {
+			t.Fatal("private CLI config escaped", kind)
+		}
+	}
+	root := testDir(t, filepath.Join(f.home, "Desktop"))
+	job := protocol.Job{Path: "~/Desktop"}
+	if _, path, err := resolveTaskDir(c, "", job); err != grantRequired || path != root {
+		t.Fatal("ungranted home target", path, err)
+	}
+	grantFixture(t, &c, root)
+	var heartbeat protocol.Message
+	c.projectFolders(&heartbeat)
+	if heartbeat.Metrics.UserHome != f.home || !slices.Contains(heartbeat.Metrics.WorkingFolders, root) {
+		t.Fatal("wrong device paths")
+	}
+	if dir, _, err := resolveTaskDir(c, "", job); err != nil || dir != root {
+		t.Fatal(dir, err)
+	}
+	if runtime.GOOS == "windows" {
+		return
+	}
+	c.toolbox = newToolbox(c.StateDir)
+	writeManagedFixture(t, c.toolbox, "codex", `#!/bin/sh
+set -e
+test "$CODEX_HOME" = "$HOME/.codex"
+test "$HOME" = "`+private+`"
+test "$PWD" != "`+root+`"
+case "$*" in *"~/Desktop"*) exit 2;; *"write $PWD/Project"*) ;; *) exit 3;; esac
+printf written > Project
+echo '{"type":"item.completed","item":{"type":"agent_message","text":"done"}}'
+echo '{"type":"turn.completed","usage":{"input_tokens":30,"output_tokens":6}}'
+`)
+	job.ID, job.Engine, job.Task = strings.Repeat("b", 32), "codex", "write ~/Desktop/Project"
+	conn, frames := workerSocket(t)
+	if q := runJob(t.Context(), c, &cache{}, conn, job); q != nil {
+		t.Fatal(q)
+	}
+	requireFrame(t, frames, protocol.WorkerRunning, job.ID)
+	if result := requireFrame(t, frames, protocol.WorkerResult, job.ID); result.Status != "succeeded" {
+		t.Fatal(result)
+	}
+	if b, err := os.ReadFile(filepath.Join(root, "Project")); err != nil || string(b) != "written" {
+		t.Fatal("missing authorized result", err)
+	}
+}
+
 func TestWorkingFoldersIsolation(t *testing.T) {
 	f := newProjectFixture(t)
 	c := f.c

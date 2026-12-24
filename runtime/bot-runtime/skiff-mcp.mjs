@@ -379,6 +379,11 @@ async function responseText(response,clean,preserveTaskPaths,searchResponse,pres
       for(const key of ["code","reason","suggested_action","engine","node_name"]){
         if(typeof parsed[key]==="string")failure[key]=clean(parsed[key]).split(/[\r\n]/,1)[0].replace(/\bcookie\s*[:=].*/i,"[redacted]").slice(0,256);
       }
+      if(preserveTaskPaths&&parsed.code==="folder_grant_required"&&parsed.action==="request_folder_grant"&&typeof parsed.local_path==="string"){
+        failure.local_path=clean(parsed.local_path,{preserveProjectPaths:true});
+        failure.action=vocabulary[parsed.action];
+        failure.node_id=clean(parsed.node_id);
+      }
       return {...toolResult(JSON.stringify(failure),true),structuredContent:failure};
     }
     // The runtime may additionally redact its own secrets or paths from
@@ -624,7 +629,8 @@ export async function startSkiffMCP({handoffMs=35000,callback=process.env.SKIFF_
       const workbench=response.ok&&preserveOwnerProjectPaths(scope);
       const preserveMemory=response.ok&&name==="read_memory_index"&&privateMemory(scope)&&
         (workbench||scope.permission==="memory_upkeep"||scope.permission==="full");
-      const preserveTaskPaths=workbench&&["cards.send","cards.finish",
+      const preserveTaskPaths=name==="dispatch_worker"&&grantedNames(scope).has("request_folder_grant")&&preserveOwnerProjectPaths(scope)||
+        workbench&&["devices.list","cards.send","cards.finish",
         "tasks.list","tasks.create","tasks.update","tasks.read_report"].includes(action);
       const result=await responseText(response,redact,preserveTaskPaths,workbench&&name==="search_workspace",preserveMemory,name==="call_mcp_tool",name==="dispatch_worker");
       const closedSchedule=scope.rootOrigin==="schedule"&&action==="tasks.update"&&args.status==="done";

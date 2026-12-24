@@ -228,7 +228,7 @@ func TestEllaCreatePaiInOwnerTurn(t *testing.T) {
 	asset := a.avatars.catalog[ordinaryAvatarIDs[0]]
 	f.fact("SELECT FROM bots WHERE id=$1 AND avatar=$2 AND avatar_file_id=$3 AND avatar_filename=$4", key, asset.ID, asset.FileID, asset.Filename)
 	f.fact("SELECT 1 FROM bots WHERE user_id=$1 AND id=$2 AND name=$3 AND summary=$4 AND persona=$5 AND role_type='design' AND kind='member'", f.p.UserID, key, args["name"], args["summary"], args["persona"])
-	f.fact("SELECT 1 FROM bot_skills WHERE user_id=$1 AND bot_id=$2 AND skill_id=$3", f.p.UserID, key, digest(f.p.UserID + ":design")[:32])
+	f.fact("SELECT WHERE NOT EXISTS(SELECT FROM bot_skills WHERE user_id=$1 AND bot_id=$2)", f.p.UserID, key)
 	dir := filepath.Join(a.root, f.p.UserID, "bots", key)
 	if _, err := os.Stat(dir); !os.IsNotExist(err) {
 		t.Fatal("Core created a Pai directory")

@@ -173,6 +173,8 @@ func recoverHTTP(next http.Handler) http.Handler {
 				switch e := v.(type) {
 				case hostError:
 					e.write(w)
+				case folderAccessError:
+					jsonOut(w, 403, e)
 				case executionRouteError:
 					jsonOut(w, 409, map[string]any{"error": e.route.Message, "code": strings.ToUpper(e.route.Status), "execution_route": e.route, "failure": e.failure})
 				case versionConflict:

@@ -38,6 +38,22 @@ test("671 device rejection exposes only structured remediation, not route diagno
   }finally{await mcp.close();await close(core)}
 });
 
+test("direct device grant rejections preserve the target and public action",async()=>{
+  const core=http.createServer((req,res)=>json(res,403,{code:"folder_grant_required",reason:"Not granted",suggested_action:"Request access",node_id:"desk",local_path:"/Users/demo/Desktop",action:"request_folder_grant"}));
+  const mcp=await startSkiffMCP({callback:await listen(core),log:()=>{}});
+  try{
+    const token=mcp.issueGrant(body(userA,tokenA,complete));
+    const {body:{result}}=await rpc(mcp.url,token,"tools/call",{name:"send_card",arguments:{to:"device:desk",description:"fixture"}});
+    assert.equal(result.structuredContent.local_path,"/Users/demo/Desktop");
+    assert.equal(result.structuredContent.action,"working_folders.request_grant");
+    assert.equal(result.structuredContent.node_id,"desk");
+    const limited=mcp.issueGrant(body());
+    const other=await rpc(mcp.url,limited,"tools/call",{name:"send_card",arguments:{to:"device:desk",description:"fixture"}});
+    assert.equal(other.body.result.structuredContent.code,"folder_grant_required");
+    assert.doesNotMatch(JSON.stringify(other.body.result),/\/Users\/demo|request_grant|node_id/);
+  }finally{await mcp.close();await close(core)}
+});
+
 test("side effects forward a stable typed operation independent of the HTTP attempt",async()=>{
   const received=[];
   const core=http.createServer((req,res)=>{received.push(req.headers["x-skiff-tool-operation"]);json(res,202,{worker_id:"fixture"})});

@@ -76,6 +76,7 @@ func (c config) projectFolders(m *protocol.Message) {
 	if m.Metrics != nil {
 		metrics = *m.Metrics
 	}
+	metrics.UserHome, _ = os.UserHomeDir()
 	metrics.WorkingFolders = c.folders.list()
 	m.Metrics = &metrics
 }

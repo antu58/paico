@@ -145,7 +145,7 @@ func TestCommittedWorkspaceEvents(t *testing.T) {
 		must(json.Unmarshal(w.Body.Bytes(), &rows))
 		checkRows(rows)
 		rows = nil
-		must(json.Unmarshal(app.lookupNodes(ctx, db, person, false), &rows))
+		must(json.Unmarshal(app.lookupNodes(ctx, db, person, false, false), &rows))
 		for _, row := range rows {
 			if _, ok := row["allowed_repos"]; ok {
 				t.Fatal("legacy paths exposed")

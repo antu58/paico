@@ -26,15 +26,27 @@ func TestPaiBootstrapAndCleanup(t *testing.T) {
 	exec(ctx, a.db, "INSERT INTO recommended_skills(id,slug,name,content,content_hash) VALUES($1,'test-glossary','Glossary','Glossary',$2)", recommended, digest("Glossary"))
 	exec(ctx, a.db, "INSERT INTO skills(user_id,id,name) VALUES($1,$2,'Translation')", p.UserID, skill)
 	exec(ctx, a.db, "INSERT INTO mcp_servers(user_id,id,name,url) VALUES($1,$2,'Glossary','https://example.invalid')", p.UserID, mcp)
+	builtin := digest(p.UserID + ":user-onboarding")[:32]
+	late, workerOnly := id(), id()
+	exec(ctx, a.db, "INSERT INTO skills(user_id,id,name,scope) VALUES($1,$2,'Worker only','worker')", p.UserID, workerOnly)
 	var calls atomic.Int32
 	rt := host.Runtime{Ready: func(protocol.TurnEngine) bool { return true }, Run: func(ctx context.Context, d protocol.TurnStartPayload, page string, stream func(string), tool func(protocol.ToolCallPayload) (protocol.ToolResultPayload, error)) (string, []host.Change, error) {
-		if d.Origin != "pai_setup" || d.Engine != "claude" || d.Model != "sonnet" || d.Thinking != "medium" || page != "" || len(d.AllowedTools) != 0 || !strings.Contains(string(d.Input), "Translate") || !strings.Contains(string(d.Input), skill) || !strings.Contains(string(d.Input), mcp) || !strings.Contains(string(d.Input), recommended) || strings.Contains(string(d.Input), "example.invalid") {
+		if d.Origin != "pai_setup" || d.Engine != "claude" || d.Model != "sonnet" || d.Thinking != "medium" || page != "" || len(d.AllowedTools) != 0 || !strings.Contains(string(d.Input), "Translate") || !strings.Contains(string(d.Input), mcp) || strings.Contains(string(d.Input), recommended) || strings.Contains(string(d.Profile), "recommended_ids") || strings.Contains(string(d.Input), "example.invalid") {
 			t.Error("wrong setup scope")
 		}
-		if calls.Add(1) == 1 {
+		var catalog struct{ Skills []struct{ ID string } }
+		must(json.Unmarshal(d.Input, &catalog))
+		attempt := calls.Add(1)
+		if attempt <= 2 && (len(catalog.Skills) != 1 || catalog.Skills[0].ID != skill) || attempt > 2 && len(catalog.Skills) != 0 {
+			t.Error("setup exposed non-personal skills", catalog)
+		}
+		if attempt == 1 {
 			return "invalid", nil, nil
 		}
-		return string(mustJSON(protocol.PaiSetupOutput{Soul: "Translator", DescriptionZH: "翻译", DescriptionEN: "Translate", Skills: []string{skill, id()}, Recommended: []string{recommended}, MCP: []string{mcp, "mcp_" + id()}})), nil, nil
+		if attempt == 2 {
+			exec(ctx, a.db, "INSERT INTO skills(user_id,id,name) VALUES($1,$2,'Not offered')", p.UserID, late)
+		}
+		return string(mustJSON(map[string]any{"soul": "Translator", "description_zh": "翻译", "description_en": "Translate", "skill_ids": []string{skill, builtin, recommended, late, workerOnly}, "recommended_ids": []string{recommended}, "mcp_server_ids": []string{mcp, "mcp_" + id()}})), nil, nil
 	}}
 	connect := func() func() {
 		ws, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http")+"/ws/node", f.headers(p.Subject, "nodeSocket"))
@@ -131,8 +143,8 @@ func TestPaiBootstrapAndCleanup(t *testing.T) {
 		t.Fatal("successful retry did not complete tutorial")
 	}
 	call("POST", "/bots/"+bot+"/retry-setup", "retryBotSetup", "{}", 409)
-	if !exists(ctx, a.db, "SELECT FROM bot_skills b JOIN skills s ON (s.user_id,s.id)=(b.user_id,b.skill_id) WHERE b.bot_id=$1 AND s.recommended_skill_id=$2", bot, recommended) {
-		t.Fatal("recommended skill not installed and attached")
+	if exists(ctx, a.db, "SELECT FROM skills WHERE user_id=$1 AND recommended_skill_id=$2 UNION ALL SELECT FROM bot_skills WHERE bot_id=$3 AND skill_id<>$4", p.UserID, recommended, bot, skill) {
+		t.Fatal("setup installed or bound a skill outside the personal catalog")
 	}
 	row := call("GET", "/bots/"+bot, "get_bots", "", 200)
 	model := row["effective_chat_model"].(map[string]any)
@@ -170,4 +182,11 @@ func TestPaiBootstrapAndCleanup(t *testing.T) {
 		_, err := os.Stat(filepath.Dir(files[0]))
 		return os.IsNotExist(err) && !exists(ctx, a.db, "SELECT FROM host_bot_cleanup WHERE bot_id=$1", bot)
 	})
+	exec(ctx, a.db, "UPDATE skills SET deleted_at=now() WHERE user_id=$1 AND id IN ($2,$3)", p.UserID, skill, late)
+	empty := call("POST", "/bots", "create_bots", `{"name":"开发派派","host_node_id":"desk","purpose":"Translate","idempotency_key":"empty"}`, 201)["id"].(string)
+	queueEventually(t, func() bool { return exists(ctx, a.db, "SELECT FROM bots WHERE id=$1 AND setup_status='ready'", empty) })
+	a.refreshBuiltinSkills(ctx)
+	if exists(ctx, a.db, "SELECT FROM bot_skills WHERE bot_id=$1 UNION ALL SELECT FROM skills WHERE user_id=$2 AND recommended_skill_id=$3", empty, p.UserID, recommended) {
+		t.Fatal("empty personal catalog must not install or mount skills, including on restart")
+	}
 }

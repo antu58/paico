@@ -67,6 +67,58 @@ func (f *collaborationFixture) folderReceipt(body input, expected string) {
 	finish("ok")
 }
 
+func TestWorkingFolderGrantHome(t *testing.T) {
+	f := newCollaborationFixture(t)
+	exec(f.ctx, f.a.db, `UPDATE agent_nodes SET metrics=metrics||'{"user_home":"/Users/demo","working_folders":["/Users/demo/Downloads/Allowed"]}'::jsonb WHERE id='fixture-host'`)
+	for _, p := range []actor{f.p, {UserID: f.p.UserID, Subject: "other"}} {
+		if rows := string(f.a.lookupNodes(f.ctx, f.a.db, p, false, p.Subject != f.p.Subject)); strings.Contains(rows, "/Users/demo") {
+			t.Fatal("non-owner or background lookup leaked workspace")
+		}
+	}
+	m, next := f.startOwnerTurn("Check my desktop")
+	var d protocol.TurnStartPayload
+	must(json.Unmarshal(m.Payload, &d))
+	if !strings.Contains(string(d.Input), "/Users/demo/Downloads/Allowed") || !strings.Contains(string(d.Input), `"user_home":"/Users/demo"`) || !slices.Contains(d.AllowedTools, "request_folder_grant") {
+		t.Error("missing direct owner workspace contract")
+	}
+	invoke := func(name string, args any) protocol.ToolResultPayload {
+		must(m.send(hostEnvelope(protocol.HostToolCall, m.Message, protocol.ToolCallPayload{Tool: name, OperationID: digest(id()), Args: mustJSON(args)})))
+		var r protocol.ToolResultPayload
+		must(json.Unmarshal(next(protocol.HostToolResult).Payload, &r))
+		return r
+	}
+	if r := invoke("lookup_nodes", map[string]any{}); !r.OK || !strings.Contains(string(r.Result), "/Users/demo/Downloads/Allowed") || !strings.Contains(string(r.Result), `"user_home":"/Users/demo"`) {
+		t.Error("owner lookup missing home or roots")
+	}
+	for _, tc := range []struct{ target, task, want string }{
+		{"~/Desktop/Project", "inspect", "/Users/demo/Desktop/Project"},
+		{"/Users/demo/Desktop", "inspect", "/Users/demo/Desktop"},
+		{"~/Downloads/AllowedSibling", "inspect", "/Users/demo/Downloads/AllowedSibling"},
+		{"~/Downloads/Allowed", "check ~/Desktop/Project", "/Users/demo/Desktop/Project"},
+		{"", "check ~/Desktop/Project", "/Users/demo/Desktop/Project"},
+		{"", "check /Users/demo/Desktop", "/Users/demo/Desktop"},
+	} {
+		r := invoke("dispatch_worker", map[string]string{"node_id": "fixture-host", "local_path": tc.target, "task": tc.task})
+		var failure input
+		if r.OK || r.Code != "folder_grant_required" || json.Unmarshal(r.Result, &failure) != nil || failure.str("local_path") != tc.want || failure.str("node_id") != "fixture-host" || failure.str("action") != "request_folder_grant" {
+			t.Errorf("unactionable directory rejection for %q: %+v", tc.target, r)
+		}
+	}
+	f.fact("SELECT WHERE NOT EXISTS(SELECT FROM workers WHERE session_id=$1)", f.origin)
+	if r := invoke("dispatch_worker", map[string]string{"node_id": "fixture-host", "task": "inspect ~/Downloads/Allowed/Sub"}); r.OK || r.Code != "invalid_directory" {
+		t.Error("task text must not select a directory")
+	}
+	if r := invoke("dispatch_worker", map[string]string{"node_id": "fixture-host", "local_path": "~/Downloads/Allowed/Sub", "task": "inspect ~/Downloads/Allowed/Sub/file"}); !r.OK {
+		t.Fatal("authorized descendant rejected", r.Code)
+	}
+	f.fact("SELECT FROM workers WHERE session_id=$1 AND local_path='/Users/demo/Downloads/Allowed/Sub'", f.origin)
+	r := invoke("request_folder_grant", map[string]any{"paths": []string{"~/Desktop"}, "reason": "Check desktop"})
+	if !r.OK {
+		t.Fatal(r.Code)
+	}
+	f.fact(`SELECT FROM decisions WHERE session_id=$1 AND status='pending' AND payload_json#>>'{card,workspace_action,paths,0}'='/Users/demo/Desktop' AND payload_json#>>'{proposal,args,paths,0}'='/Users/demo/Desktop'`, f.origin)
+}
+
 func TestWorkingFolderGrantDecision(t *testing.T) {
 	f := newCollaborationFixture(t)
 	a, ctx := f.a, f.ctx

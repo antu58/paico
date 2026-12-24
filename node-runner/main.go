@@ -190,16 +190,8 @@ func validateSafePath(stateDir, path string) (string, error) {
 }
 
 func expandUserHome(path string) string {
-	path = strings.TrimSpace(path)
-	if path == "~" || strings.HasPrefix(path, "~/") {
-		if home, err := os.UserHomeDir(); err == nil && home != "" {
-			if path == "~" {
-				return home
-			}
-			return filepath.Join(home, path[2:])
-		}
-	}
-	return path
+	home, _ := os.UserHomeDir()
+	return protocol.ExpandDeviceHome(strings.TrimSpace(path), home)
 }
 
 // Remote path hints and decisions select an existing grant, never create one.
@@ -748,6 +740,20 @@ func (c *connection) heartbeat(m protocol.Message) error {
 	}
 	return c.Heartbeat(m, nil)
 }
+
+// Only the granted project has a writable view. Never redirect the CLI's
+// private HOME, or give it a second root outside the isolation boundary.
+func workspacePrompt(task, root, view string) string {
+	home, _ := os.UserHomeDir()
+	if rel, err := filepath.Rel(home, root); home != "" && err == nil && filepath.IsLocal(rel) {
+		task = strings.ReplaceAll(task, "~/"+filepath.ToSlash(rel), root)
+		if runtime.GOOS == "windows" {
+			task = strings.ReplaceAll(task, `~\`+rel, root)
+		}
+	}
+	return strings.ReplaceAll(task, root, view) + fmt.Sprintf("\nDevice user_home: %q. Granted project: %q. Only its workspace copy %q is accessible; shell ~ is private CLI state.", home, root, view)
+}
+
 func taskDirectoryContext(c config, routerDir, approved, projectDir string) string {
 	if c.shared != nil {
 		return ""
@@ -1149,7 +1155,7 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		launchDir = isolated.dir
 		rel, _ := filepath.Rel(project.dir, approved)
 		focus = filepath.Join(launchDir, rel)
-		promptJob.Task = strings.ReplaceAll(promptJob.Task, project.dir, launchDir)
+		promptJob.Task = workspacePrompt(promptJob.Task, project.dir, launchDir)
 	}
 	promptJob.Task += taskDirectoryContext(c, routerDir, focus, launchDir)
 	var d modelDiscovery

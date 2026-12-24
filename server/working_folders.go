@@ -4,14 +4,83 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/antu58/paico/packages/protocol"
+	"github.com/antu58/paico/server/internal/region"
 )
 
 const folderGrantAction = protocol.GrantFolders
+
+type folderAccessError struct {
+	*protocol.WorkerFailure
+	NodeID string `json:"node_id"`
+	Path   string `json:"local_path"`
+	Action string `json:"action,omitempty"`
+}
+
+// Free text can never select a directory. A home-path hint without local_path
+// must not silently run in an empty workspace with the CLI's private HOME.
+var taskHomeHint = regexp.MustCompile(`~[/\\][^\s\x60'"，。；、)）]+`)
+
+func deviceContains(root, target string) bool {
+	sep := "/"
+	if !strings.HasPrefix(root, "/") {
+		sep = `\`
+	}
+	return root != "" && (target == root || strings.HasPrefix(target, root+sep))
+}
+
+func executionDirectory(ctx context.Context, t *sql.Tx, p actor, node *nodeConn, job protocol.Job, raw string, direct bool) string {
+	var home string
+	var folders []byte
+	err := t.QueryRowContext(ctx, `SELECT coalesce(metrics->>'user_home',''),coalesce(metrics->'working_folders','[]')
+	 FROM agent_nodes WHERE user_id=$1 AND id=$2 AND connection_id=$3 AND online AND owner_subject=$4`, p.UserID, job.NodeID, node.generation, p.Subject).Scan(&home, &folders)
+	require(err != sql.ErrNoRows, 409, "device reconnecting")
+	must(err)
+	var roots []string
+	must(json.Unmarshal(folders, &roots))
+	check := func(path string) string {
+		target, ok := deviceDirectoryPath(protocol.ExpandDeviceHome(path, home))
+		require(ok && len(target) <= 2048 && localFileText(target, 2048), 400, "absolute execution directory required")
+		if node.TrustedCloud || slices.ContainsFunc(roots, func(root string) bool { return deviceContains(root, target) }) && !protocol.ProtectedTaskPath(strings.ReplaceAll(target, `\`, "/")) {
+			return target
+		}
+		require(direct, 403, "FOLDER_GRANT_REQUIRED")
+		lang := userLanguage(ctx, t, p.UserID)
+		e := folderAccessError{WorkerFailure: protocol.ExecutionFailure("folder_grant_required", 0, lang == region.English), NodeID: job.NodeID, Path: target}
+		if node.folderGrantSupported && target != home && protocol.GrantPaths([]string{target}) != nil {
+			e.Action = "request_folder_grant"
+			e.SuggestedAction = localized(lang, "请申请所需工作文件夹的授权。", "Request access to the required working folder.")
+		}
+		panic(e)
+	}
+	var target string
+	if raw != "" {
+		target = check(raw)
+	}
+	if !node.TrustedCloud {
+		text := job.Task
+		if home != "" {
+			text = strings.ReplaceAll(text, home+"/", "~/")
+			text = strings.ReplaceAll(text, home+`\`, `~\`)
+		}
+		for _, hint := range taskHomeHint.FindAllString(text, -1) {
+			path := check(hint)
+			require(deviceContains(target, path), 400, "absolute execution directory required")
+		}
+	}
+	return target
+}
+
+func deviceHome(ctx context.Context, q querier, p actor, node string) string {
+	var home string
+	mustUnlessNoRows(q.QueryRowContext(ctx, `SELECT coalesce(metrics->>'user_home','') FROM agent_nodes WHERE user_id=$1 AND owner_subject=$2 AND id=$3 AND device_type IN ('desktop','server')`, p.UserID, p.Subject, node).Scan(&home))
+	return home
+}
 
 func (a *app) folderTarget(ctx context.Context, t *sql.Tx, p actor, node string) (*nodeConn, string) {
 	h := a.hosts(ctx, t, p)[node]
@@ -28,8 +97,6 @@ func (a *app) requestFolderGrant(ctx context.Context, call callContext, i input)
 	p, node, reason := call.Actor, i.str("node_id"), i.str("reason")
 	var paths []string
 	must(json.Unmarshal(i["paths"], &paths))
-	paths = protocol.GrantPaths(paths)
-	require(len(paths) > 0 && reason != "", 400, "invalid working folders or reason")
 	var result map[string]string
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
@@ -39,6 +106,12 @@ func (a *app) requestFolderGrant(ctx context.Context, call callContext, i input)
 		if node == "" {
 			must(t.QueryRowContext(ctx, "SELECT host_node_id FROM bots WHERE user_id=$1 AND id=$2", p.UserID, call.Bot).Scan(&node))
 		}
+		home := deviceHome(ctx, t, p, node)
+		for i, path := range paths {
+			paths[i] = protocol.ExpandDeviceHome(path, home)
+		}
+		paths = protocol.GrantPaths(paths)
+		require(len(paths) > 0 && reason != "", 400, "invalid working folders or reason")
 		receipt := toolIntent(ctx)
 		activity := receipt.lookup(ctx, t)
 		if activity == "" {

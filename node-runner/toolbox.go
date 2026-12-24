@@ -152,9 +152,17 @@ func managedEnv(e engine) []string {
 	case "kimi":
 		env = append(env, "KIMI_CODE_HOME="+filepath.Join(home, ".kimi-code"))
 	case "codex":
-		keys = []string{"CODEX_HOME", "OPENAI_API_KEY"}
+		if filepath.IsAbs(home) {
+			env = append(env, "CODEX_HOME="+filepath.Join(home, ".codex"))
+		} else {
+			keys = []string{"CODEX_HOME", "OPENAI_API_KEY"}
+		}
 	case "claude":
-		keys = []string{"CLAUDE_CONFIG_DIR", "ANTHROPIC_API_KEY"}
+		if filepath.IsAbs(home) {
+			env = append(env, "CLAUDE_CONFIG_DIR="+filepath.Join(home, ".claude"))
+		} else {
+			keys = []string{"CLAUDE_CONFIG_DIR", "ANTHROPIC_API_KEY"}
+		}
 	case "agy", "gemini":
 		keys = []string{"GOOGLE_API_KEY", "GEMINI_API_KEY"}
 	}

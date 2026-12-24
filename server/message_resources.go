@@ -242,10 +242,12 @@ func (a *app) prepareFiles(ctx context.Context, c callContext, rec *resourceReco
 	n, device, stamp := a.resourceNode(ctx, p, node, "")
 	var paths []string
 	must(json.Unmarshal(i["paths"], &paths))
+	home := deviceHome(ctx, a.db, p, node)
 	for idx, raw := range paths {
 		requireWorkspaceTurn(ctx, a.db, c)
-		file, ok := deviceDirectoryPath(raw)
-		require(ok && !slices.Contains(paths[:idx], raw) && localFileText(file, 2048), 400, "invalid file selection")
+		file, ok := deviceDirectoryPath(protocol.ExpandDeviceHome(raw, home))
+		paths[idx] = file
+		require(ok && !slices.Contains(paths[:idx], file) && localFileText(file, 2048), 400, "invalid file selection")
 		src := resourceSource{Activity: i.str("worker_id"), Path: file, Stamp: stamp}
 		src.authorize(ctx, a.db, p, c.Session, node)
 		out := resourceRPC(ctx, n, protocol.Message{Resource: &protocol.ResourceRPC{Op: "inspect", Path: file, Root: src.Root}})

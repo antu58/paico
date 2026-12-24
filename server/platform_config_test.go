@@ -283,7 +283,7 @@ func TestPlatformSkillsIsolationAndCopy(t *testing.T) {
 	if len(library) != 2 || !names["device-onboarding"] || !names["user-onboarding"] {
 		t.Fatal(library)
 	}
-	if got := platformArray(t, call("GET", base+"/bots/"+bot+"/skills", "listBotSkills", "", 200)); len(got) != 1 || got[0]["name"] != "device-onboarding" {
+	if got := platformArray(t, call("GET", base+"/bots/"+bot+"/skills", "listBotSkills", "", 200)); len(got) != 0 {
 		t.Fatal(got)
 	}
 	for _, check := range []struct{ method, path, op, body string }{

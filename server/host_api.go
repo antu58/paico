@@ -108,7 +108,7 @@ func (a *app) firstPai(w http.ResponseWriter, r *http.Request) {
 		personalize := func(s string) string { return strings.Replace(s, profile.name, name, 1) }
 		exec(ctx, t, `INSERT INTO bots(user_id,id,host_node_id,name,persona,kind,role_type,avatar,avatar_file_id,avatar_filename,summary) VALUES($1,$2,$3,$4,$5,'secretary','secretary',$6,$7,$8,$9)`, p.UserID, bot, node, name, personalize(profile.persona), avatar.ID, avatar.FileID, avatar.Filename, profile.summary)
 		finishPaiOnboarding(ctx, t, p.UserID)
-		a.mountRecommended(ctx, t, p.UserID, bot, "secretary", profile.summary)
+		mountPersonalSkills(ctx, t, p.UserID, bot, "secretary", profile.summary)
 		title, body := welcomeCopy(zh, protocol.ClientHint(r.Header))
 		body = personalize(body)
 		session := a.createChatSession(ctx, t, p, bot, title)

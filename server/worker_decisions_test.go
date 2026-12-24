@@ -83,7 +83,7 @@ func TestWorkerDecisionConversationLifecycle(t *testing.T) {
 		t.Helper()
 		conn, _, err := websocket.DefaultDialer.Dial(strings.Replace(socketServer.URL, "http", "ws", 1), nil)
 		must(err)
-		must(conn.WriteJSON(protocol.Message{Type: "register", HostProtocol: 1, NodeVersion: currentTestNode, UserID: user, NodeID: "device", Name: "Device", Engines: []string{"claude"}}))
+		must(conn.WriteJSON(protocol.Message{Type: "register", HostProtocol: 1, NodeVersion: currentTestNode, UserID: user, NodeID: "device", Name: "Device", Metrics: &protocol.NodeMetrics{WorkingFolders: []string{"/tmp/fixture"}}, Engines: []string{"claude"}}))
 		readHostRegistration(t, conn)
 		return conn
 	}
@@ -312,7 +312,7 @@ func TestWorkerDecisionConversationLifecycle(t *testing.T) {
 	decision(session, worker, qid, "cancel", "", 409)
 	heartbeat()
 	wait("SELECT 1 FROM workers w JOIN decisions m ON m.session_id=w.session_id JOIN bot_sessions s ON s.id=w.session_id WHERE w.id=$1 AND w.status='canceled' AND m.revocation_reason='canceled' AND s.status='idle' AND NOT s.needs_you", worker)
-	// Only a local grant withdrawal can invalidate a currently pending decision.
+	// A definitive device failure retires only the matching pending question.
 	session, turn, worker = dispatch("device")
 	read("dispatch")
 	if !a.finishPlainChat(p, session, turn, "开始执行", "", true) {
@@ -320,7 +320,20 @@ func TestWorkerDecisionConversationLifecycle(t *testing.T) {
 	}
 	send(protocol.Message{Type: protocol.WorkerQuestion, WorkerID: worker, Question: &noCancel})
 	wait("SELECT FROM workers WHERE id=$1 AND status='waiting_user'", worker)
-	send(protocol.Message{Type: protocol.WorkerResult, WorkerID: worker, Status: "failed", Log: protocol.GrantRequired, Failure: protocol.ExecutionFailure("agent_auth_expired", 0, false)})
+	qid = qidFor(worker)
+	send(protocol.Message{Type: protocol.WorkerResult, WorkerID: worker, Status: "failed", Failure: protocol.ExecutionFailure("agent_exit_nonzero", 1, false)})
+	heartbeat()
+	wait("SELECT FROM workers w JOIN decisions d ON d.target_id=w.id JOIN bot_sessions s ON s.id=w.session_id WHERE w.id=$1 AND w.status='failed' AND w.pending_question_id IS NULL AND d.status='revoked' AND NOT s.needs_you", worker)
+	decision(session, worker, qid, "cancel", "", 409)
+	// A stale success cannot approve a pending decision.
+	session, turn, worker = dispatch("device")
+	read("dispatch")
+	if !a.finishPlainChat(p, session, turn, "开始执行", "", true) {
+		t.Fatal("planning reply lost")
+	}
+	send(protocol.Message{Type: protocol.WorkerQuestion, WorkerID: worker, Question: &noCancel})
+	wait("SELECT FROM workers WHERE id=$1 AND status='waiting_user'", worker)
+	send(protocol.Message{Type: protocol.WorkerResult, WorkerID: worker, Status: "succeeded", Log: "stale"})
 	heartbeat()
 	wait("SELECT FROM workers WHERE id=$1 AND status='waiting_user'", worker)
 	send(protocol.Message{Type: protocol.WorkerResult, WorkerID: worker, Status: "failed", Failure: protocol.ExecutionFailure("folder_grant_required", 0, false)})
@@ -345,6 +358,7 @@ func TestWorkerDecisionConversationLifecycle(t *testing.T) {
 	// A second personal node answers and resumes using the same durable protocol.
 	connectRemote, closeRemote := reauditSocket(t, a, p, "claude")
 	remote := connectRemote("remote")
+	exec(ctx, db, `UPDATE agent_nodes SET metrics=metrics||'{"working_folders":["/tmp/fixture"]}'::jsonb WHERE id='remote'`)
 	defer closeRemote(remote, "remote")
 	session, turn, worker = dispatch("remote")
 	if !a.finishPlainChat(p, session, turn, "已提交远端", "", true) {

@@ -16,6 +16,7 @@ const GrantRequired = "GRANT_REQUIRED: 请在这台电脑上选择工作文件�
 // NodeMetrics describes a sampled partition and machine, not a user's cloud
 // storage quota. Pointers distinguish a measured zero from missing data.
 type NodeMetrics struct {
+	UserHome         string     `json:"user_home,omitempty"`
 	WorkingFolders   []string   `json:"working_folders,omitempty"`
 	CPUPercent       *float64   `json:"cpu_percent,omitempty"`
 	GPUPercent       *float64   `json:"gpu_percent,omitempty"`

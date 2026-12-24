@@ -439,7 +439,6 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 				return
 			}
 			status, summary := "running", ""
-			revoked := false
 			terminal := m.Type == protocol.WorkerResult || m.Type == "result"
 			if terminal {
 				if m.Status != "succeeded" && m.Status != "failed" && m.Status != "canceled" {
@@ -461,7 +460,6 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 						} else {
 							failure = protocol.LegacyFailure(summary, english)
 						}
-						revoked = m.Type == protocol.WorkerResult && failure.Code == "folder_grant_required"
 						summary = failureSummary(failure)
 					case m.Status == "succeeded" && protocol.SafeFailureConclusion(summary):
 						summary = deviceFailure(lang, summary)
@@ -486,7 +484,10 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 						summary += "\n" + note
 					}
 				}
-				if revoked {
+				// Only a definitive failure/cancellation from the assigned connection
+				// can retire a live question. A late success never implies approval.
+				retire := m.Type == protocol.WorkerResult && (status == "failed" || status == "canceled")
+				if retire {
 					var sid, activity string
 					err := t.QueryRowContext(ctx, `SELECT w.session_id,d.id FROM workers w JOIN decisions d ON `+pendingWorkerDecision+`
                          JOIN agent_nodes n ON n.user_id=w.user_id AND n.id=w.node_id
@@ -496,7 +497,7 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 						settleDecision(ctx, t, p.UserID, sid, activity, "canceled", nil)
 					}
 				}
-				res, err := t.ExecContext(ctx, `UPDATE workers SET status=$4,log_summary=$5,pending_question_id=NULL,updated_at=clock_timestamp() WHERE user_id=$1 AND node_id=$2 AND id=$3 AND (status IN ('queued','running') OR ($7 AND status='waiting_user')) AND EXISTS(SELECT 1 FROM agent_nodes n WHERE n.user_id=$1 AND n.id=$2 AND n.connection_id=$6)`, p.UserID, nid, m.WorkerID, status, summary, n.generation, revoked)
+				res, err := t.ExecContext(ctx, `UPDATE workers SET status=$4,log_summary=$5,pending_question_id=NULL,updated_at=clock_timestamp() WHERE user_id=$1 AND node_id=$2 AND id=$3 AND (status IN ('queued','running') OR ($7 AND status='waiting_user')) AND EXISTS(SELECT 1 FROM agent_nodes n WHERE n.user_id=$1 AND n.id=$2 AND n.connection_id=$6)`, p.UserID, nid, m.WorkerID, status, summary, n.generation, retire)
 				must(err)
 				count, err := res.RowsAffected()
 				must(err)
@@ -823,20 +824,11 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 		job.NodeID = route.NodeID
 		job.Engine = route.Engine
 		job.Model, job.Thinking, job.Provider, job.Speed = route.Model, route.Thinking, route.Provider, route.Speed
-		path := i.str("local_path")
-		// A directory hint never overrides device or OS boundaries.
-		if path != "" {
-			clean, ok := deviceDirectoryPath(path)
-			require(ok, 400, "absolute execution directory required")
-			job.Path = clean
-		}
-		{
-			a.nodesMu.Lock()
-			node = a.nodes[nodeKey(p.UserID, job.NodeID)]
-			a.nodesMu.Unlock()
-			require(node != nil, 409, "device offline")
-			require(exists(ctx, t, "SELECT 1 FROM agent_nodes WHERE user_id=$1 AND id=$2 AND connection_id=$3 AND online", p.UserID, job.NodeID, node.generation), 409, "device reconnecting")
-		}
+		a.nodesMu.Lock()
+		node = a.nodes[nodeKey(p.UserID, job.NodeID)]
+		a.nodesMu.Unlock()
+		require(node != nil, 409, "device offline")
+		job.Path = executionDirectory(ctx, t, p, node, job, i.str("local_path"), !issued || pass.direct)
 		if job.TaskID == "" {
 			job.TaskID = a.insertTask(ctx, t, p.UserID, bot, sourceSession, "doing", input{"title": mustJSON(title), "description": mustJSON(description)})
 		}

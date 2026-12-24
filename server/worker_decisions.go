@@ -184,7 +184,7 @@ func (a *app) applyWorkerDecision(ctx context.Context, t *sql.Tx, p actor, sessi
 	}
 	require(chosen.ID != "", 400, "invalid option")
 	if chosen.ID == "choose_task_directory" {
-		path, ok := deviceDirectoryPath(strings.TrimSpace(note))
+		path, ok := deviceDirectoryPath(protocol.ExpandDeviceHome(strings.TrimSpace(note), deviceHome(ctx, t, p, job.NodeID)))
 		require(ok, 400, "请输入有效的绝对目录路径")
 		note = path
 	}

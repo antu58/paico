@@ -66,7 +66,6 @@ type PaiSetupOutput struct {
 	DescriptionZH string   `json:"description_zh"`
 	DescriptionEN string   `json:"description_en"`
 	Skills        []string `json:"skill_ids"`
-	Recommended   []string `json:"recommended_ids"`
 	MCP           []string `json:"mcp_server_ids"`
 }
 

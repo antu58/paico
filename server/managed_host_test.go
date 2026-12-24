@@ -357,6 +357,8 @@ func managedLoop(t *testing.T, independent bool) {
 	srv := httptest.NewServer(f.h)
 	t.Cleanup(srv.Close)
 	jobs := make(chan protocol.Job, 2)
+	recommended := id()
+	exec(ctx, a.db, "INSERT INTO recommended_skills(id,slug,name,content,content_hash) VALUES($1,'test-managed','Test','Test',$2)", recommended, digest("Test"))
 	connect := func(node, target, engine string) func() {
 		h := f.headers(p.Subject, "nodeSocket")
 		m := managedRegister(p.UserID, node)
@@ -384,7 +386,10 @@ func managedLoop(t *testing.T, independent bool) {
 		child, cancel := context.WithCancel(ctx)
 		rt := host.Runtime{Ready: func(e protocol.TurnEngine) bool { return e.Engine == "" || e.Engine == engine }, Run: func(ctx context.Context, d protocol.TurnStartPayload, page string, stream func(string), tool func(protocol.ToolCallPayload) (protocol.ToolResultPayload, error)) (string, []host.Change, error) {
 			if d.Origin == "pai_setup" {
-				return `{"soul":"profile","description_zh":"翻译","description_en":"Translate"}`, nil, nil
+				if strings.Contains(string(d.Input), recommended) || len(d.AllowedTools) != 0 {
+					t.Error("setup exposed recommendations or tools")
+				}
+				return string(mustJSON(map[string]any{"soul": "profile", "description_zh": "翻译", "description_en": "Translate", "skill_ids": []string{recommended}, "recommended_ids": []string{recommended}})), nil, nil
 			}
 			if independent && engine == "managed" && (d.Provider != "pool-a" || d.Model != "same" || d.Thinking != "medium" || d.Speed != "fast") {
 				return "", nil, errors.New("wrong managed model")
@@ -434,7 +439,11 @@ func managedLoop(t *testing.T, independent bool) {
 	add := func(node string) string {
 		return call("POST", "/bots", "create_bots", `{"name":"派`+node+`","purpose":"翻译","idempotency_key":"`+id()+`","host_node_id":"`+node+`"}`, 201)["id"].(string)
 	}
-	add("pool")
+	managed := add("pool")
+	queueEventually(t, func() bool { return a.hostBot(ctx, a.db, p, managed)["online"] == true })
+	if exists(ctx, a.db, "SELECT FROM skills WHERE user_id=$1 AND recommended_skill_id=$2 UNION ALL SELECT FROM bot_skills WHERE bot_id=$3", p.UserID, recommended, managed) {
+		t.Fatal("managed setup installed or mounted a recommendation")
+	}
 	desk := add("desk")
 	run := func(bot, session, target, engine string) {
 		t.Helper()

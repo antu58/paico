@@ -23,6 +23,20 @@ type FolderGrantResult struct {
 	FailedPath string   `json:"failed_path,omitempty"`
 }
 
+// Expand only a leading home alias, never on the Core's own filesystem.
+func ExpandDeviceHome(raw, home string) string {
+	if home == "" || raw != "~" && !strings.HasPrefix(raw, "~/") && !strings.HasPrefix(raw, `~\`) {
+		return raw
+	}
+	if strings.HasPrefix(home, "/") {
+		if strings.HasPrefix(raw, `~\`) {
+			return raw
+		}
+		return home + raw[1:]
+	}
+	return home + strings.ReplaceAll(raw[1:], "/", `\`)
+}
+
 func ProtectedTaskPath(path string) bool {
 	normalized := strings.ToLower(path)
 	parts := strings.Split(normalized, "/")

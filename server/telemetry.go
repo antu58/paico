@@ -32,9 +32,12 @@ func cleanMetrics(m *protocol.NodeMetrics, deviceType string) *protocol.NodeMetr
 	if deviceType == "cloud" {
 		result.Scope = "shared"
 	} else if len(m.WorkingFolders) <= 64 {
+		if home, ok := deviceDirectoryPath(m.UserHome); ok && len(home) <= 2048 && localFileText(home, 2048) {
+			result.UserHome = home
+		}
 		for _, p := range m.WorkingFolders {
-			if len(p) > 0 && len(p) <= 2048 && !strings.ContainsAny(p, "\x00\r\n") {
-				result.WorkingFolders = append(result.WorkingFolders, p)
+			if root, ok := deviceDirectoryPath(p); ok && len(root) <= 2048 && localFileText(root, 2048) {
+				result.WorkingFolders = append(result.WorkingFolders, root)
 			}
 		}
 	}
@@ -56,7 +59,7 @@ func cleanMetrics(m *protocol.NodeMetrics, deviceType string) *protocol.NodeMetr
 	if validCapacity(m.MemoryUsedBytes, m.MemoryTotalBytes) {
 		result.MemoryUsedBytes, result.MemoryTotalBytes = m.MemoryUsedBytes, m.MemoryTotalBytes
 	}
-	if result.CPUPercent == nil && result.GPUPercent == nil && result.DiskTotalBytes == nil && result.MemoryTotalBytes == nil && len(result.WorkingFolders) == 0 {
+	if result.CPUPercent == nil && result.GPUPercent == nil && result.DiskTotalBytes == nil && result.MemoryTotalBytes == nil && len(result.WorkingFolders) == 0 && result.UserHome == "" {
 		return nil
 	}
 	return result
@@ -192,6 +195,7 @@ func cleanNodeRow(row map[string]json.RawMessage) {
 			row["working_folders"] = mustJSON(value.WorkingFolders)
 		}
 		value.WorkingFolders = nil
+		value.UserHome = ""
 		row["metrics"], _ = json.Marshal(value)
 	}
 	if raw, ok := row["agents"]; ok {

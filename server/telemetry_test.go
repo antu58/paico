@@ -42,7 +42,7 @@ func Test665CloudQuotaHiddenEvenWithCachedNode(t *testing.T) {
 func TestWorkingFoldersReadOnly(t *testing.T) {
 	for _, typ := range []string{"ios", "android", "cloud", "server", "desktop"} {
 		for _, owner := range []bool{true, false} {
-			row := map[string]json.RawMessage{"device_type": mustJSON(typ), "owned": mustJSON(owner), "metrics": mustJSON(protocol.NodeMetrics{WorkingFolders: []string{"/demo"}})}
+			row := map[string]json.RawMessage{"device_type": mustJSON(typ), "owned": mustJSON(owner), "metrics": mustJSON(protocol.NodeMetrics{UserHome: "/Users/demo", WorkingFolders: []string{"/demo"}})}
 			cleanNodeRow(row)
 			if (len(row["working_folders"]) != 0) != (owner && (typ == "desktop" || typ == "server")) || strings.Contains(string(row["metrics"]), "/demo") {
 				t.Fatal(typ, owner)
