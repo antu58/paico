@@ -3737,6 +3737,15 @@ describe("workspace delta and multi-device streaming renderer",()=>{
   });
 });
 
+it("chat reply leaves an interrupted question visible without a reply action",async()=>{
+  const state=await api.load(),session=state.sessions[0];
+  session.messages=[{message_id:"q",role:"assistant",reply_kind:"question",interrupted:true,content:"When?",created_at:""}];
+  bridge.apiOverride={...api,load:async()=>state};
+  await render();
+  expect(host.querySelector("#message-q .message-author .reply-status")?.textContent).toBe("待回复");
+  expect(host.querySelector("#message-q :is(button,.message-time)")).toBeNull();
+});
+
 it("chat reply keeps a question open until the service confirms it",async()=>{
   const state=await api.load(),session=state.sessions[0];
   session.messages=[{message_id:"q",role:"assistant",reply_kind:"question",created_at:session.updated_at,content:"When?"}];

@@ -232,6 +232,38 @@ class ChatReplyUiTest {
         shot("ordinary")
     }
 
+    @Test fun pendingLight() = pendingReply(false)
+    @Test fun pendingDark() = pendingReply(true)
+
+    private fun pendingReply(dark: Boolean) {
+        open(dark = dark)
+        val reply = tag("message-reply-q2").assertTouchTarget()
+        val badge = tag("reply-status-q2").assertTextEquals(if (dark) "Awaiting reply" else "待回复")
+        badge.assert(hasAnyAncestor(hasTestTag("message-reply-q2")))
+        val bounds = reply.fetchSemanticsNode().touchBoundsInRoot
+        assertTrue(tag("message-copy-q2").fetchSemanticsNode().touchBoundsInRoot.right <= bounds.left)
+        val stamp = tag("message-time-q2").onChildren().filterToOne(hasText("", substring = true)).fetchSemanticsNode().boundsInRoot
+        assertTrue(bounds.right <= stamp.left + 1)
+        assertEquals(stamp.center.y, badge.fetchSemanticsNode().boundsInRoot.center.y, 1f)
+        shot("pending")
+        reply.performTouchInput { click() }
+        tag("quote-q2").assertIsDisplayed()
+        tag("composer-input").assertIsFocused()
+        draft(if (dark) "One hour" else "一小时")
+        click("cancel-reply")
+        tag("composer-input").assertTextContains(if (dark) "One hour" else "一小时")
+        assertNull(model.replyDraft("s-1"))
+        assertTrue(posts.isEmpty())
+        click("message-reply-q2")
+        click("composer-send")
+        accepted()
+        assertEquals("q2", posts.single().str("quoted_message_id"))
+        assertEquals("q1", rows.single { it.pendingAnswer }.id)
+        tag("message-reply-q2").assertDoesNotExist()
+        tag("reply-status-q2").assertTextEquals(if (dark) "Replied" else "已回复")
+        shot("answered")
+    }
+
     @Test fun cycleAndLocate() {
         open(dark = true, history = true)
         click("pending-replies")

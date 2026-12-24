@@ -125,7 +125,7 @@ function SendFailure({reason,offline,zh,retry,authorized}:{authorized:boolean;re
   </>;
 }
 
-function MessageTimestamp({value, lang, text, sending, reply}: {value?: string; sending?: boolean; lang: "zh" | "en"; text?: string; reply?:()=>void}) {
+function MessageTimestamp({value, lang, text, sending, reply, replyStatus}: {value?: string; replyStatus?: string; sending?: boolean; lang: "zh" | "en"; text?: string; reply?:()=>void}) {
   const copy = useCopyText(lang);
   const label = lang === "zh" ? "复制" : "Copy";
   const date = value && /^\d{4}-\d{2}-\d{2}T/.test(value) ? new Date(value) : null;
@@ -136,8 +136,9 @@ function MessageTimestamp({value, lang, text, sending, reply}: {value?: string; 
     {text && <button type="button" className="message-copy" aria-label={label} onClick={() => copy(text)}>
       <Copy size={11} aria-hidden/>
     </button>}
-    {reply && <button type="button" className="message-reply" aria-label={lang==="zh"?"回复":"Reply"} onClick={reply}>
-      <Reply size={16} strokeWidth={1.7} viewBox="0 0.5 24 24" aria-hidden/>
+    {reply && <button type="button" className="message-reply" aria-label={lang==="zh"?"回复":"Reply"} aria-description={replyStatus} onClick={reply}>
+      {replyStatus ? <span className="reply-status pending">{replyStatus}</span>
+        : <Reply size={16} strokeWidth={1.7} viewBox="0 0.5 24 24" aria-hidden/>}
     </button>}
     {time && <time dateTime={value} title={pending}>
       {pending && <span className="sr-only" role="status">{pending}</span>}
@@ -915,8 +916,10 @@ export function BotView({
               const ref = workspace && m.execution_route ? undefined : decisionRef(m);
               const local=localRows.get(m.message_id);
               const settled = !local && !m.interrupted && (!m.status || m.status === "sent" || m.status === "completed");
+              const canReply = settled && !!replyTarget(m);
+              const replyStatus = question && !m.card_status ? (zh?"待回复":"Awaiting reply") : undefined;
               const timestamp = <MessageTimestamp value={m.created_at} lang={lang} text={settled ? text : undefined}
-                reply={settled && replyTarget(m) ? ()=>selectReply(m) : undefined}
+                reply={canReply ? ()=>selectReply(m) : undefined} replyStatus={replyStatus}
                 sending={m.status === "queued" || local?.failed === false}/>;
               const rowKey=m.role==="user"&&m.client_message_id?"intent:"+m.client_message_id:m.message_id;
               return <Fragment key={rowKey}>{m.role==="system" ? <div className="date-rule" data-message-id={m.message_id}><span>{m.content}</span></div> : m.role === "user" ? (
@@ -944,7 +947,7 @@ export function BotView({
                   <div className="message-content">
                     <div className="message-author">
                       {memberDisplayName(bot, lang)}
-                      {question && !m.card_status && <button type="button" className="reply-status pending" onClick={()=>selectReply(m)}>{zh?"待回复":"Awaiting reply"}</button>}
+                      {replyStatus && !canReply && <span className="reply-status pending">{replyStatus}</span>}
                       {question && m.card_status==="confirmed" && <button type="button" className="reply-status" disabled={!answer}
                         onClick={()=>answer && jumpToMessage?.(answer)}>{zh?"已回复":"Replied"}</button>}
                       {m.interrupted&&<small className="stopped-turn"><Square size={10} fill="currentColor"/>{lang==="zh"?"已停止":"Stopped"}</small>}
@@ -966,7 +969,7 @@ export function BotView({
                       ? <CollaborationCard order={collaborationById.get(collaboration.id) ?? collaboration}
                           bot={state.bots.find(b => b.bot_id === collaboration.to_bot_id)}
                           lang={lang} select={selectSession} openTask={openWorker(collaboration.id,collaboration.task_id)}/>
-                      : question && !m.card_status && text
+                      : replyStatus && canReply && text
                         ? <button type="button" className="reply-question" onClick={()=>selectReply(m)}>{text}</button>
                         : markdown}
                     {m.status === "failed" && m.resource_card && markdown}

@@ -553,20 +553,16 @@ struct BotChat: View {
     }
 
     @ViewBuilder private func questionBadge(_ message: ChatMessage, in session: Conversation) -> some View {
-        if message.replyQuestion, message.awaitingReply || message.card_status == "confirmed" {
-            let waiting = message.awaitingReply
-            let answer = waiting ? nil : session.history.answers[message.id]
+        if message.awaitingReply, message.replyTarget == nil {
+            replyBadge(p, waiting: true)
+        } else if message.replyQuestion, message.card_status == "confirmed" {
+            let answer = session.history.answers[message.id]
             Button {
-                if waiting { selectReply(message, in: session) }
-                else if let answer { state.searchMessageJump = .init(sessionID: session.id, messageID: answer.id) }
+                if let answer { state.searchMessageJump = .init(sessionID: session.id, messageID: answer.id) }
             } label: {
-                Text(waiting ? p.text("待回复", "Awaiting reply") : p.text("已回复", "Replied"))
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(waiting ? SkiffTheme.danger : SkiffTheme.muted)
-                    .padding(.horizontal, 6).padding(.vertical, 2)
-                    .background(waiting ? SkiffTheme.dangerBg : SkiffTheme.surface, in: RoundedRectangle(cornerRadius: 5))
+                replyBadge(p, waiting: false)
                     .frame(minHeight: 44).contentShape(Rectangle())
-            }.padding(.vertical, -12).buttonStyle(.plain).disabled(!waiting && answer == nil)
+            }.padding(.vertical, -12).buttonStyle(.plain).disabled(answer == nil)
                 .accessibilityIdentifier("skiff-reply-status-" + message.id)
         }
     }
@@ -2642,6 +2638,14 @@ func messageTimeStyle(_ date: Date, today: Date, locale: Locale, calendar: Calen
     return calendar.isDate(date, equalTo: today, toGranularity: .year) ? style : style.year()
 }
 
+@MainActor private func replyBadge(_ p: Preferences, waiting: Bool) -> some View {
+    Text(waiting ? p.text("待回复", "Awaiting reply") : p.text("已回复", "Replied"))
+        .font(.system(size: 11, weight: .medium))
+        .foregroundStyle(waiting ? SkiffTheme.danger : SkiffTheme.muted)
+        .padding(.horizontal, 6).padding(.vertical, 2)
+        .background(waiting ? SkiffTheme.dangerBg : SkiffTheme.surface, in: RoundedRectangle(cornerRadius: 5))
+}
+
 private struct MessageTimestamp: ViewModifier {
     @EnvironmentObject private var p: Preferences
     @Environment(\.locale) private var locale
@@ -2679,7 +2683,22 @@ private struct MessageTimestamp: ViewModifier {
                 }
             }
             if message.replyTarget != nil {
-                action("reply", Self.replyIcon, p.text("回复", "Reply"), reply)
+                if message.awaitingReply {
+                    Button(action: reply) {
+                        replyBadge(p, waiting: true)
+                            .padding(.horizontal, 6)
+                            .frame(minWidth: 44, minHeight: 44)
+                            .fixedSize().contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .hoverEffect(.highlight)
+                    .help(p.text("回复", "Reply"))
+                    .accessibilityLabel(p.text("回复", "Reply"))
+                    .accessibilityValue(p.text("待回复", "Awaiting reply"))
+                    .accessibilityIdentifier("skiff-message-reply-" + message.id)
+                } else {
+                    action("reply", Self.replyIcon, p.text("回复", "Reply"), reply)
+                }
             }
         }
         .padding(.leading, paired ? -27 : -15)

@@ -3883,6 +3883,18 @@ final class PaiCoUITests: XCTestCase {
         XCTAssertTrue(next.label.contains("2"))
         let draft = app.buttons["skiff-reply-draft"]
         XCTAssertFalse(draft.exists)
+        let pending = app.buttons["skiff-message-reply-place"]
+        XCTAssertEqual(pending.label, dark ? "Reply" : "回复")
+        XCTAssertEqual(pending.value as? String, dark ? "Awaiting reply" : "待回复")
+        XCTAssertFalse(app.buttons["skiff-reply-status-place"].exists)
+        XCTAssertEqual(pending.frame.height, 44, accuracy: 0.01)
+        // A 44 pt target alone can still wrap the badge into a column.
+        XCTAssertGreaterThanOrEqual(pending.frame.width, dark ? 84 : 56)
+        XCTAssertLessThanOrEqual(app.buttons["skiff-message-copy-place"].frame.maxX, pending.frame.minX + 0.1)
+        let clock = app.staticTexts["skiff-message-time-place"]
+        XCTAssertLessThanOrEqual(pending.frame.maxX, clock.frame.minX + 0.1)
+        XCTAssertEqual(pending.frame.midY, clock.frame.midY, accuracy: 1)
+        screenshot("pending-" + style)
         for id in sendTo.map({ [$0] }) ?? ["mine", "pai"] {
             let reply = app.buttons["skiff-message-reply-" + id]
             let copy = app.buttons["skiff-message-copy-" + id]
@@ -3925,11 +3937,14 @@ final class PaiCoUITests: XCTestCase {
         XCTAssertTrue(draft.label.contains(target))
         XCTAssertEqual(editor.value as? String, "Art")
         next.tap()
-        replyDestination(app.buttons["skiff-reply-status-place"], above: next, capture: "draft-" + style)
+        replyDestination(pending, above: next, capture: "draft-" + style)
         app.buttons["skiff-reply-clear"].tap()
         XCTAssertFalse(draft.exists)
         XCTAssertEqual(editor.value as? String, "Art")
-        app.buttons["skiff-message-reply-place"].tap()
+        pending.tap()
+        XCTAssertTrue(draft.label.contains(target))
+        XCTAssertEqual(editor.value as? String, "Art")
+        XCTAssertTrue(next.label.contains("2"))
         app.buttons["skiff-send-message"].tap()
         let quote = app.buttons["skiff-quote-place"]
         XCTAssertTrue(quote.waitForExistence(timeout: 6))

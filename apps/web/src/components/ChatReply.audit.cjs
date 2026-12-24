@@ -29,6 +29,7 @@ const first = row("first","assistant",t("想去哪个展馆？","Which gallery?"
 const second = row("second","assistant",t("几点出发？","When shall we leave?"),{reply_kind:"question",
   question_card:{kind:"worker-decision",task_id:"event",activity_id:"second",worker_decision:{
     worker_id:"worker",question_id:"time",kind:"decision",title:"Hidden",summary:t("几点出发？","When shall we leave?"),options:[]}}});
+if (action==="question" && !zh) second.content="When should we leave if we want enough time to see both exhibitions, stop for lunch and catch the last train home?";
 const messages = [mine,pai,first,second];
 const draft = action==="retry"?t("十点见。","Let's meet at ten."):t("先看东馆。","East Gallery first.");
 if (action==="long") pai.content+=t("本月每周一至周五，从上午九点开放到下午五点。","Open Monday through Friday, from nine in the morning until five.").repeat(3);
@@ -127,13 +128,36 @@ async function verify(page,shot) {
     const time=await msg(source.id).locator(".message-time time").boundingBox();
     assert.ok(r.x+r.width<=time.x+0.5, "Time must follow reply outside the hit area");
     const edge=await msg(source.id).locator(source.role==="user"?".user-bubble":".message-content").boundingBox();
-    const [copyIcon,replyIcon]=await Promise.all([copy.locator("svg").boundingBox(),reply.locator("svg").boundingBox()]);
+    const copyIcon=await copy.locator("svg").boundingBox();
     assert.ok(Math.abs(source.role==="user"?edge.x+edge.width-time.x-time.width:copyIcon.x+copyIcon.width/2-edge.x-12)<1);
-    const distance=replyIcon.x+replyIcon.width/2-copyIcon.x-copyIcon.width/2;
-    assert.ok(distance>=27 && distance<=31);
-    assert.ok(heights.length===2 && heights.every(h=>h>=8 && h<=10.5), "Keep ink close to the 11px clock digits");
+    if(source.reply_kind==="question") {
+      const badge=await reply.locator(".reply-status.pending").boundingBox();
+      assert.equal(heights.length,1);
+      assert.ok(badge.x>=r.x && badge.x+badge.width<=r.x+r.width);
+      assert.ok(Math.abs(badge.y+badge.height/2-time.y-time.height/2)<1);
+    } else {
+      const replyIcon=await reply.locator("svg").boundingBox();
+      const distance=replyIcon.x+replyIcon.width/2-copyIcon.x-copyIcon.width/2;
+      assert.ok(distance>=27 && distance<=31);
+      assert.equal(heights.length,2);
+    }
+    assert.ok(heights.every(h=>h>=8 && h<=10.5), "Keep ink close to the 11px clock digits");
     assert.ok([l,r].every(b=>Math.abs(b.y+b.height/2-time.y-time.height/2)<1));
     if (!desktop && width<768) assert.ok([l.width,l.height,r.width,r.height].every(v=>v>=44));
+    if (action==="question" && width>=768) {
+      await reply.hover();
+      await page.waitForFunction(el=>getComputedStyle(el,"::after").opacity==="1",await reply.elementHandle());
+      await page.mouse.move(0,0);
+      await copy.press("Tab");
+      assert.ok(await reply.evaluate(el=>el.matches(":focus-visible")));
+      await shot("focus");
+      await reply.press("Enter");
+      await quote.filter({hasText:source.content}).waitFor();
+      await cancel.click();
+      assert.equal(await quote.count(),0);
+      assert.equal(await input.inputValue(),draft);
+      assert.deepEqual(calls,[]);
+    }
     if (action==="mine") {
       await copy.press("Tab");
       assert.ok(await reply.evaluate(el=>el===document.activeElement));
@@ -145,6 +169,7 @@ async function verify(page,shot) {
     }
     if (action==="mine") await reply.press("Enter");
     else await reply.click();
+    assert.ok(await input.evaluate(el=>el===document.activeElement));
     await quote.filter({hasText:source.content}).waitFor();
     assert.equal(await quote.locator("strong").innerText(),source.role==="assistant"?"Mia":t("我","Me"));
     assert.equal(await input.inputValue(),draft);
@@ -161,11 +186,14 @@ async function verify(page,shot) {
     return;
   }
   await count(2);
+  if (action==="question") await shot("pending");
   const mark=await pill.locator("i").boundingBox(),box=await pill.boundingBox();
   assert.ok(mark.x>box.x && Math.abs(mark.y+mark.height/2-box.y-box.height/2)<1,"Pending indicator outside pill");
   assert.equal(await quote.count(),0);
   assert.equal(await loc("#message-first .question-card,#message-second .question-card").count(),0);
-  assert.equal(await loc(".message-author .reply-status").count(),2);
+  assert.equal(await loc(".message-author .reply-status,.message-reply:has(.pending) svg").count(),0);
+  for(const id of ["first","second"])
+    assert.equal(await msg(id).locator(".message-time .message-reply .pending").innerText(),t("待回复","Awaiting reply"));
   assert.equal(await loc(".topbar .reply-bookmark,.workspace-titlebar .reply-bookmark").count(),0);
   if (action==="cycle") {
     assert.ok((await msg("first").boundingBox()).y<0);
@@ -324,7 +352,8 @@ async function verify(page,shot) {
       await highlight(source.id);
       if (source.reply_kind==="question") {
         assert.equal(await msg(source.id).locator(".reply-question").count(),0);
-        await msg(source.id).locator(".reply-status").click();
+        assert.equal(await msg(source.id).locator(".message-reply").count(),0);
+        await msg(source.id).locator(".message-author .reply-status").filter({hasText:t("已回复","Replied")}).click();
         await highlight("sent");
       }
     }

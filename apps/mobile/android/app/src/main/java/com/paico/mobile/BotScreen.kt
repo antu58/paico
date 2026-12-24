@@ -835,7 +835,7 @@ private fun Chat(
                                             Text(model.memberName(member), Modifier.weight(1f, fill = false),
                                                 maxLines = 1, overflow = TextOverflow.Ellipsis,
                                                 style = MaterialTheme.typography.labelMedium, color = linear.muted)
-                                            if (message.isQuestion) ReplyBadge(model, message, answers[message.id])
+                                            if (message.isQuestion && message.replyTarget == null) ReplyBadge(model, message, answers[message.id])
                                         }
                                         message.task_card?.let { card ->
                                             HandoffRow(model, card, conversation.id) { id ->
@@ -857,7 +857,7 @@ private fun Chat(
                                         message.quote?.let { QuoteLink(model, it, session = conversation) }
                                         if (message.id == waiting?.id) ChatThinkingLabel(model.t("正在思考", "Thinking"))
                                         else if (message.id == live?.id && slot != null) LiveReply(slot)
-                                        else if (message.pendingAnswer && text != null) {
+                                        else if (message.pendingAnswer && message.replyTarget != null && text != null) {
                                             Box(Modifier.clickable(role = Role.Button, onClickLabel = model.t("回复", "Reply")) {
                                                 model.setReply(conversation.id, message)
                                             }.heightIn(min = 48.dp), contentAlignment = Alignment.CenterStart) { SharedMarkdown(text) }
@@ -950,7 +950,8 @@ private fun ReplyBadge(model: AppModel, message: Message, answer: String?) {
         Modifier.testTag("reply-status-${message.id}").then(action)
             .background(if (pending) linear.dangerSurface else linear.composerControlBg, RoundedCornerShape(5.dp))
             .padding(horizontal = 6.dp, vertical = 2.dp),
-        color = if (pending) linear.danger else linear.secondary, style = MaterialTheme.typography.labelSmall)
+        color = if (!pending) linear.secondary else if (linear.dark) linear.danger else linear.dangerStrong,
+        style = MaterialTheme.typography.labelSmall)
 }
 
 @Composable
@@ -1060,7 +1061,10 @@ private fun MessageTimestamp(model: AppModel, id: String, value: String, copyTex
         if (copyText != null) MessageAction("message-copy-$id", model.t("复制", "Copy"), R.drawable.ic_copy, if (paired) 15.dp else 0.dp) {
             model.copyText(copyText)
         }
-        if (canReply) MessageAction("message-reply-$id", model.t("回复", "Reply"), R.drawable.ic_message_reply, if (paired) (-3).dp else 0.dp) {
+        if (canReply) MessageAction("message-reply-$id", model.t("回复", "Reply"), R.drawable.ic_message_reply,
+            if (paired) (-3).dp else 0.dp, badge = if (message.pendingAnswer) {
+                { ReplyBadge(model, message, null) }
+            } else null) {
             model.setReply(model.selection.conversation, message)
         }
         if (time != null) Text(time, Modifier.weight(1f, fill = false), color = linear.weak, maxLines = 1,
@@ -1069,10 +1073,16 @@ private fun MessageTimestamp(model: AppModel, id: String, value: String, copyTex
 }
 
 @Composable
-private fun MessageAction(tag: String, label: String, icon: Int, inset: Dp, action: () -> Unit) {
+private fun MessageAction(tag: String, label: String, icon: Int, inset: Dp,
+                          badge: (@Composable () -> Unit)? = null, action: () -> Unit) {
     TooltipBox(positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
         tooltip = { PlainTooltip { Text(label) } }, state = rememberTooltipState()) {
-        IconButton(action, Modifier.size(48.dp).testTag(tag)) {
+        if (badge != null) {
+            Box(Modifier.testTag(tag).clip(RoundedCornerShape(6.dp))
+                .clickable(role = Role.Button, onClickLabel = label, onClick = action)
+                .sizeIn(minWidth = 48.dp, minHeight = 48.dp).padding(horizontal = 6.dp),
+                contentAlignment = Alignment.Center) { badge() }
+        } else IconButton(action, Modifier.size(48.dp).testTag(tag)) {
             val size = if (icon == R.drawable.ic_copy) 10.5.dp else 12.dp
             Icon(painterResource(icon), label, Modifier.size(size).offset(x = inset), tint = linear.weak)
         }

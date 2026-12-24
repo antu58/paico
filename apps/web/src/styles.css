@@ -1238,6 +1238,9 @@ code {
 .reply-question { display:block; min-height:1.62em; text-align:left; padding:0; line-height:1.62; font-size:15px; white-space:pre-wrap; overflow-wrap:anywhere; }
 .reply-status { font-size:11px; font-weight:500; border-radius:5px; padding:2px 6px; color:var(--muted); background:var(--surface); }
 .reply-status.pending { color:var(--danger); background:color-mix(in srgb,var(--status-attention) 11%,var(--bg)); }
+.message-time:has(.reply-status) { position:relative; }
+.message-reply:has(.reply-status) { position:static; width:auto; padding-inline:3px; }
+.message-reply:has(.reply-status)::after { left:calc(100% + 6px); bottom:auto; }
 .reply-bookmark i { width:6px; height:6px; background:var(--status-attention); border-radius:50%; }
 .composer-quote, .quote-link, .quote-cancel { display:flex; align-items:center; min-width:0; }
 .composer-quote { background:var(--surface); border-radius:9px; margin-bottom:6px; padding-left:9px; }
@@ -1254,8 +1257,9 @@ code {
   .message-content .message-copy:has(+ .message-reply) { margin-left:-24px; }
   .message-copy:has(+ .message-reply) svg { translate:14px 0; }
   .quote-cancel, button.quote-link, .reply-question { min-width:44px; min-height:44px; }
-  .reply-status { position:relative; }
-  .reply-status::after { position:absolute; content:""; inset:-12px 0; }
+  .message-reply:has(.reply-status) { min-width:44px; padding-inline:6px; }
+  button.reply-status { position:relative; }
+  button.reply-status::after { position:absolute; content:""; inset:-12px 0; }
 }
 .message-content {
   flex: 1;
