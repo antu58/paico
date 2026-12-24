@@ -71,6 +71,8 @@ Codex 忽略用户配置与规则，使用只读沙箱、禁审批和禁搜索�
 
 程序位于当前节点的 `state_dir/cli-toolbox/`；桌面按网关、账号隔离，不读取旧的跨账号共享安装，原用户须重新启用。桌面登录目录为同级 `cli-home/`。独立 Server 的 Pi Agent、OpenCode、Qwen Code、Kimi Code CLI 也使用该私有目录，其余工具沿用运行用户环境。Codex、Pi Agent 和 OpenCode 从对应仓库的 GitHub 最新正式 Release 精确匹配平台资产，按资产 ID 下载并校验 SHA-256。Agy 按官方平台清单核对版本、文件名与 SHA-512。Claude Code、Gemini CLI、Qwen Code 和 Kimi Code CLI 读取官方 npm `latest`；Claude Code 取同版本平台包。校验 npm SHA-512 integrity 后由私有 Node 24（官方 24.x 最新版，SHA-256）离线安装，禁用包脚本。版本自检通过才切换 `current`，保留回退版本和运行中的版本。安装、更新和卸载按工具跨进程互斥。重试只清理可确认归属的暂存包、仅含对应下载文件的旧版暂存目录及格式有效的临时指针，保留不明内容和无标记的旧版本。无法识别当前或回退版本时，跳过旧版本清理。卸载不清除官方登录目录。登录使用设备终端；Gemini 根据所选认证方式检查本地 OAuth 凭据或环境密钥，不发起计费请求。
 
+Windows 上 Codex 直接执行官方归档的 `bin/codex.exe`，Pi Agent 执行 ZIP 根目录的 `pi.exe`。脚本型工具通过私有 Node 24 直接启动入口，不经系统 npm 或命令行脚本。安装失败时 `progress.error`、复检失败时 `reason` 仅传固定诊断码，区分无法启动、权限、缺文件、异常退出、超时和版本错误，不包含原始输出或路径。单测 `TestManagedCLIWindows` 用原生替身验证八个工具入口、含空格路径、私有 PATH、彩色输出和对话选项。
+
 离线回归：`go test -race -count=1 ./node-runner -run '^Test(ManagedCLI|HostRestrictedChat|HostChatCapabilities)'`。覆盖伪造来源、预发布、摘要篡改、旧包、同版重试、失败回退及 Pi 参数移除。实装核验用独立空 HOME 和 `state_dir`，逐项比对 `probe` 的 `version`、`latest_version` 与官方元数据，未登录应为 `needs_login`。
 
 受限对话实测：在 macOS 或 Linux 将上述四款对话 CLI 和 Agy 安装到同一个独立测试 `state_dir`，确保 PATH 中是 Node 24。运行 `PAICO_TEST_CHAT_STATE=/绝对路径/测试目录 go test -race -count=1 -v ./node-runner -run '^TestHostChatInstalled$'`。只用新建的隔离工具箱，不用日常账号。测试调用实际适配器和本地回环模型，分别验证正常文本、伪造原生工具调用、文件未被读取或写入、命令未执行，以及 Agy 不获对话资格。

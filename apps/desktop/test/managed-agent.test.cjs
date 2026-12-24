@@ -40,6 +40,6 @@ test("retired default Agent files are removed without touching external profiles
 });
 
 test("desktop runner scopes provider credentials without changing OS home", () => {
-  const ambient = { PATH:"/bin",HOME:"system", HTTPS_PROXY:"http://proxy:8080", OPENAI_API_KEY:"external",ANTHROPIC_API_KEY:"external",GEMINI_API_KEY:"external",GOOGLE_API_KEY:"external",CODEX_HOME:"external",CLAUDE_CONFIG_DIR:"external",SKIFF_DEFAULT_PI_API_KEY:"retired",SKIFF_LLM_TOKEN:"stale",SKIFF_TOKEN:"previous-user" };
+  const ambient = { PATH:"/bin",HOME:"system", HTTPS_PROXY:"http://proxy:8080", OPENAI_API_KEY:"external",ANTHROPIC_API_KEY:"external",GEMINI_API_KEY:"external",GOOGLE_API_KEY:"external",CodeX_Home:"external",CLAUDE_CONFIG_DIR:"external",Paico_Managed_Home:"external",SKIFF_DEFAULT_PI_API_KEY:"retired",SKIFF_LLM_TOKEN:"stale",SKIFF_TOKEN:"previous-user" };
   assert.deepEqual(runnerEnvironment(ambient,"managed"), { PATH:"/bin", HOME:"system", HTTPS_PROXY:"http://proxy:8080", PAICO_MANAGED_HOME:"managed",CODEX_HOME:join("managed",".codex"),CLAUDE_CONFIG_DIR:join("managed",".claude") });
 });

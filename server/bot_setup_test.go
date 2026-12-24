@@ -85,16 +85,29 @@ func TestPaiBootstrapAndCleanup(t *testing.T) {
 			t.Fatal(v)
 		}
 	}
+	if call("GET", "/workspace", "workspaceSnapshot", "", 200)["show_onboarding_guide"] != true {
+		t.Fatal("first ready computer suppressed Pai tutorial")
+	}
 	first := call("POST", "/bots/first", "createFirstPai", `{"name":"Ella","host_node_id":"desk"}`, 201)["bot"].(map[string]any)["id"].(string)
+	if !exists(ctx, a.db, "SELECT FROM users WHERE id=$1 AND onboarding_complete", p.UserID) {
+		t.Fatal("missing completion watermark")
+	}
+	// Simulate an account created before successful setup persisted the flag.
+	exec(ctx, a.db, "UPDATE users SET onboarding_complete=false WHERE id=$1", p.UserID)
+	if call("GET", "/workspace", "workspaceSnapshot", "", 200)["show_onboarding_guide"] != false {
+		t.Fatal("first Pai did not complete tutorial")
+	}
 	remove := func(bot string) {
 		call("DELETE", "/bots/"+bot, "delete_bots", "", 204)
 		page := call("GET", "/workspace", "workspaceSnapshot", "", 200)
-		if len(page["bots"].([]any)) != 0 || page["onboarding"].(map[string]any)["stage"] != "complete" || exists(ctx, a.db, "SELECT FROM bot_sessions WHERE user_id=$1 AND bot_id=$2", p.UserID, bot) {
+		if page["show_onboarding_guide"] != false || len(page["bots"].([]any)) != 0 || page["onboarding"].(map[string]any)["stage"] != "complete" || exists(ctx, a.db, "SELECT FROM bot_sessions WHERE user_id=$1 AND bot_id=$2", p.UserID, bot) {
 			t.Fatal("zero-Pai workspace")
 		}
 	}
 	remove(first)
 	queueEventually(t, func() bool { return !exists(ctx, a.db, "SELECT FROM host_bot_cleanup WHERE user_id=$1", p.UserID) })
+	// Exercise async creation independently as a new account.
+	exec(ctx, a.db, "UPDATE users SET onboarding_complete=false WHERE id=$1", p.UserID)
 	const body = `{"name":"Translator","host_node_id":"desk","purpose":"Translate","idempotency_key":"once"}`
 	call("POST", "/bots", "create_bots", strings.Replace(body, "Translate\"", " \"", 1), 400)
 	result := call("POST", "/bots", "create_bots", body, 201)
@@ -109,8 +122,14 @@ func TestPaiBootstrapAndCleanup(t *testing.T) {
 	queueEventually(t, func() bool {
 		return exists(ctx, a.db, "SELECT FROM bots WHERE id=$1 AND setup_status='failed' AND setup_error<>''", bot)
 	})
+	if call("GET", "/workspace", "workspaceSnapshot", "", 200)["show_onboarding_guide"] != true {
+		t.Fatal("failed setup completed tutorial")
+	}
 	call("POST", "/bots/"+bot+"/retry-setup", "retryBotSetup", "{}", 202)
 	queueEventually(t, func() bool { return exists(ctx, a.db, "SELECT FROM bots WHERE id=$1 AND setup_status='ready'", bot) })
+	if !exists(ctx, a.db, "SELECT FROM users WHERE id=$1 AND onboarding_complete", p.UserID) {
+		t.Fatal("successful retry did not complete tutorial")
+	}
 	call("POST", "/bots/"+bot+"/retry-setup", "retryBotSetup", "{}", 409)
 	if !exists(ctx, a.db, "SELECT FROM bot_skills b JOIN skills s ON (s.user_id,s.id)=(b.user_id,b.skill_id) WHERE b.bot_id=$1 AND s.recommended_skill_id=$2", bot, recommended) {
 		t.Fatal("recommended skill not installed and attached")

@@ -148,7 +148,7 @@ esac
 	}
 	version.Store(2)
 	mismatch.Store(true)
-	if err := b.install(ctx, "codex", "update", report); err != errSelfTest {
+	if err := b.install(ctx, "codex", "update", report); !errors.Is(err, errSelfTest) || err.Error() != "self_test_mismatch" {
 		t.Fatal("accepted wrong executable version", err)
 	}
 	mismatch.Store(false)

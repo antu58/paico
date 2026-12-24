@@ -1,7 +1,7 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { createHash } = require("node:crypto");
-const { existsSync, mkdirSync, writeFileSync } = require("node:fs");
+const { existsSync, lstatSync, mkdirSync, writeFileSync } = require("node:fs");
 const { join } = require("node:path");
 const { resolveDesktopTestUserData } = require("./auth-session-harness.cjs");
 const { runnerProfile } = require("../dist/runner-profile.js");
@@ -18,6 +18,8 @@ test("same account ID at two gateways cannot claim another host or setup hint", 
   claimSetupHint(join(userData,"desktop-settings.json"),"one",node,user);
   const other = runnerProfile(userData,"two",user);
   assert.notEqual(other.node_id,node);
+  for (const name of [".codex", ".claude"])
+    assert.ok(lstatSync(join(other.home, name)).isDirectory());
   assert.equal(claimSetupHint(other.path,"two",other.node_id,user),true);
   assert.ok(existsSync(old));
   const home = runnerProfile(userData,"one",user);

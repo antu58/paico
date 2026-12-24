@@ -67,6 +67,8 @@ open "apps/desktop/dist-app/派派协作.app"
 npm --prefix apps/desktop run package:win
 ```
 
+打包从官方 ICO 原图生成小尺寸 32 位位图和 256px PNG，把浅色图标写入主程序并逐帧回读。窗口使用随系统切换的 ICO，托盘使用专用彩色图标，左上角品牌使用本地 Web 的浅深 SVG。打包后可用 `node --test apps/desktop/test/{app-icon,package-win,runner-profile}.test.cjs` 复核生成逻辑与账号隔离。
+
 默认生成 `apps/desktop/release/PaiCo-<version>-Windows-x64.zip`，可用 `PAICO_RELEASE_DIR` 和 `PAICO_PACKAGE_VERSION` 指定输出目录和文件名中的版本。完整解压后运行 `PaiCo/PaiCo.exe`。此包未做发布者签名，Windows 可能显示 SmartScreen 提示。
 
 应用隔离、分发和设备权限见[客户端契约](../../docs/okf/services/多端客户端形态.md)与[设备执行器](../../docs/okf/services/设备节点与Agent执行器.md)。

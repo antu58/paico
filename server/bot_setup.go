@@ -140,6 +140,7 @@ func (a *app) runSetup(p actor, h *hostSnapshot, bot, attempt, name, purpose str
 		exec(ctx, t, `INSERT INTO bot_mcp_servers SELECT user_id,$2,id FROM mcp_servers WHERE user_id=$1 AND id=ANY($3) AND enabled`, p.UserID, bot, pq.Array(output.MCP))
 		summary := localized(userLanguage(ctx, t, p.UserID), output.DescriptionZH, output.DescriptionEN)
 		exec(ctx, t, `UPDATE bots SET setup_status='ready',persona=$3,summary=$4,description_zh=$5,description_en=$6,profile_seq=profile_seq+1 WHERE user_id=$1 AND id=$2`, p.UserID, bot, output.Soul, summary, output.DescriptionZH, output.DescriptionEN)
+		finishPaiOnboarding(ctx, t, p.UserID)
 	})
 	failure = ""
 	a.syncHost(ctx, h.conn)

@@ -97,6 +97,7 @@ func (a *app) insertBot(ctx context.Context, t *sql.Tx, p actor, key string, i i
 	avatar := a.memberAvatar(ctx, t, p.UserID, requestedAvatar)
 	asset := a.paiAvatarAsset(avatar, false)
 	exec(ctx, t, `INSERT INTO bots(user_id,id,name,persona,role_type,avatar,avatar_file_id,avatar_filename,summary,host_node_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, p.UserID, key, name, persona, roleType, asset.ID, asset.FileID, asset.Filename, summary, node)
+	finishPaiOnboarding(ctx, t, p.UserID)
 	a.mountRecommended(ctx, t, p.UserID, key, roleType, name+" "+persona)
 }
 
@@ -129,6 +130,12 @@ func (a *app) update(w http.ResponseWriter, r *http.Request, t string) {
 	row := one(ctx, a.db, q, args...)
 	jsonOut(w, 200, row)
 }
+
+// The bot event in this transaction also invalidates the workspace guide.
+func finishPaiOnboarding(ctx context.Context, t *sql.Tx, user string) {
+	exec(ctx, t, "UPDATE users SET onboarding_complete=true WHERE id=$1 AND NOT onboarding_complete", user)
+}
+
 func (a *app) deleteBotRows(ctx context.Context, t *sql.Tx, user, bot string) {
 	var removed []scheduleCandidate
 	must(json.Unmarshal(many(ctx, t, `SELECT user_id,id FROM scheduled_tasks WHERE user_id=$1 AND executor_bot_id=$2`, user, bot), &removed))
@@ -138,7 +145,9 @@ func (a *app) deleteBotRows(ctx context.Context, t *sql.Tx, user, bot string) {
 	exec(ctx, t, `DELETE FROM scheduled_tasks WHERE user_id=$1 AND executor_bot_id=$2`, user, bot)
 	exec(ctx, t, "DELETE FROM workers WHERE user_id=$1 AND bot_id=$2", user, bot)
 	exec(ctx, t, "INSERT INTO host_bot_cleanup SELECT user_id,host_node_id,id FROM bots WHERE user_id=$1 AND id=$2", user, bot)
-	exec(ctx, t, "UPDATE users SET onboarding_complete=true WHERE id=$1 AND NOT onboarding_complete", user)
+	// Preserve history when deleting a pre-watermark Pai, not a failed setup.
+	exec(ctx, t, `UPDATE users SET onboarding_complete=true WHERE id=$1 AND NOT onboarding_complete
+		AND EXISTS (SELECT FROM bots WHERE user_id=$1 AND id=$2 AND setup_status='ready')`, user, bot)
 	changed(ctx, t, "DELETE FROM bots WHERE user_id=$1 AND id=$2", user, bot)
 }
 

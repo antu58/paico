@@ -93,6 +93,10 @@ it("managed CLI advances from install to sign-in to toggle, reports progress and
    expect(row().textContent).toContain("Enabling 32%");await click("Cancel");expect(manage).toHaveBeenLastCalledWith("node-mac","codex","cancel");
    await draw({status:"needs_login"});
    expect(row().textContent).toContain("Sign in");expect(row().querySelector('[role="switch"]')).toBeNull();
+   await draw({status:"unavailable",reason:"self_test_timeout"});
+   expect(row().textContent).toContain("Version check timed out");
+   await draw({status:"unavailable",progress:{action:"install",error:"self_test_mismatch"}});
+   expect(row().textContent).toContain("Tool version doesn’t match the package");
    await draw({status:"unavailable",reason:"self_test"});await more();
    expect(document.querySelector(".agent-menu")?.textContent).toContain("Reinstall");await more();
    await draw({status:"update_required",version:"0.1.2",latest_version:"0.179.0"});

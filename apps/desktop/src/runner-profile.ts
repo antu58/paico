@@ -58,5 +58,9 @@ export function runnerProfile(data:string, server:string, user:string) {
   }
   if (typeof node!=="string" || !/^[A-Za-z0-9_-]{1,64}$/.test(node) || node==="cloud" || node.startsWith("browser-")) throw Error("Invalid desktop node");
   directory(states,user);
-  return {root,state,path,user,node_id:node,home:directory(state,"cli-home")};
+  const home = directory(state,"cli-home");
+  // Explicit CODEX_HOME must exist before even the first login status check.
+  directory(home, ".codex");
+  directory(home, ".claude");
+  return {root,state,path,user,node_id:node,home};
 }

@@ -73,9 +73,27 @@ func (a *app) workspaceSnapshot(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func (a *app) dismissOnboarding(w http.ResponseWriter, r *http.Request) {
+	ctx, p := r.Context(), who(r)
+	i := readInputLimit(w, r, 256)
+	require(len(i) == 1 && i.yes("dismissed"), 400, "expected dismissed: true")
+	tx(ctx, a.db, func(t *sql.Tx) {
+		userLock(ctx, t, p.UserID)
+		require(a.owner(ctx, t, p), 403, "user access denied")
+		exec(ctx, t, `WITH dismissed AS (
+			UPDATE users SET onboarding_complete=true WHERE id=$1 AND NOT onboarding_complete RETURNING id
+		) INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload)
+			SELECT 'profile.updated',id,'profile',id,'{"operation":"update"}' FROM dismissed`, p.UserID)
+	})
+	jsonOut(w, http.StatusOK, map[string]bool{"show_onboarding_guide": false})
+}
+
 // Full and partial snapshots share their projections. Missing delta fields
 // are untouched; an explicitly returned empty list is authoritative.
 func (a *app) readWorkspaceDomains(ctx context.Context, t *sql.Tx, p actor, selection workspaceSelection, snapshot map[string]any) {
+	// Older accounts may have a ready Pai but no completion watermark.
+	snapshot["show_onboarding_guide"] = exists(ctx, t, `SELECT FROM users WHERE id=$1
+		AND NOT onboarding_complete AND NOT EXISTS (SELECT FROM bots WHERE user_id=$1 AND setup_status='ready')`, p.UserID)
 	if selection.domains["profile"] {
 		snapshot["profile"] = readUserProfile(ctx, t, p.UserID).profile
 	}

@@ -73,9 +73,14 @@ const webRoot = app.isPackaged
   : resolve(__dirname, "../../web/dist");
 const iconAssets = resolve(__dirname, "../assets");
 let appIcon: AppIconManager;
-const currentIconPath = () => appIconPath(iconAssets, appIcon.getTheme());
+function loadIcon(path: string) {
+  const icon = nativeImage.createFromPath(path);
+  if (icon.isEmpty()) throw Error("Invalid desktop icon: " + path);
+  return icon;
+}
+const currentIcon = () => loadIcon(appIconPath(iconAssets, appIcon.getTheme()));
 function createTrayIcon(theme: TitleBarTheme) {
-  const icon = nativeImage.createFromPath(trayIconPath(iconAssets, theme));
+  const icon = loadIcon(trayIconPath(iconAssets, theme));
   if (process.platform === "darwin") icon.setTemplateImage(true);
   if (process.platform !== "linux") return icon;
   const trayImage = nativeImage.createEmpty();
@@ -573,7 +578,7 @@ function installIpc() {
         ? screen.getDisplayMatching(window.getBounds()).workAreaSize
         : screen.getPrimaryDisplay().workAreaSize;
     const popup = new BrowserWindow({
-      icon: currentIconPath(),
+      icon: currentIcon(),
       backgroundColor: windowBackgroundColor(nativeTheme.shouldUseDarkColors),
       width: Math.min(620, workArea.width),
       height: Math.min(760, workArea.height),
@@ -789,7 +794,7 @@ async function createWindow() {
   rendererThemePreference = undefined;
   rendererTitleBarTheme = undefined;
   window = new BrowserWindow({
-    icon: currentIconPath(),
+    icon: currentIcon(),
     width: Math.min(1440, workArea.width),
     height: Math.min(920, workArea.height),
     minWidth: Math.min(780, workArea.width),
@@ -973,8 +978,7 @@ if (!primaryInstance) {
       }
       appIcon = new AppIconManager(theme => {
         const iconPath = appIconPath(iconAssets, theme);
-        const icon = nativeImage.createFromPath(iconPath);
-        if (icon.isEmpty()) throw Error("App icon resource is missing");
+        const icon = loadIcon(iconPath);
         app.dock?.setIcon(icon);
         if (process.platform !== "darwin") {
           for (const item of BrowserWindow.getAllWindows()) item.setIcon(icon);

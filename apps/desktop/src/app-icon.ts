@@ -8,6 +8,7 @@ export function appIconPath(assets: string, theme: TitleBarTheme, platform = pro
 }
 
 export function trayIconPath(assets: string, theme: TitleBarTheme, platform = process.platform) {
+  if (platform === "win32") return join(assets, "tray-color.ico");
   return platform === "darwin" ? join(assets, "trayTemplate.png") : appIconPath(assets, theme, platform);
 }
 

@@ -75,21 +75,29 @@ func older(a, b string) bool {
 }
 
 func managedEngine(name, dir string) engine {
+	return managedEngineFor(name, dir, runtime.GOOS, runtime.GOARCH)
+}
+
+func managedEngineFor(name, dir, platform, arch string) engine {
 	if p := managedTools[name]; p.script != "" {
-		return engine{managed: name, Executable: nodeBinary(dir), script: filepath.Join(dir, "node_modules", p.pkg, p.script)}
+		return engine{managed: name, Executable: nodeBinary(dir, platform), script: filepath.Join(dir, "node_modules", p.pkg, p.script)}
 	}
 	exe := name
 	if name == "pi-agent" {
-		dir, exe = filepath.Join(dir, "pi"), "pi"
+		exe = "pi"
+		// The Windows ZIP is flat; the Unix tarballs include a pi/ root.
+		if platform != "windows" {
+			dir = filepath.Join(dir, "pi")
+		}
 	}
-	if runtime.GOOS == "windows" {
+	if platform == "windows" {
 		exe += ".exe"
 	}
 	switch name {
 	case "codex":
 		dir = filepath.Join(dir, "bin")
 	case "claude":
-		osName, arch := target()
+		osName, arch := packageTarget(platform, arch)
 		dir = filepath.Join(dir, "node_modules", "@anthropic-ai", "claude-code-"+osName+"-"+arch)
 	}
 	return engine{managed: name, Executable: filepath.Join(dir, exe)}
@@ -419,8 +427,10 @@ func (b *toolbox) install(ctx context.Context, name, action string, progress dow
 			return err
 		}
 	}
-	if managedVersion(ctx, e) != d.version {
-		return errSelfTest
+	if actual, err := checkManagedVersion(ctx, e); err != nil {
+		return err
+	} else if actual != d.version {
+		return checkFailure("self_test_mismatch")
 	}
 	version := "v-" + strings.TrimPrefix(filepath.Base(stage), "staging-")
 	b.mu.Lock()
@@ -459,7 +469,12 @@ func managedCommand(ctx context.Context, e engine, args ...string) (string, erro
 }
 
 func managedInput(ctx context.Context, e engine, input string, args ...string) (string, error) {
-	ctx, cancel := context.WithTimeout(ctx, 6*time.Second)
+	timeout := 6 * time.Second
+	// The first launch on Windows includes scanning newly unpacked binaries.
+	if runtime.GOOS == "windows" && len(args) > 0 && (args[0] == "--version" || args[0] == "--help" || args[0] == "exec" || args[0] == "features") {
+		timeout = 30 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, e.Executable, e.commandArgs(args)...)
 	if input != "" {
@@ -469,26 +484,61 @@ func managedInput(ctx context.Context, e engine, input string, args ...string) (
 	cmd.Dir = progressFirst(e.home, managedHome())
 	cmd.WaitDelay = 200 * time.Millisecond
 	configureProcess(cmd)
-	var out boundedProbeOutput
+	var out, warnings boundedProbeOutput
 	cmd.Stdout = &out
 	cmd.Stderr = &out
+	version := len(args) == 1 && args[0] == "--version"
+	if version {
+		// Do not mistake paths or dependency versions in stderr for the CLI.
+		cmd.Stderr = &warnings
+	}
 	err := cmd.Run()
-	if out.truncated || ctx.Err() != nil {
+	if ctx.Err() != nil {
+		return "", ctx.Err()
+	}
+	if out.truncated || warnings.truncated {
 		return "", errSelfTest
 	}
-	return strings.TrimSpace(out.buf.String()), err
+	if version && out.buf.Len() == 0 {
+		out = warnings
+	}
+	return strings.TrimSpace(ansiControl.ReplaceAllString(out.buf.String(), "")), err
 }
 
 func managedVersion(ctx context.Context, e engine) string {
-	output, err := managedCommand(ctx, e, "--version")
-	if err != nil {
-		return ""
-	}
-	version := probeVersion.FindString(strings.TrimPrefix(output, "opencode v"))
-	if !stableVersion.MatchString(version) {
-		return ""
-	}
+	version, _ := checkManagedVersion(ctx, e)
 	return version
+}
+
+type checkFailure string
+
+func (c checkFailure) Error() string { return string(c) }
+func (c checkFailure) Unwrap() error { return errSelfTest }
+
+// Only fixed codes leave the runner; command errors may include private paths.
+func checkManagedVersion(ctx context.Context, e engine) (string, error) {
+	output, err := managedCommand(ctx, e, "--version")
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return "", checkFailure("self_test_timeout")
+	case errors.Is(err, os.ErrPermission):
+		return "", checkFailure("self_test_denied")
+	case errors.Is(err, os.ErrNotExist):
+		return "", checkFailure("self_test_missing")
+	case errors.Is(err, errSelfTest):
+		return "", checkFailure("self_test_output")
+	case err != nil:
+		if _, ok := err.(*exec.ExitError); ok {
+			return "", checkFailure("self_test_exit")
+		}
+		return "", checkFailure("self_test_launch")
+	}
+	for _, token := range strings.Fields(output) {
+		if version := strings.TrimPrefix(token, "v"); stableVersion.MatchString(version) {
+			return version, nil
+		}
+	}
+	return "", checkFailure("self_test_output")
 }
 
 func (b *toolbox) checkLatest(ctx context.Context, name string) string {
@@ -527,7 +577,7 @@ func (b *toolbox) probe(ctx context.Context, name string, localOnly bool, cache 
 	e, ok := b.resolve(name)
 	if !ok {
 		if _, err := os.Lstat(filepath.Join(b.root, name, "current")); !os.IsNotExist(err) {
-			p.Found, p.Status, p.Reason = true, "unavailable", "self_test"
+			p.Found, p.Status, p.Reason = true, "unavailable", "self_test_missing"
 		}
 		return p
 	}
@@ -538,9 +588,10 @@ func (b *toolbox) probe(ctx context.Context, name string, localOnly bool, cache 
 	}
 	latest := make(chan string, 1)
 	go func() { latest <- b.checkLatest(ctx, name) }()
-	p.Version = managedVersion(ctx, e)
-	if p.Version == "" {
-		p.Reason = "self_test"
+	var err error
+	p.Version, err = checkManagedVersion(ctx, e)
+	if err != nil {
+		p.Reason = err.Error()
 		return p
 	}
 	if older(p.Version, managedTools[name].minimum) {

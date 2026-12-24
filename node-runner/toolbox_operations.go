@@ -95,8 +95,12 @@ func (d *deviceOperations) manageCLI(m protocol.Message) {
 		if err != nil && !errors.Is(ctx.Err(), context.Canceled) {
 			reason := "storage"
 			switch err.Error() {
-			case "network", "integrity", "unsupported", "package", "self_test", "busy":
+			case "network", "integrity", "unsupported", "package", "busy":
 				reason = err.Error()
+			default:
+				if protocol.CLISelfTestFailure(err.Error()) {
+					reason = err.Error()
+				}
 			}
 			if ctx.Err() != nil {
 				reason = "network"

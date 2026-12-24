@@ -33,6 +33,14 @@ export function ManagedCLI({row, name, node, lang, disabled, toggle, menu, child
   const reason = error === "checking" ? t("检查中…","Checking…") : error === "unsupported" ? t("不支持此系统","Unsupported platform") :
     error === "network" ? t("下载失败，请检查网络","Download failed. Check your connection.") :
     error === "integrity" ? t("文件校验失败","File verification failed") :
+    error === "package" ? t("安装包解压或安装失败","Package extraction or installation failed") :
+    error === "self_test_missing" ? t("找不到工具文件","Tool files not found") :
+    error === "self_test_denied" ? t("没有权限运行工具","Permission to run the tool denied") :
+    error === "self_test_launch" ? t("无法启动工具","Couldn’t start the tool") :
+    error === "self_test_timeout" ? t("工具版本检查超时","Version check timed out") :
+    error === "self_test_exit" ? t("检查版本时工具异常退出","Tool exited during version check") :
+    error === "self_test_output" ? t("无法识别工具版本","Unrecognized tool version") :
+    error === "self_test_mismatch" ? t("工具版本与安装包不符","Tool version doesn’t match the package") :
     error === "busy" ? t("正在使用","In use") : error === "auth_check" ? t("登录检查失败","Sign-in check failed") :
     error === "storage" ? t("请检查磁盘空间和权限","Check disk space and permissions") : error ? t("工具自检失败","Self-test failed") : "";
   const unknown = desktop?.isDesktop && node.device_type==="desktop" && (error==="checking" || !row.found && status!=="not_installed");

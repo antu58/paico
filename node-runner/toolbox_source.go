@@ -96,11 +96,13 @@ func (s publisher) metadata(ctx context.Context, url string, dst any) error {
 }
 
 func target() (string, string) {
-	osName := runtime.GOOS
+	return packageTarget(runtime.GOOS, runtime.GOARCH)
+}
+
+func packageTarget(osName, arch string) (string, string) {
 	if osName == "windows" {
 		osName = "win32"
 	}
-	arch := runtime.GOARCH
 	if arch == "amd64" {
 		arch = "x64"
 	}
@@ -378,8 +380,8 @@ func unpack(ctx context.Context, archive, dir, tool string) error {
 	}
 }
 
-func nodeBinary(dir string) string {
-	if runtime.GOOS == "windows" {
+func nodeBinary(dir, platform string) string {
+	if platform == "windows" {
 		return filepath.Join(dir, "runtime", "node.exe")
 	}
 	return filepath.Join(dir, "runtime", "bin", "node")
@@ -426,9 +428,12 @@ func (s publisher) stage(ctx context.Context, dir, name string, d distribution, 
 		return err
 	}
 	defer os.RemoveAll(scratch)
-	cmd := exec.CommandContext(ctx, nodeBinary(dir), filepath.Join(dir, "runtime", "node_modules", "npm", "bin", "npm-cli.js"), "install", "--offline", "--ignore-scripts", "--omit=optional", "--no-fund", "--no-audit", "--no-save", "--no-package-lock", "--prefix", dir, "--cache", scratch, "--userconfig", filepath.Join(scratch, "npmrc"), path)
+	cmd := exec.CommandContext(ctx, nodeBinary(dir, runtime.GOOS), filepath.Join(dir, "runtime", "node_modules", "npm", "bin", "npm-cli.js"), "install", "--offline", "--ignore-scripts", "--omit=optional", "--no-fund", "--no-audit", "--no-save", "--no-package-lock", "--prefix", dir, "--cache", scratch, "--userconfig", filepath.Join(scratch, "npmrc"), path)
 	cmd.Dir = dir
-	cmd.Env = append(localProcessEnv(safeEnv()), "HOME="+scratch, "USERPROFILE="+scratch)
+	cmd.Env = withEnv(localProcessEnv(safeEnv()), "PATH", filepath.Dir(cmd.Path))
+	for _, key := range []string{"HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA"} {
+		cmd.Env = withEnv(cmd.Env, key, scratch)
+	}
 	configureProcess(cmd)
 	if cmd.Run() != nil {
 		return errPackage

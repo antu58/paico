@@ -43,14 +43,15 @@ func cleanAgentProbe(input protocol.AgentProbeStatus) protocol.AgentProbeStatus 
 		if q := input.Progress; q != nil && protocol.CLIAction(q.Action) && q.Action != "cancel" && q.Bytes >= 0 && q.Total >= 0 && q.Bytes <= 1<<30 && q.Total <= 1<<30 {
 			clean := *q
 			switch clean.Error {
-			case "", "network", "integrity", "unsupported", "package", "self_test", "busy", "storage":
+			case "", "network", "integrity", "unsupported", "package", "busy", "storage":
 			default:
-				clean.Error = "storage"
+				if !protocol.CLISelfTestFailure(clean.Error) {
+					clean.Error = "storage"
+				}
 			}
 			p.Progress = &clean
 		}
-		switch input.Reason {
-		case "unsupported", "checking", "auth_check", "self_test":
+		if input.Reason == "unsupported" || input.Reason == "checking" || input.Reason == "auth_check" || protocol.CLISelfTestFailure(input.Reason) {
 			p.Reason = input.Reason
 		}
 		if p.Reason == "unsupported" {

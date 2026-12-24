@@ -507,6 +507,7 @@ func (a *app) routes() []route {
 	add("DELETE", base+"/mcp-servers/{id}", "deleteMCPServer", a.mcpServersHTTP)
 
 	add("GET", base+"/workspace", "workspaceSnapshot", a.workspaceSnapshot)
+	add("PATCH", base+"/workspace/onboarding", "dismissOnboarding", a.dismissOnboarding)
 	add("GET", base+"/workspace/delta", "workspaceDelta", a.workspaceDelta)
 	add("GET", base+"/workspace/streams", "workspaceStreams", a.workspaceStreams)
 	add("POST", base+"/webhooks/inbound/{publicId}", "receiveBotWebhook", a.receiveBotWebhook)

@@ -134,7 +134,9 @@ func (r hostRoster) onboarding(ctx context.Context, q querier, p actor) onboardi
 		all = append(all, h.hostFacts)
 	}
 	o := projectOnboarding(true, ever, first, session, all)
-	if complete {
+	// Dismissing the guide before any host is ready must not fabricate a
+	// completed host setup (legacy clients validate complete => ever_configured).
+	if complete && ever {
 		o.Stage = "complete"
 		o.CanCreateFirst = false
 	}

@@ -68,8 +68,8 @@ test("platform-specific window and tray assets have the expected formats", () =>
   ]) {
     assert.equal(appIconPath(assets, "dark", platform), join(assets, dark));
     assert.equal(appIconPath(assets, "light", platform), join(assets, light));
-    assert.equal(trayIconPath(assets, "dark", platform), join(assets, platform === "darwin" ? "trayTemplate.png" : dark));
-    assert.equal(trayIconPath(assets, "light", platform), join(assets, platform === "darwin" ? "trayTemplate.png" : light));
+    assert.equal(trayIconPath(assets, "dark", platform), join(assets, platform === "darwin" ? "trayTemplate.png" : platform === "win32" ? "tray-color.ico" : dark));
+    assert.equal(trayIconPath(assets, "light", platform), join(assets, platform === "darwin" ? "trayTemplate.png" : platform === "win32" ? "tray-color.ico" : light));
     assert.notDeepEqual(readFileSync(join(assets, dark)), readFileSync(join(assets, light)));
   }
   assert.deepEqual(png(join(assets, "icon.png"), 1024), png(appIconPath(assets, "light", "darwin"), 1024));
@@ -77,6 +77,7 @@ test("platform-specific window and tray assets have the expected formats", () =>
   png(appIconPath(assets, "dark", "linux"), 512);
   png(appIconPath(assets, "light", "linux"), 512);
   for (const variant of ["dark", "light"]) ico(appIconPath(assets, variant, "win32"), [16, 24, 32, 48, 64, 128, 256], true);
+  ico(trayIconPath(assets, "dark", "win32"), [16,24,32,48], true);
   png(trayIconPath(assets, "light", "darwin"), 18);
   png(join(assets, "trayTemplate@2x.png"), 36);
   for (const name of ["icon.icns", "icon-light.icns"]) {

@@ -195,7 +195,7 @@ func TestWorkspaceDeltaCommittedLocalProjections(t *testing.T) {
 	}
 	assertOnly := func(body map[string]json.RawMessage, fields ...string) {
 		t.Helper()
-		wanted := map[string]bool{"cursor": true, "resync_required": true, "host_schema_version": true, "capabilities": true}
+		wanted := map[string]bool{"show_onboarding_guide": true, "cursor": true, "resync_required": true, "host_schema_version": true, "capabilities": true}
 		if string(body["host_schema_version"]) != "1" || string(body["capabilities"]) != `{"canvas":1}` {
 			t.Fatal("missing host schema")
 		}

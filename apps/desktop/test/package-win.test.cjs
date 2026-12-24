@@ -27,6 +27,9 @@ const layout = [
   "PaiCo/resources/app/dist/preload.js",
   "PaiCo/resources/app/assets/icon-light.ico",
   "PaiCo/resources/app/assets/icon-dark.ico",
+  "PaiCo/resources/app/assets/tray-color.ico",
+  "PaiCo/resources/web/icon-light.svg",
+  "PaiCo/resources/web/icon-dark.svg",
 ];
 
 test("Windows zip requires the launcher, runner, remote page and complete app layout", () => {
@@ -46,7 +49,7 @@ test("Windows zip rejects unsafe paths, metadata, default app, native addons and
 
 test("Explorer receives every PaiCo icon size in the original EXE resource group", t => {
   const { NtExecutable, NtExecutableResource, Resource, Data } = require("resedit");
-  const { mkdtempSync, readFileSync, rmSync, writeFileSync } = require("node:fs");
+  const { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = require("node:fs");
   const folder = mkdtempSync(resolve(require("node:os").tmpdir(), "paico-win-icon-"));
   t.after(() => rmSync(folder, { recursive: true, force: true }));
   const file = resolve(folder, "PaiCo.exe");
@@ -56,9 +59,46 @@ test("Explorer receives every PaiCo icon size in the original EXE resource group
   Resource.IconGroupEntry.replaceIconsForResource(resources.entries, 1, 1033, [frames("dark")[0].data]);
   resources.outputResource(exe);
   writeFileSync(file, Buffer.from(exe.generate()));
-  require("../scripts/package-win.cjs").installWindowsIcon(file);
+  const assets = resolve(folder, "resources/app/assets");
+  cpSync(resolve(__dirname, "../assets"), assets, { recursive: true });
+  const { appIconPath, trayIconPath } = require("../dist/app-icon.js");
+  const { installWindowsIcon } = require("../scripts/package-win.cjs");
+  installWindowsIcon(file, assets);
   const { entries } = NtExecutableResource.from(NtExecutable.from(readFileSync(file)));
   const [group] = Resource.IconGroupEntry.fromEntries(entries);
   assert.deepEqual([group.id, group.lang], [1, 1033]);
-  assert.deepEqual(group.getIconItemsFromEntries(entries).map(item => item.bin), frames("light").map(item => item.data.bin));
+  const sizes = [16, 24, 32, 48, 64, 128, 256];
+  assert.deepEqual(group.icons.map(icon => icon.width || 256), sizes);
+  for (const theme of ["light", "dark"]) {
+    const source = frames(theme);
+    const ico = Data.IconFile.from(readFileSync(appIconPath(assets, theme, "win32")));
+    assert.deepEqual(ico.icons.map(icon => icon.width || 256), sizes);
+    for (const [i, { data }] of ico.icons.entries()) {
+      const size = sizes[i];
+      if (size === 256) {
+        assert.deepEqual(data.bin, source[i].data.bin);
+        continue;
+      }
+      const png = require("pngjs").PNG.sync.read(Buffer.from(source[i].data.bin));
+      const pixels = Buffer.from(data.pixels);
+      const mask = Buffer.from(data.masks);
+      assert.equal(data.bitmapInfo.height, size * 2);
+      for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+        const src = (y * size + x) * 4;
+        const row = size - 1 - y;
+        const dst = (row * size + x) * 4;
+        const [r, g, b, a] = png.data.subarray(src, src + 4);
+        assert.equal(pixels.readUInt32LE(dst), b + 256 * g + 65536 * r + 16777216 * a);
+        assert.equal(!!(mask[row * Math.ceil(size / 32) * 4 + (x >> 3)] & (128 >> (x % 8))), !a);
+      }
+    }
+    if (theme === "light") {
+      const bytes = item => item.isIcon() ? item.generate() : item.bin;
+      assert.deepEqual(group.getIconItemsFromEntries(entries).map(bytes), ico.icons.map(icon => bytes(icon.data)));
+    }
+  }
+  const tray = Data.IconFile.from(readFileSync(trayIconPath(assets, "dark", "win32")));
+  assert.deepEqual(tray.icons.map(icon => icon.data.bitmapInfo.width), sizes.slice(0,4));
+  writeFileSync(resolve(assets, "icon-light.ico"), Buffer.alloc(6));
+  assert.throws(() => installWindowsIcon(file, assets), /Invalid ICO/);
 });

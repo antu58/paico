@@ -66,7 +66,7 @@ export function useToolbox(node: Node|undefined, user: string|undefined, local: 
     // workspace state (login, version, models) when installation still agrees.
     return verified.rows.filter(supported).map(status=>{
       const row=catalog?.find(p=>p.engine===status.engine);
-      return row && row.found && status.found && status.reason!=="self_test"
+      return row && row.found && status.found && !status.reason?.startsWith("self_test")
         ? {...row,progress:status.progress} : status;
     });
   },[catalog,verified,waiting,failed,initial,source]);

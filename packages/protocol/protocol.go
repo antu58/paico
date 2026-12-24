@@ -443,6 +443,16 @@ func CLIAction(action string) bool {
 	return false
 }
 
+// Never send arbitrary CLI output, paths or OS errors as diagnostics.
+func CLISelfTestFailure(code string) bool {
+	switch code {
+	case "self_test", "self_test_launch", "self_test_denied", "self_test_missing", "self_test_exit",
+		"self_test_timeout", "self_test_output", "self_test_mismatch":
+		return true
+	}
+	return false
+}
+
 type CLIProgress struct {
 	Action string `json:"action"`
 	Bytes  int64  `json:"bytes,omitempty"`

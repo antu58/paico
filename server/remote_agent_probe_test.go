@@ -256,6 +256,16 @@ func TestManageNodeCLI(t *testing.T) {
 }
 
 func TestManagedProbeSanitization(t *testing.T) {
+	for _, code := range []string{"self_test_timeout", "self_test_exit", "self_test_missing", "self_test_denied", "self_test_launch", "self_test_output", "self_test_mismatch", "self_test_/private"} {
+		p := cleanAgentProbe(protocol.AgentProbeStatus{Managed: true, Engine: "codex", Reason: code, Progress: &protocol.CLIProgress{Action: "install", Error: code}})
+		if strings.Contains(code, "private") {
+			if p.Reason != "" || p.Progress.Error != "storage" {
+				t.Fatal(p)
+			}
+		} else if p.Reason != code || p.Progress.Error != code {
+			t.Fatal(code, p)
+		}
+	}
 	for _, status := range []string{"needs_login", "update_required", "ready", "update_available", "unavailable"} {
 		p := cleanAgentProbe(protocol.AgentProbeStatus{Managed: true, Engine: "codex", Found: true, Available: true, Runnable: true, Status: status, Version: "1.0.0", LatestVersion: "/private", Reason: "/private", Progress: &protocol.CLIProgress{Action: "install", Error: "/private"}})
 		if p.Available != (status == "ready" || status == "update_available") || p.Runnable != p.Available || p.Status != status || strings.Contains(probeJSON([]protocol.AgentProbeStatus{p}), "private") {
