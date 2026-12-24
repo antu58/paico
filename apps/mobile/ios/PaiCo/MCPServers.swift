@@ -273,6 +273,7 @@ struct MCPServersView: View {
     @EnvironmentObject private var p: Preferences
     @EnvironmentObject private var state: AppState
     @Environment(\.scenePhase) private var phase
+    var sidebarWidth: CGFloat? = nil
     @State var directory = MCPDirectory()
     @State private var created: String?
     @State private var confirming = false
@@ -283,39 +284,64 @@ struct MCPServersView: View {
     var body: some View {
         @Bindable var directory = directory
         Group {
-            if let rows = directory.rows, !rows.isEmpty {
-                List {
-                    feedback
-                    ForEach(rows) { row in
-                        serverRow(row).listRowBackground(ProfileStyle.card)
+            if let sidebarWidth {
+                HStack(spacing: 0) {
+                    VStack(spacing: 0) {
+                        TabletSidebarHeader {
+                            Text(Area.mcp.label(p)).font(.headline).foregroundStyle(SkiffTheme.ink)
+                        } trailing: {
+                            TabletBarButton(symbol: "plus", label: addTitle) { edit(nil) }
+                                .disabled(locked || directory.rows == nil)
+                                .accessibilityIdentifier("mcp-add")
+                        }
+                        ScrollView {
+                            LazyVStack(spacing: 2) {
+                                ForEach(directory.rows ?? []) { row in
+                                    serverRow(row)
+                                        .padding(.horizontal, 10).padding(.vertical, 6)
+                                        .background(row.id == directory.selected ? SkiffTheme.selectionBg : Color.clear,
+                                                    in: RoundedRectangle(cornerRadius: 8))
+                                }
+                            }.padding(.horizontal, 8)
+                        }
                     }
+                    .frame(width: sidebarWidth)
+                    .background(SkiffTheme.sidebar)
+                    SkiffHairlineDivider(vertical: true)
+                    NavigationStack {
+                        if let row = directory.rows?.first(where: { $0.id == directory.selected }) {
+                            detail(row).id(row.id)
+                        } else {
+                            placeholder
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-                .scrollContentBackground(.hidden)
-                .refreshable { await directory.perform(MCPRequest("GET")) }
+            } else {
+                Group {
+                    if let rows = directory.rows, !rows.isEmpty {
+                        List {
+                            feedback
+                            ForEach(rows) { row in
+                                serverRow(row).listRowBackground(ProfileStyle.card)
+                            }
+                        }.scrollContentBackground(.hidden)
+                    } else { placeholder }
+                }
+                .background(ProfileStyle.canvas)
+                .navigationTitle(Area.mcp.label(p))
+                .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .topBarTrailing) {
-                        Button(addTitle, systemImage: "plus") { edit(nil) }.disabled(locked)
+                        Button(addTitle, systemImage: "plus") { edit(nil) }
+                            .disabled(locked || directory.rows == nil)
+                            .accessibilityIdentifier("mcp-add")
                     }
                 }
-            } else if directory.failure != nil {
-                CenteredPanel { feedback }
-            } else if directory.rows != nil {
-                CenteredPanel {
-                    VStack(spacing: 16) {
-                        Image(systemName: "server.rack").font(.largeTitle).foregroundStyle(SkiffTheme.muted)
-                        Text(p.text("启用后，所有派派都能按需使用", "Once enabled, all Pais can use it as needed."))
-                            .foregroundStyle(SkiffTheme.muted)
-                        Button(addTitle) { edit(nil) }.buttonStyle(.borderedProminent).controlSize(.large).foregroundStyle(SkiffTheme.onAccent)
-                            .disabled(locked).accessibilityIdentifier("mcp-add")
-                    }
+                .navigationDestination(item: $directory.selected) { id in
+                    if let row = directory.rows?.first(where: { $0.id == id }) { detail(row) }
                 }
-            } else { CenteredPanel { ProgressView() } }
-        }
-        .background(ProfileStyle.canvas)
-        .navigationTitle(p.text("MCP 服务", "MCP servers"))
-        .navigationBarTitleDisplayMode(.inline)
-        .navigationDestination(item: $directory.selected) { id in
-            if let row = directory.rows?.first(where: { $0.id == id }) { detail(row) }
+            }
         }
         .sheet(item: $directory.editing, onDismiss: {
             if let created { directory.selected = created; self.created = nil }
@@ -346,6 +372,20 @@ struct MCPServersView: View {
         }
     }
 
+    @ViewBuilder private var placeholder: some View {
+        if directory.failure != nil || directory.busy {
+            CenteredPanel { feedback }
+        } else if let rows = directory.rows {
+            if rows.isEmpty {
+                SkiffEmptyState(title: p.text("暂无 MCP 服务", "No MCP servers yet"),
+                                subtitle: p.text("启用后，所有派派都能按需使用", "Once enabled, all Pais can use it as needed."),
+                                symbol: "server.rack")
+            } else {
+                SkiffEmptyState(title: p.text("选择一个服务", "Select a server"), symbol: "server.rack")
+            }
+        } else { CenteredPanel { ProgressView() } }
+    }
+
     private func edit(_ row: MCPServer?) {
         directory.failure = nil
         directory.editing = MCPDraft(row)
@@ -373,9 +413,12 @@ struct MCPServersView: View {
         HStack {
             Button { directory.selected = row.id } label: {
                 VStack(alignment: .leading, spacing: 5) {
-                    Text(verbatim: row.name).font(.headline)
+                    Text(verbatim: row.name).font(sidebarWidth == nil ? .headline : .subheadline.bold()).lineLimit(1)
                     let host = URLComponents(string: row.url)?.host ?? ""
-                    Text(verbatim: host + " · " + count(row)).font(.subheadline).foregroundStyle(SkiffTheme.muted)
+                    HStack(spacing: 4) {
+                        Text(verbatim: host).lineLimit(1)
+                        Text("· " + count(row)).layoutPriority(1)
+                    }.font(.caption).foregroundStyle(SkiffTheme.muted)
                     if directory.stale.contains(row.id) {
                         Text(p.text("刷新失败", "Refresh failed")).font(.caption).foregroundStyle(ProfileStyle.danger)
                     }

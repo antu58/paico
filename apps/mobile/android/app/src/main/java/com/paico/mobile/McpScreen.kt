@@ -1,6 +1,5 @@
 package com.paico.mobile
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -13,10 +12,13 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.SecureFlagPolicy
@@ -29,7 +31,7 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 @Composable
-internal fun McpScreen(model: AppModel, modifier: Modifier = Modifier.fillMaxSize(), back: (() -> Unit)?) {
+internal fun McpScreen(model: AppModel, wide: Boolean) {
     val api = model.mcp ?: return
     val owner = model.workspace.account?.user_id ?: return
     key(api, owner) {
@@ -37,7 +39,13 @@ internal fun McpScreen(model: AppModel, modifier: Modifier = Modifier.fillMaxSiz
         val scope = rememberCoroutineScope()
         var rows by remember { mutableStateOf<List<McpServer>?>(null) }
         var selected by remember { mutableStateOf<McpServer?>(null) }
-        var editing by remember { mutableStateOf(false) }
+        var editor by remember { mutableStateOf<McpServer?>(null) }
+        var adding by remember { mutableStateOf(false) }
+        val editing = adding || editor != null
+        fun closeEditor() {
+            editor = null
+            adding = false
+        }
         var deleting by remember { mutableStateOf(false) }
         var busy by remember { mutableStateOf(false) }
         var error by remember { mutableStateOf("") }
@@ -55,7 +63,7 @@ internal fun McpScreen(model: AppModel, modifier: Modifier = Modifier.fillMaxSiz
                     error = e.mcpMessage(t)
                     if (refresh) selected?.let { stale += it.id }
                     if (e is ApiFailure && (e.status == 404 || e.status == 409 && e.body.str("code") != "MCP_NAME_CONFLICT")) {
-                        editing = false
+                        closeEditor()
                         reload = true
                     }
                 } finally { busy = false }
@@ -74,83 +82,107 @@ internal fun McpScreen(model: AppModel, modifier: Modifier = Modifier.fillMaxSiz
         fun update(row: McpServer) {
             val old = rows.orEmpty()
             rows = if (old.any { it.id == row.id }) old.map { if (it.id == row.id) row else it } else old + row
-            if (selected != null || editing) selected = row
-            editing = false
+            if (selected?.id == row.id || editing) selected = row
+            closeEditor()
         }
-        fun leave() {
-            if (busy) return
-            if (selected == null) back?.invoke() else {
-                selected = null
-                if (!reload) error = ""
-            }
-        }
-        BackHandler(back != null || selected != null) { leave() }
         LaunchedEffect(model.foreground) { if (model.foreground && !editing && !deleting) load() }
         val detail = selected
         val idle = !busy && !reload
-        val add = t("添加服务", "Add server")
-        val edit = { error = ""; editing = true }
-        Column(modifier.background(ProfileStyle.canvas)) {
-            PageTopBar(model, detail?.name ?: t("MCP 服务", "MCP servers"), if (detail != null || back != null) ::leave else null, containerColor = ProfileStyle.canvas) {
-                if (detail != null) {
-                    var menu by remember { mutableStateOf(false) }
-                    Box {
-                        LinearIconAction("⋯", t("更多", "More"), Modifier.testTag("mcp-more"), enabled = idle) { menu = true }
-                        LinearDropdownMenu(menu, { menu = false }) {
-                            LinearDropdownItem(t("编辑", "Edit"), { menu = false; edit() }, Modifier.testTag("mcp-edit"))
-                            LinearDropdownItem(t("删除", "Delete"), { menu = false; deleting = true },
-                                Modifier.testTag("mcp-delete"), danger = true)
-                        }
-                    }
-                } else if (!rows.isNullOrEmpty()) LinearIconAction("+", add, enabled = idle, onClick = edit)
+        val menu: @Composable RowScope.() -> Unit = {
+            var open by remember { mutableStateOf(false) }
+            Box {
+                LinearIconAction("⋯", t("更多", "More"), Modifier.testTag("mcp-more"), enabled = idle) { open = true }
+                LinearDropdownMenu(open, { open = false }) {
+                    LinearDropdownItem(t("编辑", "Edit"), { open = false; error = ""; editor = detail }, Modifier.testTag("mcp-edit"))
+                    LinearDropdownItem(t("删除", "Delete"), { open = false; deleting = true },
+                        Modifier.testTag("mcp-delete"), danger = true)
+                }
             }
+        }
+        val feedback: @Composable () -> Unit = {
             if (busy && !editing) LinearProgressIndicator(Modifier.fillMaxWidth())
-            key(detail?.id) {
-                Column(Modifier.align(Alignment.CenterHorizontally).widthIn(max = 640.dp).fillMaxWidth()
-                    .verticalScroll(rememberScrollState()).padding(15.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    if (!editing && error.isNotBlank()) McpError(error)
-                    if (!busy && (reload || rows == null)) {
-                        TextButton(::load, Modifier.testTag("mcp-retry")) { Text(t("重新加载", "Reload")) }
+            if (!editing && error.isNotBlank()) {
+                McpError(error)
+                if (reload || rows.isNullOrEmpty()) {
+                    TextButton(::load, Modifier.testTag("mcp-retry")) { Text(t("重新加载", "Reload")) }
+                }
+            }
+        }
+        val placeholder: @Composable () -> Unit = {
+            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically)) {
+                feedback()
+                if (!busy && error.isEmpty() && rows != null) {
+                    PageGlyph(Page.Mcp, 32.dp, linear.secondary)
+                    val empty = rows.isNullOrEmpty()
+                    Text(if (empty) t("暂无 MCP 服务", "No MCP servers yet") else t("选择一个服务", "Select a server"),
+                        style = MaterialTheme.typography.titleMedium, color = linear.ink)
+                    if (empty) Text(t("启用后，所有派派都能按需使用", "Once enabled, all Pais can use it as needed."),
+                        color = linear.secondary, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+        }
+        Split(model, wide, detail != null, {
+            if (!busy) {
+                selected = null
+                if (!reload) error = ""
+            }
+        }, {
+            if (!wide && rows.isNullOrEmpty()) placeholder()
+            else Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                if (!wide) feedback()
+                rows.orEmpty().forEach { row ->
+                    Row(Modifier.fillMaxWidth().clip(LinearTokens.md)
+                        .background(if (row.id == detail?.id) linear.selectionBg else Color.Transparent),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f).testTag("mcp-row").clickable(enabled = idle) {
+                            error = ""; selected = row
+                        }.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(row.name, color = linear.ink, style = MaterialTheme.typography.titleSmall,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Row {
+                                Text(URI(row.url).host, Modifier.weight(1f, fill = false), color = linear.secondary,
+                                    style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(" · " + toolCount(row, model), color = linear.secondary, style = MaterialTheme.typography.bodySmall)
+                            }
+                            if (row.id in stale) Text(t("刷新失败", "Refresh failed"), color = linear.danger,
+                                style = MaterialTheme.typography.bodySmall)
+                        }
+                        LinearSwitch(row.enabled, { enabled ->
+                            run { update(api.save(row, mcpBody(row, row.name, row.url, enabled, null))) }
+                        }, Modifier.size(48.dp).testTag("mcp-enabled").semantics { contentDescription = row.name }, idle)
                     }
-                    if (detail != null) {
+                }
+            }
+        }, {
+            if (detail != null) key(detail.id) {
+                Column(Modifier.fillMaxSize().background(ProfileStyle.canvas), horizontalAlignment = Alignment.CenterHorizontally) {
+                    if (wide) PageTopBar(model, detail.name, containerColor = ProfileStyle.canvas, actions = menu)
+                    Column(Modifier.widthIn(max = 640.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(15.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        feedback()
                         McpDetails(model, detail, idle, detail.id in stale) {
                             run(refresh = true) {
                                 update(api.refresh(detail.id))
                                 stale -= detail.id
                             }
                         }
-                    } else if (rows?.isEmpty() == true) {
-                        Column(Modifier.fillMaxWidth().padding(vertical = 36.dp), horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                            Text(t("启用后，所有派派都能按需使用", "Once enabled, all Pais can use it as needed."), color = linear.secondary)
-                            LinearPrimaryButton(edit, Modifier.heightIn(min = 48.dp).testTag("mcp-add"), enabled = idle) { Text(add) }
-                        }
-                    } else if (rows != null) ProfileCard {
-                        rows.orEmpty().forEachIndexed { index, row ->
-                            if (index > 0) ProfileDivider()
-                            Row(Modifier.fillMaxWidth().padding(end = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f).testTag("mcp-row").clickable(enabled = idle) {
-                                    error = ""; selected = row
-                                }.padding(15.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Text(row.name, color = linear.ink, style = MaterialTheme.typography.titleSmall)
-                                    Text(URI(row.url).host + " · " + toolCount(row, model) +
-                                        if (row.id in stale) t(" · 刷新失败", " · Refresh failed") else "",
-                                        color = linear.secondary, style = MaterialTheme.typography.bodySmall)
-                                }
-                                LinearSwitch(row.enabled, { enabled ->
-                                    run { update(api.save(row, mcpBody(row, row.name, row.url, enabled, null))) }
-                                }, Modifier.size(48.dp).testTag("mcp-enabled").semantics { contentDescription = row.name }, idle)
-                            }
-                        }
                     }
                 }
             }
-        }
-        if (editing) McpEditor(model, detail, busy, error, { error = ""; editing = false }) { name, url, enabled, headers ->
+        }, detailTitle = detail?.name.orEmpty(), page = Page.Mcp, actions = {
+            if (wide || detail == null) {
+                LinearIconAction("+", t("添加服务", "Add server"), Modifier.testTag("mcp-add"), enabled = idle && rows != null) {
+                    error = ""; adding = true
+                }
+            } else menu()
+        }, emptyDetail = placeholder)
+        if (editing) McpEditor(model, editor, busy, error, { error = ""; closeEditor() }) { name, url, enabled, headers ->
             run {
-                val input = mcpBody(detail, name, url, enabled, headers)
-                val saved = api.save(detail, input)
+                val input = mcpBody(editor, name, url, enabled, headers)
+                val saved = api.save(editor, input)
                 if (input.has("url") || input.has("headers")) stale -= saved.id
                 update(saved)
             }

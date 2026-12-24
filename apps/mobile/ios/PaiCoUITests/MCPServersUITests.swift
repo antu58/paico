@@ -33,6 +33,8 @@ final class MCPServersUITests: XCTestCase {
             if phone { showPaiSettings(app) }
             tap(phone ? "skiff-mcp" : "skiff-rail-mcp")
             XCTAssertTrue(app.buttons["mcp-add"].waitForExistence(timeout: 5))
+            XCTAssertTrue(app.staticTexts[zh ? "暂无 MCP 服务" : "No MCP servers yet"].waitForExistence(timeout: 5))
+            XCTAssertFalse(app.textFields["mcp-name"].exists)
             if only != "form" { snapshot("empty") }
             if only == "empty" { return }
             tap("mcp-add")
@@ -71,7 +73,8 @@ final class MCPServersUITests: XCTestCase {
             tap(zh ? "展开" : "Show more")
             _ = app.staticTexts[zh ? "工具已刷新" : "Tools refreshed"].waitForNonExistence(timeout: 4)
             snapshot("tools")
-            app.navigationBars.buttons.firstMatch.tap()
+            if phone { app.navigationBars.buttons.firstMatch.tap() }
+            else { XCTAssertTrue(app.buttons["mcp-detail"].isHittable) }
             let toggle = app.switches["mcp-toggle"].firstMatch
             XCTAssertTrue(toggle.waitForExistence(timeout: 5))
             toggle.tap()
@@ -93,6 +96,10 @@ final class MCPServersUITests: XCTestCase {
                 if !confirm { snapshot("delete") }
                 app.alerts.buttons[confirm ? "mcp-confirm-delete" : (zh ? "取消" : "Cancel")].firstMatch.tap()
             }
+            XCTAssertTrue(app.buttons["mcp-add"].waitForExistence(timeout: 5))
+            XCTAssertTrue(app.staticTexts[zh ? "暂无 MCP 服务" : "No MCP servers yet"].waitForExistence(timeout: 5))
+            if phone { app.navigationBars.buttons.firstMatch.tap() } else { tap("skiff-rail-skills") }
+            tap(phone ? "skiff-mcp" : "skiff-rail-mcp")
             XCTAssertTrue(app.buttons["mcp-add"].waitForExistence(timeout: 5))
             app.terminate()
         }

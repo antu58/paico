@@ -76,6 +76,13 @@ class McpUiTest {
             }
             return target.assertIsEnabled().assertIsDisplayed()
         }
+        fun waitForKeyboard() {
+            compose.waitUntil(8_000) {
+                WindowInspector.getGlobalWindowViews().any {
+                    it.hasWindowFocus() && it.rootWindowInsets?.isVisible(WindowInsets.Type.ime()) == true
+                }
+            }
+        }
         fun shot(name: String) {
             compose.waitForIdle()
             captureUxScreenshot("mcp611-${language.name}-$name")
@@ -92,11 +99,19 @@ class McpUiTest {
         if (!wide) compose.onNodeWithTag("nav-Me").performClick()
         val entry = compose.onNodeWithTag(if (wide) "rail-Mcp" else "me-entry-Mcp")
         if (!wide) entry.performScrollTo()
+        entry.assertIsDisplayed()
         if (only == null) shot("entry")
+        assertEquals(0, loads)
+        val empty = compose.onNodeWithText(model.t("暂无 MCP 服务", "No MCP servers yet"))
         entry.performClick()
         await("error")
+        empty.assertDoesNotExist()
+        node("add").assertIsNotEnabled()
+        if (only == null) shot("failure")
         click("retry")
-        await("add")
+        visible("add")
+        empty.assertIsDisplayed()
+        node("name").assertDoesNotExist()
         assertEquals(2, loads)
         if (only != "form") shot("empty")
         if (only == "empty") return
@@ -107,7 +122,10 @@ class McpUiTest {
         shot("form")
         if (only == "form") return
         node("name").performTextInput(model.t("天气", "Weather"))
+        node("url").performTouchInput { click(center) }
+        waitForKeyboard()
         node("url").performTextInput("https://weather.example.org/mcp")
+        shot("address")
         node("add-header").performScrollTo().performClick()
         node("value-0").performTextInput(UUID.randomUUID().toString())
         click("save")
@@ -133,17 +151,14 @@ class McpUiTest {
         click("edit")
         await("mode")
         node("save").assertIsNotEnabled()
+        shot("edit")
         click("mode")
         click("Replace")
         node("save").assertIsNotEnabled()
         compose.onNodeWithContentDescription(model.t("移除认证头", "Remove header")).assertDoesNotExist()
         node("value-0").performScrollTo().performTouchInput { click(center) }
         node("value-0").assertIsFocused().performTextInput(UUID.randomUUID().toString())
-        compose.waitUntil(8_000) {
-            WindowInspector.getGlobalWindowViews().any {
-                it.hasWindowFocus() && it.rootWindowInsets?.isVisible(WindowInsets.Type.ime()) == true
-            }
-        }
+        waitForKeyboard()
         node("add-header").performScrollTo()
         val add = visible("add-header")
         val rowWidth = node("value-0").fetchSemanticsNode().size.width
@@ -166,7 +181,13 @@ class McpUiTest {
         compose.onNodeWithText(model.t("确认", "Confirm")).performClick()
         click("save")
         compose.onNodeWithText("https://forecast.example.org").assertExists()
-        compose.onNodeWithContentDescription(model.t("返回", "Back")).performClick()
+        if (wide) {
+            visible("row")
+            click("add")
+            visible("name").assertTextEquals("")
+            compose.onNodeWithContentDescription(model.t("取消", "Cancel")).performClick()
+            await("refresh")
+        } else compose.onNodeWithContentDescription(model.t("返回", "Back")).performClick()
         click("enabled")
         await("retry")
         node("enabled").assertIsOn()
@@ -186,6 +207,13 @@ class McpUiTest {
         click("more")
         click("delete")
         click("confirm")
-        await("add")
+        visible("add")
+        empty.assertIsDisplayed()
+        if (wide) compose.onNodeWithTag("rail-Skills").performClick()
+        else compose.onNodeWithContentDescription(model.t("返回", "Back")).performClick()
+        if (!wide) entry.performScrollTo()
+        entry.performClick()
+        visible("add")
+        empty.assertIsDisplayed()
     }
 }

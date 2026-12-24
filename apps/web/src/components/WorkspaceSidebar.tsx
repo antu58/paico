@@ -32,6 +32,7 @@ export type Page =
   | "bots"
   | "tasks"
   | "skills"
+  | "mcp"
   | "nodes"
   | "schedules"
   | "profile";

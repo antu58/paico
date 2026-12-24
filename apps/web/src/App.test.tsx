@@ -335,9 +335,17 @@ describe("managed host", () => {
     const workspace=await fixture.load();
     fixture.load=async()=>({...workspace,nodes:[]});
     bridge.apiOverride=fixture;
+    const list=vi.spyOn(fixture.mcp,"list");
     await render();
+    expect(list).not.toHaveBeenCalled();
     await click(titleButton("MCP servers"));
-    expect(document.querySelector(".mcp-dialog")).toBeTruthy();
+    expect(host.querySelector(".mcp-page")?.textContent).toContain("No MCP servers yet");
+    expect(document.querySelector("dialog")).toBeNull();
+    expect(titleButton("MCP servers").getAttribute("aria-current")).toBe("page");
+    await click(titleButton("Skills"));
+    expect(host.querySelector(".mcp-page")).toBeNull();
+    await click(titleButton("MCP servers"));
+    expect(list).toHaveBeenCalledTimes(2);
   });
   it.each([390, 1440])("saves a host model choice including required thinking without offering inheritance at %ipx",async width=>{
     const fixture=createPreviewApi(storage,0);

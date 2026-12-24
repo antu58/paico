@@ -441,7 +441,7 @@ internal fun AppShell(model: AppModel, fold: WorkspaceFold? = workspaceFold()) {
                                         }
                                         Page.Tasks -> AllTasksScreen(model)
                                         Page.Skills -> SkillScreen(model, wide)
-                                        Page.Mcp -> McpScreen(model, back = if (wide) null else ({ model.page = Page.Me }))
+                                        Page.Mcp -> McpScreen(model, wide)
                                         Page.Nodes -> NodeScreen(model, wide)
                                         Page.Search -> GlobalSearchScreen(model, search, wide)
                                         Page.Me -> MeScreen(model, wide)

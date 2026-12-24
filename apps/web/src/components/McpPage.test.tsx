@@ -3,18 +3,19 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { previewMcp } from "../api/previewMcp";
-import { McpDialog } from "./McpDialog";
+import { McpPage } from "./McpPage";
 
 afterEach(()=>vi.unstubAllGlobals());
 async function mount() {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT",true);
   HTMLDialogElement.prototype.showModal=function(){this.open=true;};
   HTMLDialogElement.prototype.close=function(){this.open=false;};
-  const root=createRoot(document.createElement("div"));
+  const host=document.body.appendChild(document.createElement("div"));
+  const root=createRoot(host);
   const client=previewMcp();
-  const render=async(key:string)=>act(async()=>root.render(<McpDialog key={key} client={client} lang="en" close={()=>{}}/>));
+  const render=async(key:string)=>act(async()=>root.render(<McpPage key={key} client={client} lang="en" mobile={false} close={()=>{}}/>));
   const click=async(text:string)=>{
-    const button=[...document.querySelectorAll("dialog[open] button")].find(b=>b.textContent===text);
+    const button=[...document.querySelectorAll("button")].find(b=>(b.getAttribute("aria-label")||b.textContent)===text);
     expect(!!button).toBe(true);
     await act(async()=>(button as HTMLButtonElement).click());
   };
@@ -25,7 +26,7 @@ async function mount() {
       field.dispatchEvent(new Event("input",{bubbles:true}));
     });
   };
-  return {client,render,click,fill,unmount:()=>act(()=>root.unmount())};
+  return {client,render,click,fill,unmount:()=>act(()=>{root.unmount();host.remove();})};
 }
 
 it("blocks invalid names, blank replacement values and oversized bodies before sending",async()=>{
@@ -88,6 +89,30 @@ it("does not re-enable stale actions when a conflict reload goes offline",async(
     await click("Reload");
     expect(document.body.textContent).not.toContain("Delete");
     await click("Retry");
-    expect(document.querySelector(".modal-title h2")?.textContent).toBe("Elsewhere");
+    expect(document.querySelector(".mcp-page h2")?.textContent).toBe("Elsewhere");
+  } finally {unmount();}
+});
+
+it("switches servers without redirecting independent toggles or turning Add into an edit",async()=>{
+  const {client,render,click,unmount}=await mount();
+  try {
+    await client.create({name:"Weather",url:"https://weather.example.org",enabled:true});
+    await client.create({name:"Maps",url:"https://maps.example.org",enabled:true});
+    await render("one");
+    const rows=document.querySelectorAll(".mcp-row");
+    const select=async(index:number)=>act(()=>rows[index].querySelector("button")!.click());
+    const heading=()=>document.querySelector(".mcp-page h2")?.textContent;
+    await select(0);
+    const first=heading();
+    await select(1);
+    const second=heading();
+    expect(second).not.toBe(first);
+    await act(async()=>rows[0].querySelector<HTMLButtonElement>('[role="switch"]')!.click());
+    expect(heading()).toBe(second);
+    expect((await client.list()).find(r=>r.name===first)?.enabled).toBe(false);
+    await click("Add server");
+    expect(document.querySelector("input")?.value).toBe("");
+    await click("Cancel");
+    expect(heading()).toBe(second);
   } finally {unmount();}
 });

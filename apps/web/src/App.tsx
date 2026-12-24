@@ -51,7 +51,7 @@ import {
 } from "./api/models";
 import { desktop } from "./desktop";
 import { AddSkillDialog, RecommendedSkills } from "./components/AddSkillDialog";
-import { McpDialog } from "./components/McpDialog";
+import { McpPage } from "./components/McpPage";
 import { AccountCenter } from "./components/AccountCenter";
 import { SettingsDialog, ProfileHero, ProfilePreferences, ProfileAbout, type SettingsTab } from "./components/SettingsDialog";
 import { UserAvatar, useUserAvatar } from "./components/UserAvatar";
@@ -175,9 +175,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   const [page, setPage] = useState<Page>("bots");
   const searchPosition = useMemo(() => createRef<SearchPosition>(), [state?.account?.user_id]);
   const taskPosition = useMemo(() => createRef<TaskListPosition>(), [state?.account?.user_id]);
-  const [mcpOpen,setMcpOpen] = useState(false);
   const userId = state?.account?.user_id;
-  useEffect(()=>{setMcpOpen(false);},[userId]);
   const [botId, setBotId] = useState("");
   // null means no default selection has been made; empty string is the session guide.
   const [sessionId, setSessionId] = useState<string | null>(null);
@@ -1963,7 +1961,6 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
                 className="profile-link profile-item"
                 key={n.id}
                 onClick={() => {
-                  if(n.id==="mcp"){setMcpOpen(true);return;}
                   switchPage(n.id);
                   if (mobile && n.id === "skills") setDrawer(true);
                 }}
@@ -2048,7 +2045,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
             aria-label={n[lang]}
             aria-current={(page === n.id || page==="schedules" && n.id==="tasks") ? "page" : undefined}
             className={"rail-button " + ((page === n.id || page==="schedules" && n.id==="tasks") ? "active" : "")}
-            onClick={() => n.id==="mcp" ? setMcpOpen(true) : switchPage(n.id)}
+            onClick={() => switchPage(n.id)}
           >
             <n.icon size={18} strokeWidth={1.8} />
           </button>
@@ -2081,6 +2078,10 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
           </div>
         </div>
       </nav>
+      {page === "mcp" ? (
+        <McpPage key={`${currentEpoch}:${userId}`} client={api.mcp} lang={lang} mobile={mobile}
+          close={()=>switchPage("profile")} offlineNotice={offlineNotice}/>
+      ) : <>
       {showList &&
         (mobile
           ? drawer && page !== "nodes" && (
@@ -2097,6 +2098,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
         {offlineNotice}
         {mobileEmptyHeader && <header className="topbar mobile-empty-header">{page !== "nodes" && <IconButton label={lang==="zh"?"展开列表":"Open list"} onClick={()=>setDrawer(true)}><PanelLeftOpen size={19}/></IconButton>}<strong>{sidebarTitle}</strong>{mobileNotification}</header>}{compactDevices ? listSidebar : detail}
       </main>
+      </>}
       {pendingDeleteMember && <DeleteMemberDialog name={pendingDeleteMember.name} lang={lang} close={() => setPendingDeleteMember(undefined)} remove={async onError => {
         const ok = await mutate({type:"bot.delete",bot_id:pendingDeleteMember.id}, onError);
         if (ok) setPanel(false);
@@ -2121,7 +2123,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
               ? searchOpen || !!searchDetail
               : !searchOpen && !searchDetail && (
                 n.id === "profile"
-                  ? ["profile", "skills"].includes(page)
+                  ? ["profile", "skills", "mcp"].includes(page)
                   : page === n.id || (page==="schedules" && n.id==="tasks")
               );
           return (
@@ -2163,8 +2165,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       {searchDetail && <TaskDrawer wide side="right" label={searchDetail.title} close={backToSearch}>
         <TaskCard task={searchDetail} state={state} lang={lang} mutate={mutate} close={backToSearch} openTask={openTaskChat}/>
       </TaskDrawer>}
-      {mcpOpen && <McpDialog key={userId} client={api.mcp} lang={lang} close={()=>setMcpOpen(false)}/>}
-      {settingsTab && !mcpOpen && !accountCenterOpen && <SettingsDialog {...profileProps} key={settingsTab} initialTab={settingsTab}/>}
+      {settingsTab && !accountCenterOpen && <SettingsDialog {...profileProps} key={settingsTab} initialTab={settingsTab}/>}
       {searchOpen && <GlobalSearch key={state.account.user_id} position={searchPosition} lang={lang} bots={state.bots} search={api.search} close={()=>setSearchOpen(false)} navigate={navigateSearchHit}/>}
     </div>
   );

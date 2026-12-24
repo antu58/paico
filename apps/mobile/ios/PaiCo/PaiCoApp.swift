@@ -1043,7 +1043,7 @@ struct Workbench: View {
                 case .skills:
                     tabletSkillsArea
                 case .mcp:
-                    NavigationStack { MCPServersView() }.id(state.workspace.account?.user_id)
+                    MCPServersView(sidebarWidth: sidebarWidth).id(state.workspace.account?.user_id)
                 case .schedules:
                     NavigationStack {
                         SchedulesView(showsBackButton: false)
@@ -1358,7 +1358,7 @@ struct Workbench: View {
 }
 
 // These split-pane headers sit outside the navigation bar, so the label owns the hit area.
-private struct TabletBarButton: View {
+struct TabletBarButton: View {
     let symbol: String
     let label: String
     let action: () -> Void

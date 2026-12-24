@@ -83,7 +83,7 @@ async function fixture(page, app, theme, lang) {
       if (!status) return route.abort("internetdisconnected");
       return route.fulfill({ status, json: { code, message: "private-upstream-error" } });
     }
-    if (method === "GET") return route.fulfill({ json: row ? [row] : [] });
+    if (method === "GET") return route.fulfill({ json: row && !qa.changedAccount ? [row] : [] });
     if (method === "DELETE") {
       row = undefined;
       return route.fulfill({ status: 204 });
@@ -105,16 +105,19 @@ async function fixture(page, app, theme, lang) {
 async function check(page, app, mobile, theme, lang) {
   page.setDefaultTimeout(7000);
   const t = (zh, en) => lang === "zh" ? zh : en;
-  const key = [app ? "electron" : mobile ? "mobile" : "chrome", theme, lang].join("-");
+  const key = [app ? (await page.evaluate(() => innerWidth < 900) ? "electron-compact" : "electron") : mobile ? "mobile" : "chrome", theme, lang].join("-");
   const qa = await fixture(page, app, theme, lang);
-  const dialog = page.locator("dialog.mcp-dialog[open]");
+  const workspace = page.locator(".mcp-page");
+  const dialog = page.locator(".mcp-page, .mcp-sidebar, dialog.mcp-dialog[open]");
   const button = (zh, en) => dialog.getByRole("button", { name: t(zh, en), exact: true });
-  const shot = async (name, panel = dialog) => {
+  const shot = async (name, panel) => {
     await page.locator(".toast-close").evaluateAll(items => items.forEach(el => el.click()));
     await page.locator(".toast").first().waitFor({ state: "hidden" });
     await page.mouse.move(0, 0);
     await page.evaluate(() => document.fonts.ready);
     await page.screenshot({ path: join(out, key + "-" + name + ".png"), animations: "disabled" });
+    const editor = page.locator("dialog.mcp-dialog[open]");
+    panel ??= await editor.count() ? editor : workspace;
     assert(await panel.evaluate(el => {
       const r = el.getBoundingClientRect();
       return r.left >= -1 && r.top >= -1 && r.bottom <= innerHeight + 1 &&
@@ -126,11 +129,22 @@ async function check(page, app, mobile, theme, lang) {
   await entry.waitFor();
   if (!scene && theme === "light") await shot("entry", entry);
   if (!scene || scene === "retry") qa.error = [0];
+  assert.equal(qa.requests.length, 0);
   if (mobile) await entry.tap();
   else await entry.press("Enter");
-  if (!scene || scene === "retry") await button("重试", "Retry").click();
+  await workspace.waitFor();
+  assert.equal(await page.locator("dialog[open]").count(), 0);
+  if (!mobile) assert.equal(await entry.getAttribute("aria-current"), "page");
+  const empty = workspace.getByText(t("暂无 MCP 服务", "No MCP servers yet"));
+  if (!scene || scene === "retry") {
+    await button("重试","Retry").waitFor();
+    assert.equal(await empty.count(), 0);
+    if (!scene) await shot("failure");
+    await button("重试", "Retry").click();
+    await empty.waitFor();
+  }
   const add = button("添加服务", "Add server");
-  const toggle = dialog.getByRole("switch");
+  const toggle = page.locator(".mcp-row").getByRole("switch");
   const tools = dialog.getByText("forecast", { exact: true });
   const refresh = button("刷新", "Refresh");
   const remove = button("删除", "Delete");
@@ -141,15 +155,16 @@ async function check(page, app, mobile, theme, lang) {
     await refresh.click();
     await dialog.getByRole("alert").waitFor();
     await tools.waitFor();
-    assert.doesNotMatch(await dialog.innerText(), /private-upstream-error/);
-    await dialog.locator(".mcp-stale").waitFor();
+    assert.doesNotMatch((await dialog.allInnerTexts()).join(""), /private-upstream-error/);
+    await workspace.locator(".mcp-stale").waitFor();
     if (scene || theme === "dark") await shot("refresh-failed");
     await refresh.click();
-    await dialog.locator(".mcp-stale").waitFor({ state: "hidden" });
+    await workspace.locator(".mcp-stale").waitFor({ state: "hidden" });
     assert.equal(latest().suffix, "/mcp_a/refresh");
     assert.equal(latest().fields, null);
   };
-  await add.waitFor();
+  if (["refresh","toggle","delete"].includes(scene)) await toggle.waitFor();
+  else await empty.waitFor();
   assert.equal(qa.requests[0]?.method, "GET");
   assert.equal(await add.count(), 1);
   if (scene === "retry") {
@@ -172,13 +187,13 @@ async function check(page, app, mobile, theme, lang) {
     await confirm.waitFor();
     await shot("delete", confirm);
     await confirm.click();
-    await add.waitFor();
+    await empty.waitFor();
     assert.equal(latest().method, "DELETE");
     assert.equal(await toggle.count(), 0);
     return;
   }
   if (!scene) await shot("empty");
-  await add.click();
+  await add.press("Enter");
   const name = dialog.getByLabel(t("名称", "Name"), { exact: true });
   const endpoint = dialog.getByLabel(t("服务地址", "Server URL"), { exact: true });
   const save = button("保存", "Save");
@@ -205,7 +220,7 @@ async function check(page, app, mobile, theme, lang) {
   await save.click();
   await dialog.getByRole("alert").waitFor();
   assert(await password.evaluate(el => el.value === ""));
-  assert.doesNotMatch(await dialog.innerText(), /private-upstream-error/);
+  assert.doesNotMatch((await dialog.allInnerTexts()).join(""), /private-upstream-error/);
   await fillSecret();
   let resume;
   qa.hold = new Promise(resolve => { resume = resolve; });
@@ -266,9 +281,19 @@ async function check(page, app, mobile, theme, lang) {
   await page.getByRole("button", { name: t("确认清空", "Clear all"), exact: true }).click();
   await tools.waitFor();
   assert.deepEqual(latest().headers, []);
-  await back.click();
+  if (mobile) await back.click();
+  else {
+    await add.click();
+    assert.equal(await name.inputValue(), "");
+    await page.keyboard.press("Escape");
+    await tools.waitFor();
+  }
   await toggle.waitFor();
   await shot("list");
+  assert(await page.locator(".mcp-row").evaluate(row => {
+    const toggle = row.querySelector('[role="switch"]').getBoundingClientRect();
+    return [...row.querySelectorAll("strong,small")].every(text => text.getBoundingClientRect().right <= toggle.left);
+  }), "server metadata overlaps its switch");
   assert(await toggle.evaluate(el => {
     const dot = el.querySelector("span").getBoundingClientRect();
     return dot.width === dot.height && dot.right <= el.getBoundingClientRect().right;
@@ -281,7 +306,7 @@ async function check(page, app, mobile, theme, lang) {
   await page.waitForFunction(() => document.querySelector('[role="switch"]')?.getAttribute("aria-checked") === "false");
   assert.deepEqual(latest().fields, ["enabled", "expected_version"]);
   assert.equal(latest().expected_version, 5);
-  await dialog.getByText("Weather v2", { exact: true }).click();
+  await page.locator(".mcp-row").getByText("Weather v2", { exact: true }).click();
   await edit.click();
   await name.fill("Weather local");
   qa.error = [409, "VERSION_CONFLICT"];
@@ -291,12 +316,12 @@ async function check(page, app, mobile, theme, lang) {
   assert(await save.isDisabled());
   if (theme === "light") await shot("conflict");
   await reload.click();
-  await dialog.getByText("Weather v3", { exact: true }).waitFor();
+  await workspace.getByText("Weather v3", { exact: true }).waitFor();
   assert.equal(latest().method, "GET");
   qa.empty = true;
   await refresh.click();
   await dialog.getByText(t("暂无工具", "No tools available")).waitFor();
-  const large = await page.addStyleTag({ content: ".mcp-dialog :is(h2,button,span,small,strong,div) { font-size: 20px !important; }" });
+  const large = await page.addStyleTag({ content: ".mcp-page :is(h2,button,span,small,strong,div) { font-size: 20px !important; }" });
   if (theme === "dark" || mobile) await shot("large-text");
   await large.evaluate(el => el.remove());
   await remove.click();
@@ -307,9 +332,15 @@ async function check(page, app, mobile, theme, lang) {
   assert.equal(latest().method, "POST");
   await remove.click();
   await confirm.click();
-  await add.waitFor();
+  await empty.waitFor();
   assert.equal(latest().method, "DELETE");
   assert.equal(latest().fields, null);
+  if (mobile) await back.click();
+  else await page.locator(".rail").getByRole("button",{name:t("技能","Skills"),exact:true}).click();
+  await workspace.waitFor({state:"hidden"});
+  await entry.click();
+  await empty.waitFor();
+  assert.equal(latest().method,"GET");
   // A late response from the previous account must not populate details.
   await add.click();
   await name.fill("Previous account");
@@ -318,10 +349,17 @@ async function check(page, app, mobile, theme, lang) {
   const started = page.waitForRequest(r => r.method() === "POST");
   await save.click();
   await started;
+  qa.changedAccount = true;
   await qa.changeAccount();
   resume();
-  await dialog.getByRole("alert").waitFor();
-  assert.equal(await dialog.locator(".mcp-info").count(), 0);
+  // Desktop replaces the entire workspace on auth change. The web fixture
+  // changes only the protected client's session, so the old form shows an error.
+  if (app) {
+    await empty.waitFor();
+    assert.equal(latest().method, "GET");
+    assert.equal(await page.locator("dialog[open]").count(), 0);
+  } else await dialog.getByRole("alert").waitFor();
+  assert.equal(await dialog.locator(".mcp-info,.mcp-row").count(), 0);
   assert(qa.requests.every(r => r.authenticated && r.client === (app ? "desktop" : "web")));
   console.log(key, "passed");
 }
@@ -353,8 +391,8 @@ async function electron() {
     });
     const page = await app.firstWindow();
     await page.waitForURL("http://127.0.0.1:**");
-    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1210, 820));
-    for (const theme of themes) {
+    for (const width of scene ? [1210] : [1210, 800]) for (const theme of themes) {
+      await app.evaluate(({ BrowserWindow }, width) => BrowserWindow.getAllWindows()[0].setSize(width, 820), width);
       try { await check(page, app, false, theme, theme === "light" ? "en" : "zh"); }
       finally { await page.unrouteAll({ behavior: "wait" }); }
     }

@@ -99,7 +99,7 @@ go test -race -count=1 ./packages/host ./node-runner -run '^Test(Host.*|ServerEn
 | --- | --- |
 | [界面](#ui) | 交互和视觉分判。Web / Electron [按业务找脚本](ui)；移动端按类或方法筛选 |
 | 设备密钥（768） | Web 选 `nodeSecrets.test.ts`、`HostDevices.test.tsx` 和[浏览器及桌面实拍](ui/README.md#设备密钥)，Apple 选 `DeviceSecretsTests`、`DeviceSecretsUITests/testDeviceSecrets`，Android 选 `SecretsApiTest`、`HostFlowUiTest#deviceSecrets`。仅用隔离合成数据，验证条件新增冲突保留输入（409 `secret_exists`）、更新不传 `create_only`、空白、掩码、取消删除、拒绝重放、瞬断、离线、撤权、切号和迟到回执。禁采输入值、请求体或调试跟踪。 |
-| 设置与账号级 MCP | [Chrome / Electron](ui/mcp/mcp-browser.audit.cjs)；Apple `DevicePreferencesTests`、`MCPServersUITests/testManagement`；Android `NodeScreenUiTest#deviceNavigation`、`McpUiTest`。核对账号级扩展不依赖设备。 |
+| 设置与账号级 MCP | [Chrome / Electron](ui/mcp/mcp-browser.audit.cjs)；Apple `DevicePreferencesTests`、`MCPServersUITests/testManagement`；Android `NodeScreenUiTest#deviceNavigation`、`McpUiTest`。核对账号级扩展不依赖设备，独立页仅点 ＋ 才开表单，加载失败可重试，宽屏分栏，手机返回「我的」，删除后可重入。 |
 | 退出登录与注销账号（761） | Web `src/components/AccountCenter.test.tsx`、`App.test.tsx -t 'keeps five mobile nav\|stays signed out\|clears on sign-out'`，Chrome 与桌面用 [本机预览](ui/account/account-safety.audit.cjs)（`VITE_MODE=preview`、本机 `SKIFF_QA_URL`、`SKIFF_QA_DIR`）。[Apple](../apps/mobile/ios/README.md) 选 `testAccountSignOutAndDeletionSafety`、`testAccountDeletionPhrase`， [Android](../apps/mobile/android/README.md#退出登录和注销账号) 选 `AccountSafetyUiTest`。仅用隔离合成身份，核对退出与注销分离、严格双语确认、验证失败和切号。 |
 | 账号中心联系方式（681） | Apple `PhoneAuthUITests/testLinkAndChangePhoneWithCodes`，Android `PhoneAuthUiTest#linksAndChangesPhoneAfterExistingContactVerification`，Web / 桌面 `src/components/AccountCenter.test.tsx -t 'falls back to the email\|expands just one mobile contact\|verifies the old contact'`。浅深色检查已验证值前无圆点、长值单行省略、读屏保留验证状态，未绑定时仍能点入绑定。 |
 | macOS 系统权限（692） | Web `npm --prefix apps/web test -- src/components/{NodeView,SettingsDialog}.test.tsx`，桌面构建后 `node --test apps/desktop/test/folder-permissions.test.cjs`。Chrome / Electron [权限和配置本机](ui/README.md#本机新手提示与智能体帮助)：挂载和窗口聚焦自动刷新位置列表，不主动读取受保护目录，单项检查不改工作文件夹，批量请求被拒绝。 |
@@ -134,10 +134,10 @@ go test -race -count=1 ./packages/host ./node-runner -run '^Test(Host.*|ServerEn
 
 ## MCP 选测示例
 
-**只改 Web 列表加载失败提示**：选[组件测试](../apps/web/src/components/McpDialog.test.tsx)一条，核对不显示上游诊断、重试后显示空态。界面改动另按 [UI](#ui) 看目标状态截图；只改排版就只看受影响端的视觉，不测工具调用。
+**只改 Web 列表加载失败提示**：选[组件测试](../apps/web/src/components/McpPage.test.tsx)一条，核对不显示上游诊断、重试后显示空态。界面改动另按 [UI](#ui) 看目标状态截图；只改排版就只看受影响端的视觉，不测工具调用。
 
 ```sh
-npm --prefix apps/web test -- src/components/McpDialog.test.tsx -t 'retries list failures'
+npm --prefix apps/web test -- src/components/McpPage.test.tsx -t 'retries list failures'
 ```
 
 **技能、远程 MCP 与任务**：隔离 PostgreSQL 下运行 `go test -race -count=1 ./server -run '^Test(OwnerSkillActions|MCPResourceAndActions|ToolGrantCeiling|HostLoop|WorkspaceSearch|WorkspaceDeltaCommittedLocalProjections|TaskCollaborationContextIsolation|RestrictedTaskAccessDenied|IngressGrantRevocation|TaskReopenSSE|EllaCreatePaiInOwnerTurn)$'`。覆盖直发授权、跨账号拒绝、凭据保护、超限提示、历史编号检索、任务增量、重开与协作隔离；动作契约用 Node 24 执行 `node --test runtime/bot-runtime/{host,skiff-mcp}.test.mjs`。

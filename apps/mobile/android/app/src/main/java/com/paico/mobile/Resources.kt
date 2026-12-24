@@ -36,7 +36,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-private fun Split(
+internal fun Split(
     model: AppModel, wide: Boolean, selected: Boolean, clear: () -> Unit,
     list: @Composable () -> Unit, detail: @Composable () -> Unit,
     detailTitle: String, page: Page, actions: @Composable RowScope.() -> Unit = {},

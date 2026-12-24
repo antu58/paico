@@ -92,10 +92,9 @@ async function audit({ page, open, shot }, platform, theme) {
   await page.route("**/api/v1/mcp-servers",route=>route.fulfill({json:[]}));
   await button(page,t("MCP 服务","MCP servers")).click();
   const mcp = page.locator("dialog.mcp-dialog");
-  await button(mcp,t("添加服务","Add server")).click();
+  await button(page,t("添加服务","Add server")).click();
   await button(mcp,t("添加认证头","Add header")).click();
   await mcp.locator("input[type=password]").waitFor();
-  await page.keyboard.press("Escape");
   await page.keyboard.press("Escape");
   await mcp.waitFor({state:"hidden"});
   assert.deepEqual(await calls(),[]);

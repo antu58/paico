@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { ChevronLeft, ChevronRight, Pencil, Server, Plus, RefreshCw, Trash2, X } from "lucide-react";
+import { ChevronLeft, Pencil, Server, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { mcpEndpoint, mcpHeaders, mcpPatch, type McpClient, type McpInput, type McpServer } from "../api/mcp";
-import { DialogSurface, Modal } from "./overlays";
+import { Modal } from "./overlays";
 import { Toggle } from "./ui";
 import { useToast } from "./Toast";
 import "./mcp.css";
@@ -42,14 +42,14 @@ function Tool({tool,t}:{tool:McpServer["tools"][number];t:Copy}) {
   </li>;
 }
 
-type Props = {client:McpClient;lang:"zh"|"en";close:()=>void};
-export function McpDialog({client,lang,close}:Props) {
+type Props = {client:McpClient;lang:"zh"|"en";mobile:boolean;offlineNotice?:React.ReactNode;close:()=>void};
+export function McpPage({client,lang,mobile,close,offlineNotice}:Props) {
   const t:Copy=(zh,en)=>lang==="zh"?zh:en;
   const {show}=useToast();
   const [rows,setRows]=useState<McpServer[]>();
   const [selected,select]=useState<string>();
   const row=rows?.find(r=>r.id===selected);
-  const [editing,edit]=useState(false);
+  const [editing,edit]=useState<"add"|"edit">();
   const [deleting,confirmDelete]=useState(false);
   const [stale,setStale]=useState<Record<string,string>>({});
   const [failure,fail]=useState<Failure>();
@@ -97,7 +97,7 @@ export function McpDialog({client,lang,close}:Props) {
 
   function back() {
     if (!conflict) fail(undefined);
-    if (editing) edit(false);
+    if (editing) edit(undefined);
     else if (row) select(undefined);
     else close();
   }
@@ -111,37 +111,43 @@ export function McpDialog({client,lang,close}:Props) {
   const outdated=(r:McpServer)=>stale[r.id]===r.tools_synced_at;
   const error=failure && <div className="mcp-error" role="alert">
     {message(t,failure)}
-    {(conflict || !rows) && <button type="button" className="secondary" onClick={()=>{edit(false);setRows(undefined);void load();}}>
+    {(conflict || (!editing && !rows?.length)) && <button type="button" className="secondary" onClick={()=>{edit(undefined);setRows(undefined);void load();}}>
       {conflict?t("重新加载","Reload"):t("重试","Retry")}</button>}
   </div>;
 
-  if (editing) return <Editor row={row} t={t} back={back} pending={pending} conflict={conflict} error={error}
-    save={input=>{
-      const patch=row && mcpPatch(row,input);
-      const probe=!patch || patch.url || patch.headers;
-      void run(probe?t("正在检测…","Checking…"):t("保存中…","Saving…"),
-        ()=>row&&patch?client.update(row.id,patch):client.create(input),
-        result=>{
-          if (row) updated(result);
-          else setRows(current=>[...(current??[]),result]);
-          select(result.id);
-          edit(false);
-          show(t("服务已保存","Server saved"),{tone:"success"});
-        });
-    }}/>;
-
-  const title=row?.name??t("MCP 服务","MCP servers");
+  const title=t("MCP 服务","MCP servers");
+  const listHeader=<header className="sidebar-head workspace-page-header">
+    {mobile && <button className="icon-button" aria-label={t("返回","Back")} onClick={back}><ChevronLeft/></button>}
+    <h2 className="workspace-page-title">{title}</h2>
+    <button className="icon-button" title={add} aria-label={add} disabled={!rows||busy||conflict}
+      onClick={()=>{fail(undefined);edit("add");}}><Plus size={20}/></button>
+  </header>;
+  const list=<div className="sidebar-scroll">
+    {rows?.map(r=><div className={"mcp-row"+(r.id===row?.id?" selected":"")} key={r.id}>
+      <button disabled={busy||conflict} aria-current={r===row?"true":undefined} onClick={()=>{fail(undefined);select(r.id);}}>
+        <strong title={r.name}>{r.name}</strong>
+        <small><span>{new URL(r.url).hostname}</span> · {count(r)}</small>
+        {outdated(r)&&<small className="mcp-stale">{t("刷新失败","Refresh failed")}</small>}
+      </button>
+      <Toggle label={r.name} checked={r.enabled} disabled={busy||conflict}
+        onChange={enabled=>void run(t("保存中…","Saving…"),()=>client.update(r.id,{enabled,expected_version:r.version}),updated)}/>
+    </div>)}
+  </div>;
   return <>
-    <DialogSurface key={selected} className="modal mcp-dialog profile-canvas" label={title} close={back} dismissible={!busy || !rows}>
-      <header className="modal-title">
-        {row && <button className="icon-button" aria-label={t("返回","Back")} disabled={busy} onClick={back}><ChevronLeft/></button>}
-        <h2>{title}</h2>
-        <button className="icon-button" aria-label={closeLabel} disabled={busy && !!rows} onClick={close}><X size={18}/></button>
-      </header>
-      <div className="modal-body">
-        {error}
-        {pending && <div role="status" className="mcp-progress">{pending}</div>}
-        {row ? <>
+    {!mobile && <aside className="context-sidebar mcp-sidebar" aria-label={title}>{listHeader}{list}</aside>}
+    <main className="main-area mcp-page">
+      {offlineNotice}
+      {row ? <header className="workspace-page-header">
+        {mobile && <button className="icon-button" aria-label={t("返回","Back")} disabled={busy} onClick={back}><ChevronLeft/></button>}
+        <h2 className="workspace-page-title" title={row.name}>{row.name}</h2>
+        <button className="icon-button" aria-label={t("编辑","Edit")} title={t("编辑","Edit")} disabled={busy||conflict}
+          onClick={()=>{fail(undefined);edit("edit");}}><Pencil size={17}/></button>
+        <button className="icon-button mcp-delete" aria-label={t("删除","Delete")} title={t("删除","Delete")} disabled={busy||conflict}
+          onClick={()=>confirmDelete(true)}><Trash2 size={17}/></button>
+      </header> : mobile && listHeader}
+      {!editing && error}
+      {!editing && pending && <div role="status" className="mcp-progress">{pending}</div>}
+      {row ? <section key={row.id} className="mcp-detail profile-canvas">
           <div className="profile-card mcp-info">
             <span>{row.url}</span>
             <small>{t("上次同步","Last synced")} {new Date(row.tools_synced_at).toLocaleString(lang==="zh"?"zh-CN":"en",{dateStyle:"medium",timeStyle:"short"})}</small>
@@ -155,25 +161,27 @@ export function McpDialog({client,lang,close}:Props) {
           {outdated(row) && <p className="mcp-stale">{t("刷新失败，显示上次同步的清单。","Refresh failed. Showing the last synced list.")}</p>}
           {row.tools.length?<ul className="profile-card mcp-tools">{row.tools.map(tool=><Tool key={tool.name} t={t} tool={tool}/>)}</ul>
             :<div className="mcp-empty">{t("暂无工具","No tools available")}</div>}
-        </> : rows?.length ? <div className="profile-card">
-          {rows.map(r=><div className="mcp-row" key={r.id}>
-            <button disabled={busy||conflict} onClick={()=>{fail(undefined);select(r.id);}}>
-              <span><strong>{r.name}</strong><small>{new URL(r.url).hostname} · {count(r)}{outdated(r)&&t(" · 刷新失败"," · Refresh failed")}</small></span>
-              <ChevronRight size={16} aria-hidden="true"/>
-            </button>
-            <Toggle label={r.name} checked={r.enabled} disabled={busy||conflict}
-              onChange={enabled=>void run(t("保存中…","Saving…"),()=>client.update(r.id,{enabled,expected_version:r.version}),updated)}/>
-          </div>)}
-        </div> : rows && <div className="mcp-empty"><Server size={26}/><strong>{t("暂无 MCP 服务","No MCP servers yet")}</strong>
+      </section> : rows?.length ? mobile ? list :
+        <div className="mcp-empty"><Server size={28}/>{t("选择一个服务","Select a server")}</div>
+        : rows && !failure && !busy && <div className="mcp-empty"><Server size={28}/>
+          <strong>{t("暂无 MCP 服务","No MCP servers yet")}</strong>
           {t("启用后，所有派派都能按需使用","Once enabled, all Pais can use the server as needed.")}</div>}
-      </div>
-      {rows && <footer className="modal-footer">
-        {row ? <>
-          <button className="secondary ghost mcp-delete" disabled={busy||conflict} onClick={()=>confirmDelete(true)}><Trash2 size={16}/>{t("删除","Delete")}</button>
-          <button className="secondary" disabled={busy||conflict} onClick={()=>{fail(undefined);edit(true);}}><Pencil size={15}/>{t("编辑","Edit")}</button>
-        </> : <button className="primary" disabled={busy||conflict} onClick={()=>{fail(undefined);edit(true);}}><Plus size={16}/>{add}</button>}
-      </footer>}
-    </DialogSurface>
+    </main>
+    {editing && <Editor row={editing==="edit"?row:undefined} t={t} back={back} pending={pending} conflict={conflict} error={error}
+    save={input=>{
+      const patch=editing==="edit" && row && mcpPatch(row,input);
+      const probe=!patch || patch.url || patch.headers;
+      void run(probe?t("正在检测…","Checking…"):t("保存中…","Saving…"),
+        ()=>row&&patch?client.update(row.id,patch):client.create(input),
+        result=>{
+          if (patch) updated(result);
+          else setRows(current=>[...(current??[]),result]);
+          select(result.id);
+          edit(undefined);
+          show(t("服务已保存","Server saved"),{tone:"success"});
+        });
+    }}/>}
+
     {row && deleting && <Modal title={t("删除服务？","Delete server?")} closeLabel={closeLabel} close={()=>confirmDelete(false)}
       footer={<><button className="secondary ghost" onClick={()=>confirmDelete(false)}>{cancel}</button>
         <button className="danger" onClick={()=>{

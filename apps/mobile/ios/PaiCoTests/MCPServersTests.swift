@@ -165,7 +165,6 @@ final class MCPServersTests: XCTestCase {
         let state = AppState(preferences: p, storage: storage)
         let model = MCPDirectory()
         let row = server()
-        model.rows = [row]
         model.client = { _ in throw SkiffError.http(502, "MCP_UNSAFE_RESPONSE") }
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let previous = scene.windows.first { $0.isKeyWindow }
@@ -184,12 +183,15 @@ final class MCPServersTests: XCTestCase {
         }
         p.language = .zh
         window.overrideUserInterfaceStyle = .dark
-        let host = UIHostingController(rootView: NavigationStack { MCPServersView(directory: model) }
+        let host = UIHostingController(rootView: NavigationStack { MCPServersView(sidebarWidth: phone ? nil : 272, directory: model) }
             .environmentObject(p).environmentObject(state).environment(\.locale, p.locale)
             .dynamicTypeSize(.xxxLarge))
         window.rootViewController = host
         window.makeKeyAndVisible()
-        try await Task.sleep(for: .milliseconds(400))
+        await model.perform(MCPRequest("GET"))
+        XCTAssertNil(model.rows)
+        try await capture("zh-dark-list-failure")
+        model.rows = [row]
         model.selected = row.id
         await model.perform(MCPRequest("POST", row.id))
         XCTAssertEqual(model.failure, .unsafe)
