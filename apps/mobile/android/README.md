@@ -102,6 +102,8 @@ adb pull "/sdcard/Download/paico-tests/${OUT##*/}" "$OUT/android"
 
 ### MCP 和设备工具
 
+沿用上面的独立测试包和回环网关。选 `DeviceToolsUiTest#loginLayout` 实拍中英文和明暗弹窗，对比 GitHub 与 Codex 的码区、复制、授权和取消按钮。选 `DeviceToolsUiTest#managedLogin` 核对退出后再次登录、防误关、复制和显式取消。选 `ManagedLoginUiTest` 在本机回环 WebSocket 验证分帧解析、键盘焦点、切出返回、仅网址、过期与单次关闭。回执为合成数据，不访问外部授权页。JVM 选 `DeviceToolsTest.managedLoginUsesOnlyTrustedChallenges`、`DeviceCapabilitiesTest.terminalWireAndSplitUTF8AndControls`。
+
 沿用定向截图步骤，选 `McpUiTest#lightChinese` 验证独立管理，`DeviceToolsUiTest#offlineDeviceToolsMatrix` 验证模拟 GitHub 授权。JVM 选 `AgentConfigurationTest`、`TokenUsageTest` 和 `SchedulesTest`，验证设备配置、用量和已有任务时区保留。
 
 ### 连续复制与顶部提示（664）

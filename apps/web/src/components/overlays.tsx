@@ -115,6 +115,7 @@ export function DialogSurface({
     <dialog
       ref={ref}
       className={"dialog-surface " + className}
+      closedby={dismissible || cancel ? undefined : "none"}
       aria-label={label}
       aria-labelledby={labelledBy}
       aria-modal="true"

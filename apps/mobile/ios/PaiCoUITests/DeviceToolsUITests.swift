@@ -3,33 +3,114 @@ import UIKit
 
 final class DeviceToolsUITests: XCTestCase {
     @MainActor func testManagedLogin() {
+        continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-zh", "--preview-light", "--preview-managed-codex"]
-        app.launch()
         defer { app.terminate() }
         let phone = UIDevice.current.userInterfaceIdiom == .phone
-        XCTAssertTrue(app.buttons[phone ? "skiff-phone-tab-nodes" : "skiff-rail-nodes"].firstMatch.waitForExistence(timeout: 15))
-        app.buttons[phone ? "skiff-phone-tab-nodes" : "skiff-rail-nodes"].firstMatch.tap()
+        for (language, theme) in [("zh", "light"), ("en", "dark")] {
+            let zh = language == "zh"
+            let variant = (phone ? "phone" : "tablet") + "-\(language)-\(theme)"
+            app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-" + language, "--preview-" + theme,
+                                   "--preview-managed-codex", "--preview-login-success", "-AppleLanguages", zh ? "(zh-Hans)" : "(en)", "-AppleLocale", zh ? "zh_CN" : "en_US"]
+            if !zh { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryXXXL"] }
+            app.launch()
+            XCTAssertTrue(app.descendants(matching: .any)["skiff-auth-state-signed-in-isolated"].waitForExistence(timeout: 15))
+            (phone ? app.tabBars.buttons[zh ? "设备" : "Devices"] : app.buttons["skiff-rail-nodes"]).firstMatch.tap()
+            app.buttons["skiff-node-row-preview-mac"].tap()
+            app.buttons["skiff-managed-menu-codex"].tap()
+            let logout = app.buttons[zh ? "退出登录" : "Sign out"]
+            XCTAssertTrue(logout.waitForExistence(timeout: 5))
+            let menu = XCTAttachment(screenshot: app.screenshot())
+            menu.name = "logout-menu-" + variant; menu.lifetime = .keepAlways; add(menu)
+            logout.tap()
+            func capture(_ prefix: String, _ value: String) -> [CGRect] {
+                let code = app.staticTexts[prefix + "-code"]
+                XCTAssertTrue(code.waitForExistence(timeout: 5))
+                XCTAssertEqual(code.label, value)
+                XCTAssertFalse(app.buttons["Ctrl+C"].exists)
+                XCTAssertFalse(app.textFields[zh ? "输入命令" : "Command"].exists)
+                let copy = app.buttons[prefix + "-copy"], authorize = app.buttons[prefix + "-authorize"], close = app.buttons[prefix + "-close"]
+                let frames = [code, copy, authorize, close].map { element in
+                    XCTAssertTrue(element.isHittable)
+                    return element.frame
+                }
+                print("MEASURE \(variant) \(prefix) code copy authorize close \(frames)")
+                let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+                shot.name = variant + "-" + prefix; shot.lifetime = .keepAlways; add(shot)
+                code.swipeDown()
+                XCTAssertTrue(code.exists)
+                if prefix == "agent-login" {
+                    if !phone {
+                        app.typeKey(.tab, modifierFlags: [])
+                        app.typeKey(.escape, modifierFlags: [])
+                        XCTAssertTrue(close.isHittable)
+                    }
+                    XCUIDevice.shared.press(.home)
+                    app.activate()
+                    XCTAssertTrue(code.waitForExistence(timeout: 5))
+                    XCTAssertEqual(code.label, value)
+                    copy.tap()
+                    XCTAssertTrue(app.staticTexts["skiff-operation-toast"].waitForExistence(timeout: 3))
+                }
+                close.tap()
+                XCTAssertTrue(code.waitForNonExistence(timeout: 5))
+                return frames
+            }
+            app.buttons["device-tool-sign-in"].tap()
+            let github = capture("device-tool", "DEMO-390A")
+            app.buttons["agent-login-codex"].tap()
+            let agent = capture("agent-login", "DEMO-12345")
+            XCTAssertEqual(agent[0].minX, github[0].minX, accuracy: 1)
+            if agent[1].minX > agent[0].minX {
+                XCTAssertEqual(agent[1].midY, agent[0].midY, accuracy: 1)
+            }
+            for i in 1...3 {
+                XCTAssertEqual(agent[i].minX, github[i].minX, accuracy: 1)
+                XCTAssertEqual(agent[i].minY, github[i].minY, accuracy: 1)
+                XCTAssertEqual(agent[i].width, github[i].width, accuracy: 1)
+                XCTAssertEqual(agent[i].height, github[i].height, accuracy: 1)
+            }
+            XCTAssertTrue(app.buttons["agent-login-codex"].isHittable)
+            app.buttons["agent-login-codex"].tap()
+            let open = app.buttons["agent-login-authorize"]
+            XCTAssertTrue(open.waitForExistence(timeout: 5))
+            open.tap()
+            XCTAssertTrue(open.waitForNonExistence(timeout: 5))
+            XCTAssertTrue(app.switches["skiff-agent-toggle-codex"].waitForExistence(timeout: 5))
+            app.terminate()
+        }
+    }
+
+    @MainActor func testManagedLoginURLOnlyAndExpiry() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        defer { app.terminate() }
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
+        app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-en", "--preview-light",
+                               "--preview-managed-codex", "--preview-managed-claude", "--preview-login-expired"]
+        app.launch()
+        XCTAssertTrue(app.descendants(matching: .any)["skiff-auth-state-signed-in-isolated"].waitForExistence(timeout: 15))
+        (phone ? app.tabBars.buttons["Devices"] : app.buttons["skiff-rail-nodes"]).firstMatch.tap()
         app.buttons["skiff-node-row-preview-mac"].tap()
-        app.buttons["skiff-managed-menu-codex"].tap()
-        XCTAssertTrue(app.buttons["退出登录"].waitForExistence(timeout: 5))
-        let menu = XCTAttachment(screenshot: app.screenshot())
-        menu.name = "logout-menu"; menu.lifetime = .keepAlways; add(menu)
-        app.buttons["退出登录"].tap()
-        XCTAssertTrue(app.buttons["agent-login-codex"].waitForExistence(timeout: 5))
-        app.buttons["agent-login-codex"].tap()
-        XCTAssertTrue(app.staticTexts["agent-login-code"].waitForExistence(timeout: 5))
-        XCTAssertEqual(app.staticTexts["agent-login-code"].label, "DEMO-12345")
-        XCTAssertFalse(app.buttons["Ctrl+C"].exists)
-        XCTAssertFalse(app.textFields["输入命令"].exists)
-        XCTAssertTrue(app.buttons["agent-login-authorize"].exists)
+        app.buttons["agent-login-claude"].tap()
+        let open = app.buttons["agent-login-authorize"], close = app.buttons["agent-login-close"]
+        XCTAssertTrue(open.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["agent-login-code"].exists)
+        XCTAssertFalse(app.buttons["agent-login-copy"].exists)
+        XCTAssertTrue(app.buttons["Continue interactive sign-in"].exists)
         let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-        shot.name = "tools-codex"; shot.lifetime = .keepAlways; add(shot)
-        app.staticTexts["agent-login-code"].swipeDown()
-        XCTAssertTrue(app.staticTexts["agent-login-code"].exists)
-        app.buttons["agent-login-copy"].tap()
-        app.buttons["agent-login-close"].tap()
-        XCTAssertTrue(app.staticTexts["agent-login-code"].waitForNonExistence(timeout: 5))
+        shot.name = "url-only"; shot.lifetime = .keepAlways; add(shot)
+        open.tap()
+        let retry = app.buttons["Try again"]
+        XCTAssertTrue(retry.waitForExistence(timeout: 5))
+        XCTAssertFalse(open.exists)
+        XCTAssertTrue(close.isHittable)
+        retry.swipeDown()
+        XCTAssertTrue(close.isHittable)
+        retry.tap()
+        XCTAssertTrue(open.waitForExistence(timeout: 5))
+        close.tap()
+        XCTAssertTrue(open.waitForNonExistence(timeout: 5))
     }
 
     @MainActor func testOfflineDeviceToolsMatrix() throws {

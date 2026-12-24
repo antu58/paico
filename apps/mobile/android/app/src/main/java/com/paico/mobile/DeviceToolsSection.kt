@@ -12,6 +12,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -145,6 +146,8 @@ internal fun DeviceToolsSection(model: AppModel, node: Node) {
     }
 }
 
+internal val authorizationDialogWidth = 368.dp
+
 @Composable private fun DeviceToolDialog(model: AppModel, controller: DeviceToolsController, id: Any, disconnect: Boolean) {
     val context = LocalContext.current
     var localError by remember { mutableStateOf<String?>(null) }
@@ -152,6 +155,7 @@ internal fun DeviceToolsSection(model: AppModel, node: Node) {
     LaunchedEffect(code) { localError = null }
     val error = controller.failure
     LinearDialog(
+        modifier = if (disconnect) Modifier else Modifier.width(authorizationDialogWidth),
         onDismissRequest = { if (disconnect && !controller.disconnecting) controller.close(id) },
         title = {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -164,17 +168,8 @@ internal fun DeviceToolsSection(model: AppModel, node: Node) {
                 if (disconnect) Text(model.t("仅在此设备上退出 GitHub。", "This signs out of GitHub on this device only."))
                 if (error != null) Text(error.message(model::t), color = linear.danger)
                 else if (!disconnect && code != null) {
-                    Text(model.t("复制设备码，在 GitHub 授权页输入后返回。", "Copy the code, enter it on GitHub, then return here."))
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(code, Modifier.align(Alignment.CenterVertically).testTag("device-tool-code"),
-                            style = MaterialTheme.typography.titleLarge.copy(fontFamily = FontFamily.Monospace), color = linear.ink)
-                        LinearSecondaryButton(style = SecondaryStyle.Ghost, onClick = {
-                            controller.copyCode(id) { model.copyText(it, "GitHub") }
-                        }, modifier = Modifier.testTag("device-tool-copy")) {
-                            Text(model.t("复制设备码", "Copy code"))
-                        }
-                    }
-                    LinearPrimaryButton(onClick = {
+                    AuthorizationActions(model, "GitHub", code, "device-tool", model.t("前往 GitHub 授权", "Continue to GitHub"),
+                        copy = { controller.copyCode(id) { model.copyText(it, "GitHub") } }) {
                         controller.openAuthorization(id, model.preview) {
                             val intent = Intent(Intent.ACTION_VIEW, Uri.parse(githubAuthorizationPage)).addCategory(Intent.CATEGORY_BROWSABLE)
                             // Ask Android's default browser to open the fixed HTTPS page, not an in-app WebView.
@@ -183,8 +178,7 @@ internal fun DeviceToolsSection(model: AppModel, node: Node) {
                                 localError = model.t("无法打开浏览器。", "Couldn’t open the browser.")
                             }
                         }
-                    }, modifier = Modifier.testTag("device-tool-authorize")) { Text(model.t("前往 GitHub 授权", "Continue to GitHub")) }
-                    ToolProgress(model.t("等待授权…", "Waiting for authorization…"))
+                    }
                 } else if (!disconnect) ToolProgress(model.t("正在获取授权码…", "Getting an authorization code…"))
                 localError?.let { Text(it, color = linear.danger) }
             }
@@ -208,7 +202,28 @@ internal fun DeviceToolsSection(model: AppModel, node: Node) {
     )
 }
 
-@Composable private fun ToolProgress(label: String) {
+@Composable
+internal fun AuthorizationActions(
+    model: AppModel, name: String, code: String?, tag: String, action: String, copy: (String) -> Unit, open: () -> Unit
+) {
+    val scale = LocalDensity.current.fontScale.coerceAtLeast(1f)
+    if (code != null) {
+        Text(model.t("复制设备码，在 $name 授权页输入后返回。", "Copy the code, enter it on $name, then return here."))
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(code, Modifier.align(Alignment.CenterVertically).widthIn(min = 102.dp * scale).testTag("$tag-code"),
+                style = MaterialTheme.typography.titleLarge.copy(fontFamily = FontFamily.Monospace), color = linear.ink)
+            LinearSecondaryButton(style = SecondaryStyle.Ghost, onClick = { copy(code) }, modifier = Modifier.testTag("$tag-copy")) {
+                Text(model.t("复制设备码", "Copy code"))
+            }
+        }
+    } else Text(model.t("在浏览器中完成登录后返回。", "Sign in using your browser, then return here."))
+    LinearPrimaryButton(onClick = open, modifier = Modifier.widthIn(min = 152.dp * scale).testTag("$tag-authorize")) {
+        Text(action)
+    }
+    ToolProgress(model.t("等待授权…", "Waiting for authorization…"))
+}
+
+@Composable internal fun ToolProgress(label: String) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 1.5.dp, color = linear.muted)
         Text(label, style = MaterialTheme.typography.bodySmall, color = linear.secondary)

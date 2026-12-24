@@ -158,7 +158,7 @@ private struct ManagedCLIRow: View {
     let probe: AgentProbe
     var onEdit: (() -> Void)?
     var onReset: (() -> Void)?
-    @State private var login = false
+    @State private var login: DeviceMaintenance?
     @State private var confirm = false
     private var name: String { AgentProbe.label(probe.engine) }
     private var agent: NodeAgent? { node.externalAgent(probe.engine) }
@@ -214,7 +214,7 @@ private struct ManagedCLIRow: View {
                 Toggle(name, isOn: Binding(get: { agent?.enabled == true }, set: { enabled in
                     Task { _ = await state.setAgentEnabled(nodeID: node.id, engine: probe.engine, enabled: enabled) }
                 })).labelsHidden().accessibilityIdentifier("skiff-agent-toggle-" + probe.engine)
-            case "login": Button(p.text("登录", "Sign in")) { login = true }.disabled(!node.canTerminal)
+            case "login": Button(p.text("登录", "Sign in")) { login = DeviceMaintenance(state, node) }.disabled(!node.canTerminal)
                 .accessibilityIdentifier("agent-login-" + probe.engine)
             case "install" where !probe.found: Button(p.text("启用", "Enable")) { act("install") }
             default: EmptyView()
@@ -257,11 +257,17 @@ private struct ManagedCLIRow: View {
         .font(.subheadline)
         .frame(minHeight: 44)
         .disabled(!node.online || state.busy)
-        .sheet(isPresented: $login) {
-            NavigationStack { TerminalView(node: node, login: probe.engine) }.interactiveDismissDisabled(true)
-                .presentationDetents([.medium, .large])
+        .sheet(item: $login) { target in
+            let device = target.device(in: state)
+            TerminalView(node: node, login: probe.engine)
+                .skiffSheetNavigation(background: SkiffTheme.floatingBg)
+                .interactiveDismissDisabled()
+                .presentationDetents([.height(300), .large])
+                .presentationDragIndicator(.visible)
+                .onChange(of: device?.canTerminal != true || device?.probe(probe.engine)?.ready == true, initial: true) { _, done in
+                    if done { login = nil }
+                }
         }
-        .onChange(of: probe.ready || !node.canTerminal) { _, done in if done { login = false } }
         .alert(p.text("卸载 \(name)？", "Uninstall \(name)?"), isPresented: $confirm) {
             Button(p.text("取消", "Cancel"), role: .cancel) {}
             Button(p.text("卸载", "Uninstall"), role: .destructive) { act("uninstall") }
@@ -1676,6 +1682,7 @@ private final class TerminalSession: ObservableObject {
     private var session: URLSession?
     private var task: Task<Void, Never>?
     private var generation = 0
+    var started: Bool { generation > 0 }
     private var preview = false
     private var pendingUTF8 = Data()
     func start(state: AppState, node: Node, login: String?) {
@@ -1689,8 +1696,9 @@ private final class TerminalSession: ObservableObject {
             if login == "codex" {
                 let sample = Data("\r\nWelcome to Codex [v\u{1b}[90m0.180.0\u{1b}[0m]\r\n\u{1b}[90mOpenAI's command-line coding agent\u{1b}[0m\r\n\r\nFollow these steps to sign in with ChatGPT using device code authorization:\r\n\r\n1. Open this link in your browser and sign in to your account\r\n   \u{1b}[94mhttps://auth.openai.com/\r\ncodex/device\u{1b}[0m\r\n\r\n2. Enter this one-time code \u{1b}[90m(expires in 15 minutes)\u{1b}[0m\r\n   \u{1b}[94mDEMO-\r\n12345\u{1b}[0m\r\n\r\n\u{1b}[90mContinue only if you started this login in Codex. If a website or another person gave you this code, cancel.\u{1b}[0m\r\n\r\n".utf8)
                 for i in stride(from: 0, to: sample.count, by: 7) { append(sample.subdata(in: i..<min(sample.count, i+7))) }
-            }
-            else { output = state.preferences.text("离线终端预览\n", "Offline terminal preview\n") + "$ " }
+            } else if login == "claude", ProcessInfo.processInfo.arguments.contains("--preview-managed-claude") {
+                output = "https://claude.ai/oauth/authorize?client_id=test&redirect_uri=fixture"
+            } else { output = state.preferences.text("离线终端预览\n", "Offline terminal preview\n") + "$ " }
             return
         }
         task = Task { [weak self] in
@@ -1744,6 +1752,7 @@ private final class TerminalSession: ObservableObject {
         catch { if generation == current { failure = error; stop() } }
     }
     func stop() {
+        guard connected || task != nil else { return }
         generation += 1
         task?.cancel(); task = nil
         socket?.cancel(with: .normalClosure, reason: nil); socket = nil
@@ -1765,11 +1774,13 @@ struct TerminalView: View {
     @State private var interactive = false
     @State private var browser: URL?
     var body: some View {
-        Group {
+        VStack(spacing: 0) {
             if let login, !interactive { signIn(login) }
             else { terminal }
         }
-        .onAppear { connection.start(state: state, node: node, login: login) }
+        .onAppear {
+            if login == nil || !connection.started { connection.start(state: state, node: node, login: login) }
+        }
         .onDisappear { connection.stop() }
         .onChange(of: phase) { _, value in if value == .background && login == nil { connection.stop() } }
     }
@@ -1777,36 +1788,42 @@ struct TerminalView: View {
     private func signIn(_ engine: String) -> some View {
         let name = AgentProbe.label(engine)
         let challenge = ManagedLoginChallenge.parse(engine, connection.output)
-        return ScrollView {
-            VStack(spacing: 18) {
-                if connection.ended || connection.failure != nil {
-                    Text(p.text("登录会话已结束，请查看智能体状态。", "Sign-in session ended. Check the agent status."))
-                    Button(p.text("重试", "Retry")) { connection.start(state: state, node: node, login: engine) }
-                } else if phase == .active {
-                    if let challenge {
-                        if let code = challenge.code {
-                            Text(p.text("复制一次性验证码，在授权页输入后返回。", "Copy the one-time code, enter it on the authorization page, then return here."))
-                            Text(code).font(.title2.monospaced().weight(.semibold)).accessibilityIdentifier("agent-login-code")
-                            Button(p.text("复制验证码", "Copy code")) { state.copyText(code, expiresAt: .now.addingTimeInterval(300)) }
-                                .accessibilityIdentifier("agent-login-copy")
+        return DeviceLoginForm(title: p.text("登录 \(name)", "Sign in to \(name)"), icon: Image(systemName: "terminal"),
+                               prefix: "agent-login", cancel: { dismiss() }) {
+            if connection.ended || connection.failure != nil {
+                Text(p.text("登录会话已结束，请查看智能体状态。", "Sign-in session ended. Check the agent status."))
+                    .foregroundStyle(SkiffTheme.danger)
+                Button(p.text("重试", "Try again")) { connection.start(state: state, node: node, login: engine) }
+                    .buttonStyle(SkiffSecondaryButtonStyle())
+            } else if phase == .active {
+                if let challenge {
+                    if let code = challenge.code {
+                        Text(p.text("复制验证码，在授权页输入后返回。", "Copy the code, enter it in your browser, then return."))
+                        DeviceLoginCode(code: code, title: p.text("复制验证码", "Copy code"), prefix: "agent-login") {
+                            state.copyText(code, expiresAt: .now.addingTimeInterval(300))
                         }
-                        Button(p.text("打开授权页", "Open authorization page")) {
-                            if !state.preview { browser = challenge.url }
-                        }.buttonStyle(.borderedProminent).accessibilityIdentifier("agent-login-authorize")
+                    } else {
+                        Text(p.text("在浏览器中完成登录后返回。", "Sign in using your browser, then return here."))
                     }
-                    ProgressView(challenge == nil ? p.text("正在获取登录信息…", "Getting sign-in details…") : p.text("等待授权…", "Waiting for authorization…"))
-                    if engine != "codex", challenge?.code == nil, connection.connected {
-                        Button(p.text("继续交互登录", "Continue interactive sign-in")) { interactive = true }
+                    DeviceLoginButton(title: p.text("打开浏览器登录", "Sign in via browser")) {
+                        if !state.preview {
+                            browser = challenge.url
+                        } else if state.previewLoginExpired(nodeID: node.id, engine: engine) {
+                            connection.ended = true
+                            connection.stop()
+                        }
                     }
+                    .accessibilityIdentifier("agent-login-authorize")
                 }
-            }.padding(20).frame(maxWidth: .infinity)
+                DeviceLoginProgress(text: challenge == nil ? p.text("正在获取登录信息…", "Getting sign-in details…") : p.text("等待授权…", "Waiting for authorization…"))
+                if engine != "codex", challenge?.code == nil, connection.connected {
+                    Button(p.text("继续交互登录", "Continue interactive sign-in")) { interactive = true }
+                        .buttonStyle(SkiffSecondaryButtonStyle(ghost: true))
+                }
+            }
         }
-        .navigationTitle(name + p.text(" · 登录", " · Sign in")).navigationBarTitleDisplayMode(.inline)
-        .toolbar { ToolbarItem(placement: .topBarTrailing) {
-            Button(p.text("取消登录", "Cancel sign-in")) { dismiss() }.accessibilityIdentifier("agent-login-close")
-        } }
         .sheet(isPresented: Binding(get: { browser != nil }, set: { if !$0 { browser = nil } })) {
-            if let browser { GitHubBrowser(url: browser) }
+            if let browser { GitHubBrowser(url: browser).presentationCompactAdaptation(.sheet) }
         }
     }
 

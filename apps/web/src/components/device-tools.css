@@ -8,7 +8,7 @@
 .device-tool-account i { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--success); margin-right: 6px; vertical-align: 1px; }
 .device-tool-modal { width: min(396px, calc(100vw - 32px)); overflow-wrap: anywhere; }
 .device-tool-modal .modal-title h2 { display: flex; align-items: center; gap: 7px; }
-.device-tool-login { display: grid; gap: 10px; }
+.device-tool-login { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
 .device-tool-code { display: flex; gap: 8px; }
 .device-tool-code code {
   display: flex;
@@ -25,7 +25,7 @@
   overflow-wrap: anywhere;
   user-select: all;
 }
-.device-tool-code code.agent-login-code { font-size: clamp(16px, 4vw, 21px); font-weight: 600; }
+.agent-login-challenge:not([hidden]) { display: contents; }
 .device-tool-code button { flex: none; }
 .device-auth-link { justify-content: center; text-decoration: none; }
 .device-auth-error { color: var(--danger); margin: 10px 0 0; font-size: 13px; }

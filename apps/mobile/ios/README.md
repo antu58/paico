@@ -51,6 +51,8 @@
 
 将测试目标替换为 `-only-testing:PaiCoUITests` 可运行 UI 测试。测试存储、推送和接口见[客户端契约](../../../docs/okf/services/多端客户端形态.md)与[服务接口](../../../server/README.md)。
 
+智能体登录选测使用独立包名 `SKIFF_BUNDLE_ID=com.paico.app.uitest.auth812`，串行运行 iPhone、iPad。选 `PaiCoTests/DeviceToolsTests/testManagedLoginChallenge` 和 `PaiCoTests/PaiCoTests/testTicketAndTerminalFrames` 检查网址、验证码、终端消息与模拟票据。选 `PaiCoUITests/DeviceToolsUITests/testManagedLogin` 实拍 GitHub 和 Codex 的中英、深浅及大字布局，比较按钮位置并检查下滑、切回、复制、取消和登录成功。选 `PaiCoUITests/DeviceToolsUITests/testManagedLoginURLOnlyAndExpiry` 检查 Claude 仅网址、过期和重试。UI 用例只在隔离预览内解析合成的终端输出并注入结果，不启动真实授权。
+
 更新专项使用独立测试包名及离线数据。选择 `-only-testing:PaiCoTests/AppUpdateTests` 覆盖双通道竞争、同版本高构建、忽略与重查、乱序响应、平台与商店链接校验、通知状态、强制更新及设置页实拍。选择 `-only-testing:PaiCoUITests/PaiCoUITests/testUpdateSettingsNavigation` 检查设置跳转、手动检查失败、开关和返回后状态。预览模式不请求发行服务，不发真实通知。
 
 工作文件夹原卡测试使用隔离包名 `SKIFF_BUNDLE_ID=com.paico.app.uitest.grant766`，选 `-only-testing:PaiCoTests/WorkingFolderGrantTests`。在已有且空闲的 iPhone 和 iPad 上串行运行。`testInvalidAndStaleDoNotSubmit` 检查无效卡片、过期、版本变化、重入与切号，`testWireAndReadback` 拦截确认和拒绝的请求原文，核对冲突、节点失败、断网回读及跨端拒绝，`testConflictReadbackSupersedesLocalError` 核对 409 后只显示回读到的终态，`testCardAppearance` 用合成数据在真实 SwiftUI 会话中截取中英深浅、长路径与终态，图片保存在 xcresult。全程不写入设备授权。

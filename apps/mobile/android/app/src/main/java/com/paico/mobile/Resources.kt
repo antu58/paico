@@ -526,7 +526,6 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
     val selection: MutableState<String> = client?.selectedNode ?: rememberSaveable { mutableStateOf("") }
     var selected by selection
     var operation by remember { mutableStateOf<Pair<Node, NodeAction>?>(null) }
-    var login by remember { mutableStateOf<String?>(null) }
     var fileTarget by rememberSaveable { mutableStateOf<Pair<String, String>?>(null) }
     fun current(target: Node) = model.workspace.nodes.find { it.node_id == target.node_id && it.created_at == target.created_at }
     var manageAgents by remember { mutableStateOf(false) }
@@ -581,21 +580,26 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
     LaunchedEffect(client, node?.node_id, node?.created_at, host?.owned, host?.online) {
         if (client != null && host?.selfUpdate != true) updateOpen = false
         if (node?.node_id != selected) selected = ""
-        login = null; operation = null; manageAgents = false; agentEditor = null; removeAgent = null; removeNode = null; renameNode = null; stunDialog = false
-    }
-    fun openLogin(target: Node, engine: String) {
-        manageAgents = false
-        login = engine
-        operation = target to NodeAction.Terminal
+        operation = null; manageAgents = false; agentEditor = null; removeAgent = null; removeNode = null; renameNode = null; stunDialog = false
     }
     val action = operation
     val actionTarget = action?.first?.let(::current)
-    if (action != null && actionTarget != null && ops != null && (login == null || canManageCli)) {
+    if (action != null && actionTarget != null && ops != null) {
         ReportDetailVisibility(true)
-        fun closeSession() { operation = null; login = null }
-        BackHandler { if (login == null) closeSession() }
-        NodeActionScreen(model, ops, actionTarget, action.second, wide, login) { closeSession() }
+        BackHandler { operation = null }
+        NodeActionScreen(model, ops, actionTarget, action.second, wide) { operation = null }
         return
+    }
+    val canLogin = canManageCli && node?.canTerminal == true && (client == null || host?.owned == true)
+    var login by remember(owner, ops, node?.node_id, node?.created_at, canLogin) { mutableStateOf<String?>(null) }
+    fun openLogin(engine: String) {
+        if (canLogin && authorized) {
+            manageAgents = false
+            login = engine
+        }
+    }
+    if (node != null && ops != null) login?.let { engine ->
+        ManagedLoginDialog(model, ops.remote, node, engine) { login = null }
     }
     Split(model, wide, node != null, { client?.sync?.cancelAcquisition(); selected = "" }, {
         val english = model.display.english()
@@ -726,7 +730,7 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
                                     val detailAgents = n.detailAgents.filter { agent -> !canManageCli || n.agent_probes.none { it.managed && it.engine == agent.engine } }
                                     managed.forEach { probe ->
                                         Surface(shape = LinearTokens.lg, color = linear.navigation) {
-                                            ManagedCLIRow(model, n, probe, { openLogin(n, probe.engine) },
+                                            ManagedCLIRow(model, n, probe, { openLogin(probe.engine) },
                                                 { agentEditor = it }, { resetCardsAgent = it })
                                         }
                                     }
@@ -832,7 +836,7 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
                                 if (idx > 0) HorizontalDivider(color = linear.floatingDivider)
                                 val managed = n.agent_probes.firstOrNull { it.engine == engine && it.managed }
                                 if (managed != null && canManageCli) {
-                                    ManagedCLIRow(model, n, managed, { openLogin(n, engine) }) {
+                                    ManagedCLIRow(model, n, managed, { openLogin(engine) }) {
                                         manageAgents = false
                                         resetCardsAgent = it
                                     }

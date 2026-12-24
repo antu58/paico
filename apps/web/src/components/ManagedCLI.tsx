@@ -4,12 +4,22 @@ import { api } from "../api";
 import { desktop } from "../desktop";
 import type { AgentCapability, AgentKind, CLIAction, Node } from "../api/models";
 import { TerminalSession } from "./NodeActions";
+import { ServiceMark } from "./ServiceMark";
 import { Modal, Toggle } from "./ui";
 import { DialogActions, Popover } from "./overlays";
 import { useToast } from "./Toast";
 
 function revealInstall(element: HTMLDivElement | null) {
   element?.scrollIntoView?.({block:"center"});
+}
+
+export function AgentLoginDialog({engine, name, node, lang, close}: {
+  engine:AgentKind; name:string; node:Node; lang:"zh"|"en"; close:()=>void;
+}) {
+  return <Modal explicitClose className="device-tool-modal" close={close} closeLabel={lang==="zh"?"关闭":"Close"}
+    title={<><ServiceMark provider={engine}/>{lang==="zh" ? `登录 ${name}` : `Sign in to ${name}`}</>}>
+    <TerminalSession node={node} lang={lang} login={engine} close={close}/>
+  </Modal>;
 }
 
 export function ManagedCLI({row, name, node, lang, disabled, toggle, menu, children, install, installPhase, leading, signIn, loginAllowed}: {
@@ -24,11 +34,11 @@ export function ManagedCLI({row, name, node, lang, disabled, toggle, menu, child
   const [open,setOpen] = useState(false), [confirm,setConfirm] = useState(false), [login,setLogin] = useState(false), [busy,setBusy] = useState(false);
   const {status,progress,engine,version,latest_version} = row;
   const active = progress && !progress.error;
+  const ready = status === "ready" || status === "update_available";
   useLayoutEffect(()=>{
     if(disabled)setOpen(false);
-    if(!loginAllowed || !node.online || !node.supports_terminal || status!=="needs_login")setLogin(false);
-  },[disabled,loginAllowed,node.online,node.supports_terminal,status]);
-  const ready = status === "ready" || status === "update_available";
+    if(!loginAllowed || !node.online || !node.supports_terminal || ready)setLogin(false);
+  },[disabled,loginAllowed,node.online,node.supports_terminal,ready]);
   const update = status === "update_required" || status === "update_available";
   const blocked = busy || disabled || !node.online;
   const canUpdate=!blocked&&!!latest_version&&latest_version!==version&&node.node_update?.compatibility!=="update_required"&&(!node.update_status||["current","failed"].includes(node.update_status));
@@ -100,6 +110,6 @@ export function ManagedCLI({row, name, node, lang, disabled, toggle, menu, child
       <p>{t("只移除托管程序，保留登录信息。","Only the managed program will be removed. Your sign-in data will be kept.")}</p>
       <DialogActions><button className="secondary ghost" onClick={()=>setConfirm(false)}>{t("取消","Cancel")}</button><button className="danger" disabled={blocked} onClick={()=>{setConfirm(false);void act("uninstall");}}>{t("卸载","Uninstall")}</button></DialogActions>
     </Modal>}
-    {login && loginAllowed && <Modal explicitClose closeLabel={t("关闭","Close")} className="device-tool-modal" title={`${name} · ${t("登录","Sign in")}`} close={()=>setLogin(false)}><TerminalSession node={node} lang={lang} login={engine} close={()=>setLogin(false)}/></Modal>}
+    {login && loginAllowed && <AgentLoginDialog node={node} lang={lang} engine={engine} name={name} close={()=>setLogin(false)}/>}
   </div>;
 }

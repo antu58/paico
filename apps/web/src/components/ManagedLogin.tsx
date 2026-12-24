@@ -63,13 +63,13 @@ export function ManagedLogin({engine,challenge,ended,lang,children}:{
   const code=challenge?.code;
   return <div className="device-tool-login">
     {ended ? <p role="status">{t("登录会话已结束，请查看智能体状态。","Sign-in session ended. Check the agent status.")}</p> : <>
-      {challenge && <div hidden={!live}>
-        {code && <>
-          <p>{t("复制一次性验证码，在授权页输入后返回。","Copy the one-time code, enter it on the authorization page, then return here.")}</p>
-          <div className="device-tool-code"><code className="agent-login-code">{code}</code>
+      {challenge && <div className="agent-login-challenge" hidden={!live}>
+        {code ? <>
+          <p>{t("复制一次性验证码，在授权页输入后返回。","Copy the code, enter it in your browser, then return here.")}</p>
+          <div className="device-tool-code"><code>{code}</code>
             <button type="button" className="secondary ghost" onClick={()=>void copy(code)}><Copy size={14}/>{t("复制验证码","Copy code")}</button>
           </div>
-        </>}
+        </> : <p>{t("在浏览器中完成登录后返回。","Sign in using your browser, then return here.")}</p>}
         <a className="primary device-auth-link" target="_blank" rel="noopener noreferrer" href={challenge.url}>
           {t("打开授权页","Open authorization page")}<ArrowUpRight size={15}/>
         </a>

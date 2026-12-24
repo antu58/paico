@@ -655,44 +655,24 @@ struct DeviceToolsSection: View {
     }
 
     private var modal: some View {
-        VStack(spacing: 0) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 15) {
-                    if let failure = controller.failure {
-                        errorLabel(failure)
-                        Button(p.text("重试", "Try again")) { controller.retry(presentation) }
-                            .buttonStyle(SkiffSecondaryButtonStyle())
-                    } else if scenePhase == .active, let code = controller.code {
-                        Text(p.text("复制设备码，在 GitHub 授权页输入后返回。", "Copy the code, enter it on GitHub, then return here."))
-                        ViewThatFits(in: .horizontal) {
-                            HStack(spacing: 12) { codeLabel(code); copyButton }
-                            VStack(alignment: .leading, spacing: 8) { codeLabel(code); copyButton }
-                        }
-                        Button(p.text("前往 GitHub 授权", "Continue to GitHub")) {
-                            controller.openAuthorization(presentation, preview: state.preview) { authorizationURL = $0 }
-                        }
-                        .buttonStyle(SkiffPrimaryButtonStyle()).accessibilityIdentifier("device-tool-authorize")
-                        progress(p.text("等待授权…", "Waiting for authorization…"))
-                    } else {
-                        progress(p.text("正在获取授权码…", "Getting an authorization code…"))
-                    }
+        DeviceLoginForm(title: p.text("登录 GitHub", "Sign in to GitHub"), icon: Image("ServiceGitHub"),
+                        prefix: "device-tool", busy: controller.disconnecting, cancel: { controller.close(presentation) }) {
+            if let failure = controller.failure {
+                Text(failure.message(p)).foregroundStyle(SkiffTheme.danger)
+                Button(p.text("重试", "Try again")) { controller.retry(presentation) }
+                    .buttonStyle(SkiffSecondaryButtonStyle())
+            } else if scenePhase == .active, let code = controller.code {
+                Text(p.text("复制设备码，在 GitHub 授权页输入后返回。", "Copy the code, enter it on GitHub, then return here."))
+                DeviceLoginCode(code: code, title: p.text("复制设备码", "Copy code"), prefix: "device-tool") {
+                    controller.copyCode(presentation, state: state)
                 }
-                .font(.system(size: 14)).foregroundStyle(SkiffTheme.ink)
-                .frame(maxWidth: 500, alignment: .leading).padding(20).frame(maxWidth: .infinity)
-            }
-        }
-        .navigationTitle(p.text("登录 GitHub", "Sign in to GitHub"))
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .principal) {
-                HStack(spacing: 7) {
-                    githubIcon
-                    Text(p.text("登录 GitHub", "Sign in to GitHub")).font(.headline).lineLimit(1).minimumScaleFactor(0.7)
-                }.accessibilityAddTraits(.isHeader)
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                Button(p.text("取消", "Cancel")) { controller.close(presentation) }
-                    .disabled(controller.disconnecting).accessibilityIdentifier("device-tool-close")
+                DeviceLoginButton(title: p.text("前往 GitHub 授权", "Continue to GitHub")) {
+                    controller.openAuthorization(presentation, preview: state.preview) { authorizationURL = $0 }
+                }
+                .accessibilityIdentifier("device-tool-authorize")
+                DeviceLoginProgress(text: p.text("等待授权…", "Waiting for authorization…"))
+            } else {
+                DeviceLoginProgress(text: p.text("正在获取授权码…", "Getting an authorization code…"))
             }
         }
         .skiffSheetNavigation(background: SkiffTheme.floatingBg)
@@ -700,18 +680,78 @@ struct DeviceToolsSection: View {
             if let authorizationURL { GitHubBrowser(url: authorizationURL) }
         }
     }
-    private func codeLabel(_ code: String) -> some View {
+}
+
+struct DeviceLoginForm<Content: View>: View {
+    @EnvironmentObject private var p: Preferences
+    let title: String
+    let icon: Image
+    let prefix: String
+    var busy = false
+    let cancel: () -> Void
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 15, content: content)
+                .font(.system(size: 14)).foregroundStyle(SkiffTheme.ink)
+                .frame(maxWidth: 500, alignment: .leading).padding(20).frame(maxWidth: .infinity)
+        }
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                HStack(spacing: 7) {
+                    icon.foregroundStyle(SkiffTheme.ink).accessibilityHidden(true)
+                    Text(title).font(.headline).lineLimit(1).minimumScaleFactor(0.7)
+                }.accessibilityAddTraits(.isHeader)
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button(p.text("取消", "Cancel"), action: cancel)
+                    .disabled(busy).accessibilityIdentifier(prefix + "-close")
+            }
+        }
+    }
+}
+
+struct DeviceLoginCode: View {
+    let code: String
+    let title: String
+    let prefix: String
+    let copy: () -> Void
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) { label; copyButton }
+            VStack(alignment: .leading, spacing: 8) { label; copyButton }
+        }
+    }
+
+    private var label: some View {
         Text(code).font(.system(size: 20, weight: .semibold, design: .monospaced)).privacySensitive()
-            .accessibilityIdentifier("device-tool-code")
+            .frame(minWidth: 126, alignment: .leading) // Reserve ten monospaced characters.
+            .accessibilityIdentifier(prefix + "-code")
     }
     private var copyButton: some View {
-        Button(p.text("复制设备码", "Copy code")) { controller.copyCode(presentation, state: state) }
-            .buttonStyle(SkiffSecondaryButtonStyle(ghost: true)).accessibilityIdentifier("device-tool-copy")
+        Button(title, action: copy)
+            .buttonStyle(SkiffSecondaryButtonStyle(ghost: true)).accessibilityIdentifier(prefix + "-copy")
     }
-    private func errorLabel(_ error: DeviceToolFailure) -> some View {
-        Text(error.message(p)).foregroundStyle(SkiffTheme.danger)
+}
+
+struct DeviceLoginButton: View {
+    @EnvironmentObject private var p: Preferences
+    let title: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) { Text(title).frame(minWidth: p.chinese ? 120 : 140) }
+            .buttonStyle(SkiffPrimaryButtonStyle())
     }
-    private func progress(_ text: String) -> some View {
+}
+
+struct DeviceLoginProgress: View {
+    let text: String
+    var body: some View {
         HStack(spacing: 8) { ProgressView().controlSize(.small); Text(text).foregroundStyle(SkiffTheme.muted) }
     }
 }

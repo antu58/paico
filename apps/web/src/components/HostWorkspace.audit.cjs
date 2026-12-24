@@ -1,5 +1,5 @@
 // From apps/web: npx vite build --outDir "$SKIFF_QA_DIR/site"
-// Then with Playwright on NODE_PATH: node src/components/HostWorkspace.audit.cjs [--guide|--toolbox|--setup]
+// Then with Playwright on NODE_PATH: node src/components/HostWorkspace.audit.cjs [--guide|--toolbox|--setup|--agent-login]
 const {chromium,_electron}=require("playwright");
 const assert=require("node:assert/strict");
 const {join,sep,extname}=require("node:path");
@@ -18,7 +18,8 @@ const streams=new Set();
 let state,posts,patches,reads,mode,seq=200,online=true,retryCount=0,deletes=0;
 let busyTool=false;
 let account=v.identity.body, dismissals=0, registrations=0, holdSnapshot, holdInstall, failSnapshot=false, failDismiss=false;
-const toolbox=process.argv.includes("--toolbox");
+const agentLogin=process.argv.includes("--agent-login");
+const toolbox=agentLogin || process.argv.includes("--toolbox");
 const guideOnly=process.argv.includes("--guide");
 const actions=[];
 function switchTo(key,guide=false){
@@ -65,7 +66,7 @@ const server=http.createServer(async(req,res)=>{
       assert.equal(path,"/api/v1/nodes/"+node.node_id+"/tools/github/"+action);
       if(busyTool){busyTool=false;return send({error:"DEVICE_TOOL_BUSY: private-diagnostic"},409);}
     }
-    if(action==="start")return send({node_id:node.node_id,tool:"github",session_id:"f".repeat(32),status:"pending",flow:"device_code",user_code:"DEMO-1234",auth_url:"https://github.com/login/device",expires_at:new Date(Date.now()+300000).toISOString()});
+    if(action==="start" || agentLogin && action==="f".repeat(32))return send({node_id:node.node_id,tool:"github",session_id:"f".repeat(32),status:"pending",flow:"device_code",user_code:"DEMO-1234",auth_url:"https://github.com/login/device",expires_at:new Date(Date.now()+300000).toISOString()});
     if(action==="cancel")return send({node_id:node.node_id,tool:"github",session_id:"f".repeat(32),status:"canceled"});
     const connected=action==="f".repeat(32);
     const status=action==="uninstall"?"not_installed":action==="install"?"installing":connected?"logged_in":"logged_out";
@@ -230,7 +231,7 @@ async function audit(origin,electron) {
       readAvatarCache:async()=>null,writeAvatarCache:async()=>false,toolboxStatus:async()=>window.toolboxFailed?Promise.reject(Error("Toolbox unavailable")):window.catalog || [
         {engine:"codex",managed:true,found:false,runnable:false,status:"not_installed"},
         {engine:"claude",managed:true,found:true,runnable:false,status:"needs_login"}]};
-  },{electron:electron||toolbox});
+  },{electron:electron||toolbox&&!agentLogin});
   const go=async (dark,flags="")=>{
     await page.goto("about:blank");await page.goto(origin+"/#"+(dark?"dark&en&":"")+flags);
   };
@@ -658,16 +659,148 @@ async function audit(origin,electron) {
         window.catalog=rows;
         Object.assign(window.skiffDesktop,{workingFoldersList:async()=>["/demo"],workingFoldersAdd:async()=>[],workingFoldersRemove:async()=>[]});
       },desk.agent_probes);
-      let sockets=0,deliver,closed;
+      let sockets=0,deliver,closed,end,connected;
       await page.routeWebSocket(/\/ws\/terminal\//,ws=>{
-        assert.equal(new URL(ws.url()).searchParams.get("login"),"codex");
+        const engine=new URL(ws.url()).searchParams.get("login");
+        assert(engine==="codex" || agentLogin && engine==="claude");
         sockets++;
+        connected?.();
         closed=new Promise(resolve=>ws.onClose(resolve));
+        end=()=>ws.send(JSON.stringify({type:"terminal_close",error:"expired"}));
         // Captured from Codex 0.180.0 with a loopback issuer; normalize origin and force two hard wraps.
         const prompt="\r\nWelcome to Codex [v\x1b[90m0.180.0\x1b[0m]\r\n\x1b[90mOpenAI's command-line coding agent\x1b[0m\r\n\r\nFollow these steps to sign in with ChatGPT using device code authorization:\r\n\r\n1. Open this link in your browser and sign in to your account\r\n   \x1b[94mhttps://auth.openai.com/\r\ncodex/device\x1b[0m\r\n\r\n2. Enter this one-time code \x1b[90m(expires in 15 minutes)\x1b[0m\r\n   \x1b[94mDEMO-\r\n12345\x1b[0m\r\n\r\n\x1b[90mContinue only if you started this login in Codex. If a website or another person gave you this code, cancel.\x1b[0m\r\n\r\n";
-        deliver=()=>{for(let i=0;i<prompt.length;i+=7)
-          ws.send(JSON.stringify({type:"terminal_output",data:Buffer.from(prompt.slice(i,i+7)).toString("base64")}));};
+        const output=engine==="codex"?prompt:"Open https://claude.ai/oauth/authorize?client_id=test&redirect_uri=fixture\r\n";
+        deliver=()=>{for(let i=0;i<output.length;i+=7)
+          ws.send(JSON.stringify({type:"terminal_output",data:Buffer.from(output.slice(i,i+7)).toString("base64")}));};
       });
+      if(agentLogin){
+        Object.assign(desk.tools[0],{logged_in:false,status:"logged_out",supports_remote_login:true,account_label:""});
+        const probe=desk.agent_probes[0];
+        const dialog=page.locator("dialog[open]");
+        const cancel=dialog.getByRole("button",{name:/取消登录|Cancel sign-in/});
+        const keepOpen=async()=>{
+          await page.mouse.click(2,2);
+          await page.keyboard.press("Escape");
+          await page.keyboard.press("Escape");
+          assert(await cancel.isVisible());
+        };
+        const start=async name=>{
+          const count=sockets;
+          const opened=new Promise((resolve,reject)=>{
+            const timeout=setTimeout(()=>reject(Error("Missing terminal")),7000);
+            connected=()=>{clearTimeout(timeout);resolve();};
+          });
+          await page.locator(".managed-cli").filter({hasText:name}).getByRole("button",{name:/登录|Sign in/}).click();
+          await visible("dialog .device-auth-spinner");
+          await keepOpen();
+          await opened;
+          assert.equal(sockets,count+1);
+          deliver();
+          await visible("dialog a");
+        };
+        const measure=async name=>{
+          await shot(name);
+          const boxes=await dialog.evaluate(el=>[el,...[".modal-title","code",".device-tool-code button","a",".modal-footer button"].map(s=>
+            el.querySelector(s))].map(n=>{
+              const {x,y,width,height}=n.getBoundingClientRect();
+              return [x,y,width,height];
+            }));
+          console.log(name,JSON.stringify(boxes));
+          return boxes;
+        };
+        await page.addInitScript(()=>{
+          Object.defineProperty(navigator,"clipboard",{value:{writeText:text=>{window.copied=text;}}});
+          const close=WebSocket.prototype.close;
+          window.terminalCloses=0;
+          WebSocket.prototype.close=function(...args){
+            if(this.url.includes("/ws/terminal/"))window.terminalCloses++;
+            return close.apply(this,args);
+          };
+        });
+        for(const dark of [false,true]){
+          const prefix=(electron?"electron":"web")+(dark?"-en-dark":"-zh-light");
+          await page.setViewportSize(dark?{width:820,height:540}:{width:1360,height:920});
+          Object.assign(probe,{status:"needs_login",runnable:false,available:false});
+          await go(dark);
+          await page.locator('.rail button[aria-label="'+(dark?"Devices":"设备")+'"]').click();
+          await page.locator(".device-node-card").filter({hasText:"Studio"}).click();
+          await page.locator(".device-tool .secondary").click();
+          await visible("dialog code");
+          await keepOpen();
+          const github=await measure(prefix+"-github");
+          await cancel.click();
+          await start("Codex");
+          const boxes=await measure(prefix+"-codex");
+          assert.deepEqual(boxes,github);
+          assert.equal(await dialog.locator(".remote-terminal").count(),0);
+          assert.equal(await dialog.locator("a").getAttribute("href"),"https://auth.openai.com/codex/device");
+          await dialog.locator(".device-tool-code button").focus();
+          await page.keyboard.press("Enter");
+          assert.equal(await page.evaluate(()=>window.copied),"DEMO-12345");
+          await page.keyboard.press("Tab");
+          assert(await dialog.locator("a:focus").count());
+          await page.keyboard.press("Tab");
+          assert(await cancel.evaluate(el=>el===document.activeElement));
+          await page.evaluate(()=>{
+            window.code=document.querySelector("dialog code");
+            Object.defineProperty(document,"hidden",{configurable:true,value:true});
+            document.dispatchEvent(new Event("visibilitychange"));
+          });
+          await dialog.locator("code").waitFor({state:"hidden"});
+          await keepOpen();
+          await afterSync(()=>page.evaluate(()=>{
+            delete document.hidden;
+            document.dispatchEvent(new Event("visibilitychange"));
+            window.dispatchEvent(new Event("focus"));
+          }));
+          await visible("dialog code");
+          await afterSync(()=>{Object.assign(probe,{status:"unavailable",reason:"auth_check"});emit("node.updated");});
+          assert(await page.evaluate(()=>window.code===document.querySelector("dialog code")));
+          await keepOpen();
+          end();
+          await dialog.getByText(/登录会话已结束|Sign-in session ended/).waitFor();
+          assert.equal(await dialog.locator("code,a").count(),0);
+          await keepOpen();
+          await cancel.click();
+          await closed;
+          assert.equal(await page.evaluate(()=>window.terminalCloses),1);
+          await afterSync(()=>{Object.assign(probe,{status:"needs_login",reason:undefined});emit("node.updated");});
+          await start("Codex");
+          await afterSync(()=>{Object.assign(probe,{status:"ready",available:true,runnable:true});emit("node.updated");});
+          await dialog.waitFor({state:"detached"});
+          await closed;
+          assert.equal(await page.evaluate(()=>window.terminalCloses),2);
+          Object.assign(install,{found:true,status:"needs_login",progress:undefined});
+          await page.evaluate(rows=>{window.catalog=rows;},desk.agent_probes);
+          await afterSync(()=>emit("node.updated"));
+          await start("Claude");
+          assert.equal(await dialog.locator("code,.device-tool-code button").count(),0);
+          const manual=dialog.getByRole("button",{name:/继续交互登录|Continue interactive sign-in/});
+          await manual.waitFor();
+          await shot(prefix+"-url");
+          await manual.click();
+          await visible("dialog .remote-terminal");
+          await dialog.getByRole("button",{name:/收起交互登录|Hide interactive sign-in/}).click();
+          await cancel.click();
+          await closed;
+          assert.equal(await page.evaluate(()=>window.terminalCloses),3);
+          if(electron){
+            const previous=state;
+            const local=attach();
+            local.agent_probes=[{...probe,status:"needs_login",runnable:false,available:false}];
+            await go(dark);
+            await visible(".host-onboarding .managed-cli");
+            await start("Codex");
+            assert.deepEqual(await measure(prefix+"-setup"),github);
+            await dialog.locator(".modal-title button").click();
+            await closed;
+            await visible(".host-onboarding .managed-cli");
+            assert.equal(await page.evaluate(()=>window.terminalCloses),1);
+            state=previous;
+          }
+        }
+        return;
+      }
       for(const dark of [false,true]){
         await page.setViewportSize(dark?{width:980,height:720}:{width:1360,height:920});
         await go(dark);

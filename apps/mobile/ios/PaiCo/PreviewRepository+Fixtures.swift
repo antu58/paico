@@ -17,6 +17,20 @@ private extension ChatMessage {
 }
 
 extension AppState {
+    func previewLoginExpired(nodeID: String, engine: String) -> Bool {
+        #if DEBUG
+        let args = ProcessInfo.processInfo.arguments
+        guard preview, storage.isIsolated, args.contains("--ui-testing-fresh") else { return false }
+        if args.contains("--preview-login-expired") { return true }
+        if args.contains("--preview-login-success"),
+           let i = workspace.nodes.firstIndex(where: { $0.id == nodeID }),
+           let j = workspace.nodes[i].agent_probes?.firstIndex(where: { $0.engine == engine }) {
+            workspace.nodes[i].agent_probes?[j].status = "ready"
+        }
+        #endif
+        return false
+    }
+
     func startPreview(includeWorkerDecisions: Bool = false, includeActiveWorkers: Bool = false, includeCollaborations: Bool = false, emptyPanels: Bool = false, includeChatQueue: Bool = false, includeFeedback: Bool = false, includeGlobalSearch: Bool = false, includeStage2: Bool = false, includeMemoryHint: Bool = false) async {
         guard storage.isIsolated else { return }
         await perform {
@@ -70,6 +84,9 @@ extension PreviewRepository {
         if previewArgs.contains("--preview-managed-codex"), let i = initialWorkspace.nodes.firstIndex(where: { $0.id == "preview-mac" }) {
             initialWorkspace.nodes[i].agent_probes = [.init(managed: true, latest_version: "2.2.0", engine: "codex",
                                                             found: true, runnable: true, status: "update_available", version: "2.1.0")]
+            if previewArgs.contains("--preview-managed-claude") {
+                initialWorkspace.nodes[i].agent_probes?.append(.init(managed: true, engine: "claude", found: true, runnable: false, status: "needs_login"))
+            }
         }
         if previewArgs.contains("--preview-avatar-layers") {
             for (index, id) in zip(initialWorkspace.bots.indices.dropFirst(), ["cloudlet", "scallop", "wisp"]) {

@@ -5,22 +5,20 @@ import { ChevronLeft, Bot, Laptop, Server } from "lucide-react";
 import { deviceEngineNames } from "../api/agentModels";
 import type { AgentKind, Node } from "../api/models";
 import type { Lang } from "../preferences";
-import { TerminalSession } from "./NodeActions";
-import { ManagedCLI } from "./ManagedCLI";
+import { AgentLoginDialog, ManagedCLI } from "./ManagedCLI";
 import { Modal } from "./overlays";
 import { useToolbox } from "./useDesktopInstalls";
 import "./host-setup.css";
 
 type Setup = { lang: Lang; close: () => void };
 
-function Step({lang, title, close, back, children, login}: Setup & {
-  login?: boolean;
+function Step({lang, title, close, back, children}: Setup & {
   title: string; back?:()=>void; children: ReactNode;
 }) {
   const zh=lang==="zh";
   return <Modal className="host-onboarding" title={title} close={close} closeLabel={zh?"关闭":"Close"}
-    explicitClose={login} cancel={back} back={!login && back && <button autoFocus className="icon-button" aria-label={zh?"返回":"Back"} onClick={back}><ChevronLeft size={18}/></button>}
-    footer={!login && <button className="secondary ghost" onClick={close}>{zh?"暂不":"Not now"}</button>}>
+    cancel={back} back={back && <button autoFocus className="icon-button" aria-label={zh?"返回":"Back"} onClick={back}><ChevronLeft size={18}/></button>}
+    footer={<button className="secondary ghost" onClick={close}>{zh?"暂不":"Not now"}</button>}>
     <section className="host-step">{children}</section>
   </Modal>;
 }
@@ -96,9 +94,9 @@ export function DesktopHostSetup(props:Setup & (Startup | Toolbox)) {
   const login=!completed && scope && terminal?.scope===scope ? terminal.engine : undefined;
   // Never re-launch a terminal after a lease gap or a replacement registration.
   useEffect(()=>{if(!login)back();},[login]);
-  return <Step lang={lang} close={close} login={!!login} title={login ? engineName(login) : desktopTitle(lang)}>
+  if (login && "node" in props) return <AgentLoginDialog node={props.node} lang={lang} engine={login} name={engineName(login)} close={back}/>;
+  return <Step lang={lang} close={close} title={desktopTitle(lang)}>
     {"status" in props ? <StartupStatus {...props}/> :
-      login ? <TerminalSession node={props.node} login={login} lang={lang} close={back}/> :
       <ToolboxRows {...props} signIn={engine=>setTerminal({scope,engine})}/>}
   </Step>;
 }

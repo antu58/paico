@@ -266,14 +266,15 @@ it("updates ten download frames in place, even when every host revision changes"
   }
   act(()=>sync.connection(false));
   expect(sync.deviceDisplay).toBeUndefined();
-  expect(dialog.isConnected).toBe(false);
-  nodes.pop();
+  expect(dialog.isConnected).toBe(true);
   expect(nodes.every(n=>n.isConnected)).toBe(true);
   expect(button("Cancel")!.disabled).toBe(true);
   act(()=>sync.connection(true));
   expect(sync.deviceDisplay).toBeUndefined();
   await step(11);
   expect(nodes.every(n=>n.isConnected)).toBe(true);
+  publish({...http.complete.body,nodes:[{...desk,supports_terminal:false,agent_probes:[login]}]});
+  expect(dialog.isConnected).toBe(false);
   act(()=>sync.event({type:"node.deleted",resource_id:desk.node_id}));
   expect(nodes.some(n=>n.isConnected)).toBe(false);
 });

@@ -42,6 +42,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.core.view.doOnLayout
 import com.google.gson.JsonParser
 import kotlinx.coroutines.CancellationException
@@ -558,24 +560,20 @@ internal fun NodeAgentCard(
 }
 
 @Composable
-internal fun NodeActionScreen(model: AppModel, ops: NodeOperations, node: Node, action: NodeAction, wide: Boolean, login: String? = null, close: () -> Unit) {
-    if (login != null && (node.agent_probes.any { it.engine == login && it.ready } || !node.canTerminal)) {
-        LaunchedEffect(Unit) { close() }
-        return
-    }
+internal fun NodeActionScreen(model: AppModel, ops: NodeOperations, node: Node, action: NodeAction, wide: Boolean, close: () -> Unit) {
     Column(Modifier.fillMaxSize().background(linear.canvas)) {
-        val title = if (login != null) externalAgents.first { it.first == login }.second + model.t(" · 登录", " · Sign in") else when (action) {
+        val title = when (action) {
             NodeAction.Terminal -> model.t("终端", "Terminal")
             NodeAction.Desktop -> model.t("远程桌面", "Remote desktop")
         }
-        PageTopBar(model, title, back = if (login == null) close else null, bell = wide && login == null) {
-            LinearTextButton(onClick = close) { Text(if (login != null) model.t("取消登录", "Cancel sign-in") else model.t("断开", "Disconnect")) }
+        PageTopBar(model, title, back = close, bell = wide) {
+            LinearTextButton(onClick = close) { Text(model.t("断开", "Disconnect")) }
         }
         Column(Modifier.fillMaxSize().padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            if (!model.foreground && login == null) {
+            if (!model.foreground) {
                 LaunchedEffect(Unit) { close() }
             } else when (action) {
-                NodeAction.Terminal -> TerminalPanel(model, ops, node, login)
+                NodeAction.Terminal -> TerminalPanel(model, ops.remote, node, null)
                 NodeAction.Desktop -> DesktopPanel(model, ops, node)
             }
         }
@@ -643,25 +641,65 @@ internal fun TransferContent(
 }
 
 @Composable
-private fun ColumnScope.TerminalPanel(model: AppModel, ops: NodeOperations, node: Node, login: String?) {
+internal fun ManagedLoginDialog(model: AppModel, remote: DeviceApi?, node: Node, engine: String, close: () -> Unit) {
+    if (node.agent_probes.any { it.engine == engine && it.ready }) {
+        LaunchedEffect(Unit) { close() }
+        return
+    }
+    val name = externalAgents.first { it.first == engine }.second
+    LinearDialog(
+        modifier = Modifier.width(authorizationDialogWidth),
+        onDismissRequest = {},
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                EngineBrand(when (engine) {
+                    "codex" -> "openai-codex"
+                    "agy", "gemini" -> "google"
+                    "copilot" -> "github-copilot"
+                    else -> null
+                })
+                Text(model.t("登录 $name", "Sign in to $name"))
+            }
+        },
+        text = { Column { TerminalPanel(model, remote, node, engine) } },
+        confirmButton = {},
+        dismissButton = {
+            LinearSecondaryButton(style = SecondaryStyle.Ghost, onClick = close, modifier = Modifier.testTag("agent-login-close")) {
+                Text(model.t("取消登录", "Cancel sign-in"))
+            }
+        },
+        properties = DialogProperties(
+            dismissOnClickOutside = false, dismissOnBackPress = false,
+            usePlatformDefaultWidth = LocalDialogPane.current == null,
+            securePolicy = if (model.preview) SecureFlagPolicy.Inherit else SecureFlagPolicy.SecureOn)
+    )
+}
+
+@Composable
+private fun ColumnScope.TerminalPanel(model: AppModel, remote: DeviceApi?, node: Node, login: String?) {
+    val demo = remote == null && model.preview
     val demoPrefix = model.t("【预览】", "[Preview] ")
-    var connected by remember { mutableStateOf(ops.demo) }
-    var status by remember { mutableStateOf(if (ops.demo) "open" else "connecting") }
-    var output by remember { mutableStateOf(if (ops.demo && login == null) demoPrefix + "PaiCo> " else "") }
+    var connected by remember { mutableStateOf(demo) }
+    var status by remember { mutableStateOf(if (demo) "open" else "connecting") }
+    var output by remember { mutableStateOf(if (demo && login == null) demoPrefix + "PaiCo> " else "") }
     var input by remember { mutableStateOf("") }
     var socket by remember { mutableStateOf<WebSocket?>(null) }
     val handler = remember { Handler(Looper.getMainLooper()) }
     val alive = remember { java.util.concurrent.atomic.AtomicBoolean(true) }
     val buffer = remember { TerminalOutput() }
-    fun append(bytes: ByteArray) { output = (output + buffer.accept(bytes)).takeLast(64_000) }
+    var challenge by remember { mutableStateOf<ManagedLoginChallenge?>(null) }
+    fun append(bytes: ByteArray) {
+        output = (output + buffer.accept(bytes)).takeLast(64_000)
+        if (login != null) managedLoginChallenge(login, output)?.let { challenge = it }
+    }
     LaunchedEffect(Unit) {
-        if (ops.demo && login == "codex") {
+        if (demo && login == "codex") {
             val sample = "\r\nWelcome to Codex [v\u001b[90m0.180.0\u001b[0m]\r\n\u001b[90mOpenAI's command-line coding agent\u001b[0m\r\n\r\nFollow these steps to sign in with ChatGPT using device code authorization:\r\n\r\n1. Open this link in your browser and sign in to your account\r\n   \u001b[94mhttps://auth.openai.com/\r\ncodex/device\u001b[0m\r\n\r\n2. Enter this one-time code \u001b[90m(expires in 15 minutes)\u001b[0m\r\n   \u001b[94mDEMO-\r\n12345\u001b[0m\r\n\r\n\u001b[90mContinue only if you started this login in Codex. If a website or another person gave you this code, cancel.\u001b[0m\r\n\r\n"
             sample.chunked(7).forEach { append(it.toByteArray()) }
         }
-        if (!ops.demo) {
+        if (!demo) {
             try {
-                val api = requireNotNull(ops.remote)
+                val api = requireNotNull(remote)
                 val ticket = api.ticket(node.node_id, "terminal")
                 socket = api.socket(node.node_id, "terminal", ticket, object : WebSocketListener() {
                     override fun onOpen(webSocket: WebSocket, response: Response) {
@@ -694,37 +732,36 @@ private fun ColumnScope.TerminalPanel(model: AppModel, ops: NodeOperations, node
         onDispose { alive.set(false); socket?.send(TerminalProtocol.close()); socket?.close(1000, null) }
     }
     fun send(text: String) {
-        if (ops.demo) append((if (text == "\u0003") "^C\n" + demoPrefix + "PaiCo> " else text.replace('\r', '\n') + demoPrefix + model.t("未执行真实命令", "No real command executed") + "\nPaiCo> ").toByteArray())
+        if (demo) append((if (text == "\u0003") "^C\n" + demoPrefix + "PaiCo> " else text.replace('\r', '\n') + demoPrefix + model.t("未执行真实命令", "No real command executed") + "\nPaiCo> ").toByteArray())
         else if (socket?.send(TerminalProtocol.input(text)) != true) { connected = false; status = "failed" }
     }
     var interactive by remember { mutableStateOf(false) }
-    if (login != null && !model.foreground) return
-    if (login != null && !interactive) {
-        val uri = LocalUriHandler.current
-        val challenge = remember(login, output) { managedLoginChallenge(login, output) }
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
-            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            if (status == "failed" || status == "closed") {
-                Text(model.t("登录会话已结束，请查看智能体状态。", "Sign-in session ended. Check the agent status."))
-            } else {
-                challenge?.code?.let { code ->
-                    Text(model.t("复制一次性验证码，在授权页输入后返回。", "Copy the one-time code, enter it on the authorization page, then return here."))
-                    Text(code, Modifier.testTag("agent-login-code"), style = MaterialTheme.typography.headlineSmall)
-                    LinearSecondaryButton({ model.copyText(code, login) }, Modifier.testTag("agent-login-copy")) {
-                        Text(model.t("复制验证码", "Copy code"))
+    if (login != null) {
+        val ended = status == "failed" || status == "closed"
+        val live = model.foreground && model.authorized(node)
+        if (!interactive || ended || !live || challenge?.code != null) {
+            val uri = LocalUriHandler.current
+            var browserFailed by remember { mutableStateOf(false) }
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                val details = challenge
+                when {
+                    ended -> Text(model.t("登录会话已结束，请查看智能体状态。", "Sign-in session ended. Check the agent status."), color = linear.danger)
+                    !live -> ToolProgress(model.t("正在重新连接…", "Reconnecting…"))
+                    details == null -> ToolProgress(model.t("正在获取登录信息…", "Getting sign-in details…"))
+                    else -> {
+                        val name = externalAgents.first { it.first == login }.second
+                        AuthorizationActions(model, name, details.code, "agent-login", model.t("打开浏览器登录", "Sign in via browser"),
+                            copy = { model.copyText(it, login) }) {
+                            if (!model.preview) browserFailed = runCatching { uri.openUri(details.url) }.isFailure
+                        }
+                        if (browserFailed) Text(model.t("无法打开浏览器。", "Couldn’t open the browser."), color = linear.danger)
                     }
                 }
-                if (challenge != null) LinearPrimaryButton({
-                    if (!ops.demo) runCatching { uri.openUri(challenge.url) }.onFailure { status = "failed" }
-                }, Modifier.testTag("agent-login-authorize")) { Text(model.t("打开授权页", "Open authorization page")) }
-                CircularProgressIndicator(Modifier.size(22.dp))
-                Text(if (challenge == null) model.t("正在获取登录信息…", "Getting sign-in details…")
-                    else model.t("等待授权…", "Waiting for authorization…"), color = linear.secondary)
-                if (login != "codex" && challenge?.code == null && connected)
+                if (live && !ended && login != "codex" && details?.code == null && connected)
                     TextButton({ interactive = true }) { Text(model.t("继续交互登录", "Continue interactive sign-in")) }
             }
+            return
         }
-        return
     }
     LinearStatus(
         when (status) {

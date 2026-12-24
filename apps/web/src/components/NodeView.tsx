@@ -234,7 +234,7 @@ function DeviceDetail({
                 !installs.candidates.length ? <p role="status">{t("暂无可启用的智能体","No agents to enable")}</p> :
                 <div className="manage-agent-list">{installs.candidates.map(row=>
                   <ManagedCLI key={row.engine} row={row} name={agentLabel(row.engine)} node={node} lang={lang} disabled={pending||update.active}
-                    loginAllowed={connected && device.supports_terminal}
+                    loginAllowed={device.supports_terminal}
                     toggle={enabled=>mutate({type:"node.agent.enable",node_id:node.node_id,engine:row.engine,enabled})}
                     install={row.found?undefined:candidate=>{setProbeOpen(false);void installs.install(candidate);}}/>
                 )}</div>}

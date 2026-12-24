@@ -23,11 +23,45 @@ class DeviceToolsUiTest {
         androidx.test.espresso.Espresso.pressBack()
     }
 
+    @Test fun loginLayout() {
+        val model = ViewModelProvider(compose.activity)[AppModel::class.java]
+        compose.waitUntil(10_000) { !model.loading && !model.busy }
+        compose.runOnIdle {
+            model.clipboard = TestClipboard()
+            model.enterPreview(PreviewEndpoint(false, managedProbes = listOf(
+                AgentProbe("codex", true, false, status = "needs_login", managed = true))))
+        }
+        compose.waitUntil(10_000) { model.preview && !model.busy }
+        compose.runOnIdle { model.page = Page.Nodes }
+        fun tag(id: String) = compose.onNodeWithTag(id)
+        tag("node-row-demo-mac").performScrollTo().performClick()
+        for ((language, appearance) in listOf(Language.zh to Appearance.light, Language.en to Appearance.dark)) {
+            compose.runOnIdle { model.changeLanguage(language); model.changeAppearance(appearance) }
+            var reference = emptyList<androidx.compose.ui.geometry.Rect>()
+            for (agent in listOf(false, true)) {
+                val prefix = if (agent) "agent-login" else "device-tool"
+                tag(if (agent) "agent-login-codex" else "device-tool-sign-in").performScrollTo().performClick()
+                compose.waitUntil(5_000) { compose.onAllNodesWithTag("$prefix-code").fetchSemanticsNodes().isNotEmpty() }
+                val cancel = compose.onNodeWithText(if (language == Language.zh) "取消登录" else "Cancel sign-in")
+                val scene = "$prefix-${language.name}-${appearance.name}"
+                val buttons = listOf(tag("$prefix-code"), tag("$prefix-copy"), tag("$prefix-authorize"), cancel)
+                val bounds = buttons.map { it.fetchSemanticsNode().boundsInWindow }
+                android.util.Log.i("LoginLayout", "$scene $bounds")
+                captureUxScreenshot(scene)
+                if (agent) assertEquals(reference, bounds) else reference = bounds
+                cancel.assertIsDisplayed().performClick()
+                tag("$prefix-code").assertDoesNotExist()
+            }
+        }
+    }
+
     @Test fun managedLogin() {
+        val clipboard = TestClipboard()
         val model = ViewModelProvider(compose.activity)[AppModel::class.java]
         compose.waitUntil(10_000) { !model.loading && !model.busy }
         compose.runOnIdle {
             model.changeLanguage(Language.zh)
+            model.clipboard = clipboard
             model.enterPreview(PreviewEndpoint(false, managedProbes = listOf(
                 AgentProbe("codex", true, true, status = "ready", managed = true))))
         }
@@ -46,7 +80,9 @@ class DeviceToolsUiTest {
         captureUxScreenshot("tools-codex")
         tryImplicitDismiss()
         compose.onNodeWithTag("agent-login-copy").performClick()
-        compose.onNodeWithText("取消登录").performClick()
+        assertEquals("DEMO-12345", clipboard.text)
+        compose.onNodeWithTag("agent-login-authorize").performClick()
+        compose.onNodeWithText("取消登录").assertIsDisplayed().performClick()
         compose.onNodeWithTag("agent-login-code").assertDoesNotExist()
     }
 

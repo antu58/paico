@@ -31,7 +31,7 @@ import {desktop} from "../desktop";
 import { currentLanguage, type Lang } from "../preferences";
 const formatSize=(size:number)=>size<1024?size+" B":size<1024**2?(size/1024).toFixed(1)+" KiB":(size/1024**2).toFixed(1)+" MiB";
 import { Section } from "./ui";
-import { Modal, Popover } from "./overlays";
+import { DialogActions, Modal, Popover } from "./overlays";
 
 const icons = {
   cloud: Cloud,
@@ -260,6 +260,7 @@ export function TerminalSession({ node, close, lang, login }: { node: Node; logi
           if (live) setStatus(event.reason || t("终端已断开", "Terminal disconnected"));
         };
         socket.onerror = () => {
+          if (live && login) setEnded(true);
           if (live) setStatus(t("终端连接失败，请确认设备在线", "Could not connect. Check that the device is online."));
         };
         subscription = term.onData((data) => {
@@ -294,7 +295,7 @@ export function TerminalSession({ node, close, lang, login }: { node: Node; logi
   }, [node.node_id,login]);
   if(login)return <><ManagedLogin engine={login} challenge={challenge} ended={ended} lang={lang}>
     {login!=="codex" && <div className="remote-terminal" ref={host} aria-label={t("交互登录","Interactive sign-in")}/>}
-  </ManagedLogin><div className="dialog-actions"><button type="button" className="secondary ghost" onClick={close}>{t("取消登录","Cancel sign-in")}</button></div></>;
+  </ManagedLogin><DialogActions><button type="button" className="secondary ghost" onClick={close}>{t("取消登录","Cancel sign-in")}</button></DialogActions></>;
   return (
     <Section
       title={t("远程终端", "Remote terminal")}
