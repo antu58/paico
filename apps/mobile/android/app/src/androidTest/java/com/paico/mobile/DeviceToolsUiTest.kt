@@ -24,12 +24,12 @@ class DeviceToolsUiTest {
     }
 
     @Test fun loginLayout() {
+        val probes = mutableListOf(AgentProbe("codex", true, false, status = "needs_login", managed = true))
         val model = ViewModelProvider(compose.activity)[AppModel::class.java]
         compose.waitUntil(10_000) { !model.loading && !model.busy }
         compose.runOnIdle {
             model.clipboard = TestClipboard()
-            model.enterPreview(PreviewEndpoint(false, managedProbes = listOf(
-                AgentProbe("codex", true, false, status = "needs_login", managed = true))))
+            model.enterPreview(PreviewEndpoint(false, managedProbes = probes))
         }
         compose.waitUntil(10_000) { model.preview && !model.busy }
         compose.runOnIdle { model.page = Page.Nodes }
@@ -53,6 +53,16 @@ class DeviceToolsUiTest {
                 tag("$prefix-code").assertDoesNotExist()
             }
         }
+        tag("agent-login-codex").performScrollTo().performClick()
+        tag("agent-login-code").assertIsDisplayed()
+        compose.runOnIdle {
+            probes[0] = AgentProbe("codex", true, true, status = "ready", managed = true)
+            model.refresh()
+        }
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Signed in to Codex").fetchSemanticsNodes().size == 1 }
+        tag("agent-login-code").assertDoesNotExist()
+        compose.onNodeWithText("Signed in to Codex").assertIsDisplayed()
+        captureUxScreenshot("codex-success")
     }
 
     @Test fun managedLogin() {
