@@ -218,7 +218,9 @@ struct MemberCreateView: View {
     var body: some View {
         let devices = state.paiDevices
         let target = devices.first { $0.available && $0.id == draft.selected } ?? devices.first(where: \.available)
-        let live = state.preview || state.hosts?.current != nil
+        let current = state.hosts?.current
+        let live = state.preview || current != nil
+        let authorized = state.preview || target.map { current?.nodes[$0.id]?.canHostPai == true } == true
         ScrollView {
             VStack(spacing: 18) {
                 Button { editingAvatar = true } label: {
@@ -324,7 +326,7 @@ struct MemberCreateView: View {
                         } catch { failure = p.message(error) }
                     }
                 }
-                .disabled(!live || target == nil || !draft.valid || submitting || state.hosts?.submission != nil)
+                .disabled(!authorized || target == nil || !draft.valid || submitting || state.hosts?.submission != nil)
             }
         }
         .alert(p.text("该设备尚未配置可用智能体，请先前往设备页启用后再选择", "Enable an agent on the Devices page before selecting this device."), isPresented: $warning) {

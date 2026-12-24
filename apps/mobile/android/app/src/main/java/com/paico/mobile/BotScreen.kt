@@ -86,7 +86,7 @@ import kotlinx.coroutines.launch
 @Composable
 internal fun BotScreen(model: AppModel, wide: Boolean, dual: WorkspaceFold? = null) {
     val hosts = model.hosts
-    val restoredRealText = rememberSaveable(model.workspace.account?.subject,
+    val restoredRealText = rememberSaveable(model.workspaceAccount?.subject,
         saver = listSaver<List<String>, String>(save = { model.exportRealComposerText() }, restore = { it })) {
         emptyList<String>()
     }
@@ -127,8 +127,8 @@ internal fun BotScreen(model: AppModel, wide: Boolean, dual: WorkspaceFold? = nu
             model.consumeChatNavigation()
         }
     }
-    val bot = model.workspace.bots.find { it.id == model.selection.bot }
-    val detailMember = model.workspace.bots.find { it.id == detailsMemberId }
+    val bot = model.workspaceBots.find { it.id == model.selection.bot }
+    val detailMember = model.workspaceBots.find { it.id == detailsMemberId }
     val details = detailMember != null
     LaunchedEffect(details, bot?.id) {
         if (!details) detailsMemberId = ""
@@ -239,7 +239,7 @@ internal fun BotScreen(model: AppModel, wide: Boolean, dual: WorkspaceFold? = nu
                     }
                 }
             } else if ((wide || phoneChat) && !details) {
-                if (wide && model.workspace.bots.isEmpty()) EmptyPais(model, Modifier.weight(1f), ::startCreation)
+                if (wide && model.workspaceBots.isEmpty()) EmptyPais(model, Modifier.weight(1f), ::startCreation)
                 else EmptyState(model.t("选择或新建派派", "Choose or create a Pai"), Modifier.weight(1f))
             }
         }
@@ -317,7 +317,7 @@ internal fun BotScreen(model: AppModel, wide: Boolean, dual: WorkspaceFold? = nu
         )
     }
     deleteMember?.let { member ->
-        if (!model.busy && model.workspace.bots.none { it.id == member.id && it.name == member.name }) {
+        if (!model.busy && model.workspaceBots.none { it.id == member.id && it.name == member.name }) {
             LaunchedEffect(member.id) {
                 deleteMember = null
                 phoneChat = false
@@ -374,7 +374,7 @@ private fun MemberList(
             )
             if (collapse != null) ConversationListToggle(model, true, collapse)
         })
-        if (model.workspace.bots.isEmpty()) {
+        if (model.workspaceBots.isEmpty()) {
             if (!wide) EmptyPais(model, Modifier.weight(1f), create)
         } else {
             LazyColumn(
@@ -383,7 +383,7 @@ private fun MemberList(
                 contentPadding = PaddingValues(start = 8.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                items(model.workspace.bots.sortedByDescending { it.kind == "secretary" }, key = { it.id }) { member ->
+                items(model.workspaceBots.sortedByDescending { it.kind == "secretary" }, key = { it.id }) { member ->
                     val setup = model.hosts?.sync?.baseline?.bots?.get(member.id)?.setupStatus
                     val preparing = setup != null && setup != "ready"
                     val sessions = if (preparing) emptyList() else model.conversationRows(member.id, sidebar = true, wide = wide)
@@ -550,7 +550,7 @@ private fun ConversationRow(
                 }
             }
             val summary = session.preview.ifBlank { session.realMessages.lastOrNull()?.text.orEmpty() }.trim()
-            val source = model.workspace.bots.firstOrNull { it.id == session.sourceBotId }?.let(model::memberName)
+            val source = model.workspaceBots.firstOrNull { it.id == session.sourceBotId }?.let(model::memberName)
             if (session.id in model.textDraftIds) {
                 DraftPreview(model, session, compact = false)
             } else if (source != null) {
@@ -857,7 +857,7 @@ private fun Chat(
                                         }
                                         else if (text != null) SharedMarkdown(text)
                                         message.resource?.let { card ->
-                                            key(model.activeRepository, model.workspace.account?.user_id, conversation.id, card.id) {
+                                            key(model.activeRepository, model.workspaceAccount?.user_id, conversation.id, card.id) {
                                                 MessageResourceCard(model, conversation.id, card, text, message)
                                             }
                                         }

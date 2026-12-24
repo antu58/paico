@@ -12,9 +12,9 @@ import { Section } from "./ui";
 export type Device = HostSnapshot["nodes"][number];
 const idle = () => () => {};
 
-export function useHostValue<T>(read:(state:HostSnapshot|undefined)=>T) {
+export function useHostValue<T>(read:(state:HostSnapshot|undefined,baseline?:HostSnapshot)=>T) {
   const sync=api.hosts;
-  return useSyncExternalStore(sync?.observe ?? idle,()=>read(sync?.confirmed),()=>read(undefined));
+  return useSyncExternalStore(sync?.observe ?? idle,()=>read(sync?.confirmed,sync?.snapshot),()=>read(undefined));
 }
 
 export function useWorkspaceNode<T extends Node|undefined>(node:T) {

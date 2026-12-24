@@ -4,7 +4,7 @@ import { api } from "../api";
 import type { Node } from "../api/models";
 import { SecretError, variableName, type NodeSecrets, type SecretInfo } from "../api/nodeSecrets";
 import type { Lang } from "../preferences";
-import { hostDeviceName, useHostBaseline, useHostValue } from "./HostDevices";
+import { hostDeviceName, useHostValue } from "./HostDevices";
 import { DialogActions, Modal } from "./overlays";
 import { Field } from "./ui";
 import { useToast } from "./Toast";
@@ -17,7 +17,7 @@ const failure = (error:unknown) => error instanceof SecretError ? error.reason :
 
 export function DeviceSecretsSection({node,lang,offline,userId}:Props) {
   const id = node.node_id;
-  const baseline = useHostBaseline()?.nodes.find(n=>n.node_id===id);
+  const baseline = useHostValue((_,s)=>s?.nodes.find(n=>n.node_id===id));
   const confirmed = useHostValue(s=>s?.nodes.find(n=>n.node_id===id));
   const client = api.nodeSecrets;
   if (!client) return null;

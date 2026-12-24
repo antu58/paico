@@ -415,6 +415,9 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         private set
     var workspace by mutableStateOf(Workspace())
         private set
+    // Navigation and chats don't observe the sync cursor or device telemetry.
+    internal val workspaceAccount by derivedStateOf(structuralEqualityPolicy()) { workspace.account }
+    internal val workspaceBots by derivedStateOf(structuralEqualityPolicy()) { workspace.bots }
     var recommendedSkills by mutableStateOf<List<RecommendedSkill>?>(null)
         private set
     var recommendedError by mutableStateOf<Throwable?>(null)

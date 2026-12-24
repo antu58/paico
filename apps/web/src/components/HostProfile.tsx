@@ -6,7 +6,7 @@ import {choices,validHostChoice,type HostNode,type ChatChoice} from "../api/host
 import type {HostSnapshot} from "../api/hostSnapshot";
 import type {Lang} from "../preferences";
 import {RefreshHostContext,deviceName} from "./HostRoute";
-import {useHostBaseline,useHostDevices} from "./HostDevices";
+import {useHostBaseline,useHostDevices,useHostValue} from "./HostDevices";
 import {HostModels,effectiveSummary} from "./ModelPicker";
 import {Modal} from "./overlays";
 
@@ -20,7 +20,7 @@ export const MemorySummary=createContext<((bot:Pai)=>{updated_at:string|null}|un
 export function HostIssue({id,lang}:Props) {
   const refresh=useContext(RefreshHostContext);
   const [busy,setBusy]=useState(false);
-  const bot=useHostBaseline()?.bots.find(b=>b.id===id);
+  const bot=useHostValue((_,s)=>s?.bots.find(b=>b.id===id));
   const zh=lang==="zh";
   if(!bot)return refresh && api.hosts ? <div className="host-issue">
     <button className="text-button" disabled={busy} onClick={async()=>{

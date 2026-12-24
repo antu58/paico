@@ -642,7 +642,7 @@ struct NodeDetail: View {
                     if let host, host.device_type == "cloud" {
                         if let detail = state.hostExtensions.view(.nodeDetail, nodeID: node.id) {
                             detail
-                        } else if let agents = host.agents, !agents.isEmpty {
+                        } else if let agents = host.agents?.filter(\.enabled), !agents.isEmpty {
                             VStack(alignment: .leading, spacing: 10) {
                                 SkiffSectionHeader(p.text("智能体", "Agents"))
                                 ForEach(agents, id: \.id) { agent in

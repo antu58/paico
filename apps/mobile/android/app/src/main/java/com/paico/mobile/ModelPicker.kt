@@ -169,7 +169,7 @@ private fun ModelRow(
     val active = options.option(selected)
     val valid = if (selected == null) inherit else active?.accepts(selected) == true
     val blocked = when {
-        loading && catalog == null -> t("正在加载…", "Loading…")
+        loading -> if (catalog == null) t("正在加载…", "Loading…") else null
         failed -> t("无法加载模型", "Couldn’t load models")
         !online -> t("电脑已离线", "Computer offline")
         !allowed || error == 403 -> t("没有修改权限", "You can’t edit this setting")

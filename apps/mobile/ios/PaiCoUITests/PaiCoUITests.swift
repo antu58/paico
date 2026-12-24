@@ -5014,11 +5014,11 @@ final class GlobalSearchUITests: XCTestCase {
             let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
             attachment.name = name; attachment.lifetime = .keepAlways; add(attachment)
         }
-        func openSearch() {
+        func openSearch(fromChat: Bool = false) {
             if phone {
-                if !app.buttons["skiff-phone-tab-search"].exists {
-                    let back = app.navigationBars.buttons.firstMatch
-                    if back.waitForExistence(timeout: 4) { back.tap() }
+                if fromChat {
+                    XCTAssertFalse(app.tabBars.firstMatch.exists)
+                    app.navigationBars.buttons.firstMatch.tap()
                 }
                 let tab = app.buttons["skiff-phone-tab-search"]
                 XCTAssertTrue(tab.waitForExistence(timeout: 6))
@@ -5085,7 +5085,7 @@ final class GlobalSearchUITests: XCTestCase {
                 if phone { XCTAssertFalse(app.buttons["skiff-global-search"].exists) }
                 screenshot("Historic jump " + suffix)
 
-                openSearch()
+                openSearch(fromChat: true)
                 XCTAssertTrue(historical.waitForExistence(timeout: 8))
                 XCTAssertEqual(app.textFields["skiff-search-input"].value as? String, zh ? "飞书 12小时" : "Feishu release")
                 app.buttons["skiff-search-reset"].tap()
@@ -5104,7 +5104,7 @@ final class GlobalSearchUITests: XCTestCase {
 
                 let canceled = theme == "dark"
                 let code = canceled ? "T-10001" : "T-009"
-                openSearch()
+                openSearch(fromChat: true)
                 app.buttons["skiff-search-reset"].tap()
                 app.buttons["skiff-search-clear"].tap()
                 enter(code.lowercased())

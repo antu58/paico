@@ -999,8 +999,10 @@ extension HostWorkspaceTests {
         state.setDraftText("Unsent fixture", sessionID: sid)
         let beforeEvent = try XCTUnwrap(hosts.memoryScope(botID: Sample.bot))
         HostStream.send("id: 7\nevent: node.updated\ndata: {\"event_id\":\"7\",\"type\":\"node.updated\",\"user_id\":\"\(uid)\",\"resource_type\":\"node\",\"resource_id\":\"desk-1\",\"occurred_at\":\"2026-12-22T03:00:00Z\",\"payload\":{}}\n\n")
-        try await waitFor { hosts.memoryScope(botID: Sample.bot) != beforeEvent }
-        try await waitFor { hosts.current != nil }
+        try await waitFor {
+            guard let next = hosts.memoryScope(botID: Sample.bot) else { return false }
+            return next != beforeEvent
+        }
         let beforeDisconnect = try XCTUnwrap(hosts.memoryScope(botID: Sample.bot))
         HostStream.finish()
         try await waitFor { hosts.current == nil }
@@ -1293,7 +1295,11 @@ extension HostWorkspaceTests {
         let hosts = HostExample.connected()
         try await hosts.refresh { _ in page() }
         let previous = try XCTUnwrap(hosts.modelContext("desk", .chat))
-        _ = hosts.receive(try HostExample.event("node.updated"), from: HostExample.account)
+        _ = hosts.receive(try HostExample.event("node.updated", id: "other"), from: HostExample.account)
+        XCTAssertEqual(hosts.modelContext("desk", .chat), previous)
+        _ = hosts.receive(try HostExample.event("node.updated", id: "desk"), from: HostExample.account)
+        XCTAssertNotNil(hosts.revalidated(previous, display: true))
+        XCTAssertNil(hosts.revalidated(previous))
         XCTAssertNil(hosts.modelContext("desk", .chat))
         XCTAssertEqual(hosts.modelContext("desk", .chat, display: true)?.options, previous.options)
         try await hosts.refresh { _ in page() }

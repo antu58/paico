@@ -726,8 +726,8 @@ extension HostWorkspace {
         return current.nodes[bot.host_node_id]?.capabilities?.chat == true
     }
 
-    func configuration(_ id: String) -> Configuration? {
-        guard let account, let current, let bot = current.bots[id], bot.host_online,
+    func configuration(_ id: String, display: Bool = false) -> Configuration? {
+        guard let account, let current = display ? baseline : current, let bot = current.bots[id], bot.host_online,
               let node = current.nodes[bot.host_node_id], !node.hasModelSettings, bot.chat_model?.selection == nil, !node.chatProbes.isEmpty,
               let revision = node.host_revision, bot.availability.memoryAvailable else { return nil }
         return Configuration(owner: account, bot: id, node: node.node_id, revision: revision,

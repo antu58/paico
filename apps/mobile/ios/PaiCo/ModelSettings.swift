@@ -132,10 +132,10 @@ extension HostWorkspace {
     }
 
     // Rebind a draft only if the new grant describes exactly the same setting.
-    func revalidated(_ draft: ModelContext) -> ModelContext? {
+    func revalidated(_ draft: ModelContext, display: Bool = false) -> ModelContext? {
         var expected = draft
         expected.generation = lease(draft.nodeID)
-        let live = modelContext(draft.nodeID, draft.target)
+        let live = modelContext(draft.nodeID, draft.target, display: display)
         return live == expected ? live : nil
     }
 
@@ -260,7 +260,7 @@ private struct ModelPicker: View {
     private var readOnly: Bool { hosts.revalidated(context).flatMap { hosts.modelWriter?($0) } == nil }
 
     private var status: String? {
-        if hosts.current != nil && hosts.revalidated(context) == nil || failure == .invalidInput {
+        if hosts.revalidated(context, display: true) == nil || failure == .invalidInput {
             return p.text("设置已变化，请重新打开。", "Settings changed. Reopen to choose again.")
         }
         if !context.online { return p.text("设备离线", "Device offline") }
@@ -275,7 +275,7 @@ private struct ModelPicker: View {
             if let status { Text(status).foregroundStyle(SkiffTheme.muted) }
             else if let options = context.options {
                 fields(options).disabled(readOnly)
-                if readOnly && hosts.current != nil {
+                if readOnly && hosts.revalidated(context) != nil {
                     Text(p.text("暂时无法更改", "Changes unavailable")).foregroundStyle(SkiffTheme.muted)
                 }
                 if failure != nil {

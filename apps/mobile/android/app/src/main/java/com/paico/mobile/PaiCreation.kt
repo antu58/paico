@@ -74,7 +74,8 @@ internal fun PaiForm(model: AppModel, guided: Boolean = false, close: () -> Unit
     val live = model.preview || client?.sync?.current != null
     val selected = devices.find { it.id == draft.device && it.available } ?: devices.firstOrNull { it.available }
     var warning by remember { mutableStateOf(false) }
-    val valid = validPaiName(draft.name) && draft.purpose.isNotBlank() && selected != null && live
+    val valid = validPaiName(draft.name) && draft.purpose.isNotBlank() && selected != null &&
+        (model.preview || client?.sync?.current?.nodes?.get(selected.id)?.canCreate == true)
     FormDialog(model, model.t("新建派派", "New Pai"), close, valid,
         saveLabel = model.t("创建", "Create"), save = { model.createMember(requireNotNull(selected).id, guided) },
         allowDismissWhileSaving = guided) {

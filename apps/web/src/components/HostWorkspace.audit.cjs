@@ -262,6 +262,7 @@ async function audit(origin,electron) {
     await paiStatus.filter({hasText:/离线|Offline/}).waitFor();
     const text=electron?"Summarize this week’s notes":"整理本周的笔记";
     await input.fill(text);
+    await page.locator(".send-button:enabled").last().waitFor();
     assert(await send.isEnabled());
     await send.click();
     await failure.waitFor();
@@ -633,7 +634,7 @@ async function audit(origin,electron) {
         for(let step=0;step<10;step++){
           install.progress.bytes=step;
           await afterSync(()=>{
-            for(const stream of streams)stream.write(": heartbeat\\n\\n");
+            for(const stream of streams)stream.write(": heartbeat\n\n");
             for(let i=0;i<12;i++){emit("node.updated");emit("bot.updated");}
           });
         }

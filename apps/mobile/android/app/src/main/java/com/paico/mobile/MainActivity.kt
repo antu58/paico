@@ -360,7 +360,7 @@ internal fun PageTopBar(
 
 @Composable
 internal fun AppShell(model: AppModel, fold: WorkspaceFold? = workspaceFold()) {
-    val account = model.workspace.account
+    val account = model.workspaceAccount
     val holder = key(account?.subject, account?.user_id) { rememberSaveableStateHolder() }
     val search = key(account?.subject, account?.user_id) { rememberSearchSession() }
     val current = model.page
@@ -556,7 +556,7 @@ private fun SkiffWebRail(
             }
         }
         Spacer(Modifier.height(6.dp))
-        if (current != Page.Bots || model.workspace.bots.none { it.id == model.selection.bot }) {
+        if (current != Page.Bots || model.workspaceBots.none { it.id == model.selection.bot }) {
             NotificationBell(model, compact = true)
             Spacer(Modifier.height(6.dp))
         }

@@ -95,7 +95,7 @@ struct HostInformation: View {
                     Text(memoryStatus).foregroundStyle(SkiffTheme.muted).multilineTextAlignment(.trailing)
                 }
                 .font(.subheadline)
-                let scope = hosts.configuration(id)
+                let scope = hosts.configuration(id, display: true)
                 let summary = pai.effective_chat_model?.label(p) ?? pai.effective_chat.map { node.chatSummary($0, chinese: p.chinese) }
                 if node.hasModelSettings || pai.chat_model?.selection != nil || (pai.effective_chat_model != nil && node.readyChatProbes.isEmpty) {
                     ModelSettingRow(host: node, target: .pai(id))
@@ -113,7 +113,7 @@ struct HostInformation: View {
                         .font(.subheadline)
                         .frame(minHeight: 44).contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain).disabled(scope == nil)
+                    .buttonStyle(.plain).disabled(hosts.configuration(id) == nil)
                     .accessibilityIdentifier("host-chat-model")
                 }
             } else if hosts.readFailed {
@@ -132,7 +132,7 @@ struct HostInformation: View {
 }
 
 extension HostWorkspace.Configuration: Identifiable {
-    var id: Self { self }
+    var id: String { bot }
 }
 
 struct HostChatPicker: View {
@@ -147,12 +147,10 @@ struct HostChatPicker: View {
 
     var body: some View {
         Group {
-            if let current = hosts.configuration(scope.bot), current.owner == scope.owner,
+            if let current = hosts.configuration(scope.bot, display: true), current.owner == scope.owner,
                current.node == scope.node, current.epoch == scope.epoch, current.revision == scope.revision,
-               let node = hosts.current?.nodes[current.node], let pai = hosts.current?.bots[current.bot] {
+               let node = hosts.baseline?.nodes[current.node], let pai = hosts.baseline?.bots[current.bot] {
                 form(node, pai, current)
-            } else if hosts.checking {
-                ProgressView()
             } else {
                 SkiffEmptyState(title: p.text("设备状态已变化，请重新选择", "Device status changed. Reopen the model picker."),
                                 symbol: "exclamationmark.circle")
@@ -226,7 +224,7 @@ struct HostChatPicker: View {
                         }
                     }
                 }
-                .disabled(!initialized || choice == saved || choice?.valid(in: node) == false)
+                .disabled(hosts.configuration(scope.bot) != current || !initialized || choice == saved || choice?.valid(in: node) == false)
             }
         }
     }
