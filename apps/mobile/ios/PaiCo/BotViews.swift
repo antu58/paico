@@ -1405,7 +1405,7 @@ private struct ChatActivityBar: View {
     private func control(_ item: ChatActivity) -> some View {
         let details = description(item)
         return HStack(spacing: 6) {
-            ProgressView().controlSize(.mini).tint(item.kind == .device ? SkiffTheme.amber : SkiffTheme.accentText)
+            ProgressView().controlSize(.mini).tint(SkiffTheme.statusRunning)
             Button { open(item) } label: {
                 Text("\(Text(details.name).bold()) · \(details.title)").lineLimit(1)
                     .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
@@ -1543,7 +1543,7 @@ private struct ChatActivityBar: View {
             } else { active = selected ? nil : kind }
         } label: {
             HStack(spacing: compact ? 2 : 5) {
-                if kind != .queue { ProgressView().controlSize(.mini).tint(tint) }
+                if kind != .queue { ProgressView().controlSize(.mini).tint(SkiffTheme.statusRunning) }
                 Text("\(title) · \(count)").lineLimit(1)
                 Image(systemName: selected ? "chevron.up" : "chevron.down").font(.system(size: 9)).opacity(0.7)
             }.foregroundStyle(selected ? tint : SkiffTheme.inkMuted)

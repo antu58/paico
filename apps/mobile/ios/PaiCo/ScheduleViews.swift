@@ -284,7 +284,7 @@ struct SchedulesView: View {
             Text(p.text("运行中", "Running"))
         }
         .font(.system(size: 12, weight: .medium))
-        .foregroundStyle(SkiffTheme.statusRunning)
+        .foregroundStyle(SkiffTheme.statusRunningText)
     }
 }
 

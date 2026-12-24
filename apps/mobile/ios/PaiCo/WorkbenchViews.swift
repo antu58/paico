@@ -565,7 +565,7 @@ struct TaskStatusIcon: View {
                     .strokeBorder(SkiffTheme.muted, style: StrokeStyle(lineWidth: 1.2, dash: [2, 2]))
                     .frame(width: 12, height: 12)
             case "doing":
-                Image(systemName: "circle.lefthalf.filled").font(.system(size: 13)).foregroundStyle(SkiffTheme.amber)
+                Image(systemName: "circle.lefthalf.filled").font(.system(size: 13)).foregroundStyle(SkiffTheme.statusRunning)
             case "needs-you":
                 Image(systemName: "exclamationmark.circle.fill").font(.system(size: 13)).foregroundStyle(SkiffTheme.danger)
             case "blocked":
@@ -781,6 +781,7 @@ private struct TaskTimeline: View {
         let waiting = ["waiting_user","needs-you"].contains(status)
         let running = ["queued","running"].contains(status)
         let ring = done ? SkiffTheme.success : waiting ? SkiffTheme.amber :
+            status == "running" ? SkiffTheme.statusRunning :
             status == "failed" ? SkiffTheme.danger.opacity(0.8) : SkiffTheme.weak.opacity(0.7)
         let label = done ? p.text("节点完成", "Completed") : waiting ? p.text("待确认", "Pending") :
             running ? p.text("处理中", "Processing") : p.activityStatus(status)
@@ -1013,7 +1014,7 @@ private struct TaskStatusMenu: View {
         Menu {
             ForEach(choices) { choice in
                 Button { status = choice.rawValue } label: {
-                    Label(choice.label(p), systemImage: choice.symbol)
+                    choice.menuLabel(p)
                 }
             }
         } label: {
@@ -1027,6 +1028,12 @@ private struct TaskStatusMenu: View {
 }
 
 extension TaskFilter {
+    @MainActor func menuLabel(_ p: Preferences) -> some View {
+        Label { Text(label(p)) } icon: {
+            Image(systemName: symbol).foregroundColor(self == .doing ? SkiffTheme.statusRunning : nil)
+        }
+    }
+
     var symbol: String {
         switch self {
         case .open: "line.3.horizontal.decrease"
@@ -1218,7 +1225,7 @@ struct TaskListView: View {
                         Button {
                             filter = selection
                         } label: {
-                            Label(selection.label(p), systemImage: selection.symbol)
+                            selection.menuLabel(p)
                         }
                     }
                     Divider()
@@ -1227,7 +1234,7 @@ struct TaskListView: View {
                     }
                     .accessibilityIdentifier("skiff-task-schedules")
                 } label: {
-                    Label(filter.label(p), systemImage: filter.symbol)
+                    filter.menuLabel(p)
                 }
                 .accessibilityIdentifier("skiff-task-filter")
             }

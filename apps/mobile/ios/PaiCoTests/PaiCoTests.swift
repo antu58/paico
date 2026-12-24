@@ -4001,6 +4001,12 @@ final class PaiCoTests: XCTestCase {
         let running = SessionRingState(status: "running", needsYou: false, unread: false)
         XCTAssertEqual(running, .running)
         XCTAssertEqual(running.color, SkiffTheme.statusRunning)
+        for (style, expected) in [(UIUserInterfaceStyle.light, [255, 160, 0]), (.dark, [255, 191, 55])] {
+            let color = UIColor(running.color).resolvedColor(with: UITraitCollection(userInterfaceStyle: style))
+            var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0
+            XCTAssertTrue(color.getRed(&r, green: &g, blue: &b, alpha: nil))
+            XCTAssertEqual([r, g, b].map { Int(($0 * 255).rounded()) }, expected)
+        }
         XCTAssertEqual(running.trimEnd, 0.72)
         for needsYou in [false, true] {
             for unread in [false, true] {

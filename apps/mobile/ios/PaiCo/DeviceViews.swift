@@ -72,8 +72,7 @@ struct NodeListRow: View {
 
     var body: some View {
         let running = !node.isCloud && node.deviceActivity(workers: state.workspace.workers) == .running
-        let amber = SkiffTheme.adaptive(dark: 0xF59E0B, light: 0xD97706)
-        let dot = running ? amber : node.online ? ProfileStyle.verified : SkiffTheme.weak
+        let dot = running ? SkiffTheme.statusRunning : node.online ? ProfileStyle.verified : SkiffTheme.weak
         let status = running ? p.text("正在执行", "Running") : node.online ? p.text("待命", "Standby") : p.text("离线", "Offline")
         let size: CGFloat = compact ? 28 : 36
         return HStack(spacing: 0) {
@@ -81,9 +80,9 @@ struct NodeListRow: View {
                 HStack(spacing: compact ? 9 : 12) {
                     Image(systemName: node.symbol)
                         .font(.system(size: compact ? 15 : 18, weight: .medium))
-                        .foregroundStyle(running ? amber : SkiffTheme.muted)
+                        .foregroundStyle(running ? SkiffTheme.statusRunning : SkiffTheme.muted)
                         .frame(width: size, height: size)
-                        .background(running ? amber.opacity(0.12) : SkiffTheme.muted.opacity(0.10),
+                        .background(running ? SkiffTheme.statusRunning.opacity(0.12) : SkiffTheme.muted.opacity(0.10),
                                     in: RoundedRectangle(cornerRadius: size / 3.5))
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 4) {

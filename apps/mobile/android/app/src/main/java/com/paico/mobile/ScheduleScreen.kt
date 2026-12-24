@@ -183,7 +183,7 @@ private fun ScheduleStatusLabel(model: AppModel, task: ScheduledTask) {
     when (task.displayStatus) {
         ScheduleStatus.Running -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             CircularProgressIndicator(Modifier.size(12.dp), color = linear.running, strokeWidth = 2.dp)
-            Text(model.t("运行中", "Running"), style = MaterialTheme.typography.labelSmall, color = linear.running)
+            Text(model.t("运行中", "Running"), style = MaterialTheme.typography.labelSmall, color = linear.runningInk)
         }
         ScheduleStatus.Active -> LinearStatus(model.t("已启用", "Enabled"), linear.success, dot = true)
         ScheduleStatus.Paused -> LinearStatus(model.t("已暂停", "Paused"), linear.secondary, dot = true)

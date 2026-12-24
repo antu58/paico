@@ -134,6 +134,7 @@ private fun TaskTimeline(model: AppModel, task: Task, member: String) {
             val ring = when {
                 done -> linear.success
                 waiting -> linear.warning
+                status == "running" -> linear.running
                 status == "failed" -> linear.danger.copy(alpha = .8f)
                 else -> linear.weak.copy(alpha = .7f)
             }

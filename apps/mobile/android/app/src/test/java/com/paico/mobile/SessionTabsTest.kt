@@ -1,5 +1,6 @@
 package com.paico.mobile
 
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import org.junit.Assert.*
 import org.junit.Test
@@ -143,7 +144,9 @@ class SessionTabsTest {
             val red = SessionRingState.NeedsYou.color(palette)
             val green = SessionRingState.CompletedUnread.color(palette)
             val gray = SessionRingState.CompletedRead.color(palette)
-            assertTrue(orange.red > orange.green && orange.green > orange.blue)
+            assertEquals(if (palette.dark) Color(0xFFFFBF37) else Color(0xFFFFA000), orange)
+            assertNotEquals(palette.runningInk, orange)
+            assertNotEquals(palette.warning, orange)
             assertTrue(red.red > red.green && red.red > red.blue)
             assertTrue(green.green > green.red && green.green > green.blue)
             assertNotEquals(green, gray)

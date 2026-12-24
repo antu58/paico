@@ -82,8 +82,9 @@ enum LinearStyle {
     static let draftPrefix = adaptive(dark: 0xEA7E83, light: 0xC44249)
     static let unread = adaptive(dark: 0xE06364, light: 0xC44249)
 
-    // Four-state session ring colors
-    static let statusRunning = adaptive(dark: 0xE8A25C, light: 0xC46B1E)
+    // Status marks and labels
+    static let statusRunning = adaptive(dark: 0xFFBF37, light: 0xFFA000)
+    static let statusRunningText = adaptive(dark: 0xE8A25C, light: 0xC46B1E)
     static let statusAttention = adaptive(dark: 0xEC777C, light: 0xD44750)
     static let statusComplete = adaptive(dark: 0x52BF78, light: 0x268B49)
     static let statusCompleteRead = adaptive(dark: 0x8A8F98, light: 0x717782)

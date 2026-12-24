@@ -1776,7 +1776,10 @@ describe("workspace title bar", () => {
       if(selector==="bot-panel")expect(rules).toContain("border-left: 1px solid var(--line)");
     }
     expect(css).toContain("-webkit-app-region: no-drag");
-    expect(css).toContain("--status-running: #e8a25c");
+    expect(css).toContain("--status-running: #ffbf37");
+    expect(css.match(/--status-running: #ffa000;/g)).toHaveLength(2);
+    expect(css).toContain(".schedule-status.running { color: var(--status-running-text); }");
+    expect(css).toContain(".activity-card .progress { --progress-fill:var(--status-running);");
     expect(css).toContain("--status-attention: #ec777c");
     expect(css).toContain("--status-complete: #52bf78");
     expect(css).toContain("--status-complete-read: #8a8f98");
@@ -4598,6 +4601,7 @@ describe("tasks and workspace configuration",()=>{
     task.activities=[
       {...run,id:"failed",status:"failed",summary:"未连上设备",session_id:null,updated_at:"2026-12-07T00:00:00Z"},
       run,collab,
+      {...run,id:"queued",status:"queued",summary:"排队中"},
       {...run,id:"complete",status:"succeeded",summary:"检查完成"},
       {...run,id:task.id,activity_type:"needs_you",status:"needs-you",summary:"确认继续？"},
     ];
@@ -4606,13 +4610,13 @@ describe("tasks and workspace configuration",()=>{
     await click(host.querySelector<HTMLButtonElement>('.rail button[aria-label="任务"]')!);
     await click(card(host,task.id).querySelector<HTMLButtonElement>(".structured-task-link")!);
     const rows=[...document.querySelectorAll<HTMLElement>(".task-timeline li")];
-    expect(rows.map(r=>r.dataset.tone)).toEqual(["neutral","neutral","neutral","completed","waiting","failed"]);
+    expect(rows.map(r=>r.dataset.tone)).toEqual(["neutral","running","running","neutral","completed","waiting","failed"]);
     expect(rows.map(r=>r.querySelector(".timeline-body")?.textContent)).toEqual([
-      undefined,run.summary,collab.summary,"检查完成","确认继续？","未连上设备",
+      undefined,run.summary,collab.summary,"排队中","检查完成","确认继续？","未连上设备",
     ]);
-    expect(rows.map(r=>!!r.querySelector("button"))).toEqual([false,true,true,true,false,false]);
-    expect(rows.map(r=>!!r.querySelector(".timeline-end svg"))).toEqual([false,true,true,true,false,false]);
-    expect(rows[4].textContent).not.toContain("去处理");
+    expect(rows.map(r=>!!r.querySelector("button"))).toEqual([false,true,true,true,true,false,false]);
+    expect(rows.map(r=>!!r.querySelector(".timeline-end svg"))).toEqual([false,true,true,true,true,false,false]);
+    expect(rows[5].textContent).not.toContain("去处理");
     expect(rows[1].querySelector("button time")).not.toBeNull();
     expect(rows[1].querySelector("button")?.textContent).toContain(run.summary);
     expect(rows[1].textContent).not.toContain("查看对话");

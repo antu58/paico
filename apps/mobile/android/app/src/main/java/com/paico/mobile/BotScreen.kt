@@ -1929,11 +1929,14 @@ private fun WorkStatusLabel(status: String, label: String) {
         "completed", "succeeded" -> "✓" to linear.success
         "waiting_user" -> "○" to linear.danger
         "failed" -> "•" to linear.danger
-        "running" -> "◔" to linear.running
+        "running" -> "◔" to linear.runningInk
         "canceled" -> "–" to linear.secondary
         else -> "•" to linear.secondary
     }
-    Text("$symbol $label", color = color, style = MaterialTheme.typography.labelSmall)
+    Text(buildAnnotatedString {
+        append("$symbol $label")
+        if (status == "running") addStyle(SpanStyle(color = linear.running), 0, symbol.length)
+    }, color = color, style = MaterialTheme.typography.labelSmall)
 }
 
 @Composable

@@ -407,9 +407,8 @@ internal fun NodeListCard(
 ) {
     val activity = node.deviceActivity(model.workspace.workers)
     val running = !node.isCloud && activity == DeviceActivity.Running
-    val amber = if (linear.dark) Color(0xFFF59E0B) else Color(0xFFD97706)
     val (status, dot) = when (activity) {
-        DeviceActivity.Running -> model.t("正在执行", "Running") to amber
+        DeviceActivity.Running -> model.t("正在执行", "Running") to linear.running
         DeviceActivity.Standby -> model.t("待命", "Standby") to ProfileStyle.verified
         DeviceActivity.Offline -> model.t("离线", "Offline") to linear.weak
     }
@@ -426,9 +425,9 @@ internal fun NodeListCard(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(Modifier.size(if (wide) 28.dp else 36.dp)
-                .background(if (running) amber.copy(alpha = .12f) else linear.secondary.copy(alpha = .1f),
+                .background(if (running) linear.running.copy(alpha = .12f) else linear.secondary.copy(alpha = .1f),
                     RoundedCornerShape(if (wide) 8.dp else 10.dp)), contentAlignment = Alignment.Center) {
-                NodeTypeIcon(node, Modifier.size(if (wide) 17.dp else 21.dp), if (running) amber else linear.secondary)
+                NodeTypeIcon(node, Modifier.size(if (wide) 17.dp else 21.dp), if (running) linear.running else linear.secondary)
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {

@@ -228,7 +228,7 @@ private fun TransferContent(model: AppModel, session: String, card: MessageResou
                 }, style = MaterialTheme.typography.labelMedium)
             if (item.status == "running" && item.size_bytes > 0) LinearProgressIndicator(
                 progress = { item.bytes_done.toFloat() / item.size_bytes }, modifier = Modifier.fillMaxWidth(),
-                color = linear.running, trackColor = linear.border)
+                color = linear.runningInk, trackColor = linear.border)
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             for (action in card.actions) {

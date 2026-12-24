@@ -528,7 +528,7 @@ private fun ActivityBar(model: AppModel, chat: Conversation, work: ConversationB
                 }
                     .padding(vertical = 10.dp).activitySurface(fill).heightIn(min = 28.dp).padding(horizontal = if (compact) 4.dp else 8.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 5.dp)) {
-                    if (kind != "queue") ActivitySpinner(tint)
+                    if (kind != "queue") ActivitySpinner()
                     Text(title, color = color, style = labelStyle)
                     Canvas(Modifier.size(10.dp)) {
                         val y = size.height * if (selected) .65f else .35f
@@ -542,7 +542,8 @@ private fun ActivityBar(model: AppModel, chat: Conversation, work: ConversationB
 }
 
 @Composable
-private fun ActivitySpinner(color: Color) {
+private fun ActivitySpinner() {
+    val color = linear.running
     val rotation = if (android.animation.ValueAnimator.areAnimatorsEnabled()) {
         rememberInfiniteTransition(label = "activity").animateFloat(
             0f, 360f, infiniteRepeatable(tween(850, easing = LinearEasing)), label = "rotation"
@@ -591,7 +592,7 @@ private fun RunningSheet(model: AppModel, items: List<ActivityControl>, close: (
 private fun ControlRow(model: AppModel, item: ActivityControl, close: (() -> Unit)? = null) {
     val device = item.kind == "device"
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (close == null) ActivitySpinner(if (device) linear.warning else linear.link)
+        if (close == null) ActivitySpinner()
         Row(Modifier.weight(1f).heightIn(min = if (close == null) 48.dp else 68.dp)
             .testTag(if (device) "running-worker-${item.id}" else "running-collaboration-${item.id}")
             .clickable(role = Role.Button) { close?.invoke(); item.open() },

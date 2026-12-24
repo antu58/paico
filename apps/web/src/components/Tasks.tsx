@@ -82,7 +82,7 @@ function Timeline({task,state,lang,openTask}:{task:Task;state:Workspace;lang:Lan
         const done=["done","succeeded","completed","confirmed","allowed","delivered"].includes(a.status);
         const waiting=["needs-you","waiting_user"].includes(a.status);
         const running=["queued","running"].includes(a.status);
-        const tone=done?"completed":waiting?"waiting":a.status==="failed"?"failed":"neutral";
+        const tone=done?"completed":waiting?"waiting":a.status==="failed" || a.status==="running"?a.status:"neutral";
         const badge=done?(zh?"节点完成":"Completed"):waiting?(zh?"待确认":"Pending"):running?(zh?"处理中":"Processing"):activityStatuses[a.status]?.[zh?0:1]||(zh?"已更新":"Updated");
         const device=nodeNameForId(state.nodes,a.node_id??undefined,a.node_alias||a.node_name||"",lang)||(zh?"设备":"device");
         const target=memberName(state,a.target_bot_id,a.target_bot_name,lang)||(zh?"派派":"Pai");
