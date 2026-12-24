@@ -79,13 +79,14 @@ export function StorageMeter({title,lang,totalBytes:total,usedBytes:used,paiByte
   </div>;
 }
 
-export function DeviceDisks({node,lang,pending}:{node:Node;lang:Lang;pending:boolean}) {
+export function DeviceDisks({node,lang,pending,quiet}:{node:Node;lang:Lang;pending:boolean;quiet?:boolean}) {
   const zh = lang==="zh", m = node.metrics, fallback = zh?"硬盘":"Disk";
   // Legacy clients report one volume. An explicit null or empty list supersedes it.
   const volumes = m?.disks===undefined && valid(m?.disk_total_bytes) && valid(m?.disk_used_bytes)
     ? [{id:"legacy",name:fallback,total_bytes:m.disk_total_bytes,used_bytes:m.disk_used_bytes,free_bytes:m.disk_total_bytes-m.disk_used_bytes}]
     : m?.disks;
   const disks = node.online && !pending && Array.isArray(volumes) ? volumes.filter(d=>d && typeof d.id==="string" && d.id) : [];
+  if (quiet && !disks.length) return null;
   const names = disks.map(d=>typeof d.name==="string" && d.name.trim() || fallback);
   const seen = new Map<string,number>();
   const rows = disks.map(({id,total_bytes:total,used_bytes:used,free_bytes:free},i)=>{

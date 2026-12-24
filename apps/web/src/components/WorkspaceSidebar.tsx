@@ -26,7 +26,7 @@ import { SessionSource } from "./CollaborationCard";
 import { ManagedNodeActions } from "./NodeView";
 import type { Mutate } from "./BotView";
 import { DeviceIcon } from "./NodeActions";
-import { EmptyDevices, deviceAvailability, hostDeviceName, useDeviceDisplay } from "./HostDevices";
+import { DeviceNotice, useDeviceConnection, EmptyDevices, deviceAvailability, hostDeviceName, useDeviceDisplay } from "./HostDevices";
 
 export type Page =
   | "bots"
@@ -126,6 +126,7 @@ export function WorkspaceSidebar({
   retryingRunner?:boolean;
 }) {
   const devices = useDeviceDisplay(page === "nodes");
+  const connection = useDeviceConnection(state.offline,page === "nodes");
   const skills = state.skills.filter(s=>s.builtin!==true);
   const renderBot = (b: Bot) => {
     const ownSidebarSessions = sidebar.filter(s => s.bot_id === b.bot_id);
@@ -277,10 +278,11 @@ export function WorkspaceSidebar({
         )}
         {page === "nodes" && (
           <>
+            {mergedHeader && !!nodes.length && connection && <DeviceNotice reason={connection} lang={lang}/>}
             {nodes.map(n=>{
               const active = state.workers.some(w=>w.node_id===n.node_id && ["queued","running","waiting_user"].includes(w.status));
               const device = devices?.nodes.find(d => d.node_id === n.node_id);
-              const online = device?.online;
+              const online = connection ? undefined : device?.online;
               const status = online === undefined ? "checking" : !online ? "offline" : active ? "running" : "standby";
               return <ManagedNodeActions key={n.node_id} node={n} lang={lang} mutate={mutate} quick protectedNode={active || (n.local && n.online)}>
                 {menu=><div className={"device-row"+(currentNode?.node_id===n.node_id?" selected":"")} data-status={status}>
@@ -291,18 +293,18 @@ export function WorkspaceSidebar({
                         <strong title={nodeListName(n,lang)}>{nodeListName(n,lang)}</strong>
                         {n.type!=="cloud"&&n.local&&<span className="device-local">{lang==="zh"?"本机":"This device"}</span>}
                       </span>
-                      <span className="device-status">
+                      {!connection && <span className="device-status">
                         {status !== "checking" && <span className="status-dot"/>}
                         {status === "running" ? (lang==="zh"?"正在执行":"Running") : deviceAvailability(device,lang)}
-                      </span>
+                      </span>}
                     </span>
                   </button>
-                  {menu}
+                  {!connection && menu}
                 </div>}
               </ManagedNodeActions>;
             })}
             {mergedHeader && !nodes.length && <EmptyDevices lang={lang} loading={state.loading} offline={state.offline}/>}
-            {api.hosts && <HostExtension extensions={hostExtensions(api.hosts)} slot="node.list.banner" lang={lang}/>}
+            {!connection && api.hosts && <HostExtension extensions={hostExtensions(api.hosts)} slot="node.list.banner" lang={lang}/>}
           </>
         )}
       </div>

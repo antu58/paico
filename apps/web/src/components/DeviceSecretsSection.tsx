@@ -21,15 +21,16 @@ export function DeviceSecretsSection({node,lang,offline,userId}:Props) {
   const baseline = useHostValue((_,s)=>s?.nodes.find(n=>n.node_id===id));
   const confirmed = useHostValue(s=>s?.nodes.find(n=>n.node_id===id));
   const client = api.nodeSecrets;
-  if (!client) return null;
-  const available = userId && node.owned && !node.ephemeral && baseline?.owned && !baseline.ephemeral &&
+  if (!client || !baseline) return null;
+  const available = !!userId && !!node.owned && !node.ephemeral && baseline.owned && !baseline.ephemeral &&
     baseline.device_type===node.device_type;
-  const status = offline ? "offline" : !available ? "denied" : !baseline.online || !node.online ? "offline" : "loading";
+  if (available && (!baseline.online || !node.online)) return null;
+  const status = available ? "loading" : "denied";
   return <Secrets key={JSON.stringify([userId,api.hosts?.session,id,node.created_at,status])}
-    client={client} initial={status} node={node} lang={lang} live={!!confirmed && confirmed===baseline && status==="loading"}/>;
+    client={client} initial={status} node={node} lang={lang} offline={offline} live={!offline && confirmed===baseline && available}/>;
 }
 
-function Secrets({node,lang,initial,client,live}:Props & {initial:View; client:NodeSecrets; live:boolean}) {
+function Secrets({node,lang,initial,client,live,offline}:Props & {initial:View; client:NodeSecrets; live:boolean}) {
   const t = (zh:string,en:string)=>lang==="zh" ? zh : en;
   const id = node.node_id;
   const [view,setView] = useState<View>(initial);
@@ -51,11 +52,16 @@ function Secrets({node,lang,initial,client,live}:Props & {initial:View; client:N
     }
   }
   useLayoutEffect(()=>{
+    if (!offline) return;
+    close();
+    setView(previous=>Array.isArray(previous) ? "loading" : previous);
+  },[offline]);
+  useLayoutEffect(()=>{
     const sync = api.hosts;
     // Invalidate synchronously, including while the transport is awaiting authentication.
     const stop = sync?.observe(()=>{
       const host = sync.confirmed?.nodes.find(n=>n.node_id===id);
-      if (!host && sync.snapshot?.nodes.some(n=>n.node_id===id) && !active.current) return;
+      if (!host && !sync.deviceIssue && sync.snapshot?.nodes.some(n=>n.node_id===id) && !active.current) return;
       if (!host?.owned || !host.online || host.ephemeral ||
           host.device_type==="cloud" && !sync.confirmed?.onboarding.extensions.node_detail) close();
     });
@@ -114,6 +120,7 @@ function Secrets({node,lang,initial,client,live}:Props & {initial:View; client:N
     }
   }
 
+  if (!live && (view==="loading" || rows && (offline || !rows.length && api.hosts?.deviceIssue))) return null;
   return <section className="section device-secrets">
     <div className="section-heading">
       <h3>{t("环境变量","Environment Variables")}</h3>

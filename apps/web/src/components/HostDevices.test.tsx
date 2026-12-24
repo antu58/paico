@@ -128,12 +128,12 @@ it("keeps legacy chat settings editable when only effective model metadata arriv
   expect(document.querySelector("select")).not.toBeNull();
 });
 
-function renderDevice(node: Partial<Node>, mutate = vi.fn(async()=>true)) {
+function renderDevice(node: Partial<Node>, mutate = vi.fn(async()=>true), offline = false) {
   const state = previewSeed();
   const view: Node = {node_id:desk.node_id,device_type:"desktop",type:"device",name:desk.name,owned:true,
     online:true,supports_agents:true,supports_terminal:false,agents:[{kind:"codex",name:"Codex",agent_id:"a",enabled:true}],
     agent_probes:[{engine:"codex",managed:true,status:"ready",runnable:true,available:true,found:true}],...node};
-  return act(async()=>root.render(<NodeView node={view} state={{...state,nodes:[view]}} lang="en" mutate={mutate} openList={()=>{}}/>));
+  return act(async()=>root.render(<NodeView node={view} state={{...state,offline,nodes:[view]}} lang="en" mutate={mutate} openList={()=>{}}/>));
 }
 const byLabel = (label:string) => document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
 const openMenu = () => act(async()=>byLabel("More device actions")!.click());
@@ -351,6 +351,66 @@ async function enter(field:HTMLInputElement,value:string) {
     field.dispatchEvent(new Event("input",{bubbles:true}));
   });
 }
+
+it("distinguishes an offline shell, initial check, revoked access and one offline computer",async()=>{
+  const list=vi.spyOn(api.nodeSecrets!,"list").mockResolvedValue([]);
+  await renderDevice({},undefined,true);
+  expect(document.querySelector(".device-notice")?.textContent).toContain("Connection lost");
+  expect(document.querySelector(".section, .device-secrets")).toBeNull();
+  await renderDevice({});
+  expect(document.body.textContent).toContain("Checking…");
+  expect(document.body.textContent).not.toMatch(/permission|offline/i);
+  const server={...http.offline.body.nodes[0],owned:true};
+  publish({...http.offline.body,nodes:[server]});
+  await renderDevice({node_id:server.node_id,device_type:"server",online:false});
+  expect(document.body.textContent?.match(/offline/gi)).toHaveLength(1);
+  expect(document.querySelector(".device-secrets,.device-disks")).toBeNull();
+  act(()=>sync.revoke());
+  expect(document.body.textContent).toContain("don’t have access");
+  expect(document.body.textContent).not.toMatch(/Checking|offline|Reconnecting/);
+  expect(list).not.toHaveBeenCalled();
+});
+
+it("keeps the same computer readable through a stream interruption and drops stale permissions",async()=>{
+  const list=vi.spyOn(api.nodeSecrets!,"list").mockResolvedValue([secret]);
+  const computer={metrics:{disks:[{id:"a",name:"Media",total_bytes:100,used_bytes:50,free_bytes:50}]}};
+  publish(http.complete.body);
+  await renderDevice(computer);
+  const meter=document.querySelector(".storage-meter");
+  await click("Update");
+  const input=editorValue();
+  await enter(input,"invalid-"+crypto.randomUUID());
+  act(()=>sync.connection(false,true));
+  expect(!input.value && !editorValue()).toBe(true);
+  expect(document.querySelector(".node-detail-main[inert]")).not.toBeNull();
+  expect(document.querySelector(".device-notice")?.textContent).toContain("Connection lost");
+  expect(document.querySelector(".storage-meter")).toBe(meter);
+  expect(button("Update")?.disabled).toBe(true);
+  act(()=>sync.connection(true));
+  publish(http.complete.body);
+  expect(document.querySelector(".device-notice")).toBeNull();
+  expect(document.querySelector(".storage-meter")).toBe(meter);
+  expect(button("Update")?.disabled).toBe(false);
+  await renderDevice(computer,undefined,true);
+  expect(document.body.textContent).toContain("Media");
+  expect(document.body.textContent).not.toMatch(/Checking|Device online|MY_API_KEY/);
+  expect(document.querySelector("button,.device-secrets")).toBeNull();
+  act(()=>sync.reset());
+  expect(document.body.textContent).not.toContain("Media");
+  expect(list).toHaveBeenCalledOnce();
+});
+
+it("does not cover a local permission error during stream recovery",async()=>{
+  const {SecretError}=await import("../api/nodeSecrets");
+  vi.spyOn(api.nodeSecrets!,"list").mockRejectedValue(new SecretError("denied"));
+  publish(http.complete.body);
+  await renderDevice({});
+  act(()=>sync.connection(false,true));
+  expect(document.body.textContent).toContain("permission");
+  expect(document.body.textContent).toContain("Connection lost");
+  await renderDevice({},undefined,true);
+  expect(document.body.textContent).toContain("permission");
+});
 
 it("keeps an initial metadata read alive on pagehide but clears an open editor",async()=>{
   let release!:(rows:(typeof secret)[])=>void;

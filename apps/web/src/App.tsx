@@ -2010,7 +2010,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       retryingRunner={retryingRunner}
     />
   );
-  const offlineNotice=state.offline&&<div className="offline-connection" role="status"><WifiOff size={14}/><span>{lang==="zh"?"网络暂不可用，正在等待连接…":"Network unavailable, waiting to reconnect…"}</span><button type="button" disabled={retryingAuth} onClick={()=>void retryAuth()}>{lang==="zh"?(retryingAuth?"正在重试…":"立即重试"):(retryingAuth?"Retrying…":"Retry now")}</button></div>;
+  const offlineNotice=page!=="nodes"&&state.offline&&<div className="offline-connection" role="status"><WifiOff size={14}/><span>{lang==="zh"?"网络暂不可用，正在等待连接…":"Network unavailable, waiting to reconnect…"}</span><button type="button" disabled={retryingAuth} onClick={()=>void retryAuth()}>{lang==="zh"?(retryingAuth?"正在重试…":"立即重试"):(retryingAuth?"Retrying…":"Retry now")}</button></div>;
   const created=(id:string)=>{setCreation(null);setBotId(id);setSessionId(null);switchPage("bots");};
   const shell=(
     <div
@@ -2094,7 +2094,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
               </Drawer>
             )
           : (page!=="bots"||sidebarOpen)&&listSidebar)}
-      <main className={"main-area"+(compactDevices?" device-list-page":"")+(state.offline?" offline-main":"")}>
+      <main className={"main-area"+(compactDevices?" device-list-page":"")+(offlineNotice?" offline-main":"")}>
         {offlineNotice}
         {mobileEmptyHeader && <header className="topbar mobile-empty-header">{page !== "nodes" && <IconButton label={lang==="zh"?"展开列表":"Open list"} onClick={()=>setDrawer(true)}><PanelLeftOpen size={19}/></IconButton>}<strong>{sidebarTitle}</strong>{mobileNotification}</header>}{compactDevices ? listSidebar : detail}
       </main>

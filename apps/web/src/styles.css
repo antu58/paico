@@ -3312,7 +3312,7 @@ button.local-file-card:focus-visible { outline: 2px solid var(--accent); outline
 .device-row[data-status="running"] { --device-amber:light-dark(#d97706,#f59e0b); }
 .device-row[data-status="running"] .device-icon { color:var(--device-amber); background:color-mix(in srgb,var(--device-amber) 12%,transparent); }
 .device-row[data-status="running"] .status-dot { background:var(--device-amber); box-shadow:0 0 6px color-mix(in srgb,var(--device-amber) 45%,transparent); }
-.device-row[data-status="offline"] .device-node-card { opacity:.62; }
+.device-row[data-status="offline"] .node-card-heading strong { color:var(--ink-muted); }
 .device-row[data-status="offline"] .status-dot { background:var(--muted); }
 .device-row .node-quick { flex:none; width:30px; height:32px; color:var(--muted); }
 .device-row .node-quick[aria-expanded="true"] { background:var(--hover); color:var(--text); }

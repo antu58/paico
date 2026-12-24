@@ -32,12 +32,14 @@ import { AgentQuotaLine, DeviceRuntime } from "./NodeTelemetry";
 import { DetailHeader } from "./DetailHeader";
 import { useClientUpdate } from "./ClientUpdate";
 import { ResetCardsDialog } from "./ResetCardsDialog";
-import { AgentSummary, canManageDevice, DeviceExtension, DeviceSummary, deviceAvailability, hostDeviceName,
+import { DeviceNotice, useDeviceConnection, AgentSummary, canManageDevice, DeviceExtension, DeviceSummary, deviceAvailability, hostDeviceName,
   useDeviceDisplay, useHostBaseline, useHostValue, useWorkspaceNode, type Device } from "./HostDevices";
 
-export function NodeView(props:Omit<React.ComponentProps<typeof DeviceDetail>,"device"|"pending">) {
+export function NodeView(props:Omit<React.ComponentProps<typeof DeviceDetail>,"device"|"pending"|"interrupted">) {
   const {state,lang,mobile,openList,notificationEntry} = props;
   const node=useWorkspaceNode(props.node);
+  const connection=useDeviceConnection(state.offline);
+  const offline=state.offline || connection==="network";
   const device = useDeviceDisplay()?.nodes.find(d => d.node_id === node.node_id);
   const live = useHostValue(s=>s?.nodes.find(n=>n.node_id===node.node_id));
   const snapshot = useHostBaseline();
@@ -46,10 +48,11 @@ export function NodeView(props:Omit<React.ComponentProps<typeof DeviceDetail>,"d
   const cloud = node.device_type==="cloud" && baseline?.device_type==="cloud" && baseline.owned &&
     baseline.host_attached && baseline.managed_models && snapshot?.onboarding.extensions.node_detail &&
     api.hosts && hostExtensions(api.hosts).registered?.["node.detail"]?.({slot:"node.detail",nodeId:node.node_id,deviceType:"cloud",lang});
-  const physical = !state.offline && canManageDevice(node,baseline) ? baseline : undefined;
-  const managed = !!physical && live===physical;
   const computer = node.type==="device" && !node.ephemeral && ["desktop","server"].includes(node.device_type ?? "");
-  const pending = baseline?.owned && !live && !state.offline;
+  const cached = canManageDevice(node,baseline) ? baseline : undefined;
+  const physical = offline ? undefined : cached;
+  const managed = !!physical && live===physical;
+  const pending = baseline?.owned && !live && (!!physical || !connection);
   const title = managed || (computer && pending) ? (lang==="zh" ? "设备" : "Devices") : hostDeviceName(node,lang);
   return <div className="detail-view">
     {mobile && <DetailHeader title={title} openList={openList} notificationEntry={notificationEntry}/>}
@@ -58,10 +61,10 @@ export function NodeView(props:Omit<React.ComponentProps<typeof DeviceDetail>,"d
       <div className="node-detail-main" inert={pending && !api.hosts?.live}
         onClickCapture={pending ? e=>{e.preventDefault();e.stopPropagation();} : undefined}>
         {physical ? <DeviceDetail key={JSON.stringify([state.account?.user_id,node.node_id,node.created_at,authGeneration()])}
-          {...props} node={node} device={physical} pending={!managed}/> :
-          <DeviceSummary {...props} device={state.offline ? undefined : device}>{cloud}</DeviceSummary>}
+          {...props} node={node} device={physical} pending={!managed} interrupted={!!connection}/> :
+          <DeviceSummary {...props} node={node} connection={connection} device={connection ? cached : device}>{cloud}</DeviceSummary>}
       </div>
-      {(computer || cloud) && <DeviceSecretsSection node={node} lang={lang} offline={state.offline} userId={state.account?.user_id}/>}
+      {(computer || cloud) && <DeviceSecretsSection node={node} lang={lang} offline={offline} userId={state.account?.user_id}/>}
     </div></div>
   </div>;
 }
@@ -70,6 +73,7 @@ function DeviceDetail({
   node,
   device,
   pending,
+  interrupted,
   state,
   lang,
   mutate,
@@ -79,6 +83,7 @@ function DeviceDetail({
   node: Node;
   device: Device;
   pending: boolean;
+  interrupted: boolean;
   state: Workspace;
   lang: "zh" | "en";
   mutate: Mutate;
@@ -182,15 +187,19 @@ function DeviceDetail({
                   {menu}
                 </div>}
               </div>
-              <Section title={t("设备信息", "Device Info")}>
+              {!device.online || interrupted ? <>
+                <DeviceNotice reason={interrupted ? "interrupted" : "device"} lang={lang}/>
+                {node.os_version && <span className="muted small">{node.os_version}</span>}
+                {update.notice}
+              </> : <Section title={t("设备信息", "Device Info")}>
                 {node.alias?.trim()&&node.alias.trim()!==node.name&&<p className="device-original-name muted"><span>{t("原名称","Original name")}</span><span>{node.name}</span></p>}
                 <DeviceRuntime node={node} lang={lang}/>
-                {device.host_attached && device.online && !device.host_ready && <p className="muted" role="status">{deviceAvailability(device,lang)}</p>}
+                {device.host_attached && !device.host_ready && <p className="muted" role="status">{deviceAvailability(device,lang)}</p>}
                 {update.notice}
-              </Section>
+              </Section>}
             </>}
           </ManagedNodeActions>
-          {["desktop","server"].includes(device.device_type) && <DeviceDisks node={node} lang={lang} pending={!connected}/>}
+          {device.online && ["desktop","server"].includes(device.device_type) && <DeviceDisks node={node} lang={lang} pending={!connected} quiet={interrupted}/>}
           {(modelDefaults || device.effective_chat_model || device.effective_worker_model) && <HostModels node={device} lang={lang} pending={pending}/>}
               <DeviceExtension device={device} lang={lang}/>
               {folders && ["desktop","server"].includes(deviceType(node)) &&

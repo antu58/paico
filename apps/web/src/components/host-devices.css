@@ -21,3 +21,19 @@
   .device-sidebar .host-action-row > svg:first-child { width: 36px; height: 22px; }
 }
 .agent-compact-row > strong.agent-card-info { overflow-wrap: anywhere; }
+
+.device-notice {
+  display:flex; align-items:center; gap:8px; color:var(--muted);
+  font-size:13px; line-height:20px; padding-block:6px;
+}
+.device-sidebar .device-notice { justify-content:center; margin-bottom:10px; }
+.device-row .device-copy:has(> :only-child) { min-height:36px; align-content:center; }
+.main-area > .device-notice, .device-sidebar .device-notice:only-child,
+.node-detail-main:only-child > .device-notice:last-child {
+  height:100%; justify-content:center; margin:0;
+}
+.node-detail-scroll .detail-inner:has(.node-detail-main:only-child > .device-notice:last-child),
+.node-detail-main:only-child:has(> .device-notice:last-child) {
+  display:flex; flex-direction:column; min-height:100%; flex:1;
+}
+.node-detail-main:only-child > .device-notice:last-child { flex:1; }

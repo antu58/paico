@@ -292,6 +292,23 @@ it("does not retry a rejected snapshot until a new event", async () => {
   expect(fixture.sync).toHaveBeenCalledOnce();
 });
 
+it.each([390,1291])("shows one connection notice on the device page at %i and restores the rows",async width=>{
+  const network=vi.spyOn(navigator,"onLine","get").mockReturnValue(false);
+  await render(width);
+  await click(width===390 ? [...host.querySelectorAll<HTMLButtonElement>(".mobile-nav button")].find(b=>b.textContent==="设备")! : titleButton("设备"));
+  expect(host.querySelectorAll(".device-notice")).toHaveLength(1);
+  expect(host.textContent).toContain("网络已断开，正在重连");
+  expect(host.querySelector(".offline-connection,.device-row .device-status,.device-secrets,.node-quick")).toBeNull();
+  expect(host.textContent).not.toMatch(/正在重试|确认中|设备离线/);
+  if(width===390)await click(host.querySelector(".device-node-card")!);
+  expect(host.querySelectorAll(".device-notice")).toHaveLength(1);
+  network.mockReturnValue(true);
+  await act(async()=>window.dispatchEvent(new Event("online")));
+  expect(host.textContent).not.toContain("网络已断开");
+  if(width===390)await click(host.querySelector(".mobile-list-button")!);
+  expect(host.querySelector(".device-row .device-status")).not.toBeNull();
+});
+
 it("keeps an empty device list quiet and recovers on the next automatic sync", async () => {
   const fixture = createPreviewApi(storage);
   const workspace = await fixture.load();

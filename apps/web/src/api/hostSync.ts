@@ -25,6 +25,7 @@ export class HostSync {
   constructor(readonly device?: (id:string)=>Node|undefined) {}
   projection = 0;
   private reconnecting = false;
+  private denied = false;
   private leases = new Map<string,number>();
   private epoch = 0;
   lease(id:string) {
@@ -49,6 +50,7 @@ export class HostSync {
   };
 
   // Display only. Never derive command or memory permissions from this getter.
+  get deviceIssue() { return this.denied ? "denied" : this.reconnecting ? "interrupted" : undefined; }
   get snapshot() { return this.current; }
   get requiresFull() { return this.full; }
   get deviceDisplay() { return this.reconnecting || this.connected && !this.dirty ? this.current : undefined; }
@@ -94,7 +96,8 @@ export class HostSync {
     this.invalidate();
   }
 
-  revoke() {
+  revoke(denied = true) {
+    this.denied = denied;
     this.current = undefined;
     this.reconnecting = false;
     this.presence.clear();
@@ -104,7 +107,7 @@ export class HostSync {
 
   reset = () => {
     this.connected = false;
-    this.revoke();
+    this.revoke(false);
   };
 
   watchLifecycle(signal: AbortSignal) {
@@ -193,7 +196,8 @@ export class HostSync {
         this.current = result;
         this.grant = undefined;
         for (const [id,version] of this.changes) if(version<=change)this.changes.delete(id);
-        this.dirty = this.full = this.reconnecting = false;
+        this.dirty = this.full = this.denied = false;
+        if (this.connected) this.reconnecting = false;
         for (const id of this.leases.keys()) if(!result.nodes.some(n=>n.node_id===id))this.leases.delete(id);
         for (const id of this.reads.keys()) {
           const a = before && readable(before,id), b = readable(result,id);
