@@ -15,9 +15,9 @@ const GrantRequired = "GRANT_REQUIRED: 请在这台电脑上选择工作文件�
 
 // NodeMetrics includes physical disks or a tenant quota, never both.
 type NodeMetrics struct {
-	UserHome         string     `json:"user_home,omitempty"`
-	Disks   []Disk        `json:"disks,omitempty"`
-	Storage *StorageUsage `json:"storage,omitempty"`
+	UserHome string        `json:"user_home,omitempty"`
+	Disks    []Disk        `json:"disks,omitempty"`
+	Storage  *StorageUsage `json:"storage,omitempty"`
 
 	WorkingFolders   []string   `json:"working_folders,omitempty"`
 	CPUPercent       *float64   `json:"cpu_percent,omitempty"`
