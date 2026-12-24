@@ -1,4 +1,4 @@
-import { HostOrigin } from "./HostProfile";
+import { PaiStatus } from "./PaiPresence";
 import { api } from "../api";
 import { sessionDisplayTitle } from "../api/sessions";
 import { memberDisplayName } from "../api/memberNames";
@@ -66,7 +66,7 @@ export function WorkspaceTitleBar({ lang, bridge, theme, openChats, tabs, bots, 
         {bot && <>
           {(!tabs.length || api.hosts) && <span className="titlebar-current-member">
             <span>{memberDisplayName(bot,lang)}</span>
-            <HostOrigin id={bot.bot_id} lang={lang}/>
+            <PaiStatus bot={bot} lang={lang}/>
           </span>}
           <div className="session-tabs" role="tablist" aria-label={zh ? "已打开会话" : "Open chats"}>
             {tabs.filter(session => session.bot_id === bot.bot_id).map(session => {

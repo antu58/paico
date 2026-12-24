@@ -459,7 +459,7 @@ private fun SearchResultRow(model: AppModel, hit: SearchHit, enabled: Boolean, i
         .semantics { selected = isSelected }.background(if (isSelected) linear.selectionBg else Color.Transparent)
         .clickable(enabled = enabled, onClick = open)
         .padding(horizontal = 16.dp, vertical = 11.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        if (bot != null) Avatar(model, bot.name, bot.avatarId, bot.avatar_file_id, bot.avatar_filename, size = 24.dp)
+        if (bot != null) Avatar(model, bot, size = 24.dp)
         else PageGlyph(if (hit is SearchHit.TaskHit) Page.Tasks else Page.Bots, size = 24.dp, tint = linear.secondary)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {

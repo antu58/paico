@@ -81,7 +81,7 @@ class SidebarB2UiTest {
         tag("member-row-secretary").assertHasClickAction()
         tag("member-row-bot-1").assertHasClickAction()
         tag("member-row-bot-2").assertHasClickAction()
-        val avatarSize = 24.dp
+        val avatarSize = 30.dp
         val title = compose.onNode(hasText("对话") and hasAnyAncestor(hasTestTag("page-top-bar")), useUnmergedTree = true)
         val trailing = tag(if (wide) "conversation-list-toggle" else "create-pai").fetchSemanticsNode().boundsInRoot
         for (member in members) {
@@ -91,7 +91,13 @@ class SidebarB2UiTest {
             tag("member-row-${member.id}").assertHeightIsAtLeast(48.dp)
             val pen = tag("compose-${member.id}").assertWidthIsEqualTo(48.dp).assertHeightIsEqualTo(48.dp)
                 .fetchSemanticsNode().boundsInRoot
+            val icon = tag("compose-icon-${member.id}").assertWidthIsEqualTo(22.dp).assertHeightIsEqualTo(22.dp)
+                .fetchSemanticsNode().boundsInRoot
+            assertEquals(pen.center.x, icon.center.x, 1f)
             assertEquals(trailing.center.x, pen.center.x, 1f)
+            val name = compose.onNode(hasText(member.name) and hasAnyAncestor(hasTestTag("member-row-${member.id}")),
+                useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+            assertTrue(name.left > avatar.right && name.right <= pen.left)
             tag("member-indicator-${member.id}").assertDoesNotExist()
             tag("pai-aggregate-${member.id}").assertDoesNotExist()
             compose.onNodeWithText(member.summary, useUnmergedTree = true).assertDoesNotExist()
@@ -155,13 +161,16 @@ class SidebarB2UiTest {
         expect("secretary", "b2-unread")
         tag("pai-avatar-secretary").performTouchInput { click() }
         expect("secretary", "b2-attention")
+        compose.onNode(hasText("艾拉") and hasAnyAncestor(hasTestTag("member-row-secretary")),
+            useUnmergedTree = true).performTouchInput { click() }
+        expect("secretary", "b2-attention")
         tag("member-row-secretary").performTouchInput { click(centerRight - androidx.compose.ui.geometry.Offset(6f, 0f)) }
         expect("secretary", "b2-attention")
         InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_TAB)
         tag("member-row-bot-1").performSemanticsAction(SemanticsActions.RequestFocus)
         tag("member-row-bot-1").assertIsFocused().performKeyInput { pressKey(Key.Enter) }
         expect("bot-1", "b2-intro")
-        tag("compose-bot-1").performClick()
+        tag("compose-bot-1").assertContentDescriptionEquals("与测试助手开启新会话").performTouchInput { click() }
         compose.waitUntil(5_000) { model.activeSessionDraft?.key?.botId == "bot-1" }
         val draft = model.selection
         compose.runOnIdle {

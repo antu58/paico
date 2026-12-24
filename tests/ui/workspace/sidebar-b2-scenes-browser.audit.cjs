@@ -126,7 +126,7 @@ async function scene(page, theme, mobile, busy) {
     };
   }, mobile);
   assert.equal(metrics.headingDelta, 0);
-  assert.equal(metrics.avatarSize, mobile ? 24 : 22);
+  assert.equal(metrics.avatarSize, mobile ? 30 : 22);
   assert.equal(metrics.avatarRadius, "0px");
   assert.equal(metrics.avatarBorder, "0px");
   assert.equal(metrics.avatarBg, "rgba(0, 0, 0, 0)");

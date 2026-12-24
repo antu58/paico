@@ -20,7 +20,7 @@
 - 在任务页新建任务、跟进同一会话里的多条任务，查看派派协作与设备动态，回原会话逐卡确认。重新打开任务后编号不变，设备执行可单独停止。
 - 开通云电脑后，可在设备详情查看个人云空间、设置默认对话和执行模型、管理环境变量与 GitHub 授权。
 - 点派派头像或名称，打开列表中的第一条会话。没有会话时直接新建，行尾写信按钮可单独新建。
-- 派派详情默认打开「信息」，显示所属设备。长期记忆仅显示摘要中的更新时间，设备离线或授权失效后隐藏时间。切到「会话记录」可打开指定会话。
+- 派派离线时头像变灰，只有详情的「信息」名片在名称后标注「离线」。恢复在线后，头像自动恢复原色。名片下方显示所属设备。长期记忆仅显示摘要中的更新时间，设备离线或授权失效后隐藏时间。切到「会话记录」可打开指定会话。
 - 在设备详情查看默认对话和默认执行。派派详情「信息」中的对话模型可以跟随电脑默认，也可以单独选择供应商和模型。思考强度和速度只在模型提供相应档位时显示。
 - 账号级 MCP 服务与技能并列，无需云节点。手机从「我的 → 扩展」进入，平板宽屏从主导航进入。
 - 自动同步系统时区，已建定时任务保留原时区。
@@ -74,7 +74,7 @@ adb pull "/sdcard/Download/paico-tests/${OUT##*/}" "$OUT/android"
 
 验证账号后直接进入工作台，设备注册、状态检查和首次同步在后台进行。首次教学可随时点「暂不」，之后可在「设备 → 添加设备」查看接入方法，或点对话列表的「+」填写名称、用途和所属设备。配置成功后打开会话，配置失败时在原派派上重试。删除最后一位派派后保留工作台。
 
-按上面的隔离截图步骤在手机和平板分别运行 `SidebarB2UiTest#busyLightAndDark` 和 `HostFlowUiTest#chatIdentity`，平板传 `viewport=tablet`。前者核对从第二条跳回首条、空分组、行尾写信、键盘与草稿。后者用回环连接核对欢迎消息、在线状态、所属设备、只读记忆时间和会话记录切换，截图在 `skiff-android-ux/`。断线撤权和离线拒收分别选 `HostAccessUiTest#memorySummaryRequiresLivePermission`、`HostFlowUiTest#firstPaiThenMemoryAndDevices`。
+按上面的隔离截图步骤在手机和平板分别运行 `SidebarB2UiTest#busyLightAndDark` 和 `HostFlowUiTest#chatIdentity`，平板传 `viewport=tablet`。前者核对分组头像 30dp、写信图标 22dp、热区 48dp，以及头像、名称和行内空白打开首条、空分组、行尾写信、键盘与草稿。后者用回环连接核对派派在线、离线、断流与恢复时的头像和读屏状态，确认个人头像未变，英文长名保留离线标签。查看 `skiff-android-ux/` 中的 `host-flow-welcome` 和 `host-flow-info` 系列截图。用 `./gradlew :app:testUiTestUnitTest --tests com.paico.mobile.HostSyncTest.offlineAvatarRequiresConfirmedMatchingHost` 核对首次待确认、连续同步及切换账号或宿主的隔离。断线撤权和离线拒收分别选 `HostAccessUiTest#memorySummaryRequiresLivePermission`、`HostFlowUiTest#firstPaiThenMemoryAndDevices`。
 
 ### 搜索与空列表
 

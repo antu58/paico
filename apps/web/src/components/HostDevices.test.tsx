@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
+import { PaiStatus } from "./PaiPresence";
 import { act, useEffect } from "react";
-import { HostOrigin, HostProfile } from "./HostProfile";
+import { HostProfile } from "./HostProfile";
 import { HostExtension } from "./HostExtensions";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -66,23 +67,21 @@ it("keeps the origin and account read mounted without retaining live access",()=
   });
   page(false);
   act(()=>root.render(<>
-    <HostOrigin id={id} lang="en"/>
+    <PaiStatus info bot={{bot_id:id,host_node_id:desk.node_id}} lang="en"/>
     <HostProfile id={id} lang="en"/>
     <HostExtension slot="account.extensions" extensions={{sync,registered}} lang="en"/>
     <HostExtension slot="node.list.banner" extensions={{sync,registered}} lang="en"/>
   </>));
-  const row=document.querySelector(".pai-origin"), account=document.querySelector("output");
+  const badge=()=>document.querySelector(".pai-offline"), account=document.querySelector("output");
   const computer=document.querySelector(".host-origin");
   expect(computer).not.toBeNull();
-  expect(row).not.toBeNull();
+  expect(badge()?.textContent).toBe("Offline");
   expect(account).not.toBeNull();
-  const stale=()=>{
+  const stale=(online:boolean)=>{
     expect(sync.confirmed).toBeUndefined();
     expect(sync.memory(id)).toBeUndefined();
     expect(document.querySelector("select")).toBeNull();
-    expect(document.querySelector(".pai-origin")).toBe(row);
-    expect(row?.getAttribute("aria-label")).toBe("Checking");
-    expect(row?.hasAttribute("data-online")).toBe(false);
+    expect(badge()?.textContent).toBe(online ? undefined : "Offline");
     expect(document.querySelector(".host-origin")).toBe(computer);
     expect(document.querySelector(".host-memory, .host-choice")).toBeNull();
     expect(document.querySelector("output")).toBe(account);
@@ -93,16 +92,16 @@ it("keeps the origin and account read mounted without retaining live access",()=
       if(type) act(()=>sync.event({type,resource_id:desk.node_id}));
       else {
         act(()=>sync.connection(false));
-        stale();
+        stale(online);
         act(()=>sync.connection(true));
       }
-      stale();
+      stale(online);
       page(online);
       const batch=sync.begin();
       act(()=>batch.publish(batch.decode({host_schema_version:1,cursor:"delta"},true)));
       expect(document.querySelector("select")).not.toBeNull();
       expect(!!sync.memory(id)).toBe(online);
-      expect(document.querySelector(".pai-origin")).toBe(row);
+      expect(badge()?.textContent).toBe(online ? undefined : "Offline");
       expect(document.querySelector("output")).toBe(account);
       expect(read).toHaveBeenCalledTimes(1);
     }
@@ -112,12 +111,12 @@ it("keeps the origin and account read mounted without retaining live access",()=
   page(true);
   act(()=>sync.event({type:"node.deleted",resource_id:desk.node_id}));
   expect(document.querySelector(".host-origin,output")).toBeNull();
-  expect(row?.hasAttribute("data-online")).toBe(false);
+  expect(badge()).toBeNull();
   page(true);
   act(()=>sync.reset());
   expect(sync.snapshot).toBeUndefined();
   expect(document.querySelector(".host-origin,output")).toBeNull();
-  expect(row?.hasAttribute("data-online")).toBe(false);
+  expect(badge()).toBeNull();
 });
 it("keeps legacy chat settings editable when only effective model metadata arrives",async()=>{
   const bot={...http.complete.body.bots[0],effective_chat_model:{provider:"Studio",model:"Helper",inherited:true,inherited_from:"device"}};

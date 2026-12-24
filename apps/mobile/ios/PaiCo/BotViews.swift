@@ -270,9 +270,6 @@ struct BotChat: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if let pai = state.hosts?.current?.bots[bot.id], pai.host_online && !pai.online {
-                Text(p.text("暂不可用", "Unavailable")).font(.caption).foregroundStyle(SkiffTheme.muted)
-            }
             Group {
                 if let current {
                     if !state.outbox(for: current).isEmpty || current.messages.contains(where: { !$0.system }) || !runningWork.workers.isEmpty || replying || state.liveChatStreams.message(for: current.id) != nil {
@@ -328,17 +325,17 @@ struct BotChat: View {
         .navigationTitle(showsConversationToolbar ? headerTitle : "")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if showsConversationToolbar, let hosts = state.hosts {
+            if showsConversationToolbar, state.hosts != nil {
                 ToolbarItem(placement: .principal) {
                     HStack(spacing: 5) {
                         Text(bot.displayName(chinese: p.chinese)).font(.headline)
-                        PaiStatus(hosts: hosts, id: bot.id)
                         if let source = current?.channelLabel(p) {
                             Text(source).font(.caption).foregroundStyle(SkiffTheme.muted)
                         }
                     }
                     .lineLimit(1)
                     .accessibilityElement(children: .combine)
+                    .accessibilityValue(state.paiStatusLabel(bot))
                 }
             }
             ToolbarItemGroup(placement: .topBarTrailing) {
@@ -3653,7 +3650,16 @@ struct MemberInformation: View {
                         .foregroundStyle(SkiffTheme.ink)
                         .lineLimit(1)
                         .accessibilityIdentifier("skiff-member-name")
-                    if let hosts = state.hosts { PaiStatus(hosts: hosts, id: bot.id) }
+                        .accessibilityValue(state.paiStatusLabel(bot))
+                    if state.paiPresence(bot)?.offline == true {
+                        Text(p.text("离线", "Offline"))
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(SkiffTheme.muted)
+                            .padding(.horizontal, 6).padding(.vertical, 2)
+                            .background(ProfileStyle.subtle, in: RoundedRectangle(cornerRadius: 5))
+                            .fixedSize()
+                            .accessibilityHidden(true)
+                    }
                     Spacer(minLength: 4)
                     if bot.deleting_at != nil {
                         Text(p.text("删除中…", "Deleting…"))

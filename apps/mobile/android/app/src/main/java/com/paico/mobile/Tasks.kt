@@ -284,7 +284,7 @@ internal fun TaskCard(
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
                                 TaskCode(task.code)
                                 model.workspace.bots.find { it.id == task.bot_id }?.let {
-                                    Avatar(model, it.name, it.avatarId, it.avatar_file_id, it.avatar_filename, size = 14.dp)
+                                    Avatar(model, it, size = 14.dp)
                                 }
                                 Text(member, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
                                     style = MaterialTheme.typography.labelSmall, color = linear.secondary)
@@ -367,7 +367,7 @@ internal fun TaskCard(
                     Text(task.title, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         model.workspace.bots.find { it.id == task.bot_id }?.let {
-                            Avatar(model, it.name, it.avatarId, it.avatar_file_id, it.avatar_filename, size = 16.dp)
+                            Avatar(model, it, size = 16.dp)
                         }
                         Text(member, style = MaterialTheme.typography.labelMedium, color = linear.secondary)
                     }

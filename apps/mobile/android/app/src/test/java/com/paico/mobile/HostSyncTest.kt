@@ -124,6 +124,49 @@ class HostSyncTest {
         assertTrue(memorySummaryText(true, json("updated_at" to "2026-05-01T12:00:00Z")).startsWith("2026-05"))
     }
 
+    @Test fun offlineAvatarRequiresConfirmedMatchingHost() {
+        val member = Bot(bot, "Orbit", host_node_id = "desk")
+        fun unknown(row: JsonObject, expected: HostResult = HostResult.Applied) {
+            sync.connectionReady(false)
+            assertEquals(expected, sync.finish(sync.begin(workspace = true)!!, row))
+            assertNull(sync.current)
+            sync.connectionReady(true)
+        }
+        unknown(snapshot(online = false))
+        assertFalse(sync.isOffline(member))
+        apply(snapshot(disabled = true))
+        assertFalse(sync.isOffline(member))
+        apply(snapshot(online = false))
+        assertTrue(sync.isOffline(member))
+        assertFalse(sync.isOffline(member.copy(id = entry)))
+        assertFalse(sync.isOffline(member.copy(host_node_id = "other")))
+        assertFalse(HostSync(account.copy(userId = "other")).isOffline(member))
+        unknown(snapshot())
+        assertTrue(sync.isOffline(member))
+        repeat(40) {
+            event("node.updated")
+            assertNull(sync.current)
+            assertTrue(sync.isOffline(member))
+            apply(snapshot(online = false))
+        }
+        apply(snapshot())
+        assertFalse(sync.isOffline(member))
+        apply(snapshot(online = false))
+        unknown(snapshot(epoch = 2, online = false))
+        assertFalse(sync.isOffline(member))
+        apply(snapshot(epoch = 2, online = false))
+        unknown(snapshot(host = "other", epoch = 2), HostResult.Resync)
+        assertTrue(sync.isOffline(member))
+        assertFalse(sync.isOffline(member.copy(host_node_id = "other")))
+        unknown(snapshot(host = "other", epoch = 3, online = false))
+        assertFalse(sync.isOffline(member))
+        assertFalse(sync.isOffline(member.copy(host_node_id = "other")))
+        apply(snapshot(epoch = 4, online = false))
+        assertTrue(sync.isOffline(member))
+        sync.close()
+        assertFalse(sync.isOffline(member))
+    }
+
     @Test fun deviceSecretsRequireCurrentOwnership() {
         val node = Node("desk", "Computer", true, emptyList(), "desktop", owned = true)
         apply(snapshot(disabled = true))

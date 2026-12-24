@@ -23,6 +23,26 @@ function start() {
   return sync;
 }
 
+it("isolates Pai presence by host generation, login and confirmed connection",()=>{
+  const sync = start(), base = sync.confirmed!, bot = base.bots[0];
+  const status = () => sync.paiPresence(pai,"desk");
+  expect(status()).toBe("online");
+  sync.begin().publish({...base,bots:[{...bot,online:false,availability:"model_unavailable"}]});
+  expect(status()).toBe("unavailable");
+  const offline = {...base,bots:[{...bot,online:false,host_online:false,availability:"host_offline" as const}]};
+  sync.begin().publish(offline);
+  expect(status()).toBe("offline");
+  expect(sync.paiPresence(pai,"other")).toBeUndefined();
+  sync.connection(false);
+  sync.begin().publish(base);
+  expect(status()).toBe("offline");
+  sync.begin().publish({...base,bots:[{...bot,host_epoch:bot.host_epoch+1}]});
+  expect(status()).toBeUndefined();
+  sync.reset();
+  sync.begin().publish(offline);
+  expect(status()).toBeUndefined();
+});
+
 it("allows a model-only Pai projection without relaxing legacy field checks",()=>{
   const raw=fixture();
   const bot={...raw.bots[0],chat:undefined,effective_chat:undefined};

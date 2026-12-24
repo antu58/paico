@@ -1049,16 +1049,14 @@ struct Workbench: View {
             HStack(spacing: 4) {
                 if !sidebarOpen { sidebarToggle }
                 if let bot = activeBot, tabs.entries.isEmpty || state.hosts != nil {
-                    HStack(spacing: 5) {
-                        Text(bot.displayName(chinese: p.chinese))
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundStyle(SkiffTheme.muted)
-                            .lineLimit(1)
-                        if let hosts = state.hosts { PaiStatus(hosts: hosts, id: bot.id) }
-                    }
-                    .padding(.horizontal, 6)
-                    .frame(maxWidth: tabs.entries.isEmpty ? .infinity : 144)
-                    .accessibilityElement(children: .combine)
+                    Text(bot.displayName(chinese: p.chinese))
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(SkiffTheme.muted)
+                        .lineLimit(1)
+                        .padding(.horizontal, 6)
+                        .frame(maxWidth: tabs.entries.isEmpty ? .infinity : 144)
+                        .fixedSize(horizontal: !tabs.entries.isEmpty, vertical: false)
+                        .accessibilityValue(state.paiStatusLabel(bot))
                 }
                 if !tabs.entries.isEmpty {
                     SessionTabBar(tabs: $tabs, visibleRunningSession: sidebarOpen ? visibleRunningSession : nil)

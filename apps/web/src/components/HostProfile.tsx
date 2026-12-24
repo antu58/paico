@@ -17,19 +17,10 @@ type Pai=HostSnapshot["bots"][number];
 export const MemorySummary=createContext<((bot:Pai)=>{updated_at:string|null}|undefined)>(bot=>
   bot.memory_updated_at===undefined ? undefined : {updated_at:bot.memory_updated_at});
 
-export function HostOrigin({id,lang}:Props) {
-  const bot=useHostDevices()?.bots.find(b=>b.id===id);
-  if(!api.hosts)return null;
-  const zh=lang==="zh";
-  const label=!bot ? (zh?"确认中":"Checking") : bot.online ? (zh?"在线":"Online")
-    : bot.host_online ? (zh?"暂不可用":"Unavailable") : (zh?"离线":"Offline");
-  return <span className="pai-origin" role="img" aria-label={label} data-online={bot?.online}/>;
-}
-
 export function HostIssue({id,lang}:Props) {
   const refresh=useContext(RefreshHostContext);
   const [busy,setBusy]=useState(false);
-  const bot=useHostDevices()?.bots.find(b=>b.id===id);
+  const bot=useHostBaseline()?.bots.find(b=>b.id===id);
   const zh=lang==="zh";
   if(!bot)return refresh && api.hosts ? <div className="host-issue">
     <button className="text-button" disabled={busy} onClick={async()=>{

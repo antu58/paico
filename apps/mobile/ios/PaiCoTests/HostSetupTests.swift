@@ -329,53 +329,78 @@ extension HostSetupTests {
         let previous = scene.windows.first { $0.isKeyWindow }
         let window = UIWindow(windowScene: scene)
         defer { window.isHidden = true; previous?.makeKeyAndVisible() }
-        func show<V: View>(_ view: V) {
-            window.rootViewController = UIHostingController(rootView: NavigationStack { view }
-                .environmentObject(p).environmentObject(app).environment(\.locale, p.locale))
-            window.makeKeyAndVisible()
-        }
-        func capture(_ name: String) async throws {
-            try await screenshot(window, "identity-\(p.language.rawValue)-\(name)")
-        }
         let image = try XCTUnwrap(UIImage(named: "first-pai"))
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
         let bounds = CGRect(x: 0, y: 0, width: 128, height: 128)
         let png = UIGraphicsImageRenderer(bounds: bounds, format: format).pngData { _ in image.draw(in: bounds) }
-        for lang in [Language.zh, .en] {
-            p.language = lang
-            window.overrideUserInterfaceStyle = p.chinese ? .light : .dark
+        let photo = "jelly:1:6068DE:0:3300:1600:" + png.base64EncodedString()
+        XCTAssertNotNil(JellyPhoto.image(photo, ella: true))
+        let tablet = UIDevice.current.userInterfaceIdiom == .pad
+        for language in [Language.zh, .en] {
+            p.language = language
+            window.overrideUserInterfaceStyle = p.chinese == tablet ? .dark : .light
             hosts.reset(HostExample.account)
             _ = hosts.receive(.ready, from: HostExample.account)
-            func install(_ online: Bool) async throws {
-                var page = HostExample.page(kind: "cloud", revision: online ? "2" : "1", online: online)
-                var nodes = try XCTUnwrap(page["nodes"] as? [[String: Any]])
-                nodes[0]["name"] = p.text("云电脑", "Cloud computer")
-                page["nodes"] = nodes
-                app.workspace = try await HostExample.install(page, on: hosts)
-                app.workspace.bots[0].name = p.text("艾拉", "Ella · Product design and engineering research team")
-                app.workspace.bots[0].kind = .secretary
-                app.workspace.bots[0].avatar = "jelly:1:6068DE:0:3300:1600:" + png.base64EncodedString()
+            func snapshot(online: Bool) throws -> [String: Any] {
+                var page = HostExample.page(online: online)
+                var row = try XCTUnwrap((page["bots"] as? [[String: Any]])?.first)
+                row["name"] = p.text("艾拉", "Ella · Museum exhibition and public education project coordinator")
+                row["avatar"] = p.text(photo, "mascot:panda")
+                row["kind"] = p.text("secretary", "member")
+                page["bots"] = [row]
+                return page
             }
-            try await install(false)
+            app.workspace = try await HostExample.install(snapshot(online: true), on: hosts)
             let bot = try XCTUnwrap(app.workspace.bots.first)
-            XCTAssertNotNil(JellyPhoto.image(bot.avatar, ella: true))
-            var welcome = Conversation(id: "welcome", botID: bot.id, title: p.text("欢迎使用派派协作", "Welcome to PaiCo"), needsYou: true)
-            welcome.messages = [ChatMessage(user: false, content: p.text(
-                "你好，我是艾拉，你在派派协作里的默认派派。我能帮你组建派派团队、跟进任务、协调分工。  \n在手机上，你随时可以找我商量、安排任务；搭配桌面端（Mac / Windows / Linux），我还能帮你读写电脑上的文件和代码。  \n要不要花两分钟一起上手？我可以帮你按职能建派派，接手你的第一项任务。  \n也可以跳过，直接告诉我你现在想做什么。",
-                "Hi, I'm Ella, your default Pai in PaiCo. I can help you build a team of Pais, track tasks, and share out the work.  \nYou can chat and give me tasks from anywhere on your phone. Pair it with the desktop app for Mac, Windows, or Linux so I can work on files and code on your computer.  \nWant a two-minute tour? We can set up your first Pais by role and start your first task.  \nOr skip the tour and tell me what you'd like to do."))]
-            if !p.chinese { welcome.messages.append(ChatMessage(user: false, content: "What would you like to work on?")) }
-            app.conversations = [Conversation(id: "plan", botID: bot.id, title: p.text("本周工作", "Weekly plan")), welcome]
-            show(WorkspaceList(area: .bots))
-            try await capture("list")
-            show(BotChat(bot: bot, requestedSession: welcome.id))
-            try await capture("chat")
-            try await install(true)
-            try await capture("online")
-            show(BotPanel(bot: bot, selectedSession: welcome.id, choose: { _ in }, initialInformation: true).navigationTitle(p.text("派派详情", "Pai Details")).navigationBarTitleDisplayMode(.inline))
-            try await capture("info")
-            hosts.disconnect()
-            try await capture("unknown")
+            var chat = Conversation(id: "tour", botID: bot.id, title: p.text("春季展览", "Spring exhibition"))
+            chat.next_before_cursor = "earlier"
+            chat.messages = [
+                .init(user: true, content: p.text("春季展览哪天开幕？", "When does the spring exhibition open?")),
+                .init(user: false, content: p.text("3 月 8 日上午 10 点开幕。", "It opens on March 8 at 10 am."))
+            ]
+            app.conversations = [chat]
+            let draft = p.text("把开幕时间记下来", "Save the opening time")
+            app.setDraftText(draft, sessionID: chat.id)
+            func capture<V: View>(_ name: String, _ view: V) async throws {
+                window.rootViewController = UIHostingController(rootView: view.environmentObject(p)
+                    .environmentObject(app).environment(\.locale, p.locale))
+                window.makeKeyAndVisible()
+                if tablet {
+                    let size = scene.coordinateSpace.bounds.size
+                    window.frame = CGRect(x: 0, y: 0, width: max(size.width, size.height), height: min(size.width, size.height))
+                }
+                for phase in ["online", "offline", "restored"] {
+                    let data = try MockProtocol.json(snapshot(online: phase != "offline"))
+                    try await hosts.refresh { _ in data }
+                    XCTAssertEqual(app.paiPresence(bot)?.offline, phase == "offline")
+                    try await screenshot(window, "790-\(p.language.rawValue)-\(name)-\(phase)")
+                    XCTAssertEqual(app.draftText(for: chat.id), draft)
+                    if phase == "offline" && name == "chat" {
+                        hosts.disconnect()
+                        let pending = try MockProtocol.json(snapshot(online: true))
+                        try await hosts.refresh(allowDisconnected: true) { _ in pending }
+                        XCTAssertEqual(app.paiPresence(bot)?.offline, true)
+                        try await screenshot(window, "790-\(p.language.rawValue)-chat-disconnected")
+                        XCTAssertTrue(hosts.receive(.ready, from: HostExample.account))
+                    }
+                }
+            }
+            if tablet {
+                var tabs = SessionTabs()
+                tabs.open(SessionTab(botID: bot.id, sessionID: chat.id))
+                try await capture("chat", Workbench(initialTabs: tabs))
+                try await capture("info", Workbench(initialTabs: tabs, initialMemberInspector: true))
+            } else {
+                try await capture("list", NavigationStack { WorkspaceList(area: .bots) })
+                try await capture("chat", NavigationStack { BotChat(bot: bot, requestedSession: chat.id) })
+                try await capture("info", NavigationStack {
+                    BotPanel(bot: bot, selectedSession: chat.id, choose: { _ in }, requestDeletion: { _ in XCTFail() })
+                        .navigationTitle(p.text("派派详情", "Pai Details"))
+                        .navigationBarTitleDisplayMode(.inline)
+                        .background(ProfileStyle.canvas.ignoresSafeArea())
+                })
+            }
         }
     }
 }

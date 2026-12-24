@@ -30,6 +30,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -151,17 +152,11 @@ internal fun SessionTabBar(
         title = {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 if (tabs.entries.isEmpty() || model.hosts != null) {
-                    Row(
+                    Text(model.memberName(member),
                         (if (tabs.entries.isEmpty()) Modifier.fillMaxWidth() else Modifier.widthIn(max = 144.dp))
-                            .padding(horizontal = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally)
-                    ) {
-                        Text(model.memberName(member), Modifier.weight(1f, fill = false),
-                            style = MaterialTheme.typography.titleMedium, color = linear.ink,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        HostLabel(model, member.id)
-                    }
+                            .padding(horizontal = 8.dp).paiStatus(model, member),
+                        style = MaterialTheme.typography.titleMedium, color = linear.ink, textAlign = TextAlign.Center,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 if (tabs.entries.isNotEmpty()) {
                     val edge = linear.canvas

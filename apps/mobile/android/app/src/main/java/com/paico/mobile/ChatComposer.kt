@@ -125,7 +125,7 @@ private fun MentionPanel(model: AppModel, rows: List<Bot>, choose: (Bot) -> Unit
                 .background(if (member == rows.first()) linear.selectionBg else Color.Transparent)
                 .testTag("mention-" + member.id).clickable { choose(member) }.padding(horizontal = 10.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Avatar(model, name, member.avatarId, member.avatar_file_id, member.avatar_filename, size = 20.dp)
+                Avatar(model, member, size = 20.dp)
                 Text(name, color = linear.ink, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
@@ -599,8 +599,7 @@ private fun ControlRow(model: AppModel, item: ActivityControl, close: (() -> Uni
                     style = MaterialTheme.typography.bodySmall, color = linear.secondary)
             } else {
                 if (device) NodeTypeIcon(item.node ?: Node("", "", false, emptyList(), "desktop"), Modifier.size(26.dp))
-                else Avatar(model, item.name, item.peer?.avatarId.orEmpty(), item.peer?.avatar_file_id.orEmpty(),
-                    item.peer?.avatar_filename.orEmpty(), size = 26.dp)
+                else Avatar(model, item.peer, size = 26.dp)
                 val status = if (!device && item.status == "running") model.t("协作中", "Collaborating")
                     else taskActivityStatusLabel(model, item.status)
                 Column(Modifier.weight(1f).padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {

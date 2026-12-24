@@ -1,9 +1,6 @@
 package com.paico.mobile
 
-import androidx.compose.foundation.border
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
@@ -12,10 +9,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
 @Composable
@@ -39,21 +35,17 @@ internal fun HostRoot(model: AppModel, client: HostClient) = key(client.sync.acc
 internal fun HostNode.label(model: AppModel) =
     if (cloud && displayName == id) model.t("云电脑", "Cloud Computer") else displayName
 
-@Composable
-internal fun HostLabel(model: AppModel, id: String, modifier: Modifier = Modifier) {
-    val sync = model.hosts?.sync ?: return
-    if (sync.baseline?.bots?.containsKey(id) != true) return
-    val live = sync.current?.bots?.get(id)
+internal fun Modifier.paiStatus(model: AppModel, member: Bot): Modifier {
+    val sync = model.hosts?.sync ?: return this
+    val pai = sync.baseline?.bots?.get(member.id) ?: return this
+    if (pai.hostId != member.host_node_id) return this
     val status = when {
-        live == null -> model.t("确认中…", "Checking…")
-        !live.hostOnline -> model.t("离线", "Offline")
-        !live.online -> model.t("暂不可用", "Unavailable")
+        sync.isOffline(member) -> model.t("离线", "Offline")
+        sync.current == null -> model.t("确认中…", "Checking…")
+        !pai.online -> model.t("暂不可用", "Unavailable")
         else -> model.t("在线", "Online")
     }
-    Box(modifier.size(7.dp)
-        .then(if (live == null) Modifier.border(1.dp, linear.muted, CircleShape)
-              else Modifier.background(if (live.online) linear.success else linear.muted, CircleShape))
-        .semantics { contentDescription = status })
+    return semantics { stateDescription = status }
 }
 
 @Composable

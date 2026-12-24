@@ -79,6 +79,7 @@
 
 派派头像沿用上述串行命令和隔离包名。Xcode 直接打包仓库的 `packages/jelly-avatar/editor.html`，无需额外复制或联网。列表只显示本地预设或保存的静态照片。
 
+- `-only-testing:PaiCoTests/HostSetupTests/testChatIdentity` 用合成照片和带耳机预设实拍列表、消息及信息名片。检查在线、离线、断流和恢复后的灰阶、长名、草稿和本人头像。选 `PaiCoTests/HostWorkspaceTests/testStableDisplayDuringReconnect` 核对断流回读、高频同步、重连、换宿主及换号。选 `PaiCoUITests/PaiCoUITests/testSidebarB2SparseReadOnlyAppearance` 与 `testSidebarAlwaysVisibleComposeAndStatusAlignment` 检查头像、名称、空白区进首条，会话状态和行尾新建独立。
 - `-only-testing:PaiCoTests/PaiCoTests/testJellyWebKitCaptureAndProfileReadback` 实拍并通过模拟接口检查保存、工作台回读和其他端改回预设。`testJellyWebKitRendererFailureFallsBackWithoutSaving` 检查渲染失败，`testJellyAvatarPhotoSaveAndCompatibility` 检查新建字段、专属色、损坏照片和过期编辑。
 - `-only-testing:PaiCoTests/SoftAvatarTests/testBundleCatalogAndLegacyNormalization` 检查历史映射。`testJellyPortraitsAtListAndProfileSizes` 生成两套底色的 22、24、48 像素截图。
 - `-only-testing:PaiCoUITests/PaiCoUITests/testJellyAvatarCaptureRetryAndCancel` 在 iPhone 浅色和 iPad 深色检查拖动、复位、拍照、重拍、失败重试、重开和取消。`testSoftAvatarPickerThemeMatrix` 检查中英文深浅色、原生取消、拍照键位置与 iPad 横竖屏。iPhone 开启软件键盘时同时检查色值输入与拍照键是否被遮挡。

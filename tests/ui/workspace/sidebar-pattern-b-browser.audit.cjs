@@ -85,9 +85,13 @@ async function verify(page, surface, theme, lang, touch, mobile) {
     const rows=pai(name).locator(".sidebar-session-row");
     const before=await rows.count();
     assert.ok(before>0);
-    await main(name).click();
-    assert.equal(await selected(),name===ella?"pattern-current":"pattern-attention");
-    await openList();
+    for(const target of [".avatar","strong",".list-row-text"]){
+      const region=main(name).locator(target);
+      const bounds=await region.boundingBox();
+      await page.mouse.click(bounds.x+(target===".list-row-text"?bounds.width-2:bounds.width/2),bounds.y+bounds.height/2);
+      await page.waitForSelector('.bot-workspace[data-session-id="'+(name===ella?"pattern-current":"pattern-attention")+'"]');
+      await openList();
+    }
     assert.equal(await rows.count(),before);
   }
   await page.mouse.move(1,1);
@@ -167,13 +171,13 @@ async function verify(page, surface, theme, lang, touch, mobile) {
     };
   });
   assert.equal(scaleMetrics.headingSize,"15px",JSON.stringify(scaleMetrics));
-  assert.equal(scaleMetrics.avatarWidth,mobile?24:22,JSON.stringify(scaleMetrics));
+  assert.equal(scaleMetrics.avatarWidth,touch?30:22,JSON.stringify(scaleMetrics));
   assert.equal(scaleMetrics.headingDelta,0,JSON.stringify(scaleMetrics));
   assert.equal(scaleMetrics.memberMinHeight,mobile?48:touch?44:28,JSON.stringify(scaleMetrics));
-  assert.equal(scaleMetrics.nameSize,mobile?"15px":"14px",JSON.stringify(scaleMetrics));
+  assert.equal(scaleMetrics.nameSize,touch?"15px":"14px",JSON.stringify(scaleMetrics));
   assert.equal(scaleMetrics.summarySize,null,JSON.stringify(scaleMetrics));
   assert.equal(scaleMetrics.chevronWidth,null,JSON.stringify(scaleMetrics));
-  assert.equal(scaleMetrics.penWidth,"15px",JSON.stringify(scaleMetrics));
+  assert.equal(scaleMetrics.penWidth,touch?"22px":"15px",JSON.stringify(scaleMetrics));
   // Drive the real scrolling element into overflow without altering its width.
   await sidebar.locator(".sidebar-scroll").evaluate(el=>el.style.maxHeight="200px");
   const withScrollbar=await measure();
@@ -202,6 +206,7 @@ async function verify(page, surface, theme, lang, touch, mobile) {
       const misses=await header.evaluate(el=>{
         const misses=[];
         for(const button of el.querySelectorAll(".icon-button,.session-tab-close,.session-tab-select")){
+          button.closest(".session-tab")?.scrollIntoView({inline:"center",behavior:"instant"});
           const rect=button.getBoundingClientRect();
           const x=rect.x+rect.width/2;
           if(rect.y+rect.height/2!==21)misses.push([button.className,"off axis"]);
@@ -215,6 +220,15 @@ async function verify(page, surface, theme, lang, touch, mobile) {
     }
   }
   const composed=compose(manager);
+  const geometry=()=>composed.evaluate(el=>{
+    const row=el.parentElement, r=row.getBoundingClientRect();
+    return [row.querySelector(".avatar"),row.querySelector("strong"),el.querySelector("svg")].map(item=>{
+      const b=item.getBoundingClientRect();
+      return [b.x,b.y,b.width,b.height,b.top+b.height/2-r.top-r.height/2];
+    });
+  });
+  const initial=await geometry();
+  assert(initial.every(item=>Math.abs(item[4])<1),JSON.stringify(initial));
   // A native window activation can move the pointer back to the system cursor.
   // Re-enter the heading and wait for the exact button to be hit-testable.
   async function hoverHeading(name) {
@@ -233,6 +247,12 @@ async function verify(page, surface, theme, lang, touch, mobile) {
     }
   }
   if(touch){
+    assert.ok(await composed.evaluate(el=>{
+      const b=el.getBoundingClientRect(), main=el.previousElementSibling;
+      return main.offsetHeight>=44 && [b.top+1,b.bottom-1].every(y=>
+        el.contains(document.elementFromPoint(b.left+1,y)) && el.contains(document.elementFromPoint(b.right-1,y)) &&
+        main.contains(document.elementFromPoint(b.left-1,y)));
+    }));
     assert.ok(await sidebar.locator(".sidebar-compose").evaluateAll(elements=>elements.every(el=>getComputedStyle(el).opacity==="1"&&el.offsetWidth===44&&el.offsetHeight===44)));
     await shot("touch");
   }else{
@@ -245,17 +265,26 @@ async function verify(page, surface, theme, lang, touch, mobile) {
     await shot("rest");
     await hoverHeading(manager);
     assert.equal(await composed.evaluate(el=>getComputedStyle(el).opacity),"1");
-    assert.equal(await composed.evaluate(el=>getComputedStyle(el).backgroundColor),theme==="light"?"rgba(17, 19, 24, 0.06)":"rgba(255, 255, 255, 0.08)");
+    const surfaces=()=>composed.evaluate(el=>[el.parentElement,el].map(e=>getComputedStyle(e).backgroundColor));
+    const clear="rgba(0, 0, 0, 0)";
+    assert.deepEqual(await surfaces(),[theme==="light"?"rgb(238, 240, 243)":"rgb(24, 26, 29)",clear]);
     assert.equal(await main(manager).locator(".list-row-text").evaluate(el=>el.offsetWidth),textWidth);
     await shot("hover");
     await composed.hover();
     await settle();
-    assert.equal(await composed.evaluate(el=>getComputedStyle(el).backgroundColor),theme==="light"?"rgb(238, 240, 243)":"rgb(24, 26, 29)");
-    await page.mouse.move(1,1);await composed.focus();await page.keyboard.press("Shift+Tab");await page.keyboard.press("Tab");await settle();
+    assert.deepEqual(await surfaces(),[clear,clear]);
+    assert.equal(await composed.evaluate(el=>getComputedStyle(el,"::before").inset),"3px");
+    await shot("compose-hover");
+    await page.mouse.down();
+    assert.deepEqual(await geometry(),initial);
+    await page.mouse.move(1,1);
+    await page.mouse.up();
+    await composed.focus();await page.keyboard.press("Shift+Tab");await page.keyboard.press("Tab");await settle();
     await composed.evaluate(el=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
     await settle();
     assert.ok(await composed.evaluate(el=>document.activeElement===el&&getComputedStyle(el).opacity==="1"&&getComputedStyle(el).outlineWidth==="2px"));
     await shot("keyboard");
+    assert.deepEqual(await geometry(),initial);
   }
   const count=(await stored()).length;
   // Opening a draft keeps visible history intact.
@@ -332,7 +361,7 @@ async function verify(page, surface, theme, lang, touch, mobile) {
     for(const [surface,width,height,touch] of [["desktop",1440,900,false],["tablet",1024,768,true],["phone",390,844,true]]){
       for(const theme of ["light","dark"]){
         const lang=process.env.SKIFF_QA_LANG || (theme==="light"?"zh":"en");
-        const context=await browser.newContext({viewport:{width,height},hasTouch:touch,isMobile:touch&&surface==="phone",colorScheme:theme,locale:lang==="zh"?"zh-CN":"en-US",serviceWorkers:"block"});
+        const context=await browser.newContext({viewport:{width,height},hasTouch:touch,isMobile:touch&&surface==="phone",colorScheme:theme,locale:lang==="zh"?"zh-CN":"en-US"});
         try{await verify(await context.newPage(),surface,theme,lang,touch,surface==="phone");}finally{await context.close();}
       }
     }

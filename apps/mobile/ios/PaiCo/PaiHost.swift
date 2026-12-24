@@ -35,22 +35,29 @@ extension HostWorkspace {
     }
 }
 
-struct PaiStatus: View {
-    @EnvironmentObject private var p: Preferences
-    let hosts: HostWorkspace
-    let id: String
+struct PaiPresence: Equatable {
+    let node: String
+    let epoch: Int64
+    let offline, available: Bool
 
-    var body: some View {
-        let pai = hosts.current?.bots[id]
-        let status = if let pai {
-            pai.online ? p.text("在线", "Online") : pai.host_online ? p.text("暂不可用", "Unavailable") : p.text("离线", "Offline")
-        } else { p.text("确认中", "Checking") }
-        Circle()
-            .fill(pai == nil ? Color.clear : pai?.online == true ? ProfileStyle.verified : SkiffTheme.muted)
-            .overlay { if pai == nil { Circle().strokeBorder(SkiffTheme.muted, lineWidth: 1) } }
-            .frame(width: 7, height: 7)
-            .accessibilityElement()
-            .accessibilityLabel(status)
+    init(_ pai: HostPai) {
+        node = pai.host_node_id
+        epoch = pai.host_epoch
+        offline = !pai.host_online
+        available = pai.online
+    }
+}
+
+extension AppState {
+    func paiPresence(_ bot: Bot) -> PaiPresence? {
+        guard let status = hosts?.paiPresence[bot.id], status.node == bot.host_node_id else { return nil }
+        return status
+    }
+
+    func paiStatusLabel(_ bot: Bot) -> String {
+        guard let status = paiPresence(bot) else { return "" }
+        if status.offline { return preferences.text("离线", "Offline") }
+        return status.available ? preferences.text("在线", "Online") : preferences.text("暂不可用", "Unavailable")
     }
 }
 

@@ -214,6 +214,7 @@ async function audit(origin,electron) {
     await page.goto("about:blank");await page.goto(origin+"/#"+(dark?"dark&en&":"")+flags);
   };
   const visible=selector=>page.locator(selector).first().waitFor();
+  const headingStatus=page.locator(":is(.chat-heading,.titlebar-current-member) .sr-only");
   const button=name=>page.getByRole("button",{name,exact:true}).first();
   const form=page.locator(".pai-create");
   const newPai=page.locator("dialog .primary").first();
@@ -257,7 +258,7 @@ async function audit(origin,electron) {
     state.onboarding.ready_host_node_ids=[];
     Object.assign(state.bots[0],{online:false,host_online:false,availability:"host_offline",effective_chat:null});
     emit("node.updated");
-    await visible(":is(.chat-heading,.titlebar-current-member) [data-online=false]");
+    await headingStatus.filter({hasText:/离线|Offline/}).waitFor();
     const text=electron?"Summarize this week’s notes":"整理本周的笔记";
     await input.fill(text);
     assert(await send.isEnabled());
@@ -275,7 +276,7 @@ async function audit(origin,electron) {
     assert.equal(await input.inputValue(),"draft 713");
     switchTo("complete");
     for(const stream of streams)stream.end();
-    await visible(":is(.chat-heading,.titlebar-current-member) [data-online=true]");
+    await headingStatus.filter({hasText:/在线|Online/}).waitFor();
     assert.equal(chats.length,1);
     assert.equal(chats[0].message,text);
     assert(chats[0].client_message_id);
@@ -459,7 +460,108 @@ async function audit(origin,electron) {
       assert.equal(dismissals,before);
     }
   };
+  const verifyPresence=async(width,en)=>{
+    const phone=width<768, prefix=[electron?"electron":"web",width,en?"dark-en":"light-zh"].join("-");
+    if(electron)await app.evaluate(({BrowserWindow},w)=>BrowserWindow.getAllWindows()[0].setSize(w,840),width);
+    else await page.setViewportSize({width,height:844});
+    switchTo("complete");
+    const pai=state.bots[0], node=state.nodes[0], chat=state.sessions[0];
+    const now=new Date().toISOString();
+    Object.assign(pai,{name:"艾拉",avatar:"mascot:ella"});
+    chat.title=en?"Weekly notes":"本周笔记";
+    chat.messages=[
+      {id:"1".repeat(32),role:"user",content:en?"What’s next?":"这周还有哪些事？",created_at:now},
+      {id:"2".repeat(32),role:"assistant",content:en?"Review the designs on Friday.":"周五一起看设计稿。",created_at:now},
+    ];
+    await go(en);
+    await visible(".assistant-message > .avatar img");
+    await headingStatus.filter({hasText:/在线|Online/}).waitFor();
+    const info=async()=>{
+      if(!await page.locator(".host-profile").isVisible())await page.getByRole("button",{name:/展开\s*派派详情|Expand Pai Details/}).first().click();
+      await visible(".member-profile-heading");
+    };
+    const input=page.locator(".chat-area textarea").last();
+    const draft=en?"Friday afternoon":"周五下午";
+    if(!phone){await input.fill(draft);await info();}
+    if(electron && width===1440){
+      await page.locator(".member-avatar-button").click();
+      const camera=page.frameLocator(".pai-avatar-modal iframe");
+      await camera.locator('[data-style="1"]').click();
+      await camera.locator("#capture").click();
+      await camera.locator("#save").click();
+      await visible(".member-avatar-button [data-avatar-mode=photo]");
+      await page.locator(".toast-close").click();
+    }
+    const avatar=page.locator(".assistant-message > .avatar img").first();
+    const src=await avatar.getAttribute("src");
+    for(const phase of ["online","offline","restored"]){
+      const off=phase==="offline";
+      if(phase!=="online"){
+        Object.assign(node,{online:!off,host_ready:!off});
+        state.onboarding.ready_host_node_ids=off?[]:[node.node_id];
+        Object.assign(pai,{online:!off,host_online:!off,availability:off?"host_offline":"ready",
+          effective_chat:off?null:v.complete.body.bots[0].effective_chat});
+        await afterSync(()=>emit("node.updated"));
+      }
+      await page.waitForFunction(off=>document.querySelector(".assistant-message > .avatar img")?.hasAttribute("data-offline")===off,off);
+      assert.equal(await avatar.getAttribute("src"),src);
+      assert.equal(await page.locator(".pai-origin,.host-issue,.user-avatar [data-offline]").count(),0);
+      if(phone){
+        await shot(prefix+"-"+phase+"-chat");
+        await info();
+      }else assert.equal(await input.inputValue(),draft);
+      const badge=page.locator(".member-profile-heading .pai-offline");
+      assert.equal(await badge.count(),off?1:0);
+      if(off)assert.equal(await badge.innerText(),en?"Offline":"离线");
+      const images=page.locator(".sidebar-pai-main img,.assistant-message > .avatar img,.member-avatar-button img");
+      await images.evaluateAll(imgs=>Promise.all(imgs.map(img=>img.decode())));
+      assert(await images.evaluateAll((imgs,off)=>imgs.length>=2 && imgs.every(img=>img.naturalWidth &&
+        getComputedStyle(img).filter===(off?"grayscale(1)":"none") && getComputedStyle(img).opacity==="1"),off));
+      await shot(prefix+"-"+phase);
+      if(off){
+        if(width===1440 && !en){
+          await page.evaluate(()=>{
+            const badge=document.querySelector(".pai-offline"), avatars=[...document.querySelectorAll(".avatar img")];
+            window.flicker=false;
+            window.watch=new MutationObserver(()=>{
+              if(!badge.isConnected || avatars.some(img=>!img.isConnected || !img.hasAttribute("data-offline")) ||
+                 document.querySelector(".host-issue"))window.flicker=true;
+            });
+            window.watch.observe(document.body,{childList:true,subtree:true,attributes:true});
+          });
+          for(let i=0;i<5;i++)await afterSync(()=>{emit("node.updated");emit("bot.updated");});
+          online=false;
+          for(const stream of streams)stream.end();
+          const checking=page.locator(".host-profile").getByText("确认中");
+          await checking.waitFor();
+          online=true;
+          for(const stream of streams)stream.end();
+          await checking.waitFor({state:"detached"});
+          assert(!await page.evaluate(()=>{window.watch.disconnect();return window.flicker;}));
+        }
+        pai.name=en?"Ella · Long name for Friday design reviews":"艾拉的设计评审与产品交付工作记录";
+        await afterSync(()=>emit("bot.updated"));
+        await page.locator(".member-profile-heading strong").filter({hasText:pai.name}).waitFor();
+        assert(await badge.evaluate(el=>el.previousElementSibling.scrollWidth>el.previousElementSibling.clientWidth &&
+          el.getBoundingClientRect().right<=el.nextElementSibling.getBoundingClientRect().left));
+        await shot(prefix+"-long");
+        pai.name="艾拉";
+        await afterSync(()=>emit("bot.updated"));
+      }
+      if(phone)await page.locator(".phone-pai .panel-close").click();
+    }
+  };
+  const close=async()=>{
+    try{await app.close();}finally{fs.rmSync(profile,{recursive:true,force:true});}
+    assert.deepEqual(errors,[]);
+  };
   posts=[];patches=[];reads=0;
+  if(process.argv.includes("--presence")){
+    try {
+      for(const width of electron?[1440,1024]:[1440,390])for(const en of [false,true])await verifyPresence(width,en);
+      return;
+    } finally {await close();}
+  }
   try {
     if(toolbox){
       switchTo("complete");
@@ -586,7 +688,7 @@ async function audit(origin,electron) {
       await visible(".pai-create [data-avatar-mode=photo]");
       assert.equal(posts.length,0);
       await shot("electron-first-avatar");
-      mode="immediate";await name();await visible(":is(.chat-heading,.titlebar-current-member) .pai-origin[data-online]");
+      mode="immediate";await name();await headingStatus.waitFor();
       await visible("textarea:visible");
       const draft=page.locator(".chat-area textarea").last();
       await draft.fill("draft before sync");
@@ -608,7 +710,7 @@ async function audit(origin,electron) {
       await shot("electron-unconfigured");
       await page.keyboard.press("Escape");
       switchTo("complete");emit("bot.created");
-      await visible(":is(.chat-heading,.titlebar-current-member) .pai-origin[data-online]");
+      await headingStatus.waitFor();
       await verifyResend("electron");
       if(!await page.locator(".host-profile").count())await page.locator('button[aria-label*="Pai Details"]').first().click();
       await verifyChoice();
@@ -617,7 +719,7 @@ async function audit(origin,electron) {
       await page.locator(".host-profile").getByText("Checking").waitFor();
       for(const stream of streams)stream.end();
       await page.evaluate(()=>window.power(true));
-      await visible(".member-profile-heading .pai-origin[data-online]");await shot("electron-resume");
+      await page.locator(".host-profile").getByText(/确认中|Checking/).waitFor({state:"detached"});await shot("electron-resume");
       assert.equal(reads,0);
       return;
     }
@@ -678,10 +780,9 @@ async function audit(origin,electron) {
     state.bots[0].setup_status="ready";emit("bot.updated");
     for(const width of [390,600]){
       await page.setViewportSize({width,height:844});
-      assert(await page.locator(".chat-heading .pai-origin[data-online]").evaluate(dot=>{
-        const d=dot.getBoundingClientRect(),name=dot.previousElementSibling.getBoundingClientRect();
-        return d.left>name.right && d.left-name.right<=6 && Math.abs(d.top+d.height/2-name.top-name.height/2)<1
-          && Math.abs(name.left+d.right-innerWidth)<2;
+      assert(await page.locator(".chat-heading strong").evaluate(el=>{
+        const name=el.getBoundingClientRect();
+        return Math.abs(name.left+name.right-innerWidth)<2;
       }));
       await shot(width===390?"phone-winner":"compact-winner");
     }
@@ -693,14 +794,14 @@ async function audit(origin,electron) {
     const retryDevice=page.locator(".host-issue button");
     await retryDevice.waitFor();
     assert(await retryDevice.evaluate(b=>b.offsetWidth>=44 && b.offsetHeight>=44));
-    assert.equal(await page.locator(":is(.chat-heading,.titlebar-current-member) .pai-origin").getAttribute("aria-label"),"确认中");
+    assert.equal(await page.locator(".pai-origin,.pai-offline,.avatar img[data-offline]").count(),0);
     await shot("web-unknown");
     switchTo("complete");await retryDevice.click();
-    await visible(":is(.chat-heading,.titlebar-current-member) .pai-origin[data-online]");
+    await headingStatus.waitFor();
     assert.equal(await historyDraft.inputValue(),"keep this draft");
     switchTo("first",true);await go(false);
     mode="early";await newPai.click();await name();await form.waitFor({state:"detached"});
-    await visible(":is(.chat-heading,.titlebar-current-member) .pai-origin[data-online]");
+    await headingStatus.waitFor();
     assert.equal(posts.length,4);
     const composer=page.locator(".chat-area textarea").last();
     await composer.fill("draft 713");
@@ -734,7 +835,7 @@ async function audit(origin,electron) {
     online=false;for(const stream of streams)stream.end();
     await page.locator(".host-profile").getByText("确认中").waitFor();await shot("web-disconnect");
     online=true;for(const stream of streams)stream.end();
-    await visible(".member-profile-heading .pai-origin[data-online]");
+    await page.locator(".host-profile").getByText(/确认中|Checking/).waitFor({state:"detached"});
     state.nodes[0].capabilities.memory_read=false;state.nodes[0].capabilities.configure_chat=false;emit("node.updated");
     await page.locator(".host-choice").waitFor({state:"detached"});
     assert.equal(reads,0);
@@ -765,7 +866,7 @@ async function audit(origin,electron) {
     await button("暂不").waitFor();await shot("web-guide");await newPai.click();
     await form.waitFor();await shot("web-first");
     mode="immediate";await name();
-    await visible(":is(.chat-heading,.titlebar-current-member) .pai-origin[data-online]");
+    await headingStatus.waitFor();
     if(!await page.locator(".host-profile").count())await page.locator('button[aria-label*="派派详情"]').first().click();
     Object.assign(state.bots[0],{effective_chat_model:{provider:"Example",model:"Long model name for narrow panels",reasoning_effort:"high",speed:"fast",inherited:true,inherited_from:"platform"}});
     emit("bot.updated");
@@ -805,10 +906,7 @@ async function audit(origin,electron) {
     console.error(error);
     console.error((await page.locator("body").innerText()).slice(0,400));
     throw error;
-  } finally {
-    try{await app.close();}finally{fs.rmSync(profile,{recursive:true,force:true});}
-    assert.deepEqual(errors,[]);
-  }
+  } finally {await close();}
 }
 server.listen(0,"127.0.0.1",async()=>{
   try {

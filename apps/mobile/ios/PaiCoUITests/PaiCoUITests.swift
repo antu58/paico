@@ -1045,15 +1045,18 @@ final class PaiCoUITests: XCTestCase {
             XCTAssertTrue(composer.waitForExistence(timeout: 5))
             XCTAssertNotEqual(composer.value as? String, "Review")
             back()
-            secretary.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5)).tap()
-            XCTAssertTrue(composer.waitForExistence(timeout: 5))
-            XCTAssertEqual(composer.value as? String, "Review")
+            // Tap the portrait, name and blank area, all inside the heading, away from the pen.
+            for offset in [15.0, 49.0, secretary.frame.width - 10] {
+                secretary.coordinate(withNormalizedOffset: CGVector(dx: offset / secretary.frame.width, dy: 0.5)).tap()
+                XCTAssertTrue(composer.waitForExistence(timeout: 5))
+                XCTAssertEqual(composer.value as? String, "Review")
+                if phone { back() }
+            }
             if !phone {
                 secretary.tap()
                 XCTAssertTrue(app.buttons["skiff-tablet-tab-pattern-review"].isSelected)
                 XCTAssertFalse(app.keyboards.firstMatch.exists)
             }
-            back()
             app.buttons["skiff-member-row-preview-member"].tap()
             XCTAssertTrue(composer.waitForExistence(timeout: 5))
             if !phone { XCTAssertTrue(app.buttons["skiff-tablet-tab-pattern-intro"].isSelected) }
@@ -1102,6 +1105,8 @@ final class PaiCoUITests: XCTestCase {
             XCTAssertGreaterThanOrEqual(pen.frame.width, 44)
             XCTAssertGreaterThanOrEqual(pen.frame.height, 44)
             XCTAssertEqual(pen.frame.midY, manager.frame.midY, accuracy: 1.5)
+            XCTAssertLessThanOrEqual(manager.frame.maxX, pen.frame.minX + 0.5)
+            XCTAssertEqual(pen.label, zh ? "与交付助手新建会话" : "New conversation with Delivery assistant")
             XCTAssertGreaterThanOrEqual(secretary.frame.height, 44)
             XCTAssertEqual(secretary.label, zh ? "艾拉" : "Ella")
             XCTAssertEqual(manager.label, zh ? "交付助手" : "Delivery assistant")

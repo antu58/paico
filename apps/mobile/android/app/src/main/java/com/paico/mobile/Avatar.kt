@@ -13,6 +13,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -26,11 +28,24 @@ import kotlinx.coroutines.withContext
 
 internal enum class AvatarVariant { Transparent, Circle, Message }
 
+private val grayscale = ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) })
+
+@Composable
+internal fun Avatar(
+    model: AppModel, member: Bot?, size: Dp, modifier: Modifier = Modifier,
+    variant: AvatarVariant = AvatarVariant.Transparent
+) {
+    Avatar(model, member?.let(model::memberName) ?: model.t("派派", "Pai"), member?.avatarId.orEmpty(),
+        member?.avatar_file_id.orEmpty(), member?.avatar_filename.orEmpty(), size, modifier, variant,
+        offline = member != null && model.hosts?.sync?.isOffline(member) == true)
+}
+
 /** Static only, including active conversations. Custom photos never start a renderer. */
 @Composable
 internal fun Avatar(
     model: AppModel, name: String, avatarId: String, fileId: String, filename: String,
-    size: Dp = 32.dp, modifier: Modifier = Modifier, variant: AvatarVariant = AvatarVariant.Transparent
+    size: Dp, modifier: Modifier = Modifier, variant: AvatarVariant = AvatarVariant.Transparent,
+    offline: Boolean = false
 ) {
     val context = LocalContext.current
     val catalogue = model.softAvatarCatalog
@@ -61,7 +76,8 @@ internal fun Avatar(
                 AvatarVariant.Circle -> 0.86f
                 AvatarVariant.Message -> 1f
             }
-            Image(bitmap, null, Modifier.fillMaxSize().scale(scale), contentScale = ContentScale.Fit)
+            Image(bitmap, null, Modifier.fillMaxSize().scale(scale), contentScale = ContentScale.Fit,
+                colorFilter = if (offline) grayscale else null)
         } else {
             Text(name.take(1).uppercase().ifBlank { "?" }, fontWeight = FontWeight.SemiBold,
                 color = linear.muted, style = MaterialTheme.typography.labelSmall)

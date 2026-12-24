@@ -1,3 +1,4 @@
+import { usePaiPresence } from "./PaiPresence";
 import { useCopyText } from "./useCopyText";
 import { memo, type ReactNode, useMemo, useEffect, useRef, useState } from "react";
 import { ChevronDown, Copy } from "lucide-react";
@@ -22,10 +23,11 @@ export function CompactTime({value, lang}: {value: string; lang: "zh" | "en"}) {
 export function Avatar({
   bot, size = 34, variant = "transparent",
 }: {
-  bot: Pick<Bot, "avatar" | "color" | "avatar_file_id" | "avatar_filename"> & {name?: string; kind?: Bot["kind"]};
+  bot: Pick<Bot, "avatar" | "color" | "avatar_file_id" | "avatar_filename"> & Partial<Pick<Bot,"name"|"kind"|"bot_id"|"host_node_id">>;
   size?: 16 | 18 | 19 | 20 | 24 | 28 | 30 | 32 | 34 | 36 | 46 | 54 | 62;
   variant?: "transparent" | "circle";
 }) {
+  const offline = usePaiPresence(bot) === "offline";
   const id = canonicalAvatarId(bot.avatar, bot.kind === "secretary");
   const large = size >= 46;
   const photo = useMemo(() => jellyImage(bot.avatar, bot.kind === "secretary"), [bot.avatar, bot.kind]);
@@ -47,7 +49,7 @@ export function Avatar({
   const remoteUrl = stage === 2 && remote?.source === source && remote.filename === bot.avatar_filename ? remote.url : undefined;
   const src = stage === 0 ? source : stage === 1 ? avatarImage(id, !large) : remoteUrl || avatarImage(defaultAvatarId);
   return <span className={"avatar avatar-size-" + size} data-avatar-id={photo && !stage ? "jelly" : id} data-avatar-mode={photo && !stage ? "photo" : "flat"} data-variant={variant}>
-    <img src={src} alt="" draggable={false}
+    <img src={src} alt="" draggable={false} data-offline={offline || undefined}
       style={variant === "transparent" ? {scale: transparentScale(photo && !stage ? bot.avatar! : id)} : undefined}
       onError={() => {
         if (stage < 2 || remoteUrl) setFailed({source, stage: stage + 1});

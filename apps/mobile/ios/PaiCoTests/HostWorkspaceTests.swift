@@ -179,7 +179,17 @@ enum HostExample {
     }
 
     func testStableDisplayDuringReconnect() async throws {
-        let hosts = Sample.connected()
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let p = Preferences(defaults: storage.defaults)
+        p.language = .en
+        let app = AppState(preferences: p, gateway: try Gateway(Gateway.local), transport: MockProtocol.session(), storage: storage)
+        let hosts = try XCTUnwrap(app.hosts)
+        hosts.reset(Sample.account)
+        let bot = Bot(id: Sample.bot, host_node_id: "desk")
+        try await hosts.refresh(allowDisconnected: true) { _ in MockProtocol.json(Sample.page(online: false)) }
+        XCTAssertNil(app.paiPresence(bot))
+        XCTAssertTrue(hosts.receive(.ready, from: Sample.account))
+        XCTAssertEqual(app.paiStatusLabel(bot), "")
         var reads = 0, mounts = 0
         let registry = HostExtensions(workspace: hosts, registered: [
             .accountExtensions: { _ in AnyView(Text("Usage").task { reads += 1 }) },
@@ -187,10 +197,11 @@ enum HostExample {
         ])
         struct Screen: View {
             let registry: HostExtensions
+            let bot: Bot
             let appeared: () -> Void
             var body: some View {
                 VStack {
-                    PaiStatus(hosts: registry.workspace, id: HostExample.bot).onAppear(perform: appeared)
+                    MemberAvatar(bot: bot, size: SidebarGeometry.avatarSize).onAppear(perform: appeared)
                     registry.view(.accountExtensions)
                 }
             }
@@ -206,17 +217,24 @@ enum HostExample {
             try await hosts.refresh { _ in MockProtocol.json(page) }
         }
         try await publish(false)
-        window.rootViewController = UIHostingController(rootView: Screen(registry: registry) { mounts += 1 }
-            .environmentObject(Preferences(defaults: SkiffStorage(mode: .isolatedFresh).defaults)))
+        window.rootViewController = UIHostingController(rootView: Screen(registry: registry, bot: bot) { mounts += 1 }
+            .environmentObject(app).environmentObject(p))
         window.isHidden = false
         for online in [false, true] {
             try await publish(online)
+            let expected = online ? "Online" : "Offline"
+            for _ in 0..<30 {
+                XCTAssertTrue(hosts.receive(try Sample.event("node.updated", id: "desk"), from: Sample.account))
+                XCTAssertEqual(app.paiStatusLabel(bot), expected)
+                try await publish(online)
+                XCTAssertEqual(app.paiStatusLabel(bot), expected)
+            }
             for signals in Array(repeating: [NotificationSignal.disconnected, .ready], count: 3)
                 + [[try Sample.event("node.updated")], [try Sample.event("profile.updated")]] {
                 for signal in signals {
                     _ = hosts.receive(signal, from: Sample.account)
                     try await Task.sleep(for: .milliseconds(60))
-                    XCTAssertEqual(hosts.baseline?.bots[Sample.bot]?.host_online, online)
+                    XCTAssertEqual(app.paiStatusLabel(bot), expected)
                     XCTAssertNotNil(registry.view(.accountExtensions))
                     XCTAssertNil(registry.view(.nodeListBanner))
                     XCTAssertNil(hosts.current)
@@ -230,6 +248,11 @@ enum HostExample {
                 XCTAssertEqual(reads, 1)
                 XCTAssertEqual(mounts, 1)
             }
+            hosts.disconnect()
+            try await hosts.refresh(allowDisconnected: true) { _ in MockProtocol.json(Sample.page(online: !online)) }
+            XCTAssertEqual(app.paiStatusLabel(bot), expected)
+            XCTAssertTrue(hosts.receive(.ready, from: Sample.account))
+            XCTAssertEqual(app.paiStatusLabel(bot), expected)
         }
         try await publish(true, granted: false)
         XCTAssertNil(registry.view(.accountExtensions))
@@ -243,8 +266,21 @@ enum HostExample {
             XCTFail("Forbidden workspace was accepted")
         } catch SkiffError.http(403, _) {}
         XCTAssertNil(hosts.baseline)
-        try await publish(true)
+        try await hosts.refresh { _ in MockProtocol.json(Sample.page(disabled: true)) }
+        XCTAssertEqual(app.paiStatusLabel(bot), "Unavailable")
+        try await hosts.refresh { _ in MockProtocol.json(Sample.page(node: "studio", epoch: 2, online: false)) }
+        XCTAssertNil(app.paiPresence(bot))
+        XCTAssertNil(app.paiPresence(Bot(id: Sample.other, host_node_id: "studio")))
+        let moved = Bot(id: bot.id, host_node_id: "studio")
+        XCTAssertEqual(app.paiStatusLabel(moved), "Offline")
+        hosts.disconnect()
+        try await hosts.refresh(allowDisconnected: true) { _ in MockProtocol.json(Sample.page(node: "studio", epoch: 3)) }
+        XCTAssertNil(app.paiPresence(moved))
+        XCTAssertTrue(hosts.receive(.ready, from: Sample.account))
+        try await hosts.refresh { _ in MockProtocol.json(Sample.page(node: "studio", epoch: 3)) }
+        XCTAssertEqual(app.paiStatusLabel(moved), "Online")
         hosts.reset(.init(origin: Gateway.local, userID: "owner", authEpoch: UUID()))
+        XCTAssertNil(app.paiPresence(moved))
         XCTAssertNil(hosts.baseline)
         hosts.reset(nil)
         XCTAssertNil(registry.view(.accountExtensions))

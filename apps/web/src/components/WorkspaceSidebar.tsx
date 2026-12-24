@@ -1,4 +1,4 @@
-import {HostOrigin} from "./HostProfile";
+import { PaiStatus } from "./PaiPresence";
 import { sessionDisplayTitle, sidebarSessionStatus, type SidebarSessionStatus } from "../api/sessions";
 import { SkillsEmptyIllustration } from "./SkillsEmptyIllustration";
 import { SessionChannel } from "./SessionChannel";
@@ -136,7 +136,7 @@ export function WorkspaceSidebar({
     const identity = <>
       <span className="av-wrap"><Avatar bot={b} size={19}/></span>
       <span className="list-row-text"><strong>{name}</strong>
-        <HostOrigin id={b.bot_id} lang={lang}/>
+        <PaiStatus bot={b} lang={lang}/>
       </span>
       {setup && <span className="member-deleting-label">{b.setup_status==="failed" ? (zh?"配置失败":"Setup failed") : (zh?"配置中":"Setting up")}</span>}
       {b.deleting_at && <span className="member-deleting-label">{zh ? "删除中…" : "Deleting…"}</span>}

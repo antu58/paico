@@ -201,7 +201,7 @@ struct SidebarSessionStatusMark: View {
 enum SidebarGeometry {
     static let controlWidth: CGFloat = 44
     static let gap: CGFloat = 7
-    static let avatarSize: CGFloat = 24
+    static let avatarSize: CGFloat = 30
 }
 
 enum NewRecord: String, Identifiable {
@@ -409,13 +409,10 @@ struct WorkspaceList: View {
         let name = bot.displayName(chinese: p.chinese)
         let heading = HStack(spacing: SidebarGeometry.gap) {
             MemberAvatar(bot: bot, size: SidebarGeometry.avatarSize)
-            HStack(spacing: 5) {
-                Text(name)
-                    .font(.subheadline)
-                    .foregroundStyle(SkiffTheme.paiHeading)
-                    .lineLimit(1)
-                if let hosts = state.hosts { PaiStatus(hosts: hosts, id: bot.id) }
-            }
+            Text(name)
+                .font(.subheadline)
+                .foregroundStyle(SkiffTheme.paiHeading)
+                .lineLimit(1)
             Spacer(minLength: 0)
         }
         .frame(minHeight: SidebarGeometry.controlWidth)
@@ -432,7 +429,8 @@ struct WorkspaceList: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(.isHeader)
-                .accessibilityValue(first?.displayTitle(chinese: p.chinese) ?? p.text("新建会话", "New conversation"))
+                .accessibilityValue([state.paiStatusLabel(bot), first?.displayTitle(chinese: p.chinese) ?? p.text("新建会话", "New conversation")]
+                    .filter { !$0.isEmpty }.joined(separator: ", "))
                 .accessibilityIdentifier("skiff-member-row-" + bot.id)
                 .disabled(deleting || (first == nil && (!short.isEmpty || state.loading || state.busy)))
 
@@ -442,7 +440,7 @@ struct WorkspaceList: View {
                             ProgressView().controlSize(.small)
                         } else {
                             Image(systemName: "square.and.pencil")
-                                .font(.system(size: 15, weight: .medium))
+                                .font(.system(size: 20, weight: .medium))
                                 .foregroundStyle(SkiffTheme.muted)
                         }
                     }
@@ -1238,11 +1236,13 @@ struct TaskListView: View {
 enum AvatarVariant { case transparent, circle, message }
 
 struct MemberAvatar: View {
+    @EnvironmentObject private var state: AppState
     let bot: Bot
     var size: CGFloat = 42
     var variant: AvatarVariant = .transparent
     var body: some View {
-        BotAvatar(avatarID: bot.avatar, size: size, variant: variant, ella: bot.protected)
+        BotAvatar(avatarID: bot.avatar, size: size, variant: variant, ella: bot.protected,
+                  offline: state.paiPresence(bot)?.offline == true)
     }
 }
 
@@ -1295,6 +1295,7 @@ struct BotAvatar: View {
     var size: CGFloat = 42
     var variant: AvatarVariant = .transparent
     var ella = false
+    var offline = false
     @Environment(\.displayScale) private var displayScale
 
     var body: some View {
@@ -1315,6 +1316,7 @@ struct BotAvatar: View {
             }
         }
         .frame(width: size, height: size)
+        .grayscale(offline ? 1 : 0)
         .scaleEffect(scale)
         .background(variant == .transparent ? .clear : SkiffTheme.paiAvatar, in: Circle())
         .accessibilityHidden(true)

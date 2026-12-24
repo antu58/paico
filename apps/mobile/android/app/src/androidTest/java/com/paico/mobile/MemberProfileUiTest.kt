@@ -240,7 +240,7 @@ class MemberProfileUiTest {
                 shot("layers-$scene-$theme")
             }
         }
-        compose.onNodeWithTag("pai-avatar-secretary", useUnmergedTree = true).assertWidthIsEqualTo(24.dp)
+        compose.onNodeWithTag("pai-avatar-secretary", useUnmergedTree = true).assertWidthIsEqualTo(30.dp)
         compose.onNodeWithTag("pai-avatar-design", useUnmergedTree = true).assertIsDisplayed()
         capture("list")
         compose.runOnIdle { model.page = Page.Tasks }

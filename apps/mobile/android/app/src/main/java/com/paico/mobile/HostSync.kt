@@ -38,6 +38,10 @@ internal class HostSync(val account: HostAccount, private val now: () -> Long = 
     val deviceDisplay get() = baseline.takeIf { confirmed }
     val current get() = deviceDisplay.takeUnless { refreshingNodes }
 
+    // Presentation only. An unconfirmed refresh cannot change colour or grant access.
+    private var offlineHosts by mutableStateOf(emptyMap<String, String>())
+    fun isOffline(member: Bot) = offlineHosts[member.id] == member.host_node_id
+
     // A live slot can disappear on SSE invalidation before the extension finishes.
     // Bind to this login and navigation instead of the composition lifetime.
     var acquisitionId by mutableLongStateOf(0L)
@@ -99,6 +103,7 @@ internal class HostSync(val account: HostAccount, private val now: () -> Long = 
     private fun clearProjection() {
         cancelAcquisition()
         baseline = null
+        offlineHosts = emptyMap()
         forceFull = true
         invalidations = emptyMap()
     }
@@ -180,9 +185,12 @@ internal class HostSync(val account: HostAccount, private val now: () -> Long = 
         forceFull = false
         invalidations = invalidations.filterKeys { it in snapshot.bots }
         if (reply.has("onboarding")) projection++
+        val previous = baseline
         baseline = snapshot
         refreshingNodes = false
         confirmed = foreground && connected
+        offlineHosts = if (confirmed) snapshot.bots.filterValues { !it.hostOnline }.mapValues { it.value.hostId }
+            else offlineHosts.filterKeys { snapshot.bots[it]?.epoch == previous?.bots?.get(it)?.epoch }
         return HostResult.Applied
     }
 

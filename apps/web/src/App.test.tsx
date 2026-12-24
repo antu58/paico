@@ -1282,17 +1282,47 @@ describe("member sidebar navigation", () => {
 });
 
 describe("workspace title bar", () => {
-  it("keeps Pai presence next to the name without a status row or a stale green dot", async () => {
+  it("keeps Pai presence stable through sync and only marks confirmed offline avatars and Info", async () => {
     await render();
+    await openDetails();
     const sync = api.hosts!, base = sync.confirmed!;
-    const dots = () => [...host.querySelectorAll(".sidebar-pai-main .pai-origin, .titlebar-current-member .pai-origin")];
-    expect(dots().length).toBeGreaterThan(1);
-    expect(dots().every(dot => dot.textContent === "" && dot.getAttribute("aria-label") === "在线")).toBe(true);
-    expect(host.querySelector(".host-chat-heading, .message-author .pai-origin, .host-profile .pai-origin")).toBeNull();
-    act(() => sync.begin().publish({...base, bots: base.bots.map(bot => ({...bot, online: false, host_online: false, availability: "host_offline"}))}));
-    expect(dots().every(dot => dot.getAttribute("aria-label") === "离线")).toBe(true);
-    act(() => sync.connection(false));
-    expect(dots().every(dot => !dot.hasAttribute("data-online") && dot.getAttribute("aria-label") === "确认中")).toBe(true);
+    const avatars = [...document.querySelectorAll<HTMLImageElement>(".sidebar-pai-main img, .assistant-message > .avatar img, .member-avatar-button img")];
+    const sources = avatars.map(img=>img.src);
+    const badge = () => document.querySelector(".member-profile-heading .pai-offline");
+    const check = (offline:boolean) => {
+      expect(document.querySelector(".pai-origin, .host-chat-heading, .user-avatar [data-offline], .host-issue")).toBeNull();
+      expect(avatars.every((img,i)=>img.isConnected && img.src===sources[i] && img.hasAttribute("data-offline")===offline)).toBe(true);
+      expect(document.querySelectorAll(".pai-offline")).toHaveLength(offline ? 1 : 0);
+      expect(badge()?.textContent).toBe(offline ? "离线" : undefined);
+    };
+    expect(document.querySelector(".member-avatar-button img")).not.toBeNull();
+    expect(avatars.length).toBeGreaterThan(1);
+    check(false);
+    const offline = {...base, bots:base.bots.map(bot=>({...bot,online:false,host_online:false,availability:"host_offline" as const}))};
+    act(()=>sync.begin().publish(offline));
+    check(true);
+    const label = badge();
+    for (let i=0;i<10;i++) {
+      act(()=>sync.event({type:"node.updated",resource_id:"node-mac"}));
+      check(true);
+      act(()=>sync.begin().publish({...offline}));
+      expect(badge()).toBe(label);
+    }
+    act(()=>sync.connection(false));
+    expect(sync.confirmed).toBeUndefined();
+    act(()=>sync.begin().publish(base));
+    check(true);
+    act(()=>sync.connection(true));
+    check(true);
+    act(()=>sync.begin().publish(base));
+    check(false);
+    act(()=>sync.begin().publish({...offline,bots:offline.bots.map(bot=>({...bot,host_node_id:"other"}))}));
+    check(false);
+    act(()=>sync.begin().publish(offline));
+    check(true);
+    act(()=>sync.reset());
+    act(()=>sync.begin().publish(offline));
+    expect(document.querySelector(".pai-offline, .avatar img[data-offline]")).toBeNull();
   });
 
   it.each([["zh", "派派协作"], ["en", "PaiCo"]] as const)("shows the %s browser brand as an icon only and uses 18px navigation glyphs", async (lang, name) => {

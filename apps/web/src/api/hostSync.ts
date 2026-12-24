@@ -13,6 +13,7 @@ const hostEvents = new Set(["node.registered","node.updated","node.deleted","nod
 export type MemoryLease = {
   bot: string; node: string; epoch: number; revision: string; generation: number; signal: AbortSignal;
 };
+type PaiPresence = {host:string; epoch:number; status:"online"|"offline"|"unavailable"};
 let nextRead = 0, nextSession = 0;
 
 // One instance per authenticated service session. Replace it on account change.
@@ -20,6 +21,7 @@ let nextRead = 0, nextSession = 0;
 export class HostSync {
   readonly session = ++nextSession;
   private current?: HostSnapshot;
+  private presence = new Map<string,PaiPresence>();
   private sequence = 0;
   private connected = false;
   private suspended = false;
@@ -41,6 +43,12 @@ export class HostSync {
   // still require a fresh grant, even when the cursor or revision repeats.
   get deviceDisplay() { return this.connected && !this.dirty ? this.current : undefined; }
   get confirmed() { return this.refreshingNodes ? undefined : this.deviceDisplay; }
+
+  // Display only. A snapshot can arrive before the notification stream is ready.
+  paiPresence(id:string, host:string) {
+    const pai = this.presence.get(id);
+    return pai?.host === host ? pai.status : undefined;
+  }
 
   private retire(bot?: string) {
     for (const [key,read] of this.reads) {
@@ -66,6 +74,7 @@ export class HostSync {
 
   revoke() {
     this.current = undefined;
+    this.presence.clear();
     this.invalidate(true);
   }
 
@@ -134,6 +143,14 @@ export class HostSync {
           const a = before && readable(before,id), b = readable(result,id);
           if (!a || !b || a.epoch !== b.epoch || a.node !== b.node || a.revision !== b.revision) this.retire(id);
         }
+        const presence = new Map<string,PaiPresence>();
+        for (const bot of result.bots) {
+          const last = this.presence.get(bot.id);
+          if (this.connected) presence.set(bot.id, {host:bot.host_node_id,epoch:bot.host_epoch,
+            status:!bot.host_online ? "offline" : bot.online ? "online" : "unavailable"});
+          else if (last?.epoch === bot.host_epoch && last.host === bot.host_node_id) presence.set(bot.id,last);
+        }
+        this.presence = presence;
         this.listeners.forEach(notify => notify());
       },
     };

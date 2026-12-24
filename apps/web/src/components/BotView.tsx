@@ -1,6 +1,7 @@
+import { PaiStatus } from "./PaiPresence";
 import {PaiAvatarDialog} from "./PaiAvatarDialog";
 import {canSubmitChat} from "../api/hostMode";
-import {HostOrigin,HostIssue,HostProfile} from "./HostProfile";
+import {HostIssue,HostProfile} from "./HostProfile";
 import {useHostDevices} from "./HostDevices";
 import { useCopyText } from "./useCopyText";
 import type { LiveChatStore } from "../api/chatStreams";
@@ -286,7 +287,7 @@ export function BotPanel({lang="zh",phone=false,bot,state,mutate,close,showClose
           <button className="member-avatar-button" type="button" disabled={Boolean(bot.deleting_at||state.offline)} aria-label={zh?"更换头像":"Change avatar"} title={zh?"更换头像":"Change avatar"} onClick={()=>setAvatarOpen(true)}><Avatar bot={bot} variant="circle" size={phone?62:54}/></button>
           <div className="member-profile-text">
             <div className="member-profile-heading"><strong title={memberDisplayName(bot,lang)}>{memberDisplayName(bot,lang)}</strong>
-              <HostOrigin id={bot.bot_id} lang={lang}/>
+              <PaiStatus info bot={bot} lang={lang}/>
               {bot.deleting_at?<small>{zh?"删除中…":"Deleting…"}</small>:<button type="button" className="icon-button" ref={menuAnchor} disabled={state.offline} aria-label={zh?"派派更多操作":"More Pai actions"} aria-expanded={menuOpen} aria-haspopup="menu" onClick={()=>setMenuOpen(!menuOpen)}><MoreHorizontal size={18}/></button>}
             </div>
             {bot.summary&&<p>{bot.summary}</p>}
@@ -819,7 +820,7 @@ export function BotView({
           </div>
           <div className="chat-heading">
             <strong>{memberDisplayName(bot,lang)}</strong>
-            <HostOrigin id={bot.bot_id} lang={lang}/>
+            <PaiStatus bot={bot} lang={lang}/>
             {session?.connector_kind && <SessionChannel session={session} lang={lang}/>}
           </div>
           <select

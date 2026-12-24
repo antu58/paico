@@ -67,18 +67,21 @@ internal fun MemberProfileFields(model: AppModel, member: Bot, deleteMember: () 
                 .clickable(enabled = !model.busy && member.deletingAt.isEmpty(), role = Role.Button) { avatarPicker = true }
                 .semantics { contentDescription = model.t("更换头像", "Change avatar") }
         ) {
-            Avatar(model, member.name, member.avatarId, member.avatar_file_id, member.avatar_filename, if (phone) 60.dp else 50.dp, variant = AvatarVariant.Circle)
+            Avatar(model, member, if (phone) 60.dp else 50.dp, variant = AvatarVariant.Circle)
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    val offline = model.hosts?.sync?.isOffline(member) == true
+                    val name = Modifier.weight(1f, fill = false).testTag("member-profile-name")
                     Text(
                         model.memberName(member),
-                        Modifier.weight(1f, fill = false).testTag("member-profile-name"),
+                        if (offline) name else name.paiStatus(model, member),
                         style = (if (phone) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium).copy(fontWeight = FontWeight.SemiBold),
                         maxLines = 1, overflow = TextOverflow.Ellipsis
                     )
-                    HostLabel(model, member.id, Modifier.padding(start = 5.dp))
+                    if (offline) LinearStatus(model.t("离线", "Offline"))
                 }
                 if (member.deletingAt.isNotEmpty()) {
                     Text(model.t("删除中…", "Deleting…"), style = MaterialTheme.typography.labelSmall, color = linear.secondary)

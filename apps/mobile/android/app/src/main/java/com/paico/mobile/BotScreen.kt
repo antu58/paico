@@ -409,13 +409,11 @@ private fun MemberList(
                                     .padding(start = SidebarLeadingInset, top = 4.dp, bottom = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Avatar(model, member.name, member.avatarId, member.avatar_file_id, member.avatar_filename,
-                                    size = 24.dp, modifier = Modifier.testTag("pai-avatar-${member.id}"))
+                                Avatar(model, member, size = 30.dp, modifier = Modifier.testTag("pai-avatar-${member.id}"))
                                 Spacer(Modifier.width(7.dp))
-                                Text(model.memberName(member), Modifier.weight(1f, fill = false),
+                                Text(model.memberName(member), Modifier.weight(1f, fill = false).paiStatus(model, member),
                                     style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp, fontWeight = FontWeight.Normal),
                                     color = linear.paiHeading, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                HostLabel(model, member.id, Modifier.padding(start = 5.dp))
                             }
                             if (preparing) {
                                 Text(if (setup == "failed") model.t("配置失败", "Setup failed") else model.t("配置中", "Setting up"),
@@ -434,7 +432,7 @@ private fun MemberList(
                                     },
                                 contentAlignment = Alignment.Center
                             ) {
-                                Canvas(Modifier.size(16.dp)) {
+                                Canvas(Modifier.size(22.dp).testTag("compose-icon-${member.id}")) {
                                     val u = size.width / 16f
                                     drawPath(Path().apply {
                                         moveTo(2f * u, 14f * u)
@@ -443,9 +441,9 @@ private fun MemberList(
                                         lineTo(14.5f * u, 4.2f * u)
                                         lineTo(5.9f * u, 12.8f * u)
                                         close()
-                                    }, penTint, style = Stroke(1.4.dp.toPx(), cap = StrokeCap.Round))
+                                    }, penTint, style = Stroke(1.7.dp.toPx(), cap = StrokeCap.Round))
                                     drawLine(penTint, Offset(10.1f * u, 3.2f * u), Offset(12.8f * u, 5.9f * u),
-                                        1.4.dp.toPx(), StrokeCap.Round)
+                                        1.7.dp.toPx(), StrokeCap.Round)
                                 }
                             }
                         }
@@ -723,9 +721,8 @@ private fun Chat(
             title = {
                 val source = conversation?.let { sourceLabel(model, it) }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Text(model.memberName(member), Modifier.weight(1f, fill = false),
+                    Text(model.memberName(member), Modifier.weight(1f, fill = false).paiStatus(model, member),
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    HostLabel(model, member.id)
                     source?.let { LinearStatus(it) }
                 }
             },
@@ -747,11 +744,6 @@ private fun Chat(
                 NotificationBell(model)
             }
         )
-        val pai = model.hosts?.sync?.current?.bots?.get(member.id)
-        if (pai?.hostOnline == true && !pai.online) {
-            Text(model.t("暂不可用", "Unavailable"), Modifier.align(Alignment.CenterHorizontally),
-                style = MaterialTheme.typography.bodySmall, color = linear.muted)
-        }
         if (conversation == null) {
             CenteredEmptyContent(Modifier.weight(1f).testTag("chat-empty-guide"), contentTag = "chat-empty-guide-content") {
                 val name = model.memberName(member)
@@ -760,7 +752,7 @@ private fun Chat(
                     style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center
                 )
                 Box(Modifier.testTag("chat-guide-avatar")) {
-                    Avatar(model, name, member.avatarId, member.avatar_file_id, member.avatar_filename, size = 56.dp, variant = AvatarVariant.Circle)
+                    Avatar(model, member, size = 56.dp, variant = AvatarVariant.Circle)
                 }
                 Text(
                     model.t("告诉派派你想完成什么，开始协作。", "Tell your Pai your goal and start collaborating."),
@@ -828,7 +820,7 @@ private fun Chat(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     verticalAlignment = Alignment.Top
                                 ) {
-                                    Avatar(model, member.name, member.avatarId, member.avatar_file_id, member.avatar_filename, size = 36.dp, variant = AvatarVariant.Message)
+                                    Avatar(model, member, size = 36.dp, variant = AvatarVariant.Message)
                                     val text = message.transcriptText
                                     AssistantMessageContent(model, message, Modifier.weight(1f),
                                         copyText = text.takeIf { message.id != live?.id && message.id != waiting?.id && message.isSettled }) {
@@ -904,7 +896,7 @@ private fun Chat(
                         Row(Modifier.widthIn(max = 756.dp).fillMaxWidth()
                             .then(if (highlighted == worker.id) Modifier.border(1.dp, linear.link.copy(alpha = highlightPulse.value), LinearTokens.md) else Modifier),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Avatar(model, member.name, member.avatarId, member.avatar_file_id, member.avatar_filename, size = 36.dp, variant = AvatarVariant.Message)
+                            Avatar(model, member, size = 36.dp, variant = AvatarVariant.Message)
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(7.dp)) {
                                 Text(model.memberName(member), style = MaterialTheme.typography.labelMedium, color = linear.muted)
                                 WorkerProgressCard(model, worker)
@@ -1726,8 +1718,7 @@ private fun ActivityDisclosure(
                 }.heightIn(min = if (device) 52.dp else 48.dp).padding(horizontal = 12.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (device) NodeTypeIcon(node ?: Node("", "", false, emptyList(), "desktop"), Modifier.size(16.dp))
-                else Avatar(model, peer?.let(model::memberName) ?: model.t("派派", "Pai"), peer?.avatarId.orEmpty(),
-                    peer?.avatar_file_id.orEmpty(), peer?.avatar_filename.orEmpty(), size = 16.dp)
+                else Avatar(model, peer, size = 16.dp)
                 Text(heading, Modifier.weight(1f), maxLines = if (device) 2 else 1, overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.labelLarge, color = linear.ink)
                 WorkStatusLabel(status, label)

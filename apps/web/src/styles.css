@@ -231,6 +231,7 @@
 .pill.waiting_user { color: var(--amber); background: var(--amber-bg); }
 @keyframes worker-decision-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .worker-decision-spinner { animation: none; } }
+.avatar img[data-offline] { filter: grayscale(1); }
 .avatar img { width:100%; height:100%; object-fit:contain; display:block; }
 .modal.pai-avatar-modal { --dialog-width: 760px; }
 .pai-avatar-modal .modal-title { padding-block: 0; min-height: 52px; }
@@ -3564,7 +3565,7 @@ dialog.device-terminal-dialog { width:min(860px,calc(100vw - 28px)); }
   .session-tab:not(.active, :hover, :focus-within) .session-tab-close { opacity: 0; }
 }
 .session-tab-close:hover { color: var(--text); background: var(--session-tab-close-hover); }
-.titlebar-current-member { display: flex; align-items: center; gap: 5px; max-width: 25%; min-width: 0; color: var(--text); font-size: 13px; font-weight: 550; padding-inline: 6px; }
+.titlebar-current-member { display: flex; align-items: center; max-width: 25%; min-width: 0; color: var(--text); font-size: 13px; font-weight: 550; padding-inline: 6px; }
 .titlebar-current-member > :first-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 @media (min-width: 768px) {
   .app-shell { --titlebar-leading-width: calc(var(--rail-width) + var(--sidebar-width)); }
@@ -4213,7 +4214,7 @@ button.runtime-title:hover { color:var(--text); }
 }
 
 @media (max-width: 767px) {
-  /* The name and presence dot share the session switcher's hit area. */
+  /* The name shares the session switcher's hit area. */
   .compact-chat-heading {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) auto;
@@ -4544,7 +4545,7 @@ button.structured-task-link:hover { background:var(--hover); }
   --sidebar-row-end: 4px;
 }
 .chat-sidebar {
-  --sidebar-avatar-size: 24px;
+  --sidebar-avatar-size: 30px;
   --sidebar-row-gap: 7px;
   --sidebar-row-start: 6px;
   --sidebar-name-size: 15px;
@@ -4596,10 +4597,9 @@ button.structured-task-link:hover { background:var(--hover); }
   margin: 0;
   padding: 0 var(--sidebar-row-end) 0 0;
   min-height: 48px;
-  border-radius: 9px;
+  border-radius: 8px;
   transition: background 0.12s;
 }
-.chat-sidebar .sidebar-member-row:hover { background: var(--hover); }
 .chat-sidebar .sidebar-member-row button:not(:disabled) { cursor: pointer; }
 .chat-sidebar .sidebar-pai-main::after {
   content: "";
@@ -4634,7 +4634,6 @@ button.structured-task-link:hover { background:var(--hover); }
 .chat-sidebar .sidebar-pai-main .list-row-text {
   flex-direction: row;
   align-items: center;
-  gap: 6px;
 }
 .chat-sidebar .sidebar-pai-main .list-row-text strong {
   font-size: var(--sidebar-name-size);
@@ -4653,14 +4652,17 @@ button.structured-task-link:hover { background:var(--hover); }
   height: var(--sidebar-action-size);
   background: transparent;
   color: var(--muted);
-  border-radius: 9px;
   padding: 0;
-  transition: opacity 0.12s ease, background 0.12s ease, color 0.12s ease;
+  transition: opacity 0.12s ease, color 0.12s ease;
 }
-.chat-sidebar .sidebar-compose:hover,
-.chat-sidebar .sidebar-compose:active {
-  background: var(--hover);
-  color: var(--text);
+.chat-sidebar .sidebar-compose:is(:hover,:active,:focus-visible) { color: var(--text); }
+.chat-sidebar .sidebar-compose:is(:hover,:active,:focus-visible)::before {
+  content: "";
+  position: absolute;
+  inset: 3px;
+  border-radius: 6px;
+  background: var(--sidebar-act-bg);
+  z-index: -1;
 }
 .chat-sidebar .sidebar-shortcuts {
   display: flex;
@@ -4765,8 +4767,6 @@ button.structured-task-link:hover { background:var(--hover); }
     min-height: var(--sidebar-hdr-btn-size);
   }
   .chat-sidebar {
-    --sidebar-avatar-size: 22px;
-    --sidebar-name-size: 14px;
     --sidebar-session-size: 13px;
     --sidebar-member-height: 28px;
     --sidebar-session-height: 32px;
@@ -4793,18 +4793,12 @@ button.structured-task-link:hover { background:var(--hover); }
   }
   .chat-inner .markdown { font-size: 14px; }
 }
-/* A touchscreen paired with a mouse retains desktop geometry. Touch-only
-   screens get larger targets around the same type, avatars and tab faces. */
+/* Keep the tab faces compact on touch-only screens. */
 @media (min-width: 768px) and (pointer: coarse) and (not (any-pointer: fine)) {
   /* Reserve the last 2px of the top hit targets above the first row. */
   .workspace-titlebar { z-index: var(--layer-navigation); }
   .browser-shell .chat-sidebar .sidebar-scroll { margin-top: 2px; }
-  .chat-sidebar,
-  .chat-shell .workspace-titlebar-leading { --sidebar-action-size: 44px; }
-  .chat-sidebar {
-    --sidebar-member-height: 44px;
-    --sidebar-session-height: 44px;
-  }
+  .chat-sidebar { --sidebar-session-height: 44px; }
   .browser-shell.chat-shell:not(.sidebar-folded) .workspace-titlebar-leading,
   .chat-sidebar .sidebar-head { overflow: visible; }
   .workspace-titlebar .icon-button,
@@ -4828,10 +4822,17 @@ button.structured-task-link:hover { background:var(--hover); }
   .session-tab-close::after { top: -11px; inset-inline: -12px; }
   .session-tab-select::after { inset-inline-end: 0; }
 }
-@media (min-width: 768px) and (hover: hover) and (pointer: fine) {
+@media (max-width: 767px), (any-pointer: coarse) {
+  .chat-sidebar, .chat-shell .workspace-titlebar-leading { --sidebar-action-size: 44px; --sidebar-member-height: 44px; }
+  .chat-sidebar .sidebar-compose svg { width: 22px; height: 22px; }
+}
+@media (min-width: 768px) and (not (any-pointer: coarse)) {
+  .chat-sidebar { --sidebar-avatar-size: 22px; --sidebar-name-size: 14px; }
+}
+@media (min-width: 768px) and (hover: hover) and (pointer: fine) and (not (any-pointer: coarse)) {
+  .chat-sidebar .sidebar-compose:focus-visible { border-radius: 8px; }
+  .chat-sidebar .sidebar-member-row:has(.sidebar-pai-main:hover) { background: var(--hover); }
   .chat-sidebar .sidebar-compose {
-    border-radius: 7px;
-    background: var(--sidebar-act-bg);
     color: var(--sidebar-act-fg);
     opacity: 0;
     pointer-events: none;
@@ -4841,8 +4842,7 @@ button.structured-task-link:hover { background:var(--hover); }
     align-items: center;
     gap: 4px;
     width: auto;
-    padding-inline: 4px;
-    background: transparent;
+    padding-inline: 8px;
   }
   .chat-sidebar .sidebar-compose-hint { display: inline; font-size: 12px; }
   .chat-sidebar .sidebar-member-row:hover .sidebar-compose,
@@ -4851,14 +4851,10 @@ button.structured-task-link:hover { background:var(--hover); }
     opacity: 1;
     pointer-events: auto;
   }
-  .chat-sidebar .sidebar-compose:hover {
-    background: var(--hover);
-    color: var(--text);
-  }
 }
 @media (prefers-reduced-motion: reduce) {
   .chat-sidebar .sidebar-status-mark { animation: none; }
-  .chat-sidebar .sidebar-compose { transition: none; }
+  .chat-sidebar .sidebar-compose, .chat-sidebar .sidebar-member-row { transition: none; }
 }
 
 @media (pointer: coarse), (max-width: 767px) {

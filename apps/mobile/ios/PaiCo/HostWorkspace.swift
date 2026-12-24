@@ -335,6 +335,7 @@ struct HostPage: Decodable {
     private(set) var cursor: String?
     // Display only, including the read-only account surface. All capabilities require current.
     private(set) var baseline: HostSnapshot?
+    private(set) var paiPresence: [String: PaiPresence] = [:]
     private(set) var readFailed = false
     private var projection = UUID()
     private(set) var acquisitionID = UUID()
@@ -399,6 +400,7 @@ struct HostPage: Decodable {
         pendingPai = nil
         cancelAcquisition()
         baseline = nil
+        paiPresence = [:]
         cursor = nil
     }
 
@@ -592,6 +594,15 @@ struct HostPage: Decodable {
                         else { throw SkiffError.invalidResponse }
                     }
                     try validate(data, page, since == nil)
+                    // A disconnected read may replace baseline but cannot confirm presence.
+                    if connection != nil {
+                        paiPresence = next.bots.mapValues(PaiPresence.init)
+                    } else {
+                        paiPresence = paiPresence.filter { id, status in
+                            let pai = next.bots[id]
+                            return pai?.host_node_id == status.node && pai?.host_epoch == status.epoch
+                        }
+                    }
                     baseline = next
                     projection = UUID()
                     updateEntries(next.onboarding)
