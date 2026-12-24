@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ChevronDown, CircleAlert, CircleArrowDown, CircleCheck, FileText, HardDrive, Monitor, RefreshCw } from "lucide-react";
+import { ChevronDown, CircleAlert, CircleArrowDown, CircleCheck, FileText, HardDrive, Monitor } from "lucide-react";
 import { desktop, type FolderPermission, type FolderPermissionsResult } from "../desktop";
 import type { Lang } from "../preferences";
 import { DialogActions, Modal } from "./overlays";
@@ -12,21 +12,26 @@ export function FolderPermissionsSetting({ lang, settings }: { lang: Lang; setti
     desktop.folderPermissionsList && desktop.folderPermissionCheck);
   const [expanded, setExpanded] = useState(true);
   const [result, setResult] = useState<FolderPermissionsResult>();
-  const [detail, setDetail] = useState<FolderPermission>();
+  const [selected, setSelected] = useState<string>();
+  const detail = result?.entries.find(entry=>entry.id===selected && entry.status!=="unchecked");
   const [busy, setBusy] = useState<string>();
   const [failed, setFailed] = useState(false);
   const pending = useRef(false);
+  const refresh = useRef(false);
   const { show } = useToast();
   const t = (zh: string, en: string) => lang === "zh" ? zh : en;
 
   // Only a deliberate single-location request may probe a protected directory.
   // Listing refreshes mount identities and returns the last known results.
   async function run(id?: string) {
-    if (pending.current) return;
+    if (pending.current) {
+      if (!id) refresh.current = true;
+      return;
+    }
     pending.current = true;
-    setBusy(id ?? "list");
+    setBusy(id);
+    if (id) setSelected(undefined);
     setFailed(false);
-    setDetail(undefined);
     try {
       setResult(await (id ? desktop!.folderPermissionCheck!(id) : desktop!.folderPermissionsList!()));
     } catch {
@@ -35,18 +40,27 @@ export function FolderPermissionsSetting({ lang, settings }: { lang: Lang; setti
     } finally {
       pending.current = false;
       setBusy(undefined);
+      if (refresh.current) {
+        refresh.current = false;
+        void run();
+      }
     }
   }
-  useEffect(() => { if (enabled) void run(); }, [enabled]);
+  useEffect(() => {
+    if (!enabled) return;
+    const off = desktop?.onFolderPermissionsChanged?.(()=>void run());
+    void run();
+    return ()=>{off?.();refresh.current=false;};
+  }, [enabled]);
   if (!enabled || result?.supported === false) return null;
 
   const names = { desktop: t("桌面", "Desktop"), documents: t("文稿", "Documents"), downloads: t("下载", "Downloads") };
   const name = (entry: FolderPermission) => entry.kind === "volume" ? entry.name : names[entry.kind];
   const status = {
-    unchecked: t("未检查", "Not checked"), granted: t("可访问", "Accessible"),
-    denied: t("访问被拒绝", "Access denied"), missing: t("位置不存在", "Not found"), error: t("失败", "Failed"),
+    unchecked: t("未检查", "Not checked"), granted: t("已授权", "Authorized"),
+    denied: t("未授权", "Not authorized"), missing: t("位置不存在", "Not found"), error: t("失败", "Failed"),
   };
-  const lastCheck = (entry: FolderPermission) => t("上次检查", "Last check") + " · " + (status[entry.status] ?? t("无法确认", "Unknown"));
+  const label = (entry: FolderPermission) => status[entry.status] ?? t("无法确认", "Unknown");
   const request = t("请求访问", "Request access");
   const title = t("macOS 系统权限", "macOS permissions");
   const checking = t("检查中…", "Checking…");
@@ -61,13 +75,11 @@ export function FolderPermissionsSetting({ lang, settings }: { lang: Lang; setti
         </svg>
         {title}<ChevronDown size={15} aria-hidden/>
       </button></h3>
-      {expanded && <button className="secondary ghost" type="button" disabled={!!busy} onClick={() => void run()}>
-        <RefreshCw size={14} aria-hidden/>{busy === "list" ? t("刷新中…", "Refreshing…") : t("刷新列表", "Refresh list")}
-      </button>}
     </div>
     <div className="muted">{t("以下位置受 macOS 保护，访问时可能需要额外授权。允许访问不会自动添加工作文件夹。",
       "macOS protects these locations and may ask for permission. Allowing access won’t add a working folder.")}</div>
-    {expanded && (failed ? <div className="danger-text" role="alert">{t("无法读取位置，请刷新列表重试。", "Could not load locations. Refresh the list to try again.")}</div>
+    {expanded && (failed ? <div className="danger-text" role="alert">{t("无法读取位置。", "Could not load locations.")}
+        <button type="button" className="secondary ghost" onClick={()=>void run()}>{t("重试","Retry")}</button></div>
       : !entries ? <div role="status">{t("正在读取位置…", "Loading locations…")}</div>
       : <ul className="folder-permissions-list" aria-busy={!!busy}>
         {entries.map(entry => {
@@ -82,12 +94,11 @@ export function FolderPermissionsSetting({ lang, settings }: { lang: Lang; setti
               {busy === entry.id ? checking : <>
                 {unchecked && <small>{status.unchecked}</small>}
                 <button type="button" disabled={!!busy} className={unchecked ? "secondary" : "folder-result"}
-                  title={action} aria-label={`${action} · ${name(entry)}${unchecked ? "" : " · " + lastCheck(entry)}`} onClick={() => unchecked ? void run(entry.id) : setDetail(entry)}>
+                  title={action} aria-label={`${action} · ${name(entry)}${unchecked ? "" : " · " + label(entry)}`} onClick={() => unchecked ? void run(entry.id) : setSelected(entry.id)}>
                   {unchecked ? request : <>
                     {entry.status === "granted" && <CircleCheck size={15} className="granted" aria-hidden/>}
                     {denied && <CircleAlert size={15} className="denied" aria-hidden/>}
-                    {lastCheck(entry)}
-                    {denied && <span>{action}</span>}
+                    {label(entry)}
                   </>}
                 </button>
               </>}
@@ -95,8 +106,8 @@ export function FolderPermissionsSetting({ lang, settings }: { lang: Lang; setti
           </li>;
         })}
       </ul>)}
-    {detail && <Modal title={name(detail)} close={() => setDetail(undefined)} closeLabel={t("关闭", "Close")}>
-      <p>{lastCheck(detail)}</p>
+    {detail && <Modal title={name(detail)} close={() => setSelected(undefined)} closeLabel={t("关闭", "Close")}>
+      <p>{label(detail)}</p>
       {detail.status === "denied" && <p>{t("在「系统设置 → 隐私与安全性 → 文件与文件夹」中，为派派协作开启这个位置的访问权限。返回后点「重新检查」。",
         "In System Settings → Privacy & Security → Files and Folders, allow PaiCo to access this location. Then return here and select Check again.")}</p>}
       <p>{t("重新检查时，macOS 可能会询问是否允许访问这个位置。", "When you check again, macOS may ask for permission to access this location.")}</p>

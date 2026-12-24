@@ -24,6 +24,7 @@ export class HostSync {
   private connected = false;
   private suspended = false;
   private dirty = true;
+  private refreshingNodes = false;
   private full = false;
   private reads = new Map<string,{controller: AbortController; generation: number}>();
 
@@ -36,7 +37,10 @@ export class HostSync {
   // Display only. Never derive command or memory permissions from this getter.
   get snapshot() { return this.current; }
   get requiresFull() { return this.full; }
-  get confirmed() { return this.connected && !this.dirty ? this.current : undefined; }
+  // Node events do not undo the last confirmed display. Commands and memory
+  // still require a fresh grant, even when the cursor or revision repeats.
+  get deviceDisplay() { return this.connected && !this.dirty ? this.current : undefined; }
+  get confirmed() { return this.refreshingNodes ? undefined : this.deviceDisplay; }
 
   private retire(bot?: string) {
     for (const [key,read] of this.reads) {
@@ -46,9 +50,10 @@ export class HostSync {
     }
   }
 
-  invalidate(full = false) {
+  invalidate(full = false, nodesOnly = false) {
     this.sequence++;
-    this.dirty = true;
+    this.refreshingNodes = nodesOnly;
+    if (!nodesOnly) this.dirty = true;
     this.full ||= full;
     this.retire();
     this.listeners.forEach(notify => notify());
@@ -107,14 +112,15 @@ export class HostSync {
     else if (type==="node.deleted" && this.current?.nodes.some(n=>n.node_id===resource_id)) {
       this.revoke();
     }
-    else if (hostEvents.has(type)) this.invalidate(type==="bot.created" && !this.current?.onboarding.first_bot_id);
+    else if (hostEvents.has(type)) this.invalidate(type==="bot.created" && !this.current?.onboarding.first_bot_id,
+      type==="node.updated" || type==="node.agent.updated" || type==="node.registered");
     else if (!ordinary.has(type)) this.invalidate(true);
   }
 
   begin(domains: string[] = []) {
     const before = this.current;
     const sequence = ++this.sequence;
-    const force = this.dirty || domains.some(d => hostDomains.includes(d));
+    const force = this.dirty || this.refreshingNodes || domains.some(d => hostDomains.includes(d));
     const current = () => sequence === this.sequence && before?.cursor === this.current?.cursor;
     return {
       domains: force ? [...new Set([...domains,...hostDomains])] : domains,
@@ -123,7 +129,7 @@ export class HostSync {
         if (!current()) throw new DOMException("Stale host response","AbortError");
         this.sequence++;
         this.current = result;
-        this.dirty = this.full = false;
+        this.dirty = this.refreshingNodes = this.full = false;
         for (const id of this.reads.keys()) {
           const a = before && readable(before,id), b = readable(result,id);
           if (!a || !b || a.epoch !== b.epoch || a.node !== b.node || a.revision !== b.revision) this.retire(id);

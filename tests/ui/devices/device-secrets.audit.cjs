@@ -102,7 +102,7 @@ async function audit({ page, open, shot }, platform, theme) {
   await button(nav,t("设备","Devices")).click();
   await page.locator(".device-node-card:visible").first().click();
   const section = page.locator(".device-secrets");
-  const add = button(section,t("添加密钥","Add secret"));
+  const add = button(section,t("添加环境变量","Add environment variable"));
   const dialog = page.locator("dialog[open]");
   const confirm = button(dialog,/^(确认|Confirm)/);
   const password = dialog.locator("input[type=password]");
@@ -113,6 +113,9 @@ async function audit({ page, open, shot }, platform, theme) {
   const variable = dialog.getByPlaceholder("MY_API_KEY");
   const key = section.getByText("MY_API_KEY",{exact:true});
   await add.waitFor();
+  assert.equal(await section.locator("h3").innerText(),t("环境变量","Environment Variables"));
+  await section.getByText(t("可添加 API Key、令牌等。值仅在这台设备上加密保存，执行任务时安全注入，不在云端存储。",
+    "Add API keys or tokens. Values are encrypted on this device, injected securely when tasks run, and never stored in the cloud."),{exact:true}).waitFor();
   await photo("empty");
   await add.click();
   await variable.fill("1BAD");
@@ -186,7 +189,7 @@ async function audit({ page, open, shot }, platform, theme) {
   state.onboarding.ready_host_node_ids=[];
   Object.assign(state.bots[0],{online:false,host_online:false,availability:"host_offline",effective_chat:null});
   await page.evaluate(()=>window.qa.update());
-  await section.getByText(t("设备离线，暂无法查看或修改本机密钥","Device offline. You can’t view or change secrets on this device right now.")).waitFor();
+  await section.getByText(t("设备离线，暂无法查看或修改本机环境变量","Device offline. You can’t view or change environment variables on this device right now.")).waitFor();
   assert.equal(await password.count(),0);
   assert.equal(await section.locator("button:enabled").count(),0);
   assert(await page.evaluate(()=>window.qa.valid));

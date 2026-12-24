@@ -20,6 +20,7 @@ import {
 import { desktop, type RunnerState } from "../desktop";
 import { deviceEngineNames, effectiveConfig, probeCatalog, thinkingLabel, supportedAgents } from "../api/agentModels";
 import { api } from "../api";
+import { authGeneration } from "../api/auth";
 import type { Mutate } from "./BotView";
 import { Field, Modal, Section, Toggle } from "./ui";
 import { deviceType, NodeActions } from "./NodeActions";
@@ -31,11 +32,12 @@ import { DetailHeader } from "./DetailHeader";
 import { useClientUpdate } from "./ClientUpdate";
 import { ResetCardsDialog } from "./ResetCardsDialog";
 import { AgentSummary, canManageDevice, DeviceExtension, DeviceSummary, deviceAvailability, hostDeviceName,
-  useHostBaseline, useHostDevices, type Device } from "./HostDevices";
+  useDeviceDisplay, useHostBaseline, useHostDevices, type Device } from "./HostDevices";
 
 export function NodeView(props:Omit<React.ComponentProps<typeof DeviceDetail>,"device"|"pending">) {
   const {node,state,lang,mobile,openList,notificationEntry} = props;
-  const device = useHostDevices()?.nodes.find(d => d.node_id === node.node_id);
+  const device = useDeviceDisplay()?.nodes.find(d => d.node_id === node.node_id);
+  const live = useHostDevices();
   const snapshot = useHostBaseline();
   const baseline = snapshot?.nodes.find(d => d.node_id === node.node_id);
   // The snapshot only keeps the mounted section in place. Requests require a live grant.
@@ -43,25 +45,15 @@ export function NodeView(props:Omit<React.ComponentProps<typeof DeviceDetail>,"d
     baseline.host_attached && baseline.managed_models && snapshot?.onboarding.extensions.node_detail &&
     api.hosts && hostExtensions(api.hosts).registered?.["node.detail"]?.({slot:"node.detail",nodeId:node.node_id,deviceType:"cloud",lang});
   const physical = !state.offline && canManageDevice(node,baseline) ? baseline : undefined;
-  const managed = !!physical && !!device;
+  const managed = !!physical && !!live;
   const computer = node.type==="device" && !node.ephemeral && ["desktop","server"].includes(node.device_type ?? "");
-  const pending = !device && baseline?.owned && !state.offline;
+  const pending = !live && baseline?.owned && !state.offline;
   const title = managed || (computer && pending) ? (lang==="zh" ? "设备" : "Devices") : hostDeviceName(node,lang);
-  // Keep the section below the controls in place while a fresh host grant is pending.
-  const details = useRef<HTMLDivElement>(null);
-  const height = useRef(0);
-  useLayoutEffect(()=>{
-    if (!(computer && managed || cloud && device) || !window.ResizeObserver) return;
-    const element = details.current!;
-    const observer = new ResizeObserver(()=>{height.current=element.offsetHeight;});
-    observer.observe(element);
-    return ()=>observer.disconnect();
-  },[computer,managed,!!cloud,device,node.node_id]);
   return <div className="detail-view">
     {mobile && <DetailHeader title={title} openList={openList} notificationEntry={notificationEntry}/>}
     <div className="detail-scroll node-detail-scroll"><div className="detail-inner">
-      <div className="node-detail-main" ref={details} style={{minHeight:pending ? height.current : undefined}}>
-        {physical ? <DeviceDetail key={JSON.stringify([state.account?.user_id,node.node_id,node.created_at,physical.host_revision])}
+      <div className="node-detail-main" inert={pending}>
+        {physical ? <DeviceDetail key={JSON.stringify([state.account?.user_id,node.node_id,node.created_at,authGeneration()])}
           {...props} device={physical} pending={!managed}/> :
           <DeviceSummary {...props} device={state.offline ? undefined : device}>{cloud}</DeviceSummary>}
       </div>
@@ -74,7 +66,6 @@ function DeviceDetail({
   node,
   device,
   pending,
-  mobile,
   state,
   lang,
   mutate,
@@ -94,6 +85,7 @@ function DeviceDetail({
   onUpdateAccepted?:()=>void;
 }) {
   const {show} = useToast();
+  const connected=!!useDeviceDisplay();
   const [probeOpen,setProbeOpen]=useState(false);
   const [runnerState,setRunnerState]=useState<RunnerState>();
   const [busy, setBusy] = useState(false);
@@ -102,7 +94,7 @@ function DeviceDetail({
   // Workspace SSE changes, visibility restoration and the IPC result are the
   // synchronization points; no business-state polling is needed.
   useEffect(()=>{
-    if(pending||!desktop||deviceType(node)!=="desktop")return;
+    if(!connected||!desktop||deviceType(node)!=="desktop")return;
     let live=true;
     const sync=()=>{
       if(runnerBusy.current)return;
@@ -112,7 +104,7 @@ function DeviceDetail({
     const foreground=()=>{if(!document.hidden)sync();};
     sync();window.addEventListener("focus",foreground);window.addEventListener("pageshow",foreground);document.addEventListener("visibilitychange",foreground);
     return()=>{live=false;window.removeEventListener("focus",foreground);window.removeEventListener("pageshow",foreground);document.removeEventListener("visibilitychange",foreground);};
-  },[node.node_id,node.online,node.device_type,busy,pending]);
+  },[node.node_id,node.online,node.device_type,busy,connected]);
   const [agentDraft, setAgentDraft] = useState<Agent | null>(null);
   const [agentDelete, setAgentDelete] = useState<Agent | null>(null);
   const [resetId,setResetId]=useState<string>();
@@ -123,7 +115,7 @@ function DeviceDetail({
   const writable = Boolean(desktop?.isDesktop && runnerState?.node_id===node.node_id && deviceType(node)==="desktop" && node.local);
   const caps = device.capabilities;
   const folders = caps.working_folders && device.online;
-  const manageable = !pending && node.supports_agents!==false && device.online && device.supports_agents && caps.configure_agents;
+  const manageable = node.supports_agents!==false && device.online && device.supports_agents && caps.configure_agents;
   const update=useClientUpdate(node.node_update?.self_update !== true ?
     {...node,node_update:undefined} : node,!!state.offline,lang,onUpdateAccepted);
   const modelDefaults = device.model_catalog !== undefined || device.default_chat_model !== undefined || device.default_worker_model !== undefined;
@@ -134,9 +126,12 @@ function DeviceDetail({
   const manageLabel=desktopAgents?t("启用智能体","Enable agent"):t("管理智能体","Manage agents");
   const codex=node.agents.find(a=>a.kind==="codex");
   const codexProbe=managed.find(row=>row.engine==="codex");
-  const resetDisabled=!manageable||!node.online||state.offline||update.active||!codex?.enabled||codex.ready===false||
+  const resetDisabled=pending||!manageable||!node.online||state.offline||update.active||!codex?.enabled||codex.ready===false||
     codex.runnable===false||codex.auth_status==="unauthenticated"||api.mode==="remote"&&(!node.owned||!codex.record_id||!codex.ready)||
     !!codexProbe&&(!codexProbe.available||!!codexProbe.progress&&!codexProbe.progress.error);
+  useLayoutEffect(()=>{
+    if(pending){setProbeOpen(false);setAgentDraft(null);setAgentDelete(null);}
+  },[pending]);
   const target=resetDisabled?undefined:codex.record_id||codex.agent_id;
   useEffect(()=>{if(resetId!==target)setResetId(undefined);},[resetId,target]);
   function withQuota(a:Agent) {
@@ -145,7 +140,7 @@ function DeviceDetail({
   }
   const runnerLabel=t("本机设备","Local device");
   async function runner(start: boolean) {
-    if (!desktop || !writable || runnerBusy.current) return;
+    if (pending || !desktop || !writable || runnerBusy.current) return;
     runnerBusy.current=true;runnerRevision.current++;setBusy(true);
     const failed=()=>start?t("本机设备启用失败，请重试。","Could not start the local device. Please try again."):t("本机设备停止失败，请重试。","Could not stop the local device. Please try again.");
     try {
@@ -174,13 +169,12 @@ function DeviceDetail({
   }
   return (
     <>
-          {pending ? <DeviceSummary node={node} lang={lang} mobile={mobile}/> :
           <ManagedNodeActions key={node.node_id} node={node} lang={lang} transferRevision={transferRevision} mutate={mutate} onUpdate={update.onUpdate} updateAvailable={update.updateAvailable}>
             {menu=><>
               <div className="detail-title-row node-title-row">
                 <h1>{hostDeviceName(node,lang)}</h1>
                 {(writable||menu)&&<div className="node-title-actions">
-                  {writable&&<div title={runnerLabel}><Toggle label={runnerLabel} checked={runnerState!.running} disabled={busy||state.offline} onChange={value=>void runner(value)}/></div>}
+                  {writable&&<div title={runnerLabel}><Toggle label={runnerLabel} checked={runnerState!.running} disabled={pending||busy||state.offline} onChange={value=>void runner(value)}/></div>}
                   {menu}
                 </div>}
               </div>
@@ -191,17 +185,16 @@ function DeviceDetail({
                 {update.notice}
               </Section>
             </>}
-          </ManagedNodeActions>}
+          </ManagedNodeActions>
           {(modelDefaults || device.effective_chat_model || device.effective_worker_model) && <HostModels node={device} lang={lang} pending={pending}/>}
-          {!pending && <>
               <DeviceExtension device={device} lang={lang}/>
               {folders && ["desktop","server"].includes(deviceType(node)) &&
                 <WorkingFoldersPanel key={node.node_id+":"+runnerState?.running} lang={lang} userId={state.account?.user_id ?? ""}
-                  local={writable} folders={node.working_folders}/>}
+                  local={writable} disabled={pending} folders={node.working_folders}/>}
               {folders && writable && <FolderPermissionsSetting lang={lang}/>}
               {!manageable ? <AgentSummary device={device} lang={lang}/> : node.supports_agents !== false && <Section title={t("智能体", "Agents")} action={<>
                 <AgentHelp key={node.node_id} local={writable} lang={lang}/>
-                {canAdd && <button type="button" className="icon-button node-add-agent" title={manageLabel}
+                {canAdd && <button disabled={pending} type="button" className="icon-button node-add-agent" title={manageLabel}
                   aria-label={manageLabel} onClick={()=>setProbeOpen(true)}><Plus size={15}/></button>}
               </>}>
                 {(desktopAgents ? installs.visible : managed).map(row=>{
@@ -209,9 +202,9 @@ function DeviceDetail({
                   const name=agentLabel(row.engine);
                   const current=!modelDefaults && node.default_worker_engine===row.engine;
                   if (restrictedAgent(device,row,writable))
-                    return <HostAgentRow key={row.engine} row={row} node={node} lang={lang} disabled={update.active}
+                    return <HostAgentRow key={row.engine} row={row} node={node} lang={lang} disabled={pending||update.active}
                       save={enabled=>mutate({type:"node.agent.enable",node_id:node.node_id,engine:row.engine,enabled})}/>;
-                  return <ManagedCLI key={row.engine} row={row} name={name} node={node} lang={lang} disabled={!!state.offline||update.active}
+                  return <ManagedCLI key={row.engine} row={row} name={name} node={node} lang={lang} disabled={pending||!!state.offline||update.active} loginAllowed={connected && writable && device.supports_terminal}
                     installPhase={desktopAgents&&!row.found ? installs.pending.includes(row)?"requesting":"installing" : undefined}
                     toggle={enabled=>mutate({type:"node.agent.enable",node_id:node.node_id,engine:row.engine,enabled})}
                     menu={close=>a&&<>
@@ -231,7 +224,8 @@ function DeviceDetail({
                 {!desktopAgents && !managed.length && !visibleAgents.length && <p className="section-empty">{canAdd?t("点击 + 查看并启用智能体","Select + to view and enable agents"):t("暂无智能体","No agents")}</p>}
               </Section>}
               {!!node.tools?.length && ["server","desktop"].includes(deviceType(node)) &&
-                <DeviceToolsSection key={`${state.account?.user_id}:${node.node_id}`} client={api} node={node} lang={lang} offline={state.offline}/>}
+                <DeviceToolsSection key={`${state.account?.user_id}:${node.node_id}`} client={api} node={node} lang={lang} offline={!connected||state.offline} pending={pending}/>}
+          {!pending && <>
           {canAdd && probeOpen && (desktopAgents ?
             <Modal title={manageLabel} close={()=>setProbeOpen(false)} closeLabel={t("关闭","Close")} className="manage-agents-modal">
               {!node.online || state.offline ? <p role="status">{t("设备离线，连接后可启用智能体。","Reconnect the device to enable agents.")}</p> :
@@ -293,12 +287,13 @@ function DeviceDetail({
 type ActionProps = React.ComponentProps<typeof NodeActions> & {mutate: Mutate};
 export function ManagedNodeActions(props: ActionProps) {
   const {node} = props;
-  const snapshot = useHostDevices();
+  const snapshot = useHostBaseline();
+  const live = useHostDevices();
   const device = snapshot?.nodes.find(d => d.node_id === node.node_id);
   if (!canManageDevice(node,device)) return props.children?.(null) ?? null;
-  return <DeviceActions key={device.host_revision} {...props}
+  return <DeviceActions {...props}
     protectedNode={props.protectedNode || snapshot?.bots.some(b => b.host_node_id === node.node_id)}
-    node={{...node,supports_file_transfer:device.supports_file_transfer,supports_terminal:device.supports_terminal,
+    pending={!live} node={{...node,supports_file_transfer:device.supports_file_transfer,supports_terminal:device.supports_terminal,
       supports_remote_desktop:device.supports_remote_desktop}}/>;
 }
 
@@ -307,6 +302,9 @@ function DeviceActions({mutate, ...props}: ActionProps) {
   const t=(zh:string,en:string)=>lang==="zh"?zh:en;
   const [nodeDelete, setNodeDelete] = useState(false);
   const [renaming,setRenaming]=useState(false);
+  useLayoutEffect(()=>{
+    if(props.pending){setRenaming(false);setNodeDelete(false);}
+  },[props.pending]);
 
   return <>
     <NodeActions {...props} onDelete={()=>setNodeDelete(true)} onRename={()=>setRenaming(true)}/>

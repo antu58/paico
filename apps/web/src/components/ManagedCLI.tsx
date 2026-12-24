@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Ellipsis } from "lucide-react";
 import { api } from "../api";
 import { desktop } from "../desktop";
@@ -12,10 +12,10 @@ function revealInstall(element: HTMLDivElement | null) {
   element?.scrollIntoView?.({block:"center"});
 }
 
-export function ManagedCLI({row, name, node, lang, disabled, toggle, menu, children, install, installPhase, leading, signIn}: {
+export function ManagedCLI({row, name, node, lang, disabled, toggle, menu, children, install, installPhase, leading, signIn, loginAllowed}: {
   row: AgentCapability; name: string; node: Node; lang: "zh"|"en"; disabled: boolean;
   install?: (row:AgentCapability)=>void; installPhase?: "requesting"|"installing";
-  leading?: ReactNode; signIn?:(engine:AgentKind)=>void;
+  loginAllowed?:boolean; leading?: ReactNode; signIn?:(engine:AgentKind)=>void;
   toggle?: (value: boolean) => Promise<boolean>; menu?: (close:()=>void)=>ReactNode; children?: ReactNode;
 }) {
   const t = (zh:string,en:string) => lang === "zh" ? zh : en;
@@ -24,6 +24,10 @@ export function ManagedCLI({row, name, node, lang, disabled, toggle, menu, child
   const [open,setOpen] = useState(false), [confirm,setConfirm] = useState(false), [login,setLogin] = useState(false), [busy,setBusy] = useState(false);
   const {status,progress,engine,version,latest_version} = row;
   const active = progress && !progress.error;
+  useLayoutEffect(()=>{
+    if(disabled){setOpen(false);setConfirm(false);}
+    if(!loginAllowed || !node.online || !node.supports_terminal || status!=="needs_login")setLogin(false);
+  },[disabled,loginAllowed,node.online,node.supports_terminal,status]);
   const ready = status === "ready" || status === "update_available";
   const update = status === "update_required" || status === "update_available";
   const blocked = busy || disabled || !node.online;
@@ -75,7 +79,7 @@ export function ManagedCLI({row, name, node, lang, disabled, toggle, menu, child
           !unknown && !row.found && !update && error !== "checking" && error !== "unsupported" && <button className="secondary" disabled={blocked} title={t(`启用 ${name}`,`Enable ${name}`)} onClick={()=>install ? install(row) : act("install")}>{t("启用","Enable")}</button>}
         {row.found && signIn && (reinstall || update && !ready) && <button className="secondary" disabled={blocked || (update && !canUpdate)}
           onClick={()=>act(update?"update":"install")}>{update?t("更新","Update"):t("重装","Reinstall")}</button>}
-        {row.found && !signIn && <button ref={anchor} className="icon-button agent-more" aria-label={`${name} · ${t("更多","More")}`} aria-expanded={open} onClick={()=>setOpen(!open)}><Ellipsis size={18}/>{update&&canUpdate&&<span className="update-dot" title={t("有更新","Update available")}/>}</button>}
+        {row.found && !signIn && <button ref={anchor} disabled={disabled} className="icon-button agent-more" aria-label={`${name} · ${t("更多","More")}`} aria-expanded={open} onClick={()=>setOpen(!open)}><Ellipsis size={18}/>{update&&canUpdate&&<span className="update-dot" title={t("有更新","Update available")}/>}</button>}
       </>}
     </div>
     {ready && children}
@@ -95,6 +99,6 @@ export function ManagedCLI({row, name, node, lang, disabled, toggle, menu, child
       <p>{t("只移除托管程序，保留登录信息。","Only the managed program will be removed. Your sign-in data will be kept.")}</p>
       <DialogActions><button className="secondary ghost" onClick={()=>setConfirm(false)}>{t("取消","Cancel")}</button><button className="danger" disabled={blocked} onClick={()=>{setConfirm(false);void act("uninstall");}}>{t("卸载","Uninstall")}</button></DialogActions>
     </Modal>}
-    {login && <Modal title={`${name} · ${t("登录","Sign in")}`} close={()=>setLogin(false)}><TerminalSession node={node} lang={lang} login={engine} close={()=>setLogin(false)}/></Modal>}
+    {login && loginAllowed && <Modal className="device-tool-modal" title={`${name} · ${t("登录","Sign in")}`} close={()=>setLogin(false)}><TerminalSession node={node} lang={lang} login={engine} close={()=>setLogin(false)}/></Modal>}
   </div>;
 }

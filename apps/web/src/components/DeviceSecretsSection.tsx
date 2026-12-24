@@ -96,7 +96,7 @@ function Secrets({node,lang,initial,client,live}:Props & {initial:View; client:N
       }
       if (signal.aborted) return;
       setView(next);
-      show(action.kind==="delete" ? t("密钥已删除","Secret deleted") : t("密钥已保存","Secret saved"),{tone:"success"});
+      show(action.kind==="delete" ? t("环境变量已删除","Environment variable deleted") : t("环境变量已保存","Environment variable saved"),{tone:"success"});
     } catch (error) {
       if (signal.aborted) return;
       const reason = failure(error);
@@ -114,15 +114,18 @@ function Secrets({node,lang,initial,client,live}:Props & {initial:View; client:N
 
   return <section className="section device-secrets">
     <div className="section-heading">
-      <h3>{t("密钥（环境变量）","Secrets (environment variables)")}</h3>
-      {rows && <button type="button" className="icon-button" aria-label={t("添加密钥","Add secret")}
+      <h3>{t("环境变量","Environment Variables")}</h3>
+      {rows && <button type="button" className="icon-button" aria-label={t("添加环境变量","Add environment variable")}
         disabled={!enabled} onClick={()=>setAction({kind:"add"})}><Plus size={17}/></button>}
     </div>
+    {rows && <p className="muted small">{node.device_type==="cloud"
+      ? t("可添加 API Key、令牌等。值在这台设备上加密保存，执行任务时安全注入。", "Add API keys or tokens. Values are encrypted on this device and injected securely when tasks run.")
+      : t("可添加 API Key、令牌等。值仅在这台设备上加密保存，执行任务时安全注入，不在云端存储。", "Add API keys or tokens. Values are encrypted on this device, injected securely when tasks run, and never stored in the cloud.")}</p>}
     {!rows?.length && <p className="section-empty" role="status">
-      {view==="offline" ? t("设备离线，暂无法查看或修改本机密钥","Device offline. You can’t view or change secrets on this device right now.")
-       : view==="denied" ? t("无权管理这台电脑的密钥","You don’t have permission to manage secrets on this device.")
-       : view==="failed" ? t("无法加载密钥，请重新打开设备详情。","Couldn’t load secrets. Reopen device details to try again.")
-       : view==="loading" ? t("正在加载密钥…","Loading secrets…") : t("暂无密钥","No secrets yet")}
+      {view==="offline" ? t("设备离线，暂无法查看或修改本机环境变量","Device offline. You can’t view or change environment variables on this device right now.")
+       : view==="denied" ? t("无权管理这台电脑的环境变量","You don’t have permission to manage environment variables on this device.")
+       : view==="failed" ? t("无法加载环境变量，请重新打开设备详情。","Couldn’t load environment variables. Reopen device details to try again.")
+       : view==="loading" ? t("正在加载环境变量…","Loading environment variables…") : t("暂无环境变量","No environment variables yet")}
     </p>}
     {rows?.map(row=><div key={row.name} className="device-secret-row" role="group" aria-label={row.name}>
       <div>
@@ -164,17 +167,17 @@ function Editor({action,computer,rows,t,close,submit,busy,enabled}:{
   const duplicate = add && (action.conflict===name || rows.some(row=>row.name===name));
   const valid = variableName.test(name) && !duplicate && (remove || filled);
   return <Modal className="device-secret-dialog" close={close} closeLabel={t("关闭","Close")}
-    title={add ? t("添加密钥","Add secret") : remove ? t("删除密钥","Delete secret") : t("更新密钥","Update secret")}>
+    title={add ? t("添加环境变量","Add environment variable") : remove ? t("删除环境变量","Delete environment variable") : t("更新环境变量","Update environment variable")}>
     <p>{remove ? t(`确认从「${computer}」删除 ${name}？此操作无法撤销。`,`Delete ${name} from “${computer}”? This can’t be undone.`)
       : <>{t("电脑","Computer")} · <strong>{computer}</strong></>}</p>
     {!remove && <>
       {add ? <Field label={t("变量名","Variable name")}>
         <input placeholder="MY_API_KEY" autoComplete="off" spellCheck={false} autoCapitalize="characters"
           disabled={!enabled} value={name} onChange={e=>setName(e.currentTarget.value)}/>
-        {duplicate ? <small role="alert">{t("该密钥名已存在","This secret name already exists.")}</small>
+        {duplicate ? <small role="alert">{t("该变量名已存在","This variable name already exists.")}</small>
           : <small>{t("仅限大写字母、数字和下划线，不能以数字开头。","Use uppercase letters, numbers and underscores. Don’t start with a number.")}</small>}
       </Field> : <p>{t("变量名","Variable name")} · <strong>{name}</strong></p>}
-      <Field label={add ? t("密钥值","Value") : t("新密钥值","New value")}>
+      <Field label={add ? t("变量值","Value") : t("新变量值","New value")}>
         <input ref={input} type="password" autoComplete="off" spellCheck={false} autoCapitalize="none" autoCorrect="off"
           disabled={!enabled} onChange={e=>setFilled(!!e.currentTarget.value.trim())}/>
       </Field>

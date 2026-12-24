@@ -250,6 +250,23 @@ enum HostExample {
         XCTAssertNil(registry.view(.accountExtensions))
     }
 
+    func testNodeProgressKeepsDisplayWithoutReusingGrants() async throws {
+        let hosts = Sample.connected()
+        try await hosts.refresh { _ in MockProtocol.json(Sample.page(revision: "0")) }
+        for step in 1...10 {
+            XCTAssertTrue(hosts.receive(try Sample.event("node.updated", id: "desk"), from: Sample.account))
+            XCTAssertEqual(hosts.deviceDisplay?.nodes["desk"]?.host_revision, String(step - 1))
+            XCTAssertNil(hosts.memoryScope(botID: Sample.bot))
+            try await hosts.refresh { path in
+                XCTAssertTrue(path.contains("domains=onboarding,nodes,bots"))
+                return MockProtocol.json(Sample.page(revision: String(step)))
+            }
+            XCTAssertEqual(hosts.deviceDisplay?.nodes["desk"]?.host_revision, String(step))
+        }
+        hosts.disconnect()
+        XCTAssertNil(hosts.deviceDisplay)
+    }
+
     func testLandingKeepsLastPageButNotPermissionsDuringReconnect() async throws {
         let workspace = Sample.connected()
         try await workspace.refresh { _ in MockProtocol.json(Sample.first) }

@@ -158,7 +158,9 @@ class HostFlowUiTest {
             field.performTextInput(dummy)
             tag("next").assertIsEnabled()
         }
-        compose.onNodeWithText("暂无密钥").performScrollTo()
+        compose.onNodeWithText("暂无环境变量").performScrollTo()
+        compose.onNodeWithText("环境变量").assertExists()
+        compose.onNodeWithText("可添加 API Key、令牌等。值仅在这台设备上加密保存，执行任务时安全注入，不在云端存储。").assertExists()
         shot("secrets-empty")
         // Capture metadata before opening any secure dialog, including the empty editor.
         compose.runOnIdle {
@@ -174,11 +176,11 @@ class HostFlowUiTest {
         }
         compose.runOnIdle { client.selectedNode.value = ""; offline = true }
         compose.runOnIdle { client.selectedNode.value = "desk-1" }
-        compose.onNodeWithText("Device offline. You can’t view or change secrets on this device right now.").performScrollTo()
+        compose.onNodeWithText("Device offline. You can’t view or change environment variables on this device right now.").performScrollTo()
         tag("add").assertDoesNotExist()
         shot("secrets-offline")
         compose.runOnIdle { model.changeLanguage(Language.zh); model.changeAppearance(Appearance.light) }
-        compose.onNodeWithText("设备离线，暂无法查看或修改本机密钥").performScrollTo()
+        compose.onNodeWithText("设备离线，暂无法查看或修改本机环境变量").performScrollTo()
         shot("secrets-offline-zh")
         compose.runOnIdle { model.changeLanguage(Language.en) }
         compose.runOnIdle { client.selectedNode.value = ""; rows = emptyList(); offline = false }
@@ -186,7 +188,7 @@ class HostFlowUiTest {
         edit("add")
         compose.runOnIdle { rows = listOf(meta) }
         confirm()
-        compose.onNodeWithText("This secret name already exists.").assertExists()
+        compose.onNodeWithText("This variable name already exists.").assertExists()
         tag("next").assertIsNotEnabled()
         tag("cancel").performClick()
         compose.runOnIdle { client.selectedNode.value = "" }
@@ -209,7 +211,7 @@ class HostFlowUiTest {
         assertEquals(2, writes)
         tap("delete-$variable")
         tag("confirm").performClick()
-        compose.onNodeWithText("No secrets yet").assertExists()
+        compose.onNodeWithText("No environment variables yet").assertExists()
         assertEquals(3, writes)
         edit("add")
         confirm()
@@ -226,7 +228,7 @@ class HostFlowUiTest {
         compose.runOnIdle { client.sync.finish(client.sync.begin()!!, null, denied = true) }
         tag("value").assertDoesNotExist()
         compose.onNodeWithText(variable).assertDoesNotExist()
-        compose.onNodeWithText("You don’t have permission to manage secrets on this device.").assertExists()
+        compose.onNodeWithText("You don’t have permission to manage environment variables on this device.").assertExists()
         assertEquals(4, writes)
     }
 

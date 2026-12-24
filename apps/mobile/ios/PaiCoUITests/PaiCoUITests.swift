@@ -5802,6 +5802,8 @@ final class DeviceSecretsUITests: XCTestCase {
             let addButton = app.buttons["node-secret-add"]
             let row = app.buttons["node-secret-row"].firstMatch
             XCTAssertTrue(row.waitForExistence(timeout: 5))
+            XCTAssertTrue(app.staticTexts[zh ? "环境变量" : "Environment Variables"].exists)
+            XCTAssertTrue(app.staticTexts[zh ? "可添加 API Key、令牌等。值仅在这台设备上加密保存，执行任务时安全注入，不在云端存储。" : "Add API keys or tokens. Values are encrypted on this device, injected securely when tasks run, and never stored in the cloud."].exists)
             capture("list")
             let cancel = app.buttons[zh ? "取消" : "Cancel"].firstMatch
             let secure = app.secureTextFields["node-secret-value"]
@@ -5819,7 +5821,7 @@ final class DeviceSecretsUITests: XCTestCase {
                 XCTAssertFalse(field.exists)
                 XCTAssertFalse(app.buttons[zh ? "保存" : "Save"].firstMatch.isEnabled)
                 capture("update")
-                let remove = app.buttons[zh ? "删除密钥" : "Delete secret"]
+                let remove = app.buttons[zh ? "删除环境变量" : "Delete environment variable"]
                 remove.tap()
                 let alert = app.alerts.firstMatch
                 XCTAssertTrue(alert.waitForExistence(timeout: 5))
@@ -5831,11 +5833,11 @@ final class DeviceSecretsUITests: XCTestCase {
                 XCTAssertTrue(remove.waitForExistence(timeout: 5))
                 remove.tap()
                 alert.buttons[zh ? "删除" : "Delete"].tap()
-                XCTAssertTrue(app.staticTexts[zh ? "暂无密钥" : "No secrets yet"].waitForExistence(timeout: 5))
+                XCTAssertTrue(app.staticTexts[zh ? "暂无环境变量" : "No environment variables yet"].waitForExistence(timeout: 5))
                 capture("empty")
                 if phone { app.navigationBars.buttons.firstMatch.tap() }
                 app.buttons["skiff-node-row-preview-server"].firstMatch.tap()
-                let offline = zh ? "设备离线，暂无法查看或修改本机密钥" : "Device offline. You can’t view or change secrets on this device right now."
+                let offline = zh ? "设备离线，暂无法查看或修改本机环境变量" : "Device offline. You can’t view or change environment variables on this device right now."
                 XCTAssertTrue(app.staticTexts[offline].waitForExistence(timeout: 5))
                 XCTAssertFalse(row.exists || addButton.exists)
                 capture("offline")

@@ -19,6 +19,7 @@ import {
   Pencil,
   ArrowDownCircle,
 } from "lucide-react";
+import { ManagedLogin, loginChallenge, type Challenge } from "./ManagedLogin";
 import type { ITheme, Terminal } from "@xterm/xterm";
 import type RFB from "@novnc/novnc";
 import "@xterm/xterm/css/xterm.css";
@@ -166,6 +167,8 @@ export function TerminalSession({ node, close, lang, login }: { node: Node; logi
   const t = (zh:string, en:string) => lang === "zh" ? zh : en;
   const host = useRef<HTMLDivElement>(null);
   const instance = useRef<Terminal | null>(null);
+  const [challenge,setChallenge]=useState<Challenge>();
+  const [ended,setEnded]=useState(false);
   const [status, setStatus] = useState(t("连接中…", "Connecting…"));
   useEffect(() => {
     let live = true;
@@ -244,11 +247,15 @@ export function TerminalSession({ node, close, lang, login }: { node: Node; logi
             error?: string;
           };
           if (frame.type === "terminal_output" && frame.data)
-            term.write(decode(frame.data));
+            term.write(decode(frame.data),login ? ()=>{
+              if(live)setChallenge(loginChallenge(login,term.buffer.active));
+            } : undefined);
+          if (frame.type === "terminal_close" && login) setEnded(true);
           if (frame.type === "terminal_close" && frame.error)
             setStatus(frame.error);
         };
         socket.onclose = (event) => {
+          if (live && login) setEnded(true);
           if (live) setStatus(event.reason || t("终端已断开", "Terminal disconnected"));
         };
         socket.onerror = () => {
@@ -268,6 +275,7 @@ export function TerminalSession({ node, close, lang, login }: { node: Node; logi
           }
         });
       } catch (e) {
+        if (live && login) setEnded(true);
         if (live) setStatus(message(e));
       }
     })();
@@ -281,7 +289,10 @@ export function TerminalSession({ node, close, lang, login }: { node: Node; logi
       instance.current?.dispose();
       instance.current = null;
     };
-  }, [node.node_id]);
+  }, [node.node_id,login]);
+  if(login)return <ManagedLogin challenge={challenge} ended={ended} lang={lang}>
+    <div className="remote-terminal" ref={host} aria-label={t("交互登录","Interactive sign-in")}/>
+  </ManagedLogin>;
   return (
     <Section
       title={t("远程终端", "Remote terminal")}
@@ -476,6 +487,7 @@ export function NodeActions({
   node,
   lang="zh",
   quick = false,
+  pending = false,
   protectedNode = false,
   onDelete,
   onRename,
@@ -487,6 +499,7 @@ export function NodeActions({
   lang?:"zh"|"en";
   transferRevision?: number;
   quick?: boolean;
+  pending?: boolean;
   protectedNode?: boolean;
   onDelete?:()=>void;
   onRename?:()=>void;
@@ -515,6 +528,9 @@ export function NodeActions({
   }, [session]);
   const [uploading, setUploading] = useState(false);
   const allowed = node.owned !== false;
+  useLayoutEffect(()=>{
+    if (!allowed || pending) { setMenuOpen(false); setSession(null); }
+  },[allowed,pending]);
   const online = allowed && node.type!=="cloud" && node.online;
   const canSend = online && node.supports_file_transfer && !(quick && node.local);
   const canTerminal = online && node.supports_terminal;
@@ -527,7 +543,7 @@ export function NodeActions({
     closeMenu();sessionOpened.current=true;setSession(value);
   }
   const menu=(hasCapabilities||canDelete)?<>
-    <button type="button" ref={anchor} className={quick?"icon-button node-quick":"icon-button node-more"} aria-label={quick?nodeDisplayName(node,lang)+" · "+t("更多","More"):t("设备更多操作","More device actions")} title={t("更多","More")} aria-expanded={menuOpen} aria-haspopup="true" onClick={event=>{event.stopPropagation();setMenuOpen(v=>!v);}}><Ellipsis size={18}/>{updateAvailable&&<span className="update-dot" title={t("有更新","Update available")}/>}</button>
+    <button type="button" ref={anchor} disabled={pending} className={quick?"icon-button node-quick":"icon-button node-more"} aria-label={quick?nodeDisplayName(node,lang)+" · "+t("更多","More"):t("设备更多操作","More device actions")} title={t("更多","More")} aria-expanded={menuOpen} aria-haspopup="true" onClick={event=>{event.stopPropagation();setMenuOpen(v=>!v);}}><Ellipsis size={18}/>{updateAvailable&&<span className="update-dot" title={t("有更新","Update available")}/>}</button>
     {menuOpen&&<Popover anchor={anchor} label={t("设备操作","Device actions")} close={closeMenu} className="agent-menu node-menu" placement="below">
       {onUpdate&&<><button type="button" onClick={()=>{closeMenu();anchor.current?.focus();onUpdate();}}><ArrowDownCircle size={16}/>{t("客户端更新","Client update")}</button><div className="node-menu-divider"/></>}
       {canSend&&<button type="button" disabled={uploading} onClick={()=>{closeMenu();anchor.current?.focus();picker.current?.click();}}><FileUp size={16}/>{quick?t("发文件","Send file"):t("发送文件","Send file")}</button>}
@@ -541,7 +557,7 @@ export function NodeActions({
   return (
     <>
       {children?children(menu):menu}
-      {allowed&&(node.supports_file_transfer||uploading||activeTransfers.length>0||nodeApi.latestSentFor?.(node.node_id))&&<FileTransfers node={node} picker={picker} busyChanged={setUploading} lang={lang} quick={quick} activeTransfers={quick?[]:activeTransfers}/>}
+      {allowed&&!pending&&(node.supports_file_transfer||uploading||activeTransfers.length>0||nodeApi.latestSentFor?.(node.node_id))&&<FileTransfers node={node} picker={picker} busyChanged={setUploading} lang={lang} quick={quick} activeTransfers={quick?[]:activeTransfers}/>}
       {quick && session === "terminal" && <Modal title={nodeDisplayName(node,lang)+" · "+t("终端","Terminal")}
         className="device-terminal-dialog" closeLabel={t("关闭","Close")} close={()=>setSession(null)}>
         <TerminalSession node={node} lang={lang} close={()=>setSession(null)}/>

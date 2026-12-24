@@ -11,6 +11,7 @@ export type WorkingFoldersPanelProps = {
   lang: "zh" | "en";
   userId: string;
   local: boolean;
+  disabled?: boolean;
   folders?: string[];
   embedded?: boolean;
   onStateChange?: (summary: { count: number; loading: boolean }) => void;
@@ -20,7 +21,7 @@ export function WorkingFoldersPanel(props: WorkingFoldersPanelProps) {
   return <FolderList key={`${props.userId}:${props.local}`} {...props}/>;
 }
 
-function FolderList({lang, userId, local, folders, embedded, onStateChange}: WorkingFoldersPanelProps) {
+function FolderList({lang, userId, local, disabled, folders, embedded, onStateChange}: WorkingFoldersPanelProps) {
   const t = (zh: string, en: string) => lang === "zh" ? zh : en;
   const editable = Boolean(local && userId && desktop?.isDesktop && desktop.workingFoldersList && desktop.workingFoldersAdd && desktop.workingFoldersRemove);
   const [paths, setPaths] = useState<string[]>([]);
@@ -76,14 +77,14 @@ function FolderList({lang, userId, local, folders, embedded, onStateChange}: Wor
         <p>{t("派派只能在已添加的工作文件夹内启动任务。访问受系统保护的位置可能还需授权。",
           "Pai can start tasks only in folders you add. Access to protected locations may require additional system permissions.")}</p>
       </DeviceSectionHelp>
-      {editable && <button type="button" className="secondary" disabled={loading} onClick={() => void run("add")}>
+      {editable && <button type="button" className="secondary" disabled={disabled || loading} onClick={() => void run("add")}>
         <Plus size={14}/>{t("添加文件夹", "Add folders")}
       </button>}
     </div>
     {!editable && <div className="muted">{t("请在这台电脑上选择文件夹", "Select folders on this computer.")}</div>}
     {rows.map(path => <div className="working-folder" key={path}>
       <Folder size={17} aria-hidden/><div><strong>{path.split(/[\\/]/).pop()}</strong><div className="muted">{path}</div></div>
-      {editable && <button type="button" className="secondary ghost" disabled={loading}
+      {editable && <button type="button" className="secondary ghost" disabled={disabled || loading}
         aria-label={t(`移除 ${path}`, `Remove ${path}`)} onClick={() => void run("remove", path)}>{t("移除", "Remove")}</button>}
     </div>)}
     {loading && <span role="status">{t("正在读取…", "Loading…")}</span>}

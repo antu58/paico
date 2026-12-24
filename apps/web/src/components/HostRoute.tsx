@@ -10,7 +10,7 @@ import type {Mutate} from "./BotView";
 import {DesktopHostSetup, HostGuide} from "./HostSetup";
 import {CreateHostedPai} from "./PaiSetup";
 import {useToast} from "./Toast";
-import {AddDevice,useHostBaseline,useHostDevices} from "./HostDevices";
+import {AddDevice,useDeviceDisplay,useHostBaseline,useHostDevices} from "./HostDevices";
 import {Modal} from "./overlays";
 import {readyForCreation} from "../api/hostCommands";
 
@@ -33,7 +33,7 @@ type Props={
 // actions, but never replaces the workspace or rewinds a teaching step.
 export function HostRoute({state,lang,mutate,refresh,created,canPresent,connected,children,navigation,requestDevices,openDevice,
   runner,retryRunner,retryingRunner}:Props) {
-  const live=useHostDevices(), baseline=useHostBaseline(), sync=api.hosts;
+  const live=useHostDevices(), display=useDeviceDisplay(), baseline=useHostBaseline(), sync=api.hosts;
   const [step,setStep]=useState<"initial"|"setup"|"invite"|"create"|"closed"|"manual">("initial");
   const zh=lang==="zh";
   const localOnly=!!desktop || /\bElectron\//.test(navigator.userAgent);
@@ -102,6 +102,7 @@ export function HostRoute({state,lang,mutate,refresh,created,canPresent,connecte
     else if(local && here && runner!=="failed" && !retryingRunner){
       const enabled=!state.offline && here.online && live===baseline && here.capabilities.manage_cli && here.capabilities.configure_agents;
       guide=<DesktopHostSetup {...common} node={local} user={state.account!.user_id} enabled={enabled}
+        loginAllowed={!!display && here.online && here.supports_terminal && here.capabilities.manage_cli && here.capabilities.configure_agents}
         toggle={async(engine,value)=>enabled && sync?.confirmed===live &&
           mutate({type:"node.agent.enable",node_id:local.node_id,engine,enabled:value})}/>;
     }else guide=<DesktopHostSetup {...common} retry={retryRunner}

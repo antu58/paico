@@ -55,13 +55,13 @@ internal fun DeviceSecretsSection(model: AppModel, node: Node) {
 
 @Composable
 private fun SecretStatus(model: AppModel, state: SecretState) {
-    Heading(model.t("密钥（环境变量）", "Secrets (environment variables)"))
+    Heading(model.t("环境变量", "Environment Variables"))
     Text(when (state) {
-        SecretState.Offline -> model.t("设备离线，暂无法查看或修改本机密钥",
-            "Device offline. You can’t view or change secrets on this device right now.")
-        SecretState.Denied -> model.t("无权查看或修改本机密钥", "You don’t have permission to manage secrets on this device.")
-        SecretState.Failed -> model.t("无法读取密钥，请重新打开设备详情", "Couldn’t load secrets. Reopen device details.")
-        else -> model.t("正在加载密钥…", "Loading secrets…")
+        SecretState.Offline -> model.t("设备离线，暂无法查看或修改本机环境变量",
+            "Device offline. You can’t view or change environment variables on this device right now.")
+        SecretState.Denied -> model.t("无权查看或修改本机环境变量", "You don’t have permission to manage environment variables on this device.")
+        SecretState.Failed -> model.t("无法读取环境变量，请重新打开设备详情", "Couldn’t load environment variables. Reopen device details.")
+        else -> model.t("正在加载环境变量…", "Loading environment variables…")
     }, style = MaterialTheme.typography.bodySmall, color = linear.secondary)
 }
 
@@ -110,13 +110,16 @@ private fun SecretList(model: AppModel, node: Node, sync: HostSync, auth: AuthCl
         return
     }
     val enabled = state == SecretState.Ready && current()
-    Heading(model.t("密钥（环境变量）", "Secrets (environment variables)")) {
+    Heading(model.t("环境变量", "Environment Variables")) {
         LinearSecondaryButton({ editor = SecretEdit() }, Modifier.testTag("secret-add"), enabled, style = SecondaryStyle.Ghost) {
-            Text(model.t("添加", "Add"))
+            Text(model.t("添加环境变量", "Add environment variable"))
         }
     }
+    Text(if (node.isCloud) model.t("可添加 API Key、令牌等。值在这台设备上加密保存，执行任务时安全注入。", "Add API keys or tokens. Values are encrypted on this device and injected securely when tasks run.")
+        else model.t("可添加 API Key、令牌等。值仅在这台设备上加密保存，执行任务时安全注入，不在云端存储。", "Add API keys or tokens. Values are encrypted on this device, injected securely when tasks run, and never stored in the cloud."),
+        style = MaterialTheme.typography.bodySmall, color = linear.secondary)
     if (state == SecretState.Saving) LinearProgressBar()
-    if (rows.isEmpty()) Text(model.t("暂无密钥", "No secrets yet"), style = MaterialTheme.typography.bodySmall, color = linear.secondary)
+    if (rows.isEmpty()) Text(model.t("暂无环境变量", "No environment variables yet"), style = MaterialTheme.typography.bodySmall, color = linear.secondary)
     rows.forEach { row ->
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -154,8 +157,8 @@ private fun SecretList(model: AppModel, node: Node, sync: HostSync, auth: AuthCl
                         editor = null
                         rows = updated
                         state = SecretState.Ready
-                        if (edit.delete) model.showOperationToast("密钥已删除", "Secret deleted")
-                        else model.showOperationToast("密钥已保存", "Secret saved")
+                        if (edit.delete) model.showOperationToast("环境变量已删除", "Environment variable deleted")
+                        else model.showOperationToast("环境变量已保存", "Environment variable saved")
                     }
                 } catch (e: CancellationException) { throw e }
                 catch (e: Exception) {
@@ -184,9 +187,9 @@ private fun SecretDialog(
     val duplicate = edit.row == null && (edit.conflict == name || rows.any { it.name == name })
     val valid = enabled && !duplicate && variableName.matches(name) && (edit.delete || value.text.isNotBlank())
     val action = when {
-        edit.delete -> model.t("删除密钥", "Delete secret")
-        edit.row != null -> model.t("更新密钥", "Update secret")
-        else -> model.t("添加密钥", "Add secret")
+        edit.delete -> model.t("删除环境变量", "Delete environment variable")
+        edit.row != null -> model.t("更新环境变量", "Update environment variable")
+        else -> model.t("添加环境变量", "Add environment variable")
     }
     LinearDialog(onDismissRequest = close, securePolicy = SecureFlagPolicy.SecureOn,
         title = { Text(action) },
@@ -204,12 +207,12 @@ private fun SecretDialog(
                         LinearInput(name, { name = it }, Modifier.fillMaxWidth().testTag("secret-name"), enabled,
                             label = { Text(model.t("变量名", "Variable name")) }, singleLine = true,
                             placeholder = { Text("MY_API_KEY") })
-                        Text(if (duplicate) model.t("该密钥名已存在", "This secret name already exists.")
+                        Text(if (duplicate) model.t("该变量名已存在", "This variable name already exists.")
                             else model.t("仅限大写字母、数字和下划线，不能以数字开头", "Use uppercase letters, digits and underscores. Don’t start with a digit."),
                             color = if (duplicate || name.isNotEmpty() && !variableName.matches(name)) linear.danger else linear.secondary,
                             style = MaterialTheme.typography.bodySmall)
                     }
-                    Text(model.t("密钥值", "Secret value"), style = MaterialTheme.typography.labelMedium, color = linear.ink)
+                    Text(model.t("变量值", "Variable value"), style = MaterialTheme.typography.labelMedium, color = linear.ink)
                     var focused by remember { mutableStateOf(false) }
                     BasicSecureTextField(state = value, enabled = enabled, textObfuscationMode = TextObfuscationMode.Hidden,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),

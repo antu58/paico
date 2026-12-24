@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { watch } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -110,6 +111,28 @@ export class FolderPermissions {
         const cached = this.results.get(id);
         return { id, kind, name, status: cached?.identity === identity ? cached.status : "unchecked" };
       }),
+    };
+  }
+
+  // Watch the parent only. A focus or mount change can refresh the list,
+  // but must never initiate a TCC prompt or open a protected directory.
+  observe(window: Pick<Electron.BrowserWindow, "on" | "off">, changed: () => void) {
+    if (this.deps.platform !== "darwin") return () => {};
+    let timer: NodeJS.Timeout | undefined;
+    const refresh = () => {
+      clearTimeout(timer);
+      timer = setTimeout(changed, 300);
+    };
+    let watcher: ReturnType<typeof watch> | undefined;
+    try {
+      watcher = watch(volumeRoot, { persistent: false }, refresh);
+      watcher.on("error", () => watcher?.close());
+    } catch { /* Focus still refreshes mounts when /Volumes is unavailable. */ }
+    window.on("focus", refresh);
+    return () => {
+      window.off("focus", refresh);
+      watcher?.close();
+      clearTimeout(timer);
     };
   }
 

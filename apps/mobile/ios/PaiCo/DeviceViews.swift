@@ -114,7 +114,7 @@ struct NodeListRow: View {
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("skiff-node-row-" + node.id)
-            if !node.isCloud, state.hosts == nil || state.hosts?.current?.nodes[node.id]?.owned == true { NodeRowMenu(node: node).padding(.trailing, compact ? 0 : 6) }
+            if !node.isCloud, state.hosts == nil || state.hosts?.deviceDisplay?.nodes[node.id]?.owned == true { NodeRowMenu(node: node).disabled(state.hosts != nil && state.hosts?.current == nil).padding(.trailing, compact ? 0 : 6) }
         }
         .background(compact ? (selected ? SkiffTheme.selectionBg : Color.clear) : ProfileStyle.card,
                     in: RoundedRectangle(cornerRadius: compact ? 8 : 16, style: .continuous))
@@ -552,7 +552,7 @@ struct NodeDetail: View {
     }
 
     private func detail(_ node: Node) -> some View {
-        let host = state.hosts?.current?.nodes[node.id]
+        let host = state.hosts?.deviceDisplay?.nodes[node.id]
         let display = state.hosts?.baseline?.nodes[node.id]
         let preview = state.preview
         return VStack(spacing: 0) {
@@ -741,6 +741,7 @@ struct NodeDetail: View {
                 .frame(maxWidth: .infinity)
             }
         }
+        .disabled(!preview && state.hosts?.current == nil)
         .navigationTitle(node.localizedDisplayName(chinese: p.chinese))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -750,6 +751,7 @@ struct NodeDetail: View {
                                    importFile: { importing = true }, openTerminal: { terminal = true },
                                    openDesktop: { desktop = true }, openUpdate: { maintenance = DeviceMaintenance(state, node) },
                                    rename: { renaming = true }, confirmDeletion: { confirmDeletion = true })
+                        .disabled(!preview && state.hosts?.current == nil)
                 }
             }
         }

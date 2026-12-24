@@ -101,7 +101,8 @@ internal fun NodeMoreMenu(
     quick: Boolean = false, onAction: (NodeDetailAction) -> Unit
 ) {
     val client = model.hosts
-    val host = client?.sync?.current?.nodes?.get(node.node_id)
+    val host = client?.sync?.deviceDisplay?.nodes?.get(node.node_id)
+    val authorized = client == null || client.sync.current != null
     if (client != null && (host?.owned != true || node.isCloud)) return
     val actions = nodeDetailActions(node, ops != null, ops?.localNode, ops?.tree != null).filter {
         if (client != null && it == NodeDetailAction.Update && (host?.selfUpdate != true || !host.online || node.device_type != "desktop")) return@filter false
@@ -115,7 +116,7 @@ internal fun NodeMoreMenu(
         LinearIconAction(
             glyph = "⋯",
             description = moreDescription(model, hasUpdate),
-            onClick = { expanded = true },
+            onClick = { expanded = true }, enabled = authorized,
             modifier = Modifier.testTag(if (quick) "node-quick-" + node.node_id else "node-more-menu")
         )
         if (hasUpdate) UpdateDot()
@@ -150,7 +151,7 @@ internal fun NodeMoreMenu(
                     text = label,
                     subtitle = subtitle,
                     danger = action == NodeDetailAction.Delete,
-                    enabled = enabled,
+                    enabled = authorized && enabled,
                     modifier = Modifier.testTag(if (action == NodeDetailAction.Delete) "delete-device" else "node-action-${action.name}"),
                     onClick = { expanded = false; onAction(action) }
                 )
@@ -384,7 +385,8 @@ internal fun ManagedCLIRow(model: AppModel, node: Node, probe: AgentProbe, login
     val agent = node.externalAgent(engine)
     val legacy = model.hosts?.sync?.baseline?.nodes?.get(node.node_id)?.hasModels != true
     val current = legacy && node.default_worker_engine == engine
-    val enabled = node.online && node.owned == true && !model.busy && !node.updating
+    val enabled = node.online && node.owned == true && !model.busy && !node.updating &&
+        (model.hosts == null || model.hosts?.sync?.current != null)
     val canUpdate = enabled && node.node_update?.compatibility != "update_required" && !probe.running
     val hasUpdate = canUpdate && probe.updatable && probe.latest_version.isNotBlank() && probe.latest_version != probe.version
     var menu by remember(engine) { mutableStateOf(false) }
@@ -472,7 +474,7 @@ internal fun ManagedCLIRow(model: AppModel, node: Node, probe: AgentProbe, login
         }
         if (probe.ready && agent?.enabled == true && edit != null) AgentQuotaLine(agent, model.display.english())
     }
-    if (confirm) Confirm(model, model.t("卸载 $name？", "Uninstall $name?"),
+    if (confirm && enabled) Confirm(model, model.t("卸载 $name？", "Uninstall $name?"),
         model.t("只移除托管程序，保留登录信息。", "Only the managed program will be removed. Your sign-in data will be kept."),
         { confirm = false }, { model.manageCLI(node, engine, "uninstall") })
 }
@@ -539,7 +541,7 @@ internal fun NodeAgentCard(
                         enabled = enabled,
                         modifier = Modifier.testTag("agent-menu-${agent.id}")
                     )
-                    LinearDropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    LinearDropdownMenu(expanded = menu && enabled, onDismissRequest = { menu = false }) {
                         menuContent { menu = false }
                     }
                 }

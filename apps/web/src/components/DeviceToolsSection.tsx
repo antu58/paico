@@ -12,8 +12,8 @@ import {DeviceSectionHelp} from "./AgentHelp";
 import {Section} from "./ui";
 import "./device-tools.css";
 
-type Props = {client: DeviceToolsApi & {mode:"preview" | "remote"}; node:Node; lang:Lang; offline?:boolean};
-export function DeviceToolsSection({client,node,lang,offline}:Props) {
+type Props = {client: DeviceToolsApi & {mode:"preview" | "remote"}; node:Node; lang:Lang; offline?:boolean; pending?:boolean};
+export function DeviceToolsSection({client,node,lang,offline,pending}:Props) {
   const t = (zh:string,en:string) => lang==="zh" ? zh : en;
   const [result,setResult] = useState<{base:Node["tools"]; tools:DeviceTool[]}>();
   const tools = result && result.base===node.tools ? result.tools : node.tools;
@@ -130,14 +130,14 @@ export function DeviceToolsSection({client,node,lang,offline}:Props) {
           <span>{tool.installed ? t("未登录","Signed out") : tool.id==="github" ? t("未安装 · 请安装 GitHub CLI (gh)","Not installed · Install GitHub CLI (gh)") : t("未安装","Not installed")}</span>}
       </div>
       {tool.installed && available && (tool.logged_in || tool.supports_remote_login) &&
-        <button type="button" className={tool.logged_in ? "secondary ghost" : "secondary"} onClick={()=>open(tool)}>{tool.logged_in?t("断开","Disconnect"):t("登录","Sign in")}</button>}
+        <button type="button" className={tool.logged_in ? "secondary ghost" : "secondary"} disabled={pending} onClick={()=>open(tool)}>{tool.logged_in?t("断开","Disconnect"):t("登录","Sign in")}</button>}
     </div>)}
     {dialog && <Modal className="device-tool-modal" dismissible={!busy} close={close} closeLabel={t("关闭","Close")}
       title={<><ServiceMark provider={dialog.id}/>{dialog.logged_in?t(`断开 ${dialog.name}？`,`Disconnect ${dialog.name}?`):t(`登录 ${dialog.name}`,`Sign in to ${dialog.name}`)}</>}>
       {dialog.logged_in ? <>
         <p>{t(`此设备将退出 @${dialog.account_label}。`,`This device will sign out of @${dialog.account_label}.`)}</p>
         <DialogActions><button type="button" className="secondary ghost" disabled={busy} onClick={close}>{t("取消","Cancel")}</button>
-          <button type="button" className="primary danger" disabled={busy} onClick={()=>void logout(dialog)}>{t("断开","Disconnect")}</button></DialogActions>
+          <button type="button" className="primary danger" disabled={busy||pending} onClick={()=>void logout(dialog)}>{t("断开","Disconnect")}</button></DialogActions>
       </> : !error && <div className="device-tool-login">
         {code && <>
           <p>{t("复制设备码，在 GitHub 授权页输入后返回。","Copy the code, enter it on GitHub, then return here.")}</p>
@@ -149,7 +149,7 @@ export function DeviceToolsSection({client,node,lang,offline}:Props) {
         <p role="status" className="device-auth-status"><span className="device-auth-spinner"/>{code?t("等待授权…","Waiting for authorization…"):t("正在获取设备码…","Getting a code…")}</p>
       </div>}
       {error && <p role="alert" className="device-auth-error">{error}</p>}
-      {error && !dialog.logged_in && <DialogActions><button type="button" className="secondary" onClick={()=>open(dialog)}>{t("重试","Try again")}</button></DialogActions>}
+      {error && !dialog.logged_in && <DialogActions><button type="button" className="secondary" disabled={pending} onClick={()=>open(dialog)}>{t("重试","Try again")}</button></DialogActions>}
     </Modal>}
   </Section>;
 }

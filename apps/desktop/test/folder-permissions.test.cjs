@@ -71,6 +71,39 @@ test("single checks classify real outcomes, cache only in memory, and recheck af
   assert.ok((await fixture().manager.list()).entries.every(entry => entry.status === "unchecked"));
 });
 
+test("volume changes and focus coalesce without probing or leaking the watcher", t => {
+  const { EventEmitter } = require("node:events");
+  const { manager, probed } = fixture();
+  const window = new EventEmitter(), watcher = new EventEmitter();
+  watcher.close = t.mock.fn();
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.mock.method(require("node:fs"), "watch", (path, options, notify) => {
+    assert.equal(path, "/Volumes");
+    assert.equal(options.persistent, false);
+    return watcher.on("change", notify);
+  });
+  const changed = t.mock.fn();
+  const stop = manager.observe(window, changed);
+  watcher.emit("change");
+  t.mock.timers.tick(250);
+  watcher.emit("change");
+  window.emit("focus");
+  t.mock.timers.tick(299);
+  assert.equal(changed.mock.callCount(), 0);
+  t.mock.timers.tick(1);
+  assert.equal(changed.mock.callCount(), 1);
+  watcher.emit("change");
+  t.mock.timers.tick(300);
+  assert.equal(changed.mock.callCount(), 2);
+  window.emit("focus");
+  stop();
+  t.mock.timers.tick(500);
+  assert.equal(changed.mock.callCount(), 2);
+  assert.equal(window.listenerCount("focus"), 0);
+  assert.equal(watcher.close.mock.callCount(), 1);
+  assert.deepEqual(probed, []);
+});
+
 test("changed or disconnected mounts do not retain stale results", async () => {
   const { manager, setTable } = fixture();
   await manager.check("volume:Archive Disk");

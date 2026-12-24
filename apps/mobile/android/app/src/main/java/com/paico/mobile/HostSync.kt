@@ -33,7 +33,10 @@ internal class HostSync(val account: HostAccount, private val now: () -> Long = 
     private var connection = 0L
     private var invalidations by mutableStateOf(emptyMap<String, Long>())
     private var confirmed by mutableStateOf(false)
-    val current get() = baseline.takeIf { confirmed }
+    private var refreshingNodes by mutableStateOf(false)
+    // Keep the last confirmed device display, never its command or memory lease.
+    val deviceDisplay get() = baseline.takeIf { confirmed }
+    val current get() = deviceDisplay.takeUnless { refreshingNodes }
 
     // A live slot can disappear on SSE invalidation before the extension finishes.
     // Bind to this login and navigation instead of the composition lifetime.
@@ -128,8 +131,11 @@ internal class HostSync(val account: HostAccount, private val now: () -> Long = 
                 if (current?.bots?.containsKey(id) == true)
                     invalidations = invalidations + (id to ((invalidations[id] ?: 0L) + 1L))
             }
-            "bot.created", "bot.updated", "bot.deleted", "profile.updated", "node.registered",
-            "node.updated", "node.agent.updated" -> invalidate()
+            "bot.created", "bot.updated", "bot.deleted", "profile.updated" -> invalidate()
+            "node.registered", "node.updated", "node.agent.updated" -> {
+                generation++
+                refreshingNodes = true
+            }
             "node.deleted" -> {
                 if (baseline?.nodes?.containsKey(event.resourceId) == true) clearProjection()
                 invalidate()
@@ -175,6 +181,7 @@ internal class HostSync(val account: HostAccount, private val now: () -> Long = 
         invalidations = invalidations.filterKeys { it in snapshot.bots }
         if (reply.has("onboarding")) projection++
         baseline = snapshot
+        refreshingNodes = false
         confirmed = foreground && connected
         return HostResult.Applied
     }

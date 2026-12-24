@@ -18,7 +18,7 @@
 
 - 搜索消息、会话和任务，支持范围和派派筛选。渠道仅筛选消息与会话。输入完整任务编号（如 t-001）可以直达已完成或已取消的任务，返回时保留筛选和阅读位置。
 - 新建任务后可以暂不分派。在任务详情中查看动态，回到原会话逐卡确认。重新打开任务保留原编号。
-- 开通云电脑后，可在设备详情查看个人云空间、设置默认对话和执行模型、管理设备密钥与 GitHub 授权。
+- 开通云电脑后，可在设备详情查看个人云空间、设置默认对话和执行模型、管理环境变量与 GitHub 授权。
 - 派派「信息」中的对话模型默认跟随电脑，也可单独选择供应商和模型。思考强度和速度只在模型提供相应档位时显示。
 - 在手机「我的 → 扩展」或 iPad 主导航的「技能」下方管理账号级 MCP 服务，无需云节点。时区自动跟随系统，已指定时区的定时任务保持原设置。
 - 查看在线电脑的可用工具。
@@ -110,7 +110,7 @@ iPad 对话工作台定向回归复用空闲的既有模拟器，指定独立包
 
 设备详情维护使用上面的隔离包名和串行模拟器命令，按影响选择以下测试，全部使用模拟请求或离线预览。
 
-- 设备密钥（768）使用独立包名 `SKIFF_BUNDLE_ID=com.paico.app.uitest.secrets768`。选 `-only-testing:PaiCoTests/DeviceSecretsTests`，用本机 URLProtocol 模拟检查读写、拒绝同名、断线保留、撤权清空和迟到响应。选 `-only-testing:PaiCoUITests/DeviceSecretsUITests` 在 iPhone 和 iPad 检查中英明暗、只写表单、删除确认和离线提示。界面录制不输入密钥。入口与远程 MCP 回归选 `-only-testing:PaiCoUITests/PaiCoUITests/testDevicesSettingsAndMCPWithoutExtensions` 和 `-only-testing:PaiCoTests/MCPServersTests/testProtectedTransportAndAccountChange`。
+- 环境变量（768）使用独立包名 `SKIFF_BUNDLE_ID=com.paico.app.uitest.secrets768`。选 `-only-testing:PaiCoTests/DeviceSecretsTests`，用本机 URLProtocol 模拟检查读写、拒绝同名、断线保留、撤权清空和迟到响应。选 `-only-testing:PaiCoUITests/DeviceSecretsUITests` 在 iPhone 和 iPad 检查中英明暗、只写表单、删除确认和离线提示。界面录制不输入密钥。入口与远程 MCP 回归选 `-only-testing:PaiCoUITests/PaiCoUITests/testDevicesSettingsAndMCPWithoutExtensions` 和 `-only-testing:PaiCoTests/MCPServersTests/testProtectedTransportAndAccountChange`。
 
 - `-only-testing:PaiCoTests/PaiCoTests/testClientUpdateReceiptAndReconnect` 检查空请求体、登录失效、冲突、重入、断线和回滚。
 - `-only-testing:PaiCoTests/PaiCoTests/testCodexResetCardsWireAndPreviewRefresh` 检查卡片选择、仅张数、失效卡和账号切换。`-only-testing:PaiCoTests/PaiCoTests/testManagedCLITransitions` 检查托管智能体状态。

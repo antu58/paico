@@ -820,6 +820,11 @@ async function createWindow() {
     if (new URL(url).origin !== trustedOrigin) event.preventDefault();
   });
   const created = window;
+  const stopWatching = folderPermissions.observe(created, () => {
+    const page = created.webContents;
+    if (window === created && !page.isDestroyed() && new URL(page.getURL() || "about:blank").origin === trustedOrigin)
+      page.send("skiff:folder-permissions-changed");
+  });
   const broadcastMaximized = () => {
     if (
       window === created &&
@@ -851,6 +856,7 @@ async function createWindow() {
   created.webContents.on("render-process-gone", unavailable);
   created.on("unresponsive", unavailable);
   created.once("closed", () => {
+    stopWatching();
     unavailable();
     if (window === created) window = null;
   });

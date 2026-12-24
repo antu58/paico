@@ -55,6 +55,11 @@ contextBridge.exposeInMainWorld("skiffDesktop", {
   workingFoldersList: (user: string): Promise<string[]> => ipcRenderer.invoke("skiff:working-folders-list",user),
   workingFoldersAdd: (user: string): Promise<string[]> => ipcRenderer.invoke("skiff:working-folders-add",user),
   workingFoldersRemove: (user: string,path: string): Promise<string[]> => ipcRenderer.invoke("skiff:working-folders-remove",user,path),
+  onFolderPermissionsChanged: (listener: () => void) => {
+    const receive = () => listener();
+    ipcRenderer.on("skiff:folder-permissions-changed", receive);
+    return () => ipcRenderer.removeListener("skiff:folder-permissions-changed", receive);
+  },
   folderPermissionsList: (): Promise<FolderPermissionsResult> => ipcRenderer.invoke("skiff:folder-permissions-list"),
   folderPermissionCheck: (id: string): Promise<FolderPermissionsResult> => ipcRenderer.invoke("skiff:folder-permission-check", id),
   folderPermissionsAuthorizeAll: (): Promise<FolderPermissionsResult> => ipcRenderer.invoke("skiff:folder-permissions-authorize-all"),

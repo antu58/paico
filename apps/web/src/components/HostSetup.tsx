@@ -83,13 +83,13 @@ function StartupStatus({lang,status,retry}: Startup & {lang:Lang}) {
   </>;
 }
 
-type Toolbox = {node:Node; user:string; enabled:boolean; toggle:(engine:AgentKind, enabled:boolean)=>Promise<boolean>};
+type Toolbox = {node:Node; user:string; enabled:boolean; loginAllowed?:boolean; toggle:(engine:AgentKind, enabled:boolean)=>Promise<boolean>};
 
 export function DesktopHostSetup(props:Setup & (Startup | Toolbox)) {
   const {lang,close}=props;
   const [terminal,setTerminal]=useState<{scope:string; engine:AgentKind}>();
   const back=()=>setTerminal(undefined);
-  const scope="node" in props && props.enabled && props.node.online && props.node.supports_terminal
+  const scope="node" in props && (props.loginAllowed ?? props.enabled) && props.node.online && props.node.supports_terminal
     ? JSON.stringify([props.user,props.node.node_id,props.node.created_at]) : "";
   const login=scope && terminal?.scope===scope ? terminal.engine : undefined;
   // Never re-launch a terminal after a lease gap or a replacement registration.

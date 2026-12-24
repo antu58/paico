@@ -1,5 +1,5 @@
 // From apps/web: npx vite build --outDir "$SKIFF_QA_DIR/site"
-// Then with Playwright on NODE_PATH: node src/components/HostWorkspace.audit.cjs [--guide]
+// Then with Playwright on NODE_PATH: node src/components/HostWorkspace.audit.cjs [--guide|--toolbox]
 const {chromium,_electron}=require("playwright");
 const assert=require("node:assert/strict");
 const {join,sep,extname}=require("node:path");
@@ -17,6 +17,7 @@ const chats=[],lookups=[];
 const streams=new Set();
 let state,posts,patches,reads,mode,seq=200,online=true,retryCount=0,deletes=0;
 let account=v.identity.body, dismissals=0, registrations=0, holdSnapshot, holdInstall, failSnapshot=false, failDismiss=false;
+const toolbox=process.argv.includes("--toolbox");
 const guideOnly=process.argv.includes("--guide");
 const actions=[];
 function switchTo(key,guide=false){
@@ -50,6 +51,8 @@ const server=http.createServer(async(req,res)=>{
     return;
   }
   let body="";for await(const chunk of req)body+=chunk;
+  if(toolbox && path.endsWith("/session-ticket"))return send({ticket:"fixture"});
+  if(toolbox && path.endsWith("/secrets"))return send({node_id:"desk-1",online:true,secrets:[]});
   if(path==="/api/me")return send(account);
   if(path==="/api/v1/workspace"||path==="/api/v1/workspace/delta"){
     if(holdSnapshot)await holdSnapshot;
@@ -206,7 +209,7 @@ async function audit(origin,electron) {
       readAvatarCache:async()=>null,writeAvatarCache:async()=>false,toolboxStatus:async()=>window.toolboxFailed?Promise.reject(Error("Toolbox unavailable")):window.catalog || [
         {engine:"codex",managed:true,found:false,runnable:false,status:"not_installed"},
         {engine:"claude",managed:true,found:true,runnable:false,status:"needs_login"}]};
-  },{electron});
+  },{electron:electron||toolbox});
   const go=async (dark,flags="")=>{
     await page.goto("about:blank");await page.goto(origin+"/#"+(dark?"dark&en&":"")+flags);
   };
@@ -458,6 +461,83 @@ async function audit(origin,electron) {
   };
   posts=[];patches=[];reads=0;
   try {
+    if(toolbox){
+      switchTo("complete");
+      const desk=state.nodes[0], cloud={...v.managed.body.nodes[0],owned:true};
+      state.nodes.push(cloud);
+      state.onboarding.ready_host_node_ids.push(cloud.node_id);
+      state.onboarding.configured_host_node_ids.push(cloud.node_id);
+      const install={engine:"claude",managed:true,found:false,runnable:false,status:"not_installed",progress:{action:"install",bytes:0,total:20}};
+      Object.assign(desk,{name:"Studio",supports_terminal:true,model_catalog:[],tools:[{id:"github",name:"GitHub",installed:true,logged_in:true,account_label:"demo"}],
+        agent_probes:[{engine:"codex",managed:true,found:true,runnable:false,status:"needs_login"},install]});
+      await page.addInitScript(rows=>{
+        if(!window.skiffDesktop)return;
+        window.catalog=rows;
+        Object.assign(window.skiffDesktop,{workingFoldersList:async()=>["/demo"],workingFoldersAdd:async()=>[],workingFoldersRemove:async()=>[]});
+      },desk.agent_probes);
+      let sockets=0;
+      await page.routeWebSocket(/\/ws\/terminal\//,ws=>{
+        assert.equal(new URL(ws.url()).searchParams.get("login"),"codex");
+        sockets++;
+        for(const chunk of ["Welcome to Codex [v0.180.0]\r\n1. Open this link\r\n  https://auth.open","ai.com/codex/device\r\n2. Enter this one-time code (expires in 15 minutes)\r\n  \x1b[34mDEMO-","12345\x1b[0m\r\n"])
+          ws.send(JSON.stringify({type:"terminal_output",data:Buffer.from(chunk).toString("base64")}));
+      });
+      for(const dark of [false,true]){
+        await page.setViewportSize(dark?{width:980,height:720}:{width:1360,height:920});
+        await go(dark);
+        await page.locator('.rail button[aria-label="'+(dark?"Devices":"设备")+'"]').click();
+        await page.locator(".device-node-card").filter({hasText:"Studio"}).click();
+        await visible(".working-folder");
+        const ticket=page.waitForResponse(r=>r.url().endsWith("/session-ticket"));
+        await page.locator(".managed-cli").filter({hasText:"Codex"}).getByRole("button",{name:dark?"Sign in":"登录",exact:true}).click();
+        await ticket;
+        await visible("dialog[open] code");
+        await page.getByRole("button",{name:dark?"Copy code":"复制验证码",exact:true}).waitFor();
+        assert.equal(await page.locator("dialog [role=status]").innerText(),dark?"Waiting for authorization…":"等待授权…");
+        assert.equal(await page.locator("dialog .remote-terminal").isVisible(),false);
+        await page.evaluate(()=>{
+          const selectors=[".node-title-row",".node-more",".node-add-agent",".managed-cli",".working-folders",".device-tool",".device-tool button",".device-secrets","dialog"];
+          const initial=selectors.flatMap(s=>[...document.querySelectorAll(s)]);
+          const metrics=window.events={checking:0,removed:0,added:0,closed:0};
+          document.querySelector("dialog").addEventListener("close",()=>metrics.closed++);
+          new MutationObserver(records=>{
+            for(const r of records){
+              for(const [key,nodes] of [["removed",r.removedNodes],["added",r.addedNodes]])
+                for(const n of nodes)if(n instanceof Element)for(const s of selectors)
+                  metrics[key]+=Number(n.matches(s))+n.querySelectorAll(s).length;
+            }
+            if(document.querySelector(".device-row[data-status=checking]"))metrics.checking++;
+          }).observe(document.body,{attributes:true,childList:true,subtree:true,characterData:true});
+          window.stable=()=>selectors.every(s=>document.querySelector(s)) && initial.every(n=>n.isConnected);
+        });
+        const progress=[];
+        for(let step=1;step<=10;step++){
+          install.progress.bytes=step;
+          await page.evaluate(rows=>{window.catalog=rows;},desk.agent_probes);
+          desk.host_revision="download-"+step;
+          let release;
+          holdSnapshot=new Promise(done=>{release=done;});
+          const started=page.waitForRequest(r=>r.url().includes("/workspace/delta"));
+          await afterSync(async()=>{
+            emit("node.updated");await started;
+            await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))));
+            if(step===1)await shot("toolbox-pending-"+dark);
+            release();holdSnapshot=undefined;
+          });
+          progress.push(await page.locator(".managed-cli [role=status]").allTextContents());
+        }
+        const result=await page.evaluate(()=>({...window.events,stable:window.stable()}));
+        console.log({result,progress,sockets});
+        assert.deepEqual(result,{checking:0,removed:0,added:0,closed:0,stable:true});
+        assert(progress.every((rows,i)=>rows.some(s=>s.includes((i+1)*5+"%"))));
+        assert.equal(sockets,dark?2:1);
+        assert.equal(await page.locator("dialog code").innerText(),"DEMO-12345");
+        assert.equal(await page.locator("dialog a").getAttribute("href"),"https://auth.openai.com/codex/device");
+        await page.keyboard.press("Escape");
+        await shot("toolbox-progress-"+dark);
+      }
+      return;
+    }
     await verifyGuide();
     if(electron){
       const desk=attach();
@@ -734,7 +814,7 @@ server.listen(0,"127.0.0.1",async()=>{
   try {
     const origin="http://127.0.0.1:"+server.address().port;
     console.log(origin);
-    for(const electron of [false,true])await audit(origin,electron);
+    for(const electron of toolbox?[false]:[false,true])await audit(origin,electron);
   } catch(e) {console.error(e);process.exitCode=1;}
   finally {server.close();server.closeAllConnections();}
 });

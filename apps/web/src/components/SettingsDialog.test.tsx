@@ -104,6 +104,9 @@ it("discards a delayed Web Beta reply after opting out and restores the preferen
 
 it("loads the macOS directory list only on the device tab, without probing or opening System Settings", async () => {
   const calls = mock();
+  let changed!:()=>void;
+  const off=vi.fn();
+  bridge.desktop!.onFolderPermissionsChanged=notify=>{changed=notify;return off;};
   await render("zh", false, "general");
   expect(panel()).toBeNull();
   expect(calls.folderPermissionsList).not.toHaveBeenCalled();
@@ -116,7 +119,12 @@ it("loads the macOS directory list only on the device tab, without probing or op
   await click(toggle);
   expect(rows()).toHaveLength(0);
   await click(toggle);
-  await click(button("刷新列表"));
+  expect(button("刷新列表")).toBeUndefined();
+  calls.folderPermissionsList.mockResolvedValueOnce(response(initial.slice(0,3)));
+  await act(async()=>changed());
+  expect(rows()).toHaveLength(3);
+  await click(button("通用",document));
+  expect(off).toHaveBeenCalledOnce();
   expect(calls.folderPermissionsList).toHaveBeenCalledTimes(2);
   expect(calls.folderPermissionCheck).not.toHaveBeenCalled();
   expect(calls.folderPermissionsAuthorizeAll).not.toHaveBeenCalled();
@@ -129,11 +137,11 @@ it("692 distinguishes last results and checks one location only after an explici
   calls.folderPermissionsList.mockResolvedValue(response(entries));
   await render();
   expect(panel().textContent).not.toMatch(/一键预授权|完全磁盘访问|重新检查/);
-  expect(rows().map(row => row.textContent)).toEqual(["桌面上次检查 · 可访问","文稿上次检查 · 访问被拒绝如何开启","下载上次检查 · 位置不存在","Backup外置磁盘上次检查 · 失败"]);
+  expect(rows().map(row => row.textContent)).toEqual(["桌面已授权","文稿未授权","下载位置不存在","Backup外置磁盘失败"]);
   await render("en");
-  expect(panel().textContent).toContain("Last check · Access denied");
+  expect(panel().textContent).toContain("Not authorized");
   expect(panel().textContent).not.toMatch(/Authorize all|Full Disk Access/);
-  await click(button("How to allow · Documents · Last check · Access denied"));
+  await click(button("How to allow · Documents · Not authorized"));
   const detail = document.querySelector("dialog:last-of-type")!;
   expect(detail.textContent).toContain("macOS may ask");
   calls.openSystemPrivacySettings.mockRejectedValueOnce(Error("private path"));
@@ -143,7 +151,7 @@ it("692 distinguishes last results and checks one location only after an explici
   expect(calls.folderPermissionCheck).not.toHaveBeenCalled();
   await click(button("Check again", detail));
   expect(calls.folderPermissionCheck.mock.calls).toEqual([["documents"]]);
-  expect(rows()[1].textContent).toContain("Accessible");
+  expect(rows()[1].textContent).toContain("Authorized");
   expect(calls.folderPermissionsAuthorizeAll).not.toHaveBeenCalled();
   await click(button("General", document));
   expect(panel()).toBeNull();
@@ -168,8 +176,8 @@ it("692 retries a failed list without probing and prevents overlapping requests"
   expect(panel().textContent).not.toContain("private path");
   let finish!: (value: FolderPermissionsResult) => void;
   calls.folderPermissionsList.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
-  await click(button("Refresh list"));
-  expect(button("Refreshing…").disabled).toBe(true);
+  await click(button("Retry"));
+  expect(panel().textContent).toContain("Loading locations");
   await act(async () => finish(response()));
   expect(calls.folderPermissionCheck).not.toHaveBeenCalled();
   calls.folderPermissionCheck.mockRejectedValueOnce(Error("private path"));
@@ -178,7 +186,7 @@ it("692 retries a failed list without probing and prevents overlapping requests"
   expect(document.body.textContent).not.toContain("private path");
   calls.folderPermissionCheck.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
   await click(button("Request access · Desktop"));
-  expect(button("Refresh list").disabled).toBe(true);
+  expect(button("Refresh list")).toBeUndefined();
   expect(button("Request access · Documents").disabled).toBe(true);
   await act(async () => finish(response()));
   expect(calls.folderPermissionCheck.mock.calls).toEqual([["desktop"],["desktop"]]);

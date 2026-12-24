@@ -35,7 +35,21 @@ async function audit({page,app,open,control,shot},platform,lang,width,theme) {
     assert.equal(await page.locator(".toast [role=alert]").count(),0);
     await shot([electron?"mac":platform,lang,theme,width,stage].join("-"));
   };
-  await open("new",windows?"windows":"blank",lang,width,theme);
+  const {complete}=require("../../../packages/protocol/testdata/host-v1/http.json");
+  await page.addInitScript(ready=>{
+    const fetch=window.fetch;
+    window.fetch=(url,opts)=>new URL(url,location.href).pathname!=="/notifications/stream" ? fetch(url,opts) :
+      Promise.resolve(new Response(new ReadableStream({start(stream){
+        stream.enqueue(new TextEncoder().encode("event: ready\ndata: "+JSON.stringify(ready)+"\n\n"));
+      }}),{headers:{"Content-Type":"text/event-stream"}}));
+  },require("../../../packages/protocol/testdata/host-v1/sse.json").events[0].data);
+  await open("a".repeat(32),windows?"windows":"blank",lang,width,theme,(node,state)=>{
+    const id=node.node_id;
+    Object.assign(node,complete.body.nodes[0],{node_id:id,name:node.name});
+    Object.assign(state,{cursor:complete.body.cursor,host_schema_version:1,bots:[{...complete.body.bots[0],host_node_id:id}],
+      onboarding:{...complete.body.onboarding,setup_host_node_id:id,configured_host_node_ids:[id],ready_host_node_ids:[id]}});
+    Object.assign(state.sessions[0],{id:state.onboarding.first_session_id,bot_id:state.onboarding.first_bot_id});
+  });
   assert.equal(await page.locator("html").getAttribute("data-theme"),theme);
   assert.deepEqual(await history(),[]);
   await page.locator(".rail:visible,.mobile-nav:visible").getByRole("button",{name:/^(设备|Devices)$/}).click();
@@ -68,7 +82,7 @@ async function audit({page,app,open,control,shot},platform,lang,width,theme) {
   await photo("mixed");
   assert.equal(await sys.locator(".granted").count(),1);
   assert.match(await sys.innerText(),/未检查|Not checked/);
-  assert.match(await sys.innerText(),/检查 · 失败|Failed/);
+  assert.match(await sys.innerText(),/失败|Failed/);
   await work.locator(".icon-button").press("Enter");
   const dialog=page.getByRole("dialog");
   const help=page.locator(".agent-help-popup");
@@ -79,14 +93,14 @@ async function audit({page,app,open,control,shot},platform,lang,width,theme) {
   await toggle.click();
   assert.equal(await sys.locator("li").count(),0);
   await toggle.click();
-  await sys.getByRole("button",{name:/刷新列表|Refresh list/}).click();
+  assert.doesNotMatch(await sys.innerText(),/刷新列表|Refresh list|上次检查|Last check/);
   await sys.getByRole("button",{name:/如何开启|How to allow/}).click();
   await dialog.getByText(/可能会询问|may ask/).waitFor();
-  assert.deepEqual(await history(),["list","list"]);
+  assert.deepEqual(await history(),["list"]);
   if(electron)await photo("guide");
   await dialog.getByRole("button",{name:/打开系统设置|Open System Settings/}).click();
   await page.evaluate(()=>window.dispatchEvent(new Event("focus")));
-  assert.deepEqual(await history(),["list","list","files_and_folders"]);
+  assert.deepEqual(await history(),["list","files_and_folders"]);
   await dialog.getByRole("button",{name:/重新检查|Check again/}).click();
   await sys.locator("li").nth(1).locator(".granted").waitFor();
   await sys.getByRole("button",{name:/请求访问|Request access/}).click();
@@ -107,7 +121,7 @@ async function audit({page,app,open,control,shot},platform,lang,width,theme) {
   await remove.click();
   await work.locator(".working-folder").nth(electron?1:0).waitFor({state:"hidden"});
   assert.equal(await work.locator(".working-folder").count(),electron?1:0);
-  assert.deepEqual(await history(),["list","list","files_and_folders","documents","downloads","volume:Archive"]);
+  assert.deepEqual(await history(),["list","files_and_folders","documents","downloads","volume:Archive"]);
   if(electron && lang==="zh"){
     await remove.click();
     await work.locator(".working-folder").waitFor({state:"hidden"});
@@ -119,7 +133,7 @@ async function audit({page,app,open,control,shot},platform,lang,width,theme) {
     const section=dialog.locator(".folder-permissions-setting");
     await section.locator("li").last().waitFor();
     await section.scrollIntoViewIfNeeded();
-    assert.deepEqual(await history(),["list","list","files_and_folders","documents","downloads","volume:Archive","list"]);
+    assert.deepEqual(await history(),["list","files_and_folders","documents","downloads","volume:Archive","list"]);
     await photo("settings");
   }
   assert.deepEqual(errors,[]);

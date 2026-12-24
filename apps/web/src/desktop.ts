@@ -79,6 +79,7 @@ export interface DesktopBridge {
   workingFoldersList?(user: string): Promise<string[]>;
   workingFoldersAdd?(user: string): Promise<string[]>;
   workingFoldersRemove?(user: string,path: string): Promise<string[]>;
+  onFolderPermissionsChanged?(listener: () => void): () => void;
   folderPermissionsList?(): Promise<FolderPermissionsResult>;
   folderPermissionCheck?(id: string): Promise<FolderPermissionsResult>;
   folderPermissionsAuthorizeAll?(): Promise<FolderPermissionsResult>;

@@ -16,6 +16,10 @@ import type { DesktopBridge } from "../desktop";
 const bridge = vi.hoisted(()=>({desktop:undefined as DesktopBridge | undefined}));
 vi.mock("../desktop",()=>({get desktop(){return bridge.desktop;}}));
 vi.mock("../api/mode", () => ({isPreviewMode:()=>false}));
+vi.mock("./NodeActions",async original=>({
+  ...await original<typeof import("./NodeActions")>(),
+  TerminalSession:()=> <output data-login/>,
+}));
 vi.mock("../api/hostMode", () => ({
   hostExtensions: (sync: HostSync) => ({sync,registered:{
     "node.detail": ({nodeId,deviceType}:{nodeId:string;deviceType:string}) => deviceType==="cloud" && nodeId==="host-3" ? <span>Test details</span> : null,
@@ -181,7 +185,8 @@ it("allows only confirmed physical capabilities and immediately closes the menu 
   expect(button("Check and update")!.disabled).toBe(false);
   act(()=>sync.event({type:"node.updated",resource_id:desk.node_id}));
   expect(document.querySelector("dialog")).toBeNull();
-  expect(byLabel("Manage agents")).toBeNull();
+  expect(byLabel("Manage agents")!.disabled).toBe(true);
+  expect(byLabel("More device actions")!.disabled).toBe(true);
   publish({...http.complete.body,nodes:[{...desk,owned:undefined}]});
   expect(byLabel("More device actions")).toBeNull();
   expect(document.querySelector(".working-folders")).toBeNull();
@@ -221,7 +226,50 @@ it("uses the local authenticated toolbox to complete setup without enabling agen
   expect(install).toHaveBeenCalledWith(desk.node_id,"codex","install");
   expect(mutate).not.toHaveBeenCalled();
   act(()=>sync.connection(false));
-  expect(button("Add folders")).toBeUndefined();
+  expect(button("Add folders")!.disabled).toBe(true);
+});
+
+it("updates ten download frames in place, even when every host revision changes",async()=>{
+  vi.spyOn(api.nodeSecrets!,"list").mockResolvedValue([secret]);
+  const login={engine:"codex",managed:true,status:"needs_login",found:true,runnable:false} as const;
+  bridge.desktop={isDesktop:true,runnerStatus:async()=>({node_id:desk.node_id,running:true})} as DesktopBridge;
+  const step=async(bytes:number)=>{
+    const row={engine:"claude",managed:true,status:"not_installed",found:false,runnable:false,
+      progress:{action:"install",bytes,total:20}} as const;
+    const props={supports_terminal:true,agent_probes:[row,login]};
+    publish({...http.complete.body,nodes:[{...desk,...props,host_revision:String(bytes)}]});
+    await renderDevice({...props,local:true,working_folders:["/demo"]});
+  };
+  await step(0);
+  await click("Sign in");
+  const dialog=document.querySelector("dialog")!;
+  const nodes=[".node-title-row",".managed-cli",".working-folders",".device-secret-row","dialog[open] [data-login]"].map(s=>document.querySelector(s)!);
+  expect(nodes.every(Boolean)).toBe(true);
+  for(let i=1;i<=10;i++){
+    const before=sync.deviceDisplay;
+    act(()=>sync.event({type:"node.updated",resource_id:desk.node_id}));
+    expect(sync.deviceDisplay).toBe(before);
+    expect(sync.confirmed).toBeUndefined();
+    expect(button("Cancel")!.disabled).toBe(true);
+    expect(deviceAvailability(sync.deviceDisplay?.nodes[0],"zh")).not.toContain("确认中");
+    expect(nodes.every(n=>n.isConnected)).toBe(true);
+    await step(i);
+    expect(nodes.every(n=>n.isConnected)).toBe(true);
+    expect(dialog.open).toBe(true);
+    expect(nodes[1].textContent).toContain(i*5+"%");
+  }
+  act(()=>sync.connection(false));
+  expect(sync.deviceDisplay).toBeUndefined();
+  expect(dialog.isConnected).toBe(false);
+  nodes.pop();
+  expect(nodes.every(n=>n.isConnected)).toBe(true);
+  expect(button("Cancel")!.disabled).toBe(true);
+  act(()=>sync.connection(true));
+  expect(sync.deviceDisplay).toBeUndefined();
+  await step(11);
+  expect(nodes.every(n=>n.isConnected)).toBe(true);
+  act(()=>sync.event({type:"node.deleted",resource_id:desk.node_id}));
+  expect(nodes.some(n=>n.isConnected)).toBe(false);
 });
 
 it("rejects an old scan after revocation and keeps partial capability grants independent",async()=>{
@@ -363,18 +411,20 @@ it("keeps managed secrets mounted across grant gaps but drops them on node.detai
   await renderDevice({node_id:node.node_id,device_type:"cloud",type:"cloud"});
   const row=document.querySelector(".device-secret-row");
   expect(row?.textContent).toContain(secret.name);
+  expect(document.querySelector(".device-secrets")?.textContent).not.toContain("never stored in the cloud");
   const details = [...document.querySelectorAll("span")].find(s=>s.textContent==="Test details")!;
   act(()=>sync.event({type:"node.updated",resource_id:"sibling"}));
+  expect(document.body.textContent).not.toContain("Checking…");
   expect(details.isConnected).toBe(true);
   send(true);
   expect(details.isConnected).toBe(true);
   act(()=>sync.connection(false));
   expect(document.querySelector(".device-secret-row")).toBe(row);
-  expect(byLabel("Add secret")?.disabled).toBe(true);
+  expect(byLabel("Add environment variable")?.disabled).toBe(true);
   act(()=>sync.connection(true));
   send(true);
   expect(list).toHaveBeenCalledOnce();
-  expect(byLabel("Add secret")?.disabled).toBe(false);
+  expect(byLabel("Add environment variable")?.disabled).toBe(false);
   send(false);
   expect(document.querySelector(".device-secrets")).toBeNull();
 });
@@ -388,12 +438,12 @@ it("prevents silent overwrite after another client adds the variable during edit
   client.put=async (...args)=>{conditional=args[5]===true;throw new SecretError("duplicate");};
   publish(http.complete.body);
   await renderDevice({});
-  await act(async()=>byLabel("Add secret")!.click());
+  await act(async()=>byLabel("Add environment variable")!.click());
   await enter(document.querySelector<HTMLInputElement>('[placeholder="MY_API_KEY"]')!,secret.name);
   await enter(editorValue(),"invalid-"+crypto.randomUUID());
   try { await click("Confirm addition"); } finally { client.put=original; }
   expect(conditional).toBe(true);
-  expect(document.querySelector(".device-secret-dialog [role=alert]")?.textContent).toContain("secret name already exists");
+  expect(document.querySelector(".device-secret-dialog [role=alert]")?.textContent).toContain("variable name already exists");
   expect(!!editorValue()?.value).toBe(true);
 });
 
@@ -470,6 +520,6 @@ it("drops a late write when the selected computer changes",async()=>{
     expect(signal?.aborted).toBe(true);
     await act(async()=>release(secret));
     expect(document.querySelector(".device-secret-row, .device-secret-dialog")).toBeNull();
-    expect(document.querySelector(".device-secrets")?.textContent).toContain("No secrets yet");
+    expect(document.querySelector(".device-secrets")?.textContent).toContain("No environment variables yet");
   } finally { api.nodeSecrets=previous; }
 });

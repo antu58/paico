@@ -178,9 +178,9 @@ it("692 only lists on the local Mac and never infers child folder access",async(
  await draw({...mac,local:true});
  expect([...host.querySelectorAll(".agent-help")].map(b=>b.getAttribute("aria-label"))).toEqual(["工作文件夹使用说明","智能体使用说明","第三方工具使用说明"]);
  expect(list).toHaveBeenCalledOnce();
- expect(host.querySelector(".working-folders + .folder-permissions-setting")?.textContent).toContain("访问被拒绝");
+ expect(host.querySelector(".working-folders + .folder-permissions-setting")?.textContent).toContain("未授权");
  expect(host.querySelector(".working-folder")?.textContent).toContain("/Demo/Documents/Design");
- expect(host.querySelector(".working-folder")?.textContent).not.toMatch(/拒绝|可访问/);
+ expect(host.querySelector(".working-folder")?.textContent).not.toMatch(/授权/);
  expect(check).not.toHaveBeenCalled();
 });
 

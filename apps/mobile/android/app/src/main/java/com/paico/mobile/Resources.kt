@@ -574,7 +574,8 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
             NodeDetailAction.Delete -> removeNode = target
         }
     }
-    val host = client?.sync?.current?.nodes?.get(node?.node_id)
+    val host = client?.sync?.deviceDisplay?.nodes?.get(node?.node_id)
+    val authorized = client == null || client.sync.current != null
     val canConfigure = client == null || host?.online == true && host.capabilities.configureAgents
     val canManageCli = client == null || canConfigure && host?.capabilities?.manageCli == true
     LaunchedEffect(node?.node_id, node?.created_at, host?.owned, host?.online, host?.capabilities) {
@@ -765,7 +766,7 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
                                         NodeAgentCard(
                                             agent, agent.name.ifBlank { externalAgents.firstOrNull { it.first == agent.engine }?.second ?: agent.engine },
                                             effective.ifBlank { "—" }, thinking,
-                                            badges, model.display.english(), true
+                                            badges, model.display.english(), authorized
                                         ) { close ->
                                             n.agent_probes.firstOrNull { it.engine == agent.engine && it.version.isNotBlank() }
                                                 ?.let { VersionLabel(agent.name.ifBlank { agent.engine }, it.version) }
@@ -858,7 +859,7 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
                                     LinearSwitch(
                                         checked = enabled,
                                         onCheckedChange = { value -> submit { model.toggleAgent(n, engine, value) } },
-                                        enabled = n.canSetExternalAgent(engine, !enabled) && !model.busy && submitted == null,
+                                        enabled = authorized && n.canSetExternalAgent(engine, !enabled) && !model.busy && submitted == null,
                                         modifier = Modifier.testTag("agent-switch-$engine").semantics { contentDescription = label }
                                     )
                                 }
@@ -868,7 +869,7 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
                     },
                     dismissButton = {
                         if (client == null || host?.capabilities?.probeAgents == true) LinearTextButton(onClick = { submit(scan = true) { model.probeAgents(n) } },
-                            enabled = n.online && !model.busy && submitted == null) {
+                            enabled = authorized && n.online && !model.busy && submitted == null) {
                             Text(if (scanning) model.t("扫描中…", "Scanning…") else model.t("重新扫描", "Rescan"))
                         }
                     },
@@ -878,15 +879,15 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
                 )
             }
             if (n.isCloud) return@let
-            if (canConfigure) agentEditor?.let { a -> NodeAgentEditor(model, n, a) { agentEditor = null } }
-            if (updateOpen && (client == null || host?.selfUpdate == true)) ClientUpdateSheet(model, n) { updateOpen = false }
-            if (canManageCli) resetCardsAgent?.let { a ->
+            if (authorized && canConfigure) agentEditor?.let { a -> NodeAgentEditor(model, n, a) { agentEditor = null } }
+            if (authorized && updateOpen && (client == null || host?.selfUpdate == true)) ClientUpdateSheet(model, n) { updateOpen = false }
+            if (authorized && canManageCli) resetCardsAgent?.let { a ->
                 val currentAgent = n.agents.firstOrNull { it.id == a.id && it.auth_status == a.auth_status }
                 if (currentAgent == null || !n.canViewCards(currentAgent)) {
                     LaunchedEffect(a) { resetCardsAgent = null }
                 } else CodexResetCardsSheet(model, n, currentAgent) { resetCardsAgent = null }
             }
-            if (canConfigure) removeAgent?.let { a ->
+            if (authorized && canConfigure) removeAgent?.let { a ->
                 Confirm(model, model.t("删除智能体？", "Delete agent?"), a.name, { removeAgent = null }, { model.removeAgent(n, a) })
             }
         }

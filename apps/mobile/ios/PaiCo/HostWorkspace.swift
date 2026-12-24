@@ -389,7 +389,9 @@ struct HostPage: Decodable {
         return current?.bots[scope.botID]?.memorySummary
     }
     var checking = false
-    var current: HostSnapshot? { connection != nil && !forceDomains ? baseline : nil }
+    private var refreshingNodes = false
+    var deviceDisplay: HostSnapshot? { connection != nil && !forceDomains ? baseline : nil }
+    var current: HostSnapshot? { refreshingNodes ? nil : deviceDisplay }
 
     private func clearProjection() {
         submission = nil
@@ -519,8 +521,11 @@ struct HostPage: Decodable {
             case "node.deleted":
                 if baseline?.nodes[event.resource_id] != nil { clearProjection() }
                 else if event.resource_id == acquisition?.target { cancelAcquisition() }
-            case "node.registered", "node.updated", "node.agent.updated",
-                 "bot.updated", "bot.deleted", "profile.updated":
+            case "node.registered", "node.updated", "node.agent.updated":
+                generation = UUID()
+                refreshingNodes = true
+                return true
+            case "bot.updated", "bot.deleted", "profile.updated":
                 break
             case "canvas.updated", "session.updated", "message.created", "task.updated", "worker.updated", "question.updated",
                  "notice.ready", "notice.closed", "notification.created", "notification.updated", "toast",
@@ -553,7 +558,7 @@ struct HostPage: Decodable {
             pending = false
             let ticket = generation
             let since = cursor
-            let force = forceDomains || forceNodes
+            let force = forceDomains || refreshingNodes || forceNodes
             readingProjection = force || since == nil
             let path: String
             if let since {
@@ -597,6 +602,7 @@ struct HostPage: Decodable {
                     try validate(data, page, false)
                 }
                 cursor = page.cursor
+                refreshingNodes = false
                 forceDomains = false
                 reconcileGuide(page.showGuide)
                 readFailed = false

@@ -26,7 +26,7 @@ import { SessionSource } from "./CollaborationCard";
 import { ManagedNodeActions } from "./NodeView";
 import type { Mutate } from "./BotView";
 import { DeviceIcon } from "./NodeActions";
-import { EmptyDevices, deviceAvailability, hostDeviceName, useHostDevices } from "./HostDevices";
+import { EmptyDevices, deviceAvailability, hostDeviceName, useDeviceDisplay } from "./HostDevices";
 
 export type Page =
   | "bots"
@@ -122,7 +122,7 @@ export function WorkspaceSidebar({
   retryRunner?:()=>void;
   retryingRunner?:boolean;
 }) {
-  const devices = useHostDevices(page === "nodes");
+  const devices = useDeviceDisplay(page === "nodes");
   const skills = state.skills.filter(s=>s.builtin!==true);
   const renderBot = (b: Bot) => {
     const ownSidebarSessions = sidebar.filter(s => s.bot_id === b.bot_id);

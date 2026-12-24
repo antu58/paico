@@ -37,6 +37,15 @@ async function check(window) {
   assert.deepEqual(initial.entries.map(row => row.status), ["unchecked", "unchecked", "unchecked"]);
   assert.equal((await call("folderPermissionCheck", "desktop")).entries[0].status, "granted");
   assert.deepEqual(probed, ["/fixture/Desktop"]);
+  await window.webContents.executeJavaScript(`
+    window.changes = 0;
+    window.unsubscribe = window.skiffDesktop.onFolderPermissionsChanged(() => window.changes++);
+    void 0;
+  `);
+  window.emit("focus");
+  await new Promise(resolve => setTimeout(resolve, 450));
+  assert.equal(await window.webContents.executeJavaScript("window.unsubscribe(); window.changes"), 1);
+  assert.deepEqual(probed, ["/fixture/Desktop"]);
   await assert.rejects(call("folderPermissionsAuthorizeAll"), /one location/);
   assert.deepEqual((await call("folderPermissionsList")).entries.map(row => row.status), ["granted", "unchecked", "unchecked"]);
   assert.deepEqual(probed, ["/fixture/Desktop"]);

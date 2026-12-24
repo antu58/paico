@@ -1,0 +1,74 @@
+import { ArrowUpRight, Copy } from "lucide-react";
+import { useEffect, useState, type ReactNode } from "react";
+import type { Terminal } from "@xterm/xterm";
+import type { Lang } from "../preferences";
+import { useCopyText } from "./useCopyText";
+import "./device-tools.css";
+
+export type Challenge = { url: string; code?: string };
+
+// Read logical lines after xterm has decoded partial UTF-8, ANSI and soft wraps.
+// Never turn arbitrary terminal output into a clickable URL.
+export function loginChallenge(engine: string, buffer: Terminal["buffer"]["active"]): Challenge | undefined {
+  const end = buffer.baseY + buffer.cursorY;
+  let text = "";
+  for (let i = Math.max(0,end-32); i<=end; i++) {
+    const line = buffer.getLine(i);
+    if (line) text += (line.isWrapped ? "" : "\n") + line.translateToString(true);
+  }
+  const device = engine === "codex" ? "https://auth.openai.com/codex/device" : "https://github.com/login/device";
+  const lines = text.trim().split(/\r?\n/);
+  for (const line of lines.reverse()) {
+    const raw = line.match(/(?:^|\s)(https:\/\/[^\s<>"']+)/)?.[1];
+    if (!raw || !URL.canParse(raw)) continue;
+    if (raw === device) {
+      const code = text.match(/(?:^|[\s:])([A-Z0-9]{4}-[A-Z0-9]{4,5})(?=\s|$)/m)?.[1];
+      if (code) return {url:device,code};
+    }
+    if (engine === "codex") continue;
+    const url = new URL(raw);
+    if (url.username || url.password || url.port || url.protocol !== "https:") continue;
+    const route = url.hostname + url.pathname;
+    if (/^(?:(?:claude\.ai|console\.anthropic\.com|platform\.claude\.com)\/oauth\/authorize|accounts\.google\.com\/o\/oauth2\/(?:v2\/)?auth|auth\.openai\.com\/oauth\/authorize|github\.com\/login\/oauth\/authorize)$/.test(route)
+      && url.searchParams.has("client_id") && url.searchParams.has("redirect_uri")) return {url:raw};
+    if (/^(?:chat\.qwen\.ai|www\.kimi\.com|kimi\.com)\/(?:authorize|device)$/.test(route)) {
+      const code = url.searchParams.get("user_code") || text.match(/\b[A-Z0-9]{4}-[A-Z0-9]{4,5}\b/)?.[0];
+      if (code && /^[A-Z0-9-]{6,12}$/.test(code)) return {url:raw,code};
+    }
+  }
+}
+
+export function ManagedLogin({challenge,ended,lang,children}:{
+  challenge?:Challenge; ended:boolean; lang:Lang; children:ReactNode;
+}) {
+  const copy=useCopyText(lang,true);
+  const [fallback,setFallback]=useState(false);
+  const [manual,setManual]=useState(false);
+  const t=(zh:string,en:string)=>lang==="zh"?zh:en;
+  useEffect(()=>{
+    const id=setTimeout(()=>setFallback(true),4000);
+    return ()=>clearTimeout(id);
+  },[]);
+  const code=challenge?.code;
+  return <div className="device-tool-login">
+    {ended ? <p role="status">{t("登录会话已结束，请查看智能体状态。","Sign-in session ended. Check the agent status.")}</p> : <>
+      {challenge && <>
+        {code && <>
+          <p>{t("复制一次性验证码，在授权页输入后返回。","Copy the one-time code, enter it on the authorization page, then return here.")}</p>
+          <div className="device-tool-code"><code>{code}</code>
+            <button type="button" className="secondary ghost" onClick={()=>void copy(code)}><Copy size={14}/>{t("复制验证码","Copy code")}</button>
+          </div>
+        </>}
+        <a className="primary device-auth-link" target="_blank" rel="noopener noreferrer" href={challenge.url}>
+          {t("打开授权页","Open authorization page")}<ArrowUpRight size={15}/>
+        </a>
+      </>}
+      <p role="status" className="device-auth-status"><span className="device-auth-spinner"/>
+        {challenge?t("等待授权…","Waiting for authorization…"):t("正在获取登录信息…","Getting sign-in details…")}</p>
+      {fallback && (!code || manual) && <button type="button" className="secondary" onClick={()=>setManual(!manual)}>
+        {manual?t("收起交互登录","Hide interactive sign-in"):t("继续交互登录","Continue interactive sign-in")}
+      </button>}
+    </>}
+    <div hidden={!manual || ended}>{children}</div>
+  </div>;
+}

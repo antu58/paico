@@ -149,6 +149,21 @@ class HostSyncTest {
         assertNull(sync.secretLease(node))
     }
 
+    @Test fun nodeProgressKeepsDisplayWithoutReusingGrants() {
+        apply(snapshot(revision = "0"))
+        repeat(10) { step ->
+            sync.event(WorkspaceEvent("$step", "node.updated", "desk", json()))
+            assertEquals("$step", sync.deviceDisplay?.nodes?.get("desk")?.revision)
+            assertNull(lease())
+            val ticket = sync.begin()!!
+            assertTrue(ticket.force)
+            assertEquals(HostResult.Applied, sync.finish(ticket, snapshot(revision = "${step + 1}")))
+            assertEquals("${step + 1}", sync.deviceDisplay?.nodes?.get("desk")?.revision)
+        }
+        sync.connectionReady(false)
+        assertNull(sync.deviceDisplay)
+    }
+
     @Test fun stableDisplayDuringReconnect() {
         val registry = HostExtensions(mapOf(HostSlot.Account to {}, HostSlot.NodeListBanner to {}))
         fun page(online: Boolean) = snapshot(type = "cloud", online = online).apply {

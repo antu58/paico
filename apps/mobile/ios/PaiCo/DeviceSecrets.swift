@@ -51,6 +51,8 @@ struct DeviceSecret: Decodable, Equatable {
         preview = state.preview
     }
 
+    var isCloud: Bool { node.isCloud }
+
     var access: Access {
         guard state.signedIn, !state.pushSigningOut, user != nil, user == state.deviceWorkspace.account?.user_id,
               preview == state.preview, let current = state.deviceWorkspace.nodes.first(where: { $0.id == node.id }),
@@ -172,19 +174,23 @@ struct DeviceSecretsContent: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            SkiffSectionHeader(p.text("密钥（环境变量）", "Secrets (environment variables)")) {
+            SkiffSectionHeader(p.text("环境变量", "Environment Variables")) {
                 if model.rows != nil {
                     if model.task != nil { ProgressView().controlSize(.small) }
                     else {
                         Button { model.edit = .init(row: nil) } label: {
                             Image(systemName: "plus").frame(width: 44, height: 44).contentShape(Rectangle())
                         }
-                        .accessibilityLabel(p.text("添加密钥", "Add secret"))
+                        .accessibilityLabel(p.text("添加环境变量", "Add environment variable"))
                         .accessibilityIdentifier("node-secret-add")
                         .disabled(!model.enabled)
                     }
                 }
             }
+            Text(model.isCloud
+                ? p.text("可添加 API Key、令牌等。值在这台设备上加密保存，执行任务时安全注入。", "Add API keys or tokens. Values are encrypted on this device and injected securely when tasks run.")
+                : p.text("可添加 API Key、令牌等。值仅在这台设备上加密保存，执行任务时安全注入，不在云端存储。", "Add API keys or tokens. Values are encrypted on this device, injected securely when tasks run, and never stored in the cloud."))
+                .font(.footnote).foregroundStyle(SkiffTheme.muted)
             SkiffGroupedCard {
                 content.font(.subheadline).foregroundStyle(SkiffTheme.muted)
                     .frame(maxWidth: .infinity, alignment: .leading).padding(14)
@@ -200,16 +206,16 @@ struct DeviceSecretsContent: View {
 
     @ViewBuilder private var content: some View {
         if model.access == .denied || model.failure == .denied {
-            Text(p.text("无权管理本机密钥", "You don’t have permission to manage secrets on this device."))
+            Text(p.text("无权管理本机环境变量", "You don’t have permission to manage environment variables on this device."))
         } else if model.access == .offline || model.failure == .offline {
-            Text(p.text("设备离线，暂无法查看或修改本机密钥", "Device offline. You can’t view or change secrets on this device right now."))
+            Text(p.text("设备离线，暂无法查看或修改本机环境变量", "Device offline. You can’t view or change environment variables on this device right now."))
         } else if let rows = model.rows {
             VStack(alignment: .leading, spacing: 10) {
                 if model.failure == .write {
                     Text(p.text("未能确认操作结果，请重新打开设备详情核对。", "Couldn’t confirm the change. Reopen device details to check."))
                         .foregroundStyle(ProfileStyle.danger)
                 }
-                if rows.isEmpty { Text(p.text("暂无密钥", "No secrets yet")) }
+                if rows.isEmpty { Text(p.text("暂无环境变量", "No environment variables yet")) }
                 ForEach(rows, id: \.name) { row in
                     if row.name != rows.first?.name { SkiffHairlineDivider() }
                     Button { model.edit = .init(row: row) } label: {
@@ -234,7 +240,7 @@ struct DeviceSecretsContent: View {
                 }
             }
         } else if model.failure == .load {
-            Text(p.text("无法加载本机密钥", "Couldn’t load secrets on this device."))
+            Text(p.text("无法加载本机环境变量", "Couldn’t load environment variables on this device."))
         } else {
             ProgressView(p.text("加载中…", "Loading…"))
         }
@@ -257,7 +263,7 @@ private struct DeviceSecretEditor: View {
     private var valid: Bool { DeviceSecret.validName(name) && !duplicate && value.contains { !$0.isWhitespace } }
 
     var body: some View {
-        let title = target.row == nil ? p.text("添加密钥", "Add secret") : p.text("更新密钥", "Update secret")
+        let title = target.row == nil ? p.text("添加环境变量", "Add environment variable") : p.text("更新环境变量", "Update environment variable")
         Form {
             Section {
                 Text(verbatim: computer).font(.headline)
@@ -269,13 +275,13 @@ private struct DeviceSecretEditor: View {
                         .accessibilityIdentifier("node-secret-name")
                         .onChange(of: name) { _, _ in model.clearDuplicate() }
                     if duplicate {
-                        Text(p.text("该密钥名已存在", "This secret name already exists.")).foregroundStyle(ProfileStyle.danger)
+                        Text(p.text("该变量名已存在", "This variable name already exists.")).foregroundStyle(ProfileStyle.danger)
                     } else if !name.isEmpty && !DeviceSecret.validName(name) {
                         Text(p.text("仅限大写字母、数字和下划线，首字符不能是数字。", "Use uppercase letters, digits and underscores. Don’t start with a digit."))
                             .foregroundStyle(ProfileStyle.danger)
                     }
                 }
-                SecureField(p.text("密钥值", "Secret value"), text: $value)
+                SecureField(p.text("变量值", "Variable value"), text: $value)
                     .textContentType(.init(rawValue: "")).privacySensitive()
                     .foregroundStyle(value.isEmpty ? SkiffTheme.ink : Color.clear)
                     .overlay(alignment: .leading) {
@@ -287,7 +293,7 @@ private struct DeviceSecretEditor: View {
                 TextField(p.text("说明（可选）", "Description (optional)"), text: $info, axis: .vertical)
             }.listRowBackground(ProfileStyle.card)
             if target.row != nil {
-                Button(p.text("删除密钥", "Delete secret"), role: .destructive) { deleting = true; confirming = true }
+                Button(p.text("删除环境变量", "Delete environment variable"), role: .destructive) { deleting = true; confirming = true }
                     .listRowBackground(ProfileStyle.card)
             }
         }
@@ -308,7 +314,7 @@ private struct DeviceSecretEditor: View {
         .onDisappear { value = "" }
         .onChange(of: phase) { _, phase in if phase != .active { value = ""; confirming = false } }
         .onChange(of: model.access) { _, access in if access != .live { confirming = false } }
-        .alert(deleting ? p.text("删除密钥？", "Delete secret?") : title, isPresented: $confirming) {
+        .alert(deleting ? p.text("删除环境变量？", "Delete environment variable?") : title, isPresented: $confirming) {
             Button(p.text("取消", "Cancel"), role: .cancel) {}
             Button(deleting ? p.text("删除", "Delete") : p.text("保存", "Save"), role: deleting ? .destructive : nil) {
                 model.submit(target, name: name, value: value, description: info, delete: deleting)

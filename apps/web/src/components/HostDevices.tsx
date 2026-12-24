@@ -12,9 +12,14 @@ import { Section } from "./ui";
 export type Device = HostSnapshot["nodes"][number];
 const idle = () => () => {};
 
-export function useHostDevices(enabled = true) {
-  const sync = enabled ? api.hosts : undefined;
+export function useHostDevices() {
+  const sync = api.hosts;
   return useSyncExternalStore(sync?.observe ?? idle, () => sync?.confirmed, () => undefined);
+}
+
+export function useDeviceDisplay(enabled = true) {
+  const sync = enabled ? api.hosts : undefined;
+  return useSyncExternalStore(sync?.observe ?? idle, () => sync?.deviceDisplay, () => undefined);
 }
 
 export function useHostBaseline() {
