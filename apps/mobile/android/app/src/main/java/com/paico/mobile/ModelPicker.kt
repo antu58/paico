@@ -15,6 +15,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.style.TextOverflow
@@ -28,6 +29,30 @@ internal data class ModelSelection(
     val provider: String, val model: String, val thinking: String? = null, val speed: String? = null, val engine: String? = null
 ) {
     val source get() = provider to engine
+    // Match the effective ID. Agy and Copilot can serve several model families.
+    val brand: Int? get() {
+        val id = model.lowercase()
+        val parts = if (provider == "openrouter") id.split('/') else listOf(provider, id)
+        if (parts.size != 2) return null
+        val (source, name) = parts
+        val multi = provider in listOf("github-copilot", "copilot", "cursor", "opencode") ||
+            (provider == "google" && (engine == null || engine == "agy"))
+        fun matches(pattern: String, vararg sources: String) =
+            (multi || source in sources) && Regex(pattern + "(?:[.:-][a-z0-9._:-]+)?").matches(name)
+        return when {
+            source == "anthropic" && name in listOf("opus", "sonnet", "haiku") -> R.drawable.ic_claude
+            matches("(?:gpt-(?:[0-9]+o?|oss)|o[134])", "openai", "openai-codex") -> R.drawable.ic_openai
+            matches("claude-(?:[0-9]+|opus|sonnet|haiku|fable)", "anthropic") -> R.drawable.ic_claude
+            matches("gemini-(?:[0-9]+|pro|flash)", "google") -> R.drawable.ic_gemini
+            matches("deepseek-(?:chat|reasoner|coder|[vr][0-9]+)", "deepseek") -> R.drawable.ic_deepseek
+            matches("qwen(?:[0-9]+|-(?:coder|plus|max|turbo))", "alibaba", "qwen") -> R.drawable.ic_qwen
+            matches("kimi-(?:k[0-9]+|for-coding)", "moonshot", "moonshotai", "kimi-coding") -> R.drawable.ic_kimi
+            matches("grok-(?:[0-9]+|code)", "xai", "x-ai") -> R.drawable.ic_grok
+            matches("minimax-m[0-9]+", "minimax") -> R.drawable.ic_minimax
+            else -> null
+        }
+    }
+
     fun showsFastIcon(speeds: List<String>?) = speed == "fast" && speeds?.contains("fast") != false
     fun wire() = json("provider" to provider, "model" to model).apply {
         engine?.let { addProperty("engine", it) }
@@ -88,7 +113,10 @@ internal fun RowScope.ModelValue(value: ModelSelection?, item: ModelOption?, en:
             Text(summary, color = muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
             return@Row
         }
-        Canvas(Modifier.size(16.dp)) {
+        val brand = remember(value) { value.brand }
+        if (brand != null) {
+            Icon(painterResource(brand), null, Modifier.size(16.dp), tint = muted)
+        } else Canvas(Modifier.size(16.dp)) {
             scale(size.width / 24f, pivot = Offset.Zero) {
                 drawPath(Path().apply {
                     moveTo(12f, 2f); lineTo(21f, 7f); lineTo(21f, 17f); lineTo(12f, 22f)

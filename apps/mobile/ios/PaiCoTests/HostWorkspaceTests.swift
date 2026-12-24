@@ -1254,6 +1254,29 @@ extension HostWorkspaceTests {
         return MockProtocol.json(page)
     }
 
+    func testModelBrand() {
+        XCTAssertEqual(ModelSelection(provider: "google", model: "gpt-5.4", engine: "agy").brand, "chatgpt")
+        XCTAssertEqual(ModelSelection(provider: "openai", model: "gpt-6.3-astra", engine: "codex").brand, "chatgpt")
+        XCTAssertEqual(ModelSelection(provider: "openai-codex", model: "gpt-5.6-luna").brand, "chatgpt")
+        XCTAssertEqual(ModelSelection(provider: "github-copilot", model: "gpt-4o", engine: "pi-agent").brand, "chatgpt")
+        XCTAssertEqual(ModelSelection(provider: "google", model: "claude-opus-5-5", engine: "agy").brand, "claude")
+        XCTAssertEqual(ModelSelection(provider: "anthropic", model: "sonnet", engine: "claude").brand, "claude")
+        XCTAssertEqual(ModelSelection(provider: "openrouter", model: "anthropic/claude-fable-5").brand, "claude")
+        XCTAssertEqual(ModelSelection(provider: "google", model: "gemini-4-neon", engine: "agy").brand, "gemini")
+        XCTAssertEqual(ModelSelection(provider: "google", model: "gemini-3-pro").brand, "gemini")
+        XCTAssertEqual(ModelSelection(provider: "alibaba", model: "qwen3-coder", engine: "qwen").brand, "qwen")
+        XCTAssertEqual(ModelSelection(provider: "moonshot", model: "kimi-k2.5", engine: "kimi").brand, "kimi")
+        XCTAssertEqual(ModelSelection(provider: "deepseek", model: "deepseek-chat", engine: "opencode").brand, "deepseek")
+        XCTAssertEqual(ModelSelection(provider: "xai", model: "grok-4").brand, "grok")
+        XCTAssertEqual(ModelSelection(provider: "minimax", model: "MiniMax-M2.5").brand, "minimax")
+        XCTAssertEqual(ModelSelection(provider: "openai", model: "local-gpt-4o", engine: "codex").brand, nil)
+        XCTAssertEqual(ModelSelection(provider: "openai", model: "gpt-custom", engine: "codex").brand, nil)
+        XCTAssertEqual(ModelSelection(provider: "openai-compatible", model: "gpt-4o", engine: "pi-agent").brand, nil)
+        XCTAssertEqual(ModelSelection(provider: "custom", model: "gpt-6.3-astra", engine: "codex").brand, nil)
+        XCTAssertEqual(ModelSelection(provider: "openrouter", model: "custom/gpt-4o").brand, nil)
+        XCTAssertEqual(ModelSelection(provider: "google", model: "auto", engine: "agy").brand, nil)
+    }
+
     func testFastIcon() {
         var value = ModelSelection(provider: "openai", model: "m", speed: "fast")
         XCTAssertTrue(value.showsFastIcon(in: nil))

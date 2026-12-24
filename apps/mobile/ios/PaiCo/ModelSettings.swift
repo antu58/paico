@@ -4,6 +4,29 @@ struct ModelSelection: Codable, Hashable {
     let provider, model: String
     var thinking, speed, engine: String?
 
+    // Match the effective ID. Agy and Copilot can serve several model families.
+    var brand: String? {
+        let id = model.lowercased()
+        let parts = provider == "openrouter" ? id.components(separatedBy: "/") : [provider, id]
+        guard parts.count == 2 else { return nil }
+        let source = parts[0], name = parts[1]
+        let multi = ["github-copilot", "copilot", "cursor", "opencode"].contains(provider) ||
+            (provider == "google" && (engine == nil || engine == "agy"))
+        func matches(_ pattern: String, _ sources: String...) -> Bool {
+            (multi || sources.contains(source)) && name.range(of: "^\(pattern)(?:[.:-][a-z0-9._:-]+)?$", options: .regularExpression) != nil
+        }
+        if source == "anthropic" && ["opus", "sonnet", "haiku"].contains(name) { return "claude" }
+        if matches("(?:gpt-(?:[0-9]+o?|oss)|o[134])", "openai", "openai-codex") { return "chatgpt" }
+        if matches("claude-(?:[0-9]+|opus|sonnet|haiku|fable)", "anthropic") { return "claude" }
+        if matches("gemini-(?:[0-9]+|pro|flash)", "google") { return "gemini" }
+        if matches("deepseek-(?:chat|reasoner|coder|[vr][0-9]+)", "deepseek") { return "deepseek" }
+        if matches("qwen(?:[0-9]+|-(?:coder|plus|max|turbo))", "alibaba", "qwen") { return "qwen" }
+        if matches("kimi-(?:k[0-9]+|for-coding)", "moonshot", "moonshotai", "kimi-coding") { return "kimi" }
+        if matches("grok-(?:[0-9]+|code)", "xai", "x-ai") { return "grok" }
+        if matches("minimax-m[0-9]+", "minimax") { return "minimax" }
+        return nil
+    }
+
     func showsFastIcon(in speeds: [String]?) -> Bool {
         speed == "fast" && speeds?.contains("fast") != false
     }
@@ -231,7 +254,13 @@ struct CompactModelValue: View {
     var body: some View {
         if let value {
             HStack(spacing: 5) {
-                Image(systemName: "cube").font(.subheadline).padding(.trailing, 3)
+                Group {
+                    if let brand = value.brand {
+                        Image("Model-\(brand)").resizable().frame(width: 16, height: 16)
+                    } else {
+                        Image(systemName: "cube").font(.subheadline)
+                    }
+                }.padding(.trailing, 3).fixedSize()
                 Text(option?.name ?? value.model).foregroundStyle(SkiffTheme.ink).layoutPriority(-1)
                 if let level = value.thinking { Text(levelLabel(level, p)).fixedSize() }
                 if value.showsFastIcon(in: option?.speed_levels) {

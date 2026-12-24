@@ -1,5 +1,12 @@
 [data-mark="chatgpt"] { --service-icon:url("./service-marks/chatgpt.svg"); }
 [data-mark="github"] { --service-icon:url("./service-marks/github.svg"); }
+[data-mark="claude"] { --service-icon:url("./service-marks/claude.svg"); }
+[data-mark="gemini"] { --service-icon:url("./service-marks/gemini.svg"); }
+[data-mark="deepseek"] { --service-icon:url("./service-marks/deepseek.svg"); }
+[data-mark="qwen"] { --service-icon:url("./service-marks/qwen.svg"); }
+[data-mark="kimi"] { --service-icon:url("./service-marks/kimi.svg"); }
+[data-mark="grok"] { --service-icon:url("./service-marks/grok.svg"); }
+[data-mark="minimax"] { --service-icon:url("./service-marks/minimax.svg"); }
 .service-mark {
   content:""; display:inline-block; width:20px; height:20px; flex:none;
   mask:var(--service-icon) center/contain no-repeat; background:var(--text);

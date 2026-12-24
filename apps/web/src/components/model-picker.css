@@ -11,7 +11,8 @@
   .host-profile .model-row, .host-profile .host-origin { min-height:44px; }
 }
 .model-value { display:flex; align-items:center; gap:5px; min-width:0; color:var(--muted); }
-.model-value > svg:first-child { margin-inline-end:3px; }
+.model-value .service-mark { width:15px; height:15px; background:currentColor; }
+.model-value > :first-child { margin-inline-end:3px; }
 .model-value .model-name { overflow:hidden; text-overflow:ellipsis; color:var(--text); }
 .model-fast { color:#e9a51a; }
 .model-fields { margin:0; }

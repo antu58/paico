@@ -22,6 +22,29 @@ class ModelPickerTest {
         assertEquals(choice, page.hostSnapshot(null, true, false).bots.values.single().effectiveChatModel?.value)
     }
 
+    @Test fun modelBrand() {
+        assertEquals(R.drawable.ic_openai, ModelSelection("google", "gpt-5.4", engine = "agy").brand)
+        assertEquals(R.drawable.ic_openai, ModelSelection("openai", "gpt-6.3-astra", engine = "codex").brand)
+        assertEquals(R.drawable.ic_openai, ModelSelection("openai-codex", "gpt-5.6-luna").brand)
+        assertEquals(R.drawable.ic_openai, ModelSelection("github-copilot", "gpt-4o", engine = "pi-agent").brand)
+        assertEquals(R.drawable.ic_claude, ModelSelection("google", "claude-opus-5-5", engine = "agy").brand)
+        assertEquals(R.drawable.ic_claude, ModelSelection("anthropic", "sonnet", engine = "claude").brand)
+        assertEquals(R.drawable.ic_claude, ModelSelection("openrouter", "anthropic/claude-fable-5").brand)
+        assertEquals(R.drawable.ic_gemini, ModelSelection("google", "gemini-4-neon", engine = "agy").brand)
+        assertEquals(R.drawable.ic_gemini, ModelSelection("google", "gemini-3-pro").brand)
+        assertEquals(R.drawable.ic_qwen, ModelSelection("alibaba", "qwen3-coder", engine = "qwen").brand)
+        assertEquals(R.drawable.ic_kimi, ModelSelection("moonshot", "kimi-k2.5", engine = "kimi").brand)
+        assertEquals(R.drawable.ic_deepseek, ModelSelection("deepseek", "deepseek-chat", engine = "opencode").brand)
+        assertEquals(R.drawable.ic_grok, ModelSelection("xai", "grok-4").brand)
+        assertEquals(R.drawable.ic_minimax, ModelSelection("minimax", "MiniMax-M2.5").brand)
+        assertEquals(null, ModelSelection("openai", "local-gpt-4o", engine = "codex").brand)
+        assertEquals(null, ModelSelection("openai", "gpt-custom", engine = "codex").brand)
+        assertEquals(null, ModelSelection("openai-compatible", "gpt-4o", engine = "pi-agent").brand)
+        assertEquals(null, ModelSelection("custom", "gpt-6.3-astra", engine = "codex").brand)
+        assertEquals(null, ModelSelection("openrouter", "custom/gpt-4o").brand)
+        assertEquals(null, ModelSelection("google", "auto", engine = "agy").brand)
+    }
+
     @Test fun fastIcon() {
         assertTrue(choice.showsFastIcon(null))
         assertTrue(choice.showsFastIcon(listOf("priority", "fast")))

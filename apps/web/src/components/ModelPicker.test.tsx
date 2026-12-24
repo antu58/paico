@@ -40,6 +40,53 @@ function pick(i:number,index:number) {
   act(()=>{field.selectedIndex=index;field.dispatchEvent(new Event("change",{bubbles:true}));});
 }
 
+it.each([
+  ["openai", "codex", "gpt-6.3-astra", "chatgpt"],
+  ["openai-codex", undefined, "gpt-5.6-luna", "chatgpt"],
+  ["github-copilot", "pi-agent", "gpt-4o", "chatgpt"],
+  ["google", "agy", "gpt-5.4", "chatgpt"],
+  ["google", "agy", "claude-opus-5-5", "claude"],
+  ["anthropic", "claude", "sonnet", "claude"],
+  ["openrouter", undefined, "anthropic/claude-fable-5", "claude"],
+  ["google", "agy", "gemini-4-neon", "gemini"],
+  ["google", undefined, "gemini-3-pro", "gemini"],
+  ["alibaba", "qwen", "qwen3-coder", "qwen"],
+  ["moonshot", "kimi", "kimi-k2.5", "kimi"],
+  ["deepseek", "opencode", "deepseek-chat", "deepseek"],
+  ["xai", undefined, "grok-4", "grok"],
+  ["minimax", undefined, "MiniMax-M2.5", "minimax"],
+  ["openai", "codex", "local-gpt-4o", undefined],
+  ["openai", "codex", "gpt-custom", undefined],
+  ["openai-compatible", "pi-agent", "gpt-4o", undefined],
+  ["custom", "codex", "gpt-6.3-astra", undefined],
+  ["openrouter", undefined, "custom/gpt-4o", undefined],
+  ["google", "agy", "auto", undefined],
+] as const)("brands %s via %s by model ID %s, ignoring display labels",(provider,engine,model,mark)=>{
+  const value={provider,engine,model};
+  act(()=>root.render(<DeviceModels {...props} default_chat_model={value} default_worker_model={value}
+    model_catalog={[{...option,...value,provider_label:"OpenAI",model_label:"GPT-4o"}]}/>));
+  for(const row of rows()) {
+    expect(row.querySelector(".model-name")?.textContent).toBe("GPT-4o");
+    expect(row.querySelector(mark ? `[data-mark="${mark}"]` : ".lucide-box")).not.toBeNull();
+  }
+});
+
+it("follows the effective Pai model and falls back when the saved model leaves the catalog",()=>{
+  const sample=http.complete.body;
+  const saved={provider:"openai",engine:"codex",model:"gpt-4o"};
+  const fallback={provider:"google",engine:"agy",model:"gemini-4-neon"};
+  const draw=(effective_chat_model?:unknown)=>{
+    const state=decodeHosts({...sample,
+      nodes:[{...sample.nodes[0],default_chat_model:fallback,model_catalog:[{...option,...fallback}]}],
+      bots:[{...sample.bots[0],chat_model:saved,effective_chat_model}]});
+    act(()=>root.render(<HostModels node={state.nodes[0]} bot={state.bots[0]} lang="zh"/>));
+  };
+  draw({...fallback,model:"claude-sonnet-4-6",inherited:true,inherited_from:"device"});
+  expect(rows()[0].querySelector('[data-mark="claude"]')).not.toBeNull();
+  draw();
+  expect(rows()[0].querySelector('[data-mark="gemini"]')).not.toBeNull();
+});
+
 it("shows a bolt only for supported fast mode in both device defaults",()=>{
   const speeds=["priority","standard","normal","default","turbo","flex","batch","unknown","fast"];
   for(const speed of [...speeds,undefined]){
