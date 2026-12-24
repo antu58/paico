@@ -82,6 +82,8 @@ class DeviceToolsTest {
             }
         }
         assertEquals(DeviceToolFailure.Forbidden, DeviceToolFailure.http(401, null))
+        assertEquals(DeviceToolFailure.Gateway, DeviceToolFailure.from(ApiFailure(404, json("error" to "operation_not_found"))))
+        assertEquals(DeviceToolFailure.NotFound, DeviceToolFailure.http(404, "DEVICE_TOOL_NOT_FOUND"))
         assertEquals(DeviceToolFailure.Timeout, DeviceToolFailure.http(504, "private detail"))
         assertEquals(DeviceToolFailure.Retry, DeviceToolFailure.http(400, "private detail"))
         assertEquals("/api/v1/nodes/a%2Fb%3F/tools/c%2Fd/login/start", DeviceToolsRoute.Start("c/d").path("a/b?"))
@@ -112,6 +114,31 @@ class DeviceToolsTest {
 
     private fun nodeFixture() = node()
 
+    @Test fun cloudCurrentCannotReopenAfterSuccessOrCancel() = runBlocking {
+        for (cancel in listOf(false, true)) {
+            var current = node().copy(device_type = "cloud")
+            val reply = CompletableDeferred<JsonObject>()
+            val client = object : DeviceToolsClient {
+                override suspend fun request(route: DeviceToolsRoute, node: String) =
+                    if (route is DeviceToolsRoute.Status && route.session == "current") reply.await() else challenge()
+            }
+            val c = DeviceToolsController(this, this); val id = Any()
+            c.attach(id, DeviceToolsController.Context("desktop", { current }, { client }, { _, _ -> fail() }, { fail() }))
+            yield()
+            if (cancel) {
+                c.begin(id, signedOut); yield()
+                assertNotNull(c.code)
+                c.close(id)
+            } else {
+                current = current.copy(tools = listOf(DeviceTool.preview(DeviceTool.State.LoggedIn)))
+                c.reconcile()
+            }
+            reply.complete(challenge()); yield()
+            assertNull(c.dialog); assertNull(c.code)
+            c.detach()
+        }
+    }
+
     @Test fun foregroundRefreshExpiryAndCompletionUseOnlyActiveSession() = runBlocking {
         var now = Instant.parse("2030-01-01T00:00:00Z").toEpochMilli()
         var mono = 0L
@@ -120,24 +147,31 @@ class DeviceToolsTest {
         var cancelCount = 0
         val finalTools = listOf(DeviceTool.preview(DeviceTool.State.LoggedIn), signedOut.copy(id = "future"))
         var applied: List<DeviceTool>? = null
+        var current = node()
+        var successes = 0
         val client = object : DeviceToolsClient {
             override suspend fun request(route: DeviceToolsRoute, node: String) = when (route) {
                 is DeviceToolsRoute.Start -> challenge(login(expires = "2030-01-01T00:10:00Z"))
                 is DeviceToolsRoute.Status -> {
                     assertEquals(sid, route.session); count++
-                    if (mode == "completed") login(mode).apply { add("tools", gson.toJsonTree(finalTools)) } else challenge()
+                    if (mode == "completed") login(mode).apply { current = current.copy(online = false); add("tools", gson.toJsonTree(finalTools)) } else challenge()
                 }
                 is DeviceToolsRoute.Cancel -> { assertEquals(sid, route.session); cancelCount++; login("canceled") }
                 else -> error("Unexpected route")
             }
         }
         val c = DeviceToolsController(this, this, { now }, { mono }); val id = Any()
-        var current = node()
-        c.attach(id, DeviceToolsController.Context("desktop", { current }, { client }, { tools, _ -> applied = tools }))
+        c.attach(id, DeviceToolsController.Context("desktop", { current }, { client }, { tools, _ -> applied = tools }, { successes++ }))
         c.begin(id, signedOut); yield()
         assertEquals("TEST-1234", c.code)
         c.setForeground(false); assertNull(c.code); assertEquals(0, cancelCount)
-        c.setForeground(true); yield(); assertEquals(1, count); assertEquals("TEST-1234", c.code)
+        current = current.copy(online = false)
+        c.setForeground(true)
+        assertEquals(DeviceToolsController.Progress.Reconnecting, c.progress)
+        assertNotNull(c.dialog)
+        current = node(); c.reconcile()
+        assertEquals(DeviceToolsController.Progress.Confirming, c.progress)
+        yield(); assertEquals(1, count); assertEquals("TEST-1234", c.code)
         c.setForeground(false)
         // Roll back wall time; the five-minute monotonic ceiling still wins.
         now -= 30_000; mono += 300_001
@@ -145,12 +179,14 @@ class DeviceToolsTest {
         assertEquals(DeviceToolFailure.Expired, c.failure); assertNull(c.code); assertEquals(1, cancelCount); assertEquals(1, count)
         c.retry(id); yield(); mode = "completed"
         c.setForeground(false); c.setForeground(true); yield()
+        assertEquals(1, successes); current = node()
         assertEquals(finalTools, applied); assertNull(c.code); assertNull(c.dialog); assertEquals(1, cancelCount)
         c.begin(id, signedOut); yield()
         assertNotNull(c.dialog)
         c.setForeground(false)
-        current = node(finalTools)
-        c.setForeground(true); yield()
+        current = node(finalTools).copy(online = false)
+        c.setForeground(true); c.reconcile(); yield()
+        assertEquals(2, successes)
         assertNull(c.dialog); assertEquals(1, cancelCount); assertEquals(2, count)
         c.detach()
     }

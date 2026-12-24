@@ -293,7 +293,7 @@ export function TerminalSession({ node, close, lang, login }: { node: Node; logi
       instance.current = null;
     };
   }, [node.node_id,login]);
-  if(login)return <><ManagedLogin engine={login} challenge={challenge} ended={ended} lang={lang}>
+  if(login)return <><ManagedLogin online={node.online} engine={login} challenge={challenge} ended={ended} lang={lang}>
     {login!=="codex" && <div className="remote-terminal" ref={host} aria-label={t("交互登录","Interactive sign-in")}/>}
   </ManagedLogin><DialogActions><button type="button" className="secondary ghost" onClick={close}>{t("取消登录","Cancel sign-in")}</button></DialogActions></>;
   return (

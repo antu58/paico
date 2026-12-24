@@ -75,6 +75,11 @@ final class DeviceToolsUITests: XCTestCase {
             let open = app.buttons["agent-login-authorize"]
             XCTAssertTrue(open.waitForExistence(timeout: 5))
             open.tap()
+            let toast = app.staticTexts["skiff-operation-toast"].firstMatch
+            XCTAssertTrue(toast.waitForExistence(timeout: 3))
+            XCTAssertEqual(toast.label, zh ? "Codex 登录成功" : "Signed in to Codex")
+            let success = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            success.name = variant + "-agent-success"; success.lifetime = .keepAlways; add(success)
             XCTAssertTrue(open.waitForNonExistence(timeout: 5))
             XCTAssertTrue(app.switches["skiff-agent-toggle-codex"].waitForExistence(timeout: 5))
             app.terminate()
@@ -176,6 +181,7 @@ final class DeviceToolsUITests: XCTestCase {
             app.buttons["device-tool-authorize"].tap()
             XCTAssertTrue(appears(disconnect)); XCTAssertEqual(status.label, "@octo-preview")
             XCTAssertFalse(code.exists)
+            XCTAssertTrue(appears(app.staticTexts[zh ? "GitHub 登录成功" : "Signed in to GitHub"]))
             screenshot("connected")
             disconnect.tap()
             XCTAssertTrue(appears(confirm))

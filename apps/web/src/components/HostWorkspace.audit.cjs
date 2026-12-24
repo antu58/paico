@@ -16,7 +16,7 @@ const offline=require("../../../../packages/protocol/testdata/host-v1/errors.jso
 const chats=[],lookups=[];
 const streams=new Set();
 let state,posts,patches,reads,mode,seq=200,online=true,retryCount=0,deletes=0;
-let busyTool=false;
+let busyTool=false,missingOperation=false;
 let account=v.identity.body, dismissals=0, registrations=0, holdSnapshot, holdInstall, failSnapshot=false, failDismiss=false;
 const agentLogin=process.argv.includes("--agent-login");
 const toolbox=agentLogin || process.argv.includes("--toolbox");
@@ -65,6 +65,7 @@ const server=http.createServer(async(req,res)=>{
     if(action==="uninstall" || action==="install"){
       assert.equal(req.method,"POST");
       assert.equal(path,"/api/v1/nodes/"+node.node_id+"/tools/github/"+action);
+      if(missingOperation){missingOperation=false;return send({error:"operation_not_found",message:"private-diagnostic"},404);}
       if(busyTool){busyTool=false;return send({error:"DEVICE_TOOL_BUSY: private-diagnostic"},409);}
     }
     if(action==="start" || agentLogin && action==="f".repeat(32))return send({node_id:node.node_id,tool:"github",session_id:"f".repeat(32),status:"pending",flow:"device_code",user_code:"DEMO-1234",auth_url:"https://github.com/login/device",expires_at:new Date(Date.now()+300000).toISOString()});
@@ -861,6 +862,27 @@ async function audit(origin,electron) {
           await keepOpen();
           const github=await measure(prefix+"-github");
           await cancel.click();
+          await page.locator(".device-tool .secondary").click();
+          await visible("dialog code");
+          const ready=state.onboarding.ready_host_node_ids;
+          const pai=state.bots[0], original={...pai};
+          Object.assign(desk,{online:false,host_ready:false});
+          state.onboarding.ready_host_node_ids=[cloud.node_id];
+          Object.assign(pai,{online:false,host_online:false,availability:"host_offline",effective_chat:null});
+          await afterSync(()=>emit("node.updated"));
+          await dialog.getByText(dark?"Waiting to reconnect…":"等待重新连接…").waitFor();
+          assert.equal(await dialog.locator("code").count(),0);
+          await keepOpen();
+          await shot(prefix+"-reconnect");
+          Object.assign(desk.tools[0],{logged_in:true,status:"logged_in",account_label:"demo"});
+          await afterSync(()=>emit("node.updated"));
+          await dialog.waitFor({state:"detached"});
+          assert.equal(await page.locator('.toast[data-tone="success"]').filter({hasText:"GitHub"}).count(),1);
+          Object.assign(desk,{online:true,host_ready:true});
+          Object.assign(desk.tools[0],{logged_in:false,status:"logged_out",account_label:""});
+          Object.assign(pai,original);
+          state.onboarding.ready_host_node_ids=ready;
+          await afterSync(()=>emit("node.updated"));
           await start("Codex");
           const boxes=await measure(prefix+"-codex");
           assert.deepEqual(boxes,github);
@@ -886,6 +908,7 @@ async function audit(origin,electron) {
             window.dispatchEvent(new Event("focus"));
           }));
           await visible("dialog code");
+          assert.equal(await dialog.locator(".device-auth-status").innerText(),dark?"Confirming authorization…":"正在确认授权…");
           await afterSync(()=>{Object.assign(probe,{status:"unavailable",reason:"auth_check"});emit("node.updated");});
           assert(await page.evaluate(()=>window.code===document.querySelector("dialog code")));
           await keepOpen();
@@ -898,10 +921,23 @@ async function audit(origin,electron) {
           assert.equal(await page.evaluate(()=>window.terminalCloses),1);
           await afterSync(()=>{Object.assign(probe,{status:"needs_login",reason:undefined});emit("node.updated");});
           await start("Codex");
+          Object.assign(desk,{online:false,host_ready:false});
+          state.onboarding.ready_host_node_ids=[cloud.node_id];
+          Object.assign(pai,{online:false,host_online:false,availability:"host_offline",effective_chat:null});
+          await afterSync(()=>emit("node.updated"));
+          await dialog.getByText(dark?"Waiting to reconnect…":"等待重新连接…").waitFor();
+          await keepOpen();
           await afterSync(()=>{Object.assign(probe,{status:"ready",available:true,runnable:true});emit("node.updated");});
           await dialog.waitFor({state:"detached"});
           await closed;
           assert.equal(await page.evaluate(()=>window.terminalCloses),2);
+          const success=page.locator('.toast[data-tone="success"]').filter({hasText:"Codex"});
+          await success.waitFor();
+          assert.equal(await success.count(),1);
+          await shot(prefix+"-success");
+          Object.assign(desk,{online:true,host_ready:true});
+          Object.assign(pai,original);
+          state.onboarding.ready_host_node_ids=ready;
           Object.assign(install,{found:true,status:"needs_login",progress:undefined});
           await page.evaluate(rows=>{window.catalog=rows;},desk.agent_probes);
           await afterSync(()=>emit("node.updated"));
@@ -1126,6 +1162,10 @@ async function audit(origin,electron) {
             const alert=page.locator("dialog [role=alert]");
             assert.equal(await alert.innerText(),dark?"The tool is busy. Try again in a moment.":"工具正在处理另一项操作，请稍后重试。");
             await shot(prefix+"-busy");
+            missingOperation=true;
+            await page.locator("dialog .danger").click();
+            await alert.filter({hasText:dark?"Server API mismatch. Ask your administrator to update the gateway.":"服务端接口版本不匹配，请联系管理员更新网关。"}).waitFor();
+            await shot(prefix+"-gateway");
           }
           await page.locator("dialog .danger").click();
           await page.locator(".device-tool").waitFor({state:"detached"});
@@ -1159,6 +1199,11 @@ async function audit(origin,electron) {
         await row.locator(".secondary").click();
         await visible("dialog code");
         await row.getByText("@demo").waitFor();
+        const signedIn=page.locator('.toast[data-tone="success"]').filter({hasText:"GitHub"});
+        await signedIn.waitFor();
+        assert.equal(await signedIn.count(),1);
+        assert.equal(await page.locator("dialog").count(),0);
+        await shot(prefix+"-github-success");
         await row.locator(".secondary").click();
         await page.locator("dialog .danger").click();
         await row.getByText(/未登录|Signed out/).waitFor();

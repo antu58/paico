@@ -123,6 +123,8 @@ final class DeviceToolsTests: XCTestCase {
             }
         }
         XCTAssertEqual(DeviceToolFailure.http(401, code: nil), .forbidden)
+        XCTAssertEqual(DeviceToolFailure.http(404, code: "operation_not_found"), .gateway)
+        XCTAssertEqual(DeviceToolFailure.http(404, code: "DEVICE_TOOL_NOT_FOUND"), .notFound)
         XCTAssertEqual(DeviceToolFailure.http(504, code: "private detail"), .timeout)
         XCTAssertEqual(DeviceToolFailure.http(400, code: "private detail"), .retry)
     }
@@ -171,6 +173,39 @@ final class DeviceToolsTests: XCTestCase {
         XCTAssertEqual(controller.presentation, second)
         XCTAssertNil(controller.code); XCTAssertNil(controller.dialog); XCTAssertEqual(startCount, 1)
         controller.detach()
+    }
+
+    @MainActor func testCloudCurrentCannotReopenAfterSuccessOrCancel() async {
+        for cancel in [false, true] {
+            var current = node()
+            current.device_type = "cloud"
+            var reply: CheckedContinuation<DeviceToolLogin, Never>?
+            let pending = login(code: "TEST-1234", url: DeviceToolLogin.authorizationPage)
+            var returned = false
+            let client = Client { route in
+                if case .status("current") = route {
+                    defer { returned = true }
+                    return await withCheckedContinuation { reply = $0 }
+                }
+                return pending
+            }
+            let controller = DeviceToolsController(), id = UUID()
+            controller.attach(id, context: .init(node: current.id, read: { current }, online: { true },
+                client: { client }, apply: { _, _ in XCTFail() }, signedIn: { XCTFail() }))
+            await eventually { reply != nil }
+            if cancel {
+                controller.begin(id, .preview(.loggedOut))
+                await eventually { controller.code != nil }
+                controller.close(id)
+            } else {
+                current.tools = [.preview(.loggedIn)]
+                controller.reconcile()
+            }
+            reply?.resume(returning: pending)
+            await eventually { returned }
+            XCTAssertNil(controller.dialog); XCTAssertNil(controller.code)
+            controller.detach()
+        }
     }
 
     @MainActor func testCloudLoginRestoresAfterHostRefreshAndForeground() async {
@@ -264,12 +299,13 @@ final class DeviceToolsTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(DeviceToolLogin.self, from: success).status, "completed")
         var current = node()
         var written: [DeviceTool]?
+        var successes = 0
         let client = Client { route in
             switch route {
             case .start: return self.login(deadline: "2030-01-01T00:10:00Z", code: "TEST-1234", url: DeviceToolLogin.authorizationPage)
             case .status(let sid):
                 XCTAssertEqual(sid, self.session); polls += 1
-                if completed { return self.login(status: "completed", tools: final) }
+                if completed { current.online = false; return self.login(status: "completed", tools: final) }
                 return self.login(code: "TEST-1234", url: DeviceToolLogin.authorizationPage)
             case .cancel(let sid): XCTAssertEqual(sid, self.session); cancels += 1; return self.login(status: "canceled")
             default: XCTFail("Unexpected route"); return self.login(status: "failed")
@@ -277,13 +313,17 @@ final class DeviceToolsTests: XCTestCase {
         }
         let controller = DeviceToolsController(now: { now }, monotonic: { monotonic })
         let id = UUID()
-        controller.attach(id, context: .init(node: "desktop", read: { current }, online: { true }, client: { client },
-            apply: { tools, _ in written = tools }))
+        controller.attach(id, context: .init(node: "desktop", read: { current }, online: { current.online }, client: { client },
+            apply: { tools, _ in written = tools }, signedIn: { successes += 1 }))
         controller.begin(id, .preview(.loggedOut))
         await eventually { controller.code == "TEST-1234" }
         controller.setForeground(false)
         XCTAssertNil(controller.code); XCTAssertEqual(cancels, 0)
+        current.online = false
         controller.setForeground(true)
+        XCTAssertEqual(controller.progress, .reconnecting); XCTAssertEqual(controller.dialog, .login)
+        current.online = true; controller.reconcile()
+        XCTAssertEqual(controller.progress, .confirming)
         await eventually { polls == 1 && controller.code == "TEST-1234" }
         controller.setForeground(false)
         now = now.addingTimeInterval(-30); monotonic = monotonic.advanced(by: .seconds(301))
@@ -295,12 +335,14 @@ final class DeviceToolsTests: XCTestCase {
         completed = true
         controller.setForeground(false); controller.setForeground(true)
         await eventually { written == final }
+        XCTAssertEqual(successes, 1); current.online = true
         XCTAssertNil(controller.code); XCTAssertNil(controller.dialog); XCTAssertEqual(cancels, 1)
         controller.begin(id, .preview(.loggedOut))
         await eventually { controller.code != nil }
         controller.setForeground(false)
-        current.tools = final
-        controller.setForeground(true)
+        current.online = false; current.tools = final
+        controller.setForeground(true); controller.reconcile()
+        XCTAssertEqual(successes, 2)
         XCTAssertNil(controller.dialog); XCTAssertEqual(cancels, 1); XCTAssertEqual(polls, 2)
         controller.detach()
     }

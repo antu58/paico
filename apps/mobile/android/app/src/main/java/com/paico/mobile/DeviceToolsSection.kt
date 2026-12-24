@@ -22,9 +22,11 @@ import androidx.compose.ui.window.SecureFlagPolicy
 
 @Composable
 internal fun DeviceToolsSection(model: AppModel, node: Node) {
-    val presentation = remember(model.workspace.account?.subject, model.workspace.account?.user_id, node.node_id) { Any() }
+    val presentation = remember(model.workspace.account?.subject, model.workspace.account?.user_id, node.node_id, node.created_at) { Any() }
     val controller = model.deviceTools
-    val enabled = model.deviceToolsOnline(node) && !controller.disconnecting
+    val online = model.deviceToolsOnline(node)
+    LaunchedEffect(presentation, online) { controller.reconcile() }
+    val enabled = online && !controller.disconnecting
     val addLabel = model.t("添加第三方工具", "Add third-party tool")
     val candidates = node.tools.filter { it.manageable && !it.added }
     val added = node.tools.filter { it.added }
@@ -167,7 +169,11 @@ internal val authorizationDialogWidth = 368.dp
                             }
                         }
                     }
-                } else if (!disconnect) ToolProgress(model.t("正在获取授权码…", "Getting an authorization code…"))
+                } else if (!disconnect) ToolProgress(when (controller.progress) {
+                    DeviceToolsController.Progress.Fetching -> model.t("正在获取授权码…", "Getting an authorization code…")
+                    DeviceToolsController.Progress.Confirming -> model.t("正在确认授权…", "Confirming authorization…")
+                    DeviceToolsController.Progress.Reconnecting -> model.t("等待重新连接…", "Waiting to reconnect…")
+                })
                 localError?.let { Text(it, color = linear.danger) }
             }
         },
@@ -192,7 +198,7 @@ internal val authorizationDialogWidth = 368.dp
 
 @Composable
 internal fun AuthorizationActions(
-    model: AppModel, name: String, code: String?, tag: String, action: String, copy: (String) -> Unit, open: () -> Unit
+    model: AppModel, name: String, code: String?, tag: String, action: String, confirming: Boolean = false, copy: (String) -> Unit, open: () -> Unit
 ) {
     val scale = LocalDensity.current.fontScale.coerceAtLeast(1f)
     if (code != null) {
@@ -208,7 +214,7 @@ internal fun AuthorizationActions(
     LinearPrimaryButton(onClick = open, modifier = Modifier.widthIn(min = 152.dp * scale).testTag("$tag-authorize")) {
         Text(action)
     }
-    ToolProgress(model.t("等待授权…", "Waiting for authorization…"))
+    ToolProgress(if (confirming) model.t("正在确认授权…", "Confirming authorization…") else model.t("等待授权…", "Waiting for authorization…"))
 }
 
 @Composable internal fun ToolProgress(label: String) {

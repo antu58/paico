@@ -34,6 +34,8 @@ extension AppState {
             guard let self, let node = read(), !bootstrap || node.tools?.isEmpty != false,
                   let index = self.workspace.nodes.firstIndex(where: { $0.id == id }) else { return }
             if node.tools != tools { self.workspace.nodes[index].tools = tools }
+        }, signedIn: { [weak self] in
+            self?.showLocalToast(zh: "GitHub 登录成功", en: "Signed in to GitHub", resourceType: "node", resourceID: id)
         }))
     }
 

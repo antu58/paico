@@ -3,7 +3,7 @@ import { AgentHelp } from "./AgentHelp";
 import { WorkingFoldersPanel } from "./WorkingFoldersPanel";
 import { FolderPermissionsSetting } from "./FolderPermissionsSetting";
 import { addedCLI, useDesktopInstalls } from "./useDesktopInstalls";
-import { ManagedCLI } from "./ManagedCLI";
+import { ManagedCLI, useAgentLogin } from "./ManagedCLI";
 import { useToast } from "./Toast";
 import { aliasValidationError, nodeDisplayName } from "../api/nodeNames";
 import { DialogActions, Popover } from "./overlays";
@@ -121,6 +121,7 @@ function DeviceDetail({
   const caps = device.capabilities;
   const folders = caps.working_folders && device.online;
   const manageable = node.supports_agents!==false && device.online && device.supports_agents && caps.configure_agents;
+  const {signIn,dialog}=useAgentLogin(node,state.account?.user_id,lang,manageable && device.supports_terminal);
   const update=useClientUpdate(node.node_update?.self_update !== true ?
     {...node,node_update:undefined} : node,!!state.offline,lang,onUpdateAccepted,pending);
   const modelDefaults = device.model_catalog !== undefined || device.default_chat_model !== undefined || device.default_worker_model !== undefined;
@@ -208,7 +209,7 @@ function DeviceDetail({
                   if (restrictedAgent(device,row,writable))
                     return <HostAgentRow key={row.engine} row={row} node={node} lang={lang} disabled={unavailable||update.active}
                       save={enabled=>mutate({type:"node.agent.enable",node_id:node.node_id,engine:row.engine,enabled})}/>;
-                  return <ManagedCLI key={row.engine} row={row} name={name} node={node} lang={lang} disabled={unavailable||!!state.offline||update.active} loginAllowed={device.supports_terminal}
+                  return <ManagedCLI key={row.engine} row={row} name={name} node={node} lang={lang} disabled={unavailable||!!state.offline||update.active} signIn={signIn}
                     installPhase={desktopAgents&&!row.found ? installs.pending.includes(row)?"requesting":"installing" : undefined}
                     toggle={enabled=>mutate({type:"node.agent.enable",node_id:node.node_id,engine:row.engine,enabled})}
                     menu={close=>a&&<>
@@ -236,14 +237,15 @@ function DeviceDetail({
                 !installs.candidates.length ? <p role="status">{t("暂无可启用的智能体","No agents to enable")}</p> :
                 <div className="manage-agent-list">{installs.candidates.map(row=>
                   <ManagedCLI key={row.engine} row={row} name={agentLabel(row.engine)} node={node} lang={lang} disabled={pending||update.active}
-                    loginAllowed={device.supports_terminal}
+                    signIn={signIn}
                     toggle={enabled=>mutate({type:"node.agent.enable",node_id:node.node_id,engine:row.engine,enabled})}
                     install={row.found?undefined:candidate=>{setProbeOpen(false);void installs.install(candidate);}}/>
                 )}</div>}
             </Modal> :
-            <ProbeAgentsDialog node={node} lang={lang} readOnly={pending||state.offline} device={device} local={writable} close={()=>setProbeOpen(false)}
+            <ProbeAgentsDialog signIn={signIn} node={node} lang={lang} readOnly={pending||state.offline} device={device} local={writable} close={()=>setProbeOpen(false)}
               scan={()=>api.probeNodeAgents(node.node_id)}
               save={(engine,enabled)=>mutate({type:"node.agent.enable",node_id:node.node_id,engine,enabled})}/>)}
+          {dialog}
           {manageable && agentDraft && (
             <AgentConfigDialog
               key={agentDraft.agent_id} pending={pending}
@@ -453,7 +455,7 @@ function HostAgentRow({row,node,lang,save,disabled}:{
   </div>;
 }
 
-export function ProbeAgentsDialog({node,lang,close,scan,save,readOnly=false,device,local}:{node:Node;lang:"zh"|"en";close:()=>void;scan:()=>Promise<AgentCapability[]>;save:(engine:AgentKind,enabled:boolean)=>Promise<boolean>;readOnly?:boolean;device?:Device;local?:boolean}) {
+export function ProbeAgentsDialog({node,lang,close,scan,save,readOnly=false,device,local,signIn}:{signIn?:(engine:AgentKind)=>void;node:Node;lang:"zh"|"en";close:()=>void;scan:()=>Promise<AgentCapability[]>;save:(engine:AgentKind,enabled:boolean)=>Promise<boolean>;readOnly?:boolean;device?:Device;local?:boolean}) {
  const t=(zh:string,en:string)=>lang==="zh"?zh:en;
  const {show} = useToast();
  const [rows,setRows]=useState<AgentCapability[]>(node.agent_probes||[]),[scanning,setScanning]=useState(false),[busy,setBusy]=useState(false);
@@ -483,7 +485,7 @@ export function ProbeAgentsDialog({node,lang,close,scan,save,readOnly=false,devi
    if(device&&!row)return null;
    if(device&&row?.managed&&restrictedAgent(device,row,local))
      return <HostAgentRow key={engine} row={row} node={node} lang={lang} disabled={scanning||readOnly} save={value=>save(engine,value)}/>;
-   if(row?.managed)return <ManagedCLI key={engine} row={row} name={name} node={node} lang={lang} disabled={readOnly||scanning} loginAllowed={device?.supports_terminal} toggle={value=>save(engine,value)}/>;
+   if(row?.managed)return <ManagedCLI key={engine} row={row} name={name} node={node} lang={lang} disabled={readOnly||scanning} signIn={signIn} toggle={value=>save(engine,value)}/>;
    const available=row?.status==="available"||row?.available===true||(row?.status===undefined&&row?.runnable===true);
    const installed=available||row?.status==="unavailable"||(row?.status===undefined&&row?.found===true);
    const checked=!!enabled[engine];

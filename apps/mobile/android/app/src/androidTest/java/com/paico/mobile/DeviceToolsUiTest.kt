@@ -140,6 +140,8 @@ class DeviceToolsUiTest {
             tag("device-tool-close").performClick()
             tag("device-tool-code").assertDoesNotExist(); assertStatus(signedOut)
             signIn(); waitTag("device-tool-code"); authorize(); assertStatus("@octo-preview")
+            compose.onNodeWithText(if (english) "Signed in to GitHub" else "GitHub 登录成功").assertIsDisplayed()
+            captureUxScreenshot("$suffix-connected")
             tag("device-tool-more").performScrollTo().performClick()
             tag("device-tool-remove").performClick()
             captureUxScreenshot("$suffix-remove")

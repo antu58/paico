@@ -22,4 +22,5 @@ compose build skiff-web
 compose up -d --no-build --remove-orphans --wait --wait-timeout 300
 # Reload gateway/edge generated configuration after a subsequent deployment.
 compose up -d --no-deps --force-recreate --wait gateway edge-nginx
+python3 ../verify_gateway_contract.py "$(compose ps -q skiff-server)" "$(compose ps -q gateway)"
 compose ps

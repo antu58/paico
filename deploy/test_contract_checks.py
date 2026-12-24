@@ -1,6 +1,46 @@
+import json
 import unittest
+from copy import deepcopy
+from unittest.mock import patch
+
+from verify_gateway_contract import running, verify
 
 from contract_checks import verify_chat_queue_contract, verify_host_contract
+
+
+class GatewayContractTest(unittest.TestCase):
+    def setUp(self):
+        core = {"business_routes": [{"service": "skiff", "path_prefix": "/api", "upstreams": ["http://skiff-server:8080"],
+                 "operations": [
+                     dict(method="POST", path_template="/api/v1/nodes/{nodeId}/tools/{tool}/{operation}",
+                          operation_id="manageDeviceTool", security={"oauth": True}),
+                     dict(method="GET", path_template="/api/v1/next", operation_id="futureOp", security={}),
+                 ]}]}
+        self.core = core
+
+    @patch("verify_gateway_contract.subprocess.check_output")
+    def test_uses_gateway_mount_not_generated_source(self, read):
+        config = {"runtime_contract": {"file": "/etc/skiff/runtime-contract.json", "gateway_group": "fixture"}}
+        mounted = deepcopy(self.core)
+        mounted["gateway_group"] = "fixture"
+        del mounted["business_routes"][0]["operations"][0]
+        read.side_effect = map(json.dumps, (self.core, config, mounted))
+        with self.assertRaisesRegex(SystemExit, "manageDeviceTool"):
+            running("core", "gateway")
+        self.assertEqual(read.call_args.args[0], ["docker", "exec", "gateway", "cat", "/etc/skiff/runtime-contract.json"])
+
+    def test_missing_or_changed_operation_blocks_release(self):
+        core = self.core
+        verify(core, deepcopy(core))
+        for index, change in [(0, None), (1, None), (0, {"security": {}}), (1, {"method": "POST"})]:
+            mounted = deepcopy(core)
+            ops = mounted["business_routes"][0]["operations"]
+            if change is None:
+                del ops[index]
+            else:
+                ops[index].update(change)
+            with self.subTest(index=index, change=change), self.assertRaisesRegex(SystemExit, "futureOp" if index else "manageDeviceTool"):
+                verify(core, mounted)
 
 
 class HostContractTest(unittest.TestCase):

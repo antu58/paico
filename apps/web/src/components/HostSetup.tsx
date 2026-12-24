@@ -1,11 +1,11 @@
 import { HostActionRow, HostExtension, type HostExtensions } from "./HostExtensions";
-import { useEffect, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { ServiceMark, serviceMark } from "./ServiceMark";
 import { ChevronLeft, Bot, Laptop, Server } from "lucide-react";
 import { deviceEngineNames } from "../api/agentModels";
 import type { AgentKind, Node } from "../api/models";
 import type { Lang } from "../preferences";
-import { AgentLoginDialog, ManagedCLI } from "./ManagedCLI";
+import { useAgentLogin, ManagedCLI } from "./ManagedCLI";
 import { Modal } from "./overlays";
 import { useToolbox } from "./useDesktopInstalls";
 import "./host-setup.css";
@@ -86,18 +86,12 @@ type Toolbox = {node:Node; user:string; enabled:boolean; loginAllowed?:boolean; 
 
 export function DesktopHostSetup(props:Setup & (Startup | Toolbox)) {
   const {lang,close}=props;
-  const [terminal,setTerminal]=useState<{scope:string; engine:AgentKind}>();
-  const back=()=>setTerminal(undefined);
-  const scope="node" in props && (props.loginAllowed ?? props.enabled) && props.node.online && props.node.supports_terminal
-    ? JSON.stringify([props.user,props.node.node_id,props.node.created_at]) : "";
-  const completed="node" in props && props.node.agent_probes?.some(p=>p.engine===terminal?.engine && (p.status==="ready" || p.status==="update_available"));
-  const login=!completed && scope && terminal?.scope===scope ? terminal.engine : undefined;
-  // Never re-launch a terminal after a lease gap or a replacement registration.
-  useEffect(()=>{if(!login)back();},[login]);
-  if (login && "node" in props) return <AgentLoginDialog node={props.node} lang={lang} engine={login} name={engineName(login)} close={back}/>;
+  const tools="node" in props ? props : undefined;
+  const {dialog,signIn}=useAgentLogin(tools?.node,tools?.user,lang,!!(tools?.loginAllowed ?? tools?.enabled));
+  if(dialog)return dialog;
   return <Step lang={lang} close={close} title={desktopTitle(lang)}>
     {"status" in props ? <StartupStatus {...props}/> :
-      <ToolboxRows {...props} signIn={engine=>setTerminal({scope,engine})}/>}
+      <ToolboxRows {...props} signIn={signIn}/>}
   </Step>;
 }
 
@@ -115,7 +109,7 @@ function ToolboxRows({lang,node,user,toggle,enabled,signIn}:Toolbox & {lang:Lang
           leading={<span className="host-agent-mark" aria-hidden>
             {serviceMark(row.engine) ? <ServiceMark provider={row.engine}/> : <Bot size={20}/>}
           </span>}
-          disabled={blocked} signIn={signIn} toggle={enabled => toggle(row.engine, enabled)}/>)}
+          disabled={blocked} toolbox signIn={signIn} toggle={enabled => toggle(row.engine, enabled)}/>)}
       </div>}
       {!local ? <p role="status">{zh?"等待连接…":"Waiting for connection…"}</p> :
         toolbox.waiting ? <p role="status">{zh?"正在检查智能体…":"Checking agents…"}</p> :

@@ -5,6 +5,7 @@ import {ServiceMark} from "./ServiceMark";
 import {deviceChallenge, githubAuthorizationPage, type DeviceTool, type DeviceToolsApi, type ToolLogin} from "../api/deviceTools";
 import type {Node} from "../api/models";
 import {RemoteRequestError} from "../api/remote";
+import {useToast} from "./Toast";
 import {loginPoll} from "./loginPoll";
 import type {Lang} from "../preferences";
 import {DialogActions, Modal, Popover} from "./overlays";
@@ -12,6 +13,7 @@ import {DeviceSectionHelp} from "./AgentHelp";
 import {Section} from "./ui";
 import "./device-tools.css";
 
+const signedIn = (tool:DeviceTool) => tool.installed===true && tool.logged_in===true && tool.status==="logged_in";
 type Props = {client: DeviceToolsApi & {mode:"preview" | "remote"}; node:Pick<Node,"node_id"|"online"|"tools">; lang:Lang; offline?:boolean; pending?:boolean; resume?:boolean};
 export function DeviceToolsSection({client,node,lang,offline,pending,resume}:Props) {
   const t = (zh:string,en:string) => lang==="zh" ? zh : en;
@@ -19,6 +21,8 @@ export function DeviceToolsSection({client,node,lang,offline,pending,resume}:Pro
     if (!(error instanceof RemoteRequestError)) return fallback;
     if (error.status===401 || error.status===403) return t("无法操作此设备，请检查当前账号。","You can’t manage this device. Check which account is signed in.");
     switch (error.code) {
+      case "operation_not_found":
+      case "route_not_found": return t("服务端接口版本不匹配，请联系管理员更新网关。","Server API mismatch. Ask your administrator to update the gateway.");
       case "DEVICE_TOOL_BUSY": return t("工具正在处理另一项操作，请稍后重试。","The tool is busy. Try again in a moment.");
       case "DEVICE_TOOL_OFFLINE": return t("设备已离线，请在重新上线后重试。","The device is offline. Try again when it’s online.");
       case "DEVICE_TOOL_LOGIN_NOT_FOUND": return t("此次登录已结束，请重新登录。","This sign-in session has ended. Start again.");
@@ -39,16 +43,23 @@ export function DeviceToolsSection({client,node,lang,offline,pending,resume}:Pro
   const anchor=useRef<HTMLButtonElement>(null);
   const id = node.node_id;
   const available = node.online && !offline;
+  const canQuery = available && (!resume || !pending);
+  const online = useRef(canQuery);
+  const {show} = useToast();
+  const [progress,setProgress] = useState<"fetching"|"confirming"|"reconnecting">("fetching");
+  const recovery = useRef<AbortController | undefined>(undefined);
+  const started = useRef(false);
   const [dialog,setDialog] = useState<DeviceTool>();
   const [code,setCode] = useState("");
   const copy = useCopyText(lang, true);
   const [error,setError] = useState("");
   const [busy,setBusy] = useState(false);
-  const active = useRef<{control:AbortController; session?:string} | undefined>(undefined);
+  const active = useRef<{control:AbortController; session?:string; resume?:()=>void} | undefined>(undefined);
   const current = useRef(node.tools);
   current.current = node.tools;
   const cancel = (session:string) => { void client.cancelDeviceToolLogin(id,session).catch(()=>{}); };
   function invalidate() {
+    recovery.current?.abort();
     const attempt = active.current;
     active.current = undefined;
     attempt?.control.abort();
@@ -57,15 +68,21 @@ export function DeviceToolsSection({client,node,lang,offline,pending,resume}:Pro
   function close() {
     invalidate(); setPicker(false); setRemove(undefined); setMenu(undefined); setDialog(undefined); setCode(""); setError(""); setBusy(false);
   }
+  function succeed(name:string) {
+    if (!active.current) return;
+    active.current.session=undefined;
+    close();
+    show(t(`${name} 登录成功`,`Signed in to ${name}`),{tone:"success"});
+  }
   useLayoutEffect(()=>{
-    if (!available) close();
+    close(); started.current=false;
     window.addEventListener("pagehide",close);
     return () => {
       window.removeEventListener("pagehide",close);
       if(resume && active.current) active.current.session=undefined;
       invalidate();
     };
-  },[available,client,id,resume]);
+  },[client,id,resume]);
 
   // A new device can be visible before the first tool snapshot.
   // Fetch once for that gap only; later changes come through node.updated.
@@ -79,21 +96,25 @@ export function DeviceToolsSection({client,node,lang,offline,pending,resume}:Pro
     return ()=>control.abort();
   },[id,client,available,node.tools?.length]);
 
-  useEffect(()=>{
-    const attempt = active.current;
-    if (attempt?.session && dialog && tools?.some(tool=>tool.id===dialog.id && tool.logged_in)) {
-      attempt.session = undefined;
-      close();
+  useLayoutEffect(()=>{
+    const changed = online.current!==canQuery;
+    online.current = canQuery;
+    if (active.current && dialog && tools?.some(tool=>tool.id===dialog.id && signedIn(tool))) succeed(dialog.name);
+    else if (changed) {
+      if (active.current) active.current.resume?.();
+      else if (!available && (!dialog || dialog.logged_in)) close();
     }
-  },[tools,dialog]);
+  },[tools,dialog,canQuery]);
 
-  const recover = resume && available && !pending && tools?.find(t=>t.id==="github" && t.installed && !t.logged_in);
-  useEffect(()=>{
-    if(!recover || active.current) return;
-    const controller=new AbortController();
+  const recover = resume && canQuery && tools?.find(t=>t.id==="github" && t.installed && t.status==="logged_out" && !t.logged_in);
+  useLayoutEffect(()=>{
+    if(!recover || active.current || started.current) return;
+    const controller=recovery.current=new AbortController();
     void client.getDeviceToolLogin(id,"current",controller.signal).then(value=>{
-      if(!controller.signal.aborted && !active.current && value?.status==="pending" && value.node_id===id && value.tool===recover.id)
-        open(recover,value);
+      const latest=current.current===node.tools ? recover : current.current?.find(t=>t.id===recover.id);
+      if(!controller.signal.aborted && !active.current && latest?.status==="logged_out" && !latest.logged_in &&
+          value && ["pending","completed","succeeded"].includes(value.status) && value.node_id===id && value.tool===recover.id)
+        open(latest,value);
     }).catch(()=>{});
     return ()=>controller.abort();
   },[client,id,!!recover]);
@@ -103,17 +124,31 @@ export function DeviceToolsSection({client,node,lang,offline,pending,resume}:Pro
     setDialog(tool);
     if (tool.logged_in) return;
     const control = new AbortController();
-    const attempt = active.current = {control,session:undefined as string|undefined};
+    started.current=true;
+    setProgress(restored?"confirming":"fetching");
+    const attempt:NonNullable<typeof active.current> = active.current = {control};
     const {signal} = control;
-    let timeout:ReturnType<typeof setTimeout>;
+    let deadline=Date.now()+300000;
+    let timeout=setTimeout(()=>fail(true),300000);
     signal.addEventListener("abort",()=>clearTimeout(timeout),{once:true});
-    const schedule = loginPoll(signal, async read => {
-      if (!attempt.session) return;
+    const {schedule,resume} = loginPoll(signal, async read => {
+      if (!attempt.session || !online.current) return;
       try {
         const result = await client.getDeviceToolLogin(id,attempt.session,read);
-        if (!read.aborted) accept(result);
-      } catch (error) { if (!read.aborted) fail(false,error); }
+        if (!read.aborted || result.status==="completed" || result.status==="succeeded") accept(result);
+      } catch (error) {
+        if (read.aborted) return;
+        if (error instanceof TypeError || error instanceof RemoteRequestError &&
+            (error.code==="DEVICE_TOOL_OFFLINE" || [502,503,504].includes(error.status))) {
+          setCode(""); setProgress("reconnecting"); schedule(2000);
+        } else fail(false,error);
+      }
+    },()=>{
+      setCode("");
+      setProgress(!online.current?"reconnecting":attempt.session?"confirming":"fetching");
+      return online.current && !!attempt.session;
     });
+    attempt.resume=resume;
     const fail = (expired=false,error?:unknown) => {
       if(signal.aborted) return;
       invalidate(); setCode("");
@@ -123,19 +158,24 @@ export function DeviceToolsSection({client,node,lang,offline,pending,resume}:Pro
     const accept = (value:ToolLogin) => {
       if (signal.aborted) return;
       if (value.node_id!==id || value.tool!==tool.id || !value.session_id || attempt.session && attempt.session!==value.session_id) return fail();
-      attempt.session = value.status==="pending" ? value.session_id : undefined;
-      if ((value.status==="completed" || value.status==="succeeded") && value.tools) {
-        setResult({base:current.current,tools:value.tools}); close(); return;
+      if (value.status==="completed" || value.status==="succeeded") {
+        if (!Array.isArray(value.tools) || !value.tools.some(t=>t.id===tool.id && signedIn(t))) return fail();
+        setResult({base:current.current,tools:value.tools}); succeed(tool.name); return;
       }
       if (value.status!=="pending") return fail(value.status==="expired");
-      const remaining = Date.parse(value.expires_at)-Date.now();
+      attempt.session = value.session_id;
+      deadline = Math.min(deadline,Date.parse(value.expires_at));
+      const remaining = deadline-Date.now();
       if (!(remaining>0)) return fail(true);
       const challenge = deviceChallenge(value);
       if ((value.user_code || value.auth_url) && !challenge) return fail();
-      setCode(challenge||"");
+      if (online.current && !document.hidden) {
+        setCode(challenge||"");
+        setProgress(p=>p==="reconnecting"?"confirming":p);
+      }
       clearTimeout(timeout);
-      timeout = setTimeout(()=>fail(true),Math.min(remaining,300000));
-      schedule(challenge?1800:600);
+      timeout = setTimeout(()=>fail(true),remaining);
+      if (online.current) schedule(challenge?1800:600);
     };
     if(restored) return accept(restored);
     void client.startDeviceToolLogin(id,tool.id).then(value=>{
@@ -218,11 +258,12 @@ export function DeviceToolsSection({client,node,lang,offline,pending,resume}:Pro
           </div>
           <a className="primary device-auth-link" target="_blank" rel="noopener noreferrer" href={githubAuthorizationPage} onClick={e=>{if(client.mode==="preview")e.preventDefault();}}>{t("打开授权页","Open authorization page")}<ArrowUpRight size={15}/></a>
         </>}
-        <p role="status" className="device-auth-status"><span className="device-auth-spinner"/>{code?t("等待授权…","Waiting for authorization…"):t("正在获取设备码…","Getting a code…")}</p>
+        <p role="status" className="device-auth-status"><span className="device-auth-spinner"/>{progress==="reconnecting"?t("等待重新连接…","Waiting to reconnect…"):
+          code?t("等待授权…","Waiting for authorization…"):progress==="confirming"?t("正在确认授权…","Confirming authorization…"):t("正在获取授权码…","Getting an authorization code…")}</p>
       </div>}
       {error && <p role="alert" className="device-auth-error">{error}</p>}
       {!dialog.logged_in && <DialogActions><button type="button" className="secondary ghost" onClick={close}>{t("取消登录","Cancel sign-in")}</button>
-        {error && <button type="button" className="secondary" disabled={pending} onClick={()=>open(dialog)}>{t("重试","Try again")}</button>}</DialogActions>}
+        {error && <button type="button" className="secondary" disabled={!canQuery || pending} onClick={()=>open(dialog)}>{t("重试","Try again")}</button>}</DialogActions>}
     </Modal>}
   </Section>;
 }

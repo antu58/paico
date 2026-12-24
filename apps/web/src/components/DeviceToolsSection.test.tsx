@@ -3,7 +3,7 @@ import {act} from "react";
 import {createRoot,type Root} from "react-dom/client";
 import {afterEach,beforeEach,expect,it,vi} from "vitest";
 import {createPreviewApi} from "../api/preview";
-import {deviceChallenge,githubAuthorizationPage,type ToolLogin} from "../api/deviceTools";
+import {deviceChallenge,githubAuthorizationPage,previewGithub,type ToolLogin} from "../api/deviceTools";
 import {ToastProvider} from "./Toast";
 import {Modal, topDialog} from "./overlays";
 import {DeviceToolsSection} from "./DeviceToolsSection";
@@ -49,6 +49,60 @@ it.each(["node-cloud","node-mac"])("isolates and cancels a pending authorization
   expect(JSON.stringify(localStorage)).not.toMatch(/login\/device|DEMO-1234/);
   const other=id==="node-cloud"?"node-mac":"node-cloud";
   expect((await client.listDeviceTools(other)).tools[0].logged_in).toBe(other==="node-cloud");
+});
+
+it.each(["snapshot","receipt"])("keeps the same session through offline, confirms on resume and succeeds once via %s",async source=>{
+  const client=createPreviewApi(localStorage,0);
+  const node=(await client.load()).nodes.find(n=>n.node_id==="node-mac")!;
+  const session=await client.startDeviceToolLogin(node.node_id,"github");
+  const start=vi.spyOn(client,"startDeviceToolLogin").mockResolvedValue(session);
+  const cancel=vi.spyOn(client,"cancelDeviceToolLogin");
+  let resolve!:(r:ToolLogin)=>void;
+  const get=vi.spyOn(client,"getDeviceToolLogin").mockReturnValue(new Promise(done=>{resolve=done;}));
+  const render=(online:boolean,loggedIn=false)=>act(async()=>root.render(<ToastProvider lang="zh">
+    <DeviceToolsSection node={{...node,online,tools:loggedIn?[previewGithub("logged_in")]:node.tools}} client={client} lang="zh"/>
+  </ToastProvider>));
+  await render(true);
+  await act(async()=>host.querySelector<HTMLButtonElement>(".device-tool button")!.click());
+  await render(false);
+  expect(document.querySelector("dialog")?.textContent).toContain("等待重新连接…");
+  expect(document.querySelector("dialog code")).toBeNull();
+  await render(true);
+  await act(async()=>{
+    document.dispatchEvent(new Event("visibilitychange"));
+    window.dispatchEvent(new Event("focus"));
+    await vi.advanceTimersByTimeAsync(1);
+  });
+  expect(document.querySelector("dialog")?.textContent).toContain("正在确认授权…");
+  expect(get).toHaveBeenCalledOnce();
+  expect(get.mock.calls[0][1]).toBe(session.session_id);
+  await render(false,source==="snapshot");
+  if(source==="snapshot")expect(document.querySelector("dialog")).toBeNull();
+  await act(async()=>resolve({...session,status:"completed",tools:[previewGithub("logged_in")]}));
+  expect(document.querySelector("dialog")).toBeNull();
+  await render(true,true);
+  expect(document.querySelectorAll('.toast[data-tone="success"]')).toHaveLength(1);
+  expect(document.body.textContent).toContain("GitHub 登录成功");
+  expect(start).toHaveBeenCalledOnce();
+  expect(cancel).not.toHaveBeenCalled();
+});
+
+it.each(["snapshot","cancel"])("rejects late cloud current after %s",async reason=>{
+  const client=createPreviewApi(localStorage,0);
+  const node=(await client.load()).nodes.find(n=>n.node_id==="node-mac")!;
+  const session=await client.startDeviceToolLogin(node.node_id,"github");
+  vi.spyOn(client,"startDeviceToolLogin").mockResolvedValue(session);
+  let resolve!:(r:ToolLogin)=>void;
+  vi.spyOn(client,"getDeviceToolLogin").mockReturnValue(new Promise(done=>{resolve=done;}));
+  const render=(loggedIn=false)=>act(async()=>root.render(<DeviceToolsSection resume
+    node={{...node,tools:loggedIn?[previewGithub("logged_in")]:node.tools}} client={client} lang="zh"/>));
+  await render();
+  if(reason==="cancel"){
+    await act(async()=>host.querySelector<HTMLButtonElement>(".device-tool button")!.click());
+    await act(async()=>document.querySelector<HTMLButtonElement>("dialog .modal-footer button")!.click());
+  } else await render(true);
+  await act(async()=>resolve(session));
+  expect(document.querySelector("dialog")).toBeNull();
 });
 
 it("resumes the GitHub challenge once and closes without canceling the completed session",async()=>{

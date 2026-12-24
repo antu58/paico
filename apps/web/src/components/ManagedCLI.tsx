@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Ellipsis } from "lucide-react";
 import { api } from "../api";
+import { deviceEngineNames } from "../api/agentModels";
 import { desktop } from "../desktop";
 import type { AgentCapability, AgentKind, CLIAction, Node } from "../api/models";
 import { TerminalSession } from "./NodeActions";
@@ -13,7 +14,25 @@ function revealInstall(element: HTMLDivElement | null) {
   element?.scrollIntoView?.({block:"center"});
 }
 
-export function AgentLoginDialog({engine, name, node, lang, close}: {
+// The probe can replace the whole row while its terminal is still open.
+export function useAgentLogin(node:Node|undefined,user:string|undefined,lang:"zh"|"en",allowed:boolean) {
+  const {show}=useToast();
+  const [attempt,setAttempt]=useState<{scope:string;engine:AgentKind}>();
+  const scope=node?.owned ? JSON.stringify([user,node.node_id,node.created_at]) : "";
+  const engine=scope && attempt?.scope===scope ? attempt.engine : undefined;
+  const name=engine && (engine==="custom"?engine:deviceEngineNames[engine] || engine);
+  const completed=engine && node?.agent_probes?.some(p=>p.engine===engine && (p.status==="ready" || p.status==="update_available"));
+  const open=node && engine && !completed && (!node.online || (allowed && node.supports_terminal));
+  const close=()=>setAttempt(undefined);
+  useLayoutEffect(()=>{
+    if(completed)show(lang==="zh"?`${name} 登录成功`:`Signed in to ${name}`,{tone:"success"});
+    if(attempt && !open)close();
+  },[attempt,open,completed]);
+  return {signIn:(engine:AgentKind)=>setAttempt({scope,engine}),
+    dialog:open && name && <AgentLoginDialog node={node} lang={lang} engine={engine} name={name} close={close}/>};
+}
+
+function AgentLoginDialog({engine, name, node, lang, close}: {
   engine:AgentKind; name:string; node:Node; lang:"zh"|"en"; close:()=>void;
 }) {
   return <Modal explicitClose className="device-tool-modal" close={close} closeLabel={lang==="zh"?"关闭":"Close"}
@@ -22,23 +41,22 @@ export function AgentLoginDialog({engine, name, node, lang, close}: {
   </Modal>;
 }
 
-export function ManagedCLI({row, name, node, lang, disabled, toggle, menu, children, install, installPhase, leading, signIn, loginAllowed}: {
+export function ManagedCLI({row, name, node, lang, disabled, toggle, menu, children, install, installPhase, leading, signIn, toolbox}: {
   row: AgentCapability; name: string; node: Node; lang: "zh"|"en"; disabled: boolean;
   install?: (row:AgentCapability)=>void; installPhase?: "requesting"|"installing";
-  loginAllowed?:boolean; leading?: ReactNode; signIn?:(engine:AgentKind)=>void;
+  toolbox?:boolean; leading?: ReactNode; signIn?:(engine:AgentKind)=>void;
   toggle?: (value: boolean) => Promise<boolean>; menu?: (close:()=>void)=>ReactNode; children?: ReactNode;
 }) {
   const t = (zh:string,en:string) => lang === "zh" ? zh : en;
   const { show } = useToast();
   const anchor = useRef<HTMLButtonElement>(null);
-  const [open,setOpen] = useState(false), [confirm,setConfirm] = useState(false), [login,setLogin] = useState(false), [busy,setBusy] = useState(false);
+  const [open,setOpen] = useState(false), [confirm,setConfirm] = useState(false), [busy,setBusy] = useState(false);
   const {status,progress,engine,version,latest_version} = row;
   const active = progress && !progress.error;
   const ready = status === "ready" || status === "update_available";
   useLayoutEffect(()=>{
     if(disabled)setOpen(false);
-    if(!loginAllowed || !node.online || !node.supports_terminal || ready)setLogin(false);
-  },[disabled,loginAllowed,node.online,node.supports_terminal,ready]);
+  },[disabled]);
   const update = status === "update_required" || status === "update_available";
   const blocked = busy || disabled || !node.online;
   const canUpdate=!blocked&&!!latest_version&&latest_version!==version&&node.node_update?.compatibility!=="update_required"&&(!node.update_status||["current","failed"].includes(node.update_status));
@@ -85,11 +103,11 @@ export function ManagedCLI({row, name, node, lang, disabled, toggle, menu, child
       </div>
       {starting ? null : active ? progress.action !== "logout" && progress.action !== "uninstall" && <button className="secondary ghost" disabled={blocked} onClick={()=>act("cancel")}>{t("取消","Cancel")}</button> : <>
         {ready ? <Toggle label={name} disabled={blocked} checked={!!node.agents.find(a=>a.kind===engine)?.enabled} onChange={act}/> :
-          status === "needs_login" ? <button className="secondary" disabled={blocked || !node.supports_terminal} title={!node.supports_terminal?t("请在电脑端开启终端","Enable terminal on this computer"):undefined} onClick={()=>signIn ? signIn(engine) : setLogin(true)}>{t("登录","Sign in")}</button> :
+          status === "needs_login" ? <button className="secondary" disabled={blocked || !signIn || !node.supports_terminal} title={!node.supports_terminal?t("请在电脑端开启终端","Enable terminal on this computer"):undefined} onClick={()=>signIn?.(engine)}>{t("登录","Sign in")}</button> :
           !unknown && !row.found && !update && error !== "checking" && error !== "unsupported" && <button className="secondary" disabled={blocked} title={t(`启用 ${name}`,`Enable ${name}`)} onClick={()=>install ? install(row) : act("install")}>{t("启用","Enable")}</button>}
-        {row.found && signIn && (reinstall || update && !ready) && <button className="secondary" disabled={blocked || (update && !canUpdate)}
+        {row.found && toolbox && (reinstall || update && !ready) && <button className="secondary" disabled={blocked || (update && !canUpdate)}
           onClick={()=>act(update?"update":"install")}>{update?t("更新","Update"):t("重装","Reinstall")}</button>}
-        {row.found && !signIn && <button ref={anchor} disabled={disabled} className="icon-button agent-more" aria-label={`${name} · ${t("更多","More")}`} aria-expanded={open} onClick={()=>setOpen(!open)}><Ellipsis size={18}/>{update&&canUpdate&&<span className="update-dot" title={t("有更新","Update available")}/>}</button>}
+        {row.found && !toolbox && <button ref={anchor} disabled={disabled} className="icon-button agent-more" aria-label={`${name} · ${t("更多","More")}`} aria-expanded={open} onClick={()=>setOpen(!open)}><Ellipsis size={18}/>{update&&canUpdate&&<span className="update-dot" title={t("有更新","Update available")}/>}</button>}
       </>}
     </div>
     {ready && children}
@@ -110,6 +128,5 @@ export function ManagedCLI({row, name, node, lang, disabled, toggle, menu, child
       <p>{t("只移除托管程序，保留登录信息。","Only the managed program will be removed. Your sign-in data will be kept.")}</p>
       <DialogActions><button className="secondary ghost" onClick={()=>setConfirm(false)}>{t("取消","Cancel")}</button><button className="danger" disabled={blocked} onClick={()=>{setConfirm(false);void act("uninstall");}}>{t("卸载","Uninstall")}</button></DialogActions>
     </Modal>}
-    {login && loginAllowed && <AgentLoginDialog node={node} lang={lang} engine={engine} name={name} close={()=>setLogin(false)}/>}
   </div>;
 }

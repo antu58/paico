@@ -79,9 +79,10 @@ internal class DeviceToolLogin(private val row: JsonObject) {
 internal enum class DeviceToolFailure(val code: String? = null) {
     Offline("DEVICE_TOOL_OFFLINE"), Busy("DEVICE_TOOL_BUSY"), Unavailable("DEVICE_TOOL_UNAVAILABLE"),
     Timeout("DEVICE_TOOL_TIMEOUT"), NotFound("DEVICE_TOOL_NOT_FOUND"), LoginNotFound("DEVICE_TOOL_LOGIN_NOT_FOUND"),
-    Forbidden, Expired, Retry;
+    Forbidden, Expired, Retry, Gateway;
 
     fun message(t: (String, String) -> String) = when (this) {
+        Gateway -> t("服务端接口版本不匹配，请联系管理员更新网关。", "Server API mismatch. Ask your administrator to update the gateway.")
         Offline -> t("设备已离线，请在重新上线后重试。", "The device is offline. Try again when it’s online.")
         Busy -> t("工具正在处理另一项操作，请稍后重试。", "The tool is busy. Try again in a moment.")
         Unavailable -> t("此设备暂时无法操作该工具。", "This tool isn’t available on the device right now.")
@@ -96,6 +97,7 @@ internal enum class DeviceToolFailure(val code: String? = null) {
         fun http(status: Int, code: String?): DeviceToolFailure {
             if (status == 401 || status == 403) return Forbidden
             val key = code?.take(80)?.substringBefore(':')
+            if (key == "operation_not_found" || key == "route_not_found") return Gateway
             return entries.firstOrNull { it.code != null && it.code == key } ?: when (status) {
                 404 -> NotFound
                 502, 503 -> Unavailable
@@ -134,6 +136,9 @@ internal interface DeviceToolsClient {
     fun authorizePreview(session: String) {}
 }
 
+private val Node.canRestoreGitHubLogin get() = isCloud &&
+    (tools.isEmpty() || tools.any { it.id == "github" && it.state == DeviceTool.State.LoggedOut })
+
 /** Main-thread state; only start and best-effort cleanup outlive a dismissed presentation. */
 internal class DeviceToolsController(
     private val scope: CoroutineScope,
@@ -142,8 +147,10 @@ internal class DeviceToolsController(
     private val monotonic: () -> Long = { System.nanoTime() / 1_000_000 }
 ) {
     class Context(val node: String, val read: () -> Node?, val client: suspend () -> DeviceToolsClient,
-                  val apply: (List<DeviceTool>, bootstrap: Boolean) -> Unit)
+                  val apply: (List<DeviceTool>, bootstrap: Boolean) -> Unit, val signedIn: () -> Unit = {})
     enum class Dialog { Login, Disconnect }
+    enum class Progress { Fetching, Confirming, Reconnecting }
+    var progress by mutableStateOf(Progress.Fetching); private set
     var dialog by mutableStateOf<Dialog?>(null); private set
     var code by mutableStateOf<String?>(null); private set
     var failure by mutableStateOf<DeviceToolFailure?>(null); private set
@@ -180,15 +187,24 @@ internal class DeviceToolsController(
     fun reconcile() {
         val context = context ?: return
         val id = presentation ?: return
-        val node = context.read()?.takeIf { it.showsDeviceTools } ?: return detach()
-        if (!node.online) { bootstrap?.cancel(); bootstrap = null; close(); return }
+        val node = context.read()?.takeIf { it.node_id == context.node && it.showsDeviceTools } ?: return detach()
         val pending = attempt
-        if (pending?.session != null && node.tools.any { it.id == pending.tool && it.state == DeviceTool.State.LoggedIn }) {
-            pending.session = null
-            close()
+        if (pending != null && node.tools.any { it.id == pending.tool && it.state == DeviceTool.State.LoggedIn }) {
+            succeed(pending)
             return
         }
-        val restore = node.isCloud && node.tools.none { it.state == DeviceTool.State.LoggedIn }
+        if (!node.online) {
+            if (bootstrap?.isCancelled == false && pending == null) didBootstrap = false
+            bootstrap?.cancel(); bootstrap = null
+            if (dialog != Dialog.Login) close()
+            if (pending != null) { poll?.cancel(); poll = null; code = null; progress = Progress.Reconnecting }
+            return
+        }
+        if (foreground && pending != null && poll == null && check(pending)) {
+            progress = if (pending.session == null) Progress.Fetching else Progress.Confirming
+            schedule(pending, 0)
+        }
+        val restore = node.canRestoreGitHubLogin
         if (attempt != null || !restore && node.tools.isNotEmpty() || didBootstrap || !foreground) return
         didBootstrap = true
         bootstrap = scope.launch {
@@ -200,16 +216,18 @@ internal class DeviceToolsController(
                         catch (e: CancellationException) { throw e }
                         catch (_: Exception) { null }
                     coroutineContext.ensureActive()
-                    if (presentation !== id || attempt != null || context.read()?.online != true) return@launch
-                    if (result?.status == "pending" && result.validSession && result.tool == "github" && result.node == context.node) {
+                    val latest = context.read() ?: return@launch
+                    if (presentation !== id || dialog != null || !latest.online || !latest.canRestoreGitHubLogin || latest.node_id != context.node) return@launch
+                    if (result != null && (result.status == "pending" || result.status == "completed") && result.validSession && result.tool == "github" && result.node == context.node) {
                         val a = Attempt(context, result.tool, now(), monotonic())
                         a.client = client
                         attempt = a
+                        progress = Progress.Confirming
                         dialog = Dialog.Login
                         accept(result, a)
                         return@launch
                     }
-                    if (node.tools.isNotEmpty()) return@launch
+                    if (latest.tools.isNotEmpty()) return@launch
                 }
                 val value = client.request(DeviceToolsRoute.ListTools, context.node)
                 coroutineContext.ensureActive()
@@ -223,16 +241,16 @@ internal class DeviceToolsController(
     fun setForeground(active: Boolean) {
         if (foreground == active) return
         foreground = active
-        if (!active) { poll?.cancel(); poll = null; code = null }
-        else {
-            reconcile()
-            attempt?.let { if (check(it) && it.session != null) schedule(it, 0) }
-        }
+        if (!active) {
+            poll?.cancel(); poll = null; code = null
+            if (attempt?.session != null) progress = Progress.Confirming
+        } else reconcile()
     }
     fun begin(id: Any, tool: DeviceTool) {
         val context = context ?: return
         if (presentation !== id || dialog != null || !foreground) return
         val current = context.read()?.takeIf { it.online }?.tools?.firstOrNull { it.id == tool.id } ?: return
+        bootstrap?.cancel(); bootstrap = null
         if (current.canDisconnect) dialog = Dialog.Disconnect
         else if (current.canSignIn) start(context, current.id)
     }
@@ -243,13 +261,15 @@ internal class DeviceToolsController(
         start(context, current.id)
     }
     private fun start(context: Context, tool: String) {
-        dialog = Dialog.Login; failure = null
+        progress = Progress.Fetching; dialog = Dialog.Login; failure = null
         val a = Attempt(context, tool, now(), monotonic())
         attempt = a
         armTimer(a)
         releaseScope.launch {
             try {
                 val client = context.client()
+                if (attempt !== a) return@launch
+                if (context.read()?.online != true) return@launch fail(DeviceToolFailure.Offline)
                 if (!check(a)) return@launch
                 a.client = client
                 val response = DeviceToolLogin(client.request(DeviceToolsRoute.Start(tool), context.node))
@@ -265,33 +285,33 @@ internal class DeviceToolsController(
     private fun accept(response: DeviceToolLogin, a: Attempt) {
         if (attempt !== a) return
         if (!matches(response, a)) return fail(DeviceToolFailure.Retry)
-        when (response.status) {
-            "pending" -> a.session = response.session
-            "completed", "expired", "failed", "canceled" -> a.session = null
-        }
-        if (!check(a)) return
+        if (response.status == "pending") a.session = response.session
+        if (a.context.read()?.let { it.node_id == a.context.node && it.showsDeviceTools } != true) return detach()
+        if (!check(a, requireOnline = false)) return
         val expiry = response.expiry
         if (response.flow != "device_code" || expiry == null || (response.hasChallenge && response.challenge == null)) return fail(DeviceToolFailure.Retry)
         when (response.status) {
             "completed" -> {
-                val tools = response.tools ?: return fail(DeviceToolFailure.Retry)
-                close(); a.context.apply(tools, false)
+                val tools = response.tools?.takeIf { rows -> rows.any { it.id == a.tool && it.state == DeviceTool.State.LoggedIn } }
+                    ?: return fail(DeviceToolFailure.Retry)
+                succeed(a, tools)
             }
             "expired" -> fail(DeviceToolFailure.Expired)
             "failed", "canceled" -> fail(DeviceToolFailure.Retry)
             "pending" -> {
                 a.deadline = minOf(a.deadline, expiry)
-                if (!check(a)) return
-                code = response.challenge.takeIf { foreground }
                 armTimer(a)
+                if (!check(a)) return
+                if (progress == Progress.Reconnecting) progress = Progress.Confirming
+                code = response.challenge.takeIf { foreground }
                 if (foreground) schedule(a, if (code == null) 600 else 1_800)
             }
             else -> fail(DeviceToolFailure.Retry)
         }
     }
-    private fun check(a: Attempt): Boolean {
+    private fun check(a: Attempt, requireOnline: Boolean = true): Boolean {
         if (attempt !== a) return false
-        if (a.context.read()?.online != true) { close(); return false }
+        if (requireOnline && a.context.read()?.online != true) { poll = null; code = null; progress = Progress.Reconnecting; return false }
         if (now() >= a.deadline || monotonic() >= a.monotonicLimit) { fail(DeviceToolFailure.Expired); return false }
         return true
     }
@@ -303,10 +323,18 @@ internal class DeviceToolsController(
                 delay(wait)
                 if (!check(a)) return@launch
                 val response = DeviceToolLogin(client.request(DeviceToolsRoute.Status(session), a.context.node))
-                coroutineContext.ensureActive()
+                if (response.status != "completed") coroutineContext.ensureActive()
                 accept(response, a)
             } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { if (attempt === a) fail(DeviceToolFailure.from(e)) }
+            catch (e: Exception) {
+                coroutineContext.ensureActive()
+                if (attempt !== a) return@launch
+                val reason = DeviceToolFailure.from(e)
+                if (e is java.io.IOException || reason in listOf(DeviceToolFailure.Offline, DeviceToolFailure.Timeout, DeviceToolFailure.Unavailable)) {
+                    code = null; progress = Progress.Reconnecting
+                    schedule(a, 2_000)
+                } else fail(reason)
+            }
         }
         poll?.start()
     }
@@ -321,6 +349,12 @@ internal class DeviceToolsController(
         val client = a.client ?: return
         releaseScope.launch { runCatching { client.request(DeviceToolsRoute.Cancel(session), a.context.node) } }
     }
+    private fun succeed(a: Attempt, tools: List<DeviceTool>? = null) {
+        a.session = null
+        close()
+        if (tools != null) a.context.apply(tools, false)
+        a.context.signedIn()
+    }
     private fun invalidate() {
         val prior = attempt; attempt = null
         code = null; poll?.cancel(); poll = null; timer?.cancel(); timer = null
@@ -329,6 +363,7 @@ internal class DeviceToolsController(
     private fun fail(error: DeviceToolFailure) { invalidate(); failure = error }
     fun close(id: Any? = null) {
         if (id != null && presentation !== id) return
+        if (dialog == Dialog.Login) bootstrap = null
         invalidate(); disconnect?.cancel(); disconnect = null; disconnecting = false; dialog = null; failure = null
     }
     fun confirmDisconnect(id: Any) {
@@ -344,6 +379,7 @@ internal class DeviceToolsController(
         change(id, context, DeviceToolsRoute.Manage(tool.id, install))
     }
     private fun change(id: Any, context: Context, route: DeviceToolsRoute) {
+        bootstrap?.cancel()
         val previous = context.read()?.tools
         failure = null; disconnecting = true
         disconnect = scope.launch {

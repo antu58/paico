@@ -46,12 +46,18 @@ export function loginChallenge(engine: string, buffer: Terminal["buffer"]["activ
   }
 }
 
-export function ManagedLogin({engine,challenge,ended,lang,children}:{
+export function ManagedLogin({engine,challenge,ended,online,lang,children}:{
   engine:string;
-  challenge?:Challenge; ended:boolean; lang:Lang; children:ReactNode;
+  challenge?:Challenge; ended:boolean; online:boolean; lang:Lang; children:ReactNode;
 }) {
   const sync=api.hosts;
-  const live=useSyncExternalStore(sync?.observe ?? (()=>()=>{}),()=>!sync || sync.live);
+  const live=useSyncExternalStore(sync?.observe ?? (()=>()=>{}),()=>!sync || sync.live) && online;
+  const [confirming,setConfirming]=useState(false);
+  useEffect(()=>{
+    const resume=()=>{if(!document.hidden && challenge)setConfirming(true);};
+    document.addEventListener("visibilitychange",resume);
+    return ()=>document.removeEventListener("visibilitychange",resume);
+  },[challenge]);
   const copy=useCopyText(lang,true);
   const [fallback,setFallback]=useState(false);
   const [manual,setManual]=useState(false);
@@ -62,7 +68,7 @@ export function ManagedLogin({engine,challenge,ended,lang,children}:{
   },[]);
   const code=challenge?.code;
   return <div className="device-tool-login">
-    {ended ? <p role="status">{t("登录会话已结束，请查看智能体状态。","Sign-in session ended. Check the agent status.")}</p> : <>
+    {ended && live ? <p role="status">{t("登录会话已结束，请查看智能体状态。","Sign-in session ended. Check the agent status.")}</p> : <>
       {challenge && <div className="agent-login-challenge" hidden={!live}>
         {code ? <>
           <p>{t("复制一次性验证码，在授权页输入后返回。","Copy the code, enter it in your browser, then return here.")}</p>
@@ -75,7 +81,8 @@ export function ManagedLogin({engine,challenge,ended,lang,children}:{
         </a>
       </div>}
       <p role="status" className="device-auth-status"><span className="device-auth-spinner"/>
-        {!live?t("正在重新连接…","Reconnecting…"):challenge?t("等待授权…","Waiting for authorization…"):t("正在获取登录信息…","Getting sign-in details…")}</p>
+        {!live?t("等待重新连接…","Waiting to reconnect…"):confirming?t("正在确认授权…","Confirming authorization…"):
+          challenge?t("等待授权…","Waiting for authorization…"):t("正在获取授权码…","Getting an authorization code…")}</p>
       {live && fallback && engine!=="codex" && (!code || manual) && <button type="button" className="secondary" onClick={()=>setManual(!manual)}>
         {manual?t("收起交互登录","Hide interactive sign-in"):t("继续交互登录","Continue interactive sign-in")}
       </button>}

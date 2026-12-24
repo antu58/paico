@@ -96,7 +96,7 @@ struct DeviceToolLogin: Codable {
 enum DeviceToolFailure: String, Error {
     case offline = "DEVICE_TOOL_OFFLINE", busy = "DEVICE_TOOL_BUSY", unavailable = "DEVICE_TOOL_UNAVAILABLE"
     case timeout = "DEVICE_TOOL_TIMEOUT", notFound = "DEVICE_TOOL_NOT_FOUND", loginNotFound = "DEVICE_TOOL_LOGIN_NOT_FOUND"
-    case forbidden, expired, retry
+    case forbidden, expired, retry, gateway
 
     static func http(_ status: Int, code: String?) -> Self {
         switch status {
@@ -106,6 +106,7 @@ enum DeviceToolFailure: String, Error {
         if let code {
             // The gateway also uses `error: "CODE: …"`. Keep only a recognized code.
             let prefix = String(code.prefix(80)).split(separator: ":", maxSplits: 1).first.map(String.init)
+            if prefix == "operation_not_found" || prefix == "route_not_found" { return .gateway }
             if let prefix, let known = Self(rawValue: prefix), prefix.hasPrefix("DEVICE_TOOL_") { return known }
         }
         switch status {
@@ -118,6 +119,7 @@ enum DeviceToolFailure: String, Error {
 
     @MainActor func message(_ p: Preferences) -> String {
         switch self {
+        case .gateway: p.text("服务端接口版本不匹配，请联系管理员更新网关。", "Server API mismatch. Ask your administrator to update the gateway.")
         case .offline: p.text("设备已离线，请在重新上线后重试。", "The device is offline. Try again when it’s online.")
         case .busy: p.text("工具正在处理另一项操作，请稍后重试。", "The tool is busy. Try again in a moment.")
         case .unavailable: p.text("此设备暂时无法操作该工具。", "This tool isn’t available on the device right now.")
@@ -213,6 +215,12 @@ struct RemoteDeviceToolsClient: DeviceToolsClient {
 }
 #endif
 
+private extension Node {
+    var canRestoreGitHubLogin: Bool {
+        isCloud && (tools?.isEmpty != false || tools?.contains { $0.id == "github" && $0.state == .loggedOut } == true)
+    }
+}
+
 @MainActor final class DeviceToolsController: ObservableObject {
     struct Context {
         let node: String
@@ -220,9 +228,12 @@ struct RemoteDeviceToolsClient: DeviceToolsClient {
         let online: () -> Bool
         let client: () async throws -> any DeviceToolsClient
         let apply: ([DeviceTool], Bool) -> Void
+        var signedIn: () -> Void = {}
     }
     enum Dialog { case login, disconnect }
     @Published private(set) var dialog: Dialog?
+    enum Progress { case fetching, confirming, reconnecting }
+    @Published private(set) var progress = Progress.fetching
     @Published private(set) var code: String?
     @Published private(set) var failure: DeviceToolFailure?
     @Published private(set) var disconnecting = false
@@ -272,21 +283,23 @@ struct RemoteDeviceToolsClient: DeviceToolsClient {
     }
     func reconcile() {
         guard let context, let id = presentation else { return }
-        guard let node = context.read(), node.showsDeviceTools else { detach(); return }
+        guard let node = context.read(), node.id == context.node, node.showsDeviceTools else { detach(); return }
+        if let attempt, node.tools?.contains(where: { $0.id == attempt.tool && $0.state == .loggedIn }) == true {
+            succeed(attempt)
+            return
+        }
         guard context.online() else {
-            bootstrap?.cancel(); bootstrap = nil; didBootstrap = false
+            if bootstrap?.isCancelled == false && attempt == nil { didBootstrap = false }
+            bootstrap?.cancel(); bootstrap = nil
             poll?.cancel(); poll = nil; code = nil
+            if attempt != nil { progress = .reconnecting }
             return
         }
-        if let attempt, attempt.session != nil, node.tools?.contains(where: { $0.id == attempt.tool && $0.state == .loggedIn }) == true {
-            attempt.session = nil
-            close()
-            return
-        }
-        if foreground, let attempt, attempt.session != nil, poll == nil, check(attempt) {
+        if foreground, let attempt, poll == nil, check(attempt) {
+            progress = attempt.session == nil ? .fetching : .confirming
             schedule(attempt, after: .zero)
         }
-        let restore = node.isCloud && node.tools?.first?.state != .loggedIn
+        let restore = node.canRestoreGitHubLogin
         guard attempt == nil, node.tools?.isEmpty != false || restore, !didBootstrap, foreground else { return }
         didBootstrap = true
         bootstrap = Task { [weak self] in
@@ -294,17 +307,19 @@ struct RemoteDeviceToolsClient: DeviceToolsClient {
                 let client = try await context.client()
                 try Task.checkCancellation()
                 if restore, let response: DeviceToolLogin = try? await Self.read(client, .status("current"), node.id),
-                   !Task.isCancelled, let self, self.presentation == id, self.attempt == nil, context.online(),
+                   !Task.isCancelled, let self, self.presentation == id, self.dialog == nil, context.online(),
+                   let latest = context.read(), latest.id == node.id, latest.canRestoreGitHubLogin,
                    response.tool == "github", response.node_id == node.id, response.validSessionID,
                    response.status == "pending" || response.status == "completed" {
                     let a = Attempt(context: context, tool: response.tool, now: self.now(), monotonic: self.monotonic())
                     a.client = client
                     self.attempt = a
+                    self.progress = .confirming
                     self.dialog = .login
                     self.accept(response, a)
                     return
                 }
-                guard node.tools?.isEmpty != false else { return }
+                guard !Task.isCancelled, context.read()?.tools?.isEmpty != false else { return }
                 let receipt: DeviceToolsReceipt = try await Self.read(client, .list, node.id)
                 guard !Task.isCancelled, self?.presentation == id, context.online(), receipt.node_id == node.id else { return }
                 context.apply(receipt.tools, true)
@@ -316,6 +331,7 @@ struct RemoteDeviceToolsClient: DeviceToolsClient {
         foreground = active
         if !active {
             poll?.cancel(); poll = nil; code = nil
+            if attempt?.session != nil { progress = .confirming }
         } else {
             reconcile()
         }
@@ -323,6 +339,7 @@ struct RemoteDeviceToolsClient: DeviceToolsClient {
     func begin(_ id: UUID, _ tool: DeviceTool) {
         guard presentation == id, dialog == nil, foreground, let context, context.online(),
               let current = context.read()?.tools?.first(where: { $0.id == tool.id }) else { return }
+        bootstrap?.cancel(); bootstrap = nil
         if current.canDisconnect { dialog = .disconnect }
         else if current.canSignIn { start(context, tool: current.id) }
     }
@@ -332,7 +349,7 @@ struct RemoteDeviceToolsClient: DeviceToolsClient {
         start(context, tool: current.id)
     }
     private func start(_ context: Context, tool: String) {
-        failure = nil; dialog = .login
+        progress = .fetching; failure = nil; dialog = .login
         let a = Attempt(context: context, tool: tool, now: now(), monotonic: monotonic())
         attempt = a
         armTimer(a)
@@ -340,6 +357,8 @@ struct RemoteDeviceToolsClient: DeviceToolsClient {
         Task { [weak self] in
             do {
                 let client = try await context.client()
+                guard self?.attempt === a else { return }
+                guard context.online() else { throw DeviceToolFailure.offline }
                 guard self?.check(a) == true else { return }
                 a.client = client
                 let response: DeviceToolLogin = try await Self.read(client, .start(tool), context.node)
@@ -358,29 +377,30 @@ struct RemoteDeviceToolsClient: DeviceToolsClient {
         guard attempt === a else { return }
         guard Self.matches(response, a) else { fail(.retry); return }
         if response.status == "pending" { a.session = response.session_id }
-        else if ["completed", "expired", "failed", "canceled"].contains(response.status) { a.session = nil }
-        guard check(a) else { return }
+        guard let node = a.context.read(), node.id == a.context.node, node.showsDeviceTools else { detach(); return }
+        guard check(a, requireOnline: false) else { return }
         guard response.flow == "device_code", let expiry = response.expiry,
               !response.hasChallenge || response.challenge != nil else { fail(.retry); return }
         switch response.status {
         case "completed":
-            guard let tools = response.tools else { fail(.retry); return }
-            close(); a.context.apply(tools, false)
+            guard let tools = response.tools, tools.contains(where: { $0.id == a.tool && $0.state == .loggedIn }) else { fail(.retry); return }
+            succeed(a, tools: tools)
         case "expired": fail(.expired)
         case "failed", "canceled": fail(.retry)
         case "pending":
             a.deadline = min(a.deadline, expiry)
+            armTimer(a)
             guard check(a) else { return }
+            if progress == .reconnecting { progress = .confirming }
             let nextCode = foreground ? response.challenge : nil
             if code != nextCode { code = nextCode }
-            armTimer(a)
             if foreground { schedule(a, after: code == nil ? .milliseconds(600) : .milliseconds(1800)) }
         default: fail(.retry)
         }
     }
-    private func check(_ a: Attempt) -> Bool {
+    private func check(_ a: Attempt, requireOnline: Bool = true) -> Bool {
         guard attempt === a else { return false }
-        guard a.context.online() else { poll = nil; code = nil; return false }
+        guard !requireOnline || a.context.online() else { poll = nil; code = nil; progress = .reconnecting; return false }
         guard now() < a.deadline, monotonic() < a.monotonicLimit else { fail(.expired); return false }
         return true
     }
@@ -391,12 +411,13 @@ struct RemoteDeviceToolsClient: DeviceToolsClient {
                 try await Task.sleep(for: delay)
                 guard self?.check(a) == true else { return }
                 let response: DeviceToolLogin = try await Self.read(client, .status(session), a.context.node)
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled || response.status == "completed" else { return }
                 self?.accept(response, a)
             } catch {
                 guard !Task.isCancelled, let self, self.attempt === a else { return }
                 let reason = Self.failure(error)
                 if [.offline, .timeout, .unavailable].contains(reason) || error is URLError {
+                    self.code = nil; self.progress = .reconnecting
                     self.schedule(a, after: .seconds(2))
                 } else { self.fail(reason) }
             }
@@ -415,6 +436,12 @@ struct RemoteDeviceToolsClient: DeviceToolsClient {
         guard let client = a.client else { return }
         Task { _ = try? await client.request(.cancel(session), node: a.context.node) }
     }
+    private func succeed(_ a: Attempt, tools: [DeviceTool]? = nil) {
+        a.session = nil
+        close()
+        if let tools { a.context.apply(tools, false) }
+        a.context.signedIn()
+    }
     private func invalidate() {
         let prior = attempt; attempt = nil
         code = nil; poll?.cancel(); poll = nil; timer?.cancel(); timer = nil
@@ -423,6 +450,7 @@ struct RemoteDeviceToolsClient: DeviceToolsClient {
     private func fail(_ error: DeviceToolFailure) { invalidate(); failure = error }
     func close(_ id: UUID? = nil) {
         guard id == nil || presentation == id else { return }
+        if dialog == .login { bootstrap = nil }
         invalidate(); disconnect?.cancel(); disconnect = nil
         dialog = nil; disconnecting = false; failure = nil
     }
@@ -437,6 +465,7 @@ struct RemoteDeviceToolsClient: DeviceToolsClient {
         change(context, id, .manage(tool.id, install: install))
     }
     private func change(_ context: Context, _ id: UUID, _ route: DeviceToolsRoute) {
+        bootstrap?.cancel()
         let previous = context.read()?.tools
         failure = nil; disconnecting = true
         disconnect = Task { [weak self] in
@@ -562,7 +591,7 @@ struct DeviceToolsSection: View {
         } message: { _ in Text(p.text("将断开此设备上的连接并移除工具。", "This disconnects and removes the tool on this device.")) }
         .onAppear { state.attachDeviceTools(presentation, node: node.id) }
         .onDisappear { controller.detach(presentation) }
-        .onChange(of: node.online) { _, _ in controller.reconcile() }
+        .onChange(of: state.deviceToolsOnline(node)) { _, _ in controller.reconcile() }
         .sheet(isPresented: Binding(get: { controller.presentation == presentation && controller.dialog == .login },
                                     set: { if !$0 { controller.close(presentation) } })) {
             modal.interactiveDismissDisabled(true).presentationDetents([.height(300), .large])
@@ -662,7 +691,11 @@ struct DeviceToolsSection: View {
                 .accessibilityIdentifier("device-tool-authorize")
                 DeviceLoginProgress(text: p.text("等待授权…", "Waiting for authorization…"))
             } else {
-                DeviceLoginProgress(text: p.text("正在获取授权码…", "Getting an authorization code…"))
+                switch controller.progress {
+                case .fetching: DeviceLoginProgress(text: p.text("正在获取授权码…", "Getting an authorization code…"))
+                case .confirming: DeviceLoginProgress(text: p.text("正在确认授权…", "Confirming authorization…"))
+                case .reconnecting: DeviceLoginProgress(text: p.text("等待重新连接…", "Waiting to reconnect…"))
+                }
             }
         }
         .skiffSheetNavigation(background: SkiffTheme.floatingBg)
@@ -698,7 +731,7 @@ struct DeviceLoginForm<Content: View>: View {
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Button(p.text("取消", "Cancel"), action: cancel)
-                    .disabled(busy).accessibilityIdentifier(prefix + "-close")
+                    .environment(\.isEnabled, !busy).accessibilityIdentifier(prefix + "-close")
             }
         }
     }

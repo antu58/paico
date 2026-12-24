@@ -36,6 +36,7 @@ extension Node {
 
 extension EnvironmentValues {
     @Entry var compactDeviceList = false
+    @Entry fileprivate var managedLogin: Binding<ManagedLogin?> = .constant(nil)
 }
 
 struct DeviceActionLabel: View {
@@ -151,6 +152,42 @@ private struct MaintenanceIcon: View {
     }
 }
 
+// A successful probe replaces the sign-in row with an agent card. The device
+// page must own the sheet so that replacement cannot discard the result.
+private struct ManagedLogin: Identifiable {
+    let target: DeviceMaintenance
+    let engine: String
+    var id: UUID { target.id }
+}
+
+private struct ManagedLoginSheet: ViewModifier {
+    @EnvironmentObject private var state: AppState
+    @State private var login: ManagedLogin?
+
+    func body(content: Content) -> some View {
+        content.environment(\.managedLogin, $login)
+        .sheet(item: $login) { request in
+            let device = request.target.device(in: state)
+            Group {
+                if let device { TerminalView(node: device, login: request.engine) }
+            }
+            .skiffSheetNavigation(background: SkiffTheme.floatingBg)
+            .interactiveDismissDisabled()
+            .presentationDetents([.height(300), .large])
+            .presentationDragIndicator(.visible)
+            .onChange(of: device, initial: true) { _, current in
+                guard login?.id == request.id else { return }
+                guard let current, current.owned == true else { login = nil; return }
+                if current.probe(request.engine)?.ready == true {
+                    login = nil
+                    let name = AgentProbe.label(request.engine)
+                    state.showLocalToast(zh: "\(name) 登录成功", en: "Signed in to \(name)", resourceType: "node", resourceID: current.id)
+                } else if current.online && !current.canTerminal { login = nil }
+            }
+        }
+    }
+}
+
 private struct ManagedCLIRow: View {
     @EnvironmentObject private var state: AppState
     @EnvironmentObject private var p: Preferences
@@ -158,7 +195,7 @@ private struct ManagedCLIRow: View {
     let probe: AgentProbe
     var onEdit: (() -> Void)?
     var onReset: (() -> Void)?
-    @State private var login: DeviceMaintenance?
+    @Environment(\.managedLogin) private var login
     @State private var confirm = false
     private var name: String { AgentProbe.label(probe.engine) }
     private var agent: NodeAgent? { node.externalAgent(probe.engine) }
@@ -214,7 +251,9 @@ private struct ManagedCLIRow: View {
                 Toggle(name, isOn: Binding(get: { agent?.enabled == true }, set: { enabled in
                     Task { _ = await state.setAgentEnabled(nodeID: node.id, engine: probe.engine, enabled: enabled) }
                 })).labelsHidden().accessibilityIdentifier("skiff-agent-toggle-" + probe.engine)
-            case "login": Button(p.text("登录", "Sign in")) { login = DeviceMaintenance(state, node) }.disabled(!node.canTerminal)
+            case "login": Button(p.text("登录", "Sign in")) {
+                if let target = DeviceMaintenance(state, node) { login.wrappedValue = ManagedLogin(target: target, engine: probe.engine) }
+            }.disabled(!node.canTerminal)
                 .accessibilityIdentifier("agent-login-" + probe.engine)
             case "install" where !probe.found: Button(p.text("启用", "Enable")) { act("install") }
             default: EmptyView()
@@ -257,17 +296,6 @@ private struct ManagedCLIRow: View {
         .font(.subheadline)
         .frame(minHeight: 44)
         .disabled(!node.online || state.busy)
-        .sheet(item: $login) { target in
-            let device = target.device(in: state)
-            TerminalView(node: node, login: probe.engine)
-                .skiffSheetNavigation(background: SkiffTheme.floatingBg)
-                .interactiveDismissDisabled()
-                .presentationDetents([.height(300), .large])
-                .presentationDragIndicator(.visible)
-                .onChange(of: device?.canTerminal != true || device?.probe(probe.engine)?.ready == true, initial: true) { _, done in
-                    if done { login = nil }
-                }
-        }
         .alert(p.text("卸载 \(name)？", "Uninstall \(name)?"), isPresented: $confirm) {
             Button(p.text("取消", "Cancel"), role: .cancel) {}
             Button(p.text("卸载", "Uninstall"), role: .destructive) { act("uninstall") }
@@ -684,7 +712,7 @@ struct NodeDetail: View {
 
                     if node.showsDeviceTools, preview || (!node.isCloud && host?.owned == true && node.tools != nil), let account = state.workspace.account {
                         DeviceToolsSection(controller: state.deviceTools, node: node)
-                            .id([account.user_id, account.subject, node.id])
+                            .id([account.user_id, account.subject, node.id, node.created_at ?? ""])
                     }
 
                     if !node.isCloud, node.supportsAgents,
@@ -781,6 +809,7 @@ struct NodeDetail: View {
         .background(SkiffTheme.canvas.ignoresSafeArea())
         .modifier(NodeManagement(node: node, importing: $importing, renaming: $renaming, confirmDeletion: $confirmDeletion, deleted: { dismiss() }))
         .navigationDestination(isPresented: $terminal) { TerminalView(node: node) }
+        .modifier(ManagedLoginSheet())
         .sheet(item: $editingAgent) { agent in NodeAgentEditor(nodeID: node.id, agent: agent) }
         .sheet(item: $maintenance) { target in
             Group {
@@ -1463,6 +1492,7 @@ struct ManageAgentsView: View {
                 .frame(maxWidth: .infinity)
             }
         }
+        .modifier(ManagedLoginSheet())
         .navigationTitle(p.text("管理智能体", "Manage agents"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -1773,6 +1803,7 @@ struct TerminalView: View {
     let node: Node
     var login: String? = nil
     @State private var interactive = false
+    @State private var confirming = false
     @State private var browser: URL?
     var body: some View {
         VStack(spacing: 0) {
@@ -1783,7 +1814,10 @@ struct TerminalView: View {
             if login == nil || !connection.started { connection.start(state: state, node: node, login: login) }
         }
         .onDisappear { connection.stop() }
-        .onChange(of: phase) { _, value in if value == .background && login == nil { connection.stop() } }
+        .onChange(of: phase) { _, value in
+            if value == .background && login == nil { connection.stop() }
+            if value == .active && login != nil && connection.connected { confirming = true }
+        }
     }
 
     private func signIn(_ engine: String) -> some View {
@@ -1791,10 +1825,12 @@ struct TerminalView: View {
         let challenge = ManagedLoginChallenge.parse(engine, connection.output)
         return DeviceLoginForm(title: p.text("登录 \(name)", "Sign in to \(name)"), icon: Image(systemName: "terminal"),
                                prefix: "agent-login", cancel: { dismiss() }) {
-            if connection.ended || connection.failure != nil {
+            if !node.online || state.networkAvailable == false {
+                DeviceLoginProgress(text: p.text("等待重新连接…", "Waiting to reconnect…"))
+            } else if connection.ended || connection.failure != nil {
                 Text(p.text("登录会话已结束，请查看智能体状态。", "Sign-in session ended. Check the agent status."))
                     .foregroundStyle(SkiffTheme.danger)
-                Button(p.text("重试", "Try again")) { connection.start(state: state, node: node, login: engine) }
+                Button(p.text("重试", "Try again")) { confirming = false; connection.start(state: state, node: node, login: engine) }
                     .buttonStyle(SkiffSecondaryButtonStyle())
             } else if phase == .active {
                 if let challenge {
@@ -1816,7 +1852,8 @@ struct TerminalView: View {
                     }
                     .accessibilityIdentifier("agent-login-authorize")
                 }
-                DeviceLoginProgress(text: challenge == nil ? p.text("正在获取登录信息…", "Getting sign-in details…") : p.text("等待授权…", "Waiting for authorization…"))
+                DeviceLoginProgress(text: confirming ? p.text("正在确认授权…", "Confirming authorization…") :
+                    challenge == nil ? p.text("正在获取授权码…", "Getting an authorization code…") : p.text("等待授权…", "Waiting for authorization…"))
                 if engine != "codex", challenge?.code == nil, connection.connected {
                     Button(p.text("继续交互登录", "Continue interactive sign-in")) { interactive = true }
                         .buttonStyle(SkiffSecondaryButtonStyle(ghost: true))

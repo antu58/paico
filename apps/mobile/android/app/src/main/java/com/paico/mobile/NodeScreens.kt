@@ -642,11 +642,14 @@ internal fun TransferContent(
 
 @Composable
 internal fun ManagedLoginDialog(model: AppModel, remote: DeviceApi?, node: Node, engine: String, close: () -> Unit) {
+    val name = externalAgents.first { it.first == engine }.second
     if (node.agent_probes.any { it.engine == engine && it.ready }) {
-        LaunchedEffect(Unit) { close() }
+        LaunchedEffect(Unit) {
+            close()
+            model.showOperationToast("$name 登录成功", "Signed in to $name")
+        }
         return
     }
-    val name = externalAgents.first { it.first == engine }.second
     LinearDialog(
         modifier = Modifier.width(authorizationDialogWidth),
         onDismissRequest = {},
@@ -738,20 +741,22 @@ private fun ColumnScope.TerminalPanel(model: AppModel, remote: DeviceApi?, node:
     var interactive by remember { mutableStateOf(false) }
     if (login != null) {
         val ended = status == "failed" || status == "closed"
-        val live = model.foreground && model.authorized(node)
+        val live = model.foreground && model.deviceToolsOnline(node) && model.authorized(node)
+        var confirming by remember { mutableStateOf(false) }
+        LaunchedEffect(model.foreground) { if (!model.foreground && connected) confirming = true }
         if (!interactive || ended || !live || challenge?.code != null) {
             val uri = LocalUriHandler.current
             var browserFailed by remember { mutableStateOf(false) }
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 val details = challenge
                 when {
+                    !live -> ToolProgress(model.t("等待重新连接…", "Waiting to reconnect…"))
                     ended -> Text(model.t("登录会话已结束，请查看智能体状态。", "Sign-in session ended. Check the agent status."), color = linear.danger)
-                    !live -> ToolProgress(model.t("正在重新连接…", "Reconnecting…"))
-                    details == null -> ToolProgress(model.t("正在获取登录信息…", "Getting sign-in details…"))
+                    details == null -> ToolProgress(model.t("正在获取授权码…", "Getting an authorization code…"))
                     else -> {
                         val name = externalAgents.first { it.first == login }.second
                         AuthorizationActions(model, name, details.code, "agent-login", model.t("打开浏览器登录", "Sign in via browser"),
-                            copy = { model.copyText(it, login) }) {
+                            confirming = confirming, copy = { model.copyText(it, login) }) {
                             if (!model.preview) browserFailed = runCatching { uri.openUri(details.url) }.isFailure
                         }
                         if (browserFailed) Text(model.t("无法打开浏览器。", "Couldn’t open the browser."), color = linear.danger)

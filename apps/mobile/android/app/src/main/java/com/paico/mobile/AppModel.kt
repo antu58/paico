@@ -325,7 +325,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             if (current != null && (!bootstrap || current.tools.isEmpty()) && tools != current.tools) {
                 workspace = workspace.copy(nodes = workspace.nodes.map { if (it.node_id == node) it.copy(tools = tools) else it })
             }
-        }))
+        }, signedIn = { showOperationToast("GitHub 登录成功", "Signed in to GitHub") }))
     }
     internal val activeRepository get() = repository
     private val installation = settings.getString("device_installation", null) ?: UUID.randomUUID().toString().also {

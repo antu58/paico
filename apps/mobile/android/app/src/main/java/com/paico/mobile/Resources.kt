@@ -613,7 +613,7 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
         return
     }
     val canLogin = canManageCli && node?.canTerminal == true && (client == null || host?.owned == true)
-    var login by remember(owner, ops, node?.node_id, node?.created_at, canLogin) { mutableStateOf<String?>(null) }
+    var login by remember(owner, ops, node?.node_id, node?.created_at) { mutableStateOf<String?>(null) }
     fun openLogin(engine: String) {
         if (canLogin && authorized) {
             manageAgents = false
@@ -621,7 +621,10 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
         }
     }
     if (node != null && ops != null) login?.let { engine ->
-        ManagedLoginDialog(model, ops.remote, node, engine) { login = null }
+        val revoked = node.owned != true || client != null && host?.owned != true
+        if (revoked || node.online && !canLogin && node.agent_probes.none { it.engine == engine && it.ready }) {
+            LaunchedEffect(engine) { login = null }
+        } else ManagedLoginDialog(model, ops.remote, node, engine) { login = null }
     }
     Split(model, wide, node != null, { client?.sync?.cancelAcquisition(); selected = "" }, {
         val english = model.display.english()
