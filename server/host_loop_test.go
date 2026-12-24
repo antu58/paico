@@ -74,7 +74,11 @@ func checkHostProjection(t *testing.T, f *agentProbeFixture) {
 	t.Log("workspace, delta, hosts_only, detail: both owned v1 nodes, all nine capability flags")
 }
 func TestHostFirstLostHeaders(t *testing.T) { hostLoop(t, true) }
-func TestHostLoop(t *testing.T)             { hostLoop(t, false) }
+func TestHostLoop(t *testing.T) {
+	// Count only the scripted turns, independent of the local upkeep hour.
+	t.Setenv("MEMORY_UPKEEP_ENABLED", "false")
+	hostLoop(t, false)
+}
 func hostLoop(t *testing.T, drop bool) {
 	ctx := t.Context()
 	a := platformTestApp(t)
