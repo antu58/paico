@@ -1414,12 +1414,13 @@ describe("workspace title bar", () => {
     await render(width);
     expect(Boolean(host.querySelector(".session-tabs"))).toBe(visible);
     expect(Boolean(host.querySelector(".session-select"))).toBe(!visible);
+    if (!visible) expect(host.querySelector(".chat-heading strong")?.textContent).toBe("艾拉");
   });
   it("keeps New chat and the detail toggle in the center and the bell above the avatar", async () => {
     await render();
     const center = host.querySelector(".workspace-titlebar-center")!;
     const panel = host.querySelector(".workspace-titlebar-panel");
-    expect(center.querySelector(".session-tabs")).not.toBeNull();
+    expect(center.firstElementChild?.className).toBe("session-tabs");
     expect(center.contains(titleButton("新建会话"))).toBe(true);
     expect(panel).toBeNull();
     expect(titleButton("通知中心").nextElementSibling).toBe(host.querySelector(".account-wrap"));

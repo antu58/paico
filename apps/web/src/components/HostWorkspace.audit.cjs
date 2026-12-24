@@ -214,7 +214,7 @@ async function audit(origin,electron) {
     await page.goto("about:blank");await page.goto(origin+"/#"+(dark?"dark&en&":"")+flags);
   };
   const visible=selector=>page.locator(selector).first().waitFor();
-  const headingStatus=page.locator(":is(.chat-heading,.titlebar-current-member) .sr-only");
+  const paiStatus=page.locator(":is(.chat-heading,.sidebar-pai-main) .sr-only").first();
   const button=name=>page.getByRole("button",{name,exact:true}).first();
   const form=page.locator(".pai-create");
   const newPai=page.locator("dialog .primary").first();
@@ -258,7 +258,7 @@ async function audit(origin,electron) {
     state.onboarding.ready_host_node_ids=[];
     Object.assign(state.bots[0],{online:false,host_online:false,availability:"host_offline",effective_chat:null});
     emit("node.updated");
-    await headingStatus.filter({hasText:/离线|Offline/}).waitFor();
+    await paiStatus.filter({hasText:/离线|Offline/}).waitFor();
     const text=electron?"Summarize this week’s notes":"整理本周的笔记";
     await input.fill(text);
     assert(await send.isEnabled());
@@ -276,7 +276,7 @@ async function audit(origin,electron) {
     assert.equal(await input.inputValue(),"draft 713");
     switchTo("complete");
     for(const stream of streams)stream.end();
-    await headingStatus.filter({hasText:/在线|Online/}).waitFor();
+    await paiStatus.filter({hasText:/在线|Online/}).waitFor();
     assert.equal(chats.length,1);
     assert.equal(chats[0].message,text);
     assert(chats[0].client_message_id);
@@ -475,7 +475,9 @@ async function audit(origin,electron) {
     ];
     await go(en);
     await visible(".assistant-message > .avatar img");
-    await headingStatus.filter({hasText:/在线|Online/}).waitFor();
+    await paiStatus.filter({hasText:/在线|Online/}).waitFor();
+    if(phone)assert.equal(await page.locator(".chat-heading strong").innerText(),en?"Ella":"艾拉");
+    else assert.equal(await page.locator(".session-tab-title").first().innerText(),chat.title);
     const info=async()=>{
       if(!await page.locator(".host-profile").isVisible())await page.getByRole("button",{name:/展开\s*派派详情|Expand Pai Details/}).first().click();
       await visible(".member-profile-heading");
@@ -550,6 +552,33 @@ async function audit(origin,electron) {
       }
       if(phone)await page.locator(".phone-pai .panel-close").click();
     }
+    if(phone)return;
+    if(await page.locator("dialog[open] .bot-panel").count())await page.keyboard.press("Escape");
+    const tabs=page.locator(".session-tabs"), toggle=page.locator(".workspace-titlebar-leading > .icon-button").last();
+    const add=button(en?"New chat":"新建会话");
+    await add.click();
+    const temporary=tabs.locator("[data-temporary]");
+    await temporary.waitFor();
+    for(const folded of [false,true]){
+      await shot(prefix+(folded?"-folded":"-tabs"));
+      const header=await tabs.evaluate(el=>{
+        const bar=el.closest("header"), region=node=>getComputedStyle(node).getPropertyValue("-webkit-app-region");
+        return {
+          inset:el.firstElementChild.getBoundingClientRect().left-el.parentElement.getBoundingClientRect().left,
+          drag:region(bar), controls:[...bar.querySelectorAll("button,.session-tab")].every(node=>region(node)==="no-drag")
+        };
+      });
+      assert.equal(header.inset,8);
+      if(electron)assert(header.drag==="drag" && header.controls);
+      await toggle.click();
+      await page.locator(folded?".app-shell:not(.sidebar-folded)":".app-shell.sidebar-folded").waitFor();
+    }
+    await tabs.getByText(chat.title,{exact:true}).click();
+    assert.equal(await input.inputValue(),draft);
+    await temporary.waitFor({state:"detached"});
+    await add.click();
+    await temporary.locator(".session-tab-close").click();
+    await temporary.waitFor({state:"detached"});
   };
   const close=async()=>{
     try{await app.close();}finally{fs.rmSync(profile,{recursive:true,force:true});}
@@ -558,7 +587,7 @@ async function audit(origin,electron) {
   posts=[];patches=[];reads=0;
   if(process.argv.includes("--presence")){
     try {
-      for(const width of electron?[1440,1024]:[1440,390])for(const en of [false,true])await verifyPresence(width,en);
+      for(const width of electron?[1440,1024]:[1440,768,390])for(const en of [false,true])await verifyPresence(width,en);
       return;
     } finally {await close();}
   }
@@ -688,7 +717,7 @@ async function audit(origin,electron) {
       await visible(".pai-create [data-avatar-mode=photo]");
       assert.equal(posts.length,0);
       await shot("electron-first-avatar");
-      mode="immediate";await name();await headingStatus.waitFor();
+      mode="immediate";await name();await paiStatus.waitFor();
       await visible("textarea:visible");
       const draft=page.locator(".chat-area textarea").last();
       await draft.fill("draft before sync");
@@ -710,7 +739,7 @@ async function audit(origin,electron) {
       await shot("electron-unconfigured");
       await page.keyboard.press("Escape");
       switchTo("complete");emit("bot.created");
-      await headingStatus.waitFor();
+      await paiStatus.waitFor();
       await verifyResend("electron");
       if(!await page.locator(".host-profile").count())await page.locator('button[aria-label*="Pai Details"]').first().click();
       await verifyChoice();
@@ -797,11 +826,11 @@ async function audit(origin,electron) {
     assert.equal(await page.locator(".pai-origin,.pai-offline,.avatar img[data-offline]").count(),0);
     await shot("web-unknown");
     switchTo("complete");await retryDevice.click();
-    await headingStatus.waitFor();
+    await paiStatus.waitFor();
     assert.equal(await historyDraft.inputValue(),"keep this draft");
     switchTo("first",true);await go(false);
     mode="early";await newPai.click();await name();await form.waitFor({state:"detached"});
-    await headingStatus.waitFor();
+    await paiStatus.waitFor();
     assert.equal(posts.length,4);
     const composer=page.locator(".chat-area textarea").last();
     await composer.fill("draft 713");
@@ -852,7 +881,7 @@ async function audit(origin,electron) {
     await page.locator('button[aria-label*="派派详情"]').first().click();
     await page.locator(".host-profile").getByText("Home Server").waitFor();
     await page.locator(".host-profile").getByText("所属设备").waitFor();
-    assert.equal(await page.locator(".chat-heading,.titlebar-current-member,.sidebar-pai-main").getByText(/Home Server/).count(),0);
+    assert.equal(await page.locator(".chat-heading,.sidebar-pai-main").getByText(/Home Server/).count(),0);
     await page.keyboard.press("Escape");
     await page.locator('.rail button[aria-label="设备"]').click();
     await visible(".device-node-card");
@@ -866,7 +895,7 @@ async function audit(origin,electron) {
     await button("暂不").waitFor();await shot("web-guide");await newPai.click();
     await form.waitFor();await shot("web-first");
     mode="immediate";await name();
-    await headingStatus.waitFor();
+    await paiStatus.waitFor();
     if(!await page.locator(".host-profile").count())await page.locator('button[aria-label*="派派详情"]').first().click();
     Object.assign(state.bots[0],{effective_chat_model:{provider:"Example",model:"Long model name for narrow panels",reasoning_effort:"high",speed:"fast",inherited:true,inherited_from:"platform"}});
     emit("bot.updated");

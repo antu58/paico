@@ -1048,22 +1048,8 @@ struct Workbench: View {
         return VStack(spacing: 0) {
             HStack(spacing: 4) {
                 if !sidebarOpen { sidebarToggle }
-                if let bot = activeBot, tabs.entries.isEmpty || state.hosts != nil {
-                    Text(bot.displayName(chinese: p.chinese))
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(SkiffTheme.muted)
-                        .lineLimit(1)
-                        .padding(.horizontal, 6)
-                        .frame(maxWidth: tabs.entries.isEmpty ? .infinity : 144)
-                        .fixedSize(horizontal: !tabs.entries.isEmpty, vertical: false)
-                        .accessibilityValue(state.paiStatusLabel(bot))
-                }
-                if !tabs.entries.isEmpty {
-                    SessionTabBar(tabs: $tabs, visibleRunningSession: sidebarOpen ? visibleRunningSession : nil)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                } else if activeBot == nil {
-                    Spacer(minLength: 0)
-                }
+                SessionTabBar(tabs: $tabs, visibleRunningSession: sidebarOpen ? visibleRunningSession : nil)
+                    .frame(maxWidth: .infinity, alignment: .leading)
 
                 HStack(spacing: 0) {
                     NotificationBell(placement: .header)

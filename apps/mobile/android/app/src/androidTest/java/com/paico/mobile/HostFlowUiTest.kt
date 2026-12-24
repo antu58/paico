@@ -1083,6 +1083,8 @@ class HostFlowUiTest {
         compose.onNodeWithTag("member-row-$pai").assertHasClickAction().performClick()
         compose.onNodeWithTag("message-welcome", useUnmergedTree = true).assertIsDisplayed()
         compose.onNodeWithText("书房电脑", substring = true, useUnmergedTree = true).assertDoesNotExist()
+        compose.onNode(hasText("艾拉") and hasAnyAncestor(hasTestTag("session-tab-bar")), useUnmergedTree = true)
+            .assertDoesNotExist()
         capture("welcome")
         fun setOffline(value: Boolean) {
             offline = value

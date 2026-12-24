@@ -197,7 +197,7 @@ internal fun BotScreen(model: AppModel, wide: Boolean, dual: WorkspaceFold? = nu
             if (chatVisible && (wide || !details)) {
                 Column(Modifier.weight(1f).fillMaxHeight().background(linear.canvas)) {
                     if (wide) SessionTabBar(
-                        model, bot, details, visibleRing = visibleRing.takeIf { showMemberList },
+                        model, details, visibleRing = visibleRing.takeIf { showMemberList },
                         expand = if (showMemberList || overlay) null else ({
                             if (pinned) {
                                 if (!roomForList) detailsMemberId = ""

@@ -30,7 +30,6 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -112,7 +111,7 @@ internal fun ConversationListToggle(model: AppModel, expanded: Boolean, toggle: 
 
 @Composable
 internal fun SessionTabBar(
-    model: AppModel, member: Bot, details: Boolean, visibleRing: String?, expand: (() -> Unit)?,
+    model: AppModel, details: Boolean, visibleRing: String?, expand: (() -> Unit)?,
     onSelect: (Selection) -> Unit, onClose: (Selection) -> Unit, onDetails: () -> Unit
 ) {
     val tabs = model.sessionTabs
@@ -150,106 +149,95 @@ internal fun SessionTabBar(
             )
         },
         title = {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                if (tabs.entries.isEmpty() || model.hosts != null) {
-                    Text(model.memberName(member),
-                        (if (tabs.entries.isEmpty()) Modifier.fillMaxWidth() else Modifier.widthIn(max = 144.dp))
-                            .padding(horizontal = 8.dp).paiStatus(model, member),
-                        style = MaterialTheme.typography.titleMedium, color = linear.ink, textAlign = TextAlign.Center,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                if (tabs.entries.isNotEmpty()) {
-                    val edge = linear.canvas
-                    val tabLimit = with(LocalDensity.current) {
-                        viewportWidth.toDp().coerceIn(104.dp, 188.dp)
-                    }
-                    LazyRow(
-                        Modifier.weight(1f).testTag("session-tabs-scroll").drawWithContent {
-                            drawContent()
-                            val fade = 14.dp.toPx()
-                            if (listState.canScrollBackward) drawRect(
-                                Brush.horizontalGradient(listOf(edge, Color.Transparent), endX = fade)
-                            )
-                            if (listState.canScrollForward) drawRect(
-                                Brush.horizontalGradient(listOf(Color.Transparent, edge), startX = size.width - fade)
-                            )
-                        },
-                        state = listState,
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        itemsIndexed(tabs.entries, key = { _, tab -> tab.conversation }) { index, tab ->
-                            val draft = model.draftRow(tab)
-                            val session = sessions[tab.conversation] ?: draft ?: return@itemsIndexed
-                            val active = tab == tabs.active
-                            val ring = sessionRingState(session.status, session.needsYou, session.unread)
-                            val read = draft == null && ring == SessionRingState.CompletedRead
-                            val readLabel = SessionRingState.CompletedRead.label(model.display.english())
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                if (index > 0 && !active && tabs.entries[index - 1] != tabs.active) {
-                                    Box(Modifier.width(1.dp).height(16.dp).background(linear.hairline))
-                                }
-                                val selection = linear.chatSelection
-                                val title = sessionTitle(model, session)
-                                val close = model.t("关闭会话：", "Close conversation: ") + title
-                                var menu by remember { mutableStateOf(false) }
+            val edge = linear.canvas
+            val tabLimit = with(LocalDensity.current) {
+                viewportWidth.toDp().coerceIn(104.dp, 188.dp)
+            }
+            LazyRow(
+                Modifier.fillMaxWidth().testTag("session-tabs-scroll").drawWithContent {
+                    drawContent()
+                    val fade = 14.dp.toPx()
+                    if (listState.canScrollBackward) drawRect(
+                        Brush.horizontalGradient(listOf(edge, Color.Transparent), endX = fade)
+                    )
+                    if (listState.canScrollForward) drawRect(
+                        Brush.horizontalGradient(listOf(Color.Transparent, edge), startX = size.width - fade)
+                    )
+                },
+                state = listState,
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                itemsIndexed(tabs.entries, key = { _, tab -> tab.conversation }) { index, tab ->
+                    val draft = model.draftRow(tab)
+                    val session = sessions[tab.conversation] ?: draft ?: return@itemsIndexed
+                    val active = tab == tabs.active
+                    val ring = sessionRingState(session.status, session.needsYou, session.unread)
+                    val read = draft == null && ring == SessionRingState.CompletedRead
+                    val readLabel = SessionRingState.CompletedRead.label(model.display.english())
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (index > 0 && !active && tabs.entries[index - 1] != tabs.active) {
+                            Box(Modifier.width(1.dp).height(16.dp).background(linear.hairline))
+                        }
+                        val selection = linear.chatSelection
+                        val title = sessionTitle(model, session)
+                        val close = model.t("关闭会话：", "Close conversation: ") + title
+                        var menu by remember { mutableStateOf(false) }
+                        Row(
+                            Modifier.widthIn(max = tabLimit).height(48.dp).drawBehind {
+                                if (active) drawRoundRect(
+                                    selection, Offset(0f, 8.dp.toPx()), Size(size.width, 32.dp.toPx()),
+                                    CornerRadius(8.dp.toPx())
+                                )
+                            },
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(Modifier.weight(1f, fill = false)) {
                                 Row(
-                                    Modifier.widthIn(max = tabLimit).height(48.dp).drawBehind {
-                                        if (active) drawRoundRect(
-                                            selection, Offset(0f, 8.dp.toPx()), Size(size.width, 32.dp.toPx()),
-                                            CornerRadius(8.dp.toPx())
+                                    Modifier.widthIn(min = 48.dp).height(48.dp)
+                                        .testTag("session-tab-${session.id}")
+                                        .semantics {
+                                            selected = active
+                                            if (read) stateDescription = readLabel
+                                        }
+                                        .combinedClickable(
+                                            role = Role.Tab, onClick = { onSelect(tab) },
+                                            onLongClickLabel = close, onLongClick = { menu = true }
                                         )
-                                    },
-                                    verticalAlignment = Alignment.CenterVertically
+                                        .padding(start = 10.dp, end = if (active) 0.dp else 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                                 ) {
-                                    Box(Modifier.weight(1f, fill = false)) {
-                                        Row(
-                                            Modifier.widthIn(min = 48.dp).height(48.dp)
-                                                .testTag("session-tab-${session.id}")
-                                                .semantics {
-                                                    selected = active
-                                                    if (read) stateDescription = readLabel
-                                                }
-                                                .combinedClickable(
-                                                    role = Role.Tab, onClick = { onSelect(tab) },
-                                                    onLongClickLabel = close, onLongClick = { menu = true }
-                                                )
-                                                .padding(start = 10.dp, end = if (active) 0.dp else 10.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                        ) {
-                                            if (draft == null && ring.showsInTab(active, visibleRing == session.id)) {
-                                                SessionStatusRing(model, session)
-                                            }
-                                            Text(
-                                                title, Modifier.weight(1f, fill = false),
-                                                maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                                fontSize = 13.sp, lineHeight = 18.sp, fontWeight = when {
-                                                    session.unread -> FontWeight.SemiBold
-                                                    active -> FontWeight.Medium
-                                                    else -> FontWeight.Normal
-                                                },
-                                                color = if (active || session.unread) linear.ink else linear.secondary
-                                            )
-                                            sourceLabel(model, session)?.let {
-                                                Text(it, Modifier.widthIn(max = 44.dp), style = MaterialTheme.typography.labelSmall,
-                                                    color = linear.weak, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            }
-                                        }
-                                        // Closing an unread background tab must not mark it read first.
-                                        LinearDropdownMenu(menu, { menu = false }) {
-                                            DropdownMenuItem(
-                                                text = { Text(model.t("关闭会话", "Close conversation")) },
-                                                modifier = Modifier.testTag("tab-menu-close"),
-                                                onClick = { menu = false; onClose(tab) }
-                                            )
-                                        }
+                                    if (draft == null && ring.showsInTab(active, visibleRing == session.id)) {
+                                        SessionStatusRing(model, session)
                                     }
-                                    if (active) LinearIconAction("×", close,
-                                        modifier = Modifier.testTag("session-tab-close-${session.id}"),
-                                        onClick = { onClose(tab) })
+                                    Text(
+                                        title, Modifier.weight(1f, fill = false),
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                        fontSize = 13.sp, lineHeight = 18.sp, fontWeight = when {
+                                            session.unread -> FontWeight.SemiBold
+                                            active -> FontWeight.Medium
+                                            else -> FontWeight.Normal
+                                        },
+                                        color = if (active || session.unread) linear.ink else linear.secondary
+                                    )
+                                    sourceLabel(model, session)?.let {
+                                        Text(it, Modifier.widthIn(max = 44.dp), style = MaterialTheme.typography.labelSmall,
+                                            color = linear.weak, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                }
+                                // Closing an unread background tab must not mark it read first.
+                                LinearDropdownMenu(menu, { menu = false }) {
+                                    DropdownMenuItem(
+                                        text = { Text(model.t("关闭会话", "Close conversation")) },
+                                        modifier = Modifier.testTag("tab-menu-close"),
+                                        onClick = { menu = false; onClose(tab) }
+                                    )
                                 }
                             }
+                            if (active) LinearIconAction("×", close,
+                                modifier = Modifier.testTag("session-tab-close-${session.id}"),
+                                onClick = { onClose(tab) })
                         }
                     }
                 }

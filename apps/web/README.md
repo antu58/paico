@@ -55,7 +55,7 @@ VITE_MODE=remote VITE_API_BASE="" npx vite build --outDir "$SKIFF_QA_DIR/site"
 node src/components/HostWorkspace.audit.cjs
 ```
 
-派派头像选测在上述回环命令末尾追加 `--presence`，检查同一派派在线、离线、断流与恢复，覆盖消息、长名名片、侧栏和草稿。分组悬停、命中和键盘测试见[侧栏脚本](../../tests/ui/workspace/sidebar-pattern-b-browser.audit.cjs)，使用本机隔离预览。
+派派头像与会话顶栏选测在上述回环命令末尾追加 `--presence`，检查同一派派在线、离线、断流与恢复，覆盖消息、长名名片、侧栏和草稿。收展侧栏后首枚标签距中栏左边缘 8px，标签前不重复显示派派名，手机导航标题保留。另检查标签新建、切换、关闭及桌面拖窗区域。分组悬停、命中和键盘测试见[侧栏脚本](../../tests/ui/workspace/sidebar-pattern-b-browser.audit.cjs)，使用本机隔离预览。
 
 ## 搜索与空态验收
 

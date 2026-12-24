@@ -3565,8 +3565,6 @@ dialog.device-terminal-dialog { width:min(860px,calc(100vw - 28px)); }
   .session-tab:not(.active, :hover, :focus-within) .session-tab-close { opacity: 0; }
 }
 .session-tab-close:hover { color: var(--text); background: var(--session-tab-close-hover); }
-.titlebar-current-member { display: flex; align-items: center; max-width: 25%; min-width: 0; color: var(--text); font-size: 13px; font-weight: 550; padding-inline: 6px; }
-.titlebar-current-member > :first-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 @media (min-width: 768px) {
   .app-shell { --titlebar-leading-width: calc(var(--rail-width) + var(--sidebar-width)); }
   .app-shell:is(.profile-shell,.content-shell) { --titlebar-leading-width: auto; }
