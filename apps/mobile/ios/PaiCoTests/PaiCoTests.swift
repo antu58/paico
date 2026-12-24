@@ -9230,10 +9230,11 @@ final class LiveGatewayTests: XCTestCase {
 }
 
 final class WorkspaceDeltaStreamTests: XCTestCase {
-    func streamEvent(_ kind: String, _ seq: Int, delta: String? = nil, text: String? = nil, turn: String = "turn") throws -> WorkspaceEvent {
+    func streamEvent(_ kind: String, _ seq: Int, delta: String? = nil, text: String? = nil, turn: String = "turn", status: String? = nil) throws -> WorkspaceEvent {
         var payload: [String: Any] = ["session_id": "s", "bot_id": "b", "turn_id": turn, "seq": seq]
         if let delta { payload["delta"] = delta }
         if let text { payload["text"] = text }
+        if let status { payload["status"] = status }
         return try JSONDecoder().decode(WorkspaceEvent.self, from: MockProtocol.json([
             "event_id": String(seq + 1), "type": "chat.stream." + kind, "user_id": "account", "resource_type": "session",
             "resource_id": "s", "occurred_at": Conversation.now(), "payload": payload
@@ -9683,6 +9684,9 @@ final class WorkspaceDeltaStreamTests: XCTestCase {
         streams.restore([.init(session_id: "s", bot_id: "b", turn_id: "turn", seq: 0, text: "")], previous: previous)
         XCTAssertEqual(streams.message(for: "s")?.content, "你好世界")
         XCTAssertTrue(streams.event(try streamEvent("snapshot", 3, text: "新答复")))
+        var noReply = streams
+        XCTAssertTrue(noReply.event(try streamEvent("end", 4, status: "completed")))
+        XCTAssertNil(noReply.message(for: "s"))
         XCTAssertTrue(streams.event(try streamEvent("end", 4)))
         XCTAssertEqual(streams.message(for: "s")?.content, "新答复")
         var missedEnd = LiveChatStreams()
@@ -10585,11 +10589,11 @@ final class WorkingFolderGrantTests: XCTestCase {
         if standalone { card["decision_only"] = true }
         change(&card)
         return try JSONDecoder().decode(ChatMessage.self, from: MockProtocol.json([
-            "id": "decision", "role": "assistant", "content": "[open](https://example.invalid)", "question_card": card
+            "id": "decision", "role": "assistant", "turn_id": "streaming", "content": "[open](https://example.invalid)", "question_card": card
         ]))
     }
 
-    private func fixture(_ message: ChatMessage) async throws -> AppState {
+    private func fixture(_ message: ChatMessage, streaming: Bool = true) async throws -> AppState {
         XCTAssertTrue(SkiffStorage.current.isIsolated)
         let storage = SkiffStorage(mode: .isolatedFresh)
         let store = storage.makeSessionStore()
@@ -10602,6 +10606,7 @@ final class WorkingFolderGrantTests: XCTestCase {
         state.workspace.account = .init(subject: "fixture", user_id: "fixture")
         state.workspace.bots = [.init(id: "bot", name: "Pai")]
         var row = Conversation(id: "s", botID: "bot", title: "Studio", needsYou: message.pendingCard)
+        row.active_turn_id = streaming ? "streaming" : nil
         row.messages = [message]
         row.next_before_cursor = ""
         state.conversations = [row]
@@ -10691,6 +10696,9 @@ final class WorkingFolderGrantTests: XCTestCase {
         state.activeConversation = "other"
         try await submit(good, state)
         state.activeConversation = "s"
+        state.networkAvailable = false
+        try await submit(good, state)
+        state.networkAvailable = true
         state.workspaceActionsInFlight.insert(good.id)
         try await submit(good, state)
     }
@@ -10706,6 +10714,8 @@ final class WorkingFolderGrantTests: XCTestCase {
             let choice = mode == "denied" ? "cancel" : "confirm"
             let row = try message(standalone: choice == "confirm")
             let state = try await fixture(row)
+            XCTAssertTrue(state.conversations[0].foregroundBusy)
+            XCTAssertFalse(state.conversations[0].history.persisted("streaming"))
             var posts = 0, reads = 0
             MockProtocol.respond = { request in
                 if request.url?.path == "/api/me" { reads += 1; return (503, Data()) }
@@ -10805,7 +10815,7 @@ final class WorkingFolderGrantTests: XCTestCase {
             var row = try message(paths, reason: dark ? "Build the app and libraries together" : "联合构建应用和依赖库")
             if ["confirmed", "denied", "failed"].contains(name) { row.card_status = name == "failed" ? "confirmed" : name }
             if name == "expired" { row.question_card?.expires_at = Date.distantPast.ISO8601Format() }
-            let state = try await fixture(row)
+            let state = try await fixture(row, streaming: name == "single" || name == "three")
             XCTAssertNotNil(row.workspaceAction)
             if name == "conflict" { state.folderGrantIssues["proposal:7"] = .conflict }
             if name == "failed" { state.folderGrantIssues["proposal:7"] = .failed("未添加任何工作文件夹：目录不存在或不可访问。") }

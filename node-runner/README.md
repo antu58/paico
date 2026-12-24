@@ -90,7 +90,7 @@ Windows 上 Codex 直接执行官方归档的 `bin/codex.exe`，Pi Agent 执行 
 
 Pi 受限对话只载入静态提供商数据和默认模型，使用临时配置、`--no-tools` 和 `--no-session`，拒绝命令式凭据及原生工具事件。OpenCode、Qwen、Kimi 仅供任务执行。工作副本和登录目录按账号分开，不等于同一系统用户下的强制访问隔离。MiniMax Code 的原生 SQLite 依赖要求额外安装脚本；ZCode 的公开 Release 仅含桌面应用，两者未加入托管清单。
 
-注册和心跳上报本机探测清单 `detected_engines` 及真实系统版本 `os_version`。实体机任务的显式路径（含续跑、决策卡）必须位于本机已授权工作文件夹内，否则返回 `GRANT_REQUIRED`。没有目标路径的任务只在独立的 `state_dir/empty-work/<worker_id>/` 中启动。有目标目录的执行在私有副本中进行，成功后才回写差异。普通文件夹和 Git 项目采用同一路径，保留依赖、未跟踪文件和 Git 忽略文件；节点不代替用户提交或推送。历史 `state_dir/worktrees/` 中已有的副本和成果保留，用户可自行取回，不自动删除。设备只发起出站 WebSocket；非本机地址必须使用 HTTPS/WSS。
+注册和心跳上报本机探测清单 `detected_engines` 及真实系统版本 `os_version`。实体机任务的显式路径（含续跑、决策卡）必须位于本机已授权工作文件夹内，否则返回 `GRANT_REQUIRED`。没有目标路径的任务只在独立的 `state_dir/empty-work/<worker_id>/` 中启动。有目标目录的执行默认在私有副本中进行，成功后才回写差异；下述互斥直连例外。普通文件夹和 Git 项目采用同一路径，保留依赖、未跟踪文件和 Git 忽略文件；节点不代替用户提交或推送。历史 `state_dir/worktrees/` 中已有的副本和成果保留，用户可自行取回，不自动删除。设备只发起出站 WebSocket；非本机地址必须使用 HTTPS/WSS。
 
 Skill 缓存目录为 `state_dir/skill-cache/<skill_id>/<version>/SKILL.md`，目录 0500、文件 0400，缓存命中仍重新验证哈希。删除/升级后由服务端通知回收；每个 Worker 的版本引用与退休记录持久化，等待用户确认及重连时仍保留，任务终态或取消后释放。文件权限不是同 UID 的硬沙箱，Codex 保留 `workspace-write` 原生沙箱，不传实际具有可写含义的 `--add-dir`，避免令 Skill 共享缓存变成可写目录。
 
@@ -100,7 +100,7 @@ Skill 缓存目录为 `state_dir/skill-cache/<skill_id>/<version>/SKILL.md`，�
 
 桌面端可从「设备 → 本机电脑」原生选择器添加目录。本人也可在工作台直发对话中确认派派提交的[工作文件夹申请](../server/README.md#工作文件夹申请)。授权按服务、账号、设备隔离，保存在 `state_dir/working-folders/`，不继承历史任务、记忆、`allowed_repos` 或 macOS 系统权限。远端仅向本人展示最近上报的列表。移除时终止关联进程树、拒绝排队和待决工作，保留用户目录中的文件。消息资源使用同一授权边界；主动选择的单文件仅对当前运行器会话中的原文件有效，收件目录不是通用读取授权。
 
-实体电脑与自建服务器上报运行用户的 `user_home` 与已授权绝对路径 `working_folders`。目录参数中的 `~` 以该用户主目录为准。桌面托管 CLI 仍用私有 `HOME` 和配置目录；Worker 通过任务副本的绝对路径访问授权项目，不直接在用户目录执行。
+实体电脑与自建服务器上报运行用户的 `user_home` 与已授权绝对路径 `working_folders`。目录参数中的 `~` 以该用户主目录为准。桌面托管 CLI 仍用私有 `HOME` 和配置目录；Worker 只以本次批准的目录为执行范围。
 
 实体电脑与自建服务器在注册时声明 `folder_grant_supported`。节点只从当前认证连接接收 `grant_working_folders`，核对账号、节点、连接代次、决策 ID、有效期和路径。申请路径须与真实目录一致，不跟随符号链接改授其他目标。整批复用本机授权锁与原子写入；同一目录不换代，任一路径无效、重叠或超出 64 根上限则不添加。节点先通过心跳同步授权列表，再以 `grant_working_folders_result` 回应成功，不开放远程撤销或通用 stdin 转发。
 
@@ -108,18 +108,19 @@ Skill 缓存目录为 `state_dir/skill-cache/<skill_id>/<version>/SKILL.md`，�
 
 ### 隔离、回写与冲突
 
-- 每个 Worker 在 `state_dir/worker-work/<worker_id>/merged` 执行。macOS 优先 APFS 克隆，Linux 优先 OverlayFS、fuse-overlayfs，再尝试 FICLONE；固定的容器绑定目录直接尝试克隆。不可克隆时独立复制，Windows 使用复制。实际模式见 `worker_result.payload.isolation_mode`（`apfs_cow`、`overlay`、`fuse-overlayfs`、`reflink_cow` 或 `copy_fallback`）。Linux 不为挂载提权。Overlay 的只读底层指向原目录，其他写者的更改可能在读取时可见。
-- 单次扫描最多 25 万个条目、32 GiB、128 层；拒绝越界链接、外部 Git 目录指针及设备、管道等特殊文件。扫描成本随条目数和内容字节数增长。工作区隔离不是同用户恶意进程的系统级访问控制。
-- 以 SHA-256、文件类型、权限和链接目标记录基线。待决期间保留私有副本，失败、取消或撤权不发布。成功时按授权根加锁，对全部变更复核授权和基线，再逐文件原子替换，出错回滚；不是整个目录的崩溃原子事务。冲突时不覆盖，回执与完整报告列出冲突，节点保留 `state_dir/worker-conflicts/<evidence>/manifest.json` 和 `files/` 供人工合并。
+- 副本模式在 `state_dir/worker-work/<worker_id>/merged` 执行。macOS 优先 APFS 克隆，Linux 优先 OverlayFS、fuse-overlayfs，再尝试 FICLONE；固定的容器绑定目录直接尝试克隆。不可克隆时独立复制，Windows 使用复制。实际模式见 `worker_result.payload.isolation_mode`（`apfs_cow`、`overlay`、`fuse-overlayfs`、`reflink_cow` 或 `copy_fallback`）。Linux 不为挂载提权。Overlay 的只读底层指向原目录，其他写者的更改可能在读取时可见。
+- 先比较卷，再分批检查元数据。跨卷、超出 2 万项、512 MiB 或深度边界，或发现套接字、命名管道时，具备独立托管主目录及原生写沙箱的 Codex、Agy、Claude Code 和 macOS Gemini CLI 可在本次授权目录互斥直连（`direct_locked`），不复制、哈希或发布整棵目录。直连与同授权根的快照、回写及其他直连互斥；写入立即生效，失败或取消不回滚。权限错误、已识别的越界链接和撤权不触发降级。
+- 副本单次扫描最多 25 万个条目、32 GiB、128 层；拒绝越界链接、外部 Git 目录指针及设备、管道等特殊文件。扫描成本随条目数和内容字节数增长。工作区隔离不是同用户恶意进程的系统级访问控制。
+- 副本以 SHA-256、文件类型、权限和链接目标记录基线。待决期间保留私有副本，失败、取消或撤权不发布。成功时按授权根加锁，对全部变更复核授权和基线，再逐文件原子替换，出错回滚；不是整个目录的崩溃原子事务。冲突时不覆盖，回执与完整报告列出冲突，节点保留 `state_dir/worker-conflicts/<evidence>/manifest.json` 和 `files/` 供人工合并。
 - 选测：`go test -race -count=1 ./node-runner ./packages/host -run '^Test(WorkerIsolation.*|WorkerLoadAdmission|WorkerUnconfirmedExit|WorkerLaunchCircuit|WorkerProcessTreeCancellation|Workspace.*|Linux.*|MaxWorkLoadPercent|QuotaCPU|WorkingFoldersRevoke)$'`。Linux 另在非 root、去除全部能力和禁止提升权限的容器中验回退。
 
 ### 本机 Codex/Agy 原生项目归属
 
 由 `node-runner/project_root.go` 负责批准路径与原生项目根的匹配；Core 只校验设备绝对路径语法，实际存在性和授权由目标设备校验。
 
-- Codex 只读查找 `$HOME/.codex/config.toml` 中登记的项目目录，按最深有效目录匹配批准路径；未命中时取最近含 `.git` 的项目根。
-- Agy 只读查找 `$HOME/.gemini/config/projects/*.json` 的单根资源目录（支持 `file://` URI，忽略多根项目），以最深命中根确定副本范围，无匹配时采用最近 Git 根或有效批准目录。首次会话在副本内传 `--new-project`，不传指向原目录的项目 ID。已有会话只按持久化原生 ID `--resume`，不重复创建项目。
-- 项目根和 Git 向上查找均止于授权目录，真实路径校验排除系统根、家目录本身、过宽的系统临时目录根、隐藏目录和运行状态目录；这些目录不触发新原生项目注册。若归根到批准目录的父级，提示附上本轮实际子目录焦点。配置损坏或不可读时安全降级。启动前不扫描桌面或挂载卷。
+- Codex 使用本次批准的确切目录，不因上级项目登记或 Git 根扩大范围。
+- Agy 只读查找 `$HOME/.gemini/config/projects/*.json` 的单根资源目录（支持 `file://` URI，忽略多根项目），仅匹配本次批准目录本身。首次会话在副本内传 `--new-project`，不传指向原目录的项目 ID。已有会话只按持久化原生 ID `--resume`，不重复创建项目。
+- 项目根和 Git 向上查找均止于授权目录，真实路径校验排除系统根、家目录本身、过宽的系统临时目录根、隐藏目录和运行状态目录；这些目录不触发新原生项目注册。配置损坏或不可读时仍使用本次批准目录。
 
 ## 两层设备记忆
 

@@ -141,6 +141,8 @@ class SyncDeltaTest {
         assertEquals("hello world", state.restore(listOf(LiveChatStream("s", "b", "t", 0, "")), previous).message("s")?.text)
         state = state.accept(event("snapshot", 3, text = "new answer"))
         assertEquals("new answer", state.message("s")?.text)
+        val noReply = event("end", 4).apply { payload.addProperty("status", "completed") }
+        assertNull(state.accept(noReply).message("s"))
         state = state.accept(event("end", 4))
         assertNotNull(state.message("s"))
         assertEquals(state, state.reconcile(emptyList(), emptyMap()))

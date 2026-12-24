@@ -17,6 +17,26 @@ import (
 	"github.com/antu58/paico/packages/protocol"
 )
 
+func raceFolderAnswers(f *collaborationFixture, body input, other string) {
+	f.t.Helper()
+	statuses := make(chan int, 2)
+	for _, choice := range []string{body.str("choice"), other} {
+		body["choice"] = mustJSON(choice)
+		r := httptest.NewRequest("POST", "/", strings.NewReader(string(mustJSON(body)))).WithContext(context.WithValue(f.ctx, contextKey{}, f.p))
+		r.SetPathValue("id", f.origin)
+		go func() {
+			w := httptest.NewRecorder()
+			recoverHTTP(http.HandlerFunc(f.a.answerWorkspaceActionHTTP)).ServeHTTP(w, r)
+			statuses <- w.Code
+		}()
+	}
+	first, second := <-statuses, <-statuses
+	if min(first, second) != 200 || max(first, second) != 409 {
+		f.t.Fatalf("grant race: %d / %d", first, second)
+	}
+	f.fact(`SELECT count(*) FROM task_cards WHERE reply_to_card_id=$1 AND status='pending' HAVING count(*)=1`, body.str("activity_id"))
+}
+
 func TestWorkingFolderGrantMCP(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX executable fixture")
@@ -83,15 +103,19 @@ func TestWorkingFolderGrantMCP(t *testing.T) {
 		must(json.Unmarshal(frame.Payload, &start))
 		var body input
 		must(json.Unmarshal(bridge(f.sender, start, "direct"), &body))
-		text := "Confirm?"
-		must(frame.send(hostEnvelope(protocol.TurnFinish, frame.Message, protocol.TurnFinishPayload{Seq: 1, Status: "succeeded", Text: &text})))
-		next(protocol.TurnCommitted)
 		var proposal string
 		must(a.db.QueryRow(`SELECT payload_json#>>'{card,workspace_action,proposal_id}' FROM decisions WHERE id=$1 AND task_id=$2 AND status='pending' AND target_id='desk' AND payload_json#>'{card,workspace_action,paths}'=$3::jsonb`, body.str("activity_id"), body.str("task_id"), string(mustJSON(paths))).Scan(&proposal))
 		body["proposal_id"], body["expected_version"], body["choice"] = mustJSON(proposal), mustJSON(1), mustJSON(choice)
 		f.fact(`SELECT FROM bot_sessions WHERE id=$1 AND needs_you AND NOT EXISTS(SELECT FROM workers)
 			AND NOT EXISTS(SELECT FROM agent_nodes WHERE id='desk' AND metrics ? 'working_folders')`, f.origin)
-		f.answerFolderCard(body, 200)
+		raceFolderAnswers(f, body, choice)
+		f.fact(`SELECT FROM bot_sessions WHERE id=$1 AND active_turn_id=$2 AND NOT needs_you`, f.origin, frame.TurnID)
+		if a.collaborationDispatcher().claim(ctx) != nil {
+			t.Fatal("grant receipt preempted the owner turn")
+		}
+		text := "Confirm?"
+		must(frame.send(hostEnvelope(protocol.TurnFinish, frame.Message, protocol.TurnFinishPayload{Seq: 1, Status: "succeeded", Text: &text})))
+		next(protocol.TurnCommitted)
 		if choice == "cancel" {
 			f.folderReceipt(body, "declined")
 			if files, err := filepath.Glob(filepath.Join(state, "working-folders", "*.json")); err != nil || len(files) != 0 {
@@ -110,15 +134,27 @@ func TestWorkingFolderGrantMCP(t *testing.T) {
 			t.Fatal("wrong receipt context or tools")
 		}
 		bridge(token, wake, "continuation")
-		finish("Submitted")
 		queueEventually(t, func() bool {
 			return exists(ctx, a.db, `SELECT FROM workers WHERE status IN ('succeeded','failed')`)
 		})
+		finish("Still waiting for device")
+		f.fact(`SELECT WHERE NOT EXISTS (SELECT FROM session_messages WHERE session_id=$1 AND content='Still waiting for device')`, f.origin)
+		receipt, _ := f.claim()
+		if receipt.Parent != j.ID || receipt.From != "device" || !a.collaborationDispatcher().saveOutcome(receipt, chatModelReply{Text: "Verified on device"}, nil) {
+			t.Fatal("nested device result was not settled")
+		}
+		f.fact(`SELECT count(*) FROM session_messages WHERE session_id=$1 AND content='Verified on device' HAVING count(*)=1`, f.origin)
+		f.fact(`SELECT FROM items WHERE id=$1 AND status='doing'`, receipt.Task)
 		// The standalone decision task closes on confirmation. The new work
 		// must still link to that decision's receipt on the original session.
 		f.fact(`SELECT FROM workers WHERE session_id=$1 AND node_id='desk' AND local_path=$2 AND status='succeeded' AND collaboration_id=$3`, f.origin, paths[0], j.ID)
 		if b, err := os.ReadFile(filepath.Join(paths[0], "test.txt")); err != nil || string(b) != "fixture" {
 			t.Fatal("missing authorized result", err)
 		}
+		other := filepath.Join(home, "Desktop", "Other")
+		must(os.Mkdir(other, 0700))
+		nextCard := f.folderCard("desk", []string{other})
+		f.nextWorkspaceTurn()
+		raceFolderAnswers(f, nextCard, "cancel")
 	}
 }

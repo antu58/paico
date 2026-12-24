@@ -119,7 +119,12 @@ internal data class LiveChatStreams(val entries: Map<String, Entry> = emptyMap()
                 next.copy(pending = next.pending + (seq to p.str("delta"))) else return this
             "chat.stream.snapshot" -> if (seq >= next.stream.seq && p.has("text"))
                 next.copy(stream = next.stream.copy(seq = seq, text = p.str("text"))) else return this
-            "chat.stream.end" -> if (seq >= next.stream.seq) next.copy(ended = true, messageId = p.str("message_id").ifBlank { null }) else return this
+            "chat.stream.end" -> {
+                if (seq < next.stream.seq) return this
+                val messageId = p.str("message_id").ifBlank { null }
+                if (messageId == null && p.str("status") == "completed") return state.retire(session)
+                next.copy(ended = true, messageId = messageId)
+            }
             else -> return this
         }
         return state.copy(entries = state.entries + (session to next.drain()))

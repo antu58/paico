@@ -328,19 +328,19 @@ func (a *app) hostTurnFrame(ctx context.Context, n *nodeConn, m protocol.Message
 			if !ok {
 				err = context.Canceled
 			}
-			if a.collaborationDispatcher().saveOutcome(x.card, reply, err) {
+			if saved, message := a.collaborationDispatcher().commitOutcome(x.card, reply, err); saved {
 				l.mu.Lock()
 				delete(l.turns, m.TurnID)
 				l.mu.Unlock()
 				if ok {
-					result.MessageID = foregroundReplyID(m.SessionID, m.TurnID)
+					result.MessageID = message
 				}
 				n.sendHost(hostEnvelope(protocol.TurnCommitted, m, result))
 			}
 			return
 		}
 		key := foregroundReplyID(m.SessionID, m.TurnID)
-		stored := a.persistReply(x, p, m.SessionID, m.TurnID, key, reply, ok)
+		stored, message := a.persistReply(x, p, m.SessionID, m.TurnID, key, reply, ok)
 		l.mu.Lock()
 		delete(l.turns, m.TurnID)
 		l.mu.Unlock()
@@ -348,8 +348,13 @@ func (a *app) hostTurnFrame(ctx context.Context, n *nodeConn, m protocol.Message
 			return
 		}
 		if stored {
-			result.MessageID = key
-			if slices.Contains(x.grant, "save_memory") {
+			result.MessageID = message
+			if message == "" {
+				// A fast receipt superseded the text. Acknowledge the durable
+				// dispatch card, never a fictitious reply, for staged memory.
+				_ = a.db.QueryRowContext(ctx, "SELECT card.id"+dispatchCard+" ORDER BY card.created_at LIMIT 1", m.SessionID, m.TurnID).Scan(&result.MessageID)
+			}
+			if result.MessageID != "" && slices.Contains(x.grant, "save_memory") {
 				// A later tool can mark the input sensitive after the host staged a copy.
 				var body string
 				err := a.db.QueryRowContext(ctx, `SELECT content FROM session_messages WHERE id=$1 AND session_id=$2 AND turn_id=$3 AND role='user' AND status='sent' AND NOT (queue_input ? 'sensitive')`, x.call.SourceMessageID, m.SessionID, m.TurnID).Scan(&body)

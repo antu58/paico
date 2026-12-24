@@ -1693,6 +1693,7 @@ struct ChatMessage: Codable, Identifiable, Equatable {
     var workerDecision: WorkerDecision? { question_card?.kind == "worker-decision" ? question_card?.worker_decision : nil }
     func completes(_ turn: String?, owner: String? = nil, messageID: String? = nil) -> Bool {
         guard role == "assistant", task_card == nil, !isApproval, question_card?.kind != "bot-collaboration",
+              question_card?.kind != "workspace-action",
               (activity_turn_id ?? "").isEmpty else { return false }
         return (turn != nil && turn_id == turn) || (owner != nil && reply_to_message_id == owner) || id == messageID
     }

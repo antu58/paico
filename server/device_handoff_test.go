@@ -11,7 +11,7 @@ import (
 // A host timeout cannot retract a committed device dispatch. Its receipt
 // must refer to the original request, never the latest message or a sibling.
 func TestDeviceHandoffReceiptHistory(t *testing.T) {
-	for _, mode := range []string{"fresh", "resumed", "restart", "interleaved"} {
+	for _, mode := range []string{"fresh", "resumed", "restart", "interleaved", "fast-failure", "fast-timeout", "pending"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newCollaborationFixture(t)
 			ctx, a := f.ctx, f.a
@@ -36,6 +36,35 @@ func TestDeviceHandoffReceiptHistory(t *testing.T) {
 				t.Fatal("dispatch rejected", result.Code)
 			}
 			worker := readSharedDispatch(t, ws).Job.ID
+			if strings.HasPrefix(mode, "fast-") || mode == "pending" {
+				fast := mode != "pending"
+				if fast {
+					exec(ctx, a.db, "UPDATE workers SET status='failed' WHERE id=$1", worker)
+				}
+				text := "Still waiting"
+				v := protocol.TurnFinishPayload{Seq: 1, Status: "succeeded", Text: &text}
+				if mode == "fast-timeout" {
+					v.Status, v.Text = "failed", nil
+				}
+				must(m.send(hostEnvelope(protocol.TurnFinish, m.Message, v)))
+				var committed protocol.TurnCommittedPayload
+				must(json.Unmarshal(next(protocol.TurnCommitted).Payload, &committed))
+				if fast {
+					if mode == "fast-failure" {
+						f.fact("SELECT FROM session_messages WHERE session_id=$1 AND id=$2 AND queue_input ? 'device_dispatch'", f.origin, committed.MessageID)
+					} else if committed.MessageID != "" || committed.MemoryWrite {
+						t.Fatal("failed turn acknowledged a reply")
+					}
+					f.fact("SELECT WHERE NOT EXISTS(SELECT FROM session_messages WHERE session_id=$1 AND reply_to_message_id=$2)", f.origin, data.MessageID)
+					job, _ := f.claim()
+					_, _, finish := a.startTestCard(t, job)
+					finish("Execution failed")
+					f.fact("SELECT FROM session_messages WHERE session_id=$1 AND content='Execution failed' HAVING count(*)=1", f.origin)
+				} else {
+					f.fact("SELECT FROM session_messages WHERE id=$1 AND content=$2", committed.MessageID, text)
+				}
+				return
+			}
 			if mode == "restart" {
 				a.recoverChatTurns(ctx)
 			} else {

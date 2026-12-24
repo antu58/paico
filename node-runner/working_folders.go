@@ -23,7 +23,7 @@ var grantRequired = errors.New(protocol.GrantRequired)
 // suspended native session to the grant it started with, even after re-adding.
 type folderGrant struct {
 	Path, Generation string
-	publish          *sync.RWMutex
+	publish          chan struct{}
 }
 type workingFolders struct {
 	sync.RWMutex
@@ -40,7 +40,7 @@ func (c *config) loadFolders() error {
 	if err == nil {
 		err = json.Unmarshal(b, &f.entries)
 		for i := range f.entries {
-			f.entries[i].publish = new(sync.RWMutex)
+			f.entries[i].publish = make(chan struct{}, 1)
 		}
 	}
 	if err != nil && !os.IsNotExist(err) {
@@ -110,7 +110,7 @@ func (c config) grantLocked(path string) string {
 }
 
 // All approved subdirectories of a grant share its publication lock.
-func (c config) workspaceLock(generation string) *sync.RWMutex {
+func (c config) workspaceLock(generation string) chan struct{} {
 	if c.folders != nil {
 		c.folders.RLock()
 		defer c.folders.RUnlock()
@@ -183,7 +183,7 @@ func (c config) applyFolders(add []string, remove string, remote *protocol.Folde
 			if remote != nil {
 				remote.Added = append(remote.Added, real)
 			}
-			entries = append(entries, folderGrant{real, rand.Text(), new(sync.RWMutex)})
+			entries = append(entries, folderGrant{real, rand.Text(), make(chan struct{}, 1)})
 		}
 	}
 	if remote != nil {

@@ -30,7 +30,7 @@ class FolderGrantUiTest {
                 target_id = "studio-04", target_kind = "working-folder-grant",
                 workspace_action = WorkspaceAction(id, "grant_working_folders", "studio-04", node_name = "Mac Studio",
                     paths = roots, reason = if (english) "Review the Atlas release" else "核对 Atlas 发布素材")))
-        var row = card("single", paths.take(1))
+        var row = card("single", paths.take(1)).copy(turnId = "streaming")
         val base = PreviewEndpoint(english)
         val fixture = object : Endpoint by base {
             override suspend fun request(path: String, method: String, body: JsonObject?): JsonElement {
@@ -55,6 +55,7 @@ class FolderGrantUiTest {
                     response.asJsonObject.rows("sessions").single { it.str("id") == "s-1" }.apply {
                         add("messages", gson.toJsonTree(listOf(row.wire())))
                         addProperty("needs_you", row.isPendingCard)
+                        addProperty("active_turn_id", "streaming")
                     }
                 }
                 return response
@@ -76,7 +77,11 @@ class FolderGrantUiTest {
             val count = posts.size
             val before = reads
             val button = tag("workspace-action-$choice-$id")
+            val session = model.book.sessions.single { it.id == "s-1" }
+            assertTrue(model.isGenerating(session))
+            assertFalse(session.messages.persistedTurn("streaming"))
             button.performScrollTo().assertIsEnabled().performClick()
+            compose.runOnIdle { model.answerWorkspaceAction(model.activeRepository, "s-1", row, choice) }
             waitFor { reads > before && model.workspaceActionsInFlight.isEmpty() }
             button.assertDoesNotExist()
             assertEquals(count + 1, posts.size)

@@ -751,6 +751,9 @@ func workspacePrompt(task, root, view string) string {
 			task = strings.ReplaceAll(task, `~\`+rel, root)
 		}
 	}
+	if root == view {
+		return task + "\nOnly the authorized task directory is writable. Changes take effect immediately; shell ~ is private CLI state."
+	}
 	return strings.ReplaceAll(task, root, view) + fmt.Sprintf("\nDevice user_home: %q. Granted project: %q. Only its workspace copy %q is accessible; shell ~ is private CLI state.", home, root, view)
 }
 
@@ -858,14 +861,30 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		conn.finishWorkerReport(j.ID, status, protocol.BoundWorkerSummary(reason), report, failure, receipt)
 		return status == "succeeded"
 	}
+	stage := "preflight"
+	diagnose := func(event, code string, exit int) {
+		line := fmt.Sprintf("event=%s stage=%s class=%s worker_id=%s elapsed_ms=%d", event, stage, code, j.ID, time.Since(started).Milliseconds())
+		if exit > 0 {
+			line += fmt.Sprintf(" exit_code=%d", exit)
+		}
+		log.Print(line)
+		// Desktop consumes stderr. Retain only the latest bounded, path-free diagnostic.
+		if c.DeviceType == "desktop" && c.shared == nil {
+			_ = writePrivateFile(c.StateDir, filepath.Join(c.StateDir, event+".log"), []byte(line+"\n"))
+		}
+	}
 	failAs := func(category, reason string) {
-		log.Printf("event=worker_failure class=%s worker_id=%s elapsed_ms=%d attempt=1", category, j.ID, time.Since(started).Milliseconds())
 		if ctx.Err() == context.DeadlineExceeded {
 			failure = protocol.ExecutionFailure("execution_timeout", 0, false)
 			reason = failure.Reason
 		} else if ctx.Err() == context.Canceled && (failure == nil || failure.Code != "agent_auth_expired") {
 			finish("canceled", "")
 			return
+		}
+		if failure != nil {
+			diagnose("worker_failure", failure.Code, failure.ExitCode)
+		} else {
+			diagnose("worker_failure", category, 0)
 		}
 		finish("failed", paths.clean(reason))
 	}
@@ -989,6 +1008,7 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 			defer workspace.close()
 		}
 	} else {
+		stage = "directory"
 		approved, target, err = resolveTaskDir(c, routerDir, j)
 	}
 	if err != nil {
@@ -999,10 +1019,12 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 			return
 		}
 		if errors.Is(err, grantRequired) {
+			failure = protocol.ExecutionFailure("folder_grant_required", 0, false)
 			fail(protocol.GrantRequired)
 			return
 		}
 		if errors.Is(err, os.ErrPermission) || os.IsNotExist(err) {
+			diagnose("worker_directory", workspaceCode(err), 0)
 			if withSecrets {
 				failAs(failurePreflight, retryWithCredentials)
 				return
@@ -1027,6 +1049,7 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		failCode("invalid_directory", 0)
 		return
 	}
+	stage = "profile"
 	agentEnv := safeEnv()
 	if c.toolbox != nil && protocol.ManagedCLI(j.Engine) {
 		agentEnv = managedEnv(e)
@@ -1090,7 +1113,15 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 	if c.shared == nil && target == "" {
 		routerDir = approved
 	}
-	project := resolveNativeProject(c, routerDir, approved, j.Engine)
+	// A project registration or enclosing Git root never widens an explicit
+	// task path. Only an exact Agy identity may participate in resume binding.
+	project := nativeProject{dir: approved}
+	if j.Engine == "agy" {
+		project = resolveNativeProject(c, routerDir, approved, j.Engine)
+		if project.dir != approved {
+			project = nativeProject{dir: approved, agyNew: true}
+		}
+	}
 	binding, generation := "", ""
 	if c.shared == nil {
 		binding = "empty"
@@ -1130,34 +1161,50 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 			}
 		}
 	}
-	launchDir, focus := project.dir, approved
+	launchDir := approved
 	if generation != "" {
+		stage = "workspace"
 		lock := c.workspaceLock(generation)
 		if lock == nil {
 			fail(protocol.GrantRequired)
 			return
 		}
-		lock.RLock()
-		isolated, err = openTaskWorkspace(ctx, c, j.ID, project.dir, binding, resume)
-		lock.RUnlock()
-		if err != nil {
-			fail("无法创建安全的任务工作区")
+		select {
+		case lock <- struct{}{}:
+		case <-ctx.Done():
+			fail(ctx.Err().Error())
 			return
 		}
-		defer func() {
-			if question == nil {
-				if e := isolated.close(); e != nil {
-					log.Printf("event=workspace_cleanup_failed worker_id=%s", j.ID)
-				}
+		if c.grant(approved) != generation || existingProjectDir(target) != approved {
+			<-lock
+			fail(protocol.GrantRequired)
+			return
+		}
+		isolated, err = openTaskWorkspace(ctx, c, j.ID, approved, binding, resume)
+		if e.allowsDirect(approved, err) {
+			defer func() { <-lock }()
+			receipt.Mode = "direct_locked"
+			diagnose("worker_direct", workspaceCode(err), 0)
+		} else {
+			<-lock
+			if err != nil {
+				failCode(workspaceCode(err), 0)
+				return
 			}
-		}()
-		receipt.Mode = isolated.mode
-		launchDir = isolated.dir
-		rel, _ := filepath.Rel(project.dir, approved)
-		focus = filepath.Join(launchDir, rel)
-		promptJob.Task = workspacePrompt(promptJob.Task, project.dir, launchDir)
+			defer func() {
+				if question == nil {
+					if e := isolated.close(); e != nil {
+						log.Printf("event=workspace_cleanup_failed worker_id=%s", j.ID)
+					}
+				}
+			}()
+			receipt.Mode = isolated.mode
+			launchDir = isolated.dir
+		}
+		promptJob.Task = workspacePrompt(promptJob.Task, approved, launchDir)
 	}
-	promptJob.Task += taskDirectoryContext(c, routerDir, focus, launchDir)
+	stage = "launch"
+	promptJob.Task += taskDirectoryContext(c, routerDir, launchDir, launchDir)
 	var d modelDiscovery
 	if j.Engine == "agy" {
 		if c.shared != nil && j.AuthKind == "cli_login" {
@@ -1321,6 +1368,7 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		}
 	}
 	err, cleanupErr := injection.run(cmd, box, func() {
+		stage = "execute"
 		if conn.starts != nil {
 			conn.starts.Delete(task)
 		}
@@ -1408,6 +1456,7 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 	}
 	if ctx.Err() == nil {
 		if reason := result.outcome.failure(); reason != "" {
+			failure = protocol.ExecutionFailure(protocol.LegacyFailure(reason, false).Code, exit, false)
 			fail(reason)
 			return
 		}
@@ -1485,6 +1534,7 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		return
 	}
 	if isolated != nil {
+		stage = "publish"
 		if err = isolated.commit(ctx, c, j.ID, target, approved, generation, &receipt); err != nil {
 			if errors.Is(err, grantRequired) {
 				fail(protocol.GrantRequired)
@@ -1493,6 +1543,7 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 			for i, p := range receipt.Conflicts {
 				receipt.Conflicts[i] = result.redact(p)
 			}
+			failure = protocol.ExecutionFailure("write_failed", 0, false)
 			fail(receipt.reason())
 			return
 		}

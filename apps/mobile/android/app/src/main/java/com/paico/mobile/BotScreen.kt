@@ -882,7 +882,8 @@ private fun Chat(
                                                     message = message,
                                                     card = card,
                                                     action = card.workspace_action,
-                                                    canSubmit = message.pendingWorkspaceAction && !model.isGenerating(conversation),
+                                                    canSubmit = message.pendingWorkspaceAction && (if (card.workspace_action.grantsFolders)
+                                                        model.toolNetworkAvailable else !model.isGenerating(conversation) && !model.busy),
                                                     status = message.card_status
                                                 )
                                                 card.kind == "worker-decision" -> card.worker_decision?.let { decision ->
@@ -1478,7 +1479,7 @@ private fun WorkspaceActionCard(
             }
             if (overflow) Text(model.t("无法完整显示目录，暂不能授权。", "Cannot show every path in full. Access cannot be granted."), color = linear.danger)
             else if (settledStatus == null && (!grant || error == null)) {
-                val enabled = canSubmit && !model.busy && !inFlight
+                val enabled = canSubmit && !inFlight
                 FlowRow(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     LinearSecondaryButton(style = SecondaryStyle.Ghost,
                         onClick = { answer("cancel") }, enabled = enabled,

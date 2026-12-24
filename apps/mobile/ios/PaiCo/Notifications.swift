@@ -317,6 +317,10 @@ struct LiveChatStreams: Equatable {
             next.stream.seq = seq; next.stream.text = text
         case "chat.stream.end":
             guard seq >= next.stream.seq else { return false }
+            if p.status == "completed", p.message_id?.isEmpty != false {
+                retire(session, turn: turn)
+                return true
+            }
             next.ended = true
             next.messageID = p.message_id
         default: return false

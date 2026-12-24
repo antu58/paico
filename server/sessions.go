@@ -267,10 +267,12 @@ func (a *app) finishPlainChat(p actor, key, turn, content, thinking string, succ
 // Retry only the transaction. A failed COMMIT response can still mean the
 // deterministic reply and its side effects are already durable.
 func (a *app) finishForegroundReply(p actor, key, turn, replyID string, reply chatModelReply, succeeded bool, failureReason ...string) bool {
-	return a.persistReply(nil, p, key, turn, replyID, reply, succeeded, failureReason...)
+	stored, _ := a.persistReply(nil, p, key, turn, replyID, reply, succeeded, failureReason...)
+	return stored
 }
-func (a *app) persistReply(host *hostTurn, p actor, key, turn, replyID string, reply chatModelReply, succeeded bool, failureReason ...string) bool {
-	stored, handoff := false, false
+func (a *app) persistReply(host *hostTurn, p actor, key, turn, replyID string, reply chatModelReply, succeeded bool, failureReason ...string) (bool, string) {
+	var stored, handoff bool
+	var committed string
 	for attempt := 0; ; attempt++ {
 		err := func() (failure any) {
 			defer func() { failure = recover() }()
@@ -279,7 +281,7 @@ func (a *app) persistReply(host *hostTurn, p actor, key, turn, replyID string, r
 			tx(ctx, a.db, func(t *sql.Tx) {
 				userLock(ctx, t, p.UserID)
 				if succeeded && exists(ctx, t, `SELECT 1 FROM session_messages m JOIN bot_sessions s ON s.id=m.session_id WHERE s.user_id=$1 AND s.id=$2 AND m.turn_id=$3 AND m.id=$4 AND m.role='assistant' AND m.status='sent' AND NOT EXISTS(SELECT FROM decisions d WHERE (d.session_id,d.id)=(m.session_id,m.id)) AND NOT m.interrupted`, p.UserID, key, turn, replyID) {
-					stored = true
+					stored, committed = true, replyID
 					return
 				}
 				if host != nil && (!a.hostOwns(ctx, t, host.n, host.frame) || !host.live(ctx, t)) {
@@ -288,7 +290,7 @@ func (a *app) persistReply(host *hostTurn, p actor, key, turn, replyID string, r
 				if !succeeded {
 					handoff = exists(ctx, t, deviceHandoff, key, turn)
 				}
-				stored = finishPlainChatMessageTx(ctx, t, p, key, turn, replyID, reply, succeeded, failureReason...)
+				stored, committed = finishPlainChatMessageTx(ctx, t, p, key, turn, replyID, reply, succeeded, failureReason...)
 			})
 			return nil
 		}()
@@ -305,7 +307,7 @@ func (a *app) persistReply(host *hostTurn, p actor, key, turn, replyID string, r
 	// committed. The stream publisher need not (and must not) block this turn.
 	status, message := "failed", ""
 	if stored {
-		status, message = "completed", replyID
+		status, message = "completed", committed
 	} else if handoff {
 		status = "completed"
 	} else if succeeded {
@@ -315,13 +317,20 @@ func (a *app) persistReply(host *hostTurn, p actor, key, turn, replyID string, r
 	a.collaborationDispatcher().signal()
 	a.imDispatcher().signal()
 	a.foregroundDispatcher().signal()
-	return stored
+	return stored, message
 }
 
 // An accepted device execution has its own completion listener. Neither an
 // empty closing response nor a later lease expiry may retract that handoff.
-const deviceHandoff = `SELECT card.history_audience FROM session_messages card
+const deviceHandoff = `SELECT card.history_audience` + dispatchCard
+const dispatchCard = ` FROM session_messages card
 	WHERE card.session_id=$1 AND card.queue_input->>'activity_turn_id'=$2 AND card.queue_input ? 'device_dispatch'`
+
+const settledHandoff = deviceHandoff + `
+	 AND EXISTS(SELECT FROM task_cards r WHERE r.user_id=$3 AND r.origin_session_id=card.session_id
+	  AND r.origin_message_id=card.id AND r.kind='request' AND r.to_kind='device' AND r.need_callback
+	  AND (r.status IN ('done','failed','canceled') OR EXISTS(SELECT FROM task_cards receipt
+	   WHERE receipt.user_id=r.user_id AND receipt.reply_to_card_id=r.id AND receipt.kind='receipt' AND receipt.status='pending')))`
 
 func recordReplyFailure(ctx context.Context, t *sql.Tx, session, turn, reason string) string {
 	// Includes legacy in-flight rows after an upgrade. Delivery is final.
@@ -332,11 +341,11 @@ func recordReplyFailure(ctx context.Context, t *sql.Tx, session, turn, reason st
 	if err == nil {
 		var user string
 		must(t.QueryRowContext(ctx, "SELECT user_id FROM bot_sessions WHERE id=$1", session).Scan(&user))
+		if exists(ctx, t, settledHandoff, session, turn, user) {
+			return ""
+		}
 		lang := userLanguage(ctx, t, user)
 		note := localized(lang, "已提交设备任务，结果会另行汇报。", "Device tasks submitted. Results will be reported separately.")
-		if exists(ctx, t, `SELECT FROM workers w JOIN session_messages m ON w.message_id=m.id WHERE m.session_id=$1 AND m.queue_input->>'activity_turn_id'=$2 AND w.status='failed'`, session, turn) {
-			note = localized(lang, "有设备任务未能完成，请查看任务卡。", "Some device work failed. Check the task cards.")
-		}
 		res, err := t.ExecContext(ctx, `WITH source AS (
 			UPDATE session_messages SET history_audience=$5
 			WHERE session_id=$1 AND turn_id=$2 AND role='user' AND status='sent'
@@ -385,12 +394,12 @@ func committedCard(ctx context.Context, q querier, session, turn string) bool {
  WHERE c.target_session_id=$1 AND c.turn_id=$2 AND i.status='done' AND a.outcome='succeeded'`, session, turn)
 }
 
-func finishPlainChatMessageTx(ctx context.Context, t *sql.Tx, p actor, key, turn, replyID string, reply chatModelReply, succeeded bool, failureReason ...string) bool {
+func finishPlainChatMessageTx(ctx context.Context, t *sql.Tx, p actor, key, turn, replyID string, reply chatModelReply, succeeded bool, failureReason ...string) (bool, string) {
 	content, thinking := reply.Text, reply.Thinking
 	var active bool
 	err := t.QueryRowContext(ctx, `SELECT true FROM bot_sessions WHERE `+chatSessionOwner+` AND id=$3 AND active_turn_id=$4 AND (NOT $5 OR active_turn_expires_at IS NULL OR active_turn_expires_at>clock_timestamp()) FOR UPDATE`, p.UserID, p.Subject, key, turn, succeeded).Scan(&active)
 	if err == sql.ErrNoRows {
-		return false
+		return false, ""
 	}
 	must(err)
 	if !succeeded {
@@ -401,9 +410,14 @@ func finishPlainChatMessageTx(ctx context.Context, t *sql.Tx, p actor, key, turn
 			needs_you=skiff_session_pending(id),unread_count=unread_count+CASE WHEN $2 THEN 1 ELSE 0 END,
 			last_message_at=CASE WHEN $2 THEN now() ELSE last_message_at END,last_message_preview=CASE WHEN $2 THEN $3 ELSE last_message_preview END WHERE id=$1`, key, feedback != "", textPreview(feedback, 160))
 		finishWorkspaceClose(ctx, t, p.UserID, key, turn, false)
-		return false
+		return false, ""
 	}
 
+	// A device may finish while the dispatching turn is still streaming.
+	// Its receipt, not the now-obsolete progress bubble, owns the next reply.
+	if content != "" && exists(ctx, t, settledHandoff, key, turn, p.UserID) {
+		content = ""
+	}
 	res, err := t.ExecContext(ctx, `UPDATE bot_sessions SET engine_handoff=NULL,status=CASE WHEN EXISTS(SELECT 1 FROM workers w WHERE w.user_id=bot_sessions.user_id AND w.session_id=bot_sessions.id AND w.status IN ('queued','running')) THEN 'running' ELSE 'idle' END,active_turn_id=NULL,active_turn_expires_at=NULL,needs_you=skiff_session_pending(id),unread_count=unread_count+($5<>'')::int,last_message_at=CASE WHEN $5<>'' THEN now() ELSE last_message_at END,last_message_preview=coalesce(nullif($5,''),last_message_preview),updated_at=now() WHERE `+chatSessionOwner+` AND id=$3 AND active_turn_id=$4`, p.UserID, p.Subject, key, turn, textPreview(content, 160))
 	must(err)
 	n, err := res.RowsAffected()
@@ -419,9 +433,9 @@ func finishPlainChatMessageTx(ctx context.Context, t *sql.Tx, p actor, key, turn
 		}
 		ingressOutcome(ctx, t, key, turn, replyID, "succeeded")
 		finishWorkspaceClose(ctx, t, p.UserID, key, turn, true)
-		return true
+		return true, replyID
 	}
-	return false
+	return false, ""
 }
 
 func (a *app) writeChatModelReply(w http.ResponseWriter, ctx context.Context, p actor, key, messageID, replyID, text, thinking string, attachments []attachmentMetadata) {

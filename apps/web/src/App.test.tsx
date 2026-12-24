@@ -4751,6 +4751,7 @@ describe("tasks and workspace configuration",()=>{
   it.each(["confirm","cancel"] as const)("folder grant %s only on the original card, then rereads after a lost response",async choice=>{
     const state=fixture();
     const chat=state.sessions.find(s=>s.session_id==="session-workspace-stage2")!;
+    chat.active_turn_id="streaming";
     const message=chat.messages[1], question=message.question_card!;
     const paths=Array.from({length:20},(_,i)=>"/"+String(i).padStart(2,"0")+"x".repeat(2045));
     paths[0]="/Studio  Lab/[Click](site.example)";

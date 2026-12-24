@@ -647,8 +647,6 @@ export function BotView({
     return () => {clearTimeout(timer);target.classList.remove("search-message-highlight");};
   }, [messageJump, jumpMessagePresent]);
   const generating=Boolean(session?.active_turn_id);
-  // Cards and retries still respect the active turn, but the compose controls
-  // are independent of generation and of unrelated background tasks.
   const disabled=Boolean(sending || generating);
   const composerDisabled=Boolean(state.offline||composerDraft?.submitting);
   const [chatPending,setChatPending]=useState<ReadonlySet<string>>(new Set());
@@ -979,7 +977,8 @@ export function BotView({
                     </CanvasResource>}
                     {m.card_status&&m.card_status!=="allowed"&&m.card_status!=="denied"&&!workspace&&!approval&&m.question_card?.kind!=="item-decision"&&m.question_card?.kind!=="worker-decision"&&(m.question_card||m.execution_route)&&<small className="card-status">{{confirmed:lang==="zh"?"已确认":"Confirmed",canceled:lang==="zh"?"已取消":"Canceled",expired:lang==="zh"?"已失效":"Expired"}[m.card_status]}</small>}
                     {workspace&&m.question_card&&<WorkspaceActionQuestion key={JSON.stringify([state.account?.user_id,session.session_id,m.question_card.workspace_action?.proposal_id,m.question_card.revision])}
-                      card={m.question_card} status={m.card_status} blocked={m.grant_blocked} state={state} lang={lang} disabled={!ref||disabled||Boolean(running)||!session.needs_you}
+                      card={m.question_card} status={m.card_status} blocked={m.grant_blocked} state={state} lang={lang} disabled={!ref || !session.needs_you || state.offline ||
+                        (m.question_card.workspace_action?.action!=="grant_working_folders" && (disabled || Boolean(running)))}
                       submit={(choice,onError)=>mutate({...ref!,type:"workspace.action.answer",session_id:session.session_id,proposal_id:m.question_card!.workspace_action!.proposal_id,
                         expected_version:m.question_card!.workspace_action!.action==="grant_working_folders"?m.question_card!.revision:undefined,choice},onError)}/>}
                     {!workspace && !question && m.question_card?.kind==="worker-decision" && m.question_card.worker_decision &&

@@ -53,6 +53,17 @@ const other = {...chat,id:"other",title:"Notes",needs_you:false,messages:[row("o
 const calls = [], unexpected = [], clients = new Set();
 let reread = 0;
 const gated = ["race","receipt"].includes(action);
+const grant = action==="grant" || action==="decline";
+const progress=t("等待设备返回","Waiting for device");
+const conclusion=t("本次执行失败，任务仍未结项。","This run failed. The task is still open.");
+if (grant) {
+  chat.active_turn_id=mine.turn_id="original";
+  chat.status="running";
+  messages.splice(1,3,row("grant","assistant","",{turn_id:"original",question_card:{
+    kind:"workspace-action",task_id:"access",activity_id:"grant",revision:7,target_kind:"working-folder-grant",target_id:"desk",
+    expires_at:new Date(Date.now()+600000).toISOString(),workspace_action:{proposal_id:"proposal",action:"grant_working_folders",
+      node_name:"Mac",target_id:"desk",paths:["/Studio/Atlas"],reason:t("核对项目","Review project")}}}));
+}
 const release = Promise.withResolvers();
 const server = createServer(async (req,res)=>{
   const path = new URL(req.url,"http://localhost").pathname;
@@ -67,6 +78,13 @@ const server = createServer(async (req,res)=>{
     res.write('event: ready\ndata: {"protocol_version":1,"requires_snapshot":true}\n\n');
     res.on("close",()=>clients.delete(res));
     return;
+  }
+  if (grant && req.method==="POST" && path==="/api/v1/sessions/chat/workspace-action") {
+    calls.push(await new Response(req).json());
+    await release.promise;
+    chat.needs_you=false;
+    messages[1].card_status=action==="grant"?"confirmed":"denied";
+    return json({session_id:"chat",proposal_id:"proposal",status:messages[1].card_status});
   }
   if (path==="/api/v1/workspace/streams") return json({streams:[]});
   if (path==="/api/v1/workspace" || path==="/api/v1/workspace/delta") {
@@ -186,6 +204,60 @@ async function verify(page,shot) {
     await quote.filter({hasText:source.content}).waitFor();
     assert.equal(await quote.locator("strong").innerText(),source.role==="assistant"?"Mia":t("我","Me"));
     assert.equal(await input.inputValue(),draft);
+  }
+  if (grant) {
+    let seq=0;
+    function emit(type, fields={}) {
+      const payload={session_id:"chat",bot_id:chat.bot_id,turn_id:chat.active_turn_id,...fields};
+      const data={type,event_id:String(++seq),user_id:"one",resource_type:"session",resource_id:"chat",occurred_at:new Date().toISOString(),payload};
+      assert.ok(clients.size);
+      for (const res of clients) res.write("id: "+seq+"\nevent: "+type+"\ndata: "+JSON.stringify(data)+"\n\n");
+    }
+    const live=t("正在准备项目","Preparing project");
+    emit("chat.stream.start",{seq:0});
+    emit("chat.stream.delta",{seq:1,delta:live});
+    await page.getByText(live,{exact:false}).first().waitFor();
+    const card=loc(".folder-grant");
+    const choice=action==="grant"?"confirm":"cancel";
+    const button=card.locator(choice==="confirm"?".primary":".secondary");
+    assert.ok(await button.isEnabled());
+    await shot("stream");
+    await button.evaluate(el=>{el.click();el.click()});
+    await page.waitForFunction(()=>document.querySelectorAll(".folder-grant button:disabled").length===2);
+    release.resolve();
+    await card.locator('[role="status"]').waitFor();
+    assert.deepEqual(calls,[{choice,activity_id:"grant",task_id:"access",proposal_id:"proposal",expected_version:7}]);
+    assert.equal(await card.locator("button").count(),0);
+    await shot("settled");
+    emit("chat.stream.end",{seq:2,status:"completed"});
+    if(choice==="cancel")return;
+    chat.active_turn_id="dispatch";
+    emit("chat.stream.start",{seq:0});
+    emit("chat.stream.delta",{seq:1,delta:progress});
+    await page.getByText(progress,{exact:false}).first().waitFor();
+    for(const [index,kind] of ["request","receipt"].entries()){
+      const receipt=index===1,created_at=new Date(Date.now()+index).toISOString();
+      messages.push(row(kind,"assistant","",{created_at,activity_turn_id:receipt?null:"dispatch",
+        task_card:{id:kind,kind,created_at,created_seq:index+1,task_id:"work",task_code:"T-020",description:"",
+          need_callback:!receipt,from_kind:receipt?"device":"pai",to_kind:receipt?"pai":"device",from_name:"Mac",to_name:"Mac",
+          status:receipt?"pending":"failed",outcome:"failed",reply_to_message_id:receipt?"request":null}}));
+      emit("message.created");
+      await msg(kind).locator(".handoff-card").waitFor();
+    }
+    emit("chat.stream.end",{seq:2,status:"completed"});
+    chat.active_turn_id=null;
+    chat.status="idle";
+    await page.getByText(progress,{exact:false}).first().waitFor({state:"detached"});
+    await shot("fast-failure");
+    messages.push(row("final","assistant",conclusion,{created_at:new Date(Date.now()+2).toISOString(),turn_id:"receipt-turn"}));
+    emit("message.created");
+    await msg("final").waitFor();
+    assert.equal(await page.getByText(conclusion,{exact:false}).count(),1);
+    assert.equal(await page.getByText(progress,{exact:false}).count(),0);
+    assert.deepEqual(await loc("#message-request,#message-receipt,#message-final").evaluateAll(rows=>rows.map(r=>r.id)),
+      ["message-request","message-receipt","message-final"]);
+    await shot("conclusion");
+    return;
   }
   if (action==="legacy") {
     assert.equal(await loc(".worker-decision-card").count(),2);
@@ -400,7 +472,7 @@ async function verify(page,shot) {
   assert.equal(calls.length,action==="retry" || action==="change"?2:1);
 }
 
-const actions = ["race","receipt","mine","pai","plain","question","cycle","attachment","retry","lost","conflict","change","boundary","session","account","reconnect","legacy","long","body","late"];
+const actions = ["grant","decline","race","receipt","mine","pai","plain","question","cycle","attachment","retry","lost","conflict","change","boundary","session","account","reconnect","legacy","long","body","late"];
 assert.ok(process.argv.length===7 && actions.includes(action) && ["chrome","electron"].includes(platform) &&
   ["light","dark"].includes(theme) && ["zh","en"].includes(lang) && Number.isInteger(width) && width>=(desktop?780:320) && width<=1920);
 test([platform,theme,size,lang,action].join("/"),{timeout:45000},async t=>{

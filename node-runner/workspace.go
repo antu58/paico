@@ -96,17 +96,17 @@ func inspectEntry(ctx context.Context, root *os.Root, name, dst string, info fs.
 	case f.Mode&fs.ModeSymlink != 0:
 		link, err := root.Readlink(name)
 		if err != nil || filepath.IsAbs(link) || !filepath.IsLocal(filepath.Join(filepath.Dir(name), link)) {
-			return f, os.ErrInvalid
+			return f, errWorkspaceUnsafe
 		}
 		if _, err = root.Stat(name); err != nil && !os.IsNotExist(err) {
-			return f, os.ErrInvalid
+			return f, errWorkspaceUnsafe
 		}
 		f.Link = link
 		if dst != "" {
 			return f, os.Symlink(link, dst)
 		}
 	default:
-		return f, os.ErrInvalid
+		return f, errWorkspaceUnsafe
 	}
 	return f, nil
 }
@@ -137,11 +137,11 @@ func scanWorkspace(ctx context.Context, src, dst string) (tree, string, error) {
 		}
 		size += info.Size()
 		if len(entries) >= 250000 || size > 32<<30 || strings.Count(path, "/") >= 128 || !utf8.ValidString(path) {
-			return errors.New("workspace exceeds safe limits")
+			return errWorkspaceLimit
 		}
 		// A gitdir pointer can redirect writes out of an otherwise isolated tree.
 		if strings.EqualFold(d.Name(), ".git") && !info.IsDir() {
-			return errors.New("external git directory")
+			return errWorkspaceUnsafe
 		}
 		target := ""
 		if dst != "" {
@@ -182,7 +182,10 @@ func openTaskWorkspace(ctx context.Context, c config, id, source, binding string
 	}
 	w := &taskWorkspace{dir: filepath.Join(root, "merged"), source: source}
 	w.original, err = os.Lstat(source)
-	if err != nil || !w.original.IsDir() {
+	if err != nil {
+		return nil, err
+	}
+	if !w.original.IsDir() {
 		return nil, grantRequired
 	}
 	if resume {
@@ -201,6 +204,12 @@ func openTaskWorkspace(ctx context.Context, c config, id, source, binding string
 	}
 	// Never recurse into an unknown leftover mount from an interrupted run.
 	if err = os.Mkdir(root, 0700); err != nil {
+		return nil, err
+	}
+	if err = planWorkspace(ctx, source, root); err != nil {
+		if cleanup := os.Remove(root); cleanup != nil {
+			return nil, cleanup
+		}
 		return nil, err
 	}
 	if err = os.Mkdir(w.dir, 0700); err == nil {

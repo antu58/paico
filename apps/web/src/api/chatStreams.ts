@@ -88,8 +88,10 @@ export function applyStreamEvent(chats: LiveChats, event: WorkspaceEvent): LiveC
     if(next.seq<existing.seq)return chats;
     // The transcript can settle before the explicit end event. Record its
     // actual outcome once, without reopening the closed stream.
-    if(event.type==="chat.stream.end"&&!existing.endStatus)return put(chats,{...existing,...next,text:next.canceled?"":existing.text,
-      closed:existing.closed||next.canceled,startedAt:existing.startedAt,gap:false});
+    if(event.type==="chat.stream.end"&&!existing.endStatus){
+      const closed=existing.closed||next.canceled||(next.endStatus==="completed"&&!next.message_id);
+      return put(chats,{...existing,...next,text:closed?"":existing.text,closed,startedAt:existing.startedAt,gap:false});
+    }
     if(existing.closed||existing.ended)return chats;
     if(event.type==="chat.stream.snapshot")return put(chats,{...existing,...next,startedAt:existing.startedAt,gap:(existing.highestSeq??0)>next.seq});
     if(event.type!=="chat.stream.delta"||next.seq<=existing.seq)return chats;
@@ -136,7 +138,8 @@ export function persistedTurn(session:Session|undefined, stream:Pick<LiveChat,"t
   if(!index){
     const turns=new Set<string>(), replies=new Set<string>(), parents=new Set<string>();
     for(const m of session.messages){
-      if(m.role!=="assistant"||m.task_card||m.activity_turn_id||m.question_card?.kind==="bot-collaboration"||m.question_card?.kind==="agent-approval")continue;
+      if(m.role!=="assistant"||m.task_card||m.activity_turn_id||m.question_card?.kind==="bot-collaboration"||
+        m.question_card?.kind==="agent-approval"||m.question_card?.kind==="workspace-action")continue;
       replies.add(m.message_id);
       if(m.turn_id)turns.add(m.turn_id);
       if(m.reply_to_message_id)parents.add(m.reply_to_message_id);

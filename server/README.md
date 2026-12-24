@@ -234,6 +234,8 @@ Core 签发 `root_origin` 和 `workspace_write_mode`（`direct/continuation/ingr
 
 原卡 `kind="workspace-action"`、`target_kind="working-folder-grant"`，`workspace_action={proposal_id,action:"grant_working_folders",target_id,node_name,paths,reason}`。沿用上述确认接口，同意时须带 `expected_version=revision`（初版 1），防止不展示目录的旧端误批。不接收客户端回传的路径。拒绝为 `denied`；离线、换代、过期或重复决定返回 409，不下发指令。
 
+文件夹授权卡在原轮生成期间即可提交；同意与拒绝只接受第一次有效决定，回执等原轮释放会话后处理。派工轮提交时已有终态设备回执的，不再追加等待正文，流以无消息 ID 的完成事件结束。主人工作台同派派、同会话的嵌套设备回执只在最后一个有效分支结算时展示完整结论，不自动结束父任务。
+
 确认提交后，Core 向原代节点发一次[批量授权](../node-runner/README.md#本机工作文件夹授权)。节点确认落盘才返回 `confirmed`；本机拒绝或结果不明返回 409 与 `status:"failed"` 和 `text`，不重发。卡片终态表示主人的决定，写入结果另有会话消息。确认与拒绝均经原任务回执唤醒派派；`node.updated` 驱动本人工作台重读 `working_folders`。
 
 ### 派派档案

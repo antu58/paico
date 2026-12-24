@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 )
 
+func differentVolume(src, dst os.FileInfo) bool { return false }
+
 const nonBlock = 0
 const cloneMode = "copy_fallback"
 

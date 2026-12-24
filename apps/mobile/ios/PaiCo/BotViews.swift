@@ -731,7 +731,7 @@ struct BotChat: View {
                                             card: card,
                                             action: action,
                                             status: message.settledCardStatus,
-                                            disabled: state.busy || session.foregroundBusy,
+                                            disabled: action.folderGrant ? state.networkAvailable == false : state.busy || session.foregroundBusy,
                                             owner: state.draftGeneration
                                         )
                                         .id(card.grantKey ?? action.proposal_id)

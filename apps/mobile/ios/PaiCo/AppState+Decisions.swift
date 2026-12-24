@@ -84,7 +84,7 @@ extension AppState {
         }
         let grant = action.folderGrant
         if grant {
-            guard session != nil, owner == draftGeneration, activeConversation == sessionID, !conversation.foregroundBusy,
+            guard session != nil, owner == draftGeneration, activeConversation == sessionID, networkAvailable != false,
                   message.question_card == shown, let key = shown?.grantKey, folderGrantIssues[key] == nil else {
                 return FolderGrantIssue.conflict.description(preferences)
             }

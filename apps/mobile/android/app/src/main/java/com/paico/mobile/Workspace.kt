@@ -548,7 +548,8 @@ data class Message(val role: String, val text: String, val id: String = "", val 
                    val replyKind: String? = null, val quote: MessageQuote? = null, val awaitingClaim: Boolean? = null,
                    val canvasAck: JsonArray? = null, val canvasEligible: Boolean = false) {
     fun completes(turn: String, owner: String? = null, messageId: String? = null) =
-        role == "assistant" && task_card == null && !isApproval && question_card?.kind != "bot-collaboration" && activityTurnId == null &&
+        role == "assistant" && task_card == null && !isApproval && question_card?.kind != "bot-collaboration" &&
+            question_card?.kind != "workspace-action" && activityTurnId == null &&
             (turnId == turn || (owner != null && replyToMessageId == owner) || id == messageId)
     val isApproval get() = question_card?.kind == "agent-approval"
     val decisionTaskId get() = question_card?.task_id ?: execution_route?.task_id

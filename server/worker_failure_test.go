@@ -76,6 +76,33 @@ func Test671OfflineClientCompatibility(t *testing.T) {
 	}
 }
 
+func TestOwnerDeviceBranches(t *testing.T) {
+	f, _, _ := personalFixture(t)
+	task := id()
+	exec(f.ctx, f.a.db, "INSERT INTO items(user_id,id,title,bot_id,session_id,status) VALUES($1,$2,'owner task',$3,$4,'doing')", f.p.UserID, task, f.bots[0], f.origin)
+	first := f.workerOnTask(f.origin, f.bots[0], "worker", "running", task)
+	exec(f.ctx, f.a.db, "UPDATE workers SET status='succeeded' WHERE id=$1", first)
+	exec(f.ctx, f.a.db, "UPDATE bot_sessions SET active_turn_id=NULL,status='idle' WHERE id=$1", f.origin)
+	parent, _ := f.claim()
+	left := f.workerOnTask(f.origin, parent.Bot, "worker", "running", parent.Task)
+	right := f.workerOnTask(f.origin, parent.Bot, "worker", "running", parent.Task)
+	d := f.a.collaborationDispatcher()
+	if !d.saveOutcome(parent, chatModelReply{}, nil) {
+		t.Fatal("parent not parked")
+	}
+	for _, w := range []string{left, right} {
+		exec(f.ctx, f.a.db, "UPDATE workers SET status='failed' WHERE id=$1", w)
+		j, _ := f.claim()
+		if j.WorkerID != w || j.Parent != parent.ID || !d.saveOutcome(j, chatModelReply{Text: "Device conclusion"}, nil) {
+			t.Fatal("wrong device branch")
+		}
+		if w == left {
+			f.fact("SELECT WHERE NOT EXISTS(SELECT FROM session_messages WHERE session_id=$1 AND content='Device conclusion')", f.origin)
+		}
+	}
+	f.fact("SELECT FROM session_messages WHERE session_id=$1 AND content='Device conclusion' HAVING count(*)=1", f.origin)
+}
+
 func Test671BackgroundFailureReceipt(t *testing.T) {
 	for _, origin := range []string{"schedule", "collaboration"} {
 		t.Run(origin, func(t *testing.T) {
@@ -97,12 +124,16 @@ func Test671BackgroundFailureReceipt(t *testing.T) {
 			if wake.WorkerID != worker || wake.Session != parent.Session || !strings.Contains(wake.Prompt, `"code":"agent_rate_limited"`) || !strings.Contains(wake.Prompt, `"suggested_action":"Retry later`) {
 				t.Fatal("background receipt lost failure or session")
 			}
+			if !f.a.collaborationDispatcher().saveOutcome(wake, chatModelReply{Text: "Internal result"}, nil) {
+				t.Fatal("background result not settled")
+			}
+			f.fact("SELECT WHERE NOT EXISTS(SELECT FROM session_messages WHERE content='Internal result')")
 		})
 	}
 }
 
 func Test671FailureReceipt(t *testing.T) {
-	for _, tc := range []struct{ name, code string }{{"structured", "agent_auth_expired"}, {"legacy", "agent_exit_nonzero"}, {"unknown", "execution_failed"}, {"grant", "folder_grant_required"}, {"legacy-grant", "folder_grant_required"}} {
+	for _, tc := range []struct{ name, code string }{{"structured", "agent_auth_expired"}, {"permission", "workspace_permission_denied"}, {"volume", "workspace_cross_volume"}, {"size", "workspace_limit"}, {"special", "workspace_special_file"}, {"unsafe", "workspace_unsafe"}, {"prepare", "workspace_prepare_failed"}, {"start", "agent_start_failed"}, {"exit", "agent_exit_nonzero"}, {"legacy", "agent_exit_nonzero"}, {"unknown", "execution_failed"}, {"grant", "folder_grant_required"}, {"legacy-grant", "folder_grant_required"}} {
 		t.Run(tc.name, func(t *testing.T) {
 			f, _, _ := personalFixture(t)
 			ctx, a := f.ctx, f.a
@@ -123,7 +154,10 @@ func Test671FailureReceipt(t *testing.T) {
 				if tc.name == "unknown" {
 					code = "/Users/private"
 				}
-				frame["failure"] = map[string]string{"code": code, "reason": "private", "suggested_action": "private"}
+				frame["failure"] = map[string]any{"code": code, "reason": "private", "suggested_action": "private"}
+				if tc.name == "exit" {
+					frame["failure"].(map[string]any)["exit_code"] = 23
+				}
 			}
 			must(ws.WriteJSON(frame))
 			reauditHeartbeat(t, ws)
@@ -138,6 +172,9 @@ func Test671FailureReceipt(t *testing.T) {
 			must(json.Unmarshal([]byte(strings.Split(wake.Prompt, "\n")[0]), &event))
 			for _, value := range []any{event, list} {
 				body := string(mustJSON(value))
+				if tc.name == "exit" && !strings.Contains(body, `"exit_code":23`) {
+					t.Fatal("missing exit code")
+				}
 				if tc.code == "folder_grant_required" && !strings.Contains(body, "这台电脑上选择工作文件夹") && !strings.Contains(body, "working folder on this computer") {
 					t.Fatal("missing local grant action")
 				}

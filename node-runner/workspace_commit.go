@@ -191,8 +191,12 @@ func (w *taskWorkspace) commit(ctx context.Context, c config, id, target, approv
 	if lock == nil {
 		return grantRequired
 	}
-	lock.Lock()
-	defer lock.Unlock()
+	select {
+	case lock <- struct{}{}:
+		defer func() { <-lock }()
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 	c.folders.RLock()
 	defer c.folders.RUnlock()
 	if c.grantLocked(approved) != generation || c.grantLocked(w.source) != generation || existingProjectDir(target) != approved || existingProjectDir(w.source) != w.source {

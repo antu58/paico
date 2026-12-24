@@ -280,9 +280,15 @@ func (d *collaborationDispatcher) runJob(parent context.Context, j *collaboratio
 	d.app.startHost(j.hostJob)
 }
 
-func (d *collaborationDispatcher) saveOutcome(j *collaborationJob, reply chatModelReply, runErr error) (ok bool) {
+func (d *collaborationDispatcher) saveOutcome(j *collaborationJob, reply chatModelReply, runErr error) bool {
+	ok, _ := d.commitOutcome(j, reply, runErr)
+	return ok
+}
+
+func (d *collaborationDispatcher) commitOutcome(j *collaborationJob, reply chatModelReply, runErr error) (ok bool, committed string) {
 	defer func() {
 		if v := recover(); v != nil {
+			ok = false
 			log.Printf("card outcome persistence: %T", v)
 		}
 	}()
@@ -340,15 +346,16 @@ func (d *collaborationDispatcher) saveOutcome(j *collaborationJob, reply chatMod
 			 AND NOT EXISTS(SELECT FROM task_cards child WHERE child.user_id=j.user_id AND child.parent_id IN (j.root_id,j.id)
 			 AND child.id<>j.id AND (`+pendingChild+` OR child.kind='receipt' AND child.status='failed'))`,
 				j.User, j.Bot, j.Session, j.Turn, j.Actor.Subject, j.ID)
+			if !visible && !blocked && j.From == "device" {
+				visible = exists(ctx, t, ownerDeviceConclusion, j.User, j.Bot, j.Session, j.Turn, j.Actor.Subject, j.ID)
+			}
 		}
 		if !visible {
 			reply.Text = ""
 			reply.Thinking = ""
 		}
-		stored := finishPlainChatMessageTx(ctx, t, j.Actor, j.Session, j.Turn, replyID, reply, runErr == nil, chatFailureReason(runErr, ""))
-		if reply.Text == "" {
-			replyID = ""
-		}
+		var stored bool
+		stored, replyID = finishPlainChatMessageTx(ctx, t, j.Actor, j.Session, j.Turn, replyID, reply, runErr == nil, chatFailureReason(runErr, ""))
 		if stored {
 			streamStatus = "completed"
 		} else {
@@ -372,14 +379,34 @@ func (d *collaborationDispatcher) saveOutcome(j *collaborationJob, reply chatMod
 		settleCard(ctx, t, j.User, j.ID, status, summary, category.cliCode() != "")
 	})
 	if !ok {
-		return false
+		return false, ""
 	}
 	d.app.chatStreams.finish(j.User, j.Session, j.Turn, streamStatus, replyID)
 	d.app.foregroundDispatcher().signal()
 	d.app.scheduler().signal()
 	d.signal()
-	return true
+	return true, replyID
 }
+
+// Mirror settleCard's exact waiting chain. A receipt can publish only when
+// every hop returns to this same private chat and this is the last branch.
+// A standalone decision and its follow-up execution may own different tasks.
+const ownerDeviceConclusion = `WITH RECURSIVE chain AS (
+ SELECT j.*` + cardBinding + ` AND j.id=$6 AND j.from_kind='device' AND ` + runningCard + `
+ UNION
+ SELECT p.* FROM task_cards p JOIN chain c ON (p.user_id,p.id,p.root_id)=(c.user_id,c.parent_id,c.root_id)
+ WHERE p.status='running' AND p.turn_id IS NULL
+)
+SELECT FROM chain root WHERE root.parent_id IS NULL AND root.reply_to_card_id=root.root_id
+ AND NOT EXISTS(SELECT FROM chain c WHERE NOT (
+    c.kind='receipt' AND c.from_kind IN ('owner','device') AND c.origin='owner_workbench' AND c.grant_ref IS NULL
+    AND c.to_bot_id=$2 AND c.target_session_id=$3
+    AND EXISTS(SELECT FROM task_cards src JOIN items i ON (i.user_id,i.id,i.epoch)=(src.user_id,src.task_id,src.task_epoch)
+      WHERE (src.user_id,src.id,src.root_id)=(c.user_id,c.reply_to_card_id,c.root_id)
+      AND (src.from_bot_id,src.origin_session_id,i.bot_id,i.session_id)=($2,$3,$2,$3)
+      AND src.origin='owner_workbench' AND src.grant_ref IS NULL AND src.status IN ('done','failed'))
+ ) OR EXISTS(SELECT FROM task_cards child WHERE child.user_id=c.user_id AND child.parent_id=c.id
+    AND child.id NOT IN (SELECT id FROM chain) AND (` + pendingChild + ` OR child.kind='receipt' AND child.status='failed')))`
 
 // The recipient of a receipt may itself delegate. Walk only its exact
 // waiting parent and never settle an unrelated job in the same session.

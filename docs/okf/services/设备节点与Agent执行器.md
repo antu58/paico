@@ -1,7 +1,7 @@
 ---
 type: Service
 title: "设备节点与Agent执行器"
-description: "Host v1 接入、受信托管宿主、账号隔离工具箱、工作文件夹申请与执行回执。"
+description: "Host v1 接入、受信托管宿主、账号隔离工具箱、工作文件夹申请、工作区隔离与执行回执。"
 tags: [节点执行器, Go, Agents, Worker, 远程协作]
 status: draft
 sources:
@@ -15,7 +15,7 @@ sources:
     resource: "本仓库 packages/host、packages/protocol/host.go、packages/protocol/testdata/host-v1、server/host_state.go、server/host_link.go、server/host_turn.go、server/host_projection.go、server/host_api.go、node-runner/host.go、runtime/bot-runtime/host.mjs、node-runner/host_chat_test.go、tests/fixtures/chat/restricted-cli.mjs"
     title: "节点连接、宿主协议样本与独立判定"
   - id: maintenance
-    resource: "本仓库 runtime/bot-runtime/actions/catalog.json、runtime/bot-runtime/skiff-mcp.mjs、server/working_folders_mcp_test.go、node-runner/toolbox.go、node-runner/working_folders.go、packages/protocol/working_folders.go、server/working_folders.go、server/workers.go、server/node_lookup.go、server/tool_policy.go、server/bot_collaboration_queue.go、server/migrations/001_initial.sql、node-runner/project_root.go、node-runner/main.go、node-runner/codex_reset_credits.go、server/node_update.go、server/workspace_config.go、server/devices.go、server/telemetry.go、apps/desktop/src/node-update.ts、packages/protocol/worker_failure.go"
+    resource: "本仓库 runtime/bot-runtime/actions/catalog.json、runtime/bot-runtime/skiff-mcp.mjs、server/working_folders_mcp_test.go、server/sessions.go、server/session_pending.go、node-runner/workspace_plan.go、node-runner/toolbox.go、node-runner/working_folders.go、packages/protocol/working_folders.go、server/working_folders.go、server/workers.go、server/node_lookup.go、server/tool_policy.go、server/bot_collaboration_queue.go、server/migrations/001_initial.sql、node-runner/project_root.go、node-runner/main.go、node-runner/codex_reset_credits.go、server/node_update.go、server/workspace_config.go、server/devices.go、server/telemetry.go、apps/desktop/src/node-update.ts、packages/protocol/worker_failure.go"
     title: "本机托管、工作目录授权、额度、更新与失败协议"
   - id: foundation
     resource: "本仓库 node-runner/agy_profile.go"
@@ -47,7 +47,7 @@ sources:
   - id: agy-models
     resource: "本仓库 node-runner/agent_probe.go、node-runner/main.go、packages/protocol/agy.go、server/agy_preferences.go、server/devices.go、server/routing.go"
     title: "Agy 家族模型探测、Worker 参数还原及设备配置规范化"
-generated: { by: "openai-codex/gpt-6.3-astra", at: "2026-12-24T20:47:40+08:00" }
+generated: { by: "openai-codex/gpt-6.3-astra", at: "2026-12-24T23:08:00+08:00" }
 ---
 
 # 节点体系与生命周期
@@ -118,7 +118,7 @@ Core 默认拒绝托管注册。受信签发服务与 Core 单独配置 `PAICO_T
 
 - **接单**：所有派工必须经过 Core，本机也不例外。Worker 使用目标节点的默认引擎和模型，在 `router-bot/` 维护设备记忆。执行规则与当前路径边界在输入中提供一次，自动加载文件避免重复注入，既有记忆保留。[^runner]
 - **目录权限**：禁止上报本机登录凭据。无目标目录的实体机任务在 `state_dir/empty-work/<worker_id>/` 启动；显式路径受下述[三层检查](#本机原生项目归属)约束。[^maintenance]
-- **保护用户文件**：有目标目录的本机 Worker 在独立副本中执行，保留依赖、未跟踪文件和 Git 忽略文件。macOS 优先 APFS 克隆，Linux 优先 OverlayFS 或 fuse-overlayfs，再尝试 reflink；不可用时独立复制。待决不发布，失败、取消或撤权丢弃；成功时按授权根复核基线，逐文件原子回写，冲突则保留变更与清单、在回执和报告中列出，节点不代为提交或推送。[^runner]
+- **保护用户文件**：有目标目录的本机 Worker 默认在独立副本中执行，保留依赖、未跟踪文件和 Git 忽略文件。macOS 优先 APFS 克隆，Linux 优先 OverlayFS 或 fuse-overlayfs，再尝试 reflink；不可用时独立复制。待决不发布，失败、取消或撤权丢弃；成功时按授权根复核基线，逐文件原子回写，冲突则保留变更与清单、在回执和报告中列出，节点不代为提交或推送。跨卷、超出预检规模或遇到管道、套接字时，有独立托管主目录和受支持沙箱的执行器可按授权根互斥直连本次目录；写入立即生效，失败或取消不回滚。[^runner]
 - **排队**：最大工作占用默认 85%，限 50%–90%，托管宿主由部署端锁定。CPU 或可读 GPU 达到阈值时排队，约每秒复测，回落后按序放行；不按数量限流。Linux 优先使用容器 CPU 配额。排队项计入活跃心跳且可取消。同一任务在途去重，无法确认进程退出时不重启，连续三次启动异常后熔断。[^runner][^host]
 - **续跑**：按 Worker 保存会话引用。仅使用本任务保存的标识和 CLI 公开事件，不读取厂商转录。引用缺失或不匹配时明确失败，不重发原任务。Unix 和 Windows 分别管理进程组。[^runner]
 
@@ -143,16 +143,16 @@ Core 默认拒绝托管注册。受信签发服务与 Core 单独配置 `PAICO_T
 
 ## 本机原生项目归属
 
-主人直发轮次按设备提供 `user_home` 与 `working_folders`。`~` 由目标设备的用户主目录展开，不指向托管工具私有的 `cli-home/`。执行时把已授权项目映射到任务副本，工具配置和凭据保持隔离。[^host][^maintenance]
+主人直发轮次按设备提供 `user_home` 与 `working_folders`。`~` 由目标设备的用户主目录展开，不指向托管工具私有的 `cli-home/`。执行时只使用本次批准的目录，工具配置和凭据保持隔离。[^host][^maintenance]
 
 主人直发时，skiff MCP 的 `find_actions` 可按「桌面」「添加目录」等词发现 `working_folders.request_grant`，由 `use_action` 调用。Host v1 直接提供 `request_folder_grant`。每次只为一台本人在线电脑或自建服务器申请 1–20 个已有目录，接受绝对路径和 `~/` 路径。外部 IM、Webhook、定时任务和回执不能申请。[^host][^maintenance]
 
-主人在原卡确认后，原连接上的节点核实真实路径，跳过已授权目录，其余一次写入；拒绝或任一目录不合规时整批不添加。节点先上报授权列表，再回应成功。原会话回执唤醒派派，`node.updated` 触发设备列表同步。[^maintenance][^notify]
+原轮生成期间即可同意或拒绝文件夹申请，首个有效决定生效。主人在原卡确认后，原连接上的节点核实真实路径，跳过已授权目录，其余一次写入；拒绝或任一目录不合规时整批不添加。节点先上报授权列表，再回应成功。原轮释放会话后再处理回执；派工提交前已有终态回执时撤去过时正文。主人工作台同派派、同会话的嵌套设备回执由最后一个有效分支展示一次结论，父任务不自动结项。`node.updated` 触发设备列表同步。[^maintenance][^notify]
 
 实体机采用三层轻护栏，限制工作范围，不承诺隔离同一系统用户下的所有读取。[^maintenance]
 
 1. **本机授权**。桌面原生选择器支持多选添加、逐项移除，按服务、账号、设备隔离。主人也可在工作台直发会话中确认派派提交的[多目录申请](../../../server/README.md#工作文件夹申请)。历史工作、记忆、系统权限不能代替授权。
-2. **入口校验**。Core 在派工前校验 `local_path` 的绝对路径和当前授权根，节点按真实路径和授权代次核对派工、排队开工、决策续跑和消息资源。主动选择单文件只授权当次运行器会话中的原文件。撤销拒绝排队与待决工作，停止关联在途进程树，保留用户文件。Codex 和 Agy 只在授权范围内匹配已登记项目或最近 Git 根，禁止借父级 `.git` 或多根项目扩权；Agy 仅识别单根，续跑沿用原生会话 ID。禁止扫描未授权宿主目录。
+2. **入口校验**。Core 在派工前校验 `local_path` 的绝对路径和当前授权根，节点按真实路径和授权代次核对派工、排队开工、决策续跑和消息资源。主动选择单文件只授权当次运行器会话中的原文件。撤销拒绝排队与待决工作，停止关联在途进程树，保留用户文件。Codex 和 Agy 不因已登记项目或 Git 根扩大本次目录，禁止借父级 `.git` 或多根项目扩权；Agy 仅识别单根，续跑沿用原生会话 ID。禁止扫描未授权宿主目录。
 3. **工具沙箱**。启动和续跑固定 Codex `workspace-write`、Agy `--sandbox`、Claude Code 内置沙箱，macOS 的 Gemini CLI、Qwen Code 使用 Seatbelt，其他系统不自动拉起容器。Pi Agent 限制可用工具，OpenCode 和 Kimi 不追加自动批准；均不承诺工作区外访问隔离。实际能力受系统和工具支持约束。详见[节点配置](../../../node-runner/README.md#本机工作文件夹授权)。[^maintenance]
 
 ## 两层设备记忆

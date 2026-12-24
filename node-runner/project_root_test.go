@@ -299,7 +299,7 @@ esac`, next, first)
 			check := func(resume bool) {
 				dir := merged
 				if resume {
-					dir = root
+					dir = j.Path
 				}
 				t.Helper()
 				cwd, err := os.ReadFile(filepath.Join(dir, "cwd.txt"))
@@ -318,7 +318,7 @@ esac`, next, first)
 					want = append(want, "--new-project")
 				}
 				if !slices.Equal(args[:len(args)-1], want) ||
-					!strings.Contains(args[len(args)-1], "Project root: "+merged+". Task directory: "+filepath.Join(merged, "apps", "mobile")) {
+					!strings.Contains(args[len(args)-1], "Authorized task directory: "+merged) {
 					t.Fatalf("wrong Agy launch args: %q", args)
 				}
 			}
@@ -361,12 +361,12 @@ printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"c
 		t.Fatal(got)
 	}
 	merged := filepath.Join(workspaceRoot(c, j.ID), "merged")
-	cwd, err := os.ReadFile(filepath.Join(root, "cwd.txt"))
+	cwd, err := os.ReadFile(filepath.Join(j.Path, "cwd.txt"))
 	if err != nil || strings.TrimSpace(string(cwd)) != merged {
 		t.Fatalf("wrong launch directory: %q %v", cwd, err)
 	}
-	body, err := os.ReadFile(filepath.Join(root, "args.bin"))
-	if err != nil || !strings.Contains(string(body), "Project root: "+merged+". Task directory: "+filepath.Join(merged, "apps", "mobile")) {
+	body, err := os.ReadFile(filepath.Join(j.Path, "args.bin"))
+	if err != nil || !strings.Contains(string(body), "Authorized task directory: "+merged) {
 		t.Fatalf("Codex lost approved focus: %q %v", body, err)
 	}
 }

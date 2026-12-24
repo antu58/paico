@@ -2145,12 +2145,12 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         if (repo == null || repository !== repo || sessionId != viewedConversation ||
             !message.pendingWorkspaceAction || message.id in workspaceActionsInFlight) return
         val session = book.sessions.singleOrNull { it.id == sessionId } ?: return
-        if (isGenerating(session) || session.messages.singleOrNull { it.id == message.id } != message) return
+        if (session.messages.singleOrNull { it.id == message.id } != message) return
         val card = message.question_card ?: return
         val action = card.workspace_action ?: return
         val key = action.proposal_id to card.revision
         val grant = action.grantsFolders
-        if (grant && key in workspaceActionErrors) return
+        if (if (grant) !toolNetworkAvailable || key in workspaceActionErrors else isGenerating(session)) return
         workspaceActionsInFlight += message.id
         workspaceActionErrors -= key
         // Keep the readback alive if the card scrolls off screen while the request is pending.

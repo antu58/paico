@@ -57,6 +57,8 @@ describe("cross-device streamed replies",()=>{
     expect(applyActiveStreams(current,first,[],startedAt)).toBe(current);
     const stale=applyActiveStreams(current,first,[{session_id:"s",bot_id:"b",turn_id:"turn",seq:0,text:""}],startedAt);
     expect(stale).toBe(current);
+    const noReply=applyStreamEvent(current,piece("end",2,{status:"completed"}));
+    expect(conversationReply(noReply,session)).toBeUndefined();
     const ended=applyStreamEvent(current,piece("end",2,{status:"completed",message_id:"final"}));
     expect(settleLiveChats(ended,current,workspace)).toBe(ended);
     expect(visibleChat(ended,session)?.text).toBe("partial");

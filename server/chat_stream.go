@@ -85,8 +85,8 @@ func (r *chatStreamRegistry) finish(user, session, turn, status, message string)
 		delete(r.streams, key)
 		s.mu.Lock()
 		s.status, s.message = status, message
-		if status != "completed" {
-			// Failure/reset must not publish any buffered stale text.
+		if status != "completed" || message == "" {
+			// Never flush buffered text for a turn with no durable reply.
 			s.current, s.visible, s.replace = nil, nil, false
 		}
 		close(s.finished)

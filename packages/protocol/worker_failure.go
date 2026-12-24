@@ -47,6 +47,13 @@ var failureText = map[string][4]string{
 	"empty_result":               {"执行工具未返回有效结果。", "检查执行工具的运行状态。", "The execution tool returned no valid result.", "Check the tool status."},
 	"storage_quota_exceeded":     {"个人云空间容量不足。", "释放空间后重试。", "Cloud storage quota exceeded.", "Free up space and retry."},
 	"execution_failed":           {"执行工具未能完成任务。", "检查执行工具状态和任务要求。", "The execution tool could not complete the task.", "Check tool status and task requirements."},
+
+	"workspace_permission_denied": {"系统拒绝访问工作文件夹。", "检查设备上的文件夹访问权限。", "The system denied access to the working folder.", "Check folder permissions on the computer."},
+	"workspace_cross_volume":      {"无法在另一磁盘上安全准备工作区。", "选择支持沙箱的托管工具或同盘目录。", "The working folder is on another volume.", "Use a sandboxed managed tool or a folder on the same volume."},
+	"workspace_limit":             {"工作文件夹过大，无法安全创建副本。", "指定较小的子目录。", "The working folder exceeds the safe copy limit.", "Select a smaller subfolder."},
+	"workspace_special_file":      {"工作文件夹含无法复制的特殊文件。", "选择不含特殊文件的子目录。", "The folder contains a special file that cannot be copied.", "Choose a subfolder without special files."},
+	"workspace_unsafe":            {"工作文件夹内有不安全的链接或文件。", "检查链接目标或指定其他子目录。", "The working folder contains an unsafe link or file.", "Check link targets or choose a different subfolder."},
+	"workspace_prepare_failed":    {"设备无法准备任务工作区。", "检查工作文件夹和设备可用空间。", "The device could not prepare the workspace.", "Check the working folder and free disk space."},
 }
 
 func ExecutionFailure(code string, exit int, english bool) *WorkerFailure {
@@ -98,7 +105,8 @@ func DiagnosticCode(text string) string {
 }
 
 var legacyFailureCodes = map[string]string{
-	GrantRequired: "folder_grant_required", "GRANT_REQUIRED": "folder_grant_required",
+	"无法创建安全的任务工作区": "workspace_prepare_failed",
+	GrantRequired:  "folder_grant_required", "GRANT_REQUIRED": "folder_grant_required",
 	"DEVICE_SANDBOX_FAILED": "sandbox_failed", "DEVICE_APPROVAL_REQUIRED": "approval_required", "DEVICE_WRITE_FAILED": "write_failed",
 	"CLOUD_STORAGE_QUOTA_EXCEEDED":            "storage_quota_exceeded",
 	"engine is not configured or unavailable": "agent_unhealthy", "task execution cancelled or timed out": "execution_interrupted",
