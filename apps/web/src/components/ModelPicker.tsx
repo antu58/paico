@@ -1,5 +1,5 @@
 import {createContext, useContext, useLayoutEffect, useRef, useState} from "react";
-import {ChevronRight} from "lucide-react";
+import {Box,ChevronRight,Zap} from "lucide-react";
 import {deviceEngineNames,levelLabel} from "../api/agentModels";
 import {matchesOption,type HostSnapshot,type ModelOption,type ModelSelection,type EffectiveModel} from "../api/hostSnapshot";
 import {api} from "../api";
@@ -96,6 +96,15 @@ export function effectiveSummary(value:ModelSelection,lang:Lang,options:ModelOpt
     value.speed && levelLabel(value.speed,lang)].filter(Boolean).join(" · ");
 }
 
+export function ModelValue({value,lang,item}:{value:ModelSelection;lang:Lang;item?:ModelOption}) {
+  return <span className="model-value">
+    <Box size={15} aria-hidden/>
+    <span className="model-name">{item?.model_label || value.model}</span>
+    {value.thinking && <span>{levelLabel(value.thinking,lang)}</span>}
+    {["priority","fast","turbo"].includes(value.speed ?? "") && <Zap className="model-fast" size={14} fill="currentColor" aria-hidden/>}
+  </span>;
+}
+
 function ModelRow(props:RowProps) {
   const {scope,target,value,model_catalog,lang,default_chat_model}=props;
   const zh=lang==="zh",pai=target==="pai";
@@ -109,8 +118,11 @@ function ModelRow(props:RowProps) {
   const version=JSON.stringify([props.host_revision,value,initial,model_catalog]);
   useLayoutEffect(()=>setOpen(undefined),[scope]);
   return <>
-    <button type="button" className="model-row" aria-haspopup="dialog" onClick={()=>setOpen({scope,version})}>
-      <span>{title}</span><span>{shown}</span><ChevronRight size={15} aria-hidden/>
+    <button type="button" className="model-row" aria-haspopup="dialog" title={shown} aria-label={title+": "+shown}
+      onClick={()=>setOpen({scope,version})}>
+      <span>{title}</span>
+      {initial ? <ModelValue value={initial} lang={lang} item={option(initial,options)}/> : <span>{shown}</span>}
+      <ChevronRight size={15} aria-hidden/>
     </button>
     {open?.scope===scope && <ModelEditor {...props} conflict={open.version!==version} options={options} title={title} value={initial} close={()=>setOpen(undefined)}/>}
   </>;

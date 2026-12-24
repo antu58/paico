@@ -53,7 +53,7 @@ it("distinguishes sources, filters roles and removes hidden settings before inde
   pick(2,2);
   await click(save());
   expect(write).toHaveBeenCalledWith("chat",{...base,model:"b",thinking:"low"},expect.any(AbortSignal));
-  expect(rows()[1].textContent).toContain(" · C");
+  expect(rows()[1].title).toContain(" · C");
   await click(rows()[1]);
   expect(fields()).toHaveLength(2);
   expect(fields()[1].textContent).not.toContain("B");
@@ -107,7 +107,9 @@ it("preselects the concrete default, saves only changed fields and follows the n
     </RefreshHostContext.Provider>));
   };
   draw(null,[model]);
-  expect(rows()[0].textContent).toBe("对话模型Example · Codex · A · 高 · 快速");
+  expect(rows()[0].title).toBe("Example · Codex · A · 高 · 快速");
+  expect(rows()[0].textContent).toBe("对话模型A高");
+  expect(rows()[0].querySelector(".model-fast")).not.toBeNull();
   await click(rows()[0]);
   expect([...fields()].map(s=>s.selectedOptions[0].text)).toEqual(["Example · Codex","A","高","快速"]);
   expect(fields()[0].textContent).not.toMatch(/跟随/);
@@ -118,7 +120,8 @@ it("preselects the concrete default, saves only changed fields and follows the n
   const changed={...props.default_chat_model,speed:"priority"};
   expect(write).toHaveBeenCalledWith(expect.objectContaining({id:sample.bots[0].id}),"r1",changed,expect.any(AbortSignal));
   draw(changed,[options[2]],{...base,model:"b",reasoning_effort:"low",speed:"standard",inherited:true,inherited_from:"device"});
-  expect(rows()[0].textContent).toBe("对话模型Example · Codex · B · 低");
+  expect(rows()[0].title).toBe("Example · Codex · B · 低");
+  expect(rows()[0].querySelector(".model-fast")).toBeNull();
   await click(rows()[0]);
   expect([...fields()].map(s=>s.selectedOptions[0].text)).toEqual(["Example · Codex","B","低"]);
   expect(save().disabled).toBe(true);
@@ -169,9 +172,9 @@ it("shows concrete effective values without inheritance labels",async()=>{
     <DeviceModels {...state.nodes[0]} scope="example" lang="en" onSave={vi.fn()}/>
     <HostModels node={state.nodes[0]} bot={state.bots[0]} lang="en"/>
   </>));
-  expect(rows()[0].textContent).toContain("Two · B · High · Fast");
-  expect(rows()[1].textContent).toContain("Worker · C");
-  expect(rows()[2].textContent).toContain("Two · B · High · Fast");
+  expect(rows()[0].title).toBe("Two · B · High · Fast");
+  expect(rows()[1].title).toBe("Worker · C");
+  expect(rows()[2].title).toBe("Two · B · High · Fast");
   await click(rows()[0]);
   expect(fields()[1].value).toBe("B");
   expect(save().disabled).toBe(true);

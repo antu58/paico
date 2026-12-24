@@ -1,4 +1,5 @@
 import {createContext,useContext,useEffect,useRef,useState} from "react";
+import {ChevronRight} from "lucide-react";
 import "./pai-host.css";
 import {api} from "../api";
 import {isThinkingLevel,supportedLevels,thinkingLabel} from "../api/agentModels";
@@ -7,7 +8,7 @@ import type {HostSnapshot} from "../api/hostSnapshot";
 import type {Lang} from "../preferences";
 import {RefreshHostContext,deviceName} from "./HostRoute";
 import {useHostBaseline,useHostDevices,useHostValue} from "./HostDevices";
-import {HostModels,effectiveSummary} from "./ModelPicker";
+import {HostModels,ModelValue,effectiveSummary} from "./ModelPicker";
 import {Modal} from "./overlays";
 
 type Props={id:string;lang:Lang};
@@ -88,10 +89,13 @@ function HostChoice({bot,node,lang,pending}:{bot:Pai;node:HostNode;lang:Lang;pen
   const revision=useRef(node.host_revision);
   const valid=!pending && revision.current===node.host_revision && draft && validHostChoice(engines,draft) && (draft.engine!==initial?.engine || draft.model!==initial.model || draft.thinking!==initial.thinking);
   if(!engines.length)return null;
+  const value=bot.effective_chat_model;
+  const summary=value ? effectiveSummary(value,lang) : effective ? [label(effective.engine),currentModel?.name || effective.model,effort].filter(Boolean).join(" · ") : zh?"重新选择":"Choose again";
   return <>
-    <button className="host-choice" onClick={()=>{revision.current=node.host_revision;select(initial);fail(false);show(true);}}>
+    <button className="host-choice model-row" title={summary} aria-label={title+": "+summary} onClick={()=>{revision.current=node.host_revision;select(initial);fail(false);show(true);}}>
       <span>{title}</span>
-      <span>{bot.effective_chat_model ? effectiveSummary(bot.effective_chat_model,lang) : effective ? [label(effective.engine),currentModel?.name || effective.model,effort].filter(Boolean).join(" · ") : zh?"重新选择":"Choose again"}</span>
+      {value ? <ModelValue value={value} lang={lang}/> : <span>{summary}</span>}
+      <ChevronRight size={15} aria-hidden/>
     </button>
     {open && <Modal title={title} close={()=>show(false)} closeLabel={zh?"关闭":"Close"} dismissible={!busy}
       onSubmit={async event=>{

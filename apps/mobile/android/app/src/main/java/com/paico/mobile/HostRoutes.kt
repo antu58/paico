@@ -78,10 +78,8 @@ internal fun HostInfo(model: AppModel, client: HostClient, botId: String) {
         else effective.summary(host, model.display.english())
     LinearTextButton({ editing = true }, Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("host-chat"),
         enabled = client.sync.current?.bots?.get(pai.id) == pai) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(model.t("对话模型", "Chat model"), color = linear.ink)
-            Text(value, color = linear.secondary, style = MaterialTheme.typography.bodySmall)
-        }
+        Text(model.t("对话模型", "Chat model"), color = linear.ink)
+        ModelValue(pai.effectiveChatModel?.value, null, model.display.english(), value)
         LinearChevronRight()
     }
     ProfileDivider()

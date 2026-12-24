@@ -1,5 +1,6 @@
 package com.paico.mobile
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -8,9 +9,16 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
@@ -70,6 +78,43 @@ private fun ModelSelection.summary(options: List<ModelOption>, en: Boolean): Str
     val selected = options.option(this)
     return listOfNotNull(selected?.vendor ?: provider, selected?.tool ?: engine,
         selected?.title ?: model, thinking?.let { levelLabel(it, en) }, speed?.let { levelLabel(it, en) }).joinToString(" · ")
+}
+
+@Composable
+internal fun RowScope.ModelValue(value: ModelSelection?, item: ModelOption?, en: Boolean, summary: String) {
+    val muted = linear.secondary
+    Row(Modifier.weight(1f).clearAndSetSemantics { contentDescription = summary },
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.End) {
+        if (value == null) {
+            Text(summary, color = muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            return@Row
+        }
+        Canvas(Modifier.size(16.dp)) {
+            scale(size.width / 24f, pivot = Offset.Zero) {
+                drawPath(Path().apply {
+                    moveTo(12f, 2f); lineTo(21f, 7f); lineTo(21f, 17f); lineTo(12f, 22f)
+                    lineTo(3f, 17f); lineTo(3f, 7f); close()
+                    moveTo(3f, 7f); lineTo(12f, 12f); lineTo(21f, 7f)
+                    moveTo(12f, 12f); lineTo(12f, 22f)
+                }, muted, style = Stroke(1.8f))
+            }
+        }
+        Spacer(Modifier.width(8.dp))
+        Text(item?.title ?: value.model, Modifier.weight(1f, fill = false), color = linear.ink,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
+        value.thinking?.let { Text(levelLabel(it, en), Modifier.padding(start = 5.dp), color = muted, maxLines = 1) }
+        if (value.speed in listOf("fast", "priority", "turbo")) {
+            Spacer(Modifier.width(5.dp))
+            Canvas(Modifier.size(15.dp).testTag("model-fast")) {
+                scale(size.width / 24f, pivot = Offset.Zero) {
+                    drawPath(Path().apply {
+                        moveTo(14f, 1f); lineTo(3f, 14f); lineTo(11f, 14f)
+                        lineTo(9f, 23f); lineTo(21f, 10f); lineTo(13f, 10f); close()
+                    }, Color(0xFFE9A51A))
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -148,12 +193,10 @@ private fun ModelRow(
     val summary = initial?.summary(options, en) ?: if (pai && catalog?.isEmpty() == true) empty else t("未设置", "Not set")
     var open by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().testTag(if (pai) "host-chat" else if (worker) "model-worker" else "model-chat")
-        .clickable(role = Role.Button) { open = true }.heightIn(min = 48.dp).padding(horizontal = 15.dp, vertical = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(title, style = MaterialTheme.typography.bodyMedium, color = linear.ink, fontWeight = FontWeight.Medium)
-            Text(summary, style = MaterialTheme.typography.bodySmall, color = linear.secondary)
-        }
+        .clickable(role = Role.Button) { open = true }.heightIn(min = 48.dp).padding(horizontal = 16.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(title, color = linear.ink, maxLines = 1)
+        ModelValue(initial, item, en, summary)
         LinearChevronRight()
     }
     if (!open) return

@@ -220,6 +220,31 @@ extension ModelSelection {
     }
 }
 
+struct CompactModelValue: View {
+    @EnvironmentObject private var p: Preferences
+    let value: ModelSelection?
+    var option: ModelOption?
+    let fallback: String
+
+    var body: some View {
+        if let value {
+            HStack(spacing: 5) {
+                Image(systemName: "cube").font(.subheadline).padding(.trailing, 3)
+                Text(option?.name ?? value.model).foregroundStyle(SkiffTheme.ink).layoutPriority(-1)
+                if let level = value.thinking { Text(levelLabel(level, p)).fixedSize() }
+                if let speed = value.speed, ["fast", "priority", "turbo"].contains(speed) {
+                    Image(systemName: "bolt.fill").font(.footnote).foregroundStyle(Color(red: 0.91, green: 0.65, blue: 0.1))
+                }
+            }
+            .lineLimit(1).foregroundStyle(SkiffTheme.muted)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(value.summary(option, p))
+        } else {
+            Text(fallback).lineLimit(1).foregroundStyle(SkiffTheme.muted)
+        }
+    }
+}
+
 struct ModelSettingRow: View {
     @EnvironmentObject private var p: Preferences
     @EnvironmentObject private var state: AppState
@@ -230,15 +255,13 @@ struct ModelSettingRow: View {
     var body: some View {
         if let hosts = state.hosts, let context = hosts.modelContext(host.node_id, target, display: true) {
             Button { editor = context } label: {
-                HStack(spacing: 10) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(target.title(p)).font(.subheadline.weight(.medium)).foregroundStyle(SkiffTheme.ink)
-                        Text(summary(context)).font(.footnote).foregroundStyle(SkiffTheme.muted)
-                    }
+                HStack(spacing: 6) {
+                    Text(target.title(p)).foregroundStyle(SkiffTheme.ink).fixedSize()
                     Spacer(minLength: 0)
-                    Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(SkiffTheme.weak)
+                    CompactModelValue(value: context.initial, option: context.option(context.initial), fallback: fallback(context))
+                    Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(SkiffTheme.weak)
                 }
-                .padding(.vertical, 11).frame(minHeight: 44).contentShape(Rectangle())
+                .font(.subheadline).frame(minHeight: 44).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier(target.canInherit ? "host-chat-model" : target == .worker ? "default-worker" : "default-chat")
@@ -249,8 +272,7 @@ struct ModelSettingRow: View {
         }
     }
 
-    private func summary(_ context: ModelContext) -> String {
-        if let value = context.initial { return value.summary(context.option(value), p) }
+    private func fallback(_ context: ModelContext) -> String {
         if target.canInherit && context.options?.isEmpty == true { return p.text("没有可用模型", "No models available") }
         if case .legacy(let name) = context.saved { return name }
         return p.text("未设置", "Not set")

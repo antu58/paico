@@ -667,7 +667,7 @@ async function audit(origin,electron) {
         const base={provider:"openai",...(!managed && {engine:"codex"}),model:"gpt-6.3-astra"};
         const choice={...base,thinking:"medium",speed:"priority"};
         const effective={...choice,reasoning_effort:"medium",inherited:true,inherited_from:managed?"platform":"device"};
-        const option={...base,provider_label:"OpenAI",model_label:base.model,thinking_levels:["medium","high"],
+        const option={...base,provider_label:"OpenAI",model_label:"GPT-6.3 Astra",thinking_levels:["medium","high"],
           speed_levels:["priority","fast","default","flex","normal","standard","batch","turbo"],supports_chat:true,supports_worker:true};
         Object.assign(node,{model_catalog:[option],default_chat_model:choice,effective_chat_model:effective,default_worker_model:choice});
         Object.assign(pai,{chat_model:null,effective_chat_model:effective});
@@ -675,15 +675,33 @@ async function audit(origin,electron) {
         await paiStatus.waitFor();
         if(!await page.locator(".host-profile").isVisible())await page.getByRole("button",{name:/展开\s*派派详情|Expand Pai Details/}).first().click();
         const row=page.locator(".host-profile .model-row"),selects=page.locator(".model-fields select"),save=page.locator("dialog .primary");
-        const fields=[managed?"OpenAI":"OpenAI · Codex",base.model,en?"Medium":"中",en?"Priority":"优先"];
+        const fields=[managed?"OpenAI":"OpenAI · Codex",option.model_label,en?"Medium":"中",en?"Priority":"优先"];
         const check=async()=>{
-          await row.getByText(fields.join(" · "),{exact:true}).waitFor();
+          await page.getByTitle(fields.join(" · "),{exact:true}).waitFor();
           await row.click();
           assert.deepEqual(await selects.evaluateAll(items=>items.map(el=>el.selectedOptions[0].text)),fields);
           assert.doesNotMatch(await selects.first().innerText(),/跟随|default/i);
           assert(await save.isDisabled());
         };
-        await row.getByText(fields.join(" · "),{exact:true}).waitFor();
+        await page.getByTitle(fields.join(" · "),{exact:true}).waitFor();
+        const measure=async(fast,long=false)=>{
+          assert.equal(await row.locator(".model-fast").count(),Number(fast));
+          const result=await row.evaluate(el=>{
+            const r=el.getBoundingClientRect(),name=el.querySelector(".model-name");
+            const nodes=[el.firstElementChild,...el.querySelector(".model-value").children,el.lastElementChild];
+            const pane=el.closest(".bot-panel"),scroll=el.closest(".panel-scroll");
+            return {width:r.width,pane:pane.offsetWidth,overflow:scroll.scrollWidth>scroll.clientWidth,clipped:name.scrollWidth>name.clientWidth, accessible:el.getAttribute("aria-label").endsWith(el.title),
+              aligned:nodes.every(n=>{const b=n.getBoundingClientRect();return b.width>0 && b.left>=r.left-1 && b.right<=r.right+1 &&
+                Math.abs(b.y+b.height/2-r.y-r.height/2)<=1;}),
+              sameHeight:[...el.parentElement.querySelectorAll(".host-origin")].every(n=>n.offsetHeight===el.offsetHeight)};
+          });
+          console.log(prefix,result);
+          assert(result.aligned && result.accessible && result.sameHeight && !result.overflow);
+          if(!en)assert(result.pane>=280 && result.pane<=300);
+          if(long || !en)assert.equal(result.clipped,long);
+        };
+        if(!en)await page.locator(".bot-panel:visible").evaluate(el=>(el.closest("dialog")||el).style.width="296px");
+        await measure(true);
         await shot(prefix+"-info");
         await check();
         assert.deepEqual((await selects.nth(3).locator("option").allTextContents()).slice(1),
@@ -692,13 +710,23 @@ async function audit(origin,electron) {
         for(let i=0;i<5;i++)await afterSync(()=>emit("node.updated"));
         await selects.nth(3).selectOption("fast");
         await save.click();
-        await row.getByText([...fields.slice(0,3),en?"Fast":"快速"].join(" · "),{exact:true}).waitFor();
+        await page.getByTitle([...fields.slice(0,3),en?"Fast":"快速"].join(" · "),{exact:true}).waitFor();
         assert.deepEqual(patches,[[{chat_model:{...choice,speed:"fast"}},"1","r1"]]);
         node.model_catalog=[{...option,speed_levels:["priority"]}];
         pai.effective_chat_model=effective;
         await afterSync(()=>emit("node.updated"));
         await check();
-        await page.keyboard.press("Escape");
+        await page.locator("dialog:has(.model-fields) header button").click();
+        node.model_catalog=[option];
+        pai.effective_chat_model={...effective,speed:"standard"};
+        await afterSync(()=>emit("node.updated"));
+        await measure(false);
+        await shot(prefix+"-standard");
+        node.model_catalog=[{...option,model_label:"Extra long multilingual model name for a narrow inspector"}];
+        pai.effective_chat_model=effective;
+        await afterSync(()=>emit("node.updated"));
+        await measure(true,true);
+        await shot(prefix+"-long");
         node.model_catalog=[];
         node.default_chat_model=node.effective_chat_model=pai.effective_chat_model=null;
         await afterSync(()=>emit("node.updated"));
@@ -1330,7 +1358,7 @@ async function audit(origin,electron) {
     if(!await page.locator(".host-profile").count())await page.locator('button[aria-label*="派派详情"]').first().click();
     Object.assign(state.bots[0],{effective_chat_model:{provider:"Example",model:"Long model name for narrow panels",reasoning_effort:"high",speed:"fast",inherited:true,inherited_from:"platform"}});
     emit("bot.updated");
-    await page.locator(".host-profile").getByText(/Example · Long model name for narrow panels/).waitFor();
+    await page.locator(".host-profile").getByTitle(/Example · Long model name for narrow panels/).waitFor();
     await shot("web-effective");
     await button("会话记录").click();await shot("web-history");
     await button("信息").click();await button("派派更多操作").click();await button("删除").click();

@@ -80,7 +80,7 @@ struct HostInformation: View {
     @State private var editor: HostWorkspace.Configuration?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 0) {
             if let snapshot = hosts.baseline, let pai = snapshot.bots[id], let node = snapshot.nodes[pai.host_node_id] {
                 HStack(spacing: 8) {
                     Text(p.text("所属设备", "Device")).layoutPriority(1)
@@ -88,13 +88,13 @@ struct HostInformation: View {
                     Text(node.displayName).foregroundStyle(SkiffTheme.muted)
                         .multilineTextAlignment(.trailing)
                 }
-                .font(.subheadline)
+                .font(.subheadline).frame(minHeight: 44)
                 HStack(spacing: 8) {
                     Text(p.text("长期记忆", "Long-term memory")).layoutPriority(1)
                     Spacer(minLength: 0)
                     Text(memoryStatus).foregroundStyle(SkiffTheme.muted).multilineTextAlignment(.trailing)
                 }
-                .font(.subheadline)
+                .font(.subheadline).frame(minHeight: 44)
                 let scope = hosts.configuration(id, display: true)
                 let summary = pai.effective_chat_model?.label(p) ?? pai.effective_chat.map { node.chatSummary($0, chinese: p.chinese) }
                 if node.hasModelSettings || pai.chat_model?.selection != nil || (pai.effective_chat_model != nil && node.readyChatProbes.isEmpty) {
@@ -104,8 +104,8 @@ struct HostInformation: View {
                         HStack(spacing: 8) {
                             Text(p.text("对话模型", "Chat model")).layoutPriority(1)
                             Spacer(minLength: 0)
-                            Text(summary ?? p.text("当前选择不可用", "Selection unavailable"))
-                                .foregroundStyle(SkiffTheme.muted).multilineTextAlignment(.trailing)
+                            CompactModelValue(value: pai.effective_chat_model?.selection,
+                                              fallback: summary ?? p.text("当前选择不可用", "Selection unavailable"))
                             if scope != nil {
                                 Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(SkiffTheme.weak)
                             }

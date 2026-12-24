@@ -208,7 +208,7 @@ extension HostSetupTests {
         var row = try XCTUnwrap((page["bots"] as? [[String: Any]])?.first)
         let model = ModelSelection(provider: "openai", model: "gpt-6.3-astra", thinking: "medium", speed: "priority", engine: "codex")
         let directory: [String: Any] = ["engine":"codex", "provider":"openai", "provider_label":"OpenAI",
-            "model": model.model, "model_label":model.model, "thinking_levels":["medium","high"], "speed_levels":["priority","fast"],
+            "model": model.model, "model_label":model.model, "thinking_levels":["medium","high"], "speed_levels":["priority","fast","standard"],
             "supports_chat":true, "supports_worker":true]
         let effective: [String: Any] = ["provider":"openai", "model":model.model, "engine":"codex", "reasoning_effort":"medium",
                                         "speed":"priority", "inherited":true, "inherited_from":"device"]
@@ -236,7 +236,7 @@ extension HostSetupTests {
             XCTAssertEqual(value.summary(context.option(value), p), "OpenAI · Codex · gpt-6.3-astra · " + p.text("中 · 优先", "Medium · Priority"))
             var writes = [ModelSelection?]()
             hosts.modelWriter = { _ in { writes.append($0) } }
-            func render(_ editing: Bool) async throws {
+            func render(_ editing: Bool, _ name: String) async throws {
                 let view = NavigationStack {
                     BotPanel(bot: bot, selectedSession: nil, choose: { _ in }, initialInformation: true, requestDeletion: { _ in XCTFail() })
                         .navigationTitle(p.text("派派详情", "Pai Details")).navigationBarTitleDisplayMode(.inline)
@@ -244,10 +244,10 @@ extension HostSetupTests {
                 }.sheet(isPresented: .constant(editing)) { ModelPicker(hosts: hosts, context: context) }
                 window.rootViewController = UIHostingController(rootView: view.environmentObject(p).environmentObject(app).environment(\.locale, p.locale))
                 window.makeKeyAndVisible()
-                try await screenshot(window, "model-\(language.rawValue)-\(editing ? "picker" : "info")")
+                try await screenshot(window, "model-\(language.rawValue)-\(name)")
             }
-            try await render(false)
-            try await render(true)
+            try await render(false, "info")
+            try await render(true, "picker")
             XCTAssertTrue(writes.isEmpty)
             var changed = value
             changed.speed = "fast"
@@ -258,6 +258,12 @@ extension HostSetupTests {
             _ = try await HostExample.install(page, on: hosts)
             XCTAssertEqual(hosts.modelContext("desk", target)?.initial, model)
             XCTAssertNil(hosts.revalidated(context))
+            row["effective_chat_model"] = effective.merging(["speed":"standard"]) { _, new in new }
+            page["bots"] = [row]
+            app.workspace = try await HostExample.install(page, on: hosts)
+            XCTAssertEqual(hosts.modelContext("desk", target)?.initial?.speed, "standard")
+            try await render(false, "standard")
+            row["effective_chat_model"] = effective
         }
     }
 

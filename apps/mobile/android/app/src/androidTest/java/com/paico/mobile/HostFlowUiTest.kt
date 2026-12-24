@@ -1096,7 +1096,7 @@ class HostFlowUiTest {
         compose.openChatMemberDetails("Details")
         text("Device").assertIsDisplayed()
         tag("host-memory").assertHasNoClickAction()
-        text("Example · Orbit 1 · High · Fast").assertExists()
+        tag("host-chat").assertContentDescriptionEquals("Example · Orbit 1 · High · Fast")
         shot("effective-model")
         fun delete() {
             tag("member-more").performClick()
@@ -1139,7 +1139,7 @@ class HostFlowUiTest {
         val node = snapshot.rows("nodes").single()
         val initial = ModelSelection("openai", "gpt-6.3-astra", "medium", "priority", "codex")
         val option = ModelOption("openai", "OpenAI", initial.model, initial.model, listOf("medium","high"),
-            listOf("priority","fast"), true, true, "codex")
+            listOf("priority","fast","standard"), true, true, "codex")
         val choices = listOf(option, ModelOption("google", "Google", "neon", "Neon", listOf("high"), emptyList(), true, true, "agy"))
         node.add("model_catalog", gson.toJsonTree(choices))
         node.add("default_chat_model", initial.wire())
@@ -1180,7 +1180,7 @@ class HostFlowUiTest {
         fun tag(name: String) = compose.onNodeWithTag(name)
         fun verify(en: Boolean) {
             val phase = if (en) "fallback-en" else "initial-zh"
-            tag("host-chat").performScrollTo().assertTextContains("OpenAI · Codex · ${initial.model} · " +
+            tag("host-chat").performScrollTo().assertContentDescriptionEquals("OpenAI · Codex · ${initial.model} · " +
                 if (en) "Medium · Priority" else "中 · 优先")
             shot("model-info-$phase")
             tag("host-chat").performClick()
@@ -1200,7 +1200,14 @@ class HostFlowUiTest {
         val changed = initial.copy(speed = "fast")
         compose.waitUntil(10_000) { model.hosts?.sync?.current?.bots?.get(id)?.chatModel == changed }
         assertEquals(listOf(changed), writes)
-        tag("host-chat").assertTextContains("OpenAI · Codex · ${initial.model} · 中 · 快速")
+        tag("host-chat").assertContentDescriptionEquals("OpenAI · Codex · ${initial.model} · 中 · 快速")
+        compose.runOnIdle {
+            resolve(initial.copy(speed = "standard"), true)
+            model.refreshHosts()
+        }
+        compose.waitUntil(10_000) { model.hosts?.sync?.current?.bots?.get(id)?.effectiveChatModel?.value?.speed == "standard" }
+        tag("host-chat").assertContentDescriptionEquals("OpenAI · Codex · ${initial.model} · 中 · 标准")
+        shot("model-standard-zh")
         compose.runOnIdle {
             node.add("model_catalog", gson.toJsonTree(listOf(option.copy(speed_levels = listOf("priority")))))
             resolve(initial, true)
