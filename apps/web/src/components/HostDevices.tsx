@@ -1,5 +1,5 @@
 import { RiverEmpty } from "./RiverEmpty";
-import { useSyncExternalStore } from "react";
+import { createContext, useContext, useSyncExternalStore } from "react";
 import { api } from "../api";
 import { hostExtensions } from "../api/hostMode";
 import type { HostSnapshot } from "../api/hostSnapshot";
@@ -81,15 +81,17 @@ export function DeviceSummary({node,device,lang,mobile,children}: {
   </>;
 }
 
-export function EmptyDevices({lang}: {lang: Lang}) {
-  const devices = useHostDevices();
-  // Abbreviated onboarding rows omit ownership. Wait for the full workspace.
-  if (api.hosts && (!devices || devices.nodes.some(node =>
-    (node.host_attached && !node.ownershipKnown) ||
-    (node.owned && !node.ephemeral && node.device_type !== "browser" && !node.node_id.startsWith("browser-"))))) return null;
-  return <RiverEmpty scene="crossing" title={lang === "zh" ? "暂无设备" : "No devices yet"}>
-    <p className="device-empty-help">{lang === "zh"
-      ? "在自己的电脑上登录同一账号，设备会自动接入。自建 Server 请在终端登录同一账号并启动服务。"
-      : "Sign in with the same account on your computer to connect automatically. For a self-hosted Server, sign in from the terminal and start the service."}</p>
+export const AddDevice=createContext<(()=>void)|undefined>(undefined);
+
+export function EmptyDevices({lang,loading,offline}: {lang: Lang;loading?:boolean;offline?:boolean}) {
+  const devices = useHostBaseline();
+  const add=useContext(AddDevice);
+  const zh=lang==="zh";
+  if (devices?.nodes.some(node => (node.host_attached && !node.ownershipKnown) ||
+    (node.owned && !node.ephemeral && node.device_type !== "browser" && !node.node_id.startsWith("browser-")))) return null;
+  const title=loading ? zh?"正在载入设备…":"Loading devices…" : offline || (api.hosts && !devices)
+    ? zh?"设备暂不可用":"Devices unavailable" : zh?"暂无设备":"No devices yet";
+  return <RiverEmpty scene="crossing" title={title}>
+    {add && <button className="primary" onClick={add}>{zh?"添加设备":"Add device"}</button>}
   </RiverEmpty>;
 }

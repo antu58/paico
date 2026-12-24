@@ -68,11 +68,11 @@ adb pull "/sdcard/Download/paico-tests/${OUT##*/}" "$OUT/android"
 
 ### 退出登录和注销账号
 
-手机、平板分别按上方隔离截图步骤选 `AccountSafetyUiTest`，传入 `viewport=phone` 或 `viewport=tablet`。仅使用临时存储、预览身份和模拟请求。核对设置根页、各账号入口、退出确认与取消、引导兜底、注销两步取消、口令严格匹配、验证码失败和防重复提交。截图为 `skiff-android-ux/<viewport>-account-*.png`。用 `./gradlew :app:testUiTestUnitTest --tests 'com.paico.mobile.Stage3Test.*ccount*'` 检查切换登录后旧请求不能用新账号重试。
+手机、平板分别按上方隔离截图步骤选 `AccountSafetyUiTest`，传入 `viewport=phone` 或 `viewport=tablet`。仅使用临时存储、预览身份和模拟请求。核对设置根页、各账号入口、退出确认与取消、教学子页返回和暂不、注销两步取消、口令严格匹配、验证码失败和防重复提交。截图为 `skiff-android-ux/<viewport>-account-*.png`。用 `./gradlew :app:testUiTestUnitTest --tests 'com.paico.mobile.Stage3Test.*ccount*'` 检查切换登录后旧请求不能用新账号重试。
 
 ### 派派分组与详情
 
-完成设备接入后进入工作台。派派列表为空时可以暂不创建，之后点对话列表的「+」填写名称、用途和所属设备。配置成功后打开会话，配置失败时在原派派上重试。删除最后一位派派后保留工作台。
+验证账号后直接进入工作台，设备注册、状态检查和首次同步在后台进行。首次教学可随时点「暂不」，之后可在「设备 → 添加设备」查看接入方法，或点对话列表的「+」填写名称、用途和所属设备。配置成功后打开会话，配置失败时在原派派上重试。删除最后一位派派后保留工作台。
 
 按上面的隔离截图步骤在手机和平板分别运行 `SidebarB2UiTest#busyLightAndDark` 和 `HostFlowUiTest#chatIdentity`，平板传 `viewport=tablet`。前者核对从第二条跳回首条、空分组、行尾写信、键盘与草稿。后者用回环连接核对欢迎消息、在线状态、所属设备、只读记忆时间和会话记录切换，截图在 `skiff-android-ux/`。断线撤权和离线拒收分别选 `HostAccessUiTest#memorySummaryRequiresLivePermission`、`HostFlowUiTest#firstPaiThenMemoryAndDevices`。
 
@@ -121,13 +121,15 @@ adb pull "/sdcard/Download/paico-tests/${OUT##*/}" "$OUT/android"
 
 ### Android 宿主 v1 隔离验证
 
-普通 Debug 和发行版沿用原入口。仅隔离 `uiTest` 构建允许 `-PpaiHostV1=true` 通过现有登录连接本地测试网关。不要连接真实账号。测试 APK 单独加载 `packages/protocol/testdata/host-v1`，正式应用不打包向量。
+使用隔离 `uiTest` 构建、独立包名和回环网关。不要连接真实账号。测试 APK 单独加载 `packages/protocol/testdata/host-v1`，正式应用不打包向量。
 
 在本目录运行 `./gradlew :app:testUiTestUnitTest --tests 'com.paico.mobile.Host*Test' --tests com.paico.mobile.NotificationsTest --tests com.paico.mobile.SyncDeltaTest`。其中 `HostClientTest` 覆盖回环 SSE、断线失效、新建派派丢响应复用原请求键、重试初始化与删除路径、版本校验以及保存位置清空。
 
-沿用上面的唯一隔离设备、临时存储和截图步骤。选 `HostFlowUiTest#firstPaiThenMemoryAndDevices`，测试代码显式开启新入口，按共享 HTTP 样本注入工作台和连接状态。核对跳过引导、新建完成直达会话、离线拒收与手动重发、模型菜单、断流隐藏记忆时间及英文深色设备接入，截图见 `<viewport>-host-flow-*.png`。另选 `HostFlowUiTest#paiLifecycle`，用回环事件验证空态引导、设备排序、动态选择、重复提交、失败重试、重连、取消删除、删除失败和删完最后一位派派。用 `HostSyncTest#setupNeedsLiveOwnedDeviceAndReadyStatus` 和 `HostSyncTest#effectiveModelIsReadOnlyAndMemoryNeverUsesPaiUpdateTime` 验证迟到结果、显式拒绝和只读摘要。上述合成场景不代表真实宿主联验。
+首次教学只读工作台顶层布尔值 `show_onboarding_guide`。接入设备后，等设备满足建派条件再显示「使用教学」。仅主动退出或成功创建后提交 `PATCH /api/v1/workspace/onboarding`。单测选 `HostClientTest.guideRequiresExplicitBooleanAndNeverReopensFromOlderReads` 和 `HostClientTest.guideDismissalIsSingleFlightAndScopedToItsLogin`，覆盖缺字段、离线云电脑、迟到快照、账号隔离、写入去重和重登回读。
 
-设备接入界面改动时，手机和宽屏分别选 `HostAccessUiTest#guideAndRefresh`、`HostAccessUiTest#extensionRequiresLiveGrant`、`HostFlowUiTest#nodeListBanner`。校验引导原生行与内缩分隔、空态、末台设备后的唯一操作行、撤权和空实现无占位。接入回调另选 `HostFlowUiTest#acquireAfterSseKeepsNameDraft` 和 `HostFlowUiTest#bannerWaitsForExactNodeAndHonorsNavigation`，检查切页失效与迟到回调去重。用 `HostFlowUiTest#firstAvatarIsDraftUntilCreation` 比对 `first-preview`、`jelly-pai` 与 `jelly-draft` 三张截图，首建静态图来自共享资源 `packages/jelly-avatar/first-pai.png`，未拍照时不向创建请求写入头像字段。
+沿用上面的唯一隔离设备、临时存储和截图步骤。定向选 `HostFlowUiTest` 中的 `workspaceBeforeDevicesAndNoGuessedGuide`、`dismissGuideAndReenter`、`cloudInviteAndRemoteCreation`、`remoteDismissalWinsAcrossReconnect`、`closeWhileCreatingNeverNavigates` 和 `creationEventBeforeResponseKeepsSetup`，检查注册慢和读取失败时仍能切页、返回和退出、跨端收起教学、迟到回调不抢导航，以及建派事件先于请求回执时继续跟踪初始化。选 `HostFlowUiTest#firstPaiThenMemoryAndDevices`，按共享 HTTP 样本注入工作台和连接状态。核对接入后确认建派、新建完成直达会话、离线拒收与手动重发、模型菜单、断流隐藏记忆时间及英文深色设备接入，截图见 `<viewport>-host-flow-*.png`。另选 `HostFlowUiTest#paiLifecycle`，用回环事件验证空态引导、设备排序、动态选择、重复提交、失败重试、重连、取消删除、删除失败和删完最后一位派派。用 `HostSyncTest#setupNeedsLiveOwnedDeviceAndReadyStatus` 和 `HostSyncTest#effectiveModelIsReadOnlyAndMemoryNeverUsesPaiUpdateTime` 验证迟到结果、显式拒绝和只读摘要。上述合成场景不代表真实宿主联验。
+
+设备接入界面改动时，手机和宽屏分别选 `HostAccessUiTest#guideAndRefresh`、`HostAccessUiTest#extensionRequiresLiveGrant`、`HostFlowUiTest#nodeListBanner`。校验引导原生行与内缩分隔、空态、设备列表的手动入口和可选扩展行、撤权和空实现无占位。接入回调另选 `HostFlowUiTest#acquireAfterSseKeepsNameDraft` 和 `HostFlowUiTest#bannerWaitsForExactNodeAndHonorsNavigation`，检查切页失效与迟到回调去重。用 `HostFlowUiTest#firstAvatarIsDraftUntilCreation` 比对 `first-preview`、`jelly-pai` 与 `jelly-draft` 三张截图，首建静态图来自共享资源 `packages/jelly-avatar/first-pai.png`，未拍照时不向创建请求写入头像字段。
 
 账号用量选 `./gradlew :app:testUiTestUnitTest --tests com.paico.mobile.AccountUsageTest`。按定向截图步骤在隔离包选 `HostFlowUiTest#accountUsage`，分别传 `-e viewport phone` 和 `-e viewport tablet`。以合成登录和测试注册核对空槽、同宽与行高、按需分段、迟到结果、显示身份更换和实际撤权。断流仅切换组件的实时授权输入，宿主槽跨重连的持续挂载须与宿主同步改动合验。
 

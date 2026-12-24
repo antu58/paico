@@ -298,7 +298,7 @@ export function WorkspaceSidebar({
                 </div>}
               </ManagedNodeActions>;
             })}
-            {mergedHeader && !state.offline && !nodes.length && <EmptyDevices lang={lang}/>}
+            {mergedHeader && !nodes.length && <EmptyDevices lang={lang} loading={state.loading} offline={state.offline}/>}
             {api.hosts && <HostExtension extensions={hostExtensions(api.hosts)} slot="node.list.banner" lang={lang}/>}
           </>
         )}

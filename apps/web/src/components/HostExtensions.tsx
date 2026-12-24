@@ -1,25 +1,20 @@
 import {HostAcquisition,acquisitionLifetime} from "./useHostAcquisition";
 import { ChevronRight } from "lucide-react";
-import { createContext, useContext,useLayoutEffect,useMemo,useSyncExternalStore, isValidElement, type ReactElement, type ComponentType } from "react";
+import { useContext,useLayoutEffect,useMemo,useSyncExternalStore, isValidElement, type ReactElement, type ComponentType } from "react";
 import type { ExtensionKey } from "../api/hostSnapshot";
 import type { HostSync } from "../api/hostSync";
 import type { Lang } from "../preferences";
 import { desktop } from "../desktop";
 import "./host-devices.css";
 
-// Desktop onboarding shows alternative choices only when an extension renders a row.
-export const HostActionGroup = createContext<((row: ReactElement) => ReactElement) | null>(null);
-
 export function HostActionRow({icon: Icon, title, subtitle, onClick, disabled}: {
   icon: ComponentType<{size: number}>; title: string; subtitle?: string; onClick: () => void; disabled?: boolean;
 }) {
-  const group = useContext(HostActionGroup);
-  const row = <button type="button" className="host-action-row" onClick={onClick} disabled={disabled}>
+  return <button type="button" className="host-action-row" onClick={onClick} disabled={disabled}>
     <Icon size={24} aria-hidden/>
     <span>{title}{subtitle && <small>{subtitle}</small>}</span>
     <ChevronRight size={16} aria-hidden/>
   </button>;
-  return group ? <HostActionGroup.Provider value={null}>{group(row)}</HostActionGroup.Provider> : row;
 }
 
 const permissions = {

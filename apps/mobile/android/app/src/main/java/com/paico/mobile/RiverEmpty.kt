@@ -25,13 +25,21 @@ internal enum class River(val light: Int, val dark: Int, val scale: Float = 1f) 
     Drift(R.drawable.river_drift_light, R.drawable.river_drift_dark, 1.045f)
 }
 
+internal fun AppModel.workspaceEmptyTitle(empty: String) = when {
+    preview -> empty
+    !toolNetworkAvailable -> t("当前离线", "You're offline")
+    hosts?.failed == true -> t("暂时无法加载", "Couldn’t load")
+    hosts?.sync?.baseline == null -> t("正在加载…", "Loading…")
+    else -> empty
+}
+
 /** Artwork is cropped to its visible bounds. Measure the actual copy and actions first. */
 @Composable
 internal fun RiverEmpty(
     model: AppModel, scene: River, title: String, modifier: Modifier = Modifier, subtitle: String? = null,
     action: @Composable () -> Unit = {}
 ) {
-    if (!model.preview && !model.toolNetworkAvailable) {
+    if (!model.preview && !model.toolNetworkAvailable && scene != River.Call && scene != River.Crossing) {
         EmptyState(model.t("当前离线，请检查网络连接", "You're offline. Check your connection."), modifier)
         return
     }

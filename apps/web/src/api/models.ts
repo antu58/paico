@@ -353,6 +353,8 @@ export type ScheduledTask = {
 export type ScheduleLimits = { max_active: number; min_interval_hours: number };
 export const defaultScheduleLimits: ScheduleLimits = { max_active: 20, min_interval_hours: 12 };
 export type Workspace = {
+  loading?: boolean;
+  show_onboarding_guide?: boolean;
   account: Account | null;
   profile?: UserProfile;
   /** An in-memory local shell while credentials or the network recover. */
@@ -446,7 +448,7 @@ export interface SkiffApi extends MemberConnectorApi, DeviceToolsApi {
     requestCode(identifier: string): Promise<void>;
     verifyCode(identifier: string, code: string): Promise<void>;
   };
-  load(signal?:AbortSignal): Promise<Workspace>;
+  load(signal?:AbortSignal, authenticated?:(shell:Workspace)=>void): Promise<Workspace>;
   search(options: SearchOptions, signal?: AbortSignal): Promise<SearchResult>;
   sync?(options?: WorkspaceSyncOptions): Promise<Workspace>;
   taskCards?(id:string,before:number,signal?:AbortSignal,cardId?:string):Promise<{cards:HandoffCard[]}>;

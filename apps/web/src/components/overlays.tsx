@@ -53,6 +53,7 @@ export function registerDialog(dialog: HTMLDialogElement) {
 }
 
 type SurfaceProps = {
+  cancel?: () => void;
   children: ReactNode;
   close: () => void;
   className: string;
@@ -63,6 +64,7 @@ type SurfaceProps = {
 };
 
 export function DialogSurface({
+  cancel,
   children,
   close,
   className,
@@ -116,10 +118,17 @@ export function DialogSurface({
       aria-label={label}
       aria-labelledby={labelledBy}
       aria-modal="true"
+      onKeyDown={cancel && (event=>{
+        if(event.key!=="Escape" || event.nativeEvent.isComposing || event.defaultPrevented || topDialog()!==ref.current)return;
+        event.preventDefault();
+        event.stopPropagation();
+        if(!event.repeat)cancel();
+      })}
       onCancel={(event) => {
         event.preventDefault();
         event.stopPropagation();
-        requestClose();
+        if(cancel && topDialog()===ref.current)cancel();
+        else requestClose();
       }}
       onPointerDown={(event) => {
         pointer.current =
@@ -155,6 +164,7 @@ export function DialogActions({ children }: { children: ReactNode }) {
 
 export function Modal({
   title,
+  cancel,
   back,
   children,
   close,
@@ -165,6 +175,7 @@ export function Modal({
   className = "",
 }: {
   title: ReactNode;
+  cancel?: () => void;
   back?: ReactNode;
   children: ReactNode;
   close: () => void;
@@ -193,6 +204,7 @@ export function Modal({
       className={"modal"+(className?" "+className:"")}
       labelledBy={titleId}
       close={close}
+      cancel={cancel}
       dismissible={dismissible}
     >
       <header className="modal-title">

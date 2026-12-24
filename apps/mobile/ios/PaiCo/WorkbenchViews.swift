@@ -205,7 +205,7 @@ enum SidebarGeometry {
 }
 
 enum NewRecord: String, Identifiable {
-    case member, skill
+    case member, skill, device, guide
     var id: String { rawValue }
 }
 
@@ -288,6 +288,9 @@ struct WorkspaceList: View {
         }
         if area == .bots, !state.isHydratingWorkspace {
             ToolbarItem(placement: .topBarTrailing) { add(.member, title: p.text("新建派派", "New Pai")) }
+        }
+        if area == .nodes, !w.listedDevices.isEmpty {
+            ToolbarItem(placement: .topBarTrailing) { add(.device, title: p.text("添加设备", "Add device")) }
         }
         if area == .skills {
             ToolbarItem(placement: .topBarTrailing) { add(.skill, title: p.text("添加技能", "Add skill")) }

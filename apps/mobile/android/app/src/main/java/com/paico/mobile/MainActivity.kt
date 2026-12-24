@@ -982,7 +982,7 @@ fun Panel(content: @Composable ColumnScope.() -> Unit) {
 fun FormDialog(
     model: AppModel, title: String, close: () -> Unit, valid: Boolean = true,
     saveLabel: String = model.t("保存", "Save"), save: () -> Unit,
-    toastFeedback: Boolean = false,
+    toastFeedback: Boolean = false, allowDismissWhileSaving: Boolean = false,
     content: @Composable ColumnScope.() -> Unit
 ) {
     var submitted by remember { mutableStateOf<Long?>(null) }
@@ -1000,8 +1000,8 @@ fun FormDialog(
     }
     val submitting = submitted != null
     LinearFormPage(
-        model = model, dismissEnabled = !submitting,
-        onDismissRequest = { if (!submitting) close() },
+        model = model, dismissEnabled = !submitting || allowDismissWhileSaving,
+        onDismissRequest = { if (!submitting || allowDismissWhileSaving) close() },
         title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         confirmButton = {
             TextButton(

@@ -37,14 +37,15 @@ function useRequest() {
   return {busy,failed:failure,run};
 }
 
-export function CreateHostedPai({lang,close,created,refresh,bots}:{
+export function CreateHostedPai({lang,close,created,refresh,bots,guide}:{
+  guide?:{ended:boolean;retire:()=>void;preferred?:string};
   lang:Lang;close:()=>void;created:(id:string)=>void;refresh:RefreshHost;bots:Bot[];
 }) {
   const live=useHostDevices(),baseline=useHostBaseline();
   const nodes=baseline?.nodes.filter(n=>n.owned && !n.ephemeral && n.host_attached && ["desktop","server","cloud"].includes(n.device_type)).sort((a,b)=>rank(a)-rank(b))??[];
   const [avatar,setAvatar]=useState<string>();
   const [first]=useState(!bots.length);
-  const [name,rename]=useState(""),[purpose,describe]=useState(""),[selected,select]=useState("");
+  const [name,rename]=useState(""),[purpose,describe]=useState(""),[selected,select]=useState(guide?.preferred??"");
   const [warning,warn]=useState(false);
   const [receipt,confirm]=useState<string>();
   const attempt=useRef<{input:string;key:string}>(undefined);
@@ -54,14 +55,23 @@ export function CreateHostedPai({lang,close,created,refresh,bots}:{
   const target=locked ? chosen : chosen && readyForCreation(chosen) ? chosen : nodes.find(readyForCreation);
   const zh=lang==="zh";
   const disabled=busy || !validName(name) || !purpose.trim() || !target || !readyForCreation(target) || !live || warning;
+  // A bot.created broadcast can beat this form’s POST. Retire an untouched
+  // guide on remote completion, but reconcile a submitted receipt by ID.
+  const delivered=useRef(false);
+  useEffect(()=>{
+    if(guide?.ended && !busy && !receipt)guide.retire();
+  },[guide,busy,receipt]);
   const observed=receipt && bots.find(b=>b.bot_id===receipt && b.setup_status && !b.deleting_at);
   // Use the current workspace even when SSE beats the POST response. The
   // selected Pai shows its own progress until the server marks it ready.
   useEffect(()=>{
-    if(observed && live?.bots.some(b=>b.id===observed.bot_id && b.setup_status===observed.setup_status))
+    if(!delivered.current && observed && live?.bots.some(b=>b.id===observed.bot_id && b.setup_status===observed.setup_status)){
+      delivered.current=true;
       created(observed.bot_id);
+    }
   },[observed,live,created]);
-  return <Modal title={zh?"新建派派":"New Pai"} close={close} dismissible={!busy || !!receipt}
+  if(guide?.ended)return null;
+  return <Modal title={zh?"新建派派":"New Pai"} close={close} dismissible={!!guide || !busy || !!receipt}
     closeLabel={zh?"关闭":"Close"} onSubmit={event=>{
       event.preventDefault();
       if(disabled || !target || receipt)return;

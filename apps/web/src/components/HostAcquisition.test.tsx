@@ -27,13 +27,13 @@ function complete() {
   base.onboarding.configured_host_node_ids.push(other.node_id);
   return base;
 }
-function draw(first=false) {
+function draw(first=false,flag?:boolean,connected=true) {
   const state=previewSeed();
   state.bots=first ? [] : [{...state.bots[0],bot_id:vectors.bot.body.id}];
   state.sessions=[];
   state.nodes=[desk,other].map(n=>({...state.nodes[0],node_id:n.node_id,device_type:"desktop",type:"device",owned:true}));
-  act(()=>root.render(<HostRoute state={state} lang="en" theme="light" mutate={vi.fn()} refresh={vi.fn()}
-    create={chat} offerCreation openDevice={openDevice} navigation={navigation} requestDevices={requestDevices} offlineNotice={null}>
+  act(()=>root.render(<HostRoute state={{...state,show_onboarding_guide:flag}} lang="en" mutate={vi.fn()} refresh={vi.fn()}
+    created={chat} connected={connected} canPresent openDevice={openDevice} navigation={navigation} requestDevices={requestDevices}>
     <HostExtension slot="node.list.banner" extensions={registry.hostExtensions(sync)} lang="en"/>
   </HostRoute>));
 }
@@ -48,6 +48,7 @@ beforeEach(()=>{
   sync=new HostSync();
   sync.connection(true);
   vi.spyOn(api,"hosts","get").mockImplementation(()=>sync);
+  vi.spyOn(api.hostCommands!,"dismissGuide").mockResolvedValue(undefined);
   vi.spyOn(api.hostCommands!,"create").mockImplementation(create);
   const Entry=({onHostAcquired}:{onHostAcquired:(id:string)=>void})=>{
     callback=onHostAcquired;
@@ -70,7 +71,7 @@ it("returns to the empty workspace with a single dismissible invitation after ac
   const zero=decodeHosts(vectors.zero.body);
   zero.onboarding.extensions.host_acquisition=true;
   publish(zero);
-  draw(true);
+  draw(true,true);
   const fromGuide=callback;
   act(()=>fromGuide("other"));
   const first=complete();
@@ -78,7 +79,7 @@ it("returns to the empty workspace with a single dismissible invitation after ac
   first.onboarding={...first.onboarding,stage:"first_pai_required",first_bot_id:null,first_session_id:null,can_create_first:true};
   publish(first);
   expect(view.querySelector("input")).toBeNull();
-  expect(document.querySelector("dialog")!.textContent).toContain("Create a Pai now?");
+  expect(document.querySelector("dialog")!.textContent).toContain("Create your first Pai?");
   act(()=>document.querySelector<HTMLButtonElement>("dialog .ghost")!.click());
   act(()=>sync.connection(false));
   act(()=>sync.connection(true));
@@ -140,4 +141,56 @@ it.each(["user navigation","new login","revoked ownership","detached","deadline"
   expect(openDevice).not.toHaveBeenCalled();
   expect(create).not.toHaveBeenCalled();
   expect(requestDevices.mock.calls.length).toBe(reason==="expired callback"?0:1);
+});
+
+it.each([false,undefined,"true" as unknown as boolean])("never opens for an empty workspace without explicit true (%s)",flag=>{
+  publish(decodeHosts(vectors.zero.body));
+  draw(true,flag);
+  expect(document.querySelector("dialog")).toBeNull();
+  if(flag===false)draw(true,true);
+  expect(document.querySelector("dialog")).toBeNull();
+});
+
+it("ignores late acquisition callbacks and stale true after an explicit dismissal",()=>{
+  const zero=decodeHosts(vectors.zero.body);
+  zero.onboarding.extensions.host_acquisition=true;
+  publish(zero);draw(true,true);
+  const late=callback;
+  act(()=>document.querySelector<HTMLButtonElement>("dialog .ghost")!.click());
+  act(()=>late("other"));
+  draw(true,true);
+  expect(requestDevices).not.toHaveBeenCalled();
+  expect(api.hostCommands!.dismissGuide).toHaveBeenCalledOnce();
+  expect(document.querySelector("dialog")).toBeNull();
+});
+
+it("keeps the tutorial on gaps, follows a confirmed device, and closes an untouched form on remote dismissal",()=>{
+  publish(decodeHosts(vectors.zero.body));draw(true,true);
+  const dialog=document.querySelector("dialog");
+  act(()=>sync.connection(false));
+  draw(true);
+  expect(document.querySelector("dialog")).toBe(dialog);
+  act(()=>sync.connection(true));
+  publish(decodeHosts({...vectors.first.body,nodes:[{...vectors.node.body,host_bot_ids:[]}]}));
+  expect(document.querySelector("dialog .primary")?.textContent).toBe("New Pai");
+  expect(document.querySelector("input")).toBeNull();
+  act(()=>document.querySelector<HTMLButtonElement>("dialog .primary")!.click());
+  expect(document.querySelector(".pai-create input")).not.toBeNull();
+  draw(true,false);draw(true,true);
+  expect(document.querySelector("dialog")).toBeNull();
+  expect(api.hostCommands!.dismissGuide).not.toHaveBeenCalled();
+  expect(chat).not.toHaveBeenCalled();
+});
+
+it("reconciles a failed dismissal on the next connection, never on ordinary host events",async()=>{
+  publish(decodeHosts(vectors.zero.body));draw(true,true);
+  const save=vi.mocked(api.hostCommands!.dismissGuide).mockRejectedValueOnce(Error("offline"));
+  await act(async()=>document.querySelector<HTMLButtonElement>("dialog .ghost")!.click());
+  publish(decodeHosts(vectors.zero.body));draw(true,true);
+  expect(save).toHaveBeenCalledOnce();
+  draw(true,true,false);draw(true,true);
+  expect(save).toHaveBeenCalledTimes(2);
+  draw(true,true,false);draw(true,true);
+  expect(save).toHaveBeenCalledTimes(2);
+  expect(document.querySelector("dialog")).toBeNull();
 });

@@ -1,26 +1,11 @@
-.host-step {
-  box-sizing: border-box;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: safe center;
-  margin: auto;
-  min-height: 100dvh;
-  max-width: 460px;
-  padding: 32px 20px;
-  text-align: center;
-  overflow-wrap: anywhere;
-}
-.host-step .app-icon { width: 56px; height: 56px; }
-.host-step h1 { margin: 18px 0 8px; font-size: 22px; line-height: 1.35; }
-.host-step p, .host-options small { margin: 0; color: var(--muted); line-height: 1.55; font-size: 14px; }
-.host-step form, .host-options { width: 100%; text-align: start; }
-.host-step form, .host-step .host-options { margin: 24px 0 10px; }
-.host-step form { display: grid; gap: 16px; font-size: 14px; }
-.host-step form input { display: block; width: 100%; margin-top: 8px; min-height: 44px; font-size: 16px; }
-.host-step :is(.primary,.secondary), .host-guide .text-button { min-height: 44px; }
-.host-guide .text-button { display: block; }
-.host-options { background: var(--profile-card); border-radius: 16px; }
+.modal.host-onboarding[open] { --dialog-width: 490px; animation: none; }
+.host-onboarding .modal-title h2 { flex: 1; }
+.host-onboarding .modal-title button { width: 44px; height: 44px; }
+.host-onboarding :is(.primary,.secondary) { min-height: 44px; }
+.host-step { display: grid; gap: 16px; }
+.host-step > button { justify-self: start; }
+.host-onboarding .host-step p, .host-options small { margin: 0; color: var(--muted); line-height: 1.55; font-size: 14px; }
+.host-options { background: var(--surface); border-radius: 14px; }
 .host-options > .host-action-row, .host-options > .managed-cli {
   margin: 0;
   padding: 14px 16px;
@@ -43,19 +28,17 @@
 }
 .host-options > :is(.host-action-row,.managed-cli):not(:first-child) { border-top-left-radius: 0; border-top-right-radius: 0; }
 .host-options > .host-action-row:not(:last-child) { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
-.host-guide ol { margin: 0; padding-inline-start: 24px; list-style: decimal; line-height: 1.6; }
-.host-guide li { padding-inline-start: 6px; }
-.host-guide li + li { margin-top: 14px; }
+.host-step a.text-button { display: flex; align-items: center; min-height: 44px; font-size: inherit; }
+.host-step ol { margin: 0; padding-inline-start: 24px; list-style: decimal; line-height: 1.6; }
+.host-step li { padding-inline-start: 6px; }
+.host-step li + li { margin-top: 14px; }
 .host-step [role=alert] { color: var(--danger); font-size: 14px; }
 
-.host-entry { position: relative; height: 100dvh; overflow: auto; }
-.host-sign-out { position: absolute; inset-inline-end: 16px; top: 8px; min-height: 44px; -webkit-app-region: no-drag; }
-.host-entry .host-step { padding-top: 56px; }
-.host-entry select, .host-creation :is(input,select) { width: 100%; min-height: 44px; margin-top: 12px; }
-:is(.host-step,.host-creation) .member-avatar-button { position: relative; margin: auto; }
-:is(.host-step,.host-creation) .member-avatar-button svg {
+.host-creation :is(input,select) { width: 100%; min-height: 44px; margin-top: 12px; }
+.host-creation .member-avatar-button { position: relative; margin: auto; }
+.host-creation .member-avatar-button svg {
   position: absolute; right: -2px; bottom: -2px; border-radius: 50%; background: var(--pai-avatar-bg);
   padding: 4px; box-sizing: content-box; box-shadow: 0 0 0 2px var(--floating-bg);
 }
 .host-creation { min-width: 0; border: 0; padding: 0; }
-.host-guide code { overflow-wrap: anywhere; }
+.host-step code { overflow-wrap: anywhere; }

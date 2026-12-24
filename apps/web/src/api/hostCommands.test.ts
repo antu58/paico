@@ -162,3 +162,13 @@ it("patches only the selected Pai model, fences stale hosts and restores inherit
     await expect(write(null)).rejects.toMatchObject({status});
   }
 });
+
+it("dismisses once without a device lease and requires an explicit negative receipt",async()=>{
+  const command=hostCommands("",()=>undefined);
+  reply({status:200,body:{show_onboarding_guide:false}});
+  await command.dismissGuide(signal);
+  expect(fetcher).toHaveBeenCalledExactlyOnceWith("/api/v1/workspace/onboarding",
+    expect.objectContaining({method:"PATCH",body:'{"dismissed":true}'}),false);
+  reply({status:200,body:{}});
+  await expect(command.dismissGuide(signal)).rejects.toThrow();
+});

@@ -108,10 +108,6 @@ final class HostSetupTests: XCTestCase {
             try await capture("computer")
             show(NavigationStack { HostGuide(kind: .server, downloadPage: nil) })
             try await capture("server")
-            show(HostWaitingView(reason: p.chinese ? .loading : .failed, refresh: { XCTFail() }))
-            try await capture("checking")
-            show(HostWaitingView(reason: p.chinese ? .offline("Home Studio") : .needsAgent("Home Studio"), refresh: { XCTFail() }))
-            try await capture("waiting")
             try await install("first")
             show(MemberCreateView(onSaved: {}).environmentObject(state))
             try await capture("first")
@@ -145,7 +141,7 @@ final class HostSetupTests: XCTestCase {
             XCTAssertNil(state.hostExtensions.view(.acquire))
             XCTAssertNil(state.hostExtensions.view(.nodeListBanner))
             try await install("zero", grants: true)
-            show(HostLanding(hosts: hosts).environmentObject(state))
+            show(HostLanding(guided: false, close: {}).environmentObject(state))
             try await capture("choices-extension")
             let list = WorkspaceList(area: .nodes, embeddedSidebar: tablet)
             show(NavigationStack { list }.environmentObject(state))
@@ -241,9 +237,6 @@ extension HostSetupTests {
             app.workspace = try await HostExample.install(empty, on: hosts)
             XCTAssertEqual(app.paiDevices.map(\.id), ["other", "desk", "studio-2"])
             XCTAssertEqual(app.paiDevices.map(\.available), [true, true, false])
-            try await render("offer", NavigationStack { PaiEmptyView() })
-            window.rootViewController?.dismiss(animated: false)
-            XCTAssertTrue(hosts.offeredCreation)
             try await render("empty", NavigationStack { PaiEmptyView() })
             let draft = PaiDraft()
             draft.name = p.text("展览策划", "Exhibition planner")
@@ -383,6 +376,86 @@ extension HostSetupTests {
             try await capture("info")
             hosts.disconnect()
             try await capture("unknown")
+        }
+    }
+}
+
+extension HostSetupTests {
+    @MainActor func testGuideWorkspaceShell() async throws {
+        XCTAssertTrue(SkiffStorage.current.isIsolated)
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let p = Preferences(defaults: storage.defaults)
+        let app = AppState(preferences: p, gateway: try Gateway(Gateway.local), transport: MockProtocol.session(), storage: storage)
+        let hosts = try XCTUnwrap(app.hosts)
+        let scene = try await activeScene()
+        let previous = scene.windows.first { $0.isKeyWindow }
+        let window = UIWindow(windowScene: scene)
+        defer { window.isHidden = true; previous?.makeKeyAndVisible() }
+        app.loading = false
+        app.session = .init(token: "fixture", email: "owner@example.test", expiresAt: .distantFuture, origin: Gateway.local)
+        await app.setSceneActive(false)
+        for language in [Language.zh, .en] {
+            p.language = language
+            for style in [UIUserInterfaceStyle.light, .dark] {
+                let prefix = "785-\(language.rawValue)-\(style == .light ? "light" : "dark")-"
+                window.overrideUserInterfaceStyle = style
+                hosts.reset(HostExample.account)
+                _ = hosts.receive(.ready, from: HostExample.account)
+                app.workspace = Workspace()
+                app.busy = true
+                let root = UIHostingController(rootView: Workbench().environmentObject(p)
+                    .environmentObject(app).environment(\.locale, p.locale))
+                window.rootViewController = root
+                window.makeKeyAndVisible()
+                try await screenshot(window, prefix + "loading")
+                XCTAssertNil(app.newRecord)
+                app.busy = false
+                var page = HostExample.first
+                app.workspace = try await HostExample.install(page, on: hosts)
+                try await screenshot(window, prefix + "empty")
+                XCTAssertNil(app.newRecord)
+                page["show_onboarding_guide"] = true
+                app.workspace = try await HostExample.install(page, on: hosts)
+                try await Task.sleep(for: .milliseconds(300))
+                try await screenshot(window, prefix + "devices")
+                XCTAssertEqual(app.newRecord, .guide)
+                let sheet = try XCTUnwrap(root.presentedViewController)
+                hosts.disconnect()
+                XCTAssertEqual(app.newRecord, .guide)
+                XCTAssertNil(hosts.current)
+                _ = hosts.receive(.ready, from: HostExample.account)
+                page = HostExample.page(kind: "cloud", created: false)
+                var devices = try XCTUnwrap(page["nodes"] as? [[String: Any]])
+                devices[0]["capabilities"] = ["chat": true]
+                page["nodes"] = devices
+                page["show_onboarding_guide"] = true
+                app.workspace = try await HostExample.install(page, on: hosts)
+                XCTAssertTrue(app.paiDevices.first?.available == true)
+                try await screenshot(window, prefix + "invitation")
+                XCTAssertTrue(sheet === root.presentedViewController)
+                XCTAssertEqual(app.newRecord, .guide)
+                XCTAssertEqual(hosts.guideStep, .invitation)
+                hosts.acceptInvitation()
+                try await screenshot(window, prefix + "form")
+                hosts.disconnect()
+                XCTAssertNil(hosts.current)
+                XCTAssertEqual(hosts.guideStep, .create)
+                _ = hosts.receive(.ready, from: HostExample.account)
+                app.workspace = try await HostExample.install(page, on: hosts)
+                XCTAssertEqual(hosts.guideStep, .create)
+                XCTAssertTrue(sheet === root.presentedViewController)
+                XCTAssertTrue(hosts.receive(try HostExample.event("bot.created"), from: HostExample.account))
+                page = HostExample.page()
+                page["show_onboarding_guide"] = false
+                app.workspace = try await HostExample.install(page, on: hosts)
+                try await Task.sleep(for: .milliseconds(300))
+                try await screenshot(window, prefix + "desktop-created")
+                XCTAssertNil(app.newRecord)
+                XCTAssertNil(root.presentedViewController)
+                XCTAssertEqual(app.workspace.bots.first?.id, HostExample.bot)
+                XCTAssertNil(app.navigationRequest)
+                XCTAssertTrue(window.rootViewController === root)
+            }
         }
     }
 }

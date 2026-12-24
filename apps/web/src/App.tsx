@@ -311,6 +311,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   useEffect(()=>{
     if(!state?.account)return;
     const shortcut=(event:KeyboardEvent)=>{
+      if(document.querySelector(".host-onboarding[open],dialog[open] .pai-create"))return;
       if((event.metaKey||event.ctrlKey)&&!event.altKey&&!event.shiftKey&&event.key===","){
         event.preventDefault();openSettings();
       } else if ((event.metaKey||event.ctrlKey)&&!event.altKey&&!event.shiftKey&&event.key.toLowerCase()==="k") {
@@ -452,11 +453,11 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     finally{reconnectFlight.current=false;setRetryingAuth(false);}
   }
   useEffect(()=>{
-    if(!desktop||api.mode!=="remote")return;
+    if(api.mode!=="remote")return;
     const reconnect=()=>{if(isDesktopAuthRestoring()||workspaceRef.current?.offline)void retryAuth();};
     const foreground=()=>{if(!document.hidden)reconnect();};
     const offline=()=>{
-      if(getDesktopAuthState().status==="signed_out")return;
+      if(!desktop || getDesktopAuthState().status==="signed_out")return;
       revision.current++;
       setState(previous=>previous?.account?{...previous,offline:true}:previous);
       void load();
@@ -481,7 +482,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     return()=>{closed=true;clearTimeout(timer);};
   },[state?.offline,desktopAuthState.status]);
   useEffect(() => {
-    if (!api.subscribe || !state?.account || state.offline) return;
+    if (!api.subscribe || !state?.account || state.offline || state.loading) return;
     const controller = new AbortController(),scopeEpoch=authEpoch.current;
     const isCurrent=()=>!controller.signal.aborted&&scopeEpoch===authEpoch.current;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -704,7 +705,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       window.removeEventListener("pageshow", foreground);
       window.removeEventListener("focus", foreground);
     };
-  }, [state?.account?.user_id,state?.offline,authEpoch.current]);
+  }, [state?.account?.user_id,state?.offline,state?.loading,authEpoch.current]);
   useEffect(() => {
     if (page !== "nodes" || !state?.account || state.offline || !requestDeviceSync.current) return;
     requestDeviceSync.current();
@@ -720,7 +721,9 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
         if(epoch===authEpoch.current)setCallbackError(e);
         if(afterLogin)throw e;
       }
-      let data = await (recover?api.sync?.({domains:["nodes"]})??api.load():api.load());
+      let data = await (recover?api.sync?.({domains:["nodes"]})??api.load():api.load(undefined,shell=>{
+        if(epoch===authEpoch.current)setState(previous=>previous?.account ? previous : shell);
+      }));
       if (epoch === authEpoch.current && api.mode === "remote" && !afterLogin && !data.account && api.auth?.trySilentLogin) {
         if (await api.auth.trySilentLogin()) return;
       }
@@ -753,8 +756,10 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       if (afterLogin && !data.account) throw new AuthRequestError("Sign-in session expired", 400, 0, "login_context_expired", "", "/login");
       if(epoch===authEpoch.current)setState(prev=>reconcileWorkspace(prev,data));
     } catch (e) {
+      if(epoch!==authEpoch.current)return;
+      setState(previous=>previous?.loading ? {...previous,loading:false,offline:true} : previous);
       if(afterLogin)throw e;
-      if(epoch===authEpoch.current)setError(cleanClientError(e,lang));
+      setError(cleanClientError(e,lang));
     }
   }
   const mutate: Mutate = async (action, onError) => {
@@ -1087,7 +1092,9 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
         setSessionId(sidebar[0].session_id);
       } else if (page === "bots" && botId && bot.setup_status === "ready" && !bot.deleting_at && !sessions.length) {
         activateDraft(botId);
-      } else {
+      } else if (botId || session) {
+        // An unselected first Pai may arrive before its creation receipt.
+        // Keep null until the explicit selection can open its first draft.
         setSessionId(session?.session_id || "");
       }
     } else if (sessionId && !selectedSession && !draftSession) {
@@ -1872,7 +1879,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
           userAvatarUrl={userAvatarUrl}
           userName={accountProfile?.name}
         />
-      ) : state.offline ? <Empty title={lang==="zh"?"派派暂不可用":"Pais unavailable"}/> : (
+      ) : state.loading ? <Empty title={lang==="zh"?"正在载入对话…":"Loading chats…"}/> : state.offline ? <Empty title={lang==="zh"?"派派暂不可用":"Pais unavailable"}/> : (
         <RiverEmpty scene="call" title={lang === "zh" ? "还没有派派" : "No Pais yet"}>
           <button className="primary" onClick={() => setCreation("bot")}>
             {lang === "zh" ? "新建派派" : "New Pai"}
@@ -1919,7 +1926,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
           openList={() => setDrawer(true)}
         />
       ) : (
-        !state.offline && <EmptyDevices lang={lang}/>
+        <EmptyDevices lang={lang} loading={state.loading} offline={state.offline}/>
       )
     ) : page === "schedules" ? (
       <SchedulesPage state={state} lang={lang} mutate={mutate}
@@ -1992,6 +1999,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     />
   );
   const offlineNotice=state.offline&&<div className="offline-connection" role="status"><WifiOff size={14}/><span>{lang==="zh"?"网络暂不可用，正在等待连接…":"Network unavailable, waiting to reconnect…"}</span><button type="button" disabled={retryingAuth} onClick={()=>void retryAuth()}>{lang==="zh"?(retryingAuth?"正在重试…":"立即重试"):(retryingAuth?"Retrying…":"Retry now")}</button></div>;
+  const created=(id:string)=>{setCreation(null);setBotId(id);setSessionId(null);switchPage("bots");};
   const shell=(
     <div
       data-auth-state="signed-in"
@@ -2132,7 +2140,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       {creation === "skill" && <AddSkillDialog lang={lang} skills={personalSkills} close={()=>setCreation(null)}
         create={createSkill} install={installSkill}/>}
       {creation === "bot" && <CreateHostedPai lang={lang} bots={state.bots} close={()=>setCreation(null)}
-        refresh={refreshHosts} created={id=>{setCreation(null);setBotId(id);setSessionId(null);switchPage("bots");}}/>}
+        refresh={refreshHosts} created={created}/>}
       {accountDialog}
       {page==="bots"&&taskDetail&&<TaskDrawer wide side="right" label={taskDetail.title} close={()=>setChatTask(undefined)}>
         <TaskCard task={taskDetail} state={state} lang={lang} mutate={mutate} close={()=>setChatTask(undefined)} openTask={openTaskChat}/>
@@ -2147,10 +2155,10 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   );
   return <RefreshHostContext.Provider value={refreshHosts}>
     <ModelWriters.Provider value={modelWriters(userId ?? "",refreshHosts)}>
-    <HostRoute key={JSON.stringify([owner,resourceEpoch])} state={state} runner={runner} retryRunner={retryRunner} retryingRunner={retryingRunner} theme={resolvedTheme} lang={lang}
+    <HostRoute key={desktop && desktopAuthIdentity(desktopAuthState) || JSON.stringify([owner,resourceEpoch])} connected={readyAccount===owner} state={state} runner={runner} retryRunner={retryRunner} retryingRunner={retryingRunner} lang={lang}
       navigation={hostNavigation} requestDevices={()=>requestDeviceSync.current?.(true)} openDevice={id=>select("nodes",id)}
-      offlineNotice={offlineNotice} mutate={mutate} refresh={refreshHosts} create={()=>setCreation("bot")}
-      offerCreation={page==="bots" && !creation && !pendingDeleteMember && !drawer && !searchOpen && !settingsTab}>{shell}</HostRoute>
+      mutate={mutate} refresh={refreshHosts} created={created}
+      canPresent={page==="bots" && !creation && !pendingDeleteMember && !drawer && !searchOpen && !settingsTab && !accountCenterOpen}>{shell}</HostRoute>
     </ModelWriters.Provider>
   </RefreshHostContext.Provider>;
 }

@@ -230,7 +230,6 @@ class HostFlowUiTest {
         assertEquals(4, writes)
     }
 
-    /** Exercise the list itself even when an empty account normally opens the connection guide. */
     @Test fun nodeListBanner() {
         val cases = InstrumentationRegistry.getInstrumentation().context.assets.open("http.json").reader().use {
             JsonParser.parseReader(it).asJsonObject
@@ -483,6 +482,8 @@ class HostFlowUiTest {
             JsonParser.parseReader(it).asJsonObject
         }
         @Volatile var stage = initial
+        @Volatile var guide: Boolean? = initial != "complete"
+        @Volatile var dismissals = 0
         @Volatile var extra = false
         @Volatile var grant = true
         @Volatile var reads = 0
@@ -490,6 +491,13 @@ class HostFlowUiTest {
 
         override suspend fun request(path: String, method: String, body: JsonObject?): JsonElement {
             check(path != "/api/v1/bots/first")
+            if (path == "/api/v1/workspace/onboarding") {
+                assertEquals("PATCH", method)
+                assertEquals(json("dismissed" to true), body)
+                dismissals++
+                guide = false
+                return json("show_onboarding_guide" to false)
+            }
             if (method == "GET" && path.endsWith("/connectors")) return com.google.gson.JsonArray()
             if (path.substringBefore('?') !in setOf("/api/v1/workspace", "/api/v1/workspace/delta"))
                 return preview.request(path, method, body)
@@ -497,6 +505,8 @@ class HostFlowUiTest {
             reads++
             fun response(key: String) = cases.obj(key)!!.obj("body")!!.deepCopy()
             return response(stage).apply {
+                guide?.let { addProperty("show_onboarding_guide", it) }
+                if (stage == "managed") rows("nodes").single().addProperty("owned", true)
                 val setup = obj("onboarding")!!
                 setup.add("extensions", json("host_acquisition" to grant, "node.list.banner" to grant))
                 if (stage == "first") {
@@ -513,6 +523,192 @@ class HostFlowUiTest {
                     setup.getAsJsonArray("ready_host_node_ids").add("host-3")
                 }
             }
+        }
+    }
+
+    @Test fun workspaceBeforeDevicesAndNoGuessedGuide() {
+        val api = AcquisitionEndpoint("zero").apply { guide = null }
+        val release = CompletableDeferred<Unit>()
+        var failing = true
+        val model = restoredModel(object : Endpoint by api {
+            override suspend fun request(path: String, method: String, body: JsonObject?): JsonElement {
+                if (path == "/api/v1/nodes/register-device") release.await()
+                if (path.startsWith("/api/v1/workspace?") && failing) throw ApiFailure(400)
+                return api.request(path, method, body)
+            }
+        })
+        render(model) { AuthStateContent(model) }
+        connect()
+        compose.waitUntil(10_000) { model.signedIn && !model.loading && !model.busy }
+        compose.onNodeWithTag("create-pai").assertIsDisplayed().assertIsEnabled()
+        compose.onNodeWithText("还没有派派").assertDoesNotExist()
+        compose.onNode(isDialog()).assertDoesNotExist()
+        shot("before-registration")
+        compose.runOnIdle { model.page = Page.Nodes }
+        compose.onNodeWithText("添加设备").assertIsDisplayed()
+        release.complete(Unit)
+        compose.waitUntil(10_000) { model.hosts!!.failed }
+        compose.onNodeWithText("添加设备").performClick()
+        compose.onNodeWithText("自己的电脑").assertIsDisplayed()
+        compose.onNodeWithText("关闭").performClick()
+        compose.runOnIdle { model.page = Page.Bots; failing = false }
+        nodeEvent(model, "node.updated")
+        compose.waitUntil(10_000) { model.hosts!!.sync.current != null }
+        compose.onNode(isDialog()).assertDoesNotExist()
+        compose.onNodeWithTag("empty-new-pai").performClick()
+        compose.onNodeWithTag("pai-name").performTextInput("保留草稿")
+        Espresso.closeSoftKeyboard()
+        api.guide = false
+        nodeEvent(model, "profile.updated")
+        compose.waitUntil(10_000) { model.hosts!!.sync.current?.showGuide == false }
+        compose.onNodeWithTag("pai-name").assertTextContains("保留草稿")
+        compose.onNodeWithContentDescription("取消").performClick()
+        compose.onNodeWithTag("empty-new-pai").assertIsDisplayed()
+        assertEquals(0, api.dismissals)
+    }
+
+    @Test fun dismissGuideAndReenter() {
+        val api = AcquisitionEndpoint("zero")
+        lateinit var callback: (String) -> Unit
+        val model = restoredModel(api, HostExtensions(acquisition = mapOf(HostSlot.Acquire to { context ->
+            SideEffect { callback = context.onHostAcquired }
+        })))
+        render(model) { AuthStateContent(model) }
+        connect()
+        compose.waitUntil(10_000) { model.hosts?.guide == GuideStep.Device }
+        fun shotFor(language: Language, appearance: Appearance) {
+            compose.runOnIdle {
+                model.changeAppearance(appearance)
+                if (model.display.language != language) model.changeLanguage(language)
+            }
+            compose.waitUntil(10_000) { model.display.language == language && !model.busy }
+            compose.onNodeWithText(if (language == Language.zh) "暂不" else "Not now").assertIsDisplayed()
+            shot("guide-${language.name}-${appearance.name}")
+        }
+        shotFor(Language.zh, Appearance.light)
+        shotFor(Language.zh, Appearance.dark)
+        shotFor(Language.en, Appearance.dark)
+        shotFor(Language.en, Appearance.light)
+        compose.onNodeWithText("Your computer").performClick()
+        Espresso.pressBack()
+        compose.onNodeWithText("Your own server").assertIsDisplayed()
+        assertEquals(0, api.dismissals)
+        Espresso.pressBack()
+        compose.onNode(isDialog()).assertDoesNotExist()
+        compose.waitUntil(5_000) { api.dismissals == 1 }
+        compose.runOnIdle { callback("desk-1"); check(!model.hosts!!.sync.awaitingAcquisition) }
+        compose.runOnIdle { model.setActive(false); model.setActive(true) }
+        connect()
+        compose.waitUntil(10_000) { model.hosts!!.sync.current?.showGuide == false }
+        compose.onNode(isDialog()).assertDoesNotExist()
+        compose.runOnIdle { model.page = Page.Nodes }
+        compose.onNodeWithText("Add device").assertIsDisplayed().performClick()
+        compose.onNodeWithText("Your own server").performClick()
+        compose.onNodeWithText("Close").assertIsDisplayed().performClick()
+        assertEquals(1, api.dismissals)
+        shot("devices-empty")
+    }
+
+    @Test fun remoteDismissalWinsAcrossReconnect() {
+        val api = AcquisitionEndpoint("zero")
+        val model = restoredModel(api)
+        render(model) { AuthStateContent(model) }
+        connect()
+        compose.waitUntil(10_000) { model.hosts?.guide == GuideStep.Device }
+        compose.onNodeWithText("自建 Server").performClick()
+        stream?.close()
+        compose.waitUntil(10_000) { model.hosts!!.sync.current == null }
+        compose.onNodeWithText("接入自建 Server").assertIsDisplayed()
+        assertEquals(0, api.dismissals)
+        api.guide = false
+        connect()
+        compose.waitUntil(10_000) { model.hosts!!.sync.current?.showGuide == false }
+        compose.onNode(isDialog()).assertDoesNotExist()
+        api.guide = true
+        nodeEvent(model, "profile.updated")
+        compose.waitUntil(10_000) { model.hosts!!.sync.current?.showGuide == true }
+        compose.onNode(isDialog()).assertDoesNotExist()
+        assertEquals(0, api.dismissals)
+    }
+
+    @Test fun cloudInviteAndRemoteCreation() {
+        val api = AcquisitionEndpoint("managed")
+        val model = restoredModel(api)
+        render(model) { AuthStateContent(model) }
+        connect()
+        compose.waitUntil(10_000) { model.hosts?.guide == GuideStep.Invite }
+        compose.onNodeWithText("使用教学").assertIsDisplayed()
+        compose.onNodeWithTag("pai-name").assertDoesNotExist()
+        shot("cloud-invite")
+        compose.onNodeWithTag("pai-guide-create").performClick()
+        compose.onNodeWithTag("pai-name").performTextInput("保留本地内容")
+        Espresso.closeSoftKeyboard()
+        stream?.close()
+        compose.waitUntil(10_000) { model.hosts!!.sync.current == null }
+        compose.onNodeWithTag("pai-name").assertTextContains("保留本地内容")
+        compose.onNodeWithText("创建").assertIsNotEnabled()
+        connect()
+        compose.waitUntil(10_000) { model.hosts!!.sync.current != null }
+        compose.onNodeWithTag("pai-name").assertTextContains("保留本地内容")
+        api.stage = "complete"
+        api.guide = false
+        nodeEvent(model, "bot.created")
+        compose.waitUntil(10_000) { model.hosts!!.guide == GuideStep.Closed && model.workspace.bots.size == 1 }
+        compose.onNode(isDialog()).assertDoesNotExist()
+        compose.onNodeWithTag("member-row-" + "b".repeat(32)).assertIsDisplayed()
+        assertEquals(Page.Bots, model.page)
+        assertEquals(0, model.chatNavigation)
+        assertEquals(0, api.dismissals)
+        assertEquals("保留本地内容", model.activeRepository!!.paiDraft.name)
+        shot("remote-pai")
+    }
+
+    @Test fun closeWhileCreatingNeverNavigates() = delayedCreation(exit = true)
+    @Test fun creationEventBeforeResponseKeepsSetup() = delayedCreation(exit = false)
+
+    private fun delayedCreation(exit: Boolean) {
+        val api = AcquisitionEndpoint("first")
+        val released = CompletableDeferred<Unit>()
+        var creates = 0
+        val model = restoredModel(object : Endpoint by api {
+            override suspend fun request(path: String, method: String, body: JsonObject?): JsonElement {
+                if (path == "/api/v1/bots" && method == "POST") {
+                    creates++
+                    released.await()
+                    api.stage = "complete"
+                    return json("id" to "b".repeat(32), "setup_status" to "ready")
+                }
+                return api.request(path, method, body)
+            }
+        })
+        render(model) { AuthStateContent(model) }
+        connect()
+        compose.waitUntil(10_000) { model.hosts?.guide == GuideStep.Invite }
+        compose.onNodeWithTag("pai-guide-create").performClick()
+        compose.onNodeWithTag("pai-name").performTextInput("Orbit")
+        compose.onNodeWithTag("pai-purpose").performTextInput("整理计划")
+        Espresso.closeSoftKeyboard()
+        compose.onNodeWithText("创建").performSemanticsAction(SemanticsActions.OnClick) { it(); it() }
+        compose.waitUntil(5_000) { creates == 1 }
+        if (exit) {
+            compose.onNodeWithContentDescription("取消").assertIsEnabled().performClick()
+            compose.onNode(isDialog()).assertDoesNotExist()
+        }
+        api.guide = false
+        nodeEvent(model, "bot.created")
+        compose.waitUntil(5_000) { model.hosts!!.sync.current == null }
+        released.complete(Unit)
+        compose.waitUntil(10_000) { !model.busy && model.workspace.bots.isNotEmpty() }
+        assertEquals(1, creates)
+        assertEquals(1, api.dismissals)
+        if (exit) {
+            compose.onNode(isDialog()).assertDoesNotExist()
+            compose.onNodeWithTag("member-list").assertIsDisplayed()
+            assertEquals(null, model.hosts!!.waitingFor)
+        } else {
+            assertEquals("b".repeat(32), model.hosts!!.waitingFor)
+            compose.onNodeWithText("关闭").assertIsDisplayed().performClick()
+            assertEquals(null, model.hosts!!.waitingFor)
         }
     }
 
@@ -716,6 +912,7 @@ class HostFlowUiTest {
                 path.endsWith("/memory") -> error("Unexpected memory read")
                 path.substringBefore('?') == "/api/v1/sessions/$session/messages" -> json("items" to emptyList<Message>())
                 path == "/api/v1/workspace/streams" -> json("streams" to emptyList<String>())
+                path == "/api/v1/workspace/onboarding" -> api.request(path, method, body)
                 path.startsWith("/api/v1/workspace") -> api.request(path, method, body).asJsonObject.apply {
                     val unconfigured = rows("nodes").first().deepCopy().apply {
                         addProperty("node_id", "studio")
@@ -750,17 +947,9 @@ class HostFlowUiTest {
         }
         ready { model.signedIn }
         shot("guide-once")
-        text("暂不").performClick()
-        compose.runOnIdle { model.page = Page.Me }
-        compose.runOnIdle { model.page = Page.Bots }
-        tag("pai-guide-create").assertDoesNotExist()
-        shot("empty")
-        tag("empty-new-pai").performClick()
+        tag("pai-guide-create").performClick()
         tag("pai-device-host-3").assertIsSelected()
-        tag("pai-device-studio").performScrollTo().performClick()
-        text("该设备尚未配置可用智能体，请先前往设备页启用后再选择").assertIsDisplayed()
-        shot("device-warning")
-        text("知道了").performClick()
+        tag("pai-device-studio").performScrollTo().assertIsNotEnabled()
         tag("pai-device-desk-1").performScrollTo().performClick()
         tag("pai-name").performScrollTo().performTextInput(name)
         text("创建").assertIsNotEnabled()
@@ -772,7 +961,8 @@ class HostFlowUiTest {
         tag("pai-device-desk-1").assertIsSelected()
         shot("create")
         text("创建").performSemanticsAction(SemanticsActions.OnClick) { it(); it() }
-        ready { model.hosts!!.waitingFor == bot }
+        ready { model.hosts!!.waitingFor == bot && model.hosts!!.sync.current!!.showGuide == false }
+        assertEquals(GuideStep.Closed, model.hosts!!.guide)
         shot("initializing")
         setup = "failed"
         nodeEvent(model, "bot.updated")
@@ -811,13 +1001,18 @@ class HostFlowUiTest {
         shot("delete-failed")
         tag("confirm-delete-member").performClick()
         ready { deletes == 2 && model.workspace.bots.isEmpty() }
-        compose.waitUntil(5_000) { compose.onAllNodesWithTag("pai-guide-create").fetchSemanticsNodes().isNotEmpty() }
         assertEquals(Selection(), model.selection)
+        assertEquals(1, api.dismissals)
         tag("member-details").assertDoesNotExist()
-        shot("guide-again")
-        tag("pai-guide-create").performClick()
+        tag("pai-guide-create").assertDoesNotExist()
+        shot("empty-after-delete")
+        tag("empty-new-pai").performClick()
         tag("pai-name").assertTextContains("")
         shot("create-dark")
+        tag("pai-device-studio").performScrollTo().performClick()
+        text("Enable an agent first").assertIsDisplayed()
+        shot("device-warning")
+        text("OK").performClick()
     }
 
     @Test fun chatIdentity() {
@@ -929,6 +1124,7 @@ class HostFlowUiTest {
         val session = "c".repeat(32)
         var stage = "zero"
         var submissions = 0
+        var dismissals = 0
         val attempts = mutableListOf<JsonObject>()
         val lookups = mutableListOf<String>()
         val bot = response("bot").str("id")
@@ -952,7 +1148,14 @@ class HostFlowUiTest {
                     json("items" to messages.map { it.wire() })
                 }
                 path == "/api/v1/workspace/streams" -> json("streams" to emptyList<String>())
+                path == "/api/v1/workspace/onboarding" -> {
+                    assertEquals("PATCH", method)
+                    assertEquals(json("dismissed" to true), body)
+                    dismissals++
+                    json("show_onboarding_guide" to false)
+                }
                 path.startsWith("/api/v1/workspace") -> response(stage).apply {
+                    addProperty("show_onboarding_guide", stage != "complete")
                     if (stage == "first") {
                         val desk = response("complete").rows("nodes").single().apply { remove("host_bot_ids") }
                         add("nodes", gson.toJsonTree(listOf(desk)))
@@ -1014,6 +1217,7 @@ class HostFlowUiTest {
         compose.onNodeWithText("创建").performClick()
         compose.waitUntil(10_000) { model.selection.conversation == session }
         assertEquals(1, submissions)
+        assertEquals(1, dismissals)
         compose.onAllNodesWithContentDescription("在线", useUnmergedTree = true).onFirst().assertIsDisplayed()
         shot("chat")
         val input = compose.onNodeWithTag("composer-input")

@@ -26,7 +26,6 @@ internal fun HostClient.slot(slot: HostSlot) {
 @Composable
 internal fun HostRoot(model: AppModel, client: HostClient) = key(client.sync.account) {
     val sync = client.sync
-    val known = sync.baseline
     if (sync.awaitingAcquisition) {
         val operation = sync.acquisitionId
         LaunchedEffect(operation) {
@@ -34,20 +33,7 @@ internal fun HostRoot(model: AppModel, client: HostClient) = key(client.sync.acc
             if (sync.acquisitionId == operation) sync.cancelAcquisition()
         }
     }
-    val en = model.display.english()
-    when {
-        known?.onboarding?.stage == HostStage.host_required ->
-            HostAccessGuide(en, client.sync, client.refreshing, client.failed, model::refreshHosts,
-                extensions = client.extensions, logout = model::logout)
-        known == null && model.workspace.bots.isEmpty() ->
-            HostWaitPage(en, if (client.refreshing) HostWait.Loading else HostWait.Failed, client.refreshing, model::logout, model::refreshHosts)
-        else -> Column {
-            if (client.failed) LinearTextButton(model::refreshHosts, Modifier.statusBarsPadding().fillMaxWidth(), enabled = !client.refreshing) {
-                Text(model.t("无法确认设备状态，点按重试", "Couldn’t check devices. Tap to retry."))
-            }
-            AppShell(model)
-        }
-    }
+    AppShell(model)
 }
 
 internal fun HostNode.label(model: AppModel) =

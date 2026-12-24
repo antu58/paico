@@ -46,6 +46,38 @@ extension AppState {
         guard session == self.session, hosts.current != nil else { throw SkiffError.invalidResponse }
     }
 
+    func dismissGuide(for owner: HostWorkspace.AccountScope?, completed: Bool = false) {
+        guard let hosts, let owner, hosts.account == owner, hosts.guide == .visible else { return }
+        if !completed { hosts.abandonedSubmission = hosts.submission }
+        hosts.cancelAcquisition()
+        if newRecord == .guide { newRecord = nil }
+        hosts.guide = .retry
+        saveGuideDismissal()
+    }
+
+    func saveGuideDismissal() {
+        guard let hosts, let owner = hosts.account, hosts.guide == .retry,
+              let session, session.origin == owner.origin, transportAccount?.user_id == owner.userID else { return }
+        hosts.guide = .saving
+        Task {
+            guard hosts.account == owner, self.session == session else { return }
+            do {
+                let data = try await auth.hostWrite(Repository.base + "/workspace/onboarding",
+                                                    method: "PATCH", fields: ["dismissed": true])
+                struct Receipt: Decodable { let show_onboarding_guide: Bool }
+                guard try !JSONDecoder().decode(Receipt.self, from: data).show_onboarding_guide else {
+                    throw SkiffError.invalidResponse
+                }
+                if hosts.account == owner { hosts.guide = .closed }
+            } catch {
+                guard hosts.account == owner, self.session == session, hosts.guide == .saving else { return }
+                hosts.guide = .retry
+                showLocalToast(zh: "引导关闭状态未同步，重新连接后再试", en: "Couldn’t save your choice. Will retry on reconnect.",
+                               resourceType: "workspace", resourceID: owner.userID, error: true)
+            }
+        }
+    }
+
     func createPai(_ draft: PaiDraft, target: String) async throws {
         guard draft.valid, paiDevices.contains(where: { $0.id == target && $0.available }) else {
             throw SkiffError.invalidInput
@@ -71,6 +103,7 @@ extension AppState {
     private func submitPai(target: String, retry: String? = nil, fields: [String: String]) async throws {
         guard let hosts, let owner = hosts.account, workspace.account?.user_id == owner.userID,
               let session, hosts.submission == nil else { throw SkiffError.invalidInput }
+        let guided = newRecord == .guide
         let ticket = UUID()
         hosts.submission = ticket
         hosts.pendingPai = nil
@@ -90,7 +123,10 @@ extension AppState {
                 id = receipt.id
             }
             guard !deletedBotIDs.contains(id) else { return }
-            hosts.pendingPai = id
+            if hosts.abandonedSubmission != ticket {
+                hosts.pendingPai = id
+                if guided { dismissGuide(for: owner, completed: true) }
+            }
             // A newer SSE projection may already have arrived. Never install the write receipt over it.
             if hosts.current?.bots[id]?.setup_status == "ready" { resolvePaiSetup() }
             hosts.requireFull()

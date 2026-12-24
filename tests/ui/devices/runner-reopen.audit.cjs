@@ -11,6 +11,7 @@ async function audit({page,app,shot,control},scenario) {
   const web=scenario==="web", en=["ipc","web"].includes(scenario), history=scenario==="history";
   const origin="http://127.0.0.1:46771";
   const state=structuredClone(history?v.complete.body:v.attached.body);
+  state.show_onboarding_guide=!history;
   if(!history)state.nodes=[{...v.node.body,...state.nodes[0],node_id:"node-mac",host_bot_ids:[],agents:[],agent_probes:[],online:scenario==="first"}];
   const errors=[],requests=[];
   let user=first,reads=0,onlineOnRefresh=false,reject=scenario==="reopen"||history||scenario==="signout";
@@ -21,9 +22,15 @@ async function audit({page,app,shot,control},scenario) {
     if(path==="/" || /^\/(assets|soft-avatars|flat-avatars)\//.test(path)||path==="/theme-init.js"||/^\/icon-\w+\.svg$/.test(path))return route.fallback();
     if(!path.startsWith("/api/"))return route.abort();
     const send=(json,status=200)=>route.fulfill({json,status});
+    if(path==="/api/v1/workspace/onboarding"){
+      assert.equal(req.method(),"PATCH");
+      assert.deepEqual(req.postDataJSON(),{dismissed:true});
+      state.show_onboarding_guide=false;
+      return send({show_onboarding_guide:false});
+    }
     if(path==="/api/me")return send({user_id:user,subject:user});
     if(path==="/api/v1/workspace"||path==="/api/v1/workspace/delta"){
-      if(onlineOnRefresh && path==="/api/v1/workspace")state.nodes[0].online=true;
+      if(onlineOnRefresh)state.nodes[0].online=true;
       reads++;return send(state);
     }
     if(path==="/api/v1/workspace/streams")return send({streams:[]});
@@ -79,19 +86,19 @@ async function audit({page,app,shot,control},scenario) {
   const tools=page.locator(".host-step .managed-cli");
   const photo=async name=>{
     assert.doesNotMatch(await page.locator("body").innerText(),/在设备中重试|Retry in Devices|HOST_CHANGED|registered host|synthetic IPC|skiff:runner/i);
-    assert(await page.evaluate(()=>[...document.querySelectorAll(".host-step button,.host-sign-out")].every(el=>{
+    assert(await page.evaluate(()=>[...document.querySelectorAll(".host-onboarding .modal-title button,.host-onboarding .modal-footer button")].every(el=>{
       const r=el.getBoundingClientRect();
       return r.left>=0 && r.right<=innerWidth && r.bottom<=innerHeight && el.scrollWidth<=el.clientWidth+1;
     })));
-    await page.locator(".host-step img.app-icon").evaluateAll(images=>Promise.all(images.map(img=>img.decode())));
+    if(!web)assert.equal(await page.locator(".host-action-row").count(),0);
     await shot(scenario+"-"+name);
     console.log(JSON.stringify({scenario,name,reads,requests,ipc:await boot()}));
   };
   const failed=async name=>{
     await retry.waitFor();
     assert(await retry.isEnabled());
-    assert.equal(await page.locator(".toast,.app-shell").count(),0);
-    assert(await page.locator(".host-sign-out").isVisible());
+    assert.equal(await page.locator(".app-shell").count(),1);
+    assert(await button(en?"Not now":"暂不").isVisible());
     await photo(name);
   };
   await page.setViewportSize({width:en?390:1024,height:740});
@@ -99,12 +106,13 @@ async function audit({page,app,shot,control},scenario) {
     await page.goto(origin);
     if(web){
       await page.getByRole("button",{name:/Your computer/}).waitFor();
-      await button("Refresh status").click();
-      await button("Refresh again").waitFor();
+      assert.equal(await button("Refresh status").count(),0);
       assert.deepEqual(requests,[]);
       await photo("guide");
     }else if(scenario==="signout"){
       await failed("blocked");
+      await button("暂不").click();
+      await page.locator(".account-button").click();
       await button("退出登录").click();
       await page.locator(".login-screen").waitFor();
       assert.equal(requests.length,1);
@@ -157,13 +165,13 @@ async function audit({page,app,shot,control},scenario) {
         await page.getByText(/等待连接/).waitFor();
         await photo("waiting");
         onlineOnRefresh=true;
-        await button("刷新状态").click();
+        await page.evaluate(()=>window.dispatchEvent(new Event("paico:local-host-ready")));
       }
       await tools.nth(3).waitFor();
       assert.equal(await tools.getByRole("button",{name:"启用",exact:true}).count(),4);
       assert.deepEqual(await boot(),["configure","start"]);
       assert.deepEqual(requests.slice(-2),[["A","node-mac",200],"agents"]);
-      assert.equal(await page.locator(".toast,.app-shell").count(),0);
+      assert.equal(await page.locator(".app-shell").count(),1);
       await photo("zero-agents");
     }
     assert.deepEqual(errors,[]);

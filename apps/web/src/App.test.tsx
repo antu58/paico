@@ -432,6 +432,26 @@ describe("remote browser silent SSO", () => {
     return { page, fetcher, pending, callback, navigate, expectLogin };
   }
 
+  it("mounts only after identity verification, before a slow snapshot, and keeps manual navigation",async()=>{
+    const {fetcher,pending,callback}=await fixture();
+    const normal=fetcher.getMockImplementation()!;
+    let identity!:(r:Response)=>void,snapshot!:(r:Response)=>void;
+    fetcher.mockImplementation((path,init)=>path==="/api/me"?new Promise(r=>{identity=r;}):
+      path.startsWith("/api/v1/workspace?")?new Promise(r=>{snapshot=r;}):normal(path,init));
+    await render();
+    await callback("code=authorization&state="+pending().state);
+    expect(host.querySelector(".app-shell")).toBeNull();
+    await act(async()=>identity(Response.json({user_id:"user",subject:"fixture"})));
+    const shell=host.querySelector(".app-shell");
+    expect(shell).not.toBeNull();
+    expect(host.querySelector(".river-empty")).toBeNull();
+    await click(titleButton("设备"));
+    expect(host.querySelector(".nodes-shell")).toBe(shell);
+    await act(async()=>snapshot(Response.json({...onboarding.zero.body,show_onboarding_guide:true})));
+    expect(host.querySelector(".nodes-shell")).toBe(shell);
+    expect(document.querySelector("dialog")).toBeNull();
+  });
+
   it("keeps the loading shell during silent navigation and opens the workspace when the callback succeeds", async () => {
     const {page,fetcher,pending,callback} = await fixture();
     await render();
@@ -488,7 +508,8 @@ describe("remote browser silent SSO", () => {
     await render();
     expect(host.querySelector('[data-auth-state="signed-in"]')).not.toBeNull();
     expect(page.assign).not.toHaveBeenCalled();
-    await click(host.querySelector<HTMLButtonElement>(".host-sign-out")!);
+    await click(host.querySelector<HTMLButtonElement>(".account-button")!);
+    await click([...document.querySelectorAll("button")].find(b=>b.textContent==="退出登录")!);
     expectLogin();
     expect(fetcher).toHaveBeenCalledWith("/api/logout",expect.objectContaining({method:"POST",credentials:"include"}));
     expect(localStorage.getItem(tokenKey)).toBeNull();
@@ -581,8 +602,9 @@ describe("desktop cold boot",()=>{
     expect(host.querySelector('[data-auth-state="signed-in"][data-connection-state="offline"]')).not.toBeNull();
     expect(host.querySelector(".login-screen")).toBeNull();
     expect(host.textContent).toContain("网络暂不可用，正在等待连接");
-    expect(host.querySelector(".host-entry")).not.toBeNull();
-    expect(host.querySelector(".rail,.device-node-card,.host-step input")).toBeNull();
+    const shell=host.querySelector(".app-shell");
+    expect(host.querySelector(".rail")).not.toBeNull();
+    expect(document.querySelector(".host-entry,.host-onboarding")).toBeNull();
     expect(fetcher).not.toHaveBeenCalled();
     expect(subscribe).not.toHaveBeenCalled();
     expect(startRunner).not.toHaveBeenCalled();
@@ -591,7 +613,7 @@ describe("desktop cold boot",()=>{
     else if(trigger==="visibilitychange")await act(async()=>document.dispatchEvent(new Event("visibilitychange")));
     else await click([...host.querySelectorAll("button")].find(b=>b.textContent==="立即重试")!);
     expect(retryAuthRestore).toHaveBeenCalledOnce();
-    expect(host.querySelector('[data-auth-state="signed-in"][data-connection-state="online"]')).not.toBeNull();
+    expect(host.querySelector('[data-auth-state="signed-in"][data-connection-state="online"]')).toBe(shell);
     expect(host.querySelector(".offline-connection")).toBeNull();
     expect(host.querySelector(".login-screen")).toBeNull();
     expect(fetcher).toHaveBeenCalledWith("/api/v1/workspace?message_limit=30",expect.anything());
@@ -604,7 +626,8 @@ describe("desktop cold boot",()=>{
     retryAuthRestore.mockImplementation(()=>new Promise(resolve=>{finish=resolve;}));
     await render();
     await click([...host.querySelectorAll("button")].find(b=>b.textContent==="立即重试")!);
-    await click(host.querySelector<HTMLButtonElement>(".host-sign-out")!);
+    await click(host.querySelector<HTMLButtonElement>(".account-button")!);
+    await click([...document.querySelectorAll("button")].find(b=>b.textContent==="退出登录")!);
     expect(clearAuthSession).toHaveBeenCalledOnce();
     expect(host.querySelector('[data-auth-state="signed-out"]')).not.toBeNull();
     await act(async()=>finish(restored));
@@ -658,26 +681,26 @@ describe("desktop cold boot",()=>{
     let posts=0,online=false;
     const desk={...onboarding.node.body,...onboarding.attached.body.nodes[0],node_id:"local-device",host_bot_ids:[],agents:[],agent_probes:[]};
     fetcher.mockImplementation(async path=>{
-      if(path.startsWith("/api/v1/workspace"))return Response.json({...onboarding.attached.body,nodes:[{...desk,online}]});
+      if(path.startsWith("/api/v1/workspace"))return Response.json({...onboarding.attached.body,show_onboarding_guide:true,nodes:[{...desk,online}]});
       if(path.endsWith("/register-device") && ++posts<=2)return Response.json({code:"HOST_CHANGED"},{status:409});
       return normal(path);
     });
     bridge.desktop!.toolboxStatus=vi.fn(async()=>[{engine:"codex" as const,managed:true,found:false,runnable:false,status:"not_installed" as const}]);
     await render();
-    const retry=()=>[...host.querySelectorAll("button")].find(b=>b.textContent==="重试启动")!;
+    const retry=()=>[...document.querySelectorAll("button")].find(b=>b.textContent==="重试启动")!;
     expect(posts).toBe(1);
     expect(retry()).toBeTruthy();
     await act(async()=>{const button=retry();button.click();button.click();});
     expect(posts).toBe(2);
     expect(startRunner).not.toHaveBeenCalled();
     expect(fetcher.mock.calls.filter(([url])=>url.startsWith("/api/v1/workspace?"))).toHaveLength(2);
-    expect(host.textContent).toContain("本机设备启动失败");
+    expect(document.body.textContent).toContain("本机设备启动失败");
     expect(document.body.textContent).not.toMatch(/再次刷新|在设备中重试|HOST_CHANGED/);
     await click(retry());
     expect(posts).toBe(3);
     expect(startRunner).toHaveBeenCalledOnce();
-    expect(host.textContent).toContain("等待连接");
-    expect(host.querySelector(".managed-cli")).toBeNull();
+    expect(document.body.textContent).toContain("等待连接");
+    expect(document.querySelector(".managed-cli")).toBeNull();
     expect(host.querySelector(".host-refresh")).toBeNull();
     online=true;
     await act(async()=>{
@@ -687,7 +710,7 @@ describe("desktop cold boot",()=>{
       await vi.advanceTimersByTimeAsync(180);
     });
     expect(posts).toBe(3);
-    expect(host.querySelector(".managed-cli button")?.textContent).toBe("启用");
+    expect(document.querySelector(".managed-cli button")?.textContent).toBe("启用");
     expect(document.body.textContent).not.toContain("启动失败");
   });
   it("reconnects a failed workspace read after a successful retry without starting again",async()=>{
@@ -696,43 +719,44 @@ describe("desktop cold boot",()=>{
     let posts=0,offline=false;
     fetcher.mockImplementation(async path=>{
       if(path.endsWith("/register-device") && ++posts===1)return Response.json({code:"HOST_CHANGED"},{status:409});
-      if(path.startsWith("/api/v1/workspace"))return offline ? Response.json({},{status:503}) : Response.json(onboarding.zero.body);
+      if(path.startsWith("/api/v1/workspace"))return offline ? Response.json({},{status:503}) : Response.json({...onboarding.zero.body,show_onboarding_guide:true});
       return normal(path);
     });
     await render();
     offline=true;
-    await click(host.querySelector(".host-step .primary")!);
+    await click(document.querySelector(".host-step .primary")!);
     expect(startRunner).toHaveBeenCalledOnce();
-    expect(host.textContent).toContain("网络暂不可用");
-    expect(host.textContent).not.toMatch(/启动失败|再次刷新/);
+    expect(document.body.textContent).toContain("网络暂不可用");
+    expect(document.body.textContent).not.toMatch(/启动失败|再次刷新/);
     offline=false;
     await click(host.querySelector(".offline-connection button")!);
     expect(subscribe).toHaveBeenCalledTimes(2);
     expect(startRunner).toHaveBeenCalledOnce();
     expect(posts).toBe(2);
   });
-  it("keeps a granted acquisition slot and follows a ready host even after an early local failure",async()=>{
+  it("never offers a granted acquisition slot or follows a remote device after local failure",async()=>{
     const {fetcher,subscribe}=await fixture("authenticated");
     bridge.desktop!.runnerStatus=async()=>{throw Error("private");};
     const normal=fetcher.getMockImplementation()!;
-    fetcher.mockImplementation(async path=>path.startsWith("/api/v1/workspace?") ? Response.json(onboarding.zero.body) : normal(path));
+    fetcher.mockImplementation(async path=>path.startsWith("/api/v1/workspace?") ? Response.json({...onboarding.zero.body,show_onboarding_guide:true}) : normal(path));
     subscribe.mockImplementation(async()=>api.hosts!.connection(true));
     const Entry=()=> <button>Test acquisition</button>;
     vi.spyOn(hostRegistry,"hostExtensions").mockImplementation(sync=>({sync,registered:{"host.acquire":Entry}}));
     await render();
-    expect(host.textContent).toContain("重试启动");
-    expect(host.textContent).not.toContain("Test acquisition");
+    expect(document.body.textContent).toContain("重试启动");
+    expect(document.body.textContent).not.toContain("Test acquisition");
     const sync=api.hosts!,base=sync.snapshot!;
     act(()=>sync.begin().publish({...base,onboarding:{...base.onboarding,extensions:{...base.onboarding.extensions,host_acquisition:true}}}));
-    expect(host.textContent).toContain("Test acquisition");
-    expect(host.querySelector(".host-step input")).toBeNull();
+    expect(document.body.textContent).not.toContain("Test acquisition");
+    expect(document.querySelector(".host-step input")).toBeNull();
     act(()=>{const batch=sync.begin();batch.publish(batch.decode({...onboarding.first.body,nodes:[{...onboarding.node.body,host_bot_ids:[]}]},false));});
-    expect(host.querySelector(".host-step input")).toBeNull();
+    expect(document.querySelector(".host-step input")).toBeNull();
     expect(host.querySelector(".rail")).not.toBeNull();
     expect(document.querySelector("dialog")?.textContent).toContain("暂不");
-    expect(host.textContent).not.toMatch(/Test acquisition|重试启动/);
+    expect(document.body.textContent).not.toMatch(/Test acquisition|自己的电脑|自建 Server/);
+    expect(document.body.textContent).toContain("重试启动");
   });
-  it("loads the main workspace before runner startup completes and displays a friendly failure",async()=>{
+  it("loads the main workspace before runner startup completes and does not infer a tutorial from a startup failure",async()=>{
     const {startRunner}=await fixture("authenticated");
     let reject!:(reason:Error)=>void;
     startRunner.mockImplementation(()=>new Promise((_,fail)=>{reject=fail;}));
@@ -742,11 +766,10 @@ describe("desktop cold boot",()=>{
     await act(async()=>reject(Error("Error invoking remote method 'skiff:runner-start': Error: 无法扫描本机 Agent")));
     expect(host.querySelector('[data-auth-state="signed-in"]')).not.toBeNull();
     expect(document.body.textContent).not.toContain("Error invoking remote method");
-    expect(document.body.textContent).toContain("本机设备启动失败");
     expect(document.body.textContent).not.toContain("扫描本机");
-    expect(host.querySelector(".host-entry")?.textContent).toContain("重试启动");
+    expect(host.querySelector(".rail")).not.toBeNull();
     expect(document.querySelector(".toast")).toBeNull();
-    expect(host.querySelector(".host-entry")?.textContent).not.toContain("跳过");
+    expect(document.querySelector(".host-onboarding")).toBeNull();
   });
 });
 
@@ -5632,7 +5655,14 @@ it.each([[390,true],[390,false],[1440,true],[1440,false]] as const)("mounts one 
   act(()=>sync.begin().publish(granted));
   expect(banner()).toHaveLength(1);
   expect(banner()[0].matches(".sidebar-scroll > :last-child")).toBe(true);
-  if (empty) expect(host.querySelector(".river-empty")?.textContent).toContain("自动接入");
+  if (empty) {
+    const add=host.querySelector<HTMLButtonElement>(".river-empty button")!;
+    expect(add.textContent).toBe("添加设备");
+    await click(add);
+    expect(document.querySelectorAll(".host-onboarding .host-action-row")).toHaveLength(2);
+    await click(document.querySelector<HTMLButtonElement>(".host-onboarding .ghost")!);
+    expect(host.querySelector(".nodes-shell")).not.toBeNull();
+  }
   await click(banner()[0]);
   expect(action).toHaveBeenCalledOnce();
   expect(devices()).toEqual(before);

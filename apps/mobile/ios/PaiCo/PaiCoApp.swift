@@ -177,13 +177,7 @@ struct PaiCoApp: App {
                 case .updateRequired:
                     UpdateGateView()
                 case .loading, .signedIn:
-                    Group {
-                        if let hosts = state.hosts, state.signedIn, state.workspace.bots.isEmpty, !hosts.hasConfiguredHost, !state.preview {
-                            HostLanding(hosts: hosts)
-                        } else {
-                            Workbench()
-                        }
-                    }
+                    Workbench()
                         #if DEBUG
                         .frame(maxWidth: state.storage.isIsolated && ProcessInfo.processInfo.arguments.contains("--preview-compact-workbench") ? 600 : nil)
                         #endif
@@ -847,15 +841,23 @@ struct Workbench: View {
     }
 
     private var presentedShell: some View {
-        shell
-        .onChange(of: state.workspace.account?.user_id) { old, _ in
-            if old != nil {
-                botPath = []
-                tabs = SessionTabs()
-                pendingPhoneRoute = nil
-                memberInspector = false
-                state.newRecord = nil
+        let owner = state.hosts?.account
+        let record = Binding<NewRecord?>(get: { state.newRecord }, set: { value in
+            guard state.hosts?.account == owner else { return }
+            if value == nil {
+                if state.newRecord == .guide { state.dismissGuide(for: owner); return }
+                if state.newRecord == .device { state.hosts?.cancelAcquisition() }
             }
+            state.newRecord = value
+        })
+        return shell
+        .onChange(of: state.workspace.account?.user_id) { old, _ in
+            guard old != nil else { return }
+            botPath = []
+            tabs = SessionTabs()
+            pendingPhoneRoute = nil
+            memberInspector = false
+            state.newRecord = nil
             taskPath = []
             search = WorkspaceSearchState()
             state.showsGlobalSearch = false
@@ -869,10 +871,21 @@ struct Workbench: View {
         }
         .sheet(isPresented: $state.showsNotificationCenter) { NotificationCenterSheet() }
         .modifier(MemberDeletionPrompt())
-        .sheet(item: $state.newRecord) { type in
+        .onChange(of: state.hosts?.guide == .visible ? owner : nil, initial: true) { _, candidate in
+            if candidate != nil {
+                guard area == .bots, state.newRecord == nil, !state.showsGlobalSearch,
+                      !state.showsNotificationCenter, state.navigationRequest == nil else { return }
+                state.newRecord = .guide
+            } else if state.newRecord == .guide {
+                state.newRecord = nil
+            }
+        }
+        .sheet(item: record) { type in
             switch type {
             case .member: MemberCreateView(onSaved: { state.newRecord = nil })
             case .skill: AddSkillSheet(onClose: { state.newRecord = nil })
+            case .device, .guide:
+                HostLanding(guided: type == .guide) { record.wrappedValue = nil }
             }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
@@ -929,6 +942,8 @@ struct Workbench: View {
         .onChange(of: nodePath) { _, _ in state.hosts?.cancelAcquisition() }
         .onChange(of: state.hosts?.arrival, initial: true) { _, arrival in
             guard arrival != nil, let route = state.hosts?.takeArrival(in: state.workspace) else { return }
+            guard state.newRecord != .guide else { return }
+            if state.newRecord == .device { state.newRecord = nil }
             switch route {
             case .workspace:
                 botPath = []
@@ -1135,7 +1150,11 @@ struct Workbench: View {
                         .font(.headline)
                         .foregroundStyle(SkiffTheme.ink)
                 }, trailing: {
-                    EmptyView()
+                    if selected != nil {
+                        TabletBarButton(symbol: "plus", label: p.text("添加设备", "Add device")) {
+                            state.newRecord = .device
+                        }
+                    }
                 })
                 WorkspaceList(area: .nodes,
                               selected: selected?.id,
@@ -1437,7 +1456,7 @@ struct TabletChatWorkspace: View {
             ZStack(alignment: .trailing) {
                 Group {
                     if state.isHydratingWorkspace {
-                        SkiffTheme.canvas
+                        WorkspaceUnavailable()
                     } else if state.workspace.bots.isEmpty {
                         PaiEmptyView()
                     } else if let bot = activeBot, let pai = state.hosts?.baseline?.bots[bot.id], pai.needsSetup {
@@ -1938,16 +1957,13 @@ struct PhysicalDevicesEmptyState: View {
     @EnvironmentObject private var p: Preferences
 
     var body: some View {
-        if state.isHydratingWorkspace || (!state.preview && state.networkAvailable == false) {
-            WorkspaceUnavailable()
-        } else if let hosts = state.hosts, hosts.current == nil {
-            HostWaitingView(reason: hosts.checking ? .loading : .failed, refresh: state.refreshHosts)
-        } else {
-            RiverEmptyState(scene: .crossing, title: p.text("暂无设备", "No devices yet"),
-                            subtitle: p.text("自己的电脑用同一账号登录派派协作即可自动接入。自建 Server 请在终端登录并启动服务。",
-                                             "Sign in to PaiCo on your computer with the same account to connect automatically. For a self-hosted server, sign in from the terminal and start the service."),
-                            footer: footer)
-        }
+        let loading = state.isHydratingWorkspace && state.busy
+        let unknown = !state.preview && state.hosts?.baseline == nil
+        RiverEmptyState(scene: .crossing,
+                        title: unknown ? (loading ? p.text("正在加载设备…", "Loading devices…") :
+                            p.text("暂时无法获取设备", "Devices unavailable")) : p.text("暂无设备", "No devices yet"),
+                        actionTitle: p.text("添加设备", "Add device"),
+                        action: { state.newRecord = .device }, footer: footer)
     }
 }
 

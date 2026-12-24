@@ -475,12 +475,9 @@ internal fun NodeListAction(label: String, icon: @Composable () -> Unit, open: (
 
 @Composable
 private fun PhysicalDevicesEmptyState(model: AppModel, action: @Composable () -> Unit = {}) {
-    val client = model.hosts
-    if (client != null && (client.sync.current == null || client.refreshing || client.failed || client.sync.awaitingAcquisition)) return action()
     Box(Modifier.fillMaxSize().testTag("node-list-empty")) {
-        RiverEmpty(model, River.Crossing, model.t("暂无设备", "No devices yet"), Modifier.testTag("node-empty-content"),
-            model.t("在自己的电脑上登录同一账号即可自动接入，也可配置并启动自建 Server。",
-                "Sign in to PaiCo on your computer with this account to connect automatically, or configure and start your own server."), action)
+        val title = model.workspaceEmptyTitle(model.t("暂无设备", "No devices yet"))
+        RiverEmpty(model, River.Crossing, title, Modifier.testTag("node-empty-content"), action = action)
     }
 }
 
@@ -515,7 +512,15 @@ internal fun DeviceHelpHeading(
 @Composable
 fun NodeScreen(model: AppModel, wide: Boolean) {
     val client = model.hosts
-    if (client == null && model.foreground && !model.preview) {
+    var adding by remember(client) { mutableStateOf(false) }
+    if (adding && client != null) {
+        HostAccessGuide(model.display.english(), client.sync, client.refreshing, client.failed, model::refreshHosts,
+            client.extensions, guided = false) {
+            client.sync.cancelAcquisition()
+            adding = false
+        }
+    }
+    if (model.foreground && !model.preview) {
         LaunchedEffect(model) { model.onDeviceListEntry() }
     }
     val selection: MutableState<String> = client?.selectedNode ?: rememberSaveable { mutableStateOf("") }
@@ -599,7 +604,13 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
             model.workspace.nodes.filter(::visible).sortedWith(compareBy(order) { node: Node -> label(node) }.thenBy { it.node_id })
         }
         val footer: @Composable () -> Unit = {
-            client?.extensions?.Acquisition(HostSlot.NodeListBanner, client.sync, model::refreshHosts)
+            if (client != null) {
+                NodeListAction(model.t("添加设备", "Add device"), { DeviceIcon("desktop") }) {
+                    client.sync.cancelAcquisition()
+                    adding = true
+                }
+                client.extensions.Acquisition(HostSlot.NodeListBanner, client.sync, model::refreshHosts)
+            }
         }
         if (nodes.isEmpty() && !wide) PhysicalDevicesEmptyState(model, footer)
         else Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())

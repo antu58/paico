@@ -214,18 +214,18 @@ class AccountSafetyUiTest {
     }
 
     @Test fun onboardingExitRemainsAvailable() {
-        var waiting by mutableStateOf(false)
         var exits = 0
         compose.setContent {
             LinearTheme(false) {
-                if (waiting) HostWaitPage(false, HostWait.Failed, false, logout = { exits++ }) {}
-                else HostAccessGuide(false, remember { HostSync(HostAccount("test", "owner", 1)) },
-                    false, false, refresh = {}, logout = { exits++ })
+                HostAccessGuide(false, remember { HostSync(HostAccount("test", "owner", 1)) },
+                    refreshing = true, refreshFailed = true, refresh = {}) { exits++ }
             }
         }
-        text("退出登录").performScrollTo().performClick()
-        compose.runOnIdle { waiting = true }
-        text("退出登录").performScrollTo().performClick()
-        compose.runOnIdle { assertEquals(2, exits) }
+        text("自己的电脑").performClick()
+        androidx.test.espresso.Espresso.pressBack()
+        text("自建 Server").performClick()
+        compose.runOnIdle { assertEquals(0, exits) }
+        text("暂不").assertIsDisplayed().performClick()
+        compose.runOnIdle { assertEquals(1, exits) }
     }
 }

@@ -904,21 +904,26 @@ class Repository(
     internal suspend fun memberSessions(id: String) =
         objectAt("/bots/${enc(id)}/sessions").rows("items").filter { it.str("deleting_at").isBlank() }.map(Conversation::from)
     internal var hostClient: ((Account) -> HostClient)? = null
+    internal suspend fun identity() = retryMobileRead("GET", false, isForeground) { endpoint.request("/api/me") }
+        .asJsonObject.decode<Account>().copy(email = email).also {
+            if (it.subject.isBlank() || it.user_id.isBlank()) throw SessionExpired()
+        }
     private var registered = false
     suspend fun load(previous: Workspace? = null, refreshNodes: Boolean = false,
                      sessionIds: Set<String> = emptySet(), refreshIdentity: Boolean = true,
                      forcedDomains: Set<String> = emptySet(), refreshProfile: Boolean = false): Workspace {
         val identity = if (!refreshIdentity && previous?.account != null) previous.account
-            else retryMobileRead("GET", false, isForeground) { endpoint.request("/api/me") }
-                .asJsonObject.decode<Account>().copy(email = email)
-        if (!registered) device?.let {
-            request("/nodes/register-device", "POST", it.payload(identity.subject))
+            else identity()
+        suspend fun register() {
+            if (registered || device == null) return
+            request("/nodes/register-device", "POST", device.payload(identity.subject))
             registered = true
         }
         val old = previous?.takeIf { it.account?.user_id == identity.user_id && it.account.subject == identity.subject }
         hostClient?.let { factory ->
-            return factory(identity).load(identity, old, refreshNodes, refreshProfile, forcedDomains, sessionIds)
+            return factory(identity).load(identity, old, refreshNodes, refreshProfile, forcedDomains, sessionIds, ::register)
         }
+        register()
         if (!old?.cursor.isNullOrBlank()) {
             val domains = buildSet {
                 if (refreshNodes) add("nodes")

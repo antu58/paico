@@ -1331,3 +1331,165 @@ extension ModelSettingsTests {
         } catch { XCTAssertEqual(error as? SkiffError, .invalidResponse) }
     }
 }
+
+extension HostWorkspaceTests {
+    func testGuideRequiresExplicitTrueAndClosesOnRemoteDismissal() async throws {
+        let hosts = Sample.connected()
+        var page = Sample.first
+        for flag: Any? in [nil, NSNull(), "true", 1] {
+            page["show_onboarding_guide"] = flag
+            try await hosts.refresh { _ in MockProtocol.json(page) }
+            XCTAssertEqual(hosts.guide, .unknown)
+            XCTAssertNotNil(hosts.current)
+        }
+        var delta: [String: Any] = ["host_schema_version": 1, "cursor": "a", "show_onboarding_guide": true]
+        try await hosts.refresh { _ in MockProtocol.json(delta) }
+        XCTAssertEqual(hosts.guide, .visible)
+        delta["show_onboarding_guide"] = nil
+        try await hosts.refresh { _ in MockProtocol.json(delta) }
+        XCTAssertEqual(hosts.guide, .visible)
+        hosts.disconnect()
+        XCTAssertEqual(hosts.guide, .visible)
+        XCTAssertNil(hosts.current)
+        _ = hosts.receive(.ready, from: Sample.account)
+        page = Sample.page(kind: "cloud", online: false, created: false)
+        page["show_onboarding_guide"] = true
+        try await hosts.refresh { _ in MockProtocol.json(page) }
+        XCTAssertEqual(hosts.guide, .visible)
+        XCTAssertEqual(hosts.current?.nodes["desk"]?.canHostPai, false)
+        delta["show_onboarding_guide"] = false
+        try await hosts.refresh { _ in MockProtocol.json(delta) }
+        XCTAssertEqual(hosts.guide, .closed)
+        page = Sample.first
+        page["show_onboarding_guide"] = true
+        try await hosts.refresh { _ in MockProtocol.json(page) }
+        XCTAssertEqual(hosts.guide, .closed)
+        let other = HostWorkspace.AccountScope(origin: Gateway.local, userID: "other", authEpoch: UUID())
+        hosts.reset(other)
+        XCTAssertTrue(hosts.receive(.ready, from: other))
+        XCTAssertEqual(hosts.guide, .unknown)
+        hosts.disconnect()
+        page = Sample.page(kind: "cloud", created: false)
+        var nodes = try XCTUnwrap(page["nodes"] as? [[String: Any]])
+        nodes[0]["capabilities"] = ["chat": true]
+        page["nodes"] = nodes
+        page["show_onboarding_guide"] = true
+        try await hosts.refresh(allowDisconnected: true) { _ in MockProtocol.json(page) }
+        XCTAssertEqual(hosts.guide, .visible)
+        XCTAssertEqual(hosts.guideStep, .invitation)
+        XCTAssertNil(hosts.current)
+    }
+
+    func testGuidePatchAndLateCreation() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let store = storage.makeSessionStore()
+        try store.write(.init(token: "fixture", email: "owner@example.test", expiresAt: .distantFuture, origin: Gateway.local))
+        let app = AppState(preferences: Preferences(defaults: storage.defaults), gateway: try Gateway(Gateway.local),
+                           store: store, transport: MockProtocol.session(), storage: storage)
+        let hosts = try XCTUnwrap(app.hosts)
+        await app.setSceneActive(false)
+        app.session = try await app.auth.restore()
+        let lock = NSLock()
+        var patches = 0, accepted = false
+        var resume: (() -> Void)?
+        defer { MockProtocol.respond = nil; MockProtocol.hold = nil; app.resetWorkspace() }
+        MockProtocol.respond = { request in
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer fixture")
+            switch request.url?.path {
+            case "/api/v1/workspace/onboarding":
+                XCTAssertEqual(request.httpMethod, "PATCH")
+                XCTAssertEqual(try JSONDecoder().decode([String: Bool].self, from: body(request)), ["dismissed": true])
+                return lock.withLock {
+                    patches += 1
+                    if patches == 1 { return (503, Data()) }
+                    accepted = true
+                    return (200, MockProtocol.json(["show_onboarding_guide": false]))
+                }
+            case "/api/v1/bots":
+                return (201, MockProtocol.json(["id": Sample.bot, "host_node_id": "desk", "setup_status": "ready"]))
+            default: XCTFail("Unexpected guide request"); return (404, Data())
+            }
+        }
+        func waitUntil(_ condition: () -> Bool) async throws {
+            let end = Date.now.addingTimeInterval(3)
+            while !condition(), Date.now < end { try await Task.sleep(for: .milliseconds(10)) }
+            XCTAssertTrue(condition())
+        }
+        func install(_ page: [String: Any]) async throws {
+            var next = page
+            next["show_onboarding_guide"] = lock.withLock { !accepted }
+            app.workspace = try await Sample.install(next, on: hosts)
+        }
+        enum Outcome { case exit, finish, eventFirst }
+        for outcome in [Outcome.exit, .finish, .eventFirst] {
+            let close = outcome == .exit
+            lock.withLock { accepted = false }
+            hosts.reset(Sample.account)
+            _ = hosts.receive(.ready, from: Sample.account)
+            var page = Sample.page(kind: "cloud", created: false)
+            var nodes = try XCTUnwrap(page["nodes"] as? [[String: Any]])
+            nodes[0]["capabilities"] = ["chat": true]
+            page["nodes"] = nodes
+            try await install(page)
+            XCTAssertEqual(hosts.guideStep, .invitation)
+            hosts.acceptInvitation()
+            app.newRecord = .guide
+            let draft = PaiDraft()
+            draft.name = "Sky"
+            draft.purpose = "Notes"
+            MockProtocol.hold = nil
+            hosts.disconnect()
+            try await hosts.refresh(allowDisconnected: true) { _ in MockProtocol.json(page) }
+            XCTAssertNil(hosts.current)
+            do {
+                try await app.createPai(draft, target: "desk")
+                XCTFail("A displayed device is not a live grant")
+            } catch SkiffError.invalidInput {}
+            _ = hosts.receive(.ready, from: Sample.account)
+            try await install(page)
+            MockProtocol.hold = { path, send in
+                guard path == "/api/v1/bots" else { return false }
+                lock.withLock { resume = send }
+                return true
+            }
+            let write = Task { try await app.createPai(draft, target: "desk") }
+            try await waitUntil { lock.withLock { resume != nil } }
+            if close {
+                app.dismissGuide(for: Sample.account)
+                app.dismissGuide(for: Sample.account)
+                XCTAssertNil(app.newRecord)
+                try await waitUntil { hosts.guide == .retry }
+                XCTAssertEqual(lock.withLock { patches }, 1)
+                app.saveGuideDismissal()
+                app.saveGuideDismissal()
+                try await waitUntil { hosts.guide == .closed }
+            } else if outcome == .eventFirst {
+                lock.withLock { accepted = true }
+                try await install(page)
+                XCTAssertEqual(hosts.guide, .closed)
+                XCTAssertNotNil(hosts.submission)
+                app.newRecord = nil
+            }
+            lock.withLock { resume }?()
+            lock.withLock { resume = nil }
+            try await write.value
+            try await waitUntil { hosts.guide == .closed }
+            XCTAssertEqual(lock.withLock { patches }, close ? 2 : 3)
+            XCTAssertNil(app.newRecord)
+            var ready = Sample.page()
+            var bots = try XCTUnwrap(ready["bots"] as? [[String: Any]])
+            bots[0]["setup_status"] = "ready"
+            ready["bots"] = bots
+            try await install(ready)
+            app.resolvePaiSetup()
+            XCTAssertEqual(app.navigationRequest?.id, close ? nil : Sample.bot)
+            app.navigationRequest = nil
+            app.resolvePaiSetup()
+            XCTAssertNil(app.navigationRequest)
+            hosts.reset(.init(origin: Gateway.local, userID: Sample.account.userID, authEpoch: UUID()))
+            _ = hosts.receive(.ready, from: try XCTUnwrap(hosts.account))
+            try await install(Sample.first)
+            XCTAssertEqual(hosts.guide, .closed)
+        }
+    }
+}
