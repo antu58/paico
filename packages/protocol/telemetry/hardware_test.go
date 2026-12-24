@@ -2,7 +2,6 @@ package telemetry
 
 import (
 	"context"
-	"encoding/json"
 	"runtime"
 	"testing"
 	"time"
@@ -22,8 +21,15 @@ func TestHardwareSamplingAndCaching(t *testing.T) {
 	if s.Snapshot(context.Background(), partition, "user", true) != m {
 		t.Fatal("repeated sample not cached")
 	}
-	b, _ := json.Marshal(m)
-	t.Logf("real native sample (%v): %s", time.Since(start), b)
+	if runtime.GOOS == "darwin" && len(m.Disks) == 0 {
+		t.Fatal("missing startup disk")
+	}
+	for _, d := range m.Disks {
+		if !d.Valid() {
+			t.Fatal("invalid native disk")
+		}
+	}
+	t.Logf("real native sample (%v): %d local disks", time.Since(start), len(m.Disks))
 }
 
 func TestNVIDIACSV(t *testing.T) {

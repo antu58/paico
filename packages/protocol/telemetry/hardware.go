@@ -33,7 +33,7 @@ type HardwareSampler struct {
 func ptr[T any](v T) *T { return &v }
 
 // Snapshot uses CPU counter deltas (the first baseline is taken by gopsutil
-// at process startup), a partition capacity query and a memory syscall. It
+// at process startup), local volume capacity queries and a memory syscall. It
 // never walks files. Results are immutable and safe to share between requests.
 func (s *HardwareSampler) Snapshot(ctx context.Context, partition, scope string, enableGPU bool) *protocol.NodeMetrics {
 	s.mu.Lock()
@@ -45,6 +45,9 @@ func (s *HardwareSampler) Snapshot(ctx context.Context, partition, scope string,
 	m := &protocol.NodeMetrics{}
 	if values, err := cpu.PercentWithContext(ctx, 0, false); err == nil && len(values) == 1 && values[0] >= 0 && values[0] <= 100 && !math.IsNaN(values[0]) {
 		m.CPUPercent = ptr(math.Round(values[0]*10) / 10)
+	}
+	if scope == "user" {
+		m.Disks = localDisks()
 	}
 	if usage, err := disk.UsageWithContext(ctx, partition); err == nil && usage.Total > 0 && usage.Used <= usage.Total {
 		m.DiskUsedBytes, m.DiskTotalBytes = ptr(usage.Used), ptr(usage.Total)
@@ -61,7 +64,7 @@ func (s *HardwareSampler) Snapshot(ctx context.Context, partition, scope string,
 			m.GPUMemoryUsedMB, m.GPUMemoryTotalMB = g.GPUMemoryUsedMB, g.GPUMemoryTotalMB
 		}
 	}
-	if m.CPUPercent != nil || m.DiskTotalBytes != nil || m.MemoryTotalBytes != nil || m.GPUPercent != nil {
+	if m.CPUPercent != nil || len(m.Disks) > 0 || m.DiskTotalBytes != nil || m.MemoryTotalBytes != nil || m.GPUPercent != nil {
 		m.Scope, m.SampledAt = scope, ptr(now.UTC())
 	}
 	s.sampled, s.value = now, m

@@ -208,6 +208,7 @@ func TestNodeTelemetryHeartbeatAndWorkspace(t *testing.T) {
 			t.Fatalf("heartbeat not acknowledged %+v %v", reply, err)
 		}
 	}
+	m.Disks = []protocol.Disk{{ID: "vol-0123456789abcdef12345678", Name: "System", TotalBytes: 100, UsedBytes: telemetryPtr(int64(40)), FreeBytes: telemetryPtr(int64(60))}}
 	m.WorkingFolders = []string{"/demo/Project", "invalid\npath"}
 	m.CPUPercent = telemetryPtr(91.0)
 	q.Windows[0].UsedPercent = telemetryPtr(22.0)
@@ -262,6 +263,10 @@ func TestNodeTelemetryHeartbeatAndWorkspace(t *testing.T) {
 						t.Fatal("unavailable telemetry was retained")
 					}
 				} else {
+					var got protocol.NodeMetrics
+					if json.Unmarshal(row["metrics"], &got) != nil || len(got.Disks) != len(m.Disks) || !got.Disks[0].Valid() {
+						t.Fatal("disk projection missing")
+					}
 					if !strings.Contains(string(row["metrics"]), `"cpu_percent":91`) || !strings.Contains(string(row["agents"]), `"used_percent":22`) {
 						t.Fatalf("device telemetry absent: %s %s", row["metrics"], row["agents"])
 					}
@@ -297,6 +302,45 @@ func TestNodeTelemetryHeartbeatAndWorkspace(t *testing.T) {
 		t.Fatal(err)
 	}
 	verify(workspace["nodes"], false)
+	detail := func() input {
+		var row input
+		must(json.Unmarshal(read(func(w http.ResponseWriter, r *http.Request) {
+			r.SetPathValue("nodeId", "device")
+			a.agents(w, r)
+		}), &row))
+		return row
+	}
+	revision := detail().str("host_revision")
+	count := func() int {
+		var n int
+		must(db.QueryRowContext(ctx, `SELECT count(*) FROM event_outbox WHERE user_id=$1 AND type='node.updated' AND resource_id='device'`, user).Scan(&n))
+		return n
+	}
+	before := count()
+	m.Disks = append(m.Disks, protocol.Disk{ID: "vol-123456789abcdef123456789", Name: "External", TotalBytes: 900, UsedBytes: telemetryPtr(int64(0)), FreeBytes: telemetryPtr(int64(900))})
+	heartbeat(m, nil)
+	after := detail()
+	var delta input
+	must(json.Unmarshal(read(func(w http.ResponseWriter, r *http.Request) {
+		r.URL.RawQuery = "since=" + url.QueryEscape(input(workspace).str("cursor"))
+		a.workspaceDelta(w, r)
+	}), &delta))
+	verify(delta["nodes"], false)
+	if !strings.Contains(string(delta["nodes"]), "External") {
+		t.Fatal("hotplug event did not invalidate workspace nodes")
+	}
+	if count() != before+1 || revision == "" || after.str("host_revision") != revision || !strings.Contains(string(after["metrics"]), "External") {
+		t.Fatal("hotplug must invalidate just the node without changing host revision")
+	}
+	heartbeat(m, nil)
+	if count() != before+1 {
+		t.Fatal("unchanged sample emitted a redundant event")
+	}
+	m.Disks = m.Disks[:1]
+	heartbeat(m, nil)
+	if count() != before+2 || strings.Contains(string(detail()["metrics"]), "External") {
+		t.Fatal("detached volume retained")
+	}
 	heartbeat(&protocol.NodeMetrics{}, map[string]*protocol.AgentQuota{"codex": nil, "agy": nil})
 	verify(read(a.agents), true)
 	// Wait for the real disconnect transaction before dropping the isolated

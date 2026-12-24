@@ -161,8 +161,24 @@ func TestAgyUsageRealFormat(t *testing.T) {
 	}
 }
 
+func TestLocalDiskTelemetry(t *testing.T) {
+	home := isolatedAgentHome(t)
+	for _, typ := range []string{"desktop", "server"} {
+		s := &nodeTelemetry{}
+		m := s.snapshot(t.Context(), config{DeviceType: typ, StateDir: home}, true, true).Metrics
+		if m == nil || m.Storage != nil {
+			t.Fatal("physical telemetry missing or contained quota")
+		}
+		for _, disk := range m.Disks {
+			if !disk.Valid() {
+				t.Fatal("invalid volume on registration")
+			}
+		}
+	}
+}
+
 func TestMobileTelemetryOmitted(t *testing.T) {
-	for _, typ := range []string{"ios", "android"} {
+	for _, typ := range []string{"ios", "android", "cloud"} {
 		m := (&nodeTelemetry{}).snapshot(context.Background(), config{DeviceType: typ, StateDir: t.TempDir()}, true, false)
 		if m.Metrics != nil || m.AgentQuotas != nil {
 			t.Fatalf("mobile telemetry present for %s", typ)

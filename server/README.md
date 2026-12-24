@@ -464,7 +464,9 @@ GET `/nodes/{nodeId}/tools/login/current` 按本人设备查尚未过期的会�
 
 `GET /api/v1/nodes` 与 `GET /api/v1/workspace` 的 `nodes` 返回相同的可选字段（数值为 JSON number，时间为 RFC3339）。旧客户端及未升级 runner 可以忽略：
 
-- `metrics?: {cpu_percent?, gpu_percent?, gpu_name?, gpu_memory_used_mb?, gpu_memory_total_mb?, disk_used_bytes?, disk_total_bytes?, memory_used_bytes?, memory_total_bytes?, scope?: "shared"|"user", sampled_at?}`。使用率 0–100；容量按字节（GPU 显存按 MiB）。desktop/server 每 30 秒随原有心跳采集 CPU、runner 状态目录所在分区容量与内存；Linux/Windows 可用 NVIDIA GPU 每 60 秒缓存查询最忙的卡。iOS/Android 与浏览器不返回硬件指标。
+- `metrics?: {cpu_percent?, gpu_percent?, gpu_name?, gpu_memory_used_mb?, gpu_memory_total_mb?, disks?, disk_used_bytes?, disk_total_bytes?, storage?, memory_used_bytes?, memory_total_bytes?, scope?: "shared"|"user", sampled_at?}`。使用率 0–100；容量按整数字节（GPU 显存按 MiB）。desktop/server 注册时采样，后续复用 30 秒硬件缓存和原心跳；Linux/Windows 可用 NVIDIA GPU 每 60 秒缓存查询最忙的卡。iOS/Android 与浏览器不返回硬件指标。
+- 本人 desktop/server 的 `metrics.disks[] = {id,name,total_bytes,used_bytes,free_bytes}` 按独立本地存储空间去重，含已挂载外接盘。只读挂载和容量信息，返回不透明标识、展示名和容量，已用为总量减可用量。旧 `disk_used_bytes/disk_total_bytes` 仅表示状态目录所在分区，不与数组叠加。
+- 本人受信托管节点只上报配额快照 `metrics.storage = {quota_bytes,used_bytes,pai_bytes}`，不返回物理磁盘。其他占用为已用减派派占用，剩余为配额减已用且不小于零。两类存储未测得时省略，离线可保留上次有效值；变化由 `node.updated` 触发节点域增量同步，不进入 `host_revision`。
 - `agents[].quota?: {scope?: "shared"|"user",label?,windows?: [{name,group?,used_percent,resets_at?}],summary?,updated_at?}`。`group` 为可选模型分组名（去除首尾空白后不超过 128 字节），`name` 为窗口名，如 `7天窗口`；无分组则省略 `group`。旧快照中的 `模型分组 · 窗口名` 自动拆分。百分比表示已使用的额度，0 是有效测量值；到期窗口和未取得有效数据的 Agent 省略。实体电脑和服务器在注册后通过托管 Codex 的 `account/rateLimits/read` 后台读取 5 小时和 7 天窗口（`excludeResetCreditDetails: true`），通常缓存 5 分钟，不读本地转录；Agy 每 5 分钟执行带 5 秒超时的 `agy usage`，按模型分组上报窗口并换算官方剩余比例为已用比例。其他 Agent 暂无已验证余额来源，保持无 `quota` 字段。
 
 ### WebSocket

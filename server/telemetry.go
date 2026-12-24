@@ -53,13 +53,29 @@ func cleanMetrics(m *protocol.NodeMetrics, deviceType string) *protocol.NodeMetr
 			result.GPUMemoryUsedMB, result.GPUMemoryTotalMB = m.GPUMemoryUsedMB, m.GPUMemoryTotalMB
 		}
 	}
-	if validCapacity(m.DiskUsedBytes, m.DiskTotalBytes) {
-		result.DiskUsedBytes, result.DiskTotalBytes = m.DiskUsedBytes, m.DiskTotalBytes
+	if deviceType == "cloud" {
+		if m.Storage.Valid() {
+			result.Storage = m.Storage
+		}
+	} else {
+		if validCapacity(m.DiskUsedBytes, m.DiskTotalBytes) {
+			result.DiskUsedBytes, result.DiskTotalBytes = m.DiskUsedBytes, m.DiskTotalBytes
+		}
+		seen := make(map[string]bool)
+		for _, d := range m.Disks {
+			if len(result.Disks) == protocol.MaxDisks {
+				break
+			}
+			if !seen[d.ID] && d.Valid() {
+				result.Disks = append(result.Disks, d)
+				seen[d.ID] = true
+			}
+		}
 	}
 	if validCapacity(m.MemoryUsedBytes, m.MemoryTotalBytes) {
 		result.MemoryUsedBytes, result.MemoryTotalBytes = m.MemoryUsedBytes, m.MemoryTotalBytes
 	}
-	if result.CPUPercent == nil && result.GPUPercent == nil && result.DiskTotalBytes == nil && result.MemoryTotalBytes == nil && len(result.WorkingFolders) == 0 && result.UserHome == "" {
+	if result.CPUPercent == nil && result.GPUPercent == nil && result.DiskTotalBytes == nil && len(result.Disks) == 0 && result.Storage == nil && result.MemoryTotalBytes == nil && len(result.WorkingFolders) == 0 && result.UserHome == "" {
 		return nil
 	}
 	return result
@@ -190,6 +206,9 @@ func cleanNodeRow(row map[string]json.RawMessage) {
 	}
 	_ = json.Unmarshal(row["metrics"], &metrics)
 	delete(row, "metrics")
+	if metrics != nil && string(row["owned"]) != "true" {
+		metrics.Disks, metrics.Storage = nil, nil
+	}
 	if value := cleanMetrics(metrics, typ); value != nil {
 		if len(value.WorkingFolders) > 0 && string(row["owned"]) == "true" {
 			row["working_folders"] = mustJSON(value.WorkingFolders)

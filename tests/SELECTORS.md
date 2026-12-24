@@ -56,6 +56,8 @@ python3 -m unittest discover -s deploy
 
 ### 单测与集成：服务、引擎和设备
 
+存储遥测：设置下述隔离 PostgreSQL 16 后，运行 `go test -race -count=1 -v ./packages/protocol/telemetry ./node-runner ./server -run '^Test(DiskGroups|DiskIdentityAndBounds|HardwareSamplingAndCaching|LocalDiskTelemetry|MobileTelemetryOmitted|StorageProjection|NodeTelemetryHeartbeatAndWorkspace)$'`，检查本地多盘去重、无路径、未知与离线、托管配额隔离、热插拔经节点事件增量回读且宿主版本稳定。
+
 宿主 v1：仅在一次性回环 PostgreSQL 16 设置 `SKIFF_TEST_DATABASE_URL`，Node 24 在 PATH，使用已缓存的 Go 模块。单项可直接按名称选跑：
 
 ```bash
