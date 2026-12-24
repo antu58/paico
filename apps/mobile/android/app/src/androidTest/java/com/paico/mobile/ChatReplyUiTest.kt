@@ -1,6 +1,7 @@
 package com.paico.mobile
 
 import android.graphics.Bitmap
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.lifecycle.ViewModelProvider
@@ -261,6 +262,9 @@ class ChatReplyUiTest {
         admission = gate
         val send = tag("composer-send").assertIsEnabled()
         shot("ready")
+        val pixels = tag("composer-send-circle").captureToImage().toPixelMap()
+        val fill = pixels[pixels.width / 4, pixels.height / 2]
+        assertTrue(fill.blue - fill.red > 0.35f)
         try {
             send.performTouchInput { repeat(5) { click() } }
             waitFor { posts.isNotEmpty() }

@@ -6,7 +6,7 @@
 
 **判定**：`PASS` 实收且断言符合；`FAIL` 断言失败或选择器零命中；`BLOCKED` 缺前提；`PARTIAL` 只验部分；`SKIP` 仅经确认不适用或显式豁免，记原因和复核人。保留首次失败、原因与复测，严禁以一次重跑抹平；模拟、构建和 dry-run 不代替实测。必测项未全 PASS、缺证据或仍有未解释波动，一律 **NO-GO**。
 
-## 机长起飞前 Checklist
+## 发版准出检查
 
 页眉：提交 SHA（各发行版）｜版本、渠道、构建号｜镜像 digest、签名包 SHA-256｜环境、运行 ID｜值班与复核人｜回退点、停止阈值。每行填负责人、命令、实收/跳过数、预期与实测、脱敏证据路径、状态及补跑计划；安全和计量独立复核，发布负责人签字。
 
@@ -33,6 +33,22 @@
 
 ## 命令卡
 
+### 发版准出检查：跨端回归索引
+
+以下为 F0–F7 对应的自动断言，按[独立 UI 选测](tests/ui/README.md)运行。记录实际设备、视口与截图；手机须确认竖屏窄布局，不能以平板替代。
+
+| 责任域 | 独立入口 | 准出条件 |
+| --- | --- | --- |
+| F0 / K0 接口 | `deploy/test_contract_checks.py`、`deploy/verify_gateway_contract.py` | 运行中 Core 全部操作与 Gateway **容器内实际挂载**逐项相符，移除 `manageDeviceTool` 的反例必须失败。 |
+| F3 / K4 登录与下载 | 下方工具箱、登录矩阵 | 切前台、短断流、取消后旧回包不能重开或误关；GitHub、Codex 成功由稳定父视图仅提示一次；下载进度不重挂按钮、不切换禁用态或逐帧闪色。 |
+| F4 / K4 设备 | `HostDevices.test.tsx`、`DEVICE_CASE=phone-dark node tests/ui/devices/device-secrets.audit.cjs` | 断网与设备离线分开；无缓存单提示，同身份仅保留安全数据，重连不闪。授权待定时编辑与提交禁用，撤权或切号清场。 |
+| F4 / K5 智能体 | `desktop-installs.audit.cjs --agent-menu`、`DeviceToolsUITests/testManagedAgentMenu`、`ManageAgentsUiTest#managedCLI` | 更多菜单禁用，＋中重新启用，不重装、不退出，第三方工具独立。 |
+| F5 / K4 速度 | `HostWorkspace.audit.cjs --models`、`ModelPicker.test.tsx`、`ModelSettingsTests/testFastIcon`、`HostSetupTests/testConcreteChatModel`、`ModelPickerTest#fastIcon`、`HostFlowUiTest#concreteChatModel` | 标准 / Standard、快速 / Fast；仅支持的 `fast` 显黄闪电，标准无占位。 |
+| F6 / K5 输入 | `ChatReplyUiTest#pendingLight`、`#pendingDark`、`PaiCoUITests/testReplyDraftLight`、`testReplyDraftDark` | 主色像素与启用态一致，五击只发一次；引用即刻清稿、失败可恢复，权威确认只收起目标待答。 |
+| F6 / K6 回执 | `ChatReply.audit.cjs` 的 `race`、`receipt`、`question`，`ChatReplyTests/testRetryAndAdmission`、`TestQuotedQuestionRaceAndApprovalFence` | 重放不重复入队，旧回执不覆盖新稿，普通引用不能回答审批。 |
+| F6 / K5 MCP 服务 | `mcp-browser.audit.cjs`、`MCPServersUITests/testManagement`、`McpUiTest` | 与技能同级，专属空态仅一个新增入口，分栏、返回与账号隔离正常。 |
+| F7 / K7 工作文件夹 | `TestWorkingFolderGrantMCP`、`TestWorkingFoldersRevoke`、`TestManagedCLICodexFirstLogin`、`TestWorkerIsolationDiscard` | 真实发现、申请、原卡同意、授权落盘与心跳先于唤醒；目标设备主目录、托管探测隔离、拒绝越界和撤销后不可执行。 |
+
 ### 设备工具箱与登录
 
 智能体授权对齐可单跑 Web、Electron 的 `HostWorkspace.audit.cjs --agent-login`（构建目录见脚本顶部），用本地合成回执核对 GitHub 与 Codex 的按钮位置、仅网址交互、切回、过期、取消和成功。解析反例见 `ManagedLogin.test.ts`。原生选 `DeviceToolsUITests/testManagedLogin`、`DeviceToolsUiTest` 和 `ManagedLoginUiTest`。
@@ -44,7 +60,7 @@
 `python3 -m unittest discover -s deploy -p test_contract_checks.py` 覆盖新增操作缺漏、路径方法与授权漂移；实际容器核验见 [OPS.md](OPS.md#备份升级与回退)。
 
 ```sh
-python3 -B tests/check_preflight_index.py
+python3 -B tests/check_release_exit.py
 python3 tests/run.py api --list
 python3 tests/run.py api-read --case P-1 --dry-run
 python3 tests/run.py api --case P-8 --dry-run
@@ -93,6 +109,7 @@ Apple `PaiCoTests/PaiCoTests/testInitialSnapshotRecoveryAndSessionBoundary`：�
 ### K6 任务、画布与真实问答
 
 ```sh
+go test -race -count=1 -v ./server -run '^Test(Quoted.*|ChatIntentReceipt|ExactClientMessage)$'
 PAICO_E2E_ISOLATED=1 python3 tests/run.py e2e/workspace/verify.py
 PAICO_E2E_ISOLATED=1 python3 tests/run.py ui/tasks/verify_tasks_browser.py
 go test -race -count=1 -v ./packages/canvas ./packages/host ./server -run '^Test(Canvas.*|TaskReopenSSE|ChatStreamHTTPAuthoritativeCommitAndAccountIsolation|HostConcurrentMemoryAndWithdrawal|HostMemory.*|HostNight|HostLegacyMemory|OwnerSkillActions|MCPResourceAndActions)$'
@@ -104,6 +121,7 @@ node --test runtime/bot-runtime/host.test.mjs runtime/bot-runtime/skiff-mcp.test
 ### K7 文件、授权与工具
 
 ```sh
+go test -race -count=1 -v ./node-runner ./server -run '^Test(WorkingFolderGrantMCP|WorkingFoldersRevoke|ManagedCLICodexFirstLogin|WorkerIsolationDiscard)$'
 go test -race -count=1 -v ./server ./packages/devicesecrets ./packages/host ./packages/protocol ./node-runner -run '^Test(DeviceSecrets|LocalSecrets|HostSecretSaveMasksTurn|SecretInjectionAndBurn|SecretEncodedVariants|SecretReportAcrossWritesAndDecodedDeltas|IngressMemoryAndSecretGrants|WorkingFolderGrant.*|WorkingFoldersRevoke|HostWorkerRevoke|P2PTransferEndToEnd|ChatUploadCleanup|SessionAttachmentsPostgres|LocalFileRefsAdmissionQueueRetryAndHistory|SkillReferenceCache)$'
 go test -race -count=1 -v ./node-runner -run '^Test(ManagedCLIReleaseAssets|ManagedCLIPrivateAdapters|HostRestrictedChat|HostChatInstalled)$'
 python3 tests/run.py api --case S-4

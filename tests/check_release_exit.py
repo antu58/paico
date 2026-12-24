@@ -1,4 +1,4 @@
-"""Offline: validate documented API selections and Go test names, not test results."""
+"""Release Exit Check: validate API selections and Go test names offline, not test results."""
 from functools import lru_cache
 from pathlib import Path
 import re
@@ -57,7 +57,7 @@ def main():
                 except (ValueError, IndexError, re.error, SystemExit) as exc:
                     raise SystemExit(f"FAIL {doc}:{n}: {part} ({exc})") from None
     if not api or not go:
-        raise SystemExit("FAIL: empty preflight index")
+        raise SystemExit("FAIL: empty Release Exit Check index")
     print(f"PASS: {len(cases)} registered cases, {api} API examples, {go} Go selectors (source only)")
 
 

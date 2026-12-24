@@ -192,9 +192,10 @@ async function audit({ page, open, shot }, platform, theme) {
   state.onboarding.ready_host_node_ids=[];
   Object.assign(state.bots[0],{online:false,host_online:false,availability:"host_offline",effective_chat:null});
   await page.evaluate(()=>window.qa.update());
-  await section.getByText(t("设备离线，暂无法查看或修改本机环境变量","Device offline. You can’t view or change environment variables on this device right now.")).waitFor();
+  await page.locator(".device-notice").filter({hasText:t("这台设备已离线","This device is offline")}).waitFor();
+  assert.equal(await section.count(),0);
+  assert.deepEqual(await calls(),["GET","PUT","PUT","PUT","DELETE"]);
   assert.equal(await password.count(),0);
-  assert.equal(await section.locator("button:enabled:not(.agent-help)").count(),0);
   assert(await page.evaluate(()=>window.qa.valid));
   await photo("offline");
   console.log("PASS",platform,label);

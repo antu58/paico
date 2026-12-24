@@ -1201,6 +1201,7 @@ class HostFlowUiTest {
         compose.waitUntil(10_000) { model.hosts?.sync?.current?.bots?.get(id)?.chatModel == changed }
         assertEquals(listOf(changed), writes)
         tag("host-chat").assertContentDescriptionEquals("OpenAI · Codex · ${initial.model} · 中 · 快速")
+        shot("model-fast-zh")
         compose.runOnIdle {
             resolve(initial.copy(speed = "standard"), true)
             model.refreshHosts()

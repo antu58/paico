@@ -3948,9 +3948,17 @@ final class PaiCoUITests: XCTestCase {
         let send = app.buttons["skiff-send-message"]
         XCTAssertTrue(send.isEnabled)
         screenshot("send-ready-" + style)
-        send.tap()
+        // Sample inside the circle, left of the white arrow.
+        guard let image = CIImage(image: send.screenshot().image) else { return XCTFail("Missing send button") }
+        var rgba = [UInt8](repeating: 0, count: 4)
+        CIContext().render(image, toBitmap: &rgba, rowBytes: 4,
+                           bounds: CGRect(x: image.extent.width / 4, y: image.extent.midY, width: 1, height: 1),
+                           format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB))
+        XCTAssertGreaterThan(Int(rgba[2]) - Int(rgba[0]), 90)
+        send.tap(withNumberOfTaps: 5, numberOfTouches: 1)
         let quote = app.buttons["skiff-quote-place"]
         XCTAssertTrue(quote.waitForExistence(timeout: 6))
+        XCTAssertEqual(app.buttons.matching(identifier: "skiff-quote-place").count, 1)
         XCTAssertTrue(next.label.contains("1"))
         XCTAssertTrue(draft.waitForNonExistence(timeout: 5))
         XCTAssertFalse(send.isEnabled)

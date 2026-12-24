@@ -258,6 +258,11 @@ extension HostSetupTests {
             _ = try await HostExample.install(page, on: hosts)
             XCTAssertEqual(hosts.modelContext("desk", target)?.initial, model)
             XCTAssertNil(hosts.revalidated(context))
+            row["effective_chat_model"] = effective.merging(["speed":"fast"]) { _, new in new }
+            page["bots"] = [row]
+            app.workspace = try await HostExample.install(page, on: hosts)
+            XCTAssertEqual(hosts.modelContext("desk", target)?.initial?.speed, "fast")
+            try await render(false, "fast")
             row["effective_chat_model"] = effective.merging(["speed":"standard"]) { _, new in new }
             page["bots"] = [row]
             app.workspace = try await HostExample.install(page, on: hosts)

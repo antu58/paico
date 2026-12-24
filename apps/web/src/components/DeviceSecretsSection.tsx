@@ -41,7 +41,8 @@ function Secrets({node,lang,initial,client,live,offline}:Props & {initial:View; 
   const {show} = useToast();
   const rows = Array.isArray(view) ? view : undefined;
   const enabled = live && !!rows && !busy;
-  const disabled = busy || (!live && !api.hosts?.live);
+  // A progress refresh blocks new actions without flashing the idle toolbar.
+  const disabled = busy || (!live && (!!action || !api.hosts?.live));
 
   function close() {
     setAction(undefined);
@@ -120,8 +121,9 @@ function Secrets({node,lang,initial,client,live,offline}:Props & {initial:View; 
     }
   }
 
-  if (!live && (view==="loading" || rows && (offline || !rows.length && api.hosts?.deviceIssue))) return null;
-  return <section className="section device-secrets">
+  if (!live && (view==="loading" || rows && offline)) return null;
+  return <section className="section device-secrets" inert={!live && !!rows && !action}
+    hidden={rows?.length===0 && !!api.hosts?.deviceIssue}>
     <div className="section-heading">
       <h3>{t("环境变量","Environment Variables")}</h3>
       <DeviceSectionHelp lang={lang} label={t("环境变量使用说明","About environment variables")}

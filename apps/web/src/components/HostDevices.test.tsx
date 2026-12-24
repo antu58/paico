@@ -457,6 +457,7 @@ it("keeps device secrets stable over lease gaps and retires the editor on actual
   const input=editorValue();
   await enter(input,"invalid-"+crypto.randomUUID());
   act(()=>sync.event({type:"node.updated",resource_id:desk.node_id}));
+  expect(button("Update")!.disabled).toBe(true);
   expect(editorValue()===input && input.disabled).toBe(true);
   expect(button("Confirm update")!.disabled).toBe(true);
   publish({...snapshot,nodes:[{...desk,owned:false}]});
