@@ -8079,6 +8079,80 @@ final class PaiCoTests: XCTestCase {
     }
 
 
+    @MainActor func testInitialSnapshotRecoveryAndSessionBoundary() async throws {
+        for failure in ["/api/me", "/api/v1/nodes/register-device", "/api/v1/workspace", "switch"] {
+            let storage = SkiffStorage(mode: .isolatedFresh)
+            let store = MemoryStore()
+            store.session = .init(token: "fixture", email: "fixture@example.test", expiresAt: .distantFuture, origin: Gateway.local)
+            let app = AppState(preferences: Preferences(defaults: storage.defaults), gateway: try Gateway(Gateway.local),
+                               store: store, transport: MockProtocol.session(), notificationTransport: HostStream.session(), storage: storage)
+            defer { app.resetWorkspace(); MockProtocol.respond = nil }
+            let lock = NSLock()
+            var offline = true, reads = 0, show = true
+            MockProtocol.respond = { request in
+                lock.lock(); defer { lock.unlock() }
+                let path = request.url!.path
+                if offline && path == (failure == "switch" ? "/api/me" : failure) { return (503, Data()) }
+                switch path {
+                case "/api/me": return (200, MockProtocol.json(["subject":"fixture","user_id":"owner"]))
+                case "/api/v1/nodes/register-device": return (200, Data())
+                case "/api/v1/transfers": return (200, MockProtocol.json([]))
+                case "/api/v1/workspace/streams": return (200, MockProtocol.json(["streams":[]]))
+                case "/api/v1/workspace", "/api/v1/workspace/delta":
+                    reads += 1
+                    var page = HostExample.first
+                    page["show_onboarding_guide"] = show
+                    return (200, MockProtocol.json(page))
+                default: XCTFail(path); return (404, Data())
+                }
+            }
+            await app.restore()
+            XCTAssertEqual(app.authScreenState, .signedIn)
+            XCTAssertNil(app.workspace.account)
+            XCTAssertNil(app.newRecord)
+            if failure == "switch" {
+                let retry = try XCTUnwrap(app.authRefreshTask)
+                app.resetWorkspace()
+                XCTAssertTrue(retry.isCancelled)
+                XCTAssertNil(app.authRefreshTask)
+                app.session = .init(token: "other", email: "other@example.test", expiresAt: .distantFuture, origin: Gateway.local)
+                await retry.value
+                XCTAssertNil(app.workspace.account)
+                XCTAssertEqual(lock.withLock { reads }, 0)
+                continue
+            }
+            lock.withLock { offline = false }
+            if failure == "/api/me" {
+                app.busy = true
+                try await Task.sleep(for: .milliseconds(1200))
+                XCTAssertNil(app.workspace.account)
+                app.busy = false
+            }
+            if failure == "/api/v1/nodes/register-device" {
+                await app.networkAvailabilityChanged(false)
+                await app.networkAvailabilityChanged(true)
+            }
+            for _ in 0..<160 where app.workspace.account == nil || !app.notificationReady || app.syncTask != nil {
+                try await Task.sleep(for: .milliseconds(25))
+            }
+            XCTAssertEqual(app.workspace.account?.user_id, "owner", failure)
+            XCTAssertEqual(app.hosts?.guide, .visible)
+            let before = lock.withLock { reads }
+            if failure == "/api/v1/workspace" {
+                try await Task.sleep(for: .milliseconds(2200))
+                XCTAssertEqual(lock.withLock { reads }, before)
+            }
+            lock.withLock { show = false }
+            HostStream.send("id: 7\nevent: profile.updated\ndata: {\"event_id\":\"7\",\"type\":\"profile.updated\",\"user_id\":\"owner\",\"resource_type\":\"profile\",\"resource_id\":\"owner\",\"occurred_at\":\"2026-12-22T03:00:00Z\",\"payload\":{}}\n\n")
+            for _ in 0..<80 where app.hosts?.guide != .closed || app.syncTask != nil {
+                try await Task.sleep(for: .milliseconds(25))
+            }
+            XCTAssertEqual(app.hosts?.guide, .closed)
+            XCTAssertEqual(lock.withLock { reads }, before + 1)
+            XCTAssertNil(app.syncTask)
+        }
+    }
+
     @MainActor func testForegroundAndNetworkRecoveryRestartStreamAndSnapshotWithinOneSecond() async throws {
         let storage = SkiffStorage(mode: .isolatedFresh)
         let preferences = Preferences(defaults: storage.defaults)

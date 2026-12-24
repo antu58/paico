@@ -74,6 +74,8 @@ npm --prefix apps/web test -- src/components/HostDevices.test.tsx src/components
 
 `PAICO_TEST_PI` 指向专用 Pi 可执行文件。回环双供应商不能证明真账号切换；另按 F4 实开两节点，F5 低额实测需费用授权。
 
+Apple `PaiCoTests/PaiCoTests/testInitialSnapshotRecoveryAndSessionBoundary`：冷启身份、登记或快照短断后仍显示工作台，自动补拉、接续 SSE，换号取消。
+
 用 HostWorkspace.audit.cjs、Apple HostSetupTests / HostWorkspaceTests / DeviceToolsTests、Android HostClientTest / HostSyncTest / HostFlowUiTest 核对同 ID 重试、删除失败立即重试、删空工作台、同设备 GitHub 会话恢复和记忆时间缺失、空值及更新。隔离宿主检查初始化写明文 SOUL.md、空 MEMORY.md、无新 SQLite，离线删除重连清理。
 
 ### K5 原生与实机

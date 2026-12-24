@@ -37,7 +37,6 @@ extension AppState {
         explicitLogin = false
         // Mock REST transports are not actual WebSocket servers.
         if !deviceRemoved, sceneActive, transport == nil { transfers.startConnection(userID: account.user_id, name: name) }
-        startAuthRefresh()
     }
     func startAuthRefresh() {
         guard sceneActive, authRefreshTask == nil, !preview, let identity = session else { return }
@@ -46,12 +45,15 @@ extension AppState {
             while !Task.isCancelled {
                 do {
                     let value = try await service.validSession()
-                    if let self, self.workspace.account == nil, self.sceneActive, !self.busy {
+                    // SSE cannot drive a delta until the first reload installs an account and cursor.
+                    for delay in [1, 2, 4, 8, 15] {
+                        guard self?.workspace.account == nil else { break }
+                        try await Task.sleep(for: .seconds(delay))
+                        guard let self else { return }
+                        if self.busy { for await busy in self.$busy.values where !busy { break } }
+                        guard !Task.isCancelled, self.sceneActive, self.session == identity else { return }
+                        guard self.workspace.account == nil else { break }
                         await self.refresh(automatic: true)
-                        if self.workspace.account == nil {
-                            try await Task.sleep(for: .seconds(15))
-                            continue
-                        }
                     }
                     let delay = max(value.refreshToken == nil ? 1 : 5, value.expiresAt.timeIntervalSinceNow - (value.refreshToken == nil ? 0 : 120))
                     try await Task.sleep(for: .seconds(delay))
