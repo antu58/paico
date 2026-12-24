@@ -2667,6 +2667,7 @@ private struct MessageTimestamp: ViewModifier {
         return Button(action: perform) {
             icon.stroke(style: StrokeStyle(lineWidth: 1.2, lineCap: .round, lineJoin: .round))
                 .frame(width: 14, height: 14)
+                .scaleEffect(name == "copy" ? 0.72 : 0.82)
                 .foregroundStyle(hovering ? SkiffTheme.ink : SkiffTheme.weak)
                 .frame(width: 24, height: 24)
                 .background(hovering ? SkiffTheme.adaptive(dark: 0xFFFFFF, light: 0x0F172A, darkAlpha: 0.08, lightAlpha: 0.06) : .clear,

@@ -1066,7 +1066,8 @@ private fun MessageAction(tag: String, label: String, icon: Int, inset: Dp, acti
     TooltipBox(positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
         tooltip = { PlainTooltip { Text(label) } }, state = rememberTooltipState()) {
         IconButton(action, Modifier.size(48.dp).testTag(tag)) {
-            Icon(painterResource(icon), label, Modifier.offset(x = inset, y = 1.dp), tint = linear.weak)
+            val size = if (icon == R.drawable.ic_copy) 10.5.dp else 12.dp
+            Icon(painterResource(icon), label, Modifier.size(size).offset(x = inset), tint = linear.weak)
         }
     }
 }

@@ -3,6 +3,7 @@
  * VITE_MODE=remote VITE_API_BASE=/ npm run build && npm --prefix ../desktop run build
  * node src/components/ChatReply.audit.cjs chrome light 390 zh question
  * node src/components/ChatReply.audit.cjs electron dark 1152 en retry
+ * 用 mine / pai 核对双方时间行的图形高度、垂直居中和焦点 / 悬停反馈。
  * 末项从下方 actions 选一项。真实客户端 + 本地合成 HTTP 与 SSE，不能证明服务端落库。
  * 核对所选动作 pass 1、跳过 0，按输出目录检查按钮、引文、状态及浮层边界。
  */
@@ -119,6 +120,13 @@ async function verify(page,shot) {
     assert.equal(await copy.getAttribute("aria-label"),t("复制","Copy"));
     const l=await copy.boundingBox(),r=await reply.boundingBox();
     assert.ok(l.x+l.width<=r.x+0.5 && Math.abs(l.y-r.y)<1,"Copy must precede reply");
+    const heights=await msg(source.id).locator(".message-time svg").evaluateAll(icons=>icons.map(icon=>{
+      const box=icon.getBBox(), scale=icon.getScreenCTM().d;
+      return (box.height+parseFloat(getComputedStyle(icon).strokeWidth))*scale;
+    }));
+    const time=await msg(source.id).locator(".message-time time").boundingBox();
+    assert.ok(heights.length===2 && heights.every(h=>h>=8 && h<=10.5), "Keep ink close to the 11px clock digits");
+    assert.ok([l,r].every(b=>Math.abs(b.y+b.height/2-time.y-time.height/2)<1));
     if (!desktop && width<768) assert.ok([l.width,l.height,r.width,r.height].every(v=>v>=44));
     if (action==="mine") {
       await copy.press("Tab");
@@ -364,7 +372,11 @@ test([platform,theme,size,lang,action].join("/"),{timeout:45000},async t=>{
     await signIn(page,"one");
     await page.reload();
     await page.locator('[data-auth-state="signed-in"]').waitFor();
-    if(width<768 && !await page.locator("#message-mine").count()) await page.locator('.sidebar-session-row[title="Gallery"]').click();
+    if(width<768) {
+      const session=page.locator('.sidebar-session-row[title="Gallery"]');
+      await page.locator("#message-mine").or(session).first().waitFor();
+      if(await session.isVisible()) await session.click();
+    }
     await page.locator("#message-mine").waitFor();
     assert.deepEqual(await page.evaluate(()=>[innerWidth,document.documentElement.dataset.theme,localStorage.getItem("skiff.language")]),[width,theme,lang]);
     if(desktop) await page.locator(".toast-close").first().click({timeout:700}).catch(()=>{});

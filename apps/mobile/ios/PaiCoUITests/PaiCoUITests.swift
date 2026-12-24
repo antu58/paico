@@ -3806,7 +3806,7 @@ final class PaiCoUITests: XCTestCase {
         app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-replies", "--preview-" + style,
                                dark ? "--preview-en" : "--preview-zh"]
         app.launch()
-        let session = app.buttons["skiff-sidebar-session-replies"]
+        let session = app.buttons[UIDevice.current.userInterfaceIdiom == .pad ? "skiff-tablet-tab-replies" : "skiff-sidebar-session-replies"]
         XCTAssertTrue(session.waitForExistence(timeout: 15))
         session.tap()
         let next = app.buttons["skiff-reply-next"]
@@ -3884,6 +3884,7 @@ final class PaiCoUITests: XCTestCase {
                                    "--preview-" + lang, "--preview-" + theme, "-AppleLanguages", zh ? "(zh-Hans)" : "(en)", "-AppleLocale", zh ? "zh_CN" : "en_US"]
             app.launch()
             let session = app.buttons["skiff-sidebar-session-preview-active-workers"]
+            if device == "iPad" && !session.exists { app.buttons["skiff-toggle-sidebar"].tap() }
             XCTAssertTrue(session.waitForExistence(timeout: 15))
             XCTAssertEqual(session.label, zh ? "任务进度" : "Task progress")
             let ordinary = app.buttons["skiff-sidebar-session-timestamp-long"]
