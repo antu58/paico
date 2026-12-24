@@ -5314,7 +5314,7 @@ describe("unused chat drafts",()=>{
    await render();
    await click(member("Designer"));
    const hosts=api.hosts!, current=hosts.confirmed!;
-   const publish=(setup_status?:"failed"|"initializing")=>act(()=>hosts.begin().publish({...current,
+   const publish=(setup_status?:"failed"|"initializing")=>act(()=>hosts.begin().publish({...current,onboarding:{...current.onboarding},
      bots:[...current.bots,{...current.bots[0],id:pai.bot_id,setup_status}]}));
    const progress=()=>{
      expect(host.querySelector(".pai-setup [role=status]")).toBeTruthy();

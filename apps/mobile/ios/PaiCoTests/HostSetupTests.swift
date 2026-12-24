@@ -670,8 +670,11 @@ extension HostSetupTests {
             try await Task.sleep(for: .milliseconds(350))
             hosts.disconnect()
             try await Task.sleep(for: .milliseconds(350))
-            XCTAssertNil(app.memberDeletionRequest)
-            XCTAssertNil(hosts.setupFailure(id))
+            XCTAssertEqual(app.memberDeletionRequest?.id, id)
+            XCTAssertNotNil(hosts.setupFailure(id))
+            await app.retryPai(id)
+            XCTAssertNil(hosts.submission)
+            app.memberDeletionRequest = nil
             _ = hosts.receive(.ready, from: HostExample.account)
             try await install("failed")
             await app.retryPai(id)

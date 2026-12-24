@@ -6,7 +6,7 @@ import {ellaAvatarId,unusedAvatar} from "../api/avatars";
 import {PaiRejected,configuredForPai,readyForCreation,validName,type HostNode} from "../api/hostCommands";
 import type {Bot} from "../api/models";
 import type {Lang} from "../preferences";
-import {useHostBaseline,useHostDevices} from "./HostDevices";
+import {useHostBaseline,useHostDevices,useHostValue} from "./HostDevices";
 import {deviceName,type RefreshHost} from "./HostRoute";
 import {NewPaiAvatar} from "./PaiAvatarDialog";
 import {Modal} from "./overlays";
@@ -126,13 +126,9 @@ export function PaiSetup({lang,bot,refresh,remove,onFailure}:{
   const {busy,failed,run}=useRequest();
   const [slow,setSlow]=useState(false);
   const current=live?.bots.find(b=>b.id===bot.bot_id && b.host_node_id===bot.host_node_id);
-  const [unconfirmed,setUnconfirmed]=useState(false);
-  const checking=!current || unconfirmed;
-  useEffect(()=>{
-    if(unconfirmed)return api.hosts?.observe(()=>{
-      if(api.hosts?.confirmed?.bots.some(b=>b.id===bot.bot_id))setUnconfirmed(false);
-    });
-  },[unconfirmed,bot.bot_id]);
+  const [unconfirmed,setUnconfirmed]=useState<number>();
+  const projection=useHostValue(()=>unconfirmed===undefined ? undefined : api.hosts?.projection);
+  const checking=!current || unconfirmed!==undefined && unconfirmed===projection;
   const configuring=busy || checking || bot.setup_status!=="failed" || current.setup_status!=="failed";
   useLayoutEffect(()=>{
     if(configuring)return;
@@ -161,7 +157,7 @@ export function PaiSetup({lang,bot,refresh,remove,onFailure}:{
         <button className="secondary" disabled={!ready || !!bot.deleting_at} onClick={()=>api.hosts?.confirmed?.bots.includes(current) && void run(async signal=>{
           // A lost retry response can still mean setup has started.
           try {await api.hostCommands!.retrySetup(bot.bot_id,signal);}
-          finally {if(!signal.aborted)await refresh().catch(()=>setUnconfirmed(true));}
+          finally {if(!signal.aborted)await refresh().catch(()=>setUnconfirmed(api.hosts?.projection));}
         })}>{zh?"重试初始化":"Retry setup"}</button>
         <button className="text-button" disabled={!!bot.deleting_at} onClick={remove}>{zh?"删除派派":"Delete Pai"}</button>
       </>}

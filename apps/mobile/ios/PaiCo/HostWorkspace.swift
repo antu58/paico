@@ -417,7 +417,8 @@ struct HostPage: Decodable {
     }
 
     func setupFailure(_ id: String) -> HostPai? {
-        guard submission == nil, let pai = deviceDisplay?.bots[id], pai.setup_status == "failed" else { return nil }
+        guard submission == nil, let pai = (pendingPai == id ? current : deviceDisplay)?.bots[id],
+              pai.setup_status == "failed" else { return nil }
         return pai
     }
 

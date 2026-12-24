@@ -11715,9 +11715,12 @@ final class MemorySaveHintTests: XCTestCase {
                 ]))
             case "/api/v1/workspace/delta":
                 return (200, MockProtocol.json(["host_schema_version": 1, "cursor": "1"]))
+            case "/api/v1/workspace/streams": return (200, MockProtocol.json(["streams": []]))
             case "/notifications/stream":
                 let n = lock.withLock { streamCalls += 1; return streamCalls }
-                if n == 1 { return (200, Data((ready + saveFrame).utf8)) }
+                // Exercise a warm reconnect, not the initial account cache replacement.
+                if n == 1 { return (200, Data(ready.utf8)) }
+                if n == 2 { return (200, Data((ready + saveFrame).utf8)) }
                 return (503, Data())
             default:
                 XCTFail("Unexpected path: " + path); return (500, Data())

@@ -228,7 +228,7 @@ struct DeviceSecretsContent: View {
                 }
                 ForEach(rows, id: \.name) { row in
                     if row.name != rows.first?.name { SkiffHairlineDivider() }
-                    Button { model.edit = .init(row: row) } label: {
+                    Button { if model.enabled { model.edit = .init(row: row) } } label: {
                         HStack {
                             VStack(alignment: .leading, spacing: 5) {
                                 Text(verbatim: row.name).font(.system(.subheadline, design: .monospaced).weight(.medium))

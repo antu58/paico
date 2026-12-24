@@ -93,7 +93,7 @@ extension AppState {
     }
 
     func retryPai(_ id: String) async {
-        guard let hosts, let pai = hosts.setupFailure(id),
+        guard let hosts, let pai = hosts.setupFailure(id), hosts.current?.bots[id] == pai,
               hosts.current?.nodes[pai.host_node_id]?.canHostPai == true else { return }
         do { try await submitPai(target: pai.host_node_id, retry: id, fields: [:]) }
         catch is CancellationError {}

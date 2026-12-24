@@ -23,7 +23,7 @@ const toolbox=agentLogin || process.argv.includes("--toolbox");
 const resume=process.argv.includes("--resume");
 const storage=process.argv.includes("--storage");
 const notice=process.argv.includes("--notice");
-let noticeTarget, heldRead;
+let noticeTarget, heldRead, space;
 const guideOnly=process.argv.includes("--guide");
 const actions=[];
 function switchTo(key,guide=false){
@@ -79,7 +79,8 @@ const server=http.createServer(async(req,res)=>{
     return send({node_id:node.node_id,tools:node.tools,...(connected?{tool:"github",status:"completed",session_id:action}:{})});
   }
   if(toolbox && path.endsWith("/session-ticket"))return send({ticket:"fixture"});
-  if((toolbox || storage || resume) && path.endsWith("/secrets"))return send({node_id:"desk-1",online:true,secrets:[]});
+  if(resume && space && path==="/api/v1/pc")return send(space);
+  if((toolbox || storage || resume) && path.endsWith("/secrets"))return send({node_id:path.split("/").at(-2),online:true,secrets:[]});
   if(path==="/api/me")return send(account);
   if(/^\/api\/v1\/(?:pc\/)?workspace(?:\/delta)?$/.test(path)){
     if(holdSnapshot)await holdSnapshot;
@@ -758,11 +759,12 @@ async function audit(origin,electron) {
         for(const selector of selectors)await visible(selector);
         await page.waitForTimeout(450);
         await page.evaluate(selectors=>{
-          const nodes=selectors.map(s=>document.querySelector(s));
+          const nodes=selectors.flatMap(s=>Array.from(document.querySelectorAll(s)));
+          const values=nodes.map(el=>el.matches(".app-shell,.node-detail-main,dialog") ? null : el.textContent);
           const controls=[...document.querySelectorAll(".app-shell button,dialog button")];
           const style=b=>[b.disabled,getComputedStyle(b).opacity].join(":");
           const initial=controls.map(style);
-          const counts={removed:0,disabled:0,opacity:0,notice:0,frames:0};
+          const counts={removed:0,changed:0,disabled:0,opacity:0,notice:0,frames:0};
           const observer=new MutationObserver(records=>{
             for(const r of records){
               if(r.attributeName==="disabled")counts.disabled++;
@@ -776,6 +778,7 @@ async function audit(origin,electron) {
           const frame=()=>{
             counts.frames++;
             if(nodes.some(el=>!el.isConnected||!el.getClientRects().length))counts.removed++;
+            if(nodes.some((el,i)=>values[i]!==null && el.textContent!==values[i]))counts.changed++;
             if(controls.some((el,i)=>!el.isConnected||style(el)!==initial[i]))counts.opacity++;
             if(/确认中…|正在载入|正在重连|Loading…|Checking…|Reconnecting…|Retry now/.test(document.body.innerText))counts.notice++;
             id=requestAnimationFrame(frame);
@@ -788,7 +791,10 @@ async function audit(origin,electron) {
           holdSnapshot=new Promise(done=>{release=done;});
           const started=page.waitForRequest(r=>r.url().includes("/workspace/delta"));
           const connected=page.waitForRequest(r=>r.url().includes("/notifications/stream"));
-          const updated=page.waitForResponse(r=>r.url().includes("/workspace/delta"));
+          failSnapshot=i===3;
+          const failed=failSnapshot && page.waitForResponse(r=>r.url().includes("/workspace/delta") && r.status()===503);
+          const updated=page.waitForResponse(r=>r.url().includes("/workspace/delta") && r.ok());
+          const quota=label.endsWith("-space") && page.waitForResponse(r=>r.url().endsWith("/api/v1/pc"));
           online=false;
           try {
             if(i%3===2)for(const stream of streams)stream.end();
@@ -810,13 +816,15 @@ async function audit(origin,electron) {
             online=true;
             for(const stream of streams)stream.write("event: ready\ndata: "+JSON.stringify(sse.events[0].data)+"\n\n");
           } finally {release();holdSnapshot=undefined;online=true;}
+          if(failed){await failed;failSnapshot=false;}
           await updated;
+          if(quota)await quota;
           await page.waitForTimeout(340);
         }
         const result=await page.evaluate(()=>window.finishResume());
         console.log(label,result);
         assert(result.frames>10);
-        assert.deepEqual(result,{removed:0,disabled:0,opacity:0,notice:0,frames:result.frames});
+        assert.deepEqual(result,{removed:0,changed:0,disabled:0,opacity:0,notice:0,frames:result.frames});
       };
       for(const en of [false,true]){
         const width=en?(electron?940:390):1280;
@@ -830,6 +838,8 @@ async function audit(origin,electron) {
         desk.tools=[{id:"github",name:"GitHub",manageable:true,installed:true,logged_in:true,status:"logged_in",account_label:"demo"}];
         desk.model_catalog=[];
         desk.agents[0].quota={windows:[{name:"5h",used_percent:32}]};
+        desk.agent_probes=[{engine:"codex",managed:true,found:true,runnable:true,available:true,status:"ready"}];
+        if(electron)await page.addInitScript(rows=>{window.catalog=rows;},desk.agent_probes);
         state.sessions[0].messages=[{id:"2".repeat(32),role:"assistant",content:en?"Ready to review":"请查阅本周笔记",created_at:new Date().toISOString()}];
         await go(en);
         const draft=page.locator(".chat-area textarea").last();
@@ -843,13 +853,40 @@ async function audit(origin,electron) {
         await visible(".device-secrets");
         await visible(".agent-quota-line");
         await page.locator(".device-models .model-row").first().click();
-        await stress(label+"-device",[".app-shell",".node-detail-main",".device-runtime",".storage-bar",".agent-quota-line",".device-tool",".device-secrets","dialog[open]",...(width>=768&&managed?[".cloud-banner"]:[])]);
+        await stress(label+"-device",[".app-shell",".node-detail-main",".device-runtime",".storage-bar",".agent-quota-line",".device-tool",".device-secrets","dialog[open]",...(width>=768?[".device-node-card"]:[]),...(width>=768&&managed?[".cloud-banner"]:[])]);
         await page.keyboard.press("Escape");
         desk.metrics.cpu_percent=73;
         await afterSync(()=>emit("node.updated"));
         await page.locator(".device-runtime").getByText("CPU 73%").waitFor();
         assert.equal(await page.locator(".device-disks .storage-bar").count(),2);
         await shot(label+"-changed");
+        if(managed){
+          switchTo("complete");
+          const node_id="pc-cloud";
+          state.nodes.push({...v.managed.body.nodes[0],node_id,name:"Space",owned:true,managed_models:true,
+            is_cloud_pc:true,model_catalog:[],tools:desk.tools});
+          state.onboarding.configured_host_node_ids.push(node_id);
+          state.onboarding.ready_host_node_ids.push(node_id);
+          Object.assign(state.onboarding.extensions,{node_detail:true,"node.list.banner":true});
+          space={node_id,enabled:true,owner:account.user_id,plan_tier:"tier_20",model_catalog:[],
+            storage_quota_bytes:5*gib,storage_used_bytes:gib,storage_pai_bytes:gib/2,extensions:state.onboarding.extensions};
+          await go(en);
+          await button(en?"Devices":"设备").click();
+          await page.locator(".device-node-card").filter({hasText:en?"PaiCo Space":"派派空间"}).first().click();
+          const add=page.locator(".device-secrets .node-add-agent");
+          await add.waitFor();
+          assert.equal(await add.innerText(),en?"Add":"添加");
+          await stress(label+"-space",[".storage-meter",".storage-bar",".storage-legend",".device-models .model-row",
+            ".device-secrets .node-add-agent",".device-secrets .agent-help"]);
+          await add.click();
+          await visible(".device-secret-dialog");
+          await shot(label+"-space-add");
+          await page.keyboard.press("Escape");
+          space.storage_pai_bytes=gib/4;
+          await afterSync(()=>emit("profile.updated"));
+          await page.locator(".storage-legend").getByText(/256 MiB/).waitFor();
+          await shot(label+"-space-changed");
+        }
       }
       return;
     }

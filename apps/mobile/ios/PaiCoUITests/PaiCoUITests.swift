@@ -5915,7 +5915,8 @@ final class DeviceSecretsUITests: XCTestCase {
                                    "-AppleLanguages", zh ? "(zh-Hans)" : "(en)", "-AppleLocale", zh ? "zh_CN" : "en_US"]
             app.launch()
             XCTAssertTrue(app.descendants(matching: .any)["skiff-auth-state-signed-in-isolated"].waitForExistence(timeout: 15))
-            app.buttons[phone ? "skiff-phone-tab-nodes" : "skiff-rail-nodes"].firstMatch.tap()
+            if phone { app.tabBars.buttons[zh ? "设备" : "Devices"].firstMatch.tap() }
+            else { app.buttons["skiff-rail-nodes"].firstMatch.tap() }
             app.buttons["skiff-node-row-preview-mac"].firstMatch.tap()
             let addButton = app.buttons["node-secret-add"]
             let row = app.buttons["node-secret-row"].firstMatch
