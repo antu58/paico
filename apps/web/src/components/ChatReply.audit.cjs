@@ -3,7 +3,7 @@
  * VITE_MODE=remote VITE_API_BASE=/ npm run build && npm --prefix ../desktop run build
  * node src/components/ChatReply.audit.cjs chrome light 390 zh question
  * node src/components/ChatReply.audit.cjs electron dark 1152 en retry
- * 用 mine / pai 核对双方时间行的图形高度、垂直居中和焦点 / 悬停反馈。
+ * 用 mine / pai 核对双方的复制、回复、时间顺序与对齐，用 legacy 核对不可回复的旧消息。
  * 末项从下方 actions 选一项。真实客户端 + 本地合成 HTTP 与 SSE，不能证明服务端落库。
  * 核对所选动作 pass 1、跳过 0，按输出目录检查按钮、引文、状态及浮层边界。
  */
@@ -125,6 +125,12 @@ async function verify(page,shot) {
       return (box.height+parseFloat(getComputedStyle(icon).strokeWidth))*scale;
     }));
     const time=await msg(source.id).locator(".message-time time").boundingBox();
+    assert.ok(r.x+r.width<=time.x+0.5, "Time must follow reply outside the hit area");
+    const edge=await msg(source.id).locator(source.role==="user"?".user-bubble":".message-content").boundingBox();
+    const [copyIcon,replyIcon]=await Promise.all([copy.locator("svg").boundingBox(),reply.locator("svg").boundingBox()]);
+    assert.ok(Math.abs(source.role==="user"?edge.x+edge.width-time.x-time.width:copyIcon.x+copyIcon.width/2-edge.x-12)<1);
+    const distance=replyIcon.x+replyIcon.width/2-copyIcon.x-copyIcon.width/2;
+    assert.ok(distance>=27 && distance<=31);
     assert.ok(heights.length===2 && heights.every(h=>h>=8 && h<=10.5), "Keep ink close to the 11px clock digits");
     assert.ok([l,r].every(b=>Math.abs(b.y+b.height/2-time.y-time.height/2)<1));
     if (!desktop && width<768) assert.ok([l.width,l.height,r.width,r.height].every(v=>v>=44));
@@ -146,6 +152,11 @@ async function verify(page,shot) {
   if (action==="legacy") {
     assert.equal(await loc(".worker-decision-card").count(),2);
     assert.equal(await loc(".message-reply,.reply-bookmark,.reply-status").count(),0);
+    for (const id of ["mine","pai"]) {
+      const copy=await msg(id).locator(".message-copy").boundingBox();
+      const time=await msg(id).locator(".message-time time").boundingBox();
+      assert.ok(time.x>=copy.x+copy.width && time.x-copy.x-copy.width<=6);
+    }
     await shot("legacy");
     return;
   }

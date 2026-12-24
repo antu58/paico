@@ -134,7 +134,7 @@ function MessageTimestamp({value, lang, text, sending, reply}: {value?: string; 
   const pending = sending ? (lang === "zh" ? "发送中" : "Sending") : undefined;
   return <div className="message-time">
     {text && <button type="button" className="message-copy" aria-label={label} onClick={() => copy(text)}>
-      <Copy size={10} strokeWidth={2.3} aria-hidden/>
+      <Copy size={11} aria-hidden/>
     </button>}
     {reply && <button type="button" className="message-reply" aria-label={lang==="zh"?"回复":"Reply"} onClick={reply}>
       <Reply size={16} strokeWidth={1.7} viewBox="0 0.5 24 24" aria-hidden/>

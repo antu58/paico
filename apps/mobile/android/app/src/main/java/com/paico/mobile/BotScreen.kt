@@ -1040,24 +1040,24 @@ private fun MessageTimestamp(model: AppModel, id: String, value: String, copyTex
     val time = remember(value, day, english, compact) { messageTime(value, day.zone, day.toLocalDate(), english, compact) }
     val canReply = message?.replyTarget != null
     if (time == null && copyText == null && !canReply) return
-    // The glyphs move inward, while the two buttons retain separate 48 dp targets.
-    val inset = if (canReply && copyText != null) 8.dp else 0.dp
-    val edge = if (inset != 0.dp) 24.dp else if (canReply || copyText != null) 17.dp else 0.dp
-    Row(modifier.testTag("message-time-$id").offset(x = if (user) edge else -edge),
+    // Keep the time outside both 48 dp targets. Only the icons move closer.
+    val paired = canReply && copyText != null
+    val leading = when {
+        user -> 0.dp
+        paired -> 32.dp
+        canReply || copyText != null -> 17.dp
+        else -> 0.dp
+    }
+    Row(modifier.testTag("message-time-$id").offset(x = -leading),
         verticalAlignment = Alignment.CenterVertically) {
-        @Composable fun stamp() {
-            if (time != null) Text(time, Modifier.weight(1f, fill = false).offset(x = if (user) inset else -inset),
-                color = linear.weak, maxLines = 1,
-                style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp, lineHeight = 14.sp, fontFeatureSettings = "tnum"))
-        }
-        if (user) stamp()
-        if (copyText != null) MessageAction("message-copy-$id", model.t("复制", "Copy"), R.drawable.ic_copy, inset) {
+        if (copyText != null) MessageAction("message-copy-$id", model.t("复制", "Copy"), R.drawable.ic_copy, if (paired) 15.dp else 0.dp) {
             model.copyText(copyText)
         }
-        if (canReply) MessageAction("message-reply-$id", model.t("回复", "Reply"), R.drawable.ic_message_reply, -inset) {
+        if (canReply) MessageAction("message-reply-$id", model.t("回复", "Reply"), R.drawable.ic_message_reply, if (paired) (-3).dp else 0.dp) {
             model.setReply(model.selection.conversation, message)
         }
-        if (!user) stamp()
+        if (time != null) Text(time, Modifier.weight(1f, fill = false), color = linear.weak, maxLines = 1,
+            style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp, lineHeight = 14.sp, fontFeatureSettings = "tnum"))
     }
 }
 

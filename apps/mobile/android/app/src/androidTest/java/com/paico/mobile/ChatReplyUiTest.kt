@@ -147,6 +147,9 @@ class ChatReplyUiTest {
             val reply = compose.onNodeWithTag("message-reply-$id").assertTouchTarget()
                 .assertContentDescriptionEquals(if (dark) "Reply" else "回复")
             assertTrue(copy.fetchSemanticsNode().touchBoundsInRoot.right <= reply.fetchSemanticsNode().touchBoundsInRoot.left)
+            val stamp = tag("message-time-$id").onChildren().filterToOne(hasText("", substring = true)).fetchSemanticsNode().boundsInRoot
+            assertTrue(reply.fetchSemanticsNode().touchBoundsInRoot.right <= stamp.left + 1)
+            if (id == "u") assertEquals(tag("message-u").fetchSemanticsNode().boundsInRoot.right, stamp.right, 1f)
             reply.performTouchInput { click() }
             tag("quote-$id").assertIsDisplayed()
             if (id == "u") click("cancel-reply")

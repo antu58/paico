@@ -1188,7 +1188,7 @@ code {
 .message-time {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 5px;
   width: fit-content;
   margin-top: 4px;
   color: var(--muted);
@@ -1198,16 +1198,21 @@ code {
   white-space: nowrap;
 }
 .user-content > .message-time { margin-left: auto; }
-.user-content > .message-time time { order:-1; }
 .message-time button {
   position: relative;
   display: grid;
   place-items: center;
+  scroll-margin-block-start: 34px; /* Keep the keyboard tooltip in view. */
   width: 24px;
   height: 24px;
   padding: 0;
-  margin: -5px 0;
+  margin: 0;
   border-radius: 6px;
+}
+@media (min-width:768px) and (pointer:fine) {
+  /* Keep short bubbles at their existing width as each gap shrinks by 3px. */
+  .user-content .message-time:has(> :nth-child(2)) { padding-left:3px; }
+  .user-content .message-time:has(> :nth-child(3)) { padding-left:6px; }
 }
 .message-time button:active { opacity: 0.65; }
 .message-time button::after {
@@ -1245,7 +1250,9 @@ code {
 .quote-cancel:hover, button.quote-link:hover { color:var(--text); }
 @media (pointer: coarse), (max-width:767px) {
   .message-time { gap:0; }
-  .message-time button { width:44px; height:44px; margin:0; }
+  .message-time button { width:44px; height:44px; }
+  .message-content .message-copy:has(+ .message-reply) { margin-left:-24px; }
+  .message-copy:has(+ .message-reply) svg { translate:14px 0; }
   .quote-cancel, button.quote-link, .reply-question { min-width:44px; min-height:44px; }
   .reply-status { position:relative; }
   .reply-status::after { position:absolute; content:""; inset:-12px 0; }

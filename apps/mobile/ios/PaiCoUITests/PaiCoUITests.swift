@@ -3920,8 +3920,9 @@ final class PaiCoUITests: XCTestCase {
                         XCTAssertEqual(icon.midY, stamp.midY, accuracy: 1)
                     }
                     XCTAssertLessThanOrEqual(copy.frame.maxX, reply.frame.minX + 0.1)
-                    XCTAssertEqual(user ? rect.maxX - reply.frame.midX : copy.frame.midX - rect.minX, 0, accuracy: 1)
-                    XCTAssertGreaterThan(user ? copy.frame.midX - stamp.maxX : stamp.minX - reply.frame.midX, 10)
+                    XCTAssertEqual(reply.frame.maxX, stamp.minX, accuracy: 1)
+                    if user { XCTAssertEqual(stamp.maxX, rect.maxX, accuracy: 1) }
+                    else { XCTAssertEqual(copy.frame.midX + 12, rect.minX + 7, accuracy: 1) }
                 }
                 if !user {
                     XCTAssertEqual(rect.minX, axis ?? rect.minX, accuracy: 1)

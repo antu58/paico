@@ -2658,7 +2658,7 @@ private struct MessageTimestamp: ViewModifier {
                 action("reply", Self.replyIcon, p.text("回复", "Reply"), reply)
             }
         }
-        .padding(.horizontal, paired ? -22 : -15)
+        .padding(.leading, paired ? -27 : -15)
         .padding(.vertical, -8)
     }
 
@@ -2673,7 +2673,7 @@ private struct MessageTimestamp: ViewModifier {
                 .background(hovering ? SkiffTheme.adaptive(dark: 0xFFFFFF, light: 0x0F172A, darkAlpha: 0.08, lightAlpha: 0.06) : .clear,
                             in: RoundedRectangle(cornerRadius: 6))
                 // Move only the ink inward. The adjacent targets stay 44 pt apart.
-                .offset(x: paired ? (name == "copy" ? 7 : -7) : 0)
+                .offset(x: paired ? (name == "copy" ? 12 : -3) : 0)
                 .frame(width: 44, height: 44)
                 .onHover { self.hovering = $0 ? name : nil }
                 .contentShape(Rectangle())
@@ -2699,8 +2699,8 @@ private struct MessageTimestamp: ViewModifier {
             let date = message.timestamp
             let hasActions = canCopy || message.replyTarget != nil
             if hasActions || date != nil {
-                HStack(spacing: paired ? 15 : 8) {
-                    if hasActions && !message.user { actions }
+                HStack(spacing: 0) {
+                    if hasActions { actions }
                     if let date {
                         let style = messageTimeStyle(date, today: today, locale: locale)
                         Group {
@@ -2719,7 +2719,6 @@ private struct MessageTimestamp: ViewModifier {
                         .accessibilityValue(sending ? p.text("发送中", "Sending") : "")
                         .accessibilityIdentifier("skiff-message-time-" + message.id)
                     }
-                    if hasActions && message.user { actions }
                 }
             }
         }
