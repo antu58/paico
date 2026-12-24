@@ -16,8 +16,9 @@ extension AppState {
         let name = UIDevice.current.model + " · " + String(id.suffix(6))
         if localNodeID != id {
             if !explicitLogin && preferences.hasRegisteredDevice(id) {
-                let nodes: [Node] = try await repository.get(Repository.base + "/nodes")
-                if !nodes.contains(where: { $0.id == id }) { deviceRemoved = true }
+                struct DeviceID: Decodable { let node_id: String }
+                let nodes: [DeviceID] = try await repository.get(Repository.base + "/nodes")
+                if !nodes.contains(where: { $0.node_id == id }) { deviceRemoved = true }
             }
             if !deviceRemoved, explicitLogin || !preferences.hasRegisteredDevice(id) {
                 // Explicit sign-in clears a prior device-deletion fence; normal

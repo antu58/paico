@@ -8079,6 +8079,32 @@ final class PaiCoTests: XCTestCase {
     }
 
 
+    @MainActor func testRestoredDeviceChecksIDsWithManagedCloud() async throws {
+        for present in [true, false] {
+            let storage = SkiffStorage(mode: .isolatedFresh)
+            let preferences = Preferences(defaults: storage.defaults)
+            let store = MemoryStore()
+            store.session = .init(token: "fixture", email: "fixture@example.test", expiresAt: .distantFuture, origin: Gateway.local)
+            let app = AppState(preferences: preferences, gateway: try Gateway(Gateway.local), store: store,
+                               transport: MockProtocol.session(), storage: storage)
+            defer { app.resetWorkspace(); MockProtocol.respond = nil }
+            app.session = try await app.auth.restore()
+            let account = Account(subject: "fixture", user_id: "owner")
+            let id = DeviceIdentity.id(installation: preferences.installationID, origin: Gateway.local, subject: account.subject)
+            preferences.rememberRegisteredDevice(id)
+            MockProtocol.respond = { request in
+                XCTAssertEqual(request.httpMethod, "GET")
+                XCTAssertEqual(request.url?.path, "/api/v1/nodes")
+                let cloud: [String: Any] = ["node_id": "pc-cloud", "name": "Cloud", "device_type": "cloud",
+                                            "online": true, "managed_models": true]
+                return (200, MockProtocol.json(present ? [cloud, HostExample.phone(id)] : [cloud]))
+            }
+            try await app.registerDevice(account)
+            XCTAssertEqual(app.localNodeID, id)
+            XCTAssertEqual(app.deviceRemoved, !present)
+        }
+    }
+
     @MainActor func testInitialSnapshotRecoveryAndSessionBoundary() async throws {
         for failure in ["/api/me", "/api/v1/nodes/register-device", "/api/v1/workspace", "switch"] {
             let storage = SkiffStorage(mode: .isolatedFresh)

@@ -55,6 +55,8 @@
 
 工作文件夹原卡测试使用隔离包名 `SKIFF_BUNDLE_ID=com.paico.app.uitest.grant766`，选 `-only-testing:PaiCoTests/WorkingFolderGrantTests`。在已有且空闲的 iPhone 和 iPad 上串行运行。`testInvalidAndStaleDoNotSubmit` 检查无效卡片、过期、版本变化、重入与切号，`testWireAndReadback` 拦截确认和拒绝的请求原文，核对冲突、节点失败、断网回读及跨端拒绝，`testConflictReadbackSupersedesLocalError` 核对 409 后只显示回读到的终态，`testCardAppearance` 用合成数据在真实 SwiftUI 会话中截取中英深浅、长路径与终态，图片保存在 xcresult。全程不写入设备授权。
 
+恢复登录选测 `-only-testing:PaiCoTests/PaiCoTests/testRestoredDeviceChecksIDsWithManagedCloud`。托管云电脑不返回 `engines` 时，按 `node_id` 核对本机是否仍在列表中；已删除的本机不得自动重新注册。
+
 首次使用教学选测用独立包名 `SKIFF_BUNDLE_ID=com.paico.app.uitest.guide785`。按上面的串行命令运行，使用隔离存储、模拟 HTTP 与通知事件，不连接真实设备或账号。
 
 - `PaiCoTests/HostSetupTests/testGuideWorkspaceShell` 在 iPhone 和 iPad 实拍工作台先显示、空列表、添加设备、就绪后邀请、确认后新建、桌面建派后移动端收起教学。截图附在 xcresult，覆盖中英文和深浅主题。
