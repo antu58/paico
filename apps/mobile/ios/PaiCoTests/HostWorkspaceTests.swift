@@ -1255,6 +1255,9 @@ extension HostWorkspaceTests {
     }
 
     func testModelBrand() {
+        for mark in ["chatgpt", "claude", "gemini", "deepseek", "qwen", "kimi", "minimax", "grok"] {
+            XCTAssertNotNil(UIImage(named: "Model-\(mark)"), mark)
+        }
         XCTAssertEqual(ModelSelection(provider: "google", model: "gpt-5.4", engine: "agy").brand, "chatgpt")
         XCTAssertEqual(ModelSelection(provider: "openai", model: "gpt-6.3-astra", engine: "codex").brand, "chatgpt")
         XCTAssertEqual(ModelSelection(provider: "openai-codex", model: "gpt-5.6-luna").brand, "chatgpt")

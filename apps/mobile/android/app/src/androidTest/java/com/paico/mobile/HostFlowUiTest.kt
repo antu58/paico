@@ -1201,6 +1201,7 @@ class HostFlowUiTest {
         compose.waitUntil(10_000) { model.hosts?.sync?.current?.bots?.get(id)?.chatModel == changed }
         assertEquals(listOf(changed), writes)
         tag("host-chat").assertContentDescriptionEquals("OpenAI · Codex · ${initial.model} · 中 · 快速")
+        compose.onNodeWithTag("model-fast", useUnmergedTree = true).assertIsDisplayed()
         shot("model-fast-zh")
         compose.runOnIdle {
             resolve(initial.copy(speed = "standard"), true)
@@ -1208,6 +1209,7 @@ class HostFlowUiTest {
         }
         compose.waitUntil(10_000) { model.hosts?.sync?.current?.bots?.get(id)?.effectiveChatModel?.value?.speed == "standard" }
         tag("host-chat").assertContentDescriptionEquals("OpenAI · Codex · ${initial.model} · 中 · 标准")
+        compose.onNodeWithTag("model-fast", useUnmergedTree = true).assertDoesNotExist()
         shot("model-standard-zh")
         compose.runOnIdle {
             node.add("model_catalog", gson.toJsonTree(listOf(option.copy(speed_levels = listOf("priority")))))

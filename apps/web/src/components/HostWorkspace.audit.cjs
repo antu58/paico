@@ -787,6 +787,8 @@ async function audit(origin,electron) {
         await page.getByTitle(fields.join(" · "),{exact:true}).waitFor();
         const measure=async(fast,long=false)=>{
           assert.equal(await row.locator(".model-fast").count(),Number(fast));
+          assert.match(await row.locator('.service-mark[data-mark="chatgpt"]').evaluate(el=>getComputedStyle(el).maskImage),/^url\(/);
+          assert.equal(await row.locator(".lucide-box").count(),0);
           const result=await row.evaluate(el=>{
             const r=el.getBoundingClientRect(),name=el.querySelector(".model-name");
             const nodes=[el.firstElementChild,...el.querySelector(".model-value").children,el.lastElementChild];
