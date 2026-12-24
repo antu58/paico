@@ -35,18 +35,13 @@ describe("core components", () => {
     expect(renderToStaticMarkup(<Thinking content="思考摘要" />)).toContain(
       "<details",
     );
-    const html = renderToStaticMarkup(
-      <WorkerCard worker={state.workers[0]} state={state} />,
-    );
-    expect(html).toContain("65%");
-    expect(html).toContain("调用 ");
-    const noPercent = renderToStaticMarkup(
-      <WorkerCard
-        worker={{ ...state.workers[0], progress_known: false }}
-        state={state}
-      />,
-    );
-    expect(noPercent).not.toContain("65%");
+    for (const progress_known of [true, false]) {
+      const worker = {...state.workers[0], progress: 65, progress_known};
+      const html = renderToStaticMarkup(<WorkerCard worker={worker} state={state}/>);
+      expect(html).toContain("调用 ");
+      expect(html).toContain("执行中");
+      expect(html).not.toMatch(/<progress|65%/);
+    }
   });
   it("only hides the running indicator when the active sidebar ring is visible", () => {
     const status = {status: "running" as const, needs_you: false, unread_count: 0};

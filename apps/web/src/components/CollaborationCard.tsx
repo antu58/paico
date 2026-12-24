@@ -43,9 +43,9 @@ export function SessionSource({sourceId, bots, lang}: {sourceId?: string | null;
   return <small className="session-source">{lang === "zh" ? "来自 " : "From "}{memberDisplayName(source, lang)}</small>;
 }
 
-export function ActivityDisclosure({icon, heading, status, lang, children, device, openTask, stopButton, className="", id, progress}: {
+export function ActivityDisclosure({icon, heading, status, lang, children, device, openTask, stopButton, className="", id}: {
   icon: ReactNode; heading: string; status: string; lang: Lang; children: ReactNode; device?: boolean;
-  openTask?: () => void; stopButton?: ReactNode; className?: string; id?: string; progress?: number;
+  openTask?: () => void; stopButton?: ReactNode; className?: string; id?: string;
 }) {
   const [expanded, setExpanded] = useState(false);
   const card = useRef<HTMLDivElement>(null);
@@ -70,8 +70,6 @@ export function ActivityDisclosure({icon, heading, status, lang, children, devic
       <TaskStatus {...{status,lang,device}}/>
       <ChevronDown size={14} aria-hidden/>
     </button>
-    {progress != null && status==="running" && <progress className="progress" max={100} value={progress}
-      aria-label={lang==="zh"?"任务进度":"Task progress"}>{progress}%</progress>}
     {expanded && <div className="activity-content">
       {children}
       {(openTask || stopButton) && <div className="activity-actions">

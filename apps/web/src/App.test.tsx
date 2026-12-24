@@ -1779,7 +1779,6 @@ describe("workspace title bar", () => {
     expect(css).toContain("--status-running: #ffbf37");
     expect(css.match(/--status-running: #ffa000;/g)).toHaveLength(2);
     expect(css).toContain(".schedule-status.running { color: var(--status-running-text); }");
-    expect(css).toContain(".activity-card .progress { --progress-fill:var(--status-running);");
     expect(css).toContain("--status-attention: #ec777c");
     expect(css).toContain("--status-complete: #52bf78");
     expect(css).toContain("--status-complete-read: #8a8f98");
@@ -2909,6 +2908,19 @@ describe("device activity and directed messages", () => {
     await click(host.querySelector<HTMLButtonElement>(".structured-task-link")!);
     await click(host.querySelector<HTMLButtonElement>(".task-timeline button")!);
   }
+  it("keeps the running device card free of progress bars when expanded", async () => {
+    const fixture = activity("zh","single");
+    Object.assign(fixture.workers[0], {progress:65, progress_known:true});
+    localStorage.setItem("skiff.preview.v2", JSON.stringify(fixture));
+    await render();
+    await openSource();
+    const card = host.querySelector<HTMLElement>('.worker-card[data-status=running]')!;
+    expect(card.querySelector(".task-status-mark")).toBeTruthy();
+    expect(card.querySelector("progress")).toBeNull();
+    await click(card.querySelector<HTMLButtonElement>(".activity-toggle")!);
+    expect(card.querySelector(".activity-task")?.textContent).toContain("查看任务详情");
+    expect(card.querySelector("progress")).toBeNull();
+  });
   it("opens the source chat and preserves queue ownership", async () => {
     const fixture = activity("zh","dual");
     const sourceChat = fixture.sessions[0];

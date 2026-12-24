@@ -204,8 +204,7 @@ export function WorkerCard({
   const title = markdownSummary(worker.title);
   return <ActivityDisclosure className="worker-card" device lang={lang} openTask={openTask} status={worker.status}
     icon={device ? <DeviceIcon node={device} size={16}/> : <Monitor size={16}/>}
-    heading={[(lang==="zh"?"调用 ":"Using ")+deviceLabel,title].filter(Boolean).join(" · ")}
-    progress={worker.progress_known===false ? undefined : Math.min(100,Math.max(0,worker.progress))}>
+    heading={[(lang==="zh"?"调用 ":"Using ")+deviceLabel,title].filter(Boolean).join(" · ")}>
     <strong>{title}</strong>
     {detail && <span>{detail}</span>}
   </ActivityDisclosure>;
