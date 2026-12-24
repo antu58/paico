@@ -93,7 +93,7 @@ extension AppState {
     }
 
     func retryPai(_ id: String) async {
-        guard let hosts, let pai = hosts.current?.bots[id], pai.setup_status == "failed",
+        guard let hosts, let pai = hosts.setupFailure(id),
               hosts.current?.nodes[pai.host_node_id]?.canHostPai == true else { return }
         do { try await submitPai(target: pai.host_node_id, retry: id, fields: [:]) }
         catch is CancellationError {}
@@ -106,8 +106,12 @@ extension AppState {
         let guided = newRecord == .guide
         let ticket = UUID()
         hosts.submission = ticket
-        hosts.pendingPai = nil
+        hosts.pendingPai = retry
         defer { if hosts.submission == ticket { hosts.submission = nil } }
+        func refreshSetup() {
+            hosts.requireFull()
+            requestSync(workspace: true, transfers: false, immediate: true, refreshNodes: true)
+        }
         let path = Repository.base + "/bots" + (retry.map { "/" + $0 + "/retry-setup" } ?? "")
         do {
             let data = try await auth.hostWrite(path, method: "POST", fields: retry == nil ? fields : nil)
@@ -123,16 +127,20 @@ extension AppState {
                 id = receipt.id
             }
             guard !deletedBotIDs.contains(id) else { return }
-            if hosts.abandonedSubmission != ticket {
+            if retry == nil, hosts.abandonedSubmission != ticket {
                 hosts.pendingPai = id
                 if guided { dismissGuide(for: owner, completed: true) }
             }
             // A newer SSE projection may already have arrived. Never install the write receipt over it.
             if hosts.current?.bots[id]?.setup_status == "ready" { resolvePaiSetup() }
-            hosts.requireFull()
-            requestSync(workspace: true, transfers: false, immediate: true, refreshNodes: true)
+            refreshSetup()
         } catch {
             guard self.session == session, hosts.account == owner, hosts.submission == ticket else { throw CancellationError() }
+            // A lost retry receipt cannot confirm that the previous failure is still current.
+            if let retry {
+                if hosts.current?.bots[retry]?.setup_status == "ready" { return }
+                refreshSetup()
+            }
             throw error
         }
     }
@@ -144,11 +152,10 @@ extension AppState {
             hosts.pendingPai = nil
             return
         }
-        guard pai.setup_status != "initializing" else { return }
+        guard pai.setup_status == "ready" else { return }
         hosts.pendingPai = nil
-        if pai.setup_status == "ready" {
-            navigationRequest = Destination(id: id, conversation: conversations.first { $0.botID == id && $0.deleting_at == nil }?.id)
-        }
+        let session = conversations.first { $0.botID == id && $0.deleting_at == nil }
+        navigationRequest = Destination(id: id, conversation: session?.id, setupCompleted: true)
     }
 }
 

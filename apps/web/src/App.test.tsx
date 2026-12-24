@@ -5220,6 +5220,56 @@ describe("unused chat drafts",()=>{
    expect(dialog.querySelector("[role=alert]")!.textContent).toContain("确认");
    expect(create).toHaveBeenCalledOnce();
  });
+ it("only offers setup actions on a confirmed failure and withdraws them immediately on retry",async()=>{
+   const state=await api.load();
+   const pai={...state.bots[0],bot_id:"pending",name:"Designer",host_node_id:"node-mac",
+     setup_status:"failed" as const,setup_error:"设备离线"};
+   state.bots.push(pai);
+   let reject!:()=>void;
+   const retrySetup=vi.fn(()=>new Promise<void>((_,fail)=>{reject=()=>fail(Error("timeout"));}));
+   const load=vi.fn(async()=>state);
+   bridge.apiOverride={...api,load,hostCommands:{retrySetup} as unknown as SkiffApi["hostCommands"]};
+   await render();
+   await click(member("Designer"));
+   const hosts=api.hosts!, current=hosts.confirmed!;
+   const publish=(setup_status?:"failed"|"initializing")=>act(()=>hosts.begin().publish({...current,
+     bots:[...current.bots,{...current.bots[0],id:pai.bot_id,setup_status}]}));
+   const progress=()=>{
+     expect(host.querySelector(".pai-setup [role=status]")).toBeTruthy();
+     expect(document.querySelector(".pai-setup :is(button,a,[tabindex],[role=button]),.member-delete-modal")).toBeNull();
+     expect(member(pai.name).textContent).toContain("配置中");
+   };
+   progress();
+   publish("failed");
+   expect(host.querySelector(".pai-setup [role=alert]")?.textContent).toContain(pai.setup_error);
+   await click(host.querySelector(".pai-setup .text-button")!);
+   expect(document.querySelector(".member-delete-modal .danger:disabled")).toBeTruthy();
+   act(()=>hosts.connection(false));
+   progress();
+   act(()=>hosts.connection(true));
+   publish();
+   progress();
+   publish("failed");
+   const retry=host.querySelector<HTMLButtonElement>(".pai-setup .secondary")!;
+   act(()=>{retry.click();retry.click();});
+   expect(retrySetup).toHaveBeenCalledExactlyOnceWith(pai.bot_id,expect.any(AbortSignal));
+   progress();
+   publish("initializing");
+   await act(async()=>reject());
+   progress();
+   publish("failed");
+   expect(host.querySelectorAll(".pai-setup button:enabled")).toHaveLength(2);
+   load.mockRejectedValueOnce(Error("offline"));
+   await click(host.querySelector(".pai-setup .secondary")!);
+   await act(async()=>reject());
+   progress();
+   act(()=>hosts.event({type:"bot.updated",resource_id:current.bots[0].id}));
+   progress();
+   act(()=>hosts.event({type:"bot.updated",resource_id:pai.bot_id}));
+   progress();
+   publish("failed");
+   expect(host.querySelectorAll(".pai-setup button:enabled")).toHaveLength(2);
+ });
  it("keeps setup out of chat and does not jump back on a late ready event",async()=>{
    let state=await api.load();
    let emit!:(event:WorkspaceEvent)=>void;
@@ -5229,6 +5279,7 @@ describe("unused chat drafts",()=>{
    await render();
    await click(member("Designer"));
    expect(host.querySelector(".pai-setup [role=status]")).toBeTruthy();
+   expect(host.querySelector(".pai-setup button")).toBeNull();
    expect(host.querySelector(".chat-area")).toBeNull();
    await click(findSession("开发派派","Dev recent"));
    expect(heading()).toBe("开发派派");

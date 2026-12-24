@@ -1,4 +1,4 @@
-import {useEffect,useRef,useState} from "react";
+import {useEffect,useLayoutEffect,useRef,useState} from "react";
 import {LoaderCircle} from "lucide-react";
 import {api} from "../api";
 import {cleanClientError} from "../api/clientErrors";
@@ -119,11 +119,24 @@ export function CreateHostedPai({lang,close,created,refresh,bots,guide}:{
   </Modal>;
 }
 
-export function PaiSetup({lang,bot,refresh,remove}:{lang:Lang;bot:Bot;refresh:RefreshHost;remove:()=>void}) {
+export function PaiSetup({lang,bot,refresh,remove,onFailure}:{
+  lang:Lang;bot:Bot;refresh:RefreshHost;remove:()=>void;onFailure:(id?:string)=>void;
+}) {
   const zh=lang==="zh",live=useHostDevices();
   const {busy,failed,run}=useRequest();
   const [slow,setSlow]=useState(false);
-  const configuring=busy || bot.setup_status==="initializing";
+  const current=live?.bots.find(b=>b.id===bot.bot_id && b.host_node_id===bot.host_node_id);
+  const [unconfirmed,setUnconfirmed]=useState<typeof current>();
+  const checking=!current || unconfirmed===current;
+  const configuring=busy || checking || bot.setup_status!=="failed" || current.setup_status!=="failed";
+  useEffect(()=>{
+    if(unconfirmed && unconfirmed!==current)setUnconfirmed(undefined);
+  },[current,unconfirmed]);
+  useLayoutEffect(()=>{
+    if(configuring)return;
+    onFailure(bot.bot_id);
+    return ()=>onFailure();
+  },[configuring,bot.bot_id,onFailure]);
   useEffect(()=>{
     setSlow(false);
     if(!configuring)return;
@@ -132,21 +145,23 @@ export function PaiSetup({lang,bot,refresh,remove}:{lang:Lang;bot:Bot;refresh:Re
   },[configuring]);
   const reason=bot.setup_error && cleanClientError(bot.setup_error,lang);
   const ready=live?.nodes.some(n=>n.node_id===bot.host_node_id && readyForCreation(n));
-  return <div className="pai-setup">
+  return <div className="empty pai-setup">
     <Avatar bot={bot} variant="circle" size={54}/>
     <strong>{bot.name}</strong>
     {configuring ? <p role="status"><LoaderCircle className="member-delete-spinner" size={18}/>
-      {slow ? (zh?"配置时间较长，可以先处理其他工作。":"Setup is taking longer. You can continue working.") :
+      {checking ? (zh?"正在确认配置状态…":"Checking setup…") :
+        slow ? (zh?"配置时间较长，可以先处理其他工作。":"Setup is taking longer. You can continue working.") :
         (zh?"正在配置派派…":"Setting up your Pai…")}</p> :
       <>
         <p role="alert">{zh?"配置失败":"Setup failed"}{reason && !/^[A-Z0-9_]+$/.test(reason) && " · "+reason}</p>
         {(!ready || !reason || /^[A-Z0-9_]+$/.test(reason)) && <p>{zh?"请检查所属设备和智能体是否可用。":"Check that the device and agent are available."}</p>}
         {failed && <p role="alert">{zh?"未能确认重试结果。":"Could not confirm the retry."}</p>}
         <button className="secondary" disabled={!ready || !!bot.deleting_at} onClick={()=>void run(async signal=>{
-          await api.hostCommands!.retrySetup(bot.bot_id,signal);
-          if(!signal.aborted)await refresh();
+          // A lost retry response can still mean setup has started.
+          try {await api.hostCommands!.retrySetup(bot.bot_id,signal);}
+          finally {if(!signal.aborted)await refresh().catch(()=>setUnconfirmed(current));}
         })}>{zh?"重试初始化":"Retry setup"}</button>
+        <button className="text-button" disabled={!!bot.deleting_at} onClick={remove}>{zh?"删除派派":"Delete Pai"}</button>
       </>}
-    <button className="text-button" disabled={!live || busy || !!bot.deleting_at} onClick={remove}>{zh?"删除派派":"Delete Pai"}</button>
   </div>;
 }

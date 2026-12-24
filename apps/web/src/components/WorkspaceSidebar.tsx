@@ -80,6 +80,7 @@ function SidebarStatus({status, lang, observe}: {
 }
 
 export function WorkspaceSidebar({
+  configuring,
   observeRunning,
   state,
   mutate,
@@ -101,6 +102,7 @@ export function WorkspaceSidebar({
   retryRunner,
   retryingRunner=false,
 }: {
+  configuring?: string;
   state: Workspace;
   mutate: Mutate;
   page: Page;
@@ -138,7 +140,7 @@ export function WorkspaceSidebar({
       <span className="list-row-text"><strong>{name}</strong>
         <PaiStatus bot={b} lang={lang}/>
       </span>
-      {setup && <span className="member-deleting-label">{b.setup_status==="failed" ? (zh?"配置失败":"Setup failed") : (zh?"配置中":"Setting up")}</span>}
+      {setup && <span className="member-deleting-label">{b.setup_status==="failed" && b.bot_id!==configuring ? (zh?"配置失败":"Setup failed") : (zh?"配置中":"Setting up")}</span>}
       {b.deleting_at && <span className="member-deleting-label">{zh ? "删除中…" : "Deleting…"}</span>}
     </>;
     return (

@@ -99,6 +99,7 @@ internal fun BotScreen(model: AppModel, wide: Boolean, dual: WorkspaceFold? = nu
     var wideProfileVisible by remember(pushNavigation) { mutableStateOf(false) }
     var createMember by remember(hosts, pushNavigation) { mutableStateOf(false) }
     fun startCreation() {
+        hosts?.waitingFor = null
         hosts?.startCreation()
         createMember = true
     }
@@ -128,7 +129,10 @@ internal fun BotScreen(model: AppModel, wide: Boolean, dual: WorkspaceFold? = nu
         }
     }
     val bot = model.workspaceBots.find { it.id == model.selection.bot }
-    val detailMember = model.workspaceBots.find { it.id == detailsMemberId }
+    val waiting = hosts?.waitingFor
+    val selectedSetup = bot?.id?.takeIf { (wide || phoneChat) && hosts?.preparing(it) == true }
+    val setupId = waiting ?: selectedSetup
+    val detailMember = model.workspaceBots.find { setupId == null && it.id == detailsMemberId }
     val details = detailMember != null
     LaunchedEffect(details, bot?.id) {
         if (!details) detailsMemberId = ""
@@ -138,6 +142,7 @@ internal fun BotScreen(model: AppModel, wide: Boolean, dual: WorkspaceFold? = nu
     val conversation = realConversation ?: model.draftRow(model.selection)
     fun open(id: String, session: String) {
         drawer = false
+        hosts?.waitingFor = id.takeIf { hosts?.preparing(id) == true }
         if (model.selection != Selection(id, session)) model.selectSession(id, session)
         if (!wide) detailsMemberId = ""
         phoneChat = true
@@ -149,9 +154,10 @@ internal fun BotScreen(model: AppModel, wide: Boolean, dual: WorkspaceFold? = nu
         }
     }
     val chatVisible = (wide || phoneChat) && bot != null
-    ReportDetailVisibility(!wide && phoneChat)
+    ReportDetailVisibility(!wide && (phoneChat || waiting != null))
     BackHandler(wide && details) { detailsMemberId = "" }
     fun backToList() {
+        hosts?.waitingFor = null
         model.leaveComposer()
         phoneChat = false
         if (model.searchConversation == model.selection) model.page = Page.Search
@@ -160,7 +166,7 @@ internal fun BotScreen(model: AppModel, wide: Boolean, dual: WorkspaceFold? = nu
         model.globalSearchOpen = true
         model.searchConversation = null
     }
-    BackHandler(!wide && phoneChat) { if (details) detailsMemberId = "" else backToList() }
+    BackHandler(!wide && (phoneChat || waiting != null)) { if (details) detailsMemberId = "" else backToList() }
     val membersState = rememberLazyListState()
     var visibleRing by remember { mutableStateOf<String?>(null) }
 
@@ -172,7 +178,7 @@ internal fun BotScreen(model: AppModel, wide: Boolean, dual: WorkspaceFold? = nu
         val minChatWidth = 400.dp * LocalDensity.current.fontScale.coerceIn(1f, 1.3f)
         val inlineDetails = chatWidth >= detailsWidth + minChatWidth + 1.dp
         val roomForList = !details || dual != null || maxWidth >= listWidth + detailsWidth + minChatWidth + 2.dp
-        val showMemberList = if (wide) bot == null || (pinned && !collapsed && roomForList) else !phoneChat
+        val showMemberList = if (wide) bot == null || (pinned && !collapsed && roomForList) else !phoneChat && waiting == null
         val overlay = wide && !pinned && drawer && !showMemberList
         LaunchedEffect(pinned, wide) { drawer = false }
         BackHandler(overlay) { drawer = false }
@@ -183,7 +189,7 @@ internal fun BotScreen(model: AppModel, wide: Boolean, dual: WorkspaceFold? = nu
                 onRing = { id, visible -> if (visible) visibleRing = id else if (visibleRing == id) visibleRing = null }
             )
         }
-        val conversationVisible = chatVisible && (!details || (wide && inlineDetails))
+        val conversationVisible = setupId == null && chatVisible && (!details || (wide && inlineDetails))
         DisposableEffect(conversationVisible, realConversation?.id) {
             model.viewConversation(if (conversationVisible) realConversation?.id.orEmpty() else "")
             onDispose { model.viewConversation("") }
@@ -194,7 +200,22 @@ internal fun BotScreen(model: AppModel, wide: Boolean, dual: WorkspaceFold? = nu
                 if (wide && dual == null) VerticalDivider(Modifier.testTag("member-list-divider"), color = linear.hairline)
             }
             if (dual != null) Spacer(Modifier.width(dual.end - dual.start + if (showMemberList) 0.dp else listWidth))
-            if (chatVisible && (wide || !details)) {
+            if (hosts != null && setupId != null) {
+                Column(Modifier.weight(1f).fillMaxHeight()) {
+                    val title = model.t("新建派派", "New Pai")
+                    if (!wide) PageTopBar(model, title, back = ::backToList)
+                    else LinearTopBar(title = { Text(title) }, expandedHeight = 52.dp, navigationIcon = {
+                        if (!showMemberList && !overlay) ConversationListToggle(model, false) {
+                            if (pinned) collapsed = false else drawer = true
+                        }
+                    }, actions = {
+                        if (bot != null) NotificationBell(model)
+                        if (waiting != null && waiting != selectedSetup)
+                            LinearIconAction("×", model.t("关闭", "Close")) { hosts.waitingFor = null }
+                    })
+                    key(setupId) { PaiSetup(model, hosts, setupId) }
+                }
+            } else if (chatVisible && (wide || !details)) {
                 Column(Modifier.weight(1f).fillMaxHeight().background(linear.canvas)) {
                     if (wide) SessionTabBar(
                         model, details, visibleRing = visibleRing.takeIf { showMemberList },
@@ -258,10 +279,8 @@ internal fun BotScreen(model: AppModel, wide: Boolean, dual: WorkspaceFold? = nu
             )
         }
     }
-    val waiting = hosts?.waitingFor
     when {
         createMember -> PaiForm(model) { createMember = false }
-        hosts != null && waiting != null -> PaiSetupDialog(model, hosts, waiting)
         hosts?.guide == GuideStep.Device -> HostAccessGuide(model.display.english(), hosts.sync, hosts.refreshing,
             hosts.failed, model::refreshHosts, hosts.extensions) { model.finishGuide(hosts) }
         hosts?.guide == GuideStep.Invite -> {
@@ -384,8 +403,7 @@ private fun MemberList(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 items(model.workspaceBots.sortedByDescending { it.kind == "secretary" }, key = { it.id }) { member ->
-                    val setup = model.hosts?.sync?.baseline?.bots?.get(member.id)?.setupStatus
-                    val preparing = setup != null && setup != "ready"
+                    val preparing = model.hosts?.preparing(member.id) == true
                     val sessions = if (preparing) emptyList() else model.conversationRows(member.id, sidebar = true, wide = wide)
                     val deleting = member.deletingAt.isNotEmpty()
                     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -416,9 +434,10 @@ private fun MemberList(
                                     color = linear.paiHeading, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                             if (preparing) {
-                                Text(if (setup == "failed") model.t("配置失败", "Setup failed") else model.t("配置中", "Setting up"),
+                                val failed = model.hosts?.failedSetup(member.id) != null
+                                Text(if (failed) model.t("配置失败", "Setup failed") else model.t("配置中", "Setting up"),
                                     Modifier.padding(end = 8.dp), style = MaterialTheme.typography.labelSmall,
-                                    color = if (setup == "failed") linear.danger else linear.secondary)
+                                    color = if (failed) linear.danger else linear.secondary)
                                 return@Row
                             }
                             val penTint = if (deleting) linear.weak.copy(alpha = 0.45f) else linear.secondary
@@ -596,18 +615,6 @@ private fun Chat(
     model: AppModel, member: Bot, conversation: Conversation?, wide: Boolean, onBack: (() -> Unit)?,
     onDetails: () -> Unit, details: Boolean, profileVisible: Boolean
 ) {
-    val client = model.hosts
-    val setup = client?.sync?.baseline?.bots?.get(member.id)
-    if (client != null && setup?.setupStatus != null && setup.setupStatus != "ready") {
-        Column(Modifier.fillMaxSize()) {
-            if (!wide) PageTopBar(model, model.memberName(member), back = onBack)
-            if (client.waitingFor != member.id) PaiSetup(model, client, setup)
-            if (!wide) LinearTextButton(onDetails, Modifier.align(Alignment.CenterHorizontally)) {
-                Text(model.t("详情", "Details"))
-            }
-        }
-        return
-    }
     val hasDraft = model.hasDraftContent(model.selection)
     val pending = model.draftRow(model.selection) != null || model.pendingNewChat(member.id) == model.selection
     val drafts = model.drafts(conversation?.id.orEmpty())

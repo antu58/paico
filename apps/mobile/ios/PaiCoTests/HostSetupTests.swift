@@ -495,3 +495,143 @@ extension HostSetupTests {
         }
     }
 }
+
+extension HostSetupTests {
+    @MainActor func testSetupPanel() async throws {
+        XCTAssertTrue(SkiffStorage.current.isIsolated)
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let p = Preferences(defaults: storage.defaults)
+        let store = storage.makeSessionStore()
+        try store.write(.init(token: "fixture", email: "owner@example.test", expiresAt: .distantFuture, origin: Gateway.local))
+        let app = AppState(preferences: p, gateway: try Gateway(Gateway.local), store: store,
+                           transport: MockProtocol.session(), storage: storage)
+        app.loading = false
+        await app.setSceneActive(false)
+        app.session = try await app.auth.restore()
+        let hosts = try XCTUnwrap(app.hosts)
+        let scene = try await activeScene()
+        let previous = scene.windows.first { $0.isKeyWindow }
+        let window = UIWindow(windowScene: scene)
+        let id = HostExample.bot
+        defer {
+            MockProtocol.respond = nil
+            window.isHidden = true
+            previous?.makeKeyAndVisible()
+        }
+        let lock = NSLock()
+        var retries = 0
+        MockProtocol.respond = { request in
+            XCTAssertEqual(request.url?.path, "/api/v1/bots/" + id + "/retry-setup")
+            return lock.withLock {
+                retries += 1
+                return (retries.isMultiple(of: 2) ? 204 : 503, Data())
+            }
+        }
+        for language in [Language.zh, .en] {
+            p.language = language
+            window.overrideUserInterfaceStyle = p.chinese ? .light : .dark
+            hosts.reset(HostExample.account)
+            _ = hosts.receive(.ready, from: HostExample.account)
+            var page = HostExample.chat("phone")
+            var devices = try XCTUnwrap(page["nodes"] as? [[String: Any]])
+            devices[0]["ready_for_bots"] = true
+            page["nodes"] = devices
+            var row = try XCTUnwrap((page["bots"] as? [[String: Any]])?.first)
+            row["name"] = p.text("展览策划", "Exhibition planner")
+            row["avatar"] = "mascot:starling"
+            row["setup_error"] = p.text("智能体暂不可用", "The agent is unavailable.")
+            func install(_ status: String) async throws {
+                row["setup_status"] = status
+                page["bots"] = [row]
+                app.workspace = try await HostExample.install(page, on: hosts)
+                app.resolvePaiSetup()
+                XCTAssertEqual(hosts.setupFailure(id) != nil, status == "failed")
+            }
+            let prefix = "809-\(language.rawValue)-"
+            hosts.pendingPai = id
+            try await install("initializing")
+            window.rootViewController = UIHostingController(rootView: Workbench()
+                .environmentObject(p).environmentObject(app).environment(\.locale, p.locale)
+                .environment(\.scenePhase, .active))
+            window.makeKeyAndVisible()
+            try await Task.sleep(for: .milliseconds(450))
+            func capture(_ name: String) async throws {
+                try await screenshot(window, prefix + name)
+                let point = CGPoint(x: window.bounds.width * 0.72, y: window.bounds.midY)
+                var view = window.hitTest(point, with: nil)
+                while let next = view, !(next is UIScrollView) { view = next.superview }
+                guard let scroll = view as? UIScrollView else { return XCTFail("Setup should scroll in a short window") }
+                let rect = scroll.convert(scroll.bounds.inset(by: scroll.adjustedContentInset), to: window)
+                    .intersection(window.safeAreaLayoutGuide.layoutFrame)
+                print(prefix + name, "viewport", rect, "window", window.bounds, "safe area", window.safeAreaInsets, "content", scroll.contentSize)
+                XCTAssertEqual(scroll.contentSize.width, rect.width, accuracy: 1)
+                if name == "long" {
+                    XCTAssertGreaterThan(scroll.contentSize.height, rect.height)
+                    scroll.contentOffset.y = scroll.contentSize.height - rect.height - scroll.adjustedContentInset.top
+                    try await screenshot(window, prefix + "bottom")
+                } else {
+                    XCTAssertEqual(scroll.contentSize.height, rect.height, accuracy: 1)
+                }
+            }
+            try await capture("progress")
+            try await install("failed")
+            try await capture("failed")
+            XCTAssertNil(hosts.pendingPai)
+            await app.retryPai(id)
+            XCTAssertEqual(hosts.pendingPai, id)
+            XCTAssertNil(hosts.setupFailure(id))
+            try await capture("retry")
+            await app.retryPai(id)
+            XCTAssertEqual(lock.withLock { retries }, p.chinese ? 1 : 3)
+            try await install("unknown")
+            XCTAssertEqual(hosts.pendingPai, id)
+            try await install("failed")
+            try await screenshot(window, prefix + "recover")
+            app.memberDeletionRequest = app.workspace.bots.first
+            try await Task.sleep(for: .milliseconds(350))
+            hosts.disconnect()
+            try await Task.sleep(for: .milliseconds(350))
+            XCTAssertNil(app.memberDeletionRequest)
+            XCTAssertNil(hosts.setupFailure(id))
+            _ = hosts.receive(.ready, from: HostExample.account)
+            try await install("failed")
+            await app.retryPai(id)
+            try await install("initializing")
+            try await install("ready")
+            XCTAssertEqual(app.navigationRequest?.id, id)
+            try await Task.sleep(for: .milliseconds(450))
+            try await screenshot(window, prefix + "ready")
+            XCTAssertNil(app.navigationRequest)
+            XCTAssertEqual(app.chatConversation(app.activeConversation)?.botID, id)
+            if language == .en {
+                let phone = UIDevice.current.userInterfaceIdiom == .phone
+                let bounds = window.bounds
+                if phone {
+                    scene.requestGeometryUpdate(.iOS(interfaceOrientations: .landscapeRight))
+                    try await Task.sleep(for: .milliseconds(700))
+                } else {
+                    window.bounds = CGRect(x: 0, y: 0, width: bounds.height, height: bounds.width)
+                }
+                defer {
+                    if phone { scene.requestGeometryUpdate(.iOS(interfaceOrientations: .portrait)) }
+                    else { window.bounds = bounds }
+                }
+                hosts.pendingPai = id
+                try await install("initializing")
+                window.rootViewController = UIHostingController(rootView: Workbench()
+                    .environmentObject(p).environmentObject(app).environment(\.locale, p.locale)
+                    .environment(\.scenePhase, .active))
+                window.makeKeyAndVisible()
+                try await Task.sleep(for: .milliseconds(450))
+                XCTAssertGreaterThan(window.bounds.width, window.bounds.height)
+                try await capture("rotated")
+                row["name"] = String(repeating: "Museum planning and educational projects ", count: 3)
+                row["setup_error"] = String(repeating: "The agent cannot connect. Check the device and retry. ", count: 18)
+                window.traitOverrides.preferredContentSizeCategory = .accessibilityLarge
+                try await install("failed")
+                try await capture("long")
+            }
+            window.rootViewController = nil
+        }
+    }
+}

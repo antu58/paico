@@ -428,44 +428,40 @@ struct PaiSetupStatus: View {
     @EnvironmentObject private var p: Preferences
     @EnvironmentObject private var state: AppState
     let bot: Bot
-    let pai: HostPai
 
     var body: some View {
         let hosts = state.hosts
-        let failed = pai.setup_status == "failed"
-        VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                MemberAvatar(bot: bot, size: SidebarGeometry.avatarSize)
-                Text(bot.name).lineLimit(1)
-                Spacer()
-                Menu {
-                    Button(p.text("删除", "Delete"), systemImage: "trash", role: .destructive) {
+        CenteredPanel {
+            VStack(spacing: 12) {
+                MemberAvatar(bot: bot, size: 64, variant: .circle).accessibilityHidden(true)
+                Text(bot.name).font(.headline).foregroundStyle(SkiffTheme.ink)
+                if let pai = hosts?.setupFailure(bot.id) {
+                    Text(p.text("配置失败", "Setup failed")).foregroundStyle(SkiffTheme.danger)
+                    let reason = pai.setup_error?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    Text(reason.range(of: "^[A-Z0-9_]*$", options: .regularExpression) != nil
+                         ? p.text("请检查所属设备和智能体是否可用。", "Check that the device and agent are available.")
+                         : reason)
+                        .font(.footnote).foregroundStyle(SkiffTheme.muted)
+                    Button(p.text("重试配置", "Retry setup")) { Task { await state.retryPai(bot.id) } }
+                        .buttonStyle(SkiffSecondaryButtonStyle())
+                        .disabled(hosts?.current?.nodes[pai.host_node_id]?.canHostPai != true)
+                    Button(p.text("删除派派", "Delete Pai"), role: .destructive) {
                         state.memberDeletionRequest = bot
                     }
-                } label: {
-                    Image(systemName: "ellipsis").frame(width: 44, height: 44)
+                    .buttonStyle(SkiffDangerButtonStyle(solid: false))
+                    .onDisappear {
+                        if state.memberDeletionRequest?.id == bot.id { state.memberDeletionRequest = nil }
+                    }
+                } else {
+                    HStack {
+                        ProgressView().controlSize(.small)
+                        Text(p.text("正在配置派派…", "Setting up your Pai…"))
+                    }.foregroundStyle(SkiffTheme.muted)
                 }
-                .disabled(hosts?.current == nil || hosts?.submission != nil)
-                .accessibilityLabel(p.text("派派更多操作", "More Pai actions"))
             }
-            if failed {
-                Text(p.text("配置失败", "Setup failed")).foregroundStyle(SkiffTheme.danger)
-                let reason = pai.setup_error?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                Text(reason.range(of: "^[A-Z0-9_]*$", options: .regularExpression) != nil
-                     ? p.text("请检查所属设备和智能体是否可用。", "Check that the device and agent are available.")
-                     : reason)
-                    .font(.footnote).foregroundStyle(SkiffTheme.muted)
-                Button(p.text("重试配置", "Retry setup")) { Task { await state.retryPai(bot.id) } }
-                    .frame(minHeight: 44)
-                    .disabled(hosts?.submission != nil || hosts?.current?.nodes[pai.host_node_id]?.canHostPai != true)
-            } else {
-                HStack {
-                    ProgressView().controlSize(.small)
-                    Text(p.text("正在配置派派…", "Setting up your Pai…"))
-                }.foregroundStyle(SkiffTheme.muted)
-            }
+            .font(.subheadline)
+            .frame(maxWidth: 480)
+            .disabled(state.busy || state.deletingBotIDs.contains(bot.id))
         }
-        .font(.subheadline)
-        .frame(maxWidth: 480)
     }
 }

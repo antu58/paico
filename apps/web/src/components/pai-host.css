@@ -24,10 +24,10 @@
 .pai-create :is(input,textarea,select) { width: 100%; margin-top: 6px; font-size: 16px; }
 .pai-create textarea { display: block; resize: vertical; }
 .pai-create [role=alert] { color: var(--danger); }
-.pai-setup {
-  display: flex; flex: 1; flex-direction: column; gap: 12px; align-items: center;
-  justify-content: center; padding: 24px; text-align: center; overflow-wrap: anywhere;
-}
-.pai-setup p { display: flex; gap: 8px; align-items: center; margin: 0; color: var(--muted); }
+.empty.pai-setup { gap: 12px; scrollbar-gutter: stable both-edges; }
+.pai-setup strong { color: var(--text); }
+.pai-setup p { margin: 0; }
+.pai-setup [role=status] { display: flex; gap: 8px; align-items: center; }
+.pai-setup svg { flex: none; }
 .pai-setup button { min-height: 44px; }
 .pai-setup .text-button { color: var(--danger); }

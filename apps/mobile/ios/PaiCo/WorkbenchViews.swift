@@ -4,6 +4,7 @@ struct Destination: Hashable {
     var id: String
     var conversation: String?
     var startNewSession = false
+    var setupCompleted = false
 
     func initialSession(in sessions: @autoclosure () -> [Conversation]) -> String? {
         if startNewSession { return nil }
@@ -348,8 +349,20 @@ struct WorkspaceList: View {
                     switch area {
                     case .bots:
                         ForEach(w.orderedMembers.filter { includes($0.displayName(chinese: p.chinese) + " " + ($0.summary ?? "")) }) { bot in
-                            if let pai = state.hosts?.baseline?.bots[bot.id], pai.needsSetup {
-                                PaiSetupStatus(bot: bot, pai: pai)
+                            if state.hosts?.baseline?.bots[bot.id]?.needsSetup == true {
+                                target(bot.id) {
+                                    HStack(spacing: SidebarGeometry.gap) {
+                                        MemberAvatar(bot: bot, size: SidebarGeometry.avatarSize)
+                                        Text(bot.name).font(.subheadline).foregroundStyle(SkiffTheme.paiHeading)
+                                        let failed = state.hosts?.setupFailure(bot.id) != nil
+                                        Text(failed ? p.text("配置失败", "Setup failed") : p.text("配置中", "Setting up"))
+                                            .font(.caption).foregroundStyle(SkiffTheme.muted).layoutPriority(1)
+                                    }
+                                    .lineLimit(1)
+                                    .frame(maxWidth: .infinity, minHeight: SidebarGeometry.controlWidth, alignment: .leading)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
                             } else {
                                 memberSection(bot)
                             }
@@ -1443,8 +1456,8 @@ struct WorkspaceDetail: View {
             switch area {
             case .bots:
                 if let bot = state.workspace.bots.first(where: { $0.id == id }) {
-                    if let pai = state.hosts?.baseline?.bots[id], pai.needsSetup {
-                        PaiSetupStatus(bot: bot, pai: pai).padding()
+                    if state.hosts?.baseline?.bots[id]?.needsSetup == true {
+                        PaiSetupStatus(bot: bot)
                     } else {
                         BotChat(bot: bot, requestedSession: requestedSession, startNewSession: startNewSession,
                                 showsConversationToolbar: true, showsBackButton: showsBackButton)

@@ -2,15 +2,14 @@ package com.paico.mobile
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.google.gson.JsonObject
@@ -125,11 +124,16 @@ internal fun PaiForm(model: AppModel, guided: Boolean = false, close: () -> Unit
 }
 
 @Composable
-internal fun PaiSetup(model: AppModel, client: HostClient, pai: HostPai?) {
-    val failed = pai?.setupStatus == "failed"
-    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(18.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        if (failed) {
+internal fun PaiSetup(model: AppModel, client: HostClient, id: String) {
+    if (client.waitingFor == id) ObservePaiSetup(model, client, id)
+    val member = model.workspaceBots.find { it.id == id }
+    val pai = client.failedSetup(id)
+    CenteredEmptyContent(Modifier.testTag("pai-setup"), contentTag = "pai-setup-content") {
+        Avatar(model, member, size = 56.dp, variant = AvatarVariant.Circle)
+        if (member != null) Text(model.memberName(member), style = MaterialTheme.typography.titleLarge,
+            textAlign = TextAlign.Center)
+        if (pai != null && member != null && member.deletingAt.isEmpty()) {
+            var confirm by remember(member.name) { mutableStateOf(false) }
             Text(model.t("配置失败", "Setup failed"), color = linear.danger)
             Text(when (val error = pai.setupError?.trim()) {
                 "HOST_AGENT_UNAVAILABLE", "AGENT_UNAVAILABLE" ->
@@ -139,21 +143,26 @@ internal fun PaiSetup(model: AppModel, client: HostClient, pai: HostPai?) {
                 else -> error?.takeIf { message -> message.length in 1..240 && message.none(Char::isISOControl) &&
                     message.any { it.isLowerCase() || it.code > 127 } } ?:
                     model.t("请检查设备和智能体是否可用，然后重试。", "Check the device and agent, then try again.")
-            })
+            }, Modifier.widthIn(max = 420.dp), textAlign = TextAlign.Center, color = linear.secondary)
             LinearSecondaryButton({ model.retrySetup(pai.id) }, enabled = !model.busy &&
                 client.sync.current?.nodes?.get(pai.hostId)?.canCreate == true) {
                 Text(model.t("重试初始化", "Retry setup"))
             }
+            LinearTextButton({ confirm = true }, enabled = !model.busy,
+                colors = ButtonDefaults.textButtonColors(contentColor = linear.danger)) {
+                Text(model.t("删除派派", "Delete Pai"))
+            }
+            if (confirm) DeleteMemberDialog(model, member, close = { confirm = false }, deleted = { confirm = false })
         } else {
             CircularProgressIndicator(Modifier.size(26.dp), strokeWidth = 2.dp)
-            Text(if (client.sync.current == null) model.t("正在确认配置状态…", "Checking setup…")
-                else model.t("正在配置派派…", "Setting up your Pai…"))
+            Text(if (client.sync.current?.bots?.get(id) == null) model.t("正在确认配置状态…", "Checking setup…")
+                else model.t("正在配置派派…", "Setting up your Pai…"), textAlign = TextAlign.Center, color = linear.secondary)
         }
     }
 }
 
 @Composable
-internal fun PaiSetupDialog(model: AppModel, client: HostClient, id: String) {
+private fun ObservePaiSetup(model: AppModel, client: HostClient, id: String) {
     val live = client.sync.current
     val pai = client.sync.baseline?.bots?.get(id)
     fun dismiss() { client.waitingFor = null }
@@ -165,7 +174,7 @@ internal fun PaiSetupDialog(model: AppModel, client: HostClient, id: String) {
             return@LaunchedEffect
         }
         observed = true
-        if (pai.setupStatus == "ready" && model.workspace.bots.any { it.id == id && it.deletingAt.isEmpty() }) {
+        if (live.bots[id]?.setupStatus == "ready" && model.workspace.bots.any { it.id == id && it.deletingAt.isEmpty() }) {
             dismiss()
             model.openChat(id, live.onboarding.firstSessionId?.takeIf { session ->
                 model.book.sessions.any { it.id == session && it.botId == id }
@@ -181,8 +190,4 @@ internal fun PaiSetupDialog(model: AppModel, client: HostClient, id: String) {
             }
         }
     }
-    LinearDialog(onDismissRequest = ::dismiss, title = { Text(pai?.name ?: model.t("新建派派", "New Pai"),
-        maxLines = 2, overflow = TextOverflow.Ellipsis) },
-        text = { PaiSetup(model, client, pai) },
-        confirmButton = { LinearTextButton(::dismiss) { Text(model.t("关闭", "Close")) } }, dismissButton = {})
 }

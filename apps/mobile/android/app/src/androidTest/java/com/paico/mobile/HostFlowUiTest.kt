@@ -722,8 +722,10 @@ class HostFlowUiTest {
             compose.onNode(isDialog()).assertDoesNotExist()
         }
         api.guide = false
+        // A targeted invalidation replaces the live view without revoking unrelated devices.
+        val previous = model.hosts!!.sync.current!!
         nodeEvent(model, "bot.created")
-        compose.waitUntil(5_000) { model.hosts!!.sync.current == null }
+        compose.waitUntil(5_000) { model.hosts!!.sync.current !== previous }
         released.complete(Unit)
         compose.waitUntil(10_000) { !model.busy && model.workspace.bots.isNotEmpty() }
         assertEquals(1, creates)
@@ -734,7 +736,8 @@ class HostFlowUiTest {
             assertEquals(null, model.hosts!!.waitingFor)
         } else {
             assertEquals("b".repeat(32), model.hosts!!.waitingFor)
-            compose.onNodeWithText("关闭").assertIsDisplayed().performClick()
+            compose.onNodeWithTag("pai-setup-content").assertIsDisplayed()
+            compose.onNode(hasContentDescription("返回") or hasContentDescription("关闭")).assertIsDisplayed().performClick()
             assertEquals(null, model.hosts!!.waitingFor)
         }
     }
@@ -900,12 +903,82 @@ class HostFlowUiTest {
         compose.runOnIdle { model.error?.let { throw it } }
     }
 
+    private fun setupShot(scene: String, failed: Boolean = false) {
+        val panel = compose.onNodeWithTag("pai-setup").fetchSemanticsNode().boundsInRoot
+        val group = compose.onNodeWithTag("pai-setup-content").fetchSemanticsNode()
+        val bounds = group.boundsInRoot
+        assertEquals(panel.center.x, bounds.center.x, 1f)
+        assertEquals(panel.center.y, bounds.center.y, 1f)
+        assertEquals(group.size.height.toFloat(), bounds.height, 1f)
+        if (!failed) {
+            compose.onAllNodes(hasAnyAncestor(hasTestTag("pai-setup")) and hasClickAction(),
+                useUnmergedTree = true).assertCountEquals(0)
+            compose.onNodeWithTag("confirm-delete-member").assertDoesNotExist()
+            compose.onNodeWithTag("tablet-member-details").assertDoesNotExist()
+        }
+        android.util.Log.i("PaiSetupBounds", "$scene $panel $bounds")
+        shot(scene)
+    }
+
+    @Test fun setupReentry() {
+        val api = AcquisitionEndpoint("complete")
+        val name = "Orbit · Project planning, weekly updates and research"
+        val error = "This device is running low on storage. Free up space on the device. ".repeat(3).trim()
+        val bot = "b".repeat(32)
+        var status = "pending"
+        val model = restoredModel(object : Endpoint by api {
+            override suspend fun request(path: String, method: String, body: JsonObject?): JsonElement =
+                api.request(path, method, body).also { response ->
+                    if (path.substringBefore('?') in setOf("/api/v1/workspace", "/api/v1/workspace/delta")) {
+                        response.asJsonObject.rows("bots").single().apply {
+                            addProperty("name", name)
+                            addProperty("setup_status", status)
+                            addProperty("setup_error", error)
+                        }
+                    }
+                }
+        })
+        connect()
+        compose.waitUntil(10_000) { model.hosts?.sync?.current?.bots?.get(bot)?.setupStatus == status }
+        val scale = mutableStateOf(1f)
+        compose.runOnIdle { model.changeLanguage(Language.en); model.changeAppearance(Appearance.dark) }
+        render(model) {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, scale.value)) {
+                AppShell(model)
+            }
+        }
+        compose.onNodeWithTag("member-row-$bot").performClick()
+        compose.onNodeWithText(error).assertDoesNotExist()
+        setupShot("unknown")
+        val toggle = compose.onNodeWithTag("conversation-list-toggle")
+        if (compose.onAllNodesWithTag("member-list-divider").fetchSemanticsNodes().isNotEmpty()) {
+            toggle.performClick()
+            setupShot("collapsed")
+            toggle.performClick()
+        }
+        status = "failed"
+        nodeEvent(model, "bot.updated")
+        compose.waitUntil(10_000) { model.hosts!!.failedSetup(bot) != null }
+        compose.runOnIdle { scale.value = 1.7f }
+        compose.onNode(hasText(name) and hasAnyAncestor(hasTestTag("pai-setup"))).assertIsDisplayed()
+        shot("large-top")
+        compose.onNodeWithText(error).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Retry setup").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Delete Pai").performScrollTo().assertIsDisplayed()
+        shot("large-bottom")
+        compose.runOnIdle { scale.value = 1f; model.hosts!!.sync.connectionReady(false) }
+        compose.onNodeWithText(error).assertDoesNotExist()
+        compose.onNodeWithText("Checking setup…").assertIsDisplayed()
+        setupShot("offline")
+    }
+
     @Test fun paiLifecycle() {
         val api = AcquisitionEndpoint("first").apply { extra = true }
         val preview = PreviewEndpoint(false)
         var setup = ""
         var creates = 0
         var retries = 0
+        val retry = CompletableDeferred<Unit>()
         var deletes = 0
         val bot = "b".repeat(32)
         val session = "c".repeat(32)
@@ -925,6 +998,7 @@ class HostFlowUiTest {
                     assertEquals("POST", method)
                     assertEquals(null, body)
                     retries++
+                    retry.await()
                     setup = "initializing"
                     json("id" to bot, "setup_status" to setup)
                 }
@@ -990,19 +1064,32 @@ class HostFlowUiTest {
         text("创建").performSemanticsAction(SemanticsActions.OnClick) { it(); it() }
         ready { model.hosts!!.waitingFor == bot && model.hosts!!.sync.current!!.showGuide == false }
         assertEquals(GuideStep.Closed, model.hosts!!.guide)
-        shot("initializing")
+        setupShot("initializing")
         setup = "failed"
         nodeEvent(model, "bot.updated")
         ready { model.hosts!!.sync.current!!.bots[bot]?.setupStatus == "failed" }
         text("设备存储空间不足").assertIsDisplayed()
-        shot("failed")
-        text("重试初始化").performClick()
+        setupShot("failed", failed = true)
+        text("删除派派").performClick()
+        tag("confirm-delete-member").assertIsNotEnabled()
+        text("取消").performClick()
+        assertEquals(0, deletes)
+        text("重试初始化").performSemanticsAction(SemanticsActions.OnClick) { it(); it() }
+        compose.waitUntil(5_000) { retries == 1 }
+        text("正在配置派派…").assertIsDisplayed()
+        setupShot("retry")
+        retry.complete(Unit)
         ready { retries == 1 && model.hosts!!.sync.current!!.bots[bot]?.setupStatus == "initializing" }
         stream?.close()
         compose.waitUntil(10_000) { model.hosts!!.sync.current == null }
+        text("正在确认配置状态…").assertIsDisplayed()
+        setupShot("checking")
         setup = "ready"
         connect()
         ready { model.hosts!!.waitingFor == null && model.selection.conversation == session }
+        tag("pai-setup").assertDoesNotExist()
+        tag("chat-pane").assertIsDisplayed()
+        shot("ready")
         assertEquals(1, creates)
         assertEquals(1, retries)
         compose.runOnIdle { model.changeLanguage(Language.en); model.changeAppearance(Appearance.dark) }

@@ -1,5 +1,5 @@
 // From apps/web: npx vite build --outDir "$SKIFF_QA_DIR/site"
-// Then with Playwright on NODE_PATH: node src/components/HostWorkspace.audit.cjs [--guide|--toolbox]
+// Then with Playwright on NODE_PATH: node src/components/HostWorkspace.audit.cjs [--guide|--toolbox|--setup]
 const {chromium,_electron}=require("playwright");
 const assert=require("node:assert/strict");
 const {join,sep,extname}=require("node:path");
@@ -606,6 +606,37 @@ async function audit(origin,electron) {
     assert.deepEqual(errors,[]);
   };
   posts=[];patches=[];reads=0;
+  if(process.argv.includes("--setup")){
+    const setup=page.locator(".pai-setup");
+    const check=async(stage,failed=false)=>{
+      await setup.locator(failed?"button.secondary":"[role=status]").waitFor();
+      await shot((electron?"electron-":"chrome-")+stage);
+      assert.equal(await setup.locator("button,a,[tabindex],[role=button]").count(),failed?2:0);
+      if(!failed)assert.doesNotMatch(await setup.ariaSnapshot(),/删除派派|Delete Pai|重试|Retry/);
+      assert(await setup.evaluate(el=>{
+        const main=el.parentElement, area=main.getBoundingClientRect();
+        const top=el.previousElementSibling?.getBoundingClientRect().bottom??area.top+main.clientTop;
+        const items=[...el.children].map(child=>child.getBoundingClientRect());
+        return items.every(r=>Math.abs(r.left+r.right-2*(area.left+main.clientLeft)-main.clientWidth)<=2) &&
+          Math.abs(items[0].top+items.at(-1).bottom-top-area.bottom)<=2;
+      }));
+    };
+    try {
+      switchTo("first",true);mode="async";await go(false);
+      await newPai.click();await form.waitFor();await name();
+      await check("initializing");
+      await button("收起左侧栏").click();await check("folded");
+      if(!electron)await page.setViewportSize({width:390,height:844});
+      Object.assign(state.bots[0],{setup_status:"failed",setup_error:"设备已离线"});
+      emit("bot.updated");await check("failed",true);
+      const retried=page.waitForResponse(r=>r.url().endsWith("/retry-setup"));
+      await setup.locator(".secondary").click();await retried;await check("retry");
+      state.bots[0].setup_status="ready";emit("bot.updated");
+      await visible(".chat-area textarea");
+      assert.equal(await setup.count(),0);
+      return;
+    } finally {await close();}
+  }
   if(process.argv.includes("--presence")){
     try {
       for(const width of electron?[1440,1024]:[1440,768,390])for(const en of [false,true])await verifyPresence(width,en);

@@ -923,14 +923,33 @@ struct Workbench: View {
         }
     }
 
+    private var pendingSetup: HostPai? {
+        guard let hosts = state.hosts, hosts.submission == nil, let id = hosts.pendingPai, state.workspace.cursor == hosts.cursor,
+              let pai = hosts.current?.bots[id], pai.needsSetup else { return nil }
+        return pai
+    }
+
     var body: some View {
         presentedShell
+        .onChange(of: pendingSetup, initial: true) { _, pai in
+            guard let pai, area == .bots else { return }
+            if pai.setup_status == "failed" { state.hosts?.pendingPai = nil }
+            if isTablet {
+                openTab(pai.id, nil)
+            } else {
+                botPath = [Destination(id: pai.id)]
+            }
+        }
         .onChange(of: area) { _, _ in
             state.hosts?.cancelAcquisition()
             state.hosts?.pendingPai = nil
         }
-        .onChange(of: botPath) { state.hosts?.pendingPai = nil }
-        .onChange(of: tabs.active) { state.hosts?.pendingPai = nil }
+        .onChange(of: botPath) {
+            if !isTablet, botPath.last?.id != state.hosts?.pendingPai { state.hosts?.pendingPai = nil }
+        }
+        .onChange(of: tabs.lastBotID) {
+            if isTablet, tabs.lastBotID != state.hosts?.pendingPai { state.hosts?.pendingPai = nil }
+        }
         .task(id: state.hosts?.pendingPai) {
             guard let hosts = state.hosts, let id = hosts.pendingPai else { return }
             do { try await Task.sleep(for: .seconds(45)) } catch { return }
@@ -955,6 +974,11 @@ struct Workbench: View {
         }
         .onChange(of: state.navigationRequest, initial: true) { _, request in
             guard let original = request, let request = original.resolvingDraft(in: state) else { return }
+            // The setup destination switches to BotChat in place when its Pai becomes ready.
+            if original.setupCompleted, !isTablet, area == .bots, botPath == [Destination(id: request.id)] {
+                state.navigationRequest = nil
+                return
+            }
             let needsNewStack = area != .bots || (!botPath.isEmpty && botPath != [request])
             pendingSearchTarget = nil
             phoneHit = nil
@@ -1059,13 +1083,15 @@ struct Workbench: View {
                     .disabled(activeBot == nil || settingUp || state.busy)
                     .accessibilityIdentifier("skiff-chat-new-conversation")
 
-                    TabletBarButton(symbol: "ellipsis", label: p.text("派派详情", "Pai Details")) {
-                        withAnimation(.easeInOut(duration: 0.2)) { memberInspector.toggle() }
+                    if !settingUp {
+                        TabletBarButton(symbol: "ellipsis", label: p.text("派派详情", "Pai Details")) {
+                            withAnimation(.easeInOut(duration: 0.2)) { memberInspector.toggle() }
+                        }
+                        .accessibilityAddTraits(memberInspector ? .isSelected : [])
+                        .accessibilityValue(memberInspector ? p.text("已展开", "Expanded") : p.text("已收起", "Collapsed"))
+                        .accessibilityIdentifier("skiff-chat-member-details")
+                        .disabled(activeBot == nil)
                     }
-                    .accessibilityAddTraits(memberInspector ? .isSelected : [])
-                    .accessibilityValue(memberInspector ? p.text("已展开", "Expanded") : p.text("已收起", "Collapsed"))
-                    .accessibilityIdentifier("skiff-chat-member-details")
-                    .disabled(activeBot == nil || settingUp)
                 }
             }
             .padding(.horizontal, 6)
@@ -1316,6 +1342,11 @@ struct Workbench: View {
         if tabs.lastBotID != botID {
             tabs.select(botID: botID, visible: visibleTabs(for: botID))
         }
+        if state.hosts?.baseline?.bots[botID]?.needsSetup == true {
+            memberInspector = false
+            sidebarDrawer = false
+            return
+        }
         guard let sessionID = sessionID ?? state.initialChat(for: botID) else { return }
         let tab = SessionTab(botID: botID, sessionID: sessionID)
         guard validTabs.contains(tab) else { return }
@@ -1464,8 +1495,8 @@ struct TabletChatWorkspace: View {
                         WorkspaceUnavailable()
                     } else if state.workspace.bots.isEmpty {
                         PaiEmptyView()
-                    } else if let bot = activeBot, let pai = state.hosts?.baseline?.bots[bot.id], pai.needsSetup {
-                        PaiSetupStatus(bot: bot, pai: pai).padding()
+                    } else if let bot = activeBot, state.hosts?.baseline?.bots[bot.id]?.needsSetup == true {
+                        PaiSetupStatus(bot: bot)
                     } else if activeBot == nil {
                         RiverEmptyState(scene: .call, title: p.text("还没有派派", "No Pais yet"))
                     } else if let active = tabs.active, let bot = activeBot {
@@ -1483,7 +1514,7 @@ struct TabletChatWorkspace: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(SkiffTheme.canvas)
 
-                if memberInspector, let bot = activeBot {
+                if memberInspector, let bot = activeBot, state.hosts?.baseline?.bots[bot.id]?.needsSetup != true {
                     SkiffTheme.scrim
                         .ignoresSafeArea()
                         .onTapGesture {

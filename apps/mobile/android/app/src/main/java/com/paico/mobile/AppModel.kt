@@ -1982,6 +1982,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     fun addConversation() { focusNewChat(selection.bot) }
     fun openNewConversation(botId: String) {
         if (!focusNewChat(botId)) return
+        hosts?.waitingFor = null
         page = Page.Bots
         chatNavigation++
     }
@@ -2023,17 +2024,16 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         val current = client.sync.current ?: throw ApiFailure(409)
         val bot = current.bots[id] ?: throw ApiFailure(404)
         if (bot.setupStatus != "failed" || current.nodes[bot.hostId]?.canCreate != true) throw ApiFailure(409)
-        val navigation = pushNavigationVersion
-        val selected = selection.takeUnless { client.waitingFor == id }
+        client.waitingFor = id
+        client.retryingSetup = id
         try {
             repo.retrySetup(id)
-            if (repository === repo && page == Page.Bots && navigation == pushNavigationVersion &&
-                selected == selection && selected.bot == id) client.waitingFor = id
         } finally {
             if (repository === repo) {
                 client.sync.resync()
                 requestWorkspaceSync(refreshNodes = true)
             }
+            client.retryingSetup = null
         }
     }
     internal val resourceJobs = mutableStateMapOf<Pair<String, String>, Job>()

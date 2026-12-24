@@ -4,6 +4,8 @@
 
 ## Host v1
 
+新建派派配置页选 `App.test.tsx -t 'setup actions|keeps setup out'`、[Web / Electron](../apps/web/README.md#宿主协议隔离验收) 的 `HostWorkspace.audit.cjs --setup`、Apple `HostSetupTests/testSetupPanel`、Android `HostFlowUiTest#paiLifecycle` 和 `#setupReentry`。量取内容组相对主区的中心，核对仅确认失败时显示重试和删除，重试、断流或状态未明时撤下操作，就绪后进入会话。
+
 工作台与首次教学（#785）见 [Web / Electron](../apps/web/README.md#宿主协议隔离验收) 的启动选测及 `HostWorkspace.audit.cjs --guide`、[Apple](../apps/mobile/ios/README.md) 的 `testGuideWorkspaceShell`、`testGuidePatchAndLateCreation` 和 [Android](../apps/mobile/android/README.md#android-宿主-v1-隔离验证) 的 `HostClientTest`、`HostFlowUiTest`。检查先显示工作台、仅显式 true 首次弹出、接入后等待同意、异端关闭或创建收口、断流撤权、失败重试、切号与删空不复弹。桌面端从冷启动到工具箱重试都不能出现前置设备选择卡。
 
 宿主展示与撤权（#764）：Web / Electron 选 `HostDevices.test.tsx -t "keeps the origin"`、`hostSnapshot.test.ts`；Apple 选 `HostWorkspaceTests/testStableDisplayDuringReconnect`；Android 选 `HostSyncTest.stableDisplayDuringReconnect`、`HostClientTest.modelWriteBoundToVersionAndLiveCatalog`。同一账号分别以在线、离线投影回放三轮断连、ready、宿主事件及缺域增量；来源行和只读账号槽不重挂，断流不得读记忆、写配置或沿用旧代授权。删除、拒绝访问、退出或换号立即清除。

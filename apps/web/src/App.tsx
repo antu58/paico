@@ -254,7 +254,11 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     setSearchOpen(false);setSearchTask(undefined);setChatTask(undefined);setMessageJump(undefined);
   }, [state?.account?.user_id]);
   const [pendingCloseId, setPendingCloseId] = useState<string>();
-  const [pendingDeleteMember, setPendingDeleteMember] = useState<{id: string; name: string}>();
+  const [pendingDeleteMember, setPendingDeleteMember] = useState<{id: string; name: string; setup?: boolean}>();
+  const [failedSetup,setFailedSetup]=useState<string>();
+  useEffect(()=>{
+    if(pendingDeleteMember?.setup && pendingDeleteMember.id!==failedSetup)setPendingDeleteMember(undefined);
+  },[pendingDeleteMember,failedSetup]);
   const [collapsedState, setCollapsedState] = useState<CollapsedSession[]>([]);
   const [sidebarOpen,setSidebarOpen]=useState(true);
   const sidebarRing = useVisibleIndicator(sidebarOpen ? sessionId ?? undefined : undefined);
@@ -1812,7 +1816,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   const detail =
     page === "bots" ? (
       bot && settingUp ? <PaiSetup key={bot.bot_id} bot={bot} lang={lang} refresh={refreshHosts}
-        remove={()=>setPendingDeleteMember({id:bot.bot_id,name:bot.name})}/> : bot ? (
+        onFailure={setFailedSetup} remove={()=>setPendingDeleteMember({id:bot.bot_id,name:bot.name,setup:true})}/> : bot ? (
         <BotView
           resources={api.resourceClient?.(owner)}
           updateResource={card => {
@@ -1979,6 +1983,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     );
   const listSidebar = (
     <WorkspaceSidebar
+      configuring={settingUp && bot.bot_id!==failedSetup ? bot.bot_id : undefined}
       observeRunning={sidebarRing.observe}
       mutate={mutate}
       state={state}

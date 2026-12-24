@@ -415,6 +415,11 @@ struct HostPage: Decodable {
         return page
     }
 
+    func setupFailure(_ id: String) -> HostPai? {
+        guard submission == nil, let pai = current?.bots[id], pai.setup_status == "failed" else { return nil }
+        return pai
+    }
+
     private func clearProjection() {
         submission = nil
         abandonedSubmission = nil
