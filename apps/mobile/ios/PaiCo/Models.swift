@@ -576,12 +576,38 @@ struct NodeMetrics: Codable, Equatable {
     var gpu_name: String?
     var gpu_memory_used_mb: Double?
     var gpu_memory_total_mb: Double?
+    struct Disk: Codable, Equatable, Identifiable {
+        let id: String
+        let name: String?
+        let total_bytes, used_bytes, free_bytes: Int64?
+    }
+
+    var disks: [Disk]?
     var disk_used_bytes: Double?
     var disk_total_bytes: Double?
     var memory_used_bytes: Double?
     var memory_total_bytes: Double?
     var scope: String?
     var sampled_at: String?
+}
+
+// A missing field allows the legacy reading. Even a null or unreadable list supersedes it.
+private extension KeyedDecodingContainer {
+    func decodeIfPresent(_ type: [NodeMetrics.Disk].Type, forKey key: Key) -> [NodeMetrics.Disk]? {
+        guard contains(key) else { return nil }
+        return (try? decode(type, forKey: key)) ?? []
+    }
+}
+
+extension NodeMetrics {
+    var storageDisks: [Disk]? {
+        if let disks { return disks }
+        guard disk_used_bytes != nil || disk_total_bytes != nil else { return nil }
+        let total = disk_total_bytes.flatMap { Int64(exactly: $0) }
+        let used = disk_used_bytes.flatMap { Int64(exactly: $0) }
+        let free: Int64? = if let total, let used, 0 <= used, used <= total { total - used } else { nil }
+        return [.init(id: "legacy", name: nil, total_bytes: total, used_bytes: used, free_bytes: free)]
+    }
 }
 
 struct AgentQuota: Codable, Equatable {
@@ -706,10 +732,6 @@ extension Node {
         }
         if let gpu = validTelemetryPercent(metrics.gpu_percent), let name = metrics.gpu_name, !name.isEmpty {
             parts.append(.init(text: "GPU \(Int(gpu.rounded()))%", high: gpu >= 85, detail: metrics.gpu_name))
-        }
-        if let used = metrics.disk_used_bytes, let total = metrics.disk_total_bytes,
-           used.isFinite, total.isFinite, used >= 0, total > 0, used <= total {
-            parts.append(.init(text: "\(chinese ? "硬盘" : "Disk") \(occupied(used, total))", high: used / total >= 0.9))
         }
         guard !parts.isEmpty else { return nil }
         return .init(sharedLabel: metrics.scope == "shared" ? (chinese ? "共享" : "Shared") : nil, parts: parts)

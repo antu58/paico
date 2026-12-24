@@ -10,7 +10,9 @@ const capacity = (v: unknown): v is number => typeof v === "number" && Number.is
 const rounded = (v: number) => String(Math.round(v));
 const gb = (v: number) => v < 1024 ** 3 ? (v / 1024 ** 3).toFixed(1) : rounded(v / 1024 ** 3);
 
-export function hardwareParts(node: Node, lang: Lang, compact = false): MetricPart[] {
+type RuntimeNode = Pick<Node,"type"|"online"|"device_type"|"metrics"|"os_version">;
+
+export function hardwareParts(node: RuntimeNode, lang: Lang, compact = false): MetricPart[] {
   if (!node.online || node.type === "cloud" || !["desktop", "server"].includes(node.device_type || "desktop")) return [];
   const m = node.metrics;
   if (!m) return [];
@@ -18,13 +20,10 @@ export function hardwareParts(node: Node, lang: Lang, compact = false): MetricPa
   if (percent(m.cpu_percent)) parts.push({ text: `CPU ${rounded(m.cpu_percent)}%`, high: m.cpu_percent >= 85 });
   if (capacity(m.memory_used_bytes) && capacity(m.memory_total_bytes) && m.memory_total_bytes > 0 && m.memory_used_bytes <= m.memory_total_bytes) parts.push({text: `${lang === "zh" ? "内存" : "Memory"} ${compact?rounded(m.memory_used_bytes/m.memory_total_bytes*100)+"%":`${gb(m.memory_used_bytes)}/${gb(m.memory_total_bytes)} GB`}`, high: m.memory_used_bytes/m.memory_total_bytes>=.9});
   if (m.gpu_name && percent(m.gpu_percent)) parts.push({ text: `GPU ${rounded(m.gpu_percent)}%`, high: m.gpu_percent >= 85, detail: m.gpu_name });
-  if (capacity(m.disk_used_bytes) && capacity(m.disk_total_bytes) && m.disk_total_bytes > 0 && m.disk_used_bytes <= m.disk_total_bytes) {
-    parts.push({text: `${lang === "zh" ? "硬盘" : "Disk"} ${compact?rounded(m.disk_used_bytes/m.disk_total_bytes*100)+"%":`${gb(m.disk_used_bytes)}/${gb(m.disk_total_bytes)} GB`}`, high: m.disk_used_bytes / m.disk_total_bytes >= .9});
-  }
   return parts;
 }
 
-export function DeviceRuntime({node, lang}: {node: Node; lang: Lang}) {
+export function DeviceRuntime({node, lang}: {node: RuntimeNode; lang: Lang}) {
   const status = node.online ? (lang === "zh" ? "设备在线" : "Device online") : (lang === "zh" ? "设备离线" : "Device offline");
   return <div className="device-runtime hardware-detail">
     <span className="device-status"><Dot online={node.online}/>{status}</span>

@@ -9,7 +9,7 @@ const agent: Agent = {agent_id:"codex",kind:"codex",enabled:true};
 
 describe("optional node telemetry",()=>{
   it("shows only valid values, including genuine zeroes",()=>{
-    expect(hardwareParts(node,"zh").map(p=>p.text)).toEqual(["CPU 0%","硬盘 86/117 GB"]);
+    expect(hardwareParts(node,"zh").map(p=>p.text)).toEqual(["CPU 0%"]);
     const invalid={...node,metrics:{cpu_percent:-1,gpu_percent:Infinity,disk_used_bytes:500,disk_total_bytes:400}};
     expect(hardwareParts(invalid,"zh")).toEqual([]);
   });
@@ -19,7 +19,7 @@ describe("optional node telemetry",()=>{
   it("omits cloud and offline hardware and shows actual desktop metrics",()=>{
     expect(hardwareParts({...node,type:"cloud",device_type:"cloud",metrics:{cpu_percent:85,gpu_percent:84}},"zh")).toEqual([]);
     expect(hardwareParts({...node,online:false},"zh")).toEqual([]);
-    expect(hardwareParts({...node,metrics:{cpu_percent:85,gpu_percent:84,gpu_name:"NVIDIA",memory_used_bytes:gib(4),memory_total_bytes:gib(8),disk_used_bytes:gib(10),disk_total_bytes:gib(100)}},"zh").map(x=>x.text)).toEqual(["CPU 85%","内存 4/8 GB","GPU 84%","硬盘 10/100 GB"]);
+    expect(hardwareParts({...node,metrics:{cpu_percent:85,gpu_percent:84,gpu_name:"NVIDIA",memory_used_bytes:gib(4),memory_total_bytes:gib(8),disk_used_bytes:gib(10),disk_total_bytes:gib(100)}},"zh").map(x=>x.text)).toEqual(["CPU 85%","内存 4/8 GB","GPU 84%"]);
   });
 });
 

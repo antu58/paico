@@ -6426,8 +6426,8 @@ final class PaiCoTests: XCTestCase {
         let gib: Double = 1_073_741_824
         var node = Node(node_id: "machine", name: "Machine", online: true, engines: [], device_type: "desktop",
                         metrics: .init(cpu_percent: 0, disk_used_bytes: 86 * gib, disk_total_bytes: 117 * gib))
-        XCTAssertEqual(node.hardwareLoad(chinese: true)?.parts, [.init(text: "CPU 0%"), .init(text: "硬盘 86/117 GB")])
-        XCTAssertEqual(node.hardwareLoad(chinese: false)?.parts.map(\.text), ["CPU 0%", "Disk 86/117 GB"])
+        XCTAssertEqual(node.hardwareLoad(chinese: true)?.parts, [.init(text: "CPU 0%")])
+        XCTAssertEqual(node.hardwareLoad(chinese: false)?.parts.map(\.text), ["CPU 0%"])
         for mobileType in ["ios", "android"] {
             node.device_type = mobileType
             XCTAssertNil(node.hardwareLoad(chinese: true))
@@ -6442,12 +6442,12 @@ final class PaiCoTests: XCTestCase {
         node.device_type = "server"
         node.metrics = .init(cpu_percent: 84.9, gpu_percent: 85, gpu_name: "NVIDIA", disk_used_bytes: 90 * gib, disk_total_bytes: 100 * gib)
         let load = try XCTUnwrap(node.hardwareLoad(chinese: false))
-        XCTAssertEqual(load.parts.map(\.text), ["CPU 85%", "GPU 85%", "Disk 90/100 GB"])
-        XCTAssertEqual(load.parts.map(\.high), [false, true, true])
+        XCTAssertEqual(load.parts.map(\.text), ["CPU 85%", "GPU 85%"])
+        XCTAssertEqual(load.parts.map(\.high), [false, true])
         XCTAssertEqual(load.parts[1].detail, "NVIDIA")
         node.metrics = .init(cpu_percent: 85, gpu_percent: 84, gpu_name: "NVIDIA", disk_used_bytes: 0, disk_total_bytes: gib)
-        XCTAssertEqual(node.hardwareLoad(chinese: false)?.parts.map(\.high), [true, false, false])
-        XCTAssertEqual(node.hardwareLoad(chinese: false)?.parts.last?.text, "Disk 0.0/1 GB")
+        XCTAssertEqual(node.hardwareLoad(chinese: false)?.parts.map(\.high), [true, false])
+        XCTAssertEqual(node.metrics?.storageDisks?.first?.free_bytes, Int64(gib))
         node.metrics = .init(cpu_percent: -1, gpu_percent: .infinity, disk_used_bytes: 501, disk_total_bytes: 500, scope: "shared")
         XCTAssertNil(node.hardwareLoad(chinese: false))
         node.metrics = .init(cpu_percent: .nan, gpu_percent: 101, disk_used_bytes: -1, disk_total_bytes: 500)

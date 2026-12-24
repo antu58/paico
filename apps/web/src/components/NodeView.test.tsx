@@ -257,7 +257,7 @@ it("renders only real device capabilities and independent agent cards in the req
  await act(async()=>root.render(<NodeView node={online} state={seed} lang="zh" mutate={async()=>true} openList={()=>{}}/>));
  expect(host.textContent).toContain("设备信息");expect(host.textContent).toContain("CPU 18%");expect(host.textContent).toContain("内存");expect(host.textContent).toContain("GPU 42%");expect(host.textContent).toContain("硬盘");
  expect(host.textContent).toContain("macOS 15.4");
- expect([...host.querySelectorAll(".section-heading h3")].map(h=>h.textContent)).toEqual(["设备信息","工作文件夹","智能体","第三方工具"]);
+ expect([...host.querySelectorAll(".section-heading h3")].map(h=>h.textContent)).toEqual(["设备信息","存储空间","工作文件夹","智能体","第三方工具"]);
  expect(host.querySelector(".node-title-row .node-more")).not.toBeNull();
  expect(host.querySelector(".device-delete")).toBeNull();
  expect(host.querySelector(".node-title-row .toggle")).toBeNull();

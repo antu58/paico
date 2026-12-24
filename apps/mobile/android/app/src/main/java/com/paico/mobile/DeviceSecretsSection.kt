@@ -39,7 +39,7 @@ internal fun DeviceSecretsSection(model: AppModel, node: Node) {
     val sync = model.hosts?.sync
     val host = sync?.baseline?.nodes?.get(node.node_id)
     val auth = model.hosts?.endpoint as? AuthClient
-    Panel {
+    DeviceSection {
         when {
             !node.online || host?.online == false -> SecretStatus(model, node, SecretState.Offline)
             sync == null || auth == null || sync.account.userId != model.workspace.account?.user_id ||
@@ -65,13 +65,13 @@ private fun SecretHeading(model: AppModel, node: Node, action: @Composable () ->
 @Composable
 private fun SecretStatus(model: AppModel, node: Node, state: SecretState) {
     SecretHeading(model, node)
-    Text(when (state) {
+    DeviceEmptyRow(when (state) {
         SecretState.Offline -> model.t("设备离线，暂无法查看或修改本机环境变量",
             "Device offline. You can’t view or change environment variables on this device right now.")
         SecretState.Denied -> model.t("无权查看或修改本机环境变量", "You don’t have permission to manage environment variables on this device.")
         SecretState.Failed -> model.t("无法读取环境变量，请重新打开设备详情", "Couldn’t load environment variables. Reopen device details.")
         else -> model.t("正在加载环境变量…", "Loading environment variables…")
-    }, style = MaterialTheme.typography.bodySmall, color = linear.secondary)
+    })
 }
 
 @Composable
@@ -123,9 +123,10 @@ private fun SecretList(model: AppModel, node: Node, sync: HostSync, auth: AuthCl
         DeviceAddAction(model.t("添加环境变量", "Add environment variable"), "secret-add", enabled) { if (current()) editor = SecretEdit() }
     }
     if (state == SecretState.Saving) LinearProgressBar()
-    if (rows.isEmpty()) Text(model.t("暂无环境变量", "No environment variables yet"), style = MaterialTheme.typography.bodySmall, color = linear.secondary)
+    if (rows.isEmpty()) DeviceEmptyRow(model.t("暂无环境变量", "No environment variables yet"))
     rows.forEach { row ->
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        HorizontalDivider(Modifier.padding(end = 14.dp), color = linear.hairline)
+        Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(row.name, style = MaterialTheme.typography.titleSmall, fontFamily = FontFamily.Monospace, color = linear.ink)
                 if (row.description.isNotBlank()) Text(row.description, style = MaterialTheme.typography.bodyMedium, color = linear.secondary)

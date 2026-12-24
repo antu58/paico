@@ -176,7 +176,10 @@ it("mounts only a read-only managed node, with no old storage, catalog, CLI or w
 
 it("allows only confirmed physical capabilities and immediately closes the menu on revocation",async()=>{
   publish({...http.complete.body,onboarding:{...http.complete.body.onboarding,extensions:{node_detail:true}}});
-  await renderDevice({supports_terminal:true,node_update:{self_update:true,compatibility:"compatible"}});
+  await renderDevice({supports_terminal:true,node_update:{self_update:true,compatibility:"compatible"},
+    metrics:{disks:[{id:"first",name:"External",total_bytes:1000,used_bytes:100,free_bytes:900}]}});
+  const meter=document.querySelector(".storage-meter");
+  expect(meter?.textContent).toContain("External");
   await openMenu();
   expect(button("Open terminal")).toBeUndefined();
   expect(button("Send file")).toBeDefined();
@@ -184,6 +187,7 @@ it("allows only confirmed physical capabilities and immediately closes the menu 
   await click("Client update");
   expect(button("Check and update")!.disabled).toBe(false);
   act(()=>sync.event({type:"node.updated",resource_id:desk.node_id}));
+  expect(document.querySelector(".storage-meter")).toBe(meter);
   expect(button("Check and update")!.disabled).toBe(true);
   for (const label of ["Manage agents","More device actions"]) {
     const trigger=byLabel(label)!;
@@ -194,6 +198,7 @@ it("allows only confirmed physical capabilities and immediately closes the menu 
   }
   publish({...http.complete.body,nodes:[{...desk,owned:undefined}]});
   expect(byLabel("More device actions")).toBeNull();
+  expect(document.querySelector(".storage-meter")).toBeNull();
   expect(document.querySelector(".working-folders")).toBeNull();
   expect(document.querySelector('[role="switch"]')).toBeNull();
 });

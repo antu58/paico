@@ -27,6 +27,7 @@ import { deviceType, NodeActions } from "./NodeActions";
 import { hostExtensions } from "../api/hostMode";
 import { DeviceSecretsSection } from "./DeviceSecretsSection";
 import { DeviceToolsSection } from "./DeviceToolsSection";
+import { DeviceDisks } from "./StorageMeter";
 import { AgentQuotaLine, DeviceRuntime } from "./NodeTelemetry";
 import { DetailHeader } from "./DetailHeader";
 import { useClientUpdate } from "./ClientUpdate";
@@ -188,6 +189,7 @@ function DeviceDetail({
               </Section>
             </>}
           </ManagedNodeActions>
+          {["desktop","server"].includes(device.device_type) && <DeviceDisks node={node} lang={lang} pending={!connected}/>}
           {(modelDefaults || device.effective_chat_model || device.effective_worker_model) && <HostModels node={device} lang={lang} pending={pending}/>}
               <DeviceExtension device={device} lang={lang}/>
               {folders && ["desktop","server"].includes(deviceType(node)) &&

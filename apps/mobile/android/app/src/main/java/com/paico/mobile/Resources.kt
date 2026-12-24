@@ -41,7 +41,6 @@ private fun Split(
     list: @Composable () -> Unit, detail: @Composable () -> Unit,
     detailTitle: String, page: Page, actions: @Composable RowScope.() -> Unit = {},
     listWidth: Dp = 264.dp,
-    groupedDetail: Boolean = false,
     emptyDetail: (@Composable () -> Unit)? = null
 ) {
     val fullDetail = !wide && selected
@@ -59,14 +58,14 @@ private fun Split(
                 Box(Modifier.weight(1f).fillMaxWidth()) { list() }
             }
             VerticalDivider(Modifier.fillMaxHeight(), color = linear.border)
-            Box(Modifier.weight(1f).fillMaxHeight().background(if (groupedDetail) ProfileStyle.canvas else linear.canvas).testTag("resource-detail-pane")) {
+            Box(Modifier.weight(1f).fillMaxHeight().background(linear.canvas).testTag("resource-detail-pane")) {
                 if (selected) detail()
                 else if (emptyDetail != null) emptyDetail()
                 else EmptyState(model.t("选择一项", "Select an item"), Modifier.testTag("resource-detail-empty"))
             }
         }
     } else {
-        val background = if (groupedDetail || (!selected && page == Page.Nodes)) ProfileStyle.canvas else linear.canvas
+        val background = if (!selected && page == Page.Nodes) ProfileStyle.canvas else linear.canvas
         Column(Modifier.fillMaxSize().background(background)) {
             PageTopBar(
                 model, if (fullDetail) detailTitle else pageTitle(model, page),
@@ -482,6 +481,29 @@ private fun PhysicalDevicesEmptyState(model: AppModel, action: @Composable () ->
 }
 
 @Composable
+internal fun DeviceGroup(
+    padding: PaddingValues = PaddingValues(14.dp), spacing: Dp = 8.dp,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Column(Modifier.fillMaxWidth().clip(LinearTokens.lg).background(linear.panel).padding(padding),
+        verticalArrangement = Arrangement.spacedBy(spacing), content = content)
+}
+
+@Composable
+internal fun DeviceSection(content: @Composable ColumnScope.() -> Unit) {
+    DeviceGroup(PaddingValues(start = 14.dp), 0.dp, content)
+}
+
+@Composable
+internal fun DeviceEmptyRow(label: String, modifier: Modifier = Modifier) {
+    HorizontalDivider(Modifier.padding(end = 14.dp), color = linear.hairline)
+    Box(modifier.fillMaxWidth().heightIn(min = 48.dp).padding(end = 14.dp, top = 8.dp, bottom = 8.dp),
+        contentAlignment = Alignment.CenterStart) {
+        Text(label, style = MaterialTheme.typography.bodyMedium, color = linear.secondary)
+    }
+}
+
+@Composable
 internal fun DeviceHelpHeading(
     model: AppModel, node: Node, title: String, label: String, question: String, message: String,
     action: @Composable () -> Unit = {}
@@ -636,10 +658,10 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
                         vertical = if (wide) 24.dp else 14.dp
                     )
                 ) {
-                    Column(Modifier.widthIn(max = if (n.isCloud) 520.dp else 750.dp).fillMaxWidth(),
+                    Column(Modifier.widthIn(max = 750.dp).fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(16.dp)) {
                         if (wide) Row(
-                            Modifier.fillMaxWidth(),
+                            Modifier.fillMaxWidth().heightIn(min = 48.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
@@ -657,8 +679,13 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
                         nodeDetailSections(n).forEach { section ->
                             when (section) {
                                 NodeDetailSection.DeviceInfo -> {
-                                    Panel {
-                                        Heading(model.t("设备信息", "Device Info"))
+                                    DeviceGroup {
+                                        Heading(model.t("设备信息", "Device Info")) {
+                                            LinearStatus(
+                                                if (n.online) model.t("设备在线", "Device online") else model.t("设备离线", "Device offline"),
+                                                color = if (n.online) linear.success else linear.secondary, dot = true
+                                            )
+                                        }
                                         if (n.alias.isNotBlank() && n.displayName != n.name) {
                                             Text(
                                                 model.t("原名称", "Original name") + " · " + n.name,
@@ -667,14 +694,8 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
                                                 maxLines = 1, overflow = TextOverflow.Ellipsis
                                             )
                                         }
-                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            LinearStatus(
-                                                if (n.online) model.t("设备在线", "Device online") else model.t("设备离线", "Device offline"),
-                                                color = if (n.online) linear.success else linear.secondary, dot = true
-                                            )
-                                            n.osVersion?.takeIf { it.isNotBlank() }?.let {
-                                                Text(it, style = MaterialTheme.typography.bodySmall, color = linear.ink)
-                                            }
+                                        n.osVersion?.takeIf { it.isNotBlank() }?.let {
+                                            Text(it, style = MaterialTheme.typography.bodySmall, color = linear.ink)
                                         }
                                         if (n.node_update?.compatibility == "update_required" && !n.updating)
                                             LinearStatus(model.t("版本过低需更新", "Update required"), color = linear.warning)
@@ -690,6 +711,9 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
                                                 LinearStatus(part.text, color = if (part.high) linear.warning else linear.secondary)
                                             }
                                         }
+                                    }
+                                    if (n.hasDeviceStorage && (client == null || host?.owned == true)) {
+                                        DeviceDisks(n, model.display.english(), authorized && host?.online != false)
                                     }
                                     if (client != null && details != null && (details.hasModels ||
                                             details.effectiveChatModel != null || details.effectiveWorkerModel != null))
@@ -895,7 +919,7 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
         }
     }, detailTitle = node?.let(model::nodeDisplayName).orEmpty(), page = Page.Nodes, actions = {
         if (!wide && node != null && !node.isCloud) NodeMoreMenu(model, node, ops, Modifier.padding(end = 24.dp)) { selectAction(node, it) }
-    }, groupedDetail = node?.isCloud == true, emptyDetail = {
+    }, emptyDetail = {
         if (model.workspace.nodes.none(::visible)) PhysicalDevicesEmptyState(model)
         else EmptyState(model.t("选择一项", "Select an item"), Modifier.testTag("resource-detail-empty"))
     })

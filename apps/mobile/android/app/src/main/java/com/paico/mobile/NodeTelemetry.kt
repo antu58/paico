@@ -7,21 +7,33 @@ import java.time.format.DateTimeParseException
 import java.util.Locale
 import kotlin.math.roundToLong
 
+data class DeviceDisk(val id: String, val name: String, val used_bytes: Long?, val total_bytes: Long?, val free_bytes: Long?) {
+    val valid get() = used_bytes != null && total_bytes != null && free_bytes != null &&
+        total_bytes > 0 && used_bytes in 0..total_bytes && total_bytes - used_bytes == free_bytes
+}
+
 /** All snapshot fields are optional; unknown or malformed fields do not erase valid siblings. */
 data class NodeMetrics(
     val cpu_percent: Double? = null, val gpu_percent: Double? = null, val gpu_name: String? = null,
     val gpu_memory_used_mb: Long? = null, val gpu_memory_total_mb: Long? = null,
     val disk_used_bytes: Long? = null, val disk_total_bytes: Long? = null,
     val memory_used_bytes: Long? = null, val memory_total_bytes: Long? = null,
-    val scope: String? = null, val sampled_at: String? = null
+    val scope: String? = null, val sampled_at: String? = null, val disks: List<DeviceDisk>? = null
 ) {
     companion object {
         internal fun from(row: JsonObject) = NodeMetrics(
             row.number("cpu_percent"), row.number("gpu_percent"), row.string("gpu_name"),
             row.integer("gpu_memory_used_mb"), row.integer("gpu_memory_total_mb"),
-            row.integer("disk_used_bytes"), row.integer("disk_total_bytes"),
+            row.integer("disk_used_bytes").takeUnless { row.has("disks") },
+            row.integer("disk_total_bytes").takeUnless { row.has("disks") },
             row.integer("memory_used_bytes"), row.integer("memory_total_bytes"),
-            row.string("scope"), row.string("sampled_at"))
+            row.string("scope"), row.string("sampled_at"),
+            row.get("disks")?.takeIf { it.isJsonArray }?.asJsonArray?.mapNotNull { element ->
+                val disk = element.takeIf { it.isJsonObject }?.asJsonObject ?: return@mapNotNull null
+                val id = disk.string("id")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                DeviceDisk(id, disk.string("name").orEmpty().trim(), disk.integer("used_bytes"),
+                    disk.integer("total_bytes"), disk.integer("free_bytes"))
+            }?.distinctBy { it.id })
     }
 }
 
@@ -74,6 +86,26 @@ private fun gb(value: Long): String = if (value < GIB) String.format(Locale.ROOT
     else (value.toDouble() / GIB).roundToLong().toString()
 private fun sharedLabel(english: Boolean) = if (english) "Shared" else "共享"
 
+internal val Node.hasDeviceStorage get() = isPhysical && owned == true && device_type in setOf("desktop", "server")
+
+internal fun Node.storageDisks(english: Boolean): List<DeviceDisk> {
+    if (!hasDeviceStorage || !online) return emptyList()
+    val m = metrics ?: return emptyList()
+    val fallback = if (english) "Disk" else "硬盘"
+    val rows = m.disks ?: run {
+        val used = m.disk_used_bytes ?: return emptyList()
+        val total = m.disk_total_bytes ?: return emptyList()
+        return listOf(DeviceDisk("", fallback, used, total, if (used in 0..total) total - used else null))
+    }
+    val names = rows.map { it.name.ifBlank { fallback } }
+    val counts = names.groupingBy { it }.eachCount()
+    val sequence = mutableMapOf<String, Int>()
+    return rows.mapIndexed { i, disk ->
+        val name = names[i]
+        disk.copy(name = if (counts[name] == 1) name else "$name (${sequence.merge(name, 1, Int::plus)})")
+    }
+}
+
 internal data class MetricPart(val text: String, val high: Boolean = false)
 internal data class HardwareLine(val scope: String?, val parts: List<MetricPart>)
 
@@ -88,11 +120,6 @@ internal fun hardwareLine(node: Node, english: Boolean): HardwareLine? {
             add(MetricPart("${if (english) "RAM" else "内存"} ${gb(used)}/${gb(total)} GB", used.toDouble()/total >= 0.9))
         }
         m.gpu_percent?.takeIf { percent(it) }?.let { add(MetricPart("GPU ${it.roundToLong()}%", it >= 85)) }
-        val used = m.disk_used_bytes
-        val total = m.disk_total_bytes
-        if (used != null && total != null && capacity(used, total)) {
-            add(MetricPart("${if (english) "Disk" else "硬盘"} ${gb(used)}/${gb(total)} GB", used.toDouble() / total >= 0.9))
-        }
     }
     if (parts.isEmpty()) return null
     return HardwareLine(if (m.scope == "shared") sharedLabel(english) else null, parts)

@@ -174,7 +174,7 @@ struct DeviceSecretsContent: View {
     let computer: String
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 0) {
                 DeviceHelpHeading(title: p.text("环境变量", "Environment Variables"),
                     label: p.text("环境变量使用说明", "About environment variables"),
@@ -190,7 +190,7 @@ struct DeviceSecretsContent: View {
                         Button { model.edit = .init(row: nil) } label: {
                             DeviceAddIcon()
                         }
-                        .buttonStyle(.plain).padding(.trailing, 12)
+                        .buttonStyle(.plain)
                         .accessibilityLabel(p.text("添加环境变量", "Add environment variable"))
                         .accessibilityIdentifier("node-secret-add")
                         .disabled(!model.showsActions)
@@ -198,10 +198,10 @@ struct DeviceSecretsContent: View {
                     }
                 }
             }
-            SkiffGroupedCard {
-                content.font(.subheadline).foregroundStyle(SkiffTheme.muted)
-                    .frame(maxWidth: .infinity, alignment: .leading).padding(14)
-            }
+            .padding(.horizontal, 2)
+            content.font(.subheadline).foregroundStyle(SkiffTheme.muted)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .padding(.horizontal, 14).padding(.vertical, 6).linearPanel(width: 0)
         }
         .onChange(of: model.access, initial: true) { _, _ in model.update() }
         .onDisappear { model.clear() }

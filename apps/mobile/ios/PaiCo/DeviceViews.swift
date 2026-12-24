@@ -504,12 +504,9 @@ private struct NodeQuotaRow: View {
 struct DeviceAddIcon: View {
     var body: some View {
         Image(systemName: "plus")
-            .font(.system(size: 12, weight: .semibold))
-            .foregroundStyle(SkiffTheme.muted)
-            .frame(width: 24, height: 24)
-            .background(SkiffTheme.card, in: Circle())
-            .overlay { Circle().strokeBorder(SkiffTheme.line, lineWidth: 1) }
-            .frame(width: 36, height: 34, alignment: .trailing)
+            .font(.system(size: 16, weight: .medium))
+            .foregroundStyle(SkiffTheme.accentText)
+            .frame(width: 44, height: 44)
             .contentShape(Rectangle())
     }
 }
@@ -637,6 +634,11 @@ struct NodeDetail: View {
                         }
                     }
 
+                    if node.owned == true, !node.isCloud, !node.isBrowser,
+                       node.device_type == "desktop" || node.device_type == "server" {
+                        DeviceStorage(node: node)
+                    }
+
                     if let host, host.host_attached, host.owned == true, !node.isCloud,
                        host.hasModelSettings || host.effective_chat_model != nil || host.effective_worker_model != nil {
                         DeviceModelDefaults(host: host)
@@ -702,7 +704,6 @@ struct NodeDetail: View {
                                     .buttonStyle(.plain)
                                     .accessibilityLabel(p.text("管理智能体", "Manage agents"))
                                     .accessibilityIdentifier("skiff-manage-agents")
-                                    .padding(.trailing, 12)
                                 }
                             }
                             .padding(.horizontal, 2)
@@ -777,7 +778,7 @@ struct NodeDetail: View {
                 }
             }
         }
-        .background((node.isCloud ? ProfileStyle.canvas : SkiffTheme.canvas).ignoresSafeArea())
+        .background(SkiffTheme.canvas.ignoresSafeArea())
         .modifier(NodeManagement(node: node, importing: $importing, renaming: $renaming, confirmDeletion: $confirmDeletion, deleted: { dismiss() }))
         .navigationDestination(isPresented: $terminal) { TerminalView(node: node) }
         .sheet(item: $editingAgent) { agent in NodeAgentEditor(nodeID: node.id, agent: agent) }

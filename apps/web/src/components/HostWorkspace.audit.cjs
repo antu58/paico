@@ -1,5 +1,5 @@
 // From apps/web: npx vite build --outDir "$SKIFF_QA_DIR/site"
-// Then with Playwright on NODE_PATH: node src/components/HostWorkspace.audit.cjs [--guide|--toolbox|--setup|--agent-login]
+// Then with Playwright on NODE_PATH: node src/components/HostWorkspace.audit.cjs [--guide|--toolbox|--setup|--agent-login|--storage]
 const {chromium,_electron}=require("playwright");
 const assert=require("node:assert/strict");
 const {join,sep,extname}=require("node:path");
@@ -20,6 +20,7 @@ let busyTool=false;
 let account=v.identity.body, dismissals=0, registrations=0, holdSnapshot, holdInstall, failSnapshot=false, failDismiss=false;
 const agentLogin=process.argv.includes("--agent-login");
 const toolbox=agentLogin || process.argv.includes("--toolbox");
+const storage=process.argv.includes("--storage");
 const guideOnly=process.argv.includes("--guide");
 const actions=[];
 function switchTo(key,guide=false){
@@ -74,7 +75,7 @@ const server=http.createServer(async(req,res)=>{
     return send({node_id:node.node_id,tools:node.tools,...(connected?{tool:"github",status:"completed",session_id:action}:{})});
   }
   if(toolbox && path.endsWith("/session-ticket"))return send({ticket:"fixture"});
-  if(toolbox && path.endsWith("/secrets"))return send({node_id:"desk-1",online:true,secrets:[]});
+  if((toolbox || storage) && path.endsWith("/secrets"))return send({node_id:"desk-1",online:true,secrets:[]});
   if(path==="/api/me")return send(account);
   if(/^\/api\/v1\/(?:pc\/)?workspace(?:\/delta)?$/.test(path)){
     if(holdSnapshot)await holdSnapshot;
@@ -735,6 +736,44 @@ async function audit(origin,electron) {
         assert(await save.isDisabled());
         assert.equal(patches.length,1);
         console.log(prefix,"saved, fell back and rejected empty catalog");
+      }
+      return;
+    }
+    if(storage){
+      const gib=1024**3;
+      const first={id:"a",name:"Studio HD",used_bytes:80*gib,total_bytes:128*gib,free_bytes:48*gib};
+      const second={id:"b",name:"Media",used_bytes:256*gib-1,total_bytes:256*gib,free_bytes:1};
+      for(const dark of [false,true]){
+        switchTo("complete");
+        const desk=state.nodes[0];
+        desk.metrics={disks:[first,second],disk_total_bytes:99*gib,disk_used_bytes:gib};
+        desk.tools=[{id:"github",name:"GitHub",manageable:true,installed:true,logged_in:true,status:"logged_in",account_label:"demo"}];
+        await page.setViewportSize(dark?{width:1024,height:960}:{width:1360,height:940});
+        await go(dark);
+        await button(dark?"Devices":"设备").click();
+        await page.locator(".device-node-card").first().click();
+        const group=page.locator(".device-disks"), title=group.locator("strong");
+        await group.getByText(dark?"Free 1 B":"剩余 1 B").waitFor();
+        assert.deepEqual(await title.allTextContents(),["Studio HD","Media"]);
+        assert.equal(await group.locator(".storage-bar").count(),2);
+        assert(!(await group.innerText()).includes("99 GiB"));
+        const name=(electron?"electron":"web")+"-storage-"+(dark?"dark":"light");
+        await shot(name);
+        await button(dark?"About third-party tools":"第三方工具使用说明").click();
+        const pop=page.locator(".agent-help-popup");
+        await pop.waitFor();
+        assert(await pop.evaluate(el=>{
+          const r=el.getBoundingClientRect();
+          return r.x>=0 && r.y>=0 && r.right<=innerWidth && r.bottom<=innerHeight;
+        }));
+        await shot(name+"-help");
+        await page.keyboard.press("Escape");
+        desk.metrics.disks=[second];
+        await afterSync(()=>emit("node.updated"));
+        assert.deepEqual(await title.allTextContents(),["Media"]);
+        desk.metrics.disks=[first,second];
+        await afterSync(()=>emit("node.updated"));
+        assert.deepEqual(await title.allTextContents(),["Studio HD","Media"]);
       }
       return;
     }

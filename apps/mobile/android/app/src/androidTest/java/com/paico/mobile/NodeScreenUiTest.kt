@@ -66,8 +66,10 @@ class NodeScreenUiTest {
         val fixture = object : Endpoint by preview {
             override suspend fun request(path: String, method: String, body: com.google.gson.JsonObject?): com.google.gson.JsonElement {
                 val result = preview.request(path, method, body)
-                if (path.substringBefore('?') == "/api/v1/workspace" && empty.get()) result.asJsonObject.apply {
-                    add("nodes", com.google.gson.JsonArray())
+                if (path.substringBefore('?') == "/api/v1/workspace") result.asJsonObject.apply {
+                    if (empty.get()) add("nodes", com.google.gson.JsonArray())
+                    // Legacy snapshots omit this key. The preview serializer emits explicit nulls.
+                    else rows("nodes").forEach { it.obj("metrics")?.remove("disks") }
                 }
                 return result
             }
@@ -89,7 +91,7 @@ class NodeScreenUiTest {
             tag("node-quick-cloud").assertDoesNotExist()
             shot(theme, "devices")
             tag("node-row-demo-mac").performClick()
-            tag("storage-breakdown").assertDoesNotExist()
+            tag("storage-breakdown").assertIsDisplayed()
             compose.onNodeWithText(if (en) "Working folders" else "工作文件夹授权").assertIsDisplayed()
             shot(theme, "detail")
             compose.onNodeWithContentDescription(if (en) "About third-party tools" else "第三方工具使用说明")

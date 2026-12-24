@@ -52,9 +52,9 @@ class NodeTelemetryTest {
         assertNull(hardwareLine(desktop.copy(metrics = NodeMetrics(disk_used_bytes = -1, disk_total_bytes = 10)), true))
         assertNull(hardwareLine(desktop.copy(metrics = NodeMetrics(disk_total_bytes = 10)), true))
         assertEquals(HardwareLine(null, listOf(MetricPart("CPU 0%"))), hardwareLine(desktop.copy(metrics = NodeMetrics(cpu_percent = 0.0)), true))
-        assertEquals(HardwareLine(null, listOf(MetricPart("CPU 0%"), MetricPart("GPU 85%", true), MetricPart("Disk 90/100 GB", true))),
+        assertEquals(HardwareLine(null, listOf(MetricPart("CPU 0%"), MetricPart("GPU 85%", true))),
             hardwareLine(desktop.copy(metrics = metrics), true))
-        assertEquals(HardwareLine(null, listOf(MetricPart("CPU 85%"), MetricPart("GPU 85%"), MetricPart("硬盘 0.5/2 GB"))),
+        assertEquals(HardwareLine(null, listOf(MetricPart("CPU 85%"), MetricPart("GPU 85%"))),
             hardwareLine(desktop.copy(device_type = "server", metrics = NodeMetrics(cpu_percent = 84.9, gpu_percent = 84.9,
                 disk_used_bytes = gib / 2, disk_total_bytes = 2 * gib)), false))
     }

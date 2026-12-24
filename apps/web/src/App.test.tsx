@@ -3256,7 +3256,7 @@ it("shows remote working folders read-only without duplicate detail headers or l
   expect(host.querySelector(".detail-view > header")).toBeNull();
   expect(host.querySelector(".work-directory-list")).toBeNull();
   expect(host.textContent).not.toContain("在设置中管理");
-  expect([...host.querySelectorAll(".section-heading h3")].map(h=>h.textContent)).toEqual(["设备信息","工作文件夹","智能体","第三方工具"]);
+  expect([...host.querySelectorAll(".section-heading h3")].map(h=>h.textContent)).toEqual(["设备信息","存储空间","工作文件夹","智能体","第三方工具"]);
   expect([...host.querySelectorAll(".working-folders button")].map(b=>b.getAttribute("aria-label"))).toEqual(["工作文件夹使用说明"]);
   expect(host.querySelector(".node-title-row .node-more")).not.toBeNull();
   expect(host.querySelector(".node-title-row .toggle")).toBeNull();

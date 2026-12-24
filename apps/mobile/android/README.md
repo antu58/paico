@@ -135,6 +135,10 @@ adb pull "/sdcard/Download/paico-tests/${OUT##*/}" "$OUT/android"
 
 账号用量选 `./gradlew :app:testUiTestUnitTest --tests com.paico.mobile.AccountUsageTest`。按定向截图步骤在隔离包选 `HostFlowUiTest#accountUsage`，分别传 `-e viewport phone` 和 `-e viewport tablet`。以合成登录和测试注册核对空槽、同宽与行高、按需分段、迟到结果、显示身份更换和实际撤权。断流仅切换组件的实时授权输入，宿主槽跨重连的持续挂载须与宿主同步改动合验。
 
+### 电脑存储
+
+运行 `./gradlew :app:testDebugUnitTest --tests com.paico.mobile.StorageBreakdownTest --tests com.paico.mobile.NodeTelemetryTest`。按定向截图步骤在手机、平板选择 `StorageBreakdownUiTest#volumesAndQuota`、`NodeScreenUiTest#deviceNavigation`。检查多盘同名、极小用量、接近满额、超额、部分缺失、拔盘和离线。仅使用合成快照，不扫描设备。
+
 ### 环境变量
 
 在电脑详情查看变量名、说明和更新时间。添加前核对是否同名，更新时输入新值，删除时确认电脑和变量名。当前权限待确认时暂停操作，设备离线后隐藏旧列表。

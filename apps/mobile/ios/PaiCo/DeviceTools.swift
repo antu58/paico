@@ -495,7 +495,7 @@ struct DeviceToolsSection: View {
     let node: Node
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 0) {
             let tools = node.tools ?? []
             let added = tools.filter(\.added)
             let available = tools.filter { $0.manageable == true && !$0.added }
@@ -511,7 +511,6 @@ struct DeviceToolsSection: View {
                         .buttonStyle(.plain).accessibilityLabel(addLabel)
                         .accessibilityIdentifier("device-tool-add")
                         .disabled(!state.deviceToolsOnline(node) || controller.disconnecting)
-                        .padding(.trailing, 12)
                 }
             }
             .padding(.horizontal, 2)
@@ -539,22 +538,19 @@ struct DeviceToolsSection: View {
                     .toolbar { ToolbarItem(placement: .topBarTrailing) { SkiffSheetButton(.close) { picker = false } } }
                 }.presentationDetents([.medium, .large])
             }
-            if !added.isEmpty {
-                ForEach(added, id: \.id) { tool in
-                    toolCard { row(tool) }
+            VStack(alignment: .leading, spacing: 0) {
+                if added.isEmpty {
+                    Text(p.text("暂无第三方工具", "No third-party tools"))
+                        .font(.subheadline).foregroundStyle(SkiffTheme.muted)
+                        .accessibilityIdentifier("device-tools-empty")
                 }
-            } else {
-                toolCard {
-                    VStack(spacing: 5) {
-                        Text(p.text("暂无第三方工具", "No third-party tools")).font(.system(size: 14, weight: .medium))
-                            .accessibilityIdentifier("device-tools-empty")
-                        if !available.isEmpty {
-                            Text(p.text("点按右上角 + 添加第三方工具", "Tap + at the top right to add a third-party tool"))
-                                .font(.system(size: 12)).foregroundStyle(SkiffTheme.muted)
-                        }
-                    }.frame(maxWidth: .infinity, minHeight: 44)
+                ForEach(added, id: \.id) { tool in
+                    if tool.id != added.first?.id { SkiffHairlineDivider() }
+                    row(tool)
                 }
             }
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .padding(.horizontal, 14).padding(.vertical, 6).linearPanel(width: 0)
             if controller.dialog == nil, let failure = controller.failure {
                 Text(failure.message(p)).font(.footnote).foregroundStyle(.red)
             }
@@ -591,20 +587,12 @@ struct DeviceToolsSection: View {
         }
     }
 
-    @ViewBuilder private func toolCard<Content: View>(@ViewBuilder content: @escaping () -> Content) -> some View {
-        if node.isCloud {
-            ProfileGroup { content().padding(14) }
-        } else {
-            SkiffCard { content() }
-        }
-    }
-
     private var githubIcon: some View {
         Image("ServiceGitHub").foregroundStyle(SkiffTheme.ink).accessibilityHidden(true)
     }
 
     private func row(_ tool: DeviceTool) -> some View {
-        HStack(spacing: 11) {
+        HStack(spacing: 8) {
             if tool.id == "github" {
                 githubIcon
             } else {
@@ -629,7 +617,8 @@ struct DeviceToolsSection: View {
                 Button(tool.canDisconnect ? p.text("断开", "Disconnect") : p.text("远程登录", "Remote sign in")) {
                     controller.begin(presentation, tool)
                 }
-                .buttonStyle(SkiffSecondaryButtonStyle(ghost: tool.canDisconnect))
+                .buttonStyle(SkiffSecondaryButtonStyle(compact: true, ghost: tool.canDisconnect))
+                .fixedSize(horizontal: true, vertical: false)
                 .accessibilityIdentifier(tool.canDisconnect ? "device-tool-disconnect" : "device-tool-sign-in")
             }
             if state.deviceToolsOnline(node), tool.manageable == true, tool.status != "installing" {
@@ -638,6 +627,7 @@ struct DeviceToolsSection: View {
                         .accessibilityIdentifier("device-tool-remove")
                 } label: { Image(systemName: "ellipsis").frame(width: 44, height: 44) }
                     .accessibilityLabel(p.text("更多", "More")).accessibilityIdentifier("device-tool-more")
+                    .padding(.trailing, -12)
             }
         }.disabled(controller.disconnecting)
     }

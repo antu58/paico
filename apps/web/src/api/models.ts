@@ -9,6 +9,7 @@ export type TelemetryScope = "shared" | "user";
 export type NodeMetrics = {
   cpu_percent?: number; gpu_percent?: number; gpu_name?: string;
   gpu_memory_used_mb?: number; gpu_memory_total_mb?: number;
+  disks?: {id:string; name:string; total_bytes:number; used_bytes:number; free_bytes:number}[] | null;
   disk_used_bytes?: number; disk_total_bytes?: number;
   memory_used_bytes?: number; memory_total_bytes?: number;
   scope?: TelemetryScope; sampled_at?: string;

@@ -34,11 +34,7 @@ internal fun DeviceToolsSection(model: AppModel, node: Node) {
         model.attachDeviceTools(presentation, node.node_id)
         onDispose { controller.detach(presentation) }
     }
-    @Composable fun toolCard(content: @Composable () -> Unit) {
-        Surface(Modifier.fillMaxWidth(), shape = LinearTokens.lg, color = linear.panel,
-            border = linearBorder, content = content)
-    }
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    DeviceSection {
         Box(Modifier.testTag("device-tools-heading")) {
             DeviceHelpHeading(model, node, model.t("第三方工具", "Third-Party Tools"),
                 model.t("第三方工具使用说明", "About third-party tools"),
@@ -47,61 +43,53 @@ internal fun DeviceToolsSection(model: AppModel, node: Node) {
                 if (node.tools.any { it.manageable }) DeviceAddAction(addLabel, "device-tool-add", enabled) { picker = true }
             }
         }
-        if (added.isEmpty()) toolCard {
-            Column(Modifier.heightIn(min = 72.dp).padding(12.dp).testTag("device-tools-empty"),
-                verticalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterVertically), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(model.t("暂无第三方工具", "No third-party tools"), style = MaterialTheme.typography.bodyMedium)
-                if (candidates.isNotEmpty()) Text(model.t("点按右上角 + 添加第三方工具", "Tap + at the top right to add a third-party tool"),
-                    color = linear.secondary, style = MaterialTheme.typography.bodySmall)
-            }
-        }
+        if (added.isEmpty()) DeviceEmptyRow(model.t("暂无第三方工具", "No third-party tools"), Modifier.testTag("device-tools-empty"))
         added.forEach { tool ->
-            toolCard {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (tool.id == "github") EngineBrand(tool.id) else PlugIcon()
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(if (tool.id == "github") "GitHub" else tool.name.ifBlank { model.t("未知工具", "Unknown tool") },
-                            style = MaterialTheme.typography.bodyMedium, color = linear.ink, fontWeight = FontWeight.Medium,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        val label = when (tool.state) {
-                            DeviceTool.State.LoggedIn -> tool.account_label.trim().takeIf { it.isNotEmpty() }?.let { "@$it" }
-                                ?: model.t("已登录", "Signed in")
-                            DeviceTool.State.LoggedOut -> model.t("未登录", "Signed out")
-                            else -> when (tool.status) {
-                                "installing" -> model.t("安装中…", "Installing…")
-                                "install_failed" -> model.t("安装失败", "Installation failed")
-                                else -> model.t("状态未知", "Status unknown")
-                            }
-                        }
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                            if (tool.state == DeviceTool.State.LoggedIn) {
-                                val green = linear.success
-                                Canvas(Modifier.size(6.dp)) { drawCircle(green) }
-                            }
-                            Text(label, Modifier.testTag(if (tool.id == "github") "device-tool-github-status" else "device-tool-status"),
-                                color = linear.secondary, style = MaterialTheme.typography.bodySmall,
-                                maxLines = 2, overflow = TextOverflow.Ellipsis)
+            HorizontalDivider(Modifier.padding(end = 14.dp), color = linear.hairline)
+            Row(Modifier.fillMaxWidth().padding(end = 12.dp, top = 6.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (tool.id == "github") EngineBrand(tool.id) else PlugIcon()
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(if (tool.id == "github") "GitHub" else tool.name.ifBlank { model.t("未知工具", "Unknown tool") },
+                        style = MaterialTheme.typography.bodyMedium, color = linear.ink, fontWeight = FontWeight.Medium,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    val label = when (tool.state) {
+                        DeviceTool.State.LoggedIn -> tool.account_label.trim().takeIf { it.isNotEmpty() }?.let { "@$it" }
+                            ?: model.t("已登录", "Signed in")
+                        DeviceTool.State.LoggedOut -> model.t("未登录", "Signed out")
+                        else -> when (tool.status) {
+                            "installing" -> model.t("安装中…", "Installing…")
+                            "install_failed" -> model.t("安装失败", "Installation failed")
+                            else -> model.t("状态未知", "Status unknown")
                         }
                     }
-                    if (model.deviceToolsOnline(node) && (tool.canDisconnect || tool.canSignIn)) {
-                        LinearSecondaryButton(style = if (tool.canDisconnect) SecondaryStyle.Ghost else SecondaryStyle.Subtle,
-                            onClick = { controller.begin(presentation, tool) },
-                            modifier = Modifier.testTag(if (tool.canDisconnect) "device-tool-disconnect" else "device-tool-sign-in")) {
-                            Text(if (tool.canDisconnect) model.t("断开", "Disconnect") else model.t("远程登录", "Remote sign in"))
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        if (tool.state == DeviceTool.State.LoggedIn) {
+                            val green = linear.success
+                            Canvas(Modifier.size(6.dp)) { drawCircle(green) }
                         }
+                        Text(label, Modifier.testTag(if (tool.id == "github") "device-tool-github-status" else "device-tool-status"),
+                            color = linear.secondary, style = MaterialTheme.typography.bodySmall,
+                            maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
-                    if (tool.status == "install_failed") TextButton({ controller.manage(presentation, tool, true) }, enabled = enabled) {
-                        Text(model.t("重试", "Retry"))
+                }
+                if (model.deviceToolsOnline(node) && (tool.canDisconnect || tool.canSignIn)) {
+                    LinearSecondaryButton(style = if (tool.canDisconnect) SecondaryStyle.Ghost else SecondaryStyle.Subtle,
+                        onClick = { controller.begin(presentation, tool) },
+                        modifier = Modifier.testTag(if (tool.canDisconnect) "device-tool-disconnect" else "device-tool-sign-in")) {
+                        Text(if (tool.canDisconnect) model.t("断开", "Disconnect") else model.t("远程登录", "Remote sign in"))
                     }
-                    if (model.deviceToolsOnline(node) && tool.manageable && tool.status != "installing") Box {
-                        var open by remember(presentation, tool.id) { mutableStateOf(false) }
-                        LinearIconAction("⋯", model.t("更多", "More"), onClick = { open = true }, enabled = enabled,
-                            modifier = Modifier.testTag("device-tool-more"))
-                        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-                            DropdownMenuItem({ Text(model.t("移除", "Remove"), color = linear.danger) },
-                                { open = false; removal = tool }, Modifier.testTag("device-tool-remove"))
-                        }
+                }
+                if (tool.status == "install_failed") TextButton({ controller.manage(presentation, tool, true) }, enabled = enabled) {
+                    Text(model.t("重试", "Retry"))
+                }
+                if (model.deviceToolsOnline(node) && tool.manageable && tool.status != "installing") Box {
+                    var open by remember(presentation, tool.id) { mutableStateOf(false) }
+                    LinearIconAction("⋯", model.t("更多", "More"), onClick = { open = true }, enabled = enabled,
+                        modifier = Modifier.testTag("device-tool-more"))
+                    DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                        DropdownMenuItem({ Text(model.t("移除", "Remove"), color = linear.danger) },
+                            { open = false; removal = tool }, Modifier.testTag("device-tool-remove"))
                     }
                 }
             }

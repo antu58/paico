@@ -494,7 +494,8 @@ class GatewayIntegrationTest {
         client.request("/api/v1/nodes/register-device", "POST", json("node_id" to nodeId, "name" to "Telemetry fixture",
             "device_type" to "server", "supports_agents" to true, "mcp_capabilities" to emptyList<String>()))
         val now = Instant.now()
-        val metrics = NodeMetrics(cpu_percent = 0.0, disk_used_bytes = 90 * gib, disk_total_bytes = 100 * gib, sampled_at = now.toString())
+        val metrics = json("cpu_percent" to 0.0, "disk_used_bytes" to 90 * gib, "disk_total_bytes" to 100 * gib,
+            "sampled_at" to now.toString())
         val quota = AgentQuota(label = "Test plan", windows = listOf(QuotaWindow("7天窗口", 10.0, now.plusSeconds(3600).toString()),
             QuotaWindow("Expired", 20.0, now.minusSeconds(60).toString())), updated_at = now.toString())
         val frames = LinkedBlockingQueue<String>()
@@ -533,7 +534,8 @@ class GatewayIntegrationTest {
                     assertNull(codex.quota)
                     assertTrue(remainingQuotaWindows(codex, true).isEmpty())
                 } else {
-                    assertEquals(HardwareLine(null, listOf(MetricPart("CPU 0%"), MetricPart("Disk 90/100 GB", true))), hardwareLine(server, true))
+                    assertEquals(HardwareLine(null, listOf(MetricPart("CPU 0%"))), hardwareLine(server, true))
+                    assertEquals(10 * gib, server.storageDisks(true).single().free_bytes)
                     assertEquals("user", codex.quota?.scope)
                     assertEquals("7天窗口", codex.quota?.windows?.single()?.name)
                     assertTrue(remainingQuotaWindows(codex, false).single().description.startsWith("7天剩余 90% · "))

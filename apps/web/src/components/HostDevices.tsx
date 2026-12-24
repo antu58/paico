@@ -7,6 +7,7 @@ import type { Node } from "../api/models";
 import type { Lang } from "../preferences";
 import { HostExtension } from "./HostExtensions";
 import { deviceName } from "./NodeActions";
+import { DeviceRuntime } from "./NodeTelemetry";
 import { Section } from "./ui";
 
 export type Device = HostSnapshot["nodes"][number];
@@ -91,7 +92,8 @@ export function DeviceSummary({node,device,lang,mobile,children}: {
   return <>
       {!mobile && <div className="detail-title-row node-title-row"><h1>{title}</h1></div>}
       <Section title={lang === "zh" ? "设备信息" : "Device Info"}>
-        <span role="status">{title === type ? "" : type+" · "}{deviceAvailability(device,lang)}</span>
+        {children && device?.device_type==="cloud" ? <DeviceRuntime node={{type:"cloud",online:device.online}} lang={lang}/> :
+          <span role="status">{title === type ? "" : type+" · "}{deviceAvailability(device,lang)}</span>}
       </Section>
       {children || (device && <>{device.device_type!=="cloud" && <AgentSummary device={device} lang={lang}/>}<DeviceExtension device={device} lang={lang}/></>)}
   </>;
