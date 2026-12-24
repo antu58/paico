@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
-import { SkiffPushPresence, parsePushLink, pushLink, shouldSuppress, stablePushDeviceId, createPushNotifications, eventPush, resolvePushTarget } from "./push";
+import { SkiffPushPresence, parsePushLink, pushLink, shouldSuppress, stablePushDeviceId, createPushNotifications, eventPush, validPushTarget } from "./push";
 import type { Workspace } from "./models";
 import type { WorkspaceEvent } from "./notifications";
 import type { DesktopBridge } from "../desktop";
@@ -15,15 +15,15 @@ describe("push integration",()=>{
     for(const type of ["question.updated","worker.updated","toast","collaboration.updated","notification.created","connector.updated"])
       expect(eventPush({...event,type},{} as Workspace,true)).toBeUndefined();
   });
-  it("resolves uncached historical sessions from REST and refuses wrong ownership",async()=>{
+  it("only opens a matching live session for the current owner",()=>{
     const workspace={account:{user_id:"account"},bots:[{bot_id:"bot1"}],sessions:[{session_id:"old",bot_id:"bot1"}]} as unknown as Workspace;
-    const load=vi.fn(async()=>workspace);
-    expect(await resolvePushTarget("skiff://bot/bot1/session/old","account",load)).toEqual({target:{bot:"bot1",session:"old"},workspace});
-    expect(load).toHaveBeenCalledWith({bot:"bot1",session:"old"});
-    expect(await resolvePushTarget("skiff://bot/bot2/session/old","account",load)).toBeNull();
-    expect(await resolvePushTarget("skiff://bot/bot1/session/old","other",load)).toBeNull();
-    expect(await resolvePushTarget("skiff://home","account",load)).toBeNull();
-    expect(load).toHaveBeenCalledTimes(3);
+    const target={bot:"bot1",session:"old"};
+    expect(validPushTarget(target,"account",workspace)).toBe(true);
+    expect(validPushTarget({...target,bot:"bot2"},"account",workspace)).toBe(false);
+    expect(validPushTarget({...target,session:"missing"},"account",workspace)).toBe(false);
+    expect(validPushTarget(target,"other",workspace)).toBe(false);
+    expect(validPushTarget(target,"account",{...workspace,offline:true})).toBe(false);
+    expect(validPushTarget(target,"account",{...workspace,sessions:[{...workspace.sessions[0],deleting_at:"now"}]})).toBe(false);
   });
   it("does not infer notices from raw messages or streaming",()=>{
     const workspace={sessions:[{session_id:"session1",bot_id:"bot1",messages:[{message_id:"message",role:"assistant",content:"private content",status:"sent"}]}]} as unknown as Workspace;

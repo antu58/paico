@@ -1,5 +1,5 @@
 // From apps/web: npx vite build --outDir "$SKIFF_QA_DIR/site"
-// Then with Playwright on NODE_PATH: node src/components/HostWorkspace.audit.cjs [--guide|--toolbox|--setup|--agent-login|--storage]
+// Then with Playwright on NODE_PATH: node src/components/HostWorkspace.audit.cjs [--guide|--toolbox|--setup|--agent-login|--storage|--notice]
 const {chromium,_electron}=require("playwright");
 const assert=require("node:assert/strict");
 const {join,sep,extname}=require("node:path");
@@ -21,6 +21,8 @@ let account=v.identity.body, dismissals=0, registrations=0, holdSnapshot, holdIn
 const agentLogin=process.argv.includes("--agent-login");
 const toolbox=agentLogin || process.argv.includes("--toolbox");
 const storage=process.argv.includes("--storage");
+const notice=process.argv.includes("--notice");
+let noticeTarget, heldRead;
 const guideOnly=process.argv.includes("--guide");
 const actions=[];
 function switchTo(key,guide=false){
@@ -80,6 +82,16 @@ const server=http.createServer(async(req,res)=>{
   if(path==="/api/me")return send(account);
   if(/^\/api\/v1\/(?:pc\/)?workspace(?:\/delta)?$/.test(path)){
     if(holdSnapshot)await holdSnapshot;
+    if(noticeTarget){
+      const query=new URL(req.url,"http://127.0.0.1").searchParams;
+      const history=query.get("history_id")===noticeTarget.id;
+      if(history || query.get("session_ids")?.includes(noticeTarget.id)){
+        await heldRead;
+        return send({...state,session_ids:[noticeTarget.id],sessions:[history ? noticeTarget :
+          {...noticeTarget,changed_message_ids:[],messages:[]}]});
+      }
+      return send({...state,sessions:undefined});
+    }
     return failSnapshot ? send({},503) : send(state);
   }
   if(path==="/api/v1/workspace/onboarding"){
@@ -176,11 +188,37 @@ async function audit(origin,electron) {
   if(electron)fs.writeFileSync(entry,`
     const {app,BrowserWindow}=require("electron");
     app.setPath("userData",__dirname);
-    app.whenReady().then(()=>{global.win=new BrowserWindow({width:1024,height:760,frame:false,enableLargerThanScreen:true});global.win.loadURL("about:blank");});
+    ${notice?'global.NativePushNotices=require('+JSON.stringify(require.resolve("../../../desktop/dist/push-notifications.js"))+').NativePushNotices;':''}
+    app.whenReady().then(()=>{global.win=new BrowserWindow({width:1024,height:760,frame:false,enableLargerThanScreen:true,
+      webPreferences:{preload:${notice?JSON.stringify(require.resolve("../../../desktop/dist/preload.js")):"undefined"}}});global.win.loadURL("about:blank");});
   `);
   const app=electron?await _electron.launch({executablePath:require("../../../desktop/node_modules/electron"),
     args:["--user-data-dir="+profile,entry]}):await chromium.launchPersistentContext(profile,{channel:"chrome",serviceWorkers:"block"});
   const page=electron?await app.firstWindow({timeout:10000}):app.pages()[0];
+  if(notice && electron)await app.evaluate(({ipcMain,Notification}, origin)=>{
+    const notices=new global.NativePushNotices(({title,body})=>{
+      const native=new Notification({title,body});
+      // Exercise native click delivery without publishing a real system alert.
+      native.show=()=>{global.notice=native;global.win.webContents.executeJavaScript("window.noticeReady=true");};
+      return native;
+    },link=>{global.win.show();global.win.focus();global.win.webContents.send("skiff:push-navigate",link);});
+    ipcMain.handle("skiff:push-notify",(_,payload)=>notices.notify(payload));
+    ipcMain.handle("skiff:push-clear",(_,id)=>notices.clear(id));
+    const auth={token:"synthetic",email:"test@example.test",expiresAt:Date.now()+3600000,loginId:"fixture"};
+    for(const [key,value] of Object.entries({"server-settings":{baseUrl:origin,clientId:"test"},
+      "auth-session":auth,"auth-state":{status:"authenticated",session:auth},"view-idle":0,
+      "runner-status":{running:true,configured:true,node_id:"desk-1"},"toolbox-status":[],
+      "set-titlebar-theme":true,"set-theme-preference":true,"window-is-maximized":false,
+      "update-state":null,"avatar-cache-read":null,"user-avatar-cache-read":null,"receive-dir":""}))
+      ipcMain.handle("skiff:"+key,()=>value);
+  },origin);
+  if(notice && !electron)await page.addInitScript(()=>{
+    window.Notification=class {
+      static permission="granted";
+      constructor(){window.notice=this;}
+      close(){}
+    };
+  });
   const errors=[];
   page.on("request",request=>{
     const path=new URL(request.url()).pathname;
@@ -224,7 +262,7 @@ async function audit(origin,electron) {
       }
     }).observe(document,{childList:true,subtree:true});
     window.power=awake=>[...powerListeners].forEach(listener=>listener(awake));
-    if(electron)window.skiffDesktop={isDesktop:true,
+    if(electron && !window.skiffDesktop)window.skiffDesktop={isDesktop:true,
       windowChrome:{platform:win?"win32":"darwin",immersive:true,titleBarHeight:42,controlsSide:win?"right":"left",
         customWindowControls:win,insetLeft:win?0:80,insetRight:0},
       hostname:"Studio",serverSettings:async()=>({baseUrl:location.origin,clientId:"test"}),
@@ -614,6 +652,67 @@ async function audit(origin,electron) {
     assert.deepEqual(errors,[]);
   };
   posts=[];patches=[];reads=0;
+  if(notice){
+    try {
+      for(const [i,start] of ["other","draft","devices","session","center"].entries()){
+        const en=i===1;
+        const width=en?960:1280;
+        if(electron)await app.evaluate(({BrowserWindow},w)=>BrowserWindow.getAllWindows()[0].setSize(w,840),width);
+        else await page.setViewportSize({width,height:840});
+        noticeTarget=undefined;
+        switchTo("complete");
+        const other="d".repeat(32),id="f".repeat(32);
+        if(start==="center")state.collaborations=[{id:"check",status:"waiting_user",to_bot_id:bot,target_session_id:id,title:"确认方案"}];
+        state.bots.push({...state.bots[0],id:other,name:"Review",kind:"member"});
+        state.nodes[0].host_bot_ids.push(other);
+        state.sessions.push({...state.sessions[0],id:"e".repeat(32),bot_id:other,title:"Another chat"});
+        await go(en);
+        await paiStatus.filter({hasText:/在线|Online/}).waitFor();
+        if(start==="other")await page.locator(".sidebar-session-row").filter({hasText:"Another chat"}).click();
+        if(start==="draft")await button("New chat").click();
+        if(start==="devices")await button("设备").click();
+        if(start==="draft")await visible(".session-tab.active[data-temporary]");
+        if(start==="other")await page.locator(".session-tab.active").filter({hasText:"Another chat"}).waitFor();
+        if(start==="devices")await visible(".device-node-card");
+        if(start==="session")await page.locator(".session-tab.active").filter({hasText:"Weekly notes"}).waitFor();
+        const reply=en?"Latest reply":"最新回复";
+        noticeTarget={...state.sessions[start==="devices"?1:0],id,title:en?"Original chat":"原会话",
+          messages:[{id:"1".repeat(32),role:"assistant",status:"sent",content:reply,created_at:new Date().toISOString()}]};
+        if(start==="center"){
+          heldRead=undefined;
+          await page.locator(".notification-trigger").click();
+          await page.locator(".notification-item").filter({hasText:"确认方案"}).click();
+        } else {
+          const event={event_id:String(++seq),type:"notice.ready",resource_type:"session",resource_id:id,user_id:account.user_id,
+            payload:{notice_id:String(i+1).repeat(32),bot_id:noticeTarget.bot_id,session_id:id,title:"PaiCo",body:"Reply"}};
+          for(const stream of streams)stream.write("event: notice.ready\ndata: "+JSON.stringify(event)+"\n\n");
+          await page.waitForFunction(()=>window.noticeReady || !!window.notice?.onclick);
+          let release;
+          heldRead=new Promise(resolve=>{release=resolve;});
+          const read=page.waitForRequest(r=>r.url().includes("/workspace/delta?") && r.url().includes(id));
+          if(electron)await app.evaluate(hide=>{
+            if(hide)global.win.hide();
+            global.notice.emit("click");
+            if(!global.win.isVisible())throw Error("Notification did not reveal the window");
+          },start==="draft");
+          else await page.evaluate(()=>window.notice.onclick());
+          try{
+            await read;
+            // A foreground SSE handshake invalidates the in-flight host snapshot.
+            if(start==="other"){
+              const ready=page.waitForRequest(r=>r.url().endsWith("/workspace/streams"));
+              for(const stream of streams)stream.write("event: ready\ndata: "+JSON.stringify(sse.events[0].data)+"\n\n");
+              await ready;
+            }
+          }finally{release();}
+        }
+        await page.locator(".session-tab.active:not([data-temporary])").filter({hasText:noticeTarget.title}).waitFor();
+        await page.locator(`.bot-workspace[data-session-id="${id}"] .assistant-message`).getByText(reply,{exact:true}).waitFor();
+        await shot((electron?"electron":"chrome")+"-notice-"+start);
+      }
+      return;
+    } finally {noticeTarget=undefined;await close();}
+  }
   if(process.argv.includes("--setup")){
     const setup=page.locator(".pai-setup");
     const check=async(stage,failed=false)=>{
@@ -1497,7 +1596,7 @@ server.listen(0,"127.0.0.1",async()=>{
   try {
     const origin="http://127.0.0.1:"+server.address().port;
     console.log(origin);
-    for(const electron of [false,true])await audit(origin,electron);
+    for(const electron of notice?[true,false]:[false,true])await audit(origin,electron);
   } catch(e) {console.error(e);process.exitCode=1;}
   finally {server.close();server.closeAllConnections();}
 });

@@ -13,17 +13,11 @@ export function pushLink(bot?: string, session?: string) {
   return bot && session && parsePushLink(raw) ? raw : "skiff://home";
 }
 
-/** Always resolve a clicked session from the authoritative REST projection, never
- * from an old sidebar row. Null means the target must fall back to home. */
-export async function resolvePushTarget(raw:string, account:string,
-  load:(target:PushTarget)=>Promise<Workspace>):Promise<{target:PushTarget;workspace:Workspace}|null> {
-  const target=parsePushLink(raw);
-  if(!target)return null;
-  const workspace=await load(target);
-  if(workspace.offline || workspace.account?.user_id!==account ||
-    !workspace.bots.some(b=>b.bot_id===target.bot&&!b.deleting_at) ||
-    !workspace.sessions.some(s=>s.session_id===target.session&&s.bot_id===target.bot&&!s.deleting_at)) return null;
-  return {target,workspace};
+/** Only the committed REST projection can authorize opening a clicked session. */
+export function validPushTarget(target:PushTarget, account:string, workspace:Workspace) {
+  return !workspace.offline && workspace.account?.user_id===account &&
+    workspace.bots.some(b=>b.bot_id===target.bot&&!b.deleting_at) &&
+    workspace.sessions.some(s=>s.session_id===target.session&&s.bot_id===target.bot&&!s.deleting_at);
 }
 
 export function stablePushDeviceId(storage: Pick<Storage,"getItem"|"setItem">, platform: "web"|"desktop") {

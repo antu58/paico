@@ -43,6 +43,7 @@ internal enum class PushFailureAction { Home, OpenCached, Retry, KeepCurrent }
 
 internal fun pushFailureAction(error: Exception, verifiedTarget: Boolean) = when {
     error is ApiFailure && error.status in setOf(403, 404) -> PushFailureAction.Home
+    error is ApiFailure && error.status in 502..504 -> PushFailureAction.Retry
     error is java.io.IOException -> if (verifiedTarget) PushFailureAction.OpenCached else PushFailureAction.Retry
     else -> PushFailureAction.KeepCurrent
 }

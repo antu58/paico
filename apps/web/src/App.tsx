@@ -22,7 +22,7 @@ import {
 } from "lucide-react";
 import { api, nodeApi } from "./api";
 import { displayChat, presentOnce, viewing } from "./api/visibility";
-import { SkiffPushPresence, stablePushDeviceId, createPushNotifications, pageActive, resolvePushTarget, eventPush, shouldSuppress } from "./api/push";
+import { SkiffPushPresence, stablePushDeviceId, createPushNotifications, pageActive, parsePushLink, validPushTarget, type PushTarget, eventPush, shouldSuppress } from "./api/push";
 import type { WorkspaceEvent } from "./api/notifications";
 import { GlobalSearch, type SearchPosition } from "./components/GlobalSearch";
 import type { SearchHit } from "./api/search";
@@ -202,9 +202,16 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     }
   },[state]);
   const [openedTabs, setOpenedTabs] = useState<string[]>([]);
-  const pushRef = useRef<{presence:SkiffPushPresence; notices:ReturnType<typeof createPushNotifications>; seen:Set<string>; active:()=>boolean}|undefined>(undefined);
-  const pushNavigate = useRef<(url:string)=>void>(()=>{});
-  const pushNavigationRevision=useRef(0);
+  const pushRef = useRef<{presence:SkiffPushPresence; notices:ReturnType<typeof createPushNotifications>; seen:Set<string>; active:()=>boolean; target?:PushTarget}|undefined>(undefined);
+  const schedulePush = useRef<(() => void) | undefined>(undefined);
+  const openPush = useRef<(target:PushTarget|null)=>void>(()=>{});
+  function queuePush(target:PushTarget|null) {
+    const push=pushRef.current;
+    if(!push)return;
+    push.target=target??undefined;
+    if(target)schedulePush.current?.();
+    else openPush.current(null);
+  }
   const visibleChatRef = useRef<string|null>(null);
   useEffect(()=>{
     if(api.mode!=="remote" || !state?.account || !authIdentity()) return;
@@ -222,7 +229,10 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     let nativeHidden=false;
     const active=()=>!nativeHidden&&pageActive();
     const presence = new SkiffPushPresence(platform,options,active);
-    const notices = createPushNotifications(options,desktop,link=>{if(authIdentity()===identity)pushNavigate.current(link);});
+    const notices = createPushNotifications(options,desktop,link=>{
+      if(authIdentity()!==identity || pushRef.current!==binding)return;
+      queuePush(parsePushLink(link));
+    });
     const binding={presence,notices,seen:new Set<string>(),active};
     pushRef.current=binding;
     const update=()=>void presence.update();
@@ -508,6 +518,13 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       pending = true;
       if (!timer && !refreshing) timer = setTimeout(refresh, retryDelay);
     };
+    // Focus restarts SSE and can invalidate an in-flight host read. Keep the
+    // click on its account binding until a matching refresh actually commits.
+    schedulePush.current=()=>{
+      retryDelay=100;
+      clearTimeout(timer);timer=undefined;
+      schedule();
+    };
     // Entry and acquisition reads share the SSE queue.
     requestDeviceSync.current = join => {
       if (!isCurrent() || document.hidden || (join && refreshingHosts)) return;
@@ -524,6 +541,8 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       refreshing = true;
       pending = false;
       const snapshot=new AbortController();snapshotController=snapshot;
+      const target=pushRef.current?.target;
+      if(target)domains.add("bots");
       const requestedSessions=[...sessionIds],requestedDomains=[...domains],streamsBefore=liveChatsRef.current;
       refreshingHosts=domains.has("nodes") || domains.has("bots");
       if(requestedSessions.length>512)requestedDomains.push("sessions");
@@ -531,7 +550,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       let applied=false;
       try {
         const epoch = revision.current;
-        const next = await (api.sync?.({signal:snapshot.signal,canCommit:()=>isCurrent() && epoch===revision.current && !mutationLock.current,domains:requestedDomains,sessionIds:requestedSessions.length<=512?requestedSessions:[]})??api.load(snapshot.signal));
+        const next = await (api.sync?.({signal:snapshot.signal,canCommit:()=>isCurrent() && epoch===revision.current && !mutationLock.current,domains:requestedDomains,historyId:target?.session,sessionIds:requestedSessions.length<=512?requestedSessions:[]})??api.load(snapshot.signal));
         retryDelay = 100;
         if (
           isCurrent() && !snapshot.signal.aborted &&
@@ -542,11 +561,21 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
           setState((prev) => {
             return reconcileWorkspace(prev,next,!!api.hosts?.device);
           });
+          const push=pushRef.current;
+          if(target && push?.target===target && !next.offline){
+            push.target=undefined;
+            openPush.current(validPushTarget(target,state.account!.user_id,next)?target:null);
+          }
           if(requestedDomains.includes("tasks"))setTaskHistoryRevision(value=>value+1);
           updateLiveChats(settleLiveChats(liveChatsRef.current,streamsBefore,next));
         } else pending = true;
       } catch (error) {
         if(error instanceof RemoteRequestError && error.status>=400 && error.status<500 && ![408,429].includes(error.status)){
+          const push=pushRef.current;
+          if(target && push?.target===target && isCurrent()){
+            push.target=undefined;
+            if(error.status===403 || error.status===404)openPush.current(null);
+          }
           // Drop only this failed batch. Do not replay a rejected domain on every event.
           applied=true;
           return;
@@ -690,6 +719,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       }
     };
     const resume=()=>{lastForeground=-Infinity;foreground();};
+    if(pushRef.current?.target)schedule();
     restartStream();
     window.addEventListener("paico:local-host-ready",resync);
     window.addEventListener("paico:host-resume",resume);
@@ -701,6 +731,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     return () => {
       window.removeEventListener("paico:local-host-ready",resync);
       window.removeEventListener("paico:host-resume",resume);
+      schedulePush.current = undefined;
       requestDeviceSync.current = undefined;
       controller.abort();disconnectStream();snapshotController?.abort();restoring?.abort();
       clearTimeout(timer);
@@ -1195,21 +1226,12 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     setDrawer(false);
     if (overlayPanel) setPanel(false);
   };
-  pushNavigate.current = (raw:string)=>{
-    const request=++pushNavigationRevision.current,epoch=authEpoch.current,account=workspaceRef.current?.account?.user_id;
-    if(!account)return;
-    const current=()=>request===pushNavigationRevision.current && epoch===authEpoch.current && account===workspaceRef.current?.account?.user_id;
-    const dismiss=()=>{setSearchTask(undefined);setSearchOpen(false);setAccountCenterOpen(false);setSettingsTab(undefined);setAccountPinned(false);};
-    const home=()=>{dismiss();setPage("bots");setBotId("");setSessionId("");setDrawer(false);};
-    void (async()=>{
-      try{
-        const result=await resolvePushTarget(raw,account,target=>api.sync?.({domains:["bots"],sessionIds:[target.session]})??api.load());
-        if(!current())return;
-        if(!result){home();return;}
-        setState(previous=>reconcileWorkspace(previous,result.workspace));
-        dismiss();selectSession(result.target.session,result.target.bot);
-      }catch{if(current())home();}
-    })();
+  openPush.current = target=>{
+    pendingTaskChat.current?.abort();
+    setChatTask(undefined);setSearchTask(undefined);setSearchOpen(false);
+    setAccountCenterOpen(false);setSettingsTab(undefined);setAccountPinned(false);
+    if(target)selectSession(target.session,target.bot);
+    else {setPage("bots");setBotId("");setSessionId("");setDrawer(false);}
   };
   async function navigateSearchHit(hit: SearchHit, signal: AbortSignal) {
     const epoch = authEpoch.current, account = state?.account?.user_id;
@@ -1807,7 +1829,10 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   };
   const accountDialog = accountCenterOpen && <AccountCenter key={`${currentEpoch}:${state.account.user_id}:${lang}`} signOut={()=>mutate({type:"account.logout"})} account={state.account} lang={lang} preview={api.mode==="preview"} close={()=>setAccountCenterOpen(false)} updated={setAccountProfile} userProfile={state.profile} avatarUrl={userAvatarUrl} offline={state.offline} onUploadAvatar={api.uploadUserAvatar?handleUploadUserAvatar:undefined} onDeleteAvatar={api.deleteUserAvatar?handleDeleteUserAvatar:undefined} deleted={async()=>{setAccountCenterOpen(false);await clearUserAvatarCache();if(api.mode==="remote")await clearDeletedAccount();else await mutate({type:"account.logout"});}}/>;
   const notificationCenter = (profile=false) => <NotificationCenter profile={profile} decisions={attentionEntries(state,lang)} openDecision={entry=>{
-    setSearchTask(undefined);selectSession(entry.session,entry.bot);
+    // A waiting collaboration can arrive before its session or decision card.
+    if(!entry.message && pushRef.current)return queuePush(entry);
+    if(pushRef.current)pushRef.current.target=undefined;
+    openPush.current(entry);
     if(entry.message)setMessageJump({sessionId:entry.session,messageId:entry.message});
   }} placement={mobile?"below":"above"} lang={lang} notifications={state.notifications || []} deletingBots={new Set(state.bots.filter(b => b.deleting_at).map(b => b.bot_id))} action={notificationAction} />;
   const sidebarTitle = pageName(page, lang);

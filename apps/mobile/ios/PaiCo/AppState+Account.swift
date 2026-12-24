@@ -144,11 +144,15 @@ extension AppState {
             do {
                 try await prepareSearchTarget(.conversation(botID: bot, sessionID: id, messageID: nil))
                 guard current() else { return }
+                guard sceneActive else { pendingPush = target; return }
                 navigationRequest = Destination(id: bot, conversation: id)
             } catch {
                 guard current() else { return }
                 if case SkiffError.http(let status, _) = error, status == 403 || status == 404 {
                     navigationRequest = Destination(id: "", conversation: nil)
+                } else if case SkiffError.http(502...504, _) = error {
+                    pendingPush = target
+                    schedulePushRetry()
                 } else if MobileConnectionFailure.isTransient(error) || !sceneActive || Task.isCancelled {
                     if sceneActive && !Task.isCancelled && !MobileConnectionFailure.isCancellation(error),
                        workspace.bots.contains(where: { $0.id == bot && $0.deleting_at == nil }),

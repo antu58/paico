@@ -341,7 +341,7 @@ func TestNoticeGroupingAndTwoMinuteFallback(t *testing.T) {
 	if err != nil || n.count != 2 || n.message || n.name != "小派" || strings.Contains(n.body, "private") {
 		t.Fatal("wrong priority", n, err)
 	}
-	check("event_outbox WHERE type='notice.ready' AND payload->>'notice_id' IS NOT NULL", 1)
+	check("event_outbox WHERE type='notice.ready' AND resource_id='one' AND payload->>'bot_id'='bot' AND payload->>'session_id'='one' AND payload->>'notice_id' IS NOT NULL", 1)
 	exec("UPDATE decisions SET status='accepted',revision=2")
 	card("next")
 	check("notification_intents", 2)
@@ -378,7 +378,7 @@ func TestNoticeGroupingAndTwoMinuteFallback(t *testing.T) {
 	check("event_outbox WHERE type='notice.ready'", 2)
 	check("event_outbox WHERE type='notice.closed'", 1)
 	replay := recentNotices(ctx, db, "user")
-	if len(replay) != 1 || !strings.Contains(string(replay[0].Payload), notice) || len(recentNotices(ctx, db, "other")) != 0 {
+	if len(replay) != 1 || !reflect.DeepEqual(replay[0].Payload, n.desktopPayload()) || len(recentNotices(ctx, db, "other")) != 0 {
 		t.Fatal("invalid or cross-account replay")
 	}
 	again := recentNotices(ctx, db, "user")
@@ -453,6 +453,24 @@ func TestPushDispatchPostgresMapping(t *testing.T) {
 	exec("INSERT INTO bots(user_id,id,name,avatar_file_id,avatar_filename,host_node_id) VALUES($1,$2,'private name','asset','file','host')", user, bot)
 	exec("INSERT INTO bot_sessions(id,user_id,bot_id,title) VALUES($1,$2,$3,'private title')", session, user, bot)
 	exec("INSERT INTO session_messages(id,session_id,role,content,turn_id) VALUES($1,$2,'assistant','Bearer private token',$3)", message, session, strings.Repeat("e", 32))
+	// The same Pai has another chat; the reply must not inherit the active chat or a message ID.
+	other := strings.Repeat("f", 32)
+	exec("INSERT INTO bot_sessions(id,user_id,bot_id,title) VALUES($1,$2,$3,'other')", other, user, bot)
+	exec("UPDATE notification_intents SET due_at=now() WHERE message_id=$1", message)
+	var notice string
+	if err := db.QueryRow("SELECT notice_id FROM notification_intents WHERE message_id=$1", message).Scan(&notice); err != nil {
+		t.Fatal(err)
+	}
+	reply := pushCandidate{user: user, id: notice, resourceID: session}
+	n, err := resolvePush(context.Background(), db, reply)
+	if err != nil || !n.message || pushRequest(reply, n, "identity-subject").DeepLink != "skiff://bot/"+bot+"/session/"+session {
+		t.Fatal("wrong reply deep link", err)
+	}
+	var destination, owner, chat string
+	if err := db.QueryRow(`SELECT resource_id,payload->>'bot_id',payload->>'session_id' FROM event_outbox
+		WHERE type='notice.ready' AND payload->>'notice_id'=$1`, notice).Scan(&destination, &owner, &chat); err != nil || destination != session || owner != bot || chat != session {
+		t.Fatal("wrong desktop destination", err, destination, owner, chat)
+	}
 	got := make(chan pushsdk.SendRequest, 2)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req pushsdk.SendRequest

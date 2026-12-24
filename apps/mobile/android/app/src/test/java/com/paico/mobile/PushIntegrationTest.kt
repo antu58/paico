@@ -14,6 +14,23 @@ class PushIntegrationTest {
             assertEquals(SkiffPushLink.Home, SkiffPushLink.parse(url))
     }
 
+    @Test fun clickReopensOriginalSessionInsteadOfDraftOrOtherPai() {
+        val original = Conversation("original", "pai", messages = listOf(Message("assistant", "Latest reply")))
+        val other = Conversation("other", "ella")
+        val workspace = Workspace(bots = listOf(Bot("ella", "Ella"), Bot("pai", "Pai")), sessions = listOf(other, original))
+        val payload = NotificationHelper.parseExtras(mapOf("deep_link" to "skiff://bot/pai/session/original"))
+        val queue = PushLinkQueue()
+        queue.submit(requireNotNull(payload.deepLink))
+        val target = queue.take(true, false) as SkiffPushLink.Conversation
+        assertEquals(PushFailureAction.Retry, pushFailureAction(ApiFailure(503), verifiedTarget = false))
+        val shelf = SessionShelf().hide(original).reopen(original)
+        val selection = Selection(target.bot, target.session).reconcile(workspace, SessionBook(shelf.listCandidates(workspace.sessions)))
+        val draft = NewSessionDraft(SessionDraftKey("account", "pai"))
+        val tabs = shelf.visible(workspace.sessions, target.bot, current = selection).asTabs(selection).includingPending(draft.selection)
+        assertEquals(Selection("pai", "original"), tabs.active)
+        assertEquals("Latest reply", workspace.sessions.single { it.id == tabs.active?.conversation }.messages.last().text)
+    }
+
     @Test fun busyAndReconnectKeepLatestExactTargetWithoutRedirectingHome() {
         val queue = PushLinkQueue()
         queue.submit("skiff://bot/a/session/first")

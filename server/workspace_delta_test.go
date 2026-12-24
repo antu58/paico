@@ -109,6 +109,12 @@ func TestWorkspaceWindow(t *testing.T) {
 	if count(full) != 48 || count(legacy) != 140 || count(delta) != 0 || len(delta["sessions"].([]any)) != 20 {
 		t.Fatal(count(full), count(legacy), count(delta))
 	}
+	// Notification clicks need the latest page even when SSE already advanced the cursor.
+	target := call(f.a.workspaceDelta, "/workspace/delta?since="+full["cursor"].(string)+"&domains=bots&message_limit=30&history_id="+f.origin)
+	rows := target["sessions"].([]any)
+	if len(rows) != 1 || rows[0].(map[string]any)["id"] != f.origin || count(target) != 30 {
+		t.Fatal("missing targeted notification history")
+	}
 	path := "/messages?message_limit=48"
 	first := call(f.a.chatSessionMessages, path)
 	second := call(f.a.chatSessionMessages, path+"&before_cursor="+url.QueryEscape(first["next_before_cursor"].(string)))

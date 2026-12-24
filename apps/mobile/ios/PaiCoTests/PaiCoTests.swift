@@ -1372,6 +1372,7 @@ final class MobileExperienceTests: XCTestCase {
         let localID = DeviceIdentity.id(installation: p.installationID, origin: Gateway.local, subject: subject)
         let lock = NSLock()
         var failHistory = false
+        var retryB = true
         let members = [HostExample.bot, HostExample.other].map { ["id": $0, "name": $0, "persona": "", "model": "", "thinking": "", "default_engine": ""] }
         let sessions = [["id": "a", "bot_id": HostExample.bot], ["id": "b", "bot_id": HostExample.bot], ["id": "c", "bot_id": HostExample.other]]
         MockProtocol.respond = { request in
@@ -1386,7 +1387,10 @@ final class MobileExperienceTests: XCTestCase {
             case "/api/v1/bots/\(HostExample.other)/sessions": return (200, MockProtocol.json(["items": [sessions[2]]]))
             case "/api/v1/sessions/c/messages" where lock.withLock({ failHistory }):
                 throw URLError(.networkConnectionLost)
-            case "/api/v1/sessions/a/messages", "/api/v1/sessions/b/messages", "/api/v1/sessions/c/messages":
+            case "/api/v1/sessions/b/messages":
+                if lock.withLock({ defer { retryB = false }; return retryB }) { return (503, Data()) }
+                return (200, MockProtocol.json(["items": [["id": "latest", "role": "assistant", "content": "Latest reply"]]]))
+            case "/api/v1/sessions/a/messages", "/api/v1/sessions/c/messages":
                 return (200, MockProtocol.json(["items": []]))
             default: return (200, MockProtocol.json([]))
             }
@@ -1413,7 +1417,7 @@ final class MobileExperienceTests: XCTestCase {
         await app.restore()
         let a = Destination(id: HostExample.bot, conversation: "a")
         func waitFor(_ destination: Destination) async throws {
-            for _ in 0..<50 where app.navigationRequest != destination {
+            for _ in 0..<100 where app.navigationRequest != destination {
                 try await Task.sleep(for: .milliseconds(30))
             }
             XCTAssertEqual(app.navigationRequest, destination)
@@ -1426,6 +1430,14 @@ final class MobileExperienceTests: XCTestCase {
             XCTAssertEqual(app.navigationRequest, a, "A busy workspace leaves the visible destination untouched")
         }
         try await waitFor(b)
+        XCTAssertEqual(app.conversations.first { $0.id == "b" }?.messages.last?.content, "Latest reply")
+        var tabs = SessionTabs()
+        let draft = try XCTUnwrap(app.newChat(HostExample.bot))
+        tabs.open(SessionTab(botID: HostExample.bot, sessionID: draft), temporary: true)
+        let destination = try XCTUnwrap(app.navigationRequest?.resolvingDraft(in: app))
+        tabs.open(SessionTab(botID: destination.id, sessionID: try XCTUnwrap(destination.conversation)))
+        XCTAssertEqual(tabs.active?.destination, b)
+        XCTAssertNil(tabs.temporary)
         await app.activateConversation("b")
         XCTAssertEqual(app.activeConversation, "b")
 

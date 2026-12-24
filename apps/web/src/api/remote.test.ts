@@ -955,7 +955,10 @@ it("uses an account-scoped cursor for session merge/deletion and node-only refre
     const {pathname,searchParams}=new URL(p,"http://fixture");
     if(pathname==="/api/me"){meReads++;return Response.json({user_id:mem.get("skiff.auth.session")?.includes('"second"')?"second":"first",subject:"subject"});}
     if(pathname==="/api/v1/bot-avatars")return Response.json([]);
-    if(pathname==="/api/v1/workspace"){fullReads++;return Response.json(full);}
+    if(pathname==="/api/v1/workspace"){
+      if(fullReads===1)expect(searchParams.get("history_id")).toBe("two");
+      fullReads++;return Response.json(full);
+    }
     if(pathname==="/api/v1/workspace/delta"){deltas.push(searchParams);return Response.json(replies.shift());}
     if(pathname==="/api/v1/workspace/streams")return Response.json({streams:[{session_id:"two",bot_id:"b",turn_id:"turn",seq:4,text:"half"}]});
     throw Error("Unexpected "+p);
@@ -978,7 +981,8 @@ it("uses an account-scoped cursor for session merge/deletion and node-only refre
   expect(await api.activeStreams!()).toMatchObject([{turn_id:"turn",seq:4,text:"half"}]);
   full={...initial,cursor:"first:4",tasks:[{id:"fresh",status:"todo"}],sessions:[row("two","after fallback")]};
   expect(three.tasks).toEqual(initial.tasks);
-  const fallback=await api.sync!({domains:["tasks"]});
+  const fallback=await api.sync!({domains:["tasks"],historyId:"two"});
+  expect(deltas[3].get("history_id")).toBe("two");
   expect(fallback.tasks).toEqual(full.tasks);
   expect(fallback.sessions[0].messages[0].content).toBe("after fallback");expect(fullReads).toBe(2);expect(meReads).toBe(2);
   mem.set("skiff.auth.session",JSON.stringify({token:"second-token",email:"second@test",loginId:"second",expiresAt:Date.now()+900_000}));

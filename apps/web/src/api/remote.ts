@@ -501,6 +501,7 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
       const params=new URLSearchParams({since:cursor,message_limit:"30"});
       const domains=hosts.snapshot ? batch.domains : options.domains;
       if(domains?.length)params.set("domains",[...new Set(domains)].join(","));
+      if(options.historyId)params.set("history_id",options.historyId);
       if(options.sessionIds?.length)params.set("session_ids",[...new Set(options.sessionIds)].join(","));
       try {
         const delta=await request<WorkspaceSnapshot>("/api/v1/workspace/delta?"+params,"GET",undefined,signal);
@@ -531,7 +532,9 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
     const account = {user_id:userId,name:user.name||user.email.split("@")[0],email:user.email};
     if(!snapshot){
       if(userId && subject && generation===authGeneration())authenticated?.({...blank(),account,loading:true});
-      snapshot=await request<WorkspaceSnapshot>("/api/v1/workspace?message_limit=30","GET",undefined,signal);
+      const params=new URLSearchParams({message_limit:"30"});
+      if(options?.historyId)params.set("history_id",options.historyId);
+      snapshot=await request<WorkspaceSnapshot>("/api/v1/workspace?"+params,"GET",undefined,signal);
       if (hosts.snapshot || snapshot.host_schema_version !== undefined) {
         try { hostState=batch.decode(snapshot,false); }
         catch (error) {
