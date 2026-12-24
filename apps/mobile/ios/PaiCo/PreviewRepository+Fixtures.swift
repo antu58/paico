@@ -583,7 +583,8 @@ extension PreviewRepository {
                                status: "running", description: raw, need_callback: true, title: title, from_bot_id: ella.id, to_bot_id: dev.id)
         var run = send
         run.id = "run"; run.to_kind = "device"; run.to_bot_id = nil; run.to_name = "MacBook Pro"
-        run.title = "整理发布资料"; run.description = "整理本周发布记录，汇总安装包版本和下载入口。"
+        run.title = t("整理本周发布资料，复核各端安装包版本和更新说明并汇总测试结果", "Review release notes, compare desktop and mobile builds and summarize test results")
+        run.description = t("正在核对更新记录，检查各端发布说明。", "Checking the release history and comparing versions.")
         var reply = run
         reply.id = "update"; reply.kind = "receipt"; reply.from_kind = "device"; reply.from_name = run.to_name
         reply.to_kind = "pai"; reply.to_bot_id = ella.id; reply.to_name = ella.name; reply.outcome = "done"
@@ -603,6 +604,8 @@ extension PreviewRepository {
         send.id = "receive"
         received.messages = [message(send)]
         state.conversations = [original, received]
+        state.workspace.workers = [.init(id: run.id, bot_id: ella.id, task: run.title ?? "", status: run.status,
+                                         node_id: "preview-mac", engine: "codex", log_summary: run.description, session_id: original.id)]
         var activity = TaskActivity(id: send.id, activity_type: "collaboration", status: "running", summary: summary,
                                        bot_id: dev.id, session_id: received.id, target_bot_name: ella.name, updated_at: now)
         activity.message_id = send.id

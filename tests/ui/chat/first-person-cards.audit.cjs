@@ -1,14 +1,15 @@
 // Run against the isolated Vite preview server. NODE_PATH supplies Playwright.
 const {chromium, _electron} = require("playwright");
 const assert = require("node:assert/strict");
-const {mkdirSync, mkdtempSync} = require("node:fs");
+const {mkdirSync} = require("node:fs");
 const {join, resolve} = require("node:path");
-const {tmpdir} = require("node:os");
+const {resolveDesktopTestUserData, assertDesktopUserData} = require("../../../apps/desktop/test/auth-session-harness.cjs");
+const actions=process.argv.includes("--actions");
 const out = process.env.SKIFF_QA_DIR;
 const url = process.env.SKIFF_QA_URL || "http://127.0.0.1:4257/";
 mkdirSync(out,{recursive:true});
 
-async function seed({theme,lang}) {
+async function seed({theme,lang,actions}) {
   const {previewSeed}=await import("/src/api/seed.ts");
   const {emptySession}=await import("/src/api/sessions.ts");
   const state=previewSeed(lang);
@@ -28,6 +29,10 @@ async function seed({theme,lang}) {
     to_bot_id:ella,outcome:"done",description:"**发布资料** 已归档，版本和下载地址均已核对。"};
   const reply={...update,id:"reply",from_kind:"pai",from_bot_id:dev,outcome:"failed",reason:"没有访问权限",description:"无法读取发布目录。"};
   const row=card=>({role:"assistant",content:"",message_id:card.id,created_at:now,task_card:card});
+  if (actions) {
+    run.title=zh?"整理本周发布资料，复核各端安装包版本和更新说明并汇总测试结果":"Review release notes, compare desktop and mobile builds and summarize test results";
+    run.description=zh?"正在核对更新记录，检查各端发布说明。":"Checking the release history and comparing versions.";
+  }
   const outgoing={...emptySession("outgoing",ella,"发布准备"),messages:[run,{...request,id:"send"},update,reply].map(row)};
   const incoming={...emptySession("incoming",dev,title),messages:[row(request)]};
   state.sessions=[outgoing,incoming];
@@ -48,7 +53,7 @@ async function check(page,platform,theme,lang) {
     await page.screenshot({path:join(out,[platform,lang,theme,name].join("-")+".png"),animations:"disabled"});
   };
   await page.locator("[data-auth-state=signed-in]").waitFor();
-  await page.evaluate(seed,{theme,lang});
+  await page.evaluate(seed,{theme,lang,actions});
   await page.reload();
   await page.locator("[data-auth-state=signed-in]").waitFor();
   const enter=async title=>{
@@ -68,6 +73,62 @@ async function check(page,platform,theme,lang) {
   };
   await enter("发布准备");
   await toggle("run").waitFor();
+  if (actions) {
+    const card=page.locator('[data-card-id="run"]');
+    await toggle("run").click();
+    const details=card.locator(".activity-task");
+    const stop=card.getByRole("button",{name:zh?"停止":"Stop",exact:true});
+    await page.mouse.move(0,0);
+    await shot("actions");
+    await card.screenshot({path:join(out,[platform,lang,theme,"card.png"].join("-")),animations:"disabled"});
+    const a=await details.boundingBox(), b=await stop.boundingBox();
+    assert.equal(a.height,b.height);
+    assert.ok(a.height>=(platform==="narrow"?44:34));
+    assert.ok(a.x+a.width+8<=b.x && a.y===b.y, JSON.stringify({a,b}));
+    assert.equal(a.x,(await card.locator("strong").boundingBox()).x);
+    if (platform==="narrow") {
+      await page.setViewportSize({width:320,height:740});
+      const style=await page.addStyleTag({content:".activity-actions button { font-size:26px }"});
+      await card.scrollIntoViewIfNeeded();
+      const gap=await card.locator(".activity-actions button").evaluateAll(([a,b])=>
+        b.getBoundingClientRect().top-a.getBoundingClientRect().bottom);
+      assert.ok(gap>=8, String(gap));
+      for (const button of [details,stop]) {
+        assert.ok(await button.evaluate(b=>b.scrollWidth<=b.clientWidth && b.scrollHeight<=b.clientHeight && b.getBoundingClientRect().right<=innerWidth));
+      }
+      await card.screenshot({path:join(out,[platform,lang,theme,"large.png"].join("-")),animations:"disabled"});
+      await style.evaluate(el=>el.remove());
+      await page.setViewportSize({width:390,height:844});
+    } else {
+      await page.bringToFront();
+      for (const button of [details,stop]) {
+        const fill=()=>button.evaluate(el=>getComputedStyle(el).backgroundColor);
+        const normal=await fill();
+        await button.hover();
+        await card.locator(".activity-actions button:hover").waitFor();
+        const hover=await fill();
+        assert.notEqual(normal,hover);
+        await page.mouse.down();
+        assert.notEqual(await fill(),hover);
+        await page.mouse.move(0,0);
+        await page.mouse.up();
+      }
+      await toggle("run").focus();
+      await page.keyboard.press("Tab");
+      assert.ok(await details.evaluate(el=>el.matches(":focus-visible") && getComputedStyle(el).outlineStyle!=="none"));
+    }
+    await details.click();
+    assert.equal(await page.locator(".task-detail .task-code").textContent(),"T-137");
+    await page.locator(".task-detail header .icon-button").last().click();
+    assert.equal(await toggle("run").getAttribute("aria-expanded"),"true");
+    await stop.click();
+    await page.locator('[data-card-id="run"][data-status="canceled"]').waitFor();
+    assert.equal(await stop.count(),0);
+    assert.equal(await toggle("run").getAttribute("aria-expanded"),"true");
+    assert.equal(await page.locator('[data-card-id="send"]').getAttribute("data-status"),"running");
+    console.log(platform,theme,lang,"actions passed",a,b);
+    return;
+  }
   await verify(zh?"艾拉":"Ella",zh?["调用 MacBook Pro","交办给 开发派派","收到 MacBook Pro 回执","收到 开发派派 回执"]:
     ["Using MacBook Pro","Delegated to Dev Pai","Update from MacBook Pro","Update from Dev Pai"]);
   await shot("send");
@@ -107,13 +168,15 @@ async function check(page,platform,theme,lang) {
     for (const lang of ["zh","en"]) for (const theme of ["light","dark"]) {
       const electron=platform==="electron";
       const desktop=resolve(__dirname,"../../../apps/desktop");
+      const profile=electron && resolveDesktopTestUserData();
       const browser=electron?await _electron.launch({
         executablePath:require(join(desktop,"node_modules/electron")),
-        args:[desktop,"--user-data-dir="+mkdtempSync(join(tmpdir(),"paico-cards-"))],
-        env:{...process.env,SKIFF_WEB_URL:url}
+        args:[desktop,"--user-data-dir="+profile.userData],
+        env:{...process.env,SKIFF_WEB_URL:url,SKIFF_RUNNER_BINARY:join(profile.userData,"no-runner")}
       }):await chromium.launch({channel:"chrome",headless:true});
       try {
-        const page=electron?await browser.firstWindow():await browser.newPage({viewport:platform==="narrow"?{width:390,height:844}:{width:1440,height:920},reducedMotion:"reduce"});
+        if(electron) await assertDesktopUserData(browser,profile.userData);
+        const page=electron?await browser.firstWindow():await browser.newPage({viewport:platform==="narrow"?{width:390,height:844}:{width:1440,height:920},hasTouch:platform==="narrow",reducedMotion:"reduce"});
         page.on("pageerror",e=>console.error(e.message));
         if(!electron) await page.goto(url);
         else assert.ok(await page.evaluate(()=>window.skiffDesktop?.isDesktop));
@@ -122,7 +185,7 @@ async function check(page,platform,theme,lang) {
           await page.screenshot({path:join(out,"failed-"+platform+".png")});
           throw e;
         }
-      } finally {await browser.close()}
+      } finally {await browser.close(); if(profile)profile.cleanup()}
     }
   }
 })().catch(e=>{console.error(e);process.exitCode=1});

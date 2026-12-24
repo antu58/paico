@@ -463,6 +463,39 @@ final class PaiCoUITests: XCTestCase {
         }
     }
 
+    @MainActor func testExecutionCardActions() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        defer { app.terminate() }
+        for (lang, theme) in [("zh", "light"), ("en", "dark")] {
+            app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-activity-cards", "--preview-" + lang, "--preview-" + theme]
+            app.launch()
+            let tablet = UIDevice.current.userInterfaceIdiom == .pad
+            let row = app.buttons[tablet ? "skiff-tablet-tab-outgoing" : "skiff-sidebar-session-outgoing"].firstMatch
+            if !tablet && !row.waitForExistence(timeout: 3) { app.navigationBars.buttons.firstMatch.tap() }
+            XCTAssertTrue(row.waitForExistence(timeout: 8))
+            row.tap()
+            let toggle = app.buttons["activity-toggle-run"]
+            XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+            toggle.tap()
+            let detail = app.buttons["activity-task-run"]
+            XCTAssertTrue(detail.waitForExistence(timeout: 3))
+            screenshot("execution-" + lang + "-" + theme)
+            let stop = app.buttons["activity-stop-run"]
+            XCTAssertTrue(stop.isHittable)
+            XCTAssertGreaterThanOrEqual(detail.frame.height, 44)
+            XCTAssertEqual(detail.frame.height, stop.frame.height, accuracy: 1)
+            XCTAssertEqual(detail.frame.midY, stop.frame.midY, accuracy: 1)
+            XCTAssertGreaterThanOrEqual(stop.frame.minX - detail.frame.maxX, 8)
+            stop.tap()
+            XCTAssertTrue(stop.waitForNonExistence(timeout: 4))
+            XCTAssertTrue(detail.isHittable)
+            detail.tap()
+            XCTAssertTrue(app.buttons["task-source-receive"].waitForExistence(timeout: 5))
+            app.terminate()
+        }
+    }
+
     @MainActor func testFirstPersonCards() {
         continueAfterFailure = false
         let app = XCUIApplication()

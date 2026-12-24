@@ -61,6 +61,43 @@ it.each(["zh","en"] as const)("shows direction and folds the full handoff in %s"
   expect(host.querySelector(".activity-content")).toBeNull();
 });
 
+it("keeps details usable while stopping only the expanded request once", async()=>{
+  let finish!: (ok:boolean)=>void;
+  const stop=vi.fn(()=>new Promise<boolean>(resolve=>{finish=resolve}));
+  const openTask=vi.fn();
+  const render=(status:string)=>act(()=>root.render(<Handoff card={{...card,status}} lang="en"
+    api={{attachmentContent:vi.fn()}} openTask={openTask} stop={stop}/>));
+  render("running");
+  await toggle();
+  await click("View task details");
+  expect(stop).not.toHaveBeenCalled();
+  await click("Stop");
+  expect(host.querySelector(".activity-stop:disabled")).toBeTruthy();
+  await click("Stop");
+  expect(stop).toHaveBeenCalledExactlyOnceWith(card.id);
+  await click("View task details");
+  expect(openTask).toHaveBeenCalledTimes(2);
+  render("done");
+  await act(async()=>finish(true));
+  expect(host.querySelector(".activity-stop")).toBeNull();
+  expect(host.querySelector(".activity-task")).toBeTruthy();
+  expect(host.querySelector(".activity-toggle")?.getAttribute("aria-expanded")).toBe("true");
+});
+
+it("omits unavailable actions and never shows stop on an incoming request",async()=>{
+  const current=previewSeed("en").bots[0];
+  const props={lang:"en" as const,api:{attachmentContent:vi.fn()},current};
+  act(()=>root.render(<>
+    <Handoff {...props} card={card}/>
+    <Handoff {...props} card={{...card,id:"b",to_kind:"pai",to_bot_id:current.bot_id}} stop={vi.fn()} openTask={vi.fn()}/>
+  </>));
+  await toggle();
+  expect(host.querySelector(".activity-actions")).toBeNull();
+  await toggle("b");
+  expect(host.querySelector(".activity-task")).toBeTruthy();
+  expect(host.querySelector(".activity-stop")).toBeNull();
+});
+
 it("stops only the request, anchors the separate receipt and pages the referenced report", async()=>{
   const stop=vi.fn(async()=>true);
   const api={

@@ -10,6 +10,12 @@ Apple 选 `PaiCoUITests/test710ResendConfirmation`、`PaiCoTests/testOptimisticO
 
 精确对账选 Web 的 `710 reads only the matching admission` 和 `710 never replays`，Apple 的 `ChatReplyTests/test710KeyLookupAndLegacyPaging` 和 `test710ChatDoesNotReplayOn401`，Android 的 `LocalChatTurnsTest.exactAdmissionAndLegacyPaging`、`AuthRenewalTest.rejectedChatDoesNotRefreshAndReplay`、`ChatReplyUiTest#lostReceipt`。检查原会话原键、忽略过滤的旧服务、游标重复、空结果、404 和 401。只读查询和分页参数互斥，不得触发聊天 POST。
 
+## 聊天中展开的执行卡（813）
+
+用下文的本机 Vite 预览和隔离桌面环境运行 `node tests/ui/chat/first-person-cards.audit.cjs --actions`，设置 `SKIFF_QA_DIR` 指向本轮截图目录，`ONLY=web|narrow|electron` 可单选。检查详情和停止同高、分隔、键盘焦点、按压、窄屏大字换行、详情任务号和停止对象。用 `npm --prefix apps/web test -- src/components/Handoff.test.tsx` 核对停止防重、状态更新、收到的协作和无操作卡片。
+
+原生隔离预览选 `PaiCoUITests/PaiCoUITests/testExecutionCardActions` 与 `ReferenceReceiptUiTest#executionCardActions`，手机和平板检查展开后的两处触区、详情和停止。只用合成消息。
+
 ## 手机对话运行状态
 
 用隔离预览和下文的 Playwright 环境执行 `node tests/ui/chat/chat-queue-browser.audit.cjs running`。设 `SKIFF_QA_SURFACE=chrome` 或 `electron` 可单选。检查两组活动、草稿引用、选区、滚动位置、逐项停止和宽窄切换。窄窗口 Electron 仍用浮层。触控跳转另选 `tests/ui/tasks/task-return-browser.audit.cjs`。

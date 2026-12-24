@@ -5,6 +5,8 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.lifecycle.ViewModelProvider
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
+import kotlinx.coroutines.CompletableDeferred
+import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 
@@ -12,7 +14,10 @@ class ReferenceReceiptUiTest {
     @get:Rule(order = 0) val storage = TemporaryStorageRule()
     @get:Rule(order = 1) val compose = createAndroidComposeRule<MainActivity>()
 
-    @Test fun deviceAndPeerReferences() {
+    @Test fun deviceAndPeerReferences() = verify(false)
+    @Test fun executionCardActions() = verify(true)
+
+    private fun verify(actions: Boolean) {
         val model = ViewModelProvider(compose.activity)[AppModel::class.java]
         val preview = PreviewEndpoint(false)
         val raw = "### Evidence\n[file](file:///fixture)\n" + "| cell |\n".repeat(80)
@@ -26,7 +31,7 @@ class ReferenceReceiptUiTest {
             "### 交接要点\n- **说明** [文档](file:///fixture)\n\n| 平台 | 状态 |\n|---|---|\n| 桌面 | 通过 |\n\n" + summary,
             null, "", 1, null, null, "running", null, null, true, title = "复核发布说明", from_bot_id = "secretary", to_bot_id = "bot-2")
         val run = request.copy(id = "run", to_kind = "device", to_bot_id = null, to_name = "MacBook Pro",
-            title = "整理发布资料", description = "整理本周发布记录，汇总安装包版本和下载入口。")
+            title = "整理本周发布资料，复核各端安装包版本和更新说明并汇总测试结果", description = "正在核对更新记录，检查各端发布说明。")
         fun messages(vararg cards: HandoffCard) = cards.map {
             json("id" to it.id, "role" to "assistant", "content" to "", "task_card" to it, "created_at" to "2026-12-17T03:30:00Z")
         }
@@ -36,8 +41,13 @@ class ReferenceReceiptUiTest {
             bot_id = "bot-2", session_id = "s-2", message_id = request.id, target_bot_name = "艾拉", updated_at = "2026-12-17T03:30:00Z")
         val task = Task("task", bot_id = "bot-2", session_id = "s-2", title = "复核发布说明",
             status = "doing", activities = listOf(activity), code = "T-137", created_at = "2026-12-17T03:20:00Z")
+        val cancel = CompletableDeferred<Unit>()
         val endpoint = object : Endpoint by preview {
             override suspend fun request(path: String, method: String, body: JsonObject?): JsonElement = when {
+                path == "/api/v1/workers/run/cancel" && method == "POST" -> {
+                    cancel.await()
+                    json()
+                }
                 path.substringBefore('?') == "/api/v1/workspace" -> preview.request(path, method, body).asJsonObject.apply {
                     getAsJsonArray("bots").first { it.asJsonObject.str("id") == "bot-2" }.asJsonObject.addProperty("name", "开发派派")
                     add("tasks", gson.toJsonTree(listOf(task)))
@@ -66,6 +76,35 @@ class ReferenceReceiptUiTest {
             compose.runOnIdle { model.taskDetail = null; model.changeLanguage(language); model.changeAppearance(appearance) }
             open("secretary", "s-1")
             toggle("run").assertTextContains(if (zh) "调用 MacBook Pro" else "Using MacBook Pro", substring = true)
+            if (actions) {
+                toggle("run").performClick()
+                val details = compose.onNodeWithTag("activity-task-run").performScrollTo()
+                captureUxScreenshot("$scene-execution")
+                val stop = compose.onNodeWithTag("activity-stop-run").assertTouchTarget()
+                val a = details.assertTouchTarget().fetchSemanticsNode().touchBoundsInRoot
+                val b = stop.fetchSemanticsNode().touchBoundsInRoot
+                assertEquals(a.center.y, b.center.y, 1f)
+                assertEquals(a.height, b.height, 1f)
+                assertTrue(b.left - a.right >= 8 * compose.density.density)
+                if (!zh) {
+                    try {
+                        stop.performClick()
+                        compose.waitUntil(5000) { model.cancelingWorkers == setOf("run") }
+                        stop.assertIsNotEnabled()
+                        details.assertIsEnabled()
+                    } finally { cancel.complete(Unit) }
+                    compose.waitUntil(5000) { model.cancelingWorkers.isEmpty() }
+                    return
+                }
+                details.performClick()
+                compose.runOnIdle {
+                    assertEquals(task.id, model.taskDetail?.id)
+                    assertTrue(model.cancelingWorkers.isEmpty())
+                    model.taskDetail = null
+                }
+                if (details.isDisplayed()) toggle("run").performClick()
+                continue
+            }
             toggle("send").assertTextContains(if (zh) "交办给 开发派派" else "Delegated to 开发派派", substring = true)
             toggle("device").assertTextContains(if (zh) "收到 MacBook Pro 回执" else "Update from MacBook Pro", substring = true)
             compose.onNodeWithText("### Evidence", substring = true).assertDoesNotExist()

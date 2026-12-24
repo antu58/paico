@@ -1500,6 +1500,19 @@ code {
 .activity-content strong { font-weight:500; color:var(--text); }
 .activity-content button { min-height:44px; color:var(--ink-muted); font-weight:500; text-align:left; }
 .activity-content button:hover { text-decoration:underline; }
+.activity-actions { display:flex; flex-wrap:wrap; gap:8px 12px; max-width:100%; margin-top:4px; }
+.activity-actions button {
+  display:inline-flex; align-items:center; justify-content:center; gap:6px;
+  min-height:var(--chat-action-height); max-width:100%; padding:6px 12px; border-radius:7px;
+  font-weight:600; line-height:1.35; overflow-wrap:anywhere;
+}
+.activity-actions button.activity-task { color:var(--accent-text); background:color-mix(in srgb,var(--accent) 12%,transparent); }
+.activity-actions button.activity-stop { color:var(--danger); background:var(--danger-bg); }
+.activity-actions .activity-stop::before { content:""; width:9px; height:9px; border-radius:2px; background:currentColor; flex:none; }
+.activity-actions svg { flex:none; }
+.activity-actions button:hover { text-decoration:none; }
+.activity-actions button:hover:enabled { background:color-mix(in srgb,currentColor 16%,transparent); }
+.activity-actions button:active:enabled { background:color-mix(in srgb,currentColor 23%,transparent); }
 .activity-card .progress { display:block; margin:-2px 10px 0; height:2px; width:calc(100% - 20px); }
 @media (prefers-reduced-motion:no-preference) {
   .activity-toggle > svg:last-child { transition:transform .18s ease; }

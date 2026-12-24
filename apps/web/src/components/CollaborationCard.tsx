@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { Bot as BotIcon, Check, ChevronDown, Minus } from "lucide-react";
+import { Bot as BotIcon, Check, ChevronDown, ChevronRight, Minus } from "lucide-react";
 import { memberDisplayName } from "../api/memberNames";
 import type { Bot, Collaboration, CollaborationStatus } from "../api/models";
 import type { Lang } from "../preferences";
@@ -43,9 +43,9 @@ export function SessionSource({sourceId, bots, lang}: {sourceId?: string | null;
   return <small className="session-source">{lang === "zh" ? "来自 " : "From "}{memberDisplayName(source, lang)}</small>;
 }
 
-export function ActivityDisclosure({icon, heading, status, lang, children, device, openTask, className="", id, progress}: {
+export function ActivityDisclosure({icon, heading, status, lang, children, device, openTask, stopButton, className="", id, progress}: {
   icon: ReactNode; heading: string; status: string; lang: Lang; children: ReactNode; device?: boolean;
-  openTask?: () => void; className?: string; id?: string; progress?: number;
+  openTask?: () => void; stopButton?: ReactNode; className?: string; id?: string; progress?: number;
 }) {
   const [expanded, setExpanded] = useState(false);
   const card = useRef<HTMLDivElement>(null);
@@ -74,7 +74,12 @@ export function ActivityDisclosure({icon, heading, status, lang, children, devic
       aria-label={lang==="zh"?"任务进度":"Task progress"}>{progress}%</progress>}
     {expanded && <div className="activity-content">
       {children}
-      {openTask && <button type="button" className="activity-task" onClick={openTask}>{lang==="zh"?"查看任务详情":"View task details"}</button>}
+      {(openTask || stopButton) && <div className="activity-actions">
+        {openTask && <button type="button" className="activity-task" onClick={openTask}>
+          {lang==="zh"?"查看任务详情":"View task details"}<ChevronRight size={14} aria-hidden/>
+        </button>}
+        {stopButton}
+      </div>}
     </div>}
   </div>;
 }

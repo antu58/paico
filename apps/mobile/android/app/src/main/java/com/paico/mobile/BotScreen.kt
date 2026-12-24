@@ -1710,6 +1710,7 @@ private fun cardStatusText(model: AppModel, status: String?) = when (status) {
 private fun ActivityDisclosure(
     model: AppModel, id: String, heading: String, status: String, taskId: String?,
     device: Boolean = false, peer: Bot? = null, node: Node? = null,
+    stop: (() -> Unit)? = null,
     detail: @Composable ColumnScope.() -> Unit
 ) {
     var expanded by rememberSaveable(id) { mutableStateOf(false) }
@@ -1740,8 +1741,23 @@ private fun ActivityDisclosure(
                     }
                     val linked = model.workspace.tasks
                         .find { task -> if (taskId != null) task.id == taskId else task.activities.any { it.id == id } }
-                    if (linked != null) TextButton(onClick = { model.taskDetail = linked }, modifier = Modifier.testTag("activity-task-$id")) {
-                        Text(model.t("查看任务详情", "View task details"))
+                    if (linked != null || stop != null) FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if (linked != null) LinearTextButton(onClick = { model.taskDetail = linked },
+                            modifier = Modifier.testTag("activity-task-$id"),
+                            colors = ButtonDefaults.textButtonColors(containerColor = LinearTokens.accent.copy(alpha = .12f), contentColor = linear.link)) {
+                            Text(model.t("查看任务详情", "View task details"), Modifier.weight(1f, fill = false))
+                            Spacer(Modifier.width(6.dp))
+                            LinearChevronRight(LocalContentColor.current)
+                        }
+                        if (stop != null) LinearTextButton(onClick = stop, modifier = Modifier.testTag("activity-stop-$id"),
+                            enabled = if (device) id !in model.cancelingWorkers else !model.busy,
+                            colors = ButtonDefaults.textButtonColors(containerColor = linear.dangerSurface,
+                                contentColor = if (linear.dark) linear.danger else linear.dangerStrong)) {
+                            Box(Modifier.size(9.dp).background(LocalContentColor.current, RoundedCornerShape(2.dp)))
+                            Spacer(Modifier.width(6.dp))
+                            Text(model.t("停止", "Stop"))
+                        }
                     }
                 }
             }
@@ -1784,7 +1800,9 @@ internal fun HandoffRow(model: AppModel, card: HandoffCard, sessionId: String, j
         }
         val suffix = if (source) card.task_code.orEmpty() else title
         ActivityDisclosure(model, card.id, listOf(action, suffix).filter { it.isNotBlank() }.joinToString(" · "),
-            card.displayStatus, card.task_id, device, peer) {
+            card.displayStatus, card.task_id, device, peer, stop = if (card.active && !incoming) ({
+                if (device) model.cancelWorker(card.id) else model.cancelCollaboration(card.id)
+            }) else null) {
             if (title.isNotBlank()) Text(title, fontWeight = FontWeight.Medium)
             if (!card.receipt) {
                 Text(remember(card.description) { markdownSummary(card.description) })
@@ -1800,9 +1818,6 @@ internal fun HandoffRow(model: AppModel, card: HandoffCard, sessionId: String, j
             if (card.receipt && card.reply_to_message_id != null) {
                 TextButton(onClick = { jump(card.reply_to_message_id) }) { Text(model.t("回应 ", "Reply to ") + card.task_code.orEmpty()) }
             }
-            if (card.active && !incoming) LinearTextButton(onClick = {
-                if (device) model.cancelWorker(card.id) else model.cancelCollaboration(card.id)
-            }) { Text(model.t("停止", "Stop")) }
         }
         return
     }

@@ -102,7 +102,7 @@ export function Handoff({card,lang,api,stop,history=false,current,bots=[],openTa
       ? reason : status==="failed" ? (zh?"未能完成任务":"Work could not be completed") : (zh?"执行已停止":"Work stopped"))
     : terminalRequest ? (zh?"结果已返回":"Results available") : (zh?"资料已交给派派整理":"Results sent to Pai for review");
   const normalized = status==="done"?"completed":status==="pending"?"queued":status;
-  const stopButton = active && stop && <button disabled={busy} onClick={async()=>{
+  const stopButton = active && stop && <button type="button" className="activity-stop" disabled={busy} onClick={async()=>{
     setBusy(true);try{await stop(card.id)}finally{setBusy(false)}
   }}>{zh?"停止":"Stop"}</button>;
   if (!history && ["device","pai"].includes(card.from_kind)) {
@@ -116,7 +116,7 @@ export function Handoff({card,lang,api,stop,history=false,current,bots=[],openTa
     const action = receipt ? (zh?"收到 "+name+" 回执":"Update from "+name) :
       incoming ? (zh?"收到 "+name+" 的协作":"Received from "+name) :
       (computer ? (zh?"调用 ":"Using ") : (zh?"交办给 ":"Delegated to "))+name;
-    return <ActivityDisclosure id={card.id} className="handoff-card" device={computer}
+    return <ActivityDisclosure id={card.id} className="handoff-card" device={computer} stopButton={!incoming && stopButton}
       icon={computer ? <Monitor size={16}/> : peer ? <Avatar bot={peer} size={16}/> : <BotIcon size={16}/>}
       heading={[action,source?card.task_code:title].filter(Boolean).join(" · ")} status={normalized} lang={lang} openTask={openTask}>
       {title && <strong>{title}</strong>}
@@ -130,7 +130,6 @@ export function Handoff({card,lang,api,stop,history=false,current,bots=[],openTa
         const target=document.getElementById("message-"+card.reply_to_message_id);
         target?.focus({preventScroll:true});target?.scrollIntoView({block:"center"});
       }}>{zh?"回应":"Reply to"} {card.task_code}</button>}
-      {!incoming && stopButton}
     </ActivityDisclosure>;
   }
   return <div className="collaboration-card handoff-card" data-card-id={card.id}>

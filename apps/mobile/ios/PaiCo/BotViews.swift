@@ -1822,7 +1822,8 @@ private struct MessageActionStyle: ButtonStyle {
         switch kind {
         case .primary: SkiffTheme.accent
         case .secondary: SkiffTheme.selected
-        case .ghost, .destructive: Color.clear
+        case .ghost: Color.clear
+        case .destructive: SkiffTheme.dangerBg
         case .accent: SkiffTheme.accent.opacity(0.11)
         }
     }
@@ -1830,7 +1831,6 @@ private struct MessageActionStyle: ButtonStyle {
     private var pressedBackground: Color {
         switch kind {
         case .secondary, .ghost: SkiffTheme.selectionBg
-        case .destructive: SkiffTheme.dangerBg
         default: background
         }
     }
@@ -2352,6 +2352,7 @@ private struct ActivityDisclosure<Detail: View>: View {
     var peer: Bot?
     var taskID: String?
     var openTask: ((WorkspaceTask) -> Void)?
+    var stop: (() -> Void)?
     @ViewBuilder let detail: () -> Detail
 
     var body: some View {
@@ -2376,10 +2377,33 @@ private struct ActivityDisclosure<Detail: View>: View {
             if expanded {
                 VStack(alignment: .leading, spacing: 7) {
                     detail()
-                    if let openTask, let task = state.workspace.tasks
-                        .first(where: { task in taskID.map { task.id == $0 } ?? task.activities.contains { $0.id == id } }) {
-                        Button(p.text("查看任务详情", "View task details")) { openTask(task) }
-                            .frame(minHeight: 44).accessibilityIdentifier("activity-task-" + id)
+                    let linked = state.workspace.tasks.first { task in
+                        taskID.map { task.id == $0 } ?? task.activities.contains { $0.id == id }
+                    }
+                    if (openTask != nil && linked != nil) || stop != nil {
+                        MessageActions {
+                            if let openTask, let linked {
+                                Button { openTask(linked) } label: {
+                                    HStack(spacing: 6) {
+                                        Text(p.text("查看任务详情", "View task details"))
+                                        Image(systemName: "chevron.right").font(.caption2).accessibilityHidden(true)
+                                    }
+                                }
+                                .buttonStyle(MessageActionStyle(.accent))
+                                .accessibilityIdentifier("activity-task-" + id)
+                            }
+                            if let stop {
+                                Button(action: stop) {
+                                    HStack(spacing: 6) {
+                                        RoundedRectangle(cornerRadius: 2).frame(width: 9, height: 9)
+                                        Text(p.text("停止", "Stop"))
+                                    }
+                                }
+                                .buttonStyle(MessageActionStyle(.destructive))
+                                .disabled(state.busy)
+                                .accessibilityIdentifier("activity-stop-" + id)
+                            }
+                        }
                     }
                 }
                 .font(.footnote).foregroundStyle(SkiffTheme.muted)
@@ -2434,7 +2458,8 @@ struct HandoffRow: View {
                 (device ? p.text("调用 ", "Using ") : p.text("交办给 ", "Delegated to ")) + name
             let suffix = source ? card.task_code ?? "" : title
             ActivityDisclosure(id: card.id, heading: action + (suffix.isEmpty ? "" : " · " + suffix),
-                               status: card.displayStatus, device: device, peer: peer, taskID: card.task_id, openTask: openTask) {
+                               status: card.displayStatus, device: device, peer: peer, taskID: card.task_id, openTask: openTask,
+                               stop: card.active && !incoming ? stop : nil) {
                 if !title.isEmpty { Text(title).fontWeight(.medium) }
                 if !card.receipt {
                     Text(NativeMarkdown.summary(card.description)).textSelection(.enabled)
@@ -2450,7 +2475,6 @@ struct HandoffRow: View {
                 if card.receipt, let message = card.reply_to_message_id {
                     Button(p.text("回应 ", "Reply to ") + (card.task_code ?? "")) { jump(message) }
                 }
-                if card.active && !incoming { stop }
             }
         } else {
             VStack(alignment: .leading, spacing: 7) {
@@ -2465,7 +2489,7 @@ struct HandoffRow: View {
                 Text(card.description).font(.subheadline)
                 if card.active {
                     if let note = card.progress_note { Text(note).font(.caption) }
-                    stop
+                    if let stop { Button(p.text("停止", "Stop"), action: stop) }
                 } else if !card.receipt, let summary = card.result_summary { Text(summary).font(.subheadline) }
                 if card.receipt || card.active || !card.need_callback { HandoffFiles(card: card) }
             }.padding(12).linearPanel(Color.clear, radius: 12)
@@ -2482,12 +2506,12 @@ struct HandoffRow: View {
         }
     }
 
-    @ViewBuilder private var stop: some View {
+    private var stop: (() -> Void)? {
         if card.to_kind == "device" {
-            Button(p.text("停止", "Stop")) { Task { _ = await state.cancelWorker(workerID: card.id) } }
-        } else if let order = state.workspace.collaborations.first(where: { $0.id == card.id }) {
-            Button(p.text("停止", "Stop")) { Task { await state.cancelCollaboration(order) } }
+            return { Task { _ = await state.cancelWorker(workerID: card.id) } }
         }
+        guard let order = state.workspace.collaborations.first(where: { $0.id == card.id }) else { return nil }
+        return { Task { await state.cancelCollaboration(order) } }
     }
 }
 
