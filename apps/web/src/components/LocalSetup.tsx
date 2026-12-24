@@ -58,7 +58,7 @@ export function LocalSetup({state, lang, mutate, close}: {
           !node.online || state.offline ? <p role="status">{t("本机离线，请在设备中检查连接","This computer is offline. Check its connection in Devices.")}</p> :
           waiting && !rows?.length ? null : !rows || failed && !rows.length ? <p role="status">{t("暂未获取智能体状态","Agent status is unavailable")}</p> :
           !rows.length ? <p role="status">{t("暂无可启用的智能体","No agents to enable")}</p> :
-          rows.map(row => <ManagedCLI key={node.node_id + row.engine} node={node} row={row} lang={lang} signIn={signIn} disabled={!!state.offline}
+          rows.map(row => <ManagedCLI inlineToggle key={node.node_id + row.engine} node={node} row={row} lang={lang} signIn={signIn} disabled={!!state.offline}
             name={row.engine==="custom"?row.engine:deviceEngineNames[row.engine] || row.engine}
             toggle={enabled => mutate({type:"node.agent.enable",node_id:node.node_id,engine:row.engine,enabled})}/>)}
       </Section>

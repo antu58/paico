@@ -25,6 +25,7 @@ vi.mock("../desktop",()=>({get desktop(){return bridge.desktop;}}));
 let host:HTMLDivElement, root:Root;
 beforeEach(()=>{
   bridge.desktop=undefined;
+  vi.stubGlobal("ResizeObserver",class{observe(){} disconnect(){}});
   (globalThis as typeof globalThis & {IS_REACT_ACT_ENVIRONMENT:boolean}).IS_REACT_ACT_ENVIRONMENT=true;
   HTMLDialogElement.prototype.showModal=function(){this.open=true;};
   HTMLDialogElement.prototype.close=function(){this.open=false;};
@@ -35,6 +36,7 @@ beforeEach(()=>{
 afterEach(()=>{
   act(()=>root.unmount());
   host.remove();
+  vi.unstubAllGlobals();
   expect(document.querySelector("dialog")).toBeNull();
 });
 
@@ -74,7 +76,6 @@ describe("Agent model and thinking configuration",()=>{
 it("managed CLI advances from install to sign-in to toggle, reports progress and confirms uninstall",async()=>{
  const {previewSeed}=await import("../api/seed");
  const state=previewSeed(),node=state.nodes.find(n=>n.node_id==="node-mac")!;
- vi.stubGlobal("ResizeObserver",class{observe(){} disconnect(){}});
  const manage=vi.spyOn(api,"manageNodeCLI").mockResolvedValue(undefined);
  const mutate=vi.fn(async()=>true);
  bridge.desktop={isDesktop:true,runnerStatus:async()=>({node_id:"node-mac",running:true})} as DesktopBridge;
@@ -105,12 +106,13 @@ it("managed CLI advances from install to sign-in to toggle, reports progress and
    await draw({status:"update_available",runnable:true,available:true,version:"4.1.0",latest_version:"4.2.0"});
    expect(row().querySelector(".update-dot")).not.toBeNull();
    await more();await click("Update CodexAvailable version 4.2.0");expect(manage).toHaveBeenLastCalledWith("node-mac","codex","update");
-   await act(async()=>row().querySelector<HTMLButtonElement>('[role="switch"]')!.click());
-   expect(mutate).toHaveBeenCalledWith(expect.objectContaining({type:"node.agent.enable",engine:"codex"}));
+   expect(row().querySelector('[role="switch"]')).toBeNull();
+   await more();await click("Disable");
+   expect(mutate).toHaveBeenCalledWith({type:"node.agent.enable",node_id:node.node_id,engine:"codex",enabled:false});
    await act(async()=>row().querySelector<HTMLButtonElement>(".agent-more")!.click());
    await click("Uninstall");expect(manage).toHaveBeenCalledTimes(3);
    await click("Uninstall");expect(manage).toHaveBeenLastCalledWith("node-mac","codex","uninstall");
- }finally{manage.mockRestore();vi.unstubAllGlobals();}
+ }finally{manage.mockRestore();}
 });
 
 it("working folders: native-only edits, embedded summary and account isolation",async()=>{
@@ -511,8 +513,34 @@ it.each([false,true])("keeps absent and explicitly disabled managed agents in + 
  expect(host.textContent).toContain("No agents. Select +");
  await act(async()=>host.querySelector<HTMLButtonElement>(".node-add-agent")!.click());
  expect(document.querySelectorAll("dialog .managed-cli")).toHaveLength(8);
- await act(async()=>document.querySelector<HTMLButtonElement>('dialog [role=switch][aria-label=Codex]')!.click());
+ expect(document.querySelector("dialog .managed-cli [role=switch]")).toBeNull();
+ await act(async()=>document.querySelector<HTMLButtonElement>('dialog [aria-label="Codex · More"]')!.click());
+ const actions=[...document.querySelectorAll<HTMLButtonElement>(".agent-menu button")];
+ expect(actions.map(button=>button.textContent)).toEqual(["Enable","Sign out","Uninstall"]);
+ await act(async()=>actions[0].click());
  expect(mutate).toHaveBeenCalledWith({type:"node.agent.enable",node_id:node.node_id,engine:"codex",enabled:true});
+});
+
+it("managed activation closes the menu, blocks duplicate writes and retains the last confirmed state on failure",async()=>{
+ const {previewSeed}=await import("../api/seed");
+ const state=previewSeed(),node=state.nodes.find(n=>n.device_type==="desktop")!;
+ let finish!:(success:boolean)=>void;
+ const mutate=vi.fn(()=>new Promise<boolean>(resolve=>{finish=resolve;}));
+ await act(async()=>root.render(<ToastProvider lang="zh"><NodeView state={state} lang="zh" openList={()=>{}} mutate={mutate}
+   node={{...node,agents:[{kind:"codex",agent_id:"a",enabled:true}],agent_probes:[{engine:"codex",managed:true,found:true,runnable:true,available:true,status:"ready"}]}}/>
+ </ToastProvider>));
+ const more=()=>act(async()=>host.querySelector<HTMLButtonElement>(".managed-cli .agent-more")!.click());
+ const disable=()=>[...document.querySelectorAll<HTMLButtonElement>(".agent-menu button")].find(b=>b.textContent==="禁用")!;
+ await more();
+ expect(document.querySelector(".agent-menu")?.textContent).not.toContain("启用");
+ await act(async()=>disable().click());
+ expect(document.querySelector(".agent-menu")).toBeNull();
+ await more();
+ expect(disable().disabled).toBe(true);
+ await act(async()=>disable().click());
+ expect(mutate).toHaveBeenCalledTimes(1);
+ await act(async()=>finish(false));
+ expect(disable().disabled).toBe(false);
 });
 
 it("hides a disabled external agent in details but retains its management switch",async()=>{

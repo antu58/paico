@@ -110,6 +110,8 @@ SKIFF_QA_DIR="$OUT/help" node tests/ui/devices/section-help.audit.cjs
 SKIFF_QA_DIR="$OUT/reopen" node tests/ui/devices/runner-reopen.audit.cjs
 ```
 
+设备详情智能体菜单（829）可单跑 `SKIFF_QA_DIR="$OUT/agent-menu" node tests/ui/devices/desktop-installs.audit.cjs --agent-menu`。在 Chrome 和 Electron 检查「… → 禁用」后从「＋ → … → 启用」恢复同一智能体，断言没有调用安装或退出登录。失败重试和防重复选 `NodeView.test.tsx -t "managed activation"`。原生隔离预览选 `DeviceToolsUITests/testManagedAgentMenu` 和 `ManageAgentsUiTest#managedCLI`。
+
 桌面智能体启用（697、734）可单跑第三个脚本，检查工具箱清单、零发现请求、前台自动核实、启用按钮、进度、失败重试、待登录、空态、重启活跃任务及普通 Web 对照。首次电脑引导另在 apps/web 下运行 `SKIFF_QA_DIR="$OUT" node src/components/HostSetup.audit.cjs`，核对中英文启用与登录按钮、窄屏边界。组件选测 `npm --prefix apps/web test -- src/components/NodeView.test.tsx -t "697|667|managed CLI"`，临时目录假工具、假安装源和并发清理用 `go test -race -count=1 ./node-runner -run "^Test(DesktopToolbox|ManagedCLI|ConnectTwoStageRegisterAndHeartbeat)"`。启动和本机身份隔离用 `node --test apps/desktop/test/{runner-config-ipc,account-agent-ipc}.test.cjs`。
 
 桌面零智能体重开（734）可单跑 runner-reopen。使用同一隔离目录重开真实 Electron，模拟账号、接口、事件流和启动 IPC，核对连续注册冲突、重复点击、等待连接、超时、切号、退出登录、设备页重试和 Chrome 网页对照。单测选跑 `npm --prefix apps/web test -- src/api/remote.test.ts src/App.test.tsx -t "desktop runner boot|desktop cold boot"`。

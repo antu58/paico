@@ -236,7 +236,7 @@ async function run(platform,restart=false,audit,hasTouch=false) {
     await hint.waitFor({state:"hidden"});
     assert.equal(await field.inputValue(),"草稿");
     await devices("resume");
-    await page.getByRole("switch",{name:"Codex",checked:true}).waitFor();
+    await page.getByRole("button",{name:"Codex · 更多"}).waitFor();
     await page.getByRole("button",{name:"移除 /Demo/PaiCo"}).click();
     await page.getByText("/Demo/PaiCo",{exact:true}).waitFor({state:"hidden"});
     await page.getByText("/Demo/Design",{exact:true}).waitFor();

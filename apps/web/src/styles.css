@@ -3355,7 +3355,7 @@ dialog.device-terminal-dialog { width:min(860px,calc(100vw - 28px)); }
 .managed-cli .agent-card-info { overflow-wrap:anywhere; }
 .managed-cli .agent-card-header > button { flex:none; }
 @media (pointer:coarse) {
-  .managed-cli .agent-card-header > button:not(.toggle) { min-height:44px; min-width:44px; }
+  .managed-cli .agent-card-header > button:not(.toggle), .manage-agent-row .agent-more { min-height:44px; min-width:44px; }
   .managed-cli .toggle { position:relative; }
   .managed-cli .toggle::after { content:""; position:absolute; inset:-12px -5px; }
 }
@@ -5103,7 +5103,7 @@ button.timeline-row:is(:hover,:focus-visible) strong { color:var(--accent-text);
 .profile-item select option { background: var(--profile-card); }
 /* Fixed popovers are positioned against the viewport, so the dialog must
    not create a containing block using transforms or backdrop filters. */
-.modal.profile-dialog[open] { animation: none; backdrop-filter: none; }
+.modal.profile-dialog[open], .modal.manage-agents-modal[open] { animation: none; backdrop-filter: none; }
 .profile-dialog { --dialog-width: 560px; height: fit-content; }
 .profile-item.profile-card { border-radius: 16px; }
 .profile-dialog > .modal-body { flex: auto; overflow: auto; }

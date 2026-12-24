@@ -25,6 +25,71 @@ async function hostFixture(page,open) {
   });
 }
 
+// --agent-menu runs the installed-agent round trip without the installation scenarios.
+async function agentMenu({page,open,shot},platform) {
+  const start=await hostFixture(page,open);
+  const writes=[];
+  let agent;
+  await page.route("**/nodes/node-mac/secrets",r=>r.fulfill({json:{node_id:"node-mac",online:true,secrets:[]}}));
+  await page.route("**/nodes/node-mac/agents**",route=>{
+    const req=route.request();
+    if(req.method()==="GET")return route.fulfill({json:[agent]});
+    const body=req.postDataJSON();
+    writes.push([req.method(),new URL(req.url()).pathname,body]);
+    agent.ready=agent.enabled=body.enabled;
+    return route.fulfill({json:agent});
+  });
+  page.on("request",req=>{if(req.url().includes("/cli/"))writes.push(req.url());});
+  const details=page.locator(".node-detail-main"), dialog=page.locator(".manage-agents-modal"), menu=page.locator(".agent-menu");
+  const more=scope=>scope.getByRole("button",{name:/Codex · (更多|More)/});
+  for(const width of platform==="chrome"?[1280,390]:[1280,830])for(const lang of ["zh","en"])for(const theme of ["light","dark"]){
+    const id=[lang,theme,width].join("-"), zh=lang==="zh";
+    await start(id,lang,width,theme,node=>{
+      agent={id:"d".repeat(32),name:"Codex",engine:"codex",enabled:true,ready:true,runnable:true,model:"gpt-5.4",thinking:"high",
+        quota:{windows:[{name:"5h",used_percent:12},{name:"1w",used_percent:38}]}};
+      node.agents=[agent];
+      node.default_worker_model=node.default_chat_model={provider:"openai",engine:"codex",model:"gpt-5.4",thinking:"high"};
+      node.agent_probes=[{engine:"codex",managed:true,found:true,status:"ready",version:"0.180.0",available:true,runnable:true,supports_chat:true}];
+    });
+    await page.locator(".rail:visible,.mobile-nav:visible").getByRole("button",{name:/^(设备|Devices)$/}).click();
+    await page.locator(".device-node-card:visible").first().click();
+    await more(details).waitFor();
+    await page.getByText(zh?"暂无环境变量":"No environment variables yet",{exact:true}).waitFor();
+    assert.equal(await details.locator(".managed-cli [role=switch]").count(),0);
+    await shot(id+"-card");
+    for(const active of [true,false]){
+      const scope=active?details:dialog;
+      const disable=zh?"禁用":"Disable", enable=zh?"启用":"Enable";
+      if(platform==="chrome")assert.ok((await more(scope).boundingBox()).height>=44);
+      await more(scope).click();
+      await menu.waitFor();
+      const buttons=await menu.locator("button").allTextContents();
+      assert.ok(buttons.includes(active?disable:enable) && !buttons.includes(active?enable:disable));
+      assert.ok(buttons.includes(zh?"退出登录":"Sign out") && buttons.includes(zh?"卸载":"Uninstall"));
+      if(active)assert.ok(buttons.includes(zh?"模型设置":"Model") && buttons.includes(zh?"查看重置卡":"View reset cards"));
+      assert.equal(await menu.getByRole("switch").count(),0);
+      await shot(id+(active?"-disable":"-enable"));
+      assert.ok(await menu.evaluate(el=>{const r=el.getBoundingClientRect();return r.x>=0 && r.y>=0 && r.right<=innerWidth && r.bottom<=innerHeight;}));
+      await menu.getByRole("button",{name:active?disable:enable,exact:true}).click();
+      await menu.waitFor({state:"hidden"});
+      if(active){
+        await more(details).waitFor({state:"hidden"});
+        await details.locator(".node-add-agent").click();
+        await more(dialog).waitFor();
+      }else{
+        await details.locator(".managed-cli").waitFor({state:"attached"});
+        await page.keyboard.press("Escape");
+        await dialog.waitFor({state:"hidden"});
+        await more(details).waitFor();
+        assert.match(await details.innerText(),/gpt-5.4/);
+      }
+    }
+    const path="/api/v1/nodes/node-mac/agents";
+    assert.deepEqual(writes.splice(0),[["PATCH",path+"/"+agent.id,{enabled:false}],["POST",path,{engine:"codex",enabled:true}]]);
+    console.log(platform,id,"disable and re-enable passed");
+  }
+}
+
 async function audit({page,app,control,open,shot},platform) {
   const start=await hostFixture(page,open);
   const scans=[];
@@ -81,11 +146,12 @@ async function audit({page,app,control,open,shot},platform) {
     const help=details.getByRole("button",{name:/智能体使用说明|About agents/});
     await help.waitFor();
     await help.evaluate(el=>el.scrollIntoView({block:"center"}));
-    await details.getByRole("switch",{name:"Codex",checked:true}).waitFor();
+    await details.getByRole("button",{name:/Codex · (更多|More)/}).waitFor();
+    assert.equal(await details.locator(".managed-cli [role=switch]").count(),0);
     assert.match(await details.innerText(),/gpt-5.4/);
     assert.deepEqual(await details.locator(".quota-percent").allTextContents(),["88%","62%"]);
     if(platform==="chrome"){
-      assert.equal(await details.locator(".managed-cli").count(),8);
+      assert.equal(await details.locator(".managed-cli").count(),1);
       await photo("web");
       await add.click();
       await dialog.waitFor();
@@ -174,6 +240,10 @@ async function audit({page,app,control,open,shot},platform) {
   console.log(JSON.stringify({platform,scans,reads,calls}));
 }
 (async()=>{
+  if(process.argv.includes("--agent-menu")){
+    for(const platform of ["electron","chrome"]) await run(platform,false,ctx=>agentMenu(ctx,platform),platform==="chrome");
+    return;
+  }
   for(const platform of ["electron","chrome"]) await run(platform,false,ctx=>audit(ctx,platform));
   // Restart with two cached installs. Only one survives the live status read.
   await run("electron",true,async({page,open,shot,control})=>{

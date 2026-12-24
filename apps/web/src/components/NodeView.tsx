@@ -134,7 +134,7 @@ function DeviceDetail({
   const canAdd = manageable && (desktopAgents || caps.probe_agents);
   const visibleAgents=desktopAgents?[]:node.agents.filter(agent=>agent.enabled&&!managed.some(p=>p.engine===agent.kind));
   const installs = useDesktopInstalls(node,desktopAgents,!!state.offline,lang,node.local||writable?state.account?.user_id:undefined);
-  const detailCLIs=desktopAgents ? installs.visible : managed.filter(row=>addedCLI(node,row));
+  const detailCLIs=desktopAgents ? installs.visible : managed.filter(row=>addedCLI(node,row) || (!canAdd && row.found));
   const manageLabel=desktopAgents?t("启用智能体","Enable agent"):t("管理智能体","Manage agents");
   const codex=node.agents.find(a=>a.kind==="codex");
   const codexProbe=managed.find(row=>row.engine==="codex");
@@ -453,14 +453,22 @@ function HostAgentRow({row,node,lang,save,disabled}:{
   row: AgentCapability; node: Node; lang: "zh"|"en"; save:(enabled:boolean)=>Promise<boolean>; disabled:boolean;
 }) {
   const [busy,setBusy] = useState(false);
+  const anchor = useRef<HTMLButtonElement>(null);
+  const [open,setOpen] = useState(false);
   const enabled = node.agents.some(a => a.kind === row.engine && a.enabled);
   const name = agentLabel(row.engine);
   const zh = lang === "zh";
   return <div className="manage-agent-row">
     <strong>{name}</strong>
     {row.status === "needs_login" ? <small className="muted">{zh ? "请在设备上登录" : "Sign in on the device"}</small>
-      : <Toggle label={name} checked={enabled} disabled={disabled || busy || (!enabled && !(row.found && row.available && row.runnable))}
-        onChange={async value=>{setBusy(true);try{await save(value);}finally{setBusy(false);}}}/>}
+      : <button ref={anchor} className="icon-button agent-more" aria-label={name+" · "+(zh?"更多":"More")} aria-expanded={open}
+          disabled={disabled || busy} onClick={()=>setOpen(!open)}><Ellipsis size={18}/></button>}
+    {open && row.status !== "needs_login" && <Popover className="agent-menu" anchor={anchor} label={name} close={()=>setOpen(false)} placement="below">
+      <button disabled={disabled || busy || (!enabled && !(row.found && row.available && row.runnable))}
+        onClick={async()=>{setOpen(false);setBusy(true);try{await save(!enabled);}finally{setBusy(false);}}}>
+        {enabled ? (zh?"禁用":"Disable") : (zh?"启用":"Enable")}
+      </button>
+    </Popover>}
   </div>;
 }
 

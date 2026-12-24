@@ -2,6 +2,48 @@ import XCTest
 import UIKit
 
 final class DeviceToolsUITests: XCTestCase {
+    @MainActor func testManagedAgentMenu() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        defer { app.terminate() }
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
+        for (language, theme) in [("zh", "light"), ("en", "dark")] {
+            let zh = language == "zh"
+            app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-" + language, "--preview-" + theme, "--preview-managed-codex"]
+            app.launch()
+            XCTAssertTrue(app.descendants(matching: .any)["skiff-auth-state-signed-in-isolated"].waitForExistence(timeout: 15))
+            app.buttons[phone ? "skiff-phone-tab-nodes" : "skiff-rail-nodes"].firstMatch.tap()
+            app.buttons["skiff-node-row-preview-mac"].tap()
+            let more = app.buttons["skiff-managed-menu-codex"].firstMatch
+            let disable = app.buttons[zh ? "禁用" : "Disable"]
+            let enable = app.buttons[zh ? "启用" : "Enable"]
+            for active in [true, false] {
+                XCTAssertTrue(more.waitForExistence(timeout: 5))
+                XCTAssertFalse(app.switches["skiff-agent-toggle-codex"].exists)
+                if !more.isHittable { app.swipeUp() }
+                more.tap()
+                let action = active ? disable : enable
+                XCTAssertTrue(action.waitForExistence(timeout: 5))
+                XCTAssertFalse((active ? enable : disable).exists)
+                XCTAssertTrue(app.buttons[zh ? "退出登录" : "Sign out"].exists)
+                let shot = XCTAttachment(screenshot: app.screenshot())
+                shot.name = "agent-\(language)-\(theme)-\(active ? "disable" : "enable")"
+                shot.lifetime = .keepAlways
+                add(shot)
+                action.tap()
+                if active {
+                    XCTAssertTrue(more.waitForNonExistence(timeout: 5))
+                    app.buttons["skiff-manage-agents"].tap()
+                }
+            }
+            app.buttons[zh ? "关闭" : "Close"].firstMatch.tap()
+            XCTAssertTrue(more.waitForExistence(timeout: 5))
+            more.tap()
+            XCTAssertTrue(disable.waitForExistence(timeout: 5))
+            app.terminate()
+        }
+    }
+
     @MainActor func testManagedLogin() {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -81,7 +123,10 @@ final class DeviceToolsUITests: XCTestCase {
             let success = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
             success.name = variant + "-agent-success"; success.lifetime = .keepAlways; add(success)
             XCTAssertTrue(open.waitForNonExistence(timeout: 5))
-            XCTAssertTrue(app.switches["skiff-agent-toggle-codex"].waitForExistence(timeout: 5))
+            XCTAssertTrue(app.buttons["skiff-managed-menu-codex"].waitForExistence(timeout: 5))
+            XCTAssertFalse(app.switches["skiff-agent-toggle-codex"].exists)
+            app.buttons["skiff-managed-menu-codex"].tap()
+            XCTAssertTrue(app.buttons[zh ? "退出登录" : "Sign out"].waitForExistence(timeout: 5))
             app.terminate()
         }
     }

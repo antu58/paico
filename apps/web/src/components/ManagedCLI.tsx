@@ -41,10 +41,10 @@ function AgentLoginDialog({engine, name, node, lang, close}: {
   </Modal>;
 }
 
-export function ManagedCLI({row, name, node, lang, disabled, toggle, menu, children, install, installPhase, leading, signIn, toolbox}: {
+export function ManagedCLI({row, name, node, lang, disabled, toggle, menu, children, install, installPhase, leading, signIn, toolbox, inlineToggle}: {
   row: AgentCapability; name: string; node: Node; lang: "zh"|"en"; disabled: boolean;
   install?: (row:AgentCapability)=>void; installPhase?: "requesting"|"installing";
-  toolbox?:boolean; leading?: ReactNode; signIn?:(engine:AgentKind)=>void;
+  inlineToggle?:boolean; toolbox?:boolean; leading?: ReactNode; signIn?:(engine:AgentKind)=>void;
   toggle?: (value: boolean) => Promise<boolean>; menu?: (close:()=>void)=>ReactNode; children?: ReactNode;
 }) {
   const t = (zh:string,en:string) => lang === "zh" ? zh : en;
@@ -52,6 +52,7 @@ export function ManagedCLI({row, name, node, lang, disabled, toggle, menu, child
   const anchor = useRef<HTMLButtonElement>(null);
   const [open,setOpen] = useState(false), [confirm,setConfirm] = useState(false), [busy,setBusy] = useState(false);
   const {status,progress,engine,version,latest_version} = row;
+  const enabled = !!node.agents.find(a=>a.kind===engine)?.enabled;
   const active = progress && !progress.error;
   const ready = status === "ready" || status === "update_available";
   useLayoutEffect(()=>{
@@ -102,7 +103,7 @@ export function ManagedCLI({row, name, node, lang, disabled, toggle, menu, child
         {label&&<div className="muted small" role="status">{label}</div>}
       </div>
       {starting ? null : active ? progress.action !== "logout" && progress.action !== "uninstall" && <button className="secondary ghost" disabled={blocked} onClick={()=>act("cancel")}>{t("取消","Cancel")}</button> : <>
-        {ready ? <Toggle label={name} disabled={blocked} checked={!!node.agents.find(a=>a.kind===engine)?.enabled} onChange={act}/> :
+        {ready ? inlineToggle && <Toggle label={name} disabled={blocked} checked={enabled} onChange={act}/> :
           status === "needs_login" ? <button className="secondary" disabled={blocked || !signIn || !node.supports_terminal} title={!node.supports_terminal?t("请在电脑端开启终端","Enable terminal on this computer"):undefined} onClick={()=>signIn?.(engine)}>{t("登录","Sign in")}</button> :
           !unknown && !row.found && !update && error !== "checking" && error !== "unsupported" && <button className="secondary" disabled={blocked} title={t(`启用 ${name}`,`Enable ${name}`)} onClick={()=>install ? install(row) : act("install")}>{t("启用","Enable")}</button>}
         {row.found && toolbox && (reinstall || update && !ready) && <button className="secondary" disabled={blocked || (update && !canUpdate)}
@@ -113,6 +114,9 @@ export function ManagedCLI({row, name, node, lang, disabled, toggle, menu, child
     {ready && children}
     {open && row.found && !active && <Popover className="agent-menu" anchor={anchor} label={name} close={()=>setOpen(false)} placement="below">
       <div className="agent-menu-version">{[name,version].filter(Boolean).join(" · ")}</div>
+      {ready && !inlineToggle && <button disabled={blocked} onClick={()=>{setOpen(false);void act(!enabled);}}>
+        {enabled ? t("禁用","Disable") : t("启用","Enable")}
+      </button>}
       {update&&<button disabled={!canUpdate} onClick={()=>{setOpen(false);void act("update");}}>
         {t("更新 ","Update ")}{name}
         <small>{!node.online?t("电脑上线后可更新","Reconnect to update"):node.node_update?.compatibility==="update_required"?t("请先更新客户端","Update the client first"):

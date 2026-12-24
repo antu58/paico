@@ -440,9 +440,6 @@ internal fun ManagedCLIRow(model: AppModel, node: Node, probe: AgentProbe, login
             }
             when (probe.primaryAction) {
                 "cancel" -> LinearTextButton({ if (enabled) model.manageCLI(node, engine, "cancel") }, enabled = available) { Text(model.t("取消", "Cancel")) }
-                "toggle" -> LinearSwitch(checked = agent?.enabled == true, enabled = available,
-                    onCheckedChange = { if (enabled) model.toggleAgent(node, engine, it) },
-                    modifier = Modifier.testTag("agent-switch-$engine").semantics { contentDescription = name })
                 "login" -> LinearTextButton({ if (enabled) login() }, enabled = available && node.canTerminal, modifier = Modifier.testTag("agent-login-$engine")) { Text(model.t("登录", "Sign in")) }
                 "install" -> if (!probe.found) LinearTextButton({ if (enabled) model.manageCLI(node, engine, "install") }, enabled = available) {
                     Text(model.t("启用", "Enable"))
@@ -454,6 +451,12 @@ internal fun ManagedCLIRow(model: AppModel, node: Node, probe: AgentProbe, login
                 if (hasUpdate) UpdateDot()
                 LinearDropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     if (probe.version.isNotBlank()) VersionLabel(name, probe.version)
+                    if (probe.primaryAction == "toggle") {
+                        val activate = agent?.enabled != true
+                        LinearDropdownItem(text = if (activate) model.t("启用", "Enable") else model.t("禁用", "Disable"),
+                            enabled = enabled && node.canSetExternalAgent(engine, activate),
+                            onClick = { menu = false; model.toggleAgent(node, engine, activate) })
+                    }
                     if (probe.primaryAction == "install") LinearDropdownItem(text = model.t("重装", "Reinstall"), enabled = enabled,
                         onClick = { menu = false; model.manageCLI(node, engine, "install") })
                     if (probe.updatable) LinearDropdownItem(text = model.t("更新 $name", "Update $name"), enabled = enabled && hasUpdate,

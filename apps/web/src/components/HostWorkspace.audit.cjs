@@ -1094,7 +1094,8 @@ async function audit(origin,electron) {
         await page.mouse.move(1,1);
         await page.evaluate(async()=>{
           await new Promise(resolve=>setTimeout(resolve,250));
-          const selectors=[".managed-cli [role=switch]",".managed-cli .agent-more",".node-add-tool",".device-tool .secondary",".tool-more",".device-secrets .node-add-agent",".node-detail-main .node-add-agent",".node-more"];
+          if(document.querySelector(".managed-cli [role=switch]"))throw Error("Unexpected agent switch");
+          const selectors=[".managed-cli .agent-more",".node-add-tool",".device-tool .secondary",".tool-more",".device-secrets .node-add-agent",".node-detail-main .node-add-agent",".node-more"];
           const controls=selectors.map(s=>document.querySelector(s));
           if(controls.some(b=>!b || b.disabled))throw Error("Missing control: "+selectors.filter((_,i)=>!controls[i] || controls[i].disabled));
           const changes={replaced:0,disabled:0,aria:0,opacity:0,background:0,checked:0,classes:0};

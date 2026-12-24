@@ -104,7 +104,7 @@ function ToolboxRows({lang,node,user,toggle,enabled,signIn}:Toolbox & {lang:Lang
   return <>
       <p>{zh ? "请在工具箱启用至少一个支持对话的智能体并登录。" : "Enable at least one chat-capable agent in the toolbox and sign in to it."}</p>
       {!!toolbox.rows?.length && <div className="host-options">
-        {toolbox.rows.map(row => <ManagedCLI key={JSON.stringify([user,node.node_id,node.created_at,row.engine])}
+        {toolbox.rows.map(row => <ManagedCLI inlineToggle key={JSON.stringify([user,node.node_id,node.created_at,row.engine])}
           row={row} node={node} lang={lang} name={engineName(row.engine)}
           leading={<span className="host-agent-mark" aria-hidden>
             {serviceMark(row.engine) ? <ServiceMark provider={row.engine}/> : <Bot size={20}/>}

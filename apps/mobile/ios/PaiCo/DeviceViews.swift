@@ -247,10 +247,6 @@ private struct ManagedCLIRow: View {
             Spacer(minLength: 0)
             switch probe.primaryAction {
             case "cancel": Button(p.text("取消", "Cancel")) { act("cancel") }
-            case "toggle":
-                Toggle(name, isOn: Binding(get: { agent?.enabled == true }, set: { enabled in
-                    Task { _ = await state.setAgentEnabled(nodeID: node.id, engine: probe.engine, enabled: enabled) }
-                })).labelsHidden().accessibilityIdentifier("skiff-agent-toggle-" + probe.engine)
             case "login": Button(p.text("登录", "Sign in")) {
                 if let target = DeviceMaintenance(state, node) { login.wrappedValue = ManagedLogin(target: target, engine: probe.engine) }
             }.disabled(!node.canTerminal)
@@ -261,6 +257,13 @@ private struct ManagedCLIRow: View {
             if probe.found && !probe.running {
                 Menu {
                     if let version = probe.version, !version.isEmpty { Text(name + " · " + version) }
+                    if probe.primaryAction == "toggle" {
+                        let enabled = agent?.enabled == true
+                        Button(enabled ? p.text("禁用", "Disable") : p.text("启用", "Enable")) {
+                            Task { _ = await state.setAgentEnabled(nodeID: node.id, engine: probe.engine, enabled: !enabled) }
+                        }
+                        .disabled(!node.canSetExternalAgent(probe.engine, enabled: !enabled))
+                    }
                     if probe.primaryAction == "install" {
                         Button(p.text("重装", "Reinstall")) { act("install") }
                     }

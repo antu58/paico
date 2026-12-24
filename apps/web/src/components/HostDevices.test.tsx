@@ -299,8 +299,16 @@ it("rejects an old scan after revocation and keeps partial capability grants ind
   expect(document.querySelector(".working-folders")).toBeNull();
   expect(document.querySelector(".managed-cli")).toBeNull();
   expect(button("Enable")).toBeUndefined();
-  expect(byLabel("Codex")).not.toBeNull();
   expect(document.body.textContent).not.toContain("Claude");
+  await act(async()=>byLabel("Codex · More")!.click());
+  expect(document.querySelector(".agent-menu")?.textContent).toBe("Disable");
+  await click("Disable");
+  const mutate=vi.fn(async()=>true);
+  await renderDevice({agents:[{kind:"codex",agent_id:"a",enabled:false}]},mutate);
+  await act(async()=>byLabel("Codex · More")!.click());
+  expect(document.querySelector(".agent-menu")?.textContent).toBe("Enable");
+  await click("Enable");
+  expect(mutate).toHaveBeenCalledWith({type:"node.agent.enable",node_id:desk.node_id,engine:"codex",enabled:true});
 });
 afterEach(()=>{
   act(()=>root.unmount());
