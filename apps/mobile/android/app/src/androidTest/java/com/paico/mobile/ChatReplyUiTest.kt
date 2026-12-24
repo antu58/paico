@@ -238,7 +238,7 @@ class ChatReplyUiTest {
     private fun pendingReply(dark: Boolean) {
         open(dark = dark)
         val reply = tag("message-reply-q2").assertTouchTarget()
-        val badge = tag("reply-status-q2").assertTextEquals(if (dark) "Awaiting reply" else "待回复")
+        val badge = tag("reply-status-q2").assertTextEquals(if (dark) "Reply" else "回复")
         badge.assert(hasAnyAncestor(hasTestTag("message-reply-q2")))
         val bounds = reply.fetchSemanticsNode().touchBoundsInRoot
         assertTrue(tag("message-copy-q2").fetchSemanticsNode().touchBoundsInRoot.right <= bounds.left)

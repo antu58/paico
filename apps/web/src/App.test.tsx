@@ -3742,8 +3742,9 @@ it("chat reply leaves an interrupted question visible without a reply action",as
   session.messages=[{message_id:"q",role:"assistant",reply_kind:"question",interrupted:true,content:"When?",created_at:""}];
   bridge.apiOverride={...api,load:async()=>state};
   await render();
-  expect(host.querySelector("#message-q .message-author .reply-status")?.textContent).toBe("待回复");
-  expect(host.querySelector("#message-q :is(button,.message-time)")).toBeNull();
+  expect(host.querySelector("#message-q .stopped-turn")?.textContent).toContain("已停止");
+  expect(host.querySelector("#message-q :is(button,.message-time,.reply-status)")).toBeNull();
+  expect(host.querySelector(".reply-bookmark")?.textContent).toContain("1");
 });
 
 it("chat reply keeps a question open until the service confirms it",async()=>{
@@ -3763,11 +3764,11 @@ it("chat reply keeps a question open until the service confirms it",async()=>{
   await click(host.querySelector<HTMLButtonElement>(".reply-bookmark")!);
   await typeText(input,"Monday");
   await click(host.querySelector<HTMLButtonElement>(".send-button")!);
-  expect(host.querySelector(".reply-status")?.textContent).toBe("待回复");
+  expect(host.querySelector(".message-reply .pending")?.textContent).toBe("回复");
   await typeText(input,"Different draft");
   await act(async()=>admit());
   expect(input.value).toBe("Different draft");
-  expect(host.querySelector(".reply-status")?.textContent).toBe("待回复");
+  expect(host.querySelector(".message-reply .pending")?.textContent).toBe("回复");
   expect(host.querySelector(".reply-bookmark")?.textContent).toContain("1");
   expect(host.querySelectorAll("#message-answer")).toHaveLength(1);
 });

@@ -3885,11 +3885,11 @@ final class PaiCoUITests: XCTestCase {
         XCTAssertFalse(draft.exists)
         let pending = app.buttons["skiff-message-reply-place"]
         XCTAssertEqual(pending.label, dark ? "Reply" : "回复")
-        XCTAssertEqual(pending.value as? String, dark ? "Awaiting reply" : "待回复")
+        XCTAssertTrue((pending.value as? String ?? "").isEmpty)
         XCTAssertFalse(app.buttons["skiff-reply-status-place"].exists)
         XCTAssertEqual(pending.frame.height, 44, accuracy: 0.01)
-        // A 44 pt target alone can still wrap the badge into a column.
-        XCTAssertGreaterThanOrEqual(pending.frame.width, dark ? 84 : 56)
+        XCTAssertGreaterThanOrEqual(pending.frame.width, 44 - 0.01)
+        XCTAssertLessThan(pending.frame.width, dark ? 70 : 55)
         XCTAssertLessThanOrEqual(app.buttons["skiff-message-copy-place"].frame.maxX, pending.frame.minX + 0.1)
         let clock = app.staticTexts["skiff-message-time-place"]
         XCTAssertLessThanOrEqual(pending.frame.maxX, clock.frame.minX + 0.1)

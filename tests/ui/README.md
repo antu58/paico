@@ -64,7 +64,7 @@ python3 tests/run.py ui/chat/reply.audit.cjs chrome light 390 zh question
 python3 tests/run.py ui/chat/reply.audit.cjs electron dark 1152 en retry
 ```
 
-- `question` 核对待回复标签独占底部回复位、点击引用、桌面键盘与取消保稿、确认后回跳。原生选 Apple `testReplyDraftLight` / `testReplyDraftDark` 和 Android `ChatReplyUiTest#pendingLight` / `#pendingDark`，Android 查看 `files/pending.png`、`files/answered.png`。
+- `question` 核对「需要你」胶囊显示待答状态、问题底部「回复 / Reply」替换箭头、点击引用、桌面键盘与取消保稿、确认后回跳。原生选 Apple `testReplyDraftLight` / `testReplyDraftDark` 和 Android `ChatReplyUiTest#pendingLight` / `#pendingDark`，Android 查看 `files/pending.png`、`files/answered.png`。
 - 换末项：`plain` 普通发送不消待答，`cycle` 逐问定位，`lost` 丢回执，`conflict` 抢答保稿，`boundary` 不代授权或资源操作，`legacy` 旧卡。
 - [iOS 隔离命令](../../apps/mobile/ios/PaiCoTests/PaiCoTests.swift)单选 `PaiCoUITests/PaiCoUITests/testReplyDraftLight`（草稿、点击区、双向回跳）或 `testReplyHistory`；[Android](../../apps/mobile/android/app/src/androidTest/java/com/paico/mobile/ChatReplyUiTest.kt) 单选 `ChatReplyUiTest#cycleAndLocate` 或 `#retrySameIntent`，核对各 1 项。
 - iPad 侧栏选 `PaiCoUITests/PaiCoUITests/testSidebarAlwaysVisibleComposeAndStatusAlignment`：标题、加号、折叠从左到右垂直居中，按钮热区至少 44 × 44 pt 且不重叠；点加号打开新建派派，写信笔与四种会话状态同列。折展与横竖屏切换另选 `testChatSidebarAndTabTargets`。

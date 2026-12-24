@@ -133,6 +133,8 @@ async function verify(page,shot) {
     if(source.reply_kind==="question") {
       const badge=await reply.locator(".reply-status.pending").boundingBox();
       assert.equal(heights.length,1);
+      assert.equal(await reply.getAttribute("aria-description"),null);
+      assert.ok(badge.width < (zh ? 44 : 65));
       assert.ok(badge.x>=r.x && badge.x+badge.width<=r.x+r.width);
       assert.ok(Math.abs(badge.y+badge.height/2-time.y-time.height/2)<1);
     } else {
@@ -147,6 +149,7 @@ async function verify(page,shot) {
     if (action==="question" && width>=768) {
       await reply.hover();
       await page.waitForFunction(el=>getComputedStyle(el,"::after").opacity==="1",await reply.elementHandle());
+      assert.equal(await reply.evaluate(el=>getComputedStyle(el,"::after").content),JSON.stringify(t("回复","Reply")));
       await page.mouse.move(0,0);
       await copy.press("Tab");
       assert.ok(await reply.evaluate(el=>el.matches(":focus-visible")));
@@ -193,7 +196,7 @@ async function verify(page,shot) {
   assert.equal(await loc("#message-first .question-card,#message-second .question-card").count(),0);
   assert.equal(await loc(".message-author .reply-status,.message-reply:has(.pending) svg").count(),0);
   for(const id of ["first","second"])
-    assert.equal(await msg(id).locator(".message-time .message-reply .pending").innerText(),t("待回复","Awaiting reply"));
+    assert.equal(await msg(id).locator(".message-time .message-reply .pending").innerText(),t("回复","Reply"));
   assert.equal(await loc(".topbar .reply-bookmark,.workspace-titlebar .reply-bookmark").count(),0);
   if (action==="cycle") {
     assert.ok((await msg("first").boundingBox()).y<0);

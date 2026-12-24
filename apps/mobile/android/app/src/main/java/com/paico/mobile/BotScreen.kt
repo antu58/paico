@@ -835,7 +835,7 @@ private fun Chat(
                                             Text(model.memberName(member), Modifier.weight(1f, fill = false),
                                                 maxLines = 1, overflow = TextOverflow.Ellipsis,
                                                 style = MaterialTheme.typography.labelMedium, color = linear.muted)
-                                            if (message.isQuestion && message.replyTarget == null) ReplyBadge(model, message, answers[message.id])
+                                            if (message.isQuestion && message.card_status == "confirmed") ReplyBadge(model, message, answers[message.id])
                                         }
                                         message.task_card?.let { card ->
                                             HandoffRow(model, card, conversation.id) { id ->
@@ -941,12 +941,11 @@ private fun AssistantMessageContent(model: AppModel, message: Message, modifier:
 }
 
 @Composable
-private fun ReplyBadge(model: AppModel, message: Message, answer: String?) {
-    val pending = message.pendingAnswer
-    if (!pending && message.card_status != "confirmed") return
-    val action = if (answer != null && !pending) Modifier.clickable(role = Role.Button,
+private fun ReplyBadge(model: AppModel, message: Message, answer: String?, replyLabel: String? = null) {
+    val pending = replyLabel != null
+    val action = if (answer != null) Modifier.clickable(role = Role.Button,
         onClickLabel = model.t("查看回答", "View answer")) { model.locateMessage(answer) } else Modifier
-    Text(if (pending) model.t("待回复", "Awaiting reply") else model.t("已回复", "Replied"),
+    Text(replyLabel ?: model.t("已回复", "Replied"),
         Modifier.testTag("reply-status-${message.id}").then(action)
             .background(if (pending) linear.dangerSurface else linear.composerControlBg, RoundedCornerShape(5.dp))
             .padding(horizontal = 6.dp, vertical = 2.dp),
@@ -1063,7 +1062,7 @@ private fun MessageTimestamp(model: AppModel, id: String, value: String, copyTex
         }
         if (canReply) MessageAction("message-reply-$id", model.t("回复", "Reply"), R.drawable.ic_message_reply,
             if (paired) (-3).dp else 0.dp, badge = if (message.pendingAnswer) {
-                { ReplyBadge(model, message, null) }
+                { label -> ReplyBadge(model, message, null, label) }
             } else null) {
             model.setReply(model.selection.conversation, message)
         }
@@ -1074,14 +1073,14 @@ private fun MessageTimestamp(model: AppModel, id: String, value: String, copyTex
 
 @Composable
 private fun MessageAction(tag: String, label: String, icon: Int, inset: Dp,
-                          badge: (@Composable () -> Unit)? = null, action: () -> Unit) {
+                          badge: (@Composable (String) -> Unit)? = null, action: () -> Unit) {
     TooltipBox(positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
         tooltip = { PlainTooltip { Text(label) } }, state = rememberTooltipState()) {
         if (badge != null) {
             Box(Modifier.testTag(tag).clip(RoundedCornerShape(6.dp))
                 .clickable(role = Role.Button, onClickLabel = label, onClick = action)
                 .sizeIn(minWidth = 48.dp, minHeight = 48.dp).padding(horizontal = 6.dp),
-                contentAlignment = Alignment.Center) { badge() }
+                contentAlignment = Alignment.Center) { badge(label) }
         } else IconButton(action, Modifier.size(48.dp).testTag(tag)) {
             val size = if (icon == R.drawable.ic_copy) 10.5.dp else 12.dp
             Icon(painterResource(icon), label, Modifier.size(size).offset(x = inset), tint = linear.weak)

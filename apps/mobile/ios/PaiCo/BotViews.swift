@@ -553,14 +553,12 @@ struct BotChat: View {
     }
 
     @ViewBuilder private func questionBadge(_ message: ChatMessage, in session: Conversation) -> some View {
-        if message.awaitingReply, message.replyTarget == nil {
-            replyBadge(p, waiting: true)
-        } else if message.replyQuestion, message.card_status == "confirmed" {
+        if message.replyQuestion, message.card_status == "confirmed" {
             let answer = session.history.answers[message.id]
             Button {
                 if let answer { state.searchMessageJump = .init(sessionID: session.id, messageID: answer.id) }
             } label: {
-                replyBadge(p, waiting: false)
+                replyBadge(p.text("已回复", "Replied"), waiting: false)
                     .frame(minHeight: 44).contentShape(Rectangle())
             }.padding(.vertical, -12).buttonStyle(.plain).disabled(answer == nil)
                 .accessibilityIdentifier("skiff-reply-status-" + message.id)
@@ -2638,8 +2636,8 @@ func messageTimeStyle(_ date: Date, today: Date, locale: Locale, calendar: Calen
     return calendar.isDate(date, equalTo: today, toGranularity: .year) ? style : style.year()
 }
 
-@MainActor private func replyBadge(_ p: Preferences, waiting: Bool) -> some View {
-    Text(waiting ? p.text("待回复", "Awaiting reply") : p.text("已回复", "Replied"))
+@MainActor private func replyBadge(_ label: String, waiting: Bool) -> some View {
+    Text(label)
         .font(.system(size: 11, weight: .medium))
         .foregroundStyle(waiting ? SkiffTheme.danger : SkiffTheme.muted)
         .padding(.horizontal, 6).padding(.vertical, 2)
@@ -2684,17 +2682,16 @@ private struct MessageTimestamp: ViewModifier {
             }
             if message.replyTarget != nil {
                 if message.awaitingReply {
+                    let label = p.text("回复", "Reply")
                     Button(action: reply) {
-                        replyBadge(p, waiting: true)
+                        replyBadge(label, waiting: true)
                             .padding(.horizontal, 6)
                             .frame(minWidth: 44, minHeight: 44)
                             .fixedSize().contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .hoverEffect(.highlight)
-                    .help(p.text("回复", "Reply"))
-                    .accessibilityLabel(p.text("回复", "Reply"))
-                    .accessibilityValue(p.text("待回复", "Awaiting reply"))
+                    .help(label)
                     .accessibilityIdentifier("skiff-message-reply-" + message.id)
                 } else {
                     action("reply", Self.replyIcon, p.text("回复", "Reply"), reply)
