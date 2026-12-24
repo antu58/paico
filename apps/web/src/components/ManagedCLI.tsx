@@ -25,7 +25,7 @@ export function ManagedCLI({row, name, node, lang, disabled, toggle, menu, child
   const {status,progress,engine,version,latest_version} = row;
   const active = progress && !progress.error;
   useLayoutEffect(()=>{
-    if(disabled){setOpen(false);setConfirm(false);}
+    if(disabled)setOpen(false);
     if(!loginAllowed || !node.online || !node.supports_terminal || status!=="needs_login")setLogin(false);
   },[disabled,loginAllowed,node.online,node.supports_terminal,status]);
   const ready = status === "ready" || status === "update_available";

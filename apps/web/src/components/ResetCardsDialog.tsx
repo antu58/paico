@@ -20,7 +20,8 @@ function usable(card:ResetCredit){
 }
 function identity(){return api.mode==="remote"?authIdentity():"";}
 
-export function ResetCardsDialog({nodeId,agentId,device,lang,quota,close,onQuota}:{
+export function ResetCardsDialog({nodeId,agentId,device,lang,quota,close,onQuota,pending}:{
+  pending?:boolean;
   nodeId:string;agentId:string;device:string;lang:Lang;quota?:AgentQuota;close:()=>void;onQuota:(quota:AgentQuota)=>void;
 }) {
   const t=(zh:string,en:string)=>lang==="zh"?zh:en;
@@ -60,7 +61,7 @@ export function ResetCardsDialog({nodeId,agentId,device,lang,quota,close,onQuota
   },[nodeId,agentId,revision]);
   const cards=data?.credits??[];
   const chosen=cards.find(c=>c.id===selected);
-  const allowed=!!data&&data.available_count>0&&(data.credits===null||!!chosen&&usable(chosen));
+  const allowed=!pending&&!!data&&data.available_count>0&&(data.credits===null||!!chosen&&usable(chosen));
   useEffect(()=>{
     const next=Math.min(...cards.map(c=>(c.expires_at??0)*1000).filter(expires=>expires>now));
     if(!Number.isFinite(next))return;

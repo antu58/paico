@@ -2,12 +2,12 @@ import { HostModels } from "./ModelPicker";
 import { AgentHelp } from "./AgentHelp";
 import { WorkingFoldersPanel } from "./WorkingFoldersPanel";
 import { FolderPermissionsSetting } from "./FolderPermissionsSetting";
-import { useDesktopInstalls } from "./useDesktopInstalls";
+import { addedCLI, useDesktopInstalls } from "./useDesktopInstalls";
 import { ManagedCLI } from "./ManagedCLI";
 import { useToast } from "./Toast";
 import { aliasValidationError, nodeDisplayName } from "../api/nodeNames";
 import { DialogActions, Popover } from "./overlays";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Plus, Ellipsis } from "lucide-react";
 import {
   type Agent,
@@ -32,12 +32,13 @@ import { DetailHeader } from "./DetailHeader";
 import { useClientUpdate } from "./ClientUpdate";
 import { ResetCardsDialog } from "./ResetCardsDialog";
 import { AgentSummary, canManageDevice, DeviceExtension, DeviceSummary, deviceAvailability, hostDeviceName,
-  useDeviceDisplay, useHostBaseline, useHostDevices, type Device } from "./HostDevices";
+  useDeviceDisplay, useHostBaseline, useHostValue, useWorkspaceNode, type Device } from "./HostDevices";
 
 export function NodeView(props:Omit<React.ComponentProps<typeof DeviceDetail>,"device"|"pending">) {
-  const {node,state,lang,mobile,openList,notificationEntry} = props;
+  const {state,lang,mobile,openList,notificationEntry} = props;
+  const node=useWorkspaceNode(props.node);
   const device = useDeviceDisplay()?.nodes.find(d => d.node_id === node.node_id);
-  const live = useHostDevices();
+  const live = useHostValue(s=>s?.nodes.find(n=>n.node_id===node.node_id));
   const snapshot = useHostBaseline();
   const baseline = snapshot?.nodes.find(d => d.node_id === node.node_id);
   // The snapshot only keeps the mounted section in place. Requests require a live grant.
@@ -45,16 +46,16 @@ export function NodeView(props:Omit<React.ComponentProps<typeof DeviceDetail>,"d
     baseline.host_attached && baseline.managed_models && snapshot?.onboarding.extensions.node_detail &&
     api.hosts && hostExtensions(api.hosts).registered?.["node.detail"]?.({slot:"node.detail",nodeId:node.node_id,deviceType:"cloud",lang});
   const physical = !state.offline && canManageDevice(node,baseline) ? baseline : undefined;
-  const managed = !!physical && !!live;
+  const managed = !!physical && live===physical;
   const computer = node.type==="device" && !node.ephemeral && ["desktop","server"].includes(node.device_type ?? "");
-  const pending = !live && baseline?.owned && !state.offline;
+  const pending = baseline?.owned && !live && !state.offline;
   const title = managed || (computer && pending) ? (lang==="zh" ? "设备" : "Devices") : hostDeviceName(node,lang);
   return <div className="detail-view">
     {mobile && <DetailHeader title={title} openList={openList} notificationEntry={notificationEntry}/>}
     <div className="detail-scroll node-detail-scroll"><div className="detail-inner">
       <div className="node-detail-main" inert={pending}>
         {physical ? <DeviceDetail key={JSON.stringify([state.account?.user_id,node.node_id,node.created_at,authGeneration()])}
-          {...props} device={physical} pending={!managed}/> :
+          {...props} node={node} device={physical} pending={!managed}/> :
           <DeviceSummary {...props} device={state.offline ? undefined : device}>{cloud}</DeviceSummary>}
       </div>
       {(computer || cloud) && <DeviceSecretsSection node={node} lang={lang} offline={state.offline} userId={state.account?.user_id}/>}
@@ -117,21 +118,19 @@ function DeviceDetail({
   const folders = caps.working_folders && device.online;
   const manageable = node.supports_agents!==false && device.online && device.supports_agents && caps.configure_agents;
   const update=useClientUpdate(node.node_update?.self_update !== true ?
-    {...node,node_update:undefined} : node,!!state.offline,lang,onUpdateAccepted);
+    {...node,node_update:undefined} : node,!!state.offline,lang,onUpdateAccepted,pending);
   const modelDefaults = device.model_catalog !== undefined || device.default_chat_model !== undefined || device.default_worker_model !== undefined;
   const desktopAgents = manageable && writable && caps.manage_cli;
   const canAdd = manageable && (desktopAgents || caps.probe_agents);
   const visibleAgents=desktopAgents?[]:node.agents.filter(agent=>agent.enabled&&!managed.some(p=>p.engine===agent.kind));
   const installs = useDesktopInstalls(node,desktopAgents,!!state.offline,lang,node.local||writable?state.account?.user_id:undefined);
+  const detailCLIs=desktopAgents ? installs.visible : managed.filter(row=>addedCLI(node,row));
   const manageLabel=desktopAgents?t("启用智能体","Enable agent"):t("管理智能体","Manage agents");
   const codex=node.agents.find(a=>a.kind==="codex");
   const codexProbe=managed.find(row=>row.engine==="codex");
-  const resetDisabled=pending||!manageable||!node.online||state.offline||update.active||!codex?.enabled||codex.ready===false||
+  const resetDisabled=!manageable||!node.online||state.offline||update.active||!codex?.enabled||codex.ready===false||
     codex.runnable===false||codex.auth_status==="unauthenticated"||api.mode==="remote"&&(!node.owned||!codex.record_id||!codex.ready)||
     !!codexProbe&&(!codexProbe.available||!!codexProbe.progress&&!codexProbe.progress.error);
-  useLayoutEffect(()=>{
-    if(pending){setProbeOpen(false);setAgentDraft(null);setAgentDelete(null);}
-  },[pending]);
   const target=resetDisabled?undefined:codex.record_id||codex.agent_id;
   useEffect(()=>{if(resetId!==target)setResetId(undefined);},[resetId,target]);
   function withQuota(a:Agent) {
@@ -197,7 +196,7 @@ function DeviceDetail({
                 {canAdd && <button disabled={pending} type="button" className="icon-button node-add-agent" title={manageLabel}
                   aria-label={manageLabel} onClick={()=>setProbeOpen(true)}><Plus size={15}/></button>}
               </>}>
-                {(desktopAgents ? installs.visible : managed).map(row=>{
+                {detailCLIs.map(row=>{
                   const a=node.agents.find(agent=>agent.kind===row.engine);
                   const name=agentLabel(row.engine);
                   const current=!modelDefaults && node.default_worker_engine===row.engine;
@@ -209,7 +208,7 @@ function DeviceDetail({
                     toggle={enabled=>mutate({type:"node.agent.enable",node_id:node.node_id,engine:row.engine,enabled})}
                     menu={close=>a&&<>
                       {row.available&&<button onClick={()=>{close();setAgentDraft(a);}}>{t("模型设置","Model")}</button>}
-                      {a.kind==="codex"&&<button disabled={resetDisabled} onClick={()=>{close();setResetId(target);}}>{t("查看重置卡","View reset cards")}</button>}
+                      {a.kind==="codex"&&<button disabled={pending||resetDisabled} onClick={()=>{close();setResetId(target);}}>{t("查看重置卡","View reset cards")}</button>}
                       {!modelDefaults&&(current||a.enabled&&row.available)&&<button disabled={state.offline} onClick={()=>{close();void mutate({type:"node.default-worker",node_id:node.node_id,engine:current?null:a.kind});}}>{current?t("取消默认","Clear default"):t("设为默认","Set as default")}</button>}
                     </>}>
                     {a?.enabled&&<>{(a.model||current)&&<small className="muted">{[a.model,a.thinking&&thinkingLabel(a.thinking,lang),current&&t("默认执行","Default")].filter(Boolean).join(" · ")}</small>}<AgentQuotaLine agent={withQuota(a)} lang={lang}/></>}
@@ -221,27 +220,28 @@ function DeviceDetail({
                     resetCards={a.kind==="codex"?()=>setResetId(target):undefined} resetDisabled={resetDisabled}
                     setDefault={async()=>{setDefaultSaving(true);try{await mutate({type:"node.default-worker",node_id:node.node_id,engine:a.kind});}finally{setDefaultSaving(false);}}}/>;
                 })}
-                {!desktopAgents && !managed.length && !visibleAgents.length && <p className="section-empty">{canAdd?t("点击 + 查看并启用智能体","Select + to view and enable agents"):t("暂无智能体","No agents")}</p>}
+                {!detailCLIs.length && !visibleAgents.length && <p className="section-empty">{canAdd?t("暂无智能体，点击右上角 + 添加","No agents. Select + at the top right to add one."):t("暂无智能体","No agents")}</p>}
               </Section>}
               {!!node.tools?.length && ["server","desktop"].includes(deviceType(node)) &&
                 <DeviceToolsSection key={`${state.account?.user_id}:${node.node_id}`} client={api} node={node} lang={lang} offline={!connected||state.offline} pending={pending}/>}
-          {!pending && <>
           {canAdd && probeOpen && (desktopAgents ?
             <Modal title={manageLabel} close={()=>setProbeOpen(false)} closeLabel={t("关闭","Close")} className="manage-agents-modal">
               {!node.online || state.offline ? <p role="status">{t("设备离线，连接后可启用智能体。","Reconnect the device to enable agents.")}</p> :
                 installs.waiting ? null : !installs.candidates || installs.failed ? <p role="status">{t("暂时无法获取智能体状态","Agent status is unavailable")}</p> :
                 !installs.candidates.length ? <p role="status">{t("暂无可启用的智能体","No agents to enable")}</p> :
                 <div className="manage-agent-list">{installs.candidates.map(row=>
-                  <ManagedCLI key={row.engine} row={row} name={agentLabel(row.engine)} node={node} lang={lang} disabled={update.active}
-                    install={candidate=>{setProbeOpen(false);void installs.install(candidate);}}/>
+                  <ManagedCLI key={row.engine} row={row} name={agentLabel(row.engine)} node={node} lang={lang} disabled={pending||update.active}
+                    loginAllowed={connected && device.supports_terminal}
+                    toggle={enabled=>mutate({type:"node.agent.enable",node_id:node.node_id,engine:row.engine,enabled})}
+                    install={row.found?undefined:candidate=>{setProbeOpen(false);void installs.install(candidate);}}/>
                 )}</div>}
             </Modal> :
-            <ProbeAgentsDialog node={node} lang={lang} readOnly={state.offline} device={device} local={writable} close={()=>setProbeOpen(false)}
+            <ProbeAgentsDialog node={node} lang={lang} readOnly={pending||state.offline} device={device} local={writable} close={()=>setProbeOpen(false)}
               scan={()=>api.probeNodeAgents(node.node_id)}
               save={(engine,enabled)=>mutate({type:"node.agent.enable",node_id:node.node_id,engine,enabled})}/>)}
           {manageable && agentDraft && (
             <AgentConfigDialog
-              key={agentDraft.agent_id}
+              key={agentDraft.agent_id} pending={pending}
               agent={agentDraft}
               lang={lang}
               close={() => setAgentDraft(null)}
@@ -250,7 +250,7 @@ function DeviceDetail({
             />
           )}
           {update.panel}
-          {target&&target===resetId&&codex&&<ResetCardsDialog key={target} device={nodeDisplayName(node,lang)} quota={withQuota(codex).quota} nodeId={node.node_id} agentId={target} lang={lang} close={()=>setResetId(undefined)} onQuota={quota=>setResetQuota({agentId:codex.agent_id,quota,agents:node.agents})}/>}
+          {target&&target===resetId&&codex&&<ResetCardsDialog pending={pending} key={target} device={nodeDisplayName(node,lang)} quota={withQuota(codex).quota} nodeId={node.node_id} agentId={target} lang={lang} close={()=>setResetId(undefined)} onQuota={quota=>setResetQuota({agentId:codex.agent_id,quota,agents:node.agents})}/>}
           {manageable && agentDelete && (
             <Modal title={t("删除智能体", "Delete agent")} closeLabel={t("关闭", "Close")} close={() => setAgentDelete(null)}>
               <p>{t("移除","Remove")} {agentDelete.name || agentDelete.kind}{t(" 的登记？"," from this device?")}</p>
@@ -262,7 +262,7 @@ function DeviceDetail({
                   {t("取消", "Cancel")}
                 </button>
                 <button
-                  className="danger"
+                  className="danger" disabled={pending}
                   onClick={async () => {
                     if (
                       await mutate({
@@ -279,7 +279,6 @@ function DeviceDetail({
               </DialogActions>
             </Modal>
           )}
-          </>}
     </>
   );
 }
@@ -288,12 +287,12 @@ type ActionProps = React.ComponentProps<typeof NodeActions> & {mutate: Mutate};
 export function ManagedNodeActions(props: ActionProps) {
   const {node} = props;
   const snapshot = useHostBaseline();
-  const live = useHostDevices();
+  const live = useHostValue(s=>s?.nodes.find(n=>n.node_id===node.node_id));
   const device = snapshot?.nodes.find(d => d.node_id === node.node_id);
   if (!canManageDevice(node,device)) return props.children?.(null) ?? null;
   return <DeviceActions {...props}
     protectedNode={props.protectedNode || snapshot?.bots.some(b => b.host_node_id === node.node_id)}
-    pending={!live} node={{...node,supports_file_transfer:device.supports_file_transfer,supports_terminal:device.supports_terminal,
+    pending={live!==device} node={{...node,supports_file_transfer:device.supports_file_transfer,supports_terminal:device.supports_terminal,
       supports_remote_desktop:device.supports_remote_desktop}}/>;
 }
 
@@ -302,13 +301,10 @@ function DeviceActions({mutate, ...props}: ActionProps) {
   const t=(zh:string,en:string)=>lang==="zh"?zh:en;
   const [nodeDelete, setNodeDelete] = useState(false);
   const [renaming,setRenaming]=useState(false);
-  useLayoutEffect(()=>{
-    if(props.pending){setRenaming(false);setNodeDelete(false);}
-  },[props.pending]);
 
   return <>
     <NodeActions {...props} onDelete={()=>setNodeDelete(true)} onRename={()=>setRenaming(true)}/>
-    {renaming&&<RenameDeviceDialog node={node} lang={lang} close={()=>setRenaming(false)} save={(alias,onError)=>mutate({type:"node.rename",node_id:node.node_id,alias},onError)}/>}
+    {renaming&&<RenameDeviceDialog pending={props.pending} node={node} lang={lang} close={()=>setRenaming(false)} save={(alias,onError)=>mutate({type:"node.rename",node_id:node.node_id,alias},onError)}/>}
     {nodeDelete && !props.protectedNode && (
       <Modal title={t("删除设备","Delete device")} closeLabel={t("关闭","Close")} close={() => setNodeDelete(false)}>
         <p>
@@ -322,7 +318,7 @@ function DeviceActions({mutate, ...props}: ActionProps) {
             {t("取消","Cancel")}
           </button>
           <button
-            className="danger"
+            className="danger" disabled={props.pending}
             onClick={async () => {
               if (
                 await mutate({
@@ -341,7 +337,8 @@ function DeviceActions({mutate, ...props}: ActionProps) {
   </>;
 }
 
-function RenameDeviceDialog({node,lang,close,save}:{
+function RenameDeviceDialog({node,lang,close,save,pending}:{
+  pending?:boolean;
   node:Node;lang:"zh"|"en";close:()=>void;save:(alias:string,onError:(message:string)=>void)=>Promise<boolean>;
 }) {
   const t=(zh:string,en:string)=>lang==="zh"?zh:en;
@@ -352,7 +349,7 @@ function RenameDeviceDialog({node,lang,close,save}:{
   return <Modal title={t("修改设备名称","Rename device")} close={close} closeLabel={t("关闭","Close")} dismissible={!saving}
     onSubmit={async e=>{
       e.preventDefault();
-      if(saving)return;
+      if(pending||saving)return;
       const invalid=aliasValidationError(alias,lang);
       if(invalid){setError(invalid);return;}
       setSaving(true);setError("");
@@ -369,7 +366,7 @@ function RenameDeviceDialog({node,lang,close,save}:{
     {error&&<p className="danger-text small" role="alert">{error}</p>}
     <DialogActions>
       <button className="secondary ghost" type="button" disabled={saving} onClick={close}>{t("取消","Cancel")}</button>
-      <button className="primary" disabled={saving}>{t("保存","Save")}</button>
+      <button className="primary" disabled={pending||saving}>{t("保存","Save")}</button>
     </DialogActions>
   </Modal>;
 }
@@ -404,7 +401,8 @@ function AgentRow({agent,node,multipleAgents,lang,saving,edit,remove,setDefault,
   </Popover>}</div>;
 }
 
-export function AgentConfigDialog({agent,lang,close,save,probe}:{
+export function AgentConfigDialog({agent,lang,close,save,probe,pending}:{
+ pending?:boolean;
  agent:Agent;lang:"zh"|"en";close:()=>void;save:(agent:Agent)=>Promise<boolean>;probe?:AgentCapability;
 }) {
  const t=(zh:string,en:string)=>lang==="zh"?zh:en;
@@ -414,7 +412,7 @@ export function AgentConfigDialog({agent,lang,close,save,probe}:{
  const config=effectiveConfig(draft,catalog||{data:[]});
  const available=Boolean(catalog?.data.some(m=>m.id===config.model));
  const levels=config.levels.length?config.levels:["off"];
- return <Modal className="agent-model-modal" title={t("模型设置","Model")} close={close} closeLabel={t("关闭","Close")} onSubmit={async e=>{e.preventDefault();if(saving||!available)return;setSaving(true);try{if(await save({...agent,model:config.model,thinking:config.thinking}))close();}finally{setSaving(false);}}}>
+ return <Modal className="agent-model-modal" title={t("模型设置","Model")} close={close} closeLabel={t("关闭","Close")} onSubmit={async e=>{e.preventDefault();if(pending||saving||!available)return;setSaving(true);try{if(await save({...agent,model:config.model,thinking:config.thinking}))close();}finally{setSaving(false);}}}>
   <Field label={t("模型","Model")}>
     <select aria-label={t("模型","Model")} value={config.model} disabled={!catalog?.data.length} onChange={e=>{const next=effectiveConfig({model:e.target.value,thinking:config.thinking},catalog!);setDraft({model:next.model,thinking:next.thinking});}}>
       {config.model&&!available&&<option value={config.model} disabled>{config.model}</option>}
@@ -423,7 +421,7 @@ export function AgentConfigDialog({agent,lang,close,save,probe}:{
   </Field>
   <Field label={t("思考","Thinking")}><select aria-label={t("思考","Thinking")} disabled={!available||levels.length===1} value={config.thinking} onChange={e=>setDraft({model:config.model,thinking:e.target.value})}>{levels.map(level=><option key={level} value={level}>{thinkingLabel(level,lang)}</option>)}</select></Field>
   {!catalog.data.length&&<p className="section-empty">{t("暂无可用模型","No models available")}</p>}
-  <DialogActions><button type="button" className="secondary ghost" onClick={close}>{t("取消","Cancel")}</button><button className="primary" disabled={saving||!available}>{t("保存","Save")}</button></DialogActions>
+  <DialogActions><button type="button" className="secondary ghost" onClick={close}>{t("取消","Cancel")}</button><button className="primary" disabled={pending||saving||!available}>{t("保存","Save")}</button></DialogActions>
  </Modal>;
 }
 
@@ -480,7 +478,7 @@ export function ProbeAgentsDialog({node,lang,close,scan,save,readOnly=false,devi
    if(device&&!row)return null;
    if(device&&row?.managed&&restrictedAgent(device,row,local))
      return <HostAgentRow key={engine} row={row} node={node} lang={lang} disabled={scanning||readOnly} save={value=>save(engine,value)}/>;
-   if(row?.managed)return <ManagedCLI key={engine} row={row} name={name} node={node} lang={lang} disabled={readOnly||scanning} toggle={value=>save(engine,value)}/>;
+   if(row?.managed)return <ManagedCLI key={engine} row={row} name={name} node={node} lang={lang} disabled={readOnly||scanning} loginAllowed={local && device?.supports_terminal} toggle={value=>save(engine,value)}/>;
    const available=row?.status==="available"||row?.available===true||(row?.status===undefined&&row?.runnable===true);
    const installed=available||row?.status==="unavailable"||(row?.status===undefined&&row?.found===true);
    const checked=!!enabled[engine];

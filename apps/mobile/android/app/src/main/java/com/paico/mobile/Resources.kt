@@ -574,11 +574,11 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
             NodeDetailAction.Delete -> removeNode = target
         }
     }
-    val host = client?.sync?.deviceDisplay?.nodes?.get(node?.node_id)
-    val authorized = client == null || client.sync.current != null
+    val host = attached[node?.node_id]
+    val authorized = node != null && model.authorized(node)
     val canConfigure = client == null || host?.online == true && host.capabilities.configureAgents
     val canManageCli = client == null || canConfigure && host?.capabilities?.manageCli == true
-    LaunchedEffect(node?.node_id, node?.created_at, host?.owned, host?.online, host?.capabilities) {
+    LaunchedEffect(client, node?.node_id, node?.created_at, host?.owned, host?.online) {
         if (client != null && host?.selfUpdate != true) updateOpen = false
         if (node?.node_id != selected) selected = ""
         login = null; operation = null; manageAgents = false; agentEditor = null; removeAgent = null; removeNode = null; renameNode = null; stunDialog = false
@@ -590,7 +590,7 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
     }
     val action = operation
     val actionTarget = action?.first?.let(::current)
-    if (action != null && actionTarget != null && ops != null) {
+    if (action != null && actionTarget != null && ops != null && (login == null || canManageCli)) {
         ReportDetailVisibility(true)
         fun closeSession() { operation = null; login = null }
         BackHandler { closeSession() }
@@ -649,7 +649,7 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
                         val transfers = ops?.activeTransfersFor(n).orEmpty()
                         val transferIssues = ops?.transferIssuesFor(n).orEmpty()
                         val details = attached[n.node_id]?.takeIf { it.owned && it.attached && !n.isCloud }
-                        if (!n.isCloud && host?.attached == true) client.slot(HostSlot.NodeDetail)
+                        if (!n.isCloud && host?.attached == true) client?.slot(HostSlot.NodeDetail)
                         nodeDetailSections(n).forEach { section ->
                             when (section) {
                                 NodeDetailSection.DeviceInfo -> {
@@ -705,7 +705,7 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
                                 NodeDetailSection.ThirdPartyTools -> if (client == null || host?.owned == true) DeviceToolsSection(model, n)
                                 NodeDetailSection.Agents -> if (client != null && (n.isCloud || !canConfigure)) {
                                     val section = client.extensions.managedAgentSection(n.node_id, client.sync)
-                                    val agents = attached[n.node_id]?.agents.orEmpty()
+                                    val agents = attached[n.node_id]?.agents.orEmpty().filter { it.enabled }
                                     if (section != null) key(client.sync.account, n.node_id) { section() }
                                     else if (agents.isNotEmpty()) Panel {
                                         Heading(model.t("智能体", "Agents"))
@@ -722,10 +722,8 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
                                     ) {
                                         if (n.canManageExternalAgents()) ManageAgentsAction(model.display.english()) { manageAgents = true }
                                     }
-                                    val managed = n.agent_probes.filter {
-                                        it.managed && n.canManageExternalAgents() && canManageCli
-                                    }
-                                    val detailAgents = n.detailAgents.filter { agent -> managed.none { it.engine == agent.engine } }
+                                    val managed = if (n.canManageExternalAgents() && canManageCli) n.detailCLIs else emptyList()
+                                    val detailAgents = n.detailAgents.filter { agent -> !canManageCli || n.agent_probes.none { it.managed && it.engine == agent.engine } }
                                     managed.forEach { probe ->
                                         Surface(shape = LinearTokens.lg, color = linear.navigation) {
                                             ManagedCLIRow(model, n, probe, { openLogin(n, probe.engine) },
@@ -747,7 +745,7 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
                                                 Text(if (noCLI) model.t("未检测到智能体", "No agents detected") else model.t("暂无智能体", "No agents"),
                                                     style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
                                                 if (n.canManageExternalAgents()) Text(
-                                                    model.t("点按 + 查看支持的智能体", "Tap + to see supported agents"),
+                                                    model.t("点按右上角 + 添加智能体", "Tap + at the top right to add an agent"),
                                                     style = MaterialTheme.typography.bodySmall, color = linear.secondary, textAlign = TextAlign.Center
                                                 )
                                             }
@@ -879,16 +877,16 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
                 )
             }
             if (n.isCloud) return@let
-            if (authorized && canConfigure) agentEditor?.let { a -> NodeAgentEditor(model, n, a) { agentEditor = null } }
-            if (authorized && updateOpen && (client == null || host?.selfUpdate == true)) ClientUpdateSheet(model, n) { updateOpen = false }
-            if (authorized && canManageCli) resetCardsAgent?.let { a ->
+            if (canConfigure) agentEditor?.let { a -> NodeAgentEditor(model, n, a) { agentEditor = null } }
+            if (updateOpen && (client == null || host?.selfUpdate == true)) ClientUpdateSheet(model, n) { updateOpen = false }
+            if (canManageCli) resetCardsAgent?.let { a ->
                 val currentAgent = n.agents.firstOrNull { it.id == a.id && it.auth_status == a.auth_status }
                 if (currentAgent == null || !n.canViewCards(currentAgent)) {
                     LaunchedEffect(a) { resetCardsAgent = null }
                 } else CodexResetCardsSheet(model, n, currentAgent) { resetCardsAgent = null }
             }
-            if (authorized && canConfigure) removeAgent?.let { a ->
-                Confirm(model, model.t("删除智能体？", "Delete agent?"), a.name, { removeAgent = null }, { model.removeAgent(n, a) })
+            if (canConfigure) removeAgent?.let { a ->
+                Confirm(model, model.t("删除智能体？", "Delete agent?"), a.name, { removeAgent = null }, { if (model.authorized(n)) model.removeAgent(n, a) })
             }
         }
     }, detailTitle = node?.let(model::nodeDisplayName).orEmpty(), page = Page.Nodes, actions = {
@@ -921,16 +919,18 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
                     "将移除智能体；本机文件不受影响。设备下次登录时可重新注册。",
                     "Agents will be removed. Local files are unaffected. The device can register again at its next sign-in."
                 ),
-                { removeNode = null }, { model.deleteNode(pending.node_id) }
+                { removeNode = null }, { if (model.authorized(pending)) model.deleteNode(pending.node_id) }
             )
         } else LaunchedEffect(pending) { removeNode = null }
     }
 }
 
+internal fun AppModel.authorized(node: Node) = hosts == null || hosts?.sync?.current?.nodes?.get(node.node_id)?.owned == true
+
 @Composable
 private fun RenameNodeDialog(model: AppModel, node: Node, close: () -> Unit) {
     var alias by rememberSaveable(node.node_id) { mutableStateOf(node.alias) }
-    val valid = validNodeAlias(alias)
+    val valid = model.authorized(node) && validNodeAlias(alias)
     FormDialog(
         model, model.t("修改设备名称", "Rename device"), close, valid = valid,
         save = { model.renameNode(node, alias) }

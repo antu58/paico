@@ -301,7 +301,7 @@ class NodeScreenUiTest {
             compose.onNodeWithTag("node-row-demo-no-cli").performScrollTo().performClick()
             compose.onNodeWithTag("device-agents-empty").performScrollTo().assertIsDisplayed()
             compose.onNodeWithText(if (en) "No agents detected" else "未检测到智能体").assertIsDisplayed()
-            compose.onNodeWithText(if (en) "Tap + to see supported agents" else "点按 + 查看支持的智能体").assertIsDisplayed()
+            compose.onNodeWithText(if (en) "Tap + at the top right to add an agent" else "点按右上角 + 添加智能体").assertIsDisplayed()
             captureUxScreenshot("desktop-no-cli-${lang.name}-${theme.name}")
             compose.onNodeWithTag("manage-agents").performScrollTo().performClick()
             for ((engine, title) in externalAgents) {

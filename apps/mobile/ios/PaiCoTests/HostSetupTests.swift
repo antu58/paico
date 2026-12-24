@@ -469,6 +469,17 @@ extension HostSetupTests {
                 app.workspace = try await HostExample.install(page, on: hosts)
                 XCTAssertEqual(hosts.guideStep, .create)
                 XCTAssertTrue(sheet === root.presentedViewController)
+                for step in 1...10 {
+                    let id = try XCTUnwrap(devices[0]["node_id"] as? String)
+                    XCTAssertTrue(hosts.receive(try HostExample.event("node.updated", id: id), from: HostExample.account))
+                    XCTAssertNil(hosts.current?.nodes[id])
+                    devices[0]["host_revision"] = "download-\(step)"
+                    page["nodes"] = devices
+                    app.workspace = try await HostExample.install(page, on: hosts)
+                    await Task.yield()
+                    XCTAssertEqual(hosts.guideStep, .create)
+                    XCTAssertTrue(sheet === root.presentedViewController)
+                }
                 XCTAssertTrue(hosts.receive(try HostExample.event("bot.created"), from: HostExample.account))
                 page = HostExample.page()
                 page["show_onboarding_guide"] = false

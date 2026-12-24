@@ -15,7 +15,7 @@ internal class HostClient(val sync: HostSync, val endpoint: Endpoint, val extens
     // Bound to this login. An adapter must persist only the requested field and verify the revision.
     var writeDefault: (suspend (HostNode, Boolean, ModelSelection) -> Unit)? = { host, worker, value ->
         require(sync.current?.nodes?.get(host.id) == host && host.owned && host.attached && host.online &&
-            !failed && !refreshing && host.deviceType in setOf("desktop", "server") && value.engine != null &&
+            !failed && host.deviceType in setOf("desktop", "server") && value.engine != null &&
             (if (worker) host.capabilities.configureAgents else host.capabilities.configureChat) &&
             host.modelCatalog?.forUse(worker)?.any { it.accepts(value) } == true)
         val field = if (worker) "default_worker_model" else "default_chat_model"
@@ -84,7 +84,7 @@ internal class HostClient(val sync: HostSync, val endpoint: Endpoint, val extens
     var refreshing by mutableStateOf(false)
         private set
     suspend fun load(identity: Account, old: Workspace?, nodes: Boolean, profile: Boolean,
-                     forcedDomains: Set<String>, sessions: Set<String>, register: suspend () -> Unit): Workspace {
+                     forcedDomains: Set<String>, sessions: Set<String>, register: suspend () -> Unit, canCommit: () -> Boolean = { true }): Workspace {
         require(identity.user_id == sync.account.userId)
         if (sync.baseline?.cursor != old?.cursor) sync.resync()
         refreshing = true
@@ -112,6 +112,10 @@ internal class HostClient(val sync: HostSync, val endpoint: Endpoint, val extens
                         continue
                     }
                     throw e
+                }
+                if (!canCommit()) {
+                    sync.discard(ticket)
+                    throw StaleHostRead()
                 }
                 val base = if (delta) requireNotNull(old).copy(account = identity)
                     else Workspace(account = identity, sessions = old?.sessions.orEmpty(), tasks = old?.tasks.orEmpty())
@@ -170,7 +174,7 @@ internal class HostClient(val sync: HostSync, val endpoint: Endpoint, val extens
 
     suspend fun saveModel(host: HostNode, pai: HostPai, value: ModelSelection?) {
         val snapshot = sync.current
-        if (snapshot?.nodes?.get(host.id) != host || snapshot.bots[pai.id] != pai || refreshing || failed)
+        if (snapshot?.nodes?.get(host.id) != host || snapshot.bots[pai.id] != pai || failed)
             throw ApiFailure(409)
         require(host.online && canEditModel(host, pai))
         require(host.deviceType != "cloud" || value?.engine == null)
@@ -185,9 +189,9 @@ internal class HostClient(val sync: HostSync, val endpoint: Endpoint, val extens
     }
 
     suspend fun saveChat(snapshot: HostSnapshot, botId: String, choice: HostChat?) {
-        require(sync.current === snapshot)
         val pai = snapshot.bots.getValue(botId)
         val host = snapshot.nodes.getValue(pai.hostId)
+        require(sync.current?.bots?.get(botId) === pai && sync.current?.nodes?.get(host.id) === host)
         require(pai.availability != PaiAvailability.moving && host.chatChoices.isNotEmpty())
         val chat = choice?.let {
             require(it.validIn(host))

@@ -363,6 +363,9 @@ struct Node: Codable, Identifiable, Equatable {
     var visible: Bool { !isBrowser || online }
     var registeredAgents: [NodeAgent] { (agents ?? []).filter { AgentProbe.supportedEngines.contains($0.engine) } }
     var managedCLIs: [AgentProbe] { canManageExternalAgents ? (agent_probes ?? []).filter { $0.managed == true } : [] }
+    var detailCLIs: [AgentProbe] {
+        managedCLIs.filter { $0.running || ($0.found && externalAgent($0.engine)?.enabled != false) }
+    }
     var visibleAgents: [NodeAgent] { registeredAgents.filter(\.enabled) }
     var defaultWorkerCandidates: [NodeAgent] { visibleAgents }
     var readyWorkerEngine: String? {

@@ -142,6 +142,7 @@ data class Node(val node_id: String, val name: String, val online: Boolean, val 
     val canTerminal get() = !isTemporary && owned == true && online && supports_terminal
     val canDesktop get() = !isTemporary && owned == true && online && supports_remote_desktop
     val externalRegistrations get() = agents.filter { agent -> externalAgents.any { it.first == agent.engine } }
+    val detailCLIs get() = agent_probes.filter { it.managed && (it.running || it.found && externalAgent(it.engine)?.enabled != false) }
     val detailAgents get() = externalRegistrations.filter { it.enabled }
     val defaultWorkerCandidates get() = detailAgents
     val readyWorkerEngine get(): String? {
@@ -911,7 +912,7 @@ class Repository(
     private var registered = false
     suspend fun load(previous: Workspace? = null, refreshNodes: Boolean = false,
                      sessionIds: Set<String> = emptySet(), refreshIdentity: Boolean = true,
-                     forcedDomains: Set<String> = emptySet(), refreshProfile: Boolean = false): Workspace {
+                     forcedDomains: Set<String> = emptySet(), refreshProfile: Boolean = false, canCommit: () -> Boolean = { true }): Workspace {
         val identity = if (!refreshIdentity && previous?.account != null) previous.account
             else identity()
         suspend fun register() {
@@ -921,7 +922,7 @@ class Repository(
         }
         val old = previous?.takeIf { it.account?.user_id == identity.user_id && it.account.subject == identity.subject }
         hostClient?.let { factory ->
-            return factory(identity).load(identity, old, refreshNodes, refreshProfile, forcedDomains, sessionIds, ::register)
+            return factory(identity).load(identity, old, refreshNodes, refreshProfile, forcedDomains, sessionIds, ::register, canCommit)
         }
         register()
         if (!old?.cursor.isNullOrBlank()) {

@@ -41,7 +41,7 @@ internal fun Modifier.paiStatus(model: AppModel, member: Bot): Modifier {
     if (pai.hostId != member.host_node_id) return this
     val status = when {
         sync.isOffline(member) -> model.t("离线", "Offline")
-        sync.current == null -> model.t("确认中…", "Checking…")
+        sync.current == null -> model.t("暂不可用", "Unavailable")
         !pai.online -> model.t("暂不可用", "Unavailable")
         else -> model.t("在线", "Online")
     }
@@ -70,14 +70,14 @@ internal fun HostInfo(model: AppModel, client: HostClient, botId: String) {
     }
     val choices = host.chatChoices
     if (choices.isEmpty()) return
-    var editing by remember(client, pai.id, pai.epoch, host.revision) { mutableStateOf(false) }
+    var editing by remember(client, pai.id, pai.epoch, host.id) { mutableStateOf(false) }
     val effective = pai.effectiveChat
     val active = choices.find { it.engine == effective?.engine }
     val value = pai.effectiveChatModel?.summary(model.display.english()) ?:
         if (active == null || effective == null) model.t("重新选择", "Choose again")
         else effective.summary(host, model.display.english())
     LinearTextButton({ editing = true }, Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("host-chat"),
-        enabled = client.sync.current != null) {
+        enabled = client.sync.current?.bots?.get(pai.id) == pai) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(model.t("对话模型", "Chat model"), color = linear.ink)
             Text(value, color = linear.secondary, style = MaterialTheme.typography.bodySmall)
@@ -86,6 +86,7 @@ internal fun HostInfo(model: AppModel, client: HostClient, botId: String) {
     }
     ProfileDivider()
     if (editing) {
+        val version = remember { host.revision }
         var draft by remember { mutableStateOf(pai.chat) }
         val chosen = draft
         val models = host.probes.singleOrNull { it.engine == chosen?.engine }?.models.orEmpty()
@@ -113,7 +114,7 @@ internal fun HostInfo(model: AppModel, client: HostClient, botId: String) {
                 LinearPrimaryButton({
                     editing = false
                     model.saveHostChat(snapshot, botId, chosen)
-                }, enabled = client.sync.current != null && valid && chosen != pai.chat) { Text(model.t("保存", "Save")) }
+                }, enabled = client.sync.current?.bots?.get(pai.id) == pai && version == host.revision && valid && chosen != pai.chat) { Text(model.t("保存", "Save")) }
             }, dismissButton = {
                 LinearTextButton({ editing = false }) { Text(model.t("取消", "Cancel")) }
             })

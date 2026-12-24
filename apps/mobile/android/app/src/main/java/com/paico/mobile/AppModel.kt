@@ -1504,7 +1504,8 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             sessionIds = sessionIds + ended.keys
             val baseTools = workspace.nodes.filter { it.showsDeviceTools }.associate { it.node_id to it.tools }
             val next = repo.load(workspace.copy(sessions = book.sessions), refreshNodes, sessionIds, refreshIdentity = !background || refreshIdentity,
-                forcedDomains = forcedDomains, refreshProfile = refreshProfile)
+                forcedDomains = forcedDomains, refreshProfile = refreshProfile,
+                canCommit = { repository === repo && (!background || revision == actionRevision && (!busy || liveChatInFlight)) })
             if (repository !== repo) return@withLock
             if (background && (revision != actionRevision || (busy && !liveChatInFlight))) {
                 pendingNodes = pendingNodes || refreshNodes

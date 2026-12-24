@@ -1,5 +1,6 @@
 package com.paico.mobile
 
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -9,7 +10,7 @@ import com.google.gson.JsonObject
 
 internal data class HostAccount(val service: String, val userId: String, val authEpoch: Long)
 
-internal class HostRequest(val account: HostAccount, val generation: Long, val cursor: String?, val force: Boolean) {
+internal class HostRequest(val account: HostAccount, val generation: Long, val cursor: String?, val force: Boolean, val change: Long) {
     val path get() = if (cursor == null) "/api/v1/workspace?message_limit=30"
         else "/api/v1/workspace/delta?since=${enc(cursor)}" +
             (if (force) "&domains=onboarding,nodes,bots" else "") + "&message_limit=30"
@@ -33,10 +34,16 @@ internal class HostSync(val account: HostAccount, private val now: () -> Long = 
     private var connection = 0L
     private var invalidations by mutableStateOf(emptyMap<String, Long>())
     private var confirmed by mutableStateOf(false)
-    private var refreshingNodes by mutableStateOf(false)
+    private var change = 0L
+    private var pending by mutableStateOf(emptyMap<String, Long>())
+    private var leases by mutableStateOf(emptyMap<String, Long>())
     // Keep the last confirmed device display, never its command or memory lease.
-    val deviceDisplay get() = baseline.takeIf { confirmed }
-    val current get() = deviceDisplay.takeUnless { refreshingNodes }
+    val current by derivedStateOf {
+        val page = baseline?.takeIf { confirmed } ?: return@derivedStateOf null
+        if (pending.isEmpty()) page else page.copy(
+            nodes = page.nodes.filterKeys { "n:$it" !in pending },
+            bots = page.bots.filterValues { "b:${it.id}" !in pending && "n:${it.hostId}" !in pending })
+    }
 
     // Presentation only. An unconfirmed refresh cannot change colour or grant access.
     private var offlineHosts by mutableStateOf(emptyMap<String, String>())
@@ -96,7 +103,8 @@ internal class HostSync(val account: HostAccount, private val now: () -> Long = 
     }
 
     private fun invalidate() {
-        generation++
+        generation = ++change
+        leases = emptyMap()
         confirmed = false
     }
 
@@ -106,6 +114,7 @@ internal class HostSync(val account: HostAccount, private val now: () -> Long = 
         offlineHosts = emptyMap()
         forceFull = true
         invalidations = emptyMap()
+        pending = emptyMap()
     }
 
     fun close() {
@@ -136,20 +145,29 @@ internal class HostSync(val account: HostAccount, private val now: () -> Long = 
                 if (current?.bots?.containsKey(id) == true)
                     invalidations = invalidations + (id to ((invalidations[id] ?: 0L) + 1L))
             }
-            "bot.created", "bot.updated", "bot.deleted", "profile.updated" -> invalidate()
-            "node.registered", "node.updated", "node.agent.updated" -> {
-                generation++
-                refreshingNodes = true
-            }
-            "node.deleted" -> {
-                if (baseline?.nodes?.containsKey(event.resourceId) == true) clearProjection()
-                invalidate()
+            "profile.updated" -> invalidate()
+            "bot.created", "bot.updated", "bot.deleted", "node.registered", "node.updated", "node.agent.updated", "node.deleted" -> {
+                val node = event.type.startsWith("node.")
+                val id = if (event.type == "node.agent.updated") event.payload.str("node_id") else event.resourceId
+                if (id.isBlank()) return resync()
+                val version = ++change
+                pending = pending + ((if (node) "n:$id" else "b:$id") to version)
+                val page = baseline ?: return
+                if (node && id in page.nodes) leases = leases + (id to version)
+                val affected = page.bots.filterValues { if (node) it.hostId == id else it.id == id }.keys
+                invalidations = invalidations + affected.associateWith { version }
+                if (event.type.endsWith(".deleted")) {
+                    request = null
+                    baseline = page.copy(nodes = if (node) page.nodes - id else page.nodes, bots = page.bots - affected)
+                    offlineHosts = offlineHosts - affected
+                    if (node && acquisition?.id == id) cancelAcquisition()
+                }
             }
             "canvas.updated", "session.updated", "message.created", "task.updated", "worker.updated", "question.updated",
             "notice.ready", "notice.closed", "notification.created", "notification.updated", "toast",
             "chat.stream.start", "chat.stream.delta", "chat.stream.snapshot", "chat.stream.end",
             "transfer.updated", "transfer.completed", "transfer.failed", "transfer.signal",
-            "attachment.updated", "schedule.updated", "connector.updated", "item.updated", "collaboration.updated", "token_usage.updated", "cloud_storage.updated",
+            "attachment.updated", "schedule.updated", "connector.updated", "skill.updated", "item.updated", "collaboration.updated", "token_usage.updated", "cloud_storage.updated",
             MEMORY_SAVE_EVENT_TYPE -> Unit
             else -> {
                 forceFull = true
@@ -165,8 +183,12 @@ internal class HostSync(val account: HostAccount, private val now: () -> Long = 
 
     fun begin(workspace: Boolean = false, force: Boolean = false): HostRequest? {
         if (retired || (!workspace && (!connected || !foreground)) || request != null) return null
-        return HostRequest(account, generation, baseline?.cursor.takeUnless { forceFull }, force || current == null)
+        return HostRequest(account, generation, baseline?.cursor.takeUnless { forceFull }, force || current == null || pending.isNotEmpty(), change)
             .also { request = it }
+    }
+
+    fun discard(ticket: HostRequest) {
+        if (request === ticket) request = null
     }
 
     /** A null reply is a transport failure. Resync requests one full read, never a retry loop. */
@@ -175,7 +197,7 @@ internal class HostSync(val account: HostAccount, private val now: () -> Long = 
         request = null
         if (ticket.generation != generation || ticket.account != account ||
             ticket.cursor != baseline?.cursor.takeUnless { forceFull }) return HostResult.Stale
-        val snapshot = reply?.let { runCatching { it.hostSnapshot(baseline, ticket.force, ticket.cursor != null) }.getOrNull() }
+        val snapshot = reply?.let { runCatching { it.hostSnapshot(baseline, ticket.force, ticket.cursor != null, confirmed, pending.keys) }.getOrNull() }
         if (snapshot == null) {
             if (denied) clearProjection()
             invalidate()
@@ -187,16 +209,19 @@ internal class HostSync(val account: HostAccount, private val now: () -> Long = 
         if (reply.has("onboarding")) projection++
         val previous = baseline
         baseline = snapshot
-        refreshingNodes = false
+        pending = pending.filterValues { it > ticket.change }
+        leases = leases.filterKeys { it in snapshot.nodes }
         confirmed = foreground && connected
         offlineHosts = if (confirmed) snapshot.bots.filterValues { !it.hostOnline }.mapValues { it.value.hostId }
             else offlineHosts.filterKeys { snapshot.bots[it]?.epoch == previous?.bots?.get(it)?.epoch }
         return HostResult.Applied
     }
 
+    fun lease(id: String) = (leases[id] ?: generation).takeIf { current?.nodes?.containsKey(id) == true }
+
     fun secretLease(node: Node): Long? {
         val host = current?.nodes?.get(node.node_id) ?: return null
-        return generation.takeIf { host.owned && host.online && host.deviceType == node.device_type &&
+        return lease(host.id)?.takeIf { host.owned && host.online && host.deviceType == node.device_type &&
             node.owned == true && node.online && !node.isTemporary }
     }
 

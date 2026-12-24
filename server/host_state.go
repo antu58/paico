@@ -71,6 +71,15 @@ func (h hostFacts) project() hostView {
 	if !trusted || !h.Owned || h.Protocol != protocol.HostProtocol || !validNode.MatchString(h.NodeID) || strings.HasPrefix(h.NodeID, "browser-") {
 		return hostView{}
 	}
+	// Action and failure affect availability. Byte counters only drive the UI.
+	h.Probes = slices.Clone(h.Probes)
+	for i, p := range h.Probes {
+		if p.Progress != nil {
+			progress := *p.Progress
+			progress.Bytes, progress.Total = 0, 0
+			h.Probes[i].Progress = &progress
+		}
+	}
 	v := hostView{Attached: true, Configured: !h.ConfiguredAt.IsZero(), Revision: digest(string(mustJSON(h)))}
 	if h.ManagedModels && h.TrustedCloud {
 		v.Ready = h.Online && h.ConnectionID != "" && h.RuntimeReady && h.ManagedReady

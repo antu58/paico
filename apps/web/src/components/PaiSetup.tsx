@@ -54,7 +54,7 @@ export function CreateHostedPai({lang,close,created,refresh,bots,guide}:{
   const locked=busy || failed==="unknown";
   const target=locked ? chosen : chosen && readyForCreation(chosen) ? chosen : nodes.find(readyForCreation);
   const zh=lang==="zh";
-  const disabled=busy || !validName(name) || !purpose.trim() || !target || !readyForCreation(target) || !live || warning;
+  const disabled=busy || !validName(name) || !purpose.trim() || !target || !readyForCreation(target) || !live?.nodes.includes(target) || warning;
   // A bot.created broadcast can beat this form’s POST. Retire an untouched
   // guide on remote completion, but reconcile a submitted receipt by ID.
   const delivered=useRef(false);

@@ -5,6 +5,8 @@ import { desktop } from "../desktop";
 import { useToast } from "./Toast";
 
 type Attempt = { row: AgentCapability; timer?: number };
+export const addedCLI = (node:Node,row:AgentCapability) =>
+  !!(row.progress && !row.progress.error) || row.found && node.agents.find(a=>a.kind===row.engine)?.enabled!==false;
 const installing = (row: AgentCapability) => row.progress?.action==="install" && !row.progress.error;
 const supported = (row:AgentCapability) => row.managed && row.reason!=="unsupported";
 const absent = (row:AgentCapability) => !row.found && row.status==="not_installed" && !row.reason;
@@ -140,8 +142,8 @@ export function useDesktopInstalls(node: Node, enabled: boolean, offline: boolea
   }
 
   const idle = rows?.filter(row=>!pending.some(p=>p.engine===row.engine));
-  const visible = idle?.filter(row=>row.found || online && installing(row)) || [];
-  const candidates = idle?.filter(row=>absent(row) && (!row.progress || row.progress.error));
+  const visible = idle?.filter(row=>addedCLI(node,row) && (row.found || online)) || [];
+  const candidates = idle?.filter(row=>row.found ? !addedCLI(node,row) : absent(row) && (!row.progress || row.progress.error));
   const unknown = !candidates?.length && idle?.some(row=>!row.found && !absent(row) && !installing(row));
   return {pending,candidates,failed:failed || unknown,waiting,visible:visible.concat(online?pending:[]),install};
 }

@@ -1,5 +1,6 @@
 import { ArrowUpRight, Copy } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import { api } from "../api";
 import type { Terminal } from "@xterm/xterm";
 import type { Lang } from "../preferences";
 import { useCopyText } from "./useCopyText";
@@ -38,9 +39,12 @@ export function loginChallenge(engine: string, buffer: Terminal["buffer"]["activ
   }
 }
 
-export function ManagedLogin({challenge,ended,lang,children}:{
+export function ManagedLogin({engine,challenge,ended,lang,children}:{
+  engine:string;
   challenge?:Challenge; ended:boolean; lang:Lang; children:ReactNode;
 }) {
+  const sync=api.hosts;
+  const live=useSyncExternalStore(sync?.observe ?? (()=>()=>{}),()=>!sync || sync.live);
   const copy=useCopyText(lang,true);
   const [fallback,setFallback]=useState(false);
   const [manual,setManual]=useState(false);
@@ -52,7 +56,7 @@ export function ManagedLogin({challenge,ended,lang,children}:{
   const code=challenge?.code;
   return <div className="device-tool-login">
     {ended ? <p role="status">{t("登录会话已结束，请查看智能体状态。","Sign-in session ended. Check the agent status.")}</p> : <>
-      {challenge && <>
+      {challenge && <div hidden={!live}>
         {code && <>
           <p>{t("复制一次性验证码，在授权页输入后返回。","Copy the one-time code, enter it on the authorization page, then return here.")}</p>
           <div className="device-tool-code"><code>{code}</code>
@@ -62,13 +66,13 @@ export function ManagedLogin({challenge,ended,lang,children}:{
         <a className="primary device-auth-link" target="_blank" rel="noopener noreferrer" href={challenge.url}>
           {t("打开授权页","Open authorization page")}<ArrowUpRight size={15}/>
         </a>
-      </>}
+      </div>}
       <p role="status" className="device-auth-status"><span className="device-auth-spinner"/>
-        {challenge?t("等待授权…","Waiting for authorization…"):t("正在获取登录信息…","Getting sign-in details…")}</p>
-      {fallback && (!code || manual) && <button type="button" className="secondary" onClick={()=>setManual(!manual)}>
+        {!live?t("正在重新连接…","Reconnecting…"):challenge?t("等待授权…","Waiting for authorization…"):t("正在获取登录信息…","Getting sign-in details…")}</p>
+      {live && fallback && engine!=="codex" && (!code || manual) && <button type="button" className="secondary" onClick={()=>setManual(!manual)}>
         {manual?t("收起交互登录","Hide interactive sign-in"):t("继续交互登录","Continue interactive sign-in")}
       </button>}
     </>}
-    <div hidden={!manual || ended}>{children}</div>
+    <div hidden={!live || engine==="codex" || !manual || ended}>{children}</div>
   </div>;
 }

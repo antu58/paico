@@ -1,3 +1,5 @@
+import { shareRows, sameSnapshot } from "./workspaceSync";
+import type { Node } from "./models";
 import { desktop } from "../desktop";
 import { decodeHosts, hostDomains, type HostSnapshot } from "./hostSnapshot";
 import type { WorkspaceEvent } from "./notifications";
@@ -5,8 +7,8 @@ import type { WorkspaceEvent } from "./notifications";
 const ordinary = new Set(["session.updated","message.created","task.updated","worker.updated","question.updated",
   "notice.ready","notice.closed","notification.created","notification.updated","toast","memory.save.status",
   "chat.stream.start","chat.stream.delta","chat.stream.snapshot","chat.stream.end",
-  "transfer.completed","transfer.failed","transfer.updated","schedule.updated","attachment.updated",
-  "connector.updated","item.updated","collaboration.updated","token_usage.updated","cloud_storage.updated"]);
+  "transfer.signal","transfer.completed","transfer.failed","transfer.updated","schedule.updated","attachment.updated",
+  "connector.updated","skill.updated","item.updated","collaboration.updated","token_usage.updated","cloud_storage.updated"]);
 const hostEvents = new Set(["node.registered","node.updated","node.deleted","node.agent.updated",
   "bot.created","bot.updated","bot.deleted","profile.updated"]);
 
@@ -20,13 +22,23 @@ let nextRead = 0, nextSession = 0;
 // A generation fence is necessary even when the new opaque cursor is identical.
 export class HostSync {
   readonly session = ++nextSession;
+  constructor(readonly device?: (id:string)=>Node|undefined) {}
+  projection = 0;
+  private reconnecting = false;
+  private leases = new Map<string,number>();
+  private epoch = 0;
+  lease(id:string) {
+    return this.confirmed?.nodes.some(n=>n.node_id===id) ? this.leases.get(id) ?? this.epoch : undefined;
+  }
   private current?: HostSnapshot;
   private presence = new Map<string,PaiPresence>();
   private sequence = 0;
   private connected = false;
   private suspended = false;
   private dirty = true;
-  private refreshingNodes = false;
+  private changes = new Map<string,number>();
+  private change = 0;
+  private grant?: HostSnapshot;
   private full = false;
   private reads = new Map<string,{controller: AbortController; generation: number}>();
 
@@ -39,10 +51,17 @@ export class HostSync {
   // Display only. Never derive command or memory permissions from this getter.
   get snapshot() { return this.current; }
   get requiresFull() { return this.full; }
-  // Node events do not undo the last confirmed display. Commands and memory
-  // still require a fresh grant, even when the cursor or revision repeats.
-  get deviceDisplay() { return this.connected && !this.dirty ? this.current : undefined; }
-  get confirmed() { return this.refreshingNodes ? undefined : this.deviceDisplay; }
+  get deviceDisplay() { return this.reconnecting || this.connected && !this.dirty ? this.current : undefined; }
+  get live() { return this.connected && !this.dirty; }
+  // A grant is a view, not a second editable snapshot. Never expose a blocked
+  // device or a Pai whose host is being revalidated to command handlers.
+  get confirmed() {
+    const state = this.live ? this.current : undefined;
+    if (!state || !this.changes.size) return state;
+    return this.grant ??= {...state,
+      nodes:state.nodes.filter(n=>!this.changes.has("n:"+n.node_id)),
+      bots:state.bots.filter(b=>!this.changes.has("b:"+b.id) && !this.changes.has("n:"+b.host_node_id))};
+  }
 
   // Display only. A snapshot can arrive before the notification stream is ready.
   paiPresence(id:string, host:string) {
@@ -58,23 +77,28 @@ export class HostSync {
     }
   }
 
-  invalidate(full = false, nodesOnly = false) {
+  invalidate(full = false) {
     this.sequence++;
-    this.refreshingNodes = nodesOnly;
-    if (!nodesOnly) this.dirty = true;
+    this.epoch=++this.change;
+    this.leases.clear();
+    this.grant = undefined;
+    this.dirty = true;
     this.full ||= full;
     this.retire();
     this.listeners.forEach(notify => notify());
   }
 
-  connection(ready: boolean) {
+  connection(ready: boolean, interrupted=false) {
+    this.reconnecting = interrupted || ready && this.reconnecting;
     this.connected = ready && !this.suspended;
     this.invalidate();
   }
 
   revoke() {
     this.current = undefined;
+    this.reconnecting = false;
     this.presence.clear();
+    this.changes.clear();
     this.invalidate(true);
   }
 
@@ -112,33 +136,65 @@ export class HostSync {
     else signal.addEventListener("abort",close,{once:true});
   }
 
-  event({type,resource_id}: Pick<WorkspaceEvent,"type" | "resource_id">) {
+  event({type,resource_id,payload}: Pick<WorkspaceEvent,"type" | "resource_id"> & Partial<Pick<WorkspaceEvent,"payload">>) {
     if (type === "bot.memory.changed") {
       this.retire(resource_id);
-      if(this.current)this.current={...this.current};
+      this.grant = undefined;
       this.listeners.forEach(notify => notify());
     }
-    else if (type==="node.deleted" && this.current?.nodes.some(n=>n.node_id===resource_id)) {
-      this.revoke();
+    else if (hostEvents.has(type)) {
+      if (type==="profile.updated") return this.invalidate();
+      const node = type.startsWith("node.");
+      const id = type==="node.agent.updated" ? payload?.node_id : resource_id;
+      if (typeof id !== "string" || !id) return this.invalidate(true);
+      const key=(node?"n:":"b:")+id;
+      const repeated=this.changes.has(key);
+      this.changes.set(key,++this.change);
+      if(node)this.leases.set(id,this.change);
+      if (repeated && !type.endsWith(".deleted")) return;
+      this.grant = undefined;
+      if (type==="bot.created" && !this.current?.onboarding.first_bot_id) this.full=true;
+      const state=this.current;
+      if (!state) return;
+      const affected=state.bots.filter(b=>node ? b.host_node_id===id : b.id===id);
+      for (const bot of affected) this.retire(bot.id);
+      if (type.endsWith(".deleted")) {
+        this.sequence++;
+        for (const bot of affected) this.presence.delete(bot.id);
+        this.current={...state,nodes:node ? state.nodes.filter(n=>n.node_id!==id) : state.nodes,
+          bots:state.bots.filter(b=>!affected.includes(b))};
+      }
+      this.listeners.forEach(notify => notify());
     }
-    else if (hostEvents.has(type)) this.invalidate(type==="bot.created" && !this.current?.onboarding.first_bot_id,
-      type==="node.updated" || type==="node.agent.updated" || type==="node.registered");
     else if (!ordinary.has(type)) this.invalidate(true);
   }
 
-  begin(domains: string[] = []) {
+  begin(domains: string[] = [], receipt?:string) {
     const before = this.current;
     const sequence = ++this.sequence;
-    const force = this.dirty || this.refreshingNodes || domains.some(d => hostDomains.includes(d));
+    const change = this.change;
+    const force = this.dirty || this.changes.size>0 || domains.some(d => hostDomains.includes(d));
     const current = () => sequence === this.sequence && before?.cursor === this.current?.cursor;
     return {
       domains: force ? [...new Set([...domains,...hostDomains])] : domains,
       decode: (raw: unknown, delta: boolean) => decodeHosts(raw,before,delta,force),
-      publish: (result: HostSnapshot) => {
-        if (!current()) throw new DOMException("Stale host response","AbortError");
+      publish: (result: HostSnapshot, commit?:()=>void) => {
+        if (!current() || receipt && (this.changes.get("b:"+receipt)??0)>change) throw new DOMException("Stale host response","AbortError");
+        if(result.onboarding!==before?.onboarding)this.projection++;
+        if (before) {
+          const nodes=shareRows(before.nodes,result.nodes,n=>n.node_id);
+          const bots=shareRows(before.bots,result.bots,b=>b.id);
+          const onboarding=sameSnapshot(before.onboarding,result.onboarding) ? before.onboarding : result.onboarding;
+          result=result.cursor===before.cursor && nodes===before.nodes && bots===before.bots && onboarding===before.onboarding ? before :
+            {...result,nodes,bots,onboarding};
+        }
+        commit?.();
         this.sequence++;
         this.current = result;
-        this.dirty = this.refreshingNodes = this.full = false;
+        this.grant = undefined;
+        for (const [id,version] of this.changes) if(version<=change)this.changes.delete(id);
+        this.dirty = this.full = this.reconnecting = false;
+        for (const id of this.leases.keys()) if(!result.nodes.some(n=>n.node_id===id))this.leases.delete(id);
         for (const id of this.reads.keys()) {
           const a = before && readable(before,id), b = readable(result,id);
           if (!a || !b || a.epoch !== b.epoch || a.node !== b.node || a.revision !== b.revision) this.retire(id);

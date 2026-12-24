@@ -8,6 +8,8 @@ import SwiftUI
     }
 }
 
+extension RequiredField: Equatable where Value: Equatable {}
+
 enum HostSlot: String {
     case acquire = "host.acquire"
     case nodeDetail = "node.detail"
@@ -15,9 +17,9 @@ enum HostSlot: String {
     case accountExtensions = "account.extensions"
 }
 
-struct HostOnboarding: Decodable {
+struct HostOnboarding: Decodable, Equatable {
     enum Stage: String, Decodable { case host_required, first_pai_required, complete }
-    struct Grants: Decodable {
+    struct Grants: Decodable, Equatable {
         let host_acquisition, node_detail, account_extensions, nodeListBanner: Bool?
         enum CodingKeys: String, CodingKey {
             case host_acquisition, node_detail, account_extensions
@@ -52,13 +54,13 @@ struct HostOnboarding: Decodable {
     let extensions: Grants?
 }
 
-struct EffectiveModel: Decodable {
+struct EffectiveModel: Decodable, Equatable {
     let provider, model: String
     let reasoning_effort, speed, inherited_from: String?
     let inherited: Bool
 }
 
-struct HostDevice: Decodable {
+struct HostDevice: Decodable, Equatable {
     let effective_chat_model, effective_worker_model: EffectiveModel?
     let is_cloud_pc, ready_for_bots, has_configured_agent: Bool?
 
@@ -74,11 +76,11 @@ struct HostDevice: Decodable {
             (ready_for_bots ?? (cloud ? host_ready : !readyChatProbes.isEmpty))
     }
 
-    struct Capabilities: Decodable {
+    struct Capabilities: Decodable, Equatable {
         let chat, memory_read, worker, move: Bool?
         fileprivate(set) var manage_cli, probe_agents, configure_agents, configure_chat, working_folders: Bool?
     }
-    struct Agent: Decodable {
+    struct Agent: Decodable, Equatable {
         let id, engine, name, auth_status: String
         let enabled, ready: Bool
         fileprivate(set) var model, thinking: String?
@@ -111,7 +113,7 @@ struct HostDevice: Decodable {
     }
 }
 
-struct HostPai: Decodable {
+struct HostPai: Decodable, Equatable {
     let memorySummary: PaiMemorySummary?
     let effective_chat_model: EffectiveModel?
     let setup_status, setup_error: String?
@@ -124,7 +126,7 @@ struct HostPai: Decodable {
             self == .ready || self == .agent_unavailable || self == .model_unavailable
         }
     }
-    struct Chat: Decodable {
+    struct Chat: Decodable, Equatable {
         enum Source: String, Decodable { case bot, host_default }
         let engine: String
         fileprivate(set) var model, thinking: String?
@@ -172,10 +174,20 @@ private extension KeyedDecodingContainer {
     }
 }
 
-struct HostSnapshot {
+struct HostSnapshot: Equatable {
     let onboarding: HostOnboarding
-    let nodes: [String: HostDevice]
-    let bots: [String: HostPai]
+    fileprivate(set) var nodes: [String: HostDevice]
+    fileprivate(set) var bots: [String: HostPai]
+
+    fileprivate mutating func exclude(_ key: String) {
+        let id = String(key.dropFirst(2))
+        if key.hasPrefix("n:") {
+            nodes.removeValue(forKey: id)
+            bots = bots.filter { $0.value.host_node_id != id }
+        } else {
+            bots.removeValue(forKey: id)
+        }
+    }
 
     static func validNodeID(_ id: String) -> Bool {
         !id.hasPrefix("browser-") && (1...64).contains(id.utf8.count) &&
@@ -215,6 +227,8 @@ struct HostSnapshot {
                     return agent
                 }
             }
+            // Download counters live only in the workspace device row.
+            for i in (node.agent_probes ?? []).indices { node.agent_probes?[i].progress = nil }
             let agents = node.agents ?? []
             let probes = node.agent_probes ?? []
             guard agents.allSatisfy({ Self.validID($0.id) && !$0.engine.isEmpty }),
@@ -390,9 +404,14 @@ struct HostPage: Decodable {
         return current?.bots[scope.botID]?.memorySummary
     }
     var checking = false
-    private var refreshingNodes = false
-    var deviceDisplay: HostSnapshot? { connection != nil && !forceDomains ? baseline : nil }
-    var current: HostSnapshot? { refreshingNodes ? nil : deviceDisplay }
+    private var pendingTargets: [String: UUID] = [:]
+    private var nodeGeneration: [String: UUID] = [:]
+    func lease(_ id: String) -> UUID { nodeGeneration[id] ?? generation }
+    var current: HostSnapshot? {
+        guard connection != nil, !forceDomains, var page = baseline else { return nil }
+        for key in pendingTargets.keys { page.exclude(key) }
+        return page
+    }
 
     private func clearProjection() {
         submission = nil
@@ -495,6 +514,8 @@ struct HostPage: Decodable {
         generation = UUID()
         forceDomains = true
         memoryGeneration.removeAll()
+        nodeGeneration.removeAll()
+        pendingTargets.removeAll()
     }
 
     // Return true to coalesce a three-domain refresh in the existing sync loop.
@@ -518,21 +539,30 @@ struct HostPage: Decodable {
             case "bot.memory.changed":
                 if baseline?.bots[event.resource_id] != nil { memoryGeneration[event.resource_id] = UUID() }
                 return false
-            case "bot.created":
-                cursor = nil
-            case "node.deleted":
-                if baseline?.nodes[event.resource_id] != nil { clearProjection() }
-                else if event.resource_id == acquisition?.target { cancelAcquisition() }
-            case "node.registered", "node.updated", "node.agent.updated":
-                generation = UUID()
-                refreshingNodes = true
+            case "node.registered", "node.updated", "node.agent.updated", "node.deleted", "bot.created", "bot.updated", "bot.deleted":
+                let node = event.type.hasPrefix("node.")
+                let id = event.type == "node.agent.updated" ? event.payload.node_id ?? "" : event.resource_id
+                guard !id.isEmpty else { requireFull(); return true }
+                let key = (node ? "n:" : "b:") + id
+                let version = UUID()
+                pendingTargets[key] = version
+                if node { nodeGeneration[id] = version }
+                else { memoryGeneration[id] = version }
+                if event.type == "bot.created" { cursor = nil }
+                if event.type.hasSuffix(".deleted") {
+                    generation = UUID()
+                    baseline?.exclude(key)
+                    paiPresence = paiPresence.filter { baseline?.bots[$0.key] != nil }
+                    if node && id == acquisition?.target { cancelAcquisition() }
+                }
                 return true
-            case "bot.updated", "bot.deleted", "profile.updated":
+            case "profile.updated":
                 break
-            case "canvas.updated", "session.updated", "message.created", "task.updated", "worker.updated", "question.updated",
+            case "transfer.updated", "transfer.failed", "transfer.completed", "transfer.signal", "schedule.updated", "attachment.updated",
+                 "canvas.updated", "session.updated", "message.created", "task.updated", "worker.updated", "question.updated",
                  "notice.ready", "notice.closed", "notification.created", "notification.updated", "toast",
                  "memory.save.status", "chat.stream.start", "chat.stream.delta", "chat.stream.snapshot",
-                 "chat.stream.end", "connector.updated", "item.updated", "collaboration.updated", "token_usage.updated", "cloud_storage.updated":
+                 "chat.stream.end", "connector.updated", "skill.updated", "item.updated", "collaboration.updated", "token_usage.updated", "cloud_storage.updated":
                 return false
             default:
                 cursor = nil
@@ -560,7 +590,8 @@ struct HostPage: Decodable {
             pending = false
             let ticket = generation
             let since = cursor
-            let force = forceDomains || refreshingNodes || forceNodes
+            let targets = pendingTargets
+            let force = forceDomains || !targets.isEmpty || forceNodes
             readingProjection = force || since == nil
             let path: String
             if let since {
@@ -596,14 +627,16 @@ struct HostPage: Decodable {
                     try validate(data, page, since == nil)
                     // A disconnected read may replace baseline but cannot confirm presence.
                     if connection != nil {
-                        paiPresence = next.bots.mapValues(PaiPresence.init)
+                        let presence = next.bots.mapValues(PaiPresence.init)
+                        if paiPresence != presence { paiPresence = presence }
                     } else {
                         paiPresence = paiPresence.filter { id, status in
                             let pai = next.bots[id]
                             return pai?.host_node_id == status.node && pai?.host_epoch == status.epoch
                         }
                     }
-                    baseline = next
+                    if baseline != next { baseline = next }
+                    nodeGeneration = nodeGeneration.filter { next.nodes[$0.key] != nil }
                     projection = UUID()
                     updateEntries(next.onboarding)
                     memoryGeneration = memoryGeneration.filter { next.bots[$0.key] != nil }
@@ -613,10 +646,12 @@ struct HostPage: Decodable {
                     try validate(data, page, false)
                 }
                 cursor = page.cursor
-                refreshingNodes = false
+                for (key, version) in targets where pendingTargets[key] == version { pendingTargets.removeValue(forKey: key) }
                 forceDomains = false
                 reconcileGuide(page.showGuide)
                 readFailed = false
+            } catch is CancellationError {
+                throw CancellationError()
             } catch {
                 cursor = nil
                 invalidate()
@@ -634,7 +669,7 @@ struct HostPage: Decodable {
               entryID.map({ HostSnapshot.validID($0) || $0.wholeMatch(of: /m_[a-f0-9]{6,16}/) != nil }) ?? true else { return nil }
         return MemoryScope(account: account, botID: botID, nodeID: pai.host_node_id, revision: revision,
                            epoch: pai.host_epoch, connection: connection,
-                           generation: generation, invalidation: memoryGeneration[botID], entryID: entryID)
+                           generation: lease(node.node_id), invalidation: memoryGeneration[botID], entryID: entryID)
     }
 }
 
@@ -696,6 +731,6 @@ extension HostWorkspace {
               let node = current.nodes[bot.host_node_id], !node.hasModelSettings, bot.chat_model?.selection == nil, !node.chatProbes.isEmpty,
               let revision = node.host_revision, bot.availability.memoryAvailable else { return nil }
         return Configuration(owner: account, bot: id, node: node.node_id, revision: revision,
-                             epoch: bot.host_epoch, generation: generation)
+                             epoch: bot.host_epoch, generation: lease(node.node_id))
     }
 }

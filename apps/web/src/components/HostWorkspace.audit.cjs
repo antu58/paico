@@ -29,7 +29,8 @@ function switchTo(key,guide=false){
     updated_at:new Date().toISOString(),last_message_at:new Date().toISOString(),unread_count:0,messages:[]}];
 }
 function frame(type) {
-  const data=structuredClone(sse.events.find(e=>e.event===type).data);
+  const data=structuredClone(sse.events.find(e=>e.event===(type==="transfer.signal"?"node.updated":type)).data);
+  if(type==="transfer.signal")Object.assign(data,{type,resource_type:"transfer",resource_id:"1".repeat(32),payload:{}});
   data.event_id=String(++seq);
   if(type.startsWith("bot."))data.resource_id=bot;
   return "id: "+seq+"\nevent: "+type+"\ndata: "+JSON.stringify(data)+"\n\n";
@@ -534,11 +535,10 @@ async function audit(origin,electron) {
           for(let i=0;i<5;i++)await afterSync(()=>{emit("node.updated");emit("bot.updated");});
           online=false;
           for(const stream of streams)stream.end();
-          const checking=page.locator(".host-profile").getByText("确认中");
-          await checking.waitFor();
+          await page.waitForTimeout(400);
+          assert.equal(await page.locator(".host-profile").getByText("确认中").count(),0);
           online=true;
-          for(const stream of streams)stream.end();
-          await checking.waitFor({state:"detached"});
+          await afterSync(()=>{for(const stream of streams)stream.end();});
           assert(!await page.evaluate(()=>{window.watch.disconnect();return window.flicker;}));
         }
         pai.name=en?"Ella · Long name for Friday design reviews":"艾拉的设计评审与产品交付工作记录";
@@ -616,6 +616,33 @@ async function audit(origin,electron) {
       for(const dark of [false,true]){
         await page.setViewportSize(dark?{width:980,height:720}:{width:1360,height:920});
         await go(dark);
+        await visible(".app-shell");
+        const input=page.locator(".chat-area textarea").last();
+        await input.fill("state-795");
+        await page.evaluate(()=>{
+          const mounted=[".app-shell",".chat-area",".session-tab-title",".chat-area textarea"].map(s=>document.querySelector(s));
+          if(!mounted.every(Boolean))throw Error("Missing home fixture");
+          const failures=window.home={detached:0,issue:0};
+          window.homeWatch=new MutationObserver(records=>{
+            if(mounted.some(n=>!n?.isConnected))failures.detached++;
+            if(records.some(r=>[...r.addedNodes].some(n=>n instanceof Element && (n.matches(".host-issue") || n.querySelector(".host-issue")))))failures.issue++;
+          });
+          window.homeWatch.observe(document.body,{childList:true,subtree:true});
+        });
+        await afterSync(()=>emit("transfer.signal"));
+        for(let step=0;step<10;step++){
+          install.progress.bytes=step;
+          await afterSync(()=>{
+            for(const stream of streams)stream.write(": heartbeat\\n\\n");
+            for(let i=0;i<12;i++){emit("node.updated");emit("bot.updated");}
+          });
+        }
+        await afterSync(()=>{for(const stream of streams)stream.end();});
+        const home=await page.evaluate(()=>{window.homeWatch.disconnect();return window.home;});
+        assert.deepEqual(home,{detached:0,issue:0});
+        assert.equal(await input.inputValue(),"state-795");
+        console.log({home,transferReadback:true});
+        install.progress.bytes=0;
         await page.locator('.rail button[aria-label="'+(dark?"Devices":"设备")+'"]').click();
         await page.locator(".device-node-card").filter({hasText:"Studio"}).click();
         await visible(".working-folder");
@@ -626,9 +653,11 @@ async function audit(origin,electron) {
         await page.getByRole("button",{name:dark?"Copy code":"复制验证码",exact:true}).waitFor();
         assert.equal(await page.locator("dialog [role=status]").innerText(),dark?"Waiting for authorization…":"等待授权…");
         assert.equal(await page.locator("dialog .remote-terminal").isVisible(),false);
+        assert(!/远程终端|Remote terminal/.test(await page.locator("dialog").innerText()));
         await page.evaluate(()=>{
-          const selectors=[".node-title-row",".node-more",".node-add-agent",".managed-cli",".working-folders",".device-tool",".device-tool button",".device-secrets","dialog"];
+          const selectors=[".node-title-row",".node-more",".node-add-agent",".managed-cli",".working-folders",".device-tool",".device-tool button",".device-secrets","dialog",".device-tool-login"];
           const initial=selectors.flatMap(s=>[...document.querySelectorAll(s)]);
+          window.challenge=document.querySelector("dialog code");
           const metrics=window.events={checking:0,removed:0,added:0,closed:0};
           document.querySelector("dialog").addEventListener("close",()=>metrics.closed++);
           new MutationObserver(records=>{
@@ -650,13 +679,17 @@ async function audit(origin,electron) {
           holdSnapshot=new Promise(done=>{release=done;});
           const started=page.waitForRequest(r=>r.url().includes("/workspace/delta"));
           await afterSync(async()=>{
-            emit("node.updated");await started;
+            for(let i=0;i<12;i++){emit("node.updated");emit("bot.updated");}
+            await started;
             await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))));
-            if(step===1)await shot("toolbox-pending-"+dark);
+            if(step===1)await shot((electron?"electron-":"web-")+"toolbox-pending-"+dark);
             release();holdSnapshot=undefined;
           });
           progress.push(await page.locator(".managed-cli [role=status]").allTextContents());
         }
+        assert(await page.evaluate(()=>window.challenge===document.querySelector("dialog code")));
+        await afterSync(()=>{for(const stream of streams)stream.end();});
+        assert(await page.evaluate(()=>window.challenge===document.querySelector("dialog code")));
         const result=await page.evaluate(()=>({...window.events,stable:window.stable()}));
         console.log({result,progress,sockets});
         assert.deepEqual(result,{checking:0,removed:0,added:0,closed:0,stable:true});
@@ -664,8 +697,13 @@ async function audit(origin,electron) {
         assert.equal(sockets,dark?2:1);
         assert.equal(await page.locator("dialog code").innerText(),"DEMO-12345");
         assert.equal(await page.locator("dialog a").getAttribute("href"),"https://auth.openai.com/codex/device");
-        await page.keyboard.press("Escape");
-        await shot("toolbox-progress-"+dark);
+        await afterSync(()=>{
+          desk.agent_probes[0].status="ready";
+          emit("node.updated");
+        });
+        await page.locator("dialog").waitFor({state:"detached"});
+        desk.agent_probes[0].status="needs_login";
+        await shot((electron?"electron-":"web-")+"toolbox-progress-"+dark);
       }
       return;
     }
@@ -745,9 +783,9 @@ async function audit(origin,electron) {
       await verifyChoice();
       assert.equal(await button("Long-term memory").count(),0);
       await page.evaluate(()=>window.power(false));
-      await page.locator(".host-profile").getByText("Checking").waitFor();
+      await page.locator(".host-profile").getByText("Unavailable",{exact:true}).first().waitFor();
       for(const stream of streams)stream.end();
-      await page.evaluate(()=>window.power(true));
+      await afterSync(()=>page.evaluate(()=>window.power(true)));
       await page.locator(".host-profile").getByText(/确认中|Checking/).waitFor({state:"detached"});await shot("electron-resume");
       assert.equal(reads,0);
       return;
@@ -862,8 +900,8 @@ async function audit(origin,electron) {
     await page.locator(".host-profile").getByText("长期记忆").waitFor();await shot("web-memory");
     emit("bot.memory.changed");
     online=false;for(const stream of streams)stream.end();
-    await page.locator(".host-profile").getByText("确认中").waitFor();await shot("web-disconnect");
-    online=true;for(const stream of streams)stream.end();
+    await page.locator(".host-profile").getByText("暂不可用",{exact:true}).first().waitFor();await shot("web-disconnect");
+    online=true;await afterSync(()=>{for(const stream of streams)stream.end();});
     await page.locator(".host-profile").getByText(/确认中|Checking/).waitFor({state:"detached"});
     state.nodes[0].capabilities.memory_read=false;state.nodes[0].capabilities.configure_chat=false;emit("node.updated");
     await page.locator(".host-choice").waitFor({state:"detached"});
@@ -941,7 +979,7 @@ server.listen(0,"127.0.0.1",async()=>{
   try {
     const origin="http://127.0.0.1:"+server.address().port;
     console.log(origin);
-    for(const electron of toolbox?[false]:[false,true])await audit(origin,electron);
+    for(const electron of [false,true])await audit(origin,electron);
   } catch(e) {console.error(e);process.exitCode=1;}
   finally {server.close();server.closeAllConnections();}
 });

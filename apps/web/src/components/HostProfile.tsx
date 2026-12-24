@@ -45,8 +45,8 @@ export function HostProfile({id,lang}:Props) {
   const node=state?.nodes.find(n=>n.node_id===bot?.host_node_id);
   const zh=lang==="zh";
   const updated=bot && live && api.hosts?.memory(id) ? summary?.(bot)?.updated_at : undefined;
-  const memory=!live ? (zh?"确认中":"Checking") : node?.online===false ? (zh?"设备离线":"Device offline")
-    : updated===null ? (zh?"暂无长期记忆":"No long-term memory yet")
+  const memory=node?.online===false ? (zh?"设备离线":"Device offline")
+    : !live ? (zh?"暂不可用":"Unavailable") : updated===null ? (zh?"暂无长期记忆":"No long-term memory yet")
     : updated && Number.isFinite(Date.parse(updated)) ? new Date(updated).toLocaleString(zh?"zh-CN":"en",{dateStyle:"medium",timeStyle:"short"})
     : zh?"暂不可用":"Unavailable";
   return <div className="host-profile">
@@ -56,15 +56,14 @@ export function HostProfile({id,lang}:Props) {
     </div>}
     {bot && <div className="host-origin"><span>{zh?"长期记忆":"Long-term memory"}</span><span>{memory}</span></div>}
     {bot && node?.owned && (node.model_catalog!==undefined || node.default_chat_model!==undefined || bot.chat_model!==undefined || bot.effective_chat_model && !choices(node).length) ?
-      <HostModels node={node} bot={bot} lang={lang} pending={!live}/> :
-      live &&
+      <HostModels node={node} bot={bot} lang={lang} pending={!live?.bots.includes(bot)}/> :
       bot && node?.online && node.host_revision && node.capabilities.configure_chat &&
-      bot.availability!=="moving" && <HostChoice key={JSON.stringify([id,node.node_id,bot.host_epoch,node.host_revision])}
-      bot={bot} node={node} lang={lang}/>}
+      bot.availability!=="moving" && <HostChoice key={JSON.stringify([id,node.node_id,bot.host_epoch])}
+      bot={bot} node={node} lang={lang} pending={!live?.bots.includes(bot)}/>}
   </div>;
 }
 
-function HostChoice({bot,node,lang}:{bot:Pai;node:HostNode;lang:Lang}) {
+function HostChoice({bot,node,lang,pending}:{bot:Pai;node:HostNode;lang:Lang;pending:boolean}) {
   const zh=lang==="zh";
   const [open,show]=useState(false);
   const [busy,save]=useState(false);
@@ -86,10 +85,11 @@ function HostChoice({bot,node,lang}:{bot:Pai;node:HostNode;lang:Lang}) {
   useEffect(()=>{show(false);request.current?.abort();save(false);},[bot.chat?.engine,bot.chat?.model,bot.chat?.thinking]);
   const title=zh?"对话智能体":"Chat agent";
   const follow=zh?"跟随设备默认":"Use device default";
-  const valid=!draft || validHostChoice(engines,draft);
+  const revision=useRef(node.host_revision);
+  const valid=!pending && revision.current===node.host_revision && (!draft || validHostChoice(engines,draft));
   if(!engines.length)return null;
   return <>
-    <button className="host-choice" onClick={()=>{select(bot.chat);fail(false);show(true);}}>
+    <button className="host-choice" onClick={()=>{revision.current=node.host_revision;select(bot.chat);fail(false);show(true);}}>
       <span>{title}</span>
       <span>{bot.effective_chat_model ? effectiveSummary(bot.effective_chat_model,lang) : effective ? [label(effective.engine),currentModel?.name || effective.model,effort].filter(Boolean).join(" · ") : zh?"重新选择":"Choose again"}</span>
     </button>

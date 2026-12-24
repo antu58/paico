@@ -410,12 +410,16 @@ extension AppState {
                         let checkedTurns = self.liveChatStreams.activeTurns
                         sessionIDs.formUnion(ended.keys)
                         let baseTools = AppState.deviceToolSnapshots(self.workspace.nodes)
-                        var fresh = try await self.loadWorkspace(from: self.syncBase, refreshNodes: refreshNodes, refreshTasks: refreshTasks, refreshProfile: refreshProfile, sessionIDs: sessionIDs)
+                        var base = self.syncBase
                         if refreshIdentity {
                             let account: Account = try await self.repository.get("/api/me")
-                            guard account.user_id == fresh.account?.user_id else { throw SkiffError.expired }
-                            fresh.account = account
+                            guard account.user_id == base.account?.user_id else { throw SkiffError.expired }
+                            base.account = account
                         }
+                        let fresh = try await self.loadWorkspace(from: base, refreshNodes: refreshNodes, refreshTasks: refreshTasks,
+                            refreshProfile: refreshProfile, sessionIDs: sessionIDs, canCommit: {
+                                self.streamGeneration == generation && revision == self.revision && !self.busy
+                            })
                         guard !Task.isCancelled, self.streamGeneration == generation, self.session == session else { return }
                         if revision == self.revision && !self.busy {
                             try await self.applySnapshot(fresh, endedBeforeRequest: ended, checkedTurns: checkedTurns, refreshedTasks: refreshTasks, baseTools: baseTools)

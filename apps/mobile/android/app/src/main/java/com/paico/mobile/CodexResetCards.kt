@@ -101,6 +101,7 @@ internal fun CodexResetCardsSheet(model: AppModel, node: Node, agent: NodeAgent,
         catch (e: Exception) { issue = model.errorText(e) }
     }
     fun redeem() {
+        if (!model.authorized(node)) return
         if (!confirm || using) return
         confirm = false
         val current = model.workspace.nodes.find { it.node_id == node.node_id && it.created_at == node.created_at }
@@ -201,7 +202,7 @@ internal fun CodexResetCardsSheet(model: AppModel, node: Node, agent: NodeAgent,
             Text(message, Modifier.testTag("reset-cards-notice"), color = linear.secondary, style = MaterialTheme.typography.bodySmall)
             if (issue != null) LinearPrimaryButton({ revision++ }, Modifier.fillMaxWidth()) { Text(model.t("重新查看", "Check again")) }
             else LinearPrimaryButton({ confirm = true }, Modifier.fillMaxWidth().testTag("use-card"),
-                enabled = !using && !confirm && value?.canUse(selected) == true) {
+                enabled = model.authorized(node) && !using && !confirm && value?.canUse(selected) == true) {
                 Text(if (using) model.t("正在使用", "Using card") else model.t("使用重置卡", "Use reset card"))
             }
         }

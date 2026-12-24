@@ -51,7 +51,9 @@ class HostSyncTest {
     }
 
     private fun apply(row: JsonObject) = assertEquals(HostResult.Applied, sync.finish(sync.begin()!!, row))
-    private fun event(type: String) = sync.event(WorkspaceEvent("1", type, bot, json("online" to true)))
+    private fun event(type: String) = sync.event(WorkspaceEvent("1", type,
+        if (type == "node.agent.updated") entry else if (type.startsWith("node.")) sync.baseline?.nodes?.keys?.firstOrNull() ?: "desk" else bot,
+        json("node_id" to "desk")))
     private fun lease() = sync.memoryLease(bot, null)
 
     @Test fun setupNeedsLiveOwnedDeviceAndReadyStatus() {
@@ -86,8 +88,8 @@ class HostSyncTest {
         assertFalse(sync.current!!.nodes.getValue("desk").canCreate)
         val stale = sync.begin()!!
         event("bot.updated")
-        assertEquals(HostResult.Stale, sync.finish(stale, page))
-        assertNull(sync.current)
+        assertEquals(HostResult.Applied, sync.finish(stale, page))
+        assertFalse(sync.current!!.canChat(bot))
         pai.addProperty("setup_status", "failed")
         apply(page)
         assertFalse(sync.current!!.canChat(bot))
@@ -145,7 +147,7 @@ class HostSyncTest {
         assertTrue(sync.isOffline(member))
         repeat(40) {
             event("node.updated")
-            assertNull(sync.current)
+            assertNull(sync.current?.nodes?.get("desk"))
             assertTrue(sync.isOffline(member))
             apply(snapshot(online = false))
         }
@@ -196,15 +198,16 @@ class HostSyncTest {
         apply(snapshot(revision = "0"))
         repeat(10) { step ->
             sync.event(WorkspaceEvent("$step", "node.updated", "desk", json()))
-            assertEquals("$step", sync.deviceDisplay?.nodes?.get("desk")?.revision)
+            assertEquals("$step", sync.baseline?.nodes?.get("desk")?.revision)
             assertNull(lease())
             val ticket = sync.begin()!!
             assertTrue(ticket.force)
             assertEquals(HostResult.Applied, sync.finish(ticket, snapshot(revision = "${step + 1}")))
-            assertEquals("${step + 1}", sync.deviceDisplay?.nodes?.get("desk")?.revision)
+            assertEquals("${step + 1}", sync.baseline?.nodes?.get("desk")?.revision)
         }
         sync.connectionReady(false)
-        assertNull(sync.deviceDisplay)
+        assertNull(sync.current)
+        assertEquals("10", sync.baseline?.nodes?.get("desk")?.revision)
     }
 
     @Test fun stableDisplayDuringReconnect() {
@@ -219,8 +222,8 @@ class HostSyncTest {
             fun stale() {
                 assertSame(surface, registry.resolve(HostSlot.Account, sync))
                 assertEquals(online, sync.baseline!!.bots.getValue(bot).hostOnline)
-                assertNull(sync.current)
-                assertNull(registry.resolve(HostSlot.NodeListBanner, sync))
+                assertNull(sync.current?.nodes?.get("desk"))
+                assertEquals(sync.current != null, registry.resolve(HostSlot.NodeListBanner, sync) != null)
                 assertNull(lease())
             }
             repeat(5) { step ->
@@ -243,8 +246,8 @@ class HostSyncTest {
         assertNull(registry.resolve(HostSlot.Account, sync))
         apply(page(true))
         sync.event(WorkspaceEvent("2", "node.deleted", "desk", json()))
-        assertNull(sync.baseline)
-        assertNull(registry.resolve(HostSlot.Account, sync))
+        assertNull(sync.baseline?.nodes?.get("desk"))
+        assertSame(surface, registry.resolve(HostSlot.Account, sync))
         apply(page(true))
         assertEquals(HostResult.Failed, sync.finish(sync.begin()!!, null, denied = true))
         assertNull(sync.baseline)
@@ -349,6 +352,23 @@ class HostSyncTest {
         assertNotEquals(prior, lease())
     }
 
+    @Test fun progressDoesNotStarveReadbackOrRevokeSiblingMemory() {
+        apply(snapshot())
+        val original = lease()!!
+        repeat(30) { step ->
+            val before = sync.current!!.nodes.getValue("desk")
+            val read = sync.begin()!!
+            sync.event(WorkspaceEvent("$step", "node.agent.updated", entry, json("node_id" to "other")))
+            assertEquals(original, lease())
+            assertEquals(HostResult.Applied, sync.finish(read, snapshot(cursor = "$step")))
+            assertSame(before, sync.current!!.nodes["desk"])
+        }
+        event("node.updated")
+        assertNull(lease())
+        apply(snapshot())
+        assertNotEquals(original, lease())
+    }
+
     @Test fun staleWorkAndMemoryAreRevokedBeforeReread() {
         apply(snapshot())
         var prior = lease()!!
@@ -360,7 +380,9 @@ class HostSyncTest {
             assertNull(sync.begin())
             event(type)
             assertNull(lease())
-            assertEquals(HostResult.Stale, sync.finish(old, snapshot()))
+            val superseded = type.endsWith(".deleted") || type == "profile.updated"
+            assertEquals(if (superseded) HostResult.Stale else HostResult.Applied, sync.finish(old, snapshot()))
+            assertNull(lease())
             val forced = sync.begin()!!
             assertTrue(forced.path.contains("domains=onboarding,nodes,bots"))
             assertEquals(HostResult.Resync, sync.finish(forced, json("cursor" to "other", "host_schema_version" to 1)))
@@ -579,14 +601,17 @@ class HostSyncTest {
         assertFalse(sync.awaitingAcquisition)
     }
 
-    @Test fun managedModelsStayMountedWithoutAWriteGrantDuringSiblingUpdates() {
+    @Test fun managedModelsKeepTheirGrantDuringSiblingUpdates() {
         val registry = HostExtensions(managedAgents = { {} })
         val data = snapshot(type = "cloud", host = "pc-target")
         data.rows("nodes").single().addProperty("managed_models", true)
         data.obj("onboarding")!!.obj("extensions")!!.addProperty("node_detail", true)
         apply(data)
         sync.event(WorkspaceEvent("2", "node.updated", "desk", json()))
-        assertNull(sync.current)
+        assertSame(sync.baseline!!.nodes["pc-target"], sync.current!!.nodes["pc-target"])
+        assertNotNull(registry.managedAgentSection("pc-target", sync))
+        sync.event(WorkspaceEvent("3", "node.updated", "pc-target", json()))
+        assertNull(sync.current!!.nodes["pc-target"])
         assertNotNull(registry.managedAgentSection("pc-target", sync))
         data.obj("onboarding")!!.obj("extensions")!!.addProperty("node_detail", false)
         apply(data)

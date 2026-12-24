@@ -1,6 +1,6 @@
 import SwiftUI
 
-struct PaiMemorySummary {
+struct PaiMemorySummary: Equatable {
     let updated_at: String?
 }
 
@@ -68,9 +68,7 @@ struct HostInformation: View {
     let id: String
     private var memoryStatus: String {
         let unavailable = p.text("暂不可用", "Unavailable")
-        guard let current = hosts.current, let pai = current.bots[id] else {
-            return hosts.readFailed ? unavailable : p.text("确认中", "Checking")
-        }
+        guard let pai = hosts.current?.bots[id] else { return unavailable }
         guard pai.host_online else { return p.text("设备离线", "Device offline") }
         guard let scope = hosts.memoryScope(botID: id), let summary = hosts.memorySummary(scope) else { return unavailable }
         guard let raw = summary.updated_at else { return p.text("暂无长期记忆", "No memory yet") }

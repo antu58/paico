@@ -13,8 +13,12 @@ async function read(engine:string, output:string) {
 it("parses wrapped, fragmented Codex 0.180.0 prompts and other managed sign-ins",async()=>{
   const url="https://auth.openai.com/codex/device";
   expect(await read("codex",`Welcome to Codex [v0.180.0]\r\n1. Open this link\r\n  \x1b[34m${url}\x1b[0m\r\n2. Enter this one-time code (expires in 15 minutes)\r\n  DEMO-12345\r\n`)).toEqual({url,code:"DEMO-12345"});
+  for(const [engine,domain] of [["kimi","www.kimi.com"],["qwen","chat.qwen.ai"]]){
+    const url="https://"+domain+"/device?user_code=DEMO-1234";
+    expect(await read(engine,url)).toEqual({url,code:"DEMO-1234"});
+  }
   expect(await read("opencode","Code: DEMO-1234\r\nhttps://github.com/login/device")).toEqual({url:"https://github.com/login/device",code:"DEMO-1234"});
-  for(const [engine,route] of [["claude","claude.ai/oauth/authorize"],["agy","accounts.google.com/o/oauth2/v2/auth"]]){
+  for(const [engine,route] of [["claude","claude.ai/oauth/authorize"],["agy","accounts.google.com/o/oauth2/v2/auth"],["gemini","accounts.google.com/o/oauth2/auth"],["pi-agent","auth.openai.com/oauth/authorize"]]){
     const url="https://"+route+"?client_id=test&redirect_uri=fixture&state=example";
     expect(await read(engine,"Open "+url)).toEqual({url});
   }

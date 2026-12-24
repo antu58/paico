@@ -12,6 +12,17 @@ import { Section } from "./ui";
 export type Device = HostSnapshot["nodes"][number];
 const idle = () => () => {};
 
+export function useHostValue<T>(read:(state:HostSnapshot|undefined)=>T) {
+  const sync=api.hosts;
+  return useSyncExternalStore(sync?.observe ?? idle,()=>read(sync?.confirmed),()=>read(undefined));
+}
+
+export function useWorkspaceNode<T extends Node|undefined>(node:T) {
+  const sync=api.hosts;
+  const row=useSyncExternalStore(sync?.observe ?? idle,()=>node && sync?.device?.(node.node_id),()=>undefined);
+  return (row && row.created_at===node?.created_at ? row : node) as T;
+}
+
 export function useHostDevices() {
   const sync = api.hosts;
   return useSyncExternalStore(sync?.observe ?? idle, () => sync?.confirmed, () => undefined);
@@ -61,12 +72,12 @@ export function DeviceExtension({device,lang}: {device: Device; lang: Lang}) {
 
 export function AgentSummary({device,lang}: {device: Device; lang: Lang}) {
   const zh = lang === "zh";
-  if (!device.agents.length) return null;
+  const agents=device.agents.filter(agent=>agent.enabled);
+  if (!agents.length) return null;
   return <Section title={zh ? "智能体" : "Agents"}>
-    {device.agents.map(agent => <div className="agent-compact-row agent-card-header" key={agent.id}>
+    {agents.map(agent => <div className="agent-compact-row agent-card-header" key={agent.id}>
       <strong className="agent-card-info" title={agent.name}>{agent.name || (zh ? "智能体" : "Agent")}</strong>
-      <span className="muted small">{!agent.enabled ? (zh ? "已停用" : "Disabled")
-        : device.online && agent.ready ? (zh ? "就绪" : "Ready") : (zh ? "不可用" : "Unavailable")}</span>
+      <span className="muted small">{device.online && agent.ready ? (zh ? "就绪" : "Ready") : (zh ? "不可用" : "Unavailable")}</span>
     </div>)}
   </Section>;
 }

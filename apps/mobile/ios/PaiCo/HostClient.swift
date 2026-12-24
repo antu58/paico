@@ -5,14 +5,14 @@ extension AppState {
     // The host cursor cannot advance if the conversation projection is invalid.
     func loadWorkspace(from previous: Workspace, refreshNodes: Bool = false, refreshTasks: Bool = false,
                        refreshProfile: Bool = false,
-                       sessionIDs: Set<String> = []) async throws -> Workspace {
+                       sessionIDs: Set<String> = [], canCommit: () -> Bool = { true }) async throws -> Workspace {
         guard let hosts, let account = previous.account, let owner = hosts.account, account.user_id == owner.userID,
               let session, owner.origin == session.origin else { throw SkiffError.expired }
         let original = workspace.cursor
         if previous.cursor != hosts.cursor { hosts.requireFull() }
         var result: Workspace?
         try await hosts.refresh(allowDisconnected: true, forceNodes: refreshNodes, validate: { data, page, _ in
-            guard self.session == session, self.workspace.cursor == original else { throw CancellationError() }
+            guard canCommit(), self.session == session, self.workspace.cursor == original else { throw CancellationError() }
             let projection = try page.projection(data)
             result = projection.applying(to: previous)
         }) { path in

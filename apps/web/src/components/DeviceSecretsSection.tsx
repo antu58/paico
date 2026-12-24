@@ -4,7 +4,7 @@ import { api } from "../api";
 import type { Node } from "../api/models";
 import { SecretError, variableName, type NodeSecrets, type SecretInfo } from "../api/nodeSecrets";
 import type { Lang } from "../preferences";
-import { hostDeviceName, useHostBaseline, useHostDevices } from "./HostDevices";
+import { hostDeviceName, useHostBaseline, useHostValue } from "./HostDevices";
 import { DialogActions, Modal } from "./overlays";
 import { Field } from "./ui";
 import { useToast } from "./Toast";
@@ -18,7 +18,7 @@ const failure = (error:unknown) => error instanceof SecretError ? error.reason :
 export function DeviceSecretsSection({node,lang,offline,userId}:Props) {
   const id = node.node_id;
   const baseline = useHostBaseline()?.nodes.find(n=>n.node_id===id);
-  const confirmed = useHostDevices()?.nodes.find(n=>n.node_id===id);
+  const confirmed = useHostValue(s=>s?.nodes.find(n=>n.node_id===id));
   const client = api.nodeSecrets;
   if (!client) return null;
   const available = userId && node.owned && !node.ephemeral && baseline?.owned && !baseline.ephemeral &&
@@ -52,8 +52,8 @@ function Secrets({node,lang,initial,client,live}:Props & {initial:View; client:N
     const sync = api.hosts;
     // Invalidate synchronously, including while the transport is awaiting authentication.
     const stop = sync?.observe(()=>{
-      if (!sync.confirmed && sync.snapshot && !active.current) return;
       const host = sync.confirmed?.nodes.find(n=>n.node_id===id);
+      if (!host && sync.snapshot?.nodes.some(n=>n.node_id===id) && !active.current) return;
       if (!host?.owned || !host.online || host.ephemeral ||
           host.device_type==="cloud" && !sync.confirmed?.onboarding.extensions.node_detail) close();
     });

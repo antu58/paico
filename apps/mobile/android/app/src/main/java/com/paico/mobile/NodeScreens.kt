@@ -101,8 +101,8 @@ internal fun NodeMoreMenu(
     quick: Boolean = false, onAction: (NodeDetailAction) -> Unit
 ) {
     val client = model.hosts
-    val host = client?.sync?.deviceDisplay?.nodes?.get(node.node_id)
-    val authorized = client == null || client.sync.current != null
+    val host = client?.sync?.baseline?.nodes?.get(node.node_id)
+    val authorized = client == null || client.sync.current?.nodes?.containsKey(node.node_id) == true
     if (client != null && (host?.owned != true || node.isCloud)) return
     val actions = nodeDetailActions(node, ops != null, ops?.localNode, ops?.tree != null).filter {
         if (client != null && it == NodeDetailAction.Update && (host?.selfUpdate != true || !host.online || node.device_type != "desktop")) return@filter false
@@ -386,7 +386,7 @@ internal fun ManagedCLIRow(model: AppModel, node: Node, probe: AgentProbe, login
     val legacy = model.hosts?.sync?.baseline?.nodes?.get(node.node_id)?.hasModels != true
     val current = legacy && node.default_worker_engine == engine
     val enabled = node.online && node.owned == true && !model.busy && !node.updating &&
-        (model.hosts == null || model.hosts?.sync?.current != null)
+        model.authorized(node)
     val canUpdate = enabled && node.node_update?.compatibility != "update_required" && !probe.running
     val hasUpdate = canUpdate && probe.updatable && probe.latest_version.isNotBlank() && probe.latest_version != probe.version
     var menu by remember(engine) { mutableStateOf(false) }

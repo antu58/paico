@@ -101,6 +101,9 @@ class HostFlowUiTest {
         }
         val desk = page.rows("nodes").single()
         desk.addProperty("name", "Mac Studio")
+        val probes = desk.getAsJsonArray("agent_probes")
+        for (engine in listOf("claude", "agy", "gemini", "kimi", "pi-agent", "opencode", "qwen"))
+            probes.add(json("engine" to engine, "managed" to true, "found" to false, "status" to "not_installed"))
         val preview = PreviewEndpoint(false)
         val route = "/api/v1/nodes/desk-1/secrets"
         val dummy = " " + java.util.UUID.randomUUID() + " "
@@ -163,6 +166,10 @@ class HostFlowUiTest {
         compose.onNodeWithText("环境变量").assertExists()
         compose.onNodeWithText("可添加 API Key、令牌等。值仅在这台设备上加密保存，执行任务时安全注入，不在云端存储。").assertExists()
         shot("secrets-empty")
+        compose.onNodeWithTag("manage-agents").performScrollTo()
+        compose.onNodeWithText("Claude Code").assertDoesNotExist()
+        compose.onNodeWithText("Codex").performScrollTo()
+        shot("only-codex")
         // Capture metadata before opening any secure dialog, including the empty editor.
         compose.runOnIdle {
             rows = listOf(meta) + json("name" to "DATA_PIPELINE_RELEASE_AUTOMATION_KEY",
@@ -187,6 +194,18 @@ class HostFlowUiTest {
         compose.runOnIdle { client.selectedNode.value = ""; rows = emptyList(); offline = false }
         compose.runOnIdle { client.selectedNode.value = "desk-1" }
         edit("add")
+        val editor = tag("value").fetchSemanticsNode().id
+        repeat(10) { frame ->
+            val revision = "download-$frame"
+            compose.runOnIdle {
+                desk.addProperty("host_revision", revision)
+                probes[1].asJsonObject.add("progress", json("action" to "install", "bytes" to frame, "total" to 20))
+            }
+            repeat(4) { nodeEvent(model, "node.updated"); nodeEvent(model, "bot.updated") }
+            compose.waitUntil(10_000) { client.sync.current?.nodes?.get("desk-1")?.revision == revision }
+            assertEquals(editor, tag("value").fetchSemanticsNode().id)
+            tag("next").assertIsEnabled()
+        }
         compose.runOnIdle { rows = listOf(meta) }
         confirm()
         compose.onNodeWithText("This variable name already exists.").assertExists()
@@ -1180,7 +1199,7 @@ class HostFlowUiTest {
         capture("long-name-restored")
         stream?.close()
         compose.waitUntil(10_000) { model.hosts!!.sync.current == null }
-        compose.onAllNodes(hasStateDescription("Checking…"), useUnmergedTree = true).onFirst().assertIsDisplayed()
+        compose.onAllNodes(hasStateDescription("Checking…"), useUnmergedTree = true).assertCountEquals(0)
     }
 
     @OptIn(ExperimentalTestApi::class)
@@ -1343,7 +1362,8 @@ class HostFlowUiTest {
         compose.onNodeWithTag("host-memory").performScrollTo().assertHasNoClickAction()
         stream?.close()
         compose.waitUntil(10_000) { model.hosts!!.sync.current == null }
-        compose.onNodeWithText("确认中…").assertExists()
+        compose.onNodeWithText("确认中…").assertDoesNotExist()
+        compose.onNodeWithTag("host-memory").assertExists()
         compose.runOnIdle {
             model.changeLanguage(Language.en)
             model.changeAppearance(Appearance.dark)

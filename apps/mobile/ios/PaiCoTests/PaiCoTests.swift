@@ -5893,6 +5893,13 @@ final class PaiCoTests: XCTestCase {
                           .init(id: "disabled", engine: "claude", enabled: false)]
         XCTAssertEqual(fixture.visibleAgents.map(\.id), ["enabled"])
         XCTAssertEqual(fixture.registeredAgents.map(\.id), ["enabled", "disabled"], "Management needs the disabled registration")
+        fixture.agent_probes = AgentProbe.supportedEngines.map {
+            .init(managed: true, engine: $0, found: ["codex", "claude"].contains($0), runnable: false)
+        }
+        XCTAssertEqual(fixture.detailCLIs.map(\.engine), ["codex"])
+        fixture.agents?[0].enabled = false
+        XCTAssertTrue(fixture.detailCLIs.isEmpty)
+        XCTAssertEqual(fixture.managedCLIs.count, AgentProbe.supportedEngines.count)
         let empty = try XCTUnwrap(app.workspace.nodes.first { $0.id == "preview-no-cli" })
         XCTAssertTrue(empty.online && empty.supportsAgents && empty.canManageExternalAgents)
         XCTAssertTrue(empty.visibleAgents.isEmpty)

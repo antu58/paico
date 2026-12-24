@@ -2,7 +2,7 @@ import { PaiStatus } from "./PaiPresence";
 import {PaiAvatarDialog} from "./PaiAvatarDialog";
 import {canSubmitChat} from "../api/hostMode";
 import {HostIssue,HostProfile} from "./HostProfile";
-import {useHostDevices} from "./HostDevices";
+import {useHostValue} from "./HostDevices";
 import { useCopyText } from "./useCopyText";
 import type { LiveChatStore } from "../api/chatStreams";
 import { useComposerMentions } from "./ComposerMentions";
@@ -170,8 +170,8 @@ export function ExecutionQuestion({route,disabled,openNode,submit,cancel,lang="z
   const [custom,setCustom]=useState("");const [path,setPath]=useState("");const [busy,setBusy]=useState(false);
   const options=route.options||[];
   const node=route.status==="ready"?route.node_id:selected.find(id=>options.some(n=>n.id===id&&n.online))||route.node_id;
-  const folderHost=useHostDevices()?.nodes.find(n=>n.node_id===node && n.online && n.capabilities.working_folders);
-  useEffect(()=>setPath(""),[folderHost?.node_id,folderHost?.host_revision]);
+  const folderHost=useHostValue(s=>s?.nodes.find(n=>n.node_id===node && n.online && n.capabilities.working_folders));
+  useEffect(()=>setPath(""),[node]);
   useEffect(()=>{setSelected(route.status==="ready"&&route.node_id?[route.node_id]:[]);setPath("");},[route.status,route.node_id]);
   const t=(zh:string,en:string)=>lang==="en"?en:zh;
   const run=async(action:()=>Promise<boolean>)=>{setBusy(true);try{await action();}finally{setBusy(false);}};
@@ -677,7 +677,7 @@ export function BotView({
   const original=reply && replySource(session,reply);
   const answering=reply?.kind==="question";
   const replying=outbox.some(t=>t.reply&&!t.failed);
-  const available=canSubmitChat(useHostDevices(),bot.bot_id);
+  const available=useHostValue(s=>canSubmitChat(s,bot.bot_id));
   const canSend=available&&!composerDisabled&&!replying&&!(composerDraft?.temporary&&outbox.length)&&!selecting&&!attachmentDrafts.some(d=>!d.attachment||d.removing||d.attachment.deleting)&&hasDraft;
   const cursor=useRef<{session?:string;id:string}>(undefined);
   function selectReply(m:Message, focus=true) {

@@ -23,7 +23,7 @@ export const ModelWriters = createContext<{
   pai?:(node:Device,bot:Pai)=>PaiSave | undefined;
 } | null>(null);
 
-type Common = Pick<Device,"default_chat_model"|"model_catalog"|"online"> & {lang:Lang; scope:string; pending?:boolean};
+type Common = Pick<Device,"default_chat_model"|"model_catalog"|"online"> & {lang:Lang; scope:string; pending?:boolean; host_revision?:string|null};
 type DeviceProps = Common & {effective_chat_model?:EffectiveModel; effective_worker_model?:EffectiveModel} & Pick<Device,"default_worker_model"> & {onSave?:DeviceSave};
 
 export function modelWriters(scope:string,refresh:()=>Promise<unknown>) {
@@ -45,7 +45,7 @@ export function modelWriters(scope:string,refresh:()=>Promise<unknown>) {
 export function HostModels({node,bot,lang,pending}:{node:Device;bot?:Pai;lang:Lang;pending?:boolean}) {
   const writers=useContext(ModelWriters);
   const refresh=useContext(RefreshHostContext);
-  const scope=JSON.stringify([authGeneration(),writers?.scope,node.node_id,node.host_revision,bot?.id,bot?.host_epoch]);
+  const scope=JSON.stringify([authGeneration(),writers?.scope,node.node_id,bot?.id,bot?.host_epoch]);
   const canEdit=!pending && node.owned && node.host_revision && node.online;
   if (bot) {
     const commands=api.hostCommands;
@@ -57,7 +57,7 @@ export function HostModels({node,bot,lang,pending}:{node:Device;bot?:Pai;lang:La
           if(!signal.aborted)await refresh();
         }
       } : undefined;
-    return <ModelRow {...node} scope={scope} lang={lang} target="pai" value={bot.chat_model} effective={bot.effective_chat_model}
+    return <ModelRow {...node} scope={scope} lang={lang} target="pai" pending={pending} value={bot.chat_model} effective={bot.effective_chat_model}
       onSave={canEdit && bot.availability!=="moving" ? save : undefined}/>;
   }
   return <DeviceModels {...node} scope={scope} lang={lang} pending={pending} onSave={canEdit ? writers?.device?.(node) : undefined}/>;
@@ -113,19 +113,19 @@ function ModelRow(props:RowProps) {
   const shown=effective ? effectiveSummary(effective,lang,options)
     : pai && value===null ? [follow,default_chat_model && summary(default_chat_model,options,lang)].filter(Boolean).join(" · ")
     : value ? summary(value,options,lang) : zh?"未设置":"Not set";
-  const [open,setOpen]=useState<string>();
-  const key=JSON.stringify([scope,value,model_catalog]);
-  useLayoutEffect(()=>setOpen(undefined),[key]);
+  const [open,setOpen]=useState<{scope:string;version:string}>();
+  const version=JSON.stringify([props.host_revision,value,model_catalog]);
+  useLayoutEffect(()=>setOpen(undefined),[scope]);
   return <>
-    <button type="button" className="model-row" aria-haspopup="dialog" onClick={()=>setOpen(key)}>
+    <button type="button" className="model-row" aria-haspopup="dialog" onClick={()=>setOpen({scope,version})}>
       <span>{title}</span><span>{shown}</span><ChevronRight size={15} aria-hidden/>
     </button>
-    {open===key && <ModelEditor {...props} options={options} title={title} follow={follow} close={()=>setOpen(undefined)}/>}
+    {open?.scope===scope && <ModelEditor {...props} conflict={open.version!==version} options={options} title={title} follow={follow} close={()=>setOpen(undefined)}/>}
   </>;
 }
 
-function ModelEditor({lang,online,pending:checking,title,target,options,model_catalog,value,follow,close,onSave}:RowProps & {
-  options:ModelOption[];title:string;follow:string;close:()=>void;
+function ModelEditor({lang,online,conflict,pending:checking,title,target,options,model_catalog,value,follow,close,onSave}:RowProps & {
+  conflict:boolean;options:ModelOption[];title:string;follow:string;close:()=>void;
 }) {
   const zh=lang==="zh",pai=target==="pai";
   const [draft,select]=useState(value);
@@ -139,7 +139,7 @@ function ModelEditor({lang,online,pending:checking,title,target,options,model_ca
   const model=models.find(m=>m.model===draft?.model);
   const choose=zh?"请选择":"Choose";
   const unavailable=zh?"不可用":"Unavailable";
-  const status=!online ? (zh?"电脑离线":"Computer offline")
+  const status=conflict ? (zh?"设置已变化，请重新打开。":"Settings changed. Reopen to review.") : !online ? (zh?"电脑离线":"Computer offline")
     : model_catalog===undefined ? (zh?"正在加载模型…":"Loading models…")
     : model_catalog===null ? (zh?"模型加载失败":"Could not load models")
     : !options.length ? (zh?"没有可用模型":"No models available")
@@ -148,7 +148,7 @@ function ModelEditor({lang,online,pending:checking,title,target,options,model_ca
   const changed=draft===null || !value ? draft!==value : !!draft &&
     (source(draft)!==source(value) || draft.model!==value.model || draft.thinking!==value.thinking || draft.speed!==value.speed);
   const stale=draft && model && ((!model.speed_levels.length && draft.speed) || (!model.thinking_levels.length && draft.thinking));
-  const disabled=busy || !online || !model_catalog || !onSave || !changed || !valid;
+  const disabled=conflict || busy || !online || !model_catalog || !onSave || !changed || !valid;
   return <Modal title={title} close={close} closeLabel={zh?"关闭":"Close"} dismissible={!busy}
     onSubmit={async event=>{
       event.preventDefault();

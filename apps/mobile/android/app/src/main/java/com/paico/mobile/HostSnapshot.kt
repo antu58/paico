@@ -249,7 +249,8 @@ internal fun JsonObject.hostPai(): HostPai {
 internal val JsonObject.showGuide: Boolean?
     get() = get("show_onboarding_guide")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isBoolean }?.asBoolean
 
-internal fun JsonObject.hostSnapshot(previous: HostSnapshot?, forceDomains: Boolean, delta: Boolean): HostSnapshot {
+internal fun JsonObject.hostSnapshot(previous: HostSnapshot?, forceDomains: Boolean, delta: Boolean,
+                                     reuse: Boolean = true, pending: Set<String> = emptySet()): HostSnapshot {
     require(number("host_schema_version") == 1L && (!has("resync_required") || !flag("resync_required")))
     val cursor = text("cursor")
     if (delta && !forceDomains && !has("nodes") && !has("bots") && !has("onboarding"))
@@ -287,7 +288,9 @@ internal fun JsonObject.hostSnapshot(previous: HostSnapshot?, forceDomains: Bool
         previous?.bots?.get(bot.id)?.let { require(bot.epoch > it.epoch || bot.epoch == it.epoch && bot.hostId == it.hostId) }
     }
     nodes.values.forEach { node -> node.botIds?.forEach { require(bots[it]?.hostId == node.id) } }
-    return HostSnapshot(cursor, setup, nodes, bots, showGuide)
+    return HostSnapshot(cursor, setup,
+        nodes.mapValues { (id, row) -> previous?.nodes?.get(id)?.takeIf { reuse && "n:$id" !in pending && it == row } ?: row },
+        bots.mapValues { (id, row) -> previous?.bots?.get(id)?.takeIf { reuse && "b:$id" !in pending && it == row } ?: row }, showGuide)
 }
 
 internal data class MemoryLease(

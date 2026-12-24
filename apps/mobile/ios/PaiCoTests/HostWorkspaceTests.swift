@@ -97,9 +97,10 @@ enum HostExample {
     }
 
     static func event(_ type: String, id: String = bot, marker: String = "") throws -> NotificationSignal {
-        let data = MockProtocol.json(["event_id": "7", "type": type, "user_id": "owner", "resource_id": id,
+        let target = type.hasPrefix("node.") && id == bot ? "desk" : id
+        let data = MockProtocol.json(["event_id": "7", "type": type, "user_id": "owner", "resource_id": target,
                                       "resource_type": "bot", "occurred_at": "2026-12-22T03:00:00Z",
-                                      "payload": ["text": marker, "summary": marker, "memory": marker]])
+                                      "payload": ["text": marker, "summary": marker, "memory": marker, "node_id": target]])
         return .changed(try JSONDecoder().decode(WorkspaceEvent.self, from: data))
     }
 
@@ -236,8 +237,8 @@ enum HostExample {
                     try await Task.sleep(for: .milliseconds(60))
                     XCTAssertEqual(app.paiStatusLabel(bot), expected)
                     XCTAssertNotNil(registry.view(.accountExtensions))
-                    XCTAssertNil(registry.view(.nodeListBanner))
-                    XCTAssertNil(hosts.current)
+                    XCTAssertEqual(registry.view(.nodeListBanner) != nil, hosts.current != nil)
+                    XCTAssertNil(hosts.current?.nodes["desk"])
                     XCTAssertNil(hosts.memoryScope(botID: Sample.bot))
                     XCTAssertFalse(hosts.canChat(Sample.bot))
                 }
@@ -258,8 +259,8 @@ enum HostExample {
         XCTAssertNil(registry.view(.accountExtensions))
         try await publish(true)
         _ = hosts.receive(try Sample.event("node.deleted", id: "desk"), from: Sample.account)
-        XCTAssertNil(hosts.baseline)
-        XCTAssertNil(registry.view(.accountExtensions))
+        XCTAssertNil(hosts.baseline?.nodes["desk"])
+        XCTAssertNotNil(registry.view(.accountExtensions))
         try await publish(true)
         do {
             try await hosts.refresh { _ in throw SkiffError.http(403, "denied") }
@@ -286,21 +287,37 @@ enum HostExample {
         XCTAssertNil(registry.view(.accountExtensions))
     }
 
+    func testSiblingEventsDoNotRetireMemoryOrStarveReadback() async throws {
+        let hosts = Sample.connected()
+        try await hosts.refresh { _ in MockProtocol.json(Sample.page()) }
+        let lease = try XCTUnwrap(hosts.memoryScope(botID: Sample.bot))
+        for _ in 0..<30 {
+            try await hosts.refresh { _ in
+                XCTAssertTrue(hosts.receive(try Sample.event("node.agent.updated", id: "other"), from: Sample.account))
+                return MockProtocol.json(Sample.page())
+            }
+            XCTAssertEqual(hosts.memoryScope(botID: Sample.bot), lease)
+        }
+        XCTAssertFalse(hosts.receive(try Sample.event("transfer.signal"), from: Sample.account))
+        XCTAssertEqual(hosts.memoryScope(botID: Sample.bot), lease)
+    }
+
     func testNodeProgressKeepsDisplayWithoutReusingGrants() async throws {
         let hosts = Sample.connected()
         try await hosts.refresh { _ in MockProtocol.json(Sample.page(revision: "0")) }
         for step in 1...10 {
             XCTAssertTrue(hosts.receive(try Sample.event("node.updated", id: "desk"), from: Sample.account))
-            XCTAssertEqual(hosts.deviceDisplay?.nodes["desk"]?.host_revision, String(step - 1))
+            XCTAssertEqual(hosts.baseline?.nodes["desk"]?.host_revision, String(step - 1))
             XCTAssertNil(hosts.memoryScope(botID: Sample.bot))
             try await hosts.refresh { path in
                 XCTAssertTrue(path.contains("domains=onboarding,nodes,bots"))
                 return MockProtocol.json(Sample.page(revision: String(step)))
             }
-            XCTAssertEqual(hosts.deviceDisplay?.nodes["desk"]?.host_revision, String(step))
+            XCTAssertEqual(hosts.baseline?.nodes["desk"]?.host_revision, String(step))
         }
         hosts.disconnect()
-        XCTAssertNil(hosts.deviceDisplay)
+        XCTAssertNil(hosts.current)
+        XCTAssertEqual(hosts.baseline?.nodes["desk"]?.host_revision, "10")
     }
 
     func testLandingKeepsLastPageButNotPermissionsDuringReconnect() async throws {
@@ -308,7 +325,7 @@ enum HostExample {
         try await workspace.refresh { _ in MockProtocol.json(Sample.first) }
         for signal in [try Sample.event("node.registered"), .disconnected, .ready] {
             _ = workspace.receive(signal, from: Sample.account)
-            XCTAssertNil(workspace.current)
+            XCTAssertNil(workspace.current?.nodes["desk"])
             XCTAssertFalse(workspace.readFailed)
             XCTAssertEqual(workspace.baseline?.onboarding.stage, .host_required)
         }
@@ -375,7 +392,7 @@ enum HostExample {
             XCTAssertTrue(workspace.receive(try Sample.event("node.deleted"), from: Sample.account))
             return MockProtocol.json(Sample.page(epoch: 3))
         }
-        XCTAssertNil(workspace.current)
+        XCTAssertNil(workspace.current?.nodes["desk"])
         try await workspace.refresh { path in
             XCTAssertTrue(path.contains("domains=onboarding,nodes,bots"))
             return MockProtocol.json(Sample.first)

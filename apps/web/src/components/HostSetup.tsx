@@ -91,7 +91,8 @@ export function DesktopHostSetup(props:Setup & (Startup | Toolbox)) {
   const back=()=>setTerminal(undefined);
   const scope="node" in props && (props.loginAllowed ?? props.enabled) && props.node.online && props.node.supports_terminal
     ? JSON.stringify([props.user,props.node.node_id,props.node.created_at]) : "";
-  const login=scope && terminal?.scope===scope ? terminal.engine : undefined;
+  const completed="node" in props && props.node.agent_probes?.some(p=>p.engine===terminal?.engine && (p.status==="ready" || p.status==="update_available"));
+  const login=!completed && scope && terminal?.scope===scope ? terminal.engine : undefined;
   // Never re-launch a terminal after a lease gap or a replacement registration.
   useEffect(()=>{if(!login)back();},[login]);
   return <Step lang={lang} close={close} title={login ? engineName(login) : desktopTitle(lang)} back={login?back:undefined}>

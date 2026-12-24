@@ -259,8 +259,20 @@ extension DeviceSecretsTests {
         let field = try XCTUnwrap(secure(window))
         XCTAssertTrue(field.text?.isEmpty != false)
         XCTAssertFalse([.password, .newPassword].contains(field.textContentType))
-        field.insertText(UUID().uuidString)
-        XCTAssertFalse(field.text?.isEmpty ?? true)
+        let draft = UUID().uuidString
+        field.insertText(draft)
+        let hosts = try XCTUnwrap(state.hosts)
+        for step in 1...10 {
+            XCTAssertTrue(hosts.receive(try HostExample.event("node.updated", id: node.id), from: HostExample.account))
+            XCTAssertEqual(model.access, .pending)
+            XCTAssertFalse(model.enabled)
+            try await Task.sleep(for: .milliseconds(20))
+            XCTAssertTrue(secure(window) === field)
+            try await hosts.refresh { _ in MockProtocol.json(HostExample.page(node: self.node.id, revision: "download-\(step)")) }
+            XCTAssertEqual(model.access, .live)
+            XCTAssertTrue(secure(window) === field)
+            XCTAssertTrue(field.text == draft)
+        }
         state.workspace.nodes[0].owned = false
         try await Task.sleep(for: .milliseconds(900))
         XCTAssertNil(model.rows)

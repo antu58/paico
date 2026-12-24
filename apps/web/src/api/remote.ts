@@ -63,7 +63,7 @@ import {
 } from "./models";
 import { desktop, type RunnerState } from "../desktop";
 import { matchesWorkspaceAction, recentSessions } from "./sessions";
-import { mergeChatReceipt, mergeSessionDelta, mergeMessageChanges } from "./workspaceSync";
+import { shareRows, sameSnapshot, mergeChatReceipt, mergeSessionDelta, mergeMessageChanges } from "./workspaceSync";
 import { parseResourceCard, reconcileResources } from "./messageResources";
 import { subscribeWorkspace } from "./notifications";
 import { deviceEngineNames } from "./agentModels";
@@ -159,7 +159,8 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
     }
     return client;
   });
-  let hosts = new HostSync(), accountGeneration = authGeneration();
+  const device=(id:string)=>cache.nodes.find(n=>n.node_id===id);
+  let hosts = new HostSync(device), accountGeneration = authGeneration();
   let unfilteredCache=blank();
   let offlineSinceLastLoad=false;
   // A receipt can precede the session delta. Do not reopen a decided card.
@@ -461,7 +462,7 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
     const generation = authGeneration();
     if(cacheIdentity!==identity || generation!==accountGeneration){
       hosts.reset();
-      hosts=new HostSync();
+      hosts=new HostSync(device);
       grantResults.clear();
       accountGeneration=generation;
       resetCanvases();resetLocalRunner();void clearUserAvatarCache();cache=blank();unfilteredCache=blank();cursor="";cacheIdentity=identity;
@@ -480,7 +481,7 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
     let snapshot:WorkspaceSnapshot|undefined, partial=false;
     let hostState:HostSnapshot|undefined;
     const readyAttempt=currentRunner()?.status==="ready"?runnerAttempt:undefined;
-    let batch=hosts.begin(options?.domains);
+    let batch=hosts.begin(options?.domains,options?.receiptBot);
     // Node refreshes can read local runner state alongside the network. On
     // unrelated deltas no native IPC is needed.
     let localStatus=(!options||!cursor||options.domains?.includes("nodes")||offlineSinceLastLoad)?readRunnerStatus():undefined;
@@ -566,6 +567,16 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
         agent_id:agentId(n.node_id,a.engine),record_id:a.id,kind:a.engine,name:a.name,enabled:a.enabled,auth_status:a.auth_status,ready:a.ready,runnable:a.runnable??n.agent_probes?.find((p:Row)=>p.engine===a.engine)?.runnable,reason:a.reason||n.agent_probes?.find((p:Row)=>p.engine===a.engine)?.reason,quota:a.quota??undefined,model:a.model??null,thinking:a.thinking??null,
       })),
     })) : previous.nodes;
+    if (nodes) {
+      const byId=new Map(previous.nodes.map(n=>[n.node_id,n]));
+      for(const node of mappedNodes){
+        const old=byId.get(node.node_id);
+        if(old && old.created_at===node.created_at) {
+          if(sameSnapshot(node.tools,old.tools))node.tools=old.tools;
+          if(sameSnapshot(node.agents,old.agents))node.agents=old.agents;
+        }
+      }
+    }
     if (nodes && localNodeId) {
       const existing = mappedNodes.find((n) => n.node_id === localNodeId);
       if (existing) {
@@ -600,12 +611,12 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
         typeof snapshot.show_onboarding_guide==="boolean" ? snapshot.show_onboarding_guide : previous.show_onboarding_guide,
       profile,
       avatar_pool,
-      bots: mappedBots,
+      bots: shareRows(previous.bots,mappedBots,b=>b.bot_id),
       collaborations: snapshot.collaborations ?? previous.collaborations,
       sessions:bots ? sessions.filter(s=>mappedBots.some(b=>b.bot_id===s.bot_id)) : sessions,
       tasks:snapshot.tasks ?? previous.tasks,
       skills: mappedSkills,
-      nodes: mappedNodes,
+      nodes: shareRows(previous.nodes,mappedNodes,n=>n.node_id),
       schedules: snapshot.schedules?.map(task => task.timezone ? task : {
         ...task, timezone: systemZone() || profile?.preferred_timezone || profile?.default_timezone || ""
       }) ?? previous.schedules,
@@ -634,9 +645,14 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
         thinking: w.thinking??null,
       })) : previous.workers,
     };
-    if (hostState) batch.publish(hostState);
-    unfilteredCache={...next,sessions:withGrantResults(next.sessions)};
-    cache=publicWorkspace(unfilteredCache);
+    if(options?.canCommit && !options.canCommit())throw new DOMException("Stale host response","AbortError");
+    const commit=()=>{
+      unfilteredCache={...next,sessions:withGrantResults(next.sessions)};
+      cache=publicWorkspace(unfilteredCache);
+      cursor=typeof snapshot.cursor==="string"?snapshot.cursor:"";
+    };
+    if (hostState) batch.publish(hostState,commit);
+    else commit();
     if(snapshot.capabilities?.canvas!==1)resetCanvases();
     else {
       capable=true;
@@ -644,7 +660,6 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
         client.dispose?.();canvases.delete(id);
       }
     }
-    cursor=typeof snapshot.cursor==="string"?snapshot.cursor:"";
     const recovering=offlineSinceLastLoad;
     offlineSinceLastLoad=false;
     if(!partial||recovering)void initializeRunner(identity,userId,localStatus??readRunnerStatus());
@@ -739,7 +754,7 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
           if (value===(bot[field]??"")) return cache;
           await write(url,"PATCH",{[field]:value});
         }
-        const read=()=>{ current(); return sync({domains:["bots","skills","tasks"]}); };
+        const read=()=>{ current(); return sync({domains:["bots","skills","tasks"],receiptBot:bot.bot_id}); };
         const refreshed=await read().catch(error=>{
           if ("avatar" in patch && staleHost(error)) return read();
           throw error;
@@ -1084,7 +1099,7 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
       requirePhysical(nodeId);
       const identity=authIdentity();
       requireHostCapability(nodeId,"probe_agents");
-      const state=hosts.confirmed;
+      const lease=hosts.lease(nodeId);
       const result=await request<ProbeNodeAgentsResult>(path("/nodes/"+encodeURIComponent(nodeId)+"/probe-agents"),"POST",{});
       if(!Array.isArray(result?.agent_probes))throw Error("Invalid agent scan result");
       const probes=publicAgentProbes(result.agent_probes);
@@ -1092,7 +1107,7 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
       // SSE event will reconcile the rest of the workspace with the server.
       await loading;
       if(identity!==authIdentity())throw new DOMException("登录身份已切换","AbortError");
-      if(state!==hosts.confirmed)throw new DOMException("Host changed","AbortError");
+      if(lease!==hosts.lease(nodeId))throw new DOMException("Host changed","AbortError");
       if(cacheIdentity===identity){
         unfilteredCache={...unfilteredCache,nodes:unfilteredCache.nodes.map(node=>node.node_id===nodeId?{...node,agent_probes:probes}:node)};
         cache=publicWorkspace(unfilteredCache);
@@ -1109,7 +1124,7 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
     },
     subscribe: (user, signal, onChange, onDisconnect, onReady) => {
       const session = hosts;
-      const disconnected = () => session.connection(false);
+      const disconnected = () => session.connection(false,!signal.aborted && !document.hidden);
       session.watchLifecycle(signal);
       return subscribeWorkspace(base,user,signal,event => {
         if (event?.type==="canvas.updated" && event.user_id===user){
@@ -1118,6 +1133,7 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
             canvases.get(session_id)?.refresh?.(message_id,version);
           return;
         }
+        if (event && event.user_id!==user) return;
         if (event) session.event(event);
         onChange(event);
       }, () => { disconnected(); onDisconnect?.(); }, ready => {

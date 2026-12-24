@@ -44,7 +44,7 @@ internal class HostExtensions(
         val page = sync.baseline ?: return null
         if (HostSlot.NodeDetail !in page.onboarding.extensions) return null
         val node = page.nodes[nodeId]?.takeIf { it.attached && it.owned && it.deviceType == "cloud" } ?: return null
-        if (!node.managedModels && sync.current == null) return null
+        if (!node.managedModels && sync.current?.nodes?.get(nodeId) == null) return null
         return managedAgents?.invoke(node)
     }
 

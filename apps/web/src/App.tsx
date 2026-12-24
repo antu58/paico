@@ -529,7 +529,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       let applied=false;
       try {
         const epoch = revision.current;
-        const next = await (api.sync?.({signal:snapshot.signal,domains:requestedDomains,sessionIds:requestedSessions.length<=512?requestedSessions:[]})??api.load(snapshot.signal));
+        const next = await (api.sync?.({signal:snapshot.signal,canCommit:()=>isCurrent() && epoch===revision.current && !mutationLock.current,domains:requestedDomains,sessionIds:requestedSessions.length<=512?requestedSessions:[]})??api.load(snapshot.signal));
         retryDelay = 100;
         if (
           isCurrent() && !snapshot.signal.aborted &&
@@ -538,7 +538,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
         ) {
           applied=true;
           setState((prev) => {
-            return reconcileWorkspace(prev,next);
+            return reconcileWorkspace(prev,next,!!api.hosts?.device);
           });
           if(requestedDomains.includes("tasks"))setTaskHistoryRevision(value=>value+1);
           updateLiveChats(settleLiveChats(liveChatsRef.current,streamsBefore,next));
@@ -631,7 +631,10 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       if (!event) resync();
       else if(api.mode==="remote"&&event.user_id!==state.account!.user_id)return;
       else if (event.type==="token_usage.updated" || event.type==="cloud_storage.updated") return;
-      else if (event.type.startsWith("transfer.")) nodeApi.onEvent(event);
+      else if (event.type.startsWith("transfer.")) {
+        nodeApi.onEvent(event);
+        schedule();
+      }
       else if(event.type.startsWith("chat.stream.")){
         const parsed=streamEvent(event);
         if(!parsed)return;
@@ -663,7 +666,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
         if (event.type==="task.updated" || event.type==="item.updated") domains.add("tasks");
         if (event.type==="worker.updated") domains.add("workers");
         if (event.type==="collaboration.updated") domains.add("collaborations");
-        if (event.type === "bot.updated" || event.type === "connector.updated")
+        if (event.type === "connector.updated")
           setConnectorSyncVersion(value => value + 1);
         if (event.type === "notification.created" || event.type === "notification.updated" || event.type === "toast") {
           revision.current++;
@@ -1692,6 +1695,18 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     setState(prev => (prev ? { ...prev, profile } : prev));
     noticeSuccess(lang === "zh" ? "已恢复默认头像" : "Default avatar restored");
   }
+  const currentEpoch=authEpoch.current;
+  const refreshHosts=useMemo(()=>async (ids?:string[])=>{
+    if(currentEpoch!==authEpoch.current)throw Error("Account changed");
+    const data=await (ids && api.sync ? api.sync({sessionIds:ids}) : api.load());
+    if(currentEpoch!==authEpoch.current || data.account?.user_id!==userId)
+      throw Error("Account unavailable");
+    revision.current++;
+    setState(prev=>reconcileWorkspace(prev,data));
+    // Offline snapshots disconnect HostSync. Restore its subscription via the offline screen.
+    if(data.offline)throw Error("Workspace offline");
+  },[currentEpoch,userId]);
+  const writers=useMemo(()=>modelWriters(userId??"",refreshHosts),[userId,refreshHosts]);
   const logoutButton = (
     <button onClick={() => void mutate({ type: "account.logout" })}>
       <LogOut size={16} strokeWidth={1.5} />
@@ -1761,17 +1776,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
         </button>
       </div>
     </>);
-  const currentEpoch=authEpoch.current;
-  const refreshHosts=async (ids?:string[])=>{
-    if(currentEpoch!==authEpoch.current)throw Error("Account changed");
-    const data=await (ids && api.sync ? api.sync({sessionIds:ids}) : api.load());
-    if(currentEpoch!==authEpoch.current || data.account?.user_id!==state.account?.user_id)
-      throw Error("Account unavailable");
-    revision.current++;
-    setState(prev=>reconcileWorkspace(prev,data));
-    // Offline snapshots disconnect HostSync. Restore its subscription via the offline screen.
-    if(data.offline)throw Error("Workspace offline");
-  };
+
   const retryingRunner=runnerRetryEpoch===currentEpoch;
   const retryRunner=async()=>{
     if(retryingRunner || currentEpoch!==authEpoch.current || api.localRunnerStatus?.()!=="failed")return;
@@ -2154,7 +2159,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     </div>
   );
   return <RefreshHostContext.Provider value={refreshHosts}>
-    <ModelWriters.Provider value={modelWriters(userId ?? "",refreshHosts)}>
+    <ModelWriters.Provider value={writers}>
     <HostRoute key={desktop && desktopAuthIdentity(desktopAuthState) || JSON.stringify([owner,resourceEpoch])} connected={readyAccount===owner} state={state} runner={runner} retryRunner={retryRunner} retryingRunner={retryingRunner} lang={lang}
       navigation={hostNavigation} requestDevices={()=>requestDeviceSync.current?.(true)} openDevice={id=>select("nodes",id)}
       mutate={mutate} refresh={refreshHosts} created={created}

@@ -80,12 +80,13 @@ private fun ModelSelection.summary(options: List<ModelOption>, en: Boolean): Str
 @Composable
 internal fun HostModels(model: AppModel, client: HostClient, host: HostNode, pai: HostPai? = null) {
     val english = model.display.english()
-    val live = client.sync.current?.nodes?.get(host.id) == host && host.owned && host.attached
+    val live = client.sync.current?.nodes?.get(host.id) == host && host.owned && host.attached &&
+        (pai == null || client.sync.current?.bots?.get(pai.id) == pai)
     key(client, host.id, pai?.id, pai?.epoch) {
         if (pai != null) {
             ModelRow(english, host.modelCatalog?.forUse(false), pai.chatModel, host.online, false,
                 inherit = true, default = host.defaultChatModel, effective = pai.effectiveChatModel
-                    ?: host.effectiveChatModel.takeIf { pai.chatModel == null }, revision = host.revision, loading = client.refreshing,
+                    ?: host.effectiveChatModel.takeIf { pai.chatModel == null }, revision = host.revision, loading = !live,
                 failed = client.failed, allowed = live && client.canEditModel(host, pai)) { value ->
                 try {
                     client.saveModel(host, pai, value)
@@ -96,11 +97,11 @@ internal fun HostModels(model: AppModel, client: HostClient, host: HostNode, pai
         } else {
             val writer = client.writeDefault
             ModelDefaults(english, host.modelCatalog, host.defaultChatModel, host.defaultWorkerModel, host.online,
-                revision = host.revision, loading = client.refreshing, failed = client.failed,
+                revision = host.revision, loading = !live, failed = client.failed,
                 effectiveChat = host.effectiveChatModel, effectiveWorker = host.effectiveWorkerModel,
                 allowChat = live && host.capabilities.configureChat, allowWorker = live && host.capabilities.configureAgents,
                 save = if (writer == null) null else { worker, choice ->
-                    if (client.sync.current?.nodes?.get(host.id) != host || client.refreshing || client.failed)
+                    if (client.sync.current?.nodes?.get(host.id) != host || client.failed)
                         throw ApiFailure(409)
                     try { writer(host, worker, choice) }
                     finally { if (model.hosts === client) model.refreshHosts() }

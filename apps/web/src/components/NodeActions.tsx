@@ -248,7 +248,8 @@ export function TerminalSession({ node, close, lang, login }: { node: Node; logi
           };
           if (frame.type === "terminal_output" && frame.data)
             term.write(decode(frame.data),login ? ()=>{
-              if(live)setChallenge(loginChallenge(login,term.buffer.active));
+              const challenge=loginChallenge(login,term.buffer.active);
+              if(live && challenge)setChallenge(challenge);
             } : undefined);
           if (frame.type === "terminal_close" && login) setEnded(true);
           if (frame.type === "terminal_close" && frame.error)
@@ -262,6 +263,7 @@ export function TerminalSession({ node, close, lang, login }: { node: Node; logi
           if (live) setStatus(t("终端连接失败，请确认设备在线", "Could not connect. Check that the device is online."));
         };
         subscription = term.onData((data) => {
+          if (login && !api.hosts?.confirmed?.nodes.some(n=>n.node_id===node.node_id && n.online && n.capabilities.manage_cli))return;
           if (socket?.readyState === WebSocket.OPEN) {
             const bytes = new TextEncoder().encode(data);
             for (let i = 0; i < bytes.length; i += 8192) {
@@ -290,7 +292,7 @@ export function TerminalSession({ node, close, lang, login }: { node: Node; logi
       instance.current = null;
     };
   }, [node.node_id,login]);
-  if(login)return <ManagedLogin challenge={challenge} ended={ended} lang={lang}>
+  if(login)return <ManagedLogin engine={login} challenge={challenge} ended={ended} lang={lang}>
     <div className="remote-terminal" ref={host} aria-label={t("交互登录","Interactive sign-in")}/>
   </ManagedLogin>;
   return (

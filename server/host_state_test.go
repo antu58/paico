@@ -72,6 +72,22 @@ func TestHostStates(t *testing.T) {
 	}
 }
 
+func TestHostProgressRevision(t *testing.T) {
+	h := readyHost()
+	before := h.project().Revision
+	p := &protocol.CLIProgress{Action: "install", Bytes: 1, Total: 10}
+	h.Probes[0].Progress = p
+	start := h.project().Revision
+	p.Bytes, p.Total = 5, 20
+	if start == before || start != h.project().Revision || p.Bytes != 5 || p.Total != 20 {
+		t.Fatal("only byte counters are presentation data; preserve the wire progress")
+	}
+	p.Error = "failed"
+	if start == h.project().Revision {
+		t.Fatal("an install failure must invalidate the revision")
+	}
+}
+
 func TestHostDefaultAndRevision(t *testing.T) {
 	h := readyHost()
 	h.Agents = append(h.Agents, h.Agents[0])

@@ -10,7 +10,7 @@ import type {Mutate} from "./BotView";
 import {DesktopHostSetup, HostGuide} from "./HostSetup";
 import {CreateHostedPai} from "./PaiSetup";
 import {useToast} from "./Toast";
-import {AddDevice,useDeviceDisplay,useHostBaseline,useHostDevices} from "./HostDevices";
+import {AddDevice,useDeviceDisplay,useHostBaseline,useHostDevices,useWorkspaceNode} from "./HostDevices";
 import {Modal} from "./overlays";
 import {readyForCreation} from "../api/hostCommands";
 
@@ -37,7 +37,7 @@ export function HostRoute({state,lang,mutate,refresh,created,canPresent,connecte
   const [step,setStep]=useState<"initial"|"setup"|"invite"|"create"|"closed"|"manual">("initial");
   const zh=lang==="zh";
   const localOnly=!!desktop || /\bElectron\//.test(navigator.userAgent);
-  const local=state.nodes.find(n=>n.local && n.owned && !n.ephemeral && n.device_type==="desktop");
+  const local=useWorkspaceNode(state.nodes.find(n=>n.local && n.owned && !n.ephemeral && n.device_type==="desktop"));
   const here=local && baseline?.nodes.find(n=>n.node_id===local.node_id && n.owned && n.host_attached && n.device_type==="desktop");
   const ready=localOnly ? here && readyForCreation(here) : baseline?.nodes.some(readyForCreation);
   const show=state.show_onboarding_guide;
@@ -83,6 +83,7 @@ export function HostRoute({state,lang,mutate,refresh,created,canPresent,connecte
     if(step==="manual")setStep("closed");
     openDevice(id);
   });
+  const addDevice=useMemo(()=>()=>setStep("manual"),[]);
   const common={lang,close};
   let guide:ReactNode;
   if(step==="create"){
@@ -100,16 +101,16 @@ export function HostRoute({state,lang,mutate,refresh,created,canPresent,connecte
   }else if(step==="manual" || (!ended && step==="setup")){
     if(!localOnly)guide=<HostGuide {...common} extensions={sync && hostExtensions(sync)}/>;
     else if(local && here && runner!=="failed" && !retryingRunner){
-      const enabled=!state.offline && here.online && live===baseline && here.capabilities.manage_cli && here.capabilities.configure_agents;
+      const enabled=!state.offline && here.online && live?.nodes.includes(here)===true && here.capabilities.manage_cli && here.capabilities.configure_agents;
       guide=<DesktopHostSetup {...common} node={local} user={state.account!.user_id} enabled={enabled}
         loginAllowed={!!display && here.online && here.supports_terminal && here.capabilities.manage_cli && here.capabilities.configure_agents}
-        toggle={async(engine,value)=>enabled && sync?.confirmed===live &&
+        toggle={async(engine,value)=>enabled && sync?.confirmed?.nodes.includes(here)===true &&
           mutate({type:"node.agent.enable",node_id:local.node_id,engine,enabled:value})}/>;
     }else guide=<DesktopHostSetup {...common} retry={retryRunner}
       status={retryingRunner?"retrying":runner==="failed"?"start_failed":runner==="ready"?"connecting":"starting"}/>;
   }
   return <HostAcquisition.Provider value={acquisition.accept}>
-    <AddDevice.Provider value={()=>setStep("manual")}>{children}</AddDevice.Provider>
+    <AddDevice.Provider value={addDevice}>{children}</AddDevice.Provider>
     {guide}
   </HostAcquisition.Provider>;
 }

@@ -78,12 +78,12 @@ it("keeps the origin and account read mounted without retaining live access",()=
   expect(badge()?.textContent).toBe("Offline");
   expect(account).not.toBeNull();
   const stale=(online:boolean)=>{
-    expect(sync.confirmed).toBeUndefined();
+    expect(sync.confirmed?.nodes.find(n=>n.node_id===desk.node_id)).toBeUndefined();
     expect(sync.memory(id)).toBeUndefined();
-    expect(document.querySelector("select")).toBeNull();
+    expect(!!document.querySelector("select")).toBe(!!sync.confirmed);
     expect(badge()?.textContent).toBe(online ? undefined : "Offline");
     expect(document.querySelector(".host-origin")).toBe(computer);
-    expect(document.querySelector(".host-memory, .host-choice")).toBeNull();
+    expect(document.querySelector(".host-memory")).toBeNull();
     expect(document.querySelector("output")).toBe(account);
   };
   for(const online of [false,true]){
@@ -110,7 +110,8 @@ it("keeps the origin and account read mounted without retaining live access",()=
   expect(document.querySelector("output")).toBeNull();
   page(true);
   act(()=>sync.event({type:"node.deleted",resource_id:desk.node_id}));
-  expect(document.querySelector(".host-origin,output")).toBeNull();
+  expect(document.querySelector(".host-origin")).toBeNull();
+  expect(document.querySelector("output")).not.toBeNull();
   expect(badge()).toBeNull();
   page(true);
   act(()=>sync.reset());
@@ -183,7 +184,7 @@ it("allows only confirmed physical capabilities and immediately closes the menu 
   await click("Client update");
   expect(button("Check and update")!.disabled).toBe(false);
   act(()=>sync.event({type:"node.updated",resource_id:desk.node_id}));
-  expect(document.querySelector("dialog")).toBeNull();
+  expect(button("Check and update")!.disabled).toBe(true);
   expect(byLabel("Manage agents")!.disabled).toBe(true);
   expect(byLabel("More device actions")!.disabled).toBe(true);
   publish({...http.complete.body,nodes:[{...desk,owned:undefined}]});
@@ -248,7 +249,7 @@ it("updates ten download frames in place, even when every host revision changes"
     const before=sync.deviceDisplay;
     act(()=>sync.event({type:"node.updated",resource_id:desk.node_id}));
     expect(sync.deviceDisplay).toBe(before);
-    expect(sync.confirmed).toBeUndefined();
+    expect(sync.confirmed?.nodes).toEqual([]);
     expect(button("Cancel")!.disabled).toBe(true);
     expect(deviceAvailability(sync.deviceDisplay?.nodes[0],"zh")).not.toContain("确认中");
     expect(nodes.every(n=>n.isConnected)).toBe(true);
@@ -278,8 +279,8 @@ it("rejects an old scan after revocation and keeps partial capability grants ind
   await renderDevice({});
   await act(async()=>byLabel("Manage agents")!.click());
   await click("Rescan");
-  act(()=>sync.event({type:"node.agent.updated",resource_id:desk.node_id}));
-  expect(document.querySelector("dialog")).toBeNull();
+  act(()=>sync.event({type:"node.agent.updated",resource_id:"agent",payload:{node_id:desk.node_id}}));
+  expect(button("Scanning…")!.disabled).toBe(true);
   publish({...http.complete.body,nodes:[{...desk,host_revision:"revoked",capabilities:{configure_agents:true}}]});
   await act(async()=>resolve([{engine:"claude",managed:true,status:"not_installed",found:false,runnable:false}]));
   expect(byLabel("Manage agents")).toBeNull();
@@ -393,7 +394,7 @@ it("keeps physical model rows and an open editor during sibling refresh but drop
   await click("Default chat");
   const editor=document.querySelector("dialog")!;
   act(()=>sync.event({type:"node.updated",resource_id:"sibling"}));
-  expect(sync.confirmed).toBeUndefined();
+  expect(sync.confirmed?.nodes[0]).toBe(sync.snapshot?.nodes[0]);
   expect(editor.isConnected && row.isConnected).toBe(true);
   publish(page);
   expect(editor.isConnected && row.isConnected).toBe(true);

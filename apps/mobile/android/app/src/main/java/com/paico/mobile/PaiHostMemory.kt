@@ -25,7 +25,6 @@ internal fun memorySummaryText(english: Boolean, summary: JsonObject?): String {
 internal fun MemorySummaryRow(english: Boolean, client: HostClient, pai: HostPai) {
     val lease = client.sync.memoryLease(pai.id, null)
     val value = when {
-        client.sync.current == null -> if (english) "Checking…" else "确认中…"
         !pai.hostOnline -> if (english) "Device offline" else "设备离线"
         else -> memorySummaryText(english, lease?.let(client.extensions.memorySummary))
     }

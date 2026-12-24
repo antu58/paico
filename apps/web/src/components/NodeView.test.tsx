@@ -493,6 +493,28 @@ it("does not expose historical allowed directories on desktop or server nodes",a
  }
 });
 
+it.each([false,true])("keeps absent and explicitly disabled managed agents in + only (local=%s)",async local=>{
+ const {previewSeed}=await import("../api/seed");
+ const state=previewSeed(),node=state.nodes.find(n=>n.device_type==="desktop")!;
+ if(local)bridge.desktop={isDesktop:true,runnerStatus:async()=>({node_id:node.node_id,running:true})} as DesktopBridge;
+ const mutate=vi.fn(async()=>true);
+ const probes:AgentCapability[]=["codex","claude","agy","gemini","kimi","pi-agent","opencode","qwen"].map((engine,i)=>({
+   engine:engine as AgentCapability["engine"],managed:true,found:!i,runnable:!i,available:!i,status:i?"not_installed":"ready"
+ }));
+ const draw=(enabled:boolean)=>act(async()=>root.render(<ToastProvider lang="en"><NodeView
+   node={{...node,local,agents:[{kind:"codex",agent_id:"a",enabled}],agent_probes:probes}}
+   state={state} lang="en" mutate={mutate} openList={()=>{}}/></ToastProvider>));
+ await draw(true);
+ expect(host.querySelectorAll(".managed-cli")).toHaveLength(1);
+ await draw(false);
+ expect(host.querySelector(".managed-cli")).toBeNull();
+ expect(host.textContent).toContain("No agents. Select +");
+ await act(async()=>host.querySelector<HTMLButtonElement>(".node-add-agent")!.click());
+ expect(document.querySelectorAll("dialog .managed-cli")).toHaveLength(8);
+ await act(async()=>document.querySelector<HTMLButtonElement>('dialog [role=switch][aria-label=Codex]')!.click());
+ expect(mutate).toHaveBeenCalledWith({type:"node.agent.enable",node_id:node.node_id,engine:"codex",enabled:true});
+});
+
 it("hides a disabled external agent in details but retains its management switch",async()=>{
  const {previewSeed}=await import("../api/seed");
  const {reduceWorkspace}=await import("../api/preview");

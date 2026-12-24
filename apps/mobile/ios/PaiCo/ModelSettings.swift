@@ -127,21 +127,21 @@ extension HostWorkspace {
                 (target == .worker ? $0.supports_worker : $0.supports_chat)
         }
         let unique = options.map { Set($0.map(\.value)).count == $0.count } == true
-        return ModelContext(owner: account, nodeID: nodeID, revision: revision, generation: generation,
+        return ModelContext(owner: account, nodeID: nodeID, revision: revision, generation: lease(nodeID),
                             target: target, epoch: epoch, online: host.online, options: unique ? options : nil, saved: saved)
     }
 
     // Rebind a draft only if the new grant describes exactly the same setting.
     func revalidated(_ draft: ModelContext) -> ModelContext? {
         var expected = draft
-        expected.generation = generation
+        expected.generation = lease(draft.nodeID)
         let live = modelContext(draft.nodeID, draft.target)
         return live == expected ? live : nil
     }
 
     // The adapter grants access per account, target and version. Never use the legacy chat PATCH for these values.
     func saveModel(_ value: ModelSelection?, in context: ModelContext) async throws {
-        guard !checking, context == modelContext(context.nodeID, context.target),
+        guard context == modelContext(context.nodeID, context.target),
               context.accepts(value), let write = modelWriter?(context) else { throw SkiffError.invalidInput }
         try Task.checkCancellation()
         try await write(value)
@@ -290,7 +290,7 @@ private struct ModelPicker: View {
             ToolbarItem(placement: .cancellationAction) { SkiffSheetButton(.cancel) { dismiss() }.disabled(saving) }
             ToolbarItem(placement: .confirmationAction) {
                 SkiffSheetButton(.confirm(p.text("保存", "Save")), busy: saving, action: save)
-                    .disabled(hosts.checking || status != nil || readOnly || !context.accepts(draft))
+                    .disabled(status != nil || readOnly || !context.accepts(draft))
                     .accessibilityIdentifier("model-save")
             }
         }

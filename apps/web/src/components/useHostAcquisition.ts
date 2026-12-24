@@ -1,4 +1,4 @@
-import {createContext,useLayoutEffect,useMemo,useState} from "react";
+import {createContext,useLayoutEffect,useMemo,useState,useSyncExternalStore} from "react";
 import {readyForCreation} from "../api/hostCommands";
 import type {HostSync} from "../api/hostSync";
 import {validNodeId,type HostSnapshot} from "../api/hostSnapshot";
@@ -7,13 +7,15 @@ import type {Workspace} from "../api/models";
 export const HostAcquisition=createContext<((id:string)=>boolean)|undefined>(undefined);
 export const acquisitionLifetime=30_000;
 
-type Pending={id:string;before?:HostSnapshot["onboarding"];expires:number};
+type Pending={id:string;before:number;expires:number};
+const idle=()=>()=>{};
 
 // The shell outlives a granted slot. Its visibility may end before the result
 // arrives. Only a newer confirmed projection can authorize the destination.
 export function useHostAcquisition(sync:HostSync|undefined, navigation:object, state:Workspace,
   hosts:HostSnapshot|undefined, request:()=>void, open:(id:string)=>void) {
   const [pending,setPending]=useState<Pending>();
+  const projection=useSyncExternalStore(sync?.observe??idle,()=>pending ? sync?.projection : undefined);
   const scope=useMemo(()=>{
     let active=false, intent:Pending|undefined;
     let timer:ReturnType<typeof setTimeout>|undefined;
@@ -24,7 +26,7 @@ export function useHostAcquisition(sync:HostSync|undefined, navigation:object, s
     };
     const accept=(id:string)=>{
       if(!active || !sync || intent || !validNodeId(id))return false;
-      intent={id,before:sync.snapshot?.onboarding,expires:Date.now()+acquisitionLifetime};
+      intent={id,before:sync.projection,expires:Date.now()+acquisitionLifetime};
       setPending(intent);
       timer=setTimeout(finish,acquisitionLifetime);
       request();
@@ -38,7 +40,7 @@ export function useHostAcquisition(sync:HostSync|undefined, navigation:object, s
     return scope.start();
   },[scope]);
   useLayoutEffect(()=>{
-    if(!pending || !scope.owns(pending) || !hosts || hosts.onboarding===pending.before || state.offline)return;
+    if(!pending || !scope.owns(pending) || !hosts || projection===pending.before || state.offline)return;
     const {id}=pending, setup=hosts.onboarding;
     if(Date.now()>=pending.expires)return scope.finish();
     const node=hosts.nodes.find(n=>n.node_id===id);
@@ -53,6 +55,6 @@ export function useHostAcquisition(sync:HostSync|undefined, navigation:object, s
     }else if(!state.bots.length && !hosts.bots.length && hosts.nodes.some(readyForCreation)){
       scope.finish();
     }
-  },[scope,pending,state,hosts]);
+  },[scope,pending,state,hosts,projection]);
   return {accept:scope.accept,waiting:!!pending && scope.owns(pending)};
 }

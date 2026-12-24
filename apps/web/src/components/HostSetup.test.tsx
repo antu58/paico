@@ -142,7 +142,8 @@ it("renders only a scoped summary date or explicit null, clearing it on disconne
   expect(text()).toContain("2026");
   expect(document.querySelector(".host-origin button, .host-origin svg, dialog")).toBeNull();
   act(()=>sync.connection(false));
-  expect(text()).toContain("确认中");
+  expect(text()).toContain("暂不可用");
+  expect(text()).not.toContain("2026");
   state.nodes[0].capabilities.memory_read=false;
   act(()=>{sync.connection(true);sync.begin().publish({...state});});
   expect(text()).toContain("暂不可用");

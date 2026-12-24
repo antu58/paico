@@ -41,6 +41,13 @@ class AgentConfigurationTest {
         assertTrue(current().detailAgents.any { it.engine == "codex" && it.enabled })
         val allDisabled = initial.copy(agents = initial.agents.map { it.copy(enabled = false) })
         assertTrue(allDisabled.detailAgents.isEmpty())
+        val catalog = externalAgents.map { (engine, _) ->
+            AgentProbe(engine, engine == "codex", false, managed = true)
+        }
+        assertEquals(listOf("codex"), initial.copy(agent_probes = catalog).detailCLIs.map { it.engine })
+        val hidden = allDisabled.copy(agent_probes = catalog)
+        assertTrue(hidden.detailCLIs.isEmpty())
+        assertEquals(externalAgents.size, hidden.agent_probes.size)
         assertEquals(setOf("codex", "agy"), allDisabled.externalRegistrations.map { it.engine }.toSet())
         val empty = repository.load().nodes.single { it.node_id == "demo-no-cli" }
         assertTrue(empty.online && empty.canManageExternalAgents())

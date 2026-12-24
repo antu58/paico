@@ -63,7 +63,7 @@ struct DeviceSecret: Decodable, Equatable {
               let host = hosts.baseline?.nodes[node.id], host.owned == true,
               host.device_type == node.type else { return .denied }
         guard host.online, current.online else { return .offline }
-        return hosts.current == nil ? .pending : .live
+        return hosts.current?.nodes[node.id] == nil ? .pending : .live
     }
 
     var enabled: Bool { access == .live && task == nil && rows != nil }

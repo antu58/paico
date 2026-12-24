@@ -33,14 +33,29 @@ export function sameSnapshot(a:unknown,b:unknown):boolean{
  const x=a as Record<string,unknown>,y=b as Record<string,unknown>,keys=Object.keys(x);
  return keys.length===Object.keys(y).length&&keys.every(k=>Object.hasOwn(y,k)&&sameSnapshot(x[k],y[k]));
 }
+export function shareRows<T>(before:T[],after:T[],key:(row:T)=>string) {
+ if(before===after)return before;
+ const old=new Map(before.map(row=>[key(row),row]));
+ const rows=after.map(row=>{
+   const previous=old.get(key(row));
+   return previous && sameSnapshot(previous,row) ? previous : row;
+ });
+ return rows.length===before.length && rows.every((row,i)=>row===before[i]) ? before : rows;
+}
 // Durable snapshots replace transcripts even during an outstanding send.
 // Only transient bubbles belong to the local request; queue transitions and
 // final/interrupted assistant rows must not wait for its HTTP response.
-export function reconcileWorkspace(previous:Workspace|null,next:Workspace):Workspace {
+export function reconcileWorkspace(previous:Workspace|null,next:Workspace,deviceStore=false):Workspace {
  next=cleanWorkspace(next);
  if(!previous)return next;
  if(previous.account && previous.account.user_id===next.account?.user_id && previous.sessions!==next.sessions)
    next={...next,sessions:reconcileResources(previous.sessions,next.sessions)};
+ // Device details subscribe directly to the committed probes. Do not repaint
+ // conversations for telemetry when membership and all other facts are equal.
+ if(deviceStore && previous.nodes!==next.nodes && previous.nodes.length===next.nodes.length &&
+    next.nodes.every((node,i)=>node===previous.nodes[i] ||
+      sameSnapshot({...node,agent_probes:previous.nodes[i].agent_probes},previous.nodes[i])))
+   next={...next,nodes:previous.nodes};
  if(sameSnapshot(previous,next))return previous;
  return next;
 }

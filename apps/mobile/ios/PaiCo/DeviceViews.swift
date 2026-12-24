@@ -114,7 +114,7 @@ struct NodeListRow: View {
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("skiff-node-row-" + node.id)
-            if !node.isCloud, state.hosts == nil || state.hosts?.deviceDisplay?.nodes[node.id]?.owned == true { NodeRowMenu(node: node).disabled(state.hosts != nil && state.hosts?.current == nil).padding(.trailing, compact ? 0 : 6) }
+            if !node.isCloud, state.hosts == nil || state.hosts?.baseline?.nodes[node.id]?.owned == true { NodeRowMenu(node: node).disabled(state.hosts != nil && state.hosts?.current?.nodes[node.id] == nil).padding(.trailing, compact ? 0 : 6) }
         }
         .background(compact ? (selected ? SkiffTheme.selectionBg : Color.clear) : ProfileStyle.card,
                     in: RoundedRectangle(cornerRadius: compact ? 8 : 16, style: .continuous))
@@ -552,8 +552,7 @@ struct NodeDetail: View {
     }
 
     private func detail(_ node: Node) -> some View {
-        let host = state.hosts?.deviceDisplay?.nodes[node.id]
-        let display = state.hosts?.baseline?.nodes[node.id]
+        let host = state.hosts?.baseline?.nodes[node.id]
         let preview = state.preview
         return VStack(spacing: 0) {
             ScrollView {
@@ -610,7 +609,7 @@ struct NodeDetail: View {
                         }
                     }
 
-                    if let host = display, host.host_attached, host.owned == true, !node.isCloud,
+                    if let host, host.host_attached, host.owned == true, !node.isCloud,
                        host.hasModelSettings || host.effective_chat_model != nil || host.effective_worker_model != nil {
                         DeviceModelDefaults(host: host)
                     }
@@ -640,7 +639,7 @@ struct NodeDetail: View {
                         DeviceSecretsSection(node: node)
                     }
 
-                    if let host = display, host.device_type == "cloud" {
+                    if let host, host.device_type == "cloud" {
                         if let detail = state.hostExtensions.view(.nodeDetail, nodeID: node.id) {
                             detail
                         } else if let agents = host.agents, !agents.isEmpty {
@@ -687,7 +686,7 @@ struct NodeDetail: View {
                             }
                             .padding(.horizontal, 2)
 
-                            if node.visibleAgents.isEmpty && node.managedCLIs.isEmpty {
+                            if node.visibleAgents.isEmpty && node.detailCLIs.isEmpty {
                                 let noCLI = node.canManageExternalAgents && node.registeredAgents.isEmpty &&
                                     AgentProbe.supportedEngines.allSatisfy { node.availability($0) == .notInstalled }
                                 SkiffCard {
@@ -695,7 +694,7 @@ struct NodeDetail: View {
                                         Text(noCLI ? p.text("未检测到智能体", "No agents detected") : p.text("暂无智能体", "No agents"))
                                             .font(.system(size: 14, weight: .medium))
                                         if node.canManageExternalAgents {
-                                            Text(p.text("点按 + 查看支持的智能体", "Tap + to see supported agents"))
+                                            Text(p.text("点按右上角 + 添加智能体", "Tap + at the top right to add an agent"))
                                                 .font(.system(size: 12))
                                                 .foregroundStyle(SkiffTheme.muted)
                                         }
@@ -707,7 +706,7 @@ struct NodeDetail: View {
                                 }
                             }
                             VStack(spacing: 10) {
-                                ForEach(node.managedCLIs, id: \.engine) { probe in
+                                ForEach(node.detailCLIs, id: \.engine) { probe in
                                     if let agent = node.externalAgent(probe.engine), probe.ready {
                                         NodeAgentRow(agent: effectiveAgent(agent, node: node), online: node.online,
                                                      onEdit: { editingAgent = agent },
@@ -741,7 +740,7 @@ struct NodeDetail: View {
                 .frame(maxWidth: .infinity)
             }
         }
-        .disabled(!preview && state.hosts?.current == nil)
+        .disabled(!preview && state.hosts?.current?.nodes[node.id] == nil)
         .navigationTitle(node.localizedDisplayName(chinese: p.chinese))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -751,7 +750,7 @@ struct NodeDetail: View {
                                    importFile: { importing = true }, openTerminal: { terminal = true },
                                    openDesktop: { desktop = true }, openUpdate: { maintenance = DeviceMaintenance(state, node) },
                                    rename: { renaming = true }, confirmDeletion: { confirmDeletion = true })
-                        .disabled(!preview && state.hosts?.current == nil)
+                        .disabled(!preview && state.hosts?.current?.nodes[node.id] == nil)
                 }
             }
         }

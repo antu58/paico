@@ -23,6 +23,32 @@ function start() {
   return sync;
 }
 
+it("freezes only the affected entities and drains a flood without reviving old grants",()=>{
+  const s=start(), state=s.snapshot!, lease=s.memory(pai)!;
+  for(let i=0;i<30;i++){
+    const ticket=s.begin();
+    s.event({type:"node.agent.updated",resource_id:"agent",payload:{node_id:"other"}});
+    ticket.publish(ticket.decode({...fixture(),cursor:String(i)},true));
+    expect(s.snapshot?.cursor).toBe(String(i));
+    expect(s.snapshot?.nodes).toBe(state.nodes);
+    expect(s.snapshot?.bots).toBe(state.bots);
+    expect(s.confirmed?.nodes[0]).toBe(state.nodes[0]);
+    expect(s.memory(pai)?.signal).toBe(lease.signal);
+  }
+  const read=s.begin();
+  s.event({type:"node.updated",resource_id:"desk"});
+  read.publish(read.decode(fixture(),true));
+  expect(lease.signal.aborted).toBe(true);
+  expect(s.confirmed?.nodes).toEqual([]);
+  expect(s.memory(pai)).toBeUndefined();
+  s.begin().publish(state);
+  expect(s.memory(pai)?.signal).not.toBe(lease.signal);
+  const confirmed=s.confirmed;
+  s.event({type:"transfer.signal",resource_id:"transfer"});
+  expect(s.requiresFull).toBe(false);
+  expect(s.confirmed).toBe(confirmed);
+});
+
 it("isolates Pai presence by host generation, login and confirmed connection",()=>{
   const sync = start(), base = sync.confirmed!, bot = base.bots[0];
   const status = () => sync.paiPresence(pai,"desk");
