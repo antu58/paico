@@ -12,7 +12,7 @@ import (
 
 func TestDeviceToolsWebSocket(t *testing.T) {
 	f := newAgentProbeFixture(t)
-	tool := protocol.DeviceTool{ID: "github", Installed: true, Name: "private-diagnostic", Version: "private-version"}
+	tool := protocol.DeviceTool{ID: "github", Installed: true, Manageable: true, Name: "private-diagnostic", Version: "private-version"}
 	ws := f.connect("computer", true, nil, nil, nil, tool)
 	checkDeviceTools(t, f, ws, "computer", tool)
 }
@@ -37,7 +37,7 @@ func checkDeviceTools(t *testing.T, f *agentProbeFixture, ws *websocket.Conn, no
 		ch := make(chan *httptest.ResponseRecorder, 1)
 		go func() { ch <- f.call(owner, method, base+path, op, "") }()
 		m := readAgentProbeFrame(t, ws)
-		if m.Type != kind || m.Tool != "github" || !validID.MatchString(m.RequestID) {
+		if m.Type != kind || m.Tool != "github" || kind == protocol.ToolManage && path != "/github/"+m.Status || !validID.MatchString(m.RequestID) {
 			t.Fatal("unexpected command")
 		}
 		must(ws.WriteJSON(protocol.Message{Type: protocol.ToolResult, RequestID: id(), Error: "private-diagnostic"}))
@@ -45,6 +45,15 @@ func checkDeviceTools(t *testing.T, f *agentProbeFixture, ws *websocket.Conn, no
 		w := <-ch
 		check(w, code)
 		return w.Body.String()
+	}
+	check(f.call(owner, "POST", base+"/github/update", "manageDeviceTool", ""), 400)
+	check(f.call("other-subject", "POST", base+"/github/install", "manageDeviceTool", ""), 404)
+	if tool.Manageable {
+		for _, op := range []string{"install", "uninstall"} {
+			rpc("POST", "/github/"+op, "manageDeviceTool", protocol.ToolManage, 200)
+		}
+	} else {
+		check(f.call(owner, "POST", base+"/github/install", "manageDeviceTool", ""), 409)
 	}
 	if !strings.Contains(rpc("POST", "/github/login/start", "startDeviceToolLogin", protocol.ToolLoginStart, 200), "ABCD-1234") {
 		t.Fatal("missing challenge")

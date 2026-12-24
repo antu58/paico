@@ -47,7 +47,9 @@ func readAgyProfile(home string) (agyProfile, error) {
 		switch rel {
 		case agyUnified, agySession, ".paico-models.json":
 		case ".gemini/oauth_creds.json", ".gemini/credentials.json":
-			p.ready = p.ready || len(profileSecrets(rel, b)) > 0
+			if os.Getenv("PAICO_MANAGED_HOME") == "" {
+				p.ready = p.ready || len(profileSecrets(rel, b)) > 0
+			}
 		default:
 			p.ready = p.ready || agyTokenPresent(b)
 		}

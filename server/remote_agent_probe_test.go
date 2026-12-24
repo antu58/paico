@@ -224,7 +224,13 @@ func TestManageNodeCLI(t *testing.T) {
 		assertProbeHTTP(t, post(tc.node, tc.tool, tc.body), tc.status, "")
 	}
 	exec(ctx, f.a.db, "UPDATE agent_nodes SET default_worker_engine='codex' WHERE user_id=$1 AND id='desktop'", user)
-	for _, action := range []string{"install", "cancel", "update", "uninstall"} {
+	assertProbeHTTP(t, post("desktop", "codex", `{"action":"logout"}`), 409, "")
+	probes[0] = protocol.AgentProbeStatus{Engine: "codex", Version: "0.180.0", Managed: true, Found: true, Available: true, Runnable: true, Status: "ready"}
+	must(ws.WriteJSON(protocol.Message{Type: "heartbeat", AgentProbes: &probes, DetectedEngines: &[]string{"codex"}}))
+	if readAgentProbeFrame(t, ws).Type != "heartbeat" {
+		t.Fatal("ready heartbeat rejected")
+	}
+	for _, action := range []string{"install", "cancel", "update", "logout", "uninstall"} {
 		done := make(chan *httptest.ResponseRecorder, 1)
 		go func() { done <- post("desktop", "codex", `{"action":"`+action+`"}`) }()
 		m := readAgentProbeFrame(t, ws)
@@ -248,7 +254,7 @@ func TestManageNodeCLI(t *testing.T) {
 	if !exists(ctx, f.a.db, "SELECT FROM agent_nodes WHERE user_id=$1 AND id='desktop' AND default_worker_engine='codex'", user) {
 		t.Fatal("cleared default before removal")
 	}
-	probes[0].Progress = nil
+	probes[0] = protocol.AgentProbeStatus{Engine: "codex", Managed: true, Status: "not_installed"}
 	must(ws.WriteJSON(protocol.Message{Type: "heartbeat", AgentProbes: &probes}))
 	if readAgentProbeFrame(t, ws).Type != "heartbeat" || !exists(ctx, f.a.db, "SELECT FROM agent_nodes WHERE user_id=$1 AND id='desktop' AND default_worker_engine IS NULL", user) {
 		t.Fatal("removed default retained")

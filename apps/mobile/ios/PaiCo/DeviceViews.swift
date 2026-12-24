@@ -171,6 +171,7 @@ private struct ManagedCLIRow: View {
 
     private var status: String? {
         if let op = probe.progress, probe.running {
+            if op.action == "logout" { return p.text("正在退出", "Signing out") }
             if op.action == "uninstall" { return p.text("卸载中", "Uninstalling") }
             let title = op.action == "update" ? p.text("更新中", "Updating") : p.text("正在启用", "Enabling")
             if let total = op.total, total > 0 { return title + " \((op.bytes ?? 0) * 100 / total)%" }
@@ -214,6 +215,7 @@ private struct ManagedCLIRow: View {
                     Task { _ = await state.setAgentEnabled(nodeID: node.id, engine: probe.engine, enabled: enabled) }
                 })).labelsHidden().accessibilityIdentifier("skiff-agent-toggle-" + probe.engine)
             case "login": Button(p.text("登录", "Sign in")) { login = true }.disabled(!node.canTerminal)
+                .accessibilityIdentifier("agent-login-" + probe.engine)
             case "install" where !probe.found: Button(p.text("启用", "Enable")) { act("install") }
             default: EmptyView()
             }
@@ -245,6 +247,7 @@ private struct ManagedCLIRow: View {
                         Button(p.text("取消默认", "Clear default")) { Task { _ = await state.setDefaultWorker(nodeID: node.id, engine: nil) } }
                     }
                     Divider()
+                    if probe.ready { Button(p.text("退出登录", "Sign out")) { act("logout") } }
                     Button(p.text("卸载", "Uninstall"), role: .destructive) { confirm = true }
                 } label: { MaintenanceIcon(available: updateAvailable).frame(width: 44, height: 44).contentShape(Rectangle()) }
                 .accessibilityLabel(updateAvailable ? p.text("更多，有可用更新", "More, update available") : p.text("更多", "More"))
@@ -254,7 +257,11 @@ private struct ManagedCLIRow: View {
         .font(.subheadline)
         .frame(minHeight: 44)
         .disabled(!node.online || state.busy)
-        .sheet(isPresented: $login) { NavigationStack { TerminalView(node: node, login: probe.engine) } }
+        .sheet(isPresented: $login) {
+            NavigationStack { TerminalView(node: node, login: probe.engine) }.interactiveDismissDisabled(true)
+                .presentationDetents([.medium, .large])
+        }
+        .onChange(of: probe.ready || !node.canTerminal) { _, done in if done { login = false } }
         .alert(p.text("卸载 \(name)？", "Uninstall \(name)?"), isPresented: $confirm) {
             Button(p.text("取消", "Cancel"), role: .cancel) {}
             Button(p.text("卸载", "Uninstall"), role: .destructive) { act("uninstall") }
@@ -488,6 +495,19 @@ private struct NodeQuotaRow: View {
     }
 }
 
+struct DeviceAddIcon: View {
+    var body: some View {
+        Image(systemName: "plus")
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(SkiffTheme.muted)
+            .frame(width: 24, height: 24)
+            .background(SkiffTheme.card, in: Circle())
+            .overlay { Circle().strokeBorder(SkiffTheme.line, lineWidth: 1) }
+            .frame(width: 36, height: 34, alignment: .trailing)
+            .contentShape(Rectangle())
+    }
+}
+
 struct DeviceHelpHeading: View {
     @EnvironmentObject private var p: Preferences
     @State private var open = false
@@ -669,14 +689,7 @@ struct NodeDetail: View {
                                 Spacer(minLength: 8)
                                 if node.canManageExternalAgents {
                                     Button { managingAgents = true } label: {
-                                        Image(systemName: "plus")
-                                            .font(.system(size: 12, weight: .semibold))
-                                            .foregroundStyle(SkiffTheme.muted)
-                                            .frame(width: 24, height: 24)
-                                            .background(SkiffTheme.card, in: Circle())
-                                            .overlay { Circle().strokeBorder(SkiffTheme.line, lineWidth: 1) }
-                                            .frame(width: 36, height: 34, alignment: .trailing)
-                                            .contentShape(Rectangle())
+                                        DeviceAddIcon()
                                     }
                                     .buttonStyle(.plain)
                                     .accessibilityLabel(p.text("管理智能体", "Manage agents"))
@@ -1591,6 +1604,44 @@ struct NodeAgentEditor: View {
     }
 }
 
+struct ManagedLoginChallenge: Equatable {
+    let url: URL
+    let code: String?
+
+    static func parse(_ engine: String, _ output: String) -> Self? {
+        // Strip complete escape sequences after joining frames; a single CSI
+        // or OSC may span multiple transport messages.
+        let text = String(output.suffix(16384)).replacingOccurrences(
+            of: #"\x1B(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1B]*(?:\x07|\x1B\\))"#, with: "", options: .regularExpression)
+        let fields = text.split { $0.isWhitespace || $0 == "<" || $0 == ">" || $0 == "\"" || $0 == "'" }
+        let device = engine == "codex" ? "https://auth.openai.com/codex/device" : DeviceToolLogin.authorizationPage
+        let tokens = fields.map(String.init) + zip(fields, fields.dropFirst()).map { String($0) + String($1) }
+        let code = tokens.first { $0.wholeMatch(of: /[A-Z0-9]{4}-[A-Z0-9]{4,5}/) != nil }
+        if engine == "codex" {
+            guard tokens.contains(device), let code, let url = URL(string: device) else { return nil }
+            return .init(url: url, code: code)
+        }
+        for field in fields.reversed() where field.hasPrefix("https://") {
+            let raw = String(field)
+            guard let parts = URLComponents(string: raw), let url = parts.url, let host = parts.host,
+                  parts.user == nil, parts.password == nil, parts.port == nil else { continue }
+            if raw == device, let code { return .init(url: url, code: code) }
+            let route = host + parts.path
+            let query = parts.queryItems ?? []
+            if ["claude.ai/oauth/authorize", "console.anthropic.com/oauth/authorize", "platform.claude.com/oauth/authorize",
+                "accounts.google.com/o/oauth2/v2/auth", "accounts.google.com/o/oauth2/auth", "auth.openai.com/oauth/authorize",
+                "github.com/login/oauth/authorize"].contains(route),
+               query.contains(where: { $0.name == "client_id" }), query.contains(where: { $0.name == "redirect_uri" }) {
+                return .init(url: url, code: nil)
+            }
+            if ["chat.qwen.ai", "www.kimi.com", "kimi.com"].contains(host), ["/authorize", "/device"].contains(parts.path),
+               let value = query.first(where: { $0.name == "user_code" })?.value ?? code,
+               value.wholeMatch(of: /[A-Z0-9-]{6,12}/) != nil { return .init(url: url, code: value) }
+        }
+        return nil
+    }
+}
+
 struct TerminalFrame: Codable, Equatable {
     var type: String
     var data: String? = nil
@@ -1616,6 +1667,7 @@ private final class TerminalSession: ObservableObject {
     @Published var output = ""
     @Published var connected = false
     @Published var failure: Error?
+    @Published var ended = false
     private var socket: URLSessionWebSocketTask?
     private var session: URLSession?
     private var task: Task<Void, Never>?
@@ -1624,13 +1676,17 @@ private final class TerminalSession: ObservableObject {
     private var pendingUTF8 = Data()
     func start(state: AppState, node: Node, login: String?) {
         stop()
-        output = ""; failure = nil; pendingUTF8 = Data()
+        output = ""; failure = nil; ended = false; pendingUTF8 = Data()
         generation += 1
         let current = generation
         preview = state.preview
         if preview {
             connected = true
-            output = state.preferences.text("离线终端预览\n", "Offline terminal preview\n") + "$ "
+            if login == "codex" {
+                let sample = Data("\r\nWelcome to Codex [v\u{1b}[90m0.180.0\u{1b}[0m]\r\n\u{1b}[90mOpenAI's command-line coding agent\u{1b}[0m\r\n\r\nFollow these steps to sign in with ChatGPT using device code authorization:\r\n\r\n1. Open this link in your browser and sign in to your account\r\n   \u{1b}[94mhttps://auth.openai.com/\r\ncodex/device\u{1b}[0m\r\n\r\n2. Enter this one-time code \u{1b}[90m(expires in 15 minutes)\u{1b}[0m\r\n   \u{1b}[94mDEMO-\r\n12345\u{1b}[0m\r\n\r\n\u{1b}[90mContinue only if you started this login in Codex. If a website or another person gave you this code, cancel.\u{1b}[0m\r\n\r\n".utf8)
+                for i in stride(from: 0, to: sample.count, by: 7) { append(sample.subdata(in: i..<min(sample.count, i+7))) }
+            }
+            else { output = state.preferences.text("离线终端预览\n", "Offline terminal preview\n") + "$ " }
             return
         }
         task = Task { [weak self] in
@@ -1651,7 +1707,8 @@ private final class TerminalSession: ObservableObject {
                     guard self.generation == current else { return }
                     if let data = frame.output { self.append(data) }
                     if frame.type == "terminal_close" {
-                        if let error = frame.error, !error.isEmpty { self.output += "\n" + error }
+                        self.ended = true
+                        if login == nil, let error = frame.error, !error.isEmpty { self.output += "\n" + error }
                         self.stop(); return
                     }
                 }
@@ -1701,7 +1758,55 @@ struct TerminalView: View {
     @FocusState private var commandFocused: Bool
     let node: Node
     var login: String? = nil
+    @State private var interactive = false
+    @State private var browser: URL?
     var body: some View {
+        Group {
+            if let login, !interactive { signIn(login) }
+            else { terminal }
+        }
+        .onAppear { connection.start(state: state, node: node, login: login) }
+        .onDisappear { connection.stop() }
+        .onChange(of: phase) { _, value in if value == .background && login == nil { connection.stop() } }
+    }
+
+    private func signIn(_ engine: String) -> some View {
+        let name = AgentProbe.label(engine)
+        let challenge = ManagedLoginChallenge.parse(engine, connection.output)
+        return ScrollView {
+            VStack(spacing: 18) {
+                if connection.ended || connection.failure != nil {
+                    Text(p.text("登录会话已结束，请查看智能体状态。", "Sign-in session ended. Check the agent status."))
+                    Button(p.text("重试", "Retry")) { connection.start(state: state, node: node, login: engine) }
+                } else if phase == .active {
+                    if let challenge {
+                        if let code = challenge.code {
+                            Text(p.text("复制一次性验证码，在授权页输入后返回。", "Copy the one-time code, enter it on the authorization page, then return here."))
+                            Text(code).font(.title2.monospaced().weight(.semibold)).accessibilityIdentifier("agent-login-code")
+                            Button(p.text("复制验证码", "Copy code")) { state.copyText(code, expiresAt: .now.addingTimeInterval(300)) }
+                                .accessibilityIdentifier("agent-login-copy")
+                        }
+                        Button(p.text("打开授权页", "Open authorization page")) {
+                            if !state.preview { browser = challenge.url }
+                        }.buttonStyle(.borderedProminent).accessibilityIdentifier("agent-login-authorize")
+                    }
+                    ProgressView(challenge == nil ? p.text("正在获取登录信息…", "Getting sign-in details…") : p.text("等待授权…", "Waiting for authorization…"))
+                    if engine != "codex", challenge?.code == nil, connection.connected {
+                        Button(p.text("继续交互登录", "Continue interactive sign-in")) { interactive = true }
+                    }
+                }
+            }.padding(20).frame(maxWidth: .infinity)
+        }
+        .navigationTitle(name + p.text(" · 登录", " · Sign in")).navigationBarTitleDisplayMode(.inline)
+        .toolbar { ToolbarItem(placement: .topBarTrailing) {
+            Button(p.text("取消登录", "Cancel sign-in")) { dismiss() }.accessibilityIdentifier("agent-login-close")
+        } }
+        .sheet(isPresented: Binding(get: { browser != nil }, set: { if !$0 { browser = nil } })) {
+            if let browser { GitHubBrowser(url: browser) }
+        }
+    }
+
+    private var terminal: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
                 Circle().fill(connection.connected ? SkiffTheme.success : SkiffTheme.weak).frame(width: 6, height: 6)
@@ -1770,7 +1875,7 @@ struct TerminalView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
-                Button(p.text("断开", "Disconnect")) { connection.stop(); dismiss() }
+                Button(login == nil ? p.text("断开", "Disconnect") : p.text("取消登录", "Cancel sign-in")) { connection.stop(); dismiss() }
                 Menu {
                     if !connection.connected { Button(p.text("连接", "Connect")) { connection.start(state: state, node: node, login: login) } }
                     Button(p.text("清屏", "Clear")) { connection.output = "" }
@@ -1781,9 +1886,6 @@ struct TerminalView: View {
             }
         }
         .background(SkiffTheme.canvas.ignoresSafeArea())
-        .onAppear { connection.start(state: state, node: node, login: login) }
-        .onDisappear { connection.stop() }
-        .onChange(of: phase) { _, value in if value == .background { connection.stop() } }
     }
     private func send() {
         let value = command; command = ""

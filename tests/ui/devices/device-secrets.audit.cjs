@@ -114,8 +114,12 @@ async function audit({ page, open, shot }, platform, theme) {
   const key = section.getByText("MY_API_KEY",{exact:true});
   await add.waitFor();
   assert.equal(await section.locator("h3").innerText(),t("环境变量","Environment Variables"));
-  await section.getByText(t("可添加 API Key、令牌等。值仅在这台设备上加密保存，执行任务时安全注入，不在云端存储。",
+  assert.doesNotMatch(await section.innerText(),/API Key|API keys/);
+  await section.getByRole("button",{name:t("环境变量使用说明","About environment variables")}).click();
+  await page.getByText(t("可添加 API Key、令牌等。值仅在这台设备上加密保存，执行任务时安全注入，不在云端存储。",
     "Add API keys or tokens. Values are encrypted on this device, injected securely when tasks run, and never stored in the cloud."),{exact:true}).waitFor();
+  await photo("help");
+  await page.keyboard.press("Escape");
   await photo("empty");
   await add.click();
   await variable.fill("1BAD");
@@ -142,11 +146,11 @@ async function audit({ page, open, shot }, platform, theme) {
   await page.route("**/workspace/delta?*",async route=>{await held;await route.fallback();},{times:1});
   await page.evaluate(()=>window.qa.update());
   await section.locator("button:disabled").first().waitFor();
-  assert.equal(await section.locator("button:enabled").count(),0);
+  assert.equal(await section.locator("button:enabled:not(.agent-help)").count(),0);
   assert(Math.abs((await key.boundingBox()).y-y)<=1,"metadata moved during confirmation");
   assert(await confirm.isDisabled());
   resume();
-  await section.locator("button:enabled").first().waitFor();
+  await section.locator("button:enabled:not(.agent-help)").first().waitFor();
   assert(await confirm.isEnabled());
   await page.keyboard.press("Escape");
   assert.deepEqual(await calls(),["GET","PUT"]);
@@ -191,7 +195,7 @@ async function audit({ page, open, shot }, platform, theme) {
   await page.evaluate(()=>window.qa.update());
   await section.getByText(t("设备离线，暂无法查看或修改本机环境变量","Device offline. You can’t view or change environment variables on this device right now.")).waitFor();
   assert.equal(await password.count(),0);
-  assert.equal(await section.locator("button:enabled").count(),0);
+  assert.equal(await section.locator("button:enabled:not(.agent-help)").count(),0);
   assert(await page.evaluate(()=>window.qa.valid));
   await photo("offline");
   console.log("PASS",platform,label);

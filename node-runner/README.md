@@ -69,7 +69,7 @@ Codex 忽略用户配置与规则，使用只读沙箱、禁审批和禁搜索�
 
 「启用」和「更新」均重新查询官方稳定版，不使用后台版本缓存。手动体检刷新版本；后台体检成功后缓存 6 小时，失败后 10 分钟可再查。仅接受正式三段版本号，拒绝预发布、低于兼容下限或比已装版本更旧的包。同版更新不重复下载，显式安装仍可修复同版程序。独立 Server 使用 `-local-cli install|update|probe -agent <标识>`，`enable` 仅切换账号启用状态。
 
-程序位于当前节点的 `state_dir/cli-toolbox/`；桌面按网关、账号隔离，不读取旧的跨账号共享安装，原用户须重新启用。桌面登录目录为同级 `cli-home/`。独立 Server 的 Pi Agent、OpenCode、Qwen Code、Kimi Code CLI 也使用该私有目录，其余工具沿用运行用户环境。Codex、Pi Agent 和 OpenCode 从对应仓库的 GitHub 最新正式 Release 精确匹配平台资产，按资产 ID 下载并校验 SHA-256。Agy 按官方平台清单核对版本、文件名与 SHA-512。Claude Code、Gemini CLI、Qwen Code 和 Kimi Code CLI 读取官方 npm `latest`；Claude Code 取同版本平台包。校验 npm SHA-512 integrity 后由私有 Node 24（官方 24.x 最新版，SHA-256）离线安装，禁用包脚本。版本自检通过才切换 `current`，保留回退版本和运行中的版本。安装、更新和卸载按工具跨进程互斥。重试只清理可确认归属的暂存包、仅含对应下载文件的旧版暂存目录及格式有效的临时指针，保留不明内容和无标记的旧版本。无法识别当前或回退版本时，跳过旧版本清理。卸载不清除官方登录目录。登录使用设备终端；Gemini 根据所选认证方式检查本地 OAuth 凭据或环境密钥，不发起计费请求。
+程序位于当前节点的 `state_dir/cli-toolbox/`；桌面按网关、账号隔离，不读取旧的跨账号共享安装，原用户须重新启用。桌面登录目录为同级 `cli-home/`。独立 Server 的 Pi Agent、OpenCode、Qwen Code、Kimi Code CLI 也使用该私有目录，其余工具沿用运行用户环境。Codex、Pi Agent 和 OpenCode 从对应仓库的 GitHub 最新正式 Release 精确匹配平台资产，按资产 ID 下载并校验 SHA-256。Agy 按官方平台清单核对版本、文件名与 SHA-512。Claude Code、Gemini CLI、Qwen Code 和 Kimi Code CLI 读取官方 npm `latest`；Claude Code 取同版本平台包。校验 npm SHA-512 integrity 后由私有 Node 24（官方 24.x 最新版，SHA-256）离线安装，禁用包脚本。版本自检通过才切换 `current`，保留回退版本和运行中的版本。安装、更新和卸载按工具跨进程互斥。重试只清理可确认归属的暂存包、仅含对应下载文件的旧版暂存目录及格式有效的临时指针，保留不明内容和无标记的旧版本。无法识别当前或回退版本时，跳过旧版本清理。卸载不清除官方登录目录。登录复用设备终端连接，授权引导只显示校验过的链接与设备码。Codex 无模型缓存时读取同版本内置可见目录。退出登录只清理当前账号节点 `cli-home` 下对应工具的登录态，拒绝沿用操作系统用户目录，随后重新探测；Gemini 根据所选认证方式检查本地 OAuth 凭据或环境密钥，不发起计费请求。
 
 Windows 上 Codex 直接执行官方归档的 `bin/codex.exe`，Pi Agent 执行 ZIP 根目录的 `pi.exe`。脚本型工具通过私有 Node 24 直接启动入口，不经系统 npm 或命令行脚本。安装失败时 `progress.error`、复检失败时 `reason` 仅传固定诊断码，区分无法启动、权限、缺文件、异常退出、超时和版本错误，不包含原始输出或路径。单测 `TestManagedCLIWindows` 用原生替身验证八个工具入口、含空格路径、私有 PATH、彩色输出和对话选项。
 
@@ -136,7 +136,7 @@ Skill 缓存目录为 `state_dir/skill-cache/<skill_id>/<version>/SKILL.md`，�
 
 ## 第三方工具
 
-实体电脑在 PATH 中安装 Git 与 GitHub CLI（`gh`）。注册只检查安装情况，后台心跳及远程扫描再用 `gh auth status` 检查 github.com；只在确认已登录但缺少公开用户名时读取 Git 全局用户名。Git 身份本身不代表登录。探测器不读取凭据文件、SSH 私钥，不要求 CLI 显示令牌。
+实体电脑需安装 Git。第三方工具箱自动识别 PATH 中的 GitHub CLI（`gh`）；未安装时从官方 `cli/cli` Release 下载对应平台资产并校验 SHA-256。移除只删除托管副本，系统安装保留但不再自动添加。注册只检查安装情况，后台心跳及远程扫描再用 `gh auth status` 检查 github.com；只在确认已登录但缺少公开用户名时读取 Git 全局用户名。Git 身份本身不代表登录。探测器不读取凭据文件、SSH 私钥，不要求 CLI 显示令牌。
 
 主人发起时只运行固定的 `gh auth login --hostname github.com --git-protocol https --web`，5 分钟超时，取消或断线终止进程组。成功后用 `gh auth setup-git` 生成独立 Git include，仅补缺失的提交身份。退出执行 `gh auth logout` 并移除受管 include，保留原有 Git 身份。工具操作不依赖远程终端。
 

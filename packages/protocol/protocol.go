@@ -437,7 +437,7 @@ func ManagedCLI(name string) bool {
 
 func CLIAction(action string) bool {
 	switch action {
-	case "install", "update", "cancel", "uninstall":
+	case "install", "update", "cancel", "uninstall", "logout":
 		return true
 	}
 	return false

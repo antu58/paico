@@ -64,7 +64,7 @@ data class AgentProbe(val engine: String, val found: Boolean, val runnable: Bool
     val ready get() = status == "ready" || status == "update_available"
     val updatable get() = status == "update_required" || status == "update_available"
     val primaryAction get() = when {
-        running -> if (progress?.action == "uninstall") null else "cancel"
+        running -> if (progress?.action == "uninstall" || progress?.action == "logout") null else "cancel"
         ready -> "toggle"
         status == "needs_login" -> "login"
         updatable -> "update"

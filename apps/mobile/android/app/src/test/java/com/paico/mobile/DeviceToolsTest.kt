@@ -12,6 +12,19 @@ import org.junit.Test
 import java.time.Instant
 
 class DeviceToolsTest {
+    @Test fun managedLoginUsesOnlyTrustedChallenges() {
+        val link = "https://auth.openai.com/codex/device"
+        val buffer = TerminalOutput()
+        val prompt = "\u001b[94m$link\u001b[0m\r\n\u001b[94mDEMO-12345\u001b[0m"
+        val stream = prompt.chunked(3).joinToString("") { buffer.accept(it.toByteArray()) }
+        assertEquals(ManagedLoginChallenge(link, "DEMO-12345"), managedLoginChallenge("codex", stream))
+        for (bad in listOf("$link?next=bad", "https://auth.openai.com.evil.invalid/codex/device", "https://auth.openai.com@evil.invalid/codex/device"))
+            assertNull(managedLoginChallenge("codex", "$bad\nDEMO-12345"))
+        assertNull(managedLoginChallenge("codex", "$link\nDEMO-1"))
+        assertNotNull(managedLoginChallenge("claude", "https://claude.ai/oauth/authorize?client_id=test&redirect_uri=fixture"))
+        assertEquals("DEMO-1234", managedLoginChallenge("kimi", "https://www.kimi.com/device?user_code=DEMO-1234")?.code)
+    }
+
     private val sid = "a".repeat(32)
     private val signedOut = DeviceTool.preview(DeviceTool.State.LoggedOut)
     private fun node(tools: List<DeviceTool> = listOf(signedOut)) =

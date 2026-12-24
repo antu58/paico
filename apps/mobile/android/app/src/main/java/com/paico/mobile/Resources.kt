@@ -593,7 +593,7 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
     if (action != null && actionTarget != null && ops != null && (login == null || canManageCli)) {
         ReportDetailVisibility(true)
         fun closeSession() { operation = null; login = null }
-        BackHandler { closeSession() }
+        BackHandler { if (login == null) closeSession() }
         NodeActionScreen(model, ops, actionTarget, action.second, wide, login) { closeSession() }
         return
     }
@@ -720,7 +720,7 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
                                         model.t("启用智能体后，派派就能使用这台电脑工作，比如运行程序、整理文件。要处理电脑上的文件，请先在这台电脑上添加对应的工作文件夹。",
                                             "Enable an agent so Pai can run programs or organize files on this computer. To work with its files, add the relevant work folder on that computer first.")
                                     ) {
-                                        if (n.canManageExternalAgents()) ManageAgentsAction(model.display.english()) { manageAgents = true }
+                                        if (n.canManageExternalAgents()) DeviceAddAction(model.t("管理智能体", "Manage agents"), "manage-agents") { manageAgents = true }
                                     }
                                     val managed = if (n.canManageExternalAgents() && canManageCli) n.detailCLIs else emptyList()
                                     val detailAgents = n.detailAgents.filter { agent -> !canManageCli || n.agent_probes.none { it.managed && it.engine == agent.engine } }

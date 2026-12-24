@@ -1,3 +1,4 @@
+import { DeviceSectionHelp } from "./AgentHelp";
 import { Plus } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api } from "../api";
@@ -115,12 +116,15 @@ function Secrets({node,lang,initial,client,live}:Props & {initial:View; client:N
   return <section className="section device-secrets">
     <div className="section-heading">
       <h3>{t("环境变量","Environment Variables")}</h3>
-      {rows && <button type="button" className="icon-button" aria-label={t("添加环境变量","Add environment variable")}
-        disabled={!enabled} onClick={()=>setAction({kind:"add"})}><Plus size={17}/></button>}
+      <DeviceSectionHelp lang={lang} label={t("环境变量使用说明","About environment variables")}
+        title={t("环境变量如何保护？","How are environment variables protected?")}>
+        <p>{node.device_type==="cloud"
+          ? t("可添加 API Key、令牌等。值在这台设备上加密保存，执行任务时安全注入。", "Add API keys or tokens. Values are encrypted on this device and injected securely when tasks run.")
+          : t("可添加 API Key、令牌等。值仅在这台设备上加密保存，执行任务时安全注入，不在云端存储。", "Add API keys or tokens. Values are encrypted on this device, injected securely when tasks run, and never stored in the cloud.")}</p>
+      </DeviceSectionHelp>
+      {rows && <button type="button" className="icon-button node-add-agent" aria-label={t("添加环境变量","Add environment variable")}
+        disabled={!enabled} onClick={()=>setAction({kind:"add"})}><Plus size={15}/></button>}
     </div>
-    {rows && <p className="muted small">{node.device_type==="cloud"
-      ? t("可添加 API Key、令牌等。值在这台设备上加密保存，执行任务时安全注入。", "Add API keys or tokens. Values are encrypted on this device and injected securely when tasks run.")
-      : t("可添加 API Key、令牌等。值仅在这台设备上加密保存，执行任务时安全注入，不在云端存储。", "Add API keys or tokens. Values are encrypted on this device, injected securely when tasks run, and never stored in the cloud.")}</p>}
     {!rows?.length && <p className="section-empty" role="status">
       {view==="offline" ? t("设备离线，暂无法查看或修改本机环境变量","Device offline. You can’t view or change environment variables on this device right now.")
        : view==="denied" ? t("无权管理这台电脑的环境变量","You don’t have permission to manage environment variables on this device.")

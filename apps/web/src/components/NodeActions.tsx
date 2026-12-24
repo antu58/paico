@@ -191,7 +191,7 @@ export function TerminalSession({ node, close, lang, login }: { node: Node; logi
           import("@xterm/xterm"),
           import("@xterm/addon-fit"),
         ]);
-        if (!live || !host.current) return;
+        if (!live || (!host.current && login!=="codex")) return;
         const term = new Terminal({
           cursorBlink: true,
           fontSize: 13,
@@ -201,9 +201,9 @@ export function TerminalSession({ node, close, lang, login }: { node: Node; logi
         const fit = new FitAddon();
         instance.current = term;
         term.loadAddon(fit);
-        term.open(host.current);
+        if (host.current) term.open(host.current);
         const resize = () => {
-          fit.fit();
+          if (host.current) fit.fit();
           if (
             socket?.readyState === WebSocket.OPEN &&
             term.rows > 0 &&
@@ -219,9 +219,9 @@ export function TerminalSession({ node, close, lang, login }: { node: Node; logi
           }
         };
         observer = new ResizeObserver(resize);
-        observer.observe(host.current);
+        if(host.current) observer.observe(host.current);
         resize();
-        term.focus();
+        if(!login) term.focus();
         if (api.mode === "preview") {
           subscription = previewTerminal(term);
           setStatus(t("演示已连接", "Preview connected"));
@@ -236,7 +236,7 @@ export function TerminalSession({ node, close, lang, login }: { node: Node; logi
           if (live) {
             setStatus(t("已连接", "Connected"));
             resize();
-            term.focus();
+            if(!login) term.focus();
           }
         };
         socket.onmessage = (event) => {
@@ -292,9 +292,9 @@ export function TerminalSession({ node, close, lang, login }: { node: Node; logi
       instance.current = null;
     };
   }, [node.node_id,login]);
-  if(login)return <ManagedLogin engine={login} challenge={challenge} ended={ended} lang={lang}>
-    <div className="remote-terminal" ref={host} aria-label={t("交互登录","Interactive sign-in")}/>
-  </ManagedLogin>;
+  if(login)return <><ManagedLogin engine={login} challenge={challenge} ended={ended} lang={lang}>
+    {login!=="codex" && <div className="remote-terminal" ref={host} aria-label={t("交互登录","Interactive sign-in")}/>}
+  </ManagedLogin><div className="dialog-actions"><button type="button" className="secondary ghost" onClick={close}>{t("取消登录","Cancel sign-in")}</button></div></>;
   return (
     <Section
       title={t("远程终端", "Remote terminal")}

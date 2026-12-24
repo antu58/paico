@@ -550,6 +550,7 @@ func (a *app) routes() []route {
 	add("GET", base+"/nodes/{nodeId}/agents", "listNodeAgents", a.nodeAgents)
 	add("POST", base+"/nodes/{nodeId}/agents", "createNodeAgent", a.nodeAgents)
 	add("GET", base+"/nodes/{nodeId}/tools", "listDeviceTools", a.deviceToolsAPI)
+	add("POST", base+"/nodes/{nodeId}/tools/{tool}/{operation}", "manageDeviceTool", a.deviceToolsAPI)
 	add("POST", base+"/nodes/{nodeId}/tools/{tool}/login/start", "startDeviceToolLogin", a.deviceToolsAPI)
 	add("GET", base+"/nodes/{nodeId}/tools/login/{session_id}", "getDeviceToolLogin", a.deviceToolsAPI)
 	add("POST", base+"/nodes/{nodeId}/tools/login/{session_id}/cancel", "cancelDeviceToolLogin", a.deviceToolsAPI)

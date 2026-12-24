@@ -1213,6 +1213,17 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 			return
 		}
 	}
+	if c.shared == nil && c.toolbox != nil {
+		if gh, release, ok := c.toolbox.acquire("github"); ok {
+			defer release()
+			for i, entry := range agentEnv {
+				if path, ok := strings.CutPrefix(entry, "PATH="); ok {
+					agentEnv[i] = "PATH=" + filepath.Dir(gh.Executable) + string(os.PathListSeparator) + path
+					break
+				}
+			}
+		}
+	}
 	result := newWorkerSummary(j.Engine, agentEnv, cache.bearer())
 	defer result.closeReports()
 	result.paths = paths

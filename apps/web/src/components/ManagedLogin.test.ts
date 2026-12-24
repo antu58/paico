@@ -12,6 +12,7 @@ async function read(engine:string, output:string) {
 
 it("parses wrapped, fragmented Codex 0.180.0 prompts and other managed sign-ins",async()=>{
   const url="https://auth.openai.com/codex/device";
+  expect(await read("codex","https://auth.openai.com/\r\ncodex/device\r\nDEMO-\r\n12345")).toEqual({url,code:"DEMO-12345"});
   expect(await read("codex",`Welcome to Codex [v0.180.0]\r\n1. Open this link\r\n  \x1b[34m${url}\x1b[0m\r\n2. Enter this one-time code (expires in 15 minutes)\r\n  DEMO-12345\r\n`)).toEqual({url,code:"DEMO-12345"});
   for(const [engine,domain] of [["kimi","www.kimi.com"],["qwen","chat.qwen.ai"]]){
     const url="https://"+domain+"/device?user_code=DEMO-1234";

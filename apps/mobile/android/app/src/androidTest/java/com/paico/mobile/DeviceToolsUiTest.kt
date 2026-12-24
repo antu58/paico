@@ -15,10 +15,44 @@ class DeviceToolsUiTest {
     @get:Rule(order = 0) val storage = TemporaryStorageRule()
     @get:Rule(order = 1) val compose = createAndroidComposeRule<MainActivity>()
 
+    private fun tryImplicitDismiss() {
+        val ui = InstrumentationRegistry.getInstrumentation().uiAutomation
+        for (gesture in listOf("tap 16 410", "swipe 32 440 32 1100 200")) {
+            android.os.ParcelFileDescriptor.AutoCloseInputStream(ui.executeShellCommand("input $gesture")).use { it.readBytes() }
+        }
+        androidx.test.espresso.Espresso.pressBack()
+    }
+
+    @Test fun managedLogin() {
+        val model = ViewModelProvider(compose.activity)[AppModel::class.java]
+        compose.waitUntil(10_000) { !model.loading && !model.busy }
+        compose.runOnIdle {
+            model.changeLanguage(Language.zh)
+            model.enterPreview(PreviewEndpoint(false, managedProbes = listOf(
+                AgentProbe("codex", true, true, status = "ready", managed = true))))
+        }
+        compose.waitUntil(10_000) { model.preview && !model.busy }
+        compose.runOnIdle { model.page = Page.Nodes }
+        compose.onNodeWithTag("node-row-demo-mac").performScrollTo().performClick()
+        compose.onNodeWithTag("cli-menu-codex").performScrollTo().performClick()
+        captureUxScreenshot("tools-logout")
+        compose.onNodeWithText("退出登录").performClick()
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag("agent-login-codex").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("agent-login-codex").performScrollTo().performClick()
+        compose.onNodeWithTag("agent-login-code").assertTextEquals("DEMO-12345")
+        compose.onNodeWithText("Ctrl+C").assertDoesNotExist()
+        compose.onNodeWithText("命令").assertDoesNotExist()
+        compose.onNodeWithTag("agent-login-authorize").assertIsDisplayed()
+        captureUxScreenshot("tools-codex")
+        tryImplicitDismiss()
+        compose.onNodeWithTag("agent-login-copy").performClick()
+        compose.onNodeWithText("取消登录").performClick()
+        compose.onNodeWithTag("agent-login-code").assertDoesNotExist()
+    }
+
     @Test fun offlineDeviceToolsMatrix() {
         val instrument = InstrumentationRegistry.getInstrumentation()
         assertEquals(EXPECTED_UI_TEST_APP_ID, instrument.targetContext.packageName)
-        val wide = InstrumentationRegistry.getArguments().getString("viewport") == "tablet"
         val model = ViewModelProvider(compose.activity)[AppModel::class.java]
         compose.waitUntil(10_000) { !model.loading && !model.busy }
         compose.enterPreviewIfSignedOut(model)
@@ -27,7 +61,10 @@ class DeviceToolsUiTest {
 
         fun tag(value: String) = compose.onNodeWithTag(value, useUnmergedTree = true)
         fun enter(node: String) = tag("node-row-$node").performScrollTo().performClick()
-        fun back(english: Boolean) { if (!wide) compose.onNodeWithContentDescription(if (english) "Back" else "返回").performClick() }
+        fun back(english: Boolean) {
+            if (compose.onAllNodesWithTag("node-row-demo-mac").fetchSemanticsNodes().isEmpty())
+                compose.onNodeWithContentDescription(if (english) "Back" else "返回").performClick()
+        }
         fun waitTag(value: String) = compose.waitUntil(5_000) { compose.onAllNodesWithTag(value, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
         fun assertStatus(label: String) { tag("device-tool-github-status").assertIsDisplayed().assertTextEquals(label) }
         fun signIn() = tag("device-tool-sign-in").performScrollTo().performClick()
@@ -62,14 +99,31 @@ class DeviceToolsUiTest {
             signIn(); waitTag("device-tool-code")
             tag("device-tool-code").assertTextEquals("DEMO-390A")
             captureUxScreenshot("$suffix-device-code")
+            tryImplicitDismiss()
+            tag("device-tool-code").assertExists()
             tag("device-tool-close").performClick()
             tag("device-tool-code").assertDoesNotExist(); assertStatus(signedOut)
             signIn(); waitTag("device-tool-code"); authorize(); assertStatus("@octo-preview")
-            disconnect(); confirm(); waitTag("device-tool-sign-in"); back(english)
+            disconnect(); confirm(); waitTag("device-tool-sign-in")
+            tag("device-tool-more").performScrollTo().performClick()
+            tag("device-tool-remove").performClick()
+            tag("device-tool-remove-confirm").performClick()
+            waitTag("device-tools-empty")
+            tag("device-tools-empty").performScrollTo()
+            tag("device-tool-github-status").assertDoesNotExist()
+            captureUxScreenshot("$suffix-empty")
+            tag("device-tool-add").performScrollTo().performClick()
+            tag("device-tool-install").assertIsDisplayed()
+            captureUxScreenshot("$suffix-picker")
+            tag("device-tool-install").performClick()
+            waitTag("device-tool-sign-in")
+            tag("device-tool-sign-in").performScrollTo(); assertStatus(signedOut)
+            captureUxScreenshot("$suffix-added")
+            back(english)
 
             enter("demo-linux")
-            tag("device-tool-github-status").performScrollTo()
-            assertStatus(if (english) "Not installed · Install GitHub CLI (gh)" else "未安装 · 请安装 GitHub CLI (gh)")
+            tag("device-tools-empty").performScrollTo()
+            tag("device-tool-github-status").assertDoesNotExist()
             tag("device-tool-sign-in").assertDoesNotExist(); tag("device-tool-disconnect").assertDoesNotExist()
             captureUxScreenshot("$suffix-not-installed")
             back(english)
@@ -95,6 +149,8 @@ class DeviceToolsUiTest {
         assertEquals(2, clipboard.writes)
         assertEquals("DEMO-390A", clipboard.text)
         androidx.test.espresso.Espresso.pressBack()
+        tag("device-tool-code").assertExists()
+        tag("device-tool-close").performClick()
         tag("device-tool-code").assertDoesNotExist()
         tag("device-tool-github-status").assertTextEquals("Signed out")
     }

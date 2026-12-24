@@ -11,11 +11,17 @@ import (
 
 // Only advertise effort and service tier IDs actually listed for this model.
 func (d *modelDiscovery) codexModels(raw any) {
-	d.addJSONModels(raw)
 	rows, _ := raw.([]any)
 	for _, r := range rows {
 		m, _ := r.(map[string]any)
+		if visibility := field(m, "visibility"); visibility != "" && visibility != "list" {
+			continue
+		}
+		d.addJSONModels([]any{r})
 		id := progressFirst(field(m, "slug"), field(m, "id"))
+		if id != "" && d.defaultThinking == "" && (id == d.defaultModel || d.defaultModel == "" && len(d.models) == 1) {
+			d.defaultThinking = field(m, "default_reasoning_level")
+		}
 		for _, k := range []string{"supported_reasoning_levels", "service_tiers", "additional_speed_tiers"} {
 			vals, _ := m[k].([]any)
 			for _, v := range vals {

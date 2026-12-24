@@ -117,7 +117,7 @@ type deviceOperations struct {
 
 func newDeviceOperations(ctx context.Context, c config, token string, conn *connection) *deviceOperations {
 	if c.discovery == nil {
-		c.discovery = &agentDiscovery{}
+		c.discovery = &agentDiscovery{box: c.toolbox}
 	}
 	return &deviceOperations{
 		ctx: ctx, conn: conn, resourceToken: token,
@@ -157,7 +157,7 @@ func (d *deviceOperations) handle(m protocol.Message) bool {
 		if validID.MatchString(m.RequestID) && m.Resource != nil {
 			d.handleResource(m)
 		}
-	case protocol.ToolLoginStart, protocol.ToolLoginStatus, protocol.ToolLoginCancel, protocol.ToolLogout:
+	case protocol.ToolLoginStart, protocol.ToolLoginStatus, protocol.ToolLoginCancel, protocol.ToolLogout, protocol.ToolManage:
 		if validID.MatchString(m.RequestID) && d.config.shared == nil && m.Tool == "github" {
 			d.handleGithub(m)
 		}

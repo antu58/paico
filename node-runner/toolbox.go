@@ -25,6 +25,7 @@ var managedTools = map[string]struct {
 	privateHome                bool
 	authFiles                  []string
 }{
+	"github":   {minimum: "2.40.0", repo: "cli/cli"},
 	"codex":    {minimum: "0.120.0", repo: "openai/codex", login: []string{"login", "--device-auth"}},
 	"agy":      {minimum: "1.0.0", login: []string{"login", "--no-browser"}},
 	"claude":   {minimum: "2.1.0", pkg: "@anthropic-ai/claude-code", login: []string{"auth", "login"}},
@@ -83,6 +84,9 @@ func managedEngineFor(name, dir, platform, arch string) engine {
 		return engine{managed: name, Executable: nodeBinary(dir, platform), script: filepath.Join(dir, "node_modules", p.pkg, p.script)}
 	}
 	exe := name
+	if name == "github" {
+		exe = "gh"
+	}
 	if name == "pi-agent" {
 		exe = "pi"
 		// The Windows ZIP is flat; the Unix tarballs include a pi/ root.
@@ -186,7 +190,7 @@ func (b *toolbox) slots(name string) (current, previous string) {
 // The app data parent may be a symlink (e.g. macOS /var). Nothing
 // inside the toolbox may redirect a managed command or cleanup elsewhere.
 func (b *toolbox) safePath(name string) bool {
-	if !protocol.ManagedCLI(name) {
+	if !protocol.ManagedCLI(name) && !protocol.RegisteredTool(name) {
 		return false
 	}
 	for _, path := range []string{b.root, filepath.Join(b.root, name)} {
@@ -488,7 +492,7 @@ func managedInput(ctx context.Context, e engine, input string, args ...string) (
 	cmd.Stdout = &out
 	cmd.Stderr = &out
 	version := len(args) == 1 && args[0] == "--version"
-	if version {
+	if version || len(args) > 0 && args[0] == "debug" {
 		// Do not mistake paths or dependency versions in stderr for the CLI.
 		cmd.Stderr = &warnings
 	}
@@ -603,19 +607,25 @@ func (b *toolbox) probe(ctx context.Context, name string, localOnly bool, cache 
 	if name == "agy" && cache == nil {
 		cache = &agyModelsCache{}
 	}
-	models := probeResolvedAgent(ctx, e, name, false, name != "agy" && name != "gemini" && e.home == "", cache)
+	// A keyring-backed Codex login may have no auth.json. Resolve its
+	// authoritative status before deciding whether to read a bundled catalog.
+	codexReady := false
+	if name == "codex" {
+		out, err := managedCommand(ctx, e, "login", "status")
+		// New Codex releases distinguish configured API keys from ChatGPT
+		// sessions. Trust only a successful CLI status, not an auth file.
+		codexReady = err == nil && !loginError(out) && (strings.Contains(strings.ToLower(out), "logged in") || strings.Contains("\n"+out, "\nAPI key configured - "))
+		if !codexReady && !loginError(out) {
+			p.Reason = "auth_check"
+			return p
+		}
+	}
+	models := probeResolvedAgent(ctx, e, name, false, name != "agy" && name != "gemini" && !codexReady && e.home == "", cache)
 	p.Models, p.DefaultModel, p.DefaultThinking = models.Models, models.DefaultModel, models.DefaultThinking
 	ready := models.Available
 	switch name {
 	case "codex":
-		out, err := managedCommand(ctx, e, "login", "status")
-		// New Codex releases distinguish configured API keys from ChatGPT
-		// sessions. Trust only a successful CLI status, not an auth file.
-		ready = err == nil && !loginError(out) && (strings.Contains(strings.ToLower(out), "logged in") || strings.Contains("\n"+out, "\nAPI key configured - "))
-		if !ready && !loginError(out) {
-			p.Reason = "auth_check"
-			return p
-		}
+		ready = codexReady
 	case "claude":
 		out, err := managedCommand(ctx, e, "auth", "status", "--json")
 		var result struct {

@@ -1,6 +1,6 @@
 .device-tool { display: flex; align-items: center; gap: 10px; min-height: 48px; }
 .device-tool > svg, .device-tool > button { flex: none; }
-.device-tool > button { min-height: 32px; padding: 4px 10px; font-size: 12px; }
+.device-tool > button.secondary { min-height: 32px; padding: 4px 10px; font-size: 12px; }
 .device-tool-name { display: flex; align-items: baseline; flex-wrap: wrap; flex: 1; gap: 2px 10px; min-width: 0; }
 .device-tool-name strong { font-size: 14px; font-weight: 550; }
 .device-tool-name span { color: var(--muted); font-size: 13px; }
@@ -25,6 +25,7 @@
   overflow-wrap: anywhere;
   user-select: all;
 }
+.device-tool-code code.agent-login-code { font-size: clamp(16px, 4vw, 21px); font-weight: 600; }
 .device-tool-code button { flex: none; }
 .device-auth-link { justify-content: center; text-decoration: none; }
 .device-auth-error { color: var(--danger); margin: 10px 0 0; font-size: 13px; }

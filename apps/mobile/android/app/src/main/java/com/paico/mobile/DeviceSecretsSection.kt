@@ -41,11 +41,11 @@ internal fun DeviceSecretsSection(model: AppModel, node: Node) {
     val auth = model.hosts?.endpoint as? AuthClient
     Panel {
         when {
-            !node.online || host?.online == false -> SecretStatus(model, SecretState.Offline)
+            !node.online || host?.online == false -> SecretStatus(model, node, SecretState.Offline)
             sync == null || auth == null || sync.account.userId != model.workspace.account?.user_id ||
                 node.owned != true || host?.owned != true || host.deviceType != node.device_type ||
                 node.node_id == "." || node.node_id == ".." || node.isTemporary ->
-                SecretStatus(model, SecretState.Denied)
+                SecretStatus(model, node, SecretState.Denied)
             else -> key(sync, node.node_id, node.created_at) {
                 SecretList(model, node, sync, auth)
             }
@@ -54,8 +54,17 @@ internal fun DeviceSecretsSection(model: AppModel, node: Node) {
 }
 
 @Composable
-private fun SecretStatus(model: AppModel, state: SecretState) {
-    Heading(model.t("环境变量", "Environment Variables"))
+private fun SecretHeading(model: AppModel, node: Node, action: @Composable () -> Unit = {}) {
+    DeviceHelpHeading(model, node, model.t("环境变量", "Environment Variables"),
+        model.t("环境变量使用说明", "About environment variables"),
+        model.t("环境变量如何保护？", "How are environment variables protected?"),
+        if (node.isCloud) model.t("可添加 API Key、令牌等。值在这台设备上加密保存，执行任务时安全注入。", "Add API keys or tokens. Values are encrypted on this device and injected securely when tasks run.")
+        else model.t("可添加 API Key、令牌等。值仅在这台设备上加密保存，执行任务时安全注入，不在云端存储。", "Add API keys or tokens. Values are encrypted on this device, injected securely when tasks run, and never stored in the cloud."), action)
+}
+
+@Composable
+private fun SecretStatus(model: AppModel, node: Node, state: SecretState) {
+    SecretHeading(model, node)
     Text(when (state) {
         SecretState.Offline -> model.t("设备离线，暂无法查看或修改本机环境变量",
             "Device offline. You can’t view or change environment variables on this device right now.")
@@ -106,18 +115,13 @@ private fun SecretList(model: AppModel, node: Node, sync: HostSync, auth: AuthCl
         catch (e: Exception) { ensureActive(); if (current()) failed(e) }
     }
     if (state != SecretState.Ready && state != SecretState.Saving) {
-        SecretStatus(model, state)
+        SecretStatus(model, node, state)
         return
     }
     val enabled = state == SecretState.Ready && current()
-    Heading(model.t("环境变量", "Environment Variables")) {
-        LinearSecondaryButton({ editor = SecretEdit() }, Modifier.testTag("secret-add"), enabled, style = SecondaryStyle.Ghost) {
-            Text(model.t("添加环境变量", "Add environment variable"))
-        }
+    SecretHeading(model, node) {
+        DeviceAddAction(model.t("添加环境变量", "Add environment variable"), "secret-add", enabled) { editor = SecretEdit() }
     }
-    Text(if (node.isCloud) model.t("可添加 API Key、令牌等。值在这台设备上加密保存，执行任务时安全注入。", "Add API keys or tokens. Values are encrypted on this device and injected securely when tasks run.")
-        else model.t("可添加 API Key、令牌等。值仅在这台设备上加密保存，执行任务时安全注入，不在云端存储。", "Add API keys or tokens. Values are encrypted on this device, injected securely when tasks run, and never stored in the cloud."),
-        style = MaterialTheme.typography.bodySmall, color = linear.secondary)
     if (state == SecretState.Saving) LinearProgressBar()
     if (rows.isEmpty()) Text(model.t("暂无环境变量", "No environment variables yet"), style = MaterialTheme.typography.bodySmall, color = linear.secondary)
     rows.forEach { row ->

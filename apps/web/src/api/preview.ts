@@ -913,6 +913,7 @@ export function createPreviewApi(
       const state=load(),node=state.nodes.find(n=>n.node_id===nodeId),row=node?.agent_probes?.find(p=>p.engine===engine);
       if(!node?.online||node.type==="cloud"||!row?.managed)throw Error("Device offline");
       if(action==="cancel")delete row.progress;
+      else if(action==="logout")Object.assign(row,{available:false,runnable:false,status:"needs_login"});
       else if(action==="uninstall")Object.assign(row,{found:false,available:false,runnable:false,version:undefined,status:"not_installed"});
       else Object.assign(row,{found:true,version:row.latest_version||"1.0.0",status:row.available?"ready":"needs_login"});
       save(state);listeners.forEach(listener=>listener());

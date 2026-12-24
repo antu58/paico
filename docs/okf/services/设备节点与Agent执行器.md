@@ -36,10 +36,10 @@ sources:
     resource: "本仓库 packages/protocol/protocol.go、node-runner/worker_live_progress.go、node-runner/worker_summary.go、server/worker_live_progress.go"
     title: "设备实时进度快照协议与观察器"
   - id: device-tools
-    resource: "本仓库 packages/protocol/device_tools.go、server/device_tools.go、node-runner/device_tools.go、apps/web/src/components/DeviceToolsSection.tsx、apps/mobile/ios/PaiCo/DeviceTools.swift、apps/mobile/android/app/src/main/java/com/paico/mobile/DeviceTools.kt"
+    resource: "本仓库 packages/protocol/device_tools.go、server/device_tools.go、node-runner/device_tools.go、node-runner/github_toolbox.go、apps/web/src/components/DeviceToolsSection.tsx、apps/mobile/ios/PaiCo/DeviceTools.swift、apps/mobile/android/app/src/main/java/com/paico/mobile/DeviceTools.kt"
     title: "第三方工具注册表、主人接口与受控授权"
   - id: desktop-catalog
-    resource: "本仓库 node-runner/agent_discovery.go、node-runner/toolbox_source.go、node-runner/toolbox_operations.go、apps/desktop/src/main.ts、apps/web/src/components/useDesktopInstalls.ts"
+    resource: "本仓库 node-runner/agent_discovery.go、node-runner/toolbox_source.go、node-runner/toolbox_operations.go、node-runner/toolbox_logout.go、node-runner/model_catalog.go、apps/desktop/src/main.ts、apps/web/src/components/useDesktopInstalls.ts"
     title: "桌面工具仓清单与安装状态核实"
   - id: agent-probe
     resource: "本仓库 node-runner/account_cli.go、node-runner/worker_mcp.go、node-runner/user_cli.go、server/remote_agent_probe.go、server/agent_probe.go、server/devices.go、server/workers.go、packages/protocol/protocol.go"
@@ -47,7 +47,7 @@ sources:
   - id: agy-models
     resource: "本仓库 node-runner/agent_probe.go、node-runner/main.go、packages/protocol/agy.go、server/agy_preferences.go、server/devices.go、server/routing.go"
     title: "Agy 家族模型探测、Worker 参数还原及设备配置规范化"
-generated: { by: "openai-codex/gpt-6.3-astra", at: "2026-12-24T06:34:31.058Z" }
+generated: { by: "openai-codex/gpt-6.3-astra", at: "2026-12-24T09:21:19.391Z" }
 ---
 
 # 节点体系与生命周期
@@ -80,7 +80,7 @@ Core 默认拒绝托管注册。受信签发服务与 Core 单独配置 `PAICO_T
 
 ## 第三方工具登录
 
-主人在四端的桌面电脑或服务器详情查看 `nodes[].tools`。GitHub 按已登录（显示账号）、未登录、未安装区分。实体电脑以 `gh auth status` 为准，Git 全局用户名只补充已验证的登录；扫描不读取凭据文件。工具不作为派派、Webhook 或 IM 操作开放。[^device-tools]
+主人在四端的桌面电脑或服务器详情查看 `nodes[].tools`。「第三方工具 → ＋」添加 GitHub；只显示已添加项，已有安装和连接自动识别。支持管理的设备接受 `POST /github/install` 或 `POST /github/uninstall`（相对下述入口）。移除先断开登录，只删除托管副本，不删除系统程序。实体电脑以 `gh auth status` 为准，Git 全局用户名只补充已验证的登录；扫描不读取凭据文件。工具不作为派派、Webhook 或 IM 操作开放。[^device-tools]
 
 统一入口 `/api/v1/nodes/{node_id}/tools`。登录从 `POST /github/login/start` 开始，同一挑战内重复开始复用原会话，短时查询 `GET /login/{session_id}`。云电脑详情可用 `GET /login/current` 恢复。客户端只在弹窗中接收官方授权链接和设备码，浏览器授权返回前台后补查原会话，确认成功自动关闭弹窗并刷新工具状态；主动取消时 `POST /login/{session_id}/cancel`，会话 5 分钟超时。GitHub 不接收回调输入。确认退出调用 `DELETE /github`。工作台以 `node.updated` 补同步，数据库只存公开工具快照、会话标识和过期时间，不保留挑战。[^device-tools][^notify]
 
@@ -107,6 +107,7 @@ Core 默认拒绝托管注册。受信签发服务与 Core 单独配置 `PAICO_T
 - **启用与切换**：首次上报已验证就绪的个人设备引擎自动登记；重新扫描不会覆盖显式禁用。Electron 管理本机开关，手机根据电脑或服务器上报的探测结果远程管理，不在手机上执行。未安装或未就绪返回 409（`AGENT_NOT_INSTALLED` 或 `AGENT_UNAVAILABLE`）。模型、思考档位变更触发 `node.agent.updated`，从后续派工生效。[^devices]
 - **设备默认**：`PATCH /api/v1/nodes/{nodeId}` 可独立写入 `default_chat_model`、`default_worker_model`，省略保留、null 恢复自动选择。设备启用或目录变化时，按可用引擎和目录默认项分别补齐并保存。`is_cloud_pc`、`has_configured_agent` 用于排序，`ready_for_bots` 表示当前能建派。[^model-selection]
 - **托管工具箱**：实体电脑按需安装 Codex、Agy、Claude Code、Gemini CLI、Pi Agent、OpenCode、Qwen Code 和 Kimi Code CLI，启用安装、手动体检和更新均查询官方最新稳定版。GitHub Release 资产按平台和 ID 校验 SHA-256，Agy 清单和 npm 包校验 SHA-512。拒绝预发布与降级，版本自检成功才切换当前账号节点 `state_dir/cli-toolbox/` 中的程序；运行中的任务固定版本。登录在设备本地完成，不从云端接收模型登录票据。真实探测区分 `not_installed`、`needs_login`、`ready`、`update_available`，有更新仍可运行，启用状态另计。桌面端忽略系统路径中的工具，卸载只作用于托管目录。禁止远端指定命令、路径或参数。[^maintenance][^desktop-catalog]
+- **登录与退出**：Codex 没有可用缓存时，由托管程序的 `debug models --bundled` 提供内置可见目录，不发推理请求。就绪后由 Core 补齐两项默认。智能体菜单「退出登录」只清理该账号节点 `cli-home` 中对应工具的登录态，保留安装，复检后失效默认改选其他就绪模型，无候选则清空。[^desktop-catalog][^model-selection]
 - **四段选模**：`model_catalog` 按 `supports_chat`、`supports_worker` 过滤。以 `provider,model,thinking,speed` 表达选择，实体宿主另须 `engine` 区分同一供应商在不同 CLI 的登录。`reasoning` 与 `thinking` 同义。不支持调整的维度回显 `off`、`standard`，不传给 CLI。Pi 按登录目录解析模型与档位，OpenCode 使用 `provider/model`，Codex 服务档位以每个模型的声明为准。[^model-selection]
 - **派派覆盖**：`PATCH /api/v1/bots/{id}` 带 `X-Pai-Host-Epoch` 和 `X-Pai-Host-Revision`。非空 `chat_model` 整项覆盖，null 跟随宿主默认。执行只用目标设备的配置，已派发任务续跑保留原选择。失效覆盖跟随设备默认，以 `inherited` 和 `effective_chat_model` 为准。[^model-selection]
 - **账号 CLI 隔离**：Cursor 优先 `cursor-agent`；完整扫描核验 `agent --help`，快速扫描不执行通用别名。Copilot、Cursor 使用任务私有 HOME、凭据白名单和本任务会话标识。Pi Agent、OpenCode、Qwen Code、Kimi Code CLI 的登录与执行共用该账号节点的 `cli-home/`，不读取系统安装的配置。进度与结果只提取原生结构化消息并脱敏；本地 stdio MCP 只读设备规则，不获得派派的 HTTP 授权。[^agent-probe]

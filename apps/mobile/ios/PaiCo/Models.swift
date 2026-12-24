@@ -481,7 +481,7 @@ struct AgentProbe: Codable, Equatable {
     var ready: Bool { status == "ready" || status == "update_available" }
     var updatable: Bool { status == "update_required" || status == "update_available" }
     var primaryAction: String? {
-        if running { return progress?.action == "uninstall" ? nil : "cancel" }
+        if running { return progress?.action == "logout" || progress?.action == "uninstall" ? nil : "cancel" }
         if ready { return "toggle" }
         if status == "needs_login" { return "login" }
         if updatable { return "update" }

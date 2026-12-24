@@ -2,8 +2,9 @@ export type DeviceTool = {
   id: string;
   name: string;
   installed: boolean;
+  manageable?: boolean;
   logged_in: boolean;
-  status: "logged_in" | "logged_out" | "not_installed";
+  status: "logged_in" | "logged_out" | "not_installed" | "installing" | "install_failed";
   account_label: string;
   account_source: "gh" | "git" | "";
   version?: string;
@@ -23,6 +24,7 @@ export type ToolLogin = {
   tools?: DeviceTool[];
 };
 export interface DeviceToolsApi {
+  manageDeviceTool(node:string, tool:string, action:"install"|"uninstall"): Promise<DeviceTools>;
   listDeviceTools(node: string, signal?: AbortSignal): Promise<DeviceTools>;
   startDeviceToolLogin(node: string, tool: string): Promise<ToolLogin>;
   getDeviceToolLogin(node: string, session: string, signal?: AbortSignal): Promise<ToolLogin>;
@@ -38,8 +40,8 @@ export function deviceChallenge(value: ToolLogin) {
 }
 
 export function previewGithub(status: DeviceTool["status"]): DeviceTool {
-  const logged_in = status === "logged_in", installed = status !== "not_installed";
-  return {id:"github", name:"GitHub", installed, logged_in, status, account_label:logged_in ? "octocat" : "",
+  const logged_in = status === "logged_in", installed = logged_in || status === "logged_out";
+  return {id:"github", name:"GitHub", manageable:true, installed, logged_in, status, account_label:logged_in ? "octocat" : "",
     account_source: logged_in ? "gh" : "", supports_remote_login:installed, login_flow:"device_code"};
 }
 
@@ -63,6 +65,11 @@ export function previewDeviceTools(read: (node: string) => DeviceTool[], update:
     return {...session,status,tools,user_code:undefined,auth_url:undefined};
   }
   return {
+    async manageDeviceTool(node,tool,action) {
+      if (!read(node).some(t=>t.id===tool && t.manageable)) throw Error("Unavailable");
+      pending.delete(node);
+      return change(node,action==="install"?"logged_out":"not_installed");
+    },
     async listDeviceTools(node) { return {node_id:node,tools:read(node)}; },
     async startDeviceToolLogin(node,tool) {
       if (pending.has(node) || !read(node).some(t => t.id===tool && t.status==="logged_out" && t.supports_remote_login)) throw Error("Unavailable");

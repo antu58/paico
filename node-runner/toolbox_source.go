@@ -115,6 +115,14 @@ func supportedPlatform() bool {
 
 func githubAsset(name string) (prefix, file string) {
 	_, arch := target()
+	if name == "github" {
+		platform := map[string]string{"darwin": "macOS", "windows": "windows", "linux": "linux"}[runtime.GOOS]
+		ext := ".zip"
+		if runtime.GOOS == "linux" {
+			ext = ".tar.gz"
+		}
+		return "v", "gh_VERSION_" + platform + "_" + runtime.GOARCH + ext
+	}
 	if name == "codex" {
 		triple := map[string]string{"arm64": "aarch64", "amd64": "x86_64"}[runtime.GOARCH] + map[string]string{"darwin": "-apple-darwin", "linux": "-unknown-linux-musl", "windows": "-pc-windows-msvc"}[runtime.GOOS]
 		return "rust-v", "codex-package-" + triple + ".tar.gz"
@@ -182,7 +190,7 @@ func (s publisher) resolveRelease(ctx context.Context, name string) (distributio
 				return distribution{version, nodeDist + "v" + version + "/" + f[1], digest}, nil
 			}
 		}
-	case "codex", "pi-agent", "opencode":
+	case "codex", "pi-agent", "opencode", "github":
 		repo := managedTools[name].repo
 		api := "https://api.github.com/repos/" + repo + "/releases/"
 		var r struct {
@@ -199,6 +207,7 @@ func (s publisher) resolveRelease(ctx context.Context, name string) (distributio
 		}
 		prefix, file := githubAsset(name)
 		version := strings.TrimPrefix(r.Tag, prefix)
+		file = strings.Replace(file, "VERSION", version, 1)
 		if r.Draft || r.Prerelease || !stableVersion.MatchString(version) || r.Tag != prefix+version {
 			return d, errIntegrity
 		}
@@ -302,6 +311,18 @@ func unpack(ctx context.Context, archive, dir, tool string) error {
 			return errPackage
 		}
 		switch tool {
+		case "github":
+			if runtime.GOOS == "windows" {
+				if name != "bin/gh.exe" {
+					return nil
+				}
+				name = "gh.exe"
+			} else {
+				if _, tail, _ := strings.Cut(name, "/"); tail != "bin/gh" {
+					return nil
+				}
+				name = "gh"
+			}
 		case "agy":
 			if name != "antigravity" {
 				return nil

@@ -26,7 +26,8 @@ private val expiryPattern = Regex("""[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2
 
 // This public projection deliberately has no session or challenge fields.
 data class DeviceTool(val id: String, val name: String, val installed: Boolean?, val logged_in: Boolean?,
-                      val status: String, val account_label: String, val supports_remote_login: Boolean?, val login_flow: String) {
+                      val status: String, val account_label: String, val supports_remote_login: Boolean?, val login_flow: String, val manageable: Boolean = false) {
+    val added get() = installed == true || status == "installing" || status == "install_failed"
     enum class State { LoggedIn, LoggedOut, NotInstalled, Unknown }
     val state get() = when {
         status == "logged_in" && installed == true && logged_in == true -> State.LoggedIn
@@ -40,14 +41,14 @@ data class DeviceTool(val id: String, val name: String, val installed: Boolean?,
     companion object {
         internal fun from(row: JsonObject) = DeviceTool(row.toolString("id").orEmpty(), row.toolString("name").orEmpty(),
             row.toolBool("installed"), row.toolBool("logged_in"), row.toolString("status").orEmpty(),
-            row.toolString("account_label").orEmpty(), row.toolBool("supports_remote_login"), row.toolString("login_flow").orEmpty())
+            row.toolString("account_label").orEmpty(), row.toolBool("supports_remote_login"), row.toolString("login_flow").orEmpty(), row.toolBool("manageable") == true)
         internal fun preview(state: State) = DeviceTool("github", "GitHub", state != State.NotInstalled, state == State.LoggedIn,
             when (state) {
                 State.LoggedIn -> "logged_in"
                 State.LoggedOut -> "logged_out"
                 State.NotInstalled -> "not_installed"
                 State.Unknown -> "unknown"
-            }, if (state == State.LoggedIn) "octo-preview" else "", state != State.NotInstalled, "device_code")
+            }, if (state == State.LoggedIn) "octo-preview" else "", state != State.NotInstalled, "device_code", true)
     }
 }
 
@@ -114,12 +115,14 @@ internal class DeviceToolsException(val failure: DeviceToolFailure) : Exception(
 
 internal sealed class DeviceToolsRoute(val method: String) {
     data object ListTools : DeviceToolsRoute("GET")
+    class Manage(val tool: String, val install: Boolean) : DeviceToolsRoute("POST")
     class Start(val tool: String) : DeviceToolsRoute("POST")
     class Status(val session: String) : DeviceToolsRoute("GET")
     class Cancel(val session: String) : DeviceToolsRoute("POST")
     class Disconnect(val tool: String) : DeviceToolsRoute("DELETE")
     fun path(node: String): String = "/api/v1/nodes/${enc(node)}/tools" + when (this) {
         ListTools -> ""
+        is Manage -> "/${enc(tool)}/" + if (install) "install" else "uninstall"
         is Start -> "/${enc(tool)}/login/start"
         is Status -> "/login/${enc(session)}"
         is Cancel -> "/login/${enc(session)}/cancel"
@@ -170,6 +173,7 @@ internal class DeviceToolsController(
     }
     fun detach(id: Any? = null) {
         if (id != null && presentation !== id) return
+        if (id != null && context?.read()?.isCloud == true) attempt?.session = null
         close(); bootstrap?.cancel(); bootstrap = null
         context = null; presentation = null
     }
@@ -184,12 +188,29 @@ internal class DeviceToolsController(
             close()
             return
         }
-        if (node.tools.isNotEmpty() || didBootstrap || !foreground) return
+        val restore = node.isCloud && node.tools.none { it.state == DeviceTool.State.LoggedIn }
+        if (attempt != null || !restore && node.tools.isNotEmpty() || didBootstrap || !foreground) return
         didBootstrap = true
         bootstrap = scope.launch {
             try {
                 val client = context.client()
                 coroutineContext.ensureActive()
+                if (restore) {
+                    val result = try { DeviceToolLogin(client.request(DeviceToolsRoute.Status("current"), context.node)) }
+                        catch (e: CancellationException) { throw e }
+                        catch (_: Exception) { null }
+                    coroutineContext.ensureActive()
+                    if (presentation !== id || attempt != null || context.read()?.online != true) return@launch
+                    if (result?.status == "pending" && result.validSession && result.tool == "github" && result.node == context.node) {
+                        val a = Attempt(context, result.tool, now(), monotonic())
+                        a.client = client
+                        attempt = a
+                        dialog = Dialog.Login
+                        accept(result, a)
+                        return@launch
+                    }
+                    if (node.tools.isNotEmpty()) return@launch
+                }
                 val value = client.request(DeviceToolsRoute.ListTools, context.node)
                 coroutineContext.ensureActive()
                 if (presentation === id && context.read()?.online == true && value.toolString("node_id") == context.node) {
@@ -314,18 +335,28 @@ internal class DeviceToolsController(
         val context = context ?: return
         if (presentation !== id || !foreground || dialog != Dialog.Disconnect || disconnecting) return
         val tool = context.read()?.takeIf { it.online }?.tools?.firstOrNull { it.canDisconnect } ?: return
+        change(id, context, DeviceToolsRoute.Disconnect(tool.id))
+    }
+    fun manage(id: Any, tool: DeviceTool, install: Boolean) {
+        val context = context ?: return
+        if (presentation !== id || !foreground || dialog != null || disconnecting || !tool.manageable) return
+        if (context.read()?.takeIf { it.online }?.tools?.contains(tool) != true) return
+        change(id, context, DeviceToolsRoute.Manage(tool.id, install))
+    }
+    private fun change(id: Any, context: Context, route: DeviceToolsRoute) {
+        val previous = context.read()?.tools
         failure = null; disconnecting = true
         disconnect = scope.launch {
             try {
                 val client = context.client()
                 coroutineContext.ensureActive()
                 if (context.read()?.online != true) throw DeviceToolsException(DeviceToolFailure.Offline)
-                val value = client.request(DeviceToolsRoute.Disconnect(tool.id), context.node)
+                val value = client.request(route, context.node)
                 coroutineContext.ensureActive()
                 if (presentation !== id || context.read()?.online != true) return@launch
                 val tools = value.deviceTools()?.takeIf { value.toolString("node_id") == context.node }
                     ?: throw DeviceToolsException(DeviceToolFailure.Retry)
-                close(); context.apply(tools, false)
+                close(); if (context.read()?.tools == previous) context.apply(tools, false)
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { if (presentation === id) { failure = DeviceToolFailure.from(e); disconnecting = false } }
         }
@@ -364,6 +395,11 @@ internal class PreviewDeviceTools(
         fun unavailable(): Nothing = throw ApiFailure(409, json("code" to "DEVICE_TOOL_UNAVAILABLE"))
         return when (route) {
             DeviceToolsRoute.ListTools -> receipt(node.tools)
+            is DeviceToolsRoute.Manage -> {
+                if (route.tool != "github") unavailable()
+                sessions.entries.removeAll { it.value.node == id }
+                receipt(state(if (route.install) DeviceTool.State.LoggedOut else DeviceTool.State.NotInstalled))
+            }
             is DeviceToolsRoute.Disconnect -> {
                 if (route.tool != "github" || node.tools.none { it.canDisconnect }) unavailable()
                 receipt(state(DeviceTool.State.LoggedOut))

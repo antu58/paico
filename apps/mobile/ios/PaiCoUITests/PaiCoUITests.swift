@@ -5822,8 +5822,13 @@ final class DeviceSecretsUITests: XCTestCase {
             let addButton = app.buttons["node-secret-add"]
             let row = app.buttons["node-secret-row"].firstMatch
             XCTAssertTrue(row.waitForExistence(timeout: 5))
-            XCTAssertTrue(app.staticTexts[zh ? "环境变量" : "Environment Variables"].exists)
-            XCTAssertTrue(app.staticTexts[zh ? "可添加 API Key、令牌等。值仅在这台设备上加密保存，执行任务时安全注入，不在云端存储。" : "Add API keys or tokens. Values are encrypted on this device, injected securely when tasks run, and never stored in the cloud."].exists)
+            XCTAssertTrue(app.staticTexts["device-secrets-heading"].exists)
+            let protection = app.staticTexts[zh ? "可添加 API Key、令牌等。值仅在这台设备上加密保存，执行任务时安全注入，不在云端存储。" : "Add API keys or tokens. Values are encrypted on this device, injected securely when tasks run, and never stored in the cloud."]
+            XCTAssertFalse(protection.exists)
+            app.buttons[zh ? "环境变量使用说明" : "About environment variables"].tap()
+            XCTAssertTrue(protection.waitForExistence(timeout: 3))
+            capture("help")
+            app.alerts.buttons.firstMatch.tap()
             capture("list")
             let cancel = app.buttons[zh ? "取消" : "Cancel"].firstMatch
             let secure = app.secureTextFields["node-secret-value"]

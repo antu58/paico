@@ -81,8 +81,8 @@ async function audit({page,app,open,control,shot},platform,lang,width,theme) {
   await work.evaluate(el=>el.scrollIntoView({block:"start"}));
   await photo("mixed");
   assert.equal(await sys.locator(".granted").count(),1);
-  assert.match(await sys.innerText(),/未检查|Not checked/);
-  assert.match(await sys.innerText(),/失败|Failed/);
+  assert.doesNotMatch(await sys.innerText(),/未检查|Not checked|请求访问|Request access|失败|Failed/);
+  assert.equal(await sys.locator(".denied").count(),3);
   await work.locator(".icon-button").press("Enter");
   const dialog=page.getByRole("dialog");
   const help=page.locator(".agent-help-popup");
@@ -94,7 +94,7 @@ async function audit({page,app,open,control,shot},platform,lang,width,theme) {
   assert.equal(await sys.locator("li").count(),0);
   await toggle.click();
   assert.doesNotMatch(await sys.innerText(),/刷新列表|Refresh list|上次检查|Last check/);
-  await sys.getByRole("button",{name:/如何开启|How to allow/}).click();
+  await sys.getByRole("button",{name:/如何开启 · 文稿|How to allow · Documents/}).click();
   await dialog.getByText(/可能会询问|may ask/).waitFor();
   assert.deepEqual(await history(),["list"]);
   if(electron)await photo("guide");
@@ -103,11 +103,12 @@ async function audit({page,app,open,control,shot},platform,lang,width,theme) {
   assert.deepEqual(await history(),["list","files_and_folders"]);
   await dialog.getByRole("button",{name:/重新检查|Check again/}).click();
   await sys.locator("li").nth(1).locator(".granted").waitFor();
-  await sys.getByRole("button",{name:/请求访问|Request access/}).click();
+  await sys.getByRole("button",{name:/如何开启 · 下载|How to allow · Downloads/}).click();
+  await dialog.getByRole("button",{name:/重新检查|Check again/}).click();
   await sys.locator("li").nth(2).locator(".granted").waitFor();
   assert.deepEqual(await work.locator(".working-folder .muted").allTextContents(),
     electron?["/Demo/PaiCo","/Demo/Design"]:["/Demo/Documents/Design"]);
-  await sys.getByRole("button",{name:/查看详情 · Archive|Details · Archive/}).click();
+  await sys.getByRole("button",{name:/如何开启 · Archive|How to allow · Archive/}).click();
   await dialog.getByRole("button",{name:/重新检查|Check again/}).click();
   await sys.locator("li").last().locator(".granted").waitFor();
   assert.equal(await sys.locator(".granted").count(),4);

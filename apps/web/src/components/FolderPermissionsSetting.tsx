@@ -13,7 +13,7 @@ export function FolderPermissionsSetting({ lang, settings }: { lang: Lang; setti
   const [expanded, setExpanded] = useState(true);
   const [result, setResult] = useState<FolderPermissionsResult>();
   const [selected, setSelected] = useState<string>();
-  const detail = result?.entries.find(entry=>entry.id===selected && entry.status!=="unchecked");
+  const detail = result?.entries.find(entry=>entry.id===selected);
   const [busy, setBusy] = useState<string>();
   const [failed, setFailed] = useState(false);
   const pending = useRef(false);
@@ -21,8 +21,6 @@ export function FolderPermissionsSetting({ lang, settings }: { lang: Lang; setti
   const { show } = useToast();
   const t = (zh: string, en: string) => lang === "zh" ? zh : en;
 
-  // Only a deliberate single-location request may probe a protected directory.
-  // Listing refreshes mount identities and returns the last known results.
   async function run(id?: string) {
     if (pending.current) {
       if (!id) refresh.current = true;
@@ -56,12 +54,7 @@ export function FolderPermissionsSetting({ lang, settings }: { lang: Lang; setti
 
   const names = { desktop: t("桌面", "Desktop"), documents: t("文稿", "Documents"), downloads: t("下载", "Downloads") };
   const name = (entry: FolderPermission) => entry.kind === "volume" ? entry.name : names[entry.kind];
-  const status = {
-    unchecked: t("未检查", "Not checked"), granted: t("已授权", "Authorized"),
-    denied: t("未授权", "Not authorized"), missing: t("位置不存在", "Not found"), error: t("失败", "Failed"),
-  };
-  const label = (entry: FolderPermission) => status[entry.status] ?? t("无法确认", "Unknown");
-  const request = t("请求访问", "Request access");
+  const label = (entry: FolderPermission) => entry.status === "granted" ? t("已授权", "Authorized") : t("未授权", "Not authorized");
   const title = t("macOS 系统权限", "macOS permissions");
   const checking = t("检查中…", "Checking…");
   const entries = result?.entries;
@@ -76,30 +69,23 @@ export function FolderPermissionsSetting({ lang, settings }: { lang: Lang; setti
         {title}<ChevronDown size={15} aria-hidden/>
       </button></h3>
     </div>
-    <div className="muted">{t("以下位置受 macOS 保护，访问时可能需要额外授权。允许访问不会自动添加工作文件夹。",
-      "macOS protects these locations and may ask for permission. Allowing access won’t add a working folder.")}</div>
     {expanded && (failed ? <div className="danger-text" role="alert">{t("无法读取位置。", "Could not load locations.")}
         <button type="button" className="secondary ghost" onClick={()=>void run()}>{t("重试","Retry")}</button></div>
       : !entries ? <div role="status">{t("正在读取位置…", "Loading locations…")}</div>
       : <ul className="folder-permissions-list" aria-busy={!!busy}>
         {entries.map(entry => {
           const Icon = icons[entry.kind];
-          const denied = entry.status === "denied";
-          const unchecked = entry.status === "unchecked";
-          const action = unchecked ? request : denied ? t("如何开启", "How to allow") : t("查看详情", "Details");
+          const denied = entry.status !== "granted";
+          const action = denied ? t("如何开启", "How to allow") : t("查看详情", "Details");
           return <li key={entry.id}>
             <Icon size={18} aria-hidden/>
             <div className="folder-permissions-name">{name(entry)}{entry.kind === "volume" && <small>{t("外置磁盘", "External drive")}</small>}</div>
             <div className="folder-permissions-actions" aria-live="polite">
               {busy === entry.id ? checking : <>
-                {unchecked && <small>{status.unchecked}</small>}
-                <button type="button" disabled={!!busy} className={unchecked ? "secondary" : "folder-result"}
-                  title={action} aria-label={`${action} · ${name(entry)}${unchecked ? "" : " · " + label(entry)}`} onClick={() => unchecked ? void run(entry.id) : setSelected(entry.id)}>
-                  {unchecked ? request : <>
-                    {entry.status === "granted" && <CircleCheck size={15} className="granted" aria-hidden/>}
-                    {denied && <CircleAlert size={15} className="denied" aria-hidden/>}
-                    {label(entry)}
-                  </>}
+                <button type="button" disabled={!!busy} className="folder-result"
+                  title={action} aria-label={`${action} · ${name(entry)} · ${label(entry)}`} onClick={() => setSelected(entry.id)}>
+                  {denied ? <CircleAlert size={15} className="denied" aria-hidden/> : <CircleCheck size={15} className="granted" aria-hidden/>}
+                  {label(entry)}
                 </button>
               </>}
             </div>

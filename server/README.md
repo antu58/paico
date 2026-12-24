@@ -398,7 +398,7 @@ ExecutionRoute：`status` 为 ready/select_node/agent_unavailable/node_offline/u
 | DELETE /nodes/{nodeId} | 204；承载派派时返回 409 HOST_IN_USE，禁止删除有活动任务/传输的节点；允许在线硬删 |
 | GET/POST /nodes/{nodeId}/agents；PATCH/DELETE /nodes/{nodeId}/agents/{agentId} | `{id,user_id,node_id,engine,name,enabled,auth_status,ready,model?,thinking?,quota?}`。物理节点每种引擎唯一，启用前检查节点在线、安装状态与就绪状态。模型与思考档位由探针提供，停用或删除时清空相关默认选择。 |
 | GET /nodes/{nodeId}/cli/{tool} | 读取本人在线实体电脑的单项托管探测结果，含版本和可选的下载进度或失败原因。 |
-| POST /nodes/{nodeId}/cli/{tool} | 仅接受 `{"action":"install"}`、`update`、`cancel`、`uninstall`，工具限 `codex`、`agy`、`claude`、`gemini`。设备声明 `managed_cli_supported`，通过 `/ws/node` 的 `manage_cli` 接单后返回 202；进度及完成结果随 `agent_probes` 和 `node.updated` 同步。默认或执行任务中的工具不能卸载。登录复用终端票据和 `login` 工具名，不接受自定义命令。 |
+| POST /nodes/{nodeId}/cli/{tool} | 仅接受 `{"action":"install"}`、`update`、`cancel`、`uninstall`、`logout`，工具限协议托管清单。退出仅限已登录的托管智能体，活动任务期间拒绝。设备声明 `managed_cli_supported`，通过 `/ws/node` 的 `manage_cli` 接单后返回 202；进度及完成结果随 `agent_probes` 和 `node.updated` 同步。默认或执行任务中的工具不能卸载。登录复用终端票据和 `login` 工具名，不接受自定义命令。 |
 | POST /nodes/{nodeId}/probe-agents | 本人在线电脑/服务器远程按需扫描 Agent，无需请求体；设备须声明 supports_agents 和 probe_agents_supported。200 `{node_id,agent_probes:AgentProbeStatus[],tools:DeviceTool[]}`，清洗后的探测结果和外部 Agent 就绪状态同事务更新，由既有节点事件跨端同步；404 不存在，403 非所有者，409 托管宿主（HOST_MANAGED）、离线、能力不支持或忙，504 超时，502 其他扫描失败。 |
 | GET /nodes/{nodeId}/agents/{agentId}/reset-credits | 查询该节点 Codex 账号的重置卡：`{available_count,credits,quota?}`，其中 `credits:null` 表示仅知张数。 |
 | POST /nodes/{nodeId}/agents/{agentId}/reset-credits/consume | `{credit_id?:string\|null,idempotency_key?:string}`；缺少幂等键时服务端生成 UUID。返回 `{outcome,available_count?,credits?,quota?}`，outcome 为 reset/nothingToReset/noCredit/alreadyRedeemed。 |
@@ -432,11 +432,12 @@ DataChannel 名称 `skiff-file`，有序可靠传输。发送首条 JSON `{type:
 
 ### 第三方工具
 
-仅网关认证的工作台主人可操作名下电脑，不提供派派、IM 或 Webhook 工具。统一前缀 `/api/v1/nodes/{node_id}/tools`，`node_id` 取 本人实体设备 ID。响应均为 `no-store`。
+仅网关认证的工作台主人可操作名下电脑，不提供派派、IM 或 Webhook 工具。统一前缀 `/api/v1/nodes/{node_id}/tools`，`node_id` 取本人实体设备或受信托管宿主 ID。响应均为 `no-store`。
 
 | 方法及相对路径 | 结果 |
 | --- | --- |
 | GET 根路径 | `{node_id,tools:DeviceTool[]}` |
+| POST `/{tool}/install`、`/{tool}/uninstall` | 仅限 `manageable` 工具，无请求体，返回工具列表。安装可能仍在进行，完成或失败由设备回报；移除先断开。 |
 | POST `/{tool}/login/start` | 无请求体，返回登录会话。首批 `tool=github`。 |
 | GET `/login/{session_id}` | 查询本次会话；只有 pending 可能返回授权链接和设备码。 |
 | POST `/login/{session_id}/callback` | 保留给回调型工具；GitHub 返回 409 `DEVICE_TOOL_CALLBACK_UNSUPPORTED`，不接收回调。 |

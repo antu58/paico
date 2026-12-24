@@ -42,7 +42,7 @@ func (b *toolbox) begin(ctx context.Context, name, action string) (context.Conte
 	defer b.mu.Unlock()
 	op := b.operations[name]
 	if action == "cancel" {
-		if op != nil && op.cancel != nil && op.progress.Action != "uninstall" {
+		if op != nil && op.cancel != nil && op.progress.Action != "uninstall" && op.progress.Action != "logout" {
 			op.cancel()
 		}
 		return nil, ""
@@ -70,7 +70,9 @@ func (d *deviceOperations) manageCLI(m protocol.Message) {
 		}
 		publish()
 		var err error
-		if m.Status == "uninstall" {
+		if m.Status == "logout" {
+			err = b.logout(ctx, m.Tool)
+		} else if m.Status == "uninstall" {
 			err = b.uninstall(m.Tool)
 		} else {
 			var last time.Time
@@ -86,8 +88,11 @@ func (d *deviceOperations) manageCLI(m protocol.Message) {
 				publish()
 			})
 		}
-		if err == nil {
-			reportAgentProbesWithCache(d.ctx, d.config, false, d.config.agyModels)
+		if err == nil || m.Status == "logout" {
+			_, probes := reportAgentProbesWithCache(d.ctx, d.config, false, d.config.agyModels)
+			if err == nil && m.Status == "logout" && !slices.ContainsFunc(*probes, func(p protocol.AgentProbeStatus) bool { return p.Engine == m.Tool && p.Status == "needs_login" }) {
+				err = errors.New("auth_check")
+			}
 		}
 		b.mu.Lock()
 		op := b.operations[m.Tool]
@@ -95,7 +100,7 @@ func (d *deviceOperations) manageCLI(m protocol.Message) {
 		if err != nil && !errors.Is(ctx.Err(), context.Canceled) {
 			reason := "storage"
 			switch err.Error() {
-			case "network", "integrity", "unsupported", "package", "busy":
+			case "network", "integrity", "unsupported", "package", "busy", "auth_check":
 				reason = err.Error()
 			default:
 				if protocol.CLISelfTestFailure(err.Error()) {

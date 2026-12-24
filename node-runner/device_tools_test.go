@@ -3,11 +3,17 @@
 package main
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"github.com/antu58/paico/packages/protocol"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -19,7 +25,7 @@ func TestGitHubDeviceFlow(t *testing.T) {
 	t.Setenv("GH_TOKEN", "not-for-tool")
 	t.Setenv("GH_CONFIG_DIR", home)
 	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(home, ".gitconfig"))
-	if scanGithub(t.Context(), false).Installed {
+	if (&agentDiscovery{}).scanGithub(t.Context(), false).Installed {
 		t.Fatal("unexpected gh")
 	}
 	t.Setenv("PATH", home+":/usr/bin:/bin")
@@ -43,7 +49,7 @@ esac
 	writeAgentFixture(t, home, ".gitconfig", "[user]\nname = Preserve\n", 0600)
 	ctx, cancel := context.WithCancel(t.Context())
 	conn, frames := workerSocket(t)
-	d := newDeviceOperations(ctx, config{StateDir: home}, "", conn)
+	d := newDeviceOperations(ctx, config{StateDir: home, toolbox: newToolbox(home)}, "", conn)
 	defer func() { cancel(); d.wg.Wait() }()
 	if got := d.config.discovery.scanTools(ctx, false)[0]; got.Status != "logged_out" || !got.SupportsRemoteLogin {
 		t.Fatal("git identity treated as login")
@@ -51,7 +57,7 @@ esac
 	call := func(kind, id string) protocol.Message {
 		t.Helper()
 		rid := strings.Repeat("a", 32)
-		d.handle(protocol.Message{Type: kind, RequestID: rid, SessionID: id, Tool: "github"})
+		d.handle(protocol.Message{Type: kind, RequestID: rid, SessionID: id, Tool: "github", Status: id})
 		for {
 			select {
 			case m := <-frames:
@@ -122,5 +128,77 @@ esac
 	}
 	if _, err := os.Stat(filepath.Join(home, "github-identity.gitconfig")); !os.IsNotExist(err) {
 		t.Fatal("stale identity")
+	}
+	writeAgentFixture(t, home, "ready", "", 0600)
+	if got := d.config.discovery.scanTools(ctx, false)[0]; !got.LoggedIn || !got.Manageable {
+		t.Fatal("legacy login not adopted")
+	}
+	if m := call(protocol.ToolManage, "uninstall"); m.Error != "" || m.Tools[0].Installed {
+		t.Fatal("remove failed")
+	}
+	d.wg.Wait()
+	restarted := &agentDiscovery{box: newToolbox(home)}
+	if restarted.scanTools(ctx, false)[0].Installed || restarted.scanGithub(ctx, false).LoggedIn {
+		t.Fatal("removal did not survive restart or account not cleared")
+	}
+	if m := call(protocol.ToolManage, "install"); m.Tools[0].Status != "installing" {
+		t.Fatal("missing install transition")
+	}
+	d.wg.Wait()
+	if got := restarted.scanTools(ctx, false)[0]; !got.Installed || got.LoggedIn {
+		t.Fatal("system CLI deleted or stale login")
+	}
+}
+
+func TestGitHubManagedToolbox(t *testing.T) {
+	home := isolatedAgentHome(t)
+	t.Setenv("PATH", home)
+	box := newToolbox(home)
+	d := agentDiscovery{box: box}
+	if d.scanTools(t.Context(), false)[0].Installed || protocol.ManagedCLI("github") {
+		t.Fatal("must not be installed or executable as an agent")
+	}
+	const body = "#!/bin/sh\ncase \"$1\" in --version) echo 'gh version 2.81.0';; *) exit 1;; esac\n"
+	_, name := githubAsset("github")
+	name = strings.Replace(name, "VERSION", "2.81.0", 1)
+	bin := strings.TrimSuffix(strings.TrimSuffix(name, ".tar.gz"), ".zip") + "/bin/gh"
+	archive := cliArchive(t, bin, body)
+	if runtime.GOOS == "darwin" {
+		var buf bytes.Buffer
+		z := zip.NewWriter(&buf)
+		file, err := z.Create(bin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = io.WriteString(file, body); err != nil {
+			t.Fatal(err)
+		}
+		if err = z.Close(); err != nil {
+			t.Fatal(err)
+		}
+		archive = buf.Bytes()
+	}
+	box.client.Transport = mirror(func(req *http.Request) (*http.Response, error) {
+		data := archive
+		switch req.URL.String() {
+		case "https://api.github.com/repos/cli/cli/releases/latest":
+			data = []byte(fmt.Sprintf(`{"tag_name":"v2.81.0","assets":[{"id":42,"name":"%s","digest":"sha256:%s","browser_download_url":"https://github.com/cli/cli/releases/download/v2.81.0/%s"}]}`, name, hash(archive), name))
+		case "https://api.github.com/repos/cli/cli/releases/assets/42":
+		default:
+			t.Errorf("unexpected source %s", req.URL.Host)
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewReader(data)), ContentLength: int64(len(data))}, nil
+	})
+	if err := d.setGithub(t.Context(), true); err != nil {
+		t.Fatal(err)
+	}
+	if got := d.scanTools(t.Context(), false)[0]; !got.Installed || got.Version != "2.81.0" || !got.SupportsRemoteLogin {
+		t.Fatal(got)
+	}
+	if err := d.setGithub(t.Context(), false); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := box.resolve("github"); ok || d.scanTools(t.Context(), false)[0].Installed {
+		t.Fatal("managed CLI not removed")
 	}
 }

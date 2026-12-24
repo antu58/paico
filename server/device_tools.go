@@ -83,7 +83,13 @@ func (a *app) deviceToolsAPI(w http.ResponseWriter, r *http.Request) {
 		}
 	} else {
 		require(protocol.RegisteredTool(tool), 404, "DEVICE_TOOL_NOT_FOUND: 未找到工具")
-		if r.Method == "DELETE" {
+		if op := r.PathValue("operation"); op != "" {
+			require(op == "install" || op == "uninstall", 400, "invalid tool action")
+			var tools []protocol.DeviceTool
+			_ = json.Unmarshal(raw, &tools)
+			require(slices.ContainsFunc(tools, func(t protocol.DeviceTool) bool { return t.ID == tool && t.Manageable }), 409, toolUnavailable)
+			action, frame = op, protocol.ToolManage
+		} else if r.Method == "DELETE" {
 			action, frame = "logout", protocol.ToolLogout
 		} else {
 			action, frame = "start", protocol.ToolLoginStart
@@ -96,22 +102,20 @@ func (a *app) deviceToolsAPI(w http.ResponseWriter, r *http.Request) {
 	a.nodesMu.Unlock()
 	require(n != nil && n.generation == generation && n.expiresAt.Load() > time.Now().UnixNano(), 409, "DEVICE_TOOL_OFFLINE: 设备离线")
 	require(n.toolSupported && (kind != "cloud" || n.TrustedCloud), 409, toolUnavailable)
-	m := n.deviceRPC(ctx, protocol.Message{Type: frame, Tool: tool, SessionID: sid}, 20*time.Second, "DEVICE_TOOL")
+	m := n.deviceRPC(ctx, protocol.Message{Type: frame, Tool: tool, SessionID: sid, Status: r.PathValue("operation")}, 20*time.Second, "DEVICE_TOOL")
 	require(m.Error != "not_found", 404, missing)
 	require(m.Error != "busy", 409, "DEVICE_TOOL_BUSY: 请稍后重试")
 	require(m.Error == "" && m.Tool == tool, 502, toolUnavailable)
-	if action == "logout" {
-		result.Tools = m.Tools
-	} else {
-		require(m.ToolLogin != nil, 502, toolUnavailable)
-		result = *m.ToolLogin
-	}
-	if action == "logout" {
-		require(len(result.Tools) > 0, 502, toolUnavailable)
-		exec(ctx, a.db, "DELETE FROM device_tool_logins WHERE user_id=$1 AND node_id=$2", p.UserID, node)
-		list(protocol.PublicTools(result.Tools, online))
+	if frame == protocol.ToolManage || frame == protocol.ToolLogout {
+		require(len(m.Tools) > 0, 502, toolUnavailable)
+		if action != "install" {
+			exec(ctx, a.db, "DELETE FROM device_tool_logins WHERE user_id=$1 AND node_id=$2", p.UserID, node)
+		}
+		list(protocol.PublicTools(m.Tools, online))
 		return
 	}
+	require(m.ToolLogin != nil, 502, toolUnavailable)
+	result = *m.ToolLogin
 	require(validID.MatchString(result.SessionID) && (sid == "" || result.SessionID == sid) && result.Tool == tool && result.Flow == "device_code" && !result.ExpiresAt.IsZero() && result.ExpiresAt.Before(time.Now().Add(6*time.Minute)) && slices.Contains([]string{"pending", "completed", "failed", "expired", "canceled"}, result.Status), 502, toolUnavailable)
 	result.NodeID = node
 	if result.Status == "pending" && !result.ExpiresAt.After(time.Now()) {

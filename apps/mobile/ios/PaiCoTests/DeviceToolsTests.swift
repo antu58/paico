@@ -2,6 +2,19 @@ import XCTest
 @testable import PaiCo
 
 final class DeviceToolsTests: XCTestCase {
+    func testManagedLoginChallenge() {
+        let link = "https://auth.openai.com/codex/device"
+        let result = ManagedLoginChallenge.parse("codex", "Welcome to Codex [v0.180.0]\r\n\u{1b}[34m\(link)\u{1b}[0m\r\nDEMO-12345\r\n")
+        XCTAssertEqual(result?.code, "DEMO-12345")
+        XCTAssertEqual(result?.url.absoluteString, link)
+        for raw in [link + "?next=bad", "https://auth.openai.com.evil.invalid/codex/device", "https://auth.openai.com@evil.invalid/codex/device"] {
+            XCTAssertNil(ManagedLoginChallenge.parse("codex", raw + "\nDEMO-12345"))
+        }
+        XCTAssertNil(ManagedLoginChallenge.parse("codex", link + "\nDEMO-12"))
+        XCTAssertNotNil(ManagedLoginChallenge.parse("claude", "https://claude.ai/oauth/authorize?client_id=test&redirect_uri=fixture"))
+        XCTAssertEqual(ManagedLoginChallenge.parse("kimi", "https://www.kimi.com/device?user_code=DEMO-1234")?.code, "DEMO-1234")
+    }
+
     private let session = String(repeating: "a", count: 32)
     private func login(status: String = "pending", deadline: String = "2030-01-01T00:05:00Z", code: String? = nil,
                        url: String? = nil, tools: [DeviceTool]? = nil) -> DeviceToolLogin {

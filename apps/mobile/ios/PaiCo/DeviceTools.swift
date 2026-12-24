@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 import SafariServices
 
-private struct GitHubBrowser: UIViewControllerRepresentable {
+struct GitHubBrowser: UIViewControllerRepresentable {
     let url: URL
     func makeUIViewController(context: Context) -> SFSafariViewController { SFSafariViewController(url: url) }
     func updateUIViewController(_ controller: SFSafariViewController, context: Context) {}
@@ -18,6 +18,8 @@ struct DeviceTool: Codable, Equatable {
     let account_label: String?
     let supports_remote_login: Bool?
     let login_flow: String?
+    var manageable: Bool?
+    var added: Bool { installed == true || status == "installing" || status == "install_failed" }
 
     var state: State {
         switch State(rawValue: status ?? "") {
@@ -34,7 +36,7 @@ struct DeviceTool: Codable, Equatable {
     static func preview(_ status: State) -> Self {
         .init(id: "github", name: "GitHub", installed: status != .notInstalled, logged_in: status == .loggedIn,
               status: status.rawValue, account_label: status == .loggedIn ? "octo-preview" : nil,
-              supports_remote_login: status != .notInstalled, login_flow: "device_code")
+              supports_remote_login: status != .notInstalled, login_flow: "device_code", manageable: true)
     }
 }
 
@@ -130,11 +132,12 @@ enum DeviceToolFailure: String, Error {
 }
 
 enum DeviceToolsRoute {
-    case list, start(String), status(String), cancel(String), disconnect(String)
+    case list, start(String), status(String), cancel(String), disconnect(String), manage(String, install: Bool)
     func request(_ node: String) -> (path: String, method: String) {
         let path = "/api/v1/nodes/" + HTTPClient.segment(node) + "/tools"
         switch self {
         case .list: return (path, "GET")
+        case .manage(let tool, let install): return (path + "/" + HTTPClient.segment(tool) + (install ? "/install" : "/uninstall"), "POST")
         case .start(let tool): return (path + "/" + HTTPClient.segment(tool) + "/login/start", "POST")
         case .status(let session): return (path + "/login/" + HTTPClient.segment(session), "GET")
         case .cancel(let session): return (path + "/login/" + HTTPClient.segment(session) + "/cancel", "POST")
@@ -178,6 +181,11 @@ struct RemoteDeviceToolsClient: DeviceToolsClient {
         }
         switch route {
         case .list: return try receipt()
+        case .manage(let tool, let install):
+            guard tool == "github" else { throw DeviceToolFailure.unavailable }
+            pending = pending.filter { $0.value.node != node }
+            snapshots[node] = [.preview(install ? .loggedOut : .notInstalled)]
+            return try receipt()
         case .disconnect(let tool):
             guard tool == "github", snapshots[node]?.first?.canDisconnect == true else { throw DeviceToolFailure.unavailable }
             snapshots[node] = [.preview(.loggedOut)]
@@ -421,16 +429,26 @@ struct RemoteDeviceToolsClient: DeviceToolsClient {
     func confirmDisconnect(_ id: UUID) {
         guard presentation == id, foreground, dialog == .disconnect, !disconnecting, let context, context.online(),
               let tool = context.read()?.tools?.first(where: { $0.canDisconnect }) else { return }
+        change(context, id, .disconnect(tool.id))
+    }
+    func manage(_ id: UUID, _ tool: DeviceTool, install: Bool) {
+        guard presentation == id, foreground, dialog == nil, !disconnecting, let context, context.online(),
+              tool.manageable == true, context.read()?.tools?.contains(tool) == true else { return }
+        change(context, id, .manage(tool.id, install: install))
+    }
+    private func change(_ context: Context, _ id: UUID, _ route: DeviceToolsRoute) {
+        let previous = context.read()?.tools
         failure = nil; disconnecting = true
         disconnect = Task { [weak self] in
             do {
                 let client = try await context.client()
                 try Task.checkCancellation()
                 guard context.online() else { throw DeviceToolFailure.offline }
-                let receipt: DeviceToolsReceipt = try await Self.read(client, .disconnect(tool.id), context.node)
+                let receipt: DeviceToolsReceipt = try await Self.read(client, route, context.node)
                 guard !Task.isCancelled, self?.presentation == id, context.online() else { return }
                 guard receipt.node_id == context.node else { throw DeviceToolFailure.retry }
-                self?.close(); context.apply(receipt.tools, false)
+                self?.close()
+                if previous == context.read()?.tools { context.apply(receipt.tools, false) }
             } catch {
                 guard !Task.isCancelled, self?.presentation == id else { return }
                 self?.failure = Self.failure(error); self?.disconnecting = false
@@ -471,33 +489,87 @@ struct DeviceToolsSection: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var presentation = UUID()
     @State private var authorizationURL: URL?
+    @State private var picker = false
+    @State private var removal: DeviceTool?
+    private var addLabel: String { p.text("添加第三方工具", "Add third-party tool") }
     let node: Node
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            DeviceHelpHeading(title: p.text("第三方工具", "Third-Party Tools"),
+            let tools = node.tools ?? []
+            let added = tools.filter(\.added)
+            let available = tools.filter { $0.manageable == true && !$0.added }
+            HStack(spacing: 0) {
+                DeviceHelpHeading(title: p.text("第三方工具", "Third-Party Tools"),
                 label: p.text("第三方工具使用说明", "About third-party tools"),
                 question: p.text("第三方工具有什么用？", "What do third-party tools do?"),
                 message: p.text("连接后，派派可以在这台电脑上按你授权的范围使用 GitHub 等第三方服务。", "Once connected, Pai can use services like GitHub on this computer within the permissions you grant."),
                 identifier: "device-tools-heading")
-            if let tools = node.tools, !tools.isEmpty {
-                ForEach(Array(tools.enumerated()), id: \.offset) { _, tool in
+                Spacer(minLength: 8)
+                if tools.contains(where: { $0.manageable == true }) {
+                    Button { picker = true } label: { DeviceAddIcon() }
+                        .buttonStyle(.plain).accessibilityLabel(addLabel)
+                        .accessibilityIdentifier("device-tool-add")
+                        .disabled(!state.deviceToolsOnline(node) || controller.disconnecting)
+                        .padding(.trailing, 12)
+                }
+            }
+            .padding(.horizontal, 2)
+            .sheet(isPresented: $picker) {
+                NavigationStack {
+                    List {
+                        if available.isEmpty { Text(p.text("暂无可添加的工具", "No tools to add")) }
+                        ForEach(available, id: \.id) { tool in
+                            Button {
+                                picker = false
+                                controller.manage(presentation, tool, install: true)
+                            } label: {
+                                HStack {
+                                    githubIcon
+                                    Text(tool.name ?? tool.id).foregroundStyle(SkiffTheme.ink)
+                                    Spacer()
+                                    Text(p.text("添加", "Add"))
+                                }
+                            }
+                            .accessibilityIdentifier("device-tool-install")
+                            .disabled(!state.deviceToolsOnline(node))
+                        }
+                    }
+                    .navigationTitle(addLabel).navigationBarTitleDisplayMode(.inline)
+                    .toolbar { ToolbarItem(placement: .topBarTrailing) { SkiffSheetButton(.close) { picker = false } } }
+                }.presentationDetents([.medium, .large])
+            }
+            if !added.isEmpty {
+                ForEach(added, id: \.id) { tool in
                     toolCard { row(tool) }
                 }
             } else {
                 toolCard {
-                    Text(p.text("暂时无法获取工具状态", "Tool status unavailable"))
-                        .font(.system(size: 13)).foregroundStyle(SkiffTheme.muted)
-                        .frame(maxWidth: .infinity, minHeight: 44)
+                    VStack(spacing: 5) {
+                        Text(p.text("暂无第三方工具", "No third-party tools")).font(.system(size: 14, weight: .medium))
+                            .accessibilityIdentifier("device-tools-empty")
+                        if !available.isEmpty {
+                            Text(p.text("点按右上角 + 添加第三方工具", "Tap + at the top right to add a third-party tool"))
+                                .font(.system(size: 12)).foregroundStyle(SkiffTheme.muted)
+                        }
+                    }.frame(maxWidth: .infinity, minHeight: 44)
                 }
             }
+            if controller.dialog == nil, let failure = controller.failure {
+                Text(failure.message(p)).font(.footnote).foregroundStyle(.red)
+            }
         }
+        .alert(p.text("移除工具？", "Remove tool?"), isPresented: Binding(get: { removal != nil }, set: { if !$0 { removal = nil } }), presenting: removal) { tool in
+            Button(p.text("移除", "Remove"), role: .destructive) { controller.manage(presentation, tool, install: false) }
+                .accessibilityIdentifier("device-tool-remove-confirm")
+            Button(p.text("取消", "Cancel"), role: .cancel) {}
+        } message: { _ in Text(p.text("将断开此设备上的连接并移除工具。", "This disconnects and removes the tool on this device.")) }
         .onAppear { state.attachDeviceTools(presentation, node: node.id) }
         .onDisappear { controller.detach(presentation) }
         .onChange(of: node.online) { _, _ in controller.reconcile() }
         .sheet(isPresented: Binding(get: { controller.presentation == presentation && controller.dialog == .login },
                                     set: { if !$0 { controller.close(presentation) } })) {
-            modal.presentationDetents([.height(300), .large])
+            modal.interactiveDismissDisabled(true).presentationDetents([.height(300), .large])
                 .onChange(of: controller.dialog) { _, value in if value == nil { authorizationURL = nil } }
                 .presentationDragIndicator(.visible)
         }
@@ -550,6 +622,9 @@ struct DeviceToolsSection: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            if state.deviceToolsOnline(node), tool.status == "install_failed" {
+                Button(p.text("重试", "Retry")) { controller.manage(presentation, tool, install: true) }
+            }
             if state.deviceToolsOnline(node), tool.canDisconnect || tool.canSignIn {
                 Button(tool.canDisconnect ? p.text("断开", "Disconnect") : p.text("远程登录", "Remote sign in")) {
                     controller.begin(presentation, tool)
@@ -557,18 +632,25 @@ struct DeviceToolsSection: View {
                 .buttonStyle(SkiffSecondaryButtonStyle(ghost: tool.canDisconnect))
                 .accessibilityIdentifier(tool.canDisconnect ? "device-tool-disconnect" : "device-tool-sign-in")
             }
-        }
+            if state.deviceToolsOnline(node), tool.manageable == true, tool.status != "installing" {
+                Menu {
+                    Button(p.text("移除", "Remove"), role: .destructive) { removal = tool }
+                        .accessibilityIdentifier("device-tool-remove")
+                } label: { Image(systemName: "ellipsis").frame(width: 44, height: 44) }
+                    .accessibilityLabel(p.text("更多", "More")).accessibilityIdentifier("device-tool-more")
+            }
+        }.disabled(controller.disconnecting)
     }
 
     private func label(_ tool: DeviceTool) -> String {
+        if tool.status == "installing" { return p.text("安装中…", "Installing…") }
+        if tool.status == "install_failed" { return p.text("安装失败", "Installation failed") }
         switch tool.state {
         case .loggedIn:
             let account = tool.account_label?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             return account.isEmpty ? p.text("已登录", "Signed in") : "@" + account
         case .loggedOut: return p.text("未登录", "Signed out")
-        case .notInstalled:
-            return tool.id == "github" ? p.text("未安装 · 请安装 GitHub CLI (gh)", "Not installed · Install GitHub CLI (gh)") : p.text("未安装", "Not installed")
-        case .unknown: return p.text("状态未知", "Status unknown")
+        case .notInstalled, .unknown: return p.text("状态未知", "Status unknown")
         }
     }
 
@@ -609,7 +691,7 @@ struct DeviceToolsSection: View {
                 }.accessibilityAddTraits(.isHeader)
             }
             ToolbarItem(placement: .topBarTrailing) {
-                SkiffSheetButton(.close) { controller.close(presentation) }
+                Button(p.text("取消", "Cancel")) { controller.close(presentation) }
                     .disabled(controller.disconnecting).accessibilityIdentifier("device-tool-close")
             }
         }

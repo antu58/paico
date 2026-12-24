@@ -171,6 +171,7 @@ export function Modal({
   footer,
   onSubmit,
   dismissible = true,
+  explicitClose = false,
   closeLabel = "关闭",
   className = "",
 }: {
@@ -182,6 +183,7 @@ export function Modal({
   footer?: ReactNode;
   onSubmit?: FormEventHandler<HTMLFormElement>;
   dismissible?: boolean;
+  explicitClose?: boolean;
   closeLabel?: string;
   className?: string;
 }) {
@@ -204,8 +206,8 @@ export function Modal({
       className={"modal"+(className?" "+className:"")}
       labelledBy={titleId}
       close={close}
-      cancel={cancel}
-      dismissible={dismissible}
+      cancel={explicitClose ? undefined : cancel}
+      dismissible={dismissible && !explicitClose}
     >
       <header className="modal-title">
         {back}

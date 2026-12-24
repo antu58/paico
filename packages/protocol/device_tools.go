@@ -9,6 +9,7 @@ const (
 	ToolLoginStart  = "tool_login_start"
 	ToolLoginStatus = "tool_login_status"
 	ToolLoginCancel = "tool_login_cancel"
+	ToolManage      = "tool_manage"
 	ToolLogout      = "tool_logout"
 	ToolResult      = "tool_result"
 	GitHubDeviceURL = "https://github.com/login/device"
@@ -19,6 +20,7 @@ const (
 type DeviceTool struct {
 	ID                  string `json:"id"`
 	Name                string `json:"name"`
+	Manageable          bool   `json:"manageable,omitempty"`
 	Installed           bool   `json:"installed"`
 	LoggedIn            bool   `json:"logged_in"`
 	Status              string `json:"status"`
@@ -71,8 +73,15 @@ func PublicTools(reported []DeviceTool, online bool) []DeviceTool {
 	for _, t := range deviceTools {
 		t.Status = "not_installed"
 		for _, r := range reported {
-			if r.ID != t.ID || !r.Installed {
+			if r.ID != t.ID {
 				continue
+			}
+			t.Manageable = r.Manageable
+			if !r.Installed {
+				if r.Manageable && (r.Status == "installing" || r.Status == "install_failed") {
+					t.Status = r.Status
+				}
+				break
 			}
 			t.Installed, t.SupportsRemoteLogin, t.Status = true, online, "logged_out"
 			if toolVersion.MatchString(r.Version) {

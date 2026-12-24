@@ -1195,6 +1195,7 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
                 agents[index] = node.copy(agent_probes = node.agent_probes.map { row ->
                     if (!row.managed || row.engine != parts.last()) row
                     else when (input.str("action")) {
+                        "logout" -> row.copy(available = false, runnable = false, status = "needs_login")
                         "uninstall" -> AgentProbe(row.engine, false, false, managed = true, status = "not_installed")
                         "cancel" -> row.copy(progress = null)
                         else -> row.copy(found = true, version = row.latest_version.ifBlank { "1.0.0" }, status = if (row.ready) "ready" else "needs_login")

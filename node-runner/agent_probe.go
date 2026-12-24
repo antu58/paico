@@ -625,6 +625,13 @@ func probeResolvedAgent(ctx context.Context, e engine, name string, versions, lo
 		cfg := probeTOML(filepath.Join(dir, "config.toml"))
 		d.defaultModel, d.defaultThinking = cfg["model"], cfg["model_reasoning_effort"]
 		d.codexModels(probeJSONFile(filepath.Join(dir, "models_cache.json"))["models"])
+		// Device login need not create a cache. Ask this exact binary for
+		// its offline catalog, without a network request or an inference.
+		if !localOnly && e.managed == "codex" && len(d.models) == 0 {
+			if out, err := managedCommand(ctx, e, "debug", "models", "--bundled"); err == nil {
+				d.codexModels(probeJSON([]byte(out))["models"])
+			}
+		}
 	case "claude":
 		login := probeJSONFile(root(".claude.json"))
 		account, _ := login["oauthAccount"].(map[string]any)

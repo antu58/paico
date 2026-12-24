@@ -1083,6 +1083,7 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
     startDeviceToolLogin: (node,tool) => request(toolPath(node)+"/"+encodeURIComponent(tool)+"/login/start","POST"),
     getDeviceToolLogin: (node,id,signal) => request(toolPath(node)+"/login/"+encodeURIComponent(id),"GET",undefined,signal),
     cancelDeviceToolLogin: (node,id) => request(toolPath(node)+"/login/"+encodeURIComponent(id)+"/cancel","POST"),
+    manageDeviceTool: (node,tool,action) => request(toolPath(node)+"/"+encodeURIComponent(tool)+"/"+action,"POST"),
     logoutDeviceTool: (node,tool) => request(toolPath(node)+"/"+encodeURIComponent(tool),"DELETE"),
     async triggerNodeUpdate(nodeId) {
       requirePhysical(nodeId);

@@ -22,6 +22,7 @@ type agentDiscovery struct {
 	// Keep the newest completed probe for heartbeats too; a slow background
 	// scan must not overwrite a newer explicit scan.
 	tools                  []protocol.DeviceTool
+	toolStatus             string
 	toolSeq, toolPublished uint64
 	reportSeq              uint64
 	detected               *[]string

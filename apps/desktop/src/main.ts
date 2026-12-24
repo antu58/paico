@@ -959,6 +959,7 @@ if (!primaryInstance) {
   app
     .whenReady()
     .then(async () => {
+      folderPermissions.startup();
       const locale = systemLocale();
       const name = localizedAppName(locale);
       app.setName(name);

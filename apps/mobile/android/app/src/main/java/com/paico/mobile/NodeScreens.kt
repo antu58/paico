@@ -33,6 +33,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -161,12 +162,12 @@ internal fun NodeMoreMenu(
 }
 
 @Composable
-internal fun ManageAgentsAction(english: Boolean, onClick: () -> Unit) {
+internal fun DeviceAddAction(label: String, tag: String, enabled: Boolean = true, onClick: () -> Unit) {
     IconButton(
         onClick = onClick,
         modifier = Modifier.padding(end = 12.dp).size(48.dp)
-            .testTag("manage-agents")
-            .semantics { contentDescription = if (english) "Manage agents" else "管理智能体" }
+            .testTag(tag)
+            .semantics { contentDescription = label }, enabled = enabled
     ) {
         Surface(
             Modifier.size(24.dp),
@@ -410,6 +411,7 @@ internal fun ManagedCLIRow(model: AppModel, node: Node, probe: AgentProbe, login
     }
     val label = if (progress != null && probe.running) {
         val title = when (progress.action) {
+            "logout" -> model.t("正在退出", "Signing out")
             "uninstall" -> model.t("卸载中", "Uninstalling")
             "update" -> model.t("更新中", "Updating")
             else -> model.t("正在启用", "Enabling")
@@ -437,7 +439,7 @@ internal fun ManagedCLIRow(model: AppModel, node: Node, probe: AgentProbe, login
                 "toggle" -> LinearSwitch(checked = agent?.enabled == true, enabled = enabled,
                     onCheckedChange = { model.toggleAgent(node, engine, it) },
                     modifier = Modifier.testTag("agent-switch-$engine").semantics { contentDescription = name })
-                "login" -> LinearTextButton(login, enabled = enabled && node.canTerminal) { Text(model.t("登录", "Sign in")) }
+                "login" -> LinearTextButton(login, enabled = enabled && node.canTerminal, modifier = Modifier.testTag("agent-login-$engine")) { Text(model.t("登录", "Sign in")) }
                 "install" -> if (!probe.found) LinearTextButton({ model.manageCLI(node, engine, "install") }, enabled = enabled) {
                     Text(model.t("启用", "Enable"))
                 }
@@ -468,6 +470,8 @@ internal fun ManagedCLIRow(model: AppModel, node: Node, probe: AgentProbe, login
                         enabled = enabled, text = if (current) model.t("取消默认", "Clear default") else model.t("设为默认", "Set as default"),
                         onClick = { menu = false; model.setDefaultWorker(node, if (current) null else engine) })
                     HorizontalDivider(Modifier.padding(vertical = 4.dp), color = linear.floatingDivider)
+                    if (probe.ready) LinearDropdownItem(text = model.t("退出登录", "Sign out"), enabled = enabled,
+                        onClick = { menu = false; model.manageCLI(node, engine, "logout") })
                     LinearDropdownItem(text = model.t("卸载", "Uninstall"), enabled = enabled, danger = true, onClick = { menu = false; confirm = true })
                 }
             }
@@ -553,16 +557,20 @@ internal fun NodeAgentCard(
 
 @Composable
 internal fun NodeActionScreen(model: AppModel, ops: NodeOperations, node: Node, action: NodeAction, wide: Boolean, login: String? = null, close: () -> Unit) {
+    if (login != null && (node.agent_probes.any { it.engine == login && it.ready } || !node.canTerminal)) {
+        LaunchedEffect(Unit) { close() }
+        return
+    }
     Column(Modifier.fillMaxSize().background(linear.canvas)) {
-        val title = when (action) {
+        val title = if (login != null) externalAgents.first { it.first == login }.second + model.t(" · 登录", " · Sign in") else when (action) {
             NodeAction.Terminal -> model.t("终端", "Terminal")
             NodeAction.Desktop -> model.t("远程桌面", "Remote desktop")
         }
-        PageTopBar(model, title, back = close, bell = wide) {
-            LinearTextButton(onClick = close) { Text(model.t("断开", "Disconnect")) }
+        PageTopBar(model, title, back = if (login == null) close else null, bell = wide && login == null) {
+            LinearTextButton(onClick = close) { Text(if (login != null) model.t("取消登录", "Cancel sign-in") else model.t("断开", "Disconnect")) }
         }
         Column(Modifier.fillMaxSize().padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            if (!model.foreground) {
+            if (!model.foreground && login == null) {
                 LaunchedEffect(Unit) { close() }
             } else when (action) {
                 NodeAction.Terminal -> TerminalPanel(model, ops, node, login)
@@ -637,7 +645,7 @@ private fun ColumnScope.TerminalPanel(model: AppModel, ops: NodeOperations, node
     val demoPrefix = model.t("【预览】", "[Preview] ")
     var connected by remember { mutableStateOf(ops.demo) }
     var status by remember { mutableStateOf(if (ops.demo) "open" else "connecting") }
-    var output by remember { mutableStateOf(if (ops.demo) demoPrefix + "PaiCo> " else "") }
+    var output by remember { mutableStateOf(if (ops.demo && login == null) demoPrefix + "PaiCo> " else "") }
     var input by remember { mutableStateOf("") }
     var socket by remember { mutableStateOf<WebSocket?>(null) }
     val handler = remember { Handler(Looper.getMainLooper()) }
@@ -645,6 +653,10 @@ private fun ColumnScope.TerminalPanel(model: AppModel, ops: NodeOperations, node
     val buffer = remember { TerminalOutput() }
     fun append(bytes: ByteArray) { output = (output + buffer.accept(bytes)).takeLast(64_000) }
     LaunchedEffect(Unit) {
+        if (ops.demo && login == "codex") {
+            val sample = "\r\nWelcome to Codex [v\u001b[90m0.180.0\u001b[0m]\r\n\u001b[90mOpenAI's command-line coding agent\u001b[0m\r\n\r\nFollow these steps to sign in with ChatGPT using device code authorization:\r\n\r\n1. Open this link in your browser and sign in to your account\r\n   \u001b[94mhttps://auth.openai.com/\r\ncodex/device\u001b[0m\r\n\r\n2. Enter this one-time code \u001b[90m(expires in 15 minutes)\u001b[0m\r\n   \u001b[94mDEMO-\r\n12345\u001b[0m\r\n\r\n\u001b[90mContinue only if you started this login in Codex. If a website or another person gave you this code, cancel.\u001b[0m\r\n\r\n"
+            sample.chunked(7).forEach { append(it.toByteArray()) }
+        }
         if (!ops.demo) {
             try {
                 val api = requireNotNull(ops.remote)
@@ -682,6 +694,35 @@ private fun ColumnScope.TerminalPanel(model: AppModel, ops: NodeOperations, node
     fun send(text: String) {
         if (ops.demo) append((if (text == "\u0003") "^C\n" + demoPrefix + "PaiCo> " else text.replace('\r', '\n') + demoPrefix + model.t("未执行真实命令", "No real command executed") + "\nPaiCo> ").toByteArray())
         else if (socket?.send(TerminalProtocol.input(text)) != true) { connected = false; status = "failed" }
+    }
+    var interactive by remember { mutableStateOf(false) }
+    if (login != null && !model.foreground) return
+    if (login != null && !interactive) {
+        val uri = LocalUriHandler.current
+        val challenge = remember(login, output) { managedLoginChallenge(login, output) }
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            if (status == "failed" || status == "closed") {
+                Text(model.t("登录会话已结束，请查看智能体状态。", "Sign-in session ended. Check the agent status."))
+            } else {
+                challenge?.code?.let { code ->
+                    Text(model.t("复制一次性验证码，在授权页输入后返回。", "Copy the one-time code, enter it on the authorization page, then return here."))
+                    Text(code, Modifier.testTag("agent-login-code"), style = MaterialTheme.typography.headlineSmall)
+                    LinearSecondaryButton({ model.copyText(code, login) }, Modifier.testTag("agent-login-copy")) {
+                        Text(model.t("复制验证码", "Copy code"))
+                    }
+                }
+                if (challenge != null) LinearPrimaryButton({
+                    if (!ops.demo) runCatching { uri.openUri(challenge.url) }.onFailure { status = "failed" }
+                }, Modifier.testTag("agent-login-authorize")) { Text(model.t("打开授权页", "Open authorization page")) }
+                CircularProgressIndicator(Modifier.size(22.dp))
+                Text(if (challenge == null) model.t("正在获取登录信息…", "Getting sign-in details…")
+                    else model.t("等待授权…", "Waiting for authorization…"), color = linear.secondary)
+                if (login != "codex" && challenge?.code == null && connected)
+                    TextButton({ interactive = true }) { Text(model.t("继续交互登录", "Continue interactive sign-in")) }
+            }
+        }
+        return
     }
     LinearStatus(
         when (status) {
@@ -722,6 +763,32 @@ private fun ColumnScope.TerminalPanel(model: AppModel, ops: NodeOperations, node
         )
         LinearPrimaryButton(onClick = { send(input + "\r"); input = "" }, enabled = connected) { Text(model.t("发送", "Send")) }
     }
+}
+
+internal data class ManagedLoginChallenge(val url: String, val code: String? = null)
+
+internal fun managedLoginChallenge(engine: String, output: String): ManagedLoginChallenge? {
+    val fields = output.takeLast(16384).split(Regex("""[\s<>"']+"""))
+    val device = if (engine == "codex") "https://auth.openai.com/codex/device" else githubAuthorizationPage
+    val pattern = Regex("[A-Z0-9]{4}-[A-Z0-9]{4,5}")
+    val tokens = fields + fields.zipWithNext { a, b -> a + b }
+    val code = tokens.firstOrNull { it.matches(pattern) }
+    if (engine == "codex") return if (device in tokens && code != null) ManagedLoginChallenge(device, code) else null
+    for (raw in fields.asReversed()) {
+        if (!raw.startsWith("https://")) continue
+        if (raw == device && code != null) return ManagedLoginChallenge(device, code)
+        val url = runCatching { java.net.URI(raw) }.getOrNull() ?: continue
+        if (url.userInfo != null || url.port != -1 || url.host == null) continue
+        val query = url.rawQuery?.split("&")?.associate { it.substringBefore("=") to it.substringAfter("=", "") }.orEmpty()
+        if (url.host + url.path in setOf("claude.ai/oauth/authorize", "console.anthropic.com/oauth/authorize", "platform.claude.com/oauth/authorize",
+                "accounts.google.com/o/oauth2/v2/auth", "accounts.google.com/o/oauth2/auth", "auth.openai.com/oauth/authorize", "github.com/login/oauth/authorize")
+            && "client_id" in query && "redirect_uri" in query) return ManagedLoginChallenge(raw)
+        if (url.host in setOf("chat.qwen.ai", "www.kimi.com", "kimi.com") && url.path in setOf("/authorize", "/device")) {
+            val value = query["user_code"] ?: code ?: continue
+            if (value.matches(Regex("[A-Z0-9-]{6,12}"))) return ManagedLoginChallenge(raw, value)
+        }
+    }
+    return null
 }
 
 /** Split UTF-8 sequences may arrive in different terminal frames. Strip ANSI controls for the compact text view. */

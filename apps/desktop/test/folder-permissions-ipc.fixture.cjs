@@ -31,12 +31,13 @@ async function check(window) {
   await assertDesktopUserData({ evaluate: fn => fn({ app }) }, profile);
   const call = (method, ...args) => window.webContents.executeJavaScript(`window.skiffDesktop.${method}(${args.map(arg => JSON.stringify(arg)).join(",")})`);
   const initial = await call("folderPermissionsList");
-  assert.deepEqual(listed, ["/Volumes"]);
-  assert.deepEqual(probed, []);
+  assert.deepEqual(listed, ["/Volumes", "/Volumes"]);
+  const startup = ["/fixture/Desktop", "/fixture/Documents", "/fixture/Downloads"];
+  assert.deepEqual(probed, startup);
   assert.equal(initial.supported, true);
-  assert.deepEqual(initial.entries.map(row => row.status), ["unchecked", "unchecked", "unchecked"]);
+  assert.deepEqual(initial.entries.map(row => row.status), ["granted", "denied", "granted"]);
   assert.equal((await call("folderPermissionCheck", "desktop")).entries[0].status, "granted");
-  assert.deepEqual(probed, ["/fixture/Desktop"]);
+  assert.deepEqual(probed, [...startup, "/fixture/Desktop"]);
   await window.webContents.executeJavaScript(`
     window.changes = 0;
     window.unsubscribe = window.skiffDesktop.onFolderPermissionsChanged(() => window.changes++);
@@ -45,10 +46,10 @@ async function check(window) {
   window.emit("focus");
   await new Promise(resolve => setTimeout(resolve, 450));
   assert.equal(await window.webContents.executeJavaScript("window.unsubscribe(); window.changes"), 1);
-  assert.deepEqual(probed, ["/fixture/Desktop"]);
+  assert.deepEqual(probed, [...startup, "/fixture/Desktop"]);
   await assert.rejects(call("folderPermissionsAuthorizeAll"), /one location/);
-  assert.deepEqual((await call("folderPermissionsList")).entries.map(row => row.status), ["granted", "unchecked", "unchecked"]);
-  assert.deepEqual(probed, ["/fixture/Desktop"]);
+  assert.deepEqual((await call("folderPermissionsList")).entries.map(row => row.status), ["granted", "denied", "granted"]);
+  assert.deepEqual(probed, [...startup, "/fixture/Desktop"]);
   await assert.rejects(call("folderPermissionCheck", "/etc"), /Unknown folder permission target/);
   await assert.rejects(call("openSystemPrivacySettings", "https://example.com"), /Invalid system privacy settings target/);
   await call("openSystemPrivacySettings", "files_and_folders");

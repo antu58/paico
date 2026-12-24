@@ -174,23 +174,28 @@ struct DeviceSecretsContent: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            SkiffSectionHeader(p.text("环境变量", "Environment Variables")) {
+            HStack(spacing: 0) {
+                DeviceHelpHeading(title: p.text("环境变量", "Environment Variables"),
+                    label: p.text("环境变量使用说明", "About environment variables"),
+                    question: p.text("环境变量如何保护？", "How are environment variables protected?"),
+                    message: model.isCloud
+                        ? p.text("可添加 API Key、令牌等。值在这台设备上加密保存，执行任务时安全注入。", "Add API keys or tokens. Values are encrypted on this device and injected securely when tasks run.")
+                        : p.text("可添加 API Key、令牌等。值仅在这台设备上加密保存，执行任务时安全注入，不在云端存储。", "Add API keys or tokens. Values are encrypted on this device, injected securely when tasks run, and never stored in the cloud."),
+                    identifier: "device-secrets-heading")
+                Spacer(minLength: 8)
                 if model.rows != nil {
                     if model.task != nil { ProgressView().controlSize(.small) }
                     else {
                         Button { model.edit = .init(row: nil) } label: {
-                            Image(systemName: "plus").frame(width: 44, height: 44).contentShape(Rectangle())
+                            DeviceAddIcon()
                         }
+                        .buttonStyle(.plain).padding(.trailing, 12)
                         .accessibilityLabel(p.text("添加环境变量", "Add environment variable"))
                         .accessibilityIdentifier("node-secret-add")
                         .disabled(!model.enabled)
                     }
                 }
             }
-            Text(model.isCloud
-                ? p.text("可添加 API Key、令牌等。值在这台设备上加密保存，执行任务时安全注入。", "Add API keys or tokens. Values are encrypted on this device and injected securely when tasks run.")
-                : p.text("可添加 API Key、令牌等。值仅在这台设备上加密保存，执行任务时安全注入，不在云端存储。", "Add API keys or tokens. Values are encrypted on this device, injected securely when tasks run, and never stored in the cloud."))
-                .font(.footnote).foregroundStyle(SkiffTheme.muted)
             SkiffGroupedCard {
                 content.font(.subheadline).foregroundStyle(SkiffTheme.muted)
                     .frame(maxWidth: .infinity, alignment: .leading).padding(14)

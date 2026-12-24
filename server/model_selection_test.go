@@ -20,6 +20,39 @@ func (f *agentProbeFixture) patchSelection(node, bot, body string, status int) {
 	assertProbeHTTP(f.t, w, status, "")
 }
 
+func TestHostModelFirstLoginLogout(t *testing.T) {
+	f := newAgentProbeFixture(t)
+	off := protocol.AgentProbeStatus{Engine: "codex", Version: "0.180.0", Managed: true, Found: true, Status: "needs_login"}
+	ws := f.connect("desk", true, nil, &[]string{"codex"}, &[]protocol.AgentProbeStatus{off})
+	on := func(engine, model string) protocol.AgentProbeStatus {
+		p := protocol.AgentProbeStatus{Engine: engine, Found: true, Version: "0.180.0", Managed: true, Available: true, Runnable: true, SupportsChat: true, Status: "ready", DefaultModel: model, Models: []protocol.AgentModelCapability{{ID: model, IsDefault: true}}}
+		p.PopulateModels()
+		return p
+	}
+	check := func(want string, probes ...protocol.AgentProbeStatus) {
+		t.Helper()
+		must(ws.WriteJSON(protocol.Message{Type: "heartbeat", AgentProbes: &probes}))
+		for readAgentProbeFrame(t, ws).Type != "heartbeat" {
+		}
+		row := platformObject(t, f.call(f.p.Subject, "GET", "/nodes/desk", "getNode", ""))
+		for _, k := range []string{"default_chat_model", "default_worker_model"} {
+			if want == "" && row[k] == nil {
+				continue
+			}
+			m, _ := row[k].(map[string]any)
+			if m["model"] != want || m["provider"] == "" {
+				t.Fatal(k, want, row[k], row["model_catalog"])
+			}
+		}
+	}
+	p, q := on("codex", "first"), on("claude", "sonnet")
+	check("first", p)
+	check("first", p, q)
+	check("sonnet", off, q)
+	check("", off)
+	check("first", p)
+}
+
 func TestHostModelSelection(t *testing.T) {
 	f := newAgentProbeFixture(t)
 	a, p, ctx, bot := f.a, f.p, t.Context(), id()

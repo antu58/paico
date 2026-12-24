@@ -562,7 +562,9 @@ final class PreviewRepository: WorkspaceRepository {
               let row = state.workspace.nodes[index].agent_probes?.firstIndex(where: { $0.engine == engine }) else { throw SkiffError.invalidInput }
         var probe = state.workspace.nodes[index].agent_probes![row]
         probe.progress = nil
-        if action == "uninstall" {
+        if action == "logout" {
+            probe.available = false; probe.runnable = false; probe.status = "needs_login"
+        } else if action == "uninstall" {
             probe.found = false; probe.available = false; probe.runnable = false; probe.version = nil; probe.status = "not_installed"
         } else if action != "cancel" {
             probe.found = true; probe.version = probe.latest_version ?? "1.0.0"; probe.status = probe.ready ? "ready" : "needs_login"

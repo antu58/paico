@@ -164,7 +164,12 @@ class HostFlowUiTest {
         }
         compose.onNodeWithText("暂无环境变量").performScrollTo()
         compose.onNodeWithText("环境变量").assertExists()
-        compose.onNodeWithText("可添加 API Key、令牌等。值仅在这台设备上加密保存，执行任务时安全注入，不在云端存储。").assertExists()
+        val help = compose.onNodeWithText("可添加 API Key、令牌等。值仅在这台设备上加密保存，执行任务时安全注入，不在云端存储。")
+        help.assertDoesNotExist()
+        compose.onNodeWithContentDescription("环境变量使用说明").performClick()
+        help.assertExists()
+        shot("secrets-help")
+        compose.onNodeWithText("关闭").performClick()
         shot("secrets-empty")
         compose.onNodeWithTag("manage-agents").performScrollTo()
         compose.onNodeWithText("Claude Code").assertDoesNotExist()

@@ -2,6 +2,36 @@ import XCTest
 import UIKit
 
 final class DeviceToolsUITests: XCTestCase {
+    @MainActor func testManagedLogin() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-zh", "--preview-light", "--preview-managed-codex"]
+        app.launch()
+        defer { app.terminate() }
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
+        XCTAssertTrue(app.buttons[phone ? "skiff-phone-tab-nodes" : "skiff-rail-nodes"].firstMatch.waitForExistence(timeout: 15))
+        app.buttons[phone ? "skiff-phone-tab-nodes" : "skiff-rail-nodes"].firstMatch.tap()
+        app.buttons["skiff-node-row-preview-mac"].tap()
+        app.buttons["skiff-managed-menu-codex"].tap()
+        XCTAssertTrue(app.buttons["退出登录"].waitForExistence(timeout: 5))
+        let menu = XCTAttachment(screenshot: app.screenshot())
+        menu.name = "logout-menu"; menu.lifetime = .keepAlways; add(menu)
+        app.buttons["退出登录"].tap()
+        XCTAssertTrue(app.buttons["agent-login-codex"].waitForExistence(timeout: 5))
+        app.buttons["agent-login-codex"].tap()
+        XCTAssertTrue(app.staticTexts["agent-login-code"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.staticTexts["agent-login-code"].label, "DEMO-12345")
+        XCTAssertFalse(app.buttons["Ctrl+C"].exists)
+        XCTAssertFalse(app.textFields["输入命令"].exists)
+        XCTAssertTrue(app.buttons["agent-login-authorize"].exists)
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        shot.name = "tools-codex"; shot.lifetime = .keepAlways; add(shot)
+        app.staticTexts["agent-login-code"].swipeDown()
+        XCTAssertTrue(app.staticTexts["agent-login-code"].exists)
+        app.buttons["agent-login-copy"].tap()
+        app.buttons["agent-login-close"].tap()
+        XCTAssertTrue(app.staticTexts["agent-login-code"].waitForNonExistence(timeout: 5))
+    }
+
     @MainActor func testOfflineDeviceToolsMatrix() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -49,6 +79,8 @@ final class DeviceToolsUITests: XCTestCase {
             signIn.tap()
             XCTAssertTrue(appears(code)); XCTAssertEqual(code.label, "DEMO-390A")
             screenshot("device-code")
+            code.swipeDown()
+            XCTAssertTrue(code.exists)
             if zh && theme == "light" {
                 let copy = app.buttons["device-tool-copy"]
                 copy.tap()
@@ -74,9 +106,18 @@ final class DeviceToolsUITests: XCTestCase {
             back()
 
             enter("preview-no-cli")
-            XCTAssertTrue(appears(status))
-            XCTAssertTrue(status.label.contains("GitHub CLI (gh)")); XCTAssertFalse(signIn.exists); XCTAssertFalse(disconnect.exists)
-            screenshot("not-installed")
+            let empty = app.staticTexts["device-tools-empty"]
+            XCTAssertTrue(appears(empty)); XCTAssertFalse(status.exists)
+            screenshot("empty")
+            app.buttons["device-tool-add"].tap()
+            let install = app.buttons["device-tool-install"]
+            XCTAssertTrue(appears(install)); screenshot("picker"); install.tap()
+            XCTAssertTrue(appears(signIn)); XCTAssertEqual(status.label, signedOut)
+            screenshot("added")
+            app.buttons["device-tool-more"].tap()
+            app.buttons["device-tool-remove"].tap()
+            app.alerts.buttons["device-tool-remove-confirm"].firstMatch.tap()
+            XCTAssertTrue(appears(empty)); XCTAssertFalse(status.exists)
             back()
             enter("preview-ios")
             XCTAssertTrue(appears(app.navigationBars.firstMatch))

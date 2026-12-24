@@ -18,6 +18,14 @@ export function loginChallenge(engine: string, buffer: Terminal["buffer"]["activ
     if (line) text += (line.isWrapped ? "" : "\n") + line.translateToString(true);
   }
   const device = engine === "codex" ? "https://auth.openai.com/codex/device" : "https://github.com/login/device";
+  // Hard CRLFs can split either token; only reassemble the fixed
+  // authorization URL and a complete, bounded device code.
+  if (engine==="codex") {
+    const words=text.trim().split(/\s+/);
+    const tokens=words.flatMap((word,i)=>[word,word+(words[i+1]??"")]);
+    const code=tokens.find(s=>/^[A-Z0-9]{4}-[A-Z0-9]{4,5}$/.test(s));
+    return code && tokens.includes(device) ? {url:device,code} : undefined;
+  }
   const lines = text.trim().split(/\r?\n/);
   for (const line of lines.reverse()) {
     const raw = line.match(/(?:^|\s)(https:\/\/[^\s<>"']+)/)?.[1];
@@ -26,7 +34,6 @@ export function loginChallenge(engine: string, buffer: Terminal["buffer"]["activ
       const code = text.match(/(?:^|[\s:])([A-Z0-9]{4}-[A-Z0-9]{4,5})(?=\s|$)/m)?.[1];
       if (code) return {url:device,code};
     }
-    if (engine === "codex") continue;
     const url = new URL(raw);
     if (url.username || url.password || url.port || url.protocol !== "https:") continue;
     const route = url.hostname + url.pathname;
@@ -59,7 +66,7 @@ export function ManagedLogin({engine,challenge,ended,lang,children}:{
       {challenge && <div hidden={!live}>
         {code && <>
           <p>{t("复制一次性验证码，在授权页输入后返回。","Copy the one-time code, enter it on the authorization page, then return here.")}</p>
-          <div className="device-tool-code"><code>{code}</code>
+          <div className="device-tool-code"><code className="agent-login-code">{code}</code>
             <button type="button" className="secondary ghost" onClick={()=>void copy(code)}><Copy size={14}/>{t("复制验证码","Copy code")}</button>
           </div>
         </>}
@@ -73,6 +80,6 @@ export function ManagedLogin({engine,challenge,ended,lang,children}:{
         {manual?t("收起交互登录","Hide interactive sign-in"):t("继续交互登录","Continue interactive sign-in")}
       </button>}
     </>}
-    <div hidden={!live || engine==="codex" || !manual || ended}>{children}</div>
+    {children && <div hidden={!live || !manual || ended}>{children}</div>}
   </div>;
 }

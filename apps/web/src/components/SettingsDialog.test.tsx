@@ -115,7 +115,7 @@ it("loads the macOS directory list only on the device tab, without probing or op
   const toggle = button("macOS 系统权限");
   expect(toggle.getAttribute("aria-expanded")).toBe("true");
   expect(rows().map(row => row.querySelector(".folder-permissions-name")?.textContent)).toEqual(["桌面", "文稿", "下载", "Backup外置磁盘"]);
-  expect(rows().every(row => row.textContent?.includes("未检查"))).toBe(true);
+  expect(rows().every(row => row.textContent?.includes("未授权"))).toBe(true);
   await click(toggle);
   expect(rows()).toHaveLength(0);
   await click(toggle);
@@ -137,7 +137,7 @@ it("692 distinguishes last results and checks one location only after an explici
   calls.folderPermissionsList.mockResolvedValue(response(entries));
   await render();
   expect(panel().textContent).not.toMatch(/一键预授权|完全磁盘访问|重新检查/);
-  expect(rows().map(row => row.textContent)).toEqual(["桌面已授权","文稿未授权","下载位置不存在","Backup外置磁盘失败"]);
+  expect(rows().map(row => row.textContent)).toEqual(["桌面已授权","文稿未授权","下载未授权","Backup外置磁盘未授权"]);
   await render("en");
   expect(panel().textContent).toContain("Not authorized");
   expect(panel().textContent).not.toMatch(/Authorize all|Full Disk Access/);
@@ -159,11 +159,11 @@ it("692 distinguishes last results and checks one location only after an explici
   expect(calls.folderPermissionsList).toHaveBeenCalledTimes(2);
 });
 
-it("692 keeps an unrecognized result unknown without treating it as a denial", async () => {
+it("692 does not treat an unknown result as authorized", async () => {
   const calls = mock();
   calls.folderPermissionsList.mockResolvedValueOnce(response([{...initial[0],status:"unknown"} as unknown as FolderPermission]));
   await render();
-  expect(panel().textContent).toContain("无法确认");
+  expect(panel().textContent).toContain("未授权");
   expect(panel().textContent).not.toMatch(/可访问|拒绝|如何开启/);
   expect(calls.folderPermissionCheck).not.toHaveBeenCalled();
 });
@@ -181,13 +181,15 @@ it("692 retries a failed list without probing and prevents overlapping requests"
   await act(async () => finish(response()));
   expect(calls.folderPermissionCheck).not.toHaveBeenCalled();
   calls.folderPermissionCheck.mockRejectedValueOnce(Error("private path"));
-  await click(button("Request access · Desktop"));
+  await click(button("How to allow · Desktop · Not authorized"));
+  await click(button("Check again", document));
   expect(document.body.textContent).toContain("Could not check this location");
   expect(document.body.textContent).not.toContain("private path");
   calls.folderPermissionCheck.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
-  await click(button("Request access · Desktop"));
+  await click(button("How to allow · Desktop · Not authorized"));
+  await click(button("Check again", document));
   expect(button("Refresh list")).toBeUndefined();
-  expect(button("Request access · Documents").disabled).toBe(true);
+  expect(button("How to allow · Documents · Not authorized").disabled).toBe(true);
   await act(async () => finish(response()));
   expect(calls.folderPermissionCheck.mock.calls).toEqual([["desktop"],["desktop"]]);
 });

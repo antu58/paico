@@ -1,22 +1,28 @@
 import { useCopyText } from "./useCopyText";
 import {useEffect, useLayoutEffect, useRef, useState} from "react";
-import {ArrowUpRight, Copy, Plug} from "lucide-react";
+import {ArrowUpRight, Copy, Ellipsis, Plug, Plus} from "lucide-react";
 import {ServiceMark} from "./ServiceMark";
 import {deviceChallenge, githubAuthorizationPage, type DeviceTool, type DeviceToolsApi, type ToolLogin} from "../api/deviceTools";
 import type {Node} from "../api/models";
 import {loginPoll} from "./loginPoll";
-import {desktop} from "../desktop";
 import type {Lang} from "../preferences";
-import {DialogActions, Modal} from "./overlays";
+import {DialogActions, Modal, Popover} from "./overlays";
 import {DeviceSectionHelp} from "./AgentHelp";
 import {Section} from "./ui";
 import "./device-tools.css";
 
-type Props = {client: DeviceToolsApi & {mode:"preview" | "remote"}; node:Node; lang:Lang; offline?:boolean; pending?:boolean};
-export function DeviceToolsSection({client,node,lang,offline,pending}:Props) {
+type Props = {client: DeviceToolsApi & {mode:"preview" | "remote"}; node:Pick<Node,"node_id"|"online"|"tools">; lang:Lang; offline?:boolean; pending?:boolean; resume?:boolean};
+export function DeviceToolsSection({client,node,lang,offline,pending,resume}:Props) {
   const t = (zh:string,en:string) => lang==="zh" ? zh : en;
   const [result,setResult] = useState<{base:Node["tools"]; tools:DeviceTool[]}>();
   const tools = result && result.base===node.tools ? result.tools : node.tools;
+  const added = tools?.filter(tool=>tool.installed || tool.status==="installing" || tool.status==="install_failed") ?? [];
+  const candidates = tools?.filter(tool=>tool.manageable && tool.status==="not_installed") ?? [];
+  const addLabel=t("添加第三方工具","Add third-party tool");
+  const [picker,setPicker]=useState(false);
+  const [remove,setRemove]=useState<DeviceTool>();
+  const [menu,setMenu]=useState<DeviceTool>();
+  const anchor=useRef<HTMLButtonElement>(null);
   const id = node.node_id;
   const available = node.online && !offline;
   const [dialog,setDialog] = useState<DeviceTool>();
@@ -35,22 +41,26 @@ export function DeviceToolsSection({client,node,lang,offline,pending}:Props) {
     if (attempt?.session) cancel(attempt.session);
   }
   function close() {
-    invalidate(); setDialog(undefined); setCode(""); setError(""); setBusy(false);
+    invalidate(); setPicker(false); setRemove(undefined); setMenu(undefined); setDialog(undefined); setCode(""); setError(""); setBusy(false);
   }
   useLayoutEffect(()=>{
     if (!available) close();
     window.addEventListener("pagehide",close);
-    const unlisten = desktop?.onWindowHidden?.(close);
-    return () => { window.removeEventListener("pagehide",close); unlisten?.(); invalidate(); };
-  },[available,client,id]);
+    return () => {
+      window.removeEventListener("pagehide",close);
+      if(resume && active.current) active.current.session=undefined;
+      invalidate();
+    };
+  },[available,client,id,resume]);
 
   // A new device can be visible before the first tool snapshot.
   // Fetch once for that gap only; later changes come through node.updated.
   useEffect(()=>{
     if (!available || node.tools?.length !== 0) return;
     const control = new AbortController();
+    const base=current.current;
     void client.listDeviceTools(id,control.signal).then(value=>{
-      if (!control.signal.aborted && value.node_id===id) setResult({base:current.current,tools:value.tools});
+      if (!control.signal.aborted && value.node_id===id && current.current===base) setResult({base,tools:value.tools});
     }).catch(()=>{});
     return ()=>control.abort();
   },[id,client,available,node.tools?.length]);
@@ -63,7 +73,18 @@ export function DeviceToolsSection({client,node,lang,offline,pending}:Props) {
     }
   },[tools,dialog]);
 
-  function open(tool:DeviceTool) {
+  const recover = resume && available && !pending && tools?.find(t=>t.id==="github" && t.installed && !t.logged_in);
+  useEffect(()=>{
+    if(!recover || active.current) return;
+    const controller=new AbortController();
+    void client.getDeviceToolLogin(id,"current",controller.signal).then(value=>{
+      if(!controller.signal.aborted && !active.current && value?.status==="pending" && value.node_id===id && value.tool===recover.id)
+        open(recover,value);
+    }).catch(()=>{});
+    return ()=>controller.abort();
+  },[client,id,!!recover]);
+
+  function open(tool:DeviceTool, restored?:ToolLogin) {
     close();
     setDialog(tool);
     if (tool.logged_in) return;
@@ -102,6 +123,7 @@ export function DeviceToolsSection({client,node,lang,offline,pending}:Props) {
       timeout = setTimeout(()=>fail(true),Math.min(remaining,300000));
       schedule(challenge?1800:600);
     };
+    if(restored) return accept(restored);
     void client.startDeviceToolLogin(id,tool.id).then(value=>{
       // A delayed start must not orphan a session after navigation.
       if (signal.aborted && value.status==="pending") cancel(value.session_id);
@@ -109,30 +131,66 @@ export function DeviceToolsSection({client,node,lang,offline,pending}:Props) {
     },()=>fail());
   }
   async function logout(tool:DeviceTool) {
+    const base=current.current;
     setBusy(true); setError("");
     try {
       const value=await client.logoutDeviceTool(id,tool.id);
-      setResult({base:current.current,tools:value.tools}); close();
+      if(value.node_id!==id) throw Error("Invalid device");
+      if(current.current===base) setResult({base,tools:value.tools});
+      close();
     } catch { setError(t("断开失败，请重试。","Could not disconnect. Try again.")); setBusy(false); }
   }
-  return <Section title={t("第三方工具","Third-Party Tools")} action={
+  async function manage(tool:DeviceTool,action:"install"|"uninstall") {
+    const base=current.current;
+    setBusy(true); setError("");
+    try {
+      const value=await client.manageDeviceTool(id,tool.id,action);
+      if(value.node_id!==id) throw Error("Invalid device");
+      if(current.current===base) setResult({base,tools:value.tools});
+      close();
+    } catch { setError(t("操作失败，请重试。","Could not complete the action. Try again.")); setBusy(false); }
+  }
+  return <Section title={t("第三方工具","Third-Party Tools")} action={<>
     <DeviceSectionHelp lang={lang} label={t("第三方工具使用说明", "About third-party tools")}
       title={t("第三方工具有什么用？", "What do third-party tools do?")}>
       <p>{t("连接后，派派可以在这台电脑上按你授权的范围使用 GitHub 等第三方服务。",
         "Once connected, Pai can use services like GitHub on this computer within the permissions you grant.")}</p>
     </DeviceSectionHelp>
-  }>
-    {!tools?.length && <p className="section-empty">{t("暂时无法获取工具状态","Tool status unavailable")}</p>}
-    {tools?.map(tool=><div className="device-tool" key={tool.id}>
+    {tools?.some(tool=>tool.manageable) && <button type="button" className="icon-button node-add-tool" title={addLabel}
+      aria-label={addLabel} onClick={()=>setPicker(true)} disabled={pending||busy||!available}><Plus size={15}/></button>}
+  </>}>
+    {!added.length && <p className="section-empty">{candidates.length?t("暂无第三方工具，点击右上角 + 添加","No third-party tools. Select + at the top right to add one."):t("暂无第三方工具","No third-party tools")}</p>}
+    {added.map(tool=><div className="device-tool" key={tool.id}>
       {tool.id==="github" ? <ServiceMark provider={tool.id}/> : <Plug size={17} aria-hidden/>}
       <div className="device-tool-name"><strong>{tool.name}</strong>
         {tool.logged_in ? <span className="device-tool-account" title={`@${tool.account_label}`}><i aria-hidden/>@{tool.account_label}</span> :
-          <span>{tool.installed ? t("未登录","Signed out") : tool.id==="github" ? t("未安装 · 请安装 GitHub CLI (gh)","Not installed · Install GitHub CLI (gh)") : t("未安装","Not installed")}</span>}
+          <span>{tool.installed ? t("未登录","Signed out") : tool.status==="installing" ? t("安装中…","Installing…") : t("安装失败","Installation failed")}</span>}
       </div>
       {tool.installed && available && (tool.logged_in || tool.supports_remote_login) &&
         <button type="button" className={tool.logged_in ? "secondary ghost" : "secondary"} disabled={pending} onClick={()=>open(tool)}>{tool.logged_in?t("断开","Disconnect"):t("登录","Sign in")}</button>}
+      {tool.status==="install_failed" && available && <button className="secondary" disabled={busy||pending} onClick={()=>void manage(tool,"install")}>{t("重试","Retry")}</button>}
+      {tool.manageable && available && tool.status!=="installing" && <button type="button" ref={anchor} className="icon-button tool-more" disabled={pending||busy}
+        aria-label={tool.name+" · "+t("更多","More")} aria-expanded={menu===tool} onClick={()=>setMenu(menu?undefined:tool)}><Ellipsis size={18}/></button>}
     </div>)}
-    {dialog && <Modal className="device-tool-modal" dismissible={!busy} close={close} closeLabel={t("关闭","Close")}
+    {menu && <Popover className="agent-menu" anchor={anchor} label={menu.name} placement="below" close={()=>setMenu(undefined)}>
+      <button className="danger" onClick={()=>{setRemove(menu);setMenu(undefined);}}>{t("移除","Remove")}</button>
+    </Popover>}
+    {picker && <Modal title={addLabel} close={close} dismissible={!busy} closeLabel={t("关闭","Close")} className="manage-agents-modal">
+      {!candidates.length && <p role="status">{t("暂无可添加的工具","No tools to add")}</p>}
+      {candidates.map(tool=><div className="device-tool" key={tool.id}>
+        <ServiceMark provider={tool.id}/><div className="device-tool-name"><strong>{tool.name}</strong></div>
+        <button type="button" className="secondary" disabled={busy||pending} onClick={()=>void manage(tool,"install")}>{busy?t("添加中…","Adding…"):t("添加","Add")}</button>
+      </div>)}
+      {error && <p role="alert">{error}</p>}
+    </Modal>}
+    {remove && <Modal title={t(`移除 ${remove.name}？`,`Remove ${remove.name}?`)} close={close} dismissible={!busy} closeLabel={t("关闭","Close")}>
+      <p>{t("将断开此设备上的连接并移除工具。","This disconnects and removes the tool on this device.")}</p>
+      {error && <p role="alert">{error}</p>}
+      <DialogActions><button className="secondary ghost" disabled={busy} onClick={close}>{t("取消","Cancel")}</button>
+        <button className="primary danger" disabled={busy||pending} onClick={()=>void manage(remove,"uninstall")}>{t("移除","Remove")}</button></DialogActions>
+    </Modal>}
+    {!picker && !remove && !dialog && error && <p role="alert">{error}</p>}
+    {dialog && <Modal explicitClose={!dialog.logged_in} className="device-tool-modal" dismissible={!busy} close={close} closeLabel={t("关闭","Close")}
       title={<><ServiceMark provider={dialog.id}/>{dialog.logged_in?t(`断开 ${dialog.name}？`,`Disconnect ${dialog.name}?`):t(`登录 ${dialog.name}`,`Sign in to ${dialog.name}`)}</>}>
       {dialog.logged_in ? <>
         <p>{t(`此设备将退出 @${dialog.account_label}。`,`This device will sign out of @${dialog.account_label}.`)}</p>
@@ -149,7 +207,8 @@ export function DeviceToolsSection({client,node,lang,offline,pending}:Props) {
         <p role="status" className="device-auth-status"><span className="device-auth-spinner"/>{code?t("等待授权…","Waiting for authorization…"):t("正在获取设备码…","Getting a code…")}</p>
       </div>}
       {error && <p role="alert" className="device-auth-error">{error}</p>}
-      {error && !dialog.logged_in && <DialogActions><button type="button" className="secondary" disabled={pending} onClick={()=>open(dialog)}>{t("重试","Try again")}</button></DialogActions>}
+      {!dialog.logged_in && <DialogActions><button type="button" className="secondary ghost" onClick={close}>{t("取消登录","Cancel sign-in")}</button>
+        {error && <button type="button" className="secondary" disabled={pending} onClick={()=>open(dialog)}>{t("重试","Try again")}</button>}</DialogActions>}
     </Modal>}
   </Section>;
 }

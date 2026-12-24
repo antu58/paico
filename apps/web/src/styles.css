@@ -3432,9 +3432,9 @@ dialog.device-terminal-dialog { width:min(860px,calc(100vw - 28px)); }
 .node-detail-main .quota-window-label { color: var(--ink-muted); font-weight: 500; }
 .detail-inner .node-title-row h1 { margin: 0; font-size: clamp(21px, 2.3vw, 24px); }
 .node-title-actions { display:flex; align-items:center; gap:12px; flex:none; padding-right:13px; }
-.node-detail-main .node-add-agent { width:24px; height:24px; margin-right:13px; border-radius:50%; border:1px solid var(--line-strong); }
-.node-title-actions .node-more,.node-detail-main .node-add-agent { position:relative; }
-@media (pointer:coarse) { .node-title-actions .node-more::after,.node-detail-main .node-add-agent::after { content:"";position:absolute;inset:-10px; } }
+:is(.node-add-agent,.node-add-tool) { width:24px; height:24px; margin-right:13px; border-radius:50%; border:1px solid var(--line-strong); }
+.node-title-actions .node-more,:is(.node-add-agent,.node-add-tool) { position:relative; }
+@media (pointer:coarse) { .node-title-actions .node-more::after,:is(.node-add-agent,.node-add-tool)::after { content:"";position:absolute;inset:-10px; } }
 .active-transfer:has(.transfer-card) { margin-top:12px; }
 .active-transfer:not(:has(.transfer-card)) { display:contents; }
 

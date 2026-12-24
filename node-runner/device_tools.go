@@ -69,9 +69,9 @@ func toolRead(ctx context.Context, exe string, args ...string) (string, bool) {
 
 // Never inspect hosts.yml, the keychain, SSH files or credentials. Prefer
 // gh's active account; Git's public name alone cannot establish a login.
-func scanGithub(ctx context.Context, localOnly bool) protocol.DeviceTool {
-	tool := protocol.DeviceTool{ID: "github"}
-	gh, err := exec.LookPath("gh")
+func (d *agentDiscovery) scanGithub(ctx context.Context, localOnly bool) protocol.DeviceTool {
+	tool := protocol.DeviceTool{ID: "github", Manageable: d.canManageGithub()}
+	gh, err := exec.LookPath(d.githubPath())
 	if err != nil || !filepath.IsAbs(gh) {
 		return tool
 	}
@@ -127,11 +127,18 @@ func (d *agentDiscovery) scanTools(ctx context.Context, localOnly bool) []protoc
 	d.mu.Unlock()
 	ctx, cancel := context.WithTimeout(ctx, 6*time.Second)
 	defer cancel()
-	t := scanGithub(ctx, localOnly)
+	t := d.scanGithub(ctx, localOnly)
+	if !d.githubVisible(t) {
+		t.Installed = false
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if seq > d.toolPublished && ctx.Err() == nil {
 		d.toolPublished = seq
+		if d.toolStatus != "" {
+			t.Status = d.toolStatus
+			t.Installed = false
+		}
 		d.tools = protocol.PublicTools([]protocol.DeviceTool{t}, true)
 	}
 	return d.tools
@@ -149,7 +156,7 @@ func (d *deviceOperations) handleGithub(request protocol.Message) {
 	d.mu.Lock()
 	s := d.github
 	switch request.Type {
-	case protocol.ToolLoginStart, protocol.ToolLogout:
+	case protocol.ToolLoginStart, protocol.ToolLogout, protocol.ToolManage:
 		if request.Type == protocol.ToolLoginStart && s != nil && s.view.Status == "pending" && time.Now().Before(s.view.ExpiresAt) {
 			break
 		}
@@ -159,9 +166,9 @@ func (d *deviceOperations) handleGithub(request protocol.Message) {
 		}
 		d.toolBusy = true
 		d.github = nil
-		if request.Type == protocol.ToolLogout {
+		if request.Type != protocol.ToolLoginStart {
 			d.mu.Unlock()
-			d.wg.Go(func() { d.logoutGithub(reply) })
+			d.wg.Go(func() { d.changeGithub(request.Status, request.Type, reply) })
 			return
 		}
 		expires := time.Now().Add(5 * time.Minute)
@@ -217,7 +224,7 @@ func (d *deviceOperations) loginGithub(ctx context.Context, s *githubSession) {
 	if len(prior) == 0 || !prior[0].Installed || prior[0].LoggedIn {
 		return
 	}
-	cmd := toolCommand(ctx, "gh", "auth", "login", "--hostname", "github.com", "--git-protocol", "https", "--web")
+	cmd := toolCommand(ctx, d.config.discovery.githubPath(), "auth", "login", "--hostname", "github.com", "--git-protocol", "https", "--web")
 	out := &toolOutput{receive: func(window string) {
 		if code := ghCode.FindStringSubmatch(window); code != nil && ghURL.MatchString(window) {
 			d.mu.Lock()
@@ -264,7 +271,7 @@ func (d *deviceOperations) gitIdentity(ctx context.Context, label string) bool {
 	if file.Close() != nil {
 		return false
 	}
-	setup := toolCommand(ctx, "gh", "auth", "setup-git", "--hostname", "github.com")
+	setup := toolCommand(ctx, d.config.discovery.githubPath(), "auth", "setup-git", "--hostname", "github.com")
 	setup.Env = append(setup.Env, "GIT_CONFIG_GLOBAL="+tmp)
 	if setup.Run() != nil {
 		return false
@@ -289,26 +296,66 @@ func (d *deviceOperations) gitIdentity(ctx context.Context, label string) bool {
 	return true
 }
 
-func (d *deviceOperations) logoutGithub(reply protocol.Message) {
+func (d *deviceOperations) changeGithub(action, frame string, reply protocol.Message) {
+	discovery := d.config.discovery
+	defer func() {
+		d.mu.Lock()
+		d.toolBusy = false
+		d.mu.Unlock()
+	}()
+	if frame == protocol.ToolManage {
+		if !discovery.canManageGithub() || (action != "install" && action != "uninstall") {
+			reply.Error = "unsupported"
+			_ = d.conn.Send(reply)
+			return
+		}
+		if action == "install" {
+			// Acknowledge before downloading. Only lifecycle transitions, never
+			// byte counts, participate in the device snapshot.
+			discovery.mu.Lock()
+			discovery.toolStatus = "installing"
+			discovery.mu.Unlock()
+			reply.Tools = discovery.scanTools(d.ctx, true)
+			_ = d.conn.Send(reply)
+			_ = d.conn.heartbeat(protocol.Message{Tools: reply.Tools})
+			ctx, cancel := context.WithTimeout(d.ctx, 20*time.Minute)
+			defer cancel()
+			err := discovery.setGithub(ctx, true)
+			discovery.mu.Lock()
+			discovery.toolStatus = ""
+			if err != nil {
+				discovery.toolStatus = "install_failed"
+			}
+			discovery.mu.Unlock()
+			tools := discovery.scanTools(d.ctx, false)
+			_ = d.conn.heartbeat(protocol.Message{Tools: tools})
+			return
+		}
+	}
 	ctx, cancel := context.WithTimeout(d.ctx, 15*time.Second)
 	defer cancel()
-	tool := scanGithub(ctx, false)
+	tool := discovery.scanGithub(ctx, false)
 	args := []string{"auth", "logout", "--hostname", "github.com"}
 	if tool.LoggedIn && tool.AccountSource == "gh" && ghAtLeast(tool.Version, 40) {
 		args = append(args, "--user", tool.AccountLabel)
 	}
-	if toolCommand(ctx, "gh", args...).Run() != nil {
+	if tool.LoggedIn && toolCommand(ctx, discovery.githubPath(), args...).Run() != nil {
 		reply.Error = "unavailable"
 	} else {
 		path := filepath.Join(d.config.StateDir, "github-identity.gitconfig")
 		if filepath.IsAbs(path) && toolCommand(ctx, "git", "config", "--global", "--fixed-value", "--unset-all", "include.path", filepath.ToSlash(path)).Run() == nil {
 			_ = os.Remove(path)
 		}
+		if frame == protocol.ToolManage {
+			if discovery.setGithub(ctx, false) != nil {
+				reply.Error = "unavailable"
+			}
+			discovery.mu.Lock()
+			discovery.toolStatus = ""
+			discovery.mu.Unlock()
+		}
 	}
-	reply.Tools = d.config.discovery.scanTools(ctx, false)
-	d.mu.Lock()
-	d.toolBusy = false
-	d.mu.Unlock()
+	reply.Tools = discovery.scanTools(ctx, false)
 	if d.ctx.Err() == nil {
 		_ = d.conn.heartbeat(protocol.Message{Tools: reply.Tools})
 		_ = d.conn.Send(reply)

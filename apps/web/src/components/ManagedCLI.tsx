@@ -52,7 +52,7 @@ export function ManagedCLI({row, name, node, lang, disabled, toggle, menu, child
   const download = installPhase==="installing" && active && progress.total && progress.bytes!=null && progress.bytes<progress.total;
   const label = starting ? t("正在请求启用…","Requesting activation…") :
     installPhase==="installing" && !download ? t("正在启用…","Enabling…") :
-    active ? [progress.action === "uninstall" ? t("卸载中","Uninstalling") : progress.action === "update" ? t("更新中","Updating") : t("正在启用","Enabling"),
+    active ? [progress.action === "logout" ? t("正在退出","Signing out") : progress.action === "uninstall" ? t("卸载中","Uninstalling") : progress.action === "update" ? t("更新中","Updating") : t("正在启用","Enabling"),
     progress.total ? `${Math.floor(100*(progress.bytes||0)/progress.total)}%` : progress.bytes ? `${(progress.bytes/1048576).toFixed(1)} MB` : ""].join(" ") :
     unknown ? "" : reason || (status==="update_required" ? t("需更新","Update required") : ready ? "" : status === "needs_login" ? t("需登录","Sign-in required") : t("未启用","Not enabled"));
   async function act(action: CLIAction | boolean) {
@@ -63,7 +63,7 @@ export function ManagedCLI({row, name, node, lang, disabled, toggle, menu, child
       else await api.manageNodeCLI(node.node_id,engine,action);
     } catch(e) {
       const message = String(e);
-      show(message.includes("CLI_DEFAULT") ? t("请先更改默认智能体","Change the default agent first") : message.includes("ACTIVE_WORKERS_EXIST") ? t("任务结束后可卸载","Wait for active tasks to finish") : t("操作失败，请重试","Action failed. Try again."),{tone:"error"});
+      show(message.includes("CLI_DEFAULT") ? t("请先更改默认智能体","Change the default agent first") : message.includes("ACTIVE_WORKERS_EXIST") ? t("请等待任务结束","Wait for active tasks to finish") : t("操作失败，请重试","Action failed. Try again."),{tone:"error"});
     } finally { setBusy(false); }
   }
   return <div className="agent-compact-row managed-cli" ref={starting ? revealInstall : undefined}>
@@ -73,7 +73,7 @@ export function ManagedCLI({row, name, node, lang, disabled, toggle, menu, child
         {row.managed && row.supports_chat===false && ready && <div className="muted small">{t("仅执行任务","Tasks only")}</div>}
         {label&&<div className="muted small" role="status">{label}</div>}
       </div>
-      {starting ? null : active ? progress.action !== "uninstall" && <button className="secondary ghost" disabled={blocked} onClick={()=>act("cancel")}>{t("取消","Cancel")}</button> : <>
+      {starting ? null : active ? progress.action !== "logout" && progress.action !== "uninstall" && <button className="secondary ghost" disabled={blocked} onClick={()=>act("cancel")}>{t("取消","Cancel")}</button> : <>
         {ready ? <Toggle label={name} disabled={blocked} checked={!!node.agents.find(a=>a.kind===engine)?.enabled} onChange={act}/> :
           status === "needs_login" ? <button className="secondary" disabled={blocked || !node.supports_terminal} title={!node.supports_terminal?t("请在电脑端开启终端","Enable terminal on this computer"):undefined} onClick={()=>signIn ? signIn(engine) : setLogin(true)}>{t("登录","Sign in")}</button> :
           !unknown && !row.found && !update && error !== "checking" && error !== "unsupported" && <button className="secondary" disabled={blocked} title={t(`启用 ${name}`,`Enable ${name}`)} onClick={()=>install ? install(row) : act("install")}>{t("启用","Enable")}</button>}
@@ -93,12 +93,13 @@ export function ManagedCLI({row, name, node, lang, disabled, toggle, menu, child
       {reinstall&&<button disabled={blocked} onClick={()=>{setOpen(false);void act("install");}}>{t("重装","Reinstall")}</button>}
       {menu?.(()=>setOpen(false))}
       <div className="node-menu-divider"/>
+      {ready && <button disabled={blocked} onClick={()=>{setOpen(false);void act("logout");}}>{t("退出登录","Sign out")}</button>}
       <button className="danger" disabled={blocked} onClick={()=>{setOpen(false);setConfirm(true);}}>{t("卸载","Uninstall")}</button>
     </Popover>}
     {confirm && <Modal title={t(`卸载 ${name}？`,`Uninstall ${name}?`)} close={()=>setConfirm(false)}>
       <p>{t("只移除托管程序，保留登录信息。","Only the managed program will be removed. Your sign-in data will be kept.")}</p>
       <DialogActions><button className="secondary ghost" onClick={()=>setConfirm(false)}>{t("取消","Cancel")}</button><button className="danger" disabled={blocked} onClick={()=>{setConfirm(false);void act("uninstall");}}>{t("卸载","Uninstall")}</button></DialogActions>
     </Modal>}
-    {login && loginAllowed && <Modal className="device-tool-modal" title={`${name} · ${t("登录","Sign in")}`} close={()=>setLogin(false)}><TerminalSession node={node} lang={lang} login={engine} close={()=>setLogin(false)}/></Modal>}
+    {login && loginAllowed && <Modal explicitClose closeLabel={t("关闭","Close")} className="device-tool-modal" title={`${name} · ${t("登录","Sign in")}`} close={()=>setLogin(false)}><TerminalSession node={node} lang={lang} login={engine} close={()=>setLogin(false)}/></Modal>}
   </div>;
 }

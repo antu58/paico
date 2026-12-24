@@ -11,6 +11,7 @@ import {DeviceToolsSection} from "./DeviceToolsSection";
 let host: HTMLDivElement, root: Root;
 beforeEach(()=>{
   vi.useFakeTimers();
+  vi.stubGlobal("ResizeObserver",class{observe(){} disconnect(){}});
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT",true);
   const memory:Record<string,string>={};
   vi.stubGlobal("localStorage",{memory,getItem:(k:string)=>memory[k]??null,setItem:(k:string,v:string)=>{memory[k]=v;}});
@@ -89,13 +90,27 @@ it("cancels a delayed start on unmount, and refuses other origins and URL parame
   }
 });
 
-it("does not offer a sign-in for a missing CLI",async()=>{
+it("adds a missing CLI, keeps the picker stable across refreshes and removes the tool",async()=>{
   const client=createPreviewApi(localStorage,0);
   const node=(await client.load()).nodes.find(n=>n.node_id==="node-linux")!;
   await act(async()=>root.render(<DeviceToolsSection node={{...node,online:true}} client={client} lang="zh"/>));
-  expect(host.textContent).toContain("未安装");
+  expect(host.textContent).toContain("暂无第三方工具");
+  expect(host.textContent).not.toContain("GitHub");
   expect(host.querySelector(".device-tool button")).toBeNull();
   expect(host.querySelector('[aria-label="第三方工具使用说明"]')).not.toBeNull();
+  const click=(selector:string)=>act(async()=>document.querySelector<HTMLButtonElement>(selector)!.click());
+  await click(".node-add-tool");
+  const picker=document.querySelector("dialog");
+  expect(picker?.textContent).toContain("GitHub");
+  await act(async()=>root.render(<DeviceToolsSection node={{...node,online:true}} client={client} lang="zh"/>));
+  expect(document.querySelector("dialog")).toBe(picker);
+  await click("dialog .device-tool button");
+  expect(host.textContent).toContain("未登录");
+  await click(".tool-more");
+  await click(".agent-menu .danger");
+  await click("dialog .danger");
+  expect(host.textContent).toContain("暂无第三方工具");
+  expect(host.textContent).not.toContain("GitHub");
 });
 
 it("copies again inside a nested device dialog and recovers from clipboard denial", async()=>{

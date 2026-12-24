@@ -55,9 +55,12 @@ func (a *app) manageNodeCLI(w http.ResponseWriter, r *http.Request) {
 	i := readInputLimit(w, r, 256)
 	action := configString(i, "action")
 	require(len(i) == 1 && protocol.CLIAction(action), 400, "invalid CLI action")
-	if action == "uninstall" {
+	if action == "uninstall" || action == "logout" {
 		require(!exists(ctx, a.db, "SELECT 1 FROM workers WHERE user_id=$1 AND node_id=$2 AND engine=$3 AND status IN "+collaborationActive, p.UserID, node, tool), 409, "ACTIVE_WORKERS_EXIST: 该智能体仍有任务正在执行")
-		if n.host == nil {
+		if action == "logout" {
+			probe, _, _ := agentProbeFor(ctx, a.db, p.UserID, node, tool)
+			require(probe.Managed && probe.Available, 409, "CLI_UNAVAILABLE")
+		} else if n.host == nil {
 			require(!exists(ctx, a.db, "SELECT FROM agent_nodes WHERE user_id=$1 AND id=$2 AND (default_worker_engine=$3 OR default_chat_model->>'engine'=$3)", p.UserID, node, tool), 409, "CLI_DEFAULT: 请先更改默认智能体")
 		} else {
 			tx(ctx, a.db, func(t *sql.Tx) { userLock(ctx, t, p.UserID); guardAgent(ctx, t, p.UserID, node, "", tool) })

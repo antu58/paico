@@ -203,7 +203,7 @@ function DeviceDetail({
                   if (restrictedAgent(device,row,writable))
                     return <HostAgentRow key={row.engine} row={row} node={node} lang={lang} disabled={pending||update.active}
                       save={enabled=>mutate({type:"node.agent.enable",node_id:node.node_id,engine:row.engine,enabled})}/>;
-                  return <ManagedCLI key={row.engine} row={row} name={name} node={node} lang={lang} disabled={pending||!!state.offline||update.active} loginAllowed={connected && writable && device.supports_terminal}
+                  return <ManagedCLI key={row.engine} row={row} name={name} node={node} lang={lang} disabled={pending||!!state.offline||update.active} loginAllowed={connected && device.supports_terminal}
                     installPhase={desktopAgents&&!row.found ? installs.pending.includes(row)?"requesting":"installing" : undefined}
                     toggle={enabled=>mutate({type:"node.agent.enable",node_id:node.node_id,engine:row.engine,enabled})}
                     menu={close=>a&&<>
@@ -430,7 +430,7 @@ function agentLabel(engine:AgentKind) {
 }
 
 function restrictedAgent(device: Device, row: AgentCapability, local = false) {
-  return !device.capabilities.manage_cli || (row.status === "needs_login" && (!local || !device.supports_terminal));
+  return !device.capabilities.manage_cli || (row.status === "needs_login" && (!local && device.device_type!=="desktop" || !device.supports_terminal));
 }
 
 function HostAgentRow({row,node,lang,save,disabled}:{
@@ -478,7 +478,7 @@ export function ProbeAgentsDialog({node,lang,close,scan,save,readOnly=false,devi
    if(device&&!row)return null;
    if(device&&row?.managed&&restrictedAgent(device,row,local))
      return <HostAgentRow key={engine} row={row} node={node} lang={lang} disabled={scanning||readOnly} save={value=>save(engine,value)}/>;
-   if(row?.managed)return <ManagedCLI key={engine} row={row} name={name} node={node} lang={lang} disabled={readOnly||scanning} loginAllowed={local && device?.supports_terminal} toggle={value=>save(engine,value)}/>;
+   if(row?.managed)return <ManagedCLI key={engine} row={row} name={name} node={node} lang={lang} disabled={readOnly||scanning} loginAllowed={device?.supports_terminal} toggle={value=>save(engine,value)}/>;
    const available=row?.status==="available"||row?.available===true||(row?.status===undefined&&row?.runnable===true);
    const installed=available||row?.status==="unavailable"||(row?.status===undefined&&row?.found===true);
    const checked=!!enabled[engine];
